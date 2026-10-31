@@ -13,7 +13,9 @@ use std::{
 };
 mod files;
 mod roles;
+mod service_connect;
 mod tools;
+pub use service_connect::{CommanderServiceConnect, ServiceConnectLogin};
 async fn metadata_scope(db: &mut PgConnection) -> Result<sqlx::Transaction<'_, sqlx::Postgres>> {
     edda_pg_session::ensure_typed_or_idle_connection(db)
         .await
@@ -142,6 +144,8 @@ struct Manifest {
     database: Entry,
     archive: Vec<Entry>,
     limits: BackupLimits,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_service_connect: Option<CommanderServiceConnect>,
 }
 fn digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
@@ -272,6 +276,33 @@ async fn verify_copied_commander(
 }
 
 pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Value> {
+    capture(db, options, None).await
+}
+/// Explicit source-only permission to exclude audited service CONNECT grants.
+/// Restored role identities, memberships and database access remain closed.
+pub async fn backup_with_commander_service_connect(
+    db: &mut PgConnection,
+    options: &BackupOptions,
+    authorization: &CommanderServiceConnect,
+) -> Result<Value> {
+    authorization.validate()?;
+    capture(db, options, Some(authorization)).await
+}
+pub async fn backup_with_commander_service_connect_file(
+    db: &mut PgConnection,
+    options: &BackupOptions,
+    path: &Path,
+) -> Result<Value> {
+    edda_pg_session::ensure_idle_connection(db).await?;
+    crate::audit_commander_profile(db).await?;
+    let authorization = service_connect::read(path)?;
+    backup_with_commander_service_connect(db, options, &authorization).await
+}
+async fn capture(
+    db: &mut PgConnection,
+    options: &BackupOptions,
+    service_connect: Option<&CommanderServiceConnect>,
+) -> Result<Value> {
     options.limits.validate()?;
     edda_pg_session::ensure_idle_connection(db)
         .await
@@ -282,6 +313,10 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
     );
     let endpoint = tools::Endpoint::read(db, &options.local).await?;
     let has_commander = commander_present(db).await?;
+    ensure!(
+        service_connect.is_none() || has_commander,
+        "service-CONNECT capture requires a prepared commander authority"
+    );
     let archive_lock = archive_lock(&options.archive_dir)?;
     if has_commander {
         files::paths_with_authority(&options.archive_dir, &options.limits, true)?;
@@ -331,8 +366,25 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
             readiness["quiescent"] == true,
             "backup has active leases/attempts/acquisition commitments"
         );
+        let services = if let Some(authorization) = service_connect {
+            service_connect::audit(
+                &mut snapshot,
+                authorization,
+                commander.as_ref().unwrap(),
+                &endpoint,
+            )
+            .await?
+        } else {
+            Vec::new()
+        };
         let (roles, reader_login) = if let Some(commander) = &commander {
-            roles::read_scoped(&mut snapshot, &endpoint, Some(&commander.roles)).await?
+            roles::read_scoped_for_capture(
+                &mut snapshot,
+                &endpoint,
+                Some(&commander.roles),
+                &services,
+            )
+            .await?
         } else {
             roles::read(&mut snapshot, &endpoint).await?
         };
@@ -343,6 +395,9 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
         );
         if let Some(commander) = &commander {
             commander_role_audit(&mut snapshot, commander).await?;
+            if let Some(authorization) = service_connect {
+                authorization.validate_manifest(commander, &roles, &endpoint.operator)?;
+            }
         }
         let needs_index = commander.is_none()
             || edda_private_journal::archive_mirror_present(&mut snapshot).await?;
@@ -447,7 +502,7 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
         let (bytes, sha256) = files::hash(&dump, options.limits.max_dump_bytes)?;
         ensure!(bytes > 0, "empty database backup refused");
         let manifest = Manifest {
-            format_version: 3,
+            format_version: if service_connect.is_some() { 4 } else { 3 },
             backup_id,
             source_database: endpoint.database,
             source_operator: endpoint.operator,
@@ -470,6 +525,7 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
             },
             archive: entries,
             limits: options.limits.clone(),
+            source_service_connect: service_connect.cloned(),
         };
         let bytes = serde_json::to_vec_pretty(&manifest)?;
         ensure!(
@@ -500,7 +556,9 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
     files::publish(&bundle, &options.output_dir)?;
     files::sync(parent(&options.output_dir)?)?;
     Ok(
-        json!({"status":"backed_up","backup_id":manifest.backup_id,"database_bytes":manifest.database.bytes,"raw_records":manifest.raw_records,"raw_files":manifest.archive.len(),"quiesced":true,"ownership_and_acl_preserved":true,"credentials_copied":false,"activated":false}),
+        json!({"status":"backed_up","backup_id":manifest.backup_id,"database_bytes":manifest.database.bytes,"raw_records":manifest.raw_records,"raw_files":manifest.archive.len(),"quiesced":true,"ownership_and_acl_preserved":manifest.source_service_connect.is_none(),"managed_object_ownership_and_acl_preserved":true,"credentials_copied":false,"activated":false,
+            "source_service_connect_excluded":manifest.source_service_connect.as_ref().map_or(0,|authorization|authorization.logins.len()),
+            "source_service_connect_restored":false}),
     )
 }
 
@@ -520,7 +578,12 @@ fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
     ensure!(
         ((m.format_version == 1 && m.broad.is_none() && m.commander.is_none())
             || (m.format_version == 2 && m.broad.is_some() && m.commander.is_none())
-            || (m.format_version == 3 && m.broad.is_some()))
+            || (m.format_version == 3 && m.broad.is_some())
+            || (m.format_version == 4
+                && m.broad.is_some()
+                && m.commander.is_some()
+                && m.source_service_connect.is_some()))
+            && (m.format_version == 4 || m.source_service_connect.is_none())
             && tools::name(&m.source_database)
             && tools::name(&m.source_operator)
             && m.source_system_identifier.len() <= 20
@@ -547,6 +610,13 @@ fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
         );
     }
     roles::names(&m.roles, m.commander.as_ref().map(|c| &c.roles))?;
+    if let Some(authorization) = &m.source_service_connect {
+        authorization.validate_manifest(
+            m.commander.as_ref().unwrap(),
+            &m.roles,
+            &m.source_operator,
+        )?;
+    }
     ensure!(
         m.database.path == "database.dump"
             && m.database.bytes > 0
@@ -837,9 +907,10 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
     }
     drop(lock);
     Ok(
-        json!({"status":if manifest.commander.is_some(){"restored_commander_quarantined"}else{"restored_offline"},"backup_id":manifest.backup_id,"raw_records":manifest.raw_records,"catalog_generation":manifest.catalog_generation,"ownership_and_acl_preserved":true,
+        json!({"status":if manifest.commander.is_some(){"restored_commander_quarantined"}else{"restored_offline"},"backup_id":manifest.backup_id,"raw_records":manifest.raw_records,"catalog_generation":manifest.catalog_generation,"ownership_and_acl_preserved":manifest.source_service_connect.is_none(),"managed_object_ownership_and_acl_preserved":true,
         "service_connect_open":false,"reader_login":false,"credentials_copied":false,"automatic_enrollment":false,"activated":false,"source_readiness":readiness,"fresh_resource_host_review_required":true,
         "owner_metadata_connect_activation_required":true,"service_enrollment_requires_explicit_target_connect":true,
+        "source_service_connect_excluded":manifest.source_service_connect.as_ref().map_or(0,|authorization|authorization.logins.len()),"source_service_connect_restored":false,
         "broad_recovery":broad_recovery,
         "commander_rebind_required":manifest.commander.is_some(),"quarantine_marker_retained":manifest.commander.is_some(),
         "replay_authority":"restored_filesystem_archive","collector_reupload_required":false}),

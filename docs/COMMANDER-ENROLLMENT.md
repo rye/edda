@@ -85,7 +85,8 @@ Current and session operator authority are required. Lock ordering remains
 public-runtime then private-profile. Raw caller BEGIN is refused; SQLx-owned
 outer work remains controlled by its caller. The audit does not stop services,
 select an authority, grant backup exceptions or change the default backup ACL
-refusal. Explicit source-service CONNECT capture is a separate workflow.
+refusal. [Explicit source-service CONNECT capture](BACKUP-SERVICE-CONNECT.md)
+is a separate opt-in workflow that reuses this audit.
 
 Five owned enrollment/audit tests, four enrollment boundary reviews, the actual
 Rust CLI case and scoped strict Clippy pass. They cover exact no-mutation

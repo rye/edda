@@ -64,6 +64,9 @@ pub enum Command {
         archive_dir: PathBuf,
         #[arg(long)]
         output_dir: PathBuf,
+        /// Explicit version1 commander login/profile authorization; source CONNECT only, never restored access.
+        #[arg(long)]
+        commander_service_connect_file: Option<PathBuf>,
     },
     /// Restore a trusted bundle into an empty generated target; never activates it.
     Restore {
@@ -117,18 +120,24 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
             connection,
             archive_dir,
             output_dir,
+            commander_service_connect_file,
         } => {
+            if commander_service_connect_file.is_some() {
+                // Authorize before opening any newly selected operator document.
+                crate::audit_commander_profile(db).await?;
+            }
             let (local, limits) = connection.options()?;
-            crate::backup::backup(
-                db,
-                &crate::backup::BackupOptions {
-                    local,
-                    archive_dir,
-                    output_dir,
-                    limits,
-                },
-            )
-            .await
+            let options = crate::backup::BackupOptions {
+                local,
+                archive_dir,
+                output_dir,
+                limits,
+            };
+            if let Some(file) = commander_service_connect_file {
+                crate::backup::backup_with_commander_service_connect_file(db, &options, &file).await
+            } else {
+                crate::backup::backup(db, &options).await
+            }
         }
         Command::Restore {
             connection,

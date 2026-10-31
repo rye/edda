@@ -32,6 +32,6 @@ edda-search = { path = "../edda-search" }
 edda-journal-protocol = { path = "../edda-journal-protocol" }
 reqwest.workspace = true
 
-[target.'cfg(unix)'.dev-dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

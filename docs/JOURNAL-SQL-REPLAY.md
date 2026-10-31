@@ -107,10 +107,12 @@ The same absolute `EDDA_SQL_REPLAY_JOURNAL_DIR` and exclusive private report
 options select copied input. The default remains synthetic. The recovery variant
 requires room for one additional record within the existing 100,000-record
 profile; it never raises capacity to admit that generated proof record. The
-source API is stopped before capture. The fixture installs only an empty public
+source API is stopped before capture. The fixture installs an empty public
 operator foundation, with public capability names distinct from private service
-logins, as required by the backup contract. It does not repair or relax source
-ACLs; explicit unrelated service CONNECT grants remain refused.
+logins. It closes PUBLIC CONNECT and explicitly grants CONNECT to its three
+already enrolled private services. The [format4 opt-in](BACKUP-SERVICE-CONNECT.md)
+audits those exact profile/capability declarations. Source database ACLs must be
+identical before and after capture; default capture still refuses these grants.
 
 Recovery checks exact checkpoint bytes, including every original body/inventory
 receipt, and exact artifact hashes/record identities. Restore must retain its
@@ -135,6 +137,13 @@ explicit rebind and exactly-once post-restore collection. Elapsed time was
 213.111 seconds under concurrent work, not a controlled benchmark. Private
 report: `.edda/results/journal-sql-backup-recovery-2026-10-31.json`, with the matching
 `.log`. The default synthetic recovery proof also passes.
+
+The format4 source-CONNECT variant passed again with the same 33,369 records,
+709,620-byte checkpoint and 131 artifacts. Three explicit source service grants
+were audited and source database ACLs remained unchanged; target logins/access
+were not restored. Its private aggregate report is
+`.edda/results/journal-sql-service-connect-recovery-2026-10-31.json` (matching
+`.log`); elapsed time was 231.585 seconds under concurrent verification.
 
 This extends representative copied-history recovery evidence within unchanged
 backup/rebind/fixture limits. Million-record scale, WAL/temp/backup pressure,

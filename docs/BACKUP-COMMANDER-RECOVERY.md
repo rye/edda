@@ -13,8 +13,9 @@ existing raw `store.lock`, the Commander transaction fence, no other database
 clients or online writer session, no SQL pending receipt, no filesystem receipt
 intent and no unfinished marker/raw publication scratch. The exact receipt,
 hashed prefix and highest sequence must agree with the active compatible
-checkpoint. Source private identities are inert NOLOGIN roles; only the legacy
-public-reader LOGIN exception remains supported.
+checkpoint. Source private identities are inert NOLOGIN roles. The legacy
+public-reader LOGIN exception remains supported; separately enrolled service
+logins require the explicit source-only authorization described below.
 
 The owning Commander audit reads one bounded artifact and pages at most256 SQL
 locators at a time. It verifies every raw record against artifact/index identity,
@@ -39,10 +40,12 @@ Restore verifies ten distinct public/private identities, creates or accepts only
 inert target NOLOGIN roles and retains ownership/ACLs by those names. It does not
 copy service logins, memberships, passwords or credentials. PUBLIC and all ten
 bound roles lose target database CONNECT before raw publication or SQL restore;
-database-wide access/property TOC entries remain excluded. This first slice also
+database-wide access/property TOC entries remain excluded. Default capture
 refuses source database ACL grants to unrelated service logins, even when they
-grant only CONNECT. Such an explicitly enrolled source therefore needs a future
-separately reviewed capture allowance; backup does not silently revoke it.
+grant only CONNECT. The [explicit format4 capture path](BACKUP-SERVICE-CONNECT.md)
+audits a bounded profile-bound list of existing services and permits only their
+nondelegating CONNECT grants on the source. It preserves source grants and does
+not widen target owner, object ACL or access allowlists.
 
 Postflight compares the entire Commander snapshot, exact marker and optional
 mirror while the restored directory carries the command's exact quarantine
@@ -76,5 +79,5 @@ The [full copied-history SQL recovery harness](JOURNAL-SQL-REPLAY.md) now also
 passes 33,369 actual copied records through backup, closed quarantine restore,
 physical rebind and one generated post-restore delta. Exact checkpoint bytes
 (including body receipts), every raw artifact and all ten inert target roles are
-verified. This does not remove the explicit service-CONNECT refusal or establish
-million-record, pressure, Windows or power-loss acceptance.
+verified. The harness additionally verifies explicit source-only service CONNECT
+capture. Million-record, pressure, Windows and power-loss acceptance remain open.

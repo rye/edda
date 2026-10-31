@@ -3,7 +3,10 @@
 use super::*;
 use edda_runtime::{
     RoleSet,
-    backup::{BackupLimits, BackupOptions, LocalTools, RestoreOptions},
+    backup::{
+        BackupLimits, BackupOptions, CommanderServiceConnect, LocalTools, RestoreOptions,
+        ServiceConnectLogin,
+    },
 };
 
 fn tools(cluster: &IsolatedPostgres) -> LocalTools {
@@ -39,10 +42,46 @@ pub(super) async fn verify(
         "backup proof requires its owned API stopped"
     );
     // Install only the empty public operator foundation required by the real
-    // backup contract. Do not alter enrollment, private roles or service ACLs.
+    // backup contract. Explicit CONNECT grants model separately enrolled source
+    // services; capture must audit them without changing source enrollment/ACLs.
     edda_runtime::migrate(&mut f.admin).await?;
     let public = RoleSet::with_prefix(&format!("{}_pub", f.database.name()));
     edda_runtime::configure_roles(&mut f.admin, &public).await?;
+    sqlx::query(&format!(
+        "REVOKE CONNECT ON DATABASE {} FROM PUBLIC",
+        f.database.name()
+    ))
+    .execute(&mut f.admin)
+    .await?;
+    let authorization = CommanderServiceConnect {
+        version: 1,
+        profile_id: profile.profile_id,
+        logins: [
+            (&f.writer_login, edda_runtime::CommanderCapability::Ingest),
+            (&f.reader_login, edda_runtime::CommanderCapability::Reader),
+            (
+                &f.interest_login,
+                edda_runtime::CommanderCapability::Interest,
+            ),
+        ]
+        .into_iter()
+        .map(|(login, capability)| ServiceConnectLogin {
+            login: login.clone(),
+            capability,
+        })
+        .collect(),
+    };
+    for login in &authorization.logins {
+        sqlx::query(&format!(
+            "GRANT CONNECT ON DATABASE {} TO {}",
+            f.database.name(),
+            login.login
+        ))
+        .execute(&mut f.admin)
+        .await?;
+    }
+    let source_acl: String = sqlx::query_scalar("SELECT datacl::text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()")
+        .fetch_one(&mut f.admin).await?;
     let commander = CommanderRoles::with_prefix(f.database.name());
     let roles: Vec<_> = public
         .names()
@@ -55,7 +94,7 @@ pub(super) async fn verify(
     let bundle = f.root.join("history-backup");
     let limits = BackupLimits::default();
     println!("SQL history recovery: capturing quiesced backup");
-    let captured = edda_runtime::backup::backup(
+    let captured = edda_runtime::backup::backup_with_commander_service_connect(
         &mut f.admin,
         &BackupOptions {
             local: tools(&f.cluster),
@@ -63,11 +102,20 @@ pub(super) async fn verify(
             output_dir: bundle.clone(),
             limits: limits.clone(),
         },
+        &authorization,
     )
     .await?;
     ensure!(
-        captured["activated"] == false && captured["raw_records"] == expected.len() as u64,
+        captured["activated"] == false
+            && captured["raw_records"] == expected.len() as u64
+            && captured["source_service_connect_excluded"] == 3,
         "backup did not capture the complete source prefix"
+    );
+    let after_acl: String = sqlx::query_scalar("SELECT datacl::text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()")
+        .fetch_one(&mut f.admin).await?;
+    ensure!(
+        source_acl == after_acl,
+        "capture changed source database access"
     );
     let manifest: Value = serde_json::from_slice(&fs::read(bundle.join("manifest.json"))?)?;
     let backup_id = manifest["backup_id"].as_str().context("backup id absent")?;
@@ -94,7 +142,9 @@ pub(super) async fn verify(
         result["status"] == "restored_commander_quarantined"
             && result["quarantine_marker_retained"] == true
             && result["activated"] == false
-            && result["service_connect_open"] == false,
+            && result["service_connect_open"] == false
+            && result["source_service_connect_excluded"] == 3
+            && result["source_service_connect_restored"] == false,
         "restore failed to retain closed quarantine"
     );
     let quarantine = format!("edda-restore-v1:{backup_id}\n").into_bytes();
@@ -249,6 +299,7 @@ pub(super) async fn verify(
         json!({"status":"verified","restored_records":source.processed_through,
         "checkpoint_bytes_preserved":true,"raw_artifacts_preserved":true,
         "closed_target_roles":roles.len(),"service_logins_copied":false,
+        "source_service_connect_excluded":3,"source_database_acl_preserved":true,
         "quarantine_verified":true,"explicit_physical_rebind_verified":true,
         "post_restore_synthetic_delta_applied_once":true,"services_activated":false}),
     )

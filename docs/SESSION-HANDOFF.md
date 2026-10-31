@@ -105,6 +105,22 @@ Five enrollment/audit cases, four boundary review cases, actual CLI acceptance
 and scoped strict Clippy pass. This is the prerequisite for an explicit audited
 service-CONNECT backup capture path; default backup refusal is unchanged.
 
+The [explicit source service-CONNECT capture path](BACKUP-SERVICE-CONNECT.md)
+is now implemented. A bounded version1 private authorization document declares
+existing login/capability identities and the exact profile. Format4 permits
+only audited nondelegating source CONNECT grantees; owner/object/default-ACL
+allowlists and closed restore are unchanged. No source grants or enrollment are
+repaired, revoked or copied. Four new isolated proofs, legacy/broad/lifecycle/
+rebind regressions, synthetic recovery, two document-boundary tests and strict
+Clippy pass. The fast workspace lane passed 256 ordinary tests with 209 explicit
+cases ignored, before the final private-file test was added and passed separately.
+The full 33,369-record recovery passed with exact 709,620-byte checkpoint and
+131 artifacts, three source CONNECT exclusions, unchanged source database ACL,
+ten closed target roles and exactly one post-restore delta. Private evidence:
+`.edda/results/journal-sql-service-connect-recovery-2026-10-31.json`, matching
+`.log`, `service-connect-backup-regression-2026-10-31.log` and
+`service-connect-fast-2026-10-31.log` in the same results directory.
+
 Next substantial work remains explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined

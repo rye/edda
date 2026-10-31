@@ -1,6 +1,8 @@
 #![cfg(unix)]
 #[path = "../../edda-private-journal/tests/support/mod.rs"]
 mod private;
+#[path = "backup_commander_support/service_connect.rs"]
+mod service_connect;
 use anyhow::{Context, Result, bail, ensure};
 use edda_commander::{
     ApiAuthority, CheckpointBounds, CommanderProfile, CommanderRoles, OnlineArchive, ReceiptStage,

@@ -39,6 +39,14 @@ pub(super) async fn read_scoped(
     endpoint: &Endpoint,
     commander: Option<&CommanderRoles>,
 ) -> Result<(RoleSet, bool)> {
+    read_scoped_for_capture(db, endpoint, commander, &[]).await
+}
+pub(super) async fn read_scoped_for_capture(
+    db: &mut PgConnection,
+    endpoint: &Endpoint,
+    commander: Option<&CommanderRoles>,
+    services: &[String],
+) -> Result<(RoleSet, bool)> {
     let raw = sqlx::query_scalar("SELECT roles FROM edda_runtime.role_binding WHERE singleton")
         .fetch_one(&mut *db)
         .await?;
@@ -77,7 +85,7 @@ pub(super) async fn read_scoped(
         owner == endpoint.operator,
         "database owner must match the existing backup operator"
     );
-    audit_scoped(db, &roles, endpoint, commander).await?;
+    audit_scoped_for_capture(db, &roles, endpoint, commander, services).await?;
     Ok((roles, reader_login))
 }
 pub(super) async fn audit_objects(
@@ -92,6 +100,15 @@ pub(super) async fn audit_scoped(
     roles: &RoleSet,
     endpoint: &Endpoint,
     commander: Option<&CommanderRoles>,
+) -> Result<()> {
+    audit_scoped_for_capture(db, roles, endpoint, commander, &[]).await
+}
+async fn audit_scoped_for_capture(
+    db: &mut PgConnection,
+    roles: &RoleSet,
+    endpoint: &Endpoint,
+    commander: Option<&CommanderRoles>,
+    services: &[String],
 ) -> Result<()> {
     let mut schemas = SCHEMAS.to_vec();
     if commander.is_some() {
@@ -140,9 +157,17 @@ pub(super) async fn audit_scoped(
         !unsafe_owner,
         "backup object owner is outside the bounded role manifest"
     );
-    let unsafe_acl:bool=sqlx::query_scalar("WITH lists AS(SELECT nspacl AS acl FROM pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relacl FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT p.proacl FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION ALL SELECT t.typacl FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT defaclacl FROM pg_catalog.pg_default_acl UNION ALL SELECT datacl FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) SELECT EXISTS(SELECT 1 FROM lists l CROSS JOIN LATERAL pg_catalog.aclexplode(l.acl) a WHERE (a.grantee<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantee)=ANY($2))) OR (a.grantor<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantor)=ANY($2))))")
+    let unsafe_acl:bool=sqlx::query_scalar("WITH lists AS(SELECT nspacl AS acl FROM pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relacl FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT p.proacl FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION ALL SELECT t.typacl FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT defaclacl FROM pg_catalog.pg_default_acl) SELECT EXISTS(SELECT 1 FROM lists l CROSS JOIN LATERAL pg_catalog.aclexplode(l.acl) a WHERE (a.grantee<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantee)=ANY($2))) OR (a.grantor<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantor)=ANY($2))))")
         .bind(&schemas).bind(&allowed).fetch_one(&mut *db).await?;
     ensure!(!unsafe_acl, "backup object ACL references an unbound role");
+    // A source-only exception applies to a nondelegating CONNECT grantee,
+    // never an object owner/ACL/default ACL or a grantor. Restore uses services=[] .
+    let unsafe_connect:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_database d CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(d.datacl,pg_catalog.acldefault('d',d.datdba))) a WHERE d.datname=pg_catalog.current_database() AND ((a.grantee<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantee)=ANY($1)) AND NOT(a.privilege_type='CONNECT' AND NOT a.is_grantable AND pg_catalog.pg_get_userbyid(a.grantee)=ANY($2))) OR (a.grantor<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantor)=ANY($1)))))")
+        .bind(&allowed).bind(services).fetch_one(&mut *db).await?;
+    ensure!(
+        !unsafe_connect,
+        "backup database ACL exceeds its bound roles and explicitly audited CONNECT exclusions"
+    );
     let mut definer_owners = vec![
         roles.catalog_owner.clone(),
         roles.ingestion_owner.clone(),

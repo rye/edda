@@ -3,7 +3,6 @@ use crate::{
     store_reads,
 };
 use anyhow::{Result, bail};
-use clap::Parser;
 use edda_domain::CommanderId;
 use edda_events::Hub;
 use std::{
@@ -11,13 +10,15 @@ use std::{
     time::Duration,
 };
 pub async fn run() -> Result<()> {
-    let args = Args::parse();
+    let args: Args = edda_config::parse("edda-ingest-api")?;
     if args.speak_exploration {
         bail!(
             "Speech moved to edda-events-client. Start edda-ingest-api without --speak-exploration, then run edda-events-client --help for subscriptions and delivery actions."
         );
     }
     let credentials = Credentials::load(&args)?;
+    let companion_root = args.data_dir.join("companion");
+    let companion_collector = args.collector_id.clone();
     let tls = match (&args.tls_cert_file, &args.tls_key_file) {
         (Some(cert), Some(key)) => Some(edda_http::TlsConfig::load(
             cert,
@@ -64,7 +65,7 @@ pub async fn run() -> Result<()> {
         freshness: args
             .private_source_max_age_seconds
             .map(crate::freshness::SourceAgePolicy::new),
-        credentials,
+        credentials: credentials.clone(),
         commander_id,
         collector_id: Arc::new(args.collector_id),
         hub,
@@ -91,6 +92,11 @@ pub async fn run() -> Result<()> {
         // Close active SSE bodies instead of waiting forever for live streams.
         shutdown_sender.send_replace(true);
     });
-    http_boundary::serve(listener, router(app), network_shutdown, tls).await?;
+    let routes = router(app).merge(crate::companion::router(
+        companion_root,
+        credentials,
+        companion_collector,
+    )?);
+    http_boundary::serve(listener, routes, network_shutdown, tls).await?;
     Ok(())
 }

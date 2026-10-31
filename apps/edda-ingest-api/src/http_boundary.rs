@@ -21,15 +21,22 @@ struct UploadBoundary {
     slots: Arc<Semaphore>,
 }
 pub(super) fn upload_router(app: &App) -> Router<App> {
-    Router::new()
-        .route("/v1/collector/events", post(ingest))
-        .route_layer(middleware::from_fn_with_state(
-            UploadBoundary {
-                credential: app.credentials.collector,
-                slots: Arc::new(Semaphore::new(2)),
-            },
-            upload,
-        ))
+    protect(
+        Router::new().route("/v1/collector/events", post(ingest)),
+        app.credentials.collector,
+    )
+}
+pub(crate) fn protect<S: Clone + Send + Sync + 'static>(
+    router: Router<S>,
+    credential: Credential,
+) -> Router<S> {
+    router.route_layer(middleware::from_fn_with_state(
+        UploadBoundary {
+            credential,
+            slots: Arc::new(Semaphore::new(2)),
+        },
+        upload,
+    ))
 }
 fn reject(status: StatusCode) -> Response {
     let mut response = status.into_response();

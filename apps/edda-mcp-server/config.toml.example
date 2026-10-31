@@ -1,0 +1,6 @@
+server = "http://127.0.0.1:8733"
+token_file = "../../.edda/reader.token"
+allow_insecure_http = true
+# Optional already-configured public reader:
+# catalog_database = "edda-dev"
+# catalog_user = "edda_material_reader"

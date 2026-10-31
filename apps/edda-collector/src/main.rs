@@ -42,11 +42,17 @@ struct Args {
     /// Captured snapshot budget, 2..64 MiB; one bounded rejection report has a separate allowance.
     #[arg(long, default_value_t = 16 * 1024 * 1024)]
     max_spool_bytes: usize,
+    /// Additional JSON basenames in the game journal directory; no paths/globs.
+    #[arg(long, value_delimiter = ',')]
+    companion_files: Vec<String>,
+    /// Disable companion-file sampling for compatibility with an older server.
+    #[arg(long)]
+    no_companion_files: bool,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let args = Args::parse();
+    let args: Args = edda_config::parse("edda-collector")?;
     ensure!(args.poll_seconds > 0, "poll interval must be positive");
     ensure!(
         (2 * 1024 * 1024..=MAX_SPOOL_BYTES).contains(&args.max_spool_bytes),
@@ -146,6 +152,82 @@ async fn main() -> Result<()> {
     eprintln!("scanning journal directory for complete lines (up to 256 per capture pass)");
     let mut retry_seconds = 1;
     loop {
+        if !args.no_companion_files {
+            store.capture_companions(
+                &args.journal_dir,
+                &args.companion_files,
+                args.max_spool_bytes,
+            )?;
+            let snapshots: Vec<_> = store.state.companion_pending.values().cloned().collect();
+            let mut failed = false;
+            for snapshot in snapshots {
+                let result = tokio::select! {
+                    result = client.post(server.join("/v1/collector/files")?).bearer_auth(&token).json(&snapshot).send() => result,
+                    _ = tokio::signal::ctrl_c() => return Ok(()),
+                };
+                match result {
+                    Ok(mut response) if response.status().is_success() => {
+                        let mut bytes = Vec::new();
+                        loop {
+                            let chunk = tokio::select! {
+                                result = response.chunk() => result,
+                                _ = tokio::signal::ctrl_c() => return Ok(()),
+                            };
+                            let chunk = match chunk {
+                                Ok(Some(chunk)) => chunk,
+                                Ok(None) => break,
+                                Err(_) if args.once => anyhow::bail!(
+                                    "companion receipt interrupted; snapshot retained"
+                                ),
+                                Err(_) => {
+                                    failed = true;
+                                    break;
+                                }
+                            };
+                            ensure!(
+                                bytes.len() + chunk.len() <= 4096,
+                                "companion receipt too large"
+                            );
+                            bytes.extend_from_slice(&chunk);
+                        }
+                        if failed {
+                            break;
+                        }
+                        let receipt: serde_json::Value = serde_json::from_slice(&bytes)?;
+                        ensure!(
+                            receipt["name"].as_str() == Some(&snapshot.name)
+                                && receipt["sha256"].as_str() == Some(&snapshot.sha256),
+                            "invalid companion receipt"
+                        );
+                        store.acknowledge_companion(&snapshot.name, &snapshot.sha256)?;
+                        retry_seconds = 1;
+                        eprintln!("companion delivered: {}", snapshot.name);
+                    }
+                    Ok(response)
+                        if !response.status().is_server_error()
+                            && response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS =>
+                    {
+                        anyhow::bail!(
+                            "companion upload returned {}; pending snapshot retained; upgrade server or use --no-companion-files",
+                            response.status()
+                        )
+                    }
+                    _ => {
+                        failed = true;
+                        break;
+                    }
+                }
+            }
+            if failed {
+                ensure!(
+                    !args.once,
+                    "companion delivery unavailable; pending snapshot retained"
+                );
+                tokio::select! { _ = tokio::time::sleep(retry_delay(retry_seconds)?) => {}, _ = tokio::signal::ctrl_c() => return Ok(()) }
+                retry_seconds = (retry_seconds * 2).min(60);
+                continue;
+            }
+        }
         // Drain previously committed input before reading more journal history.
         let had_pending = !store.state.pending.is_empty();
         let captured = if had_pending {

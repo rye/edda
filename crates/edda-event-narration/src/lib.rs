@@ -197,14 +197,61 @@ fn scan_text(event: &Value) -> String {
     } else if let Some(body_type) = field(event, "BodyType") {
         text.push_str(&format!(" Body type: {body_type}."));
     }
-    text.push_str(match event.get("Landable").and_then(Value::as_bool) {
-        Some(true) => " Reported landable.",
-        Some(false) => " Reported not landable.",
-        None => " Landability not reported.",
-    });
+    if !is_ring(event) {
+        text.push_str(match event.get("Landable").and_then(Value::as_bool) {
+            Some(true) => " Reported landable.",
+            Some(false) => " Reported not landable.",
+            None => " Landability not reported.",
+        });
+    }
     // The raw event does not supply the population/reliability context needed to
     // interpret WasFootfalled=false. Do not narrate a first-footfall guarantee.
     text
+}
+
+fn is_ring(event: &Value) -> bool {
+    event
+        .get("BodyType")
+        .and_then(Value::as_str)
+        .is_some_and(|v| v.eq_ignore_ascii_case("ring"))
+        || field(event, "BodyName").is_some_and(|name| name.to_ascii_lowercase().ends_with(" ring"))
+}
+
+/// Speak numeric identifiers digit by digit; quantities keep their ordinary pronunciation.
+pub fn spoken_label(label: &str) -> String {
+    const DIGITS: [&str; 10] = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    ];
+    let mut output = String::new();
+    for c in label.chars() {
+        if c.is_ascii_digit() {
+            if !output.is_empty() && !output.ends_with(' ') {
+                output.push(' ');
+            }
+            output.push_str(DIGITS[(c as u8 - b'0') as usize]);
+            output.push(' ');
+        } else {
+            if c.is_whitespace() && output.ends_with(' ') {
+                continue;
+            }
+            output.push(c);
+        }
+    }
+    output.trim_end().to_owned()
+}
+
+pub fn speech_text(event: &Value, narration: &Narration) -> String {
+    let mut labels: Vec<_> = ["BodyName", "Body", "StarSystem", "StationName"]
+        .into_iter()
+        .filter_map(|key| field(event, key))
+        .collect();
+    labels.sort_by_key(|label| std::cmp::Reverse(label.len()));
+    labels.dedup();
+    labels
+        .into_iter()
+        .fold(narration.text.clone(), |text, label| {
+            text.replace(&label, &spoken_label(&label))
+        })
 }
 
 #[derive(Default)]
@@ -234,6 +281,18 @@ fn signal_text(event: &Value) -> String {
     }
     let mut counts: [SignalCount; 5] = std::array::from_fn(|_| SignalCount::default());
     for signal in signals {
+        // Ring DSS observations identify individual commodity hotspot categories.
+        // Keep unknown identifiers in the conservative aggregate below.
+        if event.get("event").and_then(Value::as_str) == Some("SAASignalsFound")
+            && is_ring(event)
+            && let Some(name) = hotspot_name(signal.get("Type").and_then(Value::as_str))
+        {
+            match signal.get("Count").and_then(Value::as_u64) {
+                Some(count) => text.push_str(&format!(" {name} hotspots: {count}.")),
+                None => text.push_str(&format!(" {name} hotspots: count unavailable.")),
+            }
+            continue;
+        }
         let category = match signal.get("Type").and_then(Value::as_str) {
             Some("$SAA_SignalType_Biological;") => 0,
             Some("$SAA_SignalType_Geological;") => 1,
@@ -262,6 +321,25 @@ fn signal_text(event: &Value) -> String {
         }
     }
     text
+}
+
+fn hotspot_name(kind: Option<&str>) -> Option<&'static str> {
+    Some(match kind? {
+        "Alexandrite" => "Alexandrite",
+        "Benitoite" => "Benitoite",
+        "Bromellite" => "Bromellite",
+        "Grandidierite" => "Grandidierite",
+        "LowTemperatureDiamond" => "Low temperature diamond",
+        "Monazite" => "Monazite",
+        "Musgravite" => "Musgravite",
+        "Opal" => "Void opal",
+        "Painite" => "Painite",
+        "Platinum" => "Platinum",
+        "Rhodplumsite" => "Rhodplumsite",
+        "Serendibite" => "Serendibite",
+        "Tritium" => "Tritium",
+        _ => return None,
+    })
 }
 
 fn field(event: &Value, key: &str) -> Option<String> {
@@ -532,6 +610,55 @@ mod tests {
         assert_eq!(
             text(json!({"event":"Scan", "Landable":"false"})),
             "Scan recorded. Landability not reported."
+        );
+    }
+
+    #[test]
+    fn ring_scans_omit_landability_and_hotspots_keep_names_and_counts() {
+        let scan = text(json!({"event":"Scan", "BodyName":"HIP 76875 AB 3 A Ring"}));
+        assert_eq!(scan, "Scan recorded for HIP 76875 AB 3 A Ring.");
+        assert_eq!(
+            text(json!({"event":"Scan", "BodyType":"Ring", "Landable":false})),
+            "Scan recorded. Body type: Ring."
+        );
+        assert_eq!(
+            text(
+                json!({"event":"SAASignalsFound", "BodyName":"HIP 76875 AB 3 A Ring", "Signals":[
+                    {"Type":"Benitoite", "Count":2}, {"Type":"Musgravite", "Count":4},
+                    {"Type":"Monazite", "Count":1}, {"Type":"Future", "Count":3}
+                ]})
+            ),
+            "Body signals recorded for HIP 76875 AB 3 A Ring. Benitoite hotspots: 2. Musgravite hotspots: 4. Monazite hotspots: 1. Other reported signals: 3."
+        );
+        assert_eq!(
+            text(
+                json!({"event":"SAASignalsFound", "BodyName":"Example A Ring", "Signals":[
+                    {"Type":"Opal", "Count":-1}
+                ]})
+            ),
+            "Body signals recorded for Example A Ring. Void opal hotspots: count unavailable."
+        );
+    }
+
+    #[test]
+    fn speech_spells_identifiers_without_changing_display_or_quantities() {
+        let event = json!({"event":"SAASignalsFound", "BodyName":"HIP 76875 AB 3 A Ring", "Signals":[
+            {"Type":"Musgravite", "Count":12}
+        ]});
+        let narration = narrate(&event).unwrap();
+        assert!(narration.text.contains("HIP 76875 AB 3 A Ring"));
+        assert_eq!(
+            speech_text(&event, &narration),
+            "Body signals recorded for HIP seven six eight seven five AB three A Ring. Musgravite hotspots: 12."
+        );
+        assert_eq!(
+            spoken_label("Sector c01-17"),
+            "Sector c zero one - one seven"
+        );
+        let bounty = json!({"event":"Bounty", "TotalReward":12345});
+        assert_eq!(
+            speech_text(&bounty, &narrate(&bounty).unwrap()),
+            "Bounty voucher awarded: 12345 credits."
         );
     }
 

@@ -13,6 +13,9 @@ impl Bridge {
         self.get_response(path).await
     }
     pub(crate) async fn get_response(&self, path: &str) -> Result<Value> {
+        self.get_response_limit(path, MAX_HTTP_BYTES).await
+    }
+    pub(crate) async fn get_response_limit(&self, path: &str, limit: usize) -> Result<Value> {
         let url = self.base.join(path)?;
         let mut response = self
             .http
@@ -28,9 +31,7 @@ impl Bridge {
             response.status()
         );
         ensure!(
-            response
-                .content_length()
-                .is_none_or(|n| n <= MAX_HTTP_BYTES as u64),
+            response.content_length().is_none_or(|n| n <= limit as u64),
             "server response exceeds limit"
         );
         let mut bytes = Vec::new();
@@ -40,7 +41,7 @@ impl Bridge {
             .context("server response interrupted")?
         {
             ensure!(
-                bytes.len() + chunk.len() <= MAX_HTTP_BYTES,
+                bytes.len() + chunk.len() <= limit,
                 "server response exceeds limit"
             );
             bytes.extend_from_slice(&chunk);

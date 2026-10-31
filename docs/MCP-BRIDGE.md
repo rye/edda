@@ -46,6 +46,7 @@ new default startup refuses shared collector/reader credentials.
 | `get_commander_context` | none | Last confirmed system/address/coordinates, source/receipt ages and synchronization ([read schema 2](PRIVATE-READ-CONTRACTS.md)) |
 | `get_material_inventory` | none | Engineering counts, category completeness and separate category source/receipt evidence ([schema 2](INVENTORY-PROVENANCE.md)) |
 | `get_body_context` | none | Private approach/arrival/landing or last-scan context, scoped decimal-string body identity, dated signal counts and explicit unknown selection/receipt/public enrichment |
+| `get_game_file` | `name`, optional `field`, `offset`, `limit` | Latest private game companion snapshot, including market prices/cargo/status; bounded array pages and capture/receipt metadata ([capture guide](COMPANION-FILES.md)) |
 | `get_exploration_opportunities` | none | Up to 100 private biological candidates, evidence timestamps and uncertainty |
 | `wait_for_events` | `types`, optional `timeout_seconds` and `max_events` | One bounded, caller-initiated live event wait; compact confirmations only |
 | `search_bodies` | `material`, filters, optional `radius_ly`, `limit`, one of `center_ly`/`center_system_address`/`center_system_name`, `request_hydration` | Retained composition candidates, public center resolution, provenance, partial coverage and optional background-demand receipt |
@@ -57,8 +58,9 @@ Pure lookups carry read-only hints. `search_bodies` conservatively declares a
 side effect: when an operator configures demand admission, it submits bounded
 background intent after obtaining the query result. Its SQL remains SELECT-only;
 it cannot write commander state or public catalog tables. No query downloads
-sources or starts upstream scans. Unsupported farming-site/market/route tools
-are not advertised. Old confirmed positions keep their original timestamps;
+sources or starts upstream scans. Farming-site search, public-market search and
+route optimization remain unsupported; companion-file reads expose captured
+game data only. Old confirmed positions keep their original timestamps;
 a recent receipt is not a recent in-game observation.
 
 `get_system` accepts exactly one selector. Names are exact case-insensitive
@@ -200,7 +202,7 @@ cargo build -p edda-mcp-server
 cargo test -p edda-mcp-server --test bridge_protocol
 ```
 
-The Rust proof starts an isolated synthetic HTTP/SSE server and real MCP subprocess. It checks initialization, all nine tools and object schemas, current side-effect hints, authenticated calls, exact unsigned identifier and source timestamp preservation, body/inventory/opportunity privacy views, fragmented SSE cutoff/replay/dedup, raw-chat exclusion, bounded timeout/lag and unsupported-tool rejection. It also verifies redirect refusal and HTTP/frame/result size limits. It uses temporary credentials and does not access live journals, restart the development server, change host configuration or play audio. [Rust verification parity](RUST-VERIFICATION.md) maps every retired Python assertion.
+The Rust proof starts an isolated synthetic HTTP/SSE server and real MCP subprocess. It checks initialization, all ten tools and object schemas, current side-effect hints, authenticated calls, exact unsigned identifier and source timestamp preservation, body/inventory/opportunity privacy views, fragmented SSE cutoff/replay/dedup, raw-chat exclusion, bounded timeout/lag and unsupported-tool rejection. Companion-file reads additionally verify market-row pagination and exact unsigned market identifiers. It also verifies redirect refusal and HTTP/frame/result size limits. It uses temporary credentials and does not access live journals, restart the development server, change host configuration or play audio. [Rust verification parity](RUST-VERIFICATION.md) maps every retired Python assertion.
 
 An explicit live mode performs the same MCP initialization/tool discovery, reads the running server's confirmed context, then waits at most ten seconds for newly arriving `Disembark`, `Embark`, `Scan`, `FSSBodySignals`, `Docked` or `Touchdown` confirmations:
 

@@ -2,3 +2,4 @@
 /.edda/
 *.token
 __pycache__/
+config.toml

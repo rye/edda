@@ -16,7 +16,8 @@ use tokio::{
 };
 
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
-pub const TOOLS: [&str; 9] = [
+pub const TOOLS: [&str; 10] = [
+    "get_game_file",
     "get_commander_context",
     "get_material_inventory",
     "get_body_context",
@@ -303,7 +304,7 @@ pub fn validate_discovery(value: &Value) -> Result<()> {
     expected.sort_unstable();
     ensure!(
         names == expected,
-        "MCP tool inventory differs from the nine-tool contract"
+        "MCP tool inventory differs from the ten-tool contract"
     );
     for tool in tools {
         let search = tool["name"] == "search_bodies";
@@ -372,7 +373,7 @@ pub fn summary(context: &Value, wait: &Value) -> Result<Value> {
         .as_str()
         .filter(|v| ["deadline", "limit", "lagged", "disconnected"].contains(v))
         .context("event wait returned an unknown stop reason")?;
-    let result = json!({"status":"passed","tools":9,"context":{"system_name":text(&location["system_name"],128),"system_address":address(&location["system_address"]),"processed_through":context["processed_through"].as_u64(),"location_observed_at":timestamp(&location["observed_at"]),"transport_gap":context["transport_gap"].as_bool()},"wait":{"after_sequence":wait["after_sequence"].as_u64(),"events":events.iter().map(|event|json!({"kind":text(&event["kind"],64),"summary":text(&event["summary"],512),"sequence":event["sequence"].as_u64(),"observed_at":timestamp(&event["observed_at"])})).collect::<Vec<_>>(),"stop_reason":stop,"dropped":wait["dropped"].as_u64()}});
+    let result = json!({"status":"passed","tools":TOOLS.len(),"context":{"system_name":text(&location["system_name"],128),"system_address":address(&location["system_address"]),"processed_through":context["processed_through"].as_u64(),"location_observed_at":timestamp(&location["observed_at"]),"transport_gap":context["transport_gap"].as_bool()},"wait":{"after_sequence":wait["after_sequence"].as_u64(),"events":events.iter().map(|event|json!({"kind":text(&event["kind"],64),"summary":text(&event["summary"],512),"sequence":event["sequence"].as_u64(),"observed_at":timestamp(&event["observed_at"])})).collect::<Vec<_>>(),"stop_reason":stop,"dropped":wait["dropped"].as_u64()}});
     ensure!(
         serde_json::to_vec(&result)?.len() <= 32768,
         "maintenance summary exceeds output limit"

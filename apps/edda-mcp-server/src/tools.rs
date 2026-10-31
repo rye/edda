@@ -33,6 +33,42 @@ fn json_result(result: Result<Value>) -> Result<CallToolResult, McpError> {
 #[tool_router]
 impl Bridge {
     #[tool(
+        description = "Read a privately captured game companion file, such as Market.json (station prices, stock/demand), Cargo.json, Status.json or NavRoute.json. Returns the latest observed snapshot with source contents and capture/receipt metadata. Check the game's timestamp and station/system: a newly received file may be old. Arrays are paged; use field, offset and limit to narrow large results. No historical completeness or profit/route recommendation is implied.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn get_game_file(
+        &self,
+        Parameters(args): Parameters<crate::game_file::Args>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let operation = async {
+            ensure!(
+                edda_journal_protocol::valid_companion_name(&args.name),
+                "invalid game filename"
+            );
+            let _permit = self
+                .slots
+                .clone()
+                .try_acquire_owned()
+                .context("too many concurrent bridge calls")?;
+            let source = self
+                .get_response_limit(
+                    &format!("/v1/commander/files/{}", args.name),
+                    edda_journal_protocol::MAX_BATCH_BYTES,
+                )
+                .await?;
+            crate::game_file::view(source, &args)
+        };
+        json_result(
+            tokio::select! { _ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9), operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("game file deadline exceeded"))) },
+        )
+    }
+    #[tool(
         description = "Look up a public reported system by exact address, exact name or provider key. Ambiguous names return alternatives and are never silently resolved. Returns selected public coordinate evidence, bounded body identities and source-relative coverage; no commander/target inference or source download.",
         annotations(
             read_only_hint = true,

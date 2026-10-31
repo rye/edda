@@ -7,6 +7,51 @@ pub const MAX_RECORD_BYTES: usize = 1024 * 1024;
 pub const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_BATCH_RECORDS: usize = 256;
 
+pub const COMPANION_FILES: &[&str] = &[
+    "Status.json",
+    "Cargo.json",
+    "Market.json",
+    "Outfitting.json",
+    "Shipyard.json",
+    "ModulesInfo.json",
+    "NavRoute.json",
+    "Backpack.json",
+    "ShipLocker.json",
+    "FCMaterials.json",
+];
+
+pub fn valid_companion_name(name: &str) -> bool {
+    name.len() <= 64
+        && name.ends_with(".json")
+        && name.len() > 5
+        && name[..name.len() - 5]
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+/// A sampled file, separate from journal events and their ordered stream.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CompanionSnapshot {
+    pub schema_version: u32,
+    pub collector_id: String,
+    pub name: String,
+    pub captured_at_unix: u64,
+    /// Exact UTF-8 file contents, including formatting and trailing whitespace.
+    pub content: String,
+    pub sha256: String,
+}
+
+impl CompanionSnapshot {
+    pub fn valid(&self) -> bool {
+        self.schema_version == 1
+            && valid_companion_name(&self.name)
+            && self.content.len() <= MAX_RECORD_BYTES
+            && self.sha256 == format!("{:x}", Sha256::digest(self.content.as_bytes()))
+            && serde_json::from_str::<serde_json::Value>(&self.content).is_ok_and(|v| v.is_object())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JournalBatch {
     pub schema_version: u32,

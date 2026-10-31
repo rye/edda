@@ -194,7 +194,7 @@ impl Store {
         Ok(captured)
     }
 }
-fn open_journal(path: &Path) -> Result<File> {
+pub(super) fn open_journal(path: &Path) -> Result<File> {
     ensure!(
         fs::symlink_metadata(path)?.is_file(),
         "journal source must be a regular file; cursors preserved"

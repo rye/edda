@@ -25,7 +25,7 @@ struct Args {
     token_file: PathBuf,
     #[arg(
         long,
-        default_value = "Bounty,CommitCrime,Touchdown,Docked,FSDJump,Disembark,Embark,LaunchSRV,DockSRV,Scan,FSSDiscoveryScan,FSSBodySignals,FSSAllBodiesFound,SAAScanComplete,ScanOrganic",
+        default_value = "Bounty,CommitCrime,Touchdown,Docked,FSDJump,LaunchSRV,DockSRV,Scan,FSSDiscoveryScan,FSSBodySignals,FSSAllBodiesFound,SAAScanComplete,SAASignalsFound,ScanOrganic",
         value_delimiter = ','
     )]
     events: Vec<String>,
@@ -102,7 +102,10 @@ fn derived(
     Some(Utterance {
         eligibility_key: Some(id.clone()),
         id,
-        text: safe_text(&text),
+        text: safe_text(&text.replace(
+            &opportunity.body_name,
+            &edda_event_narration::spoken_label(&opportunity.body_name),
+        )),
         observed_at_unix: observed,
     })
 }
@@ -221,7 +224,10 @@ impl Session {
                         {
                             audio.offer(Utterance {
                                 id: event.id,
-                                text,
+                                text: safe_text(&edda_event_narration::speech_text(
+                                    &event.payload,
+                                    &narration,
+                                )),
                                 observed_at_unix: observed,
                                 eligibility_key: None,
                             });
@@ -372,7 +378,7 @@ async fn connection(
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let args = Args::parse();
+    let args: Args = edda_config::parse("edda-events-client")?;
     ensure!(
         !args.events.is_empty() && args.events.len() <= 64,
         "subscribe to 1–64 event kinds"
@@ -495,7 +501,7 @@ mod tests {
     }
 }
 #[test]
-fn default_subscriptions_include_vehicle_and_on_foot_transitions() {
+fn default_subscriptions_include_hotspots_but_omit_embark_and_disembark() {
     let args = Args::try_parse_from([
         "edda-events-client",
         "--server",
@@ -504,8 +510,11 @@ fn default_subscriptions_include_vehicle_and_on_foot_transitions() {
         "synthetic.token",
     ])
     .unwrap();
-    for kind in ["Disembark", "Embark", "LaunchSRV", "DockSRV"] {
+    for kind in ["LaunchSRV", "DockSRV", "SAASignalsFound"] {
         assert!(args.events.iter().any(|subscribed| subscribed == kind));
+    }
+    for kind in ["Disembark", "Embark"] {
+        assert!(!args.events.iter().any(|subscribed| subscribed == kind));
     }
     assert!(!args.speak);
     let explicit = Args::try_parse_from([

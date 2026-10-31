@@ -1,0 +1,110 @@
+# Game companion files and local configuration
+
+The collector samples the game-generated JSON files in the configured journal
+directory as well as tailing `Journal.*.log`. The default companion files are
+`Market.json`, `Cargo.json`, `Status.json`, `Outfitting.json`, `Shipyard.json`,
+`ModulesInfo.json`, `NavRoute.json`, `Backpack.json`, `ShipLocker.json`, and
+`FCMaterials.json`. This follows the game's
+[journal/file interface](https://hosting.zaonce.net/community/journal/v37/Journal_Manual_v37.pdf).
+Missing files are normal. No other filesystem directories are scanned.
+`companion_files` can add up to sixteen JSON basenames for future game files.
+
+Snapshots contain exact UTF-8 contents, a SHA-256 digest, source basename and
+collector capture time. Capture time does not establish when the game last
+updated a file; use the timestamp inside its contents. Stale market files can
+belong to a previous station. Parse validity does not establish semantic currency.
+Each file is at most 1 MiB. Partial JSON and files changing during the read are
+retried on a later poll. Files must be regular files; Unix opens reject symlinks.
+
+Changed observations enter the existing durable collector spool before upload.
+They have separate receipts and do not consume journal sequences, change journal
+identities, or enter material-inventory reduction. An unsent observation is kept
+until its matching receipt arrives; later changes are sampled after that. Queue
+and journal records share `max_spool_bytes`. Preserve collector state across updates.
+Pause/rejection gates apply to both transports. `--once` sends available snapshots
+and complete journal lines, then exits. Older servers require
+`--no-companion-files` until upgraded; pending snapshots remain retained.
+
+The API stores **only the latest received version per filename**, atomically,
+under `<data_dir>/companion/`, separately from journal history. It retains up to
+64 filenames. Snapshot backup/restore is not included in the existing journal/SQL
+backup commands; copy this separate directory with the service stopped if needed.
+Polling and overwrites cannot recover every intermediate game update or changes
+made during an outage. This is observed current-file capture, not a complete
+historical market feed. Trade analysis and public-market enrichment remain separate.
+If a source disappears or contains a partial rewrite, the last received snapshot
+remains available; it must not be treated as proof the file is still present.
+
+Collector credentials authorize `POST /v1/collector/files`; independent reader
+credentials authorize `GET /v1/commander/files/Market.json` (or another basename).
+Reads return the original snapshot plus server receipt time. Missing observations
+return 404. Reader credentials cannot upload; collector credentials cannot read.
+The MCP bridge exposes `get_game_file` with a basename, optional top-level `field`
+(for example `Items`), and `offset`/`limit` for bounded array pages. It preserves
+station/system identifiers and file timestamps in the default response.
+HTTP retains the existing explicit development-only client opt-in; HTTPS remains
+the collector default. Snapshot content stays private and is not published publicly.
+
+## Configuration
+
+The collector, ingestion API, event client and MCP server automatically read
+`config.toml` in the current directory if present, otherwise
+`apps/<crate-name>/config.toml`. `--config PATH` selects an explicit file.
+Each has a committed `config.toml.example` beside its manifest. Copy the example
+and edit it once. Local `config.toml` files and token files are ignored by Git.
+
+Keys use existing CLI names with underscores. CLI values override file values;
+built-in defaults apply last. Unknown keys and invalid TOML fail before startup.
+Paths in TOML are relative to the config file, while CLI paths are relative to
+the working directory. Use absolute Windows paths in single-quoted TOML strings.
+Shell variables such as `$env:USERPROFILE`, `%LOCALAPPDATA%` and `~` are not expanded.
+Credentials remain in separate token files; TOML stores their paths only.
+
+From the repository root, after copying/editing the examples:
+
+```sh
+cargo run -p edda-ingest-api
+cargo run -p edda-events-client
+cargo run -p edda-mcp-server
+```
+
+Use separate terminals for the API and event client. MCP normally runs under its
+host. Existing shell launchers still pass their explicit defaults; direct crate
+launch is the simplest way to use TOML without launcher overrides.
+
+## Gaspra
+
+Clone this repository once on Gaspra, with Rust and the Visual Studio C++ build
+tools installed. Copy `apps/edda-collector/config.toml.example` to
+`apps/edda-collector/config.toml`. Edit the Mac address, Windows username and
+**existing** state/token locations. Do not create a new collector identity or
+delete its state. The Mac API must be upgraded/restarted before snapshot uploads.
+
+Run from the repository root in PowerShell:
+
+```powershell
+cargo run --release -p edda-collector
+```
+
+For later updates, stop the collector with Ctrl-C, then:
+
+```powershell
+git pull --ff-only
+cargo run --release -p edda-collector
+```
+
+Git leaves the ignored config and existing state/token files in place. Cargo
+rebuilds as needed. Native Windows build, filesystem durability and live LAN
+acceptance must still be verified on Gaspra; Mac tests do not establish those.
+
+## Isolated verification
+
+```sh
+cargo build -p edda-collector -p edda-ingest-api --bins
+python3 scripts/check-companion-files.py --bin-dir /actual/cargo/target/debug
+```
+
+The script creates synthetic files/credentials and ephemeral local services in a
+temporary directory. It checks all ten companion files, exact bytes, TOML paths,
+CLI overrides, deduplication, API/collector restart, partial rewrites and unchanged
+journal history. It never reads the live game directory or restarts live services.

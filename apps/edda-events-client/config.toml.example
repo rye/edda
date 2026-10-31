@@ -1,0 +1,7 @@
+server = "http://127.0.0.1:8733"
+token_file = "../../.edda/reader.token"
+state_dir = "../../.edda/events-client"
+allow_insecure_http = true
+speak = true
+# Omit events to use defaults, including hotspot reports and excluding embark/disembark.
+# events = ["Docked", "FSDJump", "SAASignalsFound"]

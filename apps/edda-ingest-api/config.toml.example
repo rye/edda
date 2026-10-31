@@ -1,0 +1,9 @@
+# Paths relative to this file. Keep the existing archive and collector token.
+bind = "0.0.0.0:8733"
+data_dir = "../../.edda/server"
+token_file = "../../.edda/collector.token"
+reader_token_file = "../../.edda/reader.token"
+collector_id = "game-pc"
+# Optional direct TLS; configure matching trusted hostname on Gaspra:
+# tls_cert_file = "../../.edda/server-cert.pem"
+# tls_key_file = "../../.edda/server-key.pem"

@@ -1,5 +1,18 @@
 # Edda journal collector
 
+For normal use, copy `config.toml.example` to ignored `config.toml` in this
+directory, set the Mac address and existing Windows paths, then run from the
+repository root:
+
+```powershell
+cargo run --release -p edda-collector
+```
+
+The collector also captures the game's companion JSON files, including market
+prices, cargo and cockpit status. See [configuration, snapshot semantics and
+Gaspra updates](../../docs/COMPANION-FILES.md). Upgrade the API before enabling
+snapshot uploads; older APIs require `--no-companion-files` temporarily.
+
 The collector forwards complete source lines without parsing game events. It has no catalog, database, source-dump, or spatial-index dependencies. Journal JSON is carried unchanged inside a versioned transport envelope shared with the server.
 
 Build on the Windows PC with Rust installed:

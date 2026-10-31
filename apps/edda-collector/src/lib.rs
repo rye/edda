@@ -13,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
+mod companion;
 
 pub const MAX_SPOOL_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES: usize = MAX_SPOOL_BYTES + 64 * 1024;
@@ -112,6 +113,10 @@ pub struct State {
     next_sequence: u64,
     files: BTreeMap<String, Checkpoint>,
     pub pending: Vec<JournalRecord>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub companion_pending: BTreeMap<String, edda_journal_protocol::CompanionSnapshot>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    companion_hashes: BTreeMap<String, String>,
     #[serde(default)]
     rejection: Option<RejectionReport>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -177,6 +182,8 @@ impl Default for State {
             next_sequence: 1,
             files: BTreeMap::new(),
             pending: Vec::new(),
+            companion_pending: BTreeMap::new(),
+            companion_hashes: BTreeMap::new(),
             rejection: None,
             paused: false,
         }

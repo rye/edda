@@ -1,11 +1,10 @@
 use crate::{Bridge, catalog, config::Args, http, hydration};
 use anyhow::{Context, Result, ensure};
-use clap::Parser;
 use rmcp::{ServiceExt, transport::stdio};
 use std::{fs::File, io::Read, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 pub async fn run() -> Result<()> {
-    let args = Args::parse();
+    let args: Args = edda_config::parse("edda-mcp-server")?;
     let base = reqwest::Url::parse(&args.server).context("invalid server URL")?;
     ensure!(
         base.username().is_empty()

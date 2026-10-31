@@ -51,6 +51,9 @@ Edda does not automate flight or provide jump-route planning.
 
 ## Status
 
+The collector also supports [private game companion snapshots and local TOML
+configuration](docs/COMPANION-FILES.md), with per-crate examples and Gaspra setup.
+
 The [31 October local acceptance checkpoint](docs/OPERATIONS-CHECKPOINT.md)
 records a verified 33,369-record real journal replay, current verification lanes,
 Windows source/build preparation and remaining deployment prerequisites. The

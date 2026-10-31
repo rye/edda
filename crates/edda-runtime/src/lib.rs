@@ -7,7 +7,7 @@ use sqlx::{Connection, PgConnection, Row};
 mod commander_roles;
 mod roles;
 pub use commander_roles::{
-    CommanderCapability, audit_commander_profile, authorize_commander_login,
+    CommanderCapability, audit_commander_login, audit_commander_profile, authorize_commander_login,
     configure_commander_profile, verify_commander_service,
 };
 pub use roles::{

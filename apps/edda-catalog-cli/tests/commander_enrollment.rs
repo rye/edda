@@ -13,6 +13,15 @@ async fn enroll(
     login: &str,
     profile: uuid::Uuid,
 ) -> Result<Output> {
+    login_operation(cluster, database, login, profile, "authorize-login").await
+}
+async fn login_operation(
+    cluster: &IsolatedPostgres,
+    database: &edda_test_support::IsolatedDatabase,
+    login: &str,
+    profile: uuid::Uuid,
+    operation: &str,
+) -> Result<Output> {
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_edda-catalog-cli"));
     command
         .env_clear()
@@ -24,7 +33,7 @@ async fn enroll(
             database.name(),
             "runtime",
             "commander",
-            "authorize-login",
+            operation,
             "--login",
             login,
             "--capability",
@@ -70,6 +79,31 @@ async fn rust_cli_enrolls_only_the_requested_private_scope_and_rejects_a_stale_p
             && value["connect_grants_changed"] == false
             && value["services_started"] == false
     );
+    let audited = login_operation(&cluster, &database, &login, profile_id, "audit-login").await?;
+    ensure!(
+        audited.status.success(),
+        "Rust read-only login audit CLI failed"
+    );
+    let audit: Value = serde_json::from_slice(&audited.stdout)?;
+    ensure!(
+        audit["status"] == "commander_login_audited"
+            && audit["mutations_performed"] == false
+            && audit["credentials_read"] == false
+            && audit["services_started"] == false
+    );
+    let missing = format!("{}_absent_login", database.name());
+    ensure!(
+        !login_operation(&cluster, &database, &missing, profile_id, "audit-login")
+            .await?
+            .status
+            .success()
+    );
+    let created: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=$1)")
+            .bind(&missing)
+            .fetch_one(&mut db)
+            .await?;
+    ensure!(!created, "audit CLI created a missing login");
     let mut interest = PgConnection::connect_with(&database.options().username(&login)).await?;
     edda_runtime::verify_commander_service(&mut interest, CommanderCapability::Interest).await?;
     ensure!(

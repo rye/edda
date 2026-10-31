@@ -33,6 +33,15 @@ pub enum Command {
         #[arg(long)]
         expected_profile_id: String,
     },
+    /// Audit existing enrollment without changing a role, grant, password or CONNECT.
+    AuditLogin {
+        #[arg(long)]
+        login: String,
+        #[arg(long, value_enum)]
+        capability: crate::CommanderCapability,
+        #[arg(long)]
+        expected_profile_id: String,
+    },
     /// Explicitly prepare a legacy archive for the optional SQL API backend.
     PrepareApi {
         #[arg(long)]
@@ -104,6 +113,19 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
             crate::configure_commander_profile(db, &profile, &roles).await
         }
         Command::Audit => crate::audit_commander_profile(db).await,
+        Command::AuditLogin {
+            login,
+            capability,
+            expected_profile_id,
+        } => {
+            crate::audit_commander_login(
+                db,
+                &login,
+                capability,
+                uuid::Uuid::parse_str(&expected_profile_id)?,
+            )
+            .await
+        }
         Command::AuthorizeLogin {
             login,
             capability,

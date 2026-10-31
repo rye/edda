@@ -63,3 +63,32 @@ cargo test -p edda-ingest-api --test sql_process -- --include-ignored
 These are local Unix/PostgreSQL proofs with generated identities and synthetic
 data. They do not establish production authentication, remote PostgreSQL/TLS,
 Windows ACLs, or a live credential migration.
+
+## Read-only existing-login audit
+
+```sh
+cargo run --quiet -p edda-catalog-cli -- runtime commander audit-login \
+  --login edda_private_reader_service --capability reader \
+  --expected-profile-id PROFILE_UUID
+```
+
+`audit_commander_login` and the CLI verify an existing login; they never create a
+missing role, add membership, repair a grant, change a password/default or open
+CONNECT. The output reports `commander_login_audited`, the exact configured
+profile/capability and `mutations_performed=false`, without reading credentials.
+The identity, foreign-dependency, persisted-default, owner and effective-grant
+checks are shared with enrollment. A login must already inherit exactly the
+selected bound capability and must not itself be a shared capability. Missing,
+misdeclared, elevated, unrelated, unsafe or stale-profile input is refused.
+
+Current and session operator authority are required. Lock ordering remains
+public-runtime then private-profile. Raw caller BEGIN is refused; SQLx-owned
+outer work remains controlled by its caller. The audit does not stop services,
+select an authority, grant backup exceptions or change the default backup ACL
+refusal. Explicit source-service CONNECT capture is a separate workflow.
+
+Five owned enrollment/audit tests, four enrollment boundary reviews, the actual
+Rust CLI case and scoped strict Clippy pass. They cover exact no-mutation
+metadata comparisons, all three scopes, missing/misdeclared roles, unsafe CREATE
+and persisted settings, unprivileged callers and caller rollback. Private log:
+`.edda/results/commander-login-audit-runtime-2026-10-31.log`.

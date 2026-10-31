@@ -249,6 +249,159 @@ pub async fn audit_commander_profile(db: &mut PgConnection) -> Result<Value> {
         }
     }
 }
+async fn login_context(
+    db: &mut PgConnection,
+    login: &str,
+    expected_profile_id: uuid::Uuid,
+) -> Result<(CommanderRoles, Value)> {
+    sqlx::query("SET LOCAL statement_timeout='5s'")
+        .execute(&mut *db)
+        .await?;
+    sqlx::query("SET LOCAL lock_timeout='2s'")
+        .execute(&mut *db)
+        .await?;
+    operator(db).await?;
+    // Keep the same public-runtime -> private-profile lock order as backup.
+    sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781940::pg_catalog.int8)")
+        .execute(&mut *db)
+        .await?;
+    sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781943::pg_catalog.int8)")
+        .execute(&mut *db)
+        .await?;
+    let (roles, value) = binding(db).await?;
+    ensure!(
+        value["profile_id"] == expected_profile_id.to_string(),
+        "commander enrollment profile changed"
+    );
+    ensure!(
+        value["physical_rebind_pending"] != true,
+        "commander enrollment refuses unfinished physical rebind"
+    );
+    ensure!(
+        !roles.names().contains(&login),
+        "commander login must be distinct from every private owner/capability"
+    );
+    let public_binding: bool = sqlx::query_scalar(
+        "SELECT pg_catalog.to_regclass('edda_runtime.role_binding') IS NOT NULL",
+    )
+    .fetch_one(&mut *db)
+    .await?;
+    if public_binding {
+        let public: Option<Value> =
+            sqlx::query_scalar("SELECT roles FROM edda_runtime.role_binding WHERE singleton")
+                .fetch_optional(&mut *db)
+                .await?;
+        if let Some(public) = public {
+            let public: crate::RoleSet = serde_json::from_value(public)?;
+            ensure!(
+                !public.names().iter().any(|role| role == login),
+                "commander login must be distinct from public service identities"
+            );
+        }
+    }
+    // Audit before any role mutation. Existing unsafe grants are refused,
+    // rather than repaired by enrollment.
+    owners(db, &roles).await?;
+    for capability in [
+        CommanderCapability::Ingest,
+        CommanderCapability::Reader,
+        CommanderCapability::Interest,
+    ] {
+        ensure!(
+            safe_role(db, capability.role(&roles), false, false).await?,
+            "bound commander capability is missing"
+        );
+        audit_capability(db, capability.role(&roles), capability, &roles).await?;
+    }
+    Ok((roles, value))
+}
+async fn existing_login_identity(db: &mut PgConnection, login: &str) -> Result<bool> {
+    let old=sqlx::query("SELECT oid,rolcanlogin,rolinherit,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_catalog.pg_roles WHERE rolname=$1").bind(login).fetch_optional(&mut *db).await?;
+    if let Some(old) = old {
+        ensure!(
+            old.get::<bool, _>("rolcanlogin")
+                && old.get::<bool, _>("rolinherit")
+                && ![
+                    "rolsuper",
+                    "rolcreatedb",
+                    "rolcreaterole",
+                    "rolreplication",
+                    "rolbypassrls"
+                ]
+                .iter()
+                .any(|key| old.get::<bool, _>(*key)),
+            "existing commander login is not a restricted inheriting login"
+        );
+        let oid = old.get::<sqlx::postgres::types::Oid, _>("oid");
+        let incoming: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members WHERE roleid=$1)",
+        )
+        .bind(oid)
+        .fetch_one(&mut *db)
+        .await?;
+        ensure!(
+            !incoming,
+            "commander login cannot itself be a shared capability"
+        );
+        // Shared database/tablespace ACL dependencies use dbid=0 too.
+        // Permit only this database's ordinary ACL dependency; its exact
+        // privileges are separately checked by the capability audit.
+        let foreign:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_shdepend d WHERE d.refclassid='pg_catalog.pg_authid'::pg_catalog.regclass AND d.refobjid=$1 AND ((d.dbid<>0 AND d.dbid<>(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())) OR (d.dbid=0 AND NOT(d.classid='pg_catalog.pg_database'::pg_catalog.regclass AND d.objid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND d.deptype='a'))))").bind(oid).fetch_one(&mut *db).await?;
+        ensure!(
+            !foreign,
+            "commander login has capabilities or ownership outside this database"
+        );
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+async fn login_defaults(db: &mut PgConnection, login: &str) -> Result<()> {
+    // Cold connections apply persisted defaults before startup audits.
+    // Include database-wide defaults for new logins, inspect names/contexts
+    // only, and never print a configuration value.
+    let unsafe_defaults:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_db_role_setting d CROSS JOIN LATERAL pg_catalog.unnest(d.setconfig) AS config(value) LEFT JOIN pg_catalog.pg_settings s ON pg_catalog.lower(s.name)=pg_catalog.lower(pg_catalog.split_part(config.value,'=',1)) WHERE d.setrole IN (0,(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$1)) AND d.setdatabase IN (0,(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())) AND s.context IS DISTINCT FROM 'user')").bind(login).fetch_one(&mut *db).await?;
+    ensure!(
+        !unsafe_defaults,
+        "commander login has privileged or unknown persisted configuration"
+    );
+    Ok(())
+}
+
+/// Read-only operator audit of an existing enrolled login. No role, membership,
+/// password, CONNECT grant or stored role default is created or repaired.
+pub async fn audit_commander_login(
+    db: &mut PgConnection,
+    login: &str,
+    cap: CommanderCapability,
+    expected_profile_id: uuid::Uuid,
+) -> Result<Value> {
+    crate::identifier(login)?;
+    let mut tx = metadata_scope(db).await?;
+    let result=async {
+        let (roles,_)=login_context(&mut tx,login,expected_profile_id).await?;
+        ensure!(existing_login_identity(&mut tx,login).await?,"existing commander login required; audit never creates enrollment");
+        login_defaults(&mut tx,login).await?;
+        audit_capability(&mut tx,login,cap,&roles).await?;
+        let inherits:bool=sqlx::query_scalar("SELECT pg_catalog.pg_has_role($1,$2,'USAGE')")
+            .bind(login).bind(cap.role(&roles)).fetch_one(&mut *tx).await?;
+        ensure!(inherits,"commander login must already inherit its selected capability");
+        Ok::<_,anyhow::Error>(json!({"status":"commander_login_audited","login":login,"capability":cap,
+            "profile_id":expected_profile_id,"mutations_performed":false,"connect_grants_changed":false,
+            "credentials_read":false,"services_started":false}))
+    }.await;
+    match result {
+        Ok(value) => {
+            tx.commit().await?;
+            Ok(value)
+        }
+        Err(error) => {
+            tx.rollback().await?;
+            Err(error)
+        }
+    }
+}
+
 /// Enroll one distinct SQL login into exactly one bound private capability.
 /// PostgreSQL authentication remains externally managed; this never handles a
 /// password, grants CONNECT, changes authority, or activates a service.
@@ -261,51 +414,12 @@ pub async fn authorize_commander_login(
     crate::identifier(login)?;
     let mut tx = metadata_scope(db).await?;
     let result = async {
-        sqlx::query("SET LOCAL statement_timeout='5s'").execute(&mut *tx).await?;
-        sqlx::query("SET LOCAL lock_timeout='2s'").execute(&mut *tx).await?;
-        operator(&mut tx).await?;
-        // Keep the same public-runtime -> private-profile lock order as backup.
-        sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781940::pg_catalog.int8)").execute(&mut *tx).await?;
-        sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781943::pg_catalog.int8)").execute(&mut *tx).await?;
-        let (roles, value) = binding(&mut tx).await?;
-        ensure!(value["profile_id"] == expected_profile_id.to_string(), "commander enrollment profile changed");
-        ensure!(value["physical_rebind_pending"] != true, "commander enrollment refuses unfinished physical rebind");
-        ensure!(!roles.names().contains(&login), "commander login must be distinct from every private owner/capability");
-        let public_binding:bool=sqlx::query_scalar("SELECT pg_catalog.to_regclass('edda_runtime.role_binding') IS NOT NULL").fetch_one(&mut *tx).await?;
-        if public_binding {
-            let public:Option<Value>=sqlx::query_scalar("SELECT roles FROM edda_runtime.role_binding WHERE singleton").fetch_optional(&mut *tx).await?;
-            if let Some(public)=public {
-                let public:crate::RoleSet=serde_json::from_value(public)?;
-                ensure!(!public.names().iter().any(|role|role==login), "commander login must be distinct from public service identities");
-            }
-        }
-        // Audit before any role mutation. Existing unsafe grants are refused,
-        // rather than repaired by enrollment.
-        owners(&mut tx, &roles).await?;
-        for capability in [CommanderCapability::Ingest,CommanderCapability::Reader,CommanderCapability::Interest] {
-            ensure!(safe_role(&mut tx,capability.role(&roles),false,false).await?, "bound commander capability is missing");
-            audit_capability(&mut tx,capability.role(&roles),capability,&roles).await?;
-        }
-        let old=sqlx::query("SELECT oid,rolcanlogin,rolinherit,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_catalog.pg_roles WHERE rolname=$1").bind(login).fetch_optional(&mut *tx).await?;
-        let created = old.is_none();
-        if let Some(old)=old {
-            ensure!(old.get::<bool,_>("rolcanlogin") && old.get::<bool,_>("rolinherit") && !["rolsuper","rolcreatedb","rolcreaterole","rolreplication","rolbypassrls"].iter().any(|key|old.get::<bool,_>(*key)), "existing commander login is not a restricted inheriting login");
-            let oid=old.get::<sqlx::postgres::types::Oid,_>("oid");
-            let incoming:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members WHERE roleid=$1)").bind(oid).fetch_one(&mut *tx).await?;
-            ensure!(!incoming,"commander login cannot itself be a shared capability");
-            // Shared database/tablespace ACL dependencies use dbid=0 too.
-            // Permit only this database's ordinary ACL dependency; its exact
-            // privileges are separately checked by the capability audit.
-            let foreign:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_shdepend d WHERE d.refclassid='pg_catalog.pg_authid'::pg_catalog.regclass AND d.refobjid=$1 AND ((d.dbid<>0 AND d.dbid<>(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())) OR (d.dbid=0 AND NOT(d.classid='pg_catalog.pg_database'::pg_catalog.regclass AND d.objid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND d.deptype='a'))))").bind(oid).fetch_one(&mut *tx).await?;
-            ensure!(!foreign,"commander login has capabilities or ownership outside this database");
-        } else {
+        let (roles,_)=login_context(&mut tx,login,expected_profile_id).await?;
+        let created = !existing_login_identity(&mut tx,login).await?;
+        if created {
             sqlx::query(&format!("CREATE ROLE {} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",quote(login)?)).execute(&mut *tx).await?;
         }
-        // Cold connections apply persisted defaults before startup audits.
-        // Include database-wide defaults for new logins, inspect names/contexts
-        // only, and never print a configuration value.
-        let unsafe_defaults:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_db_role_setting d CROSS JOIN LATERAL pg_catalog.unnest(d.setconfig) AS config(value) LEFT JOIN pg_catalog.pg_settings s ON pg_catalog.lower(s.name)=pg_catalog.lower(pg_catalog.split_part(config.value,'=',1)) WHERE d.setrole IN (0,(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$1)) AND d.setdatabase IN (0,(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())) AND s.context IS DISTINCT FROM 'user')").bind(login).fetch_one(&mut *tx).await?;
-        ensure!(!unsafe_defaults,"commander login has privileged or unknown persisted configuration");
+        login_defaults(&mut tx,login).await?;
         let bound=cap.role(&roles);
         sqlx::query(&format!("GRANT {} TO {}",quote(bound)?,quote(login)?)).execute(&mut *tx).await?;
         audit_capability(&mut tx,login,cap,&roles).await?;

@@ -97,6 +97,14 @@ Architecture checks, strict workspace Clippy, 255 ordinary tests (203 explicit
 acceptance cases ignored) and all nine SQL API process regressions pass. See
 [HTTP credential overlap](HTTP-CREDENTIAL-ROTATION.md) for procedure/evidence.
 
+A read-only existing commander-login audit is now available through
+`runtime commander audit-login` and `audit_commander_login`. It shares enrollment's
+identity/effective-permission/default checks, requires the exact profile and
+operator authority, and does not create roles or change grants/defaults/CONNECT.
+Five enrollment/audit cases, four boundary review cases, actual CLI acceptance
+and scoped strict Clippy pass. This is the prerequisite for an explicit audited
+service-CONNECT backup capture path; default backup refusal is unchanged.
+
 Next substantial work remains explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined

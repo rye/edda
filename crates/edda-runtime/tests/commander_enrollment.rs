@@ -4,7 +4,8 @@ use anyhow::{Result, ensure};
 use edda_commander::{CheckpointBounds, CommanderProfile, CommanderRoles};
 use edda_domain::{CollectorId, CommanderId};
 use edda_runtime::{
-    CommanderCapability, RoleSet, authorize_commander_login, verify_commander_service,
+    CommanderCapability, RoleSet, audit_commander_login, authorize_commander_login,
+    verify_commander_service,
 };
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::Value;
@@ -104,6 +105,15 @@ async fn each_private_capability_has_one_distinct_audited_login_without_credenti
             password_absent,
             "enrollment unexpectedly created authentication material"
         );
+        let prior = inventory(&mut f.db).await?;
+        let audited = audit_commander_login(&mut f.db, &login, cap, f.profile.profile_id).await?;
+        ensure!(
+            audited["status"] == "commander_login_audited"
+                && audited["mutations_performed"] == false
+                && audited["credentials_read"] == false
+                && inventory(&mut f.db).await? == prior,
+            "read-only login audit changed enrollment metadata"
+        );
         let mut service =
             PgConnection::connect_with(&f.database.options().username(&login)).await?;
         verify_commander_service(&mut service, cap).await?;
@@ -133,6 +143,166 @@ async fn each_private_capability_has_one_distinct_audited_login_without_credenti
     ensure!(
         connect == after_connect
             && before == edda_runtime::audit_commander_profile(&mut f.db).await?
+    );
+    f.cluster.assert_storage_bound()?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "owned read-only login audit refuses missing/misdeclared/unsafe roles without granting or repairing"]
+async fn login_audit_requires_existing_exact_scope_and_preserves_unsafe_input() -> Result<()> {
+    let mut f = fixture().await?;
+    let login = format!("{}_audited", f.database.name());
+    authorize_commander_login(
+        &mut f.db,
+        &login,
+        CommanderCapability::Reader,
+        f.profile.profile_id,
+    )
+    .await?;
+    for (name, cap, id) in [
+        (
+            login.clone(),
+            CommanderCapability::Interest,
+            f.profile.profile_id,
+        ),
+        (
+            login.clone(),
+            CommanderCapability::Reader,
+            uuid::Uuid::new_v4(),
+        ),
+        (
+            format!("{}_absent", f.database.name()),
+            CommanderCapability::Reader,
+            f.profile.profile_id,
+        ),
+        (
+            f.roles.reader.clone(),
+            CommanderCapability::Reader,
+            f.profile.profile_id,
+        ),
+    ] {
+        let before = inventory(&mut f.db).await?;
+        ensure!(
+            audit_commander_login(&mut f.db, &name, cap, id)
+                .await
+                .is_err()
+        );
+        ensure!(
+            inventory(&mut f.db).await? == before,
+            "refused audit created or repaired enrollment"
+        );
+    }
+    sqlx::query(&format!(
+        "GRANT CREATE ON DATABASE {} TO {login}",
+        f.database.name()
+    ))
+    .execute(&mut f.db)
+    .await?;
+    let before = inventory(&mut f.db).await?;
+    ensure!(
+        audit_commander_login(
+            &mut f.db,
+            &login,
+            CommanderCapability::Reader,
+            f.profile.profile_id
+        )
+        .await
+        .is_err()
+    );
+    ensure!(
+        inventory(&mut f.db).await? == before,
+        "audit stripped unsafe CREATE instead of refusing"
+    );
+    sqlx::query(&format!(
+        "REVOKE CREATE ON DATABASE {} FROM {login}",
+        f.database.name()
+    ))
+    .execute(&mut f.db)
+    .await?;
+    sqlx::query(&format!(
+        "ALTER ROLE {login} IN DATABASE {} SET session_replication_role='replica'",
+        f.database.name()
+    ))
+    .execute(&mut f.db)
+    .await?;
+    let before = inventory(&mut f.db).await?;
+    ensure!(
+        audit_commander_login(
+            &mut f.db,
+            &login,
+            CommanderCapability::Reader,
+            f.profile.profile_id
+        )
+        .await
+        .is_err()
+    );
+    ensure!(
+        inventory(&mut f.db).await? == before,
+        "audit changed a privileged persisted setting"
+    );
+    f.cluster.assert_storage_bound()?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "owned login audit operator and caller transaction boundaries"]
+async fn login_audit_never_commits_caller_work_or_grants_operator_authority() -> Result<()> {
+    let mut f = fixture().await?;
+    let login = format!("{}_audit_reader", f.database.name());
+    authorize_commander_login(
+        &mut f.db,
+        &login,
+        CommanderCapability::Reader,
+        f.profile.profile_id,
+    )
+    .await?;
+    let mut service = PgConnection::connect_with(&f.database.options().username(&login)).await?;
+    ensure!(
+        audit_commander_login(
+            &mut service,
+            &login,
+            CommanderCapability::Reader,
+            f.profile.profile_id
+        )
+        .await
+        .is_err()
+    );
+    service.close().await?;
+    let initial = inventory(&mut f.db).await?;
+    sqlx::query("BEGIN").execute(&mut f.db).await?;
+    ensure!(
+        audit_commander_login(
+            &mut f.db,
+            &login,
+            CommanderCapability::Reader,
+            f.profile.profile_id
+        )
+        .await
+        .is_err()
+    );
+    sqlx::query("ROLLBACK").execute(&mut f.db).await?;
+    ensure!(inventory(&mut f.db).await? == initial);
+    let transactional = format!("{}_audit_outer", f.database.name());
+    let mut outer = f.db.begin().await?;
+    authorize_commander_login(
+        &mut outer,
+        &transactional,
+        CommanderCapability::Reader,
+        f.profile.profile_id,
+    )
+    .await?;
+    audit_commander_login(
+        &mut outer,
+        &transactional,
+        CommanderCapability::Reader,
+        f.profile.profile_id,
+    )
+    .await?;
+    outer.rollback().await?;
+    ensure!(
+        inventory(&mut f.db).await? == initial,
+        "audit committed a caller-owned enrollment"
     );
     f.cluster.assert_storage_bound()?;
     Ok(())

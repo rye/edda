@@ -73,7 +73,7 @@ impl Store {
                 .and_then(|v| v.to_str())
                 .context("journal filename is not UTF-8")?
                 .to_owned();
-            let mut file = File::open(&path).context("cannot open journal")?;
+            let mut file = open_journal(&path)?;
             let length = file.metadata()?.len();
             if let Some(cp) = self.state.files.get_mut(&name)
                 && length < cp.offset
@@ -194,6 +194,28 @@ impl Store {
         Ok(captured)
     }
 }
+fn open_journal(path: &Path) -> Result<File> {
+    ensure!(
+        fs::symlink_metadata(path)?.is_file(),
+        "journal source must be a regular file; cursors preserved"
+    );
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Protect the interval between the metadata check and open: a replaced
+        // symlink must not be followed and a FIFO must not block.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).context("cannot open journal")?;
+    ensure!(
+        file.metadata()?.is_file(),
+        "opened journal source must be a regular file; cursors preserved"
+    );
+    Ok(file)
+}
+
 pub(super) fn read_line(file: &mut File) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut reader = BufReader::new(file.take((MAX_RECORD_BYTES + 1) as u64));

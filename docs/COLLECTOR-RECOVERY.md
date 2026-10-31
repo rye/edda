@@ -188,3 +188,20 @@ concurrent writer races also remain outside a complete continuity proof.
 Tests cover empty/restart/regrowth with equal boundaries, partial rewrite,
 retained pending identities and full-spool retry. All 26 collector tests and
 strict all-target collector Clippy passed for this slice.
+
+## Regular journal source files
+
+Matching `Journal.*.log` entries must be regular files, checked before opening
+and on the opened handle. Directories, symlinks and special files are refused
+without reading their contents. Unix opens additionally use `O_NOFOLLOW` and
+`O_NONBLOCK` so replacing the final entry with a symlink or FIFO between the
+check and open cannot follow that link or hang capture. This does not freeze a
+regular file against concurrent game writes or validate parent-directory trust.
+Windows regular-file checks are present, but native reparse-point/race and
+power-loss acceptance remain separate.
+
+A later refused entry does not discard earlier valid captures: their exact raw
+records and cursor advances commit before the error is returned. Retrying after
+restart does not recapture them. Tests cover directory refusal after a valid
+record, unchanged restart state, symlink refusal and deadline-bounded FIFO
+refusal, in addition to the existing opaque line/process recovery proofs.

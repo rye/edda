@@ -440,6 +440,62 @@ mod tests {
     }
 
     #[test]
+    fn nonregular_journal_refusal_preserves_preceding_captured_records_across_restart() {
+        let f = Fixture::new();
+        fs::write(f.journal(), b"opaque\r\n").unwrap();
+        fs::create_dir(f.root.join("journals/Journal.z.log")).unwrap();
+        let mut store = f.store();
+        assert!(store.capture(&f.root.join("journals"), CAP).is_err());
+        assert_eq!(store.state.pending.len(), 1);
+        assert_eq!(store.state.pending[0].raw_line, "opaque\r\n");
+        assert_eq!(store.state.next_sequence, 2);
+        let before = serde_json::to_value(&store.state).unwrap();
+        drop(store);
+        let mut store = f.store();
+        assert_eq!(serde_json::to_value(&store.state).unwrap(), before);
+        assert!(store.capture(&f.root.join("journals"), CAP).is_err());
+        assert_eq!(serde_json::to_value(&store.state).unwrap(), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_and_fifo_journal_sources_are_refused_without_reading_or_blocking() {
+        use std::{
+            ffi::CString,
+            os::unix::{ffi::OsStrExt, fs::symlink},
+            sync::mpsc,
+            time::Duration,
+        };
+        let f = Fixture::new();
+        let target = f.root.join("private.txt");
+        fs::write(&target, b"private content\n").unwrap();
+        symlink(&target, f.journal()).unwrap();
+        let mut store = f.store();
+        let before = serde_json::to_value(&store.state).unwrap();
+        assert!(store.capture(&f.root.join("journals"), CAP).is_err());
+        assert_eq!(serde_json::to_value(&store.state).unwrap(), before);
+        fs::remove_file(f.journal()).unwrap();
+        let name = CString::new(f.journal().as_os_str().as_bytes()).unwrap();
+        // SAFETY: name is a live NUL-terminated path inside the owned fixture.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let directory = f.root.join("journals");
+        let (sender, receiver) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let result = store.capture(&directory, CAP);
+            sender
+                .send((result.is_err(), serde_json::to_value(&store.state).unwrap()))
+                .unwrap();
+        });
+        let (refused, after) = receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("collector blocked opening a FIFO journal");
+        worker.join().unwrap();
+        assert!(refused);
+        assert_eq!(after, before);
+        assert_eq!(fs::read(target).unwrap(), b"private content\n");
+    }
+
+    #[test]
     fn backfill_yields_to_delivery_and_resumes_without_recapturing() {
         let f = Fixture::new();
         let lines = "{}\n".repeat(MAX_BATCH_RECORDS + 3);

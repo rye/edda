@@ -20,7 +20,9 @@ The ordinary test run only tests the numeric CPU-time parser and does not start
 the workloads or write reports. Two ignored measurement scenarios exercise the
 legacy filesystem API and the explicitly prepared optional SQL API separately.
 A third ignored correctness scenario injects an importer crash, described below;
-it does not publish a performance artifact.
+it does not publish a performance artifact. Two further correctness cases cover
+source-budget pressure with live receipt/reads and expired-lease maintenance
+while new claims are paused. They do not publish performance artifacts either.
 
 ## Workload and correctness
 
@@ -92,6 +94,51 @@ The integrated 25 October run passed in 15.86 seconds with 41 searches before th
 kill, 36 after it and 274 during lease recovery. Those counts are observations,
 not performance thresholds. Restricted-reader queries also see the recovered
 public material results after completion.
+
+## Resource pause while receipt and reads continue
+
+```sh
+cargo test --offline -p edda-runtime --test combined_workload pressure:: \
+  -- --include-ignored --test-threads=1 --nocapture
+```
+
+The real restricted worker now idles on a fixed resource-admission reason
+instead of exiting on the claim trigger's pressure exception. It keeps its
+existing finite polling/job/time budgets. No attempt is consumed by the pause,
+and the SQL trigger still denies direct lease updates. A refusal from that final
+trigger after preflight rolls back before returning idle; unrelated SQL errors
+remain errors. No role, trigger or schema permission is weakened.
+
+The owned concurrent proof registers four public systems with 64 bodies and
+retains a separate existing public identity outside the query sphere. It fixes
+the source ceiling at existing measured bytes plus 16 MiB, writes one owned
+20 MiB padding file and takes a real local-volume observation. While admission
+is latched, the actual worker reports idle repeatedly without taking a lease.
+Private SQL receipt advances to exactly 12 raw facts / 10 material units, public
+searches continue with partial coverage, and existing catalog identities,
+prepared source hashes, queued fence/attempt and completion metadata stay intact.
+
+Removing only the padding and observing again admits the same running worker.
+Exactly one attempt publishes four systems/64 bodies and one public generation;
+the original identity and private count remain. The proof also invalidates a
+measurement inside a trusted test trigger between preflight and the real final
+gate, verifying both invalidation and claim roll back. A separate unrelated
+trigger exception must propagate. All owned processes/files are cleaned before
+success. This is bounded measured source-budget pressure, not host ENOSPC,
+WAL/temp exhaustion, cold I/O, aggregate quotas, hours-long or Windows acceptance.
+
+The lease-maintenance case lets one restricted one-second lease expire before
+denying new work. Cleanup must fence it into `retry_wait`, mark its one attempt
+expired, acquire no replacement and reject the expired writer. The prepared
+source remains intact. This preserves explicit expiry/recovery during pressure.
+
+All six combined cases (two measurements, importer crash, both pressure cases
+and CPU-parser unit), six durable queue cases, scoped runtime/importer/bounds/
+transaction regressions and strict ingestion/runtime Clippy pass. Evidence:
+`.edda/results/combined-resource-pause-2026-10-31.log`,
+`resource-pause-combined-regression-2026-10-31.log`,
+`resource-pause-durable-regression-2026-10-31.log` and
+`resource-pause-runtime-regression-2026-10-31.log` in the same directory.
 
 ## What is measured
 

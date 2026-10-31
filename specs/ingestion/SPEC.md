@@ -36,6 +36,12 @@ Proposed lifecycle: `queued -> leased -> complete`; `queued -> waiting_for_sourc
 
 Use atomic claim with database locking and finite lease duration. Each claim receives a fencing generation; commits verify it so a worker with an expired lease cannot overwrite a newer execution. Retries are bounded, use backoff, and expose last error. Artifact/run identity plus observation keys make replay idempotent.
 
+Restricted worker claims pause with a bounded resource reason when admission is
+unavailable, retaining the normal finite idle/time budgets. Expired-lease fencing
+remains possible; a resource pause acquires no new lease or attempt. The SQL
+trigger remains the final admission gate. Fresh observed capacity can resume the
+same worker; unrelated SQL failures still propagate. See [pressure recovery](../../docs/RESOURCE-ADMISSION.md).
+
 ## Streaming and transaction boundaries
 
 1. Select immutable artifact and freeze admission regions, policy version and resource budgets for a scan.

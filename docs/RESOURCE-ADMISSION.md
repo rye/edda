@@ -59,6 +59,22 @@ A live high-watermark check can refuse admission even before a new observation.
 The implementation does not raise after an update and claim the rolled-back
 update persisted.
 
+Restricted workers now return a bounded `state=idle`, `resource_paused=true`,
+`lease_acquired=false` result with a fixed resource reason when admission is
+unavailable. The normal finite idle/time/job budgets still apply; `--max-jobs 1`
+reports idle and exits. A running worker can resume without restart when a fresh
+operator observation admits work before those budgets expire. Workers do not
+measure the filesystem, refresh stale observations, clear latches, release
+reservations or delete input automatically.
+
+The preflight shares the claim transaction's existing admission lock. Expired
+lease fencing and interest maintenance remain possible while new leases pause.
+The unchanged SQL trigger remains the final gate against direct callers and
+pressure that changes after preflight. An exact recognized trigger refusal rolls
+back the claim before returning idle; unrelated SQL/auth/connection errors still
+propagate. No new attempt or lease is acquired on a resource pause. Existing
+explicit operator/development exceptions remain unchanged.
+
 Admission includes conservative pending-job and acquisition commitments. Cache
 also accounts for frozen active intent and background slots; a bound job can
 be counted twice deliberately. Database growth uses the configured multiplier,
@@ -118,3 +134,15 @@ Checks cannot preempt an already blocked OS read/write/fsync. Aggregate RSS,
 CPU, throughput, multi-volume/remote accounting and full pressure recovery
 under concurrent journal/query/import workloads still need acceptance. No
 small-sample policy or row count establishes galaxy-wide capacity.
+
+A bounded concurrent source-budget proof now verifies actual restricted-worker
+idling while SQL API receipt and public queries continue. It allocates only an
+owned 20 MiB padding file against a fixed source ceiling of existing bytes plus
+16 MiB, then removes only that file and takes a fresh observation. The same
+worker completes one fenced attempt. Existing public identities, prepared source
+hashes and exact private counts survive. A real final-trigger race rolls back
+both an injected observation invalidation and the claim; an unrelated trigger
+error is not converted into idle. A separate real lease-expiry case confirms
+maintenance fencing continues during pause and rejects the expired writer.
+See [combined evidence](COMBINED-WORKLOAD.md). This is source-budget pressure,
+not physical ENOSPC, WAL/temp exhaustion or representative aggregate pressure.

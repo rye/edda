@@ -3,6 +3,8 @@
 mod combined_workload_support;
 #[path = "../../edda-catalog/tests/common/mod.rs"]
 mod common;
+#[path = "combined_workload_support/pressure.rs"]
+mod pressure;
 #[path = "combined_workload_support/recovery.rs"]
 mod recovery;
 #[path = "../../edda-ingestion/tests/common/resources.rs"]

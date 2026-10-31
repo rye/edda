@@ -177,6 +177,25 @@ standalone variant's missing combined-backup limitation above. Source loss/
 handover, measured combined pressure, database/OS credentials and target-platform
 acceptance remain open.
 
+The combined pressure audit found and fixed a worker behavior gap: restricted
+claim resource refusal previously escaped as a trigger error and terminated
+the worker. Resource-aware claims now idle with fixed reason codes under the
+normal finite budgets, preserving operator/development behavior and the final
+SQL trigger. Expiry/interest maintenance still runs while new leases pause;
+known final-trigger resource refusals explicitly roll back, and unrelated SQL
+errors propagate. The bounded actual-process proof uses one owned 20 MiB source
+allocation against a fixed existing-bytes-plus-16 MiB budget. Receipt/public reads
+continue, protected source/identities and queued metadata remain, and the same
+worker completes exactly one attempt after removal/fresh observation. A separate
+finite lease-expiry case fences old work without acquiring new work during
+pause. All six combined cases, six durable queue cases, runtime/importer/bounds/
+transaction regressions and strict scoped Clippy pass. See
+[combined pressure](COMBINED-WORKLOAD.md) and [admission](RESOURCE-ADMISSION.md).
+Logs are `.edda/results/combined-resource-pause-2026-10-31.log` and
+`resource-pause-{combined,durable,runtime}-regression-2026-10-31.log`. This is
+source-budget pressure, not physical ENOSPC or representative WAL/temp/RSS/CPU
+acceptance. No live policy, source, role or worker was changed.
+
 Next substantial work remains explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined

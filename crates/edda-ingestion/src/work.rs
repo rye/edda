@@ -130,11 +130,55 @@ pub(crate) async fn enqueue_inner(
     Ok(json!({"job_id":id,"status":"accepted"}))
 }
 
+enum ClaimOutcome {
+    Leased(Lease),
+    Idle,
+    ResourcePaused(&'static str),
+}
+fn resource_reason(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        "resource_policy_unconfigured" => "resource_policy_unconfigured",
+        "resource_observation_unknown" => "resource_observation_unknown",
+        "resource_database_host_unverified" => "resource_database_host_unverified",
+        "resource_observation_stale" => "resource_observation_stale",
+        "resource_reservation_expired" => "resource_reservation_expired",
+        "resource_database_high" => "resource_database_high",
+        "resource_pressure_latched" => "resource_pressure_latched",
+        "resource_source_cap" => "resource_source_cap",
+        "resource_staging_cap" => "resource_staging_cap",
+        "resource_disk_headroom" => "resource_disk_headroom",
+        _ => return None,
+    })
+}
+fn trigger_resource_refusal(error: &sqlx::Error) -> Option<&'static str> {
+    let error = error.as_database_error()?;
+    if error.code().as_deref() != Some("P0001") {
+        return None;
+    }
+    resource_reason(
+        error
+            .message()
+            .strip_prefix("resource admission refused: ")?,
+    )
+}
+
+/// No lease is taken when measured resource admission is paused. Direct SQL
+/// remains protected by the admission trigger, including races after preflight.
 pub async fn claim(
     db: &mut PgConnection,
     worker: &str,
     lease_seconds: u32,
 ) -> Result<Option<Lease>> {
+    Ok(match claim_outcome(db, worker, lease_seconds).await? {
+        ClaimOutcome::Leased(lease) => Some(lease),
+        ClaimOutcome::Idle | ClaimOutcome::ResourcePaused(_) => None,
+    })
+}
+async fn claim_outcome(
+    db: &mut PgConnection,
+    worker: &str,
+    lease_seconds: u32,
+) -> Result<ClaimOutcome> {
     code(worker, 128)?;
     ensure!(
         (1..=300).contains(&lease_seconds),
@@ -156,10 +200,23 @@ pub async fn claim(
         sqlx::query("UPDATE edda_ingestion.work SET state=$2,worker_id=NULL,lease_until=NULL,fence=fence+1,last_error='lease_expired',available_at=clock_timestamp()+interval '2 seconds',updated_at=clock_timestamp() WHERE id=$1").bind(id).bind(if failed{"failed"}else{"retry_wait"}).execute(&mut *tx).await?;
     }
     crate::interest::refresh(&mut tx).await?;
+    // Expiry/interest maintenance remains available under pressure. Only new
+    // leases pause. Match the trigger's existing operator/development exception;
+    // a restricted service cannot obtain it through SET ROLE.
+    let admission: Value = sqlx::query_scalar("SELECT CASE WHEN pg_catalog.pg_has_role(session_user,'pg_database_owner','MEMBER') OR coalesce((SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname=session_user),false) THEN pg_catalog.jsonb_build_object('allowed',true) ELSE edda_ingestion.resource_admission(0,0,0) END")
+        .fetch_one(&mut *tx).await?;
+    if admission["allowed"] != true {
+        let reason = admission["reason"]
+            .as_str()
+            .and_then(resource_reason)
+            .unwrap_or("resource_unavailable");
+        tx.commit().await?;
+        return Ok(ClaimOutcome::ResourcePaused(reason));
+    }
     let active:i64=sqlx::query_scalar("SELECT count(*) FROM edda_ingestion.work WHERE state='leased' AND lease_until>clock_timestamp()").fetch_one(&mut *tx).await?;
     if active >= 2 {
         tx.commit().await?;
-        return Ok(None);
+        return Ok(ClaimOutcome::Idle);
     }
     let jobs=sqlx::query("SELECT id FROM edda_ingestion.work WHERE state IN ('queued','retry_wait','waiting_for_source') AND available_at<=clock_timestamp() AND retry_deadline>clock_timestamp() AND attempts<max_attempts ORDER BY priority DESC,available_at,created_at,id LIMIT 32 FOR UPDATE SKIP LOCKED").fetch_all(&mut *tx).await?;
     for row in jobs {
@@ -178,11 +235,21 @@ pub async fn claim(
             sqlx::query("UPDATE edda_ingestion.work SET state='waiting_for_source',last_error='accessible_source_unavailable',available_at=clock_timestamp()+interval '30 seconds',updated_at=clock_timestamp() WHERE id=$1").bind(id).execute(&mut *tx).await?;
             continue;
         };
-        let fence:i64=sqlx::query_scalar("UPDATE edda_ingestion.work SET state='leased',source_id=$2,worker_id=$3,lease_until=least(retry_deadline,clock_timestamp()+($4::double precision*interval '1 second')),fence=fence+1,attempts=attempts+1,last_error=NULL,updated_at=clock_timestamp() WHERE id=$1 RETURNING fence").bind(&id).bind(&source).bind(worker).bind(f64::from(lease_seconds)).fetch_one(&mut *tx).await?;
+        let claimed=sqlx::query_scalar("UPDATE edda_ingestion.work SET state='leased',source_id=$2,worker_id=$3,lease_until=least(retry_deadline,clock_timestamp()+($4::double precision*interval '1 second')),fence=fence+1,attempts=attempts+1,last_error=NULL,updated_at=clock_timestamp() WHERE id=$1 RETURNING fence").bind(&id).bind(&source).bind(worker).bind(f64::from(lease_seconds)).fetch_one(&mut *tx).await;
+        let fence: i64 = match claimed {
+            Ok(fence) => fence,
+            Err(error) => {
+                if let Some(reason) = trigger_resource_refusal(&error) {
+                    tx.rollback().await?;
+                    return Ok(ClaimOutcome::ResourcePaused(reason));
+                }
+                return Err(error.into());
+            }
+        };
         sqlx::query("INSERT INTO edda_ingestion.attempt(job_id,fence,source_id,worker_id,state) VALUES($1,$2,$3,$4,'running')").bind(&id).bind(fence).bind(&source).bind(worker).execute(&mut *tx).await?;
         edda_catalog::retention::invalidate_guards_in_transaction(&mut tx).await?;
         tx.commit().await?;
-        return Ok(Some(Lease {
+        return Ok(ClaimOutcome::Leased(Lease {
             job_id: id,
             fence,
             worker_id: worker.into(),
@@ -190,7 +257,7 @@ pub async fn claim(
         }));
     }
     tx.commit().await?;
-    Ok(None)
+    Ok(ClaimOutcome::Idle)
 }
 
 pub async fn finish(db: &mut PgConnection, lease: &Lease) -> Result<Value> {
@@ -317,8 +384,14 @@ pub async fn run_one_with_lease(
     worker: &str,
     lease_seconds: u32,
 ) -> Result<Value> {
-    let Some(lease) = claim(db, worker, lease_seconds).await? else {
-        return Ok(json!({"state":"idle"}));
+    let lease = match claim_outcome(db, worker, lease_seconds).await? {
+        ClaimOutcome::Leased(lease) => lease,
+        ClaimOutcome::Idle => return Ok(json!({"state":"idle"})),
+        ClaimOutcome::ResourcePaused(reason) => {
+            return Ok(
+                json!({"state":"idle","reason":reason,"resource_paused":true,"lease_acquired":false}),
+            );
+        }
     };
     let directory:String=sqlx::query_scalar("SELECT directory FROM edda_ingestion.source_access WHERE source_id=$1 AND state='available'").bind(&lease.source_id).fetch_one(&mut *db).await?;
     let expected = lease.source_id.clone();

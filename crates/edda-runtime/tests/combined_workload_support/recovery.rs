@@ -3,7 +3,7 @@ use super::*;
 use std::process::Stdio;
 use tokio::process::{Child, Command};
 
-fn importer(
+pub(super) fn importer(
     bins: &combined_workload_support::Binaries,
     cluster: &IsolatedPostgres,
     database: &str,
@@ -48,7 +48,7 @@ fn importer(
         .spawn()?)
 }
 
-async fn read_while_advancing(
+pub(super) async fn read_while_advancing(
     children: &mut Children,
     http: &reqwest::Client,
     base: &str,

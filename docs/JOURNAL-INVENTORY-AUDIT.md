@@ -16,7 +16,8 @@ cargo build --offline -p edda-ingest-api --bin edda-journal-audit
 
 Keep reports private: mismatch samples contain engineering material names and
 counts. The output contains no raw journal payloads, file paths or commander
-names. It identifies samples by the complete-record sequence within the supplied
+names. Report schema 2 adds bounded interval diagnostics; parser semantics stay
+at version 3. It identifies samples by the complete-record sequence within the supplied
 sorted files, not by an enrollment's transport sequence.
 
 Each present category gets one result:
@@ -75,3 +76,43 @@ also passed for the SQL upgrade, including crash recovery and backup/restore.
 The 201 ignored tests in the ordinary lane are explicit acceptance suites, not
 additional passing tests. Fast-lane evidence:
 `.edda/results/parser3-reconciliation-fast.log`.
+
+## Reproducible interval diagnostics (report schema 2)
+
+`snapshot_categories_by_session_boundary` groups all category results by whether
+a `Commander` record occurred after that category's previous supplied snapshot,
+or whether no prior snapshot exists. This is an observed boundary, not proof of
+a missing session or a trustworthy game-server baseline. It does not use source
+timestamps to reorder records or infer sessions from filenames.
+
+Each retained mismatch sample adds an `interval`: the prior category snapshot
+sequence, latest observed Commander sequence, whether a session start and file
+change occurred since that snapshot, interpreted material-event counts, and the
+last category evidence's sequence/event kind before replacement. A file change
+compares sorted input file positions without exposing filenames. Session
+restarts inside one file remain visible. Category baselines advance only when
+that category is present, including invalid snapshots; these sequence markers
+do not confer completeness. Missing session evidence remains null.
+
+Material-event counts use reducer category evidence and fixed enum names, once
+per record/category (a trade can affect two categories). They exclude snapshots,
+neutral events and transactions that emitted no category evidence. They are
+interpretation counts, not independent validation that every delta succeeded.
+There are only three category baselines and at most seven enum counter keys per
+category; raw records and unbounded event names are never retained. Aggregate
+boundary counts remain available with `--max-samples 0`.
+
+Re-running all 33,369 copied records with schema 2 preserved the original 117
+matches, nine mismatches and three initial unverifiable categories. All 126
+comparable categories followed an observed session start, **including every
+match**. Session boundaries alone therefore do not distinguish the mismatches.
+Two mismatched categories had no intervening interpreted material transactions;
+the remaining seven had bounded counts of collection, synthesis, engineering or
+trade events. These diagnostics narrow investigation without establishing a
+cause or changing any parser, archive or checkpoint. Private evidence:
+`.edda/results/journal-inventory-intervals-2026-10-31.json`.
+
+Four CLI regression tests and scoped strict Clippy passed. The interval proof
+covers same-file restarts, cross-file transitions, per-category baselines,
+transaction counter resets, sample-independent aggregates and omission of
+commander names and paths.

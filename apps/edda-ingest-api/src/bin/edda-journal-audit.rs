@@ -69,7 +69,11 @@ fn main() -> Result<()> {
     let mut summary = BTreeMap::<&str, u64>::new();
     let mut samples = Vec::new();
     let mut dispositions = BTreeMap::<&str, u64>::new();
-    for path in &files {
+    let mut latest_session_start = None::<u64>;
+    let mut previous_snapshots = BTreeMap::<&str, (u64, usize)>::new();
+    let mut interval_events = BTreeMap::<&str, BTreeMap<String, u64>>::new();
+    let mut boundary_summary = BTreeMap::<&str, BTreeMap<&str, u64>>::new();
+    for (file_index, path) in files.iter().enumerate() {
         let mut input = BufReader::new(File::open(path)?);
         let mut offset = 0u64;
         let mut raw = Vec::new();
@@ -103,6 +107,9 @@ fn main() -> Result<()> {
             let sequence = projection.processed_through + 1;
             let parsed = serde_json::from_slice::<Value>(&raw).ok();
             if let Some(value) = &parsed {
+                if value.get("event").and_then(Value::as_str) == Some("Commander") {
+                    latest_session_start = Some(sequence);
+                }
                 for result in projection.reconcile_materials(value) {
                     let label = match result.status {
                         ReconciliationStatus::Match => "matched",
@@ -111,13 +118,38 @@ fn main() -> Result<()> {
                         ReconciliationStatus::InvalidSnapshot => "invalid_snapshot",
                     };
                     *summary.entry(label).or_default() += 1;
+                    let previous = previous_snapshots.get(result.category).copied();
+                    let session_started = previous
+                        .map(|(prior, _)| latest_session_start.is_some_and(|start| start > prior));
+                    let boundary = match session_started {
+                        None => "no_prior_snapshot",
+                        Some(true) => "session_start_since_prior_snapshot",
+                        Some(false) => "no_session_start_since_prior_snapshot",
+                    };
+                    *boundary_summary
+                        .entry(boundary)
+                        .or_default()
+                        .entry(label)
+                        .or_default() += 1;
                     if result.status == ReconciliationStatus::Mismatch
                         && samples.len() < (args.max_samples as usize)
                     {
                         samples.push(json!({"sequence":sequence,"category":result.category,
                             "different_materials":result.differences.len(),
-                            "differences":result.differences.iter().take(20).collect::<Vec<_>>()}));
+                            "differences":result.differences.iter().take(20).collect::<Vec<_>>(),
+                            "interval": {
+                                "previous_snapshot_sequence":previous.map(|(prior,_)|prior),
+                                "latest_session_start_sequence":latest_session_start,
+                                "session_start_since_prior_snapshot":session_started,
+                                "file_changed_since_prior_snapshot":previous.map(|(_,file)|file != file_index),
+                                "material_event_counts":interval_events.get(result.category).cloned().unwrap_or_default(),
+                                "last_inventory_event":projection.inventory_evidence.as_ref()
+                                    .and_then(|evidence|evidence.categories.get(result.category))
+                                    .map(|evidence|json!({"sequence":evidence.sequence,"event_kind":evidence.event_kind}))
+                            }}));
                     }
+                    previous_snapshots.insert(result.category, (sequence, file_index));
+                    interval_events.remove(result.category);
                 }
             }
             // The pure reducer only consumes parsed values, source sequence and
@@ -137,6 +169,29 @@ fn main() -> Result<()> {
                 None => projection.malformed_record(),
             };
             *dispositions.entry(disposition).or_default() += 1;
+            // Evidence identifies interpreted category transactions. Count only
+            // this record, once per affected category, excluding snapshots.
+            // Enum-derived keys keep this diagnostic state finite even when
+            // source event names are arbitrary or malformed.
+            if let Some(evidence) = &projection.inventory_evidence {
+                for category in ["Raw", "Manufactured", "Encoded"] {
+                    if let Some(event) = evidence.categories.get(category)
+                        && event.sequence == sequence
+                    {
+                        let kind = serde_json::to_value(event.event_kind)?;
+                        let kind = kind
+                            .as_str()
+                            .expect("inventory event kind is an enum string");
+                        if kind != "Materials" {
+                            *interval_events
+                                .entry(category)
+                                .or_default()
+                                .entry(kind.to_owned())
+                                .or_default() += 1;
+                        }
+                    }
+                }
+            }
             projection.processed_through = sequence;
             // This audit needs materials only. Drop unrelated dossiers and
             // enforce the existing checkpoint envelope after every record.
@@ -152,9 +207,10 @@ fn main() -> Result<()> {
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
-            "schema_version":1,"parser_version":EXPANDED_PARSER_VERSION,"status":"completed",
+            "schema_version":2,"parser_version":EXPANDED_PARSER_VERSION,"status":"completed",
             "files":files.len(),"source_bytes":source_bytes,"complete_records":projection.processed_through,
             "partial_tail_bytes":partial_tail_bytes,"snapshot_categories":summary,
+            "snapshot_categories_by_session_boundary":boundary_summary,
             "mismatch_samples":samples,"mismatch_samples_omitted":mismatched.saturating_sub(samples.len() as u64),
             "disposition_counts":dispositions,"unknown_events":projection.unknown_events,
             "malformed_events":projection.malformed_events,"warnings":projection.warnings,

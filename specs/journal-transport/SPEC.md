@@ -24,10 +24,11 @@ exact-report retry. Unknown reason text is withheld. Transient delivery uses
 capped exponential jitter. See [recovery evidence](../../docs/COLLECTOR-RECOVERY.md);
 Bounded actual-process proofs now cover full-spool backpressure, outage/kill/
 restart, captured delivery with a missing source, restored-tail continuation
-and count-only missing-checkpoint diagnostics. A validated matching no-progress
+and durable count-only missing-checkpoint observations (including a retained
+historical caveat after reappearance). A validated matching no-progress
 receipt retries with bounded jitter in continuous mode and fails `--once` with
 unchanged retained data. Zero pending records does not certify complete source
-history. Windows power-loss, persisted loss reconciliation and multi-hour
+history. Windows power-loss, explicit loss reconciliation and multi-hour
 outage acceptance remain separate.
 
 ## Enrollment and network

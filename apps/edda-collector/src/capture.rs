@@ -10,7 +10,7 @@ impl Store {
         let result = self.capture_pending(journal_directory, max_spool_bytes);
         // One durable commit per bounded burst, including valid records before a
         // later source error. Raw lines and their cursor updates commit together.
-        if self.state.next_sequence != before.next_sequence
+        if (self.state.next_sequence != before.next_sequence || self.state.files != before.files)
             && let Err(error) = self.persist()
         {
             self.state = before;
@@ -60,6 +60,12 @@ impl Store {
             );
         }
         self.last_unavailable_count = Some(unavailable);
+        // The observation is durable even if no new complete record is captured.
+        // Reappearance clears only current absence, never the historical caveat.
+        for (name, checkpoint) in &mut self.state.files {
+            checkpoint.source_unavailable = !present.contains(name.as_str());
+            checkpoint.source_unavailability_observed |= checkpoint.source_unavailable;
+        }
         let mut captured = 0;
         for path in paths {
             let name = path
@@ -74,6 +80,9 @@ impl Store {
             }
             let first_digest = digest(&first);
             let mut checkpoint = self.state.files.get(&name).cloned();
+            let source_unavailability_observed = checkpoint
+                .as_ref()
+                .is_some_and(|cp| cp.source_unavailability_observed);
             if let Some(cp) = &checkpoint {
                 let changed =
                     if cp.offset > file.metadata()?.len() || cp.first_line_digest != first_digest {
@@ -103,6 +112,8 @@ impl Store {
                     offset: 0,
                     last_start: 0,
                     last_digest: String::new(),
+                    source_unavailable: false,
+                    source_unavailability_observed,
                 }
             });
             file.seek(SeekFrom::Start(cp.offset))?;

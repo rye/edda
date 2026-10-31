@@ -42,8 +42,8 @@ cargo run --quiet -p edda-collector --bin edda-collector-admin -- \
   --state-dir /path/to/existing/collector-state status
 ```
 
-Status reports pending/checkpoint counts, stream identity and bounded rejection
-codes/digests. Investigate enrollment, server retention/conflicts or protocol
+Status reports pending/checkpoint counts, stream identity, bounded rejection
+codes/digests and persisted count-only source health. Investigate enrollment, server retention/conflicts or protocol
 compatibility using those identifiers. Correct the server-side issue through
 its explicit reconciliation/recovery workflow; do not reset collector state,
 change sequences, skip rejected input or manually edit raw lines to hide a
@@ -110,9 +110,23 @@ silently pruned or marked complete.
 `--once` success means its captured delivery/backfill attempt completed for
 currently accessible inputs. Pending count zero and checkpoint count are
 transport bookkeeping, **not certification that all source history exists or
-was captured**. The warning is observational, not a persisted gap/recovery or
-full-history completeness contract. Restoring missing bytes, reconciling actual
-loss and checkpoint lifecycle remain explicit work.
+was captured**. Source observations now persist in the same bounded snapshot as checkpoints,
+even on a scan that captures no new records. Offline status exposes
+`source_health.unavailable_checkpoint_files` for the last completed directory
+listing and `checkpoint_files_with_unavailability_observed` for filenames ever
+observed absent since this tracking was introduced. Reappearance clears the
+current count but retains the historical caveat, including after a replacement
+file generation. Neither count identifies how many bytes were lost, certifies
+continuity, or blocks delivery of already captured records. No raw payload or
+filename enters status. A failed directory listing does not clear observations;
+a failed snapshot commit rolls them back along with cursor changes.
+
+Older checkpoints decode with no recorded observations; zero counts therefore
+also cover unobserved history. The two optional flags add bounded metadata per
+existing checkpoint under the hard snapshot envelope, with no second history
+list or automatic checkpoint pruning. This records absence, not an operator
+resolution or full-history completeness contract. Restoring missing bytes,
+reconciling actual loss and checkpoint lifecycle remain explicit work.
 
 ```sh
 cargo test -p edda-collector
@@ -133,8 +147,17 @@ or checkpoint pruning. They also verify bounded no-progress receipt retry and
 
 These use synthetic local sources/HTTP and no live game, credential or service.
 The bounded outage sample does not simulate multi-hour wall time or prove disk
-full/power-loss behavior. Windows acceptance, persisted gap reporting,
+full/power-loss behavior. Windows acceptance, explicit loss reconciliation,
 checkpoint-history lifecycle and gameplay resource/lag measurements remain
 separate work. The synthetic HTTP receiver asserts collector bookkeeping; it
 does not add server-disk durability acceptance beyond the existing real API
 integration proofs.
+
+Persisted source-health regression tests additionally cover metadata-only commits,
+no repeated snapshot write for unchanged observations, restart, exact-source
+reappearance without recapture, generation replacement, legacy checkpoint decode
+and commit-failure rollback. The full-spool process proof checks these counts
+across missing-source delivery, restart and restored-tail continuation.
+
+Source-health slice verification: all 23 collector tests (16 library and seven
+process/transport tests) and strict all-target collector Clippy passed.

@@ -377,6 +377,8 @@ async fn full_spool() -> Result<()> {
         pending.is_empty() && status["checkpoint_files"] == 1 && status["next_sequence"] == 3,
         "missing source was forgotten or unsent tail was invented"
     );
+    ensure!(status["source_health"]["unavailable_checkpoint_files"] == 1);
+    ensure!(status["source_health"]["checkpoint_files_with_unavailability_observed"] == 1);
     ensure!(
         server.state.accepted.lock().unwrap().len() == 2,
         "uncaptured tail appeared durable without source bytes"
@@ -387,6 +389,7 @@ async fn full_spool() -> Result<()> {
         server.state.calls.lock().unwrap().len() == calls,
         "accepted missing-file prefix was reuploaded"
     );
+    ensure!(fixture.pending()?.2["source_health"] == status["source_health"]);
     // Restore the exact same source generation and finish the uncaptured tail.
     fs::rename(&saved, fixture.journal())?;
     ensure!(
@@ -399,6 +402,8 @@ async fn full_spool() -> Result<()> {
             && status["checkpoint_files"] == 1
             && status["next_sequence"] == (expected.len() + 1) as u64
     );
+    ensure!(status["source_health"]["unavailable_checkpoint_files"] == 0);
+    ensure!(status["source_health"]["checkpoint_files_with_unavailability_observed"] == 1);
     {
         let accepted = server.state.accepted.lock().unwrap();
         ensure!(accepted.len() == expected.len());

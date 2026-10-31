@@ -81,13 +81,17 @@ fn read_snapshot(path: &Path, limit: usize) -> Result<State> {
     Ok(state)
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Checkpoint {
     file_id: String,
     first_line_digest: String,
     offset: u64,
     last_start: u64,
     last_digest: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    source_unavailable: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    source_unavailability_observed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -219,6 +223,93 @@ mod tests {
         }
     }
     const CAP: usize = 4 * 1024 * 1024;
+
+    #[test]
+    fn source_absence_is_durable_without_capture_and_reappearance_keeps_history_caveat() {
+        let f = Fixture::new();
+        fs::write(f.journal(), b"first\nsecond\n").unwrap();
+        let mut store = f.store();
+        store.capture(&f.root.join("journals"), CAP).unwrap();
+        let original = serde_json::to_value(&store.state.pending).unwrap();
+        fs::remove_file(f.journal()).unwrap();
+        let generation = store.generation;
+        assert_eq!(store.capture(&f.root.join("journals"), CAP).unwrap(), 0);
+        assert_eq!(store.generation, generation + 1);
+        let health = store.status()["source_health"].clone();
+        assert_eq!(health["unavailable_checkpoint_files"], 1);
+        assert_eq!(health["checkpoint_files_with_unavailability_observed"], 1);
+        // Repeated observations do not write new snapshots.
+        store.capture(&f.root.join("journals"), CAP).unwrap();
+        assert_eq!(store.generation, generation + 1);
+        drop(store);
+        let mut store = f.store();
+        assert_eq!(store.status()["source_health"], health);
+        assert_eq!(
+            serde_json::to_value(&store.state.pending).unwrap(),
+            original
+        );
+        // Captured input is still deliverable while its source is absent.
+        let batch = store.next_batch().unwrap().unwrap();
+        let receipt = BatchReceipt {
+            schema_version: SCHEMA_VERSION,
+            batch_id: batch.batch_id.clone(),
+            accepted: batch.records.iter().map(|r| r.event_id.clone()).collect(),
+            duplicates: vec![],
+            rejected: vec![],
+            received_through: 2,
+            processed_through: 2,
+        };
+        store.acknowledge(&batch, &receipt).unwrap();
+        fs::write(f.journal(), b"first\nsecond\n").unwrap();
+        assert_eq!(store.capture(&f.root.join("journals"), CAP).unwrap(), 0);
+        assert!(store.state.pending.is_empty());
+        assert_eq!(store.state.next_sequence, 3);
+        drop(store);
+        let mut store = f.store();
+        assert_eq!(
+            store.status()["source_health"]["unavailable_checkpoint_files"],
+            0
+        );
+        assert_eq!(
+            store.status()["source_health"]["checkpoint_files_with_unavailability_observed"],
+            1
+        );
+        // Replacement cannot erase the earlier observation.
+        fs::write(f.journal(), b"replacement\n").unwrap();
+        store.capture(&f.root.join("journals"), CAP).unwrap();
+        assert_eq!(
+            store.status()["source_health"]["checkpoint_files_with_unavailability_observed"],
+            1
+        );
+    }
+
+    #[test]
+    fn legacy_checkpoint_decodes_with_unknown_source_history_and_no_new_fields() {
+        let legacy = serde_json::json!({
+            "file_id":"legacy", "first_line_digest":"first", "offset":10,
+            "last_start":0, "last_digest":"last"
+        });
+        let checkpoint: Checkpoint = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(!checkpoint.source_unavailable);
+        assert!(!checkpoint.source_unavailability_observed);
+        assert_eq!(serde_json::to_value(checkpoint).unwrap(), legacy);
+    }
+
+    #[test]
+    fn source_observation_rolls_back_when_snapshot_cannot_commit() {
+        let f = Fixture::new();
+        fs::write(f.journal(), b"first\n").unwrap();
+        let mut store = f.store();
+        store.capture(&f.root.join("journals"), CAP).unwrap();
+        let before = serde_json::to_value(&store.state).unwrap();
+        fs::remove_file(f.journal()).unwrap();
+        store.generation = u64::MAX;
+        assert!(store.capture(&f.root.join("journals"), CAP).is_err());
+        assert_eq!(serde_json::to_value(&store.state).unwrap(), before);
+        drop(store);
+        let store = f.store();
+        assert_eq!(serde_json::to_value(&store.state).unwrap(), before);
+    }
 
     #[test]
     fn backfill_yields_to_delivery_and_resumes_without_recapturing() {

@@ -253,3 +253,13 @@ Private evidence:
 `.log`. All eleven SQL API process regressions, architecture checks and strict
 SQL test-target Clippy pass; regression log:
 `.edda/results/sql-collector-full-recovery-regression-2026-10-31.log`.
+
+The final [companion format5](BACKUP-COMPANION-RECOVERY.md) follow-up passes the
+same 36 files / 33,369 records with two latest companion files and two immutable
+market observations submitted through HTTP. All 131 raw artifacts, checkpoint
+bytes (709,620), companion payload/receipt bytes, closed roles and source ACLs
+survive backup/restore/rebind, followed by one delta applied once. Elapsed time
+was 330.709 seconds under concurrent work. Private report/log:
+`.edda/results/companion-backup-full-collector-recovery-2026-10-31.{json,log}`.
+This closes the format5 copied-history acceptance gap without establishing
+loss/handover, native Windows or representative resource-pressure acceptance.

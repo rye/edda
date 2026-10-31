@@ -52,7 +52,34 @@ Private logs are under `.edda/results/companion-backup-` with suffixes
 `actual-http-recovery-2026-10-31.log`, `legacy-regression-2026-10-31.log` and
 `sql-process-regression-2026-10-31.log`.
 
-The earlier 33,369-record copied-history recovery used format4; it has not been
-rerun with companion format5. Million-record, Windows, power-loss and physical
-disk-exhaustion acceptance remain open. This retains observed market history;
-it cannot recover game updates missed before capture or overwritten previously.
+The format5 copied-history follow-up also passes all 36 files / 33,369 records /
+20,103,953 source bytes through the actual collector and SQL API crash/restart.
+All 131 raw artifacts, the 709,620-byte checkpoint, two latest files and two
+immutable market observations survive exact-byte restore/rebind. Ten target
+roles stay closed, three source-only CONNECT exclusions leave source ACLs
+unchanged, no service activates, and one generated delta applies exactly once.
+Elapsed time was 330.709 seconds under concurrent work, not a benchmark.
+Private evidence: `.edda/results/companion-backup-full-collector-recovery-2026-10-31.json`
+and matching `.log`. Offline architecture boundary checks pass in
+`companion-backup-closeout-boundaries-2026-10-31.log`.
+
+Million-record, Windows, power-loss and physical disk-exhaustion acceptance
+remain open. This retains observed market history; it cannot recover game
+updates missed before capture or overwritten previously.
+
+## Remaining acceptance handoff
+
+- Collector loss/handover needs an explicit operator contract for missing bytes,
+  retained spool/checkpoints and old/new stream ownership. Preserve exact retry
+  identities, audience separation and durable evidence of unresolved loss;
+  prove restart, stale-writer refusal and no duplicate application before use.
+  Current source-absence diagnostics do not resolve loss. See
+  [collector recovery](COLLECTOR-RECOVERY.md).
+- Native Windows acceptance requires a Windows x64 host and the build tools in
+  [release preparation](WINDOWS-COLLECTOR-BUILD.md), then native ACL/reparse-point,
+  crash/outage/power-loss and gameplay-resource checks. macOS tests do not meet
+  that requirement.
+- Representative resource acceptance needs declared workloads/budgets and
+  measured RSS/CPU, WAL/temp and backup headroom, including failure/recovery.
+  Existing [combined workload](COMBINED-WORKLOAD.md) proofs establish bounded
+  controlled faults, not production throughput or storage sizing.

@@ -69,8 +69,9 @@ platform acceptance and whole-spec completion are separate from these labels.
 [Companion format5 recovery](BACKUP-COMPANION-RECOVERY.md) additionally preserves
 latest-file and immutable market-history authority with exact payload/receipt
 bytes, independent digests and existing composite bounds. The actual collector
-proof covers 1,033 generated records and closed restore/rebind; the 33,369-record
-copied-history proof above remains format4 evidence. Backup acceptance stays partial.
+proof covers 1,033 generated records and all 33,369 copied records through
+format5 closed restore/rebind with exact companion envelopes and one delta
+applied once. Backup acceptance stays partial.
 
 ## Dependency order for the next increments
 

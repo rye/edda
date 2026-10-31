@@ -242,11 +242,16 @@ closed roles, unchanged source ACL/raw/checkpoint and one post-restore delta.
 All eleven SQL API process cases, thirteen broad/Commander/lifecycle/rebind
 backup cases and scoped strict Clippy pass. Fixtures explicitly ignore ambient
 operator TOML with `--no-config`. Evidence is under
-`.edda/results/companion-backup-*-2026-10-31.log`. The earlier 33,369-record copied
-recovery remains format4 evidence; format5 has not been rerun at that scale.
+`.edda/results/companion-backup-*-2026-10-31.log`. Final closeout additionally
+passes all 33,369 copied records / 36 files through format5 actual-collector
+recovery, preserving all 131 raw artifacts, the 709,620-byte checkpoint and four
+companion observations. Closed roles, unchanged source ACLs and exactly-once
+post-restore delta checks pass; elapsed time 330.709 seconds is not a benchmark.
+Evidence: `companion-backup-full-collector-recovery-2026-10-31.{json,log}` under
+the same private results directory. Offline architecture boundaries pass too.
 
 At the user's request, this implementation loop stops after the companion
-recovery commit. Concurrent construction-depot work owns API/MCP hooks,
+recovery and full-history closeout commits. Concurrent construction-depot work owns API/MCP hooks,
 `legacy.rs`, `sql_backend.rs` and Commander `online.rs`; there is no ownership
 conflict with this backup change. Its proposed bounded volatile index introduces
 no disk namespace/checkpoint fields. SQL catch-up must remain fenced to the

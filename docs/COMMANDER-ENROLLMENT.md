@@ -43,8 +43,9 @@ Enrollment does not create, read, print, or rotate a password; PostgreSQL
 authentication remains separately managed. It does not modify database CONNECT
 ACLs, the authority marker, collector enrollment, active generation, HTTP
 bearers, files, or running services. In particular it cannot reopen a restored
-database whose CONNECT grants remain closed. Token rotation, collector handover
-and explicit production activation remain separate contracts.
+database whose CONNECT grants remain closed. [HTTP bearer overlap](HTTP-CREDENTIAL-ROTATION.md) now has its own explicit
+workflow. Database-password rotation, collector handover and production
+activation remain separate contracts.
 
 The [owned real-login tests](../crates/edda-runtime/tests/commander_enrollment.rs)
 cover all three scopes, idempotence, NULL password storage, unchanged database

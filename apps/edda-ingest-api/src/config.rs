@@ -39,6 +39,9 @@ pub(crate) struct Args {
     /// Independent read-only credential for the minimal cache-interest endpoint.
     #[arg(long)]
     pub(crate) interest_token_file: Option<PathBuf>,
+    /// Optional private version1 previous-credential overlap document. Maximum grace is 24 hours.
+    #[arg(long)]
+    pub(crate) credential_overlap_file: Option<PathBuf>,
     #[arg(long, default_value = "local")]
     pub(crate) commander_id: String,
     #[arg(long)]

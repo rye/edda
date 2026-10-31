@@ -3,32 +3,83 @@ use anyhow::{Context, Result, ensure};
 use axum::http::HeaderMap;
 use sha2::{Digest, Sha256};
 use std::{fs::File, path::Path};
+mod overlap;
 #[derive(Clone, Copy)]
-pub(crate) struct Credential([u8; 32]);
+struct Expiry {
+    until_unix: u64,
+    deadline: std::time::Instant,
+}
+impl Expiry {
+    fn live(self, unix: u64, monotonic: std::time::Instant) -> bool {
+        unix < self.until_unix && monotonic < self.deadline
+    }
+}
+#[derive(Clone, Copy)]
+struct Previous {
+    digest: [u8; 32],
+    expiry: Expiry,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct Credential {
+    digest: [u8; 32],
+    previous: Option<Previous>,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct Authorization(Option<Expiry>);
+impl Authorization {
+    pub(crate) fn valid(self) -> bool {
+        self.0
+            .is_none_or(|expiry| expiry.live(crate::now(), std::time::Instant::now()))
+    }
+    pub(crate) fn deadline(self) -> Option<std::time::Instant> {
+        self.0.map(|expiry| expiry.deadline)
+    }
+}
+fn equal(left: &[u8; 32], right: &[u8; 32]) -> bool {
+    left.iter()
+        .zip(right)
+        .fold(0u8, |different, (a, b)| different | (a ^ b))
+        == 0
+}
 impl Credential {
     pub(crate) fn new(secret: &str) -> Self {
-        Self(Sha256::digest(secret.as_bytes()).into())
+        Self {
+            digest: Sha256::digest(secret.as_bytes()).into(),
+            previous: None,
+        }
     }
     pub(crate) fn authorizes(&self, headers: &HeaderMap) -> bool {
+        self.authorization(headers).is_some()
+    }
+    pub(crate) fn authorization(&self, headers: &HeaderMap) -> Option<Authorization> {
+        self.authorization_at(headers, crate::now(), std::time::Instant::now())
+    }
+    fn authorization_at(
+        &self,
+        headers: &HeaderMap,
+        unix: u64,
+        monotonic: std::time::Instant,
+    ) -> Option<Authorization> {
         if headers.get_all("authorization").iter().count() != 1 {
-            return false;
+            return None;
         }
-        let Some(secret) = headers
+        let secret = headers
             .get("authorization")
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-        else {
-            return false;
-        };
+            .and_then(|v| v.strip_prefix("Bearer "))?;
         if secret.is_empty() || secret.len() > 4096 {
-            return false;
+            return None;
         }
         let other = Self::new(secret);
-        self.0
-            .iter()
-            .zip(other.0)
-            .fold(0u8, |different, (a, b)| different | (a ^ b))
-            == 0
+        let current = equal(&self.digest, &other.digest);
+        let previous = self.previous.filter(|previous| {
+            equal(&previous.digest, &other.digest) && previous.expiry.live(unix, monotonic)
+        });
+        if current {
+            Some(Authorization(None))
+        } else {
+            previous.map(|previous| Authorization(Some(previous.expiry)))
+        }
     }
 }
 #[derive(Clone)]
@@ -107,11 +158,15 @@ impl Credentials {
             .as_ref()
             .map(|path| secret(path))
             .transpose()?;
-        Self::new(
+        let mut credentials = Self::new(
             &collector,
             &reader,
             interest.as_deref(),
             args.allow_shared_credentials_for_development,
-        )
+        )?;
+        if let Some(path) = &args.credential_overlap_file {
+            overlap::load(&mut credentials, path)?;
+        }
+        Ok(credentials)
     }
 }

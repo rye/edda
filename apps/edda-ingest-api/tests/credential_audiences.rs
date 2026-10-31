@@ -16,6 +16,9 @@ use tokio::{
 const COLLECTOR: &str = "synthetic-collector-only-process-token";
 const READER: &str = "synthetic-private-reader-process-token";
 const INTEREST: &str = "synthetic-cache-interest-process-token";
+const PREVIOUS_COLLECTOR: &str = "synthetic-previous-collector-process-token";
+const PREVIOUS_READER: &str = "synthetic-previous-reader-process-token";
+const PREVIOUS_INTEREST: &str = "synthetic-previous-interest-process-token";
 
 struct Files(PathBuf);
 impl Files {
@@ -74,9 +77,292 @@ fn command(files: &Files, store: &str, reader: Option<&str>) -> Command {
     command
 }
 fn no_secret(line: &str) -> bool {
-    ![COLLECTOR, READER, INTEREST]
-        .iter()
-        .any(|secret| line.contains(secret))
+    ![
+        COLLECTOR,
+        READER,
+        INTEREST,
+        PREVIOUS_COLLECTOR,
+        PREVIOUS_READER,
+        PREVIOUS_INTEREST,
+    ]
+    .iter()
+    .any(|secret| line.contains(secret))
+}
+
+#[tokio::test]
+async fn credential_overlap_expires_old_requests_and_sse_without_resetting_enrollment() -> Result<()>
+{
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let files = Files::new()?;
+    for (name, value) in [
+        ("previous-collector", PREVIOUS_COLLECTOR),
+        ("previous-reader", PREVIOUS_READER),
+        ("previous-interest", PREVIOUS_INTEREST),
+    ] {
+        files.write(name, value)?;
+    }
+    let until = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() + 10;
+    files.write(
+        "overlap",
+        &json!({"version":1,
+        "collector":{"token_file":files.0.join("previous-collector"),"valid_until_unix":until},
+        "reader":{"token_file":files.0.join("previous-reader"),"valid_until_unix":until},
+        "interest":{"token_file":files.0.join("previous-interest"),"valid_until_unix":until}})
+        .to_string(),
+    )?;
+    let mut launch = command(&files, "overlap-state", Some("reader"));
+    launch
+        .arg("--interest-token-file")
+        .arg(files.0.join("interest"))
+        .arg("--credential-overlap-file")
+        .arg(files.0.join("overlap"));
+    let service = Running::start(launch).await?;
+    let http = client()?;
+    let first = batch();
+    let receipt: Value = http
+        .post(format!("{}/v1/collector/events", service.base))
+        .bearer_auth(PREVIOUS_COLLECTOR)
+        .json(&first)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    ensure!(receipt["accepted"].as_array().is_some_and(|v| v.len() == 1));
+    for (token, path) in [
+        (PREVIOUS_READER, "/v1/commander/context"),
+        (READER, "/v1/commander/context"),
+        (PREVIOUS_INTEREST, "/internal/v1/commander-interest"),
+        (INTEREST, "/internal/v1/commander-interest"),
+    ] {
+        ensure!(
+            http.get(format!("{}{path}", service.base))
+                .bearer_auth(token)
+                .send()
+                .await?
+                .status()
+                .is_success()
+        );
+    }
+    for (token, path) in [
+        (PREVIOUS_COLLECTOR, "/v1/commander/context"),
+        (PREVIOUS_INTEREST, "/v1/commander/context"),
+        (PREVIOUS_READER, "/internal/v1/commander-interest"),
+    ] {
+        ensure!(
+            http.get(format!("{}{path}", service.base))
+                .bearer_auth(token)
+                .send()
+                .await?
+                .status()
+                == 401
+        );
+    }
+    ensure!(
+        http.post(format!("{}/v1/collector/events", service.base))
+            .bearer_auth(PREVIOUS_READER)
+            .json(&first)
+            .send()
+            .await?
+            .status()
+            == 401
+    );
+    let streaming = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let mut old = streaming
+        .get(format!("{}/v1/commander/events", service.base))
+        .bearer_auth(PREVIOUS_READER)
+        .send()
+        .await?
+        .error_for_status()?;
+    ensure!(
+        old.chunk().await?.is_some(),
+        "old reader did not establish an SSE subscription"
+    );
+    let mut current = streaming
+        .get(format!("{}/v1/commander/events", service.base))
+        .bearer_auth(READER)
+        .send()
+        .await?
+        .error_for_status()?;
+    ensure!(current.chunk().await?.is_some());
+    tokio::time::timeout(Duration::from_secs(12), async {
+        let mut bytes = 0;
+        while let Some(chunk) = old.chunk().await? {
+            bytes += chunk.len();
+            ensure!(bytes <= 1048576);
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .context("previous reader SSE did not close at its credential deadline")??;
+    let raw_line =
+        "{\"event\":\"Materials\",\"Raw\":[{\"Name\":\"iron\",\"Count\":9}]}\n".to_owned();
+    let offset = first.records[0].raw_line.len() as u64;
+    let mut second = batch();
+    second.batch_id = "rotation-follow-up".into();
+    second.records = vec![JournalRecord {
+        sequence: 2,
+        file_id: "synthetic-file".into(),
+        byte_offset: offset,
+        event_id: event_id("synthetic-file", offset, &raw_line),
+        raw_line,
+    }];
+    ensure!(
+        http.post(format!("{}/v1/collector/events", service.base))
+            .bearer_auth(PREVIOUS_COLLECTOR)
+            .json(&second)
+            .send()
+            .await?
+            .status()
+            == 401
+    );
+    for (token, path) in [
+        (PREVIOUS_READER, "/v1/commander/context"),
+        (PREVIOUS_INTEREST, "/internal/v1/commander-interest"),
+    ] {
+        ensure!(
+            http.get(format!("{}{path}", service.base))
+                .bearer_auth(token)
+                .send()
+                .await?
+                .status()
+                == 401
+        );
+    }
+    let context: Value = http
+        .get(format!("{}/v1/commander/context", service.base))
+        .bearer_auth(READER)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    ensure!(
+        context["processed_through"] == 1,
+        "expired collector changed the durable prefix"
+    );
+    let receipt: Value = http
+        .post(format!("{}/v1/collector/events", service.base))
+        .bearer_auth(COLLECTOR)
+        .json(&second)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    ensure!(
+        receipt["accepted"].as_array().is_some_and(|v| v.len() == 1)
+            && receipt["processed_through"] == 2
+    );
+    let duplicate: Value = http
+        .post(format!("{}/v1/collector/events", service.base))
+        .bearer_auth(COLLECTOR)
+        .json(&second)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    ensure!(
+        duplicate["duplicates"]
+            .as_array()
+            .is_some_and(|v| v.len() == 1)
+    );
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let mut bytes = Vec::new();
+        loop {
+            let chunk = current
+                .chunk()
+                .await?
+                .context("current reader SSE expired with old credential")?;
+            ensure!(bytes.len() + chunk.len() <= 1048576);
+            bytes.extend_from_slice(&chunk);
+            if String::from_utf8_lossy(&bytes).contains("\"sequence\":2") {
+                return Ok::<_, anyhow::Error>(());
+            }
+        }
+    })
+    .await??;
+    drop(current);
+    service.stop().await?;
+    for name in ["previous-collector", "previous-reader", "previous-interest"] {
+        std::fs::remove_file(files.0.join(name))?;
+    }
+    let mut launch = command(&files, "overlap-state", Some("reader"));
+    launch
+        .arg("--interest-token-file")
+        .arg(files.0.join("interest"))
+        .arg("--credential-overlap-file")
+        .arg(files.0.join("overlap"));
+    let restarted = Running::start(launch).await?;
+    ensure!(
+        http.get(format!("{}/v1/commander/context", restarted.base))
+            .bearer_auth(PREVIOUS_READER)
+            .send()
+            .await?
+            .status()
+            == 401,
+        "restart revived an expired previous credential"
+    );
+    let inventory: Value = http
+        .get(format!("{}/v1/commander/inventory", restarted.base))
+        .bearer_auth(READER)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    ensure!(inventory["processed_through"] == "2" && inventory["materials"]["Raw"]["iron"] == 9);
+    restarted.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn credential_overlap_configuration_refuses_aliases_and_disabled_scope_before_state_creation()
+-> Result<()> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let files = Files::new()?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let entry =
+        |name: &str, until: u64| json!({"token_file":files.0.join(name),"valid_until_unix":until});
+    for (index, document) in [
+        json!({"version":1,"collector":entry("reader",now+60)}),
+        json!({"version":1,"interest":entry("interest",now+60)}),
+        json!({"version":1,"reader":entry("reader",now+86402)}),
+        json!({"version":2,"reader":entry("reader",now+60)}),
+        json!({"version":1}),
+        json!({"version":1,"collector":entry("interest",now+60),"reader":entry("interest",now+60)}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("overlap-invalid-{index}");
+        files.write(&name, &document.to_string())?;
+        let state = format!("refused-{index}");
+        let mut launch = command(&files, &state, Some("reader"));
+        launch
+            .arg("--credential-overlap-file")
+            .arg(files.0.join(&name));
+        let output = launch.output().await?;
+        ensure!(!output.status.success() && !files.0.join(state).exists());
+        ensure!(no_secret(&String::from_utf8_lossy(&output.stderr)));
+    }
+    files.write(
+        "overlap-shared",
+        &json!({"version":1,"collector":entry("interest",now+60)}).to_string(),
+    )?;
+    let mut launch = command(&files, "refused-shared", None);
+    launch
+        .arg("--allow-shared-credentials-for-development")
+        .arg("--credential-overlap-file")
+        .arg(files.0.join("overlap-shared"));
+    let output = launch.output().await?;
+    ensure!(!output.status.success() && !files.0.join("refused-shared").exists());
+    ensure!(no_secret(&String::from_utf8_lossy(&output.stderr)));
+    Ok(())
 }
 struct Running {
     child: Child,

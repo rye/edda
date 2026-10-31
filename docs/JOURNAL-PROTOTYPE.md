@@ -44,7 +44,9 @@ state or events; reader credentials cannot submit raw batches; neither can read
 minimum interest. The interest credential cannot perform collector or reader
 operations. Health endpoints reveal no private state and require no credential.
 Each audience remains bound to the server's single configured commander; this
-does not implement multi-user SQL scope or credential rotation.
+does not implement multi-user SQL scope. Explicit
+[bounded HTTP credential overlap](HTTP-CREDENTIAL-ROTATION.md) now supports
+rotation without changing enrollment or retained history.
 
 New server startup requires the separate reader file and validates bounded
 24–4096-byte credentials before opening the journal store. Files are read only;

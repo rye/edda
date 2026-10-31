@@ -83,6 +83,20 @@ history stay unchanged. The default synthetic variant passes as well. See
 [SQL recovery evidence](JOURNAL-SQL-REPLAY.md), including the private aggregate
 report `.edda/results/journal-sql-backup-recovery-2026-10-31.json`.
 
+HTTP bearer rotation now has an explicit optional startup overlap document.
+At most one previous token per existing audience is accepted until a fixed Unix
+expiry, with a startup-derived monotonic cap and maximum 24-hour grace. All
+active current/previous values must be distinct. Expired entries remain retired
+across restart without requiring their old files. Previous-reader SSE closes at
+expiry; current-reader streams continue. A real process proof verifies scoped
+access, expiry, unchanged ingestion prefix on rejection, current-key retry,
+duplicate delivery and retained enrollment/counts after restart. Shared/audited
+scope failures refuse startup before state creation. This does not rotate SQL
+passwords, enable services, reload files live or perform collector handover.
+Architecture checks, strict workspace Clippy, 255 ordinary tests (203 explicit
+acceptance cases ignored) and all nine SQL API process regressions pass. See
+[HTTP credential overlap](HTTP-CREDENTIAL-ROTATION.md) for procedure/evidence.
+
 Next substantial work remains explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined

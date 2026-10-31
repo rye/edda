@@ -118,9 +118,11 @@ pub(crate) async fn events(
     Sse<impl futures_util::Stream<Item = std::result::Result<Event, Infallible>>>,
     HttpError,
 > {
-    if !authorized(&headers, &app.credentials.reader) {
-        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
-    }
+    let authorization = app
+        .credentials
+        .reader
+        .authorization(&headers)
+        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "unauthorized"))?;
     if headers.contains_key("last-event-id") {
         return Err(error(StatusCode::BAD_REQUEST, "replay_not_supported"));
     }
@@ -144,13 +146,27 @@ pub(crate) async fn events(
     // The initial Ready frame states live-only delivery and a sequence watermark;
     // raw history remains private durable input, not an unbounded feed replay API.
     let stream = futures_util::stream::unfold(
-        (subscription, app.shutdown.clone()),
-        |(mut subscription, mut shutdown)| async move {
-            let message = receive_event(&mut subscription, &mut shutdown).await?;
+        (subscription, app.shutdown.clone(), authorization),
+        |(mut subscription, mut shutdown, authorization)| async move {
+            if !authorization.valid() {
+                return None;
+            }
+            let message = if let Some(deadline) = authorization.deadline() {
+                tokio::select! {
+                    biased;
+                    _=tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => return None,
+                    message=receive_event(&mut subscription,&mut shutdown) => message?,
+                }
+            } else {
+                receive_event(&mut subscription, &mut shutdown).await?
+            };
+            if !authorization.valid() {
+                return None;
+            }
             let encoded = serde_json::to_string(&message).ok()?;
             Some((
                 Ok::<Event, Infallible>(Event::default().event("edda").data(encoded)),
-                (subscription, shutdown),
+                (subscription, shutdown, authorization),
             ))
         },
     );

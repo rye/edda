@@ -3,8 +3,10 @@
 Status: filesystem raw remains authoritative. An explicit opt-in SQL API branch
 now has bounded metadata/checkpoints, crash-safe receipt intent, distinct scoped
 read/ingest/interest sessions and quarantined backup/rebind proofs. Default live
-authority is unchanged. Collector handover, credential rotation, long-history
-and target-platform acceptance remain incomplete. Package: `edda-commander`;
+authority is unchanged. Collector handover, database/OS credential integration,
+million-record and target-platform acceptance remain incomplete. Explicit
+[HTTP credential overlap](../../docs/HTTP-CREDENTIAL-ROTATION.md) now supports
+bounded audience-specific rotation, including previous-reader SSE expiry. Package: `edda-commander`;
 executable: `edda-ingest-api`. See [acceptance](../../docs/CORE-ACCEPTANCE.md).
 
 Optional derived-generation lifecycle now includes audited retired-payload

@@ -2,6 +2,8 @@
 
 The SQL API process suite includes a bounded history harness that verifies the
 optional SQL authority with actual HTTP and owned API/PostgreSQL processes.
+Separate variants below exercise actual thin-collector capture and offline
+backup/quarantine/rebind recovery.
 It never connects to the host database or changes live collector enrollment.
 The default input is 1,033 synthetic complete records across two files, including
 CRLF, unsigned system/body IDs, scan/signal evidence, consumption/rewards,
@@ -86,9 +88,10 @@ Latest private evidence:
 The earlier `journal-sql-history-2026-10-31` reports retain the pre-receipt slice
 evidence; their schema1 size field has the limitation described above.
 
-This proves the bounded SQL/HTTP history path. It does not exercise a collector
-process, full-history backup/restore, Windows, million-record scale or physical
-quotas. Checkpoint parity uses the same versioned reducer; it does not explain
+This initial variant proves the bounded SQL/HTTP history path. Separate variants
+below add collector and backup/restore evidence. Windows, million-record scale
+and physical quotas remain outside these proofs. Checkpoint parity uses the
+same versioned reducer; it does not explain
 the nine independent snapshot discrepancies from the
 [inventory audit](JOURNAL-INVENTORY-AUDIT.md). No live service was activated.
 
@@ -154,3 +157,55 @@ live restore.
 All nine owned SQL API process cases and strict test-target Clippy pass with
 the recovery variant. Regression log:
 `.edda/results/sql-history-recovery-process-2026-10-31.log`.
+
+## Actual thin collector to SQL authority
+
+A separate process variant uses the real collector's capture, spool, cursor,
+batch construction and receipt handling rather than harness-created HTTP batches:
+
+```sh
+cargo build --offline -p edda-collector --bin edda-collector
+cargo test --offline -p edda-ingest-api --test sql_process \
+  history_replay::collector::actual_collector_preserves_history_and_restart_never_reuploads \
+  -- --ignored --exact --nocapture
+```
+
+The default uses the same 1,033-record synthetic source, including exact CRLF,
+unsigned identifiers, malformed/unknown complete lines and an incomplete tail.
+The existing absolute `EDDA_SQL_REPLAY_JOURNAL_DIR` and exclusive private
+`EDDA_SQL_REPLAY_REPORT` options explicitly select copied input/report output.
+Neither option defaults to live journals or credentials.
+
+The fixture initializes one new collector stream through the normal local Store,
+then binds that exact identity to a new isolated SQL Commander profile before
+starting either process. No existing enrollment is edited or handed over. The
+actual collector runs with a 2 MiB encoded spool and normal record/body limits;
+the existing 100,000-record/64 MiB source and 1 MiB checkpoint ceilings remain.
+The collector reads the original selected source without modifying its bytes.
+
+An independent bounded source pass records each complete line's digest, offset
+and source-file group. Every durable raw record must match its original sequence,
+exact bytes/offset, computed event ID and stable unique collector file identity.
+The SQL index count must equal the complete source count. The full checkpoint
+must match ordered pure parser3 replay after receipt-only metadata is removed.
+This verifies transport/reduction parity; it does not independently validate
+game inventory counts or explain the existing audit discrepancies.
+
+After acknowledged backfill the proof kills/restarts the owned API and restarts
+the collector with its unchanged state. There must be no sending attempt, new or
+rewritten artifact, cursor/enrollment change or checkpoint-byte change. Source
+file lists and full hashes must still match preflight. This crash is after full
+backfill; it does not replace the existing mid-replay and uncertain-receipt
+recovery proofs. The variant does not include backup/rebind, stream handover,
+multi-hour outage, Windows or gameplay throughput/resource acceptance.
+
+Both the synthetic variant and all 33,369 copied records pass. The copied run
+retains 131 artifacts and a 709,620-byte checkpoint, with zero incomplete tail
+bytes and no restart reupload. It read 20,103,953 source bytes in 36 files and
+elapsed 226.635 seconds under concurrent work, not a controlled benchmark.
+Private aggregate evidence:
+`.edda/results/journal-sql-actual-collector-2026-10-31.json` and matching `.log`.
+All ten SQL API process cases, strict SQL test-target Clippy and architecture
+checks pass. All 33 collector local/process/TLS cases also pass; logs:
+`sql-collector-regression-2026-10-31.log` and
+`collector-final-regression-2026-10-31.log` in the same results directory.

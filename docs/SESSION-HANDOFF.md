@@ -144,6 +144,23 @@ additional byte/encoding boundary unit pass, as does strict collector Clippy.
 Evidence: `.edda/results/collector-credential-file-2026-10-31.log`. OS secret stores
 and native Windows input/ACL acceptance remain open.
 
+The next integration loop now passes all 33,369 copied records through the
+actual collector binary into an explicitly bound isolated SQL authority. One
+new local stream is initialized before immutable profile setup; no existing
+stream is edited. A 2 MiB spool and unchanged profile/wire bounds preserve
+source bytes, offsets, unique stable file IDs, exact index counts and ordered
+parser3 parity. After acknowledged backfill, owned API SIGKILL/restart and
+collector restart preserve all 131 artifacts, exact 709,620-byte checkpoint,
+collector cursors/enrollment and source hashes, with no sending attempt or
+reupload. Default synthetic history passes too. All ten SQL API process cases,
+all 33 collector cases, architecture checks and strict scoped Clippy pass.
+Evidence: `.edda/results/journal-sql-actual-collector-2026-10-31.json` and matching
+`.log`, `sql-collector-regression-2026-10-31.log` and
+`collector-final-regression-2026-10-31.log`. See
+[actual collector acceptance](JOURNAL-SQL-REPLAY.md). This does not independently
+validate game counts, combine backup with collector capture, benchmark resource
+pressure or implement handover/platform acceptance.
+
 Next substantial work remains explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined

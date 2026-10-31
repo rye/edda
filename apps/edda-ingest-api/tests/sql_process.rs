@@ -165,14 +165,32 @@ impl Fixture {
         systems: u32,
         bodies_per_system: u32,
     ) -> Result<Self> {
+        Self::with_collector_history(records, artifacts, systems, bodies_per_system, false).await
+    }
+    async fn with_collector_history(
+        records: u32,
+        artifacts: u32,
+        systems: u32,
+        bodies_per_system: u32,
+        collector: bool,
+    ) -> Result<Self> {
         let cluster = IsolatedPostgres::start().await?;
         let database = cluster.create_database().await?;
         let mut admin = database.connect().await?;
+        let root = cluster.root().join("http-proof");
+        directory(&root)?;
+        let stream = if collector {
+            let mut store = edda_collector::Store::open(&root.join("collector"))?;
+            store.enroll(COLLECTOR)?;
+            store.state.stream_id.clone()
+        } else {
+            STREAM.into()
+        };
         let profile = CommanderProfile {
             profile_id: uuid::Uuid::new_v4(),
             commander_id: CommanderId::new(COMMANDER)?,
             collector_id: CollectorId::new(COLLECTOR)?,
-            stream_id: STREAM.into(),
+            stream_id: stream.clone(),
             max_history_records: records,
             max_raw_bytes: 67108864,
             max_archive_bytes: 100663296,
@@ -204,8 +222,6 @@ impl Fixture {
             )
             .await?;
         }
-        let root = cluster.root().join("http-proof");
-        directory(&root)?;
         let raw = root.join("raw");
         directory(&raw)?;
         directory(&raw.join("records"))?;
@@ -213,7 +229,7 @@ impl Fixture {
         write(&raw.join("store.lock"), b"")?;
         write(
             &raw.join("enrollment.json"),
-            &serde_json::to_vec(&json!({"collector_id":COLLECTOR,"stream_id":STREAM}))?,
+            &serde_json::to_vec(&json!({"collector_id":COLLECTOR,"stream_id":stream}))?,
         )?;
         bootstrap_archive(&mut admin, &raw, 60).await?;
         let generation = new_generation(&mut admin, 1, 1).await?;

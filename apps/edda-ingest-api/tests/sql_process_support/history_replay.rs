@@ -1,6 +1,8 @@
 //! Explicit copied-history acceptance. The ordinary opt-in process lane uses
 //! synthetic input; private source paths are selected only by an explicit env var.
 use super::*;
+#[path = "history_collector.rs"]
+mod collector;
 #[path = "history_recovery.rs"]
 mod recovery;
 use edda_journal_archive::{DecodeMode, MAX_ARTIFACT_BYTES, decode_batch, read_bytes};

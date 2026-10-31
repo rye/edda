@@ -742,6 +742,7 @@ dependencies = [
  "axum",
  "chrono",
  "clap",
+ "edda-collector",
  "edda-commander",
  "edda-domain",
  "edda-events",

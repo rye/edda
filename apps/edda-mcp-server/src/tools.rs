@@ -211,7 +211,7 @@ impl Bridge {
     }
 
     #[tool(
-        description = "Read private current/last-scanned body context and dated signal evidence. Use scoped identity version1 decimal strings; legacy numeric body_id is compatibility-only. Schema2 separates unknown body receipt time from source age; no stale threshold is configured. Context means observed approach/arrival/landing, not navigation selection. Missing scans/counts remain unknown; counts do not establish sites, materials or loot.",
+        description = "Read private current/last-scanned body context and dated signal evidence. Use scoped identity version1 decimal strings; legacy numeric body_id is compatibility-only. Schema2 separates each event's receipt age from source age; missing legacy receipts stay unknown and no stale threshold is configured. Context means observed approach/arrival/landing, not navigation selection. Missing scans/counts remain unknown; counts do not establish sites, materials or loot.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,

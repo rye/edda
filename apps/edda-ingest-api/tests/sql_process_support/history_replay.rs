@@ -132,6 +132,7 @@ fn without_receipt_clocks(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             fields.remove("received_at_unix");
+            fields.remove("receipt");
             for value in fields.values_mut() {
                 without_receipt_clocks(value);
             }
@@ -338,7 +339,7 @@ async fn history_replay() -> Result<()> {
         }
     }
     ensure!(!expected.is_empty(), "source has no complete records");
-    let checkpoint_bytes = encode_checkpoint(&baseline, &profile.checkpoint)?.len();
+    let source_replay_checkpoint_bytes = encode_checkpoint(&baseline, &profile.checkpoint)?.len();
     if synthetic {
         ensure!(
             baseline.processed_through == 1033
@@ -358,8 +359,8 @@ async fn history_replay() -> Result<()> {
         );
     }
     println!(
-        "SQL history preflight complete: {} records, {} source bytes, {} checkpoint bytes",
-        baseline.processed_through, preflight.source_bytes, checkpoint_bytes
+        "SQL history preflight complete: {} records, {} source bytes, {} receipt-free checkpoint bytes",
+        baseline.processed_through, preflight.source_bytes, source_replay_checkpoint_bytes
     );
     upgrade_empty_authority(&mut f).await?;
     f.start().await?;
@@ -454,6 +455,7 @@ async fn history_replay() -> Result<()> {
             && comparable(&actual.projection)? == comparable(&baseline)?,
         "restart or duplicate delivery changed checkpoint"
     );
+    let checkpoint_bytes = encode_checkpoint(&actual.projection, &profile.checkpoint)?.len();
     ensure!(
         verify_archive(&f, &expected)? == archive,
         "restart or retry changed raw artifacts"
@@ -466,10 +468,11 @@ async fn history_replay() -> Result<()> {
         "source files changed"
     );
     f.cluster.assert_storage_bound()?;
-    let report = json!({"schema_version":1,"status":"passed","parser_version":3,
+    let report = json!({"schema_version":2,"status":"passed","parser_version":3,
         "files":preflight.paths.len(),"complete_records":baseline.processed_through,
         "source_bytes":preflight.source_bytes,"partial_tail_bytes":preflight.partial_tail_bytes,
         "checkpoint_bytes":checkpoint_bytes,"archive_artifacts":archive.len(),
+        "source_replay_checkpoint_bytes":source_replay_checkpoint_bytes,
         "unknown_events":baseline.unknown_events,"malformed_events":baseline.malformed_events,
         "inventory_complete":baseline.inventory_complete,"mid_replay_crash_exercised":crashed,
         "elapsed_seconds":started.elapsed().as_secs_f64(),

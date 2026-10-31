@@ -245,6 +245,10 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
             value["current_body"]["dossier"]["body_id"] = json!(9007199254740993u64);
             value["current_body"]["identity"] = json!({"version":1,"system_address":"wrong-private-system","body_id":"wrong-private-body","private_chat":PRIVATE});
             value["current_body"]["evidence"]["observed_at"] = json!("invalid-source-time");
+            value["current_body"]["evidence"]["observation"] = json!({"version":1,"source":"private_journal",
+                "sequence":"40","observed_at":"invalid-source-time","source_age_seconds":0,
+                "source_age_status":"known","received_at_unix":100,"receipt_age_seconds":1,
+                "receipt_age_status":"known","private_chat":PRIVATE});
             value["current_body"]["dossier"]["scan"]["evidence"]["observed_at"] =
                 json!("invalid-source-time");
         }
@@ -284,6 +288,9 @@ async fn malformed_private_source_times_and_large_body_ids_are_normalized_by_the
     ensure!(
         body["current_body"]["evidence"]["observed_at"].is_null()
             && body["current_body"]["evidence"]["source_time_status"] == "invalid"
+            && body["current_body"]["evidence"]["observation"]["source_age_status"] == "unknown"
+            && body["current_body"]["evidence"]["observation"]["received_at_unix"] == 100
+            && body["current_body"]["evidence"]["observation"]["receipt_age_seconds"] == 1
             && body["current_body"]["dossier"]["scan"]["evidence"]["observed_at"].is_null()
             && body["current_body"]["dossier"]["scan"]["landable"].is_null()
             && body["current_body"]["identity"]

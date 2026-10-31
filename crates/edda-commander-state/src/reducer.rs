@@ -94,7 +94,11 @@ impl Projection {
             return "missing_event_kind";
         };
         self.exploration.apply(v, stored.record.sequence);
-        self.body_context.apply(v, stored.record.sequence);
+        self.body_context.apply_with_receipt(
+            v,
+            stored.record.sequence,
+            Some(stored.received_at_unix),
+        );
         if self.parser_version == crate::EXPANDED_PARSER_VERSION
             && let Some(disposition) = self.apply_expanded_event(event, v, stored)
         {

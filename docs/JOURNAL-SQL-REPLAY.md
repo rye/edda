@@ -41,7 +41,8 @@ It never parses and reserializes embedded game JSON for transport. It retains
 only bounded sequence/file/offset/digest proofs and one bounded outbound batch;
 malformed complete JSON remains transportable, and incomplete tails stay out of
 transport. A pure ordered source replay provides full checkpoint parity, including
-exploration/body state. Only receipt clocks are excluded from that comparison;
+exploration/body state. Only receipt clocks and the optional per-event receipt metadata are excluded
+from that comparison;
 they differ because the preflight has no receipt observation.
 
 Each batch must be accepted once, with a contiguous receipt/applied prefix. At a
@@ -60,23 +61,30 @@ encoded batch limits stay at the transport's 1 MiB and 4 MiB/256 records.
 Checkpoint bounds remain 1 MiB, 512 materials/category, 128-byte material names,
 1,024 exploration systems and 256 bodies/system. These are explicit isolated
 fixture budgets, not new live defaults or raised production ceilings. The test
-has a 600-second overall deadline, finite HTTP/process waits and the owned
+has a 600-second cooperative test deadline (not an interrupt for blocked
+filesystem calls), finite HTTP/process waits and the owned
 PostgreSQL fixture's 256 MiB sampled storage check.
 
 ## Copied-history acceptance — 2026-10-31
 
 All **36 files / 33,369 complete records / 20,103,953 source bytes** passed.
-The authority retained **131 raw batch artifacts**; its full final normalized
-checkpoint was **709,368 bytes**, under the existing 1 MiB ceiling. There were
+The authority retained **131 raw batch artifacts**. The current durable normalized
+checkpoint, including body receipt metadata, is **709,620 bytes**, under the
+existing 1 MiB ceiling; the receipt-free source replay checkpoint is **709,368
+bytes**. Report schema2 distinguishes these sizes. Earlier schema1 reports used
+the preflight size in `checkpoint_bytes`; that field did not measure the durable
+receipt-bearing checkpoint. There were
 zero unknown or malformed events, no partial tails, and all three material
 categories were complete. The mid-replay API crash, duplicate retries, final
 restart, source preservation, raw identity checks and full checkpoint parity
-passed. Elapsed time was 140.844 seconds; this is not a controlled benchmark.
+passed. The latest run elapsed 144.165 seconds; this is not a controlled benchmark.
 All eight SQL API process tests and scoped strict Clippy passed as well.
 
-Private evidence: `.edda/results/journal-sql-history-2026-10-31.json`,
-`journal-sql-history-2026-10-31.log` and
-`sql-history-process-regression-2026-10-31.log` in the same results directory.
+Latest private evidence:
+`.edda/results/journal-sql-body-receipts-v2-2026-10-31.json` and its matching
+`.log`, plus `body-receipt-sql-process-2026-10-31.log` in the same directory.
+The earlier `journal-sql-history-2026-10-31` reports retain the pre-receipt slice
+evidence; their schema1 size field has the limitation described above.
 
 This proves the bounded SQL/HTTP history path. It does not exercise a collector
 process, full-history backup/restore, Windows, million-record scale or physical

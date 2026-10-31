@@ -12,7 +12,9 @@ reclamation and [abandoned-build abort](../../docs/COMMANDER-ABANDONED-BUILDS.md
 It retains finite identity budgets and every raw/receipt/checkpoint proof;
 it does not implement raw expiry or collector handover. Private
 [inventory read schema2](../../docs/INVENTORY-PROVENANCE.md) preserves separate
-category source/receipt evidence without inventing missing freshness.
+category source/receipt evidence without inventing missing freshness. Optional
+[body receipt evidence](../../docs/PRIVATE-READ-CONTRACTS.md) version1 retains
+original per-event receipt clocks; absent legacy evidence stays unknown.
 
 ## Ownership
 

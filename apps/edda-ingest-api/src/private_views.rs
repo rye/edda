@@ -48,16 +48,22 @@ fn normalize_evidence(evidence: &mut Value, now: u64) {
     if !evidence.is_object() {
         return;
     }
+    let receipt = evidence
+        .get("receipt")
+        .filter(|receipt| receipt.get("version").and_then(Value::as_u64) == Some(1))
+        .and_then(|receipt| receipt.get("received_at_unix").and_then(Value::as_u64))
+        .filter(|time| *time > 0);
     let typed = observation(
         evidence.get("observed_at"),
         evidence.get("sequence"),
         evidence.get("event_kind"),
-        None,
+        receipt,
         now,
     );
     evidence["observed_at"] = typed["observed_at"].clone();
     evidence["source_time_status"] = typed["source_time_status"].clone();
     evidence["observation"] = typed;
+    evidence.as_object_mut().unwrap().remove("receipt");
 }
 fn identity(body: &mut Value, system_address: Option<&str>) {
     if !body.is_object() {
@@ -153,7 +159,7 @@ pub(super) fn body_context(p: &Projection, received: u64, gap: bool, now: u64) -
         "Use scoped identity version1 decimal strings; numeric body_id fields are compatibility-only."
     );
     view["receipt_evidence"] = json!(
-        "Body receipt times are not retained in this projection and remain unknown; reads do not replay raw journals."
+        "Receipt times belong to each retained evidence event; missing legacy receipts remain unknown. Receipt time does not establish source freshness."
     );
     view
 }
@@ -239,5 +245,55 @@ mod tests {
         let mut unscoped = json!({"body_id":7});
         identity(&mut unscoped, None);
         assert!(unscoped["identity"].is_null());
+    }
+
+    #[test]
+    fn body_receipts_age_independently_without_refreshing_old_scan_or_source_time() {
+        let mut p = Projection::default();
+        p.body_context.apply_with_receipt(
+            &json!({"event":"Location","SystemAddress":10,"StarPos":[0,0,0]}),
+            1,
+            Some(10),
+        );
+        p.body_context.apply_with_receipt(
+            &json!({"event":"Scan","BodyID":1,"timestamp":"1970-01-01T00:00:05Z"}),
+            2,
+            Some(20),
+        );
+        p.body_context.apply_with_receipt(
+            &json!({"event":"FSSBodySignals","BodyID":1,"Signals":[]}),
+            3,
+            Some(30),
+        );
+        p.body_context
+            .apply_with_receipt(&json!({"event":"ApproachBody","BodyID":1}), 4, Some(40));
+        let before = serde_json::to_value(&p).unwrap();
+        let view = body_context(&p, 4, false, 100);
+        let scan = &view["current_body"]["dossier"]["scan"]["evidence"]["observation"];
+        assert_eq!(scan["source_age_seconds"], 95);
+        assert_eq!(scan["receipt_age_seconds"], 80);
+        assert_eq!(scan["sequence"], "2");
+        assert_eq!(
+            view["current_body"]["evidence"]["observation"]["receipt_age_seconds"],
+            60
+        );
+        assert_eq!(
+            view["current_body"]["dossier"]["signal_reports"][0]["evidence"]["observation"]["receipt_age_seconds"],
+            70
+        );
+        assert!(view["current_body"]["evidence"]["observation"]["observed_at"].is_null());
+        assert!(view["current_body"]["evidence"].get("receipt").is_none());
+        assert!(view["stale"].is_null());
+        assert_eq!(serde_json::to_value(&p).unwrap(), before);
+        let mut future = json!({"receipt":{"version":1,"received_at_unix":101}});
+        normalize_evidence(&mut future, 100);
+        assert_eq!(
+            future["observation"]["receipt_age_status"],
+            "future_timestamp"
+        );
+        assert!(future["observation"]["receipt_age_seconds"].is_null());
+        let mut unsupported = json!({"receipt":{"version":2,"received_at_unix":99}});
+        normalize_evidence(&mut unsupported, 100);
+        assert_eq!(unsupported["observation"]["receipt_age_status"], "unknown");
     }
 }

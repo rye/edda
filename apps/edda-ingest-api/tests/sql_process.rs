@@ -665,15 +665,32 @@ async fn sql_private_reads_normalize_time_and_identity_without_rewriting_checkpo
             && body["current_body"]["identity"]
                 == json!({"version":1,"system_address":u64::MAX.to_string(),"body_id":"9007199254740993"})
             && body["current_body"]["evidence"]["observation"]["source_age_status"] == "unknown"
-            && body["current_body"]["evidence"]["observation"]["receipt_age_status"] == "unknown"
+            && body["current_body"]["evidence"]["observation"]["receipt_age_status"] == "known"
             && body["current_body"]["dossier"]["scan"]["landable"] == false
     );
     f.stop(true).await?;
     f.start().await?;
-    ensure!(
-        f.get("/v1/commander/body-context", READER).await?["current_body"]["identity"]
-            == body["current_body"]["identity"]
-    );
+    let after_body = f.get("/v1/commander/body-context", READER).await?;
+    ensure!(after_body["current_body"]["identity"] == body["current_body"]["identity"]);
+    for pointer in [
+        "/system/evidence/observation",
+        "/current_body/evidence/observation",
+        "/current_body/dossier/scan/evidence/observation",
+        "/last_scanned_body/evidence/observation",
+    ] {
+        let old = body
+            .pointer(pointer)
+            .context("missing original body evidence")?;
+        let new = after_body
+            .pointer(pointer)
+            .context("missing restarted body evidence")?;
+        ensure!(
+            new["received_at_unix"] == old["received_at_unix"]
+                && new["sequence"] == old["sequence"]
+                && new["observed_at"] == old["observed_at"],
+            "SQL restart changed original per-event body receipt"
+        );
+    }
     let after: String =
         sqlx::query_scalar("SELECT state_sha256 FROM edda_commander.active_context")
             .fetch_one(&mut f.admin)

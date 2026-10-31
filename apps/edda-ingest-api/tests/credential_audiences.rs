@@ -559,8 +559,10 @@ async fn private_context_and_body_reads_keep_invalid_source_time_unknown() -> Re
                 == json!({"version":1,"system_address":"18446744073709551615","body_id":"9007199254740993"})
             && body["current_body"]["dossier"]["identity"] == body["current_body"]["identity"]
             && body["current_body"]["evidence"]["observation"]["source_time_status"] == "invalid"
-            && body["current_body"]["evidence"]["observation"]["received_at_unix"].is_null()
-            && body["current_body"]["evidence"]["observation"]["receipt_age_status"] == "unknown"
+            && body["current_body"]["evidence"]["observation"]["received_at_unix"]
+                .as_u64()
+                .is_some_and(|time| time > 0)
+            && body["current_body"]["evidence"]["observation"]["receipt_age_status"] == "known"
             && body["current_body"]["dossier"]["scan"]["landable"] == false
     );
     let legacy_id = body["current_body"]["body_id"]
@@ -571,5 +573,34 @@ async fn private_context_and_body_reads_keep_invalid_source_time_unknown() -> Re
         "fixture did not cross the numeric consumer precision boundary"
     );
     service.stop().await?;
+    let restarted = Running::start(command(&files, "read-time", Some("reader"))).await?;
+    let after: Value = http
+        .get(format!("{}/v1/commander/body-context", restarted.base))
+        .bearer_auth(READER)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    for pointer in [
+        "/system/evidence/observation",
+        "/current_body/evidence/observation",
+        "/current_body/dossier/scan/evidence/observation",
+        "/last_scanned_body/evidence/observation",
+    ] {
+        let old = body
+            .pointer(pointer)
+            .context("missing original body evidence")?;
+        let new = after
+            .pointer(pointer)
+            .context("missing restarted body evidence")?;
+        ensure!(
+            new["received_at_unix"] == old["received_at_unix"]
+                && new["sequence"] == old["sequence"]
+                && new["observed_at"] == old["observed_at"],
+            "filesystem restart changed original per-event body receipt"
+        );
+    }
+    restarted.stop().await?;
     Ok(())
 }

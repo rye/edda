@@ -12,6 +12,23 @@ pub struct Evidence {
     event_kind: String,
     sequence: u64,
     observed_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receipt: Option<ReceiptEvidence>,
+}
+/// Optional checkpoint extension. Absence means no original receipt observation;
+/// reads must not synthesize one from another event or the current clock.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReceiptEvidence {
+    version: u32,
+    received_at_unix: u64,
+}
+impl Evidence {
+    fn receipt_within_bounds(&self) -> bool {
+        self.receipt
+            .as_ref()
+            .is_none_or(|receipt| receipt.version == 1 && receipt.received_at_unix > 0)
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct System {
@@ -78,12 +95,18 @@ fn text(v: &Value, key: &str) -> Option<String> {
 fn address(v: &Value) -> Option<String> {
     v.get("SystemAddress")?.as_u64().map(|n| n.to_string())
 }
-fn evidence(v: &Value, sequence: u64) -> Evidence {
+fn evidence(v: &Value, sequence: u64, received_at_unix: Option<u64>) -> Evidence {
     Evidence {
         source: "private_journal".into(),
         event_kind: text(v, "event").unwrap_or_default(),
         sequence,
         observed_at: text(v, "timestamp"),
+        receipt: received_at_unix
+            .filter(|time| *time > 0)
+            .map(|received_at_unix| ReceiptEvidence {
+                version: 1,
+                received_at_unix,
+            }),
     }
 }
 fn finite(v: &Value, key: &str) -> Option<f64> {
@@ -93,17 +116,39 @@ fn finite(v: &Value, key: &str) -> Option<f64> {
 impl BodyContextState {
     pub fn checkpoint_within_bounds(&self) -> bool {
         self.bodies.len() <= MAX_BODIES
+            && self
+                .system
+                .as_ref()
+                .is_none_or(|system| system.evidence.receipt_within_bounds())
+            && self
+                .current_body
+                .iter()
+                .chain(self.last_scanned_body.iter())
+                .all(|reference| reference.evidence.receipt_within_bounds())
             && self.bodies.values().all(|body| {
-                body.signal_reports.len() <= 2
+                body.name_evidence
+                    .as_ref()
+                    .is_none_or(Evidence::receipt_within_bounds)
+                    && body
+                        .scan
+                        .as_ref()
+                        .is_none_or(|scan| scan.evidence.receipt_within_bounds())
+                    && body.signal_reports.len() <= 2
                     && body.signal_reports.iter().all(|report| {
-                        report
-                            .signals
-                            .as_ref()
-                            .is_none_or(|signals| signals.len() <= MAX_SIGNALS)
+                        report.evidence.receipt_within_bounds()
+                            && report
+                                .signals
+                                .as_ref()
+                                .is_none_or(|signals| signals.len() <= MAX_SIGNALS)
                     })
             })
     }
     pub fn apply(&mut self, v: &Value, sequence: u64) {
+        self.apply_with_receipt(v, sequence, None);
+    }
+    /// Original durable receipt belongs to this event only. Existing callers
+    /// without receipt metadata retain the legacy unknown-receipt encoding.
+    pub fn apply_with_receipt(&mut self, v: &Value, sequence: u64, received_at_unix: Option<u64>) {
         let kind = v.get("event").and_then(Value::as_str).unwrap_or_default();
         if matches!(kind, "Location" | "FSDJump" | "CarrierJump") {
             let valid_pos = v.get("StarPos").and_then(Value::as_array).is_some_and(|p| {
@@ -125,7 +170,7 @@ impl BodyContextState {
             self.system = Some(System {
                 system_address,
                 system_name: text(v, "StarSystem"),
-                evidence: evidence(v, sequence),
+                evidence: evidence(v, sequence, received_at_unix),
             });
             if kind == "Location" {
                 self.current_body = None;
@@ -171,7 +216,7 @@ impl BodyContextState {
             return;
         };
         let name = text(v, "BodyName").or_else(|| text(v, "Body"));
-        let ev = evidence(v, sequence);
+        let ev = evidence(v, sequence, received_at_unix);
         if !self.bodies.contains_key(&id) {
             if self.bodies.len() >= MAX_BODIES {
                 self.truncated = true;
@@ -382,5 +427,84 @@ mod tests {
         s.apply(&json!({"event":"ApproachBody","BodyID":1}), 5);
         s.apply(&json!({"event":"StartJump","JumpType":"Hyperspace"}), 6);
         assert!(s.snapshot()["current_body"].is_null());
+    }
+
+    #[test]
+    fn original_receipts_remain_per_event_through_names_signals_and_checkpoint_roundtrip() {
+        let mut s = BodyContextState::default();
+        s.apply_with_receipt(
+            &json!({"event":"Location","SystemAddress":10,"StarPos":[0,0,0]}),
+            1,
+            Some(10),
+        );
+        s.apply_with_receipt(
+            &json!({"event":"Scan","BodyID":1,"BodyName":"old","Landable":false}),
+            2,
+            Some(20),
+        );
+        s.apply_with_receipt(
+            &json!({"event":"FSSBodySignals","BodyID":1,"Signals":[]}),
+            3,
+            Some(30),
+        );
+        s.apply_with_receipt(
+            &json!({"event":"ApproachBody","BodyID":1,"BodyName":"new"}),
+            4,
+            Some(40),
+        );
+        let before = serde_json::to_vec(&s).unwrap();
+        let restored: BodyContextState = serde_json::from_slice(&before).unwrap();
+        assert_eq!(serde_json::to_vec(&restored).unwrap(), before);
+        assert!(restored.checkpoint_within_bounds());
+        let v = restored.snapshot();
+        assert_eq!(v["system"]["evidence"]["receipt"]["received_at_unix"], 10);
+        assert_eq!(
+            v["current_body"]["evidence"]["receipt"]["received_at_unix"],
+            40
+        );
+        assert_eq!(
+            v["last_scanned_body"]["evidence"]["receipt"]["received_at_unix"],
+            20
+        );
+        let d = &v["current_body"]["dossier"];
+        assert_eq!(d["name_evidence"]["receipt"]["received_at_unix"], 40);
+        assert_eq!(d["scan"]["evidence"]["receipt"]["received_at_unix"], 20);
+        assert_eq!(
+            d["signal_reports"][0]["evidence"]["receipt"]["received_at_unix"],
+            30
+        );
+        assert!(d["scan"]["evidence"]["observed_at"].is_null());
+        for pointer in [
+            "/system/evidence",
+            "/current_body/evidence",
+            "/last_scanned_body/evidence",
+            "/bodies/1/name_evidence",
+            "/bodies/1/scan/evidence",
+            "/bodies/1/signal_reports/0/evidence",
+        ] {
+            let mut invalid = serde_json::to_value(&s).unwrap();
+            invalid.pointer_mut(pointer).unwrap()["receipt"]["version"] = json!(2);
+            let invalid: BodyContextState = serde_json::from_value(invalid).unwrap();
+            assert!(
+                !invalid.checkpoint_within_bounds(),
+                "unsupported receipt version at {pointer}"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_body_evidence_keeps_exact_encoding_without_inventing_receipts() {
+        let mut s = state();
+        s.apply(&json!({"event":"Scan","BodyID":1}), 2);
+        let legacy = serde_json::to_vec(&s).unwrap();
+        assert!(!String::from_utf8_lossy(&legacy).contains("receipt"));
+        let restored: BodyContextState = serde_json::from_slice(&legacy).unwrap();
+        assert_eq!(serde_json::to_vec(&restored).unwrap(), legacy);
+        s.apply_with_receipt(&json!({"event":"ApproachBody","BodyID":1}), 3, Some(0));
+        assert!(
+            s.snapshot()["current_body"]["evidence"]
+                .get("receipt")
+                .is_none()
+        );
     }
 }

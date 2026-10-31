@@ -38,12 +38,26 @@ ordinary test. No live service, enrollment, trust or credential was changed.
 
 The next SQL history slice now passes all 33,369 copied records through an
 isolated SQL/HTTP authority, with exact raw identities, full checkpoint parity,
-a mid-replay API crash, duplicate retries and final restart. Its final checkpoint
-is 709,368 bytes under the existing 1 MiB ceiling; 131 artifacts retain the raw
+a mid-replay API crash, duplicate retries and final restart. The receipt-free replay checkpoint
+is 709,368 bytes; the current durable receipt-bearing checkpoint is 709,620 bytes
+under the existing 1 MiB ceiling; 131 artifacts retain the raw
 history. The default synthetic proof covers 1,033 records. All eight SQL API
 process tests and scoped strict Clippy pass. See
 [SQL history acceptance](JOURNAL-SQL-REPLAY.md); this does not establish collector
 integration, full-history backup/restore or resolve inventory discrepancies.
+
+Per-body receipt provenance is now implemented as optional checkpoint metadata
+version1, with original per-event clocks for system/reference/name/scan/signals.
+Legacy absent evidence remains unknown and keeps its encoding. New body receipts
+survive actual filesystem/SQL API restart and MCP filtering without changing
+source ages or freshness policy. All eight SQL API process cases, a bounded
+backup/restore/rebind regression, architecture checks, strict workspace Clippy
+and 247 ordinary tests pass (202 explicit acceptance cases remain ignored).
+The full copied-history SQL run passed again with the enriched checkpoint.
+Report schema2 fixes the earlier size-field ambiguity: `checkpoint_bytes` is now
+the actual durable state, and `source_replay_checkpoint_bytes` is the receipt-free
+preflight state. See [private reads](PRIVATE-READ-CONTRACTS.md) and
+[SQL history acceptance](JOURNAL-SQL-REPLAY.md) for current evidence.
 
 Next substantial work remains full-history SQL backup/restore, explicit
 collector handover/loss resolution, undetected middle-only source rewrites,

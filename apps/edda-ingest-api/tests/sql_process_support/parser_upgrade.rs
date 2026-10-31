@@ -87,7 +87,7 @@ async fn corrected_parser_rebuild_is_visible_through_actual_scoped_http_reads() 
             evidence["observed_at"].is_null()
                 && evidence["observation"]["source_time_status"] == "unknown"
                 && evidence["observation"]["source_age_seconds"].is_null()
-                && evidence["observation"]["receipt_age_status"] == "unknown"
+                && evidence["observation"]["receipt_age_status"] == "known"
         );
     }
     let follow = batch(vec![

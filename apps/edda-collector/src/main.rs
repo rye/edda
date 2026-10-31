@@ -65,6 +65,18 @@ async fn main() -> Result<()> {
         "HTTPS required; use --allow-insecure-http only for local development"
     );
     let endpoint = server.join("/v1/collector/events")?;
+    // Preserve credential validation before NEW state creation. Existing paused
+    // state is inspected under its lock before credentials, source files or HTTP.
+    let existing = Store::open_if_initialized(&args.state_dir)?;
+    if let Some(store) = &existing
+        && store.is_paused()
+    {
+        eprintln!(
+            "collector paused; pending={}; use edda-collector-admin resume",
+            store.state.pending.len()
+        );
+        return Ok(());
+    }
     let mut token = String::new();
     File::open(&args.token_file)
         .context("cannot open collector credential file")?
@@ -126,7 +138,19 @@ async fn main() -> Result<()> {
         }
     }
     let client = client.build()?;
-    let mut store = Store::open(&args.state_dir)?;
+    let mut store = match existing {
+        Some(store) => store,
+        None => Store::open(&args.state_dir)?,
+    };
+    // Also honor a pause committed while credentials were being read for a new
+    // state directory. Enrollment never clears an existing pause.
+    if store.is_paused() {
+        eprintln!(
+            "collector paused; pending={}; use edda-collector-admin resume",
+            store.state.pending.len()
+        );
+        return Ok(());
+    }
     store.enroll(&args.collector_id)?;
     eprintln!(
         "collector ready; stream={}, pending={}",

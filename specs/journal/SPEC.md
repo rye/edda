@@ -28,6 +28,11 @@ A finite disk spool plus arbitrarily long offline time cannot guarantee unlimite
 
 Enrollment defines one active authoritative collector stream per commander initially. Reinstall/replacement requires explicit stream handover and server reconciliation against a new authoritative inventory snapshot; it must not reset sequences invisibly. Credential storage uses OS facilities; local pause stops upload and exposes pending data state.
 
+The collector now supports a durable offline pause/resume under its state lock.
+Paused startup exits before credential/source access or network use and retains
+pending records, checkpoints and enrollment. Resume does not clear rejection
+blocks or perform stream handover. See [collector recovery](../../docs/COLLECTOR-RECOVERY.md).
+
 ## Verification
 
 Exercise preservation of unknown events, exact raw-line round trips including unsigned IDs, malformed complete lines, partial lines, missed watcher notifications, rotation/truncation, crash between spool/checkpoint/ack steps, duplicate delivery, multi-hour outage, full spool and credential rejection. Verify deployment on a machine with no database, dump files, archive indexes or server-side binaries. Check the collector dependency graph for importer/source/database dependencies. Measure collector CPU, memory and spool growth during active gameplay; the server’s 8–16 GB allowance is not a collector target. Measure connected delivery lag separately from source-event age. Server rejection reasons must be actionable without uploading private raw payloads to logs.

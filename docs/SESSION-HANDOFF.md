@@ -121,6 +121,19 @@ ten closed target roles and exactly one post-restore delta. Private evidence:
 `.log`, `service-connect-backup-regression-2026-10-31.log` and
 `service-connect-fast-2026-10-31.log` in the same results directory.
 
+The next loop implements durable local collector pause/resume from the journal
+specification. Offline admin commands require existing stopped state and share
+its exclusive lock. An optional snapshot boolean preserves legacy encodings;
+paused startup in both modes exits before credentials, sources or HTTP, while
+library capture/batch/acknowledgement/enrollment mutation also refuses. Resume
+does not clear a rejection and rejection retry does not clear pause. Exact
+pending bytes/cursors/enrollment survive restart and explicit resume. All 31
+collector tests, architecture checks and strict all-target collector Clippy pass;
+the actual process proof uses synthetic local HTTP and verifies no acknowledged
+reupload. Evidence: `.edda/results/collector-pause-2026-10-31.log`. See
+[collector recovery](COLLECTOR-RECOVERY.md). This does not implement live process
+control, source-loss resolution, stream handover or Windows power-loss acceptance.
+
 Next substantial work remains explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined

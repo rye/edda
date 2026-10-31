@@ -13,6 +13,114 @@ const PRIVATE_LINE: &str = "PRIVATE_SYNTHETIC_RAW_LINE";
 const SERVER_TEXT: &str = "PRIVATE_UNTRUSTED_SERVER_REASON";
 const TOKEN: &str = "synthetic-collector-only-transport-credential";
 
+#[tokio::test]
+async fn offline_pause_survives_startup_without_credentials_and_resume_delivers_original_records()
+-> Result<()> {
+    let f = Fixture::new()?;
+    let original;
+    let before;
+    {
+        let mut store = edda_collector::Store::open(&f.0.join("state"))?;
+        store.enroll("synthetic-game-pc")?;
+        store.capture(&f.0.join("journals"), 4 * 1024 * 1024)?;
+        original = store.state.pending.clone();
+        before = serde_json::to_value(&store.state)?;
+        ensure!(
+            !f.admin().arg("pause").output()?.status.success(),
+            "pause bypassed active state lock"
+        );
+    }
+    let output = f.admin().arg("pause").output()?;
+    ensure!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    ensure!(
+        report["paused"] == true && report["records_removed"] == 0 && report["uploaded"] == false
+    );
+    let batches = Arc::new(Mutex::new(Vec::<JournalBatch>::new()));
+    async fn deliver(
+        State(batches): State<Arc<Mutex<Vec<JournalBatch>>>>,
+        Json(batch): Json<JournalBatch>,
+    ) -> Json<BatchReceipt> {
+        batches.lock().unwrap().push(batch.clone());
+        Json(BatchReceipt {
+            schema_version: SCHEMA_VERSION,
+            batch_id: batch.batch_id,
+            accepted: batch.records.iter().map(|r| r.event_id.clone()).collect(),
+            duplicates: vec![],
+            rejected: vec![],
+            received_through: batch.records.last().unwrap().sequence,
+            processed_through: batch.records.last().unwrap().sequence,
+        })
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let server = format!("http://{}", listener.local_addr()?);
+    let app = Router::new()
+        .route("/v1/collector/events", post(deliver))
+        .with_state(batches.clone());
+    let _server = Server(tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    }));
+    fs::rename(f.0.join("token"), f.0.join("saved-token"))?;
+    fs::rename(f.0.join("journals"), f.0.join("saved-journals"))?;
+    for attempt in 0..2 {
+        let output = if attempt == 0 {
+            f.collector(&server).await?
+        } else {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                f.collector_command(&server).output(),
+            )
+            .await??
+        };
+        ensure!(
+            output.status.success(),
+            "paused collector touched missing credential/source inputs"
+        );
+        let text = String::from_utf8(output.stderr)?;
+        ensure!(
+            text.contains("collector paused")
+                && !text.contains(PRIVATE_LINE)
+                && !text.contains(TOKEN)
+        );
+        ensure!(
+            batches.lock().unwrap().is_empty(),
+            "paused startup sent a request"
+        );
+    }
+    {
+        let store = edda_collector::Store::open_existing(&f.0.join("state"))?;
+        ensure!(store.is_paused());
+        let mut paused = serde_json::to_value(&store.state)?;
+        paused.as_object_mut().unwrap().remove("paused");
+        ensure!(
+            paused == before,
+            "paused startup changed cursor, enrollment or retained bytes"
+        );
+    }
+    let output = f.admin().arg("status").output()?;
+    let status: Value = serde_json::from_slice(&output.stdout)?;
+    ensure!(status["paused"] == true && status["pending_records"] == 2);
+    fs::rename(f.0.join("saved-token"), f.0.join("token"))?;
+    fs::rename(f.0.join("saved-journals"), f.0.join("journals"))?;
+    ensure!(f.admin().arg("resume").output()?.status.success());
+    ensure!(f.collector(&server).await?.status.success());
+    {
+        let calls = batches.lock().unwrap();
+        ensure!(
+            calls.len() == 1
+                && calls[0].records == original
+                && calls[0].stream_id == before["stream_id"],
+            "resume changed retained delivery identities"
+        );
+    }
+    ensure!(f.collector(&server).await?.status.success());
+    ensure!(
+        batches.lock().unwrap().len() == 1,
+        "resume reuploaded acknowledged records"
+    );
+    Ok(())
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Result<Self> {

@@ -1,6 +1,21 @@
 //! Durable spool snapshots and enrollment.
 use super::*;
 impl Store {
+    /// Inspect initialized state without creating an enrollment in an empty directory.
+    pub fn open_if_initialized(directory: &Path) -> Result<Option<Self>> {
+        if !directory.exists() {
+            return Ok(None);
+        }
+        ensure!(
+            directory.is_dir(),
+            "collector state directory must be a directory"
+        );
+        if snapshots(directory)?.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Self::open_existing(directory)?))
+    }
+
     pub fn open(directory: &Path) -> Result<Self> {
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
@@ -63,6 +78,10 @@ impl Store {
         if self.state.collector_id == collector_id {
             return Ok(());
         }
+        ensure!(
+            !self.is_paused(),
+            "collector paused; resume before changing enrollment"
+        );
         ensure!(
             self.state.next_sequence == 1
                 && self.state.files.is_empty()

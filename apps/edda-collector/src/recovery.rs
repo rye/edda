@@ -1,6 +1,29 @@
 //! Explicit rejected-record recovery.
 use super::*;
 impl Store {
+    pub fn is_paused(&self) -> bool {
+        self.state.paused
+    }
+
+    /// Explicit offline control under the existing exclusive state lock.
+    /// Retains enrollment, raw records, cursors and rejection diagnostics.
+    pub fn set_paused(&mut self, paused: bool) -> Result<serde_json::Value> {
+        let changed = self.state.paused != paused;
+        if changed {
+            let before = self.state.paused;
+            self.state.paused = paused;
+            if let Err(error) = self.persist() {
+                self.state.paused = before;
+                return Err(error);
+            }
+        }
+        Ok(
+            serde_json::json!({"status":if paused {"paused"} else {"resumed"},
+            "paused":paused,"changed":changed,"pending_records":self.state.pending.len(),
+            "records_removed":0,"sequences_changed":false,"uploaded":false,
+            "rejection_block_retained":self.state.rejection.is_some()}),
+        )
+    }
     pub(super) fn validate_rejection(&self) -> Result<()> {
         if let Some(report) = &self.state.rejection {
             ensure!(
@@ -31,6 +54,7 @@ impl Store {
             "collector_id":self.state.collector_id,"stream_id":self.state.stream_id,
             "pending_records":self.state.pending.len(),"checkpoint_files":self.state.files.len(),
             "next_sequence":self.state.next_sequence,"blocked":self.state.rejection.is_some(),
+            "paused":self.state.paused,
             "rejection":self.state.rejection,
             "source_health": {
                 "unavailable_checkpoint_files": self.state.files.values().filter(|cp| cp.source_unavailable).count(),
@@ -65,6 +89,10 @@ impl Store {
     }
 
     pub(super) fn ensure_unblocked(&self) -> Result<()> {
+        ensure!(
+            !self.state.paused,
+            "collector paused; use edda-collector-admin resume before capture or delivery"
+        );
         ensure!(
             self.state.rejection.is_none(),
             "collector blocked by durable server rejection; inspect with edda-collector-admin status before explicit retry"

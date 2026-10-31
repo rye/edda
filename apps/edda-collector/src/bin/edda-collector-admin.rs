@@ -19,6 +19,10 @@ struct Args {
 enum Command {
     /// Bounded rejection codes and counts only; no raw lines or journal paths.
     Status,
+    /// Persistently stop capture and delivery until an explicit offline resume.
+    Pause,
+    /// Clear only the local pause; retained server rejection blocks still apply.
+    Resume,
     /// After resolving the server issue, clear only the matching diagnostic block.
     RetryRejections {
         #[arg(long)]
@@ -30,6 +34,8 @@ fn main() -> Result<()> {
     let mut store = Store::open_existing(&args.state_dir)?;
     let value = match args.command {
         Command::Status => store.status(),
+        Command::Pause => store.set_paused(true)?,
+        Command::Resume => store.set_paused(false)?,
         Command::RetryRejections { report_id } => store.retry_rejections(report_id)?,
     };
     println!("{}", serde_json::to_string_pretty(&value)?);

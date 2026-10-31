@@ -22,14 +22,19 @@ Transient retries now use capped exponential jitter. A per-record server
 rejection persists one bounded diagnostic report and blocks capture/upload
 until an explicit matching retry; raw records remain in the spool. The Rust
 `edda-collector-admin` provides offline status and retry without changing bytes
-or sequences. See [collector recovery](../../docs/COLLECTOR-RECOVERY.md).
+or sequences. It also provides durable offline `pause` and `resume`: stop the
+collector first, then pause its existing state. A paused startup exits without
+reading credentials, capturing lines or sending HTTP; resume does not clear
+rejection blocks. See [collector recovery](../../docs/COLLECTOR-RECOVERY.md).
 One current report adds at most 64 KiB to the normal captured snapshot bound.
 Captured snapshots support 2–64 MiB budgets, default 16 MiB. Latest snapshot reads
 and encoding are bounded; oversize/corrupt latest generations fail without
 falling back or deleting them. Directory/history limits are documented in the
 recovery guide.
 New Unix state directories/files are private; existing permissions remain an
-explicit deployment concern. Credentials are bounded before any state/network I/O.
+explicit deployment concern. Credentials are bounded before new state creation
+and network use; initialized state is checked under its lock for a durable pause
+before credentials are read.
 
 `--max-spool-bytes` caps the encoded state snapshot (16 MiB by default). Disk usage can temporarily include two committed generations plus one in-progress snapshot, so allow roughly three times that cap. Individual source lines are capped at 1 MiB, serialized batches at 4 MiB and 256 records. Capture stops advancing when the spool fills and resumes after delivery. Oversized or non-UTF-8 lines stop with an error and preserve the prior cursor. No records are silently truncated or skipped.
 

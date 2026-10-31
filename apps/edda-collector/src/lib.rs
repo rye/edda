@@ -114,6 +114,8 @@ pub struct State {
     pub pending: Vec<JournalRecord>,
     #[serde(default)]
     rejection: Option<RejectionReport>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    paused: bool,
 }
 
 /// One bounded blocked receipt; raw lines remain only in the existing spool.
@@ -176,6 +178,7 @@ impl Default for State {
             files: BTreeMap::new(),
             pending: Vec::new(),
             rejection: None,
+            paused: false,
         }
     }
 }
@@ -234,6 +237,111 @@ mod tests {
         }
     }
     const CAP: usize = 4 * 1024 * 1024;
+
+    #[test]
+    fn pause_survives_restart_and_preserves_exact_capture_delivery_state() {
+        let f = Fixture::new();
+        let empty = f.root.join("empty");
+        fs::create_dir(&empty).unwrap();
+        assert!(Store::open_if_initialized(&empty).unwrap().is_none());
+        assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
+        let mut empty_store = Store::open(&empty).unwrap();
+        let identity = empty_store.state.collector_id.clone();
+        empty_store.set_paused(true).unwrap();
+        assert!(empty_store.enroll("different-collector").is_err());
+        assert_eq!(empty_store.state.collector_id, identity);
+        fs::write(f.journal(), b"private\r\n").unwrap();
+        let mut store = f.store();
+        store.capture(&f.root.join("journals"), CAP).unwrap();
+        let before = serde_json::to_value(&store.state).unwrap();
+        let original = store.next_batch().unwrap().unwrap();
+        let report = store.set_paused(true).unwrap();
+        assert_eq!(report["records_removed"], 0);
+        let generation = store.generation;
+        assert_eq!(store.set_paused(true).unwrap()["changed"], false);
+        assert_eq!(store.generation, generation);
+        assert!(store.capture(&f.root.join("missing"), CAP).is_err());
+        assert!(store.next_batch().is_err());
+        assert!(store.enroll("different-collector").is_err());
+        let receipt = BatchReceipt {
+            schema_version: SCHEMA_VERSION,
+            batch_id: original.batch_id.clone(),
+            accepted: original
+                .records
+                .iter()
+                .map(|r| r.event_id.clone())
+                .collect(),
+            duplicates: vec![],
+            rejected: vec![],
+            received_through: 1,
+            processed_through: 1,
+        };
+        assert!(store.acknowledge(&original, &receipt).is_err());
+        drop(store);
+        let mut store = f.store();
+        assert!(store.is_paused());
+        let mut paused = serde_json::to_value(&store.state).unwrap();
+        paused.as_object_mut().unwrap().remove("paused");
+        assert_eq!(paused, before);
+        store.set_paused(false).unwrap();
+        assert_eq!(serde_json::to_value(&store.state).unwrap(), before);
+        assert_eq!(
+            store.next_batch().unwrap().unwrap().records,
+            original.records
+        );
+        assert_eq!(
+            store.next_batch().unwrap().unwrap().stream_id,
+            original.stream_id
+        );
+        // Old snapshots omit the optional flag and retain their serialization.
+        let legacy: State = serde_json::from_value(before.clone()).unwrap();
+        assert!(!legacy.paused);
+        assert_eq!(serde_json::to_value(legacy).unwrap(), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_pause_publication_rolls_back_memory_and_resume_keeps_rejections() {
+        let f = Fixture::new();
+        fs::write(f.journal(), b"private\n").unwrap();
+        let mut store = f.store();
+        store.capture(&f.root.join("journals"), CAP).unwrap();
+        let before = serde_json::to_value(&store.state).unwrap();
+        let collision = store
+            .directory
+            .join(format!("snapshot-{:020}.json", store.generation + 1));
+        fs::write(&collision, b"owned collision").unwrap();
+        assert!(store.set_paused(true).is_err());
+        assert_eq!(serde_json::to_value(&store.state).unwrap(), before);
+        assert_eq!(fs::read(&collision).unwrap(), b"owned collision");
+        fs::remove_file(collision).unwrap();
+        let batch = store.next_batch().unwrap().unwrap();
+        let receipt = BatchReceipt {
+            schema_version: SCHEMA_VERSION,
+            batch_id: batch.batch_id.clone(),
+            accepted: vec![],
+            duplicates: vec![],
+            rejected: vec![edda_journal_protocol::RecordRejection {
+                event_id: batch.records[0].event_id.clone(),
+                reason: "sequence_conflict".into(),
+            }],
+            received_through: 0,
+            processed_through: 0,
+        };
+        assert!(store.acknowledge(&batch, &receipt).is_err());
+        let rejection = store.status()["rejection"].clone();
+        store.set_paused(true).unwrap();
+        drop(store);
+        let mut store = f.store();
+        store.set_paused(false).unwrap();
+        assert_eq!(store.status()["rejection"], rejection);
+        assert!(store.next_batch().is_err());
+        store.set_paused(true).unwrap();
+        let id = rejection["id"].as_str().unwrap().parse().unwrap();
+        store.retry_rejections(id).unwrap();
+        assert!(store.is_paused());
+        assert!(store.next_batch().is_err());
+    }
 
     #[test]
     fn source_absence_is_durable_without_capture_and_reappearance_keeps_history_caveat() {

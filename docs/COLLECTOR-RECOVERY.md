@@ -63,6 +63,42 @@ zero records, changes no sequence/cursor and uploads nothing. Starting the
 collector then retries the retained records. If the server still rejects them,
 a new report blocks again. Reports do not accumulate without bound.
 
+## Durable local pause
+
+Stop the collector, then run these commands against its existing state:
+
+```sh
+edda-collector-admin --state-dir /path/to/existing/collector-state pause
+edda-collector-admin --state-dir /path/to/existing/collector-state status
+edda-collector-admin --state-dir /path/to/existing/collector-state resume
+```
+
+Pause and resume use the same exclusive state lock and refuse access while a
+collector is running. They do not signal a process or create new state. Pause
+persists one optional boolean in the existing bounded snapshot. It retains exact
+raw pending records, cursors, enrollment, next sequence, source observations and
+rejection report. Repeating the same command does not write another generation.
+Old snapshots omit the flag and default to unpaused. A failed snapshot publication
+returns an error and rolls back the in-memory flag; existing immutable publication
+and crash-recovery rules still apply.
+
+Both continuous and `--once` startup inspect initialized state under its lock.
+When paused they print a bounded count-only message and exit successfully before
+opening credentials, CA files or journal sources, or sending HTTP. This exit
+means **paused**, not delivered or fully captured. Status reports `paused`
+separately from the durable rejection `blocked` flag. Library capture, batch
+construction, acknowledgement and enrollment changes also refuse while paused.
+Retain source journals while paused; uncaptured data is not protected by a spool.
+
+Resume clears only the pause. It uploads nothing, preserves any rejection block
+and requires a later normal collector start with valid credentials. Conversely,
+retrying a rejection never clears a pause. The process proof checks a locked
+pause refusal, paused restart with missing credential/source files, zero receiver
+calls, exact pending identity after resume and no acknowledged-input reupload.
+Local tests cover legacy decoding, idempotence, failed publication and independence
+of pause/rejection state. These are development-host proofs; Windows power-loss
+acceptance remains separate.
+
 ## Bounds, permissions and evidence
 
 `--max-spool-bytes` bounds captured raw/checkpoint snapshots (2–64 MiB supported,

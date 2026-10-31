@@ -44,7 +44,12 @@ pub async fn run() -> Result<()> {
         .await?;
         (StoreAuthority::Sql(backend), hub)
     } else {
-        let mut store = Store::open(args.data_dir, args.collector_id.clone())?;
+        let mut store = Store::open_with_parser(
+            args.data_dir,
+            args.collector_id.clone(),
+            args.journal_parser_version
+                .unwrap_or(edda_commander::PARSER_VERSION),
+        )?;
         let hub = Hub::new(store.highest_stored_sequence());
         store.attach_hub(hub.clone());
         (StoreAuthority::Legacy(Arc::new(Mutex::new(store))), hub)

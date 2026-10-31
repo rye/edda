@@ -95,12 +95,33 @@ pub(crate) fn atomic_write_mode(path: &Path, bytes: &[u8], exclusive: bool) -> R
 }
 
 impl Store {
+    #[cfg(test)]
     pub(crate) fn open(dir: PathBuf, collector_id: String) -> Result<Self> {
         Self::open_with_preflight(dir, collector_id, || Ok(()))
     }
+    pub(crate) fn open_with_parser(
+        dir: PathBuf,
+        collector_id: String,
+        parser: u32,
+    ) -> Result<Self> {
+        anyhow::ensure!(
+            matches!(parser, 1..=3),
+            "unsupported filesystem replay parser"
+        );
+        Self::open_versioned(dir, collector_id, parser, || Ok(()))
+    }
+    #[cfg(test)]
     pub(crate) fn open_with_preflight(
         dir: PathBuf,
         collector_id: String,
+        after_preflight: impl FnOnce() -> Result<()>,
+    ) -> Result<Self> {
+        Self::open_versioned(dir, collector_id, 1, after_preflight)
+    }
+    fn open_versioned(
+        dir: PathBuf,
+        collector_id: String,
+        parser: u32,
         after_preflight: impl FnOnce() -> Result<()>,
     ) -> Result<Self> {
         match fs::symlink_metadata(dir.join(".commander-authority")) {
@@ -169,7 +190,7 @@ impl Store {
             fail_after_commit: false,
             received_through: 0,
             projection: Projection {
-                parser_version: 1,
+                parser_version: parser,
                 ..Default::default()
             },
             event_hub: None,
@@ -467,7 +488,7 @@ impl Store {
             writeln!(
                 output,
                 "{}",
-                json!({"sequence": sequence, "event_id": stored.record.event_id, "parser_version": 1, "disposition": disposition})
+                json!({"sequence": sequence, "event_id": stored.record.event_id, "parser_version": self.projection.parser_version, "disposition": disposition})
             )?;
             // Replay may span a full history: flush bounded derived output buffers.
             if output.len() >= MAX_BATCH_BYTES {

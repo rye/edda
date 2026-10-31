@@ -1239,3 +1239,41 @@ fn synthetic_ingest_timing() {
         started.elapsed().as_millis()
     );
 }
+
+#[test]
+fn expanded_parser_replays_raw_history_with_versioned_dispositions_and_no_double_costs() {
+    let temp = Temp::new();
+    let records = vec![
+        rec(
+            1,
+            r#"{"event":"Materials","Raw":[{"Name":"iron","Count":20}],"Manufactured":[],"Encoded":[]}"#,
+        ),
+        rec(
+            2,
+            r#"{"event":"Synthesis","Materials":[{"Name":"iron","Count":10}]}"#,
+        ),
+        rec(3, r#"{"event":"Music","MusicTrack":"Exploration"}"#),
+    ];
+    let mut store = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
+    store.ingest(batch(records.clone())).unwrap();
+    assert_eq!(store.projection.material_inventory["Raw"]["iron"], 10);
+    assert!(store.projection.inventory_complete["Raw"]);
+    let before = serde_json::to_value(&store.projection).unwrap();
+    drop(store);
+    let mut recovered = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
+    assert_eq!(serde_json::to_value(&recovered.projection).unwrap(), before);
+    recovered.ingest(batch(records)).unwrap();
+    assert_eq!(serde_json::to_value(&recovered.projection).unwrap(), before);
+    for line in fs::read_to_string(temp.0.join("processing.jsonl"))
+        .unwrap()
+        .lines()
+    {
+        let disposition: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(disposition["parser_version"], 3);
+    }
+    drop(recovered);
+    // Explicit legacy replay retains its old interpretation of exactly the same bytes.
+    let legacy = Store::open(temp.0.clone(), "collector".into()).unwrap();
+    assert_eq!(legacy.projection.material_inventory["Raw"]["iron"], 20);
+    assert_eq!(legacy.projection.unknown_events, 2);
+}

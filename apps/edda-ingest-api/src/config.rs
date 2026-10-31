@@ -18,6 +18,9 @@ pub(crate) struct Args {
     /// legacy filesystem-only authority remains the default.
     #[arg(long)]
     pub(crate) commander_sql_config: Option<PathBuf>,
+    /// Explicit filesystem replay parser. SQL authorities retain their declared version.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=3), conflicts_with = "commander_sql_config")]
+    pub(crate) journal_parser_version: Option<u32>,
     /// Transport-only collector credential. Does not authorize private reads.
     #[arg(long)]
     pub(crate) token_file: PathBuf,

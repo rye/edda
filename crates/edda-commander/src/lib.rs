@@ -1,8 +1,8 @@
 //! Private commander reduction and bounded replay metadata. Raw content stays
 //! in the immutable filesystem archive; no public-catalog promotion occurs here.
 pub use edda_commander_state::{
-    CORRECTED_PARSER_VERSION, CheckpointBounds, Location, PARSER_VERSION, Projection,
-    REDUCER_VERSION, decode_checkpoint, encode_checkpoint, require_supported_versions,
+    CORRECTED_PARSER_VERSION, CheckpointBounds, EXPANDED_PARSER_VERSION, Location, PARSER_VERSION,
+    Projection, REDUCER_VERSION, decode_checkpoint, encode_checkpoint, require_supported_versions,
 };
 pub use edda_journal_archive::StoredRecord;
 mod archive;

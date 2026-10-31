@@ -1,0 +1,6 @@
+{"timestamp":"2026-10-24T23:00:00Z","event":"Fileheader","part":1,"language":"English/UK","gameversion":"4.0","build":"synthetic-fixture"}
+{"timestamp":"2026-10-24T23:00:01Z","event":"Location","StarSystem":"Edda Synthetic Origin","SystemAddress":18446744073709551615,"StarPos":[10.0,-20.0,30.0]}
+{"timestamp":"2026-10-24T23:00:02Z","event":"Materials","Raw":[{"Name":"polonium","Count":12}],"Manufactured":[],"Encoded":[]}
+{"timestamp":"2026-10-24T23:00:03Z","event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":3}
+{"timestamp":"2026-10-24T23:00:04Z","event":"StartJump","JumpType":"Hyperspace","StarSystem":"Not Yet Visited","SystemAddress":123}
+{"timestamp":"2026-10-24T23:00:05Z","event":"FutureUnknownEvent","FutureField":{"keep":"unchanged"}}

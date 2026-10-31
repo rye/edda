@@ -1,0 +1,40 @@
+[package]
+name = "edda-mcp-server"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+axum.workspace = true
+sha2.workspace = true
+http-body = "1"
+edda-http = { path = "../../crates/edda-http" }
+rmcp = { version = "=3.7.0", default-features = false, features = ["server", "macros", "schemars", "transport-io", "transport-streamable-http-server"] }
+edda-events = { path = "../../crates/edda-events" }
+edda-event-narration = { path = "../../crates/edda-event-narration" }
+edda-search = { path = "../../crates/edda-search" }
+edda-catalog = { path = "../../crates/edda-catalog" }
+edda-domain = { path = "../../crates/edda-domain" }
+edda-cache-client = { path = "../../crates/edda-cache-client" }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+edda-test-support = { path = "../../crates/edda-test-support" }
+edda-cache = { path = "../../crates/edda-cache" }
+edda-ingestion = { path = "../../crates/edda-ingestion" }
+edda-runtime = { path = "../../crates/edda-runtime" }
+edda-private-journal = { path = "../../crates/edda-private-journal" }
+edda-journal-protocol.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+

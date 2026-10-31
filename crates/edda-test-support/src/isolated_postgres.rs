@@ -1,0 +1,455 @@
+//! Optional self-owned PostgreSQL process fixture. Never uses the host server.
+use anyhow::{Context, Result, bail, ensure};
+use sqlx::{
+    Connection, PgConnection,
+    postgres::{PgConnectOptions, PgSslMode},
+};
+use std::{
+    ffi::OsStr,
+    fs::{self, File, OpenOptions},
+    os::unix::{
+        fs::{DirBuilderExt, PermissionsExt},
+        process::CommandExt,
+    },
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+const PORT: u16 = 55432;
+const ADMIN: &str = "edda_fixture_admin";
+const MAX_BYTES: u64 = 256 * 1024 * 1024;
+/// Owns one private directory and one foreground postmaster process group.
+/// It never reads a caller-supplied data/socket path or invokes a service manager.
+pub struct IsolatedPostgres {
+    root: PathBuf,
+    bin: PathBuf,
+    child: Option<Child>,
+    options: PgConnectOptions,
+}
+pub struct IsolatedDatabase {
+    name: String,
+    options: PgConnectOptions,
+}
+impl IsolatedDatabase {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn options(&self) -> PgConnectOptions {
+        self.options.clone()
+    }
+    pub async fn connect(&self) -> Result<PgConnection> {
+        Ok(tokio::time::timeout(
+            Duration::from_secs(3),
+            PgConnection::connect_with(&self.options),
+        )
+        .await
+        .context("isolated database connection timed out")??)
+    }
+}
+impl IsolatedPostgres {
+    /// No installation/network fallback. The ignored test reports unavailable tools.
+    pub async fn start() -> Result<Self> {
+        // SQLx appends builder AND URL options to PGOPTIONS, and exposes no
+        // clearing setter. Reject ambient startup options without mutating the
+        // process environment, then freeze this sanitized object for all users.
+        let options = PgConnectOptions::new_without_pgpass();
+        ensure!(
+            options.get_options().is_none_or(|v| v.trim().is_empty()),
+            "isolated PostgreSQL refuses inherited PGOPTIONS; no ambient startup settings are accepted"
+        );
+        let bin = discover_bin()?;
+        let base = fs::canonicalize("/tmp")?;
+        ensure!(
+            fs2::available_space(&base)? >= 512 * 1024 * 1024,
+            "isolated PostgreSQL requires 512 MiB free headroom"
+        );
+        let root = base.join(format!("edda-pg-{}", uuid::Uuid::new_v4().simple()));
+        ensure!(
+            root.as_os_str().len() < 80,
+            "private PostgreSQL socket path would exceed Unix bounds"
+        );
+        fs::DirBuilder::new().mode(0o700).create(&root)?;
+        let options = options
+            .host(
+                root.join("s")
+                    .to_str()
+                    .expect("generated ASCII socket path"),
+            )
+            .socket(root.join("s"))
+            .port(PORT)
+            .username(ADMIN)
+            .password("")
+            .database("postgres")
+            .ssl_mode(PgSslMode::Disable)
+            .application_name("edda-owned-cluster-proof")
+            .options([
+                ("search_path", "pg_catalog,public"),
+                ("statement_timeout", "5000"),
+                ("lock_timeout", "500"),
+            ]);
+        let mut fixture = Self {
+            root,
+            bin,
+            child: None,
+            options,
+        };
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(fixture.socket_dir())?;
+        let mut init = fixture.base_command("initdb");
+        init.arg("-D").arg(fixture.data_dir()).args([
+            "--auth-local=trust",
+            "--auth-host=reject",
+            "--no-instructions",
+            "--username",
+            ADMIN,
+            "--locale=C",
+            "--encoding=UTF8",
+            "--wal-segsize=1",
+        ]);
+        let log = fixture.log_file()?;
+        init.stdout(Stdio::from(log.try_clone()?))
+            .stderr(Stdio::from(log));
+        fixture.child = Some(init.spawn().context("start fixture-owned initdb")?);
+        if let Err(error) =
+            wait_exit(fixture.child.as_mut().unwrap(), Duration::from_secs(20)).await
+        {
+            if let Some(mut child) = fixture.child.take() {
+                kill_group(&mut child);
+            }
+            return Err(error.context("fixture initdb failed/timed out"));
+        }
+        fixture.child.take();
+        fixture.start_child().await?;
+        fixture.assert_storage_bound()?;
+        Ok(fixture)
+    }
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    pub fn bin_dir(&self) -> &Path {
+        &self.bin
+    }
+    pub fn socket_dir(&self) -> PathBuf {
+        self.root.join("s")
+    }
+    pub fn data_dir(&self) -> PathBuf {
+        self.root.join("data")
+    }
+    pub fn options(&self) -> PgConnectOptions {
+        self.options.clone()
+    }
+    pub async fn connect(&self) -> Result<PgConnection> {
+        Ok(tokio::time::timeout(
+            Duration::from_secs(3),
+            PgConnection::connect_with(&self.options()),
+        )
+        .await
+        .context("owned PostgreSQL connect timeout")??)
+    }
+    pub async fn create_database(&self) -> Result<IsolatedDatabase> {
+        let name = format!("edda_test_{}", uuid::Uuid::new_v4().simple());
+        let mut db = self.connect().await?;
+        sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE template0"))
+            .execute(&mut db)
+            .await?;
+        Ok(IsolatedDatabase {
+            name: name.clone(),
+            options: self.options().database(&name),
+        })
+    }
+    /// Explicit fixture environment; no inherited PGHOST/PGSERVICE/DATABASE_URL,
+    /// credentials or external configuration files. Never returns a shell command.
+    pub fn command(&self, tool: &str) -> Result<Command> {
+        ensure!(
+            matches!(
+                tool,
+                "pg_dump" | "pg_restore" | "psql" | "pg_basebackup" | "pg_verifybackup"
+            ),
+            "unsupported isolated PostgreSQL client tool"
+        );
+        ensure!(
+            self.bin.join(tool).is_file(),
+            "isolated PostgreSQL client binary is unavailable"
+        );
+        Ok(self.base_command(tool))
+    }
+    fn base_command(&self, tool: &str) -> Command {
+        let mut c = Command::new(self.bin.join(tool));
+        c.env_clear()
+            .env("PATH", &self.bin)
+            .env("LANG", "C")
+            .env("LC_ALL", "C")
+            .env("HOME", &self.root)
+            .env("PGHOST", self.socket_dir())
+            .env("PGPORT", PORT.to_string())
+            .env("PGUSER", ADMIN)
+            .env("PGDATABASE", "postgres")
+            .env("PGCONNECT_TIMEOUT", "2")
+            .env("PGSSLMODE", "disable")
+            .env("PGPASSFILE", self.root.join("no-password-file"))
+            .env("PGSERVICEFILE", self.root.join("no-service-file"))
+            .env(
+                "PGOPTIONS",
+                "-c search_path=pg_catalog,public -c statement_timeout=5000 -c lock_timeout=500",
+            )
+            .stdin(Stdio::null())
+            .process_group(0);
+        c
+    }
+    fn log_file(&self) -> Result<File> {
+        Ok(OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.root.join("postgres.log"))?)
+    }
+    async fn start_child(&mut self) -> Result<()> {
+        ensure!(
+            self.child.is_none(),
+            "owned PostgreSQL process already exists"
+        );
+        self.assert_storage_bound()?;
+        let mut command = self.base_command("postgres");
+        command
+            .arg("-D")
+            .arg(self.data_dir())
+            .arg("-k")
+            .arg(self.socket_dir())
+            .args(["-h", "", "-p", &PORT.to_string()]);
+        for setting in [
+            "listen_addresses=",
+            "unix_socket_permissions=0700",
+            "shared_buffers=8MB",
+            "work_mem=1MB",
+            "maintenance_work_mem=4MB",
+            "max_connections=12",
+            "superuser_reserved_connections=2",
+            "max_worker_processes=0",
+            "max_parallel_workers=0",
+            "autovacuum=off",
+            "jit=off",
+            "huge_pages=off",
+            "max_wal_size=32MB",
+            "min_wal_size=4MB",
+            "wal_keep_size=0",
+            "max_replication_slots=0",
+            "temp_file_limit=16MB",
+            "fsync=on",
+            "synchronous_commit=on",
+            "full_page_writes=on",
+            "log_min_messages=warning",
+            "logging_collector=off",
+        ] {
+            command.arg("-c").arg(setting);
+        }
+        let log = self.log_file()?;
+        command
+            .stdout(Stdio::from(log.try_clone()?))
+            .stderr(Stdio::from(log));
+        self.child = Some(
+            command
+                .spawn()
+                .context("start fixture-owned foreground postgres")?,
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = self.child.as_mut().unwrap().try_wait()? {
+                self.child = None;
+                bail!("owned PostgreSQL exited during startup ({status}); inspect fixture log");
+            }
+            if let Ok(Ok(mut db)) = tokio::time::timeout(
+                Duration::from_millis(300),
+                PgConnection::connect_with(&self.options()),
+            )
+            .await
+            {
+                let actual: String = sqlx::query_scalar("SHOW data_directory")
+                    .fetch_one(&mut db)
+                    .await?;
+                ensure!(
+                    fs::canonicalize(actual)? == self.data_dir(),
+                    "refusing unexpected PostgreSQL process identity"
+                );
+                let tcp: bool = sqlx::query_scalar("SELECT inet_server_addr() IS NOT NULL")
+                    .fetch_one(&mut db)
+                    .await?;
+                ensure!(!tcp, "owned fixture unexpectedly connected over TCP");
+                return Ok(());
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "owned PostgreSQL startup deadline exceeded"
+            );
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    }
+    /// Fast clean shutdown of this exact owned postmaster; never pg_ctl/service.
+    pub async fn stop(&mut self) -> Result<()> {
+        if let Some(child) = self.child.as_mut() {
+            signal_child(child, libc::SIGINT)?;
+            if let Err(error) = wait_exit(child, Duration::from_secs(5)).await {
+                if let Some(mut child) = self.child.take() {
+                    kill_group(&mut child);
+                }
+                return Err(error);
+            }
+            self.child.take();
+        }
+        self.assert_storage_bound()?;
+        Ok(())
+    }
+    /// Deliberate owned-process crash for WAL recovery tests only.
+    pub async fn crash(&mut self) -> Result<()> {
+        if let Some(mut child) = self.child.take() {
+            kill_group(&mut child);
+        }
+        self.assert_storage_bound()?;
+        Ok(())
+    }
+    pub async fn restart(&mut self) -> Result<()> {
+        self.stop().await?;
+        self.start_child().await
+    }
+    pub async fn start_stopped(&mut self) -> Result<()> {
+        self.start_child().await
+    }
+    pub fn footprint_bytes(&self) -> Result<u64> {
+        bounded_tree_bytes(&self.root)
+    }
+    pub fn assert_storage_bound(&self) -> Result<()> {
+        ensure!(
+            self.footprint_bytes()? <= MAX_BYTES,
+            "owned PostgreSQL fixture exceeded 256 MiB footprint"
+        );
+        ensure!(
+            fs2::available_space(&self.root)? >= 256 * 1024 * 1024,
+            "owned PostgreSQL fixture disk headroom depleted"
+        );
+        Ok(())
+    }
+}
+fn discover_bin() -> Result<PathBuf> {
+    let mut candidates = vec![];
+    for base in ["/opt/homebrew/opt", "/usr/local/opt"] {
+        for version in [
+            "postgresql@18",
+            "postgresql@17",
+            "postgresql@16",
+            "postgresql@15",
+            "postgresql",
+        ] {
+            candidates.push(Path::new(base).join(version).join("bin"));
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        candidates.extend(std::env::split_paths(&path));
+    }
+    for candidate in candidates {
+        if candidate.join("postgres").is_file() && candidate.join("initdb").is_file() {
+            return Ok(fs::canonicalize(candidate)?);
+        }
+    }
+    bail!(
+        "isolated PostgreSQL proof unavailable: installed sibling postgres/initdb binaries not found"
+    )
+}
+async fn wait_exit(child: &mut Child, duration: Duration) -> Result<()> {
+    let deadline = Instant::now() + duration;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            ensure!(status.success(), "owned child failed: {status}");
+            return Ok(());
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "owned child shutdown/startup timeout"
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+fn signal_child(child: &Child, signal: i32) -> Result<()> {
+    let pid = i32::try_from(child.id())?;
+    // Child was spawned into its own process group. A PID check prevents a
+    // broad negative-PID signal if process-group creation ever changes.
+    ensure!(
+        unsafe { libc::getpgid(pid) } == pid,
+        "refusing signal to unowned process group"
+    );
+    ensure!(
+        unsafe { libc::kill(pid, signal) } == 0,
+        "owned child signal failed"
+    );
+    Ok(())
+}
+fn kill_group(child: &mut Child) {
+    let Ok(pid) = i32::try_from(child.id()) else {
+        return;
+    };
+    if unsafe { libc::getpgid(pid) } == pid {
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+fn bounded_tree_bytes(root: &Path) -> Result<u64> {
+    use std::os::unix::fs::FileTypeExt;
+    let mut dirs = vec![root.to_path_buf()];
+    let mut count = 0u32;
+    let mut bytes = 0u64;
+    while let Some(dir) = dirs.pop() {
+        for e in fs::read_dir(dir)? {
+            let e = e?;
+            count += 1;
+            ensure!(count <= 20000, "owned cluster entry bound exceeded");
+            let m = e.path().symlink_metadata()?;
+            ensure!(
+                !m.file_type().is_symlink(),
+                "owned cluster contains unexpected symlink"
+            );
+            if m.is_dir() {
+                dirs.push(e.path());
+            } else if m.file_type().is_socket() {
+                ensure!(
+                    e.path().parent() == Some(root.join("s").as_path()),
+                    "unexpected owned cluster socket location"
+                );
+            } else {
+                ensure!(m.is_file(), "unsupported owned cluster entry");
+                bytes = bytes
+                    .checked_add(m.len())
+                    .context("owned cluster size overflow")?;
+            }
+        }
+    }
+    Ok(bytes)
+}
+impl Drop for IsolatedPostgres {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = signal_child(&child, libc::SIGINT);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    _ if Instant::now() >= deadline => {
+                        kill_group(&mut child);
+                        break;
+                    }
+                    _ => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+        }
+        // Root is generated here, canonical, private, and never caller-reassignable.
+        if self
+            .root
+            .file_name()
+            .and_then(OsStr::to_str)
+            .is_some_and(|s| s.starts_with("edda-pg-") && s.len() == 40)
+            && fs::symlink_metadata(&self.root)
+                .is_ok_and(|m| m.is_dir() && m.permissions().mode() & 0o777 == 0o700)
+        {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+}

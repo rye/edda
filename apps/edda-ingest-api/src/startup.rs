@@ -1,0 +1,88 @@
+use crate::{
+    App, Credentials, Store, StoreAuthority, config::Args, http_boundary, router, sql_backend,
+    store_reads,
+};
+use anyhow::{Result, bail};
+use clap::Parser;
+use edda_domain::CommanderId;
+use edda_events::Hub;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+pub async fn run() -> Result<()> {
+    let args = Args::parse();
+    if args.speak_exploration {
+        bail!(
+            "Speech moved to edda-events-client. Start edda-ingest-api without --speak-exploration, then run edda-events-client --help for subscriptions and delivery actions."
+        );
+    }
+    let credentials = Credentials::load(&args)?;
+    let tls = match (&args.tls_cert_file, &args.tls_key_file) {
+        (Some(cert), Some(key)) => Some(edda_http::TlsConfig::load(
+            cert,
+            key,
+            Duration::from_secs(3),
+        )?),
+        (None, None) => None,
+        _ => bail!("both TLS certificate and private key files are required"),
+    };
+    let commander_id = CommanderId::new(args.commander_id)?;
+    if args.collector_id.is_empty() || args.collector_id.len() > 128 {
+        bail!("collector ID must contain 1–128 characters");
+    }
+    let (shutdown_sender, shutdown) = tokio::sync::watch::channel(false);
+    let network_shutdown = shutdown.clone();
+    let (store, hub) = if let Some(config) = &args.commander_sql_config {
+        let (backend, hub) = sql_backend::Backend::start(
+            config,
+            args.data_dir,
+            commander_id.clone(),
+            &args.collector_id,
+            shutdown.clone(),
+        )
+        .await?;
+        (StoreAuthority::Sql(backend), hub)
+    } else {
+        let mut store = Store::open(args.data_dir, args.collector_id.clone())?;
+        let hub = Hub::new(store.highest_stored_sequence());
+        store.attach_hub(hub.clone());
+        (StoreAuthority::Legacy(Arc::new(Mutex::new(store))), hub)
+    };
+    eprintln!(
+        "journal_credentials legacy_shared_development={}",
+        credentials.legacy_shared
+    );
+    let app = App {
+        store,
+        read_slots: store_reads::slots(),
+        credentials,
+        commander_id,
+        collector_id: Arc::new(args.collector_id),
+        hub,
+        shutdown,
+    };
+    let listener = edda_http::bind(
+        args.bind,
+        edda_http::BindOptions {
+            backlog: 16,
+            reuse_address_on_unix: true,
+        },
+    )?;
+    eprintln!(
+        "Edda journal prototype listening on {} ({})",
+        listener.local_addr()?,
+        if tls.is_some() {
+            "HTTPS"
+        } else {
+            "HTTP; use TLS for protected transport"
+        }
+    );
+    tokio::spawn(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        // Close active SSE bodies instead of waiting forever for live streams.
+        shutdown_sender.send_replace(true);
+    });
+    http_boundary::serve(listener, router(app), network_shutdown, tls).await?;
+    Ok(())
+}

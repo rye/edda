@@ -1,0 +1,26 @@
+[package]
+name = "edda-cache-controller"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+axum.workspace = true
+serde_json.workspace = true
+edda-cache = { path = "../../crates/edda-cache" }
+edda-runtime = { path = "../../crates/edda-runtime" }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+
+[dev-dependencies]
+edda-test-support = { path = "../../crates/edda-test-support" }
+edda-domain = { path = "../../crates/edda-domain" }
+edda-catalog = { path = "../../crates/edda-catalog" }
+edda-ingestion = { path = "../../crates/edda-ingestion" }
+sha2.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

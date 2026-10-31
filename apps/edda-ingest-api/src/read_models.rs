@@ -1,0 +1,47 @@
+//! Versioned private read contracts. Raw/reducer checkpoints remain independent.
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Serialize)]
+pub(crate) struct CommanderContext<'a> {
+    pub schema_version: u32,
+    pub confirmed_location: Value,
+    pub received_through: u64,
+    pub processed_through: u64,
+    pub transport_gap: bool,
+    pub parser_version: u32,
+    pub unknown_events: u64,
+    pub malformed_events: u64,
+    pub warnings: &'a [String],
+    pub location_confidence: &'static str,
+    pub stale: Option<bool>,
+    pub freshness_policy: Option<Value>,
+}
+#[derive(Serialize)]
+pub(crate) struct Inventory<'a> {
+    pub schema_version: u32,
+    pub materials: &'a BTreeMap<String, BTreeMap<String, u64>>,
+    pub category_complete: &'a BTreeMap<String, bool>,
+    pub observed_at: &'a Option<String>,
+    pub observed_at_scope: &'static str,
+    pub category_status: BTreeMap<&'static str, CategoryStatus>,
+    pub processed_through: String,
+    pub received_through: String,
+    pub transport_gap: bool,
+    pub warnings: &'a [String],
+    pub freshness_policy: Option<Value>,
+    pub stale: Option<bool>,
+    pub interpretation: &'static str,
+}
+#[derive(Serialize)]
+pub(crate) struct CategoryStatus {
+    pub complete: Option<bool>,
+    pub confidence: &'static str,
+    pub evidence: Option<Value>,
+    pub source_age_seconds: Option<u64>,
+    pub source_age_status: &'static str,
+    pub receipt_age_seconds: Option<u64>,
+    pub receipt_age_status: &'static str,
+    pub stale: Option<bool>,
+}

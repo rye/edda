@@ -1,0 +1,4 @@
+/target/
+/.edda/
+*.token
+__pycache__/

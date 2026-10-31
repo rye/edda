@@ -1,0 +1,185 @@
+//! Catalog-owned bounded SQL mutation ports. Runtime callers receive EXECUTE,
+//! never direct mutation rights on permanent or retained catalog relations.
+use anyhow::{Context, Result, ensure};
+use edda_domain::SystemId;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvictionTier {
+    BodyDetails,
+    BodyMaterials,
+}
+impl EvictionTier {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::BodyDetails => "body_details",
+            Self::BodyMaterials => "body_materials",
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuardReason {
+    Pin,
+    CommanderProtected,
+    ActiveLease,
+}
+impl GuardReason {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Pin => "pin",
+            Self::CommanderProtected => "commander_protected",
+            Self::ActiveLease => "active_lease",
+        }
+    }
+}
+#[derive(Debug, Clone)]
+pub struct SystemGuard {
+    pub system_id: SystemId,
+    pub reason: GuardReason,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct GuardSnapshot {
+    pub revision: i64,
+    pub catalog_generation: i64,
+    pub policy_version: String,
+    pub valid_until: String,
+}
+
+async fn bounded(db: &mut PgConnection) -> Result<()> {
+    sqlx::query("SET LOCAL statement_timeout='5s'")
+        .execute(&mut *db)
+        .await?;
+    sqlx::query("SET LOCAL lock_timeout='2s'")
+        .execute(&mut *db)
+        .await?;
+    Ok(())
+}
+/// Operator/internal cache-owner capability. The runtime cache principal is
+/// deliberately not granted this function: it certifies guards through the
+/// cache-owned function that reads current pins/interest/leases itself.
+pub async fn replace_guards(
+    db: &mut PgConnection,
+    expected_generation: i64,
+    expected_revision: i64,
+    policy_version: &str,
+    valid_seconds: u32,
+    guards: &[SystemGuard],
+) -> Result<GuardSnapshot> {
+    ensure!(
+        guards.len() <= 100000,
+        "guard projection exceeds finite bound"
+    );
+    ensure!(
+        (1..=300).contains(&valid_seconds),
+        "invalid protection validity"
+    );
+    edda_pg_session::ensure_typed_or_idle_connection(db).await?;
+    let mut tx = db.begin().await?;
+    bounded(&mut tx).await?;
+    let ids = guards.iter().map(|g| g.system_id.get()).collect::<Vec<_>>();
+    let reasons = guards.iter().map(|g| g.reason.as_str()).collect::<Vec<_>>();
+    let value: Value =
+        sqlx::query_scalar("SELECT edda_retention.replace_guards($1,$2,$3,$4,$5,$6)")
+            .bind(expected_generation)
+            .bind(expected_revision)
+            .bind(policy_version)
+            .bind(valid_seconds as i32)
+            .bind(ids)
+            .bind(reasons)
+            .fetch_one(&mut *tx)
+            .await?;
+    let snapshot = serde_json::from_value(value)?;
+    tx.commit().await?;
+    Ok(snapshot)
+}
+pub async fn protection_revision(db: &mut PgConnection) -> Result<i64> {
+    let value: Value = sqlx::query_scalar("SELECT edda_retention.guard_status()")
+        .fetch_one(db)
+        .await?;
+    value["revision"]
+        .as_i64()
+        .context("invalid protection revision")
+}
+/// Cross-owner invalidation remains inside the caller's transaction.
+pub async fn invalidate_guards_in_transaction(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
+    sqlx::query("SELECT edda_retention.invalidate_guards()")
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+pub async fn plan_eviction(
+    db: &mut PgConnection,
+    systems: &[SystemId],
+    tier: EvictionTier,
+    max_rows: u32,
+    valid_seconds: u32,
+) -> Result<Value> {
+    ensure!(
+        !systems.is_empty() && systems.len() <= 100,
+        "eviction plan requires 1..100 systems"
+    );
+    ensure!(
+        (1..=250000).contains(&max_rows) && (1..=300).contains(&valid_seconds),
+        "invalid bounded eviction plan"
+    );
+    edda_pg_session::ensure_typed_or_idle_connection(db).await?;
+    let mut tx = db.begin().await?;
+    bounded(&mut tx).await?;
+    let value = sqlx::query_scalar("SELECT edda_retention.plan_eviction($1,$2,$3,$4)")
+        .bind(systems.iter().map(|s| s.get()).collect::<Vec<_>>())
+        .bind(tier.as_str())
+        .bind(max_rows as i32)
+        .bind(valid_seconds as i32)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(value)
+}
+pub async fn execute_eviction(
+    db: &mut PgConnection,
+    plan_id: &str,
+    expected_generation: i64,
+) -> Result<Value> {
+    uuid::Uuid::parse_str(plan_id).context("invalid plan ID")?;
+    edda_pg_session::ensure_typed_or_idle_connection(db).await?;
+    let mut tx = db.begin().await?;
+    bounded(&mut tx).await?;
+    let value = sqlx::query_scalar("SELECT edda_retention.execute_eviction(($1::text)::uuid,$2)")
+        .bind(plan_id)
+        .bind(expected_generation)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(value)
+}
+pub async fn prune_plan_history(
+    db: &mut PgConnection,
+    min_age_seconds: u32,
+    limit: u32,
+    dry_run: bool,
+) -> Result<Value> {
+    ensure!(
+        (3600..=30 * 86400).contains(&min_age_seconds) && (1..=256).contains(&limit),
+        "invalid bounded plan-history prune"
+    );
+    edda_pg_session::ensure_typed_or_idle_connection(db).await?;
+    let mut tx = db.begin().await?;
+    if dry_run {
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ,READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+    }
+    bounded(&mut tx).await?;
+    let value = sqlx::query_scalar("SELECT edda_retention.prune_plan_history($1,$2,$3)")
+        .bind(min_age_seconds as i32)
+        .bind(limit as i32)
+        .bind(dry_run)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(value)
+}

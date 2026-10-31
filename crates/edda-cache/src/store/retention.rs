@@ -1,0 +1,68 @@
+//! Pins, protection and guarded eviction.
+use super::*;
+pub async fn set_pin(db: &mut PgConnection, system: SystemId, pinned: bool) -> Result<Value> {
+    edda_pg_session::ensure_typed_or_idle_connection(db).await?;
+    let mut tx = db.begin().await?;
+    lock(&mut tx).await?;
+    let (policy, _) = read_policy(&mut tx).await?;
+    let changed = if pinned {
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_cache.pin")
+            .fetch_one(&mut *tx)
+            .await?;
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_cache.pin WHERE system_id=$1)")
+                .bind(system.get())
+                .fetch_one(&mut *tx)
+                .await?;
+        ensure!(
+            exists || count < i64::from(policy.max_pins),
+            "pin budget exhausted"
+        );
+        sqlx::query("INSERT INTO edda_cache.pin(system_id) VALUES($1) ON CONFLICT DO NOTHING")
+            .bind(system.get())
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+            > 0
+    } else {
+        sqlx::query("DELETE FROM edda_cache.pin WHERE system_id=$1")
+            .bind(system.get())
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+            > 0
+    };
+    if changed {
+        retention::invalidate_guards_in_transaction(&mut tx).await?;
+    }
+    tx.commit().await?;
+    Ok(json!({"system_id":system,"pinned":pinned,"changed":changed}))
+}
+pub async fn refresh_protection(db: &mut PgConnection) -> Result<Value> {
+    Ok(sqlx::query_scalar("SELECT edda_cache.refresh_protection()")
+        .fetch_one(db)
+        .await?)
+}
+pub async fn plan_eviction(
+    db: &mut PgConnection,
+    systems: &[SystemId],
+    tier: EvictionTier,
+    max_rows: u32,
+) -> Result<Value> {
+    refresh_protection(db).await?;
+    retention::plan_eviction(db, systems, tier, max_rows, 60).await
+}
+pub async fn execute_eviction(db: &mut PgConnection, plan: &str, generation: i64) -> Result<Value> {
+    let (policy, _) = read_policy(db).await?;
+    ensure!(
+        policy.allow_eviction,
+        "cache eviction is disabled by policy"
+    );
+    Ok(
+        sqlx::query_scalar("SELECT edda_cache.execute_saved_plan(($1::text)::uuid,$2)")
+            .bind(plan)
+            .bind(generation)
+            .fetch_one(db)
+            .await?,
+    )
+}

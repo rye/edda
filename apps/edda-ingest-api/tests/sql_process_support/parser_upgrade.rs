@@ -1,0 +1,130 @@
+use super::*;
+#[tokio::test]
+#[ignore = "explicit owned API parser2 rebuild/restart preserves raw and corrects category/source-time evidence"]
+async fn corrected_parser_rebuild_is_visible_through_actual_scoped_http_reads() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    f.start().await?;
+    let input = batch(vec![
+        record(
+            1,
+            json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[-1,2,3]}),
+        ),
+        record(
+            2,
+            json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]}),
+        ),
+        record(3, json!({"event":"Materials","Raw":false})),
+        record(
+            4,
+            json!({"event":"Scan","timestamp":"2000-01-01T00:00:00Z\u{0}","SystemAddress":u64::MAX,"BodyID":9007199254740993u64,"Landable":false}),
+        ),
+        record(
+            5,
+            json!({"event":"ApproachBody","timestamp":"x".repeat(129),"SystemAddress":u64::MAX,"BodyID":9007199254740993u64}),
+        ),
+    ]);
+    f.post(&input).await?;
+    f.wait_through(5).await?;
+    let old = f.get("/v1/commander/body-context", READER).await?;
+    ensure!(
+        old["last_scanned_body"]["dossier"]["scan"]["evidence"]["observation"]["source_time_status"]
+            == "reported"
+            && old["last_scanned_body"]["dossier"]["scan"]["evidence"]["observed_at"]
+                == "2000-01-01T00:00:00Z",
+        "legacy NUL sanitization fixture no longer reproduces"
+    );
+    f.stop(true).await?;
+    let before = fs::read_dir(f.raw.join("batches"))?
+        .map(|entry| {
+            let entry = entry?;
+            Ok::<_, anyhow::Error>((entry.file_name(), fs::read(entry.path())?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let limits = RebindLimits {
+        max_files: 100,
+        max_records: 100,
+        max_archive_bytes: 2097152,
+        max_seconds: 60,
+    };
+    edda_runtime::commander_setup_generation_lifecycle(&mut f.admin, &f.raw, &limits).await?;
+    edda_runtime::commander_setup_generation_abort(&mut f.admin, &f.raw, &limits).await?;
+    edda_runtime::commander_setup_parser_upgrade(&mut f.admin, &f.raw, &limits).await?;
+    let target = new_generation(&mut f.admin, 2, 1).await?;
+    replay_generation(&mut f.admin, &f.raw, target, 60).await?;
+    let plan =
+        edda_runtime::commander_plan_parser_upgrade(&mut f.admin, &f.raw, &limits, target).await?;
+    let outcome =
+        edda_runtime::commander_upgrade_parser(&mut f.admin, &f.raw, &limits, &plan).await?;
+    ensure!(!outcome.services_activated && outcome.authority != f.authority);
+    for (name, bytes) in &before {
+        ensure!(
+            fs::read(f.raw.join("batches").join(name))? == *bytes,
+            "parser upgrade rewrote retained raw bytes"
+        );
+    }
+    let mut config: Value = serde_json::from_slice(&fs::read(&f.config)?)?;
+    config["authority"] = serde_json::to_value(&outcome.authority)?;
+    fs::write(&f.config, serde_json::to_vec(&config)?)?;
+    f.authority = outcome.authority;
+    f.start().await?;
+    let inventory = f.get("/v1/commander/inventory", READER).await?;
+    ensure!(
+        inventory["category_status"]["Raw"]["complete"] == false
+            && inventory["materials"]["Raw"]["polonium"] == 13
+    );
+    let body = f.get("/v1/commander/body-context", READER).await?;
+    ensure!(
+        body["schema_version"] == 2
+            && body["current_body"]["identity"]
+                == json!({"version":1,"system_address":u64::MAX.to_string(),"body_id":"9007199254740993"})
+            && body["current_body"]["dossier"]["scan"]["landable"] == false
+    );
+    for evidence in [
+        &body["current_body"]["evidence"],
+        &body["last_scanned_body"]["dossier"]["scan"]["evidence"],
+    ] {
+        ensure!(
+            evidence["observed_at"].is_null()
+                && evidence["observation"]["source_time_status"] == "unknown"
+                && evidence["observation"]["source_age_seconds"].is_null()
+                && evidence["observation"]["receipt_age_status"] == "unknown"
+        );
+    }
+    let follow = batch(vec![
+        record(
+            6,
+            json!({"event":"Location","timestamp":"2000-01-01T00:00:00Z\u{0}","SystemAddress":u64::MAX,"StarPos":[-1,2,3]}),
+        ),
+        record(
+            7,
+            json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2}),
+        ),
+    ]);
+    f.post(&follow).await?;
+    let context = f.wait_through(7).await?;
+    ensure!(
+        context["confirmed_location"]["observed_at"].is_null()
+            && context["confirmed_location"]["observation"]["source_time_status"] == "unknown"
+            && context["confirmed_location"]["observation"]["receipt_age_status"] == "known"
+    );
+    let duplicate = f.post(&follow).await?;
+    ensure!(
+        duplicate["duplicates"]
+            .as_array()
+            .is_some_and(|v| v.len() == 2)
+    );
+    f.stop(true).await?;
+    f.start().await?;
+    let profile = read_profile(&mut f.admin).await?;
+    let context = read_runtime_context(&mut f.admin, &profile.checkpoint)
+        .await?
+        .context("corrected checkpoint absent")?;
+    ensure!(
+        context.projection.parser_version == 2
+            && context.projection.material_inventory["Raw"]["polonium"] == 15
+            && !context.projection.inventory_complete["Raw"]
+    );
+    f.stop(true).await?;
+    f.cluster.assert_storage_bound()?;
+    Ok(())
+}

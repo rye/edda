@@ -1,0 +1,140 @@
+# Collector delivery, rejection diagnostics and safe retry
+
+The thin collector still transports opaque complete lines. It does not inspect
+game events, edit raw records or decide which inventory facts are correct.
+Transient send/receipt interruptions and HTTP 429/5xx retain the spool and retry
+with capped exponential equal jitter (half to all of a 1–60 second base).
+`--once` instead exits on delivery failure. Ctrl-C cancels HTTP waits or idle/
+retry sleeps; an uncertain acknowledgement leaves unchanged records for retry.
+
+A matching receipt that classifies no sent record is a retryable protocol
+failure in continuous mode. After normal schema/batch/record validation, the
+store returns a typed no-progress error without changing any raw record, cursor
+or rejection state. Continuous delivery uses the same bounded jitter rather
+than stopping permanently. `--once` exits nonzero with its spool intact. Wrong
+receipt identities, malformed receipts and explicit rejections keep their
+existing refusal/blocking behavior; an empty receipt does not authorize a
+permanent rejection or silently acknowledge the server's sequence watermark.
+
+A matching valid receipt removes only accepted/duplicate records. Explicit
+per-record rejections create one durable report in the same snapshot as that
+acknowledgement update. Even an all-rejected receipt persists a report. The
+report holds at most 256 sequence/digest/reason entries and blocks both new
+capture and upload until explicit operator reconciliation. Rejected raw records
+stay in the existing spool with the original sequence, file identity, offset
+and exact line bytes. No second dead-letter content copy is created.
+
+Known transport reason codes are retained. Unknown server strings become
+`unrecognized_server_reason`; raw bodies, arbitrary error text, journal paths
+and raw lines do not enter diagnostics. Invalid/mismatched/duplicate receipt IDs
+cannot advance state or remove data. HTTP authentication/enrollment failures
+also preserve pending data and exit with a bounded status; they do not create a
+per-record rejection report without such a receipt.
+
+## Offline operator commands
+
+These Rust commands require the existing stopped collector's state directory;
+they never stop a running process, create a new enrollment, contact a server or
+read a token. The same exclusive state lock prevents concurrent modification.
+
+```sh
+cargo run --quiet -p edda-collector --bin edda-collector-admin -- \
+  --state-dir /path/to/existing/collector-state status
+```
+
+Status reports pending/checkpoint counts, stream identity and bounded rejection
+codes/digests. Investigate enrollment, server retention/conflicts or protocol
+compatibility using those identifiers. Correct the server-side issue through
+its explicit reconciliation/recovery workflow; do not reset collector state,
+change sequences, skip rejected input or manually edit raw lines to hide a
+conflict. This diagnostic command does not perform stream handover or certify
+inventory completeness.
+
+After resolving the issue, authorize retry against the exact current report ID:
+
+```sh
+cargo run --quiet -p edda-collector --bin edda-collector-admin -- \
+  --state-dir /path/to/existing/collector-state retry-rejections \
+  --report-id REPORT_UUID_FROM_STATUS
+```
+
+A stale/wrong ID fails. Success only clears that diagnostic block; it removes
+zero records, changes no sequence/cursor and uploads nothing. Starting the
+collector then retries the retained records. If the server still rejects them,
+a new report blocks again. Reports do not accumulate without bound.
+
+## Bounds, permissions and evidence
+
+`--max-spool-bytes` bounds captured raw/checkpoint snapshots (2–64 MiB supported,
+16 MiB default). One current
+rejection report adds at most 64 KiB diagnostic allowance; allow two committed
+snapshots plus one temporary generation on disk. New Unix state directories
+use 0700 and new snapshots/lock files 0600. Existing directories/files are not
+automatically repermissioned; Windows ACL deployment acceptance is separate.
+On macOS/Linux, immutable snapshots use atomic no-replace publication, including
+when a target appears after an earlier check. The existing Windows publication
+path is unchanged pending native durability verification. Temporary cleanup
+recognizes only collector-generated snapshot names and
+preserves unrelated `.tmp` files. Credential input is bounded to 4096 bytes
+and validated before state creation or network use; values are never printed.
+
+Startup checks the latest snapshot's regular-file size before decoding and caps
+the read even if that file grows. Encoding uses a capped writer/counting sink,
+so checking escaped JSON size does not first allocate a larger encoded copy.
+The hard snapshot envelope is 64 MiB plus its diagnostic allowance. Oversized
+legacy snapshots are refused with their data intact; the collector never falls
+back to an older sequence generation. State/journal traversal stops at 100,000
+directory entries and snapshot discovery at 256 generations. Unknown files are
+not deleted to satisfy these caps. Checkpoint history still needs explicit
+storage/lifecycle work; these are safe stop conditions, not automatic pruning.
+
+## Source retention and full-spool backpressure
+
+Capture commits raw lines and their cursor advances in the same snapshot. When
+the next complete record cannot fit the encoded spool budget, capture leaves
+that record and its cursor/sequence untouched. The running collector drains
+previously captured input before reading more source history, so a delivery
+outage applies backpressure rather than repeatedly growing the spool. Keep the
+original journal files available for the uncaptured tail; source growth alone
+does not mean that tail has reached durable collector storage.
+
+Previously captured records can be delivered after their source file disappears.
+Restoring the exact same file generation lets capture continue from its saved
+offset without changing file/event IDs. Input deleted before capture cannot be
+reconstructed from a checkpoint. No count or sequence is invented to hide that
+loss. A scan reports one bounded count-only warning for unavailable previously
+checkpointed files when its count changes (or after restart); it prints no
+filenames or raw content and retains every checkpoint. Missing history is not
+silently pruned or marked complete.
+
+`--once` success means its captured delivery/backfill attempt completed for
+currently accessible inputs. Pending count zero and checkpoint count are
+transport bookkeeping, **not certification that all source history exists or
+was captured**. The warning is observational, not a persisted gap/recovery or
+full-history completeness contract. Restoring missing bytes, reconciling actual
+loss and checkpoint lifecycle remain explicit work.
+
+```sh
+cargo test -p edda-collector
+cargo clippy -p edda-collector --all-targets -- -D warnings
+```
+
+Local tests and the original four process proofs cover all-rejected/mixed
+receipts, restart blocking, exact/stale retry, unknown-text redaction, retained
+byte/sequence identity, accepted-input non-reupload, malformed receipt refusal,
+private new files, owned temporary cleanup, credential bounds, transient retry
+and SIGINT during a long poll or active request, including an interrupted
+receipt body. Two additional process proofs saturate a 2 MiB encoded spool
+with quote-heavy opaque lines, verify no uncaptured cursor advance, preserve
+raw identity across outage/kill/restart, deliver captured input with its source
+absent, resume the restored uncaptured tail and prevent accepted-input reupload
+or checkpoint pruning. They also verify bounded no-progress receipt retry and
+`--once` failure with unchanged records and no rejection block.
+
+These use synthetic local sources/HTTP and no live game, credential or service.
+The bounded outage sample does not simulate multi-hour wall time or prove disk
+full/power-loss behavior. Windows acceptance, persisted gap reporting,
+checkpoint-history lifecycle and gameplay resource/lag measurements remain
+separate work. The synthetic HTTP receiver asserts collector bookkeeping; it
+does not add server-disk durability acceptance beyond the existing real API
+integration proofs.

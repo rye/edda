@@ -1,0 +1,30 @@
+//! MCP service composition; transports and application operations have separate owners.
+mod catalog;
+mod catalog_args;
+mod config;
+mod event_args;
+mod event_wait;
+mod http;
+mod hydration;
+mod private_api;
+mod private_views;
+mod search;
+mod sse;
+mod startup;
+mod tools;
+mod views;
+pub use startup::run;
+use std::sync::Arc;
+use tokio::sync::Semaphore;
+use views::subset;
+const MAX_HTTP_BYTES: usize = 1024 * 1024;
+const MAX_OUTPUT_BYTES: usize = 256 * 1024;
+#[derive(Clone)]
+struct Bridge {
+    base: reqwest::Url,
+    token: Arc<String>,
+    http: reqwest::Client,
+    slots: Arc<Semaphore>,
+    catalog: Option<catalog::Catalog>,
+    hydration: Option<Arc<hydration::Hydration>>,
+}

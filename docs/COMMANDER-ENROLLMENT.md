@@ -1,0 +1,64 @@
+# Explicit private SQL login enrollment
+
+The optional SQL API uses three distinct LOGIN identities, each inheriting one
+bound NOLOGIN capability: `ingest`, `reader`, or `interest`. The separate Rust
+operator command enrolls those identities after profile setup. Service startup
+never enrolls a login, migrates SQL, or repairs grants.
+
+```sh
+cargo run --quiet -p edda-catalog-cli -- runtime commander authorize-login \
+  --login edda_private_reader_service --capability reader \
+  --expected-profile-id PROFILE_UUID
+```
+
+Use the operator connection configured for the catalog CLI. `PROFILE_UUID` is
+the exact immutable profile ID returned by `runtime commander audit`; a stale
+or different ID is refused. Commands here illustrate a separately authorized
+deployment operation. They have not been run against the live installation.
+
+Both current and session identities must have database-operator authority.
+Enrollment audits every bound private owner/capability before creating or
+granting anything. It refuses unfinished SQL physical rebind, public/private
+owner or capability aliases, elevated or non-inheriting candidates, unrelated
+memberships, ADMIN/delegating grants, other private projections, raw metadata,
+and explicit ownership/grant dependencies in other databases. Ambient PUBLIC
+policies on other databases remain an operator responsibility. A candidate login cannot itself
+have members: granting it access must not enroll an unrelated principal.
+Existing unsafe roles and grants are refused without repair, inside one
+rollback-safe metadata transaction.
+
+Applicable persisted role/database defaults must name known USERSET parameters.
+Privileged or unknown extension defaults are refused before cold-session
+activation, without logging their values. [Independent review](COMMANDER-ENROLLMENT-REVIEW.md)
+reproduces the foreign-ACL and persisted-default gaps and verifies their fixes.
+
+A new restricted LOGIN inherits exactly the selected capability and gets
+database-local five-second statement and 500-millisecond lock defaults. A
+reused valid LOGIN retains its existing defaults. An existing non-inherited
+membership is refused rather than rewritten. The same supported enrollment is
+idempotent. A literal caller `BEGIN` is refused before mutation; a SQLx-owned
+outer transaction retains control of commit or rollback.
+
+Enrollment does not create, read, print, or rotate a password; PostgreSQL
+authentication remains separately managed. It does not modify database CONNECT
+ACLs, the authority marker, collector enrollment, active generation, HTTP
+bearers, files, or running services. In particular it cannot reopen a restored
+database whose CONNECT grants remain closed. Token rotation, collector handover
+and explicit production activation remain separate contracts.
+
+The [owned real-login tests](../crates/edda-runtime/tests/commander_enrollment.rs)
+cover all three scopes, idempotence, NULL password storage, unchanged database
+ACL/profile, atomic refusals, and caller transaction integrity. The actual
+[SQL HTTP process proof](COMMANDER-HTTP-ACCEPTANCE.md) now uses this enrollment
+helper for its three service identities and still passes all four scenarios.
+
+```sh
+cargo test -p edda-runtime --test commander_enrollment -- --include-ignored
+cargo test -p edda-runtime --test commander_enrollment_review -- --include-ignored
+cargo test -p edda-catalog-cli --test commander_enrollment -- --include-ignored
+cargo test -p edda-ingest-api --test sql_process -- --include-ignored
+```
+
+These are local Unix/PostgreSQL proofs with generated identities and synthetic
+data. They do not establish production authentication, remote PostgreSQL/TLS,
+Windows ACLs, or a live credential migration.

@@ -1,0 +1,66 @@
+//! Policy replacement and frozen-interest invalidation.
+use super::*;
+pub async fn read_policy(db: &mut PgConnection) -> Result<(Policy, i64)> {
+    let row = sqlx::query("SELECT revision,config FROM edda_cache.policy WHERE singleton")
+        .fetch_optional(db)
+        .await?
+        .context("finite cache policy is not configured")?;
+    let policy: Policy = serde_json::from_value(row.get("config"))?;
+    policy.validate()?;
+    Ok((policy, row.get("revision")))
+}
+pub async fn configure(
+    db: &mut PgConnection,
+    policy: &Policy,
+    expected_revision: Option<i64>,
+) -> Result<Value> {
+    policy.validate()?;
+    edda_pg_session::ensure_typed_or_idle_connection(db).await?;
+    let mut tx = db.begin().await?;
+    lock(&mut tx).await?;
+    let old =
+        sqlx::query("SELECT revision,config FROM edda_cache.policy WHERE singleton FOR UPDATE")
+            .fetch_optional(&mut *tx)
+            .await?;
+    let revision = if let Some(old) = old {
+        let n: i64 = old.get("revision");
+        ensure!(
+            expected_revision == Some(n),
+            "cache policy changed; re-read before configuring"
+        );
+        let old: Policy = serde_json::from_value(old.get("config"))?;
+        ensure!(
+            old.commander_id == policy.commander_id,
+            "configured commander cannot change in place"
+        );
+        n + 1
+    } else {
+        ensure!(
+            expected_revision.is_none() || expected_revision == Some(0),
+            "cache policy does not exist"
+        );
+        1
+    };
+    // Existing demands freeze their policy; replacing configuration expires that
+    // intent and withdraws pending priority in the same cross-owner transaction.
+    let expired:Vec<String>=sqlx::query_scalar("UPDATE edda_cache.demand SET state='expired',expires_at=least(expires_at,clock_timestamp()) WHERE state='active' RETURNING id").fetch_all(&mut *tx).await?;
+    let mut keys = expired
+        .iter()
+        .map(|id| demand_interest(id))
+        .collect::<Vec<_>>();
+    keys.push(background_interest(policy));
+    edda_ingestion::withdraw_interests(&mut tx, &keys).await?;
+    sqlx::query("INSERT INTO edda_cache.policy(singleton,revision,config) VALUES(true,$1,$2) ON CONFLICT(singleton) DO UPDATE SET revision=EXCLUDED.revision,config=EXCLUDED.config,changed_at=clock_timestamp()")
+        .bind(revision).bind(serde_json::to_value(policy)?).execute(&mut *tx).await?;
+    retention::invalidate_guards_in_transaction(&mut tx).await?;
+    tx.commit().await?;
+    Ok(
+        json!({"policy_revision":revision,"policy_version":policy.version,"expired_demands":expired.len(),"eviction_enabled":policy.allow_eviction}),
+    )
+}
+pub(super) fn demand_interest(id: &str) -> String {
+    digest(format!("cache-demand:{id}").as_bytes())
+}
+pub(super) fn background_interest(policy: &Policy) -> String {
+    digest(format!("cache-background:{}", policy.commander_id.as_str()).as_bytes())
+}

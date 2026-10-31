@@ -1,0 +1,213 @@
+//! HTTP and SSE adapters. No storage authority selection belongs here.
+use crate::{App, Credential, http_boundary, store_reads, valid_event_type};
+use anyhow::Result;
+use axum::{
+    Extension, Json, Router,
+    extract::{DefaultBodyLimit, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::sse::{Event, KeepAlive, Sse},
+    routing::get,
+};
+use edda_domain::CoarseInterest;
+use edda_events::{DEFAULT_QUEUE_CAPACITY, StreamMessage, Subscription};
+use edda_journal_protocol::{BatchReceipt, JournalBatch, MAX_BATCH_BYTES};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, convert::Infallible, sync::Arc, time::Duration};
+fn authorized(headers: &HeaderMap, credential: &Credential) -> bool {
+    credential.authorizes(headers)
+}
+type HttpError = (StatusCode, Json<Value>);
+fn error(status: StatusCode, code: &str) -> HttpError {
+    (status, Json(json!({"error": code})))
+}
+
+pub(crate) async fn ingest(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Extension(permit): Extension<Arc<http_boundary::UploadPermit>>,
+    Json(batch): Json<JournalBatch>,
+) -> std::result::Result<Json<BatchReceipt>, HttpError> {
+    if !authorized(&headers, &app.credentials.collector) {
+        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+    }
+    Ok(Json(app.accept(batch, permit).await?))
+}
+pub(crate) async fn context(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> std::result::Result<Json<Value>, HttpError> {
+    if !authorized(&headers, &app.credentials.reader) {
+        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+    }
+    Ok(Json(app.context().await?))
+}
+pub(crate) async fn coarse_interest(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> std::result::Result<Json<CoarseInterest>, HttpError> {
+    let authorized = app
+        .credentials
+        .interest
+        .as_ref()
+        .is_some_and(|token| token.authorizes(&headers));
+    if !authorized {
+        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+    }
+    Ok(Json(app.interest().await?))
+}
+pub(crate) async fn body_context(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> std::result::Result<Json<Value>, HttpError> {
+    if !authorized(&headers, &app.credentials.reader) {
+        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+    }
+    Ok(Json(app.body_context().await?))
+}
+pub(crate) async fn inventory(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> std::result::Result<Json<Value>, HttpError> {
+    if !authorized(&headers, &app.credentials.reader) {
+        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+    }
+    Ok(Json(app.inventory().await?))
+}
+
+pub(crate) async fn opportunities(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> std::result::Result<Json<Value>, HttpError> {
+    if !authorized(&headers, &app.credentials.reader) {
+        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+    }
+    Ok(Json(app.opportunities().await?))
+}
+
+pub(crate) async fn ready(State(app): State<App>) -> std::result::Result<Json<Value>, HttpError> {
+    Ok(Json(app.ready().await?))
+}
+
+#[derive(Default, Deserialize)]
+pub(crate) struct EventQuery {
+    pub(crate) types: Option<String>,
+}
+
+pub(crate) fn event_filter(types: Option<&str>) -> Result<Vec<String>, &'static str> {
+    let Some(types) = types.filter(|types| !types.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let mut output = BTreeSet::new();
+    let mut count = 0;
+    for kind in types.split(',') {
+        count += 1;
+        if count > 64 || !valid_event_type(kind) {
+            return Err("invalid_event_types");
+        }
+        output.insert(kind.to_owned());
+    }
+    Ok(output.into_iter().collect())
+}
+
+pub(crate) async fn events(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<EventQuery>,
+) -> std::result::Result<
+    Sse<impl futures_util::Stream<Item = std::result::Result<Event, Infallible>>>,
+    HttpError,
+> {
+    if !authorized(&headers, &app.credentials.reader) {
+        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+    }
+    if headers.contains_key("last-event-id") {
+        return Err(error(StatusCode::BAD_REQUEST, "replay_not_supported"));
+    }
+    let types = event_filter(query.types.as_deref())
+        .map_err(|code| error(StatusCode::BAD_REQUEST, code))?;
+    let hub = app.hub.clone();
+    let subscription = store_reads::offload(&app, move || {
+        hub.subscribe(types, DEFAULT_QUEUE_CAPACITY)
+            .map_err(|code| {
+                let status = match code {
+                    "invalid_event_types" | "invalid_queue_capacity" => {
+                        crate::failure::FailureKind::Invalid
+                    }
+                    "too_many_subscribers" => crate::failure::FailureKind::Busy,
+                    _ => crate::failure::FailureKind::Unavailable,
+                };
+                crate::failure::fail(status, code)
+            })
+    })
+    .await?;
+    // The initial Ready frame states live-only delivery and a sequence watermark;
+    // raw history remains private durable input, not an unbounded feed replay API.
+    let stream = futures_util::stream::unfold(
+        (subscription, app.shutdown.clone()),
+        |(mut subscription, mut shutdown)| async move {
+            let message = receive_event(&mut subscription, &mut shutdown).await?;
+            let encoded = serde_json::to_string(&message).ok()?;
+            Some((
+                Ok::<Event, Infallible>(Event::default().event("edda").data(encoded)),
+                (subscription, shutdown),
+            ))
+        },
+    );
+    Ok(Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(15))
+            .text("edda-live"),
+    ))
+}
+
+pub(crate) async fn receive_event(
+    subscription: &mut Subscription,
+    shutdown: &mut tokio::sync::watch::Receiver<bool>,
+) -> Option<StreamMessage> {
+    loop {
+        if *shutdown.borrow() {
+            return None;
+        }
+        tokio::select! {
+            biased;
+            changed = shutdown.changed() => {
+                if changed.is_err() || *shutdown.borrow() { return None; }
+            }
+            message = subscription.recv() => return message,
+        }
+    }
+}
+
+pub(crate) fn router(app: App) -> Router {
+    Router::new()
+        .route(
+            "/health/live",
+            get(|| async { Json(json!({"status":"ok"})) }),
+        )
+        .route("/health/ready", get(ready))
+        .merge(http_boundary::upload_router(&app))
+        .route("/v1/commander/context", get(context))
+        .route("/internal/v1/commander-interest", get(coarse_interest))
+        .route("/v1/commander/body-context", get(body_context))
+        .route("/v1/commander/inventory", get(inventory))
+        .route("/v1/commander/opportunities", get(opportunities))
+        .route("/v1/commander/events", get(events))
+        .layer(DefaultBodyLimit::max(MAX_BATCH_BYTES))
+        .with_state(app)
+}
+
+impl From<crate::failure::Failure> for HttpError {
+    fn from(value: crate::failure::Failure) -> Self {
+        use crate::failure::FailureKind;
+        let status = match value.kind {
+            FailureKind::Invalid => StatusCode::BAD_REQUEST,
+            FailureKind::Forbidden => StatusCode::FORBIDDEN,
+            FailureKind::Conflict => StatusCode::CONFLICT,
+            FailureKind::Busy => StatusCode::TOO_MANY_REQUESTS,
+            FailureKind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            FailureKind::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        error(status, value.code)
+    }
+}

@@ -1,0 +1,59 @@
+//! Private journal service composition. The binary only owns the Tokio runtime.
+mod application;
+mod config;
+mod credentials;
+mod event_presentation;
+mod failure;
+mod http_boundary;
+mod inventory_view;
+mod legacy;
+mod private_views;
+mod read_models;
+mod routes;
+mod sql_backend;
+mod startup;
+mod store_reads;
+mod work;
+use application::{App, StoreAuthority};
+use credentials::{Credential, Credentials};
+use legacy::Store;
+use routes::{ingest, router};
+use serde_json::Value;
+pub use startup::run;
+use std::time::{SystemTime, UNIX_EPOCH};
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+#[cfg(test)]
+fn event_unix(timestamp: Option<&str>) -> Option<u64> {
+    let parsed = chrono::DateTime::parse_from_rfc3339(timestamp?).ok()?;
+    u64::try_from(parsed.timestamp()).ok()
+}
+fn timestamp(value: &Value) -> Option<String> {
+    value
+        .get("timestamp")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+fn decimal_address(v: Option<&Value>) -> Option<String> {
+    match v? {
+        Value::String(s) => s.parse::<u64>().ok().map(|n| n.to_string()),
+        Value::Number(n) => n.as_u64().map(|n| n.to_string()),
+        _ => None,
+    }
+}
+
+fn valid_event_type(kind: &str) -> bool {
+    !kind.is_empty()
+        && kind.len() <= 64
+        && kind
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,37 @@
+//! Explicit offline transport recovery; never edits source lines or sends requests.
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use edda_collector::Store;
+use std::path::PathBuf;
+use uuid::Uuid;
+
+#[derive(Parser)]
+#[command(
+    about = "Inspect a stopped collector's transport diagnostics or authorize an exact retained retry"
+)]
+struct Args {
+    #[arg(long)]
+    state_dir: PathBuf,
+    #[command(subcommand)]
+    command: Command,
+}
+#[derive(Subcommand)]
+enum Command {
+    /// Bounded rejection codes and counts only; no raw lines or journal paths.
+    Status,
+    /// After resolving the server issue, clear only the matching diagnostic block.
+    RetryRejections {
+        #[arg(long)]
+        report_id: Uuid,
+    },
+}
+fn main() -> Result<()> {
+    let args = Args::parse();
+    let mut store = Store::open_existing(&args.state_dir)?;
+    let value = match args.command {
+        Command::Status => store.status(),
+        Command::RetryRejections { report_id } => store.retry_rejections(report_id)?,
+    };
+    println!("{}", serde_json::to_string_pretty(&value)?);
+    Ok(())
+}

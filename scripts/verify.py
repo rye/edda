@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Explicit offline verification lanes; never selects live journals or credentials."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+
+def run(*args):
+    print('+ ' + ' '.join(args), flush=True)
+    subprocess.run(args, cwd=ROOT, check=True)
+
+def boundaries():
+    metadata = json.loads(subprocess.check_output(
+        ['cargo', 'metadata', '--offline', '--no-deps', '--format-version', '1'], cwd=ROOT))
+    packages = {p['name']: p for p in metadata['packages']}
+    pure = {'edda-domain', 'edda-journal-protocol', 'edda-commander-state',
+            'edda-body-context', 'edda-exploration', 'edda-event-narration', 'edda-sources'}
+    infra = {'sqlx', 'reqwest', 'axum', 'tokio', 'hyper', 'clap', 'fs2', 'libc'}
+    server = {'edda-domain', 'edda-commander', 'edda-commander-state', 'edda-runtime',
+              'edda-catalog', 'edda-ingestion', 'edda-search', 'edda-sources', 'edda-cache',
+              'sqlx', 'axum'}
+    def visit(name, forbidden, path):
+        for dep in packages[name]['dependencies']:
+            # Dev dependencies intentionally host integration fixtures. Build dependencies
+            # are enforced, and every target-specific normal/build edge is inspected.
+            if dep['kind'] == 'dev':
+                continue
+            target = dep['name']
+            if target in forbidden:
+                raise SystemExit('Forbidden dependency: ' + ' -> '.join(path + [target]))
+            if target in packages and target not in path:
+                visit(target, forbidden, path + [target])
+    for name in sorted(pure):
+        visit(name, infra, [name])
+    visit('edda-collector', server, ['edda-collector'])
+    print('Architecture dependency checks passed (normal/build, all target conditions).', flush=True)
+
+def tests(package, *targets):
+    args = ['cargo', 'test', '--offline', '-p', package]
+    for target in targets:
+        args += ['--test', target]
+    run(*args, '--', '--include-ignored', '--test-threads=1')
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('lane', choices=['boundaries', 'fast', 'process', 'postgres', 'platform'])
+    lane = parser.parse_args().lane
+    if lane == 'platform':
+        raise SystemExit('Platform acceptance is manual: see docs/WINDOWS-COLLECTOR-BUILD.md and docs/DIRECT-TLS.md. No deployment is performed.')
+    boundaries()
+    if lane == 'fast':
+        run('cargo', 'clippy', '--workspace', '--all-targets', '--offline', '--', '-D', 'warnings')
+        run('cargo', 'test', '--workspace', '--offline', '--no-fail-fast')
+    elif lane in ('process', 'postgres'):
+        run('cargo', 'build', '--workspace', '--bins', '--offline')
+        if lane == 'process':
+            tests('edda-ingest-api', 'credential_audiences', 'ingress', 'journal_process', 'sql_process', 'tls_transport')
+            tests('edda-mcp-server', 'bridge_protocol', 'http_transport')
+            tests('edda-collector', 'outage_recovery', 'rejection_recovery', 'tls_transport')
+        else:
+            tests('edda-pg-session', 'transactions')
+            tests('edda-runtime', 'public_transactions', 'commit_boundary', 'acquisition_renewal_review',
+                  'watermark_selection', 'watermark_selection_review', 'commander_parser_upgrade',
+                  'commander_aborted_builds', 'commander_abort_review', 'backup_rebind', 'combined_workload')
+            tests('edda-importer', 'acquisition', 'acquisition_renewal', 'source_quarantine',
+                  'edsm_identity_revision', 'broad_scan', 'recovery')
+            # Legacy TestDatabase fixtures get an owned server, never ambient PGHOST.
+            for package, targets in (
+                ('edda-search', ['material_query', 'center', 'spatial_plan']),
+                ('edda-cache', ['durable', 'resources', 'http', 'demand_status']),
+                ('edda-mcp-server', ['search_query', 'center_selectors', 'reader_scope', 'commander_catalog', 'hydration']),
+            ):
+                args = ['cargo', 'run', '-p', 'edda-test-support', '--example', 'verify-postgres', '--offline', '--', '-p', package]
+                for target in targets:
+                    args += ['--test', target]
+                run(*args, '--', '--include-ignored', '--test-threads=1')
+
+if __name__ == '__main__':
+    main()

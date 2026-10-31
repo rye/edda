@@ -1,0 +1,22 @@
+[package]
+name = "edda-catalog"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+edda-pg-session = { path = "../edda-pg-session" }
+anyhow.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+edda-domain = { path = "../edda-domain" }
+edda-prepared-source = { path = "../edda-prepared-source" }
+serde.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+edda-test-support = { path = "../edda-test-support" }
+edda-search = { path = "../edda-search" }
+tokio.workspace = true

@@ -1,0 +1,246 @@
+# Rust verification parity
+
+## Refactoring verification lanes
+
+Run `python3 scripts/verify.py boundaries` for Cargo-metadata dependency checks,
+or choose one of these explicit offline lanes:
+
+- `fast`: architecture checks, strict workspace Clippy, and ordinary workspace
+  tests. Ignored database acceptance is not implied by this lane.
+- `process`: builds sibling binaries, then runs ingestion, MCP HTTP/protocol,
+  collector recovery and TLS process proofs, including their owned-cluster cases.
+- `postgres`: builds sibling binaries, then runs transaction/fence, acquisition,
+  watermark, commander lifecycle/parser-upgrade, backup/rebind, source quarantine,
+  combined workload and query/reader acceptance. PostgreSQL tools must already
+  be installed; a missing prerequisite fails the lane rather than skipping it.
+- `platform`: reports the separate manual Windows/TLS acceptance guides and exits
+  unsuccessfully. It never claims a platform proof or deploys a binary.
+
+The `postgres` lane runs older `TestDatabase` fixtures through the
+`edda-test-support` example `verify-postgres`, which owns a temporary cluster and
+overrides PostgreSQL connection variables for the child test process. It does not
+connect those fixtures to the host server. A focused invocation is:
+
+```sh
+cargo run -p edda-test-support --example verify-postgres --offline -- \
+  -p edda-search --test material_query -- --include-ignored --test-threads=1
+```
+
+The ignored MCP `catalog_protocol` target is deliberately excluded: it reads a
+retained local HIP 76875 extract and expects `edda-dev`, so it is a separate
+live-sample workflow, not synthetic acceptance. Do not add it to an automated
+`--include-ignored` lane. Synthetic material lookup, schema, pagination and
+private/public isolation are covered by the selected query and commander tests.
+
+The metadata check follows workspace normal/build edges, including all target
+conditions, and excludes dev dependencies used by test fixtures. Pure components
+cannot acquire SQL, HTTP, Tokio, CLI or filesystem infrastructure through another
+workspace crate; the collector cannot acquire server/domain dependencies.
+This guards package dependencies, not arbitrary filesystem calls inside Rust.
+
+Ingestion and MCP unit tests now belong to their application libraries. Use
+`cargo test -p edda-ingest-api --lib` and `cargo test -p edda-mcp-server --lib`;
+their binaries remain the actual processes exercised by integration tests.
+
+The `check-private-projection.py`, `check-material-mcp.py` and
+`check-mcp-bridge.py` and `check-catalog-sample.py` workflows are replaced by Rust integration tests and
+explicit Rust live maintenance command. The mappings below record the important
+assertions and workflows before retiring those scripts. Acceptance tests create only generated
+disposable databases, scoped test roles, synthetic archives/credentials and
+owned child binaries. They do not read live journals, write `edda-dev`, restart
+user services, contact source providers or play speech.
+
+Build the sibling binaries used by process proofs:
+
+```sh
+cargo build -p edda-ingest-api -p edda-journal-projector -p edda-catalog-cli
+cargo test -p edda-private-journal --test projection -- --ignored
+cargo test -p edda-mcp-server --test commander_catalog -- --ignored
+cargo test -p edda-mcp-server --test bridge_protocol
+```
+
+Cargo builds the MCP test binary itself. Sibling discovery reads offline Cargo
+metadata, respects the configured target directory and never launches a nested
+build or download. The ignored tests require local disposable-database creation
+privileges; they accept no caller-selected database/archive destination.
+
+## Assertion mapping
+
+| Retired workflow assertion | Rust evidence |
+|---|---|
+| Repeat private migration, mixed legacy/batch archives, contiguous checkpoint stops at a gap, retry inserts zero and verifies old prefix | [Private projection test](../crates/edda-private-journal/tests/projection.rs), using the actual `edda-journal-projector` CLI |
+| Arrival of the missing record unlocks buffered later records; source files remain byte-identical | Private projection test compares SQL fact/cursor counts and hashes of enrolled raw archive files |
+| Unsigned address and inventory-delta payload are preserved | Private projection test queries PostgreSQL JSON fields, including `18446744073709551615`; every original raw line is compared to `BYTEA` |
+| Below-cursor source rewrite fails without changing prior facts/cursor | Private projection test replaces/restores an actual legacy fixture file and runs a new projector process |
+| Malformed JSON, CRLF, escaped NUL, literal NUL and enormous numeric JSON literal remain lossless | Private projection test checks exact raw bytes, null text convenience fields only for literal NUL, malformed disposition and preserved PostgreSQL JSON text |
+| Follow/restart and exactly-once raw delta | Private projection test runs the actual follow process; [commander/catalog test](../apps/edda-mcp-server/tests/commander_catalog.rs) also follows a movement batch durably written by the actual ingestion API, then verifies repeat projection |
+| CLI status uses the contiguous checkpoint; duplicate event IDs are scoped to collector/stream | Private projection test invokes CLI status and mirrors the same event into a distinct stream |
+| Invalid digest rejects the source before any new fact; SQL failure on a later row rolls back all rows in that batch and its checkpoint | Private projection test injects an invalid record and a disposable SQL CHECK constraint, then verifies retry after removing each fault |
+| Actual API-centered catalog CLI and MCP queries honor old confirmed position, ignore planned jump, preserve source versus receipt ages and return partial provenance | Commander/catalog test starts the actual API with independent collector/reader files and calls both real catalog CLI and MCP binaries |
+| Confirmed movement changes the center/empty reason without creating public identities from private coordinates | Commander/catalog test posts through the transport credential, waits for raw mirror follow, checks both query paths and unchanged public count/generation |
+| Healthy API without location refuses implicit query; explicit public coordinates still work, including with private API stopped | Commander/catalog test starts a separate empty archive and tests missing center, explicit center and offline private API |
+| Actual MCP discovery, case normalization, percentage/distance/provenance, malformed bounds/SQL-like keys/foreign commander fields | Commander/catalog test uses actual MCP JSON-RPC calls; [query test](../apps/edda-mcp-server/tests/search_query.rs) adds filter/cursor schema and generation checks |
+| Restricted reader cannot turn off a read-only convention and write; owner credentials fail; private mirror is inaccessible | Commander/catalog test uses an actual restricted login and negative writes/private reads/owner MCP calls; [reader-scope test](../apps/edda-mcp-server/tests/reader_scope.rs) adds dormant column-grant cases |
+| Private or unrelated fields from even an authenticated API never enter MCP output/errors; source and receipt ages stay separate | Commander/catalog test includes an adversarial synthetic HTTP response with extra private chat, a target and moving/missing confirmed coordinates |
+| Unconfigured catalog is visibly unavailable while private context remains usable; absent demand service does not imply hydration | Commander/catalog test plus [hydration protocol proof](../apps/edda-mcp-server/tests/hydration.rs) for controller rejection/outage/timeout/cancellation |
+| Public selection labels/geometry stay private | Commander/catalog test loads a manifest containing synthetic private selection metadata and checks the public result; [manifest privacy test](../crates/edda-catalog/tests/manifest_privacy.rs) verifies the SQL whitelist/CHECK and legacy redaction |
+
+The old material script asserted a universal read-only tool hint. That assertion
+is deliberately replaced by `readOnlyHint=false` for search, matching the now
+implemented optional background demand side effect. Public SQL remains read-only;
+pure lookup hints and side-effect opt-out are tested separately. Retaining the
+obsolete hint would contradict the current MCP contract.
+
+## MCP protocol and live-workflow parity
+
+The default-running [bridge protocol proof](../apps/edda-mcp-server/tests/bridge_protocol.rs)
+replaces the broad synthetic Python bridge harness. It starts a generated
+loopback HTTP/SSE fixture and the real MCP subprocess. It needs no database,
+live credential or running ingestion service.
+
+| Former bridge assertion/workflow | Rust evidence |
+|---|---|
+| Actual stdio initialize/initialized handshake, tools capability, clean JSON-RPC stdout, exact nine-tool inventory and object schemas | Bridge protocol proof uses a bounded wire client against the pinned `rmcp = 3.7.0` server; malformed/non-protocol stdout cannot become a success |
+| Tool annotations reflect side effects | Discovery checks `readOnlyHint=false` and `idempotentHint=false` for `search_bodies`, true for pure tools, and `destructiveHint=false` throughout; the obsolete universal live-mode read-only assertion is intentionally corrected |
+| No catalog configuration reports `catalog_unavailable`; private context still works | Actual protocol call plus the commander/catalog proof above; no demand server or search call is configured in the live command |
+| Unsigned maximum system address and original source/receipt ages survive context projection | Protocol proof checks exact `18446744073709551615`, old source timestamp and separate receipt value |
+| Inventory, landed-body basis, unknown landability, mining signal count/evidence, unsupported selected target, incomplete journal coverage and unavailable public enrichment | Actual inventory/body/opportunity MCP calls retain all former assertions, including unknown footfall |
+| Private chat, raw signal locations and unrelated fields never appear in tool output or HTTP errors | Adversarial synthetic API values at root/nested levels, unauthorized response containing both private text and the credential, and exact absence checks |
+| Fragmented SSE framing, ready cutoff, replay exclusion, duplicate ID suppression and generic chat-event summary | Real HTTP writes fragmented into 17-byte pieces; old/replayed/duplicate bounty events excluded, reward 42 retained, ReceiveText content withheld |
+| Honest no-event deadline and lag report | One-second bounded wait returns `deadline` under three seconds; lag returns dropped 3 and `lagged` |
+| Invalid event filters/bounds/unknown fields and unsupported tools fail | Wire requests are rejected; invalid waits cause no private HTTP request |
+| Redirect, HTTP body, SSE frame and compact-result limits | Additional actual-server tests reject redirected credential forwarding, known/unknown-length JSON over 1 MiB, malformed/missing ready, frames over 1 MiB and compact results over 256 KiB |
+| Former `--live` initialize/discover/context/one wait workflow | [Rust example](../apps/edda-mcp-server/examples/check_bridge.rs), using the same [bounded client/summary](../apps/edda-mcp-server/tests/support/bridge_check.rs); its synthetic workflow test verifies exactly one context GET plus one event GET, no writes or extra calls |
+
+The client deliberately speaks newline-delimited JSON-RPC rather than adding a
+second SDK dependency. The server continues to use the pinned local rmcp server
+implementation. No rmcp client API or undocumented SDK behavior is assumed.
+The client's stdout line is capped at 1 MiB, notifications at 32 per request, and
+every request/child shutdown has a deadline. Error details and child stderr are
+withheld in maintenance output, so raw HTTP error bodies and credentials are not
+echoed by the check.
+
+Live access is a separate **explicit command**, never an ignored test. Running
+`cargo test -- --include-ignored` cannot launch it. Build the MCP sibling once,
+then run this only when live private reads are intended:
+
+```sh
+cargo build -p edda-mcp-server
+cargo run --quiet -p edda-mcp-server --example check_bridge -- \
+  --live --reader-token-file .edda/reader.token \
+  --allow-insecure-http --timeout-seconds 5
+```
+
+`--live` and an existing `--reader-token-file` are required. There is no collector
+credential fallback, token creation, journal write, audio, public query or demand
+submission. The command defaults to `http://127.0.0.1:8733`; HTTP requires the
+explicit development flag. `--server https://…` supports HTTPS without that flag.
+Credentials/query/fragments in URLs fail before startup; redirects are disabled
+by the actual bridge. Tokens remain in the bounded local file and child memory.
+The wait must be 1–10 seconds, with at most five compact confirmations of
+Disembark, Embark, Scan, FSSBodySignals, Docked or Touchdown. The child exits after
+that operation; no automatic subscription or continuous listener remains.
+
+Output is one JSON report, capped at 32 KiB, containing a bounded current-system
+name/address, processed sequence, source timestamp, transport gap and bounded
+event kind/summary/sequence/source timestamps, plus stop reason and drop count.
+Coordinates, raw payloads, credentials, arbitrary error bodies and DTO fields are
+omitted. No-event output is an empty list with an explicit stop reason. This live
+command is tested against synthetic fixtures; it was not run on a private live
+session as part of this migration.
+
+## Preserve the disposable-database debugging workflow
+
+The former private script's `--keep-database` option has a test-only equivalent:
+
+```sh
+EDDA_KEEP_PRIVATE_TEST_DATABASE=1 cargo test -p edda-private-journal \
+  --test projection -- --ignored --nocapture
+```
+
+It retains only the newly generated synthetic database and prints its non-secret
+name for debugging, on success or a returned test error. The default always
+cleans it up. Synthetic archive files and owned children are still cleaned up,
+as with the former script; retained SQL is not a new durable archive. Unexpected
+panics still use ordinary test cleanup. No option accepts an existing/live
+database name. The test makes no live credential or role changes.
+
+## Catalog sample parity
+
+The old catalog script mixed migration/loading and rollback-only fixture writes
+with reads against a caller-selected database, defaulting to `edda-dev`. Those
+mutation assertions now run only in generated disposable databases, through the
+actual `edda-catalog-cli` binary. The explicit public-read workflow is preserved
+as a separate Rust maintenance example and never performs those mutations.
+
+```sh
+cargo test -p edda-catalog-cli --test sample_proof -- --include-ignored
+```
+
+This target has two isolated PostgreSQL tests and one ordinary synthetic input
+test. It never selects a live database, loads the operator's existing extract or
+contacts a source provider. No Python, `psql` subprocess or regex copy of production
+SQL is needed. [Sample proof](../apps/edda-catalog-cli/tests/sample_proof.rs) records
+the exact assertions before retirement of `check-catalog-sample.py`:
+
+| Former catalog assertion/workflow | Rust evidence |
+|---|---|
+| Apply migration twice, load once, repeat load returns `already_loaded=true` without increasing artifact/body/material/observation counts | Actual CLI processes against generated disposable PostgreSQL; counts and public catalog generation stay unchanged on retry |
+| Compare every source-reported landable Polonium body/percentage; preserve partial coverage, zero-distance reference and no extra rows | Independently parsed checksum-verified frozen fixture compared by unsigned system address plus body ID, name, percentage and exact distance; actual CLI `--explain` returns a plan |
+| Limit1 gives one result and `has_more=true`; unknown material gives empty partial result | Actual CLI search calls preserve both assertions |
+| Byte-corrupt extract fails checksum without changing loaded counts | Separate generated source with changed JSONL bytes and original checksum; actual CLI failure checked, all four count categories/generation unchanged |
+| Checksum-valid conflicting body ID64 fails, committed counts and previous query results unchanged | Generated second manifest/payload binds existing body identity to a conflicting unsigned address; exact `body address conflict` failure and prior results verified |
+| Positive/negative 150 ly boundary, 150.0001 outside point, cube corner outside exact sphere, false/unknown landability and unsigned maximum system identity | Second isolated database imports valid projection/coverage fixtures; actual production CLI query returns exactly the two 150 ly boundary bodies, including `18446744073709551615` |
+| Read-only transaction rejects deletion and leaves counts unchanged | Negative DELETE occurs only inside a disposable database READ ONLY transaction, then rollback; no such write is attempted in live-public mode |
+| Preserve public result/EXPLAIN artifact and print candidate metadata | Shared [public sample helper](../apps/edda-catalog-cli/tests/support/sample_check.rs) and [explicit Rust example](../apps/edda-catalog-cli/examples/check_sample.rs); synthetic proof verifies artifact round-trip and refusal to overwrite an existing file |
+| Useful proof against already prepared public data | Explicit `--live-public` example reads a chosen existing catalog through a required restricted reader; source comparison and query run without migrate/load/seed/DELETE/source download |
+
+[Material query acceptance](../crates/edda-search/tests/material_query.rs) adds
+filter/pagination/tie and generation fencing. [Spatial plan acceptance](../crates/edda-search/tests/spatial_plan.rs)
+measures selective dense/sparse fixtures with natural plans. The earlier
+`real_public_catalog_material_protocol` MCP proof remains separate saved public
+evidence; it was not invoked by this migration. Existing historical artifacts
+were not overwritten or regenerated.
+
+An operator may explicitly run the following against an existing prepared public
+sample. Neither Cargo's default tests nor `--include-ignored` executes this
+example's main function:
+
+```sh
+cargo run --quiet -p edda-catalog-cli --example check_sample -- \
+  --live-public --database edda-dev --reader-user edda_material_reader \
+  --extract-dir .edda/extracts/edsm-center-150ly \
+  --center-file .edda/sources/edsm-center-system.json --radius-ly 150
+```
+
+Database, restricted reader, frozen public extract and public coordinate file
+are required; no private commander API or implicit live credential is used.
+The helper rejects owner/admin/writer credentials and dormant private column
+read grants. Connection setup has a three-second deadline, SQL statements have
+five seconds and the complete database proof has twenty seconds. It uses the
+typed search's repeatable READ ONLY transaction. A stable generation and unchanged
+catalog counts are required across the comparison; concurrent public changes
+fail the proof rather than producing a false match.
+
+Frozen JSONL is checksum-verified and capped at 32 MiB, 4,096 systems and 100,000 bodies;
+manifest/coordinate JSON is capped at 1 MiB. Comparison is intentionally bounded
+to 100 matches; narrow the public scope if it does not fit. Output is a JSON summary
+of at most 100 candidate identities/names/percentages/distances, capped at 128 KiB.
+Names have controls removed and are limited to 128 characters. A complete result
+with `EXPLAIN (ANALYZE, BUFFERS)` may be saved with `--output NEW_PATH` (2 MiB cap,
+0600 on Unix, existing files refused). Omitting output writes no artifact. The
+example was tested through the same helper using generated SQL/reader fixtures;
+it was not run against `edda-dev` or another live public catalog here.
+
+## Remaining maintenance migration
+
+The core Python verification scripts have Rust replacements with recorded parity.
+Token creation and commander reads now use the Rust commands documented in
+[local maintenance](LOCAL-MAINTENANCE.md). The [Rust launcher](LOCAL-LAUNCH.md)
+owns local client defaults and process launch; shell files remain minimal
+compatibility delegates for existing host configurations. The SQL reader-setup
+wrapper was retired in favor of checked Rust `configure-reader`.
+The Python cloud/tunnel/voice prototype
+is outside this core implementation loop. See [core acceptance](CORE-ACCEPTANCE.md)
+for broader requirements; the verification migrations themselves make no
+full-history scale, Windows deployment or operational backup/restore claim.

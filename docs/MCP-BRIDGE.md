@@ -1,0 +1,221 @@
+# Local Edda MCP bridge
+
+`edda-mcp-server` defaults to a local **stdio** MCP adapter to the existing authenticated Edda HTTP API. A compatible local MCP host starts this executable and communicates through stdin/stdout. This default opens no listening port or host configuration. The separately enabled [authenticated HTTP backend](MCP-HTTP.md) binds only to loopback for an explicitly configured client and trusted TLS proxy; existing launch defaults do not enable it.
+
+The bridge uses the [official Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk), pinned to [`rmcp` 3.7.0](https://docs.rs/rmcp/3.7.0/rmcp/) with server, schema/macros and stdio transport support. The dependency version was verified against primary SDK documentation on 25 October 2026. The proof exercises the legacy initialize lifecycle with protocol `2025-11-25`; the SDK performs version negotiation.
+
+## Start it
+
+Run from the repository root after the development Edda server is already running:
+
+```sh
+cargo run --quiet -p edda-launch -- mcp
+```
+
+The Rust launcher starts `cargo run --quiet -p edda-mcp-server` with the loopback API at `http://127.0.0.1:8733`, private-reader token file `.edda/reader.token`, and explicit development HTTP opt-in. `EDDA_READER_TOKEN_FILE` overrides the file path. It does not create a credential, start/restart the ingestion server or play audio. Its stdout is MCP JSON-RPC, so a terminal invocation waits for an MCP client rather than displaying a dashboard. Compiler errors and diagnostics use stderr. See [local launch](LOCAL-LAUNCH.md) for explicit workspace/binary paths and literal argument forwarding.
+
+For an MCP host that accepts an executable plus arguments, the corresponding launch is:
+
+```text
+command: sh
+arguments: ["/ABSOLUTE/PATH/TO/edda/scripts/start-mcp-bridge.sh"]
+```
+
+That shell path remains a compatibility delegate to the Rust launcher; existing
+host configurations need not be changed by this code migration. A built
+`edda-launch` can instead be configured with `--workspace /path/to/edda mcp`.
+
+Alternatively build `cargo build -p edda-mcp-server` and configure the host to launch the resulting executable with `--server URL --token-file /absolute/path/to/reader-token [--allow-insecure-http]`. Use the actual Cargo target directory (`cargo metadata --no-deps --format-version 1` reports it); this workspace may use a shared target directory. This document does not install or change the host's configuration, and does not establish that an already-running conversation dynamically discovers a new server.
+
+HTTPS is required unless HTTP is explicitly enabled for the trusted development LAN. HTTP does not encrypt the bearer token or private commander data. URLs cannot contain embedded credentials, query strings or fragments. Tokens are read from a bounded local file, never passed inline or printed. Redirects are disabled.
+
+The ingestion server's `--reader-token-file` authorizes only private reads and
+event subscriptions. Its collector `--token-file` authorizes raw transport POST
+only; its optional interest bearer authorizes minimum interest only. These files
+must be distinct at new startup. MCP receives the reader credential, never a
+collector write credential. The demand bearer is also separate from the MCP
+reader bearer. See [credential audiences](JOURNAL-PROTOTYPE.md#credential-audiences).
+Existing running processes are not changed by the new launch defaults. An
+explicit file override can target a deliberately retained legacy server, but
+new default startup refuses shared collector/reader credentials.
+
+## Advertised tools
+
+| Tool | Inputs | Behavior |
+|---|---|---|
+| `get_commander_context` | none | Last confirmed system/address/coordinates, source/receipt ages and synchronization ([read schema 2](PRIVATE-READ-CONTRACTS.md)) |
+| `get_material_inventory` | none | Engineering counts, category completeness and separate category source/receipt evidence ([schema 2](INVENTORY-PROVENANCE.md)) |
+| `get_body_context` | none | Private approach/arrival/landing or last-scan context, scoped decimal-string body identity, dated signal counts and explicit unknown selection/receipt/public enrichment |
+| `get_exploration_opportunities` | none | Up to 100 private biological candidates, evidence timestamps and uncertainty |
+| `wait_for_events` | `types`, optional `timeout_seconds` and `max_events` | One bounded, caller-initiated live event wait; compact confirmations only |
+| `search_bodies` | `material`, filters, optional `radius_ly`, `limit`, one of `center_ly`/`center_system_address`/`center_system_name`, `request_hydration` | Retained composition candidates, public center resolution, provenance, partial coverage and optional background-demand receipt |
+| `get_system` | One of `system_address`, `system_name`, or `provider`/`provider_key`; optional `limit` | Exact public identity resolution, ambiguous alternatives, bounded bodies and source evidence |
+| `get_body` | `system_address`, `game_body_id` | Public retained attributes, materials, unknowns or an unavailable identity stub |
+| `get_cache_coverage` | `system_address`, optional `limit`, `demand_id` | Retained source/system/tier states and generation; optional authenticated receipt progress, no hydration request |
+
+Pure lookups carry read-only hints. `search_bodies` conservatively declares a
+side effect: when an operator configures demand admission, it submits bounded
+background intent after obtaining the query result. Its SQL remains SELECT-only;
+it cannot write commander state or public catalog tables. No query downloads
+sources or starts upstream scans. Unsupported farming-site/market/route tools
+are not advertised. Old confirmed positions keep their original timestamps;
+a recent receipt is not a recent in-game observation.
+
+`get_system` accepts exactly one selector. Names are exact case-insensitive
+aliases; multiple identities return `ambiguous` with alternatives. Provider keys
+are namespaced, for example `{"provider":"edsm","provider_key":"id:214325"}`.
+Quarantined provider-only identities report `unresolved`. Public name/coordinate
+evidence is separate from private commander observations. `get_body` requires an
+explicit system and scoped game body ID; it does not infer navigation selection.
+Unknown/evicted composition stays unavailable rather than becoming an empty
+known material list. Coverage is capped at 100 source tiers and does not certify
+complete geographic or game coverage.
+
+`search_bodies` defaults to a 150 ly exact sphere and 20 results (maximum 100,
+radius maximum 1000 ly). Omit all explicit center selectors to read the last
+confirmed private API position. Explicit `{ "x": 103.59375, "y": 79, "z": 265.15625 }`
+coordinates, a decimal-string `center_system_address` or an exact case-insensitive
+`center_system_name` override it and work with the commander server offline.
+Only one explicit selector is permitted. Public identities need retained public
+coordinates; unknown coordinates never fall back to commander location. Missing confirmed
+coordinates fail rather than substituting a planned target. Results describe
+composition, not a farming site, yield or jump route.
+
+Ambiguous public names return `center_ambiguous` with up to 20 address/name/position
+alternatives and a truncation flag. Missing/unresolved/unlocated identities return
+`center_unavailable` with a specific reason. These responses have
+`query_executed=false`, `results=null` and hydration reason `center_unresolved`;
+neither a material query nor background intent is submitted. Resolved public
+metadata stays separate from private source/receipt ages. Resolution and search
+are fenced by catalog generation; `center_resolution_stale` asks the caller to
+retry when the catalog changes between them.
+
+Composition minimum, landability, temperature and arrival-distance bounds and
+generation-fenced cursor continuation are described in
+[MATERIAL-QUERY.md](MATERIAL-QUERY.md). Defaults retain the original landable
+query behavior. Cursor continuation requires the same normalized query, resolved
+center and page size; catalog changes require restarting it.
+
+`get_cache_coverage` can also read your existing search receipt's aggregate
+progress through optional `demand_id`. The separate controller credential maps
+the principal; other-principal IDs are indistinguishable from missing ones.
+Status has a one-second sub-budget, preserves public coverage on failure and
+does not admit or renew intent. See [hydration status](HYDRATION-STATUS.md).
+
+Optional `--demand-server URL --demand-token-file PATH` enables post-query intent.
+The demand bearer must differ from the private-reader bearer. HTTPS is required;
+`--allow-demand-loopback-http` permits explicit local tests only. The controller
+maps that credential to principal/commander scope; tool arguments cannot choose
+either. `--demand-namespace` is trusted retry-key configuration, not authorization.
+The default helper does not enable this optional service.
+
+Search supplies a bounded typed suggestion. Equivalent material case and signed
+zero normalize to the same fingerprint; a principal namespace and one-minute
+window bound retry keys. The controller independently enforces rate, byte/scope
+budgets and coalescing. `request_hydration=false` suppresses submission. Returned
+`hydration` receipts distinguish accepted/coalesced, rate/budget rejection and
+unavailable service. An accepted receipt is intent, not searched or available
+data. The synchronous result and coverage do not change after admission.
+
+The local helper uses `edda-dev` and `edda_material_reader`; override these with
+`EDDA_CATALOG_DATABASE` and `EDDA_CATALOG_USER`. A directly launched binary needs
+`--catalog-database NAME --catalog-user READER` to enable catalog reads. The
+operator configures the reader using `edda-catalog-cli --database edda-dev
+configure-reader` as the database owner. MCP rejects owner/admin and catalog-write credentials,
+uses two database connections, read-only repeatable-read transactions, a
+five-second SQL timeout and a nine-second query deadline. Optional admission has
+an additional one-second sub-budget, keeping the complete tool call within ten
+seconds. Timeout, authentication failure and controller outage preserve usable
+query results; cancellation drops pending work without retrying it.
+
+The isolated Rust protocol proof uses a real restricted reader, independent
+HTTP controller credential and restricted cache login:
+
+```sh
+cargo test -p edda-mcp-server --test hydration -- --ignored
+```
+
+Rust now verifies the actual MCP subprocess, real temporary ingestion API and
+catalog CLI against a disposable PostgreSQL catalog with a restricted reader:
+
+```sh
+cargo build -p edda-ingest-api -p edda-journal-projector -p edda-catalog-cli
+cargo test -p edda-mcp-server --test commander_catalog -- --ignored
+```
+
+It covers confirmed/explicit/missing centers, movement, source/receipt ages,
+privacy, bounds, private API/catalog unavailability and reader/owner credentials.
+No live journals or edda-dev writes are used. The two coupled Python private/
+material proofs are retired; [RUST-VERIFICATION.md](RUST-VERIFICATION.md) records
+their assertion mapping and preserved debugging workflow. The broad bridge
+protocol proof and explicit live read/wait maintenance command below are also Rust.
+
+Public name/address centers have a focused actual MCP/SQL proof, including
+ambiguity, cursor fencing and zero private API/demand calls for unresolved choices:
+
+```sh
+cargo test -p edda-mcp-server --test center_selectors -- --ignored
+```
+
+The real prepared public-data protocol check is already Rust:
+
+```sh
+cargo test -p edda-mcp-server --test catalog_protocol -- --ignored
+```
+
+It requires the retained v1 HIP 76875 extract plus the loaded v2 provider-ID
+extract at `.edda/regions/hip76875-identity-single-v2`. It independently reads
+the prepared source and compares all four
+Polonium candidates to real MCP subprocess output using explicit public
+coordinates. It performs only catalog reads and does not need the private API
+running. It also calls system/provider, body and coverage tools. The result is
+saved in `.edda/results/material-mcp-hip76875.json`.
+
+`get_body_context` keeps current observed approach/arrival/landing context separate from a historical last scan. Each scan and signal report retains private-journal event kind, sequence and source observation time. Planetary mining, geological and biological counts stay distinct; they do not identify individual surface sites or establish resources/loot. Missing landability/scans/counts remain unknown. The tool reports selected-target support as unavailable rather than inferring selection from approach/scan records, and preserves the server's partial journal/public-catalog coverage status.
+
+Example wait arguments:
+
+```json
+{
+  "types": ["Scan", "FSSBodySignals", "Touchdown", "Bounty"],
+  "timeout_seconds": 10,
+  "max_events": 5
+}
+```
+
+`types` contains 1–16 ASCII alphanumeric/underscore event names of at most 64 bytes. Wait duration is 1–20 seconds, with a default of 10; result count is 1–20, also defaulting to 10. A fresh SSE subscription begins after the server's current sequence watermark. Replayed/older events and repeated IDs within that wait are excluded. Responses distinguish deadline, event limit, disconnection and stream lag. Each wait closes its subscription when complete or cancelled; no background subscriber persists between calls.
+
+`wait_for_events` **does not provide autonomous push into a conversation**. It returns only after an MCP client invokes it. This proof does not implement hosted plugin events, webhooks or any assumption that local voice conversations support external proactive delivery. A future hosted event integration needs an explicitly supported client/runtime contract and a separate design.
+
+## Bounds and privacy
+
+The bridge allows two concurrent tool executions, uses eight-second ordinary HTTP deadlines, caps HTTP JSON bodies and SSE frames at 1 MiB, caps cumulative event-wait input at 4 MiB, and caps each compact MCP result payload at 256 KiB. Cancellation drops in-flight HTTP/SSE work. Oversized results fail clearly rather than returning falsely complete data.
+
+API outputs are projected to tool-specific fields. Event responses contain IDs, sequence, kind, a bounded formatter summary and observation/receipt metadata; raw payloads never appear. Explicitly subscribing to a chat/friends/unknown event returns only a kind-level fallback confirmation, not its content. Error response bodies are withheld. Planetary composition, biological candidates and reported footfall remain evidence rather than guaranteed sites, yields or bonuses.
+
+## Synthetic proof
+
+```sh
+cargo build -p edda-mcp-server
+cargo test -p edda-mcp-server --test bridge_protocol
+```
+
+The Rust proof starts an isolated synthetic HTTP/SSE server and real MCP subprocess. It checks initialization, all nine tools and object schemas, current side-effect hints, authenticated calls, exact unsigned identifier and source timestamp preservation, body/inventory/opportunity privacy views, fragmented SSE cutoff/replay/dedup, raw-chat exclusion, bounded timeout/lag and unsupported-tool rejection. It also verifies redirect refusal and HTTP/frame/result size limits. It uses temporary credentials and does not access live journals, restart the development server, change host configuration or play audio. [Rust verification parity](RUST-VERIFICATION.md) maps every retired Python assertion.
+
+An explicit live mode performs the same MCP initialization/tool discovery, reads the running server's confirmed context, then waits at most ten seconds for newly arriving `Disembark`, `Embark`, `Scan`, `FSSBodySignals`, `Docked` or `Touchdown` confirmations:
+
+```sh
+cargo run --quiet -p edda-mcp-server --example check_bridge -- \
+  --live --reader-token-file .edda/reader.token \
+  --allow-insecure-http --timeout-seconds 5
+```
+
+This is an explicit maintenance example, never a test that could run accidentally with `--include-ignored`. Both `--live` and an existing private `--reader-token-file` are required; it defaults to the loopback server, and development HTTP requires the explicit flag. Override `--server` for HTTPS. It injects no events, starts no fixture server, changes no configuration and plays no audio. One bounded JSON report contains current system/processed sequence/source timestamp and at most five compact event summaries, or an empty list with an honest stop reason. Output excludes coordinates, raw payloads and arbitrary error bodies. There is no collector credential fallback, demand submission or persistent subscriber. The maintenance workflow is acceptance-tested against a synthetic server; this verification does not establish live delivery or voice playback.
+
+## Preserved body-context investigation
+
+The current journal transport exposes scans, signals, approach, arrival, landing and departure. These do not establish arbitrary navigation selection. `FSDTarget` identifies a system target; `ShipTargeted` is ship targeting. The inspected live archive had no generic body-selection event and no `Status` records.
+
+The private body dossier combines `(SystemAddress, BodyID)`-scoped journal scans and signal counts, naming its evidence basis such as `scanned`, `approach`, `arrived` or `landed`. Planetary mining, geological and biological counts remain distinct, and private evidence does not enter the public catalog automatically. Public cached enrichment is optional and source-labeled; the current frozen public sample does not cover the inspected HIP 76875 body context.
+
+True current navigation selection may require a separately versioned opaque companion-snapshot transport for [`Status.json` and its `Destination {System, Body, Name}`](https://doc.elitedangereuse.fr/Status%20File/). This file is replaced periodically rather than appended to a journal. The collector currently does not forward it. A future implementation must validate actual destination/ring identity semantics and keep selection separate from confirmed location; this bridge does not add collector support or advertise selected-body tools.

@@ -1,0 +1,5 @@
+[
+  {"id64":18446744073709551615,"name":"Synthetic Contract","coords":{"x":-1,"y":2,"z":3},"date":"2026-01-02T03:04:05Z","futureSystemField":{"accepted":true},"bodies":[{"id":92,"id64":18446744073709551614,"bodyId":1,"name":"Synthetic Contract 1","type":"Planet","subType":"Rocky body","isLandable":true,"distanceToArrival":1234.5,"surfaceTemperature":150.5,"parents":[{"Star":0}],"materials":{"Polonium":1.1},"updateTime":"2026-01-01T00:00:00Z","futureBodyField":"ignored"}]},
+  {"id64":2,"name":"Synthetic Unknown"},
+  {"id64":3,"name":"Synthetic Empty","bodies":[]}
+]

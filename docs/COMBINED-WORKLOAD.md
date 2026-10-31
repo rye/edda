@@ -23,6 +23,8 @@ A third ignored correctness scenario injects an importer crash, described below;
 it does not publish a performance artifact. Two further correctness cases cover
 source-budget pressure with live receipt/reads and expired-lease maintenance
 while new claims are paused. They do not publish performance artifacts either.
+A further OS-write-failure case covers extractor staging, retained acquisition
+commitment and explicit retry while private receipt/public reads continue.
 
 ## Workload and correctness
 
@@ -139,6 +141,43 @@ transaction regressions and strict ingestion/runtime Clippy pass. Evidence:
 `resource-pause-combined-regression-2026-10-31.log`,
 `resource-pause-durable-regression-2026-10-31.log` and
 `resource-pause-runtime-regression-2026-10-31.log` in the same directory.
+
+## Extractor OS write failure and explicit recovery
+
+```sh
+cargo test --offline -p edda-runtime --test combined_workload \
+  storage_failure::extractor_write_failure_preserves_reservation_and_private_progress_then_recovers \
+  -- --ignored --exact --nocapture
+```
+
+This owned Unix scenario sets an 8 KiB `RLIMIT_FSIZE` only on the directly spawned
+extractor and ignores `SIGXFSZ` in that child so the output write returns `EFBIG`.
+It does not restrict PostgreSQL/API/collector or fill a host volume. A bounded
+synthetic FIFO gates the source before its single 128-body system is completed,
+proving the extractor is live with one measured reservation while actual private
+SQL receipt and restricted public searches make progress. The gate then supplies
+the complete source; the extractor must exit with its ordinary OS write error.
+
+The failed run must publish no source, remove its owned staging directory, retain
+the exact same SQL commitment, register no source and preserve existing catalog
+identities/generation. Private receipt and searches progress again after that
+error, reaching exactly 22 raw facts and 20 material units. Recovery inspects the
+known absent output/scratch, releases only the exact retained reservation,
+observes resources and retries with a regular source and no injected limit.
+Only that retry may publish the complete prepared source and release its new
+commitment. Explicit registration/enqueue then lets a real restricted worker
+publish 128 body observations in one attempt and one catalog generation, with
+private counts unchanged. All owned files/children are removed before success.
+
+This proves one real OS output-write failure and explicit recovery path.
+It does not simulate host ENOSPC, PostgreSQL WAL/temp failure, failed fsync,
+power loss or Windows. It publishes no performance artifact.
+
+The focused proof, all seven combined cases, four acquisition/registration
+regressions and strict combined-test Clippy pass with freshly built siblings.
+Private logs: `.edda/results/combined-extractor-write-failure-2026-10-31.log`,
+`combined-storage-failure-regression-2026-10-31.log` and
+`storage-failure-acquisition-regression-2026-10-31.log` in the same directory.
 
 ## What is measured
 

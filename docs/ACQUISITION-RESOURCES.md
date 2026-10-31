@@ -130,6 +130,15 @@ postflight, callback checks inside reads and transactional Register expiry rollb
 with the reservation retained. The tests make no live configuration, provider
 request, source download, credential or service changes.
 
+The [combined OS-write-failure proof](COMBINED-WORKLOAD.md) additionally applies
+an 8 KiB file-size limit only to an owned extractor child, causing a real `EFBIG`
+write error while the SQL API/collector and public reader remain usable. Failed
+staging is removed, no source is published/registered, and the exact acquisition
+reservation is retained. Explicit release/fresh observation/retry produces a
+complete source; explicit registration and one restricted import then succeed
+without duplicating private facts. This is not host ENOSPC or fsync/power-loss
+acceptance and changes no production resource setting.
+
 These extractor, region-preparation and registration commands retain a finite
 1–300 second TTL. BroadScan separately provides durable chunk progress and
 explicit opt-in renewal with an absolute execution budget; see

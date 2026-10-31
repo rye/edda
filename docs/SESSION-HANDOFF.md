@@ -196,6 +196,21 @@ Logs are `.edda/results/combined-resource-pause-2026-10-31.log` and
 source-budget pressure, not physical ENOSPC or representative WAL/temp/RSS/CPU
 acceptance. No live policy, source, role or worker was changed.
 
+The next storage-failure loop adds a real per-extractor `EFBIG` output fault:
+only the owned child receives an 8 KiB file-size limit with SIGXFSZ ignored.
+A bounded gated synthetic source keeps it live while private receipt/public
+queries progress. The ordinary output-write error leaves no published/registered
+source, removes owned staging and retains the same reservation. Receipt/queries
+progress again; explicit release/observation/retry then publishes a full 128-body
+source and one restricted import, preserving exactly 22 private facts / 20 units
+and the existing public identity. All seven combined cases, four acquisition
+regressions, strict scoped Clippy and freshly rebuilt siblings pass. Evidence:
+`.edda/results/combined-extractor-write-failure-2026-10-31.log`,
+`combined-storage-failure-regression-2026-10-31.log` and
+`storage-failure-acquisition-regression-2026-10-31.log`. See
+[storage isolation](COMBINED-WORKLOAD.md). This does not establish host ENOSPC,
+PostgreSQL WAL/temp exhaustion, failed fsync, power loss or Windows acceptance.
+
 Next substantial work remains explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined

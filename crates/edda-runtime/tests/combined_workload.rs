@@ -9,6 +9,8 @@ mod pressure;
 mod recovery;
 #[path = "../../edda-ingestion/tests/common/resources.rs"]
 mod resources;
+#[path = "combined_workload_support/storage_failure.rs"]
+mod storage_failure;
 use anyhow::{Context, Result, ensure};
 use combined_workload_support::{Children, CpuSamples, Snapshot, binaries, tree_bytes};
 use edda_domain::{CollectorId, CommanderId, PositionLy, SystemAddress};

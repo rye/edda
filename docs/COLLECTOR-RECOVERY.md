@@ -205,3 +205,9 @@ records and cursor advances commit before the error is returned. Retrying after
 restart does not recapture them. Tests cover directory refusal after a valid
 record, unchanged restart state, symlink refusal and deadline-bounded FIFO
 refusal, in addition to the existing opaque line/process recovery proofs.
+
+Integrated follow-up verification passed architecture checks, strict workspace
+Clippy and 244 ordinary tests (201 explicit acceptance tests remain ignored).
+The collector contributes 28 passing tests, including the seven existing
+process/transport cases. Private log:
+`.edda/results/collector-source-health-fast-2026-10-31.log`.

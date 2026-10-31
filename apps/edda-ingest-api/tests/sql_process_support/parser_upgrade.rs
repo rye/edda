@@ -216,6 +216,65 @@ async fn expanded_parser_material_counts_survive_http_upgrade_and_restart() -> R
         inventory["materials"]["Raw"]["polonium"] == 24
             && inventory["category_status"]["Raw"]["complete"] == true
     );
+    // A newer snapshot and its deltas are durable before the missing older
+    // consumption. Neither receipt nor crash recovery may apply them early.
+    // Source clocks deliberately disagree with transport order.
+    let later = batch(vec![
+        record(
+            8,
+            json!({"event":"Materials","timestamp":"1999-01-01T00:00:00Z",
+            "Raw":[{"Name":"polonium","Count":40}]}),
+        ),
+        record(
+            9,
+            json!({"event":"EngineerCraft","Ingredients":[{"Name":"polonium","Count":4}]}),
+        ),
+        record(
+            10,
+            json!({"event":"MissionCompleted","MaterialsReward":[{"Name":"polonium","Category":"Raw","Count":2}]}),
+        ),
+    ]);
+    let receipt = f.post(&later).await?;
+    ensure!(receipt["received_through"] == 6);
+    ensure!(f.wait_through(6).await?["transport_gap"] == true);
+    ensure!(f.get("/v1/commander/inventory", READER).await?["materials"]["Raw"]["polonium"] == 24);
+    f.stop(false).await?;
+    f.start().await?;
+    ensure!(f.wait_through(6).await?["transport_gap"] == true);
+    ensure!(f.get("/v1/commander/inventory", READER).await?["materials"]["Raw"]["polonium"] == 24);
+    let missing = batch(vec![record(
+        7,
+        json!({"event":"Synthesis","timestamp":"2099-01-01T00:00:00Z",
+        "Materials":[{"Name":"polonium","Count":1}]}),
+    )]);
+    ensure!(f.post(&missing).await?["received_through"] == 10);
+    ensure!(f.wait_through(10).await?["transport_gap"] == false);
+    let inventory = f.get("/v1/commander/inventory", READER).await?;
+    ensure!(
+        inventory["materials"]["Raw"]["polonium"] == 38
+            && inventory["materials"]["Encoded"]["legacyfirmware"] == 6
+            && inventory["category_status"]["Raw"]["complete"] == true
+            && inventory["category_status"]["Raw"]["evidence"]["sequence"] == "10",
+        "delayed pre-snapshot consumption changed the later snapshot-derived inventory"
+    );
+    ensure!(
+        f.post(&missing).await?["duplicates"]
+            .as_array()
+            .is_some_and(|v| v.len() == 1)
+    );
+    ensure!(
+        f.post(&later).await?["duplicates"]
+            .as_array()
+            .is_some_and(|v| v.len() == 3)
+    );
+    f.stop(true).await?;
+    f.start().await?;
+    let inventory = f.get("/v1/commander/inventory", READER).await?;
+    ensure!(
+        inventory["materials"]["Raw"]["polonium"] == 38
+            && inventory["category_status"]["Raw"]["complete"] == true
+            && inventory["category_status"]["Raw"]["evidence"]["sequence"] == "10"
+    );
     f.stop(true).await?;
     f.cluster.assert_storage_bound()?;
     Ok(())

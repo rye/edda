@@ -1,5 +1,49 @@
 # Edda session handoff
 
+## Current: 31 October parser3 and collector recovery follow-up
+
+Parser3 recognizes all event kinds in the 36 copied journals / 33,369 complete
+records. SQL parser3 upgrades and read-only inventory reconciliation are committed;
+the older conservative-parser checkpoint below is historical. Current coverage
+and limitations live in [event support](JOURNAL-EVENT-SUPPORT.md),
+[SQL upgrades](COMMANDER-PARSER-UPGRADE.md) and
+[inventory audit](JOURNAL-INVENTORY-AUDIT.md).
+
+The implementation loop added durable count-only collector source-absence
+observations, retained truncation markers across empty/partial rewrites and
+restart, and regular-file-only source opening (Unix no-follow/nonblocking).
+Cursors/new file identities still commit only with captured records; pending
+records remain deliverable when sources disappear. The collector suite now has
+28 passing tests. [Recovery](COLLECTOR-RECOVERY.md) distinguishes observed
+absence/replacement from explicit loss resolution and complete continuity.
+
+Audit report schema2 adds bounded per-category snapshot/session/file boundaries
+and interpreted transaction counts. The real-history result stays 117 matches,
+nine mismatches and three initial unverifiable categories. All 126 comparable
+categories followed session starts, including all matches; this boundary alone
+does not explain discrepancies. No parser behavior was changed to hide them.
+Private report: `.edda/results/journal-inventory-intervals-2026-10-31.json`.
+
+Parser3 SQL/HTTP acceptance additionally proves a newer snapshot remains behind
+a sequence gap through an owned API SIGKILL/restart. Closing the gap applies the
+older consumption before the snapshot, preserves later costs/rewards and
+survives duplicate delivery and another restart. Its focused owned-cluster test
+and strict Clippy pass.
+
+Integrated architecture checks, strict workspace Clippy and 244 ordinary tests
+pass (201 explicit acceptance tests remain ignored in that lane). Evidence:
+`.edda/results/collector-source-health-fast-2026-10-31.log`. The focused SQL test
+was extended and passed after this integrated lane; it is not counted as an
+ordinary test. No live service, enrollment, trust or credential was changed.
+
+Next substantial work remains full copied-history SQL replay/recovery, explicit
+collector handover/loss resolution, undetected middle-only source rewrites,
+checkpoint lifecycle, native Windows acceptance and representative combined
+resource/storage pressure. Keep the separate public catalog/ingestion remaining
+contracts in [the acceptance matrix](CORE-ACCEPTANCE.md); these slices do not
+complete the whole milestone. The following checkpoint and implementation notes
+retain earlier evidence and are historical where superseded above.
+
 ## 31 October 2026 acceptance checkpoint
 
 See [OPERATIONS-CHECKPOINT.md](OPERATIONS-CHECKPOINT.md) for the latest local

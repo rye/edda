@@ -143,3 +143,26 @@ physical-copy refusal tests remain in the same suite.
 Acceptance logs: `.edda/results/parser3-sql-upgrade-tests.log` (8 tests),
 `.edda/results/parser3-sql-http-tests.log` (2 tests). Bootstrap, repository and
 service-profile version-fencing tests also pass against owned clusters.
+
+### Snapshot order through a post-upgrade crash
+
+The parser3 actual-HTTP test now durably receives a newer Raw snapshot plus
+engineering/reward deltas while an older synthesis sequence is missing. Reads
+retain the old count and report the gap before and after an API SIGKILL/restart.
+Delivering the missing synthesis applies the contiguous sequence in transport
+order: the newer snapshot replaces the old count, and only its later deltas
+survive. Deliberately reversed source timestamps cannot reorder these facts.
+Repeated delivery of both the missing record and newer batch, then another
+restart, leaves the expected count (38), completeness and category evidence at
+sequence 10 unchanged. The omitted Encoded category keeps its prior count.
+
+Focused owned PostgreSQL/API acceptance and strict test-target Clippy passed:
+
+```sh
+cargo test --offline -p edda-ingest-api --test sql_process \
+  parser_upgrade::expanded_parser_material_counts_survive_http_upgrade_and_restart \
+  -- --ignored --exact
+```
+
+This is a bounded ordering/crash proof, not full copied-history SQL replay,
+Windows durability or deployment acceptance.

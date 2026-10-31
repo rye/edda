@@ -8,46 +8,46 @@ use support::{Client, TemporaryToken};
 #[tokio::test]
 #[ignore = "explicit read-only proof; requires retained HIP 76875 v1/v2 extracts and edda-dev reader"]
 async fn real_public_catalog_material_protocol() -> Result<()> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let extract = root.join(".edda/regions/hip76875-rust-single-system/extracts/000/systems.jsonl");
-    let row: Value = serde_json::from_str(fs::read_to_string(extract)?.trim())?;
-    let mut expected = BTreeMap::new();
-    for body in row["system"]["bodies"]
-        .as_array()
-        .context("public body array missing")?
-    {
-        if body["landable"] == true
-            && let Some(percent) = body["material_percent"]["polonium"].as_f64()
-        {
-            expected.insert(
-                body["name"]
-                    .as_str()
-                    .context("body name missing")?
-                    .to_owned(),
-                percent,
-            );
-        }
-    }
-    ensure!(
-        expected.len() == 4,
-        "real proof requires four source-reported Polonium bodies"
-    );
-    let token = TemporaryToken(
-        std::env::temp_dir().join(format!("edda-public-mcp-{}.token", uuid::Uuid::new_v4())),
-    );
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    use std::io::Write;
-    options
-        .open(&token.0)?
-        .write_all(b"synthetic-unused-public-proof-token")?;
-    let mut client = Client::start(&token.0, "edda-dev", "edda_material_reader", &[]).await?;
-    let outcome = async {
+	let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+	let extract = root.join(".edda/regions/hip76875-rust-single-system/extracts/000/systems.jsonl");
+	let row: Value = serde_json::from_str(fs::read_to_string(extract)?.trim())?;
+	let mut expected = BTreeMap::new();
+	for body in row["system"]["bodies"]
+		.as_array()
+		.context("public body array missing")?
+	{
+		if body["landable"] == true
+			&& let Some(percent) = body["material_percent"]["polonium"].as_f64()
+		{
+			expected.insert(
+				body["name"]
+					.as_str()
+					.context("body name missing")?
+					.to_owned(),
+				percent,
+			);
+		}
+	}
+	ensure!(
+		expected.len() == 4,
+		"real proof requires four source-reported Polonium bodies"
+	);
+	let token = TemporaryToken(
+		std::env::temp_dir().join(format!("edda-public-mcp-{}.token", uuid::Uuid::new_v4())),
+	);
+	let mut options = fs::OpenOptions::new();
+	options.write(true).create_new(true);
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::OpenOptionsExt;
+		options.mode(0o600);
+	}
+	use std::io::Write;
+	options
+		.open(&token.0)?
+		.write_all(b"synthetic-unused-public-proof-token")?;
+	let mut client = Client::start(&token.0, "edda-dev", "edda_material_reader", &[]).await?;
+	let outcome = async {
         let tools = client.request("tools/list",json!({})).await?;
         ensure!(tools["tools"].as_array().context("tools missing")?.iter().any(|t|t["name"]=="search_bodies"),"material tool not discovered");
         let response = client.request("tools/call",json!({"name":"search_bodies","arguments":{"material":"polonium","radius_ly":0,"center_ly":{"x":103.59375,"y":79,"z":265.15625}}})).await?;
@@ -75,6 +75,6 @@ async fn real_public_catalog_material_protocol() -> Result<()> {
         println!("Verified four real source-reported Polonium candidates through MCP; source coverage is partial.");
         Ok(())
     }.await;
-    client.close().await?;
-    outcome
+	client.close().await?;
+	outcome
 }

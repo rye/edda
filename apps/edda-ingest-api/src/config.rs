@@ -2,51 +2,51 @@ use clap::Parser;
 use std::{net::SocketAddr, path::PathBuf};
 #[derive(Parser)]
 #[command(
-    about = "Edda private journal ingestion prototype; optional direct HTTPS or separately managed TLS proxy"
+	about = "Edda private journal ingestion prototype; optional direct HTTPS or separately managed TLS proxy"
 )]
 pub(crate) struct Args {
-    #[arg(long, default_value = "127.0.0.1:8733")]
-    pub(crate) bind: SocketAddr,
-    /// Optional direct HTTPS; both PEM files are required. Server key verification is Unix-first.
-    #[arg(long, requires = "tls_key_file")]
-    pub(crate) tls_cert_file: Option<PathBuf>,
-    #[arg(long, requires = "tls_cert_file")]
-    pub(crate) tls_key_file: Option<PathBuf>,
-    #[arg(long)]
-    pub(crate) data_dir: PathBuf,
-    /// Explicit private SQL commander config. Requires offline prepare-api;
-    /// legacy filesystem-only authority remains the default.
-    #[arg(long)]
-    pub(crate) commander_sql_config: Option<PathBuf>,
-    /// Explicit filesystem replay parser. SQL authorities retain their declared version.
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=3), conflicts_with = "commander_sql_config")]
-    pub(crate) journal_parser_version: Option<u32>,
-    /// Optional source-age policy for private reads. Receipt age never establishes freshness.
-    #[arg(long)]
-    pub(crate) private_source_max_age_seconds: Option<std::num::NonZeroU32>,
-    /// Transport-only collector credential. Does not authorize private reads.
-    #[arg(long)]
-    pub(crate) token_file: PathBuf,
-    /// Independent private-reader credential for context, inventory, body, opportunities and events.
-    #[arg(
-        long,
-        required_unless_present = "allow_shared_credentials_for_development"
-    )]
-    pub(crate) reader_token_file: Option<PathBuf>,
-    /// Isolated loopback compatibility only: explicitly allow the historical shared collector/reader bearer.
-    #[arg(long)]
-    pub(crate) allow_shared_credentials_for_development: bool,
-    /// Independent read-only credential for the minimal cache-interest endpoint.
-    #[arg(long)]
-    pub(crate) interest_token_file: Option<PathBuf>,
-    /// Optional private version1 previous-credential overlap document. Maximum grace is 24 hours.
-    #[arg(long)]
-    pub(crate) credential_overlap_file: Option<PathBuf>,
-    #[arg(long, default_value = "local")]
-    pub(crate) commander_id: String,
-    #[arg(long)]
-    pub(crate) collector_id: String,
-    /// Deprecated: speech delivery has moved to the separate edda-events-client.
-    #[arg(long)]
-    pub(crate) speak_exploration: bool,
+	#[arg(long, default_value = "127.0.0.1:8733")]
+	pub(crate) bind: SocketAddr,
+	/// Optional direct HTTPS; both PEM files are required. Server key verification is Unix-first.
+	#[arg(long, requires = "tls_key_file")]
+	pub(crate) tls_cert_file: Option<PathBuf>,
+	#[arg(long, requires = "tls_cert_file")]
+	pub(crate) tls_key_file: Option<PathBuf>,
+	#[arg(long)]
+	pub(crate) data_dir: PathBuf,
+	/// Explicit private SQL commander config. Requires offline prepare-api;
+	/// legacy filesystem-only authority remains the default.
+	#[arg(long)]
+	pub(crate) commander_sql_config: Option<PathBuf>,
+	/// Explicit filesystem replay parser. SQL authorities retain their declared version.
+	#[arg(long, value_parser = clap::value_parser!(u32).range(1..=3), conflicts_with = "commander_sql_config")]
+	pub(crate) journal_parser_version: Option<u32>,
+	/// Optional source-age policy for private reads. Receipt age never establishes freshness.
+	#[arg(long)]
+	pub(crate) private_source_max_age_seconds: Option<std::num::NonZeroU32>,
+	/// Transport-only collector credential. Does not authorize private reads.
+	#[arg(long)]
+	pub(crate) token_file: PathBuf,
+	/// Independent private-reader credential for context, inventory, body, opportunities and events.
+	#[arg(
+		long,
+		required_unless_present = "allow_shared_credentials_for_development"
+	)]
+	pub(crate) reader_token_file: Option<PathBuf>,
+	/// Isolated loopback compatibility only: explicitly allow the historical shared collector/reader bearer.
+	#[arg(long)]
+	pub(crate) allow_shared_credentials_for_development: bool,
+	/// Independent read-only credential for the minimal cache-interest endpoint.
+	#[arg(long)]
+	pub(crate) interest_token_file: Option<PathBuf>,
+	/// Optional private version1 previous-credential overlap document. Maximum grace is 24 hours.
+	#[arg(long)]
+	pub(crate) credential_overlap_file: Option<PathBuf>,
+	#[arg(long, default_value = "local")]
+	pub(crate) commander_id: String,
+	#[arg(long)]
+	pub(crate) collector_id: String,
+	/// Deprecated: speech delivery has moved to the separate edda-events-client.
+	#[arg(long)]
+	pub(crate) speak_exploration: bool,
 }

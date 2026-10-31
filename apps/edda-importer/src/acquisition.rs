@@ -4,96 +4,96 @@ use clap::Args;
 use edda_ingestion::AcquisitionReservation;
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 use std::{
-    path::{Path, PathBuf},
-    time::Duration,
+	path::{Path, PathBuf},
+	time::Duration,
 };
 
 #[derive(Clone, Debug, Args)]
 pub struct ResourceOptions {
-    /// New unpublished directory beneath the attested staging root.
-    #[arg(long)]
-    pub resource_staging_dir: Option<PathBuf>,
-    /// Commitment for each source/staging target; policy may impose a lower cap.
-    #[arg(long,default_value_t=64*1024*1024,value_parser=clap::value_parser!(u64).range(1..=67108864))]
-    pub resource_bytes: u64,
-    /// Short cooperative lease. Renewal requires an explicitly supported caller.
-    #[arg(long,default_value_t=60,value_parser=clap::value_parser!(u32).range(1..=300))]
-    pub resource_seconds: u32,
-    /// Explicit isolated-development compatibility. No measured-resource guarantee.
-    #[arg(long)]
-    pub allow_unmeasured_resources_for_development: bool,
+	/// New unpublished directory beneath the attested staging root.
+	#[arg(long)]
+	pub resource_staging_dir: Option<PathBuf>,
+	/// Commitment for each source/staging target; policy may impose a lower cap.
+	#[arg(long,default_value_t=64*1024*1024,value_parser=clap::value_parser!(u64).range(1..=67108864))]
+	pub resource_bytes: u64,
+	/// Short cooperative lease. Renewal requires an explicitly supported caller.
+	#[arg(long,default_value_t=60,value_parser=clap::value_parser!(u32).range(1..=300))]
+	pub resource_seconds: u32,
+	/// Explicit isolated-development compatibility. No measured-resource guarantee.
+	#[arg(long)]
+	pub allow_unmeasured_resources_for_development: bool,
 }
 pub async fn connect(database: &str) -> Result<PgConnection> {
-    ensure!(
-        !database.is_empty() && !["postgres", "template0", "template1"].contains(&database),
-        "use a dedicated Edda resource database"
-    );
-    tokio::time::timeout(
-        Duration::from_secs(3),
-        PgConnection::connect_with(
-            &PgConnectOptions::new()
-                .database(database)
-                .application_name("edda-acquisition")
-                .options([
-                    ("search_path", "pg_catalog,public"),
-                    ("statement_timeout", "5000"),
-                    ("lock_timeout", "2000"),
-                ]),
-        ),
-    )
-    .await
-    .context("resource connection deadline exceeded")?
-    .context("connect to attested acquisition policy database")
+	ensure!(
+		!database.is_empty() && !["postgres", "template0", "template1"].contains(&database),
+		"use a dedicated Edda resource database"
+	);
+	tokio::time::timeout(
+		Duration::from_secs(3),
+		PgConnection::connect_with(
+			&PgConnectOptions::new()
+				.database(database)
+				.application_name("edda-acquisition")
+				.options([
+					("search_path", "pg_catalog,public"),
+					("statement_timeout", "5000"),
+					("lock_timeout", "2000"),
+				]),
+		),
+	)
+	.await
+	.context("resource connection deadline exceeded")?
+	.context("connect to attested acquisition policy database")
 }
 pub async fn begin(
-    db: &mut PgConnection,
-    options: &ResourceOptions,
-    source: &Path,
+	db: &mut PgConnection,
+	options: &ResourceOptions,
+	source: &Path,
 ) -> Result<AcquisitionReservation> {
-    begin_with_budget(db, options, source, None).await
+	begin_with_budget(db, options, source, None).await
 }
 /// Only callers that actively service renewal while awaiting workers may opt in.
 pub async fn begin_with_budget(
-    db: &mut PgConnection,
-    options: &ResourceOptions,
-    source: &Path,
-    overall_seconds: Option<u32>,
+	db: &mut PgConnection,
+	options: &ResourceOptions,
+	source: &Path,
+	overall_seconds: Option<u32>,
 ) -> Result<AcquisitionReservation> {
-    let stage=options.resource_staging_dir.as_deref().context("measured acquisition requires --resource-staging-dir beneath the configured staging root; isolated development requires explicit --allow-unmeasured-resources-for-development")?;
-    let guard = match overall_seconds {
-        Some(overall) => {
-            edda_ingestion::begin_renewable_acquisition(
-                db,
-                source,
-                stage,
-                options.resource_bytes,
-                options.resource_seconds,
-                overall,
-            )
-            .await?
-        }
-        None => {
-            edda_ingestion::begin_acquisition(
-                db,
-                source,
-                stage,
-                options.resource_bytes,
-                options.resource_seconds,
-            )
-            .await?
-        }
-    };
-    eprintln!(
-        "resource_acquisition reservation={} ttl_seconds={} reserved_bytes={} failure_retains_reservation=true",
-        guard.id(),
-        options.resource_seconds,
-        options.resource_bytes
-    );
-    Ok(guard)
+	let stage=options.resource_staging_dir.as_deref().context("measured acquisition requires --resource-staging-dir beneath the configured staging root; isolated development requires explicit --allow-unmeasured-resources-for-development")?;
+	let guard = match overall_seconds {
+		Some(overall) => {
+			edda_ingestion::begin_renewable_acquisition(
+				db,
+				source,
+				stage,
+				options.resource_bytes,
+				options.resource_seconds,
+				overall,
+			)
+			.await?
+		}
+		None => {
+			edda_ingestion::begin_acquisition(
+				db,
+				source,
+				stage,
+				options.resource_bytes,
+				options.resource_seconds,
+			)
+			.await?
+		}
+	};
+	eprintln!(
+		"resource_acquisition reservation={} ttl_seconds={} reserved_bytes={} failure_retains_reservation=true",
+		guard.id(),
+		options.resource_seconds,
+		options.resource_bytes
+	);
+	Ok(guard)
 }
 pub fn check(guard: Option<&AcquisitionReservation>) -> Result<()> {
-    if let Some(guard) = guard {
-        guard.check_live()?;
-    }
-    Ok(())
+	if let Some(guard) = guard {
+		guard.check_live()?;
+	}
+	Ok(())
 }

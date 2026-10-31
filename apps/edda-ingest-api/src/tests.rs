@@ -1,12 +1,12 @@
 use super::*;
 use crate::legacy::{atomic_write, atomic_write_new};
 use crate::routes::{
-    EventQuery, body_context, coarse_interest, context, event_filter, events, receive_event,
+	EventQuery, body_context, coarse_interest, context, event_filter, events, receive_event,
 };
 use axum::{
-    Json,
-    extract::{Query, State},
-    http::{HeaderMap, StatusCode},
+	Json,
+	extract::{Query, State},
+	http::{HeaderMap, StatusCode},
 };
 use edda_commander::StoredRecord;
 use edda_domain::CommanderId;
@@ -18,1266 +18,1266 @@ use edda_journal_protocol::event_id;
 use edda_journal_protocol::{JournalBatch, JournalRecord};
 use serde_json::json;
 use std::{
-    fs::{self, OpenOptions},
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::Duration,
+	fs::{self, OpenOptions},
+	path::{Path, PathBuf},
+	sync::{Arc, Mutex},
+	time::Duration,
 };
 use uuid::Uuid;
 struct Temp(PathBuf);
 impl Temp {
-    fn new() -> Self {
-        let p = std::env::temp_dir().join(format!("edda-server-test-{}", Uuid::new_v4()));
-        fs::create_dir_all(&p).unwrap();
-        Self(p)
-    }
+	fn new() -> Self {
+		let p = std::env::temp_dir().join(format!("edda-server-test-{}", Uuid::new_v4()));
+		fs::create_dir_all(&p).unwrap();
+		Self(p)
+	}
 }
 impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+	fn drop(&mut self) {
+		let _ = fs::remove_dir_all(&self.0);
+	}
 }
 fn rec(sequence: u64, line: &str) -> JournalRecord {
-    let raw_line = format!("{line}\n");
-    let file_id = "file-a".to_owned();
-    let byte_offset = sequence * 100;
-    JournalRecord {
-        sequence,
-        event_id: event_id(&file_id, byte_offset, &raw_line),
-        file_id,
-        byte_offset,
-        raw_line,
-    }
+	let raw_line = format!("{line}\n");
+	let file_id = "file-a".to_owned();
+	let byte_offset = sequence * 100;
+	JournalRecord {
+		sequence,
+		event_id: event_id(&file_id, byte_offset, &raw_line),
+		file_id,
+		byte_offset,
+		raw_line,
+	}
 }
 fn batch(records: Vec<JournalRecord>) -> JournalBatch {
-    JournalBatch {
-        schema_version: 1,
-        collector_id: "collector".into(),
-        stream_id: "stream".into(),
-        batch_id: Uuid::new_v4().to_string(),
-        records,
-    }
+	JournalBatch {
+		schema_version: 1,
+		collector_id: "collector".into(),
+		stream_id: "stream".into(),
+		batch_id: Uuid::new_v4().to_string(),
+		records,
+	}
 }
 
 #[test]
 fn authority_preparation_between_preflight_and_lock_refuses_legacy_open() {
-    let temp = Temp::new();
-    drop(Store::open(temp.0.clone(), "synthetic".into()).unwrap());
-    let raw = temp.0.join("records/00000000000000000001.json");
-    fs::write(&raw, b"synthetic retained raw").unwrap();
-    let result = Store::open_with_preflight(temp.0.clone(), "synthetic".into(), || {
-        // A separate authority preparer interleaves after legacy preflight,
-        // owns the real store lock, publishes its marker, then releases it.
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(temp.0.join("store.lock"))?;
-        lock.try_lock()?;
-        atomic_write_new(
-            &temp.0.join(".commander-authority"),
-            br#"{"synthetic":"prepared"}"#,
-        )?;
-        drop(lock);
-        Ok(())
-    });
-    assert!(result.is_err());
-    assert_eq!(fs::read(raw).unwrap(), b"synthetic retained raw");
-    assert_eq!(
-        fs::read(temp.0.join(".commander-authority")).unwrap(),
-        br#"{"synthetic":"prepared"}"#
-    );
+	let temp = Temp::new();
+	drop(Store::open(temp.0.clone(), "synthetic".into()).unwrap());
+	let raw = temp.0.join("records/00000000000000000001.json");
+	fs::write(&raw, b"synthetic retained raw").unwrap();
+	let result = Store::open_with_preflight(temp.0.clone(), "synthetic".into(), || {
+		// A separate authority preparer interleaves after legacy preflight,
+		// owns the real store lock, publishes its marker, then releases it.
+		let lock = OpenOptions::new()
+			.read(true)
+			.write(true)
+			.open(temp.0.join("store.lock"))?;
+		lock.try_lock()?;
+		atomic_write_new(
+			&temp.0.join(".commander-authority"),
+			br#"{"synthetic":"prepared"}"#,
+		)?;
+		drop(lock);
+		Ok(())
+	});
+	assert!(result.is_err());
+	assert_eq!(fs::read(raw).unwrap(), b"synthetic retained raw");
+	assert_eq!(
+		fs::read(temp.0.join(".commander-authority")).unwrap(),
+		br#"{"synthetic":"prepared"}"#
+	);
 }
 #[test]
 fn incomplete_restore_marker_refuses_store_open_without_touching_raw() {
-    let temp = Temp::new();
-    fs::write(
-        temp.0.join(".restore-incomplete"),
-        b"synthetic interrupted restore\n",
-    )
-    .unwrap();
-    let error = match Store::open(temp.0.clone(), "synthetic".into()) {
-        Ok(_) => panic!("incomplete restore opened"),
-        Err(error) => error,
-    };
-    assert!(error.to_string().contains("restore archive is incomplete"));
-    assert!(!temp.0.join("records").exists());
-    assert!(!temp.0.join("batches").exists());
-    assert!(!temp.0.join("processing.jsonl").exists());
-    assert!(temp.0.join(".restore-incomplete").exists());
+	let temp = Temp::new();
+	fs::write(
+		temp.0.join(".restore-incomplete"),
+		b"synthetic interrupted restore\n",
+	)
+	.unwrap();
+	let error = match Store::open(temp.0.clone(), "synthetic".into()) {
+		Ok(_) => panic!("incomplete restore opened"),
+		Err(error) => error,
+	};
+	assert!(error.to_string().contains("restore archive is incomplete"));
+	assert!(!temp.0.join("records").exists());
+	assert!(!temp.0.join("batches").exists());
+	assert!(!temp.0.join("processing.jsonl").exists());
+	assert!(temp.0.join(".restore-incomplete").exists());
 }
 
 #[cfg(unix)]
 #[test]
 fn immutable_raw_publication_never_replaces_existing_files_or_symlinks() {
-    let temp = Temp::new();
-    let raw = temp.0.join("immutable.json");
-    atomic_write_new(&raw, b"original raw").unwrap();
-    assert!(atomic_write_new(&raw, b"replacement raw").is_err());
-    assert_eq!(fs::read(&raw).unwrap(), b"original raw");
-    let link = temp.0.join("dangling.json");
-    std::os::unix::fs::symlink("missing-original", &link).unwrap();
-    assert!(atomic_write_new(&link, b"replacement raw").is_err());
-    assert_eq!(fs::read_link(link).unwrap(), Path::new("missing-original"));
-    // Derived processing metadata intentionally permits replacement.
-    let derived = temp.0.join("processing.jsonl");
-    atomic_write(&derived, b"old derived").unwrap();
-    atomic_write(&derived, b"rebuilt derived").unwrap();
-    assert_eq!(fs::read(derived).unwrap(), b"rebuilt derived");
+	let temp = Temp::new();
+	let raw = temp.0.join("immutable.json");
+	atomic_write_new(&raw, b"original raw").unwrap();
+	assert!(atomic_write_new(&raw, b"replacement raw").is_err());
+	assert_eq!(fs::read(&raw).unwrap(), b"original raw");
+	let link = temp.0.join("dangling.json");
+	std::os::unix::fs::symlink("missing-original", &link).unwrap();
+	assert!(atomic_write_new(&link, b"replacement raw").is_err());
+	assert_eq!(fs::read_link(link).unwrap(), Path::new("missing-original"));
+	// Derived processing metadata intentionally permits replacement.
+	let derived = temp.0.join("processing.jsonl");
+	atomic_write(&derived, b"old derived").unwrap();
+	atomic_write(&derived, b"rebuilt derived").unwrap();
+	assert_eq!(fs::read(derived).unwrap(), b"rebuilt derived");
 }
 
 #[test]
 fn audience_configuration_rejects_reused_malformed_or_unbounded_credentials() {
-    let collector = "synthetic-collector-audience-token";
-    let reader = "synthetic-reader-audience-token";
-    assert!(
-        Credentials::new(
-            collector,
-            reader,
-            Some("synthetic-interest-audience-token"),
-            false
-        )
-        .is_ok()
-    );
-    assert!(Credentials::new(collector, collector, None, false).is_err());
-    assert!(
-        Credentials::new(collector, collector, None, true)
-            .unwrap()
-            .legacy_shared
-    );
-    for interest in [collector, reader] {
-        assert!(Credentials::new(collector, reader, Some(interest), true).is_err());
-    }
-    for invalid in [
-        "short".into(),
-        "x".repeat(4097),
-        "synthetic-reader-with\nnewline".into(),
-        "synthetic-reader-with a space".into(),
-    ] {
-        assert!(Credentials::new(collector, &invalid, None, false).is_err());
-    }
+	let collector = "synthetic-collector-audience-token";
+	let reader = "synthetic-reader-audience-token";
+	assert!(
+		Credentials::new(
+			collector,
+			reader,
+			Some("synthetic-interest-audience-token"),
+			false
+		)
+		.is_ok()
+	);
+	assert!(Credentials::new(collector, collector, None, false).is_err());
+	assert!(
+		Credentials::new(collector, collector, None, true)
+			.unwrap()
+			.legacy_shared
+	);
+	for interest in [collector, reader] {
+		assert!(Credentials::new(collector, reader, Some(interest), true).is_err());
+	}
+	for invalid in [
+		"short".into(),
+		"x".repeat(4097),
+		"synthetic-reader-with\nnewline".into(),
+		"synthetic-reader-with a space".into(),
+	] {
+		assert!(Credentials::new(collector, &invalid, None, false).is_err());
+	}
 }
 
 #[tokio::test]
 async fn router_enforces_collector_reader_and_interest_audiences() {
-    use axum::{body::Body, http::Request};
-    use tower::ServiceExt;
-    let temp = Temp::new();
-    let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    let (_sender, shutdown) = tokio::sync::watch::channel(false);
-    let app = App {
-        store: Arc::new(Mutex::new(store)).into(),
-        read_slots: store_reads::slots(),
-        freshness: None,
-        credentials: Credentials::new(
-            "synthetic-collector-audience-token",
-            "synthetic-reader-audience-token",
-            Some("synthetic-interest-audience-token"),
-            false,
-        )
-        .unwrap(),
-        commander_id: CommanderId::new("synthetic").unwrap(),
-        collector_id: Arc::new("collector".into()),
-        hub: Hub::new(0),
-        shutdown,
-    };
-    let router = router(app.clone());
-    let payload = serde_json::to_vec(&batch(vec![rec(
-        1,
-        r#"{"event":"Location","StarPos":[1,2,3],"SystemAddress":42}"#,
-    )]))
-    .unwrap();
-    for token in [
-        None,
-        Some("synthetic-reader-audience-token"),
-        Some("synthetic-interest-audience-token"),
-    ] {
-        let mut request =
-            Request::post("/v1/collector/events").header("content-type", "application/json");
-        if let Some(token) = token {
-            request = request.header("authorization", format!("Bearer {token}"));
-        }
-        assert_eq!(
-            router
-                .clone()
-                .oneshot(request.body(Body::from(payload.clone())).unwrap())
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::UNAUTHORIZED
-        );
-    }
-    assert_eq!(
-        app.store.lock().unwrap().received_through,
-        0,
-        "wrong audience changed durable input"
-    );
-    let write = Request::post("/v1/collector/events")
-        .header("content-type", "application/json")
-        .header("authorization", "Bearer synthetic-collector-audience-token")
-        .body(Body::from(payload))
-        .unwrap();
-    assert_eq!(
-        router.clone().oneshot(write).await.unwrap().status(),
-        StatusCode::OK
-    );
-    for path in [
-        "/v1/commander/context",
-        "/v1/commander/inventory",
-        "/v1/commander/body-context",
-        "/v1/commander/opportunities",
-        "/v1/commander/events",
-    ] {
-        for (token, expected) in [
-            (None, StatusCode::UNAUTHORIZED),
-            (
-                Some("synthetic-collector-audience-token"),
-                StatusCode::UNAUTHORIZED,
-            ),
-            (
-                Some("synthetic-interest-audience-token"),
-                StatusCode::UNAUTHORIZED,
-            ),
-            (Some("synthetic-reader-audience-token"), StatusCode::OK),
-        ] {
-            let mut request = Request::get(path);
-            if let Some(token) = token {
-                request = request.header("authorization", format!("Bearer {token}"));
-            }
-            assert_eq!(
-                router
-                    .clone()
-                    .oneshot(request.body(Body::empty()).unwrap())
-                    .await
-                    .unwrap()
-                    .status(),
-                expected,
-                "audience mismatch for {path}"
-            );
-        }
-    }
-    for (token, expected) in [
-        (None, StatusCode::UNAUTHORIZED),
-        (
-            Some("synthetic-collector-audience-token"),
-            StatusCode::UNAUTHORIZED,
-        ),
-        (
-            Some("synthetic-reader-audience-token"),
-            StatusCode::UNAUTHORIZED,
-        ),
-        (Some("synthetic-interest-audience-token"), StatusCode::OK),
-    ] {
-        let mut request = Request::get("/internal/v1/commander-interest");
-        if let Some(token) = token {
-            request = request.header("authorization", format!("Bearer {token}"));
-        }
-        assert_eq!(
-            router
-                .clone()
-                .oneshot(request.body(Body::empty()).unwrap())
-                .await
-                .unwrap()
-                .status(),
-            expected
-        );
-    }
-    for path in ["/health/live", "/health/ready"] {
-        assert_eq!(
-            router
-                .clone()
-                .oneshot(Request::get(path).body(Body::empty()).unwrap())
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::OK
-        );
-    }
+	use axum::{body::Body, http::Request};
+	use tower::ServiceExt;
+	let temp = Temp::new();
+	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let (_sender, shutdown) = tokio::sync::watch::channel(false);
+	let app = App {
+		store: Arc::new(Mutex::new(store)).into(),
+		read_slots: store_reads::slots(),
+		freshness: None,
+		credentials: Credentials::new(
+			"synthetic-collector-audience-token",
+			"synthetic-reader-audience-token",
+			Some("synthetic-interest-audience-token"),
+			false,
+		)
+		.unwrap(),
+		commander_id: CommanderId::new("synthetic").unwrap(),
+		collector_id: Arc::new("collector".into()),
+		hub: Hub::new(0),
+		shutdown,
+	};
+	let router = router(app.clone());
+	let payload = serde_json::to_vec(&batch(vec![rec(
+		1,
+		r#"{"event":"Location","StarPos":[1,2,3],"SystemAddress":42}"#,
+	)]))
+	.unwrap();
+	for token in [
+		None,
+		Some("synthetic-reader-audience-token"),
+		Some("synthetic-interest-audience-token"),
+	] {
+		let mut request =
+			Request::post("/v1/collector/events").header("content-type", "application/json");
+		if let Some(token) = token {
+			request = request.header("authorization", format!("Bearer {token}"));
+		}
+		assert_eq!(
+			router
+				.clone()
+				.oneshot(request.body(Body::from(payload.clone())).unwrap())
+				.await
+				.unwrap()
+				.status(),
+			StatusCode::UNAUTHORIZED
+		);
+	}
+	assert_eq!(
+		app.store.lock().unwrap().received_through,
+		0,
+		"wrong audience changed durable input"
+	);
+	let write = Request::post("/v1/collector/events")
+		.header("content-type", "application/json")
+		.header("authorization", "Bearer synthetic-collector-audience-token")
+		.body(Body::from(payload))
+		.unwrap();
+	assert_eq!(
+		router.clone().oneshot(write).await.unwrap().status(),
+		StatusCode::OK
+	);
+	for path in [
+		"/v1/commander/context",
+		"/v1/commander/inventory",
+		"/v1/commander/body-context",
+		"/v1/commander/opportunities",
+		"/v1/commander/events",
+	] {
+		for (token, expected) in [
+			(None, StatusCode::UNAUTHORIZED),
+			(
+				Some("synthetic-collector-audience-token"),
+				StatusCode::UNAUTHORIZED,
+			),
+			(
+				Some("synthetic-interest-audience-token"),
+				StatusCode::UNAUTHORIZED,
+			),
+			(Some("synthetic-reader-audience-token"), StatusCode::OK),
+		] {
+			let mut request = Request::get(path);
+			if let Some(token) = token {
+				request = request.header("authorization", format!("Bearer {token}"));
+			}
+			assert_eq!(
+				router
+					.clone()
+					.oneshot(request.body(Body::empty()).unwrap())
+					.await
+					.unwrap()
+					.status(),
+				expected,
+				"audience mismatch for {path}"
+			);
+		}
+	}
+	for (token, expected) in [
+		(None, StatusCode::UNAUTHORIZED),
+		(
+			Some("synthetic-collector-audience-token"),
+			StatusCode::UNAUTHORIZED,
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			StatusCode::UNAUTHORIZED,
+		),
+		(Some("synthetic-interest-audience-token"), StatusCode::OK),
+	] {
+		let mut request = Request::get("/internal/v1/commander-interest");
+		if let Some(token) = token {
+			request = request.header("authorization", format!("Bearer {token}"));
+		}
+		assert_eq!(
+			router
+				.clone()
+				.oneshot(request.body(Body::empty()).unwrap())
+				.await
+				.unwrap()
+				.status(),
+			expected
+		);
+	}
+	for path in ["/health/live", "/health/ready"] {
+		assert_eq!(
+			router
+				.clone()
+				.oneshot(Request::get(path).body(Body::empty()).unwrap())
+				.await
+				.unwrap()
+				.status(),
+			StatusCode::OK
+		);
+	}
 }
 
 #[tokio::test]
 async fn coarse_interest_has_independent_scope_and_replays_confirmed_prefix() {
-    let temp = Temp::new();
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    store.ingest(batch(vec![
+	let temp = Temp::new();
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	store.ingest(batch(vec![
             rec(1,r#"{"event":"Location","StarSystem":"Private Name","SystemAddress":99,"StarPos":[1,2,3],"timestamp":"2000-01-01T00:00:00Z"}"#),
             rec(2,r#"{"event":"FSDTarget","Name":"Planned Secret","StarPos":[999,999,999]}"#),
             rec(3,r#"{"event":"Materials","Raw":[{"Name":"polonium","Count":7}]}"#),
         ])).unwrap();
-    let (_sender, shutdown) = tokio::sync::watch::channel(false);
-    let mut app = App {
-        store: Arc::new(Mutex::new(store)).into(),
-        read_slots: store_reads::slots(),
-        freshness: None,
-        credentials: Credentials::new(
-            "synthetic-transport-test-token",
-            "synthetic-main-private-token",
-            Some("synthetic-cache-interest-token"),
-            false,
-        )
-        .unwrap(),
-        commander_id: CommanderId::new("synthetic").unwrap(),
-        collector_id: Arc::new("collector".into()),
-        hub: Hub::new(3),
-        shutdown,
-    };
-    let mut main = HeaderMap::new();
-    main.insert(
-        "authorization",
-        "Bearer synthetic-main-private-token".parse().unwrap(),
-    );
-    assert_eq!(
-        coarse_interest(State(app.clone()), main)
-            .await
-            .err()
-            .unwrap()
-            .0,
-        StatusCode::UNAUTHORIZED
-    );
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        "authorization",
-        "Bearer synthetic-cache-interest-token".parse().unwrap(),
-    );
-    assert_eq!(
-        context(State(app.clone()), headers.clone())
-            .await
-            .err()
-            .unwrap()
-            .0,
-        StatusCode::UNAUTHORIZED
-    );
-    let Json(value) = coarse_interest(State(app.clone()), headers.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        value.confirmed_position,
-        Some(PositionLy {
-            x: 1.0,
-            y: 2.0,
-            z: 3.0
-        })
-    );
-    assert_eq!(value.source_revision, 3);
-    assert_eq!(value.observed_at.as_deref(), Some("2000-01-01T00:00:00Z"));
-    let raw = serde_json::to_string(&value).unwrap();
-    assert!(
-        !raw.contains("Private Name")
-            && !raw.contains("Planned Secret")
-            && !raw.contains("polonium")
-            && !raw.contains("system_address")
-    );
-    app.store.lock().unwrap().failed = true;
-    assert_eq!(
-        coarse_interest(State(app.clone()), headers.clone())
-            .await
-            .err()
-            .unwrap()
-            .0,
-        StatusCode::SERVICE_UNAVAILABLE
-    );
-    drop(app.store);
-    app.store = Arc::new(Mutex::new(
-        Store::open(temp.0.clone(), "collector".into()).unwrap(),
-    ))
-    .into();
-    let Json(replayed) = coarse_interest(State(app.clone()), headers.clone())
-        .await
-        .unwrap();
-    assert_eq!(value, replayed);
-    app.credentials.interest = None;
-    assert_eq!(
-        coarse_interest(State(app), headers).await.err().unwrap().0,
-        StatusCode::UNAUTHORIZED
-    );
+	let (_sender, shutdown) = tokio::sync::watch::channel(false);
+	let mut app = App {
+		store: Arc::new(Mutex::new(store)).into(),
+		read_slots: store_reads::slots(),
+		freshness: None,
+		credentials: Credentials::new(
+			"synthetic-transport-test-token",
+			"synthetic-main-private-token",
+			Some("synthetic-cache-interest-token"),
+			false,
+		)
+		.unwrap(),
+		commander_id: CommanderId::new("synthetic").unwrap(),
+		collector_id: Arc::new("collector".into()),
+		hub: Hub::new(3),
+		shutdown,
+	};
+	let mut main = HeaderMap::new();
+	main.insert(
+		"authorization",
+		"Bearer synthetic-main-private-token".parse().unwrap(),
+	);
+	assert_eq!(
+		coarse_interest(State(app.clone()), main)
+			.await
+			.err()
+			.unwrap()
+			.0,
+		StatusCode::UNAUTHORIZED
+	);
+	let mut headers = HeaderMap::new();
+	headers.insert(
+		"authorization",
+		"Bearer synthetic-cache-interest-token".parse().unwrap(),
+	);
+	assert_eq!(
+		context(State(app.clone()), headers.clone())
+			.await
+			.err()
+			.unwrap()
+			.0,
+		StatusCode::UNAUTHORIZED
+	);
+	let Json(value) = coarse_interest(State(app.clone()), headers.clone())
+		.await
+		.unwrap();
+	assert_eq!(
+		value.confirmed_position,
+		Some(PositionLy {
+			x: 1.0,
+			y: 2.0,
+			z: 3.0
+		})
+	);
+	assert_eq!(value.source_revision, 3);
+	assert_eq!(value.observed_at.as_deref(), Some("2000-01-01T00:00:00Z"));
+	let raw = serde_json::to_string(&value).unwrap();
+	assert!(
+		!raw.contains("Private Name")
+			&& !raw.contains("Planned Secret")
+			&& !raw.contains("polonium")
+			&& !raw.contains("system_address")
+	);
+	app.store.lock().unwrap().failed = true;
+	assert_eq!(
+		coarse_interest(State(app.clone()), headers.clone())
+			.await
+			.err()
+			.unwrap()
+			.0,
+		StatusCode::SERVICE_UNAVAILABLE
+	);
+	drop(app.store);
+	app.store = Arc::new(Mutex::new(
+		Store::open(temp.0.clone(), "collector".into()).unwrap(),
+	))
+	.into();
+	let Json(replayed) = coarse_interest(State(app.clone()), headers.clone())
+		.await
+		.unwrap();
+	assert_eq!(value, replayed);
+	app.credentials.interest = None;
+	assert_eq!(
+		coarse_interest(State(app), headers).await.err().unwrap().0,
+		StatusCode::UNAUTHORIZED
+	);
 }
 
 #[tokio::test]
 async fn body_context_is_authenticated_and_rebuilt_from_durable_archive() {
-    let temp = Temp::new();
-    let before = {
-        let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-        store.ingest(batch(vec![
+	let temp = Temp::new();
+	let before = {
+		let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+		store.ingest(batch(vec![
                 rec(1, r#"{"event":"Location","SystemAddress":10,"StarSystem":"Synthetic","StarPos":[0,0,0]}"#),
                 rec(2, r#"{"event":"Scan","SystemAddress":10,"BodyID":15,"BodyName":"Synthetic c","Landable":true}"#),
                 rec(3, r#"{"event":"ApproachBody","SystemAddress":10,"BodyID":15,"Body":"Synthetic c"}"#),
                 rec(4, r#"{"event":"SAASignalsFound","SystemAddress":10,"BodyID":15,"Signals":[{"Type":"$SAA_SignalType_Human;","Count":1}]}"#),
             ])).unwrap();
-        store.projection.body_context.snapshot()
-    };
-    let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    assert_eq!(store.projection.body_context.snapshot(), before);
-    let (_sender, shutdown) = tokio::sync::watch::channel(false);
-    let app = App {
-        store: Arc::new(Mutex::new(store)).into(),
-        read_slots: store_reads::slots(),
-        freshness: None,
-        credentials: Credentials::new(
-            "synthetic-transport-test-token",
-            "synthetic-body-private-reader-token",
-            None,
-            false,
-        )
-        .unwrap(),
-        commander_id: CommanderId::new("synthetic").unwrap(),
-        collector_id: Arc::new("collector".into()),
-        hub: Hub::new(8),
-        shutdown,
-    };
-    assert_eq!(
-        body_context(State(app.clone()), HeaderMap::new())
-            .await
-            .err()
-            .unwrap()
-            .0,
-        StatusCode::UNAUTHORIZED
-    );
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        "authorization",
-        "Bearer synthetic-body-private-reader-token"
-            .parse()
-            .unwrap(),
-    );
-    let Json(snapshot) = body_context(State(app.clone()), headers.clone())
-        .await
-        .unwrap();
-    assert_eq!(snapshot["processed_through"], 4);
-    assert_eq!(snapshot["current_body"]["basis"], "approach");
-    assert_eq!(
-        snapshot["current_body"]["dossier"]["scan"]["landable"],
-        true
-    );
-    assert_eq!(
-        snapshot["current_body"]["dossier"]["signal_reports"][0]["signals"][0]["category"],
-        "human"
-    );
-    assert_eq!(snapshot["selected_target"]["status"], "unsupported");
-    app.store
-        .lock()
-        .unwrap()
-        .ingest(batch(vec![rec(5, r#"{"event":"LeaveBody"}"#)]))
-        .unwrap();
-    let Json(left) = body_context(State(app.clone()), headers.clone())
-        .await
-        .unwrap();
-    assert!(left["current_body"].is_null());
-    assert_eq!(left["last_scanned_body"]["body_id"], 15);
-    app.store.lock().unwrap().failed = true;
-    assert_eq!(
-        body_context(State(app), headers).await.err().unwrap().0,
-        StatusCode::SERVICE_UNAVAILABLE
-    );
+		store.projection.body_context.snapshot()
+	};
+	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	assert_eq!(store.projection.body_context.snapshot(), before);
+	let (_sender, shutdown) = tokio::sync::watch::channel(false);
+	let app = App {
+		store: Arc::new(Mutex::new(store)).into(),
+		read_slots: store_reads::slots(),
+		freshness: None,
+		credentials: Credentials::new(
+			"synthetic-transport-test-token",
+			"synthetic-body-private-reader-token",
+			None,
+			false,
+		)
+		.unwrap(),
+		commander_id: CommanderId::new("synthetic").unwrap(),
+		collector_id: Arc::new("collector".into()),
+		hub: Hub::new(8),
+		shutdown,
+	};
+	assert_eq!(
+		body_context(State(app.clone()), HeaderMap::new())
+			.await
+			.err()
+			.unwrap()
+			.0,
+		StatusCode::UNAUTHORIZED
+	);
+	let mut headers = HeaderMap::new();
+	headers.insert(
+		"authorization",
+		"Bearer synthetic-body-private-reader-token"
+			.parse()
+			.unwrap(),
+	);
+	let Json(snapshot) = body_context(State(app.clone()), headers.clone())
+		.await
+		.unwrap();
+	assert_eq!(snapshot["processed_through"], 4);
+	assert_eq!(snapshot["current_body"]["basis"], "approach");
+	assert_eq!(
+		snapshot["current_body"]["dossier"]["scan"]["landable"],
+		true
+	);
+	assert_eq!(
+		snapshot["current_body"]["dossier"]["signal_reports"][0]["signals"][0]["category"],
+		"human"
+	);
+	assert_eq!(snapshot["selected_target"]["status"], "unsupported");
+	app.store
+		.lock()
+		.unwrap()
+		.ingest(batch(vec![rec(5, r#"{"event":"LeaveBody"}"#)]))
+		.unwrap();
+	let Json(left) = body_context(State(app.clone()), headers.clone())
+		.await
+		.unwrap();
+	assert!(left["current_body"].is_null());
+	assert_eq!(left["last_scanned_body"]["body_id"], 15);
+	app.store.lock().unwrap().failed = true;
+	assert_eq!(
+		body_context(State(app), headers).await.err().unwrap().0,
+		StatusCode::SERVICE_UNAVAILABLE
+	);
 }
 
 #[test]
 fn event_type_filters_are_bounded_and_literal() {
-    assert!(event_filter(None).unwrap().is_empty());
-    assert!(event_filter(Some("")).unwrap().is_empty());
-    assert_eq!(
-        event_filter(Some("Bounty,CommitCrime,Bounty")).unwrap(),
-        vec!["Bounty", "CommitCrime"]
-    );
-    for invalid in [
-        "Bounty,,Scan",
-        "bad,name!",
-        " Scan",
-        "a\nb",
-        &"x".repeat(65),
-    ] {
-        assert!(event_filter(Some(invalid)).is_err());
-    }
-    assert!(event_filter(Some(&vec!["Bounty"; 65].join(","))).is_err());
+	assert!(event_filter(None).unwrap().is_empty());
+	assert!(event_filter(Some("")).unwrap().is_empty());
+	assert_eq!(
+		event_filter(Some("Bounty,CommitCrime,Bounty")).unwrap(),
+		vec!["Bounty", "CommitCrime"]
+	);
+	for invalid in [
+		"Bounty,,Scan",
+		"bad,name!",
+		" Scan",
+		"a\nb",
+		&"x".repeat(65),
+	] {
+		assert!(event_filter(Some(invalid)).is_err());
+	}
+	assert!(event_filter(Some(&vec!["Bounty"; 65].join(","))).is_err());
 }
 
 #[tokio::test]
 async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
-    let temp = Temp::new();
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    let hub = Hub::new(0);
-    store.attach_hub(hub.clone());
-    let (_shutdown_sender, shutdown) = tokio::sync::watch::channel(false);
-    let app = App {
-        store: Arc::new(Mutex::new(store)).into(),
-        read_slots: store_reads::slots(),
-        freshness: None,
-        hub: hub.clone(),
-        shutdown,
-        credentials: Credentials::new(
-            "synthetic-transport-test-token",
-            "synthetic-private-test-token",
-            None,
-            false,
-        )
-        .unwrap(),
-        commander_id: CommanderId::new("synthetic").unwrap(),
-        collector_id: Arc::new("collector".into()),
-    };
-    assert_eq!(
-        events(
-            State(app.clone()),
-            HeaderMap::new(),
-            Query(EventQuery::default())
-        )
-        .await
-        .err()
-        .unwrap()
-        .0,
-        StatusCode::UNAUTHORIZED
-    );
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        "authorization",
-        "Bearer synthetic-private-test-token".parse().unwrap(),
-    );
-    let mut resume_headers = headers.clone();
-    resume_headers.insert("last-event-id", "10".parse().unwrap());
-    let replay = events(
-        State(app.clone()),
-        resume_headers,
-        Query(EventQuery::default()),
-    )
-    .await
-    .err()
-    .unwrap();
-    assert_eq!(replay.0, StatusCode::BAD_REQUEST);
-    assert_eq!(replay.1.0["error"], json!("replay_not_supported"));
-    assert_eq!(
-        events(
-            State(app.clone()),
-            headers.clone(),
-            Query(EventQuery {
-                types: Some("bad name".into())
-            })
-        )
-        .await
-        .err()
-        .unwrap()
-        .0,
-        StatusCode::BAD_REQUEST
-    );
-    let subscriptions = (0..edda_events::MAX_SUBSCRIBERS)
-        .map(|_| hub.subscribe(Vec::new(), 1).unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        events(
-            State(app.clone()),
-            headers.clone(),
-            Query(EventQuery::default())
-        )
-        .await
-        .err()
-        .unwrap()
-        .0,
-        StatusCode::TOO_MANY_REQUESTS
-    );
-    drop(subscriptions);
-    assert!(
-        events(
-            State(app),
-            headers,
-            Query(EventQuery {
-                types: Some("Bounty".into())
-            })
-        )
-        .await
-        .is_ok()
-    );
+	let temp = Temp::new();
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let hub = Hub::new(0);
+	store.attach_hub(hub.clone());
+	let (_shutdown_sender, shutdown) = tokio::sync::watch::channel(false);
+	let app = App {
+		store: Arc::new(Mutex::new(store)).into(),
+		read_slots: store_reads::slots(),
+		freshness: None,
+		hub: hub.clone(),
+		shutdown,
+		credentials: Credentials::new(
+			"synthetic-transport-test-token",
+			"synthetic-private-test-token",
+			None,
+			false,
+		)
+		.unwrap(),
+		commander_id: CommanderId::new("synthetic").unwrap(),
+		collector_id: Arc::new("collector".into()),
+	};
+	assert_eq!(
+		events(
+			State(app.clone()),
+			HeaderMap::new(),
+			Query(EventQuery::default())
+		)
+		.await
+		.err()
+		.unwrap()
+		.0,
+		StatusCode::UNAUTHORIZED
+	);
+	let mut headers = HeaderMap::new();
+	headers.insert(
+		"authorization",
+		"Bearer synthetic-private-test-token".parse().unwrap(),
+	);
+	let mut resume_headers = headers.clone();
+	resume_headers.insert("last-event-id", "10".parse().unwrap());
+	let replay = events(
+		State(app.clone()),
+		resume_headers,
+		Query(EventQuery::default()),
+	)
+	.await
+	.err()
+	.unwrap();
+	assert_eq!(replay.0, StatusCode::BAD_REQUEST);
+	assert_eq!(replay.1.0["error"], json!("replay_not_supported"));
+	assert_eq!(
+		events(
+			State(app.clone()),
+			headers.clone(),
+			Query(EventQuery {
+				types: Some("bad name".into())
+			})
+		)
+		.await
+		.err()
+		.unwrap()
+		.0,
+		StatusCode::BAD_REQUEST
+	);
+	let subscriptions = (0..edda_events::MAX_SUBSCRIBERS)
+		.map(|_| hub.subscribe(Vec::new(), 1).unwrap())
+		.collect::<Vec<_>>();
+	assert_eq!(
+		events(
+			State(app.clone()),
+			headers.clone(),
+			Query(EventQuery::default())
+		)
+		.await
+		.err()
+		.unwrap()
+		.0,
+		StatusCode::TOO_MANY_REQUESTS
+	);
+	drop(subscriptions);
+	assert!(
+		events(
+			State(app),
+			headers,
+			Query(EventQuery {
+				types: Some("Bounty".into())
+			})
+		)
+		.await
+		.is_ok()
+	);
 }
 
 #[tokio::test]
 async fn shutdown_closes_an_idle_sse_subscription_without_a_hub_event() {
-    let hub = Hub::new(0);
-    let mut subscription = hub.subscribe(Vec::new(), 1).unwrap();
-    subscription.recv().await; // drain Ready; the feed now has nothing to send
-    let (sender, mut shutdown) = tokio::sync::watch::channel(false);
-    let waiting =
-        tokio::spawn(async move { receive_event(&mut subscription, &mut shutdown).await });
-    tokio::task::yield_now().await;
-    sender.send_replace(true);
-    assert!(
-        tokio::time::timeout(Duration::from_secs(1), waiting)
-            .await
-            .unwrap()
-            .unwrap()
-            .is_none()
-    );
+	let hub = Hub::new(0);
+	let mut subscription = hub.subscribe(Vec::new(), 1).unwrap();
+	subscription.recv().await; // drain Ready; the feed now has nothing to send
+	let (sender, mut shutdown) = tokio::sync::watch::channel(false);
+	let waiting =
+		tokio::spawn(async move { receive_event(&mut subscription, &mut shutdown).await });
+	tokio::task::yield_now().await;
+	sender.send_replace(true);
+	assert!(
+		tokio::time::timeout(Duration::from_secs(1), waiting)
+			.await
+			.unwrap()
+			.unwrap()
+			.is_none()
+	);
 }
 
 #[tokio::test]
 async fn live_feed_is_ordered_preserves_unknown_fields_and_skips_malformed_json() {
-    use edda_events::StreamMessage;
-    let temp = Temp::new();
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    let hub = Hub::new(0);
-    store.attach_hub(hub.clone());
-    let mut subscription = hub.subscribe(vec!["FutureEvent".into()], 16).unwrap();
-    assert!(matches!(
-        subscription.recv().await,
-        Some(StreamMessage::Ready {
-            latest_sequence: 0,
-            live_only: true,
-            ..
-        })
-    ));
-    assert!(matches!(
-        subscription.recv().await,
-        Some(StreamMessage::Snapshot { .. })
-    ));
-    store.ingest(batch(vec![rec(2, r#"{"event":"FutureEvent","timestamp":"2026-10-25T01:02:03Z","unknown":{"unsigned":18446744073709551615}}"#), rec(3, "malformed JSON")])).unwrap();
-    assert!(
-        tokio::time::timeout(Duration::from_millis(20), subscription.recv())
-            .await
-            .is_err()
-    );
-    let receipt = store
-        .ingest(batch(vec![rec(
-            1,
-            r#"{"event":"Location","SystemAddress":42,"StarPos":[1,2,3]}"#,
-        )]))
-        .unwrap();
-    assert_eq!(receipt.processed_through, 3);
-    assert!(matches!(
-        subscription.recv().await,
-        Some(StreamMessage::Snapshot { .. })
-    ));
-    let Some(StreamMessage::Event { event }) = subscription.recv().await else {
-        panic!("missing live event");
-    };
-    assert_eq!(event.sequence, 2);
-    assert_eq!(event.kind, "FutureEvent");
-    assert_eq!(event.system_address.as_deref(), Some("42"));
-    assert_eq!(
-        event.payload["unknown"]["unsigned"].as_u64(),
-        Some(u64::MAX)
-    );
-    assert_eq!(event.observed_at.as_deref(), Some("2026-10-25T01:02:03Z"));
-    assert!(!event.replay);
-    assert!(
-        tokio::time::timeout(Duration::from_millis(20), subscription.recv())
-            .await
-            .is_err()
-    );
-    assert_eq!(store.projection.malformed_events, 1);
+	use edda_events::StreamMessage;
+	let temp = Temp::new();
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let hub = Hub::new(0);
+	store.attach_hub(hub.clone());
+	let mut subscription = hub.subscribe(vec!["FutureEvent".into()], 16).unwrap();
+	assert!(matches!(
+		subscription.recv().await,
+		Some(StreamMessage::Ready {
+			latest_sequence: 0,
+			live_only: true,
+			..
+		})
+	));
+	assert!(matches!(
+		subscription.recv().await,
+		Some(StreamMessage::Snapshot { .. })
+	));
+	store.ingest(batch(vec![rec(2, r#"{"event":"FutureEvent","timestamp":"2026-10-25T01:02:03Z","unknown":{"unsigned":18446744073709551615}}"#), rec(3, "malformed JSON")])).unwrap();
+	assert!(
+		tokio::time::timeout(Duration::from_millis(20), subscription.recv())
+			.await
+			.is_err()
+	);
+	let receipt = store
+		.ingest(batch(vec![rec(
+			1,
+			r#"{"event":"Location","SystemAddress":42,"StarPos":[1,2,3]}"#,
+		)]))
+		.unwrap();
+	assert_eq!(receipt.processed_through, 3);
+	assert!(matches!(
+		subscription.recv().await,
+		Some(StreamMessage::Snapshot { .. })
+	));
+	let Some(StreamMessage::Event { event }) = subscription.recv().await else {
+		panic!("missing live event");
+	};
+	assert_eq!(event.sequence, 2);
+	assert_eq!(event.kind, "FutureEvent");
+	assert_eq!(event.system_address.as_deref(), Some("42"));
+	assert_eq!(
+		event.payload["unknown"]["unsigned"].as_u64(),
+		Some(u64::MAX)
+	);
+	assert_eq!(event.observed_at.as_deref(), Some("2026-10-25T01:02:03Z"));
+	assert!(!event.replay);
+	assert!(
+		tokio::time::timeout(Duration::from_millis(20), subscription.recv())
+			.await
+			.is_err()
+	);
+	assert_eq!(store.projection.malformed_events, 1);
 }
 
 #[tokio::test]
 async fn pre_start_gap_records_never_publish_but_new_state_still_supersedes() {
-    use edda_events::StreamMessage;
-    let temp = Temp::new();
-    {
-        let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-        store
-            .ingest(batch(vec![rec(2, r#"{"event":"FutureEvent"}"#)]))
-            .unwrap();
-    }
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    let hub = Hub::new(store.highest_stored_sequence());
-    store.attach_hub(hub.clone());
-    let mut subscription = hub.subscribe(Vec::new(), 16).unwrap();
-    assert!(matches!(
-        subscription.recv().await,
-        Some(StreamMessage::Ready {
-            latest_sequence: 2,
-            ..
-        })
-    ));
-    subscription.recv().await;
-    store
-        .ingest(batch(vec![rec(
-            1,
-            r#"{"event":"Location","SystemAddress":42,"StarPos":[1,2,3]}"#,
-        )]))
-        .unwrap();
-    let Some(StreamMessage::Snapshot { snapshot }) = subscription.recv().await else {
-        panic!("missing gap-fill state");
-    };
-    assert_eq!(snapshot.system_address.as_deref(), Some("42"));
-    assert!(
-        tokio::time::timeout(Duration::from_millis(20), subscription.recv())
-            .await
-            .is_err()
-    );
-    store
-        .ingest(batch(vec![rec(3, r#"{"event":"FutureEvent"}"#)]))
-        .unwrap();
-    assert!(matches!(
-        subscription.recv().await,
-        Some(StreamMessage::Event {
-            event: JournalEvent {
-                sequence: 3,
-                replay: false,
-                ..
-            }
-        })
-    ));
+	use edda_events::StreamMessage;
+	let temp = Temp::new();
+	{
+		let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+		store
+			.ingest(batch(vec![rec(2, r#"{"event":"FutureEvent"}"#)]))
+			.unwrap();
+	}
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let hub = Hub::new(store.highest_stored_sequence());
+	store.attach_hub(hub.clone());
+	let mut subscription = hub.subscribe(Vec::new(), 16).unwrap();
+	assert!(matches!(
+		subscription.recv().await,
+		Some(StreamMessage::Ready {
+			latest_sequence: 2,
+			..
+		})
+	));
+	subscription.recv().await;
+	store
+		.ingest(batch(vec![rec(
+			1,
+			r#"{"event":"Location","SystemAddress":42,"StarPos":[1,2,3]}"#,
+		)]))
+		.unwrap();
+	let Some(StreamMessage::Snapshot { snapshot }) = subscription.recv().await else {
+		panic!("missing gap-fill state");
+	};
+	assert_eq!(snapshot.system_address.as_deref(), Some("42"));
+	assert!(
+		tokio::time::timeout(Duration::from_millis(20), subscription.recv())
+			.await
+			.is_err()
+	);
+	store
+		.ingest(batch(vec![rec(3, r#"{"event":"FutureEvent"}"#)]))
+		.unwrap();
+	assert!(matches!(
+		subscription.recv().await,
+		Some(StreamMessage::Event {
+			event: JournalEvent {
+				sequence: 3,
+				replay: false,
+				..
+			}
+		})
+	));
 }
 
 #[tokio::test]
 async fn derived_changes_and_unfiltered_dss_snapshot_have_distinct_delivery() {
-    use edda_events::StreamMessage;
-    let temp = Temp::new();
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    let hub = Hub::new(0);
-    store.attach_hub(hub.clone());
-    let mut subscription = hub
-        .subscribe(vec!["ExplorationOpportunity".into()], 16)
-        .unwrap();
-    subscription.recv().await;
-    subscription.recv().await;
-    store.ingest(batch(vec![
+	use edda_events::StreamMessage;
+	let temp = Temp::new();
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let hub = Hub::new(0);
+	store.attach_hub(hub.clone());
+	let mut subscription = hub
+		.subscribe(vec!["ExplorationOpportunity".into()], 16)
+		.unwrap();
+	subscription.recv().await;
+	subscription.recv().await;
+	store.ingest(batch(vec![
             rec(1, r#"{"event":"Location","SystemAddress":42,"Population":0,"StarPos":[1,2,3]}"#),
             rec(2, r#"{"event":"Scan","SystemAddress":42,"BodyID":7,"Landable":true}"#),
             rec(3, r#"{"event":"FSSBodySignals","SystemAddress":42,"BodyID":7,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]}"#),
         ])).unwrap();
-    let Some(StreamMessage::Snapshot { snapshot }) = subscription.recv().await else {
-        panic!("missing eligibility");
-    };
-    assert_eq!(
-        snapshot.payload["opportunities"].as_array().unwrap().len(),
-        1
-    );
-    let Some(StreamMessage::Event { event }) = subscription.recv().await else {
-        panic!("missing derived event");
-    };
-    assert_eq!(event.kind, "ExplorationOpportunity");
-    assert_eq!(event.payload["body_id"], json!(7));
-    assert_eq!(event.payload["evidence_change_sequence"], json!(3));
-    store
-        .ingest(batch(vec![rec(
-            4,
-            r#"{"event":"Scan","SystemAddress":42,"BodyID":7,"Landable":true}"#,
-        )]))
-        .unwrap();
-    assert!(matches!(
-        subscription.recv().await,
-        Some(StreamMessage::Snapshot { .. })
-    ));
-    assert!(
-        tokio::time::timeout(Duration::from_millis(20), subscription.recv())
-            .await
-            .is_err()
-    );
-    store
-        .ingest(batch(vec![rec(
-            5,
-            r#"{"event":"SAAScanComplete","SystemAddress":42,"BodyID":7}"#,
-        )]))
-        .unwrap();
-    let Some(StreamMessage::Snapshot { snapshot }) = subscription.recv().await else {
-        panic!("missing DSS invalidation");
-    };
-    assert!(
-        snapshot.payload["opportunities"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+	let Some(StreamMessage::Snapshot { snapshot }) = subscription.recv().await else {
+		panic!("missing eligibility");
+	};
+	assert_eq!(
+		snapshot.payload["opportunities"].as_array().unwrap().len(),
+		1
+	);
+	let Some(StreamMessage::Event { event }) = subscription.recv().await else {
+		panic!("missing derived event");
+	};
+	assert_eq!(event.kind, "ExplorationOpportunity");
+	assert_eq!(event.payload["body_id"], json!(7));
+	assert_eq!(event.payload["evidence_change_sequence"], json!(3));
+	store
+		.ingest(batch(vec![rec(
+			4,
+			r#"{"event":"Scan","SystemAddress":42,"BodyID":7,"Landable":true}"#,
+		)]))
+		.unwrap();
+	assert!(matches!(
+		subscription.recv().await,
+		Some(StreamMessage::Snapshot { .. })
+	));
+	assert!(
+		tokio::time::timeout(Duration::from_millis(20), subscription.recv())
+			.await
+			.is_err()
+	);
+	store
+		.ingest(batch(vec![rec(
+			5,
+			r#"{"event":"SAAScanComplete","SystemAddress":42,"BodyID":7}"#,
+		)]))
+		.unwrap();
+	let Some(StreamMessage::Snapshot { snapshot }) = subscription.recv().await else {
+		panic!("missing DSS invalidation");
+	};
+	assert!(
+		snapshot.payload["opportunities"]
+			.as_array()
+			.unwrap()
+			.is_empty()
+	);
 }
 
 #[tokio::test]
 async fn subscriber_backpressure_does_not_reject_durable_ingestion() {
-    use edda_events::StreamMessage;
-    let temp = Temp::new();
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    let hub = Hub::new(0);
-    store.attach_hub(hub.clone());
-    let mut subscription = hub.subscribe(vec!["Bounty".into()], 1).unwrap();
-    subscription.recv().await;
-    subscription.recv().await;
-    let records = (1..=64)
-        .map(|seq| rec(seq, r#"{"event":"Bounty","TotalReward":100}"#))
-        .collect();
-    let receipt = store.ingest(batch(records)).unwrap();
-    assert_eq!(receipt.accepted.len(), 64);
-    assert_eq!(receipt.received_through, 64);
-    assert!(matches!(
-        subscription.recv().await,
-        Some(StreamMessage::Lagged { dropped: 63 })
-    ));
+	use edda_events::StreamMessage;
+	let temp = Temp::new();
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let hub = Hub::new(0);
+	store.attach_hub(hub.clone());
+	let mut subscription = hub.subscribe(vec!["Bounty".into()], 1).unwrap();
+	subscription.recv().await;
+	subscription.recv().await;
+	let records = (1..=64)
+		.map(|seq| rec(seq, r#"{"event":"Bounty","TotalReward":100}"#))
+		.collect();
+	let receipt = store.ingest(batch(records)).unwrap();
+	assert_eq!(receipt.accepted.len(), 64);
+	assert_eq!(receipt.received_through, 64);
+	assert!(matches!(
+		subscription.recv().await,
+		Some(StreamMessage::Lagged { dropped: 63 })
+	));
 }
 #[test]
 fn raw_receipt_survives_restart_and_replay_deduplicates() {
-    let temp = Temp::new();
-    let record = rec(
-        1,
-        r#"{"event":"Location","StarSystem":"Example","SystemAddress":18446744073709551615,"StarPos":[-1,2,3]}"#,
-    );
-    {
-        let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-        assert_eq!(
-            store
-                .ingest(batch(vec![record.clone()]))
-                .unwrap()
-                .accepted
-                .len(),
-            1
-        );
-        assert_eq!(
-            store
-                .projection
-                .confirmed_location
-                .as_ref()
-                .unwrap()
-                .system_address
-                .as_deref(),
-            Some("18446744073709551615")
-        );
-    }
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    assert_eq!(
-        store.ingest(batch(vec![record])).unwrap().duplicates.len(),
-        1
-    );
-    assert_eq!(
-        store
-            .projection
-            .confirmed_location
-            .as_ref()
-            .unwrap()
-            .star_pos_ly,
-        [-1., 2., 3.]
-    );
+	let temp = Temp::new();
+	let record = rec(
+		1,
+		r#"{"event":"Location","StarSystem":"Example","SystemAddress":18446744073709551615,"StarPos":[-1,2,3]}"#,
+	);
+	{
+		let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+		assert_eq!(
+			store
+				.ingest(batch(vec![record.clone()]))
+				.unwrap()
+				.accepted
+				.len(),
+			1
+		);
+		assert_eq!(
+			store
+				.projection
+				.confirmed_location
+				.as_ref()
+				.unwrap()
+				.system_address
+				.as_deref(),
+			Some("18446744073709551615")
+		);
+	}
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	assert_eq!(
+		store.ingest(batch(vec![record])).unwrap().duplicates.len(),
+		1
+	);
+	assert_eq!(
+		store
+			.projection
+			.confirmed_location
+			.as_ref()
+			.unwrap()
+			.star_pos_ly,
+		[-1., 2., 3.]
+	);
 }
 #[test]
 fn gaps_delay_reduction_and_targets_never_replace_confirmed() {
-    let temp = Temp::new();
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    let location = rec(1, r#"{"event":"Location","StarPos":[1,2,3]}"#);
-    let target = rec(2, r#"{"event":"StartJump","StarPos":[10,20,30]}"#);
-    let receipt = store.ingest(batch(vec![target])).unwrap();
-    assert_eq!(receipt.received_through, 0);
-    assert!(store.has_gaps());
-    let receipt = store.ingest(batch(vec![location])).unwrap();
-    assert_eq!(receipt.processed_through, 2);
-    assert!(!store.has_gaps());
-    assert_eq!(
-        store
-            .projection
-            .confirmed_location
-            .as_ref()
-            .unwrap()
-            .star_pos_ly,
-        [1., 2., 3.]
-    );
+	let temp = Temp::new();
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let location = rec(1, r#"{"event":"Location","StarPos":[1,2,3]}"#);
+	let target = rec(2, r#"{"event":"StartJump","StarPos":[10,20,30]}"#);
+	let receipt = store.ingest(batch(vec![target])).unwrap();
+	assert_eq!(receipt.received_through, 0);
+	assert!(store.has_gaps());
+	let receipt = store.ingest(batch(vec![location])).unwrap();
+	assert_eq!(receipt.processed_through, 2);
+	assert!(!store.has_gaps());
+	assert_eq!(
+		store
+			.projection
+			.confirmed_location
+			.as_ref()
+			.unwrap()
+			.star_pos_ly,
+		[1., 2., 3.]
+	);
 }
 #[test]
 fn material_snapshots_and_deltas_are_ordered_and_exactly_once() {
-    let temp = Temp::new();
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    let snapshot = rec(
-        1,
-        r#"{"event":"Materials","Raw":[{"Name":"polonium","Count":10}],"Manufactured":[],"Encoded":[]}"#,
-    );
-    let collected = rec(
-        2,
-        r#"{"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":3}"#,
-    );
-    let trade = rec(
-        3,
-        r#"{"event":"MaterialTrade","Paid":{"Category":"Raw","Material":"polonium","Quantity":2},"Received":{"Category":"Raw","Material":"iron","Quantity":12}}"#,
-    );
-    store
-        .ingest(batch(vec![collected.clone(), snapshot, trade]))
-        .unwrap();
-    store.ingest(batch(vec![collected])).unwrap();
-    assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 11);
-    assert_eq!(store.projection.material_inventory["Raw"]["iron"], 12);
-    assert!(store.projection.inventory_complete["Raw"]);
-    store
-        .ingest(batch(vec![rec(
-            4,
-            r#"{"event":"MaterialDiscarded","Category":"Raw","Name":"polonium","Count":99}"#,
-        )]))
-        .unwrap();
-    assert!(!store.projection.inventory_complete["Raw"]);
-    assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 11);
+	let temp = Temp::new();
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let snapshot = rec(
+		1,
+		r#"{"event":"Materials","Raw":[{"Name":"polonium","Count":10}],"Manufactured":[],"Encoded":[]}"#,
+	);
+	let collected = rec(
+		2,
+		r#"{"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":3}"#,
+	);
+	let trade = rec(
+		3,
+		r#"{"event":"MaterialTrade","Paid":{"Category":"Raw","Material":"polonium","Quantity":2},"Received":{"Category":"Raw","Material":"iron","Quantity":12}}"#,
+	);
+	store
+		.ingest(batch(vec![collected.clone(), snapshot, trade]))
+		.unwrap();
+	store.ingest(batch(vec![collected])).unwrap();
+	assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 11);
+	assert_eq!(store.projection.material_inventory["Raw"]["iron"], 12);
+	assert!(store.projection.inventory_complete["Raw"]);
+	store
+		.ingest(batch(vec![rec(
+			4,
+			r#"{"event":"MaterialDiscarded","Category":"Raw","Name":"polonium","Count":99}"#,
+		)]))
+		.unwrap();
+	assert!(!store.projection.inventory_complete["Raw"]);
+	assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 11);
 }
 #[test]
 fn unknown_malformed_and_sequence_conflicts_are_visible() {
-    let temp = Temp::new();
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    store
-        .ingest(batch(vec![
-            rec(1, "not json"),
-            rec(2, r#"{"event":"FutureEvent","unknown":true}"#),
-        ]))
-        .unwrap();
-    assert_eq!(store.projection.malformed_events, 1);
-    assert_eq!(store.projection.unknown_events, 1);
-    assert_eq!(store.projection.processed_through, 2);
-    let receipt = store
-        .ingest(batch(vec![rec(1, r#"{"event":"Other"}"#)]))
-        .unwrap();
-    assert_eq!(receipt.rejected[0].reason, "sequence_conflict");
-    assert!(!store.projection.inventory_complete["Raw"]);
+	let temp = Temp::new();
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	store
+		.ingest(batch(vec![
+			rec(1, "not json"),
+			rec(2, r#"{"event":"FutureEvent","unknown":true}"#),
+		]))
+		.unwrap();
+	assert_eq!(store.projection.malformed_events, 1);
+	assert_eq!(store.projection.unknown_events, 1);
+	assert_eq!(store.projection.processed_through, 2);
+	let receipt = store
+		.ingest(batch(vec![rec(1, r#"{"event":"Other"}"#)]))
+		.unwrap();
+	assert_eq!(receipt.rejected[0].reason, "sequence_conflict");
+	assert!(!store.projection.inventory_complete["Raw"]);
 }
 #[test]
 fn hash_and_line_validation_prevent_corrupt_records() {
-    let mut r = rec(1, r#"{"event":"Location"}"#);
-    r.raw_line.push('x');
-    assert_eq!(Store::validate_record(&r), Some("incomplete_line"));
-    r.raw_line.push('\n');
-    assert_eq!(Store::validate_record(&r), Some("multiple_lines"));
+	let mut r = rec(1, r#"{"event":"Location"}"#);
+	r.raw_line.push('x');
+	assert_eq!(Store::validate_record(&r), Some("incomplete_line"));
+	r.raw_line.push('\n');
+	assert_eq!(Store::validate_record(&r), Some("multiple_lines"));
 }
 
 #[test]
 fn exploration_joins_orders_filters_systems_and_preserves_meaningful_replay_evidence() {
-    for reverse in [false, true] {
-        let temp = Temp::new();
-        let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-        let timestamp = chrono::DateTime::from_timestamp(now() as i64, 0)
-            .unwrap()
-            .to_rfc3339();
-        let location = json!({"event":"Location", "timestamp":timestamp,
+	for reverse in [false, true] {
+		let temp = Temp::new();
+		let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+		let timestamp = chrono::DateTime::from_timestamp(now() as i64, 0)
+			.unwrap()
+			.to_rfc3339();
+		let location = json!({"event":"Location", "timestamp":timestamp,
                 "SystemAddress":42, "Population":0, "StarPos":[1,2,3]});
-        let scan = json!({"event":"Scan", "timestamp":timestamp,
+		let scan = json!({"event":"Scan", "timestamp":timestamp,
                 "SystemAddress":42, "BodyID":7, "BodyName":"Synthetic 7",
                 "Landable":true, "WasMapped":false, "WasFootfalled":false});
-        let signals = json!({"event":"FSSBodySignals", "timestamp":timestamp,
+		let signals = json!({"event":"FSSBodySignals", "timestamp":timestamp,
                 "SystemAddress":42, "BodyID":7,
                 "Signals":[{"Type":"$SAA_SignalType_Biological;", "Count":3}]});
-        store
-            .ingest(batch(vec![rec(1, &location.to_string())]))
-            .unwrap();
-        let events = if reverse {
-            [signals, scan.clone()]
-        } else {
-            [scan.clone(), signals]
-        };
-        store
-            .ingest(batch(vec![rec(2, &events[0].to_string())]))
-            .unwrap();
-        assert!(store.projection.opportunities().is_empty());
-        store
-            .ingest(batch(vec![rec(3, &events[1].to_string())]))
-            .unwrap();
-        let opportunity = store.projection.opportunities().remove(0);
-        assert_eq!(
-            opportunity.footfall_status,
-            edda_exploration::FootfallStatus::ReportedAbsent
-        );
-        assert_eq!(
-            store.projection.opportunities()[0].evidence_change_sequence,
-            3
-        );
-        store
-            .ingest(batch(vec![rec(4, &scan.to_string())]))
-            .unwrap();
-        let repeated = store.projection.opportunities().remove(0);
-        assert_eq!(opportunity.evidence_key, repeated.evidence_key);
-        assert_eq!(repeated.evidence_change_sequence, 3);
-        let mut jump = location.clone();
-        jump["event"] = json!("FSDJump");
-        jump["SystemAddress"] = json!(43);
-        store
-            .ingest(batch(vec![rec(5, &jump.to_string())]))
-            .unwrap();
-        assert!(store.projection.opportunities().is_empty());
-        store
-            .ingest(batch(vec![rec(6, &location.to_string())]))
-            .unwrap();
-        assert_eq!(store.projection.opportunities().len(), 1);
-        drop(store);
-        let mut recovered = Store::open(temp.0.clone(), "collector".into()).unwrap();
-        let replayed = recovered.projection.opportunities().remove(0);
-        assert_eq!(replayed.evidence_change_sequence, 3);
-        assert!(replayed.evidence_change_sequence <= recovered.projection.processed_through);
-        recovered
-            .ingest(batch(vec![rec(
-                7,
-                &json!({"event":"SAAScanComplete",
+		store
+			.ingest(batch(vec![rec(1, &location.to_string())]))
+			.unwrap();
+		let events = if reverse {
+			[signals, scan.clone()]
+		} else {
+			[scan.clone(), signals]
+		};
+		store
+			.ingest(batch(vec![rec(2, &events[0].to_string())]))
+			.unwrap();
+		assert!(store.projection.opportunities().is_empty());
+		store
+			.ingest(batch(vec![rec(3, &events[1].to_string())]))
+			.unwrap();
+		let opportunity = store.projection.opportunities().remove(0);
+		assert_eq!(
+			opportunity.footfall_status,
+			edda_exploration::FootfallStatus::ReportedAbsent
+		);
+		assert_eq!(
+			store.projection.opportunities()[0].evidence_change_sequence,
+			3
+		);
+		store
+			.ingest(batch(vec![rec(4, &scan.to_string())]))
+			.unwrap();
+		let repeated = store.projection.opportunities().remove(0);
+		assert_eq!(opportunity.evidence_key, repeated.evidence_key);
+		assert_eq!(repeated.evidence_change_sequence, 3);
+		let mut jump = location.clone();
+		jump["event"] = json!("FSDJump");
+		jump["SystemAddress"] = json!(43);
+		store
+			.ingest(batch(vec![rec(5, &jump.to_string())]))
+			.unwrap();
+		assert!(store.projection.opportunities().is_empty());
+		store
+			.ingest(batch(vec![rec(6, &location.to_string())]))
+			.unwrap();
+		assert_eq!(store.projection.opportunities().len(), 1);
+		drop(store);
+		let mut recovered = Store::open(temp.0.clone(), "collector".into()).unwrap();
+		let replayed = recovered.projection.opportunities().remove(0);
+		assert_eq!(replayed.evidence_change_sequence, 3);
+		assert!(replayed.evidence_change_sequence <= recovered.projection.processed_through);
+		recovered
+			.ingest(batch(vec![rec(
+				7,
+				&json!({"event":"SAAScanComplete",
                 "timestamp":timestamp, "SystemAddress":42, "BodyID":7})
-                .to_string(),
-            )]))
-            .unwrap();
-        assert!(recovered.projection.opportunities().is_empty());
-    }
+				.to_string(),
+			)]))
+			.unwrap();
+		assert!(recovered.projection.opportunities().is_empty());
+	}
 }
 
 #[test]
 fn timestamp_less_opportunities_preserve_unknown_evidence_time() {
-    let temp = Temp::new();
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    store.ingest(batch(vec![
+	let temp = Temp::new();
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	store.ingest(batch(vec![
             rec(1, r#"{"event":"Location","SystemAddress":42,"StarPos":[1,2,3]}"#),
             rec(2, r#"{"event":"Scan","SystemAddress":42,"BodyID":7,"Landable":true}"#),
             rec(3, r#"{"event":"FSSBodySignals","SystemAddress":42,"BodyID":7,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]}"#),
         ])).unwrap();
-    assert_eq!(store.projection.opportunities().len(), 1);
-    assert!(
-        store.projection.opportunities()[0]
-            .evidence_change_observed_at
-            .is_none()
-    );
+	assert_eq!(store.projection.opportunities().len(), 1);
+	assert!(
+		store.projection.opportunities()[0]
+			.evidence_change_observed_at
+			.is_none()
+	);
 }
 
 #[test]
 fn pre_start_buffered_records_are_below_the_event_startup_cutoff() {
-    let temp = Temp::new();
-    let timestamp = chrono::DateTime::from_timestamp(now() as i64, 0)
-        .unwrap()
-        .to_rfc3339();
-    {
-        let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-        store
-            .ingest(batch(vec![
-                rec(
-                    2,
-                    &json!({"event":"Scan","timestamp":timestamp,"SystemAddress":42,
+	let temp = Temp::new();
+	let timestamp = chrono::DateTime::from_timestamp(now() as i64, 0)
+		.unwrap()
+		.to_rfc3339();
+	{
+		let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+		store
+			.ingest(batch(vec![
+				rec(
+					2,
+					&json!({"event":"Scan","timestamp":timestamp,"SystemAddress":42,
                     "BodyID":7,"Landable":true})
-                    .to_string(),
-                ),
-                rec(
-                    3,
-                    &json!({"event":"FSSBodySignals","timestamp":timestamp,"SystemAddress":42,
+					.to_string(),
+				),
+				rec(
+					3,
+					&json!({"event":"FSSBodySignals","timestamp":timestamp,"SystemAddress":42,
                     "BodyID":7,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]})
-                    .to_string(),
-                ),
-            ]))
-            .unwrap();
-        assert_eq!(store.projection.processed_through, 0);
-    }
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    let activation = store.event_startup_sequence;
-    assert_eq!(activation, 3);
-    assert_eq!(store.projection.processed_through, 0);
-    store
-        .ingest(batch(vec![rec(
-            1,
-            &json!({"event":"Location","timestamp":timestamp,
+					.to_string(),
+				),
+			]))
+			.unwrap();
+		assert_eq!(store.projection.processed_through, 0);
+	}
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let activation = store.event_startup_sequence;
+	assert_eq!(activation, 3);
+	assert_eq!(store.projection.processed_through, 0);
+	store
+		.ingest(batch(vec![rec(
+			1,
+			&json!({"event":"Location","timestamp":timestamp,
             "SystemAddress":42,"StarPos":[1,2,3]})
-            .to_string(),
-        )]))
-        .unwrap();
-    let candidate = store.projection.opportunities().remove(0);
-    assert!(candidate.evidence_change_sequence <= activation);
+			.to_string(),
+		)]))
+		.unwrap();
+	let candidate = store.projection.opportunities().remove(0);
+	assert!(candidate.evidence_change_sequence <= activation);
 }
 
 #[test]
 fn fresh_combined_evidence_preserves_individual_old_fact_timestamps() {
-    for old_biology in [false, true] {
-        let temp = Temp::new();
-        let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-        let current = now();
-        let fresh = chrono::DateTime::from_timestamp(current as i64, 0)
-            .unwrap()
-            .to_rfc3339();
-        let old = chrono::DateTime::from_timestamp(current.saturating_sub(3600) as i64, 0)
-            .unwrap()
-            .to_rfc3339();
-        let scan = json!({"event":"Scan","timestamp":if old_biology {&fresh} else {&old},
+	for old_biology in [false, true] {
+		let temp = Temp::new();
+		let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+		let current = now();
+		let fresh = chrono::DateTime::from_timestamp(current as i64, 0)
+			.unwrap()
+			.to_rfc3339();
+		let old = chrono::DateTime::from_timestamp(current.saturating_sub(3600) as i64, 0)
+			.unwrap()
+			.to_rfc3339();
+		let scan = json!({"event":"Scan","timestamp":if old_biology {&fresh} else {&old},
                 "SystemAddress":42,"BodyID":7,"Landable":true});
-        let signals = json!({"event":"FSSBodySignals","timestamp":if old_biology {&old} else {&fresh},
+		let signals = json!({"event":"FSSBodySignals","timestamp":if old_biology {&old} else {&fresh},
                 "SystemAddress":42,"BodyID":7,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]});
-        let events = if old_biology {
-            [signals, scan]
-        } else {
-            [scan, signals]
-        };
-        store
-            .ingest(batch(vec![
-                rec(
-                    1,
-                    r#"{"event":"Location","SystemAddress":42,"StarPos":[1,2,3]}"#,
-                ),
-                rec(2, &events[0].to_string()),
-                rec(3, &events[1].to_string()),
-            ]))
-            .unwrap();
-        assert_eq!(store.projection.opportunities().len(), 1); // old facts stay readable
-        let candidate = store.projection.opportunities().remove(0);
-        assert_eq!(
-            event_unix(candidate.evidence_change_observed_at.as_deref()),
-            Some(current)
-        );
-        let old_component = if old_biology {
-            event_unix(candidate.biology_observed_at.as_deref()).unwrap()
-        } else {
-            event_unix(candidate.landable_observed_at.as_deref()).unwrap()
-        };
-        assert!(current.saturating_sub(old_component) > 120);
-    }
+		let events = if old_biology {
+			[signals, scan]
+		} else {
+			[scan, signals]
+		};
+		store
+			.ingest(batch(vec![
+				rec(
+					1,
+					r#"{"event":"Location","SystemAddress":42,"StarPos":[1,2,3]}"#,
+				),
+				rec(2, &events[0].to_string()),
+				rec(3, &events[1].to_string()),
+			]))
+			.unwrap();
+		assert_eq!(store.projection.opportunities().len(), 1); // old facts stay readable
+		let candidate = store.projection.opportunities().remove(0);
+		assert_eq!(
+			event_unix(candidate.evidence_change_observed_at.as_deref()),
+			Some(current)
+		);
+		let old_component = if old_biology {
+			event_unix(candidate.biology_observed_at.as_deref()).unwrap()
+		} else {
+			event_unix(candidate.landable_observed_at.as_deref()).unwrap()
+		};
+		assert!(current.saturating_sub(old_component) > 120);
+	}
 }
 
 #[test]
 fn mixed_legacy_and_batch_archives_replay_without_migration() {
-    let temp = Temp::new();
-    let snapshot = rec(
-        1,
-        r#"{"event":"Materials","Raw":[{"Name":"polonium","Count":10}]}"#,
-    );
-    {
-        let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-        store.ingest(batch(vec![snapshot])).unwrap();
-        let legacy = StoredRecord {
-            record: rec(
-                2,
-                r#"{"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2}"#,
-            ),
-            received_at_unix: 123,
-        };
-        atomic_write(&store.record_path(2), &serde_json::to_vec(&legacy).unwrap()).unwrap();
-    }
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 12);
-    let legacy_path = store.record_path(2);
-    let legacy_before = fs::read(&legacy_path).unwrap();
-    store
-        .ingest(batch(vec![rec(
-            3,
-            r#"{"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":3}"#,
-        )]))
-        .unwrap();
-    drop(store);
-    let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 15);
-    assert_eq!(fs::read(legacy_path).unwrap(), legacy_before);
+	let temp = Temp::new();
+	let snapshot = rec(
+		1,
+		r#"{"event":"Materials","Raw":[{"Name":"polonium","Count":10}]}"#,
+	);
+	{
+		let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+		store.ingest(batch(vec![snapshot])).unwrap();
+		let legacy = StoredRecord {
+			record: rec(
+				2,
+				r#"{"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2}"#,
+			),
+			received_at_unix: 123,
+		};
+		atomic_write(&store.record_path(2), &serde_json::to_vec(&legacy).unwrap()).unwrap();
+	}
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 12);
+	let legacy_path = store.record_path(2);
+	let legacy_before = fs::read(&legacy_path).unwrap();
+	store
+		.ingest(batch(vec![rec(
+			3,
+			r#"{"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":3}"#,
+		)]))
+		.unwrap();
+	drop(store);
+	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 15);
+	assert_eq!(fs::read(legacy_path).unwrap(), legacy_before);
 }
 
 #[test]
 fn pending_conflicts_and_batch_retries_commit_only_new_records() {
-    let temp = Temp::new();
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    let first = rec(1, r#"{"event":"Fileheader"}"#);
-    let conflicting = rec(1, r#"{"event":"Other"}"#);
-    let second = rec(2, r#"{"event":"Shutdown"}"#);
-    let input = vec![first.clone(), first.clone(), conflicting, second];
-    let request = batch(input);
-    let receipt = store.ingest(request.clone()).unwrap();
-    assert_eq!(receipt.accepted.len(), 2);
-    assert_eq!(receipt.duplicates, vec![first.event_id]);
-    assert_eq!(receipt.rejected[0].reason, "sequence_conflict");
-    assert_eq!(fs::read_dir(temp.0.join("batches")).unwrap().count(), 1);
-    let receipt = store.ingest(request).unwrap();
-    assert!(receipt.accepted.is_empty());
-    assert_eq!(receipt.duplicates.len(), 3);
-    assert_eq!(fs::read_dir(temp.0.join("batches")).unwrap().count(), 1);
-    assert_eq!(store.projection.processed_through, 2);
-    drop(store);
-    assert_eq!(
-        Store::open(temp.0.clone(), "collector".into())
-            .unwrap()
-            .received_through,
-        2
-    );
+	let temp = Temp::new();
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let first = rec(1, r#"{"event":"Fileheader"}"#);
+	let conflicting = rec(1, r#"{"event":"Other"}"#);
+	let second = rec(2, r#"{"event":"Shutdown"}"#);
+	let input = vec![first.clone(), first.clone(), conflicting, second];
+	let request = batch(input);
+	let receipt = store.ingest(request.clone()).unwrap();
+	assert_eq!(receipt.accepted.len(), 2);
+	assert_eq!(receipt.duplicates, vec![first.event_id]);
+	assert_eq!(receipt.rejected[0].reason, "sequence_conflict");
+	assert_eq!(fs::read_dir(temp.0.join("batches")).unwrap().count(), 1);
+	let receipt = store.ingest(request).unwrap();
+	assert!(receipt.accepted.is_empty());
+	assert_eq!(receipt.duplicates.len(), 3);
+	assert_eq!(fs::read_dir(temp.0.join("batches")).unwrap().count(), 1);
+	assert_eq!(store.projection.processed_through, 2);
+	drop(store);
+	assert_eq!(
+		Store::open(temp.0.clone(), "collector".into())
+			.unwrap()
+			.received_through,
+		2
+	);
 }
 
 #[test]
 fn uncertain_commit_stops_writes_then_recovers_without_double_delta() {
-    let temp = Temp::new();
-    let delta = rec(
-        2,
-        r#"{"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2}"#,
-    );
-    {
-        let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-        store
-            .ingest(batch(vec![rec(
-                1,
-                r#"{"event":"Materials","Raw":[{"Name":"polonium","Count":10}]}"#,
-            )]))
-            .unwrap();
-        store.fail_after_commit = true;
-        assert!(store.ingest(batch(vec![delta.clone()])).is_err());
-        assert!(store.failed);
-        assert!(
-            store
-                .ingest(batch(vec![delta.clone()]))
-                .unwrap_err()
-                .to_string()
-                .starts_with("store_failed")
-        );
-        assert_eq!(fs::read_dir(temp.0.join("batches")).unwrap().count(), 2);
-    }
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 12);
-    assert_eq!(
-        store.ingest(batch(vec![delta])).unwrap().duplicates.len(),
-        1
-    );
-    assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 12);
+	let temp = Temp::new();
+	let delta = rec(
+		2,
+		r#"{"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2}"#,
+	);
+	{
+		let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+		store
+			.ingest(batch(vec![rec(
+				1,
+				r#"{"event":"Materials","Raw":[{"Name":"polonium","Count":10}]}"#,
+			)]))
+			.unwrap();
+		store.fail_after_commit = true;
+		assert!(store.ingest(batch(vec![delta.clone()])).is_err());
+		assert!(store.failed);
+		assert!(
+			store
+				.ingest(batch(vec![delta.clone()]))
+				.unwrap_err()
+				.to_string()
+				.starts_with("store_failed")
+		);
+		assert_eq!(fs::read_dir(temp.0.join("batches")).unwrap().count(), 2);
+	}
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 12);
+	assert_eq!(
+		store.ingest(batch(vec![delta])).unwrap().duplicates.len(),
+		1
+	);
+	assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 12);
 }
 
 #[test]
 fn corrupt_batches_fail_closed_and_uncommitted_temporary_files_are_ignored() {
-    let temp = Temp::new();
-    {
-        let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-        store
-            .ingest(batch(vec![rec(1, r#"{"event":"Fileheader"}"#)]))
-            .unwrap();
-    }
-    fs::write(temp.0.join("batches/.interrupted.tmp"), b"incomplete write").unwrap();
-    let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    assert_eq!(store.received_through, 1);
-    drop(store);
-    let path = fs::read_dir(temp.0.join("batches"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|p| p.extension().is_some_and(|x| x == "json"))
-        .unwrap();
-    let mut archive: StoredBatch = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    archive.records[0].record.event_id = "bad hash".into();
-    fs::write(path, serde_json::to_vec(&archive).unwrap()).unwrap();
-    assert!(Store::open(temp.0.clone(), "collector".into()).is_err());
+	let temp = Temp::new();
+	{
+		let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+		store
+			.ingest(batch(vec![rec(1, r#"{"event":"Fileheader"}"#)]))
+			.unwrap();
+	}
+	fs::write(temp.0.join("batches/.interrupted.tmp"), b"incomplete write").unwrap();
+	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	assert_eq!(store.received_through, 1);
+	drop(store);
+	let path = fs::read_dir(temp.0.join("batches"))
+		.unwrap()
+		.map(|e| e.unwrap().path())
+		.find(|p| p.extension().is_some_and(|x| x == "json"))
+		.unwrap();
+	let mut archive: StoredBatch = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+	archive.records[0].record.event_id = "bad hash".into();
+	fs::write(path, serde_json::to_vec(&archive).unwrap()).unwrap();
+	assert!(Store::open(temp.0.clone(), "collector".into()).is_err());
 }
 
 #[test]
 #[ignore = "isolated synthetic archive timing; no live data"]
 fn synthetic_ingest_timing() {
-    let temp = Temp::new();
-    let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    let started = std::time::Instant::now();
-    for batch_index in 0..8 {
-        let records = (1..=256).map(|i| rec(batch_index * 256 + i,
+	let temp = Temp::new();
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let started = std::time::Instant::now();
+	for batch_index in 0..8 {
+		let records = (1..=256).map(|i| rec(batch_index * 256 + i,
                 r#"{"timestamp":"2026-10-24T23:00:00Z","event":"Location","StarSystem":"Synthetic","SystemAddress":18446744073709551615,"StarPos":[-1,2,3]}"#)).collect();
-        store.ingest(batch(records)).unwrap();
-    }
-    let ingest_ms = started.elapsed().as_millis();
-    drop(store);
-    let started = std::time::Instant::now();
-    let recovered = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    assert_eq!(recovered.received_through, 2048);
-    eprintln!(
-        "SYNTHETIC_TIMING records=2048 batches=8 ingest_ms={ingest_ms} replay_ms={}",
-        started.elapsed().as_millis()
-    );
+		store.ingest(batch(records)).unwrap();
+	}
+	let ingest_ms = started.elapsed().as_millis();
+	drop(store);
+	let started = std::time::Instant::now();
+	let recovered = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	assert_eq!(recovered.received_through, 2048);
+	eprintln!(
+		"SYNTHETIC_TIMING records=2048 batches=8 ingest_ms={ingest_ms} replay_ms={}",
+		started.elapsed().as_millis()
+	);
 }
 
 #[test]
 fn expanded_parser_replays_raw_history_with_versioned_dispositions_and_no_double_costs() {
-    let temp = Temp::new();
-    let records = vec![
-        rec(
-            1,
-            r#"{"event":"Materials","Raw":[{"Name":"iron","Count":20}],"Manufactured":[],"Encoded":[]}"#,
-        ),
-        rec(
-            2,
-            r#"{"event":"Synthesis","Materials":[{"Name":"iron","Count":10}]}"#,
-        ),
-        rec(3, r#"{"event":"Music","MusicTrack":"Exploration"}"#),
-    ];
-    let mut store = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
-    store.ingest(batch(records.clone())).unwrap();
-    assert_eq!(store.projection.material_inventory["Raw"]["iron"], 10);
-    assert!(store.projection.inventory_complete["Raw"]);
-    let before = serde_json::to_value(&store.projection).unwrap();
-    drop(store);
-    let mut recovered = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
-    assert_eq!(serde_json::to_value(&recovered.projection).unwrap(), before);
-    recovered.ingest(batch(records)).unwrap();
-    assert_eq!(serde_json::to_value(&recovered.projection).unwrap(), before);
-    for line in fs::read_to_string(temp.0.join("processing.jsonl"))
-        .unwrap()
-        .lines()
-    {
-        let disposition: serde_json::Value = serde_json::from_str(line).unwrap();
-        assert_eq!(disposition["parser_version"], 3);
-    }
-    drop(recovered);
-    // Explicit legacy replay retains its old interpretation of exactly the same bytes.
-    let legacy = Store::open(temp.0.clone(), "collector".into()).unwrap();
-    assert_eq!(legacy.projection.material_inventory["Raw"]["iron"], 20);
-    assert_eq!(legacy.projection.unknown_events, 2);
+	let temp = Temp::new();
+	let records = vec![
+		rec(
+			1,
+			r#"{"event":"Materials","Raw":[{"Name":"iron","Count":20}],"Manufactured":[],"Encoded":[]}"#,
+		),
+		rec(
+			2,
+			r#"{"event":"Synthesis","Materials":[{"Name":"iron","Count":10}]}"#,
+		),
+		rec(3, r#"{"event":"Music","MusicTrack":"Exploration"}"#),
+	];
+	let mut store = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
+	store.ingest(batch(records.clone())).unwrap();
+	assert_eq!(store.projection.material_inventory["Raw"]["iron"], 10);
+	assert!(store.projection.inventory_complete["Raw"]);
+	let before = serde_json::to_value(&store.projection).unwrap();
+	drop(store);
+	let mut recovered = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
+	assert_eq!(serde_json::to_value(&recovered.projection).unwrap(), before);
+	recovered.ingest(batch(records)).unwrap();
+	assert_eq!(serde_json::to_value(&recovered.projection).unwrap(), before);
+	for line in fs::read_to_string(temp.0.join("processing.jsonl"))
+		.unwrap()
+		.lines()
+	{
+		let disposition: serde_json::Value = serde_json::from_str(line).unwrap();
+		assert_eq!(disposition["parser_version"], 3);
+	}
+	drop(recovered);
+	// Explicit legacy replay retains its old interpretation of exactly the same bytes.
+	let legacy = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	assert_eq!(legacy.projection.material_inventory["Raw"]["iron"], 20);
+	assert_eq!(legacy.projection.unknown_events, 2);
 }

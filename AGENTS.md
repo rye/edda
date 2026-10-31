@@ -1,5 +1,12 @@
 # Working agreements
 
+## Formatting
+
+- Use tabs for code indentation. Preserve syntactically required whitespace and
+  indentation inside literal data.
+- Rust formatting uses the checked-in `rustfmt.toml` (`hard_tabs = true`). Run
+  `cargo fmt --all` after Rust edits.
+
 ## Server ownership
 
 - Do not start or restart a server without the user's explicit consent.

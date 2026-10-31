@@ -5,20 +5,20 @@ use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Mutex,
-    atomic::{AtomicBool, Ordering},
+	Mutex,
+	atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
 
 mod acquisition;
 mod observation;
 pub use acquisition::{
-    AcquisitionReservation, begin_acquisition, begin_renewable_acquisition, finish_acquisition,
-    registered_resource_summary, renew_acquisition, require_measured_source,
-    require_measured_source_file, validate_acquisition,
+	AcquisitionReservation, begin_acquisition, begin_renewable_acquisition, finish_acquisition,
+	registered_resource_summary, renew_acquisition, require_measured_source,
+	require_measured_source_file, validate_acquisition,
 };
 pub use observation::{
-    ResourcePolicy, configure_resource_policy, local_resource_identity, observe_resources,
-    release_resources, reserve_resources, resource_admission, resource_reservations,
+	ResourcePolicy, configure_resource_policy, local_resource_identity, observe_resources,
+	release_resources, reserve_resources, resource_admission, resource_reservations,
 };
 use observation::{device, tree_bytes};

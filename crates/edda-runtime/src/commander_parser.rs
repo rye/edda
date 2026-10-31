@@ -6,48 +6,48 @@ use sqlx::PgConnection;
 use std::path::Path;
 use uuid::Uuid;
 async fn authorize(db: &mut PgConnection) -> Result<()> {
-    edda_pg_session::ensure_idle_connection(db).await?;
-    crate::audit_commander_profile(db).await?;
-    Ok(())
+	edda_pg_session::ensure_idle_connection(db).await?;
+	crate::audit_commander_profile(db).await?;
+	Ok(())
 }
 pub async fn commander_setup_parser_upgrade(
-    db: &mut PgConnection,
-    path: &Path,
-    limits: &RebindLimits,
+	db: &mut PgConnection,
+	path: &Path,
+	limits: &RebindLimits,
 ) -> Result<Value> {
-    authorize(db).await?;
-    edda_commander::setup_parser_upgrade(db, path, limits).await
+	authorize(db).await?;
+	edda_commander::setup_parser_upgrade(db, path, limits).await
 }
 pub async fn commander_plan_parser_upgrade(
-    db: &mut PgConnection,
-    path: &Path,
-    limits: &RebindLimits,
-    generation: Uuid,
+	db: &mut PgConnection,
+	path: &Path,
+	limits: &RebindLimits,
+	generation: Uuid,
 ) -> Result<ParserUpgradePlan> {
-    authorize(db).await?;
-    edda_commander::plan_parser_upgrade(db, path, limits, generation).await
+	authorize(db).await?;
+	edda_commander::plan_parser_upgrade(db, path, limits, generation).await
 }
 pub async fn commander_upgrade_parser(
-    db: &mut PgConnection,
-    path: &Path,
-    limits: &RebindLimits,
-    plan: &ParserUpgradePlan,
+	db: &mut PgConnection,
+	path: &Path,
+	limits: &RebindLimits,
+	plan: &ParserUpgradePlan,
 ) -> Result<ParserUpgradeOutcome> {
-    authorize(db).await?;
-    edda_commander::perform_parser_upgrade(db, path, limits, plan).await
+	authorize(db).await?;
+	edda_commander::perform_parser_upgrade(db, path, limits, plan).await
 }
 pub async fn commander_upgrade_parser_with_hook<F>(
-    db: &mut PgConnection,
-    path: &Path,
-    limits: &RebindLimits,
-    plan: &ParserUpgradePlan,
-    hook: F,
+	db: &mut PgConnection,
+	path: &Path,
+	limits: &RebindLimits,
+	plan: &ParserUpgradePlan,
+	hook: F,
 ) -> Result<ParserUpgradeOutcome>
 where
-    F: FnMut(ParserUpgradeStage) -> Result<()>,
+	F: FnMut(ParserUpgradeStage) -> Result<()>,
 {
-    authorize(db).await?;
-    edda_commander::perform_parser_upgrade_with_hook(db, path, limits, plan, hook).await
+	authorize(db).await?;
+	edda_commander::perform_parser_upgrade_with_hook(db, path, limits, plan, hook).await
 }
 
 mod cli;

@@ -1,9 +1,9 @@
 //! Private application operations. Transports authorize audiences before calling these methods.
 use crate::{
-    Credentials, Store,
-    failure::{Failure, FailureKind, fail},
-    inventory_view, now, private_views, sql_backend, store_reads,
-    work::UploadPermit,
+	Credentials, Store,
+	failure::{Failure, FailureKind, fail},
+	inventory_view, now, private_views, sql_backend, store_reads,
+	work::UploadPermit,
 };
 use edda_domain::CommanderId;
 use edda_domain::{CoarseInterest, PositionLy};
@@ -13,243 +13,264 @@ use edda_journal_protocol::{BatchReceipt, JournalBatch, MAX_BATCH_RECORDS, SCHEM
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    sync::{Arc, Mutex},
-    time::Instant,
+	sync::{Arc, Mutex},
+	time::Instant,
 };
 #[derive(Clone)]
 pub(crate) struct App {
-    pub(crate) store: StoreAuthority,
-    pub(crate) read_slots: Arc<tokio::sync::Semaphore>,
-    pub(crate) freshness: Option<crate::freshness::SourceAgePolicy>,
-    pub(crate) credentials: Credentials,
-    pub(crate) commander_id: CommanderId,
-    pub(crate) collector_id: Arc<String>,
-    pub(crate) hub: Hub,
-    pub(crate) shutdown: tokio::sync::watch::Receiver<bool>,
+	pub(crate) store: StoreAuthority,
+	pub(crate) read_slots: Arc<tokio::sync::Semaphore>,
+	pub(crate) freshness: Option<crate::freshness::SourceAgePolicy>,
+	pub(crate) credentials: Credentials,
+	pub(crate) commander_id: CommanderId,
+	pub(crate) collector_id: Arc<String>,
+	pub(crate) hub: Hub,
+	pub(crate) shutdown: tokio::sync::watch::Receiver<bool>,
 }
 #[derive(Clone)]
 pub(crate) enum StoreAuthority {
-    Legacy(Arc<Mutex<Store>>),
-    Sql(Arc<sql_backend::Backend>),
+	Legacy(Arc<Mutex<Store>>),
+	Sql(Arc<sql_backend::Backend>),
 }
 impl From<Arc<Mutex<Store>>> for StoreAuthority {
-    fn from(store: Arc<Mutex<Store>>) -> Self {
-        Self::Legacy(store)
-    }
+	fn from(store: Arc<Mutex<Store>>) -> Self {
+		Self::Legacy(store)
+	}
 }
 impl StoreAuthority {
-    pub(crate) fn lock(&self) -> std::result::Result<std::sync::MutexGuard<'_, Store>, ()> {
-        match self {
-            Self::Legacy(store) => store.lock().map_err(|_| ()),
-            Self::Sql(_) => Err(()),
-        }
-    }
-    fn sql(&self) -> Option<&Arc<sql_backend::Backend>> {
-        match self {
-            Self::Sql(backend) => Some(backend),
-            Self::Legacy(_) => None,
-        }
-    }
+	pub(crate) fn lock(&self) -> std::result::Result<std::sync::MutexGuard<'_, Store>, ()> {
+		match self {
+			Self::Legacy(store) => store.lock().map_err(|_| ()),
+			Self::Sql(_) => Err(()),
+		}
+	}
+	fn sql(&self) -> Option<&Arc<sql_backend::Backend>> {
+		match self {
+			Self::Sql(backend) => Some(backend),
+			Self::Legacy(_) => None,
+		}
+	}
 }
 
 impl App {
-    pub(crate) async fn construction(
-        &self,
-        query: crate::construction::Query,
-    ) -> Result<Value, Failure> {
-        if let Some(sql) = self.store.sql() {
-            if !sql.ready() {
-                return Err(fail(
-                    FailureKind::Unavailable,
-                    "construction_index_unavailable",
-                ));
-            }
-            let context = sql.construction_fence().await?;
-            if context.generation_id != sql.generation_id {
-                return Err(fail(
-                    FailureKind::Unavailable,
-                    "construction_index_scope_changed",
-                ));
-            }
-            let cache = sql.construction.clone();
-            return store_reads::offload(self, move || {
-                let index = cache.lock().map_err(|_| {
-                    fail(FailureKind::Unavailable, "construction_index_unavailable")
-                })?;
-                if index.through != context.processed_through {
-                    return Err(fail(
-                        FailureKind::Unavailable,
-                        "construction_index_rebuilding",
-                    ));
-                }
-                index
-                    .query(&query, context.received_through, context.transport_gap)
-                    .map_err(|_| fail(FailureKind::Invalid, "invalid_construction_query"))
-            })
-            .await;
-        }
-        store_reads::store(self, FailureKind::Unavailable, move |store| {
-            store
-                .construction
-                .query(&query, store.received_through, store.has_gaps())
-                .map_err(|_| fail(FailureKind::Invalid, "invalid_construction_query"))
-        })
-        .await
-    }
-    pub(crate) async fn accept(
-        &self,
-        batch: JournalBatch,
-        permit: Arc<UploadPermit>,
-    ) -> Result<BatchReceipt, Failure> {
-        let app = self.clone();
-        if batch.collector_id != *app.collector_id {
-            return Err(fail(FailureKind::Forbidden, "collector_not_enrolled"));
-        }
-        if batch.schema_version != SCHEMA_VERSION {
-            return Err(fail(FailureKind::Invalid, "unsupported_transport_schema"));
-        }
-        if batch.stream_id.is_empty()
-            || batch.stream_id.len() > 128
-            || batch.batch_id.is_empty()
-            || batch.batch_id.len() > 128
-            || batch.records.len() > MAX_BATCH_RECORDS
-        {
-            return Err(fail(FailureKind::Invalid, "invalid_batch"));
-        }
-        if let Some(sql) = app.store.sql() {
-            return sql.ingest(batch, permit).await;
-        }
-        let queued = Instant::now();
-        tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        let mut store = app.store.lock().map_err(|_| fail(FailureKind::Internal, "store_unavailable"))?;
-        let wait_ms = queued.elapsed().as_millis();
-        let result = store.ingest(batch).map_err(|e| {
-            if matches!(e.downcast_ref::<crate::failure::StoreFailure>(), Some(crate::failure::StoreFailure::StreamConflict)) { fail(FailureKind::Conflict, "stream_conflict") }
-            else if matches!(e.downcast_ref::<crate::failure::StoreFailure>(), Some(crate::failure::StoreFailure::RestartRequired)) { fail(FailureKind::Unavailable, "store_restart_required") }
-            else { eprintln!("journal persistence failed; no successful acknowledgment issued; restart required"); fail(FailureKind::Internal, "persistence_failed") }
-        });
-        eprintln!("server_request queue_wait_ms={wait_ms} total_ms={}", queued.elapsed().as_millis());
-        result
-    }).await.map_err(|_| fail(FailureKind::Internal, "store_worker_unavailable"))?
-    }
-    pub(crate) async fn context(&self) -> Result<Value, Failure> {
-        let mut view = self.read_projection(private_views::context).await?;
-        if let Some(policy) = self.freshness {
-            policy.context(&mut view);
-        }
-        Ok(view)
-    }
+	pub(crate) async fn construction(
+		&self,
+		query: crate::construction::Query,
+	) -> Result<Value, Failure> {
+		if let Some(sql) = self.store.sql() {
+			if !sql.ready() {
+				return Err(fail(
+					FailureKind::Unavailable,
+					"construction_index_unavailable",
+				));
+			}
+			let context = sql.construction_fence().await?;
+			if context.generation_id != sql.generation_id {
+				return Err(fail(
+					FailureKind::Unavailable,
+					"construction_index_scope_changed",
+				));
+			}
+			let cache = sql.construction.clone();
+			return store_reads::offload(self, move || {
+				let index = cache.lock().map_err(|_| {
+					fail(FailureKind::Unavailable, "construction_index_unavailable")
+				})?;
+				if index.through != context.processed_through {
+					return Err(fail(
+						FailureKind::Unavailable,
+						"construction_index_rebuilding",
+					));
+				}
+				index
+					.query(&query, context.received_through, context.transport_gap)
+					.map_err(|_| fail(FailureKind::Invalid, "invalid_construction_query"))
+			})
+			.await;
+		}
+		store_reads::store(self, FailureKind::Unavailable, move |store| {
+			store
+				.construction
+				.query(&query, store.received_through, store.has_gaps())
+				.map_err(|_| fail(FailureKind::Invalid, "invalid_construction_query"))
+		})
+		.await
+	}
+	pub(crate) async fn accept(
+		&self,
+		batch: JournalBatch,
+		permit: Arc<UploadPermit>,
+	) -> Result<BatchReceipt, Failure> {
+		let app = self.clone();
+		if batch.collector_id != *app.collector_id {
+			return Err(fail(FailureKind::Forbidden, "collector_not_enrolled"));
+		}
+		if batch.schema_version != SCHEMA_VERSION {
+			return Err(fail(FailureKind::Invalid, "unsupported_transport_schema"));
+		}
+		if batch.stream_id.is_empty()
+			|| batch.stream_id.len() > 128
+			|| batch.batch_id.is_empty()
+			|| batch.batch_id.len() > 128
+			|| batch.records.len() > MAX_BATCH_RECORDS
+		{
+			return Err(fail(FailureKind::Invalid, "invalid_batch"));
+		}
+		if let Some(sql) = app.store.sql() {
+			return sql.ingest(batch, permit).await;
+		}
+		let queued = Instant::now();
+		tokio::task::spawn_blocking(move || {
+			let _permit = permit;
+			let mut store = app
+				.store
+				.lock()
+				.map_err(|_| fail(FailureKind::Internal, "store_unavailable"))?;
+			let wait_ms = queued.elapsed().as_millis();
+			let result = store.ingest(batch).map_err(|e| {
+				if matches!(
+					e.downcast_ref::<crate::failure::StoreFailure>(),
+					Some(crate::failure::StoreFailure::StreamConflict)
+				) {
+					fail(FailureKind::Conflict, "stream_conflict")
+				} else if matches!(
+					e.downcast_ref::<crate::failure::StoreFailure>(),
+					Some(crate::failure::StoreFailure::RestartRequired)
+				) {
+					fail(FailureKind::Unavailable, "store_restart_required")
+				} else {
+					eprintln!(
+						"journal persistence failed; no successful acknowledgment issued; restart required"
+					);
+					fail(FailureKind::Internal, "persistence_failed")
+				}
+			});
+			eprintln!(
+				"server_request queue_wait_ms={wait_ms} total_ms={}",
+				queued.elapsed().as_millis()
+			);
+			result
+		})
+		.await
+		.map_err(|_| fail(FailureKind::Internal, "store_worker_unavailable"))?
+	}
+	pub(crate) async fn context(&self) -> Result<Value, Failure> {
+		let mut view = self.read_projection(private_views::context).await?;
+		if let Some(policy) = self.freshness {
+			policy.context(&mut view);
+		}
+		Ok(view)
+	}
 
-    pub(crate) async fn interest(&self) -> Result<CoarseInterest, Failure> {
-        let app = self.clone();
-        if let Some(sql) = app.store.sql() {
-            return sql.interest().await;
-        }
-        let commander_id = app.commander_id.clone();
-        store_reads::store(&app, FailureKind::Internal, move |store| {
-            let location = store.projection.confirmed_location.as_ref();
-            // The private projection and this interest view share the same applied raw
-            // prefix and mutex. No network/controller work enters journal acceptance.
-            let generation = format!(
-                "{:x}",
-                Sha256::digest(
-                    serde_json::to_vec(&(
-                        commander_id.as_str(),
-                        store.stream_id.as_deref(),
-                        store.projection.parser_version
-                    ))
-                    .unwrap()
-                )
-            );
-            let value = CoarseInterest {
-                schema_version: 1,
-                commander_id,
-                source_generation: generation,
-                source_revision: store.projection.processed_through,
-                confirmed_position: location.map(|l| PositionLy {
-                    x: l.star_pos_ly[0],
-                    y: l.star_pos_ly[1],
-                    z: l.star_pos_ly[2],
-                }),
-                observed_at: location.and_then(|l| l.observed_at.clone()),
-                received_at_unix: location.map(|l| l.received_at_unix),
-                transport_gap: store.has_gaps(),
-            };
-            value
-                .validate()
-                .map_err(|_| fail(FailureKind::Unavailable, "interest_projection_unavailable"))?;
-            Ok(value)
-        })
-        .await
-    }
-    pub(crate) async fn body_context(&self) -> Result<Value, Failure> {
-        let mut view = self.read_projection(private_views::body_context).await?;
-        if let Some(policy) = self.freshness {
-            policy.body_context(&mut view);
-        }
-        Ok(view)
-    }
+	pub(crate) async fn interest(&self) -> Result<CoarseInterest, Failure> {
+		let app = self.clone();
+		if let Some(sql) = app.store.sql() {
+			return sql.interest().await;
+		}
+		let commander_id = app.commander_id.clone();
+		store_reads::store(&app, FailureKind::Internal, move |store| {
+			let location = store.projection.confirmed_location.as_ref();
+			// The private projection and this interest view share the same applied raw
+			// prefix and mutex. No network/controller work enters journal acceptance.
+			let generation = format!(
+				"{:x}",
+				Sha256::digest(
+					serde_json::to_vec(&(
+						commander_id.as_str(),
+						store.stream_id.as_deref(),
+						store.projection.parser_version
+					))
+					.unwrap()
+				)
+			);
+			let value = CoarseInterest {
+				schema_version: 1,
+				commander_id,
+				source_generation: generation,
+				source_revision: store.projection.processed_through,
+				confirmed_position: location.map(|l| PositionLy {
+					x: l.star_pos_ly[0],
+					y: l.star_pos_ly[1],
+					z: l.star_pos_ly[2],
+				}),
+				observed_at: location.and_then(|l| l.observed_at.clone()),
+				received_at_unix: location.map(|l| l.received_at_unix),
+				transport_gap: store.has_gaps(),
+			};
+			value
+				.validate()
+				.map_err(|_| fail(FailureKind::Unavailable, "interest_projection_unavailable"))?;
+			Ok(value)
+		})
+		.await
+	}
+	pub(crate) async fn body_context(&self) -> Result<Value, Failure> {
+		let mut view = self.read_projection(private_views::body_context).await?;
+		if let Some(policy) = self.freshness {
+			policy.body_context(&mut view);
+		}
+		Ok(view)
+	}
 
-    pub(crate) async fn inventory(&self) -> Result<Value, Failure> {
-        let mut view = self.read_projection(inventory_view::read).await?;
-        if let Some(policy) = self.freshness {
-            policy.inventory(&mut view);
-        }
-        Ok(view)
-    }
+	pub(crate) async fn inventory(&self) -> Result<Value, Failure> {
+		let mut view = self.read_projection(inventory_view::read).await?;
+		if let Some(policy) = self.freshness {
+			policy.inventory(&mut view);
+		}
+		Ok(view)
+	}
 
-    pub(crate) async fn opportunities(&self) -> Result<Value, Failure> {
-        self.read_projection(opportunities_view).await
-    }
+	pub(crate) async fn opportunities(&self) -> Result<Value, Failure> {
+		self.read_projection(opportunities_view).await
+	}
 
-    async fn read_projection(
-        &self,
-        render: fn(&edda_commander::Projection, u64, bool, u64) -> Value,
-    ) -> Result<Value, Failure> {
-        if let Some(sql) = self.store.sql() {
-            let context = sql.context().await?;
-            return Ok(render(
-                &context.projection,
-                context.received_through,
-                context.transport_gap,
-                now(),
-            ));
-        }
-        store_reads::store(self, FailureKind::Internal, move |store| {
-            Ok(render(
-                &store.projection,
-                store.received_through,
-                store.has_gaps(),
-                now(),
-            ))
-        })
-        .await
-    }
-    pub(crate) async fn ready(&self) -> Result<Value, Failure> {
-        let app = self.clone();
-        if let Some(sql) = app.store.sql() {
-            return if sql.ready() {
-                Ok(json!({"status":"ready"}))
-            } else {
-                Err(fail(
-                    FailureKind::Unavailable,
-                    "commander_writer_unavailable",
-                ))
-            };
-        }
-        store_reads::store(&app, FailureKind::Unavailable, |_| {
-            Ok(json!({"status":"ready"}))
-        })
-        .await
-    }
+	async fn read_projection(
+		&self,
+		render: fn(&edda_commander::Projection, u64, bool, u64) -> Value,
+	) -> Result<Value, Failure> {
+		if let Some(sql) = self.store.sql() {
+			let context = sql.context().await?;
+			return Ok(render(
+				&context.projection,
+				context.received_through,
+				context.transport_gap,
+				now(),
+			));
+		}
+		store_reads::store(self, FailureKind::Internal, move |store| {
+			Ok(render(
+				&store.projection,
+				store.received_through,
+				store.has_gaps(),
+				now(),
+			))
+		})
+		.await
+	}
+	pub(crate) async fn ready(&self) -> Result<Value, Failure> {
+		let app = self.clone();
+		if let Some(sql) = app.store.sql() {
+			return if sql.ready() {
+				Ok(json!({"status":"ready"}))
+			} else {
+				Err(fail(
+					FailureKind::Unavailable,
+					"commander_writer_unavailable",
+				))
+			};
+		}
+		store_reads::store(&app, FailureKind::Unavailable, |_| {
+			Ok(json!({"status":"ready"}))
+		})
+		.await
+	}
 }
 
 fn opportunities_view(
-    p: &edda_commander::Projection,
-    _received: u64,
-    gap: bool,
-    _now: u64,
+	p: &edda_commander::Projection,
+	_received: u64,
+	gap: bool,
+	_now: u64,
 ) -> Value {
-    json!({"system_address":p.current_system_address(),"opportunities":p.opportunities(),"rule_version":RULE_VERSION,"processed_through":p.processed_through,"transport_gap":gap,"speech_enabled":false,"speech_delivery":"external_client","caveat":"Private journal-derived suggestions, not guaranteed species, yields, bonuses or first footfall. Missing footfall flags remain unknown; reported absence is unreliable in populated systems."})
+	json!({"system_address":p.current_system_address(),"opportunities":p.opportunities(),"rule_version":RULE_VERSION,"processed_through":p.processed_through,"transport_gap":gap,"speech_enabled":false,"speech_delivery":"external_client","caveat":"Private journal-derived suggestions, not guaranteed species, yields, bonuses or first footfall. Missing footfall flags remain unknown; reported absence is unreliable in populated systems."})
 }

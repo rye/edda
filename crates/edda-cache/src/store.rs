@@ -2,8 +2,8 @@
 use crate::{AuthScope, DemandReceipt, DemandRequest, Policy, Priority, digest, lock, priority};
 use anyhow::{Context, Result, ensure};
 use edda_catalog::{
-    cache_data,
-    retention::{self, EvictionTier},
+	cache_data,
+	retention::{self, EvictionTier},
 };
 use edda_domain::{CoarseInterest, SystemAddress, SystemId};
 use edda_ingestion::DetailTier;
@@ -22,7 +22,7 @@ pub use controller::{status, tick};
 pub use demand::{admit, prune_demands};
 use demand::{expire, reconcile_demand};
 pub use interest::{
-    InterestReconciliation, interest_reconciliations, reconcile_interest, update_interest,
+	InterestReconciliation, interest_reconciliations, reconcile_interest, update_interest,
 };
 use interest::{interest, stale};
 pub use policy::{configure, read_policy};

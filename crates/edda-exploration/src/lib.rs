@@ -9,238 +9,238 @@ pub const RULE_VERSION: u32 = 1;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ExplorationState {
-    systems: BTreeMap<String, SystemFacts>,
+	systems: BTreeMap<String, SystemFacts>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct SystemFacts {
-    population: Option<u64>,
-    bodies: BTreeMap<u64, BodyFacts>,
+	population: Option<u64>,
+	bodies: BTreeMap<u64, BodyFacts>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct BodyFacts {
-    name: Option<String>,
-    landable: Option<bool>,
-    was_mapped: Option<bool>,
-    was_discovered: Option<bool>,
-    was_footfalled: Option<bool>,
-    biological_signals: Option<u64>,
-    mapped_by_commander: bool,
-    observed_at: Option<String>,
-    source_sequence: u64,
-    landable_observed_at: Option<String>,
-    biology_observed_at: Option<String>,
-    footfall_observed_at: Option<String>,
-    opportunity_evidence_key: Option<String>,
-    evidence_change_sequence: u64,
-    evidence_change_observed_at: Option<String>,
+	name: Option<String>,
+	landable: Option<bool>,
+	was_mapped: Option<bool>,
+	was_discovered: Option<bool>,
+	was_footfalled: Option<bool>,
+	biological_signals: Option<u64>,
+	mapped_by_commander: bool,
+	observed_at: Option<String>,
+	source_sequence: u64,
+	landable_observed_at: Option<String>,
+	biology_observed_at: Option<String>,
+	footfall_observed_at: Option<String>,
+	opportunity_evidence_key: Option<String>,
+	evidence_change_sequence: u64,
+	evidence_change_observed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum FootfallStatus {
-    ReportedPresent,
-    ReportedAbsent,
-    UnreliablePopulatedSystem,
-    UnknownPopulation,
-    Unknown,
+	ReportedPresent,
+	ReportedAbsent,
+	UnreliablePopulatedSystem,
+	UnknownPopulation,
+	Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Opportunity {
-    pub id: String,
-    /// Changes only when relevant facts change, not on repeated identical scans.
-    pub evidence_key: String,
-    pub rule_version: u32,
-    pub system_address: String,
-    pub body_id: u64,
-    pub body_name: String,
-    pub biological_signals: u64,
-    pub was_mapped: Option<bool>,
-    pub footfall_status: FootfallStatus,
-    pub reason_codes: Vec<String>,
-    /// Latest relevant evidence event; missing time cannot qualify for live speech.
-    pub observed_at: Option<String>,
-    pub source_sequence: u64,
-    /// Advances only on a qualifying opportunity or meaningful fact change.
-    pub evidence_change_sequence: u64,
-    pub evidence_change_observed_at: Option<String>,
-    pub landable_observed_at: Option<String>,
-    pub biology_observed_at: Option<String>,
-    pub footfall_observed_at: Option<String>,
-    pub explanation: String,
-    pub speech_text: String,
+	pub id: String,
+	/// Changes only when relevant facts change, not on repeated identical scans.
+	pub evidence_key: String,
+	pub rule_version: u32,
+	pub system_address: String,
+	pub body_id: u64,
+	pub body_name: String,
+	pub biological_signals: u64,
+	pub was_mapped: Option<bool>,
+	pub footfall_status: FootfallStatus,
+	pub reason_codes: Vec<String>,
+	/// Latest relevant evidence event; missing time cannot qualify for live speech.
+	pub observed_at: Option<String>,
+	pub source_sequence: u64,
+	/// Advances only on a qualifying opportunity or meaningful fact change.
+	pub evidence_change_sequence: u64,
+	pub evidence_change_observed_at: Option<String>,
+	pub landable_observed_at: Option<String>,
+	pub biology_observed_at: Option<String>,
+	pub footfall_observed_at: Option<String>,
+	pub explanation: String,
+	pub speech_text: String,
 }
 
 fn address(v: Option<&Value>) -> Option<String> {
-    match v? {
-        Value::Number(n) => n.as_u64().map(|v| v.to_string()),
-        Value::String(s) => s.parse::<u64>().ok().map(|v| v.to_string()),
-        _ => None,
-    }
+	match v? {
+		Value::Number(n) => n.as_u64().map(|v| v.to_string()),
+		Value::String(s) => s.parse::<u64>().ok().map(|v| v.to_string()),
+		_ => None,
+	}
 }
 
 impl ExplorationState {
-    /// Overflow refuses checkpoint activation while raw evidence stays retained.
-    pub fn checkpoint_within_bounds(
-        &self,
-        max_systems: usize,
-        max_bodies_per_system: usize,
-    ) -> bool {
-        self.systems.len() <= max_systems
-            && self
-                .systems
-                .values()
-                .all(|system| system.bodies.len() <= max_bodies_per_system)
-    }
-    pub fn apply(&mut self, event: &Value, sequence: u64) {
-        let Some(system_address) = address(event.get("SystemAddress")) else {
-            return;
-        };
-        let kind = event.get("event").and_then(Value::as_str);
-        if !matches!(
-            kind,
-            Some(
-                "Location"
-                    | "FSDJump"
-                    | "CarrierJump"
-                    | "Scan"
-                    | "FSSBodySignals"
-                    | "SAASignalsFound"
-                    | "SAAScanComplete"
-            )
-        ) {
-            return;
-        }
-        self.apply_facts(event, sequence);
-        let current = self
-            .opportunities_for(&system_address)
-            .into_iter()
-            .map(|o| (o.body_id, o.evidence_key))
-            .collect::<BTreeMap<_, _>>();
-        let Some(system) = self.systems.get_mut(&system_address) else {
-            return;
-        };
-        for (&body_id, body) in &mut system.bodies {
-            let evidence = current.get(&body_id).cloned();
-            if body.opportunity_evidence_key != evidence {
-                body.opportunity_evidence_key = evidence;
-                body.evidence_change_sequence = sequence;
-                body.evidence_change_observed_at = event
-                    .get("timestamp")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
-            }
-        }
-    }
+	/// Overflow refuses checkpoint activation while raw evidence stays retained.
+	pub fn checkpoint_within_bounds(
+		&self,
+		max_systems: usize,
+		max_bodies_per_system: usize,
+	) -> bool {
+		self.systems.len() <= max_systems
+			&& self
+				.systems
+				.values()
+				.all(|system| system.bodies.len() <= max_bodies_per_system)
+	}
+	pub fn apply(&mut self, event: &Value, sequence: u64) {
+		let Some(system_address) = address(event.get("SystemAddress")) else {
+			return;
+		};
+		let kind = event.get("event").and_then(Value::as_str);
+		if !matches!(
+			kind,
+			Some(
+				"Location"
+					| "FSDJump"
+					| "CarrierJump"
+					| "Scan"
+					| "FSSBodySignals"
+					| "SAASignalsFound"
+					| "SAAScanComplete"
+			)
+		) {
+			return;
+		}
+		self.apply_facts(event, sequence);
+		let current = self
+			.opportunities_for(&system_address)
+			.into_iter()
+			.map(|o| (o.body_id, o.evidence_key))
+			.collect::<BTreeMap<_, _>>();
+		let Some(system) = self.systems.get_mut(&system_address) else {
+			return;
+		};
+		for (&body_id, body) in &mut system.bodies {
+			let evidence = current.get(&body_id).cloned();
+			if body.opportunity_evidence_key != evidence {
+				body.opportunity_evidence_key = evidence;
+				body.evidence_change_sequence = sequence;
+				body.evidence_change_observed_at = event
+					.get("timestamp")
+					.and_then(Value::as_str)
+					.map(str::to_owned);
+			}
+		}
+	}
 
-    fn apply_facts(&mut self, event: &Value, sequence: u64) {
-        let Some(system_address) = address(event.get("SystemAddress")) else {
-            return;
-        };
-        let Some(kind) = event.get("event").and_then(Value::as_str) else {
-            return;
-        };
-        if matches!(kind, "Location" | "FSDJump" | "CarrierJump") {
-            if let Some(population) = event.get("Population").and_then(Value::as_u64) {
-                self.systems.entry(system_address).or_default().population = Some(population);
-            }
-            return;
-        }
-        if !matches!(
-            kind,
-            "Scan" | "FSSBodySignals" | "SAASignalsFound" | "SAAScanComplete"
-        ) {
-            return;
-        }
-        let Some(body_id) = event.get("BodyID").and_then(Value::as_u64) else {
-            return;
-        };
-        let body = self
-            .systems
-            .entry(system_address)
-            .or_default()
-            .bodies
-            .entry(body_id)
-            .or_default();
-        if let Some(name) = event.get("BodyName").and_then(Value::as_str) {
-            body.name = Some(name.to_owned());
-        }
-        let observed_at = event
-            .get("timestamp")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        match kind {
-            "Scan" => {
-                body.landable = event.get("Landable").and_then(Value::as_bool);
-                body.was_mapped = event.get("WasMapped").and_then(Value::as_bool);
-                body.was_discovered = event.get("WasDiscovered").and_then(Value::as_bool);
-                body.was_footfalled = event.get("WasFootfalled").and_then(Value::as_bool);
-                body.landable_observed_at = observed_at.clone();
-                body.footfall_observed_at = observed_at.clone();
-            }
-            "FSSBodySignals" | "SAASignalsFound" => {
-                // Missing/empty signal rows are not an explicit assertion of zero.
-                if let Some(signals) = event.get("Signals").and_then(Value::as_array) {
-                    let biology = signals.iter().find(|s| {
-                        s.get("Type").and_then(Value::as_str) == Some("$SAA_SignalType_Biological;")
-                    });
-                    if let Some(count) =
-                        biology.and_then(|v| v.get("Count")).and_then(Value::as_u64)
-                    {
-                        body.biological_signals = Some(count);
-                        body.biology_observed_at = observed_at.clone();
-                    }
-                }
-            }
-            "SAAScanComplete" => body.mapped_by_commander = true,
-            _ => unreachable!(),
-        }
-        body.observed_at = observed_at;
-        body.source_sequence = sequence;
-    }
+	fn apply_facts(&mut self, event: &Value, sequence: u64) {
+		let Some(system_address) = address(event.get("SystemAddress")) else {
+			return;
+		};
+		let Some(kind) = event.get("event").and_then(Value::as_str) else {
+			return;
+		};
+		if matches!(kind, "Location" | "FSDJump" | "CarrierJump") {
+			if let Some(population) = event.get("Population").and_then(Value::as_u64) {
+				self.systems.entry(system_address).or_default().population = Some(population);
+			}
+			return;
+		}
+		if !matches!(
+			kind,
+			"Scan" | "FSSBodySignals" | "SAASignalsFound" | "SAAScanComplete"
+		) {
+			return;
+		}
+		let Some(body_id) = event.get("BodyID").and_then(Value::as_u64) else {
+			return;
+		};
+		let body = self
+			.systems
+			.entry(system_address)
+			.or_default()
+			.bodies
+			.entry(body_id)
+			.or_default();
+		if let Some(name) = event.get("BodyName").and_then(Value::as_str) {
+			body.name = Some(name.to_owned());
+		}
+		let observed_at = event
+			.get("timestamp")
+			.and_then(Value::as_str)
+			.map(str::to_owned);
+		match kind {
+			"Scan" => {
+				body.landable = event.get("Landable").and_then(Value::as_bool);
+				body.was_mapped = event.get("WasMapped").and_then(Value::as_bool);
+				body.was_discovered = event.get("WasDiscovered").and_then(Value::as_bool);
+				body.was_footfalled = event.get("WasFootfalled").and_then(Value::as_bool);
+				body.landable_observed_at = observed_at.clone();
+				body.footfall_observed_at = observed_at.clone();
+			}
+			"FSSBodySignals" | "SAASignalsFound" => {
+				// Missing/empty signal rows are not an explicit assertion of zero.
+				if let Some(signals) = event.get("Signals").and_then(Value::as_array) {
+					let biology = signals.iter().find(|s| {
+						s.get("Type").and_then(Value::as_str) == Some("$SAA_SignalType_Biological;")
+					});
+					if let Some(count) =
+						biology.and_then(|v| v.get("Count")).and_then(Value::as_u64)
+					{
+						body.biological_signals = Some(count);
+						body.biology_observed_at = observed_at.clone();
+					}
+				}
+			}
+			"SAAScanComplete" => body.mapped_by_commander = true,
+			_ => unreachable!(),
+		}
+		body.observed_at = observed_at;
+		body.source_sequence = sequence;
+	}
 
-    /// Suggestions are about DSS, not a guaranteed species/first-discovery payout.
-    pub fn opportunities_for(&self, system_address: &str) -> Vec<Opportunity> {
-        let Some(system) = self.systems.get(system_address) else {
-            return Vec::new();
-        };
-        let mut output = Vec::new();
-        for (&body_id, body) in &system.bodies {
-            let count = body.biological_signals.unwrap_or(0);
-            if body.landable != Some(true) || count == 0 || body.mapped_by_commander {
-                continue;
-            }
-            let footfall_status = match (body.was_footfalled, system.population) {
-                (Some(true), _) => FootfallStatus::ReportedPresent,
-                (Some(false), Some(0)) => FootfallStatus::ReportedAbsent,
-                (Some(false), Some(_)) => FootfallStatus::UnreliablePopulatedSystem,
-                (Some(false), None) => FootfallStatus::UnknownPopulation,
-                (None, _) => FootfallStatus::Unknown,
-            };
-            let name = body
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("Body {body_id}"));
-            let mut reasons = vec!["LANDABLE".into(), "BIOLOGICAL_SIGNALS_REPORTED".into()];
-            if body.was_mapped == Some(false) {
-                reasons.push("NOT_MAPPED_AT_OBSERVATION".into());
-            }
-            if footfall_status == FootfallStatus::ReportedAbsent {
-                reasons.push("FOOTFALL_REPORTED_ABSENT".into());
-            }
-            let mut speech = format!(
-                "Exploration opportunity. {name} has {count} biological signals. Consider a detailed surface scan."
-            );
-            if footfall_status == FootfallStatus::ReportedAbsent {
-                speech.push_str(" A prior scan reported no footfall.");
-            }
-            let evidence = format!(
-                "{RULE_VERSION}:{count}:{:?}:{footfall_status:?}",
-                body.was_mapped
-            );
-            output.push(Opportunity {
+	/// Suggestions are about DSS, not a guaranteed species/first-discovery payout.
+	pub fn opportunities_for(&self, system_address: &str) -> Vec<Opportunity> {
+		let Some(system) = self.systems.get(system_address) else {
+			return Vec::new();
+		};
+		let mut output = Vec::new();
+		for (&body_id, body) in &system.bodies {
+			let count = body.biological_signals.unwrap_or(0);
+			if body.landable != Some(true) || count == 0 || body.mapped_by_commander {
+				continue;
+			}
+			let footfall_status = match (body.was_footfalled, system.population) {
+				(Some(true), _) => FootfallStatus::ReportedPresent,
+				(Some(false), Some(0)) => FootfallStatus::ReportedAbsent,
+				(Some(false), Some(_)) => FootfallStatus::UnreliablePopulatedSystem,
+				(Some(false), None) => FootfallStatus::UnknownPopulation,
+				(None, _) => FootfallStatus::Unknown,
+			};
+			let name = body
+				.name
+				.clone()
+				.unwrap_or_else(|| format!("Body {body_id}"));
+			let mut reasons = vec!["LANDABLE".into(), "BIOLOGICAL_SIGNALS_REPORTED".into()];
+			if body.was_mapped == Some(false) {
+				reasons.push("NOT_MAPPED_AT_OBSERVATION".into());
+			}
+			if footfall_status == FootfallStatus::ReportedAbsent {
+				reasons.push("FOOTFALL_REPORTED_ABSENT".into());
+			}
+			let mut speech = format!(
+				"Exploration opportunity. {name} has {count} biological signals. Consider a detailed surface scan."
+			);
+			if footfall_status == FootfallStatus::ReportedAbsent {
+				speech.push_str(" A prior scan reported no footfall.");
+			}
+			let evidence = format!(
+				"{RULE_VERSION}:{count}:{:?}:{footfall_status:?}",
+				body.was_mapped
+			);
+			output.push(Opportunity {
                 id: format!("bio-dss:v{RULE_VERSION}:{system_address}:{body_id}"),
                 evidence_key: format!("{:x}",Sha256::digest(evidence.as_bytes())),
                 rule_version: RULE_VERSION, system_address: system_address.into(), body_id,
@@ -253,111 +253,111 @@ impl ExplorationState {
                 explanation: "Journal reports a landable body with biological signals, and no recorded DSS completion by this commander. Species, yield and bonuses are not established.".into(),
                 speech_text: speech,
             });
-        }
-        output.sort_by(|a, b| {
-            b.biological_signals
-                .cmp(&a.biological_signals)
-                .then(a.body_id.cmp(&b.body_id))
-        });
-        output
-    }
+		}
+		output.sort_by(|a, b| {
+			b.biological_signals
+				.cmp(&a.biological_signals)
+				.then(a.body_id.cmp(&b.body_id))
+		});
+		output
+	}
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
-    fn scan() -> Value {
-        json!({"event":"Scan","timestamp":"2026-10-25T01:00:00Z","SystemAddress":42,"BodyID":7,"BodyName":"Example 7","Landable":true,"WasMapped":false,"WasFootfalled":false})
-    }
-    fn signals() -> Value {
-        json!({"event":"FSSBodySignals","timestamp":"2026-10-25T01:00:01Z","SystemAddress":42,"BodyID":7,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]})
-    }
-    #[test]
-    fn scan_and_signals_join_in_either_order_and_dss_suppresses() {
-        for reverse in [false, true] {
-            let mut s = ExplorationState::default();
-            let events = if reverse {
-                [signals(), scan()]
-            } else {
-                [scan(), signals()]
-            };
-            s.apply(&events[0], 1);
-            assert!(s.opportunities_for("42").is_empty());
-            s.apply(&events[1], 2);
-            assert_eq!(s.opportunities_for("42").len(), 1);
-            assert!(s.opportunities_for("43").is_empty());
-            s.apply(
-                &json!({"event":"SAAScanComplete","SystemAddress":42,"BodyID":7}),
-                3,
-            );
-            assert!(s.opportunities_for("42").is_empty());
-        }
-    }
-    #[test]
-    fn footfall_requires_population_context_and_missing_flag_stays_unknown() {
-        let mut s = ExplorationState::default();
-        s.apply(&scan(), 1);
-        s.apply(&signals(), 2);
-        assert_eq!(
-            s.opportunities_for("42")[0].footfall_status,
-            FootfallStatus::UnknownPopulation
-        );
-        s.apply(
-            &json!({"event":"FSDJump","SystemAddress":42,"Population":0}),
-            3,
-        );
-        assert_eq!(
-            s.opportunities_for("42")[0].footfall_status,
-            FootfallStatus::ReportedAbsent
-        );
-        s.apply(
-            &json!({"event":"FSDJump","SystemAddress":42,"Population":1000}),
-            4,
-        );
-        let suggestion = s.opportunities_for("42").remove(0);
-        assert_eq!(
-            suggestion.footfall_status,
-            FootfallStatus::UnreliablePopulatedSystem
-        );
-        assert!(!suggestion.speech_text.contains("footfall"));
-        let mut v = scan();
-        v.as_object_mut().unwrap().remove("WasFootfalled");
-        s.apply(&v, 5);
-        assert_eq!(
-            s.opportunities_for("42")[0].footfall_status,
-            FootfallStatus::Unknown
-        );
-    }
-    #[test]
-    fn same_evidence_deduplicates_and_nonlandable_or_zero_biology_does_not_qualify() {
-        let mut s = ExplorationState::default();
-        s.apply(&scan(), 1);
-        s.apply(&signals(), 2);
-        let first = s.opportunities_for("42").remove(0);
-        let mut repeated = scan();
-        repeated["timestamp"] = json!("2026-10-25T01:00:05Z");
-        s.apply(&repeated, 3);
-        assert_eq!(
-            s.opportunities_for("42")[0].evidence_key,
-            first.evidence_key
-        );
-        assert_eq!(
-            s.opportunities_for("42")[0].evidence_change_sequence,
-            first.evidence_change_sequence
-        );
-        assert_eq!(
-            s.opportunities_for("42")[0].evidence_change_observed_at,
-            first.evidence_change_observed_at
-        );
-        repeated["Landable"] = json!(false);
-        s.apply(&repeated, 4);
-        assert!(s.opportunities_for("42").is_empty());
-        repeated["Landable"] = json!(true);
-        s.apply(&repeated, 5);
-        let mut zero = signals();
-        zero["Signals"][0]["Count"] = json!(0);
-        s.apply(&zero, 6);
-        assert!(s.opportunities_for("42").is_empty());
-    }
+	use super::*;
+	use serde_json::json;
+	fn scan() -> Value {
+		json!({"event":"Scan","timestamp":"2026-10-25T01:00:00Z","SystemAddress":42,"BodyID":7,"BodyName":"Example 7","Landable":true,"WasMapped":false,"WasFootfalled":false})
+	}
+	fn signals() -> Value {
+		json!({"event":"FSSBodySignals","timestamp":"2026-10-25T01:00:01Z","SystemAddress":42,"BodyID":7,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]})
+	}
+	#[test]
+	fn scan_and_signals_join_in_either_order_and_dss_suppresses() {
+		for reverse in [false, true] {
+			let mut s = ExplorationState::default();
+			let events = if reverse {
+				[signals(), scan()]
+			} else {
+				[scan(), signals()]
+			};
+			s.apply(&events[0], 1);
+			assert!(s.opportunities_for("42").is_empty());
+			s.apply(&events[1], 2);
+			assert_eq!(s.opportunities_for("42").len(), 1);
+			assert!(s.opportunities_for("43").is_empty());
+			s.apply(
+				&json!({"event":"SAAScanComplete","SystemAddress":42,"BodyID":7}),
+				3,
+			);
+			assert!(s.opportunities_for("42").is_empty());
+		}
+	}
+	#[test]
+	fn footfall_requires_population_context_and_missing_flag_stays_unknown() {
+		let mut s = ExplorationState::default();
+		s.apply(&scan(), 1);
+		s.apply(&signals(), 2);
+		assert_eq!(
+			s.opportunities_for("42")[0].footfall_status,
+			FootfallStatus::UnknownPopulation
+		);
+		s.apply(
+			&json!({"event":"FSDJump","SystemAddress":42,"Population":0}),
+			3,
+		);
+		assert_eq!(
+			s.opportunities_for("42")[0].footfall_status,
+			FootfallStatus::ReportedAbsent
+		);
+		s.apply(
+			&json!({"event":"FSDJump","SystemAddress":42,"Population":1000}),
+			4,
+		);
+		let suggestion = s.opportunities_for("42").remove(0);
+		assert_eq!(
+			suggestion.footfall_status,
+			FootfallStatus::UnreliablePopulatedSystem
+		);
+		assert!(!suggestion.speech_text.contains("footfall"));
+		let mut v = scan();
+		v.as_object_mut().unwrap().remove("WasFootfalled");
+		s.apply(&v, 5);
+		assert_eq!(
+			s.opportunities_for("42")[0].footfall_status,
+			FootfallStatus::Unknown
+		);
+	}
+	#[test]
+	fn same_evidence_deduplicates_and_nonlandable_or_zero_biology_does_not_qualify() {
+		let mut s = ExplorationState::default();
+		s.apply(&scan(), 1);
+		s.apply(&signals(), 2);
+		let first = s.opportunities_for("42").remove(0);
+		let mut repeated = scan();
+		repeated["timestamp"] = json!("2026-10-25T01:00:05Z");
+		s.apply(&repeated, 3);
+		assert_eq!(
+			s.opportunities_for("42")[0].evidence_key,
+			first.evidence_key
+		);
+		assert_eq!(
+			s.opportunities_for("42")[0].evidence_change_sequence,
+			first.evidence_change_sequence
+		);
+		assert_eq!(
+			s.opportunities_for("42")[0].evidence_change_observed_at,
+			first.evidence_change_observed_at
+		);
+		repeated["Landable"] = json!(false);
+		s.apply(&repeated, 4);
+		assert!(s.opportunities_for("42").is_empty());
+		repeated["Landable"] = json!(true);
+		s.apply(&repeated, 5);
+		let mut zero = signals();
+		zero["Signals"][0]["Count"] = json!(0);
+		s.apply(&zero, 6);
+		assert!(s.opportunities_for("42").is_empty());
+	}
 }

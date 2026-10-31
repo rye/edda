@@ -11,27 +11,27 @@ pub const MAX_READER_ROLES: usize = 64;
 /// transitive membership closure. Login attributes are deliberately permitted:
 /// the historical reader itself is LOGIN and may be inherited by another login.
 pub async fn verify_public_reader(db: &mut PgConnection) -> Result<()> {
-    tokio::time::timeout(Duration::from_secs(2), audit(db))
-        .await
-        .context("public reader capability audit deadline exceeded")?
+	tokio::time::timeout(Duration::from_secs(2), audit(db))
+		.await
+		.context("public reader capability audit deadline exceeded")?
 }
 async fn audit(db: &mut PgConnection) -> Result<()> {
-    edda_pg_session::ensure_typed_or_idle_connection(db).await?;
-    let mut tx = db.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ,READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("SET LOCAL search_path=pg_catalog,pg_temp")
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("SET LOCAL statement_timeout='1500ms'")
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("SET LOCAL lock_timeout='250ms'")
-        .execute(&mut *tx)
-        .await?;
-    let rows = sqlx::query(
-        r#"
+	edda_pg_session::ensure_typed_or_idle_connection(db).await?;
+	let mut tx = db.begin().await?;
+	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ,READ ONLY")
+		.execute(&mut *tx)
+		.await?;
+	sqlx::query("SET LOCAL search_path=pg_catalog,pg_temp")
+		.execute(&mut *tx)
+		.await?;
+	sqlx::query("SET LOCAL statement_timeout='1500ms'")
+		.execute(&mut *tx)
+		.await?;
+	sqlx::query("SET LOCAL lock_timeout='250ms'")
+		.execute(&mut *tx)
+		.await?;
+	let rows = sqlx::query(
+		r#"
 WITH RECURSIVE reachable(oid) AS (
  SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN(current_user,session_user)
  UNION
@@ -43,40 +43,40 @@ SELECT r.oid::bigint AS role_id,r.rolname,
 FROM reachable q JOIN pg_catalog.pg_roles r ON r.oid=q.oid
 ORDER BY r.oid LIMIT 65
 "#,
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    ensure!(
-        !rows.is_empty() && rows.len() <= MAX_READER_ROLES,
-        "public reader role closure exceeds its finite audit bound"
-    );
-    ensure!(
-        !rows.iter().any(|r| r.get::<bool, _>("elevated")),
-        "public reader can reach an administrative or predefined role"
-    );
-    let names = rows
-        .iter()
-        .map(|r| r.get::<String, _>("rolname"))
-        .collect::<Vec<_>>();
-    let ids = rows
-        .iter()
-        .map(|r| r.get::<i64, _>("role_id"))
-        .collect::<Vec<_>>();
-    let wrong_mode: bool = sqlx::query_scalar(
-        "SELECT pg_catalog.current_setting('session_replication_role')<>'origin'",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    ensure!(!wrong_mode, "public reader requires origin session mode");
-    let role_delegation:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members WHERE member::bigint=ANY($1::bigint[]) AND admin_option)").bind(&ids).fetch_one(&mut *tx).await?;
-    ensure!(
-        !role_delegation,
-        "public reader can delegate role memberships"
-    );
+	)
+	.fetch_all(&mut *tx)
+	.await?;
+	ensure!(
+		!rows.is_empty() && rows.len() <= MAX_READER_ROLES,
+		"public reader role closure exceeds its finite audit bound"
+	);
+	ensure!(
+		!rows.iter().any(|r| r.get::<bool, _>("elevated")),
+		"public reader can reach an administrative or predefined role"
+	);
+	let names = rows
+		.iter()
+		.map(|r| r.get::<String, _>("rolname"))
+		.collect::<Vec<_>>();
+	let ids = rows
+		.iter()
+		.map(|r| r.get::<i64, _>("role_id"))
+		.collect::<Vec<_>>();
+	let wrong_mode: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.current_setting('session_replication_role')<>'origin'",
+	)
+	.fetch_one(&mut *tx)
+	.await?;
+	ensure!(!wrong_mode, "public reader requires origin session mode");
+	let role_delegation:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members WHERE member::bigint=ANY($1::bigint[]) AND admin_option)").bind(&ids).fetch_one(&mut *tx).await?;
+	ensure!(
+		!role_delegation,
+		"public reader can delegate role memberships"
+	);
 
-    // Check each reachable role explicitly. Effective privilege predicates on
-    // only current_user would miss the precise NOINHERIT/SET ROLE case.
-    let ddl_or_private_usage:bool=sqlx::query_scalar(r#"
+	// Check each reachable role explicitly. Effective privilege predicates on
+	// only current_user would miss the precise NOINHERIT/SET ROLE case.
+	let ddl_or_private_usage:bool=sqlx::query_scalar(r#"
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  WHERE pg_catalog.has_database_privilege(s.role_name,pg_catalog.current_database(),'CREATE')
  OR EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n
@@ -93,11 +93,11 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  OR EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
    WHERE p.proowner::bigint=ANY($2::bigint[]) AND n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp_[0-9]+|toast_temp_[0-9]+)$')
 "#).bind(&names).bind(&ids).fetch_one(&mut *tx).await?;
-    ensure!(
-        !ddl_or_private_usage,
-        "public reader has DDL, ownership or private schema capabilities"
-    );
-    let relation_capability:bool=sqlx::query_scalar(r#"
+	ensure!(
+		!ddl_or_private_usage,
+		"public reader has DDL, ownership or private schema capabilities"
+	);
+	let relation_capability:bool=sqlx::query_scalar(r#"
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  JOIN pg_catalog.pg_class c ON true JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
  WHERE n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp_[0-9]+|toast_temp_[0-9]+)$'
@@ -111,11 +111,11 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
        AND pg_catalog.has_sequence_privilege(s.role_name,c.oid,'SELECT')))
  ELSE false END)
 "#).bind(&names).fetch_one(&mut *tx).await?;
-    ensure!(
-        !relation_capability,
-        "public reader has mutation or private relation capabilities"
-    );
-    let delegation:bool=sqlx::query_scalar(r#"
+	ensure!(
+		!relation_capability,
+		"public reader has mutation or private relation capabilities"
+	);
+	let delegation:bool=sqlx::query_scalar(r#"
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  WHERE pg_catalog.has_database_privilege(s.role_name,pg_catalog.current_database(),'CREATE WITH GRANT OPTION,CONNECT WITH GRANT OPTION,TEMPORARY WITH GRANT OPTION')
  OR EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname !~ '^pg_(toast|temp_[0-9]+|toast_temp_[0-9]+)$'
@@ -127,39 +127,39 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  OR EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname !~ '^pg_(toast|temp_[0-9]+|toast_temp_[0-9]+)$' AND pg_catalog.has_function_privilege(s.role_name,p.oid,'EXECUTE WITH GRANT OPTION')))
 "#).bind(&names).fetch_one(&mut *tx).await?;
-    ensure!(
-        !delegation,
-        "public reader has delegating object privileges"
-    );
-    let routines:bool=sqlx::query_scalar(r#"
+	ensure!(
+		!delegation,
+		"public reader has delegating object privileges"
+	);
+	let routines:bool=sqlx::query_scalar(r#"
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  JOIN pg_catalog.pg_proc p ON true JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
  WHERE (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander')
    OR (n.nspname IN('public','edda_catalog','edda_read') AND p.prosecdef))
  AND pg_catalog.has_function_privilege(s.role_name,p.oid,'EXECUTE'))
 "#).bind(&names).fetch_one(&mut *tx).await?;
-    ensure!(
-        !routines,
-        "public reader can execute a private or public definer capability"
-    );
-    let parameter_acl: bool = sqlx::query_scalar(
-        "SELECT pg_catalog.to_regclass('pg_catalog.pg_parameter_acl') IS NOT NULL",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    if parameter_acl {
-        let parameters:bool=sqlx::query_scalar(r#"
+	ensure!(
+		!routines,
+		"public reader can execute a private or public definer capability"
+	);
+	let parameter_acl: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.to_regclass('pg_catalog.pg_parameter_acl') IS NOT NULL",
+	)
+	.fetch_one(&mut *tx)
+	.await?;
+	if parameter_acl {
+		let parameters:bool=sqlx::query_scalar(r#"
 SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_parameter_acl p
 CROSS JOIN LATERAL pg_catalog.aclexplode(p.paracl) a
 LEFT JOIN pg_catalog.pg_settings s ON pg_catalog.lower(s.name)=pg_catalog.lower(p.parname)
 WHERE (a.grantee=0 OR a.grantee::bigint=ANY($1::bigint[]))
 AND (a.privilege_type='ALTER SYSTEM' OR (a.privilege_type='SET' AND s.context IS DISTINCT FROM 'user') OR a.is_grantable))
 "#).bind(&ids).fetch_one(&mut *tx).await?;
-        ensure!(
-            !parameters,
-            "public reader has privileged or delegating parameter grants"
-        );
-    }
-    tx.commit().await?;
-    Ok(())
+		ensure!(
+			!parameters,
+			"public reader has privileged or delegating parameter grants"
+		);
+	}
+	tx.commit().await?;
+	Ok(())
 }

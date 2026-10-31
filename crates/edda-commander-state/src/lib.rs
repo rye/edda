@@ -10,14 +10,14 @@ pub const REDUCER_VERSION: u32 = 1;
 /// Versions understood by this binary. SQL authorities additionally require
 /// explicit versioned migration/setup before admitting parser v3.
 pub fn require_supported_versions(parser: u32, reducer: u32) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        matches!(
-            parser,
-            PARSER_VERSION | CORRECTED_PARSER_VERSION | EXPANDED_PARSER_VERSION
-        ) && reducer == REDUCER_VERSION,
-        "unsupported commander parser/reducer version; explicit compatible rebuild required"
-    );
-    Ok(())
+	anyhow::ensure!(
+		matches!(
+			parser,
+			PARSER_VERSION | CORRECTED_PARSER_VERSION | EXPANDED_PARSER_VERSION
+		) && reducer == REDUCER_VERSION,
+		"unsupported commander parser/reducer version; explicit compatible rebuild required"
+	);
+	Ok(())
 }
 mod checkpoint;
 mod expanded_events;

@@ -4,109 +4,109 @@ use serde::Serialize;
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AdapterKind {
-    SpanshSystemArray,
-    EdsmSystemBodyPair,
-    Unknown,
+	SpanshSystemArray,
+	EdsmSystemBodyPair,
+	Unknown,
 }
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Framing {
-    JsonArrayOfSystems,
-    PairedJsonObjects,
-    Unknown,
+	JsonArrayOfSystems,
+	PairedJsonObjects,
+	Unknown,
 }
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum InputScope {
-    UnclassifiedArtifact,
-    PointObservations,
-    Unknown,
+	UnclassifiedArtifact,
+	PointObservations,
+	Unknown,
 }
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PublicField {
-    SystemIdentity,
-    CoordinatesLy,
-    BodyIdentity,
-    BodyType,
-    Landability,
-    ArrivalDistanceLs,
-    TemperatureKelvin,
-    ParentChain,
-    RawMaterialPercent,
-    SourceObservationTime,
+	SystemIdentity,
+	CoordinatesLy,
+	BodyIdentity,
+	BodyType,
+	Landability,
+	ArrivalDistanceLs,
+	TemperatureKelvin,
+	ParentChain,
+	RawMaterialPercent,
+	SourceObservationTime,
 }
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Guarantee {
-    NotEstablished,
+	NotEstablished,
 }
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum IdentityPolicy {
-    ExactGameIdsWhenSuppliedOtherwiseProviderOrUnresolved,
-    Unsupported,
+	ExactGameIdsWhenSuppliedOtherwiseProviderOrUnresolved,
+	Unsupported,
 }
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MissingFieldPolicy {
-    PreserveUnknownDistinctFromEmpty,
+	PreserveUnknownDistinctFromEmpty,
 }
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TimestampPolicy {
-    ProviderDateAndBodyUpdateTimePreservedNoReceiptFallback,
-    EdsmCoordinateTimeUnknownBodyUpdateTimePreservedNoReceiptFallback,
-    Unsupported,
+	ProviderDateAndBodyUpdateTimePreservedNoReceiptFallback,
+	EdsmCoordinateTimeUnknownBodyUpdateTimePreservedNoReceiptFallback,
+	Unsupported,
 }
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ArrivalUnitEvidence {
-    SpanshUnitConflictValueOmitted,
-    EdsmLegacyLsMappingPrimaryVerificationIncomplete,
-    Unsupported,
+	SpanshUnitConflictValueOmitted,
+	EdsmLegacyLsMappingPrimaryVerificationIncomplete,
+	Unsupported,
 }
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CompressionBoundary {
-    DecodedReaderCallerOwnsContainerVerification,
+	DecodedReaderCallerOwnsContainerVerification,
 }
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TermsEvidence {
-    NotVerifiedNoRedistributionGrant,
+	NotVerifiedNoRedistributionGrant,
 }
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct RawObjectPolicy {
-    duplicate_decoded_names_rejected: bool,
-    max_keys_per_object: usize,
-    max_keys_per_record: usize,
+	duplicate_decoded_names_rejected: bool,
+	max_keys_per_object: usize,
+	max_keys_per_record: usize,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SourceCapabilities {
-    contract_version: u32,
-    adapter: AdapterKind,
-    mapping_revision: Option<u32>,
-    framing: Framing,
-    supported: bool,
-    compression_boundary: CompressionBoundary,
-    identity: IdentityPolicy,
-    fields: Vec<PublicField>,
-    missing_fields: MissingFieldPolicy,
-    source_time: TimestampPolicy,
-    arrival_unit_evidence: ArrivalUnitEvidence,
-    input_scope: InputScope,
-    complete_baseline: Guarantee,
-    deletion_guarantee: Guarantee,
-    terms_evidence: TermsEvidence,
-    raw_object_policy: Option<RawObjectPolicy>,
-    primary_references: Vec<&'static str>,
+	contract_version: u32,
+	adapter: AdapterKind,
+	mapping_revision: Option<u32>,
+	framing: Framing,
+	supported: bool,
+	compression_boundary: CompressionBoundary,
+	identity: IdentityPolicy,
+	fields: Vec<PublicField>,
+	missing_fields: MissingFieldPolicy,
+	source_time: TimestampPolicy,
+	arrival_unit_evidence: ArrivalUnitEvidence,
+	input_scope: InputScope,
+	complete_baseline: Guarantee,
+	deletion_guarantee: Guarantee,
+	terms_evidence: TermsEvidence,
+	raw_object_policy: Option<RawObjectPolicy>,
+	primary_references: Vec<&'static str>,
 }
 impl SourceCapabilities {
-    pub fn for_adapter(adapter: AdapterKind) -> Self {
-        let supported = adapter != AdapterKind::Unknown;
-        Self {
+	pub fn for_adapter(adapter: AdapterKind) -> Self {
+		let supported = adapter != AdapterKind::Unknown;
+		Self {
             contract_version: 2,
             adapter,
             mapping_revision: crate::normalizer_revision(adapter),
@@ -181,30 +181,30 @@ impl SourceCapabilities {
                 AdapterKind::Unknown => vec![],
             },
         }
-    }
-    pub fn adapter(&self) -> AdapterKind {
-        self.adapter
-    }
-    pub fn input_scope(&self) -> InputScope {
-        self.input_scope
-    }
-    /// Reading to EOF never upgrades unknown/window/point input to a baseline.
-    pub fn certifies_complete_baseline(&self) -> bool {
-        false
-    }
+	}
+	pub fn adapter(&self) -> AdapterKind {
+		self.adapter
+	}
+	pub fn input_scope(&self) -> InputScope {
+		self.input_scope
+	}
+	/// Reading to EOF never upgrades unknown/window/point input to a baseline.
+	pub fn certifies_complete_baseline(&self) -> bool {
+		false
+	}
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceContainer {
-    PlainJson,
-    Gzip,
+	PlainJson,
+	Gzip,
 }
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ContainerEvidence {
-    pub container: SourceContainer,
-    pub full_decoded_eof_checked: bool,
-    pub gzip_trailer_checked: bool,
-    pub decoder_buffer_bytes: usize,
-    pub max_record_bytes: usize,
+	pub container: SourceContainer,
+	pub full_decoded_eof_checked: bool,
+	pub gzip_trailer_checked: bool,
+	pub decoder_buffer_bytes: usize,
+	pub max_record_bytes: usize,
 }

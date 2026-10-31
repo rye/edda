@@ -2,11 +2,11 @@
 //! implicitly creates a login/credential. Login enrollment is a separate explicit
 //! operator action. No default application authority switch occurs.
 use crate::{
-    quote,
-    roles::{
-        function_grants, metadata_scope, own_schema, safe_role, verify_nondelegating,
-        verify_parameter_grants,
-    },
+	quote,
+	roles::{
+		function_grants, metadata_scope, own_schema, safe_role, verify_nondelegating,
+		verify_parameter_grants,
+	},
 };
 use anyhow::{Context, Result, ensure};
 use edda_commander::{CommanderProfile, CommanderRoles};
@@ -14,173 +14,173 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 const INGEST: &[&str] = &[
-    "edda_commander.configuration_status()",
-    "edda_commander.ingest_profile()",
-    "edda_commander.index_artifact(pg_catalog.jsonb,pg_catalog.jsonb)",
-    "edda_commander.advance_receipt(pg_catalog.int4)",
-    "edda_commander.raw_page(pg_catalog.numeric,pg_catalog.int4)",
-    "edda_commander.receipt_status()",
-    "edda_commander.receipt_outcome(pg_catalog.uuid)",
-    "edda_commander.prepare_receipt(pg_catalog.uuid,pg_catalog.uuid,pg_catalog.jsonb,pg_catalog.jsonb)",
-    "edda_commander.commit_receipt(pg_catalog.uuid,pg_catalog.uuid)",
-    "edda_commander.abort_receipt(pg_catalog.uuid,pg_catalog.uuid)",
-    "edda_commander.lookup_receipts(pg_catalog.jsonb)",
-    "edda_commander.lookup_event_sequences(pg_catalog.jsonb)",
-    "edda_commander.save_checkpoint(pg_catalog.uuid,pg_catalog.numeric,pg_catalog.numeric,pg_catalog.text,pg_catalog.bytea,pg_catalog.jsonb,pg_catalog.int4,pg_catalog.int4)",
+	"edda_commander.configuration_status()",
+	"edda_commander.ingest_profile()",
+	"edda_commander.index_artifact(pg_catalog.jsonb,pg_catalog.jsonb)",
+	"edda_commander.advance_receipt(pg_catalog.int4)",
+	"edda_commander.raw_page(pg_catalog.numeric,pg_catalog.int4)",
+	"edda_commander.receipt_status()",
+	"edda_commander.receipt_outcome(pg_catalog.uuid)",
+	"edda_commander.prepare_receipt(pg_catalog.uuid,pg_catalog.uuid,pg_catalog.jsonb,pg_catalog.jsonb)",
+	"edda_commander.commit_receipt(pg_catalog.uuid,pg_catalog.uuid)",
+	"edda_commander.abort_receipt(pg_catalog.uuid,pg_catalog.uuid)",
+	"edda_commander.lookup_receipts(pg_catalog.jsonb)",
+	"edda_commander.lookup_event_sequences(pg_catalog.jsonb)",
+	"edda_commander.save_checkpoint(pg_catalog.uuid,pg_catalog.numeric,pg_catalog.numeric,pg_catalog.text,pg_catalog.bytea,pg_catalog.jsonb,pg_catalog.int4,pg_catalog.int4)",
 ];
 const READ: &[&str] = &["edda_commander.configuration_status()"];
 const LEGACY_INGEST: &[&str] = &[
-    "edda_commander.configuration_status()",
-    "edda_commander.ingest_profile()",
-    "edda_commander.index_artifact(pg_catalog.jsonb,pg_catalog.jsonb)",
-    "edda_commander.advance_receipt(pg_catalog.int4)",
-    "edda_commander.raw_page(pg_catalog.numeric,pg_catalog.int4)",
-    "edda_commander.save_checkpoint(pg_catalog.uuid,pg_catalog.numeric,pg_catalog.numeric,pg_catalog.text,pg_catalog.bytea,pg_catalog.jsonb,pg_catalog.int4,pg_catalog.int4)",
+	"edda_commander.configuration_status()",
+	"edda_commander.ingest_profile()",
+	"edda_commander.index_artifact(pg_catalog.jsonb,pg_catalog.jsonb)",
+	"edda_commander.advance_receipt(pg_catalog.int4)",
+	"edda_commander.raw_page(pg_catalog.numeric,pg_catalog.int4)",
+	"edda_commander.save_checkpoint(pg_catalog.uuid,pg_catalog.numeric,pg_catalog.numeric,pg_catalog.text,pg_catalog.bytea,pg_catalog.jsonb,pg_catalog.int4,pg_catalog.int4)",
 ];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum CommanderCapability {
-    Ingest,
-    Reader,
-    Interest,
+	Ingest,
+	Reader,
+	Interest,
 }
 impl CommanderCapability {
-    fn role(self, roles: &CommanderRoles) -> &str {
-        match self {
-            Self::Ingest => &roles.ingest,
-            Self::Reader => &roles.reader,
-            Self::Interest => &roles.interest,
-        }
-    }
-    fn functions(self) -> &'static [&'static str] {
-        if matches!(self, Self::Ingest) {
-            INGEST
-        } else {
-            READ
-        }
-    }
-    fn view(self) -> &'static str {
-        if matches!(self, Self::Interest) {
-            "active_interest"
-        } else {
-            "active_context"
-        }
-    }
+	fn role(self, roles: &CommanderRoles) -> &str {
+		match self {
+			Self::Ingest => &roles.ingest,
+			Self::Reader => &roles.reader,
+			Self::Interest => &roles.interest,
+		}
+	}
+	fn functions(self) -> &'static [&'static str] {
+		if matches!(self, Self::Ingest) {
+			INGEST
+		} else {
+			READ
+		}
+	}
+	fn view(self) -> &'static str {
+		if matches!(self, Self::Interest) {
+			"active_interest"
+		} else {
+			"active_context"
+		}
+	}
 }
 async fn operator(db: &mut PgConnection) -> Result<()> {
-    let allowed:bool=sqlx::query_scalar("SELECT pg_catalog.bool_and(r.rolsuper OR pg_catalog.pg_has_role(r.oid,'pg_database_owner','MEMBER')) FROM pg_catalog.pg_roles r WHERE r.rolname IN (current_user,session_user)").fetch_one(db).await?;
-    ensure!(
-        allowed,
-        "commander profile setup/audit requires current and session operator authority"
-    );
-    Ok(())
+	let allowed:bool=sqlx::query_scalar("SELECT pg_catalog.bool_and(r.rolsuper OR pg_catalog.pg_has_role(r.oid,'pg_database_owner','MEMBER')) FROM pg_catalog.pg_roles r WHERE r.rolname IN (current_user,session_user)").fetch_one(db).await?;
+	ensure!(
+		allowed,
+		"commander profile setup/audit requires current and session operator authority"
+	);
+	Ok(())
 }
 async fn binding(db: &mut PgConnection) -> Result<(CommanderRoles, Value)> {
-    let value: Value = sqlx::query_scalar("SELECT edda_commander.configuration_status()")
-        .fetch_one(db)
-        .await?;
-    ensure!(
-        value["version"] == 1,
-        "commander role profile is not configured"
-    );
-    let roles: CommanderRoles = serde_json::from_value(value["roles"].clone())?;
-    roles.validate()?;
-    Ok((roles, value))
+	let value: Value = sqlx::query_scalar("SELECT edda_commander.configuration_status()")
+		.fetch_one(db)
+		.await?;
+	ensure!(
+		value["version"] == 1,
+		"commander role profile is not configured"
+	);
+	let roles: CommanderRoles = serde_json::from_value(value["roles"].clone())?;
+	roles.validate()?;
+	Ok((roles, value))
 }
 async fn audit_capability(
-    db: &mut PgConnection,
-    role: &str,
-    cap: CommanderCapability,
-    roles: &CommanderRoles,
+	db: &mut PgConnection,
+	role: &str,
+	cap: CommanderCapability,
+	roles: &CommanderRoles,
 ) -> Result<()> {
-    let bound = cap.role(roles);
-    let no_login: bool =
-        sqlx::query_scalar("SELECT NOT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1")
-            .bind(bound)
-            .fetch_one(&mut *db)
-            .await?;
-    ensure!(no_login, "commander capability must remain NOLOGIN");
-    let safe:bool=sqlx::query_scalar("SELECT NOT bool_or(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls) FROM pg_catalog.pg_roles WHERE rolname=$1").bind(role).fetch_one(&mut *db).await?;
-    ensure!(safe, "commander service role is elevated");
-    let related:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname<>$1 AND r.rolname<>$2 AND pg_catalog.pg_has_role($1,r.oid,'MEMBER'))").bind(role).bind(bound).fetch_one(&mut *db).await?;
-    ensure!(
-        !related,
-        "commander service has unrelated capabilities/owner inheritance"
-    );
-    verify_nondelegating(db, role, bound).await?;
-    verify_parameter_grants(db, role, bound).await?;
-    let ddl:bool=sqlx::query_scalar("SELECT pg_catalog.has_database_privilege($1,current_database(),'CREATE') OR EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast') AND pg_catalog.has_schema_privilege($1,n.oid,'CREATE'))").bind(role).fetch_one(&mut *db).await?;
-    ensure!(!ddl, "commander service has database/schema DDL capability");
-    let unsafe_tables:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast') AND n.nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND ((pg_catalog.has_any_column_privilege($1,c.oid,'SELECT') AND NOT(n.nspname='edda_commander' AND c.relname=$2 AND c.relkind='v')) OR pg_catalog.has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR pg_catalog.has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES')))").bind(role).bind(cap.view()).fetch_one(&mut *db).await?;
-    ensure!(
-        !unsafe_tables,
-        "commander role has raw/other-scope table or mutation grants"
-    );
-    let sequence:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind='S' AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast') AND n.nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND CASE WHEN c.relkind='S' THEN pg_catalog.has_sequence_privilege($1,c.oid,'SELECT,USAGE,UPDATE') ELSE false END)").bind(role).fetch_one(&mut *db).await?;
-    ensure!(
-        !sequence,
-        "commander service has unrelated persistent sequence grants"
-    );
-    let required_view = format!("edda_commander.{}", cap.view());
-    let view: bool = sqlx::query_scalar("SELECT pg_catalog.has_table_privilege($1,$2,'SELECT')")
-        .bind(role)
-        .bind(required_view)
-        .fetch_one(&mut *db)
-        .await?;
-    ensure!(view, "commander role lacks fixed projection view");
-    let unsafe_function:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE (n.nspname IN ('edda_catalog','edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander') OR (n.nspname NOT IN ('pg_catalog','information_schema') AND (p.prosecdef OR p.proowner IN (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$1)))) AND pg_catalog.has_function_privilege($1,p.oid,'EXECUTE') AND NOT(p.oid=ANY(ARRAY(SELECT pg_catalog.to_regprocedure(signature)::pg_catalog.oid FROM pg_catalog.unnest($2::pg_catalog.text[]) signature WHERE pg_catalog.to_regprocedure(signature) IS NOT NULL))))").bind(role).bind(cap.functions()).fetch_one(&mut *db).await?;
-    ensure!(
-        !unsafe_function,
-        "commander role has a function outside its closed profile"
-    );
-    let online: bool = sqlx::query_scalar(
-        "SELECT pg_catalog.to_regclass('edda_commander.pending_receipt') IS NOT NULL",
-    )
-    .fetch_one(&mut *db)
-    .await?;
-    let required = if matches!(cap, CommanderCapability::Ingest) && !online {
-        LEGACY_INGEST
-    } else {
-        cap.functions()
-    };
-    for function in required {
-        let granted: bool =
-            sqlx::query_scalar("SELECT pg_catalog.has_function_privilege($1,$2,'EXECUTE')")
-                .bind(role)
-                .bind(function)
-                .fetch_one(&mut *db)
-                .await?;
-        ensure!(granted, "commander role lacks a required closed port");
-    }
-    let usage:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema','pg_toast','public','edda_commander') AND n.nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND pg_catalog.has_schema_privilege($1,n.oid,'USAGE'))").bind(role).fetch_one(&mut *db).await?;
-    ensure!(
-        !usage,
-        "commander service has another owner's private/public schema usage"
-    );
-    Ok(())
+	let bound = cap.role(roles);
+	let no_login: bool =
+		sqlx::query_scalar("SELECT NOT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1")
+			.bind(bound)
+			.fetch_one(&mut *db)
+			.await?;
+	ensure!(no_login, "commander capability must remain NOLOGIN");
+	let safe:bool=sqlx::query_scalar("SELECT NOT bool_or(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls) FROM pg_catalog.pg_roles WHERE rolname=$1").bind(role).fetch_one(&mut *db).await?;
+	ensure!(safe, "commander service role is elevated");
+	let related:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname<>$1 AND r.rolname<>$2 AND pg_catalog.pg_has_role($1,r.oid,'MEMBER'))").bind(role).bind(bound).fetch_one(&mut *db).await?;
+	ensure!(
+		!related,
+		"commander service has unrelated capabilities/owner inheritance"
+	);
+	verify_nondelegating(db, role, bound).await?;
+	verify_parameter_grants(db, role, bound).await?;
+	let ddl:bool=sqlx::query_scalar("SELECT pg_catalog.has_database_privilege($1,current_database(),'CREATE') OR EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast') AND pg_catalog.has_schema_privilege($1,n.oid,'CREATE'))").bind(role).fetch_one(&mut *db).await?;
+	ensure!(!ddl, "commander service has database/schema DDL capability");
+	let unsafe_tables:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast') AND n.nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND ((pg_catalog.has_any_column_privilege($1,c.oid,'SELECT') AND NOT(n.nspname='edda_commander' AND c.relname=$2 AND c.relkind='v')) OR pg_catalog.has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR pg_catalog.has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES')))").bind(role).bind(cap.view()).fetch_one(&mut *db).await?;
+	ensure!(
+		!unsafe_tables,
+		"commander role has raw/other-scope table or mutation grants"
+	);
+	let sequence:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind='S' AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast') AND n.nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND CASE WHEN c.relkind='S' THEN pg_catalog.has_sequence_privilege($1,c.oid,'SELECT,USAGE,UPDATE') ELSE false END)").bind(role).fetch_one(&mut *db).await?;
+	ensure!(
+		!sequence,
+		"commander service has unrelated persistent sequence grants"
+	);
+	let required_view = format!("edda_commander.{}", cap.view());
+	let view: bool = sqlx::query_scalar("SELECT pg_catalog.has_table_privilege($1,$2,'SELECT')")
+		.bind(role)
+		.bind(required_view)
+		.fetch_one(&mut *db)
+		.await?;
+	ensure!(view, "commander role lacks fixed projection view");
+	let unsafe_function:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE (n.nspname IN ('edda_catalog','edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander') OR (n.nspname NOT IN ('pg_catalog','information_schema') AND (p.prosecdef OR p.proowner IN (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$1)))) AND pg_catalog.has_function_privilege($1,p.oid,'EXECUTE') AND NOT(p.oid=ANY(ARRAY(SELECT pg_catalog.to_regprocedure(signature)::pg_catalog.oid FROM pg_catalog.unnest($2::pg_catalog.text[]) signature WHERE pg_catalog.to_regprocedure(signature) IS NOT NULL))))").bind(role).bind(cap.functions()).fetch_one(&mut *db).await?;
+	ensure!(
+		!unsafe_function,
+		"commander role has a function outside its closed profile"
+	);
+	let online: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.to_regclass('edda_commander.pending_receipt') IS NOT NULL",
+	)
+	.fetch_one(&mut *db)
+	.await?;
+	let required = if matches!(cap, CommanderCapability::Ingest) && !online {
+		LEGACY_INGEST
+	} else {
+		cap.functions()
+	};
+	for function in required {
+		let granted: bool =
+			sqlx::query_scalar("SELECT pg_catalog.has_function_privilege($1,$2,'EXECUTE')")
+				.bind(role)
+				.bind(function)
+				.fetch_one(&mut *db)
+				.await?;
+		ensure!(granted, "commander role lacks a required closed port");
+	}
+	let usage:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema','pg_toast','public','edda_commander') AND n.nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND pg_catalog.has_schema_privilege($1,n.oid,'USAGE'))").bind(role).fetch_one(&mut *db).await?;
+	ensure!(
+		!usage,
+		"commander service has another owner's private/public schema usage"
+	);
+	Ok(())
 }
 async fn owners(db: &mut PgConnection, roles: &CommanderRoles) -> Result<()> {
-    let exists = safe_role(db, &roles.owner, true, false).await?;
-    ensure!(exists, "commander owner missing");
-    verify_parameter_grants(db, &roles.owner, &roles.owner).await?;
-    let unsafe_owner:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname='edda_commander' AND pg_catalog.pg_get_userbyid(n.nspowner)::text<>$1) OR EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_commander' AND pg_catalog.pg_get_userbyid(c.relowner)::text<>$1) OR EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_commander' AND (pg_catalog.pg_get_userbyid(p.proowner)::text<>$1 OR (p.prosecdef AND NOT EXISTS(SELECT 1 FROM pg_catalog.unnest(p.proconfig) v WHERE v~'^search_path=pg_catalog, ?pg_temp$'))))").bind(&roles.owner).fetch_one(db).await?;
-    ensure!(
-        !unsafe_owner,
-        "commander schema/object owner or definer path is unsafe"
-    );
-    Ok(())
+	let exists = safe_role(db, &roles.owner, true, false).await?;
+	ensure!(exists, "commander owner missing");
+	verify_parameter_grants(db, &roles.owner, &roles.owner).await?;
+	let unsafe_owner:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname='edda_commander' AND pg_catalog.pg_get_userbyid(n.nspowner)::text<>$1) OR EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_commander' AND pg_catalog.pg_get_userbyid(c.relowner)::text<>$1) OR EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_commander' AND (pg_catalog.pg_get_userbyid(p.proowner)::text<>$1 OR (p.prosecdef AND NOT EXISTS(SELECT 1 FROM pg_catalog.unnest(p.proconfig) v WHERE v~'^search_path=pg_catalog, ?pg_temp$'))))").bind(&roles.owner).fetch_one(db).await?;
+	ensure!(
+		!unsafe_owner,
+		"commander schema/object owner or definer path is unsafe"
+	);
+	Ok(())
 }
 /// Explicit optional setup. Creates only inert NOLOGIN identities and never
 /// repairs unrelated grants on an existing bound profile.
 pub async fn configure_commander_profile(
-    db: &mut PgConnection,
-    profile: &CommanderProfile,
-    roles: &CommanderRoles,
+	db: &mut PgConnection,
+	profile: &CommanderProfile,
+	roles: &CommanderRoles,
 ) -> Result<Value> {
-    profile.validate()?;
-    roles.validate()?;
-    let mut tx = metadata_scope(db).await?;
-    let result=async {
+	profile.validate()?;
+	roles.validate()?;
+	let mut tx = metadata_scope(db).await?;
+	let result=async {
   operator(&mut tx).await?;let name:String=sqlx::query_scalar("SELECT current_database()").fetch_one(&mut *tx).await?;ensure!(name.starts_with("edda_")||name.starts_with("edda-"),"commander profile requires dedicated Edda database");
   let existing_binding:bool=sqlx::query_scalar("SELECT pg_catalog.to_regclass('edda_commander.role_binding') IS NOT NULL").fetch_one(&mut *tx).await?;
   if existing_binding {
@@ -207,178 +207,178 @@ pub async fn configure_commander_profile(
   owners(&mut tx,roles).await?;for cap in [CommanderCapability::Ingest,CommanderCapability::Reader,CommanderCapability::Interest]{audit_capability(&mut tx,cap.role(roles),cap,roles).await?;}
   Ok::<_,anyhow::Error>(json!({"status":"commander_profile_configured","profile_id":profile.profile_id,"roles":roles,"login_created":false,"default_api_activated":false}))
  }.await;
-    match result {
-        Ok(value) => {
-            tx.commit().await?;
-            Ok(value)
-        }
-        Err(error) => {
-            tx.rollback().await?;
-            Err(error)
-        }
-    }
+	match result {
+		Ok(value) => {
+			tx.commit().await?;
+			Ok(value)
+		}
+		Err(error) => {
+			tx.rollback().await?;
+			Err(error)
+		}
+	}
 }
 pub async fn audit_commander_profile(db: &mut PgConnection) -> Result<Value> {
-    let mut tx = metadata_scope(db).await?;
-    let result = async {
-        operator(&mut tx).await?;
-        let (roles, value) = binding(&mut tx).await?;
-        owners(&mut tx, &roles).await?;
-        for cap in [
-            CommanderCapability::Ingest,
-            CommanderCapability::Reader,
-            CommanderCapability::Interest,
-        ] {
-            ensure!(
-                safe_role(&mut tx, cap.role(&roles), false, false).await?,
-                "commander capability missing"
-            );
-            audit_capability(&mut tx, cap.role(&roles), cap, &roles).await?;
-        }
-        Ok::<_, anyhow::Error>(value)
-    }
-    .await;
-    match result {
-        Ok(value) => {
-            tx.commit().await?;
-            Ok(value)
-        }
-        Err(error) => {
-            tx.rollback().await?;
-            Err(error)
-        }
-    }
+	let mut tx = metadata_scope(db).await?;
+	let result = async {
+		operator(&mut tx).await?;
+		let (roles, value) = binding(&mut tx).await?;
+		owners(&mut tx, &roles).await?;
+		for cap in [
+			CommanderCapability::Ingest,
+			CommanderCapability::Reader,
+			CommanderCapability::Interest,
+		] {
+			ensure!(
+				safe_role(&mut tx, cap.role(&roles), false, false).await?,
+				"commander capability missing"
+			);
+			audit_capability(&mut tx, cap.role(&roles), cap, &roles).await?;
+		}
+		Ok::<_, anyhow::Error>(value)
+	}
+	.await;
+	match result {
+		Ok(value) => {
+			tx.commit().await?;
+			Ok(value)
+		}
+		Err(error) => {
+			tx.rollback().await?;
+			Err(error)
+		}
+	}
 }
 async fn login_context(
-    db: &mut PgConnection,
-    login: &str,
-    expected_profile_id: uuid::Uuid,
+	db: &mut PgConnection,
+	login: &str,
+	expected_profile_id: uuid::Uuid,
 ) -> Result<(CommanderRoles, Value)> {
-    sqlx::query("SET LOCAL statement_timeout='5s'")
-        .execute(&mut *db)
-        .await?;
-    sqlx::query("SET LOCAL lock_timeout='2s'")
-        .execute(&mut *db)
-        .await?;
-    operator(db).await?;
-    // Keep the same public-runtime -> private-profile lock order as backup.
-    sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781940::pg_catalog.int8)")
-        .execute(&mut *db)
-        .await?;
-    sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781943::pg_catalog.int8)")
-        .execute(&mut *db)
-        .await?;
-    let (roles, value) = binding(db).await?;
-    ensure!(
-        value["profile_id"] == expected_profile_id.to_string(),
-        "commander enrollment profile changed"
-    );
-    ensure!(
-        value["physical_rebind_pending"] != true,
-        "commander enrollment refuses unfinished physical rebind"
-    );
-    ensure!(
-        !roles.names().contains(&login),
-        "commander login must be distinct from every private owner/capability"
-    );
-    let public_binding: bool = sqlx::query_scalar(
-        "SELECT pg_catalog.to_regclass('edda_runtime.role_binding') IS NOT NULL",
-    )
-    .fetch_one(&mut *db)
-    .await?;
-    if public_binding {
-        let public: Option<Value> =
-            sqlx::query_scalar("SELECT roles FROM edda_runtime.role_binding WHERE singleton")
-                .fetch_optional(&mut *db)
-                .await?;
-        if let Some(public) = public {
-            let public: crate::RoleSet = serde_json::from_value(public)?;
-            ensure!(
-                !public.names().iter().any(|role| role == login),
-                "commander login must be distinct from public service identities"
-            );
-        }
-    }
-    // Audit before any role mutation. Existing unsafe grants are refused,
-    // rather than repaired by enrollment.
-    owners(db, &roles).await?;
-    for capability in [
-        CommanderCapability::Ingest,
-        CommanderCapability::Reader,
-        CommanderCapability::Interest,
-    ] {
-        ensure!(
-            safe_role(db, capability.role(&roles), false, false).await?,
-            "bound commander capability is missing"
-        );
-        audit_capability(db, capability.role(&roles), capability, &roles).await?;
-    }
-    Ok((roles, value))
+	sqlx::query("SET LOCAL statement_timeout='5s'")
+		.execute(&mut *db)
+		.await?;
+	sqlx::query("SET LOCAL lock_timeout='2s'")
+		.execute(&mut *db)
+		.await?;
+	operator(db).await?;
+	// Keep the same public-runtime -> private-profile lock order as backup.
+	sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781940::pg_catalog.int8)")
+		.execute(&mut *db)
+		.await?;
+	sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781943::pg_catalog.int8)")
+		.execute(&mut *db)
+		.await?;
+	let (roles, value) = binding(db).await?;
+	ensure!(
+		value["profile_id"] == expected_profile_id.to_string(),
+		"commander enrollment profile changed"
+	);
+	ensure!(
+		value["physical_rebind_pending"] != true,
+		"commander enrollment refuses unfinished physical rebind"
+	);
+	ensure!(
+		!roles.names().contains(&login),
+		"commander login must be distinct from every private owner/capability"
+	);
+	let public_binding: bool = sqlx::query_scalar(
+		"SELECT pg_catalog.to_regclass('edda_runtime.role_binding') IS NOT NULL",
+	)
+	.fetch_one(&mut *db)
+	.await?;
+	if public_binding {
+		let public: Option<Value> =
+			sqlx::query_scalar("SELECT roles FROM edda_runtime.role_binding WHERE singleton")
+				.fetch_optional(&mut *db)
+				.await?;
+		if let Some(public) = public {
+			let public: crate::RoleSet = serde_json::from_value(public)?;
+			ensure!(
+				!public.names().iter().any(|role| role == login),
+				"commander login must be distinct from public service identities"
+			);
+		}
+	}
+	// Audit before any role mutation. Existing unsafe grants are refused,
+	// rather than repaired by enrollment.
+	owners(db, &roles).await?;
+	for capability in [
+		CommanderCapability::Ingest,
+		CommanderCapability::Reader,
+		CommanderCapability::Interest,
+	] {
+		ensure!(
+			safe_role(db, capability.role(&roles), false, false).await?,
+			"bound commander capability is missing"
+		);
+		audit_capability(db, capability.role(&roles), capability, &roles).await?;
+	}
+	Ok((roles, value))
 }
 async fn existing_login_identity(db: &mut PgConnection, login: &str) -> Result<bool> {
-    let old=sqlx::query("SELECT oid,rolcanlogin,rolinherit,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_catalog.pg_roles WHERE rolname=$1").bind(login).fetch_optional(&mut *db).await?;
-    if let Some(old) = old {
-        ensure!(
-            old.get::<bool, _>("rolcanlogin")
-                && old.get::<bool, _>("rolinherit")
-                && ![
-                    "rolsuper",
-                    "rolcreatedb",
-                    "rolcreaterole",
-                    "rolreplication",
-                    "rolbypassrls"
-                ]
-                .iter()
-                .any(|key| old.get::<bool, _>(*key)),
-            "existing commander login is not a restricted inheriting login"
-        );
-        let oid = old.get::<sqlx::postgres::types::Oid, _>("oid");
-        let incoming: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members WHERE roleid=$1)",
-        )
-        .bind(oid)
-        .fetch_one(&mut *db)
-        .await?;
-        ensure!(
-            !incoming,
-            "commander login cannot itself be a shared capability"
-        );
-        // Shared database/tablespace ACL dependencies use dbid=0 too.
-        // Permit only this database's ordinary ACL dependency; its exact
-        // privileges are separately checked by the capability audit.
-        let foreign:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_shdepend d WHERE d.refclassid='pg_catalog.pg_authid'::pg_catalog.regclass AND d.refobjid=$1 AND ((d.dbid<>0 AND d.dbid<>(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())) OR (d.dbid=0 AND NOT(d.classid='pg_catalog.pg_database'::pg_catalog.regclass AND d.objid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND d.deptype='a'))))").bind(oid).fetch_one(&mut *db).await?;
-        ensure!(
-            !foreign,
-            "commander login has capabilities or ownership outside this database"
-        );
-        Ok(true)
-    } else {
-        Ok(false)
-    }
+	let old=sqlx::query("SELECT oid,rolcanlogin,rolinherit,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_catalog.pg_roles WHERE rolname=$1").bind(login).fetch_optional(&mut *db).await?;
+	if let Some(old) = old {
+		ensure!(
+			old.get::<bool, _>("rolcanlogin")
+				&& old.get::<bool, _>("rolinherit")
+				&& ![
+					"rolsuper",
+					"rolcreatedb",
+					"rolcreaterole",
+					"rolreplication",
+					"rolbypassrls"
+				]
+				.iter()
+				.any(|key| old.get::<bool, _>(*key)),
+			"existing commander login is not a restricted inheriting login"
+		);
+		let oid = old.get::<sqlx::postgres::types::Oid, _>("oid");
+		let incoming: bool = sqlx::query_scalar(
+			"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members WHERE roleid=$1)",
+		)
+		.bind(oid)
+		.fetch_one(&mut *db)
+		.await?;
+		ensure!(
+			!incoming,
+			"commander login cannot itself be a shared capability"
+		);
+		// Shared database/tablespace ACL dependencies use dbid=0 too.
+		// Permit only this database's ordinary ACL dependency; its exact
+		// privileges are separately checked by the capability audit.
+		let foreign:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_shdepend d WHERE d.refclassid='pg_catalog.pg_authid'::pg_catalog.regclass AND d.refobjid=$1 AND ((d.dbid<>0 AND d.dbid<>(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())) OR (d.dbid=0 AND NOT(d.classid='pg_catalog.pg_database'::pg_catalog.regclass AND d.objid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND d.deptype='a'))))").bind(oid).fetch_one(&mut *db).await?;
+		ensure!(
+			!foreign,
+			"commander login has capabilities or ownership outside this database"
+		);
+		Ok(true)
+	} else {
+		Ok(false)
+	}
 }
 async fn login_defaults(db: &mut PgConnection, login: &str) -> Result<()> {
-    // Cold connections apply persisted defaults before startup audits.
-    // Include database-wide defaults for new logins, inspect names/contexts
-    // only, and never print a configuration value.
-    let unsafe_defaults:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_db_role_setting d CROSS JOIN LATERAL pg_catalog.unnest(d.setconfig) AS config(value) LEFT JOIN pg_catalog.pg_settings s ON pg_catalog.lower(s.name)=pg_catalog.lower(pg_catalog.split_part(config.value,'=',1)) WHERE d.setrole IN (0,(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$1)) AND d.setdatabase IN (0,(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())) AND s.context IS DISTINCT FROM 'user')").bind(login).fetch_one(&mut *db).await?;
-    ensure!(
-        !unsafe_defaults,
-        "commander login has privileged or unknown persisted configuration"
-    );
-    Ok(())
+	// Cold connections apply persisted defaults before startup audits.
+	// Include database-wide defaults for new logins, inspect names/contexts
+	// only, and never print a configuration value.
+	let unsafe_defaults:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_db_role_setting d CROSS JOIN LATERAL pg_catalog.unnest(d.setconfig) AS config(value) LEFT JOIN pg_catalog.pg_settings s ON pg_catalog.lower(s.name)=pg_catalog.lower(pg_catalog.split_part(config.value,'=',1)) WHERE d.setrole IN (0,(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$1)) AND d.setdatabase IN (0,(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())) AND s.context IS DISTINCT FROM 'user')").bind(login).fetch_one(&mut *db).await?;
+	ensure!(
+		!unsafe_defaults,
+		"commander login has privileged or unknown persisted configuration"
+	);
+	Ok(())
 }
 
 /// Read-only operator audit of an existing enrolled login. No role, membership,
 /// password, CONNECT grant or stored role default is created or repaired.
 pub async fn audit_commander_login(
-    db: &mut PgConnection,
-    login: &str,
-    cap: CommanderCapability,
-    expected_profile_id: uuid::Uuid,
+	db: &mut PgConnection,
+	login: &str,
+	cap: CommanderCapability,
+	expected_profile_id: uuid::Uuid,
 ) -> Result<Value> {
-    crate::identifier(login)?;
-    let mut tx = metadata_scope(db).await?;
-    let result=async {
+	crate::identifier(login)?;
+	let mut tx = metadata_scope(db).await?;
+	let result=async {
         let (roles,_)=login_context(&mut tx,login,expected_profile_id).await?;
         ensure!(existing_login_identity(&mut tx,login).await?,"existing commander login required; audit never creates enrollment");
         login_defaults(&mut tx,login).await?;
@@ -390,30 +390,30 @@ pub async fn audit_commander_login(
             "profile_id":expected_profile_id,"mutations_performed":false,"connect_grants_changed":false,
             "credentials_read":false,"services_started":false}))
     }.await;
-    match result {
-        Ok(value) => {
-            tx.commit().await?;
-            Ok(value)
-        }
-        Err(error) => {
-            tx.rollback().await?;
-            Err(error)
-        }
-    }
+	match result {
+		Ok(value) => {
+			tx.commit().await?;
+			Ok(value)
+		}
+		Err(error) => {
+			tx.rollback().await?;
+			Err(error)
+		}
+	}
 }
 
 /// Enroll one distinct SQL login into exactly one bound private capability.
 /// PostgreSQL authentication remains externally managed; this never handles a
 /// password, grants CONNECT, changes authority, or activates a service.
 pub async fn authorize_commander_login(
-    db: &mut PgConnection,
-    login: &str,
-    cap: CommanderCapability,
-    expected_profile_id: uuid::Uuid,
+	db: &mut PgConnection,
+	login: &str,
+	cap: CommanderCapability,
+	expected_profile_id: uuid::Uuid,
 ) -> Result<Value> {
-    crate::identifier(login)?;
-    let mut tx = metadata_scope(db).await?;
-    let result = async {
+	crate::identifier(login)?;
+	let mut tx = metadata_scope(db).await?;
+	let result = async {
         let (roles,_)=login_context(&mut tx,login,expected_profile_id).await?;
         let created = !existing_login_identity(&mut tx,login).await?;
         if created {
@@ -432,98 +432,98 @@ pub async fn authorize_commander_login(
         }
         Ok::<_,anyhow::Error>(json!({"status":"commander_login_authorized","login":login,"capability":cap,"profile_id":expected_profile_id,"login_created":created,"connect_grants_changed":false,"authority_changed":false,"services_started":false,"credentials":"use separately managed PostgreSQL authentication; no password was created or exposed"}))
     }.await;
-    match result {
-        Ok(value) => {
-            tx.commit().await?;
-            Ok(value)
-        }
-        Err(error) => {
-            tx.rollback().await?;
-            Err(error)
-        }
-    }
+	match result {
+		Ok(value) => {
+			tx.commit().await?;
+			Ok(value)
+		}
+		Err(error) => {
+			tx.rollback().await?;
+			Err(error)
+		}
+	}
 }
 pub async fn verify_commander_service(
-    db: &mut PgConnection,
-    cap: CommanderCapability,
+	db: &mut PgConnection,
+	cap: CommanderCapability,
 ) -> Result<Value> {
-    let mut tx = metadata_scope(db).await?;
-    let result = async {
-        let online: bool = sqlx::query_scalar(
-            "SELECT pg_catalog.to_regclass('edda_commander.pending_receipt') IS NOT NULL",
-        )
-        .fetch_one(&mut *tx)
-        .await?;
-        ensure!(
-            online,
-            "commander runtime requires explicit operator migration27"
-        );
-        let (roles, value) = binding(&mut tx).await?;
-        ensure!(
-            value["physical_rebind_pending"] != true,
-            "physical authority rebind must finish before service startup"
-        );
-        ensure!(
-            value
-                .get("authority_upgrade_pending")
-                .is_none_or(|v| v == false),
-            "parser authority transition must finish before service startup"
-        );
-        owners(&mut tx, &roles).await?;
-        let bound = cap.role(&roles);
-        ensure!(
-            safe_role(&mut tx, bound, false, false).await?,
-            "selected commander capability is missing or unsafe"
-        );
-        audit_capability(&mut tx, bound, cap, &roles).await?;
-        let identities =
-            sqlx::query("SELECT current_user::text AS current,session_user::text AS session")
-                .fetch_one(&mut *tx)
-                .await?;
-        for identity in [
-            identities.get::<String, _>("current"),
-            identities.get::<String, _>("session"),
-        ] {
-            ensure!(
-                identity != bound && !roles.names().contains(&identity.as_str()),
-                "commander runtime must use a distinct restricted login"
-            );
-            let member: bool = sqlx::query_scalar("SELECT pg_catalog.pg_has_role($1,$2,'MEMBER')")
-                .bind(&identity)
-                .bind(bound)
-                .fetch_one(&mut *tx)
-                .await?;
-            ensure!(member, "login lacks bound commander capability");
-            audit_capability(&mut tx, &identity, cap, &roles).await?;
-        }
-        if !value["active_generation"].is_null() {
-            edda_commander::require_supported_versions(
-                u32::try_from(
-                    value["active_parser_version"]
-                        .as_u64()
-                        .context("missing active parser version")?,
-                )?,
-                u32::try_from(
-                    value["active_reducer_version"]
-                        .as_u64()
-                        .context("missing active reducer version")?,
-                )?,
-            )?;
-        }
-        let _ = value
-            .get("profile_id")
-            .context("commander profile identity missing")?;
-        Ok::<_, anyhow::Error>(value)
-    }
-    .await;
-    match result {
-        Ok(value) => {
-            tx.commit().await?;
-            Ok(value)
-        }
-        Err(error) => {
-            tx.rollback().await?;
-            Err(error)
-        }
-    }
+	let mut tx = metadata_scope(db).await?;
+	let result = async {
+		let online: bool = sqlx::query_scalar(
+			"SELECT pg_catalog.to_regclass('edda_commander.pending_receipt') IS NOT NULL",
+		)
+		.fetch_one(&mut *tx)
+		.await?;
+		ensure!(
+			online,
+			"commander runtime requires explicit operator migration27"
+		);
+		let (roles, value) = binding(&mut tx).await?;
+		ensure!(
+			value["physical_rebind_pending"] != true,
+			"physical authority rebind must finish before service startup"
+		);
+		ensure!(
+			value
+				.get("authority_upgrade_pending")
+				.is_none_or(|v| v == false),
+			"parser authority transition must finish before service startup"
+		);
+		owners(&mut tx, &roles).await?;
+		let bound = cap.role(&roles);
+		ensure!(
+			safe_role(&mut tx, bound, false, false).await?,
+			"selected commander capability is missing or unsafe"
+		);
+		audit_capability(&mut tx, bound, cap, &roles).await?;
+		let identities =
+			sqlx::query("SELECT current_user::text AS current,session_user::text AS session")
+				.fetch_one(&mut *tx)
+				.await?;
+		for identity in [
+			identities.get::<String, _>("current"),
+			identities.get::<String, _>("session"),
+		] {
+			ensure!(
+				identity != bound && !roles.names().contains(&identity.as_str()),
+				"commander runtime must use a distinct restricted login"
+			);
+			let member: bool = sqlx::query_scalar("SELECT pg_catalog.pg_has_role($1,$2,'MEMBER')")
+				.bind(&identity)
+				.bind(bound)
+				.fetch_one(&mut *tx)
+				.await?;
+			ensure!(member, "login lacks bound commander capability");
+			audit_capability(&mut tx, &identity, cap, &roles).await?;
+		}
+		if !value["active_generation"].is_null() {
+			edda_commander::require_supported_versions(
+				u32::try_from(
+					value["active_parser_version"]
+						.as_u64()
+						.context("missing active parser version")?,
+				)?,
+				u32::try_from(
+					value["active_reducer_version"]
+						.as_u64()
+						.context("missing active reducer version")?,
+				)?,
+			)?;
+		}
+		let _ = value
+			.get("profile_id")
+			.context("commander profile identity missing")?;
+		Ok::<_, anyhow::Error>(value)
+	}
+	.await;
+	match result {
+		Ok(value) => {
+			tx.commit().await?;
+			Ok(value)
+		}
+		Err(error) => {
+			tx.rollback().await?;
+			Err(error)
+		}
+	}
 }

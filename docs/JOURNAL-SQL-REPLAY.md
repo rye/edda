@@ -209,3 +209,47 @@ All ten SQL API process cases, strict SQL test-target Clippy and architecture
 checks pass. All 33 collector local/process/TLS cases also pass; logs:
 `sql-collector-regression-2026-10-31.log` and
 `collector-final-regression-2026-10-31.log` in the same results directory.
+
+## Recovery of actual collector history
+
+The combined variant extends that actual collector proof with the same audited
+format4 capture, closed quarantine restore and explicit physical rebind used by
+the earlier recovery harness:
+
+```sh
+cargo build --offline -p edda-collector --bin edda-collector
+cargo test --offline -p edda-ingest-api --test sql_process \
+  history_replay::collector::actual_collector_history_survives_backup_restore_rebind_and_one_delta \
+  -- --ignored --exact --nocapture
+```
+
+The existing explicit absolute copied-source/report options apply. Default input
+remains synthetic. During source-fidelity validation the harness retains only
+bounded transport identity metadata, not another raw-content history. Recovery
+receives the real collector's verified file/event IDs and offsets, so exact
+checkpoint/raw restoration includes its original transport identities and body
+receipts. Capacity must leave room for one generated proof record; no profile
+limit is raised to admit it.
+
+After the API and collector stop, the fixture grants CONNECT to its three
+already enrolled source services and explicitly authorizes their source-only
+capture. Source ACLs must be identical before and after backup. Restore must
+retain exact raw bytes/checkpoint, ten inert roles, closed PUBLIC/role CONNECT,
+no copied service logins and durable quarantine. Explicit rebind then permits
+one generated material collection through an owned target writer. Closing and
+reopening that SQL session and ticking again must preserve exactly one delta.
+No target API or service is started. This verifies the composed path without
+implementing stream handover, credentials/deployment, disk pressure, Windows or
+independent game inventory validation.
+
+The composed synthetic and 33,369-record copied-source variants pass. The copied
+run preserves all 131 source artifacts, the 709,620-byte checkpoint and original
+collector receipts/identities through restore/rebind. It verifies three excluded
+source CONNECT grants with unchanged source database ACL, ten closed target
+roles, no copied service logins, no activation and one exactly-once generated
+delta. Elapsed time was 313.600 seconds under concurrent work, not a benchmark.
+Private evidence:
+`.edda/results/journal-sql-collector-full-recovery-2026-10-31.json` and matching
+`.log`. All eleven SQL API process regressions, architecture checks and strict
+SQL test-target Clippy pass; regression log:
+`.edda/results/sql-collector-full-recovery-regression-2026-10-31.log`.

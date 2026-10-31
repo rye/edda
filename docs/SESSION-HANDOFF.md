@@ -161,6 +161,22 @@ Evidence: `.edda/results/journal-sql-actual-collector-2026-10-31.json` and match
 validate game counts, combine backup with collector capture, benchmark resource
 pressure or implement handover/platform acceptance.
 
+The combined actual-collector recovery variant now passes the complete 33,369-
+record chain through audited format4 backup, closed restore, explicit physical
+rebind and one generated collection applied once across SQL-session reopen.
+All 131 artifacts, the 709,620-byte checkpoint, original body receipts and actual
+collector transport identities survive unchanged. Source database ACL equality,
+three source-only CONNECT exclusions, ten inert target roles, no copied logins
+and no service activation are verified. Default synthetic recovery and all eleven
+SQL API process cases pass, along with architecture and strict scoped Clippy.
+The copied run elapsed 313.600 seconds under concurrent work, not a benchmark.
+Evidence: `.edda/results/journal-sql-collector-full-recovery-2026-10-31.json`
+and matching `.log`, plus
+`sql-collector-full-recovery-regression-2026-10-31.log`. This supersedes the
+standalone variant's missing combined-backup limitation above. Source loss/
+handover, measured combined pressure, database/OS credentials and target-platform
+acceptance remain open.
+
 Next substantial work remains explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined

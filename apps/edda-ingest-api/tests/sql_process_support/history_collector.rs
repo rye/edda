@@ -7,8 +7,12 @@ struct SourceProof {
     source_file: String,
 }
 
-fn archive(f: &Fixture, expected: &[SourceProof]) -> Result<BTreeMap<String, String>> {
+fn archive(
+    f: &Fixture,
+    expected: &[SourceProof],
+) -> Result<(BTreeMap<String, String>, Vec<Proof>)> {
     let mut seen = vec![false; expected.len()];
+    let mut transport: Vec<Option<Proof>> = (0..expected.len()).map(|_| None).collect();
     let mut identities = BTreeMap::new();
     let mut artifacts = BTreeMap::new();
     let mut bytes = 0u64;
@@ -46,6 +50,11 @@ fn archive(f: &Fixture, expected: &[SourceProof]) -> Result<BTreeMap<String, Str
                 "one unchanged source acquired multiple file identities"
             );
             seen[index] = true;
+            transport[index] = Some(Proof {
+                event_id: record.event_id,
+                file_id: record.file_id,
+                offset: record.byte_offset,
+            });
         }
         artifacts.insert(key, format!("{:x}", Sha256::digest(&raw)));
     }
@@ -58,7 +67,13 @@ fn archive(f: &Fixture, expected: &[SourceProof]) -> Result<BTreeMap<String, Str
         distinct.len() == identities.len(),
         "different sources share a file identity"
     );
-    Ok(artifacts)
+    Ok((
+        artifacts,
+        transport
+            .into_iter()
+            .map(|proof| proof.context("missing transport identity"))
+            .collect::<Result<_>>()?,
+    ))
 }
 
 async fn binary() -> Result<PathBuf> {
@@ -137,10 +152,16 @@ async fn collect(f: &Fixture, source: &Path, binary: &Path, run: usize) -> Resul
 #[tokio::test]
 #[ignore = "actual collector and isolated SQL API history proof; build collector first; optional explicit EDDA_SQL_REPLAY_JOURNAL_DIR"]
 async fn actual_collector_preserves_history_and_restart_never_reuploads() -> Result<()> {
-    tokio::time::timeout(Duration::from_secs(600), run()).await??;
+    tokio::time::timeout(Duration::from_secs(600), run(false)).await??;
     Ok(())
 }
-async fn run() -> Result<()> {
+#[tokio::test]
+#[ignore = "actual collector SQL history plus audited backup, closed restore, physical rebind and one resumed delta; build collector first"]
+async fn actual_collector_history_survives_backup_restore_rebind_and_one_delta() -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(600), run(true)).await??;
+    Ok(())
+}
+async fn run(with_recovery: bool) -> Result<()> {
     let started = Instant::now();
     let binary = binary().await?;
     let mut f = Fixture::with_collector_history(RECORDS, ARTIFACTS, 1024, 256, true).await?;
@@ -183,6 +204,10 @@ async fn run() -> Result<()> {
         }
     }
     ensure!(!expected.is_empty());
+    ensure!(
+        !with_recovery || expected.len() < RECORDS as usize,
+        "recovery proof requires capacity for one generated record"
+    );
     encode_checkpoint(&baseline, &profile.checkpoint)?;
     println!(
         "actual collector preflight: {} complete records",
@@ -211,7 +236,7 @@ async fn run() -> Result<()> {
         "actual collector SQL projection differs from ordered source replay"
     );
     let checkpoint = encode_checkpoint(&context.projection, &profile.checkpoint)?;
-    let artifacts = archive(&f, &expected)?;
+    let (artifacts, transport) = archive(&f, &expected)?;
     let indexed: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_commander.raw_index")
         .fetch_one(&mut f.admin)
         .await?;
@@ -233,7 +258,7 @@ async fn run() -> Result<()> {
         "collector restart attempted acknowledged-input upload"
     );
     ensure!(
-        archive(&f, &expected)? == artifacts,
+        archive(&f, &expected)?.0 == artifacts,
         "collector restart rewrote raw artifacts"
     );
     let store = edda_collector::Store::open_existing(&f.root.join("collector"))?;
@@ -256,14 +281,25 @@ async fn run() -> Result<()> {
         "collector modified source history"
     );
     f.stop(true).await?;
+    let recovered = if with_recovery {
+        Some(recovery::verify(&mut f, &profile, &transport, &context.projection).await?)
+    } else {
+        None
+    };
     f.cluster.assert_storage_bound()?;
-    let report = json!({"schema_version":1,"status":"passed","complete_records":expected.len(),"files":history.paths.len(),
+    let mut report = json!({"schema_version":1,"status":"passed","complete_records":expected.len(),"files":history.paths.len(),
         "source_bytes":history.source_bytes,"partial_tail_bytes":history.partial_tail_bytes,"archive_artifacts":artifacts.len(),
         "checkpoint_bytes":checkpoint.len(),"raw_source_fidelity_verified":true,"collector_restart_reupload":false,
         "sql_api_crash_restart_verified":true,"collector_stream_initialized_once":true,"max_spool_bytes":2097152,
         "parser_version":3,"malformed_events":baseline.malformed_events,"unknown_events":baseline.unknown_events,
         "elapsed_seconds":started.elapsed().as_secs_f64(),
         "scope":"Actual collector capture/delivery and isolated SQL API. No live service, independent game count validation, handover, backup, throughput or Windows claim."});
+    if let Some(recovered) = recovered {
+        report["backup_restore"] = recovered;
+        report["scope"] = json!(
+            "Actual collector, isolated SQL API, audited backup/closed restore/rebind and one generated delta. No live service, independent game count validation, handover, service activation, throughput or Windows claim."
+        );
+    }
     if let Some(path) = std::env::var_os("EDDA_SQL_REPLAY_REPORT") {
         let path = PathBuf::from(path);
         ensure!(path.is_absolute(), "report path must be absolute");

@@ -50,12 +50,12 @@ impl Projection {
             .unwrap_or_default()
     }
 
-    fn warn(&mut self, code: &str) {
+    pub(crate) fn warn(&mut self, code: &str) {
         if !self.warnings.iter().any(|x| x == code) {
             self.warnings.push(code.into());
         }
     }
-    fn invalidate_inventory(&mut self, code: &str) {
+    pub(crate) fn invalidate_inventory(&mut self, code: &str) {
         for category in ["Raw", "Manufactured", "Encoded"] {
             self.inventory_complete.insert(category.into(), false);
         }
@@ -68,7 +68,7 @@ impl Projection {
     }
 
     pub fn apply_parsed(&mut self, v: &Value, stored: &StoredRecord) -> &'static str {
-        if self.parser_version == crate::CORRECTED_PARSER_VERSION
+        if self.parser_version >= crate::CORRECTED_PARSER_VERSION
             && v.get("timestamp").is_some_and(|time| {
                 !time
                     .as_str()
@@ -95,6 +95,11 @@ impl Projection {
         };
         self.exploration.apply(v, stored.record.sequence);
         self.body_context.apply(v, stored.record.sequence);
+        if self.parser_version == crate::EXPANDED_PARSER_VERSION
+            && let Some(disposition) = self.apply_expanded_event(event, v, stored)
+        {
+            return disposition;
+        }
         match event {
             "Location" | "FSDJump" | "CarrierJump" => {
                 let pos = v
@@ -141,7 +146,7 @@ impl Projection {
                         self.material_inventory.insert(category.into(), counts);
                         self.inventory_complete.insert(category.into(), complete);
                         self.inventory_event(category, InventoryEventKind::Materials, v, stored);
-                    } else if self.parser_version == crate::CORRECTED_PARSER_VERSION
+                    } else if self.parser_version >= crate::CORRECTED_PARSER_VERSION
                         && v.get(category).is_some()
                     {
                         self.inventory_complete.insert(category.into(), false);
@@ -213,7 +218,7 @@ impl Projection {
             }
         }
     }
-    fn inventory_event(
+    pub(crate) fn inventory_event(
         &mut self,
         category: &str,
         event_kind: InventoryEventKind,
@@ -234,7 +239,7 @@ impl Projection {
                 },
             );
     }
-    fn delta(&mut self, category: &str, name: &str, count: u64, add: bool) {
+    pub(crate) fn delta(&mut self, category: &str, name: &str, count: u64, add: bool) {
         if !self.inventory_complete.contains_key(category) {
             self.inventory_complete.insert(category.into(), false);
         }
@@ -253,7 +258,7 @@ impl Projection {
         }
     }
 }
-fn canonical_category(s: &str) -> Option<&'static str> {
+pub(crate) fn canonical_category(s: &str) -> Option<&'static str> {
     match s.to_ascii_lowercase().as_str() {
         "raw" => Some("Raw"),
         "manufactured" => Some("Manufactured"),
@@ -269,7 +274,7 @@ fn trade_part(v: Option<&Value>) -> Option<(&'static str, &str, u64)> {
         v.get("Quantity")?.as_u64()?,
     ))
 }
-fn timestamp(v: &Value) -> Option<String> {
+pub(crate) fn timestamp(v: &Value) -> Option<String> {
     v.get("timestamp")
         .and_then(Value::as_str)
         .map(str::to_owned)

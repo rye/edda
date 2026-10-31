@@ -1,4 +1,4 @@
-//! Additive, versioned evidence; count semantics and replay versions stay unchanged.
+//! Versioned category evidence. New transaction kinds are emitted only by parser v3.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -8,6 +8,9 @@ pub enum InventoryEventKind {
     MaterialCollected,
     MaterialDiscarded,
     MaterialTrade,
+    EngineerCraft,
+    Synthesis,
+    MissionCompleted,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

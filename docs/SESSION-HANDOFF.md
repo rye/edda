@@ -235,6 +235,21 @@ explicitly listed as unsupported in `COMPANION-FILES.md`; the next loop must
 handle its separate authority explicitly while preserving quiescence, bounds,
 raw history and closed restore. Do not silently discard latest-file data.
 
+Companion recovery audit notes: `CompanionSnapshot` is a version1 opaque JSON
+object/content hash with collector/name/capture time; the stored envelope also
+has original `received_at_unix` and `retention=latest_observed_version`. The API
+caps the authority at 64 safe JSON basenames and its loader caps each stored file
+at the 4 MiB transport ceiling. Both runtime `backup/files.rs` and commander
+`backup.rs` currently reject the directory. The planned versioned bundle change
+must preserve exact envelope bytes/clocks, bind scope to archive enrollment/
+configured profile, include companion files in existing composite backup byte/
+file bounds, refuse unfinished `.incoming`/links/invalid payloads and retain
+closed quarantine/rebind semantics. The raw Commander snapshot remains journal-
+only; companion preservation needs its own explicit manifest summary. Earlier
+bundle encodings must remain unchanged when that authority is absent. The empty
+directory created by API startup must also round-trip without silently dropping
+nonempty snapshots. Re-run the failing synthetic recovery before accepting a fix.
+
 Next substantial work remains explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined

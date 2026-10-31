@@ -1,6 +1,8 @@
 //! Explicit copied-history acceptance. The ordinary opt-in process lane uses
 //! synthetic input; private source paths are selected only by an explicit env var.
 use super::*;
+#[path = "history_recovery.rs"]
+mod recovery;
 use edda_journal_archive::{DecodeMode, MAX_ARTIFACT_BYTES, decode_batch, read_bytes};
 use edda_journal_protocol::{MAX_BATCH_BYTES, MAX_BATCH_RECORDS, MAX_RECORD_BYTES};
 use sha2::{Digest, Sha256};
@@ -205,14 +207,17 @@ struct Proof {
     offset: u64,
 }
 fn verify_archive(f: &Fixture, expected: &[Proof]) -> Result<BTreeMap<String, String>> {
+    verify_archive_at(&f.raw, expected)
+}
+fn verify_archive_at(root: &Path, expected: &[Proof]) -> Result<BTreeMap<String, String>> {
     ensure!(
-        fs::read_dir(f.raw.join("records"))?.next().is_none(),
+        fs::read_dir(root.join("records"))?.next().is_none(),
         "unexpected legacy raw artifact"
     );
     let mut seen = vec![false; expected.len()];
     let mut artifacts = BTreeMap::new();
     let mut bytes = 0u64;
-    for entry in fs::read_dir(f.raw.join("batches"))? {
+    for entry in fs::read_dir(root.join("batches"))? {
         let entry = entry?;
         ensure!(entry.file_type()?.is_file(), "nonregular raw artifact");
         let key = entry
@@ -286,10 +291,16 @@ fn synthetic_sources(root: &Path) -> Result<PathBuf> {
 #[tokio::test]
 #[ignore = "owned SQL/HTTP history replay; optional EDDA_SQL_REPLAY_JOURNAL_DIR selects private copied input explicitly"]
 async fn bounded_history_replay_preserves_raw_and_full_checkpoint_through_crash() -> Result<()> {
-    tokio::time::timeout(Duration::from_secs(600), history_replay()).await??;
+    tokio::time::timeout(Duration::from_secs(600), history_replay(false)).await??;
     Ok(())
 }
-async fn history_replay() -> Result<()> {
+#[tokio::test]
+#[ignore = "owned SQL/HTTP history replay, real backup/quarantined restore/rebind and post-restore delta; optional explicit copied source"]
+async fn bounded_history_backup_restore_preserves_checkpoint_and_resumes_once() -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(600), history_replay(true)).await??;
+    Ok(())
+}
+async fn history_replay(with_recovery: bool) -> Result<()> {
     let started = Instant::now();
     let mut f = Fixture::with_history_capacity(RECORDS, ARTIFACTS, 1024, 256).await?;
     let synthetic = std::env::var_os("EDDA_SQL_REPLAY_JOURNAL_DIR").is_none();
@@ -339,6 +350,10 @@ async fn history_replay() -> Result<()> {
         }
     }
     ensure!(!expected.is_empty(), "source has no complete records");
+    ensure!(
+        !with_recovery || baseline.processed_through < u64::from(RECORDS),
+        "backup/recovery proof requires capacity for one post-restore record"
+    );
     let source_replay_checkpoint_bytes = encode_checkpoint(&baseline, &profile.checkpoint)?.len();
     if synthetic {
         ensure!(
@@ -461,6 +476,11 @@ async fn history_replay() -> Result<()> {
         "restart or retry changed raw artifacts"
     );
     f.stop(true).await?;
+    let recovered = if with_recovery {
+        Some(recovery::verify(&mut f, &profile, &expected, &actual.projection).await?)
+    } else {
+        None
+    };
     let mut recheck = History::open(&source)?;
     while recheck.next_record()?.is_some() {}
     ensure!(
@@ -469,14 +489,19 @@ async fn history_replay() -> Result<()> {
     );
     f.cluster.assert_storage_bound()?;
     let report = json!({"schema_version":2,"status":"passed","parser_version":3,
-        "files":preflight.paths.len(),"complete_records":baseline.processed_through,
-        "source_bytes":preflight.source_bytes,"partial_tail_bytes":preflight.partial_tail_bytes,
-        "checkpoint_bytes":checkpoint_bytes,"archive_artifacts":archive.len(),
-        "source_replay_checkpoint_bytes":source_replay_checkpoint_bytes,
-        "unknown_events":baseline.unknown_events,"malformed_events":baseline.malformed_events,
-        "inventory_complete":baseline.inventory_complete,"mid_replay_crash_exercised":crashed,
-        "elapsed_seconds":started.elapsed().as_secs_f64(),
-        "scope":"Isolated SQL/HTTP source replay and checkpoint parity; no collector, backup/restore, independent game count validation or throughput claim."});
+    "files":preflight.paths.len(),"complete_records":baseline.processed_through,
+    "source_bytes":preflight.source_bytes,"partial_tail_bytes":preflight.partial_tail_bytes,
+    "checkpoint_bytes":checkpoint_bytes,"archive_artifacts":archive.len(),
+    "source_replay_checkpoint_bytes":source_replay_checkpoint_bytes,
+    "unknown_events":baseline.unknown_events,"malformed_events":baseline.malformed_events,
+    "inventory_complete":baseline.inventory_complete,"mid_replay_crash_exercised":crashed,
+    "backup_restore":recovered,
+    "elapsed_seconds":started.elapsed().as_secs_f64(),
+    "scope": if with_recovery {
+        "Isolated SQL/HTTP replay, offline backup/quarantined restore/rebind and one generated post-restore record. No collector, service activation, independent game count validation or throughput claim."
+    } else {
+        "Isolated SQL/HTTP source replay and checkpoint parity; no collector, backup/restore, independent game count validation or throughput claim."
+    }});
     if let Some(path) = std::env::var_os("EDDA_SQL_REPLAY_REPORT") {
         ensure!(
             Path::new(&path).is_absolute(),

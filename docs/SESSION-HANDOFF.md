@@ -73,7 +73,17 @@ explicit acceptance cases ignored); all eight SQL API process cases, and the
 final five MCP protocol regressions/scoped Clippy, pass. See
 [private freshness](PRIVATE-FRESHNESS.md) for policy semantics and evidence.
 
-Next substantial work remains full-history SQL backup/restore, explicit
+The full copied-history recovery slice now passes all 33,369 records through
+real backup, closed quarantine restore and explicit physical rebind. Checkpoint
+bytes (709,620), original body receipts and all 131 raw artifacts are unchanged.
+All ten target roles remain NOLOGIN without CONNECT, PUBLIC is closed, no service
+login is copied, and no API is activated. One generated post-restore collection
+applies once across a physical SQL-session reopen/tick; source journals and raw
+history stay unchanged. The default synthetic variant passes as well. See
+[SQL recovery evidence](JOURNAL-SQL-REPLAY.md), including the private aggregate
+report `.edda/results/journal-sql-backup-recovery-2026-10-31.json`.
+
+Next substantial work remains explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined
 resource/storage pressure. Keep the separate public catalog/ingestion remaining

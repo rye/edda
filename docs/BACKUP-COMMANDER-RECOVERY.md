@@ -71,3 +71,10 @@ databases and owned private archives; no live data or service is changed.
 ```text
 cargo test -p edda-runtime --test backup_commander -- --include-ignored
 ```
+
+The [full copied-history SQL recovery harness](JOURNAL-SQL-REPLAY.md) now also
+passes 33,369 actual copied records through backup, closed quarantine restore,
+physical rebind and one generated post-restore delta. Exact checkpoint bytes
+(including body receipts), every raw artifact and all ten inert target roles are
+verified. This does not remove the explicit service-CONNECT refusal or establish
+million-record, pressure, Windows or power-loss acceptance.

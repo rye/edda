@@ -1,0 +1,255 @@
+//! Reuses real operator recovery with unchanged guards; no target service LOGIN
+//! is created, no CONNECT is opened and no API is started after restore.
+use super::*;
+use edda_runtime::{
+    RoleSet,
+    backup::{BackupLimits, BackupOptions, LocalTools, RestoreOptions},
+};
+
+fn tools(cluster: &IsolatedPostgres) -> LocalTools {
+    LocalTools {
+        bin_dir: cluster.bin_dir().into(),
+        socket_dir: cluster.socket_dir(),
+        same_host_untunneled_unix_socket: true,
+    }
+}
+async fn closed_roles(db: &mut PgConnection, names: &[String]) -> Result<()> {
+    for role in names {
+        let inert:bool=sqlx::query_scalar("SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls AND NOT pg_catalog.has_database_privilege(rolname,pg_catalog.current_database(),'CONNECT') FROM pg_catalog.pg_roles WHERE rolname=$1")
+            .bind(role).fetch_one(&mut *db).await?;
+        ensure!(
+            inert,
+            "restored capability became an active login or gained CONNECT"
+        );
+    }
+    let public_connect:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_database d CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(d.datacl,pg_catalog.acldefault('d',d.datdba))) a WHERE d.datname=pg_catalog.current_database() AND a.grantee=0 AND a.privilege_type='CONNECT')")
+        .fetch_one(db).await?;
+    ensure!(!public_connect, "restored PUBLIC obtained CONNECT");
+    Ok(())
+}
+
+pub(super) async fn verify(
+    f: &mut Fixture,
+    profile: &CommanderProfile,
+    expected: &[Proof],
+    source: &Projection,
+) -> Result<Value> {
+    ensure!(
+        f.child.is_none(),
+        "backup proof requires its owned API stopped"
+    );
+    // Install only the empty public operator foundation required by the real
+    // backup contract. Do not alter enrollment, private roles or service ACLs.
+    edda_runtime::migrate(&mut f.admin).await?;
+    let public = RoleSet::with_prefix(&format!("{}_pub", f.database.name()));
+    edda_runtime::configure_roles(&mut f.admin, &public).await?;
+    let commander = CommanderRoles::with_prefix(f.database.name());
+    let roles: Vec<_> = public
+        .names()
+        .into_iter()
+        .chain(commander.names().map(str::to_owned))
+        .collect();
+    let original_checkpoint = encode_checkpoint(source, &profile.checkpoint)?;
+    let original_archive = verify_archive(f, expected)?;
+    let source_authority = fs::read(f.raw.join(".commander-authority"))?;
+    let bundle = f.root.join("history-backup");
+    let limits = BackupLimits::default();
+    println!("SQL history recovery: capturing quiesced backup");
+    let captured = edda_runtime::backup::backup(
+        &mut f.admin,
+        &BackupOptions {
+            local: tools(&f.cluster),
+            archive_dir: f.raw.clone(),
+            output_dir: bundle.clone(),
+            limits: limits.clone(),
+        },
+    )
+    .await?;
+    ensure!(
+        captured["activated"] == false && captured["raw_records"] == expected.len() as u64,
+        "backup did not capture the complete source prefix"
+    );
+    let manifest: Value = serde_json::from_slice(&fs::read(bundle.join("manifest.json"))?)?;
+    let backup_id = manifest["backup_id"].as_str().context("backup id absent")?;
+    ensure!(
+        manifest["commander"]["indexed_records"] == expected.len() as u64,
+        "backup manifest raw count differs from source"
+    );
+    let target = IsolatedPostgres::start().await?;
+    let database = target.create_database().await?;
+    let mut db = database.connect().await?;
+    let restored = target.root().join("restored-history");
+    println!("SQL history recovery: restoring into closed quarantine");
+    let result = edda_runtime::backup::restore(
+        &mut db,
+        &RestoreOptions {
+            local: tools(&target),
+            bundle_dir: bundle,
+            archive_dir: restored.clone(),
+            limits,
+        },
+    )
+    .await?;
+    ensure!(
+        result["status"] == "restored_commander_quarantined"
+            && result["quarantine_marker_retained"] == true
+            && result["activated"] == false
+            && result["service_connect_open"] == false,
+        "restore failed to retain closed quarantine"
+    );
+    let quarantine = format!("edda-restore-v1:{backup_id}\n").into_bytes();
+    ensure!(
+        fs::read(restored.join(".restore-incomplete"))? == quarantine
+            && fs::read(restored.join(".commander-authority"))? == source_authority,
+        "restore changed the expected authority or quarantine marker"
+    );
+    ensure!(
+        read_profile(&mut db).await? == *profile,
+        "restore changed immutable profile"
+    );
+    let context = read_runtime_context(&mut db, &profile.checkpoint)
+        .await?
+        .context("restored checkpoint absent")?;
+    ensure!(
+        context.received_through == source.processed_through
+            && !context.transport_gap
+            && encode_checkpoint(&context.projection, &profile.checkpoint)? == original_checkpoint,
+        "restore changed complete checkpoint bytes or original receipts"
+    );
+    ensure!(
+        verify_archive_at(&restored, expected)? == original_archive,
+        "restore changed raw artifacts"
+    );
+    closed_roles(&mut db, &roles).await?;
+    for login in [&f.writer_login, &f.reader_login, &f.interest_login] {
+        let copied: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=$1)")
+                .bind(login)
+                .fetch_one(&mut db)
+                .await?;
+        ensure!(!copied, "restore copied a service LOGIN");
+    }
+    ensure!(
+        OnlineArchive::open(&mut db, &restored, &f.authority)
+            .await
+            .is_err(),
+        "copied authority opened while quarantined"
+    );
+    let rebind_limits = RebindLimits {
+        max_files: ARTIFACTS,
+        max_records: RECORDS,
+        max_archive_bytes: 100663296,
+        max_seconds: 60,
+    };
+    println!("SQL history recovery: explicitly rebinding verified physical authority");
+    let rebound = edda_runtime::rebind_commander_physical(
+        &mut db,
+        &restored,
+        &f.authority,
+        &quarantine,
+        &rebind_limits,
+    )
+    .await?;
+    ensure!(
+        rebound.quarantine_cleared
+            && !rebound.services_activated
+            && rebound.authority.authority_id != f.authority.authority_id
+            && rebound.authority.generation_id != f.authority.generation_id,
+        "rebind failed to rotate authority without service activation"
+    );
+    let context = read_runtime_context(&mut db, &profile.checkpoint)
+        .await?
+        .context("rebound checkpoint absent")?;
+    ensure!(
+        encode_checkpoint(&context.projection, &profile.checkpoint)? == original_checkpoint,
+        "rebind replayed or changed retained evidence"
+    );
+    closed_roles(&mut db, &roles).await?;
+    ensure!(
+        verify_archive_at(&restored, expected)? == original_archive,
+        "rebind changed raw artifacts"
+    );
+    let (name, before) = source
+        .material_inventory
+        .get("Raw")
+        .and_then(|items| items.iter().find(|(_, count)| **count < u64::MAX))
+        .map(|(name, count)| (name.clone(), *count))
+        .unwrap_or(("sqlrecoveryproof".into(), 0));
+    let event = json!({"event":"MaterialCollected","Category":"Raw","Name":name,"Count":1});
+    let sequence = source.processed_through + 1;
+    let raw_line = format!("{event}\n");
+    let file_id = "post-restore-synthetic-proof".to_owned();
+    let stored = StoredRecord {
+        record: JournalRecord {
+            sequence,
+            event_id: event_id(&file_id, 0, &raw_line),
+            file_id,
+            byte_offset: 0,
+            raw_line,
+        },
+        received_at_unix: 123,
+    };
+    let mut after = source.clone();
+    after.apply_parsed(&event, &stored);
+    after.processed_through = sequence;
+    ensure!(
+        after.material_inventory["Raw"][&name] == before + 1,
+        "post-restore proof has no spare material capacity"
+    );
+    let expected_checkpoint = encode_checkpoint(&after, &profile.checkpoint)?;
+    let online = OnlineArchive::open(&mut db, &restored, &rebound.authority).await?;
+    online
+        .append(&mut db, std::slice::from_ref(&stored))
+        .await?;
+    online.tick(&mut db).await?;
+    online.close(&mut db).await?;
+    db.close().await?;
+    let mut db = database.connect().await?;
+    let online = OnlineArchive::open(&mut db, &restored, &rebound.authority).await?;
+    online.tick(&mut db).await?;
+    let context = read_runtime_context(&mut db, &profile.checkpoint)
+        .await?
+        .context("resumed checkpoint absent")?;
+    ensure!(
+        context.received_through == sequence
+            && !context.transport_gap
+            && encode_checkpoint(&context.projection, &profile.checkpoint)? == expected_checkpoint,
+        "reopen/tick lost or reapplied the new delta"
+    );
+    online.close(&mut db).await?;
+    closed_roles(&mut db, &roles).await?;
+    let mut proofs: Vec<_> = expected
+        .iter()
+        .map(|proof| Proof {
+            event_id: proof.event_id.clone(),
+            file_id: proof.file_id.clone(),
+            offset: proof.offset,
+        })
+        .collect();
+    proofs.push(Proof {
+        event_id: stored.record.event_id,
+        file_id: stored.record.file_id,
+        offset: 0,
+    });
+    let extended = verify_archive_at(&restored, &proofs)?;
+    ensure!(
+        extended.len() == original_archive.len() + 1
+            && original_archive
+                .iter()
+                .all(|(key, hash)| extended.get(key) == Some(hash)),
+        "new receipt changed pre-restore raw history"
+    );
+    ensure!(
+        verify_archive(f, expected)? == original_archive,
+        "recovery changed source raw history"
+    );
+    target.assert_storage_bound()?;
+    f.cluster.assert_storage_bound()?;
+    Ok(
+        json!({"status":"verified","restored_records":source.processed_through,
+        "checkpoint_bytes_preserved":true,"raw_artifacts_preserved":true,
+        "closed_target_roles":roles.len(),"service_logins_copied":false,
+        "quarantine_verified":true,"explicit_physical_rebind_verified":true,
+        "post_restore_synthetic_delta_applied_once":true,"services_activated":false}),
+    )
+}

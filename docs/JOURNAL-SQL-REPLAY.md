@@ -91,3 +91,57 @@ process, full-history backup/restore, Windows, million-record scale or physical
 quotas. Checkpoint parity uses the same versioned reducer; it does not explain
 the nine independent snapshot discrepancies from the
 [inventory audit](JOURNAL-INVENTORY-AUDIT.md). No live service was activated.
+
+## Full-history backup/restore and resumed delta
+
+A second explicit process test extends the same replay with the real offline
+backup, quarantined restore and physical-rebind workflows:
+
+```sh
+cargo test --offline -p edda-ingest-api --test sql_process \
+  history_replay::bounded_history_backup_restore_preserves_checkpoint_and_resumes_once \
+  -- --ignored --exact --nocapture
+```
+
+The same absolute `EDDA_SQL_REPLAY_JOURNAL_DIR` and exclusive private report
+options select copied input. The default remains synthetic. The recovery variant
+requires room for one additional record within the existing 100,000-record
+profile; it never raises capacity to admit that generated proof record. The
+source API is stopped before capture. The fixture installs only an empty public
+operator foundation, with public capability names distinct from private service
+logins, as required by the backup contract. It does not repair or relax source
+ACLs; explicit unrelated service CONNECT grants remain refused.
+
+Recovery checks exact checkpoint bytes, including every original body/inventory
+receipt, and exact artifact hashes/record identities. Restore must retain its
+exact quarantine marker and original authority. Every one of the ten bound
+public/private roles must be NOLOGIN without CONNECT, PUBLIC must lack CONNECT,
+and none of the three service logins may be copied. Online opening while
+quarantined is refused. Explicit physical rebind must rotate authority/generation
+without changing checkpoint bytes or raw history, opening CONNECT or starting
+services.
+
+The operator then appends one generated material collection only in the owned
+restored authority. Closing/reopening the physical SQL session and ticking again
+must preserve the expected single delta and exact full checkpoint. The original
+raw artifacts remain unchanged; exactly one new artifact accounts for the new
+record. The source authority and copied input stay unchanged. No restored API
+is activated, and no source identity is merged into a different collector stream.
+
+The 36-file / 33,369-record copied history passed this complete path with its
+709,620-byte durable checkpoint and 131 original artifacts. The report records
+10 closed target roles, exact checkpoint/raw preservation, verified quarantine,
+explicit rebind and exactly-once post-restore collection. Elapsed time was
+213.111 seconds under concurrent work, not a controlled benchmark. Private
+report: `.edda/results/journal-sql-backup-recovery-2026-10-31.json`, with the matching
+`.log`. The default synthetic recovery proof also passes.
+
+This extends representative copied-history recovery evidence within unchanged
+backup/rebind/fixture limits. Million-record scale, WAL/temp/backup pressure,
+Windows/power-loss, credential deployment and explicit stream handover remain
+open. It does not explain the inventory audit discrepancies or authorize any
+live restore.
+
+All nine owned SQL API process cases and strict test-target Clippy pass with
+the recovery variant. Regression log:
+`.edda/results/sql-history-recovery-process-2026-10-31.log`.

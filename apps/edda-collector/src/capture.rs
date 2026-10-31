@@ -74,8 +74,19 @@ impl Store {
                 .context("journal filename is not UTF-8")?
                 .to_owned();
             let mut file = File::open(&path).context("cannot open journal")?;
+            let length = file.metadata()?.len();
+            if let Some(cp) = self.state.files.get_mut(&name)
+                && length < cp.offset
+            {
+                // A temporarily empty/partial rewrite must not erase evidence
+                // of truncation if it regrows before the next scan or restart.
+                cp.observe_replacement();
+            }
             let first = read_line(&mut file)?;
             if first.is_empty() || !first.ends_with(b"\n") {
+                if let Some(cp) = self.state.files.get_mut(&name) {
+                    cp.observe_replacement();
+                }
                 continue;
             }
             let first_digest = digest(&first);
@@ -84,22 +95,34 @@ impl Store {
                 .as_ref()
                 .is_some_and(|cp| cp.source_unavailability_observed);
             if let Some(cp) = &checkpoint {
-                let changed =
-                    if cp.offset > file.metadata()?.len() || cp.first_line_digest != first_digest {
-                        true
-                    } else if cp.offset > 0 {
-                        file.seek(SeekFrom::Start(cp.last_start))?;
-                        digest(&read_line(&mut file)?) != cp.last_digest
-                    } else {
-                        false
-                    };
+                let changed = if cp.replacement_pending
+                    || cp.offset > length
+                    || cp.first_line_digest != first_digest
+                {
+                    true
+                } else if cp.offset > 0 {
+                    file.seek(SeekFrom::Start(cp.last_start))?;
+                    digest(&read_line(&mut file)?) != cp.last_digest
+                } else {
+                    false
+                };
                 if changed {
+                    self.state
+                        .files
+                        .get_mut(&name)
+                        .expect("checkpoint was just read")
+                        .observe_replacement();
                     eprintln!(
                         "journal replacement/truncation detected; preserving pending records and starting a new file generation"
                     );
                     checkpoint = None;
                 }
             }
+            let replacement_observed = self
+                .state
+                .files
+                .get(&name)
+                .is_some_and(|cp| cp.replacement_observed);
             let mut cp = checkpoint.unwrap_or_else(|| {
                 let mut hash = Sha256::new();
                 hash.update(name.as_bytes());
@@ -114,6 +137,8 @@ impl Store {
                     last_digest: String::new(),
                     source_unavailable: false,
                     source_unavailability_observed,
+                    replacement_pending: false,
+                    replacement_observed,
                 }
             });
             file.seek(SeekFrom::Start(cp.offset))?;

@@ -161,3 +161,30 @@ across missing-source delivery, restart and restored-tail continuation.
 
 Source-health slice verification: all 23 collector tests (16 library and seven
 process/transport tests) and strict all-target collector Clippy passed.
+
+## Replacement observations before complete input
+
+A checkpointed source observed shorter than its saved offset, or without a
+complete first line, now retains a durable `replacement_pending` marker while
+keeping its original cursor, file identity and pending records. Empty and partial
+rewrites do not upload partial bytes or consume transport sequences. Once a
+complete first line is available, the next captured record starts a new file
+generation at offset zero. Its cursor and identity commit atomically with that
+record. This applies even if the file regrew with identical first/last lines
+before restart. Full-spool refusal retains the old cursor and marker until
+capture has capacity; no generation is committed without its raw record.
+
+Status exposes count-only `replacement_pending_checkpoint_files` and
+`checkpoint_files_with_replacement_observed` under `source_health`. The latter
+survives replacement, including replacements detected by first/last line checks.
+Restoring an identical file after an observed truncation still starts a new
+transport generation; no game-semantic deduplication is inferred. Legacy
+checkpoints omit these flags and decode without recorded observations.
+
+This closes an observed-empty/partial rewrite gap, not every possible rewrite:
+a middle-only edit between scans with unchanged length and boundary lines still
+cannot be detected by these bounded checks. Changes entirely between scans and
+concurrent writer races also remain outside a complete continuity proof.
+Tests cover empty/restart/regrowth with equal boundaries, partial rewrite,
+retained pending identities and full-spool retry. All 26 collector tests and
+strict all-target collector Clippy passed for this slice.

@@ -35,6 +35,8 @@ impl Store {
             "source_health": {
                 "unavailable_checkpoint_files": self.state.files.values().filter(|cp| cp.source_unavailable).count(),
                 "checkpoint_files_with_unavailability_observed": self.state.files.values().filter(|cp| cp.source_unavailability_observed).count(),
+                "replacement_pending_checkpoint_files": self.state.files.values().filter(|cp| cp.replacement_pending).count(),
+                "checkpoint_files_with_replacement_observed": self.state.files.values().filter(|cp| cp.replacement_observed).count(),
                 "scope": "Last successful directory scan only; reappearance does not verify uncaptured history. Reconcile source retention separately; zero counts do not certify complete history."
             },
             "retry_action":"resolve server enrollment/conflict first, then explicitly retry the matching report; never reset state or skip records"

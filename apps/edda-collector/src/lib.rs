@@ -92,6 +92,17 @@ struct Checkpoint {
     source_unavailable: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     source_unavailability_observed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    replacement_pending: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    replacement_observed: bool,
+}
+
+impl Checkpoint {
+    fn observe_replacement(&mut self) {
+        self.replacement_pending = true;
+        self.replacement_observed = true;
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -309,6 +320,123 @@ mod tests {
         drop(store);
         let store = f.store();
         assert_eq!(serde_json::to_value(&store.state).unwrap(), before);
+    }
+
+    #[test]
+    fn observed_empty_rewrite_survives_restart_and_regrowth_with_same_boundary_lines() {
+        let f = Fixture::new();
+        fs::write(f.journal(), b"header\nold\nlast\n").unwrap();
+        let mut store = f.store();
+        assert_eq!(store.capture(&f.root.join("journals"), CAP).unwrap(), 3);
+        let original = store.state.pending.clone();
+        let checkpoint = store.state.files.values().next().unwrap().clone();
+        fs::write(f.journal(), b"").unwrap();
+        assert_eq!(store.capture(&f.root.join("journals"), CAP).unwrap(), 0);
+        assert_eq!(
+            store.status()["source_health"]["replacement_pending_checkpoint_files"],
+            1
+        );
+        assert_eq!(
+            store.state.files.values().next().unwrap().file_id,
+            checkpoint.file_id
+        );
+        assert_eq!(
+            store.state.files.values().next().unwrap().offset,
+            checkpoint.offset
+        );
+        drop(store);
+        // Both boundary lines and length are unchanged after regrowth. Only the
+        // durably observed truncation distinguishes this generation.
+        fs::write(f.journal(), b"header\nnew\nlast\n").unwrap();
+        let mut store = f.store();
+        assert_eq!(store.capture(&f.root.join("journals"), CAP).unwrap(), 3);
+        assert_eq!(&store.state.pending[..3], original.as_slice());
+        let replacement = &store.state.pending[3..];
+        assert!(replacement.iter().all(|r| r.file_id != checkpoint.file_id));
+        assert_eq!(replacement[0].byte_offset, 0);
+        assert_eq!(replacement[0].sequence, 4);
+        assert_eq!(replacement[1].raw_line, "new\n");
+        assert_eq!(
+            store.status()["source_health"]["replacement_pending_checkpoint_files"],
+            0
+        );
+        assert_eq!(
+            store.status()["source_health"]["checkpoint_files_with_replacement_observed"],
+            1
+        );
+        drop(store);
+        let mut store = f.store();
+        assert_eq!(store.capture(&f.root.join("journals"), CAP).unwrap(), 0);
+        assert_eq!(store.state.pending.len(), 6);
+    }
+
+    #[test]
+    fn partial_rewrite_waits_for_complete_first_line_without_forgetting_truncation() {
+        let f = Fixture::new();
+        fs::write(f.journal(), b"header\nold\n").unwrap();
+        let mut store = f.store();
+        store.capture(&f.root.join("journals"), CAP).unwrap();
+        let original = store.state.pending.clone();
+        fs::write(f.journal(), b"head").unwrap();
+        assert_eq!(store.capture(&f.root.join("journals"), CAP).unwrap(), 0);
+        drop(store);
+        let mut store = f.store();
+        assert_eq!(
+            store.status()["source_health"]["replacement_pending_checkpoint_files"],
+            1
+        );
+        assert_eq!(store.state.pending, original);
+        fs::write(f.journal(), b"header\nnew\n").unwrap();
+        assert_eq!(store.capture(&f.root.join("journals"), CAP).unwrap(), 2);
+        assert_ne!(store.state.pending[2].file_id, original[0].file_id);
+        assert_eq!(store.state.pending[3].sequence, 4);
+    }
+
+    #[test]
+    fn full_spool_preserves_old_cursor_and_pending_replacement_until_capture_can_commit() {
+        let f = Fixture::new();
+        let line = format!("{}\n", "x".repeat(700 * 1024));
+        fs::write(f.journal(), line.repeat(3)).unwrap();
+        let mut store = f.store();
+        let cap = 2 * 1024 * 1024;
+        assert_eq!(store.capture(&f.root.join("journals"), cap).unwrap(), 2);
+        let original = store.state.pending.clone();
+        let old_cp = store.state.files.values().next().unwrap().clone();
+        fs::write(f.journal(), b"").unwrap();
+        store.capture(&f.root.join("journals"), cap).unwrap();
+        fs::write(f.journal(), &line).unwrap();
+        assert_eq!(store.capture(&f.root.join("journals"), cap).unwrap(), 0);
+        assert_eq!(store.state.pending, original);
+        let cp = store.state.files.values().next().unwrap();
+        assert_eq!(cp.offset, old_cp.offset);
+        assert_eq!(cp.file_id, old_cp.file_id);
+        assert!(cp.replacement_pending);
+        drop(store);
+        let mut store = f.store();
+        let batch = store.next_batch().unwrap().unwrap();
+        let receipt = BatchReceipt {
+            schema_version: SCHEMA_VERSION,
+            batch_id: batch.batch_id.clone(),
+            accepted: batch.records.iter().map(|r| r.event_id.clone()).collect(),
+            duplicates: vec![],
+            rejected: vec![],
+            received_through: 2,
+            processed_through: 2,
+        };
+        store.acknowledge(&batch, &receipt).unwrap();
+        assert_eq!(store.capture(&f.root.join("journals"), cap).unwrap(), 1);
+        assert_eq!(store.state.pending[0].sequence, 3);
+        assert_eq!(store.state.pending[0].byte_offset, 0);
+        assert_ne!(store.state.pending[0].file_id, old_cp.file_id);
+        assert!(
+            !store
+                .state
+                .files
+                .values()
+                .next()
+                .unwrap()
+                .replacement_pending
+        );
     }
 
     #[test]

@@ -25,8 +25,20 @@ Pause/rejection gates apply to both transports. `--once` sends available snapsho
 and complete journal lines, then exits. Older servers require
 `--no-companion-files` until upgraded; pending snapshots remain retained.
 
-The API stores **only the latest received version per filename**, atomically,
-under `<data_dir>/companion/`, separately from journal history. It retains up to
+The API stores the latest received version per filename atomically under
+`<data_dir>/companion/`, separately from journal history. It additionally retains
+**immutable commodity-market snapshots** in `companion/market-history/`, keyed by
+the exact file digest and indexed by lossless decimal market ID, station/system
+labels and original game timestamp. Repeated delivery of the same contents keeps
+one observation and its original receipt time. Revisiting a station with changed
+contents retains another version; observations from other stations remain available.
+Startup also archives an existing latest `Market.json` without requiring the
+collector to resend it. Missing market IDs cannot establish station-scoped history.
+Previously overwritten files cannot be recovered retroactively.
+
+Market history is capped at 4,096 observations and 256 MiB; no automatic eviction
+occurs. At capacity, new observations are not acknowledged and stay pending at
+the collector. Other companion files retain only their latest version, with up to
 64 filenames. Snapshot backup/restore is not included in the existing journal/SQL
 backup commands; copy this separate directory with the service stopped if needed.
 Polling and overwrites cannot recover every intermediate game update or changes
@@ -42,6 +54,13 @@ return 404. Reader credentials cannot upload; collector credentials cannot read.
 The MCP bridge exposes `get_game_file` with a basename, optional top-level `field`
 (for example `Items`), and `offset`/`limit` for bounded array pages. It preserves
 station/system identifiers and file timestamps in the default response.
+`list_market_snapshots` lists retained observations, optionally filtered by exact
+`market_id`; its immutable `snapshot_id` selects history through
+`get_game_file(name="Market.json", snapshot_id=...)`. The corresponding reader-only
+HTTP endpoints are `GET /v1/commander/market-snapshots` and
+`GET /v1/commander/market-snapshots/{snapshot_id}`. Listing supports `market_id`,
+`offset` and `limit` (1–100), and orders observations by reported game timestamp.
+Historical prices are not advertised as live prices.
 HTTP retains the existing explicit development-only client opt-in; HTTPS remains
 the collector default. Snapshot content stays private and is not published publicly.
 
@@ -50,6 +69,8 @@ the collector default. Snapshot content stays private and is not published publi
 The collector, ingestion API, event client and MCP server automatically read
 `config.toml` in the current directory if present, otherwise
 `apps/<crate-name>/config.toml`. `--config PATH` selects an explicit file.
+`--no-config` disables automatic loading for fully explicit launches and isolated
+process tests; it conflicts with `--config`.
 Each has a committed `config.toml.example` beside its manifest. Copy the example
 and edit it once. Local `config.toml` files and token files are ignored by Git.
 
@@ -106,5 +127,6 @@ python3 scripts/check-companion-files.py --bin-dir /actual/cargo/target/debug
 
 The script creates synthetic files/credentials and ephemeral local services in a
 temporary directory. It checks all ten companion files, exact bytes, TOML paths,
-CLI overrides, deduplication, API/collector restart, partial rewrites and unchanged
-journal history. It never reads the live game directory or restarts live services.
+CLI overrides, market history across stations and revisits, deduplication,
+API/collector restart, partial rewrites and unchanged journal history. It never
+reads the live game directory or restarts live services.

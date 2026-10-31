@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 pub(crate) struct Args {
     /// Game JSON basename, for example Market.json, Status.json or Cargo.json.
     pub name: String,
+    /// Optional immutable market snapshot ID from list_market_snapshots. Requires Market.json.
+    pub snapshot_id: Option<String>,
     /// Optional top-level field to read (e.g. Items for market rows).
     pub field: Option<String>,
     /// Offset applied to top-level arrays, including a selected array field.
@@ -57,7 +59,7 @@ pub(crate) fn view(source: Value, args: &Args) -> Result<Value> {
         );
     }
     Ok(
-        json!({"name":snapshot["name"],"sha256":snapshot["sha256"],"captured_at_unix":snapshot["captured_at_unix"],"received_at_unix":source["received_at_unix"],"retention":"latest_observed_version","caveat":"Use the game timestamp and station/system identity inside data; capture/receipt time does not establish current game state. Array pages are bounded; no trade-profit inference.","field":args.field,"pages":pages,"data":data}),
+        json!({"name":snapshot["name"],"sha256":snapshot["sha256"],"captured_at_unix":snapshot["captured_at_unix"],"received_at_unix":source["received_at_unix"],"retention":source.get("retention").cloned().unwrap_or(json!("latest_observed_version")),"caveat":"Use the game timestamp and station/system identity inside data; capture/receipt time does not establish current game state. Array pages are bounded; no trade-profit inference.","field":args.field,"pages":pages,"data":data}),
     )
 }
 
@@ -69,6 +71,7 @@ mod tests {
         let source = json!({"snapshot":{"name":"Market.json","content":"{\"MarketID\":18446744073709551615,\"Items\":[1,2,3]}"},"received_at_unix":10});
         let mut args = Args {
             name: "Market.json".into(),
+            snapshot_id: None,
             field: None,
             offset: Some(1),
             limit: Some(1),
@@ -80,4 +83,14 @@ mod tests {
         args.field = Some("Items".into());
         assert_eq!(view(source, &args).unwrap()["data"], json!([2]));
     }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MarketQuery {
+    /// Optional exact market ID as a decimal string; station names are descriptive labels.
+    pub market_id: Option<String>,
+    pub offset: Option<usize>,
+    /// At most 100 observations; defaults to 25, ordered by reported game timestamp.
+    pub limit: Option<usize>,
 }

@@ -2,7 +2,7 @@
 use crate::{Credentials, http_boundary};
 use axum::{
     Extension, Json, Router,
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
@@ -22,6 +22,7 @@ struct Files {
     credentials: Credentials,
     collector: Arc<String>,
     reads: Arc<tokio::sync::Semaphore>,
+    history: Arc<Mutex<crate::market_history::History>>,
 }
 
 pub(crate) fn router(
@@ -34,6 +35,13 @@ pub(crate) fn router(
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+        if let Some(parent) = root.parent() {
+            std::fs::File::open(parent)?.sync_all()?;
+        }
+    }
+    let mut history = crate::market_history::History::open(root.join("market-history"))?;
+    if root.join("Market.json").exists() {
+        history.capture(&load(&root.join("Market.json"))?)?;
     }
     let files = Files {
         root: Arc::new(root),
@@ -41,12 +49,15 @@ pub(crate) fn router(
         credentials: credentials.clone(),
         collector: Arc::new(collector),
         reads: Arc::new(tokio::sync::Semaphore::new(4)),
+        history: Arc::new(Mutex::new(history)),
     };
     Ok(http_boundary::protect(
         Router::new().route("/v1/collector/files", post(upload)),
         credentials.collector,
     )
     .route("/v1/commander/files/{name}", get(read))
+    .route("/v1/commander/market-snapshots", get(list_markets))
+    .route("/v1/commander/market-snapshots/{id}", get(read_market))
     .layer(DefaultBodyLimit::max(MAX_BATCH_BYTES))
     .with_state(files))
 }
@@ -80,6 +91,7 @@ async fn upload(
             if old["snapshot"]["sha256"].as_str() == Some(&snapshot.sha256) { return Ok(Json(json!({"name":snapshot.name,"sha256":snapshot.sha256}))); }
         }
         let value = json!({"snapshot":snapshot,"received_at_unix":crate::now(),"retention":"latest_observed_version"});
+        files.history.lock().map_err(internal)?.capture(&value).map_err(internal)?;
         let bytes = serde_json::to_vec(&value).map_err(internal)?;
         let temp = files.root.join(".incoming");
         // Only one writer owns this directory under the server authority lock.
@@ -91,6 +103,79 @@ async fn upload(
         #[cfg(unix)] { std::fs::File::open(&*files.root).map_err(internal)?.sync_all().map_err(internal)?; }
         Ok(Json(json!({"name":snapshot.name,"sha256":snapshot.sha256})))
     }).await.map_err(internal)?
+}
+
+async fn market_read(
+    files: Files,
+    headers: HeaderMap,
+    operation: impl FnOnce(&crate::market_history::History) -> Result<Value, Error> + Send + 'static,
+) -> Result<
+    (
+        [(axum::http::header::HeaderName, &'static str); 1],
+        Json<Value>,
+    ),
+    Error,
+> {
+    if !files.credentials.reader.authorizes(&headers) {
+        return Err((StatusCode::UNAUTHORIZED, "unauthorized"));
+    }
+    let permit = files
+        .reads
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| (StatusCode::TOO_MANY_REQUESTS, "market reads busy"))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let history = files.history.lock().map_err(internal)?;
+        Ok((
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            Json(operation(&history)?),
+        ))
+    })
+    .await
+    .map_err(internal)?
+}
+
+async fn list_markets(
+    State(files): State<Files>,
+    headers: HeaderMap,
+    Query(query): Query<crate::market_history::Query>,
+) -> Result<
+    (
+        [(axum::http::header::HeaderName, &'static str); 1],
+        Json<Value>,
+    ),
+    Error,
+> {
+    market_read(files, headers, move |history| {
+        history
+            .list(&query)
+            .map_err(|_| (StatusCode::BAD_REQUEST, "invalid market query"))
+    })
+    .await
+}
+
+async fn read_market(
+    State(files): State<Files>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<
+    (
+        [(axum::http::header::HeaderName, &'static str); 1],
+        Json<Value>,
+    ),
+    Error,
+> {
+    if !crate::market_history::valid_id(&id) {
+        return Err((StatusCode::BAD_REQUEST, "invalid snapshot id"));
+    }
+    market_read(files, headers, move |history| {
+        history
+            .read(&id)
+            .map_err(internal)?
+            .ok_or((StatusCode::NOT_FOUND, "market snapshot not found"))
+    })
+    .await
 }
 
 fn load(path: &std::path::Path) -> anyhow::Result<Value> {

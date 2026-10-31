@@ -39,7 +39,7 @@ def main():
         expected = {}
         for name in NAMES:
             content = ('{\r\n "timestamp":"2026-10-31T00:00:00Z", "event":'
-                       + json.dumps(name) + ', "id":18446744073709551615, "Items":[1,2,3]\r\n}')
+                       + json.dumps(name) + ', "MarketID":18446744073709551615, "Items":[1,2,3]\r\n}')
             expected[name + '.json'] = content.encode()
             (game / (name + '.json')).write_bytes(content.encode())
         journal = b'{"timestamp":"2026-10-31T00:00:00Z","event":"FileHeader"}\n'
@@ -78,11 +78,14 @@ def main():
                                      '--server', base], capture_output=True, timeout=30)
             assert result.returncode == 0, 'isolated collector failed; private diagnostics withheld'
 
-        def read(base, name):
-            request = urllib.request.Request(base + '/v1/commander/files/' + name,
+        def get(base, path):
+            request = urllib.request.Request(base + '/v1/commander/' + path,
                                              headers={'Authorization': 'Bearer ' + reader_key})
             with urllib.request.urlopen(request, timeout=5) as response:
                 return json.load(response)
+
+        def read(base, name):
+            return get(base, 'files/' + name)
 
         try:
             base = start()
@@ -99,14 +102,23 @@ def main():
             assert len(records) == 1, 'companions must not enter journal history'
             assert records[0]['record']['raw_line'].encode() == journal
             first = read(base, 'Market.json')
+            snapshots = get(base, 'market-snapshots')
+            assert snapshots['total'] == 1
+            original_id = snapshots['snapshots'][0]['snapshot_id']
             collect(base)
             assert read(base, 'Market.json') == first, 'unchanged files must not get new receipt times'
+            (game / 'Market.json').write_bytes(b'{"event":"Market","MarketID":2,"Items":[4]}')
+            collect(base)
+            assert get(base, 'market-snapshots')['total'] == 2
             stop()
-            (game / 'Market.json').write_bytes(b'{"event":"Market","Items":[4]}')
+            (game / 'Market.json').write_bytes(b'{"event":"Market","MarketID":18446744073709551615,"Items":[5]}')
             (game / 'Status.json').write_bytes(b'{')  # concurrent/partial rewrite
             base = start()
             collect(base)
-            assert json.loads(read(base, 'Market.json')['snapshot']['content'])['Items'] == [4]
+            assert json.loads(read(base, 'Market.json')['snapshot']['content'])['Items'] == [5]
+            assert get(base, 'market-snapshots')['total'] == 3
+            assert get(base, 'market-snapshots?market_id=18446744073709551615')['total'] == 2
+            assert get(base, 'market-snapshots/' + original_id)['snapshot'] == first['snapshot']
             assert read(base, 'Status.json')['snapshot']['content'].encode() == expected['Status.json']
             assert archive == archived()
             print('Companion process acceptance passed: ten files, exact bytes, TOML/CLI overrides, restart, deduplication, partial rewrite and unchanged journal history.')

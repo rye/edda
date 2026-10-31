@@ -9,6 +9,7 @@ mod freshness;
 mod http_boundary;
 mod inventory_view;
 mod legacy;
+mod market_history;
 mod private_views;
 mod read_models;
 mod routes;

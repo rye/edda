@@ -33,7 +33,7 @@ fn json_result(result: Result<Value>) -> Result<CallToolResult, McpError> {
 #[tool_router]
 impl Bridge {
     #[tool(
-        description = "Read a privately captured game companion file, such as Market.json (station prices, stock/demand), Cargo.json, Status.json or NavRoute.json. Returns the latest observed snapshot with source contents and capture/receipt metadata. Check the game's timestamp and station/system: a newly received file may be old. Arrays are paged; use field, offset and limit to narrow large results. No historical completeness or profit/route recommendation is implied.",
+        description = "Read a privately captured game companion file, such as Market.json (station prices, stock/demand), Cargo.json, Status.json or NavRoute.json. Returns the latest observed file, or an immutable Market.json observation selected by snapshot_id from list_market_snapshots. Check the game's timestamp and station/system: receipt time does not establish freshness. Arrays are paged using field, offset and limit. No historical completeness or profit/route recommendation is implied.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -56,16 +56,60 @@ impl Bridge {
                 .clone()
                 .try_acquire_owned()
                 .context("too many concurrent bridge calls")?;
+            let path = if let Some(id) = &args.snapshot_id {
+                ensure!(
+                    args.name == "Market.json"
+                        && id.len() == 64
+                        && id
+                            .bytes()
+                            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)),
+                    "invalid market snapshot selector"
+                );
+                format!("/v1/commander/market-snapshots/{id}")
+            } else {
+                format!("/v1/commander/files/{}", args.name)
+            };
             let source = self
-                .get_response_limit(
-                    &format!("/v1/commander/files/{}", args.name),
-                    edda_journal_protocol::MAX_BATCH_BYTES,
-                )
+                .get_response_limit(&path, edda_journal_protocol::MAX_BATCH_BYTES)
                 .await?;
             crate::game_file::view(source, &args)
         };
         json_result(
             tokio::select! { _ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9), operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("game file deadline exceeded"))) },
+        )
+    }
+    #[tool(
+        description = "List private retained market snapshots across stations and observation times, optionally filtered by exact market_id. Returns market/station/system identity, original game timestamp and immutable snapshot_id. Read commodity rows using get_game_file with name Market.json and that snapshot_id. These are observed historical prices, not a live galaxy-wide market feed.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn list_market_snapshots(
+        &self,
+        Parameters(args): Parameters<crate::game_file::MarketQuery>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let operation = async {
+            let limit = args.limit.unwrap_or(25);
+            ensure!((1..=100).contains(&limit), "limit must be 1..100");
+            let mut path = format!(
+                "/v1/commander/market-snapshots?offset={}&limit={limit}",
+                args.offset.unwrap_or(0)
+            );
+            if let Some(id) = &args.market_id {
+                ensure!(
+                    id.parse::<u64>().is_ok_and(|v| v.to_string() == *id),
+                    "invalid market_id"
+                );
+                path.push_str(&format!("&market_id={id}"));
+            }
+            self.get(&path).await
+        };
+        json_result(
+            tokio::select! { _ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9),operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("market history deadline exceeded"))) },
         )
     }
     #[tool(

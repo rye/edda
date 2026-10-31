@@ -208,6 +208,12 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
         }
     }
     let mut value = match url.path() {
+        "/v1/commander/market-snapshots" => {
+            json!({"snapshots":[{"snapshot_id":"a".repeat(64),"market_id":"18446744073709551615","station_name":"Synthetic Station"}],"total":1})
+        }
+        path if path.starts_with("/v1/commander/market-snapshots/") => {
+            json!({"snapshot":{"name":"Market.json","content":"{\"MarketID\":18446744073709551615,\"Items\":[{\"Name\":\"platinum\",\"SellPrice\":100}]}"},"retention":"immutable_market_snapshot"})
+        }
         "/v1/commander/files/Market.json" => {
             json!({"snapshot":{"name":"Market.json","content":"{\"MarketID\":18446744073709551615,\"Items\":[{\"Name\":\"platinum\",\"SellPrice\":123},{\"Name\":\"painite\",\"SellPrice\":456}]}"},"received_at_unix":10})
         }
@@ -320,12 +326,29 @@ async fn malformed_private_source_times_and_large_body_ids_are_normalized_by_the
 }
 
 #[tokio::test]
-async fn actual_stdio_handshake_ten_tools_views_events_and_failures() -> Result<()> {
+async fn actual_stdio_handshake_eleven_tools_views_events_and_failures() -> Result<()> {
     let server = Server::start(Mode::Normal).await?;
     let token = support::TemporaryToken::new(SECRET)?;
     let mut client = Client::start(binary(), &server.url, &token.0, true).await?;
     let discovery = client.result("tools/list", json!({}), DEADLINE).await?;
     bridge_check::validate_discovery(&discovery)?;
+    let history = call(
+        &mut client,
+        "list_market_snapshots",
+        json!({"market_id":"18446744073709551615"}),
+    )
+    .await?;
+    ensure!(history["total"] == 1);
+    let old = call(
+        &mut client,
+        "get_game_file",
+        json!({"name":"Market.json","snapshot_id":"a".repeat(64)}),
+    )
+    .await?;
+    ensure!(
+        old["retention"] == "immutable_market_snapshot"
+            && old["data"]["Items"][0]["SellPrice"] == 100
+    );
     let market = call(
         &mut client,
         "get_game_file",
@@ -481,7 +504,7 @@ async fn explicit_read_wait_workflow_is_one_bounded_sanitized_operation() -> Res
     let report = bridge_check::read_once(binary(), &server.url, &token.0, true, 1).await?;
     ensure!(
         report["status"] == "passed"
-            && report["tools"] == 10
+            && report["tools"] == 11
             && report["context"]["system_address"] == "18446744073709551615"
             && report["context"]["location_observed_at"] == "2001-01-01T00:00:00Z"
     );

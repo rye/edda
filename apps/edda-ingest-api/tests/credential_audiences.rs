@@ -55,6 +55,7 @@ impl Drop for Files {
 }
 fn command(files: &Files, store: &str, reader: Option<&str>) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_edda-ingest-api"));
+    command.arg("--no-config");
     command
         .args(["--bind", "127.0.0.1:0", "--data-dir"])
         .arg(files.0.join(store))
@@ -489,6 +490,7 @@ async fn startup_refuses_missing_shared_reused_interest_and_remote_legacy_creden
     }
     // Replace the one generated bind argument; the child still never binds.
     let mut remote = Command::new(env!("CARGO_BIN_EXE_edda-ingest-api"));
+    remote.arg("--no-config");
     remote
         .args([
             "--bind",

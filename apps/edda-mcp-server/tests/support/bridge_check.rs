@@ -16,7 +16,8 @@ use tokio::{
 };
 
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
-pub const TOOLS: [&str; 10] = [
+pub const TOOLS: [&str; 11] = [
+    "list_market_snapshots",
     "get_game_file",
     "get_commander_context",
     "get_material_inventory",
@@ -304,7 +305,7 @@ pub fn validate_discovery(value: &Value) -> Result<()> {
     expected.sort_unstable();
     ensure!(
         names == expected,
-        "MCP tool inventory differs from the ten-tool contract"
+        "MCP tool inventory differs from the eleven-tool contract"
     );
     for tool in tools {
         let search = tool["name"] == "search_bodies";

@@ -13,12 +13,19 @@ pub fn parse_from<T: Parser>(
 ) -> Result<T> {
     let mut args: Vec<_> = input.into_iter().collect();
     ensure!(!args.is_empty(), "missing executable name");
-    let mut command = T::command().arg(
-        Arg::new("config")
-            .long("config")
-            .value_name("PATH")
-            .help("Local TOML configuration file"),
-    );
+    let mut command = T::command()
+        .arg(
+            Arg::new("config")
+                .long("config")
+                .value_name("PATH")
+                .help("Local TOML configuration file"),
+        )
+        .arg(
+            Arg::new("no_config")
+                .long("no-config")
+                .action(ArgAction::SetTrue)
+                .help("Disable automatic local config loading"),
+        );
     // Help/version must remain available even with missing/invalid local settings.
     if args
         .iter()
@@ -28,9 +35,13 @@ pub fn parse_from<T: Parser>(
         unreachable!();
     }
     let mut explicit = None;
+    let mut no_config = false;
     let mut index = 1;
     while index < args.len() {
-        if args[index] == "--config" {
+        if args[index] == "--no-config" {
+            no_config = true;
+            args.remove(index);
+        } else if args[index] == "--config" {
             ensure!(index + 1 < args.len(), "--config requires a path");
             ensure!(explicit.is_none(), "--config supplied twice");
             args.remove(index);
@@ -46,6 +57,10 @@ pub fn parse_from<T: Parser>(
             index += 1;
         }
     }
+    ensure!(
+        !no_config || explicit.is_none(),
+        "--config conflicts with --no-config"
+    );
     let local = PathBuf::from("config.toml");
     let path = explicit.clone().unwrap_or_else(|| {
         if local.is_file() {
@@ -55,7 +70,7 @@ pub fn parse_from<T: Parser>(
         }
     });
     let mut merged = vec![args[0].clone()];
-    if explicit.is_some() || path.exists() {
+    if explicit.is_some() || (!no_config && path.exists()) {
         let mut bytes = Vec::new();
         std::fs::File::open(&path)
             .context("cannot open TOML configuration")?
@@ -73,7 +88,7 @@ pub fn parse_from<T: Parser>(
                 .find(|arg| arg.get_long() == Some(flag.as_str()))
                 .context(format!("unknown configuration key: {key}"))?;
             ensure!(
-                flag != "config" && flag != "help" && flag != "version",
+                flag != "config" && flag != "no-config" && flag != "help" && flag != "version",
                 "reserved configuration key"
             );
             // Explicit CLI arguments replace the entire configured value, including lists.
@@ -189,6 +204,28 @@ mod tests {
                 .to_string(),
             "invalid TOML configuration"
         );
+        assert!(
+            parse_from::<Settings>("unused", input(&["--no-config"]))
+                .unwrap_err()
+                .to_string()
+                .contains("conflicts")
+        );
+        let explicit: Settings = parse_from(
+            root.to_str().unwrap(),
+            [
+                "test",
+                "--no-config",
+                "--server",
+                "explicit",
+                "--token-file",
+                "explicit.token",
+            ]
+            .into_iter()
+            .map(OsString::from),
+        )
+        .unwrap();
+        assert_eq!(explicit.server, "explicit");
+        assert_eq!(explicit.token_file, PathBuf::from("explicit.token"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

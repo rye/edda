@@ -46,7 +46,8 @@ new default startup refuses shared collector/reader credentials.
 | `get_commander_context` | none | Last confirmed system/address/coordinates, source/receipt ages and synchronization ([read schema 2](PRIVATE-READ-CONTRACTS.md)) |
 | `get_material_inventory` | none | Engineering counts, category completeness and separate category source/receipt evidence ([schema 2](INVENTORY-PROVENANCE.md)) |
 | `get_body_context` | none | Private approach/arrival/landing or last-scan context, scoped decimal-string body identity, dated signal counts and explicit unknown selection/receipt/public enrichment |
-| `get_game_file` | `name`, optional `field`, `offset`, `limit` | Latest private game companion snapshot, including market prices/cargo/status; bounded array pages and capture/receipt metadata ([capture guide](COMPANION-FILES.md)) |
+| `get_game_file` | `name`, optional `snapshot_id`, `field`, `offset`, `limit` | Latest private game companion file or an immutable market snapshot; bounded array pages and capture/receipt metadata ([capture guide](COMPANION-FILES.md)) |
+| `list_market_snapshots` | optional `market_id`, `offset`, `limit` | Retained commodity market observations across stations and times, with immutable snapshot IDs and source timestamps |
 | `get_exploration_opportunities` | none | Up to 100 private biological candidates, evidence timestamps and uncertainty |
 | `wait_for_events` | `types`, optional `timeout_seconds` and `max_events` | One bounded, caller-initiated live event wait; compact confirmations only |
 | `search_bodies` | `material`, filters, optional `radius_ly`, `limit`, one of `center_ly`/`center_system_address`/`center_system_name`, `request_hydration` | Retained composition candidates, public center resolution, provenance, partial coverage and optional background-demand receipt |
@@ -191,7 +192,7 @@ Example wait arguments:
 
 ## Bounds and privacy
 
-The bridge allows two concurrent tool executions, uses eight-second ordinary HTTP deadlines, caps HTTP JSON bodies and SSE frames at 1 MiB, caps cumulative event-wait input at 4 MiB, and caps each compact MCP result payload at 256 KiB. Cancellation drops in-flight HTTP/SSE work. Oversized results fail clearly rather than returning falsely complete data.
+The bridge allows two concurrent tool executions, uses eight-second ordinary HTTP deadlines, caps ordinary HTTP JSON bodies and SSE frames at 1 MiB, permits up to 4 MiB for companion-file envelopes before paging, caps cumulative event-wait input at 4 MiB, and caps each compact MCP result payload at 256 KiB. Cancellation drops in-flight HTTP/SSE work. Oversized results fail clearly rather than returning falsely complete data.
 
 API outputs are projected to tool-specific fields. Event responses contain IDs, sequence, kind, a bounded formatter summary and observation/receipt metadata; raw payloads never appear. Explicitly subscribing to a chat/friends/unknown event returns only a kind-level fallback confirmation, not its content. Error response bodies are withheld. Planetary composition, biological candidates and reported footfall remain evidence rather than guaranteed sites, yields or bonuses.
 
@@ -202,7 +203,7 @@ cargo build -p edda-mcp-server
 cargo test -p edda-mcp-server --test bridge_protocol
 ```
 
-The Rust proof starts an isolated synthetic HTTP/SSE server and real MCP subprocess. It checks initialization, all ten tools and object schemas, current side-effect hints, authenticated calls, exact unsigned identifier and source timestamp preservation, body/inventory/opportunity privacy views, fragmented SSE cutoff/replay/dedup, raw-chat exclusion, bounded timeout/lag and unsupported-tool rejection. Companion-file reads additionally verify market-row pagination and exact unsigned market identifiers. It also verifies redirect refusal and HTTP/frame/result size limits. It uses temporary credentials and does not access live journals, restart the development server, change host configuration or play audio. [Rust verification parity](RUST-VERIFICATION.md) maps every retired Python assertion.
+The Rust proof starts an isolated synthetic HTTP/SSE server and real MCP subprocess. It checks initialization, all eleven tools and object schemas, current side-effect hints, authenticated calls, exact unsigned identifier and source timestamp preservation, body/inventory/opportunity privacy views, fragmented SSE cutoff/replay/dedup, raw-chat exclusion, bounded timeout/lag and unsupported-tool rejection. Companion-file reads additionally verify market-row pagination, exact unsigned market identifiers, history listing and immutable snapshot selection. It also verifies redirect refusal and HTTP/frame/result size limits. It uses temporary credentials and does not access live journals, restart the development server, change host configuration or play audio. [Rust verification parity](RUST-VERIFICATION.md) maps every retired Python assertion.
 
 An explicit live mode performs the same MCP initialization/tool discovery, reads the running server's confirmed context, then waits at most ten seconds for newly arriving `Disembark`, `Embark`, `Scan`, `FSSBodySignals`, `Docked` or `Touchdown` confirmations:
 

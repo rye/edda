@@ -7,6 +7,8 @@ use edda_runtime::{
     },
 };
 use edda_test_support::IsolatedDatabase;
+#[path = "companion.rs"]
+mod companion;
 
 struct Fixture {
     cluster: IsolatedPostgres,

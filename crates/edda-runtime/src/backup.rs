@@ -11,6 +11,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
+mod companion;
 mod files;
 mod roles;
 mod service_connect;
@@ -146,6 +147,8 @@ struct Manifest {
     limits: BackupLimits,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_service_connect: Option<CommanderServiceConnect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    companion: Option<companion::Snapshot>,
 }
 fn digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
@@ -362,6 +365,13 @@ async fn capture(
         } else {
             None
         };
+        let companion = companion::snapshot(
+            &options.archive_dir,
+            &options.limits,
+            commander
+                .as_ref()
+                .map(|snapshot| snapshot.profile.collector_id.as_str()),
+        )?;
         ensure!(
             readiness["quiescent"] == true,
             "backup has active leases/attempts/acquisition commitments"
@@ -453,6 +463,16 @@ async fn capture(
                 &options.limits,
             )?
         };
+        ensure!(
+            companion::snapshot(
+                &bundle.join("archive"),
+                &options.limits,
+                commander
+                    .as_ref()
+                    .map(|snapshot| snapshot.profile.collector_id.as_str())
+            )? == companion,
+            "copied companion authority differs from source"
+        );
         if let Some(commander) = &commander {
             verify_copied_commander(
                 &mut snapshot,
@@ -501,8 +521,24 @@ async fn capture(
         }
         let (bytes, sha256) = files::hash(&dump, options.limits.max_dump_bytes)?;
         ensure!(bytes > 0, "empty database backup refused");
+        ensure!(
+            companion::snapshot(
+                &options.archive_dir,
+                &options.limits,
+                commander
+                    .as_ref()
+                    .map(|snapshot| snapshot.profile.collector_id.as_str())
+            )? == companion,
+            "source companion authority changed during capture"
+        );
         let manifest = Manifest {
-            format_version: if service_connect.is_some() { 4 } else { 3 },
+            format_version: if companion.is_some() {
+                5
+            } else if service_connect.is_some() {
+                4
+            } else {
+                3
+            },
             backup_id,
             source_database: endpoint.database,
             source_operator: endpoint.operator,
@@ -526,6 +562,7 @@ async fn capture(
             archive: entries,
             limits: options.limits.clone(),
             source_service_connect: service_connect.cloned(),
+            companion,
         };
         let bytes = serde_json::to_vec_pretty(&manifest)?;
         ensure!(
@@ -556,9 +593,10 @@ async fn capture(
     files::publish(&bundle, &options.output_dir)?;
     files::sync(parent(&options.output_dir)?)?;
     Ok(
-        json!({"status":"backed_up","backup_id":manifest.backup_id,"database_bytes":manifest.database.bytes,"raw_records":manifest.raw_records,"raw_files":manifest.archive.len(),"quiesced":true,"ownership_and_acl_preserved":manifest.source_service_connect.is_none(),"managed_object_ownership_and_acl_preserved":true,"credentials_copied":false,"activated":false,
+        json!({"status":"backed_up","backup_id":manifest.backup_id,"database_bytes":manifest.database.bytes,"raw_records":manifest.raw_records,"raw_files":manifest.archive.iter().filter(|entry|!entry.path.starts_with("companion/")).count(),"archive_files":manifest.archive.len(),"quiesced":true,"ownership_and_acl_preserved":manifest.source_service_connect.is_none(),"managed_object_ownership_and_acl_preserved":true,"credentials_copied":false,"activated":false,
             "source_service_connect_excluded":manifest.source_service_connect.as_ref().map_or(0,|authorization|authorization.logins.len()),
-            "source_service_connect_restored":false}),
+            "source_service_connect_restored":false,
+            "companion_directory_included":manifest.companion.is_some(),"companion_files":manifest.companion.as_ref().map_or(0,|state|state.files),"companion_bytes":manifest.companion.as_ref().map_or(0,|state|state.bytes),"market_history_files":manifest.companion.as_ref().and_then(|state|state.market_history.as_ref()).map_or(0,|history|history.files)}),
     )
 }
 
@@ -582,8 +620,12 @@ fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
             || (m.format_version == 4
                 && m.broad.is_some()
                 && m.commander.is_some()
-                && m.source_service_connect.is_some()))
-            && (m.format_version == 4 || m.source_service_connect.is_none())
+                && m.source_service_connect.is_some())
+            || (m.format_version == 5 && m.broad.is_some() && m.companion.is_some()))
+            && ((m.format_version == 4 || m.format_version == 5)
+                || m.source_service_connect.is_none())
+            && (m.source_service_connect.is_none() || m.commander.is_some())
+            && (m.format_version == 5 || m.companion.is_none())
             && tools::name(&m.source_database)
             && tools::name(&m.source_operator)
             && m.source_system_identifier.len() <= 20
@@ -596,6 +638,9 @@ fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
     );
     m.roles.validate()?;
     m.limits.validate()?;
+    if let Some(companion) = &m.companion {
+        companion.validate(limits)?;
+    }
     if let Some(broad) = &m.broad {
         broad.validate()?;
     }
@@ -630,6 +675,7 @@ fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
     ensure!(
         m.archive.windows(2).all(|v| v[0].path < v[1].path)
             && m.archive.iter().all(|e| files::valid_path(&e.path)
+                && (!e.path.starts_with("companion/") || m.companion.is_some())
                 && e.bytes <= limits.max_file_bytes
                 && digest(&e.sha256)),
         "invalid or duplicate archive manifest entry"
@@ -663,6 +709,16 @@ fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
     } else {
         files::verify_archive(&root.join("archive"), &m.archive, limits)?;
     }
+    ensure!(
+        companion::snapshot(
+            &root.join("archive"),
+            limits,
+            m.commander
+                .as_ref()
+                .map(|snapshot| snapshot.profile.collector_id.as_str())
+        )? == m.companion,
+        "companion authority differs from explicit manifest"
+    );
     Ok(m)
 }
 
@@ -716,6 +772,17 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
     ensure!(
         serde_json::to_vec(&copied)? == serde_json::to_vec(&manifest.archive)?,
         "raw backup changed while preparing restore"
+    );
+    ensure!(
+        companion::snapshot(
+            &raw,
+            &options.limits,
+            manifest
+                .commander
+                .as_ref()
+                .map(|snapshot| snapshot.profile.collector_id.as_str())
+        )? == manifest.companion,
+        "companion authority changed while preparing restore"
     );
     let archive = if manifest.commander.is_none() || manifest.mirror["present"] == true {
         Some(ArchiveIndex::scan(
@@ -883,6 +950,17 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
         } else {
             files::verify_marked_archive(&options.archive_dir, &manifest.archive, &options.limits)?;
         }
+        ensure!(
+            companion::snapshot(
+                &options.archive_dir,
+                &options.limits,
+                manifest
+                    .commander
+                    .as_ref()
+                    .map(|snapshot| snapshot.profile.collector_id.as_str())
+            )? == manifest.companion,
+            "restored companion authority differs from backup"
+        );
         Ok::<_, anyhow::Error>((readiness, broad_recovery))
     }
     .await;
@@ -911,6 +989,7 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
         "service_connect_open":false,"reader_login":false,"credentials_copied":false,"automatic_enrollment":false,"activated":false,"source_readiness":readiness,"fresh_resource_host_review_required":true,
         "owner_metadata_connect_activation_required":true,"service_enrollment_requires_explicit_target_connect":true,
         "source_service_connect_excluded":manifest.source_service_connect.as_ref().map_or(0,|authorization|authorization.logins.len()),"source_service_connect_restored":false,
+        "companion_directory_included":manifest.companion.is_some(),"companion_files":manifest.companion.as_ref().map_or(0,|state|state.files),"companion_bytes":manifest.companion.as_ref().map_or(0,|state|state.bytes),"market_history_files":manifest.companion.as_ref().and_then(|state|state.market_history.as_ref()).map_or(0,|history|history.files),"companion_receipts_preserved":manifest.companion.is_some(),
         "broad_recovery":broad_recovery,
         "commander_rebind_required":manifest.commander.is_some(),"quarantine_marker_retained":manifest.commander.is_some(),
         "replay_authority":"restored_filesystem_archive","collector_reupload_required":false}),

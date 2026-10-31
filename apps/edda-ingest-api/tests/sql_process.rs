@@ -282,6 +282,7 @@ impl Fixture {
         }
         command
             .env_clear()
+            .arg("--no-config")
             .args([
                 "--bind",
                 &self.bind.to_string(),

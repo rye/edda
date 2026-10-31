@@ -39,8 +39,10 @@ Previously overwritten files cannot be recovered retroactively.
 Market history is capped at 4,096 observations and 256 MiB; no automatic eviction
 occurs. At capacity, new observations are not acknowledged and stay pending at
 the collector. Other companion files retain only their latest version, with up to
-64 filenames. Snapshot backup/restore is not included in the existing journal/SQL
-backup commands; copy this separate directory with the service stopped if needed.
+64 filenames. Quiesced runtime backup/restore now preserves these files and their
+original receipt envelopes as a separate format5 authority, including immutable
+market history. See [companion recovery](BACKUP-COMPANION-RECOVERY.md) for bounds,
+validation and compatibility. Companion contents never become journal events.
 Polling and overwrites cannot recover every intermediate game update or changes
 made during an outage. This is observed current-file capture, not a complete
 historical market feed. Trade analysis and public-market enrichment remain separate.

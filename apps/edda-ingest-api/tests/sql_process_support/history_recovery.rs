@@ -9,6 +9,69 @@ use edda_runtime::{
     },
 };
 
+pub(super) async fn seed_companions(f: &Fixture) -> Result<()> {
+    for (name, content) in [
+        (
+            "Status.json",
+            json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":999,"Flags":u64::MAX}),
+        ),
+        (
+            "Market.json",
+            json!({"MarketID":"18446744073709551615","timestamp":"2000-01-01T00:00:00Z","Items":[{"id":1,"Stock":0}]}),
+        ),
+        (
+            "Market.json",
+            json!({"MarketID":"18446744073709551615","timestamp":"2000-01-02T00:00:00Z","Items":[{"id":1,"Stock":3}]}),
+        ),
+    ] {
+        let content = format!("{}\r\n", serde_json::to_string(&content)?);
+        let snapshot = edda_journal_protocol::CompanionSnapshot {
+            schema_version: 1,
+            collector_id: COLLECTOR.into(),
+            name: name.into(),
+            captured_at_unix: 946684800,
+            sha256: format!("{:x}", Sha256::digest(content.as_bytes())),
+            content,
+        };
+        f.client
+            .post(format!("{}/v1/collector/files", f.base))
+            .bearer_auth(TRANSPORT)
+            .json(&snapshot)
+            .send()
+            .await?
+            .error_for_status()?;
+    }
+    Ok(())
+}
+fn companion_hashes(root: &Path) -> Result<BTreeMap<String, String>> {
+    let mut hashes = BTreeMap::new();
+    for folder in ["companion", "companion/market-history"] {
+        for entry in fs::read_dir(root.join(folder))? {
+            let entry = entry?;
+            if folder == "companion" && entry.file_name() == "market-history" {
+                continue;
+            }
+            ensure!(
+                entry.file_type()?.is_file()
+                    && entry.metadata()?.len() <= edda_journal_protocol::MAX_BATCH_BYTES as u64
+                    && hashes.len() < 64
+            );
+            let bytes = fs::read(entry.path())?;
+            hashes.insert(
+                format!(
+                    "{folder}/{}",
+                    entry
+                        .file_name()
+                        .to_str()
+                        .context("invalid companion filename")?
+                ),
+                format!("{:x}", Sha256::digest(bytes)),
+            );
+        }
+    }
+    Ok(hashes)
+}
+
 fn tools(cluster: &IsolatedPostgres) -> LocalTools {
     LocalTools {
         bin_dir: cluster.bin_dir().into(),
@@ -40,6 +103,13 @@ pub(super) async fn verify(
     ensure!(
         f.child.is_none(),
         "backup proof requires its owned API stopped"
+    );
+    let source_companions = companion_hashes(&f.raw)?;
+    ensure!(
+        source_companions.len() == 4
+            && source_companions.contains_key("companion/Status.json")
+            && source_companions.contains_key("companion/Market.json"),
+        "actual companion upload did not retain latest and immutable observations"
     );
     // Install only the empty public operator foundation required by the real
     // backup contract. Explicit CONNECT grants model separately enrolled source
@@ -108,7 +178,9 @@ pub(super) async fn verify(
     ensure!(
         captured["activated"] == false
             && captured["raw_records"] == expected.len() as u64
-            && captured["source_service_connect_excluded"] == 3,
+            && captured["source_service_connect_excluded"] == 3
+            && captured["companion_files"] == 2
+            && captured["market_history_files"] == 2,
         "backup did not capture the complete source prefix"
     );
     let after_acl: String = sqlx::query_scalar("SELECT datacl::text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()")
@@ -122,6 +194,11 @@ pub(super) async fn verify(
     ensure!(
         manifest["commander"]["indexed_records"] == expected.len() as u64,
         "backup manifest raw count differs from source"
+    );
+    ensure!(
+        manifest["format_version"] == 5
+            && manifest["companion"]["files"] == 2
+            && manifest["companion"]["market_history"]["files"] == 2
     );
     let target = IsolatedPostgres::start().await?;
     let database = target.create_database().await?;
@@ -144,8 +221,15 @@ pub(super) async fn verify(
             && result["activated"] == false
             && result["service_connect_open"] == false
             && result["source_service_connect_excluded"] == 3
-            && result["source_service_connect_restored"] == false,
+            && result["source_service_connect_restored"] == false
+            && result["companion_files"] == 2
+            && result["market_history_files"] == 2
+            && result["companion_receipts_preserved"] == true,
         "restore failed to retain closed quarantine"
+    );
+    ensure!(
+        companion_hashes(&restored)? == source_companions,
+        "restore changed companion payload/receipt bytes"
     );
     let quarantine = format!("edda-restore-v1:{backup_id}\n").into_bytes();
     ensure!(
@@ -294,12 +378,18 @@ pub(super) async fn verify(
         "recovery changed source raw history"
     );
     target.assert_storage_bound()?;
+    ensure!(
+        companion_hashes(&restored)? == source_companions
+            && companion_hashes(&f.raw)? == source_companions,
+        "rebind/new journal delta changed companion authority"
+    );
     f.cluster.assert_storage_bound()?;
     Ok(
         json!({"status":"verified","restored_records":source.processed_through,
         "checkpoint_bytes_preserved":true,"raw_artifacts_preserved":true,
         "closed_target_roles":roles.len(),"service_logins_copied":false,
         "source_service_connect_excluded":3,"source_database_acl_preserved":true,
+        "companion_latest_files_preserved":2,"immutable_market_snapshots_preserved":2,"companion_payload_and_receipt_bytes_preserved":true,
         "quarantine_verified":true,"explicit_physical_rebind_verified":true,
         "post_restore_synthetic_delta_applied_once":true,"services_activated":false}),
     )

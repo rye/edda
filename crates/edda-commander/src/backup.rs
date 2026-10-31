@@ -715,7 +715,10 @@ async fn audit(
             .file_name()
             .into_string()
             .map_err(|_| anyhow::anyhow!("invalid commander archive entry name"))?;
-        if name == "records" || name == "batches" {
+        // Companion latest-file state is a separate authority. Its private
+        // namespace is preserved but not interpreted/counted as journal facts.
+        // The runtime bundle verifies its own bounded snapshot separately.
+        if name == "records" || name == "batches" || name == "companion" {
             let parent = private_entry(&entry.path(), true, 0)?;
             #[cfg(unix)]
             {

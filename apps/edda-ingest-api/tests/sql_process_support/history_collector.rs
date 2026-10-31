@@ -115,6 +115,7 @@ async fn collect(f: &Fixture, source: &Path, binary: &Path, run: usize) -> Resul
     command
         .env_clear()
         .args([
+            "--no-config",
             "--server",
             &f.base,
             "--collector-id",
@@ -280,6 +281,9 @@ async fn run(with_recovery: bool) -> Result<()> {
         after.paths == history.paths && after.hashes == history.hashes,
         "collector modified source history"
     );
+    if with_recovery {
+        recovery::seed_companions(&f).await?;
+    }
     f.stop(true).await?;
     let recovered = if with_recovery {
         Some(recovery::verify(&mut f, &profile, &transport, &context.projection).await?)

@@ -1,0 +1,58 @@
+# Companion authority recovery
+
+Offline runtime backup now accepts the API's `companion/` directory. Previously
+even its empty presence caused `unexpected archive root entry refused`, breaking
+the SQL history recovery path after companion capture was introduced.
+
+Capture requires the existing quiesced, private local archive boundary. Manifest
+format5 records a separate version1 companion summary bound to the enrollment's
+collector and, when present, the Commander profile. It preserves exact stored
+envelope bytes: game contents, capture clocks, original receipt clocks and
+retention labels. Latest snapshots and immutable `market-history/` observations
+have separate digests. Empty directory presence is preserved and bound
+by the manifest's structural/hash checks; hashes do not establish authenticity.
+
+Limits remain 64 latest filenames and 4,096 market observations / 256 MiB history,
+within the existing composite archive file/byte limits. Each envelope is bounded
+by the smaller of the configured file limit and 4 MiB. Capture and restore reject
+invalid JSON/envelopes, collector/name/hash mismatches, invalid market identity,
+wrong retention labels, scratch/unknown entries, nested directories, symlinks and
+hardlinks. Regular-file opening uses Unix no-follow/nonblocking checks. The
+source is verified again after copying/dumping; the copied authority is verified
+before publication and after restore.
+
+Companion contents remain separate from canonical journal replay and checkpoint
+encoding. `raw_files` counts journal artifacts; `archive_files` counts all copied
+files. Reports additionally expose `companion_directory_included`,
+`companion_files` (latest count), `companion_bytes` (combined bytes), and
+`market_history_files`. Restore reports receipt preservation. No SQL migration,
+grant, service activation, credential copy or source ACL change is introduced.
+Commander restores remain quarantined pending explicit physical rebind.
+
+Without a companion directory, existing manifest formats remain unchanged.
+Formats1–4 refuse companion entries/metadata; older binaries refuse format5.
+Format5 can retain the optional [source CONNECT audit](BACKUP-SERVICE-CONNECT.md)
+without granting those source services access at the target.
+
+## Verification and limits
+
+The owned PostgreSQL backup fixtures verify exact-byte roundtrip of latest
+Status/Market and two historical market observations, empty/absent directories,
+u64 values, Unicode/CRLF, original clocks, bounded capacity, malformed input,
+links and manifest downgrade/tamper refusal. A fake material event inside Status
+does not change the canonical projection. Existing broad/lifecycle/rebind and
+format4 Commander regressions pass.
+
+The actual HTTP/collector recovery proof passes 1,033 generated journal records,
+two latest files and two immutable market observations through backup, closed
+restore, explicit rebind and one journal delta applied once. Exact companion
+payload/receipt bytes survive. Fixtures use `--no-config` to exclude ambient
+operator TOML. All eleven SQL process cases and scoped strict Clippy pass.
+Private logs are under `.edda/results/companion-backup-` with suffixes
+`actual-http-recovery-2026-10-31.log`, `legacy-regression-2026-10-31.log` and
+`sql-process-regression-2026-10-31.log`.
+
+The earlier 33,369-record copied-history recovery used format4; it has not been
+rerun with companion format5. Million-record, Windows, power-loss and physical
+disk-exhaustion acceptance remain open. This retains observed market history;
+it cannot recover game updates missed before capture or overwritten previously.

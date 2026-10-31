@@ -66,6 +66,12 @@ platform acceptance and whole-spec completion are separate from these labels.
 | Rust maintenance — **Verified slice** | [Rust verification parity](RUST-VERIFICATION.md) covers journal, private projection, catalog and MCP harness replacements, including explicit live read modes. [Local maintenance](LOCAL-MAINTENANCE.md) replaces token creation/private reads; [Rust local launch](LOCAL-LAUNCH.md) owns companion configuration/exec with three inert process proofs. Core Python/standalone SQL scripts were retired; shell host paths delegate to Rust. | Complete target-platform maintenance acceptance; cloud prototype scripts stay outside this loop. Unix process behavior does not establish Windows signal/device behavior. |
 | Shared crate boundaries — **Verified slice** | [Five extracted crates](CRATE-BOUNDARIES.md) isolate PostgreSQL session guards, prepared-source format, pure commander state, journal archive codecs and bounded HTTP serving. Exact-byte/hash, socket, SQL, process and recovery proofs pass through the reexports. The production graph is acyclic; collector dependencies remain thin. | Preserve component-owned authorization, timeouts, SQL and filesystem authority. These refactors do not establish a Windows release artifact or change live deployment. |
 
+[Companion format5 recovery](BACKUP-COMPANION-RECOVERY.md) additionally preserves
+latest-file and immutable market-history authority with exact payload/receipt
+bytes, independent digests and existing composite bounds. The actual collector
+proof covers 1,033 generated records and closed restore/rebind; the 33,369-record
+copied-history proof above remains format4 evidence. Backup acceptance stays partial.
+
 ## Dependency order for the next increments
 
 1. **Integrate the current parallel increments.** Re-run combined SQL, real-login,

@@ -226,29 +226,32 @@ and `combined-native-temp-regression-2026-10-31.log`. See
 not representative temp/WAL sizing or physical ENOSPC/power-loss acceptance.
 
 Reassessment after concurrent companion-file/configuration commit `8aadb88`
-found a new backup compatibility regression: the actual API now creates a
-`companion/` directory, which the current offline archive allowlist refuses.
-The existing synthetic SQL history recovery proof fails at capture with
-`unexpected archive root entry refused`. Evidence:
-`.edda/results/companion-backup-baseline-2026-10-31.log`. Companion backup is
-explicitly listed as unsupported in `COMPANION-FILES.md`; the next loop must
-handle its separate authority explicitly while preserving quiescence, bounds,
-raw history and closed restore. Do not silently discard latest-file data.
+reproduced a backup regression: even the API's empty `companion/` directory
+caused `unexpected archive root entry refused`. Format5 now preserves that
+separate authority, including immutable market history from `62f626b`, exact
+envelope bytes/clocks and empty directory presence. Enrollment/profile binding,
+existing composite limits, strict envelope/retention/hash checks and refusal of
+scratch entries/links remain enforced. The Commander snapshot encoding stays
+journal-only; absent companion authority retains older manifest formats.
+Restore remains CONNECT-closed and quarantined pending explicit physical rebind.
+See [companion recovery](BACKUP-COMPANION-RECOVERY.md).
 
-Companion recovery audit notes: `CompanionSnapshot` is a version1 opaque JSON
-object/content hash with collector/name/capture time; the stored envelope also
-has original `received_at_unix` and `retention=latest_observed_version`. The API
-caps the authority at 64 safe JSON basenames and its loader caps each stored file
-at the 4 MiB transport ceiling. Both runtime `backup/files.rs` and commander
-`backup.rs` currently reject the directory. The planned versioned bundle change
-must preserve exact envelope bytes/clocks, bind scope to archive enrollment/
-configured profile, include companion files in existing composite backup byte/
-file bounds, refuse unfinished `.incoming`/links/invalid payloads and retain
-closed quarantine/rebind semantics. The raw Commander snapshot remains journal-
-only; companion preservation needs its own explicit manifest summary. Earlier
-bundle encodings must remain unchanged when that authority is absent. The empty
-directory created by API startup must also round-trip without silently dropping
-nonempty snapshots. Re-run the failing synthetic recovery before accepting a fix.
+The actual collector/HTTP recovery proof passes 1,033 generated records with two
+latest files and two immutable market observations, exact payload/receipt bytes,
+closed roles, unchanged source ACL/raw/checkpoint and one post-restore delta.
+All eleven SQL API process cases, thirteen broad/Commander/lifecycle/rebind
+backup cases and scoped strict Clippy pass. Fixtures explicitly ignore ambient
+operator TOML with `--no-config`. Evidence is under
+`.edda/results/companion-backup-*-2026-10-31.log`. The earlier 33,369-record copied
+recovery remains format4 evidence; format5 has not been rerun at that scale.
+
+At the user's request, this implementation loop stops after the companion
+recovery commit. Concurrent construction-depot work owns API/MCP hooks,
+`legacy.rs`, `sql_backend.rs` and Commander `online.rs`; there is no ownership
+conflict with this backup change. Its proposed bounded volatile index introduces
+no disk namespace/checkpoint fields. SQL catch-up must remain fenced to the
+active authority/generation/profile/stream and processed prefix, rebuilding on
+scope/generation change or a backward fence rather than merging stale cache.
 
 Next substantial work remains explicit
 collector handover/loss resolution, undetected middle-only source rewrites,

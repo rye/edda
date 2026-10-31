@@ -477,6 +477,9 @@ async fn history_replay(with_recovery: bool) -> Result<()> {
         verify_archive(&f, &expected)? == archive,
         "restart or retry changed raw artifacts"
     );
+    if with_recovery {
+        recovery::seed_companions(&f).await?;
+    }
     f.stop(true).await?;
     let recovered = if with_recovery {
         Some(recovery::verify(&mut f, &profile, &expected, &actual.projection).await?)

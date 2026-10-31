@@ -41,12 +41,14 @@ Library callers can use `backup_with_commander_service_connect_file`, or provide
 a typed `CommanderServiceConnect` to `backup_with_commander_service_connect`.
 The original `backup` API retains its strict behavior.
 
-Opted-in bundles use manifest format 4 and record `source_service_connect` with
+Opted-in bundles without companion files use manifest format 4 and record `source_service_connect` with
 the exact profile/list. Missing metadata, a mismatched profile, bound-role aliases
 or a downgrade retaining this field fail before restore publication. Formats
 1–3 retain their encodings and do not carry this field. Older binaries refuse
 format 4. The normal [trusted local bundle](BACKUP-RESTORE.md) boundary applies;
-this metadata is not a signature or an authenticity guarantee.
+this metadata is not a signature or an authenticity guarantee. Bundles containing
+the companion directory use [format5](BACKUP-COMPANION-RECOVERY.md), retaining
+the same optional source-only CONNECT audit and closed restore behavior.
 
 Restore never uses the list to authorize a role or grant. It creates only the
 fixed inert bound identities, excludes database access/property dump entries,

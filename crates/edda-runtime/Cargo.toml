@@ -21,6 +21,7 @@ edda-ingestion = { path = "../edda-ingestion" }
 edda-catalog = { path = "../edda-catalog" }
 edda-private-journal = { path = "../edda-private-journal" }
 edda-commander = { path = "../edda-commander" }
+edda-journal-protocol = { path = "../edda-journal-protocol" }
 
 [dev-dependencies]
 edda-collector = { path = "../../apps/edda-collector" }
@@ -29,7 +30,6 @@ edda-domain = { path = "../edda-domain" }
 edda-test-support = { path = "../edda-test-support" }
 uuid.workspace = true
 edda-search = { path = "../edda-search" }
-edda-journal-protocol = { path = "../edda-journal-protocol" }
 reqwest.workspace = true
 
 [target.'cfg(unix)'.dependencies]

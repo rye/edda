@@ -109,6 +109,9 @@ pub(super) fn directory(path: &Path) -> Result<()> {
     Ok(())
 }
 pub(super) fn regular(path: &Path, max: u64) -> Result<u64> {
+    Ok(regular_metadata(path, max)?.len())
+}
+fn regular_metadata(path: &Path, max: u64) -> Result<fs::Metadata> {
     let meta = fs::symlink_metadata(path)?;
     ensure!(
         meta.file_type().is_file() && meta.len() <= max,
@@ -119,11 +122,35 @@ pub(super) fn regular(path: &Path, max: u64) -> Result<u64> {
         use std::os::unix::fs::MetadataExt;
         ensure!(meta.nlink() == 1, "hard-linked backup input refused");
     }
-    Ok(meta.len())
+    Ok(meta)
+}
+pub(super) fn open_regular(path: &Path, max: u64) -> Result<File> {
+    let before = regular_metadata(path, max)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let opened = file.metadata()?;
+    ensure!(
+        opened.is_file() && opened.len() == before.len(),
+        "backup input changed during open"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(
+            opened.dev() == before.dev() && opened.ino() == before.ino() && opened.nlink() == 1,
+            "backup input identity changed during open"
+        );
+    }
+    Ok(file)
 }
 pub(super) fn hash(path: &Path, max: u64) -> Result<(u64, String)> {
-    regular(path, max)?;
-    let mut file = File::open(path)?;
+    let mut file = open_regular(path, max)?;
     let mut hash = Sha256::new();
     let mut size = 0u64;
     let mut buffer = [0u8; 65536];
@@ -139,8 +166,7 @@ pub(super) fn hash(path: &Path, max: u64) -> Result<(u64, String)> {
     Ok((size, format!("{:x}", hash.finalize())))
 }
 pub(super) fn copy(source: &Path, target: &Path, max: u64) -> Result<Entry> {
-    regular(source, max)?;
-    let mut input = File::open(source)?;
+    let mut input = open_regular(source, max)?;
     let mut output = private_file(target)?;
     let mut hash = Sha256::new();
     let mut size = 0;
@@ -186,6 +212,12 @@ pub(super) fn valid_path(value: &str) -> bool {
         return false;
     };
     match folder {
+        "companion" => {
+            edda_journal_protocol::valid_companion_name(name)
+                || name
+                    .strip_prefix("market-history/")
+                    .is_some_and(super::companion::valid_market_name)
+        }
         "records" => {
             name.len() == 25
                 && name.ends_with(".json")
@@ -230,15 +262,43 @@ fn paths_inner(
             regular(&entry.path(), 128)?;
             continue;
         }
-        if matches!(name.as_str(), "records" | "batches") {
+        if matches!(name.as_str(), "records" | "batches" | "companion") {
             directory(&entry.path())?;
-            for file in fs::read_dir(entry.path())? {
+            for (index, file) in fs::read_dir(entry.path())?.enumerate() {
+                ensure!(
+                    name != "companion" || index < 65,
+                    "companion file count exceeds bound"
+                );
                 let file = file?;
                 let name = file
                     .file_name()
                     .into_string()
                     .map_err(|_| anyhow::anyhow!("non-UTF8 archive entry refused"))?;
                 let relative = format!("{}/{name}", entry.file_name().to_str().unwrap());
+                if relative == "companion/market-history" {
+                    directory(&file.path())?;
+                    for (index, history) in fs::read_dir(file.path())?.enumerate() {
+                        ensure!(index < 4096, "retained market file count exceeds bound");
+                        let history = history?;
+                        let name = history
+                            .file_name()
+                            .into_string()
+                            .map_err(|_| anyhow::anyhow!("invalid retained market filename"))?;
+                        let relative = format!("companion/market-history/{name}");
+                        ensure!(
+                            valid_path(&relative),
+                            "unexpected retained market entry refused"
+                        );
+                        total += regular(&history.path(), limits.max_file_bytes)?;
+                        ensure!(
+                            total <= limits.max_archive_bytes
+                                && paths.len() < limits.max_files as usize,
+                            "archive byte/file bound exceeded"
+                        );
+                        paths.push(relative);
+                    }
+                    continue;
+                }
                 ensure!(valid_path(&relative), "unexpected archive file refused");
                 total += regular(&file.path(), limits.max_file_bytes)?;
                 ensure!(
@@ -299,6 +359,14 @@ pub(super) fn copy_archive_with_authority(
     private_dir(target)?;
     private_dir(&target.join("records"))?;
     private_dir(&target.join("batches"))?;
+    if !absent(&root.join("companion"))? {
+        directory(&root.join("companion"))?;
+        private_dir(&target.join("companion"))?;
+        if !absent(&root.join("companion/market-history"))? {
+            directory(&root.join("companion/market-history"))?;
+            private_dir(&target.join("companion/market-history"))?;
+        }
+    }
     let mut entries = vec![];
     let mut total = 0u64;
     for path in paths_with_authority(root, limits, authority)? {
@@ -317,6 +385,12 @@ pub(super) fn copy_archive_with_authority(
     }
     sync(&target.join("records"))?;
     sync(&target.join("batches"))?;
+    if !absent(&target.join("companion"))? {
+        if !absent(&target.join("companion/market-history"))? {
+            sync(&target.join("companion/market-history"))?;
+        }
+        sync(&target.join("companion"))?;
+    }
     sync(target)?;
     Ok(entries)
 }

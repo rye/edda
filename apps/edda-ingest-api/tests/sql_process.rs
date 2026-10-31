@@ -1,5 +1,7 @@
 //! Opt-in SQL authority over actual HTTP, isolated PostgreSQL and owned child.
 #![cfg(unix)]
+#[path = "sql_process_support/history_replay.rs"]
+mod history_replay;
 #[path = "sql_process_support/parser_upgrade.rs"]
 mod parser_upgrade;
 use anyhow::{Context, Result, ensure};
@@ -154,6 +156,14 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Result<Self> {
+        Self::with_history_capacity(5000, 1000, 128, 128).await
+    }
+    async fn with_history_capacity(
+        records: u32,
+        artifacts: u32,
+        systems: u32,
+        bodies_per_system: u32,
+    ) -> Result<Self> {
         let cluster = IsolatedPostgres::start().await?;
         let database = cluster.create_database().await?;
         let mut admin = database.connect().await?;
@@ -162,16 +172,16 @@ impl Fixture {
             commander_id: CommanderId::new(COMMANDER)?,
             collector_id: CollectorId::new(COLLECTOR)?,
             stream_id: STREAM.into(),
-            max_history_records: 5000,
+            max_history_records: records,
             max_raw_bytes: 67108864,
             max_archive_bytes: 100663296,
-            max_artifacts: 1000,
+            max_artifacts: artifacts,
             checkpoint: CheckpointBounds {
                 max_bytes: 1048576,
                 max_material_items_per_category: 512,
                 max_material_name_bytes: 128,
-                max_exploration_systems: 128,
-                max_exploration_bodies_per_system: 128,
+                max_exploration_systems: systems,
+                max_exploration_bodies_per_system: bodies_per_system,
                 max_warning_codes: 64,
             },
         };

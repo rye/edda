@@ -36,7 +36,16 @@ pass (201 explicit acceptance tests remain ignored in that lane). Evidence:
 was extended and passed after this integrated lane; it is not counted as an
 ordinary test. No live service, enrollment, trust or credential was changed.
 
-Next substantial work remains full copied-history SQL replay/recovery, explicit
+The next SQL history slice now passes all 33,369 copied records through an
+isolated SQL/HTTP authority, with exact raw identities, full checkpoint parity,
+a mid-replay API crash, duplicate retries and final restart. Its final checkpoint
+is 709,368 bytes under the existing 1 MiB ceiling; 131 artifacts retain the raw
+history. The default synthetic proof covers 1,033 records. All eight SQL API
+process tests and scoped strict Clippy pass. See
+[SQL history acceptance](JOURNAL-SQL-REPLAY.md); this does not establish collector
+integration, full-history backup/restore or resolve inventory discrepancies.
+
+Next substantial work remains full-history SQL backup/restore, explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined
 resource/storage pressure. Keep the separate public catalog/ingestion remaining

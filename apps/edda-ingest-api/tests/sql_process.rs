@@ -1,5 +1,7 @@
 //! Opt-in SQL authority over actual HTTP, isolated PostgreSQL and owned child.
 #![cfg(unix)]
+#[path = "sql_process_support/construction.rs"]
+mod construction;
 #[path = "sql_process_support/history_replay.rs"]
 mod history_replay;
 #[path = "sql_process_support/parser_upgrade.rs"]

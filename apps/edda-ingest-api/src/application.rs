@@ -53,6 +53,49 @@ impl StoreAuthority {
 }
 
 impl App {
+    pub(crate) async fn construction(
+        &self,
+        query: crate::construction::Query,
+    ) -> Result<Value, Failure> {
+        if let Some(sql) = self.store.sql() {
+            if !sql.ready() {
+                return Err(fail(
+                    FailureKind::Unavailable,
+                    "construction_index_unavailable",
+                ));
+            }
+            let context = sql.construction_fence().await?;
+            if context.generation_id != sql.generation_id {
+                return Err(fail(
+                    FailureKind::Unavailable,
+                    "construction_index_scope_changed",
+                ));
+            }
+            let cache = sql.construction.clone();
+            return store_reads::offload(self, move || {
+                let index = cache.lock().map_err(|_| {
+                    fail(FailureKind::Unavailable, "construction_index_unavailable")
+                })?;
+                if index.through != context.processed_through {
+                    return Err(fail(
+                        FailureKind::Unavailable,
+                        "construction_index_rebuilding",
+                    ));
+                }
+                index
+                    .query(&query, context.received_through, context.transport_gap)
+                    .map_err(|_| fail(FailureKind::Invalid, "invalid_construction_query"))
+            })
+            .await;
+        }
+        store_reads::store(self, FailureKind::Unavailable, move |store| {
+            store
+                .construction
+                .query(&query, store.received_through, store.has_gaps())
+                .map_err(|_| fail(FailureKind::Invalid, "invalid_construction_query"))
+        })
+        .await
+    }
     pub(crate) async fn accept(
         &self,
         batch: JournalBatch,

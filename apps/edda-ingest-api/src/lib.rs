@@ -1,6 +1,8 @@
 //! Private journal service composition. The binary only owns the Tokio runtime.
 mod application;
 mod companion;
+mod construction;
+pub use construction::Query as ConstructionQuery;
 mod config;
 mod credentials;
 mod event_presentation;

@@ -42,6 +42,16 @@ pub(crate) async fn context(
     }
     Ok(Json(app.context().await?))
 }
+pub(crate) async fn construction(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<crate::construction::Query>,
+) -> std::result::Result<Json<Value>, HttpError> {
+    if !authorized(&headers, &app.credentials.reader) {
+        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+    }
+    Ok(Json(app.construction(query).await?))
+}
 pub(crate) async fn coarse_interest(
     State(app): State<App>,
     headers: HeaderMap,
@@ -204,6 +214,7 @@ pub(crate) fn router(app: App) -> Router {
         .route("/health/ready", get(ready))
         .merge(http_boundary::upload_router(&app))
         .route("/v1/commander/context", get(context))
+        .route("/v1/commander/construction", get(construction))
         .route("/internal/v1/commander-interest", get(coarse_interest))
         .route("/v1/commander/body-context", get(body_context))
         .route("/v1/commander/inventory", get(inventory))

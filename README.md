@@ -51,6 +51,9 @@ Edda does not automate flight or provide jump-route planning.
 
 ## Status
 
+[Construction-depot queries](docs/CONSTRUCTION-QUERIES.md) expose indexed latest,
+historical and as-of requirements through HTTP, the Rust CLI and MCP.
+
 The collector also supports [private game companion snapshots and local TOML
 configuration](docs/COMPANION-FILES.md), with per-crate examples and Gaspra setup.
 

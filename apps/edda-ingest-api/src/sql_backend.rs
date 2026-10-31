@@ -177,6 +177,8 @@ struct Job {
     reply: oneshot::Sender<Result<BatchReceipt>>,
 }
 pub(super) struct Backend {
+    pub(super) generation_id: uuid::Uuid,
+    pub(super) construction: Arc<std::sync::Mutex<crate::construction::Index>>,
     jobs: mpsc::Sender<Job>,
     reader: PgPool,
     interest: PgPool,
@@ -187,7 +189,46 @@ pub(super) struct Backend {
     reader_slots: Arc<tokio::sync::Semaphore>,
     interest_slots: Arc<tokio::sync::Semaphore>,
 }
+pub(super) struct ConstructionFence {
+    pub generation_id: uuid::Uuid,
+    pub processed_through: u64,
+    pub received_through: u64,
+    pub transport_gap: bool,
+}
 impl Backend {
+    pub(super) async fn construction_fence(
+        self: &Arc<Self>,
+    ) -> std::result::Result<ConstructionFence, Failure> {
+        let permit = self
+            .reader_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| fail(FailureKind::Unavailable, "commander_reader_busy"))?;
+        let backend = self.clone();
+        let work = tokio::spawn(async move {
+            let _permit = permit;
+            let mut db = backend
+                .reader
+                .acquire()
+                .await
+                .map_err(|_| fail(FailureKind::Unavailable, "commander_reader_busy"))?;
+            // Small indexed metadata only: no checkpoint blob or raw history per lookup.
+            let row=sqlx::query("SELECT generation_id::pg_catalog.text,processed_through::pg_catalog.text,received_through::pg_catalog.text,transport_gap FROM edda_commander.active_context").fetch_one(&mut *db).await.map_err(|_|fail(FailureKind::Unavailable,"construction_fence_unavailable"))?;
+            let decode = || -> anyhow::Result<ConstructionFence> {
+                Ok(ConstructionFence {
+                    generation_id: row.try_get::<String, _>("generation_id")?.parse()?,
+                    processed_through: row.try_get::<String, _>("processed_through")?.parse()?,
+                    received_through: row.try_get::<String, _>("received_through")?.parse()?,
+                    transport_gap: row.try_get("transport_gap")?,
+                })
+            };
+            decode().map_err(|_| fail(FailureKind::Unavailable, "construction_fence_invalid"))
+        });
+        tokio::time::timeout(Duration::from_secs(2), work)
+            .await
+            .map_err(|_| fail(FailureKind::Unavailable, "construction_fence_timeout"))?
+            .map_err(|_| fail(FailureKind::Unavailable, "construction_fence_unavailable"))?
+    }
     pub(super) async fn start(
         path: &Path,
         data_dir: PathBuf,
@@ -196,6 +237,7 @@ impl Backend {
         shutdown: watch::Receiver<bool>,
     ) -> Result<(Arc<Self>, Hub)> {
         let config: Config = serde_json::from_slice(&private_file(path, 16384)?)?;
+        let generation_id = config.authority.generation_id;
         ensure!(
             config.writer.username != config.reader.username
                 && config.writer.username != config.interest.username
@@ -246,6 +288,8 @@ impl Backend {
         let (jobs, receiver) = mpsc::channel(2);
         let (started, ready) = oneshot::channel();
         let available = Arc::new(AtomicBool::new(false));
+        let construction = Arc::new(std::sync::Mutex::new(crate::construction::Index::default()));
+        let worker_construction = construction.clone();
         let flag = available.clone();
         let handle = tokio::runtime::Handle::current();
         tokio::task::spawn_blocking(move || {
@@ -255,7 +299,10 @@ impl Backend {
                 config.authority,
                 receiver,
                 shutdown,
-                flag,
+                WorkerViews {
+                    available: flag,
+                    construction: worker_construction,
+                },
                 started,
             ))
         });
@@ -265,6 +312,8 @@ impl Backend {
             .context("SQL commander writer startup refused")?;
         Ok((
             Arc::new(Self {
+                generation_id,
+                construction,
                 jobs,
                 reader,
                 interest,
@@ -395,15 +444,23 @@ impl Drop for Availability {
         self.0.store(false, Ordering::Release);
     }
 }
+struct WorkerViews {
+    available: Arc<AtomicBool>,
+    construction: Arc<std::sync::Mutex<crate::construction::Index>>,
+}
 async fn worker(
     pool: PgPool,
     path: PathBuf,
     authority: ApiAuthority,
     mut jobs: mpsc::Receiver<Job>,
     mut shutdown: watch::Receiver<bool>,
-    available: Arc<AtomicBool>,
+    views: WorkerViews,
     started: oneshot::Sender<Result<Hub>>,
 ) {
+    let WorkerViews {
+        available,
+        construction,
+    } = views;
     let _guard = Availability(available.clone());
     let initialize = async {
         let mut db = pool.acquire().await?;
@@ -417,6 +474,13 @@ async fn worker(
         let context = read_runtime_context(&mut db, &archive.profile().checkpoint)
             .await?
             .context("active checkpoint missing")?;
+        reconcile_construction(
+            &archive,
+            &mut db,
+            &construction,
+            context.projection.processed_through,
+        )
+        .await?;
         snapshot(&hub, &context.projection, context.transport_gap);
         let state = (context.projection.processed_through, context.transport_gap);
         Ok::<_, anyhow::Error>((archive, hub, cutoff, state))
@@ -455,6 +519,13 @@ async fn worker(
             let context = read_runtime_context(&mut db, &archive.profile().checkpoint)
                 .await?
                 .context("active checkpoint missing")?;
+            reconcile_construction(
+                &archive,
+                &mut db,
+                &construction,
+                context.projection.processed_through,
+            )
+            .await?;
             let state = (context.projection.processed_through, context.transport_gap);
             if state != snapshot_state {
                 snapshot(&hub, &context.projection, context.transport_gap);
@@ -591,6 +662,39 @@ async fn receive(
         .parse()?;
     Ok(receipt)
 }
+async fn reconcile_construction(
+    archive: &OnlineArchive,
+    db: &mut PgConnection,
+    cache: &std::sync::Mutex<crate::construction::Index>,
+    target: u64,
+) -> Result<()> {
+    loop {
+        let after = cache
+            .lock()
+            .map_err(|_| anyhow::anyhow!("construction cache unavailable"))?
+            .through;
+        ensure!(
+            after <= target,
+            "construction cache scope changed; rebuild required"
+        );
+        if after == target {
+            return Ok(());
+        }
+        let (processed, records) = archive.read_processed_records(db, after).await?;
+        ensure!(
+            processed == target,
+            "construction checkpoint changed during rebuild"
+        );
+        let mut index = cache
+            .lock()
+            .map_err(|_| anyhow::anyhow!("construction cache unavailable"))?;
+        for stored in records {
+            let parsed = serde_json::from_str(&stored.record.raw_line).ok();
+            index.apply(parsed.as_ref(), &stored)?;
+        }
+    }
+}
+
 fn snapshot(hub: &Hub, projection: &Projection, incomplete: bool) {
     hub.snapshot(crate::event_presentation::snapshot(
         projection,

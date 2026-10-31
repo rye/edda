@@ -208,6 +208,15 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
         }
     }
     let mut value = match url.path() {
+        "/v1/commander/construction" => {
+            let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+            ensure!(
+                params.get("market_id").map(String::as_str) == Some("4397861635")
+                    && params.get("commodity").map(String::as_str) == Some("structuralregulators")
+            );
+            ensure!(params.get("at_time").map(String::as_str) == Some("2026-10-31T22:46:30Z"));
+            json!({"schema_version":1,"status":"ok","processed_through":"33769","snapshot":{"evidence":{"sequence":"33713","observed_at":"2026-10-31T22:46:30Z"},"resources":[{"name":"structuralregulators","remaining":535}]}})
+        }
         "/v1/commander/market-snapshots" => {
             json!({"snapshots":[{"snapshot_id":"a".repeat(64),"market_id":"18446744073709551615","station_name":"Synthetic Station"}],"total":1})
         }
@@ -326,12 +335,17 @@ async fn malformed_private_source_times_and_large_body_ids_are_normalized_by_the
 }
 
 #[tokio::test]
-async fn actual_stdio_handshake_eleven_tools_views_events_and_failures() -> Result<()> {
+async fn actual_stdio_handshake_twelve_tools_views_events_and_failures() -> Result<()> {
     let server = Server::start(Mode::Normal).await?;
     let token = support::TemporaryToken::new(SECRET)?;
     let mut client = Client::start(binary(), &server.url, &token.0, true).await?;
     let discovery = client.result("tools/list", json!({}), DEADLINE).await?;
     bridge_check::validate_discovery(&discovery)?;
+    let depot=call(&mut client,"get_construction_depot",json!({"market_id":"4397861635","commodity":"structuralregulators","at_time":"2026-10-31T22:46:30Z"})).await?;
+    ensure!(
+        depot["snapshot"]["resources"][0]["remaining"] == 535
+            && depot["snapshot"]["evidence"]["sequence"] == "33713"
+    );
     let history = call(
         &mut client,
         "list_market_snapshots",
@@ -504,7 +518,7 @@ async fn explicit_read_wait_workflow_is_one_bounded_sanitized_operation() -> Res
     let report = bridge_check::read_once(binary(), &server.url, &token.0, true, 1).await?;
     ensure!(
         report["status"] == "passed"
-            && report["tools"] == 11
+            && report["tools"] == 12
             && report["context"]["system_address"] == "18446744073709551615"
             && report["context"]["location_observed_at"] == "2001-01-01T00:00:00Z"
     );

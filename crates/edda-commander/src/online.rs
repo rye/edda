@@ -544,6 +544,108 @@ impl OnlineArchive {
             json!({"processed":tick.records.len(),"processed_through":tick.processed_through.to_string(),"receipt":receipt_status(db).await?}),
         )
     }
+    /// Read one bounded, verified page for a disposable secondary read model.
+    /// Receipt beyond the active processed checkpoint is never exposed here.
+    pub async fn read_processed_records(
+        &self,
+        db: &mut PgConnection,
+        after: u64,
+    ) -> Result<(u64, Vec<StoredRecord>)> {
+        self.verify_local()?;
+        attach_writer_session(db).await?;
+        let status = receipt_status(db).await?;
+        ensure!(
+            status["generation_id"].as_str() == Some(&self.authority.generation_id.to_string())
+                && status["profile_id"].as_str() == Some(&self.authority.profile_id.to_string())
+                && status["authority_id"].as_str()
+                    == Some(&self.authority.authority_id.to_string()),
+            "secondary read model authority changed; restart/rebuild required"
+        );
+        let through: u64 = status["processed_through"]
+            .as_str()
+            .context("processed checkpoint missing")?
+            .parse()?;
+        ensure!(
+            after <= through,
+            "secondary index is ahead of active checkpoint"
+        );
+        if after == through {
+            return Ok((through, Vec::new()));
+        }
+        let page = crate::raw_page(db, after, 256).await?;
+        let rows = page.as_array().context("raw page must be an array")?;
+        ensure!(rows.len() <= 256, "raw page capacity differs");
+        let mut cache: Option<(ArtifactDescriptor, Vec<StoredRecord>)> = None;
+        let mut records = Vec::new();
+        let mut cursor = after;
+        for locator in rows {
+            let seq: u64 = locator["sequence"]
+                .as_str()
+                .context("raw sequence missing")?
+                .parse()?;
+            if seq > through {
+                break;
+            }
+            let kind = locator["artifact_kind"]
+                .as_str()
+                .context("raw artifact kind missing")?;
+            let key = locator["artifact_key"]
+                .as_str()
+                .context("raw artifact key missing")?;
+            if cache
+                .as_ref()
+                .is_none_or(|(a, _)| a.kind != kind || a.key != key)
+            {
+                cache = Some(self.archive.artifact(kind, key)?);
+            }
+            let (artifact, values) = cache.as_ref().unwrap();
+            ensure!(
+                locator["artifact_sha256"].as_str() == Some(&artifact.sha256)
+                    && locator["artifact_bytes"].as_u64() == Some(artifact.bytes)
+                    && locator["artifact_records"].as_u64() == Some(u64::from(artifact.records)),
+                "secondary read artifact differs"
+            );
+            let slot = u32::try_from(
+                locator["record_index"]
+                    .as_u64()
+                    .context("raw slot missing")?,
+            )?;
+            let record = values
+                .get(slot as usize)
+                .context("raw slot outside artifact")?;
+            let expected = serde_json::to_value(crate::record_metadata(record, slot)?)?;
+            ensure!(
+                expected
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .all(|(k, v)| locator.get(k) == Some(v))
+                    && cursor.checked_add(1) == Some(record.record.sequence)
+                    && seq == record.record.sequence,
+                "secondary read prefix/metadata differs"
+            );
+            cursor = seq;
+            records.push(record.clone());
+        }
+        ensure!(
+            !records.is_empty(),
+            "processed prefix cannot be resolved from canonical raw records"
+        );
+        let recheck = receipt_status(db).await?;
+        for key in [
+            "authority_id",
+            "profile_id",
+            "generation_id",
+            "processed_through",
+        ] {
+            ensure!(
+                recheck.get(key) == status.get(key),
+                "secondary read fence changed during page verification"
+            );
+        }
+        self.verify_local()?;
+        Ok((through, records))
+    }
     pub async fn tick_with_records(&self, db: &mut PgConnection) -> Result<TickOutput> {
         self.verify_local()?;
         attach_writer_session(db).await?;

@@ -33,6 +33,40 @@ fn json_result(result: Result<Value>) -> Result<CallToolResult, McpError> {
 #[tool_router]
 impl Bridge {
     #[tool(
+        description = "Query private construction-depot snapshots by market ID, exact station name, or the explicitly docked depot. Supports latest requirements, historical reports, change-only history, commodity filters and as-of source time/sequence. Returns original timestamps, receipts and processed-prefix/cache coverage. Repeated periodic reports retain their own evidence. Contributions are not subtracted from full reports a second time; no journal-file scan occurs per query.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn get_construction_depot(
+        &self,
+        Parameters(args): Parameters<crate::construction::Args>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let operation = async {
+            let mut url = self.base.join("/v1/commander/construction")?;
+            let fields = serde_json::to_value(&args)?;
+            for (name, value) in fields.as_object().unwrap() {
+                if !value.is_null() {
+                    url.query_pairs_mut().append_pair(
+                        name,
+                        &value
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| value.to_string()),
+                    );
+                }
+            }
+            self.get(url.as_str()).await
+        };
+        json_result(
+            tokio::select! {_=ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=tokio::time::timeout(Duration::from_secs(9),operation)=>result.unwrap_or_else(|_|Err(anyhow::anyhow!("construction query deadline exceeded")))},
+        )
+    }
+    #[tool(
         description = "Read a privately captured game companion file, such as Market.json (station prices, stock/demand), Cargo.json, Status.json or NavRoute.json. Returns the latest observed file, or an immutable Market.json observation selected by snapshot_id from list_market_snapshots. Check the game's timestamp and station/system: receipt time does not establish freshness. Arrays are paged using field, offset and limit. No historical completeness or profit/route recommendation is implied.",
         annotations(
             read_only_hint = true,

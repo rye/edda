@@ -25,6 +25,12 @@ interpretation. Classifying harmless event kinds and supporting additional
 inventory-affecting events is a concrete next implementation task, with real
 history now available to characterize it. No parser policy changed in this work.
 
+Follow-up: [parser 3 event coverage](JOURNAL-EVENT-SUPPORT.md) adds explicit
+material consumption/rewards and recognizes additional inventory-neutral events.
+The historical result above describes parser 1; use the follow-up for current
+opt-in replay behavior. The same 33,369 records now replay under parser 3 with
+zero unsupported records, no warnings and all three material categories complete.
+
 Private replay evidence: `.edda/results/journal-history-2026-10-31-run3/report.json`.
 Verification logs: `.edda/results/verification-{fast,process,postgres}-2026-10-31.log`.
 

@@ -43,6 +43,8 @@ def main():
     parser.add_argument('--bin-dir', type=Path, required=True)
     parser.add_argument('--run-dir', type=Path, required=True,
                         help='New private directory; existing destinations are refused')
+    parser.add_argument('--parser-version', type=int, choices=(1, 2, 3), default=3,
+                        help='Filesystem replay parser (default: expanded v3)')
     parser.add_argument('--timeout-seconds', type=int, default=600)
     args = parser.parse_args()
     require(args.timeout_seconds > 0, 'timeout must be positive')
@@ -113,7 +115,7 @@ def main():
         log = log_path.open('xb')
         logs.append(log)
         server = subprocess.Popen([
-            str(binaries / 'edda-ingest-api'), '--bind', '127.0.0.1:0',
+            str(binaries / 'edda-ingest-api'), '--journal-parser-version', str(args.parser_version), '--bind', '127.0.0.1:0',
             '--data-dir', str(root / 'archive'), '--collector-id', 'local-history-validation',
             '--token-file', str(root / 'collector.token'),
             '--reader-token-file', str(root / 'reader.token'),
@@ -169,6 +171,7 @@ def main():
         base = start(1)
         collect(base, 'collector-first.log')
         context = read(base, 'context')
+        require(context['parser_version'] == args.parser_version, 'Replay parser version differs')
         inventory = read(base, 'inventory')
         require(int(context['received_through']) == len(expected), 'Receipt watermark differs')
         require(int(context['processed_through']) == len(expected), 'Processing watermark differs')
@@ -179,6 +182,17 @@ def main():
             require(location['system_name'] == last_location.get('StarSystem'), 'Final system differs')
             require(location['star_pos_ly'] == last_location['StarPos'], 'Final coordinates differ')
         archived = archive_proof()
+        # The first process writes one disposition per source record. Restart
+        # appends replay diagnostics, so characterize the first pass before it.
+        dispositions = Counter()
+        with (root / 'archive/processing.jsonl').open() as stream:
+            for sequence, line in enumerate(stream, 1):
+                disposition = json.loads(line)
+                require(disposition['sequence'] == sequence, 'Disposition sequence differs')
+                require(disposition['parser_version'] == args.parser_version,
+                        'Disposition parser version differs')
+                dispositions[disposition['disposition']] += 1
+        require(sum(dispositions.values()) == len(expected), 'Disposition coverage differs')
         stop()
         base = start(2)
         require(stable(read(base, 'context')) == stable(context), 'Restart changed context facts')
@@ -192,10 +206,11 @@ def main():
             require(sha256(file.read_bytes()) == hashes[file.name], 'Source changed during validation')
         stop()
         report = {
-            'status': 'passed', 'files': len(files), 'complete_records': len(expected),
+            'status': 'passed', 'parser_version': args.parser_version, 'files': len(files), 'complete_records': len(expected),
             'source_bytes': sum(p.stat().st_size for p in files), 'partial_tail_bytes': partial_bytes,
             'source_sha256': hashes, 'event_counts': dict(kinds.most_common()),
             'malformed_records': malformed, 'unsupported_events': context['unknown_events'],
+            'disposition_counts': dict(dispositions.most_common()),
             'warnings': context['warnings'], 'inventory_category_complete': inventory['category_complete'],
             'checks': ['ordered_exact_raw_bytes_and_offsets', 'contiguous_receipts_and_processing',
                        'event_identity_digests', 'final_confirmed_location', 'api_restart_context_inventory',

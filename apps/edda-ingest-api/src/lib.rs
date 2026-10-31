@@ -4,6 +4,7 @@ mod config;
 mod credentials;
 mod event_presentation;
 mod failure;
+mod freshness;
 mod http_boundary;
 mod inventory_view;
 mod legacy;

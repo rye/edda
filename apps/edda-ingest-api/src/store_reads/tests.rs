@@ -52,6 +52,7 @@ async fn slow_store_reads_keep_tokio_live_and_capacity_owned_after_abort_and_tim
     let app = App {
         store: store.clone().into(),
         read_slots: slots(),
+        freshness: None,
         credentials: Credentials::new(
             "synthetic-read-offload-collector-token",
             READER,

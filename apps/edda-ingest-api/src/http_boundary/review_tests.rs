@@ -103,6 +103,7 @@ async fn case(actual_handler: bool) -> Result<()> {
     let app = App {
         store: store.clone().into(),
         read_slots: crate::store_reads::slots(),
+        freshness: None,
         credentials: Credentials::new(COLLECTOR, READER, None, false)?,
         commander_id: CommanderId::new("synthetic")?,
         collector_id: Arc::new("synthetic".into()),

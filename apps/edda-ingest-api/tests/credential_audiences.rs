@@ -604,3 +604,89 @@ async fn private_context_and_body_reads_keep_invalid_source_time_unknown() -> Re
     restarted.stop().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn configured_source_freshness_is_per_evidence_and_does_not_change_retained_counts()
+-> Result<()> {
+    let files = Files::new()?;
+    let mut invalid = command(&files, "bad-freshness", Some("reader"));
+    invalid.args(["--private-source-max-age-seconds", "0"]);
+    ensure!(!invalid.output().await?.status.success());
+    ensure!(!files.0.join("bad-freshness").exists());
+    let mut launch = command(&files, "freshness", Some("reader"));
+    launch.args([
+        "--journal-parser-version",
+        "3",
+        "--private-source-max-age-seconds",
+        "60",
+    ]);
+    let service = Running::start(launch).await?;
+    let http = client()?;
+    let mut input = batch();
+    input.records = [
+        json!({"event":"Location","SystemAddress":10,"StarPos":[-1,2,3],"timestamp":"2000-01-01T00:00:00Z"}),
+        json!({"event":"Materials","Raw":[{"Name":"iron","Count":9}],"timestamp":"2000-01-01T00:00:00Z"}),
+        json!({"event":"Materials","Encoded":[],"timestamp":"2999-01-01T00:00:00Z"}),
+        json!({"event":"Scan","BodyID":7,"Landable":false}),
+        json!({"event":"ApproachBody","BodyID":7,"timestamp":"2000-01-01T00:00:00Z"}),
+        json!({"event":"FSSBodySignals","BodyID":7,"Signals":[],"timestamp":"2999-01-01T00:00:00Z"}),
+    ].into_iter().enumerate().map(|(n,event)| {
+        let sequence=n as u64+1;
+        let raw_line=format!("{event}\n");
+        JournalRecord {sequence,file_id:"source-freshness".into(),byte_offset:sequence*4096,
+            event_id:event_id("source-freshness",sequence*4096,&raw_line),raw_line}
+    }).collect();
+    http.post(format!("{}/v1/collector/events", service.base))
+        .bearer_auth(COLLECTOR)
+        .json(&input)
+        .send()
+        .await?
+        .error_for_status()?;
+    let read = async |base: &str, path: &str| -> Result<Value> {
+        Ok(http
+            .get(format!("{base}/v1/commander/{path}"))
+            .bearer_auth(READER)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    };
+    let context = read(&service.base, "context").await?;
+    ensure!(
+        context["freshness_policy"]["max_age_seconds"] == 60
+            && context["stale"] == true
+            && context["confirmed_location"]["observation"]["receipt_age_status"] == "known"
+    );
+    let inventory = read(&service.base, "inventory").await?;
+    ensure!(
+        inventory["category_status"]["Raw"]["stale"] == true
+            && inventory["category_status"]["Raw"]["complete"] == true
+            && inventory["category_status"]["Encoded"]["source_age_status"] == "future_timestamp"
+            && inventory["category_status"]["Encoded"]["stale"].is_null()
+            && inventory["category_status"]["Manufactured"]["stale"].is_null()
+            && inventory["stale"].is_null()
+            && inventory["materials"]["Raw"]["iron"] == 9
+    );
+    let body = read(&service.base, "body-context").await?;
+    ensure!(body["current_body"]["evidence"]["observation"]["stale"] == true
+        && body["current_body"]["dossier"]["scan"]["evidence"]["observation"]["stale"].is_null()
+        && body["current_body"]["dossier"]["signal_reports"][0]["evidence"]["observation"]["source_age_status"] == "future_timestamp"
+        && body["current_body"]["dossier"]["signal_reports"][0]["evidence"]["observation"]["stale"].is_null()
+        && body["stale"].is_null());
+    service.stop().await?;
+    let mut launch = command(&files, "freshness", Some("reader"));
+    launch.args(["--journal-parser-version", "3"]);
+    let restarted = Running::start(launch).await?;
+    let after = read(&restarted.base, "inventory").await?;
+    ensure!(
+        after["freshness_policy"].is_null()
+            && after["category_status"]["Raw"]["stale"].is_null()
+            && after["materials"] == inventory["materials"]
+            && after["category_complete"] == inventory["category_complete"]
+            && after["category_status"]["Raw"]["evidence"]
+                == inventory["category_status"]["Raw"]["evidence"]
+    );
+    restarted.stop().await?;
+    Ok(())
+}

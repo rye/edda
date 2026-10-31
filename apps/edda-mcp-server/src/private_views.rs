@@ -24,8 +24,49 @@ pub(super) fn normalize_time(value: &mut Value) {
         if value.get("source_age_status").is_some() {
             value["source_age_status"] = serde_json::json!("unknown");
         }
+        if value.get("stale").is_some() {
+            value["stale"] = Value::Null;
+        }
     }
     value["source_time_status"] = serde_json::json!(status);
+}
+
+pub(super) fn freshness_policy(out: &mut Value, source: &Value) {
+    if let Some(policy) = source.get("freshness_policy") {
+        out["freshness_policy"] = match (
+            policy.get("version").and_then(Value::as_u64),
+            policy.get("basis").and_then(Value::as_str),
+            policy.get("max_age_seconds").and_then(Value::as_u64),
+        ) {
+            (Some(1), Some("source_observation_age"), Some(maximum))
+                if (1..=u64::from(u32::MAX)).contains(&maximum) =>
+            {
+                serde_json::json!({"version":1,"basis":"source_observation_age","max_age_seconds":maximum})
+            }
+            _ => Value::Null,
+        };
+    }
+    if out.get("freshness_policy").is_none_or(Value::is_null) {
+        clear_staleness(out);
+    }
+}
+fn clear_staleness(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            if let Some(stale) = fields.get_mut("stale") {
+                *stale = Value::Null;
+            }
+            for value in fields.values_mut() {
+                clear_staleness(value);
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                clear_staleness(value);
+            }
+        }
+        _ => {}
+    }
 }
 pub(super) fn decimal(value: Option<&Value>) -> Option<String> {
     match value? {
@@ -121,5 +162,33 @@ pub(super) fn inventory(value: &Value) -> Value {
         }
         out["category_status"] = Value::Object(categories);
     }
+    if out.get("stale").is_some() {
+        out["stale"] = Value::Null;
+    }
+    freshness_policy(&mut out, value);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unsupported_or_missing_policy_cannot_preserve_asserted_freshness() {
+        for policy in [
+            Value::Null,
+            serde_json::json!({"version":2,"basis":"source_observation_age","max_age_seconds":60}),
+            serde_json::json!({"version":1,"basis":"source_observation_age","max_age_seconds":0}),
+        ] {
+            let mut out = serde_json::json!({"freshness_policy":policy,"stale":false,
+                "category_status":{"Raw":{"stale":true,"source_age_seconds":100}}});
+            let source = out.clone();
+            freshness_policy(&mut out, &source);
+            assert!(out["stale"].is_null() && out["category_status"]["Raw"]["stale"].is_null());
+            assert_eq!(out["category_status"]["Raw"]["source_age_seconds"], 100);
+        }
+        let mut legacy = serde_json::json!({"stale":false});
+        freshness_policy(&mut legacy, &serde_json::json!({}));
+        assert!(legacy["stale"].is_null());
+        assert!(legacy.get("freshness_policy").is_none());
+    }
 }

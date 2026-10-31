@@ -153,6 +153,7 @@ struct Fixture {
     bind: SocketAddr,
     base: String,
     starts: usize,
+    source_max_age_seconds: Option<u32>,
 }
 impl Fixture {
     async fn new() -> Result<Self> {
@@ -253,10 +254,16 @@ impl Fixture {
             bind: "127.0.0.1:0".parse()?,
             base: String::new(),
             starts: 0,
+            source_max_age_seconds: None,
         })
     }
     fn command(&self, config: &Path) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_edda-ingest-api"));
+        if let Some(maximum) = self.source_max_age_seconds {
+            command
+                .arg("--private-source-max-age-seconds")
+                .arg(maximum.to_string());
+        }
         command
             .env_clear()
             .args([
@@ -640,6 +647,7 @@ async fn sql_http_cancelled_work_retains_capacity_and_separate_pools_recover() -
 async fn sql_private_reads_normalize_time_and_identity_without_rewriting_checkpoint() -> Result<()>
 {
     let mut f = Fixture::new().await?;
+    f.source_max_age_seconds = Some(60);
     f.start().await?;
     let received=f.post(&batch(vec![
         record(1,json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[-1,2,3],"timestamp":"invalid-source-time"})),
@@ -655,6 +663,8 @@ async fn sql_private_reads_normalize_time_and_identity_without_rewriting_checkpo
     let context = f.get("/v1/commander/context", READER).await?;
     ensure!(
         context["schema_version"] == 2
+            && context["freshness_policy"]["max_age_seconds"] == 60
+            && context["stale"].is_null()
             && context["confirmed_location"]["observed_at"].is_null()
             && context["confirmed_location"]["observation"]["source_time_status"] == "invalid"
             && context["confirmed_location"]["observation"]["receipt_age_status"] == "known"

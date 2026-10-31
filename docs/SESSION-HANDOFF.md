@@ -59,6 +59,20 @@ the actual durable state, and `source_replay_checkpoint_bytes` is the receipt-fr
 preflight state. See [private reads](PRIVATE-READ-CONTRACTS.md) and
 [SQL history acceptance](JOURNAL-SQL-REPLAY.md) for current evidence.
 
+The next read-contract slice adds an opt-in positive-u32
+`--private-source-max-age-seconds` setting, without changing persisted state.
+Version1 policy uses source age strictly greater than the configured maximum;
+receipt age never establishes freshness. Context flags track the confirmed
+location, inventory flags are per category, and body flags are per evidence
+event. Unknown/invalid/future source times stay unknown. Mixed-age inventory/body
+roots stay null. Removing the flag on restart restores default unknown flags
+with unchanged facts/receipts. MCP reconstructs only recognized policy metadata
+and removes unsupported-policy or invalid-source freshness assertions.
+Architecture checks, strict workspace Clippy and 250 ordinary tests pass (202
+explicit acceptance cases ignored); all eight SQL API process cases, and the
+final five MCP protocol regressions/scoped Clippy, pass. See
+[private freshness](PRIVATE-FRESHNESS.md) for policy semantics and evidence.
+
 Next substantial work remains full-history SQL backup/restore, explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined

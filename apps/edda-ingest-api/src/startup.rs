@@ -61,6 +61,9 @@ pub async fn run() -> Result<()> {
     let app = App {
         store,
         read_slots: store_reads::slots(),
+        freshness: args
+            .private_source_max_age_seconds
+            .map(crate::freshness::SourceAgePolicy::new),
         credentials,
         commander_id,
         collector_id: Arc::new(args.collector_id),

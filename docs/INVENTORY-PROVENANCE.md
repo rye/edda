@@ -20,7 +20,9 @@ category evidence and ages:
 - `complete` preserves category completeness at the applied prefix. Confidence
   reports `complete_applied_prefix`, `incomplete` or `unknown`; a transport gap
   prevents a complete confidence claim. It does not certify freshness.
-- `stale` and `freshness_policy` are null: there is no configured stale threshold.
+- `stale` and `freshness_policy` are null by default. The optional
+  [source-age policy](PRIVATE-FRESHNESS.md) computes staleness per category;
+  the mixed-age top-level inventory flag remains null.
   Known ages remain useful without inventing a threshold. Missing category counts
   are known zero only within an authoritative complete snapshot/category.
 

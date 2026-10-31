@@ -167,6 +167,7 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
     let app = App {
         store: Arc::new(Mutex::new(store)).into(),
         read_slots: store_reads::slots(),
+        freshness: None,
         credentials: Credentials::new(
             "synthetic-collector-audience-token",
             "synthetic-reader-audience-token",
@@ -306,6 +307,7 @@ async fn coarse_interest_has_independent_scope_and_replays_confirmed_prefix() {
     let mut app = App {
         store: Arc::new(Mutex::new(store)).into(),
         read_slots: store_reads::slots(),
+        freshness: None,
         credentials: Credentials::new(
             "synthetic-transport-test-token",
             "synthetic-main-private-token",
@@ -408,6 +410,7 @@ async fn body_context_is_authenticated_and_rebuilt_from_durable_archive() {
     let app = App {
         store: Arc::new(Mutex::new(store)).into(),
         read_slots: store_reads::slots(),
+        freshness: None,
         credentials: Credentials::new(
             "synthetic-transport-test-token",
             "synthetic-body-private-reader-token",
@@ -496,6 +499,7 @@ async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
     let app = App {
         store: Arc::new(Mutex::new(store)).into(),
         read_slots: store_reads::slots(),
+        freshness: None,
         hub: hub.clone(),
         shutdown,
         credentials: Credentials::new(

@@ -14,8 +14,10 @@ Location `observation` version **1** carries exact decimal-string sequence,
 source time/age and original receipt time/age separately. The location structure
 does not retain the original movement event kind, so that field stays null.
 Location confidence describes the last confirmed observation and transport
-prefix, not freshness or a selected destination. No stale policy is configured:
-`stale` and `freshness_policy` remain null.
+prefix, not freshness or a selected destination. Staleness is unknown by default.
+An explicit
+[source-age policy](PRIVATE-FRESHNESS.md) can set per-observation flags without
+using receipt age; missing policy or source time remains null.
 
 ## Original per-event body receipts
 
@@ -84,7 +86,8 @@ future clocks and no invented freshness. Actual filesystem and SQL API restart
 proofs retain original per-event receipts and source sequence; SQL read/restart
 keeps the durable checkpoint hash unchanged. The actual MCP subprocess retains
 receipt evidence while invalid source freshness remains unknown and private
-fixture fields are filtered. Configured freshness thresholds remain separate.
+fixture fields are filtered. Optional source-age thresholds are now available through the explicit
+[private read freshness policy](PRIVATE-FRESHNESS.md).
 
 Integrated verification passed architecture checks, strict workspace Clippy and
 247 ordinary tests (202 explicit acceptance cases remain ignored). All eight

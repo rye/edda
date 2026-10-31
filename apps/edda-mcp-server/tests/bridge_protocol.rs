@@ -234,11 +234,16 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
         }
     };
     if matches!(mode, Mode::MalformedTimes) {
+        value["freshness_policy"] = json!({"version":1,"basis":"source_observation_age","max_age_seconds":60,"private_chat":PRIVATE});
+        value["stale"] = json!(false);
+        if url.path() == "/v1/commander/inventory" {
+            value["category_status"]["Raw"]["stale"] = json!(true);
+        }
         if url.path() == "/v1/commander/context" {
             value["confirmed_location"]["observed_at"] = json!("invalid-source-time");
             value["confirmed_location"]["observation"] = json!({"version":1,"source":"private_journal","sequence":"40",
                 "observed_at":"invalid-source-time","source_age_seconds":0,"source_age_status":"known",
-                "received_at_unix":100,"receipt_age_seconds":1,"receipt_age_status":"known","private_chat":PRIVATE});
+                "received_at_unix":100,"receipt_age_seconds":1,"receipt_age_status":"known","stale":false,"private_chat":PRIVATE});
         }
         if url.path() == "/v1/commander/body-context" {
             value["current_body"]["body_id"] = json!(9007199254740993u64);
@@ -248,7 +253,7 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
             value["current_body"]["evidence"]["observation"] = json!({"version":1,"source":"private_journal",
                 "sequence":"40","observed_at":"invalid-source-time","source_age_seconds":0,
                 "source_age_status":"known","received_at_unix":100,"receipt_age_seconds":1,
-                "receipt_age_status":"known","private_chat":PRIVATE});
+                "receipt_age_status":"known","stale":false,"private_chat":PRIVATE});
             value["current_body"]["dossier"]["scan"]["evidence"]["observed_at"] =
                 json!("invalid-source-time");
         }
@@ -283,20 +288,30 @@ async fn malformed_private_source_times_and_large_body_ids_are_normalized_by_the
             && context["confirmed_location"]["observation"]["source_age_seconds"].is_null()
             && context["confirmed_location"]["observation"]["source_age_status"] == "unknown"
             && context["confirmed_location"]["observation"]["receipt_age_seconds"] == 1
+            && context["confirmed_location"]["observation"]["stale"].is_null()
+            && context["freshness_policy"]
+                == json!({"version":1,"basis":"source_observation_age","max_age_seconds":60})
     );
     let body = call(&mut client, "get_body_context", json!({})).await?;
+    ensure!(context["stale"].is_null() && body["stale"].is_null());
     ensure!(
         body["current_body"]["evidence"]["observed_at"].is_null()
             && body["current_body"]["evidence"]["source_time_status"] == "invalid"
             && body["current_body"]["evidence"]["observation"]["source_age_status"] == "unknown"
             && body["current_body"]["evidence"]["observation"]["received_at_unix"] == 100
             && body["current_body"]["evidence"]["observation"]["receipt_age_seconds"] == 1
+            && body["current_body"]["evidence"]["observation"]["stale"].is_null()
+            && body["freshness_policy"] == context["freshness_policy"]
             && body["current_body"]["dossier"]["scan"]["evidence"]["observed_at"].is_null()
             && body["current_body"]["dossier"]["scan"]["landable"].is_null()
             && body["current_body"]["identity"]
                 == json!({"version":1,"system_address":"42","body_id":"9007199254740993"})
             && body["current_body"]["dossier"]["identity"] == body["current_body"]["identity"]
     );
+    let inventory = call(&mut client, "get_material_inventory", json!({})).await?;
+    ensure!(inventory["freshness_policy"] == context["freshness_policy"]);
+    ensure!(inventory["category_status"]["Raw"]["stale"] == true);
+    ensure!(inventory["stale"].is_null());
     client.close().await?;
     Ok(())
 }

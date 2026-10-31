@@ -14,7 +14,10 @@ it does not implement raw expiry or collector handover. Private
 [inventory read schema2](../../docs/INVENTORY-PROVENANCE.md) preserves separate
 category source/receipt evidence without inventing missing freshness. Optional
 [body receipt evidence](../../docs/PRIVATE-READ-CONTRACTS.md) version1 retains
-original per-event receipt clocks; absent legacy evidence stays unknown.
+original per-event receipt clocks; absent legacy evidence stays unknown. An
+optional [source-age policy](../../docs/PRIVATE-FRESHNESS.md) supplies private
+read staleness independently per observation/category without changing counts,
+completeness or receipt evidence.
 
 ## Ownership
 

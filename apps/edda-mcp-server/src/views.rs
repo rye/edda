@@ -164,6 +164,10 @@ pub(crate) fn body_context_view(value: &Value) -> Value {
     out["interpretation"] = json!(
         "Private journal observations with event provenance. Signal counts do not identify individual surface locations, deposits, materials, loot or a selected navigation target. Footfall flags are dated observations, not guarantees of an unvisited body or bonuses."
     );
+    if out.get("stale").is_some() {
+        out["stale"] = Value::Null;
+    }
+    private_views::freshness_policy(&mut out, value);
     out
 }
 
@@ -210,6 +214,14 @@ pub(crate) fn commander_context_view(v: &Value) -> Value {
             }
         })
         .unwrap_or(Value::Null);
+    if out.get("stale").is_some() {
+        out["stale"] = out["confirmed_location"]
+            .get("observation")
+            .and_then(|observation| observation.get("stale"))
+            .cloned()
+            .unwrap_or(Value::Null);
+    }
+    private_views::freshness_policy(&mut out, v);
     out
 }
 

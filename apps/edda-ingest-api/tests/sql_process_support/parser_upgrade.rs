@@ -133,6 +133,7 @@ async fn corrected_parser_rebuild_is_visible_through_actual_scoped_http_reads() 
 #[ignore = "owned SQL/API parser3 material costs/rewards, unchanged raw, restart and duplicate delivery"]
 async fn expanded_parser_material_counts_survive_http_upgrade_and_restart() -> Result<()> {
     let mut f = Fixture::new().await?;
+    f.source_max_age_seconds = Some(60);
     f.start().await?;
     let history = batch(vec![
         record(
@@ -193,6 +194,9 @@ async fn expanded_parser_material_counts_survive_http_upgrade_and_restart() -> R
     ensure!(
         inventory["materials"]["Raw"]["polonium"] == 25
             && inventory["materials"]["Encoded"]["legacyfirmware"] == 6
+            && inventory["category_status"]["Raw"]["stale"] == true
+            && inventory["category_status"]["Encoded"]["stale"] == true
+            && inventory["freshness_policy"]["max_age_seconds"] == 60
     );
     for category in ["Raw", "Manufactured", "Encoded"] {
         ensure!(inventory["category_status"][category]["complete"] == true);

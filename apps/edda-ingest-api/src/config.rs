@@ -21,6 +21,9 @@ pub(crate) struct Args {
     /// Explicit filesystem replay parser. SQL authorities retain their declared version.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=3), conflicts_with = "commander_sql_config")]
     pub(crate) journal_parser_version: Option<u32>,
+    /// Optional source-age policy for private reads. Receipt age never establishes freshness.
+    #[arg(long)]
+    pub(crate) private_source_max_age_seconds: Option<std::num::NonZeroU32>,
     /// Transport-only collector credential. Does not authorize private reads.
     #[arg(long)]
     pub(crate) token_file: PathBuf,

@@ -20,6 +20,7 @@ use std::{
 pub(crate) struct App {
     pub(crate) store: StoreAuthority,
     pub(crate) read_slots: Arc<tokio::sync::Semaphore>,
+    pub(crate) freshness: Option<crate::freshness::SourceAgePolicy>,
     pub(crate) credentials: Credentials,
     pub(crate) commander_id: CommanderId,
     pub(crate) collector_id: Arc<String>,
@@ -90,7 +91,11 @@ impl App {
     }).await.map_err(|_| fail(FailureKind::Internal, "store_worker_unavailable"))?
     }
     pub(crate) async fn context(&self) -> Result<Value, Failure> {
-        self.read_projection(private_views::context).await
+        let mut view = self.read_projection(private_views::context).await?;
+        if let Some(policy) = self.freshness {
+            policy.context(&mut view);
+        }
+        Ok(view)
     }
 
     pub(crate) async fn interest(&self) -> Result<CoarseInterest, Failure> {
@@ -136,11 +141,19 @@ impl App {
         .await
     }
     pub(crate) async fn body_context(&self) -> Result<Value, Failure> {
-        self.read_projection(private_views::body_context).await
+        let mut view = self.read_projection(private_views::body_context).await?;
+        if let Some(policy) = self.freshness {
+            policy.body_context(&mut view);
+        }
+        Ok(view)
     }
 
     pub(crate) async fn inventory(&self) -> Result<Value, Failure> {
-        self.read_projection(inventory_view::read).await
+        let mut view = self.read_projection(inventory_view::read).await?;
+        if let Some(policy) = self.freshness {
+            policy.inventory(&mut view);
+        }
+        Ok(view)
     }
 
     pub(crate) async fn opportunities(&self) -> Result<Value, Failure> {

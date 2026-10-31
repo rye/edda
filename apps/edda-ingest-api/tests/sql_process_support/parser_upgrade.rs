@@ -128,3 +128,95 @@ async fn corrected_parser_rebuild_is_visible_through_actual_scoped_http_reads() 
     f.cluster.assert_storage_bound()?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "owned SQL/API parser3 material costs/rewards, unchanged raw, restart and duplicate delivery"]
+async fn expanded_parser_material_counts_survive_http_upgrade_and_restart() -> Result<()> {
+    let mut f = Fixture::new().await?;
+    f.start().await?;
+    let history = batch(vec![
+        record(
+            1,
+            json!({"event":"Materials","Raw":[{"Name":"polonium","Count":30}],"Manufactured":[],"Encoded":[{"Name":"legacyfirmware","Count":8}]}),
+        ),
+        record(
+            2,
+            json!({"event":"Synthesis","Materials":[{"Name":"polonium","Count":4}]}),
+        ),
+        record(
+            3,
+            json!({"event":"EngineerCraft","Ingredients":[{"Name":"polonium","Count":3},{"Name":"legacyfirmware","Count":2}]}),
+        ),
+        record(
+            4,
+            json!({"event":"MissionCompleted","MaterialsReward":[{"Name":"polonium","Category":"Raw","Count":2}]}),
+        ),
+        record(5, json!({"event":"Music"})),
+    ]);
+    f.post(&history).await?;
+    let old = f.wait_through(5).await?;
+    ensure!(old["parser_version"] == 1 && old["unknown_events"] == 4);
+    f.stop(true).await?;
+    let before = fs::read_dir(f.raw.join("batches"))?
+        .map(|entry| {
+            let e = entry?;
+            Ok::<_, anyhow::Error>((e.file_name(), fs::read(e.path())?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let limits = RebindLimits {
+        max_files: 100,
+        max_records: 100,
+        max_archive_bytes: 2097152,
+        max_seconds: 60,
+    };
+    edda_runtime::commander_setup_generation_lifecycle(&mut f.admin, &f.raw, &limits).await?;
+    edda_runtime::commander_setup_generation_abort(&mut f.admin, &f.raw, &limits).await?;
+    edda_runtime::commander_setup_parser_upgrade(&mut f.admin, &f.raw, &limits).await?;
+    let generation = new_generation(&mut f.admin, 3, 1).await?;
+    replay_generation(&mut f.admin, &f.raw, generation, 60).await?;
+    let plan =
+        edda_runtime::commander_plan_parser_upgrade(&mut f.admin, &f.raw, &limits, generation)
+            .await?;
+    let result =
+        edda_runtime::commander_upgrade_parser(&mut f.admin, &f.raw, &limits, &plan).await?;
+    let mut config: Value = serde_json::from_slice(&fs::read(&f.config)?)?;
+    config["authority"] = serde_json::to_value(&result.authority)?;
+    fs::write(&f.config, serde_json::to_vec(&config)?)?;
+    f.authority = result.authority;
+    for (name, bytes) in before {
+        ensure!(fs::read(f.raw.join("batches").join(name))? == bytes);
+    }
+    f.start().await?;
+    let context = f.wait_through(5).await?;
+    ensure!(context["parser_version"] == 3 && context["unknown_events"] == 0);
+    let inventory = f.get("/v1/commander/inventory", READER).await?;
+    ensure!(
+        inventory["materials"]["Raw"]["polonium"] == 25
+            && inventory["materials"]["Encoded"]["legacyfirmware"] == 6
+    );
+    for category in ["Raw", "Manufactured", "Encoded"] {
+        ensure!(inventory["category_status"][category]["complete"] == true);
+    }
+    let follow = batch(vec![record(
+        6,
+        json!({"event":"Synthesis","Materials":[{"Name":"polonium","Count":1}]}),
+    )]);
+    f.post(&follow).await?;
+    f.wait_through(6).await?;
+    let duplicate = f.post(&follow).await?;
+    ensure!(
+        duplicate["duplicates"]
+            .as_array()
+            .is_some_and(|v| v.len() == 1)
+    );
+    f.stop(true).await?;
+    f.start().await?;
+    let inventory = f.get("/v1/commander/inventory", READER).await?;
+    ensure!(
+        inventory["materials"]["Raw"]["polonium"] == 24
+            && inventory["category_status"]["Raw"]["complete"] == true
+    );
+    f.stop(true).await?;
+    f.cluster.assert_storage_bound()?;
+    Ok(())
+}

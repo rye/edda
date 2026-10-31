@@ -42,8 +42,8 @@ pub(crate) async fn audit(
     authority: &ApiAuthority,
     policy: &GenerationPolicy,
     permitted_tip: Option<&ApiAuthority>,
-    started:Instant,
-    max_seconds:u32,
+    started: Instant,
+    max_seconds: u32,
 ) -> Result<(u32, String)> {
     let anchor:Value=sqlx::query_scalar("SELECT pg_catalog.to_jsonb(a) FROM edda_commander.authority_anchor a WHERE singleton AND pg_catalog.octet_length(authority::pg_catalog.text)<=4096").fetch_one(&mut *db).await?;
     ensure!(
@@ -74,7 +74,7 @@ pub(crate) async fn audit(
     let mut generations = BTreeSet::from([tip.generation_id]);
     let mut previous_through = 0;
     for (index, row) in rows.iter().enumerate() {
-        crate::backup::budget(started,max_seconds)?;
+        crate::backup::budget(started, max_seconds)?;
         let body: Value = row.get("body");
         let edge: Edge = serde_json::from_value(body.clone())?;
         ensure!(
@@ -154,7 +154,11 @@ pub(crate) async fn audit(
                     && intent["previous_reducer"] == edge.previous_reducer
                     && intent["target_parser"] == edge.target_parser
                     && intent["target_reducer"] == edge.target_reducer
-                    && edge.target_parser == crate::CORRECTED_PARSER_VERSION
+                    && matches!(
+                        edge.target_parser,
+                        crate::CORRECTED_PARSER_VERSION | crate::EXPANDED_PARSER_VERSION
+                    )
+                    && edge.target_parser >= edge.previous_parser
                     && edge.target_reducer == crate::REDUCER_VERSION
                     && edge.previous.filesystem == edge.next.filesystem,
                 "parser transition version/physical proof differs"
@@ -183,7 +187,7 @@ pub(crate) async fn audit(
                 false,
             ),
         ] {
-            crate::backup::budget(started,max_seconds)?;
+            crate::backup::budget(started, max_seconds)?;
             let proof=sqlx::query("SELECT g.state,g.parser_version,g.reducer_version,c.processed_through::pg_catalog.text,c.prefix_sha256,c.state_sha256,c.state_bytes_length FROM edda_commander.generation g JOIN edda_commander.checkpoint c ON c.generation_id=g.id WHERE g.id=$1::pg_catalog.text::pg_catalog.uuid").bind(id.to_string()).fetch_one(&mut *db).await?;
             let through = proof.get::<String, _>("processed_through").parse::<u64>()?;
             ensure!(
@@ -222,7 +226,7 @@ pub(crate) async fn audit(
         ("physical_rebind", "physical"),
         ("parser_upgrade", "parser_upgrade"),
     ] {
-        crate::backup::budget(started,max_seconds)?;
+        crate::backup::budget(started, max_seconds)?;
         let receipt:Option<Value>=sqlx::query_scalar(&format!("SELECT pg_catalog.to_jsonb(r) FROM edda_commander.{table} r WHERE singleton AND state='verified'")).fetch_optional(&mut *db).await?;
         if let Some(receipt) = receipt {
             let saved:Value=sqlx::query_scalar("SELECT receipt FROM edda_commander.authority_transition WHERE operation_id=($1->'intent'->>'operation_id')::pg_catalog.uuid AND kind=$2").bind(&receipt).bind(kind).fetch_one(&mut *db).await?;
@@ -232,6 +236,6 @@ pub(crate) async fn audit(
             );
         }
     }
-    crate::backup::budget(started,max_seconds)?;
+    crate::backup::budget(started, max_seconds)?;
     Ok((count, format!("{:x}", hash.finalize())))
 }

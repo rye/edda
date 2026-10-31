@@ -131,7 +131,10 @@ impl Fixture {
         })
     }
     async fn plan(&mut self) -> Result<ParserUpgradePlan> {
-        let target = new_generation(&mut self.db, 2, 1).await?;
+        self.plan_version(2).await
+    }
+    async fn plan_version(&mut self, parser: u32) -> Result<ParserUpgradePlan> {
+        let target = new_generation(&mut self.db, parser, 1).await?;
         replay_generation(&mut self.db, &self.root, target, 60).await?;
         commander_plan_parser_upgrade(&mut self.db, &self.root, &limits(), target).await
     }
@@ -359,7 +362,7 @@ async fn parser_upgrade_crash_worker() -> Result<()> {
 async fn parser_upgrade_recovers_each_real_process_exit_with_the_same_reviewed_tokens() -> Result<()>
 {
     let mut f = Fixture::new().await?;
-    let plan = f.plan().await?;
+    let plan = f.plan_version(3).await?;
     let raw = f.raw_hashes()?;
     let plan_file = f.cluster.root().join("reviewed-upgrade.json");
     private::private_write(&plan_file, &serde_json::to_vec(&plan)?)?;
@@ -645,7 +648,7 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
     let mut ids = vec![f.authority.generation_id];
     let mut authority = f.authority.clone();
     for round in 0..4 {
-        let plan = f.plan().await?;
+        let plan = f.plan_version(if round == 0 { 2 } else { 3 }).await?;
         let before = read_runtime_context(&mut f.db, &f.profile.checkpoint)
             .await?
             .unwrap()
@@ -734,7 +737,7 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
         edda_runtime::rebind_commander_physical(&mut db, &root, &authority, &q, &limits()).await?;
     ids.push(rebound.authority.generation_id);
     ensure!(generation_usage(&mut db).await?.total_metadata == 6);
-    let building = new_generation(&mut db, 2, 1).await?;
+    let building = new_generation(&mut db, 3, 1).await?;
     replay_generation(&mut db, &root, building, 60).await?;
     let plan = commander_plan_parser_upgrade(&mut db, &root, &limits(), building).await?;
     let next = commander_upgrade_parser(&mut db, &root, &limits(), &plan).await?;
@@ -815,6 +818,100 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
             && pending["pending"] == interest.source_generation
     );
     target.assert_storage_bound()?;
+    f.cluster.assert_storage_bound()?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "owned explicit35 migration from32, v3 consumption/rewards, downgrade refusal and online restart"]
+async fn expanded_parser_upgrades_existing32_without_rewriting_history() -> Result<()> {
+    let mut f = Fixture::with_upgrade(false).await?;
+    // Install the exact historical migration, as an already deployed parser2
+    // authority would have it. Setup35 must extend it without replacing it.
+    let migration = include_str!("../../../migrations/0032_commander_parser_upgrade.sql");
+    sqlx::raw_sql(migration).execute(&mut f.db).await?;
+    sqlx::query("INSERT INTO edda_commander.schema_migration VALUES(32,encode(sha256(convert_to($1,'UTF8')),'hex'))")
+        .bind(migration).execute(&mut f.db).await?;
+    let online = OnlineArchive::open(&mut f.db, &f.root, &f.authority).await?;
+    let events = [
+        json!({"event":"Materials","Raw":[{"Name":"polonium","Count":30}],"Manufactured":[{"Name":"chemicalprocessors","Count":5}],"Encoded":[{"Name":"legacyfirmware","Count":8}]}),
+        json!({"event":"Synthesis","Materials":[{"Name":"polonium","Count":4}]}),
+        json!({"event":"EngineerCraft","Ingredients":[{"Name":"polonium","Count":3},{"Name":"legacyfirmware","Count":2}]}),
+        json!({"event":"MissionCompleted","MaterialsReward":[{"Name":"polonium","Category":"Raw","Count":2},{"Name":"chemicalprocessors","Category":"Manufactured","Count":3}]}),
+        json!({"event":"Music","MusicTrack":"Exploration"}),
+    ];
+    let records = events
+        .into_iter()
+        .enumerate()
+        .map(|(i, e)| private::record(i as u64 + 7, e))
+        .collect::<Vec<_>>();
+    online.append(&mut f.db, &records).await?;
+    online.tick(&mut f.db).await?;
+    online.close(&mut f.db).await?;
+    let raw = f.raw_hashes()?;
+    let legacy = read_runtime_context(&mut f.db, &f.profile.checkpoint)
+        .await?
+        .unwrap();
+    ensure!(
+        legacy.projection.material_inventory["Raw"]["polonium"] == 30
+            && legacy.projection.unknown_events == 4
+    );
+    let generation = new_generation(&mut f.db, 3, 1).await?;
+    replay_generation(&mut f.db, &f.root, generation, 60).await?;
+    ensure!(
+        commander_plan_parser_upgrade(&mut f.db, &f.root, &limits(), generation)
+            .await
+            .is_err(),
+        "parser3 admitted before explicit35"
+    );
+    let before = fs::read(f.root.join(".commander-authority"))?;
+    let setup = commander_setup_parser_upgrade(&mut f.db, &f.root, &limits()).await?;
+    ensure!(
+        setup["supported_parser_versions"] == json!([1, 2, 3])
+            && fs::read(f.root.join(".commander-authority"))? == before
+    );
+    // Repeated setup is checksum-checked and leaves active state untouched.
+    commander_setup_parser_upgrade(&mut f.db, &f.root, &limits()).await?;
+    let plan = commander_plan_parser_upgrade(&mut f.db, &f.root, &limits(), generation).await?;
+    ensure!(plan.previous_parser == 1 && plan.target_parser == 3);
+    let outcome = commander_upgrade_parser(&mut f.db, &f.root, &limits(), &plan).await?;
+    let p = read_runtime_context(&mut f.db, &f.profile.checkpoint)
+        .await?
+        .unwrap()
+        .projection;
+    ensure!(
+        p.parser_version == 3 && p.unknown_events == 0 && p.inventory_complete.values().all(|v| *v)
+    );
+    ensure!(
+        p.material_inventory["Raw"]["polonium"] == 25
+            && p.material_inventory["Encoded"]["legacyfirmware"] == 6
+            && p.material_inventory["Manufactured"]["chemicalprocessors"] == 8
+    );
+    ensure!(f.raw_hashes()? == raw);
+    let target = new_generation(&mut f.db, 2, 1).await?;
+    replay_generation(&mut f.db, &f.root, target, 60).await?;
+    ensure!(
+        commander_plan_parser_upgrade(&mut f.db, &f.root, &limits(), target)
+            .await
+            .is_err(),
+        "parser downgrade admitted"
+    );
+    // A fresh actual writer session must resume parser3 and reject the old marker.
+    ensure!(
+        OnlineArchive::open(&mut f.db, &f.root, &f.authority)
+            .await
+            .is_err()
+    );
+    let mut restarted = f.database.connect().await?;
+    let online = OnlineArchive::open(&mut restarted, &f.root, &outcome.authority).await?;
+    online.recover(&mut restarted).await?;
+    online.tick(&mut restarted).await?;
+    online.close(&mut restarted).await?;
+    let after = read_runtime_context(&mut restarted, &f.profile.checkpoint)
+        .await?
+        .unwrap()
+        .projection;
+    ensure!(serde_json::to_value(after)? == serde_json::to_value(p)? && f.raw_hashes()? == raw);
     f.cluster.assert_storage_bound()?;
     Ok(())
 }

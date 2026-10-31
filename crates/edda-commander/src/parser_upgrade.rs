@@ -14,7 +14,16 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
-const MIGRATION: &str = include_str!("../../../migrations/0032_commander_parser_upgrade.sql");
+const MIGRATIONS: [(i32, &str); 2] = [
+    (
+        32,
+        include_str!("../../../migrations/0032_commander_parser_upgrade.sql"),
+    ),
+    (
+        35,
+        include_str!("../../../migrations/0035_commander_expanded_parser.sql"),
+    ),
+];
 const INTENT: &str = ".commander-upgrade-intent";
 const SCRATCH: &str = ".commander-upgrade-authority.pending";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,7 +76,11 @@ impl ParserUpgradePlan {
         ensure!(
             self.version == 1
                 && !self.operation_id.is_nil()
-                && self.target_parser == crate::CORRECTED_PARSER_VERSION
+                && matches!(
+                    self.target_parser,
+                    crate::CORRECTED_PARSER_VERSION | crate::EXPANDED_PARSER_VERSION
+                )
+                && self.target_parser >= self.previous_parser
                 && self.target_reducer == crate::REDUCER_VERSION
                 && self.previous.version == 1
                 && self.next.version == 1
@@ -258,10 +271,16 @@ pub async fn setup_parser_upgrade(
     let result=async{
  let before=audit(db,&root,&held,limits,start,None).await?;before.authority.verify_archive(&root,&held)?;
  ensure!(before.migrations.iter().any(|m|m.version==31),"explicit lifecycle31 setup is required before parser upgrade setup");
- let mut tx=db.begin().await?;let result=async{crate::repository::lock(&mut tx).await?;sqlx::raw_sql("SET LOCAL synchronous_commit=on;SET LOCAL TimeZone='UTC'").execute(&mut *tx).await?;sqlx::query("SELECT edda_commander.generation_assert_operator()").execute(&mut *tx).await?;let prior:Option<String>=sqlx::query_scalar("SELECT sha256 FROM edda_commander.schema_migration WHERE version=32").fetch_optional(&mut *tx).await?;let hash=crate::repository::sha(MIGRATION);if let Some(prior)=prior{ensure!(prior==hash,"parser upgrade migration checksum differs");}else{sqlx::raw_sql(MIGRATION).execute(&mut *tx).await?;sqlx::query("INSERT INTO edda_commander.schema_migration VALUES(32,$1)").bind(hash).execute(&mut *tx).await?;}Ok::<_,anyhow::Error>(())}.await;
+ let mut tx=db.begin().await?;let result=async{crate::repository::lock(&mut tx).await?;sqlx::raw_sql("SET LOCAL synchronous_commit=on;SET LOCAL TimeZone='UTC'").execute(&mut *tx).await?;sqlx::query("SELECT edda_commander.generation_assert_operator()").execute(&mut *tx).await?;for (version, migration) in MIGRATIONS {
+ let prior:Option<String>=sqlx::query_scalar("SELECT sha256 FROM edda_commander.schema_migration WHERE version=$1").bind(version).fetch_optional(&mut *tx).await?;
+ let hash=crate::repository::sha(migration);
+ if let Some(prior)=prior {ensure!(prior==hash,"parser upgrade migration checksum differs");}
+ else {sqlx::raw_sql(migration).execute(&mut *tx).await?;sqlx::query("INSERT INTO edda_commander.schema_migration VALUES($1,$2)").bind(version).bind(hash).execute(&mut *tx).await?;}
+ }
+ Ok::<_,anyhow::Error>(())}.await;
  match result{Ok(())=>tx.commit().await?,Err(e)=>{tx.rollback().await?;return Err(e)}}
  let after=audit(db,&root,&held,limits,start,None).await?;ensure!(before.authority==after.authority&&before.prefix_sha256==after.prefix_sha256,"parser setup changed active authority");
- Ok(json!({"status":"parser_upgrade_ready","authority":after.authority,"supported_parser_versions":[1,2],"default_parser_version":1,"authority_transition_count":after.authority_transition_count,"services_activated":false}))
+ Ok(json!({"status":"parser_upgrade_ready","authority":after.authority,"supported_parser_versions":[1,2,3],"default_parser_version":1,"authority_transition_count":after.authority_transition_count,"services_activated":false}))
  }.await;
     release(db, result).await
 }

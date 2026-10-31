@@ -53,10 +53,11 @@ flag retains parser 1. Each open rebuilds derived state from immutable raw histo
 keep the flag in the launch configuration to select the same interpretation after
 restart. Processing diagnostics record the actual selected version.
 
-SQL authorities continue using their declared parser. The filesystem flag
-conflicts with `--commander-sql-config`; SQL activation of parser 3 is not included
-and needs a separately versioned migration/authority upgrade. Existing live
-services and archives are not changed by the isolated replay command.
+SQL authorities continue using their declared parser. To select parser 3, use
+the explicit [SQL parser upgrade workflow](COMMANDER-PARSER-UPGRADE.md), which
+installs migration35 and rebuilds an inactive generation before activation. The
+filesystem flag conflicts with `--commander-sql-config`. Neither installing a new
+binary nor running an isolated replay upgrades an existing authority.
 
 ## Verification
 

@@ -4,14 +4,17 @@ pub const PARSER_VERSION: u32 = 1;
 /// Existing authorities remain on their declared legacy parser until an
 /// operator explicitly activates a rebuilt corrected generation.
 pub const CORRECTED_PARSER_VERSION: u32 = 2;
-/// Expanded event classification and material consumption/rewards. Opt-in replay.
+/// Expanded event classification and material consumption/rewards.
 pub const EXPANDED_PARSER_VERSION: u32 = 3;
 pub const REDUCER_VERSION: u32 = 1;
-/// Versions admitted by the SQL generation/authority lifecycle. Parser v3 is
-/// currently opt-in for filesystem replay; SQL activation needs a migration.
+/// Versions understood by this binary. SQL authorities additionally require
+/// explicit versioned migration/setup before admitting parser v3.
 pub fn require_supported_versions(parser: u32, reducer: u32) -> anyhow::Result<()> {
     anyhow::ensure!(
-        matches!(parser, PARSER_VERSION | CORRECTED_PARSER_VERSION) && reducer == REDUCER_VERSION,
+        matches!(
+            parser,
+            PARSER_VERSION | CORRECTED_PARSER_VERSION | EXPANDED_PARSER_VERSION
+        ) && reducer == REDUCER_VERSION,
         "unsupported commander parser/reducer version; explicit compatible rebuild required"
     );
     Ok(())

@@ -16,7 +16,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-const MIGRATIONS: [(i32, &str); 7] = [
+const MIGRATIONS: [(i32, &str); 8] = [
     (
         23,
         include_str!("../../../migrations/0023_commander_metadata.sql"),
@@ -44,6 +44,10 @@ const MIGRATIONS: [(i32, &str); 7] = [
     (
         32,
         include_str!("../../../migrations/0032_commander_parser_upgrade.sql"),
+    ),
+    (
+        35,
+        include_str!("../../../migrations/0035_commander_expanded_parser.sql"),
     ),
 ];
 fn valid_migrations(migrations: &[BackupMigration]) -> bool {
@@ -105,7 +109,7 @@ impl BackupSnapshot {
         self.roles.validate()?;
         let lifecycle = self.migrations.iter().any(|m| m.version == 30);
         let aborts = self.migrations.iter().any(|m| m.version == 31);
-        let upgrades = self.migrations.last().is_some_and(|m| m.version == 32);
+        let upgrades = self.migrations.iter().any(|m| m.version == 32);
         let generations_valid = match (
             &self.generation_policy,
             self.resident_generation_count,
@@ -405,7 +409,7 @@ async fn audit(
     let mut metadata = Sha256::new();
     metadata.update(b"edda-commander-backup-v1\0");
     let migrations: Vec<BackupMigration> = sqlx::query(
-        "SELECT version,sha256 FROM edda_commander.schema_migration ORDER BY version LIMIT 8",
+        "SELECT version,sha256 FROM edda_commander.schema_migration ORDER BY version LIMIT 9",
     )
     .fetch_all(&mut *db)
     .await?
@@ -421,7 +425,7 @@ async fn audit(
     );
     let lifecycle = migrations.iter().any(|m| m.version == 30);
     let aborts = migrations.iter().any(|m| m.version == 31);
-    let upgrades = migrations.last().is_some_and(|m| m.version == 32);
+    let upgrades = migrations.iter().any(|m| m.version == 32);
     let policy_present: bool = sqlx::query_scalar(
         "SELECT pg_catalog.to_regclass('edda_commander.generation_policy') IS NOT NULL",
     )

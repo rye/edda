@@ -22,8 +22,11 @@ pub fn require_supported_versions(parser: u32, reducer: u32) -> anyhow::Result<(
 mod checkpoint;
 mod expanded_events;
 mod inventory;
+mod reconciliation;
 mod reducer;
 pub use checkpoint::{CheckpointBounds, decode_checkpoint, encode_checkpoint};
 pub use edda_journal_archive::StoredRecord;
 pub use inventory::{InventoryCategoryEvidence, InventoryEventKind, InventoryEvidence};
 pub use reducer::{Location, Projection};
+
+pub use reconciliation::{InventoryReconciliation, MaterialDifference, ReconciliationStatus};

@@ -51,3 +51,5 @@ pub use repository::{
     ArtifactDescriptor, RecordMetadata, advance_receipt, configure_profile, index_artifact,
     migrate, raw_page, read_profile, record_metadata,
 };
+
+pub use edda_commander_state::{InventoryReconciliation, MaterialDifference, ReconciliationStatus};

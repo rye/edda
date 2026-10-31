@@ -54,8 +54,12 @@ Edda does not automate flight or provide jump-route planning.
 The [31 October local acceptance checkpoint](docs/OPERATIONS-CHECKPOINT.md)
 records a verified 33,369-record real journal replay, current verification lanes,
 Windows source/build preparation and remaining deployment prerequisites. The
-history exposes incomplete inventory interpretation despite lossless transport;
-the checkpoint separates these results explicitly.
+expanded [parser3 event coverage](docs/JOURNAL-EVENT-SUPPORT.md) recognizes all
+observed event kinds and supports explicit [SQL upgrades](docs/COMMANDER-PARSER-UPGRADE.md).
+A [read-only inventory audit](docs/JOURNAL-INVENTORY-AUDIT.md) compares calculated
+counts with later snapshots; the copied history has nine category discrepancies
+across five session starts, so event recognition and count agreement remain
+separate measures.
 
 The first journal prototype is implemented: a thin collector, a shared wire
 contract, and a server with durable raw storage, replay, confirmed position and

@@ -96,3 +96,12 @@ synthetic history including a future unknown event, which correctly invalidated
 completeness. The fast verification lane passed architecture checks, strict
 Clippy and **230 ordinary tests** (199 explicit acceptance tests remain ignored
 in that lane). Log: `.edda/results/verification-expanded-v3-fast-2026-10-31.log`.
+
+## Independent snapshot reconciliation
+
+The [read-only inventory audit](JOURNAL-INVENTORY-AUDIT.md) now compares calculated
+counts against later `Materials` snapshots. The copied history yielded 117
+matching categories, nine discrepancies across five session-start snapshots, and
+three initial categories without a prior basis for comparison. This is stronger
+evidence than event recognition alone, and exposes remaining discrepancies without
+rewriting checkpoints or changing parser3 semantics.

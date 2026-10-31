@@ -211,6 +211,30 @@ regressions, strict scoped Clippy and freshly rebuilt siblings pass. Evidence:
 [storage isolation](COMBINED-WORKLOAD.md). This does not establish host ENOSPC,
 PostgreSQL WAL/temp exhaustion, failed fsync, power loss or Windows acceptance.
 
+The native PostgreSQL temp-budget loop now passes a real first-attempt spill
+failure at the final public-import checkpoint under the owned fixture's existing
+16 MiB temp-file limit. Bounded native ERROR/exception-marker evidence is required;
+the entire catalog merge/receipt/attempt checkpoint rolls back, temp files are
+removed and source identity remains exact. Private receipt/public reads progress
+before and after failure. The same restricted worker uses normal backoff/new
+fence and completes attempt two, producing one public generation and exactly
+22 private facts / 20 units without rewriting deadlines or outcomes. The focused
+crash/temp cases, all eight combined cases, strict scoped Clippy and architecture
+checks pass. Logs: `.edda/results/combined-postgres-temp-failure-2026-10-31.log`
+and `combined-native-temp-regression-2026-10-31.log`. See
+[native temp failure](COMBINED-WORKLOAD.md). This is a controlled fault query,
+not representative temp/WAL sizing or physical ENOSPC/power-loss acceptance.
+
+Reassessment after concurrent companion-file/configuration commit `8aadb88`
+found a new backup compatibility regression: the actual API now creates a
+`companion/` directory, which the current offline archive allowlist refuses.
+The existing synthetic SQL history recovery proof fails at capture with
+`unexpected archive root entry refused`. Evidence:
+`.edda/results/companion-backup-baseline-2026-10-31.log`. Companion backup is
+explicitly listed as unsupported in `COMPANION-FILES.md`; the next loop must
+handle its separate authority explicitly while preserving quiescence, bounds,
+raw history and closed restore. Do not silently discard latest-file data.
+
 Next substantial work remains explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined

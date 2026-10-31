@@ -25,6 +25,8 @@ source-budget pressure with live receipt/reads and expired-lease maintenance
 while new claims are paused. They do not publish performance artifacts either.
 A further OS-write-failure case covers extractor staging, retained acquisition
 commitment and explicit retry while private receipt/public reads continue.
+A native PostgreSQL temporary-file limit scenario additionally exercises failed
+import checkpoint rollback and automatic retry by the same restricted worker.
 
 ## Workload and correctness
 
@@ -178,6 +180,43 @@ regressions and strict combined-test Clippy pass with freshly built siblings.
 Private logs: `.edda/results/combined-extractor-write-failure-2026-10-31.log`,
 `combined-storage-failure-regression-2026-10-31.log` and
 `storage-failure-acquisition-regression-2026-10-31.log` in the same directory.
+
+## Native PostgreSQL temporary-file failure
+
+```sh
+cargo test --offline -p edda-runtime --test combined_workload \
+  recovery::temporary_file_limit_failure_rolls_back_and_same_worker_recovers \
+  -- --ignored --exact --nocapture
+```
+
+The owned PostgreSQL fixture already starts with `temp_file_limit=16MB`; this
+scenario changes no host setting or live cluster. A trusted test trigger at the
+importer's final checkpoint gates observation of receipt/public-query progress,
+then runs one bounded temporary-data query on the first attempt. The server must
+raise its native temporary-file size error under the existing quota. Bounded
+server-log checks require both that native ERROR and a marker reached only by
+the configuration-limit exception handler; a generic merge failure is insufficient.
+
+After failure, no catalog system/body row, public generation, work receipt or
+attempt checkpoint may be published. The source ID must remain exact and the
+default temporary directory must contain no leftover file. The actual worker
+stays alive, records one ordinary transient retry and claims a newer fence after
+normal backoff. Its second checkpoint is gated only long enough to observe
+private receipt and public reads after the failure, then finishes normally.
+No lease time, retry deadline or outcome is rewritten. The fixture verifies
+attempt states `retry_wait`, `complete`, one public generation/four systems/64
+bodies, exactly 22 private raw facts/20 material units, readiness, secret-free
+child diagnostics and complete cleanup.
+
+This is one controlled native temp-budget failure and retry path. The test-only
+query creates the first-attempt spill; it is not a representative public import
+benchmark. It establishes neither production temp/WAL sizing nor filesystem
+ENOSPC, failed fsync, power loss or Windows behavior.
+
+Both focused recovery cases and all eight combined cases pass with rebuilt
+siblings, strict combined-test Clippy and architecture checks. Private logs:
+`.edda/results/combined-postgres-temp-failure-2026-10-31.log` and
+`combined-native-temp-regression-2026-10-31.log` in the same results directory.
 
 ## What is measured
 

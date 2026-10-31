@@ -1,6 +1,6 @@
 //! Faults are confined to the owned cluster and directly spawned importer.
 use super::*;
-use std::process::Stdio;
+use std::{io::Read, process::Stdio};
 use tokio::process::{Child, Command};
 
 pub(super) fn importer(
@@ -113,11 +113,28 @@ pub(super) async fn read_while_advancing(
 #[tokio::test]
 #[ignore = "owned SQL API/collector/public-query progress during importer precommit sleep, SIGKILL, natural lease recovery and exact retry"]
 async fn importer_crash_does_not_block_private_receipt_or_public_reads() -> Result<()> {
-    tokio::time::timeout(Duration::from_secs(60), run()).await??;
+    tokio::time::timeout(Duration::from_secs(60), run(Fault::Crash)).await??;
     Ok(())
 }
 
-async fn run() -> Result<()> {
+#[tokio::test]
+#[ignore = "owned native PostgreSQL temp-file limit failure rolls back importer checkpoint, preserves receipt/reads and retries in the same worker"]
+async fn temporary_file_limit_failure_rolls_back_and_same_worker_recovers() -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(60), run(Fault::TempFile)).await??;
+    Ok(())
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Fault {
+    Crash,
+    TempFile,
+}
+const FIRST_GATE: i64 = 7819400001234;
+const RETRY_GATE: i64 = 7819400001235;
+async fn checkpoint_waiting(db: &mut PgConnection, fault: Fault) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity a WHERE datname=current_database() AND application_name='edda-import-work' AND state='active' AND query LIKE 'UPDATE edda_ingestion.attempt SET state=%' AND (($1 AND wait_event='PgSleep') OR (NOT $1 AND EXISTS(SELECT 1 FROM pg_catalog.pg_locks l WHERE l.pid=a.pid AND l.locktype='advisory' AND NOT l.granted))))")
+        .bind(fault == Fault::Crash).fetch_one(db).await?)
+}
+async fn run(fault: Fault) -> Result<()> {
     let bins = binaries().await?;
     let mut cluster = IsolatedPostgres::start().await?;
     let database = cluster.create_database().await?;
@@ -140,8 +157,8 @@ async fn run() -> Result<()> {
     let mut source = common::Extract::from_systems(&systems, "combined-recovery-synthetic")?;
     fs::rename(&source.0, root.join("sources/prepared"))?;
     source.0 = root.join("sources/prepared");
-    edda_ingestion::register_prepared_source(&mut admin, &PreparedSource::inspect(&source.0)?)
-        .await?;
+    let original_source = PreparedSource::inspect(&source.0)?;
+    edda_ingestion::register_prepared_source(&mut admin, &original_source).await?;
     let job = edda_ingestion::enqueue(&mut admin, &request(0)).await?["job_id"]
         .as_str()
         .context("job missing")?
@@ -163,10 +180,25 @@ async fn run() -> Result<()> {
         .no_proxy()
         .build()?;
     children.start_collector(&bins.collector, &base)?;
-    // The owned trigger delays precisely the final transaction checkpoint. It
-    // does not change lease times, insert work outcomes, or block public reads.
-    sqlx::raw_sql("CREATE FUNCTION edda_ingestion.combined_pause() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_catalog.pg_sleep(6); RETURN NEW; END $$; REVOKE ALL ON FUNCTION edda_ingestion.combined_pause() FROM PUBLIC; CREATE TRIGGER combined_pause BEFORE UPDATE ON edda_ingestion.attempt FOR EACH ROW WHEN (NEW.state='complete') EXECUTE FUNCTION edda_ingestion.combined_pause();")
+    // Both owned faults occur at the final transaction checkpoint without
+    // rewriting leases, work outcomes or source identity.
+    if fault == Fault::Crash {
+        sqlx::raw_sql("CREATE FUNCTION edda_ingestion.combined_pause() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_catalog.pg_sleep(6); RETURN NEW; END $$; REVOKE ALL ON FUNCTION edda_ingestion.combined_pause() FROM PUBLIC; CREATE TRIGGER combined_pause BEFORE UPDATE ON edda_ingestion.attempt FOR EACH ROW WHEN (NEW.state='complete') EXECUTE FUNCTION edda_ingestion.combined_pause();")
         .execute(&mut admin).await?;
+    } else {
+        let limit: String = sqlx::query_scalar("SHOW temp_file_limit")
+            .fetch_one(&mut admin)
+            .await?;
+        ensure!(limit == "16MB", "owned fixture temp limit changed");
+        for key in [FIRST_GATE, RETRY_GATE] {
+            sqlx::query("SELECT pg_catalog.pg_advisory_lock($1)")
+                .bind(key)
+                .execute(&mut admin)
+                .await?;
+        }
+        sqlx::raw_sql("CREATE FUNCTION edda_ingestion.combined_pause() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp SET work_mem='64kB' AS $$ BEGIN IF NEW.fence=1 THEN PERFORM pg_catalog.pg_advisory_xact_lock(7819400001234::bigint); BEGIN PERFORM n FROM pg_catalog.generate_series(1,2000000) n ORDER BY n DESC; EXCEPTION WHEN configuration_limit_exceeded THEN RAISE LOG 'combined_native_temp_limit_failure'; RAISE; END; ELSE PERFORM pg_catalog.pg_advisory_xact_lock(7819400001235::bigint); END IF; RETURN NEW; END $$; REVOKE ALL ON FUNCTION edda_ingestion.combined_pause() FROM PUBLIC; CREATE TRIGGER combined_pause BEFORE UPDATE ON edda_ingestion.attempt FOR EACH ROW WHEN (NEW.state='complete') EXECUTE FUNCTION edda_ingestion.combined_pause();")
+            .execute(&mut admin).await?;
+    }
     let mut failed = importer(
         &bins,
         &cluster,
@@ -177,55 +209,140 @@ async fn run() -> Result<()> {
     )?;
     tokio::time::timeout(Duration::from_secs(8), async {
         loop {
-            ensure!(failed.try_wait()?.is_none(), "importer exited before fault boundary");
-            let paused: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname=current_database() AND application_name='edda-import-work' AND wait_event='PgSleep' AND state='active' AND query LIKE 'UPDATE edda_ingestion.attempt SET state=%')")
-                .fetch_one(&mut admin).await?;
-            if paused { return Ok::<_, anyhow::Error>(()); }
+            ensure!(
+                failed.try_wait()?.is_none(),
+                "importer exited before fault boundary"
+            );
+            let paused = checkpoint_waiting(&mut admin, fault).await?;
+            if paused {
+                return Ok::<_, anyhow::Error>(());
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    }).await??;
+    })
+    .await??;
     let fence: i64 = sqlx::query_scalar("SELECT fence FROM edda_ingestion.work WHERE id=$1")
         .bind(&job)
         .fetch_one(&mut admin)
         .await?;
-    let before_kill =
+    let before_fault =
         read_while_advancing(&mut children, &http, &base, &mut reader, &journal, 12).await?;
-    let still_paused: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname=current_database() AND application_name='edda-import-work' AND wait_event='PgSleep' AND state='active')")
-        .fetch_one(&mut admin).await?;
+    let still_paused = checkpoint_waiting(&mut admin, fault).await?;
     ensure!(
         still_paused,
         "fault phase did not overlap observed receipt and searches"
     );
-    failed.start_kill()?;
-    let status = tokio::time::timeout(Duration::from_secs(3), failed.wait()).await??;
-    ensure!(!status.success(), "fault importer was not killed");
-    let after_kill =
+    if fault == Fault::Crash {
+        failed.start_kill()?;
+        let status = tokio::time::timeout(Duration::from_secs(3), failed.wait()).await??;
+        ensure!(!status.success(), "fault importer was not killed");
+    } else {
+        sqlx::query("SELECT pg_catalog.pg_advisory_unlock($1)")
+            .bind(FIRST_GATE)
+            .execute(&mut admin)
+            .await?;
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                ensure!(failed.try_wait()?.is_none(), "temp failure terminated the worker");
+                let retried: bool = sqlx::query_scalar("SELECT state='retry_wait' AND attempts=1 AND fence=$2 AND receipt IS NULL AND last_error='merge_or_source_verification_failed' FROM edda_ingestion.work WHERE id=$1")
+                    .bind(&job).bind(fence).fetch_one(&mut admin).await?;
+                if retried {return Ok::<_,anyhow::Error>(());}
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await??;
+        let log_file = std::fs::File::open(cluster.root().join("postgres.log"))?;
+        ensure!(
+            log_file.metadata()?.len() <= 1048576,
+            "owned PostgreSQL log exceeds proof bound"
+        );
+        let mut log = String::new();
+        log_file.take(1048577).read_to_string(&mut log)?;
+        let marker = log.lines().any(|line| {
+            line.contains("LOG:") && line.contains("combined_native_temp_limit_failure")
+        });
+        // Match the native ERROR line independently of parameter-name quoting,
+        // together with the caught configuration-limit marker.
+        let native_limit = log.lines().any(|line| {
+            line.contains("ERROR:")
+                && line.contains("temporary file size exceeds")
+                && line.contains("temp_file_limit")
+        });
+        ensure!(
+            log.len() <= 1048576 && marker && native_limit,
+            "native temp evidence absent: bytes={}, marker={}, native_limit={}, timeout={}, permission={}",
+            log.len(),
+            marker,
+            native_limit,
+            log.contains("statement timeout"),
+            log.contains("permission denied")
+        );
+        let temporary: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_catalog.pg_ls_tmpdir()")
+            .fetch_one(&mut admin)
+            .await?;
+        ensure!(
+            temporary == 0 && edda_catalog::catalog_generation(&mut admin).await? == 0,
+            "failed checkpoint retained temp files or published catalog data"
+        );
+        let rolled_back = edda_catalog::resource_counts(&mut admin).await?;
+        ensure!(
+            rolled_back["systems"] == 0
+                && rolled_back["body_identities"] == 0
+                && rolled_back["body_observations"] == 0,
+            "failed temporary-file checkpoint published catalog rows"
+        );
+        let no_checkpoint: bool = sqlx::query_scalar("SELECT state='retry_wait' AND checkpoint IS NULL FROM edda_ingestion.attempt WHERE job_id=$1 AND fence=$2")
+            .bind(&job).bind(fence).fetch_one(&mut admin).await?;
+        ensure!(
+            no_checkpoint && PreparedSource::inspect(&source.0)?.id() == original_source.id(),
+            "temporary-file failure retained a checkpoint or changed the immutable source"
+        );
+    }
+    let after_fault =
         read_while_advancing(&mut children, &http, &base, &mut reader, &journal, 22).await?;
-    tokio::time::timeout(Duration::from_secs(8), async {
+    let mut restarted = if fault == Fault::Crash {
+        tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             let absent: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname=current_database() AND application_name='edda-import-work')")
                 .fetch_one(&mut admin).await?;
             if absent { return Ok::<_, anyhow::Error>(()); }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-    }).await??;
-    ensure!(edda_catalog::catalog_generation(&mut admin).await? == 0);
-    let durable: bool = sqlx::query_scalar("SELECT state='leased' AND receipt IS NULL AND fence=$2 FROM edda_ingestion.work WHERE id=$1")
+        }).await??;
+        ensure!(edda_catalog::catalog_generation(&mut admin).await? == 0);
+        let durable: bool = sqlx::query_scalar("SELECT state='leased' AND receipt IS NULL AND fence=$2 FROM edda_ingestion.work WHERE id=$1")
         .bind(&job).bind(fence).fetch_one(&mut admin).await?;
-    ensure!(
-        durable,
-        "failed import published a completion or changed its durable fence"
-    );
-    sqlx::raw_sql("DROP TRIGGER combined_pause ON edda_ingestion.attempt; DROP FUNCTION edda_ingestion.combined_pause();")
+        ensure!(
+            durable,
+            "failed import published a completion or changed its durable fence"
+        );
+        sqlx::raw_sql("DROP TRIGGER combined_pause ON edda_ingestion.attempt; DROP FUNCTION edda_ingestion.combined_pause();")
         .execute(&mut admin).await?;
-    let mut restarted = importer(
-        &bins,
-        &cluster,
-        database.name(),
-        &login,
-        root,
-        "recovery-importer",
-    )?;
+        importer(
+            &bins,
+            &cluster,
+            database.name(),
+            &login,
+            root,
+            "recovery-importer",
+        )?
+    } else {
+        // The same process must claim its normal delayed retry. Its second
+        // checkpoint waits only to keep the post-failure read phase observable.
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                ensure!(failed.try_wait()?.is_none());
+                let retrying: bool = sqlx::query_scalar("SELECT state='leased' AND attempts=2 AND fence>$2 FROM edda_ingestion.work WHERE id=$1")
+                    .bind(&job).bind(fence).fetch_one(&mut admin).await?;
+                if retrying && checkpoint_waiting(&mut admin, fault).await? {return Ok::<_,anyhow::Error>(());}
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await??;
+        sqlx::query("SELECT pg_catalog.pg_advisory_unlock($1)")
+            .bind(RETRY_GATE)
+            .execute(&mut admin)
+            .await?;
+        failed
+    };
     let mut recovery_searches = 0;
     tokio::time::timeout(Duration::from_secs(18), async {
         loop {
@@ -277,7 +394,20 @@ async fn run() -> Result<()> {
     .bind(&job)
     .fetch_all(&mut admin)
     .await?;
-    ensure!(states == ["expired", "complete"]);
+    ensure!(
+        states
+            == [
+                if fault == Fault::Crash {
+                    "expired"
+                } else {
+                    "retry_wait"
+                },
+                "complete"
+            ]
+    );
+    if fault == Fault::TempFile {
+        sqlx::raw_sql("DROP TRIGGER combined_pause ON edda_ingestion.attempt; DROP FUNCTION edda_ingestion.combined_pause();").execute(&mut admin).await?;
+    }
     ensure!(edda_catalog::catalog_generation(&mut admin).await? == 1);
     let counts = edda_catalog::resource_counts(&mut admin).await?;
     ensure!(counts["systems"] == 4 && counts["body_observations"] == 4 * BODIES);
@@ -329,6 +459,9 @@ async fn run() -> Result<()> {
     children.assert_sanitized(COLLECTOR, READER)?;
     children.assert_sanitized(INTEREST, READER)?;
     for label in ["fault-importer", "recovery-importer"] {
+        if fault == Fault::TempFile && label == "recovery-importer" {
+            continue;
+        }
         let log = fs::read(root.join(format!("{label}.log")))?;
         ensure!(log.len() <= 1048576);
         for secret in [COLLECTOR, READER, INTEREST] {
@@ -352,7 +485,7 @@ async fn run() -> Result<()> {
         "owned recovery fixture cleanup incomplete"
     );
     println!(
-        "owned combined recovery passed: searches before kill={before_kill}, after kill={after_kill}, during recovery={recovery_searches}; private records=22; completed public jobs=1; attempts=2; cleanup verified"
+        "owned combined {fault:?} recovery passed: searches before fault={before_fault}, after fault={after_fault}, during recovery={recovery_searches}; private records=22; completed public jobs=1; attempts=2; cleanup verified"
     );
     Ok(())
 }

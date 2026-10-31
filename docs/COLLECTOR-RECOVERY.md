@@ -112,7 +112,20 @@ when a target appears after an earlier check. The existing Windows publication
 path is unchanged pending native durability verification. Temporary cleanup
 recognizes only collector-generated snapshot names and
 preserves unrelated `.tmp` files. Credential input is bounded to 4096 bytes
-and validated before state creation or network use; values are never printed.
+and validated before new state creation or network use; values are never printed.
+Credentials must be regular files. Final symlinks, directories and special files
+are refused before reading; Unix no-follow/nonblocking opens prevent a replaced
+symlink or FIFO from redirecting or hanging startup. Opened identity, length and
+modification time are checked through the bounded read, with Unix change-time
+checks as well. This does not change existing permission policy: keep credentials
+and their parent directories private. OS credential-store integration and native
+Windows ACL/reparse-point acceptance remain separate.
+
+The actual startup proof refuses a synthetic credential symlink, directory,
+FIFO and invalid UTF-8 within its deadline, without creating state or opening a
+receiver connection. Boundary tests retain visible-ASCII validation, trimming
+and the 4096-byte file limit. The ordinary collector process/recovery/TLS tests
+continue to pass; no live credential is read by these tests.
 
 Startup checks the latest snapshot's regular-file size before decoding and caps
 the read even if that file grows. Encoding uses a capped writer/counting sink,

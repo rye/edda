@@ -2,7 +2,7 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use edda_collector::{MAX_SPOOL_BYTES, Store};
 use edda_journal_protocol::BatchReceipt;
-use std::{fs::File, io::Read, path::PathBuf, time::Duration};
+use std::{io::Read, path::PathBuf, time::Duration};
 
 fn retry_delay(base_seconds: u64) -> Result<Duration> {
     // Equal jitter avoids both synchronized retries and zero-delay retry storms.
@@ -77,21 +77,7 @@ async fn main() -> Result<()> {
         );
         return Ok(());
     }
-    let mut token = String::new();
-    File::open(&args.token_file)
-        .context("cannot open collector credential file")?
-        .take(4097)
-        .read_to_string(&mut token)
-        .context("cannot read collector credential file")?;
-    ensure!(
-        token.len() <= 4096,
-        "collector credential file exceeds bound"
-    );
-    let token = token.trim();
-    ensure!(
-        (24..=4096).contains(&token.len()) && token.bytes().all(|b| b > 32 && b < 127),
-        "invalid collector credential"
-    );
+    let token = edda_collector::read_credential_file(&args.token_file)?;
     let mut client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
@@ -180,7 +166,7 @@ async fn main() -> Result<()> {
             );
             let request = client
                 .post(endpoint.clone())
-                .bearer_auth(token)
+                .bearer_auth(&token)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(payload);
             let result = tokio::select! {

@@ -415,6 +415,57 @@ async fn credential_bounds_fail_before_state_creation_or_network_use() -> Result
 
 #[cfg(unix)]
 #[tokio::test]
+async fn credential_special_files_are_refused_before_state_or_network_without_blocking()
+-> Result<()> {
+    use std::{
+        ffi::CString,
+        os::unix::{ffi::OsStrExt, fs::symlink},
+    };
+    let f = Fixture::new()?;
+    let token = f.0.join("token");
+    let saved = f.0.join("saved-token");
+    fs::rename(&token, &saved)?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let server = format!("http://{}", listener.local_addr()?);
+    for case in 0..4 {
+        match case {
+            0 => symlink(&saved, &token)?,
+            1 => fs::create_dir(&token)?,
+            2 => {
+                let name = CString::new(token.as_os_str().as_bytes())?;
+                ensure!(
+                    unsafe { libc::mkfifo(name.as_ptr(), 0o600) } == 0,
+                    "create owned credential FIFO"
+                );
+            }
+            3 => fs::write(&token, [0xff; 24])?,
+            _ => unreachable!(),
+        }
+        let output = f.collector(&server).await?;
+        ensure!(
+            !output.status.success() && !f.0.join("state").exists(),
+            "invalid credential created collector state"
+        );
+        let error = String::from_utf8(output.stderr)?;
+        ensure!(
+            error.contains("credential") && !error.contains(TOKEN) && !error.contains(PRIVATE_LINE)
+        );
+        ensure!(
+            listener.accept().unwrap_err().kind() == std::io::ErrorKind::WouldBlock,
+            "invalid credential reached network"
+        );
+        if case == 1 {
+            fs::remove_dir(&token)?;
+        } else {
+            fs::remove_file(&token)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn interrupted_receipt_retries_and_sigint_cancels_an_active_request_without_acknowledgment()
 -> Result<()> {
     use std::process::Stdio;

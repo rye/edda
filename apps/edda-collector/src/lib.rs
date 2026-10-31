@@ -206,6 +206,8 @@ fn sync_directory(path: &Path) -> Result<()> {
 }
 
 mod capture;
+mod credential;
+pub use credential::read_credential_file;
 mod delivery;
 mod persistence;
 mod recovery;
@@ -237,6 +239,27 @@ mod tests {
         }
     }
     const CAP: usize = 4 * 1024 * 1024;
+
+    #[test]
+    fn credential_regular_file_preserves_byte_limit_and_visible_ascii_validation() {
+        let f = Fixture::new();
+        let path = f.root.join("credential");
+        let maximum = "a".repeat(4096);
+        fs::write(&path, &maximum).unwrap();
+        assert_eq!(read_credential_file(&path).unwrap(), maximum);
+        fs::write(&path, format!(" {}\r\n", "b".repeat(24))).unwrap();
+        assert_eq!(read_credential_file(&path).unwrap(), "b".repeat(24));
+        for value in [
+            "".into(),
+            "short".into(),
+            "a".repeat(4097),
+            format!("{}\u{7f}", "a".repeat(24)),
+            format!("{} space", "a".repeat(24)),
+        ] {
+            fs::write(&path, value).unwrap();
+            assert!(read_credential_file(&path).is_err());
+        }
+    }
 
     #[test]
     fn pause_survives_restart_and_preserves_exact_capture_delivery_state() {

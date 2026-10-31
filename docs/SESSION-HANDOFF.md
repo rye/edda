@@ -134,6 +134,16 @@ reupload. Evidence: `.edda/results/collector-pause-2026-10-31.log`. See
 [collector recovery](COLLECTOR-RECOVERY.md). This does not implement live process
 control, source-loss resolution, stream handover or Windows power-loss acceptance.
 
+The collector credential path now checks bounded regular input before opening,
+uses Unix no-follow/nonblocking flags, and verifies identity/size/time through
+the read. The actual binary rejects synthetic symlinks, directories, FIFOs and
+invalid encoding within its deadline before new state or a receiver connection.
+The normal ASCII/trim/4096-byte policy is preserved; existing permissions still
+require explicit deployment protection. The 32-case collector suite and final
+additional byte/encoding boundary unit pass, as does strict collector Clippy.
+Evidence: `.edda/results/collector-credential-file-2026-10-31.log`. OS secret stores
+and native Windows input/ACL acceptance remain open.
+
 Next substantial work remains explicit
 collector handover/loss resolution, undetected middle-only source rewrites,
 checkpoint lifecycle, native Windows acceptance and representative combined

@@ -35,6 +35,9 @@ New Unix state directories/files are private; existing permissions remain an
 explicit deployment concern. Credentials are bounded before new state creation
 and network use; initialized state is checked under its lock for a durable pause
 before credentials are read.
+Credential inputs must be bounded regular files; final symlinks and special files
+are refused. Unix opens use no-follow/nonblocking flags and verify file identity
+and metadata through the read. Keep the credential and its parent directory private.
 
 `--max-spool-bytes` caps the encoded state snapshot (16 MiB by default). Disk usage can temporarily include two committed generations plus one in-progress snapshot, so allow roughly three times that cap. Individual source lines are capped at 1 MiB, serialized batches at 4 MiB and 256 records. Capture stops advancing when the spool fills and resumes after delivery. Oversized or non-UTF-8 lines stop with an error and preserve the prior cursor. No records are silently truncated or skipped.
 

@@ -16,7 +16,7 @@ def boundaries():
         ['cargo', 'metadata', '--offline', '--no-deps', '--format-version', '1'], cwd=ROOT))
     packages = {p['name']: p for p in metadata['packages']}
     pure = {'edda-domain', 'edda-journal-protocol', 'edda-commander-state',
-            'edda-body-context', 'edda-exploration', 'edda-event-narration', 'edda-sources'}
+            'edda-body-context', 'edda-exploration', 'edda-exploration-scoring', 'edda-event-narration', 'edda-sources'}
     infra = {'sqlx', 'reqwest', 'axum', 'tokio', 'hyper', 'clap', 'fs2', 'libc'}
     server = {'edda-domain', 'edda-commander', 'edda-commander-state', 'edda-runtime',
               'edda-catalog', 'edda-ingestion', 'edda-search', 'edda-sources', 'edda-cache',

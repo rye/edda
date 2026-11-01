@@ -1,4 +1,5 @@
 //! Opt-in, bounded, serial client-side audio. Tests use fake jobs; never real audio.
+use crate::continuation::{BodyMessage, Continuation};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -21,6 +22,8 @@ pub struct Utterance {
 	pub observed_at_unix: u64,
 	/// Derived suggestions must remain in the latest eligible-key snapshot.
 	pub eligibility_key: Option<String>,
+	pub body: Option<BodyMessage>,
+	pub priority: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -32,7 +35,38 @@ struct Ledger {
 struct Pending {
 	queue: VecDeque<Utterance>,
 	eligible: BTreeSet<String>,
+	scoring_eligible: BTreeSet<String>,
 	stopped: bool,
+	continuation_epoch: u64,
+}
+
+impl Pending {
+	fn enqueue(&mut self, item: Utterance) {
+		let alert = item.priority || item.eligibility_key.is_some();
+		if self.queue.len() >= MAX_PENDING {
+			if let Some(index) = self
+				.queue
+				.iter()
+				.position(|item| !item.priority && item.eligibility_key.is_none())
+			{
+				self.queue.remove(index);
+			} else if alert {
+				self.queue.pop_front();
+			} else {
+				return;
+			}
+		}
+		if alert {
+			let index = self
+				.queue
+				.iter()
+				.position(|item| !item.priority && item.eligibility_key.is_none())
+				.unwrap_or(self.queue.len());
+			self.queue.insert(index, item);
+		} else {
+			self.queue.push_back(item);
+		}
+	}
 }
 
 #[derive(Default)]
@@ -56,13 +90,17 @@ trait Sink: Send + 'static {
 }
 
 #[cfg(target_os = "macos")]
-struct MacSpeech;
+struct MacSpeech {
+	words_per_minute: u32,
+}
 #[cfg(target_os = "macos")]
 impl Sink for MacSpeech {
 	fn start(&mut self, text: &str) -> Result<Box<dyn Job>> {
 		let text: String = text.chars().filter(|c| !c.is_control()).take(400).collect();
 		let child = std::process::Command::new("/usr/bin/say")
-			.arg(format!("Edda. {text}"))
+			.arg("-r")
+			.arg(self.words_per_minute.to_string())
+			.arg(text)
 			.stdin(std::process::Stdio::null())
 			.stdout(std::process::Stdio::null())
 			.stderr(std::process::Stdio::null())
@@ -113,10 +151,10 @@ fn eligible(item: &Utterance, state: &Pending) -> bool {
 		&& item
 			.eligibility_key
 			.as_ref()
-			.is_none_or(|key| state.eligible.contains(key))
+			.is_none_or(|key| state.eligible.contains(key) || state.scoring_eligible.contains(key))
 }
 
-fn drive(job: &mut dyn Job, shared: &Shared, item: &Utterance, timeout: Duration) -> Result<()> {
+fn drive(job: &mut dyn Job, shared: &Shared, item: &Utterance, timeout: Duration) -> Result<bool> {
 	let started = Instant::now();
 	loop {
 		let allowed = shared
@@ -125,10 +163,10 @@ fn drive(job: &mut dyn Job, shared: &Shared, item: &Utterance, timeout: Duration
 			.is_ok_and(|state| eligible(item, &state));
 		if !allowed || started.elapsed() >= timeout {
 			job.cancel();
-			return Ok(());
+			return Ok(false);
 		}
 		match job.finished() {
-			Ok(true) => return Ok(()),
+			Ok(true) => return Ok(true),
 			Ok(false) => std::thread::sleep(Duration::from_millis(50)),
 			Err(error) => {
 				job.cancel();
@@ -160,14 +198,24 @@ fn persist(path: &std::path::Path, ledger: &Ledger) -> Result<()> {
 }
 
 impl Audio {
-	pub fn mac(ledger_path: PathBuf, max_age: u64, min_seconds: u64) -> Result<Self> {
+	pub fn mac(
+		ledger_path: PathBuf,
+		max_age: u64,
+		min_seconds: u64,
+		words_per_minute: u32,
+	) -> Result<Self> {
 		#[cfg(target_os = "macos")]
 		{
-			Self::start(ledger_path, max_age, min_seconds, Box::new(MacSpeech))
+			Self::start(
+				ledger_path,
+				max_age,
+				min_seconds,
+				Box::new(MacSpeech { words_per_minute }),
+			)
 		}
 		#[cfg(not(target_os = "macos"))]
 		{
-			let _ = (ledger_path, max_age, min_seconds);
+			let _ = (ledger_path, max_age, min_seconds, words_per_minute);
 			bail!("--speak currently requires macOS");
 		}
 	}
@@ -196,6 +244,8 @@ impl Audio {
 			.name("edda-events-audio".into())
 			.spawn(move || {
 				let mut last_attempt: Option<Instant> = None;
+				let mut continuation = Continuation::default();
+				let mut continuation_epoch = 0;
 				loop {
 					let Ok(state) = worker.pending.lock() else {
 						break;
@@ -209,6 +259,10 @@ impl Audio {
 					};
 					if state.stopped {
 						break;
+					}
+					if state.continuation_epoch != continuation_epoch {
+						continuation = Continuation::default();
+						continuation_epoch = state.continuation_epoch;
 					}
 					if last_attempt
 						.is_some_and(|last| last.elapsed() < Duration::from_secs(min_seconds))
@@ -244,13 +298,25 @@ impl Audio {
 					{
 						continue;
 					}
-					match sink.start(&item.text) {
-						Ok(mut job) => {
-							if drive(job.as_mut(), &worker, &item, AUDIO_TIMEOUT).is_err() {
+					// Decide in playback order, after dropped/stale/ineligible items
+					// have been skipped. A queued mention has not been heard yet.
+					let text = continuation.text(&item.text, item.body.as_ref(), Instant::now());
+					if text.is_empty() {
+						continue;
+					}
+					match sink.start(text) {
+						Ok(mut job) => match drive(job.as_mut(), &worker, &item, AUDIO_TIMEOUT) {
+							Ok(true) => continuation.record(item.body.as_ref(), Instant::now()),
+							Ok(false) => continuation = Continuation::default(),
+							Err(_) => {
+								continuation = Continuation::default();
 								eprintln!("event audio unavailable");
 							}
+						},
+						Err(_) => {
+							continuation = Continuation::default();
+							eprintln!("event audio unavailable");
 						}
-						Err(_) => eprintln!("event audio unavailable"),
 					}
 				}
 				if let Ok(mut state) = worker.pending.lock() {
@@ -268,10 +334,7 @@ impl Audio {
 			if state.stopped {
 				return;
 			}
-			if state.queue.len() >= MAX_PENDING {
-				state.queue.pop_front();
-			}
-			state.queue.push_back(item);
+			state.enqueue(item);
 			self.shared.changed.notify_one();
 		}
 	}
@@ -279,6 +342,19 @@ impl Audio {
 	pub fn update_eligibility(&self, keys: BTreeSet<String>) {
 		if let Ok(mut state) = self.shared.pending.lock() {
 			state.eligible = keys;
+			self.shared.changed.notify_one();
+		}
+	}
+
+	pub fn reset_continuation(&self) {
+		if let Ok(mut state) = self.shared.pending.lock() {
+			state.continuation_epoch = state.continuation_epoch.wrapping_add(1);
+		}
+	}
+
+	pub fn update_scoring_eligibility(&self, keys: BTreeSet<String>) {
+		if let Ok(mut state) = self.shared.pending.lock() {
+			state.scoring_eligible = keys;
 			self.shared.changed.notify_one();
 		}
 	}
@@ -317,7 +393,107 @@ mod tests {
 			text: "test".into(),
 			observed_at_unix: 100,
 			eligibility_key: Some("opportunity:1".into()),
+			priority: false,
+			body: None,
 		}
+	}
+
+	#[test]
+	fn playback_continues_only_after_a_successfully_spoken_body() {
+		struct Finished;
+		impl Job for Finished {
+			fn finished(&mut self) -> Result<bool> {
+				Ok(true)
+			}
+			fn cancel(&mut self) {}
+		}
+		struct Capture(std::sync::mpsc::Sender<String>);
+		impl Sink for Capture {
+			fn start(&mut self, text: &str) -> Result<Box<dyn Job>> {
+				self.0.send(text.to_owned()).unwrap();
+				if text == "fail" {
+					bail!("synthetic failure");
+				}
+				Ok(Box::new(Finished))
+			}
+		}
+		let path =
+			std::env::temp_dir().join(format!("edda-continuation-{}.json", uuid::Uuid::new_v4()));
+		let (sender, receiver) = std::sync::mpsc::channel();
+		let audio = Audio::start(path.clone(), 120, 0, Box::new(Capture(sender))).unwrap();
+		let mut next_id = 0;
+		let mut offer = |name: &str, text: &str, followup: &str, stale: bool| {
+			next_id += 1;
+			audio.offer(Utterance {
+				id: format!("test:{next_id}"),
+				text: text.into(),
+				observed_at_unix: if stale { 0 } else { super::super::now() },
+				eligibility_key: None,
+				priority: false,
+				body: Some(BodyMessage {
+					system: "42".into(),
+					name: name.into(),
+					followup: followup.into(),
+				}),
+			});
+		};
+		let receive = || receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+		offer("A", "Body A. Rocky.", "Rocky.", false);
+		assert_eq!(receive(), "Body A. Rocky.");
+		// A stale queued body was never heard and must not replace context.
+		offer("B", "Body B. Icy.", "Icy.", true);
+		offer(
+			"A",
+			"Body A. Biological signals: 6.",
+			"Biological signals: 6.",
+			false,
+		);
+		assert_eq!(receive(), "Biological signals: 6.");
+		// Failed speech clears context, even when its body differs.
+		offer("B", "fail", "fail", false);
+		assert_eq!(receive(), "fail");
+		offer("A", "Body A. Landable.", "Landable.", false);
+		assert_eq!(receive(), "Body A. Landable.");
+		audio.reset_continuation();
+		offer(
+			"A",
+			"Body A. Geological signals: 3.",
+			"Geological signals: 3.",
+			false,
+		);
+		assert_eq!(receive(), "Body A. Geological signals: 3.");
+		drop(audio);
+		fs::remove_file(path).unwrap();
+	}
+
+	#[test]
+	fn exploration_alerts_precede_routine_speech_and_survive_overflow() {
+		let mut pending = Pending::default();
+		let mut routine = item();
+		routine.eligibility_key = None;
+		for index in 0..MAX_PENDING {
+			routine.id = format!("routine:{index}");
+			pending.enqueue(routine.clone());
+		}
+		pending.enqueue(item());
+		let mut second = item();
+		second.id = "second alert".into();
+		pending.enqueue(second);
+		pending.enqueue(routine.clone());
+		assert_eq!(pending.queue.len(), MAX_PENDING);
+		assert_eq!(pending.queue[0].id, "id");
+		assert_eq!(pending.queue[1].id, "second alert");
+		pending.queue.clear();
+		for _ in 0..MAX_PENDING {
+			pending.enqueue(item());
+		}
+		pending.enqueue(routine);
+		assert!(
+			pending
+				.queue
+				.iter()
+				.all(|item| item.eligibility_key.is_some())
+		);
 	}
 
 	#[test]

@@ -10,6 +10,7 @@ anyhow.workspace = true
 clap.workspace = true
 edda-events = { path = "../../crates/edda-events" }
 edda-event-narration = { path = "../../crates/edda-event-narration" }
+edda-exploration-scoring = { path = "../../crates/edda-exploration-scoring" }
 edda-exploration = { path = "../../crates/edda-exploration" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 serde.workspace = true

@@ -19,7 +19,7 @@ def boundaries():
             'edda-body-context', 'edda-exploration', 'edda-exploration-scoring', 'edda-event-narration', 'edda-sources'}
     infra = {'sqlx', 'reqwest', 'axum', 'tokio', 'hyper', 'clap', 'fs2', 'libc'}
     server = {'edda-domain', 'edda-commander', 'edda-commander-state', 'edda-runtime',
-              'edda-catalog', 'edda-ingestion', 'edda-search', 'edda-sources', 'edda-cache',
+              'edda-catalog', 'edda-galaxy', 'edda-ingestion', 'edda-search', 'edda-sources', 'edda-cache',
               'sqlx', 'axum'}
     def visit(name, forbidden, path):
         for dep in packages[name]['dependencies']:
@@ -60,6 +60,8 @@ def main():
             tests('edda-mcp-server', 'bridge_protocol', 'http_transport')
             tests('edda-collector', 'outage_recovery', 'rejection_recovery', 'tls_transport')
         else:
+            tests('edda-galaxy', 'postgres', 'query_plan', 'online_migration')
+            tests('edda-galaxy-sync')
             tests('edda-pg-session', 'transactions')
             tests('edda-runtime', 'public_transactions', 'commit_boundary', 'acquisition_renewal_review',
                   'watermark_selection', 'watermark_selection_review', 'commander_parser_upgrade',

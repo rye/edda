@@ -1,0 +1,503 @@
+# Galaxy sync CLI
+
+`edda-galaxy-sync` separates always-on EDDN capture from PostgreSQL projection,
+streaming Spansh imports, and optional one-time archive catch-up. The operator
+owns process launches, migrations, credentials and restart decisions. No command
+starts the API. Use a dedicated writer connection URL via `DATABASE_URL`.
+
+The current projection is a **frozen axis-aligned box**, at most ±500 Ly on each
+axis around an explicitly supplied confirmed position. It is not a complete
+galaxy database, a sphere, or guaranteed complete coverage inside the box. Whole
+selected system objects, including station and body trees, reach the galaxy
+crate unchanged. The compressed baseline still traverses the full galaxy.
+
+```sh
+cargo build -p edda-galaxy-sync
+# In examples SYNC is the built binary, ROOT is a private operational directory.
+SYNC=target/debug/edda-galaxy-sync
+ROOT=.edda/galaxy-sync
+"$SYNC" --root "$ROOT" init
+"$SYNC" --root "$ROOT" configure-scope --center-ly "$CENTER_X" "$CENTER_Y" "$CENTER_Z" --half-extent-ly 500
+"$SYNC" --root "$ROOT" status
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" migrate
+```
+
+The parent/operator supplies the confirmed center; never commit private
+`scope.json`, commander evidence, credentials or downloaded artifacts. Scope
+configuration is immutable: repeating identical configuration is safe; a changed
+scope requires a different root and explicit replay/import. Existing database
+rows are not deleted by scope configuration. Use a separate database for a
+separate scope when strict exclusion of previous rows matters. Import checkpoint
+names and contents include the scope SHA256, so progress cannot resume under a
+moved center. Raw capture has no scope filter.
+
+## Capture and project independently
+
+Run these as separate operator-managed processes. Start capture before baseline
+acquisition; it needs no database or scope. Migrations are explicit.
+
+```sh
+"$SYNC" --root "$ROOT" listen --queue-bytes 10737418240 --reserve-bytes 1073741824
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" \
+  --database-volume /actual/local/postgres/volume --disk-reserve-bytes 10737418240 worker
+# One finite drain, or replay retained records after baseline has located systems:
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" worker --once
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" worker --once --replay-from 1
+```
+
+Capture zlib-decompresses one EDDN ZeroMQ frame with a bounded output (default
+16 MiB, configurable through 256 MiB), parses JSON, then fsyncs a numbered file
+and queue directory before accepting the next record. A single capture lock
+prevents concurrent producers. Incomplete temporary writes are unpublished and
+ignored after restart. Numbering resumes above both retained files and durable
+consumer offset. The worker publishes the completed contiguous ACK and diagnostic
+state after 100 records or one second of processing, and always publishes the
+remaining tail when a finite drain completes or a graceful interrupt is handled.
+Every acknowledged selected observation has already committed in the galaxy
+crate; a crash can replay up to 100 completed records, including the threshold
+record if its checkpoint publication was interrupted, through canonical ingest
+deduplication. Capture still fsyncs each frame individually. The worker stops on
+sequence gaps and database failures. Application data
+errors are copied durably to `quarantine/` with error/schema sidecars before
+advancing, so one malformed record cannot permanently block later messages.
+
+`StarPos` controls live spatial selection when supplied. Otherwise the projector
+requires exactly one same-world stored system with exact name (and matching
+SystemAddress when present) and known in-box coordinates. It never fuzzy matches
+or creates globally unlocated systems. Commodity messages therefore become
+projectable after a baseline or located Journal observation establishes their
+system. Missing/ambiguous positions are explicitly deferred; out-of-box records
+are ignored. Both remain in the raw queue until explicit cleanup. Replay after
+baseline to recover earlier deferred commodity observations. The galaxy crate
+reports unsupported schemas/events as ignored. Worker output includes sequence,
+schema and scope decision; `worker-state.json` records the latest checkpointed
+outcome. `ack.json` is authoritative and diagnostic state may lag if its write
+fails. An interrupted finite `--once` drain exits nonzero unless its watermark
+has completed, so supervisors cannot mistake interruption for completion.
+`status` reports queue/pending counts, bytes, first 1,000 pending schemas, scope,
+wire rejections and projector quarantine counts. Schema counts are a sample.
+
+EDDN PUB/SUB offers neither replay nor a delivery sequence: **capture is not
+lossless**. Connection errors/120-second silence cause reconnect with 1–60 second
+backoff. `capture-events.jsonl` records starts, stops, rejects and possible gaps.
+Quota/reserve failures stop capture without silently evicting data. Filesystem
+allocation/metadata overhead is additional to the logical queue byte quota;
+actual free-space reserve checks cover the volume. The Rust ZeroMQ library may
+buffer/allocate a wire frame before the application can enforce its compressed
+size limit; use process memory limits for a hard transport allocation ceiling.
+
+Rejected compressed payloads are retained under `rejected/` with diagnostics,
+capped at 64 MiB total. A full quarantine stops capture. Multipart/oversized
+frames retain only a bounded first-frame diagnostic prefix, explicitly marked
+incomplete. They cannot necessarily be replayed. After a decoder fix:
+
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" retry-rejected
+```
+
+Successful retry writes a durable receipt; malformed ones remain for diagnosis.
+Earlier versions that only logged a decompression failure cannot recover those
+wire bytes; use selected finalized archives/reconciliation to reduce that gap.
+
+## Measure, pin and acquire
+
+```sh
+"$SYNC" --root "$ROOT" preflight --required-bytes 118495356573 --reserve-bytes 10737418240
+"$SYNC" --root "$ROOT" size-sample --input /private/sample-of-complete-systems.jsonl
+"$SYNC" --root "$ROOT" inspect \
+  --url https://downloads.spansh.co.uk/galaxy.json.gz --kind full --encoding gzip \
+  --coverage-start 1970-01-01T00:00:00Z --coverage-end "$OBSERVED_SNAPSHOT_END" \
+  --output /private/baseline-manifest.json
+"$SYNC" --root "$ROOT" download --manifest /private/baseline-manifest.json
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" \
+  --database-volume /actual/local/postgres/volume --disk-reserve-bytes 10737418240 \
+  import --manifest /private/baseline-manifest.json
+```
+
+`inspect` performs HEAD only. It pins HTTPS URL, exact byte length, strong ETag,
+encoding (`gzip`, `bzip2`, `raw`), family and coverage. For Spansh it refreshes
+snapshot end from Last-Modified and derives rolling day/week/30-day windows.
+Those windows are selection/freshness proxies, **not guarantees** that all
+observations occurred within them or that uploads were complete. A full baseline
+start timestamp is an operator coverage label, not a claim about earliest data.
+Archive dates/families are explicit. Redirects, weak/missing validators and HTTP
+transport are refused in production. A trusted upstream SHA256 can additionally
+be set in the manifest; ETag is never represented as a cryptographic checksum.
+Do not refresh a manifest for an already-running download: preserve the pinned
+manifest with its partial file. Mutable URLs may no longer serve an older pin.
+
+Downloads reserve remaining pinned bytes plus free space before writing and
+check reserve throughout. `.part` is fsynced as chunks arrive. Resume uses
+If-Match, Range and If-Range, validates exact Content-Range/length and unchanged
+ETag, and refuses a 200 fallback when resuming. Interrupted requests leave the
+partial file. Explicit rerun resumes; no mixed generations are published.
+Local SHA256 and completion receipt bind an immutable artifact; import verifies
+both size and digest. Publication before receipt is crash recoverable. The
+artifact name is a content identity of its manifest, not the upstream filename.
+A changed validator requires a new manifest; old partials are retained for
+operator review. There is no automatic deletion of artifacts or partials.
+
+If the parent acquired the same pinned artifact independently, avoid another
+118 GB download or copy:
+
+```sh
+# First finish and close the downloader and verify its HTTP transfer.
+# Keep the configured .part filename stable, even after completion/adoption.
+# Supply its ORIGINAL pinned manifest.
+"$SYNC" --root "$ROOT" adopt --manifest /private/original-pinned-manifest.json \
+  --input /private/galaxy.json.gz.part
+```
+
+Adoption checks exact size, computes SHA256 (and checks upstream SHA256 if
+provided), hardlinks on the same filesystem, and writes the normal manifest and
+receipt. A different filesystem fails without copying. It cannot establish
+upstream authenticity from a locally computed digest alone: the operator must
+bind the original validator/headers to the externally completed transfer. Do
+not mutate the source after adoption; every import rechecks the linked digest.
+
+Preflight measures root free disk, physical memory where available, and optional
+current PostgreSQL database size. Sample sizing reports raw bytes, systems,
+bodies, stations and largest raw record; it does not extrapolate index/WAL or
+claim a full-catalog fit. The full-fidelity estimate exceeded local capacity;
+the scoped projection is the accepted approach. Measure actual selected DB
+expansion including indexes/WAL during import. **Every imported chunk/projected record
+checks root free space and the optional local database volume against
+`--disk-reserve-bytes` (default 10 GiB)**. Reserve stops retain durable progress;
+limits are never raised automatically. A single DB transaction can consume some
+reserve before the next check. For remote PostgreSQL or an omitted separate
+volume path, the operator must independently monitor DB data, WAL, tablespaces
+and backups; root measurements do not attest another volume's capacity.
+
+The raw array parser is strict and bounded per complete object, validates
+framing/depth/JSON, and preserves numeric IDs/body/station trees. Import scans
+all records but sends only in-box systems to ingestion. Progress counts scanned
+(`ordinal`), selected, outside and deferred systems. Selected systems are batched into bounded whole-system chunks and checkpoint
+after chunk commit; excluded records checkpoint every 1,000 scans only after
+flushing pending selections. Restarts rehash
+and re-decompress from the beginning, skip acknowledged ordinals and replay any
+uncheckpointed suffix safely. This is bounded-memory but can take substantial
+read time. Gzip/bzip2 truncation and decoder errors fail the artifact; coverage
+advances only after full successful traversal.
+
+Archive observations commit individually, then publish their completed prefix
+every 100 records or one second of processing. The final complete checkpoint is
+written only after full parser/decompressor EOF and checksum validation. A crash
+or malformed/truncated stream leaves a resumable checkpoint behind the committed
+tail; canonical ingestion safely deduplicates that tail on replay.
+
+## Periodic Spansh maintenance
+
+`reconcile --manifests /private/snapshot-list.json` refreshes each manifest URL
+with HEAD and selects the smallest newer snapshot covering completed coverage;
+it falls back to a full baseline when necessary. Without coverage it requires a
+full baseline. `maintain` is a foreground supervisor using the four explicit
+source URLs; it refreshes discovery every cycle, applies a fixed six-hour overlap,
+and repeats **Spansh only**, never archives:
+
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" \
+  --database-volume /actual/local/postgres/volume maintain \
+  --day-url "$SPANSH_DAY_URL" --week-url "$SPANSH_WEEK_URL" --month-url "$SPANSH_MONTH_URL" \
+  --interval-seconds 21600
+```
+
+Supply rolling URLs from the current Spansh downloads listing. Full URL defaults
+to `https://downloads.spansh.co.uk/galaxy.json.gz`. A full baseline/fallback is
+refused unless `--allow-full` is explicitly supplied. Failed cycles record
+partial coverage and retry on the next interval (minimum one hour); previous
+coverage is retained. `maintenance.json` records outcome. No scheduler is
+installed. SIGINT during sleep exits; a running import finishes its current
+cycle before the supervisor observes SIGINT. Capture remains independent.
+
+## One-time finalized archive catch-up
+
+```sh
+"$SYNC" --root "$ROOT" discover-archives --from "$START_DATE" --until "$EXCLUSIVE_END_DATE" \
+  --families Commodity,Journal.Scan,Journal.Docked,Journal.FSDJump,Journal.FSSBodySignals \
+  --output /private/finalized-archive-list.json
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" catch-up \
+  --manifests /private/finalized-archive-list.json --from "$RANGE_START_UTC" --until "$RANGE_END_UTC"
+```
+
+Discovery constructs completed-date EDGalaxyData `YYYY-MM/Family-DATE.jsonl.bz2`
+URLs and HEAD-pins them; no body is downloaded. Dates are UTC, until-exclusive,
+maximum 31 days, and may not include today. Missing selected family files fail
+explicitly; choose known available relevant families. Commodity and Journal
+families enter the same scoped `ingest_eddn` path as live data. Capture must
+already own the capture lock. The explicit finite catch-up range/list is pinned
+in a ledger, imports/downloads are receipted, and an identical rerun is a no-op.
+Explicit additions within the same pinned range are allowed to close a later
+finalized day; previous artifacts must remain in the list. No archive polling,
+years-long replay, or automatic archive replay occurs.
+
+Current-day files are mutable raw JSONL, so finalized bzip2 archives are preferred.
+They cannot fill the partial-day gap to a listener started today until that day
+is finalized. `catch-up-state.json` reports processed artifact count, latest
+available end, listener start and partial coverage; processing the provided list
+is not a claim that capture-start coverage or every family/day is complete.
+Remote archive capture itself may have gaps. Preserve and explicitly revisit
+this unfilled range after finalization.
+
+## Maintenance and validation
+
+```sh
+"$SYNC" --root "$ROOT" cleanup --limit 1000
+"$SYNC" --root "$ROOT" cleanup --limit 1000 --apply
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" purge --before "$CUTOFF_UTC" --limit 1000
+# Add --apply only after reviewing the database purge dry run.
+cargo test -p edda-galaxy-sync
+```
+
+Cleanup deletes only acknowledged queue files, holds the worker lock, defaults
+to dry run, and limits deletions (maximum 100,000). It also removes replayability
+for deferred/outside records; choose retention before applying. No artifact,
+wire rejection or quarantine is automatically discarded. Database purge delegates
+to winner-preserving superseded-evidence cleanup, also dry-run by default.
+
+Offline tests cover queue persistence/reopen/locks/quota, malformed/bounded raw
+arrays, full nested trees, large compressed JSON, missing checksums, decompression
+bombs, raw/bzip2 framing/truncation, box edges, rolling selection, rejection
+retention, HTTP resume/validator change/interruption, corruption detection and
+publication-before-receipt recovery. HTTP tests use temporary loopback fixtures;
+no production database, listener or bulk source is needed.
+
+References: [EDDN developer protocol](https://github.com/EDCD/EDDN/blob/master/docs/Developers.md),
+[ZeroMQ SubSocket API](https://docs.rs/zeromq/0.6.0/zeromq/struct.SubSocket.html),
+[Spansh dumps](https://spansh.co.uk/dumps),
+[EDGalaxyData finalized archives](https://edgalaxydata.space/EDDN/).
+
+## Compressed baseline chunks and the storage ceiling
+
+Spansh imports now submit whole raw systems to `ingest_spansh_chunk`. The crate
+retains compressed JSON including bodies and nested stations, with a small
+system/station query projection and separate EDDN overlay. The importer targets
+512 KiB of serialized input, caps batches at 1 MiB and 64 systems, and permits
+an exceptional single system up to the crate's record bound. These are input
+JSON sizes; compressed output varies. A short final chunk and the 64-system cap
+can produce chunks smaller than 256 KiB.
+
+The next selected record that would exceed 1 MiB flushes the preceding chunk
+first. Absolute scan ordinals divisible by 1,000 also flush pending selections
+before checkpointing excluded records. Checkpoints include the counts and last
+scanned ordinal only **after the entire pending batch commits**. EOF flushes
+only after the parser and decompressor validate the complete stream. Crashes
+before flush leave no checkpoint covering those selections; crashes after commit
+but before checkpoint replay the same artifact/scope batches through the crate's
+deduplication. Replay starts from the beginning of the compressed stream.
+
+Configure the budget before worker/archive/rolling imports. A first full import
+can create the default configuration from its own compressed manifest, with
+20 GiB margin and root-only filesystem accounting. Explicit configuration is
+required when any retained paths are outside that root. Use a stable `--source-path` for an in-progress full download and include its
+parent directory. The file must already exist and must retain its inode and name
+after completion; adoption hardlinks it without renaming. Do not point at the PostgreSQL
+relation directory: its heap, TOAST and indexes are counted from PostgreSQL.
+
+```sh
+# Use the ORIGINAL full pin, never the rolling/archive manifest as the anchor.
+"$SYNC" --root "$ROOT" configure-budget --manifest /private/original-pinned-manifest.json \
+  --include-path "$PWD/.edda/sources" \
+  --source-path "$PWD/.edda/sources/galaxy-20261030.json.gz.part" \
+  --margin-bytes 21474836480
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" storage-report
+```
+
+The hard budget is exactly twice the full manifest's compressed bytes. For the
+pinned 118,495,356,573-byte source this is 236,990,713,146 bytes, **including** the
+margin. The importer and worker check at startup and at most every 30 seconds
+before their next database mutation. A failed check stops without advancing the
+next checkpoint/ack. The margin must cover growth between samples, concurrent
+capture, in-flight transactions and WAL. This is a periodic admission guard,
+not a PostgreSQL/filesystem quota guaranteeing zero transient overshoot.
+
+`storage-report` lists each ordinary schema table's `pg_relation_size` main
+fork, `pg_table_size` (including TOAST and its index and ancillary forks), and
+`pg_indexes_size`. Total is **table size plus indexes**; main size is shown for
+diagnosis and never added again. Standalone index and TOAST relation rows are
+not summed a second time. This includes baseline, overlay, evidence and their
+indexes, including allocated dead space. Filesystem accounting uses allocated
+blocks and deduplicates overlapping paths and hardlinks. On macOS, directory
+entries and regular-file allocations are read in batches with `getattrlistbulk`;
+unsupported filesystems/attributes use the portable metadata walk. Every audit
+still visits every entry, without excluded queue files. Admission checks share
+one completed filesystem measurement across processes for up to 30 seconds;
+an exclusive audit lock prevents concurrent full walks. Configuration and live
+source identity/size are revalidated before reuse. Expired, future-dated or
+corrupt samples trigger a fresh walk, and a changed or oversized source fails
+closed. The next admission delay subtracts sample age so reuse does not add
+another full 30-second interval. PostgreSQL sizes are queried on each check.
+The explicit `storage-report` command always walks afresh. Reports
+include `measurement_ms`, `postgres_measurement_ms` and
+`filesystem_measurement_ms` for direct timing; `filesystem_scan_ms` is the
+full walk's duration and `filesystem_sample_age_ms` gives time since that walk
+completed. It includes all root
+files: artifacts, partials, queue, rejected frames, quarantine sidecars and
+staging. Explicit extra paths add external sources, other queues/staging or WAL.
+Symlinks are refused; supply their actual directories. Backups also consume
+storage and need explicit paths if part of this budget.
+
+The report adds `source_remaining_reserved_bytes`: full pinned length minus the
+current source length, once, in addition to allocated blocks (hardlinks remain
+deduplicated by device/inode). An oversized, missing, replaced or uncovered
+source fails closed. Without an explicit source, the anchor's already complete
+artifact is required at its immutable artifact path and must have the exact
+pinned length. A downloader independently pinned to that maximum size can finish
+using the reserved space even if the worker stops. This reserves download growth;
+it does not control or terminate an external curl process.
+
+With both `DATABASE_URL`/`--database-url` and budget configuration, `listen` checks
+admission before connecting, then waits 30 seconds between background checks.
+Filesystem scans and database access run away from the network reader;
+a cooperative yield between frames lets the monitor run even while buffered
+receives stay ready and per-frame file/directory flushes keep the reader busy.
+a check timeout (600 seconds), error or refusal drops only this invocation's reader,
+socket and queue lock and exits nonzero. It never signals API/Postgres or another
+listener. The old running listener must be replaced by its owner to enable this.
+The filesystem walker checks its deadline between entries/batches and while
+waiting for the shared lock. A kernel filesystem call itself cannot be
+interrupted, so this is a cooperative deadline rather than a guaranteed process
+termination time.
+The deadline is operational: large retained queues can require several minutes
+to measure under filesystem contention. It does not change the 2× storage cap,
+margin, per-frame queue quota or free-space reserve. Projection/import mutations
+wait for admission; capture retains its per-frame quota/reserve checks while a
+background audit runs.
+Without both settings capture keeps only its queue quota/free-space guards.
+The 20 GiB default margin exceeds the 10 GiB queue cap and provides headroom for
+in-flight growth; include external WAL/staging paths explicitly. This remains a
+periodic guard, not an absolute storage quota or a final fit measurement.
+
+Cleanup remains explicit: acknowledged deferred/outside records lose replay on
+queue cleanup; quarantine is a second durable copy and is not deleted by queue
+cleanup. Rejected-wire retry receipts do not delete the original compressed
+frames. Neither completed artifacts nor obsolete `.part` files are automatically
+evicted. Account for these retained bytes before selecting cleanup policies.
+
+The opt-in PostgreSQL proof uses `edda_test_support::IsolatedPostgres`: a private
+socket-only server and generated database, with explicit stop and Drop cleanup
+on errors. It never reads `DATABASE_URL` or an arbitrary test database URL.
+It exercises scoped multi-chunk import, rollback, lost-checkpoint replay,
+worker ack/replay/quarantine, relation accounting, partial-source reservation,
+and worker/capture budget refusal including periodic cancellation of an idle
+owned reader. No production database or API process is touched.
+
+```sh
+cargo test -p edda-galaxy-sync postgres_tests::isolated_worker_and_chunk_import_replay -- --ignored --nocapture
+cargo test -p edda-galaxy-sync
+cargo fmt --all -- --check
+```
+
+
+## Bootstrap replay order
+
+Discovery and `catch-up` sort **all selected dates together**: every
+`Journal.*` artifact precedes every `Commodity` artifact. Caller-supplied lists
+are sorted too; unknown archive filename families are refused. This establishes
+new system identities/positions before commodity scope filtering. Within each
+phase dates and URLs give deterministic ordering. A completed Commodity import
+with deferred records is replayed on a later invocation, allowing recovery of
+older unsafe-order runs after Journals establish locations. Still-unknown
+systems remain deferred; artifact completion attests traversal, not projection
+of every record.
+
+After the baseline, the parent stops its own continuous worker, runs the finite
+raw queue replay below, then resumes the continuous worker. `--once` captures a finite observed sequence watermark, then opens consecutive
+record filenames through it. A directory listing taken during capture may omit
+entries; it is never treated as proof of an interior sequence gap. Arrivals above
+the watermark remain pending for the next worker. No automatic cleanup runs. Do not apply queue cleanup before baseline
+and replay have both completed; quarantine/rejection evidence does not establish
+successful projection.
+
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" \
+  --database-volume /actual/local/postgres/volume worker --once --replay-from 1
+# Then the parent resumes its continuous worker using its existing process setup.
+```
+
+Array objects, archive JSONL records and decompressed EDDN wire bytes share
+`edda_sources::parse_public_json_record`; duplicate decoded keys (including
+escaped spellings) are refused before `Value` can collapse them. Unknown fields
+and unsigned 64-bit identifiers survive unchanged. The source helper's maximum
+record bound applies in addition to CLI/parser transport bounds.
+
+Baseline fragment maintenance is also exposed as `compact-baseline --limit 2`.
+It defaults to a dry run; add `--apply` to repack surviving members of partially
+shadowed chunks and remove bounded unreferenced chunks. It preserves every
+current system mapping, checks disk/budget admission, and uses the same baseline
+transaction lock as import. PostgreSQL may retain freed relation pages for reuse;
+this is not an automatic `VACUUM FULL` or a promise of immediate file shrinkage.
+
+## Resumable owned bootstrap supervisor
+
+`scripts/galaxy-bootstrap.py` owns only its projection client and finite sync
+commands. It never starts/stops PostgreSQL, the API, or capture, and never starts
+or resumes the external baseline downloader. Its private state, stage receipts,
+per-command logs, archive plan/missing-family diagnostics and owned worker PID
+are under `ROOT/bootstrap/`. Run it from the repository checkout with the exact
+current owned worker PID and command, after copying the latest built sync binary
+to a dedicated stable executable:
+
+```sh
+python3 scripts/galaxy-bootstrap.py \
+  --binary .edda/bin/edda-galaxy-sync-bootstrap \
+  --config /private/path/bootstrap-config.json
+```
+
+The private immutable config supplies `database_url`, `database_volume`,
+`download_pid`, `worker_pid`, `worker_command` (the exact expected command),
+`headers` (the external transfer response-header path), `archive_from`,
+`archive_until` (until-exclusive finalized UTC dates, at most 31 days),
+`reader_token` (path only), and `api_url`. The center is read exclusively from
+private `scope.json`; neither real coordinates nor machine PIDs are source-code
+defaults. Scope/config digests persist across restarts and changes fail closed.
+
+If accessible, the existing downloader's owner records its **actual** exit code,
+original PID, pinned byte length and ETag in `ROOT/download-exit.json`, with keys
+`pid`, `exit_code`, `bytes`, `etag`. A failing or mismatched receipt fails closed.
+Without that receipt, exact pinned length, a closed downloader, original source
+inode and matching final HTTP response headers admit a candidate for adoption.
+Its curl exit remains explicitly unknown. The artifact is only marked verified
+after hardlink adoption SHA verification and the import's full gzip CRC/EOF and
+complete scope-bound checkpoint. No prefix EOF or exact size alone establishes
+completion. The configured `.part` path remains in place.
+
+After import it stops only the command-verified owned worker, replays the retained
+queue, discovers each selected finalized family/date exactly once, retains a
+combined Journal-before-Commodity plan and precise discovery failures, catches
+up the configured finite range, and replays the queue again before continuous projection.
+Failed or interrupted discovery attempts are reported as partial coverage; they
+are not silently retried or promoted to family completeness. Stage failures
+remain visible in `bootstrap/state.json`; restart this same script to resume
+committed stages. Never run two supervisors for one root.
+
+`maintain --once` now runs one Spansh cycle and exits nonzero on failure, recording
+its outcome. Day/week/month URLs default to the published `galaxy_1day.json.gz`,
+`galaxy_7days.json.gz`, and `galaxy_1month.json.gz` downloads. Full fallback remains
+opt-in. The supervisor first requires one successful overlapping maintenance
+cycle, then repeats every six hours (failed cycles retry after an hour).
+
+Only after baseline, catch-up and both replays, hourly maintenance pauses its
+owned worker and deletes at most 100,000 acknowledged queue files aged at least
+24 hours, then resumes projection even if cleanup failed. `cleanup` itself now
+has `--older-than-seconds`, default 86400; metadata failures fail closed and
+future timestamps are ineligible. This deliberately retires replayability of
+older acknowledged deferred/outside rows; unacknowledged rows, quarantine and
+wire rejection evidence are retained. The 10 GiB capture cap and budget guard
+remain active: if 24 hours of capture itself exceeds that cap, operator action
+is required rather than shortening retention or dropping unprocessed records.
+Each hourly pass also dry-runs and applies a bounded 1,000-row winner-preserving
+purge older than 30 days, and dry-runs baseline compaction. It does not
+apply compaction without an age-based retirement rule, delete full sources or
+archives, remove quarantines, or issue `VACUUM FULL`. Each pass also dry-runs and
+retires at most two rolling source artifacts only when their complete import
+checkpoints, source file and snapshot end are all older than 30 days and a newer
+completed Spansh snapshot exists. Reconcile/download/import locks protect this
+retirement. Original full source inodes, partials and incomplete imports are
+excluded. A durable `.retired.json` intent records the digest and deliberate
+source retirement before unlinking; manifests, SHA receipts and checkpoints stay
+intact. Explicit replay of retired source artifacts needs reacquisition of that
+original pin and may be impossible once an upstream mutable URL changes.
+Admission/retention failures remain visible instead of raising the ceiling.
+
+Use `python3 scripts/test-galaxy-bootstrap.py` for the supervisor's offline
+header, process-ownership, bounded-cleanup/finally, durable-resumption, API-acceptance and obsolete-artifact-retention checks.

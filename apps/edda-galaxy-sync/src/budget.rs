@@ -1,4 +1,6 @@
 //! Periodic allocated-storage accounting, anchored to a pinned full compressed dump.
+#[cfg(target_os = "macos")]
+mod macos;
 use crate::{download::Artifact, storage};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
@@ -149,6 +151,10 @@ fn directory_allocated(
 	seen: &mut HashSet<(u64, u64)>,
 	deadline: Option<Instant>,
 ) -> Result<u64> {
+	#[cfg(target_os = "macos")]
+	if let Some(bytes) = macos::directory_allocated(path, seen, deadline)? {
+		return Ok(bytes);
+	}
 	let mut bytes = 0u64;
 	for e in fs::read_dir(path)? {
 		match allocated_until(&e?.path(), seen, deadline) {

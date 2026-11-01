@@ -23,6 +23,26 @@ pub fn array(
 	max: usize,
 	mut accept: impl FnMut(u64, Value) -> Result<()>,
 ) -> Result<u64> {
+	array_with_metadata(r, max, |meta, value| accept(meta.ordinal, value))
+}
+
+#[allow(dead_code)] // Consumed by standalone preflight; legacy importer keeps its binding.
+pub const VERSION: &str = "strict-array-object-bytes-v2";
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RecordMetadata {
+	pub ordinal: u64,
+	/// Exact object bytes from opening { through closing }, excluding separators.
+	pub original_object_bytes: u64,
+	pub original_object_sha256: String,
+}
+
+pub fn array_with_metadata(
+	r: &mut impl Read,
+	max: usize,
+	mut accept: impl FnMut(RecordMetadata, Value) -> Result<()>,
+) -> Result<u64> {
+	use sha2::{Digest, Sha256};
 	ensure!(max > 0 && max <= 256 * 1024 * 1024, "invalid record bound");
 	ensure!(token(r)? == Some(b'['), "expected array");
 	let mut n = 0;
@@ -62,7 +82,14 @@ pub fn array(
 		}
 		let value = edda_sources::parse_public_json_record(&buf, max)?;
 		n += 1;
-		accept(n, value)?;
+		accept(
+			RecordMetadata {
+				ordinal: n,
+				original_object_bytes: buf.len() as u64,
+				original_object_sha256: format!("{:x}", Sha256::digest(&buf)),
+			},
+			value,
+		)?;
 		match token(r)? {
 			Some(b',') => next = token(r)?,
 			Some(b']') => break,

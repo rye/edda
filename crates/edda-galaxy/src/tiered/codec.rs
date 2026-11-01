@@ -62,7 +62,7 @@ pub(super) fn decode_extensions(mut value: Value) -> Result<Extensions> {
 	validate_extensions(&extensions)?;
 	Ok(extensions)
 }
-pub(super) fn packed(packed: &PackedDetails) -> Result<Value> {
+fn encode_packed(packed: &PackedDetails) -> Result<Value> {
 	let mut value = serde_json::to_value(packed)?;
 	for system in value["systems"]
 		.as_array_mut()
@@ -77,6 +77,15 @@ pub(super) fn packed(packed: &PackedDetails) -> Result<Value> {
 			}
 		}
 	}
+	Ok(value)
+}
+/// Count physical escaping/markers before deciding whether subdivision is needed.
+pub(super) fn packed_size(packed: &PackedDetails) -> Result<usize> {
+	encoded_bytes(&encode_packed(packed)?, usize::MAX)
+}
+pub(super) fn packed(packed: &PackedDetails) -> Result<Value> {
+	encoded_bytes(packed, MAX_CHUNK_BYTES)?;
+	let value = encode_packed(packed)?;
 	encoded_bytes(&value, MAX_CHUNK_BYTES)?;
 	Ok(value)
 }
@@ -95,10 +104,13 @@ pub(super) fn decode_packed(mut value: Value) -> Result<PackedDetails> {
 			}
 		}
 	}
-	Ok(serde_json::from_value(value)?)
+	let packed = serde_json::from_value(value)?;
+	encoded_bytes(&packed, MAX_CHUNK_BYTES)?;
+	Ok(packed)
 }
 
 pub(super) fn system_bytes(details: &SystemDetails) -> Result<usize> {
+	encoded_bytes(details, MAX_SYSTEM_BYTES)?;
 	let mut value = serde_json::to_value(details)?;
 	extension_values(&mut value["metadata"]["extensions"], true)?;
 	for field in ["bodies", "stations"] {

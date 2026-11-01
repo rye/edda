@@ -1,0 +1,432 @@
+use crate::storage::{atomic, hash, load, lock, sync_dir};
+use anyhow::{Context, Result, ensure};
+use reqwest::{Client, header};
+use serde::{Deserialize, Serialize};
+use std::{
+	fs::{self, OpenOptions},
+	io::Write,
+	path::{Path, PathBuf},
+	time::Duration,
+};
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Artifact {
+	pub url: String,
+	pub bytes: u64,
+	pub sha256: Option<String>,
+	pub etag: String,
+	#[serde(default = "gzip")]
+	pub encoding: String,
+	/// spansh full/day/week/month or archive
+	pub kind: String,
+	pub coverage_start: chrono::DateTime<chrono::Utc>,
+	pub coverage_end: chrono::DateTime<chrono::Utc>,
+}
+fn gzip() -> String {
+	"gzip".into()
+}
+impl Artifact {
+	pub fn id(&self) -> String {
+		use sha2::{Digest, Sha256};
+		format!("{:x}", Sha256::digest(serde_json::to_vec(self).unwrap()))
+	}
+	pub fn validate(&self, loopback: bool) -> Result<()> {
+		ensure!(
+			matches!(self.encoding.as_str(), "gzip" | "raw" | "bzip2"),
+			"encoding must be gzip, bzip2 or raw"
+		);
+		let u = reqwest::Url::parse(&self.url)?;
+		ensure!(
+			u.scheme() == "https"
+				|| (loopback
+					&& u.scheme() == "http"
+					&& matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))),
+			"HTTPS required"
+		);
+		ensure!(
+			self.bytes > 0 && self.coverage_start <= self.coverage_end,
+			"invalid artifact bounds"
+		);
+		ensure!(
+			self.etag.starts_with('"') && self.etag.ends_with('"') && !self.etag.starts_with("W/"),
+			"strong ETag required"
+		);
+		if let Some(h) = &self.sha256 {
+			ensure!(
+				h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()),
+				"invalid SHA256"
+			);
+		}
+		Ok(())
+	}
+}
+pub fn client() -> Result<Client> {
+	Ok(Client::builder()
+		.redirect(reqwest::redirect::Policy::none())
+		.connect_timeout(Duration::from_secs(20))
+		.read_timeout(Duration::from_secs(120))
+		.build()?)
+}
+pub async fn fetch(root: &Path, a: &Artifact, reserve: u64, loopback: bool) -> Result<PathBuf> {
+	a.validate(loopback)?;
+	let _guard = lock(root, "download.lock")?;
+	let dir = root.join("artifacts");
+	let id = a.id();
+	let final_path = dir.join(format!("{id}.artifact"));
+	let receipt = dir.join(format!("{id}.complete.json"));
+	if receipt.exists() {
+		let expected: String = load(&receipt)?;
+		ensure!(
+			final_path.metadata()?.len() == a.bytes && hash(&final_path)? == expected,
+			"completed artifact integrity failure"
+		);
+		return Ok(final_path);
+	}
+	if final_path.exists() {
+		ensure!(
+			final_path.metadata()?.len() == a.bytes,
+			"published artifact length mismatch"
+		);
+		let digest = hash(&final_path)?;
+		if let Some(expected) = &a.sha256 {
+			ensure!(
+				expected.eq_ignore_ascii_case(&digest),
+				"published artifact hash mismatch"
+			);
+		}
+		atomic(&receipt, &digest)?;
+		return Ok(final_path);
+	}
+	let pin = dir.join(format!("{id}.manifest.json"));
+	if !pin.exists() {
+		atomic(&pin, a)?;
+	}
+	let part = dir.join(format!("{id}.part"));
+	let mut offset = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+	ensure!(offset <= a.bytes, "oversized partial artifact");
+	ensure!(
+		fs2::available_space(&dir)? >= (a.bytes - offset).saturating_add(reserve),
+		"insufficient measured free space for artifact + reserve"
+	);
+	let c = client()?;
+	while offset < a.bytes {
+		let mut request = c
+			.get(&a.url)
+			.header(header::ACCEPT_ENCODING, "identity")
+			.header(header::IF_MATCH, &a.etag);
+		if offset > 0 {
+			request = request
+				.header(header::RANGE, format!("bytes={offset}-"))
+				.header(header::IF_RANGE, &a.etag);
+		}
+		let mut response = request.send().await?;
+		ensure!(
+			response
+				.headers()
+				.get(header::ETAG)
+				.and_then(|h| h.to_str().ok())
+				== Some(&a.etag),
+			"validator changed/missing; refusing mixed artifact"
+		);
+		ensure!(
+			response
+				.headers()
+				.get(header::CONTENT_ENCODING)
+				.is_none_or(|v| v == "identity"),
+			"encoded HTTP body refused"
+		);
+		if offset > 0 {
+			ensure!(
+				response.status() == reqwest::StatusCode::PARTIAL_CONTENT,
+				"server refused resume; partial retained"
+			);
+			let expected = format!("bytes {offset}-{}/{}", a.bytes - 1, a.bytes);
+			ensure!(
+				response
+					.headers()
+					.get(header::CONTENT_RANGE)
+					.and_then(|v| v.to_str().ok())
+					== Some(&expected),
+				"invalid Content-Range"
+			);
+		} else {
+			ensure!(
+				response.status() == reqwest::StatusCode::OK,
+				"download HTTP {}",
+				response.status()
+			);
+		}
+		if let Some(len) = response.content_length() {
+			ensure!(len == a.bytes - offset, "length mismatch");
+		}
+		let mut f = OpenOptions::new().create(true).append(true).open(&part)?;
+		while let Some(chunk) = response
+			.chunk()
+			.await
+			.context("download interrupted; rerun to resume")?
+		{
+			ensure!(
+				offset + chunk.len() as u64 <= a.bytes,
+				"response exceeds pinned size"
+			);
+			ensure!(
+				fs2::available_space(&dir)? >= reserve.saturating_add(chunk.len() as u64),
+				"disk reserve reached"
+			);
+			f.write_all(&chunk)?;
+			f.sync_data()?;
+			offset += chunk.len() as u64;
+		}
+		f.sync_all()?;
+		ensure!(offset == a.bytes, "truncated response; rerun to resume");
+	}
+	let digest = hash(&part)?;
+	if let Some(expected) = &a.sha256 {
+		ensure!(
+			expected.eq_ignore_ascii_case(&digest),
+			"SHA256 mismatch; partial retained for diagnosis"
+		);
+	}
+	// Crash between publication and receipt is recoverable by validating the published file.
+	fs::rename(&part, &final_path)?;
+	sync_dir(&dir)?;
+	atomic(&receipt, &digest)?;
+	Ok(final_path)
+}
+pub fn verified(root: &Path, a: &Artifact) -> Result<PathBuf> {
+	let p = root.join("artifacts").join(format!("{}.artifact", a.id()));
+	let expected: String = load(&p.with_extension("complete.json"))?;
+	ensure!(
+		p.metadata()?.len() == a.bytes && hash(&p)? == expected,
+		"artifact integrity failure"
+	);
+	Ok(p)
+}
+
+/// HEAD-only metadata refresh; the operator supplies coverage, never inferred from mtime.
+pub async fn discover(mut a: Artifact) -> Result<Artifact> {
+	a.validate(false)?;
+	let previous_etag = a.etag.clone();
+	let r = client()?
+		.head(&a.url)
+		.header(header::ACCEPT_ENCODING, "identity")
+		.send()
+		.await?;
+	ensure!(
+		r.status() == reqwest::StatusCode::OK,
+		"metadata HTTP {}",
+		r.status()
+	);
+	a.bytes = r
+		.headers()
+		.get(header::CONTENT_LENGTH)
+		.context("missing Content-Length")?
+		.to_str()?
+		.parse()?;
+	a.etag = r
+		.headers()
+		.get(header::ETAG)
+		.context("missing ETag")?
+		.to_str()?
+		.into();
+	if a.kind != "archive" {
+		let modified = r
+			.headers()
+			.get(header::LAST_MODIFIED)
+			.context("missing Last-Modified for snapshot coverage")?
+			.to_str()?;
+		let end = chrono::DateTime::parse_from_rfc2822(modified)?.with_timezone(&chrono::Utc);
+		a.coverage_end = end;
+		let days = match a.kind.as_str() {
+			"day" => Some(1),
+			"week" => Some(7),
+			"month" => Some(30),
+			"full" => None,
+			_ => anyhow::bail!("unknown snapshot family"),
+		};
+		if let Some(days) = days {
+			a.coverage_start = end - chrono::Duration::days(days);
+		}
+	}
+	// A changed validator invalidates an operator-supplied checksum.
+	if a.etag != previous_etag {
+		a.sha256 = None;
+	}
+	a.validate(false)?;
+	Ok(a)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::{
+		io::{Read, Write},
+		net::TcpListener,
+	};
+	fn fixture(
+		status: &str,
+		headers: &str,
+		body: &str,
+	) -> (String, std::thread::JoinHandle<String>) {
+		let l = TcpListener::bind("127.0.0.1:0").unwrap();
+		let addr = l.local_addr().unwrap();
+		let response = format!("HTTP/1.1 {status}\r\nConnection: close\r\n{headers}\r\n{body}");
+		let task = std::thread::spawn(move || {
+			let (mut s, _) = l.accept().unwrap();
+			s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+			let mut request = Vec::new();
+			let mut b = [0; 1];
+			while s.read(&mut b).unwrap() > 0 {
+				request.push(b[0]);
+				if request.ends_with(b"\r\n\r\n") {
+					break;
+				}
+			}
+			s.write_all(response.as_bytes()).unwrap();
+			String::from_utf8(request).unwrap()
+		});
+		(format!("http://{addr}/dump"), task)
+	}
+	fn artifact(url: String) -> Artifact {
+		Artifact {
+			url,
+			bytes: 6,
+			sha256: None,
+			etag: "\"v1\"".into(),
+			encoding: "raw".into(),
+			kind: "archive".into(),
+			coverage_start: "2026-10-30T00:00:00Z".parse().unwrap(),
+			coverage_end: "2026-10-31T00:00:00Z".parse().unwrap(),
+		}
+	}
+	#[tokio::test]
+	async fn resume_and_integrity() -> Result<()> {
+		let (url, t) = fixture(
+			"206 Partial Content",
+			"ETag: \"v1\"\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\n",
+			"def",
+		);
+		let a = artifact(url);
+		let d = tempfile::tempdir()?;
+		fs::create_dir(d.path().join("artifacts"))?;
+		fs::write(
+			d.path().join("artifacts").join(format!("{}.part", a.id())),
+			b"abc",
+		)?;
+		let p = fetch(d.path(), &a, 0, true).await?;
+		let request = t.join().unwrap().to_lowercase();
+		assert!(request.contains("range: bytes=3-"));
+		assert!(request.contains("if-match: \"v1\""));
+		assert_eq!(fs::read(&p)?, b"abcdef");
+		// Receipt avoids a second request, and catches corruption.
+		assert_eq!(fetch(d.path(), &a, 0, true).await?, p);
+		fs::write(&p, b"abcdeg")?;
+		assert!(fetch(d.path(), &a, 0, true).await.is_err());
+		Ok(())
+	}
+	#[tokio::test]
+	async fn changed_validator_retains_partial() -> Result<()> {
+		let (url, t) = fixture(
+			"206 Partial Content",
+			"ETag: \"v2\"\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\n",
+			"def",
+		);
+		let a = artifact(url);
+		let d = tempfile::tempdir()?;
+		fs::create_dir(d.path().join("artifacts"))?;
+		let p = d.path().join("artifacts").join(format!("{}.part", a.id()));
+		fs::write(&p, b"abc")?;
+		assert!(fetch(d.path(), &a, 0, true).await.is_err());
+		t.join().unwrap();
+		assert_eq!(fs::read(p)?, b"abc");
+		Ok(())
+	}
+	#[tokio::test]
+	async fn interrupted_body_resumes_without_publication() -> Result<()> {
+		let (url, t) = fixture("200 OK", "ETag: \"v1\"\r\nContent-Length: 6\r\n", "abc");
+		let a = artifact(url);
+		let d = tempfile::tempdir()?;
+		fs::create_dir(d.path().join("artifacts"))?;
+		assert!(fetch(d.path(), &a, 0, true).await.is_err());
+		t.join().unwrap();
+		assert!(
+			!d.path()
+				.join("artifacts")
+				.join(format!("{}.complete.json", a.id()))
+				.exists()
+		);
+		Ok(())
+	}
+	#[tokio::test]
+	async fn crash_after_publish_recovers_receipt() -> Result<()> {
+		let a = artifact("http://127.0.0.1:1/dump".into());
+		let d = tempfile::tempdir()?;
+		fs::create_dir(d.path().join("artifacts"))?;
+		let p = d
+			.path()
+			.join("artifacts")
+			.join(format!("{}.artifact", a.id()));
+		fs::write(&p, b"abcdef")?;
+		assert_eq!(fetch(d.path(), &a, 0, true).await?, p);
+		assert!(verified(d.path(), &a).is_ok());
+		Ok(())
+	}
+}
+
+pub fn adopt(root: &Path, a: &Artifact, input: &Path) -> Result<PathBuf> {
+	a.validate(false)?;
+	let _guard = lock(root, "download.lock")?;
+	ensure!(
+		input.metadata()?.is_file() && input.metadata()?.len() == a.bytes,
+		"adopted file must match pinned size exactly"
+	);
+	let digest = hash(input)?;
+	if let Some(expected) = &a.sha256 {
+		ensure!(
+			expected.eq_ignore_ascii_case(&digest),
+			"adoption SHA256 mismatch"
+		);
+	}
+	let dir = root.join("artifacts");
+	let p = dir.join(format!("{}.artifact", a.id()));
+	if p.exists() {
+		ensure!(hash(&p)? == digest, "existing artifact differs");
+	} else {
+		fs::hard_link(input, &p).context("adoption requires same filesystem; no copy attempted")?;
+		sync_dir(&dir)?;
+	}
+	atomic(&dir.join(format!("{}.manifest.json", a.id())), a)?;
+	atomic(&dir.join(format!("{}.complete.json", a.id())), &digest)?;
+	Ok(p)
+}
+
+#[cfg(test)]
+mod adoption_tests {
+	use super::*;
+	#[test]
+	fn local_adoption_checks_hash_and_shares_storage() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		fs::create_dir(d.path().join("artifacts"))?;
+		let source = d.path().join("source");
+		fs::write(&source, b"fixture")?;
+		let mut a = Artifact {
+			url: "https://example.test/source".into(),
+			bytes: 7,
+			sha256: Some("0".repeat(64)),
+			etag: "\"v1\"".into(),
+			encoding: "raw".into(),
+			kind: "archive".into(),
+			coverage_start: "2026-10-30T00:00:00Z".parse()?,
+			coverage_end: "2026-10-31T00:00:00Z".parse()?,
+		};
+		assert!(adopt(d.path(), &a, &source).is_err());
+		a.sha256 = Some(hash(&source)?);
+		let p = adopt(d.path(), &a, &source)?;
+		assert_eq!(verified(d.path(), &a)?, p);
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::MetadataExt;
+			assert_eq!(source.metadata()?.ino(), p.metadata()?.ino());
+		}
+		Ok(())
+	}
+}

@@ -1,0 +1,1695 @@
+mod budget;
+mod checkpoint;
+mod chunks;
+mod download;
+mod parser;
+mod scope;
+mod storage;
+use anyhow::{Context, Result, ensure};
+use clap::{Parser, Subcommand};
+use download::Artifact;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::Connection;
+use std::{
+	fs::{self, File},
+	io::{BufReader, Read},
+	path::{Path, PathBuf},
+	time::Duration,
+};
+use storage::{atomic, load, lock};
+use zeromq::{Socket, SocketRecv};
+#[derive(Parser)]
+#[command(about = "Durable EDDN capture and independent complete-galaxy projection")]
+struct Cli {
+	#[arg(long, default_value = ".edda/galaxy-sync")]
+	root: PathBuf,
+	#[arg(long, env = "DATABASE_URL")]
+	database_url: Option<String>,
+	#[arg(long, default_value_t = 10737418240)]
+	disk_reserve_bytes: u64,
+	#[arg(long)]
+	database_volume: Option<PathBuf>,
+	#[command(subcommand)]
+	command: Command,
+}
+#[derive(Subcommand)]
+enum Command {
+	Init,
+	Migrate,
+	/// Persist the full compressed source anchor and additional retained filesystem paths.
+	ConfigureBudget {
+		#[arg(long)]
+		manifest: PathBuf,
+		#[arg(long)]
+		include_path: Vec<PathBuf>,
+		#[arg(long, default_value_t = 21474836480)]
+		margin_bytes: u64,
+		/// Stable partial source filename; reserve its remaining pinned bytes.
+		#[arg(long)]
+		source_path: Option<PathBuf>,
+	},
+	/// Detailed heap/TOAST/index and retained filesystem accounting.
+	StorageReport,
+
+	ConfigureScope {
+		#[arg(long, num_args = 3, allow_hyphen_values = true)]
+		center_ly: Vec<f64>,
+		#[arg(long, default_value_t = 500.)]
+		half_extent_ly: f64,
+	},
+	Adopt {
+		#[arg(long)]
+		manifest: PathBuf,
+		#[arg(long)]
+		input: PathBuf,
+	},
+	/// HEAD-only finalized EDGalaxyData daily archive discovery, no repeated polling.
+	DiscoverArchives {
+		#[arg(long)]
+		from: chrono::NaiveDate,
+		#[arg(long)]
+		until: chrono::NaiveDate,
+		#[arg(
+			long,
+			value_delimiter = ',',
+			default_value = "Commodity,Journal.Scan,Journal.Docked,Journal.FSDJump,Journal.FSSBodySignals,Journal.FSSAllBodiesFound,Journal.FSSDiscoveryScan,Journal.ScanBaryCentre,Journal.CodexEntry"
+		)]
+		families: Vec<String>,
+		#[arg(long)]
+		output: PathBuf,
+	},
+	/// Foreground Spansh-only supervisor; refresh metadata on every cycle.
+	Maintain {
+		#[arg(long, default_value = "https://downloads.spansh.co.uk/galaxy.json.gz")]
+		full_url: String,
+		#[arg(
+			long,
+			default_value = "https://downloads.spansh.co.uk/galaxy_1day.json.gz"
+		)]
+		day_url: String,
+		#[arg(
+			long,
+			default_value = "https://downloads.spansh.co.uk/galaxy_7days.json.gz"
+		)]
+		week_url: String,
+		#[arg(
+			long,
+			default_value = "https://downloads.spansh.co.uk/galaxy_1month.json.gz"
+		)]
+		month_url: String,
+		#[arg(long, default_value_t = 21600)]
+		interval_seconds: u64,
+		#[arg(long, default_value_t = 10737418240)]
+		reserve_bytes: u64,
+		#[arg(long, default_value_t = 16777216)]
+		max_record_bytes: usize,
+		#[arg(long)]
+		allow_full: bool,
+		/// Run one reconciliation cycle and fail explicitly on a cycle error.
+		#[arg(long)]
+		once: bool,
+	},
+	/// Read a bounded raw system JSONL sample and report sizing observations.
+	SizeSample {
+		#[arg(long)]
+		input: PathBuf,
+		#[arg(long, default_value_t = 16777216)]
+		max_record_bytes: usize,
+	},
+	RetryRejected {
+		#[arg(long, default_value_t = 16777216)]
+		max_record_bytes: usize,
+	},
+	/// Inspect HEAD metadata and publish an immutable pinned manifest (no body download).
+	Inspect {
+		#[arg(long)]
+		url: String,
+		#[arg(long)]
+		kind: String,
+		#[arg(long, default_value = "gzip")]
+		encoding: String,
+		#[arg(long)]
+		coverage_start: chrono::DateTime<chrono::Utc>,
+		#[arg(long)]
+		coverage_end: chrono::DateTime<chrono::Utc>,
+		#[arg(long)]
+		output: PathBuf,
+	},
+	Status,
+	Preflight {
+		#[arg(long)]
+		required_bytes: u64,
+		#[arg(long, default_value_t = 10_737_418_240)]
+		reserve_bytes: u64,
+	},
+	Listen {
+		#[arg(long, default_value = "tcp://eddn.edcd.io:9500")]
+		endpoint: String,
+		#[arg(long, default_value_t = 10_737_418_240)]
+		queue_bytes: u64,
+		#[arg(long, default_value_t = 1_073_741_824)]
+		reserve_bytes: u64,
+		#[arg(long, default_value_t = 16_777_216)]
+		max_record_bytes: usize,
+	},
+	Worker {
+		#[arg(long)]
+		once: bool,
+		#[arg(long)]
+		replay_from: Option<u64>,
+	},
+	Download {
+		#[arg(long)]
+		manifest: PathBuf,
+		#[arg(long, default_value_t = 10_737_418_240)]
+		reserve_bytes: u64,
+	},
+	Import {
+		#[arg(long)]
+		manifest: PathBuf,
+		#[arg(long, default_value_t = 16_777_216)]
+		max_record_bytes: usize,
+	},
+	/// Select full baseline or smallest rolling dump covering the last completed import.
+	Reconcile {
+		#[arg(long)]
+		manifests: PathBuf,
+		#[arg(long, default_value_t = 10_737_418_240)]
+		reserve_bytes: u64,
+		#[arg(long, default_value_t = 16_777_216)]
+		max_record_bytes: usize,
+	},
+	/// Explicit finite one-shot archive manifest list; never polls archives.
+	CatchUp {
+		#[arg(long)]
+		manifests: PathBuf,
+		#[arg(long)]
+		from: chrono::DateTime<chrono::Utc>,
+		#[arg(long)]
+		until: chrono::DateTime<chrono::Utc>,
+		#[arg(long, default_value_t = 10_737_418_240)]
+		reserve_bytes: u64,
+		#[arg(long, default_value_t = 16_777_216)]
+		max_record_bytes: usize,
+	},
+	Cleanup {
+		/// Minimum queue file age; cleanup never deletes newer acknowledged records.
+		#[arg(long, default_value_t = 86400)]
+		older_than_seconds: u64,
+		#[arg(long)]
+		apply: bool,
+		#[arg(long, default_value_t = 1000)]
+		limit: usize,
+	},
+	Purge {
+		#[arg(long)]
+		before: String,
+		#[arg(long, default_value_t = 1000)]
+		limit: i64,
+		#[arg(long)]
+		apply: bool,
+	},
+	/// Repack shadowed baseline members and retire unreferenced chunks.
+	CompactBaseline {
+		#[arg(long, default_value_t = 2)]
+		limit: i64,
+		#[arg(long)]
+		apply: bool,
+	},
+}
+#[derive(Serialize, Deserialize, Default)]
+struct Progress {
+	#[serde(default)]
+	scope_hash: String,
+	#[serde(default)]
+	selected: u64,
+	#[serde(default)]
+	deferred: u64,
+	#[serde(default)]
+	outside: u64,
+	ordinal: u64,
+	complete: bool,
+}
+fn init(root: &Path) -> Result<()> {
+	fs::create_dir_all(root.join("queue"))?;
+	fs::create_dir_all(root.join("artifacts"))?;
+	fs::create_dir_all(root.join("quarantine"))?;
+	fs::create_dir_all(root.join("imports"))?;
+	fs::create_dir_all(root.join("quarantine"))?;
+	fs::create_dir_all(root.join("rejected"))?;
+	Ok(())
+}
+async fn db(url: &Option<String>) -> Result<sqlx::PgConnection> {
+	sqlx::PgConnection::connect(
+		url.as_deref()
+			.context("--database-url or DATABASE_URL required")?,
+	)
+	.await
+	.map_err(Into::into)
+}
+fn event(root: &Path, kind: &str, detail: &str) -> Result<()> {
+	use std::io::Write;
+	let mut f = fs::OpenOptions::new()
+		.create(true)
+		.append(true)
+		.open(root.join("capture-events.jsonl"))?;
+	writeln!(
+		f,
+		"{}",
+		json!({"at":chrono::Utc::now(),"kind":kind,"detail":detail,"coverage":"EDDN PUB/SUB has no replay or sequence guarantee; loss may be unmeasurable"})
+	)?;
+	f.sync_all()?;
+	eprintln!("{kind}: {detail}");
+	Ok(())
+}
+async fn guarded_listen(
+	url: &Option<String>,
+	root: &Path,
+	endpoint: &str,
+	max: u64,
+	reserve: u64,
+	bound: usize,
+) -> Result<()> {
+	if url.is_none() || !root.join("storage-budget.json").exists() {
+		return listen(root, endpoint, max, reserve, bound).await;
+	}
+	budgeted_capture(
+		root,
+		url,
+		Duration::from_secs(30),
+		listen(root, endpoint, max, reserve, bound),
+	)
+	.await
+}
+async fn budgeted_capture(
+	root: &Path,
+	url: &Option<String>,
+	interval: Duration,
+	reader: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
+	let initial = budget::background_check(root, url).await?;
+	let monitor = async {
+		let mut delay = budget::next_delay(&initial, interval);
+		loop {
+			tokio::time::sleep(delay).await;
+			match budget::background_check(root, url).await {
+				Ok(r) => {
+					delay = budget::next_delay(&r, interval);
+					eprintln!("capture budget: {r}");
+				}
+				Err(e) => {
+					event(root, "capture_failed", &format!("combined budget: {e:#}"))?;
+					return Err(e);
+				}
+			}
+		}
+	};
+	// Dropping this invocation's reader closes only its owned socket/queue lock.
+	tokio::select! { r = reader => r, r = monitor => r }
+}
+async fn listen(root: &Path, endpoint: &str, max: u64, reserve: u64, bound: usize) -> Result<()> {
+	ensure!(
+		(1..=256 * 1024 * 1024).contains(&bound),
+		"invalid record bound"
+	);
+	let mut q = storage::Queue::open(root, max, reserve)?;
+	event(
+		root,
+		"capture_start",
+		"possible gap since prior capture; reconciliation required",
+	)?;
+	let mut delay = 1;
+	loop {
+		let mut socket = zeromq::SubSocket::new();
+		let setup = tokio::time::timeout(Duration::from_secs(30), async {
+			socket.connect(endpoint).await?;
+			socket.subscribe("").await
+		})
+		.await;
+		if !matches!(setup, Ok(Ok(()))) {
+			event(root, "reconnect", "connection failed; possible loss")?;
+			tokio::select! { _=tokio::signal::ctrl_c()=>break, _=tokio::time::sleep(Duration::from_secs(delay))=>{} }
+			delay = (delay * 2).min(60);
+			continue;
+		}
+		atomic(
+			&root.join("listener.json"),
+			&json!({"started_at":chrono::Utc::now(),"endpoint":endpoint}),
+		)?;
+		loop {
+			// A buffered ZeroMQ receive can stay immediately ready while durable
+			// synchronous queue writes keep this future inside one poll. Yield
+			// between EVERY frame (including rejected ones) so the sibling budget
+			// monitor can handle completed audits, refusals and its deadline.
+			tokio::task::yield_now().await;
+			let message = tokio::select! { _=tokio::signal::ctrl_c()=>{event(root,"capture_stop","operator interrupt")?; return Ok(());}, m=tokio::time::timeout(Duration::from_secs(120),socket.recv())=>m };
+			match message {
+				Ok(Ok(m)) => {
+					delay = 1;
+					if m.len() != 1 || m.get(0).is_none_or(|b| b.len() > bound) {
+						if let Some(frame) = m.get(0) {
+							retain_rejected(
+								root,
+								&frame[..frame.len().min(bound)],
+								"multipart/oversized: diagnostic first frame prefix only; incomplete",
+								reserve,
+							)?;
+						}
+						event(
+							root,
+							"rejected",
+							"multipart/oversized compressed record; record lost",
+						)?;
+						continue;
+					}
+					match parser::decompress(m.get(0).unwrap(), bound) {
+						Ok(v) => {
+							if let Err(e) = q.push(&v) {
+								event(root, "capture_failed", &e.to_string())?;
+								return Err(e);
+							}
+						}
+						Err(e) => {
+							retain_rejected(root, m.get(0).unwrap(), &format!("{e:#}"), reserve)?;
+						}
+					}
+				}
+				_ => {
+					event(
+						root,
+						"reconnect",
+						"receive error or 120s silence; possible loss",
+					)?;
+					break;
+				}
+			}
+		}
+		tokio::time::sleep(Duration::from_secs(delay)).await;
+		delay = (delay * 2).min(60);
+	}
+	Ok(())
+}
+async fn worker(
+	root: &Path,
+	url: &Option<String>,
+	once: bool,
+	replay: Option<u64>,
+	guard: &ResourceGuard,
+) -> Result<()> {
+	guard.check()?;
+	let scope = scope::Scope::load(root).context("configure-scope required before projection")?;
+	let _guard = lock(root, "worker.lock")?;
+	let mut connection = db(url).await?;
+	let mut budget = budget::Monitor::load(root)?;
+	budget.check(&mut connection).await?;
+	let mut ack = storage::ack(root)?;
+	if let Some(n) = replay {
+		ensure!(n > 0, "replay starts at sequence 1");
+		let rows = storage::records(root)?;
+		ensure!(
+			rows.iter().any(|r| r.0 == n),
+			"replay start unavailable (possibly cleaned)"
+		);
+		ack = n - 1;
+		atomic(&root.join("ack.json"), &ack)?;
+	}
+	let mut checkpoint = checkpoint::Worker::new(root, scope.id(), ack);
+	let interrupted = tokio::signal::ctrl_c();
+	tokio::pin!(interrupted);
+	loop {
+		guard.check()?;
+		// Directory enumeration is not an atomic snapshot while capture appends.
+		// Use its maximum only as a finite watermark; interior records must be
+		// opened by consecutive filename, even if readdir omitted their entries.
+		let through = storage::records(root)?.last().map_or(ack, |r| r.0);
+		while ack < through {
+			tokio::select! {
+				biased;
+				_ = &mut interrupted => {
+					checkpoint.flush()?;
+					ensure!(!once, "finite replay interrupted before its watermark; durable checkpoint retained");
+					return Ok(());
+				},
+				_ = std::future::ready(()) => {}
+			}
+			checkpoint.flush_if_due()?;
+			let n = ack.checked_add(1).context("queue sequence overflow")?;
+			let p = root.join("queue").join(format!("{n:020}.json"));
+			ensure!(p.is_file(), "queue sequence gap at {n}");
+			guard.check()?;
+			budget.check(&mut connection).await?;
+			let outcome = match load::<Value>(&p) {
+				Ok(v) => scope::ingest(&mut connection, &scope, &v, "eddn-live").await,
+				Err(e) => Err(e),
+			};
+			let report = match outcome {
+				Ok(r) => json!({"sequence":n,"schema":load::<Value>(&p)?["$schemaRef"],"report":r}),
+				Err(e) => {
+					if e.downcast_ref::<sqlx::Error>().is_some() {
+						return Err(e);
+					}
+					fs::create_dir_all(root.join("quarantine"))?;
+					let dest = root.join("quarantine").join(format!("{n:020}.json"));
+					fs::copy(&p, &dest)?;
+					File::open(&dest)?.sync_all()?;
+					storage::sync_dir(&root.join("quarantine"))?;
+					let report = json!({"sequence":n,"classification":"rejected","error":format!("{e:#}"),"schema":load::<Value>(&p).ok().map(|v|v["$schemaRef"].clone())});
+					atomic(&dest.with_extension("error.json"), &report)?;
+					report
+				}
+			};
+			println!("{}", serde_json::to_string(&report)?);
+			// Commits/quarantine precede publication. A crash replays at most the
+			// unpublished batch through canonical deduplication; raw capture is
+			// unchanged. No ACK can cover an unprocessed or failed record.
+			checkpoint.completed(n, report)?;
+			ack = n;
+		}
+		checkpoint.flush()?;
+		if once {
+			break;
+		}
+		tokio::select! { _=&mut interrupted=>break, _=tokio::time::sleep(Duration::from_secs(1))=>{} }
+	}
+	Ok(())
+}
+async fn import(
+	root: &Path,
+	url: &Option<String>,
+	a: &Artifact,
+	bound: usize,
+	guard: &ResourceGuard,
+) -> Result<()> {
+	guard.check()?;
+	a.validate(false)?;
+	ensure!(
+		matches!(
+			a.kind.as_str(),
+			"full" | "day" | "week" | "month" | "archive"
+		),
+		"unsupported artifact kind"
+	);
+	let _guard = lock(root, "import.lock")?;
+	let scope = scope::Scope::load(root).context("configure-scope required before import")?;
+	let p = download::verified(root, a)?;
+	let progress_path = root
+		.join("imports")
+		.join(format!("{}-{}.json", a.id(), scope.id()));
+	let mut progress: Progress = if progress_path.exists() {
+		load(&progress_path)?
+	} else {
+		Progress::default()
+	};
+	if progress.scope_hash.is_empty() && progress.ordinal == 0 {
+		progress.scope_hash = scope.id();
+	}
+	ensure!(
+		progress.scope_hash == scope.id(),
+		"scope changed; checkpoint cannot resume"
+	);
+	if progress.complete {
+		if a.kind == "archive" && archive_commodity(a)? && progress.deferred > 0 {
+			// Journals may now locate systems that were unknown on an earlier pass.
+			progress = Progress {
+				scope_hash: scope.id(),
+				..Progress::default()
+			};
+		} else {
+			update_coverage(root, a)?;
+			return Ok(());
+		}
+	}
+	budget::ensure_baseline(root, a)?;
+	let mut connection = db(url).await?;
+	let mut budget = budget::Monitor::load(root)?;
+	budget.check(&mut connection).await?;
+	let handle = tokio::runtime::Handle::current();
+	let identity = a.id();
+	let kind = a.kind.clone();
+	let encoding = a.encoding.clone();
+	let guard = guard.clone();
+	// Parser backpressure bounds resident data to one chunk plus one raw object.
+	tokio::task::spawn_blocking(move || -> Result<()> {
+		let source = BufReader::new(File::open(p)?);
+		let input = decode(source, &encoding)?;
+		let mut reader = BufReader::new(input);
+		if kind != "archive" {
+			let mut chunks = chunks::Chunks::new(progress);
+			let mut commit = |values: &[Value]| -> Result<()> {
+				guard.check()?;
+				handle.block_on(async {
+					budget.check(&mut connection).await?;
+					edda_galaxy::ingest_spansh_chunk(&mut connection, values, &identity).await?;
+					Ok(())
+				})
+			};
+			let mut checkpoint = |p: &Progress| atomic(&progress_path, p);
+			parser::array(&mut reader, bound, |n, v| {
+				let decision = scope.decide(&v["coords"]);
+				chunks.accept(n, decision, v, &mut commit, &mut checkpoint)
+			})?;
+			chunks.flush(&mut commit, &mut checkpoint)?;
+			progress = chunks.progress;
+		} else {
+			let mut checkpoint = checkpoint::Cadence::new();
+			parser::lines(&mut reader, bound, |n, v| {
+				if n <= progress.ordinal {
+					return Ok(());
+				}
+				if checkpoint.due() {
+					atomic(&progress_path, &progress)?;
+					checkpoint.published();
+				}
+				guard.check()?;
+				handle.block_on(budget.check(&mut connection))?;
+				match handle.block_on(scope::eddn_decision(&mut connection, &scope, &v))? {
+					scope::Decision::Selected => {
+						handle.block_on(edda_galaxy::ingest_eddn(
+							&mut connection,
+							&v,
+							&format!("edgalaxydata:{identity}"),
+						))?;
+						progress.selected += 1;
+					}
+					scope::Decision::Outside => progress.outside += 1,
+					scope::Decision::Deferred => progress.deferred += 1,
+				}
+				progress.ordinal = n;
+				// Archive observations still commit individually. Publish only an
+				// already completed prefix; a crash replays the uncheckpointed tail.
+				checkpoint.completed();
+				if checkpoint.due() {
+					atomic(&progress_path, &progress)?;
+					checkpoint.published();
+				}
+				Ok(())
+			})?;
+		}
+
+		progress.complete = true;
+		atomic(&progress_path, &progress)?;
+		Ok(())
+	})
+	.await??;
+	update_coverage(root, a)?;
+	Ok(())
+}
+fn update_coverage(root: &Path, a: &Artifact) -> Result<()> {
+	if a.kind != "archive" {
+		let p = root.join("coverage.json");
+		let old = if p.exists() {
+			Some(load::<chrono::DateTime<chrono::Utc>>(&p)?)
+		} else {
+			None
+		};
+		if old.is_none_or(|t| t < a.coverage_end) {
+			atomic(&p, &a.coverage_end)?;
+		}
+	}
+	Ok(())
+}
+fn select(list: &[Artifact], covered: Option<chrono::DateTime<chrono::Utc>>) -> Result<&Artifact> {
+	let selected = if let Some(t) = covered {
+		list.iter()
+			.filter(|a| {
+				matches!(a.kind.as_str(), "day" | "week" | "month" | "full")
+					&& (a.kind == "full" || a.coverage_start <= t)
+					&& a.coverage_end > t
+			})
+			.min_by_key(|a| a.bytes)
+	} else {
+		list.iter()
+			.filter(|a| a.kind == "full")
+			.max_by_key(|a| a.coverage_end)
+	};
+	selected.context("no artifact covers the gap; provide a newer full baseline")
+}
+#[tokio::main]
+async fn main() -> Result<()> {
+	let c = Cli::parse();
+	let guard = ResourceGuard {
+		root: c.root.clone(),
+		database_volume: c.database_volume.clone(),
+		reserve: c.disk_reserve_bytes,
+	};
+	if matches!(c.command, Command::Init) {
+		init(&c.root)?;
+		println!("initialized {}", c.root.display());
+		return Ok(());
+	}
+	ensure!(c.root.join("queue").is_dir(), "run init first");
+	match c.command {
+		Command::Init => {}
+		Command::ConfigureBudget {
+			manifest,
+			include_path,
+			margin_bytes,
+			source_path,
+		} => {
+			let a: Artifact = load(&manifest)?;
+			budget::configure(&c.root, &a, include_path, margin_bytes, source_path)?;
+		}
+		Command::StorageReport => {
+			println!(
+				"{}",
+				budget::report(&c.root, &mut db(&c.database_url).await?).await?
+			);
+		}
+
+		Command::Inspect {
+			url,
+			kind,
+			encoding,
+			coverage_start,
+			coverage_end,
+			output,
+		} => {
+			ensure!(!output.exists(), "manifest output already exists");
+			let a = download::discover(Artifact {
+				url,
+				kind,
+				encoding,
+				coverage_start,
+				coverage_end,
+				bytes: 1,
+				etag: "\"probe\"".into(),
+				sha256: None,
+			})
+			.await?;
+			atomic(&output, &a)?;
+			println!("{}", serde_json::to_string_pretty(&a)?);
+		}
+		Command::RetryRejected { max_record_bytes } => {
+			retry_rejected(&c.root, &c.database_url, max_record_bytes, &guard).await?
+		}
+		Command::SizeSample {
+			input,
+			max_record_bytes,
+		} => {
+			ensure!(
+				(1..=256 * 1024 * 1024).contains(&max_record_bytes),
+				"invalid record bound"
+			);
+			let mut systems = 0u64;
+			let mut bodies = 0u64;
+			let mut stations = 0u64;
+			let mut largest = 0usize;
+			let bytes = input.metadata()?.len();
+			parser::lines(
+				&mut BufReader::new(File::open(input)?),
+				max_record_bytes,
+				|_, v| {
+					systems += 1;
+					bodies += v["bodies"].as_array().map_or(0, |a| a.len() as u64);
+					stations += v["stations"].as_array().map_or(0, |a| a.len() as u64);
+					largest = largest.max(serde_json::to_vec(&v)?.len());
+					Ok(())
+				},
+			)?;
+			println!(
+				"{}",
+				json!({"systems":systems,"bodies":bodies,"stations":stations,"raw_bytes":bytes,"largest_record_bytes":largest,"database_expansion":"not inferred: measure a representative isolated import including indexes/WAL"})
+			);
+		}
+		Command::Maintain {
+			full_url,
+			day_url,
+			week_url,
+			month_url,
+			interval_seconds,
+			reserve_bytes,
+			max_record_bytes,
+			allow_full,
+			once,
+		} => {
+			ensure!(
+				(3600..=604800).contains(&interval_seconds),
+				"interval must be 3600..604800 seconds"
+			);
+			let _guard = lock(&c.root, "maintain.lock")?;
+			loop {
+				let cycle = maintenance_cycle(
+					&c.root,
+					&c.database_url,
+					[&full_url, &day_url, &week_url, &month_url],
+					reserve_bytes,
+					max_record_bytes,
+					allow_full,
+					&guard,
+				)
+				.await;
+				if once {
+					match cycle {
+						Ok(state) => {
+							atomic(&c.root.join("maintenance.json"), &state)?;
+							println!("{state}");
+							break;
+						}
+						Err(e) => {
+							atomic(
+								&c.root.join("maintenance.json"),
+								&json!({"at":chrono::Utc::now(),"error":format!("{e:#}")}),
+							)?;
+							return Err(e);
+						}
+					}
+				}
+				let state = match cycle {
+					Ok(v) => v,
+					Err(e) => {
+						json!({"at":chrono::Utc::now(),"error":format!("{e:#}"),"coverage":"partial; cycle failed, previous coverage retained"})
+					}
+				};
+				atomic(&c.root.join("maintenance.json"), &state)?;
+				println!("{state}");
+				tokio::select! {_=tokio::signal::ctrl_c()=>break,_=tokio::time::sleep(Duration::from_secs(interval_seconds))=>{}}
+			}
+		}
+		Command::DiscoverArchives {
+			from,
+			until,
+			families,
+			output,
+		} => {
+			ensure!(
+				from < until && until - from <= chrono::Duration::days(31),
+				"range must be 1..31 days (until exclusive)"
+			);
+			ensure!(
+				until <= chrono::Utc::now().date_naive(),
+				"only finalized dates before today; current-day gap remains partial"
+			);
+			ensure!(!output.exists(), "output already exists");
+			let mut list = Vec::new();
+			let mut day = from;
+			while day < until {
+				for family in &families {
+					ensure!(
+						family
+							.bytes()
+							.all(|b| b.is_ascii_alphanumeric() || b == b'.'),
+						"invalid archive family"
+					);
+					let url = archive_url(day, family);
+					let start = day.and_hms_opt(0, 0, 0).unwrap().and_utc();
+					let a = download::discover(Artifact {
+						url,
+						kind: "archive".into(),
+						encoding: "bzip2".into(),
+						bytes: 1,
+						etag: "\"probe\"".into(),
+						sha256: None,
+						coverage_start: start,
+						coverage_end: start + chrono::Duration::days(1),
+					})
+					.await?;
+					list.push(a);
+				}
+				day = day.succ_opt().context("date overflow")?;
+			}
+			order_archives(&mut list)?;
+			atomic(&output, &list)?;
+			println!(
+				"{}",
+				json!({"artifacts":list.len(),"from":from,"until":until,"coverage":"partial: selected families only; current day excluded; archive availability is not delivery completeness"})
+			);
+		}
+		Command::ConfigureScope {
+			center_ly,
+			half_extent_ly,
+		} => {
+			let s = scope::Scope {
+				center_ly: center_ly
+					.try_into()
+					.map_err(|_| anyhow::anyhow!("three center coordinates required"))?,
+				half_extent_ly,
+			};
+			s.validate()?;
+			let p = c.root.join("scope.json");
+			if p.exists() {
+				ensure!(
+					scope::Scope::load(&c.root)? == s,
+					"scope is immutable; use a new root for a different scope"
+				);
+			} else {
+				atomic(&p, &s)?;
+			}
+			println!(
+				"{}",
+				json!({"scope_hash":s.id(),"half_extent_ly":s.half_extent_ly,"center":"stored in private operational scope.json"})
+			);
+		}
+		Command::Adopt { manifest, input } => {
+			let a: Artifact = load(&manifest)?;
+			println!("{}", download::adopt(&c.root, &a, &input)?.display());
+		}
+		Command::Migrate => edda_galaxy::migrate(&mut db(&c.database_url).await?).await?,
+		Command::Status => {
+			for name in [
+				"worker-state.json",
+				"maintenance.json",
+				"catch-up-state.json",
+			] {
+				if c.root.join(name).exists() {
+					println!(
+						"{}",
+						json!({"state_file":name,"state":load::<Value>(&c.root.join(name))?})
+					);
+				}
+			}
+			println!(
+				"{}",
+				json!({"scope":scope::Scope::load(&c.root).ok(),"coverage":"bounded axis-aligned box; partial published observations"})
+			);
+			let rows = storage::records(&c.root)?;
+			let bytes = rows.iter().try_fold(0u64, |n, (_, p)| {
+				Ok::<_, anyhow::Error>(n + p.metadata()?.len())
+			})?;
+			let ack = storage::ack(&c.root)?;
+			let mut schemas = std::collections::BTreeMap::<String, u64>::new();
+			for (_, p) in rows.iter().filter(|r| r.0 > ack).take(1000) {
+				let key = load::<Value>(p)
+					.ok()
+					.and_then(|v| v["$schemaRef"].as_str().map(str::to_owned))
+					.unwrap_or_else(|| "malformed/missing".into());
+				*schemas.entry(key).or_default() += 1;
+			}
+			let count = |name: &str| -> Result<usize> {
+				let p = c.root.join(name);
+				if !p.exists() {
+					return Ok(0);
+				}
+				Ok(fs::read_dir(p)?
+					.filter_map(Result::ok)
+					.filter(|e| {
+						e.path()
+							.extension()
+							.is_some_and(|x| x == if name == "rejected" { "zlib" } else { "json" })
+					})
+					.count())
+			};
+			println!(
+				"{}",
+				json!({"pending_schema_sample_limit":1000,"pending_by_schema":schemas,"wire_rejected_retained":count("rejected")?,"projector_quarantine_files_including_sidecars":count("quarantine")?})
+			);
+			println!(
+				"{}",
+				json!({"queue_records":rows.len(),"queue_bytes":bytes,"ack":ack,"pending":rows.iter().filter(|r|r.0>ack).count(),"free_bytes":fs2::available_space(&c.root)?,"loss":"PUB/SUB delivery is unacknowledged; see capture-events.jsonl"})
+			);
+			if c.database_url.is_some() {
+				println!(
+					"{}",
+					edda_galaxy::status(&mut db(&c.database_url).await?).await?
+				);
+			}
+		}
+		Command::Preflight {
+			required_bytes,
+			reserve_bytes,
+		} => {
+			let free = fs2::available_space(&c.root)?;
+			let memory = std::process::Command::new("sysctl")
+				.args(["-n", "hw.memsize"])
+				.output()
+				.ok()
+				.filter(|o| o.status.success())
+				.and_then(|o| String::from_utf8(o.stdout).ok())
+				.and_then(|s| s.trim().parse::<u64>().ok());
+			println!(
+				"{}",
+				json!({"physical_memory_bytes":memory,"linux_meminfo":fs::read_to_string("/proc/meminfo").ok(),"measured_at":chrono::Utc::now()})
+			);
+			if c.database_url.is_some() {
+				let mut connection = db(&c.database_url).await?;
+				let bytes: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
+					.fetch_one(&mut connection)
+					.await?;
+				println!("{}", json!({"postgres_database_bytes":bytes}));
+			}
+
+			println!(
+				"{}",
+				json!({"free_bytes":free,"required_bytes":required_bytes,"reserve_bytes":reserve_bytes,"admitted":free>=required_bytes.saturating_add(reserve_bytes),"database_capacity":"measure PostgreSQL volume separately; expansion depends on data/indexes"})
+			);
+			ensure!(
+				free >= required_bytes.saturating_add(reserve_bytes),
+				"resource admission failed"
+			);
+		}
+		Command::Listen {
+			endpoint,
+			queue_bytes,
+			reserve_bytes,
+			max_record_bytes,
+		} => {
+			guarded_listen(
+				&c.database_url,
+				&c.root,
+				&endpoint,
+				queue_bytes,
+				reserve_bytes,
+				max_record_bytes,
+			)
+			.await?
+		}
+		Command::Worker { once, replay_from } => {
+			worker(&c.root, &c.database_url, once, replay_from, &guard).await?
+		}
+		Command::Download {
+			manifest,
+			reserve_bytes,
+		} => {
+			let a = load(&manifest)?;
+			println!(
+				"{}",
+				download::fetch(&c.root, &a, reserve_bytes, false)
+					.await?
+					.display()
+			);
+		}
+		Command::Import {
+			manifest,
+			max_record_bytes,
+		} => {
+			import(
+				&c.root,
+				&c.database_url,
+				&load(&manifest)?,
+				max_record_bytes,
+				&guard,
+			)
+			.await?
+		}
+		Command::Reconcile {
+			manifests,
+			reserve_bytes,
+			max_record_bytes,
+		} => {
+			let _guard = lock(&c.root, "reconcile.lock")?;
+			let templates: Vec<Artifact> = load(&manifests)?;
+			let mut list = Vec::new();
+			for a in templates {
+				let a = download::discover(a).await?;
+				atomic(
+					&c.root
+						.join("artifacts")
+						.join(format!("{}.discovered.json", a.id())),
+					&a,
+				)?;
+				list.push(a);
+			}
+			let covered = if c.root.join("coverage.json").exists() {
+				Some(load(&c.root.join("coverage.json"))?)
+			} else {
+				None
+			};
+			if covered.is_some_and(|t| list.iter().all(|a| a.coverage_end <= t)) {
+				println!("no newer snapshot");
+				return Ok(());
+			}
+			let a = select(&list, covered)?;
+			download::fetch(&c.root, a, reserve_bytes, false).await?;
+			import(&c.root, &c.database_url, a, max_record_bytes, &guard).await?;
+		}
+		Command::CatchUp {
+			manifests,
+			from,
+			until,
+			reserve_bytes,
+			max_record_bytes,
+		} => {
+			ensure!(
+				from < until && until - from <= chrono::Duration::days(31),
+				"explicit archive range must be 1..31 days"
+			);
+			// Exclusive lock proves a capture process currently owns the queue.
+			ensure!(
+				lock(&c.root, "capture.lock").is_err() && c.root.join("listener.json").exists(),
+				"start listener before archive catch-up"
+			);
+			let mut list: Vec<Artifact> = load(&manifests)?;
+			order_archives(&mut list)?;
+			ensure!(!list.is_empty(), "empty archive list");
+			for a in &list {
+				ensure!(
+					a.kind == "archive" && a.coverage_start >= from && a.coverage_end <= until,
+					"archive outside selected range"
+				);
+				a.validate(false)?;
+			}
+			let plan = json!({"from":from,"until":until,"artifacts":list});
+			let ledger = c.root.join("catch-up-plan.json");
+			if ledger.exists() {
+				ensure!(
+					{
+						let old = load::<Value>(&ledger)?;
+						old["from"] == plan["from"]
+							&& old["until"] == plan["until"]
+							&& old["artifacts"].as_array().is_some_and(|rows| {
+								rows.iter()
+									.all(|a| plan["artifacts"].as_array().unwrap().contains(a))
+							})
+					},
+					"one-time catch-up already pinned to another range/list"
+				);
+			}
+			atomic(&ledger, &plan)?;
+			for a in &list {
+				download::fetch(&c.root, a, reserve_bytes, false).await?;
+				import(&c.root, &c.database_url, a, max_record_bytes, &guard).await?;
+			}
+			let available_until = list.iter().map(|a| a.coverage_end).max();
+			let listener: Value = load(&c.root.join("listener.json"))?;
+			let state = json!({"requested_from":from,"requested_until":until,"processed_artifacts":list.len(),"available_until":available_until,"listener":listener,"coverage":"partial selected finalized archives; unfilled range after available_until to listener start/current day; source delivery and family completeness not guaranteed"});
+			atomic(&c.root.join("catch-up-state.json"), &state)?;
+			println!("{state}");
+		}
+		Command::Cleanup {
+			apply,
+			limit,
+			older_than_seconds,
+		} => {
+			ensure!((1..=100000).contains(&limit), "limit must be 1..100000");
+			let _guard = lock(&c.root, "worker.lock")?;
+			let ack = storage::ack(&c.root)?;
+			for (n, p) in storage::records(&c.root)?
+				.into_iter()
+				.filter(|r| r.0 <= ack)
+				.take(limit)
+			{
+				if !storage::old_enough(&p, older_than_seconds, std::time::SystemTime::now())? {
+					continue;
+				}
+				println!(
+					"{} {}",
+					if apply { "delete" } else { "would-delete" },
+					p.display()
+				);
+				if apply {
+					fs::remove_file(p)?;
+				}
+				ensure!(n <= ack, "cleanup boundary");
+			}
+			if apply {
+				storage::sync_dir(&c.root.join("queue"))?;
+			}
+		}
+		Command::Purge {
+			before,
+			limit,
+			apply,
+		} => {
+			ensure!((1..=100000).contains(&limit), "limit must be 1..100000");
+			println!(
+				"{}",
+				edda_galaxy::purge_superseded(
+					&mut db(&c.database_url).await?,
+					&before,
+					limit,
+					!apply
+				)
+				.await?
+			);
+		}
+		Command::CompactBaseline { limit, apply } => {
+			guard.check()?;
+			let mut connection = db(&c.database_url).await?;
+			budget::Monitor::load(&c.root)?
+				.check(&mut connection)
+				.await?;
+			println!(
+				"{}",
+				edda_galaxy::compact_baseline(&mut connection, limit, !apply).await?
+			);
+		}
+	}
+	Ok(())
+}
+
+fn retain_rejected(root: &Path, data: &[u8], error: &str, reserve: u64) -> Result<()> {
+	use std::io::Write;
+	let dir = root.join("rejected");
+	fs::create_dir_all(&dir)?;
+	let bytes = fs::read_dir(&dir)?.try_fold(0u64, |n, e| {
+		Ok::<_, anyhow::Error>(n + e?.metadata()?.len())
+	})?;
+	ensure!(
+		bytes.saturating_add(data.len() as u64) < 64 * 1024 * 1024,
+		"LOSS RISK: wire rejection quarantine full; capture stopped"
+	);
+	ensure!(
+		fs2::available_space(root)?
+			>= reserve
+				.saturating_add(data.len() as u64)
+				.saturating_add(4096),
+		"LOSS RISK: rejection disk reserve reached"
+	);
+	let name = format!("{}", chrono::Utc::now().timestamp_nanos_opt().unwrap());
+	let p = dir.join(format!("{name}.zlib"));
+	let mut f = fs::OpenOptions::new()
+		.write(true)
+		.create_new(true)
+		.open(&p)?;
+	f.write_all(data)?;
+	f.sync_all()?;
+	storage::sync_dir(&dir)?;
+	atomic(
+		&p.with_extension("error.json"),
+		&json!({"at":chrono::Utc::now(),"error":error,"compressed_bytes":data.len(),"schema":"unknown (decompression/JSON rejected)","retained":p}),
+	)?;
+	event(
+		root,
+		"rejected",
+		&format!("{error}; retained {}", p.display()),
+	)
+}
+async fn retry_rejected(
+	root: &Path,
+	url: &Option<String>,
+	max: usize,
+	guard: &ResourceGuard,
+) -> Result<()> {
+	ensure!(
+		(1..=256 * 1024 * 1024).contains(&max),
+		"invalid record bound"
+	);
+	let _guard = lock(root, "worker.lock")?;
+	let mut connection = db(url).await?;
+	for e in fs::read_dir(root.join("rejected"))? {
+		let p = e?.path();
+		if p.extension().is_none_or(|x| x != "zlib") || p.with_extension("projected.json").exists()
+		{
+			continue;
+		}
+		ensure!(p.metadata()?.len() <= max as u64, "compressed record bound");
+		let v = match parser::decompress(&fs::read(&p)?, max) {
+			Ok(v) => v,
+			Err(e) => {
+				eprintln!("still rejected {}: {e:#}", p.display());
+				continue;
+			}
+		};
+		guard.check()?;
+		let scope = scope::Scope::load(root)?;
+		let report = scope::ingest(&mut connection, &scope, &v, "eddn-recovered-wire").await?;
+		atomic(
+			&p.with_extension("projected.json"),
+			&json!({"schema":v["$schemaRef"],"report":report}),
+		)?;
+	}
+	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	fn a(kind: &str, start: &str, end: &str, bytes: u64) -> Artifact {
+		Artifact {
+			url: "https://example.test/dump".into(),
+			bytes,
+			sha256: None,
+			etag: "\"v1\"".into(),
+			encoding: "gzip".into(),
+			kind: kind.into(),
+			coverage_start: start.parse().unwrap(),
+			coverage_end: end.parse().unwrap(),
+		}
+	}
+	#[test]
+	fn reconciliation_covers_gap() -> Result<()> {
+		let list = vec![
+			a("full", "2020-01-01T00:00:00Z", "2026-10-31T00:00:00Z", 100),
+			a("day", "2026-10-30T00:00:00Z", "2026-10-31T00:00:00Z", 1),
+			a("week", "2026-10-24T00:00:00Z", "2026-10-31T00:00:00Z", 7),
+			a("month", "2026-10-01T00:00:00Z", "2026-10-31T00:00:00Z", 30),
+		];
+		assert_eq!(select(&list, None)?.kind, "full");
+		for (t, k) in [
+			("2026-10-30T12:00:00Z", "day"),
+			("2026-10-25T00:00:00Z", "week"),
+			("2026-10-10T00:00:00Z", "month"),
+			("2026-09-01T00:00:00Z", "full"),
+		] {
+			assert_eq!(select(&list, Some(t.parse()?))?.kind, k);
+		}
+		assert!(select(&list[1..], Some("2026-09-01T00:00:00Z".parse()?)).is_err());
+		Ok(())
+	}
+	#[test]
+	fn rejected_wire_is_durable_and_bounded() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		init(d.path())?;
+		retain_rejected(d.path(), b"broken", "fixture", 0)?;
+		assert_eq!(fs::read_dir(d.path().join("rejected"))?.count(), 2);
+		assert!(retain_rejected(d.path(), b"x", "fixture", u64::MAX - 4096).is_err());
+		Ok(())
+	}
+}
+
+async fn maintenance_cycle(
+	root: &Path,
+	url: &Option<String>,
+	urls: [&str; 4],
+	reserve: u64,
+	bound: usize,
+	allow_full: bool,
+	guard: &ResourceGuard,
+) -> Result<Value> {
+	let _guard = lock(root, "reconcile.lock")?;
+	let mut list = Vec::new();
+	for (url, kind) in urls.into_iter().zip(["full", "day", "week", "month"]) {
+		let a = download::discover(Artifact {
+			url: url.into(),
+			kind: kind.into(),
+			encoding: "gzip".into(),
+			bytes: 1,
+			etag: "\"probe\"".into(),
+			sha256: None,
+			coverage_start: chrono::DateTime::UNIX_EPOCH,
+			coverage_end: chrono::Utc::now(),
+		})
+		.await?;
+		atomic(
+			&root
+				.join("artifacts")
+				.join(format!("{}.discovered.json", a.id())),
+			&a,
+		)?;
+		list.push(a);
+	}
+	let covered = if root.join("coverage.json").exists() {
+		Some(load::<chrono::DateTime<chrono::Utc>>(
+			&root.join("coverage.json"),
+		)?)
+	} else {
+		None
+	};
+	if covered.is_some_and(|t| list.iter().all(|a| a.coverage_end <= t)) {
+		return Ok(
+			json!({"at":chrono::Utc::now(),"result":"no newer snapshot","coverage_end":covered}),
+		);
+	}
+	let a = select(&list, covered.map(|t| t - chrono::Duration::hours(6)))?;
+	ensure!(
+		a.kind != "full" || allow_full,
+		"full baseline required to cover gap; measure storage and pass --allow-full explicitly"
+	);
+	download::fetch(root, a, reserve, false).await?;
+	import(root, url, a, bound, guard).await?;
+	Ok(
+		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,"coverage_end":a.coverage_end,"overlap_seconds":21600,"coverage":"partial published observations only; Last-Modified is a snapshot freshness proxy, not guaranteed source completeness"}),
+	)
+}
+
+#[derive(Clone)]
+struct ResourceGuard {
+	root: PathBuf,
+	database_volume: Option<PathBuf>,
+	reserve: u64,
+}
+impl ResourceGuard {
+	fn check(&self) -> Result<()> {
+		for p in std::iter::once(&self.root).chain(self.database_volume.iter()) {
+			let free = fs2::available_space(p)
+				.with_context(|| format!("measure storage {}", p.display()))?;
+			ensure!(
+				free >= self.reserve,
+				"RESOURCE STOP: {} has {free} free bytes below reserve {}; durable progress retained",
+				p.display(),
+				self.reserve
+			);
+		}
+		Ok(())
+	}
+}
+
+fn archive_commodity(a: &Artifact) -> Result<bool> {
+	let url = reqwest::Url::parse(&a.url)?;
+	let file = url
+		.path_segments()
+		.and_then(|mut s| s.next_back())
+		.context("archive filename required")?;
+	ensure!(
+		file.starts_with("Commodity-") || file.starts_with("Journal."),
+		"unsupported archive family: {file}"
+	);
+	Ok(file.starts_with("Commodity-"))
+}
+fn order_archives(list: &mut [Artifact]) -> Result<()> {
+	for a in list.iter() {
+		archive_commodity(a)?;
+	}
+	// Across ALL dates, establish identity/location before any commodity pass.
+	list.sort_by(|a, b| {
+		(
+			archive_commodity(a).unwrap(),
+			a.coverage_start,
+			&a.url,
+			&a.etag,
+		)
+			.cmp(&(
+				archive_commodity(b).unwrap(),
+				b.coverage_start,
+				&b.url,
+				&b.etag,
+			))
+	});
+	Ok(())
+}
+
+fn archive_url(day: chrono::NaiveDate, family: &str) -> String {
+	format!(
+		"https://edgalaxydata.space/EDDN/{}/{family}-{day}.jsonl.bz2",
+		day.format("%Y-%m")
+	)
+}
+fn decode(source: impl Read + 'static, encoding: &str) -> Result<Box<dyn Read>> {
+	Ok(match encoding {
+		"gzip" => Box::new(flate2::read::MultiGzDecoder::new(source)),
+		"bzip2" => Box::new(bzip2::read::MultiBzDecoder::new(source)),
+		"raw" => Box::new(source),
+		_ => anyhow::bail!("unknown encoding"),
+	})
+}
+#[cfg(test)]
+mod encoding_tests {
+	use super::*;
+	use std::io::{Cursor, Write};
+	#[test]
+	fn bzip2_streaming_and_truncation() -> Result<()> {
+		let raw = b"{\"message\":{\"bodies\":[1],\"stations\":[2]}}\n";
+		let mut e = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
+		e.write_all(raw)?;
+		let b = e.finish()?;
+		let mut r = BufReader::new(decode(Cursor::new(b.clone()), "bzip2")?);
+		assert_eq!(
+			parser::lines(&mut r, 1024, |_, v| {
+				assert_eq!(v["message"]["stations"][0], 2);
+				Ok(())
+			})?,
+			1
+		);
+		let mut r = BufReader::new(decode(Cursor::new(b[..b.len() - 6].to_vec()), "bzip2")?);
+		assert!(parser::lines(&mut r, 1024, |_, _| Ok(())).is_err());
+		assert_eq!(
+			archive_url("2026-10-30".parse()?, "Commodity"),
+			"https://edgalaxydata.space/EDDN/2026-10/Commodity-2026-10-30.jsonl.bz2"
+		);
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod guard_tests {
+	use super::*;
+	#[test]
+	fn disk_watchdog_checks_both_volumes() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let mut g = ResourceGuard {
+			root: d.path().into(),
+			database_volume: Some(d.path().into()),
+			reserve: 0,
+		};
+		g.check()?;
+		g.reserve = u64::MAX;
+		assert!(g.check().is_err());
+		g.reserve = 0;
+		g.database_volume = Some(d.path().join("missing"));
+		assert!(g.check().is_err());
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod postgres_tests {
+	use super::*;
+	use std::io::Write;
+
+	/// Owns its disposable database lifecycle; never reads DATABASE_URL.
+	#[tokio::test(flavor = "multi_thread")]
+	#[ignore = "explicit owned PostgreSQL fixture proof"]
+	async fn isolated_worker_and_chunk_import_replay() -> Result<()> {
+		let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+		let database = pg.create_database().await?;
+		let options = database.options();
+		let mut socket_url = reqwest::Url::parse("postgresql:///postgres")?;
+		socket_url.set_path(database.name());
+		socket_url
+			.query_pairs_mut()
+			.append_pair(
+				"host",
+				pg.socket_dir().to_str().context("fixture socket path")?,
+			)
+			.append_pair("port", &options.get_port().to_string())
+			.append_pair("user", options.get_username());
+		let url = Some(socket_url.to_string());
+		let mut conn = db(&url).await?;
+		let exists: bool = sqlx::query_scalar(
+			"SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='edda_galaxy')",
+		)
+		.fetch_one(&mut conn)
+		.await?;
+		ensure!(
+			!exists,
+			"integration test requires a fresh disposable database"
+		);
+		edda_galaxy::migrate(&mut conn).await?;
+		let d = tempfile::tempdir()?;
+		let root = d.path();
+		init(root)?;
+		atomic(
+			&root.join("scope.json"),
+			&scope::Scope {
+				center_ly: [0.; 3],
+				half_extent_ly: 500.,
+			},
+		)?;
+		let systems: Vec<Value> = (1..=1100).map(|n| json!({"id64":n,"name":format!("Fixture {n}"),"coords":{"x":if n>65 && n<=1000 { 501 } else { 0 },"y":0,"z":0},"updateTime":"2026-10-30T00:00:00Z","bodies":[{"bodyId":0,"id64":n,"name":format!("Fixture {n} A"),"type":"Star","updateTime":"2026-10-30T00:00:00Z"}]})).collect();
+		let source = root.join("fixture.gz");
+		let mut encoder =
+			flate2::write::GzEncoder::new(File::create(&source)?, flate2::Compression::default());
+		encoder.write_all(&serde_json::to_vec(&systems)?)?;
+		encoder.finish()?.sync_all()?;
+		let a = Artifact {
+			url: "https://example.invalid/fixture.gz".into(),
+			bytes: source.metadata()?.len(),
+			sha256: None,
+			etag: "\"fixture\"".into(),
+			encoding: "gzip".into(),
+			kind: "full".into(),
+			coverage_start: chrono::DateTime::UNIX_EPOCH,
+			coverage_end: chrono::Utc::now(),
+		};
+		let mut anchor = a.clone();
+		anchor.bytes = 118495356573;
+		budget::configure(root, &anchor, vec![], 0, Some(source.clone()))?;
+		download::adopt(root, &a, &source)?;
+		let guard = ResourceGuard {
+			root: root.into(),
+			database_volume: None,
+			reserve: 0,
+		};
+		import(root, &url, &a, 16777216, &guard).await?;
+		let checkpoint = root.join("imports").join(format!(
+			"{}-{}.json",
+			a.id(),
+			scope::Scope::load(root)?.id()
+		));
+		let progress: Progress = load(&checkpoint)?;
+		assert!(progress.complete);
+		assert_eq!(
+			(progress.ordinal, progress.selected, progress.outside),
+			(1100, 165, 935)
+		);
+		let bad_batch = [
+			json!({"id64":90001,"name":"rollback one","coords":{"x":0,"y":0,"z":0},"updateTime":"2026-10-30T00:00:00Z"}),
+			json!({"id64":90002,"name":"rollback two","updateTime":"invalid"}),
+		];
+		assert!(
+			edda_galaxy::ingest_spansh_chunk(&mut conn, &bad_batch, "rollback-fixture")
+				.await
+				.is_err()
+		);
+		let count: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_system")
+			.fetch_one(&mut conn)
+			.await?;
+		assert_eq!(count, 165);
+		let chunks: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_chunk")
+			.fetch_one(&mut conn)
+			.await?;
+		assert!(chunks < 10);
+		// Simulate lost local checkpoint after database commits: all batches replay.
+		fs::remove_file(&checkpoint)?;
+		import(root, &url, &a, 16777216, &guard).await?;
+		let after: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_chunk")
+			.fetch_one(&mut conn)
+			.await?;
+		assert_eq!(after, chunks);
+		{
+			let mut q = storage::Queue::open(root, u64::MAX, 0)?;
+			q.push(&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0.0.0"},"message":{"event":"FSDJump","timestamp":"2026-10-31T00:00:00Z","StarSystem":"Fixture 1","SystemAddress":1,"StarPos":[0,0,0]}}))?;
+			q.push(&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0"},"message":{"event":"FSDJump","timestamp":"invalid","SystemAddress":1,"StarPos":[0,0,0]}}))?;
+		}
+		worker(root, &url, true, None, &guard).await?;
+		assert_eq!(storage::ack(root)?, 2);
+		assert!(root.join("quarantine/00000000000000000002.json").exists());
+		worker(root, &url, true, Some(1), &guard).await?;
+		let r = budget::report(root, &mut conn).await?;
+		let actual: i64 = sqlx::query_scalar("SELECT COALESCE(sum(pg_total_relation_size(c.oid)),0)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relkind IN ('r','m')").fetch_one(&mut conn).await?;
+		assert_eq!(r["schema_total_bytes"], actual);
+		assert_eq!(
+			r["source_remaining_reserved_bytes"],
+			anchor.bytes - source.metadata()?.len()
+		);
+		assert_eq!(
+			r["accounted_total_bytes"].as_u64().unwrap(),
+			r["filesystem_allocated_bytes"].as_u64().unwrap()
+				+ r["source_remaining_reserved_bytes"].as_u64().unwrap()
+				+ actual as u64
+		);
+		let before = storage::ack(root)?;
+
+		budget::configure(root, &anchor, vec![], u64::MAX / 2, Some(source.clone()))?;
+		assert!(budget::Monitor::load(root)?.check(&mut conn).await.is_err());
+		assert!(budget::background_check(root, &url).await.is_err());
+		assert!(
+			guarded_listen(&url, root, "tcp://127.0.0.1:1", 10000, 0, 1000)
+				.await
+				.is_err()
+		);
+		assert!(lock(root, "capture.lock").is_ok());
+		assert!(worker(root, &url, true, None, &guard).await.is_err());
+		assert_eq!(storage::ack(root)?, before);
+		// Exercise the periodic controller after admission, with an idle owned reader.
+		budget::configure(root, &anchor, vec![], 0, Some(source.clone()))?;
+		let reader = async {
+			let _owned_queue = storage::Queue::open(root, u64::MAX, 0)?;
+			budget::configure(root, &anchor, vec![], u64::MAX / 2, Some(source.clone()))?;
+			std::future::pending::<Result<()>>().await
+		};
+		let refused = tokio::time::timeout(
+			Duration::from_secs(5),
+			budgeted_capture(root, &url, Duration::from_millis(10), reader),
+		)
+		.await?;
+		assert!(refused.is_err());
+		assert!(lock(root, "capture.lock").is_ok());
+		assert!(fs::read_to_string(root.join("capture-events.jsonl"))?.contains("combined budget"));
+		// Capture can publish while a finite worker drain enumerates the directory.
+		// Read a consecutive prefix through the observed watermark, then drain the
+		// remainder: directory enumeration itself is not a consistent snapshot.
+		budget::configure(root, &anchor, vec![], 0, Some(source.clone()))?;
+		let capture_root = root.to_path_buf();
+		let publisher = tokio::task::spawn_blocking(move || -> Result<()> {
+			let mut queue = storage::Queue::open(&capture_root, u64::MAX, 0)?;
+			for _ in 0..750 {
+				queue
+					.push(&json!({"$schemaRef":"fixture/ignored","message":{"StarPos":[0,0,0]}}))?;
+			}
+			Ok(())
+		});
+		for _ in 0..8 {
+			worker(root, &url, true, None, &guard).await?;
+			if publisher.is_finished() {
+				break;
+			}
+			tokio::task::yield_now().await;
+		}
+		publisher.await??;
+		worker(root, &url, true, None, &guard).await?;
+		assert_eq!(storage::ack(root)?, 752);
+		// A finalized dedicated-schema archive must accept SystemName (not
+		// StarSystem), preserve an outside prefix, and checkpoint only after EOF.
+		let valid = json!({"$schemaRef":"https://eddn.edcd.io/schemas/fssallbodiesfound/1","header":{"gameversion":"4.0"},"message":{"event":"FSSAllBodiesFound","timestamp":"2026-10-30T12:00:00Z","SystemName":"Fixture 1","SystemAddress":1,"StarPos":[0,0,0],"Count":42}});
+		let mut outside = valid.clone();
+		outside["message"]["StarPos"] = json!([10000, 0, 0]);
+		let mut encoded = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
+		for v in [&outside, &valid] {
+			serde_json::to_writer(&mut encoded, v)?;
+			encoded.write_all(b"\n")?;
+		}
+		let compressed = encoded.finish()?;
+		let archive_source = root.join("dedicated-fixture.jsonl.bz2");
+		fs::write(&archive_source, &compressed)?;
+		let archive = Artifact {
+			url: "https://example.invalid/Journal.FSSAllBodiesFound-2026-10-30.jsonl.bz2".into(),
+			bytes: compressed.len() as u64,
+			sha256: Some(storage::hash(&archive_source)?),
+			etag: "\"dedicated-fixture\"".into(),
+			encoding: "bzip2".into(),
+			kind: "archive".into(),
+			coverage_start: "2026-10-30T00:00:00Z".parse()?,
+			coverage_end: "2026-10-31T00:00:00Z".parse()?,
+		};
+		download::adopt(root, &archive, &archive_source)?;
+		import(root, &url, &archive, 16777216, &guard).await?;
+		let path = root.join("imports").join(format!(
+			"{}-{}.json",
+			archive.id(),
+			scope::Scope::load(root)?.id()
+		));
+		let progress: Progress = load(&path)?;
+		assert!(progress.complete);
+		assert_eq!(
+			(progress.ordinal, progress.selected, progress.outside),
+			(2, 1, 1)
+		);
+		assert_eq!(
+			edda_galaxy::read_system(&mut conn, 1).await?.unwrap()["bodyCount"],
+			42
+		);
+		// The same schema-specific identity must also resolve known coordinates
+		// during admission when a sender omitted its required StarPos.
+		let mut unlocated = valid;
+		unlocated["message"]
+			.as_object_mut()
+			.unwrap()
+			.remove("StarPos");
+		assert_eq!(
+			scope::eddn_decision(&mut conn, &scope::Scope::load(root)?, &unlocated).await?,
+			scope::Decision::Selected
+		);
+		let alive: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&mut conn).await?;
+		assert_eq!(alive, 1);
+		conn.close().await?;
+		pg.stop().await?;
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod archive_order_tests {
+	use super::*;
+	#[test]
+	fn journals_across_all_dates_precede_supplied_commodity_files() -> Result<()> {
+		let make = |family: &str, day: &str| -> Result<Artifact> {
+			let start = format!("{day}T00:00:00Z").parse::<chrono::DateTime<chrono::Utc>>()?;
+			Ok(Artifact {
+				url: archive_url(day.parse()?, family),
+				bytes: 1,
+				sha256: None,
+				etag: "\"test\"".into(),
+				encoding: "bzip2".into(),
+				kind: "archive".into(),
+				coverage_start: start,
+				coverage_end: start + chrono::Duration::days(1),
+			})
+		};
+		let mut list = vec![
+			make("Commodity", "2026-10-29")?,
+			make("Journal.Scan", "2026-10-30")?,
+			make("Commodity", "2026-10-30")?,
+			make("Journal.FSDJump", "2026-10-29")?,
+		];
+		order_archives(&mut list)?;
+		assert!(list[..2].iter().all(|a| !archive_commodity(a).unwrap()));
+		assert!(list[2..].iter().all(|a| archive_commodity(a).unwrap()));
+		assert!(list[0].coverage_start < list[1].coverage_start);
+		let urls: Vec<_> = list.iter().map(|a| a.url.clone()).collect();
+		order_archives(&mut list)?;
+		assert_eq!(urls, list.iter().map(|a| a.url.clone()).collect::<Vec<_>>());
+		assert!(order_archives(&mut [make("Unknown", "2026-10-30")?]).is_err());
+		Ok(())
+	}
+}

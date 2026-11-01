@@ -212,10 +212,11 @@ pub(super) async fn trees(db: &mut PgConnection, w: World, cell: Cell) -> Result
 	let mut packed = if state == "packed" {
 		codec::decode_packed(row.try_get("payload")?)?
 	} else {
-		ensure!(
-			state == "unpacked",
-			"slice cannot write an internal/split node"
-		);
+		if state == "internal" {
+			ensure!(keys.is_empty(), "internal node has members");
+			return Ok(vec![]);
+		}
+		ensure!(state == "unpacked", "unknown chunk state");
 		let mut systems = Vec::new();
 		for k in &keys {
 			systems.push(unpacked(db, *k).await?);
@@ -229,6 +230,33 @@ pub(super) async fn trees(db: &mut PgConnection, w: World, cell: Cell) -> Result
 	packed.validate(w, &keys)?;
 	Ok(packed.systems)
 }
+/// Resolve only after root exclusion. Absent children are valid empty leaves;
+/// an internal parent is retained forever, including after its last member moves.
+async fn leaf(db: &mut PgConnection, w: World, position: PositionLy) -> Result<Cell> {
+	let mut cell = Cell::root_for(position)?;
+	loop {
+		let state: Option<String> =
+			sqlx::query_scalar("SELECT state FROM edda_galaxy_v1.chunk WHERE world=$1 AND cell=$2")
+				.bind(world(w))
+				.bind(cell.compact().to_vec())
+				.fetch_optional(&mut *db)
+				.await?;
+		if state.as_deref() != Some("internal") {
+			return Ok(cell);
+		}
+		cell = child_for(cell, position)?;
+	}
+}
+fn child_for(cell: Cell, position: PositionLy) -> Result<Cell> {
+	ensure!(cell.contains(position)?, "position outside parent bounds");
+	let p = ticks(position)?;
+	let (low, high) = cell.bounds_ticks();
+	let number = (0..3).fold(0, |bits, axis| {
+		bits | (u8::from(p[axis] >= low[axis] + (high[axis] - low[axis]) / 2) << axis)
+	});
+	cell.child(number)
+}
+
 async fn unpacked(db: &mut PgConnection, k: SystemKey) -> Result<DetailTree> {
 	let counts: (i32, i32) = sqlx::query_as(
 		"SELECT body_count,station_count FROM edda_galaxy_v1.system_detail WHERE world=$1 AND address=$2",
@@ -347,7 +375,13 @@ impl<'a> Write<'a> {
 		for (w, c) in &self.dirty {
 			let all = trees(&mut self.tx, *w, *c).await?;
 			for tree in all {
-				SystemDetails::from_parts(metadata(&mut self.tx, tree.key).await?, tree)?;
+				let (entry, _) = directory(&mut self.tx, tree.key)
+					.await?
+					.context("member without directory")?;
+				ensure!(c.contains(entry.position_ly)?, "member outside leaf bounds");
+				let details =
+					SystemDetails::from_parts(metadata(&mut self.tx, tree.key).await?, tree)?;
+				codec::system_bytes(&details)?;
 			}
 			sqlx::query("SELECT edda_galaxy_v1.assert_chunk($1,$2)")
 				.bind(world(*w))
@@ -361,6 +395,52 @@ impl<'a> Write<'a> {
 		self.tx.commit().await?;
 		Ok(())
 	}
+	/// Replacements and all descendant memberships are visible at one commit.
+	/// Iteration bounds stack use even for coincident positions at depth twenty.
+	async fn subdivide(&mut self, w: World, cell: Cell, systems: Vec<DetailTree>) -> Result<()> {
+		let mut pending = vec![(cell, systems)];
+		while let Some((cell, systems)) = pending.pop() {
+			if systems.is_empty() {
+				self.publish(w, cell, systems, true).await?;
+				continue;
+			}
+			let envelope = PackedDetails {
+				contract: VERSION.into(),
+				systems,
+			};
+			let logical = encoded_bytes(&envelope, usize::MAX)?;
+			let encoded = codec::packed_size(&envelope)?;
+			if envelope.systems.len() == 1
+				|| (envelope.systems.len() <= SPLIT_SYSTEMS && logical.max(encoded) <= SPLIT_BYTES)
+			{
+				self.publish(w, cell, envelope.systems, true).await?;
+				continue;
+			}
+			ensure!(
+				cell.depth() < MAX_DEPTH,
+				"unsplittable leaf exceeds targets at maximum depth"
+			);
+			let mut children: BTreeMap<Cell, Vec<DetailTree>> = BTreeMap::new();
+			for tree in envelope.systems {
+				let (entry, _) = directory(&mut self.tx, tree.key)
+					.await?
+					.context("member without directory")?;
+				children
+					.entry(child_for(cell, entry.position_ly)?)
+					.or_default()
+					.push(tree);
+			}
+			// Remove old authority before publishing children, then retain topology.
+			self.publish(w, cell, vec![], true).await?;
+			let (low, high) = cell.bounds_ticks();
+			sqlx::query("INSERT INTO edda_galaxy_v1.chunk VALUES($1,$2,$3,$4,public.cube($5::float8[],$6::float8[]),'internal',0,NULL,0)")
+				.bind(world(w)).bind(cell.compact().to_vec()).bind(cell.readable()).bind(i16::from(cell.depth()))
+				.bind(low.map(|v|v as f64/1024.).to_vec()).bind(high.map(|v|v as f64/1024.).to_vec()).execute(&mut *self.tx).await?;
+			pending.extend(children);
+		}
+		Ok(())
+	}
+
 	async fn publish(
 		&mut self,
 		w: World,
@@ -430,28 +510,57 @@ pub struct DetailWriteReport {
 	/// Explicit outstanding output: this slice does not claim market ingestion.
 	pub pending_commerce: Vec<CommerceObservation>,
 }
-/// Bounded single-system slice. Larger/split cells defer without changing prior
-/// authority until the spatial workstream expands this implementation.
+/// Reconcile and retain selected details under the same guarded spatial writer.
 pub async fn ingest_details(
 	db: &mut PgConnection,
 	input: &CanonicalInput,
 ) -> Result<DetailWriteReport> {
 	input.validate()?;
+	let selected = ingest(db, &input.directory, &input.directory_evidence, Some(input)).await?;
+	Ok(DetailWriteReport {
+		details_retained: selected,
+		pending_commerce: input.commerce.clone(),
+	})
+}
+
+/// Index coverage does not imply detail coverage. Existing detail trees move
+/// with winning baseline geometry; new directory-only records stay tree-free.
+pub async fn ingest_index(
+	db: &mut PgConnection,
+	entry: &DirectoryEntry,
+	evidence: &DirectoryEvidence,
+) -> Result<()> {
+	ingest(db, entry, evidence, None).await?;
+	Ok(())
+}
+async fn ingest(
+	db: &mut PgConnection,
+	incoming: &DirectoryEntry,
+	incoming_evidence: &DirectoryEvidence,
+	input: Option<&CanonicalInput>,
+) -> Result<bool> {
+	incoming.validate()?;
+	incoming_evidence.name.validate()?;
+	incoming_evidence.position.validate()?;
+	if let Some(source) = &incoming_evidence.source_coordinates {
+		source.validate()?;
+	}
+
 	let mut write = Write::begin(db).await?;
 	sqlx::query("SELECT pg_advisory_xact_lock($1)")
 		.bind(DIRECTORY_ADVISORY_LOCK)
 		.execute(&mut *write.tx)
 		.await?;
-	let mut entry = input.directory.clone();
-	let mut evidence = input.directory_evidence.clone();
+	let mut entry = incoming.clone();
+	let mut evidence = incoming_evidence.clone();
 	if let Some((mut prior, mut stamps)) = directory(&mut write.tx, entry.key).await? {
 		merge::directory(&mut prior, &mut stamps, &entry, &evidence)?;
 		entry = prior;
 		evidence = stamps;
 	}
 	let old_cell = membership(&mut write.tx, entry.key).await?;
-	let new_cell = Cell::root_for(entry.position_ly)?;
-	let mut roots: BTreeSet<_> = [new_cell].into();
+	let new_root = Cell::root_for(entry.position_ly)?;
+	let mut roots: BTreeSet<_> = [new_root].into();
 	if let Some(old) = old_cell {
 		roots.insert(Cell::root_for(PositionLy {
 			x: old.root_coordinates()[0] as f64 * 1024.,
@@ -463,10 +572,12 @@ pub async fn ingest_details(
 		write.root(entry.key.world, root).await?;
 	}
 	let old_cell = membership(&mut write.tx, entry.key).await?;
+	let new_cell = leaf(&mut write.tx, entry.key.world, entry.position_ly).await?;
 	write
 		.lock_chunks(entry.key.world, old_cell.into_iter().chain([new_cell]))
 		.await?;
-	let selected = region(input.directory.position_ly) == Some(18) || old_cell.is_some();
+	let selected =
+		old_cell.is_some() || input.is_some_and(|i| region(i.directory.position_ly) == Some(18));
 	put_directory(&mut write.tx, &entry, &evidence).await?;
 	if selected {
 		let mut cells: BTreeMap<Cell, Vec<DetailTree>> = BTreeMap::new();
@@ -481,13 +592,18 @@ pub async fn ingest_details(
 				.position(|t| t.key == entry.key)
 				.map(|i| systems.remove(i))
 		});
-		let details = if let Some(old) = old {
-			reconcile_details(
-				&SystemDetails::from_parts(metadata(&mut write.tx, entry.key).await?, old)?,
-				&input.details,
-			)?
-		} else {
-			input.details.clone()
+		let details = match (old, input) {
+			(Some(old), input) => {
+				let prior =
+					SystemDetails::from_parts(metadata(&mut write.tx, entry.key).await?, old)?;
+				if let Some(input) = input {
+					reconcile_details(&prior, &input.details)?
+				} else {
+					prior
+				}
+			}
+			(None, Some(input)) => input.details.clone(),
+			(None, None) => unreachable!("index-only record selected without retained details"),
 		};
 		put_metadata(&mut write.tx, &details).await?;
 		cells
@@ -507,20 +623,11 @@ pub async fn ingest_details(
 			.execute(&mut *write.tx)
 			.await?;
 		for (cell, systems) in cells {
-			ensure!(
-				systems.len() <= SPLIT_SYSTEMS
-					&& encoded_bytes(&systems, MAX_CHUNK_BYTES)? <= SPLIT_BYTES
-					|| systems.len() == 1,
-				"cell requires subdivision; slice defers atomically"
-			);
-			write.publish(entry.key.world, cell, systems, true).await?;
+			write.subdivide(entry.key.world, cell, systems).await?;
 		}
 	}
 	write.commit().await?;
-	Ok(DetailWriteReport {
-		details_retained: selected,
-		pending_commerce: input.commerce.clone(),
-	})
+	Ok(selected)
 }
 pub async fn set_packed(db: &mut PgConnection, w: World, cell: Cell, packed: bool) -> Result<()> {
 	let mut write = Write::begin(db).await?;
@@ -545,3 +652,7 @@ pub(super) async fn details(db: &mut PgConnection, k: SystemKey) -> Result<Optio
 		tree,
 	)?))
 }
+
+#[cfg(test)]
+#[path = "spatial_tests.rs"]
+mod spatial_tests;

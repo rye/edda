@@ -1,5 +1,5 @@
 {
-	"contract": "edda-tiered-galaxy-v1-draft-2",
+	"contract": "edda-tiered-galaxy-v1-draft-3",
 	"positions": [
 		{"xyz": [0, 0, 0], "ticks": [0, 0, 0], "root": "v1/0/0/0/"},
 		{"xyz": [-0.0001, 0, 0], "ticks": [-1, 0, 0], "root": "v1/-1/0/0/"},
@@ -17,7 +17,7 @@
 	"market_allocation": {
 		"payloads": 1, "provenance": 2, "current_projections": 3,
 		"ordering_coverage": 4, "access_lru": 5, "indexes": 6,
-		"latest_history_files": 7, "staging_replacement": 8
+		"latest_history_files": 7, "staging_replacement": 8, "retained_market_backups": 9
 	},
-	"market_total": 36
+	"market_total": 45
 }

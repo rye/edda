@@ -10,8 +10,9 @@ fn fact<T>(value: T) -> Fact<T> {
 			source: "synthetic-spansh".into(),
 			source_schema: "synthetic-fixture-v1".into(),
 			transformation: VERSION.into(),
-			artifact_sha256: "a".repeat(64),
+			artifact_sha256: Some("a".repeat(64)),
 			record_sha256: "b".repeat(64),
+			record_digest_scope: RecordDigestScope::CanonicalSourceJson,
 			source_path: "/synthetic/value".into(),
 			original_timestamp: Some("2026-11-01 19:13:24".into()),
 		}]
@@ -27,17 +28,23 @@ fn details() -> SystemDetails {
 		},
 		metadata: SystemMetadata {
 			primary_star_class: None,
+			primary_star_class_ambiguous: false,
 			population: Some(fact(0)),
 			allegiance: None,
 			government: None,
 			extensions: [(
 				"spansh".into(),
-				[("futureSystemField".into(), fact(json!({"accepted":true})))].into(),
+				[(
+					"futureSystemField".into(),
+					fact(json!({"accepted":true})).into(),
+				)]
+				.into(),
 			)]
 			.into(),
 		},
 		bodies: vec![BodyDetail {
 			identity: body.clone(),
+			identity_support: fact(()).support,
 			body_address: Some(SystemAddress::new(u64::MAX - 1)),
 			name: Some(fact("Synthetic 1".into())),
 			body_type: Some(fact("Planet".into())),
@@ -53,13 +60,14 @@ fn details() -> SystemDetails {
 			}])),
 			extensions: [(
 				"spansh".into(),
-				[("radius".into(), fact(json!(1234.5)))].into(),
+				[("radius".into(), fact(json!(1234.5)).into())].into(),
 			)]
 			.into(),
 		}],
 		stations: vec![StationDetail {
 			market_id: SystemAddress::new(4374738435),
-			parent_body: Some(body),
+			identity_support: fact(()).support,
+			parent_body: Some(fact(body)),
 			name: Some(fact("Synthetic Port".into())),
 			station_type: None,
 			carrier_docking_access: None,
@@ -86,6 +94,33 @@ fn canonical_wire_preserves_extensions_times_zero_and_relationships() -> Result<
 }
 
 #[test]
+fn packed_envelope_excludes_external_metadata_and_requires_exact_membership() -> Result<()> {
+	let aggregate = details();
+	let (metadata, tree) = aggregate.clone().into_parts();
+	let members = [tree.key].into();
+	let mut packed = PackedDetails {
+		contract: VERSION.into(),
+		systems: vec![tree],
+	};
+	packed.normalize();
+	packed.validate(World::Live, &members)?;
+	let wire = serde_json::to_value(&packed)?;
+	assert!(wire["systems"][0].get("metadata").is_none());
+	let decoded: PackedDetails = serde_json::from_value(wire)?;
+	assert_eq!(
+		SystemDetails::from_parts(metadata, decoded.systems[0].clone())?,
+		aggregate
+	);
+	assert!(packed.validate(World::Legacy, &members).is_err());
+	assert!(packed.validate(World::Live, &Default::default()).is_err());
+	packed.systems.push(packed.systems[0].clone());
+	assert!(packed.validate(World::Live, &members).is_err());
+	assert_eq!(encoded_bytes(&"abc", 5)?, 5);
+	assert!(encoded_bytes(&"abc", 4).is_err());
+	Ok(())
+}
+
+#[test]
 fn market_payloads_are_rejected_at_every_extension_scope() {
 	for payload in [
 		json!("{\"market\":{\"commodities\":[]}}"),
@@ -103,7 +138,7 @@ fn market_payloads_are_rejected_at_every_extension_scope() {
 			};
 			extensions.insert(
 				"future-source".into(),
-				[("unknown".into(), fact(payload.clone()))].into(),
+				[("unknown".into(), fact(payload.clone()).into())].into(),
 			);
 			assert!(d.validate().is_err(), "{scope}: {payload}");
 		}
@@ -111,9 +146,26 @@ fn market_payloads_are_rejected_at_every_extension_scope() {
 }
 
 #[test]
+fn encoded_inspection_errors_defer_instead_of_bypassing_guard() {
+	let encoded = format!(
+		"{}{{\"market\":{{\"commodities\":[]}}}}{}",
+		"[".repeat(140),
+		"]".repeat(140)
+	);
+	for text in [encoded, "{not valid JSON".into()] {
+		let mut d = details();
+		d.metadata.extensions.insert(
+			"future".into(),
+			[("encoded".into(), fact(json!(text)).into())].into(),
+		);
+		assert!(d.validate().is_err());
+	}
+}
+
+#[test]
 fn invalid_provenance_and_aggregate_relationships_fail() {
 	let mut d = details();
-	d.stations[0].parent_body = Some(BodyIdentity::GameBodyId(SystemAddress::new(999)));
+	d.stations[0].parent_body = Some(fact(BodyIdentity::GameBodyId(SystemAddress::new(999))));
 	assert!(d.validate().is_err());
 	d = details();
 	d.bodies.push(d.bodies[0].clone());
@@ -124,4 +176,64 @@ fn invalid_provenance_and_aggregate_relationships_fail() {
 	d = details();
 	d.metadata.population.as_mut().unwrap().observed_at = Some("not-a-time".into());
 	assert!(d.validate().is_err());
+}
+
+#[test]
+fn field_winners_and_unknown_partial_extensions_survive_replay() -> Result<()> {
+	let mut retained = fact(json!(9));
+	let mut dump = fact(json!(2));
+	dump.observed_at = Some("2026-10-18T20:55:18Z".into());
+	retained.reconcile(&dump)?;
+	assert_eq!(retained.value, 9);
+	let mut reversed = dump;
+	reversed.reconcile(&fact(json!(9)))?;
+	assert_eq!(reversed, retained);
+	let mut same_instant = fact(json!(9));
+	same_instant.observed_at = Some("2026-11-01T20:13:24+01:00".into());
+	retained.reconcile(&same_instant)?;
+	assert_eq!(
+		retained.observed_at.as_deref(),
+		Some("2026-11-01T19:13:24.000000000Z")
+	);
+	let first = fact(json!({"kept":1}));
+	let mut second = fact(json!({"added":2}));
+	second.observed_at = Some("2026-11-02T00:00:00Z".into());
+	let mut a: Extension = first.clone().into();
+	a.observe(second.clone())?;
+	let mut b: Extension = second.into();
+	b.observe(first)?;
+	assert_eq!(a, b);
+	assert_eq!(a.observations.len(), 2);
+	assert_eq!(a.observations[0].value["kept"], 1);
+	assert_eq!(a.observations[1].value["added"], 2);
+	assert_eq!(a.reported_value()?, json!({"kept":1,"added":2}));
+	// An original artifact can be unavailable in retained evidence. Never invent
+	// a raw-artifact digest or mislabel a legacy semantic observation hash.
+	let mut legacy = fact(json!(1));
+	let mut support = legacy.support.pop_first().unwrap();
+	support.artifact_sha256 = None;
+	support.record_digest_scope = RecordDigestScope::LegacyObservation;
+	legacy.support.insert(support);
+	legacy.validate()?;
+	Ok(())
+}
+
+#[test]
+fn primary_classification_never_guesses_between_conflicting_claims() -> Result<()> {
+	let mut d = details();
+	d.bodies[0].body_type = Some(fact("Star".into()));
+	d.bodies[0].main_star = Some(fact(true));
+	d.bodies[0].spectral_class = Some(fact("G".into()));
+	d.refresh_primary_star_class();
+	assert_eq!(d.metadata.primary_star_class.as_ref().unwrap().value, "G");
+	let mut other = d.bodies[0].clone();
+	other.identity = BodyIdentity::GameBodyId(SystemAddress::new(2));
+	other.body_address = Some(SystemAddress::new(42));
+	d.bodies.push(other);
+	d.refresh_primary_star_class();
+	assert!(d.metadata.primary_star_class.is_none());
+	assert!(d.metadata.primary_star_class_ambiguous);
+	assert_eq!(d.bodies[0].spectral_class.as_ref().unwrap().value, "G");
+	d.validate()?;
+	Ok(())
 }

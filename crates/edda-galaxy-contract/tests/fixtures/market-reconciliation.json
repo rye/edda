@@ -1,0 +1,11 @@
+{
+	"clock": "2026-11-01T20:00:00Z",
+	"market_id": "4374738435",
+	"system_address": "903847364995",
+	"cases": [
+		{"name":"newer_companion_positive","older":{"source":"spansh","at":"2026-10-18T20:55:18Z","stock":5},"newer":{"source":"companion-market-json","at":"2026-11-01T19:13:24Z","stock":9},"expected_stock":9,"expected_positive_result":true},
+		{"name":"newer_companion_zero","older":{"source":"spansh","at":"2026-10-18T20:55:18Z","stock":5},"newer":{"source":"companion-market-json","at":"2026-11-01T19:13:24Z","stock":0},"expected_stock":0,"expected_positive_result":false},
+		{"name":"newer_eddn_empty","older":{"source":"companion-market-json","at":"2026-10-18T20:55:18Z","stock":5},"newer":{"source":"eddn","at":"2026-11-01T19:13:24Z","empty":true},"expected_stock":null,"expected_positive_result":false},
+		{"name":"newer_unknown_stock","older":{"source":"spansh","at":"2026-10-18T20:55:18Z","stock":5},"newer":{"source":"companion-market-json","at":"2026-11-01T19:13:24Z","stock":null},"expected_stock":null,"expected_positive_result":false}
+	]
+}

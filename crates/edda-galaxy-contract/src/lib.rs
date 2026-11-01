@@ -8,10 +8,23 @@ mod region;
 pub use region::region;
 mod canonical;
 pub use canonical::*;
+mod envelope;
+pub use envelope::*;
+mod market;
+pub use market::*;
+mod interfaces;
+pub use interfaces::*;
 
-pub const VERSION: &str = "edda-tiered-galaxy-v1-draft-2";
+pub const VERSION: &str = "edda-tiered-galaxy-v1-draft-3";
 pub const CLASSIFIER: &str = "ed-region-6c1191a58e1e593966f44f16235ab39d1ad24d84-rust-f64-v1";
 pub const OVERALL_CEILING_BYTES: u64 = 236_990_713_146;
+/// User-approved total for the single market lifecycle; no source/visibility split.
+pub const MARKET_BUDGET_BYTES: u64 = 1_073_741_824;
+pub const MARKET_MAX_AGE_SECONDS: i64 = 30 * 24 * 60 * 60;
+pub const MARKET_IN_FLIGHT_BYTES: u64 = 64 * 1024 * 1024;
+pub const MARKET_MAX_SNAPSHOT_BYTES: usize = 2 * 1024 * 1024;
+pub const MARKET_MAX_BATCH_BYTES: usize = 8 * 1024 * 1024;
+pub const MARKET_MAX_HEADS: u64 = 1_000_000;
 pub const TICKS_PER_LY: i64 = 1024;
 pub const ROOT_TICKS: i64 = 1 << 20;
 pub const MAX_DEPTH: u8 = 20;
@@ -19,6 +32,18 @@ pub const SPLIT_SYSTEMS: usize = 1024;
 pub const SPLIT_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_SYSTEM_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_CHUNK_BYTES: usize = 64 * 1024 * 1024;
+/// Global locks precede all root locks, whose injective keys use a separate prefix.
+pub const MARKET_ADVISORY_LOCK: i64 = 6_731_800_000;
+pub const DIRECTORY_ADVISORY_LOCK: i64 = 6_731_800_001;
+
+/// Rebuildable import_seen stores unsigned address bits in signed bigint.
+/// Canonical authority continues to use decimal text, never this encoding.
+pub const fn address_bits(value: SystemAddress) -> i64 {
+	i64::from_be_bytes(value.get().to_be_bytes())
+}
+pub const fn address_from_bits(value: i64) -> SystemAddress {
+	SystemAddress::new(u64::from_be_bytes(value.to_be_bytes()))
+}
 
 /// Reuses the existing unsigned value, with a strict canonical wire boundary.
 /// Existing domain consumers intentionally retain their original parser.
@@ -105,6 +130,16 @@ pub struct DirectoryEntry {
 	#[serde(deserialize_with = "strict_position")]
 	pub position_ly: PositionLy,
 }
+
+/// Semantic wire shape; SQL stores a shared descriptor/base stamp and sparse
+/// per-field exceptions. Null fact values stand for stamps only, not deletion.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectoryEvidence {
+	pub name: Fact<()>,
+	pub position: Fact<()>,
+	pub source_coordinates: Option<Fact<serde_json::Value>>,
+}
 impl DirectoryEntry {
 	pub fn validate(&self) -> Result<()> {
 		ensure!(!self.name.is_empty(), "empty system name");
@@ -164,6 +199,27 @@ impl From<Cell> for CellWire {
 	}
 }
 impl Cell {
+	pub fn root_coordinates(self) -> [i32; 3] {
+		self.root
+	}
+	pub fn root_lock(self, world: World) -> Result<i64> {
+		// Accepted XYZ implies roots within ±9766. Fifteen biased bits per axis
+		// leave space for world and a disjoint prefix without lossy hashing.
+		ensure!(
+			self.root.iter().all(|v| (-16384..16384).contains(v)),
+			"root outside lock address space"
+		);
+		let world = match world {
+			World::Live => 0,
+			World::Legacy => 1,
+			World::Unknown => 2,
+		};
+		let mut key = (0x4544_i64 << 47) | (world << 45);
+		for (axis, value) in self.root.iter().enumerate() {
+			key |= i64::from(value + 16384) << (15 * (2 - axis));
+		}
+		Ok(key)
+	}
 	pub fn root_for(position: PositionLy) -> Result<Self> {
 		let root = ticks(position)?.map(|v| (v.div_euclid(ROOT_TICKS)) as i32);
 		Ok(Self { root, path: 1 })
@@ -238,6 +294,7 @@ pub enum Scope {
 pub struct ImportBinding {
 	pub artifact_sha256: String,
 	pub contract: String,
+	pub contract_fingerprint: String,
 	pub parser: String,
 	pub classifier: String,
 	pub transformation: String,
@@ -260,6 +317,10 @@ impl ImportBinding {
 			"incompatible contract/classifier"
 		);
 		ensure!(
+			self.contract_fingerprint == contract_fingerprint()?,
+			"contract bundle fingerprint mismatch"
+		);
+		ensure!(
 			!self.parser.is_empty() && !self.transformation.is_empty(),
 			"missing parser/transform version"
 		);
@@ -277,6 +338,24 @@ impl ImportBinding {
 	}
 }
 
+/// The checkpoint binds executable rules, SQL, normative mappings and map data,
+/// rather than trusting a manually unchanged version label after an edit.
+pub fn contract_fingerprint() -> Result<String> {
+	semantic_hash(&[
+		include_str!("lib.rs"),
+		include_str!("canonical.rs"),
+		include_str!("envelope.rs"),
+		include_str!("market.rs"),
+		include_str!("interfaces.rs"),
+		include_str!("region.rs"),
+		include_str!("../sql/details.sql"),
+		include_str!("../sql/markets.sql"),
+		include_str!("../CONTRACT.md"),
+		include_str!("../SOURCE-MAPPINGS.md"),
+		include_str!("../../../assets/elite-dangerous-region-map/RegionMapData.json"),
+	])
+}
+
 /// Counts are records, except explicitly named unique-system counters. Duplicate
 /// records are a secondary metric; never subtract them from traversal totals.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,6 +369,8 @@ pub struct Accounting {
 	pub index_committed_records: u64,
 	pub details_committed_records: u64,
 	pub failed_deferred_records: u64,
+	pub index_failed_deferred_records: u64,
+	pub detail_failed_deferred_records: u64,
 	pub unique_index_systems: u64,
 	pub unique_detail_systems: u64,
 	pub parser_eof: bool,
@@ -316,8 +397,18 @@ impl Accounting {
 		);
 		ensure!(
 			self.duplicate_records <= self.scanned_records
-				&& self.failed_deferred_records <= self.scanned_records,
+				&& self.failed_deferred_records <= self.scanned_records
+				&& self.index_failed_deferred_records <= self.failed_deferred_records
+				&& self.detail_failed_deferred_records <= self.failed_deferred_records
+				&& self.detail_failed_deferred_records <= self.selected_records,
 			"invalid secondary counters"
+		);
+		ensure!(
+			self.failed_deferred_records
+				<= self
+					.index_failed_deferred_records
+					.saturating_add(self.detail_failed_deferred_records),
+			"unattributed failed/deferred record"
 		);
 		ensure!(
 			self.unique_index_systems <= self.index_committed_records
@@ -325,6 +416,11 @@ impl Accounting {
 				&& self.unique_detail_systems <= self.unique_index_systems
 				&& self.details_committed_records <= self.index_committed_records,
 			"invalid unique counts"
+		);
+		ensure!(
+			self.unique_index_systems - self.unique_detail_systems
+				<= self.index_committed_records - self.details_committed_records,
+			"index-only records cannot explain distinct indexed identities"
 		);
 		ensure!(
 			(self.index_committed_records == 0) == (self.unique_index_systems == 0)
@@ -337,21 +433,37 @@ impl Accounting {
 					<= self.duplicate_records,
 			"duplicate counts cannot explain committed identities"
 		);
+		if self.index_committed_records == self.scanned_records {
+			ensure!(
+				self.duplicate_records == self.index_committed_records - self.unique_index_systems,
+				"complete index accounting requires exact duplicate counts"
+			);
+		}
 		Ok(())
 	}
 	pub fn completed(&self) -> Result<bool> {
+		Ok(self.index_completed()? && self.details_completed()?)
+	}
+	pub fn index_completed(&self) -> Result<bool> {
 		self.validate()?;
 		Ok(self.parser_eof
 			&& self.decompressor_eof
 			&& self.invalid_unlocated_records == 0
-			&& self.failed_deferred_records == 0
-			&& self.index_committed_records == self.selected_records + self.outside_records
+			&& self.index_failed_deferred_records == 0
+			&& self.index_committed_records == self.selected_records + self.outside_records)
+	}
+	pub fn details_completed(&self) -> Result<bool> {
+		self.validate()?;
+		Ok(self.parser_eof
+			&& self.decompressor_eof
+			&& self.invalid_unlocated_records == 0
+			&& self.detail_failed_deferred_records == 0
 			&& self.details_committed_records == self.selected_records)
 	}
 }
 
-/// No production market budget default exists. Every retained market structure
-/// and replacement reservation is charged, including private ordering metadata.
+/// Every retained market structure and replacement reservation is charged to
+/// the user's approved single market allocation.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MarketAllocation {
@@ -363,6 +475,7 @@ pub struct MarketAllocation {
 	pub indexes: u64,
 	pub latest_history_files: u64,
 	pub staging_replacement: u64,
+	pub retained_market_backups: u64,
 }
 impl MarketAllocation {
 	pub fn bytes(&self) -> Result<u64> {
@@ -375,6 +488,7 @@ impl MarketAllocation {
 			self.indexes,
 			self.latest_history_files,
 			self.staging_replacement,
+			self.retained_market_backups,
 		]
 		.into_iter()
 		.try_fold(0u64, |sum, v| {
@@ -384,7 +498,7 @@ impl MarketAllocation {
 	}
 	pub fn fits(&self, approved_bytes: u64) -> Result<bool> {
 		ensure!(
-			approved_bytes > 0 && approved_bytes <= OVERALL_CEILING_BYTES,
+			approved_bytes > 0 && approved_bytes <= MARKET_BUDGET_BYTES,
 			"invalid explicit market budget"
 		);
 		Ok(self.bytes()? <= approved_bytes)

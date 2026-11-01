@@ -126,6 +126,19 @@ fn ticks_half_open_edges_and_negative_roots() -> Result<()> {
 
 #[test]
 fn impossible_coverage_receipts_fail_closed() {
+	let contradictory = Accounting {
+		scanned_records: 2,
+		selected_records: 2,
+		index_committed_records: 2,
+		details_committed_records: 2,
+		unique_index_systems: 2,
+		unique_detail_systems: 1,
+		duplicate_records: 1,
+		parser_eof: true,
+		decompressor_eof: true,
+		..Accounting::default()
+	};
+	assert!(contradictory.completed().is_err());
 	let good = Accounting {
 		scanned_records: 1,
 		selected_records: 1,
@@ -226,8 +239,37 @@ fn progress_requires_eof_and_separate_commits() -> Result<()> {
 	a.details_committed_records = 0;
 	a.unique_detail_systems = 0;
 	assert!(!a.completed()?);
+	assert!(a.index_completed()?);
+	assert!(!a.details_completed()?);
 	a.scanned_records = 2;
 	assert!(a.validate().is_err());
+	Ok(())
+}
+
+#[test]
+fn completion_cannot_hide_duplicate_or_failed_records() -> Result<()> {
+	let complete = Accounting {
+		scanned_records: 2,
+		selected_records: 2,
+		index_committed_records: 2,
+		details_committed_records: 2,
+		unique_index_systems: 2,
+		unique_detail_systems: 2,
+		parser_eof: true,
+		decompressor_eof: true,
+		..Accounting::default()
+	};
+	assert!(complete.completed()?);
+	let mut bad = complete.clone();
+	bad.unique_detail_systems = 1;
+	bad.duplicate_records = 1;
+	assert!(bad.completed().is_err());
+	bad = complete.clone();
+	bad.duplicate_records = 1;
+	assert!(bad.completed().is_err());
+	bad = complete;
+	bad.failed_deferred_records = 1;
+	assert!(bad.completed().is_err());
 	Ok(())
 }
 
@@ -236,6 +278,7 @@ fn incompatible_checkpoints_cannot_resume() -> Result<()> {
 	let binding = ImportBinding {
 		artifact_sha256: "a".repeat(64),
 		contract: VERSION.into(),
+		contract_fingerprint: contract_fingerprint()?,
 		parser: "strict-array-v1".into(),
 		classifier: CLASSIFIER.into(),
 		transformation: "spansh-v1".into(),
@@ -250,6 +293,19 @@ fn incompatible_checkpoints_cannot_resume() -> Result<()> {
 	other = binding.clone();
 	other.index_scope = Scope::Region18;
 	assert!(other.validate().is_err());
+	let accounting = Accounting {
+		scanned_records: 1,
+		selected_records: 1,
+		index_committed_records: 1,
+		unique_index_systems: 1,
+		parser_eof: true,
+		decompressor_eof: true,
+		..Accounting::default()
+	};
+	let (index, detail) = import_coverage(&binding, &accounting, true)?;
+	assert_eq!(index.status, CoverageStatus::CompleteForArtifact);
+	assert_eq!(detail.status, CoverageStatus::Partial);
+	assert!(detail.includes_retained_legacy_islands);
 	Ok(())
 }
 
@@ -258,8 +314,8 @@ fn all_market_structures_consume_explicit_budget() -> Result<()> {
 	let f = fixtures();
 	let a: MarketAllocation = serde_json::from_value(f["market_allocation"].clone())?;
 	assert_eq!(a.bytes()?, f["market_total"].as_u64().unwrap());
-	assert!(a.fits(36)?);
-	assert!(!a.fits(35)?);
+	assert!(a.fits(45)?);
+	assert!(!a.fits(44)?);
 	assert!(a.fits(0).is_err());
 	let overflow = MarketAllocation {
 		payloads: u64::MAX,
@@ -267,5 +323,26 @@ fn all_market_structures_consume_explicit_budget() -> Result<()> {
 		..MarketAllocation::default()
 	};
 	assert!(overflow.bytes().is_err());
+	Ok(())
+}
+
+#[test]
+fn staging_address_bits_and_root_locks_are_world_scoped() -> Result<()> {
+	for value in [0, i64::MAX as u64, 1 << 63, u64::MAX] {
+		let address = SystemAddress::new(value);
+		assert_eq!(address_from_bits(address_bits(address)), address);
+	}
+	assert_eq!(address_bits(SystemAddress::new(u64::MAX)), -1);
+	let root = Cell::root_for(PositionLy {
+		x: -1.,
+		y: 0.,
+		z: 0.,
+	})?;
+	assert_eq!(root.root_coordinates(), [-1, 0, 0]);
+	assert_eq!(
+		root.root_lock(World::Live)?,
+		root.child(7)?.root_lock(World::Live)?
+	);
+	assert_ne!(root.root_lock(World::Live)?, root.root_lock(World::Legacy)?);
 	Ok(())
 }

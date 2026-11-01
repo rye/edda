@@ -1,0 +1,10 @@
+   Compiling edda-galaxy-contract v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy-contract)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.31s
+     Running tests/market_sql.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-contract/c2287d37b09e83ad/out/market_sql-c2287d37b09e83ad)
+
+running 1 test
+{"bookkeeping_only_writes":true,"cases":4,"cluster_allocated_bytes":41476096,"cluster_logical_file_bytes":41407521,"contract_proof":"single_market_view_and_grants","history_not_current_fallback":true,"newer_zero_and_empty_hide_old_stock":true,"nonmarket_personal_data_denied":true}
+test single_market_view_and_grants ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s
+

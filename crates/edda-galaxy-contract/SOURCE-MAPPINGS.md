@@ -1,74 +1,72 @@
-# Draft source mappings and unresolved schema consumers
+# V1 source mappings
 
-These mappings describe draft canonical interfaces, not an implemented adapter.
-Every mapped field keeps source/schema/transform identity, artifact and record
-SHA-256, source JSON pointer and original timestamp in `Support`. Fact time is a
-parsed instant; unknown stays `None`. No receipt/import time substitutes for it.
-Source JSON pointers identify the original record, including raw array indices.
-Canonical ordering does not rewrite the provenance pointer.
+The lead owns this mapping. Rust source-specific adapters must consume the shared
+interfaces and expected fixtures; no dynamic mapping framework is authorized.
+Every field carries source/schema/transform identity, optional verified artifact
+digest, explicitly scoped record digest, original source JSON pointer and raw
+timestamp through `Support`. Root JSON pointer is the empty string. Canonical
+ordering never rewrites original array indices. Receipt/import clocks do not
+establish freshness. See CONTRACT.md for aliases, conflict rules and promotion.
 
 | Source / field | Canonical destination | Meaning / rule |
 | --- | --- | --- |
-| Spansh `id64` | directory key address | Unsigned u64, canonical decimal wire/SQL string; no signed bigint |
-| Explicit adapter world argument | directory key world | Dump importer must declare live; never infer another world from a name |
-| `name` | directory name | Required nonempty exact source label, no fuzzy identity |
-| `coords.{x,y,z}` | directory position Ly | Actual finite coordinates; preserve exact decimal lexemes separately if f64 loses precision |
-| `date` | system-field observation time | UTC source string accepted by source-specific parser; missing/null unknown |
-| `population`, `allegiance`, `government` | metadata fields | Typed observed values, including zero; null/omission preserve previous winners |
-| `bodies[].bodyId` | body identity game-body ID | Preferred identity scoped to world/system |
-| `bodies[].id64` | body address, fallback identity | If bodyId absent; retain both if supplied; no hash/name surrogate |
-| `bodies[].name,type,subType` | corresponding body fields | Observed labels; scientific values not inferred from labels |
-| `bodies[].mainStar,spectralClass` | explicit body fields | Singular explicitly marked main star can support metadata classification; conflicting main-star claims remain unresolved |
-| `bodies[].isLandable` | body landable | false differs from unknown |
-| `bodies[].surfaceTemperature` | temperature K | Reuse bounded domain temperature type; source-specific Kelvin mapping |
-| `bodies[].materials` | material percentages | Source percentages, normalize supported material keys only; retain original key spelling in source evidence |
-| `bodies[].parents` | parent chain | Keep source kind and game-body ID; absence of ancestor does not invent a body |
-| `bodies[].updateTime` | body-field observation time | Never inherit system time as freshness for undated body observations |
-| `stations[].id`, nested `bodies[].stations[].id` | station market identity | Stable unsigned market identity; nested parent-body relationship retained |
-| Station `name,type,carrierDockingAccess,services` | corresponding station fields | Timestamp from station `updateTime`; supplied empty service list remains observed empty |
-| Station `market` | separate market observation | Extract whole snapshot, original market time/location/provenance; never copy into details/extensions |
-| Station `shipyard,outfitting` | separate commerce lifecycle or defer | Treat inventory snapshots as market-like. No hidden chunk copy while their lifecycle contract is unfinished |
-| Other fields on system/body/station | that domain's `extensions["spansh"]` | Original names, semantic JSON values and independent field provenance preserved; nested timestamps respected |
-| Source `timestamps`, `signals` and other independently dated objects | independent extension facts | Do not stamp inherited fields with a parent update time; exact field-time map remains a gate blocker |
+| Spansh `id64` | directory key address | Unsigned u64, canonical decimal wire/SQL string |
+| Explicit adapter world | key world | Full dump declares Live; EDDN retains existing client classification; companion needs trusted session world or stays Unknown. Never infer from name, coordinates or query centre. |
+| `name` | directory name | Required nonempty exact label; names are not identity aliases |
+| `coords.{x,y,z}` | directory XYZ Ly | Finite actual coordinates; retain source numeric values if f64 loses precision |
+| `date` | system field clock | Source UTC time, missing/null unknown |
+| `population,allegiance,government` | external system metadata | Zero is observed; null/omission preserve retained winners |
+| `bodies[].bodyId` | body identity | Preferred game-body ID within world/system |
+| `bodies[].id64` | body address, fallback identity | Retain both; promote only with explicit shared id64 witness |
+| `bodies[].name,type,subType` | body fields | Source labels; no scientific quantities inferred |
+| `bodies[].mainStar,spectralClass` | body fields + derived metadata | Recompute primary class after retained-body reconciliation; contradictory main-star claims set ambiguity |
+| `bodies[].isLandable` | body landable | False differs from unknown |
+| `bodies[].surfaceTemperature` | body Kelvin | Source-specific Kelvin mapping; reuse bounded domain type |
+| `bodies[].materials` | atomic material percentages | Normalize supported identifiers as existing consumers; retain original spelling in support/evidence |
+| `bodies[].parents` | source parent chain | Source kind and game ID, including unresolved ancestors |
+| Body `updateTime` | body field clock | Missing/null unknown; never inherit system freshness |
+| Top-level/nested `stations[].id` | stable station market ID | Unsigned, world scoped; retain nested parent-body association as a stamped fact |
+| Station `name,type,carrierDockingAccess,services` | station fields | Station updateTime; explicit empty services list is observed empty |
+| Station `market.commodities` | commerce commodity snapshot | Whole supplied list; missing/null emits no snapshot, empty emits authoritative empty |
+| Market `supply,demand,buyPrice,sellPrice` | stock,demand,buy_price,sell_price | Nonnegative integral values; zero differs from unknown; other values remain market extensions |
+| Station `shipyard,outfitting` | auxiliary commerce snapshot | Separate lifecycle, source-specific inventory payload; never inside detail extensions |
+| Commodity `name` | normalized commodity map key | Existing symbol normalization; reject conflicting normalization collisions |
+| Source `timestamps[field]` | exact field clock override | Valid exact field-name entry overrides object clock; null is unknown; invalid supplied time defers |
+| Independently dated `signals,market,shipyard,outfitting` | own clock | Their own updateTime, missing/null unknown, never inherited |
+| Other system/body/station fields | owning source namespace extension histories | Preserve names, semantic values, partial object patches, time/support; never drop omitted members |
 
-Unverified/differently named units stay source-specific. In particular, the cached
-Spansh model describes `distanceToArrival` in kilometres while existing consumers
-use light-second names. No V1 conversion is authorized by that discrepancy.
-Radius, gravity, orbital periods/axes and other unsupported quantities remain
-extensions with original names/semantics until their exact mapping is frozen.
-EDDN `Radius` metres, `SurfaceGravity`, `SemiMajorAxis` and journal orbital fields
-must not be equated to similarly named dump fields without verified semantics.
+Spansh's documented naive UTC timestamp format is parsed as UTC by that adapter;
+canonical timestamps are RFC3339 UTC with nanoseconds. Other sources must declare
+their format rather than invent a timezone. Parent/body association time uses the
+source container field clock. A station metadata updateTime is not proof of a
+carrier location observation: position time remains unknown unless an explicit
+source position clock exists. A market snapshot has its source system location at
+observation time, distinct from the market's current supported position.
 
-Unknown fields are preserved, but suspicious market-like keys/content defer the
-whole source system until a separately budgeted extraction/quarantine contract
-exists. The guard recognizes case/punctuation-normalized market keys, commodity,
-stock/supply/demand/inventory, shipyard/outfitting and common inventory containers;
-it recursively inspects objects/arrays and parseable JSON strings. This is a
-conservative detector, not proof of recognizing every future schema. False
-positives defer explicitly; no field is silently dropped. Deferred inputs remain
-recoverable from immutable source/record identity. Operational raw quarantine
-allocation and lifecycle have not been implemented or approved.
+EDDN and companion commodity adapters map their documented supply/Stock, Demand,
+BuyPrice and SellPrice to the same values, keeping unsupported market fields in
+market extensions. EDDN payload time and companion game timestamp establish snapshot
+time; captured/received clocks remain receipt evidence. Strip credentials, collector
+IDs, commander IDs and unrelated transport fields from normalized market provenance.
+Original companion files retain their existing authorization until migrated.
 
-`SystemDetails` is currently a canonical aggregate interface, not the final
-physical chunk envelope. Metadata's external authority, directory provenance
-encoding, source timestamp exception maps, body alias resolution, station moves,
-field conflict hashes, extension promotion and the exact serialization envelope
-still need executable contracts before any dependent adapter/storage worker.
-In particular, a station observation retained under one system does not assert
-its current carrier location; market resolution must validate observation location.
+Unverified/differently named scientific units stay source-specific. Do not equate
+dump distanceToArrival with journal light seconds, radius with journal metres,
+or unlike orbital/gravity units. Preserve the original names, units/semantics and
+values in extensions until a verified forward mapping exists. Missing never means
+zero. Body/station lists are partial membership observations, never deletion lists.
 
-Existing EDDN writes/read authority remains unchanged. These types do not implement
-an EDDN adapter or change admission/retention. V1 migration and market integration
-must explicitly specify which current writer paths switch at operator cutover,
-how old writer quiescence/catch-up works, and how the remaining overlay is read
-under the façade snapshot. No dual-writing or rollback-after-new-writes guarantee
-has yet been established.
+Recognized market snapshots are extracted at every supported system/body/station
+nesting location. Unexpected nesting, unknown market-like names/content or JSON
+inspection failures defer the source system atomically and report artifact/ordinal
+for recovery. Recursively inspect objects, arrays and JSON-looking strings; encoded
+JSON parse/depth errors fail closed. No raw quarantine bypass or market copy in
+extensions is allowed. False positives are visible deferred outcomes. The detector
+cannot prove recognition of every future schema.
 
-Supported fields cannot be promoted by merely deleting an extension. Promotion
-must preserve original value/time/support, reconcile existing supported values
-using the same deterministic time/hash rule, and preserve conflicting evidence.
-Fact support is capped at 256 distinct entries; exceeding the cap defers the
-incoming observation atomically. The canonical system/chunk byte caps still
-apply. Database compaction/dictionary encoding is a physical implementation
-choice requiring round-trip and storage measurements, not permission to discard
-support or refresh old facts.
+Legacy conversion expands existing retained per-field stamps before adapting;
+newer winners must survive. Preserve unavailable legacy raw/schema evidence as
+explicitly unavailable, with stable hashes labeled `legacy_observation`. The old
+year-1 missing-time sentinel becomes unknown, with original stamp evidence retained.
+V1 does not coalesce the existing EDDN overlay into baseline chunks or change its
+scope. Reconcile its current committed fields under the façade's snapshot.

@@ -1,7 +1,8 @@
 # Tiered galaxy V1: gate record
 
-Status: **audit complete; executable contract draft started; contract gate OPEN**.
-This is a decision/evidence register, not the final executable contract package.
+Status: **executable contract candidate assembled; contract gate OPEN pending review**.
+This is the decision/evidence register. The normative candidate is
+`crates/edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md,src,sql,tests}`.
 No tiered migrations, application activation, source conversion or source retirement
 have occurred. The lead owns this document and all cross-workstream decisions.
 
@@ -12,8 +13,12 @@ have occurred. The lead owns this document and all cross-workstream decisions.
 - Ignored inputs are relevant: `.edda` source/artifact manifests, import receipts,
   queues, storage configuration and private companion history. They are deliberately
   absent from implementation checkouts and must not be committed.
-- Lead checkout: `/private/tmp/edda-tiered-galaxy-v1`, branch `tiered-galaxy-v1`,
+- Initial lead checkout: `/private/tmp/edda-tiered-galaxy-v1`, branch `tiered-galaxy-v1`,
   explicitly created from the baseline. No dirty parent inputs were inherited.
+- Current lead checkout: `/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate`,
+  branch `tiered-galaxy-v1-integrate`, bound at `2b66af4754c8f554c9956a9b564b2f38c2093b8a`.
+  The second checkout was redundant; preserve both and ask before any further
+  worktree creation or switching. No implementation workers are active yet.
 - Three read-only audits inspected storage/imports, queries/EDDN/markets, and
   regional assets/operational evidence. They did not implement changes.
 - No Edda server or live PostgreSQL lifecycle action is authorized. Bounded owned
@@ -24,11 +29,26 @@ have occurred. The lead owns this document and all cross-workstream decisions.
 | Decision | Owner / evidence | Consequence |
 | --- | --- | --- |
 | Initial permanent index is dump-wide; details select region 18 | User, 2026-11-01 response | Global index completion and regional detail completion are separate claims. Neither implies galaxy completeness. |
-| Measure markets before proposing a byte budget | User, same response | Market storage implementation remains blocked. 32 GB is not approved. |
+| Market budget is 1,073,741,824 bytes (1 GiB), one pool | User, subsequent “Sure” approval | Includes values, provenance, indexes, history/latest copies, ordering/gap/access metadata, staging and retained market backups. Shared source/legacy rollback artifacts and WAL still count toward the overall ceiling. No live load is approved. |
 | Overall ceiling stays 236,990,713,146 bytes | User handoff | Changing the source pin cannot silently change this ceiling. |
 | Existing EDDN behavior remains active | User handoff; lead integration boundary | Keep current capture, writer, scope, deferred/ACK behavior and world separation. Do not feed the new global directory into old name resolution. |
-| Private companion data stays private | Existing authorization plus handoff | No private payload, provenance, existence or ordering marker in public-reader relations or responses. |
+| All commodity-market observations feed one store and query path | User clarification, superseding the original market-visibility instruction | No separate public/private market pools, visibility branches or queries. Dump, EDDN and companion Market.json are source adapters. Commander location and non-market companion data retain their authorization. |
 | Historical SQL/checksums remain immutable | Lead; existing migration audits | Only the lead registers additive migrations and catalog shape transitions. |
+
+The only commodity-search flow is the existing `find_commodity` interface: resolve
+explicit XYZ or the commander's confirmed location, then query the same reconciled
+market state. Source provenance never selects a separate query implementation or
+LRU pool. Reconcile before stock filtering/limiting. Search strategies are internal
+optimizations of that one semantic contract, verified against the same fixtures.
+The dump-wide system directory is not a galaxy-wide market snapshot; coverage of
+market observations remains independently partial and age/eviction limited.
+
+The original private-market preservation requirement is superseded only for market
+facts and their market-source provenance. It does not publish commander position,
+collector credentials, commander identifiers or arbitrary companion envelopes.
+Existing raw companion files keep their file authorization until explicitly
+migrated; normalized Market.json observations are available to the common market
+query with the same rules as dump/EDDN observations.
 
 EDDN V1 design boundary: old writers continue updating existing `entity` overlay
 tables during additive setup and conversion. The new read façade must reconcile
@@ -69,8 +89,8 @@ be supplied by the lead's executable contracts; this placement alone is insuffic
 - Private latest companion state is latest received, while immutable history
   retains game timestamps. Public commodity SQL does not read companion history.
   The October 18 / November 1 discrepancy for market 4374738435 is therefore a
-  real resolution gap for an authorized combined view, not permission to publish
-  private observations. Regression fixtures must use synthetic values.
+  historical resolution gap. The subsequent user decision requires all normalized
+  market observations to use one resolver. Regression fixtures use synthetic values.
 - Public galaxy backup is separate from format5 private companion backup. Runtime
   whole-application backup rejects the extra galaxy schema. Do not claim combined
   backup compatibility until actual restore tests pass.
@@ -80,8 +100,8 @@ be supplied by the lead's executable contracts; this placement alone is insuffic
 | Consumer | Present authority | Required treatment |
 | --- | --- | --- |
 | `edda_galaxy::{read_system,read_body}` | gzip baseline plus entity overlay | Tiered façade with snapshot-consistent overlay reconciliation |
-| `edda_galaxy::find_commodity`, spatial and sparse SQL | public entity projections | Authorized market resolution before stock filtering/limiting |
-| `POST /v1/galaxy/find-commodity`, MCP `find_commodity` | authenticated route, restricted public SQL reader | Preserve request/auth/deadline contracts; explicit private authority path required for private evidence |
+| `edda_galaxy::find_commodity`, spatial and sparse SQL | public entity projections | One reconciled market resolution before stock filtering/limiting |
+| `POST /v1/galaxy/find-commodity`, MCP `find_commodity` | authenticated route, restricted public SQL reader | Preserve request/auth/deadline contracts; same market resolver after centre resolution |
 | Catalog API/MCP system/body/material/coverage tools | `edda_catalog` | Inventory exact signatures; do not silently replace hydration/coverage contracts |
 | Companion latest/history HTTP and MCP tools | private files and immutable history | Preserve reader authorization, exact snapshots, original receipt/observation times |
 | Sync import/worker/maintenance and backup tools | old schema/checkpoints/artifacts | Separate migration registration, conversion, cutover, recovery and retirement |
@@ -157,8 +177,8 @@ Physical database overhead must be measured separately in representative fixture
 | Canonical Rust/SQL types; field mappings, extensions, provenance and promotion fixtures | Lead | All implementation workers |
 | Coordinate precision, roots/ticks, octree IDs/order/depth, size thresholds and exceptional systems | Lead | Spatial/storage workers |
 | Packed JSONB with LZ4/TOAST EXTENDED support audit; external bounds; exactly one committed authority; transition SQL/locking order and snapshot façade interfaces | Lead | Pack/unpack/query proof |
-| Market identity/visibility/resolution interfaces, extraction of recognized nested snapshots, exclusion from all chunks/extensions, unknown market-like quarantine, ordering-marker lifetime | Lead | Adapter extraction and markets |
-| Physical market measurements covering payloads, latest/history, provenance, current projections, indexes, coverage/ordering markers, access/LRU bookkeeping and staging, with replacement/migration peaks charged overall; budget proposal | Lead, user approves number | Market storage/retention implementation |
+| Market identity/visibility/resolution interfaces, extraction of recognized nested snapshots, exclusion from all chunks/extensions, unknown market-like atomic deferral, ordering-marker lifetime | Lead | Adapter extraction and markets |
+| Physical market measurements covering all charged structures and replacement/churn peaks | Lead; user approved one 1 GiB cap | Capacity/load plan; prototype measurements do not prove fit |
 | Concurrent conversion/catch-up, cutover barriers, grants/audits and rollback limits | Lead; operator executes later | Activation/conversion |
 | Full-source count-size preflight implementation and coordinated execution | Lead | Honest capacity/load proposal |
 | Executable shared fixtures and independent contradiction review | Lead + new independent reviewer | Gate closure |
@@ -175,14 +195,14 @@ record's commit is not that contract SHA.
 | Streaming, strict parse, checkpoint ordering | Baseline sync: 30 passed, 2 ignored | Version-bound V1 resume and separate index/detail accounting |
 | Existing isolated import replay | Named fixture: 1 passed | Duplicate/conflict outcomes within/across batches and crash tails |
 | Existing field reconciliation | Galaxy library: 5 passed | Canonical extension/promotion round trips, FKs, newer retained winners |
-| Region boundaries | Historical research only; unverified acceptance | Pinned-map executable negative/edge/invalid-coordinate regressions |
-| Atomic pack/unpack/split | Unverified | JSONB/LZ4/EXTENDED support audit, external bounds, exactly one committed authority; concurrent readers/writers, pause between lookup/retrieval, cancellation and rollback |
+| Region boundaries | Executable pinned-map/run/edge/invalid-coordinate vectors pass | Real preflight classifier version/counts |
+| Atomic pack/unpack/split | Owned SQL proof: paused snapshot during unpack, root exclusion, rollback/cancellation; full split/domain acceptance unverified | JSONB/LZ4/EXTENDED support audit, external bounds, exactly one committed authority; concurrent readers/writers, pause between lookup/retrieval, cancellation and rollback |
 | Coverage and EOF | Historical box receipts only | V1 index/detail counts, uniqueness caveats, parser/decompressor EOF, partial failures |
 | Existing EDDN overlay | Read-only audit | Unchanged writers/scope, concurrent stale conversion/newer overlay, world separation |
 | Existing API/MCP equivalence | Read-only inventory | Same fixture results in each state through affected entry points |
 | Market exclusion | Unverified | System/body/station nesting, unknown market-like fields, extension promotion and pack/unpack preserve data without leaking market payloads into chunks/extensions |
-| Market reconciliation | Confirmed resolution gap; budget blocked | Controlled clock, November 1 beats October 18; reconcile before stock filtering/limiting through authorized HTTP/MCP and both sparse/spatial strategies; newer zero/authoritative-empty cannot resurrect older positive stock; unknown/null/omission differ from empty; delayed upload |
-| Market age/eviction/privacy | Blocked on budget/contract | 30-day hard age, earlier LRU, bounded no-resurrection markers, gaps, public-reader denial |
+| Market reconciliation | Pure reducer + SQL current/history fixtures pass; budget approved | Controlled clock, November 1 beats October 18; reconcile before stock filtering/limiting through authorized HTTP/MCP and both sparse/spatial strategies; newer zero/authoritative-empty cannot resurrect older positive stock; unknown/null/omission differ from empty; delayed upload |
+| Market age/eviction/access | Pure expiry/marker and SQL age/grant fixtures pass; one store | Full LRU churn/physical cap, gaps, transport credential/non-market data denial through affected endpoints |
 | Migration/grants/recovery | Existing immutable audit machinery | Additive migration drift/interruption, concurrent writers, restore/rebuild and rollback limits |
 | Capacity and regional acceptance | Not measured; live load not approved | Physical fixtures, one coordinated preflight, peak/WAL/margin accounting and exact command |
 
@@ -215,14 +235,14 @@ verified all four local asset hashes. Subsequent test evidence must retain
 sanitized command/output/version records; historical samples lack digest/version
 binding and remain excluded from acceptance. Final contract review is still due.
 
-## Executable contract draft, revision 1
+## Historical executable draft, revision 1
 
 `crates/edda-galaxy-contract` now provides compilable draft world/identity/directory,
 cell addressing, classifier, import-binding, accounting and market-allocation
 interfaces with common expected vectors. See its README for the exact lead-owned
 technical choices, transition/snapshot obligations and remaining contract gaps.
-It reuses `edda_domain` identity and position types. It is not linked to runtime
-consumers. `draft-contract-tests.txt` records focused validation; these tests are
+At that revision it reused domain identity/position values and had no runtime
+consumers. Revision 3 reexports the existing commodity query type only. `draft-contract-tests.txt` records focused validation; these tests are
 contract-rule evidence, not adapter/storage/query or regional-load acceptance.
 The draft is not the exact final contract SHA and does not release workers.
 
@@ -236,14 +256,15 @@ duplicate totals. New negative fixtures cover each reported case. Multi-level
 compact ID and actual half-open child-boundary vectors were also added.
 These responses await independent re-review and do not close the final gate.
 
-Draft canonical aggregates now cover typed system/body/station fields, focused
+At revision 2, draft canonical aggregates covered typed system/body/station fields, focused
 source extensions, original/parsed times and source-path provenance. They are not
 runtime adapters or final packed envelopes. Their validation rejects duplicate
 identities, dangling retained station parents and market-like extension payloads,
 including nested objects/arrays/parseable JSON strings. Suspicious unsupported
 inventory defers the source record; no raw quarantine or new retention is active.
-Exact source timestamp exception maps, alias/move reconciliation, directory
-provenance representation, promotion and physical authority remain gate blockers.
+At that revision, source clocks, aliases/moves, directory evidence, promotion and
+physical authority were gate blockers. The revision-3 candidate now supplies their
+contracts; runtime acceptance remains unverified.
 
 An isolated synthetic physical fixture now measures a prototype directory/market
 schema and verifies SQL unsigned-ID constraints and PostgreSQL LZ4/EXTENDED support.
@@ -252,3 +273,51 @@ exclusions. The unexpectedly large collinear GiST result (including after rebuil
 is a new explicit capacity blocker; it is not a global estimate. No live source
 scan or database load was performed. Fresh `df -k` during this stage reported
 233,600,000 KiB available on the shared Data volume; refresh before operations.
+
+
+## Candidate revision 3 and review responses
+
+The user's later decisions replace market budget/visibility blockers recorded in
+historical draft sections: one 1 GiB pool, all normalized market sources, one
+commodity query. Commander context and other companion data remain authorized.
+No dependent implementation workers have started. Exact gate commit is still due.
+
+Round 3 inspected `2b66af4754c8f554c9956a9b564b2f38c2093b8a`. All three P2 findings
+were accepted: cross-counter unique-set feasibility now rejects the supplied
+all-selected mismatch; JSON-looking extension parse/depth errors defer; fixture
+logical versus allocated footprint labels are separated and allocated blocks include
+directories/inode deduplication. README records the historical measurement erratum.
+Additional regressions reject unattributed failures and inaccurate complete duplicate
+counts. This response is subject to the next independent review.
+
+New contract SQL fixtures prove a paused REPEATABLE READ membership/detail lookup
+survives another connection's unpack, a commit guard rejects two authorities,
+cancellation/rollback preserves committed state, and a competing root lock is
+excluded. Market fixtures cover newer positive, zero, empty and unknown-stock
+snapshots, no history fallback after eviction, exact 30-day cutoff, monotonic
+clock, head-count ownership, narrow bookkeeping grants and denial of raw legacy
+market/private non-market data. They are contract proofs, not the full runtime
+acceptance suite. `semantic-roundtrip.json` independently specifies the upcoming
+adapter/storage/query slice, including preserved extensions and newer overlay facts.
+
+`spatial-distributions.txt` records small synthetic line/plane/coincident/grid/scatter
+experiments. One-tick padded cube keys avoid the observed degenerate-line point
+GiST growth while preserving exact radius results. This selects an internal index
+contract; representative capacity and operational peaks remain unverified.
+
+Still blocked from claiming implementation completion: the end-to-end runtime
+slice, split/domain concurrency, importer replay/EOF, migration/audits/restore,
+existing HTTP/MCP equivalence, market retention/admission churn, representative
+physical measurements and coordinated full-source preflight. Live-load acceptance
+and source retirement remain separately unapproved.
+
+
+Candidate validation (2026-11-01, this worktree): 22 pure contract tests passed;
+owned SQL authority and market tests each passed; five existing galaxy library
+tests and the allocated-footprint hardlink/symlink test passed. Four PostgreSQL
+contract tests are ignored by default; authority/market were explicitly run and
+spatial has its separately retained diagnostic transcript. The historical physical
+prototype was not rerun as a final-schema proof. Clippy passed with `-D warnings`;
+`cargo fmt --all` and `git diff --check` passed. Commands/results are in the evidence
+directory. Fresh shared-volume availability was 231,200,000 KiB; this is free space,
+not remaining allowance under the fixed ceiling, and must be refreshed for loads.

@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+edda-galaxy-contract = { path = "../edda-galaxy-contract" }
 edda-pg-session = { path = "../edda-pg-session" }
 flate2 = "1"
 anyhow.workspace = true

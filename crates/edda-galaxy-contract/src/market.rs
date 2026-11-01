@@ -1,0 +1,293 @@
+//! One market observation model and reconciliation path for every source.
+use crate::{
+	Fact, MARKET_MAX_AGE_SECONDS, SystemAddress, SystemKey, World, normalized_time, semantic_hash,
+};
+use anyhow::{Result, ensure};
+use chrono::{DateTime, TimeDelta};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// Existing application query, after explicit/confirmed centre resolution.
+/// No origin, source-visibility or alternate-pool selector exists.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommodityQuery {
+	pub commodity: String,
+	pub center_ly: [f64; 3],
+	pub radius_ly: f64,
+	pub limit: u32,
+	pub min_stock: u64,
+	pub max_age_seconds: Option<u64>,
+	pub include_carriers: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketKey {
+	pub world: World,
+	pub market_id: SystemAddress,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommodityValues {
+	pub stock: Option<u64>,
+	pub demand: Option<u64>,
+	pub buy_price: Option<u64>,
+	pub sell_price: Option<u64>,
+	/// Source-namespaced unsupported market fields; this is market lifecycle data.
+	pub extensions: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommoditySnapshot {
+	/// An explicitly supplied complete commodity list. Empty is authoritative.
+	/// Missing/null source lists produce no snapshot, rather than an empty map.
+	pub commodities: BTreeMap<String, CommodityValues>,
+	pub extensions: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketObservation {
+	pub key: MarketKey,
+	pub location: SystemKey,
+	pub station_name: Option<String>,
+	pub snapshot: Fact<CommoditySnapshot>,
+}
+
+/// Dump shipyard/outfitting snapshots are kept outside regional chunks too.
+/// V1 retains their source-specific payloads without inventing a shared module
+/// registry or adding another commodity-query path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuxiliaryMarketKind {
+	Shipyard,
+	Outfitting,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuxiliaryMarketObservation {
+	pub key: MarketKey,
+	pub kind: AuxiliaryMarketKind,
+	pub location: SystemKey,
+	pub snapshot: Fact<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+	tag = "kind",
+	content = "observation",
+	rename_all = "snake_case",
+	deny_unknown_fields
+)]
+pub enum CommerceObservation {
+	Commodity(MarketObservation),
+	Auxiliary(AuxiliaryMarketObservation),
+	Context(MarketContext),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketContext {
+	pub key: MarketKey,
+	pub name: Option<Fact<String>>,
+	pub station_type: Option<Fact<String>>,
+	pub carrier_docking_access: Option<Fact<String>>,
+	pub location: Option<Fact<SystemKey>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketHead {
+	pub key: MarketKey,
+	pub observed_at: String,
+	pub digest: String,
+	pub payload: Option<MarketObservation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketPosition {
+	pub key: MarketKey,
+	pub location: Fact<SystemKey>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarketDisposition {
+	Applied,
+	Equivalent,
+	Older,
+	Expired,
+	Future,
+	UnknownTime,
+	EvictedReplay,
+}
+
+/// Persist this monotonic retention clock before deleting ordering markers.
+/// Backward wall-clock movement must not make previously expired data eligible.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketClock {
+	pub high_water: String,
+}
+impl MarketClock {
+	pub fn validate(&self) -> Result<()> {
+		ensure!(
+			normalized_time(Some(&self.high_water))?.as_deref() == Some(self.high_water.as_str()),
+			"noncanonical market retention clock"
+		);
+		Ok(())
+	}
+	pub fn new(now: &str) -> Result<Self> {
+		Ok(Self {
+			high_water: normalized_time(Some(now))?.unwrap(),
+		})
+	}
+	pub fn advance(&mut self, now: &str) -> Result<()> {
+		self.validate()?;
+		let now = normalized_time(Some(now))?.unwrap();
+		self.high_water = self.high_water.clone().max(now);
+		Ok(())
+	}
+	fn eligible(&self, observed: &str) -> Result<MarketDisposition> {
+		self.validate()?;
+		let now = DateTime::parse_from_rfc3339(&self.high_water)?;
+		let observed = DateTime::parse_from_rfc3339(observed)?;
+		Ok(if observed > now {
+			MarketDisposition::Future
+		} else if observed <= now - TimeDelta::seconds(MARKET_MAX_AGE_SECONDS) {
+			MarketDisposition::Expired
+		} else {
+			MarketDisposition::Applied
+		})
+	}
+}
+
+impl MarketHead {
+	pub fn validate(&self) -> Result<()> {
+		ensure!(
+			normalized_time(Some(&self.observed_at))?.as_deref() == Some(self.observed_at.as_str()),
+			"noncanonical market ordering time"
+		);
+		ensure!(
+			self.digest.len() == 64
+				&& self
+					.digest
+					.bytes()
+					.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+			"invalid market ordering hash"
+		);
+		if let Some(payload) = &self.payload {
+			payload.snapshot.validate()?;
+			ensure!(
+				payload.key == self.key
+					&& payload.location.world == self.key.world
+					&& payload.snapshot.observed_at.as_deref() == Some(self.observed_at.as_str()),
+				"market head/payload identity mismatch"
+			);
+			ensure!(
+				semantic_hash(&(
+					payload.location,
+					&payload.station_name,
+					&payload.snapshot.value
+				))? == self.digest,
+				"market head/payload hash mismatch"
+			);
+		}
+		Ok(())
+	}
+	/// Historical payload insertion/deduplication is separate from this current
+	/// head reducer. The database backend must apply this before stock/limit tests.
+	pub fn reconcile(
+		current: Option<Self>,
+		mut incoming: MarketObservation,
+		clock: &MarketClock,
+	) -> Result<(Option<Self>, MarketDisposition)> {
+		incoming.snapshot.validate()?;
+		ensure!(
+			incoming.location.world == incoming.key.world,
+			"cross-world market location"
+		);
+		if let Some(head) = &current {
+			head.validate()?;
+			ensure!(head.key == incoming.key, "market identity mismatch");
+		}
+		let Some(time) = normalized_time(incoming.snapshot.observed_at.as_deref())? else {
+			return Ok((current, MarketDisposition::UnknownTime));
+		};
+		let eligible = clock.eligible(&time)?;
+		if eligible != MarketDisposition::Applied {
+			return Ok((current, eligible));
+		}
+		incoming.snapshot.observed_at = Some(time.clone());
+		let digest = semantic_hash(&(
+			incoming.location,
+			&incoming.station_name,
+			&incoming.snapshot.value,
+		))?;
+		if let Some(mut head) = current {
+			let rank = (&time, &digest).cmp(&(&head.observed_at, &head.digest));
+			if rank.is_lt() {
+				return Ok((Some(head), MarketDisposition::Older));
+			}
+			if rank.is_eq() {
+				if let Some(existing) = &mut head.payload {
+					existing.snapshot.support.extend(incoming.snapshot.support);
+					existing.snapshot.validate()?;
+					return Ok((Some(head), MarketDisposition::Equivalent));
+				}
+				return Ok((Some(head), MarketDisposition::EvictedReplay));
+			}
+		}
+		Ok((
+			Some(Self {
+				key: incoming.key,
+				observed_at: time,
+				digest,
+				payload: Some(incoming),
+			}),
+			MarketDisposition::Applied,
+		))
+	}
+	pub fn current(&self, clock: &MarketClock) -> Result<Option<&MarketObservation>> {
+		self.validate()?;
+		if clock.eligible(&self.observed_at)? != MarketDisposition::Applied {
+			return Ok(None);
+		}
+		Ok(self.payload.as_ref())
+	}
+	pub fn current_at_position(
+		&self,
+		clock: &MarketClock,
+		position: &MarketPosition,
+	) -> Result<Option<&MarketObservation>> {
+		position.location.validate()?;
+		ensure!(
+			position.key == self.key && position.location.value.world == self.key.world,
+			"market position identity mismatch"
+		);
+		let Some(payload) = self.current(clock)? else {
+			return Ok(None);
+		};
+		if payload.location != position.location.value {
+			return Ok(None);
+		}
+		if let Some(time) = normalized_time(position.location.observed_at.as_deref())?
+			&& time > self.observed_at
+		{
+			return Ok(None);
+		}
+		Ok(Some(payload))
+	}
+	pub fn evict_payload(&mut self) {
+		self.payload = None;
+	}
+	pub fn marker_can_expire(&self, clock: &MarketClock) -> Result<bool> {
+		self.validate()?;
+		Ok(clock.eligible(&self.observed_at)? == MarketDisposition::Expired)
+	}
+}

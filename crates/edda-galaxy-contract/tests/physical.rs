@@ -108,7 +108,7 @@ async fn measure() -> Result<()> {
 			let indexes: Vec<Value> = sqlx::query_scalar("SELECT jsonb_build_object('index',c.relname,'bytes',pg_relation_size(c.oid)) FROM pg_class c JOIN pg_namespace ns ON ns.oid=c.relnamespace WHERE ns.nspname='contract_measurement' AND c.relkind='i' ORDER BY c.relname").fetch_all(&mut db).await?;
 			println!(
 				"{}",
-				json!({"prototype_schema_not_accepted":true,"synthetic_only":true,"records":n+1,"commodities_per_snapshot":366,"replacement_snapshots":10,"source_json_bytes":source_bytes,"seconds":started.elapsed().as_secs_f64(),"wal_generated_bytes":wal,"cluster_allocated_bytes":pg.footprint_bytes()?,"relations":relations,"indexes":indexes,"server_version":version,"toast_settings":{"compression":compression.0,"storage":compression.1},"excludes":["real distribution","all canonical detail tables","authorization/retention implementation","existing private latest/history files","production WAL retention and backup overlap"]})
+				json!({"prototype_schema_not_accepted":true,"synthetic_only":true,"records":n+1,"commodities_per_snapshot":366,"replacement_snapshots":10,"source_json_bytes":source_bytes,"seconds":started.elapsed().as_secs_f64(),"wal_generated_bytes":wal,"cluster_logical_file_bytes":pg.footprint_bytes()?,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?,"relations":relations,"indexes":indexes,"server_version":version,"toast_settings":{"compression":compression.0,"storage":compression.1},"excludes":["real distribution","all canonical detail tables","authorization/retention implementation","existing private latest/history files","production WAL retention and backup overlap"]})
 			);
 		}
 	}
@@ -128,7 +128,7 @@ async fn measure() -> Result<()> {
 	pg.assert_storage_bound()?;
 	println!(
 		"{}",
-		json!({"prototype_schema_not_accepted":true,"synthetic_only":true,"stage":"fixture_directory_reindex","records":1000,"before_index_bytes":before,"after_index_bytes":after,"cluster_allocated_bytes":pg.footprint_bytes()?,"note":"Collinear insertion-history diagnostic only; neither result is a galaxy-scale estimate."})
+		json!({"prototype_schema_not_accepted":true,"synthetic_only":true,"stage":"fixture_directory_reindex","records":1000,"before_index_bytes":before,"after_index_bytes":after,"cluster_logical_file_bytes":pg.footprint_bytes()?,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?,"note":"Collinear insertion-history diagnostic only; neither result is a galaxy-scale estimate."})
 	);
 	// The owned database and cluster are disposed; no source or live SQL touched.
 	db.close().await?;

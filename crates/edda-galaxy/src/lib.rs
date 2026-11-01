@@ -17,16 +17,7 @@ pub struct IngestReport {
 	pub duplicate: bool,
 	pub ignored: bool,
 }
-#[derive(Debug, Serialize, Deserialize)]
-pub struct CommodityQuery {
-	pub commodity: String,
-	pub center_ly: [f64; 3],
-	pub radius_ly: f64,
-	pub limit: u32,
-	pub min_stock: u64,
-	pub max_age_seconds: Option<u64>,
-	pub include_carriers: bool,
-}
+pub use edda_galaxy_contract::CommodityQuery;
 mod migration;
 pub use migration::{migrate, migrate_online};
 /// Explicit operator setup for standalone deployments. No credentials, role

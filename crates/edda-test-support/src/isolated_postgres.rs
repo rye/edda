@@ -315,11 +315,18 @@ impl IsolatedPostgres {
 		self.start_child().await
 	}
 	pub fn footprint_bytes(&self) -> Result<u64> {
-		bounded_tree_bytes(&self.root)
+		bounded_tree_bytes(&self.root, false)
+	}
+	/// Allocated 512-byte blocks, including directories and deduplicating inodes.
+	/// A sampled walk is not an atomic filesystem quota or peak measurement.
+	pub fn allocated_footprint_bytes(&self) -> Result<u64> {
+		bounded_tree_bytes(&self.root, true)
 	}
 	pub fn assert_storage_bound(&self) -> Result<()> {
 		ensure!(
-			self.footprint_bytes()? <= MAX_BYTES,
+			self.footprint_bytes()?
+				.max(self.allocated_footprint_bytes()?)
+				<= MAX_BYTES,
 			"owned PostgreSQL fixture exceeded 256 MiB footprint"
 		);
 		ensure!(
@@ -392,11 +399,27 @@ fn kill_group(child: &mut Child) {
 	let _ = child.kill();
 	let _ = child.wait();
 }
-fn bounded_tree_bytes(root: &Path) -> Result<u64> {
-	use std::os::unix::fs::FileTypeExt;
+fn bounded_tree_bytes(root: &Path, allocated: bool) -> Result<u64> {
+	use std::{
+		collections::BTreeSet,
+		os::unix::fs::{FileTypeExt, MetadataExt},
+	};
 	let mut dirs = vec![root.to_path_buf()];
 	let mut count = 0u32;
 	let mut bytes = 0u64;
+	let root_meta = root.symlink_metadata()?;
+	ensure!(
+		root_meta.is_dir() && !root_meta.file_type().is_symlink(),
+		"unexpected fixture root"
+	);
+	let mut seen = BTreeSet::new();
+	if allocated {
+		seen.insert((root_meta.dev(), root_meta.ino()));
+		bytes = root_meta
+			.blocks()
+			.checked_mul(512)
+			.context("owned cluster size overflow")?;
+	}
 	while let Some(dir) = dirs.pop() {
 		for e in fs::read_dir(dir)? {
 			let e = e?;
@@ -407,6 +430,15 @@ fn bounded_tree_bytes(root: &Path) -> Result<u64> {
 				!m.file_type().is_symlink(),
 				"owned cluster contains unexpected symlink"
 			);
+			if allocated && seen.insert((m.dev(), m.ino())) {
+				bytes = bytes
+					.checked_add(
+						m.blocks()
+							.checked_mul(512)
+							.context("owned cluster size overflow")?,
+					)
+					.context("owned cluster size overflow")?;
+			}
 			if m.is_dir() {
 				dirs.push(e.path());
 			} else if m.file_type().is_socket() {
@@ -416,14 +448,17 @@ fn bounded_tree_bytes(root: &Path) -> Result<u64> {
 				);
 			} else {
 				ensure!(m.is_file(), "unsupported owned cluster entry");
-				bytes = bytes
-					.checked_add(m.len())
-					.context("owned cluster size overflow")?;
+				if !allocated {
+					bytes = bytes
+						.checked_add(m.len())
+						.context("owned cluster size overflow")?;
+				}
 			}
 		}
 	}
 	Ok(bytes)
 }
+
 impl Drop for IsolatedPostgres {
 	fn drop(&mut self) {
 		if let Some(mut child) = self.child.take() {
@@ -451,5 +486,36 @@ impl Drop for IsolatedPostgres {
 		{
 			let _ = fs::remove_dir_all(&self.root);
 		}
+	}
+}
+
+#[cfg(test)]
+mod footprint_tests {
+	use super::*;
+	use std::os::unix::fs::{MetadataExt, symlink};
+	#[test]
+	fn allocation_counts_hardlinks_once_and_rejects_symlinks() -> Result<()> {
+		let root = std::env::temp_dir().join(format!("edda-footprint-{}", uuid::Uuid::new_v4()));
+		fs::DirBuilder::new().mode(0o700).create(&root)?;
+		struct Owned(PathBuf);
+		impl Drop for Owned {
+			fn drop(&mut self) {
+				let _ = fs::remove_dir_all(&self.0);
+			}
+		}
+		let _owned = Owned(root.clone());
+		let file = root.join("data");
+		fs::write(&file, b"fixture allocation")?;
+		fs::hard_link(&file, root.join("alias"))?;
+		let expected =
+			(root.symlink_metadata()?.blocks() + file.symlink_metadata()?.blocks()) * 512;
+		assert_eq!(bounded_tree_bytes(&root, true)?, expected);
+		assert_eq!(
+			bounded_tree_bytes(&root, false)?,
+			2 * b"fixture allocation".len() as u64
+		);
+		symlink(&file, root.join("unexpected-link"))?;
+		assert!(bounded_tree_bytes(&root, true).is_err());
+		Ok(())
 	}
 }

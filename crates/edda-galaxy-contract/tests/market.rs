@@ -6,6 +6,53 @@ mod common;
 use common::observation;
 
 #[test]
+fn auxiliary_kinds_share_the_same_clock_and_ordering_kernel() -> Result<()> {
+	let clock = MarketClock::new("2026-11-01T20:00:00Z")?;
+	assert_eq!(
+		clock.classify_observation(None)?,
+		MarketDisposition::UnknownTime
+	);
+	assert_eq!(
+		clock.classify_observation(Some("2026-10-02T20:00:00Z"))?,
+		MarketDisposition::Expired
+	);
+	assert_eq!(
+		clock.classify_observation(Some("2026-11-02T00:00:00Z"))?,
+		MarketDisposition::Future
+	);
+	let location = SystemKey {
+		world: World::Live,
+		address: SystemAddress::new(42),
+	};
+	for payload in [json!({"ships":[]}), json!({"modules":[]})] {
+		let digest = semantic_hash(&(location, payload))?;
+		assert!(
+			compare_observation_rank(
+				Some("2026-10-18T00:00:00Z"),
+				&digest,
+				Some("2026-11-01T00:00:00Z"),
+				&digest
+			)?
+			.is_gt()
+		);
+		assert!(
+			compare_observation_rank(
+				Some("2026-11-01T00:00:00Z"),
+				&digest,
+				Some("2026-11-01T01:00:00+01:00"),
+				&digest
+			)?
+			.is_eq()
+		);
+		assert!(
+			compare_observation_rank(Some("2026-11-01T00:00:00Z"), &digest, None, &digest)?.is_lt()
+		);
+	}
+	assert!(compare_observation_rank(None, "invalid", None, &"a".repeat(64)).is_err());
+	Ok(())
+}
+
+#[test]
 fn commodity_query_has_no_source_or_pool_selector() -> Result<()> {
 	let mut query = json!({"commodity":"gold","center_ly":[0,0,0],"radius_ly":100,"limit":20,"min_stock":1,"max_age_seconds":null,"include_carriers":true});
 	serde_json::from_value::<CommodityQuery>(query.clone())?;

@@ -230,6 +230,28 @@ pub fn semantic_hash(value: &impl Serialize) -> Result<String> {
 	))
 }
 
+/// Compare the incoming observation with the current observation. Callers must
+/// first pin identity/world/kind; this is only the shared time/hash ordering.
+/// Unknown time ranks below known time. Equal rank retains supporting witnesses.
+pub fn compare_observation_rank(
+	current_time: Option<&str>,
+	current_digest: &str,
+	incoming_time: Option<&str>,
+	incoming_digest: &str,
+) -> Result<std::cmp::Ordering> {
+	for digest in [current_digest, incoming_digest] {
+		ensure!(
+			digest.len() == 64
+				&& digest
+					.bytes()
+					.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+			"invalid observation digest"
+		);
+	}
+	Ok((normalized_time(incoming_time)?, incoming_digest)
+		.cmp(&(normalized_time(current_time)?, current_digest)))
+}
+
 impl<T: Serialize + Clone> Fact<T> {
 	/// Retain support for the winning (normalized instant, value hash) only.
 	/// A newer observation replaces older support even when its value is equal;
@@ -241,16 +263,20 @@ impl<T: Serialize + Clone> Fact<T> {
 		if serde_json::to_value(&incoming.value)?.is_null() {
 			return Ok(());
 		}
-		let current_time = normalized_time(self.observed_at.as_deref())?;
-		let incoming_time = normalized_time(incoming.observed_at.as_deref())?;
 		let current_hash = semantic_hash(&self.value)?;
 		let incoming_hash = semantic_hash(&incoming.value)?;
-		let mut next = if (&incoming_time, &incoming_hash) > (&current_time, &current_hash) {
+		let rank = compare_observation_rank(
+			self.observed_at.as_deref(),
+			&current_hash,
+			incoming.observed_at.as_deref(),
+			&incoming_hash,
+		)?;
+		let mut next = if rank.is_gt() {
 			incoming.clone()
 		} else {
 			self.clone()
 		};
-		if (current_time, current_hash) == (incoming_time, incoming_hash) {
+		if rank.is_eq() {
 			next.support.extend(self.support.clone());
 			next.support.extend(incoming.support.clone());
 		}

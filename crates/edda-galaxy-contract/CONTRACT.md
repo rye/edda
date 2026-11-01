@@ -391,3 +391,14 @@ tiered evidence augments retained detail resolution and does not fabricate catal
 coverage or pagination generations. Material search retains generation checks and
 never triggers downloads. Any changed resolution ordering needs a lead contract
 revision and equivalence fixtures before parallel work consumes it.
+
+Market physical Value encoding follows the same source-json-v1 convention as
+focused detail extensions. Each commodity-root/per-commodity source namespace Value
+is physically wrapped as {encoding:source-json-v1,value:serialized-original-JSON};
+typed commodity fields remain directly queryable. Auxiliary source-specific Values
+use that wrapper as a whole. Decode before semantic hashing/reconciliation/history
+or query responses. Logical and encoded byte caps both apply; no hidden market
+copy enters details. MarketClock::classify_observation and
+compare_observation_rank are the shared age/rank kernel for all snapshot kinds;
+callers bind world/market/kind before comparison. Receipt clocks preserve known
+source capture/reception evidence and never establish stock freshness.

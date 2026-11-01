@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
 use fs2::FileExt;
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -17,6 +17,14 @@ pub fn atomic<T: Serialize>(p: &Path, value: &T) -> Result<()> {
 	let mut f = File::create(&tmp)?;
 	serde_json::to_writer(&mut f, value)?;
 	f.write_all(b"\n")?;
+	f.sync_all()?;
+	fs::rename(tmp, p)?;
+	sync_dir(p.parent().unwrap())
+}
+pub fn atomic_raw(p: &Path, bytes: &[u8]) -> Result<()> {
+	let tmp = p.with_extension("tmp");
+	let mut f = File::create(&tmp)?;
+	f.write_all(bytes)?;
 	f.sync_all()?;
 	fs::rename(tmp, p)?;
 	sync_dir(p.parent().unwrap())
@@ -63,77 +71,7 @@ pub fn ack(root: &Path) -> Result<u64> {
 	let p = root.join("ack.json");
 	if p.exists() { load(&p) } else { Ok(0) }
 }
-pub struct Queue {
-	root: PathBuf,
-	next: u64,
-	bytes: u64,
-	max: u64,
-	reserve: u64,
-	_lock: File,
-}
-impl Queue {
-	pub fn open(root: &Path, max: u64, reserve: u64) -> Result<Self> {
-		let guard = lock(root, "capture.lock")?;
-		let rows = records(root)?;
-		let next = rows
-			.last()
-			.map(|r| r.0)
-			.unwrap_or(0)
-			.max(ack(root)?)
-			.checked_add(1)
-			.ok_or_else(|| anyhow::anyhow!("sequence overflow"))?;
-		let bytes = rows.iter().try_fold(0u64, |n, (_, p)| {
-			Ok::<_, anyhow::Error>(n + p.metadata()?.len())
-		})?;
-		Ok(Self {
-			root: root.into(),
-			next,
-			bytes,
-			max,
-			reserve,
-			_lock: guard,
-		})
-	}
-	pub fn push(&mut self, value: &serde_json::Value) -> Result<u64> {
-		let data = serde_json::to_vec(value)?;
-		let record_bytes = u64::try_from(data.len())?
-			.checked_add(1)
-			.context("queue size overflow")?;
-		let mut next_bytes = self
-			.bytes
-			.checked_add(record_bytes)
-			.context("queue size overflow")?;
-		// Recount after cleanup; no silent eviction under pressure.
-		if next_bytes > self.max {
-			self.bytes = records(&self.root)?.iter().try_fold(0u64, |n, (_, p)| {
-				Ok::<_, anyhow::Error>(n + p.metadata()?.len())
-			})?;
-			next_bytes = self
-				.bytes
-				.checked_add(record_bytes)
-				.context("queue size overflow")?;
-		}
-		ensure!(
-			next_bytes <= self.max,
-			"LOSS RISK: queue quota reached; capture stopped"
-		);
-		ensure!(
-			fs2::available_space(&self.root)?
-				>= self
-					.reserve
-					.saturating_add(data.len() as u64)
-					.saturating_add(1),
-			"LOSS RISK: free disk reserve reached; capture stopped"
-		);
-		let id = self.next;
-		let p = self.root.join("queue").join(format!("{id:020}.json"));
-		ensure!(!p.exists(), "queue collision");
-		atomic(&p, value)?;
-		self.bytes = next_bytes;
-		self.next += 1;
-		Ok(id)
-	}
-}
+pub use crate::spool::{Queue, Reader};
 
 #[cfg(test)]
 mod tests {
@@ -141,14 +79,14 @@ mod tests {
 	#[test]
 	fn durable_reopen_ack_and_quota() -> Result<()> {
 		let d = tempfile::tempdir()?;
-		fs::create_dir(d.path().join("queue"))?;
+		crate::spool::initialize(d.path())?;
 		{
 			let mut q = Queue::open(d.path(), 100, 0)?;
 			assert_eq!(q.push(&serde_json::json!({"x":1}))?, 1);
 			assert!(Queue::open(d.path(), 100, 0).is_err());
 		}
 		atomic(&d.path().join("ack.json"), &1u64)?;
-		fs::remove_file(&records(d.path())?[0].1)?;
+		Reader::open(d.path())?.cleanup(d.path(), 1, 0, 100, true)?;
 		let mut q = Queue::open(d.path(), 10, 0)?;
 		assert_eq!(q.push(&serde_json::json!({"x":2}))?, 2);
 		assert!(q.push(&serde_json::json!({"x":3})).is_err());

@@ -1,0 +1,475 @@
+//! Durable indexed capture spool. SQLite WAL/FULL commits replace per-message
+//! files; source payloads and sequence numbers survive migration unchanged.
+use crate::storage;
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+	fs,
+	path::{Path, PathBuf},
+	time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+const APPLICATION_ID: i64 = 1162105138;
+const SCHEMA: &str = include_str!("spool.sql");
+const FENCE: &[u8] = b"EDDN queue format 2: messages are in queue.sqlite. This file prevents legacy binaries from recreating the flat-file queue.\n";
+
+pub fn exists(root: &Path) -> bool {
+	root.join("queue.sqlite").is_file()
+		|| root.join("queue").is_dir()
+		|| root.join("queue-migration.json").is_file()
+}
+fn ready(root: &Path) -> Result<()> {
+	let marker = root.join("queue-migration.json");
+	if marker.exists() {
+		let state: Value = storage::load(&marker)?;
+		ensure!(
+			state["phase"] == "complete",
+			"queue conversion is incomplete; resume scripts/galaxy-queue-migrate.py"
+		);
+		ensure!(
+			root.join("queue.sqlite").is_file(),
+			"completed queue database unavailable; refusing empty replacement"
+		);
+	}
+	Ok(())
+}
+fn connection(path: &Path, create: bool) -> Result<Connection> {
+	if path.exists() {
+		ensure!(
+			!fs::symlink_metadata(path)?.file_type().is_symlink(),
+			"queue database must not be a symlink"
+		);
+	}
+	let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+		| OpenFlags::SQLITE_OPEN_NO_MUTEX
+		| OpenFlags::SQLITE_OPEN_NOFOLLOW;
+	if create {
+		flags |= OpenFlags::SQLITE_OPEN_CREATE;
+	}
+	// macOS /var is itself a symlink. Resolve trusted parents while keeping
+	// NOFOLLOW protection for the database file itself.
+	let path = fs::canonicalize(path.parent().context("queue parent missing")?)?
+		.join(path.file_name().context("queue filename missing")?);
+	let db = Connection::open_with_flags(path, flags)?;
+	db.busy_timeout(Duration::from_secs(30))?;
+	db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON; PRAGMA wal_autocheckpoint=1000;")?;
+	if !create {
+		let app: i64 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
+		let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+		ensure!(
+			app == APPLICATION_ID && version == 2,
+			"unknown queue database format"
+		);
+	}
+	Ok(db)
+}
+pub fn initialize(root: &Path) -> Result<()> {
+	ready(root)?;
+	ensure!(
+		!root.join("queue").is_dir(),
+		"legacy queue requires scripts/galaxy-queue-migrate.py before capture"
+	);
+	if root.join("queue.sqlite").exists() {
+		if !root.join("queue").exists() {
+			storage::atomic_raw(&root.join("queue"), FENCE)?;
+		}
+		return Ok(());
+	}
+	ensure!(
+		!root.join("queue").exists(),
+		"unknown queue fence without database"
+	);
+	let db = connection(&root.join("queue.sqlite"), true)?;
+	db.execute_batch(SCHEMA)?;
+	let next = storage::ack(root)?
+		.checked_add(1)
+		.context("queue sequence overflow")?;
+	db.execute(
+		"UPDATE queue_meta SET next_sequence=?1",
+		[i64::try_from(next)?],
+	)?;
+	drop(db);
+	storage::atomic_raw(&root.join("queue"), FENCE)
+}
+
+pub struct Queue {
+	root: PathBuf,
+	db: Connection,
+	max: u64,
+	reserve: u64,
+	_lock: fs::File,
+}
+impl Queue {
+	pub fn open(root: &Path, max: u64, reserve: u64) -> Result<Self> {
+		let guard = storage::lock(root, "capture.lock")?;
+		ready(root)?;
+		ensure!(
+			!root.join("queue").is_dir(),
+			"legacy queue requires scripts/galaxy-queue-migrate.py before capture"
+		);
+		let db = connection(&root.join("queue.sqlite"), false)?;
+		Ok(Self {
+			root: root.into(),
+			db,
+			max,
+			reserve,
+			_lock: guard,
+		})
+	}
+	pub fn push(&mut self, value: &Value) -> Result<u64> {
+		let mut payload = serde_json::to_vec(value)?;
+		payload.push(b'\n');
+		ensure!(
+			fs2::available_space(&self.root)? >= self.reserve.saturating_add(payload.len() as u64),
+			"LOSS RISK: free disk reserve reached; capture stopped"
+		);
+		let tx = self
+			.db
+			.transaction_with_behavior(TransactionBehavior::Immediate)?;
+		let (seq, bytes): (i64, i64) = tx.query_row(
+			"SELECT next_sequence, logical_bytes FROM queue_meta WHERE id=1",
+			[],
+			|r| Ok((r.get(0)?, r.get(1)?)),
+		)?;
+		ensure!(
+			(bytes as u64)
+				.checked_add(payload.len() as u64)
+				.is_some_and(|n| n <= self.max),
+			"LOSS RISK: queue quota reached; capture stopped"
+		);
+		let next = seq.checked_add(1).context("queue sequence overflow")?;
+		let checksum = Sha256::digest(&payload).to_vec();
+		let captured_at = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?;
+		tx.execute(
+			"INSERT INTO messages VALUES(?1,?2,?3,?4)",
+			params![seq, payload, checksum, captured_at],
+		)?;
+		tx.execute("UPDATE queue_meta SET next_sequence=?1 WHERE id=1", [next])?;
+		tx.commit()?;
+		Ok(seq as u64)
+	}
+}
+
+pub enum Reader {
+	Sqlite(Connection),
+	Legacy(PathBuf),
+}
+impl Reader {
+	pub fn open(root: &Path) -> Result<Self> {
+		ready(root)?;
+		if root.join("queue.sqlite").exists() {
+			ensure!(
+				!root.join("queue").is_dir(),
+				"ambiguous legacy and SQLite queues; capture remains stopped"
+			);
+			Ok(Self::Sqlite(connection(&root.join("queue.sqlite"), false)?))
+		} else {
+			ensure!(root.join("queue").is_dir(), "queue unavailable; run init");
+			Ok(Self::Legacy(root.into()))
+		}
+	}
+	pub fn contains(&self, seq: u64) -> Result<bool> {
+		match self {
+			Self::Sqlite(db) => Ok(db
+				.query_row(
+					"SELECT 1 FROM messages WHERE sequence=?1",
+					[i64::try_from(seq)?],
+					|_| Ok(()),
+				)
+				.optional()?
+				.is_some()),
+			Self::Legacy(root) => Ok(root.join("queue").join(format!("{seq:020}.json")).is_file()),
+		}
+	}
+	pub fn latest(&self) -> Result<u64> {
+		match self {
+			Self::Sqlite(db) => Ok(db.query_row(
+				"SELECT coalesce(max(sequence),0) FROM messages",
+				[],
+				|r| r.get::<_, i64>(0),
+			)? as u64),
+			Self::Legacy(root) => Ok(storage::records(root)?.last().map_or(0, |r| r.0)),
+		}
+	}
+	pub fn raw(&self, seq: u64) -> Result<Vec<u8>> {
+		match self {
+			Self::Sqlite(db) => {
+				let (payload, hash): (Vec<u8>, Vec<u8>) = db
+					.query_row(
+						"SELECT payload,sha256 FROM messages WHERE sequence=?1",
+						[i64::try_from(seq)?],
+						|r| Ok((r.get(0)?, r.get(1)?)),
+					)
+					.with_context(|| format!("queue sequence gap at {seq}"))?;
+				ensure!(
+					Sha256::digest(&payload).as_slice() == hash,
+					"queue payload checksum mismatch at {seq}"
+				);
+				Ok(payload)
+			}
+			Self::Legacy(root) => Ok(fs::read(
+				root.join("queue").join(format!("{seq:020}.json")),
+			)?),
+		}
+	}
+	pub fn quarantine(&self, root: &Path, seq: u64, raw: &[u8], report: &Value) -> Result<()> {
+		match self {
+			Self::Sqlite(db) => {
+				let changed=db.execute("INSERT INTO quarantine VALUES(?1,?2,?3,?4) ON CONFLICT(sequence) DO UPDATE SET error_json=excluded.error_json WHERE quarantine.sha256=excluded.sha256", params![i64::try_from(seq)?,raw,Sha256::digest(raw).to_vec(),serde_json::to_string(report)?])?;
+				ensure!(changed == 1, "quarantine payload identity conflict");
+			}
+			Self::Legacy(_) => {
+				fs::create_dir_all(root.join("quarantine"))?;
+				let path = root.join("quarantine").join(format!("{seq:020}.json"));
+				storage::atomic_raw(&path, raw)?;
+				storage::atomic(&path.with_extension("error.json"), report)?;
+			}
+		}
+		Ok(())
+	}
+	pub fn summary(&self, ack: u64) -> Result<Value> {
+		match self {
+			Self::Sqlite(db) => {
+				let (count, bytes): (i64, i64) = db.query_row(
+					"SELECT record_count,logical_bytes FROM queue_meta WHERE id=1",
+					[],
+					|r| Ok((r.get(0)?, r.get(1)?)),
+				)?;
+				let pending: i64 = db.query_row(
+					"SELECT count(*) FROM messages WHERE sequence>?1",
+					[i64::try_from(ack)?],
+					|r| r.get(0),
+				)?;
+				let quarantined: i64 =
+					db.query_row("SELECT count(*) FROM quarantine", [], |r| r.get(0))?;
+				Ok(
+					serde_json::json!({"format":"sqlite-wal-v2","queue_records":count,"queue_bytes":bytes,"ack":ack,"pending":pending,"quarantine_records":quarantined}),
+				)
+			}
+			Self::Legacy(root) => {
+				let rows = storage::records(root)?;
+				let bytes: u64 = rows
+					.iter()
+					.map(|(_, p)| p.metadata().map(|m| m.len()))
+					.collect::<std::io::Result<Vec<_>>>()?
+					.into_iter()
+					.sum();
+				Ok(
+					serde_json::json!({"format":"legacy-files","queue_records":rows.len(),"queue_bytes":bytes,"ack":ack,"pending":rows.iter().filter(|r|r.0>ack).count()}),
+				)
+			}
+		}
+	}
+	pub fn pending_schemas(&self, ack: u64, limit: usize) -> Result<Vec<String>> {
+		fn schema(raw: &[u8]) -> String {
+			serde_json::from_slice::<Value>(raw)
+				.ok()
+				.and_then(|v| v["$schemaRef"].as_str().map(str::to_owned))
+				.unwrap_or_else(|| "malformed/missing".into())
+		}
+		match self {
+			Self::Sqlite(db) => Ok(db
+				.prepare(
+					"SELECT payload FROM messages WHERE sequence>?1 ORDER BY sequence LIMIT ?2",
+				)?
+				.query_map(params![i64::try_from(ack)?, i64::try_from(limit)?], |r| {
+					r.get::<_, Vec<u8>>(0).map(|raw| schema(&raw))
+				})?
+				.collect::<rusqlite::Result<Vec<_>>>()?),
+			Self::Legacy(root) => storage::records(root)?
+				.into_iter()
+				.filter(|r| r.0 > ack)
+				.take(limit)
+				.map(|(_, p)| Ok(schema(&fs::read(p)?)))
+				.collect(),
+		}
+	}
+	pub fn cleanup(
+		&mut self,
+		root: &Path,
+		ack: u64,
+		older_than: u64,
+		limit: usize,
+		apply: bool,
+	) -> Result<usize> {
+		let now = SystemTime::now();
+		match self {
+			Self::Sqlite(db) => {
+				let seconds = now.duration_since(UNIX_EPOCH)?.as_secs();
+				let Some(before) = seconds.checked_sub(older_than) else {
+					return Ok(0);
+				};
+				let mut stmt = db.prepare("SELECT sequence FROM messages WHERE sequence<=?1 AND captured_at<=?2 ORDER BY sequence LIMIT ?3")?;
+				let ids = stmt
+					.query_map(
+						params![
+							i64::try_from(ack)?,
+							i64::try_from(before)?,
+							i64::try_from(limit)?
+						],
+						|r| r.get::<_, i64>(0),
+					)?
+					.collect::<rusqlite::Result<Vec<_>>>()?;
+				drop(stmt);
+				if apply {
+					for chunk in ids.chunks(1000) {
+						let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+						for id in chunk {
+							tx.execute("DELETE FROM messages WHERE sequence=?1", [id])?;
+						}
+						tx.commit()?;
+					}
+				}
+				Ok(ids.len())
+			}
+			Self::Legacy(_) => {
+				let mut count = 0;
+				for (seq, path) in storage::records(root)?
+					.into_iter()
+					.filter(|r| r.0 <= ack)
+					.take(limit)
+				{
+					if !storage::old_enough(&path, older_than, now)? {
+						continue;
+					}
+					ensure!(seq <= ack, "cleanup boundary");
+					if apply {
+						fs::remove_file(path)?;
+					}
+					count += 1;
+				}
+				if apply {
+					storage::sync_dir(&root.join("queue"))?;
+				}
+				Ok(count)
+			}
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use serde_json::json;
+
+	#[test]
+	fn committed_rows_are_visible_and_files_do_not_grow_per_message() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		initialize(d.path())?;
+		let mut capture = Queue::open(d.path(), 1_000_000, 0)?;
+		let reader = Reader::open(d.path())?;
+		for n in 1..=250 {
+			assert_eq!(capture.push(&json!({"n":n,"id":u64::MAX}))?, n);
+		}
+		assert_eq!(reader.latest()?, 250);
+		assert_eq!(
+			serde_json::from_slice::<Value>(&reader.raw(250)?)?["id"],
+			json!(u64::MAX)
+		);
+		assert!(d.path().join("queue").is_file());
+		assert!(fs::read_dir(d.path())?.count() <= 5);
+		if let Reader::Sqlite(db) = &reader {
+			assert_eq!(
+				db.pragma_query_value(None, "synchronous", |r| r.get::<_, i64>(0))?,
+				2
+			);
+			assert_eq!(
+				db.pragma_query_value(None, "journal_mode", |r| r.get::<_, String>(0))?,
+				"wal"
+			);
+			#[cfg(target_os = "macos")]
+			assert_eq!(
+				db.pragma_query_value(None, "fullfsync", |r| r.get::<_, i64>(0))?,
+				1
+			);
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn cleanup_preserves_future_unacked_and_quarantined_data_without_reusing_ids() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		initialize(d.path())?;
+		let mut q = Queue::open(d.path(), 1000, 0)?;
+		for _ in 0..3 {
+			q.push(&json!({"x":1}))?;
+		}
+		let mut reader = Reader::open(d.path())?;
+		reader.quarantine(d.path(), 1, &reader.raw(1)?, &json!({"error":"fixture"}))?;
+		if let Reader::Sqlite(db) = &reader {
+			db.execute(
+				"UPDATE messages SET captured_at=captured_at+100000 WHERE sequence=2",
+				[],
+			)?;
+		}
+		assert_eq!(reader.cleanup(d.path(), 2, 0, 100, true)?, 1);
+		assert!(!reader.contains(1)?);
+		assert!(reader.contains(2)?);
+		assert!(reader.contains(3)?);
+		assert_eq!(reader.summary(2)?["quarantine_records"], 1);
+		assert_eq!(q.push(&json!({"x":2}))?, 4);
+		if let Reader::Sqlite(db) = &reader {
+			db.execute("UPDATE messages SET payload=X'00' WHERE sequence=3", [])?;
+		}
+		assert!(reader.raw(3).is_err());
+		Ok(())
+	}
+
+	#[test]
+	fn incomplete_conversion_fences_clients_and_real_converter_preserves_bytes() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		fs::create_dir(d.path().join("queue"))?;
+		storage::atomic(&d.path().join("ack.json"), &2u64)?;
+		let raw = b"{\"id\":18446744073709551615, \"untouched\": true}\n";
+		for n in 1..=4 {
+			fs::write(d.path().join("queue").join(format!("{n:020}.json")), raw)?;
+		}
+		assert!(Queue::open(d.path(), 10000, 0).is_err());
+		let tool =
+			Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/galaxy-queue-migrate.py");
+		let output = std::process::Command::new("python3")
+			.arg(&tool)
+			.args([
+				"--root",
+				d.path().to_str().unwrap(),
+				"--apply",
+				"--reserve-bytes",
+				"0",
+				"--keep-originals",
+			])
+			.output()?;
+		ensure!(
+			output.status.success(),
+			"converter failed: {}",
+			String::from_utf8_lossy(&output.stderr)
+		);
+		assert!(Reader::open(d.path()).is_err());
+		assert!(Queue::open(d.path(), 10000, 0).is_err());
+		let output = std::process::Command::new("python3")
+			.arg(tool)
+			.args([
+				"--root",
+				d.path().to_str().unwrap(),
+				"--apply",
+				"--reserve-bytes",
+				"0",
+			])
+			.output()?;
+		ensure!(
+			output.status.success(),
+			"converter failed: {}",
+			String::from_utf8_lossy(&output.stderr)
+		);
+		let reader = Reader::open(d.path())?;
+		assert_eq!(reader.raw(4)?, raw);
+		assert_eq!(storage::ack(d.path())?, 2);
+		assert_eq!(reader.summary(2)?["pending"], 2);
+		assert_eq!(
+			Queue::open(d.path(), 10000, 0)?.push(&json!({"next":true}))?,
+			5
+		);
+		Ok(())
+	}
+}

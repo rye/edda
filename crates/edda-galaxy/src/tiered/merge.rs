@@ -68,14 +68,103 @@ pub(super) fn directory(
 	)?;
 	current.validate()
 }
-fn remap(stations: &mut [StationDetail], from: &BodyIdentity, to: &BodyIdentity) {
-	for station in stations {
-		if let Some(parent) = &mut station.parent_body
-			&& &parent.value == from
-		{
-			parent.value = to.clone();
-		}
+fn canonical_identity(
+	identity: &BodyIdentity,
+	aliases: &BTreeMap<SystemAddress, SystemAddress>,
+) -> BodyIdentity {
+	match identity {
+		BodyIdentity::BodyAddress(address) => aliases
+			.get(address)
+			.map(|id| BodyIdentity::GameBodyId(*id))
+			.unwrap_or_else(|| identity.clone()),
+		_ => identity.clone(),
 	}
+}
+const PARENT_NAMESPACE: &str = "edda.v1";
+const PARENT_FIELD: &str = "parentBodyEvidence";
+
+// Keep original relationship observations because a later alias witness can
+// make formerly conflicting values equivalent and change their tie ordering.
+// This focused lineage is bounded like other extension histories.
+pub(super) fn capture_parent(
+	station: &mut StationDetail,
+	aliases: &BTreeMap<SystemAddress, SystemAddress>,
+) -> Result<()> {
+	let Some(parent) = &station.parent_body else {
+		return Ok(());
+	};
+	let fields = station
+		.extensions
+		.entry(PARENT_NAMESPACE.into())
+		.or_default();
+	let observation = Fact {
+		value: serde_json::to_value(&parent.value)?,
+		observed_at: parent.observed_at.clone(),
+		support: parent.support.clone(),
+	};
+	if let Some(history) = fields.get_mut(PARENT_FIELD) {
+		let mut covered = BTreeSet::new();
+		for prior in &history.observations {
+			let identity: BodyIdentity = serde_json::from_value(prior.value.clone())?;
+			if canonical_identity(&identity, aliases) == canonical_identity(&parent.value, aliases)
+				&& normalized_time(prior.observed_at.as_deref())?
+					== normalized_time(parent.observed_at.as_deref())?
+			{
+				covered.extend(prior.support.clone());
+			}
+		}
+		if !parent.support.is_subset(&covered) {
+			history.observe(observation)?;
+		}
+	} else {
+		fields.insert(PARENT_FIELD.into(), observation.into());
+	}
+	Ok(())
+}
+fn resolve_parent(
+	station: &mut StationDetail,
+	aliases: &BTreeMap<SystemAddress, SystemAddress>,
+) -> Result<()> {
+	if let Some(history) = station
+		.extensions
+		.get(PARENT_NAMESPACE)
+		.and_then(|v| v.get(PARENT_FIELD))
+	{
+		let mut parent = None;
+		for observation in &history.observations {
+			let identity: BodyIdentity = serde_json::from_value(observation.value.clone())?;
+			optional(
+				&mut parent,
+				&Some(Fact {
+					value: canonical_identity(&identity, aliases),
+					observed_at: observation.observed_at.clone(),
+					support: observation.support.clone(),
+				}),
+			)?;
+		}
+		station.parent_body = parent;
+	}
+	Ok(())
+}
+fn merge_body(target: &mut BodyDetail, body: &BodyDetail) -> Result<()> {
+	ensure!(target.identity == body.identity, "body identity mismatch");
+	if let (Some(a), Some(b)) = (target.body_address, body.body_address) {
+		ensure!(a == b, "conflicting body address alias");
+	}
+	target.body_address = target.body_address.or(body.body_address);
+	target
+		.identity_support
+		.extend(body.identity_support.clone());
+	optional(&mut target.name, &body.name)?;
+	optional(&mut target.body_type, &body.body_type)?;
+	optional(&mut target.sub_type, &body.sub_type)?;
+	optional(&mut target.main_star, &body.main_star)?;
+	optional(&mut target.spectral_class, &body.spectral_class)?;
+	optional(&mut target.landable, &body.landable)?;
+	optional(&mut target.temperature_k, &body.temperature_k)?;
+	optional(&mut target.materials_percent, &body.materials_percent)?;
+	optional(&mut target.parents, &body.parents)?;
+	extensions(&mut target.extensions, &body.extensions)
 }
 
 /// Reconcile on a clone, so alias conflicts, caps and validation never publish a
@@ -93,52 +182,31 @@ pub fn reconcile_details(
 	optional(&mut next.metadata.allegiance, &incoming.metadata.allegiance)?;
 	optional(&mut next.metadata.government, &incoming.metadata.government)?;
 	extensions(&mut next.metadata.extensions, &incoming.metadata.extensions)?;
-	for mut body in incoming.bodies {
-		let index = next
-			.bodies
-			.iter()
-			.position(|b| b.identity == body.identity)
-			.or_else(|| {
-				body.body_address.and_then(|address| {
-					next.bodies
-						.iter()
-						.position(|b| b.body_address == Some(address))
-				})
-			});
-		if let Some(index) = index {
-			let target = &mut next.bodies[index];
-			if target.identity != body.identity {
-				match (&target.identity, &body.identity) {
-					(BodyIdentity::BodyAddress(_), BodyIdentity::GameBodyId(_)) => {
-						remap(&mut next.stations, &target.identity, &body.identity);
-						target.identity = body.identity.clone();
-					}
-					(BodyIdentity::GameBodyId(_), BodyIdentity::BodyAddress(_)) => {
-						remap(&mut incoming.stations, &body.identity, &target.identity);
-						body.identity = target.identity.clone();
-					}
-					_ => anyhow::bail!("conflicting body alias witness"),
-				}
+	let mut aliases = BTreeMap::new();
+	let mut addresses = BTreeMap::new();
+	for body in next.bodies.iter().chain(&incoming.bodies) {
+		if let (BodyIdentity::GameBodyId(id), Some(address)) = (&body.identity, body.body_address) {
+			if let Some(prior) = aliases.insert(address, *id) {
+				ensure!(prior == *id, "conflicting body alias witness");
 			}
-			if let (Some(a), Some(b)) = (target.body_address, body.body_address) {
-				ensure!(a == b, "conflicting body address alias");
+			if let Some(prior) = addresses.insert(*id, address) {
+				ensure!(prior == address, "conflicting body address alias");
 			}
-			target.body_address = target.body_address.or(body.body_address);
-			target.identity_support.extend(body.identity_support);
-			optional(&mut target.name, &body.name)?;
-			optional(&mut target.body_type, &body.body_type)?;
-			optional(&mut target.sub_type, &body.sub_type)?;
-			optional(&mut target.main_star, &body.main_star)?;
-			optional(&mut target.spectral_class, &body.spectral_class)?;
-			optional(&mut target.landable, &body.landable)?;
-			optional(&mut target.temperature_k, &body.temperature_k)?;
-			optional(&mut target.materials_percent, &body.materials_percent)?;
-			optional(&mut target.parents, &body.parents)?;
-			extensions(&mut target.extensions, &body.extensions)?;
-		} else {
-			next.bodies.push(body);
 		}
 	}
+	for station in next.stations.iter_mut().chain(&mut incoming.stations) {
+		capture_parent(station, &aliases)?;
+	}
+	let mut bodies = BTreeMap::<BodyIdentity, BodyDetail>::new();
+	for mut body in next.bodies.into_iter().chain(incoming.bodies) {
+		body.identity = canonical_identity(&body.identity, &aliases);
+		if let Some(target) = bodies.get_mut(&body.identity) {
+			merge_body(target, &body)?;
+		} else {
+			bodies.insert(body.identity.clone(), body);
+		}
+	}
+	next.bodies = bodies.into_values().collect();
 	for station in incoming.stations {
 		if let Some(target) = next
 			.stations
@@ -158,6 +226,9 @@ pub fn reconcile_details(
 		} else {
 			next.stations.push(station);
 		}
+	}
+	for station in &mut next.stations {
+		resolve_parent(station, &aliases)?;
 	}
 	next.bodies.sort_by(|a, b| a.identity.cmp(&b.identity));
 	next.stations.sort_by_key(|s| s.market_id);

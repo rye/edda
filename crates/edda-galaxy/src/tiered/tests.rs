@@ -8,6 +8,71 @@ fn fixture() -> Value {
 	))
 	.unwrap()
 }
+fn regressions() -> Value {
+	serde_json::from_str(include_str!(
+		"../../../edda-galaxy-contract/tests/fixtures/adapter-regressions.json"
+	))
+	.unwrap()
+}
+
+const PERMUTATIONS: [[usize; 3]; 6] = [
+	[0, 1, 2],
+	[0, 2, 1],
+	[1, 0, 2],
+	[1, 2, 0],
+	[2, 0, 1],
+	[2, 1, 0],
+];
+
+fn assert_late_alias(details: &SystemDetails, expected: &Value) -> Result<()> {
+	assert_eq!(
+		details.bodies.len(),
+		expected["body_count"].as_u64().unwrap() as usize
+	);
+	let body = &details.bodies[0];
+	assert_eq!(
+		serde_json::to_value(&body.identity)?,
+		json!({"kind":"game_body_id","id":expected["body_id"]})
+	);
+	assert_eq!(json!(body.body_address), expected["body_address"]);
+	assert_eq!(json!(body.name.as_ref().unwrap().value), expected["name"]);
+	assert_eq!(
+		json!(body.body_type.as_ref().unwrap().value),
+		expected["type"]
+	);
+	assert_eq!(
+		body.temperature_k.as_ref().unwrap().value.get(),
+		expected["temperature_k"].as_f64().unwrap()
+	);
+	assert_eq!(
+		body.extensions["spansh"]["radius"].reported_value()?,
+		expected["radius"]
+	);
+	assert_eq!(
+		json!(body.landable.as_ref().unwrap().value),
+		expected["landable"]
+	);
+	assert_eq!(
+		body.identity_support.len(),
+		expected["identity_support_count"].as_u64().unwrap() as usize
+	);
+	assert_eq!(details.stations.len(), 1);
+	let station = &details.stations[0];
+	assert_eq!(station.parent_body.as_ref().unwrap().value, body.identity);
+	assert_eq!(
+		station.parent_body.as_ref().unwrap().support.len(),
+		expected["station_parent_support_count"].as_u64().unwrap() as usize
+	);
+	assert_eq!(
+		station.extensions["edda.v1"]["parentBodyEvidence"]
+			.observations
+			.len(),
+		expected["station_parent_original_observations"]
+			.as_u64()
+			.unwrap() as usize
+	);
+	Ok(())
+}
 fn inputs(f: &Value) -> Result<Vec<CanonicalInput>> {
 	f["inputs"]
 		.as_array()
@@ -112,6 +177,109 @@ fn explicit_body_address_witness_promotes_and_remaps_station_parent() -> Result<
 	conflicting["bodies"][0]["bodyId"] = json!(2);
 	let conflicting = spansh_record(&conflicting, World::Live, None)?;
 	assert!(reconcile_details(&forward, &conflicting.details).is_err());
+	Ok(())
+}
+
+#[test]
+fn late_alias_coalesces_both_retained_records_in_every_order_and_replay() -> Result<()> {
+	let f = regressions();
+	let inputs: Vec<_> = f["alias_records"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|v| spansh_record(v, World::Live, None))
+		.collect::<Result<_>>()?;
+	let mut expected_hash = None;
+	for order in PERMUTATIONS {
+		let mut details = inputs[order[0]].details.clone();
+		for i in &order[1..] {
+			details = reconcile_details(&details, &inputs[*i].details)?;
+		}
+		assert_late_alias(&details, &f["alias_expected"])?;
+		let hash = semantic_hash(&details)?;
+		if let Some(expected) = &expected_hash {
+			assert_eq!(&hash, expected, "order {order:?}");
+		} else {
+			expected_hash = Some(hash.clone());
+		}
+		for i in order {
+			details = reconcile_details(&details, &inputs[i].details)?;
+		}
+		assert_eq!(semantic_hash(&details)?, hash, "replay {order:?}");
+	}
+	Ok(())
+}
+
+#[test]
+fn generated_material_evidence_cannot_replace_unknown_source_fields() -> Result<()> {
+	let f = regressions();
+	let mut raw = fixture()["inputs"][0].clone();
+	raw["bodies"][1]["materialSourceNames"] = f["collision_source_value"].clone();
+	let input = spansh_record(&raw, World::Live, None)?;
+	let body = &input.details.bodies[1];
+	assert_eq!(
+		body.extensions["spansh"]["materialSourceNames"].reported_value()?,
+		f["collision_source_value"]
+	);
+	assert_eq!(
+		body.extensions["edda.spansh-v1"]["materialSourceNames"].reported_value()?,
+		f["generated_material_names"]
+	);
+	Ok(())
+}
+
+#[test]
+fn commerce_clock_overrides_are_extracted_without_hiding_unknown_content() -> Result<()> {
+	let f = regressions();
+	let mut raw = fixture()["inputs"][0].clone();
+	let station = &mut raw["bodies"][1]["stations"][0];
+	station["timestamps"] = f["clock_overrides"].clone();
+	station["shipyard"] = json!({"updateTime":"2026-10-18 00:00:00","ships":[]});
+	station["outfitting"] = json!({"updateTime":"2026-10-18 00:00:00","modules":[]});
+	let input = spansh_record(&raw, World::Live, None)?;
+	let mut clocks = BTreeMap::new();
+	for observation in &input.commerce {
+		let (kind, time, support) = match observation {
+			CommerceObservation::Commodity(v) => {
+				("market", &v.snapshot.observed_at, &v.snapshot.support)
+			}
+			CommerceObservation::Auxiliary(v) => (
+				match v.kind {
+					AuxiliaryMarketKind::Shipyard => "shipyard",
+					AuxiliaryMarketKind::Outfitting => "outfitting",
+				},
+				&v.snapshot.observed_at,
+				&v.snapshot.support,
+			),
+			CommerceObservation::Context(_) => continue,
+		};
+		assert_eq!(json!(time), f["clock_expected"][kind]);
+		assert!(
+			support
+				.iter()
+				.all(|s| json!(s.original_timestamp) == f["clock_overrides"][kind])
+		);
+		clocks.insert(kind, time.clone());
+	}
+	assert_eq!(clocks.len(), 3);
+	assert_eq!(
+		input.details.stations[0].extensions["spansh"]["timestamps"].reported_value()?,
+		json!({"name":f["clock_overrides"]["name"]})
+	);
+	for field in ["market", "shipyard", "outfitting"] {
+		let mut invalid = raw.clone();
+		invalid["bodies"][1]["stations"][0]["timestamps"][field] = json!("invalid-time");
+		assert!(spansh_record(&invalid, World::Live, None).is_err());
+	}
+	let mut unknown = raw.clone();
+	unknown["bodies"][1]["stations"][0]["timestamps"]["future"] = json!({"stock":1});
+	assert!(spansh_record(&unknown, World::Live, None).is_err());
+	let mut orphan = raw;
+	orphan["bodies"][1]["stations"][0]["market"] = Value::Null;
+	assert!(
+		spansh_record(&orphan, World::Live, None).is_err(),
+		"orphan commerce clock must defer rather than disappear"
+	);
 	Ok(())
 }
 
@@ -358,6 +526,11 @@ async fn proof() -> Result<()> {
 	// Lossless arbitrary-precision/source-number spelling through actual JSONB.
 	let mut scientific = f["inputs"][0].clone();
 	scientific["id64"] = json!(42);
+	// Reverse numeric/text ordering to check representation-independent members.
+	scientific["bodies"][0]["bodyId"] = json!(10);
+	scientific["bodies"][1]["bodyId"] = json!(2);
+	scientific["bodies"][1]["materialSourceNames"] =
+		regressions()["collision_source_value"].clone();
 	scientific["coords"]["x"] = serde_json::from_str("0.12345678901234567890123456789")?;
 	scientific["bodies"][0]["futureNumbers"] = serde_json::from_str(
 		"{\"positive\":1e5,\"tiny\":1e-30,\"precise\":1.2345678901234567890123456789}",
@@ -373,12 +546,47 @@ async fn proof() -> Result<()> {
 		scientific.directory_evidence.source_coordinates
 	);
 	let before = read(&mut reader, scientific.directory.key).await?.unwrap();
+	assert_eq!(
+		semantic_hash(before.details.as_ref().unwrap())?,
+		semantic_hash(&scientific.details)?,
+		"input-to-first-read preservation, including exponent/precision and collision values"
+	);
 	set_packed(&mut writer, World::Live, cell, false).await?;
 	let after = read(&mut reader, scientific.directory.key).await?.unwrap();
 	assert_eq!(
 		semantic_hash(before.details.as_ref().unwrap())?,
 		semantic_hash(after.details.as_ref().unwrap())?
 	);
+	// Persist A+B before the bridging witness C, in every order. The unpacked
+	// foreign key must reference the coalesced game-body identity afterwards.
+	let regression = regressions();
+	for (round, order) in PERMUTATIONS.into_iter().enumerate() {
+		let mut aliases = Vec::new();
+		for raw in regression["alias_records"].as_array().unwrap() {
+			let mut raw = raw.clone();
+			raw["id64"] = json!(100 + round as u64);
+			aliases.push(spansh_record(&raw, World::Live, None)?);
+		}
+		for index in order {
+			ingest_details(&mut writer, &aliases[index]).await?;
+		}
+		let key = aliases[0].directory.key;
+		let packed = read(&mut reader, key).await?.unwrap();
+		assert_late_alias(
+			packed.details.as_ref().unwrap(),
+			&regression["alias_expected"],
+		)?;
+		set_packed(&mut writer, World::Live, cell, false).await?;
+		let unpacked = read(&mut reader, key).await?.unwrap();
+		assert_eq!(
+			semantic_hash(packed.details.as_ref().unwrap())?,
+			semantic_hash(unpacked.details.as_ref().unwrap())?
+		);
+		assert_late_alias(
+			unpacked.details.as_ref().unwrap(),
+			&regression["alias_expected"],
+		)?;
+	}
 	// A read paused after membership lookup sees the old cell and position even
 	// when another connection commits a cross-root move and removes that cell.
 	let mut moved = f["inputs"][1].clone();
@@ -413,7 +621,7 @@ async fn proof() -> Result<()> {
 	pg.assert_storage_bound()?;
 	println!(
 		"{}",
-		json!({"proof":"adapter_index_pack_unpack_existing_read","overlay_preserved":true,"exact_extensions":true,"snapshot_move":true,"replacement_failure_preserved":true,"inflight_cancellation_preserved":true,"concurrent_writer_excluded":true,"pending_commodity_snapshots":extracted,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
+		json!({"proof":"adapter_index_pack_unpack_existing_read","overlay_preserved":true,"exact_extensions":true,"source_to_first_read_equal":true,"generated_name_collision_preserved":true,"late_alias_permutations":6,"member_order_normalized":true,"snapshot_move":true,"replacement_failure_preserved":true,"inflight_cancellation_preserved":true,"concurrent_writer_excluded":true,"pending_commodity_snapshots":extracted,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
 	);
 	reader.close().await?;
 	writer.close().await?;

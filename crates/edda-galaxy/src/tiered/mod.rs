@@ -9,7 +9,7 @@ mod codec;
 mod merge;
 mod read;
 mod storage;
-pub use adapter::spansh_record;
+pub use adapter::{SPANSH_TRANSFORMATION, spansh_record};
 pub use merge::reconcile_details;
 pub use read::read;
 pub(crate) use read::{body_projection, system_projection};

@@ -47,8 +47,24 @@ Each body's/station's identity has source support. Parent chains preserve source
 kinds and game IDs without inventing missing ancestors. Station body association
 is an independently stamped fact. Prefer bodyId; retain id64 too. A fallback body
 address can promote to gameBodyId only through an explicit shared id64 witness in
-the same world/system. Remap station parents atomically. Conflicting aliases defer
-the input; names are never alias evidence. Within/across batches, repeated system
+the same world/system. A witness may bridge two already-retained records, one
+keyed only by game ID and one by body address. Coalesce both records through the complete bijective witness
+map, preserving their field winners, support and extensions, then remap station
+parents atomically. Conflicting address/game-ID witnesses defer the input; names
+are never alias evidence.
+
+Station-parent identity promotion can change equivalence and hash-tie ordering of
+previous observations. Retain bounded original parent facts as the focused
+`extensions["edda.v1"]["parentBodyEvidence"]` history; each Value is its original
+BodyIdentity, with original time/support. Seed it at adaptation/conversion, merge
+histories, normalize identities through retained explicit witnesses, then derive
+the supported parent winner. Do not merely rewrite the last winning parent and
+lose provenance from a formerly distinct observation. The normal 256-observation/
+256-support and aggregate byte caps apply; overflow defers atomically. This is
+relationship lineage required for lossless promotion, not general field history.
+Implementation-generated evidence uses reserved namespaces, never source field
+names inside the `spansh` namespace. Unknown source fields with identical labels
+must survive independently. Within/across batches, repeated system
 IDs reconcile by these same field rules, not first/last record order.
 
 Unknown extension objects may be partial. Keep their stamped observations in the

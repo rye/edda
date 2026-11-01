@@ -209,7 +209,7 @@ pub(super) async fn trees(db: &mut PgConnection, w: World, cell: Cell) -> Result
 		.map(|s| key(world(w), s))
 		.collect::<Result<_>>()?;
 	let state: String = row.try_get("state")?;
-	let packed = if state == "packed" {
+	let mut packed = if state == "packed" {
 		codec::decode_packed(row.try_get("payload")?)?
 	} else {
 		ensure!(
@@ -225,6 +225,7 @@ pub(super) async fn trees(db: &mut PgConnection, w: World, cell: Cell) -> Result
 			systems,
 		}
 	};
+	packed.normalize();
 	packed.validate(w, &keys)?;
 	Ok(packed.systems)
 }
@@ -396,10 +397,11 @@ impl<'a> Write<'a> {
 			return Ok(());
 		}
 		systems.sort_by_key(|s| s.key);
-		let envelope = PackedDetails {
+		let mut envelope = PackedDetails {
 			contract: VERSION.into(),
 			systems,
 		};
+		envelope.normalize();
 		let members = envelope.systems.iter().map(|t| t.key).collect();
 		envelope.validate(w, &members)?;
 		let payload = codec::packed(&envelope)?;

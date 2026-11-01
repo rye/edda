@@ -1,0 +1,78 @@
+   Compiling edda-galaxy-contract v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy-contract)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.15s
+     Running unittests src/lib.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-contract/58416817c05aa767/out/edda_galaxy_contract-58416817c05aa767)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/authority.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-contract/f9ae09ff07068794/out/authority-f9ae09ff07068794)
+
+running 1 test
+test authority_snapshot_and_rollback ... ignored, explicit owned PostgreSQL authority/snapshot contract proof; 256 MiB/90 seconds
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/canonical.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-contract/fd59517e049eb0dc/out/canonical-fd59517e049eb0dc)
+
+running 9 tests
+test encoded_inspection_errors_defer_instead_of_bypassing_guard ... ok
+test invalid_provenance_and_aggregate_relationships_fail ... ok
+test field_winners_and_unknown_partial_extensions_survive_replay ... ok
+test primary_classification_never_guesses_between_conflicting_claims ... ok
+test canonical_wire_preserves_extensions_times_zero_and_relationships ... ok
+test market_payloads_are_rejected_at_every_extension_scope ... ok
+test packed_envelope_excludes_external_metadata_and_requires_exact_membership ... ok
+test winning_observation_support_is_permutation_and_replay_invariant ... ok
+test equal_observation_support_overflow_defers_atomically_in_either_order ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/market.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-contract/d572065028de62b3/out/market-d572065028de62b3)
+
+running 6 tests
+test commodity_query_has_no_source_or_pool_selector ... ok
+test unknown_time_stock_and_future_observations_remain_unknown ... ok
+test newer_position_hides_inventory_until_an_observation_at_that_position ... ok
+test eviction_and_expiry_do_not_resurrect_older_stock ... ok
+test all_sources_use_one_reconciliation_before_stock_filtering ... ok
+test station_names_use_context_and_cannot_change_snapshot_or_evicted_marker ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/market_sql.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-contract/c2287d37b09e83ad/out/market_sql-c2287d37b09e83ad)
+
+running 1 test
+test single_market_view_and_grants ... ignored, explicit owned PostgreSQL single-market-view and restricted-role contract; 256 MiB/90 seconds
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/physical.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-contract/e8d68211f3feaef0/out/physical-e8d68211f3feaef0)
+
+running 1 test
+test candidate_contract_storage ... ignored, explicit owned PostgreSQL prototype physical measurement; <=256 MiB fixture, 120 seconds
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rules.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-contract/1bae1b0cb08080cb/out/rules-1bae1b0cb08080cb)
+
+running 10 tests
+test impossible_coverage_receipts_fail_closed ... ok
+test completion_cannot_hide_duplicate_or_failed_records ... ok
+test progress_requires_eof_and_separate_commits ... ok
+test staging_address_bits_and_root_locks_are_world_scoped ... ok
+test directory_is_narrow_and_positions_are_validated ... ok
+test all_market_structures_consume_explicit_budget ... ok
+test ticks_half_open_edges_and_negative_roots ... ok
+test shared_identity_and_world_vectors ... ok
+test region_vectors_and_pinned_run_boundaries ... ok
+test incompatible_checkpoints_cannot_resume ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests/spatial_measurement.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-contract/57ee3082700e2927/out/spatial_measurement-57ee3082700e2927)
+
+running 1 test
+test spatial_distributions ... ignored, explicit owned PostgreSQL spatial index diagnostic; 256 MiB/120 seconds
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s

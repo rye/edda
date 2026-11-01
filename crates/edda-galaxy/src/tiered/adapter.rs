@@ -3,6 +3,8 @@
 use super::*;
 use serde::de::DeserializeOwned;
 
+pub const SPANSH_TRANSFORMATION: &str = "edda-spansh-canonical-v2";
+
 struct Source {
 	artifact: Option<String>,
 	record: String,
@@ -58,7 +60,7 @@ impl Source {
 			support: [Support {
 				source: "spansh".into(),
 				source_schema: "spansh-system-tree-v1".into(),
-				transformation: "edda-spansh-canonical-v1".into(),
+				transformation: SPANSH_TRANSFORMATION.into(),
 				artifact_sha256: self.artifact.clone(),
 				record_sha256: self.record.clone(),
 				record_digest_scope: RecordDigestScope::CanonicalSourceJson,
@@ -101,9 +103,36 @@ impl Source {
 			.context("source domain must be an object")?
 		{
 			if !known.contains(&key.as_str()) {
+				// Recognized commerce clocks travel with extracted observations,
+				// rather than appearing as market-like keys inside detail extensions.
+				// Unknown/orphan clock content still goes through fail-closed inspection.
+				let value = if key == "timestamps" && value.is_object() {
+					let mut remaining = value.as_object().unwrap().clone();
+					for field in ["market", "shipyard", "outfitting"] {
+						let snapshot_present = if field == "market" {
+							object[field]
+								.get("commodities")
+								.is_some_and(|v| !v.is_null())
+						} else {
+							!object[field].is_null()
+						};
+						if known.contains(&field)
+							&& snapshot_present
+							&& let Some(clock) = remaining.remove(field)
+						{
+							time(&clock)?;
+						}
+					}
+					if remaining.is_empty() {
+						continue;
+					}
+					Value::Object(remaining)
+				} else {
+					value.clone()
+				};
 				fields.insert(
 					key.clone(),
-					self.fact(value.clone(), object, key, path, clock)?.into(),
+					self.fact(value, object, key, path, clock)?.into(),
 				);
 			}
 		}
@@ -124,7 +153,7 @@ impl Source {
 		commerce: &mut Vec<CommerceObservation>,
 	) -> Result<StationDetail> {
 		let market_id = identity(&raw["id"])?;
-		let station = StationDetail {
+		let mut station = StationDetail {
 			market_id,
 			identity_support: self.fact((), raw, "id", path, "updateTime")?.support,
 			parent_body: parent
@@ -158,6 +187,7 @@ impl Source {
 				"updateTime",
 			)?,
 		};
+		merge::capture_parent(&mut station, &BTreeMap::new())?;
 		commerce.push(CommerceObservation::Context(MarketContext {
 			key: MarketKey {
 				world: key.world,
@@ -423,18 +453,21 @@ pub fn spansh_record(
 				);
 				names.insert(normalized, name);
 			}
-			extensions.entry("spansh".into()).or_default().insert(
-				"materialSourceNames".into(),
-				source
-					.fact(
-						serde_json::to_value(names)?,
-						body,
-						"materials",
-						&path,
-						"updateTime",
-					)?
-					.into(),
-			);
+			extensions
+				.entry("edda.spansh-v1".into())
+				.or_default()
+				.insert(
+					"materialSourceNames".into(),
+					source
+						.fact(
+							serde_json::to_value(names)?,
+							body,
+							"materials",
+							&path,
+							"updateTime",
+						)?
+						.into(),
+				);
 			Some(source.fact(values, body, "materials", &path, "updateTime")?)
 		};
 		details.bodies.push(BodyDetail {
@@ -474,6 +507,8 @@ pub fn spansh_record(
 		)?);
 	}
 	details.refresh_primary_star_class();
+	details.bodies.sort_by(|a, b| a.identity.cmp(&b.identity));
+	details.stations.sort_by_key(|s| s.market_id);
 	let input = CanonicalInput {
 		directory,
 		directory_evidence,

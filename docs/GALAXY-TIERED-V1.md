@@ -427,3 +427,44 @@ behavior under the unchanged default layout. Its exact output is retained in
 `legacy-pipeline-compatibility.txt`. Fresh shared-volume availability was
 229,600,000 KiB; it is not available allowance under the ceiling. No source scan
 or live database query/load was performed during the slice.
+
+
+## Independent slice review, round 6 and accepted fixes
+
+Reviewed `056464f2a31ac7b855cfb03f98b45515c78d0b2d`; baseline held for three P2s.
+No workers were released. All three findings are accepted and fixed:
+
+- Late witnesses now coalesce both retained body identities, preserving all
+  fields/support and parent foreign keys. The shared adapter-regressions fixture
+  covers six three-record permutations and replay, including equal-clock parent
+  observations that only become equivalent after the witness. Their original
+  bounded relationship history is retained so promotion recovers both sources.
+- Generated material-name evidence moved to an implementation-owned namespace;
+  the unknown raw materialSourceNames field remains independently preserved.
+- Recognized commerce clock overrides move with extracted snapshots. Remaining
+  unknown clock-map content is still inspected; orphan/malformed clock evidence
+  defers explicitly. Tests cover commodity, shipyard and outfitting overrides.
+
+The reviewer accepted the codec design by inspection but requested an input-to-
+first-database-read assertion. That assertion now compares the full source-adapted
+aggregate with its first stored read, including exponent/high-precision numbers
+and the generated-name collision, before checking unpacked read equivalence.
+The same owned SQL fixture additionally exercises all six late-alias permutations
+through packed/unpacked records and foreign keys. Canonical list normalization
+covers numeric IDs 2/10 whose PostgreSQL text ordering differs from numeric order.
+
+The transformation constant advances to edda-spansh-canonical-v2; source mappings,
+relationship-lineage contract and bundle fingerprint change accordingly. These
+lead-owned cross-boundary fixes require independent re-review at the next exact
+commit before bounded implementation workers start. No live activation/load,
+server actions, source payload scans or source retirement occurred.
+
+Revision-7 validation: 11 library/pure tests passed (including the original five),
+plus all 25 shared pure contract tests. The explicit owned E2E fixture passed,
+covering six late-alias permutations through packed/unpacked storage and foreign
+keys, first-read exactness, collision preservation, normalized member ordering,
+and all prior snapshot/rollback/cancellation checks. Clippy `-D warnings`, fmt and
+diff checks passed. Evidence: e2e-r7-pure.txt, contract-r7-tests.txt and e2e-r7.txt.
+Older legacy/default-path SQL proofs remain valid evidence from the prior slice;
+they were not rerun for these adapter/reconciliation-only fixes. No broad suite or
+full V1 acceptance is claimed. The baseline remains held pending independent review.

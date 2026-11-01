@@ -399,11 +399,22 @@ pub fn speech_text(event: &Value, narration: &Narration) -> String {
 	}
 	labels.sort_by_key(|label| std::cmp::Reverse(label.len()));
 	labels.dedup();
-	labels
-		.into_iter()
-		.fold(narration.text.clone(), |text, label| {
-			text.replace(&label, &spoken_label(&label))
-		})
+	let mut text = narration.text.clone();
+	for (roman, number) in [
+		("I", "1"),
+		("II", "2"),
+		("III", "3"),
+		("IV", "4"),
+		("V", "5"),
+	] {
+		text = text.replace(
+			&format!("Sudarsky class {roman} gas giant"),
+			&format!("Sudarsky Class {number} gas giant"),
+		);
+	}
+	labels.into_iter().fold(text, |text, label| {
+		text.replace(&label, &spoken_label(&label))
+	})
 }
 
 #[derive(Default)]
@@ -1107,5 +1118,29 @@ mod tests {
 		}
 		assert!(narrate(&json!({})).is_none());
 		assert!(narrate(&json!({"event":1})).is_none());
+	}
+}
+
+#[cfg(test)]
+mod gas_giant_speech_tests {
+	use super::*;
+	use serde_json::json;
+
+	#[test]
+	fn speaks_sudarsky_classes_as_numbers() {
+		for (roman, number) in [
+			("I", "1"),
+			("II", "2"),
+			("III", "3"),
+			("IV", "4"),
+			("V", "5"),
+		] {
+			let event = json!({"event": "Scan", "PlanetClass": format!("Sudarsky class {roman} gas giant")});
+			let narration = narrate(&event).unwrap();
+			assert!(
+				speech_text(&event, &narration)
+					.contains(&format!("Sudarsky Class {number} gas giant"))
+			);
+		}
 	}
 }

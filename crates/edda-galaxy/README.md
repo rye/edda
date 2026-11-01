@@ -1,0 +1,175 @@
+# Retained public galaxy state
+
+`edda-galaxy` owns migrations 0036, 0037 and 0038 and takes caller-supplied PostgreSQL
+connections. No upstream requests, production connection defaults, regional
+filtering, server lifecycle, or commander writes are implemented here. The sync
+application owns inclusive ±500 Ly per-axis admission and the global disk budget.
+
+`migrate` installs the additive schema in a transaction under an advisory lock.
+Repeat calls verify the migration checksum and catalog shape (including column
+storage settings). Existing untracked schemas or missing migration records are
+rejected rather than adopted. Historical migrations and `edda_catalog` are untouched.
+
+## Compressed baseline
+
+`ingest_spansh_chunk(db, systems, artifact)` accepts 1..64 systems with at most
+1 MiB of serialized JSON, or one exceptional system with at most 16 MiB. The
+compatibility `ingest_spansh_system` wrapper submits one system; bulk callers
+should batch. Duplicate addresses in one input are rejected.
+
+Whole admitted system facts, bodies, nested stations, shipyard, outfitting, and
+unknown future fields remain in gzip JSON payloads stored as TOAST-capable bytea
+with EXTERNAL storage (avoiding a second compression pass). There are **no
+baseline body entity rows**. A narrow index maps stable unsigned system address
+to chunk hash and ordinal. Only system name/coordinates and station identity,
+position, carrier access, and market facts are projected for commodity queries.
+EDDN retains its field-level entity overlay, including body observations.
+
+A chunk contains reconciled system records plus compressed timestamp/source
+metadata. Metadata uses a dominant base revision and field exceptions per
+object. Missing/null fields preserve known facts; omitted systems, bodies, or
+stations do not imply deletion. Body/station timestamps and independently dated
+signals, market, shipyard, and outfitting objects govern their own fields. Missing
+source time uses a year-1 sentinel. Partial updates never refresh an inherited
+field's timestamp. Equal-time conflicting values compare canonical value hashes;
+equivalent values retain their first supporting source. Arrays within a fact,
+including commodity snapshots, are atomic: an explicit empty list replaces that
+fact, while a missing/null list preserves it. Raw member order is normalized by
+stable ID; retained facts are not a byte-for-byte copy of the source artifact.
+
+Encoded records are bounded to 64 MiB including metadata and inherited fields;
+an oversized cumulative reconciliation fails atomically. Gzip decoding is capped
+at the same size. Baseline writers serialize winner selection, index updates,
+and chunk reference changes with a transaction advisory lock. EDDN writers use
+ordered entity/evidence locks independently. Raw/index/projection updates commit
+together, including when the API runs inside a caller transaction/savepoint.
+
+Chunk references count selected systems. Each changed input deletes at most 100
+unreferenced chunks and repacks at most two partially shadowed chunks, retaining
+only their live members. Partially shadowed chunks retain their dead members
+until repacked. `compact_baseline(db, limit, dry_run)` drains this backlog in
+bounded batches (1..100 chunks). `purge_superseded` invokes bounded baseline
+maintenance before evidence maintenance. Compaction preserves all current facts,
+per-field times, and source stamps. PostgreSQL may retain freed pages for reuse;
+logical deletion/repacking does not promise immediate filesystem shrinkage.
+
+`read_system(db, address: u64)` decompresses one selected chunk and merges current
+system overlay fields. Its nested body/station lists remain the retained baseline;
+`read_body(db, address: u64, body_id: u64)` separately merges newer EDDN body facts.
+Baseline material names normalize to lowercase in body reads. Independently dated
+baseline signals cannot inherit a newer body's freshness. These helpers return
+optional JSON values and do not establish completeness.
+
+## EDDN and commodity queries
+
+System names follow each EDDN contract: discovery/all-bodies messages use
+`SystemName`, Codex uses `System`, commodity uses `systemName`, and the other
+supported dedicated schemas use `StarSystem`. Scope admission and projection
+share that resolver. `FSSAllBodiesFound.Count` updates the public body count;
+the disallowed personal discovery `Progress` field is not projected.
+
+Observation identity excludes uploader/gateway/receipt/source. Live, Legacy, and
+unknown clients are separate; unknown schemas and test forms are ignored. Adapters
+validate projection inputs, not the entire upstream JSON Schema. Supported journal
+and dedicated schemas are enumerated in `ingest_eddn`. Scientific fields with
+unverified/different units remain separately named.
+
+Entity provenance stores a revision dictionary and base/exception field map.
+`expand_provenance` and `find_commodity` return expanded public provenance.
+Winner evidence refs update after entity locks in hash order; cleanup only removes
+zero-reference evidence. Retained winners keep their source/time/hash permanently.
+
+Markets use stable market IDs. Known system addresses take precedence; name-only
+reports require an unambiguous exact system name. Carrier position and inventory
+systems must agree, and market time must be at least the latest position time.
+Missing stock is unknown, never zero. Explicit empty snapshots replace earlier
+availability. Search uses 3D distance, optional age/stock/carrier filters, and
+returns timestamps, provenance, and explicit partial-coverage limitations.
+
+`grant_reader` grants an existing restricted role schema USAGE and SELECT on entity
+and baseline tables. Migration also provisions a bound `public_reader`. No evidence
+access, writes, role creation, or security-definer functions are granted. The
+operator must ensure the role has no independently granted write capabilities.
+
+Primary contracts checked:
+
+- [Spansh models](https://raw.githubusercontent.com/spansh/elite_dangerous_schemas/main/model.openapi.json)
+- [EDDN journal](https://raw.githubusercontent.com/EDCD/EDDN/live/schemas/journal-v1.0.json)
+- [EDDN commodity](https://raw.githubusercontent.com/EDCD/EDDN/live/schemas/commodity-v3.0.json)
+- [EDDN clients](https://github.com/EDCD/EDDN/blob/live/docs/Developers.md)
+
+## Validation and measurement
+
+```sh
+cargo test -p edda-galaxy -- --include-ignored
+cargo clippy -p edda-galaxy --all-targets -- -D warnings
+cargo run -p edda-galaxy --example measure-sample -- SAMPLE.jsonl 1000
+```
+
+Ignored integration tests exclusively use private disposable PostgreSQL fixtures.
+They cover partial/missing/null/empty snapshots, shuffled replay, unsigned IDs,
+Legacy separation, carrier relocation, exact identities, concurrency, crash and
+rollback, winner refs, compact provenance, raw full facts, body lazy reads,
+fragment repacking, bounds, reader privileges, and schema integrity.
+
+The example batches up to 64 systems/1 MiB and reports original JSONL bytes,
+gzip-compressed original JSONL bytes, stored compressed payload bytes, decoded
+record bytes, raw retained system bytes, and table heap/TOAST/index totals. The
+fixture's cluster size is separately reported; its fixed costs are not baseline
+schema bytes. Measurements are sample-only and never a full-galaxy extrapolation.
+The operational limit remains local source plus database/index/overlays no more
+than twice 118,495,356,573 source bytes; this crate does not claim that bound is
+proved by a prefix sample or that PostgreSQL can enforce a whole-filesystem cap.
+
+Final batched sample measurements (31 October 2026):
+
+| Sample | JSONL bytes | Original JSONL gzip | Stored gzip payload | Total schema bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Selected region: 7 systems, 166 bodies, 9 stations | 522,268 | 83,967 | 85,806 | 507,904 |
+| Spread: 1,000 systems, 5,573 bodies, 1 station | 4,752,453 | 880,467 | 951,185 | 2,121,728 |
+
+The regional sample used one chunk; the spread sample used sixteen. Both have
+zero baseline body entity rows. All schema index bytes were 163,840 and 434,176
+respectively; the narrow system-to-chunk table including its index used 32,768
+and 204,800 bytes. Timings were approximately 0.38 and 4.68 seconds. Per-table
+heap/TOAST/index breakdowns are emitted by the example. These are finite prefix
+samples and include small-table/page/index fixed costs, not a capacity forecast.
+
+## Online commodity-key and station-address indexes
+
+`migrate` installs 0036 and audits the latest tracked schema. Upgrade explicitly
+on a dedicated autocommit connection using `migrate_online`, or run:
+
+```sh
+PGDATABASE=edda-dev cargo run -p edda-galaxy --example migrate-online
+```
+
+Set the usual PostgreSQL `PGHOST`, `PGPORT`, and `PGUSER` environment variables
+when needed. No server restart is required for the index. The helper rejects
+both SQLx transactions and literal SQL `BEGIN` before changing session state.
+It uses `lock_timeout=2s`, `statement_timeout=30min`, and concurrent index DDL;
+it restores session settings when returning. Discard a connection if its future
+is cancelled. Rerun the same command after a lock timeout or interruption.
+
+0037 stores symbol strings only in a partial GIN `jsonb_ops` expression index.
+The matching predicate is:
+
+```sql
+world='live' AND kind='station'
+AND jsonb_path_query_array(data,
+ '$.market.commodities ? (@.type() == "object").keyvalue().key'::jsonpath) ? $1
+```
+
+No commodity values or duplicate payloads are indexed. Committed migration
+intent precedes concurrent DDL. Recovery checks every historical checksum and shape transition,
+permits only the exact intended index, and drops an INVALID target index
+concurrently before retrying. A valid completed build is finalized without
+rebuilding. Untracked objects, other invalid indexes, or checksum/shape drift
+fail closed. The 0036 and 0037 SQL, applied checksums, and recorded shapes stay unchanged.
+
+0038 adds a narrow B-tree on `(data->'position'->>'systemAddress')` with the
+identical `world='live' AND kind='station'` partial predicate. It supports regional
+station lookups by stable system address without indexing payloads or prices.
+The runner applies pending steps in order (36 → 37 → 38), preserving historical
+shapes; only the latest pending step may own an incomplete index. Existing name
+lookups retain their original station-system index.

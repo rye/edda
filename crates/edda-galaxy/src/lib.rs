@@ -1,0 +1,945 @@
+//! Permanent galaxy projections. No network, regional eviction, or receipt-time
+//! freshness. All entity updates from one input commit together.
+use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::{Connection, PgConnection, Row};
+use std::collections::{BTreeMap, BTreeSet};
+mod chunks;
+pub use chunks::{compact_baseline, ingest_spansh_chunk, read_body, read_system};
+
+#[derive(Debug, Serialize)]
+pub struct IngestReport {
+	pub classification: &'static str,
+	pub applied: u64,
+	pub duplicate: bool,
+	pub ignored: bool,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CommodityQuery {
+	pub commodity: String,
+	pub center_ly: [f64; 3],
+	pub radius_ly: f64,
+	pub limit: u32,
+	pub min_stock: u64,
+	pub max_age_seconds: Option<u64>,
+	pub include_carriers: bool,
+}
+mod migration;
+pub use migration::{migrate, migrate_online};
+/// Explicit operator setup for standalone deployments. No credentials, role
+/// creation, membership changes, write grants, or SECURITY DEFINER functions.
+pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
+	let safe: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=$1 AND NOT(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls))").bind(role).fetch_one(&mut *db).await?;
+	ensure!(
+		safe,
+		"reader must be an existing restricted PostgreSQL role"
+	);
+	let quoted = format!("\"{}\"", role.replace('"', "\"\""));
+	let mut tx = db.begin().await?;
+	sqlx::raw_sql(&format!(
+		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.baseline_chunk,edda_galaxy.baseline_system TO {quoted};"
+	))
+	.execute(&mut *tx)
+	.await?;
+	tx.commit().await?;
+	Ok(())
+}
+fn timestamp(v: &Value) -> Result<String> {
+	let raw = v.as_str().context("missing observation timestamp")?;
+	// Spansh exports may use a UTC space separator without an offset.
+	let parsed = DateTime::parse_from_rfc3339(raw)
+		.or_else(|_| DateTime::parse_from_rfc3339(&format!("{}Z", raw.replace(' ', "T"))))?;
+	Ok(parsed
+		.with_timezone(&Utc)
+		.to_rfc3339_opts(SecondsFormat::Nanos, true))
+}
+fn id(v: &Value) -> Result<String> {
+	Ok(v.as_u64()
+		.context("identity must be an unsigned 64-bit integer")?
+		.to_string())
+}
+fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
+	v[key]
+		.as_str()
+		.filter(|s| !s.is_empty())
+		.with_context(|| format!("missing {key}"))
+}
+/// Resolve the system identity field defined by the EDDN message contract.
+/// Scope admission and projection must agree; dedicated discovery schemas use
+/// SystemName, while journal/body schemas use StarSystem and Codex uses System.
+pub fn eddn_system_name(envelope: &Value) -> Result<&str> {
+	let schema = envelope["$schemaRef"]
+		.as_str()
+		.unwrap_or("")
+		.trim_end_matches('#');
+	let m = &envelope["message"];
+	let field = match schema {
+		"https://eddn.edcd.io/schemas/commodity/3" => "systemName",
+		"https://eddn.edcd.io/schemas/fssallbodiesfound/1"
+		| "https://eddn.edcd.io/schemas/fssdiscoveryscan/1" => "SystemName",
+		"https://eddn.edcd.io/schemas/codexentry/1" => "System",
+		// Preserve journal-envelope compatibility for events also represented by
+		// dedicated schemas, without accepting arbitrary conflicting aliases.
+		"https://eddn.edcd.io/schemas/journal/1" => match m["event"].as_str() {
+			Some("CodexEntry") if m.get("System").is_some() => "System",
+			Some("FSSAllBodiesFound" | "FSSDiscoveryScan") if m.get("SystemName").is_some() => {
+				"SystemName"
+			}
+			_ => "StarSystem",
+		},
+		_ => "StarSystem",
+	};
+	text(m, field)
+}
+fn symbol(s: &str) -> String {
+	s.trim()
+		.trim_start_matches('$')
+		.trim_end_matches(';')
+		.trim_end_matches("_name")
+		.chars()
+		.filter(|c| c.is_ascii_alphanumeric())
+		.flat_map(char::to_lowercase)
+		.collect()
+}
+fn hash(v: &Value) -> String {
+	// Explicit recursive sort remains canonical with serde preserve_order enabled.
+	fn canonical(v: &Value) -> Value {
+		match v {
+			Value::Object(m) => Value::Object(
+				m.iter()
+					.map(|(k, v)| (k.clone(), canonical(v)))
+					.collect::<BTreeMap<_, _>>()
+					.into_iter()
+					.collect(),
+			),
+			Value::Array(a) => Value::Array(a.iter().map(canonical).collect()),
+			_ => v.clone(),
+		}
+	}
+	format!(
+		"{:x}",
+		Sha256::digest(serde_json::to_vec(&canonical(v)).expect("JSON serializes"))
+	)
+}
+fn coords(v: &Value) -> Result<Value> {
+	let a = if v.is_object() {
+		json!([v["x"], v["y"], v["z"]])
+	} else {
+		v.clone()
+	};
+	ensure!(
+		a.as_array().is_some_and(
+			|a| a.len() == 3 && a.iter().all(|x| x.as_f64().is_some_and(f64::is_finite))
+		),
+		"invalid coordinates"
+	);
+	Ok(a)
+}
+#[derive(Debug)]
+struct Patch {
+	kind: &'static str,
+	key: String,
+	time: String,
+	data: Value,
+}
+fn patch(kind: &'static str, key: String, time: &str, data: Value) -> Patch {
+	Patch {
+		kind,
+		key,
+		time: time.into(),
+		data,
+	}
+}
+fn fields(v: &Value, mappings: &[(&str, &str)]) -> Value {
+	let mut m = Map::new();
+	for (from, to) in mappings {
+		if let Some(v) = v.get(*from).filter(|v| !v.is_null()) {
+			m.insert((*to).into(), v.clone());
+		}
+	}
+	Value::Object(m)
+}
+fn commodities(v: &Value) -> Result<Value> {
+	let a = v.as_array().context("commodities must be an array")?;
+	let mut m = Map::new();
+	for c in a {
+		let name = c
+			.get("symbol")
+			.and_then(Value::as_str)
+			.unwrap_or(text(c, "name")?);
+		let key = symbol(name);
+		ensure!(!key.is_empty(), "empty commodity symbol");
+		let mut item = fields(
+			c,
+			&[
+				("name", "name"),
+				("buyPrice", "buyPrice"),
+				("sellPrice", "sellPrice"),
+				("demand", "demand"),
+				("meanPrice", "meanPrice"),
+				("statusFlags", "statusFlags"),
+			],
+		);
+		let stock = c
+			.get("stock")
+			.or_else(|| c.get("supply"))
+			.context("commodity missing stock/supply")?;
+		ensure!(stock.as_u64().is_some(), "invalid commodity stock");
+		item["stock"] = stock.clone();
+		ensure!(m.insert(key, item).is_none(), "duplicate commodity symbol");
+	}
+	Ok(Value::Object(m))
+}
+fn market(system: &str, list: &Value) -> Result<Value> {
+	Ok(json!({"system":system,"commodities":commodities(list)?}))
+}
+fn world(envelope: &Value) -> &'static str {
+	let version = envelope["header"]["gameversion"].as_str().unwrap_or("");
+	if version.starts_with("CAPI-Live-")
+		|| version
+			.split('.')
+			.next()
+			.and_then(|s| s.parse::<u32>().ok())
+			.is_some_and(|n| n >= 4)
+	{
+		"live"
+	} else if version.starts_with("CAPI-Legacy-") || version.starts_with("3.") {
+		"legacy"
+	} else {
+		"unknown"
+	}
+}
+pub async fn ingest_eddn(
+	db: &mut PgConnection,
+	envelope: &Value,
+	source: &str,
+) -> Result<IngestReport> {
+	let schema = envelope["$schemaRef"]
+		.as_str()
+		.unwrap_or("")
+		.trim_end_matches('#');
+	let commodity = schema == "https://eddn.edcd.io/schemas/commodity/3";
+	let expected_event = match schema {
+		"https://eddn.edcd.io/schemas/journal/1" => None,
+		"https://eddn.edcd.io/schemas/fssbodysignals/1" => Some("FSSBodySignals"),
+		"https://eddn.edcd.io/schemas/fssallbodiesfound/1" => Some("FSSAllBodiesFound"),
+		"https://eddn.edcd.io/schemas/fssdiscoveryscan/1" => Some("FSSDiscoveryScan"),
+		"https://eddn.edcd.io/schemas/fsssignaldiscovered/1" => Some("FSSSignalDiscovered"),
+		"https://eddn.edcd.io/schemas/scanbarycentre/1" => Some("ScanBaryCentre"),
+		"https://eddn.edcd.io/schemas/codexentry/1" => Some("CodexEntry"),
+		"https://eddn.edcd.io/schemas/approachsettlement/1" => Some("ApproachSettlement"),
+		"https://eddn.edcd.io/schemas/navbeaconscan/1" => Some("NavBeaconScan"),
+		_ if commodity => None,
+		_ => return Ok(ignored()),
+	};
+	let m = &envelope["message"];
+	if let Some(expected) = expected_event {
+		ensure!(m["event"] == expected, "schema/event mismatch");
+	}
+	let time = timestamp(&m["timestamp"])?;
+	let mut patches = vec![];
+	if commodity {
+		let system = eddn_system_name(envelope)?;
+		let mut data = fields(
+			m,
+			&[
+				("stationName", "name"),
+				("stationType", "type"),
+				("carrierDockingAccess", "carrierDockingAccess"),
+			],
+		);
+		data["position"] = json!({"system":system});
+		// Missing/null list is unknown: never synthesize an empty market.
+		if let Some(list) = m.get("commodities").filter(|v| !v.is_null()) {
+			data["market"] = market(system, list)?;
+		}
+		patches.push(patch("station", id(&m["marketId"])?, &time, data));
+	} else {
+		let event = text(m, "event")?;
+		if ![
+			"Docked",
+			"FSDJump",
+			"Scan",
+			"Location",
+			"SAASignalsFound",
+			"CarrierJump",
+			"CodexEntry",
+			"FSSBodySignals",
+			"FSSAllBodiesFound",
+			"FSSDiscoveryScan",
+			"FSSSignalDiscovered",
+			"ScanBaryCentre",
+			"ApproachSettlement",
+			"NavBeaconScan",
+		]
+		.contains(&event)
+		{
+			return Ok(ignored());
+		}
+		let system = eddn_system_name(envelope)?;
+		let address = id(&m["SystemAddress"])?;
+		let mut data = fields(
+			m,
+			&[
+				("StarSystem", "name"),
+				("SystemAllegiance", "allegiance"),
+				("SystemEconomy", "primaryEconomy"),
+				("SystemSecondEconomy", "secondaryEconomy"),
+				("SystemGovernment", "government"),
+				("SystemSecurity", "security"),
+				("Population", "population"),
+				("Factions", "factions"),
+				("SystemFaction", "controllingFaction"),
+			],
+		);
+		data["name"] = json!(system);
+		for (from, to) in [
+			("BodyCount", "bodyCount"),
+			("NumBodies", "navBeaconBodyCount"),
+			("NonBodyCount", "nonBodyCount"),
+			("signals", "signals"),
+		] {
+			if let Some(v) = m.get(from).filter(|v| !v.is_null()) {
+				data[to] = v.clone();
+			}
+		}
+		if event == "FSSAllBodiesFound"
+			&& let Some(count) = m.get("Count").filter(|v| !v.is_null())
+		{
+			data["bodyCount"] = count.clone();
+		}
+		data["coords"] = coords(&m["StarPos"])?;
+		patches.push(patch("system", address.clone(), &time, data));
+		if m.get("BodyID").is_some()
+			&& [
+				"Scan",
+				"SAASignalsFound",
+				"FSSBodySignals",
+				"ScanBaryCentre",
+				"CodexEntry",
+				"ApproachSettlement",
+			]
+			.contains(&event)
+		{
+			let mut data = fields(
+				m,
+				&[
+					("BodyName", "name"),
+					("BodyID", "bodyId"),
+					("PlanetClass", "subType"),
+					("StarType", "starType"),
+					("Landable", "isLandable"),
+					("SurfaceTemperature", "surfaceTemperature"),
+					("DistanceFromArrivalLS", "distanceToArrivalLs"),
+					("Parents", "parents"),
+					("Signals", "signals"),
+					("Atmosphere", "atmosphere"),
+					("AtmosphereComposition", "atmosphereComposition"),
+					("Volcanism", "volcanism"),
+					("MassEM", "earthMasses"),
+					("Radius", "radiusMetres"),
+					("SurfaceGravity", "surfaceGravity"),
+					("Rings", "rings"),
+				],
+			);
+			for field in [
+				"SemiMajorAxis",
+				"Eccentricity",
+				"OrbitalInclination",
+				"Periapsis",
+				"OrbitalPeriod",
+				"AscendingNode",
+				"MeanAnomaly",
+			] {
+				if let Some(v) = m.get(field).filter(|v| !v.is_null()) {
+					data[field] = v.clone();
+				}
+			}
+			if event == "CodexEntry" {
+				data["codexEntry"] = fields(
+					m,
+					&[
+						("EntryID", "entryId"),
+						("Name", "name"),
+						("Category", "category"),
+						("SubCategory", "subCategory"),
+						("Traits", "traits"),
+					],
+				);
+			}
+			if let Some(a) = m["Materials"].as_array() {
+				let mut materials = Map::new();
+				for x in a {
+					materials.insert(text(x, "Name")?.to_ascii_lowercase(), x["Percent"].clone());
+				}
+				data["materials"] = materials.into();
+			}
+			data["systemAddress"] = json!(address);
+			patches.push(patch(
+				"body",
+				format!("{address}:{}", id(&m["BodyID"])?),
+				&time,
+				data,
+			));
+		}
+		if let Some(mid) = m.get("MarketID").filter(|v| !v.is_null()) {
+			let mut data = fields(
+				m,
+				&[
+					("StationName", "name"),
+					("StationType", "type"),
+					("StationServices", "services"),
+					("StationEconomies", "economies"),
+					("StationGovernment", "government"),
+					("StationAllegiance", "allegiance"),
+					("CarrierDockingAccess", "carrierDockingAccess"),
+				],
+			);
+			if event == "ApproachSettlement" {
+				data["name"] = json!(text(m, "Name")?);
+			}
+			data["position"] = json!({"system":system,"systemAddress":address});
+			patches.push(patch("station", id(mid)?, &time, data));
+		}
+	}
+	// Header/uploader/gateway/source are deliberately absent from identity.
+	apply(db, world(envelope), patches, source).await
+}
+fn ignored() -> IngestReport {
+	IngestReport {
+		classification: "ignored",
+		applied: 0,
+		duplicate: false,
+		ignored: true,
+	}
+}
+pub async fn ingest_spansh_system(
+	db: &mut PgConnection,
+	system: &Value,
+	artifact: &str,
+) -> Result<IngestReport> {
+	ingest_spansh_chunk(db, std::slice::from_ref(system), artifact).await
+}
+fn spansh_patches(system: &Value) -> Result<Vec<Patch>> {
+	let address = id(&system["id64"])?;
+	let name = text(system, "name")?;
+	// An absent source time is explicitly oldest; never substitute download time.
+	let unknown = "0001-01-01T00:00:00.000000000Z".to_string();
+	let time = system
+		.get("date")
+		.filter(|v| !v.is_null())
+		.map(timestamp)
+		.transpose()?
+		.unwrap_or(unknown.clone());
+	let mut data = fields(system, &[("name", "name")]);
+	if let Some(c) = system.get("coords").filter(|v| !v.is_null()) {
+		data["coords"] = coords(c)?;
+	}
+	let mut patches = vec![patch("system", address.clone(), &time, data)];
+	let mut stations = vec![];
+	if let Some(bodies) = system.get("bodies").filter(|v| !v.is_null()) {
+		for body in bodies.as_array().context("bodies must be an array")? {
+			if let Some(s) = body["stations"].as_array() {
+				stations.extend(s.iter());
+			}
+		}
+	}
+	if let Some(s) = system["stations"].as_array() {
+		stations.extend(s.iter());
+	}
+	for station in stations {
+		let key = id(&station["id"])?;
+		let st = station
+			.get("updateTime")
+			.filter(|v| !v.is_null())
+			.map(timestamp)
+			.transpose()?
+			.unwrap_or(unknown.clone());
+		let mut data = fields(
+			station,
+			&[
+				("name", "name"),
+				("type", "type"),
+				("carrierDockingAccess", "carrierDockingAccess"),
+			],
+		);
+		data["position"] = json!({"system":name,"systemAddress":address});
+		patches.push(patch("station", key.clone(), &st, data));
+		if let Some(list) = station["market"]
+			.get("commodities")
+			.filter(|v| !v.is_null())
+		{
+			let mt = timestamp(&station["market"]["updateTime"])?;
+			patches.push(patch(
+				"station",
+				key,
+				&mt,
+				json!({"market":market(name,list)?}),
+			));
+		}
+	}
+	Ok(patches)
+}
+
+/// Expand stored provenance using entity field names. The dominant revision
+/// applies to every field except explicitly indexed exceptions.
+pub fn expand_provenance(p: &Value, data: &Value) -> Result<Value> {
+	let versions = p["v"]
+		.as_array()
+		.context("invalid provenance revision dictionary")?;
+	let exceptions = p["x"]
+		.as_object()
+		.context("invalid provenance exception map")?;
+	let mut expanded = Map::new();
+	for field in data.as_object().context("invalid entity data")?.keys() {
+		let index = match exceptions.get(field) {
+			Some(v) => usize::try_from(v.as_u64().context("invalid provenance index")?)?,
+			None => 0,
+		};
+		let stamp = versions
+			.get(index)
+			.context("provenance index out of range")?;
+		ensure!(
+			stamp
+				.as_array()
+				.is_some_and(|a| a.len() == 3 && a.iter().all(Value::is_string)),
+			"invalid provenance stamp"
+		);
+		expanded.insert(field.clone(), stamp.clone());
+	}
+	Ok(expanded.into())
+}
+fn compact_provenance(p: &Value) -> Value {
+	let fields = p.as_object().expect("expanded provenance object");
+	let mut unique: BTreeMap<String, (Value, usize)> = BTreeMap::new();
+	for stamp in fields.values() {
+		unique
+			.entry(stamp.to_string())
+			.or_insert_with(|| (stamp.clone(), 0))
+			.1 += 1;
+	}
+	let base = unique
+		.iter()
+		.max_by(|a, b| a.1.1.cmp(&b.1.1).then_with(|| b.0.cmp(a.0)))
+		.map(|(k, _)| k.clone());
+	let mut ordered: Vec<(String, Value)> = vec![];
+	if let Some(base) = base {
+		let (value, _) = unique.remove(&base).unwrap();
+		ordered.push((base, value));
+	}
+	ordered.extend(unique.into_iter().map(|(k, (v, _))| (k, v)));
+	let indices: BTreeMap<String, usize> = ordered
+		.iter()
+		.enumerate()
+		.map(|(i, (k, _))| (k.clone(), i))
+		.collect();
+	let versions: Vec<Value> = ordered.into_iter().map(|(_, v)| v).collect();
+	let exceptions: Map<String, Value> = fields
+		.iter()
+		.filter_map(|(field, stamp)| {
+			let i = indices[&stamp.to_string()];
+			(i != 0).then(|| (field.clone(), json!(i)))
+		})
+		.collect();
+	json!({"v":versions,"x":exceptions})
+}
+fn refs(p: &Value) -> BTreeSet<String> {
+	p.as_object()
+		.into_iter()
+		.flat_map(|m| m.values())
+		.filter_map(|v| v[1].as_str().map(str::to_owned))
+		.collect()
+}
+/// Merge unit: non-null top-level field; atomic composites include coordinates,
+/// position, arrays, material maps and entire commodity snapshots. Ties use the
+/// canonical field value hash so equivalent Spansh/EDDN values deduplicate.
+fn merge(
+	data: &mut Value,
+	provenance: &mut Value,
+	incoming: &Value,
+	time: &str,
+	evidence: &str,
+	source: &str,
+) -> u64 {
+	let mut changed = 0;
+	for (field, value) in incoming.as_object().expect("patch object") {
+		if value.is_null() {
+			continue;
+		}
+		let previous_time = provenance[field][0].as_str().unwrap_or("");
+		let wins =
+			time > previous_time || (time == previous_time && hash(value) > hash(&data[field]));
+		if wins {
+			data[field] = value.clone();
+			provenance[field] = json!([time, evidence, source]);
+			changed += 1;
+		}
+	}
+	changed
+}
+async fn apply(
+	db: &mut PgConnection,
+	world: &str,
+	mut patches: Vec<Patch>,
+	source: &str,
+) -> Result<IngestReport> {
+	// All writers lock entities in the same order. Stable ordering also covers
+	// repeated station entries in nested provider exports.
+	patches.sort_by(|a, b| (a.kind, &a.key, &a.time).cmp(&(b.kind, &b.key, &b.time)));
+	let identity = json!({"world":world,"patches":patches.iter().map(|p| json!([p.kind,p.key,p.time,p.data])).collect::<Vec<_>>()});
+	let digest = hash(&identity);
+	let time = patches
+		.iter()
+		.map(|p| p.time.as_str())
+		.max()
+		.context("empty observation")?;
+	let mut tx = db.begin().await?;
+	let inserted = sqlx::query("INSERT INTO edda_galaxy.evidence(hash,observed_at,source) VALUES($1,$2::text::timestamptz,$3) ON CONFLICT DO NOTHING").bind(&digest).bind(time).bind(source).execute(&mut *tx).await?.rows_affected();
+	if inserted == 0 {
+		tx.commit().await?;
+		return Ok(IngestReport {
+			classification: "duplicate",
+			applied: 0,
+			duplicate: true,
+			ignored: false,
+		});
+	}
+	let mut applied = 0;
+	let mut ref_deltas: BTreeMap<String, i64> = BTreeMap::new();
+	for p in patches {
+		sqlx::query(
+			"INSERT INTO edda_galaxy.entity(world,kind,key) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+		)
+		.bind(world)
+		.bind(p.kind)
+		.bind(&p.key)
+		.execute(&mut *tx)
+		.await?;
+		let row = sqlx::query("SELECT data,provenance FROM edda_galaxy.entity WHERE world=$1 AND kind=$2 AND key=$3 FOR UPDATE").bind(world).bind(p.kind).bind(&p.key).fetch_one(&mut *tx).await?;
+		let mut data: Value = row.get(0);
+		let mut provenance = expand_provenance(&row.get::<Value, _>(1), &data)?;
+		let old_refs = refs(&provenance);
+		let changed = merge(
+			&mut data,
+			&mut provenance,
+			&p.data,
+			&p.time,
+			&digest,
+			source,
+		);
+		if changed > 0 {
+			let new_refs = refs(&provenance);
+			for h in old_refs.difference(&new_refs) {
+				*ref_deltas.entry(h.clone()).or_default() -= 1;
+			}
+			for h in new_refs.difference(&old_refs) {
+				*ref_deltas.entry(h.clone()).or_default() += 1;
+			}
+			sqlx::query(
+				"UPDATE edda_galaxy.entity SET data=$4,provenance=$5 WHERE world=$1 AND kind=$2 AND key=$3",
+			)
+			.bind(world)
+			.bind(p.kind)
+			.bind(&p.key)
+			.bind(&data)
+			.bind(compact_provenance(&provenance))
+			.execute(&mut *tx)
+			.await?;
+			applied += changed;
+		}
+	}
+	// Acquire shared evidence locks only after all entity locks, in hash order.
+	// This prevents overlapping multi-entity inputs from reversing lock order.
+	for (h, delta) in ref_deltas {
+		if delta != 0 {
+			sqlx::query("UPDATE edda_galaxy.evidence SET refs=refs+$2 WHERE hash=$1")
+				.bind(h)
+				.bind(delta)
+				.execute(&mut *tx)
+				.await?;
+		}
+	}
+	// Keep superseded evidence bounded in age with bounded work per ingestion.
+	// SKIP LOCKED cannot remove evidence another writer is about to reference.
+	sqlx::query("DELETE FROM edda_galaxy.evidence WHERE hash IN (SELECT hash FROM edda_galaxy.evidence WHERE refs=0 AND received_at < now()-interval '30 days' ORDER BY received_at,hash LIMIT 100 FOR UPDATE SKIP LOCKED)").execute(&mut *tx).await?;
+	tx.commit().await?;
+	Ok(IngestReport {
+		classification: if applied > 0 { "applied" } else { "ignored" },
+		applied,
+		duplicate: false,
+		ignored: applied == 0,
+	})
+}
+
+pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result<Value> {
+	ensure!(
+		q.center_ly.iter().all(|n| n.is_finite() && n.abs() <= 1e7)
+			&& q.radius_ly.is_finite()
+			&& (0.0..=100_000.0).contains(&q.radius_ly),
+		"invalid spatial query"
+	);
+	ensure!((1..=1000).contains(&q.limit), "limit must be 1..1000");
+	let commodity = symbol(&q.commodity);
+	ensure!(!commodity.is_empty(), "empty commodity");
+	let age = q.max_age_seconds.map(i64::try_from).transpose()?;
+	// A bounded indexed probe identifies genuinely sparse commodities. The cap
+	// only chooses a complete search strategy; it never truncates the result set.
+	let sparse_keys: Vec<String> = sqlx::query_scalar(
+		"SELECT key FROM edda_galaxy.entity WHERE world='live' AND kind='station' AND jsonb_path_query_array(data, '$.market.commodities ? (@.type() == \"object\").keyvalue().key'::jsonpath) ? $1 LIMIT 129"
+	).bind(&commodity).fetch_all(&mut *db).await?;
+	let sparse = sparse_keys.len() <= 128;
+	// A full-radius scan reads every regional market even when the nearest
+	// results are a few light years away. Each expansion searches the complete
+	// sphere: once it contains `limit` matches, no omitted point can rank first.
+	let mut radius = if sparse {
+		q.radius_ly
+	} else {
+		q.radius_ly.min(16.0)
+	};
+	let rows = loop {
+		let sql = if sparse {
+			include_str!("search_sparse.sql")
+		} else {
+			include_str!("search.sql")
+		};
+		let query = sqlx::query(sql)
+			.bind(&commodity)
+			.bind(q.center_ly[0])
+			.bind(q.center_ly[1])
+			.bind(q.center_ly[2])
+			.bind(radius)
+			.bind(i64::from(q.limit))
+			.bind(q.min_stock.to_string())
+			.bind(age)
+			.bind(q.include_carriers);
+		let rows = query.fetch_all(&mut *db).await?;
+		if rows.len() >= q.limit as usize || radius >= q.radius_ly {
+			break rows;
+		}
+		radius = (radius * 2.0).min(q.radius_ly);
+	};
+	let results: Vec<Value> = rows.iter().map(|r| r.get::<Value, _>(0)).collect();
+	Ok(
+		json!({"results":results,"world":"live","coverage":"partial","limitations":["Observed public markets only; missing or omitted commodities do not establish availability or illegality.","Unknown/Legacy clients and unresolved or ambiguous exact system names are excluded.","Carrier markets require position confirmation no newer than the market snapshot.","Retained baseline remains queryable regardless of baseline age; timestamps describe observations, not guarantees."],"query":q}),
+	)
+}
+pub async fn status(db: &mut PgConnection) -> Result<Value> {
+	let rows = sqlx::query("SELECT world,kind,count(*) AS count FROM edda_galaxy.entity GROUP BY world,kind ORDER BY world,kind").fetch_all(&mut *db).await?;
+	let counts: Vec<Value> = rows
+		.iter()
+		.map(
+			|r| json!({"world":r.get::<String,_>(0),"kind":r.get::<String,_>(1),"count":r.get::<i64,_>(2)}),
+		)
+		.collect();
+	Ok(
+		json!({"entities":counts,"coverage":"partial","retention":"Permanent entity winners; superseded evidence eligible after 30 days; bounded automatic cleanup and explicit maintenance.","baseline_storage":sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('chunks',count(*),'gzip_payload_bytes',coalesce(sum(octet_length(payload)),0),'decoded_with_stamps_bytes',coalesce(sum(raw_bytes),0),'raw_system_bytes',coalesce(sum(raw_system_bytes),0),'system_index_rows',(SELECT count(*) FROM edda_galaxy.baseline_system),'system_index_bytes',pg_total_relation_size('edda_galaxy.baseline_system'),'all_index_bytes',(SELECT coalesce(sum(pg_relation_size(indexrelid)),0) FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy')) FROM edda_galaxy.baseline_chunk").fetch_one(&mut *db).await?,"storage_bytes":sqlx::query_scalar::<_,i64>("SELECT coalesce(sum(pg_total_relation_size(c.oid)),0)::bigint FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid WHERE n.nspname='edda_galaxy' AND c.relkind='r'").fetch_one(&mut *db).await?}),
+	)
+}
+pub async fn purge_superseded(
+	db: &mut PgConnection,
+	before: &str,
+	limit: i64,
+	dry_run: bool,
+) -> Result<Value> {
+	ensure!(
+		(1..=100_000).contains(&limit),
+		"cleanup limit must be 1..100000"
+	);
+	let before = timestamp(&json!(before))?;
+	let baseline_cleanup = compact_baseline(db, limit.min(100), dry_run).await?;
+	let mut result = purge_evidence(db, before.as_str(), limit, dry_run).await?;
+	result["baseline_cleanup"] = baseline_cleanup;
+	Ok(result)
+}
+
+/// Bounded removal of unreferenced evidence only; current entity winners survive.
+/// Kept separate from chunk compaction so operator previews match their action.
+pub async fn purge_evidence(
+	db: &mut PgConnection,
+	before: &str,
+	limit: i64,
+	dry_run: bool,
+) -> Result<Value> {
+	ensure!(
+		(1..=100_000).contains(&limit),
+		"cleanup limit must be 1..100000"
+	);
+	let before = timestamp(&json!(before))?;
+	let mut tx = db.begin().await?;
+	let candidates: Vec<String> = sqlx::query_scalar("SELECT hash FROM edda_galaxy.evidence WHERE refs=0 AND received_at<$1::text::timestamptz ORDER BY received_at,hash LIMIT $2 FOR UPDATE SKIP LOCKED").bind(&before).bind(limit).fetch_all(&mut *tx).await?;
+	let deleted = if dry_run {
+		0
+	} else {
+		sqlx::query("DELETE FROM edda_galaxy.evidence WHERE hash=ANY($1) AND refs=0")
+			.bind(&candidates)
+			.execute(&mut *tx)
+			.await?
+			.rows_affected()
+	};
+	tx.commit().await?;
+	Ok(
+		json!({"eligible":candidates.len(),"deleted":deleted,"dry_run":dry_run,"before":before,"limit":limit,"winners_preserved":true}),
+	)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	#[test]
+	fn deterministic_field_merge_and_null_semantics() {
+		let observations = [
+			(
+				"2026-01-01T00:00:00.000000000Z",
+				json!({"name":"old","materials":{"iron":2},"landable":true}),
+			),
+			(
+				"2026-02-01T00:00:00.000000000Z",
+				json!({"name":"new","materials":null}),
+			),
+			(
+				"2026-02-01T00:00:00.000000000Z",
+				json!({"name":"tie","landable":false}),
+			),
+		];
+		let mut outputs = vec![];
+		for order in [
+			[0, 1, 2],
+			[2, 1, 0],
+			[1, 0, 2],
+			[1, 2, 0],
+			[0, 2, 1],
+			[2, 0, 1],
+		] {
+			let (mut data, mut provenance) = (json!({}), json!({}));
+			for i in order {
+				let (t, v) = &observations[i];
+				merge(&mut data, &mut provenance, v, t, &hash(v), "test");
+			}
+			assert_eq!(data["materials"], json!({"iron":2}));
+			assert_eq!(data["landable"], false);
+			outputs.push((data, provenance));
+		}
+		assert!(outputs.windows(2).all(|p| p[0] == p[1]));
+	}
+	#[test]
+	fn compact_provenance_shares_base_preserves_exceptions_and_prunes_revisions() {
+		let old = json!(["2026-01-01T00:00:00.000000000Z", "old-hash", "artifact"]);
+		let new = json!(["2026-02-01T00:00:00.000000000Z", "new-hash", "eddn"]);
+		let mut data = json!({});
+		let mut expanded = json!({});
+		for i in 0..100 {
+			let key = format!("field{i}");
+			data[&key] = json!(i);
+			expanded[&key] = old.clone();
+		}
+		let packed = compact_provenance(&expanded);
+		assert_eq!(packed["v"].as_array().unwrap().len(), 1);
+		assert_eq!(packed["x"], json!({}));
+		assert!(packed.to_string().len() * 20 < expanded.to_string().len());
+		assert_eq!(expand_provenance(&packed, &data).unwrap(), expanded);
+		expanded["field0"] = new.clone();
+		let packed = compact_provenance(&expanded);
+		assert_eq!(packed["v"].as_array().unwrap().len(), 2);
+		assert_eq!(packed["x"].as_object().unwrap().len(), 1);
+		assert_eq!(expand_provenance(&packed, &data).unwrap(), expanded);
+		for stamp in expanded.as_object_mut().unwrap().values_mut() {
+			*stamp = new.clone();
+		}
+		let packed = compact_provenance(&expanded);
+		assert_eq!(packed["v"], json!([new]));
+		assert_eq!(packed["x"], json!({}));
+		assert_eq!(expand_provenance(&packed, &data).unwrap(), expanded);
+		assert!(expand_provenance(&json!({"v":[],"x":{}}), &data).is_err());
+	}
+	#[test]
+	fn time_versions_and_commodity_contract() {
+		assert_eq!(
+			timestamp(&json!("2026-01-01T01:00:00+01:00")).unwrap(),
+			timestamp(&json!("2026-01-01 00:00:00")).unwrap()
+		);
+		assert!(timestamp(&Value::Null).is_err());
+		for (v, w) in [
+			("4.0.0.1475", "live"),
+			("3.8.0.1400", "legacy"),
+			("CAPI-Legacy-market", "legacy"),
+			("CAPI-Live-market", "live"),
+			("CAPI-market", "unknown"),
+			("", "unknown"),
+		] {
+			assert_eq!(world(&json!({"header":{"gameversion":v}})), w);
+		}
+		assert_eq!(symbol("$gold_name;"), "gold");
+		assert_eq!(commodities(&json!([])).unwrap(), json!({}));
+		assert!(commodities(&Value::Null).is_err());
+		assert!(commodities(&json!([{"name":"Gold","stock":-1}])).is_err());
+	}
+	#[test]
+	fn system_name_is_selected_by_the_eddn_schema_contract() {
+		for (schema, field) in [
+			("commodity/3", "systemName"),
+			("journal/1", "StarSystem"),
+			("fssallbodiesfound/1", "SystemName"),
+			("fssdiscoveryscan/1", "SystemName"),
+			("codexentry/1", "System"),
+			("fssbodysignals/1", "StarSystem"),
+			("fsssignaldiscovered/1", "StarSystem"),
+			("scanbarycentre/1", "StarSystem"),
+			("approachsettlement/1", "StarSystem"),
+			("navbeaconscan/1", "StarSystem"),
+		] {
+			let mut v = json!({"$schemaRef":format!("https://eddn.edcd.io/schemas/{schema}#"),"message":{}});
+			assert!(eddn_system_name(&v).is_err());
+			v["message"][field] = json!("Canonical System");
+			assert_eq!(eddn_system_name(&v).unwrap(), "Canonical System");
+			for alias in ["systemName", "SystemName", "System", "StarSystem"] {
+				if alias != field {
+					v["message"][alias] = json!("Conflicting Alias");
+				}
+			}
+			assert_eq!(eddn_system_name(&v).unwrap(), "Canonical System");
+		}
+	}
+	#[test]
+	fn journal_system_name_compatibility_keeps_the_event_specific_field() {
+		for (event, names, expected) in [
+			(
+				"CodexEntry",
+				json!({"System":"Codex System","StarSystem":"Other"}),
+				"Codex System",
+			),
+			(
+				"CodexEntry",
+				json!({"StarSystem":"Legacy Codex"}),
+				"Legacy Codex",
+			),
+			(
+				"FSSDiscoveryScan",
+				json!({"SystemName":"Discovery System","StarSystem":"Other"}),
+				"Discovery System",
+			),
+			(
+				"FSSAllBodiesFound",
+				json!({"SystemName":"Found System","StarSystem":"Other"}),
+				"Found System",
+			),
+			(
+				"FSSDiscoveryScan",
+				json!({"StarSystem":"Legacy Discovery"}),
+				"Legacy Discovery",
+			),
+			(
+				"FSSAllBodiesFound",
+				json!({"StarSystem":"Legacy Found"}),
+				"Legacy Found",
+			),
+		] {
+			let mut envelope =
+				json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","message":names});
+			envelope["message"]["event"] = json!(event);
+			assert_eq!(eddn_system_name(&envelope).unwrap(), expected);
+		}
+	}
+}

@@ -6,6 +6,8 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+edda-galaxy = { path = "../../crates/edda-galaxy" }
+edda-catalog = { path = "../../crates/edda-catalog" }
 edda-config = { path = "../../crates/edda-config" }
 anyhow.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std"] }

@@ -1,0 +1,19 @@
+[package]
+name = "edda-galaxy"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+edda-pg-session = { path = "../edda-pg-session" }
+flate2 = "1"
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+
+[dev-dependencies]
+edda-test-support = { path = "../edda-test-support" }
+tokio.workspace = true

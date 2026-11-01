@@ -713,6 +713,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "edda-galaxy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "edda-pg-session",
+ "edda-test-support",
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "edda-http"
 version = "0.1.0"
 dependencies = [
@@ -762,6 +778,7 @@ dependencies = [
  "axum",
  "chrono",
  "clap",
+ "edda-catalog",
  "edda-collector",
  "edda-commander",
  "edda-config",
@@ -769,6 +786,7 @@ dependencies = [
  "edda-events",
  "edda-exploration",
  "edda-files",
+ "edda-galaxy",
  "edda-http",
  "edda-journal-archive",
  "edda-journal-protocol",

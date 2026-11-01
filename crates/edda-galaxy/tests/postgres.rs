@@ -1,0 +1,575 @@
+use anyhow::Result;
+use edda_galaxy::*;
+use edda_test_support::IsolatedPostgres;
+use serde_json::{Value, json};
+use sqlx::Connection;
+fn baseline() -> Value {
+	json!({"id64":18446744073709551615u64,"name":"Sol","coords":{"x":0,"y":0,"z":0},"date":"2026-01-01T00:00:00Z","bodies":[{"bodyId":1,"name":"Earth","isLandable":false,"materials":{"iron":10},"updateTime":"2026-01-01T00:00:00Z"}],"stations":[{"id":42,"name":"Port","type":"Coriolis Starport","updateTime":"2026-01-01T00:00:00Z","market":{"updateTime":"2026-01-02T00:00:00Z","commodities":[{"name":"Gold","symbol":"gold","supply":100,"buyPrice":5,"sellPrice":4}],"prohibitedCommodities":[]}}]})
+}
+fn commodity(time: &str, system: &str, list: Option<Value>) -> Value {
+	let mut m = json!({"systemName":system,"stationName":"Port","marketId":42,"timestamp":time});
+	if let Some(v) = list {
+		m["commodities"] = v;
+	}
+	json!({"$schemaRef":"https://eddn.edcd.io/schemas/commodity/3","header":{"gameversion":"CAPI-Live-market","uploaderID":"private"},"message":m})
+}
+fn query() -> CommodityQuery {
+	CommodityQuery {
+		commodity: "gold".into(),
+		center_ly: [0., 0., 0.],
+		radius_ly: 20.,
+		limit: 10,
+		min_stock: 1,
+		max_age_seconds: None,
+		include_carriers: true,
+	}
+}
+async fn data(db: &mut sqlx::PgConnection) -> Result<Value> {
+	Ok(sqlx::query_scalar("SELECT jsonb_agg(jsonb_build_array(world,kind,key,data) ORDER BY world,kind,key) FROM edda_galaxy.entity").fetch_one(db).await?)
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL contract proof"]
+async fn dedicated_eddn_schema_contracts() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	migrate(&mut db).await?;
+	// Required field shapes follow EDCD's dedicated v1 schemas. In particular,
+	// discovery events contain SystemName and have no StarSystem alias.
+	let cases = [
+		(
+			"fssallbodiesfound",
+			"FSSAllBodiesFound",
+			"SystemName",
+			json!({"Count":12}),
+		),
+		(
+			"fssdiscoveryscan",
+			"FSSDiscoveryScan",
+			"SystemName",
+			json!({"BodyCount":15,"NonBodyCount":2}),
+		),
+		(
+			"fssbodysignals",
+			"FSSBodySignals",
+			"StarSystem",
+			json!({"BodyID":1,"Signals":[{"Type":"Biological","Count":2}]}),
+		),
+		(
+			"fsssignaldiscovered",
+			"FSSSignalDiscovered",
+			"StarSystem",
+			json!({"signals":[{"timestamp":"2026-10-31T00:00:00Z","SignalName":"Beacon"}]}),
+		),
+		(
+			"scanbarycentre",
+			"ScanBaryCentre",
+			"StarSystem",
+			json!({"BodyID":1,"SemiMajorAxis":1234.0}),
+		),
+		("codexentry", "CodexEntry", "System", json!({"EntryID":42})),
+		(
+			"approachsettlement",
+			"ApproachSettlement",
+			"StarSystem",
+			json!({"Name":"Test Settlement","BodyID":1,"BodyName":"Test Body","Latitude":1.0,"Longitude":2.0,"MarketID":99}),
+		),
+		(
+			"navbeaconscan",
+			"NavBeaconScan",
+			"StarSystem",
+			json!({"NumBodies":17}),
+		),
+	];
+	for (i, (schema, event, name_field, extra)) in cases.into_iter().enumerate() {
+		let mut message = json!({"event":event,"timestamp":format!("2026-10-31T00:00:{i:02}Z"),"SystemAddress":u64::MAX,"StarPos":[0,0,0]});
+		message[name_field] = json!("Contract System");
+		message
+			.as_object_mut()
+			.unwrap()
+			.extend(extra.as_object().unwrap().clone());
+		let envelope = json!({"$schemaRef":format!("https://eddn.edcd.io/schemas/{schema}/1"),"header":{"gameversion":"4.0","uploaderID":"fixture","softwareName":"fixture","softwareVersion":"1"},"message":message});
+		ingest_eddn(&mut db, &envelope, "dedicated-contract").await?;
+		assert!(ingest_eddn(&mut db, &envelope, "replay").await?.duplicate);
+		let system = read_system(&mut db, u64::MAX).await?.unwrap();
+		assert_eq!(system["name"], "Contract System");
+		match schema {
+			"fssallbodiesfound" => assert_eq!(system["bodyCount"], 12),
+			"fssdiscoveryscan" => {
+				assert_eq!(system["bodyCount"], 15);
+				assert_eq!(system["nonBodyCount"], 2);
+				assert!(system.get("discoveryProgress").is_none());
+			}
+			"fssbodysignals" => assert_eq!(
+				read_body(&mut db, u64::MAX, 1).await?.unwrap()["signals"][0]["Count"],
+				2
+			),
+			"fsssignaldiscovered" => assert_eq!(system["signals"][0]["SignalName"], "Beacon"),
+			"navbeaconscan" => assert_eq!(system["navBeaconBodyCount"], 17),
+			_ => {}
+		}
+	}
+	// Even a noncompliant sender's disallowed personal Progress field must not
+	// become shared galaxy state; the public body counts remain usable.
+	let extra_personal = json!({"$schemaRef":"https://eddn.edcd.io/schemas/fssdiscoveryscan/1","header":{"gameversion":"4.0"},"message":{"event":"FSSDiscoveryScan","timestamp":"2026-10-31T01:00:00Z","SystemName":"Contract System","SystemAddress":u64::MAX,"StarPos":[0,0,0],"BodyCount":18,"NonBodyCount":3,"Progress":0.75}});
+	ingest_eddn(&mut db, &extra_personal, "noncompliant-sender").await?;
+	let system = read_system(&mut db, u64::MAX).await?.unwrap();
+	assert_eq!(system["bodyCount"], 18);
+	assert!(system.get("discoveryProgress").is_none());
+	db.close().await?;
+	pg.stop().await?;
+	Ok(())
+}
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL lifecycle proof"]
+async fn retained_pipeline_postgres() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let a = pg.create_database().await?;
+	let b = pg.create_database().await?;
+	let mut db = a.connect().await?;
+	let mut other = b.connect().await?;
+	migrate(&mut db).await?;
+	migrate(&mut db).await?;
+	migrate(&mut other).await?;
+	let base = baseline();
+	let newer = commodity(
+		"2026-02-01T00:00:00Z",
+		"Sol",
+		Some(json!([{"name":"gold","stock":55,"buyPrice":10}])),
+	);
+	ingest_spansh_system(&mut db, &base, "artifact-a").await?;
+	ingest_eddn(&mut db, &newer, "live").await?;
+	ingest_eddn(&mut other, &newer, "archive").await?;
+	ingest_spansh_system(&mut other, &base, "artifact-a").await?;
+	assert_eq!(data(&mut db).await?, data(&mut other).await?);
+	// The checked-in provider contract fixture includes max-u64 identities,
+	// unknown future fields, missing bodies and an explicitly empty body list.
+	let fixture: Value = serde_json::from_str(include_str!(
+		"../../edda-sources/tests/fixtures/spansh-array.json"
+	))?;
+	for system in fixture.as_array().unwrap() {
+		ingest_spansh_system(&mut other, system, "fixture").await?;
+	}
+	let future = read_system(&mut other, u64::MAX).await?.unwrap();
+	assert_eq!(future["futureSystemField"]["accepted"], true);
+	let found = find_commodity(&mut db, &query()).await?;
+	assert_eq!(found["results"][0]["stock"], 55);
+	assert_eq!(
+		found["results"][0]["system_address"],
+		"18446744073709551615"
+	);
+	assert!(found["results"][0]["provenance"].is_array());
+	assert!(found["results"][0]["position_provenance"].is_array());
+	assert!(found["results"][0]["system_provenance"]["name"].is_array());
+	let mut fresh = query();
+	fresh.max_age_seconds = Some(1);
+	assert_eq!(find_commodity(&mut db, &fresh).await?["results"], json!([]));
+	let mut stocked = query();
+	stocked.min_stock = 56;
+	assert_eq!(
+		find_commodity(&mut db, &stocked).await?["results"],
+		json!([])
+	);
+	let mut replay = newer.clone();
+	replay["header"]["uploaderID"] = json!("other");
+	replay["header"]["gatewayTimestamp"] = json!("2030-01-01T00:00:00Z");
+	assert!(ingest_eddn(&mut db, &replay, "archive").await?.duplicate);
+	let mut legacy = newer.clone();
+	legacy["header"]["gameversion"] = json!("3.8.0.1400");
+	legacy["message"]["commodities"][0]["stock"] = json!(999);
+	ingest_eddn(&mut db, &legacy, "legacy").await?;
+	assert_eq!(
+		find_commodity(&mut db, &query()).await?["results"][0]["stock"],
+		55
+	);
+	// Missing and null list preserve the atomic snapshot. Explicit [] replaces it.
+	for list in [None, Some(Value::Null)] {
+		ingest_eddn(
+			&mut db,
+			&commodity("2026-03-01T00:00:00Z", "Sol", list),
+			"missing",
+		)
+		.await?;
+		assert_eq!(
+			find_commodity(&mut db, &query()).await?["results"][0]["stock"],
+			55
+		);
+	}
+	ingest_eddn(
+		&mut db,
+		&commodity("2026-04-01T00:00:00Z", "Sol", Some(json!([]))),
+		"empty",
+	)
+	.await?;
+	assert_eq!(
+		find_commodity(&mut db, &query()).await?["results"],
+		json!([])
+	);
+	// Omitted commodity in a newer complete observed list is not carried forward.
+	ingest_eddn(
+		&mut db,
+		&commodity(
+			"2026-05-01T00:00:00Z",
+			"Sol",
+			Some(json!([{"name":"silver","stock":10}])),
+		),
+		"omitted",
+	)
+	.await?;
+	assert_eq!(
+		find_commodity(&mut db, &query()).await?["results"],
+		json!([])
+	);
+	// Carrier moves invalidate its previous market even when nearby system exists.
+	let mut carrier = newer.clone();
+	carrier["message"]["timestamp"] = json!("2026-06-01T00:00:00Z");
+	carrier["message"]["stationType"] = json!("FleetCarrier");
+	ingest_eddn(&mut db, &carrier, "carrier").await?;
+	assert_eq!(
+		find_commodity(&mut db, &query()).await?["results"]
+			.as_array()
+			.unwrap()
+			.len(),
+		1
+	);
+	let mut no_carriers = query();
+	no_carriers.include_carriers = false;
+	assert_eq!(
+		find_commodity(&mut db, &no_carriers).await?["results"],
+		json!([])
+	);
+	let moved = json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0"},"message":{"timestamp":"2026-07-01T00:00:00Z","event":"CarrierJump","SystemAddress":2,"StarSystem":"Alpha","StarPos":[1,0,0],"MarketID":42,"StationName":"Port","StationType":"FleetCarrier"}});
+	ingest_eddn(&mut db, &moved, "move").await?;
+	assert_eq!(
+		find_commodity(&mut db, &query()).await?["results"],
+		json!([])
+	);
+	// Unknown exact name cannot pick nearby or similarly named coordinates.
+	ingest_eddn(
+		&mut db,
+		&commodity(
+			"2026-08-01T00:00:00Z",
+			"Alph",
+			Some(json!([{"name":"gold","stock":10}])),
+		),
+		"unresolved",
+	)
+	.await?;
+	assert_eq!(
+		find_commodity(&mut db, &query()).await?["results"],
+		json!([])
+	);
+	// Outer rollback proves evidence and projections participate in one atomic unit.
+	let before = data(&mut db).await?;
+	{
+		let mut tx = db.begin().await?;
+		let mut changed = base.clone();
+		changed["date"] = json!("2030-01-01T00:00:00Z");
+		changed["population"] = json!(1000);
+		ingest_spansh_system(&mut tx, &changed, "rollback").await?;
+		tx.rollback().await?;
+	}
+	assert_eq!(data(&mut db).await?, before);
+	let preview = purge_superseded(&mut db, "2100-01-01T00:00:00Z", 1000, true).await?;
+	assert!(preview["eligible"].as_u64().unwrap() > 0);
+	let purged = purge_superseded(&mut db, "2100-01-01T00:00:00Z", 1000, false).await?;
+	assert_eq!(preview["eligible"], purged["deleted"]);
+	assert_eq!(data(&mut db).await?, before);
+	let missing: i64=sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.entity e CROSS JOIN LATERAL jsonb_array_elements(e.provenance->'v') p(value) WHERE NOT EXISTS(SELECT 1 FROM edda_galaxy.evidence h WHERE h.hash=p.value->>1 AND h.refs>0)").fetch_one(&mut db).await?;
+	assert_eq!(missing, 0);
+	// Restricted role can search, cannot write or inspect evidence.
+	sqlx::query("CREATE ROLE galaxy_test_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS").execute(&mut db).await?;
+	grant_reader(&mut db, "galaxy_test_reader").await?;
+	sqlx::query("SET ROLE galaxy_test_reader")
+		.execute(&mut db)
+		.await?;
+	find_commodity(&mut db, &query()).await?;
+	assert!(read_system(&mut db, u64::MAX).await?.is_some());
+	assert!(read_body(&mut db, u64::MAX, 1).await?.is_some());
+	assert!(
+		sqlx::query("DELETE FROM edda_galaxy.entity")
+			.execute(&mut db)
+			.await
+			.is_err()
+	);
+	assert!(
+		sqlx::query("SELECT * FROM edda_galaxy.evidence")
+			.execute(&mut db)
+			.await
+			.is_err()
+	);
+	sqlx::query("RESET ROLE").execute(&mut db).await?;
+	// Concurrent overlapping system/body/station inputs converge and retain exact
+	// evidence reference counts. Evidence locks follow entity locks in hash order.
+	let mut concurrent = a.connect().await?;
+	let mut left = base.clone();
+	left["date"] = json!("2026-09-01T00:00:00Z");
+	left["population"] = json!(100);
+	let mut right = base.clone();
+	right["date"] = json!("2026-09-02T00:00:00Z");
+	right["population"] = json!(200);
+	let (l, r) = tokio::join!(
+		ingest_spansh_system(&mut db, &left, "left"),
+		ingest_spansh_system(&mut concurrent, &right, "right")
+	);
+	l?;
+	r?;
+	drop(concurrent);
+	assert_eq!(
+		read_system(&mut db, u64::MAX).await?.unwrap()["population"],
+		200
+	);
+	let reference_mismatches:i64=sqlx::query_scalar("WITH actual AS (SELECT h,count(*) n FROM (SELECT DISTINCT e.world,e.kind,e.key,p.value->>1 h FROM edda_galaxy.entity e CROSS JOIN LATERAL jsonb_array_elements(e.provenance->'v') p(value)) refs GROUP BY h) SELECT count(*) FROM edda_galaxy.evidence e LEFT JOIN actual a ON a.h=e.hash WHERE e.refs<>coalesce(a.n,0)").fetch_one(&mut db).await?;
+	assert_eq!(reference_mismatches, 0);
+	// The dedicated body schema projects signals without erasing known materials.
+	let signals = json!({"$schemaRef":"https://eddn.edcd.io/schemas/fssbodysignals/1","header":{"gameversion":"4.0"},"message":{"event":"FSSBodySignals","timestamp":"2026-10-01T00:00:00Z","SystemAddress":18446744073709551615u64,"StarSystem":"Sol","StarPos":[0,0,0],"BodyID":1,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":2}]}});
+	ingest_eddn(&mut db, &signals, "dedicated").await?;
+	let body = read_body(&mut db, u64::MAX, 1).await?.unwrap();
+	assert_eq!(body["signals"][0]["Count"], 2);
+	assert_eq!(body["materials"]["iron"], 10);
+	let before = data(&mut db).await?;
+	// Both checksum and physical object drift fail closed, without repair.
+	{
+		let mut tx = db.begin().await?;
+		sqlx::query("DELETE FROM edda_galaxy.migration")
+			.execute(&mut *tx)
+			.await?;
+		assert!(
+			migrate(&mut tx)
+				.await
+				.unwrap_err()
+				.to_string()
+				.contains("untracked galaxy migration")
+		);
+		tx.rollback().await?;
+	}
+	{
+		let mut tx = db.begin().await?;
+		sqlx::query("UPDATE edda_galaxy.migration SET checksum='bad'")
+			.execute(&mut *tx)
+			.await?;
+		assert!(migrate(&mut tx).await.is_err());
+		tx.rollback().await?;
+	}
+	{
+		let mut tx = db.begin().await?;
+		sqlx::query("DROP INDEX edda_galaxy.galaxy_system_xy")
+			.execute(&mut *tx)
+			.await?;
+		assert!(migrate(&mut tx).await.is_err());
+		tx.rollback().await?;
+	}
+	// Crash with a fully reconciled API input inside an uncommitted outer
+	// transaction: recovery preserves committed winners and loses all pending state.
+	let raw_before = read_system(&mut db, u64::MAX).await?;
+	let mut pending = db.begin().await?;
+	let mut uncommitted = base.clone();
+	uncommitted["date"] = json!("2040-01-01T00:00:00Z");
+	uncommitted["population"] = json!(99999);
+	ingest_spansh_system(&mut pending, &uncommitted, "crash-uncommitted").await?;
+	pg.crash().await?;
+	drop(pending);
+	drop(db);
+	drop(other);
+	pg.start_stopped().await?;
+	let mut db = a.connect().await?;
+	assert_eq!(data(&mut db).await?, before);
+	assert_eq!(read_system(&mut db, u64::MAX).await?, raw_before);
+	assert!(status(&mut db).await?["storage_bytes"].as_i64().unwrap() > 0);
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL adversarial regression"]
+async fn nested_times_exact_identity_and_compact_winners() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	{
+		let mut tx = db.begin().await?;
+		sqlx::query("CREATE SCHEMA edda_galaxy")
+			.execute(&mut *tx)
+			.await?;
+		assert!(
+			migrate(&mut tx)
+				.await
+				.unwrap_err()
+				.to_string()
+				.contains("untracked galaxy schema")
+		);
+		tx.rollback().await?;
+	}
+	migrate(&mut db).await?;
+	let mut base = baseline();
+	base["bodies"][0]["materials"] = json!({"Polonium":1.1});
+	base["bodies"][0]["signals"] =
+		json!({"updateTime":"2026-01-01T00:00:00Z","signals":{"Biological":1}});
+	ingest_spansh_system(&mut db, &base, "base").await?;
+	let signals = json!({"$schemaRef":"https://eddn.edcd.io/schemas/fssbodysignals/1","header":{"gameversion":"4.0"},"message":{"event":"FSSBodySignals","timestamp":"2026-03-01T00:00:00Z","SystemAddress":18446744073709551615u64,"StarSystem":"Sol","StarPos":[0,0,0],"BodyID":1,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":5}]}});
+	ingest_eddn(&mut db, &signals, "fresh-signals").await?;
+	base["date"] = json!("2026-06-01T00:00:00Z");
+	base["bodies"][0]["updateTime"] = json!("2026-06-01T00:00:00Z");
+	ingest_spansh_system(&mut db, &base, "fresh-body-stale-signals").await?;
+	let row: (Value, Value) =
+		sqlx::query_as("SELECT data,provenance FROM edda_galaxy.entity WHERE kind='body'")
+			.fetch_one(&mut db)
+			.await?;
+	assert_eq!(row.0["signals"][0]["Count"], 5);
+	assert_eq!(
+		read_body(&mut db, u64::MAX, 1).await?.unwrap()["materials"],
+		json!({"polonium":1.1})
+	);
+	let expanded = expand_provenance(&row.1, &row.0)?;
+	assert_eq!(expanded["signals"][0], "2026-03-01T00:00:00.000000000Z");
+	// Unknown signal time cannot inherit the fresh body's timestamp either.
+	base["bodies"][0]["signals"] = json!({"signals":{}});
+	ingest_spansh_system(&mut db, &base, "unknown-signals").await?;
+	let after: Value = sqlx::query_scalar("SELECT data FROM edda_galaxy.entity WHERE kind='body'")
+		.fetch_one(&mut db)
+		.await?;
+	assert_eq!(after, row.0);
+	// Duplicate exact names cannot override an observed stable system identity.
+	ingest_spansh_system(
+		&mut db,
+		&json!({"id64":10,"name":"Sol","coords":[10,0,0],"date":"2026-01-01T00:00:00Z"}),
+		"same-name",
+	)
+	.await?;
+	let found = find_commodity(&mut db, &query()).await?;
+	assert_eq!(found["results"].as_array().unwrap().len(), 1);
+	assert_eq!(
+		found["results"][0]["system_address"],
+		"18446744073709551615"
+	);
+	// Name-only commodity evidence stays unresolved while that name is ambiguous.
+	ingest_eddn(
+		&mut db,
+		&commodity(
+			"2026-07-01T00:00:00Z",
+			"Sol",
+			Some(json!([{"name":"gold","stock":5}])),
+		),
+		"name-only",
+	)
+	.await?;
+	assert_eq!(
+		find_commodity(&mut db, &query()).await?["results"],
+		json!([])
+	);
+	let before: Vec<(Value, Value)> =
+		sqlx::query_as("SELECT data,provenance FROM edda_galaxy.entity ORDER BY world,kind,key")
+			.fetch_all(&mut db)
+			.await?;
+	purge_superseded(&mut db, "2100-01-01T00:00:00Z", 1000, false).await?;
+	let after: Vec<(Value, Value)> =
+		sqlx::query_as("SELECT data,provenance FROM edda_galaxy.entity ORDER BY world,kind,key")
+			.fetch_all(&mut db)
+			.await?;
+	assert_eq!(before, after);
+	let mismatches: i64 = sqlx::query_scalar("WITH actual AS (SELECT h,count(*) n FROM (SELECT DISTINCT world,kind,key,p.value->>1 h FROM edda_galaxy.entity CROSS JOIN LATERAL jsonb_array_elements(provenance->'v') p(value)) r GROUP BY h) SELECT count(*) FROM actual a FULL JOIN edda_galaxy.evidence e ON e.hash=a.h WHERE coalesce(e.refs,-1)<>coalesce(a.n,0)").fetch_one(&mut db).await?;
+	assert_eq!(mismatches, 0);
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated compressed baseline regression"]
+async fn compressed_chunks_preserve_facts_partial_updates_and_reclaim_members() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	migrate(&mut db).await?;
+	let mut first = baseline();
+	first["stations"][0]["shipyard"] =
+		json!({"updateTime":"2026-01-02T00:00:00Z","ships":[{"name":"Python"}]});
+	first["bodies"][0]["stations"] = json!([{"id":77,"name":"Ground","updateTime":"2026-01-02T00:00:00Z","outfitting":{"updateTime":"2026-01-02T00:00:00Z","modules":[{"name":"Laser"}]}}]);
+	let second = json!({"id64":2,"name":"Alpha","date":"2026-01-01T00:00:00Z","coords":[1,0,0],"bodies":[{"bodyId":1,"name":"Alpha 1","updateTime":"2026-01-01T00:00:00Z","mass":20}]});
+	ingest_spansh_chunk(&mut db, &[first.clone(), second.clone()], "base").await?;
+	let counts:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy.baseline_chunk),(SELECT count(*) FROM edda_galaxy.baseline_system),(SELECT count(*) FROM edda_galaxy.entity WHERE kind='body')").fetch_one(&mut db).await?;
+	assert_eq!(counts, (1, 2, 0));
+	let r = read_system(&mut db, u64::MAX).await?.unwrap();
+	assert_eq!(r["stations"][0]["shipyard"]["ships"][0]["name"], "Python");
+	assert_eq!(
+		r["bodies"][0]["stations"][0]["outfitting"]["modules"][0]["name"],
+		"Laser"
+	);
+	let initial = status(&mut db).await?;
+	assert!(
+		ingest_spansh_chunk(&mut db, &[second, first], "archive-replay")
+			.await?
+			.duplicate
+	);
+	assert_eq!(initial, status(&mut db).await?);
+	let partial = json!({"id64":2,"name":"Alpha","date":"2026-03-01T00:00:00Z","bodies":[{"bodyId":1,"updateTime":"2026-03-01T00:00:00Z","mass":null,"name":"Alpha renamed"}]});
+	ingest_spansh_chunk(&mut db, &[partial], "partial").await?;
+	let body = read_body(&mut db, 2, 1).await?.unwrap();
+	assert_eq!(body["mass"], 20);
+	assert_eq!(body["name"], "Alpha renamed");
+	let refs: (i64, i64, i64) = sqlx::query_as(
+		"SELECT count(*),sum(refs)::bigint,sum(entries)::bigint FROM edda_galaxy.baseline_chunk",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	// The old shared chunk has been repacked: neither chunk retains dead members.
+	assert_eq!(refs, (2, 2, 2));
+	let stale = json!({"id64":2,"name":"Alpha","date":"2026-02-01T00:00:00Z","bodies":[{"bodyId":1,"updateTime":"2026-02-01T00:00:00Z","mass":10,"name":"stale"}]});
+	ingest_spansh_chunk(&mut db, &[stale], "delayed").await?;
+	let body = read_body(&mut db, 2, 1).await?.unwrap();
+	assert_eq!(body["mass"], 10); // Per-field: missing mass in March did not refresh January mass.
+	assert_eq!(body["name"], "Alpha renamed");
+	let before = read_system(&mut db, 2).await?;
+	{
+		let mut tx = db.begin().await?;
+		ingest_spansh_system(
+			&mut tx,
+			&json!({"id64":2,"name":"rolled back","date":"2030-01-01T00:00:00Z"}),
+			"rollback",
+		)
+		.await?;
+		tx.rollback().await?;
+	}
+	assert_eq!(before, read_system(&mut db, 2).await?);
+	assert!(ingest_spansh_chunk(&mut db, &[], "empty").await.is_err());
+	assert!(
+		ingest_spansh_chunk(&mut db, &vec![json!({}); 65], "too-many")
+			.await
+			.is_err()
+	);
+	assert!(
+		ingest_spansh_chunk(
+			&mut db,
+			&[json!({"id64":2,"name":"x","huge":"x".repeat(16*1024*1024)})],
+			"too-big"
+		)
+		.await
+		.is_err()
+	);
+	// Deliberately create more fragments than one ingestion's repair budget.
+	for pair in 0..4u64 {
+		let systems:Vec<Value>=(0..2u64).map(|offset|json!({"id64":100+pair*2+offset,"name":format!("Fixture {pair} {offset}"),"date":"2026-01-01T00:00:00Z"})).collect();
+		ingest_spansh_chunk(&mut db, &systems, "fragment-fixture").await?;
+	}
+	let updates: Vec<Value> = (0..4u64)
+		.map(
+			|i| json!({"id64":100+i*2,"name":format!("Updated {i}"),"date":"2026-02-01T00:00:00Z"}),
+		)
+		.collect();
+	ingest_spansh_chunk(&mut db, &updates, "fragment-updates").await?;
+	let dry = compact_baseline(&mut db, 100, true).await?;
+	assert_eq!(dry["eligible_fragmented"], 2);
+	assert_eq!(dry["repacked"], 0);
+	let before = read_system(&mut db, 101).await?;
+	assert_eq!(compact_baseline(&mut db, 100, false).await?["repacked"], 2);
+	assert_eq!(
+		compact_baseline(&mut db, 100, true).await?["eligible_fragmented"],
+		0
+	);
+	assert_eq!(before, read_system(&mut db, 101).await?);
+	let mismatches:i64=sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_chunk c WHERE refs<>(SELECT count(*) FROM edda_galaxy.baseline_system s WHERE s.chunk=c.hash)").fetch_one(&mut db).await?;
+	assert_eq!(mismatches, 0);
+	println!("compressed fixture storage: {}", status(&mut db).await?);
+	pg.stop().await?;
+	Ok(())
+}

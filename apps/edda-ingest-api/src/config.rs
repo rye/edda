@@ -5,6 +5,23 @@ use std::{net::SocketAddr, path::PathBuf};
 	about = "Edda private journal ingestion prototype; optional direct HTTPS or separately managed TLS proxy"
 )]
 pub(crate) struct Args {
+	/// Local dashboard access without a reader token. Only enable on a trusted network.
+	#[arg(long)]
+	pub(crate) dashboard_trusted_devices: bool,
+	/// Database monitored and maintained by the dashboard (independent of public search).
+	#[arg(long, requires = "dashboard_maintenance_user")]
+	pub(crate) dashboard_database: Option<String>,
+	/// Existing PostgreSQL operator login; no roles or grants are created by the API.
+	#[arg(long, requires = "dashboard_database")]
+	pub(crate) dashboard_maintenance_user: Option<String>,
+	/// Optional read-only EDDN inspector over this galaxy-sync root's acknowledged queue.
+	#[arg(long)]
+	pub(crate) dashboard_sync_dir: Option<PathBuf>,
+	/// Public galaxy database; requires a separately provisioned restricted reader.
+	#[arg(long, requires = "galaxy_user")]
+	pub(crate) galaxy_database: Option<String>,
+	#[arg(long, requires = "galaxy_database")]
+	pub(crate) galaxy_user: Option<String>,
 	#[arg(long, default_value = "127.0.0.1:8733")]
 	pub(crate) bind: SocketAddr,
 	/// Optional direct HTTPS; both PEM files are required. Server key verification is Unix-first.

@@ -71,6 +71,9 @@ pub async fn run() -> Result<()> {
 		hub,
 		shutdown,
 	};
+	let galaxy_pool =
+		crate::galaxy::reader_pool(args.galaxy_database.as_deref(), args.galaxy_user.as_deref())?;
+	let galaxy = crate::galaxy::router_with_pool(app.clone(), galaxy_pool.clone());
 	let listener = edda_http::bind(
 		args.bind,
 		edda_http::BindOptions {
@@ -92,11 +95,24 @@ pub async fn run() -> Result<()> {
 		// Close active SSE bodies instead of waiting forever for live streams.
 		shutdown_sender.send_replace(true);
 	});
-	let routes = router(app).merge(crate::companion::router(
-		companion_root,
-		credentials,
-		companion_collector,
-	)?);
+	let dashboard = crate::dashboard::router_with_options(
+		app.clone(),
+		args.dashboard_sync_dir,
+		galaxy_pool,
+		crate::dashboard::Options {
+			trusted_devices: args.dashboard_trusted_devices,
+			database: args.dashboard_database,
+			maintenance_user: args.dashboard_maintenance_user,
+		},
+	)?;
+	let routes = router(app)
+		.merge(dashboard)
+		.merge(galaxy)
+		.merge(crate::companion::router(
+			companion_root,
+			credentials,
+			companion_collector,
+		)?);
 	http_boundary::serve(listener, routes, network_shutdown, tls).await?;
 	Ok(())
 }

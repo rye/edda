@@ -1281,3 +1281,289 @@ fn expanded_parser_replays_raw_history_with_versioned_dispositions_and_no_double
 	assert_eq!(legacy.projection.material_inventory["Raw"]["iron"], 20);
 	assert_eq!(legacy.projection.unknown_events, 2);
 }
+
+#[tokio::test]
+async fn galaxy_route_auth_validation_and_confirmed_center() {
+	use axum::{
+		body::{Body, to_bytes},
+		http::Request,
+	};
+	use tower::ServiceExt;
+	let temp = Temp::new();
+	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let (_sender, shutdown) = tokio::sync::watch::channel(false);
+	let app = App {
+		store: Arc::new(Mutex::new(store)).into(),
+		read_slots: store_reads::slots(),
+		freshness: None,
+		credentials: Credentials::new(
+			"synthetic-collector-audience-token",
+			"synthetic-reader-audience-token",
+			Some("synthetic-interest-audience-token"),
+			false,
+		)
+		.unwrap(),
+		commander_id: CommanderId::new("synthetic").unwrap(),
+		collector_id: Arc::new("collector".into()),
+		hub: Hub::new(0),
+		shutdown,
+	};
+	let router = crate::galaxy::router(app.clone(), None, None).unwrap();
+	for (token, payload, status, code) in [
+		(None, "not-json", 401, "unauthorized"),
+		(
+			Some("synthetic-collector-audience-token"),
+			r#"{"commodity":"gold"}"#,
+			401,
+			"unauthorized",
+		),
+		(
+			Some("synthetic-interest-audience-token"),
+			r#"{"commodity":"gold"}"#,
+			401,
+			"unauthorized",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold","limit":0}"#,
+			400,
+			"invalid_commodity_query",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold","radius_ly":-1}"#,
+			400,
+			"invalid_commodity_query",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold","center":[1,2]}"#,
+			400,
+			"invalid_commodity_query",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold","commander_id":"other"}"#,
+			400,
+			"invalid_commodity_query",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold"}"#,
+			409,
+			"center_unavailable",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold","center":[0,0,0]}"#,
+			503,
+			"galaxy_unavailable",
+		),
+	] {
+		let mut req =
+			Request::post("/v1/galaxy/find-commodity").header("content-type", "application/json");
+		if let Some(token) = token {
+			req = req.header("authorization", format!("Bearer {token}"));
+		}
+		let response = router
+			.clone()
+			.oneshot(req.body(Body::from(payload)).unwrap())
+			.await
+			.unwrap();
+		assert_eq!(response.status().as_u16(), status, "{payload}");
+		let body = to_bytes(response.into_body(), 8192).await.unwrap();
+		if status != 401 {
+			assert!(String::from_utf8_lossy(&body).contains(code));
+		}
+	}
+	// An unauthorized caller must be rejected before its body is polled.
+	let pending_body = || {
+		Body::from_stream(futures_util::stream::pending::<
+			Result<axum::body::Bytes, std::io::Error>,
+		>())
+	};
+	let response = tokio::time::timeout(
+		std::time::Duration::from_secs(1),
+		router.clone().oneshot(
+			Request::post("/v1/galaxy/find-commodity")
+				.body(pending_body())
+				.unwrap(),
+		),
+	)
+	.await
+	.expect("authentication waited for an untrusted body")
+	.unwrap();
+	assert_eq!(response.status(), 401);
+	assert_eq!(response.headers()["cache-control"], "no-store");
+	let authorized = |body| {
+		Request::post("/v1/galaxy/find-commodity")
+			.header("authorization", "Bearer synthetic-reader-audience-token")
+			.body(body)
+			.unwrap()
+	};
+	let response = router
+		.clone()
+		.oneshot(authorized(Body::from("x".repeat(4097))))
+		.await
+		.unwrap();
+	assert_eq!(response.status(), 413);
+	// Slow authenticated bodies consume a finite number of slots, then expire.
+	let mut first = Box::pin(router.clone().oneshot(authorized(pending_body())));
+	let mut second = Box::pin(router.clone().oneshot(authorized(pending_body())));
+	std::future::poll_fn(|cx| {
+		assert!(std::future::Future::poll(first.as_mut(), cx).is_pending());
+		assert!(std::future::Future::poll(second.as_mut(), cx).is_pending());
+		std::task::Poll::Ready(())
+	})
+	.await;
+	let response = router
+		.clone()
+		.oneshot(authorized(Body::from("{}")))
+		.await
+		.unwrap();
+	assert_eq!(response.status(), 429);
+	drop(second);
+	let response = tokio::time::timeout(std::time::Duration::from_secs(6), first)
+		.await
+		.expect("incomplete body lacked a deadline")
+		.unwrap();
+	assert_eq!(response.status(), 408);
+	app.store
+		.lock()
+		.unwrap()
+		.ingest(batch(vec![rec(
+			1,
+			r#"{"event":"Location","StarPos":[1,2,3],"StarSystem":"Synthetic","SystemAddress":42}"#,
+		)]))
+		.unwrap();
+	let response = router
+		.oneshot(
+			Request::post("/v1/galaxy/find-commodity")
+				.header("authorization", "Bearer synthetic-reader-audience-token")
+				.body(Body::from(r#"{"commodity":"gold"}"#))
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	let body = to_bytes(response.into_body(), 8192).await.unwrap();
+	assert!(
+		String::from_utf8_lossy(&body).contains("galaxy_unavailable"),
+		"confirmed context should resolve without live collector: {body:?}"
+	);
+}
+
+#[tokio::test]
+#[ignore = "explicit disposable PostgreSQL galaxy HTTP fixture; no edda-dev access"]
+async fn galaxy_route_queries_fixture_with_restricted_reader() -> anyhow::Result<()> {
+	use axum::{
+		body::{Body, to_bytes},
+		http::Request,
+	};
+	use tower::ServiceExt;
+	let mut database = edda_test_support::TestDatabase::create().await?;
+	let role = format!("{}_reader", database.name());
+	database.register_role_cleanup(vec![role.clone()])?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate(&mut db).await?;
+	sqlx::raw_sql(&format!("CREATE ROLE {role} LOGIN; REVOKE CREATE ON SCHEMA public FROM PUBLIC; REVOKE CREATE ON DATABASE {} FROM PUBLIC; GRANT CONNECT ON DATABASE {} TO {role};", database.name(), database.name())).execute(&mut db).await?;
+	edda_galaxy::grant_reader(&mut db, &role).await?;
+	for (id, name, x) in [(42, "Near", 3), (43, "Far", 30)] {
+		edda_galaxy::ingest_spansh_system(&mut db, &json!({"id64":id,"name":name,"date":"2026-10-31T00:00:00Z","coords":{"x":x,"y":0,"z":0},"stations":[{"id":id+100,"name":"Fixture port","type":"Coriolis Starport","updateTime":"2026-10-31T00:00:00Z","market":{"updateTime":"2026-10-31T00:00:00Z","commodities":[{"name":"Gold","symbol":"gold","stock":50,"buyPrice":100,"sellPrice":90}]}}]}), "fixture").await?;
+	}
+	let temp = Temp::new();
+	let (_sender, shutdown) = tokio::sync::watch::channel(false);
+	let app = App {
+		store: Arc::new(Mutex::new(Store::open(temp.0.clone(), "collector".into())?)).into(),
+		read_slots: store_reads::slots(),
+		freshness: None,
+		credentials: Credentials::new(
+			"synthetic-collector-audience-token",
+			"synthetic-reader-audience-token",
+			None,
+			false,
+		)?,
+		commander_id: CommanderId::new("synthetic")?,
+		collector_id: Arc::new("collector".into()),
+		hub: Hub::new(0),
+		shutdown,
+	};
+	let router = crate::galaxy::router(app.clone(), Some(database.name()), Some(&role))?;
+	for (commodity, count) in [("Gold", 2), ("polonium", 0)] {
+		let response = router
+			.clone()
+			.oneshot(
+				Request::post("/v1/galaxy/find-commodity")
+					.header("authorization", "Bearer synthetic-reader-audience-token")
+					.body(Body::from(
+						json!({"commodity":commodity,"center":[0,0,0]}).to_string(),
+					))?,
+			)
+			.await?;
+		assert_eq!(response.status(), 200);
+		let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+		assert_eq!(value["results"].as_array().unwrap().len(), count);
+		if count > 0 {
+			assert_eq!(value["results"][0]["distance_ly"], 3.0);
+			assert_eq!(value["results"][0]["commodity_symbol"], "gold");
+			assert_eq!(value["results"][0]["commodity"]["buyPrice"], 100);
+			assert!(value["results"][0]["observation_age_seconds"].is_number());
+			assert!(!value["results"][0]["provenance"].is_null());
+			assert_eq!(value["coverage"], "partial");
+		}
+	}
+	app.store.lock().unwrap().ingest(batch(vec![rec(
+		1,
+		r#"{"event":"Location","StarPos":[30,0,0],"StarSystem":"Far","SystemAddress":43}"#,
+	)]))?;
+	let response = router
+		.clone()
+		.oneshot(
+			Request::post("/v1/galaxy/find-commodity")
+				.header("authorization", "Bearer synthetic-reader-audience-token")
+				.body(Body::from(r#"{"commodity":"gold"}"#))?,
+		)
+		.await?;
+	assert_eq!(response.status(), 200);
+	let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+	assert_eq!(value["results"][0]["system_name"], "Far");
+	assert_eq!(value["results"][0]["distance_ly"], 0.0);
+	assert_eq!(value["center_context"]["kind"], "last_confirmed_commander");
+	assert_eq!(
+		value["center_context"]["location"]["star_pos_ly"],
+		json!([30.0, 0.0, 0.0])
+	);
+	// A dormant write grant must refuse even though sessions default to read-only.
+	sqlx::query(&format!("GRANT UPDATE ON edda_galaxy.entity TO {role}"))
+		.execute(&mut db)
+		.await?;
+	let unsafe_router = crate::galaxy::router(app.clone(), Some(database.name()), Some(&role))?;
+	let response = unsafe_router
+		.oneshot(
+			Request::post("/v1/galaxy/find-commodity")
+				.header("authorization", "Bearer synthetic-reader-audience-token")
+				.body(Body::from(r#"{"commodity":"gold","center":[0,0,0]}"#))?,
+		)
+		.await?;
+	assert_eq!(
+		response.status(),
+		503,
+		"public reader with writes must be refused"
+	);
+	// Default-read-only alone cannot neutralize an executable definer capability.
+	sqlx::raw_sql(&format!("REVOKE UPDATE ON edda_galaxy.entity FROM {role}; CREATE FUNCTION edda_galaxy.unsafe_fixture() RETURNS integer LANGUAGE sql SECURITY DEFINER AS 'SELECT 1';"))
+		.execute(&mut db).await?;
+	let unsafe_router = crate::galaxy::router(app, Some(database.name()), Some(&role))?;
+	let response = unsafe_router
+		.oneshot(
+			Request::post("/v1/galaxy/find-commodity")
+				.header("authorization", "Bearer synthetic-reader-audience-token")
+				.body(Body::from(r#"{"commodity":"gold","center":[0,0,0]}"#))?,
+		)
+		.await?;
+	assert_eq!(
+		response.status(),
+		503,
+		"galaxy definer capability must be refused"
+	);
+	Ok(())
+}

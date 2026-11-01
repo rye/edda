@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="dark">
+	<title>Edda · Observatory</title>
+	<link rel="stylesheet" href="/dashboard/style.css">
+	<script src="/dashboard/app.js" defer></script>
+</head>
+<body>
+	<header class="masthead">
+		<a class="brand" href="/dashboard"><span class="brand-mark">e</span> EDDA <span class="brand-sub">/ observatory</span></a>
+		<span class="private-label">PRIVATE WORKSPACE</span>
+	</header>
+	<main>
+		<section class="intro">
+			<div><p class="eyebrow">EDDA / OPERATIONS</p><h1>Observatory<span class="accent">.</span></h1><p class="subtitle">Live input, database storage, and maintenance.</p></div>
+			<div class="session"><span id="connection-dot" class="dot"></span><span id="session-status" role="status">Disconnected</span></div>
+		</section>
+		<form id="connection-form" class="connection-bar">
+			<label for="token">Private-reader token</label>
+			<input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Enter reader token to connect" required aria-describedby="token-note">
+			<button id="connect" class="primary" type="submit">Connect streams <span aria-hidden="true">↗</span></button>
+			<button id="disconnect" type="button" hidden>Disconnect</button>
+			<label id="remember-label"><input id="remember-reader" type="checkbox" checked> Remember this device</label>
+			<button id="forget-reader" type="button">Forget token</button>
+			<span id="token-note">Connect automatically on this device</span>
+		</form>
+		<nav class="workspace-tabs" aria-label="Dashboard view"><button type="button" id="view-events" aria-pressed="true">Live events</button><button type="button" id="view-storage" aria-pressed="false">Storage &amp; maintenance</button></nav>
+		<section id="storage-view" hidden aria-label="Storage and maintenance">
+			<div class="panel-heading"><h2>Database storage</h2><button id="storage-refresh" type="button">Refresh</button></div>
+			<p id="storage-status" role="status">Connect to monitor your database.</p>
+			<div id="storage-metrics" class="metrics"></div>
+			<p id="storage-activity" class="storage-help"></p>
+			<p id="storage-accounting" class="storage-help"></p>
+			<div class="storage-table-wrap"><table><caption>Tables · row counts are estimates</caption><thead><tr><th>Table</th><th>Table + TOAST</th><th>Indexes</th><th>Total</th><th>Live rows</th><th>Dead rows</th><th>Last vacuum</th><th>Last analyze</th></tr></thead><tbody id="storage-tables"></tbody></table></div>
+			<div class="storage-table-wrap"><table><caption>Largest indexes</caption><thead><tr><th>Index</th><th>Table</th><th>Size</th><th>Scans since stats reset</th></tr></thead><tbody id="storage-indexes"></tbody></table></div>
+			<section class="maintenance-panel" aria-label="Maintenance controls">
+				<h2>Maintenance</h2><p class="storage-help">Preview an operation, then apply that bounded batch. Vacuum makes space reusable inside PostgreSQL; it does not shrink files on disk.</p>
+				<div class="maintenance-controls">
+					<label>Operation<select id="maintenance-action"><option value="vacuum">Vacuum + analyze table</option><option value="analyze">Analyze table</option><option value="purge_evidence">Purge unreferenced evidence older than 30 days</option><option value="compact_baseline">Compact baseline chunks</option></select></label>
+					<label id="maintenance-table-label">Table<select id="maintenance-table"><option value="entity">entity</option><option value="evidence">evidence</option><option value="baseline_chunk">baseline_chunk</option><option value="baseline_system">baseline_system</option></select></label>
+					<label id="maintenance-limit-label" hidden>Batch limit<input id="maintenance-limit" type="number" min="1" max="10000" value="1000"></label>
+					<button id="maintenance-preview" type="button">Preview operation</button><button id="maintenance-apply" class="primary" type="button" disabled>Apply previewed operation</button>
+				</div>
+				<p id="maintenance-status" role="status">No operation selected for execution.</p><pre id="maintenance-result" hidden tabindex="0"></pre>
+			</section>
+		</section>
+		<div id="events-view">
+		<section class="metrics" aria-label="Stream health">
+			<div class="metric"><span class="metric-label">COLLECTOR JOURNAL</span><strong id="journal-status">Offline</strong><span id="journal-note">Waiting for a connection</span></div>
+			<div class="metric"><span class="metric-label">EDDN OBSERVATIONS</span><strong id="eddn-status">Offline</strong><span id="eddn-note">Optional worker feed</span></div>
+			<div class="metric"><span class="metric-label">EVENTS THIS SESSION</span><strong id="event-count">0</strong><span id="buffer-count">0 retained · bounded buffer</span></div>
+			<div class="metric"><span class="metric-label">DELIVERY GAPS</span><strong id="gap-count">0</strong><span id="last-arrival">No arrivals yet</span></div>
+		</section>
+		<section class="eddn-controls" aria-label="EDDN delivery filter">
+			<label for="eddn-scope">EDDN delivery</label>
+			<select id="eddn-scope"><option value="nearby">Near my commander</option><option value="all">All EDDN · firehose</option></select>
+			<label for="eddn-radius">Radius</label><input id="eddn-radius" type="number" min="1" max="500" step="1" value="50"><span>ly</span>
+			<span id="eddn-filter-note">Follows your last confirmed position · collector events always included</span>
+			<span id="eddn-filter-count">0 outside radius · 0 unlocated</span>
+		</section>
+		<div id="notice" class="notice" role="status">Live events begin when you connect. Earlier activity is not replayed.</div>
+		<section class="workspace" aria-label="Event workspace">
+			<div class="feed-panel">
+				<div class="panel-heading"><h2><span class="accent">◉</span> Incoming events</h2><div><button id="pause" type="button" aria-pressed="false">Freeze list</button><button id="clear" type="button">Clear</button></div></div>
+				<div class="filters">
+					<label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search payload, name, or ID…" aria-label="Search events"></label>
+					<select id="source" aria-label="Filter by source"><option value="all">All sources</option><option value="collector">Collector</option><option value="eddn">EDDN</option><option value="derived">Derived</option><option value="snapshot">State snapshots</option></select>
+					<select id="kind" aria-label="Filter by event type"><option value="all">All event types</option></select>
+				</div>
+				<div class="list-caption"><span id="visible-count">0 EVENTS</span><span>NEWEST FIRST</span></div>
+				<div id="event-list" class="event-list" aria-label="Incoming events"></div>
+				<div class="panel-footer"><span id="buffer-note">Up to 300 events / 8 MiB in memory</span><span id="freeze-note">LIVE VIEW</span></div>
+			</div>
+			<aside class="detail-panel" aria-label="Selected event">
+				<div class="panel-heading"><h2>Event details</h2><button id="copy" type="button" disabled>Copy JSON</button></div>
+				<div id="detail-empty" class="detail-empty"><span class="empty-glyph" aria-hidden="true">{ }</span><h3>A closer look</h3><p>Select an event to explore its parsed fields, source evidence, and complete envelope.</p></div>
+				<div id="detail-content" hidden>
+					<div class="detail-intro"><span id="detail-source" class="badge"></span><h3 id="detail-kind"></h3><p id="detail-summary"></p><dl id="detail-meta"></dl></div>
+					<div class="detail-tabs" role="group" aria-label="Detail view"><button type="button" data-view="fields" aria-pressed="true">Parsed fields</button><button type="button" data-view="payload" aria-pressed="false">Payload JSON</button><button type="button" data-view="envelope" aria-pressed="false">Envelope</button></div>
+					<div id="fields" class="fields"></div><pre id="json" tabindex="0" hidden></pre>
+					<p class="detail-footnote">Large integer literals are displayed as exact decimal strings to preserve IDs. EDDN receipt times and replay status are unknown when not recorded upstream.</p>
+				</div>
+			</aside>
+		</section>
+		</div>
+		<footer class="page-footer"><span>EDDA / INPUT OBSERVABILITY</span><span>Local operations · Private journals stay private</span></footer>
+	</main>
+</body>
+</html>

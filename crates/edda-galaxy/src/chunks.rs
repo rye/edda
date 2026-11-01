@@ -1,0 +1,464 @@
+//! Compressed baseline snapshots. Relational rows scale with systems, not bodies.
+use super::*;
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use std::io::{Read, Write};
+
+const MIB: usize = 1024 * 1024;
+const MAX_DECODED: usize = 64 * MIB;
+#[derive(Default, Serialize, Deserialize, PartialEq)]
+struct Record {
+	system: Value,
+	// Field stamps stay inside the compressed payload, never in body/index rows.
+	stamps: BTreeMap<String, Value>,
+}
+#[derive(Serialize, Deserialize)]
+struct StoredRecord {
+	system: Value,
+	stamps: BTreeMap<String, Value>,
+}
+fn pack(record: &Record) -> StoredRecord {
+	let mut groups = BTreeMap::<String, Map<String, Value>>::new();
+	for (p, stamp) in &record.stamps {
+		let (scope, field) = p.rsplit_once('/').expect("field path");
+		groups
+			.entry(scope.into())
+			.or_default()
+			.insert(field.into(), stamp.clone());
+	}
+	StoredRecord {
+		system: record.system.clone(),
+		stamps: groups
+			.into_iter()
+			.map(|(p, m)| (p, compact_provenance(&m.into())))
+			.collect(),
+	}
+}
+fn unpack(stored: StoredRecord) -> Result<Record> {
+	fn walk(
+		value: &Value,
+		prefix: &str,
+		groups: &BTreeMap<String, Value>,
+		stamps: &mut BTreeMap<String, Value>,
+	) -> Result<()> {
+		for (field, value) in value
+			.as_object()
+			.context("stored member must be an object")?
+		{
+			let p = path(prefix, field);
+			if field == "bodies" || field == "stations" {
+				for member in value
+					.as_array()
+					.context("stored members must be an array")?
+				{
+					walk(
+						member,
+						&path(&p, &member_key(member, field == "bodies")?),
+						groups,
+						stamps,
+					)?;
+				}
+			} else if ["signals", "market", "shipyard", "outfitting"].contains(&field.as_str())
+				&& value.is_object()
+			{
+				walk(value, &p, groups, stamps)?;
+			} else {
+				let group = groups.get(prefix).context("missing stored stamp group")?;
+				let encoded = field.replace('~', "~0").replace('/', "~1");
+				let index = group["x"][encoded].as_u64().unwrap_or(0) as usize;
+				let stamp = group["v"].get(index).context("missing stored stamp")?;
+				ensure!(
+					stamp
+						.as_array()
+						.is_some_and(|a| a.len() == 2 && a.iter().all(Value::is_string)),
+					"invalid stored stamp"
+				);
+				stamps.insert(p, stamp.clone());
+			}
+		}
+		Ok(())
+	}
+	let mut stamps = BTreeMap::new();
+	walk(&stored.system, "", &stored.stamps, &mut stamps)?;
+	Ok(Record {
+		system: stored.system,
+		stamps,
+	})
+}
+fn path(parent: &str, field: &str) -> String {
+	format!("{parent}/{}", field.replace('~', "~0").replace('/', "~1"))
+}
+fn source_time(value: &Value) -> Result<String> {
+	value
+		.get("updateTime")
+		.or_else(|| value.get("date"))
+		.filter(|v| !v.is_null())
+		.map(timestamp)
+		.transpose()
+		.map(|v| v.unwrap_or_else(|| "0001-01-01T00:00:00.000000000Z".into()))
+}
+fn member_key(value: &Value, bodies: bool) -> Result<String> {
+	if bodies {
+		if let Some(v) = value.get("bodyId").filter(|v| !v.is_null()) {
+			return Ok(format!("body:{}", id(v)?));
+		}
+		return Ok(format!("id64:{}", id(&value["id64"])?));
+	}
+	id(&value["id"])
+}
+fn reconcile(
+	current: &mut Value,
+	incoming: &Value,
+	stamps: &mut BTreeMap<String, Value>,
+	prefix: &str,
+	time: &str,
+	source: &str,
+) -> Result<()> {
+	if !current.is_object() {
+		*current = json!({});
+	}
+	for (field, value) in incoming
+		.as_object()
+		.context("baseline member must be an object")?
+	{
+		if value.is_null() {
+			continue;
+		}
+		let p = path(prefix, field);
+		if field == "bodies" || field == "stations" {
+			let bodies = field == "bodies";
+			let mut members = BTreeMap::new();
+			for old in current[field].as_array().into_iter().flatten() {
+				members.insert(member_key(old, bodies)?, old.clone());
+			}
+			for member in value
+				.as_array()
+				.context("baseline members must be an array")?
+			{
+				let key = member_key(member, bodies)?;
+				let t = source_time(member)?;
+				reconcile(
+					members.entry(key.clone()).or_insert(json!({})),
+					member,
+					stamps,
+					&path(&p, &key),
+					&t,
+					source,
+				)?;
+			}
+			current[field] = members.into_values().collect::<Vec<_>>().into();
+		} else if ["signals", "market", "shipyard", "outfitting"].contains(&field.as_str())
+			&& value.is_object()
+		{
+			let t = source_time(value)?;
+			reconcile(&mut current[field], value, stamps, &p, &t, source)?;
+		} else {
+			let digest = hash(value);
+			let previous = stamps.get(&p);
+			let previous_time = previous.and_then(|v| v[0].as_str()).unwrap_or("");
+			let previous_hash = hash(&current[field]);
+			if (time, digest.as_str()) > (previous_time, previous_hash.as_str()) {
+				current[field] = value.clone();
+				stamps.insert(p, json!([time, source]));
+			}
+		}
+	}
+	Ok(())
+}
+fn decode(payload: &[u8]) -> Result<Vec<Record>> {
+	let mut decoded = Vec::new();
+	GzDecoder::new(payload)
+		.take((MAX_DECODED + 1) as u64)
+		.read_to_end(&mut decoded)?;
+	ensure!(
+		decoded.len() <= MAX_DECODED,
+		"baseline decoded chunk exceeds bound"
+	);
+	serde_json::from_slice::<Vec<StoredRecord>>(&decoded)?
+		.into_iter()
+		.map(unpack)
+		.collect()
+}
+async fn record(db: &mut PgConnection, address: &str) -> Result<Option<Record>> {
+	let row = sqlx::query("SELECT c.payload,s.ordinal FROM edda_galaxy.baseline_system s JOIN edda_galaxy.baseline_chunk c ON c.hash=s.chunk WHERE s.address=$1")
+		.bind(address).fetch_optional(db).await?;
+	row.map(|r| {
+		let ordinal = r.get::<i32, _>(1) as usize;
+		decode(&r.get::<Vec<u8>, _>(0))?
+			.into_iter()
+			.nth(ordinal)
+			.context("invalid baseline ordinal")
+	})
+	.transpose()
+}
+/// At most 64 systems and 1 MiB of serialized input; one exceptional system may
+/// be at most 16 MiB. Complete admitted raw facts are retained in gzip chunks.
+pub async fn ingest_spansh_chunk(
+	db: &mut PgConnection,
+	systems: &[Value],
+	artifact: &str,
+) -> Result<IngestReport> {
+	ensure!(
+		!systems.is_empty() && systems.len() <= 64,
+		"chunk requires 1..64 systems"
+	);
+	let raw = serde_json::to_vec(systems)?;
+	ensure!(
+		raw.len() <= MIB || (systems.len() == 1 && raw.len() <= 16 * MIB),
+		"baseline input chunk exceeds byte bound"
+	);
+	let mut sorted = BTreeMap::new();
+	for system in systems {
+		ensure!(
+			sorted.insert(id(&system["id64"])?, system).is_none(),
+			"duplicate system in chunk"
+		);
+	}
+	let mut tx = db.begin().await?;
+	// Baseline writers share a short transaction lock; EDDN overlays are independent.
+	// It also serializes chunk ref changes and maintenance with winner selection.
+	sqlx::query("SELECT pg_advisory_xact_lock(3671360037)")
+		.execute(&mut *tx)
+		.await?;
+	let mut records = Vec::new();
+	let mut addresses = Vec::new();
+	let mut patches = Vec::new();
+	let mut old_chunks = BTreeMap::<String, i32>::new();
+	let mut changed = false;
+	for (address, system) in sorted {
+		let old = record(&mut tx, &address).await?;
+		let before = old.as_ref().map(serde_json::to_value).transpose()?;
+		let mut merged = old.unwrap_or_default();
+		reconcile(
+			&mut merged.system,
+			system,
+			&mut merged.stamps,
+			"",
+			&source_time(system)?,
+			artifact,
+		)?;
+		changed |= before.as_ref() != Some(&serde_json::to_value(&merged)?);
+		// Project the actual observation, never stamp inherited old fields fresh.
+		patches.extend(spansh_patches(system)?);
+		if let Some(chunk) = sqlx::query_scalar::<_, String>(
+			"SELECT chunk FROM edda_galaxy.baseline_system WHERE address=$1",
+		)
+		.bind(&address)
+		.fetch_optional(&mut *tx)
+		.await?
+		{
+			*old_chunks.entry(chunk).or_default() += 1;
+		}
+		addresses.push(address);
+		records.push(merged);
+	}
+	let mut report = apply(&mut tx, "live", patches, artifact).await?;
+	if !changed {
+		tx.commit().await?;
+		return Ok(report);
+	}
+	// A replay has no raw storage churn. Field times can change without data
+	// changing, so compare complete encoded records against the existing chunks.
+	let digest = store(&mut tx, &records).await?;
+	for (ordinal, address) in addresses.iter().enumerate() {
+		sqlx::query("INSERT INTO edda_galaxy.baseline_system(address,chunk,ordinal) VALUES($1,$2,$3) ON CONFLICT(address) DO UPDATE SET chunk=excluded.chunk,ordinal=excluded.ordinal")
+			.bind(address).bind(&digest).bind(ordinal as i32).execute(&mut *tx).await?;
+	}
+	*old_chunks.entry(digest).or_default() -= addresses.len() as i32;
+	for (chunk, decrement) in old_chunks {
+		if decrement != 0 {
+			sqlx::query("UPDATE edda_galaxy.baseline_chunk SET refs=refs-$2 WHERE hash=$1")
+				.bind(chunk)
+				.bind(decrement)
+				.execute(&mut *tx)
+				.await?;
+		}
+	}
+	sqlx::query("DELETE FROM edda_galaxy.baseline_chunk WHERE hash IN (SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs=0 ORDER BY hash LIMIT 100)").execute(&mut *tx).await?;
+	compact_fragments(&mut tx, 2).await?;
+	if changed {
+		report.classification = "applied";
+		report.applied += addresses.len() as u64;
+		report.ignored = false;
+		report.duplicate = false;
+	}
+	tx.commit().await?;
+	Ok(report)
+}
+async fn store(db: &mut PgConnection, records: &[Record]) -> Result<String> {
+	let raw = serde_json::to_vec(&records.iter().map(pack).collect::<Vec<_>>())?;
+	ensure!(
+		raw.len() <= MAX_DECODED,
+		"reconciled baseline chunk exceeds decoded bound"
+	);
+	let digest = format!("{:x}", Sha256::digest(&raw));
+	let raw_system_bytes: usize = records
+		.iter()
+		.map(|r| serde_json::to_vec(&r.system).map(|v| v.len()))
+		.collect::<std::result::Result<Vec<_>, _>>()?
+		.iter()
+		.sum();
+	let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
+	encoder.write_all(&raw)?;
+	let payload = encoder.finish()?;
+	sqlx::query("INSERT INTO edda_galaxy.baseline_chunk(hash,payload,raw_bytes,raw_system_bytes,entries) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
+		.bind(&digest).bind(payload).bind(i32::try_from(raw.len())?).bind(i32::try_from(raw_system_bytes)?).bind(records.len() as i32).execute(db).await?;
+	Ok(digest)
+}
+// Repack at most two partially superseded chunks per input. This also drains
+// fragmentation from earlier inputs; cold winners cannot pin stale raw systems
+// indefinitely. The baseline advisory lock covers these index/ref mutations.
+async fn compact_fragments(db: &mut PgConnection, limit: i64) -> Result<usize> {
+	let chunks:Vec<String>=sqlx::query_scalar("SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs>0 AND refs<entries ORDER BY hash LIMIT $1").bind(limit).fetch_all(&mut *db).await?;
+	let count = chunks.len();
+	for old in chunks {
+		let payload: Vec<u8> =
+			sqlx::query_scalar("SELECT payload FROM edda_galaxy.baseline_chunk WHERE hash=$1")
+				.bind(&old)
+				.fetch_one(&mut *db)
+				.await?;
+		let decoded = decode(&payload)?;
+		let addresses: Vec<String> = decoded
+			.iter()
+			.map(|r| id(&r.system["id64"]))
+			.collect::<Result<_>>()?;
+		let live: Vec<(String,i32)>=sqlx::query_as("SELECT address,ordinal FROM edda_galaxy.baseline_system WHERE address=ANY($2) AND chunk=$1 ORDER BY address")
+			.bind(&old).bind(addresses).fetch_all(&mut *db).await?;
+		let mut decoded: Vec<Option<Record>> = decoded.into_iter().map(Some).collect();
+		let mut retained = Vec::new();
+		for (_, ordinal) in &live {
+			retained.push(
+				decoded
+					.get_mut(*ordinal as usize)
+					.and_then(Option::take)
+					.context("invalid live baseline ordinal")?,
+			);
+		}
+		let new = store(db, &retained).await?;
+		for (i, (address, _)) in live.iter().enumerate() {
+			sqlx::query(
+				"UPDATE edda_galaxy.baseline_system SET chunk=$2,ordinal=$3 WHERE address=$1",
+			)
+			.bind(address)
+			.bind(&new)
+			.bind(i as i32)
+			.execute(&mut *db)
+			.await?;
+		}
+		sqlx::query("UPDATE edda_galaxy.baseline_chunk SET refs=refs+$2 WHERE hash=$1")
+			.bind(new)
+			.bind(live.len() as i32)
+			.execute(&mut *db)
+			.await?;
+		sqlx::query("DELETE FROM edda_galaxy.baseline_chunk WHERE hash=$1")
+			.bind(old)
+			.execute(&mut *db)
+			.await?;
+	}
+	Ok(count)
+}
+/// Bounded standalone baseline maintenance. Never removes a selected system.
+pub async fn compact_baseline(db: &mut PgConnection, limit: i64, dry_run: bool) -> Result<Value> {
+	ensure!(
+		(1..=100).contains(&limit),
+		"baseline maintenance limit must be 1..100"
+	);
+	let mut tx = db.begin().await?;
+	sqlx::query("SELECT pg_advisory_xact_lock(3671360037)")
+		.execute(&mut *tx)
+		.await?;
+	let eligible:i64=sqlx::query_scalar("SELECT count(*) FROM (SELECT 1 FROM edda_galaxy.baseline_chunk WHERE refs>0 AND refs<entries LIMIT $1) c").bind(limit).fetch_one(&mut *tx).await?;
+	let repacked = if dry_run {
+		0
+	} else {
+		compact_fragments(&mut tx, limit).await?
+	};
+	let deleted = if dry_run {
+		0
+	} else {
+		sqlx::query("DELETE FROM edda_galaxy.baseline_chunk WHERE hash IN (SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs=0 ORDER BY hash LIMIT $1)").bind(limit).execute(&mut *tx).await?.rows_affected()
+	};
+	tx.commit().await?;
+	Ok(
+		json!({"eligible_fragmented":eligible,"repacked":repacked,"deleted_unreferenced":deleted,"dry_run":dry_run,"limit":limit}),
+	)
+}
+async fn overlay(
+	db: &mut PgConnection,
+	kind: &str,
+	key: &str,
+	raw: &mut Value,
+	stamps: &BTreeMap<String, Value>,
+	prefix: &str,
+) -> Result<()> {
+	if let Some(row) = sqlx::query(
+		"SELECT data,provenance FROM edda_galaxy.entity WHERE world='live' AND kind=$1 AND key=$2",
+	)
+	.bind(kind)
+	.bind(key)
+	.fetch_optional(db)
+	.await?
+	{
+		let data: Value = row.get(0);
+		let provenance = expand_provenance(&row.get::<Value, _>(1), &data)?;
+		if !raw.is_object() {
+			*raw = json!({});
+		}
+		for (field, value) in data.as_object().unwrap() {
+			let time = provenance[field][0].as_str().unwrap_or("");
+			let p = path(prefix, field);
+			let old = stamps.get(&p).and_then(|v| v[0].as_str()).unwrap_or("");
+			if time > old || (time == old && hash(value) > hash(&raw[field])) {
+				raw[field] = value.clone();
+			}
+		}
+	}
+	Ok(())
+}
+/// Read one baseline chunk lazily and merge newer observed system fields. Bodies
+/// and station raw data remain available without per-body relational projections.
+pub async fn read_system(db: &mut PgConnection, address: u64) -> Result<Option<Value>> {
+	let mut tx = db.begin().await?;
+	let address = address.to_string();
+	let r = record(&mut tx, &address).await?;
+	let mut r = r.unwrap_or_default();
+	overlay(&mut tx, "system", &address, &mut r.system, &r.stamps, "").await?;
+	tx.commit().await?;
+	Ok(r.system.is_object().then_some(r.system))
+}
+pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Result<Option<Value>> {
+	let mut tx = db.begin().await?;
+	let address = address.to_string();
+	let r = record(&mut tx, &address).await?.unwrap_or_default();
+	let mut body = r.system["bodies"]
+		.as_array()
+		.and_then(|a| a.iter().find(|b| b["bodyId"].as_u64() == Some(body_id)))
+		.cloned()
+		.unwrap_or(Value::Null);
+	let prefix = path("/bodies", &format!("body:{body_id}"));
+	if let Some(materials) = body["materials"].as_object() {
+		body["materials"] = materials
+			.iter()
+			.map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
+			.collect::<Map<_, _>>()
+			.into();
+	}
+	// The nested raw signal wrapper has its own observation timestamp.
+	let mut stamps = r.stamps;
+	if let Some(time) = stamps
+		.get(&path(&path(&prefix, "signals"), "updateTime"))
+		.cloned()
+	{
+		stamps.insert(path(&prefix, "signals"), time);
+	}
+	overlay(
+		&mut tx,
+		"body",
+		&format!("{address}:{body_id}"),
+		&mut body,
+		&stamps,
+		&prefix,
+	)
+	.await?;
+	tx.commit().await?;
+	Ok(body.is_object().then_some(body))
+}

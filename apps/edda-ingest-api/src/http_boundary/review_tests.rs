@@ -115,6 +115,7 @@ async fn case(actual_handler: bool) -> Result<()> {
 	let boundary = UploadBoundary {
 		credential: app.credentials.collector,
 		slots: slots.clone(),
+		body_limit: MAX_BATCH_BYTES,
 	};
 	let app = Router::new()
 		.route("/v1/collector/events", post(monitored))

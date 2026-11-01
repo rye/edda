@@ -1,0 +1,230 @@
+# Live event dashboard
+
+The ingestion API embeds an operations dashboard at `/dashboard` (also
+`/dashboard/`). There is no Node runtime, frontend build, separate web server,
+database migration, hosted service, or browser dependency to install.
+
+## Activation
+
+Build `cargo build -p edda-ingest-api --bin edda-ingest-api`. The operator must
+restart the existing API with the new executable, preserving its configuration,
+archive, credentials and SQL authority. Implementation and tests do not restart
+or launch the live service.
+
+Open `/dashboard` on the API's existing origin, for example
+`http://127.0.0.1:8733/dashboard` for a loopback development service.
+
+### Trusted-device access
+
+For this private local deployment, configure:
+
+```toml
+dashboard_trusted_devices = true
+dashboard_database = "edda-dev"
+dashboard_maintenance_user = "your_existing_postgres_operator"
+```
+
+Trusted mode connects the dashboard automatically with no token entry. Devices
+able to reach its dashboard endpoints are trusted to inspect events and invoke
+configured maintenance. Cross-origin browser requests are rejected; this is a
+local-network convenience mode, not a publishing/authentication design.
+
+Trust applies only to `/v1/dashboard/*`. The regular collector, commander,
+interest, galaxy and `/v1/inspector/eddn` endpoints retain their audience checks.
+The server uses a private per-process credential internally for dashboard reads;
+it never sends a collector/reader token to the browser. No database login roles,
+grants or migrations are created. Existing SQL login configuration (for example
+local socket authentication or a pgpass file) applies to the maintenance user.
+
+The local repository API config has been set to trusted mode and to the existing
+`edda-dev` database with its existing schema owner. Activation still requires the
+operator to restart the API; no service was restarted during implementation.
+
+If trusted mode is off, enter the **private-reader** token once and leave
+“Remember this device” checked to save it in this browser's local storage and
+connect automatically on later visits. “Forget token” removes it. Uncheck the
+option for memory-only access. Authentication rejection clears the saved token.
+Tokens never go in URLs, analytics or third-party assets. Trusted mode removes
+any previously saved token from browser storage.
+
+Retained events remain in browser memory until cleared or the page closes;
+disconnecting does not clear the list. The static dashboard shell contains no
+private data. Use the intended private network/TLS endpoint for your deployment.
+
+For optional EDDN inspection, add the existing galaxy-sync root as an explicit
+API configuration setting before the operator's restart:
+
+```toml
+# Relative to the API configuration file; use your existing sync root.
+dashboard_sync_dir = "../../.edda/galaxy-sync"
+```
+
+The equivalent CLI flag is `--dashboard-sync-dir /absolute/path/to/galaxy-sync`.
+The API process needs read access to `ack.json`, `worker-state.json` and `queue/`.
+It never starts capture, projection or imports, and never changes their files.
+Without this option the EDDN card says “Not configured”; journal inspection
+continues independently. Before the worker creates its first ACK, the optional
+EDDN feed reports unavailable and retries.
+
+## Storage and maintenance
+
+The **Storage & maintenance** tab polls `/v1/dashboard/database` every ten
+seconds, reporting database size, galaxy table/TOAST/index sizes, estimated live
+and dead rows, last manual/automatic vacuum and analyze timestamps, largest
+indexes, connection activity and lock waits. Measurements are cached for ten
+seconds and stamped with their observation time. PostgreSQL statistics may lag.
+
+Database size excludes raw input queues, source artifacts, WAL and backups.
+Table size already includes TOAST; ordinary indexes are added once. Dead-row
+estimates are not an exact bloat or reclaimable-byte measurement.
+
+The database and existing maintenance login are configured independently of the
+restricted galaxy search reader. Monitoring runs in read-only transactions.
+Maintenance uses explicit JSON POSTs to `/v1/dashboard/maintenance`, with a
+preview followed by a separate Apply button. Supported operations are:
+
+- Analyze one of `entity`, `evidence`, `baseline_chunk`, `baseline_system`.
+- Ordinary `VACUUM (ANALYZE)` of one of those tables. Space becomes reusable
+  internally; files are not shrunk. There is no VACUUM FULL or service control.
+- Purge 1–10,000 unreferenced evidence rows older than 30 days. Referenced
+  winners, recent evidence and private journals are preserved.
+- Repack 1–5 partially referenced baseline chunks and delete up to that many
+  unreferenced chunks through the existing canonical compaction operation.
+  Start with one chunk. Compaction needs temporary memory/disk space and retains
+  current system references. The preview reports bounded eligible counts.
+
+Previews are not frozen snapshots: ingestion can change eligibility before Apply.
+Only one dashboard maintenance request runs at a time. Connections have a
+one-second lock timeout and 30-second statement timeout; complete maintenance
+requests have a 35-second deadline. After an uncertain failure/cancel, refresh
+state before retrying; no mutation is automatically retried. PostgreSQL enforces
+operator privileges. No arbitrary SQL, table editing, migrations, process starts,
+process stops or queue deletion are exposed.
+
+## Inspecting events
+
+- The list shows browser arrival time, event type, source, and a short context
+  extracted from the payload. Newest arrivals appear first.
+- EDDN defaults to a **50 ly sphere around the latest confirmed commander
+  position**, independently of the galaxy-sync import box. Radius is adjustable
+  from 1–500 ly. “All EDDN · firehose” explicitly disables geographic filtering.
+  Collector events are unaffected. Changing the delivery filter clears retained
+  EDDN rows; other sources and the live cursor are preserved.
+- The API resolves commander coordinates on each page, so the filter follows
+  confirmed jumps. No confirmed location means nearby EDDN waits; it never falls
+  back to an origin, the configured region center, or all traffic. Existing
+  transport-gap evidence is displayed with the center. Retained event distances
+  refer to the commander position at delivery, not a later position.
+- EDDN coordinates come from message `StarPos` where supplied. For messages such
+  as commodities without coordinates, the API uses the existing restricted
+  `galaxy_database` / `galaxy_user` reader to resolve the exact system name,
+  game world and optional address. Missing/ambiguous matches and unknown worlds
+  remain unlocated. No fuzzy names, privileged roles or upstream requests are
+  used. Without that reader only events carrying coordinates can be admitted.
+- Outside-radius and unlocated counts are separate from delivery gaps. A database
+  lookup failure is displayed explicitly; unresolved records are excluded.
+- Search covers the payload and envelope, including names and IDs. Source and
+  event-type filters apply to the retained buffer, not upstream subscriptions.
+- Select a row to inspect expandable parsed JSON fields, payload JSON, or its
+  inspector envelope. The envelope contains stream metadata and, for EDDN,
+  the original decoded EDDN envelope. Copy JSON follows the selected detail view;
+  the fields view copies its underlying payload.
+- Freeze list holds the visible buffer while intake continues. Resume catches
+  the list up. Selected details remain stable even if the row is evicted.
+- Clear empties retained rows and selection without disconnecting. Session
+  arrival/gap counts remain cumulative. Those counts include derived events
+  and state snapshots; they are not counts of database inserts.
+- The main buffer retains at most 300 records and 8 MiB of serialized event
+  JSON. Frozen rows and selected details may retain another bounded buffer.
+  Integer literals outside JavaScript's safe range are shown as exact decimal
+  strings, including inside copied JSON, rather than silently rounded numbers.
+
+Collector rows are decoded private journal payloads published after raw commit
+and ordered reduction. Their presence does not imply that every field was
+supported by the commander parser. Derived opportunities and current exploration
+snapshots have separate source labels; snapshots are not new journal arrivals.
+Malformed journal JSON is archived but is not emitted by the existing stream.
+
+## Live-only delivery and EDDN limits
+
+The collector view uses `/v1/dashboard/events`, backed by the existing commander SSE handler, through streaming
+`fetch`, which supports the reader Authorization header. The client handles
+fragmented UTF-8, SSE comments, multi-line data and CRLF. It reconnects with
+bounded backoff and never requests historical replay or sends `Last-Event-ID`.
+The existing eight-subscriber service limit still applies. A lag notice increments
+the gap count. Reconnecting begins at a new live watermark; the number of events
+missed while disconnected is unknown and is not included in that counter.
+
+`GET /v1/dashboard/eddn` (or the bearer-only `/v1/inspector/eddn`) is reader-authenticated and opt-in through the configured
+root. It accepts `scope=nearby` (default), `radius_ly=50` (default, finite 1–500),
+and `after=DECIMAL_SEQUENCE`. `scope=all` opts into the firehose. The first request
+establishes the current worker ACK without returning history. Use `next_after`
+for subsequent requests.
+
+Each page advances through consecutive acknowledged filenames, up to 128 records,
+256 KiB per file and a 1 MiB aggregate input budget, plus a bounded 64 KiB worker
+state read. When a page fills, its cursor stops at the last inspected record;
+the next page resumes there. `has_more` / `pending` distinguish catch-up from loss.
+The dashboard requests catch-up pages every 100 ms while pending, otherwise polls
+once per second, backing off to 30 seconds on failure. Worker checkpoint jumps
+no longer discard all but the latest 32 records.
+
+No directory enumeration, queue lock, filesystem size audit, process control or
+mutation occurs. Serialized responses can be larger than the input budget because
+payload and original envelope are both represented. File reads use the existing
+bounded blocking pool and two-second request deadline. Nearby mode also performs
+one bounded coordinate lookup batch as needed, with a two-second timeout, through
+the same audited two-connection read-only pool used by commodity queries. Unknown
+query keys, malformed cursors/scopes and invalid radii are rejected.
+
+EDDN rows are **worker-acknowledged observations**, including outside-scope,
+deferred or unsupported observations: ACK does not mean database insertion.
+Captured input waiting behind the worker's ACK is not shown yet. The latest
+checkpoint's per-record outcome is included only when its sequence matches;
+other outcomes are unknown. Source timestamps come from the message. Capture
+receipt timestamps and replay/live classification are not available in the
+current queue format, so those fields remain unknown. The worker may have
+replayed old input; EDDN events must never be interpreted as the private
+commander's actions.
+
+Missing/cleaned, malformed, unreadable and oversized payloads increment `skipped`
+and named `skip_reasons`. Ordinary page/byte limits defer input to the next page
+and do not increment gaps. `filter.outside_radius` and `filter.unlocated` describe
+intentional exclusions after reading, independently of `skipped`. The gap counter
+aggregates true queue-read failures with collector lag notices; it is an inspector
+diagnostic, not an upstream loss measurement. Catch-up status shows the remaining
+acknowledged queue backlog without raising a loss warning.
+A backward ACK resets the cursor, with an explicit notice. The adapter does not
+promise detection of a replay that advances beyond the prior ACK between polls.
+Unchanged ACKs do not establish worker liveness: the dashboard explicitly labels
+liveness unknown. The durable journal archive and retained EDDN input remain the
+authorities, not this best-effort browser view.
+
+## Verification
+
+`cargo test -p edda-ingest-api --lib` covers the existing SSE contract and adds
+inspector tests for reader/collector/interest audience separation, live cursor
+initialization, bounded catch-up, missing/oversized/malformed files, backward
+ACKs, exact integer preservation, unconfigured state and static resource headers.
+Additional tests cover 350-record consecutive catch-up, byte-boundary continuation,
+spherical radius edges, moving/missing commander coordinates, exact game-world
+identity, invalid query parameters, and unknown-position exclusion.
+
+`cargo test -p edda-ingest-api --lib nearby_resolves_exact_systems_with_restricted_reader -- --ignored`
+creates a disposable database on the existing PostgreSQL service and proves exact
+name/address/world resolution and ambiguous-name exclusion through an audited
+reader. It never starts PostgreSQL or touches the live Edda database.
+The shell uses a restrictive content security policy, no-store responses,
+no-referrer policy and text-only payload rendering.
+
+Browser verification can use the embedded files with synthetic events without
+starting a server. Check source/type/search filters, stable selection, all detail
+views, freeze/resume, retention limits, untrusted HTML displayed as text,
+fragmented SSE input, reconnect/disconnect, and narrow layouts. Actual collector
+and EDDN delivery after activation requires the operator-managed processes.
+
+The ignored `storage_previews_and_maintenance_preserve_current_evidence` test
+uses a disposable database on the existing PostgreSQL service to verify storage
+accounting, non-mutating previews, analyze/vacuum, and winner-preserving evidence
+cleanup. Authentication tests verify trusted endpoints, cross-origin rejection,
+continued protection of the regular API, input bounds and the SQL allowlist.

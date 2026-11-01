@@ -19,6 +19,7 @@ pub(crate) use crate::work::UploadPermit;
 struct UploadBoundary {
 	credential: Credential,
 	slots: Arc<Semaphore>,
+	body_limit: usize,
 }
 pub(super) fn upload_router(app: &App) -> Router<App> {
 	protect(
@@ -30,10 +31,18 @@ pub(crate) fn protect<S: Clone + Send + Sync + 'static>(
 	router: Router<S>,
 	credential: Credential,
 ) -> Router<S> {
+	protect_with_body_limit(router, credential, MAX_BATCH_BYTES)
+}
+pub(crate) fn protect_with_body_limit<S: Clone + Send + Sync + 'static>(
+	router: Router<S>,
+	credential: Credential,
+	body_limit: usize,
+) -> Router<S> {
 	router.route_layer(middleware::from_fn_with_state(
 		UploadBoundary {
 			credential,
 			slots: Arc::new(Semaphore::new(2)),
+			body_limit,
 		},
 		upload,
 	))
@@ -67,7 +76,7 @@ async fn upload(State(boundary): State<UploadBoundary>, request: Request, next: 
 	let (parts, body) = request.into_parts();
 	let bytes = match tokio::time::timeout(
 		Duration::from_secs(5),
-		axum::body::to_bytes(body, MAX_BATCH_BYTES),
+		axum::body::to_bytes(body, boundary.body_limit),
 	)
 	.await
 	{

@@ -120,6 +120,10 @@ Geographic compressed-block storage remains a proposal to validate with samples.
 Rust operator preparation has also loaded 45 public bodies from HIP 76875;
 surrounding regional coverage is still incomplete.
 
+The embedded [operations dashboard](docs/EVENT-DASHBOARD.md) provides searchable
+parsed journal details, optional EDDN observations, database storage monitoring
+and bounded maintenance at `/dashboard`, with optional trusted-device access.
+
 The private [event hub and separate Mac client](docs/EVENT-CLIENT.md) provide
 terminal or spoken confirmations for scans, bounties, landing and other selected
 events. [Biology/DSS suggestions](docs/EXPLORATION-ALERTS.md) are a separate rule,

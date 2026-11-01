@@ -43,6 +43,7 @@ new default startup refuses shared collector/reader credentials.
 
 | Tool | Inputs | Behavior |
 |---|---|---|
+| `find_commodity` | `commodity`, optional `center`, `radius_ly`, `limit`, `min_stock`, `max_age_seconds`, `include_carriers` | Nearest local observed markets selling stock, through the authenticated API; source age/provenance and partial coverage ([query guide](GALAXY-QUERY.md)) |
 | `get_construction_depot` | site selector, optional view/commodity/as-of/history filters | Indexed private depot requirements and original evidence; no raw-file scan ([query guide](CONSTRUCTION-QUERIES.md)) |
 | `get_commander_context` | none | Last confirmed system/address/coordinates, source/receipt ages and synchronization ([read schema 2](PRIVATE-READ-CONTRACTS.md)) |
 | `get_material_inventory` | none | Engineering counts, category completeness and separate category source/receipt evidence ([schema 2](INVENTORY-PROVENANCE.md)) |
@@ -60,9 +61,9 @@ Pure lookups carry read-only hints. `search_bodies` conservatively declares a
 side effect: when an operator configures demand admission, it submits bounded
 background intent after obtaining the query result. Its SQL remains SELECT-only;
 it cannot write commander state or public catalog tables. No query downloads
-sources or starts upstream scans. Farming-site search, public-market search and
-route optimization remain unsupported; companion-file reads expose captured
-game data only. Old confirmed positions keep their original timestamps;
+sources or starts upstream scans. `find_commodity` searches the permanent local
+galaxy market store. Farming-site search and route optimization remain unsupported;
+companion-file reads expose captured game data. Old confirmed positions keep their original timestamps;
 a recent receipt is not a recent in-game observation.
 
 `get_system` accepts exactly one selector. Names are exact case-insensitive
@@ -204,7 +205,7 @@ cargo build -p edda-mcp-server
 cargo test -p edda-mcp-server --test bridge_protocol
 ```
 
-The Rust proof starts an isolated synthetic HTTP/SSE server and real MCP subprocess. It checks initialization, all twelve tools and object schemas, current side-effect hints, authenticated calls, exact unsigned identifier and source timestamp preservation, body/inventory/opportunity privacy views, fragmented SSE cutoff/replay/dedup, raw-chat exclusion, bounded timeout/lag and unsupported-tool rejection. Companion-file reads additionally verify market-row pagination, exact unsigned market identifiers, history listing and immutable snapshot selection. Construction queries verify commodity/as-of selectors and original report evidence. It also verifies redirect refusal and HTTP/frame/result size limits. It uses temporary credentials and does not access live journals, restart the development server, change host configuration or play audio. [Rust verification parity](RUST-VERIFICATION.md) maps every retired Python assertion.
+The Rust proof starts an isolated synthetic HTTP/SSE server and real MCP subprocess. It checks initialization, all thirteen tools and object schemas, current side-effect hints, authenticated calls, exact unsigned identifier and source timestamp preservation, body/inventory/opportunity privacy views, fragmented SSE cutoff/replay/dedup, raw-chat exclusion, bounded timeout/lag and unsupported-tool rejection. Companion-file reads additionally verify market-row pagination, exact unsigned market identifiers, history listing and immutable snapshot selection. Construction queries verify commodity/as-of selectors and original report evidence. It also verifies redirect refusal and HTTP/frame/result size limits. It uses temporary credentials and does not access live journals, restart the development server, change host configuration or play audio. [Rust verification parity](RUST-VERIFICATION.md) maps every retired Python assertion.
 
 An explicit live mode performs the same MCP initialization/tool discovery, reads the running server's confirmed context, then waits at most ten seconds for newly arriving `Disembark`, `Embark`, `Scan`, `FSSBodySignals`, `Docked` or `Touchdown` confirmations:
 
@@ -223,3 +224,7 @@ The current journal transport exposes scans, signals, approach, arrival, landing
 The private body dossier combines `(SystemAddress, BodyID)`-scoped journal scans and signal counts, naming its evidence basis such as `scanned`, `approach`, `arrived` or `landed`. Planetary mining, geological and biological counts remain distinct, and private evidence does not enter the public catalog automatically. Public cached enrichment is optional and source-labeled; the current frozen public sample does not cover the inspected HIP 76875 body context.
 
 True current navigation selection may require a separately versioned opaque companion-snapshot transport for [`Status.json` and its `Destination {System, Body, Name}`](https://doc.elitedangereuse.fr/Status%20File/). This file is replaced periodically rather than appended to a journal. The collector currently does not forward it. A future implementation must validate actual destination/ring identity semantics and keep selection separate from confirmed location; this bridge does not add collector support or advertise selected-body tools.
+
+## Nearest commodity tool
+
+`find_commodity` uses the existing authenticated HTTP bridge to `POST /v1/galaxy/find-commodity`, without requiring the MCP direct catalog reader. Its arguments are `commodity`, optional `center` (`[x,y,z]` light years), `radius_ly` (100), `limit` (20), `min_stock` (1), `max_age_seconds` (null), and `include_carriers` (true). With no explicit center, the API uses the last confirmed commander position and reports an unknown location clearly. An explicit center bypasses private context. The tool preserves the galaxy result's distances, stock, prices, observation ages, provenance and partial coverage. It searches market commodities, without substituting engineering materials or querying upstream providers. See [galaxy query contract and activation](GALAXY-QUERY.md).

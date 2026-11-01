@@ -16,15 +16,39 @@ impl Bridge {
 		self.get_response_limit(path, MAX_HTTP_BYTES).await
 	}
 	pub(crate) async fn get_response_limit(&self, path: &str, limit: usize) -> Result<Value> {
-		let url = self.base.join(path)?;
-		let mut response = self
-			.http
-			.get(url)
+		self.json_response(self.http.get(self.base.join(path)?), limit, false)
+			.await
+	}
+	pub(crate) async fn post(&self, path: &str, body: &Value) -> Result<Value> {
+		let _permit = self
+			.slots
+			.clone()
+			.try_acquire_owned()
+			.context("too many concurrent bridge calls")?;
+		self.json_response(
+			self.http.post(self.base.join(path)?).json(body),
+			MAX_HTTP_BYTES,
+			true,
+		)
+		.await
+	}
+	async fn json_response(
+		&self,
+		request: reqwest::RequestBuilder,
+		limit: usize,
+		commodity_errors: bool,
+	) -> Result<Value> {
+		let mut response = request
 			.bearer_auth(self.token.as_str())
 			.timeout(Duration::from_secs(8))
 			.send()
 			.await
 			.context("server request failed")?;
+		if commodity_errors && response.status() == reqwest::StatusCode::CONFLICT {
+			anyhow::bail!(
+				"center_unavailable: no confirmed commander coordinates; supply explicit center [x,y,z]"
+			);
+		}
 		ensure!(
 			response.status().is_success(),
 			"server returned HTTP {}; response body withheld",

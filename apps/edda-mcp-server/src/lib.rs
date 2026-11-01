@@ -5,6 +5,7 @@ mod config;
 mod construction;
 mod event_args;
 mod event_wait;
+mod galaxy;
 mod game_file;
 mod http;
 mod hydration;

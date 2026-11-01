@@ -33,6 +33,30 @@ fn json_result(result: Result<Value>) -> Result<CallToolResult, McpError> {
 #[tool_router]
 impl Bridge {
 	#[tool(
+		description = "Find nearest observed markets selling a commodity for the commander to buy, using only the local galaxy store. Supply an exact commodity name/symbol; engineering materials are not commodities and unknown symbols are never guessed. Defaults: radius_ly 100, limit 20, min_stock 1, no age cutoff, include_carriers true. Optional center is [x,y,z] in light years; otherwise use last confirmed commander location, failing if unknown. Explicit center works offline. Results include distance, stock, prices, observation age, provenance and partial coverage; availability is not guaranteed. No upstream source requests.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn find_commodity(
+		&self,
+		Parameters(args): Parameters<crate::galaxy::Args>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		let operation = async {
+			args.validate()?;
+			self.post("/v1/galaxy/find-commodity", &serde_json::to_value(args)?)
+				.await
+		};
+		json_result(
+			tokio::select! { _ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = operation => result },
+		)
+	}
+
+	#[tool(
 		description = "Query private construction-depot snapshots by market ID, exact station name, or the explicitly docked depot. Supports latest requirements, historical reports, change-only history, commodity filters and as-of source time/sequence. Returns original timestamps, receipts and processed-prefix/cache coverage. Repeated periodic reports retain their own evidence. Contributions are not subtracted from full reports a second time; no journal-file scan occurs per query.",
 		annotations(
 			read_only_hint = true,

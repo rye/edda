@@ -335,7 +335,7 @@ async fn malformed_private_source_times_and_large_body_ids_are_normalized_by_the
 }
 
 #[tokio::test]
-async fn actual_stdio_handshake_twelve_tools_views_events_and_failures() -> Result<()> {
+async fn actual_stdio_handshake_thirteen_tools_views_events_and_failures() -> Result<()> {
 	let server = Server::start(Mode::Normal).await?;
 	let token = support::TemporaryToken::new(SECRET)?;
 	let mut client = Client::start(binary(), &server.url, &token.0, true).await?;
@@ -518,7 +518,7 @@ async fn explicit_read_wait_workflow_is_one_bounded_sanitized_operation() -> Res
 	let report = bridge_check::read_once(binary(), &server.url, &token.0, true, 1).await?;
 	ensure!(
 		report["status"] == "passed"
-			&& report["tools"] == 12
+			&& report["tools"] == 13
 			&& report["context"]["system_address"] == "18446744073709551615"
 			&& report["context"]["location_observed_at"] == "2001-01-01T00:00:00Z"
 	);

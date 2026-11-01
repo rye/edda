@@ -26,7 +26,7 @@ establish freshness. See CONTRACT.md for aliases, conflict rules and promotion.
 | `bodies[].parents` | source parent chain | Source kind and game ID, including unresolved ancestors |
 | Body `updateTime` | body field clock | Missing/null unknown; never inherit system freshness |
 | Top-level/nested `stations[].id` | stable station market ID | Unsigned, world scoped; retain nested parent-body association as a stamped fact |
-| Station `name,type,carrierDockingAccess,services` | station fields | Station updateTime; explicit empty services list is observed empty |
+| Station `name,type,carrierDockingAccess,services` | station fields; name/type/docking also emit MarketContext | Station updateTime; explicit empty services list is observed empty |
 | Station `market.commodities` | commerce commodity snapshot | Whole supplied list; missing/null emits no snapshot, empty emits authoritative empty |
 | Market `supply,demand,buyPrice,sellPrice` | stock,demand,buy_price,sell_price | Nonnegative integral values; zero differs from unknown; other values remain market extensions |
 | Station `shipyard,outfitting` | auxiliary commerce snapshot | Separate lifecycle, source-specific inventory payload; never inside detail extensions |
@@ -48,7 +48,10 @@ BuyPrice and SellPrice to the same values, keeping unsupported market fields in
 market extensions. EDDN payload time and companion game timestamp establish snapshot
 time; captured/received clocks remain receipt evidence. Strip credentials, collector
 IDs, commander IDs and unrelated transport fields from normalized market provenance.
-Original companion files retain their existing authorization until migrated.
+Known station/market display aliases (`StationName`, station name/type/docking
+fields) go to MarketContext with their own time/support; never copy them into
+snapshot value/extensions or its identity hash. Original companion files retain
+their existing authorization until migrated.
 
 Unverified/differently named scientific units stay source-specific. Do not equate
 dump distanceToArrival with journal light seconds, radius with journal metres,

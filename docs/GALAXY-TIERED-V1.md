@@ -321,3 +321,33 @@ prototype was not rerun as a final-schema proof. Clippy passed with `-D warnings
 `cargo fmt --all` and `git diff --check` passed. Commands/results are in the evidence
 directory. Fresh shared-volume availability was 231,200,000 KiB; this is free space,
 not remaining allowance under the fixed ceiling, and must be refreshed for loads.
+
+
+## Independent integration contract review, round 4
+
+Reviewed SHA `f6fdc084e873877b827f3df328543aa86e9f7781`. Two P2 contradictions
+were accepted; the gate stayed open and no dependent implementation started.
+
+- A(value1, Oct18), B(value2, Oct19), C(value1, Nov1) retained different support
+  in different arrival orders. Revision 4 now unions support only for the exact
+  winning time/value pair, replacing older support even when a value repeats.
+  Tests cover all 24 permutations with a fourth equal-instant witness, replay,
+  equal-observation support-cap overflow in both orders and newer replacement.
+- Station name was erroneously hashed into market identity. Revision 4 removes
+  it from canonical/SQL observation payloads; display naming is a separately
+  reconciled context fact. Six source/context permutations, equivalent provenance
+  union, strict observation wire and evicted replay tests cover named, unnamed and
+  renamed observations. The SQL current view obtains naming from station_context.
+
+These are lead-owned contract changes affecting adapters, legacy conversion,
+storage, query display and market reconciliation. The executable bundle fingerprint
+and draft version change, so old bindings cannot resume under the revised rules.
+Independent review of the new exact commit remains required before gate closure.
+
+Revision-4 validation: 25 pure tests passed (9 canonical, 6 market, 10 rules);
+explicit owned authority and market SQL proofs passed, including external naming
+before/after eviction. Clippy `-D warnings`, fmt and diff checks passed. Exact
+transcripts: `contract-draft4-tests.txt`, `authority-draft4.txt`,
+`market-sql-draft4.txt`. Four database tests stay ignored by default; the historical
+physical prototype and spatial diagnostic were not rerun for these non-spatial
+fixes. No server, source scan, live migration or load action occurred.

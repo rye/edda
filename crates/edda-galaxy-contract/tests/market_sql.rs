@@ -73,19 +73,15 @@ async fn proof() -> Result<()> {
 			.await?;
 		for observation in [&old, &new] {
 			let time = normalized_time(observation.snapshot.observed_at.as_deref())?.unwrap();
-			let hash = semantic_hash(&(
-				observation.location,
-				&observation.station_name,
-				&observation.snapshot.value,
-			))?;
-			sqlx::query("INSERT INTO edda_market.observation VALUES('live',$1,'commodity',$2,decode($3,'hex'),$4,$5,$6,$7,$8)")
+			let hash = observation.payload_digest()?;
+			sqlx::query("INSERT INTO edda_market.observation VALUES('live',$1,'commodity',$2,decode($3,'hex'),$4,$5,$6,$7)")
 				.bind(observation.key.market_id.to_string()).bind(time).bind(hash)
-				.bind(observation.location.address.to_string()).bind(&observation.station_name)
+				.bind(observation.location.address.to_string())
 				.bind(serde_json::to_value(&observation.snapshot.value)?).bind(encoded_bytes(&observation.snapshot.value,MARKET_MAX_SNAPSHOT_BYTES)? as i32)
 				.bind(serde_json::to_value(&observation.snapshot.support)?).execute(&mut db).await?;
 		}
 		let time = normalized_time(new.snapshot.observed_at.as_deref())?.unwrap();
-		let hash = semantic_hash(&(new.location, &new.station_name, &new.snapshot.value))?;
+		let hash = new.payload_digest()?;
 		sqlx::query("INSERT INTO edda_market.head(world,market_id,kind,observed_at,digest,payload_time,payload_digest) VALUES('live',$1,'commodity',$2,decode($3,'hex'),$2,decode($3,'hex'))")
 			.bind(new.key.market_id.to_string()).bind(&time).bind(&hash).execute(&mut db).await?;
 		sqlx::query(
@@ -118,11 +114,44 @@ async fn proof() -> Result<()> {
 			.fetch_one(&mut db)
 			.await?;
 		assert_eq!(history, 2);
+		// Display metadata is external to inventory identity/history. Changing or
+		// omitting it cannot create a new snapshot, head rank or replay capability.
+		let no_snapshot_name: i64 = sqlx::query_scalar("SELECT count(*) FROM information_schema.columns WHERE table_schema='edda_market' AND table_name='observation' AND column_name='station_name'")
+			.fetch_one(&mut db).await?;
+		assert_eq!(no_snapshot_name, 0);
+		for name in [Some("Synthetic Port"), None, Some("Renamed Port")] {
+			let context_name = name.map(|name| Fact {
+				value: name.to_owned(),
+				observed_at: Some(time.clone()),
+				support: new.snapshot.support.clone(),
+			});
+			sqlx::query("INSERT INTO edda_market.station_context(world,market_id,name) VALUES('live',$1,$2) ON CONFLICT(world,market_id) DO UPDATE SET name=excluded.name")
+				.bind(new.key.market_id.to_string()).bind(serde_json::to_value(&context_name)?).execute(&mut db).await?;
+			let displayed: Option<String> =
+				sqlx::query_scalar("SELECT station_name FROM edda_market.current")
+					.fetch_one(&mut db)
+					.await?;
+			assert_eq!(displayed.as_deref(), name);
+			let unchanged: String =
+				sqlx::query_scalar("SELECT encode(digest,'hex') FROM edda_market.head")
+					.fetch_one(&mut db)
+					.await?;
+			assert_eq!(unchanged, hash);
+		}
 		// The head's marker survives eviction; old positive history cannot serve as
 		// current stock through the sole current view.
 		sqlx::raw_sql("UPDATE edda_market.head SET payload_time=NULL,payload_digest=NULL")
 			.execute(&mut db)
 			.await?;
+		let current: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_market.current")
+			.fetch_one(&mut db)
+			.await?;
+		assert_eq!(current, 0);
+		sqlx::raw_sql(
+			"UPDATE edda_market.station_context SET name=jsonb_build_object('value','Name after eviction')",
+		)
+		.execute(&mut db)
+		.await?;
 		let current: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_market.current")
 			.fetch_one(&mut db)
 			.await?;
@@ -222,7 +251,7 @@ async fn proof() -> Result<()> {
 	pg.assert_storage_bound()?;
 	println!(
 		"{}",
-		json!({"contract_proof":"single_market_view_and_grants","cases":f["cases"].as_array().unwrap().len(),"newer_zero_and_empty_hide_old_stock":true,"history_not_current_fallback":true,"bookkeeping_only_writes":true,"nonmarket_personal_data_denied":true,"cluster_logical_file_bytes":pg.footprint_bytes()?,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
+		json!({"contract_proof":"single_market_view_and_grants","cases":f["cases"].as_array().unwrap().len(),"name_context_independent_of_head":true,"newer_zero_and_empty_hide_old_stock":true,"history_not_current_fallback":true,"bookkeeping_only_writes":true,"nonmarket_personal_data_denied":true,"cluster_logical_file_bytes":pg.footprint_bytes()?,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
 	);
 	db.close().await?;
 	pg.stop().await?;

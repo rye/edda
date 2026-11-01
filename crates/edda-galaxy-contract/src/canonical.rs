@@ -231,8 +231,10 @@ pub fn semantic_hash(value: &impl Serialize) -> Result<String> {
 }
 
 impl<T: Serialize + Clone> Fact<T> {
-	/// Merge an explicitly supplied supported field. Null never deletes. Equal
-	/// values retain supporting sources; conflicting values use instant/hash rank.
+	/// Retain support for the winning (normalized instant, value hash) only.
+	/// A newer observation replaces older support even when its value is equal;
+	/// union across different instants would depend on intervening conflicts.
+	/// Equal-rank witnesses union atomically; overflow defers the observation.
 	pub fn reconcile(&mut self, incoming: &Self) -> Result<()> {
 		self.validate()?;
 		incoming.validate()?;
@@ -248,7 +250,7 @@ impl<T: Serialize + Clone> Fact<T> {
 		} else {
 			self.clone()
 		};
-		if current_hash == incoming_hash {
+		if (current_time, current_hash) == (incoming_time, incoming_hash) {
 			next.support.extend(self.support.clone());
 			next.support.extend(incoming.support.clone());
 		}

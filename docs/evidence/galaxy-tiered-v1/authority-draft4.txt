@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s
+     Running tests/authority.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-contract/f9ae09ff07068794/out/authority-f9ae09ff07068794)
+
+running 1 test
+{"cancel_preserved":true,"cluster_allocated_bytes":41050112,"cluster_logical_file_bytes":40980440,"contract_proof":"authority_snapshot_and_rollback","rollback_preserved":true,"root_lock_exclusion":true,"snapshot_lookup_transition":true,"two_authorities_rejected_by_commit_guard":true}
+test authority_snapshot_and_rollback ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+

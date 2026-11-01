@@ -54,8 +54,15 @@ pub struct CommoditySnapshot {
 pub struct MarketObservation {
 	pub key: MarketKey,
 	pub location: SystemKey,
-	pub station_name: Option<String>,
 	pub snapshot: Fact<CommoditySnapshot>,
+}
+
+impl MarketObservation {
+	/// The head key already scopes world/market/kind/time. Names belong only to
+	/// independently reconciled MarketContext and cannot alter snapshot identity.
+	pub fn payload_digest(&self) -> Result<String> {
+		semantic_hash(&(self.location, &self.snapshot.value))
+	}
 }
 
 /// Dump shipyard/outfitting snapshots are kept outside regional chunks too.
@@ -98,6 +105,56 @@ pub struct MarketContext {
 	pub station_type: Option<Fact<String>>,
 	pub carrier_docking_access: Option<Fact<String>>,
 	pub location: Option<Fact<SystemKey>>,
+}
+
+impl MarketContext {
+	pub fn validate(&self) -> Result<()> {
+		for value in [&self.name, &self.station_type, &self.carrier_docking_access]
+			.into_iter()
+			.flatten()
+		{
+			value.validate()?;
+		}
+		if let Some(location) = &self.location {
+			location.validate()?;
+			ensure!(
+				location.value.world == self.key.world,
+				"cross-world market context"
+			);
+		}
+		Ok(())
+	}
+	/// Display and position observations reconcile independently of inventory.
+	/// A missing name preserves a known name, without touching the head/marker.
+	pub fn reconcile(&mut self, incoming: &Self) -> Result<()> {
+		fn merge<T: Serialize + Clone>(
+			current: &mut Option<Fact<T>>,
+			incoming: &Option<Fact<T>>,
+		) -> Result<()> {
+			if let Some(incoming) = incoming {
+				if let Some(current) = current {
+					current.reconcile(incoming)?;
+				} else {
+					*current = Some(incoming.clone());
+				}
+			}
+			Ok(())
+		}
+		self.validate()?;
+		incoming.validate()?;
+		ensure!(self.key == incoming.key, "market context identity mismatch");
+		let mut next = self.clone();
+		merge(&mut next.name, &incoming.name)?;
+		merge(&mut next.station_type, &incoming.station_type)?;
+		merge(
+			&mut next.carrier_docking_access,
+			&incoming.carrier_docking_access,
+		)?;
+		merge(&mut next.location, &incoming.location)?;
+		next.validate()?;
+		*self = next;
+		Ok(())
+	}
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -190,11 +247,7 @@ impl MarketHead {
 				"market head/payload identity mismatch"
 			);
 			ensure!(
-				semantic_hash(&(
-					payload.location,
-					&payload.station_name,
-					&payload.snapshot.value
-				))? == self.digest,
+				payload.payload_digest()? == self.digest,
 				"market head/payload hash mismatch"
 			);
 		}
@@ -224,11 +277,7 @@ impl MarketHead {
 			return Ok((current, eligible));
 		}
 		incoming.snapshot.observed_at = Some(time.clone());
-		let digest = semantic_hash(&(
-			incoming.location,
-			&incoming.station_name,
-			&incoming.snapshot.value,
-		))?;
+		let digest = incoming.payload_digest()?;
 		if let Some(mut head) = current {
 			let rank = (&time, &digest).cmp(&(&head.observed_at, &head.digest));
 			if rank.is_lt() {

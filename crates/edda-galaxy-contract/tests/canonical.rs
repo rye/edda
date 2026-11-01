@@ -237,3 +237,91 @@ fn primary_classification_never_guesses_between_conflicting_claims() -> Result<(
 	d.validate()?;
 	Ok(())
 }
+
+fn witnessed(value: i32, at: &str, witness: &str) -> Fact<i32> {
+	let mut value = fact(value);
+	value.observed_at = Some(at.into());
+	let mut support = value.support.pop_first().unwrap();
+	support.source = witness.into();
+	support.original_timestamp = Some(at.into());
+	value.support.insert(support);
+	value
+}
+
+#[test]
+fn winning_observation_support_is_permutation_and_replay_invariant() -> Result<()> {
+	let input = [
+		witnessed(1, "2026-10-18T00:00:00Z", "A"),
+		witnessed(2, "2026-10-19T00:00:00Z", "B"),
+		witnessed(1, "2026-11-01T00:00:00Z", "C"),
+		witnessed(1, "2026-11-01T01:00:00+01:00", "D"),
+	];
+	// Independently specified support policy: only C+D support the winning
+	// observation. Earlier A is not retained through a later equal-valued fact.
+	for a in 0..4 {
+		for b in 0..4 {
+			for c in 0..4 {
+				for d in 0..4 {
+					let order = [a, b, c, d];
+					if order
+						.into_iter()
+						.collect::<std::collections::BTreeSet<_>>()
+						.len()
+						!= 4
+					{
+						continue;
+					}
+					let mut retained = input[a].clone();
+					for index in [b, c, d] {
+						retained.reconcile(&input[index])?;
+					}
+					assert_eq!(retained.value, 1);
+					assert_eq!(
+						retained.observed_at.as_deref(),
+						Some("2026-11-01T00:00:00.000000000Z")
+					);
+					assert_eq!(
+						retained
+							.support
+							.iter()
+							.map(|s| s.source.as_str())
+							.collect::<Vec<_>>(),
+						["C", "D"]
+					);
+					let expected = retained.clone();
+					for index in order {
+						retained.reconcile(&input[index])?;
+					}
+					assert_eq!(retained, expected, "replay {order:?}");
+				}
+			}
+		}
+	}
+	Ok(())
+}
+
+#[test]
+fn equal_observation_support_overflow_defers_atomically_in_either_order() -> Result<()> {
+	let instant = "2026-11-01T00:00:00Z";
+	let mut full = witnessed(1, instant, "witness-000");
+	for i in 1..256 {
+		full.reconcile(&witnessed(1, instant, &format!("witness-{i:03}")))?;
+	}
+	assert_eq!(full.support.len(), 256);
+	let extra = witnessed(1, instant, "witness-256");
+	let before = full.clone();
+	assert!(full.reconcile(&extra).is_err());
+	assert_eq!(full, before);
+	let mut reversed = extra;
+	let before_reversed = reversed.clone();
+	assert!(reversed.reconcile(&before).is_err());
+	assert_eq!(reversed, before_reversed);
+	// A strictly newer equal-valued observation has its own support set. It
+	// replaces rather than unions the earlier instant, so no overflow is invented.
+	let newer = witnessed(1, "2026-11-02T00:00:00Z", "newer");
+	full.reconcile(&newer)?;
+	assert_eq!(full.support, newer.support);
+	full.reconcile(&before)?;
+	assert_eq!(full.support, newer.support);
+	Ok(())
+}

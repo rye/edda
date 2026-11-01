@@ -31,8 +31,12 @@ f64 Ly within ±10,000,000. Preserve source decimal coordinates separately whene
 the source JSON numeric values cannot round-trip through f64 without change.
 
 `Fact` ranks by normalized UTC instant then recursive-key-sorted JSON SHA-256,
-matching the existing retained store's tie rule. Equal values retain supporting
-sources. Unknown time ranks below known time. Missing/null source fields preserve
+matching the existing retained store's winner tie rule. A field's support belongs
+only to its winning (normalized observation time, semantic value hash). Union
+support only for that exact pair. A newer observation replaces older support even
+if its value repeats; otherwise intervening conflicting values make support depend
+on arrival order. Superseded field observations are not a field-history store.
+Unknown time ranks below known time. Missing/null source fields preserve
 the previous supported fact. Receipt/download/import clocks never establish fact
 freshness. Supported times normalize to nanosecond UTC, years 0001–9999; unsupported
 precision/ranges defer with original source preserved. Raw timestamp text and
@@ -53,7 +57,10 @@ members. Arrays inside an explicitly supplied supported fact are atomic values;
 body/station member lists are partial and never delete omitted entities. Source
 empty/null/missing remain distinct inputs. Unknown null patches do not erase older
 extension observations. Extension histories and fact support have 256-entry caps;
-overflow defers atomically. The 64 MiB system/chunk caps still apply.
+overflow defers atomically. Never silently truncate support to an arrival-dependent
+subset. Permutation/replay equivalence applies to successfully admitted sets;
+a cap-exceeding set cannot be reported completed regardless of arrival order.
+The 64 MiB system/chunk caps still apply.
 
 Promotion is source-specific Rust code, not a dynamic mapping framework. It derives
 supported values from retained extension observations, preserves original support/
@@ -100,6 +107,9 @@ original information and report already-unavailable legacy schema/raw evidence.
 world/address/name/XYZ. Directory evidence uses a shared source descriptor plus a
 dominant record/time stamp and sparse name/position exceptions. Each exception
 preserves the full `Fact<()>` support set; source coordinate evidence is separate.
+These unit-valued facts transport stamps only: directory reconciliation constructs
+real name/position facts, ranks their values and carries the resulting stamps.
+A unit/null placeholder must never be reconciled as an incoming name or position.
 No long artifact/schema strings are repeated in every dump-wide directory row.
 
 Mutable system metadata remains external in both states. `PackedDetails` contains
@@ -164,6 +174,14 @@ a monotonic retention-clock high-water before expiring markers so clock rollback
 cannot resurrect expired data. Reads touch LRU only and cannot extend age. History
 retains original boundaries/times/support. Equivalent observations deduplicate by
 world/market/kind/time/location/canonical payload while retaining support.
+`MarketObservation::payload_digest` hashes only location plus commodity snapshot;
+world/market/kind/time are the surrounding key. Station naming/type/docking and
+position are independently reconciled `MarketContext` facts, never identity inputs.
+`MarketObservation` and SQL observation rows have no station-name field. The current
+view joins display naming from station_context. Adapters extract known naming
+aliases into context before payload construction, rather than retaining copies in
+snapshot extensions. Missing context cannot replace a known name or rehydrate an
+evicted snapshot. Auxiliary observations use the same separation of context.
 
 Eviction unit is a market across its retained snapshot kinds. Keep one latest
 time/hash marker per market/kind until its 30-day age deadline; equal/older replay

@@ -28,7 +28,6 @@ pub fn observation(fixture: &Value, row: &Value) -> Result<MarketObservation> {
 			world: World::Live,
 			address: serde_json::from_value(fixture["system_address"].clone())?,
 		},
-		station_name: Some("Synthetic Port".into()),
 		snapshot: Fact {
 			value: CommoditySnapshot {
 				commodities,

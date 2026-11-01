@@ -39,21 +39,12 @@ impl CanonicalInput {
 					(&o.key, &o.location)
 				}
 				CommerceObservation::Context(o) => {
+					o.validate()?;
 					ensure!(
 						o.key.world == self.directory.key.world,
 						"adapter context world mismatch"
 					);
-					if let Some(v) = &o.name {
-						v.validate()?;
-					}
-					if let Some(v) = &o.station_type {
-						v.validate()?;
-					}
-					if let Some(v) = &o.carrier_docking_access {
-						v.validate()?;
-					}
 					if let Some(v) = &o.location {
-						v.validate()?;
 						ensure!(
 							v.value == self.directory.key,
 							"adapter context location mismatch"

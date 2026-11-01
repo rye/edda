@@ -32,7 +32,6 @@ CREATE TABLE edda_market.observation (
 	observed_at edda_market.instant NOT NULL,
 	digest bytea NOT NULL CHECK(octet_length(digest)=32),
 	system_address edda_galaxy_v1.game_id NOT NULL,
-	station_name text,
 	payload jsonb NOT NULL,
 	canonical_bytes integer NOT NULL CHECK(canonical_bytes BETWEEN 1 AND 2097152),
 	support jsonb NOT NULL,
@@ -136,7 +135,7 @@ CREATE VIEW edda_market.retained_history WITH (security_barrier=true) AS
 -- A single semantic current view: history is never searched for fallback stock.
 CREATE VIEW edda_market.current WITH (security_barrier=true) AS
 	SELECT h.world,h.market_id,h.kind,h.observed_at,h.digest,o.system_address,
-		o.station_name,o.payload,o.support,s.station_type,s.carrier_docking_access
+		s.name->>'value' AS station_name,o.payload,o.support,s.station_type,s.carrier_docking_access
 	FROM edda_market.head h JOIN edda_market.retained_history o
 		ON (o.world,o.market_id,o.kind,o.observed_at,o.digest)=
 			(h.world,h.market_id,h.kind,h.payload_time,h.payload_digest)

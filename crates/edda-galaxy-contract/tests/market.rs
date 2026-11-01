@@ -129,3 +129,87 @@ fn newer_position_hides_inventory_until_an_observation_at_that_position() -> Res
 	);
 	Ok(())
 }
+
+#[test]
+fn station_names_use_context_and_cannot_change_snapshot_or_evicted_marker() -> Result<()> {
+	let f: Value = serde_json::from_str(include_str!("fixtures/market-reconciliation.json"))?;
+	let clock = MarketClock::new(f["clock"].as_str().unwrap())?;
+	let mut inputs = Vec::new();
+	let mut contexts = Vec::new();
+	for (source, name) in [
+		("named", Some("Synthetic Port")),
+		("unnamed", None),
+		("renamed", Some("Another Label")),
+	] {
+		let mut row = f["cases"][0]["newer"].clone();
+		row["source"] = json!(source);
+		let observation = observation(&f, &row)?;
+		let context = MarketContext {
+			key: observation.key,
+			name: name.map(|name| Fact {
+				value: name.into(),
+				observed_at: observation.snapshot.observed_at.clone(),
+				support: observation.snapshot.support.clone(),
+			}),
+			station_type: None,
+			carrier_docking_access: None,
+			location: None,
+		};
+		contexts.push(context);
+		inputs.push(observation);
+	}
+	let digest = inputs[0].payload_digest()?;
+	for input in &inputs {
+		assert_eq!(input.payload_digest()?, digest);
+	}
+	let mut wire = serde_json::to_value(&inputs[0])?;
+	wire["station_name"] = json!("Synthetic Port");
+	assert!(serde_json::from_value::<MarketObservation>(wire).is_err());
+	let mut expected = None;
+	for order in [
+		[0, 1, 2],
+		[0, 2, 1],
+		[1, 0, 2],
+		[1, 2, 0],
+		[2, 0, 1],
+		[2, 1, 0],
+	] {
+		let mut head = None;
+		let mut context = contexts[order[0]].clone();
+		for index in order {
+			context.reconcile(&contexts[index])?;
+			let (next, disposition) = MarketHead::reconcile(head, inputs[index].clone(), &clock)?;
+			assert!(matches!(
+				disposition,
+				MarketDisposition::Applied | MarketDisposition::Equivalent
+			));
+			head = next;
+		}
+		assert_eq!(
+			head.as_ref()
+				.unwrap()
+				.payload
+				.as_ref()
+				.unwrap()
+				.snapshot
+				.support
+				.len(),
+			3
+		);
+		let state = (head.clone(), context);
+		if let Some(expected) = &expected {
+			assert_eq!(&state, expected);
+		} else {
+			expected = Some(state);
+		}
+		let mut evicted = head.unwrap();
+		evicted.evict_payload();
+		for input in &inputs {
+			let (next, disposition) =
+				MarketHead::reconcile(Some(evicted.clone()), input.clone(), &clock)?;
+			assert_eq!(disposition, MarketDisposition::EvictedReplay);
+			assert_eq!(next.as_ref(), Some(&evicted));
+		}
+	}
+	Ok(())
+}

@@ -1,12 +1,15 @@
 //! Draft V1 shared interfaces and reference rules. No database or application
 //! wiring. The contract gate remains open until the full package is reviewed.
 use anyhow::{Result, ensure};
-pub use edda_domain::{PositionLy, SystemAddress};
+pub use edda_domain::PositionLy;
 use serde::{Deserialize, Serialize};
+use std::{fmt, str::FromStr};
 mod region;
 pub use region::region;
+mod canonical;
+pub use canonical::*;
 
-pub const VERSION: &str = "edda-tiered-galaxy-v1-draft-1";
+pub const VERSION: &str = "edda-tiered-galaxy-v1-draft-2";
 pub const CLASSIFIER: &str = "ed-region-6c1191a58e1e593966f44f16235ab39d1ad24d84-rust-f64-v1";
 pub const OVERALL_CEILING_BYTES: u64 = 236_990_713_146;
 pub const TICKS_PER_LY: i64 = 1024;
@@ -16,6 +19,67 @@ pub const SPLIT_SYSTEMS: usize = 1024;
 pub const SPLIT_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_SYSTEM_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_CHUNK_BYTES: usize = 64 * 1024 * 1024;
+
+/// Reuses the existing unsigned value, with a strict canonical wire boundary.
+/// Existing domain consumers intentionally retain their original parser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct SystemAddress(edda_domain::SystemAddress);
+impl SystemAddress {
+	pub const fn new(value: u64) -> Self {
+		Self(edda_domain::SystemAddress::new(value))
+	}
+	pub const fn get(self) -> u64 {
+		self.0.get()
+	}
+}
+impl FromStr for SystemAddress {
+	type Err = anyhow::Error;
+	fn from_str(value: &str) -> Result<Self> {
+		let address: edda_domain::SystemAddress = value.parse()?;
+		ensure!(
+			value == address.to_string(),
+			"noncanonical unsigned identity"
+		);
+		Ok(Self(address))
+	}
+}
+impl TryFrom<String> for SystemAddress {
+	type Error = anyhow::Error;
+	fn try_from(value: String) -> Result<Self> {
+		value.parse()
+	}
+}
+impl From<SystemAddress> for String {
+	fn from(value: SystemAddress) -> String {
+		value.0.to_string()
+	}
+}
+impl fmt::Display for SystemAddress {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		self.0.fmt(f)
+	}
+}
+
+fn strict_position<'de, D: serde::Deserializer<'de>>(
+	d: D,
+) -> std::result::Result<PositionLy, D::Error> {
+	#[derive(Deserialize)]
+	#[serde(deny_unknown_fields)]
+	struct Wire {
+		x: f64,
+		y: f64,
+		z: f64,
+	}
+	let p = Wire::deserialize(d)?;
+	let p = PositionLy {
+		x: p.x,
+		y: p.y,
+		z: p.z,
+	};
+	ticks(p).map_err(serde::de::Error::custom)?;
+	Ok(p)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,6 +102,7 @@ pub struct SystemKey {
 pub struct DirectoryEntry {
 	pub key: SystemKey,
 	pub name: String,
+	#[serde(deserialize_with = "strict_position")]
 	pub position_ly: PositionLy,
 }
 impl DirectoryEntry {
@@ -256,8 +321,21 @@ impl Accounting {
 		);
 		ensure!(
 			self.unique_index_systems <= self.index_committed_records
-				&& self.unique_detail_systems <= self.details_committed_records,
+				&& self.unique_detail_systems <= self.details_committed_records
+				&& self.unique_detail_systems <= self.unique_index_systems
+				&& self.details_committed_records <= self.index_committed_records,
 			"invalid unique counts"
+		);
+		ensure!(
+			(self.index_committed_records == 0) == (self.unique_index_systems == 0)
+				&& (self.details_committed_records == 0) == (self.unique_detail_systems == 0),
+			"nonzero commits require nonzero unique systems"
+		);
+		ensure!(
+			self.index_committed_records - self.unique_index_systems <= self.duplicate_records
+				&& self.details_committed_records - self.unique_detail_systems
+					<= self.duplicate_records,
+			"duplicate counts cannot explain committed identities"
 		);
 		Ok(())
 	}
@@ -265,6 +343,7 @@ impl Accounting {
 		self.validate()?;
 		Ok(self.parser_eof
 			&& self.decompressor_eof
+			&& self.invalid_unlocated_records == 0
 			&& self.failed_deferred_records == 0
 			&& self.index_committed_records == self.selected_records + self.outside_records
 			&& self.details_committed_records == self.selected_records)

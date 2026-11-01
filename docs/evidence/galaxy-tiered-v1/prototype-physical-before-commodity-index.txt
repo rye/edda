@@ -1,0 +1,28 @@
+   Compiling ring v0.17.14
+   Compiling edda-domain v0.1.0 (/private/tmp/edda-tiered-galaxy-v1/crates/edda-domain)
+   Compiling edda-galaxy-contract v0.1.0 (/private/tmp/edda-tiered-galaxy-v1/crates/edda-galaxy-contract)
+   Compiling rustls v0.23.46
+   Compiling rustls-webpki v0.103.16
+   Compiling sqlx-core v0.8.6
+   Compiling sqlx-postgres v0.8.6
+   Compiling sqlx v0.8.6
+   Compiling edda-test-support v0.1.0 (/private/tmp/edda-tiered-galaxy-v1/crates/edda-test-support)
+warning: unused import: `Row`
+ --> crates/edda-galaxy-contract/tests/physical.rs:5:24
+  |
+5 | use sqlx::{Connection, Row};
+  |                        ^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `edda-galaxy-contract` (test "physical") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.14s
+     Running tests/physical.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-contract/7024514d2d307343/out/physical-7024514d2d307343)
+
+running 1 test
+{"cluster_allocated_bytes":41808460,"commodities_per_snapshot":366,"excludes":["real distribution","all canonical detail tables","authorization/retention implementation","existing private latest/history files","production WAL retention and backup overlap"],"prototype_schema_not_accepted":true,"records":100,"relations":[{"heap_bytes":16384,"index_bytes":40960,"relation":"directory","toast_including_indexes_bytes":8192,"total_bytes":90112},{"heap_bytes":8192,"index_bytes":32768,"relation":"market_access","toast_including_indexes_bytes":8192,"total_bytes":49152},{"heap_bytes":24576,"index_bytes":32768,"relation":"market_current","toast_including_indexes_bytes":8192,"total_bytes":90112},{"heap_bytes":8192,"index_bytes":16384,"relation":"market_identity","toast_including_indexes_bytes":8192,"total_bytes":32768},{"heap_bytes":24576,"index_bytes":57344,"relation":"market_observation","toast_including_indexes_bytes":860160,"total_bytes":966656},{"heap_bytes":8192,"index_bytes":0,"relation":"market_staging","toast_including_indexes_bytes":122880,"total_bytes":131072},{"heap_bytes":32768,"index_bytes":49152,"relation":"market_support","toast_including_indexes_bytes":8192,"total_bytes":114688}],"replacement_snapshots":10,"seconds":0.52336525,"server_version":"PostgreSQL 18.6 (Homebrew) on aarch64-apple-darwin27.0.0, compiled by Apple clang version 21.0.0 (clang-2100.3.34.2), 64-bit","source_json_bytes":2707429,"synthetic_only":true,"toast_settings":{"compression":"l","storage":"x"},"wal_generated_bytes":1122808}
+{"cluster_allocated_bytes":94614367,"commodities_per_snapshot":366,"excludes":["real distribution","all canonical detail tables","authorization/retention implementation","existing private latest/history files","production WAL retention and backup overlap"],"prototype_schema_not_accepted":true,"records":1000,"relations":[{"heap_bytes":98304,"index_bytes":18628608,"relation":"directory","toast_including_indexes_bytes":8192,"total_bytes":18759680},{"heap_bytes":73728,"index_bytes":204800,"relation":"market_access","toast_including_indexes_bytes":8192,"total_bytes":311296},{"heap_bytes":180224,"index_bytes":114688,"relation":"market_current","toast_including_indexes_bytes":8192,"total_bytes":327680},{"heap_bytes":65536,"index_bytes":98304,"relation":"market_identity","toast_including_indexes_bytes":8192,"total_bytes":196608},{"heap_bytes":180224,"index_bytes":204800,"relation":"market_observation","toast_including_indexes_bytes":8323072,"total_bytes":8732672},{"heap_bytes":8192,"index_bytes":0,"relation":"market_staging","toast_including_indexes_bytes":122880,"total_bytes":131072},{"heap_bytes":319488,"index_bytes":303104,"relation":"market_support","toast_including_indexes_bytes":8192,"total_bytes":655360}],"replacement_snapshots":10,"seconds":9.169229791,"server_version":"PostgreSQL 18.6 (Homebrew) on aarch64-apple-darwin27.0.0, compiled by Apple clang version 21.0.0 (clang-2100.3.34.2), 64-bit","source_json_bytes":27377755,"synthetic_only":true,"toast_settings":{"compression":"l","storage":"x"},"wal_generated_bytes":27425168}
+test candidate_contract_storage ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.71s
+

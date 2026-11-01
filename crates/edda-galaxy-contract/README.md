@@ -49,8 +49,9 @@ adapter and query implementations once the full contract passes review.
   every field is required to resume. Old checkpoints cannot resume this contract.
 - Record categories satisfy scanned = selected + outside + invalid/unlocated.
   Duplicates are a secondary record metric. Unique-system counts are separate.
-  Traversal completion requires both EOFs and all eligible index/detail commits;
-  invalid records stay reported and do not establish complete source coverage.
+  Successful completion requires both EOFs, all required index/detail commits
+  and zero invalid/unlocated or failed/deferred records. EOF with invalid records
+  remains an explicitly partial outcome; it does not establish index completeness.
 - Market allocation includes payload/provenance/current/index/ordering/coverage/
   access/LRU/latest-history/staging-replacement bytes. No approved default exists.
   Fixture budgets are synthetic test values and convey no operational approval.
@@ -96,8 +97,9 @@ another connection commits pack/unpack/split, and prove one consistent answer.
 
 ## Still required before the contract gate can pass
 
-Canonical domain types, field-level source mappings and SQL identities are not
-yet complete. Preserve original source/schema/transform identity, relationships,
+Draft domain aggregate types and source mappings now exist in `canonical.rs` and
+`SOURCE-MAPPINGS.md`; final SQL identities and physical envelopes are not complete.
+Preserve original source/schema/transform identity, relationships,
 observation times (unknown stays unknown), units and supporting provenance. A
 field winner is ranked by known observation instant then canonical semantic hash;
 unknown time is older than known. Receipt/import time never establishes freshness.
@@ -143,3 +145,37 @@ an explicit write-loss limitation. No after-write rollback promise exists yet.
 The first proof remains adapter → permanent directory → packed details → unpacked
 domain rows → an existing query entry point, with shared semantic/concurrency
 fixtures. No dependent implementation worker may start from this draft commit.
+
+## Prototype physical evidence
+
+The explicitly ignored `candidate_contract_storage` test uses only an owned
+PostgreSQL fixture, capped at 256 MiB by the existing fixture checks and 120 seconds
+by the test timeout. Checks are periodic and cannot guarantee zero in-flight
+overshoot; this is a tiny synthetic prototype, not an absolute filesystem quota.
+`tests/contracts/measurement.sql` is a measurement schema only. It is not a
+registered migration, accepted final layout, RLS/authorization implementation or
+application API. No application code consumes it.
+
+At 1,000 synthetic 366-commodity snapshots, the measured market relations used
+15,024,128 allocated bytes including heap/TOAST/indexes, current/ordering state,
+source support, access/LRU and ten staged replacements. Original synthetic JSON
+was 27,377,755 bytes. Generated WAL was 37,926,376 bytes for the whole measured
+directory/market workload, not market-only WAL or retained WAL allocation.
+The fixture verified LZ4/EXTENDED catalog settings and SQL unsigned-ID rejection.
+No compression/out-of-line guarantee is inferred from settings alone.
+
+The directory's 3-D GiST alone grew to 18,440,192 bytes for this collinear,
+incrementally inserted sample. A fixture-only rebuild grew it to 20,774,912 bytes.
+This is an unresolved adverse-distribution result; rebuilding is not a proven
+remedy. Do not forecast dump-wide overhead from it or claim this index is ready
+for the full load. A representative/adversarial storage investigation remains a
+capacity blocker. The reported cluster allocation after rebuilding was 101,619,125
+bytes; the timed test passed in 7.59 seconds including setup/cleanup.
+
+These figures exclude existing private latest/history files, full canonical detail
+relations, real source distributions, production WAL retention, authorization and
+retention machinery, backup overlap and additional migration/replacement peaks.
+The existing 17 private history files were separately measured at 2,383,872
+allocated bytes. No market budget number has been adopted or proposed as fitting
+the full regional workload. The physical schema and missing structures must be
+settled before the user receives a defensible budget proposal.

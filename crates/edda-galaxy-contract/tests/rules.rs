@@ -32,6 +32,8 @@ fn shared_identity_and_world_vectors() -> Result<()> {
 		json!(18446744073709551615u64),
 		json!("-1"),
 		json!("18446744073709551616"),
+		json!("00"),
+		json!("0001"),
 	] {
 		assert!(serde_json::from_value::<SystemAddress>(bad).is_err());
 	}
@@ -47,11 +49,10 @@ fn directory_is_narrow_and_positions_are_validated() -> Result<()> {
 	assert!(serde_json::from_value::<DirectoryEntry>(row.clone()).is_err());
 	row.as_object_mut().unwrap().remove("star_class");
 	row["position_ly"]["x"] = json!(10000001);
-	assert!(
-		serde_json::from_value::<DirectoryEntry>(row)?
-			.validate()
-			.is_err()
-	);
+	assert!(serde_json::from_value::<DirectoryEntry>(row.clone()).is_err());
+	row["position_ly"]["x"] = json!(0);
+	row["position_ly"]["extra"] = json!(42);
+	assert!(serde_json::from_value::<DirectoryEntry>(row).is_err());
 	Ok(())
 }
 
@@ -87,7 +88,70 @@ fn ticks_half_open_edges_and_negative_roots() -> Result<()> {
 	assert!(root.child(8).is_err());
 	assert!(serde_json::from_value::<Cell>(json!({"root":[0,0,0],"path":2})).is_err());
 	assert_eq!(root.compact()[12..], 1u64.to_be_bytes());
+	let multilevel = Cell::root_for(PositionLy {
+		x: -1.,
+		y: 1024.,
+		z: 0.,
+	})?
+	.child(1)?
+	.child(6)?;
+	assert_eq!(multilevel.readable(), "v1/-1/1/0/16");
+	assert_eq!(
+		multilevel.bounds_ticks(),
+		([-524288, 1310720, 262144], [-262144, 1572864, 524288])
+	);
+	assert_eq!(
+		multilevel.compact(),
+		[
+			255, 255, 255, 255, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 78
+		]
+	);
+	let boundary = PositionLy {
+		x: 512.,
+		y: 0.,
+		z: 0.,
+	};
+	assert!(root.child(1)?.contains(boundary)?);
+	assert!(!root.child(0)?.contains(boundary)?);
+	assert!(root.child(0)?.contains(PositionLy {
+		x: 511.9990234375,
+		..boundary
+	})?);
+	assert!(!root.child(1)?.contains(PositionLy {
+		x: 1024.,
+		..boundary
+	})?);
 	Ok(())
+}
+
+#[test]
+fn impossible_coverage_receipts_fail_closed() {
+	let good = Accounting {
+		scanned_records: 1,
+		selected_records: 1,
+		index_committed_records: 1,
+		details_committed_records: 1,
+		unique_index_systems: 1,
+		unique_detail_systems: 1,
+		parser_eof: true,
+		decompressor_eof: true,
+		..Accounting::default()
+	};
+	assert!(good.completed().unwrap());
+	let mut bad = good.clone();
+	bad.unique_index_systems = 0;
+	assert!(bad.completed().is_err());
+	bad = good.clone();
+	bad.unique_detail_systems = 0;
+	assert!(bad.completed().is_err());
+	bad = good.clone();
+	bad.index_committed_records = 0;
+	assert!(bad.completed().is_err());
+	bad = good;
+	bad.scanned_records = 2;
+	bad.selected_records = 2;
+	bad.index_committed_records = 2;
+	assert!(bad.completed().is_err());
 }
 
 #[test]
@@ -155,11 +219,14 @@ fn progress_requires_eof_and_separate_commits() -> Result<()> {
 	a.parser_eof = true;
 	assert!(!a.completed()?);
 	a.decompressor_eof = true;
+	assert!(!a.completed()?);
+	a.invalid_unlocated_records = 0;
+	a.scanned_records = 3;
 	assert!(a.completed()?);
 	a.details_committed_records = 0;
 	a.unique_detail_systems = 0;
 	assert!(!a.completed()?);
-	a.scanned_records = 3;
+	a.scanned_records = 2;
 	assert!(a.validate().is_err());
 	Ok(())
 }

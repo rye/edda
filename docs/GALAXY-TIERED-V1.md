@@ -225,3 +225,30 @@ It reuses `edda_domain` identity and position types. It is not linked to runtime
 consumers. `draft-contract-tests.txt` records focused validation; these tests are
 contract-rule evidence, not adapter/storage/query or regional-load acceptance.
 The draft is not the exact final contract SHA and does not release workers.
+
+## Independent primitive review, round 2
+
+Reviewer inspected `7faec93c62616c26197a6dcf2e4a9ccde4130e64` and found three P2
+issues. The lead accepted each: contract-address parsing now rejects leading-zero
+strings without changing the old domain parser; directory positions reject nested
+unknown fields; accounting rejects impossible index/detail cardinalities and
+duplicate totals. New negative fixtures cover each reported case. Multi-level
+compact ID and actual half-open child-boundary vectors were also added.
+These responses await independent re-review and do not close the final gate.
+
+Draft canonical aggregates now cover typed system/body/station fields, focused
+source extensions, original/parsed times and source-path provenance. They are not
+runtime adapters or final packed envelopes. Their validation rejects duplicate
+identities, dangling retained station parents and market-like extension payloads,
+including nested objects/arrays/parseable JSON strings. Suspicious unsupported
+inventory defers the source record; no raw quarantine or new retention is active.
+Exact source timestamp exception maps, alias/move reconciliation, directory
+provenance representation, promotion and physical authority remain gate blockers.
+
+An isolated synthetic physical fixture now measures a prototype directory/market
+schema and verifies SQL unsigned-ID constraints and PostgreSQL LZ4/EXTENDED support.
+See the contract README and retained `prototype-physical-tests.txt` for results and
+exclusions. The unexpectedly large collinear GiST result (including after rebuild)
+is a new explicit capacity blocker; it is not a global estimate. No live source
+scan or database load was performed. Fresh `df -k` during this stage reported
+233,600,000 KiB available on the shared Data volume; refresh before operations.

@@ -1,5 +1,5 @@
 {
-	"contract": "edda-tiered-galaxy-v1-draft-1",
+	"contract": "edda-tiered-galaxy-v1-draft-2",
 	"positions": [
 		{"xyz": [0, 0, 0], "ticks": [0, 0, 0], "root": "v1/0/0/0/"},
 		{"xyz": [-0.0001, 0, 0], "ticks": [-1, 0, 0], "root": "v1/-1/0/0/"},

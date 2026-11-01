@@ -791,9 +791,13 @@ name = "edda-galaxy-contract"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "edda-domain",
+ "edda-test-support",
  "serde",
  "serde_json",
+ "sqlx",
+ "tokio",
 ]
 
 [[package]]

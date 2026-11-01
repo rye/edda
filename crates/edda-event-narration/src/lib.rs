@@ -11,6 +11,32 @@ pub struct Narration {
 /// Format an explicitly subscribed event; this function does not authorize a subscription.
 /// Unknown kinds expose only their validated kind, never arbitrary payload content.
 pub fn narrate(event: &Value) -> Option<Narration> {
+	narrate_inner(event, None, false)
+}
+
+/// Estimate full cargo loads from a configured, positive capacity in tonnes.
+pub fn narrate_with_load_size(event: &Value, load_tonnes: u64) -> Option<Narration> {
+	narrate_inner(event, Some(load_tonnes).filter(|size| *size > 0), false)
+}
+
+/// Include planetary mining counts only during an explicit material search.
+pub fn narrate_with_options(
+	event: &Value,
+	load_tonnes: u64,
+	include_mining_locations: bool,
+) -> Option<Narration> {
+	narrate_inner(
+		event,
+		Some(load_tonnes).filter(|size| *size > 0),
+		include_mining_locations,
+	)
+}
+
+fn narrate_inner(
+	event: &Value,
+	load_tonnes: Option<u64>,
+	include_mining_locations: bool,
+) -> Option<Narration> {
 	let kind = event.get("event")?.as_str()?;
 	if kind.is_empty()
 		|| kind.len() > 64
@@ -24,6 +50,10 @@ pub fn narrate(event: &Value) -> Option<Narration> {
 			None => "Bounty voucher awarded; amount unavailable.".into(),
 		},
 		"CommitCrime" => crime_text(event),
+		"ColonisationConstructionDepot" => construction_text(event, load_tonnes),
+		"ColonisationContribution" => {
+			"Construction delivery recorded. Awaiting a depot report for remaining loads.".into()
+		}
 		"Disembark" => vehicle_transition_text(event, false),
 		"Embark" => vehicle_transition_text(event, true),
 		"LaunchSRV" => location_text("SRV deployed from the ship", event),
@@ -57,7 +87,13 @@ pub fn narrate(event: &Value) -> Option<Narration> {
 		}
 		"MaterialTrade" => "Material trade recorded.".into(),
 		"Scan" => scan_text(event),
-		"FSSBodySignals" | "SAASignalsFound" => signal_text(event),
+		"FSSBodySignals" | "SAASignalsFound" => {
+			let text = signal_text(event, include_mining_locations);
+			if text.is_empty() {
+				return None;
+			}
+			text
+		}
 		"FSSDiscoveryScan" => match event.get("BodyCount").and_then(Value::as_u64) {
 			Some(count) => {
 				format!("Discovery scan recorded. Reported bodies in system: {count}.")
@@ -67,7 +103,7 @@ pub fn narrate(event: &Value) -> Option<Narration> {
 		"SAAScanComplete" => with_name(
 			"Detailed surface scan complete",
 			"for",
-			field(event, "BodyName"),
+			scan_body_label(event),
 		),
 		"FSSAllBodiesFound" => "Full spectrum scan reports all bodies found in this system.".into(),
 		"ScanOrganic" => match event.get("ScanType").and_then(Value::as_str) {
@@ -82,6 +118,56 @@ pub fn narrate(event: &Value) -> Option<Narration> {
 		kind: kind.into(),
 		text,
 	})
+}
+
+fn construction_text(event: &Value, load_tonnes: Option<u64>) -> String {
+	if event.get("ConstructionFailed").and_then(Value::as_bool) == Some(true) {
+		return "Construction depot reports construction failed.".into();
+	}
+	if event.get("ConstructionComplete").and_then(Value::as_bool) == Some(true) {
+		return "Construction complete. 0 loads remaining.".into();
+	}
+	let mut text = "Construction depot update.".to_owned();
+	// A full report already includes deliveries. Never subtract contributions again.
+	let remaining = event
+		.get("ResourcesRequired")
+		.and_then(Value::as_array)
+		.and_then(|rows| {
+			if rows.is_empty() || rows.len() > 128 {
+				return None;
+			}
+			let mut names = std::collections::BTreeSet::new();
+			rows.iter().try_fold(0_u64, |sum, row| {
+				let name = row.get("Name")?.as_str()?;
+				let key = name
+					.trim()
+					.trim_start_matches('$')
+					.trim_end_matches(';')
+					.to_ascii_lowercase();
+				if key.is_empty() || !names.insert(key) {
+					return None;
+				}
+				let required = row.get("RequiredAmount")?.as_u64()?;
+				let provided = row.get("ProvidedAmount")?.as_u64()?;
+				sum.checked_add(required.saturating_sub(provided))
+			})
+		});
+	match remaining {
+		Some(remaining) => {
+			text.push_str(&format!(" {remaining} tonnes remaining."));
+			if let Some(size) = load_tonnes {
+				let loads = remaining.div_ceil(size);
+				text.push_str(&format!(
+					" {loads} {} remaining at {size} tonnes per load, rounded up.",
+					if loads == 1 { "load" } else { "loads" }
+				));
+			} else {
+				text.push_str(" Load count unavailable; load size not configured.");
+			}
+		}
+		None => text.push_str(" Remaining tonnage and load count unavailable."),
+	}
+	text
 }
 
 fn with_name(confirmation: &str, preposition: &str, name: Option<String>) -> String {
@@ -188,20 +274,68 @@ fn crime_text(event: &Value) -> String {
 	text
 }
 
+/// Bounded body label, shortened when the event supplies its system name.
+pub fn scan_body_label(event: &Value) -> Option<String> {
+	let body = field(event, "BodyName")?;
+	let Some(system) = field(event, "StarSystem") else {
+		return Some(body);
+	};
+	// Require a complete system prefix and a nonempty body designation. Special
+	// names and the primary star (whose name is the system name) stay intact.
+	let Some(designation) = body
+		.strip_prefix(&system)
+		.and_then(|suffix| suffix.strip_prefix(' '))
+		.filter(|suffix| !suffix.is_empty())
+	else {
+		return Some(body);
+	};
+	if is_ring(event) {
+		return Some(designation.to_owned());
+	}
+	let body_type = field(event, "BodyType");
+	let label = match field(event, "StarType").as_deref() {
+		Some("H" | "SupermassiveBlackHole") => "Black hole",
+		Some("N") => "Neutron star",
+		Some(_) => "Star",
+		None if body_type
+			.as_deref()
+			.is_some_and(|kind| kind.eq_ignore_ascii_case("star")) =>
+		{
+			"Star"
+		}
+		// A planet class also appears on moons. Use the neutral label unless
+		// the event explicitly identifies the body as a planet.
+		None if body_type
+			.as_deref()
+			.is_some_and(|kind| kind.eq_ignore_ascii_case("planet")) =>
+		{
+			"Planet"
+		}
+		None => "Body",
+	};
+	Some(format!("{label} {designation}"))
+}
+
 fn scan_text(event: &Value) -> String {
-	let mut text = with_name("Scan recorded", "for", field(event, "BodyName"));
+	let mut text = match scan_body_label(event) {
+		Some(body) => format!("Scanned {body}."),
+		None => "Scanned.".into(),
+	};
 	if let Some(class) = field(event, "PlanetClass") {
-		text.push_str(&format!(" Planet class: {class}."));
+		text.push_str(&format!(
+			" {}.",
+			class.strip_suffix(" body").unwrap_or(&class)
+		));
 	} else if let Some(star_type) = field(event, "StarType") {
-		text.push_str(&format!(" Star type: {star_type}."));
+		text.push_str(&format!(" Type {star_type}."));
 	} else if let Some(body_type) = field(event, "BodyType") {
 		text.push_str(&format!(" Body type: {body_type}."));
 	}
 	if !is_ring(event) {
 		text.push_str(match event.get("Landable").and_then(Value::as_bool) {
-			Some(true) => " Reported landable.",
-			Some(false) => " Reported not landable.",
-			None => " Landability not reported.",
+			Some(true) => " Landable.",
+			Some(false) => " Not landable.",
+			None => "",
 		});
 	}
 	// The raw event does not supply the population/reliability context needed to
@@ -217,7 +351,7 @@ fn is_ring(event: &Value) -> bool {
 		|| field(event, "BodyName").is_some_and(|name| name.to_ascii_lowercase().ends_with(" ring"))
 }
 
-/// Speak numeric identifiers digit by digit; quantities keep their ordinary pronunciation.
+/// Speak identifier digits individually and quote isolated letters for speech.
 pub fn spoken_label(label: &str) -> String {
 	const DIGITS: [&str; 10] = [
 		"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
@@ -237,7 +371,18 @@ pub fn spoken_label(label: &str) -> String {
 			output.push(c);
 		}
 	}
-	output.trim_end().to_owned()
+	output
+		.trim_end()
+		.split(' ')
+		.map(|word| {
+			if word.len() == 1 && word.as_bytes()[0].is_ascii_alphabetic() {
+				format!("\"{word}\"")
+			} else {
+				word.to_owned()
+			}
+		})
+		.collect::<Vec<_>>()
+		.join(" ")
 }
 
 pub fn speech_text(event: &Value, narration: &Narration) -> String {
@@ -245,6 +390,13 @@ pub fn speech_text(event: &Value, narration: &Narration) -> String {
 		.into_iter()
 		.filter_map(|key| field(event, key))
 		.collect();
+	if matches!(
+		event.get("event").and_then(Value::as_str),
+		Some("Scan" | "FSSBodySignals" | "SAASignalsFound" | "SAAScanComplete")
+	) && let Some(label) = scan_body_label(event)
+	{
+		labels.push(label);
+	}
 	labels.sort_by_key(|label| std::cmp::Reverse(label.len()));
 	labels.dedup();
 	labels
@@ -269,8 +421,11 @@ impl SignalCount {
 	}
 }
 
-fn signal_text(event: &Value) -> String {
-	let mut text = with_name("Body signals recorded", "for", field(event, "BodyName"));
+fn signal_text(event: &Value, include_mining_locations: bool) -> String {
+	let mut text = match scan_body_label(event) {
+		Some(body) => format!("{body}."),
+		None => "Body signals.".into(),
+	};
 	let Some(signals) = event.get("Signals").and_then(Value::as_array) else {
 		text.push_str(" Signal counts unavailable.");
 		return text;
@@ -278,6 +433,12 @@ fn signal_text(event: &Value) -> String {
 	if signals.is_empty() {
 		text.push_str(" No signal counts reported.");
 		return text;
+	}
+	if !include_mining_locations
+		&& signals.iter().all(|signal| {
+			signal.get("Type").and_then(Value::as_str) == Some("$PlanetaryMiningLocation_Name;")
+		}) {
+		return String::new();
 	}
 	let mut counts: [SignalCount; 5] = std::array::from_fn(|_| SignalCount::default());
 	for signal in signals {
@@ -291,6 +452,11 @@ fn signal_text(event: &Value) -> String {
 				Some(count) => text.push_str(&format!(" {name} hotspots: {count}.")),
 				None => text.push_str(&format!(" {name} hotspots: count unavailable.")),
 			}
+			continue;
+		}
+		if !include_mining_locations
+			&& signal.get("Type").and_then(Value::as_str) == Some("$PlanetaryMiningLocation_Name;")
+		{
 			continue;
 		}
 		let category = match signal.get("Type").and_then(Value::as_str) {
@@ -387,6 +553,74 @@ mod tests {
 
 	fn text(event: Value) -> String {
 		narrate(&event).unwrap().text
+	}
+
+	#[test]
+	fn depot_loads_use_full_requirements_and_round_up() {
+		let event = json!({"event":"ColonisationConstructionDepot", "ResourcesRequired":[
+			{"Name":"steel", "RequiredAmount":3000, "ProvidedAmount":500},
+			{"Name":"ceramic", "RequiredAmount":100, "ProvidedAmount":200}
+		], "Contributions":[{"Amount":500}]});
+		assert_eq!(
+			narrate_with_load_size(&event, 1265).unwrap().text,
+			"Construction depot update. 2500 tonnes remaining. 2 loads remaining at 1265 tonnes per load, rounded up."
+		);
+		assert!(
+			narrate_with_load_size(&event, 1250)
+				.unwrap()
+				.text
+				.contains("2 loads remaining")
+		);
+		assert!(
+			narrate_with_load_size(&event, 2501)
+				.unwrap()
+				.text
+				.contains("1 load remaining")
+		);
+		assert!(
+			narrate_with_load_size(&event, 0)
+				.unwrap()
+				.text
+				.contains("Load count unavailable")
+		);
+	}
+
+	#[test]
+	fn invalid_depot_requirements_do_not_produce_partial_totals() {
+		for rows in [
+			json!([]),
+			json!(null),
+			json!([{"Name":"steel", "RequiredAmount":2000}]),
+			json!([{"Name":"steel", "RequiredAmount":-1, "ProvidedAmount":0}]),
+			json!([{"Name":"steel", "RequiredAmount":2000, "ProvidedAmount":0},
+				{"Name":"STEEL", "RequiredAmount":2000, "ProvidedAmount":0}]),
+			json!([{"Name":"a", "RequiredAmount":u64::MAX, "ProvidedAmount":0},
+				{"Name":"b", "RequiredAmount":1, "ProvidedAmount":0}]),
+		] {
+			let event = json!({"event":"ColonisationConstructionDepot", "ResourcesRequired":rows});
+			assert!(
+				narrate_with_load_size(&event, 1265)
+					.unwrap()
+					.text
+					.contains("load count unavailable")
+			);
+		}
+		assert_eq!(
+			text(json!({"event":"ColonisationConstructionDepot", "ConstructionComplete":true})),
+			"Construction complete. 0 loads remaining."
+		);
+		assert_eq!(
+			text(json!({"event":"ColonisationConstructionDepot", "ConstructionFailed":true})),
+			"Construction depot reports construction failed."
+		);
+		let zero = json!({"event":"ColonisationConstructionDepot", "ResourcesRequired":[
+			{"Name":"steel", "RequiredAmount":100, "ProvidedAmount":100}]});
+		assert!(
+			narrate_with_load_size(&zero, 1265)
+				.unwrap()
+				.text
+				.contains("0 loads remaining")
+		);
 	}
 
 	#[test]
@@ -536,10 +770,7 @@ mod tests {
 			let summary = text(json!({"event":kind,"BodyName":"Example 2","Signals":[
                 {"Type":"$SAA_SignalType_Human;","Count":1}
             ],"Poi":"salvage impact site","Contents":"cargo"}));
-			assert_eq!(
-				summary,
-				"Body signals recorded for Example 2. Human signals: 1."
-			);
+			assert_eq!(summary, "Example 2. Human signals: 1.");
 			for unsupported in ["salvage", "impact", "cargo", "danger"] {
 				assert!(!summary.contains(unsupported));
 			}
@@ -548,7 +779,7 @@ mod tests {
 			text(json!({"event":"SAASignalsFound","Signals":[
 				{"Type":"$SAA_SignalType_Human;","Count":-1}
 			]})),
-			"Body signals recorded. Human signals: count unavailable."
+			"Body signals. Human signals: count unavailable."
 		);
 	}
 
@@ -594,32 +825,139 @@ mod tests {
 		let summary = text(
 			json!({"event":"Scan", "BodyName":"Example 4", "PlanetClass":"Rocky body", "Landable":true, "WasFootfalled":false}),
 		);
-		assert_eq!(
-			summary,
-			"Scan recorded for Example 4. Planet class: Rocky body. Reported landable."
-		);
+		assert_eq!(summary, "Scanned Example 4. Rocky. Landable.");
 		assert!(!summary.contains("footfall"));
 		assert_eq!(
 			text(json!({"event":"Scan", "BodyName":"Example 5", "Landable":false})),
-			"Scan recorded for Example 5. Reported not landable."
+			"Scanned Example 5. Not landable."
 		);
 		assert_eq!(
 			text(json!({"event":"Scan", "StarType":"G"})),
-			"Scan recorded. Star type: G. Landability not reported."
+			"Scanned. Type G."
 		);
 		assert_eq!(
 			text(json!({"event":"Scan", "Landable":"false"})),
-			"Scan recorded. Landability not reported."
+			"Scanned."
+		);
+	}
+
+	#[test]
+	fn scan_labels_shorten_only_a_matching_system_prefix() {
+		for (body, system, expected) in [
+			(
+				"Col 285 Sector MT-M b22-1 1",
+				Some("Col 285 Sector MT-M b22-1"),
+				"Body 1",
+			),
+			("Example AB 12 a", Some("Example"), "Body AB 12 a"),
+			("Earth", Some("Sol"), "Earth"),
+			("Example", Some("Example"), "Example"),
+			("Example 1", Some("Exam"), "Example 1"),
+			("Example 1", Some("Other"), "Example 1"),
+			("Example 1", None, "Example 1"),
+		] {
+			let event = json!({"event":"Scan", "BodyName":body, "StarSystem":system});
+			assert_eq!(scan_body_label(&event).as_deref(), Some(expected));
+			assert!(text(event).starts_with(&format!("Scanned {expected}.")));
+		}
+		assert_eq!(
+			text(
+				json!({"event":"Scan", "BodyName":"Example B", "StarSystem":"Example", "StarType":"M"})
+			),
+			"Scanned Star B. Type M."
+		);
+		assert_eq!(
+			text(json!({"event":"Scan", "BodyName":"Example AB 3 A Ring", "StarSystem":"Example"})),
+			"Scanned AB 3 A Ring."
+		);
+	}
+
+	#[test]
+	fn shortened_labels_use_observed_body_types_and_default_to_body() {
+		for (details, expected) in [
+			(json!({"StarType":"M"}), "Star B"),
+			(json!({"StarType":"H"}), "Black hole B"),
+			(json!({"StarType":"SupermassiveBlackHole"}), "Black hole B"),
+			(json!({"StarType":"N"}), "Neutron star B"),
+			(json!({"BodyType":"Star"}), "Star B"),
+			(json!({"BodyType":"Planet"}), "Planet B"),
+			(json!({"PlanetClass":"Rocky body"}), "Body B"),
+			(json!({"BodyType":"Stellar phenomenon"}), "Body B"),
+			(json!({}), "Body B"),
+		] {
+			let mut event = json!({"event":"Scan", "BodyName":"Example B", "StarSystem":"Example"});
+			event
+				.as_object_mut()
+				.unwrap()
+				.extend(details.as_object().unwrap().clone());
+			assert_eq!(scan_body_label(&event).as_deref(), Some(expected));
+			assert!(text(event).starts_with(&format!("Scanned {expected}.")));
+		}
+	}
+
+	#[test]
+	fn shortened_scan_labels_are_spoken_as_identifiers() {
+		for kind in [
+			"Scan",
+			"FSSBodySignals",
+			"SAASignalsFound",
+			"SAAScanComplete",
+		] {
+			let event = json!({"event":kind, "BodyName":"Col 285 Sector MT-M b22-1 12",
+				"StarSystem":"Col 285 Sector MT-M b22-1",
+				"Signals":[{"Type":"$SAA_SignalType_Biological;", "Count":12}]});
+			let narration = narrate(&event).unwrap();
+			assert!(narration.text.contains("Body 12."));
+			let speech = speech_text(&event, &narration);
+			assert!(speech.contains("Body one two."));
+			assert!(!speech.contains("Col"));
+			if kind.ends_with("Signals") || kind == "SAASignalsFound" {
+				assert!(speech.contains("Biological signals: 12."));
+			}
+		}
+	}
+
+	#[test]
+	fn speech_quotes_identifier_letters_without_changing_the_display() {
+		let event = json!({"event":"Scan", "BodyName":"Example A 3", "StarSystem":"Example", "StarType":"L"});
+		let narration = narrate(&event).unwrap();
+		assert_eq!(narration.text, "Scanned Star A 3. Type L.");
+		assert_eq!(
+			speech_text(&event, &narration),
+			"Scanned Star \"A\" three. Type L."
+		);
+		assert_eq!(
+			spoken_label("Body A Belt Cluster 2"),
+			"Body \"A\" Belt Cluster two"
+		);
+		assert_eq!(spoken_label("Achenar AB 3 a"), "Achenar AB three \"a\"");
+	}
+
+	#[test]
+	fn routine_mining_counts_are_silent_and_material_focus_restores_them() {
+		let mut event = json!({"event":"FSSBodySignals", "BodyName":"Example A 2", "StarSystem":"Example", "Signals":[{"Type":"$PlanetaryMiningLocation_Name;","Count":13}]});
+		assert!(narrate(&event).is_none());
+		assert_eq!(
+			narrate_with_options(&event, 1265, true).unwrap().text,
+			"Body A 2. Planetary mining locations: 13."
+		);
+		event["Signals"]
+			.as_array_mut()
+			.unwrap()
+			.push(json!({"Type":"$SAA_SignalType_Biological;","Count":6}));
+		assert_eq!(
+			narrate(&event).unwrap().text,
+			"Body A 2. Biological signals: 6."
 		);
 	}
 
 	#[test]
 	fn ring_scans_omit_landability_and_hotspots_keep_names_and_counts() {
 		let scan = text(json!({"event":"Scan", "BodyName":"HIP 76875 AB 3 A Ring"}));
-		assert_eq!(scan, "Scan recorded for HIP 76875 AB 3 A Ring.");
+		assert_eq!(scan, "Scanned HIP 76875 AB 3 A Ring.");
 		assert_eq!(
 			text(json!({"event":"Scan", "BodyType":"Ring", "Landable":false})),
-			"Scan recorded. Body type: Ring."
+			"Scanned. Body type: Ring."
 		);
 		assert_eq!(
 			text(
@@ -628,7 +966,7 @@ mod tests {
 					{"Type":"Monazite", "Count":1}, {"Type":"Future", "Count":3}
 				]})
 			),
-			"Body signals recorded for HIP 76875 AB 3 A Ring. Benitoite hotspots: 2. Musgravite hotspots: 4. Monazite hotspots: 1. Other reported signals: 3."
+			"HIP 76875 AB 3 A Ring. Benitoite hotspots: 2. Musgravite hotspots: 4. Monazite hotspots: 1. Other reported signals: 3."
 		);
 		assert_eq!(
 			text(
@@ -636,7 +974,7 @@ mod tests {
 					{"Type":"Opal", "Count":-1}
 				]})
 			),
-			"Body signals recorded for Example A Ring. Void opal hotspots: count unavailable."
+			"Example A Ring. Void opal hotspots: count unavailable."
 		);
 	}
 
@@ -649,11 +987,11 @@ mod tests {
 		assert!(narration.text.contains("HIP 76875 AB 3 A Ring"));
 		assert_eq!(
 			speech_text(&event, &narration),
-			"Body signals recorded for HIP seven six eight seven five AB three A Ring. Musgravite hotspots: 12."
+			"HIP seven six eight seven five AB three \"A\" Ring. Musgravite hotspots: 12."
 		);
 		assert_eq!(
 			spoken_label("Sector c01-17"),
-			"Sector c zero one - one seven"
+			"Sector \"c\" zero one - one seven"
 		);
 		let bounty = json!({"event":"Bounty", "TotalReward":12345});
 		assert_eq!(
@@ -669,23 +1007,20 @@ mod tests {
 				{"Type":"$PlanetaryMiningLocation_Name;","Type_Localised":"PlanetaryMiningLocation","Count":17},
 				{"Type":"$SAA_SignalType_Geological;","Count":2}
 			]}));
-			assert_eq!(
-				summary,
-				"Body signals recorded for Example 4. Geological signals: 2. Planetary mining locations: 17."
-			);
+			assert_eq!(summary, "Example 4. Geological signals: 2.");
 			assert!(!summary.contains("Biological"));
 		}
 		assert_eq!(
 			text(
 				json!({"event":"FSSBodySignals","Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]})
 			),
-			"Body signals recorded. Biological signals: 3."
+			"Body signals. Biological signals: 3."
 		);
 		assert_eq!(
 			text(
 				json!({"event":"FSSBodySignals","Signals":[{"Type":"$FutureSignal;","Type_Localised":"Biological","Count":8}]})
 			),
-			"Body signals recorded. Other reported signals: 8."
+			"Body signals. Other reported signals: 8."
 		);
 	}
 
@@ -693,18 +1028,18 @@ mod tests {
 	fn missing_malformed_duplicate_signal_counts_stay_unavailable() {
 		assert_eq!(
 			text(json!({"event":"FSSBodySignals"})),
-			"Body signals recorded. Signal counts unavailable."
+			"Body signals. Signal counts unavailable."
 		);
 		assert_eq!(
 			text(json!({"event":"FSSBodySignals","Signals":[]})),
-			"Body signals recorded. No signal counts reported."
+			"Body signals. No signal counts reported."
 		);
 		for count in [json!(-1), json!("4"), json!(1.5), Value::Null] {
 			assert_eq!(
 				text(
 					json!({"event":"FSSBodySignals","Signals":[{"Type":"$SAA_SignalType_Biological;","Count":count}]})
 				),
-				"Body signals recorded. Biological signals: count unavailable."
+				"Body signals. Biological signals: count unavailable."
 			);
 		}
 		assert_eq!(
@@ -712,13 +1047,13 @@ mod tests {
 				{"Type":"$SAA_SignalType_Biological;","Count":u64::MAX},
 				{"Type":"$SAA_SignalType_Biological;","Count":1}
 			]})),
-			"Body signals recorded. Biological signals: count unavailable."
+			"Body signals. Biological signals: count unavailable."
 		);
 		assert_eq!(
 			text(
 				json!({"event":"FSSBodySignals","Signals":[{"Type":"$SAA_SignalType_Biological;","Count":0}]})
 			),
-			"Body signals recorded. Biological signals: 0."
+			"Body signals. Biological signals: 0."
 		);
 	}
 

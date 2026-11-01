@@ -787,6 +787,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "edda-galaxy-contract"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "edda-domain",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "edda-galaxy-sync"
 version = "0.1.0"
 dependencies = [

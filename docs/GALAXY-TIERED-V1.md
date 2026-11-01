@@ -1,6 +1,6 @@
 # Tiered galaxy V1: gate record
 
-Status: **audit complete; contract gate OPEN; implementation not authorized by this gate**.
+Status: **audit complete; executable contract draft started; contract gate OPEN**.
 This is a decision/evidence register, not the final executable contract package.
 No tiered migrations, application activation, source conversion or source retirement
 have occurred. The lead owns this document and all cross-workstream decisions.
@@ -156,9 +156,9 @@ Physical database overhead must be measured separately in representative fixture
 | --- | --- | --- |
 | Canonical Rust/SQL types; field mappings, extensions, provenance and promotion fixtures | Lead | All implementation workers |
 | Coordinate precision, roots/ticks, octree IDs/order/depth, size thresholds and exceptional systems | Lead | Spatial/storage workers |
-| Atomic transition SQL/locking order and snapshot façade interfaces | Lead | Pack/unpack/query proof |
-| Market identity/visibility/resolution interfaces, unknown market-like quarantine, ordering-marker lifetime | Lead | Adapter extraction and markets |
-| Representative physical market measurements and budget proposal | Lead, user approves number | Market storage/retention implementation |
+| Packed JSONB with LZ4/TOAST EXTENDED support audit; external bounds; exactly one committed authority; transition SQL/locking order and snapshot façade interfaces | Lead | Pack/unpack/query proof |
+| Market identity/visibility/resolution interfaces, extraction of recognized nested snapshots, exclusion from all chunks/extensions, unknown market-like quarantine, ordering-marker lifetime | Lead | Adapter extraction and markets |
+| Physical market measurements covering payloads, latest/history, provenance, current projections, indexes, coverage/ordering markers, access/LRU bookkeeping and staging, with replacement/migration peaks charged overall; budget proposal | Lead, user approves number | Market storage/retention implementation |
 | Concurrent conversion/catch-up, cutover barriers, grants/audits and rollback limits | Lead; operator executes later | Activation/conversion |
 | Full-source count-size preflight implementation and coordinated execution | Lead | Honest capacity/load proposal |
 | Executable shared fixtures and independent contradiction review | Lead + new independent reviewer | Gate closure |
@@ -176,11 +176,12 @@ record's commit is not that contract SHA.
 | Existing isolated import replay | Named fixture: 1 passed | Duplicate/conflict outcomes within/across batches and crash tails |
 | Existing field reconciliation | Galaxy library: 5 passed | Canonical extension/promotion round trips, FKs, newer retained winners |
 | Region boundaries | Historical research only; unverified acceptance | Pinned-map executable negative/edge/invalid-coordinate regressions |
-| Atomic pack/unpack/split | Unverified | Concurrent readers/writers, pause between lookup/retrieval, cancellation and rollback |
+| Atomic pack/unpack/split | Unverified | JSONB/LZ4/EXTENDED support audit, external bounds, exactly one committed authority; concurrent readers/writers, pause between lookup/retrieval, cancellation and rollback |
 | Coverage and EOF | Historical box receipts only | V1 index/detail counts, uniqueness caveats, parser/decompressor EOF, partial failures |
 | Existing EDDN overlay | Read-only audit | Unchanged writers/scope, concurrent stale conversion/newer overlay, world separation |
 | Existing API/MCP equivalence | Read-only inventory | Same fixture results in each state through affected entry points |
-| Market reconciliation | Confirmed resolution gap; budget blocked | Controlled clock, November 1 beats October 18, zero/empty snapshots, delayed upload |
+| Market exclusion | Unverified | System/body/station nesting, unknown market-like fields, extension promotion and pack/unpack preserve data without leaking market payloads into chunks/extensions |
+| Market reconciliation | Confirmed resolution gap; budget blocked | Controlled clock, November 1 beats October 18; reconcile before stock filtering/limiting through authorized HTTP/MCP and both sparse/spatial strategies; newer zero/authoritative-empty cannot resurrect older positive stock; unknown/null/omission differ from empty; delayed upload |
 | Market age/eviction/privacy | Blocked on budget/contract | 30-day hard age, earlier LRU, bounded no-resurrection markers, gaps, public-reader denial |
 | Migration/grants/recovery | Existing immutable audit machinery | Additive migration drift/interruption, concurrent writers, restore/rebuild and rollback limits |
 | Capacity and regional acceptance | Not measured; live load not approved | Physical fixtures, one coordinated preflight, peak/WAL/margin accounting and exact command |
@@ -194,4 +195,33 @@ cargo test -p edda-galaxy-sync isolated_worker_and_chunk_import_replay -- --igno
 ```
 
 The named PostgreSQL test used only its owned disposable fixture. These results
-do not demonstrate tiered V1 acceptance. No Rust code was edited in this stage.
+do not demonstrate tiered V1 acceptance. The initial audit commit changed no Rust.
+
+## Independent audit review, round 1
+
+Reviewer inspected audit commit `5db5a3133e45e62f9be1838493b7c1f2a2854597`.
+All four blocking checklist findings were accepted and added above: explicit
+packed storage/support/authority assertions; market extraction and chunk/extension
+exclusion; exhaustive market byte-accounting inventory; and reconciliation before
+filtering/limiting in every authorized strategy with zero/empty fixtures.
+These changes resolve omissions in this register, not executable acceptance.
+
+The arithmetic discrepancy is retained as an explicit future fixture:
+`x=-3251.120481927712`, map row 464. Dividing by `4096/83` yields grid X 946;
+upstream Rust's multiply-then-divide yields 947. The upstream operation order is
+the proposed classifier rule; the research script is not the classifier oracle.
+The reviewer independently reproduced all 237 region-18 spans/46,302 cells and
+verified all four local asset hashes. Subsequent test evidence must retain
+sanitized command/output/version records; historical samples lack digest/version
+binding and remain excluded from acceptance. Final contract review is still due.
+
+## Executable contract draft, revision 1
+
+`crates/edda-galaxy-contract` now provides compilable draft world/identity/directory,
+cell addressing, classifier, import-binding, accounting and market-allocation
+interfaces with common expected vectors. See its README for the exact lead-owned
+technical choices, transition/snapshot obligations and remaining contract gaps.
+It reuses `edda_domain` identity and position types. It is not linked to runtime
+consumers. `draft-contract-tests.txt` records focused validation; these tests are
+contract-rule evidence, not adapter/storage/query or regional-load acceptance.
+The draft is not the exact final contract SHA and does not release workers.

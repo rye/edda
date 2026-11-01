@@ -1,0 +1,27 @@
+   Compiling edda-galaxy-contract v0.1.0 (/private/tmp/edda-tiered-galaxy-v1/crates/edda-galaxy-contract)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.93s
+     Running unittests src/lib.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-contract/fe8526e8648b64a3/out/edda_galaxy_contract-fe8526e8648b64a3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rules.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-contract/3b3cc3f7f322c895/out/rules-3b3cc3f7f322c895)
+
+running 7 tests
+test progress_requires_eof_and_separate_commits ... ok
+test incompatible_checkpoints_cannot_resume ... ok
+test directory_is_narrow_and_positions_are_validated ... ok
+test all_market_structures_consume_explicit_budget ... ok
+test shared_identity_and_world_vectors ... ok
+test ticks_half_open_edges_and_negative_roots ... ok
+test region_vectors_and_pinned_run_boundaries ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests edda_galaxy_contract
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,48 @@
+{
+	"baseline": "1d813ca0268a27ebc2cb210daed9b5c6966cb622",
+	"parent_audit_commit": "5db5a3133e45e62f9be1838493b7c1f2a2854597",
+	"contract": "edda-tiered-galaxy-v1-draft-1",
+	"date": "2026-11-01",
+	"commands": [
+		{
+			"argv": [
+				"cargo",
+				"test",
+				"--offline",
+				"-p",
+				"edda-galaxy-contract"
+			],
+			"passed": 7,
+			"failed": 0,
+			"ignored": 0
+		},
+		{
+			"argv": [
+				"cargo",
+				"clippy",
+				"--offline",
+				"-p",
+				"edda-galaxy-contract",
+				"--all-targets",
+				"--",
+				"-D",
+				"warnings"
+			],
+			"exit_code": 0
+		}
+	],
+	"rustc": "rustc 1.100.0-beta.7 (fd8e211ae 2026-10-17)",
+	"inputs": {
+		"crates/edda-galaxy-contract/Cargo.toml": "489d52ce13f19aabf0dda959a8760c81d37a7b09792260263dd18bd318ee9836",
+		"crates/edda-galaxy-contract/README.md": "c0b59e5b3f0d70cdf7d5fa64146a074982716577cc57f70b0de5fa65c9af27b8",
+		"crates/edda-galaxy-contract/src/lib.rs": "9222872ce83c0129d20af2c71c91e6b36a2c1080a82129c50af7f402cac8edec",
+		"crates/edda-galaxy-contract/src/region.rs": "26da56ce6f4663c2ce1b5cb49af45022b83f1f1b952936837dcde0160074e8c7",
+		"crates/edda-galaxy-contract/tests/fixtures/rules.json": "a693c60874761bd411668c42d2b9ccf940befba3133f6bc9ba83957a9eab0c7b",
+		"crates/edda-galaxy-contract/tests/rules.rs": "4d8bd2c5871aed1585615e5f83826dd0ca0dfa42a7ff7e72db906057f93d6f6c"
+	},
+	"limitations": [
+		"draft only; no adapter/storage/query proof",
+		"no live data loaded; no numeric market budget approved",
+		"full contract gate remains open"
+	]
+}

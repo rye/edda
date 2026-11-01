@@ -1,0 +1,2 @@
+    Checking edda-galaxy-contract v0.1.0 (/private/tmp/edda-tiered-galaxy-v1/crates/edda-galaxy-contract)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.35s

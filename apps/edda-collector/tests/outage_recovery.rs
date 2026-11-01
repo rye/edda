@@ -100,10 +100,40 @@ impl Fixture {
 		))
 	}
 	async fn once(&self, server: &str) -> Result<Output> {
-		let output =
-			tokio::time::timeout(Duration::from_secs(8), self.command(server, true).output())
-				.await??;
+		use tokio::io::AsyncReadExt;
+		let mut child = self.command(server, true).spawn()?;
+		let mut stdout = child.stdout.take().context("collector stdout missing")?;
+		let mut stderr = child.stderr.take().context("collector stderr missing")?;
+		let stdout = tokio::spawn(async move {
+			let mut bytes = Vec::new();
+			stdout.read_to_end(&mut bytes).await.map(|_| bytes)
+		});
+		let stderr = tokio::spawn(async move {
+			let mut bytes = Vec::new();
+			stderr.read_to_end(&mut bytes).await.map(|_| bytes)
+		});
+		let started = Instant::now();
+		let result = tokio::time::timeout(Duration::from_secs(8), child.wait()).await;
+		let timed_out = result.is_err();
+		let status = match result {
+			Ok(status) => status?,
+			Err(_) => {
+				child.kill().await?;
+				child.wait().await?
+			}
+		};
+		let output = Output {
+			status,
+			stdout: stdout.await??,
+			stderr: stderr.await??,
+		};
 		sanitized(&output)?;
+		ensure!(
+			!timed_out,
+			"collector --once exceeded 8s after {:?}; stderr: {}",
+			started.elapsed(),
+			String::from_utf8_lossy(&output.stderr)
+		);
 		Ok(output)
 	}
 }
@@ -312,11 +342,22 @@ async fn full_spool() -> Result<()> {
 	let fixture = Fixture::new()?;
 	let mut expected = vec!["header\r\n".to_owned()];
 	for index in 0..5 {
-		expected.push(format!("{PRIVATE}:{index}:{}\r\n", "\"".repeat(600 * 1024)));
+		// Keep each raw record below 1 MiB while its escaped JSON exceeds
+		// 1 MiB, so two records cannot fit the 2 MiB encoded spool. A small
+		// escaped prefix exercises that bound without hundreds of thousands
+		// of tiny writes per snapshot from an all-quote synthetic record.
+		expected.push(format!(
+			"{PRIVATE}:{index}:{}{}\r\n",
+			"\"".repeat(32 * 1024),
+			"x".repeat(968 * 1024)
+		));
 	}
 	fs::write(fixture.journal(), expected.concat())?;
 	let server = Server::start(0).await?;
-	let failure = fixture.once(&server.base).await?;
+	let failure = fixture
+		.once(&server.base)
+		.await
+		.context("initial full-spool outage capture")?;
 	ensure!(!failure.status.success(), "outage returned success");
 	let (stream, original, status) = fixture.pending()?;
 	ensure!(
@@ -366,7 +407,10 @@ async fn full_spool() -> Result<()> {
 	let saved = fixture.0.join("unavailable-source.log");
 	fs::rename(fixture.journal(), &saved)?;
 	server.state.mode.store(1, Ordering::SeqCst);
-	let missing = fixture.once(&server.base).await?;
+	let missing = fixture
+		.once(&server.base)
+		.await
+		.context("deliver captured prefix with source missing")?;
 	ensure!(
 		missing.status.success(),
 		"missing source blocked durable pending delivery"
@@ -393,7 +437,12 @@ async fn full_spool() -> Result<()> {
 	// Restore the exact same source generation and finish the uncaptured tail.
 	fs::rename(&saved, fixture.journal())?;
 	ensure!(
-		fixture.once(&server.base).await?.status.success(),
+		fixture
+			.once(&server.base)
+			.await
+			.context("drain restored source tail")?
+			.status
+			.success(),
 		"restored source tail did not drain under spool backpressure"
 	);
 	let (_, pending, status) = fixture.pending()?;

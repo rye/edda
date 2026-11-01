@@ -1,0 +1,181 @@
+# Bounded V1 implementation assignments
+
+Owner: lead integrator. Contract/slice baseline:
+`92a0a7862c92e3ae5c3b3c3fecc3df3074120cfc`, independently passed in round 7.
+Original baseline: `1d813ca0268a27ebc2cb210daed9b5c6966cb622`; original contract
+commit: `7a4c3c6b96bb4e56f54f01d23e2473add5b1d9b5`.
+
+Each worker starts from the lead's dispatch commit containing these assignments
+and verifies all three ancestors plus actual HEAD and clean tracked/untracked
+status. Dirty parent edits are not inherited. The lead integrates focused commits
+into tiered-galaxy-v1-integrate dependency-first; no worker merges to the original
+checkout, activates applications, or changes source artifacts. At most three
+implementation workers run alongside the lead.
+
+Read the original handoff, accepted decisions, CONTRACT.md, SOURCE-MAPPINGS.md,
+shared Rust types, SQL identities and common fixtures before editing. Reuse the
+existing Rust parser/import foundations, canonical reducers/codec, SQLx boundaries
+and owned PostgreSQL support. Tabs and cargo fmt --all are required.
+
+Frozen decisions: dump-wide directory with region-18 details; one market store,
+LRU and commodity resolver; approved market cap 1,073,741,824 bytes; overall cap
+236,990,713,146 bytes. Commander/non-market file authorization remains. Old EDDN
+scope, name-resolution projection and non-market writers stay active and unchanged.
+Markets never enter detail payloads/extensions. Historical SQL is immutable.
+
+Workers must not independently change identity, schema, units, provenance,
+visibility, reconciliation, coverage, retention, locking or existing public APIs.
+Propose any such change to the lead with consumers/tests first. SQL changes are
+proposals, never independent migration registration. Lead records accepted changes
+in contracts/fixtures and notifies affected workers before dependent work proceeds.
+
+## S: spatial detail storage
+
+Objective: expand the proven leaf writer into atomic octree subdivision and
+complete chunk pack/unpack, retaining the same canonical semantics and snapshots.
+Add the narrow index-only write operation below so import stages can commit index
+coverage without requiring body canonicalization. Existing retained trees survive
+an index-only update and move atomically if their retained directory position moves.
+A new indexed-only system never acquires an invented empty detail tree.
+
+Owned files: crates/edda-galaxy/src/tiered/storage.rs, codec.rs; new focused spatial
+helper and tests under that directory. Propose root module wiring to the lead;
+do not edit lib.rs, read.rs, adapter.rs, migrations or shared contracts. Existing
+public ingest_details/set_packed signatures remain. The lead authorizes this
+additional signature using already frozen directory types:
+
+```rust,ignore
+pub async fn ingest_index(
+    db: &mut PgConnection,
+    entry: &DirectoryEntry,
+    evidence: &DirectoryEvidence,
+) -> Result<()>;
+```
+
+Use the existing private guarded transaction, directory/root/chunk lock order,
+external bounds and metadata, source-json-v1 codec, count/size/depth limits and
+whole-system membership. Resolve leaf membership after root locking; split and
+coordinate moves publish atomically. No merge or global generation machinery.
+Preserve legitimate exceptional systems; unsplittable overflow remains explicit.
+
+Required tests: shared semantic/adapter fixtures, unsigned/world boundaries,
+indexed-only versus retained-detail moves, multi-level splits and external bounds,
+read paused between lookup/retrieval, pack/unpack and split rollback/cancellation,
+competing writers, exact membership and FK checks, logical/encoded size limits.
+Do not replace the real small-slice proof with mocked SQL.
+
+Dependencies: passed baseline only. Read façade consumes membership/leaf state;
+propose any changed reader assumptions to the lead. Import integration consumes
+ingest_index only after its focused commit is integrated and validated.
+
+## P: bounded read-only preflight and narrow source projection
+
+Objective: implement a standalone galaxy-preflight binary using the existing
+strict streaming parser and pinned actual-coordinate classifier. It must inspect
+an existing artifact without importer adoption/locks, SQL writes, checkpoint
+mutation, source replacement, downloads, or a converted full copy. Worker tests
+use synthetic files only; the lead coordinates the single full-source scan later.
+
+Owned files: apps/edda-galaxy-sync/src/bin/galaxy-preflight.rs, focused preflight
+helpers/tests, parser.rs and that application's Cargo.toml if required. Also owns
+crates/edda-galaxy/src/tiered/adapter.rs only for the exact narrow projection below
+and tests in a new focused file; do not alter proven full-adapter semantics without
+lead agreement. Propose root module wiring to lead. Approved additive signature:
+
+```rust,ignore
+pub fn spansh_directory(
+    raw: &Value,
+    world: World,
+    artifact_sha256: Option<&str>,
+) -> Result<(DirectoryEntry, DirectoryEvidence)>;
+```
+
+It shares actual identity/name/XYZ/provenance/time/precision rules with the full
+adapter, without requiring valid/converted bodies. Use the exported transformation
+constant. Parser APIs may gain record metadata (exact original object byte count,
+ordinal and scoped digest) while preserving current callers and strict duplicate
+key/framing/depth/size rules. Do not label reserialized bytes raw source bytes.
+
+Required command arguments: explicit source, expected byte length/SHA-256,
+report destination/bound and bounded identified sample policy. Version reports
+bind classifier/parser/transformation/contract and artifact identity/stat evidence.
+Hash compressed bytes while decoding; verify parser framing, gzip CRC/container
+EOF, trailing data and final artifact identity. Counts distinguish scanned,
+selected region-18, outside, invalid/unlocated, exceptions and measured bytes.
+Preflight is not an import and must never publish database coverage. Uniqueness/
+duplicates are explicitly unverified unless actually measured with bounded state.
+Report exact definition of selected original source bytes and decompressed bytes.
+
+Total reports plus samples: at most 16 MiB; maximum 128 identified samples, with
+an explicit per-record parser cap and no hidden second converted copy. Refuse
+existing report output rather than overwrite evidence. Synthetic tests cover
+bad/truncated gzip, CRC/JSON EOF, trailing bytes, invalid/unknown coordinates,
+classifier boundaries, original byte counts, bounded output and partial reports.
+No full payload scan, live DB query, or source adoption is delegated.
+
+Dependencies: independent of S's storage implementation. Expose measurement
+commands/results, not an unmeasured regional capacity forecast. The lead owns
+shared measurements and substantial-load approval.
+
+## M: database market lifecycle and one commodity resolver
+
+Objective: implement the shared SQL market lifecycle against the frozen tables
+and reference reducers, independent of transport/file capture and application
+activation. Handle commodity plus auxiliary inventory, context/position, dedupe,
+receipt times, exact head selection, 30-day age, earlier LRU, gap markers and the
+approved total cap. Accept already resolved world/system identities; never resolve
+through the global directory in a way that widens old EDDN admission.
+
+Owned files: new crates/edda-galaxy/src/tiered/markets.rs and market-focused helpers/
+tests only. Root module/lib.rs/API/MCP/companion wiring, migration registration,
+grants and old-writer cutover belong to lead. Do not edit contract SQL; propose
+changes with tests. Do not create another source/visibility query branch or pool.
+
+The worker may define backend-only report types and propose these internal
+operations for lead integration: ingest a bounded slice of CommerceObservation;
+maintain expiry/eviction; execute CommodityQuery through one semantic current view.
+Existing external query signatures/response compatibility remain frozen. Use
+MarketHead/MarketContext/MarketClock rules, not a new ranking implementation.
+No names or transport identities in snapshot identity; no history fallback after
+zero/empty/unknown/evicted current stock. Resolve heads before filtering/limiting
+in any spatial/sparse optimization and preserve supported location timing.
+
+Measure every owned market relation/TOAST/index allocation without double counting.
+External latest/history/staging/backup allocations come from the lead's verified
+filesystem ledger and must be charged too; never assume zero for unknown charges
+or call a payload-only measurement a complete cap. Use the fixed 1 GiB allocation,
+64 MiB in-flight reserve, 2 MiB snapshot and 8 MiB batch limits and bounded head
+markers. Serialize mutation/eviction, recheck allocation after writes, stop/refuse
+on stale accounting or reserve/head/overall-headroom exhaustion. Rollback/delete
+cannot be treated as immediate filesystem reclamation. No absolute quota claim.
+
+Required tests: shared October18/November1 fixture for market4374738435; positive,
+zero, empty, unknown, replay and name variation; exact expiry and clock rollback;
+eviction/no-resurrection including delayed source replay; gaps, context relocation,
+world separation, payload dedupe/support caps, budget refusal/peak allocation and
+bounded marker cleanup. Compare query results to an exhaustive oracle before
+filter/LIMIT. Test restricted bookkeeping grants using only owned fixture roles;
+final application role audits remain lead integration. No transport/private-file
+payloads are read; all data synthetic. No live database or application activation.
+
+Dependencies: passed canonical/SQL baseline. Sources/transport and directory
+creation hooks are integrated by lead, not inferred by this worker. Complete
+physical churn measurement is evidence for the load plan, never a fit forecast.
+
+## Shared resource limits and delivery
+
+All PostgreSQL fixtures must use IsolatedPostgres ownership controls: unique data,
+socket/port, database and credentials; at most one cluster per worker, 256 MiB
+periodic footprint cap, at most 180 seconds per focused test. No Edda server or
+live PostgreSQL lifecycle action. No fixed live ports/credentials or reused app
+databases. Clean up only owned resources. Cap new retained test reports at 2 MiB
+per worker (P has its separate 16 MiB report/sample cap). Recheck filesystem space.
+Periodic checks are admission, not absolute quotas; preserve in-flight allowances
+and state residual risks. Cargo shared cache writes may need sandbox approval.
+
+Deliver focused commits only, exact baseline/contract ancestors and validation
+commands/results, limitations, deviations/proposals, and dependency/integration
+notes. Skipped/unavailable tests are never passed. The lead alone merges accepted
+work, reruns combined validation, updates requirement-to-test status and operator
+commands, and requests substantial live-load approval with measured counts/space/
+recovery. Source retirement and server restarts remain separate operator actions.

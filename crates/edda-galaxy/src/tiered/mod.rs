@@ -1,0 +1,31 @@
+//! Opt-in V1 storage. No migrations, network or server activation on a read.
+use anyhow::{Context, Result, ensure};
+use edda_galaxy_contract::*;
+use serde_json::{Map, Value, json};
+use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
+use std::collections::{BTreeMap, BTreeSet};
+mod adapter;
+mod codec;
+mod merge;
+mod read;
+mod storage;
+pub use adapter::spansh_record;
+pub use merge::reconcile_details;
+pub use read::read;
+pub(crate) use read::{body_projection, system_projection};
+#[cfg(test)]
+mod tests;
+pub use storage::{DetailWriteReport, ingest_details, set_packed};
+
+/// Absent is legacy. Unknown settings fail closed rather than picking a layout.
+pub(crate) async fn enabled(db: &mut PgConnection) -> Result<bool> {
+	let layout: Option<String> =
+		sqlx::query_scalar("SELECT current_setting('edda.galaxy_layout',true)")
+			.fetch_one(db)
+			.await?;
+	match layout.as_deref() {
+		None | Some("") | Some("legacy") => Ok(false),
+		Some("tiered-v1") => Ok(true),
+		_ => anyhow::bail!("unsupported galaxy layout"),
+	}
+}

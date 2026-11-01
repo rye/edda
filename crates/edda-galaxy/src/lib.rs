@@ -8,7 +8,52 @@ use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, Row};
 use std::collections::{BTreeMap, BTreeSet};
 mod chunks;
-pub use chunks::{compact_baseline, ingest_spansh_chunk, read_body, read_system};
+pub mod tiered;
+pub use chunks::{compact_baseline, ingest_spansh_chunk};
+
+pub async fn read_system(db: &mut PgConnection, address: u64) -> Result<Option<Value>> {
+	if tiered::enabled(db).await? {
+		tiered::read(
+			db,
+			edda_galaxy_contract::SystemKey {
+				world: edda_galaxy_contract::World::Live,
+				address: edda_galaxy_contract::SystemAddress::new(address),
+			},
+		)
+		.await?
+		.as_ref()
+		.map(tiered::system_projection)
+		.transpose()
+	} else {
+		chunks::read_system(db, address).await
+	}
+}
+pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Result<Option<Value>> {
+	if tiered::enabled(db).await? {
+		let read = tiered::read(
+			db,
+			edda_galaxy_contract::SystemKey {
+				world: edda_galaxy_contract::World::Live,
+				address: edda_galaxy_contract::SystemAddress::new(address),
+			},
+		)
+		.await?;
+		read.as_ref()
+			.and_then(|r| r.details.as_ref())
+			.and_then(|d| {
+				d.bodies.iter().find(|b| {
+					b.identity
+						== edda_galaxy_contract::BodyIdentity::GameBodyId(
+							edda_galaxy_contract::SystemAddress::new(body_id),
+						)
+				})
+			})
+			.map(tiered::body_projection)
+			.transpose()
+	} else {
+		chunks::read_body(db, address, body_id).await
+	}
+}
 
 #[derive(Debug, Serialize)]
 pub struct IngestReport {
@@ -666,6 +711,10 @@ async fn apply(
 }
 
 pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result<Value> {
+	ensure!(
+		!tiered::enabled(db).await?,
+		"tiered market backend must be installed before commodity cutover"
+	);
 	ensure!(
 		q.center_ly.iter().all(|n| n.is_finite() && n.abs() <= 1e7)
 			&& q.radius_ly.is_finite()

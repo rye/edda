@@ -1,6 +1,6 @@
 # Tiered galaxy V1: gate record
 
-Status: **executable contract candidate assembled; contract gate OPEN pending review**.
+Status: **contract gate PASS for the lead-owned small E2E slice**.
 This is the decision/evidence register. The normative candidate is
 `crates/edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md,src,sql,tests}`.
 No tiered migrations, application activation, source conversion or source retirement
@@ -351,3 +351,79 @@ transcripts: `contract-draft4-tests.txt`, `authority-draft4.txt`,
 `market-sql-draft4.txt`. Four database tests stay ignored by default; the historical
 physical prototype and spatial diagnostic were not rerun for these non-spatial
 fixes. No server, source scan, live migration or load action occurred.
+
+
+## Independent gate review, round 5: PASS for the small slice
+
+Exact contract commit: `7a4c3c6b96bb4e56f54f01d23e2473add5b1d9b5`.
+Reviewer checked the full candidate against baseline and recorded R1–R4 responses;
+no blocking contradictions remained. Both R4 fixes, SQL alignment and null-stamp
+boundary were accepted. Reviewer reran 25 prebuilt pure tests and diff checks,
+without rebuilding or running PostgreSQL; prior SQL evidence was inspected only.
+
+The lead now owns the small adapter/index/packed/unpacked/existing-read slice in
+this checkout, which contains the exact contract commit. No independent workers
+are released before that slice demonstrates its acceptance cases. Regional
+capacity, activation, live-load acceptance and source retirement remain unapproved.
+
+
+## Lead-owned E2E slice
+
+The implementation checkout contains the passed contract commit 7a4c3c6. The lead
+implemented `edda_galaxy::tiered` without delegation or worktree changes: a Spansh
+adapter, canonical reconciliation, narrow directory/evidence dictionary, external
+metadata, transactional packed/unpacked rows, and a repeatable-read façade. Existing
+read_system/read_body dispatch only with the explicit connection layout option;
+default legacy behavior remains covered by the old compressed-baseline fixture.
+No application pool has been configured or restarted.
+
+The shared semantic fixture now demonstrates temperature/material/relationship/
+extension preservation, partial-list and null semantics, separate commerce output,
+newer EDDN overlay winners and equal packed/unpacked compatibility reads. Additional
+SQL tests prove index-only outside-region data, world separation, no growth of old
+EDDN name projections, a paused snapshot during cross-root movement, replacement
+failure rollback, in-flight cancellation rollback and competing-writer exclusion.
+All SQL is installed only in the owned test cluster; additive registration/audits
+are deliberately not yet implemented. The fixture remains bounded to 256 MiB and
+120 seconds; its allocated footprint is a test result, not a capacity forecast.
+
+Lead technical decision discovered by the SQL proof: JSONB can rewrite numeric
+spellings, so unknown extension Value payloads use an explicit source-json-v1
+string encoding inside focused extension columns/payloads. Canonical/query values
+remain unchanged. The contract now specifies the encoding and counts its overhead;
+arbitrary precision and exponent spellings survive actual pack/unpack. This
+contract addition changes the bundle fingerprint and will be independently reviewed
+with the slice before any worker consumes it.
+
+Remaining slice limitations block activation: no split implementation beyond
+bounded leaf targets (overflow defers), no live admission/capacity machinery, no
+import checkpoints/coverage promotion, incomplete overlay-only entity discovery/
+compatibility mapping and no catalogue routing. Markets are explicitly returned
+as pending commerce observations, never stored in chunks or falsely reported as
+committed markets. Migration/grants/backup/cutover and full HTTP/MCP equivalence
+remain later acceptance work. No production or substantial load is authorized.
+
+
+Slice validation: 8 library/pure tests passed, including the original five tests,
+shared semantic adapter fixture, alias promotion/conflict rejection and compiled
+Send-future requirements. The explicit owned PostgreSQL E2E test passed with
+41,484,288 allocated cluster bytes (including fixture allocation), below its
+256 MiB sampled bound; this is not a dataset overhead estimate. The existing
+compressed-baseline fixture passed under default legacy reads. All 25 shared
+pure contract tests passed. Clippy `-D warnings`, fmt and diff checks passed.
+See `e2e-pure-tests.txt`, `e2e-slice.txt`, `contract-slice-tests.txt`, and
+`legacy-chunk-compatibility.txt` for exact outcomes. Test-only fault/wait triggers
+exist solely in the disposable cluster and are removed during the proof/cleanup.
+
+The opt-in layout explicitly refuses commodity search until its market backend is
+installed, rather than silently consulting older legacy stock. Default commodity
+search remains operational and unchanged. The setting is not configured on the
+user's application, and no restart/activation has been performed. Full V1 work,
+including market implementation, still remains; this is the required thin proof.
+
+The existing `retained_pipeline_postgres` owned fixture also passed, covering
+legacy commodity resolution, world/fact reconciliation and restricted-reader
+behavior under the unchanged default layout. Its exact output is retained in
+`legacy-pipeline-compatibility.txt`. Fresh shared-volume availability was
+229,600,000 KiB; it is not available allowance under the ceiling. No source scan
+or live database query/load was performed during the slice.

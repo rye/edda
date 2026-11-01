@@ -1,0 +1,370 @@
+use super::*;
+use serde::{Serialize, de::DeserializeOwned};
+use std::future::Future;
+
+fn observed<T>(value: T, field: &str, provenance: &Value) -> Result<Fact<T>> {
+	let stamp = &provenance[field];
+	let raw_time = stamp[0].as_str().context("overlay clock missing")?;
+	let fact = Fact {
+		value,
+		observed_at: if raw_time == "0001-01-01T00:00:00.000000000Z" {
+			None
+		} else {
+			normalized_time(Some(raw_time))?
+		},
+		support: [Support {
+			source: stamp[2].as_str().context("overlay source missing")?.into(),
+			source_schema: "legacy-entity-v36".into(),
+			transformation: "edda-legacy-overlay-v1".into(),
+			artifact_sha256: None,
+			record_sha256: stamp[1].as_str().context("overlay witness missing")?.into(),
+			record_digest_scope: RecordDigestScope::LegacyObservation,
+			source_path: format!("/{field}"),
+			original_timestamp: Some(raw_time.into()),
+		}]
+		.into(),
+	};
+	fact.validate()?;
+	Ok(fact)
+}
+fn overlay_field<T: Serialize + Clone + DeserializeOwned>(
+	current: &mut Option<Fact<T>>,
+	data: &Value,
+	provenance: &Value,
+	field: &str,
+) -> Result<()> {
+	if !data[field].is_null() {
+		merge::optional(
+			current,
+			&Some(observed(
+				serde_json::from_value(data[field].clone())?,
+				field,
+				provenance,
+			)?),
+		)?;
+	}
+	Ok(())
+}
+async fn overlay(
+	db: &mut PgConnection,
+	k: SystemKey,
+	kind: &str,
+	id: &str,
+) -> Result<Option<(Value, Value)>> {
+	let row = sqlx::query(
+		"SELECT data,provenance FROM edda_galaxy_v1.legacy_overlay WHERE world=$1 AND kind=$2 AND key=$3",
+	)
+	.bind(storage::world(k.world))
+	.bind(kind)
+	.bind(id)
+	.fetch_optional(db)
+	.await?;
+	row.map(|r| {
+		let data: Value = r.try_get("data")?;
+		let provenance =
+			super::super::expand_provenance(&r.try_get::<Value, _>("provenance")?, &data)?;
+		Ok((data, provenance))
+	})
+	.transpose()
+}
+fn overlay_extensions(
+	extensions: &mut Extensions,
+	data: &Value,
+	stamps: &Value,
+	known: &[&str],
+) -> Result<()> {
+	for (field, value) in data.as_object().context("overlay must be an object")? {
+		if !known.contains(&field.as_str()) && !value.is_null() {
+			let incoming = observed(value.clone(), field, stamps)?;
+			let target = extensions.entry("legacy-overlay".into()).or_default();
+			if let Some(extension) = target.get_mut(field) {
+				extension.observe(incoming)?;
+			} else {
+				target.insert(field.clone(), incoming.into());
+			}
+		}
+	}
+	validate_extensions(extensions)
+}
+
+/// Query owns its complete snapshot. The private boundary future exists to
+/// exercise deterministic concurrent transitions in unit acceptance fixtures.
+pub(super) async fn read_boundary<F: Future<Output = Result<()>>>(
+	db: &mut PgConnection,
+	k: SystemKey,
+	boundary: F,
+) -> Result<Option<SystemRead>> {
+	edda_pg_session::ensure_idle_connection(db).await?;
+	let mut tx = db.begin().await?;
+	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+		.execute(&mut *tx)
+		.await?;
+	let entry = storage::directory(&mut tx, k).await?;
+	let membership = storage::membership(&mut tx, k).await?;
+	boundary.await?;
+	let system_overlay = overlay(&mut tx, k, "system", &k.address.to_string()).await?;
+	if entry.is_none() && system_overlay.is_none() {
+		tx.commit().await?;
+		return Ok(None);
+	}
+	let (mut name, mut position_ly) = match entry {
+		Some((entry, stamps)) => (
+			Some(merge::with_value(entry.name, &stamps.name)),
+			Some(merge::with_value(entry.position_ly, &stamps.position)),
+		),
+		None => (None, None),
+	};
+	let mut details = storage::details(&mut tx, k).await?;
+	ensure!(
+		membership.is_some() == details.is_some(),
+		"snapshot detail membership mismatch"
+	);
+	if let Some((data, provenance)) = system_overlay {
+		overlay_field(&mut name, &data, &provenance, "name")?;
+		if let Some(coords) = data.get("coords").filter(|v| !v.is_null()) {
+			let p = if let Some(a) = coords.as_array() {
+				ensure!(a.len() == 3, "invalid overlay position");
+				PositionLy {
+					x: a[0].as_f64().context("invalid X")?,
+					y: a[1].as_f64().context("invalid Y")?,
+					z: a[2].as_f64().context("invalid Z")?,
+				}
+			} else {
+				serde_json::from_value(coords.clone())?
+			};
+			ticks(p)?;
+			merge::optional(&mut position_ly, &Some(observed(p, "coords", &provenance)?))?;
+		}
+		if let Some(details) = &mut details {
+			overlay_field(
+				&mut details.metadata.population,
+				&data,
+				&provenance,
+				"population",
+			)?;
+			overlay_field(
+				&mut details.metadata.allegiance,
+				&data,
+				&provenance,
+				"allegiance",
+			)?;
+			overlay_field(
+				&mut details.metadata.government,
+				&data,
+				&provenance,
+				"government",
+			)?;
+			overlay_extensions(
+				&mut details.metadata.extensions,
+				&data,
+				&provenance,
+				&["name", "coords", "population", "allegiance", "government"],
+			)?;
+		}
+	}
+	if let Some(details) = &mut details {
+		for body in &mut details.bodies {
+			if let BodyIdentity::GameBodyId(id) = body.identity
+				&& let Some((data, provenance)) =
+					overlay(&mut tx, k, "body", &format!("{}:{id}", k.address)).await?
+			{
+				overlay_field(&mut body.name, &data, &provenance, "name")?;
+				overlay_field(&mut body.sub_type, &data, &provenance, "subType")?;
+				overlay_field(&mut body.landable, &data, &provenance, "isLandable")?;
+				overlay_field(
+					&mut body.temperature_k,
+					&data,
+					&provenance,
+					"surfaceTemperature",
+				)?;
+				overlay_field(&mut body.materials_percent, &data, &provenance, "materials")?;
+				overlay_extensions(
+					&mut body.extensions,
+					&data,
+					&provenance,
+					&[
+						"systemAddress",
+						"bodyId",
+						"name",
+						"subType",
+						"isLandable",
+						"surfaceTemperature",
+						"materials",
+					],
+				)?;
+			}
+		}
+		for station in &mut details.stations {
+			if let Some((data, provenance)) =
+				overlay(&mut tx, k, "station", &station.market_id.to_string()).await?
+			{
+				overlay_field(&mut station.name, &data, &provenance, "name")?;
+				overlay_field(&mut station.station_type, &data, &provenance, "type")?;
+				overlay_field(
+					&mut station.carrier_docking_access,
+					&data,
+					&provenance,
+					"carrierDockingAccess",
+				)?;
+				overlay_extensions(
+					&mut station.extensions,
+					&data,
+					&provenance,
+					&["name", "type", "carrierDockingAccess"],
+				)?;
+			}
+		}
+		details.refresh_primary_star_class();
+		details.validate()?;
+	}
+	// No completion is fabricated by direct slice writes. Durable import receipts
+	// will supply independently verified coverage in the import integration stage.
+	let result = SystemRead {
+		key: k,
+		name,
+		position_ly,
+		details,
+		index_coverage: IndexCoverage {
+			status: CoverageStatus::Unknown,
+			artifact_sha256: None,
+			committed_records: 0,
+			unique_systems: None,
+			invalid_unlocated_records: 0,
+		},
+		detail_coverage: DetailCoverage {
+			status: CoverageStatus::Unknown,
+			region_id: 18,
+			classifier: CLASSIFIER.into(),
+			committed_records: 0,
+			unique_systems: None,
+			includes_retained_legacy_islands: false,
+		},
+	};
+	tx.commit().await?;
+	Ok(Some(result))
+}
+pub async fn read(db: &mut PgConnection, k: SystemKey) -> Result<Option<SystemRead>> {
+	for attempt in 0..3 {
+		match read_boundary(db, k, async { Ok(()) }).await {
+			Err(error)
+				if attempt < 2
+					&& error
+						.downcast_ref::<sqlx::Error>()
+						.and_then(|e| e.as_database_error())
+						.and_then(|e| e.code())
+						.as_deref()
+						== Some("40001") =>
+			{
+				continue;
+			}
+			result => return result,
+		}
+	}
+	unreachable!("bounded read loop always returns on its last attempt")
+}
+
+fn extensions(value: &Extensions) -> Result<Map<String, Value>> {
+	let mut out = Map::new();
+	for (source, fields) in value {
+		for (field, extension) in fields {
+			// Keep source collisions explicitly namespaced; never choose a source
+			// based on map iteration order for unsupported fields.
+			let value = extension.reported_value()?;
+			if source == "spansh" {
+				out.insert(field.clone(), value);
+			} else {
+				out.insert(format!("{source}:{field}"), value);
+			}
+		}
+	}
+	Ok(out)
+}
+fn field<T: Serialize>(
+	out: &mut Map<String, Value>,
+	name: &str,
+	value: &Option<Fact<T>>,
+) -> Result<()> {
+	if let Some(value) = value {
+		out.insert(name.into(), serde_json::to_value(&value.value)?);
+	}
+	Ok(())
+}
+pub(crate) fn body_projection(body: &BodyDetail) -> Result<Value> {
+	let mut out = extensions(&body.extensions)?;
+	if let BodyIdentity::GameBodyId(id) = body.identity {
+		out.insert("bodyId".into(), json!(id));
+	}
+	if let Some(id) = body.body_address {
+		out.insert("id64".into(), json!(id));
+	}
+	field(&mut out, "name", &body.name)?;
+	field(&mut out, "type", &body.body_type)?;
+	field(&mut out, "subType", &body.sub_type)?;
+	field(&mut out, "mainStar", &body.main_star)?;
+	field(&mut out, "spectralClass", &body.spectral_class)?;
+	field(&mut out, "isLandable", &body.landable)?;
+	field(&mut out, "surfaceTemperature", &body.temperature_k)?;
+	field(&mut out, "materials", &body.materials_percent)?;
+	if let Some(parents) = &body.parents {
+		out.insert(
+			"parents".into(),
+			Value::Array(
+				parents
+					.value
+					.iter()
+					.map(|p| json!({p.source_kind.clone():p.game_body_id}))
+					.collect(),
+			),
+		);
+	}
+	Ok(Value::Object(out))
+}
+pub(crate) fn system_projection(read: &SystemRead) -> Result<Value> {
+	let mut out = if let Some(d) = &read.details {
+		extensions(&d.metadata.extensions)?
+	} else {
+		Map::new()
+	};
+	out.insert("id64".into(), json!(read.key.address));
+	field(&mut out, "name", &read.name)?;
+	field(&mut out, "coords", &read.position_ly)?;
+	out.insert(
+		"index_coverage".into(),
+		serde_json::to_value(&read.index_coverage)?,
+	);
+	out.insert(
+		"detail_coverage".into(),
+		serde_json::to_value(&read.detail_coverage)?,
+	);
+	out.insert("details_available".into(), json!(read.details.is_some()));
+	if let Some(details) = &read.details {
+		field(&mut out, "population", &details.metadata.population)?;
+		field(&mut out, "allegiance", &details.metadata.allegiance)?;
+		field(&mut out, "government", &details.metadata.government)?;
+		out.insert(
+			"bodies".into(),
+			details
+				.bodies
+				.iter()
+				.map(body_projection)
+				.collect::<Result<Vec<_>>>()?
+				.into(),
+		);
+		let mut stations = Vec::new();
+		for station in &details.stations {
+			let mut value = extensions(&station.extensions)?;
+			value.insert("id".into(), json!(station.market_id));
+			field(&mut value, "name", &station.name)?;
+			field(&mut value, "type", &station.station_type)?;
+			field(&mut value, "services", &station.services)?;
+			field(
+				&mut value,
+				"carrierDockingAccess",
+				&station.carrier_docking_access,
+			)?;
+			stations.push(Value::Object(value));
+		}
+		out.insert("stations".into(), stations.into());
+	}
+	Ok(Value::Object(out))
+}

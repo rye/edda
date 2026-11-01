@@ -120,6 +120,24 @@ duplicated in a packed payload. Exactly one tree representation is authoritative
 in committed application state. Packed JSONB uses LZ4/EXTENDED with catalog support
 audits; compression/out-of-line placement is not guaranteed.
 
+Physical extension encoding (lead decision from the first SQL round trip): each
+Extension object carries `encoding: "source-json-v1"`; each observation's `value`
+is the JSON serialization of its original Value, stored as a JSONB string. Decode
+it before constructing canonical types. This preserves arbitrary numeric precision
+and source numeric spelling that JSONB may otherwise rewrite, keeping conflict
+hashes stable. Both packed body/station extensions and separate domain extension
+columns use this same focused codec. Metadata extensions use it as well. Directory
+source_coordinates stores a JSONB string containing the entire original Fact<Value>.
+Other typed fields retain their typed JSONB representation. This is a storage
+encoding, not another authority, source mapping engine or query wire format.
+Validate market exclusion before encoding and after decoding; string encoding is
+never an exemption from inspection. Enforce the 64 MiB system/chunk ceilings on
+the encoded replacement as well as the logical canonical aggregate, counting all
+escaping/marker overhead. Workers must use the shared storage codec, never deserialize
+physical extension values directly as canonical source JSON. The first runtime
+slice's SQL round trip includes exponent and high-precision unknown numbers.
+
+
 Cell precision, origin, child order, IDs, root size and thresholds are defined in
 the crate README/constants. Bounds remain outside payloads. Addresses are input-
 order independent; the split tree may depend on history. V1 never merges cells.

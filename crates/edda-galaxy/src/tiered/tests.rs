@@ -1,0 +1,422 @@
+use super::*;
+use edda_test_support::IsolatedPostgres;
+use std::time::Duration;
+
+fn fixture() -> Value {
+	serde_json::from_str(include_str!(
+		"../../../edda-galaxy-contract/tests/fixtures/semantic-roundtrip.json"
+	))
+	.unwrap()
+}
+fn inputs(f: &Value) -> Result<Vec<CanonicalInput>> {
+	f["inputs"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|v| spansh_record(v, World::Live, Some(&"a".repeat(64))))
+		.collect()
+}
+
+#[test]
+fn application_futures_remain_send() {
+	fn send(_: impl Send) {}
+	fn check(db: &mut PgConnection, input: &CanonicalInput, cell: Cell) {
+		send(read(db, input.directory.key));
+		send(ingest_details(db, input));
+		send(set_packed(db, input.directory.key.world, cell, true));
+		send(crate::read_system(db, input.directory.key.address.get()));
+		send(crate::read_body(db, input.directory.key.address.get(), 1));
+	}
+	let _ = check;
+}
+
+#[test]
+fn adapter_preserves_the_shared_semantic_fixture() -> Result<()> {
+	let f = fixture();
+	let inputs = inputs(&f)?;
+	let expected = &f["expected"];
+	let details = reconcile_details(&inputs[0].details, &inputs[1].details)?;
+	assert_eq!(
+		json!(
+			details
+				.bodies
+				.iter()
+				.map(|b| match b.identity {
+					BodyIdentity::GameBodyId(id) => id.to_string(),
+					_ => panic!("expected game ID"),
+				})
+				.collect::<Vec<_>>()
+		),
+		expected["body_ids"]
+	);
+	assert_eq!(details.metadata.population.as_ref().unwrap().value, 0);
+	assert_eq!(
+		details.metadata.primary_star_class.as_ref().unwrap().value,
+		expected["primary_star_class"].as_str().unwrap()
+	);
+	let body = details
+		.bodies
+		.iter()
+		.find(|b| b.identity == BodyIdentity::GameBodyId(SystemAddress::new(1)))
+		.unwrap();
+	assert_eq!(
+		body.temperature_k.as_ref().unwrap().value.get(),
+		expected["retained_temperature_k"].as_f64().unwrap()
+	);
+	assert_eq!(
+		json!(body.temperature_k.as_ref().unwrap().observed_at),
+		expected["retained_temperature_time"]
+	);
+	assert!(!body.landable.as_ref().unwrap().value);
+	assert_eq!(
+		body.extensions["spansh"]["futureBodyObject"].reported_value()?,
+		json!({"kept":1,"added":2})
+	);
+	assert_eq!(
+		inputs
+			.iter()
+			.flat_map(|i| &i.commerce)
+			.filter(|c| matches!(c, CommerceObservation::Commodity(_)))
+			.count(),
+		1
+	);
+	assert!(inputs[0].commerce.iter().any(|c|matches!(c,CommerceObservation::Commodity(o) if o.snapshot.value.commodities["gold"].stock==Some(5))));
+	assert_eq!(
+		semantic_hash(&details)?,
+		semantic_hash(&reconcile_details(&details, &inputs[0].details)?)?
+	);
+	let mut unknown = f["inputs"][0].clone();
+	unknown["future"] = json!({"nestedMarket":{"stock":1}});
+	assert!(spansh_record(&unknown, World::Live, None).is_err());
+	Ok(())
+}
+
+#[test]
+fn explicit_body_address_witness_promotes_and_remaps_station_parent() -> Result<()> {
+	let f = fixture();
+	let mut fallback = f["inputs"][0].clone();
+	fallback["bodies"][1]
+		.as_object_mut()
+		.unwrap()
+		.remove("bodyId");
+	let fallback = spansh_record(&fallback, World::Live, None)?;
+	let promoted = spansh_record(&f["inputs"][1], World::Live, None)?;
+	let forward = reconcile_details(&fallback.details, &promoted.details)?;
+	let reversed = reconcile_details(&promoted.details, &fallback.details)?;
+	assert_eq!(semantic_hash(&forward)?, semantic_hash(&reversed)?);
+	assert_eq!(
+		forward.stations[0].parent_body.as_ref().unwrap().value,
+		BodyIdentity::GameBodyId(SystemAddress::new(1))
+	);
+	let mut conflicting = f["inputs"][1].clone();
+	conflicting["bodies"][0]["bodyId"] = json!(2);
+	let conflicting = spansh_record(&conflicting, World::Live, None)?;
+	assert!(reconcile_details(&forward, &conflicting.details).is_err());
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit owned PostgreSQL E2E slice; 256 MiB/120 seconds; no live services"]
+async fn adapter_index_pack_unpack_existing_query() -> Result<()> {
+	tokio::time::timeout(Duration::from_secs(120), proof()).await??;
+	Ok(())
+}
+
+async fn proof() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut writer = database.connect().await?;
+	let mut reader = database.connect().await?;
+	crate::migrate(&mut writer).await?;
+	sqlx::raw_sql("CREATE EXTENSION cube WITH SCHEMA public")
+		.execute(&mut writer)
+		.await?;
+	sqlx::raw_sql(include_str!(
+		"../../../edda-galaxy-contract/sql/details.sql"
+	))
+	.execute(&mut writer)
+	.await?;
+	// SQL remains deliberately unregistered; integration will add audited 0039.
+	let f = fixture();
+	let inputs = inputs(&f)?;
+	let k = inputs[0].directory.key;
+	let mut extracted = 0;
+	for input in &inputs {
+		let report = ingest_details(&mut writer, input).await?;
+		assert!(report.details_retained);
+		extracted += report
+			.pending_commerce
+			.iter()
+			.filter(|c| matches!(c, CommerceObservation::Commodity(_)))
+			.count();
+	}
+	assert_eq!(extracted, 1);
+	let canonical = read(&mut reader, k).await?.unwrap();
+	let expected = reconcile_details(&inputs[0].details, &inputs[1].details)?;
+	assert_eq!(
+		semantic_hash(canonical.details.as_ref().unwrap())?,
+		semantic_hash(&expected)?
+	);
+	assert_eq!(canonical.index_coverage.status, CoverageStatus::Unknown);
+	assert_eq!(canonical.detail_coverage.status, CoverageStatus::Unknown);
+	let entity_systems: i64 =
+		sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.entity WHERE kind='system'")
+			.fetch_one(&mut writer)
+			.await?;
+	assert_eq!(
+		entity_systems, 0,
+		"dump-wide index must not widen EDDN's old name-resolution projection"
+	);
+	let mut outside = f["inputs"][0].clone();
+	outside["id64"] = json!(43);
+	outside["coords"] = json!({"x":0,"y":0,"z":25900});
+	let outside = spansh_record(&outside, World::Live, None)?;
+	assert!(
+		!ingest_details(&mut writer, &outside)
+			.await?
+			.details_retained
+	);
+	assert!(
+		read(&mut reader, outside.directory.key)
+			.await?
+			.unwrap()
+			.details
+			.is_none()
+	);
+	let legacy = spansh_record(&f["inputs"][0], World::Legacy, None)?;
+	ingest_details(&mut writer, &legacy).await?;
+	assert_eq!(
+		read(&mut reader, legacy.directory.key)
+			.await?
+			.unwrap()
+			.details
+			.unwrap()
+			.key
+			.world,
+		World::Legacy
+	);
+	let overlay = &f["legacy_overlay"];
+	sqlx::query(
+		"INSERT INTO edda_galaxy.entity(world,kind,key,data,provenance) VALUES($1,$2,$3,$4,$5)",
+	)
+	.bind(overlay["world"].as_str().unwrap())
+	.bind(overlay["kind"].as_str().unwrap())
+	.bind(overlay["key"].as_str().unwrap())
+	.bind(&overlay["data"])
+	.bind(&overlay["provenance"])
+	.execute(&mut writer)
+	.await?;
+	sqlx::query("SELECT set_config('edda.galaxy_layout','tiered-v1',false)")
+		.execute(&mut reader)
+		.await?;
+	let packed = crate::read_system(&mut reader, k.address.get())
+		.await?
+		.unwrap();
+	let body = crate::read_body(&mut reader, k.address.get(), 1)
+		.await?
+		.unwrap();
+	assert_eq!(
+		body["surfaceTemperature"].as_f64(),
+		f["expected"]["query_temperature_k"].as_f64()
+	);
+	assert_eq!(
+		body["materials"]["polonium"],
+		f["expected"]["material_polonium_percent"]
+	);
+	let observed = read(&mut reader, k)
+		.await?
+		.unwrap()
+		.details
+		.unwrap()
+		.bodies
+		.into_iter()
+		.find(|b| b.identity == BodyIdentity::GameBodyId(SystemAddress::new(1)))
+		.unwrap()
+		.temperature_k
+		.unwrap();
+	assert_eq!(
+		json!(observed.observed_at),
+		f["expected"]["query_temperature_time"]
+	);
+	assert!(
+		crate::find_commodity(
+			&mut reader,
+			&CommodityQuery {
+				commodity: "gold".into(),
+				center_ly: [0.; 3],
+				radius_ly: 100.,
+				limit: 1,
+				min_stock: 1,
+				max_age_seconds: None,
+				include_carriers: true
+			}
+		)
+		.await
+		.is_err(),
+		"an unfinished tiered market path must not fall back to old stock"
+	);
+	let cell = Cell::root_for(inputs[0].directory.position_ly)?;
+	set_packed(&mut writer, World::Live, cell, false).await?;
+	assert_eq!(
+		packed,
+		crate::read_system(&mut reader, k.address.get())
+			.await?
+			.unwrap()
+	);
+	assert_eq!(
+		body,
+		crate::read_body(&mut reader, k.address.get(), 1)
+			.await?
+			.unwrap()
+	);
+	let rows:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy_v1.body_detail),(SELECT count(*) FROM edda_galaxy_v1.station_detail)").fetch_one(&mut writer).await?;
+	assert_eq!(rows, (2, 1));
+	set_packed(&mut writer, World::Live, cell, true).await?;
+	assert_eq!(
+		packed,
+		crate::read_system(&mut reader, k.address.get())
+			.await?
+			.unwrap()
+	);
+	let payload: Value =
+		sqlx::query_scalar("SELECT payload FROM edda_galaxy_v1.chunk WHERE world='live'")
+			.fetch_one(&mut writer)
+			.await?;
+	assert!(!serde_json::to_string(&payload)?.contains("commodities"));
+	// Fail after header/body replacement has begun, rather than before validation.
+	sqlx::raw_sql("CREATE FUNCTION public.fixture_replacement_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned fixture replacement fault'; END $$; CREATE TRIGGER fixture_replacement_fault BEFORE INSERT ON edda_galaxy_v1.station_detail FOR EACH ROW EXECUTE FUNCTION public.fixture_replacement_fault()")
+		.execute(&mut writer).await?;
+	assert!(
+		set_packed(&mut writer, World::Live, cell, false)
+			.await
+			.is_err()
+	);
+	assert_eq!(
+		packed,
+		crate::read_system(&mut reader, k.address.get())
+			.await?
+			.unwrap()
+	);
+	sqlx::raw_sql("DROP TRIGGER fixture_replacement_fault ON edda_galaxy_v1.station_detail; DROP FUNCTION public.fixture_replacement_fault()")
+		.execute(&mut writer).await?;
+	// Cancellation while an INSERT is in flight must also preserve prior state.
+	let mut locker = database.connect().await?;
+	sqlx::raw_sql("SELECT pg_advisory_lock(6731899999)")
+		.execute(&mut locker)
+		.await?;
+	sqlx::raw_sql("CREATE FUNCTION public.fixture_replacement_wait() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(6731899999); RETURN NEW; END $$; CREATE TRIGGER fixture_replacement_wait BEFORE INSERT ON edda_galaxy_v1.station_detail FOR EACH ROW EXECUTE FUNCTION public.fixture_replacement_wait()")
+		.execute(&mut writer).await?;
+	let mut cancelled = database.connect().await?;
+	let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+		.fetch_one(&mut cancelled)
+		.await?;
+	let mut task = Box::pin(set_packed(&mut cancelled, World::Live, cell, false));
+	let waiting = tokio::select! {
+		result = &mut task => anyhow::bail!("replacement unexpectedly completed before cancellation: {result:?}"),
+		waiting = async {
+			for _ in 0..100 {
+				let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND wait_event='advisory')").bind(pid).fetch_one(&mut writer).await?;
+				if waiting { return Ok::<_,anyhow::Error>(true); }
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+			Ok(false)
+		} => waiting?,
+	};
+	assert!(waiting, "cancel fixture did not reach replacement INSERT");
+	// Another writer is excluded while the first holds the canonical root lock.
+	let available: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
+		.bind(cell.root_lock(World::Live)?)
+		.fetch_one(&mut writer)
+		.await?;
+	assert!(!available);
+	drop(task);
+	drop(cancelled);
+	sqlx::raw_sql("SELECT pg_advisory_unlock(6731899999)")
+		.execute(&mut locker)
+		.await?;
+	let mut available = false;
+	for _ in 0..100 {
+		available = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
+			.bind(cell.root_lock(World::Live)?)
+			.fetch_one(&mut writer)
+			.await?;
+		if available {
+			break;
+		}
+		tokio::time::sleep(Duration::from_millis(10)).await;
+	}
+	assert!(available, "cancelled writer did not release its root lock");
+	assert_eq!(
+		packed,
+		crate::read_system(&mut reader, k.address.get())
+			.await?
+			.unwrap()
+	);
+	sqlx::raw_sql("DROP TRIGGER fixture_replacement_wait ON edda_galaxy_v1.station_detail; DROP FUNCTION public.fixture_replacement_wait()")
+		.execute(&mut writer).await?;
+	locker.close().await?;
+	// Lossless arbitrary-precision/source-number spelling through actual JSONB.
+	let mut scientific = f["inputs"][0].clone();
+	scientific["id64"] = json!(42);
+	scientific["coords"]["x"] = serde_json::from_str("0.12345678901234567890123456789")?;
+	scientific["bodies"][0]["futureNumbers"] = serde_json::from_str(
+		"{\"positive\":1e5,\"tiny\":1e-30,\"precise\":1.2345678901234567890123456789}",
+	)?;
+	let scientific = spansh_record(&scientific, World::Live, None)?;
+	ingest_details(&mut writer, &scientific).await?;
+	let directory_evidence = storage::directory(&mut reader, scientific.directory.key)
+		.await?
+		.unwrap()
+		.1;
+	assert_eq!(
+		directory_evidence.source_coordinates,
+		scientific.directory_evidence.source_coordinates
+	);
+	let before = read(&mut reader, scientific.directory.key).await?.unwrap();
+	set_packed(&mut writer, World::Live, cell, false).await?;
+	let after = read(&mut reader, scientific.directory.key).await?.unwrap();
+	assert_eq!(
+		semantic_hash(before.details.as_ref().unwrap())?,
+		semantic_hash(after.details.as_ref().unwrap())?
+	);
+	// A read paused after membership lookup sees the old cell and position even
+	// when another connection commits a cross-root move and removes that cell.
+	let mut moved = f["inputs"][1].clone();
+	moved["coords"]["x"] = json!(2048);
+	moved["date"] = json!("2026-11-03 00:00:00");
+	let moved = spansh_record(&moved, World::Live, None)?;
+	let old = read::read_boundary(&mut reader, k, async {
+		ingest_details(&mut writer, &moved).await?;
+		Ok(())
+	})
+	.await?
+	.unwrap();
+	assert_eq!(old.position_ly.unwrap().value.x, 0.);
+	assert_eq!(
+		read(&mut reader, k)
+			.await?
+			.unwrap()
+			.position_ly
+			.unwrap()
+			.value
+			.x,
+		2048.
+	);
+	// Reject an outer transaction, including a literal BEGIN SQLx cannot track.
+	sqlx::raw_sql("BEGIN").execute(&mut reader).await?;
+	assert!(
+		crate::read_system(&mut reader, k.address.get())
+			.await
+			.is_err()
+	);
+	sqlx::raw_sql("ROLLBACK").execute(&mut reader).await?;
+	pg.assert_storage_bound()?;
+	println!(
+		"{}",
+		json!({"proof":"adapter_index_pack_unpack_existing_read","overlay_preserved":true,"exact_extensions":true,"snapshot_move":true,"replacement_failure_preserved":true,"inflight_cancellation_preserved":true,"concurrent_writer_excluded":true,"pending_commodity_snapshots":extracted,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
+	);
+	reader.close().await?;
+	writer.close().await?;
+	pg.stop().await?;
+	Ok(())
+}

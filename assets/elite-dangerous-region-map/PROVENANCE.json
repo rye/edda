@@ -1,0 +1,31 @@
+{
+	"repository": "https://github.com/klightspeed/EliteDangerousRegionMap",
+	"commit": "6c1191a58e1e593966f44f16235ab39d1ad24d84",
+	"verification": "GitHub git/trees response fetched 2026-11-01; local upstream files verified against returned Git blob IDs",
+	"files": [
+		{
+			"path": "LICENSE",
+			"git_blob": "3811eb43a1f441d82b8c04449d0ca12b6730662d",
+			"sha256": "f53e7fcde70b59ecfda402dac7bc35700c56f1472eec46bd26acc9bad06676b6",
+			"bytes": 1068
+		},
+		{
+			"path": "README.md",
+			"git_blob": "41119041f687500f2ad062fec9794f3bdf4c6962",
+			"sha256": "486594b3ae8ae2c3e9e845a2d962de50b5758f72d20f6a34ef7c5bd57f3668c9",
+			"bytes": 3419
+		},
+		{
+			"path": "RegionMapData.json",
+			"git_blob": "079eb07d143f549540d798eb8965e8dda93559cd",
+			"sha256": "600906fb444782b8c721bb0583e5c9c58ef1d589081263c9aa1386befd1f3fb5",
+			"bytes": 241222
+		},
+		{
+			"path": "region_map.rs",
+			"git_blob": "09c3755bcee6fa0e8adb35c2aed8b2a0383fa8c2",
+			"sha256": "7969c496178547a1d172edd5fa44cbd834e4c31f7a3547864ee68bca3f9cb9dd",
+			"bytes": 5055
+		}
+	]
+}

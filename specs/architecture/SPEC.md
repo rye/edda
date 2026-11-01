@@ -83,6 +83,13 @@ and work permits. See the [crate boundary map](../../docs/CRATE-BOUNDARIES.md).
 
 ## Dependency rules
 
+The approved retained-galaxy extension is described in
+[galaxy state ownership](../../docs/GALAXY-STATE-PLAN.md). `edda-galaxy` owns a
+permanent public projection in the same PostgreSQL database, independent of
+regional-cache eviction. `edda-galaxy-sync` owns EDDN capture and artifact
+acquisition; queries do not invoke upstream sources. This is an additional public
+read model and does not change the existing regional catalog's coverage claims.
+
 `edda-domain` has no infrastructure dependencies. Sources and journal parsing depend on domain types, not SQL. Catalog and commander own independent repositories. Search consumes read ports from both. Cache consumes public coverage, coarse geographic interest and demand; ingestion consumes cache plans and source streams, then calls catalog mutation ports. MCP consumes search and a narrow demand client. Binaries compose these modules.
 
 No source adapter writes SQL. No MCP handler imports provider parsers or holds importer credentials. No collector connects to PostgreSQL. No query waits for a source scan. No cache policy reads raw private journal payloads. Public data remains usable with the collector offline.

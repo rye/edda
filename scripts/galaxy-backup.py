@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Back up or restore the retained public galaxy schema using local PostgreSQL tools.
+
+Uses libpq PG* credential configuration; never accepts a connection URL or token.
+Restore only trusted, locally produced bundles into a database without this schema.
+Capture spool/artifacts are independent; replay after restore remains idempotent.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+
+def digest(path):
+	value = hashlib.sha256()
+	with path.open('rb') as source:
+		for block in iter(lambda: source.read(1024 * 1024), b''):
+			value.update(block)
+	return value.hexdigest()
+
+
+def main():
+	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument('action', choices=['backup', 'restore'])
+	parser.add_argument('--database', required=True)
+	parser.add_argument('--bundle', type=Path, required=True)
+	parser.add_argument('--max-bytes', type=int, default=2 * 1024**3)
+	parser.add_argument('--timeout-seconds', type=int, default=3600)
+	args = parser.parse_args()
+	if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]{0,62}', args.database):
+		parser.error('database must be a local database name, not connection text')
+	if not 1 <= args.max_bytes <= 4 * 1024**4 or not 1 <= args.timeout_seconds <= 86400:
+		parser.error('invalid finite size or time limit')
+	bundle = args.bundle.absolute()
+	if args.action == 'backup':
+		if bundle.exists():
+			parser.error('bundle already exists')
+		if shutil.disk_usage(bundle.parent).free < args.max_bytes + 64 * 1024**2:
+			parser.error('insufficient free space for declared backup budget plus margin')
+		with tempfile.TemporaryDirectory(prefix='.galaxy-backup-', dir=bundle.parent) as temporary:
+			stage = Path(temporary)
+			dump = stage / 'galaxy.dump'
+			# One transaction snapshot, including current winners and provenance.
+			command = ['pg_dump', '--no-password', '--format=custom', '--no-owner',
+				'--no-acl', '--schema=edda_galaxy', '--lock-wait-timeout=5s',
+				'--dbname', args.database]
+			with dump.open('xb') as output:
+				process = subprocess.Popen(command, stdout=output)
+				try:
+					import time
+					deadline = time.monotonic() + args.timeout_seconds
+					while process.poll() is None:
+						if dump.stat().st_size > args.max_bytes or time.monotonic() >= deadline:
+							raise RuntimeError('backup exceeded its size or time budget')
+						time.sleep(0.1)
+					if process.returncode:
+						raise RuntimeError('pg_dump failed')
+				finally:
+					if process.poll() is None:
+						process.kill()
+						process.wait()
+				output.flush()
+				os.fsync(output.fileno())
+			if not 0 < dump.stat().st_size <= args.max_bytes:
+				raise RuntimeError('invalid backup size')
+			manifest = {'format': 1, 'schema': 'edda_galaxy',
+				'bytes': dump.stat().st_size, 'sha256': digest(dump)}
+			(stage / 'manifest.json').write_text(json.dumps(manifest) + '\n')
+			# mkdir reserves a new destination; files never replace an older bundle.
+			bundle.mkdir(mode=0o700)
+			os.rename(dump, bundle / 'galaxy.dump')
+			os.rename(stage / 'manifest.json', bundle / 'manifest.json')
+	else:
+		manifest = json.loads((bundle / 'manifest.json').read_text())
+		dump = bundle / 'galaxy.dump'
+		if (manifest.get('format') != 1 or manifest.get('schema') != 'edda_galaxy'
+			or not 0 < dump.stat().st_size <= args.max_bytes
+			or dump.stat().st_size != manifest.get('bytes')
+			or digest(dump) != manifest.get('sha256')):
+			raise RuntimeError('backup integrity verification failed')
+		# No --clean: an existing schema is never overwritten. Errors roll back.
+		subprocess.run(['pg_restore', '--no-password', '--single-transaction',
+			'--exit-on-error', '--no-owner', '--no-acl', '--dbname', args.database,
+			str(dump)], check=True, timeout=args.timeout_seconds)
+	print(json.dumps({'action': args.action, 'schema': 'edda_galaxy',
+		'bytes': manifest['bytes'], 'sha256': manifest['sha256']}))
+
+
+if __name__ == '__main__':
+	main()

@@ -32,6 +32,23 @@ pub use framing::{
 	MAX_RECORD_BYTES, QuarantineLimits, SourceRecord, StreamReport, stream_spansh_checked,
 	stream_spansh_quarantined,
 };
+
+/// Decode a bounded raw public record without discarding duplicate object keys.
+/// Chunk retention needs the complete provider object, including unknown fields,
+/// while sharing the strict ambiguity checks used by normalized adapters.
+pub fn parse_public_json_record(raw: &[u8], max_bytes: usize) -> Result<Value> {
+	ensure!(
+		max_bytes > 0 && max_bytes <= MAX_RECORD_BYTES && raw.len() <= max_bytes,
+		"public JSON record exceeds its byte bound"
+	);
+	raw_json::parse(raw).map_err(|error| {
+		anyhow::anyhow!(
+			"invalid public JSON record: {:?}/{:?}",
+			error.code,
+			error.reason
+		)
+	})
+}
 mod edsm;
 pub use edsm::{EdsmPair, EdsmPairContext, edsm_system_checked, read_edsm_pair};
 

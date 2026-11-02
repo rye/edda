@@ -4,6 +4,7 @@ mod chunks;
 mod download;
 mod parser;
 mod scope;
+mod spool;
 mod storage;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
@@ -232,7 +233,8 @@ struct Progress {
 	complete: bool,
 }
 fn init(root: &Path) -> Result<()> {
-	fs::create_dir_all(root.join("queue"))?;
+	fs::create_dir_all(root)?;
+	spool::initialize(root)?;
 	fs::create_dir_all(root.join("artifacts"))?;
 	fs::create_dir_all(root.join("quarantine"))?;
 	fs::create_dir_all(root.join("imports"))?;
@@ -400,15 +402,15 @@ async fn worker(
 	guard.check()?;
 	let scope = scope::Scope::load(root).context("configure-scope required before projection")?;
 	let _guard = lock(root, "worker.lock")?;
+	let queue = storage::Reader::open(root)?;
 	let mut connection = db(url).await?;
 	let mut budget = budget::Monitor::load(root)?;
 	budget.check(&mut connection).await?;
 	let mut ack = storage::ack(root)?;
 	if let Some(n) = replay {
 		ensure!(n > 0, "replay starts at sequence 1");
-		let rows = storage::records(root)?;
 		ensure!(
-			rows.iter().any(|r| r.0 == n),
+			queue.contains(n)?,
 			"replay start unavailable (possibly cleaned)"
 		);
 		ack = n - 1;
@@ -419,10 +421,7 @@ async fn worker(
 	tokio::pin!(interrupted);
 	loop {
 		guard.check()?;
-		// Directory enumeration is not an atomic snapshot while capture appends.
-		// Use its maximum only as a finite watermark; interior records must be
-		// opened by consecutive filename, even if readdir omitted their entries.
-		let through = storage::records(root)?.last().map_or(ack, |r| r.0);
+		let through = queue.latest()?.max(ack);
 		while ack < through {
 			tokio::select! {
 				biased;
@@ -435,27 +434,23 @@ async fn worker(
 			}
 			checkpoint.flush_if_due()?;
 			let n = ack.checked_add(1).context("queue sequence overflow")?;
-			let p = root.join("queue").join(format!("{n:020}.json"));
-			ensure!(p.is_file(), "queue sequence gap at {n}");
+			let raw = queue.raw(n)?;
 			guard.check()?;
 			budget.check(&mut connection).await?;
-			let outcome = match load::<Value>(&p) {
+			let parsed = serde_json::from_slice::<Value>(&raw);
+			let schema = parsed.as_ref().ok().map(|v| v["$schemaRef"].clone());
+			let outcome = match parsed {
 				Ok(v) => scope::ingest(&mut connection, &scope, &v, "eddn-live").await,
-				Err(e) => Err(e),
+				Err(e) => Err(e.into()),
 			};
 			let report = match outcome {
-				Ok(r) => json!({"sequence":n,"schema":load::<Value>(&p)?["$schemaRef"],"report":r}),
+				Ok(r) => json!({"sequence":n,"schema":schema,"report":r}),
 				Err(e) => {
 					if e.downcast_ref::<sqlx::Error>().is_some() {
 						return Err(e);
 					}
-					fs::create_dir_all(root.join("quarantine"))?;
-					let dest = root.join("quarantine").join(format!("{n:020}.json"));
-					fs::copy(&p, &dest)?;
-					File::open(&dest)?.sync_all()?;
-					storage::sync_dir(&root.join("quarantine"))?;
-					let report = json!({"sequence":n,"classification":"rejected","error":format!("{e:#}"),"schema":load::<Value>(&p).ok().map(|v|v["$schemaRef"].clone())});
-					atomic(&dest.with_extension("error.json"), &report)?;
+					let report = json!({"sequence":n,"classification":"rejected","error":format!("{e:#}"),"schema":schema});
+					queue.quarantine(root, n, &raw, &report)?;
 					report
 				}
 			};
@@ -638,7 +633,7 @@ async fn main() -> Result<()> {
 		println!("initialized {}", c.root.display());
 		return Ok(());
 	}
-	ensure!(c.root.join("queue").is_dir(), "run init first");
+	ensure!(spool::exists(&c.root), "run init first");
 	match c.command {
 		Command::Init => {}
 		Command::ConfigureBudget {
@@ -862,17 +857,10 @@ async fn main() -> Result<()> {
 				"{}",
 				json!({"scope":scope::Scope::load(&c.root).ok(),"coverage":"bounded axis-aligned box; partial published observations"})
 			);
-			let rows = storage::records(&c.root)?;
-			let bytes = rows.iter().try_fold(0u64, |n, (_, p)| {
-				Ok::<_, anyhow::Error>(n + p.metadata()?.len())
-			})?;
+			let queue = storage::Reader::open(&c.root)?;
 			let ack = storage::ack(&c.root)?;
 			let mut schemas = std::collections::BTreeMap::<String, u64>::new();
-			for (_, p) in rows.iter().filter(|r| r.0 > ack).take(1000) {
-				let key = load::<Value>(p)
-					.ok()
-					.and_then(|v| v["$schemaRef"].as_str().map(str::to_owned))
-					.unwrap_or_else(|| "malformed/missing".into());
+			for key in queue.pending_schemas(ack, 1000)? {
 				*schemas.entry(key).or_default() += 1;
 			}
 			let count = |name: &str| -> Result<usize> {
@@ -893,10 +881,13 @@ async fn main() -> Result<()> {
 				"{}",
 				json!({"pending_schema_sample_limit":1000,"pending_by_schema":schemas,"wire_rejected_retained":count("rejected")?,"projector_quarantine_files_including_sidecars":count("quarantine")?})
 			);
-			println!(
-				"{}",
-				json!({"queue_records":rows.len(),"queue_bytes":bytes,"ack":ack,"pending":rows.iter().filter(|r|r.0>ack).count(),"free_bytes":fs2::available_space(&c.root)?,"loss":"PUB/SUB delivery is unacknowledged; see capture-events.jsonl"})
-			);
+			println!("{}", {
+				let mut report = queue.summary(ack)?;
+				report["free_bytes"] = json!(fs2::available_space(&c.root)?);
+				report["loss"] =
+					json!("PUB/SUB delivery is unacknowledged; see capture-events.jsonl");
+				report
+			});
 			if c.database_url.is_some() {
 				println!(
 					"{}",
@@ -1073,27 +1064,14 @@ async fn main() -> Result<()> {
 			ensure!((1..=100000).contains(&limit), "limit must be 1..100000");
 			let _guard = lock(&c.root, "worker.lock")?;
 			let ack = storage::ack(&c.root)?;
-			for (n, p) in storage::records(&c.root)?
-				.into_iter()
-				.filter(|r| r.0 <= ack)
-				.take(limit)
-			{
-				if !storage::old_enough(&p, older_than_seconds, std::time::SystemTime::now())? {
-					continue;
-				}
-				println!(
-					"{} {}",
-					if apply { "delete" } else { "would-delete" },
-					p.display()
-				);
-				if apply {
-					fs::remove_file(p)?;
-				}
-				ensure!(n <= ack, "cleanup boundary");
-			}
-			if apply {
-				storage::sync_dir(&c.root.join("queue"))?;
-			}
+			let count = storage::Reader::open(&c.root)?.cleanup(
+				&c.root,
+				ack,
+				older_than_seconds,
+				limit,
+				apply,
+			)?;
+			println!("{}", json!({"eligible_records":count,"applied":apply}));
 		}
 		Command::Purge {
 			before,
@@ -1533,7 +1511,10 @@ mod postgres_tests {
 		}
 		worker(root, &url, true, None, &guard).await?;
 		assert_eq!(storage::ack(root)?, 2);
-		assert!(root.join("quarantine/00000000000000000002.json").exists());
+		assert_eq!(
+			storage::Reader::open(root)?.summary(2)?["quarantine_records"],
+			1
+		);
 		worker(root, &url, true, Some(1), &guard).await?;
 		let r = budget::report(root, &mut conn).await?;
 		let actual: i64 = sqlx::query_scalar("SELECT COALESCE(sum(pg_total_relation_size(c.oid)),0)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relkind IN ('r','m')").fetch_one(&mut conn).await?;

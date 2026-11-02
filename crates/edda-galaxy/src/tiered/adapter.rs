@@ -45,6 +45,15 @@ fn identity(value: &Value) -> Result<SystemAddress> {
 	}
 	value.as_str().context("missing unsigned identity")?.parse()
 }
+
+/// Identity-only admission for duplicate accounting, including records whose
+/// name, location or detail fields are invalid. Uses the adapter's exact ID rule.
+pub fn spansh_system_key(raw: &Value, world: World) -> Result<SystemKey> {
+	Ok(SystemKey {
+		world,
+		address: identity(&raw["id64"])?,
+	})
+}
 impl Source {
 	fn fact<T>(
 		&self,
@@ -536,10 +545,7 @@ fn directory_projection(
 	world: World,
 	source: &Source,
 ) -> Result<(DirectoryEntry, DirectoryEvidence)> {
-	let key = SystemKey {
-		world,
-		address: identity(&raw["id64"])?,
-	};
+	let key = spansh_system_key(raw, world)?;
 	let directory = DirectoryEntry {
 		key,
 		name: raw["name"].as_str().context("system name required")?.into(),

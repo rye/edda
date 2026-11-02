@@ -8,6 +8,7 @@ mod access;
 mod adapter;
 pub use access::grant_query_reader;
 mod codec;
+pub mod import_protocol;
 mod market_adapters;
 pub use market_adapters::{companion_market, eddn_market};
 pub mod markets;
@@ -18,6 +19,7 @@ mod read;
 mod storage;
 pub use adapter::{
 	SPANSH_TRANSFORMATION, spansh_directory, spansh_directory_with_raw_digest, spansh_record,
+	spansh_system_key,
 };
 pub use merge::reconcile_details;
 pub use read::read;

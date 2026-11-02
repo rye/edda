@@ -2,14 +2,19 @@
 
 The lead owns these Rust interfaces, SQL identities and fixtures. The contract
 must pass independent review at an exact commit before dependent workers start.
-The gate is currently open. No tiered migration, conversion or activation has run.
-The existing `CommodityQuery` now reexports the contract type without changing its
-fields; the running query backend has not switched.
+The base gate passed at 7a4c3c6b96bb4e56f54f01d23e2473add5b1d9b5 and the
+bounded implementation baseline passed R7 at 92a0a786. Additive migrations and
+opt-in runtime consumers are implemented and tested in disposable fixtures; no
+live conversion, activation or load has run. Production cutover remains separate.
 
 [CONTRACT.md](CONTRACT.md) is normative, together with
 [SOURCE-MAPPINGS.md](SOURCE-MAPPINGS.md), Rust validation/reference reducers and
-`sql/{details,markets}.sql`. The SQL is executable fixture input, not a registered
-production migration. Existing components remain authoritative until cutover.
+`sql/{details,markets}.sql`, registered verbatim by additive migration 0039.
+Existing components remain authoritative until operator cutover. The additive
+[IMPORT-RECOVERY.md](IMPORT-RECOVERY.md) stage contract has its own executable
+fingerprint, shared outcome fixture and migration 0040; dependent importer work
+requires its separate independent review. This leaves the active preflight
+selection fingerprint unchanged.
 
 ## Frozen addressing
 

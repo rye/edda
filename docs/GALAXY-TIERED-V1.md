@@ -855,3 +855,57 @@ fixed-budget.txt. The initial broad filter also selected the opt-in retained-tre
 benchmark, which refused for missing EDDA_BUDGET_BENCH_PATH before any walk.
 That failed selection is retained as fixed-budget-initial.txt. The corrected
 command excluded it; no actual filesystem benchmark or source scan was rerun.
+
+
+## S3 red/green evidence closure
+
+Integrated focused worker evidence 7ad5bb6 as f64a434. The same fixed S3 test
+failed with exit 101 under pre-change storage from 16548fb (held-root timeout in
+Write::root) and passed with restored cf50c14 storage, exit 0. Source/test hashes,
+commands and cleanup observations are retained in s3-red-green-provenance.md and
+its two transcripts. No temporary implementation change was committed. The two
+sampled allocation maxima were 41,889,792 and 101,539,840 bytes, below 256 MiB;
+these periodic samples are not physical peak guarantees. This closes R14's
+missing runtime control evidence without changing the reviewed implementation.
+
+## Source-run recovery extension and migration 0040
+
+Lead owns the additive import_protocol module, IMPORT-RECOVERY.md, shared
+import-recovery.json fixture and import_recovery.sql. SourceRunBinding binds the
+base selection contract plus a separate stage fingerprint, compressed length,
+parser implementation digest and adapter/reconciliation/codec implementation
+digest. The base preflight fingerprint remains dbbae1aca0254da56cdb7225e8abff48776e4158304cd8fa140a73bf85967a31.
+Raw identity accounting reuses spansh_system_key even when header adaptation fails.
+
+The pure reducer tracks first occurrences separately from first index/detail
+success, counts repeated failed IDs, attributes source refusals and rejects append
+after EOF or noncontiguous ordinals. Unknown IDs do not manufacture duplicates.
+Migration 0040 adds success flags to rebuildable UNLOGGED scratch and logged
+ordinal/address/raw-digest/refusal witnesses. It preserves logged runs and all
+canonical state, clears only incompatible scratch and refuses an active global
+import lock. Registration validates historical checksums and the installed shape
+before upgrading, then audits the new shape. Audit retains 0039 compatibility;
+new source-engine writes require the upgraded schema. No activation/grants occur.
+
+Demonstrated: 28 non-ignored galaxy tests pass (nine PG fixtures skipped in that
+command); separately named owned recovery, migration and atomic market/index/
+detail/checkpoint fixtures pass. Recovery rebuilds identical counters and flags
+at all nine boundaries of eight synthetic records, proves batch rollback and
+rejects changed ordinal/address/raw witnesses. Its 41,689,088 allocated-byte
+sample does not include canonical ingestion; the existing transaction fixture
+separately passed canonical atomicity/cancellation at 41,984,000 bytes. Upgrade
+preserved old logged progress and historical migration records and refused an
+active importer; its sample was 71,053,312 bytes. These remain below each owned
+fixture's 256 MiB bound. Final Clippy with warnings denied, formatting and diff
+checks pass. An initial test-only Clippy type-complexity finding was corrected;
+its transcript is retained. Automatic review refused a broad ignored-suite
+invocation before execution; only the explicitly named owned fixtures were run.
+
+Unverified/blocked: actual source engine/checkpoint publication, persisted
+tripwire enforcement (one million deferral rows / 128 MiB allocation), real crash
+rather than simulated scratch truncation, combined batch root/cell exclusion,
+source recovery/EOF, retained-data conversion, transport/file lifecycle, backup/
+restore/cutover, real ledger integration and regional capacity. The new extension
+awaits independent review before dependent engine workers; it is not a load or
+full V1 acceptance claim. Evidence: import-recovery-{pure,contract-final,
+migration-final,transaction,clippy}.txt. No additional user decision is requested.

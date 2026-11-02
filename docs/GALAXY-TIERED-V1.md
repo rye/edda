@@ -717,18 +717,18 @@ Transport/file lifecycle wiring remains outstanding.
 | Requirement | Current evidence | Status / remaining work |
 | --- | --- | --- |
 | Identity/world/fields/extensions/provenance | Shared fixtures, R5–R7, exact first reads and alias permutations | Bounded slice demonstrated; full-source shapes unverified |
-| Spatial cells/classifier | Pinned assets, boundary vectors, S1 depth20/size splits | Synthetic proof; actual region counts pending |
+| Spatial cells/classifier | Pinned assets, boundary vectors, S1 depth20/size splits; verified preflight selected42,958,727 records | Classifier/count evidence demonstrated; uniqueness unverified |
 | Exactly one committed detail authority | Domain FKs/assertions and transitions | Bounded fixtures demonstrated |
-| Concurrency/rollback/cancellation | R7/S1/S2 and paused commodity lookup | Bounded fixtures demonstrated; importer/conversion races pending |
-| Dump-wide index/regional coverage | Separate APIs/types | Primitives implemented; no completed import claimed |
-| Import checkpoints/duplicates/EOF | Typed outer checkpoint and parser proofs | Actual importer and UNLOGGED recovery outstanding |
+| Concurrency/rollback/cancellation | R7/S1–S4 and paused commodity lookup; actual CLI-token and task-abort importer proofs | Bounded fixtures demonstrated; retained conversion/catch-up pending |
+| Dump-wide index/regional coverage | Separate APIs/types and compiled durable-receipt projection | R24 correction under review; SQL/response integration pending; no live import claimed |
+| Import checkpoints/duplicates/EOF | P5/P6 engine: seven resume boundaries, lost UNLOGGED scratch, all-witness gate, terminal repair, CRC/JSON/EOF refusal | Bounded engine demonstrated; real throughput and regional acceptance unverified |
 | One market lifecycle | M1/M2/M3 head/zero/empty/replay/age/auxiliary proofs | Backend/adapters demonstrated; transport/files pending |
 | Commander commodity entry point | Existing Rust façade and in-process HTTP | HTTP demonstrated; combined MCP equivalence pending |
 | Retained facts/unchanged EDDN admission | Overlay reads/inspector regression | Bounded reads demonstrated; conversion/catch-up pending |
-| Migration/drift/grants | Fault/shape and restricted-role proofs | Fixtures demonstrated; no live cutover |
+| Migration/drift/grants | Fault/shape and restricted query/source-role proofs; R11/R19/R20 security refusals | Fixtures demonstrated; no live grant provisioning or cutover |
 | Backup/restore/rollback after new writes | Design and historical inventory | Implementation unverified |
-| Full-source accounting/uniqueness | One preflight running; old receipts labeled | EOF pending; uniqueness unverified by preflight |
-| Capacity/fixed ceilings | Synthetic relations/TOAST/index/WAL measurements | No representative fit yet; complete ledger integration pending |
+| Full-source accounting/uniqueness | Verified read-only EOF/SHA/CRC:203,339,502 scanned,42,958,727 selected records | One pass complete; uniqueness remains unverified; no SQL ingestion |
+| Capacity/fixed ceilings | Synthetic measurements plus bounded identified real headers/details; shared ledger/consumer proofs | Sparse samples do not establish full fit; production inventory and capacity/load proposal pending |
 | Regional/live-load acceptance | None | Not passed; measured approval package due |
 | Source retirement | None | Separate explicit approval required |
 
@@ -1307,3 +1307,16 @@ control left a same-ordinal file present and was already refused by file consist
 that passing control is retained and is not counted as red evidence. Exact commands,
 source/test hashes, logs and bounded resource samples are retained in the R24 and
 source-outcomes evidence. S6 remains held until independent re-review of the fix.
+
+R25 scoped PASS at exact969e8d4a3764fe73c5bfa4e67b24873e9d834ac0 closes R24
+and releases bounded S6 SQL-loader development. The reviewer independently ran
+six coverage and two outcome pure tests from the existing binary, verified all20
+fingerprint inputs against both revisions and reconstructed the red test delta.
+Its executable SHA was2cb4051aeb4e102fafb04c4f99b22d38c08bb6dee5af6896568bbdbe09fba51b;
+compilation-to-commit binding was not independently established. PostgreSQL/Clippy/
+fmt results remain lead evidence. Lead reruns passed resume8.44s/134,782,976 sampled
+allocated bytes, terminal repair2.36s/41,984,000 and restricted-role recovery1.41s/
+42,057,728. Every owned fixture remained under its periodic256MiB/240s bound.
+S6 still owes SQL corruption/snapshot/byte-limit/READ ONLY/restricted-role tests;
+lead owns runtime wiring and cross-entry-point validation. No live operation is
+authorized by this scoped gate.

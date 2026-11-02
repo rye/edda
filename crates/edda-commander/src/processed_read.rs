@@ -43,6 +43,15 @@ impl ProcessedReadFence {
 	pub fn profile(&self) -> &CommanderProfile {
 		&self.profile
 	}
+	/// Bound an authenticated original attempt to its historical captured cursor,
+	/// even when the server has already processed later journal records. This can
+	/// only narrow an existing checked extent; it cannot create future authority.
+	pub fn at_prefix(&self, through: u64) -> Result<Self> {
+		ensure!(through <= self.through, "prefix exceeds checked extent");
+		let mut prefix = self.clone();
+		prefix.through = through;
+		Ok(prefix)
+	}
 	/// Prefix advancement is allowed; authority, enrollment, generation and
 	/// physical rebinds, owning backend changes or archive reopenings are not
 	/// interchangeable epochs.

@@ -1,5 +1,5 @@
 //! Private key/uncertainty contract for a future authority-bound context index.
-//! No index, prefix certification, source port or normalization is implemented.
+//! This module creates no prefix certification, source port or normalization.
 use anyhow::{Context, Result};
 use edda_galaxy_contract::{SystemAddress, normalized_time, semantic_hash};
 use serde::{
@@ -27,6 +27,9 @@ pub(super) struct LookupKey {
 	instant: String,
 }
 impl LookupKey {
+	pub(super) fn components(&self) -> (SystemAddress, &str) {
+		(self.market, &self.instant)
+	}
 	pub(super) fn new(market: SystemAddress, instant: &str) -> Result<Self> {
 		Ok(Self {
 			market,
@@ -41,6 +44,9 @@ pub(super) struct Uncertainty {
 	instant: Option<String>,
 }
 impl Uncertainty {
+	pub(super) fn components(&self) -> (Option<SystemAddress>, Option<&str>) {
+		(self.market, self.instant.as_deref())
+	}
 	pub(super) fn can_match(&self, key: &LookupKey) -> bool {
 		self.market.is_none_or(|m| m == key.market)
 			&& self.instant.as_ref().is_none_or(|t| t == &key.instant)

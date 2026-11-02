@@ -203,6 +203,7 @@ record's commit is not that contract SHA.
 | Existing EDDN overlay | Existing scope/writers preserved; retained non-commerce proof preserves newer V1/overlay facts | Exact raw envelope transport, commerce conversion and operational catch-up remain deferred |
 | Existing API/MCP equivalence | SystemRead/commodity/HTTP shared snapshot coverage proofs R26; one commodity resolver retained | Full affected entry-point rollout, companion context and production configuration remain unverified |
 | Market exclusion | Fresh adapter nesting/clock/unknown-field and packed/unpacked fixtures; no commerce leakage; R6/R7 fixes reviewed | Retained commercial records currently defer wholly; full extraction/pins/barriers remain deferred |
+| Companion context | Wire R23, segment R30, keys R33 and raw-open scope R35 pass; bounded checked-page enumeration now tested | Independent index/prefix review, legacy adapter, physical reservations, authenticated immutable attempts/final agreement, receipts/files/transport/backup remain OPEN |
 | Market reconciliation | Pure reducer + SQL current/history fixtures pass; budget approved | Controlled clock, November 1 beats October 18; reconcile before stock filtering/limiting through authorized HTTP/MCP and both sparse/spatial strategies; newer zero/authoritative-empty cannot resurrect older positive stock; unknown/null/omission differ from empty; delayed upload |
 | Market age/eviction/access | Pure expiry/marker and SQL age/grant fixtures pass; one store | Full LRU churn/physical cap, gaps, transport credential/non-market data denial through affected endpoints |
 | Migration/grants/recovery | Additive39→40→41 drift/fault/cancellation proofs; query/source-role denials R12/R21 and source41 coverage | Coherent backup/restore, operator conversion/cutover and rollback limits remain deferred |
@@ -1694,3 +1695,65 @@ module/export lines plus the new field and initializer; all old methods otherwis
 remain byte-identical. All20 source fingerprint inputs remain unchanged.
 Independent re-review is required before this raw-read gate can pass. Complete
 context/index/accounting/consumer/receipt/file/backup/capacity work is still OPEN.
+
+
+R35 scoped PASS atd51e964c57102f6483b534657d20d9d5948a838f closes R34's
+same-session archive reopening P2. Reviewer verified per-open Arc identity/lifetime,
+ancestry, source/input/wrapper/raw-log/green-binary hashes, exact red reconstruction
+as parent runtime plus the same regression, unchanged20 inputs and0036–0041, old
+method preservation and clean diff/inventories. Read-only review ran no tests,
+builds, PG or services; no red binary/compiler-to-SHA attestation exists. The raw
+boundary now supports further bounded composition, not normalization or activation.
+
+Lead implemented a test-only bounded context index over those actual checked pages
+(MARKET-CONTEXT-INDEX.md). Fixed-size slots preserve exact key/pattern, event hash
+and full-segment hints; all intervening records drive continuity. Two-pass page
+admission publishes slots/cursor together, page skips/replay refuse, and capacity
+or scope loss invalidates completeness. Selection itself checks live raw authority,
+filters only by the immutable original fence and bounds examined/matching slots;
+no world/system filter, truncation or age pruning exists. Matching uncertainty or
+missing full-segment evidence blocks output. Enumerations retain the exact fence
+and remain metadata, not VerifiedMarketContext. Historical at_prefix can only
+narrow a checked extent, supporting delayed attempts without widening/reviving
+old authority. No index raw mirror/second market store/LRU or application consumer.
+
+Two new pure tests and ten existing key/candidate regressions pass. Actual checked
+archive pages, split/whole equivalence, skipped-prefix/partial Building, capacity
+rollback/invalidation and exact logical guard, unknown-clock/time/global patterns,
+delayed old-fence isolation, same-session reopen/rebuild and fresh raw segments
+are demonstrated by one14-record owned fixture. Both matching events remain:
+R30 returns Live/903847364995 and Legacy/222, so selecting a favorable attachment
+cannot make them agree. This demonstrates enumeration and existing semantic calls,
+not a final all-agree verifier or normalization. The final fixture passes1.54s,
+sampled allocated41447424/logical41017761 bytes. Separate three-record raw-prefix
+and R35 regression proof passes1.15s, sampled41132032 bytes. Both are sequential
+owned256MiB20ms/120s fixtures, <=64records/2MiB artifacts, cleanup confirmed.
+
+Strict commander Clippy and focused API Clippy (only the established two baseline
+exceptions), fmt and diff pass. Initial unused import and chunks_exact lint are
+retained diagnostics, not red/green production controls. Evidence is22698 bytes
+before final name-list metadata; all20 source inputs and0036–0041 unchanged.
+New index/keys fingerprints deliberately evolve private-cache semantics only.
+Its logical8192-byte fixture guard is NOT physical/allocation admission or an
+approved sub-pool: borrowed fence/allocator/raw/proof/replacement costs and fresh
+aggregate reservation remain mandatory and OPEN before production. Legacy Store
+adapter, owning-worker scheduling, immutable authenticated attempts, receipts,
+collector/API/files, coherent backups, capacity and cutover remain unaccepted.
+Independent review of this index and narrowing boundary is next.
+
+S10 read-only cost intake completed in the existing S checkout32773b5 without edits
+or payload/report reads. Saved S9 aggregates attribute worker7331840 bytes to
+system_index4481024, directory_evidence2801664 and descriptors49152; ordinary
+directory indexes3432448 bytes and evidence heap2138112 dominate. Lead/worker
+57344-byte difference lies entirely in directory ordinary-index allocation, without
+per-index block attribution. Source digests320000 bytes and zero exception/source-
+coordinate rows are logical diagnostics, not per-column physical allocation.
+
+Lead accepts two independent diagnostic directions for later contract freeze:
+compact physical world/address keys (preserving full unsigned/world semantics),
+and a fused directory/evidence heap retaining current text keys. Neither is a
+production decision, combined redesign or permission to alter schema/import
+compatibility. Existing evidence encoder/decoder, cube geometry and full-fact
+round trips must be reused; fresh per-index block, column-size and churn/WAL
+measurements plus Seen allocation are needed. No timestamp-interning assumption,
+reindex remedy, source rescan, forecast/fit or scope/budget change is adopted.

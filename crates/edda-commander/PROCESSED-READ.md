@@ -43,6 +43,13 @@ fence/cache epoch. This is intentionally stricter than merely comparing UUIDs.
 Fences are not durable restore certificates. A future context cache must also bind
 its compiled mapping/key/reader versions and re-establish authority after restore.
 
+`fence.at_prefix(through)` narrows an existing server-checked extent to a historical
+cursor no greater than its current bound, preserving the complete private scope
+and open incarnation. This supports delayed immutable attempts whose original
+captured cursor precedes today's processed checkpoint. It cannot widen authority
+or authenticate a collector claim by itself; the caller must bind the original
+attempt under enrollment and verify complete indexed coverage through that cursor.
+
 `read_fenced_processed_page(db,fence,after)` verifies one existing bounded replay
 page, clipped to the original fence. The result couples that fence, original
 starting cursor and checked records in a privately constructed ProcessedReadPage.

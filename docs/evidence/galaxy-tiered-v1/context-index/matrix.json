@@ -1,0 +1,4 @@
+{
+  "raw_utf8": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s\n     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-ingest-api/b9e39bcbc0dba51f/out/edda_ingest_api-b9e39bcbc0dba51f)\n\nrunning 1 test\ntest market_context_index::tests::fixed_key_slots_preserve_unsigned_identity_and_uncertainty_matrix ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 73 filtered out; finished in 0.00s\n\n",
+  "raw_sha256": "6d743fb65715849efe29ec6de1b423a3f9960995372fc1a1d741d6ace8d148c2"
+}

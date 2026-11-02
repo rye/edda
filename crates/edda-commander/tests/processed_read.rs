@@ -140,6 +140,8 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	archive.tick_with_records(&mut db).await?;
 	let newer = archive.capture_processed_read_fence(&mut db).await?;
 	ensure!(newer.processed_through() == 3 && newer.same_authority(&fence));
+	ensure!(newer.at_prefix(2)? == fence && newer.at_prefix(0)? == zero);
+	ensure!(newer.at_prefix(4).is_err() && fence.at_prefix(3).is_err());
 	ensure!(
 		archive
 			.read_fenced_processed_page(&mut db, &fence, 0)

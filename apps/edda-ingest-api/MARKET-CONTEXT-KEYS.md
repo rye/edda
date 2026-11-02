@@ -74,7 +74,7 @@ Shared original journal authority remains within236990713146 bytes overall.
 | KEY-UNCERTAINTY | Known-ID/unknown-time and known-time/unknown-ID patterns match an independent expected matrix | Pure test |
 | KEY-FRAMING | Duplicate keys, malformed/unframed/multiple lines and record overflow cannot certify absence | Pure test |
 | KEY-EVENTS | Reviewed non-Market kinds distinguish enumeration from segment validity; unknown/complex identity remains uncertain | Pure test plus all six R30 regressions |
-| KEY-COMPLETE | Authority epochs/fences, complete page publication and all-match selection, negative metadata retention and allocation reservations | OPEN; no index/consumer exists |
+| KEY-COMPLETE | Authority epochs/fences, complete page publication and all-match selection, negative metadata retention and allocation reservations | Test-only bounded SQL-page index now exists; physical reservations, legacy adapter and production consumer remain OPEN |
 | KEY-LIFECYCLE | Receipt recovery, bounded scheduling, source revalidation, collector/API/file/backup integration | OPEN |
 
 Synthetic tests use at most64 records and2MiB total input; the largest negative

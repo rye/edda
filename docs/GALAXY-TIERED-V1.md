@@ -799,3 +799,28 @@ ingestion, and separately prove that an explicitly immediate FK remains immediat
 order assertions remain in the same fixture. It passed at 41,918,464 sampled
 allocated bytes; Clippy with warnings denied, formatting and diff checks passed.
 Evidence: import-market-r13.txt. Independent re-review is pending.
+
+## S3 and P4 integrated evidence
+
+S3 cf50c14 is integrated as a8ec79e. After directory exclusion proves all batch keys
+new and distinct, the index-only bulk path bypasses spatial lookups/locks, touching
+no chunk authority or membership. Retained/repeated paths keep their original
+locking/reconciliation. Four integrated storage tests passed, including committing
+new keys under a held existing detail-root lock and blocking/cancelling retained
+keys under that same exclusion. Sampled allocation was 101,384,192 bytes, not a
+peak estimate. Timings include complete ingest calls but exclude setup, adaptation,
+outer BEGIN/commit, readback, allocation sampling and rollback; no forecast is made.
+Evidence: storage-s3-integrated.txt.
+
+P4 d0de8e1 is integrated as 32751c9. `galaxy-ledger` implements the frozen explicit
+category/reservation and F-D-E accounting contract in WORKSTREAMS.md, reads metadata
+only, deduplicates inodes across all roots, accounts physical/SQL market allocation,
+WAL/tablespaces/temp/directories, and publishes bounded fresh charges atomically
+under a producer lock. Other writers need not honor that lock; this is not a
+coherent filesystem snapshot or quota. Unknown/unaccounted costs refuse publication.
+Nine integrated tests passed, including its owned PostgreSQL fixture. Synthetic
+F/D/query-temp measurements were 45,129,728 / 507,904 / 3,166,208 bytes; sampled
+cluster peak was 45,125,632 bytes. Clippy with warnings denied and formatting passed.
+Evidence: ledger-p4-integrated.txt. No actual source/history/live ledger was read or
+published. Operational inventory, continuous refresh, old admission integration,
+source importer and activation remain lead-owned work.

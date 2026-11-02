@@ -1588,3 +1588,13 @@ passes. The committed S9brief bounds synthetic/actual modes, one owned256MiB/240
 fixture, observed-only output and fixed scopes; actual10000-header measurement has
 NOT run. It cannot silently narrow the dump-wide decision or claim storage fit.
 All20 source inputs and0036–0040 remain unchanged. Independent review is next.
+
+R32 scoped PASS at2d583269a3fe1d32aeef83d17ba7e10e1a6bc65a closes the atomic
+reader and S9helper/resource-brief gates separately. Reviewer verified ancestry,
+8source/6log/20unchangedinput/5historicalmigration/twostablebinary hashes and the
+independent Python field seal, and ran all six exact prebuilt pure selections
+successfully. Frozen diff and before/after clean status passed. No independent
+compilation/PG/Clippy/fmt; their retained results remain lead evidence and binary
+identity is not compiler-to-commit attestation. No location/promotion or fullcommerce
+release follows. S9may now implement the bounded measurement, not claim its future
+results accepted. Actual retained report measurement and capacity remain unverified.

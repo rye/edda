@@ -246,28 +246,14 @@ pub(super) async fn read_boundary<F: Future<Output = Result<()>>>(
 		details.refresh_primary_star_class();
 		details.validate()?;
 	}
-	// No completion is fabricated by direct slice writes. Durable import receipts
-	// will supply independently verified coverage in the import integration stage.
+	let (index_coverage, detail_coverage) = coverage::load(&mut tx, k.world).await?;
 	let result = SystemRead {
 		key: k,
 		name,
 		position_ly,
 		details,
-		index_coverage: IndexCoverage {
-			status: CoverageStatus::Unknown,
-			artifact_sha256: None,
-			committed_records: 0,
-			unique_systems: None,
-			invalid_unlocated_records: 0,
-		},
-		detail_coverage: DetailCoverage {
-			status: CoverageStatus::Unknown,
-			region_id: 18,
-			classifier: CLASSIFIER.into(),
-			committed_records: 0,
-			unique_systems: None,
-			includes_retained_legacy_islands: false,
-		},
+		index_coverage,
+		detail_coverage,
 	};
 	tx.commit().await?;
 	Ok(Some(result))

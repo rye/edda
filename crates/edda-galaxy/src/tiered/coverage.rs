@@ -3,6 +3,10 @@ use super::import_protocol::{RunProgress, SourceRunBinding};
 use super::*;
 use sha2::{Digest, Sha256};
 
+#[path = "coverage_io.rs"]
+mod io;
+pub(super) use io::load;
+
 pub(super) const BINDING_SETTING: &str = "edda.galaxy_coverage_binding";
 
 #[derive(Debug, PartialEq, Eq)]

@@ -720,7 +720,7 @@ Transport/file lifecycle wiring remains outstanding.
 | Spatial cells/classifier | Pinned assets, boundary vectors, S1 depth20/size splits; verified preflight selected42,958,727 records | Classifier/count evidence demonstrated; uniqueness unverified |
 | Exactly one committed detail authority | Domain FKs/assertions and transitions | Bounded fixtures demonstrated |
 | Concurrency/rollback/cancellation | R7/S1–S4 and paused commodity lookup; actual CLI-token and task-abort importer proofs | Bounded fixtures demonstrated; retained conversion/catch-up pending |
-| Dump-wide index/regional coverage | Separate APIs/types and compiled durable-receipt projection | R24 correction under review; SQL/response integration pending; no live import claimed |
+| Dump-wide index/regional coverage | Reviewed receipt projection, S6 SQL loader and actual system/commodity/HTTP responses | Bounded end-to-end coverage demonstrated; integration review pending; no live import claimed |
 | Import checkpoints/duplicates/EOF | P5/P6 engine: seven resume boundaries, lost UNLOGGED scratch, all-witness gate, terminal repair, CRC/JSON/EOF refusal | Bounded engine demonstrated; real throughput and regional acceptance unverified |
 | One market lifecycle | M1/M2/M3 head/zero/empty/replay/age/auxiliary proofs | Backend/adapters demonstrated; transport/files pending |
 | Commander commodity entry point | Existing Rust façade and in-process HTTP | HTTP demonstrated; combined MCP equivalence pending |
@@ -1320,3 +1320,42 @@ allocated bytes, terminal repair2.36s/41,984,000 and restricted-role recovery1.4
 S6 still owes SQL corruption/snapshot/byte-limit/READ ONLY/restricted-role tests;
 lead owns runtime wiring and cross-entry-point validation. No live operation is
 authorized by this scoped gate.
+
+S6 delivered loader2c6a1f1 and proofs f63a1e2, integrated as be5846d and2f57022.
+It consumes the existing request transaction, validates isolation, bounds metadata
+by UTF-8 bytes, applies explicit/unambiguous world selection and shared receipt
+validation, and performs SELECT only. No schema or grants changed. Lead connected
+SystemRead and the commodity response's private page inside their existing owned
+transactions. The public Vec-returning commodity backend still uses that one
+resolver; it discards only the coverage metadata at its compatibility boundary.
+
+Combined validation passed six exact owned PostgreSQL fixtures, sequentially:
+S6 integrity/roles1.86s (41,910,272 allocated bytes), byte limits0.76s (41,689,088),
+actual request snapshots0.96s (41,951,232 sampled peak), source-to-facades1.67s
+(41,984,000 sampled peak), seven-boundary source recovery9.14s (134,422,528 sampled
+peak), and in-process HTTP4.18s (41,967,616 allocated bytes). New request fixtures
+use three/two synthetic source records; the existing resume fixture uses eight.
+Periodic bounds are not absolute transient peaks. No application server started.
+
+The system reader pauses after lookup while a real source-order transaction
+publishes changed details and progress: the old request sees old data/counts and
+the next sees new data/counts. The commodity proof observes its source writer
+waiting on MARKET, returns the old consistent page, then verifies the new page
+after the writer commits. The real bounded engine proves partial-prefix and
+complete-artifact metadata through typed and existing system/commodity facades.
+HTTP proves Unknown for unreceipted direct writes, then index-complete/details-
+partial metadata from controlled receipts through both commander and explicit
+centres. Controlled HTTP receipts are not claimed as source EOF evidence. Market
+coverage remains partial in every case; an indexed-only system gets no invented
+detail tree.
+
+Default galaxy library tests:40 passed,16 ignored. Those ignored cases are not
+counted as passed; named proofs above were selected explicitly. Strict galaxy and
+source-bin Clippy passed. API Clippy passed with only its two recorded baseline
+exclusions; formatting and diff checks passed. Provenance binds code, test binaries,
+commands and logs, and confirms all20 fingerprint inputs unchanged. The initial
+no-run build needed the existing tempfile3 dev dependency for the reused footprint
+helper; that build correction is recorded, not red/green behavior evidence. Only
+the lead's owned idle incremental cache was reclaimed; binaries and logs remain.
+Independent integrated coverage review remains required. Companion semantic/file
+lifecycle, retained conversion, coherent backup, capacity and cutover are unfinished.

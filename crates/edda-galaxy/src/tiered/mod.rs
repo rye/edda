@@ -47,5 +47,4 @@ pub(crate) async fn enabled(db: &mut PgConnection) -> Result<bool> {
 	}
 }
 
-#[cfg(test)]
 mod coverage;

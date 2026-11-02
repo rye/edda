@@ -219,11 +219,19 @@ async fn verify_final(db: &mut PgConnection, receipt: &Receipt, raw: &[Value]) -
 		world: World::Live,
 		address: SystemAddress::new(u64::MAX),
 	};
-	let details = tiered::read(db, key)
+	let read = tiered::read(db, key)
 		.await?
-		.context("retained source absent")?
-		.details
-		.context("selected details absent")?;
+		.context("retained source absent")?;
+	ensure!(
+		read.index_coverage.status == CoverageStatus::Partial
+			&& read.detail_coverage.status == CoverageStatus::Partial
+			&& read.index_coverage.committed_records == counters.index_committed_records
+			&& read.index_coverage.unique_systems == Some(counters.unique_index_systems)
+			&& read.detail_coverage.committed_records == counters.details_committed_records
+			&& read.detail_coverage.unique_systems == Some(counters.unique_detail_systems),
+		"refused source records lost partial query coverage"
+	);
+	let details = read.details.context("selected details absent")?;
 	ensure!(
 		details.metadata.population.as_ref().unwrap().value == 2,
 		"later conflicting population not retained"
@@ -1361,5 +1369,131 @@ async fn terminal_outcomes_body(pg: &IsolatedPostgres) -> Result<()> {
 		"valid terminal recovery failed after controlled metadata repair"
 	);
 	db.close().await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "exact engine-to-query coverage proof; 2 generated records/2 MiB; owned PG <=256 MiB/180 seconds"]
+async fn source_engine_query_facades_report_durable_coverage() -> Result<()> {
+	tokio::time::timeout(Duration::from_secs(180), async {
+		let mut pg = IsolatedPostgres::start().await?;
+		let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
+		let result = tokio::select! {
+			r = query_coverage_body(&pg) => r,
+			_ = monitor.violation() => Err(anyhow::anyhow!("fixture allocation bound")),
+		};
+		println!(
+			"{}",
+			json!({"proof":"source_query_coverage","cluster":monitor.summary()})
+		);
+		drop(monitor);
+		pg.stop().await?;
+		result
+	})
+	.await??;
+	Ok(())
+}
+async fn query_coverage_body(pg: &IsolatedPostgres) -> Result<()> {
+	let (database, mut owner) = fresh_db(pg).await?;
+	let raw = records();
+	let (_root, config) = fixture(&raw[..2])?;
+	ledger(pg, &config).await?;
+	let prefix = execute(
+		&mut owner,
+		&config,
+		Cancel::default(),
+		&Hooks {
+			stop_after: Some(1),
+			..Default::default()
+		},
+	)
+	.await?;
+	ensure!(
+		prefix.progress.accounting.scanned_records == 1,
+		"prefix boundary mismatch"
+	);
+	sqlx::raw_sql("CREATE ROLE fixture_coverage_query LOGIN")
+		.execute(&mut owner)
+		.await?;
+	tiered::grant_query_reader(&mut owner, "fixture_coverage_query").await?;
+	let mut query =
+		PgConnection::connect_with(&database.options().username("fixture_coverage_query")).await?;
+	let source_hash = Preflight::load(&config.report)?.sha;
+	for (scanned, status) in [(1, "partial"), (2, "complete_for_artifact")] {
+		if scanned == 2 {
+			ledger(pg, &config).await?;
+			let done = execute(&mut owner, &config, Cancel::default(), &Hooks::default()).await?;
+			ensure!(
+				done.progress.accounting.completed()?,
+				"fixture did not complete"
+			);
+		}
+		let charges = tiered::load_market_ledger(&config.ledger)?;
+		sqlx::query("SELECT set_config('edda.galaxy_layout','tiered-v1',false),set_config('edda.market_ledger',$1,false)")
+			.bind(serde_json::to_string(&charges)?).execute(&mut query).await?;
+		let expected_index = json!({"status":status,"artifact_sha256":source_hash,"committed_records":scanned,"unique_systems":scanned,"invalid_unlocated_records":0});
+		let expected_details = json!({"status":status,"region_id":18,"classifier":CLASSIFIER,"committed_records":1,"unique_systems":1,"includes_retained_legacy_islands":false});
+		let read = tiered::read(
+			&mut query,
+			SystemKey {
+				world: World::Live,
+				address: SystemAddress::new(u64::MAX),
+			},
+		)
+		.await?
+		.context("selected system absent")?;
+		ensure!(
+			serde_json::to_value(&read.index_coverage)? == expected_index
+				&& serde_json::to_value(&read.detail_coverage)? == expected_details,
+			"typed read disagrees with durable receipt"
+		);
+		let projected = edda_galaxy::read_system(&mut query, u64::MAX)
+			.await?
+			.context("existing system facade absent")?;
+		ensure!(
+			projected["index_coverage"] == expected_index
+				&& projected["detail_coverage"] == expected_details,
+			"system projection lost coverage"
+		);
+		let q = edda_galaxy::CommodityQuery {
+			commodity: "gold".into(),
+			center_ly: [0.; 3],
+			radius_ly: 10.,
+			limit: 5,
+			min_stock: 1,
+			max_age_seconds: None,
+			include_carriers: true,
+		};
+		let response = edda_galaxy::find_commodity(&mut query, &q).await?;
+		ensure!(
+			response["results"].as_array().is_some_and(|r| r.len() == 1),
+			"commodity head missing"
+		);
+		ensure!(
+			response["index_coverage"] == expected_index
+				&& response["detail_coverage"] == expected_details,
+			"commodity facade lost coverage"
+		);
+		ensure!(
+			response["coverage"] == "partial",
+			"complete index fabricated market completeness"
+		);
+	}
+	let outside = tiered::read(
+		&mut query,
+		SystemKey {
+			world: World::Live,
+			address: SystemAddress::new(0),
+		},
+	)
+	.await?
+	.context("outside index absent")?;
+	ensure!(
+		outside.details.is_none()
+			&& outside.index_coverage.status == CoverageStatus::CompleteForArtifact,
+		"index-only system lost coverage"
+	);
+	query.close().await?;
+	owner.close().await?;
 	Ok(())
 }

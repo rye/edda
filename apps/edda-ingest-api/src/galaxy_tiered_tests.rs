@@ -6,8 +6,10 @@ use axum::{
 };
 use edda_domain::CommanderId;
 use edda_events::Hub;
+use edda_galaxy_contract::*;
 use edda_journal_protocol::{JournalBatch, JournalRecord, event_id};
 use edda_test_support::IsolatedPostgres;
+use sha2::{Digest, Sha256};
 use sqlx::Connection;
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
@@ -119,6 +121,11 @@ async fn proof() -> anyhow::Result<()> {
 	assert_eq!(status, StatusCode::OK);
 	assert_eq!(value["results"][0]["system_name"], "Near");
 	assert_eq!(value["center_context"]["kind"], "last_confirmed_commander");
+	assert_eq!(value["index_coverage"]["status"], "unknown");
+	assert_eq!(value["index_coverage"]["unique_systems"], Value::Null);
+	// Controlled receipt fixture, not evidence of a real dump traversal. The
+	// dedicated source-engine proof separately verifies EOF and atomic publication.
+	install_index_complete_detail_refused_receipt(&mut owner).await?;
 	let (status, value) = call(
 		&router,
 		json!({"commodity":"Gold","center":[30,0,0],"limit":1}),
@@ -128,6 +135,20 @@ async fn proof() -> anyhow::Result<()> {
 	assert_eq!(status, StatusCode::OK);
 	assert_eq!(value["results"][0]["system_name"], "Far");
 	assert_eq!(value["results"][0]["commodity"]["buyPrice"], 100);
+	assert_eq!(value["index_coverage"]["status"], "complete_for_artifact");
+	assert_eq!(value["index_coverage"]["committed_records"], 2);
+	assert_eq!(value["detail_coverage"]["status"], "partial");
+	assert_eq!(value["detail_coverage"]["committed_records"], 0);
+	assert_eq!(value["coverage"], "partial");
+	let (status, commander) = call(
+		&router,
+		json!({"commodity":"gold","limit":1}),
+		"synthetic-reader-audience-token",
+	)
+	.await?;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(commander["index_coverage"], value["index_coverage"]);
+	assert_eq!(commander["detail_coverage"], value["detail_coverage"]);
 	assert_eq!(
 		call(
 			&router,
@@ -232,5 +253,67 @@ async fn proof() -> anyhow::Result<()> {
 	);
 	owner.close().await?;
 	pg.stop().await?;
+	Ok(())
+}
+
+async fn install_index_complete_detail_refused_receipt(
+	db: &mut sqlx::PgConnection,
+) -> anyhow::Result<()> {
+	let binding = edda_galaxy::tiered::import_protocol::SourceRunBinding {
+		source: ImportBinding {
+			artifact_sha256: "cd".repeat(32),
+			contract: VERSION.into(),
+			contract_fingerprint: contract_fingerprint()?,
+			parser: "strict-array-object-bytes-v2".into(),
+			classifier: CLASSIFIER.into(),
+			transformation: edda_galaxy::tiered::SPANSH_TRANSFORMATION.into(),
+			world: World::Live,
+			index_scope: Scope::DumpWide,
+			detail_scope: Scope::Region18,
+		},
+		stage_contract: edda_galaxy::tiered::import_protocol::VERSION.into(),
+		stage_fingerprint: edda_galaxy::tiered::import_protocol::fingerprint()?,
+		parser_sha256: format!(
+			"{:x}",
+			Sha256::digest(include_bytes!("../../edda-galaxy-sync/src/parser.rs"))
+		),
+		adapter_sha256: edda_galaxy::tiered::import_protocol::adapter_fingerprint()?,
+		artifact_bytes: 100,
+	};
+	binding.validate()?;
+	let accounting = Accounting {
+		scanned_records: 2,
+		selected_records: 2,
+		index_committed_records: 2,
+		unique_index_systems: 2,
+		failed_deferred_records: 2,
+		detail_failed_deferred_records: 2,
+		parser_eof: true,
+		decompressor_eof: true,
+		..Default::default()
+	};
+	edda_galaxy::tiered::source_outcomes::validate_committed(&accounting)?;
+	let progress = edda_galaxy::tiered::import_protocol::RunProgress {
+		accounting,
+		markets: edda_galaxy::tiered::import_protocol::MarketAccounting {
+			applied: 2,
+			..Default::default()
+		},
+	};
+	let key = semantic_hash(&binding)?;
+	let mut tx = db.begin().await?;
+	sqlx::query(
+		"INSERT INTO edda_galaxy_v1.import_run VALUES(decode($1,'hex'),$2,$3,2,true,true,false)",
+	)
+	.bind(&key)
+	.bind(serde_json::to_value(binding)?)
+	.bind(serde_json::to_value(progress)?)
+	.execute(&mut *tx)
+	.await?;
+	for (ordinal, address) in [(1, 42), (2, 43)] {
+		sqlx::query("INSERT INTO edda_galaxy_v1.import_deferred VALUES(decode($1,'hex'),$2,$3,decode(repeat('11',32),'hex'),NULL,'detail_rejected')")
+			.bind(&key).bind(ordinal as i64).bind(address.to_string()).execute(&mut *tx).await?;
+	}
+	tx.commit().await?;
 	Ok(())
 }

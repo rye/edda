@@ -88,3 +88,22 @@ the integrated SHA, exact source/report/checkpoint/ledger/database/scope, measur
 storage/throughput and forecasts, fresh affected-filesystem free space, bounded
 peak/reserves, recovery, cutover and rollback limits. Source retirement needs its
 own explicit approval after conversion and integrity verification.
+
+## Query coverage selection at cutover
+
+The query integration reads durable source-run receipts in the same
+snapshot as system details or commodity matches. With no explicit pin, exactly
+one supported run for the request world can supply coverage; zero or multiple
+runs produce Unknown. Table size, search hits and an arbitrary latest timestamp
+do not select a run. A complete artifact index still says nothing about complete
+market availability or a complete galaxy survey.
+
+At cutover the operator may set the approved source run's canonical binding hash
+as the query role's database-specific `edda.galaxy_coverage_binding` default. This
+is a separate operation from choosing `edda.galaxy_layout=tiered-v1`. Resolve the
+actual role/database/hash in the final operator package; no default is installed
+by the implementation. Existing pooled sessions need deliberate recycling through
+the user's application restart for changed role defaults to take effect. An
+invalid, missing or wrong-world explicit pin refuses the request; it never falls
+back to another import. Keep old receipts for recovery instead of deleting them
+to make selection appear unambiguous.

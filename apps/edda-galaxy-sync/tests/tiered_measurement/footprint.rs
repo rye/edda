@@ -124,15 +124,46 @@ impl Drop for Monitor {
 	}
 }
 pub async fn snapshot(db: &mut sqlx::PgConnection, pg: &IsolatedPostgres) -> Result<Value> {
-	let rows:Vec<(String,String,String)>=sqlx::query_as(
-		"WITH owned AS (SELECT c.oid,c.reltoastrelid,n.nspname||'.'||c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_galaxy_v1','edda_market') AND c.relkind IN ('r','S')),
+	snapshot_inner(db, pg, &["edda_galaxy_v1", "edda_market"], false).await
+}
+fn schema_scope(schemas: &[&str]) -> Result<()> {
+	ensure!(
+		!schemas.is_empty()
+			&& schemas.len() <= 3
+			&& schemas
+				.iter()
+				.all(|s| matches!(*s, "edda_galaxy_v1" | "edda_market" | "edda_cost"))
+			&& schemas.iter().copied().collect::<BTreeSet<_>>().len() == schemas.len(),
+		"unapproved or duplicate fixture schema scope"
+	);
+	Ok(())
+}
+/// Owned diagnostic fixtures only. The legacy snapshot's output remains unchanged;
+/// this opt-in mode additionally attributes every file object, including indexes.
+pub async fn snapshot_scoped(
+	db: &mut sqlx::PgConnection,
+	pg: &IsolatedPostgres,
+	schemas: &[&str],
+) -> Result<Value> {
+	snapshot_inner(db, pg, schemas, true).await
+}
+async fn snapshot_inner(
+	db: &mut sqlx::PgConnection,
+	pg: &IsolatedPostgres,
+	schemas: &[&str],
+	individual: bool,
+) -> Result<Value> {
+	schema_scope(schemas)?;
+	let rows:Vec<(String,String,String,String)>=sqlx::query_as(
+		"WITH owned AS (SELECT c.oid,c.reltoastrelid,n.nspname||'.'||c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname::text=ANY($1::text[]) AND c.relkind IN ('r','S')),
 		files AS (SELECT name,'heap_and_forks' component,oid FROM owned UNION ALL SELECT o.name,'indexes',i.indexrelid FROM owned o JOIN pg_index i ON i.indrelid=o.oid UNION ALL SELECT name,'toast_heap_and_forks',reltoastrelid FROM owned WHERE reltoastrelid<>0 UNION ALL SELECT o.name,'toast_indexes',i.indexrelid FROM owned o JOIN pg_index i ON i.indrelid=o.reltoastrelid)
-		SELECT name,component,pg_relation_filepath(oid) FROM files ORDER BY name,component")
-		.fetch_all(&mut *db).await?;
+		SELECT name,component,pg_relation_filepath(oid),oid::pg_catalog.regclass::text FROM files ORDER BY name,component")
+		.bind(schemas).fetch_all(&mut *db).await?;
 	let mut cache = BTreeMap::<PathBuf, Vec<(String, fs::Metadata)>>::new();
 	let mut totals = BTreeMap::<String, BTreeMap<String, u64>>::new();
+	let mut objects = BTreeMap::<String, Value>::new();
 	let mut seen = BTreeSet::new();
-	for (relation, component, relative) in rows {
+	for (relation, component, relative, object) in rows {
 		let relative = Path::new(&relative);
 		ensure!(
 			relative
@@ -160,6 +191,7 @@ pub async fn snapshot(db: &mut sqlx::PgConnection, pg: &IsolatedPostgres) -> Res
 		}
 		let stem = path.file_name().unwrap().to_str().unwrap();
 		let mut bytes = 0;
+		let mut forks = BTreeMap::<&str, u64>::new();
 		for (name, m) in &cache[&parent] {
 			if (name == stem
 				|| name
@@ -168,7 +200,33 @@ pub async fn snapshot(db: &mut sqlx::PgConnection, pg: &IsolatedPostgres) -> Res
 				&& seen.insert((m.dev(), m.ino()))
 			{
 				bytes += m.blocks() * 512;
+				if individual {
+					let tail = name.strip_prefix(stem).unwrap();
+					let fork = if tail.starts_with("_fsm") {
+						"fsm"
+					} else if tail.starts_with("_vm") {
+						"vm"
+					} else if tail.starts_with("_init") {
+						"init"
+					} else if tail.is_empty() || tail.starts_with('.') {
+						"main"
+					} else {
+						"other"
+					};
+					*forks.entry(fork).or_default() += m.blocks() * 512;
+				}
 			}
+		}
+		if individual {
+			ensure!(
+				objects
+					.insert(
+						object,
+						json!({"parent":relation,"component":component,"allocated_blocks_bytes":bytes,"fork_allocated_blocks_bytes":forks})
+					)
+					.is_none(),
+				"duplicate fixture file object"
+			);
 		}
 		*totals
 			.entry(relation)
@@ -176,16 +234,38 @@ pub async fn snapshot(db: &mut sqlx::PgConnection, pg: &IsolatedPostgres) -> Res
 			.entry(component)
 			.or_default() += bytes;
 	}
-	let fork_sizes:Vec<(String,i64)>=sqlx::query_as("SELECT n.nspname||'.'||c.relname,pg_total_relation_size(c.oid)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_galaxy_v1','edda_market') AND c.relkind IN ('r','S') ORDER BY 1").fetch_all(&mut *db).await?;
+	let fork_sizes:Vec<(String,i64)>=sqlx::query_as("SELECT n.nspname||'.'||c.relname,pg_total_relation_size(c.oid)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname::text=ANY($1::text[]) AND c.relkind IN ('r','S') ORDER BY 1").bind(schemas).fetch_all(&mut *db).await?;
 	let cluster = tree(pg.root(), true)?;
 	let wal = tree(&pg.data_dir().join("pg_wal"), false)?;
 	ensure!(
 		cluster.allocated <= CAP && cluster.logical <= CAP,
 		"fixture footprint exceeded"
 	);
-	Ok(
-		json!({"relation_allocated_blocks_bytes":totals,"pg_total_relation_fork_lengths":fork_sizes.into_iter().collect::<BTreeMap<_,_>>(),"cluster_allocated_bytes":cluster.allocated,"cluster_logical_bytes":cluster.logical,"wal_allocated_files_bytes":wal.allocated,"accounting":"512-byte inode blocks; inode dedup per snapshot; heap includes main/FSM/VM/init/segments, TOAST indexes separate; fork lengths are cross-checks, not added again"}),
-	)
+	let mut result = json!({"relation_allocated_blocks_bytes":totals,"pg_total_relation_fork_lengths":fork_sizes.into_iter().collect::<BTreeMap<_,_>>(),"cluster_allocated_bytes":cluster.allocated,"cluster_logical_bytes":cluster.logical,"wal_allocated_files_bytes":wal.allocated,"accounting":"512-byte inode blocks; inode dedup per snapshot; heap includes main/FSM/VM/init/segments, TOAST indexes separate; fork lengths are cross-checks, not added again"});
+	if individual {
+		result["relation_file_allocated_blocks_bytes"] = json!(objects);
+		result["fixture_schema_scope"] = json!(schemas);
+	}
+	Ok(result)
+}
+
+#[test]
+fn fixture_schema_scope_is_closed_and_unique() {
+	for allowed in [
+		&["edda_cost"][..],
+		&["edda_galaxy_v1", "edda_cost", "edda_market"],
+	] {
+		assert!(schema_scope(allowed).is_ok());
+	}
+	for denied in [
+		&[][..],
+		&["public"],
+		&["edda_cost", "edda_cost"],
+		&["edda_cost;DROP SCHEMA public"],
+		&["edda_cost", "edda_market", "edda_galaxy_v1", "public"],
+	] {
+		assert!(schema_scope(denied).is_err());
+	}
 }
 
 #[test]

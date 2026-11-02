@@ -1,0 +1,67 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-galaxy-sync",
+    "--test",
+    "tiered_directory_measurement",
+    "directory_measurement_synthetic_1000",
+    "--",
+    "--exact",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "exit": 0,
+  "seconds_including_cargo": 2.7697370829991996,
+  "raw_stdout_sha256": "3e7572fdb6dc3850cd3527c0c3558110132c78aabcec599dd57594e097fc49e6",
+  "raw_stdout_bytes": 15282,
+  "full_stdout_retained": false,
+  "policy": "Duplicate S9 synthetic aggregate retained as bounded summary/hash; original worker transcript remains in s9-directory/synthetic.txt. No source/report paths opened.",
+  "cleanup_confirmed": true,
+  "phases": [
+    {
+      "cumulative_sample_records": 100,
+      "identities": {
+        "coordinate_conflicts_with_prior_winner": 0,
+        "differing_repeated_inputs": 0,
+        "exact_input_replays": 0,
+        "name_conflicts_with_prior_winner": 0,
+        "repeated_occurrences": 0,
+        "unique_identities": 100
+      },
+      "sampled_monitor_so_far": {
+        "cap_bytes": 268435456,
+        "cluster_allocated_peak": 41861120,
+        "cluster_logical_peak": 41839436,
+        "enforcement": "periodic admission and cancellation; not an absolute quota or transient peak bound",
+        "sample_interval_ms": 20,
+        "samples": 9,
+        "wal_allocated_files_peak": 8388608
+      }
+    },
+    {
+      "cumulative_sample_records": 1000,
+      "identities": {
+        "coordinate_conflicts_with_prior_winner": 2,
+        "differing_repeated_inputs": 2,
+        "exact_input_replays": 1,
+        "name_conflicts_with_prior_winner": 2,
+        "repeated_occurrences": 3,
+        "unique_identities": 997
+      },
+      "sampled_monitor_so_far": {
+        "cap_bytes": 268435456,
+        "cluster_allocated_peak": 42926080,
+        "cluster_logical_peak": 42904396,
+        "enforcement": "periodic admission and cancellation; not an absolute quota or transient peak bound",
+        "sample_interval_ms": 20,
+        "samples": 41,
+        "wal_allocated_files_peak": 8388608
+      }
+    }
+  ],
+  "result_line": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 1.65s"
+}

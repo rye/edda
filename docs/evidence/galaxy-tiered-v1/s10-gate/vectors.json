@@ -1,0 +1,5 @@
+{
+  "raw_utf8": "   Compiling edda-galaxy-sync v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-galaxy-sync)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.25s\n     Running tests/physical_cost_contract.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy-sync/8695d503ee32b3a4/out/physical_cost_contract-8695d503ee32b3a4)\n\nrunning 1 test\ntest physical_cost_vectors_preserve_clocks_raw_witnesses_and_full_unsigned_ids ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\n\n",
+  "raw_sha256": "6c619b376596ea9a5d208333a4a0f3098d3cb308eaf85224314d1f1d64193bce",
+  "acceptance": true
+}

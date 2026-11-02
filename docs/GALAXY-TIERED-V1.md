@@ -1757,3 +1757,48 @@ compatibility. Existing evidence encoder/decoder, cube geometry and full-fact
 round trips must be reused; fresh per-index block, column-size and churn/WAL
 measurements plus Seen allocation are needed. No timestamp-interning assumption,
 reindex remedy, source rescan, forecast/fit or scope/budget change is adopted.
+
+
+R36 scoped PASS at84a72ec81190ba36a5dc7f724e8e1a864488e60e closes two bounded
+gates: test-only checked-page candidate enumeration, and at_prefix narrowing.
+Reviewer verified parent/ancestry,43 declared source/input hashes,10 wrapper/raw
+hashes, both stable binaries, unchanged20 SourceFP inputs and0036–0041, plus exact
+parent reconstruction after declared raw-reader additions. All12 authorized exact
+pure tests passed independently with binary hashes checked before/after. PG/build/
+Clippy/fmt remain inspected lead evidence, without compiler-to-SHA attestation.
+Clean inventories and diff passed. Physical reservations/scheduling/legacy adapter,
+immutable authenticated attempts/final agreement, receipt/files/transport/backup,
+capacity and cutover remain explicitly OPEN; no normalization follows.
+
+Lead prepared the S10 test-only helper/shared-fixture/assignment gate. An opt-in
+snapshot_scoped accepts only closed distinct subsets of v1/market/edda_cost and
+attributes actual table/index/TOAST files and main/FSM/VM/init/other fork blocks
+using the existing inode-deduplicated walk. Individual and grouped bytes partition
+the SAME allocation, not additional charges. Existing snapshot keeps its default
+scope/output. Three focused pure tests pass (fixture clocks/full-u64/raw witnesses,
+closed schemas, hardlink/no-follow accounting). One owned1000-row helper proof
+passes0.77s, sampled41672704 allocated bytes, validating index attribution, grouped/
+object/fork equality, default-equivalent output and schema refusal. Existing S9
+synthetic1000 proof rerun passes1.65s/997identities/1replay/2conflicts, every distinct
+readback; sampled42926080 bytes. Both sequential256MiB20ms fixtures cleaned up.
+Strict helper/S9-target Clippy, fmt and diff pass. No actual report/source read.
+
+The shared fixture's first draft wrongly treated fresh explicit year1 as the old
+retained synthetic missing-time sentinel. Existing canonical/source contracts
+support explicit years0001–9999; corrected only the fixture expectation/label.
+Failure is retained as a diagnostic with no immutable initial snapshot/red claim.
+The fixture now binds original spellings, independent nanosecond clocks, null
+clocks, precision-sensitive coordinate tokens, full raw hashes and equivalent
+support in all worlds. This changes neither adapters nor frozen canonical semantics.
+
+S10-PHYSICAL-DIAGNOSTICS.md freezes independent compact-key and fused-heap models,
+synthetic900 initial+100 update observations, Seen persistence control, unchanged
+private encoder/merge/reader and exact bounds. A deliberate owner-only diagnostic
+READ-view adapter reuses the existing decoder in separate owned databases; those
+databases MUST fail normal shape audit and are never writable compatibility or
+activation targets. Test wiring is a grandchild of an existing test module, so
+runtime storage/lib/binding inputs need no change. No alternative DDL has run.
+All20 SourceFP inputs, retained-binding inputs and0036–0041 are unchanged. Gate
+evidence18994 bytes stays below24KiB; future worker output<=40KiB keeps combined
+cost evidence<=64KiB. Independent gate review is next. This permits no production
+physical adoption, scope/ceiling change, source rescan, forecast/fit or live load.

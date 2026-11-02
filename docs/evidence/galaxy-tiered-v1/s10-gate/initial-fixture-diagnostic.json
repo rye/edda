@@ -1,0 +1,5 @@
+{
+  "raw_utf8": "   Compiling edda-galaxy-sync v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-galaxy-sync)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.52s\n     Running tests/physical_cost_contract.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy-sync/8695d503ee32b3a4/out/physical_cost_contract-8695d503ee32b3a4)\n\nrunning 1 test\nError: Condition failed: `json!(evidence.name.observed_at) == vector[\"expected\"][\"name_observed_at\"] &&\njson!(evidence.position.observed_at) ==\nvector[\"expected\"][\"position_observed_at\"]`\ntest physical_cost_vectors_preserve_clocks_raw_witnesses_and_full_unsigned_ids ... FAILED\n\nfailures:\n\nfailures:\n    physical_cost_vectors_preserve_clocks_raw_witnesses_and_full_unsigned_ids\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `-p edda-galaxy-sync --test physical_cost_contract`\n",
+  "raw_sha256": "a5674b860bafe985432fbb4248e90a4fc65ed0d64f3c31484127550bb6313849",
+  "acceptance": false
+}

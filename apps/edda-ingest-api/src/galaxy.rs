@@ -118,17 +118,9 @@ async fn set_ledger(
 	path: std::path::PathBuf,
 ) -> Result<(), sqlx::Error> {
 	let text = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
-		use std::io::Read;
-		let file = std::fs::File::open(path)?;
-		anyhow::ensure!(
-			file.metadata()?.is_file(),
-			"market ledger must be a regular file"
-		);
-		let mut text = String::new();
-		file.take(65537).read_to_string(&mut text)?;
-		anyhow::ensure!(text.len() <= 65536, "market ledger exceeds 64 KiB");
-		serde_json::from_str::<edda_galaxy::tiered::markets::VerifiedCharges>(&text)?;
-		Ok(text)
+		Ok(serde_json::to_string(
+			&edda_galaxy::tiered::load_market_ledger(&path)?,
+		)?)
 	})
 	.await
 	.map_err(|_| sqlx::Error::Protocol("market ledger read unavailable".into()))?

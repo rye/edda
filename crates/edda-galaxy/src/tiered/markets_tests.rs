@@ -503,7 +503,7 @@ async fn m2_proof(
 		.fetch_one(&mut *db)
 		.await?;
 	let numeric: Value = serde_json::from_str(
-		r#"{"exponent":1e+40,"precision":0.123456789012345678901234567890123456789,"nested":[-4.2e-81,{"encoding":"source-json-v1","value":9.998877665544332211e+19}]}"#,
+		r#"{"ordinary_decimal":0.000007,"exponent":1e+40,"precision":0.123456789012345678901234567890123456789,"nested":[-4.2e-81,{"encoding":"source-json-v1","value":9.998877665544332211e+19}]}"#,
 	)?;
 	let mut commodity = common::observation(f, &f["cases"][0]["newer"])?;
 	commodity.snapshot.observed_at = Some(timestamp(&now, -3600));

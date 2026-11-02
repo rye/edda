@@ -1,0 +1,17 @@
+Command: cargo clippy --offline -p edda-galaxy --all-targets -- -D warnings
+    Checking edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.82s
+Command: cargo clippy --offline -p edda-galaxy-sync --bin galaxy-import-v1 -- -D warnings
+    Checking tower-http v0.6.11
+    Checking sqlx-postgres v0.8.6
+    Checking uuid v1.29.0
+    Checking rusqlite v0.32.1
+    Checking zeromq v0.6.0
+    Checking reqwest v0.12.28
+    Checking sqlx v0.8.6
+    Checking edda-pg-session v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-pg-session)
+    Checking edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Checking edda-galaxy-sync v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-galaxy-sync)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.21s
+Command: cargo fmt --all -- --check
+Command: git diff --check

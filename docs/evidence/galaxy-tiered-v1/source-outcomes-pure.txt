@@ -1,0 +1,10 @@
+Command: cargo test --offline -p edda-galaxy --lib tiered::source_outcomes::tests::
+Build: isolated lead target/build outputs
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.06s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/55536f5b18c7b74b/out/edda_galaxy-55536f5b18c7b74b)
+
+running 2 tests
+test tiered::source_outcomes::tests::generic_staging_stays_valid_but_is_not_a_combined_source_prefix ... ok
+test tiered::source_outcomes::tests::every_shared_source_prefix_conserves_outcomes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.00s

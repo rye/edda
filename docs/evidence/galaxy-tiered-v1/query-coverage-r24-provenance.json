@@ -1,0 +1,40 @@
+{
+  "base_commit": "5bf91d4a78a260ff6d74e7776d4f9b335a9a8b2d",
+  "red_source_sha256": "39a74e7a62946f828a61cdaabcf0737c2c40c0a5dfc5a7fbaece801388d21ccd",
+  "fixed_test_sha256": "e7e7bbf3fff30c87a3942d5f1635a964a0ea76923338dd40f00dc506f18e5c0d",
+  "red_test_delta_utf8": "diff --git a/crates/edda-galaxy/src/tiered/coverage_contract_tests.rs b/crates/edda-galaxy/src/tiered/coverage_contract_tests.rs\nindex 2ada9f8..2b23f46 100644\n--- a/crates/edda-galaxy/src/tiered/coverage_contract_tests.rs\n+++ b/crates/edda-galaxy/src/tiered/coverage_contract_tests.rs\n@@ -145,3 +145,71 @@ fn unknown_is_not_a_measured_zero_or_an_inferred_scope() -> Result<()> {\n \t}\n \tOk(())\n }\n+\n+#[test]\n+fn combined_source_outcomes_cannot_be_missing_excess_or_misattributed() -> Result<()> {\n+\tlet complete: Accounting = serde_json::from_value(cases()[\"cases\"][1][\"accounting\"].clone())?;\n+\tlet mut cases = Vec::new();\n+\tlet mut a = complete.clone();\n+\ta.failed_deferred_records = 1;\n+\ta.index_failed_deferred_records = 1;\n+\tcases.push((\"excess index\", a));\n+\tlet mut a = complete.clone();\n+\ta.index_committed_records = 1;\n+\ta.unique_index_systems = 1;\n+\tcases.push((\"missing index\", a));\n+\tlet mut a = complete.clone();\n+\ta.failed_deferred_records = 1;\n+\ta.detail_failed_deferred_records = 1;\n+\tcases.push((\"excess details\", a));\n+\tlet mut a = complete.clone();\n+\ta.details_committed_records = 0;\n+\ta.unique_detail_systems = 0;\n+\tcases.push((\"missing details\", a));\n+\tlet mut a = complete.clone();\n+\ta.selected_records = 2;\n+\ta.outside_records = 0;\n+\ta.index_committed_records = 1;\n+\ta.unique_index_systems = 1;\n+\ta.failed_deferred_records = 2;\n+\ta.index_failed_deferred_records = 1;\n+\ta.detail_failed_deferred_records = 1;\n+\tcases.push((\"unselected-only failure without unselected record\", a));\n+\tlet mut a = complete.clone();\n+\ta.scanned_records = 3;\n+\ta.selected_records = 2;\n+\ta.outside_records = 0;\n+\ta.invalid_unlocated_records = 1;\n+\ta.details_committed_records = 0;\n+\ta.unique_detail_systems = 0;\n+\ta.failed_deferred_records = 2;\n+\ta.index_failed_deferred_records = 1;\n+\ta.detail_failed_deferred_records = 2;\n+\tcases.push((\"unlocated refusal attributed to selected record\", a));\n+\tlet mut a = complete;\n+\ta.selected_records = 2;\n+\ta.outside_records = 0;\n+\ta.index_committed_records = 0;\n+\ta.unique_index_systems = 0;\n+\ta.details_committed_records = 0;\n+\ta.unique_detail_systems = 0;\n+\ta.failed_deferred_records = 2;\n+\ta.index_failed_deferred_records = 2;\n+\ta.detail_failed_deferred_records = 2;\n+\ta.duplicate_records = 2;\n+\tcases.push((\"no first known identity before duplicate\", a));\n+\tlet mut accepted = Vec::new();\n+\tfor (name, a) in cases {\n+\t\ta.validate()?; // These are valid generic staged accounting, not full runs.\n+\t\tlet r = receipt(a)?; // Matching EOF/complete columns and witness counts.\n+\t\tif project(&r, World::Live, false).is_ok() {\n+\t\t\taccepted.push(name);\n+\t\t}\n+\t}\n+\tprintln!(\"infeasible combined outcomes accepted: {accepted:?}\");\n+\tensure!(\n+\t\taccepted.is_empty(),\n+\t\t\"infeasible source outcome accounting reached coverage projection\"\n+\t);\n+\tOk(())\n+}\n",
+  "unchanged_fingerprint_input_sha256": {
+    "crates/edda-galaxy/src/tiered/import_protocol.rs": "8dcf96e6d2323d86504e08342b2eacd0c1e1ab39909068154325c998ec49839a",
+    "crates/edda-galaxy/src/tiered/import_batch.rs": "8cc0a228d4f72816e02ce2e8a24f1b09ff3e5583a1bae22b83a327ceb13200c9",
+    "crates/edda-galaxy/src/tiered/adapter.rs": "52675c73f338f2a6408d63223883c6d60184ca3e0c1e62558637c4f76fe6f989",
+    "crates/edda-galaxy/src/tiered/merge.rs": "f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0",
+    "crates/edda-galaxy/src/tiered/codec.rs": "a418ffcf69d0945e2ca812ee243a121602419f720efc4a2a013d83e7dcbb22e9",
+    "crates/edda-galaxy/src/tiered/market_adapters.rs": "069b631f27857ec39dc901ff7585bcf052dfa82a01c1d67b9cedcacc013f3ec1",
+    "crates/edda-galaxy-contract/sql/import_recovery.sql": "6bfd7a1a4a107d077dadac9c2b7d8a250309ee6ed6a4592f3c67c77ec9a24169",
+    "crates/edda-galaxy-contract/IMPORT-RECOVERY.md": "057278d5ecf1873cce0e06014bc002c081574acb15f09df58801ea701271343d",
+    "crates/edda-galaxy-contract/src/lib.rs": "b5064a39a60a46de143239a8bc149a84a2f5c4b3cec5354629227676f8014add",
+    "crates/edda-galaxy-contract/src/canonical.rs": "9e7aaaf26fd26b37d4014a4327e5c62d7bf89cb5ff4c39001657e79535e9ca7d",
+    "crates/edda-galaxy-contract/src/interfaces.rs": "2d476710d358147f4206d9dc2d0f6fff081f4d66960d24540777d1c1af14f5a3",
+    "crates/edda-galaxy-contract/src/market.rs": "55acf41c68988f5fe9eaceb7653e4b28b8ebf04ae554718c085a69c0928c8057",
+    "crates/edda-galaxy-contract/src/envelope.rs": "cd6fe7481d517e284fc0002c4ce4edfc624659bda3c039e63d8475155588998f",
+    "crates/edda-galaxy-contract/src/region.rs": "26da56ce6f4663c2ce1b5cb49af45022b83f1f1b952936837dcde0160074e8c7",
+    "crates/edda-galaxy-contract/sql/details.sql": "851d478bfc89b06d6a6f00438f53e67139f503b35daac5a898da0cfc6128cf38",
+    "crates/edda-galaxy-contract/sql/markets.sql": "d16e5471b506f8987ecd0edae69fd9ab8e1617fb86ef8a39226e9e36c8bfde0b",
+    "crates/edda-galaxy-contract/CONTRACT.md": "b40aaf93c5405fdffcec9c1d5f067d6e7d9e60051476a49616fe685bcfc5e750",
+    "crates/edda-galaxy-contract/SOURCE-MAPPINGS.md": "5df3177fc29bb9750a8b765b3b9a9d14b9621eed46425f3e84bb892af4fdf8b5",
+    "apps/edda-galaxy-sync/src/parser.rs": "b0bbce8795f1a890afd30cef1e9fa003144f1ce76c9c6950fc51b2cf91f29e75",
+    "assets/elite-dangerous-region-map/RegionMapData.json": "600906fb444782b8c721bb0583e5c9c58ef1d589081263c9aa1386befd1f3fb5"
+  },
+  "red_exit": 101,
+  "red_cases_accepted": 7,
+  "green_source_sha256": "42ceceebbdf58b939a596aeacd839e6af417776e2d7caebf7ed459cd42c2fc2e",
+  "green_test_sha256": "c9aac043efd0c61d30fd796a0d108dd84a03db9ed9daa2e1ce1c43132a700e34",
+  "shared_validator_sha256": "b88566c8e7a8104bc22af82caf83e53bf377cb1770cb7df7afa15e6714ecb062",
+  "green_coverage_tests": 6,
+  "shared_validator_tests": 2,
+  "build_environment": {
+    "CARGO_TARGET_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/target",
+    "CARGO_BUILD_BUILD_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/build"
+  },
+  "green_exit": 0
+}

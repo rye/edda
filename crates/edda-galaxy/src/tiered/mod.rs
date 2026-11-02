@@ -5,11 +5,14 @@ use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 mod access;
+mod allocation_ledger;
+pub use allocation_ledger::load_market_ledger;
 mod adapter;
-pub use access::grant_query_reader;
+pub use access::{audit_import_writer, grant_import_writer, grant_query_reader};
 mod codec;
 pub mod import_protocol;
 mod market_adapters;
+pub mod source_outcomes;
 pub use market_adapters::{companion_market, eddn_market};
 pub mod markets;
 mod merge;
@@ -43,3 +46,6 @@ pub(crate) async fn enabled(db: &mut PgConnection) -> Result<bool> {
 		_ => anyhow::bail!("unsupported galaxy layout"),
 	}
 }
+
+#[cfg(test)]
+mod coverage;

@@ -717,18 +717,18 @@ Transport/file lifecycle wiring remains outstanding.
 | Requirement | Current evidence | Status / remaining work |
 | --- | --- | --- |
 | Identity/world/fields/extensions/provenance | Shared fixtures, R5–R7, exact first reads and alias permutations | Bounded slice demonstrated; full-source shapes unverified |
-| Spatial cells/classifier | Pinned assets, boundary vectors, S1 depth20/size splits | Synthetic proof; actual region counts pending |
+| Spatial cells/classifier | Pinned assets, boundary vectors, S1 depth20/size splits; verified preflight selected42,958,727 records | Classifier/count evidence demonstrated; uniqueness unverified |
 | Exactly one committed detail authority | Domain FKs/assertions and transitions | Bounded fixtures demonstrated |
-| Concurrency/rollback/cancellation | R7/S1/S2 and paused commodity lookup | Bounded fixtures demonstrated; importer/conversion races pending |
-| Dump-wide index/regional coverage | Separate APIs/types | Primitives implemented; no completed import claimed |
-| Import checkpoints/duplicates/EOF | Typed outer checkpoint and parser proofs | Actual importer and UNLOGGED recovery outstanding |
+| Concurrency/rollback/cancellation | R7/S1–S4 and paused commodity lookup; actual CLI-token and task-abort importer proofs | Bounded fixtures demonstrated; retained conversion/catch-up pending |
+| Dump-wide index/regional coverage | Separate APIs/types and compiled durable-receipt projection | R24 correction under review; SQL/response integration pending; no live import claimed |
+| Import checkpoints/duplicates/EOF | P5/P6 engine: seven resume boundaries, lost UNLOGGED scratch, all-witness gate, terminal repair, CRC/JSON/EOF refusal | Bounded engine demonstrated; real throughput and regional acceptance unverified |
 | One market lifecycle | M1/M2/M3 head/zero/empty/replay/age/auxiliary proofs | Backend/adapters demonstrated; transport/files pending |
 | Commander commodity entry point | Existing Rust façade and in-process HTTP | HTTP demonstrated; combined MCP equivalence pending |
 | Retained facts/unchanged EDDN admission | Overlay reads/inspector regression | Bounded reads demonstrated; conversion/catch-up pending |
-| Migration/drift/grants | Fault/shape and restricted-role proofs | Fixtures demonstrated; no live cutover |
+| Migration/drift/grants | Fault/shape and restricted query/source-role proofs; R11/R19/R20 security refusals | Fixtures demonstrated; no live grant provisioning or cutover |
 | Backup/restore/rollback after new writes | Design and historical inventory | Implementation unverified |
-| Full-source accounting/uniqueness | One preflight running; old receipts labeled | EOF pending; uniqueness unverified by preflight |
-| Capacity/fixed ceilings | Synthetic relations/TOAST/index/WAL measurements | No representative fit yet; complete ledger integration pending |
+| Full-source accounting/uniqueness | Verified read-only EOF/SHA/CRC:203,339,502 scanned,42,958,727 selected records | One pass complete; uniqueness remains unverified; no SQL ingestion |
+| Capacity/fixed ceilings | Synthetic measurements plus bounded identified real headers/details; shared ledger/consumer proofs | Sparse samples do not establish full fit; production inventory and capacity/load proposal pending |
 | Regional/live-load acceptance | None | Not passed; measured approval package due |
 | Source retirement | None | Separate explicit approval required |
 
@@ -1019,3 +1019,304 @@ The cancellation portion of the existing transaction proof uses older manual-loc
 detail composition; it is not exact-sequence cancellation evidence. P5 must add
 that proof and the pending all-refused-batch test. The focused correction was sent
 to P5 and its composition gate released. No full V1/load/activation approval follows.
+
+
+P5 terminal-publication clarification accepted by lead: exact-binding verified
+terminal DB progress can repair a lagging/missing bounded file receipt without
+source payload reads, scratch rebuild, canonical/market/DB-progress changes or
+append. Both EOF flags and consistent columns/accounting are required; an ahead or
+conflicting file still refuses. Partial EOF runs remain partial. The normative
+brief/recovery extension now require this path and a final-commit/file fault test;
+the worker's runtime proof remains pending until supplied.
+
+
+The lead added a shared bounded ledger reader and read-only audit for terminal
+receipt repair. It reuses the full existing allocation/freshness policy without
+calling a write savepoint or bypassing capacity. An isolated-build owned fixture
+passed the audit in a READ ONLY transaction and proved clock equality before and
+after, then retained the existing fresh-system atomicity/constraint/cancellation
+checks (41,984,000 allocated-byte sample). Its bounded strict wire unit test passed.
+Evidence: terminal-ledger-{readonly,wire}.txt. This helper does not activate the
+in-progress optional legacy ledger binding or complete operational inventory.
+
+
+## Integrated bounded engine and adversarial storage work
+
+P5 7c15a708 is integrated as bad1d67: six new command/engine files only, no parser,
+queue, schema, contract or codec changes from the worker. Required dispatch and
+contract ancestors were verified. Worker reports exact owned resume (8.32 s;
+134,782,976 sampled allocated bytes), atomic/cancellation (5.64 s; 151,781,376) and
+terminal READ ONLY/no-source-read (2.51 s; 41,984,000) proofs, each <=256 MiB/240 s,
+plus three focused pure tests, CLI help and Clippy. These reports await combined
+lead validation with the decoder correction. The initial broad unit selection ran
+an inherited generated 10,050-header fixture outside P5's 64-record bound; no real
+data was touched and its peak was unmeasured. It is recorded as a deviation, not
+P5 acceptance; subsequent P5 selections were exact. Initial terminal setup also
+correctly failed the auditor's idle boundary; its final proof uses session-default
+READ ONLY. The importer requires role permission to suppress source-derived SQL
+error/statement logging; provisioning remains lead-owned and unexecuted.
+
+S4 ac3f6cb is integrated as 9ca65e0, with its exact cfg(test) module wiring added
+by lead. Worker evidence records an actual 1,025-member split from unpacked state,
+all-member/FK/bounds checks, precise first reads of nested shared fixtures, stale/
+repeated moves, RR membership/detail snapshot barriers and cancellation/rollback.
+The named proof passed 85.50 s, sampled 115,261,440 allocated bytes, cleaned only its
+owned cluster. No runtime change was needed. Its recorded worker evidence is
+s4-source-adversarial.txt and s4-source-adversarial-provenance.md. This is not a
+capacity or activation claim. Combined validation remains lead-owned.
+
+
+## Verified full-source preflight and integrated numeric correction
+
+The single read-only full pass completed with parser, gzip/CRC, compressed EOF,
+SHA/length and final descriptor/path identity verified. It scanned 203,339,502
+records: 42,958,727 region-18 selected, 160,380,775 outside (four unclassified),
+zero invalid/unlocated. All records passed the narrow directory projection;
+uniqueness is unverified. Selected original object bytes: 178,139,388,200;
+compressed source: 118,495,356,573; decoded stream: 620,172,171,272 bytes.
+Elapsed time was 10,756,185 ms. This publishes no database coverage.
+
+The source's two hardlinks still share dev/inode 16777233/130839277 and are charged
+once (118,495,358,976 allocated bytes). The bounded report is 3,453,192 bytes,
+SHA-256 a0f58abe2382834f083eea6147ea3df2f74b1049f9e4814e748273d281cfa0aa.
+It is deliberately preserved under ignored .edda/tiered-v1/preflight-5e9bc46.json,
+hardlinked to its temporary report; it was not copied into the original checkout.
+The tracked preflight-verified-summary.json contains aggregates and identity only.
+The frozen progress log stopped at its 32-entry limit and is not final accounting.
+
+The first bounded report-driven physical proof found a real canonical-hash defect:
+serde_json's in-memory typed deserializer can turn Value number 0.000007 into 7e-6.
+The source-json-v1 physical string was correct; the final typed conversion changed
+its spelling. The focused decoder now reconstructs typed records through bounded
+JSON bytes, preserving arbitrary-precision source Values. Detail and market paths
+share it. Physical format, source mapping and hash rules are unchanged. Pure and
+owned-market red/green proofs are retained, with an input-to-first-read assertion.
+
+After correction, the owned report-mode measurement passed in 138.71 s: 1,000
+hash-ranked narrow headers and all 128 retained regional raw samples, first reads
+plus unpack/pack/unpack equality. Sampled cluster allocation was 55,951,360 bytes;
+allocated WAL files peaked at 14,680,064. The 256 MiB checks are periodic, not an
+absolute quota or guaranteed transient peak. The 128 samples contain no commerce.
+Their fixed-size slots excluded 156,699 larger records representing 32,458,741,075
+selected source bytes. They do not characterize those systems or market capacity.
+The detailed measurement and failed diagnostic are retained under preflight-physical-*.
+
+Capacity is still unverified. Directory relations grew 499,712 allocated bytes
+between 100 and 1,000 sampled headers. A purely illustrative all-unique linear
+extension is about 112.9 GB for 203,339,502 records; adding the retained source and
+20 GiB margin already exceeds the fixed ceiling before details/queues/WAL. This is
+not an accepted forecast: uniqueness, page density and scale behavior remain
+unmeasured. It prevents a fit claim from this small proof. No second source scan,
+conversion, live load, source deletion or altered index scope is authorized here.
+
+The integrated source engine's exact owned proofs pass with the decoder correction:
+resume/witness gates 9.60 s (134,545,408 sampled allocated bytes), exact-sequence
+atomic cancellation 6.73 s (151,781,376), terminal READ ONLY/no-source-read repair
+2.66 s (41,984,000). All use generated <=64-record, <=2 MiB streams, one owned
+cluster at a time, 256 MiB periodic bounds and 240 s timeout. The HTTP in-process
+proof also passed in 4.01 s (41,934,848 allocated bytes), including ledger refresh/
+expiry, commander/explicit-centre equivalence and external-schema definer refusal.
+No application server was launched. Isolated lead build outputs prevent reuse of
+another checkout's uncommitted crate metadata. Galaxy and sync Clippy passed with
+warnings denied; independent review and remaining V1 acceptance are still required.
+
+
+## Optional shared-ledger integration and combined proofs
+
+Legacy sync roots can explicitly bind the shared measured ledger. Default legacy
+configuration is unchanged. Bound roots require fresh full F-D-E admission instead
+of adding the old partial filesystem/SQL sum, preserve stricter operator margins,
+and refuse missing/malformed/unknown/expired/over-cap input. Capture requires its
+DB and expires its prior admission while background refresh is pending. The two
+pure strict-binding/timer tests pass; the exact owned PostgreSQL consumer proof
+passes in 2.88 s (41,652,224 allocated bytes), including refresh/expiry, marker
+loss, no double counting and unchanged market clock. The in-process HTTP proof
+passes with the shared loader. No root was bound operationally. See
+GALAXY-TIERED-V1-OPERATIONS.md for command, enforcement and residual risks.
+
+The first shared-cache Clippy attempt failed because concurrent checkout output
+metadata omitted newly integrated exports. That failure is retained as
+ledger-consumer-clippy.txt and is not a passed check. Dedicated lead target/build
+directories resolve the collision; final sync and galaxy Clippy pass with warnings
+denied. API Clippy passes with only its previously recorded baseline exclusions
+collapsible_if and drain_collect. Formatting and owned code diff checks pass.
+
+The combined S4 fixture also passed after the numeric decoder correction: 81.04 s,
+1,025 retained systems, sampled allocation 115,310,592 bytes. It exercises the real
+split, first-read nested witnesses, stale/repeated moves, snapshot barriers,
+cancellation and atomic commerce/checkpoint rollback. s4-source-adversarial-integrated.txt
+records the isolated-build execution. Full V1/capacity acceptance remains pending.
+
+
+R18 reviewed exact 3b3e018028f813b9c41c6c2b774ce89548f4c847 and found one P2:
+the CLI signal path only sets Cancel, while a blocked SQL batch and EOF publication
+can continue. Existing task-abort evidence does not exercise that token. Lead
+accepts the finding and dispatches focused P6 in the same source worker checkout;
+original cancellation semantics are unchanged. R18 otherwise found no blocker in
+numeric fidelity, resume/witness/integrity/terminal paths or shared ledger consumers.
+Review was immutable inspection only, no builds/tests/fixtures/source access. Full
+source-engine release is held pending token-path correction and independent review.
+
+
+## R18 correction and source role preparation
+
+P6 e59e0940 integrates as f75f3ae. Actual CLI cancellation now races only the
+invocation's dedicated connection establishment/SQL future, drops its reader and
+hard-closes that socket without queuing cleanup SQL behind a blocked statement.
+Checks surround batch/EOF/terminal publication; commit-won progress remains DB
+authority for recovery. Reader teardown has a separate private stop token so an
+ordinary failure retains its cause. The exact named token proof passes in the
+lead isolated build: 3.15 s, sampled allocation 71,843,840 bytes. It keeps MARKET
+held until after client cancellation returns, preserves ordinal3 and then proves
+idempotent resume. Server-side disconnect/session-lock cleanup may wait for the
+blocked statement to unwind; no backend cancellation/other-process action occurs.
+The worker reported a meaningful pre-fix red, but retained no log or immutable
+pre-fix source/test hashes; it is a worker report, not a preserved red transcript.
+The lead's green transcript is source-engine-token-integrated.txt. Independent
+re-review remains required; prior task-abort proofs are not relabeled token tests.
+
+Lead-owned ACCESS.md and compiled grant/audit helpers prepare a dedicated source
+writer without superuser on PostgreSQL15+. An actual restricted fixture connection
+successfully suppresses source SQL logging, audits schemas, writes a fresh combined
+source/market transaction and reads it. Private/outside columns, migration and
+conversion writes, CREATE, role membership, external definer execution, dangerous
+parameter grants and delegation refuse. The final owned fixture passes 0.76 s,
+42,008,576 sampled allocated bytes; repeated grants preserve structural audit.
+No actual role/grant/server was changed. Public query credentials are not reused.
+Operator commands are documented separately; source capacity/activation remain open.
+
+
+The actual P5/P6 engine also passes under that dedicated restricted role, beyond
+isolated backend grant checks. The exact source_engine_restricted_role_resume_and_terminal
+proof writes a three-record prefix, loses only rebuildable scratch, resumes to the
+shared eight-record accounting and first-read provenance expectations, then repairs
+a terminal receipt with session-default READ ONLY. It passes 1.42 s, sampled
+42,057,728 allocated bytes with 256 MiB/240 s bounds; no owner bypass is used by
+the engine connection. Owner access only provisions the fixture and verifies data.
+
+
+R19 reviewed428eebd and accepted the R18 cancellation correction within scope.
+It found two P2s in source grants: column-level writes bypassed the protected
+migration/conversion check, and database CREATE bypassed schema CREATE checks.
+Lead accepts both. The same new regression fails before the fix (all22 capability
+checks accepted) and passes after it (all22 refused), including real restricted
+UPDATE and CREATE SCHEMA demonstrations in the owned fixture. Protected checks
+now include INSERT/UPDATE/REFERENCES at column level on all three relations;
+database CREATE includes effective PUBLIC grants. Evidence and immutable hashes
+are recorded in import-writer-r19-provenance.md. Source grants also explicitly
+provision/check CONNECT rather than relying on the database's default PUBLIC ACL.
+No real grants changed; independent re-review remains required.
+
+
+R20 accepted the two original R19 corrections but found one remaining P2:
+database CONNECT WITH GRANT OPTION was absent from the no-delegation audit.
+Lead accepts it. A fixed new owned test demonstrates actual restricted delegation
+on a PUBLIC-closed fixture database; audit/provisioning both wrongly accept before
+the correction and refuse afterward. The unchanged test/runtime hashes and logs
+are in import-writer-r20-provenance.md. The no-delegation inventory now includes
+pg_database.datacl. All22 R19 cases remain green, final allocated sample42,008,576B.
+R19 cancellation acceptance is unchanged. Independent re-review is still required.
+No real database ACL changed. Current free Data-volume space after removing only
+the lead's owned compiler incremental cache is222,400,000KiB; this is filesystem
+availability, not remaining capacity under the fixed overall accounting ceiling.
+
+
+R21 independently reviewed exact11d93458edd1da4cad234614f2155fdc46034dc6:
+scoped PASS for database delegation refusal; no remaining R20 blocker. It checked
+immutable source/test/provenance hashes and fixture logic, without builds/tests/
+fixtures or source/private reads. Source-role and cancellation corrections now
+have scoped review passes; no load, activation or full V1 acceptance follows.
+
+S5's bounded backup intake recommends reusing runtime backup's endpoint/file/role/
+subprocess controls, with Pythonformat2 and runtimeformat6 components sharing one
+exported snapshot. Market and galaxy/core archives need separate attributable
+storage, one atomic SQL restore, empty rebuilt Seen/lease, closed/inert restored
+roles and postrestore audits. Lead still owns a compiled manifest, reservation/
+freshness protocol, role inventory and publication gate; no backup worker has
+started implementing those decisions. Existing formats are unchanged.
+
+M4's bounded intake proposes a private v2 wrapper around the unchanged v1 snapshot,
+with journal references rather than claimed world/location. Lead added compilable
+wire types and an independently hashed shared fixture in edda-journal-protocol.
+No route/collector consumes them yet. Original v1 bytes/clocks and full unsigned
+IDs/sequences remain. Wire validity is explicitly not observation authority.
+Server mappings/private-prefix verification, file/outcome lifecycle and rollout
+remain gated; see COMPANION-CONTEXT.md. Primary historical Frontier manual and
+EDMC documentation were inspected without any game/private payload. No current
+commander position is used to infer a market's original location.
+
+
+Final additive wire validation:10 pure edda-journal-protocol tests pass (eight new
+context cases and two existing journal identity cases), Clippy with warnings denied
+and cargo fmt --all checks pass. No runtime consumer was switched. The protocol
+reuses the private journal's full u64 sequence domain (its SQL mirror uses
+numeric20), rather than imposing a signed-bigint restriction. Shared fixture
+expectations explicitly say transport-valid does not establish normalized authority.
+The next independent gate is wire-only; complete server verifier and file lifecycle
+contracts still block dependent companion implementation. Base preflight semantics
+and fingerprint inputs are untouched, so no repeated full-source pass is required
+by this additive private-wire work.
+
+
+R22 reviewed exact5c95127 and found one P2: attachment metadata bounds followed
+snapshot/identity parsing. Lead accepts it. The same instrumented public-path
+regression first observes both validators decoding identity for a16,385-character
+stream ID and fails; after correction both refuse without entering identity decode,
+while a positive fixture still decodes. Metadata field/encoded-size admission now
+precedes all raw parsing, using a nonallocating bounded writer. All11 pure protocol
+tests pass. The original wire and consumers remain unchanged. Red control delta,
+base/source/test hashes, commands and logs are retained in companion-context-r22-*
+(the exact red patch is encoded as a JSON string for reproducibility). Independent
+wire re-review remains required; semantic verifier/lifecycle gate is still open.
+
+
+R23 independently reviewed exact7a0c575b3bfc519ee99fd52fc0a2b745273aac09:
+scoped wire PASS. Metadata precedes raw parsing in both public paths; encoded-size
+writer retains no output. It reconstructed the red delta in memory and verified
+all source/test/patch hashes plus the synthetic raw fixture digest. Validation was
+immutable inspection/hash reconstruction, not builds/test execution. Semantic
+verification, transport/file lifecycle and backup rollout remain open.
+
+Lead query integration found durable import receipts still have Unknown response
+placeholders. New COVERAGE.md, compiled test-only coverage helpers and independent
+fixtures define explicit/unambiguous world-scoped receipt selection, hash/column/
+EOF/accounting/witness integrity, exact software compatibility and separate index/
+regional detail statuses. Unknown remains distinct from measured zero; unsupported
+software cannot claim completeness. Counts stay source-run records/identities,
+not table totals or market coverage. Query metadata must share the request snapshot.
+Four focused pure tests pass; Clippy and formatting pass. S6 SQL assignment is
+prepared but no dependent worker is released before independent review. No runtime
+reader, GUC, source fingerprint or verified preflight input was changed.
+
+R24 reviewed exact5bf91d4 and blocked S6: generic Accounting validation permits
+independent stages, so it did not conserve combined source outcomes. Lead accepts
+the finding. A new shared source-specific validator checks index successes/refusals
+against scanned records, detail successes/refusals against selected records,
+failure attribution, first-known identities and the SQL ordinal domain. Generic
+staged accounting is unchanged. Query projection and source progress save/load
+reuse it; unsupported software is identified before current outcome interpretation.
+No source/base/stage/parser/adapter fingerprint input changed.
+
+The independent seven-case pure regression fails against the old projection and
+passes with the shared validator. A separate owned two-record terminal-repair
+regression proves the old loader would publish an impossible receipt when its
+derived file is missing; the corrected loader refuses without changing canonical
+state, progress, market clock or the absent file. Restoring the original valid
+metadata permits terminal repair without reading source payloads. An earlier
+control left a same-ordinal file present and was already refused by file consistency;
+that passing control is retained and is not counted as red evidence. Exact commands,
+source/test hashes, logs and bounded resource samples are retained in the R24 and
+source-outcomes evidence. S6 remains held until independent re-review of the fix.
+
+R25 scoped PASS at exact969e8d4a3764fe73c5bfa4e67b24873e9d834ac0 closes R24
+and releases bounded S6 SQL-loader development. The reviewer independently ran
+six coverage and two outcome pure tests from the existing binary, verified all20
+fingerprint inputs against both revisions and reconstructed the red test delta.
+Its executable SHA was2cb4051aeb4e102fafb04c4f99b22d38c08bb6dee5af6896568bbdbe09fba51b;
+compilation-to-commit binding was not independently established. PostgreSQL/Clippy/
+fmt results remain lead evidence. Lead reruns passed resume8.44s/134,782,976 sampled
+allocated bytes, terminal repair2.36s/41,984,000 and restricted-role recovery1.41s/
+42,057,728. Every owned fixture remained under its periodic256MiB/240s bound.
+S6 still owes SQL corruption/snapshot/byte-limit/READ ONLY/restricted-role tests;
+lead owns runtime wiring and cross-entry-point validation. No live operation is
+authorized by this scoped gate.

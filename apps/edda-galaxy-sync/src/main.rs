@@ -25,7 +25,7 @@ use zeromq::{Socket, SocketRecv};
 struct Cli {
 	#[arg(long, default_value = ".edda/galaxy-sync")]
 	root: PathBuf,
-	#[arg(long, env = "DATABASE_URL")]
+	#[arg(long, env = "DATABASE_URL", hide_env_values = true)]
 	database_url: Option<String>,
 	#[arg(long, default_value_t = 10737418240)]
 	disk_reserve_bytes: u64,
@@ -38,6 +38,11 @@ struct Cli {
 enum Command {
 	Init,
 	Migrate,
+	/// Explicitly use the fresh measured P4 ledger for this root's budget checks.
+	BindLedger {
+		#[arg(long)]
+		ledger: PathBuf,
+	},
 	/// Persist the full compressed source anchor and additional retained filesystem paths.
 	ConfigureBudget {
 		#[arg(long)]
@@ -273,7 +278,12 @@ async fn guarded_listen(
 	reserve: u64,
 	bound: usize,
 ) -> Result<()> {
-	if url.is_none() || !root.join("storage-budget.json").exists() {
+	let measured = budget::ledger_configured(root)?;
+	ensure!(
+		!measured || url.is_some(),
+		"bound ledger requires an explicit database for capture admission"
+	);
+	if url.is_none() || (!measured && !root.join("storage-budget.json").exists()) {
 		return listen(root, endpoint, max, reserve, bound).await;
 	}
 	budgeted_capture(
@@ -291,13 +301,29 @@ async fn budgeted_capture(
 	reader: impl std::future::Future<Output = Result<()>>,
 ) -> Result<()> {
 	let initial = budget::background_check(root, url).await?;
+	let measured_mode = budget::ledger_configured(root)?;
 	let monitor = async {
 		let mut delay = budget::next_delay(&initial, interval);
+		let mut expires = initial["ledger_remaining_ms"]
+			.as_u64()
+			.map(|ms| tokio::time::Instant::now() + Duration::from_millis(ms));
 		loop {
 			tokio::time::sleep(delay).await;
-			match budget::background_check(root, url).await {
+			ensure!(
+				budget::ledger_configured(root)? == measured_mode,
+				"capture budget mode changed; explicit operator restart required"
+			);
+			match budget::refresh_before_expiry(expires, budget::background_check(root, url)).await
+			{
 				Ok(r) => {
+					ensure!(
+						r["mode"] == initial["mode"],
+						"capture budget mode changed during admission; operator restart required"
+					);
 					delay = budget::next_delay(&r, interval);
+					expires = r["ledger_remaining_ms"]
+						.as_u64()
+						.map(|ms| tokio::time::Instant::now() + Duration::from_millis(ms));
 					eprintln!("capture budget: {r}");
 				}
 				Err(e) => {
@@ -636,6 +662,7 @@ async fn main() -> Result<()> {
 	ensure!(spool::exists(&c.root), "run init first");
 	match c.command {
 		Command::Init => {}
+		Command::BindLedger { ledger } => budget::bind_ledger(&c.root, &ledger)?,
 		Command::ConfigureBudget {
 			manifest,
 			include_path,

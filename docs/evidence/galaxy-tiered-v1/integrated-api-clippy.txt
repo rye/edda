@@ -1,0 +1,66 @@
+    Checking serde_core v1.0.229
+    Checking futures-channel v0.3.34
+    Checking chrono v0.4.45
+    Checking httpdate v1.0.3
+    Checking mime v0.3.17
+    Checking matchit v0.8.4
+    Checking winnow v1.0.4
+    Checking edda-files v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-files)
+    Checking clap_builder v4.6.7
+    Checking winnow v0.7.15
+    Checking toml_writer v1.1.3+spec-1.1.0
+    Checking axum-core v0.5.6
+    Checking toml_parser v1.1.5+spec-1.1.0
+    Checking clap v4.6.7
+    Checking serde v1.0.229
+    Checking serde_json v1.0.154
+    Checking uuid v1.29.0
+    Checking serde_path_to_error v0.1.20
+    Checking toml_datetime v0.7.5+spec-1.1.0
+    Checking serde_spanned v1.1.2
+    Checking toml v0.9.12+spec-1.1.0
+    Checking smallvec v1.16.4
+    Checking either v1.19.0
+    Checking edda-domain v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-domain)
+    Checking serde_urlencoded v0.7.1
+    Checking parking_lot_core v0.9.12
+    Checking icu_normalizer v2.4.0
+    Checking edda-journal-protocol v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-journal-protocol)
+    Checking edda-exploration v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-exploration)
+    Checking edda-body-context v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-body-context)
+    Checking edda-config v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-config)
+    Checking parking_lot v0.12.5
+    Checking idna_adapter v1.2.2
+    Checking tokio v1.54.1
+    Checking futures-intrusive v0.5.0
+    Checking edda-journal-archive v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-journal-archive)
+    Checking edda-prepared-source v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-prepared-source)
+    Checking edda-galaxy-contract v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy-contract)
+    Checking idna v1.1.0
+    Checking edda-commander-state v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-commander-state)
+    Checking url v2.5.8
+    Checking tokio-stream v0.1.19
+    Checking hyper v1.12.0
+    Checking tower v0.5.3
+    Checking tokio-rustls v0.26.6
+    Checking edda-events v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-events)
+    Checking sqlx-core v0.8.6
+    Checking tower-http v0.6.11
+    Checking hyper-util v0.1.21
+    Checking hyper-rustls v0.27.10
+    Checking axum v0.8.9
+    Checking reqwest v0.12.28
+    Checking sqlx-postgres v0.8.6
+    Checking edda-cache-client v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-cache-client)
+    Checking sqlx v0.8.6
+    Checking edda-pg-session v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-pg-session)
+    Checking edda-private-journal v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-private-journal)
+    Checking edda-catalog v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-catalog)
+    Checking edda-commander v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-commander)
+    Checking edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Checking edda-http v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-http)
+    Checking edda-ingestion v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-ingestion)
+    Checking edda-cache v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-cache)
+    Checking edda-runtime v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-runtime)
+    Checking edda-ingest-api v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-ingest-api)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.39s

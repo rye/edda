@@ -1,0 +1,10 @@
+   Compiling edda-galaxy-sync v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-galaxy-sync)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.87s
+     Running unittests src/main.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy-sync/d5b8d8a6f267a67c/out/edda_galaxy_sync-d5b8d8a6f267a67c)
+
+running 2 tests
+test budget::ledger::tests::bounded_shared_reader_and_binding_fail_closed ... ok
+test budget::ledger::tests::capture_refresh_cannot_extend_old_admission ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out; finished in 0.03s
+

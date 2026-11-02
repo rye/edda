@@ -17,6 +17,9 @@ use std::{
 	path::{Path, PathBuf},
 	time::{Duration, Instant},
 };
+#[path = "budget/ledger.rs"]
+mod ledger;
+pub use ledger::{bind_ledger, ledger_configured};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(30);
 // Queue storage is now a bounded set of SQLite/WAL files. The ten-minute
@@ -36,6 +39,9 @@ fn totals(anchor_bytes: u64, charges: [u64; 5]) -> Result<(u64, u64)> {
 }
 
 pub fn next_delay(report: &Value, interval: Duration) -> Duration {
+	if let Some(remaining) = report["ledger_remaining_ms"].as_u64() {
+		return interval.min(Duration::from_millis(remaining / 2));
+	}
 	interval.saturating_sub(Duration::from_millis(
 		report["filesystem_sample_age_ms"].as_u64().unwrap_or(0),
 	))
@@ -370,6 +376,9 @@ async fn report_inner(
 	deadline: Option<Instant>,
 ) -> Result<Value> {
 	let started = Instant::now();
+	if ledger_configured(root)? {
+		return ledger::report(root, db).await;
+	}
 	let config: Config = storage::load(&root.join("storage-budget.json"))
 		.context("configure-budget with the pinned full manifest before worker/rolling import")?;
 	loop {
@@ -438,20 +447,43 @@ async fn report_inner(
 		);
 	}
 }
+// Capture may continue while a background audit runs. Its previous admission
+// expires independently, even if the audit blocks or a replacement is malformed.
+pub async fn refresh_before_expiry(
+	expires: Option<tokio::time::Instant>,
+	refresh: impl std::future::Future<Output = Result<Value>>,
+) -> Result<Value> {
+	match expires {
+		Some(deadline) => tokio::time::timeout_at(deadline, refresh)
+			.await
+			.context("previous measured admission expired during refresh")?,
+		None => refresh.await,
+	}
+}
+
 pub struct Monitor {
 	root: PathBuf,
 	next: Instant,
+	measured_mode: bool,
 }
 impl Monitor {
 	pub fn load(root: &Path) -> Result<Self> {
-		let _: Config = storage::load(&root.join("storage-budget.json"))
-			.context("configure-budget required")?;
+		let measured_mode = ledger_configured(root)?;
+		if !measured_mode {
+			let _: Config = storage::load(&root.join("storage-budget.json"))
+				.context("configure-budget required")?;
+		}
 		Ok(Self {
 			root: root.into(),
 			next: Instant::now(),
+			measured_mode,
 		})
 	}
 	pub async fn check(&mut self, db: &mut PgConnection) -> Result<()> {
+		ensure!(
+			ledger_configured(&self.root)? == self.measured_mode,
+			"budget mode changed; explicit operator restart required"
+		);
 		if Instant::now() < self.next {
 			return Ok(());
 		}
@@ -519,7 +551,7 @@ mod tests {
 		}).await??;
 		Ok(())
 	}
-	fn anchor(bytes: u64) -> Artifact {
+	pub(super) fn anchor(bytes: u64) -> Artifact {
 		Artifact {
 			url: "https://example.invalid/full.gz".into(),
 			bytes,

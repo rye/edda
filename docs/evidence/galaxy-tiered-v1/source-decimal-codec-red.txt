@@ -1,0 +1,21 @@
+   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.94s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/55536f5b18c7b74b/out/edda_galaxy-55536f5b18c7b74b)
+
+running 1 test
+
+thread 'tiered::codec::tests::ordinary_decimal_extension_retains_its_canonical_hash' (6812958) panicked at crates/edda-galaxy/src/tiered/codec.rs:139:13:
+assertion `left == right` failed: extension token 0.000007
+  left: "d092614100e4f87f92b77f85faf299a4bbe524e5b19ff6f31a93858fb05f8a74"
+ right: "86aea6e43763f79f15fac751749d2c6fc744f727f4ee6ca631aa80058ab07909"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test tiered::codec::tests::ordinary_decimal_extension_retains_its_canonical_hash ... FAILED
+
+failures:
+
+failures:
+    tiered::codec::tests::ordinary_decimal_extension_retains_its_canonical_hash
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p edda-galaxy --lib`

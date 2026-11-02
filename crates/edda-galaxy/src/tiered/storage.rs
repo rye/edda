@@ -773,6 +773,15 @@ pub async fn ingest_index_batch_tx(
 		.collect();
 	let retained: Vec<(String,String)> = sqlx::query_as("SELECT s.world::text,s.address::text FROM edda_galaxy_v1.system_index s JOIN unnest($1::text[],$2::text[]) i(w,a) ON s.world=i.w AND s.address=i.a")
 		.bind(&worlds).bind(&addresses).fetch_all(&mut *write.tx).await?;
+	let unique: BTreeSet<_> = entries.iter().map(|(e, _)| e.key).collect();
+	if retained.is_empty() && unique.len() == entries.len() {
+		// Directory exclusion proves these distinct keys cannot have retained
+		// membership. Other directory writers cannot introduce them, and spatial
+		// writers on existing systems cannot change that proof. No spatial lookup
+		// or root/chunk exclusion is needed for this index-only branch.
+		put_new_directories(&mut write.tx, entries).await?;
+		return write.commit().await;
+	}
 	let mut roots = BTreeSet::new();
 	for (entry, _) in entries {
 		roots.insert((entry.key.world, Cell::root_for(entry.position_ly)?));
@@ -808,13 +817,8 @@ pub async fn ingest_index_batch_tx(
 	for (w, cs) in cells {
 		write.lock_chunks(w, cs).await?;
 	}
-	let unique: BTreeSet<_> = entries.iter().map(|(e, _)| e.key).collect();
-	if retained.is_empty() && unique.len() == entries.len() {
-		put_new_directories(&mut write.tx, entries).await?;
-	} else {
-		for (entry, evidence) in entries {
-			ingest_write(&mut write, entry, evidence, None, true).await?;
-		}
+	for (entry, evidence) in entries {
+		ingest_write(&mut write, entry, evidence, None, true).await?;
 	}
 	write.commit().await
 }

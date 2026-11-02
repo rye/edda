@@ -20,7 +20,10 @@ pub use read::read;
 pub(crate) use read::{body_projection, system_projection};
 #[cfg(test)]
 mod tests;
-pub use storage::{DetailWriteReport, ingest_details, ingest_index, set_packed};
+pub use storage::{
+	DetailWriteReport, ingest_details, ingest_details_tx, ingest_index, ingest_index_batch_tx,
+	ingest_index_tx, set_packed,
+};
 
 /// Absent is legacy. Unknown settings fail closed rather than picking a layout.
 pub(crate) async fn enabled(db: &mut PgConnection) -> Result<bool> {

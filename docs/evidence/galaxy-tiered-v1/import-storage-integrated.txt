@@ -1,0 +1,12 @@
+   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.09s
+     Running unittests src/lib.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy/55536f5b18c7b74b/out/edda_galaxy-55536f5b18c7b74b)
+
+running 1 test
+test tiered::storage::import_storage_tests::import_transaction_composition_and_bulk_index ... {"allocated_after_bulk":42508288,"allocated_before_bulk":42131456,"bulk_savepoint_ms":22.802667,"diagnostic":"synthetic_index_only","normal_savepoint_ms":43.514125,"not_a_forecast":true,"rows":100}
+{"allocated_after_bulk":98041856,"allocated_before_bulk":90177536,"bulk_savepoint_ms":248.386708,"diagnostic":"synthetic_index_only","normal_savepoint_ms":1111.562584,"not_a_forecast":true,"rows":1000}
+{"allocated_after_bulk":101384192,"allocated_before_bulk":99221504,"bulk_savepoint_ms":162.509,"diagnostic":"synthetic_index_only","normal_savepoint_ms":460.344709,"not_a_forecast":true,"rows":1024}
+S2 synthetic composition proof: outer durability/rollback/cancellation, duplicate permutations, mixed descriptors/u64/world, retained moves, scalar/bulk equality; allocated=101384192
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 4.26s

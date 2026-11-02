@@ -637,3 +637,21 @@ No EOF, digest verification, unique identity count, regional storage fit or full
 source completeness is claimed until the pass finishes. Preserve the finished
 bounded report deliberately before temporary-file retirement. Substantial live
 load and source retirement remain separate approval steps.
+
+## Typed import storage composition
+
+S2 focused commit c18b46f5c42b01219d38a3d3f22831129b752449 is integrated as
+6c63e4d. The three explicit typed-transaction APIs now allow canonical writes and
+the lead importer's database checkpoint to share an outer commit. Existing idle
+connection APIs keep their refusal of outer transactions. All-new distinct index
+batches group source descriptors and bulk insert; retained/repeated identities
+use normal reconciliation. Input is bounded to 1024 rows/8 MiB, and source order
+for duplicate records is preserved. No query projection/coverage policy changed.
+
+The integrated owned fixture passed checkpoint/index/detail durability, outer
+rollback and cancellation, replay/permutations, mixed descriptors/world/u64 keys,
+retained moves, exact bounds and scalar/bulk equivalence. Sampled allocation was
+101,384,192 bytes. At 1000 synthetic rows, scalar/bulk savepoint timings were
+1111.56/248.39 ms, excluding outer commit/readback. These are diagnostics, not a
+dump-wide forecast. Clippy with warnings denied and formatting passed. Evidence:
+import-storage-integrated.txt. Actual importer recovery/EOF remains outstanding.

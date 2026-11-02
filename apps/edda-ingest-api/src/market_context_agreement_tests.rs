@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use edda_commander::{self as commander, StoredRecord};
 use edda_domain::{CollectorId, CommanderId};
 use edda_galaxy_contract::{SystemAddress, World};
-use edda_test_support::IsolatedPostgres;
+use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::Path, time::Duration};
@@ -184,6 +184,145 @@ fn hint(
 }
 fn work() -> Result<ProcessedReadBudget> {
 	ProcessedReadBudget::new(64, 256, 1024 * 1024)
+}
+
+async fn queued_waits(
+	archive: &OnlineArchive,
+	db: &mut PgConnection,
+	index: &index::ContextIndex<'_>,
+	attempt: &Attempt<'_>,
+	limits: &Limits,
+	database: &IsolatedDatabase,
+) -> Result<()> {
+	use crate::market_context_work as scheduled;
+	use std::sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	};
+	// Only this owned fixture disables the short default lock timeout, so the
+	// proof observes an actual caller cancellation rather than an ordinary SQL
+	// timeout. The owning connection/authority is never replaced or cancelled.
+	sqlx::query("SET lock_timeout=0").execute(&mut *db).await?;
+	let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+		.fetch_one(&mut *db)
+		.await?;
+	let (client, mut owner) = scheduled::channel::<Decision>(1)?;
+	for abort in [false, true] {
+		let mut blocker = database.connect().await?;
+		sqlx::raw_sql("BEGIN; LOCK TABLE edda_commander.raw_index IN ACCESS EXCLUSIVE MODE")
+			.execute(&mut blocker)
+			.await?;
+		let ticket = client.submit(
+			[u8::from(abort); 32],
+			if abort {
+				Duration::from_secs(10)
+			} else {
+				Duration::from_millis(250)
+			},
+		)?;
+		let scheduled::Turn::Ready(job) = owner.try_turn() else {
+			anyhow::bail!("context job unavailable")
+		};
+		let observed = Arc::new(AtomicBool::new(false));
+		let checked = observed.clone();
+		let owner_db = &mut *db;
+		let owner_run = job.run(|control| async move {
+			let checkpoint = || {
+				control.check().map_err(|error| {
+					checked.store(true, Ordering::Release);
+					anyhow::Error::from(error)
+				})
+			};
+			resolve_controlled(
+				archive,
+				owner_db,
+				index,
+				attempt,
+				limits,
+				&mut work().unwrap(),
+				checkpoint,
+			)
+			.await
+			.map_err(|error| {
+				error
+					.downcast_ref::<scheduled::Failure>()
+					.copied()
+					.unwrap_or(scheduled::Failure::OwnerUnavailable)
+			})
+		});
+		let caller = async {
+			let result=async {
+				tokio::time::timeout(Duration::from_secs(1),async {
+					loop {
+						let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_locks WHERE pid=$1 AND relation='edda_commander.raw_index'::regclass AND NOT granted)").bind(pid).fetch_one(&mut blocker).await?;
+						if waiting {break;}
+						tokio::time::sleep(Duration::from_millis(5)).await;
+					}
+					Ok::<_,anyhow::Error>(())
+				}).await??;
+				tokio::time::timeout(Duration::from_millis(100),tokio::time::sleep(Duration::from_millis(5))).await?;
+				if abort {
+					let caller=tokio::spawn(ticket.wait());
+					tokio::task::yield_now().await;
+					caller.abort();ensure!(caller.await.unwrap_err().is_cancelled());
+				} else {
+					ensure!(ticket.wait().await==Err(scheduled::Failure::Deadline));
+				}
+				ensure!(client.available()==0 && client.submit([3;32],Duration::from_secs(10)).err()==Some(scheduled::Failure::Busy),"blocked SQL lost its owner permit");
+				Ok::<_,anyhow::Error>(())
+			}.await;
+			// Release only this fixture's blocker, including on an assertion error.
+			sqlx::query("COMMIT").execute(&mut blocker).await?;
+			result
+		};
+		let (report, result) = tokio::join!(owner_run, caller);
+		result?;
+		ensure!(
+			!report.delivered
+				&& report.failure
+					== Some(if abort {
+						scheduled::Failure::Cancelled
+					} else {
+						scheduled::Failure::Deadline
+					})
+		);
+		ensure!(
+			observed.load(Ordering::Acquire),
+			"resolver never observed cancellation after its pending read"
+		);
+		ensure!(client.available() == 1);
+		let next = client.submit([4; 32], Duration::from_secs(10))?;
+		let scheduled::Turn::Ready(job) = owner.try_turn() else {
+			anyhow::bail!("retry job unavailable")
+		};
+		let owner_db = &mut *db;
+		let (report, result) = tokio::join!(
+			job.run(|control| async move {
+				resolve_controlled(
+					archive,
+					owner_db,
+					index,
+					attempt,
+					limits,
+					&mut work().unwrap(),
+					|| control.check().map_err(Into::into),
+				)
+				.await
+				.map_err(|_| scheduled::Failure::OwnerUnavailable)
+			}),
+			next.wait(),
+		);
+		ensure!(report.delivered && report.failure.is_none());
+		ensure!(matches!(
+			result?,
+			Decision::Agreed(Agreement { candidates: 2, .. })
+		));
+		ensure!(client.available() == 1);
+	}
+	println!(
+		"context_owner: timeout and request task abort observed under held raw-index SQL lock; slots held until actual read completion; same owning connection retries agree; no request socket cancellation"
+	);
+	Ok(())
 }
 async fn append_index(
 	archive: &OnlineArchive,
@@ -554,6 +693,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	sqlx::query("SET default_transaction_read_only=on")
 		.execute(&mut db)
 		.await?;
+	queued_waits(&archive, &mut db, &index, &attempt, &limits, &database).await?;
 	ensure!(matches!(
 		resolve(&archive, &mut db, &index, &attempt, &limits, &mut work()?).await?,
 		Decision::Agreed(Agreement { candidates: 2, .. })

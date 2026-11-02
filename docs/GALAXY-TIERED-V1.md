@@ -724,6 +724,7 @@ Transport/file lifecycle wiring remains outstanding.
 | Dump-wide index/regional coverage | Reviewed receipt projection, S6 SQL loader and actual system/commodity/HTTP responses | Bounded end-to-end coverage demonstrated and R26 reviewed; no live import claimed |
 | Import checkpoints/duplicates/EOF | P5/P6 engine: seven resume boundaries, lost UNLOGGED scratch, all-witness gate, terminal repair, CRC/JSON/EOF refusal | Bounded engine demonstrated; real throughput and regional acceptance unverified |
 | One market lifecycle | M1/M2/M3 head/zero/empty/replay/age/auxiliary proofs | Backend/adapters demonstrated; transport/files pending |
+| Companion observation authority | R23/R30/R35/R36/R38/R39 test-only wire/raw/index/agreement composition; bounded owner proof | Physical reservation, durable attempts, legacy adapter and production lifecycle remain open |
 | Commander commodity entry point | Existing Rust façade and in-process HTTP | HTTP demonstrated; combined MCP equivalence pending |
 | Retained facts/unchanged EDDN admission | Verified read/field bridge; non-commerce mapper and guarded island round trips; source resume/split regressions | R27–R31 reviewed bridge/mapping/bound progress/test-only lifecycle; commerce and operational catch-up remain pending |
 | Migration/drift/grants | Fault/shape and restricted query/source-role proofs; R11/R19/R20 security refusals | Fixtures demonstrated; no live grant provisioning or cutover |
@@ -1912,3 +1913,35 @@ attempts or HTTP authentication. Physical reservations, owner scheduling/read
 slots/deadlines, legacy authority, receipts/files/transport/backups, production
 normalization, capacity and cutover remain open. No real/private/source/report
 payload or live service/operational command was used.
+
+R39 scoped PASS at fb21c9fdbf5ad49d4fe8e17efaba2dc054cc356f closes the ephemeral
+agreement gate only. Reviewer verified exact parent/ancestry, all source/input/
+wrapper/raw/binary hashes,20SourceFP/12retained/8raw-reader/6migration inputs and
+29362-byte evidence. All14 authorized exact tests passed independently with binary
+hash checked before/after. PG/Clippy/fmt remain inspected evidence, without an
+independent compiler-to-SHA attestation. Clean before/after. Physical reservations,
+fair production scheduling, legacy authority, durable authenticated original
+attempts, receipts/files/transport/backup, normalization/capacity/cutover stay open.
+
+Lead added test-only [context work ownership](../apps/edda-ingest-api/MARKET-CONTEXT-WORK.md).
+One shared permit count covers fixed-key queued jobs, active work and buffered
+replies. Caller timeout/drop/actual task abort cannot release a running owner's
+capacity or cancel its socket. Active-owner abandonment permanently closes
+admission before returned permits can be reused. Cooperative agreement checkpoints
+stop subsequent work and discard late results; the R39 no-op wrapper reconstructs
+the original body exactly after declared checkpoint removals. Existing production
+SQL/legacy read/upload workers and authority helpers remain byte-identical.
+
+Seventeen individually exact async/pure tests passed, including synchronous work
+on a blocking owner while single-thread Tokio heartbeat progresses, queued limits,
+single-item turns, buffered replies, deadline/task-abort retention and owner poison.
+The extended26-record real-SQL fixture passed1.52s/41,152,512 sampled allocated
+bytes, cleanup confirmed: hold fixture raw_index lock, observe actual owner wait,
+timeout/abort caller while capacity staysBusy, release only fixture blocker, observe
+cooperative cancellation, then reuse the same READ ONLY owning connection for
+exact agreeing retry. No backend/process cancellation or normalized write occurs.
+API Clippy (only prior two baseline exceptions), fmt/diff pass. Evidence36911 bytes
+under64KiB includes initial fixture lifetime compile diagnostics without a runtime
+red-control claim. Source20/retained12/raw8/migrations0036–0041 are unchanged.
+Independent review is due. This bounds work ownership, NOT physical memory;
+allocator/reservations and production actor/fairness/durable lifecycle remain gated.

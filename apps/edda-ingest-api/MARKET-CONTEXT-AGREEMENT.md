@@ -89,10 +89,12 @@ or an allocator quota**. All added market-specific retained/transient buffers ne
 an independently established reservation within the existing single1GiB pool;
 shared original authority stays under236990713146 bytes. No new allowance follows.
 
-The function spawns no task and supplies no deadline, signal or read-slot owner.
-The owner must keep scheduling capacity until synchronous filesystem work actually
-ends; dropping an awaiting request cannot free a slot while its worker continues.
-Reservation, scheduling/abort ownership and legacy Store equivalence remain OPEN.
+The function spawns no task. The additive test-only
+[work owner](MARKET-CONTEXT-WORK.md) supplies a cooperative checkpoint variant and
+retains capacity until actual work ends, including after caller timeout/abort.
+Existing resolve uses a no-op checkpoint. Physical reservation, production actor
+integration and legacy Store equivalence remain OPEN; these prototype slot checks
+are not a memory allowance or hard filesystem/SQL cancellation guarantee.
 There is no retry that automatically recaptures/rebinds a failed original attempt.
 
 ## Bounded acceptance

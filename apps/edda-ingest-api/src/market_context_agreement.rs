@@ -17,6 +17,8 @@ pub(super) fn fingerprint() -> Result<String> {
 		index::fingerprint()?,
 		edda_commander::PROCESSED_READ_WORK_CONTRACT,
 		include_str!("market_context_agreement.rs"),
+		super::market_context_work::CONTRACT,
+		include_str!("market_context_work.rs"),
 	))
 }
 
@@ -160,6 +162,21 @@ pub(super) async fn resolve(
 	limits: &Limits,
 	work: &mut ProcessedReadBudget,
 ) -> Result<Decision> {
+	resolve_controlled(archive, db, index, attempt, limits, work, || Ok(())).await
+}
+
+/// Cooperative owner checkpoints; a request never aborts the archive owner.
+/// Existing resolve uses the unchanged unrestricted checkpoint policy.
+pub(super) async fn resolve_controlled(
+	archive: &OnlineArchive,
+	db: &mut PgConnection,
+	index: &index::ContextIndex<'_>,
+	attempt: &Attempt<'_>,
+	limits: &Limits,
+	work: &mut ProcessedReadBudget,
+	mut checkpoint: impl FnMut() -> Result<()>,
+) -> Result<Decision> {
+	checkpoint()?;
 	if !attempt.attachment.mapping_supported() {
 		return deferred(Deferred::UnsupportedMapping);
 	}
@@ -183,6 +200,7 @@ pub(super) async fn resolve(
 		Ok(value) => value,
 		Err(reason) => return deferred(Deferred::Enumeration(reason)),
 	};
+	checkpoint()?;
 	ensure!(
 		enumeration.fence() == attempt.fence,
 		"enumeration fence differs"
@@ -199,6 +217,7 @@ pub(super) async fn resolve(
 	);
 	let mut consensus = Consensus::default();
 	for reference in enumeration.candidates() {
+		checkpoint()?;
 		let mut records = Vec::<JournalRecord>::new();
 		let mut cursor = reference
 			.segment_start
@@ -206,6 +225,7 @@ pub(super) async fn resolve(
 			.context("invalid segment start")?;
 		let mut bytes = 0usize;
 		while cursor < reference.sequence {
+			checkpoint()?;
 			let page = match archive
 				.read_fenced_processed_page_with_budget(db, attempt.fence, cursor, work)
 				.await
@@ -216,6 +236,7 @@ pub(super) async fn resolve(
 				}
 				Err(error) => return Err(error.context("private context raw proof unavailable")),
 			};
+			checkpoint()?;
 			ensure!(!page.records().is_empty(), "candidate segment is missing");
 			for stored in page
 				.records()
@@ -264,7 +285,10 @@ pub(super) async fn resolve(
 			sequence: last.sequence,
 			event_id: last.event_id.clone(),
 		};
-		match candidate::evaluate(attempt.snapshot, &evidence, &records)? {
+		checkpoint()?;
+		let verdict = candidate::evaluate(attempt.snapshot, &evidence, &records)?;
+		checkpoint()?;
+		match verdict {
 			candidate::Verdict::Deferred(reason) => return deferred(Deferred::Semantic(reason)),
 			candidate::Verdict::Candidate(value) => {
 				if !consensus.observe(&value, &attempt.snapshot.sha256) {
@@ -273,10 +297,12 @@ pub(super) async fn resolve(
 			}
 		}
 	}
+	checkpoint()?;
 	let current = match archive.capture_processed_read_fence(db).await {
 		Ok(value) => value,
 		Err(_) => return deferred(Deferred::AuthorityUnavailable),
 	};
+	checkpoint()?;
 	if !attempt.fence.same_authority(&current)
 		|| attempt.fence.processed_through() > current.processed_through()
 	{

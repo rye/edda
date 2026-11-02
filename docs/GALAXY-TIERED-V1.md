@@ -1119,3 +1119,30 @@ expiry, commander/explicit-centre equivalence and external-schema definer refusa
 No application server was launched. Isolated lead build outputs prevent reuse of
 another checkout's uncommitted crate metadata. Galaxy and sync Clippy passed with
 warnings denied; independent review and remaining V1 acceptance are still required.
+
+
+## Optional shared-ledger integration and combined proofs
+
+Legacy sync roots can explicitly bind the shared measured ledger. Default legacy
+configuration is unchanged. Bound roots require fresh full F-D-E admission instead
+of adding the old partial filesystem/SQL sum, preserve stricter operator margins,
+and refuse missing/malformed/unknown/expired/over-cap input. Capture requires its
+DB and expires its prior admission while background refresh is pending. The two
+pure strict-binding/timer tests pass; the exact owned PostgreSQL consumer proof
+passes in 2.88 s (41,652,224 allocated bytes), including refresh/expiry, marker
+loss, no double counting and unchanged market clock. The in-process HTTP proof
+passes with the shared loader. No root was bound operationally. See
+GALAXY-TIERED-V1-OPERATIONS.md for command, enforcement and residual risks.
+
+The first shared-cache Clippy attempt failed because concurrent checkout output
+metadata omitted newly integrated exports. That failure is retained as
+ledger-consumer-clippy.txt and is not a passed check. Dedicated lead target/build
+directories resolve the collision; final sync and galaxy Clippy pass with warnings
+denied. API Clippy passes with only its previously recorded baseline exclusions
+collapsible_if and drain_collect. Formatting and owned code diff checks pass.
+
+The combined S4 fixture also passed after the numeric decoder correction: 81.04 s,
+1,025 retained systems, sampled allocation 115,310,592 bytes. It exercises the real
+split, first-read nested witnesses, stale/repeated moves, snapshot barriers,
+cancellation and atomic commerce/checkpoint rollback. s4-source-adversarial-integrated.txt
+records the isolated-build execution. Full V1/capacity acceptance remains pending.

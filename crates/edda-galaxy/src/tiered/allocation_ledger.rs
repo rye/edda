@@ -1,16 +1,15 @@
 //! Shared bounded ledger reader used by application and maintenance entrypoints.
 use super::*;
-use std::{fs::File, io::Read, path::Path};
+use std::{fs::File, io::Read, os::unix::fs::MetadataExt, path::Path};
 
 pub fn load_market_ledger(path: &Path) -> Result<markets::VerifiedCharges> {
-	ensure!(
-		std::fs::symlink_metadata(path)?.is_file(),
-		"market ledger must be a regular file"
-	);
+	let before = std::fs::symlink_metadata(path)?;
+	ensure!(before.is_file(), "market ledger must be a regular file");
 	let file = File::open(path)?;
+	let opened = file.metadata()?;
 	ensure!(
-		file.metadata()?.is_file(),
-		"market ledger must be a regular file"
+		opened.is_file() && before.dev() == opened.dev() && before.ino() == opened.ino(),
+		"market ledger changed while opening"
 	);
 	decode(file)
 }

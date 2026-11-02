@@ -1,0 +1,11 @@
+   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+   Compiling edda-galaxy-sync v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-galaxy-sync)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.12s
+     Running unittests src/main.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy-sync/d5b8d8a6f267a67c/out/edda_galaxy_sync-d5b8d8a6f267a67c)
+
+running 1 test
+{"cluster_allocated_bytes":41652224,"freshness_refresh_and_stop":true,"no_legacy_recount":true,"proof":"opt_in_sync_ledger","readonly_clock_unchanged":true,"synthetic_external_charges_not_capacity_evidence":true,"unknown_and_overall_refused":true}
+test budget::ledger::tests::measured_admission_refresh_and_expiry_without_legacy_recount ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out; finished in 2.91s
+

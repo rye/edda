@@ -16,6 +16,9 @@ use std::{
 use uuid::Uuid;
 pub const AUTHORITY_MARKER: &str = ".commander-authority";
 const INTENT: &str = ".commander-receipt-intent";
+#[path = "processed_read.rs"]
+mod processed_read;
+pub use processed_read::{PROCESSED_READ_CONTRACT, ProcessedReadFence, ProcessedReadPage};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApiAuthority {

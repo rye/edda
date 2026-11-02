@@ -1633,3 +1633,39 @@ backend adapter, enrollment certification, reservation amount, route/collector o
 normalization behavior is implemented. All20 source fingerprint inputs remain
 unchanged. Complete indexed selection and accounted lifecycle remain OPEN. Exact
 independent review of both bounded gates is next.
+
+
+R33 scoped PASS at2b5bac403d537e8148d7f87d4a87398a8ce663cb closes the
+integrated S9 measurement and companion key/uncertainty gates separately. Reviewer
+verified24source/6log/20unchangedinput/3binary hashes and preserved helpers,
+coverage40/41, historical migrations and R31 lifecycle. Four exact key and six exact
+candidate tests passed independently on the stable verified binary. PG/build/
+Clippy/fmt remain inspected evidence, with no independent compilation-to-SHA
+attestation. Two worker raw transcripts retain nonblocking EOF blank lines. No
+actual report/source/private payload was opened by review. Complete authority,
+index/accounting/scheduling, receipts/files/backups, commerce conversion, capacity
+and cutover remain OPEN.
+
+Lead added the versioned PROCESSED-READ.md boundary to the existing OnlineArchive.
+The three new Rust methods capture an opaque private processed-prefix fence and
+return a checked page or selected record using the unchanged established locator/
+artifact verifier. Scope includes enrollment/profile, SQL authority/generation,
+physical root/lock, database/backend and backend/server-start metadata. Only an
+idle already-owning Ingest connection is accepted; reads do not acquire a new
+session lock or write canonical/receipt/progress state. An older fence clips newer
+records; changed live scope during retrieval refuses. No new SQL/grant/schema,
+second raw store, route/collector or application caller is introduced.
+
+Exact three-record owned proof passes in0.78s: empty/old/new/unprocessed fences,
+full unsigned selection limits, fresh slot/artifact tamper detection, borrowed and
+outer-RR refusal, old-fence/new-backend refusal, default READ ONLY restricted login,
+raw-table denial, and an actual held-table-lock authority-change race. Final check
+rejects the mixed authority, then exact restored bytes read successfully. Sampled
+allocation41132032 bytes under256MiB20ms/120s cooperative bounds; owned cleanup
+confirmed. Strict commander all-target Clippy, fmt and diff pass. Initial missing
+optional-profile fixture setup failed and is retained as a diagnostic, not a red
+control. Existing OnlineArchive runtime is byte-identical after removing the three
+additive child-module/export lines;20 source inputs and0036–0041 are unchanged.
+Compiled methods have no application consumer. Independent review is next; this
+boundary alone does not establish candidate enumeration, charged reservations,
+legacy Store equivalence, original-file context, receipt lifecycle or normalization.

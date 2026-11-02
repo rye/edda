@@ -103,51 +103,82 @@ pub(super) async fn directory(
 	evidence.position.validate()?;
 	Ok(Some((entry, evidence)))
 }
+/// One physical directory encoder for both reconciled and new-row writes.
+struct DirectoryRecord {
+	base: Support,
+	descriptor_hash: String,
+	seconds: Option<i64>,
+	nanos: Option<i32>,
+	exceptions: Value,
+	coordinates: Option<Value>,
+}
+impl DirectoryRecord {
+	fn new(evidence: &DirectoryEvidence) -> Result<Self> {
+		let base = evidence
+			.name
+			.support
+			.first()
+			.context("directory source missing")?
+			.clone();
+		let descriptor = json!({"source":base.source,"source_schema":base.source_schema,"transformation":base.transformation,"artifact_sha256":base.artifact_sha256,"record_digest_scope":base.record_digest_scope});
+		let descriptor_hash = semantic_hash(&descriptor)?;
+		let time = evidence
+			.name
+			.observed_at
+			.as_deref()
+			.map(DateTime::parse_from_rfc3339)
+			.transpose()?;
+		let mut exceptions = Map::new();
+		for (field, stamp) in [("name", &evidence.name), ("coords", &evidence.position)] {
+			let mut default = evidence.name.clone();
+			default.support = [base.clone()].into();
+			let mut support = default.support.pop_first().unwrap();
+			support.source_path = format!("/{field}");
+			default.support.insert(support);
+			if &default != stamp {
+				exceptions.insert(field.into(), serde_json::to_value(stamp)?);
+			}
+		}
+
+		Ok(Self {
+			base,
+			descriptor_hash,
+			seconds: time.as_ref().map(|t| t.timestamp()),
+			nanos: time.as_ref().map(|t| t.timestamp_subsec_nanos() as i32),
+			exceptions: Value::Object(exceptions),
+			coordinates: evidence
+				.source_coordinates
+				.as_ref()
+				.map(|v| serde_json::to_string(v).map(Value::String))
+				.transpose()?,
+		})
+	}
+}
+async fn descriptor(db: &mut PgConnection, record: &DirectoryRecord) -> Result<i32> {
+	let base = &record.base;
+	let existing: Option<i32> = sqlx::query_scalar(
+		"SELECT id FROM edda_galaxy_v1.source_descriptor WHERE descriptor_hash=decode($1,'hex')",
+	)
+	.bind(&record.descriptor_hash)
+	.fetch_optional(&mut *db)
+	.await?;
+	if let Some(id) = existing {
+		return Ok(id);
+	}
+	Ok(sqlx::query_scalar("INSERT INTO edda_galaxy_v1.source_descriptor(descriptor_hash,source,source_schema,transformation,artifact_sha256,record_digest_scope) VALUES(decode($1,'hex'),$2,$3,$4,decode($5,'hex'),$6) RETURNING id")
+		.bind(&record.descriptor_hash).bind(&base.source).bind(&base.source_schema).bind(&base.transformation).bind(&base.artifact_sha256).bind(serde_json::to_value(base.record_digest_scope)?.as_str().unwrap()).fetch_one(db).await?)
+}
 async fn put_directory(
 	db: &mut PgConnection,
 	entry: &DirectoryEntry,
 	evidence: &DirectoryEvidence,
 ) -> Result<()> {
-	let base = evidence
-		.name
-		.support
-		.first()
-		.context("directory source missing")?;
-	let descriptor = json!({"source":base.source,"source_schema":base.source_schema,"transformation":base.transformation,"artifact_sha256":base.artifact_sha256,"record_digest_scope":base.record_digest_scope});
-	let descriptor_hash = semantic_hash(&descriptor)?;
-	let existing: Option<i32> = sqlx::query_scalar(
-		"SELECT id FROM edda_galaxy_v1.source_descriptor WHERE descriptor_hash=decode($1,'hex')",
-	)
-	.bind(&descriptor_hash)
-	.fetch_optional(&mut *db)
-	.await?;
-	let descriptor_id: i32 = if let Some(id) = existing {
-		id
-	} else {
-		sqlx::query_scalar("INSERT INTO edda_galaxy_v1.source_descriptor(descriptor_hash,source,source_schema,transformation,artifact_sha256,record_digest_scope) VALUES(decode($1,'hex'),$2,$3,$4,decode($5,'hex'),$6) RETURNING id")
-			.bind(&descriptor_hash).bind(&base.source).bind(&base.source_schema).bind(&base.transformation).bind(&base.artifact_sha256).bind(serde_json::to_value(base.record_digest_scope)?.as_str().unwrap()).fetch_one(&mut *db).await?
-	};
-	let time = evidence
-		.name
-		.observed_at
-		.as_deref()
-		.map(DateTime::parse_from_rfc3339)
-		.transpose()?;
-	let mut exceptions = Map::new();
-	for (field, stamp) in [("name", &evidence.name), ("coords", &evidence.position)] {
-		let mut default = evidence.name.clone();
-		default.support = [base.clone()].into();
-		let mut support = default.support.pop_first().unwrap();
-		support.source_path = format!("/{field}");
-		default.support.insert(support);
-		if &default != stamp {
-			exceptions.insert(field.into(), serde_json::to_value(stamp)?);
-		}
-	}
+	let record = DirectoryRecord::new(evidence)?;
+	let descriptor_id = descriptor(db, &record).await?;
 	sqlx::query("INSERT INTO edda_galaxy_v1.system_index VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(world,address) DO UPDATE SET name=excluded.name,x=excluded.x,y=excluded.y,z=excluded.z")
 		.bind(world(entry.key.world)).bind(entry.key.address.to_string()).bind(&entry.name).bind(entry.position_ly.x).bind(entry.position_ly.y).bind(entry.position_ly.z).execute(&mut *db).await?;
 	sqlx::query("INSERT INTO edda_galaxy_v1.directory_evidence VALUES($1,$2,$3,decode($4,'hex'),$5,$6,$7,$8,$9) ON CONFLICT(world,address) DO UPDATE SET base_source=excluded.base_source,base_record_sha256=excluded.base_record_sha256,base_observed_seconds=excluded.base_observed_seconds,base_observed_nanos=excluded.base_observed_nanos,base_original_timestamp=excluded.base_original_timestamp,exceptions=excluded.exceptions,source_coordinates=excluded.source_coordinates")
-		.bind(world(entry.key.world)).bind(entry.key.address.to_string()).bind(descriptor_id).bind(&base.record_sha256).bind(time.as_ref().map(|t|t.timestamp())).bind(time.as_ref().map(|t|t.timestamp_subsec_nanos() as i32)).bind(&base.original_timestamp).bind(Value::Object(exceptions)).bind(evidence.source_coordinates.as_ref().map(|v|serde_json::to_string(v).map(Value::String)).transpose()?).execute(db).await?;
+		.bind(world(entry.key.world)).bind(entry.key.address.to_string()).bind(descriptor_id).bind(&record.base.record_sha256).bind(record.seconds).bind(record.nanos).bind(&record.base.original_timestamp).bind(record.exceptions).bind(record.coordinates).execute(db).await?;
 	Ok(())
 }
 async fn metadata(db: &mut PgConnection, k: SystemKey) -> Result<SystemMetadata> {
@@ -233,15 +264,33 @@ pub(super) async fn trees(db: &mut PgConnection, w: World, cell: Cell) -> Result
 /// Resolve only after root exclusion. Absent children are valid empty leaves;
 /// an internal parent is retained forever, including after its last member moves.
 async fn leaf(db: &mut PgConnection, w: World, position: PositionLy) -> Result<Cell> {
+	leaf_cached(db, w, position, &mut BTreeMap::new()).await
+}
+/// A batch holds every relevant root lock before using this cache. No other
+/// writer can change its traversed topology until the cache is discarded.
+async fn leaf_cached(
+	db: &mut PgConnection,
+	w: World,
+	position: PositionLy,
+	cache: &mut BTreeMap<(World, Cell), bool>,
+) -> Result<Cell> {
 	let mut cell = Cell::root_for(position)?;
 	loop {
-		let state: Option<String> =
-			sqlx::query_scalar("SELECT state FROM edda_galaxy_v1.chunk WHERE world=$1 AND cell=$2")
-				.bind(world(w))
-				.bind(cell.compact().to_vec())
-				.fetch_optional(&mut *db)
-				.await?;
-		if state.as_deref() != Some("internal") {
+		let internal = if let Some(internal) = cache.get(&(w, cell)) {
+			*internal
+		} else {
+			let state: Option<String> = sqlx::query_scalar(
+				"SELECT state FROM edda_galaxy_v1.chunk WHERE world=$1 AND cell=$2",
+			)
+			.bind(world(w))
+			.bind(cell.compact().to_vec())
+			.fetch_optional(&mut *db)
+			.await?;
+			let internal = state.as_deref() == Some("internal");
+			cache.insert((w, cell), internal);
+			internal
+		};
+		if !internal {
 			return Ok(cell);
 		}
 		cell = child_for(cell, position)?;
@@ -349,6 +398,20 @@ impl<'a> Write<'a> {
 			dirty: BTreeSet::new(),
 		})
 	}
+	async fn nested(tx: &'a mut Transaction<'_, Postgres>) -> Result<Self> {
+		Ok(Self {
+			tx: sqlx::Acquire::begin(tx).await?,
+			dirty: BTreeSet::new(),
+		})
+	}
+	async fn directory_lock(&mut self) -> Result<()> {
+		sqlx::query("SELECT pg_advisory_xact_lock($1)")
+			.bind(DIRECTORY_ADVISORY_LOCK)
+			.execute(&mut *self.tx)
+			.await?;
+		Ok(())
+	}
+
 	async fn root(&mut self, w: World, c: Cell) -> Result<()> {
 		sqlx::query("SELECT pg_advisory_xact_lock($1)")
 			.bind(c.root_lock(w)?)
@@ -389,9 +452,13 @@ impl<'a> Write<'a> {
 				.execute(&mut *self.tx)
 				.await?;
 		}
+		// Check deferred FKs without changing the outer caller's constraint modes.
+		// Rolling back this empty probe savepoint undoes SET CONSTRAINTS only.
+		let mut probe = sqlx::Acquire::begin(&mut self.tx).await?;
 		sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
-			.execute(&mut *self.tx)
+			.execute(&mut *probe)
 			.await?;
+		probe.rollback().await?;
 		self.tx.commit().await?;
 		Ok(())
 	}
@@ -539,18 +606,31 @@ async fn ingest(
 	incoming_evidence: &DirectoryEvidence,
 	input: Option<&CanonicalInput>,
 ) -> Result<bool> {
-	incoming.validate()?;
-	incoming_evidence.name.validate()?;
-	incoming_evidence.position.validate()?;
-	if let Some(source) = &incoming_evidence.source_coordinates {
+	let mut write = Write::begin(db).await?;
+	let retained = ingest_write(&mut write, incoming, incoming_evidence, input, false).await?;
+	write.commit().await?;
+	Ok(retained)
+}
+fn validate_directory(entry: &DirectoryEntry, evidence: &DirectoryEvidence) -> Result<()> {
+	entry.validate()?;
+	evidence.name.validate()?;
+	evidence.position.validate()?;
+	if let Some(source) = &evidence.source_coordinates {
 		source.validate()?;
 	}
-
-	let mut write = Write::begin(db).await?;
-	sqlx::query("SELECT pg_advisory_xact_lock($1)")
-		.bind(DIRECTORY_ADVISORY_LOCK)
-		.execute(&mut *write.tx)
-		.await?;
+	Ok(())
+}
+async fn ingest_write(
+	write: &mut Write<'_>,
+	incoming: &DirectoryEntry,
+	incoming_evidence: &DirectoryEvidence,
+	input: Option<&CanonicalInput>,
+	prelocked: bool,
+) -> Result<bool> {
+	validate_directory(incoming, incoming_evidence)?;
+	if !prelocked {
+		write.directory_lock().await?;
+	}
 	let mut entry = incoming.clone();
 	let mut evidence = incoming_evidence.clone();
 	if let Some((mut prior, mut stamps)) = directory(&mut write.tx, entry.key).await? {
@@ -559,23 +639,22 @@ async fn ingest(
 		evidence = stamps;
 	}
 	let old_cell = membership(&mut write.tx, entry.key).await?;
-	let new_root = Cell::root_for(entry.position_ly)?;
-	let mut roots: BTreeSet<_> = [new_root].into();
-	if let Some(old) = old_cell {
-		roots.insert(Cell::root_for(PositionLy {
-			x: old.root_coordinates()[0] as f64 * 1024.,
-			y: old.root_coordinates()[1] as f64 * 1024.,
-			z: old.root_coordinates()[2] as f64 * 1024.,
-		})?);
-	}
-	for root in roots {
-		write.root(entry.key.world, root).await?;
+	if !prelocked {
+		let mut roots: BTreeSet<_> = [Cell::root_for(entry.position_ly)?].into();
+		if let Some(old) = old_cell {
+			roots.insert(root_cell(old)?);
+		}
+		for root in roots {
+			write.root(entry.key.world, root).await?;
+		}
 	}
 	let old_cell = membership(&mut write.tx, entry.key).await?;
 	let new_cell = leaf(&mut write.tx, entry.key.world, entry.position_ly).await?;
-	write
-		.lock_chunks(entry.key.world, old_cell.into_iter().chain([new_cell]))
-		.await?;
+	if !prelocked {
+		write
+			.lock_chunks(entry.key.world, old_cell.into_iter().chain([new_cell]))
+			.await?;
+	}
 	let selected =
 		old_cell.is_some() || input.is_some_and(|i| region(i.directory.position_ly) == Some(18));
 	put_directory(&mut write.tx, &entry, &evidence).await?;
@@ -626,9 +705,188 @@ async fn ingest(
 			write.subdivide(entry.key.world, cell, systems).await?;
 		}
 	}
-	write.commit().await?;
 	Ok(selected)
 }
+
+fn root_cell(cell: Cell) -> Result<Cell> {
+	let [x, y, z] = cell.root_coordinates().map(|v| v as f64 * 1024.);
+	Cell::root_for(PositionLy { x, y, z })
+}
+
+/// Release validates a nested savepoint; only the caller's outer commit is durable.
+pub async fn ingest_index_tx(
+	tx: &mut Transaction<'_, Postgres>,
+	entry: &DirectoryEntry,
+	evidence: &DirectoryEvidence,
+) -> Result<()> {
+	let mut write = Write::nested(tx).await?;
+	ingest_write(&mut write, entry, evidence, None, false).await?;
+	write.commit().await
+}
+/// Canonical validation and replacement join the caller through a savepoint.
+/// Pending commerce is returned unchanged; it is not committed by this writer.
+pub async fn ingest_details_tx(
+	tx: &mut Transaction<'_, Postgres>,
+	input: &CanonicalInput,
+) -> Result<DetailWriteReport> {
+	input.validate()?;
+	let mut write = Write::nested(tx).await?;
+	let retained = ingest_write(
+		&mut write,
+		&input.directory,
+		&input.directory_evidence,
+		Some(input),
+		false,
+	)
+	.await?;
+	write.commit().await?;
+	Ok(DetailWriteReport {
+		details_retained: retained,
+		pending_commerce: input.commerce.clone(),
+	})
+}
+
+/// Bounded source-ordered batch. New unique identities use bulk SQL; any retained
+/// or repeated identity uses the exact single-row reducer/move implementation.
+/// Release is atomic within the caller; durability requires its outer commit.
+pub async fn ingest_index_batch_tx(
+	tx: &mut Transaction<'_, Postgres>,
+	entries: &[(DirectoryEntry, DirectoryEvidence)],
+) -> Result<()> {
+	ensure!(
+		(1..=1024).contains(&entries.len()),
+		"index batch requires 1..1024 records"
+	);
+	encoded_bytes(&entries, 8 * 1024 * 1024)?;
+	for (entry, evidence) in entries {
+		validate_directory(entry, evidence)?;
+	}
+	let mut write = Write::nested(tx).await?;
+	write.directory_lock().await?;
+	let worlds: Vec<_> = entries
+		.iter()
+		.map(|(e, _)| world(e.key.world).to_owned())
+		.collect();
+	let addresses: Vec<_> = entries
+		.iter()
+		.map(|(e, _)| e.key.address.to_string())
+		.collect();
+	let retained: Vec<(String,String)> = sqlx::query_as("SELECT s.world::text,s.address::text FROM edda_galaxy_v1.system_index s JOIN unnest($1::text[],$2::text[]) i(w,a) ON s.world=i.w AND s.address=i.a")
+		.bind(&worlds).bind(&addresses).fetch_all(&mut *write.tx).await?;
+	let mut roots = BTreeSet::new();
+	for (entry, _) in entries {
+		roots.insert((entry.key.world, Cell::root_for(entry.position_ly)?));
+	}
+	let mut cells: BTreeMap<World, BTreeSet<Cell>> = BTreeMap::new();
+	for (w, a) in &retained {
+		let key = key(w, a)?;
+		// Include old winning geometry, even when a stale incoming position loses.
+		if let Some((prior, _)) = directory(&mut write.tx, key).await? {
+			roots.insert((key.world, Cell::root_for(prior.position_ly)?));
+		}
+		if let Some(cell) = membership(&mut write.tx, key).await? {
+			roots.insert((key.world, root_cell(cell)?));
+			cells.entry(key.world).or_default().insert(cell);
+		}
+	}
+	for (w, c) in roots {
+		write.root(w, c).await?;
+	}
+	// Resolve after root exclusion, including all possible intermediate winners.
+	let mut cache = BTreeMap::new();
+	for (entry, _) in entries {
+		cells.entry(entry.key.world).or_default().insert(
+			leaf_cached(
+				&mut write.tx,
+				entry.key.world,
+				entry.position_ly,
+				&mut cache,
+			)
+			.await?,
+		);
+	}
+	for (w, cs) in cells {
+		write.lock_chunks(w, cs).await?;
+	}
+	let unique: BTreeSet<_> = entries.iter().map(|(e, _)| e.key).collect();
+	if retained.is_empty() && unique.len() == entries.len() {
+		put_new_directories(&mut write.tx, entries).await?;
+	} else {
+		for (entry, evidence) in entries {
+			ingest_write(&mut write, entry, evidence, None, true).await?;
+		}
+	}
+	write.commit().await
+}
+
+/// Called only with directory exclusion and verified all-new, distinct keys.
+async fn put_new_directories(
+	db: &mut PgConnection,
+	entries: &[(DirectoryEntry, DirectoryEvidence)],
+) -> Result<()> {
+	let records: Vec<_> = entries
+		.iter()
+		.map(|(_, e)| DirectoryRecord::new(e))
+		.collect::<Result<_>>()?;
+	let grouped: BTreeMap<_, _> = records
+		.iter()
+		.map(|r| (r.descriptor_hash.clone(), r))
+		.collect();
+	let mut insert = sqlx::QueryBuilder::<Postgres>::new(
+		"INSERT INTO edda_galaxy_v1.source_descriptor(descriptor_hash,source,source_schema,transformation,artifact_sha256,record_digest_scope) ",
+	);
+	insert.push_values(grouped.values(), |mut row, r| {
+		row.push("decode(")
+			.push_bind_unseparated(&r.descriptor_hash)
+			.push_unseparated(",'hex')")
+			.push_bind(&r.base.source)
+			.push_bind(&r.base.source_schema)
+			.push_bind(&r.base.transformation)
+			.push("decode(")
+			.push_bind_unseparated(&r.base.artifact_sha256)
+			.push_unseparated(",'hex')")
+			.push_bind(
+				serde_json::to_value(r.base.record_digest_scope)
+					.expect("enum serialization")
+					.as_str()
+					.unwrap()
+					.to_owned(),
+			);
+	});
+	insert.push(" ON CONFLICT(descriptor_hash) DO NOTHING");
+	insert.build().execute(&mut *db).await?;
+	let hashes: Vec<_> = grouped.keys().cloned().collect();
+	let ids: BTreeMap<String,i32> = sqlx::query_as::<_,(String,i32)>("SELECT encode(descriptor_hash,'hex'),id FROM edda_galaxy_v1.source_descriptor WHERE descriptor_hash IN (SELECT decode(h,'hex') FROM unnest($1::text[]) h)")
+		.bind(hashes).fetch_all(&mut *db).await?.into_iter().collect();
+	let mut index = sqlx::QueryBuilder::<Postgres>::new("INSERT INTO edda_galaxy_v1.system_index ");
+	index.push_values(entries, |mut row, (e, _)| {
+		row.push_bind(world(e.key.world))
+			.push_bind(e.key.address.to_string())
+			.push_bind(&e.name)
+			.push_bind(e.position_ly.x)
+			.push_bind(e.position_ly.y)
+			.push_bind(e.position_ly.z);
+	});
+	index.build().execute(&mut *db).await?;
+	let mut evidence =
+		sqlx::QueryBuilder::<Postgres>::new("INSERT INTO edda_galaxy_v1.directory_evidence ");
+	evidence.push_values(entries.iter().zip(&records), |mut row, ((e, _), r)| {
+		row.push_bind(world(e.key.world))
+			.push_bind(e.key.address.to_string())
+			.push_bind(ids[&r.descriptor_hash])
+			.push("decode(")
+			.push_bind_unseparated(&r.base.record_sha256)
+			.push_unseparated(",'hex')")
+			.push_bind(r.seconds)
+			.push_bind(r.nanos)
+			.push_bind(&r.base.original_timestamp)
+			.push_bind(&r.exceptions)
+			.push_bind(&r.coordinates);
+	});
+	evidence.build().execute(db).await?;
+	Ok(())
+}
+
 pub async fn set_packed(db: &mut PgConnection, w: World, cell: Cell, packed: bool) -> Result<()> {
 	let mut write = Write::begin(db).await?;
 	write.root(w, cell).await?;
@@ -656,3 +914,7 @@ pub(super) async fn details(db: &mut PgConnection, k: SystemKey) -> Result<Optio
 #[cfg(test)]
 #[path = "spatial_tests.rs"]
 mod spatial_tests;
+
+#[cfg(test)]
+#[path = "import_storage_tests.rs"]
+mod import_storage_tests;

@@ -1146,3 +1146,13 @@ The combined S4 fixture also passed after the numeric decoder correction: 81.04 
 split, first-read nested witnesses, stale/repeated moves, snapshot barriers,
 cancellation and atomic commerce/checkpoint rollback. s4-source-adversarial-integrated.txt
 records the isolated-build execution. Full V1/capacity acceptance remains pending.
+
+
+R18 reviewed exact 3b3e018028f813b9c41c6c2b774ce89548f4c847 and found one P2:
+the CLI signal path only sets Cancel, while a blocked SQL batch and EOF publication
+can continue. Existing task-abort evidence does not exercise that token. Lead
+accepts the finding and dispatches focused P6 in the same source worker checkout;
+original cancellation semantics are unchanged. R18 otherwise found no blocker in
+numeric fidelity, resume/witness/integrity/terminal paths or shared ledger consumers.
+Review was immutable inspection only, no builds/tests/fixtures/source access. Full
+source-engine release is held pending token-path correction and independent review.

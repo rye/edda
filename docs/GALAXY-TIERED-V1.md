@@ -731,3 +731,32 @@ Transport/file lifecycle wiring remains outstanding.
 | Capacity/fixed ceilings | Synthetic relations/TOAST/index/WAL measurements | No representative fit yet; complete ledger integration pending |
 | Regional/live-load acceptance | None | Not passed; measured approval package due |
 | Source retirement | None | Separate explicit approval required |
+
+## Independent review R11: external-schema definer blocker and response
+
+R11 reviewed 49ddc046e407a4a60d88899394bb6300df812857 and found one P1:
+market-mode routine auditing enumerated only known application namespaces.
+A permitted definer in an unrelated `reporting` schema could expose expired raw
+observations, while the two registered-schema audits would still pass. This was
+a database capability gap, not a demonstrated HTTP exploit. The reviewer performed
+immutable source/diff/contract/evidence inspection only; no tests were rerun.
+
+Lead accepted the finding. Market mode now rejects executable SECURITY DEFINER
+routines in every namespace except the PostgreSQL system namespaces pg_catalog
+and information_schema. Those retain server-provided privilege checks; no new
+application exception is added. Reachability still checks every transitive role,
+including NOINHERIT paths. Legacy-mode policy remains unchanged.
+
+The expanded owned fixture actually reproduced a definer returning one expired
+synthetic raw snapshot while the retained-history view returned zero, and verified
+that structural auditing alone still passes. Direct, PUBLIC and latent transitive
+NOINHERIT execution grants each make the market capability audit refuse; revocation
+restores acceptance. The in-process HTTP fixture independently proves that a new
+query pool refuses the external-schema PUBLIC definer capability with HTTP 503.
+No application server or live/private payload was involved.
+
+Both scoped owned fixtures passed; post-test allocation samples were 41,844,736
+and 41,877,504 bytes. Catalog Clippy with warnings denied passed; API Clippy passed
+with the previously documented two baseline lint classes allowed. Formatting and
+diff checks passed. Evidence: tiered-reader-r11.txt and tiered-http-r11.txt.
+This response awaits independent re-review; activation and full V1 remain gated.

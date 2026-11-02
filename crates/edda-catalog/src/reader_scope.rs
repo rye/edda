@@ -159,7 +159,7 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  JOIN pg_catalog.pg_proc p ON true JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
  WHERE (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander')
    OR (n.nspname IN('public','edda_catalog','edda_read') AND p.prosecdef)
-   OR ($2 AND n.nspname IN('edda_galaxy','edda_galaxy_v1','edda_market') AND p.prosecdef))
+   OR ($2 AND n.nspname NOT IN('pg_catalog','information_schema') AND p.prosecdef))
  AND pg_catalog.has_function_privilege(s.role_name,p.oid,'EXECUTE'))
 "#).bind(&names).bind(market).fetch_one(&mut *tx).await?;
 	ensure!(

@@ -197,13 +197,38 @@ async fn proof() -> anyhow::Result<()> {
 	std::fs::write(&ledger, b"{}")?;
 	assert!(set_ledger(&mut checked, ledger.clone()).await.is_err());
 	drop(checked);
+	// R11: new pool connections must refuse definer capabilities in unrelated
+	// schemas too; the registered galaxy/market schema audit cannot see them.
+	std::fs::write(&ledger, serde_json::to_vec(&charges)?)?;
+	sqlx::raw_sql("CREATE SCHEMA reporting; GRANT USAGE ON SCHEMA reporting TO fixture_http_query; CREATE FUNCTION reporting.raw_markets() RETURNS SETOF jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS 'SELECT payload FROM edda_market.observation'")
+		.execute(&mut owner).await?;
+	let unsafe_pool = pool_with_options(
+		database.options().username("fixture_http_query"),
+		Some(ledger),
+	);
+	let unsafe_router = router_with_pool(app.clone(), Some(unsafe_pool.clone()));
+	assert_eq!(
+		call(
+			&unsafe_router,
+			json!({"commodity":"gold","center":[0,0,0]}),
+			"synthetic-reader-audience-token"
+		)
+		.await?
+		.0,
+		StatusCode::SERVICE_UNAVAILABLE
+	);
+	unsafe_pool.close().await;
+	drop(unsafe_router);
+	sqlx::raw_sql("DROP FUNCTION reporting.raw_markets(); DROP SCHEMA reporting")
+		.execute(&mut owner)
+		.await?;
 	pool.close().await;
 	drop(router);
 	drop(app);
 	pg.assert_storage_bound()?;
 	println!(
 		"{}",
-		json!({"proof":"tiered_http_query","commander_and_explicit_same_resolver":true,"zero_before_limit":true,"collector_unauthorized":true,"ledger_refresh_and_expiry":true,"no_application_server_started":true,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
+		json!({"proof":"tiered_http_query","commander_and_explicit_same_resolver":true,"zero_before_limit":true,"collector_unauthorized":true,"ledger_refresh_and_expiry":true,"external_schema_definer_pool_refused":true,"no_application_server_started":true,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
 	);
 	owner.close().await?;
 	pg.stop().await?;

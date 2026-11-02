@@ -141,13 +141,76 @@ async fn proof() -> Result<()> {
 	] {
 		assert!(sqlx::raw_sql(forbidden).execute(&mut reader).await.is_err());
 	}
+	// R11: a definer outside the registered schemas can expose an expired raw
+	// snapshot despite having no direct table grant. Audit the whole user-defined
+	// routine surface, including PUBLIC and latent transitive memberships.
+	sqlx::query("UPDATE edda_market.control SET clock_high_water=to_char((statement_timestamp()+interval '31 days') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US')||'000Z'")
+		.execute(&mut owner).await?;
+	let visible: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_market.retained_history")
+		.fetch_one(&mut reader)
+		.await?;
+	assert_eq!(visible, 0);
+	sqlx::raw_sql("CREATE SCHEMA reporting; GRANT USAGE ON SCHEMA reporting TO fixture_query; CREATE FUNCTION reporting.raw_markets() RETURNS SETOF jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS 'SELECT payload FROM edda_market.observation'; REVOKE ALL ON FUNCTION reporting.raw_markets() FROM PUBLIC; CREATE ROLE fixture_routine_leaf NOLOGIN")
+		.execute(&mut owner).await?;
+	for (grant, revoke, latent) in [
+		(
+			"GRANT EXECUTE ON FUNCTION reporting.raw_markets() TO fixture_query",
+			"REVOKE EXECUTE ON FUNCTION reporting.raw_markets() FROM fixture_query",
+			false,
+		),
+		(
+			"GRANT EXECUTE ON FUNCTION reporting.raw_markets() TO PUBLIC",
+			"REVOKE EXECUTE ON FUNCTION reporting.raw_markets() FROM PUBLIC",
+			false,
+		),
+		(
+			"GRANT EXECUTE ON FUNCTION reporting.raw_markets() TO fixture_routine_leaf; GRANT fixture_routine_leaf TO fixture_indirect; GRANT fixture_indirect TO fixture_query",
+			"REVOKE fixture_indirect FROM fixture_query; REVOKE fixture_routine_leaf FROM fixture_indirect; REVOKE EXECUTE ON FUNCTION reporting.raw_markets() FROM fixture_routine_leaf",
+			true,
+		),
+	] {
+		sqlx::raw_sql(grant).execute(&mut owner).await?;
+		// Structural auditing alone cannot reject objects in another schema.
+		tiered::audit_tiered(&mut reader).await?;
+		assert!(
+			verify_market_query_reader(&mut reader).await.is_err(),
+			"accepted {grant}"
+		);
+		if latent {
+			let effective: bool = sqlx::query_scalar(
+				"SELECT has_function_privilege(current_user,'reporting.raw_markets()','EXECUTE')",
+			)
+			.fetch_one(&mut reader)
+			.await?;
+			assert!(
+				!effective,
+				"NOINHERIT fixture must hide the effective privilege"
+			);
+		} else {
+			let raw: i64 = sqlx::query_scalar("SELECT count(*) FROM reporting.raw_markets()")
+				.fetch_one(&mut reader)
+				.await?;
+			assert_eq!(
+				raw, 1,
+				"definer reproduction must reach the synthetic expired snapshot"
+			);
+		}
+		verify_public_reader(&mut legacy).await?;
+		sqlx::raw_sql(revoke).execute(&mut owner).await?;
+		verify_market_query_reader(&mut reader).await?;
+	}
+	sqlx::raw_sql(
+		"DROP FUNCTION reporting.raw_markets(); DROP SCHEMA reporting; DROP ROLE fixture_routine_leaf",
+	)
+	.execute(&mut owner)
+	.await?;
 	verify_market_query_reader(&mut reader).await?;
 	// Named-role ACLs are deliberate and do not change the structural migration shape.
 	tiered::audit_tiered(&mut owner).await?;
 	pg.assert_storage_bound()?;
 	println!(
 		"{}",
-		json!({"proof":"tiered_reader_capabilities","legacy_audit_unchanged":true,"narrow_columns_only":true,"raw_expired_payload_denied":true,"transitive_membership_audited":true,"query_entry_point_passed":true,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
+		json!({"proof":"tiered_reader_capabilities","legacy_audit_unchanged":true,"narrow_columns_only":true,"raw_expired_payload_denied":true,"transitive_membership_audited":true,"external_schema_definer_direct_public_noinherit_refused":true,"query_entry_point_passed":true,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
 	);
 	reader.close().await?;
 	legacy.close().await?;

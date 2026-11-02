@@ -1802,3 +1802,15 @@ All20 SourceFP inputs, retained-binding inputs and0036–0041 are unchanged. Gat
 evidence18994 bytes stays below24KiB; future worker output<=40KiB keeps combined
 cost evidence<=64KiB. Independent gate review is next. This permits no production
 physical adoption, scope/ceiling change, source rescan, forecast/fit or live load.
+
+
+R37 scoped PASS at3b5463b789e13ab246f09a80aaba81ae33502cf5 releases ONE bounded
+S10 implementation worker under S10-PHYSICAL-DIAGNOSTICS.md. Reviewer verified
+ancestry/13-file diff,4source/5raw-fixture/evidence hashes and18994-byte evidence,
+actual20SourceFP/12retained-binding inputs and0036–0041 unchanged. All three exact
+pure tests passed independently with stable executable hashes. PG/Clippy/fmt/S9
+results remain inspected evidence, with no independent compiler-to-SHA attestation.
+Clean before/after inventories and diff passed. The two layouts, unchanged decoder
+view bridge with required audit refusal, full-u64/world/fact/geometry/accounting
+obligations and worker bounds are frozen. No future measurement, production schema
+adoption, capacity, activation or source retirement acceptance follows.

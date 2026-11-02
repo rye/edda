@@ -1,0 +1,46 @@
+S3 green runtime control
+UTC start: 2026-11-02T01:57:24.880297+00:00
+cwd: /Users/kristofer/.t3/worktrees/edda/t3-63ca1f79
+HEAD: cf50c14a956822d1eae1ed84727cb2a2ab9c7a66
+pre-change baseline: 16548fb9c64f8363da653be558ffd45659e4e039
+Initial status: '?? docs/evidence/galaxy-tiered-v1/s3-green-control.txt\n?? docs/evidence/galaxy-tiered-v1/s3-red-control.txt\n'
+Test fixed SHA-256: 2bc28539d7c1f2fceac1735dc3f96a4306ca56c5daaf9fa55656130852095cad
+S3 storage SHA-256: 96754db40aa09002f6e716753f4b5216050f6908fb5a3fb071300fe13001e14c
+Pre-change storage SHA-256: 4067e098272fa720e741c90be77df0a898cccd78aa5be24bfe5bb7060f621b26
+S3 storage Git blob: 3ab10f0f2b67deca5aac43d1736514576175e753
+Pre-change storage Git blob: 88c8e01b6618026977ae1aa530df160f02c7c6ef
+Test Git blob: 6c90bf4484e1a728225d7db2d469f6417e47180b
+Runtime storage SHA-256: 96754db40aa09002f6e716753f4b5216050f6908fb5a3fb071300fe13001e14c
+Runtime test SHA-256: 2bc28539d7c1f2fceac1735dc3f96a4306ca56c5daaf9fa55656130852095cad
+Command: RUST_BACKTRACE=1 cargo test -p edda-galaxy --lib tiered::storage::import_storage_tests::import_transaction_composition_and_bulk_index -- --exact --ignored --nocapture --test-threads=1
+Temporary diff command: git diff -- crates/edda-galaxy/src/tiered/storage.rs
+(empty)
+
+--- combined cargo stdout/stderr ---
+   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/t3-63ca1f79/crates/edda-galaxy)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.87s
+     Running unittests src/lib.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy/55536f5b18c7b74b/out/edda_galaxy-55536f5b18c7b74b)
+
+running 1 test
+test tiered::storage::import_storage_tests::import_transaction_composition_and_bulk_index ... {"allocated_after_bulk":42508288,"allocated_before_bulk":42065920,"allocation_scope":"sampled whole owned cluster, including earlier rolled-back writes; not a peak or per-row cost","bulk_savepoint_ms":23.456,"diagnostic":"synthetic_index_only","normal_savepoint_ms":41.233625,"not_a_forecast":true,"outer_commit":"not performed in diagnostic; durability is tested separately","rows":100,"timing_excludes":["fixture/migration","source adaptation","outer BEGIN","snapshot/equality readback","allocation sampling","outer ROLLBACK"],"timing_includes":"complete ingest API calls: validation, directory exclusion, SQL, FK checks, savepoint release"}
+{"allocated_after_bulk":98041856,"allocated_before_bulk":90177536,"allocation_scope":"sampled whole owned cluster, including earlier rolled-back writes; not a peak or per-row cost","bulk_savepoint_ms":248.506541,"diagnostic":"synthetic_index_only","normal_savepoint_ms":1120.944166,"not_a_forecast":true,"outer_commit":"not performed in diagnostic; durability is tested separately","rows":1000,"timing_excludes":["fixture/migration","source adaptation","outer BEGIN","snapshot/equality readback","allocation sampling","outer ROLLBACK"],"timing_includes":"complete ingest API calls: validation, directory exclusion, SQL, FK checks, savepoint release"}
+{"allocated_after_bulk":101384192,"allocated_before_bulk":99221504,"allocation_scope":"sampled whole owned cluster, including earlier rolled-back writes; not a peak or per-row cost","bulk_savepoint_ms":165.826625,"diagnostic":"synthetic_index_only","normal_savepoint_ms":467.637666,"not_a_forecast":true,"outer_commit":"not performed in diagnostic; durability is tested separately","rows":1024,"timing_excludes":["fixture/migration","source adaptation","outer BEGIN","snapshot/equality readback","allocation sampling","outer ROLLBACK"],"timing_includes":"complete ingest API calls: validation, directory exclusion, SQL, FK checks, savepoint release"}
+S2/S3 synthetic composition proof: independent new-key commit under held detail root, retained/repeated root exclusion/cancellation, outer durability/rollback/cancellation, duplicate permutations, mixed descriptors/u64/world, retained moves, scalar/bulk equality; allocated=101384192
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 30 filtered out; finished in 4.34s
+
+
+--- end combined cargo stdout/stderr ---
+Cargo exit: 0
+Observed wall seconds (includes Cargo/build): 6.514
+Observed only own cargo descendants; fixture roots: ["/private/tmp/edda-pg-71b95d6a9f2d424da1b05b6b8d4bbaef"]
+Sampled maximum allocated bytes (deduplicated inodes/directories): 101539840
+Sampled maximum logical file bytes: 100404113
+Footprint samples: 20; sampled admission, not a quota or coherent peak
+Owned root removed after fixture exit: {"/private/tmp/edda-pg-71b95d6a9f2d424da1b05b6b8d4bbaef": true}
+Observed initdb/postmaster PIDs still present after fixture exit: []
+Restored storage SHA-256: 96754db40aa09002f6e716753f4b5216050f6908fb5a3fb071300fe13001e14c
+Unchanged test SHA-256: 2bc28539d7c1f2fceac1735dc3f96a4306ca56c5daaf9fa55656130852095cad
+Post-run tracked code diff: empty (git diff --name-only; git diff --cached --name-only)
+UTC end: 2026-11-02T01:57:31.460419+00:00

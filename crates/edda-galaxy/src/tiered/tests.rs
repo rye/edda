@@ -91,6 +91,16 @@ fn application_futures_remain_send() {
 		send(set_packed(db, input.directory.key.world, cell, true));
 		send(crate::read_system(db, input.directory.key.address.get()));
 		send(crate::read_body(db, input.directory.key.address.get(), 1));
+		let q = CommodityQuery {
+			commodity: "gold".into(),
+			center_ly: [0.; 3],
+			radius_ly: 10.,
+			limit: 1,
+			min_stock: 1,
+			max_age_seconds: None,
+			include_carriers: true,
+		};
+		send(crate::find_commodity(db, &q));
 	}
 	let _ = check;
 }

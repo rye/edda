@@ -71,8 +71,15 @@ pub async fn run() -> Result<()> {
 		hub,
 		shutdown,
 	};
-	let galaxy_pool =
-		crate::galaxy::reader_pool(args.galaxy_database.as_deref(), args.galaxy_user.as_deref())?;
+	let galaxy_pool = if let Some(ledger) = args.galaxy_market_ledger {
+		crate::galaxy::tiered_reader_pool(
+			args.galaxy_database.as_deref(),
+			args.galaxy_user.as_deref(),
+			ledger,
+		)?
+	} else {
+		crate::galaxy::reader_pool(args.galaxy_database.as_deref(), args.galaxy_user.as_deref())?
+	};
 	let galaxy = crate::galaxy::router_with_pool(app.clone(), galaxy_pool.clone());
 	let listener = edda_http::bind(
 		args.bind,

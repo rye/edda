@@ -11,11 +11,19 @@ pub const MAX_READER_ROLES: usize = 64;
 /// transitive membership closure. Login attributes are deliberately permitted:
 /// the historical reader itself is LOGIN and may be inherited by another login.
 pub async fn verify_public_reader(db: &mut PgConnection) -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(2), audit(db))
+	tokio::time::timeout(Duration::from_secs(2), audit(db, false))
 		.await
 		.context("public reader capability audit deadline exceeded")?
 }
-async fn audit(db: &mut PgConnection) -> Result<()> {
+/// Dedicated tiered-query role: the same closure/ownership/private-data audit,
+/// plus exactly two bookkeeping UPDATE columns and an explicit read allowlist.
+/// The legacy read-only audit is unchanged. This does not provision any grants.
+pub async fn verify_market_query_reader(db: &mut PgConnection) -> Result<()> {
+	tokio::time::timeout(Duration::from_secs(2), audit(db, true))
+		.await
+		.context("market query capability audit deadline exceeded")?
+}
+async fn audit(db: &mut PgConnection, market: bool) -> Result<()> {
 	edda_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ,READ ONLY")
@@ -68,6 +76,14 @@ ORDER BY r.oid LIMIT 65
 	.fetch_one(&mut *tx)
 	.await?;
 	ensure!(!wrong_mode, "public reader requires origin session mode");
+	if market {
+		let temp_bound: bool = sqlx::query_scalar("SELECT coalesce((SELECT setting::bigint BETWEEN 0 AND 65536 FROM pg_catalog.pg_settings WHERE name='temp_file_limit' AND unit='kB'),false)")
+			.fetch_one(&mut *tx).await?;
+		ensure!(
+			temp_bound,
+			"tiered query requires an operator-set temp_file_limit of at most 64 MiB"
+		);
+	}
 	let role_delegation:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members WHERE member::bigint=ANY($1::bigint[]) AND admin_option)").bind(&ids).fetch_one(&mut *tx).await?;
 	ensure!(
 		!role_delegation,
@@ -103,14 +119,21 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  WHERE n.nspname NOT IN('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp_[0-9]+|toast_temp_[0-9]+)$'
  AND CASE WHEN c.relkind IN('r','p','v','m','f') THEN (
    pg_catalog.has_table_privilege(s.role_name,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-   OR pg_catalog.has_any_column_privilege(s.role_name,c.oid,'INSERT,UPDATE,REFERENCES')
+   OR pg_catalog.has_any_column_privilege(s.role_name,c.oid,'INSERT,REFERENCES')
+   OR EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+    AND pg_catalog.has_column_privilege(s.role_name,c.oid,a.attnum,'UPDATE')
+    AND NOT($2 AND n.nspname='edda_market' AND
+     ((c.relname='access' AND a.attname='last_access') OR (c.relname='control' AND a.attname='clock_high_water'))))
+   OR ($2 AND pg_catalog.has_any_column_privilege(s.role_name,c.oid,'SELECT') AND NOT(
+    n.nspname='edda_galaxy_v1' OR (n.nspname='edda_galaxy' AND c.relname='migration') OR
+    (n.nspname='edda_market' AND c.relname IN('current','retained_history','head','position','identity','access','station_context','control'))))
    OR (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander')
        AND pg_catalog.has_any_column_privilege(s.role_name,c.oid,'SELECT')))
  WHEN c.relkind='S' THEN (pg_catalog.has_sequence_privilege(s.role_name,c.oid,'USAGE,UPDATE')
    OR (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander')
        AND pg_catalog.has_sequence_privilege(s.role_name,c.oid,'SELECT')))
  ELSE false END)
-"#).bind(&names).fetch_one(&mut *tx).await?;
+"#).bind(&names).bind(market).fetch_one(&mut *tx).await?;
 	ensure!(
 		!relation_capability,
 		"public reader has mutation or private relation capabilities"
@@ -135,9 +158,10 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  JOIN pg_catalog.pg_proc p ON true JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
  WHERE (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander')
-   OR (n.nspname IN('public','edda_catalog','edda_read') AND p.prosecdef))
+   OR (n.nspname IN('public','edda_catalog','edda_read') AND p.prosecdef)
+   OR ($2 AND n.nspname IN('edda_galaxy','edda_galaxy_v1','edda_market') AND p.prosecdef))
  AND pg_catalog.has_function_privilege(s.role_name,p.oid,'EXECUTE'))
-"#).bind(&names).fetch_one(&mut *tx).await?;
+"#).bind(&names).bind(market).fetch_one(&mut *tx).await?;
 	ensure!(
 		!routines,
 		"public reader can execute a private or public definer capability"

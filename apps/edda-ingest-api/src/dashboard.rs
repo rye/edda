@@ -271,9 +271,9 @@ fn coords(value: &Value) -> Option<[f64; 3]> {
 		.then_some(p)
 }
 
-struct Resolved {
-	positions: std::collections::HashMap<usize, [f64; 3]>,
-	status: &'static str,
+pub(super) struct Resolved {
+	pub(super) positions: std::collections::HashMap<usize, [f64; 3]>,
+	pub(super) status: &'static str,
 }
 
 fn lookup_key(event: &Value) -> Option<(String, String, Option<String>)> {
@@ -312,7 +312,7 @@ fn lookup_key(event: &Value) -> Option<(String, String, Option<String>)> {
 	Some((world.into(), name.into(), address))
 }
 
-async fn resolve_positions(pool: Option<&sqlx::PgPool>, events: &[Value]) -> Resolved {
+pub(super) async fn resolve_positions(pool: Option<&sqlx::PgPool>, events: &[Value]) -> Resolved {
 	let mut result = Resolved {
 		positions: Default::default(),
 		status: "not_needed",
@@ -333,8 +333,22 @@ async fn resolve_positions(pool: Option<&sqlx::PgPool>, events: &[Value]) -> Res
 	let names = keys.iter().map(|(_, k)| k.1.clone()).collect::<Vec<_>>();
 	let addresses = keys.iter().map(|(_, k)| k.2.clone()).collect::<Vec<_>>();
 	// Exact, same-world identity only. Two matches deliberately remain ambiguous.
-	let work = sqlx::query_as::<_, (i64, Value)>("SELECT q.ordinality::bigint-1,coalesce(s.data->'coords','null'::jsonb) FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS q(world,name,address,ordinality) CROSS JOIN LATERAL (SELECT data FROM edda_galaxy.entity WHERE world=q.world AND kind='system' AND data->>'name'=q.name AND (q.address IS NULL OR key=q.address) LIMIT 2) s")
-		.bind(worlds).bind(names).bind(addresses).fetch_all(pool);
+	let work = async {
+		let mut db = pool.acquire().await?;
+		let layout: Option<String> =
+			sqlx::query_scalar("SELECT current_setting('edda.galaxy_layout',true)")
+				.fetch_one(&mut *db)
+				.await?;
+		let relation = match layout.as_deref() {
+			None | Some("") | Some("legacy") => "edda_galaxy.entity",
+			Some("tiered-v1") => "edda_galaxy_v1.legacy_overlay",
+			_ => return Err(sqlx::Error::Protocol("unsupported galaxy layout".into())),
+		};
+		// Preserve the old scoped observation/name domain. This inspector does
+		// not use the dump-wide index to change missing/ambiguous resolution.
+		sqlx::query_as::<_, (i64, Value)>(&format!("SELECT q.ordinality::bigint-1,coalesce(s.data->'coords','null'::jsonb) FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS q(world,name,address,ordinality) CROSS JOIN LATERAL (SELECT data FROM {relation} WHERE world=q.world AND kind='system' AND data->>'name'=q.name AND (q.address IS NULL OR key=q.address) LIMIT 2) s"))
+			.bind(worlds).bind(names).bind(addresses).fetch_all(&mut *db).await
+	};
 	let rows = match tokio::time::timeout(std::time::Duration::from_secs(2), work).await {
 		Ok(Ok(rows)) => rows,
 		_ => {

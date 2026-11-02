@@ -636,7 +636,7 @@ pub async fn ingest_with_receipts(
 		identities as u64 <= MARKET_MAX_HEADS,
 		"market metadata cap exhausted"
 	);
-	sqlx::raw_sql("SET CONSTRAINTS ALL IMMEDIATE")
+	sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
 		.execute(&mut *tx)
 		.await?;
 	let allocation = allocation(&mut tx, charges).await?;
@@ -731,7 +731,7 @@ pub async fn maintain(
 		allocation(&mut tx, charges).await?;
 		evicted_markets += 1;
 	}
-	sqlx::raw_sql("SET CONSTRAINTS ALL IMMEDIATE")
+	sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
 		.execute(&mut *tx)
 		.await?;
 	let allocation = allocation(&mut tx, charges).await?;
@@ -813,7 +813,7 @@ async fn query_boundary<F: std::future::Future<Output = Result<()>>>(
 	);
 	edda_pg_session::ensure_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
-	sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
 		.execute(&mut *tx)
 		.await?;
 	sqlx::query("SELECT pg_advisory_xact_lock($1)")
@@ -821,7 +821,7 @@ async fn query_boundary<F: std::future::Future<Output = Result<()>>>(
 		.execute(&mut *tx)
 		.await?;
 	allocation(&mut tx, charges).await?;
-	sqlx::raw_sql(
+	sqlx::query(
 		"UPDATE edda_market.control SET clock_high_water=edda_market.effective_now() WHERE singleton",
 	)
 	.execute(&mut *tx)
@@ -966,7 +966,7 @@ pub async fn history(db: &mut PgConnection, key: MarketKey, limit: u32) -> Resul
 	ensure!(limit <= 256, "history page bound exceeded");
 	edda_pg_session::ensure_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
-	sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
 		.execute(&mut *tx)
 		.await?;
 	let age_cutoff = sqlx::query_scalar("SELECT edda_market.age_cutoff()")

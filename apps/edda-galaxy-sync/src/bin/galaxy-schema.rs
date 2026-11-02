@@ -19,6 +19,11 @@ enum Command {
 	Install,
 	/// Read-only checksum/shape/support audit. Does not repair drift.
 	Audit,
+	/// Add narrow grants to an existing restricted role; startup audits remain required.
+	GrantQueryReader {
+		#[arg(long)]
+		role: String,
+	},
 }
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -31,6 +36,7 @@ async fn main() -> Result<()> {
 		!matches!(database.as_str(), "postgres" | "template0" | "template1"),
 		"refusing a PostgreSQL maintenance/template database"
 	);
+	let mut granted = false;
 	let operation = match cli.command {
 		Command::Install => {
 			edda_galaxy::tiered::migrate_tiered(&mut db).await?;
@@ -40,11 +46,17 @@ async fn main() -> Result<()> {
 			edda_galaxy::tiered::audit_tiered(&mut db).await?;
 			"audit"
 		}
+		Command::GrantQueryReader { role } => {
+			edda_galaxy::tiered::audit_tiered(&mut db).await?;
+			edda_galaxy::tiered::grant_query_reader(&mut db, &role).await?;
+			granted = true;
+			"grant-query-reader"
+		}
 	};
 	db.close().await?;
 	println!(
 		"{}",
-		serde_json::json!({"operation":operation,"database":database,"success":true,"data_conversion":false,"application_activation":false,"grants_provisioned":false})
+		serde_json::json!({"operation":operation,"database":database,"success":true,"data_conversion":false,"application_activation":false,"grants_provisioned":granted})
 	);
 	Ok(())
 }

@@ -1,10 +1,12 @@
 # Tiered galaxy V1: gate record
 
-Status: **contract gate PASS for the lead-owned small E2E slice**.
+Status: **implementation in progress; contract, bounded-worker and R10 slice gates passed**.
 This is the decision/evidence register. The normative candidate is
 `crates/edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md,src,sql,tests}`.
-No tiered migrations, application activation, source conversion or source retirement
-have occurred. The lead owns this document and all cross-workstream decisions.
+Additive migrations exist in code and have run only in owned disposable fixtures.
+No live migration/load, application activation or source retirement has occurred.
+Earlier dated sections retain historical draft status; the current acceptance
+table below governs. The lead owns this document and cross-workstream decisions.
 
 ## Baseline and isolation
 
@@ -601,8 +603,8 @@ Nearest search unions indexed baseline and unchanged legacy overlay geometry,
 then applies the same Rust field reconciliation as system reads in one repeatable
 snapshot. This avoids missing a newer position inside the search radius or ranking
 by stale baseline coordinates. Candidate transfer uses 32-row keyset pages; every
-eligible candidate is considered before selecting nearest results. Result memory/
-serialized canonical output is bounded to 8 MiB; exceeding it refuses rather than
+eligible candidate is considered before selecting nearest results. Serialized
+nearest-result canonical data is bounded to 8 MiB; exceeding it refuses rather than
 truncating semantic fields. Reads update only last-access and clock-floor columns
 and retry complete serialization failures at most three times. They never move
 baseline chunk membership or widen EDDN name admission.
@@ -655,3 +657,77 @@ retained moves, exact bounds and scalar/bulk equivalence. Sampled allocation was
 1111.56/248.39 ms, excluding outer commit/readback. These are diagnostics, not a
 dump-wide forecast. Clippy with warnings denied and formatting passed. Evidence:
 import-storage-integrated.txt. Actual importer recovery/EOF remains outstanding.
+
+## R10 and application query integration
+
+R10 inspected exact 3d960a05bdd6ec66f424ac8a7c2d6f24a60ba2bc, contracts and
+transcripts. No new blocker was found in commodity geometry/snapshot/pagination or
+S2 transaction/bulk/locking paths. No builds/tests/DB fixtures were independently
+run. Full V1, capacity and activation remain unaccepted.
+
+The explicit API `--galaxy-market-ledger <path>` cutover option requires existing
+database/user options. Absence preserves legacy read-only behavior. The flag selects
+tiered layout on new query-pool connections after an operator restart. Each new
+connection audits the complete role closure and historical/additive schema; each
+acquisition loads at most 64 KiB of strict ledger JSON. Missing/stale/unknown or
+exhausted charges refuse queries. Ledger production/refresh is still outstanding;
+this is not activation-ready and no live configuration was changed.
+
+Explicit `galaxy-schema grant-query-reader --role` grants reads and exactly
+UPDATE(last_access)/UPDATE(clock_high_water). It creates no role/credential, sets
+no role default and activates nothing. Raw expired market payloads, old market-
+bearing entity/chunk tables and private non-market data remain unavailable to the
+query role. The inspector uses the redacted overlay view, preserving the old scoped
+name/ambiguity domain without copying dump-wide names into EDDN admission.
+
+An operator-set temp_file_limit of at most 64 MiB is required on the query role;
+startup rejects unlimited sessions. Pool work_mem is 4 MiB, two connections maximum,
+with existing request deadlines. The owned role fixture forced a spill and observed
+PostgreSQL error 53400. This limits per-backend query temporary files, not heap/WAL
+or the filesystem; overall admission still needs the complete measured ledger.
+
+Owned role and in-process HTTP proofs passed: transitive/NOINHERIT capabilities,
+column/table/raw/private/definer denial, unchanged legacy audit, schema audit as the
+query role, commander/explicit centre, collector denial, zero-before-LIMIT, ledger
+expiry/refresh/malformed/oversized cases, and redacted inspector behavior. Post-query
+allocation samples were 41,844,736 and 41,877,504 bytes, excluding the earlier spill
+peak. No Edda server was launched. Evidence: tiered-reader.txt and tiered-http.txt.
+An API build exposed a non-Send SQLx raw-statement future; single-statement queries
+fixed it, and the compile-time Send fixture now covers find_commodity.
+
+Galaxy/catalog/sync Clippy passed with warnings denied. Broad API Clippy found
+three pre-existing dashboard findings: collapsible_if at database.rs:89 and the
+dashboard.rs candidate loop, and drain_collect at dashboard.rs:229. They remain
+intact. API Clippy passed with those two lint classes allowed; no unqualified broad
+lint-clean claim is made. The focused pure galaxy route test passed with two PG
+tests ignored; the new owned one was separately run. The old live-cluster
+TestDatabase fixture was not run.
+
+P3 be07e15 is integrated as 6fe9536. Four pure report/allocation checks and one
+synthetic owned measurement passed; sampled cluster/WAL peaks were 43,073,536 /
+8,388,608 bytes. Seven detail round trips, one conversion refusal and nine market
+clock deferrals are diagnostics, not capacity evidence. No real report was consumed.
+M3 b57a486 is integrated as adcfa93: five tests passed, including twelve three-source
+cases through the existing façade for market 4374738435, positive/zero/empty/unknown
+stock, replay, worlds/aliases/raw witnesses/numeric extensions/credential exclusions.
+Transport/file lifecycle wiring remains outstanding.
+
+## Current requirement-to-test acceptance
+
+| Requirement | Current evidence | Status / remaining work |
+| --- | --- | --- |
+| Identity/world/fields/extensions/provenance | Shared fixtures, R5–R7, exact first reads and alias permutations | Bounded slice demonstrated; full-source shapes unverified |
+| Spatial cells/classifier | Pinned assets, boundary vectors, S1 depth20/size splits | Synthetic proof; actual region counts pending |
+| Exactly one committed detail authority | Domain FKs/assertions and transitions | Bounded fixtures demonstrated |
+| Concurrency/rollback/cancellation | R7/S1/S2 and paused commodity lookup | Bounded fixtures demonstrated; importer/conversion races pending |
+| Dump-wide index/regional coverage | Separate APIs/types | Primitives implemented; no completed import claimed |
+| Import checkpoints/duplicates/EOF | Typed outer checkpoint and parser proofs | Actual importer and UNLOGGED recovery outstanding |
+| One market lifecycle | M1/M2/M3 head/zero/empty/replay/age/auxiliary proofs | Backend/adapters demonstrated; transport/files pending |
+| Commander commodity entry point | Existing Rust façade and in-process HTTP | HTTP demonstrated; combined MCP equivalence pending |
+| Retained facts/unchanged EDDN admission | Overlay reads/inspector regression | Bounded reads demonstrated; conversion/catch-up pending |
+| Migration/drift/grants | Fault/shape and restricted-role proofs | Fixtures demonstrated; no live cutover |
+| Backup/restore/rollback after new writes | Design and historical inventory | Implementation unverified |
+| Full-source accounting/uniqueness | One preflight running; old receipts labeled | EOF pending; uniqueness unverified by preflight |
+| Capacity/fixed ceilings | Synthetic relations/TOAST/index/WAL measurements | No representative fit yet; complete ledger integration pending |
+| Regional/live-load acceptance | None | Not passed; measured approval package due |
+| Source retirement | None | Separate explicit approval required |

@@ -574,3 +574,6 @@ async fn proof() -> Result<()> {
 	pg.stop().await?;
 	Ok(())
 }
+
+#[path = "physical_cost_tests.rs"]
+mod physical_cost_tests;

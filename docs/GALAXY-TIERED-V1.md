@@ -1850,3 +1850,29 @@ Independent review remains due. This work bound is not a physical reservation,
 allocator quota, deadline or new market allowance; scheduling, durable attempts,
 complete semantic agreement, legacy adapter, receipts/files/backup and capacity
 gates remain open.
+
+S10 delivered0e295f12d7054b1c4d385bcd85808376d67377dc and was cherry-picked as
+bd00c8c with its exact approved test-only wiring. Worker two exact synthetic SQL
+proofs passed: layouts9.47s/78,782,464 periodic sampled bytes; Seen0.66s/41,885,696.
+Lead verified worker source/wiring/helper/fixture,20SourceFP/12retained hashes and
+raw evidence, and ran strict integrated galaxy all-target Clippy. No duplicate
+lead PG run is claimed. All897 identities round-tripped through the unchanged
+decoder, with query-set/FK/rollback/task-abort/old-new snapshot assertions.
+
+For this synthetic input only, active directory/evidence/descriptor allocation at
+900 observations was reference704512/compact720896/fused573440 bytes; after100
+churn attempts plus rollback/cancellation rehearsals it was1007616/1138688/868352.
+All scoped tables, including renamed empty originals, remain separately visible
+in the aggregate. Compact keys did not lower these observed costs; fused rows
+used fewer bytes in these independent frames. Neither is selected for production.
+Seen+lease at1000rows measured logged155648/unlogged180224 allocated bytes,
+including init forks. UNLOGGED is not a disk-free durable recovery substitute.
+
+The Seen explicit snapshot42057728 exceeds its periodic monitor41885696, and the
+UNLOGGED phase had no timer sample (reported0); the lead summary distinguishes
+those observations instead of calling the monitor an absolute peak. Combined
+gate/worker/lead cost evidence62489 bytes stays below64KiB. Experimental row SQL
+and baseline bulk timing are not throughput comparisons. No summed savings,
+reclamation, population forecast/fit, production migration/encoding adoption,
+scope/ceiling change or activation follows. Independent result review is due;
+full physical adoption/capacity and operational gates remain open.

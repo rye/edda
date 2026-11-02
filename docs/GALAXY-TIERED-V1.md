@@ -1669,3 +1669,28 @@ additive child-module/export lines;20 source inputs and0036–0041 are unchanged
 Compiled methods have no application consumer. Independent review is next; this
 boundary alone does not establish candidate enumeration, charged reservations,
 legacy Store equivalence, original-file context, receipt lifecycle or normalization.
+
+
+R34 found one P2 at a77d032bb9e952f5c4524535fd92c5f4d8bc4d7a: a retained
+fence survived closing/reopening the archive on the same PostgreSQL connection.
+The backend/authority scope was unchanged. Lead accepts the finding. A fixed
+regression against exactly the frozen runtime reproduced all four invalid outcomes:
+same_authority=true, stale page accepted, stale selected record accepted, and stale
+empty-prefix page accepted. Exit101 is retained with pre-execution source/test
+hashes and exact lossless output, not merely inspection-derived red evidence.
+
+Each successful OnlineArchive open now creates one private reference-counted
+incarnation. Captured fences retain that allocation and compare its identity;
+while any old fence exists its allocation cannot be reused by a new open. No
+serialized identifier, durable generation, SQL/grant/migration or caller setting
+is added. The identical regression now passes, including fresh-fence exact readback
+and every prior raw/scope/readonly/race assertion. Red and green each take1.01s;
+sampled allocation41103360/41132032 bytes, owned cleanup confirmed, under the same
+256MiB20ms/120s/three-record bounds. Strict commander all-target Clippy/fmt/diff pass.
+Evidence wrappers/input hashes/stable green binary are retained under processed-
+read-r34. No independent compiler-to-SHA attestation or retained red binary is
+claimed. The prior historical online-code comparison now permits only the three
+module/export lines plus the new field and initializer; all old methods otherwise
+remain byte-identical. All20 source fingerprint inputs remain unchanged.
+Independent re-review is required before this raw-read gate can pass. Complete
+context/index/accounting/consumer/receipt/file/backup/capacity work is still OPEN.

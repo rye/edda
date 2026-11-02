@@ -14,6 +14,14 @@ nonserializable ProcessedReadFence. Its private scope contains the full immutabl
 CommanderProfile (including enrolled collector/stream), ApiAuthority (profile,
 authority, generation and physical root/lock identity), owning backend PID,
 database OID, backend/server start timestamps, and the captured processed cursor.
+Each successful archive open additionally creates an ephemeral, reference-counted
+identity allocation. Every captured fence retains that allocation and compares
+its identity, rather than its value. Closing/reopening the archive on the same
+connection therefore invalidates every old fence, including an empty-prefix
+fence. A retained fence keeps its old allocation alive, preventing pointer reuse
+while it can still be presented. This is a private process-lifetime capability,
+not a durable identifier or new SQL generation, and has no serialization.
+
 The timestamps distinguish recycled PIDs and database restarts; settings that
 change their text representation conservatively invalidate an existing fence.
 Constructors and deserialization

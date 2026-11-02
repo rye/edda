@@ -340,6 +340,7 @@ pub struct OnlineArchive {
 	archive: OfflineArchive,
 	profile: CommanderProfile,
 	authority: ApiAuthority,
+	read_incarnation: processed_read::OpenIncarnation,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReceiptStage {
@@ -403,6 +404,7 @@ impl OnlineArchive {
 			archive,
 			profile,
 			authority: marker,
+			read_incarnation: processed_read::OpenIncarnation::new(),
 		})
 	}
 	pub fn authority(&self) -> &ApiAuthority {

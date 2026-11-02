@@ -220,6 +220,42 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		.execute(&mut db)
 		.await?;
 	archive.close(&mut db).await?;
+	// Reusing the same live SQL connection must not preserve an archive-open
+	// capability across release/reacquisition of the filesystem/session locks.
+	let same_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+		.fetch_one(&mut db)
+		.await?;
+	let archive = OnlineArchive::open(&mut db, &root, &authority).await?;
+	let reopened = archive.capture_processed_read_fence(&mut db).await?;
+	let reopened_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+		.fetch_one(&mut db)
+		.await?;
+	ensure!(same_pid == reopened_pid, "reopen proof changed backend");
+	let equal_scope = reopened.same_authority(&newer);
+	let stale_page = archive
+		.read_fenced_processed_page(&mut db, &newer, 0)
+		.await
+		.is_ok();
+	let stale_selected = archive
+		.read_fenced_processed_record(&mut db, &newer, 2)
+		.await
+		.is_ok();
+	let stale_empty = archive
+		.read_fenced_processed_page(&mut db, &zero, 0)
+		.await
+		.is_ok();
+	ensure!(
+		!equal_scope && !stale_page && !stale_selected && !stale_empty,
+		"same-session reopen reused retained fences: equality={equal_scope}, page={stale_page}, selected={stale_selected}, empty={stale_empty}"
+	);
+	ensure!(
+		archive
+			.read_fenced_processed_record(&mut db, &reopened, 2)
+			.await?
+			.records()
+			== &initial[1..]
+	);
+	archive.close(&mut db).await?;
 
 	// No new SQL capabilities: these are exactly the existing metadata/read
 	// functions plus the existing compatible active-context view needed by open.

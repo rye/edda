@@ -4,8 +4,26 @@ use super::{ApiAuthority, OnlineArchive, receipt_status};
 use crate::{CommanderProfile, StoredRecord};
 use anyhow::{Context, Result, ensure};
 use sqlx::PgConnection;
+use std::sync::Arc;
 
 pub const PROCESSED_READ_CONTRACT: &str = "edda-commander-processed-read-v1";
+
+/// Ephemeral identity for one successful open, not a persisted generation. A
+/// retained fence keeps its allocation alive, so a later open cannot reuse the
+/// same pointer while that fence exists, even on the same database session.
+#[derive(Clone)]
+pub(super) struct OpenIncarnation(Arc<()>);
+impl OpenIncarnation {
+	pub(super) fn new() -> Self {
+		Self(Arc::new(()))
+	}
+}
+impl PartialEq for OpenIncarnation {
+	fn eq(&self, other: &Self) -> bool {
+		Arc::ptr_eq(&self.0, &other.0)
+	}
+}
+impl Eq for OpenIncarnation {}
 
 /// Server-constructed, nonserializable fence. A captured prefix never grows when
 /// newer journal records arrive. Cache policy/mapping versions belong above this
@@ -15,6 +33,7 @@ pub struct ProcessedReadFence {
 	authority: ApiAuthority,
 	profile: CommanderProfile,
 	backend: (i32, String, String, String),
+	open_incarnation: OpenIncarnation,
 	through: u64,
 }
 impl ProcessedReadFence {
@@ -25,11 +44,13 @@ impl ProcessedReadFence {
 		&self.profile
 	}
 	/// Prefix advancement is allowed; authority, enrollment, generation and
-	/// physical rebinds or owning backend changes are not interchangeable epochs.
+	/// physical rebinds, owning backend changes or archive reopenings are not
+	/// interchangeable epochs.
 	pub fn same_authority(&self, other: &Self) -> bool {
 		self.authority == other.authority
 			&& self.profile == other.profile
 			&& self.backend == other.backend
+			&& self.open_incarnation == other.open_incarnation
 	}
 }
 
@@ -117,6 +138,7 @@ impl OnlineArchive {
 			authority: self.authority.clone(),
 			profile,
 			backend,
+			open_incarnation: self.read_incarnation.clone(),
 			through,
 		})
 	}

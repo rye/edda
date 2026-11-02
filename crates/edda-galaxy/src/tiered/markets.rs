@@ -534,6 +534,23 @@ pub async fn ingest_with_receipts(
 	charges: &VerifiedCharges,
 	clocks: Option<&BTreeMap<String, ReceiptClocks>>,
 ) -> Result<WriteReport> {
+	edda_pg_session::ensure_idle_connection(db).await?;
+	let mut tx = db.begin().await?;
+	let report = ingest_tx(&mut tx, inputs, now, charges, clocks).await?;
+	tx.commit().await?;
+	Ok(report)
+}
+
+/// Join an explicitly SQLx-owned import transaction through a savepoint. The
+/// caller acquires MARKET_ADVISORY_LOCK before any directory/root locks; neither
+/// this release nor a storage release is durable before the outer checkpoint commit.
+pub async fn ingest_tx(
+	tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+	inputs: &[CommerceObservation],
+	now: &str,
+	charges: &VerifiedCharges,
+	clocks: Option<&BTreeMap<String, ReceiptClocks>>,
+) -> Result<WriteReport> {
 	let empty = BTreeMap::new();
 	let clocks = clocks.unwrap_or(&empty);
 	ensure!(clocks.len() <= 4096, "receipt clock count bound exceeded");
@@ -570,8 +587,13 @@ pub async fn ingest_with_receipts(
 		inputs.len() <= 4096,
 		"market batch observation count exceeds bound"
 	);
-	edda_pg_session::ensure_idle_connection(db).await?;
-	let mut tx = db.begin().await?;
+	let reversed: bool = sqlx::query_scalar("WITH own AS (SELECT ((classid::bigint<<32)|objid::bigint) AS key,mode FROM pg_catalog.pg_locks WHERE pid=pg_catalog.pg_backend_pid() AND locktype='advisory' AND objsubid=1 AND granted) SELECT EXISTS(SELECT 1 FROM own WHERE key=$1) AND NOT EXISTS(SELECT 1 FROM own WHERE key=$2 AND mode='ExclusiveLock')")
+		.bind(DIRECTORY_ADVISORY_LOCK).bind(MARKET_ADVISORY_LOCK).fetch_one(&mut **tx).await?;
+	ensure!(
+		!reversed,
+		"market lock must precede directory locks in an import transaction"
+	);
+	let mut tx = sqlx::Acquire::begin(tx).await?;
 	let clock = lock_clock(&mut tx, now, charges).await?;
 	let mut dispositions = Vec::new();
 	let mut write_bytes = receipt_bytes;
@@ -1041,3 +1063,7 @@ mod commodity_tests;
 #[cfg(test)]
 #[path = "markets_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "market_transaction_tests.rs"]
+mod transaction_tests;

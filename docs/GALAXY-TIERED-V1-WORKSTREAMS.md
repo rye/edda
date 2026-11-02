@@ -266,6 +266,25 @@ commands/timings/allocation without capacity extrapolation. Owned disposable PG
 only, 256 MiB/180 seconds; no real source or live connection. Return focused
 commits, exact validation and any uncommitted root-export wiring separately.
 
+### Lead market transaction composition
+
+`markets::ingest_tx(&mut Transaction, inputs, now, charges, optional_receipts)` is
+the compiled companion to the three typed storage APIs. It uses the same bounded
+validation/reducers as connection-owned market ingestion and releases a nested
+savepoint; only the caller's outer commit is durable. An importer must acquire
+MARKET_ADVISORY_LOCK before directory/root locks and retain it through checkpoint
+commit. The helper refuses an existing directory lock without the market lock
+before waiting for another lock. On required SQL/storage/admission failure the
+importer rolls back its whole batch, never checkpoints only a subset of operations.
+Expired/future/unknown observation dispositions remain explicit market outcomes.
+The existing connection API still requires idle and owns its complete transaction.
+
+The owned composition fixture commits/rolls back index, selected details, markets
+and checkpoint marker together, and cancels an actual task after market savepoint
+release before the outer commit. Reverse lock ordering is explicitly refused.
+This interface permits importer implementation after the source-deferral/recovery
+contract is completed; it does not by itself claim importer/EOF acceptance.
+
 ## P3 bounded physical report measurement
 
 P continues in its existing checkout at merged lead baseline 5e9bc46. Own a new

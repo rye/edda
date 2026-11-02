@@ -765,3 +765,20 @@ R12 independently reviewed exact c0fee5ca682f62416f5d3abcf5e31399482df128 and
 closed R11's P1 for that scope with no new blocker. It inspected immutable sources,
 fixture assertions and both transcripts, and checked the diff; no tests or database
 fixtures were independently executed. Full V1/activation/load acceptance is pending.
+
+## Atomic market/import transaction boundary
+
+Lead added `markets::ingest_tx` to join the typed storage APIs in an outer import
+transaction, sharing the existing validation, reducers and admission checks. Existing
+connection-owned ingestion remains idle-only and commits only after the shared
+body succeeds. Savepoint release is not a checkpoint/durability boundary. The
+outer importer takes market before directory/root locks; an attempted reverse
+order is refused. No schema, identity, clocks, visibility or retention changed.
+
+The explicit owned fixture passed atomic index/detail/market/checkpoint visibility,
+rollback, cancellation after nested market release and reverse-order refusal.
+Sampled allocation was 41,877,504 bytes. All 31 galaxy tests (including eight owned
+PostgreSQL fixtures) passed serially after the refactor, and Clippy with warnings
+denied and formatting passed. Evidence: import-market-transaction.txt and
+import-market-combined.txt. Import source-deferral persistence, UNLOGGED rebuild,
+durable accounting/EOF and operator load controls still need implementation/proofs.

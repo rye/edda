@@ -1,0 +1,4 @@
+{
+  "raw_utf8": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s\n     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-ingest-api/b9e39bcbc0dba51f/out/edda_ingest_api-b9e39bcbc0dba51f)\n\nrunning 1 test\ntest market_context_index::tests::context_segment_bounds_and_discontinuities_never_restore_missing_proof ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 73 filtered out; finished in 0.03s\n\n",
+  "raw_sha256": "9beb7a350b74ca26a986181c85e4a7cf62bad813db97b7634f783694614082c9"
+}

@@ -16,6 +16,9 @@ use std::{
 use uuid::Uuid;
 pub const AUTHORITY_MARKER: &str = ".commander-authority";
 const INTENT: &str = ".commander-receipt-intent";
+#[path = "processed_read.rs"]
+mod processed_read;
+pub use processed_read::{PROCESSED_READ_CONTRACT, ProcessedReadFence, ProcessedReadPage};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApiAuthority {
@@ -337,6 +340,7 @@ pub struct OnlineArchive {
 	archive: OfflineArchive,
 	profile: CommanderProfile,
 	authority: ApiAuthority,
+	read_incarnation: processed_read::OpenIncarnation,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReceiptStage {
@@ -400,6 +404,7 @@ impl OnlineArchive {
 			archive,
 			profile,
 			authority: marker,
+			read_incarnation: processed_read::OpenIncarnation::new(),
 		})
 	}
 	pub fn authority(&self) -> &ApiAuthority {

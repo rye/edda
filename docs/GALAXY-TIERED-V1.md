@@ -194,19 +194,20 @@ record's commit is not that contract SHA.
 
 | Requirement | Present evidence / status | V1 acceptance still required |
 | --- | --- | --- |
-| Streaming, strict parse, checkpoint ordering | Baseline sync: 30 passed, 2 ignored | Version-bound V1 resume and separate index/detail accounting |
-| Existing isolated import replay | Named fixture: 1 passed | Duplicate/conflict outcomes within/across batches and crash tails |
-| Existing field reconciliation | Galaxy library: 5 passed | Canonical extension/promotion round trips, FKs, newer retained winners |
-| Region boundaries | Executable pinned-map/run/edge/invalid-coordinate vectors pass | Real preflight classifier version/counts |
-| Atomic pack/unpack/split | Owned SQL proof: paused snapshot during unpack, root exclusion, rollback/cancellation; full split/domain acceptance unverified | JSONB/LZ4/EXTENDED support audit, external bounds, exactly one committed authority; concurrent readers/writers, pause between lookup/retrieval, cancellation and rollback |
-| Coverage and EOF | Historical box receipts only | V1 index/detail counts, uniqueness caveats, parser/decompressor EOF, partial failures |
-| Existing EDDN overlay | Read-only audit | Unchanged writers/scope, concurrent stale conversion/newer overlay, world separation |
-| Existing API/MCP equivalence | Read-only inventory | Same fixture results in each state through affected entry points |
-| Market exclusion | Unverified | System/body/station nesting, unknown market-like fields, extension promotion and pack/unpack preserve data without leaking market payloads into chunks/extensions |
+| Streaming, strict parse, checkpoint ordering | P5/P6 owned synthetic engine, exact-token cancellation and DB-before-file/terminal-repair proofs; R17–R19/R25 reviewed | Operational source role/ledger/transport integration and bounded regional acceptance remain unverified |
+| Existing isolated import replay | Source witnesses, lost scratch, failed-first/repeated identities, missing/extra/changed witness refusal and split batch proofs | Production-scale replay cost and cutover recovery remain unverified |
+| Existing field reconciliation | Canonical/codec/extension/alias/material round trips and independent clocks demonstrated; R27–R31 retained non-commerce bridge/lifecycle passed | Full retained commerce mapping/location and operational converter remain deferred |
+| Region boundaries | Pinned-map/run/edge/invalid-coordinate vectors; completed coordinated preflight reports42958727 region18 records | Source identity uniqueness and upstream completeness are not established |
+| Atomic pack/unpack/split | Owned LZ4/EXTENDED/authority/FK, real1025-member split, snapshot, concurrent exclusion, cancellation/rollback proofs; R8/R14/R16/R17 reviews | Combined production concurrency/cutover remains unverified; sampled fixture bounds are not quotas |
+| Coverage and EOF | Real compressed/decoded EOF and integrity; synthetic source/index/detail outcome conservation and snapshot query coverage R25/R26 | No real import/database coverage; preflight counts records, not unique systems; market coverage stays partial |
+| Existing EDDN overlay | Existing scope/writers preserved; retained non-commerce proof preserves newer V1/overlay facts | Exact raw envelope transport, commerce conversion and operational catch-up remain deferred |
+| Existing API/MCP equivalence | SystemRead/commodity/HTTP shared snapshot coverage proofs R26; one commodity resolver retained | Full affected entry-point rollout, companion context and production configuration remain unverified |
+| Market exclusion | Fresh adapter nesting/clock/unknown-field and packed/unpacked fixtures; no commerce leakage; R6/R7 fixes reviewed | Retained commercial records currently defer wholly; full extraction/pins/barriers remain deferred |
+| Companion context | Wire R23, segment R30, keys R33 and raw-open scope R35 pass; bounded checked-page enumeration now tested | Independent index/prefix review, legacy adapter, physical reservations, authenticated immutable attempts/final agreement, receipts/files/transport/backup remain OPEN |
 | Market reconciliation | Pure reducer + SQL current/history fixtures pass; budget approved | Controlled clock, November 1 beats October 18; reconcile before stock filtering/limiting through authorized HTTP/MCP and both sparse/spatial strategies; newer zero/authoritative-empty cannot resurrect older positive stock; unknown/null/omission differ from empty; delayed upload |
 | Market age/eviction/access | Pure expiry/marker and SQL age/grant fixtures pass; one store | Full LRU churn/physical cap, gaps, transport credential/non-market data denial through affected endpoints |
-| Migration/grants/recovery | Existing immutable audit machinery | Additive migration drift/interruption, concurrent writers, restore/rebuild and rollback limits |
-| Capacity and regional acceptance | Not measured; live load not approved | Physical fixtures, one coordinated preflight, peak/WAL/margin accounting and exact command |
+| Migration/grants/recovery | Additive39→40→41 drift/fault/cancellation proofs; query/source-role denials R12/R21 and source41 coverage | Coherent backup/restore, operator conversion/cutover and rollback limits remain deferred |
+| Capacity and regional acceptance | Full-source read-only preflight complete; P3 bounded details plus S9 authenticated10000-header allocation/readback measured | No dump-wide fit forecast or live load approval; complete production ledger, peaks/WAL/staging/margin and concrete approval package remain blocked |
 
 Baseline validation commands (executed in the isolated lead checkout):
 
@@ -1598,3 +1599,218 @@ compilation/PG/Clippy/fmt; their retained results remain lead evidence and binar
 identity is not compiler-to-commit attestation. No location/promotion or fullcommerce
 release follows. S9may now implement the bounded measurement, not claim its future
 results accepted. Actual retained report measurement and capacity remain unverified.
+
+S9 merge escalation resolved by lead: use exact dispatchd86fb050 versions of
+coverage_io.rs and coverage_io_tests.rs for substantive add/add conflicts with the
+worker's old S6 versions. These already implement reviewed40/41 support and named
+conversion-progress inserts; the older40-only behavior is not retained. Worker
+keeps its focused history and the verified saved old wiring patch. No new coverage
+policy, schema or implementation assumption is introduced by this resolution.
+
+
+S9 worker32773b50741bc5b6da0fa3be8b437ce0ed03cf37 is integrated as
+ac414175388d04c51e7fbc924f82cbdbbb7da69b with unchanged shared helpers. Both
+worker exact fixtures pass: synthetic1000 records/997 identities with replay and
+conflicting repeats; authenticated retained-report10000/10000 identities. Every
+distinct identity is read through the actual facade at100/1000/10000 checkpoints;
+no details or market observations are created. Worker allocation including all
+focus heap/TOAST/indexes is204800/712704/7331840 bytes. Sampled cluster peak is
+56270848 bytes, not an absolute peak. Lead rebuilt and reran the exact actual proof:
+8.61s fixture time, 10000 identities, allocation204800/720896/7274496 bytes, cleanup
+confirmed. Physical index variation is retained honestly. Strict focused Clippy
+passes. Full worker aggregates plus bounded lead duplicate receipt total59294 bytes,
+below64KiB; duplicate lead stdout is hashed, not retained in full. These authenticate
+the pinned report measurements only; no fresh source scan, representativeness,
+capacity forecast, scope change, storage-fit or live-load acceptance follows.
+
+Lead added a test-only companion key/uncertainty contract. Keys contain MarketID
+and lossless original instant, never world/system filters. Malformed or incomplete
+keys retain wildcard uncertainty; only fixed reviewed non-Market kinds can be
+excluded. Full input remains in existing authority. Four pure tests plus all six
+R30 candidate regressions pass; focused API Clippy passes with only the established
+collapsible_if/drain_collect baseline exceptions. Root-object framing is explicit,
+including valid-looking array and null-duplicate regressions. No authority cache,
+backend adapter, enrollment certification, reservation amount, route/collector or
+normalization behavior is implemented. All20 source fingerprint inputs remain
+unchanged. Complete indexed selection and accounted lifecycle remain OPEN. Exact
+independent review of both bounded gates is next.
+
+
+R33 scoped PASS at2b5bac403d537e8148d7f87d4a87398a8ce663cb closes the
+integrated S9 measurement and companion key/uncertainty gates separately. Reviewer
+verified24source/6log/20unchangedinput/3binary hashes and preserved helpers,
+coverage40/41, historical migrations and R31 lifecycle. Four exact key and six exact
+candidate tests passed independently on the stable verified binary. PG/build/
+Clippy/fmt remain inspected evidence, with no independent compilation-to-SHA
+attestation. Two worker raw transcripts retain nonblocking EOF blank lines. No
+actual report/source/private payload was opened by review. Complete authority,
+index/accounting/scheduling, receipts/files/backups, commerce conversion, capacity
+and cutover remain OPEN.
+
+Lead added the versioned PROCESSED-READ.md boundary to the existing OnlineArchive.
+The three new Rust methods capture an opaque private processed-prefix fence and
+return a checked page or selected record using the unchanged established locator/
+artifact verifier. Scope includes enrollment/profile, SQL authority/generation,
+physical root/lock, database/backend and backend/server-start metadata. Only an
+idle already-owning Ingest connection is accepted; reads do not acquire a new
+session lock or write canonical/receipt/progress state. An older fence clips newer
+records; changed live scope during retrieval refuses. No new SQL/grant/schema,
+second raw store, route/collector or application caller is introduced.
+
+Exact three-record owned proof passes in0.78s: empty/old/new/unprocessed fences,
+full unsigned selection limits, fresh slot/artifact tamper detection, borrowed and
+outer-RR refusal, old-fence/new-backend refusal, default READ ONLY restricted login,
+raw-table denial, and an actual held-table-lock authority-change race. Final check
+rejects the mixed authority, then exact restored bytes read successfully. Sampled
+allocation41132032 bytes under256MiB20ms/120s cooperative bounds; owned cleanup
+confirmed. Strict commander all-target Clippy, fmt and diff pass. Initial missing
+optional-profile fixture setup failed and is retained as a diagnostic, not a red
+control. Existing OnlineArchive runtime is byte-identical after removing the three
+additive child-module/export lines;20 source inputs and0036–0041 are unchanged.
+Compiled methods have no application consumer. Independent review is next; this
+boundary alone does not establish candidate enumeration, charged reservations,
+legacy Store equivalence, original-file context, receipt lifecycle or normalization.
+
+
+R34 found one P2 at a77d032bb9e952f5c4524535fd92c5f4d8bc4d7a: a retained
+fence survived closing/reopening the archive on the same PostgreSQL connection.
+The backend/authority scope was unchanged. Lead accepts the finding. A fixed
+regression against exactly the frozen runtime reproduced all four invalid outcomes:
+same_authority=true, stale page accepted, stale selected record accepted, and stale
+empty-prefix page accepted. Exit101 is retained with pre-execution source/test
+hashes and exact lossless output, not merely inspection-derived red evidence.
+
+Each successful OnlineArchive open now creates one private reference-counted
+incarnation. Captured fences retain that allocation and compare its identity;
+while any old fence exists its allocation cannot be reused by a new open. No
+serialized identifier, durable generation, SQL/grant/migration or caller setting
+is added. The identical regression now passes, including fresh-fence exact readback
+and every prior raw/scope/readonly/race assertion. Red and green each take1.01s;
+sampled allocation41103360/41132032 bytes, owned cleanup confirmed, under the same
+256MiB20ms/120s/three-record bounds. Strict commander all-target Clippy/fmt/diff pass.
+Evidence wrappers/input hashes/stable green binary are retained under processed-
+read-r34. No independent compiler-to-SHA attestation or retained red binary is
+claimed. The prior historical online-code comparison now permits only the three
+module/export lines plus the new field and initializer; all old methods otherwise
+remain byte-identical. All20 source fingerprint inputs remain unchanged.
+Independent re-review is required before this raw-read gate can pass. Complete
+context/index/accounting/consumer/receipt/file/backup/capacity work is still OPEN.
+
+
+R35 scoped PASS atd51e964c57102f6483b534657d20d9d5948a838f closes R34's
+same-session archive reopening P2. Reviewer verified per-open Arc identity/lifetime,
+ancestry, source/input/wrapper/raw-log/green-binary hashes, exact red reconstruction
+as parent runtime plus the same regression, unchanged20 inputs and0036–0041, old
+method preservation and clean diff/inventories. Read-only review ran no tests,
+builds, PG or services; no red binary/compiler-to-SHA attestation exists. The raw
+boundary now supports further bounded composition, not normalization or activation.
+
+Lead implemented a test-only bounded context index over those actual checked pages
+(MARKET-CONTEXT-INDEX.md). Fixed-size slots preserve exact key/pattern, event hash
+and full-segment hints; all intervening records drive continuity. Two-pass page
+admission publishes slots/cursor together, page skips/replay refuse, and capacity
+or scope loss invalidates completeness. Selection itself checks live raw authority,
+filters only by the immutable original fence and bounds examined/matching slots;
+no world/system filter, truncation or age pruning exists. Matching uncertainty or
+missing full-segment evidence blocks output. Enumerations retain the exact fence
+and remain metadata, not VerifiedMarketContext. Historical at_prefix can only
+narrow a checked extent, supporting delayed attempts without widening/reviving
+old authority. No index raw mirror/second market store/LRU or application consumer.
+
+Two new pure tests and ten existing key/candidate regressions pass. Actual checked
+archive pages, split/whole equivalence, skipped-prefix/partial Building, capacity
+rollback/invalidation and exact logical guard, unknown-clock/time/global patterns,
+delayed old-fence isolation, same-session reopen/rebuild and fresh raw segments
+are demonstrated by one14-record owned fixture. Both matching events remain:
+R30 returns Live/903847364995 and Legacy/222, so selecting a favorable attachment
+cannot make them agree. This demonstrates enumeration and existing semantic calls,
+not a final all-agree verifier or normalization. The final fixture passes1.54s,
+sampled allocated41447424/logical41017761 bytes. Separate three-record raw-prefix
+and R35 regression proof passes1.15s, sampled41132032 bytes. Both are sequential
+owned256MiB20ms/120s fixtures, <=64records/2MiB artifacts, cleanup confirmed.
+
+Strict commander Clippy and focused API Clippy (only the established two baseline
+exceptions), fmt and diff pass. Initial unused import and chunks_exact lint are
+retained diagnostics, not red/green production controls. Evidence is22698 bytes
+before final name-list metadata; all20 source inputs and0036–0041 unchanged.
+New index/keys fingerprints deliberately evolve private-cache semantics only.
+Its logical8192-byte fixture guard is NOT physical/allocation admission or an
+approved sub-pool: borrowed fence/allocator/raw/proof/replacement costs and fresh
+aggregate reservation remain mandatory and OPEN before production. Legacy Store
+adapter, owning-worker scheduling, immutable authenticated attempts, receipts,
+collector/API/files, coherent backups, capacity and cutover remain unaccepted.
+Independent review of this index and narrowing boundary is next.
+
+S10 read-only cost intake completed in the existing S checkout32773b5 without edits
+or payload/report reads. Saved S9 aggregates attribute worker7331840 bytes to
+system_index4481024, directory_evidence2801664 and descriptors49152; ordinary
+directory indexes3432448 bytes and evidence heap2138112 dominate. Lead/worker
+57344-byte difference lies entirely in directory ordinary-index allocation, without
+per-index block attribution. Source digests320000 bytes and zero exception/source-
+coordinate rows are logical diagnostics, not per-column physical allocation.
+
+Lead accepts two independent diagnostic directions for later contract freeze:
+compact physical world/address keys (preserving full unsigned/world semantics),
+and a fused directory/evidence heap retaining current text keys. Neither is a
+production decision, combined redesign or permission to alter schema/import
+compatibility. Existing evidence encoder/decoder, cube geometry and full-fact
+round trips must be reused; fresh per-index block, column-size and churn/WAL
+measurements plus Seen allocation are needed. No timestamp-interning assumption,
+reindex remedy, source rescan, forecast/fit or scope/budget change is adopted.
+
+
+R36 scoped PASS at84a72ec81190ba36a5dc7f724e8e1a864488e60e closes two bounded
+gates: test-only checked-page candidate enumeration, and at_prefix narrowing.
+Reviewer verified parent/ancestry,43 declared source/input hashes,10 wrapper/raw
+hashes, both stable binaries, unchanged20 SourceFP inputs and0036–0041, plus exact
+parent reconstruction after declared raw-reader additions. All12 authorized exact
+pure tests passed independently with binary hashes checked before/after. PG/build/
+Clippy/fmt remain inspected lead evidence, without compiler-to-SHA attestation.
+Clean inventories and diff passed. Physical reservations/scheduling/legacy adapter,
+immutable authenticated attempts/final agreement, receipt/files/transport/backup,
+capacity and cutover remain explicitly OPEN; no normalization follows.
+
+Lead prepared the S10 test-only helper/shared-fixture/assignment gate. An opt-in
+snapshot_scoped accepts only closed distinct subsets of v1/market/edda_cost and
+attributes actual table/index/TOAST files and main/FSM/VM/init/other fork blocks
+using the existing inode-deduplicated walk. Individual and grouped bytes partition
+the SAME allocation, not additional charges. Existing snapshot keeps its default
+scope/output. Three focused pure tests pass (fixture clocks/full-u64/raw witnesses,
+closed schemas, hardlink/no-follow accounting). One owned1000-row helper proof
+passes0.77s, sampled41672704 allocated bytes, validating index attribution, grouped/
+object/fork equality, default-equivalent output and schema refusal. Existing S9
+synthetic1000 proof rerun passes1.65s/997identities/1replay/2conflicts, every distinct
+readback; sampled42926080 bytes. Both sequential256MiB20ms fixtures cleaned up.
+Strict helper/S9-target Clippy, fmt and diff pass. No actual report/source read.
+
+The shared fixture's first draft wrongly treated fresh explicit year1 as the old
+retained synthetic missing-time sentinel. Existing canonical/source contracts
+support explicit years0001–9999; corrected only the fixture expectation/label.
+Failure is retained as a diagnostic with no immutable initial snapshot/red claim.
+The fixture now binds original spellings, independent nanosecond clocks, null
+clocks, precision-sensitive coordinate tokens, full raw hashes and equivalent
+support in all worlds. This changes neither adapters nor frozen canonical semantics.
+
+S10-PHYSICAL-DIAGNOSTICS.md freezes independent compact-key and fused-heap models,
+synthetic900 initial+100 update observations, Seen persistence control, unchanged
+private encoder/merge/reader and exact bounds. A deliberate owner-only diagnostic
+READ-view adapter reuses the existing decoder in separate owned databases; those
+databases MUST fail normal shape audit and are never writable compatibility or
+activation targets. Test wiring is a grandchild of an existing test module, so
+runtime storage/lib/binding inputs need no change. No alternative DDL has run.
+All20 SourceFP inputs, retained-binding inputs and0036–0041 are unchanged. Gate
+evidence18994 bytes stays below24KiB; future worker output<=40KiB keeps combined
+cost evidence<=64KiB. Independent gate review is next. This permits no production
+physical adoption, scope/ceiling change, source rescan, forecast/fit or live load.
+
+
+R37 scoped PASS at3b5463b789e13ab246f09a80aaba81ae33502cf5 releases ONE bounded
+S10 implementation worker under S10-PHYSICAL-DIAGNOSTICS.md. Reviewer verified
+ancestry/13-file diff,4source/5raw-fixture/evidence hashes and18994-byte evidence,
+actual20SourceFP/12retained-binding inputs and0036–0041 unchanged. All three exact
+pure tests passed independently with stable executable hashes. PG/Clippy/fmt/S9
+results remain inspected evidence, with no independent compiler-to-SHA attestation.
+Clean before/after inventories and diff passed. The two layouts, unchanged decoder
+view bridge with required audit refusal, full-u64/world/fact/geometry/accounting
+obligations and worker bounds are frozen. No future measurement, production schema
+adoption, capacity, activation or source retirement acceptance follows.

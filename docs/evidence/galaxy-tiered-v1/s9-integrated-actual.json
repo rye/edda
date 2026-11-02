@@ -1,0 +1,389 @@
+{
+  "commit": "ac414175388d04c51e7fbc924f82cbdbbb7da69b",
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-galaxy-sync",
+    "--test",
+    "tiered_directory_measurement",
+    "directory_measurement_report_10000",
+    "--",
+    "--exact",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "environment": {
+    "CARGO_TARGET_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/target",
+    "CARGO_BUILD_BUILD_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/build",
+    "EDDA_S9_PREFLIGHT_REPORT": "/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/.edda/tiered-v1/preflight-5e9bc46.json"
+  },
+  "exit_code": 0,
+  "elapsed_seconds": 8.73326312500285,
+  "stdout_sha256": "297ea5422103c9637a73737172cca4d5b104f71d8bc7107af1af60291f0b7fa6",
+  "stdout_bytes": 21502,
+  "full_duplicate_stdout_retained": false,
+  "evidence_policy": "Worker full aggregate/transcript retained in s9-directory/actual.txt; lead duplicate output retained as hash and bounded summary to preserve the combined 64KiB measurement evidence ceiling. No source scan.",
+  "aggregate_keys": [
+    "authentication_and_parsing_ms",
+    "baseline",
+    "limits",
+    "measurement",
+    "migration_ms",
+    "mode",
+    "owned_fixture_cleanup_confirmed",
+    "phases",
+    "report_sha256",
+    "selection",
+    "semantics"
+  ],
+  "authentication_and_parsing_ms": 633.433,
+  "limits": {
+    "cluster_bytes": 268435456,
+    "monitor_ms": 20,
+    "proof_seconds": 240
+  },
+  "measurement": "S9-current-directory-only-v1",
+  "migration_ms": 93.969333,
+  "mode": "authenticated-retained-report",
+  "owned_fixture_cleanup_confirmed": true,
+  "report_sha256": "a0f58abe2382834f083eea6147ea3df2f74b1049f9e4814e748273d281cfa0aa",
+  "selection": {
+    "correspondence_scope": "shared ordinal/digest/size agreement only; whole-record semantics, region and header correspondence not re-established; authenticate retained measurements with pinned report SHA",
+    "index_exclusions": {
+      "candidates": 203339502,
+      "encoded_slot_bytes": 837,
+      "excluded_rank_or_count": 203329502,
+      "excluded_rank_original_record_bytes": 619531533763,
+      "excluded_size_or_zero_allowance": 0,
+      "excluded_size_original_record_bytes": 0,
+      "retained": 10000,
+      "retained_encoded_row_bytes": 3043175,
+      "retained_original_record_bytes": 30619000
+    },
+    "limitations": [
+      "header complete-record digests cannot be independently recomputed without raw records",
+      "no representativeness or capacity forecast",
+      "all stored raw record digests checked; ordinal ranges/uniqueness checked but source ordinal authenticity not re-established"
+    ],
+    "limited_index_rows_used": 10000,
+    "limited_whole_records_used": 0,
+    "origin": "verified-report-claims; no source artifact reopened or authenticated",
+    "report_sha256": "a0f58abe2382834f083eea6147ea3df2f74b1049f9e4814e748273d281cfa0aa",
+    "selection_policy": "HashRanked",
+    "stored_index_rows": 10000,
+    "validation_mode": "headers-only; whole values not decoded",
+    "whole_exclusions": {
+      "candidates": 42958727,
+      "encoded_slot_bytes": 57343,
+      "excluded_rank_or_count": 42801900,
+      "excluded_rank_original_record_bytes": 145680310322,
+      "excluded_size_or_zero_allowance": 156699,
+      "excluded_size_original_record_bytes": 32458741075,
+      "retained": 128,
+      "retained_encoded_row_bytes": 393245,
+      "retained_original_record_bytes": 336803
+    }
+  },
+  "semantics": [
+    "transaction timings include real outer durability; exclude adaptation, setup, readback and diagnostics",
+    "monitor runs during writes and adds observer overhead; sampled peaks are not absolute quotas",
+    "all distinct identities read through actual facade after each cumulative commit",
+    "all-new eligibility is not instrumented branch execution",
+    "logical costs and relation lengths are not physical inode allocation",
+    "all baseline relations are listed; per-phase other relations and length crosschecks encode only changes from that baseline, with unchanged values inherited",
+    "report authenticates retained measurement only; complete-record header hashes cannot be recomputed; no fresh source authority",
+    "header-only validation does not re-establish whole-record semantic/header correspondence",
+    "ranked sample records do not establish population uniqueness or representativeness; no extrapolation or fit forecast"
+  ],
+  "phase_keys": [
+    [
+      "all_new_distinct_eligible_batches",
+      "allocation",
+      "allocation_incremental",
+      "batch_count",
+      "cluster_allocated",
+      "cluster_logical",
+      "cumulative_sample_records",
+      "diagnostics",
+      "free_bytes",
+      "generated_wal_lsn_bytes_including_possible_background",
+      "identities",
+      "incremental_encoded_narrow_header_bytes",
+      "incremental_sample_records",
+      "other_relation_changes_from_baseline",
+      "other_relation_count",
+      "phase_monitor",
+      "relation_length_changes_from_baseline",
+      "sampled_monitor_so_far",
+      "sampled_phase_cluster_peak",
+      "timings_ms",
+      "typed_serialized_batch_bytes",
+      "wal_allocated_files"
+    ],
+    [
+      "all_new_distinct_eligible_batches",
+      "allocation",
+      "allocation_incremental",
+      "batch_count",
+      "cluster_allocated",
+      "cluster_logical",
+      "cumulative_sample_records",
+      "diagnostics",
+      "free_bytes",
+      "generated_wal_lsn_bytes_including_possible_background",
+      "identities",
+      "incremental_encoded_narrow_header_bytes",
+      "incremental_sample_records",
+      "other_relation_changes_from_baseline",
+      "other_relation_count",
+      "phase_monitor",
+      "relation_length_changes_from_baseline",
+      "sampled_monitor_so_far",
+      "sampled_phase_cluster_peak",
+      "timings_ms",
+      "typed_serialized_batch_bytes",
+      "wal_allocated_files"
+    ],
+    [
+      "all_new_distinct_eligible_batches",
+      "allocation",
+      "allocation_incremental",
+      "batch_count",
+      "cluster_allocated",
+      "cluster_logical",
+      "cumulative_sample_records",
+      "diagnostics",
+      "free_bytes",
+      "generated_wal_lsn_bytes_including_possible_background",
+      "identities",
+      "incremental_encoded_narrow_header_bytes",
+      "incremental_sample_records",
+      "other_relation_changes_from_baseline",
+      "other_relation_count",
+      "phase_monitor",
+      "relation_length_changes_from_baseline",
+      "sampled_monitor_so_far",
+      "sampled_phase_cluster_peak",
+      "timings_ms",
+      "typed_serialized_batch_bytes",
+      "wal_allocated_files"
+    ]
+  ],
+  "phase_summary": [
+    {
+      "allocation": {
+        "edda_galaxy_v1.directory_evidence": {
+          "heap_and_forks": {
+            "current": 40960,
+            "delta": 40960
+          },
+          "indexes": {
+            "current": 16384,
+            "delta": 8192
+          },
+          "toast_heap_and_forks": {
+            "current": 0,
+            "delta": 0
+          },
+          "toast_indexes": {
+            "current": 8192,
+            "delta": 0
+          }
+        },
+        "edda_galaxy_v1.source_descriptor": {
+          "heap_and_forks": {
+            "current": 8192,
+            "delta": 8192
+          },
+          "indexes": {
+            "current": 32768,
+            "delta": 16384
+          },
+          "toast_heap_and_forks": {
+            "current": 0,
+            "delta": 0
+          },
+          "toast_indexes": {
+            "current": 8192,
+            "delta": 0
+          }
+        },
+        "edda_galaxy_v1.system_index": {
+          "heap_and_forks": {
+            "current": 40960,
+            "delta": 40960
+          },
+          "indexes": {
+            "current": 40960,
+            "delta": 16384
+          },
+          "toast_heap_and_forks": {
+            "current": 0,
+            "delta": 0
+          },
+          "toast_indexes": {
+            "current": 8192,
+            "delta": 0
+          }
+        }
+      },
+      "identities": {
+        "coordinate_conflicts_with_prior_winner": 0,
+        "differing_repeated_inputs": 0,
+        "exact_input_replays": 0,
+        "name_conflicts_with_prior_winner": 0,
+        "repeated_occurrences": 0,
+        "unique_identities": 100
+      },
+      "focus_allocated_bytes": 204800
+    },
+    {
+      "allocation": {
+        "edda_galaxy_v1.directory_evidence": {
+          "heap_and_forks": {
+            "current": 172032,
+            "delta": 172032
+          },
+          "indexes": {
+            "current": 65536,
+            "delta": 57344
+          },
+          "toast_heap_and_forks": {
+            "current": 0,
+            "delta": 0
+          },
+          "toast_indexes": {
+            "current": 8192,
+            "delta": 0
+          }
+        },
+        "edda_galaxy_v1.source_descriptor": {
+          "heap_and_forks": {
+            "current": 8192,
+            "delta": 8192
+          },
+          "indexes": {
+            "current": 32768,
+            "delta": 16384
+          },
+          "toast_heap_and_forks": {
+            "current": 0,
+            "delta": 0
+          },
+          "toast_indexes": {
+            "current": 8192,
+            "delta": 0
+          }
+        },
+        "edda_galaxy_v1.system_index": {
+          "heap_and_forks": {
+            "current": 122880,
+            "delta": 122880
+          },
+          "indexes": {
+            "current": 294912,
+            "delta": 270336
+          },
+          "toast_heap_and_forks": {
+            "current": 0,
+            "delta": 0
+          },
+          "toast_indexes": {
+            "current": 8192,
+            "delta": 0
+          }
+        }
+      },
+      "identities": {
+        "coordinate_conflicts_with_prior_winner": 0,
+        "differing_repeated_inputs": 0,
+        "exact_input_replays": 0,
+        "name_conflicts_with_prior_winner": 0,
+        "repeated_occurrences": 0,
+        "unique_identities": 1000
+      },
+      "focus_allocated_bytes": 720896
+    },
+    {
+      "allocation": {
+        "edda_galaxy_v1.directory_evidence": {
+          "heap_and_forks": {
+            "current": 2138112,
+            "delta": 2138112
+          },
+          "indexes": {
+            "current": 655360,
+            "delta": 647168
+          },
+          "toast_heap_and_forks": {
+            "current": 0,
+            "delta": 0
+          },
+          "toast_indexes": {
+            "current": 8192,
+            "delta": 0
+          }
+        },
+        "edda_galaxy_v1.source_descriptor": {
+          "heap_and_forks": {
+            "current": 8192,
+            "delta": 8192
+          },
+          "indexes": {
+            "current": 32768,
+            "delta": 16384
+          },
+          "toast_heap_and_forks": {
+            "current": 0,
+            "delta": 0
+          },
+          "toast_indexes": {
+            "current": 8192,
+            "delta": 0
+          }
+        },
+        "edda_galaxy_v1.system_index": {
+          "heap_and_forks": {
+            "current": 1040384,
+            "delta": 1040384
+          },
+          "indexes": {
+            "current": 3375104,
+            "delta": 3350528
+          },
+          "toast_heap_and_forks": {
+            "current": 0,
+            "delta": 0
+          },
+          "toast_indexes": {
+            "current": 8192,
+            "delta": 0
+          }
+        }
+      },
+      "identities": {
+        "coordinate_conflicts_with_prior_winner": 0,
+        "differing_repeated_inputs": 0,
+        "exact_input_replays": 0,
+        "name_conflicts_with_prior_winner": 0,
+        "repeated_occurrences": 0,
+        "unique_identities": 10000
+      },
+      "focus_allocated_bytes": 7274496
+    }
+  ],
+  "binary": {
+    "path": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/tiered_directory_measurement-4b4cda4a3dc94c57-cc6a9649fbc78a7459cfe3e1f022c13784a7e7572a9f71589279c3cb0b0e836e",
+    "sha256": "cc6a9649fbc78a7459cfe3e1f022c13784a7e7572a9f71589279c3cb0b0e836e"
+  },
+  "focused_clippy": {
+    "command": "cargo clippy --offline -p edda-galaxy-sync --test tiered_directory_measurement -- -D warnings",
+    "exit_code": 0,
+    "raw_utf8": "    Checking edda-galaxy-sync v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-galaxy-sync)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.52s\n",
+    "sha256": "2f06aa15a6c6275c47bed9d8aa026ca9e11ec6c3ed674f1252e9d168c030634d"
+  },
+  "measurement_note": "Lead rerun 204800/720896/7274496B at100/1000/10000; worker 204800/712704/7331840B. Physical index allocation varies; neither run is a population forecast. All distinct identities read back at every checkpoint. Lead duplicate monitor/timing details omitted; original worker aggregate retained."
+}

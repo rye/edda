@@ -1,0 +1,211 @@
+{
+  "parent": "d51e964c57102f6483b534657d20d9d5948a838f",
+  "prior_gates": [
+    "R23 wire",
+    "R30 candidate",
+    "R33 keys/measurement",
+    "R35 per-open raw-fence lifetime"
+  ],
+  "source_sha256": {
+    "apps/edda-ingest-api/src/lib.rs": "8607701b74afc0094808009e61efddfaefe0b6f457585827414674db8606ab88",
+    "apps/edda-ingest-api/src/market_context_keys.rs": "31a93851dc85478d946d4c40b0af8b6d6569b3e50c93de372fd8ebfaa93402b9",
+    "apps/edda-ingest-api/src/market_context_index.rs": "7f374fae10691a0a311f89479076279a530e66792c80955aa32f6d8f4f1bd737",
+    "apps/edda-ingest-api/src/market_context_index_tests.rs": "917f52e49d599c6c7cb9ee8817937414f7d0ad60d6066370f6d9c6deba582082",
+    "apps/edda-ingest-api/MARKET-CONTEXT-INDEX.md": "6f037f0769f4db5b5803b2543284e00963f1320d2733b24d64e70094dd6344fe",
+    "apps/edda-ingest-api/MARKET-CONTEXT-KEYS.md": "bc1c47497bbc6e1f6c929184077dfafad7ebb8c023f2ea30a8613f2c187998c0",
+    "crates/edda-commander/src/processed_read.rs": "a910101fba1bfd8344d4fa2360fff6c967214f7c5f8fb3ea92e37bfacf38e31e",
+    "crates/edda-commander/tests/processed_read.rs": "b08bbb02c2a7b774b5bbf285c0b776a9a04389634d4b2c883d35f70428a42e03",
+    "crates/edda-commander/PROCESSED-READ.md": "364f447cc42a57e09b109c071d2d462b2b321c94d1d95e6ac3ca15fe0d45fdb5",
+    "apps/edda-ingest-api/tests/fixtures/market-context-candidate.json": "c3192bc2ad1204db4559a5d7ce2e075bda189237697bf00ec2b6e87f9d3889c7"
+  },
+  "raw_reader_inputs_sha256": {
+    "crates/edda-commander/src/online.rs": "a4c39d1c2bc09f4912f1feff2fc46df1850b241ad299054df0a9369b1f78e2f9",
+    "crates/edda-commander/src/archive.rs": "c687e79cefcf911d34a1eccf3f07542d1552dc28e197c5396808a67ec9276327",
+    "crates/edda-commander/src/repository.rs": "02e19d8bd5376ee168d313597339834e74a1704fe773e49db2f8b5672885d835",
+    "crates/edda-commander/src/profile.rs": "d63aec4c106cf7953dbff713c83bee93f56ce9d232a9e872d7e26de4083bd00d",
+    "migrations/0023_commander_metadata.sql": "601bb8140c70fa15a937174f788d3ccf5b5686b04464ccb09bd6c2048fe884db",
+    "migrations/0024_commander_service_profile.sql": "44b4b8e59da6f4d911c8a1624ef42fbdf6a3b0b632b956cccbf5fb1d99bb6264",
+    "migrations/0027_commander_receipt_authority.sql": "c14ec80ce0666488ccbf70e99231303c81bbe5db1ec8b58a2c8255dd8b94bb57"
+  },
+  "unchanged_source_fingerprint_inputs": {
+    "crates/edda-galaxy/src/tiered/import_protocol.rs": "8dcf96e6d2323d86504e08342b2eacd0c1e1ab39909068154325c998ec49839a",
+    "crates/edda-galaxy/src/tiered/import_batch.rs": "8cc0a228d4f72816e02ce2e8a24f1b09ff3e5583a1bae22b83a327ceb13200c9",
+    "crates/edda-galaxy/src/tiered/adapter.rs": "52675c73f338f2a6408d63223883c6d60184ca3e0c1e62558637c4f76fe6f989",
+    "crates/edda-galaxy/src/tiered/merge.rs": "f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0",
+    "crates/edda-galaxy/src/tiered/codec.rs": "a418ffcf69d0945e2ca812ee243a121602419f720efc4a2a013d83e7dcbb22e9",
+    "crates/edda-galaxy/src/tiered/market_adapters.rs": "069b631f27857ec39dc901ff7585bcf052dfa82a01c1d67b9cedcacc013f3ec1",
+    "crates/edda-galaxy-contract/sql/import_recovery.sql": "6bfd7a1a4a107d077dadac9c2b7d8a250309ee6ed6a4592f3c67c77ec9a24169",
+    "crates/edda-galaxy-contract/IMPORT-RECOVERY.md": "057278d5ecf1873cce0e06014bc002c081574acb15f09df58801ea701271343d",
+    "crates/edda-galaxy-contract/src/lib.rs": "b5064a39a60a46de143239a8bc149a84a2f5c4b3cec5354629227676f8014add",
+    "crates/edda-galaxy-contract/src/canonical.rs": "9e7aaaf26fd26b37d4014a4327e5c62d7bf89cb5ff4c39001657e79535e9ca7d",
+    "crates/edda-galaxy-contract/src/interfaces.rs": "2d476710d358147f4206d9dc2d0f6fff081f4d66960d24540777d1c1af14f5a3",
+    "crates/edda-galaxy-contract/src/market.rs": "55acf41c68988f5fe9eaceb7653e4b28b8ebf04ae554718c085a69c0928c8057",
+    "crates/edda-galaxy-contract/src/envelope.rs": "cd6fe7481d517e284fc0002c4ce4edfc624659bda3c039e63d8475155588998f",
+    "crates/edda-galaxy-contract/src/region.rs": "26da56ce6f4663c2ce1b5cb49af45022b83f1f1b952936837dcde0160074e8c7",
+    "crates/edda-galaxy-contract/sql/details.sql": "851d478bfc89b06d6a6f00438f53e67139f503b35daac5a898da0cfc6128cf38",
+    "crates/edda-galaxy-contract/sql/markets.sql": "d16e5471b506f8987ecd0edae69fd9ab8e1617fb86ef8a39226e9e36c8bfde0b",
+    "crates/edda-galaxy-contract/CONTRACT.md": "b40aaf93c5405fdffcec9c1d5f067d6e7d9e60051476a49616fe685bcfc5e750",
+    "crates/edda-galaxy-contract/SOURCE-MAPPINGS.md": "5df3177fc29bb9750a8b765b3b9a9d14b9621eed46425f3e84bb892af4fdf8b5",
+    "apps/edda-galaxy-sync/src/parser.rs": "b0bbce8795f1a890afd30cef1e9fa003144f1ce76c9c6950fc51b2cf91f29e75",
+    "assets/elite-dangerous-region-map/RegionMapData.json": "600906fb444782b8c721bb0583e5c9c58ef1d589081263c9aa1386befd1f3fb5"
+  },
+  "unchanged_migrations": {
+    "migrations/0036_galaxy_state.sql": "51f663873861cf34c94dca5db66e80a3d60eee244282f064e99169bcd6d3cd45",
+    "migrations/0037_galaxy_commodity_keys.sql": "0f31e9c9a05dc4d7f700df552888731fac93afcc04644e27a8a29cda99022ffc",
+    "migrations/0038_galaxy_station_address.sql": "b79eefa65f127e1adfbf4beccb24e22ff05199f7e5d33efec439e50b523dc5c6",
+    "migrations/0039_galaxy_tiered.sql": "dc1ef66d0b764971f17c668c5c2d0fa928405e3e447d46e7e8cbfa5965af48c3",
+    "migrations/0040_galaxy_import_recovery.sql": "a2302dc89f2c919973bebc6bfc31fb4f9c7cb60adcfa44a7d1a8e0a9c1239e94",
+    "migrations/0041_galaxy_legacy_conversion.sql": "57bc8f2672b54d97b5f9f10cf858207bf747cdb558b59a437c49d45fc96a193b"
+  },
+  "logs": {
+    "matrix.json": {
+      "wrapper_sha256": "3fd350518a4ad42bea62eb96a3b233aefc206b68a9f2e1493903ca1d0c915e4d",
+      "raw_sha256": "6d743fb65715849efe29ec6de1b423a3f9960995372fc1a1d741d6ace8d148c2",
+      "exit": 0,
+      "passed_tests": 1
+    },
+    "segment.json": {
+      "wrapper_sha256": "b02120d9962aab3e48e61a77bedd77932b4cf16defd033aab96320a75c506423",
+      "raw_sha256": "9beb7a350b74ca26a986181c85e4a7cf62bad813db97b7634f783694614082c9",
+      "exit": 0,
+      "passed_tests": 1
+    },
+    "keys-regression.json": {
+      "wrapper_sha256": "e7db6a28cae4c70c9aa443071a4b21a6dc9db0a3cf5e84bf8ae58ad0d958de39",
+      "raw_sha256": "92d386a2b0c622143b0ad2b282bc892da16c36b917b95093eb4f7f851938695e",
+      "exit": 0,
+      "passed_tests": 4
+    },
+    "candidate-regression.json": {
+      "wrapper_sha256": "1761396d5fe63811be3959df9562c0b1cec21a79c2d9ae31530159025435df18",
+      "raw_sha256": "996aca90668fe0b982bd1b08347d2451f0f930944fbb630c38b01e2557078bff",
+      "exit": 0,
+      "passed_tests": 6
+    },
+    "index-postgres.json": {
+      "wrapper_sha256": "c4f8d0fb7d20aa97bf3194138f64f625f931a466562db9d6958bcbe6e7823902",
+      "raw_sha256": "d874f7eb449dc8e789a41d9c3e853dae46fea13201e86e89ee711a54d31385c1",
+      "exit": 0,
+      "passed_tests": 1
+    },
+    "raw-prefix-postgres.json": {
+      "wrapper_sha256": "5baced0547725d3c6576f5401cd1d1e3f9a7bc5ecbbea79814574904480b68ca",
+      "raw_sha256": "9a0920caf121ceb848418395f66ea93248476c5b75441a3c29d0c9dec7cbb873",
+      "exit": 0,
+      "passed_tests": 1
+    },
+    "api-clippy.json": {
+      "wrapper_sha256": "17fa4eda8c4e6484dcaf914f7125006dae38d675ded475be1ed9c5b55624d240",
+      "raw_sha256": "a011675a85a5700aafbd6428d4f21a5bab9354b59e1405c7e5d57d37f3d290a5",
+      "exit": 0,
+      "passed_tests": 0
+    },
+    "raw-clippy.json": {
+      "wrapper_sha256": "274d86f772ddf1a05191a7cf81282542e92121c570e49e65dead36bd0d463f60",
+      "raw_sha256": "4d1aa20e4f0609629ee9d355b5e2428ea0a6efbb9b129669f48efdc21e1241e2",
+      "exit": 0,
+      "passed_tests": 0
+    },
+    "pre-freeze-pure-warning.json": {
+      "wrapper_sha256": "b1a401b7dbee446e0c8ad7cd0dccfb421cc73da66bca53bfa425653ee33ef144",
+      "raw_sha256": "d15f87198bba2bcf668302b72b1b3d896349d9f86cde140b179ef7cb33cdd065",
+      "acceptance": false
+    },
+    "pre-freeze-lint-failure.json": {
+      "wrapper_sha256": "fb964e5bb22a1b8fbabf6060d6475984ccb29051ee82f2a00a3661cdd7d9bb5c",
+      "raw_sha256": "1794807d7aca5b84ea551e867871c321eaae83cff4daaa7ee818d53087941915",
+      "acceptance": false
+    }
+  },
+  "binaries": [
+    {
+      "path": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/edda_ingest_api-b9e39bcbc0dba51f-04f4c4d3df03347e1d92beffce0d4b6cefb48fe37e2f53ef58f46cc9ae164a81",
+      "sha256": "04f4c4d3df03347e1d92beffce0d4b6cefb48fe37e2f53ef58f46cc9ae164a81"
+    },
+    {
+      "path": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/processed_read-6114fc4295c5c1a3-28a6d8a3e30357de7e7ab2de9f2c055c36de51250571a5fb3c2ec7623820de99",
+      "sha256": "28a6d8a3e30357de7e7ab2de9f2c055c36de51250571a5fb3c2ec7623820de99"
+    }
+  ],
+  "build_environment": {
+    "CARGO_TARGET_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/target",
+    "CARGO_BUILD_BUILD_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/build"
+  },
+  "commands": [
+    "cargo test --offline -p edda-ingest-api --lib market_context_index::tests::fixed_key_slots_preserve_unsigned_identity_and_uncertainty_matrix -- --exact --nocapture",
+    "cargo test --offline -p edda-ingest-api --lib market_context_index::tests::context_segment_bounds_and_discontinuities_never_restore_missing_proof -- --exact --nocapture",
+    "cargo test --offline -p edda-ingest-api --lib market_context_keys::tests:: -- --nocapture",
+    "cargo test --offline -p edda-ingest-api --lib market_context_candidate::tests:: -- --nocapture",
+    "cargo test --offline -p edda-ingest-api --lib market_context_index::tests::checked_pages_enumerate_all_candidates_and_uncertainty_atomically -- --exact --ignored --nocapture --test-threads=1",
+    "cargo test --offline -p edda-commander --test processed_read fenced_processed_reads_preserve_scope_and_reverify_raw -- --exact --ignored --nocapture --test-threads=1",
+    "cargo clippy --offline -p edda-ingest-api --lib --tests -- -D warnings -A clippy::collapsible_if -A clippy::drain_collect",
+    "cargo clippy --offline -p edda-commander --all-targets -- -D warnings",
+    "cargo fmt --all",
+    "cargo fmt --all -- --check",
+    "git diff --check"
+  ],
+  "results": {
+    "pure_tests": 12,
+    "index_postgres": {
+      "passed": 1,
+      "seconds": 1.54,
+      "sampled_allocated_peak": 41447424,
+      "sampled_logical_peak": 41017761,
+      "samples": 37,
+      "generated_records": 14
+    },
+    "raw_prefix_postgres": {
+      "passed": 1,
+      "seconds": 1.15,
+      "sampled_allocated_peak": 41132032,
+      "sampled_logical_peak": 41046994,
+      "samples": 31,
+      "generated_records": 3
+    },
+    "owned_cleanup_confirmed": true,
+    "strict_commander_clippy": "PASS",
+    "api_clippy": "PASS with the two established baseline exceptions only; no new code suppressions"
+  },
+  "resources": {
+    "one_owned_cluster_at_a_time": true,
+    "period_ms": 20,
+    "logical_and_allocated_bytes": 268435456,
+    "deadline_seconds_each": 120,
+    "maximum_records_each": 64,
+    "raw_and_encoded_artifact_bytes_each": 2097152,
+    "logical_index_guard_fixture_only": 8192
+  },
+  "decisions": [
+    "Test-only fixed-slot volatile metadata, no raw mirror/new normalized store/LRU/query resolver. No source snapshot/route/collector activation.",
+    "Private fixed-key encoding is lossless; complete metadata prefix includes all matches and matching uncertainty at immutable fence. No world/system filters, truncation or age pruning.",
+    "Selection itself calls current raw authority; a caller cannot substitute a cached current fence. Returned enumeration retains exact captured fence.",
+    "All positive matches remain private CandidateReferences; full raw segments are freshly read in proof and R30 returns conflicting Live/Legacy keys. No final verified-context token or normalization is produced.",
+    "New at_prefix can only narrow a checked extent for delayed original attempts; it never authenticates the client or widens/revives an expired incarnation.",
+    "Logical guard is not physical reservation/accounting. Borrowed scope/allocator/proof/raw/replacement overhead and fresh aggregate admission remain OPEN before any production wrapper. No new numeric pool or approved allocation."
+  ],
+  "diagnostics": [
+    "Initial exact pure test passed with one unused Context import warning; removed, later Context use is valid.",
+    "Initial Clippy failed new chunks_exact_to_as_chunks lint; corrected with as_chunks::<2>, no new suppression. No immutable diagnostic source snapshot or production red control claimed.",
+    "Earlier intermediate SQL pass1.71s predated mandatory live-source selection; intermediate3.22s pass predated final historical-prefix/matrix additions. Only final retained full proofs establish final acceptance; these earlier results are not substituted."
+  ],
+  "limitations": [
+    "Source/binary/log hashes establish retained identity, not independent compiler-to-frozen-SHA attestation.",
+    "Periodic checks do not continuously measure startup, bound nonpreemptible filesystem calls or prove absolute peaks/quotas.",
+    "No real source/report/private payload, live database/server management, actual normalized market, load/activation/retirement or broad tests. Fixture asserts no edda_market schema.",
+    "Legacy Store adapter/equivalence, physical reservations, owner scheduling/abort slots, authenticated immutable attempts, receipt/transport/file/backup, full context authority, capacity and cutover remain OPEN."
+  ],
+  "exact_pure_test_names": [
+    "market_context_index::tests::fixed_key_slots_preserve_unsigned_identity_and_uncertainty_matrix",
+    "market_context_index::tests::context_segment_bounds_and_discontinuities_never_restore_missing_proof",
+    "market_context_keys::tests::unrelated_event_is_not_market_but_does_not_validate_segment_semantics",
+    "market_context_keys::tests::uncertain_identity_or_clock_blocks_every_plausible_competitor",
+    "market_context_keys::tests::duplicate_fields_and_unframed_input_cannot_certify_absence",
+    "market_context_keys::tests::lookup_matches_original_instant_without_world_or_system_filter",
+    "market_context_candidate::tests::station_specific_segment_produces_only_a_private_semantic_candidate",
+    "market_context_candidate::tests::candidate_limits_and_docked_location_support_unsigned_world_scoped_identity",
+    "market_context_candidate::tests::candidate_segment_refuses_gaps_replacements_tampering_and_duplicate_identity",
+    "market_context_candidate::tests::segment_requires_matching_station_address_and_exact_observation_instant",
+    "market_context_candidate::tests::candidate_clock_identity_and_byte_continuity_errors_never_create_context",
+    "market_context_candidate::tests::station_segment_world_travel_unknown_and_clock_boundaries_defer"
+  ]
+}

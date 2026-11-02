@@ -1,0 +1,107 @@
+{
+  "parent": "a77d032bb9e952f5c4524535fd92c5f4d8bc4d7a",
+  "finding": "R34P2 same-session archive reopen retains fences",
+  "response": "One private reference-counted identity allocation per successful archive open; fences retain it and compare Arc identity, not unit value. Retained allocation prevents pointer reuse while a stale fence remains. No serialization, persisted generation, schema or grant.",
+  "red_inputs": {
+    "crates/edda-commander/src/online.rs": "3cc3e773e5f2f7ef00ee8573f5fabef5bb1834450f5a01be61ee64edb29b4190",
+    "crates/edda-commander/src/processed_read.rs": "b19c7100699d6818d0762a6e71922b1f4208f2066ab5707f8c787afa91f51e3c",
+    "crates/edda-commander/tests/processed_read.rs": "82da711552bdad2fee63db477635f6df2855c25e99203087c009d0a590490e68"
+  },
+  "green_inputs": {
+    "crates/edda-commander/src/online.rs": "a4c39d1c2bc09f4912f1feff2fc46df1850b241ad299054df0a9369b1f78e2f9",
+    "crates/edda-commander/src/processed_read.rs": "59b0aa4eafad7ddb62b462e73d3e0485d3a89d72317e0a9059c44b4e40db6642",
+    "crates/edda-commander/tests/processed_read.rs": "82da711552bdad2fee63db477635f6df2855c25e99203087c009d0a590490e68"
+  },
+  "final_source_sha256": {
+    "crates/edda-commander/src/online.rs": "a4c39d1c2bc09f4912f1feff2fc46df1850b241ad299054df0a9369b1f78e2f9",
+    "crates/edda-commander/src/processed_read.rs": "59b0aa4eafad7ddb62b462e73d3e0485d3a89d72317e0a9059c44b4e40db6642",
+    "crates/edda-commander/tests/processed_read.rs": "82da711552bdad2fee63db477635f6df2855c25e99203087c009d0a590490e68",
+    "crates/edda-commander/PROCESSED-READ.md": "80cff25732c728345ef7eb68765b3c17ee158d519019b608ce6f0c2df68d1c71"
+  },
+  "unchanged_source_fingerprint_inputs": {
+    "crates/edda-galaxy/src/tiered/import_protocol.rs": "8dcf96e6d2323d86504e08342b2eacd0c1e1ab39909068154325c998ec49839a",
+    "crates/edda-galaxy/src/tiered/import_batch.rs": "8cc0a228d4f72816e02ce2e8a24f1b09ff3e5583a1bae22b83a327ceb13200c9",
+    "crates/edda-galaxy/src/tiered/adapter.rs": "52675c73f338f2a6408d63223883c6d60184ca3e0c1e62558637c4f76fe6f989",
+    "crates/edda-galaxy/src/tiered/merge.rs": "f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0",
+    "crates/edda-galaxy/src/tiered/codec.rs": "a418ffcf69d0945e2ca812ee243a121602419f720efc4a2a013d83e7dcbb22e9",
+    "crates/edda-galaxy/src/tiered/market_adapters.rs": "069b631f27857ec39dc901ff7585bcf052dfa82a01c1d67b9cedcacc013f3ec1",
+    "crates/edda-galaxy-contract/sql/import_recovery.sql": "6bfd7a1a4a107d077dadac9c2b7d8a250309ee6ed6a4592f3c67c77ec9a24169",
+    "crates/edda-galaxy-contract/IMPORT-RECOVERY.md": "057278d5ecf1873cce0e06014bc002c081574acb15f09df58801ea701271343d",
+    "crates/edda-galaxy-contract/src/lib.rs": "b5064a39a60a46de143239a8bc149a84a2f5c4b3cec5354629227676f8014add",
+    "crates/edda-galaxy-contract/src/canonical.rs": "9e7aaaf26fd26b37d4014a4327e5c62d7bf89cb5ff4c39001657e79535e9ca7d",
+    "crates/edda-galaxy-contract/src/interfaces.rs": "2d476710d358147f4206d9dc2d0f6fff081f4d66960d24540777d1c1af14f5a3",
+    "crates/edda-galaxy-contract/src/market.rs": "55acf41c68988f5fe9eaceb7653e4b28b8ebf04ae554718c085a69c0928c8057",
+    "crates/edda-galaxy-contract/src/envelope.rs": "cd6fe7481d517e284fc0002c4ce4edfc624659bda3c039e63d8475155588998f",
+    "crates/edda-galaxy-contract/src/region.rs": "26da56ce6f4663c2ce1b5cb49af45022b83f1f1b952936837dcde0160074e8c7",
+    "crates/edda-galaxy-contract/sql/details.sql": "851d478bfc89b06d6a6f00438f53e67139f503b35daac5a898da0cfc6128cf38",
+    "crates/edda-galaxy-contract/sql/markets.sql": "d16e5471b506f8987ecd0edae69fd9ab8e1617fb86ef8a39226e9e36c8bfde0b",
+    "crates/edda-galaxy-contract/CONTRACT.md": "b40aaf93c5405fdffcec9c1d5f067d6e7d9e60051476a49616fe685bcfc5e750",
+    "crates/edda-galaxy-contract/SOURCE-MAPPINGS.md": "5df3177fc29bb9750a8b765b3b9a9d14b9621eed46425f3e84bb892af4fdf8b5",
+    "apps/edda-galaxy-sync/src/parser.rs": "b0bbce8795f1a890afd30cef1e9fa003144f1ce76c9c6950fc51b2cf91f29e75",
+    "assets/elite-dangerous-region-map/RegionMapData.json": "600906fb444782b8c721bb0583e5c9c58ef1d589081263c9aa1386befd1f3fb5"
+  },
+  "original_online_source_sha256": "1066083f583bdaad962d785ebbf1abf7d461d371c5c052b6d9d25fd4881f64f6",
+  "original_method_preservation": "Removing only three original additive module/export lines and the two new incarnation field/initializer lines yields byte-identical original OnlineArchive code. The historical a77 byte-identity claim does not include these new fields.",
+  "logs": {
+    "red.json": {
+      "wrapper_sha256": "1ca47f928ae624d32f962d47abdac13d837f18c9fa47b9d256e84cfd56799522",
+      "raw_sha256": "406558f9997f4333a2bcc9f658c8c756ce5465cf3b9ec03e070dd602b003a21e"
+    },
+    "green.json": {
+      "wrapper_sha256": "5e13a716242af3f3c38d6239d0ae72bc7f79ced950b2ea4b53c2548972b79d17",
+      "raw_sha256": "8bef8fa69a1c59ab357936394eff168fdd3cc2d74b6ea9c8d2aac202a0ea8514"
+    },
+    "clippy.json": {
+      "wrapper_sha256": "e49c827880ec1ece31af49eca65ccf12654caa70e3f14a86353f99d3180aa108",
+      "raw_sha256": "6720c9e58f5ebcf34b009fe31a5e19a1aa2c78c68afd60630504ebbf45c6f7fa"
+    }
+  },
+  "commands": {
+    "red": "cargo test --offline -p edda-commander --test processed_read fenced_processed_reads_preserve_scope_and_reverify_raw -- --exact --ignored --nocapture --test-threads=1 > /private/tmp/edda-r34-read-evidence/red.txt 2>&1",
+    "green": "cargo test --offline -p edda-commander --test processed_read fenced_processed_reads_preserve_scope_and_reverify_raw -- --exact --ignored --nocapture --test-threads=1 > /private/tmp/edda-r34-read-evidence/green.txt 2>&1",
+    "clippy": "cargo clippy --offline -p edda-commander --all-targets -- -D warnings > /private/tmp/edda-r34-read-evidence/clippy.txt 2>&1",
+    "format": [
+      "cargo fmt --all",
+      "cargo fmt --all -- --check",
+      "git diff --check"
+    ]
+  },
+  "environment": {
+    "CARGO_TARGET_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/target",
+    "CARGO_BUILD_BUILD_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/build"
+  },
+  "red_result": {
+    "exit": 101,
+    "fixture_seconds": 1.01,
+    "failure": "same-session reopen reused retained fences: equality=true, page=true, selected=true, empty=true",
+    "sampled_allocated_peak": 41103360,
+    "cleanup_confirmed": true
+  },
+  "green_result": {
+    "exit": 0,
+    "passed": 1,
+    "fixture_seconds": 1.01,
+    "sampled_allocated_peak": 41132032,
+    "sampled_logical_peak": 41046994,
+    "samples": 28,
+    "cleanup_confirmed": true
+  },
+  "green_binary": {
+    "path": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/processed_read-6114fc4295c5c1a3-1a6ae777f3558b621449d47f2b0923ec9d68fe74a7898c52792c4684c8eb43e9",
+    "sha256": "1a6ae777f3558b621449d47f2b0923ec9d68fe74a7898c52792c4684c8eb43e9"
+  },
+  "resource_bounds": {
+    "one_owned_cluster": true,
+    "period_ms": 20,
+    "logical_and_allocated_bytes": 268435456,
+    "deadline_seconds": 120,
+    "generated_records": 3,
+    "raw_and_encoded_artifact_bytes": 2097152
+  },
+  "limits": [
+    "No independent compiler-to-source attestation; red binary not retained/hashed before green rebuild. Red runtime inputs exactly equal frozen a77 bytes; identical test hash retained for both runs.",
+    "Periodic cooperative sampling misses transients and does not continuously monitor startup or act as a filesystem quota.",
+    "No real source/report/private payload/live DB/services/load/retirement or operational invocation; only owned fixture resources used and cleaned.",
+    "Full context index/authority/reservation/consumers/transport/files/backups/capacity remain OPEN. New generic raw methods have no application consumer."
+  ]
+}

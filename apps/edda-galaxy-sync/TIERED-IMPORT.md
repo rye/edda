@@ -3,7 +3,9 @@
 Owner: lead integrator. Dependency gate: R15 recovery contract at 79c3605 and
 R16 combined boundary at e188b1b permit a bounded synthetic implementation. R16's
 singleton index cap contradiction remains lead-owned; all delegated synthetic
-index inputs must remain below 8 MiB until its reviewed correction. This does not
+index inputs must remain below 8 MiB until its reviewed correction. The lead
+correction routes the exceptional singleton through the existing scalar writer;
+its focused proof and independent review govern release of that exception. This does not
 permit running the engine on the real source or a live database.
 
 ## Consumed contracts and owned scope
@@ -50,12 +52,20 @@ spansh_system_key even if name/time/detail adaptation fails. Full and narrow
 adapters receive complete original raw digest. Only selected records undergo full
 canonical conversion. Pure source refusals are logged with their bounded codes;
 SQL/storage/merge/admission/integrity failures abort the whole outer batch.
+An all-refused batch is still a real checkpoint transaction, not an empty-input
+error or an omitted ordinal.
 
 Bound batches by 1024 source records and 8 MiB original plus canonical serialized
 input, with a single indivisible system up to the existing 64 MiB cap. Flush at
-record/byte bounds without dropping excluded/deferred ordinals. All required
-market writes precede the single source storage call. Market API groups retain
-its separate 4096-observation/8 MiB batch and 2 MiB snapshot caps, splitting only
+record/byte bounds without dropping excluded/deferred ordinals. FIRST call markets::ingest_tx with an empty observation list to validate admission
+and acquire MARKET before directory/root exclusion. NEXT execute exactly one source
+storage batch if any index/detail write is eligible. If all records are refused,
+skip the storage call (its slice must remain nonempty), but still atomically
+commit empty-market admission, tripwires, witnesses/Seen and source checkpoint. THEN write actual commerce with markets::ingest_tx while that market
+lock remains held. The source checkpoint and all writes still commit together.
+Do not insert fresh market rows before their directory exists: existing rollback-
+only FK probes remain mandatory, preserving caller constraint modes. Market API groups retain
+their separate 4096-observation/8 MiB batch and 2 MiB snapshot caps, splitting only
 market calls within the SAME outer system transaction where needed. Pending
 commerce cannot be silently ignored. Record disposition observation counts in
 RunProgress.markets separately from system records. It is acceptable for the
@@ -99,7 +109,7 @@ and failed-first duplicates, raw provenance, regional details plus outside index
 market extraction/dispositions, atomic checkpoint/index/detail/market rollback,
 interruption after DB commit before file publication, resume with lost UNLOGGED
 scratch, mismatched binding, missing/extra witnesses, truncated/corrupt gzip and
-trailing invalid JSON, EOF/partial receipts and duplicate replay without lost or
+trailing invalid JSON, all-refused batches, EOF/partial receipts and duplicate replay without lost or
 doubled canonical state. A controlled test interruption may end at a bounded
 record boundary, leaving EOF false. Avoid broad ignored-test selection; run named
 owned fixtures. Commit focused code/tests and exact sanitized validation/results,

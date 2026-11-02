@@ -32,7 +32,8 @@ impl SourceWrite<'_> {
 /// Bounded source-ordered writes under one replacement savepoint. All relevant
 /// roots precede existing chunk locks. No directory/root lock may already be
 /// held: this is the first storage writer of one fresh outer batch transaction.
-/// If commerce is present, the caller ingests it before entering this function.
+/// Before entering, an empty markets::ingest_tx call prepares MARKET exclusion
+/// and admission. Actual commerce follows storage while the same lock is held.
 /// Returned commerce is unchanged; source checkpoints still require outer COMMIT.
 pub async fn ingest_source_batch_tx(
 	tx: &mut Transaction<'_, Postgres>,
@@ -64,14 +65,25 @@ pub async fn ingest_source_batch_tx(
 		"source batch requires a fresh directory/root lock context"
 	);
 	if inputs.iter().all(|v| v.details().is_none()) {
-		let entries: Vec<_> = inputs
-			.iter()
-			.map(|v| {
-				let (entry, evidence) = v.pair();
-				(entry.clone(), evidence.clone())
-			})
-			.collect();
-		ingest_index_batch_tx(tx, &entries).await?;
+		let exceptional = inputs.len() == 1 && {
+			let (entry, evidence) = inputs[0].pair();
+			encoded_bytes(&[(entry, evidence)], MAX_SYSTEM_BYTES)? > 8 * 1024 * 1024
+		};
+		if exceptional {
+			// Preserve the bulk API's frozen 8 MiB limit. The outer wrapper has
+			// admitted one indivisible input under its separate 64 MiB exception.
+			let (entry, evidence) = inputs[0].pair();
+			ingest_index_tx(tx, entry, evidence).await?;
+		} else {
+			let entries: Vec<_> = inputs
+				.iter()
+				.map(|v| {
+					let (entry, evidence) = v.pair();
+					(entry.clone(), evidence.clone())
+				})
+				.collect();
+			ingest_index_batch_tx(tx, &entries).await?;
+		}
 		// Index-only correction can move retained details, but returns no new
 		// canonical detail commit or pending market snapshot for accounting.
 		return Ok(inputs

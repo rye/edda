@@ -64,13 +64,26 @@ source load, capacity proof or completion of V1.
 ## Combined storage boundary
 
 The lead-approved compiled interface is `SourceWrite::{Index,Details}` and
-`ingest_source_batch_tx(&mut Transaction, &[SourceWrite])`. It is invoked exactly
-once as the first directory/spatial writer in each outer batch transaction. It
+`ingest_source_batch_tx(&mut Transaction, &[SourceWrite])`. With any eligible
+source write it is invoked exactly once as the first directory/spatial writer in
+that outer batch transaction. If every source record is refused and no index or
+detail write is eligible, invoke it zero times: its nonempty precondition remains
+unchanged. Still commit fresh empty-market admission, global deferral tripwires,
+logged witnesses, any Seen updates and source counters/checkpoint together. An
+all-refused batch must advance its durable source ordinal without inventing a
+canonical write or silently dropping refusals. It
 rejects any already-held directory/root advisory lock, including a prior source
 batch in the same outer transaction. Other unrelated caller work and the global
-import session lock are allowed. Markets, if present, are ingested through one or
-more bounded `markets::ingest_tx` calls BEFORE this storage call and retain their
-market lock until outer commit. Source input order is retained for repeated IDs.
+import session lock are allowed. FIRST call `markets::ingest_tx` with an empty
+observation list: it validates admission and acquires the market lock/clock without
+introducing unresolved market-to-system foreign keys. NEXT make the single storage
+batch call. THEN ingest actual commerce with bounded `markets::ingest_tx` calls,
+while the earlier market lock remains held, and publish the source checkpoint.
+Commit all of this in one outer transaction. Market lock acquisition, not market
+row insertion, must precede directory/root locks. Do not write fresh market rows
+before the directory exists: each writer's rollback-only constraint probe validates
+foreign keys at savepoint release. Preserve those probes and caller constraint
+modes; do not defer validation by silently removing the authority guard. Source input order is retained for repeated IDs.
 The helper releases a savepoint, never the caller's transaction.
 
 A batch has 1–1024 complete systems and at most 8 MiB of serialized SourceWrite
@@ -99,8 +112,8 @@ detail input commit. Returned commerce remains outstanding until the caller's
 market writes and outer checkpoint commit succeed.
 
 RunProgress stores Accounting and separate MarketAccounting disposition counts.
-Applied/equivalent/older/expired/future/unknown-time/evicted-replay are OBSERVATION
-counts, never unique markets or system records. Expired/future/unknown market
+Applied/equivalent/older/expired/future/unknown-time/evicted-replay are SNAPSHOT
+observation counts, never context writes, unique markets or system records. Expired/future/unknown market
 payloads do not falsify successful non-market detail writes and never imply market
 coverage completeness. Persist these counters only with their market writes. A
 prefix rebuild reconstructs source Accounting/Seen; it does not rerun canonical
@@ -110,3 +123,10 @@ source counters to the logged checkpoint and compare ALL logged witnesses in tha
 run (including ordinals beyond the prefix) to its failed-record count. A missing
 required witness, changed witness or extra/stale row refuses resume. Runs already
 at either EOF marker cannot append through this interface.
+
+
+R16 singleton correction: an index-only singleton whose exact pair serialization
+exceeds the existing 8 MiB bulk API limit uses the existing guarded scalar
+`ingest_index_tx` writer. The source wrapper still enforces its 64 MiB singleton
+bound, and the bulk API retains 8 MiB. Normal index batches keep the fast path.
+This changes no canonical rules, schema, locks or global capacity allowance.

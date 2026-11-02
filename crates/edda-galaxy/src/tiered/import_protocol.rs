@@ -8,7 +8,7 @@ pub const IMPORT_ADVISORY_LOCK: i64 = 6_731_800_002;
 pub const MAX_DEFERRED_RECORDS: u64 = 1_000_000;
 pub const MAX_DEFERRED_ALLOCATION_BYTES: u64 = 128 * 1024 * 1024;
 
-/// Snapshot/context observations, never system-record or unique-market counts.
+/// Snapshot observations, never context-write, system-record or unique-market counts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MarketAccounting {

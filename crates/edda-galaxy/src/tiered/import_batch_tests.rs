@@ -34,6 +34,56 @@ async fn source_batch_roots_precede_writes_and_rollback_together() -> Result<()>
 	tokio::time::timeout(Duration::from_secs(180), proof()).await??;
 	Ok(())
 }
+
+#[tokio::test]
+#[ignore = "explicit owned singleton index exception proof; 256 MiB/180 seconds"]
+async fn singleton_index_exception_preserves_original_coordinates() -> Result<()> {
+	tokio::time::timeout(Duration::from_secs(180), singleton_proof()).await??;
+	Ok(())
+}
+async fn singleton_proof() -> Result<()> {
+	use sha2::{Digest, Sha256};
+	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	migrate_tiered(&mut db).await?;
+	// A valid underflowing original decimal keeps its exact evidence while the
+	// finite directory coordinate is zero. The large value is not an indexed
+	// display name (which has independent PostgreSQL index-row constraints).
+	let raw = format!(
+		r#"{{"id64":8,"name":"Exceptional","coords":{{"x":0.{}1,"y":0,"z":0}},"date":"2026-11-01 00:00:00"}}"#,
+		"0".repeat(9 * 1024 * 1024)
+	);
+	let raw_digest = format!("{:x}", Sha256::digest(raw.as_bytes()));
+	let (entry, evidence) = spansh_directory_with_raw_digest(
+		&serde_json::from_str(&raw)?,
+		World::Live,
+		None,
+		&raw_digest,
+	)?;
+	assert_eq!(entry.position_ly.x, 0.);
+	assert!(evidence.source_coordinates.is_some());
+	let inputs = [SourceWrite::Index(&entry, &evidence)];
+	let bytes = encoded_bytes(&inputs, MAX_SYSTEM_BYTES)?;
+	assert!(bytes > 8 * 1024 * 1024 && bytes < MAX_SYSTEM_BYTES);
+	let mut tx = db.begin().await?;
+	ingest_source_batch_tx(&mut tx, &inputs).await?;
+	tx.commit().await?;
+	let (stored, stamps) = directory(&mut db, entry.key)
+		.await?
+		.context("missing exceptional index")?;
+	assert_eq!(semantic_hash(&stored)?, semantic_hash(&entry)?);
+	assert_eq!(semantic_hash(&stamps)?, semantic_hash(&evidence)?);
+	assert!(read(&mut db, entry.key).await?.unwrap().details.is_none());
+	pg.assert_storage_bound()?;
+	println!(
+		"{}",
+		json!({"proof":"singleton_index_exception","logical_source_write_bytes":bytes,"scalar_authority_guard":true,"original_coordinate_evidence_preserved":true,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
+	);
+	db.close().await?;
+	pg.stop().await?;
+	Ok(())
+}
 async fn proof() -> Result<()> {
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;

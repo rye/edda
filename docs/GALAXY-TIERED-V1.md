@@ -971,3 +971,41 @@ prebuilt galaxy binary (29 passed, ten ignored); no builds/PG tests were rerun.
 The bounded engine brief is apps/edda-galaxy-sync/TIERED-IMPORT.md. The lead keeps
 schema, exceptional input, ledger integration, retained facts and operational
 activation/capacity work; real source ingestion is not delegated or approved.
+
+
+## R16 singleton and P5 fresh-market composition corrections
+
+Lead accepts R16's P2. Oversized singleton index input now uses the existing
+guarded scalar writer; ordinary index-only batches retain the unchanged 8 MiB
+bulk path. A real 9 MiB original coordinate decimal underflows to finite zero,
+but its complete original coordinate evidence must survive storage. With the same
+fixed regression test, pre-fix code exited 101 on the delegated byte cap; corrected
+code passes. See source-singleton-{red,green}.txt and provenance note for hashes,
+commands, result sizes and owned fixture bounds. No new numeric budget is granted.
+
+P5 identified a real lead contract contradiction before dependent composition:
+market savepoint validation cannot precede insertion of a fresh source directory
+because market observations/positions reference it. The corrected existing-API
+sequence is empty market ingest (admission/clock/MARKET lock), one source storage
+call, actual market ingest, then source checkpoint and outer commit. Lock order
+is unchanged. Constraint probes remain rollback-only; no API/schema/constraint
+weakening is introduced. The owned composition fixture explicitly reproduces the
+old order's 23503 on an empty database, then passes corrected fresh-system commit
+and rollback while preserving unrelated deferred/immediate constraint modes and
+cancellation/reverse-order refusal. Its allocation sample is 41,984,000 bytes.
+The normative source/recovery docs now specify this sequence. Worker remains on
+independent streaming/recovery work until the focused committed correction lands.
+
+
+P5 also identified the all-refused source batch boundary. Lead accepts zero
+storage calls only when no record has an eligible index/detail write. Its
+witnesses, any Seen state, counters and checkpoint still commit atomically with
+fresh admission/tripwire checks. Any eligible write still requires exactly one
+combined storage call. The nonempty storage API is unchanged. The normative
+brief/recovery contract now require a worker all-refused-batch regression; that
+engine test remains pending rather than claimed passed here.
+
+Singleton green validation sampled 41,852,928 allocated bytes, below 256 MiB. Final
+Clippy with warnings denied and formatting passed; the same immutable test failed
+before the focused code change and passed afterward. Full V1/exceptional source
+capacity and real-source acceptance are not inferred from this synthetic case.

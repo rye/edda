@@ -1,6 +1,9 @@
 use super::*;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::de::DeserializeOwned;
+#[path = "import_batch.rs"]
+mod import_batch;
+pub use import_batch::{SourceWrite, SourceWriteReport, ingest_source_batch_tx};
 
 pub(super) fn world(world: World) -> &'static str {
 	match world {

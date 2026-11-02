@@ -1,9 +1,10 @@
-//! Periodic allocated-storage accounting, anchored to a pinned full compressed dump.
+//! Fixed overall ceiling with periodic allocation and pinned-source reservation.
 #[cfg(target_os = "macos")]
 mod macos;
 use crate::{download::Artifact, storage};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
+use edda_galaxy_contract::OVERALL_CEILING_BYTES;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,6 +23,17 @@ const SAMPLE_INTERVAL: Duration = Duration::from_secs(30);
 // allowance needed for the legacy million-file directory is no longer needed.
 // This operational deadline does not change the numeric storage cap/margin.
 const AUDIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn totals(anchor_bytes: u64, charges: [u64; 5]) -> Result<(u64, u64)> {
+	ensure!(
+		anchor_bytes > 0 && anchor_bytes <= OVERALL_CEILING_BYTES,
+		"source anchor cannot fit within the fixed overall storage ceiling"
+	);
+	let total = charges
+		.into_iter()
+		.try_fold(0u64, |sum, n| sum.checked_add(n).context("budget overflow"))?;
+	Ok((OVERALL_CEILING_BYTES, total))
+}
 
 pub fn next_delay(report: &Value, interval: Duration) -> Duration {
 	interval.saturating_sub(Duration::from_millis(
@@ -59,7 +71,7 @@ pub fn configure(
 		a.encoding != "raw",
 		"budget requires a compressed full dump"
 	);
-	a.bytes.checked_mul(2).context("budget overflow")?;
+	totals(a.bytes, [0; 5])?;
 	let paths = paths
 		.iter()
 		.map(fs::canonicalize)
@@ -391,7 +403,7 @@ async fn report_inner(
 		// them, immediately before deciding admission, rather than admitting on
 		// relation sizes captured before concurrent replay/import grew the DB.
 		let postgres_started = Instant::now();
-		let rows = sqlx::query("SELECT c.oid::bigint AS oid,c.relname,pg_relation_size(c.oid)::bigint AS main,pg_table_size(c.oid)::bigint AS table_bytes,pg_indexes_size(c.oid)::bigint AS indexes FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relkind IN ('r','m') ORDER BY c.relname").fetch_all(&mut *db).await?;
+		let rows = sqlx::query("SELECT c.oid::bigint AS oid,n.nspname||'.'||c.relname AS relname,pg_relation_size(c.oid)::bigint AS main,pg_table_size(c.oid)::bigint AS table_bytes,pg_indexes_size(c.oid)::bigint AS indexes FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind IN ('r','m') ORDER BY n.nspname,c.relname").fetch_all(&mut *db).await?;
 		let postgres_ms = postgres_started.elapsed().as_millis();
 		let sample_age = completed_at
 			.map(|at| (Utc::now() - at).to_std())
@@ -417,17 +429,10 @@ async fn report_inner(
 			indexes += i;
 			relations.push(json!({"name":row.get::<String,_>("relname"),"main_bytes":m,"table_including_toast_bytes":t,"indexes_bytes":i,"total_bytes":t+i}));
 		}
-		let limit = config
-			.full_manifest
-			.bytes
-			.checked_mul(2)
-			.context("budget overflow")?;
-		let total = filesystem
-			.checked_add(remaining)
-			.and_then(|n| n.checked_add(tables))
-			.and_then(|n| n.checked_add(indexes))
-			.and_then(|n| n.checked_add(config.margin_bytes))
-			.context("budget overflow")?;
+		let (limit, total) = totals(
+			config.full_manifest.bytes,
+			[filesystem, remaining, tables, indexes, config.margin_bytes],
+		)?;
 		return Ok(
 			json!({"anchor_manifest":config.full_manifest.id(),"full_compressed_bytes":config.full_manifest.bytes,"hard_budget_bytes":limit,"main_bytes":main,"tables_including_toast_bytes":tables,"indexes_bytes":indexes,"schema_total_bytes":tables+indexes,"relations":relations,"filesystem_paths":paths,"filesystem_allocated_bytes":filesystem,"source_remaining_reserved_bytes":remaining,"margin_bytes":config.margin_bytes,"accounted_total_bytes":total,"headroom_bytes":limit.saturating_sub(total),"admitted":total<=limit,"measurement_ms":started.elapsed().as_millis(),"postgres_measurement_ms":postgres_ms,"filesystem_measurement_ms":filesystem_ms,"filesystem_scan_ms":scan_ms,"filesystem_sample_age_ms":sample_age_ms,"filesystem_shared":shared,"measurement":"main is a subset of table bytes; TOAST includes its index; ordinary indexes added once. Explicit paths must cover external sources, queues, staging and WAL; exclude PostgreSQL relation files already counted. Concurrent writes may change sampled usage. Admission shares one filesystem measurement for up to 30 seconds after completion; explicit storage-report always scans afresh."}),
 		);
@@ -453,7 +458,7 @@ impl Monitor {
 		let r = admission_report(&self.root, db).await?;
 		ensure!(
 			r["admitted"] == true,
-			"RESOURCE STOP: 2x compressed full dump storage budget exceeded: {r}"
+			"RESOURCE STOP: fixed overall galaxy storage budget exceeded: {r}"
 		);
 		self.next = Instant::now() + next_delay(&r, SAMPLE_INTERVAL);
 		Ok(())
@@ -462,6 +467,58 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn changing_source_anchors_cannot_raise_the_fixed_ceiling() -> Result<()> {
+		let margin = 20 * 1024 * 1024 * 1024;
+		for anchor_bytes in [1, 118_495_356_573, 190_000_000_000] {
+			let (limit, total) = totals(
+				anchor_bytes,
+				[OVERALL_CEILING_BYTES - margin - 30, 10, 10, 10, margin],
+			)?;
+			assert_eq!(limit, 236_990_713_146);
+			assert_eq!(total, limit);
+			let (same, over) = totals(
+				anchor_bytes,
+				[OVERALL_CEILING_BYTES - margin - 30, 11, 10, 10, margin],
+			)?;
+			assert_eq!(same, limit);
+			assert!(over > same);
+		}
+		assert!(totals(OVERALL_CEILING_BYTES + 1, [0; 5]).is_err());
+		assert!(totals(0, [0; 5]).is_err());
+		assert!(totals(1, [u64::MAX, 1, 0, 0, 0]).is_err());
+		Ok(())
+	}
+
+	#[tokio::test]
+	#[ignore = "explicit owned PostgreSQL fixed ceiling/three-schema accounting proof; 256 MiB/120 seconds"]
+	async fn fixed_ceiling_and_all_galaxy_schemas() -> Result<()> {
+		tokio::time::timeout(Duration::from_secs(120),async {
+			let mut pg=edda_test_support::IsolatedPostgres::start().await?;
+			let database=pg.create_database().await?;
+			let mut db=database.connect().await?;
+			edda_galaxy::tiered::migrate_tiered(&mut db).await?;
+			let root=pg.root().join("spool"); fs::create_dir(&root)?;
+			let source=root.join("source.part"); fs::write(&source,[0u8])?;
+			for bytes in [118_495_356_573,190_000_000_000] {
+				configure(&root,&anchor(bytes),vec![],20*1024*1024*1024,Some(source.clone()))?;
+				let r=report(&root,&mut db).await?;
+				assert_eq!(r["hard_budget_bytes"],236_990_713_146u64);
+				assert_eq!(r["source_remaining_reserved_bytes"],bytes-1);
+				let names=r["relations"].as_array().unwrap().iter().filter_map(|x|x["name"].as_str()).collect::<Vec<_>>();
+				for name in ["edda_galaxy.entity","edda_galaxy_v1.system_index","edda_market.observation"] {assert!(names.contains(&name));}
+				let expected:i64=sqlx::query_scalar("SELECT sum(pg_total_relation_size(c.oid))::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind IN('r','m')").fetch_one(&mut db).await?;
+				assert_eq!(r["schema_total_bytes"],expected);
+			}
+			configure(&root,&anchor(118_495_356_573),vec![],OVERALL_CEILING_BYTES,Some(source))?;
+			assert_eq!(report(&root,&mut db).await?["admitted"],false);
+			pg.assert_storage_bound()?;
+			println!("{}",json!({"proof":"fixed_legacy_budget","ceiling_independent_of_source_anchor":true,"legacy_v1_market_relations_charged":true,"over_ceiling_refused":true,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?}));
+			use sqlx::Connection; db.close().await?; pg.stop().await?;
+			Ok::<_,anyhow::Error>(())
+		}).await??;
+		Ok(())
+	}
 	fn anchor(bytes: u64) -> Artifact {
 		Artifact {
 			url: "https://example.invalid/full.gz".into(),

@@ -782,3 +782,240 @@ PostgreSQL fixtures) passed serially after the refactor, and Clippy with warning
 denied and formatting passed. Evidence: import-market-transaction.txt and
 import-market-combined.txt. Import source-deferral persistence, UNLOGGED rebuild,
 durable accounting/EOF and operator load controls still need implementation/proofs.
+
+## R13 transaction-mode blocker and response
+
+R13 reviewed 476244f1bd55f2ef91c16de87079535d202818cc and found one P2:
+SET CONSTRAINTS ALL IMMEDIATE survived market savepoint release, changing unrelated
+outer transaction modes. The reviewer inspected immutable implementation/contracts/
+fixtures/transcripts and diff only; no builds or tests were rerun.
+
+Lead accepted it and reused storage's rollback-only constraint probe. Validation
+still checks the current transaction, but rolling back the empty inner probe
+restores the caller's prior modes before releasing the market savepoint. New
+regressions insert an unrelated child before its parent after successful market
+ingestion, and separately prove that an explicitly immediate FK remains immediate
+(error 23503 for a missing parent). Atomic commit/rollback/cancellation and lock
+order assertions remain in the same fixture. It passed at 41,918,464 sampled
+allocated bytes; Clippy with warnings denied, formatting and diff checks passed.
+Evidence: import-market-r13.txt. Independent re-review is pending.
+
+## S3 and P4 integrated evidence
+
+S3 cf50c14 is integrated as a8ec79e. After directory exclusion proves all batch keys
+new and distinct, the index-only bulk path bypasses spatial lookups/locks, touching
+no chunk authority or membership. Retained/repeated paths keep their original
+locking/reconciliation. Four integrated storage tests passed, including committing
+new keys under a held existing detail-root lock and blocking/cancelling retained
+keys under that same exclusion. Sampled allocation was 101,384,192 bytes, not a
+peak estimate. Timings include complete ingest calls but exclude setup, adaptation,
+outer BEGIN/commit, readback, allocation sampling and rollback; no forecast is made.
+Evidence: storage-s3-integrated.txt.
+
+P4 d0de8e1 is integrated as 32751c9. `galaxy-ledger` implements the frozen explicit
+category/reservation and F-D-E accounting contract in WORKSTREAMS.md, reads metadata
+only, deduplicates inodes across all roots, accounts physical/SQL market allocation,
+WAL/tablespaces/temp/directories, and publishes bounded fresh charges atomically
+under a producer lock. Other writers need not honor that lock; this is not a
+coherent filesystem snapshot or quota. Unknown/unaccounted costs refuse publication.
+Nine integrated tests passed, including its owned PostgreSQL fixture. Synthetic
+F/D/query-temp measurements were 45,129,728 / 507,904 / 3,166,208 bytes; sampled
+cluster peak was 45,125,632 bytes. Clippy with warnings denied and formatting passed.
+Evidence: ledger-p4-integrated.txt. No actual source/history/live ledger was read or
+published. Operational inventory, continuous refresh, old admission integration,
+source importer and activation remain lead-owned work.
+
+R14 reviewed exact 0a8f61ca26790813d1b0b24b1d4d6f0dd660c937 and found no new
+actionable correctness issue in P4, S3 or the R13 fix; R13's P2 is closed. It
+inspected immutable sources/contracts/transcripts and checked the diff, and ran
+eight available prebuilt pure ledger tests (one PG test filtered out), without
+independent SHA binding or builds. No PG tests were independently rerun.
+It identified an evidence gap: the committed S3 transcript lacks the worker's
+reported failing pre-change run. S owns a bounded red/green evidence follow-up
+in the same checkout; do not label that control demonstrated until retained.
+
+## Fixed legacy admission ceiling
+
+Lead aligned the old budget guard with the independently fixed user ceiling:
+236,990,713,146 bytes regardless of full-source manifest size. Source size still
+controls remaining-download reservation. An anchor larger than the ceiling is
+refused. Heap/TOAST/index accounting now includes edda_galaxy_v1 and edda_market
+beside the legacy schema; qualified relation names distinguish them. Filesystem
+inode deduplication, queue behavior, EDDN scope and field writers are unchanged.
+Complete production-ledger workflow wiring remains outstanding; the old explicit
+paths still must cover other relevant storage and WAL without double counting.
+
+Nine budget tests passed, including the explicit owned database proof: smaller,
+historical and larger synthetic anchors cannot raise the ceiling, near-limit
+admission/overflow are checked, and all three schemas' relation costs are charged.
+The database sample was 41,582,592 allocated bytes; the 118/190 GB source sizes
+were reservation metadata for a one-byte synthetic file, not allocated files.
+Clippy with warnings denied, formatting and diff checks passed. Evidence:
+fixed-budget.txt. The initial broad filter also selected the opt-in retained-tree
+benchmark, which refused for missing EDDA_BUDGET_BENCH_PATH before any walk.
+That failed selection is retained as fixed-budget-initial.txt. The corrected
+command excluded it; no actual filesystem benchmark or source scan was rerun.
+
+
+## S3 red/green evidence closure
+
+Integrated focused worker evidence 7ad5bb6 as f64a434. The same fixed S3 test
+failed with exit 101 under pre-change storage from 16548fb (held-root timeout in
+Write::root) and passed with restored cf50c14 storage, exit 0. Source/test hashes,
+commands and cleanup observations are retained in s3-red-green-provenance.md and
+its two transcripts. No temporary implementation change was committed. The two
+sampled allocation maxima were 41,889,792 and 101,539,840 bytes, below 256 MiB;
+these periodic samples are not physical peak guarantees. This closes R14's
+missing runtime control evidence without changing the reviewed implementation.
+
+## Source-run recovery extension and migration 0040
+
+Lead owns the additive import_protocol module, IMPORT-RECOVERY.md, shared
+import-recovery.json fixture and import_recovery.sql. SourceRunBinding binds the
+base selection contract plus a separate stage fingerprint, compressed length,
+parser implementation digest and adapter/reconciliation/codec implementation
+digest. The base preflight fingerprint remains dbbae1aca0254da56cdb7225e8abff48776e4158304cd8fa140a73bf85967a31.
+Raw identity accounting reuses spansh_system_key even when header adaptation fails.
+
+The pure reducer tracks first occurrences separately from first index/detail
+success, counts repeated failed IDs, attributes source refusals and rejects append
+after EOF or noncontiguous ordinals. Unknown IDs do not manufacture duplicates.
+Migration 0040 adds success flags to rebuildable UNLOGGED scratch and logged
+ordinal/address/raw-digest/refusal witnesses. It preserves logged runs and all
+canonical state, clears only incompatible scratch and refuses an active global
+import lock. Registration validates historical checksums and the installed shape
+before upgrading, then audits the new shape. Audit retains 0039 compatibility;
+new source-engine writes require the upgraded schema. No activation/grants occur.
+
+Demonstrated: 28 non-ignored galaxy tests pass (nine PG fixtures skipped in that
+command); separately named owned recovery, migration and atomic market/index/
+detail/checkpoint fixtures pass. Recovery rebuilds identical counters and flags
+at all nine boundaries of eight synthetic records, proves batch rollback and
+rejects changed ordinal/address/raw witnesses. Its 41,689,088 allocated-byte
+sample does not include canonical ingestion; the existing transaction fixture
+separately passed canonical atomicity/cancellation at 41,984,000 bytes. Upgrade
+preserved old logged progress and historical migration records and refused an
+active importer; its sample was 71,053,312 bytes. These remain below each owned
+fixture's 256 MiB bound. Final Clippy with warnings denied, formatting and diff
+checks pass. An initial test-only Clippy type-complexity finding was corrected;
+its transcript is retained. Automatic review refused a broad ignored-suite
+invocation before execution; only the explicitly named owned fixtures were run.
+
+Unverified/blocked: actual source engine/checkpoint publication, persisted
+tripwire enforcement (one million deferral rows / 128 MiB allocation), real crash
+rather than simulated scratch truncation, combined batch root/cell exclusion,
+source recovery/EOF, retained-data conversion, transport/file lifecycle, backup/
+restore/cutover, real ledger integration and regional capacity. The new extension
+awaits independent review before dependent engine workers; it is not a load or
+full V1 acceptance claim. Evidence: import-recovery-{pure,contract-final,
+migration-final,transaction,clippy}.txt. No additional user decision is requested.
+
+
+## R15 and combined source-batch proof
+
+R15 independently reviewed exact 79c3605578d8d1c1a7160a9783f9cbf7f54aa1c7:
+scoped PASS, no blocking contradiction. It inspected immutable code/contracts and
+evidence, verified both S3 transcript hashes and ran seven unbound prebuilt tests;
+no builds or PostgreSQL tests were independently rerun. It correctly kept the
+combined source-engine gate open and identified absent missing/extra-witness
+regressions. Lead added the mandatory verify_rebuilt_accounting gate and SQL
+regressions deleting a required ordinal and injecting an extra ordinal beyond the
+checkpoint: both refuse resume. Normal nine-boundary reconstruction still passes.
+
+Lead's new ingest_source_batch_tx reuses Write and the existing index bulk path.
+It prelocks all incoming/prior/member roots before mixed/detail writes, rejects an
+already entered directory/root context, preserves source order and exposes incoming
+detail-write results independently of retained-detail moves. The exact owned SQL
+fixture passed u64/world separation, scalar equality, first-read precision/extension
+and raw-digest preservation, an observed low-root lock before a held high-root wait
+despite reversed source order, cancellation, and fault after an earlier record
+write. The nested savepoint rolled back both records while unrelated outer work
+committed. Sampled cluster allocation: 55,394,304 bytes, below 256 MiB. This is a bounded
+semantic/locking proof, not source throughput or capacity evidence.
+
+spansh_record_with_raw_digest uses the same projection as the original value-only
+adapter, preserving that legacy scope while making every domain/commerce fact from
+a source record use its original complete raw digest. Its shared semantic fixture
+test passes directory/full equality and all supported fact scopes. RunProgress now
+has explicit market observation disposition counters separate from system records.
+The source-run fingerprint includes the combined boundary and extended normative
+document; the base preflight fingerprint remains unchanged. No dependent source
+engine worker is released before independent review of this exact boundary.
+
+The M transport intake audit found no observation-time world/system proof in old
+CompanionSnapshot envelopes or current commander location projection. Lead accepts
+that old snapshots without historical proof must defer normalization; neither
+current commander XYZ nor station/system labels establish original identity. The
+EDDN queue currently hashes reserialization, not original envelope bytes. Preserve
+its existing scope/worker behavior while designing an explicitly scoped witness
+upgrade. These are lead-owned technical integration contracts, not a new private/
+public market split or an unresolved budget decision. No payloads were opened.
+
+Final validation for the combined boundary: 29 ordinary galaxy tests passed, ten
+owned PostgreSQL tests skipped in that command; the named source-batch and witness
+fixtures were separately executed and passed. Witness allocation remained
+41,689,088 bytes. Clippy with warnings denied, cargo fmt --all and code diff checks
+passed. Evidence: source-batch-{storage,pure,clippy}.txt, source-raw-witness.txt and
+import-recovery-witnesses.txt. Source batch proof is a first-write/read check, not
+merely a comparison of two stored representations. Its duplicate extension
+expectation explicitly includes both original observations.
+
+
+R16 reviewed exact e188b1b37c4382925fc84b658dc1e900a05441c6 and permits a
+bounded synthetic source-engine implementation. It found one P2: the source
+wrapper's singleton 64 MiB exception delegates index-only singletons to a bulk
+API with an 8 MiB limit. Writes safely refuse, but exceptional index support is
+not demonstrated. Lead owns the correction; delegated synthetic index inputs
+remain below 8 MiB. R16 otherwise found no gate blocker and ran the unbound
+prebuilt galaxy binary (29 passed, ten ignored); no builds/PG tests were rerun.
+The bounded engine brief is apps/edda-galaxy-sync/TIERED-IMPORT.md. The lead keeps
+schema, exceptional input, ledger integration, retained facts and operational
+activation/capacity work; real source ingestion is not delegated or approved.
+
+
+## R16 singleton and P5 fresh-market composition corrections
+
+Lead accepts R16's P2. Oversized singleton index input now uses the existing
+guarded scalar writer; ordinary index-only batches retain the unchanged 8 MiB
+bulk path. A real 9 MiB original coordinate decimal underflows to finite zero,
+but its complete original coordinate evidence must survive storage. With the same
+fixed regression test, pre-fix code exited 101 on the delegated byte cap; corrected
+code passes. See source-singleton-{red,green}.txt and provenance note for hashes,
+commands, result sizes and owned fixture bounds. No new numeric budget is granted.
+
+P5 identified a real lead contract contradiction before dependent composition:
+market savepoint validation cannot precede insertion of a fresh source directory
+because market observations/positions reference it. The corrected existing-API
+sequence is empty market ingest (admission/clock/MARKET lock), one source storage
+call, actual market ingest, then source checkpoint and outer commit. Lock order
+is unchanged. Constraint probes remain rollback-only; no API/schema/constraint
+weakening is introduced. The owned composition fixture explicitly reproduces the
+old order's 23503 on an empty database, then passes corrected fresh-system commit
+and rollback while preserving unrelated deferred/immediate constraint modes and
+cancellation/reverse-order refusal. Its allocation sample is 41,984,000 bytes.
+The normative source/recovery docs now specify this sequence. Worker remains on
+independent streaming/recovery work until the focused committed correction lands.
+
+
+P5 also identified the all-refused source batch boundary. Lead accepts zero
+storage calls only when no record has an eligible index/detail write. Its
+witnesses, any Seen state, counters and checkpoint still commit atomically with
+fresh admission/tripwire checks. Any eligible write still requires exactly one
+combined storage call. The nonempty storage API is unchanged. The normative
+brief/recovery contract now require a worker all-refused-batch regression; that
+engine test remains pending rather than claimed passed here.
+
+Singleton green validation sampled 41,852,928 allocated bytes, below 256 MiB. Final
+Clippy with warnings denied and formatting passed; the same immutable test failed
+before the focused code change and passed afterward. Full V1/exceptional source
+capacity and real-source acceptance are not inferred from this synthetic case.
+
+
+R17 independently reviewed exact 0259e5d1350aada5c83e902a62f07974fd11360a:
+PASS for dependent bounded synthetic engine composition, no blocking findings;
+R16 singleton P2 is closed. It verified all five singleton provenance hashes and
+inspected source/contracts/relationships/evidence without running tests or PG.
+The cancellation portion of the existing transaction proof uses older manual-lock/
+detail composition; it is not exact-sequence cancellation evidence. P5 must add
+that proof and the pending all-refused-batch test. The focused correction was sent
+to P5 and its composition gate released. No full V1/load/activation approval follows.

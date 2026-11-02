@@ -1,0 +1,9 @@
+   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.18s
+     Running unittests src/lib.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy/55536f5b18c7b74b/out/edda_galaxy-55536f5b18c7b74b)
+
+running 1 test
+test tiered::adapter::directory_tests::full_raw_witness_matches_directory_and_all_supported_fact_scopes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out; finished in 0.00s
+

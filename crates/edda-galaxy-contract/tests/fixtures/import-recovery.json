@@ -1,0 +1,18 @@
+{
+	"outcomes": [
+		{"ordinal":1,"address":"18446744073709551615","raw_record_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","classification":"selected","index_reason":null,"detail_reason":null},
+		{"ordinal":2,"address":"0","raw_record_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","classification":"outside","index_reason":null,"detail_reason":null},
+		{"ordinal":3,"address":"18446744073709551615","raw_record_sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","classification":"selected","index_reason":null,"detail_reason":null},
+		{"ordinal":4,"address":"8","raw_record_sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","classification":"selected","index_reason":"directory_rejected","detail_reason":"index_dependency"},
+		{"ordinal":5,"address":"8","raw_record_sha256":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","classification":"selected","index_reason":null,"detail_reason":"detail_rejected"},
+		{"ordinal":6,"address":"8","raw_record_sha256":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff","classification":"selected","index_reason":null,"detail_reason":null},
+		{"ordinal":7,"address":"9","raw_record_sha256":"1111111111111111111111111111111111111111111111111111111111111111","classification":"invalid_unlocated","index_reason":"unlocated","detail_reason":null},
+		{"ordinal":8,"address":"9","raw_record_sha256":"2222222222222222222222222222222222222222222222222222222222222222","classification":"selected","index_reason":null,"detail_reason":null}
+	],
+	"before_eof": {
+		"scanned_records":8,"selected_records":6,"outside_records":1,"invalid_unlocated_records":1,
+		"duplicate_records":4,"index_committed_records":6,"details_committed_records":4,
+		"failed_deferred_records":3,"index_failed_deferred_records":2,"detail_failed_deferred_records":2,
+		"unique_index_systems":4,"unique_detail_systems":3,"parser_eof":false,"decompressor_eof":false
+	}
+}

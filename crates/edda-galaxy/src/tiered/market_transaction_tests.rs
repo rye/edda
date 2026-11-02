@@ -27,6 +27,8 @@ async fn proof() -> Result<()> {
 	sqlx::query("CREATE TABLE public.import_checkpoint(ordinal integer PRIMARY KEY)")
 		.execute(&mut db)
 		.await?;
+	sqlx::raw_sql("CREATE TABLE public.unrelated_parent(id integer PRIMARY KEY); CREATE TABLE public.unrelated_child(id integer REFERENCES public.unrelated_parent DEFERRABLE INITIALLY DEFERRED)")
+		.execute(&mut db).await?;
 	let now: String = sqlx::query_scalar("SELECT edda_market.effective_now()")
 		.fetch_one(&mut db)
 		.await?;
@@ -41,18 +43,42 @@ async fn proof() -> Result<()> {
 		free_bytes: Some(100 * 1024 * 1024 * 1024),
 	};
 	let first = input(1, &now)?;
+	// The rejected old contract wrote commerce before a new directory existed.
+	// Its validation probe correctly detects the unresolved source-system FK.
+	let mut unresolved = db.begin().await?;
+	let error = ingest_tx(&mut unresolved, &first.commerce, &now, &charges, None)
+		.await
+		.unwrap_err();
+	assert_eq!(
+		error
+			.downcast_ref::<sqlx::Error>()
+			.and_then(|e| e.as_database_error())
+			.and_then(|e| e.code())
+			.as_deref(),
+		Some("23503")
+	);
+	unresolved.rollback().await?;
+	assert_eq!(counts(&mut observer).await?, (0, 0, 0));
 	for commit in [false, true] {
 		let mut tx = db.begin().await?;
-		sqlx::query("SELECT pg_advisory_xact_lock($1)")
-			.bind(MARKET_ADVISORY_LOCK)
+		let prepared = ingest_tx(&mut tx, &[], &now, &charges, None).await?;
+		assert!(prepared.dispositions.is_empty());
+		let details = crate::tiered::ingest_source_batch_tx(
+			&mut tx,
+			&[crate::tiered::SourceWrite::Details(&first)],
+		)
+		.await?;
+		assert!(details[0].detail_written);
+		let report = ingest_tx(&mut tx, &details[0].pending_commerce, &now, &charges, None).await?;
+		assert_eq!(report.dispositions.len(), 1);
+		// R13: successful market validation/release must preserve the caller's
+		// initially deferred mode for unrelated constraints.
+		sqlx::query("INSERT INTO public.unrelated_child VALUES(1)")
 			.execute(&mut *tx)
 			.await?;
-		crate::tiered::ingest_index_tx(&mut tx, &first.directory, &first.directory_evidence)
+		sqlx::query("INSERT INTO public.unrelated_parent VALUES(1)")
+			.execute(&mut *tx)
 			.await?;
-		let details = crate::tiered::ingest_details_tx(&mut tx, &first).await?;
-		assert!(details.details_retained);
-		let report = ingest_tx(&mut tx, &details.pending_commerce, &now, &charges, None).await?;
-		assert_eq!(report.dispositions.len(), 1);
 		sqlx::query("INSERT INTO public.import_checkpoint VALUES(1)")
 			.execute(&mut *tx)
 			.await?;
@@ -67,6 +93,23 @@ async fn proof() -> Result<()> {
 			if commit { (1, 1, 1) } else { (0, 0, 0) }
 		);
 	}
+	// Nor may the probe broaden an explicitly immediate caller mode.
+	let mut immediate = db.begin().await?;
+	sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
+		.execute(&mut *immediate)
+		.await?;
+	ingest_tx(&mut immediate, &[], &now, &charges, None).await?;
+	let mut negative = sqlx::Acquire::begin(&mut immediate).await?;
+	let error = sqlx::query("INSERT INTO public.unrelated_child VALUES(999)")
+		.execute(&mut *negative)
+		.await
+		.unwrap_err();
+	assert_eq!(
+		error.as_database_error().and_then(|e| e.code()).as_deref(),
+		Some("23503")
+	);
+	negative.rollback().await?;
+	immediate.rollback().await?;
 	let second = input(2, &now)?;
 	let mut tx = db.begin().await?;
 	crate::tiered::ingest_index_tx(&mut tx, &second.directory, &second.directory_evidence).await?;
@@ -117,7 +160,7 @@ async fn proof() -> Result<()> {
 	pg.assert_storage_bound()?;
 	println!(
 		"{}",
-		json!({"proof":"atomic_import_market_composition","index_details_market_checkpoint_atomic":true,"rollback_and_cancellation":true,"reversed_lock_order_refused":true,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
+		json!({"proof":"atomic_import_market_composition","index_details_market_checkpoint_atomic":true,"rollback_and_cancellation":true,"reversed_lock_order_refused":true,"outer_constraint_modes_preserved":true,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
 	);
 	db.close().await?;
 	observer.close().await?;

@@ -1,0 +1,20 @@
+    Checking ring v0.17.14
+    Checking rustls-webpki v0.103.16
+    Checking rustls v0.23.46
+    Checking sqlx-core v0.8.6
+    Checking sqlx-postgres v0.8.6
+    Checking sqlx v0.8.6
+    Checking edda-pg-session v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-pg-session)
+    Checking edda-test-support v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-test-support)
+    Checking edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+error: very complex type used. Consider factoring parts into `type` definitions
+  --> crates/edda-galaxy/src/tiered/import_recovery_tests.rs:52:10
+   |
+52 |     let row:Option<(Option<String>,String,Option<String>,Option<String>)>=sqlx::query_as("SELECT address,encode(raw_record_sha256,'h...
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/beta/index.html#type_complexity
+   = note: `-D clippy::type-complexity` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::type_complexity)]`
+
+error: could not compile `edda-galaxy` (lib test) due to 1 previous error

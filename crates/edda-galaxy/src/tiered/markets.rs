@@ -658,9 +658,13 @@ pub async fn ingest_tx(
 		identities as u64 <= MARKET_MAX_HEADS,
 		"market metadata cap exhausted"
 	);
+	// Validation must not change constraint modes in the outer caller. Match
+	// the storage writer's rollback-only probe rather than releasing that SET.
+	let mut probe = sqlx::Acquire::begin(&mut tx).await?;
 	sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
-		.execute(&mut *tx)
+		.execute(&mut *probe)
 		.await?;
+	probe.rollback().await?;
 	let allocation = allocation(&mut tx, charges).await?;
 	tx.commit().await?;
 	Ok(WriteReport {

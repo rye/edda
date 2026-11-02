@@ -429,3 +429,47 @@ bounded 100/1000-row timing diagnostic, excluding no phase silently and making n
 capacity forecast. Only owned synthetic PostgreSQL, 256 MiB/180 seconds. No source,
 live database/server, schema, queries, contracts or root exports need changes.
 If any proof invalidates the stated decision, escalate rather than broadening it.
+
+
+## S4 combined source-batch adversarial acceptance
+
+Owner S; reuse the existing approved checkout, no new worktree. Dispatch baseline
+is the lead commit containing this brief, with contract ancestors 7a4c3c6, 92a0a78,
+79c3605, e188b1b and corrected composition 0259e5d. R17 independently passed the
+corrected source boundary; full engine acceptance is still pending.
+
+Own only a new source_batch_adversarial_tests.rs under crates/edda-galaxy/src/tiered
+and focused evidence files. Propose the exact uncommitted cfg(test) module wiring
+needed in import_batch.rs; do not commit root wiring or implementation changes.
+No schema/API/identity/provenance/locking/retention changes. Escalate an actual
+runtime defect to lead with a bounded failing reproduction before changing code.
+
+Demonstrate the combined SourceWrite boundary through splits, stale coordinate
+inputs, repeated identities and an already unpacked representation. Use generated
+regional systems (vary Y to retain actual region18 X/Z) in bounded sub-batches,
+with more than 1024 total leaf members to trigger a real count split. At least
+selected witness systems have nested body/station details and extensions; verify
+input-derived semantics, foreign keys, all membership/authority assertions and
+exact first-read results after split. Do not construct an unbounded fixture or
+exceed 1024/8 MiB per call. Preserve whole systems. Corrected market order is empty
+market admission/lock, one source storage call, then actual commerce if present,
+checkpoint and outer commit. If no markets, use explicit known-empty fixture
+charges rather than fabricate unknown production charges.
+
+A stale coordinate input must lose to newer directory evidence while retaining
+old/non-omitted detail facts, including across source batch boundaries. An ID may
+appear more than once with intermediate root positions; final membership must
+match the reconciled position, no duplicate authority. Hold an actual repeatable-
+read reader between membership lookup and detail retrieval while the combined
+writer splits/moves/packs/unpacks; it must see its old committed snapshot or a
+whole new snapshot, never mixed representations. Race an independent writer or
+held root and exercise cancellation/rollback at a bounded deterministic barrier.
+Keep prior reader availability and previous committed authority on failure.
+
+Only explicit isolated synthetic PostgreSQL fixtures: 256 MiB periodic allocation
+bound and 240-second timeout per proof, isolated data/socket/port/DB/credentials,
+cleanup only owned resources. No real source/preflight/report/private payload,
+live DB/server, process lifecycle outside fixture, grants, operator cutover or
+nested delegation. Run named owned fixtures only, then focused Clippy/fmt/diff.
+Return focused commits, exact commands/results, sampled allocation (not a peak or
+capacity forecast), known limitations, contract deviations and integration notes.

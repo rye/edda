@@ -3,10 +3,17 @@ use super::*;
 use sha2::{Digest, Sha256};
 
 const SQL: &str = include_str!("../../../../migrations/0039_galaxy_tiered.sql");
-const VERSION_NUMBER: i32 = 39;
+const RECOVERY_SQL: &str = include_str!("../../../../migrations/0040_galaxy_import_recovery.sql");
+const FIRST_VERSION: i32 = 39;
+const LATEST_VERSION: i32 = 40;
 
-fn checksum() -> String {
-	format!("{:x}", Sha256::digest(SQL.as_bytes()))
+fn checksum(version: i32) -> String {
+	let sql = match version {
+		39 => SQL,
+		40 => RECOVERY_SQL,
+		_ => unreachable!("unregistered migration"),
+	};
+	format!("{:x}", Sha256::digest(sql.as_bytes()))
 }
 async fn shape(db: &mut PgConnection) -> Result<Value> {
 	Ok(sqlx::query_scalar(include_str!("shape.sql"))
@@ -20,12 +27,24 @@ async fn check(db: &mut PgConnection) -> Result<()> {
 	.fetch_all(&mut *db)
 	.await?;
 	ensure!(
-		rows.len() == 1 && rows[0].0 == VERSION_NUMBER,
+		!rows.is_empty() && rows.len() <= (LATEST_VERSION - FIRST_VERSION + 1) as usize,
 		"unknown/untracked tiered migration history"
 	);
-	ensure!(rows[0].1 == checksum(), "tiered migration checksum drift");
+	for (index, (version, stored_checksum, _)) in rows.iter().enumerate() {
+		ensure!(
+			*version == FIRST_VERSION + index as i32,
+			"unknown/untracked tiered migration history"
+		);
+		ensure!(
+			*stored_checksum == checksum(*version),
+			"tiered migration checksum drift"
+		);
+	}
 	let current = shape(db).await?;
-	ensure!(current == rows[0].2, "tiered schema drift");
+	ensure!(
+		current == rows.last().expect("nonempty history").2,
+		"tiered schema drift"
+	);
 	ensure!(
 		current["public_acl"].is_null(),
 		"unsafe tiered PUBLIC capabilities"
@@ -96,8 +115,27 @@ pub async fn migrate_tiered(db: &mut PgConnection) -> Result<()> {
 			"unsafe tiered PUBLIC capabilities"
 		);
 		sqlx::query("INSERT INTO edda_galaxy_v1.migration VALUES($1,$2,$3)")
-			.bind(VERSION_NUMBER)
-			.bind(checksum())
+			.bind(FIRST_VERSION)
+			.bind(checksum(FIRST_VERSION))
+			.bind(baseline)
+			.execute(&mut *tx)
+			.await?;
+		check(&mut tx).await?;
+	}
+	let latest: i32 = sqlx::query_scalar("SELECT max(version) FROM edda_galaxy_v1.migration")
+		.fetch_one(&mut *tx)
+		.await?;
+	if latest < LATEST_VERSION {
+		let excluded: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
+			.bind(import_protocol::IMPORT_ADVISORY_LOCK)
+			.fetch_one(&mut *tx)
+			.await?;
+		ensure!(excluded, "an import is active; recovery migration refused");
+		sqlx::raw_sql(RECOVERY_SQL).execute(&mut *tx).await?;
+		let baseline = shape(&mut tx).await?;
+		sqlx::query("INSERT INTO edda_galaxy_v1.migration VALUES($1,$2,$3)")
+			.bind(LATEST_VERSION)
+			.bind(checksum(LATEST_VERSION))
 			.bind(baseline)
 			.execute(&mut *tx)
 			.await?;
@@ -139,6 +177,14 @@ mod tests {
 				include_str!("../../../edda-galaxy-contract/sql/markets.sql")
 			)
 		);
+		assert_eq!(
+			RECOVERY_SQL
+				.strip_prefix(
+					"-- Lead-owned registration of the additive source-run recovery contract.\n"
+				)
+				.unwrap(),
+			include_str!("../../../edda-galaxy-contract/sql/import_recovery.sql")
+		);
 	}
 
 	#[tokio::test]
@@ -156,6 +202,33 @@ mod tests {
 			sqlx::query_as("SELECT checksum,shape FROM edda_galaxy.migration WHERE version=36")
 				.fetch_one(&mut db)
 				.await?;
+		// Reproduce an installed 0039 database, including logged progress and
+		// rebuildable old scratch. Upgrade must preserve the former only.
+		sqlx::raw_sql(SQL).execute(&mut db).await?;
+		sqlx::query("INSERT INTO edda_market.control(singleton,budget_bytes,clock_high_water,head_count) VALUES(true,1073741824,'2026-11-01T00:00:00.000000000Z',0)").execute(&mut db).await?;
+		let old_shape = shape(&mut db).await?;
+		sqlx::query("INSERT INTO edda_galaxy_v1.migration VALUES(39,$1,$2)")
+			.bind(checksum(39))
+			.bind(&old_shape)
+			.execute(&mut db)
+			.await?;
+		sqlx::raw_sql("INSERT INTO edda_galaxy_v1.import_run(binding_hash,binding,progress,last_ordinal) VALUES(decode(repeat('ab',32),'hex'),'{\"fixture\":true}','{\"scanned\":7}',7); INSERT INTO edda_galaxy_v1.import_seen VALUES(-1,1,1); INSERT INTO edda_galaxy_v1.import_seen_lease VALUES(true,decode(repeat('ab',32),'hex'),'live')").execute(&mut db).await?;
+		let mut importer = database.connect().await?;
+		sqlx::query("SELECT pg_advisory_lock($1)")
+			.bind(import_protocol::IMPORT_ADVISORY_LOCK)
+			.execute(&mut importer)
+			.await?;
+		assert!(migrate_tiered(&mut db).await.is_err());
+		let unchanged: Value =
+			sqlx::query_scalar("SELECT shape FROM edda_galaxy_v1.migration WHERE version=39")
+				.fetch_one(&mut db)
+				.await?;
+		assert_eq!(old_shape, unchanged);
+		sqlx::query("SELECT pg_advisory_unlock($1)")
+			.bind(import_protocol::IMPORT_ADVISORY_LOCK)
+			.execute(&mut importer)
+			.await?;
+		importer.close().await?;
 		sqlx::raw_sql(
 			"SET search_path='public,pg_catalog'; SET lock_timeout='731ms'; SET statement_timeout='43s'",
 		)
@@ -173,7 +246,14 @@ mod tests {
 				.await?;
 		assert_eq!(old, retained);
 		let counts:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy_v1.migration),(SELECT count(*) FROM edda_galaxy_v1.system_index)").fetch_one(&mut db).await?;
-		assert_eq!(counts, (1, 0));
+		assert_eq!(counts, (2, 0));
+		let kept: (Value, Value, i64) =
+			sqlx::query_as("SELECT binding,progress,last_ordinal FROM edda_galaxy_v1.import_run")
+				.fetch_one(&mut db)
+				.await?;
+		assert_eq!(kept, (json!({"fixture":true}), json!({"scanned":7}), 7));
+		let scratch:i64=sqlx::query_scalar("SELECT (SELECT count(*) FROM edda_galaxy_v1.import_seen)+(SELECT count(*) FROM edda_galaxy_v1.import_seen_lease)").fetch_one(&mut db).await?;
+		assert_eq!(scratch, 0);
 		let layout: Option<String> =
 			sqlx::query_scalar("SELECT current_setting('edda.galaxy_layout',true)")
 				.fetch_one(&mut db)
@@ -229,15 +309,19 @@ mod tests {
 				"migration accepted {alter}"
 			);
 			if undo.is_empty() {
-				let tampered: String =
-					sqlx::query_scalar("SELECT checksum FROM edda_galaxy_v1.migration")
-						.fetch_one(&mut db)
-						.await?;
+				let tampered: String = sqlx::query_scalar(
+					"SELECT checksum FROM edda_galaxy_v1.migration WHERE version=39",
+				)
+				.fetch_one(&mut db)
+				.await?;
 				assert_eq!(tampered, "0".repeat(64));
-				sqlx::query("UPDATE edda_galaxy_v1.migration SET checksum=$1")
-					.bind(checksum())
-					.execute(&mut db)
-					.await?;
+				for version in FIRST_VERSION..=LATEST_VERSION {
+					sqlx::query("UPDATE edda_galaxy_v1.migration SET checksum=$1 WHERE version=$2")
+						.bind(checksum(version))
+						.bind(version)
+						.execute(&mut db)
+						.await?;
+				}
 			} else {
 				sqlx::raw_sql(undo).execute(&mut db).await?;
 			}

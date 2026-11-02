@@ -315,15 +315,17 @@ relation directory: its heap, TOAST and indexes are counted from PostgreSQL.
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" storage-report
 ```
 
-The hard budget is exactly twice the full manifest's compressed bytes. For the
-pinned 118,495,356,573-byte source this is 236,990,713,146 bytes, **including** the
-margin. The importer and worker check at startup and at most every 30 seconds
+The hard budget is fixed at **236,990,713,146 bytes**, including the margin. This
+was derived from twice the historical pinned 118,495,356,573-byte source; changing
+the source manifest does not change the ceiling. The importer and worker check
+at startup and at most every 30 seconds
 before their next database mutation. A failed check stops without advancing the
 next checkpoint/ack. The margin must cover growth between samples, concurrent
 capture, in-flight transactions and WAL. This is a periodic admission guard,
 not a PostgreSQL/filesystem quota guaranteeing zero transient overshoot.
 
-`storage-report` lists each ordinary schema table's `pg_relation_size` main
+`storage-report` lists ordinary tables in edda_galaxy, edda_galaxy_v1 and edda_market,
+including rebuildable staging, with each table's `pg_relation_size` main
 fork, `pg_table_size` (including TOAST and its index and ancillary forks), and
 `pg_indexes_size`. Total is **table size plus indexes**; main size is shown for
 diagnosis and never added again. Standalone index and TOAST relation rows are
@@ -371,7 +373,7 @@ waiting for the shared lock. A kernel filesystem call itself cannot be
 interrupted, so this is a cooperative deadline rather than a guaranteed process
 termination time.
 The deadline is operational. The SQLite queue avoids per-message filesystem
-metadata scans; the old ten-minute allowance has been removed. This does not change the 2× storage cap,
+metadata scans; the old ten-minute allowance has been removed. This does not change the fixed storage cap,
 margin, per-frame queue quota or free-space reserve. Projection/import mutations
 wait for admission; capture retains its per-frame quota/reserve checks while a
 background audit runs.

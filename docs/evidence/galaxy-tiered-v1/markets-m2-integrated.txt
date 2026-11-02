@@ -1,0 +1,22 @@
+   Compiling ring v0.17.14
+   Compiling edda-galaxy-contract v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy-contract)
+   Compiling rustls v0.23.46
+   Compiling rustls-webpki v0.103.16
+   Compiling sqlx-core v0.8.6
+   Compiling sqlx-postgres v0.8.6
+   Compiling sqlx v0.8.6
+   Compiling edda-pg-session v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-pg-session)
+   Compiling edda-test-support v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-test-support)
+   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.50s
+     Running unittests src/lib.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy/55536f5b18c7b74b/out/edda_galaxy-55536f5b18c7b74b)
+
+running 3 tests
+test tiered::markets::tests::admission_is_fail_closed_and_counts_reserve ... ok
+test tiered::markets::tests::market_value_codec_fails_closed_without_exposing_wrappers ... ok
+postcheck before_relation_bytes=425984 after_rollback_relation_bytes=999424
+market fixture allocated_cluster_bytes=42172416 relation_bytes=999424
+M2 all_kinds_numeric_codec_receipts_position_guard=true cluster_allocated_bytes=41508864 relation_bytes=335872
+test tiered::markets::tests::market_lifecycle_postgres ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 2.03s

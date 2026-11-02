@@ -7,9 +7,9 @@
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, SecondsFormat, TimeDelta};
 use edda_galaxy_contract::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 #[path = "markets_codec.rs"]
 mod value_codec;
 use sqlx::{Connection, PgConnection, Row};
@@ -20,7 +20,8 @@ const OVERALL_MARGIN_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 /// `overall_other_bytes` includes source, WAL, rollback and the 20 GiB margin,
 /// excluding the market relations and the three market file charges below.
 /// The lead owns collecting these measurements under its filesystem ledger lock.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VerifiedCharges {
 	pub measured_at: String,
 	pub valid_until: String,
@@ -62,7 +63,7 @@ pub struct MaintenanceReport {
 	pub payload_target_reached: bool,
 	pub allocation: AllocationReport,
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct CommodityMatch {
 	pub key: MarketKey,
 	pub system: SystemKey,
@@ -70,6 +71,11 @@ pub struct CommodityMatch {
 	pub observed_at: String,
 	pub distance_ly: f64,
 	pub values: CommodityValues,
+	pub system_name: Option<Fact<String>>,
+	pub position_ly: Fact<PositionLy>,
+	pub station_type: Option<Fact<String>>,
+	pub support: BTreeSet<Support>,
+	pub market_position: Fact<SystemKey>,
 }
 #[derive(Debug)]
 pub struct HistoryGap {
@@ -747,13 +753,64 @@ pub async fn query(
 	query: &CommodityQuery,
 	charges: &VerifiedCharges,
 ) -> Result<Vec<CommodityMatch>> {
+	for attempt in 0..3 {
+		match query_once(db, selected_world, query, charges).await {
+			Err(error)
+				if attempt < 2
+					&& error
+						.downcast_ref::<sqlx::Error>()
+						.and_then(sqlx::Error::as_database_error)
+						.is_some_and(|e| e.code().as_deref() == Some("40001")) =>
+			{
+				continue;
+			}
+			result => return result,
+		}
+	}
+	unreachable!()
+}
+async fn query_once(
+	db: &mut PgConnection,
+	selected_world: World,
+	query: &CommodityQuery,
+	charges: &VerifiedCharges,
+) -> Result<Vec<CommodityMatch>> {
+	query_boundary(
+		db,
+		selected_world,
+		query,
+		charges,
+		std::future::ready(Ok(())),
+	)
+	.await
+}
+// One private pause between candidate lookup and directory reconciliation proves
+// the request snapshot against a concurrent legacy overlay writer.
+async fn query_boundary<F: std::future::Future<Output = Result<()>>>(
+	db: &mut PgConnection,
+	selected_world: World,
+	query: &CommodityQuery,
+	charges: &VerifiedCharges,
+	boundary: F,
+) -> Result<Vec<CommodityMatch>> {
 	ensure!(
-		query.center_ly.iter().all(|n| n.is_finite())
+		query
+			.center_ly
+			.iter()
+			.all(|n| n.is_finite() && n.abs() <= 1e7)
 			&& query.radius_ly.is_finite()
-			&& query.radius_ly >= 0.0,
+			&& (0.0..=100_000.0).contains(&query.radius_ly),
 		"invalid commodity centre/radius"
 	);
-	ensure!(query.limit <= 1000, "commodity result limit exceeds bound");
+	ensure!(
+		(1..=1000).contains(&query.limit),
+		"commodity result limit must be 1..1000"
+	);
+	let commodity = super::super::symbol(&query.commodity);
+	ensure!(
+		!commodity.is_empty() && query.commodity.len() <= 128,
+		"invalid commodity"
+	);
 	edda_pg_session::ensure_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
@@ -764,7 +821,6 @@ pub async fn query(
 		.execute(&mut *tx)
 		.await?;
 	allocation(&mut tx, charges).await?;
-	// UPDATE requires no INSERT or broad write grant for the query role.
 	sqlx::raw_sql(
 		"UPDATE edda_market.control SET clock_high_water=edda_market.effective_now() WHERE singleton",
 	)
@@ -779,33 +835,129 @@ pub async fn query(
 		.min(MARKET_MAX_AGE_SECONDS as u64);
 	let oldest = (DateTime::parse_from_rfc3339(&now)? - TimeDelta::seconds(max_age as i64))
 		.to_rfc3339_opts(SecondsFormat::Nanos, true);
-	let rows=sqlx::query("WITH candidates AS MATERIALIZED (SELECT c.*,sqrt(power(i.x-$4,2)+power(i.y-$5,2)+power(i.z-$6,2)) AS distance FROM edda_market.current c JOIN edda_galaxy_v1.system_index i ON (i.world,i.address)=(c.world,c.system_address) WHERE c.world=$1::edda_galaxy_v1.world AND c.kind='commodity') SELECT market_id::text,system_address::text,station_name,observed_at::text,payload->'commodities'->$2 AS values,distance FROM candidates WHERE observed_at COLLATE \"C\">$3 COLLATE \"C\" AND (payload->'commodities'->$2->>'stock')::numeric >= $7::numeric AND distance<=$8 AND ($9 OR coalesce(station_type->>'value','') NOT IN ('Fleet Carrier','FleetCarrier')) ORDER BY distance,market_id COLLATE \"C\" LIMIT $10")
-		.bind(world(selected_world)).bind(&query.commodity).bind(oldest).bind(query.center_ly[0]).bind(query.center_ly[1]).bind(query.center_ly[2]).bind(query.min_stock.to_string()).bind(query.radius_ly).bind(query.include_carriers).bind(query.limit as i64).fetch_all(&mut *tx).await?;
-	let mut result = Vec::new();
-	for row in rows {
-		let key = MarketKey {
-			world: selected_world,
-			market_id: row.try_get::<String, _>("market_id")?.parse()?,
-		};
-		sqlx::query("UPDATE edda_market.access SET last_access=greatest(last_access COLLATE \"C\",$3 COLLATE \"C\") WHERE world=$1::edda_galaxy_v1.world AND market_id=$2").bind(world(selected_world)).bind(key.market_id.to_string()).bind(&now).execute(&mut *tx).await?;
-		result.push(CommodityMatch {
-			key,
-			system: SystemKey {
+	let mut after = String::new();
+	let mut result: Vec<CommodityMatch> = Vec::new();
+	let mut boundary = Some(boundary);
+	loop {
+		let rows = sqlx::query(include_str!("commodity_candidates.sql"))
+			.bind(world(selected_world))
+			.bind(&commodity)
+			.bind(&oldest)
+			.bind(query.center_ly[0])
+			.bind(query.center_ly[1])
+			.bind(query.center_ly[2])
+			.bind(query.radius_ly)
+			.bind(query.min_stock.to_string())
+			.bind(query.include_carriers)
+			.bind(&after)
+			.fetch_all(&mut *tx)
+			.await?;
+		let done = rows.len() < 32;
+		if let Some(pause) = boundary.take() {
+			pause.await?;
+		}
+		for row in rows {
+			after = row.try_get("market_id")?;
+			let key = MarketKey {
+				world: selected_world,
+				market_id: after.parse()?,
+			};
+			let system = SystemKey {
 				world: selected_world,
 				address: row.try_get::<String, _>("system_address")?.parse()?,
-			},
-			station_name: row.try_get("station_name")?,
-			observed_at: row.try_get("observed_at")?,
-			distance_ly: row.try_get("distance")?,
-			values: serde_json::from_value(value_codec::commodity_values(
-				row.try_get("values")?,
-				false,
-			)?)?,
-		});
+			};
+			let (system_name, position) = super::read::effective_directory(&mut tx, system).await?;
+			let Some(position_ly) = position else {
+				continue;
+			};
+			let p = position_ly.value;
+			let distance_ly = ((p.x - query.center_ly[0]).powi(2)
+				+ (p.y - query.center_ly[1]).powi(2)
+				+ (p.z - query.center_ly[2]).powi(2))
+			.sqrt();
+			if distance_ly > query.radius_ly {
+				continue;
+			}
+			let market_position = Fact {
+				value: system,
+				observed_at: row.try_get("position_time")?,
+				support: serde_json::from_value(row.try_get("position_support")?)?,
+			};
+			market_position.validate()?;
+			result.push(CommodityMatch {
+				key,
+				system,
+				system_name,
+				position_ly,
+				station_name: row.try_get("station_name")?,
+				observed_at: row.try_get("observed_at")?,
+				distance_ly,
+				values: serde_json::from_value(value_codec::commodity_values(
+					row.try_get("values")?,
+					false,
+				)?)?,
+				station_type: row
+					.try_get::<Option<Value>, _>("station_type")?
+					.map(serde_json::from_value)
+					.transpose()?,
+				support: serde_json::from_value(row.try_get("support")?)?,
+				market_position,
+			});
+			result.sort_by(|a, b| {
+				a.distance_ly
+					.total_cmp(&b.distance_ly)
+					.then_with(|| {
+						a.system
+							.address
+							.to_string()
+							.cmp(&b.system.address.to_string())
+					})
+					.then_with(|| {
+						a.key
+							.market_id
+							.to_string()
+							.cmp(&b.key.market_id.to_string())
+					})
+			});
+			result.truncate(query.limit as usize);
+			encoded_bytes(&result, MARKET_MAX_BATCH_BYTES)?;
+		}
+		if done {
+			break;
+		}
+	}
+	for hit in &result {
+		sqlx::query("UPDATE edda_market.access SET last_access=greatest(last_access COLLATE \"C\",$3 COLLATE \"C\") WHERE world=$1::edda_galaxy_v1.world AND market_id=$2")
+			.bind(world(selected_world)).bind(hit.key.market_id.to_string()).bind(&now).execute(&mut *tx).await?;
 	}
 	allocation(&mut tx, charges).await?;
 	tx.commit().await?;
 	Ok(result)
+}
+
+/// Existing application response shape with canonical support and independent
+/// coverage. The caller supplies the short-lived measured allocation ledger.
+pub async fn find_commodity(
+	db: &mut PgConnection,
+	q: &CommodityQuery,
+	charges: &VerifiedCharges,
+) -> Result<Value> {
+	let matches = query(db, World::Live, q, charges).await?;
+	let results: Vec<Value> = matches.into_iter().map(|m| {
+		let p = m.position_ly.value;
+		serde_json::json!({"system_address":m.system.address,"system_name":m.system_name.as_ref().map(|f| &f.value),
+			"coords":[p.x,p.y,p.z],"distance_ly":m.distance_ly,"market_id":m.key.market_id,
+			"station_name":m.station_name,"station_type":m.station_type.map(|f|f.value),
+			"commodity":{"stock":m.values.stock,"demand":m.values.demand,"buyPrice":m.values.buy_price,"sellPrice":m.values.sell_price,"extensions":m.values.extensions},
+			"stock":m.values.stock,"timestamp":m.observed_at,"provenance":m.support,
+			"position_provenance":m.market_position,"system_provenance":{"name":m.system_name,"coords":m.position_ly},
+			"provenance_format":"canonical-support-v1","coverage":"partial"})
+	}).collect();
+	let response = serde_json::json!({"results":results,"world":"live","coverage":"partial",
+		"index_coverage":{"status":"unknown"},"detail_coverage":{"status":"unknown","region_id":18},
+		"limitations":["Retained observations only; market coverage is partial and availability is not live.","Observations expire after 30 days and may be evicted earlier; older history is never a stock fallback."],"query":q});
+	encoded_bytes(&response, MARKET_MAX_BATCH_BYTES)?;
+	Ok(response)
 }
 
 /// Bounded page of retained commodity and auxiliary history with the coarse gaps and cutoff.
@@ -883,6 +1035,9 @@ pub async fn history(db: &mut PgConnection, key: MarketKey, limit: u32) -> Resul
 	})
 }
 
+#[cfg(test)]
+#[path = "commodity_tests.rs"]
+mod commodity_tests;
 #[cfg(test)]
 #[path = "markets_tests.rs"]
 mod tests;

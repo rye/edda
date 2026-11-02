@@ -577,3 +577,63 @@ Clippy with warnings denied, formatting and diff checks passed. Next S2 scope is
 typed transaction composition and bounded bulk directory writes so import commits
 can include their database checkpoint. This is a lead-owned internal interface
 decision recorded in CONTRACT.md and WORKSTREAMS.md; no coverage/load is approved.
+
+## R9 review, market follow-up and façade integration
+
+R9 reviewed exact 5e9bc4617bfeca4b0def78371384ad8f446110e9 and found no new
+actionable blockers. R8's whitespace objection is closed. The reviewer inspected
+immutable migration/market sources, ran prebuilt 19 pure library and 17 preflight
+tests, and inspected the older combined SQL transcript without rerunning it. Those
+binaries were not independently rebuilt/bound to the SHA. M2 SQL execution is now
+separately recorded in markets-m2-integrated.txt, including auxiliary/numeric/
+receipt/position guard assertions; three market tests and seven contract tests
+passed. Historical evidence trailing blank lines are formatting hygiene, not tests.
+
+Lead extended the existing `find_commodity(db, query)` dispatch under explicit
+tiered layout. It consumes a bounded measured `edda.market_ledger` JSON session
+setting and refuses missing/stale charges. No legacy fallback follows a tiered
+empty result. Existing response fields and camel-case prices remain, with explicit
+canonical-support-v1 provenance; market/index/detail completeness is never inferred.
+Application configuration/grants and ledger refresh are still separate integration
+work; no operator setting or running application was changed.
+
+Nearest search unions indexed baseline and unchanged legacy overlay geometry,
+then applies the same Rust field reconciliation as system reads in one repeatable
+snapshot. This avoids missing a newer position inside the search radius or ranking
+by stale baseline coordinates. Candidate transfer uses 32-row keyset pages; every
+eligible candidate is considered before selecting nearest results. Result memory/
+serialized canonical output is bounded to 8 MiB; exceeding it refuses rather than
+truncating semantic fields. Reads update only last-access and clock-floor columns
+and retry complete serialization failures at most three times. They never move
+baseline chunk membership or widen EDDN name admission.
+
+The new owned PostgreSQL façade proof passed through the existing entry point:
+overlay movement into/out of radius, shared detail-read geometry, concurrent change
+between candidate/directory lookup, zero-stock newer than retained positive stock,
+delayed replay, prices/support and outer-transaction refusal. Fixture sampled
+41,811,968 allocated bytes. Five combined owned PG fixtures passed serially;
+19 pure tests passed, five PG tests explicitly ignored in the pure run. Clippy with
+warnings denied, formatting and diff checks passed. Evidence: commodity-facade-
+snapshot.txt, commodity-facade-integrated.txt and commodity-combined.txt.
+
+## Read-only full-source preflight in progress
+
+After R9, the lead started the first real-source operation: one read-only streaming
+preflight using the release executable built at 5e9bc46. No importer adoption,
+database connection/write, checkpoint or source modification occurs. The exact
+executable hash, arguments and pre-start inode/free-space evidence are recorded in
+preflight-run-5e9bc46.json. Original `.part` and artifact alias still share device
+16777233/inode130839277, two links, 118,495,358,976 allocated bytes counted once.
+Filesystem free space before start was 237,009,330,176 bytes; this does not establish
+remaining total-ceiling allowance. `nice` could not set priority in the environment;
+the scanner continued. No priority reduction is claimed.
+
+The report destination is /private/tmp/galaxy-preflight-region18-5e9bc46.json, bounded
+to 16 MiB including at most 128 whole regional records and 10,000 narrow headers.
+The bounded progress transcript remains an owned untracked input while running;
+do not commit a moving partial transcript as final evidence. Parser/classifier/
+transformation/fingerprint and exact original record witnesses bind the report.
+No EOF, digest verification, unique identity count, regional storage fit or full
+source completeness is claimed until the pass finishes. Preserve the finished
+bounded report deliberately before temporary-file retirement. Substantial live
+load and source retirement remain separate approval steps.

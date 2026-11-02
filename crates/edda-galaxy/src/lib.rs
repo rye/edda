@@ -711,10 +711,18 @@ async fn apply(
 }
 
 pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result<Value> {
-	ensure!(
-		!tiered::enabled(db).await?,
-		"tiered market backend must be installed before commodity cutover"
-	);
+	if tiered::enabled(db).await? {
+		let ledger: Option<String> =
+			sqlx::query_scalar("SELECT current_setting('edda.market_ledger',true)")
+				.fetch_one(&mut *db)
+				.await?;
+		let ledger = ledger
+			.filter(|s| !s.is_empty())
+			.context("tiered query requires the measured external market ledger")?;
+		ensure!(ledger.len() <= 65536, "market ledger exceeds bound");
+		let charges = serde_json::from_str(&ledger)?;
+		return tiered::markets::find_commodity(db, q, &charges).await;
+	}
 	ensure!(
 		q.center_ly.iter().all(|n| n.is_finite() && n.abs() <= 1e7)
 			&& q.radius_ly.is_finite()

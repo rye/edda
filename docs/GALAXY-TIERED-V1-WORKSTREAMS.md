@@ -265,3 +265,66 @@ reconciliation results. Add a bounded 100/1000-row diagnostic, report actual
 commands/timings/allocation without capacity extrapolation. Owned disposable PG
 only, 256 MiB/180 seconds; no real source or live connection. Return focused
 commits, exact validation and any uncommitted root-export wiring separately.
+
+## P3 bounded physical report measurement
+
+P continues in its existing checkout at merged lead baseline 5e9bc46. Own a new
+ignored integration measurement test under apps/edda-galaxy-sync/tests only.
+Use explicit owned PostgreSQL (256 MiB/240 seconds), default synthetic 100/1000
+headers, and optional bounded verified preflight-v2 report samples. Never open
+source paths from reports. Validate report versions/integrity and sample raw
+digest/length/ordinal witnesses. Reject partial/tampered/incompatible inputs.
+Measure directory/evidence/descriptors, packed/unpacked domain tables, all market
+relations, WAL and sampled allocated cluster peaks, with actual elapsed metrics.
+Keep deferred conversion/admission and sample size exclusions explicit. No sample
+representativeness or capacity claim. No real report run is delegated before the
+lead's one full-source pass completes. Lead owns source measurement coordination.
+
+## M3 source-specific market adapters
+
+M continues in its existing checkout. Own new market_adapters.rs and focused tests
+only; propose root exports as an exact uncommitted validation patch. Lead owns
+transport/file cleanup, activation, grants, migration and shared API integration.
+Consume canonical market types, shared rank/clock/codec and existing symbol/world
+helpers; do not change them. Approved additive interfaces:
+
+```rust,ignore
+pub fn companion_market(raw: &Value, location: SystemKey, raw_sha256: &str)
+    -> Result<Vec<CommerceObservation>>;
+pub fn eddn_market(envelope: &Value, location: SystemKey, raw_sha256: &str)
+    -> Result<Vec<CommerceObservation>>;
+```
+
+The caller supplies an already resolved system identity. Companion resolution
+uses authorized original observation context, never today's commander position.
+EDDN resolution/admission uses the existing old scoped resolver, never the new
+dump-wide directory to widen old name admission. Explicit supplied SystemAddress
+must agree. EDDN uses the existing header gameversion world classifier and must
+match the supplied world. Unknown remains a separate world; no default to Live.
+Unsupported/test schemas return no observations; malformed supported payloads
+defer via error. No SQL, name lookup, ingestion, receipt-time freshness or current
+location guessing occurs in these adapters.
+
+Commodity/3 uses message marketId, timestamp, commodities, stationName/type/access;
+companion uses MarketID, timestamp, Items, StationName/StationType. Stock/supply,
+Stock, demand/Demand and buyPrice/BuyPrice/sellPrice/SellPrice are unsigned known
+values, zero distinct from unknown. If two recognized stock aliases are supplied
+and disagree, defer. Normalize commodity symbols with the existing helper and
+reject duplicate normalized names. Missing/null lists emit no snapshot; explicit
+empty lists are authoritative empty. Display metadata goes only to context.
+Each snapshot location is its source observation system, with location context
+stamped by the same actual observation time. Keep unsupported payload fields in
+source-namespaced market extensions, including numeric values; known credentials,
+collector/commander identifiers and unrelated envelope headers are excluded.
+No market content enters regional detail extensions. Preserve original time,
+schema/source/transformation/path and complete caller-supplied raw digest in
+Support; no captured/received clocks are invented. Receipt clocks travel separately.
+
+Required fixtures: market 4374738435 October18 versus November1 across Spansh,
+EDDN and companion through the one authorized existing commodity entry point,
+newer zero/empty/unknown stock and delayed replay, casing/symbol/u64/world/alias
+conflicts, extension numeric exactness and no credential/context leakage. Use a
+controlled relative clock and explicit owned PG fixture 256 MiB/180 seconds;
+pure adapters must also test missing/null/empty and malformed inputs. Report any
+missing source mapping to the lead before changing shared semantics. No actual
+private files or live services are inputs. Return focused commits and validation.

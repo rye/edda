@@ -138,10 +138,12 @@ async fn proof() -> Result<()> {
 		);
 	}
 
-	sqlx::query("INSERT INTO edda_galaxy_v1.system_index VALUES('live',$1,'Synthetic',0,0,0)")
-		.bind(f["system_address"].as_str().unwrap())
-		.execute(&mut db)
-		.await?;
+	let (entry, evidence) = crate::tiered::spansh_directory(
+		&json!({"id64":f["system_address"],"name":"Synthetic","coords":{"x":0,"y":0,"z":0},"date":database_now}),
+		World::Live,
+		None,
+	)?;
+	crate::tiered::ingest_index(&mut db, &entry, &evidence).await?;
 	let q = CommodityQuery {
 		commodity: "gold".into(),
 		center_ly: [0.0; 3],
@@ -383,7 +385,7 @@ async fn proof() -> Result<()> {
 			.await?;
 	assert_eq!(payloads, 0);
 	// Only bookkeeping updates are granted to an owned fixture query role.
-	sqlx::raw_sql("CREATE ROLE fixture_market_backend_reader NOLOGIN; GRANT USAGE ON SCHEMA edda_market,edda_galaxy_v1 TO fixture_market_backend_reader; GRANT SELECT ON edda_market.current,edda_market.retained_history,edda_market.head,edda_market.control,edda_market.access TO fixture_market_backend_reader; GRANT SELECT ON edda_galaxy_v1.system_index TO fixture_market_backend_reader; GRANT EXECUTE ON FUNCTION edda_market.effective_now(),edda_market.age_cutoff() TO fixture_market_backend_reader; GRANT UPDATE(last_access) ON edda_market.access TO fixture_market_backend_reader; GRANT UPDATE(clock_high_water) ON edda_market.control TO fixture_market_backend_reader; CREATE SCHEMA synthetic_personal; CREATE TABLE synthetic_personal.commander(value text); SET ROLE fixture_market_backend_reader").execute(&mut db).await?;
+	sqlx::raw_sql("CREATE ROLE fixture_market_backend_reader NOLOGIN; GRANT USAGE ON SCHEMA edda_market,edda_galaxy_v1 TO fixture_market_backend_reader; GRANT SELECT ON edda_market.current,edda_market.retained_history,edda_market.head,edda_market.control,edda_market.access,edda_market.position TO fixture_market_backend_reader; GRANT SELECT ON edda_galaxy_v1.system_index,edda_galaxy_v1.directory_evidence,edda_galaxy_v1.source_descriptor,edda_galaxy_v1.legacy_overlay TO fixture_market_backend_reader; GRANT EXECUTE ON FUNCTION edda_market.effective_now(),edda_market.age_cutoff() TO fixture_market_backend_reader; GRANT UPDATE(last_access) ON edda_market.access TO fixture_market_backend_reader; GRANT UPDATE(clock_high_water) ON edda_market.control TO fixture_market_backend_reader; CREATE SCHEMA synthetic_personal; CREATE TABLE synthetic_personal.commander(value text); SET ROLE fixture_market_backend_reader").execute(&mut db).await?;
 	query(&mut db, World::Live, &q, &c).await?;
 	for denied in [
 		"SELECT payload FROM edda_market.observation",

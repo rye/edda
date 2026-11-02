@@ -194,19 +194,19 @@ record's commit is not that contract SHA.
 
 | Requirement | Present evidence / status | V1 acceptance still required |
 | --- | --- | --- |
-| Streaming, strict parse, checkpoint ordering | Baseline sync: 30 passed, 2 ignored | Version-bound V1 resume and separate index/detail accounting |
-| Existing isolated import replay | Named fixture: 1 passed | Duplicate/conflict outcomes within/across batches and crash tails |
-| Existing field reconciliation | Galaxy library: 5 passed | Canonical extension/promotion round trips, FKs, newer retained winners |
-| Region boundaries | Executable pinned-map/run/edge/invalid-coordinate vectors pass | Real preflight classifier version/counts |
-| Atomic pack/unpack/split | Owned SQL proof: paused snapshot during unpack, root exclusion, rollback/cancellation; full split/domain acceptance unverified | JSONB/LZ4/EXTENDED support audit, external bounds, exactly one committed authority; concurrent readers/writers, pause between lookup/retrieval, cancellation and rollback |
-| Coverage and EOF | Historical box receipts only | V1 index/detail counts, uniqueness caveats, parser/decompressor EOF, partial failures |
-| Existing EDDN overlay | Read-only audit | Unchanged writers/scope, concurrent stale conversion/newer overlay, world separation |
-| Existing API/MCP equivalence | Read-only inventory | Same fixture results in each state through affected entry points |
-| Market exclusion | Unverified | System/body/station nesting, unknown market-like fields, extension promotion and pack/unpack preserve data without leaking market payloads into chunks/extensions |
+| Streaming, strict parse, checkpoint ordering | P5/P6 owned synthetic engine, exact-token cancellation and DB-before-file/terminal-repair proofs; R17–R19/R25 reviewed | Operational source role/ledger/transport integration and bounded regional acceptance remain unverified |
+| Existing isolated import replay | Source witnesses, lost scratch, failed-first/repeated identities, missing/extra/changed witness refusal and split batch proofs | Production-scale replay cost and cutover recovery remain unverified |
+| Existing field reconciliation | Canonical/codec/extension/alias/material round trips and independent clocks demonstrated; R27–R31 retained non-commerce bridge/lifecycle passed | Full retained commerce mapping/location and operational converter remain deferred |
+| Region boundaries | Pinned-map/run/edge/invalid-coordinate vectors; completed coordinated preflight reports42958727 region18 records | Source identity uniqueness and upstream completeness are not established |
+| Atomic pack/unpack/split | Owned LZ4/EXTENDED/authority/FK, real1025-member split, snapshot, concurrent exclusion, cancellation/rollback proofs; R8/R14/R16/R17 reviews | Combined production concurrency/cutover remains unverified; sampled fixture bounds are not quotas |
+| Coverage and EOF | Real compressed/decoded EOF and integrity; synthetic source/index/detail outcome conservation and snapshot query coverage R25/R26 | No real import/database coverage; preflight counts records, not unique systems; market coverage stays partial |
+| Existing EDDN overlay | Existing scope/writers preserved; retained non-commerce proof preserves newer V1/overlay facts | Exact raw envelope transport, commerce conversion and operational catch-up remain deferred |
+| Existing API/MCP equivalence | SystemRead/commodity/HTTP shared snapshot coverage proofs R26; one commodity resolver retained | Full affected entry-point rollout, companion context and production configuration remain unverified |
+| Market exclusion | Fresh adapter nesting/clock/unknown-field and packed/unpacked fixtures; no commerce leakage; R6/R7 fixes reviewed | Retained commercial records currently defer wholly; full extraction/pins/barriers remain deferred |
 | Market reconciliation | Pure reducer + SQL current/history fixtures pass; budget approved | Controlled clock, November 1 beats October 18; reconcile before stock filtering/limiting through authorized HTTP/MCP and both sparse/spatial strategies; newer zero/authoritative-empty cannot resurrect older positive stock; unknown/null/omission differ from empty; delayed upload |
 | Market age/eviction/access | Pure expiry/marker and SQL age/grant fixtures pass; one store | Full LRU churn/physical cap, gaps, transport credential/non-market data denial through affected endpoints |
-| Migration/grants/recovery | Existing immutable audit machinery | Additive migration drift/interruption, concurrent writers, restore/rebuild and rollback limits |
-| Capacity and regional acceptance | Not measured; live load not approved | Physical fixtures, one coordinated preflight, peak/WAL/margin accounting and exact command |
+| Migration/grants/recovery | Additive39→40→41 drift/fault/cancellation proofs; query/source-role denials R12/R21 and source41 coverage | Coherent backup/restore, operator conversion/cutover and rollback limits remain deferred |
+| Capacity and regional acceptance | Full-source read-only preflight complete; P3 bounded details plus S9 authenticated10000-header allocation/readback measured | No dump-wide fit forecast or live load approval; complete production ledger, peaks/WAL/staging/margin and concrete approval package remain blocked |
 
 Baseline validation commands (executed in the isolated lead checkout):
 
@@ -1605,3 +1605,31 @@ worker's old S6 versions. These already implement reviewed40/41 support and name
 conversion-progress inserts; the older40-only behavior is not retained. Worker
 keeps its focused history and the verified saved old wiring patch. No new coverage
 policy, schema or implementation assumption is introduced by this resolution.
+
+
+S9 worker32773b50741bc5b6da0fa3be8b437ce0ed03cf37 is integrated as
+ac414175388d04c51e7fbc924f82cbdbbb7da69b with unchanged shared helpers. Both
+worker exact fixtures pass: synthetic1000 records/997 identities with replay and
+conflicting repeats; authenticated retained-report10000/10000 identities. Every
+distinct identity is read through the actual facade at100/1000/10000 checkpoints;
+no details or market observations are created. Worker allocation including all
+focus heap/TOAST/indexes is204800/712704/7331840 bytes. Sampled cluster peak is
+56270848 bytes, not an absolute peak. Lead rebuilt and reran the exact actual proof:
+8.61s fixture time, 10000 identities, allocation204800/720896/7274496 bytes, cleanup
+confirmed. Physical index variation is retained honestly. Strict focused Clippy
+passes. Full worker aggregates plus bounded lead duplicate receipt total59294 bytes,
+below64KiB; duplicate lead stdout is hashed, not retained in full. These authenticate
+the pinned report measurements only; no fresh source scan, representativeness,
+capacity forecast, scope change, storage-fit or live-load acceptance follows.
+
+Lead added a test-only companion key/uncertainty contract. Keys contain MarketID
+and lossless original instant, never world/system filters. Malformed or incomplete
+keys retain wildcard uncertainty; only fixed reviewed non-Market kinds can be
+excluded. Full input remains in existing authority. Four pure tests plus all six
+R30 candidate regressions pass; focused API Clippy passes with only the established
+collapsible_if/drain_collect baseline exceptions. Root-object framing is explicit,
+including valid-looking array and null-duplicate regressions. No authority cache,
+backend adapter, enrollment certification, reservation amount, route/collector or
+normalization behavior is implemented. All20 source fingerprint inputs remain
+unchanged. Complete indexed selection and accounted lifecycle remain OPEN. Exact
+independent review of both bounded gates is next.

@@ -1,0 +1,70 @@
+{
+  "parent": "ac414175388d04c51e7fbc924f82cbdbbb7da69b",
+  "prior_gate": "R30 semantic candidate, R23 additive wire; authority/enumeration/lifecycle remain OPEN",
+  "source_sha256": {
+    "apps/edda-ingest-api/src/lib.rs": "625321b5bc68cda403d176b1904afced8fd3ca50951eeb29201cf1f9d0d752f5",
+    "apps/edda-ingest-api/src/market_context_candidate.rs": "e07ded4aa9a4fc48f10b9cccf35691da2244d569fae13a3c514a01232b13a0bd",
+    "apps/edda-ingest-api/src/market_context_keys.rs": "7e6ef991ab74c8ece177edd49643c08f03f2c4e0069da744377a78623d79f24d",
+    "apps/edda-ingest-api/src/market_context_keys_tests.rs": "d86f3c25e94629fa49061ee67026d9e255856c13d63d365cde7704bc3d3813f3",
+    "apps/edda-ingest-api/MARKET-CONTEXT-KEYS.md": "2bddbf256b775c4b8bcc31c79a8df1310eda2302f2489f6bf94983a159350ef2"
+  },
+  "unchanged_fingerprint_inputs": {
+    "crates/edda-galaxy/src/tiered/import_protocol.rs": "8dcf96e6d2323d86504e08342b2eacd0c1e1ab39909068154325c998ec49839a",
+    "crates/edda-galaxy/src/tiered/import_batch.rs": "8cc0a228d4f72816e02ce2e8a24f1b09ff3e5583a1bae22b83a327ceb13200c9",
+    "crates/edda-galaxy/src/tiered/adapter.rs": "52675c73f338f2a6408d63223883c6d60184ca3e0c1e62558637c4f76fe6f989",
+    "crates/edda-galaxy/src/tiered/merge.rs": "f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0",
+    "crates/edda-galaxy/src/tiered/codec.rs": "a418ffcf69d0945e2ca812ee243a121602419f720efc4a2a013d83e7dcbb22e9",
+    "crates/edda-galaxy/src/tiered/market_adapters.rs": "069b631f27857ec39dc901ff7585bcf052dfa82a01c1d67b9cedcacc013f3ec1",
+    "crates/edda-galaxy-contract/sql/import_recovery.sql": "6bfd7a1a4a107d077dadac9c2b7d8a250309ee6ed6a4592f3c67c77ec9a24169",
+    "crates/edda-galaxy-contract/IMPORT-RECOVERY.md": "057278d5ecf1873cce0e06014bc002c081574acb15f09df58801ea701271343d",
+    "crates/edda-galaxy-contract/src/lib.rs": "b5064a39a60a46de143239a8bc149a84a2f5c4b3cec5354629227676f8014add",
+    "crates/edda-galaxy-contract/src/canonical.rs": "9e7aaaf26fd26b37d4014a4327e5c62d7bf89cb5ff4c39001657e79535e9ca7d",
+    "crates/edda-galaxy-contract/src/interfaces.rs": "2d476710d358147f4206d9dc2d0f6fff081f4d66960d24540777d1c1af14f5a3",
+    "crates/edda-galaxy-contract/src/market.rs": "55acf41c68988f5fe9eaceb7653e4b28b8ebf04ae554718c085a69c0928c8057",
+    "crates/edda-galaxy-contract/src/envelope.rs": "cd6fe7481d517e284fc0002c4ce4edfc624659bda3c039e63d8475155588998f",
+    "crates/edda-galaxy-contract/src/region.rs": "26da56ce6f4663c2ce1b5cb49af45022b83f1f1b952936837dcde0160074e8c7",
+    "crates/edda-galaxy-contract/sql/details.sql": "851d478bfc89b06d6a6f00438f53e67139f503b35daac5a898da0cfc6128cf38",
+    "crates/edda-galaxy-contract/sql/markets.sql": "d16e5471b506f8987ecd0edae69fd9ab8e1617fb86ef8a39226e9e36c8bfde0b",
+    "crates/edda-galaxy-contract/CONTRACT.md": "b40aaf93c5405fdffcec9c1d5f067d6e7d9e60051476a49616fe685bcfc5e750",
+    "crates/edda-galaxy-contract/SOURCE-MAPPINGS.md": "5df3177fc29bb9750a8b765b3b9a9d14b9621eed46425f3e84bb892af4fdf8b5",
+    "apps/edda-galaxy-sync/src/parser.rs": "b0bbce8795f1a890afd30cef1e9fa003144f1ce76c9c6950fc51b2cf91f29e75",
+    "assets/elite-dangerous-region-map/RegionMapData.json": "600906fb444782b8c721bb0583e5c9c58ef1d589081263c9aa1386befd1f3fb5"
+  },
+  "logs_sha256": {
+    "companion-keys-pure.txt": "20ddac4eadf2ff3360f05d6db7f4173376c1c310859e49704157252a2cf55148",
+    "companion-keys-candidate-regression.txt": "8a6f41128f3c01edbd5998e92e77e50322715fffb434ac3e96d19ff1c5e0e616",
+    "companion-keys-clippy.txt": "3cd1c5735f3e9fc423fdba7ca0dee34132e92035cd39cc88813d2ae36dc5ed30"
+  },
+  "binary": {
+    "path": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/edda_ingest_api-b9e39bcbc0dba51f-0be1967270613bd52336f54da48c485eca969c745fe3c27ab58ec6e496a47224",
+    "sha256": "0be1967270613bd52336f54da48c485eca969c745fe3c27ab58ec6e496a47224"
+  },
+  "build_environment": {
+    "CARGO_TARGET_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/target",
+    "CARGO_BUILD_BUILD_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/build"
+  },
+  "commands": [
+    "cargo test --offline -p edda-ingest-api --lib market_context_keys::tests:: -- --nocapture",
+    "cargo test --offline -p edda-ingest-api --lib market_context_candidate::tests:: -- --nocapture",
+    "cargo clippy --offline -p edda-ingest-api --lib --tests -- -D warnings -A clippy::collapsible_if -A clippy::drain_collect",
+    "cargo fmt --all",
+    "cargo fmt --all -- --check",
+    "git diff --check"
+  ],
+  "results": {
+    "key_pure_tests": 4,
+    "R30_regressions": 6,
+    "clippy": "PASS; exactly the two pre-existing API baseline exceptions, no new code suppressions"
+  },
+  "limits": [
+    "Pure synthetic <=64records/2MiB; largest negative1MiB+1. No DB, private payload, source/report or service read/management. No capacity claim.",
+    "No index/authority/backend/normalization/lifecycle/route/collector consumer is implemented or released by this contract. No new numeric context allowance.",
+    "Final binary copied and hashed after tests; independent compiler-to-commit attestation is not claimed. Retained logs remove only trailing empty lines; original stdout hashes are recorded separately.",
+    "Pre-freeze review caught struct-array acceptance; now object-root admission precedes decode and valid-looking array plus null-duplicate fixtures refuse. No immutable failing runtime red is claimed."
+  ],
+  "original_stdout_sha256": {
+    "companion-keys-pure.txt": "a705f54a26cc3f0146884e1ed24829e87a3dfd354b32cdd32c64f0dc8033ab53",
+    "companion-keys-candidate-regression.txt": "ea26e215c4ce93f56cd48d61f4663440c01d6c432cab937e6b552f54ce68f83f",
+    "companion-keys-clippy.txt": "3cd1c5735f3e9fc423fdba7ca0dee34132e92035cd39cc88813d2ae36dc5ed30"
+  }
+}

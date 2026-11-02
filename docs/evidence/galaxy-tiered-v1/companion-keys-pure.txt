@@ -1,0 +1,11 @@
+   Compiling edda-ingest-api v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-ingest-api)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.79s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-ingest-api/b9e39bcbc0dba51f/out/edda_ingest_api-b9e39bcbc0dba51f)
+
+running 4 tests
+test market_context_keys::tests::uncertain_identity_or_clock_blocks_every_plausible_competitor ... ok
+test market_context_keys::tests::duplicate_fields_and_unframed_input_cannot_certify_absence ... ok
+test market_context_keys::tests::unrelated_event_is_not_market_but_does_not_validate_segment_semantics ... ok
+test market_context_keys::tests::lookup_matches_original_instant_without_world_or_system_filter ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 67 filtered out; finished in 0.04s

@@ -169,6 +169,15 @@ fn clears_station(event: &str) -> bool {
 			| "Disembark"
 	)
 }
+/// Shared fixed policy for key enumeration. An unknown event name is not proof
+/// of absence; only reviewed non-Market kinds can be discarded from that lookup.
+pub(super) fn known_non_market(event: &str) -> bool {
+	event != "Market"
+		&& (header(event)
+			|| neutral(event)
+			|| clears_station(event)
+			|| matches!(event, "LoadGame" | "Docked" | "Location"))
+}
 fn deferred(reason: Deferral) -> Result<Verdict> {
 	Ok(Verdict::Deferred(reason))
 }

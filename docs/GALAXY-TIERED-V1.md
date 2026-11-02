@@ -782,3 +782,20 @@ PostgreSQL fixtures) passed serially after the refactor, and Clippy with warning
 denied and formatting passed. Evidence: import-market-transaction.txt and
 import-market-combined.txt. Import source-deferral persistence, UNLOGGED rebuild,
 durable accounting/EOF and operator load controls still need implementation/proofs.
+
+## R13 transaction-mode blocker and response
+
+R13 reviewed 476244f1bd55f2ef91c16de87079535d202818cc and found one P2:
+SET CONSTRAINTS ALL IMMEDIATE survived market savepoint release, changing unrelated
+outer transaction modes. The reviewer inspected immutable implementation/contracts/
+fixtures/transcripts and diff only; no builds or tests were rerun.
+
+Lead accepted it and reused storage's rollback-only constraint probe. Validation
+still checks the current transaction, but rolling back the empty inner probe
+restores the caller's prior modes before releasing the market savepoint. New
+regressions insert an unrelated child before its parent after successful market
+ingestion, and separately prove that an explicitly immediate FK remains immediate
+(error 23503 for a missing parent). Atomic commit/rollback/cancellation and lock
+order assertions remain in the same fixture. It passed at 41,918,464 sampled
+allocated bytes; Clippy with warnings denied, formatting and diff checks passed.
+Evidence: import-market-r13.txt. Independent re-review is pending.

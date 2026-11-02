@@ -5,6 +5,8 @@ use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 mod access;
+mod allocation_ledger;
+pub use allocation_ledger::load_market_ledger;
 mod adapter;
 pub use access::grant_query_reader;
 mod codec;

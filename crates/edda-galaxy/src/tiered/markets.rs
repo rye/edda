@@ -184,6 +184,16 @@ async fn allocation(db: &mut PgConnection, charges: &VerifiedCharges) -> Result<
 	.await?;
 	charges.check(&now, allocated_bytes(db).await?)
 }
+
+/// Read-only cooperative admission audit. Uses the same fresh-charge, market
+/// allocation, fixed overall ceiling and reserve rules as writers and queries.
+/// It takes no writer locks, changes no clocks and claims no filesystem quota.
+pub async fn audit_allocation(
+	db: &mut PgConnection,
+	charges: &VerifiedCharges,
+) -> Result<AllocationReport> {
+	allocation(db, charges).await
+}
 async fn lock_clock(
 	db: &mut PgConnection,
 	now: &str,

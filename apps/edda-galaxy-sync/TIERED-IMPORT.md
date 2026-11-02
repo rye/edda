@@ -132,3 +132,12 @@ must remain partial, not become complete during repair. Only one EOF flag set is
 inconsistent/ineligible and refuses resume. Add a final-DB-commit-before-file fault
 fixture, including terminal partial coverage and proof that source payloads are
 not read during repair. Do not delete any operational source to exercise this.
+
+
+Terminal admission uses the shared `tiered::load_market_ledger` bounded strict
+reader and `tiered::markets::audit_allocation` read-only validator. Retain the
+same all-known charges, freshness, fixed-cap/reserve/free-space checks; do not
+substitute a terminal-only freshness/capacity bypass. The validator performs
+SELECTs only, takes no writer lock and changes neither clock nor DB progress.
+Even receipt repair consumes bounded overall storage. Resource refusal leaves
+the terminal DB state intact until a later valid retry.

@@ -43,6 +43,25 @@ async fn proof() -> Result<()> {
 		free_bytes: Some(100 * 1024 * 1024 * 1024),
 	};
 	let first = input(1, &now)?;
+	let original_clock: String =
+		sqlx::query_scalar("SELECT clock_high_water FROM edda_market.control")
+			.fetch_one(&mut db)
+			.await?;
+	let mut readonly = db.begin().await?;
+	sqlx::query("SET TRANSACTION READ ONLY")
+		.execute(&mut *readonly)
+		.await?;
+	let audited = audit_allocation(&mut readonly, &charges).await?;
+	assert_eq!(
+		audited.relation_bytes,
+		allocated_bytes(&mut readonly).await?
+	);
+	readonly.commit().await?;
+	let unchanged_clock: String =
+		sqlx::query_scalar("SELECT clock_high_water FROM edda_market.control")
+			.fetch_one(&mut db)
+			.await?;
+	assert_eq!(original_clock, unchanged_clock);
 	// The rejected old contract wrote commerce before a new directory existed.
 	// Its validation probe correctly detects the unresolved source-system FK.
 	let mut unresolved = db.begin().await?;

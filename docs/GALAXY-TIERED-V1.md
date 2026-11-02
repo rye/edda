@@ -1028,3 +1028,13 @@ append. Both EOF flags and consistent columns/accounting are required; an ahead 
 conflicting file still refuses. Partial EOF runs remain partial. The normative
 brief/recovery extension now require this path and a final-commit/file fault test;
 the worker's runtime proof remains pending until supplied.
+
+
+The lead added a shared bounded ledger reader and read-only audit for terminal
+receipt repair. It reuses the full existing allocation/freshness policy without
+calling a write savepoint or bypassing capacity. An isolated-build owned fixture
+passed the audit in a READ ONLY transaction and proved clock equality before and
+after, then retained the existing fresh-system atomicity/constraint/cancellation
+checks (41,984,000 allocated-byte sample). Its bounded strict wire unit test passed.
+Evidence: terminal-ledger-{readonly,wire}.txt. This helper does not activate the
+in-progress optional legacy ledger binding or complete operational inventory.

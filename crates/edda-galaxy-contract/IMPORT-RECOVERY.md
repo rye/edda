@@ -140,3 +140,12 @@ advance/verify_rebuilt_accounting or mutate canonical, market or DB progress sta
 on this path. Preserve stored partial coverage when refusals exist. A single EOF
 flag without the other is ineligible and refuses; terminal repair cannot bless an
 inconsistent DB checkpoint or overwrite a conflicting file binding.
+
+
+Terminal admission uses the shared `tiered::load_market_ledger` bounded strict
+reader and `tiered::markets::audit_allocation` read-only validator. Retain the
+same all-known charges, freshness, fixed-cap/reserve/free-space checks; do not
+substitute a terminal-only freshness/capacity bypass. The validator performs
+SELECTs only, takes no writer lock and changes neither clock nor DB progress.
+Even receipt repair consumes bounded overall storage. Resource refusal leaves
+the terminal DB state intact until a later valid retry.

@@ -824,3 +824,34 @@ cluster peak was 45,125,632 bytes. Clippy with warnings denied and formatting pa
 Evidence: ledger-p4-integrated.txt. No actual source/history/live ledger was read or
 published. Operational inventory, continuous refresh, old admission integration,
 source importer and activation remain lead-owned work.
+
+R14 reviewed exact 0a8f61ca26790813d1b0b24b1d4d6f0dd660c937 and found no new
+actionable correctness issue in P4, S3 or the R13 fix; R13's P2 is closed. It
+inspected immutable sources/contracts/transcripts and checked the diff, and ran
+eight available prebuilt pure ledger tests (one PG test filtered out), without
+independent SHA binding or builds. No PG tests were independently rerun.
+It identified an evidence gap: the committed S3 transcript lacks the worker's
+reported failing pre-change run. S owns a bounded red/green evidence follow-up
+in the same checkout; do not label that control demonstrated until retained.
+
+## Fixed legacy admission ceiling
+
+Lead aligned the old budget guard with the independently fixed user ceiling:
+236,990,713,146 bytes regardless of full-source manifest size. Source size still
+controls remaining-download reservation. An anchor larger than the ceiling is
+refused. Heap/TOAST/index accounting now includes edda_galaxy_v1 and edda_market
+beside the legacy schema; qualified relation names distinguish them. Filesystem
+inode deduplication, queue behavior, EDDN scope and field writers are unchanged.
+Complete production-ledger workflow wiring remains outstanding; the old explicit
+paths still must cover other relevant storage and WAL without double counting.
+
+Nine budget tests passed, including the explicit owned database proof: smaller,
+historical and larger synthetic anchors cannot raise the ceiling, near-limit
+admission/overflow are checked, and all three schemas' relation costs are charged.
+The database sample was 41,582,592 allocated bytes; the 118/190 GB source sizes
+were reservation metadata for a one-byte synthetic file, not allocated files.
+Clippy with warnings denied, formatting and diff checks passed. Evidence:
+fixed-budget.txt. The initial broad filter also selected the opt-in retained-tree
+benchmark, which refused for missing EDDA_BUDGET_BENCH_PATH before any walk.
+That failed selection is retained as fixed-budget-initial.txt. The corrected
+command excluded it; no actual filesystem benchmark or source scan was rerun.

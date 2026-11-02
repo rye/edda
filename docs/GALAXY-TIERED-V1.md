@@ -1009,3 +1009,13 @@ Singleton green validation sampled 41,852,928 allocated bytes, below 256 MiB. Fi
 Clippy with warnings denied and formatting passed; the same immutable test failed
 before the focused code change and passed afterward. Full V1/exceptional source
 capacity and real-source acceptance are not inferred from this synthetic case.
+
+
+R17 independently reviewed exact 0259e5d1350aada5c83e902a62f07974fd11360a:
+PASS for dependent bounded synthetic engine composition, no blocking findings;
+R16 singleton P2 is closed. It verified all five singleton provenance hashes and
+inspected source/contracts/relationships/evidence without running tests or PG.
+The cancellation portion of the existing transaction proof uses older manual-lock/
+detail composition; it is not exact-sequence cancellation evidence. P5 must add
+that proof and the pending all-refused-batch test. The focused correction was sent
+to P5 and its composition gate released. No full V1/load/activation approval follows.

@@ -1495,3 +1495,14 @@ fingerprint inputs,five historical migrations, reconstructed base/binding digest
 and independently ran the two exact prebuilt pure selections successfully. No
 independent compilation or PG execution; SQL/Clippy/format remain lead evidence.
 This pass does not establish atomic lifecycle publication or release a real command.
+
+Lead added a test-only private semantic candidate kernel for a single header-to-
+Market segment. It checks wire/raw binding, same-file byte/sequence continuity,
+reviewed version/world policy, original normalized clock equality and an explicit
+matching Docked/docked-Location station anchor. Travel, unknown events, session/
+world uncertainty, malformed identity and conflicting addresses cannot manufacture
+location. Current commander position and labels are unused. Candidate is not
+serializable and cannot authorize normalization; authenticated retained authority,
+complete indexed competing-candidate enumeration and receipt/file lifecycle remain
+open. No new route/collector/market query behavior is activated. Historical Frontier
+v34 and EDMC source facts are linked with their limits; no game/private payload read.

@@ -1945,3 +1945,42 @@ under64KiB includes initial fixture lifetime compile diagnostics without a runti
 red-control claim. Source20/retained12/raw8/migrations0036–0041 are unchanged.
 Independent review is due. This bounds work ownership, NOT physical memory;
 allocator/reservations and production actor/fairness/durable lifecycle remain gated.
+
+R40 scoped PASS at223638234fd57d6dd8b051ad61740bacad5a97a7 closes the bounded
+work-ownership gate. Reviewer verified exact parent/ancestry, seven source hashes,
+20SourceFP/12retained/8raw/6migration/9runtime inputs, all wrapper/raw digests and
+36911-byte evidence; reconstructed full R39 body/prefix/root. All17 permitted
+exact non-PG tests passed independently with stable binary hashes. PG/Clippy/fmt
+remain inspected evidence, not independent execution/compiler-to-SHA attestation.
+Clean before/after. Physical accounting, fair production actor integration,
+legacy authority/durable attempts/lifecycle, normalization/capacity/cutover stay open.
+
+P9 read-only [allocation intake](evidence/galaxy-tiered-v1/context-prepayment-p9.md)
+confirmed the additive formula and actual audited allocation port. Lead accepts
+an initial cohosted single-owner, constant prepaid epoch under operator quiescence;
+no live broker or further user budget choice is introduced. Unknown physical
+coverage remains a genuine blocker. The existing producer lock cannot fence old
+usable ledgers/cached GUCs; no current owner/allocator admission follows.
+
+Lead implemented the [prepayment arithmetic/wire seed](../apps/edda-galaxy-sync/CONTEXT-PREPAYMENT.md).
+Non-filesystem R is added only to aggregate staging, entering market and overall
+checks once while preserving F-D-E, backend64MiB reserve/margin/free-disk checks.
+Existing calculate always suppliesSome(0); its entire parent source reconstructs
+after declared additions are removed, preserving old bytes/audit/CLI behavior.
+Strict test-only descriptors bind finite configuration, declared envelope, epoch,
+endpoint/database and policy/profile to exact ledger SHA plus staging components.
+WireMatched is data only: no supported allocator, fresh DB audit, owner, file
+publication, active-latch or activation API exists. Current CLI cannot host an
+active epoch. Synthetic4096-byte values are not an operational allocation.
+
+Four new exact pure tests and the old exact formula test passed, including exact
+both-cap edges/+1 refusal, unknown/overflow, zero compatibility, rehashed old
+undercharged ledger and strict bounded/duplicate/null/mismatch cases. Strict
+ledger-test Clippy/fmt/diff and help-only CLI passed; no PG/resource fixture or
+real ledger/source/report/private payload was used. The intentionally optional
+snapshot_scoped TEST helper gains one targeted dead_code attribute for legacy
+default-only harnesses; its full body reconstructs unchanged. No runtime/contract
+lint exception added. All source/retained/raw/runtime/migration inputs are unchanged.
+Independent seed review is due. Physical envelope, epoch exclusion/publication,
+fresh capability audit, startup/receipt/file/backup lifecycle and operational
+acceptance remain open. No operational R is selected; load/activation stay unapproved.

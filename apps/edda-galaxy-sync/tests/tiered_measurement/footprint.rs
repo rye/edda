@@ -140,6 +140,7 @@ fn schema_scope(schemas: &[&str]) -> Result<()> {
 }
 /// Owned diagnostic fixtures only. The legacy snapshot's output remains unchanged;
 /// this opt-in mode additionally attributes every file object, including indexes.
+#[allow(dead_code)] // Optional diagnostics; legacy default-only harnesses share this module.
 pub async fn snapshot_scoped(
 	db: &mut sqlx::PgConnection,
 	pg: &IsolatedPostgres,

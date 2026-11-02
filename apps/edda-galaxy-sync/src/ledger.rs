@@ -199,11 +199,45 @@ fn calculate(
 	start: &str,
 	valid_until: &str,
 ) -> Result<Computed> {
+	calculate_with_context(
+		a,
+		sql_before,
+		sql_after,
+		Reservations {
+			remaining_download: reservation,
+			context_prepaid: Some(0),
+		},
+		free,
+		start,
+		valid_until,
+	)
+}
+/// Arithmetic inputs only, never an allocation or ownership capability.
+#[derive(Clone, Copy)]
+struct Reservations {
+	remaining_download: u64,
+	/// Disjoint non-filesystem prepayment; unknown must never mean zero.
+	context_prepaid: Option<u64>,
+}
+fn calculate_with_context(
+	a: &inventory::Allocation,
+	sql_before: u64,
+	sql_after: u64,
+	reservations: Reservations,
+	free: u64,
+	start: &str,
+	valid_until: &str,
+) -> Result<Computed> {
+	let reservation = reservations.remaining_download;
+	let context_prepaid = reservations
+		.context_prepaid
+		.context("unknown context prepayment")?;
 	let sql_low = sql_before.min(sql_after);
 	let sql_high = sql_before.max(sql_after);
 	let delta = a.physical_market_d.saturating_sub(sql_low);
 	let mut staging = a.staging;
 	add(&mut staging, delta)?;
+	add(&mut staging, context_prepaid)?;
 	let mut other = a
 		.filesystem_f
 		.checked_sub(a.physical_market_d)
@@ -229,7 +263,7 @@ fn calculate(
 		free >= MARGIN + MARKET_IN_FLIGHT_BYTES,
 		"free space cannot cover margin/reserve"
 	);
-	Ok(Computed {
+	let mut computed = Computed {
 		charges: VerifiedCharges {
 			measured_at: start.into(),
 			valid_until: valid_until.into(),
@@ -246,7 +280,15 @@ fn calculate(
 			"alias_priority":"physical market relation files (D) before external allocation (E); external aliases: backup > latest/history > staging; every inode once overall and once in market allocation",
 			"risks":"periodic admission, not a coherent filesystem snapshot or absolute quota; producer publication lock does not bind other writers; concurrent growth, WAL and in-flight writes remain risks"
 		}),
-	})
+	};
+	if context_prepaid != 0 {
+		computed.audit["context_prepaid_reservation"] = json!(context_prepaid);
+		computed.audit["staging_components"] = json!({"physical_external":a.staging,"physical_minus_sql_delta":delta,"non_filesystem_context":context_prepaid});
+		computed.audit["formula"] = json!(
+			"overall_other=F-D-E+remaining_download_reservation+20GiB; staging=external_staging+max(D-min(SQL_before,SQL_after),0)+context_prepaid"
+		);
+	}
+	Ok(computed)
 }
 async fn db_clock(db: &mut PgConnection) -> Result<String> {
 	Ok(sqlx::query_scalar(
@@ -681,3 +723,7 @@ async fn refresh(
 #[cfg(test)]
 #[path = "ledger/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "ledger/context_contract.rs"]
+mod context_contract;

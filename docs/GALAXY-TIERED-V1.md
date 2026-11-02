@@ -1398,3 +1398,12 @@ Initial Clippy rejected a duplicate monitor module; one shared test-only monitor
 now serves both proofs, and its failed log remains retained. No runtime baseline
 function changed: only test wiring was appended. All20 source fingerprint inputs
 remain unchanged. No conversion, schema change, server action or retirement ran.
+
+R27 scoped PASS at exactf0d2c581870dfc6e237a77cf0213880b6e2860bf closes the
+read/field-evidence boundary review. The reviewer verified ancestry,seven source
+hashes,five logs,one binary,all20 unchanged fingerprint inputs,original runtime
+prefix and both independent witness hashes, and ran four prebuilt pure tests.
+PostgreSQL/build/Clippy/fmt remain lead evidence; independent compilation-to-commit
+binding was not established. No runtime consumer changed. This permits lead work
+against the bridge; full canonical mappings/commerce/relationships still need their
+executable fixtures before delegated converter work or operational use.

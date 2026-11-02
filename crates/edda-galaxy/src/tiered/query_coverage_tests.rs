@@ -1,12 +1,10 @@
 //! Request-level snapshot/exclusion proofs; synthetic receipt control, not a dump.
 use super::*;
+use crate::test_footprint as footprint;
 use crate::tiered::{self, import_protocol as ip};
 use edda_test_support::IsolatedPostgres;
 use serde_json::json;
 use std::time::Duration;
-#[allow(dead_code)]
-#[path = "../../../../apps/edda-galaxy-sync/tests/tiered_measurement/footprint.rs"]
-mod footprint;
 
 fn input(now: &str, ordinal: u64) -> Result<CanonicalInput> {
 	let time = (DateTime::parse_from_rfc3339(now)?

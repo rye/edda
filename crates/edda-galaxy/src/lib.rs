@@ -8,6 +8,14 @@ use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, Row};
 use std::collections::{BTreeMap, BTreeSet};
 mod chunks;
+#[cfg(test)]
+use edda_test_support::IsolatedPostgres;
+#[cfg(test)]
+use std::time::Duration;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../apps/edda-galaxy-sync/tests/tiered_measurement/footprint.rs"]
+pub(crate) mod test_footprint;
 pub mod tiered;
 pub use chunks::{compact_baseline, ingest_spansh_chunk};
 

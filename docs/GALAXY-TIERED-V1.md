@@ -1369,3 +1369,32 @@ tests. Binary compilation-to-commit binding was not independently established;
 PostgreSQL/build/Clippy/fmt results remain lead evidence. Retained conversion,
 companion semantic/lifecycle work, coherent backups, capacity and operator cutover
 remain unfinished. This scoped pass authorizes no live operation.
+
+Focused P7 read-only conversion intake confirmed the reusable boundary is the
+unoverlaid expanded legacy Record, not old query projections or a fresh Spansh
+clock mapping. Its checkout stayed clean at e59e0940. Legacy keyed stamp paths
+differ from array pointers; unstamped containers and independently stitched
+commerce leaves require explicit treatment. No private/source payload was read.
+
+Lead added a compiled read/field-evidence contract prototype, LEGACY-CONVERSION.md
+and a shared synthetic fixture with independent Python witness hashes. The joined
+RR/serializable read verifies a bounded single gzip member, CRC/EOF, exact decoded
+chunk SHA, lengths/count/ordinal/identities and lossless current stamp-envelope
+expansion. Field evidence verifies actual-pointer versus identity-keyed-stamp
+agreement, uses each retained winning clock/source and preserves the year-1 unknown
+sentinel. Stable legacy witnesses exclude chunk/ordinal/array position; no source
+label is promoted to verified artifact identity. The support path names the legacy
+stamp map explicitly. A full canonical mapper and commerce/relationship decisions
+are still separate work; this prototype is compiled only under tests.
+
+Four pure tests pass. The owned two-baseline/one-overlay SQL proof passes in0.78s,
+sampled allocated peak41,730,048 bytes: old and new snapshots retain consistent
+reference/value/stamp triples, while the old query projection separately sees a
+newer overlay name. Query request regression passes in0.96s with41,951,232 sampled
+bytes. Both use one owned256MiB/180s fixture at a time. Strict Clippy/fmt/diff pass.
+Initial fixture setup used a Rust float literal instead of an original JSON token,
+and an initial helper path was wrong; both were corrected before final evidence.
+Initial Clippy rejected a duplicate monitor module; one shared test-only monitor
+now serves both proofs, and its failed log remains retained. No runtime baseline
+function changed: only test wiring was appended. All20 source fingerprint inputs
+remain unchanged. No conversion, schema change, server action or retirement ran.

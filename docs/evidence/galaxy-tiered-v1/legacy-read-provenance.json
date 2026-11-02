@@ -1,0 +1,60 @@
+{
+  "baseline": "1d813ca0268a27ebc2cb210daed9b5c6966cb622",
+  "parent": "cd21232d033edf3386afb4ea65e53c3c52086f1d",
+  "source_sha256": {
+    "crates/edda-galaxy/src/retained_baseline.rs": "31ab7e69ecfd03aaae0176ce84c5b31ae9aa8cf5f1711f06ba3f87aca27494e7",
+    "crates/edda-galaxy/src/chunks.rs": "d225a6589d70faeb3000ddcd4d5589ff6759f71059246d3873ea6441c1d6a078",
+    "crates/edda-galaxy/src/lib.rs": "5e0601b4adc85527bb0d7b131555d081dce650d210373394431486936586f04e",
+    "crates/edda-galaxy/src/tiered/query_coverage_tests.rs": "d3212b7c77ffe7a9ebbc614c41934a128d9d9525c899f264a8b5e7e330200c6d",
+    "crates/edda-galaxy-contract/LEGACY-CONVERSION.md": "446de57fcfc6551cc881012a89dc2b4567102ae0ff2c76f8f3e930f011e70192",
+    "crates/edda-galaxy-contract/tests/fixtures/legacy-baseline-fields.json": "bf1e6758f9cc667032729c6582f416aa2a2fb8154ffc06a51e27b8e350d15cdc",
+    "apps/edda-galaxy-sync/tests/tiered_measurement/footprint.rs": "afd2cb6f3680f7f16f8c5158e59c34bcf3ea0a40713e1416187848e5845ca6b0"
+  },
+  "legacy_chunks_original_git_blob": "77af11a166fb83da884dac9902f566f1ac1b7c2b",
+  "legacy_runtime_prefix_sha256": "2618fe065c190b5b389728431f68e564a0823b5c0c2b3b7f1070947d7b752088",
+  "runtime_prefix_unchanged": true,
+  "unchanged_fingerprint_input_sha256": {
+    "crates/edda-galaxy/src/tiered/import_protocol.rs": "8dcf96e6d2323d86504e08342b2eacd0c1e1ab39909068154325c998ec49839a",
+    "crates/edda-galaxy/src/tiered/import_batch.rs": "8cc0a228d4f72816e02ce2e8a24f1b09ff3e5583a1bae22b83a327ceb13200c9",
+    "crates/edda-galaxy/src/tiered/adapter.rs": "52675c73f338f2a6408d63223883c6d60184ca3e0c1e62558637c4f76fe6f989",
+    "crates/edda-galaxy/src/tiered/merge.rs": "f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0",
+    "crates/edda-galaxy/src/tiered/codec.rs": "a418ffcf69d0945e2ca812ee243a121602419f720efc4a2a013d83e7dcbb22e9",
+    "crates/edda-galaxy/src/tiered/market_adapters.rs": "069b631f27857ec39dc901ff7585bcf052dfa82a01c1d67b9cedcacc013f3ec1",
+    "crates/edda-galaxy-contract/sql/import_recovery.sql": "6bfd7a1a4a107d077dadac9c2b7d8a250309ee6ed6a4592f3c67c77ec9a24169",
+    "crates/edda-galaxy-contract/IMPORT-RECOVERY.md": "057278d5ecf1873cce0e06014bc002c081574acb15f09df58801ea701271343d",
+    "crates/edda-galaxy-contract/src/lib.rs": "b5064a39a60a46de143239a8bc149a84a2f5c4b3cec5354629227676f8014add",
+    "crates/edda-galaxy-contract/src/canonical.rs": "9e7aaaf26fd26b37d4014a4327e5c62d7bf89cb5ff4c39001657e79535e9ca7d",
+    "crates/edda-galaxy-contract/src/interfaces.rs": "2d476710d358147f4206d9dc2d0f6fff081f4d66960d24540777d1c1af14f5a3",
+    "crates/edda-galaxy-contract/src/market.rs": "55acf41c68988f5fe9eaceb7653e4b28b8ebf04ae554718c085a69c0928c8057",
+    "crates/edda-galaxy-contract/src/envelope.rs": "cd6fe7481d517e284fc0002c4ce4edfc624659bda3c039e63d8475155588998f",
+    "crates/edda-galaxy-contract/src/region.rs": "26da56ce6f4663c2ce1b5cb49af45022b83f1f1b952936837dcde0160074e8c7",
+    "crates/edda-galaxy-contract/sql/details.sql": "851d478bfc89b06d6a6f00438f53e67139f503b35daac5a898da0cfc6128cf38",
+    "crates/edda-galaxy-contract/sql/markets.sql": "d16e5471b506f8987ecd0edae69fd9ab8e1617fb86ef8a39226e9e36c8bfde0b",
+    "crates/edda-galaxy-contract/CONTRACT.md": "b40aaf93c5405fdffcec9c1d5f067d6e7d9e60051476a49616fe685bcfc5e750",
+    "crates/edda-galaxy-contract/SOURCE-MAPPINGS.md": "5df3177fc29bb9750a8b765b3b9a9d14b9621eed46425f3e84bb892af4fdf8b5",
+    "apps/edda-galaxy-sync/src/parser.rs": "b0bbce8795f1a890afd30cef1e9fa003144f1ce76c9c6950fc51b2cf91f29e75",
+    "assets/elite-dangerous-region-map/RegionMapData.json": "600906fb444782b8c721bb0583e5c9c58ef1d589081263c9aa1386befd1f3fb5"
+  },
+  "logs_sha256": {
+    "docs/evidence/galaxy-tiered-v1/legacy-read-pure.txt": "3525af11b1c00042db287b6e849cf753bff12423f5e0cd02e57ea015e96a175e",
+    "docs/evidence/galaxy-tiered-v1/legacy-read-snapshot.txt": "17971f35540ba6486bb9b2d6e35c62164fdb10a71e49e6f08b966e16571a0efa",
+    "docs/evidence/galaxy-tiered-v1/legacy-read-query-regression.txt": "6a583bfc439279ea6cd333a94e54e0c507131f47049a3e88dca62a596afadde7",
+    "docs/evidence/galaxy-tiered-v1/legacy-read-clippy.txt": "f7780acbfbb90fdbe37a8f40fbb5740f1e44e05d580d21ece24fe94b3f59e635",
+    "docs/evidence/galaxy-tiered-v1/legacy-read-clippy-initial.txt": "f94184237ffd68422be97b2e64ff731e73515c73124199395b77a076618fc2d7"
+  },
+  "binaries_sha256": {
+    "/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/8f1b8c918943a636/out/edda_galaxy-8f1b8c918943a636": "fdeb6487f6c766fbff145eca87f411af210c29f62435188816cd408527dac073"
+  },
+  "build_environment": {
+    "CARGO_TARGET_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/target",
+    "CARGO_BUILD_BUILD_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/build"
+  },
+  "independent_witness_recipe": "SHA256(json.dumps([SystemKey,stamp_key,original_retained_value,legacy_clock,original_source],sort_keys=True,separators=(comma,colon),ensure_ascii=False).encode(UTF8)); fixture hashes recomputed before publication",
+  "validation": "Four pure tests, one exact retained SQL proof, one exact request snapshot regression, strict all-targets Clippy and fmt/diff checks pass. SQL proofs sequential, owned PG, 256MiB periodic/180s. Only synthetic data. Peaks sampled, not absolute quotas.",
+  "setup_corrections": [
+    "Initial float literal fixture encoded7e-6; changed to a parsed shared JSON fixture to independently require0.000007. Not a decoder behavior red.",
+    "Initial nested helper module path did not compile; corrected before final checks.",
+    "Duplicate monitor module was refused by initial strict Clippy; consolidated at crate test-only root and reran request regression."
+  ],
+  "gate": "Read/field boundary prototype only. Runtime activation, full canonical conversion, relationships, commerce lifecycle, backup, capacity and live acceptance remain unapproved/unfinished."
+}

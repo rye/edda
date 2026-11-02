@@ -1876,3 +1876,39 @@ and baseline bulk timing are not throughput comparisons. No summed savings,
 reclamation, population forecast/fit, production migration/encoding adoption,
 scope/ceiling change or activation follows. Independent result review is due;
 full physical adoption/capacity and operational gates remain open.
+
+R38 scoped PASS at ac295ac6708e0e1b69a27e54b990763f37dbca20 closes both the raw
+read-work bound and S10 synthetic diagnostic integration gates. Reviewer verified
+ancestry, parent online/archive reconstruction, unchanged scope/capture prefix,
+all20SourceFP/12retained inputs and0036–0041; independently executed all14 exact
+hash-verified copied tests, all passed. Allocation-frame replay reproduces all
+six lead totals/object/fork partitions and62489-byte evidence bound. PG/Clippy
+remain inspected evidence; executable identity is not compiler-to-SHA attestation.
+Before/after HEAD/status clean. Neither pass selects a physical layout or releases
+normalization, live load/activation, source retirement or full V1 acceptance.
+
+Lead developed the next test-only ephemeral composition in
+[MARKET-CONTEXT-AGREEMENT.md](../apps/edda-ingest-api/MARKET-CONTEXT-AGREEMENT.md).
+It accepts immutable original inputs and a separately supplied server fence,
+checks enrollment/fence metadata before raw parsing, enumerates every matching
+candidate AND uncertainty, reads full segments under ONE shared R38 budget,
+reuses R30 unchanged, and requires unanimous world/system plus original digest.
+The hint cannot choose away competitors. Final live authority is rechecked;
+old original fences remain stable after later conflicting evidence. The output
+is no VerifiedMarketContext or normalization capability. All wiring is cfg(test).
+
+Fourteen exact pure tests passed (two new, twelve unchanged). One exact26-record
+owned PG proof passed1.20s/41,152,512 sampled allocated bytes, cleanup confirmed:
+one/two agreeing/equivalent-time observations, either hint, world/system conflict,
+matching uncertainty, missing anchor, future version/revision, empty/unknown-time
+lookup, enrollment/fence/reference mismatch, all finite work/segment/selection
+refusals, changed raw authority, READ ONLY/no writes and same-session reopen.
+API Clippy passed with only its two prior baseline exceptions; fmt/diff passed.
+Evidence29362 bytes<64KiB; initial warning control and earlier pre-guard PG pass
+are disclosed separately, without a behavioral red claim. Frozen helpers,
+20SourceFP/12retained inputs and0036–0041 are unchanged. Independent review is due.
+Borrowed immutability/enrollment consistency does NOT establish durable original
+attempts or HTTP authentication. Physical reservations, owner scheduling/read
+slots/deadlines, legacy authority, receipts/files/transport/backups, production
+normalization, capacity and cutover remain open. No real/private/source/report
+payload or live service/operational command was used.

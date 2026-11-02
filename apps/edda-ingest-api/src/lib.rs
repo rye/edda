@@ -73,3 +73,6 @@ mod market_context_keys;
 
 #[cfg(test)]
 mod market_context_index;
+
+#[cfg(test)]
+mod market_context_agreement;

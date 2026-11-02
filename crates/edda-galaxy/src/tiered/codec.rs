@@ -1,6 +1,14 @@
 //! Focused extension codec. JSONB keeps unknown source JSON as an encoded string
 //! so PostgreSQL numeric normalization cannot alter its value/hash on a round trip.
 use super::*;
+use serde::de::DeserializeOwned;
+
+/// Value's in-memory deserializer may route an exact ordinary decimal through
+/// f64 and change its spelling/hash (0.000007 -> 7e-6). Deserialize typed records
+/// from their bounded JSON wire instead, preserving arbitrary-precision Values.
+pub(super) fn decode_preserving_numbers<T: DeserializeOwned>(value: &Value) -> Result<T> {
+	Ok(serde_json::from_slice(&serde_json::to_vec(value)?)?)
+}
 
 fn extension_values(value: &mut Value, encode: bool) -> Result<()> {
 	for fields in value
@@ -58,7 +66,7 @@ pub(super) fn extensions(value: &Extensions) -> Result<Value> {
 }
 pub(super) fn decode_extensions(mut value: Value) -> Result<Extensions> {
 	extension_values(&mut value, false)?;
-	let extensions = serde_json::from_value(value)?;
+	let extensions = decode_preserving_numbers(&value)?;
 	validate_extensions(&extensions)?;
 	Ok(extensions)
 }
@@ -104,7 +112,7 @@ pub(super) fn decode_packed(mut value: Value) -> Result<PackedDetails> {
 			}
 		}
 	}
-	let packed = serde_json::from_value(value)?;
+	let packed = decode_preserving_numbers(&value)?;
 	encoded_bytes(&packed, MAX_CHUNK_BYTES)?;
 	Ok(packed)
 }
@@ -122,4 +130,36 @@ pub(super) fn system_bytes(details: &SystemDetails) -> Result<usize> {
 		}
 	}
 	encoded_bytes(&value, MAX_SYSTEM_BYTES)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	#[test]
+	fn ordinary_decimal_extension_retains_its_canonical_hash() -> Result<()> {
+		for token in ["0.000007", "0.0000001", "7e-6", "1.234567890123456789e-20"] {
+			let raw: Value = serde_json::from_str(&format!(
+				r#"{{"id64":1,"name":"Synthetic","coords":{{"x":0,"y":0,"z":0}},"date":"2026-11-01 00:00:00","bodies":[{{"bodyId":0,"updateTime":"2026-11-01 00:00:00","orbitalEccentricity":{token}}}]}}"#
+			))?;
+			let input = spansh_record(&raw, World::Live, None)?;
+			let extension = &input.details.bodies[0].extensions;
+			let decoded = decode_extensions(extensions(extension)?)?;
+			assert_eq!(
+				semantic_hash(&decoded)?,
+				semantic_hash(extension)?,
+				"extension token {token}"
+			);
+			let envelope = PackedDetails {
+				contract: VERSION.into(),
+				systems: vec![input.details.into_parts().1],
+			};
+			let decoded = decode_packed(packed(&envelope)?)?;
+			assert_eq!(
+				semantic_hash(&decoded)?,
+				semantic_hash(&envelope)?,
+				"packed token {token}"
+			);
+		}
+		Ok(())
+	}
 }

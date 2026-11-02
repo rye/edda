@@ -23,10 +23,26 @@
     "allocated_bytes": 118495358976
   },
   "filesystem_free_bytes_before_start": 237009330176,
-  "status": "running; no EOF/integrity/count completion claimed",
+  "status": "complete verified read-only preflight; no database load or coverage publication",
   "database_writes": false,
   "source_modified": false,
   "source_retirement": false,
   "process_priority_note": "nice attempted; setpriority returned Operation not permitted; scanner continued",
-  "exec_session_id": 15929
+  "exec_session_id": 15929,
+  "verified_report_sha256": "a0f58abe2382834f083eea6147ea3df2f74b1049f9e4814e748273d281cfa0aa",
+  "verified_report_preserved_at": "/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/.edda/tiered-v1/preflight-5e9bc46.json",
+  "counts": {
+    "index_projection_eligible": 203339502,
+    "index_projection_rejected": 0,
+    "invalid_unlocated": 0,
+    "original_object_bytes": 619562152763,
+    "outside": 160380775,
+    "outside_unclassified": 4,
+    "regional_index_eligible_details_unverified": 42958727,
+    "scanned": 203339502,
+    "selected": 42958727,
+    "selected_original_object_bytes": 178139388200
+  },
+  "uniqueness": "unverified",
+  "elapsed_millis": 10756185
 }

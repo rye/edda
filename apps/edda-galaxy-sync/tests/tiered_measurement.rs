@@ -66,10 +66,51 @@ async fn verify_reads(
 			.context("successful detail is indexed only")?;
 		ensure!(
 			actual.key == *key && semantic_hash(&actual_details)? == semantic_hash(details)?,
-			"first-read semantic mismatch"
+			"first-read semantic mismatch: key={} path={}",
+			key.address,
+			first_difference(
+				&serde_json::to_value(&actual_details)?,
+				&serde_json::to_value(details)?,
+				String::new()
+			)
+			.unwrap_or_else(|| "/key".into())
 		);
 	}
 	Ok(())
+}
+
+// Bounded diagnostic paths only; never emit original source values or payloads.
+fn first_difference(actual: &Value, expected: &Value, path: String) -> Option<String> {
+	if semantic_hash(actual).ok() == semantic_hash(expected).ok() {
+		return None;
+	}
+	match (actual, expected) {
+		(Value::Object(a), Value::Object(b)) => {
+			for key in a.keys().chain(b.keys()) {
+				let next = format!("{path}/{}", key.chars().take(100).collect::<String>());
+				match (a.get(key), b.get(key)) {
+					(Some(a), Some(b)) => {
+						if let Some(p) = first_difference(a, b, next) {
+							return Some(p);
+						}
+					}
+					_ => return Some(next),
+				}
+			}
+		}
+		(Value::Array(a), Value::Array(b)) => {
+			if a.len() != b.len() {
+				return Some(format!("{path}/length"));
+			}
+			for (i, (a, b)) in a.iter().zip(b).enumerate() {
+				if let Some(p) = first_difference(a, b, format!("{path}/{i}")) {
+					return Some(p);
+				}
+			}
+		}
+		_ => return Some(path),
+	}
+	Some(path)
 }
 async fn phase_snapshot(
 	db: &mut sqlx::PgConnection,

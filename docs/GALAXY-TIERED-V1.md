@@ -1064,3 +1064,58 @@ The named proof passed 85.50 s, sampled 115,261,440 allocated bytes, cleaned onl
 owned cluster. No runtime change was needed. Its recorded worker evidence is
 s4-source-adversarial.txt and s4-source-adversarial-provenance.md. This is not a
 capacity or activation claim. Combined validation remains lead-owned.
+
+
+## Verified full-source preflight and integrated numeric correction
+
+The single read-only full pass completed with parser, gzip/CRC, compressed EOF,
+SHA/length and final descriptor/path identity verified. It scanned 203,339,502
+records: 42,958,727 region-18 selected, 160,380,775 outside (four unclassified),
+zero invalid/unlocated. All records passed the narrow directory projection;
+uniqueness is unverified. Selected original object bytes: 178,139,388,200;
+compressed source: 118,495,356,573; decoded stream: 620,172,171,272 bytes.
+Elapsed time was 10,756,185 ms. This publishes no database coverage.
+
+The source's two hardlinks still share dev/inode 16777233/130839277 and are charged
+once (118,495,358,976 allocated bytes). The bounded report is 3,453,192 bytes,
+SHA-256 a0f58abe2382834f083eea6147ea3df2f74b1049f9e4814e748273d281cfa0aa.
+It is deliberately preserved under ignored .edda/tiered-v1/preflight-5e9bc46.json,
+hardlinked to its temporary report; it was not copied into the original checkout.
+The tracked preflight-verified-summary.json contains aggregates and identity only.
+The frozen progress log stopped at its 32-entry limit and is not final accounting.
+
+The first bounded report-driven physical proof found a real canonical-hash defect:
+serde_json's in-memory typed deserializer can turn Value number 0.000007 into 7e-6.
+The source-json-v1 physical string was correct; the final typed conversion changed
+its spelling. The focused decoder now reconstructs typed records through bounded
+JSON bytes, preserving arbitrary-precision source Values. Detail and market paths
+share it. Physical format, source mapping and hash rules are unchanged. Pure and
+owned-market red/green proofs are retained, with an input-to-first-read assertion.
+
+After correction, the owned report-mode measurement passed in 138.71 s: 1,000
+hash-ranked narrow headers and all 128 retained regional raw samples, first reads
+plus unpack/pack/unpack equality. Sampled cluster allocation was 55,951,360 bytes;
+allocated WAL files peaked at 14,680,064. The 256 MiB checks are periodic, not an
+absolute quota or guaranteed transient peak. The 128 samples contain no commerce.
+Their fixed-size slots excluded 156,699 larger records representing 32,458,741,075
+selected source bytes. They do not characterize those systems or market capacity.
+The detailed measurement and failed diagnostic are retained under preflight-physical-*.
+
+Capacity is still unverified. Directory relations grew 499,712 allocated bytes
+between 100 and 1,000 sampled headers. A purely illustrative all-unique linear
+extension is about 112.9 GB for 203,339,502 records; adding the retained source and
+20 GiB margin already exceeds the fixed ceiling before details/queues/WAL. This is
+not an accepted forecast: uniqueness, page density and scale behavior remain
+unmeasured. It prevents a fit claim from this small proof. No second source scan,
+conversion, live load, source deletion or altered index scope is authorized here.
+
+The integrated source engine's exact owned proofs pass with the decoder correction:
+resume/witness gates 9.60 s (134,545,408 sampled allocated bytes), exact-sequence
+atomic cancellation 6.73 s (151,781,376), terminal READ ONLY/no-source-read repair
+2.66 s (41,984,000). All use generated <=64-record, <=2 MiB streams, one owned
+cluster at a time, 256 MiB periodic bounds and 240 s timeout. The HTTP in-process
+proof also passed in 4.01 s (41,934,848 allocated bytes), including ledger refresh/
+expiry, commander/explicit-centre equivalence and external-schema definer refusal.
+No application server was launched. Isolated lead build outputs prevent reuse of
+another checkout's uncommitted crate metadata. Galaxy and sync Clippy passed with
+warnings denied; independent review and remaining V1 acceptance are still required.

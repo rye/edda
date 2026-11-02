@@ -289,31 +289,30 @@ async fn load_head(db: &mut PgConnection, key: MarketKey) -> Result<Option<Marke
 	row.map(|r| {
 		let observed_at: String = r.try_get("observed_at")?;
 		let payload: Option<Value> = r.try_get("payload")?;
-		let head = MarketHead {
-			key,
-			observed_at: observed_at.clone(),
-			digest: r.try_get("digest")?,
-			payload: payload
-				.map(|value| -> Result<_> {
-					Ok(MarketObservation {
-						key,
-						location: SystemKey {
-							world: key.world,
-							address: r.try_get::<String, _>("system_address")?.parse()?,
-						},
-						snapshot: Fact {
-							value: serde_json::from_value(value_codec::payload(
-								"commodity",
-								value,
-								false,
-							)?)?,
-							observed_at: Some(observed_at),
-							support: serde_json::from_value(r.try_get("support")?)?,
-						},
+		let head =
+			MarketHead {
+				key,
+				observed_at: observed_at.clone(),
+				digest: r.try_get("digest")?,
+				payload: payload
+					.map(|value| -> Result<_> {
+						Ok(MarketObservation {
+							key,
+							location: SystemKey {
+								world: key.world,
+								address: r.try_get::<String, _>("system_address")?.parse()?,
+							},
+							snapshot: Fact {
+								value: super::codec::decode_preserving_numbers(
+									&value_codec::payload("commodity", value, false)?,
+								)?,
+								observed_at: Some(observed_at),
+								support: serde_json::from_value(r.try_get("support")?)?,
+							},
+						})
 					})
-				})
-				.transpose()?,
-		};
+					.transpose()?,
+			};
 		head.validate()?;
 		Ok(head)
 	})
@@ -342,7 +341,7 @@ impl Snapshot<'_> {
 				key: self.key,
 				location: self.location,
 				snapshot: Fact {
-					value: serde_json::from_value(self.fact.value.clone())?,
+					value: super::codec::decode_preserving_numbers(&self.fact.value)?,
 					observed_at: self.fact.observed_at.clone(),
 					support: self.fact.support.clone(),
 				},
@@ -414,7 +413,7 @@ async fn snapshot(
 			key: input.key,
 			location: input.location,
 			snapshot: Fact {
-				value: serde_json::from_value(input.fact.value.clone())?,
+				value: super::codec::decode_preserving_numbers(&input.fact.value)?,
 				observed_at: Some(time.clone()),
 				support: input.fact.support.clone(),
 			},
@@ -928,7 +927,7 @@ async fn query_boundary<F: std::future::Future<Output = Result<()>>>(
 				station_name: row.try_get("station_name")?,
 				observed_at: row.try_get("observed_at")?,
 				distance_ly,
-				values: serde_json::from_value(value_codec::commodity_values(
+				values: super::codec::decode_preserving_numbers(&value_codec::commodity_values(
 					row.try_get("values")?,
 					false,
 				)?)?,
@@ -1032,7 +1031,7 @@ pub async fn history(db: &mut PgConnection, key: MarketKey, limit: u32) -> Resul
 				key,
 				location,
 				snapshot: Fact {
-					value: serde_json::from_value(fact.value)?,
+					value: super::codec::decode_preserving_numbers(&fact.value)?,
 					observed_at: fact.observed_at,
 					support: fact.support,
 				},

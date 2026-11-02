@@ -959,3 +959,15 @@ passed. Evidence: source-batch-{storage,pure,clippy}.txt, source-raw-witness.txt
 import-recovery-witnesses.txt. Source batch proof is a first-write/read check, not
 merely a comparison of two stored representations. Its duplicate extension
 expectation explicitly includes both original observations.
+
+
+R16 reviewed exact e188b1b37c4382925fc84b658dc1e900a05441c6 and permits a
+bounded synthetic source-engine implementation. It found one P2: the source
+wrapper's singleton 64 MiB exception delegates index-only singletons to a bulk
+API with an 8 MiB limit. Writes safely refuse, but exceptional index support is
+not demonstrated. Lead owns the correction; delegated synthetic index inputs
+remain below 8 MiB. R16 otherwise found no gate blocker and ran the unbound
+prebuilt galaxy binary (29 passed, ten ignored); no builds/PG tests were rerun.
+The bounded engine brief is apps/edda-galaxy-sync/TIERED-IMPORT.md. The lead keeps
+schema, exceptional input, ledger integration, retained facts and operational
+activation/capacity work; real source ingestion is not delegated or approved.

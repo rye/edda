@@ -30,11 +30,7 @@ impl Sampler {
 			policy,
 			max,
 			stats: Statistics {
-				encoded_slot_bytes: if max == 0 {
-					0
-				} else {
-					(bytes / max).saturating_sub(1)
-				},
+				encoded_slot_bytes: bytes.checked_div(max).unwrap_or(0).saturating_sub(1),
 				..Statistics::default()
 			},
 			rows: BTreeMap::new(),

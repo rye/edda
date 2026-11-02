@@ -335,7 +335,6 @@ fn run_with_hook(
 			},
 		);
 		report["decompressed_bytes"] = json!(decompressed.bytes);
-		drop(decompressed);
 		report["parser_eof"] = json!(parsed.is_ok());
 		let parsed_ok = parsed.is_ok();
 		// The strict parser reads decoded EOF, which validates the gzip CRC/trailer.

@@ -246,3 +246,22 @@ RawRecordBytes. Existing Value-only adapters keep CanonicalSourceJson. The calle
 must supply the parser's complete record witness; projected index samples retain
 that original record ordinal/digest alongside the minimal source header. Synthetic
 tests must compare projection values/clocks and distinguish digest scopes.
+
+## S2 bounded import composition
+
+Owner S, same existing checkout. Lead retains importer/checkpoint implementation,
+schema registration and shared exports. Consume the explicit typed transaction
+and 1024-row/8 MiB batch contract in CONTRACT.md. Add `ingest_index_tx`,
+`ingest_details_tx` and `ingest_index_batch_tx`, preserving idle-only connection
+APIs. Own storage.rs and a focused import_storage_tests.rs only. No SQL/migration,
+query, provenance, public contract or directory policy changes. Escalate any
+required shared change to lead before implementation.
+
+Prove an outer checkpoint marker and canonical index/details commit or roll back
+together, including cancellation after nested writes. Test repeated/conflicting
+IDs within/across batches, stale geometry, retained details, unsigned/world keys,
+mixed source descriptors and input bound refusal. Compare fast/all-new and normal
+reconciliation results. Add a bounded 100/1000-row diagnostic, report actual
+commands/timings/allocation without capacity extrapolation. Owned disposable PG
+only, 256 MiB/180 seconds; no real source or live connection. Return focused
+commits, exact validation and any uncommitted root-export wiring separately.

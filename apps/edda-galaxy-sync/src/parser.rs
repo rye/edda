@@ -12,7 +12,7 @@ fn byte(r: &mut impl Read) -> Result<Option<u8>> {
 fn token(r: &mut impl Read) -> Result<Option<u8>> {
 	loop {
 		match byte(r)? {
-			Some(b) if b.is_ascii_whitespace() => {}
+			Some(b' ' | b'\t' | b'\r' | b'\n') => {}
 			b => return Ok(b),
 		}
 	}
@@ -122,7 +122,10 @@ pub fn lines(
 			break;
 		}
 		ensure!(buf.len() <= max, "archive line bound");
-		if buf.iter().all(u8::is_ascii_whitespace) {
+		if buf
+			.iter()
+			.all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+		{
 			continue;
 		}
 		n += 1;

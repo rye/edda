@@ -824,6 +824,7 @@ dependencies = [
  "chrono",
  "clap",
  "edda-galaxy",
+ "edda-galaxy-contract",
  "edda-sources",
  "edda-test-support",
  "flate2",

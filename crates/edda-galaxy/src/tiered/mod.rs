@@ -6,18 +6,21 @@ use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 mod adapter;
 mod codec;
+pub mod markets;
 mod merge;
 mod migration;
 pub use migration::{audit_tiered, migrate_tiered};
 mod read;
 mod storage;
-pub use adapter::{SPANSH_TRANSFORMATION, spansh_record};
+pub use adapter::{
+	SPANSH_TRANSFORMATION, spansh_directory, spansh_directory_with_raw_digest, spansh_record,
+};
 pub use merge::reconcile_details;
 pub use read::read;
 pub(crate) use read::{body_projection, system_projection};
 #[cfg(test)]
 mod tests;
-pub use storage::{DetailWriteReport, ingest_details, set_packed};
+pub use storage::{DetailWriteReport, ingest_details, ingest_index, set_packed};
 
 /// Absent is legacy. Unknown settings fail closed rather than picking a layout.
 pub(crate) async fn enabled(db: &mut PgConnection) -> Result<bool> {

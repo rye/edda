@@ -1,4 +1,24 @@
 use super::*;
+
+#[test]
+fn framing_rejects_non_json_whitespace_before_between_and_after_records() {
+	for raw in [
+		b"\x0c[]".as_slice(),
+		b"[\x0c{}]",
+		b"[{},\x0c{}]",
+		b"[{}\x0c,{}]",
+		b"[]\x0c",
+		b"[]\x0b",
+	] {
+		let (_, result, report) = fixture(&gzip(raw), |_| {});
+		assert!(result.is_err(), "accepted {raw:?}");
+		assert_ne!(report["integrity_verified"], true);
+		assert_eq!(report["parser_eof"], false);
+	}
+	let (_, result, report) = fixture(&gzip(b" \t\r\n[ \t{} ,\r{}\n]\n"), |_| {});
+	result.unwrap();
+	assert_eq!(report["integrity_verified"], true);
+}
 use flate2::{Compression, write::GzEncoder};
 fn gzip(raw: &[u8]) -> Vec<u8> {
 	let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());

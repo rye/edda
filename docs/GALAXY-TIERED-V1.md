@@ -551,3 +551,29 @@ Twelve pure library tests passed; two PostgreSQL fixtures were ignored by that
 pure run (the migration fixture was separately executed). Clippy with warnings
 denied, CLI help, formatting and diff checks passed. Cutover grants, conversion,
 concurrent catch-up and backup/restore acceptance remain outstanding.
+
+## First worker integration and independent review R8
+
+Preserved the user's existing queue commit c98d854 as a merge dependency, then
+integrated S ba2d48f, P 2a4d4d1/0a7c67d/357fcec and M fa4ffe5. Root exports and
+the additive lockfile dependency are lead-owned. M's auxiliary/numeric follow-up
+continues in its original checkout; its current backend is not activated.
+
+R8 inspected the immutable S/P commits, contracts and test sources, verified
+ancestry and git-show checks. No tests were independently rerun. No S blocker was
+found. P2 finding: inherited parser framing accepted form-feed as whitespace.
+Lead resolved it using only JSON space/tab/LF/CR and gzip regressions before,
+between and after records, including vertical-tab refusal and valid whitespace.
+Seventeen preflight tests and five legacy parser tests passed after correction.
+Two preflight Clippy findings (checked division and an unnecessary non-Drop drop)
+were also corrected without changing semantics. No actual source scan has run.
+
+Combined explicit PostgreSQL run passed all four owned fixtures serially: market
+lifecycle, additive migration, spatial transitions and the R7 E2E slice. Evidence:
+combined-spatial-market-migration.txt. Allocations are sampled fixture peaks,
+not regional forecasts; logical refusal can still leave allocated database pages.
+Eighteen pure library tests passed (four PG tests ignored in that run); combined
+Clippy with warnings denied, formatting and diff checks passed. Next S2 scope is
+typed transaction composition and bounded bulk directory writes so import commits
+can include their database checkpoint. This is a lead-owned internal interface
+decision recorded in CONTRACT.md and WORKSTREAMS.md; no coverage/load is approved.

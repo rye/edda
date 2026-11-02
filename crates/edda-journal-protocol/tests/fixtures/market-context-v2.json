@@ -1,0 +1,38 @@
+{
+  "wire": {
+    "schema_version": 2,
+    "snapshot": {
+      "schema_version": 1,
+      "collector_id": "synthetic-collector",
+      "name": "Market.json",
+      "captured_at_unix": 1793560405,
+      "content": "{\"timestamp\":\"2026-11-01T19:13:24Z\",\"event\":\"Market\",\"MarketID\":18446744073709551615,\"Items\":[{\"Name\":\"Gold\",\"Stock\":0}],\"future\":0.000007}\r\n",
+      "sha256": "2a8fe431e17059f8c44caaadae861b508bf09537c71cd04bb880e40c34cd4be8"
+    },
+    "observation_context": {
+      "mapping_revision": 1,
+      "stream_id": "synthetic-stream",
+      "snapshot_sha256": "2a8fe431e17059f8c44caaadae861b508bf09537c71cd04bb880e40c34cd4be8",
+      "market_id": "18446744073709551615",
+      "original_timestamp": "2026-11-01T19:13:24Z",
+      "fileheader": {
+        "sequence": 1,
+        "event_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "market_event": {
+        "sequence": 4,
+        "event_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "captured_through": 5
+    }
+  },
+  "expected": {
+    "transport_valid": true,
+    "raw_sha256": "2a8fe431e17059f8c44caaadae861b508bf09537c71cd04bb880e40c34cd4be8",
+    "market_id": "18446744073709551615",
+    "raw_content_ends_crlf": true,
+    "normalized_authority": false,
+    "needs_retained_journal": true,
+    "private_refs_must_not_enter_market_provenance": true
+  }
+}

@@ -2,6 +2,12 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod companion_context;
+pub use companion_context::{
+	CompanionUpload, CompanionUploadV2, JournalReference, MARKET_CONTEXT_MAPPING_REVISION,
+	MAX_MARKET_CONTEXT_BYTES, MarketContextAttachmentV2,
+};
+
 pub const SCHEMA_VERSION: u32 = 1;
 pub const MAX_RECORD_BYTES: usize = 1024 * 1024;
 pub const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;

@@ -1219,3 +1219,40 @@ R19 cancellation acceptance is unchanged. Independent re-review is still require
 No real database ACL changed. Current free Data-volume space after removing only
 the lead's owned compiler incremental cache is222,400,000KiB; this is filesystem
 availability, not remaining capacity under the fixed overall accounting ceiling.
+
+
+R21 independently reviewed exact11d93458edd1da4cad234614f2155fdc46034dc6:
+scoped PASS for database delegation refusal; no remaining R20 blocker. It checked
+immutable source/test/provenance hashes and fixture logic, without builds/tests/
+fixtures or source/private reads. Source-role and cancellation corrections now
+have scoped review passes; no load, activation or full V1 acceptance follows.
+
+S5's bounded backup intake recommends reusing runtime backup's endpoint/file/role/
+subprocess controls, with Pythonformat2 and runtimeformat6 components sharing one
+exported snapshot. Market and galaxy/core archives need separate attributable
+storage, one atomic SQL restore, empty rebuilt Seen/lease, closed/inert restored
+roles and postrestore audits. Lead still owns a compiled manifest, reservation/
+freshness protocol, role inventory and publication gate; no backup worker has
+started implementing those decisions. Existing formats are unchanged.
+
+M4's bounded intake proposes a private v2 wrapper around the unchanged v1 snapshot,
+with journal references rather than claimed world/location. Lead added compilable
+wire types and an independently hashed shared fixture in edda-journal-protocol.
+No route/collector consumes them yet. Original v1 bytes/clocks and full unsigned
+IDs/sequences remain. Wire validity is explicitly not observation authority.
+Server mappings/private-prefix verification, file/outcome lifecycle and rollout
+remain gated; see COMPANION-CONTEXT.md. Primary historical Frontier manual and
+EDMC documentation were inspected without any game/private payload. No current
+commander position is used to infer a market's original location.
+
+
+Final additive wire validation:10 pure edda-journal-protocol tests pass (eight new
+context cases and two existing journal identity cases), Clippy with warnings denied
+and cargo fmt --all checks pass. No runtime consumer was switched. The protocol
+reuses the private journal's full u64 sequence domain (its SQL mirror uses
+numeric20), rather than imposing a signed-bigint restriction. Shared fixture
+expectations explicitly say transport-valid does not establish normalized authority.
+The next independent gate is wire-only; complete server verifier and file lifecycle
+contracts still block dependent companion implementation. Base preflight semantics
+and fingerprint inputs are untouched, so no repeated full-source pass is required
+by this additive private-wire work.

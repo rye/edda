@@ -1359,3 +1359,13 @@ helper; that build correction is recorded, not red/green behavior evidence. Only
 the lead's owned idle incremental cache was reclaimed; binaries and logs remain.
 Independent integrated coverage review remains required. Companion semantic/file
 lifecycle, retained conversion, coherent backup, capacity and cutover are unfinished.
+
+R26 scoped PASS at exact977697f9e8bfddf871a4e4a0d062655a7ec3b341 closes the
+integrated query-coverage review. No actionable blocker was found in selection,
+bounded metadata, compatibility, integrity or request snapshot composition. The
+reviewer independently checked13 code/test hashes,10 evidence logs,three binaries,
+all20 unchanged fingerprint inputs and ancestry, and ran eight exact prebuilt pure
+tests. Binary compilation-to-commit binding was not independently established;
+PostgreSQL/build/Clippy/fmt results remain lead evidence. Retained conversion,
+companion semantic/lifecycle work, coherent backups, capacity and operator cutover
+remain unfinished. This scoped pass authorizes no live operation.

@@ -1487,3 +1487,11 @@ resume passes against41; all20 source fingerprint inputs and0036–0040 remain f
 Initial sandbox initdb refusal, missing synthetic FK setup, a test-only equality
 compile error and a zero-test filter selection are retained as diagnostics; none
 are passing acceptance evidence. No new source scan or capacity forecast was made.
+
+R29 scoped PASS at exact4046c586ba3fe5564df70822b6c57041d30a27b7 releases
+bounded synthetic dedicated-connection lifecycle implementation against the reviewed
+binding/0041 contract. Reviewer verified13source/15log/twobinary hashes,20 unchanged
+fingerprint inputs,five historical migrations, reconstructed base/binding digests,
+and independently ran the two exact prebuilt pure selections successfully. No
+independent compilation or PG execution; SQL/Clippy/format remain lead evidence.
+This pass does not establish atomic lifecycle publication or release a real command.

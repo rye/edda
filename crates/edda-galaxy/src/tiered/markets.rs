@@ -7,7 +7,11 @@
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, SecondsFormat, TimeDelta};
 use edda_galaxy_contract::*;
+use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
+#[path = "markets_codec.rs"]
+mod value_codec;
 use sqlx::{Connection, PgConnection, Row};
 
 const OVERALL_MARGIN_BYTES: u64 = 20 * 1024 * 1024 * 1024;
@@ -37,10 +41,25 @@ pub struct WriteReport {
 	pub dispositions: Vec<MarketDisposition>,
 	pub allocation: AllocationReport,
 }
+/// File-ledger selector. None means all markets at/before the expiry cutoff;
+/// Some means this market's payloads at/before the eviction clock. No file I/O.
+#[derive(Serialize, Debug, Clone)]
+pub struct FileCleanup {
+	pub market: Option<MarketKey>,
+	pub observed_through: String,
+}
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ReceiptClocks {
+	pub captured_at: Option<String>,
+	pub received_at: Option<String>,
+}
 #[derive(Debug)]
 pub struct MaintenanceReport {
 	pub expired_heads: u64,
 	pub evicted_markets: u64,
+	/// Only committed removals; caller maps these keys to its one-pool file ledger.
+	pub cleanup: Vec<FileCleanup>,
+	pub payload_target_reached: bool,
 	pub allocation: AllocationReport,
 }
 #[derive(Debug, Clone)]
@@ -53,9 +72,16 @@ pub struct CommodityMatch {
 	pub values: CommodityValues,
 }
 #[derive(Debug)]
+pub struct HistoryGap {
+	pub kind: String,
+	pub first: String,
+	pub last: String,
+}
+#[derive(Debug)]
 pub struct HistoryReport {
 	pub observations: Vec<MarketObservation>,
-	pub gaps: Vec<(String, String)>,
+	pub auxiliary: Vec<AuxiliaryMarketObservation>,
+	pub gaps: Vec<HistoryGap>,
 	pub age_cutoff: String,
 	/// Retention gaps and the directory never establish source completeness.
 	pub complete: bool,
@@ -260,7 +286,11 @@ async fn load_head(db: &mut PgConnection, key: MarketKey) -> Result<Option<Marke
 							address: r.try_get::<String, _>("system_address")?.parse()?,
 						},
 						snapshot: Fact {
-							value: serde_json::from_value(value)?,
+							value: serde_json::from_value(value_codec::payload(
+								"commodity",
+								value,
+								false,
+							)?)?,
 							observed_at: Some(observed_at),
 							support: serde_json::from_value(r.try_get("support")?)?,
 						},
@@ -274,85 +304,181 @@ async fn load_head(db: &mut PgConnection, key: MarketKey) -> Result<Option<Marke
 	.transpose()
 }
 
-// Until a shared market Value codec is approved, fail closed on unknown numeric
-// payloads whose JSONB normalization could change semantic hashes. No competing
-// physical codec or silent loss is introduced in this bounded implementation.
-fn safe_json(value: &Value) -> Result<()> {
-	match value {
-		Value::Number(_) => {
-			anyhow::bail!("market extension numeric codec requires lead contract decision")
-		}
-		Value::Array(a) => {
-			for v in a {
-				safe_json(v)?;
-			}
-		}
-		Value::Object(o) => {
-			for v in o.values() {
-				safe_json(v)?;
-			}
-		}
-		_ => (),
+fn auxiliary_kind(kind: AuxiliaryMarketKind) -> &'static str {
+	match kind {
+		AuxiliaryMarketKind::Shipyard => "shipyard",
+		AuxiliaryMarketKind::Outfitting => "outfitting",
 	}
-	Ok(())
 }
-fn safe_snapshot(snapshot: &CommoditySnapshot) -> Result<()> {
-	for v in snapshot.extensions.values().chain(
-		snapshot
-			.commodities
-			.values()
-			.flat_map(|v| v.extensions.values()),
-	) {
-		safe_json(v)?;
+struct Snapshot<'a> {
+	key: MarketKey,
+	kind: &'a str,
+	location: SystemKey,
+	fact: Fact<Value>,
+}
+impl Snapshot<'_> {
+	fn digest(&self) -> Result<String> {
+		semantic_hash(&(self.location, &self.fact.value))
 	}
-	Ok(())
+	fn bytes(&self, physical: bool) -> Result<usize> {
+		let observation = if self.kind == "commodity" {
+			CommerceObservation::Commodity(MarketObservation {
+				key: self.key,
+				location: self.location,
+				snapshot: Fact {
+					value: serde_json::from_value(self.fact.value.clone())?,
+					observed_at: self.fact.observed_at.clone(),
+					support: self.fact.support.clone(),
+				},
+			})
+		} else {
+			CommerceObservation::Auxiliary(AuxiliaryMarketObservation {
+				key: self.key,
+				location: self.location,
+				kind: match self.kind {
+					"shipyard" => AuxiliaryMarketKind::Shipyard,
+					"outfitting" => AuxiliaryMarketKind::Outfitting,
+					_ => anyhow::bail!("invalid auxiliary kind"),
+				},
+				snapshot: self.fact.clone(),
+			})
+		};
+		if physical {
+			encoded_bytes(&physical_input(&observation)?, MARKET_MAX_SNAPSHOT_BYTES)
+		} else {
+			encoded_bytes(&observation, MARKET_MAX_SNAPSHOT_BYTES)
+		}
+	}
 }
-async fn commodity(
+async fn receipts(
 	db: &mut PgConnection,
-	input: &MarketObservation,
+	snapshot: &Snapshot<'_>,
+	time: &str,
+	digest: &str,
+	clocks: &BTreeMap<String, ReceiptClocks>,
+) -> Result<()> {
+	for witness in &snapshot.fact.support {
+		let supplied = clocks
+			.get(&witness.record_sha256)
+			.cloned()
+			.unwrap_or_default();
+		let captured = normalized_time(supplied.captured_at.as_deref())?;
+		let received = normalized_time(supplied.received_at.as_deref())?;
+		sqlx::query("INSERT INTO edda_market.receipt VALUES(decode($1,'hex'),$2::edda_galaxy_v1.world,$3,$4,$5,decode($6,'hex'),$7,$8) ON CONFLICT(source_digest,world,market_id,kind,observed_at,observation_digest) DO UPDATE SET captured_at=least(edda_market.receipt.captured_at COLLATE \"C\",excluded.captured_at COLLATE \"C\"),received_at=least(edda_market.receipt.received_at COLLATE \"C\",excluded.received_at COLLATE \"C\")")
+			.bind(&witness.record_sha256).bind(world(snapshot.key.world)).bind(snapshot.key.market_id.to_string()).bind(snapshot.kind).bind(time).bind(digest).bind(captured).bind(received).execute(&mut *db).await?;
+	}
+	Ok(())
+}
+async fn snapshot(
+	db: &mut PgConnection,
+	mut input: Snapshot<'_>,
 	clock: &MarketClock,
+	clocks: &BTreeMap<String, ReceiptClocks>,
+	write_bytes: &mut usize,
 ) -> Result<MarketDisposition> {
-	safe_snapshot(&input.snapshot.value)?;
-	let current = load_head(db, input.key).await?;
-	let (head, disposition) = MarketHead::reconcile(current, input.clone(), clock)?;
-	if matches!(
-		disposition,
-		MarketDisposition::Future
-			| MarketDisposition::UnknownTime
-			| MarketDisposition::Expired
-			| MarketDisposition::EvictedReplay
-	) {
+	input.fact.validate()?;
+	ensure!(
+		input.key.world == input.location.world,
+		"cross-world market location"
+	);
+	input.bytes(false)?;
+	input.bytes(true)?;
+	let eligibility = clock.classify_observation(input.fact.observed_at.as_deref())?;
+	if eligibility != MarketDisposition::Applied {
+		return Ok(eligibility);
+	}
+	let time = normalized_time(input.fact.observed_at.as_deref())?.unwrap();
+	input.fact.observed_at = Some(time.clone());
+	let digest = input.digest()?;
+	// The SQL predicate pins world/market/kind before the common rank kernel.
+	let row=sqlx::query("SELECT h.observed_at::text,encode(h.digest,'hex') AS digest,h.payload_time IS NOT NULL AS retained,o.payload,o.system_address::text,o.support FROM edda_market.head h LEFT JOIN edda_market.observation o ON (o.world,o.market_id,o.kind,o.observed_at,o.digest)=(h.world,h.market_id,h.kind,h.payload_time,h.payload_digest) WHERE h.world=$1::edda_galaxy_v1.world AND h.market_id=$2 AND h.kind=$3")
+		.bind(world(input.key.world)).bind(input.key.market_id.to_string()).bind(input.kind).fetch_optional(&mut *db).await?;
+	let disposition = if input.kind == "commodity" {
+		let observation = MarketObservation {
+			key: input.key,
+			location: input.location,
+			snapshot: Fact {
+				value: serde_json::from_value(input.fact.value.clone())?,
+				observed_at: Some(time.clone()),
+				support: input.fact.support.clone(),
+			},
+		};
+		MarketHead::reconcile(load_head(db, input.key).await?, observation, clock)?.1
+	} else if let Some(row) = &row {
+		let at: String = row.try_get("observed_at")?;
+		let hash: String = row.try_get("digest")?;
+		ensure!(
+			normalized_time(Some(&at))?.as_deref() == Some(at.as_str()),
+			"noncanonical auxiliary head time"
+		);
+		if let Some(payload) = row.try_get::<Option<Value>, _>("payload")? {
+			let retained = Snapshot {
+				key: input.key,
+				kind: input.kind,
+				location: SystemKey {
+					world: input.key.world,
+					address: row.try_get::<String, _>("system_address")?.parse()?,
+				},
+				fact: Fact {
+					value: value_codec::payload(input.kind, payload, false)?,
+					observed_at: Some(at.clone()),
+					support: serde_json::from_value(row.try_get("support")?)?,
+				},
+			};
+			retained.fact.validate()?;
+			retained.bytes(false)?;
+			retained.bytes(true)?;
+			ensure!(
+				retained.digest()? == hash,
+				"auxiliary head payload hash mismatch"
+			);
+		}
+		match compare_observation_rank(Some(&at), &hash, Some(&time), &digest)? {
+			std::cmp::Ordering::Less => MarketDisposition::Older,
+			std::cmp::Ordering::Equal => {
+				if row.try_get::<bool, _>("retained")? {
+					MarketDisposition::Equivalent
+				} else {
+					MarketDisposition::EvictedReplay
+				}
+			}
+			std::cmp::Ordering::Greater => MarketDisposition::Applied,
+		}
+	} else {
+		MarketDisposition::Applied
+	};
+	if disposition == MarketDisposition::EvictedReplay {
+		return Ok(disposition);
+	}
+	if disposition == MarketDisposition::Older
+		&& row.as_ref().is_some_and(|r| !r.get::<bool, _>("retained"))
+	{
 		return Ok(disposition);
 	}
 	identity(db, input.key, clock).await?;
-	let time = normalized_time(input.snapshot.observed_at.as_deref())?.unwrap();
-	let digest = input.payload_digest()?;
-	// Older payloads are still historical observations unless the current marker
-	// was evicted; no old payload is allowed to rehydrate a market after eviction.
-	let head = head.unwrap();
-	if head.payload.is_none() {
-		return Ok(disposition);
-	}
-	let mut support = input.snapshot.support.clone();
-	let existing:Option<Value>=sqlx::query_scalar("SELECT support FROM edda_market.observation WHERE world=$1::edda_galaxy_v1.world AND market_id=$2 AND kind='commodity' AND observed_at=$3 AND digest=decode($4,'hex')").bind(world(input.key.world)).bind(input.key.market_id.to_string()).bind(&time).bind(&digest).fetch_optional(&mut *db).await?;
+	let existing:Option<Value>=sqlx::query_scalar("SELECT support FROM edda_market.observation WHERE world=$1::edda_galaxy_v1.world AND market_id=$2 AND kind=$3 AND observed_at=$4 AND digest=decode($5,'hex')")
+		.bind(world(input.key.world)).bind(input.key.market_id.to_string()).bind(input.kind).bind(&time).bind(&digest).fetch_optional(&mut *db).await?;
 	if let Some(existing) = existing {
-		support.extend(serde_json::from_value::<std::collections::BTreeSet<Support>>(existing)?);
+		input
+			.fact
+			.support
+			.extend(serde_json::from_value::<std::collections::BTreeSet<Support>>(existing)?);
 	}
-	let supported = Fact {
-		value: input.snapshot.value.clone(),
-		observed_at: Some(time.clone()),
-		support,
-	};
-	supported.validate()?;
-	let bytes = encoded_bytes(&supported, MARKET_MAX_SNAPSHOT_BYTES)?;
-	sqlx::query("INSERT INTO edda_market.observation VALUES($1::edda_galaxy_v1.world,$2,'commodity',$3,decode($4,'hex'),$5,$6,$7,$8) ON CONFLICT(world,market_id,kind,observed_at,digest) DO UPDATE SET support=excluded.support,canonical_bytes=excluded.canonical_bytes")
-		.bind(world(input.key.world)).bind(input.key.market_id.to_string()).bind(&time).bind(&digest).bind(input.location.address.to_string()).bind(serde_json::to_value(&supported.value)?).bind(bytes as i32).bind(serde_json::to_value(&supported.support)?).execute(&mut *db).await?;
-	for witness in &input.snapshot.support {
-		sqlx::query("INSERT INTO edda_market.receipt(source_digest,world,market_id,kind,observed_at,observation_digest,received_at) VALUES(decode($1,'hex'),$2::edda_galaxy_v1.world,$3,'commodity',$4,decode($5,'hex'),to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US')||'000Z') ON CONFLICT DO NOTHING")
-			.bind(&witness.record_sha256).bind(world(input.key.world)).bind(input.key.market_id.to_string()).bind(&time).bind(&digest).execute(&mut *db).await?;
+	input.fact.validate()?;
+	let bytes = input.bytes(false)?.max(input.bytes(true)?);
+	*write_bytes = write_bytes.checked_add(bytes).context("batch overflow")?;
+	ensure!(
+		*write_bytes <= MARKET_MAX_BATCH_BYTES,
+		"reconciled market batch exceeds 8 MiB"
+	);
+	let payload = value_codec::payload(input.kind, input.fact.value.clone(), true)?;
+	sqlx::query("INSERT INTO edda_market.observation VALUES($1::edda_galaxy_v1.world,$2,$3,$4,decode($5,'hex'),$6,$7,$8,$9) ON CONFLICT(world,market_id,kind,observed_at,digest) DO UPDATE SET support=excluded.support,canonical_bytes=excluded.canonical_bytes")
+		.bind(world(input.key.world)).bind(input.key.market_id.to_string()).bind(input.kind).bind(&time).bind(&digest).bind(input.location.address.to_string()).bind(payload).bind(bytes as i32).bind(serde_json::to_value(&input.fact.support)?).execute(&mut *db).await?;
+	receipts(db, &input, &time, &digest, clocks).await?;
+	if disposition == MarketDisposition::Applied {
+		sqlx::query("INSERT INTO edda_market.head(world,market_id,kind,observed_at,digest,payload_time,payload_digest) VALUES($1::edda_galaxy_v1.world,$2,$3,$4,decode($5,'hex'),$4,decode($5,'hex')) ON CONFLICT(world,market_id,kind) DO UPDATE SET observed_at=excluded.observed_at,digest=excluded.digest,payload_time=excluded.payload_time,payload_digest=excluded.payload_digest")
+			.bind(world(input.key.world)).bind(input.key.market_id.to_string()).bind(input.kind).bind(&time).bind(&digest).execute(&mut *db).await?;
 	}
-	sqlx::query("INSERT INTO edda_market.head(world,market_id,kind,observed_at,digest,payload_time,payload_digest) VALUES($1::edda_galaxy_v1.world,$2,'commodity',$3,decode($4,'hex'),$3,decode($4,'hex')) ON CONFLICT(world,market_id,kind) DO UPDATE SET observed_at=excluded.observed_at,digest=excluded.digest,payload_time=excluded.payload_time,payload_digest=excluded.payload_digest")
-		.bind(world(head.key.world)).bind(head.key.market_id.to_string()).bind(&head.observed_at).bind(&head.digest).execute(&mut *db).await?;
 	context(
 		db,
 		&MarketContext {
@@ -363,7 +489,7 @@ async fn commodity(
 			location: Some(Fact {
 				value: input.location,
 				observed_at: Some(time),
-				support: input.snapshot.support.clone(),
+				support: input.fact.support,
 			}),
 		},
 		clock,
@@ -371,23 +497,67 @@ async fn commodity(
 	.await?;
 	Ok(disposition)
 }
+fn physical_input(input: &CommerceObservation) -> Result<Value> {
+	let mut value = serde_json::to_value(input)?;
+	let kind = match input {
+		CommerceObservation::Commodity(_) => "commodity",
+		CommerceObservation::Auxiliary(aux) => auxiliary_kind(aux.kind),
+		CommerceObservation::Context(_) => return Ok(value),
+	};
+	let payload = &mut value["observation"]["snapshot"]["value"];
+	*payload = value_codec::payload(kind, payload.take(), true)?;
+	Ok(value)
+}
 
-/// Atomic bounded admission. Auxiliary observations defer until the lead freezes
-/// their digest/reducer interface; no alternate ranking implementation is used.
+/// Atomic bounded admission for all normalized snapshot kinds and context.
 pub async fn ingest(
 	db: &mut PgConnection,
 	inputs: &[CommerceObservation],
 	now: &str,
 	charges: &VerifiedCharges,
 ) -> Result<WriteReport> {
-	let mut bytes = 0usize;
+	ingest_with_receipts(db, inputs, now, charges, None).await
+}
+
+/// Receipt clocks are original evidence keyed by Support.record_sha256, never
+/// processing time or freshness. Replay preserves the earliest known clock.
+pub async fn ingest_with_receipts(
+	db: &mut PgConnection,
+	inputs: &[CommerceObservation],
+	now: &str,
+	charges: &VerifiedCharges,
+	clocks: Option<&BTreeMap<String, ReceiptClocks>>,
+) -> Result<WriteReport> {
+	let empty = BTreeMap::new();
+	let clocks = clocks.unwrap_or(&empty);
+	ensure!(clocks.len() <= 4096, "receipt clock count bound exceeded");
+	let receipt_bytes = encoded_bytes(clocks, MARKET_MAX_BATCH_BYTES)?;
+	for (digest, clocks) in clocks {
+		ensure!(
+			digest.len() == 64
+				&& digest
+					.bytes()
+					.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+			"invalid source receipt digest"
+		);
+		normalized_time(clocks.captured_at.as_deref())?;
+		normalized_time(clocks.received_at.as_deref())?;
+	}
+	let mut bytes = receipt_bytes;
+	let mut physical_bytes = receipt_bytes;
 	for input in inputs {
+		physical_bytes = physical_bytes
+			.checked_add(encoded_bytes(
+				&physical_input(input)?,
+				MARKET_MAX_SNAPSHOT_BYTES,
+			)?)
+			.context("batch overflow")?;
 		bytes = bytes
 			.checked_add(encoded_bytes(input, MARKET_MAX_SNAPSHOT_BYTES)?)
 			.context("batch overflow")?;
 	}
 	ensure!(
-		bytes <= MARKET_MAX_BATCH_BYTES,
+		bytes <= MARKET_MAX_BATCH_BYTES && physical_bytes <= MARKET_MAX_BATCH_BYTES,
 		"market batch exceeds 8 MiB"
 	);
 	ensure!(
@@ -398,16 +568,58 @@ pub async fn ingest(
 	let mut tx = db.begin().await?;
 	let clock = lock_clock(&mut tx, now, charges).await?;
 	let mut dispositions = Vec::new();
+	let mut write_bytes = receipt_bytes;
 	for input in inputs {
 		match input {
-			CommerceObservation::Commodity(input) => {
-				dispositions.push(commodity(&mut tx, input, &clock).await?)
-			}
+			CommerceObservation::Commodity(input) => dispositions.push(
+				snapshot(
+					&mut tx,
+					Snapshot {
+						key: input.key,
+						kind: "commodity",
+						location: input.location,
+						fact: Fact {
+							value: serde_json::to_value(&input.snapshot.value)?,
+							observed_at: input.snapshot.observed_at.clone(),
+							support: input.snapshot.support.clone(),
+						},
+					},
+					&clock,
+					clocks,
+					&mut write_bytes,
+				)
+				.await?,
+			),
 			CommerceObservation::Context(input) => {
+				write_bytes = write_bytes
+					.checked_add(encoded_bytes(input, MARKET_MAX_SNAPSHOT_BYTES)?)
+					.context("batch overflow")?;
+				ensure!(
+					write_bytes <= MARKET_MAX_BATCH_BYTES,
+					"reconciled market batch exceeds 8 MiB"
+				);
 				context(&mut tx, input, &clock).await?;
 			}
-			CommerceObservation::Auxiliary(_) => {
-				anyhow::bail!("auxiliary head digest/reducer requires lead contract decision")
+			CommerceObservation::Auxiliary(input) => {
+				ensure!(
+					!input.snapshot.value.is_null(),
+					"missing/null auxiliary payload; defer source observation"
+				);
+				dispositions.push(
+					snapshot(
+						&mut tx,
+						Snapshot {
+							key: input.key,
+							kind: auxiliary_kind(input.kind),
+							location: input.location,
+							fact: input.snapshot.clone(),
+						},
+						&clock,
+						clocks,
+						&mut write_bytes,
+					)
+					.await?,
+				);
 			}
 		}
 	}
@@ -445,6 +657,8 @@ async fn evict(db: &mut PgConnection, key: MarketKey) -> Result<()> {
 /// Expire markers only after persisting the clock floor. Eviction target is an
 /// explicit retained canonical-payload target, never a claim of reclaimed blocks.
 /// Physical over-budget states refuse admission and require operator reclamation.
+/// At most 4096 market evictions per call; repeat when payload_target_reached is false.
+/// Cleanup selectors describe committed payload removals, never filesystem actions.
 pub async fn maintain(
 	db: &mut PgConnection,
 	now: &str,
@@ -455,6 +669,10 @@ pub async fn maintain(
 	let mut tx = db.begin().await?;
 	let clock = lock_clock(&mut tx, now, charges).await?;
 	let deadline = cutoff(&clock)?;
+	let mut cleanup = vec![FileCleanup {
+		market: None,
+		observed_through: deadline.clone(),
+	}];
 	let expired_heads = sqlx::query(
 		"DELETE FROM edda_market.head WHERE observed_at COLLATE \"C\"<=$1 COLLATE \"C\"",
 	)
@@ -469,7 +687,7 @@ pub async fn maintain(
 	.execute(&mut *tx)
 	.await?;
 	// Bound orphaned names/positions/access, including context-only markets.
-	let stale:Vec<(String,String)>=sqlx::query_as("SELECT a.world::text,a.market_id::text FROM edda_market.access a WHERE a.last_access COLLATE \"C\"<=$1 COLLATE \"C\" AND NOT EXISTS(SELECT 1 FROM edda_market.head h WHERE (h.world,h.market_id)=(a.world,a.market_id))").bind(&deadline).fetch_all(&mut *tx).await?;
+	let stale:Vec<(String,String)>=sqlx::query_as("SELECT a.world::text,a.market_id::text FROM edda_market.access a WHERE a.last_access COLLATE \"C\"<=$1 COLLATE \"C\" AND NOT EXISTS(SELECT 1 FROM edda_market.head h WHERE (h.world,h.market_id)=(a.world,a.market_id)) AND NOT EXISTS(SELECT 1 FROM edda_market.position p WHERE (p.world,p.market_id)=(a.world,a.market_id) AND p.observed_at COLLATE \"C\">$1 COLLATE \"C\")").bind(&deadline).fetch_all(&mut *tx).await?;
 	for (w, id) in stale {
 		for table in ["position", "station_context", "access", "identity"] {
 			sqlx::query(&format!(
@@ -482,24 +700,29 @@ pub async fn maintain(
 		}
 	}
 	let mut evicted_markets = 0;
-	loop {
+	let mut payload_target_reached = false;
+	while evicted_markets < 4096 {
 		let retained: i64 = sqlx::query_scalar(
 			"SELECT coalesce(sum(canonical_bytes),0)::bigint FROM edda_market.observation",
 		)
 		.fetch_one(&mut *tx)
 		.await?;
 		if retained as u64 <= retained_payload_target {
+			payload_target_reached = true;
 			break;
 		}
 		let row=sqlx::query("SELECT a.world::text,a.market_id::text FROM edda_market.access a WHERE EXISTS(SELECT 1 FROM edda_market.observation o WHERE (o.world,o.market_id)=(a.world,a.market_id)) ORDER BY a.last_access COLLATE \"C\",a.world,a.market_id LIMIT 1").fetch_one(&mut *tx).await?;
-		evict(
-			&mut tx,
-			MarketKey {
-				world: serde_json::from_value(Value::String(row.try_get("world")?))?,
-				market_id: row.try_get::<String, _>("market_id")?.parse()?,
-			},
-		)
-		.await?;
+		let key = MarketKey {
+			world: serde_json::from_value(Value::String(row.try_get("world")?))?,
+			market_id: row.try_get::<String, _>("market_id")?.parse()?,
+		};
+		evict(&mut tx, key).await?;
+		cleanup.push(FileCleanup {
+			market: Some(key),
+			observed_through: clock.high_water.clone(),
+		});
+		encoded_bytes(&cleanup, 2 * 1024 * 1024)?;
+		allocation(&mut tx, charges).await?;
 		evicted_markets += 1;
 	}
 	sqlx::raw_sql("SET CONSTRAINTS ALL IMMEDIATE")
@@ -510,6 +733,8 @@ pub async fn maintain(
 	Ok(MaintenanceReport {
 		expired_heads,
 		evicted_markets,
+		cleanup,
+		payload_target_reached,
 		allocation,
 	})
 }
@@ -572,7 +797,10 @@ pub async fn query(
 			station_name: row.try_get("station_name")?,
 			observed_at: row.try_get("observed_at")?,
 			distance_ly: row.try_get("distance")?,
-			values: serde_json::from_value(row.try_get("values")?)?,
+			values: serde_json::from_value(value_codec::commodity_values(
+				row.try_get("values")?,
+				false,
+			)?)?,
 		});
 	}
 	allocation(&mut tx, charges).await?;
@@ -580,7 +808,7 @@ pub async fn query(
 	Ok(result)
 }
 
-/// Bounded page of retained commodity history with the coarse gaps and cutoff.
+/// Bounded page of retained commodity and auxiliary history with the coarse gaps and cutoff.
 /// No fallback is ever performed from this report into the commodity resolver.
 pub async fn history(db: &mut PgConnection, key: MarketKey, limit: u32) -> Result<HistoryReport> {
 	ensure!(limit <= 256, "history page bound exceeded");
@@ -592,26 +820,63 @@ pub async fn history(db: &mut PgConnection, key: MarketKey, limit: u32) -> Resul
 	let age_cutoff = sqlx::query_scalar("SELECT edda_market.age_cutoff()")
 		.fetch_one(&mut *tx)
 		.await?;
-	let rows=sqlx::query("SELECT observed_at::text,system_address::text,payload,support FROM edda_market.retained_history WHERE world=$1::edda_galaxy_v1.world AND market_id=$2 AND kind='commodity' ORDER BY observed_at COLLATE \"C\" DESC,digest DESC LIMIT $3").bind(world(key.world)).bind(key.market_id.to_string()).bind(limit as i64).fetch_all(&mut *tx).await?;
+	let rows=sqlx::query("SELECT kind,observed_at::text,system_address::text,payload,support,encode(digest,'hex') AS digest FROM edda_market.retained_history WHERE world=$1::edda_galaxy_v1.world AND market_id=$2 ORDER BY observed_at COLLATE \"C\" DESC,digest DESC LIMIT $3").bind(world(key.world)).bind(key.market_id.to_string()).bind(limit as i64).fetch_all(&mut *tx).await?;
 	let mut observations = Vec::new();
+	let mut auxiliary = Vec::new();
 	for row in rows {
-		observations.push(MarketObservation {
-			key,
-			location: SystemKey {
-				world: key.world,
-				address: row.try_get::<String, _>("system_address")?.parse()?,
-			},
-			snapshot: Fact {
-				value: serde_json::from_value(row.try_get("payload")?)?,
-				observed_at: Some(row.try_get("observed_at")?),
-				support: serde_json::from_value(row.try_get("support")?)?,
-			},
-		});
+		let kind: String = row.try_get("kind")?;
+		let location = SystemKey {
+			world: key.world,
+			address: row.try_get::<String, _>("system_address")?.parse()?,
+		};
+		let fact = Fact {
+			value: value_codec::payload(&kind, row.try_get("payload")?, false)?,
+			observed_at: Some(row.try_get("observed_at")?),
+			support: serde_json::from_value(row.try_get("support")?)?,
+		};
+		fact.validate()?;
+		ensure!(
+			semantic_hash(&(location, &fact.value))? == row.try_get::<String, _>("digest")?,
+			"market history payload hash mismatch"
+		);
+		if kind == "commodity" {
+			observations.push(MarketObservation {
+				key,
+				location,
+				snapshot: Fact {
+					value: serde_json::from_value(fact.value)?,
+					observed_at: fact.observed_at,
+					support: fact.support,
+				},
+			});
+		} else {
+			auxiliary.push(AuxiliaryMarketObservation {
+				key,
+				location,
+				kind: match kind.as_str() {
+					"shipyard" => AuxiliaryMarketKind::Shipyard,
+					"outfitting" => AuxiliaryMarketKind::Outfitting,
+					_ => anyhow::bail!("invalid auxiliary kind"),
+				},
+				snapshot: fact,
+			});
+		}
 	}
-	let gaps=sqlx::query_as("SELECT gap_first::text,gap_last::text FROM edda_market.head WHERE world=$1::edda_galaxy_v1.world AND market_id=$2 AND kind='commodity' AND gap_first IS NOT NULL").bind(world(key.world)).bind(key.market_id.to_string()).fetch_all(&mut *tx).await?;
+	let gap_rows=sqlx::query("SELECT kind,gap_first::text,gap_last::text FROM edda_market.head WHERE world=$1::edda_galaxy_v1.world AND market_id=$2 AND gap_first IS NOT NULL").bind(world(key.world)).bind(key.market_id.to_string()).fetch_all(&mut *tx).await?;
+	let gaps = gap_rows
+		.into_iter()
+		.map(|r| {
+			Ok(HistoryGap {
+				kind: r.try_get("kind")?,
+				first: r.try_get("gap_first")?,
+				last: r.try_get("gap_last")?,
+			})
+		})
+		.collect::<Result<Vec<_>>>()?;
 	tx.commit().await?;
 	Ok(HistoryReport {
 		observations,
+		auxiliary,
 		gaps,
 		age_cutoff,
 		complete: false,

@@ -724,7 +724,7 @@ Transport/file lifecycle wiring remains outstanding.
 | Import checkpoints/duplicates/EOF | P5/P6 engine: seven resume boundaries, lost UNLOGGED scratch, all-witness gate, terminal repair, CRC/JSON/EOF refusal | Bounded engine demonstrated; real throughput and regional acceptance unverified |
 | One market lifecycle | M1/M2/M3 head/zero/empty/replay/age/auxiliary proofs | Backend/adapters demonstrated; transport/files pending |
 | Commander commodity entry point | Existing Rust façade and in-process HTTP | HTTP demonstrated; combined MCP equivalence pending |
-| Retained facts/unchanged EDDN admission | Overlay reads/inspector regression | Bounded reads demonstrated; conversion/catch-up pending |
+| Retained facts/unchanged EDDN admission | Verified read/field bridge; non-commerce mapper and guarded island round trips; source resume/split regressions | Bounded mapping/storage demonstrated; independent review, version-bound progress, commerce and catch-up remain pending |
 | Migration/drift/grants | Fault/shape and restricted query/source-role proofs; R11/R19/R20 security refusals | Fixtures demonstrated; no live grant provisioning or cutover |
 | Backup/restore/rollback after new writes | Design and historical inventory | Implementation unverified |
 | Full-source accounting/uniqueness | Verified read-only EOF/SHA/CRC:203,339,502 scanned,42,958,727 selected records | One pass complete; uniqueness remains unverified; no SQL ingestion |
@@ -1407,3 +1407,43 @@ PostgreSQL/build/Clippy/fmt remain lead evidence; independent compilation-to-com
 binding was not established. No runtime consumer changed. This permits lead work
 against the bridge; full canonical mappings/commerce/relationships still need their
 executable fixtures before delegated converter work or operational use.
+
+Lead added the next compiled non-commerce legacy mapper and LEGACY-MAPPINGS.md.
+It maps retained field stamps into the existing canonical types, preserves raw
+identity/clock/unknown fields in focused extensions, normalizes materials with
+separate spelling evidence, merges explicit body aliases and preserves original
+parent lineage with unknown relationship time. A private immutable Ready packet
+couples the canonical input and old reference. Recognized commerce defers the
+whole record with that reference; no payload is hidden or silently discarded,
+and no conversion marker advances. This temporary boundary still blocks final
+commercial conversion/cutover acceptance.
+
+The first storage attempt correctly demonstrated ordinary source admission does
+not admit new outside-region details. Lead retained that behavior and added a
+separate guarded, test-only retained admission. Existing production writers keep the Region18 admission policy, including
+retention of existing members; the conversion guard requires the old reference/exclusion, MARKET,
+repeatable snapshot and no earlier directory/root lock. The fixture acquires old
+session exclusion before BEGIN, so reference checks use a fresh snapshot. No source
+selection, EDDN scope, schema or grants changed. Initial regional-path failure is
+retained as diagnostic evidence, not a matched red/green production bug claim.
+
+S7's read-only migration intake confirms conversion_progress lacks a contract
+binding. Lead accepts a nullable checked32-byte per-row digest via a future additive
+0041, with strict current fingerprint/reference/membership skip eligibility. NULL
+or incompatible rows cannot skip. Registration must apply39→40→41 sequentially,
+preserve old checksums/shapes, audit the exact41 delta, explicitly retain40/41 source
+coverage compatibility and keep legacy-presence semantics separate. Source-import
+credentials remain denied raw legacy access/progress mutation. The descriptor,
+registration, wait/snapshot proof and operational wrapper remain gated; this proof
+intentionally writes no conversion_progress row and claims no completed conversion.
+
+Four mapper pure tests pass. The actual old-store→bridge→mapper→packed/unpacked
+proof passes in0.75s with42,057,728 sampled allocated bytes, including rollback,
+independent field times, first-read equality, unchanged old authority, newer overlay
+and canonical winners, regional admission and retained guard refusals. Exact source
+resume and the existing1,025-member split proof also pass after the admission
+refactor; the latter takes77.54s with115,253,248 sampled bytes. Strict galaxy/source
+Clippy and formatting pass. Initial fixture ID-string assumption and map/slice
+syntax mistakes were corrected to match the numeric-only legacy parser; initial
+test-only clone lint remains retained. No full-suite or real-data capacity claim.
+All20 source/base/stage fingerprint inputs remain unchanged; no source scan ran.

@@ -1,0 +1,13 @@
+Command: cargo test --offline -p edda-galaxy --lib tiered::legacy_adapter::tests:: -- --skip retained_adapter_roundtrips_without_refreshing_fields_or_losing_newer_facts
+Build: isolated lead target/build outputs
+   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.15s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/8f1b8c918943a636/out/edda_galaxy-8f1b8c918943a636)
+
+running 4 tests
+test tiered::legacy_adapter::tests::recognized_legacy_commerce_defers_whole_record_without_conversion ... ok
+test tiered::legacy_adapter::tests::legacy_mapper_refuses_normalization_collisions_and_unsupported_evidence ... ok
+test tiered::legacy_adapter::tests::typed_legacy_fields_aliases_extensions_and_unknown_relationship_times ... ok
+test tiered::legacy_adapter::tests::retained_member_order_does_not_change_alias_values_or_membership_witnesses ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 62 filtered out; finished in 0.01s

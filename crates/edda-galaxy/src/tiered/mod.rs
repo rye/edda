@@ -48,3 +48,6 @@ pub(crate) async fn enabled(db: &mut PgConnection) -> Result<bool> {
 }
 
 mod coverage;
+
+#[cfg(test)]
+mod legacy_adapter;

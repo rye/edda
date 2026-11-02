@@ -115,7 +115,8 @@ facts. Retained islands bypass fresh region18 selection and get their separate
 presence flag, not fabricated dump coverage counts. Final quiescence/replay/restart
 is an operator procedure, never an automatic server action.
 
-The full adapter still needs executable relationship and commerce contracts:
+The read gate originally left these dependent contracts open. LEGACY-MAPPINGS.md
+now freezes the first non-commerce relationship mapping; commerce remains open:
 
 - Reuse alias reconciliation, material spelling evidence and exact numeric codecs.
   Containers lack observation clocks, so structural parent evidence must explicitly
@@ -133,3 +134,8 @@ The full adapter still needs executable relationship and commerce contracts:
   recovery, grants, backup and capacity before any operational conversion.
 
 These are lead-owned technical contracts, not unresolved user budget/scope choices.
+
+The subsequent bounded non-commerce mapping and guarded storage contract is in
+LEGACY-MAPPINGS.md. It adds typed mappings and explicit untimed relationships,
+while commercial records still defer without progress. This does not close the
+durable conversion-binding/registration or operational converter gate.

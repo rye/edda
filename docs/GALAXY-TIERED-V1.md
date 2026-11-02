@@ -1598,3 +1598,10 @@ compilation/PG/Clippy/fmt; their retained results remain lead evidence and binar
 identity is not compiler-to-commit attestation. No location/promotion or fullcommerce
 release follows. S9may now implement the bounded measurement, not claim its future
 results accepted. Actual retained report measurement and capacity remain unverified.
+
+S9 merge escalation resolved by lead: use exact dispatchd86fb050 versions of
+coverage_io.rs and coverage_io_tests.rs for substantive add/add conflicts with the
+worker's old S6 versions. These already implement reviewed40/41 support and named
+conversion-progress inserts; the older40-only behavior is not retained. Worker
+keeps its focused history and the verified saved old wiring patch. No new coverage
+policy, schema or implementation assumption is introduced by this resolution.

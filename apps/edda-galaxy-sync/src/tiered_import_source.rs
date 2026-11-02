@@ -13,6 +13,7 @@ pub(super) mod preflight_reuse {
 		file: File,
 		spec: SourceSpec,
 		cancel: Cancel,
+		stop: Cancel,
 		sender: tokio::sync::mpsc::Sender<SourceRecord>,
 	) -> Result<StreamProof> {
 		let SourceSpec {
@@ -34,6 +35,7 @@ pub(super) mod preflight_reuse {
 		let mut checked = CancelRead {
 			inner: &mut decoded,
 			cancel: cancel.clone(),
+			stop,
 		};
 		let mut totals = Totals::default();
 		let count = parser::array_with_metadata(
@@ -79,10 +81,11 @@ struct SourceSpec {
 struct CancelRead<R> {
 	inner: R,
 	cancel: Cancel,
+	stop: Cancel,
 }
 impl<R: Read> Read for CancelRead<R> {
 	fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-		if self.cancel.check().is_err() {
+		if self.cancel.check().is_err() || self.stop.check().is_err() {
 			return Err(std::io::Error::other("source cancelled"));
 		}
 		self.inner.read(buf)
@@ -143,16 +146,18 @@ impl Reader {
 			length: report.length,
 			record_bound: report.record_bound,
 		};
-		let worker_cancel = cancel.clone();
+		let worker_cancel = cancel;
+		let stop = Cancel::default();
+		let worker_stop = stop.clone();
 		let task = tokio::task::spawn_blocking(move || {
-			preflight_reuse::traverse(file, spec, worker_cancel, sender)
+			preflight_reuse::traverse(file, spec, worker_cancel, worker_stop, sender)
 		});
 		Self {
 			receiver,
 			task: Some(task),
 			proof: None,
 			completed: false,
-			cancel,
+			cancel: stop,
 		}
 	}
 	pub async fn verify(&mut self) -> Result<&StreamProof> {

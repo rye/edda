@@ -68,8 +68,9 @@ async fn main() -> anyhow::Result<()> {
 		batch_bytes: a.batch_bytes,
 		replace_scratch_lease: a.replace_scratch_lease,
 	};
-	let result = tiered_import::run(config, cancel).await;
+	let result = tiered_import::run(config, cancel.clone()).await;
 	handler.abort();
+	cancel.check()?;
 	println!("{}", serde_json::to_string(&result?)?);
 	Ok(())
 }

@@ -61,6 +61,9 @@ pub struct Hooks {
 	pub fail_before_commit: bool,
 	pub fail_after_commit: bool,
 	pub fail_after_eof_commit: bool,
+	pub cancel_before_eof_commit: bool,
+	pub cancel_after_eof_commit: bool,
+	pub cancel_terminal_publication: bool,
 	pub pause_before_commit: Option<tokio::sync::mpsc::Sender<()>>,
 }
 #[derive(Serialize)]
@@ -200,6 +203,7 @@ struct Run<'a> {
 	hash: &'a str,
 	files: &'a checkpoint::Files,
 	hooks: &'a Hooks,
+	cancel: &'a Cancel,
 }
 
 async fn apply_batch(
@@ -273,7 +277,9 @@ async fn apply_batch(
 	if hooks.fail_before_commit {
 		anyhow::bail!("synthetic interruption before outer commit");
 	}
+	run.cancel.check()?;
 	tx.commit().await?;
+	run.cancel.check()?;
 	Ok(next)
 }
 async fn flush(
@@ -296,7 +302,9 @@ async fn flush(
 	if hooks.fail_after_commit {
 		anyhow::bail!("synthetic interruption after DB commit before file checkpoint");
 	}
+	run.cancel.check()?;
 	files.publish(binding, progress)?;
+	run.cancel.check()?;
 	Ok(())
 }
 async fn body(db: &mut PgConnection, run: &Run<'_>, cancel: Cancel) -> Result<Receipt> {
@@ -346,18 +354,29 @@ async fn body(db: &mut PgConnection, run: &Run<'_>, cancel: Cancel) -> Result<Re
 			let mut tx = db.begin().await?;
 			recovery::tripwire(&mut tx).await?;
 			markets::ingest_tx(&mut tx, &[], &clock, &ledger, None).await?;
+			cancel.check()?;
 			progress.accounting.parser_eof = true;
 			progress.accounting.decompressor_eof = true;
 			recovery::save(&mut tx, hash, &progress).await?;
 			recovery::tripwire(&mut tx).await?;
 			report.check(file, &config.source)?;
+			if run.hooks.cancel_before_eof_commit {
+				cancel.cancel();
+			}
+			cancel.check()?;
 			tx.commit().await?;
+			if run.hooks.cancel_after_eof_commit {
+				cancel.cancel();
+			}
+			cancel.check()?;
 			if run.hooks.fail_after_eof_commit {
 				anyhow::bail!(
 					"synthetic interruption after final DB commit before receipt publication"
 				);
 			}
+			cancel.check()?;
 			files.publish(binding, &progress)?;
+			cancel.check()?;
 			Ok(Receipt {
 				binding_hash: hash.into(),
 				already_terminal: false,
@@ -529,7 +548,12 @@ pub async fn execute(
 		if progress.accounting.parser_eof && progress.accounting.decompressor_eof {
 			report.verify_terminal(&progress.accounting)?;
 			admission_probe(db, &config.ledger).await?;
+			if hooks.cancel_terminal_publication {
+				cancel.cancel();
+			}
+			cancel.check()?;
 			files.publish(&binding, &progress)?;
+			cancel.check()?;
 			return Ok(Receipt {
 				binding_hash: hash.clone(),
 				already_terminal: true,
@@ -547,8 +571,9 @@ pub async fn execute(
 			hash: &hash,
 			files: &files,
 			hooks,
+			cancel: &cancel,
 		};
-		body(db, &run, cancel).await
+		body(db, &run, cancel.clone()).await
 	}
 	.await;
 	let unlock = sqlx::query("SELECT pg_advisory_unlock($1)")
@@ -563,15 +588,45 @@ pub async fn execute(
 		}
 	}
 }
+// This boundary owns the connection: dropping a borrowed SQL future alone
+// leaves its blocked query on the socket. Never run unlock/rollback SQL behind
+// that query on cancellation, or return the connection to a pool.
+async fn execute_owned(
+	mut db: PgConnection,
+	config: &Config,
+	cancel: Cancel,
+	hooks: &Hooks,
+) -> Result<Receipt> {
+	let result = tokio::select! {
+		biased;
+		_ = wait_cancel(&cancel) => Err(anyhow::anyhow!("source engine cancelled")),
+		r = async {
+			cancel.check()?;
+			sqlx::raw_sql("SET log_min_messages='panic'; SET log_min_error_statement='panic'; SET log_error_verbosity='terse'")
+				.execute(&mut db).await?;
+			execute(&mut db, config, cancel.clone(), hooks).await
+		} => r,
+	};
+	// A commit may already have won the race. Its durable DB progress stays
+	// authoritative; refuse success/file publication rather than undoing it.
+	let result = cancel.check().and(result);
+	let closed = db.close_hard().await;
+	match result {
+		Err(error) => Err(error),
+		Ok(receipt) => {
+			closed?;
+			cancel.check()?;
+			Ok(receipt)
+		}
+	}
+}
 pub async fn run(config: Config, cancel: Cancel) -> Result<Receipt> {
-	// Dedicated connection never enters a pool, including cancellation/drop paths.
-	let mut db = PgConnection::connect(&config.database_url).await?;
-	sqlx::raw_sql("SET log_min_messages='panic'; SET log_min_error_statement='panic'; SET log_error_verbosity='terse'")
-		.execute(&mut db)
-		.await?;
-	let result = execute(&mut db, &config, cancel, &Hooks::default()).await;
-	db.close().await?;
-	result
+	let db = tokio::select! {
+		biased;
+		_ = wait_cancel(&cancel) => anyhow::bail!("source engine cancelled"),
+		r = PgConnection::connect(&config.database_url) => r?,
+	};
+	execute_owned(db, &config, cancel, &Hooks::default()).await
 }
 #[cfg(test)]
 #[path = "tiered_import_tests.rs"]

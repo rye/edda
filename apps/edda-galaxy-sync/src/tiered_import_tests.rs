@@ -952,3 +952,241 @@ fn checkpoint_links_refuse_before_payload_decoding() -> Result<()> {
 	);
 	Ok(())
 }
+
+#[tokio::test]
+#[ignore = "exact P6 CLI-token proof; generated <=64 records/2 MiB; one owned PG <=256 MiB/240 seconds"]
+async fn source_engine_token_cancellation() -> Result<()> {
+	tokio::time::timeout(Duration::from_secs(240), token_proof()).await??;
+	Ok(())
+}
+async fn token_proof() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
+	let result = tokio::select! {r=token_body(&pg,&monitor)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
+	println!(
+		"{}",
+		json!({"proof":"P6_token","cluster":monitor.summary()})
+	);
+	drop(monitor);
+	pg.stop().await?;
+	result
+}
+async fn token_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Result<()> {
+	let (database, mut db) = fresh_db(pg).await?;
+	let raw = records();
+	let (_root, mut config) = fixture(&raw)?;
+	ledger(pg, &config).await?;
+	execute(
+		&mut db,
+		&config,
+		Cancel::default(),
+		&Hooks {
+			stop_after: Some(3),
+			..Default::default()
+		},
+	)
+	.await?;
+	let prior = stored(&mut db).await?;
+	let counts = canonical_counts(&mut db).await?;
+	let file = config.checkpoint_dir.join("source-run.json");
+	let prior_file = std::fs::read(&file)?;
+	config.batch_records = 64;
+	let ordinary = Cancel::default();
+	let error = execute_owned(
+		database.connect().await?,
+		&config,
+		ordinary.clone(),
+		&Hooks {
+			fail_before_commit: true,
+			..Default::default()
+		},
+	)
+	.await
+	.err()
+	.context("synthetic rollback did not fail")?;
+	ensure!(
+		error
+			.to_string()
+			.contains("synthetic interruption before outer commit")
+			&& ordinary.check().is_ok(),
+		"reader cleanup mislabeled an ordinary SQL/engine failure as CLI cancellation"
+	);
+	ensure!(
+		stored(&mut db).await? == prior && canonical_counts(&mut db).await? == counts,
+		"ordinary failure escaped rollback"
+	);
+	let mut blocker = database.connect().await?;
+	let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+		.fetch_one(&mut blocker)
+		.await?;
+	let mut held = blocker.begin().await?;
+	sqlx::query("SELECT pg_advisory_xact_lock($1)")
+		.bind(MARKET_ADVISORY_LOCK)
+		.execute(&mut *held)
+		.await?;
+	let mut writer = database.connect().await?;
+	sqlx::query("SET lock_timeout=0")
+		.execute(&mut writer)
+		.await?;
+	let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+		.fetch_one(&mut writer)
+		.await?;
+	let token = Cancel::default();
+	let child_token = token.clone();
+	let owned_config = config.clone();
+	tokio::task::LocalSet::new()
+		.run_until(async {
+			let mut actor = tokio::task::spawn_local(async move {
+				execute_owned(writer, &owned_config, child_token, &Hooks::default()).await
+			});
+			tokio::time::timeout(Duration::from_secs(10), async {
+				loop {
+					let blocked: bool = sqlx::query_scalar("SELECT $2=ANY(pg_blocking_pids($1))")
+						.bind(pid)
+						.bind(blocker_pid)
+						.fetch_one(&mut db)
+						.await?;
+					if blocked {
+						break;
+					}
+					tokio::time::sleep(Duration::from_millis(10)).await;
+				}
+				Ok::<_, anyhow::Error>(())
+			})
+			.await??;
+			token.cancel();
+			let result = tokio::time::timeout(Duration::from_secs(2), &mut actor).await;
+			if result.is_err() {
+				actor.abort();
+				let _ = actor.await;
+				anyhow::bail!(
+					"CLI token failed to interrupt blocked MARKET SQL within 2 seconds while lock remained held"
+				);
+			}
+			let error = result
+				.unwrap()?
+				.err()
+				.context("cancelled invocation returned terminal success")?;
+			ensure!(
+				error.to_string().contains("cancelled"),
+				"not a cancellation error: {error}"
+			);
+			ensure!(
+				stored(&mut db).await? == prior
+					&& canonical_counts(&mut db).await? == counts
+					&& std::fs::read(&file)? == prior_file,
+				"blocked cancelled batch published progress/data/file"
+			);
+			let witnesses: i64 =
+				sqlx::query_scalar("SELECT count(*) FROM edda_galaxy_v1.import_deferred")
+					.fetch_one(&mut db)
+					.await?;
+			ensure!(witnesses == 0, "cancelled witnesses escaped");
+			Ok::<_, anyhow::Error>(())
+		})
+		.await?;
+	held.rollback().await?;
+	// Wait for the owned disconnected backend to release session exclusion.
+	tokio::time::timeout(Duration::from_secs(5), async {
+		sqlx::query("SELECT pg_advisory_lock($1)")
+			.bind(ip::IMPORT_ADVISORY_LOCK)
+			.execute(&mut db)
+			.await?;
+		sqlx::query("SELECT pg_advisory_unlock($1)")
+			.bind(ip::IMPORT_ADVISORY_LOCK)
+			.execute(&mut db)
+			.await?;
+		Ok::<_, anyhow::Error>(())
+	})
+	.await??;
+	let done = execute_owned(
+		database.connect().await?,
+		&config,
+		Cancel::default(),
+		&Hooks::default(),
+	)
+	.await?;
+	verify_final(&mut db, &done, &raw).await?;
+	// Deterministic boundaries use the identical token used by the CLI. Before
+	// EOF commit cancellation rolls it back; after commit DB is authoritative.
+	for after_commit in [false, true] {
+		let (database, mut db) = fresh_db(pg).await?;
+		let raw = records();
+		let (root, mut config) = fixture(&raw)?;
+		ledger(pg, &config).await?;
+		let token = Cancel::default();
+		let hooks = Hooks {
+			cancel_before_eof_commit: !after_commit,
+			cancel_after_eof_commit: after_commit,
+			..Default::default()
+		};
+		let error = execute_owned(database.connect().await?, &config, token, &hooks)
+			.await
+			.err()
+			.context("EOF cancellation returned success")?;
+		ensure!(
+			error.to_string().contains("cancelled"),
+			"EOF refusal was not cancellation"
+		);
+		let progress = stored(&mut db).await?;
+		ensure!(
+			progress.accounting.scanned_records == 8
+				&& progress.accounting.parser_eof == after_commit
+				&& progress.accounting.decompressor_eof == after_commit,
+			"EOF cancellation changed commit authority"
+		);
+		let file = config.checkpoint_dir.join("source-run.json");
+		let prior_file = std::fs::read(&file)?;
+		let checkpoint: checkpoint::Checkpoint = serde_json::from_slice(&prior_file)?;
+		ensure!(
+			!checkpoint.progress.accounting.parser_eof,
+			"cancelled EOF receipt published"
+		);
+		if after_commit {
+			config.source = root.path().join("must-not-read-source");
+			std::fs::create_dir(&config.source)?;
+			let clock: Value = sqlx::query_scalar("SELECT to_jsonb(c) FROM edda_market.control c")
+				.fetch_one(&mut db)
+				.await?;
+			let error = execute_owned(
+				database.connect().await?,
+				&config,
+				Cancel::default(),
+				&Hooks {
+					cancel_terminal_publication: true,
+					..Default::default()
+				},
+			)
+			.await
+			.err()
+			.context("terminal token cancellation returned success")?;
+			ensure!(
+				error.to_string().contains("cancelled")
+					&& std::fs::read(&file)? == prior_file
+					&& stored(&mut db).await? == progress,
+				"terminal cancellation mutated progress or file"
+			);
+			let after: Value = sqlx::query_scalar("SELECT to_jsonb(c) FROM edda_market.control c")
+				.fetch_one(&mut db)
+				.await?;
+			ensure!(clock == after, "terminal cancellation changed clock");
+		}
+		let done = execute_owned(
+			database.connect().await?,
+			&config,
+			Cancel::default(),
+			&Hooks::default(),
+		)
+		.await?;
+		verify_final(&mut db, &done, &raw).await?;
+		ensure!(
+			done.already_terminal == after_commit,
+			"wrong cancellation recovery path"
+		);
+		monitor.check()?;
+		pg.assert_storage_bound()?;
+	}
+	monitor.check()?;
+	pg.assert_storage_bound()?;
+	Ok(())
+}

@@ -1534,3 +1534,20 @@ integration. Initial restored-membership expectation failure is a fixture diagno
 not a production red/green claim. Independent integrated lifecycle review is next.
 No operational converter, full commerce, coherent backup, capacity/cutover, live
 load/activation or source retirement acceptance is claimed.
+
+R31 scoped PASS at4d043209c78e3bd4872121893477f829cd1b1ffa approves the
+integrated test-only retained lifecycle. Reviewer compared ancestry/worker/cherry-
+pick/frozen sources, verified4source/20fingerprint/5historicalmigration/3leadlog/
+10workerwrapper+raw/wiring/twobinary hashes, and ran two exact prebuilt pure tests
+successfully. Dispatch-to-review diff check passed and checkout stayed clean.
+Independent compilation/PG execution were not performed; the two integrated SQL
+transcripts and snapshot control/Clippy/fmt remain inspected lead/worker evidence.
+The composition can support later operator-command work after remaining contracts;
+no real conversion, activation, normalization or full capacity acceptance follows.
+
+Next authority reuse audit targets the actual edda_commander::OnlineArchive verified
+processed-page/tick ports already used by SQL API construction secondary state,
+and the legacy API's existing raw archive index. The optional edda-private-journal
+mirror is not assumed to be the active application authority. Any new candidate
+index must bind the existing authority/generation/fence and account its retained
+market metadata; source facts never enter a redundant unaudited mirror by default.

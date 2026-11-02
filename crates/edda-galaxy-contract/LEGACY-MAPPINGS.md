@@ -4,7 +4,8 @@ Owner: lead integrator. Read/field bridge gate: R27 scoped PASS at
 `f0d2c581870dfc6e237a77cf0213880b6e2860bf`. This package adds a compiled
 source-specific mapper and a guarded retained-island storage proof. The mapper
 and retained admission API remain test-only. There is no operational converter,
-progress skip/resume implementation, new migration or server activation here.
+operational progress/resume implementation or server activation here. The later
+compiled binding and additive0041 contract is in LEGACY-PROGRESS.md.
 
 ## Immutable result and evidence
 
@@ -101,11 +102,12 @@ acquisition; discard the dedicated socket if cleanup cannot be established. The
 prototype fixture follows this order. A pg_locks ownership check alone cannot
 prove the lock predates the snapshot; the operational wrapper must own that lifecycle.
 
-## Durable conversion binding — design accepted, implementation gate open
+## Durable conversion binding — subsequent compiled contract
 
 S7's read-only audit found that the existing four-column conversion_progress row
 cannot distinguish adapter policies. Lead accepts a new nullable32-byte
-`conversion_binding` digest via a future additive migration, provisionally0041.
+`conversion_binding` digest via additive0041. The compiled descriptor and pure skip decision, sequential
+registration and exact schema-delta audit are specified in LEGACY-PROGRESS.md.
 Do not edit0036–0040 or base source fingerprint inputs. NULL/older bindings remain
 historical evidence and cannot skip work. Revalidation must preserve newer V1 facts.
 
@@ -116,9 +118,9 @@ old reference under exclusion/fresh snapshot and retained target membership. Mis
 old references never delete new facts or history. Deferred/failed conversions do not
 advance or relabel progress. This is per-row binding, not global generations.
 
-Before dependent progress/CLI implementation, compile/freeze the descriptor and
-skip predicate, register sequential39→40→41 application, validate precisely the41
-column/check delta against saved40 shape, and preserve old checksum/shape rows.
+Dependent progress/CLI implementation requires review of that exact compiled
+contract and its focused proofs. Registration applies39→40→41 sequentially,
+validates precisely the41 delta against saved40 shape and preserves old rows.
 Coverage must explicitly accept audited40/41 while keeping the legacy-presence flag
 independent of skip eligibility. Source-import credentials remain unable to mutate
 conversion progress or read raw baseline data; do not widen that role. New-column

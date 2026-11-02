@@ -138,4 +138,5 @@ These are lead-owned technical contracts, not unresolved user budget/scope choic
 The subsequent bounded non-commerce mapping and guarded storage contract is in
 LEGACY-MAPPINGS.md. It adds typed mappings and explicit untimed relationships,
 while commercial records still defer without progress. This does not close the
-durable conversion-binding/registration or operational converter gate.
+operational converter gate. LEGACY-PROGRESS.md adds the separately reviewed
+compiled binding/registration contract; it does not activate a converter.

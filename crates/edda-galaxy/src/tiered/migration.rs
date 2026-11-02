@@ -4,13 +4,16 @@ use sha2::{Digest, Sha256};
 
 const SQL: &str = include_str!("../../../../migrations/0039_galaxy_tiered.sql");
 const RECOVERY_SQL: &str = include_str!("../../../../migrations/0040_galaxy_import_recovery.sql");
+const CONVERSION_SQL: &str =
+	include_str!("../../../../migrations/0041_galaxy_legacy_conversion.sql");
 const FIRST_VERSION: i32 = 39;
-const LATEST_VERSION: i32 = 40;
+const LATEST_VERSION: i32 = 41;
 
 fn checksum(version: i32) -> String {
 	let sql = match version {
 		39 => SQL,
 		40 => RECOVERY_SQL,
+		41 => CONVERSION_SQL,
 		_ => unreachable!("unregistered migration"),
 	};
 	format!("{:x}", Sha256::digest(sql.as_bytes()))
@@ -19,6 +22,72 @@ async fn shape(db: &mut PgConnection) -> Result<Value> {
 	Ok(sqlx::query_scalar(include_str!("shape.sql"))
 		.fetch_one(db)
 		.await?)
+}
+/// Remove precisely the registered 0041 delta; never rewrite the saved 0040
+/// shape or accept other simultaneous object changes as part of this upgrade.
+fn without_conversion_binding(current: &Value) -> Result<Value> {
+	let mut previous = current.clone();
+	let columns = previous["columns"]
+		.as_array_mut()
+		.context("missing shape columns")?;
+	let matching: Vec<usize> = columns
+		.iter()
+		.enumerate()
+		.filter_map(|(i, c)| {
+			(c[0] == "edda_galaxy_v1"
+				&& c[1] == "conversion_progress"
+				&& c[2] == "conversion_binding")
+				.then_some(i)
+		})
+		.collect();
+	ensure!(
+		matching.len() == 1,
+		"missing/duplicate conversion binding column"
+	);
+	let c = columns.remove(matching[0]);
+	ensure!(
+		c.as_array().is_some_and(|a| a.len() == 11)
+			&& c[3] == "bytea"
+			&& c[4] == false
+			&& c[5] == "x"
+			&& c[6] == ""
+			&& c[7] == ""
+			&& c[8] == ""
+			&& c[9] == "-"
+			&& c[10].is_null(),
+		"conversion binding column drift"
+	);
+	let constraints = previous["constraints"]
+		.as_array_mut()
+		.context("missing shape constraints")?;
+	let matching: Vec<usize> = constraints
+		.iter()
+		.enumerate()
+		.filter_map(|(i, c)| {
+			(c[0] == "edda_galaxy_v1"
+				&& c[1] == "conversion_progress_binding_sha256"
+				&& c[2] == "conversion_progress")
+				.then_some(i)
+		})
+		.collect();
+	ensure!(
+		matching.len() == 1,
+		"missing/duplicate conversion binding check"
+	);
+	let c = constraints.remove(matching[0]);
+	let definition: String = c[3]
+		.as_str()
+		.context("invalid binding check")?
+		.chars()
+		.filter(|c| !c.is_ascii_whitespace() && !matches!(c, '(' | ')'))
+		.collect();
+	ensure!(
+		c.as_array().is_some_and(|a| a.len() == 5)
+			&& c[4] == true
+			&& definition == "CHECKconversion_bindingISNULLORoctet_lengthconversion_binding=32",
+		"conversion binding check drift"
+	);
+	Ok(previous)
 }
 async fn check(db: &mut PgConnection) -> Result<()> {
 	let rows: Vec<(i32, String, Value)> = sqlx::query_as(
@@ -45,6 +114,12 @@ async fn check(db: &mut PgConnection) -> Result<()> {
 		current == rows.last().expect("nonempty history").2,
 		"tiered schema drift"
 	);
+	if rows.last().expect("nonempty history").0 == 41 {
+		ensure!(
+			without_conversion_binding(&current)? == rows[1].2,
+			"0041 is not the exact registered delta from saved 0040"
+		);
+	}
 	ensure!(
 		current["public_acl"].is_null(),
 		"unsafe tiered PUBLIC capabilities"
@@ -125,17 +200,43 @@ pub async fn migrate_tiered(db: &mut PgConnection) -> Result<()> {
 	let latest: i32 = sqlx::query_scalar("SELECT max(version) FROM edda_galaxy_v1.migration")
 		.fetch_one(&mut *tx)
 		.await?;
-	if latest < LATEST_VERSION {
+	for version in (latest + 1)..=LATEST_VERSION {
 		let excluded: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
 			.bind(import_protocol::IMPORT_ADVISORY_LOCK)
 			.fetch_one(&mut *tx)
 			.await?;
-		ensure!(excluded, "an import is active; recovery migration refused");
-		sqlx::raw_sql(RECOVERY_SQL).execute(&mut *tx).await?;
+		ensure!(excluded, "an import is active; tiered upgrade refused");
+		if version == 41 {
+			let excluded: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(3671360037)")
+				.fetch_one(&mut *tx)
+				.await?;
+			ensure!(
+				excluded,
+				"a retained baseline operation is active; conversion upgrade refused"
+			);
+		}
+		// Audit the installed predecessor before applying each immutable delta.
+		check(&mut tx).await?;
+		let ddl = match version {
+			40 => RECOVERY_SQL,
+			41 => CONVERSION_SQL,
+			_ => unreachable!(),
+		};
+		sqlx::raw_sql(ddl).execute(&mut *tx).await?;
 		let baseline = shape(&mut tx).await?;
+		if version == 41 {
+			let previous: Value =
+				sqlx::query_scalar("SELECT shape FROM edda_galaxy_v1.migration WHERE version=40")
+					.fetch_one(&mut *tx)
+					.await?;
+			ensure!(
+				without_conversion_binding(&baseline)? == previous,
+				"unexpected 0041 shape delta"
+			);
+		}
 		sqlx::query("INSERT INTO edda_galaxy_v1.migration VALUES($1,$2,$3)")
-			.bind(LATEST_VERSION)
-			.bind(checksum(LATEST_VERSION))
+			.bind(version)
+			.bind(checksum(version))
 			.bind(baseline)
 			.execute(&mut *tx)
 			.await?;
@@ -162,6 +263,10 @@ pub async fn audit_tiered(db: &mut PgConnection) -> Result<()> {
 }
 
 #[cfg(test)]
+#[path = "migration_conversion_tests.rs"]
+mod conversion_tests;
+
+#[cfg(test)]
 mod tests {
 	use super::*;
 	#[test]
@@ -184,6 +289,14 @@ mod tests {
 				)
 				.unwrap(),
 			include_str!("../../../edda-galaxy-contract/sql/import_recovery.sql")
+		);
+		assert_eq!(
+			CONVERSION_SQL
+				.strip_prefix(
+					"-- Lead-owned registration of the additive retained-conversion binding.\n"
+				)
+				.unwrap(),
+			include_str!("../../../edda-galaxy-contract/sql/legacy_conversion.sql")
 		);
 	}
 
@@ -246,7 +359,7 @@ mod tests {
 				.await?;
 		assert_eq!(old, retained);
 		let counts:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy_v1.migration),(SELECT count(*) FROM edda_galaxy_v1.system_index)").fetch_one(&mut db).await?;
-		assert_eq!(counts, (2, 0));
+		assert_eq!(counts, (3, 0));
 		let kept: (Value, Value, i64) =
 			sqlx::query_as("SELECT binding,progress,last_ordinal FROM edda_galaxy_v1.import_run")
 				.fetch_one(&mut db)

@@ -1,0 +1,19 @@
+   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.62s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/8f1b8c918943a636/out/edda_galaxy-8f1b8c918943a636)
+
+running 1 test
+Error: fixture initdb failed/timed out
+
+Caused by:
+    owned child failed: exit status: 1
+test tiered::migration::conversion_tests::conversion_binding_upgrade_preserves_history_and_rolls_back ... FAILED
+
+failures:
+
+failures:
+    tiered::migration::conversion_tests::conversion_binding_upgrade_preserves_history_and_rolls_back
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out; finished in 0.89s
+
+error: test failed, to rerun pass `-p edda-galaxy --lib`

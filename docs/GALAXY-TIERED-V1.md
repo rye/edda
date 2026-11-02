@@ -1447,3 +1447,43 @@ Clippy and formatting pass. Initial fixture ID-string assumption and map/slice
 syntax mistakes were corrected to match the numeric-only legacy parser; initial
 test-only clone lint remains retained. No full-suite or real-data capacity claim.
 All20 source/base/stage fingerprint inputs remain unchanged; no source scan ran.
+
+R28 scoped PASS at exact4757c1d629cd4fcd7e5d133e5cca0903b6ccbbb6 closes
+the non-commerce mapper/guarded-admission review. The reviewer verified ancestry,
+seven source hashes,eight logs,two prebuilt binaries,all20 fingerprint inputs and
+unchanged0036–0040, and ran four exact prebuilt pure mapper tests successfully.
+Compilation-to-commit binding was not independently established; SQL/build/Clippy/
+formatting remain lead evidence. Operational conversion, commerce composites,
+version-bound progress/session lifecycle, coherent backup, capacity and cutover
+remain open. This does not release operational converter workers or any live load.
+
+Lead added the compiled retained-conversion descriptor/pure skip contract in
+LEGACY-PROGRESS.md and additive0041, without an operational converter. The digest
+binds the non-commerce policy, mapper/read bridge/legacy codecs, canonical contract,
+reconciliation, retained admission, physical codec and separate progress SQL.
+NULL/old bindings force revalidation. Current binding, matching verified reference
+and target membership are all required to skip; missing source never deletes facts.
+The implementation remains test-only until its lifecycle consumer is reviewed.
+
+Registration now applies39→40→41 sequentially, checking each predecessor. 0041's
+exact nullable32-byte column/check delta is normalized back to saved40 shape; old
+ledger/checksum/shape rows remain unchanged. Owned SQL tests cover40→41,
+idempotence, source/old-writer try-exclusion refusal, mid-DDL failure and actual task
+cancellation rollback, preserved NULL rows, invalid lengths and forged latest-shape
+attempts with column-default/check drift. Existing39/fresh-registration proof also
+passes. No live migration was executed; operator quiescence/capacity/cutover remain
+separate steps. Source-role tests refuse INSERT/UPDATE/REFERENCES on the new column;
+no source credentials gained baseline/progress access. Coverage explicitly accepts
+40/41 with40 present and retains the existing NULL-progress legacy-presence meaning.
+
+The owned snapshot-order negative control truly waits for the old exclusion from
+inside RR, then observes the stale reference after the writer committed. The
+positive path acquires its old session exclusion while idle before BEGIN and sees
+the new reference. This proves the ordering contract, not a complete converter's
+cleanup/skip/checkpoint implementation. Atomic bound progress/detail publication,
+compaction revalidation, deferred-commerce markers and an operational cancellation
+boundary remain required in the later bounded lifecycle worker. Existing source
+resume passes against41; all20 source fingerprint inputs and0036–0040 remain fixed.
+Initial sandbox initdb refusal, missing synthetic FK setup, a test-only equality
+compile error and a zero-test filter selection are retained as diagnostics; none
+are passing acceptance evidence. No new source scan or capacity forecast was made.

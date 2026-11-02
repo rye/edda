@@ -1,0 +1,9 @@
+   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.87s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/8f1b8c918943a636/out/edda_galaxy-8f1b8c918943a636)
+
+running 1 test
+{"binding_descriptor":{"canonical_contract":"dbbae1aca0254da56cdb7225e8abff48776e4158304cd8fa140a73bf85967a31","inputs":{"binding":"64e0653a65cda970be2e65bf68c80830b305da708304d9b3194a0c97dc28c1d8","legacy_chunk_codec":"d225a6589d70faeb3000ddcd4d5589ff6759f71059246d3873ea6441c1d6a078","legacy_field_merge":"5e0601b4adc85527bb0d7b131555d081dce650d210373394431486936586f04e","mapper":"cb15801860afa2a9981bb18fb73b937766cd7e304e7889cbc4b9729b533e89db","mapping_contract":"d08ccba64e87ecdc90e6997721ae464faaa96dfe0b76cf73d29d3d63f929e3dc","physical_codec":"a418ffcf69d0945e2ca812ee243a121602419f720efc4a2a013d83e7dcbb22e9","policy":"a222313aa735b9c2ee255f06f128417fae323c92db773b157d48e59e5e509418","progress_sql":"9fddde29916ff7231bfdb890c0d04c9f81eeb6725e626aa95433ba21542d6e92","read_contract":"7ffacffee79e6688f5aaef4756a0751a336c48b5c2e3b8cd9e997f06a28bccfa","read_field_bridge":"31ab7e69ecfd03aaae0176ce84c5b31ae9aa8cf5f1711f06ba3f87aca27494e7","reconciliation":"f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0","retained_admission":"2b1e7953743f61b2819e2217c8111d98ee6c9634ef80ec7dba47feabf25a0faa"},"policy":"non-commerce-whole-record-v1","version":"edda-retained-conversion-v1","world":"live"},"binding_sha256":"806ab2f2e8e5ebe8fcb0e19693db48507946e367a520866d96c16ef59253548e","skip_requires_binding_reference_and_membership":true}
+test tiered::legacy_conversion::tests::conversion_binding_requires_current_policy_reference_and_membership ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 68 filtered out; finished in 0.07s

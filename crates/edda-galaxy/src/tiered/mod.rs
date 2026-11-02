@@ -51,3 +51,6 @@ mod coverage;
 
 #[cfg(test)]
 mod legacy_adapter;
+
+#[cfg(test)]
+mod legacy_conversion;

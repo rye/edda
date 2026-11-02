@@ -77,6 +77,13 @@ pub(super) fn parser_sha256() -> String {
 	)
 }
 
+pub(super) fn compatible(binding: &SourceRunBinding) -> bool {
+	binding.validate().is_ok()
+		&& binding.parser_sha256 == parser_sha256()
+		&& binding.source.parser == "strict-array-object-bytes-v2"
+		&& binding.source.transformation == SPANSH_TRANSFORMATION
+}
+
 pub(super) struct Receipt {
 	pub binding_hash: String,
 	pub binding: SourceRunBinding,
@@ -104,8 +111,11 @@ pub(super) fn project(
 		receipt.binding.source.world == world,
 		"coverage world mismatch"
 	);
+	if !compatible(&receipt.binding) {
+		return Ok(None);
+	}
 	let a = &receipt.progress.accounting;
-	a.validate()?;
+	source_outcomes::validate_committed(a)?;
 	ensure!(
 		receipt.last_ordinal >= 0 && a.scanned_records == receipt.last_ordinal as u64,
 		"coverage ordinal mismatch"
@@ -127,13 +137,7 @@ pub(super) fn project(
 			&& !receipt.witness_beyond_checkpoint,
 		"coverage witness accounting mismatch"
 	);
-	if receipt.binding.validate().is_err()
-		|| receipt.binding.parser_sha256 != parser_sha256()
-		|| receipt.binding.source.parser != "strict-array-object-bytes-v2"
-		|| receipt.binding.source.transformation != SPANSH_TRANSFORMATION
-	{
-		return Ok(None);
-	}
+
 	Ok(Some(import_coverage(&receipt.binding.source, a, legacy)?))
 }
 

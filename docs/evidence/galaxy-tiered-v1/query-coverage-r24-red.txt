@@ -1,0 +1,17 @@
+   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.01s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/55536f5b18c7b74b/out/edda_galaxy-55536f5b18c7b74b)
+
+running 1 test
+infeasible combined outcomes accepted: ["excess index", "missing index", "excess details", "missing details", "unselected-only failure without unselected record", "unlocated refusal attributed to selected record", "no first known identity before duplicate"]
+Error: infeasible source outcome accounting reached coverage projection
+test tiered::coverage::tests::combined_source_outcomes_cannot_be_missing_excess_or_misattributed ... FAILED
+
+failures:
+
+failures:
+    tiered::coverage::tests::combined_source_outcomes_cannot_be_missing_excess_or_misattributed
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 48 filtered out; finished in 0.46s
+
+error: test failed, to rerun pass `-p edda-galaxy --lib`

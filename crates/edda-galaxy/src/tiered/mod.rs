@@ -12,6 +12,7 @@ pub use access::{audit_import_writer, grant_import_writer, grant_query_reader};
 mod codec;
 pub mod import_protocol;
 mod market_adapters;
+pub mod source_outcomes;
 pub use market_adapters::{companion_market, eddn_market};
 pub mod markets;
 mod merge;

@@ -6,6 +6,9 @@ selection, authority, world mapping or public query signature is introduced.
 Coverage contracts/helpers are currently test-only; runtime consumers are not
 switched before review and integration. Source import fingerprint inputs stay
 unchanged; this is query interpretation of durable receipts, not an import change.
+The shared source-specific feasibility validator is also used when saving/loading
+current source-run progress, including terminal receipt repair. Generic Accounting
+still permits independent stages and is not by itself a combined-run validator.
 
 ## Receipt selection
 
@@ -43,6 +46,15 @@ index-failure and detail-failure counts against the receipt, including witnesses
 beyond its last ordinal. Missing/extra/inconsistent witnesses refuse projection.
 No Source/Seen reconstruction or source-payload traversal is permitted on reads.
 
+For a supported combined source run, checked index successes plus index refusals
+equal scanned records, and detail successes plus detail refusals equal selected
+records. Failures without a detail refusal belong to outside/unlocated records;
+every unlocated record requires an index refusal. Duplicates require an earlier
+known identity, and unique successes cannot exceed first-known records. Enforce
+the source ordinal's signed SQL domain. Matching witness totals and EOF columns
+do not excuse impossible outcomes. Use tiered/source_outcomes::validate_committed,
+shared with source recovery, rather than duplicating these checks in SQL consumers.
+
 Interpret only current supported source/base/stage/adapter fingerprints and the
 exact parser bytes embedded by the source engine, plus its parser/transform labels.
 The unpublished workspace embeds that parser file as a build input; no runtime
@@ -50,6 +62,8 @@ source file is opened. Unsupported receipt software yields Unknown. Historical
 compatibility must be deliberately audited before adding an accepted version;
 never silently relabel it current. Corrupt current hashes/columns/counters refuse.
 An unrecognized binding/progress schema likewise cannot promote coverage.
+Check software compatibility before applying current combined-run outcome rules;
+an older staged protocol is Unknown, rather than reinterpreted as a current run.
 
 Reuse import_coverage, not a second completeness reducer. Index can be complete
 for an artifact while regional details are partial. Both completeness statuses
@@ -82,6 +96,8 @@ Shared independent cases include a committed prefix, verified artifact,
 index-complete/detail-refused import, and a selected adapter refusal. Pure tests
 cover scope/counts/legacy flag, explicit/ambiguous selection, unknown versus zero,
 unsupported software, hash/world/column/EOF/witness corruption.
+Independent missing/excess index/detail outcomes with matching witness/column
+totals must refuse. Also test failure attribution and impossible duplicate counts.
 
 Owned SQL proofs must couple storage and checkpoints in one transaction, show
 zero/unambiguous/ambiguous/pinned runs, world separation, UTF-8 byte caps and

@@ -145,3 +145,88 @@ fn unknown_is_not_a_measured_zero_or_an_inferred_scope() -> Result<()> {
 	}
 	Ok(())
 }
+
+#[test]
+fn combined_source_outcomes_cannot_be_missing_excess_or_misattributed() -> Result<()> {
+	let complete: Accounting = serde_json::from_value(cases()["cases"][1]["accounting"].clone())?;
+	let mut cases = Vec::new();
+	let mut a = complete.clone();
+	a.failed_deferred_records = 1;
+	a.index_failed_deferred_records = 1;
+	cases.push(("excess index", a));
+	let mut a = complete.clone();
+	a.index_committed_records = 1;
+	a.unique_index_systems = 1;
+	cases.push(("missing index", a));
+	let mut a = complete.clone();
+	a.failed_deferred_records = 1;
+	a.detail_failed_deferred_records = 1;
+	cases.push(("excess details", a));
+	let mut a = complete.clone();
+	a.details_committed_records = 0;
+	a.unique_detail_systems = 0;
+	cases.push(("missing details", a));
+	let mut a = complete.clone();
+	a.selected_records = 2;
+	a.outside_records = 0;
+	a.index_committed_records = 1;
+	a.unique_index_systems = 1;
+	a.failed_deferred_records = 2;
+	a.index_failed_deferred_records = 1;
+	a.detail_failed_deferred_records = 1;
+	cases.push(("unselected-only failure without unselected record", a));
+	let mut a = complete.clone();
+	a.scanned_records = 3;
+	a.selected_records = 2;
+	a.outside_records = 0;
+	a.invalid_unlocated_records = 1;
+	a.details_committed_records = 0;
+	a.unique_detail_systems = 0;
+	a.failed_deferred_records = 2;
+	a.index_failed_deferred_records = 1;
+	a.detail_failed_deferred_records = 2;
+	cases.push(("unlocated refusal attributed to selected record", a));
+	let mut a = complete;
+	a.selected_records = 2;
+	a.outside_records = 0;
+	a.index_committed_records = 0;
+	a.unique_index_systems = 0;
+	a.details_committed_records = 0;
+	a.unique_detail_systems = 0;
+	a.failed_deferred_records = 2;
+	a.index_failed_deferred_records = 2;
+	a.detail_failed_deferred_records = 2;
+	a.duplicate_records = 2;
+	cases.push(("no first known identity before duplicate", a));
+	let mut accepted = Vec::new();
+	for (name, a) in cases {
+		a.validate()?; // These are valid generic staged accounting, not full runs.
+		let r = receipt(a)?; // Matching EOF/complete columns and witness counts.
+		if project(&r, World::Live, false).is_ok() {
+			accepted.push(name);
+		}
+	}
+	println!("infeasible combined outcomes accepted: {accepted:?}");
+	ensure!(
+		accepted.is_empty(),
+		"infeasible source outcome accounting reached coverage projection"
+	);
+	Ok(())
+}
+
+#[test]
+fn unsupported_software_is_not_interpreted_as_combined_source_accounting() -> Result<()> {
+	let a = Accounting {
+		scanned_records: 1,
+		selected_records: 1,
+		index_committed_records: 1,
+		unique_index_systems: 1,
+		..Default::default()
+	};
+	let mut r = receipt(a)?;
+	r.binding.stage_contract = "older-staged-protocol".into();
+	r.binding_hash = semantic_hash(&r.binding)?;
+	assert!(!compatible(&r.binding));
+	assert!(project(&r, World::Live, false)?.is_none());
+	Ok(())
+}

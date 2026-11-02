@@ -1287,3 +1287,23 @@ not table totals or market coverage. Query metadata must share the request snaps
 Four focused pure tests pass; Clippy and formatting pass. S6 SQL assignment is
 prepared but no dependent worker is released before independent review. No runtime
 reader, GUC, source fingerprint or verified preflight input was changed.
+
+R24 reviewed exact5bf91d4 and blocked S6: generic Accounting validation permits
+independent stages, so it did not conserve combined source outcomes. Lead accepts
+the finding. A new shared source-specific validator checks index successes/refusals
+against scanned records, detail successes/refusals against selected records,
+failure attribution, first-known identities and the SQL ordinal domain. Generic
+staged accounting is unchanged. Query projection and source progress save/load
+reuse it; unsupported software is identified before current outcome interpretation.
+No source/base/stage/parser/adapter fingerprint input changed.
+
+The independent seven-case pure regression fails against the old projection and
+passes with the shared validator. A separate owned two-record terminal-repair
+regression proves the old loader would publish an impossible receipt when its
+derived file is missing; the corrected loader refuses without changing canonical
+state, progress, market clock or the absent file. Restoring the original valid
+metadata permits terminal repair without reading source payloads. An earlier
+control left a same-ordinal file present and was already refused by file consistency;
+that passing control is retained and is not counted as red evidence. Exact commands,
+source/test hashes, logs and bounded resource samples are retained in the R24 and
+source-outcomes evidence. S6 remains held until independent re-review of the fix.

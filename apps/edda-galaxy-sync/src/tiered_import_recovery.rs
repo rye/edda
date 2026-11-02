@@ -79,7 +79,7 @@ pub async fn witness_count(db: &mut PgConnection, hash: &str) -> Result<u64> {
 }
 pub async fn save(db: &mut PgConnection, hash: &str, progress: &ip::RunProgress) -> Result<()> {
 	let a = &progress.accounting;
-	a.validate()?;
+	tiered::source_outcomes::validate_committed(a)?;
 	let n=sqlx::query("UPDATE edda_galaxy_v1.import_run SET progress=$2,last_ordinal=$3,parser_eof=$4,decompressor_eof=$5,complete=$6 WHERE binding_hash=decode($1,'hex')")
 		.bind(hash).bind(serde_json::to_value(progress)?).bind(i64::try_from(a.scanned_records)?).bind(a.parser_eof).bind(a.decompressor_eof).bind(a.completed()?).execute(db).await?.rows_affected();
 	ensure!(n == 1, "source run disappeared");
@@ -97,6 +97,7 @@ pub async fn load(
 		binding.can_resume(&serde_json::from_value(stored)?)?;
 		let progress: ip::RunProgress = serde_json::from_value(p)?;
 		let a = &progress.accounting;
+		tiered::source_outcomes::validate_committed(a)?;
 		ensure!(
 			i64::try_from(a.scanned_records)? == n
 				&& a.parser_eof == parser

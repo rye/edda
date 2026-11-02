@@ -36,6 +36,9 @@ witness aggregate. Reuse current helpers; an unsupported schema/version cannot
 claim coverage. Escalate any conflict between the compiled helpers and SQL behavior
 to lead before changing semantics. Missing/explicit wrong-world keys, corrupt
 columns/hash/EOF/witnesses or oversized metadata must not silently substitute a run.
+The lead helper applies shared source_outcomes::validate_committed only after
+software compatibility. Do not substitute generic Accounting::validate: R24 showed
+it accepts impossible combined source-run outcomes even with matching witnesses.
 
 Tests: independent shared fixtures plus owned real PostgreSQL transactions for
 unreceipted/partial/complete/index-only-complete, world isolation, two-run ambiguity
@@ -45,6 +48,8 @@ old data+coverage while a concurrent commit publishes both and a fresh reader se
 the new pair. Test default isolation refusal, READ ONLY and query-role SELECT grants.
 Do not replace the end-to-end proof with synthetic counts alone. Application and
 market request wrapping remains lead-owned, so supply integration notes/patches.
+Include a stored excess index-refusal case with matching witness totals and
+complete=false; loading must refuse rather than report partial/complete coverage.
 
 Limits: synthetic records only, <=64 systems/<=2MiB total source values per fixture;
 one owned IsolatedPostgres at a time,256MiB periodic allocation,180s per exact test,

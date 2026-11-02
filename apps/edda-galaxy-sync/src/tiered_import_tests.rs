@@ -1279,3 +1279,87 @@ async fn restricted_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) ->
 	owner.close().await?;
 	Ok(())
 }
+
+#[tokio::test]
+#[ignore = "exact source outcome corruption proof; generated <=64 records/2 MiB; owned PG <=256 MiB/240 seconds"]
+async fn source_engine_terminal_refuses_infeasible_outcomes() -> Result<()> {
+	tokio::time::timeout(Duration::from_secs(240),async {
+		let mut pg=IsolatedPostgres::start().await?;
+		let monitor=footprint::Monitor::start(pg.root().into(),pg.data_dir().join("pg_wal"));
+		let result=tokio::select! {r=terminal_outcomes_body(&pg)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
+		println!("{}",json!({"proof":"terminal_outcome_conservation","cluster":monitor.summary()}));
+		drop(monitor);pg.stop().await?;result
+	}).await??;
+	Ok(())
+}
+async fn terminal_outcomes_body(pg: &IsolatedPostgres) -> Result<()> {
+	let (_database, mut db) = fresh_db(pg).await?;
+	let raw = records();
+	let (_root, mut config) = fixture(&raw[..2])?;
+	ledger(pg, &config).await?;
+	let interrupted = execute(
+		&mut db,
+		&config,
+		Cancel::default(),
+		&Hooks {
+			fail_after_eof_commit: true,
+			..Default::default()
+		},
+	)
+	.await;
+	ensure!(
+		interrupted.is_err(),
+		"expected EOF/file-publication interruption"
+	);
+	let valid = stored(&mut db).await?;
+	ensure!(
+		valid.accounting.completed()?,
+		"controlled source did not reach complete DB EOF"
+	);
+	let before = canonical_counts(&mut db).await?;
+	let file = config.checkpoint_dir.join("source-run.json");
+	std::fs::remove_file(&file)?; // Missing derived receipt must be repaired from DB only.
+	let clock: String = sqlx::query_scalar("SELECT clock_high_water FROM edda_market.control")
+		.fetch_one(&mut db)
+		.await?;
+	let original = config.source.clone();
+	config.source = pg.root().join("source-is-a-directory");
+	std::fs::create_dir(&config.source)?;
+	let mut corrupt = valid.clone();
+	corrupt.accounting.failed_deferred_records = 1;
+	corrupt.accounting.index_failed_deferred_records = 1;
+	corrupt.accounting.validate()?; // Valid generic accounting, impossible source run.
+	sqlx::query("UPDATE edda_galaxy_v1.import_run SET progress=$1,complete=false")
+		.bind(serde_json::to_value(&corrupt)?)
+		.execute(&mut db)
+		.await?;
+	let result = execute(&mut db, &config, Cancel::default(), &Hooks::default()).await;
+	ensure!(
+		result.is_err(),
+		"terminal repair accepted infeasible index outcomes"
+	);
+	ensure!(
+		stored(&mut db).await? == corrupt && canonical_counts(&mut db).await? == before,
+		"corrupt terminal refusal changed DB authority"
+	);
+	ensure!(!file.exists(), "corrupt terminal receipt was published");
+	let after_clock: String =
+		sqlx::query_scalar("SELECT clock_high_water FROM edda_market.control")
+			.fetch_one(&mut db)
+			.await?;
+	ensure!(
+		clock == after_clock && original.is_file(),
+		"refusal changed clock or original source"
+	);
+	sqlx::query("UPDATE edda_galaxy_v1.import_run SET progress=$1,complete=true")
+		.bind(serde_json::to_value(&valid)?)
+		.execute(&mut db)
+		.await?;
+	let repaired = execute(&mut db, &config, Cancel::default(), &Hooks::default()).await?;
+	ensure!(
+		repaired.already_terminal && repaired.progress == valid,
+		"valid terminal recovery failed after controlled metadata repair"
+	);
+	db.close().await?;
+	Ok(())
+}

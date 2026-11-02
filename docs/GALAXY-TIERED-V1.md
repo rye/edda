@@ -1206,3 +1206,16 @@ database CREATE includes effective PUBLIC grants. Evidence and immutable hashes
 are recorded in import-writer-r19-provenance.md. Source grants also explicitly
 provision/check CONNECT rather than relying on the database's default PUBLIC ACL.
 No real grants changed; independent re-review remains required.
+
+
+R20 accepted the two original R19 corrections but found one remaining P2:
+database CONNECT WITH GRANT OPTION was absent from the no-delegation audit.
+Lead accepts it. A fixed new owned test demonstrates actual restricted delegation
+on a PUBLIC-closed fixture database; audit/provisioning both wrongly accept before
+the correction and refuse afterward. The unchanged test/runtime hashes and logs
+are in import-writer-r20-provenance.md. The no-delegation inventory now includes
+pg_database.datacl. All22 R19 cases remain green, final allocated sample42,008,576B.
+R19 cancellation acceptance is unchanged. Independent re-review is still required.
+No real database ACL changed. Current free Data-volume space after removing only
+the lead's owned compiler incremental cache is222,400,000KiB; this is filesystem
+availability, not remaining capacity under the fixed overall accounting ceiling.

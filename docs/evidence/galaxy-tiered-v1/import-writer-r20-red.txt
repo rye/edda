@@ -1,0 +1,18 @@
+   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.42s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/55536f5b18c7b74b/out/edda_galaxy-55536f5b18c7b74b)
+
+running 1 test
+{"r19_database_create":[{"audit_refused":true,"grant_refused":true,"recipient":"fixture_source_writer"},{"audit_refused":true,"grant_refused":true,"recipient":"PUBLIC"}],"r19_protected_columns":[{"audit_refused":true,"grant_refused":true,"privilege":"INSERT","relation":"edda_galaxy.migration"},{"audit_refused":true,"grant_refused":true,"privilege":"UPDATE","relation":"edda_galaxy.migration"},{"audit_refused":true,"grant_refused":true,"privilege":"REFERENCES","relation":"edda_galaxy.migration"},{"audit_refused":true,"grant_refused":true,"privilege":"INSERT","relation":"edda_galaxy_v1.migration"},{"audit_refused":true,"grant_refused":true,"privilege":"UPDATE","relation":"edda_galaxy_v1.migration"},{"audit_refused":true,"grant_refused":true,"privilege":"REFERENCES","relation":"edda_galaxy_v1.migration"},{"audit_refused":true,"grant_refused":true,"privilege":"INSERT","relation":"edda_galaxy_v1.conversion_progress"},{"audit_refused":true,"grant_refused":true,"privilege":"UPDATE","relation":"edda_galaxy_v1.conversion_progress"},{"audit_refused":true,"grant_refused":true,"privilege":"REFERENCES","relation":"edda_galaxy_v1.conversion_progress"}]}
+{"r20_connect_delegation":{"actual_restricted_delegation":true,"audit_refused":false,"grant_refused":false}}
+Error: R20 database CONNECT delegation bypassed audit or provisioning
+test tiered::access::import_writer::tests::dedicated_import_writer_grants_and_denials ... FAILED
+
+failures:
+
+failures:
+    tiered::access::import_writer::tests::dedicated_import_writer_grants_and_denials
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 43 filtered out; finished in 0.96s
+
+error: test failed, to rerun pass `-p edda-galaxy --lib`

@@ -237,6 +237,63 @@ async fn proof() -> Result<()> {
 			.all(|v| v["audit_refused"] == true && v["grant_refused"] == true),
 		"R19 protected column/database CREATE capabilities bypassed audit or provisioning"
 	);
+	// R20: real delegation on an otherwise closed database must be detected.
+	let database_name = format!("\"{}\"", database.name());
+	sqlx::raw_sql(&format!(
+		"REVOKE CONNECT ON DATABASE {database_name} FROM PUBLIC"
+	))
+	.execute(&mut owner)
+	.await?;
+	let before: bool = sqlx::query_scalar(
+		"SELECT has_database_privilege('fixture_source_bad',current_database(),'CONNECT')",
+	)
+	.fetch_one(&mut owner)
+	.await?;
+	ensure!(!before, "fixture grantee already has database access");
+	sqlx::raw_sql(&format!(
+		"GRANT CONNECT ON DATABASE {database_name} TO fixture_source_writer WITH GRANT OPTION"
+	))
+	.execute(&mut owner)
+	.await?;
+	let audit_refused = audit_import_writer(&mut owner, "fixture_source_writer")
+		.await
+		.is_err();
+	let grant_refused = grant_import_writer(&mut owner, "fixture_source_writer")
+		.await
+		.is_err();
+	sqlx::raw_sql(&format!(
+		"GRANT CONNECT ON DATABASE {database_name} TO fixture_source_bad"
+	))
+	.execute(&mut db)
+	.await?;
+	let delegated: bool = sqlx::query_scalar(
+		"SELECT has_database_privilege('fixture_source_bad',current_database(),'CONNECT')",
+	)
+	.fetch_one(&mut owner)
+	.await?;
+	ensure!(
+		delegated,
+		"restricted writer did not exercise actual database delegation"
+	);
+	sqlx::raw_sql(&format!(
+		"REVOKE CONNECT ON DATABASE {database_name} FROM fixture_source_bad"
+	))
+	.execute(&mut db)
+	.await?;
+	sqlx::raw_sql(&format!(
+		"REVOKE GRANT OPTION FOR CONNECT ON DATABASE {database_name} FROM fixture_source_writer"
+	))
+	.execute(&mut owner)
+	.await?;
+	audit_import_writer(&mut owner, "fixture_source_writer").await?;
+	println!(
+		"{}",
+		json!({"r20_connect_delegation":{"audit_refused":audit_refused,"grant_refused":grant_refused,"actual_restricted_delegation":delegated}})
+	);
+	ensure!(
+		audit_refused && grant_refused,
+		"R20 database CONNECT delegation bypassed audit or provisioning"
+	);
 	pg.assert_storage_bound()?;
 	println!(
 		"{}",

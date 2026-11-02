@@ -65,7 +65,7 @@ async fn restricted(db: &mut PgConnection, role: &str) -> Result<()> {
 		!unsafe_parameter,
 		"import writer has unsupported parameter or delegating privileges"
 	);
-	let delegating: bool = sqlx::query_scalar("WITH lists(acl) AS (SELECT nspacl FROM pg_namespace UNION ALL SELECT relacl FROM pg_class UNION ALL SELECT proacl FROM pg_proc UNION ALL SELECT typacl FROM pg_type UNION ALL SELECT attacl FROM pg_attribute UNION ALL SELECT defaclacl FROM pg_default_acl) SELECT EXISTS(SELECT 1 FROM lists l CROSS JOIN LATERAL aclexplode(l.acl) a WHERE a.grantee=(SELECT oid FROM pg_roles WHERE rolname=$1) AND a.is_grantable)")
+	let delegating: bool = sqlx::query_scalar("WITH lists(acl) AS (SELECT datacl FROM pg_database UNION ALL SELECT nspacl FROM pg_namespace UNION ALL SELECT relacl FROM pg_class UNION ALL SELECT proacl FROM pg_proc UNION ALL SELECT typacl FROM pg_type UNION ALL SELECT attacl FROM pg_attribute UNION ALL SELECT defaclacl FROM pg_default_acl) SELECT EXISTS(SELECT 1 FROM lists l CROSS JOIN LATERAL aclexplode(l.acl) a WHERE a.grantee=(SELECT oid FROM pg_roles WHERE rolname=$1) AND a.is_grantable)")
 		.bind(role).fetch_one(&mut *db).await?;
 	ensure!(
 		!delegating,

@@ -117,3 +117,14 @@ explicit pending wiring, deviations/escalations/limitations, integration notes.
 Lead integrates dependency-first, applies wiring and validates combined commit,
 then obtains independent cross-boundary review. Operator command, full commerce,
 backup/restore, capacity/cutover remain later gates. No live-load approval inferred.
+
+Lead clarification after dispatch: “Prior caller settings/outer transaction
+refused” refers to the enumerated non-idle transaction and already-owned advisory-
+lock context; it introduces no additional predicate for arbitrary layout,
+search_path or default_transaction_read_only settings. The supplied dedicated
+socket is consumed and closed, never returned for caller reuse. Use the existing
+auditor's pinned lookups and safe owned-session settings needed for the operation;
+do not silently disable read-only to make writes possible or invent a new setting-
+based activation/grant policy. A read-only conversion attempt can safely fail at
+its required write, preserving old state. All stated input/authority/locking rules
+and exact atomicity/cancellation proofs remain required.

@@ -15,6 +15,16 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+	/// Add dedicated source-writer grants to an existing isolated role (PG15+).
+	GrantImportWriter {
+		#[arg(long)]
+		role: String,
+	},
+	/// Audit a dedicated source-writer role without changing privileges.
+	AuditImportWriter {
+		#[arg(long)]
+		role: String,
+	},
 	/// Transactional schema registration only. Requires the database owner.
 	Install,
 	/// Read-only checksum/shape/support audit. Does not repair drift.
@@ -38,6 +48,16 @@ async fn main() -> Result<()> {
 	);
 	let mut granted = false;
 	let operation = match cli.command {
+		Command::GrantImportWriter { role } => {
+			edda_galaxy::tiered::grant_import_writer(&mut db, &role).await?;
+			granted = true;
+			"grant-import-writer"
+		}
+		Command::AuditImportWriter { role } => {
+			edda_galaxy::tiered::audit_tiered(&mut db).await?;
+			edda_galaxy::tiered::audit_import_writer(&mut db, &role).await?;
+			"audit-import-writer"
+		}
 		Command::Install => {
 			edda_galaxy::tiered::migrate_tiered(&mut db).await?;
 			"install"

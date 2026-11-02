@@ -1156,3 +1156,40 @@ original cancellation semantics are unchanged. R18 otherwise found no blocker in
 numeric fidelity, resume/witness/integrity/terminal paths or shared ledger consumers.
 Review was immutable inspection only, no builds/tests/fixtures/source access. Full
 source-engine release is held pending token-path correction and independent review.
+
+
+## R18 correction and source role preparation
+
+P6 e59e0940 integrates as f75f3ae. Actual CLI cancellation now races only the
+invocation's dedicated connection establishment/SQL future, drops its reader and
+hard-closes that socket without queuing cleanup SQL behind a blocked statement.
+Checks surround batch/EOF/terminal publication; commit-won progress remains DB
+authority for recovery. Reader teardown has a separate private stop token so an
+ordinary failure retains its cause. The exact named token proof passes in the
+lead isolated build: 3.15 s, sampled allocation 71,843,840 bytes. It keeps MARKET
+held until after client cancellation returns, preserves ordinal3 and then proves
+idempotent resume. Server-side disconnect/session-lock cleanup may wait for the
+blocked statement to unwind; no backend cancellation/other-process action occurs.
+The worker reported a meaningful pre-fix red, but retained no log or immutable
+pre-fix source/test hashes; it is a worker report, not a preserved red transcript.
+The lead's green transcript is source-engine-token-integrated.txt. Independent
+re-review remains required; prior task-abort proofs are not relabeled token tests.
+
+Lead-owned ACCESS.md and compiled grant/audit helpers prepare a dedicated source
+writer without superuser on PostgreSQL15+. An actual restricted fixture connection
+successfully suppresses source SQL logging, audits schemas, writes a fresh combined
+source/market transaction and reads it. Private/outside columns, migration and
+conversion writes, CREATE, role membership, external definer execution, dangerous
+parameter grants and delegation refuse. The final owned fixture passes 0.76 s,
+42,008,576 sampled allocated bytes; repeated grants preserve structural audit.
+No actual role/grant/server was changed. Public query credentials are not reused.
+Operator commands are documented separately; source capacity/activation remain open.
+
+
+The actual P5/P6 engine also passes under that dedicated restricted role, beyond
+isolated backend grant checks. The exact source_engine_restricted_role_resume_and_terminal
+proof writes a three-record prefix, loses only rebuildable scratch, resumes to the
+shared eight-record accounting and first-read provenance expectations, then repairs
+a terminal receipt with session-default READ ONLY. It passes 1.42 s, sampled
+42,057,728 allocated bytes with 256 MiB/240 s bounds; no owner bypass is used by
+the engine connection. Owner access only provisions the fixture and verifies data.

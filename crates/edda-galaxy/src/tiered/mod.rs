@@ -8,7 +8,7 @@ mod access;
 mod allocation_ledger;
 pub use allocation_ledger::load_market_ledger;
 mod adapter;
-pub use access::grant_query_reader;
+pub use access::{audit_import_writer, grant_import_writer, grant_query_reader};
 mod codec;
 pub mod import_protocol;
 mod market_adapters;

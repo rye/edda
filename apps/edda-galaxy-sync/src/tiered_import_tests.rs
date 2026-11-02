@@ -1190,3 +1190,80 @@ async fn token_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Resu
 	pg.assert_storage_bound()?;
 	Ok(())
 }
+
+#[tokio::test]
+#[ignore = "exact restricted source engine integration; generated <=64 records/2 MiB; owned PG <=256 MiB/240 seconds"]
+async fn source_engine_restricted_role_resume_and_terminal() -> Result<()> {
+	tokio::time::timeout(Duration::from_secs(240), async {
+		let mut pg = IsolatedPostgres::start().await?;
+		let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
+		let result = tokio::select! {
+			r = restricted_body(&pg,&monitor) => r,
+			_ = monitor.violation() => Err(anyhow::anyhow!("fixture allocation bound")),
+		};
+		println!(
+			"{}",
+			json!({"proof":"source_engine_restricted_role","cluster":monitor.summary()})
+		);
+		drop(monitor);
+		pg.stop().await?;
+		result
+	})
+	.await??;
+	Ok(())
+}
+async fn restricted_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Result<()> {
+	let (database, mut owner) = fresh_db(pg).await?;
+	sqlx::raw_sql("CREATE ROLE fixture_engine_writer LOGIN")
+		.execute(&mut owner)
+		.await?;
+	tiered::grant_import_writer(&mut owner, "fixture_engine_writer").await?;
+	let raw = records();
+	let (_root, config) = fixture(&raw)?;
+	ledger(pg, &config).await?;
+	let options = database.options().username("fixture_engine_writer");
+	let partial = execute_owned(
+		PgConnection::connect_with(&options).await?,
+		&config,
+		Cancel::default(),
+		&Hooks {
+			stop_after: Some(3),
+			..Default::default()
+		},
+	)
+	.await?;
+	ensure!(
+		partial.progress.accounting.scanned_records == 3 && !partial.source_integrity_verified,
+		"restricted prefix failed"
+	);
+	sqlx::raw_sql("TRUNCATE edda_galaxy_v1.import_seen,edda_galaxy_v1.import_seen_lease")
+		.execute(&mut owner)
+		.await?;
+	ledger(pg, &config).await?;
+	let done = execute_owned(
+		PgConnection::connect_with(&options).await?,
+		&config,
+		Cancel::default(),
+		&Hooks::default(),
+	)
+	.await?;
+	verify_final(&mut owner, &done, &raw).await?;
+	let before = canonical_counts(&mut owner).await?;
+	let mut db = PgConnection::connect_with(&options).await?;
+	sqlx::raw_sql("SET default_transaction_read_only=on")
+		.execute(&mut db)
+		.await?;
+	let terminal = execute_owned(db, &config, Cancel::default(), &Hooks::default()).await?;
+	ensure!(
+		terminal.already_terminal && terminal.progress == done.progress,
+		"restricted terminal mutated coverage"
+	);
+	ensure!(
+		canonical_counts(&mut owner).await? == before,
+		"terminal changed canonical state"
+	);
+	tiered::audit_import_writer(&mut owner, "fixture_engine_writer").await?;
+	monitor.check()?;
+	owner.close().await?;
+	Ok(())
+}

@@ -19,7 +19,8 @@ pool uses its configured ledger path and the same bounded reader. Legacy sync
 capture/worker/import can be explicitly bound to the same file with:
 
 ```sh
-cargo run --release -p edda-galaxy-sync --bin edda-galaxy-sync -- 	--root "$SYNC_ROOT" bind-ledger --ledger "$LEDGER"
+cargo run --release -p edda-galaxy-sync --bin edda-galaxy-sync -- \
+	--root "$SYNC_ROOT" bind-ledger --ledger "$LEDGER"
 ```
 
 This writes only that root's `allocation-ledger.json` binding. It does not change
@@ -57,8 +58,22 @@ resuming; rollback does not establish free-space recovery.
 
 The source command requires permission to suppress PostgreSQL payload error and
 statement logging before any payload SQL. It deliberately refuses otherwise.
-Least-privilege operator provisioning and version-specific SET permissions must
-be prepared and tested before using it; no grants are implicitly installed.
+On PostgreSQL15+, prepare an existing dedicated restricted import role and then
+run these explicit operator commands against the intended database:
+
+```sh
+cargo run --release -p edda-galaxy-sync --bin galaxy-schema -- grant-import-writer --role "$IMPORT_ROLE"
+cargo run --release -p edda-galaxy-sync --bin galaxy-schema -- audit-import-writer --role "$IMPORT_ROLE"
+```
+
+They use DATABASE_URL for the operator connection (not printed). The role must
+already exist, own no objects, have no memberships/admin/CREATE/outside private
+capabilities and no grant options. The helper grants only the frozen source/market
+capabilities plus SET on the three logging parameters. No roles, credentials,
+server settings or migrations are implicitly created. Do not use the HTTP reader
+identity. PostgreSQL14's lack of parameter-level SET grants means this helper
+refuses14; core storage support is unchanged. See contract ACCESS.md. No real
+role has been provisioned by this task.
 
 Migration registration, retained baseline/overlay conversion, market transport
 and file lifecycle, application grants, coherent backup/restore and application

@@ -328,3 +328,65 @@ controlled relative clock and explicit owned PG fixture 256 MiB/180 seconds;
 pure adapters must also test missing/null/empty and malformed inputs. Report any
 missing source mapping to the lead before changing shared semantics. No actual
 private files or live services are inputs. Return focused commits and validation.
+
+## P4 measured external allocation ledger
+
+Owner P, same checkout; lead owns registration, activation and wiring old/new
+writers. Own new standalone `galaxy-ledger` binary, ledger helpers and tests only.
+Read/reuse budget.rs and the P3 inode/fork accounting before proposing alternatives;
+do not change the existing budget/import/queue modules or shared market types.
+Consume the existing strict `VerifiedCharges` interface. No schema/grant/identity/
+retention changes. Escalate missing shared capabilities to the lead.
+
+The CLI requires an explicit database and declared overall/source roots plus
+latest/history, staging and retained-market-backup roots. Empty categories must be
+declared explicitly, never silently assumed zero. Require a source/artifact root
+so hardlinked source storage is included. Discover the selected PostgreSQL data
+directory, external WAL target and tablespaces from metadata, and account the
+entire cluster conservatively. Unknown/inaccessible/missing declared costs fail
+closed. Inspect symlinks; refuse unaccounted targets rather than omitting them.
+Read metadata only, never source/companion payload bytes. No download or adoption.
+
+Walk allocated inode blocks including directories; deduplicate `(device,inode)`
+across every root/category. A hardlinked inode is charged once overall and once
+to the market allocation if any alias belongs to a market category. Conflicting
+market categories must have a deterministic recorded priority (backup, history,
+staging) so aliases are not counted twice. No filesystem allocation is reclaimed.
+
+Measure SQL market relation fork allocation using the existing backend function,
+including heap/TOAST/indexes. Also measure their physical files/forks/segments via
+PostgreSQL relation paths. For conservative accounting, the market charge is the
+larger of SQL fork length and physical allocation. Charge any physical excess to
+staging so the backend's existing SQL measurement is not understated. Charge
+PostgreSQL query-temp files and shared PostgreSQL directory blocks conservatively
+to market staging; include these same inodes only once overall. External market
+files are charged by category. Never add the whole PG directory and its relation
+sizes again to the overall total.
+
+Let F be the deduplicated overall filesystem allocation, D the physical market
+relation-file allocation, E the external market allocation including directory and
+query-temp inodes (excluding the physical-minus-SQL delta). Publish
+overall_other = F-D-E + explicit remaining-download reservation + 20 GiB margin.
+The backend separately adds SQL market bytes, physical-minus-SQL delta if positive,
+and E. Thus overall accounting is conservative even for sparse relation files.
+Require explicit remaining-download reservation, including explicit zero. Keep
+the fixed overall ceiling 236990713146 and one market cap 1073741824 unchanged;
+the backend additionally reserves its existing 64 MiB in-flight allowance.
+
+Bound traversal by entries/runtime and reports by bytes. Refuse publication if a
+scan cannot produce fresh charges within an at-most-60-second window measured
+from the actual database start clock. Use a producer-owned publication lock and
+atomic fsync/rename. Provide one-shot operation and bounded interval operation
+with cancellation; no process may be started automatically by the implementation.
+Capture both before/after SQL allocation and filesystem free space conservatively.
+Reports must state this is periodic admission, not a coherent filesystem snapshot
+or absolute quota; concurrent/out-of-band growth, WAL and in-flight writes remain
+risks. No producer may claim other processes participate in its publication lock.
+
+Required tests: aliases across roots/categories, directory allocation, symlink and
+inaccessible/unknown-cost refusal, actual PostgreSQL relation/TOAST/index/fork
+accounting, sparse files, no double-counted WAL/tablespaces, stale/oversized ledger
+publication refusal, cancellation and fixed cap/margin/reservation arithmetic.
+Only owned synthetic filesystem and PostgreSQL fixtures, 256 MiB/180 seconds.
+No actual source/history/live database or server management. Return focused
+commits, exact validation and limitations. Live refresh/loads are not authorized.

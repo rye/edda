@@ -760,3 +760,8 @@ and 41,877,504 bytes. Catalog Clippy with warnings denied passed; API Clippy pas
 with the previously documented two baseline lint classes allowed. Formatting and
 diff checks passed. Evidence: tiered-reader-r11.txt and tiered-http-r11.txt.
 This response awaits independent re-review; activation and full V1 remain gated.
+
+R12 independently reviewed exact c0fee5ca682f62416f5d3abcf5e31399482df128 and
+closed R11's P1 for that scope with no new blocker. It inspected immutable sources,
+fixture assertions and both transcripts, and checked the diff; no tests or database
+fixtures were independently executed. Full V1/activation/load acceptance is pending.

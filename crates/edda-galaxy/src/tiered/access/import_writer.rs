@@ -44,6 +44,15 @@ async fn restricted(db: &mut PgConnection, role: &str) -> Result<()> {
 		safe,
 		"import writer must be an existing isolated restricted role without memberships or object ownership"
 	);
+	let create_database: bool =
+		sqlx::query_scalar("SELECT has_database_privilege($1,current_database(),'CREATE')")
+			.bind(role)
+			.fetch_one(&mut *db)
+			.await?;
+	ensure!(
+		!create_database,
+		"import writer must not create database objects through database CREATE"
+	);
 	let outside: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname NOT IN ('pg_catalog','information_schema','public','edda_galaxy','edda_galaxy_v1','edda_market') AND n.nspname!~'^pg_(toast|temp)' AND has_schema_privilege($1,n.oid,'USAGE')) OR EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspname!~'^pg_' AND n.nspname<>'information_schema' AND has_schema_privilege($1,n.oid,'CREATE')) OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND n.nspname!~'^pg_' AND n.nspname<>'information_schema' AND NOT(n.nspname IN ('edda_galaxy_v1','edda_market') OR (n.nspname='edda_galaxy' AND c.relname='migration')) AND (has_table_privilege($1,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR (c.relkind IN ('r','p','v','m','f') AND has_any_column_privilege($1,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))) OR EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog','information_schema') AND has_function_privilege($1,p.oid,'EXECUTE'))")
 		.bind(role).fetch_one(&mut *db).await?;
 	ensure!(
@@ -62,7 +71,7 @@ async fn restricted(db: &mut PgConnection, role: &str) -> Result<()> {
 		!delegating,
 		"import writer must not delegate object capabilities"
 	);
-	let ledger_write: bool = sqlx::query_scalar("SELECT has_table_privilege($1,'edda_galaxy.migration','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_table_privilege($1,'edda_galaxy_v1.migration','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_table_privilege($1,'edda_galaxy_v1.conversion_progress','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')")
+	let ledger_write: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM unnest(ARRAY['edda_galaxy.migration','edda_galaxy_v1.migration','edda_galaxy_v1.conversion_progress']) AS relation(name) WHERE has_table_privilege($1,relation.name,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege($1,relation.name,'INSERT,UPDATE,REFERENCES'))")
 		.bind(role).fetch_one(db).await?;
 	ensure!(
 		!ledger_write,
@@ -74,6 +83,15 @@ async fn restricted(db: &mut PgConnection, role: &str) -> Result<()> {
 /// Read-only capability check of the named dedicated role. Does not SET ROLE.
 pub async fn audit_import_writer(db: &mut PgConnection, role: &str) -> Result<()> {
 	restricted(db, role).await?;
+	let connect: bool =
+		sqlx::query_scalar("SELECT has_database_privilege($1,current_database(),'CONNECT')")
+			.bind(role)
+			.fetch_one(&mut *db)
+			.await?;
+	ensure!(
+		connect,
+		"import writer cannot connect to the selected database"
+	);
 	for namespace in ["public", "edda_galaxy", "edda_galaxy_v1", "edda_market"] {
 		let granted: bool = sqlx::query_scalar("SELECT has_schema_privilege($1,$2,'USAGE')")
 			.bind(role)
@@ -162,7 +180,12 @@ pub async fn grant_import_writer(db: &mut PgConnection, role: &str) -> Result<()
 	restricted(&mut tx, role).await?;
 	let quoted = format!("\"{}\"", role.replace('"', "\"\""));
 	let tables = WRITE_TABLES.join(",");
-	sqlx::raw_sql(&format!("GRANT USAGE ON SCHEMA edda_galaxy,edda_galaxy_v1,edda_market TO {quoted};
+	let database: String = sqlx::query_scalar("SELECT current_database()")
+		.fetch_one(&mut *tx)
+		.await?;
+	let database = format!("\"{}\"", database.replace('"', "\"\""));
+	sqlx::raw_sql(&format!("GRANT CONNECT ON DATABASE {database} TO {quoted};
+		GRANT USAGE ON SCHEMA edda_galaxy,edda_galaxy_v1,edda_market TO {quoted};
 		GRANT SELECT ON edda_galaxy.migration TO {quoted};
 		GRANT SELECT ON ALL TABLES IN SCHEMA edda_galaxy_v1,edda_market TO {quoted};
 		GRANT INSERT,UPDATE,DELETE ON {tables} TO {quoted};

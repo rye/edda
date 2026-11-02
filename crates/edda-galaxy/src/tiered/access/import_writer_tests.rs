@@ -161,6 +161,82 @@ async fn proof() -> Result<()> {
 	.execute(&mut owner)
 	.await?;
 	audit_import_writer(&mut owner, "fixture_source_writer").await?;
+	let mut protected_results = Vec::new();
+	for (relation, column) in [
+		("edda_galaxy.migration", "checksum"),
+		("edda_galaxy_v1.migration", "checksum"),
+		("edda_galaxy_v1.conversion_progress", "legacy_chunk"),
+	] {
+		for privilege in ["INSERT", "UPDATE", "REFERENCES"] {
+			sqlx::raw_sql(&format!(
+				"GRANT {privilege}({column}) ON {relation} TO fixture_source_writer"
+			))
+			.execute(&mut owner)
+			.await?;
+			let audit_refused = audit_import_writer(&mut owner, "fixture_source_writer")
+				.await
+				.is_err();
+			let grant_refused = grant_import_writer(&mut owner, "fixture_source_writer")
+				.await
+				.is_err();
+			if privilege == "UPDATE" {
+				// This is an actual restricted-session write capability, even
+				// though the synthetic values are left unchanged.
+				sqlx::raw_sql(&format!("UPDATE {relation} SET {column}={column}"))
+					.execute(&mut db)
+					.await?;
+			}
+			protected_results.push(json!({"relation":relation,"privilege":privilege,"audit_refused":audit_refused,"grant_refused":grant_refused}));
+			sqlx::raw_sql(&format!(
+				"REVOKE {privilege}({column}) ON {relation} FROM fixture_source_writer"
+			))
+			.execute(&mut owner)
+			.await?;
+			audit_import_writer(&mut owner, "fixture_source_writer").await?;
+		}
+	}
+	let mut database_results = Vec::new();
+	for recipient in ["fixture_source_writer", "PUBLIC"] {
+		sqlx::raw_sql(&format!(
+			"GRANT CREATE ON DATABASE \"{}\" TO {recipient}",
+			database.name()
+		))
+		.execute(&mut owner)
+		.await?;
+		let audit_refused = audit_import_writer(&mut owner, "fixture_source_writer")
+			.await
+			.is_err();
+		let grant_refused = grant_import_writer(&mut owner, "fixture_source_writer")
+			.await
+			.is_err();
+		sqlx::raw_sql("CREATE SCHEMA source_escape")
+			.execute(&mut db)
+			.await?;
+		sqlx::raw_sql("DROP SCHEMA source_escape")
+			.execute(&mut owner)
+			.await?;
+		database_results.push(
+			json!({"recipient":recipient,"audit_refused":audit_refused,"grant_refused":grant_refused}),
+		);
+		sqlx::raw_sql(&format!(
+			"REVOKE CREATE ON DATABASE \"{}\" FROM {recipient}",
+			database.name()
+		))
+		.execute(&mut owner)
+		.await?;
+		audit_import_writer(&mut owner, "fixture_source_writer").await?;
+	}
+	println!(
+		"{}",
+		json!({"r19_protected_columns":protected_results,"r19_database_create":database_results})
+	);
+	ensure!(
+		protected_results
+			.iter()
+			.chain(&database_results)
+			.all(|v| v["audit_refused"] == true && v["grant_refused"] == true),
+		"R19 protected column/database CREATE capabilities bypassed audit or provisioning"
+	);
 	pg.assert_storage_bound()?;
 	println!(
 		"{}",

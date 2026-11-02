@@ -1193,3 +1193,16 @@ shared eight-record accounting and first-read provenance expectations, then repa
 a terminal receipt with session-default READ ONLY. It passes 1.42 s, sampled
 42,057,728 allocated bytes with 256 MiB/240 s bounds; no owner bypass is used by
 the engine connection. Owner access only provisions the fixture and verifies data.
+
+
+R19 reviewed428eebd and accepted the R18 cancellation correction within scope.
+It found two P2s in source grants: column-level writes bypassed the protected
+migration/conversion check, and database CREATE bypassed schema CREATE checks.
+Lead accepts both. The same new regression fails before the fix (all22 capability
+checks accepted) and passes after it (all22 refused), including real restricted
+UPDATE and CREATE SCHEMA demonstrations in the owned fixture. Protected checks
+now include INSERT/UPDATE/REFERENCES at column level on all three relations;
+database CREATE includes effective PUBLIC grants. Evidence and immutable hashes
+are recorded in import-writer-r19-provenance.md. Source grants also explicitly
+provision/check CONNECT rather than relying on the database's default PUBLIC ACL.
+No real grants changed; independent re-review remains required.

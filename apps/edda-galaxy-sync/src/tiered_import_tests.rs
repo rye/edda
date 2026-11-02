@@ -1217,6 +1217,18 @@ async fn restricted_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) ->
 	sqlx::raw_sql("CREATE ROLE fixture_engine_writer LOGIN")
 		.execute(&mut owner)
 		.await?;
+	sqlx::raw_sql(&format!(
+		"REVOKE CONNECT ON DATABASE \"{}\" FROM PUBLIC",
+		database.name()
+	))
+	.execute(&mut owner)
+	.await?;
+	let pregrant =
+		PgConnection::connect_with(&database.options().username("fixture_engine_writer")).await;
+	ensure!(
+		pregrant.is_err(),
+		"fixture unexpectedly permits connection before explicit grant"
+	);
 	tiered::grant_import_writer(&mut owner, "fixture_engine_writer").await?;
 	let raw = records();
 	let (_root, config) = fixture(&raw)?;

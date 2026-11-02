@@ -5,12 +5,12 @@ query visibility. Original identity/storage/market contracts remain unchanged.
 No existing role is automatically promoted. New grants are an explicit operator
 step, separate from migration, conversion, load approval and activation.
 
-The dedicated source role may SELECT the legacy migration ledger, all tiered
+The dedicated source role receives CONNECT on the selected database and may SELECT the legacy migration ledger, all tiered
 relations and the common market relations/views; mutate only source import
 progress/scratch/deferred witnesses, directory/descriptors/metadata/chunk/detail
 relations and market lifecycle tables; TRUNCATE only rebuildable Seen/lease;
 use the source descriptor sequence; execute the frozen tiered/market functions.
-It must not modify migration ledgers or retained conversion progress, create
+It must not hold database CREATE (including PUBLIC-derived CREATE), modify migration ledgers or retained conversion progress, create
 schema objects, own objects/databases, have memberships in either direction,
 hold administrative/predefined roles, delegate object/parameter privileges or
 access outside application relations/columns. It is not an HTTP query credential.
@@ -54,3 +54,11 @@ permission and object grant options refuse audit. Idempotent grants preserve
 schema audit. Bounds: one owned cluster,256MiB periodic allocation,120s; synthetic
 charges/data only. Activation must run the audit again with actual operator role
 configuration and a fresh complete ledger; the fixture is not a capacity proof.
+
+
+R19 clarification: protected migration/conversion checks include effective
+column-level INSERT/UPDATE/REFERENCES, not only table ACLs. Database CREATE and
+schema CREATE are distinct checks. Invalid existing capabilities cause refusal;
+provisioning does not silently revoke them. Database CONNECT is explicitly granted
+and audited, including when PUBLIC CONNECT is absent. The actual restricted source
+engine fixture tests that case before prefix/resume/terminal repair.

@@ -121,6 +121,68 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		.read_fenced_processed_record(&mut db, &fence, 2)
 		.await?;
 	ensure!(selected.records() == &initial[1..] && selected.after() == 1);
+	let first_bytes: i64 = sqlx::query_scalar(
+		"SELECT a.bytes FROM edda_commander.raw_index r JOIN edda_commander.artifact a ON (a.kind,a.key)=(r.artifact_kind,r.artifact_key) WHERE r.source_sequence=1",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	let charge = u64::try_from(first_bytes)? + 1;
+	let mut budget = ProcessedReadBudget::new(3, 2, 2 * charge)?;
+	let checked = archive
+		.read_fenced_processed_page_with_budget(&mut db, &fence, 0, &mut budget)
+		.await?;
+	ensure!(checked.records() == page.records());
+	ensure!(
+		budget.usage()
+			== ProcessedReadUsage {
+				pages: 1,
+				artifacts: 1,
+				encoded_bytes_upper_bound: charge
+			},
+		"same-artifact page decoded more than once"
+	);
+	let checked = archive
+		.read_fenced_processed_record_with_budget(&mut db, &fence, 2, &mut budget)
+		.await?;
+	ensure!(checked.records() == selected.records());
+	ensure!(
+		budget.usage()
+			== ProcessedReadUsage {
+				pages: 2,
+				artifacts: 2,
+				encoded_bytes_upper_bound: 2 * charge
+			},
+		"fresh selected read bypassed its work charge"
+	);
+	ensure!(
+		archive
+			.read_fenced_processed_page_with_budget(&mut db, &fence, 2, &mut budget)
+			.await?
+			.records()
+			.is_empty()
+	);
+	ensure!(budget.usage().pages == 3 && budget.usage().artifacts == 2);
+	let error = archive
+		.read_fenced_processed_page_with_budget(&mut db, &fence, 0, &mut budget)
+		.await
+		.err()
+		.context("exhausted pages accepted")?;
+	ensure!(error.downcast_ref::<ProcessedReadLimit>() == Some(&ProcessedReadLimit::Pages));
+	let mut small = ProcessedReadBudget::new(2, 1, charge - 1)?;
+	let error = archive
+		.read_fenced_processed_page_with_budget(&mut db, &fence, 0, &mut small)
+		.await
+		.err()
+		.context("encoded-byte overflow accepted")?;
+	ensure!(error.downcast_ref::<ProcessedReadLimit>() == Some(&ProcessedReadLimit::EncodedBytes));
+	ensure!(
+		small.usage()
+			== ProcessedReadUsage {
+				pages: 1,
+				artifacts: 0,
+				encoded_bytes_upper_bound: 0
+			}
+	);
 	for seq in [0, 3, u64::MAX] {
 		ensure!(
 			archive
@@ -140,6 +202,36 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	archive.tick_with_records(&mut db).await?;
 	let newer = archive.capture_processed_read_fence(&mut db).await?;
 	ensure!(newer.processed_through() == 3 && newer.same_authority(&fence));
+	// The underlying checked page also verifies the later third row before
+	// clipping the result to the old fence: every actual artifact is charged.
+	let two_artifacts: i64 =
+		sqlx::query_scalar("SELECT sum(bytes)::bigint FROM edda_commander.artifact")
+			.fetch_one(&mut db)
+			.await?;
+	let two_charge = u64::try_from(two_artifacts)? + 2;
+	let mut clipped = ProcessedReadBudget::new(2, 2, two_charge)?;
+	ensure!(
+		archive
+			.read_fenced_processed_page_with_budget(&mut db, &fence, 0, &mut clipped)
+			.await?
+			.records()
+			== initial
+	);
+	ensure!(
+		clipped.usage()
+			== ProcessedReadUsage {
+				pages: 1,
+				artifacts: 2,
+				encoded_bytes_upper_bound: two_charge
+			}
+	);
+	let error = archive
+		.read_fenced_processed_record_with_budget(&mut db, &fence, 2, &mut clipped)
+		.await
+		.err()
+		.context("artifact allowance reset on retry")?;
+	ensure!(error.downcast_ref::<ProcessedReadLimit>() == Some(&ProcessedReadLimit::Artifacts));
+	ensure!(clipped.usage().pages == 2 && clipped.usage().artifacts == 2);
 	ensure!(newer.at_prefix(2)? == fence && newer.at_prefix(0)? == zero);
 	ensure!(newer.at_prefix(4).is_err() && fence.at_prefix(3).is_err());
 	ensure!(
@@ -186,6 +278,27 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	let path = root.join("batches").join(artifact);
 	let exact = fs::read(&path)?;
 	ensure!(exact.len() <= 2 * 1024 * 1024);
+	let mut grown = exact.clone();
+	grown.push(b' ');
+	fs::write(&path, &grown)?;
+	let mut changed = ProcessedReadBudget::new(1, 1, charge)?;
+	let error = archive
+		.read_fenced_processed_record_with_budget(&mut db, &fence, 2, &mut changed)
+		.await
+		.err()
+		.context("grown artifact accepted")?;
+	ensure!(
+		error.to_string().contains("bounded regular file"),
+		"grown file reached decoding instead of length admission"
+	);
+	ensure!(
+		changed.usage()
+			== ProcessedReadUsage {
+				pages: 1,
+				artifacts: 1,
+				encoded_bytes_upper_bound: charge
+			}
+	);
 	fs::write(&path, b"{}")?;
 	ensure!(
 		archive
@@ -290,6 +403,26 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 			.await?
 			.records()
 			== &initial[1..]
+	);
+	let mut readonly_work = ProcessedReadBudget::new(1, 2, two_charge)?;
+	ensure!(
+		archive
+			.read_fenced_processed_record_with_budget(
+				&mut restricted,
+				&readonly,
+				2,
+				&mut readonly_work
+			)
+			.await?
+			.records()
+			== &initial[1..]
+	);
+	ensure!(
+		readonly_work.usage().artifacts == 2
+			&& readonly_work.usage().encoded_bytes_upper_bound == two_charge
+	);
+	println!(
+		"bounded_read_work: first_artifact_charge={charge}, two_artifact_charge={two_charge}, clipped_result_records=2, readonly_selected_records=1"
 	);
 	// A real SQL wait puts the metadata change between the initial admission
 	// and raw-locator retrieval. The established checker must reject the mixture.

@@ -43,6 +43,9 @@ pub use online::{
 	ProcessedReadPage, ReceiptStage, TickOutput, attach_writer_session, lookup_receipts,
 	prepare_api, receipt_status,
 };
+pub use online::{
+	PROCESSED_READ_WORK_CONTRACT, ProcessedReadBudget, ProcessedReadLimit, ProcessedReadUsage,
+};
 pub use profile::{CommanderProfile, CommanderRoles};
 pub use rebind::{
 	RebindLimits, RebindOutcome, RebindStage, perform_physical_rebind,

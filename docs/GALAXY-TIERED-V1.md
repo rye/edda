@@ -721,11 +721,11 @@ Transport/file lifecycle wiring remains outstanding.
 | Spatial cells/classifier | Pinned assets, boundary vectors, S1 depth20/size splits; verified preflight selected42,958,727 records | Classifier/count evidence demonstrated; uniqueness unverified |
 | Exactly one committed detail authority | Domain FKs/assertions and transitions | Bounded fixtures demonstrated |
 | Concurrency/rollback/cancellation | R7/S1–S4 and paused commodity lookup; actual CLI-token and task-abort importer proofs | Bounded fixtures demonstrated; retained conversion/catch-up pending |
-| Dump-wide index/regional coverage | Reviewed receipt projection, S6 SQL loader and actual system/commodity/HTTP responses | Bounded end-to-end coverage demonstrated; integration review pending; no live import claimed |
+| Dump-wide index/regional coverage | Reviewed receipt projection, S6 SQL loader and actual system/commodity/HTTP responses | Bounded end-to-end coverage demonstrated and R26 reviewed; no live import claimed |
 | Import checkpoints/duplicates/EOF | P5/P6 engine: seven resume boundaries, lost UNLOGGED scratch, all-witness gate, terminal repair, CRC/JSON/EOF refusal | Bounded engine demonstrated; real throughput and regional acceptance unverified |
 | One market lifecycle | M1/M2/M3 head/zero/empty/replay/age/auxiliary proofs | Backend/adapters demonstrated; transport/files pending |
 | Commander commodity entry point | Existing Rust façade and in-process HTTP | HTTP demonstrated; combined MCP equivalence pending |
-| Retained facts/unchanged EDDN admission | Verified read/field bridge; non-commerce mapper and guarded island round trips; source resume/split regressions | Bounded mapping/storage demonstrated; independent review, version-bound progress, commerce and catch-up remain pending |
+| Retained facts/unchanged EDDN admission | Verified read/field bridge; non-commerce mapper and guarded island round trips; source resume/split regressions | R27–R31 reviewed bridge/mapping/bound progress/test-only lifecycle; commerce and operational catch-up remain pending |
 | Migration/drift/grants | Fault/shape and restricted query/source-role proofs; R11/R19/R20 security refusals | Fixtures demonstrated; no live grant provisioning or cutover |
 | Backup/restore/rollback after new writes | Design and historical inventory | Implementation unverified |
 | Full-source accounting/uniqueness | Verified read-only EOF/SHA/CRC:203,339,502 scanned,42,958,727 selected records | One pass complete; uniqueness remains unverified; no SQL ingestion |
@@ -1814,3 +1814,39 @@ Clean before/after inventories and diff passed. The two layouts, unchanged decod
 view bridge with required audit refusal, full-u64/world/fact/geometry/accounting
 obligations and worker bounds are frozen. No future measurement, production schema
 adoption, capacity, activation or source retirement acceptance follows.
+
+
+Lead recorded the M6 primary-source audit against6cff0b8 in
+[companion-source-shapes-m6.md](evidence/galaxy-tiered-v1/companion-source-shapes-m6.md).
+LoadGame version fields are documented but not guaranteed present by the inspected
+consumer; EDMC uses a broader4.0.0 threshold, and exact Market journal/file time
+equality is not established. Current numeric3.8/4.0, mandatory classifiable
+LoadGame and exact normalized-time rules remain explicit conservative availability
+policies, not upstream guarantees. Historical station-address anchors remain
+required. No mapping revision, tolerance, current-position substitution or market
+normalization follows. Reported source pins are retained; the lead did not
+independently re-fetch those sources.
+
+Lead added the generic additive raw-read work allowance documented in
+[PROCESSED-READ-WORK.md](../crates/edda-commander/PROCESSED-READ-WORK.md).
+A logical256-record/4MiB result may require several encoded artifact reads;
+budgeted calls now charge each cache miss before I/O, read at the published
+artifact length, and retain charges across failures/retries. One non-cloneable
+operation budget caps page attempts, artifacts and encoded bytes plus sentinels.
+Old callers retain their previous behavior; no route/normalization is activated.
+Full parent archive/online bytes reconstruct exactly after the declared additive
+refactor removals. Scope/capture code,20SourceFP/12retained inputs and0036–0041
+remain unchanged. Ephemeral context-index fingerprint includes the new source.
+
+Fourteen exact pure/filesystem tests passed, plus the existing three-record owned
+raw-reader SQL fixture with cache-hit/re-read/clipped-result/limit/grown-file and
+restricted READ ONLY assertions:0.98s,41,132,032 sampled allocated bytes, cleanup
+confirmed. Strict commander Clippy and API Clippy with only its existing two
+baseline exceptions passed; fmt/diff passed. Evidence/provenance totals33084 bytes
+under64KiB. Initial descriptor-comparison compilation and fixture-only metadata
+query failures are retained as diagnostics, not behavioral red controls. Copied
+executables establish identity, not independent compiler-to-commit attestation.
+Independent review remains due. This work bound is not a physical reservation,
+allocator quota, deadline or new market allowance; scheduling, durable attempts,
+complete semantic agreement, legacy adapter, receipts/files/backup and capacity
+gates remain open.

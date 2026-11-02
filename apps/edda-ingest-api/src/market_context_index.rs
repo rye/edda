@@ -17,6 +17,7 @@ pub(super) fn fingerprint() -> anyhow::Result<String> {
 		edda_commander::PROCESSED_READ_CONTRACT,
 		include_str!("market_context_index.rs"),
 		include_str!("../../../crates/edda-commander/src/processed_read.rs"),
+		include_str!("../../../crates/edda-commander/src/processed_read_work.rs"),
 		include_str!("../../../crates/edda-commander/src/online.rs"),
 		include_str!("../../../crates/edda-commander/src/archive.rs"),
 		include_str!("../../../crates/edda-commander/src/repository.rs"),

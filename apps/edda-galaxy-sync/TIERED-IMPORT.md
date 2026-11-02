@@ -116,3 +116,19 @@ owned fixtures. Commit focused code/tests and exact sanitized validation/results
 limitations/deviations and integration notes. Do not claim skipped tests passed,
 real capacity, activation or full V1 acceptance. Escalate contract/schema/counter/
 privacy/locking conflicts to lead before changing consumers.
+
+
+## Terminal receipt repair
+
+Lead decision: a verified EOF DB commit is terminal, but receipt repair is allowed.
+Under import session exclusion and exact requested binding, validate DB columns
+against RunProgress and reject an ahead/conflicting file as usual. If BOTH EOF
+flags are already true, republish the bounded derived file from authoritative DB
+state and return an explicitly already-terminal receipt. This path does not open
+source payloads, traverse the reader, rebuild scratch, call advance or
+verify_rebuilt_accounting, mutate canonical/market/progress state, or append.
+Completion/partial coverage derives from the stored accounting; EOF with refusals
+must remain partial, not become complete during repair. Only one EOF flag set is
+inconsistent/ineligible and refuses resume. Add a final-DB-commit-before-file fault
+fixture, including terminal partial coverage and proof that source payloads are
+not read during repair. Do not delete any operational source to exercise this.

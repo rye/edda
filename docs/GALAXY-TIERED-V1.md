@@ -1019,3 +1019,12 @@ The cancellation portion of the existing transaction proof uses older manual-loc
 detail composition; it is not exact-sequence cancellation evidence. P5 must add
 that proof and the pending all-refused-batch test. The focused correction was sent
 to P5 and its composition gate released. No full V1/load/activation approval follows.
+
+
+P5 terminal-publication clarification accepted by lead: exact-binding verified
+terminal DB progress can repair a lagging/missing bounded file receipt without
+source payload reads, scratch rebuild, canonical/market/DB-progress changes or
+append. Both EOF flags and consistent columns/accounting are required; an ahead or
+conflicting file still refuses. Partial EOF runs remain partial. The normative
+brief/recovery extension now require this path and a final-commit/file fault test;
+the worker's runtime proof remains pending until supplied.

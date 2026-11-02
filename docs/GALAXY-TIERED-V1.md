@@ -485,3 +485,69 @@ The lead retains migration registration, shared contracts/APIs, integration,
 operator procedures and acceptance. Worker assignments are in
 GALAXY-TIERED-V1-WORKSTREAMS.md. No new implementation checkout is created until
 the earlier promise to ask before additional worktrees is resolved with the user.
+
+
+## Worker dispatch and subsequent input inventory
+
+User explicitly approved the three worker checkouts from dispatch
+`d87e6bb223b3856b5b0edde37d171661457fef09`; the earlier worktree-creation
+question is resolved for these three. Lead remains in tiered-galaxy-v1-integrate.
+All workers use the inherited codex/gpt-6.1-sol high/default settings. Lead verified
+actual HEAD d87e6bb and both reviewed ancestors in each checkout:
+
+- S: t3/octree-membership-codec at /Users/kristofer/.t3/worktrees/edda/t3-63ca1f79.
+- P: t3/galaxy-preflight-binary at /Users/kristofer/.t3/worktrees/edda/t3-8d0507d0.
+- M: t3/market-lifecycle-query at /Users/kristofer/.t3/worktrees/edda/t3-39c002c8.
+
+Only the bounded S/P/M scopes in the committed briefs are delegated. Local test
+wiring in root mod.rs may be proposed as an uncommitted exact additive patch;
+workers must report it separately and commit only owned files. Lead owns final
+wiring, migration registration and combined verification. No source scan or live
+load is delegated.
+
+Read-only integration inventory found original main independently advanced to
+`c98d85467a809d46c5100cc22c54baee8c99a0d8`: Replace per-message galaxy queue files
+with a durable SQLite spool. Its tracked/ordinary-untracked status is clean. This
+existing committed input changes Sync Cargo.lock/Cargo.toml, main/storage/budget,
+new spool.rs/spool.sql, queue migration scripts and GALAXY-SYNC.md. It is not our
+work and must be retained as an integration dependency. No source payloads or
+private history were copied/read. P was notified; parser and canonical adapter
+files were unaffected. Lead will integrate the queue change before wiring final
+imports/EDDN market projection; the worker baselines remain explicit and unchanged.
+
+## Lead additive registration proof
+
+Migration 0039 copies the frozen executable detail/market DDL verbatim, after an
+explicit cube extension requirement. Its embedded contract comment describes the
+pre-registration source; this file is now the additive registration source. Old
+0036–0038 bytes and checksums remain unchanged. `migrate_tiered` requires a
+dedicated idle connection, takes the historical migration lock, checks old
+history, refuses pending online-index intent and untracked/partial new schemas,
+and registers all new DDL plus its checksum/catalog shape in one transaction.
+`audit_tiered` uses an owned read-only repeatable snapshot. Neither sets the
+application layout or provisions grants, converts data, or starts any service.
+PostgreSQL 14+ and actual LZ4/EXTENDED column support are checked; compression and
+out-of-line storage are not promised for every value.
+
+The operator CLI is explicit and has not been run against an application database:
+
+```sh
+cargo run --release -p edda-galaxy-sync --bin galaxy-schema -- install
+cargo run --release -p edda-galaxy-sync --bin galaxy-schema -- audit
+```
+
+These commands take `DATABASE_URL` from the operator environment (hidden in help)
+or an explicit argument. They refuse PostgreSQL maintenance/template databases.
+Installation needs the database owner. Named application grants remain a separate
+lead-owned step; any PUBLIC schema/table/column/routine/default capability fails
+the structural audit. The CLI does not inspect or create a sync spool.
+
+The explicit owned 256 MiB/120-second PostgreSQL fixture passed: idempotence,
+historical checksum/shape preservation, committed drift rejection (including
+column grants, routines, triggers and compression), unregistered-object refusal,
+outer-transaction preservation, and rollback/retry after a mid-DDL injected fault.
+Sampled cluster allocation was 70,914,048 bytes. Evidence: tiered-migration.txt.
+Twelve pure library tests passed; two PostgreSQL fixtures were ignored by that
+pure run (the migration fixture was separately executed). Clippy with warnings
+denied, CLI help, formatting and diff checks passed. Cutover grants, conversion,
+concurrent catch-up and backup/restore acceptance remain outstanding.

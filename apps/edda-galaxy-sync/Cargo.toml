@@ -1,5 +1,6 @@
 [package]
 name = "edda-galaxy-sync"
+default-run = "edda-galaxy-sync"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

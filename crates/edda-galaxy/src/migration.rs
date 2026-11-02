@@ -82,7 +82,7 @@ fn without_online_index(mut shape: Value, migration: &OnlineMigration) -> Result
 	}
 	Ok(shape)
 }
-async fn check(db: &mut PgConnection) -> Result<()> {
+pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 	let rows =
 		sqlx::query("SELECT version,checksum,shape FROM edda_galaxy.migration ORDER BY version")
 			.fetch_all(&mut *db)

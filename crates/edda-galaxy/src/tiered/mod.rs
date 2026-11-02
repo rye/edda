@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod adapter;
 mod codec;
 mod merge;
+mod migration;
+pub use migration::{audit_tiered, migrate_tiered};
 mod read;
 mod storage;
 pub use adapter::{SPANSH_TRANSFORMATION, spansh_record};

@@ -45,3 +45,6 @@ pub(crate) async fn enabled(db: &mut PgConnection) -> Result<bool> {
 		_ => anyhow::bail!("unsupported galaxy layout"),
 	}
 }
+
+#[cfg(test)]
+mod coverage;

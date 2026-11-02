@@ -1,0 +1,11 @@
+   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.91s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/55536f5b18c7b74b/out/edda_galaxy-55536f5b18c7b74b)
+
+running 4 tests
+test tiered::coverage::tests::unknown_is_not_a_measured_zero_or_an_inferred_scope ... ok
+test tiered::coverage::tests::explicit_or_unambiguous_selection_only ... ok
+test tiered::coverage::tests::receipt_integrity_and_implementation_compatibility ... ok
+test tiered::coverage::tests::independent_coverage_statuses_and_record_counts ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 44 filtered out; finished in 0.45s

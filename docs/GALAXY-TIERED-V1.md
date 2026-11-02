@@ -1268,3 +1268,22 @@ tests pass. The original wire and consumers remain unchanged. Red control delta,
 base/source/test hashes, commands and logs are retained in companion-context-r22-*
 (the exact red patch is encoded as a JSON string for reproducibility). Independent
 wire re-review remains required; semantic verifier/lifecycle gate is still open.
+
+
+R23 independently reviewed exact7a0c575b3bfc519ee99fd52fc0a2b745273aac09:
+scoped wire PASS. Metadata precedes raw parsing in both public paths; encoded-size
+writer retains no output. It reconstructed the red delta in memory and verified
+all source/test/patch hashes plus the synthetic raw fixture digest. Validation was
+immutable inspection/hash reconstruction, not builds/test execution. Semantic
+verification, transport/file lifecycle and backup rollout remain open.
+
+Lead query integration found durable import receipts still have Unknown response
+placeholders. New COVERAGE.md, compiled test-only coverage helpers and independent
+fixtures define explicit/unambiguous world-scoped receipt selection, hash/column/
+EOF/accounting/witness integrity, exact software compatibility and separate index/
+regional detail statuses. Unknown remains distinct from measured zero; unsupported
+software cannot claim completeness. Counts stay source-run records/identities,
+not table totals or market coverage. Query metadata must share the request snapshot.
+Four focused pure tests pass; Clippy and formatting pass. S6 SQL assignment is
+prepared but no dependent worker is released before independent review. No runtime
+reader, GUC, source fingerprint or verified preflight input was changed.

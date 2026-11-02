@@ -1,5 +1,11 @@
 # Nearest commodity queries
 
+Tiered V1 is implemented behind an explicit cutover option and is not active on the
+user's server. It keeps one commodity query near resolved commander XYZ and one
+market store/LRU across normalized dump, EDDN and companion observations. This
+does not imply complete galaxy-wide market data. See the tiered option below;
+the existing default reader configuration remains the legacy path.
+
 `POST /v1/galaxy/find-commodity` accepts the existing private-reader bearer credential. Collector and cache-interest credentials do not authorize it. MCP advertises the read-only `find_commodity` tool and forwards its request through this same authenticated HTTP route; it needs no MCP catalog database configuration. Existing public body/system catalog tools retain their direct restricted reader and hydration behavior.
 
 ```json
@@ -32,6 +38,44 @@ Grant that login CONNECT to the dedicated database, USAGE on `edda_galaxy`, and 
 The operator must restart the API with the selected database/reader options and restart the MCP client process to advertise the new tool. Implementation and tests do not restart the running service, edit runtime configuration or migrate `edda-dev`.
 
 ## Verification
+
+For tiered V1, the operator first installs/audits migration 0039 using
+`cargo run --release -p edda-galaxy-sync --bin galaxy-schema -- install` and `audit`,
+with the intended dedicated database supplied through DATABASE_URL. This does
+not load data, provision credentials or switch the application. To prepare an
+existing restricted role, run the same binary's `grant-query-reader --role <role>`.
+As the PostgreSQL operator, set `ALTER ROLE <role> SET temp_file_limit='64MB';` before
+opening new application connections. Existing broad legacy SELECT grants are not
+appropriate for the tiered query role: raw expired/legacy market payloads must be
+unreadable. Startup audits the full membership closure and schema history.
+
+Once conversion/ledger/cutover acceptance passes, the operator can add
+`--galaxy-market-ledger <measured-ledger.json>` to the existing API database/user
+arguments and restart it themselves. Ledger fields and validity are the strict
+`VerifiedCharges` contract; total market cap is 1 GiB, all values/provenance/
+structures/files/staging/retained market backups included. The producer must
+refresh measured charges within their at-most-60-second window; production of
+that complete ledger is still pending. Missing/stale/unknown allocation refuses
+queries. Do not activate using fabricated zero charges from synthetic tests.
+
+Tiered queries always apply the hard 30-day observation-age bound and earlier
+eviction; max_age_seconds may narrow it. Stock zero/empty/unknown and evicted heads
+never fall back to older stock. Geometry uses reconciled directory/overlay fields
+in one snapshot, and canonical-support-v1 provenance is explicit. Serialized
+nearest results/canonical response are bounded to 8 MiB; candidate transfers use
+32-row pages rather than retaining all matches. Per-backend temporary files are capped
+at 64 MiB, independently of the overall storage ledger. These settings do not
+provide a whole-filesystem quota. No server was started or restarted by tests.
+
+Owned fixture commands:
+
+```sh
+cargo test -p edda-catalog --test market_reader -- --ignored
+cargo test -p edda-ingest-api --lib -- --ignored --exact galaxy::tiered_tests::tiered_route_uses_one_commander_query_and_fresh_ledger
+```
+
+They start only isolated disposable PostgreSQL and exercise HTTP in-process;
+they never launch an Edda application server or target live application data.
 
 `cargo test -p edda-ingest-api --lib galaxy_route` covers bearer audiences, invalid arguments, unknown fields, unknown center, explicit center without commander context, and retained confirmed context. `cargo test -p edda-mcp-server --test galaxy_bridge` uses a real stdio MCP subprocess and synthetic authenticated HTTP API to check discovery, schemas, calls, defaults, filtering arguments, validation and unauthorized forwarding. Existing bridge and HTTP transport tests cover the expanded tool inventory and preserved transport controls.
 

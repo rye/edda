@@ -22,6 +22,10 @@ pub(crate) struct Args {
 	pub(crate) galaxy_database: Option<String>,
 	#[arg(long, requires = "galaxy_database")]
 	pub(crate) galaxy_user: Option<String>,
+	/// Explicit tiered galaxy cutover. Refresh this measured external market ledger
+	/// independently; a missing/stale ledger refuses tiered market queries.
+	#[arg(long, requires_all = ["galaxy_database", "galaxy_user"])]
+	pub(crate) galaxy_market_ledger: Option<PathBuf>,
 	#[arg(long, default_value = "127.0.0.1:8733")]
 	pub(crate) bind: SocketAddr,
 	/// Optional direct HTTPS; both PEM files are required. Server key verification is Unix-first.

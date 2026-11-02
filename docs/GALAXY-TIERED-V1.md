@@ -1,10 +1,12 @@
 # Tiered galaxy V1: gate record
 
-Status: **contract gate PASS for the lead-owned small E2E slice**.
+Status: **implementation in progress; contract, bounded-worker and R10 slice gates passed**.
 This is the decision/evidence register. The normative candidate is
 `crates/edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md,src,sql,tests}`.
-No tiered migrations, application activation, source conversion or source retirement
-have occurred. The lead owns this document and all cross-workstream decisions.
+Additive migrations exist in code and have run only in owned disposable fixtures.
+No live migration/load, application activation or source retirement has occurred.
+Earlier dated sections retain historical draft status; the current acceptance
+table below governs. The lead owns this document and cross-workstream decisions.
 
 ## Baseline and isolation
 
@@ -577,3 +579,206 @@ Clippy with warnings denied, formatting and diff checks passed. Next S2 scope is
 typed transaction composition and bounded bulk directory writes so import commits
 can include their database checkpoint. This is a lead-owned internal interface
 decision recorded in CONTRACT.md and WORKSTREAMS.md; no coverage/load is approved.
+
+## R9 review, market follow-up and façade integration
+
+R9 reviewed exact 5e9bc4617bfeca4b0def78371384ad8f446110e9 and found no new
+actionable blockers. R8's whitespace objection is closed. The reviewer inspected
+immutable migration/market sources, ran prebuilt 19 pure library and 17 preflight
+tests, and inspected the older combined SQL transcript without rerunning it. Those
+binaries were not independently rebuilt/bound to the SHA. M2 SQL execution is now
+separately recorded in markets-m2-integrated.txt, including auxiliary/numeric/
+receipt/position guard assertions; three market tests and seven contract tests
+passed. Historical evidence trailing blank lines are formatting hygiene, not tests.
+
+Lead extended the existing `find_commodity(db, query)` dispatch under explicit
+tiered layout. It consumes a bounded measured `edda.market_ledger` JSON session
+setting and refuses missing/stale charges. No legacy fallback follows a tiered
+empty result. Existing response fields and camel-case prices remain, with explicit
+canonical-support-v1 provenance; market/index/detail completeness is never inferred.
+Application configuration/grants and ledger refresh are still separate integration
+work; no operator setting or running application was changed.
+
+Nearest search unions indexed baseline and unchanged legacy overlay geometry,
+then applies the same Rust field reconciliation as system reads in one repeatable
+snapshot. This avoids missing a newer position inside the search radius or ranking
+by stale baseline coordinates. Candidate transfer uses 32-row keyset pages; every
+eligible candidate is considered before selecting nearest results. Serialized
+nearest-result canonical data is bounded to 8 MiB; exceeding it refuses rather than
+truncating semantic fields. Reads update only last-access and clock-floor columns
+and retry complete serialization failures at most three times. They never move
+baseline chunk membership or widen EDDN name admission.
+
+The new owned PostgreSQL façade proof passed through the existing entry point:
+overlay movement into/out of radius, shared detail-read geometry, concurrent change
+between candidate/directory lookup, zero-stock newer than retained positive stock,
+delayed replay, prices/support and outer-transaction refusal. Fixture sampled
+41,811,968 allocated bytes. Five combined owned PG fixtures passed serially;
+19 pure tests passed, five PG tests explicitly ignored in the pure run. Clippy with
+warnings denied, formatting and diff checks passed. Evidence: commodity-facade-
+snapshot.txt, commodity-facade-integrated.txt and commodity-combined.txt.
+
+## Read-only full-source preflight in progress
+
+After R9, the lead started the first real-source operation: one read-only streaming
+preflight using the release executable built at 5e9bc46. No importer adoption,
+database connection/write, checkpoint or source modification occurs. The exact
+executable hash, arguments and pre-start inode/free-space evidence are recorded in
+preflight-run-5e9bc46.json. Original `.part` and artifact alias still share device
+16777233/inode130839277, two links, 118,495,358,976 allocated bytes counted once.
+Filesystem free space before start was 237,009,330,176 bytes; this does not establish
+remaining total-ceiling allowance. `nice` could not set priority in the environment;
+the scanner continued. No priority reduction is claimed.
+
+The report destination is /private/tmp/galaxy-preflight-region18-5e9bc46.json, bounded
+to 16 MiB including at most 128 whole regional records and 10,000 narrow headers.
+The bounded progress transcript remains an owned untracked input while running;
+do not commit a moving partial transcript as final evidence. Parser/classifier/
+transformation/fingerprint and exact original record witnesses bind the report.
+No EOF, digest verification, unique identity count, regional storage fit or full
+source completeness is claimed until the pass finishes. Preserve the finished
+bounded report deliberately before temporary-file retirement. Substantial live
+load and source retirement remain separate approval steps.
+
+## Typed import storage composition
+
+S2 focused commit c18b46f5c42b01219d38a3d3f22831129b752449 is integrated as
+6c63e4d. The three explicit typed-transaction APIs now allow canonical writes and
+the lead importer's database checkpoint to share an outer commit. Existing idle
+connection APIs keep their refusal of outer transactions. All-new distinct index
+batches group source descriptors and bulk insert; retained/repeated identities
+use normal reconciliation. Input is bounded to 1024 rows/8 MiB, and source order
+for duplicate records is preserved. No query projection/coverage policy changed.
+
+The integrated owned fixture passed checkpoint/index/detail durability, outer
+rollback and cancellation, replay/permutations, mixed descriptors/world/u64 keys,
+retained moves, exact bounds and scalar/bulk equivalence. Sampled allocation was
+101,384,192 bytes. At 1000 synthetic rows, scalar/bulk savepoint timings were
+1111.56/248.39 ms, excluding outer commit/readback. These are diagnostics, not a
+dump-wide forecast. Clippy with warnings denied and formatting passed. Evidence:
+import-storage-integrated.txt. Actual importer recovery/EOF remains outstanding.
+
+## R10 and application query integration
+
+R10 inspected exact 3d960a05bdd6ec66f424ac8a7c2d6f24a60ba2bc, contracts and
+transcripts. No new blocker was found in commodity geometry/snapshot/pagination or
+S2 transaction/bulk/locking paths. No builds/tests/DB fixtures were independently
+run. Full V1, capacity and activation remain unaccepted.
+
+The explicit API `--galaxy-market-ledger <path>` cutover option requires existing
+database/user options. Absence preserves legacy read-only behavior. The flag selects
+tiered layout on new query-pool connections after an operator restart. Each new
+connection audits the complete role closure and historical/additive schema; each
+acquisition loads at most 64 KiB of strict ledger JSON. Missing/stale/unknown or
+exhausted charges refuse queries. Ledger production/refresh is still outstanding;
+this is not activation-ready and no live configuration was changed.
+
+Explicit `galaxy-schema grant-query-reader --role` grants reads and exactly
+UPDATE(last_access)/UPDATE(clock_high_water). It creates no role/credential, sets
+no role default and activates nothing. Raw expired market payloads, old market-
+bearing entity/chunk tables and private non-market data remain unavailable to the
+query role. The inspector uses the redacted overlay view, preserving the old scoped
+name/ambiguity domain without copying dump-wide names into EDDN admission.
+
+An operator-set temp_file_limit of at most 64 MiB is required on the query role;
+startup rejects unlimited sessions. Pool work_mem is 4 MiB, two connections maximum,
+with existing request deadlines. The owned role fixture forced a spill and observed
+PostgreSQL error 53400. This limits per-backend query temporary files, not heap/WAL
+or the filesystem; overall admission still needs the complete measured ledger.
+
+Owned role and in-process HTTP proofs passed: transitive/NOINHERIT capabilities,
+column/table/raw/private/definer denial, unchanged legacy audit, schema audit as the
+query role, commander/explicit centre, collector denial, zero-before-LIMIT, ledger
+expiry/refresh/malformed/oversized cases, and redacted inspector behavior. Post-query
+allocation samples were 41,844,736 and 41,877,504 bytes, excluding the earlier spill
+peak. No Edda server was launched. Evidence: tiered-reader.txt and tiered-http.txt.
+An API build exposed a non-Send SQLx raw-statement future; single-statement queries
+fixed it, and the compile-time Send fixture now covers find_commodity.
+
+Galaxy/catalog/sync Clippy passed with warnings denied. Broad API Clippy found
+three pre-existing dashboard findings: collapsible_if at database.rs:89 and the
+dashboard.rs candidate loop, and drain_collect at dashboard.rs:229. They remain
+intact. API Clippy passed with those two lint classes allowed; no unqualified broad
+lint-clean claim is made. The focused pure galaxy route test passed with two PG
+tests ignored; the new owned one was separately run. The old live-cluster
+TestDatabase fixture was not run.
+
+P3 be07e15 is integrated as 6fe9536. Four pure report/allocation checks and one
+synthetic owned measurement passed; sampled cluster/WAL peaks were 43,073,536 /
+8,388,608 bytes. Seven detail round trips, one conversion refusal and nine market
+clock deferrals are diagnostics, not capacity evidence. No real report was consumed.
+M3 b57a486 is integrated as adcfa93: five tests passed, including twelve three-source
+cases through the existing façade for market 4374738435, positive/zero/empty/unknown
+stock, replay, worlds/aliases/raw witnesses/numeric extensions/credential exclusions.
+Transport/file lifecycle wiring remains outstanding.
+
+## Current requirement-to-test acceptance
+
+| Requirement | Current evidence | Status / remaining work |
+| --- | --- | --- |
+| Identity/world/fields/extensions/provenance | Shared fixtures, R5–R7, exact first reads and alias permutations | Bounded slice demonstrated; full-source shapes unverified |
+| Spatial cells/classifier | Pinned assets, boundary vectors, S1 depth20/size splits | Synthetic proof; actual region counts pending |
+| Exactly one committed detail authority | Domain FKs/assertions and transitions | Bounded fixtures demonstrated |
+| Concurrency/rollback/cancellation | R7/S1/S2 and paused commodity lookup | Bounded fixtures demonstrated; importer/conversion races pending |
+| Dump-wide index/regional coverage | Separate APIs/types | Primitives implemented; no completed import claimed |
+| Import checkpoints/duplicates/EOF | Typed outer checkpoint and parser proofs | Actual importer and UNLOGGED recovery outstanding |
+| One market lifecycle | M1/M2/M3 head/zero/empty/replay/age/auxiliary proofs | Backend/adapters demonstrated; transport/files pending |
+| Commander commodity entry point | Existing Rust façade and in-process HTTP | HTTP demonstrated; combined MCP equivalence pending |
+| Retained facts/unchanged EDDN admission | Overlay reads/inspector regression | Bounded reads demonstrated; conversion/catch-up pending |
+| Migration/drift/grants | Fault/shape and restricted-role proofs | Fixtures demonstrated; no live cutover |
+| Backup/restore/rollback after new writes | Design and historical inventory | Implementation unverified |
+| Full-source accounting/uniqueness | One preflight running; old receipts labeled | EOF pending; uniqueness unverified by preflight |
+| Capacity/fixed ceilings | Synthetic relations/TOAST/index/WAL measurements | No representative fit yet; complete ledger integration pending |
+| Regional/live-load acceptance | None | Not passed; measured approval package due |
+| Source retirement | None | Separate explicit approval required |
+
+## Independent review R11: external-schema definer blocker and response
+
+R11 reviewed 49ddc046e407a4a60d88899394bb6300df812857 and found one P1:
+market-mode routine auditing enumerated only known application namespaces.
+A permitted definer in an unrelated `reporting` schema could expose expired raw
+observations, while the two registered-schema audits would still pass. This was
+a database capability gap, not a demonstrated HTTP exploit. The reviewer performed
+immutable source/diff/contract/evidence inspection only; no tests were rerun.
+
+Lead accepted the finding. Market mode now rejects executable SECURITY DEFINER
+routines in every namespace except the PostgreSQL system namespaces pg_catalog
+and information_schema. Those retain server-provided privilege checks; no new
+application exception is added. Reachability still checks every transitive role,
+including NOINHERIT paths. Legacy-mode policy remains unchanged.
+
+The expanded owned fixture actually reproduced a definer returning one expired
+synthetic raw snapshot while the retained-history view returned zero, and verified
+that structural auditing alone still passes. Direct, PUBLIC and latent transitive
+NOINHERIT execution grants each make the market capability audit refuse; revocation
+restores acceptance. The in-process HTTP fixture independently proves that a new
+query pool refuses the external-schema PUBLIC definer capability with HTTP 503.
+No application server or live/private payload was involved.
+
+Both scoped owned fixtures passed; post-test allocation samples were 41,844,736
+and 41,877,504 bytes. Catalog Clippy with warnings denied passed; API Clippy passed
+with the previously documented two baseline lint classes allowed. Formatting and
+diff checks passed. Evidence: tiered-reader-r11.txt and tiered-http-r11.txt.
+This response awaits independent re-review; activation and full V1 remain gated.
+
+R12 independently reviewed exact c0fee5ca682f62416f5d3abcf5e31399482df128 and
+closed R11's P1 for that scope with no new blocker. It inspected immutable sources,
+fixture assertions and both transcripts, and checked the diff; no tests or database
+fixtures were independently executed. Full V1/activation/load acceptance is pending.
+
+## Atomic market/import transaction boundary
+
+Lead added `markets::ingest_tx` to join the typed storage APIs in an outer import
+transaction, sharing the existing validation, reducers and admission checks. Existing
+connection-owned ingestion remains idle-only and commits only after the shared
+body succeeds. Savepoint release is not a checkpoint/durability boundary. The
+outer importer takes market before directory/root locks; an attempted reverse
+order is refused. No schema, identity, clocks, visibility or retention changed.
+
+The explicit owned fixture passed atomic index/detail/market/checkpoint visibility,
+rollback, cancellation after nested market release and reverse-order refusal.
+Sampled allocation was 41,877,504 bytes. All 31 galaxy tests (including eight owned
+PostgreSQL fixtures) passed serially after the refactor, and Clippy with warnings
+denied and formatting passed. Evidence: import-market-transaction.txt and
+import-market-combined.txt. Import source-deferral persistence, UNLOGGED rebuild,
+durable accounting/EOF and operator load controls still need implementation/proofs.

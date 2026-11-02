@@ -17,6 +17,7 @@ uuid.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+edda-galaxy = { path = "../edda-galaxy" }
 edda-test-support = { path = "../edda-test-support" }
 edda-search = { path = "../edda-search" }
 tokio.workspace = true

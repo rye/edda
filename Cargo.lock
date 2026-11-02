@@ -612,6 +612,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "edda-domain",
+ "edda-galaxy",
  "edda-pg-session",
  "edda-prepared-source",
  "edda-search",

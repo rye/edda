@@ -87,6 +87,49 @@ fn overlay_extensions(
 	validate_extensions(extensions)
 }
 
+fn directory_overlay(
+	name: &mut Option<Fact<String>>,
+	position: &mut Option<Fact<PositionLy>>,
+	data: &Value,
+	provenance: &Value,
+) -> Result<()> {
+	overlay_field(name, data, provenance, "name")?;
+	if let Some(coords) = data.get("coords").filter(|v| !v.is_null()) {
+		let p = if let Some(a) = coords.as_array() {
+			ensure!(a.len() == 3, "invalid overlay position");
+			PositionLy {
+				x: a[0].as_f64().context("invalid X")?,
+				y: a[1].as_f64().context("invalid Y")?,
+				z: a[2].as_f64().context("invalid Z")?,
+			}
+		} else {
+			serde_json::from_value(coords.clone())?
+		};
+		ticks(p)?;
+		merge::optional(position, &Some(observed(p, "coords", provenance)?))?;
+	}
+	Ok(())
+}
+
+/// The caller already owns the request snapshot. Reuse exactly the system-read
+/// winner rules without moving baseline membership or changing EDDN admission.
+pub(super) async fn effective_directory(
+	db: &mut PgConnection,
+	k: SystemKey,
+) -> Result<(Option<Fact<String>>, Option<Fact<PositionLy>>)> {
+	let (mut name, mut position) = match storage::directory(db, k).await? {
+		Some((entry, stamps)) => (
+			Some(merge::with_value(entry.name, &stamps.name)),
+			Some(merge::with_value(entry.position_ly, &stamps.position)),
+		),
+		None => (None, None),
+	};
+	if let Some((data, provenance)) = overlay(db, k, "system", &k.address.to_string()).await? {
+		directory_overlay(&mut name, &mut position, &data, &provenance)?;
+	}
+	Ok((name, position))
+}
+
 /// Query owns its complete snapshot. The private boundary future exists to
 /// exercise deterministic concurrent transitions in unit acceptance fixtures.
 pub(super) async fn read_boundary<F: Future<Output = Result<()>>>(
@@ -120,21 +163,7 @@ pub(super) async fn read_boundary<F: Future<Output = Result<()>>>(
 		"snapshot detail membership mismatch"
 	);
 	if let Some((data, provenance)) = system_overlay {
-		overlay_field(&mut name, &data, &provenance, "name")?;
-		if let Some(coords) = data.get("coords").filter(|v| !v.is_null()) {
-			let p = if let Some(a) = coords.as_array() {
-				ensure!(a.len() == 3, "invalid overlay position");
-				PositionLy {
-					x: a[0].as_f64().context("invalid X")?,
-					y: a[1].as_f64().context("invalid Y")?,
-					z: a[2].as_f64().context("invalid Z")?,
-				}
-			} else {
-				serde_json::from_value(coords.clone())?
-			};
-			ticks(p)?;
-			merge::optional(&mut position_ly, &Some(observed(p, "coords", &provenance)?))?;
-		}
+		directory_overlay(&mut name, &mut position_ly, &data, &provenance)?;
 		if let Some(details) = &mut details {
 			overlay_field(
 				&mut details.metadata.population,

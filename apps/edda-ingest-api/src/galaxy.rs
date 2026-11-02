@@ -1,4 +1,4 @@
-//! Local public market queries through an independently audited read-only pool.
+//! Commodity queries near explicit or confirmed commander XYZ through an audited pool.
 use crate::App;
 use axum::{
 	Json, Router,
@@ -78,8 +78,26 @@ pub(crate) fn reader_pool(
 	database: Option<&str>,
 	user: Option<&str>,
 ) -> anyhow::Result<Option<PgPool>> {
-	let pool = match (database, user) {
-		(None, None) => None,
+	configured_pool(database, user, None)
+}
+pub(crate) fn tiered_reader_pool(
+	database: Option<&str>,
+	user: Option<&str>,
+	ledger: std::path::PathBuf,
+) -> anyhow::Result<Option<PgPool>> {
+	anyhow::ensure!(
+		database.is_some() && user.is_some(),
+		"tiered query requires a dedicated database and restricted query role"
+	);
+	configured_pool(database, user, Some(ledger))
+}
+fn configured_pool(
+	database: Option<&str>,
+	user: Option<&str>,
+	ledger: Option<std::path::PathBuf>,
+) -> anyhow::Result<Option<PgPool>> {
+	match (database, user) {
+		(None, None) => Ok(None),
 		(Some(database), Some(user)) => {
 			anyhow::ensure!(
 				!database.is_empty()
@@ -87,27 +105,78 @@ pub(crate) fn reader_pool(
 					&& !user.is_empty(),
 				"use a dedicated galaxy database and restricted reader"
 			);
-			let options = PgConnectOptions::new()
-				.database(database)
-				.username(user)
-				.application_name("edda-api-galaxy-reader")
-				.options([
-					("default_transaction_read_only", "on"),
-					("statement_timeout", "5000"),
-					("search_path", "pg_catalog,public"),
-				]);
-			Some(PgPoolOptions::new().max_connections(2).acquire_timeout(Duration::from_secs(3))
-				.after_connect(|db, _| Box::pin(async move {
-					edda_catalog::reader_scope::verify_public_reader(db).await
-						.map_err(|_| sqlx::Error::Protocol("galaxy reader capability audit refused".into()))?;
-					let unsafe_function: bool = sqlx::query_scalar("WITH RECURSIVE reachable(oid) AS (SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN(current_user,session_user) UNION SELECT m.roleid FROM pg_catalog.pg_auth_members m JOIN reachable r ON m.member=r.oid) SELECT EXISTS(SELECT 1 FROM reachable r JOIN pg_catalog.pg_roles role ON role.oid=r.oid CROSS JOIN pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_galaxy' AND p.prosecdef AND pg_catalog.has_function_privilege(role.rolname,p.oid,'EXECUTE'))").fetch_one(&mut *db).await?;
-					if unsafe_function { return Err(sqlx::Error::Protocol("galaxy reader definer capability refused".into())); }
-					Ok(())
-				})).connect_lazy_with(options))
+			Ok(Some(pool_with_options(
+				PgConnectOptions::new().database(database).username(user),
+				ledger,
+			)))
 		}
 		_ => anyhow::bail!("galaxy database and reader user must be configured together"),
-	};
-	Ok(pool)
+	}
+}
+async fn set_ledger(
+	db: &mut sqlx::PgConnection,
+	path: std::path::PathBuf,
+) -> Result<(), sqlx::Error> {
+	let text = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
+		use std::io::Read;
+		let file = std::fs::File::open(path)?;
+		anyhow::ensure!(
+			file.metadata()?.is_file(),
+			"market ledger must be a regular file"
+		);
+		let mut text = String::new();
+		file.take(65537).read_to_string(&mut text)?;
+		anyhow::ensure!(text.len() <= 65536, "market ledger exceeds 64 KiB");
+		serde_json::from_str::<edda_galaxy::tiered::markets::VerifiedCharges>(&text)?;
+		Ok(text)
+	})
+	.await
+	.map_err(|_| sqlx::Error::Protocol("market ledger read unavailable".into()))?
+	.map_err(|_| sqlx::Error::Protocol("market ledger invalid or unavailable".into()))?;
+	sqlx::query("SELECT set_config('edda.market_ledger',$1,false)")
+		.bind(text)
+		.execute(db)
+		.await?;
+	Ok(())
+}
+fn pool_with_options(options: PgConnectOptions, ledger: Option<std::path::PathBuf>) -> PgPool {
+	let tiered = ledger.is_some();
+	let options = options.application_name("edda-api-galaxy-reader").options([
+		(
+			"default_transaction_read_only",
+			if tiered { "off" } else { "on" },
+		),
+		(
+			"edda.galaxy_layout",
+			if tiered { "tiered-v1" } else { "legacy" },
+		),
+		("statement_timeout", "5000"),
+		("work_mem", "4MB"),
+		("search_path", "pg_catalog,public"),
+	]);
+	let on_connect = ledger.clone();
+	PgPoolOptions::new().max_connections(2).acquire_timeout(Duration::from_secs(3))
+		.after_connect(move |db,_| {
+			let ledger=on_connect.clone();
+			Box::pin(async move {
+				if let Some(path)=ledger {
+					edda_catalog::reader_scope::verify_market_query_reader(db).await
+						.map_err(|_|sqlx::Error::Protocol("tiered query capability audit refused".into()))?;
+					edda_galaxy::tiered::audit_tiered(db).await.map_err(|_|sqlx::Error::Protocol("tiered schema audit refused".into()))?;
+					set_ledger(db,path).await?;
+				} else {
+					edda_catalog::reader_scope::verify_public_reader(db).await
+						.map_err(|_|sqlx::Error::Protocol("galaxy reader capability audit refused".into()))?;
+					let unsafe_function: bool = sqlx::query_scalar("WITH RECURSIVE reachable(oid) AS (SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN(current_user,session_user) UNION SELECT m.roleid FROM pg_catalog.pg_auth_members m JOIN reachable r ON m.member=r.oid) SELECT EXISTS(SELECT 1 FROM reachable r JOIN pg_catalog.pg_roles role ON role.oid=r.oid CROSS JOIN pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_galaxy' AND p.prosecdef AND pg_catalog.has_function_privilege(role.rolname,p.oid,'EXECUTE'))").fetch_one(&mut *db).await?;
+					if unsafe_function {return Err(sqlx::Error::Protocol("galaxy reader definer capability refused".into()));}
+				}
+				Ok(())
+			})
+		})
+		.before_acquire(move |db,_| {
+			let ledger=ledger.clone();
+			Box::pin(async move { if let Some(path)=ledger {set_ledger(db,path).await?;} Ok(true) })
+		}).connect_lazy_with(options)
 }
 
 pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
@@ -215,3 +284,6 @@ async fn find_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value
 	value["center_context"] = context;
 	Ok(Json(value))
 }
+#[cfg(test)]
+#[path = "galaxy_tiered_tests.rs"]
+mod tiered_tests;

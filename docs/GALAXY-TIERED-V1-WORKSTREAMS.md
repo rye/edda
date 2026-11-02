@@ -265,3 +265,167 @@ reconciliation results. Add a bounded 100/1000-row diagnostic, report actual
 commands/timings/allocation without capacity extrapolation. Owned disposable PG
 only, 256 MiB/180 seconds; no real source or live connection. Return focused
 commits, exact validation and any uncommitted root-export wiring separately.
+
+### Lead market transaction composition
+
+`markets::ingest_tx(&mut Transaction, inputs, now, charges, optional_receipts)` is
+the compiled companion to the three typed storage APIs. It uses the same bounded
+validation/reducers as connection-owned market ingestion and releases a nested
+savepoint; only the caller's outer commit is durable. An importer must acquire
+MARKET_ADVISORY_LOCK before directory/root locks and retain it through checkpoint
+commit. The helper refuses an existing directory lock without the market lock
+before waiting for another lock. On required SQL/storage/admission failure the
+importer rolls back its whole batch, never checkpoints only a subset of operations.
+Expired/future/unknown observation dispositions remain explicit market outcomes.
+The existing connection API still requires idle and owns its complete transaction.
+
+The owned composition fixture commits/rolls back index, selected details, markets
+and checkpoint marker together, and cancels an actual task after market savepoint
+release before the outer commit. Reverse lock ordering is explicitly refused.
+This interface permits importer implementation after the source-deferral/recovery
+contract is completed; it does not by itself claim importer/EOF acceptance.
+
+## P3 bounded physical report measurement
+
+P continues in its existing checkout at merged lead baseline 5e9bc46. Own a new
+ignored integration measurement test under apps/edda-galaxy-sync/tests only.
+Use explicit owned PostgreSQL (256 MiB/240 seconds), default synthetic 100/1000
+headers, and optional bounded verified preflight-v2 report samples. Never open
+source paths from reports. Validate report versions/integrity and sample raw
+digest/length/ordinal witnesses. Reject partial/tampered/incompatible inputs.
+Measure directory/evidence/descriptors, packed/unpacked domain tables, all market
+relations, WAL and sampled allocated cluster peaks, with actual elapsed metrics.
+Keep deferred conversion/admission and sample size exclusions explicit. No sample
+representativeness or capacity claim. No real report run is delegated before the
+lead's one full-source pass completes. Lead owns source measurement coordination.
+
+## M3 source-specific market adapters
+
+M continues in its existing checkout. Own new market_adapters.rs and focused tests
+only; propose root exports as an exact uncommitted validation patch. Lead owns
+transport/file cleanup, activation, grants, migration and shared API integration.
+Consume canonical market types, shared rank/clock/codec and existing symbol/world
+helpers; do not change them. Approved additive interfaces:
+
+```rust,ignore
+pub fn companion_market(raw: &Value, location: SystemKey, raw_sha256: &str)
+    -> Result<Vec<CommerceObservation>>;
+pub fn eddn_market(envelope: &Value, location: SystemKey, raw_sha256: &str)
+    -> Result<Vec<CommerceObservation>>;
+```
+
+The caller supplies an already resolved system identity. Companion resolution
+uses authorized original observation context, never today's commander position.
+EDDN resolution/admission uses the existing old scoped resolver, never the new
+dump-wide directory to widen old name admission. Explicit supplied SystemAddress
+must agree. EDDN uses the existing header gameversion world classifier and must
+match the supplied world. Unknown remains a separate world; no default to Live.
+Unsupported/test schemas return no observations; malformed supported payloads
+defer via error. No SQL, name lookup, ingestion, receipt-time freshness or current
+location guessing occurs in these adapters.
+
+Commodity/3 uses message marketId, timestamp, commodities, stationName/type/access;
+companion uses MarketID, timestamp, Items, StationName/StationType. Stock/supply,
+Stock, demand/Demand and buyPrice/BuyPrice/sellPrice/SellPrice are unsigned known
+values, zero distinct from unknown. If two recognized stock aliases are supplied
+and disagree, defer. Normalize commodity symbols with the existing helper and
+reject duplicate normalized names. Missing/null lists emit no snapshot; explicit
+empty lists are authoritative empty. Display metadata goes only to context.
+Each snapshot location is its source observation system, with location context
+stamped by the same actual observation time. Keep unsupported payload fields in
+source-namespaced market extensions, including numeric values; known credentials,
+collector/commander identifiers and unrelated envelope headers are excluded.
+No market content enters regional detail extensions. Preserve original time,
+schema/source/transformation/path and complete caller-supplied raw digest in
+Support; no captured/received clocks are invented. Receipt clocks travel separately.
+
+Required fixtures: market 4374738435 October18 versus November1 across Spansh,
+EDDN and companion through the one authorized existing commodity entry point,
+newer zero/empty/unknown stock and delayed replay, casing/symbol/u64/world/alias
+conflicts, extension numeric exactness and no credential/context leakage. Use a
+controlled relative clock and explicit owned PG fixture 256 MiB/180 seconds;
+pure adapters must also test missing/null/empty and malformed inputs. Report any
+missing source mapping to the lead before changing shared semantics. No actual
+private files or live services are inputs. Return focused commits and validation.
+
+## P4 measured external allocation ledger
+
+Owner P, same checkout; lead owns registration, activation and wiring old/new
+writers. Own new standalone `galaxy-ledger` binary, ledger helpers and tests only.
+Read/reuse budget.rs and the P3 inode/fork accounting before proposing alternatives;
+do not change the existing budget/import/queue modules or shared market types.
+Consume the existing strict `VerifiedCharges` interface. No schema/grant/identity/
+retention changes. Escalate missing shared capabilities to the lead.
+
+The CLI requires an explicit database and declared overall/source roots plus
+latest/history, staging and retained-market-backup roots. Empty categories must be
+declared explicitly, never silently assumed zero. Require a source/artifact root
+so hardlinked source storage is included. Discover the selected PostgreSQL data
+directory, external WAL target and tablespaces from metadata, and account the
+entire cluster conservatively. Unknown/inaccessible/missing declared costs fail
+closed. Inspect symlinks; refuse unaccounted targets rather than omitting them.
+Read metadata only, never source/companion payload bytes. No download or adoption.
+
+Walk allocated inode blocks including directories; deduplicate `(device,inode)`
+across every root/category. A hardlinked inode is charged once overall and once
+to the market allocation if any alias belongs to a market category. Conflicting
+market categories must have a deterministic recorded priority (backup, history,
+staging) so aliases are not counted twice. No filesystem allocation is reclaimed.
+
+Measure SQL market relation fork allocation using the existing backend function,
+including heap/TOAST/indexes. Also measure their physical files/forks/segments via
+PostgreSQL relation paths. For conservative accounting, the market charge is the
+larger of SQL fork length and physical allocation. Charge any physical excess to
+staging so the backend's existing SQL measurement is not understated. Charge
+PostgreSQL query-temp files and shared PostgreSQL directory blocks conservatively
+to market staging; include these same inodes only once overall. External market
+files are charged by category. Never add the whole PG directory and its relation
+sizes again to the overall total.
+
+Let F be the deduplicated overall filesystem allocation, D the physical market
+relation-file allocation, E the external market allocation including directory and
+query-temp inodes (excluding the physical-minus-SQL delta). Publish
+overall_other = F-D-E + explicit remaining-download reservation + 20 GiB margin.
+The backend separately adds SQL market bytes, physical-minus-SQL delta if positive,
+and E. Thus overall accounting is conservative even for sparse relation files.
+Require explicit remaining-download reservation, including explicit zero. Keep
+the fixed overall ceiling 236990713146 and one market cap 1073741824 unchanged;
+the backend additionally reserves its existing 64 MiB in-flight allowance.
+
+Bound traversal by entries/runtime and reports by bytes. Refuse publication if a
+scan cannot produce fresh charges within an at-most-60-second window measured
+from the actual database start clock. Use a producer-owned publication lock and
+atomic fsync/rename. Provide one-shot operation and bounded interval operation
+with cancellation; no process may be started automatically by the implementation.
+Capture both before/after SQL allocation and filesystem free space conservatively.
+Reports must state this is periodic admission, not a coherent filesystem snapshot
+or absolute quota; concurrent/out-of-band growth, WAL and in-flight writes remain
+risks. No producer may claim other processes participate in its publication lock.
+
+Required tests: aliases across roots/categories, directory allocation, symlink and
+inaccessible/unknown-cost refusal, actual PostgreSQL relation/TOAST/index/fork
+accounting, sparse files, no double-counted WAL/tablespaces, stale/oversized ledger
+publication refusal, cancellation and fixed cap/margin/reservation arithmetic.
+Only owned synthetic filesystem and PostgreSQL fixtures, 256 MiB/180 seconds.
+No actual source/history/live database or server management. Return focused
+commits, exact validation and limitations. Live refresh/loads are not authorized.
+
+## S3 independent all-new directory fast path
+
+Owner S, same checkout; own storage.rs and its focused import_storage_tests.rs.
+Lead technical decision: after directory exclusion proves every batch key is new
+and distinct, the index-only batch may insert directory/evidence/descriptors and
+return before root/leaf/chunk lookups or locks. It cannot have retained membership
+to move, and pack/unpack on other systems cannot make a new key exist while the
+directory lock is held. Thus this branch changes no chunk authority or membership.
+Retained/repeated batches keep the existing source-ordered reconciliation and
+sorted root/cell locking. No other lock or public API changes are authorized.
+
+Demonstrate a new index batch can commit while another connection holds an
+existing detail root's lock; neither its packed authority nor membership changes.
+A batch touching retained details must still wait/refuse/cancel safely under that
+same exclusion. Run the full S1/S2 fixtures and scalar/bulk equivalence. Repeat the
+bounded 100/1000-row timing diagnostic, excluding no phase silently and making no
+capacity forecast. Only owned synthetic PostgreSQL, 256 MiB/180 seconds. No source,
+live database/server, schema, queries, contracts or root exports need changes.
+If any proof invalidates the stated decision, escalate rather than broadening it.

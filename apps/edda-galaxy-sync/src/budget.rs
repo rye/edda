@@ -18,11 +18,10 @@ use std::{
 };
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(30);
-// This bounds accounting work, not storage admission. A million retained files
-// can take several minutes to measure under filesystem contention. Mutating
-// workers wait for admission; capture keeps its per-frame quota/free-space
-// guards while the audit runs. The numeric 2x cap and margin are unchanged.
-const AUDIT_TIMEOUT: Duration = Duration::from_secs(600);
+// Queue storage is now a bounded set of SQLite/WAL files. The ten-minute
+// allowance needed for the legacy million-file directory is no longer needed.
+// This operational deadline does not change the numeric storage cap/margin.
+const AUDIT_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub fn next_delay(report: &Value, interval: Duration) -> Duration {
 	interval.saturating_sub(Duration::from_millis(

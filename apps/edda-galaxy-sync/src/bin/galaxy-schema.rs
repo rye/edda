@@ -1,0 +1,50 @@
+//! Explicit operator-only registration/audit. Connecting never activates V1.
+use anyhow::{Result, ensure};
+use clap::{Parser, Subcommand};
+use sqlx::{Connection, PgConnection};
+
+#[derive(Parser)]
+#[command(
+	about = "Register or audit additive tiered galaxy schemas; no data conversion or activation"
+)]
+struct Cli {
+	#[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+	database_url: String,
+	#[command(subcommand)]
+	command: Command,
+}
+#[derive(Subcommand)]
+enum Command {
+	/// Transactional schema registration only. Requires the database owner.
+	Install,
+	/// Read-only checksum/shape/support audit. Does not repair drift.
+	Audit,
+}
+#[tokio::main]
+async fn main() -> Result<()> {
+	let cli = Cli::parse();
+	let mut db = PgConnection::connect(&cli.database_url).await?;
+	let database: String = sqlx::query_scalar("SELECT current_database()")
+		.fetch_one(&mut db)
+		.await?;
+	ensure!(
+		!matches!(database.as_str(), "postgres" | "template0" | "template1"),
+		"refusing a PostgreSQL maintenance/template database"
+	);
+	let operation = match cli.command {
+		Command::Install => {
+			edda_galaxy::tiered::migrate_tiered(&mut db).await?;
+			"install"
+		}
+		Command::Audit => {
+			edda_galaxy::tiered::audit_tiered(&mut db).await?;
+			"audit"
+		}
+	};
+	db.close().await?;
+	println!(
+		"{}",
+		serde_json::json!({"operation":operation,"database":database,"success":true,"data_conversion":false,"application_activation":false,"grants_provisioned":false})
+	);
+	Ok(())
+}

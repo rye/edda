@@ -78,6 +78,24 @@ subset. Permutation/replay equivalence applies to successfully admitted sets;
 a cap-exceeding set cannot be reported completed regardless of arrival order.
 The 64 MiB system/chunk caps still apply.
 
+Bounded import composition uses explicit SQLx `Transaction` parameters. Additive
+`ingest_index_tx`, `ingest_details_tx` and `ingest_index_batch_tx` APIs may join
+that typed outer transaction through savepoints; the existing connection-taking
+APIs continue to require idle connections. A savepoint release never establishes
+durability: the importer commits canonical writes, duplicate accounting and its
+database checkpoint together in the outer transaction, then publishes any file
+receipt. Literal untracked BEGIN remains refused. Cancellation/rollback must
+preserve the previous complete batch and checkpoint.
+
+Index batches contain 1–1024 whole directory/evidence pairs and at most 8 MiB of
+serialized logical input. Preserve source order for repeated identities and the
+same deterministic reconciliation as individual calls, within/across batches.
+An all-new-identity fast path may group descriptors and bulk insert rows under the
+directory lock. Any retained identity uses the normal reconciliation/move path.
+Acquire directory before sorted world/root locks, then sorted cells; never hold
+a root before acquiring directory. Fast paths must not create detail membership
+or copy observations into the old EDDN entity name/position projection.
+
 Promotion is source-specific Rust code, not a dynamic mapping framework. It derives
 supported values from retained extension observations, preserves original support/
 time, reconciles against the supported field using the same rank, and retains the
@@ -391,3 +409,14 @@ tiered evidence augments retained detail resolution and does not fabricate catal
 coverage or pagination generations. Material search retains generation checks and
 never triggers downloads. Any changed resolution ordering needs a lead contract
 revision and equivalence fixtures before parallel work consumes it.
+
+Market physical Value encoding follows the same source-json-v1 convention as
+focused detail extensions. Each commodity-root/per-commodity source namespace Value
+is physically wrapped as {encoding:source-json-v1,value:serialized-original-JSON};
+typed commodity fields remain directly queryable. Auxiliary source-specific Values
+use that wrapper as a whole. Decode before semantic hashing/reconciliation/history
+or query responses. Logical and encoded byte caps both apply; no hidden market
+copy enters details. MarketClock::classify_observation and
+compare_observation_rank are the shared age/rank kernel for all snapshot kinds;
+callers bind world/market/kind before comparison. Receipt clocks preserve known
+source capture/reception evidence and never establish stock freshness.

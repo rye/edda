@@ -179,3 +179,89 @@ notes. Skipped/unavailable tests are never passed. The lead alone merges accepte
 work, reruns combined validation, updates requirement-to-test status and operator
 commands, and requests substantial live-load approval with measured counts/space/
 recovery. Source retirement and server restarts remain separate operator actions.
+
+## Accepted follow-up decisions (lead)
+
+M2 reuses the existing market checkout. Numeric market extensions use the same
+source-json-v1 rule: wrap each source namespace Value as
+`{"encoding":"source-json-v1","value":"<serialized original JSON>"}` in physical
+JSONB; commodity names and typed stock/demand/price fields remain direct JSONB.
+Encode commodity-root and per-commodity extensions; decode before canonical hashing,
+head reconciliation, history or query responses. Auxiliary payloads use that wrapper
+for their entire source-specific Value. Enforce logical and encoded snapshot/batch
+caps and count encoding overhead. Never hash physical encoding or expose wrappers.
+
+Auxiliary kinds use MarketClock::classify_observation and compare_observation_rank,
+the same kernel used by commodity heads/facts. Bind world/market/kind before rank;
+digest is semantic_hash((location, original canonical Value)). Missing/null auxiliary
+payloads defer, never manufacture empty observations. Unknown-time/future/expired,
+equivalent-support caps and evicted replay rules remain identical. Current/history
+may expose all snapshot kinds, but the single commodity query filters commodity
+heads only. Context names stay outside snapshot identity.
+
+Add explicit optional receipt clocks keyed by source digest. Known original
+captured/received clocks must be normalized and retained, never used for stock
+freshness; absent capture remains unknown. Preserve earliest known receipt evidence
+on equivalent replay rather than overwriting it with a later backend processing
+clock. Return expiry/eviction keys needed for the lead's one-pool file cleanup;
+do not delete original live files. Directory creation and old-writer hooks remain
+lead-owned. Numeric-extension and auxiliary ordering decisions require no new budget
+or visibility choice.
+
+P2 reuses the existing preflight checkout. Before the single real scan, extend the
+tool to sample across the whole traversal, avoiding dependence on a biased prefix:
+hash-ranked bounded regional raw samples plus a separately bounded narrow-index
+header sample. Retain the 16 MiB total report ceiling and 128 whole-record sample
+cap; narrow index projections may retain up to 10,000 identified rows within their
+own byte allowance inside that same total. Report size/byte exclusions explicitly;
+this sampling never certifies representativeness or capacity. Keep first-selected
+available only as an explicitly biased diagnostic option.
+
+Coordinate counts are independent of projection validity: scanned equals regional
+XYZ + other valid XYZ + invalid/unlocated XYZ. Valid coordinates outside the map
+are other/unclassified, not invalid for the dump-wide index. Separately report
+index-projection eligible/rejected counts and regional records eligible for detail
+conversion (which remains unverified). No import coverage is published.
+
+Reuse generic gzip-stream behavior: concatenated gzip members are allowed only
+when their combined decoded bytes form the one strict JSON array; validate every
+member CRC/EOF and reject trailing decoded/invalid compressed data. Add a deterministic
+source-path replacement fixture. Record elapsed time and bounded progress metrics.
+
+Avoid reserializing every complete system solely to obtain its directory witness.
+The lead approves this additional source-specific signature using the strict parser's
+complete original-record digest (not the digest of a projected header):
+
+```rust,ignore
+pub fn spansh_directory_with_raw_digest(
+    raw: &Value,
+    world: World,
+    artifact_sha256: Option<&str>,
+    raw_record_sha256: &str,
+) -> Result<(DirectoryEntry, DirectoryEvidence)>;
+```
+
+It preserves existing field/time/coordinate semantics and labels provenance
+RawRecordBytes. Existing Value-only adapters keep CanonicalSourceJson. The caller
+must supply the parser's complete record witness; projected index samples retain
+that original record ordinal/digest alongside the minimal source header. Synthetic
+tests must compare projection values/clocks and distinguish digest scopes.
+
+## S2 bounded import composition
+
+Owner S, same existing checkout. Lead retains importer/checkpoint implementation,
+schema registration and shared exports. Consume the explicit typed transaction
+and 1024-row/8 MiB batch contract in CONTRACT.md. Add `ingest_index_tx`,
+`ingest_details_tx` and `ingest_index_batch_tx`, preserving idle-only connection
+APIs. Own storage.rs and a focused import_storage_tests.rs only. No SQL/migration,
+query, provenance, public contract or directory policy changes. Escalate any
+required shared change to lead before implementation.
+
+Prove an outer checkpoint marker and canonical index/details commit or roll back
+together, including cancellation after nested writes. Test repeated/conflicting
+IDs within/across batches, stale geometry, retained details, unsigned/world keys,
+mixed source descriptors and input bound refusal. Compare fast/all-new and normal
+reconciliation results. Add a bounded 100/1000-row diagnostic, report actual
+commands/timings/allocation without capacity extrapolation. Owned disposable PG
+only, 256 MiB/180 seconds; no real source or live connection. Return focused
+commits, exact validation and any uncommitted root-export wiring separately.

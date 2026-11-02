@@ -92,3 +92,9 @@ workers must use the executable constant rather than copying a version string.
 Canonical body/station lists are ordered by canonical identity; original source
 array pointers remain unchanged in provenance. Both stored detail representations
 normalize to that same order before response construction.
+
+The narrow preflight/import path may consume the strict parser's complete original
+record digest through spansh_directory_with_raw_digest; it labels that witness
+RawRecordBytes and does not reserialize the full body/station tree to hash it again.
+The Value-only adapter retains CanonicalSourceJson scope. A projected header's hash
+must never be mislabeled as the original complete-record digest.

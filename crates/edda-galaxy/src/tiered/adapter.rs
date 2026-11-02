@@ -1,5 +1,5 @@
 //! Spansh adapter. It consumes the existing strict parser's bounded Value and
-//! retains semantic-record digests explicitly; it never invents raw-byte hashes.
+//! retains explicitly scoped semantic or caller-supplied complete raw-record digests.
 use super::*;
 use serde::de::DeserializeOwned;
 
@@ -8,6 +8,7 @@ pub const SPANSH_TRANSFORMATION: &str = "edda-spansh-canonical-v2";
 struct Source {
 	artifact: Option<String>,
 	record: String,
+	scope: RecordDigestScope,
 }
 fn pointer(parent: &str, field: &str) -> String {
 	format!("{parent}/{}", field.replace('~', "~0").replace('/', "~1"))
@@ -63,7 +64,7 @@ impl Source {
 				transformation: SPANSH_TRANSFORMATION.into(),
 				artifact_sha256: self.artifact.clone(),
 				record_sha256: self.record.clone(),
-				record_digest_scope: RecordDigestScope::CanonicalSourceJson,
+				record_digest_scope: self.scope,
 				source_path: pointer(path, field),
 				original_timestamp,
 			}]
@@ -326,29 +327,10 @@ pub fn spansh_record(
 	let source = Source {
 		artifact: artifact_sha256.map(str::to_owned),
 		record: semantic_hash(raw)?,
+		scope: RecordDigestScope::CanonicalSourceJson,
 	};
-	let key = SystemKey {
-		world,
-		address: identity(&raw["id64"])?,
-	};
-	let directory = DirectoryEntry {
-		key,
-		name: raw["name"].as_str().context("system name required")?.into(),
-		position_ly: serde_json::from_value(raw["coords"].clone())?,
-	};
-	directory.validate()?;
-	ensure!(
-		raw["coords"].as_object().is_some_and(|v| v.len() == 3),
-		"unknown coordinate members require explicit mapping"
-	);
-	let coordinates = (raw["coords"] != serde_json::to_value(directory.position_ly)?)
-		.then(|| source.fact(raw["coords"].clone(), raw, "coords", "", "date"))
-		.transpose()?;
-	let directory_evidence = DirectoryEvidence {
-		name: source.fact((), raw, "name", "", "date")?,
-		position: source.fact((), raw, "coords", "", "date")?,
-		source_coordinates: coordinates,
-	};
+	let (directory, directory_evidence) = directory_projection(raw, world, &source)?;
+	let key = directory.key;
 	let mut details = SystemDetails {
 		key,
 		metadata: SystemMetadata {
@@ -518,3 +500,67 @@ pub fn spansh_record(
 	input.validate()?;
 	Ok(input)
 }
+
+/// Directory-only projection; unrelated detail/commerce content is not converted.
+pub fn spansh_directory(
+	raw: &Value,
+	world: World,
+	artifact_sha256: Option<&str>,
+) -> Result<(DirectoryEntry, DirectoryEvidence)> {
+	let source = Source {
+		artifact: artifact_sha256.map(str::to_owned),
+		record: semantic_hash(raw)?,
+		scope: RecordDigestScope::CanonicalSourceJson,
+	};
+	directory_projection(raw, world, &source)
+}
+
+/// Caller must supply the strict parser's complete original object SHA-256,
+/// never a digest of a header, reserialization or incomplete record.
+pub fn spansh_directory_with_raw_digest(
+	raw: &Value,
+	world: World,
+	artifact_sha256: Option<&str>,
+	raw_record_sha256: &str,
+) -> Result<(DirectoryEntry, DirectoryEvidence)> {
+	let source = Source {
+		artifact: artifact_sha256.map(str::to_owned),
+		record: raw_record_sha256.into(),
+		scope: RecordDigestScope::RawRecordBytes,
+	};
+	directory_projection(raw, world, &source)
+}
+
+fn directory_projection(
+	raw: &Value,
+	world: World,
+	source: &Source,
+) -> Result<(DirectoryEntry, DirectoryEvidence)> {
+	let key = SystemKey {
+		world,
+		address: identity(&raw["id64"])?,
+	};
+	let directory = DirectoryEntry {
+		key,
+		name: raw["name"].as_str().context("system name required")?.into(),
+		position_ly: serde_json::from_value(raw["coords"].clone())?,
+	};
+	directory.validate()?;
+	ensure!(
+		raw["coords"].as_object().is_some_and(|v| v.len() == 3),
+		"unknown coordinate members require explicit mapping"
+	);
+	let coordinates = (raw["coords"] != serde_json::to_value(directory.position_ly)?)
+		.then(|| source.fact(raw["coords"].clone(), raw, "coords", "", "date"))
+		.transpose()?;
+	let directory_evidence = DirectoryEvidence {
+		name: source.fact((), raw, "name", "", "date")?,
+		position: source.fact((), raw, "coords", "", "date")?,
+		source_coordinates: coordinates,
+	};
+	Ok((directory, directory_evidence))
+}
+
+#[cfg(test)]
+#[path = "directory_tests.rs"]
+mod directory_tests;

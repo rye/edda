@@ -1,0 +1,15 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.28s
+     Running unittests src/lib.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy/55536f5b18c7b74b/out/edda_galaxy-55536f5b18c7b74b)
+
+running 4 tests
+test tiered::markets::tests::market_lifecycle_postgres ... postcheck before_relation_bytes=425984 after_rollback_relation_bytes=999424
+market fixture allocated_cluster_bytes=42172416 relation_bytes=999424
+ok
+test tiered::migration::tests::additive_registration_audits_and_refusals ... {"cluster_allocated_bytes":70914048,"drift_refused":true,"historical_checksum_shape_preserved":true,"idempotent":true,"mid_ddl_fault_rollback":true,"no_activation_or_load":true,"outer_transaction_preserved":true,"proof":"tiered_additive_migration","unregistered_refused":true}
+ok
+test tiered::storage::spatial_tests::atomic_spatial_storage ... synthetic spatial proof: 1025 members, depth 20, split rollback/cancellation, root exclusion, snapshot split, index move, pack/unpack; allocated=45506560
+ok
+test tiered::tests::adapter_index_pack_unpack_existing_query ... {"cluster_allocated_bytes":41852928,"concurrent_writer_excluded":true,"exact_extensions":true,"generated_name_collision_preserved":true,"inflight_cancellation_preserved":true,"late_alias_permutations":6,"member_order_normalized":true,"overlay_preserved":true,"pending_commodity_snapshots":1,"proof":"adapter_index_pack_unpack_existing_read","replacement_failure_preserved":true,"snapshot_move":true,"source_to_first_read_equal":true}
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 19.66s

@@ -46,19 +46,23 @@ acquisition; it needs no database or scope. Migrations are explicit.
 ```
 
 Capture zlib-decompresses one EDDN ZeroMQ frame with a bounded output (default
-16 MiB, configurable through 256 MiB), parses JSON, then fsyncs a numbered file
-and queue directory before accepting the next record. A single capture lock
-prevents concurrent producers. Incomplete temporary writes are unpublished and
-ignored after restart. Numbering resumes above both retained files and durable
-consumer offset. The worker publishes the completed contiguous ACK and diagnostic
+16 MiB, configurable through 256 MiB), parses JSON, then commits one message to
+the local `queue.sqlite` spool before accepting the next record. SQLite uses
+WAL, `synchronous=FULL`, and macOS full-fsync settings. Raw payloads have SHA-256
+checksums, sequence numbers form an integer primary key, and counters track quota
+usage without enumerating files. Message publication and the next sequence update
+commit together. A single capture lock prevents concurrent producers. SQLite
+recovery discards incomplete transactions after a crash. The regular `queue`
+format-fence file prevents older binaries from recreating the flat directory.
+The worker publishes the completed contiguous ACK and diagnostic
 state after 100 records or one second of processing, and always publishes the
 remaining tail when a finite drain completes or a graceful interrupt is handled.
 Every acknowledged selected observation has already committed in the galaxy
 crate; a crash can replay up to 100 completed records, including the threshold
 record if its checkpoint publication was interrupted, through canonical ingest
-deduplication. Capture still fsyncs each frame individually. The worker stops on
-sequence gaps and database failures. Application data
-errors are copied durably to `quarantine/` with error/schema sidecars before
+deduplication. Capture still durably commits each frame individually. The worker
+stops on sequence gaps, payload checksum failures and database failures.
+Application data errors are copied durably into SQLite's `quarantine` table before
 advancing, so one malformed record cannot permanently block later messages.
 
 `StarPos` controls live spatial selection when supplied. Otherwise the projector
@@ -76,6 +80,15 @@ fails. An interrupted finite `--once` drain exits nonzero unless its watermark
 has completed, so supervisors cannot mistake interruption for completion.
 `status` reports queue/pending counts, bytes, first 1,000 pending schemas, scope,
 wire rejections and projector quarantine counts. Schema counts are a sample.
+
+To convert a legacy file-per-message queue, stop capture, projection and bootstrap
+first, then run `python3 scripts/galaxy-queue-migrate.py --root "$ROOT" --apply
+--keep-originals`. This copies bounded batches, preserves original payload bytes,
+sequence numbers, capture times and ACK, then verifies every checksum with a fresh
+connection. Run again with `--apply` (without `--keep-originals`) to verify the
+staged database, remove duplicate legacy files and activate `queue.sqlite`.
+Both phases resume after interruption. The converter holds all ingestion locks;
+it never restarts clients. Budget for the temporary duplicate spool before copying.
 
 EDDN PUB/SUB offers neither replay nor a delivery sequence: **capture is not
 lossless**. Connection errors/120-second silence cause reconnect with 1–60 second
@@ -349,16 +362,16 @@ With both `DATABASE_URL`/`--database-url` and budget configuration, `listen` che
 admission before connecting, then waits 30 seconds between background checks.
 Filesystem scans and database access run away from the network reader;
 a cooperative yield between frames lets the monitor run even while buffered
-receives stay ready and per-frame file/directory flushes keep the reader busy.
-a check timeout (600 seconds), error or refusal drops only this invocation's reader,
+receives stay ready and per-frame durable commits keep the reader busy.
+A check timeout (120 seconds), error or refusal drops only this invocation's reader,
 socket and queue lock and exits nonzero. It never signals API/Postgres or another
 listener. The old running listener must be replaced by its owner to enable this.
 The filesystem walker checks its deadline between entries/batches and while
 waiting for the shared lock. A kernel filesystem call itself cannot be
 interrupted, so this is a cooperative deadline rather than a guaranteed process
 termination time.
-The deadline is operational: large retained queues can require several minutes
-to measure under filesystem contention. It does not change the 2× storage cap,
+The deadline is operational. The SQLite queue avoids per-message filesystem
+metadata scans; the old ten-minute allowance has been removed. This does not change the 2× storage cap,
 margin, per-frame queue quota or free-space reserve. Projection/import mutations
 wait for admission; capture retains its per-frame quota/reserve checks while a
 background audit runs.

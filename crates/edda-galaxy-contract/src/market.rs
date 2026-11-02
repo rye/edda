@@ -1,6 +1,7 @@
 //! One market observation model and reconciliation path for every source.
 use crate::{
-	Fact, MARKET_MAX_AGE_SECONDS, SystemAddress, SystemKey, World, normalized_time, semantic_hash,
+	Fact, MARKET_MAX_AGE_SECONDS, SystemAddress, SystemKey, World, compare_observation_rank,
+	normalized_time, semantic_hash,
 };
 use anyhow::{Result, ensure};
 use chrono::{DateTime, TimeDelta};
@@ -192,6 +193,15 @@ pub struct MarketClock {
 	pub high_water: String,
 }
 impl MarketClock {
+	/// All snapshot kinds share this observation-age policy. Receipt clocks do
+	/// not establish inventory freshness; a missing clock remains unknown.
+	pub fn classify_observation(&self, observed_at: Option<&str>) -> Result<MarketDisposition> {
+		self.validate()?;
+		match normalized_time(observed_at)? {
+			None => Ok(MarketDisposition::UnknownTime),
+			Some(time) => self.eligible(&time),
+		}
+	}
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			normalized_time(Some(&self.high_water))?.as_deref() == Some(self.high_water.as_str()),
@@ -279,7 +289,12 @@ impl MarketHead {
 		incoming.snapshot.observed_at = Some(time.clone());
 		let digest = incoming.payload_digest()?;
 		if let Some(mut head) = current {
-			let rank = (&time, &digest).cmp(&(&head.observed_at, &head.digest));
+			let rank = compare_observation_rank(
+				Some(&head.observed_at),
+				&head.digest,
+				Some(&time),
+				&digest,
+			)?;
 			if rank.is_lt() {
 				return Ok((Some(head), MarketDisposition::Older));
 			}

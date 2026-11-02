@@ -57,3 +57,6 @@ mod legacy_conversion;
 
 #[cfg(test)]
 mod legacy_conversion_session;
+
+#[cfg(test)]
+mod legacy_atomic_market;

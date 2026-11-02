@@ -143,3 +143,51 @@ fn report_rejects_oversized_files_before_decode() -> Result<()> {
 	ensure!(report::load(&path).is_err(), "oversized report accepted");
 	Ok(())
 }
+
+#[test]
+fn headers_only_preserves_admission_without_decoding_whole_values() -> Result<()> {
+	let value = verified()?;
+	let bytes = serde_json::to_vec(&value)?;
+	let whole = report::validate(&bytes)?;
+	assert_eq!(whole.whole.len(), 4);
+	let headers = report::validate_headers_only(&bytes, 10000)?;
+	assert!(headers.whole.is_empty());
+	assert_eq!(headers.headers.len(), 4);
+	assert_eq!(headers.artifact_sha256, whole.artifact_sha256);
+	assert!(
+		headers.summary["correspondence_scope"]
+			.as_str()
+			.unwrap()
+			.contains("not re-established")
+	);
+	assert_eq!(report::validate_headers_only(&bytes, 2)?.headers.len(), 2);
+	for n in [0, 10001] {
+		assert!(report::validate_headers_only(&bytes, n).is_err());
+	}
+	for pointer in [
+		"/counts/selected",
+		"/index_sampling/retained",
+		"/whole_sampling/retained_encoded_row_bytes",
+	] {
+		let mut bad = value.clone();
+		*bad.pointer_mut(pointer).unwrap() = json!(u64::MAX);
+		assert!(report::validate_headers_only(&serde_json::to_vec(&bad)?, 10000).is_err());
+	}
+	let mut mismatch = value.clone();
+	let digest = mismatch["index_samples"][0]["record"]["original_object_sha256"]
+		.as_str()
+		.unwrap();
+	let mut changed = digest.as_bytes().to_vec();
+	changed[63] = if changed[63] == b'0' { b'1' } else { b'0' };
+	mismatch["index_samples"][0]["record"]["original_object_sha256"] =
+		json!(String::from_utf8(changed)?);
+	let error = report::validate_headers_only(&serde_json::to_vec(&mismatch)?, 10000)
+		.err()
+		.context("mismatched shared witness accepted")?;
+	assert!(
+		error
+			.to_string()
+			.contains("conflicting shared record witness")
+	);
+	Ok(())
+}

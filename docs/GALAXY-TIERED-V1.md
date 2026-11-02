@@ -1551,3 +1551,40 @@ and the legacy API's existing raw archive index. The optional edda-private-journ
 mirror is not assumed to be the active application authority. Any new candidate
 index must bind the existing authority/generation/fence and account its retained
 market metadata; source facts never enter a redundant unaudited mirror by default.
+
+M5 and S8 read-only findings are retained under docs/evidence/galaxy-tiered-v1/
+legacy-commerce-m5.md and context-authority-s8.md. Lead accepts active application
+OnlineArchive/legacy Store reuse; no redundant private mirror. Full authority/index
+contracts still need scoped epochs, all-key candidate enumeration, uncertainty and
+accounted bounded page/cursor publication. Atomic legacy entity markets have useful
+independent field clocks, but neither labels/current position nor batch hashes prove
+historical location. Whole-record commercial deferral remains until verified
+location, stale-inventory barriers and durable rollback references/pins are frozen.
+New metadata counts in1GiB; no new archive/budget exception or grant is authorized.
+
+Lead compiled a bounded atomic-entity-market read bridge (LEGACY-ATOMIC-MARKET.md),
+without promotion or location inference. It reuses actual provenance expansion/
+compression, requires lossless dictionary round trip, selects the market exception
+stamp, preserves original legacy clock/hash/source and independently seals retained
+field state. Unrelated name/position changes do not refresh it. Reader never joins
+current location or substitutes evidence's batch-maximum clock. Year1 remains unknown,
+zero/empty/null differ, and malformed/oversized evidence refuses without writes.
+
+Two pure tests and one owned snapshot/byte-limit/world proof pass. The latter takes
+0.78s with41,648,128 sampled allocated bytes under256MiB20ms/120s bounds; it compares
+actual old-writer field time with a different batch evidence maximum and observes
+old/new atomic snapshots, empty/null and separate worlds. No new market observation
+is created. Exact SQL transfer limits are tested, with server materialization limits
+explicitly distinguished. Initial Value array-repeat compile typo is retained as
+non-passing diagnostic evidence. Strict galaxy all-target Clippy/fmt/diff pass.
+
+S9's read-only intake identified the P3 helper's1000-return clamp. Lead added a
+compiled headers-only mode returning<=10000 headers and no whole values, retaining
+shared metadata/statistics/rank/digest/slot checks. It explicitly does not reparse
+unused whole bodies or re-establish their header/region correspondence; S9must
+authenticate the exact retained report SHA. P3default behavior stays unchanged:
+three old pure regressions plus the new mode test pass. Strict helper-target Clippy
+passes. The committed S9brief bounds synthetic/actual modes, one owned256MiB/240s
+fixture, observed-only output and fixed scopes; actual10000-header measurement has
+NOT run. It cannot silently narrow the dump-wide decision or claim storage fit.
+All20 source inputs and0036–0040 remain unchanged. Independent review is next.

@@ -1,0 +1,20 @@
+   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+   Compiling edda-ingest-api v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-ingest-api)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.34s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-ingest-api/b9e39bcbc0dba51f/out/edda_ingest_api-b9e39bcbc0dba51f)
+
+running 4 tests
+test market_context_candidate::tests::station_specific_segment_produces_only_a_private_semantic_candidate ... ok
+Error: referenced segment identity mismatch
+test market_context_candidate::tests::candidate_segment_refuses_gaps_replacements_tampering_and_duplicate_identity ... FAILED
+test market_context_candidate::tests::segment_requires_matching_station_address_and_exact_observation_instant ... ok
+test market_context_candidate::tests::station_segment_world_travel_unknown_and_clock_boundaries_defer ... ok
+
+failures:
+
+failures:
+    market_context_candidate::tests::candidate_segment_refuses_gaps_replacements_tampering_and_duplicate_identity
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p edda-ingest-api --lib`

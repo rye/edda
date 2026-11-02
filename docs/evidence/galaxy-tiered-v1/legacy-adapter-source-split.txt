@@ -1,0 +1,18 @@
+Command: cargo test --offline -p edda-galaxy --lib tiered::storage::import_batch::adversarial_tests::source_batches_split_reconcile_and_publish_atomically -- --ignored --exact --nocapture --test-threads=1
+Build: isolated lead target/build outputs
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/8f1b8c918943a636/out/edda_galaxy-8f1b8c918943a636)
+
+running 1 test
+test tiered::storage::import_batch::adversarial_tests::source_batches_split_reconcile_and_publish_atomically ... {"cluster_allocated_bytes":44548096,"committed_details":128,"phase":"seed_source_batches"}
+{"cluster_allocated_bytes":56647680,"committed_details":256,"phase":"seed_source_batches"}
+{"cluster_allocated_bytes":75382784,"committed_details":384,"phase":"seed_source_batches"}
+{"cluster_allocated_bytes":80371712,"committed_details":512,"phase":"seed_source_batches"}
+{"cluster_allocated_bytes":86425600,"committed_details":640,"phase":"seed_source_batches"}
+{"cluster_allocated_bytes":93270016,"committed_details":768,"phase":"seed_source_batches"}
+{"cluster_allocated_bytes":103198720,"committed_details":896,"phase":"seed_source_batches"}
+{"cluster_allocated_bytes":114941952,"committed_details":1024,"phase":"seed_source_batches"}
+{"cluster_allocated_bytes":115253248,"first_read_exact":true,"market_then_storage_then_commerce_then_checkpoint":true,"not_a_capacity_forecast":true,"proof":"source_batches_split_reconcile_and_publish_atomically","reader_barriers":["unpack","split","cross_root_move_and_unpack","pack"],"real_count_split":true,"retained_systems":1025,"source_call_logical_byte_limit":8388608,"source_call_max_records":129,"split_cancellation":true,"split_from_unpacked":true,"stale_and_repeated_coordinates":true,"witness_systems":4}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; finished in 77.54s

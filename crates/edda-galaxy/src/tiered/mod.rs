@@ -47,5 +47,16 @@ pub(crate) async fn enabled(db: &mut PgConnection) -> Result<bool> {
 	}
 }
 
-#[cfg(test)]
 mod coverage;
+
+#[cfg(test)]
+mod legacy_adapter;
+
+#[cfg(test)]
+mod legacy_conversion;
+
+#[cfg(test)]
+mod legacy_conversion_session;
+
+#[cfg(test)]
+mod legacy_atomic_market;

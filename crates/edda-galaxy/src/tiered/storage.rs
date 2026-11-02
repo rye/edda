@@ -630,6 +630,29 @@ async fn ingest_write(
 	input: Option<&CanonicalInput>,
 	prelocked: bool,
 ) -> Result<bool> {
+	ingest_admitted(
+		write,
+		incoming,
+		incoming_evidence,
+		input,
+		prelocked,
+		DetailAdmission::Region18,
+	)
+	.await
+}
+enum DetailAdmission {
+	Region18,
+	#[cfg(test)]
+	RetainedLegacy,
+}
+async fn ingest_admitted(
+	write: &mut Write<'_>,
+	incoming: &DirectoryEntry,
+	incoming_evidence: &DirectoryEvidence,
+	input: Option<&CanonicalInput>,
+	prelocked: bool,
+	admission: DetailAdmission,
+) -> Result<bool> {
 	validate_directory(incoming, incoming_evidence)?;
 	if !prelocked {
 		write.directory_lock().await?;
@@ -658,8 +681,13 @@ async fn ingest_write(
 			.lock_chunks(entry.key.world, old_cell.into_iter().chain([new_cell]))
 			.await?;
 	}
-	let selected =
-		old_cell.is_some() || input.is_some_and(|i| region(i.directory.position_ly) == Some(18));
+	let retained_legacy = match admission {
+		DetailAdmission::Region18 => false,
+		#[cfg(test)]
+		DetailAdmission::RetainedLegacy => true,
+	};
+	let selected = old_cell.is_some()
+		|| input.is_some_and(|i| retained_legacy || region(i.directory.position_ly) == Some(18));
 	put_directory(&mut write.tx, &entry, &evidence).await?;
 	if selected {
 		let mut cells: BTreeMap<Cell, Vec<DetailTree>> = BTreeMap::new();
@@ -746,6 +774,64 @@ pub async fn ingest_details_tx(
 	Ok(DetailWriteReport {
 		details_retained: retained,
 		pending_commerce: input.commerce.clone(),
+	})
+}
+
+/// Test-only conversion composition. The dedicated caller acquires the old
+/// session exclusion BEFORE BEGIN, then MARKET before entering this fresh writer.
+/// Full operational conversion/progress binding is gated separately.
+#[cfg(test)]
+pub(super) async fn ingest_retained_details_tx(
+	tx: &mut Transaction<'_, Postgres>,
+	ready: &super::legacy_adapter::Ready,
+) -> Result<DetailWriteReport> {
+	let input = ready.input();
+	let reference = ready.reference();
+	input.validate()?;
+	ensure!(
+		input.directory.key == reference.key && reference.key.world == World::Live,
+		"retained conversion identity mismatch"
+	);
+	ensure!(
+		input.commerce.is_empty(),
+		"retained commerce conversion not released"
+	);
+	let isolation: String = sqlx::query_scalar("SELECT current_setting('transaction_isolation')")
+		.fetch_one(&mut **tx)
+		.await?;
+	ensure!(
+		matches!(isolation.as_str(), "repeatable read" | "serializable"),
+		"retained conversion requires a repeatable snapshot"
+	);
+	let held:(bool,bool,bool)=sqlx::query_as("WITH own AS (SELECT ((classid::bigint<<32)|objid::bigint) AS key FROM pg_catalog.pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory' AND objsubid=1 AND granted AND mode='ExclusiveLock') SELECT EXISTS(SELECT 1 FROM own WHERE key=3671360037),EXISTS(SELECT 1 FROM own WHERE key=$1),EXISTS(SELECT 1 FROM own WHERE key=$2 OR key>>47=17732)")
+		.bind(MARKET_ADVISORY_LOCK).bind(DIRECTORY_ADVISORY_LOCK).fetch_one(&mut **tx).await?;
+	ensure!(
+		held.0 && held.1 && !held.2,
+		"retained conversion exclusion or lock order missing"
+	);
+	let current: Option<(String, i32)> =
+		sqlx::query_as("SELECT chunk,ordinal FROM edda_galaxy.baseline_system WHERE address=$1")
+			.bind(reference.key.address.to_string())
+			.fetch_optional(&mut **tx)
+			.await?;
+	ensure!(
+		current == Some((reference.chunk.clone(), reference.ordinal as i32)),
+		"retained conversion reference mismatch"
+	);
+	let mut write = Write::nested(tx).await?;
+	let retained = ingest_admitted(
+		&mut write,
+		&input.directory,
+		&input.directory_evidence,
+		Some(input),
+		false,
+		DetailAdmission::RetainedLegacy,
+	)
+	.await?;
+	write.commit().await?;
+	Ok(DetailWriteReport {
+		details_retained: retained,
+		pending_commerce: Vec::new(),
 	})
 }
 

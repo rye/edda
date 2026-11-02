@@ -1,0 +1,64 @@
+Command: cargo test --offline -p edda-galaxy --lib
+Build: isolated lead target/build outputs
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/8f1b8c918943a636/out/edda_galaxy-8f1b8c918943a636)
+
+running 56 tests
+test tiered::access::import_writer::tests::dedicated_import_writer_grants_and_denials ... ignored, explicit owned PostgreSQL source writer grant proof; 256 MiB/120 seconds
+test tiered::coverage::io::tests::coverage_sql_snapshot_integrity_and_roles ... ignored, explicit named owned coverage SQL/snapshot/corruption proof; <=64 systems/2 MiB source, 256 MiB/180 seconds
+test tiered::coverage::io::tests::coverage_sql_utf8_metadata_limits ... ignored, explicit owned UTF-8 coverage metadata bound proof; one <=128 KiB receipt, 256 MiB/180 seconds
+test tiered::coverage::tests::explicit_or_unambiguous_selection_only ... ok
+test tests::journal_system_name_compatibility_keeps_the_event_specific_field ... ok
+test tiered::coverage::tests::unknown_is_not_a_measured_zero_or_an_inferred_scope ... ok
+test tests::deterministic_field_merge_and_null_semantics ... ok
+test tests::system_name_is_selected_by_the_eddn_schema_contract ... ok
+test tiered::import_protocol::sql_tests::logged_outcomes_rebuild_scratch_at_every_boundary ... ignored, explicit owned PostgreSQL source recovery contract proof; 256 MiB/180 seconds
+test tiered::import_protocol::tests::duplicate_identity_survives_header_failure ... ok
+test tiered::allocation_ledger::tests::bounded_strict_charge_wire ... ok
+test tests::time_versions_and_commodity_contract ... ok
+test tiered::import_protocol::tests::unknown_identity_and_eof_are_honest ... ok
+test tiered::market_adapters::tests::adapters_through_existing_commodity_facade ... ignored, explicit owned PostgreSQL three-source adapter/existing facade proof; 256 MiB / 180 seconds
+test tiered::adapter::directory_tests::directory_preserves_precision_clocks_world_and_strict_identity ... ok
+test tiered::adapter::directory_tests::parser_witness_projection_matches_values_clocks_but_preserves_digest_scope ... ok
+test tiered::import_protocol::tests::shared_failure_then_success_and_rebuild ... ok
+test tiered::adapter::directory_tests::directory_matches_full_adapter_without_requiring_details ... ok
+test tiered::markets::commodity_tests::existing_commodity_facade_reconciles_geometry_and_current_head ... ignored, explicit owned PostgreSQL commodity facade/overlay/snapshot proof; 256 MiB/120 seconds
+test tiered::market_adapters::tests::complete_raw_witness_is_not_replaced_by_semantic_serialization ... ok
+test tiered::markets::coverage_tests::source_publication_preserves_system_and_commodity_coverage_snapshots ... ignored, exact request coverage proof; 3 synthetic records; one owned PG <=256 MiB/180 seconds
+test tiered::markets::tests::admission_is_fail_closed_and_counts_reserve ... ok
+test tiered::markets::tests::market_lifecycle_postgres ... ignored, explicit single owned synthetic PostgreSQL fixture; 256 MiB / 180 seconds
+test tiered::adapter::directory_tests::full_raw_witness_matches_directory_and_all_supported_fact_scopes ... ok
+test tiered::markets::transaction_tests::market_index_detail_checkpoint_commit_or_rollback_together ... ignored, explicit owned PostgreSQL market/import transaction proof; 256 MiB/120 seconds
+test tiered::migration::tests::additive_registration_audits_and_refusals ... ignored, explicit owned PostgreSQL additive migration/audit proof; 256 MiB/120 seconds
+test tests::compact_provenance_shares_base_preserves_exceptions_and_prunes_revisions ... ok
+test tiered::source_outcomes::tests::every_shared_source_prefix_conserves_outcomes ... ok
+test tiered::source_outcomes::tests::generic_staging_stays_valid_but_is_not_a_combined_source_prefix ... ok
+test tiered::storage::import_batch::adversarial_tests::source_batches_split_reconcile_and_publish_atomically ... ignored, explicit synthetic combined source/split/snapshot proof; one owned PostgreSQL cluster, 256 MiB/240 seconds
+test tiered::storage::import_batch::tests::singleton_index_exception_preserves_original_coordinates ... ignored, explicit owned singleton index exception proof; 256 MiB/180 seconds
+test tiered::migration::tests::registered_ddl_matches_frozen_contract ... ok
+test tiered::storage::import_batch::tests::source_batch_roots_precede_writes_and_rollback_together ... ignored, explicit owned source-batch locking/reconciliation proof; 256 MiB/180 seconds
+test tiered::storage::import_storage_tests::import_transaction_composition_and_bulk_index ... ignored, explicit owned synthetic PostgreSQL S2 composition/bulk proof; 256 MiB/180 seconds
+test tiered::storage::spatial_tests::atomic_spatial_storage ... ignored, explicit synthetic owned PostgreSQL spatial proof; 256 MiB/180 seconds
+test tiered::import_protocol::tests::invalid_outcomes_never_mutate_inputs ... ok
+test tiered::tests::adapter_index_pack_unpack_existing_query ... ignored, explicit owned PostgreSQL E2E slice; 256 MiB/120 seconds; no live services
+test tiered::storage::spatial_tests::spatial_child_boundaries_and_world_lock_keys ... ok
+test tiered::market_adapters::tests::world_location_privacy_and_numeric_extensions ... ok
+test tiered::market_adapters::tests::source_shapes_nulls_empty_aliases_unsigned_symbols_and_clocks ... ok
+test tiered::tests::application_futures_remain_send ... ok
+test tiered::markets::tests::market_value_codec_fails_closed_without_exposing_wrappers ... ok
+test tiered::codec::tests::ordinary_decimal_extension_retains_its_canonical_hash ... ok
+test tiered::tests::generated_material_evidence_cannot_replace_unknown_source_fields ... ok
+test tiered::tests::commerce_clock_overrides_are_extracted_without_hiding_unknown_content ... ok
+test tiered::tests::explicit_body_address_witness_promotes_and_remaps_station_parent ... ok
+test tiered::tests::adapter_preserves_the_shared_semantic_fixture ... ok
+test tiered::tests::late_alias_coalesces_both_retained_records_in_every_order_and_replay ... ok
+test tiered::market_adapters::tests::malformed_supported_inputs_and_alias_uncertainty_fail_closed ... ok
+test tiered::markets::coverage_tests::footprint::allocated_fixture_accounting_deduplicates_hardlinks_and_does_not_follow_symlinks ... ok
+test tiered::coverage::tests::unsupported_software_is_not_interpreted_as_combined_source_accounting ... ok
+test tiered::import_protocol::tests::source_run_binding_requires_exact_implementation ... ok
+test tiered::coverage::tests::combined_source_outcomes_cannot_be_missing_excess_or_misattributed ... ok
+test tiered::coverage::tests::independent_coverage_statuses_and_record_counts ... ok
+test tiered::coverage::tests::receipt_integrity_and_implementation_compatibility ... ok
+test tiered::storage::spatial_tests::logical_and_encoded_caps_include_escape_and_envelope_overhead ... ok
+
+test result: ok. 40 passed; 0 failed; 16 ignored; 0 measured; 0 filtered out; finished in 17.14s

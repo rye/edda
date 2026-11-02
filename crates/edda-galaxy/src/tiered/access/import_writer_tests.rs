@@ -166,6 +166,7 @@ async fn proof() -> Result<()> {
 		("edda_galaxy.migration", "checksum"),
 		("edda_galaxy_v1.migration", "checksum"),
 		("edda_galaxy_v1.conversion_progress", "legacy_chunk"),
+		("edda_galaxy_v1.conversion_progress", "conversion_binding"),
 	] {
 		for privilege in ["INSERT", "UPDATE", "REFERENCES"] {
 			sqlx::raw_sql(&format!(
@@ -186,7 +187,7 @@ async fn proof() -> Result<()> {
 					.execute(&mut db)
 					.await?;
 			}
-			protected_results.push(json!({"relation":relation,"privilege":privilege,"audit_refused":audit_refused,"grant_refused":grant_refused}));
+			protected_results.push(json!({"relation":relation,"column":column,"privilege":privilege,"audit_refused":audit_refused,"grant_refused":grant_refused}));
 			sqlx::raw_sql(&format!(
 				"REVOKE {privilege}({column}) ON {relation} FROM fixture_source_writer"
 			))

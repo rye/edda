@@ -1,0 +1,4 @@
+Command: cargo clippy --offline -p edda-galaxy --all-targets -- -D warnings
+Build: isolated lead target/build outputs
+    Checking edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.88s

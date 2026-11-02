@@ -1,0 +1,18 @@
+Command: cargo test --offline -p edda-galaxy --lib tiered::legacy_adapter::tests::retained_adapter_roundtrips_without_refreshing_fields_or_losing_newer_facts -- --ignored --exact --nocapture
+Build: isolated lead target/build outputs
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/8f1b8c918943a636/out/edda_galaxy-8f1b8c918943a636)
+
+running 1 test
+{"cluster":{"cap_bytes":268435456,"cluster_allocated_peak":41639936,"cluster_logical_peak":41618188,"enforcement":"periodic admission and cancellation; not an absolute quota or transient peak bound","sample_interval_ms":20,"samples":5,"wal_allocated_files_peak":8388608},"proof":"legacy_adapter_storage"}
+Error: stored details absent
+test tiered::legacy_adapter::tests::retained_adapter_roundtrips_without_refreshing_fields_or_losing_newer_facts ... FAILED
+
+failures:
+
+failures:
+    tiered::legacy_adapter::tests::retained_adapter_roundtrips_without_refreshing_fields_or_losing_newer_facts
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 65 filtered out; finished in 0.71s
+
+error: test failed, to rerun pass `-p edda-galaxy --lib`

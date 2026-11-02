@@ -1,0 +1,71 @@
+{
+  "schema": "synthetic-companion-candidate-v1",
+  "scope": "A single private semantic segment, not authority or complete candidate enumeration",
+  "snapshot": {
+    "schema_version": 1,
+    "collector_id": "synthetic-collector",
+    "name": "Market.json",
+    "captured_at_unix": 1793561005,
+    "content": "{\"timestamp\":\"2026-11-01T19:13:24Z\",\"event\":\"Market\",\"MarketID\":4374738435,\"Items\":[{\"Name\":\"Gold\",\"Stock\":0,\"BuyPrice\":45}]}\r\n",
+    "sha256": "c07b344bd7116747021cab6394b04a1f81ce86b1e4c2da61a2bae614f0a90646"
+  },
+  "attachment": {
+    "mapping_revision": 1,
+    "stream_id": "synthetic-stream",
+    "snapshot_sha256": "c07b344bd7116747021cab6394b04a1f81ce86b1e4c2da61a2bae614f0a90646",
+    "market_id": "4374738435",
+    "original_timestamp": "2026-11-01T19:13:24Z",
+    "fileheader": {
+      "sequence": 100,
+      "event_id": "31b8a1cf9e524f64f01c2b77a8777d69f443d8380f713464fdd129e64de67228"
+    },
+    "market_event": {
+      "sequence": 104,
+      "event_id": "2877a1c904542fa6550a81efe1bd85f4abee883e2c330c941c3b2965e9ebae29"
+    },
+    "captured_through": 104
+  },
+  "records": [
+    {
+      "sequence": 100,
+      "file_id": "synthetic-journal-generation-A",
+      "byte_offset": 0,
+      "raw_line": "{\"timestamp\":\"2026-11-01T19:00:00Z\",\"event\":\"Fileheader\",\"gameversion\":\"4.0.0.1901\"}\r\n",
+      "event_id": "31b8a1cf9e524f64f01c2b77a8777d69f443d8380f713464fdd129e64de67228"
+    },
+    {
+      "sequence": 101,
+      "file_id": "synthetic-journal-generation-A",
+      "byte_offset": 86,
+      "raw_line": "{\"timestamp\":\"2026-11-01T19:00:01Z\",\"event\":\"LoadGame\",\"gameversion\":\"4.0.0.1901\"}\r\n",
+      "event_id": "d7a9440958108079f6486fa95b5cc650b88166f3e1b14ff24415330770921678"
+    },
+    {
+      "sequence": 102,
+      "file_id": "synthetic-journal-generation-A",
+      "byte_offset": 170,
+      "raw_line": "{\"timestamp\":\"2026-11-01T19:01:00Z\",\"event\":\"Docked\",\"MarketID\":4374738435,\"SystemAddress\":903847364995}\r\n",
+      "event_id": "7cdec210df386d0274e09fa72c8a43dffaf3eedbd85e9787307d5548ab6b8fc7"
+    },
+    {
+      "sequence": 103,
+      "file_id": "synthetic-journal-generation-A",
+      "byte_offset": 276,
+      "raw_line": "{\"timestamp\":\"2026-11-01T19:01:01Z\",\"event\":\"Music\",\"MusicTrack\":\"Synthetic only\"}\r\n",
+      "event_id": "f2a6675e30a723d3ddc9ca4213fa83f79e1d4b51a490f81563a82739a0efa6f6"
+    },
+    {
+      "sequence": 104,
+      "file_id": "synthetic-journal-generation-A",
+      "byte_offset": 360,
+      "raw_line": "{\"timestamp\":\"2026-11-01T19:13:24Z\",\"event\":\"Market\",\"MarketID\":4374738435}\r\n",
+      "event_id": "2877a1c904542fa6550a81efe1bd85f4abee883e2c330c941c3b2965e9ebae29"
+    }
+  ],
+  "expected": {
+    "world": "live",
+    "address": "903847364995",
+    "stock": 0,
+    "authority_verified": false
+  }
+}

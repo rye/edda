@@ -1,0 +1,14 @@
+Command: cargo clippy --offline -p edda-galaxy --all-targets -- -D warnings
+Build: isolated lead target/build outputs
+    Checking edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
+error: unnecessary use of `clone` to create a slice from a reference
+   --> crates/edda-galaxy/src/tiered/legacy_adapter_tests.rs:292:41
+    |
+292 |     crate::ingest_spansh_chunk(&mut owner, &[record.system.clone()], "old-baseline").await?;
+    |                                            ^^^^^^^^^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&record.system)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/beta/index.html#cloned_ref_to_slice_refs
+    = note: `-D clippy::cloned-ref-to-slice-refs` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::cloned_ref_to_slice_refs)]`
+
+error: could not compile `edda-galaxy` (lib test) due to 1 previous error

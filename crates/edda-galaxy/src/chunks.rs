@@ -462,3 +462,8 @@ pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Res
 	tx.commit().await?;
 	Ok(body.is_object().then_some(body))
 }
+
+// Conversion boundary is gated independently before runtime consumers use it.
+#[cfg(test)]
+#[path = "retained_baseline.rs"]
+pub(crate) mod retained;

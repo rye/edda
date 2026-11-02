@@ -34,6 +34,7 @@ getrandom = "0.4"
 libc = "0.2"
 
 [dev-dependencies]
+edda-galaxy-contract = { path = "../../crates/edda-galaxy-contract" }
 edda-collector = { path = "../edda-collector" }
 edda-test-support = { path = "../../crates/edda-test-support" }
 tower = { version = "0.5", features = ["util"] }

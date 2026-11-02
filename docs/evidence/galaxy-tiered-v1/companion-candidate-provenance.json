@@ -1,0 +1,73 @@
+{
+  "parent": "93e0e6afc820a7600a01efa322ddc87d3331fc24",
+  "wire_gate": "R23 at7a0c575b3bfc519ee99fd52fc0a2b745273aac09",
+  "source_sha256": {
+    "apps/edda-ingest-api/src/lib.rs": "c96474de80b31b740258adfabf05113bba84738fbd2ae3c6ad66e8709ceee839",
+    "apps/edda-ingest-api/src/market_context_candidate.rs": "48a2b004705ecee6f0edcf9fdf63af9fe8724b30f4a5edacd9ae2e7d4a1f1c32",
+    "apps/edda-ingest-api/src/market_context_candidate_tests.rs": "1975fed986d8ddb2aeda05f42a500463020af1652ca53b02a524e415d4fd54a1",
+    "apps/edda-ingest-api/tests/fixtures/market-context-candidate.json": "c3192bc2ad1204db4559a5d7ce2e075bda189237697bf00ec2b6e87f9d3889c7",
+    "apps/edda-ingest-api/MARKET-CONTEXT-CANDIDATES.md": "b9034795f3210eef741eae5d97a6270c8f93d86e59208257b9ca2f1c1d22e312",
+    "crates/edda-journal-protocol/COMPANION-CONTEXT.md": "b03d55bd8a0114995a9d47baa03e2859b214d977b3b55ce5feac61e6cf90bd85"
+  },
+  "unchanged_fingerprint_inputs": {
+    "crates/edda-galaxy/src/tiered/import_protocol.rs": "8dcf96e6d2323d86504e08342b2eacd0c1e1ab39909068154325c998ec49839a",
+    "crates/edda-galaxy/src/tiered/import_batch.rs": "8cc0a228d4f72816e02ce2e8a24f1b09ff3e5583a1bae22b83a327ceb13200c9",
+    "crates/edda-galaxy/src/tiered/adapter.rs": "52675c73f338f2a6408d63223883c6d60184ca3e0c1e62558637c4f76fe6f989",
+    "crates/edda-galaxy/src/tiered/merge.rs": "f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0",
+    "crates/edda-galaxy/src/tiered/codec.rs": "a418ffcf69d0945e2ca812ee243a121602419f720efc4a2a013d83e7dcbb22e9",
+    "crates/edda-galaxy/src/tiered/market_adapters.rs": "069b631f27857ec39dc901ff7585bcf052dfa82a01c1d67b9cedcacc013f3ec1",
+    "crates/edda-galaxy-contract/sql/import_recovery.sql": "6bfd7a1a4a107d077dadac9c2b7d8a250309ee6ed6a4592f3c67c77ec9a24169",
+    "crates/edda-galaxy-contract/IMPORT-RECOVERY.md": "057278d5ecf1873cce0e06014bc002c081574acb15f09df58801ea701271343d",
+    "crates/edda-galaxy-contract/src/lib.rs": "b5064a39a60a46de143239a8bc149a84a2f5c4b3cec5354629227676f8014add",
+    "crates/edda-galaxy-contract/src/canonical.rs": "9e7aaaf26fd26b37d4014a4327e5c62d7bf89cb5ff4c39001657e79535e9ca7d",
+    "crates/edda-galaxy-contract/src/interfaces.rs": "2d476710d358147f4206d9dc2d0f6fff081f4d66960d24540777d1c1af14f5a3",
+    "crates/edda-galaxy-contract/src/market.rs": "55acf41c68988f5fe9eaceb7653e4b28b8ebf04ae554718c085a69c0928c8057",
+    "crates/edda-galaxy-contract/src/envelope.rs": "cd6fe7481d517e284fc0002c4ce4edfc624659bda3c039e63d8475155588998f",
+    "crates/edda-galaxy-contract/src/region.rs": "26da56ce6f4663c2ce1b5cb49af45022b83f1f1b952936837dcde0160074e8c7",
+    "crates/edda-galaxy-contract/sql/details.sql": "851d478bfc89b06d6a6f00438f53e67139f503b35daac5a898da0cfc6128cf38",
+    "crates/edda-galaxy-contract/sql/markets.sql": "d16e5471b506f8987ecd0edae69fd9ab8e1617fb86ef8a39226e9e36c8bfde0b",
+    "crates/edda-galaxy-contract/CONTRACT.md": "b40aaf93c5405fdffcec9c1d5f067d6e7d9e60051476a49616fe685bcfc5e750",
+    "crates/edda-galaxy-contract/SOURCE-MAPPINGS.md": "5df3177fc29bb9750a8b765b3b9a9d14b9621eed46425f3e84bb892af4fdf8b5",
+    "apps/edda-galaxy-sync/src/parser.rs": "b0bbce8795f1a890afd30cef1e9fa003144f1ce76c9c6950fc51b2cf91f29e75",
+    "assets/elite-dangerous-region-map/RegionMapData.json": "600906fb444782b8c721bb0583e5c9c58ef1d589081263c9aa1386befd1f3fb5"
+  },
+  "logs_sha256": {
+    "docs/evidence/galaxy-tiered-v1/companion-candidate-clippy.txt": "6dc25d661c3a870f06c2466a8bcc4d3941ad0d8be401f6bdddf593636b2a7f63",
+    "docs/evidence/galaxy-tiered-v1/companion-candidate-initial.txt": "ce6d2e4695283222ff6f0e460f2c636d7a8acc146e08ff2d128b4bb5772ccfca",
+    "docs/evidence/galaxy-tiered-v1/companion-candidate-pure.txt": "3ca283e31e5bf070e93138f129794827c26887e65afbb53b7ed23dd9b65a63e3"
+  },
+  "test_executable_sha256": {
+    "/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-ingest-api/b9e39bcbc0dba51f/out/edda_ingest_api-b9e39bcbc0dba51f": "3222445822a9ac95457cd6a21ad119fd34b1bd761a5646fc5f6e63ad32bb5e9f"
+  },
+  "build_environment": {
+    "CARGO_TARGET_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/target",
+    "CARGO_BUILD_BUILD_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/build"
+  },
+  "commands": [
+    "cargo test --offline -p edda-ingest-api --lib market_context_candidate::tests:: -- --nocapture",
+    "cargo clippy --offline -p edda-ingest-api --lib --tests -- -D warnings -A clippy::collapsible_if -A clippy::drain_collect",
+    "cargo fmt --all",
+    "cargo fmt --all -- --check",
+    "git diff --check"
+  ],
+  "actual_results": {
+    "pure_tests_passed": 6,
+    "pure_elapsed_seconds": 0.01,
+    "api_clippy": "PASS with only the two established baseline exceptions (collapsible_if/drain_collect); no new code suppressions",
+    "fmt_and_diff": "PASS",
+    "postgres_tests": "not run/not applicable to pure kernel"
+  },
+  "fixture_limits": "five generated raw lines<2KiB; largest synthetic negative1MiB+1, total<2MiB/64records. No CPU/memory peak measurement or capacity claim.",
+  "independent_fixture": "Python-generated SHA256 over original snapshot content and existing event_id length/file/offset/rawline format; immutable raw strings and expected Live key retained. Synthetic zero stock is not an observed live snapshot.",
+  "initial_diagnostic": "Initial4test invocation had3PASS/1FAIL because duplicate-field fixture resealed later offsets but retained old attachment end hash. Corrected test attachment. No pre-fix production bug/red-green claim or independent initial source hash.",
+  "limits": [
+    "This is a test-only single-segment semantic Candidate, not authority or a VerifiedMarketContext. Cannot normalize or release route/collector workers. Enrollment, archive/mirror integrity and complete indexed competing-candidate enumeration remainOPEN.",
+    "No PG, source/report/private payload, live schema, API activation, collector changes, server management, load or retirement. Header world floor is declared conservative supported-observation policy, not an asserted split date.",
+    "Prebuilt binary hash is retained final-file identity, not independent compilation-to-frozen-commit attestation. Transcript EOF blank lines normalized for repository whitespace; hashes cover retained text."
+  ],
+  "primary_source_links": [
+    "https://hosting.zaonce.net/community/journal/v34/Journal_Manual_v34.pdf",
+    "https://github.com/EDCD/EDMarketConnector/wiki#supported-game-versions"
+  ],
+  "primary_evidence_limits": "v34historical2022, not current full schema guarantee. Its Market example is internally mismatched and does not prove timestamp synchronization. EDMC world explanation supports conservative mapping; linked Frontier news returned403. No upstream code copied."
+}

@@ -205,6 +205,21 @@ async fn proof() -> Result<()> {
 	assert_eq!(pair.0.committed_records, 2);
 	assert_eq!(pair.1.committed_records, 1);
 	fresh.rollback().await?;
+	// 0041 preserves the interpreted source contract; 0040 remains supported.
+	// This registration-only transaction does not bless a mismatched live schema:
+	// normal connection admission separately performs the complete schema audit.
+	let mut supported40 = db.begin().await?;
+	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+		.execute(&mut *supported40)
+		.await?;
+	sqlx::query("DELETE FROM edda_galaxy_v1.migration WHERE version=41")
+		.execute(&mut *supported40)
+		.await?;
+	assert_eq!(
+		serde_json::to_value(load(&mut supported40, World::Live).await?)?,
+		serde_json::to_value(&pair)?
+	);
+	supported40.rollback().await?;
 	pg.assert_storage_bound()?;
 
 	// Independent frozen cases, actual stored witnesses and per-stage statuses.
@@ -242,7 +257,7 @@ async fn proof() -> Result<()> {
 	reset(&mut db).await?;
 	put(&mut db, &b, &complete).await?;
 	// Conversion alone without retained membership is not a legacy island.
-	sqlx::query("INSERT INTO edda_galaxy_v1.conversion_progress VALUES('live','2','synthetic',0)")
+	sqlx::query("INSERT INTO edda_galaxy_v1.conversion_progress(world,address,legacy_chunk,legacy_ordinal) VALUES('live','2','synthetic',0)")
 		.execute(&mut db)
 		.await?;
 	assert!(
@@ -251,7 +266,7 @@ async fn proof() -> Result<()> {
 			.1
 			.includes_retained_legacy_islands
 	);
-	sqlx::query("INSERT INTO edda_galaxy_v1.conversion_progress VALUES('live','1','synthetic',0)")
+	sqlx::query("INSERT INTO edda_galaxy_v1.conversion_progress(world,address,legacy_chunk,legacy_ordinal) VALUES('live','1','synthetic',0)")
 		.execute(&mut db)
 		.await?;
 	assert!(

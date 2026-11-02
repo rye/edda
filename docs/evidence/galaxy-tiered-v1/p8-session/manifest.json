@@ -1,0 +1,142 @@
+{
+  "scope": "P8 bounded test-only lifecycle; no operational converter",
+  "dispatch": "c5bf5dfb3c60cb4605c4913ed29ced0a31f52c5d",
+  "merged_head": "47150afca695ba99c8cd3d78dc941c5a6836253e",
+  "clarification_original": "93e0e6afc820a7600a01efa322ddc87d3331fc24",
+  "clarification_cherry_pick": "1bb5421e755405205e730739efcc6bdeaf827fbf",
+  "source_sha256": {
+    "crates/edda-galaxy/src/tiered/legacy_conversion_session.rs": "9675df75a61a375146655d1abc3edace6d63c324012f7be1f1cdd582c4427aa2",
+    "crates/edda-galaxy/src/tiered/legacy_conversion_session_tests.rs": "229e9db6095145229fcaa9ece89abea12b94b1246dbf9fa85a74ee8d26f201b1",
+    "crates/edda-galaxy/src/tiered/mod.rs": "c6b28330b0bf6573f014ca95f799287de46fd9c20c4d04196bbac66f23d3a2fd",
+    "crates/edda-galaxy/src/tiered/legacy_conversion_tests.rs": "27b7e77e12dcade5ce5360b13033d79031363be0410cd5ae1931cf0a4ea3115f"
+  },
+  "retained_binary": {
+    "path": "/private/tmp/edda-p5-build.cp8bG9/build/debug/build/edda-galaxy/8f1b8c918943a636/out/edda_galaxy-8f1b8c918943a636",
+    "sha256": "4875853c0127ad1db8d317d1a1f78c6f87261247f1e1fd79d782000406a0f561",
+    "limitation": "Final build artifact; hashes alone do not independently establish compiler-to-source binding for earlier diagnostic/snapshot builds."
+  },
+  "logs": {
+    "fmt-check.txt": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "exit_code": 0,
+      "retained_path": "docs/evidence/galaxy-tiered-v1/p8-session/fmt-check.txt.json",
+      "wrapper_sha256": "ae10cae754af3035f45b706d0dea9b2ce7c2259be3476967c2e24c0da34ee6ab"
+    },
+    "snapshot-order.txt": {
+      "sha256": "fcfcff9edd41538e4bbb3d257448e514412acfe0e71997772e3829cc5893742c",
+      "bytes": 874,
+      "exit_code": 0,
+      "retained_path": "docs/evidence/galaxy-tiered-v1/p8-session/snapshot-order.txt.json",
+      "wrapper_sha256": "35d08a960b44e3b1e055142b3387bc5acc78acda35fac4712cd4e06f2be60035"
+    },
+    "clippy-first.txt": {
+      "sha256": "098a355236abb0bf7b4da02b518f89aa6db261abf31af952d9161d7f76b186dd",
+      "bytes": 1847,
+      "exit_code": 0,
+      "retained_path": "docs/evidence/galaxy-tiered-v1/p8-session/clippy-first.txt.json",
+      "wrapper_sha256": "cb53bfc1977a535fedab92834736f65c733215f207d95d5b073ae830b4f80a9a"
+    },
+    "binding-first.txt": {
+      "sha256": "563e5162fce1cfdc85268dad5996cdc2c223b3c9ebf614a8b8de601130c37ec8",
+      "bytes": 2977,
+      "exit_code": 101,
+      "retained_path": "docs/evidence/galaxy-tiered-v1/p8-session/binding-first.txt.json",
+      "wrapper_sha256": "1593c4fb143ad32591c7fcb9faa2bc7f222477c6afdfa49c82398e818e6275a3"
+    },
+    "atomic-first.txt": {
+      "sha256": "7168d18f74a47fb5ac6472156546a611a1cc6bc7ab432cf30c76d23bbfe22cad",
+      "bytes": 762,
+      "exit_code": 0,
+      "retained_path": "docs/evidence/galaxy-tiered-v1/p8-session/atomic-first.txt.json",
+      "wrapper_sha256": "925655d4c2a86773f1d8c036a514463193642e482e097ddcae2d675ccbfe1b12"
+    },
+    "binding-second.txt": {
+      "sha256": "4c808543b49070b26f5d135ddc702488c8ce6b755e40ea97d62f6dda3a3562d2",
+      "bytes": 861,
+      "exit_code": 0,
+      "retained_path": "docs/evidence/galaxy-tiered-v1/p8-session/binding-second.txt.json",
+      "wrapper_sha256": "8c1eed4a10ad4ce42b659cc6468e29637a135c973f189d360afddf5cb4c9d8eb"
+    },
+    "atomic-final.txt": {
+      "sha256": "7e2ab34b0fc034bc11b0b5afe3b7b9a2eb935ba6c625f8fdd2ae88faaa615fae",
+      "bytes": 762,
+      "exit_code": 0,
+      "retained_path": "docs/evidence/galaxy-tiered-v1/p8-session/atomic-final.txt.json",
+      "wrapper_sha256": "fd33e7f480f5d82b0f4714d31dea7f6ab6bbed01a447df7dd033561a61aea505"
+    },
+    "clippy-final.txt": {
+      "sha256": "f4232e8608d2e4bfe42e72cba054f2fdcf034e24a567b29d5da812b0252605b9",
+      "bytes": 173,
+      "exit_code": 0,
+      "retained_path": "docs/evidence/galaxy-tiered-v1/p8-session/clippy-final.txt.json",
+      "wrapper_sha256": "6d08ba4e700f51ee5d9630535fbeb54a26371e28ca4e0edfdca64ee9e5c7e486"
+    },
+    "binding-final.txt": {
+      "sha256": "3cac8a03e345c63e67dd7e50b1ecabd4f780eed52ff814b89e80cd2b081830c7",
+      "bytes": 861,
+      "exit_code": 0,
+      "retained_path": "docs/evidence/galaxy-tiered-v1/p8-session/binding-final.txt.json",
+      "wrapper_sha256": "d2a5b528751595f840fc2904f6cce2993dff76fbd6755db94689097cfa1f408d"
+    },
+    "diff-check.txt": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "exit_code": 0,
+      "retained_path": "docs/evidence/galaxy-tiered-v1/p8-session/diff-check.txt.json",
+      "wrapper_sha256": "ae10cae754af3035f45b706d0dea9b2ce7c2259be3476967c2e24c0da34ee6ab"
+    }
+  },
+  "commands": {
+    "binding-final.txt": "CARGO_TARGET_DIR=/private/tmp/edda-p5-build.cp8bG9/target CARGO_BUILD_BUILD_DIR=/private/tmp/edda-p5-build.cp8bG9/build cargo test -p edda-galaxy --lib --offline tiered::legacy_conversion_session::tests::retained_session_binding_revalidation_and_admission -- --ignored --exact --nocapture > /private/tmp/edda-p8-evidence.HGQpLv/binding-final.txt 2>&1",
+    "atomic-final.txt": "CARGO_TARGET_DIR=/private/tmp/edda-p5-build.cp8bG9/target CARGO_BUILD_BUILD_DIR=/private/tmp/edda-p5-build.cp8bG9/build cargo test -p edda-galaxy --lib --offline tiered::legacy_conversion_session::tests::retained_session_atomic_token_abort_and_commit_race -- --ignored --exact --nocapture > /private/tmp/edda-p8-evidence.HGQpLv/atomic-final.txt 2>&1",
+    "snapshot-order.txt": "CARGO_TARGET_DIR=/private/tmp/edda-p5-build.cp8bG9/target CARGO_BUILD_BUILD_DIR=/private/tmp/edda-p5-build.cp8bG9/build cargo test -p edda-galaxy --lib --offline tiered::legacy_conversion::tests::old_exclusion_must_precede_repeatable_snapshot -- --ignored --exact --nocapture > /private/tmp/edda-p8-evidence.HGQpLv/snapshot-order.txt 2>&1",
+    "binding-first.txt": "CARGO_TARGET_DIR=/private/tmp/edda-p5-build.cp8bG9/target CARGO_BUILD_BUILD_DIR=/private/tmp/edda-p5-build.cp8bG9/build cargo test -p edda-galaxy --lib --offline tiered::legacy_conversion_session::tests::retained_session_binding_revalidation_and_admission -- --ignored --exact --nocapture > /private/tmp/edda-p8-evidence.HGQpLv/binding-first.txt 2>&1",
+    "binding-second.txt": "CARGO_TARGET_DIR=/private/tmp/edda-p5-build.cp8bG9/target CARGO_BUILD_BUILD_DIR=/private/tmp/edda-p5-build.cp8bG9/build cargo test -p edda-galaxy --lib --offline tiered::legacy_conversion_session::tests::retained_session_binding_revalidation_and_admission -- --ignored --exact --nocapture > /private/tmp/edda-p8-evidence.HGQpLv/binding-second.txt 2>&1",
+    "atomic-first.txt": "CARGO_TARGET_DIR=/private/tmp/edda-p5-build.cp8bG9/target CARGO_BUILD_BUILD_DIR=/private/tmp/edda-p5-build.cp8bG9/build cargo test -p edda-galaxy --lib --offline tiered::legacy_conversion_session::tests::retained_session_atomic_token_abort_and_commit_race -- --ignored --exact --nocapture > /private/tmp/edda-p8-evidence.HGQpLv/atomic-first.txt 2>&1",
+    "clippy-first.txt": "CARGO_TARGET_DIR=/private/tmp/edda-p5-build.cp8bG9/target CARGO_BUILD_BUILD_DIR=/private/tmp/edda-p5-build.cp8bG9/build cargo clippy -p edda-galaxy --lib --tests --offline -- -D warnings > /private/tmp/edda-p8-evidence.HGQpLv/clippy-first.txt 2>&1",
+    "clippy-final.txt": "CARGO_TARGET_DIR=/private/tmp/edda-p5-build.cp8bG9/target CARGO_BUILD_BUILD_DIR=/private/tmp/edda-p5-build.cp8bG9/build cargo clippy -p edda-galaxy --lib --tests --offline -- -D warnings > /private/tmp/edda-p8-evidence.HGQpLv/clippy-final.txt 2>&1",
+    "fmt-check.txt": "cargo fmt --all -- --check > /private/tmp/edda-p8-evidence.HGQpLv/fmt-check.txt 2>&1",
+    "diff-check.txt": "git diff --check > /private/tmp/edda-p8-evidence.HGQpLv/diff-check.txt 2>&1"
+  },
+  "pending_wiring_sha256": "e1875c61c2691c016a143ec924dbc2f5990dc8a1edccc749c957f95850c94ac5",
+  "diagnostic": "binding-first failed an incorrect fixture expected-conversion assertion after restoring valid membership; corrected to expect Skip. Initial diagnostic source/test hashes were not recorded. No pre-fix behavioral red/green claim. Initial missing test-file formatting diagnostic remains only in conversation, not fabricated here.",
+  "results": {
+    "binding_final": {
+      "seconds": 1.79,
+      "allocated_peak": 42000384,
+      "logical_peak": 41978803,
+      "wal_peak": 8388608
+    },
+    "atomic_final": {
+      "seconds": 1.03,
+      "allocated_peak": 41967616,
+      "logical_peak": 41945932,
+      "wal_peak": 8388608
+    },
+    "snapshot_order": {
+      "seconds": 0.84,
+      "allocated_peak": 41762816,
+      "logical_peak": 41741068,
+      "wal_peak": 8388608
+    }
+  },
+  "limits": {
+    "records_per_artifact": 64,
+    "compressed_and_decoded_bytes_per_artifact": 2097152,
+    "pg_periodic_cap": 268435456,
+    "sample_ms": 20,
+    "proof_timeout_seconds": 240,
+    "reports_bytes": 65536
+  },
+  "limitations": [
+    "No inherited broad suites, live source/report/history/private payload, application server, operational conversion, activation or retirement.",
+    "No source/queue/schema/contracts/public API/grants changes by worker. Assignment-only clarification cherry-pick explicitly authorized.",
+    "Only one owned PostgreSQL cluster active at a time. Periodic allocation sampling is not an absolute quota or transient peak bound.",
+    "Input readonly setting is never disabled; rejected writes fail atomically.",
+    "Socket shutdown returns promptly; server cleanup may await blocked statement unwind. Fixture blocker released only after cancellation error, then exclusion barrier awaited.",
+    "Final integrated validation and independent review remain lead-owned."
+  ],
+  "pending_wiring_path": "docs/evidence/galaxy-tiered-v1/p8-session/pending-wiring.patch.json",
+  "evidence_encoding": "Lossless JSON wrappers preserve original transcript/patch UTF-8 bytes, including blank EOF and patch context whitespace. raw_sha256 is the hash of original bytes. Original raw files also remain in /private/tmp/edda-p8-evidence.HGQpLv (wiring raw appears in JSON wrapper only). No transcript text was synthesized."
+}

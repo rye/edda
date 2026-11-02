@@ -788,6 +788,21 @@ pub async fn query(
 	query: &CommodityQuery,
 	charges: &VerifiedCharges,
 ) -> Result<Vec<CommodityMatch>> {
+	Ok(query_page(db, selected_world, query, charges)
+		.await?
+		.matches)
+}
+struct QueryPage {
+	matches: Vec<CommodityMatch>,
+	index_coverage: IndexCoverage,
+	detail_coverage: DetailCoverage,
+}
+async fn query_page(
+	db: &mut PgConnection,
+	selected_world: World,
+	query: &CommodityQuery,
+	charges: &VerifiedCharges,
+) -> Result<QueryPage> {
 	for attempt in 0..3 {
 		match query_once(db, selected_world, query, charges).await {
 			Err(error)
@@ -809,8 +824,8 @@ async fn query_once(
 	selected_world: World,
 	query: &CommodityQuery,
 	charges: &VerifiedCharges,
-) -> Result<Vec<CommodityMatch>> {
-	query_boundary(
+) -> Result<QueryPage> {
+	query_page_boundary(
 		db,
 		selected_world,
 		query,
@@ -821,13 +836,13 @@ async fn query_once(
 }
 // One private pause between candidate lookup and directory reconciliation proves
 // the request snapshot against a concurrent legacy overlay writer.
-async fn query_boundary<F: std::future::Future<Output = Result<()>>>(
+async fn query_page_boundary<F: std::future::Future<Output = Result<()>>>(
 	db: &mut PgConnection,
 	selected_world: World,
 	query: &CommodityQuery,
 	charges: &VerifiedCharges,
 	boundary: F,
-) -> Result<Vec<CommodityMatch>> {
+) -> Result<QueryPage> {
 	ensure!(
 		query
 			.center_ly
@@ -966,8 +981,28 @@ async fn query_boundary<F: std::future::Future<Output = Result<()>>>(
 			.bind(world(selected_world)).bind(hit.key.market_id.to_string()).bind(&now).execute(&mut *tx).await?;
 	}
 	allocation(&mut tx, charges).await?;
+	let (index_coverage, detail_coverage) = super::coverage::load(&mut tx, selected_world).await?;
 	tx.commit().await?;
-	Ok(result)
+	Ok(QueryPage {
+		matches: result,
+		index_coverage,
+		detail_coverage,
+	})
+}
+
+#[cfg(test)]
+async fn query_boundary<F: std::future::Future<Output = Result<()>>>(
+	db: &mut PgConnection,
+	selected_world: World,
+	query: &CommodityQuery,
+	charges: &VerifiedCharges,
+	boundary: F,
+) -> Result<Vec<CommodityMatch>> {
+	Ok(
+		query_page_boundary(db, selected_world, query, charges, boundary)
+			.await?
+			.matches,
+	)
 }
 
 /// Existing application response shape with canonical support and independent
@@ -977,8 +1012,8 @@ pub async fn find_commodity(
 	q: &CommodityQuery,
 	charges: &VerifiedCharges,
 ) -> Result<Value> {
-	let matches = query(db, World::Live, q, charges).await?;
-	let results: Vec<Value> = matches.into_iter().map(|m| {
+	let page = query_page(db, World::Live, q, charges).await?;
+	let results: Vec<Value> = page.matches.into_iter().map(|m| {
 		let p = m.position_ly.value;
 		serde_json::json!({"system_address":m.system.address,"system_name":m.system_name.as_ref().map(|f| &f.value),
 			"coords":[p.x,p.y,p.z],"distance_ly":m.distance_ly,"market_id":m.key.market_id,
@@ -989,7 +1024,7 @@ pub async fn find_commodity(
 			"provenance_format":"canonical-support-v1","coverage":"partial"})
 	}).collect();
 	let response = serde_json::json!({"results":results,"world":"live","coverage":"partial",
-		"index_coverage":{"status":"unknown"},"detail_coverage":{"status":"unknown","region_id":18},
+		"index_coverage":page.index_coverage,"detail_coverage":page.detail_coverage,
 		"limitations":["Retained observations only; market coverage is partial and availability is not live.","Observations expire after 30 days and may be evicted earlier; older history is never a stock fallback."],"query":q});
 	encoded_bytes(&response, MARKET_MAX_BATCH_BYTES)?;
 	Ok(response)
@@ -1080,3 +1115,7 @@ mod tests;
 #[cfg(test)]
 #[path = "market_transaction_tests.rs"]
 mod transaction_tests;
+
+#[cfg(test)]
+#[path = "query_coverage_tests.rs"]
+mod coverage_tests;

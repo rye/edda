@@ -64,3 +64,6 @@ fn valid_event_type(kind: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod market_context_candidate;

@@ -798,6 +798,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
+ "tempfile",
  "tokio",
 ]
 
@@ -901,6 +902,7 @@ dependencies = [
  "edda-exploration",
  "edda-files",
  "edda-galaxy",
+ "edda-galaxy-contract",
  "edda-http",
  "edda-journal-archive",
  "edda-journal-protocol",

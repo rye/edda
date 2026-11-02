@@ -1,0 +1,4 @@
+{
+  "raw_utf8": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s\n     Running unittests src/lib.rs (/private/tmp/edda-p5-build.cp8bG9/build/debug/build/edda-galaxy/8f1b8c918943a636/out/edda_galaxy-8f1b8c918943a636)\n\nrunning 1 test\n{\"cluster\":{\"cap_bytes\":268435456,\"cluster_allocated_peak\":41967616,\"cluster_logical_peak\":41945932,\"enforcement\":\"periodic admission and cancellation; not an absolute quota or transient peak bound\",\"sample_interval_ms\":20,\"samples\":19,\"wal_allocated_files_peak\":8388608},\"passed\":true,\"proof\":\"P8_atomic_cancellation\"}\ntest tiered::legacy_conversion_session::tests::retained_session_atomic_token_abort_and_commit_race ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 70 filtered out; finished in 1.03s\n\n",
+  "raw_sha256": "7e2ab34b0fc034bc11b0b5afe3b7b9a2eb935ba6c625f8fdd2ae88faaa615fae"
+}

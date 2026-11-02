@@ -45,6 +45,18 @@ pub fn load(path: &std::path::Path) -> Result<Samples> {
 	validate(&bytes)
 }
 pub fn validate(bytes: &[u8]) -> Result<Samples> {
+	validate_mode(bytes, 1000, true)
+}
+/// Header-only measurement admission. Raw sample hashes/statistics still verify,
+/// but unused whole values and their semantic/header correspondence are not read.
+pub fn validate_headers_only(bytes: &[u8], maximum: usize) -> Result<Samples> {
+	ensure!(
+		(1..=10000).contains(&maximum),
+		"header measurement count bound"
+	);
+	validate_mode(bytes, maximum, false)
+}
+fn validate_mode(bytes: &[u8], maximum: usize, collect_whole: bool) -> Result<Samples> {
 	ensure!(bytes.len() <= MAX_REPORT, "report byte bound");
 	let v = edda_sources::parse_public_json_record(bytes, MAX_REPORT)?;
 	let fingerprint = contract_fingerprint()?;
@@ -248,16 +260,20 @@ pub fn validate(bytes: &[u8]) -> Result<Samples> {
 					raw.starts_with('{') && raw.ends_with('}'),
 					"raw object boundary mismatch"
 				);
-				let value =
-					edda_sources::parse_public_json_record(raw.as_bytes(), record_bound as usize)?;
-				let position: PositionLy = serde_json::from_value(value["coords"].clone())?;
-				ticks(position)?;
-				ensure!(
-					region(position) == Some(18),
-					"whole record outside region 18"
-				);
-				raw_ordinals.insert(ordinal, whole.len());
-				whole.push(value);
+				if collect_whole {
+					let value = edda_sources::parse_public_json_record(
+						raw.as_bytes(),
+						record_bound as usize,
+					)?;
+					let position: PositionLy = serde_json::from_value(value["coords"].clone())?;
+					ticks(position)?;
+					ensure!(
+						region(position) == Some(18),
+						"whole record outside region 18"
+					);
+					raw_ordinals.insert(ordinal, whole.len());
+					whole.push(value);
+				}
 			} else {
 				let header = &row["source_header"];
 				ensure!(
@@ -304,7 +320,7 @@ pub fn validate(bytes: &[u8]) -> Result<Samples> {
 					);
 				}
 				spansh_directory_with_raw_digest(header, World::Live, Some(expected), &digest)?;
-				if headers.len() < 1000 {
+				if headers.len() < maximum {
 					headers.push(Witnessed {
 						raw: header.clone(),
 						digest,
@@ -368,13 +384,19 @@ pub fn validate(bytes: &[u8]) -> Result<Samples> {
 		}
 		Ok(stats.into())
 	};
-	let summary = json!({
+	let mut summary = json!({
 		"origin":"verified-report-claims; no source artifact reopened or authenticated",
 		"selection_policy":v["sample_policy"],"whole_exclusions":clean_stats("whole_sampling")?,"index_exclusions":clean_stats("index_sampling")?,
 		"stored_index_rows":v["index_samples"].as_array().unwrap().len(),"limited_index_rows_used":headers.len(),
 		"limited_whole_records_used":whole.len(),"report_sha256":format!("{:x}",Sha256::digest(bytes)),
 		"limitations":["header complete-record digests cannot be independently recomputed without raw records","no representativeness or capacity forecast","all stored raw record digests checked; ordinal ranges/uniqueness checked but source ordinal authenticity not re-established"]
 	});
+	if !collect_whole {
+		summary["validation_mode"] = json!("headers-only; whole values not decoded");
+		summary["correspondence_scope"] = json!(
+			"shared ordinal/digest/size agreement only; whole-record semantics, region and header correspondence not re-established; authenticate retained measurements with pinned report SHA"
+		);
+	}
 	Ok(Samples {
 		artifact_sha256: expected.into(),
 		headers,

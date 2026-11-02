@@ -104,3 +104,9 @@ skip unfinished work. New managed copies/proofs/staging/backups charge the singl
 artifacts remain charged to the overall ceiling. No old raw authority is retired
 by this wire change. Backup formats and operational cutover must support the new
 private metadata before activation. No worker is released on prose agreement.
+
+The lead's subsequent test-only single-segment semantic candidate kernel is specified
+in apps/edda-ingest-api/MARKET-CONTEXT-CANDIDATES.md. Its Candidate is deliberately
+not an authority verdict: enrollment, raw/mirror prefix integrity and complete
+indexed competing-candidate enumeration remain gated. No route/collector/file
+lifecycle is switched by compiling either module.

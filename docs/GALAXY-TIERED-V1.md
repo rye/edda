@@ -1506,3 +1506,31 @@ serializable and cannot authorize normalization; authenticated retained authorit
 complete indexed competing-candidate enumeration and receipt/file lifecycle remain
 open. No new route/collector/market query behavior is activated. Historical Frontier
 v34 and EDMC source facts are linked with their limits; no game/private payload read.
+
+R30 scoped PASS at65fd9dd51b3adb3383e9365b56e5b903acfdef89 approves the bounded
+single-segment candidate kernel only. Reviewer verified ancestry,6source/3log/
+binary hashes,20 unchanged inputs and independent fixture hashes/offsets, and ran
+six exact prebuilt pure tests successfully. No independent build/PG/Clippy/fmt.
+Compilation-to-commit attestation remains limited. The authority/enumeration and
+route/collector/file/backup gates remain OPEN; Candidate never authorizes promotion.
+
+P8 lifecycle worker delivered78eeeb94858da60b3e9e90a7449fd1fc9b7ea2a5,
+integrated dependency-first as7c835c25c0fc089f2b6f1af0ce2bc752689ce872.
+Lead applied only the approved cfg(test) module wiring. Dedicated owned connection
+validates idle/unlocked/Live, suppresses payload logging, audits41 and strict fresh
+allocation, then acquires the old SESSION exclusion before BEGIN RR. Current
+binding/reference/membership decides skip; NULL/old rows force verified mapping.
+Ready detail reconciliation and bound progress publish in one outer commit. Missing
+source/commerce deferral preserve authority/progress/clock. Token cancellation races
+SQL and closes only the owned socket; commit-won errors retain DB truth for retry.
+
+Lead rebuilt and ran both exact owned fixtures sequentially: binding/admission
+1.85s with42,000,384 sampled allocated bytes, atomic/token/taskabort/commit-race
+1.06s with41,967,616. Both use256MiB20ms periodic/240s bounds and synthetic<=64
+records/2MiB artifacts. Strict all-target galaxy Clippy, fmt and diff pass. Worker
+source/test/wiring hashes match integration;20 source inputs and0036–0040 unchanged.
+Its true-wait snapshot control is retained worker evidence, not rerun in this
+integration. Initial restored-membership expectation failure is a fixture diagnostic,
+not a production red/green claim. Independent integrated lifecycle review is next.
+No operational converter, full commerce, coherent backup, capacity/cutover, live
+load/activation or source retirement acceptance is claimed.

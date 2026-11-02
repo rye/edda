@@ -54,3 +54,6 @@ mod legacy_adapter;
 
 #[cfg(test)]
 mod legacy_conversion;
+
+#[cfg(test)]
+mod legacy_conversion_session;

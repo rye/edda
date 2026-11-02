@@ -409,3 +409,23 @@ publication refusal, cancellation and fixed cap/margin/reservation arithmetic.
 Only owned synthetic filesystem and PostgreSQL fixtures, 256 MiB/180 seconds.
 No actual source/history/live database or server management. Return focused
 commits, exact validation and limitations. Live refresh/loads are not authorized.
+
+## S3 independent all-new directory fast path
+
+Owner S, same checkout; own storage.rs and its focused import_storage_tests.rs.
+Lead technical decision: after directory exclusion proves every batch key is new
+and distinct, the index-only batch may insert directory/evidence/descriptors and
+return before root/leaf/chunk lookups or locks. It cannot have retained membership
+to move, and pack/unpack on other systems cannot make a new key exist while the
+directory lock is held. Thus this branch changes no chunk authority or membership.
+Retained/repeated batches keep the existing source-ordered reconciliation and
+sorted root/cell locking. No other lock or public API changes are authorized.
+
+Demonstrate a new index batch can commit while another connection holds an
+existing detail root's lock; neither its packed authority nor membership changes.
+A batch touching retained details must still wait/refuse/cancel safely under that
+same exclusion. Run the full S1/S2 fixtures and scalar/bulk equivalence. Repeat the
+bounded 100/1000-row timing diagnostic, excluding no phase silently and making no
+capacity forecast. Only owned synthetic PostgreSQL, 256 MiB/180 seconds. No source,
+live database/server, schema, queries, contracts or root exports need changes.
+If any proof invalidates the stated decision, escalate rather than broadening it.

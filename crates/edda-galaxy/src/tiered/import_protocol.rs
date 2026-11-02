@@ -8,9 +8,47 @@ pub const IMPORT_ADVISORY_LOCK: i64 = 6_731_800_002;
 pub const MAX_DEFERRED_RECORDS: u64 = 1_000_000;
 pub const MAX_DEFERRED_ALLOCATION_BYTES: u64 = 128 * 1024 * 1024;
 
+/// Snapshot/context observations, never system-record or unique-market counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketAccounting {
+	pub applied: u64,
+	pub equivalent: u64,
+	pub older: u64,
+	pub expired: u64,
+	pub future: u64,
+	pub unknown_time: u64,
+	pub evicted_replay: u64,
+}
+impl MarketAccounting {
+	pub fn record(&mut self, disposition: MarketDisposition) -> Result<()> {
+		let counter = match disposition {
+			MarketDisposition::Applied => &mut self.applied,
+			MarketDisposition::Equivalent => &mut self.equivalent,
+			MarketDisposition::Older => &mut self.older,
+			MarketDisposition::Expired => &mut self.expired,
+			MarketDisposition::Future => &mut self.future,
+			MarketDisposition::UnknownTime => &mut self.unknown_time,
+			MarketDisposition::EvictedReplay => &mut self.evicted_replay,
+		};
+		*counter = counter
+			.checked_add(1)
+			.context("market outcome counter overflow")?;
+		Ok(())
+	}
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunProgress {
+	pub accounting: Accounting,
+	pub markets: MarketAccounting,
+}
+
 pub fn fingerprint() -> Result<String> {
 	semantic_hash(&[
 		include_str!("import_protocol.rs"),
+		include_str!("import_batch.rs"),
 		include_str!("../../../edda-galaxy-contract/sql/import_recovery.sql"),
 		include_str!("../../../edda-galaxy-contract/IMPORT-RECOVERY.md"),
 	])
@@ -135,6 +173,31 @@ pub fn reconstruct(
 		index_reason: witness.and_then(|v| v.index_reason),
 		detail_reason: witness.and_then(|v| v.detail_reason),
 	})
+}
+
+/// Mandatory resume gate after rebuilding the complete committed prefix. Count
+/// every logged witness in this run, including any beyond last_ordinal, so an
+/// extra/stale row cannot hide by being skipped during streaming reconstruction.
+pub fn verify_rebuilt_accounting(
+	committed: &Accounting,
+	rebuilt: &Accounting,
+	witness_records: u64,
+) -> Result<()> {
+	committed.validate()?;
+	rebuilt.validate()?;
+	ensure!(
+		!committed.parser_eof && !committed.decompressor_eof,
+		"source run has reached EOF; resume cannot append"
+	);
+	ensure!(
+		committed == rebuilt,
+		"reconstructed source checkpoint mismatch"
+	);
+	ensure!(
+		witness_records == committed.failed_deferred_records,
+		"logged source witness count mismatch"
+	);
+	Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

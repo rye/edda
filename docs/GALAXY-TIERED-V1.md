@@ -909,3 +909,53 @@ restore/cutover, real ledger integration and regional capacity. The new extensio
 awaits independent review before dependent engine workers; it is not a load or
 full V1 acceptance claim. Evidence: import-recovery-{pure,contract-final,
 migration-final,transaction,clippy}.txt. No additional user decision is requested.
+
+
+## R15 and combined source-batch proof
+
+R15 independently reviewed exact 79c3605578d8d1c1a7160a9783f9cbf7f54aa1c7:
+scoped PASS, no blocking contradiction. It inspected immutable code/contracts and
+evidence, verified both S3 transcript hashes and ran seven unbound prebuilt tests;
+no builds or PostgreSQL tests were independently rerun. It correctly kept the
+combined source-engine gate open and identified absent missing/extra-witness
+regressions. Lead added the mandatory verify_rebuilt_accounting gate and SQL
+regressions deleting a required ordinal and injecting an extra ordinal beyond the
+checkpoint: both refuse resume. Normal nine-boundary reconstruction still passes.
+
+Lead's new ingest_source_batch_tx reuses Write and the existing index bulk path.
+It prelocks all incoming/prior/member roots before mixed/detail writes, rejects an
+already entered directory/root context, preserves source order and exposes incoming
+detail-write results independently of retained-detail moves. The exact owned SQL
+fixture passed u64/world separation, scalar equality, first-read precision/extension
+and raw-digest preservation, an observed low-root lock before a held high-root wait
+despite reversed source order, cancellation, and fault after an earlier record
+write. The nested savepoint rolled back both records while unrelated outer work
+committed. Sampled cluster allocation: 55,394,304 bytes, below 256 MiB. This is a bounded
+semantic/locking proof, not source throughput or capacity evidence.
+
+spansh_record_with_raw_digest uses the same projection as the original value-only
+adapter, preserving that legacy scope while making every domain/commerce fact from
+a source record use its original complete raw digest. Its shared semantic fixture
+test passes directory/full equality and all supported fact scopes. RunProgress now
+has explicit market observation disposition counters separate from system records.
+The source-run fingerprint includes the combined boundary and extended normative
+document; the base preflight fingerprint remains unchanged. No dependent source
+engine worker is released before independent review of this exact boundary.
+
+The M transport intake audit found no observation-time world/system proof in old
+CompanionSnapshot envelopes or current commander location projection. Lead accepts
+that old snapshots without historical proof must defer normalization; neither
+current commander XYZ nor station/system labels establish original identity. The
+EDDN queue currently hashes reserialization, not original envelope bytes. Preserve
+its existing scope/worker behavior while designing an explicitly scoped witness
+upgrade. These are lead-owned technical integration contracts, not a new private/
+public market split or an unresolved budget decision. No payloads were opened.
+
+Final validation for the combined boundary: 29 ordinary galaxy tests passed, ten
+owned PostgreSQL tests skipped in that command; the named source-batch and witness
+fixtures were separately executed and passed. Witness allocation remained
+41,689,088 bytes. Clippy with warnings denied, cargo fmt --all and code diff checks
+passed. Evidence: source-batch-{storage,pure,clippy}.txt, source-raw-witness.txt and
+import-recovery-witnesses.txt. Source batch proof is a first-write/read check, not
+merely a comparison of two stored representations. Its duplicate extension
+expectation explicitly includes both original observations.

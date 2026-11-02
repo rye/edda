@@ -338,7 +338,27 @@ pub fn spansh_record(
 		record: semantic_hash(raw)?,
 		scope: RecordDigestScope::CanonicalSourceJson,
 	};
-	let (directory, directory_evidence) = directory_projection(raw, world, &source)?;
+	record_projection(raw, world, &source)
+}
+
+/// Complete strict-parser object witness; do not pass a header digest or a
+/// reserialization. All domain and extracted commerce facts use this same scope.
+pub fn spansh_record_with_raw_digest(
+	raw: &Value,
+	world: World,
+	artifact_sha256: Option<&str>,
+	raw_record_sha256: &str,
+) -> Result<CanonicalInput> {
+	let source = Source {
+		artifact: artifact_sha256.map(str::to_owned),
+		record: raw_record_sha256.into(),
+		scope: RecordDigestScope::RawRecordBytes,
+	};
+	record_projection(raw, world, &source)
+}
+
+fn record_projection(raw: &Value, world: World, source: &Source) -> Result<CanonicalInput> {
+	let (directory, directory_evidence) = directory_projection(raw, world, source)?;
 	let key = directory.key;
 	let mut details = SystemDetails {
 		key,

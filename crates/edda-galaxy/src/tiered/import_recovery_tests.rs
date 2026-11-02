@@ -153,7 +153,11 @@ async fn proof() -> Result<()> {
 			)?;
 			rebuilt = apply(&mut db, &rebuilt, &replay, false).await?;
 		}
-		assert_eq!(rebuilt, counts);
+		let witness_count: i64 =
+			sqlx::query_scalar("SELECT count(*) FROM edda_galaxy_v1.import_deferred")
+				.fetch_one(&mut db)
+				.await?;
+		verify_rebuilt_accounting(&counts, &rebuilt, witness_count as u64)?;
 		let scratch: Vec<(i64, i64, Option<i64>, bool, bool)> =
 			sqlx::query_as("SELECT * FROM edda_galaxy_v1.import_seen ORDER BY address_bits")
 				.fetch_all(&mut db)
@@ -170,6 +174,44 @@ async fn proof() -> Result<()> {
 		final_counts = Some(counts);
 		pg.assert_storage_bound()?;
 	}
+	let expected: Accounting = serde_json::from_value(
+		sqlx::query_scalar("SELECT progress FROM edda_galaxy_v1.import_run")
+			.fetch_one(&mut db)
+			.await?,
+	)?;
+	// Missing required witness: reconstruction would otherwise reinterpret a
+	// rejected source record as a success. The full receipt must refuse it.
+	for changed in 0..2 {
+		let mut tx = db.begin().await?;
+		if changed == 0 {
+			sqlx::query("DELETE FROM edda_galaxy_v1.import_deferred WHERE ordinal=4")
+				.execute(&mut *tx)
+				.await?;
+		} else {
+			sqlx::query("INSERT INTO edda_galaxy_v1.import_deferred VALUES(decode(repeat('ab',32),'hex'),9,'10',decode(repeat('33',32),'hex'),'directory_rejected','index_dependency')").execute(&mut *tx).await?;
+		}
+		sqlx::query("TRUNCATE edda_galaxy_v1.import_seen")
+			.execute(&mut *tx)
+			.await?;
+		let mut rebuilt = Accounting::default();
+		for record in &records {
+			let retained = witness(&mut tx, record.ordinal).await?;
+			let replay = reconstruct(
+				record.ordinal,
+				record.address,
+				record.raw_record_sha256.clone(),
+				record.classification,
+				retained.as_ref(),
+			)?;
+			rebuilt = apply(&mut tx, &rebuilt, &replay, false).await?;
+		}
+		let witness_count: i64 =
+			sqlx::query_scalar("SELECT count(*) FROM edda_galaxy_v1.import_deferred")
+				.fetch_one(&mut *tx)
+				.await?;
+		assert!(verify_rebuilt_accounting(&expected, &rebuilt, witness_count as u64).is_err());
+		tx.rollback().await?;
+	}
 	// SQL independently excludes impossible stage and witness states.
 	for statement in [
 		"UPDATE edda_galaxy_v1.import_seen SET index_committed=false,details_committed=true",
@@ -182,7 +224,7 @@ async fn proof() -> Result<()> {
 	}
 	println!(
 		"{}",
-		json!({"proof":"source_recovery_contract","boundaries":9,"logged_witnesses":3,"rollback_and_rebuild":true,"canonical_writes_tested_here":false,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
+		json!({"proof":"source_recovery_contract","boundaries":9,"logged_witnesses":3,"missing_and_extra_witness_refused":true,"rollback_and_rebuild":true,"canonical_writes_tested_here":false,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
 	);
 	db.close().await?;
 	pg.stop().await?;

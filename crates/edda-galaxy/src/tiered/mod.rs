@@ -19,7 +19,7 @@ mod read;
 mod storage;
 pub use adapter::{
 	SPANSH_TRANSFORMATION, spansh_directory, spansh_directory_with_raw_digest, spansh_record,
-	spansh_system_key,
+	spansh_record_with_raw_digest, spansh_system_key,
 };
 pub use merge::reconcile_details;
 pub use read::read;
@@ -27,8 +27,8 @@ pub(crate) use read::{body_projection, system_projection};
 #[cfg(test)]
 mod tests;
 pub use storage::{
-	DetailWriteReport, ingest_details, ingest_details_tx, ingest_index, ingest_index_batch_tx,
-	ingest_index_tx, set_packed,
+	DetailWriteReport, SourceWrite, SourceWriteReport, ingest_details, ingest_details_tx,
+	ingest_index, ingest_index_batch_tx, ingest_index_tx, ingest_source_batch_tx, set_packed,
 };
 
 /// Absent is legacy. Unknown settings fail closed rather than picking a layout.

@@ -1,4 +1,44 @@
 use super::*;
+
+#[test]
+fn full_raw_witness_matches_directory_and_all_supported_fact_scopes() -> Result<()> {
+	let fixture: Value = serde_json::from_str(include_str!(
+		"../../../edda-galaxy-contract/tests/fixtures/semantic-roundtrip.json"
+	))?;
+	let raw = &fixture["inputs"][0];
+	let sha = "a".repeat(64);
+	let artifact = "b".repeat(64);
+	let full = spansh_record_with_raw_digest(raw, World::Live, Some(&artifact), &sha)?;
+	let narrow = spansh_directory_with_raw_digest(raw, World::Live, Some(&artifact), &sha)?;
+	assert_eq!(
+		serde_json::to_value((&full.directory, &full.directory_evidence))?,
+		serde_json::to_value(narrow)?
+	);
+	fn check(value: &Value, sha: &str, artifact: &str) -> usize {
+		match value {
+			Value::Object(object) => {
+				let mut found = 0;
+				if object.contains_key("record_digest_scope") {
+					assert_eq!(object["record_digest_scope"], "raw_record_bytes");
+					assert_eq!(object["record_sha256"], sha);
+					assert_eq!(object["artifact_sha256"], artifact);
+					found += 1;
+				}
+				found
+					+ object
+						.values()
+						.map(|v| check(v, sha, artifact))
+						.sum::<usize>()
+			}
+			Value::Array(values) => values.iter().map(|v| check(v, sha, artifact)).sum(),
+			_ => 0,
+		}
+	}
+	assert!(check(&serde_json::to_value(&full)?, &sha, &artifact) > 20);
+	assert!(!full.commerce.is_empty());
+	assert!(spansh_record_with_raw_digest(raw, World::Live, None, "not-a-digest").is_err());
+	Ok(())
+}
 #[test]
 fn directory_matches_full_adapter_without_requiring_details() -> Result<()> {
 	let mut raw = json!({"id64":18446744073709551615u64,"name":"Synthetic","coords":{"x":0,"y":0,"z":0},"date":"2026-11-01 00:00:00","bodies":[]});

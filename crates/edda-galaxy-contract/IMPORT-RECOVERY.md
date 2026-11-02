@@ -59,3 +59,54 @@ of SQL/storage, including a failed first ID followed by later successful commits
 Dependent source-engine work remains gated on the lead's combined batch lock
 contract and executable SQL recovery proof. This package alone is not an importer,
 source load, capacity proof or completion of V1.
+
+
+## Combined storage boundary
+
+The lead-approved compiled interface is `SourceWrite::{Index,Details}` and
+`ingest_source_batch_tx(&mut Transaction, &[SourceWrite])`. It is invoked exactly
+once as the first directory/spatial writer in each outer batch transaction. It
+rejects any already-held directory/root advisory lock, including a prior source
+batch in the same outer transaction. Other unrelated caller work and the global
+import session lock are allowed. Markets, if present, are ingested through one or
+more bounded `markets::ingest_tx` calls BEFORE this storage call and retain their
+market lock until outer commit. Source input order is retained for repeated IDs.
+The helper releases a savepoint, never the caller's transaction.
+
+A batch has 1–1024 complete systems and at most 8 MiB of serialized SourceWrite
+input; one indivisible system may use up to 64 MiB. Existing detail/chunk codec and
+market snapshot/batch bounds still apply independently; this exception does not
+raise their caps. Do not split a canonical system across commits. Invalid whole
+records produce explicit source refusal outcomes; SQL/merge/storage/admission
+errors abort the entire outer batch. The narrow directory adaptation may succeed
+and be indexed even when full detail adaptation fails. Full and narrow raw-byte
+adapters receive the SAME complete strict-parser record digest, not header hashes.
+The value-only adapter retains its original semantic-digest scope for old callers.
+
+The source writer reuses the existing Write transaction, validation, reducers and
+authority guard. An index-only batch keeps the existing bulk path, including its
+all-new/no-spatial-lock fast path. For mixed/detail batches, take directory
+exclusion, collect ALL incoming roots plus prior winning directory and membership
+roots, acquire sorted (live,legacy,unknown; signed XYZ) root locks, then resolve and
+lock existing cells in compact-byte order before any record write. Repeated
+identities include all intermediate incoming positions. Recheck membership under
+root locks. Splits can create new descendant cells while the root remains exclusive;
+no other writer can reach those cells without that root. Publish through the same
+guarded Write commit. Never independently loop the single-record detail API across
+roots in a source transaction. Returned `detail_written` counts incoming canonical
+detail application only; an index correction moving retained details is not a new
+detail input commit. Returned commerce remains outstanding until the caller's
+market writes and outer checkpoint commit succeed.
+
+RunProgress stores Accounting and separate MarketAccounting disposition counts.
+Applied/equivalent/older/expired/future/unknown-time/evicted-replay are OBSERVATION
+counts, never unique markets or system records. Expired/future/unknown market
+payloads do not falsify successful non-market detail writes and never imply market
+coverage completeness. Persist these counters only with their market writes. A
+prefix rebuild reconstructs source Accounting/Seen; it does not rerun canonical
+adapters or market writes, and preserves the committed MarketAccounting unchanged.
+`verify_rebuilt_accounting` is mandatory before new writes: compare all reconstructed
+source counters to the logged checkpoint and compare ALL logged witnesses in that
+run (including ordinals beyond the prefix) to its failed-record count. A missing
+required witness, changed witness or extra/stale row refuses resume. Runs already
+at either EOF marker cannot append through this interface.

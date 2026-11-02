@@ -1,5 +1,5 @@
 //! Spansh adapter. It consumes the existing strict parser's bounded Value and
-//! retains semantic-record digests explicitly; it never invents raw-byte hashes.
+//! retains explicitly scoped semantic or caller-supplied complete raw-record digests.
 use super::*;
 use serde::de::DeserializeOwned;
 
@@ -8,6 +8,7 @@ pub const SPANSH_TRANSFORMATION: &str = "edda-spansh-canonical-v2";
 struct Source {
 	artifact: Option<String>,
 	record: String,
+	scope: RecordDigestScope,
 }
 fn pointer(parent: &str, field: &str) -> String {
 	format!("{parent}/{}", field.replace('~', "~0").replace('/', "~1"))
@@ -63,7 +64,7 @@ impl Source {
 				transformation: SPANSH_TRANSFORMATION.into(),
 				artifact_sha256: self.artifact.clone(),
 				record_sha256: self.record.clone(),
-				record_digest_scope: RecordDigestScope::CanonicalSourceJson,
+				record_digest_scope: self.scope,
 				source_path: pointer(path, field),
 				original_timestamp,
 			}]
@@ -326,6 +327,7 @@ pub fn spansh_record(
 	let source = Source {
 		artifact: artifact_sha256.map(str::to_owned),
 		record: semantic_hash(raw)?,
+		scope: RecordDigestScope::CanonicalSourceJson,
 	};
 	let (directory, directory_evidence) = directory_projection(raw, world, &source)?;
 	let key = directory.key;
@@ -508,6 +510,23 @@ pub fn spansh_directory(
 	let source = Source {
 		artifact: artifact_sha256.map(str::to_owned),
 		record: semantic_hash(raw)?,
+		scope: RecordDigestScope::CanonicalSourceJson,
+	};
+	directory_projection(raw, world, &source)
+}
+
+/// Caller must supply the strict parser's complete original object SHA-256,
+/// never a digest of a header, reserialization or incomplete record.
+pub fn spansh_directory_with_raw_digest(
+	raw: &Value,
+	world: World,
+	artifact_sha256: Option<&str>,
+	raw_record_sha256: &str,
+) -> Result<(DirectoryEntry, DirectoryEvidence)> {
+	let source = Source {
+		artifact: artifact_sha256.map(str::to_owned),
+		record: raw_record_sha256.into(),
+		scope: RecordDigestScope::RawRecordBytes,
 	};
 	directory_projection(raw, world, &source)
 }

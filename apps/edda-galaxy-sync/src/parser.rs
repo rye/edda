@@ -42,6 +42,15 @@ pub fn array_with_metadata(
 	max: usize,
 	mut accept: impl FnMut(RecordMetadata, Value) -> Result<()>,
 ) -> Result<u64> {
+	array_with_raw_record(r, max, |meta, value, _| accept(meta, value))
+}
+
+/// Raw bytes are borrowed only for the callback and cover the complete object.
+pub fn array_with_raw_record(
+	r: &mut impl Read,
+	max: usize,
+	mut accept: impl FnMut(RecordMetadata, Value, &[u8]) -> Result<()>,
+) -> Result<u64> {
 	use sha2::{Digest, Sha256};
 	ensure!(max > 0 && max <= 256 * 1024 * 1024, "invalid record bound");
 	ensure!(token(r)? == Some(b'['), "expected array");
@@ -89,6 +98,7 @@ pub fn array_with_metadata(
 				original_object_sha256: format!("{:x}", Sha256::digest(&buf)),
 			},
 			value,
+			&buf,
 		)?;
 		match token(r)? {
 			Some(b',') => next = token(r)?,

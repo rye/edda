@@ -45,3 +45,52 @@ fn directory_preserves_precision_clocks_world_and_strict_identity() -> Result<()
 	}
 	Ok(())
 }
+
+#[test]
+fn parser_witness_projection_matches_values_clocks_but_preserves_digest_scope() -> Result<()> {
+	let raw: Value = serde_json::from_str(
+		r#"{"id64":"18446744073709551615","name":"Synthetic","coords":{"x":0.123456789012345678901,"y":0,"z":0},"timestamps":{"name":"2026-11-01T00:00:00Z","coords":null},"bodies":[{"invalid":true}]}"#,
+	)?;
+	let (semantic_entry, semantic) = spansh_directory(&raw, World::Live, None)?;
+	let (raw_entry, original) =
+		spansh_directory_with_raw_digest(&raw, World::Live, None, &"a".repeat(64))?;
+	assert_eq!(
+		serde_json::to_value(semantic_entry)?,
+		serde_json::to_value(raw_entry)?
+	);
+	for (a, b) in [
+		(&semantic.name, &original.name),
+		(&semantic.position, &original.position),
+	] {
+		assert_eq!(a.observed_at, b.observed_at);
+		assert_eq!(
+			a.support.first().unwrap().record_digest_scope,
+			RecordDigestScope::CanonicalSourceJson
+		);
+		assert_eq!(
+			b.support.first().unwrap().record_digest_scope,
+			RecordDigestScope::RawRecordBytes
+		);
+		assert_eq!(b.support.first().unwrap().record_sha256, "a".repeat(64));
+		assert_eq!(
+			a.support.first().unwrap().original_timestamp,
+			b.support.first().unwrap().original_timestamp
+		);
+	}
+	assert_eq!(
+		semantic.source_coordinates.as_ref().unwrap().value,
+		original.source_coordinates.as_ref().unwrap().value
+	);
+	assert_eq!(
+		original
+			.source_coordinates
+			.unwrap()
+			.support
+			.first()
+			.unwrap()
+			.record_digest_scope,
+		RecordDigestScope::RawRecordBytes
+	);
+	assert!(spansh_directory_with_raw_digest(&raw, World::Live, None, "projected-header").is_err());
+	Ok(())
+}

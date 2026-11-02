@@ -32,8 +32,11 @@ collector identity and commander context stay outside normalized market rows and
 responses. There remains one market store, LRU and commodity-near-XYZ resolver.
 The commander's current position supplies query centre input only.
 
-Metadata limit:16KiB encoded attachment, with bounded identifiers/digests and raw
-source length checked before identity decoding. Existing snapshot max1MiB remains.
+Metadata limit:16KiB encoded attachment. All metadata field and encoded-size
+admission precedes both raw snapshot parsing and identity decoding, in both public
+validation paths. A nonallocating bounded writer counts serialized bytes; it never
+creates an unbounded Vec merely to check metadata size. Raw source length is also
+checked before identity decoding. Existing snapshot max1MiB remains.
 API body limits must account for escaped envelope size before v2 is enabled.
 Strict envelope/attachment unknown or duplicate fields reject. Duplicate raw
 observation identity fields cannot support an attachment. Raw capture compatibility

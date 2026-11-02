@@ -3,6 +3,11 @@
 use super::{CompanionSnapshot, JournalRecord};
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+thread_local! {
+	static IDENTITY_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub const MARKET_CONTEXT_MAPPING_REVISION: u32 = 1;
 pub const MAX_MARKET_CONTEXT_BYTES: usize = 16 * 1024;
 
@@ -64,9 +69,25 @@ impl MarketContextAttachmentV2 {
 	pub fn mapping_supported(&self) -> bool {
 		self.mapping_revision == MARKET_CONTEXT_MAPPING_REVISION
 	}
+	fn metadata_admitted(&self) -> bool {
+		self.mapping_revision > 0
+			&& identifier(&self.stream_id)
+			&& digest(&self.snapshot_sha256)
+			&& self.market_id.len() <= 20
+			&& game_id(&self.market_id).is_some()
+			&& !self.original_timestamp.is_empty()
+			&& self.original_timestamp.len() <= 64
+			&& self.fileheader.valid()
+			&& self.market_event.valid()
+			&& self.fileheader.sequence < self.market_event.sequence
+			&& sequence(self.captured_through)
+			&& self.market_event.sequence <= self.captured_through
+			&& serde_json::to_writer(MetadataSize(MAX_MARKET_CONTEXT_BYTES), self).is_ok()
+	}
 	/// A well-formed attachment still has no authority until server verification.
 	pub fn valid_for(&self, snapshot: &CompanionSnapshot) -> bool {
-		if !snapshot.valid() || snapshot.name != "Market.json" {
+		// Admit all metadata before even the v1 raw JSON validity parser runs.
+		if !self.metadata_admitted() || snapshot.name != "Market.json" || !snapshot.valid() {
 			return false;
 		}
 		#[derive(Deserialize)]
@@ -76,6 +97,8 @@ impl MarketContextAttachmentV2 {
 			timestamp: String,
 			event: String,
 		}
+		#[cfg(test)]
+		IDENTITY_DECODES.with(|count| count.set(count.get() + 1));
 		let Ok(raw) = serde_json::from_str::<Identity>(&snapshot.content) else {
 			return false;
 		};
@@ -83,21 +106,26 @@ impl MarketContextAttachmentV2 {
 			.market_id
 			.as_u64()
 			.or_else(|| raw.market_id.as_str().and_then(game_id));
-		self.mapping_revision > 0
-			&& identifier(&self.stream_id)
-			&& digest(&self.snapshot_sha256)
-			&& self.snapshot_sha256 == snapshot.sha256
+		self.snapshot_sha256 == snapshot.sha256
 			&& game_id(&self.market_id).is_some_and(|id| Some(id) == raw_id)
-			&& !self.original_timestamp.is_empty()
-			&& self.original_timestamp.len() <= 64
 			&& raw.timestamp == self.original_timestamp
 			&& raw.event == "Market"
-			&& self.fileheader.valid()
-			&& self.market_event.valid()
-			&& self.fileheader.sequence < self.market_event.sequence
-			&& sequence(self.captured_through)
-			&& self.market_event.sequence <= self.captured_through
-			&& serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_MARKET_CONTEXT_BYTES)
+	}
+}
+
+// Count encoded bytes while serializing; never allocate an unbounded Vec merely
+// to reject oversized metadata. Field-length checks precede this bounded writer.
+struct MetadataSize(usize);
+impl std::io::Write for MetadataSize {
+	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+		if bytes.len() > self.0 {
+			return Err(std::io::Error::other("market context metadata limit"));
+		}
+		self.0 -= bytes.len();
+		Ok(bytes.len())
+	}
+	fn flush(&mut self) -> std::io::Result<()> {
+		Ok(())
 	}
 }
 
@@ -113,9 +141,13 @@ pub struct CompanionUploadV2 {
 impl CompanionUploadV2 {
 	pub fn valid(&self) -> bool {
 		self.schema_version == 2
-			&& self.snapshot.valid()
 			&& self.snapshot.name == "Market.json"
 			&& identifier(&self.snapshot.collector_id)
+			&& self
+				.observation_context
+				.as_ref()
+				.is_none_or(|proof| proof.metadata_admitted())
+			&& self.snapshot.valid()
 			&& self
 				.observation_context
 				.as_ref()

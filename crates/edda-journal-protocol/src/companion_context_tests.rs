@@ -142,3 +142,38 @@ fn preserves_existing_unsigned_journal_sequence_domain() {
 		upload
 	);
 }
+
+#[test]
+fn oversized_metadata_never_reaches_identity_decoding() {
+	let mut upload = fixture();
+	upload.observation_context.as_mut().unwrap().stream_id =
+		"x".repeat(MAX_MARKET_CONTEXT_BYTES + 1);
+	let mut results = Vec::new();
+	for wrapper in [false, true] {
+		IDENTITY_DECODES.with(|count| count.set(0));
+		let accepted = if wrapper {
+			upload.valid()
+		} else {
+			upload
+				.observation_context
+				.as_ref()
+				.unwrap()
+				.valid_for(&upload.snapshot)
+		};
+		assert!(!accepted);
+		let decodes = IDENTITY_DECODES.with(|count| count.get());
+		results.push((wrapper, decodes));
+	}
+	println!("metadata admission decoder counts: {results:?}");
+	assert!(
+		results.iter().all(|(_, count)| *count == 0),
+		"oversized metadata reached identity decoding"
+	);
+	IDENTITY_DECODES.with(|count| count.set(0));
+	assert!(fixture().valid());
+	assert_eq!(
+		IDENTITY_DECODES.with(|count| count.get()),
+		1,
+		"positive control must decode identity"
+	);
+}

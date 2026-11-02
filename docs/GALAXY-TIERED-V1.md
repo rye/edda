@@ -1256,3 +1256,15 @@ The next independent gate is wire-only; complete server verifier and file lifecy
 contracts still block dependent companion implementation. Base preflight semantics
 and fingerprint inputs are untouched, so no repeated full-source pass is required
 by this additive private-wire work.
+
+
+R22 reviewed exact5c95127 and found one P2: attachment metadata bounds followed
+snapshot/identity parsing. Lead accepts it. The same instrumented public-path
+regression first observes both validators decoding identity for a16,385-character
+stream ID and fails; after correction both refuse without entering identity decode,
+while a positive fixture still decodes. Metadata field/encoded-size admission now
+precedes all raw parsing, using a nonallocating bounded writer. All11 pure protocol
+tests pass. The original wire and consumers remain unchanged. Red control delta,
+base/source/test hashes, commands and logs are retained in companion-context-r22-*
+(the exact red patch is encoded as a JSON string for reproducibility). Independent
+wire re-review remains required; semantic verifier/lifecycle gate is still open.

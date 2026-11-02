@@ -1,0 +1,20 @@
+   Compiling edda-journal-protocol v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-journal-protocol)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-journal-protocol/83bcb19b32759cd3/out/edda_journal_protocol-83bcb19b32759cd3)
+
+running 1 test
+metadata admission decoder counts: [(false, 1), (true, 1)]
+
+thread 'companion_context::tests::oversized_metadata_never_reaches_identity_decoding' (7100891) panicked at crates/edda-journal-protocol/src/companion_context_tests.rs:168:5:
+oversized metadata reached identity decoding
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test companion_context::tests::oversized_metadata_never_reaches_identity_decoding ... FAILED
+
+failures:
+
+failures:
+    companion_context::tests::oversized_metadata_never_reaches_identity_decoding
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p edda-journal-protocol --lib`

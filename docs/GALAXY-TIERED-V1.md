@@ -1038,3 +1038,29 @@ after, then retained the existing fresh-system atomicity/constraint/cancellation
 checks (41,984,000 allocated-byte sample). Its bounded strict wire unit test passed.
 Evidence: terminal-ledger-{readonly,wire}.txt. This helper does not activate the
 in-progress optional legacy ledger binding or complete operational inventory.
+
+
+## Integrated bounded engine and adversarial storage work
+
+P5 7c15a708 is integrated as bad1d67: six new command/engine files only, no parser,
+queue, schema, contract or codec changes from the worker. Required dispatch and
+contract ancestors were verified. Worker reports exact owned resume (8.32 s;
+134,782,976 sampled allocated bytes), atomic/cancellation (5.64 s; 151,781,376) and
+terminal READ ONLY/no-source-read (2.51 s; 41,984,000) proofs, each <=256 MiB/240 s,
+plus three focused pure tests, CLI help and Clippy. These reports await combined
+lead validation with the decoder correction. The initial broad unit selection ran
+an inherited generated 10,050-header fixture outside P5's 64-record bound; no real
+data was touched and its peak was unmeasured. It is recorded as a deviation, not
+P5 acceptance; subsequent P5 selections were exact. Initial terminal setup also
+correctly failed the auditor's idle boundary; its final proof uses session-default
+READ ONLY. The importer requires role permission to suppress source-derived SQL
+error/statement logging; provisioning remains lead-owned and unexecuted.
+
+S4 ac3f6cb is integrated as 9ca65e0, with its exact cfg(test) module wiring added
+by lead. Worker evidence records an actual 1,025-member split from unpacked state,
+all-member/FK/bounds checks, precise first reads of nested shared fixtures, stale/
+repeated moves, RR membership/detail snapshot barriers and cancellation/rollback.
+The named proof passed 85.50 s, sampled 115,261,440 allocated bytes, cleaned only its
+owned cluster. No runtime change was needed. Its recorded worker evidence is
+s4-source-adversarial.txt and s4-source-adversarial-provenance.md. This is not a
+capacity or activation claim. Combined validation remains lead-owned.

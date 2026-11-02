@@ -151,3 +151,7 @@ pub async fn ingest_source_batch_tx(
 #[cfg(test)]
 #[path = "import_batch_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "source_batch_adversarial_tests.rs"]
+mod adversarial_tests;

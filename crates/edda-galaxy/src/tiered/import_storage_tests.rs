@@ -24,6 +24,123 @@ async fn snapshot(db: &mut PgConnection, entries: &[Pair]) -> Result<Value> {
 	Ok(Value::Array(result))
 }
 
+/// Compare every retained authority table, rather than only the queried system.
+async fn authority(db: &mut PgConnection) -> Result<Vec<Value>> {
+	let mut values = Vec::new();
+	for table in [
+		"chunk",
+		"membership",
+		"system_metadata",
+		"system_detail",
+		"body_detail",
+		"station_detail",
+	] {
+		values.push(sqlx::query_scalar(&format!("SELECT coalesce(jsonb_agg(row ORDER BY row::text),'[]'::jsonb) FROM (SELECT to_jsonb(t) AS row FROM edda_galaxy_v1.{table} t) q"))
+			.fetch_one(&mut *db).await?);
+	}
+	Ok(values)
+}
+
+async fn root_exclusion(
+	db: &mut PgConnection,
+	observer: &mut PgConnection,
+	locker: &mut PgConnection,
+	input: &CanonicalInput,
+) -> Result<()> {
+	let root = Cell::root_for(input.directory.position_ly)?;
+	let before = authority(observer).await?;
+	let directory_before = serde_json::to_value(directory(observer, input.directory.key).await?)?;
+	let locker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+		.fetch_one(&mut *locker)
+		.await?;
+	let mut held = locker.begin().await?;
+	sqlx::query("SELECT pg_advisory_xact_lock($1)")
+		.bind(root.root_lock(World::Live)?)
+		.execute(&mut *held)
+		.await?;
+	let new = [
+		pair(70, 0., "2026-11-01 00:00:00")?,
+		pair(71, 1., "2026-11-01 00:00:00")?,
+	];
+	let mut tx = db.begin().await?;
+	sqlx::query("SET LOCAL lock_timeout='100ms'")
+		.execute(&mut *tx)
+		.await?;
+	ingest_index_batch_tx(&mut tx, &new).await?;
+	tx.commit().await?;
+	// The root stays held through the actual outer COMMIT and observation.
+	let available: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
+		.bind(root.root_lock(World::Live)?)
+		.fetch_one(&mut *observer)
+		.await?;
+	assert!(!available);
+	assert_eq!(
+		snapshot(observer, &new).await?,
+		json!([[new[0].0, new[0].1], [new[1].0, new[1].1]])
+	);
+	assert_eq!(authority(observer).await?, before);
+	held.rollback().await?;
+
+	// Retained and repeated-key batches still take the unchanged spatial path.
+	// Cancel at its root lock, leaving the earlier durable index and authority.
+	let mut moved = input.directory.clone();
+	moved.position_ly.x = 128.;
+	let mut evidence = input.directory_evidence.clone();
+	evidence.position.observed_at = normalized_time(Some("2026-11-02T00:00:00Z"))?;
+	let retained = vec![pair(72, 0., "2026-11-01 00:00:00")?, (moved, evidence)];
+	let repeated = pair(73, 0., "2026-11-01 00:00:00")?;
+	for entries in [retained, vec![repeated.clone(), repeated]] {
+		let mut held = locker.begin().await?;
+		sqlx::query("SELECT pg_advisory_xact_lock($1)")
+			.bind(root.root_lock(World::Live)?)
+			.execute(&mut *held)
+			.await?;
+		let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+			.fetch_one(&mut *db)
+			.await?;
+		let mut tx = db.begin().await?;
+		sqlx::query("SET LOCAL lock_timeout='2s'")
+			.execute(&mut *tx)
+			.await?;
+		sqlx::query("UPDATE public.s2_checkpoint SET checkpoint=2")
+			.execute(&mut *tx)
+			.await?;
+		let mut task = Box::pin(ingest_index_batch_tx(&mut tx, &entries));
+		let waiting = tokio::select! {
+			result=&mut task => anyhow::bail!("spatial batch unexpectedly completed under held root: {result:?}"),
+			waiting=async {
+				for _ in 0..100 {
+					let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND wait_event='advisory' AND $2=ANY(pg_blocking_pids($1)))").bind(pid).bind(locker_pid).fetch_one(&mut *observer).await?;
+					if waiting { return Ok::<_,anyhow::Error>(true); }
+					tokio::time::sleep(Duration::from_millis(10)).await;
+				}
+				Ok(false)
+			}=>waiting?,
+		};
+		assert!(waiting);
+		assert_eq!(authority(observer).await?, before);
+		assert_eq!(marker(observer).await?, 1);
+		drop(task);
+		held.rollback().await?;
+		// Flushing SQLx's queued rollback leaves the outer transaction usable.
+		assert_eq!(authority(&mut tx).await?, before);
+		assert!(directory(&mut tx, entries[0].0.key).await?.is_none());
+		assert_eq!(marker(&mut tx).await?, 2);
+		tx.rollback().await?;
+		assert_eq!(marker(observer).await?, 1);
+		assert_eq!(authority(observer).await?, before);
+		assert_eq!(
+			serde_json::to_value(directory(observer, input.directory.key).await?)?,
+			directory_before
+		);
+	}
+	assert_eq!(
+		snapshot(observer, &new).await?,
+		json!([[new[0].0, new[0].1], [new[1].0, new[1].1]])
+	);
+	Ok(())
+}
+
 #[tokio::test]
 #[ignore = "explicit owned synthetic PostgreSQL S2 composition/bulk proof; 256 MiB/180 seconds"]
 async fn import_transaction_composition_and_bulk_index() -> Result<()> {
@@ -96,6 +213,10 @@ async fn proof() -> Result<()> {
 		)?,
 		semantic_hash(&input.details)?
 	);
+	let mut root_locker = database.connect().await?;
+	root_exclusion(&mut db, &mut observer, &mut root_locker, &input).await?;
+	root_locker.close().await?;
+	pg.assert_storage_bound()?;
 	// Preserve an outer caller's deferred constraint mode, including unrelated
 	// queued FKs, after the guard's successful SET CONSTRAINTS validation probe.
 	sqlx::raw_sql("CREATE TABLE public.s2_parent(id integer PRIMARY KEY); CREATE TABLE public.s2_child(id integer REFERENCES public.s2_parent DEFERRABLE INITIALLY DEFERRED)").execute(&mut db).await?;
@@ -429,7 +550,12 @@ async fn proof() -> Result<()> {
 		tx.rollback().await?;
 		println!(
 			"{}",
-			json!({"diagnostic":"synthetic_index_only","rows":n,"normal_savepoint_ms":normal_ms,"bulk_savepoint_ms":bulk_ms,"allocated_before_bulk":before,"allocated_after_bulk":allocated,"not_a_forecast":true})
+			json!({"diagnostic":"synthetic_index_only","rows":n,"normal_savepoint_ms":normal_ms,"bulk_savepoint_ms":bulk_ms,"allocated_before_bulk":before,"allocated_after_bulk":allocated,
+				"timing_includes":"complete ingest API calls: validation, directory exclusion, SQL, FK checks, savepoint release",
+				"timing_excludes":["fixture/migration","source adaptation","outer BEGIN","snapshot/equality readback","allocation sampling","outer ROLLBACK"],
+				"outer_commit":"not performed in diagnostic; durability is tested separately",
+				"allocation_scope":"sampled whole owned cluster, including earlier rolled-back writes; not a peak or per-row cost",
+				"not_a_forecast":true})
 		);
 		pg.assert_storage_bound()?;
 	}
@@ -439,7 +565,7 @@ async fn proof() -> Result<()> {
 			.await?;
 	assert_eq!(old, 0);
 	println!(
-		"S2 synthetic composition proof: outer durability/rollback/cancellation, duplicate permutations, mixed descriptors/u64/world, retained moves, scalar/bulk equality; allocated={}",
+		"S2/S3 synthetic composition proof: independent new-key commit under held detail root, retained/repeated root exclusion/cancellation, outer durability/rollback/cancellation, duplicate permutations, mixed descriptors/u64/world, retained moves, scalar/bulk equality; allocated={}",
 		pg.allocated_footprint_bytes()?
 	);
 	observer.close().await?;

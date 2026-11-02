@@ -1,0 +1,12 @@
+Final focused Clippy (exit 0)
+    Checking edda-galaxy-sync v0.1.0 (/Users/kristofer/.t3/worktrees/edda/t3-63ca1f79/apps/edda-galaxy-sync)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.29s
+
+Final cargo fmt --all -- --check (exit 0; empty output)
+Final git diff --check (exit 0; empty output)
+
+Preliminary diagnostics, NOT final proof runs:
+- First compilation: exit 101; unused File import, missing Vec<Witnessed> annotation and mixed anyhow/serde error conversion; corrected in owned test.
+- First synthetic fixture: exit 101; fixture initdb failed in sandbox. Authorized retry passed; superseded by final run.
+- First report fixture: exit 101 at 26 KiB per-run output guard; no aggregate emitted. Baseline-relative encoding replaced repeated unchanged allocation values; no resource limit increased.
+- First Clippy: exit 101 on type_complexity; corrected with a DirectoryFacts alias, no suppression.

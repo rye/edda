@@ -1,0 +1,11 @@
+diff --git a/crates/edda-galaxy/src/tiered/import_storage_tests.rs b/crates/edda-galaxy/src/tiered/import_storage_tests.rs
+index 6c90bf4..21e7d3f 100644
+--- a/crates/edda-galaxy/src/tiered/import_storage_tests.rs
++++ b/crates/edda-galaxy/src/tiered/import_storage_tests.rs
+@@ -574,3 +574,6 @@ async fn proof() -> Result<()> {
+ 	pg.stop().await?;
+ 	Ok(())
+ }
++
++#[path = "physical_cost_tests.rs"]
++mod physical_cost_tests;

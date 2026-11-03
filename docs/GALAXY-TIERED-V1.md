@@ -2155,3 +2155,19 @@ this correction. See [correction provenance](evidence/galaxy-tiered-v1/portable-
 P11 preliminary owned SQL proofs passed, but final source-bound reruns and
 independent integrated review remain pending. Full profile/reservation support,
 production adoption, capacity and lifecycle gates remain open.
+
+The backup component/order seed is now compiled behind cfg(test) in runtime.
+It fixes galaxyformat2 versus runtimeformat6 SQL partitions, common snapshot
+arguments, empty-rebuild scratch data exclusions, separately attributable market
+archives and one six-section restore order. Galaxy SQL producers enforce no-owner
+and no-ACL on restore as well as dump; dump no-owner alone is ignored for custom
+archives. The order guard withholds COMMIT on producer/sink/order/constraint failure
+or abort, but its completion assertions are not verified executor capabilities.
+Three exact pure controls and strict runtime lib/tests Clippy pass. Existing
+production backup reconstructs exactly after removing the test-module declaration.
+See [compiled component boundary](../crates/edda-runtime/TIERED-BACKUP-COMPONENTS.md)
+and [seed provenance](evidence/galaxy-tiered-v1/backup-component-seed/provenance.json).
+No bundle, tool subprocess, PG fixture or private/source/report read was performed.
+The manifest, role inventory, fresh reservation, exclusions, TOC/SQL acknowledgement
+and quarantine/publication contracts remain pending; no backup worker or operation
+is released by this seed. Independent seed review remains pending.

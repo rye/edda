@@ -2217,3 +2217,15 @@ reservation or complete backup manifest. Migration/state/role/private inventorie
 freshness/exclusions, TOC/SQL acknowledgements and quarantine/publication remain
 mandatory future contracts. Independent component-section review is pending;
 no backup worker or operational format2/6 path is released.
+
+R47 scoped PASS at64e13281673de92f325ac92bd84998ec78ff374c closes review of the
+strict test-only SQL-component manifest section only; no P1/P2 found. Reviewer
+independently ran all six authorized exact prebuilt tests, one per invocation,
+with binary hashes checked before/after: six PASS. It verified parent/R46/anchors,
+strict parsing and matching rules, full parent-plan reconstruction, unchanged
+production backup/tools/files/roles, protected20/12/8/6+8 and P11 identities, and
+all20 raw-log hashes within16,604B evidence. Clippy/fmt/build are inspected evidence;
+compiler-to-frozen-SHA correspondence remains unattested. Clean before/after,
+no edits/builds/PG/services/protected reads. Full manifest/state/role/private
+inventories, snapshot/file authentication, reservation/physical envelope,
+executor/quarantine/restore/capacity/full V1 remain OPEN. No operational release.

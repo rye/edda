@@ -627,3 +627,11 @@ mod tests {
 		check("one_evidence", &TABLES[1], Some(&evidence));
 	}
 }
+
+#[cfg(test)]
+#[path = "state_ordered_rows.rs"]
+mod state_ordered_rows;
+
+#[cfg(test)]
+#[path = "state_inventory_manifest.rs"]
+mod state_inventory_manifest;

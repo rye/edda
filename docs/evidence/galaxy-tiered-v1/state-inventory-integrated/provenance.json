@@ -1,0 +1,55 @@
+{
+  "worker_commit": "82d318e661f3fdf1518d76ef0f23e09f544b2a99",
+  "lead_cherry_pick": "fc18db9",
+  "approved_dispatch": "915b0d321f360d4db29d629e14a67f91de5fb493",
+  "source_sha256": {
+    "crates/edda-runtime/src/backup/tiered_plan/state_inventory.rs": "880414ef546513781cd2df5c58fb681810e7f0aa0a316d59d2b6c90ad4680c4f",
+    "crates/edda-runtime/src/backup/tiered_plan/state_ordered_rows.rs": "f9ae0e3d6d4d31bcb1873eb3ea756d12e39ad9873aeca950fea5c1e54c6bd1dc",
+    "crates/edda-runtime/src/backup/tiered_plan/state_inventory_manifest.rs": "cd91819b3843313e163ac843e3726857660fd5e8d1e6ea27f66c659d3899fdaa",
+    "crates/edda-runtime/src/backup/tiered_plan.rs": "48de906ca108ea7ba47904b04b50916b873934d711d43e621dac5542b70ba2fd",
+    "crates/edda-runtime/src/backup/tiered_plan/component_manifest.rs": "16708b701c48fcb7cc21854397ef663fb1aa466c370a3ef3e905212de9e5643f",
+    "crates/edda-runtime/src/backup.rs": "11ba7294e874269e40c68e65ec8692ce3906e6aaa89768a23a7339aa6570a906",
+    "crates/edda-runtime/TIERED-BACKUP-STATE-INVENTORY.md": "04ab50442abfb2691549986da1a677f35dbc8b97415a3eb44c7436278a4a9507",
+    "crates/edda-runtime/tests/fixtures/tiered-state-frames-v1.json": "217d4b5bd958c7086d73b50ea8ba74545736f32f106e4e4c0c4dd1e039fa5a21",
+    "docs/evidence/galaxy-tiered-v1/state-registry-gate/reference.py": "dd355eef898577944343f10e2d26604211d7c51a231d34757c14806804859295"
+  },
+  "worker_provenance_sha256": "d29f3de08fe60e7042fd96a28e898362168eec9b6bfe79b948186a523da7ded6",
+  "exact_wiring_patch_sha256": "728200696c5e6a57d8bb98063d4aaa923c594387d6b4bd11134767992578d0f1",
+  "shared_kernel_reconstruction_sha256": "952a768aa2da792764d5fd4e75344abd594fc6ba6b0d85414adfee4223aadf1e",
+  "unchanged": {
+    "worker_baseline": "4161ed1cef7c55fd401c508141b446ffc25cd3d8",
+    "baseline_tree_equal_to_dispatch": true,
+    "old_tracked_blob_identities_preserved": 1082,
+    "worker_delta_only_five_new_files": true,
+    "protected_reference": "docs/evidence/galaxy-tiered-v1/p11-worker/provenance.json",
+    "protected_reference_sha256": "eadeb47eb3a9e0f314131e5396350e12336c3f9eb0d5fb91fbf3c4e792bd1714",
+    "runtime_reference": "docs/evidence/galaxy-tiered-v1/prepaid-seed/provenance.json",
+    "runtime_reference_sha256": "cd4fd3add1b58e85ccaf97a7c7ff7fb21515049aa2e782c9e9368b768901ea11",
+    "runtime8": {
+      "apps/edda-ingest-api/src/sql_backend.rs": "2b51dcb7f766ba03ed2f9b0446c1b86f3faceb2a01a27d95ad1d0de991e38b8b",
+      "apps/edda-ingest-api/src/store_reads.rs": "b390b0936fc1bcb8df85ea675658d7be13b66b760062528c5ac59b6306bf5dcd",
+      "apps/edda-ingest-api/src/work.rs": "0afb5bd447a5ce6f69d319754affe39bedf84ffb7d65e436aeaf1eca45c95b87",
+      "apps/edda-ingest-api/src/market_context_candidate.rs": "e07ded4aa9a4fc48f10b9cccf35691da2244d569fae13a3c514a01232b13a0bd",
+      "apps/edda-ingest-api/src/market_context_keys.rs": "31a93851dc85478d946d4c40b0af8b6d6569b3e50c93de372fd8ebfaa93402b9",
+      "apps/edda-ingest-api/tests/fixtures/market-context-candidate.json": "c3192bc2ad1204db4559a5d7ce2e075bda189237697bf00ec2b6e87f9d3889c7",
+      "crates/edda-journal-protocol/src/companion_context.rs": "627760376b80f83c45895ee42e64527fb48a6c196e02f89c1e149bf49cb8b1f6",
+      "crates/edda-journal-protocol/src/lib.rs": "5a115bbe1d9f5ec433099cd39b9e45d3288ecd68cdbb14065ad683aca88a06a5"
+    }
+  },
+  "worker_logs": "Outer/decoded SHA and bounded in-memory gzip decode83871B verified;32 cargo records,14 final copied-binary PASS records and reference equality inspected; failed/preliminary/final distinctions retained. No logged command executed by lead.",
+  "binary": {
+    "path": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/edda_runtime-612abd8f8c77d9e1b9d642bb760f31e8ace07de8166ca26e2d7a6c2617e111b2",
+    "sha256": "612abd8f8c77d9e1b9d642bb760f31e8ace07de8166ca26e2d7a6c2617e111b2",
+    "source_path": "/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-runtime/b5e1e1b8241f622e/out/edda_runtime-b5e1e1b8241f622e",
+    "mode": "0700",
+    "limits": "Copied executable identity only; no independent compiler-to-frozen-SHA attestation"
+  },
+  "logs_sha256": "ad273fed2f75696fc5333c0da3485169c0712ecff51ba87d3d6423f15103fd88",
+  "environment": {
+    "CARGO_TARGET_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/target",
+    "CARGO_BUILD_BUILD_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/build"
+  },
+  "results": "Lead compiled and ran14 exact pure tests, strictRuntime lib/testsClippy with no new suppressions,fmt/diff:allPASS.",
+  "limits": "Pure framing/descriptive state only. No PG, SQL capture, source/report/private payload, backup tools/server, physical allocation/reservation or operational restore. Prefix reports and sequence assertions do not certify completeness or snapshot/quiescence.",
+  "format_application": "cargo fmt --all executed after wiring; all worker source hashes remained unchanged."
+}

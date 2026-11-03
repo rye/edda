@@ -2264,3 +2264,21 @@ unattested. The existing S worker may implement only the pure ordered-row owner
 and descriptive state section with frozen shared bodies, exact tests and bounded
 evidence. SQL capture/audit bridge, physical reservation, full inventories,
 sequence quiescence, executor/quarantine/restore, capacity/cutover/full V1 stay OPEN.
+
+S12 worker82d318e661f3fdf1518d76ef0f23e09f544b2a99 is preserved as leadfc18db9;
+its exact retained two-child wiring is applied. Ordered framing now canonicalizes
+only exact durable registry descriptors, reserves two bounded key buffers, checks
+strict bytewise/composite/native signed PK order, stages whole-row hash/counters/
+key publication and poisons finish on refusal. The strict descriptive state section
+binds26ordered durable reports, explicit sequence state and aggregate checksum.
+Empty/partial/extra/unknown/duplicate/overflow/limit substitutions are tested;
+reports remain caller assertions without SQL origin/EOF/completeness authority.
+Lead reran all14exact pure controls plus strict runtime Clippy/fmt/diff: PASS.
+Worker/source/log/reference hashes and all protected inputs verify; worker baseline
+and approved dispatch have identical trees and only five NEW files were committed.
+Shared kernel reconstructs exactly after removing the retained child append.
+See [integrated state provenance](evidence/galaxy-tiered-v1/state-inventory-integrated/provenance.json).
+Independent integrated review is pending. No SQL capture, audit bridge, PG, backup
+tool, server or protected payload access occurred. Same-snapshot catalog/extraction,
+sequence quiescence, remaining inventories, physical reservation/freshness/exclusions,
+executor/quarantine/coherent restore/capacity/cutover/full V1 remain OPEN.

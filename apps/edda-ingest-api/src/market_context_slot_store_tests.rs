@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use super::super::mapped_slots::MappedSlots;
 use super::*;
 
 fn value(n: u64) -> Slot {
@@ -5,7 +7,7 @@ fn value(n: u64) -> Slot {
 		sequence: n,
 		event_id: [n as u8; 32],
 		segment_start: Some(1),
-		pattern: super::super::super::Pattern {
+		pattern: super::super::Pattern {
 			market: Some(u64::MAX),
 			clock: None,
 		},
@@ -33,6 +35,7 @@ fn exercise(store: &mut impl SlotStore) {
 	assert_eq!(store.append(&[value(99)]), Err(AppendFailure::Capacity));
 	assert_eq!(store.initialized().len(), cap);
 }
+#[cfg(unix)]
 #[test]
 fn both_sealed_stores_share_atomic_append_without_conflating_extents() {
 	let mut heap = Vec::new();
@@ -40,7 +43,12 @@ fn both_sealed_stores_share_atomic_append_without_conflating_extents() {
 	let capacity = Vec::capacity(&heap);
 	let mut mapped = MappedSlots::new(capacity, 1024 * 1024).unwrap();
 	let expected_heap = capacity * size_of::<Slot>();
-	let expected_mapped = mapped.mapping_bytes();
+	let Extent::MappedSpan {
+		bytes: expected_mapped,
+	} = SlotStore::extent(&mapped)
+	else {
+		panic!("mapping extent label");
+	};
 	exercise(&mut heap);
 	exercise(&mut mapped);
 	assert_eq!(summary(heap.initialized()), summary(mapped.initialized()));
@@ -60,8 +68,9 @@ fn both_sealed_stores_share_atomic_append_without_conflating_extents() {
 	fn assert_send_sync<T: Send + Sync>() {}
 	// A future adapter must preserve this property of the existing default mode;
 	// introducing a non-Send enum variant must not infect all legacy heap users.
-	assert_send_sync::<super::super::super::ContextIndex<'static>>();
+	assert_send_sync::<super::super::ContextIndex<'static>>();
 }
+#[cfg(unix)]
 #[test]
 fn prepared_page_is_typed_bounded_and_can_be_refused_before_store_mutation() {
 	let mut stage = PreparedSlots::new();
@@ -91,4 +100,24 @@ fn prepared_page_is_typed_bounded_and_can_be_refused_before_store_mutation() {
 	SlotStore::append(&mut mapped, fitting.as_slice()).unwrap();
 	assert_eq!(summary(heap.initialized()), summary(mapped.initialized()));
 	assert!(size_of::<PreparedSlots>() < 1024 * 1024);
+}
+
+#[test]
+fn heap_and_prepared_stage_do_not_require_the_mapping_module() {
+	let mut heap = Vec::new();
+	heap.try_reserve_exact(4).unwrap();
+	exercise(&mut heap);
+	let mut stage = PreparedSlots::new();
+	stage.push(value(1)).unwrap();
+	stage.push(value(2)).unwrap();
+	let mut destination = Vec::new();
+	destination.try_reserve_exact(4).unwrap();
+	SlotStore::append(&mut destination, stage.as_slice()).unwrap();
+	assert_eq!(
+		summary(destination.initialized()),
+		vec![(1, false), (2, true)]
+	);
+	assert!(matches!(destination.extent(), Extent::HeapValues { .. }));
+	fn assert_send_sync<T: Send + Sync>() {}
+	assert_send_sync::<super::super::ContextIndex<'static>>();
 }

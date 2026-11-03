@@ -2139,3 +2139,19 @@ uses Vec and no physical-profile or production authority is created. Stage/metad
 and external allocations remain outside mapping C. This compiled interface and
 bounded checked-page integration assignment require review before a dependent
 worker; raw/authority/agreement/work kernels remain unchanged.
+
+R45 scoped PASS at eff667894b6e7221e1d3a2fe3eafa06b4dd8d448 accepts the retained
+S11b observations and releases the bounded P11 test-only slot adapter. Five API
+controls ran independently; three Galaxy controls did not run because the copied
+executable had mode 0644. Lead subsequently verified ownership/hash/single-link
+identity, changed only that owned copy's mode, and ran those three exact pure
+controls successfully. This is lead execution, not reviewer execution.
+
+P11 identified that the sealed heap contract was nested in a Unix-only module.
+The focused portable-boundary correction moves it to an index sibling and keeps
+mapped implementations Unix-gated. Six exact component tests, a host import-only
+harness and focused Clippy pass; no PostgreSQL or report read was performed for
+this correction. See [correction provenance](evidence/galaxy-tiered-v1/portable-slot-boundary/provenance.json).
+P11 preliminary owned SQL proofs passed, but final source-bound reruns and
+independent integrated review remain pending. Full profile/reservation support,
+production adoption, capacity and lifecycle gates remain open.

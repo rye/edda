@@ -8,7 +8,7 @@ exact-SHA review must pass before releasing the existing P worker for integratio
 
 ## Compiled store and staging interfaces
 
-The private storage_contract child of market_context_slots.rs defines:
+The private storage_contract sibling under market_context_index.rs defines:
 
 - SlotStore: initialized()->&[Slot], capacity()->usize,
   append(&[Slot])->Result<(),AppendFailure>, extent()->Extent.
@@ -146,7 +146,8 @@ One owned PG cluster at once, <=256MiB logical/allocated20ms monitoring, <=120se
 per named proof. Acquire the shared fixture slot from lead before PG work; pure
 implementation/compilation may proceed while another worker owns it. Cleanup only
 owned resources and signal release. No other process management or server actions.
-Run five exact component tests and focused prior pure compatibility controls; no
+Run six exact component tests (three common storage/staging controls and three
+Unix mapping controls) and focused prior pure compatibility controls; no
 blanket test invocation. API Clippy may use ONLY its prior collapsible_if/drain_collect
 exceptions. Run cargo fmt --all and diff checks. Both isolated Cargo output dirs.
 
@@ -163,3 +164,29 @@ and ownership. The fixed one 1 GiB market pool and overall 236990713146 ceiling 
 Physical owner/audit/publication, durable attempts/legacy authority/commerce,
 receipt/file/transport/backup lifecycle, capacity/cutover/live load/activation and
 source retirement remain OPEN.
+
+## Portable common boundary correction
+
+R45 passed the bounded adapter gate. The heap default must remain available
+without the Unix mapped module. The common sealed contract and PreparedSlots are
+therefore siblings of mapped_slots, with no reference to that Unix module. The
+MappedSlots trait implementations live in the existing cfg(unix) mapped module.
+Import Extent/PreparedSlots/SlotStore from storage_contract; gate mapped constructor
+and type paths with cfg(unix). Sealed module visibility may be raised to pub(crate)
+inside this test-only tree where required; implementations remain restricted to
+the reviewed heap and mapped stores. No shared method or unsafe body changes.
+
+The moved mapped append trait signature uses std::result::Result explicitly,
+because the mapped module has its own Result<T> alias for mapping failures.
+The host source-import harness compiles the actual common file with no mapped
+module or libc dependency, using a dummy fixed Slot. It proves that import
+boundary only, not non-Unix cross-compilation, real Slot layout or authority.
+Unix-dependent component controls are cfg(unix); the added heap/staging control
+runs without that dependency. The private index fingerprint must consume both
+common and mapped sources after integration.
+
+P11 must preserve its owned dirty implementation while consuming this correction,
+retain its allowed visibility tokens, and resolve only module/import placement and
+those visibility conflicts. Preliminary proof logs predate this correction. Two
+final exact owned SQL selections may be rerun under the original bounds to bind
+the final source; no broader test selection or new operational work is authorized.

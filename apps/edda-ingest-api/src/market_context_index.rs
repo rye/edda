@@ -390,3 +390,6 @@ mod tests;
 #[cfg(unix)]
 #[path = "market_context_slots.rs"]
 mod mapped_slots;
+
+#[path = "market_context_slot_store.rs"]
+mod storage_contract;

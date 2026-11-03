@@ -2295,3 +2295,26 @@ real typed extraction/catalog/server work, sequence quiescence, remaining role/
 private inventories, reservations/exclusions/freshness, executor/quarantine/coherent
 restore/capacity/cutover/full V1 remain OPEN. The next lead-owned boundary is a
 SELECT-only typed transaction audit; the existing idle audit cannot join a keeper.
+
+The additive audit_tiered_snapshot_tx library port now reuses structural checks in
+the caller's RR/serializable READ ONLY transaction, without beginning/committing,
+changing settings, explicit locks, migration or repair. It requires an exact safe
+path/effective schemas (no implicit pg_temp), origin, row_security off and finite
+query timeouts; settings must still match before success. A generic active-backend
+probe checks two own PID/VXID samples, refusing stale typed handles after literal
+COMMIT. Factoring the old sample preserves its exact SQL/body; complete old pg-session,
+tiered migration and export sources reconstruct after reversing declared additions.
+The unchanged idle audit retains historical40/pending acceptance; strict bridge
+requires registered41/no pending legacy intent. No runtime capture consumes it.
+Four exact pure controls and strict pg-session/Galaxy all-target Clippy/fmt/diff pass.
+The final exact owned metadata-only SQL proof passed0.93s; sampled allocated peak
+41,689,088B, WAL8,388,608B, cleanup confirmed. It proves caller/nested/imported snapshot
+behavior, unchanged context/unassigned XID/history/control/sequence, drift and unsafe
+input refusal, stale handles, temp shadow refusal and owned task-abort cleanup.
+This is not a capture, sequence-quiescence or executor-token/rollback proof. Initial
+Clippy and pre-postcondition SQL results are retained truthfully. See [bridge contract](../crates/edda-galaxy/TIERED-SNAPSHOT-AUDIT.md)
+and [audit provenance](evidence/galaxy-tiered-v1/snapshot-audit/provenance.json).
+Independent bridge review is pending. Full endpoint/snapshot/data/role authentication,
+metadata/server-work allocation envelope, typed capture/live catalog, sequence
+quiescence/reservation/freshness/exclusions, full manifest/executor/quarantine/restore,
+capacity/cutover/full V1 remain OPEN. No live service or real payload was accessed.

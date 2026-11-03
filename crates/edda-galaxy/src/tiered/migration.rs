@@ -262,6 +262,10 @@ pub async fn audit_tiered(db: &mut PgConnection) -> Result<()> {
 	Ok(())
 }
 
+#[path = "snapshot_audit.rs"]
+mod snapshot_audit;
+pub use snapshot_audit::audit_tiered_snapshot_tx;
+
 #[cfg(test)]
 #[path = "migration_conversion_tests.rs"]
 mod conversion_tests;

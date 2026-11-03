@@ -1,7 +1,7 @@
 //! Generic PostgreSQL session boundaries. No component locks, role policy,
 //! application schemas, GUC changes, migration or transaction mutation.
 use anyhow::{Context, Result, ensure};
-use sqlx::{Connection, PgConnection, Row};
+use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 
 fn idle_samples(first: (i32, String), second: (i32, String)) -> Result<()> {
 	ensure!(
@@ -22,9 +22,14 @@ pub async fn ensure_idle_connection(db: &mut PgConnection) -> Result<()> {
 		!db.is_in_transaction(),
 		"operation requires its own idle SQL connection"
 	);
-	async fn sample(db: &mut PgConnection) -> Result<(i32, String)> {
-		let rows = sqlx::query(
-			"SELECT pg_catalog.pg_backend_pid() AS pid,
+	let first = sample(db).await?;
+	let second = sample(db).await?;
+	idle_samples(first, second)
+}
+
+async fn sample(db: &mut PgConnection) -> Result<(i32, String)> {
+	let rows = sqlx::query(
+		"SELECT pg_catalog.pg_backend_pid() AS pid,
                     l.virtualtransaction::pg_catalog.text AS vxid
              FROM pg_catalog.pg_locks l
              WHERE l.pid OPERATOR(pg_catalog.=) pg_catalog.pg_backend_pid()
@@ -32,23 +37,38 @@ pub async fn ensure_idle_connection(db: &mut PgConnection) -> Result<()> {
                AND l.mode OPERATOR(pg_catalog.=) 'ExclusiveLock'::pg_catalog.text
                AND l.granted
              LIMIT 2",
-		)
-		.fetch_all(db)
-		.await?;
-		ensure!(
-			rows.len() == 1,
-			"operation requires unambiguous own virtual transaction metadata"
-		);
-		Ok((
-			rows[0].try_get("pid")?,
-			rows[0]
-				.try_get::<Option<String>, _>("vxid")?
-				.context("own virtual transaction is missing")?,
-		))
-	}
-	let first = sample(db).await?;
-	let second = sample(db).await?;
-	idle_samples(first, second)
+	)
+	.fetch_all(db)
+	.await?;
+	ensure!(
+		rows.len() == 1,
+		"operation requires unambiguous own virtual transaction metadata"
+	);
+	Ok((
+		rows[0].try_get("pid")?,
+		rows[0]
+			.try_get::<Option<String>, _>("vxid")?
+			.context("own virtual transaction is missing")?,
+	))
+}
+
+fn active_samples(first: (i32, String), second: (i32, String)) -> Result<()> {
+	ensure!(
+		first.0 == second.0 && !first.1.is_empty() && first.1 == second.1,
+		"operation requires one stable active PostgreSQL transaction"
+	);
+	Ok(())
+}
+
+/// Check actual backend transaction continuity through a typed borrow. Tracking
+/// depth alone is insufficient after caller-issued literal COMMIT/ROLLBACK.
+/// This performs two bounded SELECT result reads; it opens/closes no transaction,
+/// changes no GUC and assigns no global XID. It does not attest top-level ownership,
+/// isolation, read-only mode, snapshot import/export, role, quiescence or deadlines.
+pub async fn ensure_active_transaction(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
+	let first = sample(tx).await?;
+	let second = sample(tx).await?;
+	active_samples(first, second)
 }
 
 /// Component workflows may join an explicitly SQLx-owned transaction.
@@ -64,12 +84,20 @@ pub async fn ensure_typed_or_idle_connection(db: &mut PgConnection) -> Result<()
 
 #[cfg(test)]
 mod tests {
-	use super::idle_samples;
+	use super::{active_samples, idle_samples};
 	#[test]
 	fn transaction_probe_refuses_outer_transaction_or_backend_switch() {
 		assert!(idle_samples((1, "3/1".into()), (1, "3/2".into())).is_ok());
 		assert!(idle_samples((1, "3/1".into()), (1, "3/1".into())).is_err());
 		assert!(idle_samples((1, "3/1".into()), (2, "4/2".into())).is_err());
 		assert!(idle_samples((1, String::new()), (1, "3/2".into())).is_err());
+	}
+	#[test]
+	fn active_probe_requires_matching_nonempty_backend_transaction_samples() {
+		assert!(active_samples((1, "3/1".into()), (1, "3/1".into())).is_ok());
+		assert!(active_samples((1, "3/1".into()), (1, "3/2".into())).is_err());
+		assert!(active_samples((1, "3/1".into()), (2, "3/1".into())).is_err());
+		assert!(active_samples((1, String::new()), (1, String::new())).is_err());
+		assert!(active_samples((1, "3/1".into()), (1, String::new())).is_err());
 	}
 }

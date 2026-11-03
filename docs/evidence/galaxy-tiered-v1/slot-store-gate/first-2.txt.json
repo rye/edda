@@ -1,0 +1,18 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-ingest-api",
+    "--lib",
+    "market_context_index::mapped_slots::tests::geometry_bounds_include_full_rounding_before_mapping",
+    "--",
+    "--exact",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "f87bd05de6b6fedb2599fd2e2c1618ed4e4406464e01369e01213a68d07b4dd5",
+  "raw_utf8": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s\n     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-ingest-api/b9e39bcbc0dba51f/out/edda_ingest_api-b9e39bcbc0dba51f)\n\nrunning 1 test\ntest market_context_index::mapped_slots::tests::geometry_bounds_include_full_rounding_before_mapping ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 84 filtered out; finished in 0.00s\n\n"
+}

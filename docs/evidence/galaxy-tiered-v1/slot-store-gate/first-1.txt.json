@@ -1,0 +1,18 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-ingest-api",
+    "--lib",
+    "market_context_index::mapped_slots::storage_contract::tests::prepared_page_is_typed_bounded_and_can_be_refused_before_store_mutation",
+    "--",
+    "--exact",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "bf3facb3f5b5cfa7b8b4d897cdd5cfcf26281f1eb1adfca7f84e8c598a5da3e8",
+  "raw_utf8": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s\n     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-ingest-api/b9e39bcbc0dba51f/out/edda_ingest_api-b9e39bcbc0dba51f)\n\nrunning 1 test\ntest market_context_index::mapped_slots::storage_contract::tests::prepared_page_is_typed_bounded_and_can_be_refused_before_store_mutation ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 84 filtered out; finished in 0.00s\n\n"
+}

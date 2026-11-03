@@ -145,3 +145,6 @@ impl Drop for MappedSlots {
 #[cfg(test)]
 #[path = "market_context_slots_tests.rs"]
 mod tests;
+
+#[path = "market_context_slot_store.rs"]
+mod storage_contract;

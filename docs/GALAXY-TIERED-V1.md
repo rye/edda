@@ -2108,3 +2108,34 @@ all S10 functions remain unchanged after child wiring removal. New gate<=8KiB an
 new worker<=12KiB keep ALL S11 attempts within the original64KiB combined allowance.
 No real source/report was opened by the lead's generated plan work. Physical
 adoption, population capacity, normalization and live approval remain OPEN.
+
+R44 scoped PASS at 3bac3899ee703bd3e094794b7cd743f88be606ea released one existing
+S worker for the separately labelled S11b variant. Reviewer independently executed
+all three authorized exact pure tests and verified source/log/hash reconstruction,
+helper/index charging and the cumulative evidence allowance. It did not rerun SQL,
+build, Clippy, actual measurement or protected payload reads. The original timeout
+stage/cause remains unestablished. Production adoption and capacity remain open.
+
+S11b worker commit d80d44e9003a355c4b2d2ceee9e9c00777017795 is preserved as lead
+cherry-pick50eaa17; its sole reported child wiring is integrated. Both exact proofs
+passed once, with explicit cleanup and fixture-slot release. Lead verified the
+bounded XZ archive, each file/log/source hash, original S11 body reconstruction,
+complete model/prefix counts, equal semantic/query digests, all physical fork/object
+partitions and active subsets. Both added indexes are present even in the empty
+frame. The raw XZ transport is a disclosed change from preferred gzip-base64;
+all original logs remain losslessly verifiable and the cumulative packet stays
+within its original allowance. No new measurement artifact or repeated actual run
+is added by integration. Detailed observations remain in the bounded worker packet;
+independent result review is due. This accepts no population fit or physical layout.
+
+Lead also compiled the next test-only sealed slot-store/staging contract in
+[MARKET-CONTEXT-SLOT-ADAPTER.md](../apps/edda-ingest-api/MARKET-CONTEXT-SLOT-ADAPTER.md).
+Heap value capacity and requested mapped span use distinct typed extent variants.
+One fixed 256-slot MaybeUninit stage is typed-initialized before publication, with
+whole append admission and no partial store mutation. Two exact adapter controls
+and three prior mapping controls pass, including default ContextIndex Send+Sync.
+API Clippy passes with only its two prior exceptions. The existing index still
+uses Vec and no physical-profile or production authority is created. Stage/metadata
+and external allocations remain outside mapping C. This compiled interface and
+bounded checked-page integration assignment require review before a dependent
+worker; raw/authority/agreement/work kernels remain unchanged.

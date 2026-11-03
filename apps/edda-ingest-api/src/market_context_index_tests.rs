@@ -480,3 +480,6 @@ async fn checked_pages_enumerate_all_candidates_and_uncertainty_atomically() -> 
 	);
 	result
 }
+
+#[path = "market_context_index_storage_tests.rs"]
+mod store_modes;

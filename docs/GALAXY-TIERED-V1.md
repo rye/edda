@@ -2171,3 +2171,17 @@ No bundle, tool subprocess, PG fixture or private/source/report read was perform
 The manifest, role inventory, fresh reservation, exclusions, TOC/SQL acknowledgement
 and quarantine/publication contracts remain pending; no backup worker or operation
 is released by this seed. Independent seed review remains pending.
+
+P11 worker82b179e070f3046144b0d4314e2edf9e5bc671d7 is preserved as lead2f43b16.
+The exact retained child wiring is now applied. The index has a heap-default generic
+sealed store and whole-page typed staging before one append/cursor publication;
+mapped mode remains Unix-only and owner-thread-bound. Both component files
+reconstruct correction837d3f9 after removing only allowed visibility changes.
+All source/retained/raw/migration hashes and every worker raw-log hash verified.
+Lead reran nine exact pure controls and focused API Clippy with only the two prior
+exceptions; all passed. Lead did not rerun PostgreSQL. The worker's two final
+corrected-source selections passed in1.04s/1.17s with sampled allocated peaks
+41,107,456/41,119,744 bytes and cleanup confirmed. These are sampled observations,
+not quotas or absolute peaks. See [integrated provenance](evidence/galaxy-tiered-v1/p11-integrated/provenance.json).
+Independent integrated review is pending. No R39/R40 mapped consumer, operational
+reservation, whole-profile support, normalization or capacity acceptance follows.

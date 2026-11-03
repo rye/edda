@@ -3,8 +3,8 @@
 Lead-owned compiled contract and bounded assignment. R43 passed the unused typed
 mapped component only; ContextIndex still owns its original Vec. This contract
 adds sealed append/storage and fixed page staging, with no production consumer,
-physical-profile support, owner receipt or normalization authority. Independent
-exact-SHA review must pass before releasing the existing P worker for integration.
+physical-profile support, owner receipt or normalization authority. R45 passed the implementation gate. P11 is integrated as test-only code;
+independent integrated-result review is pending.
 
 ## Compiled store and staging interfaces
 
@@ -40,7 +40,8 @@ keep heap logical versus mapped-span units distinct, reject full staged pages
 before either store mutates, and prove fitting stage publication. Existing
 ContextIndex<'static> Send+Sync is a compile-time regression control. Three R43
 mapping controls remain passing. No raw authority page is fabricated for these
-component tests. Actual checked-page integration is still pending.
+component tests. The integrated P11 fixtures now exercise actual checked-page integration;
+their SQL execution is worker evidence pending independent result review.
 
 ## Bounded worker ownership
 

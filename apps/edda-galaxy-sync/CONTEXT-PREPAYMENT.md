@@ -104,7 +104,8 @@ The future publisher must fsync/publish the charged ledger before its exact-byte
 sidecar. A crash in between leaves a conservative charge; mismatched pairs refuse
 context work. Every subsequent producer refresh must retain the active descriptor
 and R, or refuse. This protection must apply to the ordinary producer path too;
-the current CLI has **no active-latch support and cannot host an active epoch**.
+the current CLI has no ownership-aware refresh and cannot host an active epoch.
+Its ordinary-producer refusal guard is specified below.
 
 A checked stable owner-lock namespace and durable active-epoch latch must prevent
 two processes spending one receipt. Queue closure, lock availability/expiry, PID,
@@ -136,4 +137,34 @@ The shared optional snapshot_scoped test helper only gains a targeted dead_code
 annotation for default-only harnesses; its body is unchanged. This permits strict
 Clippy across ledger test targets without a new runtime/contract lint exception.
 Source/base/stage/adapter fingerprint inputs and migrations remain unchanged.
-Independent review is due; physical reservation and all operational gates stay open.
+R41 independently passed this seed at aae01b296424a31fbbba028b3de669240683068f.
+Physical reservation and all operational gates stay open.
+
+## Ordinary-producer durable stop guard v1
+
+For output `<parent>/<name>`, the reserved stop-marker pathname is
+`<parent>/.<name>.context-epoch.json`. Ordinary Publisher::acquire, staging and
+pre-rename commit all check this path under the existing producer lock and checked
+parent/lock identities. ANY directory entry refuses: empty/malformed files,
+directories, hardlinks and dangling symlinks. No receipt parsing is attempted.
+Only NotFound means absent; other metadata errors refuse. The guard never creates,
+removes, rewrites, trusts or expires this marker. Dropping a producer or obtaining
+its now-free lock cannot authorize takeover or lowering the charge.
+
+A future ownership-aware publisher MUST use the same stable producer-lock namespace
+for marker creation and every ledger/sidecar transition. It must preserve R or
+refuse, retain durable stop state across crashes and require separately established
+quiescence for replacement/removal. This change implements only the ordinary
+producer's refusal side; no ownership-aware caller, marker creator, cleanup or
+activation API exists. The private filesystem acquisition helper grants no public
+ownership capability. Out-of-band namespace mutation is outside the cooperative
+private-directory/producer-lock trust boundary; these checks are not WORM storage.
+
+Publication's original time-window, database-clock freshness, byte bound, exclusive
+pending creation, file fsync, atomic rename and directory fsync remain. Shared
+stage/commit helpers are the actual public publish path. Two owned filesystem
+regressions prove acquisition/staging/rename refusal, prior-output preservation,
+identity-safe pending cleanup and absent-marker compatibility. Three prior exact
+filesystem/formula regressions pass. These tests invoke common FS helpers with
+synthetic bytes; they do not execute full async publish/database freshness, an
+owner protocol, physical reservation or activation. Independent guard review is due.

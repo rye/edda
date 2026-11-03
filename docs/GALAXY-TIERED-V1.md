@@ -1984,3 +1984,38 @@ lint exception added. All source/retained/raw/runtime/migration inputs are uncha
 Independent seed review is due. Physical envelope, epoch exclusion/publication,
 fresh capability audit, startup/receipt/file/backup lifecycle and operational
 acceptance remain open. No operational R is selected; load/activation stay unapproved.
+
+R41 scoped PASS ataae01b296424a31fbbba028b3de669240683068f closes the arithmetic/
+wire seed only. Reviewer checked parent reconstruction, all source/input/log hashes,
+27470-byte evidence and five exact hash-verified prebuilt tests, all passed. Builds/
+Clippy/fmt/help remain inspected evidence, without independent compiler-to-SHA
+binding. No operational R, supported allocator or physical owner follows.
+
+Lead added the ordinary producer's durable stop-marker refusal: acquisition,
+staging and pre-rename checks reject ANY .<ledger-name>.context-epoch.json entry
+under checked private-parent/producer-lock identity. Marker data is never trusted,
+expired or removed; releasing the lock cannot refund it. Actual common FS helpers
+prove refusal/preservation and absent-marker compatibility; three prior exact
+filesystem/formula controls pass. Freshness remains in the async public wrapper;
+this round does not execute full DB publication or create an epoch owner. Every
+future owner transition must honor the same producer lock. This is cooperative
+namespace protection, not arbitrary filesystem-mutation detection or a quota.
+
+S11 intake identified a child-test seam reusing independent S10 models and decoder,
+plus explicit edda-sources/libc dev edges. Lead froze
+[S11-RETAINED-HEADER-COST.md](../crates/edda-galaxy-contract/S11-RETAINED-HEADER-COST.md),
+shared S9's authenticated opener, and compiled Galaxy's test-only support without
+opening the report. Parser/report-validator/footprint/S10 model bodies remain
+unchanged. Two owned-file exact tests refuse wrong path/hash/type/size/mutation;
+header-only regression and S9 helper regression pass, strict Clippy/fmt/diff pass.
+The unchanged S9 actual opener is factored, not a second parser or source authority.
+Targeted optional-parser/report dead_code annotations are test-only and explicit.
+
+Independent gate review is due before worker release. S11 permits only the pinned
+retained report after release: full10000 target, all-identity readback and native
+query equality across three independent layouts;256MiB/240s one owned cluster,
+combined64KiB aggregate evidence. No initial report read or PG fixture was performed
+for this gate. Measurements would not establish representativeness, fit or adoption.
+Physical reservation/profile/owner/fresh-audit ports, production fairness, legacy
+context authority/durable attempts, receipt/file/backup lifecycle, commerce conversion,
+capacity/cutover and full V1 remain OPEN. No new user decision or live approval follows.

@@ -504,6 +504,11 @@ pub struct Publisher {
 }
 impl Publisher {
 	pub fn acquire(output: &Path, roots: &[Root]) -> Result<Self> {
+		let publisher = Self::acquire_filesystem(output, roots)?;
+		publisher.check_legacy_epoch()?;
+		Ok(publisher)
+	}
+	fn acquire_filesystem(output: &Path, roots: &[Root]) -> Result<Self> {
 		ensure!(output.is_absolute(), "publication output must be absolute");
 		let parent = fs::canonicalize(output.parent().context("output parent required")?)?;
 		ensure!(
@@ -579,6 +584,44 @@ impl Publisher {
 		);
 		Ok(())
 	}
+	fn context_epoch_path(&self) -> Result<PathBuf> {
+		let name = self
+			.output
+			.file_name()
+			.and_then(|name| name.to_str())
+			.context("ledger filename required")?;
+		Ok(self.parent.join(format!(".{name}.context-epoch.json")))
+	}
+	/// Presence is a durable stop condition, not a receipt to trust or delete.
+	/// An ordinary zero-context producer cannot refresh an activated epoch.
+	fn check_legacy_epoch(&self) -> Result<()> {
+		self.check_identity()?;
+		match fs::symlink_metadata(self.context_epoch_path()?) {
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+			Err(error) => Err(error).context("context epoch state unavailable"),
+			Ok(_) => anyhow::bail!("context epoch requires an ownership-aware publisher"),
+		}
+	}
+	fn stage_legacy(&self, bytes: &[u8]) -> Result<Pending> {
+		self.check_legacy_epoch()?;
+		ensure!(bytes.len() <= MAX_OUTPUT, "ledger publication bound");
+		if let Ok(m) = fs::symlink_metadata(&self.output) {
+			ensure!(
+				m.is_file() && !m.file_type().is_symlink() && m.nlink() == 1,
+				"unsafe existing ledger destination"
+			);
+		}
+		let mut pending = Pending::create(&self.pending)?;
+		pending.file.write_all(bytes)?;
+		pending.file.sync_all()?;
+		Ok(pending)
+	}
+	fn commit_legacy(&self, _pending: &Pending) -> Result<()> {
+		self.check_legacy_epoch()?;
+		fs::rename(&self.pending, &self.output)?;
+		File::open(&self.parent)?.sync_all()?;
+		Ok(())
+	}
 
 	pub async fn publish(
 		&self,
@@ -587,6 +630,7 @@ impl Publisher {
 		guard: &Guard,
 		max: usize,
 	) -> Result<()> {
+		self.check_legacy_epoch()?;
 		let start = DateTime::parse_from_rfc3339(&result.charges.measured_at)?;
 		let until = DateTime::parse_from_rfc3339(&result.charges.valid_until)?;
 		ensure!(
@@ -595,25 +639,14 @@ impl Publisher {
 		);
 		let bytes = encode(&result.charges, max.min(MAX_OUTPUT))?;
 		guard.check()?;
-		if let Ok(m) = fs::symlink_metadata(&self.output) {
-			ensure!(
-				m.is_file() && !m.file_type().is_symlink() && m.nlink() == 1,
-				"unsafe existing ledger destination"
-			);
-		}
-		self.check_identity()?;
-		let mut temp = Pending::create(&self.pending)?;
-		temp.file.write_all(&bytes)?;
-		temp.file.sync_all()?;
+		let temp = self.stage_legacy(&bytes)?;
 		fresh(
 			&result.charges.measured_at,
 			&result.charges.valid_until,
 			&db_clock(db).await?,
 			guard,
 		)?;
-		self.check_identity()?;
-		fs::rename(&self.pending, &self.output)?;
-		File::open(&self.parent)?.sync_all()?;
+		self.commit_legacy(&temp)?;
 		// A stalled fsync/rename cannot renew freshness. Consumers must check the
 		// exact validity window even if this post-publication check fails.
 		fresh(

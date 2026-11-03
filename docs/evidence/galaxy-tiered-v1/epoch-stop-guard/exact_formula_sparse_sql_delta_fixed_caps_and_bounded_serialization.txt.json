@@ -1,0 +1,18 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-galaxy-sync",
+    "--bin",
+    "galaxy-ledger",
+    "ledger::tests::exact_formula_sparse_sql_delta_fixed_caps_and_bounded_serialization",
+    "--",
+    "--exact",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "4cc27377da3d4c2b4b7ae5122b8596a4db73a2639443167c8e4f0e881cc3e251",
+  "raw_utf8": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s\n     Running unittests src/bin/galaxy-ledger.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy-sync/ffbcd24245c0e0fb/out/galaxy_ledger-ffbcd24245c0e0fb)\n\nrunning 1 test\ntest ledger::tests::exact_formula_sparse_sql_delta_fixed_caps_and_bounded_serialization ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s\n\n"
+}

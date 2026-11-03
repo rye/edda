@@ -1,0 +1,18 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-galaxy-sync",
+    "--test",
+    "tiered_directory_measurement",
+    "report_auth::tests::owned_report_authentication_refuses_paths_hash_types_bounds_and_changes",
+    "--",
+    "--exact",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "91c417bdbb9591b2051505ff44523b9e6b80a118341d637d691c78e22869b876",
+  "raw_utf8": "   Compiling edda-galaxy-sync v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-galaxy-sync)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.71s\n     Running tests/tiered_directory_measurement.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy-sync/4b4cda4a3dc94c57/out/tiered_directory_measurement-4b4cda4a3dc94c57)\n\nrunning 1 test\ntest report_auth::tests::owned_report_authentication_refuses_paths_hash_types_bounds_and_changes ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.03s\n\n"
+}

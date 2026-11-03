@@ -17,6 +17,8 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
 
 [dev-dependencies]
+edda-sources = { path = "../edda-sources" }
+libc = "0.2"
 tempfile = "3"
 edda-test-support = { path = "../edda-test-support" }
 tokio.workspace = true

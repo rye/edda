@@ -922,3 +922,6 @@ async fn directory_layouts_preserve_facts_and_measure_cost() -> Result<()> {
 async fn seen_persistence_control_measures_all_forks() -> Result<()> {
 	bounded(false).await
 }
+
+#[path = "physical_header_support.rs"]
+mod physical_header_support;

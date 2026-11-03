@@ -1,0 +1,18 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-galaxy-sync",
+    "--test",
+    "tiered_directory_measurement",
+    "report_auth::tests::retained_pin_and_header_limit_are_fixed_before_external_io",
+    "--",
+    "--exact",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "780d0f2088d7af1513218a093e5818fdd3a9067379a6a0feb408679665b4c351",
+  "raw_utf8": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s\n     Running tests/tiered_directory_measurement.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy-sync/4b4cda4a3dc94c57/out/tiered_directory_measurement-4b4cda4a3dc94c57)\n\nrunning 1 test\ntest report_auth::tests::retained_pin_and_header_limit_are_fixed_before_external_io ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s\n\n"
+}

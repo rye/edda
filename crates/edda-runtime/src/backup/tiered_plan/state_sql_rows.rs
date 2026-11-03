@@ -1,5 +1,6 @@
 //! Test-only descriptive traversal. No capture, sequence quiescence or physical authority.
 use super::state_catalog::inspect_catalog_and_privileges;
+use super::state_direct_settings::read_direct_settings;
 use super::state_ordered_rows::Framer;
 use super::state_projection::{MAX_COLUMNS, Projection};
 use super::state_read_budget::{Budget, ReadLimits};
@@ -41,7 +42,7 @@ async fn stamp(tx: &mut Transaction<'_, Postgres>, major: u32) -> Result<Stamp> 
 	if vx.len() != 1 || vx[0].is_empty() {
 		return Err("descriptive transaction refused");
 	}
-	let settings:Vec<(String,String)>=sqlx::query_as("SELECT name::pg_catalog.text,setting::pg_catalog.text FROM pg_catalog.pg_settings WHERE name IN ('transaction_isolation','transaction_read_only','search_path','session_replication_role','row_security','statement_timeout','lock_timeout','client_encoding','server_encoding','server_version_num','work_mem','hash_mem_multiplier','temp_file_limit','max_parallel_workers_per_gather','jit','log_min_messages','log_min_error_statement','log_error_verbosity') ORDER BY name COLLATE \"C\" LIMIT 19").fetch_all(&mut **tx).await.map_err(|e|match e {sqlx::Error::Database(ref d) if d.code().as_deref()==Some("42702")=>"descriptive settings ambiguous",sqlx::Error::Database(ref d) if d.code().as_deref()==Some("42703")=>"descriptive settings undefined column",sqlx::Error::Database(ref d)=>{eprintln!("settings diagnostic SQLSTATE: {}",d.code().as_deref().unwrap_or("none"));"descriptive settings SQL refused"},sqlx::Error::ColumnDecode{..}=>"descriptive settings decode refused",_=>"descriptive settings read refused"})?;
+	let settings = read_direct_settings(tx).await?;
 	let value = Stamp {
 		pid,
 		vxid: vx[0].clone(),

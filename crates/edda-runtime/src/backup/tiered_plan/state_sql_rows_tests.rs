@@ -35,7 +35,7 @@ async fn quiet(db: &mut PgConnection) -> TestResult {
 }
 async fn begin(db: &mut PgConnection) -> TestResult<Transaction<'_, Postgres>> {
 	let mut tx = db.begin().await?;
-	sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ,READ ONLY;SET LOCAL search_path=pg_catalog,public;SET LOCAL row_security=off;SET LOCAL statement_timeout='10s';SET LOCAL lock_timeout='2s';SET LOCAL work_mem='64kB';SET LOCAL hash_mem_multiplier=1;SET LOCAL temp_file_limit=0;SET LOCAL max_parallel_workers_per_gather=0;SET LOCAL jit=off").execute(&mut *tx).await?;
+	sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ,READ ONLY;SET LOCAL search_path=pg_catalog,public;SET LOCAL row_security=off;SET LOCAL statement_timeout='10s';SET LOCAL lock_timeout='2s';SET LOCAL work_mem='1MB';SET LOCAL hash_mem_multiplier=1;SET LOCAL temp_file_limit='8MB';SET LOCAL max_parallel_workers_per_gather=0;SET LOCAL jit=off").execute(&mut *tx).await?;
 	Ok(tx)
 }
 async fn setup(pg: &IsolatedPostgres) -> TestResult<(IsolatedDatabase, PgConnection)> {
@@ -100,7 +100,7 @@ async fn publish(db: &mut PgConnection, pg: &IsolatedPostgres, n: u64) -> TestRe
 		free_bytes: Some(100 * 1024 * 1024 * 1024),
 	};
 	let raw: serde_json::Value = serde_json::from_str(&format!(
-		r#"{{"id64":1,"name":"Generated","date":"{time}","coords":{{"x":0,"y":0,"z":0}},"population":{n},"bodies":[{{"bodyId":0,"name":"GeneratedStar","type":"Star","customDecimal":0.000007}}],"stations":[{{"id":101,"name":"GeneratedPort","market":{{"updateTime":"{time}","commodities":[{{"name":"gold","supply":{n}}}]}}}}]}}"#
+		r#"{{"id64":1,"name":"Generated","date":"{time}","coords":{{"x":0,"y":0,"z":0}},"population":{n},"bodies":[{{"bodyId":0,"name":"GeneratedStar","type":"Star","customDecimal":0.000007,"customObject":{{"nil":null,"precise":0.000007}}}}],"stations":[{{"id":101,"name":"GeneratedPort","market":{{"updateTime":"{time}","commodities":[{{"name":"gold","supply":{n}}}]}}}}]}}"#
 	))?;
 	assert!(serde_json::to_vec(&raw)?.len() < 2097152);
 	let input = tiered::spansh_record(&raw, contract::World::Live, None)?;
@@ -120,30 +120,85 @@ async fn publish(db: &mut PgConnection, pg: &IsolatedPostgres, n: u64) -> TestRe
 	let commerce =
 		markets::ingest_tx(&mut tx, &reports[0].pending_commerce, &now, &charges, None).await?;
 	let b = binding()?;
-	let a = contract::Accounting {
-		scanned_records: 2 * n,
-		selected_records: n,
-		outside_records: n,
-		duplicate_records: 2 * (n - 1),
-		index_committed_records: 2 * n,
-		details_committed_records: n,
-		unique_index_systems: 2,
-		unique_detail_systems: 1,
-		..Default::default()
+	let previous: Option<serde_json::Value> = sqlx::query_scalar(
+		"SELECT progress FROM edda_galaxy_v1.import_run WHERE binding_hash=decode($1,'hex')",
+	)
+	.bind(contract::semantic_hash(&b)?)
+	.fetch_optional(&mut *tx)
+	.await?;
+	let previous: ip::RunProgress = previous
+		.map(serde_json::from_value)
+		.transpose()?
+		.unwrap_or_default();
+	sqlx::query("INSERT INTO edda_galaxy_v1.import_run VALUES(decode($1,'hex'),$2,$3,0,false,false,false) ON CONFLICT(binding_hash) DO NOTHING").bind(contract::semantic_hash(&b)?).bind(serde_json::to_value(&b)?).bind(serde_json::to_value(&previous)?).execute(&mut *tx).await?;
+	assert_eq!(previous.accounting.scanned_records, 3 * (n - 1));
+	let witness = ip::DeferredWitness {
+		ordinal: 3 * n,
+		address: None,
+		raw_record_sha256: format!("{:x}", Sha256::digest(br#"{"fixture":"unlocated"}"#)),
+		index_reason: Some(ip::DeferralReason::Unlocated),
+		detail_reason: None,
 	};
-	tiered::source_outcomes::validate_committed(&a)?;
-	let mut counts = ip::MarketAccounting::default();
+	let mut accounting = previous.accounting;
+	for (offset, address, class, raw_hash) in [
+		(
+			1,
+			Some(input.directory.key.address),
+			ip::Classification::Selected,
+			contract::semantic_hash(&raw)?,
+		),
+		(
+			2,
+			Some(entry.key.address),
+			ip::Classification::Outside,
+			contract::semantic_hash(&extra)?,
+		),
+		(
+			3,
+			None,
+			ip::Classification::InvalidUnlocated,
+			witness.raw_record_sha256.clone(),
+		),
+	] {
+		let prior = if n == 1 || address.is_none() {
+			None
+		} else {
+			Some(ip::Seen {
+				first_ordinal: offset,
+				first_selected_ordinal: (offset == 1).then_some(1),
+				index_committed: true,
+				details_committed: offset == 1,
+			})
+		};
+		let outcome = ip::reconstruct(
+			3 * (n - 1) + offset,
+			address,
+			raw_hash,
+			class,
+			if offset == 3 { Some(&witness) } else { None },
+		)?;
+		accounting = ip::advance(&accounting, prior.as_ref(), &outcome)?.0;
+	}
+	tiered::source_outcomes::validate_committed(&accounting)?;
+	let mut counts = previous.markets;
 	for disposition in commerce.dispositions {
 		counts.record(disposition)?;
 	}
 	let progress = ip::RunProgress {
-		accounting: a,
+		accounting,
 		markets: counts,
 	};
-	// Atomic state fixture uses the compiled binding/accounting, not the private
-	// importer checkpoint API; this is not a source-engine/resume proof.
-	sqlx::query("INSERT INTO edda_galaxy_v1.import_run VALUES(decode($1,'hex'),$2,$3,$4,false,false,false) ON CONFLICT(binding_hash) DO UPDATE SET progress=EXCLUDED.progress,last_ordinal=EXCLUDED.last_ordinal").bind(contract::semantic_hash(&b)?).bind(serde_json::to_value(&b)?).bind(serde_json::to_value(progress)?).bind((2*n) as i64).execute(&mut *tx).await?;
-	sqlx::query("INSERT INTO edda_galaxy_v1.import_deferred VALUES(decode($1,'hex'),$2,NULL,decode(repeat('cd',32),'hex'),'unlocated',NULL) ON CONFLICT(binding_hash,ordinal) DO NOTHING").bind(contract::semantic_hash(&b)?).bind((2*n+1) as i64).execute(&mut *tx).await?;
+	// This is an atomic typed-storage/progress fixture, not the private importer
+	// engine. Every deferred witness is attributed and inside the checkpoint.
+	sqlx::query("INSERT INTO edda_galaxy_v1.import_deferred VALUES(decode($1,'hex'),$2,NULL,decode($3,'hex'),'unlocated',NULL)").bind(contract::semantic_hash(&b)?).bind(witness.ordinal as i64).bind(&witness.raw_record_sha256).execute(&mut *tx).await?;
+	let (witness_count,last_witness):(i64,i64)=sqlx::query_as("SELECT count(*),max(ordinal) FROM edda_galaxy_v1.import_deferred WHERE binding_hash=decode($1,'hex')").bind(contract::semantic_hash(&b)?).fetch_one(&mut *tx).await?;
+	ip::verify_rebuilt_accounting(
+		&progress.accounting,
+		&progress.accounting,
+		witness_count as u64,
+	)?;
+	assert!(last_witness as u64 <= progress.accounting.scanned_records);
+	sqlx::query("INSERT INTO edda_galaxy_v1.import_run VALUES(decode($1,'hex'),$2,$3,$4,false,false,false) ON CONFLICT(binding_hash) DO UPDATE SET progress=EXCLUDED.progress,last_ordinal=EXCLUDED.last_ordinal").bind(contract::semantic_hash(&b)?).bind(serde_json::to_value(&b)?).bind(serde_json::to_value(&progress)?).bind(progress.accounting.scanned_records as i64).execute(&mut *tx).await?;
 	tx.commit().await?;
 	assert_bounds(db).await?;
 	Ok(())
@@ -213,6 +268,37 @@ async fn snapshot_proof(pg: &IsolatedPostgres) -> TestResult {
 	println!("stage: initial publication");
 	publish(&mut owner, pg, 1).await?;
 	sqlx::raw_sql("INSERT INTO edda_galaxy_v1.import_seen VALUES(1,1,1,true,true);INSERT INTO edda_galaxy_v1.import_seen_lease VALUES(true,decode(repeat('ab',32),'hex'),'live');INSERT INTO edda_galaxy.entity(world,kind,key) VALUES('live','system','fixture'),('legacy','system','fixture'),('unknown','system','fixture')").execute(&mut owner).await?;
+	// Actual typed extension storage, observed through the shared borrowed decoder.
+	{
+		let mut tx = begin(&mut owner).await?;
+		let plan = Projection::new("edda_galaxy_v1.chunk").map_err(anyhow::Error::msg)?;
+		let row = plan
+			.next(&mut tx, None, limits().projection)
+			.await
+			.map_err(anyhow::Error::msg)?
+			.ok_or_else(|| anyhow::anyhow!("typed packed chunk absent"))?;
+		let cells = plan
+			.decode(&row, limits().projection)
+			.map_err(anyhow::Error::msg)?;
+		let at = plan
+			.table()
+			.columns
+			.iter()
+			.position(|c| c.name == "payload")
+			.unwrap();
+		let Cell::JsonbText(text) = cells[at] else {
+			anyhow::bail!("typed extension absent")
+		};
+		anyhow::ensure!(
+			text.contains("0.000007")
+				&& text.contains("source-json-v1")
+				&& text.contains("\\\"nil\\\":null"),
+			"typed extension representation mismatch"
+		);
+		tx.rollback().await?;
+	}
+	let unknown:bool=sqlx::query_scalar("SELECT base_observed_seconds IS NULL AND base_observed_nanos IS NULL AND base_original_timestamp IS NULL FROM edda_galaxy_v1.directory_evidence WHERE address='18446744073709551615'").fetch_one(&mut owner).await?;
+	assert!(unknown);
 	let before = invariant(&mut owner).await?;
 	println!("stage: old complete read");
 	let old = fetch(&mut owner, limits()).await?;
@@ -517,6 +603,14 @@ async fn limits_proof(pg: &IsolatedPostgres) -> TestResult {
 		assert!(as_reader(&mut owner).await?);
 	}
 	println!("stage: context refusals");
+	{
+		let mut tx = begin(&mut owner).await?;
+		sqlx::raw_sql("SET LOCAL work_mem='64kB';SET LOCAL temp_file_limit=0")
+			.execute(&mut *tx)
+			.await?;
+		assert!(read_descriptive_rows(&mut tx, limits()).await.is_err());
+		tx.rollback().await?;
+	}
 	for change in [
 		"SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
 		"SET TRANSACTION READ WRITE",
@@ -557,7 +651,7 @@ async fn limits_proof(pg: &IsolatedPostgres) -> TestResult {
 	// Stale SQLx handle with otherwise admitted session defaults is refused.
 	let mut stale = database.connect().await?;
 	quiet(&mut stale).await?;
-	sqlx::raw_sql("SET default_transaction_isolation='repeatable read';SET default_transaction_read_only=on;SET search_path=pg_catalog,public;SET row_security=off;SET statement_timeout='10s';SET lock_timeout='2s';SET work_mem='64kB';SET hash_mem_multiplier=1;SET temp_file_limit=0;SET max_parallel_workers_per_gather=0;SET jit=off").execute(&mut stale).await?;
+	sqlx::raw_sql("SET default_transaction_isolation='repeatable read';SET default_transaction_read_only=on;SET search_path=pg_catalog,public;SET row_security=off;SET statement_timeout='10s';SET lock_timeout='2s';SET work_mem='1MB';SET hash_mem_multiplier=1;SET temp_file_limit='8MB';SET max_parallel_workers_per_gather=0;SET jit=off").execute(&mut stale).await?;
 	let mut tx = stale.begin().await?;
 	sqlx::raw_sql("COMMIT").execute(&mut *tx).await?;
 	assert!(read_descriptive_rows(&mut tx, limits()).await.is_err());
@@ -590,14 +684,13 @@ async fn limits_proof(pg: &IsolatedPostgres) -> TestResult {
 	Ok(())
 }
 async fn monitored(snapshot: bool) -> TestResult {
-	let result=tokio::time::timeout(Duration::from_secs(240),async {
+	tokio::time::timeout(Duration::from_secs(240),async {
 		let mut pg=IsolatedPostgres::start().await?;let root=pg.root().to_path_buf();let (mut allocated,mut logical,mut samples)=(0u64,0u64,0u64);
 		let result={let watch=async {loop {let a=pg.allocated_footprint_bytes()?;let l=pg.footprint_bytes()?;allocated=allocated.max(a);logical=logical.max(l);samples+=1;anyhow::ensure!(a<=268435456&&l<=268435456,"S13 resource bound failed");tokio::time::sleep(Duration::from_millis(20)).await;}};
 		let proof=async {if snapshot {snapshot_proof(&pg).await}else{limits_proof(&pg).await}};
 		tokio::select!{r=proof=>r.map_err(|_|anyhow::anyhow!("S13 generated proof diagnostic; see last fixed stage")),r=watch=>r}};
 		let stopped=pg.stop().await;drop(pg);let cleaned=!root.exists();println!("{}",serde_json::json!({"resource":"S13","allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268435456,"cleanup_confirmed":cleaned,"limitations":"inode-deduplicated fixture scans; startup/synchronous transients unsampled; not absolute peak, RSS or quota"}));stopped?;anyhow::ensure!(cleaned&&samples>0,"S13 owned cleanup incomplete");result
-	}).await.map_err(|_|anyhow::anyhow!("S13 whole proof 240s timeout; stop, no resource retry"))?;
-	result
+	}).await.map_err(|_|anyhow::anyhow!("S13 whole proof 240s timeout; stop, no resource retry"))?
 }
 #[tokio::test]
 #[ignore = "S13 owned generated snapshot fixture only,256MiB/240s"]

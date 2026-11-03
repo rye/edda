@@ -6,6 +6,7 @@ use edda_galaxy_contract::{MARKET_BUDGET_BYTES, semantic_hash};
 use edda_journal_protocol::JournalRecord;
 use sha2::{Digest, Sha256};
 use std::mem::size_of;
+use storage_contract::{Extent, PreparedSlots, SlotStore};
 
 const MAX_ENTRIES: usize = 16_384;
 const MAX_SEGMENT_BYTES: usize = 16 * 1024 * 1024;
@@ -16,6 +17,8 @@ pub(super) fn fingerprint() -> anyhow::Result<String> {
 		keys::fingerprint()?,
 		edda_commander::PROCESSED_READ_CONTRACT,
 		include_str!("market_context_index.rs"),
+		include_str!("market_context_slots.rs"),
+		include_str!("market_context_slot_store.rs"),
 		include_str!("../../../crates/edda-commander/src/processed_read.rs"),
 		include_str!("../../../crates/edda-commander/src/processed_read_work.rs"),
 		include_str!("../../../crates/edda-commander/src/online.rs"),
@@ -80,7 +83,7 @@ impl Pattern {
 	}
 }
 #[derive(Clone, Copy)]
-struct Slot {
+pub(crate) struct Slot {
 	sequence: u64,
 	event_id: [u8; 32],
 	segment_start: Option<u64>,
@@ -178,9 +181,9 @@ fn slot(record: &JournalRecord, segment_start: Option<u64>) -> Result<Option<Slo
 	}))
 }
 
-pub(super) struct ContextIndex<'scope> {
+pub(super) struct ContextIndex<'scope, S: SlotStore = Vec<Slot>> {
 	scope: &'scope ProcessedReadFence,
-	slots: Vec<Slot>,
+	slots: S,
 	through: u64,
 	segment: Segment,
 	invalid: Option<Incomplete>,
@@ -221,8 +224,43 @@ impl<'scope> ContextIndex<'scope> {
 			max_entries,
 		})
 	}
+}
+#[cfg(unix)]
+impl<'scope> ContextIndex<'scope, mapped_slots::MappedSlots> {
+	fn new_mapped(
+		scope: &'scope ProcessedReadFence,
+		max_entries: usize,
+		logical_byte_limit: usize,
+		mapping_limit: usize,
+	) -> Result<Self> {
+		let bytes = max_entries
+			.checked_mul(size_of::<Slot>())
+			.and_then(|n| n.checked_add(size_of::<Self>()))
+			.ok_or(Incomplete::Capacity)?;
+		if !(1..=MAX_ENTRIES).contains(&max_entries)
+			|| logical_byte_limit as u64 > MARKET_BUDGET_BYTES
+			|| bytes > logical_byte_limit
+		{
+			return Err(Incomplete::Capacity);
+		}
+		let slots = mapped_slots::MappedSlots::new(max_entries, mapping_limit)
+			.map_err(|_| Incomplete::Capacity)?;
+		Ok(Self {
+			scope,
+			slots,
+			through: 0,
+			segment: Segment::default(),
+			invalid: None,
+			max_entries,
+		})
+	}
+}
+impl<S: SlotStore> ContextIndex<'_, S> {
 	pub(super) fn logical_retained_bytes(&self) -> usize {
 		size_of::<Self>() + self.slots.capacity() * size_of::<Slot>()
+	}
+	fn storage_extent(&self) -> Extent {
+		self.slots.extent()
 	}
 	pub(super) fn through(&self) -> u64 {
 		self.through
@@ -238,15 +276,15 @@ impl<'scope> ContextIndex<'scope> {
 		if page.after() != self.through {
 			return Err(Incomplete::PageOrder);
 		}
-		// First pass validates and admits the whole page without changing cursor,
-		// slots or segment. Second pass publishes synchronously, with no await.
+		// Stage and admit the whole checked page without changing retained state.
+		// One sealed append then publishes cursor/segment without source re-parsing.
 		let prepared = (|| {
 			if page.records().len() > 256 {
 				return Err(Incomplete::MalformedPage);
 			}
 			let mut cursor = self.through;
 			let mut segment = self.segment;
-			let mut added = 0;
+			let mut stage = PreparedSlots::new();
 			let mut bytes = 0usize;
 			for stored in page.records() {
 				let record = &stored.record;
@@ -260,29 +298,31 @@ impl<'scope> ContextIndex<'scope> {
 					return Err(Incomplete::MalformedPage);
 				}
 				cursor = record.sequence;
-				if slot(record, segment.advance(record)?)?.is_some() {
-					added += 1;
+				if let Some(value) = slot(record, segment.advance(record)?)? {
+					stage.push(value).map_err(|_| Incomplete::Capacity)?;
 				}
 			}
-			if self.slots.len() + added > self.max_entries {
+			if self
+				.slots
+				.initialized()
+				.len()
+				.checked_add(stage.as_slice().len())
+				.is_none_or(|n| n > self.max_entries)
+			{
 				return Err(Incomplete::Capacity);
 			}
-			Ok((cursor, segment))
+			Ok((cursor, segment, stage))
 		})();
-		let (cursor, final_segment) = match prepared {
+		let (cursor, final_segment, stage) = match prepared {
 			Ok(value) => value,
 			Err(e) => {
 				self.invalid = Some(e);
 				return Err(e);
 			}
 		};
-		let mut segment = self.segment;
-		for stored in page.records() {
-			// Immutable inputs and deterministic conversion were fully admitted.
-			let start = segment.advance(&stored.record).expect("admitted segment");
-			if let Some(slot) = slot(&stored.record, start).expect("admitted slot") {
-				self.slots.push(slot);
-			}
+		if self.slots.append(stage.as_slice()).is_err() {
+			self.invalid = Some(Incomplete::Capacity);
+			return Err(Incomplete::Capacity);
 		}
 		self.segment = final_segment;
 		self.through = cursor;
@@ -325,15 +365,14 @@ impl<'scope> ContextIndex<'scope> {
 		if fence.processed_through() > self.through {
 			return Err(Incomplete::Building);
 		}
-		let end = self
-			.slots
-			.partition_point(|s| s.sequence <= fence.processed_through());
+		let slots = self.slots.initialized();
+		let end = slots.partition_point(|s| s.sequence <= fence.processed_through());
 		if end > max_examined {
 			return Err(Incomplete::WorkLimit);
 		}
 		let query = Pattern::exact(key)?;
 		let mut matches = 0usize;
-		for slot in &self.slots[..end] {
+		for slot in &slots[..end] {
 			if slot.pattern.matches(query) {
 				if slot.uncertain {
 					return Err(Incomplete::UncertainMatch);
@@ -349,7 +388,7 @@ impl<'scope> ContextIndex<'scope> {
 		}
 		Ok(Enumeration {
 			fence,
-			slots: &self.slots[..end],
+			slots: &slots[..end],
 			query,
 		})
 	}
@@ -389,4 +428,7 @@ mod tests;
 
 #[cfg(unix)]
 #[path = "market_context_slots.rs"]
-mod mapped_slots;
+pub(crate) mod mapped_slots;
+
+#[path = "market_context_slot_store.rs"]
+pub(crate) mod storage_contract;

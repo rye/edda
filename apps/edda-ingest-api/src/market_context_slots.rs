@@ -1,5 +1,6 @@
 //! Test-only slot-storage component, not context allocation admission.
 //! The existing ContextIndex still uses its reviewed Vec backing store.
+use super::storage_contract::{AppendFailure, Extent, SlotStore, sealed};
 use super::{MAX_ENTRIES, Slot};
 use std::{
 	marker::PhantomData,
@@ -9,7 +10,7 @@ use std::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Failure {
+pub(crate) enum Failure {
 	Geometry,
 	Capacity,
 	MappingUnavailable,
@@ -53,7 +54,7 @@ impl Geometry {
 /// One private anonymous mapping, no allocator fallback or growth. Only Slot is
 /// accepted: it is Copy and has no nested ownership. No generic allocation API,
 /// raw-pointer export, serialized handle, reset or reservation-refund operation.
-struct MappedSlots {
+pub(crate) struct MappedSlots {
 	base: NonNull<Slot>,
 	geometry: Geometry,
 	initialized: usize,
@@ -62,7 +63,7 @@ struct MappedSlots {
 	_owner_thread: PhantomData<Rc<()>>,
 }
 impl MappedSlots {
-	fn new(capacity: usize, mapping_limit: usize) -> Result<Self> {
+	pub(crate) fn new(capacity: usize, mapping_limit: usize) -> Result<Self> {
 		// SAFETY: sysconf takes this constant selector and no borrowed pointers.
 		let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
 		let page = usize::try_from(page).map_err(|_| Failure::Geometry)?;
@@ -145,3 +146,22 @@ impl Drop for MappedSlots {
 #[cfg(test)]
 #[path = "market_context_slots_tests.rs"]
 mod tests;
+
+impl sealed::Sealed for MappedSlots {}
+impl SlotStore for MappedSlots {
+	fn initialized(&self) -> &[Slot] {
+		self.as_slice()
+	}
+	fn capacity(&self) -> usize {
+		self.geometry.capacity
+	}
+	fn append(&mut self, slots: &[Slot]) -> std::result::Result<(), AppendFailure> {
+		// The reviewed inherent method admits the entire slice before typed writes.
+		MappedSlots::append(self, slots).map_err(|_| AppendFailure::Capacity)
+	}
+	fn extent(&self) -> Extent {
+		Extent::MappedSpan {
+			bytes: self.mapping_bytes(),
+		}
+	}
+}

@@ -1,0 +1,18 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-ingest-api",
+    "--lib",
+    "market_context_index::mapped_slots::storage_contract::tests::both_sealed_stores_share_atomic_append_without_conflating_extents",
+    "--",
+    "--exact",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "ed5f4d76ddb564e01cfc7b67f7e70aeb42ab6cf28abf038d78276bdfe0c1f259",
+  "raw_utf8": "   Compiling edda-ingest-api v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-ingest-api)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.92s\n     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-ingest-api/b9e39bcbc0dba51f/out/edda_ingest_api-b9e39bcbc0dba51f)\n\nrunning 1 test\ntest market_context_index::mapped_slots::storage_contract::tests::both_sealed_stores_share_atomic_append_without_conflating_extents ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 84 filtered out; finished in 0.00s\n\n"
+}

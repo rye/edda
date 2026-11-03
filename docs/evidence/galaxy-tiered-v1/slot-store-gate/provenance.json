@@ -1,0 +1,92 @@
+{
+  "parent_before_new_worker_integration": "3bac3899ee703bd3e094794b7cd743f88be606ea",
+  "scope": "Compiled test-only sealed storage/page-staging contract, not actual ContextIndex adaptation or whole-profile admission. S11b result packet is separate and remains exactly65500B.",
+  "sources": {
+    "apps/edda-ingest-api/src/market_context_slots.rs": "e6c0aba906cfdcc51c87a71742bc6ba1c4a36d1b6ed3b648da757fd083b152af",
+    "apps/edda-ingest-api/src/market_context_slot_store.rs": "75404661a2f3b98830ecfb3ff6194f1db093d413eb85987dede9e0e543c1693a",
+    "apps/edda-ingest-api/src/market_context_slot_store_tests.rs": "4b4a6b0f119e6226bf9c3164f8e9d03459d2b851c1e3a1f08ab1ce6b1f4cbc50",
+    "apps/edda-ingest-api/MARKET-CONTEXT-SLOT-ADAPTER.md": "027351e5b92960760520e85b303309c19c67f311898cec0b0580f6e4d529b86d"
+  },
+  "logs": {
+    "docs/evidence/galaxy-tiered-v1/slot-store-gate/first-0.txt.json": {
+      "wrapper_sha256": "ea83e938242940af05e9a5ea243cbcaf4e8f41fedfaa13266fd3afbd0b45cfaf",
+      "raw_sha256": "ed5f4d76ddb564e01cfc7b67f7e70aeb42ab6cf28abf038d78276bdfe0c1f259"
+    },
+    "docs/evidence/galaxy-tiered-v1/slot-store-gate/first-1.txt.json": {
+      "wrapper_sha256": "6ae98580b0ae591c51aacacff9a01d1bb6718024cd9dcdfd07516e2d4ffa066c",
+      "raw_sha256": "bf3facb3f5b5cfa7b8b4d897cdd5cfcf26281f1eb1adfca7f84e8c598a5da3e8"
+    },
+    "docs/evidence/galaxy-tiered-v1/slot-store-gate/first-2.txt.json": {
+      "wrapper_sha256": "d8f377d00c24f0bb07e84e749c1c297c8d1d0936053e4ce616323993dd876acc",
+      "raw_sha256": "f87bd05de6b6fedb2599fd2e2c1618ed4e4406464e01369e01213a68d07b4dd5"
+    },
+    "docs/evidence/galaxy-tiered-v1/slot-store-gate/first-3.txt.json": {
+      "wrapper_sha256": "5ec9ad3501398429ee5ffa5e48f763f671f34f993ac666449e8a0bcd8ab4c4de",
+      "raw_sha256": "6b0dba37460c744fa399aa7cc3172dc1057d59c173fb891349b0ff412a614f8a"
+    },
+    "docs/evidence/galaxy-tiered-v1/slot-store-gate/first-4.txt.json": {
+      "wrapper_sha256": "79722695bdf97d00227602509e9b0f5080c68732cdfcb0793c7cc02f27ec3a4c",
+      "raw_sha256": "89dadc75d9b8dfd3c5a3b2c2ff284820ee60dc8bcf8defee064101b413d80730"
+    },
+    "docs/evidence/galaxy-tiered-v1/slot-store-gate/first-5.txt.json": {
+      "wrapper_sha256": "7dbdc23bc202286a0a02aebc2037d3ca98e5ece82a941466e3dce06e2ce27b77",
+      "raw_sha256": "6e8cfb7d8fca0d43bb5c07e49c80e2557fa0140838143058cb4d947a17576004"
+    }
+  },
+  "unchanged": {
+    "reference_manifest": "docs/evidence/galaxy-tiered-v1/prepaid-seed/provenance.json",
+    "reference_sha256": "cd4fd3add1b58e85ccaf97a7c7ff7fb21515049aa2e782c9e9368b768901ea11",
+    "memberships_matching": 54,
+    "existing_index_exception": "R43 mapped child only; same complete index source as parent. Removing declaration reproduces 8de10b08cad0e0bd1e0671d6ed910db6f2adf33cb2438d4ea6a7478cb6ce18c6",
+    "additional_parent_identical": {
+      "apps/edda-ingest-api/src/lib.rs": "13715932dcb3934ffbbfa6d755a3f68c7eff54ae28f4a91adf944148259b2de6",
+      "apps/edda-ingest-api/src/market_context_index.rs": "c53b33ec34f03e22dd06cebf0fb60748961ab041b490cf46b04757b3dd773c6f",
+      "apps/edda-ingest-api/src/market_context_agreement.rs": "0d4fab1eab4c26b50b4defcd5a7f7e2153a178d98c396819f2cd07790145a96e",
+      "apps/edda-ingest-api/src/market_context_work.rs": "9672a2e0fce976503b7840fdb3aec9ab168886472568e8de328b276355f0a3c8",
+      "apps/edda-galaxy-sync/src/ledger.rs": "a34d1c8a0738a4b6b2486e5d62825a530618aadc8cc0070cd3180954c06c1d65"
+    },
+    "mapped_component_reconstruction": "Remove only new trailing storage_contract child declaration; complete R43/R44 mapped component bytes reconstruct.",
+    "mapped_component_parent_sha256": "602c3f46e2c1b2206744e838a037d3c6b0263245ee2007c0d599fee97d62b50d"
+  },
+  "binaries": {
+    "api": {
+      "path": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/edda_ingest_api-b9e39bcbc0dba51f-7862610ce1aafdcc2f76abb86b4647f84188cb9248b169619ccb87d2f6a2135d",
+      "sha256": "7862610ce1aafdcc2f76abb86b4647f84188cb9248b169619ccb87d2f6a2135d"
+    },
+    "s11b_worker_copy": {
+      "path": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/edda-galaxy-ef2b0c2ea2389cd3359619ac58d258af6e657c3cac53415ab3ded62b83b54588",
+      "sha256": "ef2b0c2ea2389cd3359619ac58d258af6e657c3cac53415ab3ded62b83b54588"
+    }
+  },
+  "build_environment": {
+    "CARGO_TARGET_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/target",
+    "CARGO_BUILD_BUILD_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/build",
+    "offline": true
+  },
+  "results": {
+    "exact_tests": 5,
+    "new_controls": 2,
+    "prior_mapping_controls": 3,
+    "default_heap_Send_Sync": true,
+    "clippy": "PASS API lib/tests with ONLY prior collapsible_if/drain_collect exceptions; no new suppression.",
+    "fmt_diff": "PASS; no PG/read payload/server/resource-slot use."
+  },
+  "resources": {
+    "mapping_limit_per_test_owner": 1048576,
+    "maximum_coexisting_mapping_owners": 2,
+    "stage_slots": 256,
+    "stage_size": "asserted<1MiB; logical stack metadata only, not physically charged",
+    "pg_fixtures": 0,
+    "gate_bound": 24576,
+    "worker_bound": 40960
+  },
+  "limitations": [
+    "Extent data distinguishes logical heap values from full requested mapped span; neither is whole physical coverage, RSS/quota or refund authority.",
+    "PreparedSlots holds no fence, cursor or authority certification. All validation must precede future whole-store append; index still Vec today.",
+    "Fixed staging/index metadata remains external to mapped C; other decoder/SQLx/fence/channel/reply/allocator/kernel/retired costs remain unknown.",
+    "P11 optional constructors and generic integration remain worker-owned internal implementation after exact gate review; default signatures/Send+Sync and all authority/uncertainty/error behavior must remain.",
+    "No code changes in raw ports/production actor/grants/SQL/schema or dump/retained/migration inputs. Future narrow test-only visibility changes are explicitly bounded in the brief.",
+    "Source and copied-executable identity gathered after recorded commands, not independent compiler-to-SHA attestation. No behavioral red claim.",
+    "S11b archive results were hash/partition replayed separately, not rerun by lead; preserve the original unindexed actual failure."
+  ]
+}

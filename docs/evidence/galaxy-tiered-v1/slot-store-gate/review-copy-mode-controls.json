@@ -1,0 +1,47 @@
+{
+  "scope": "Lead execution only after R45 permission limitation; not independent reviewer execution. No PG, actual report or source payload.",
+  "binary": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/edda-galaxy-ef2b0c2ea2389cd3359619ac58d258af6e657c3cac53415ab3ded62b83b54588",
+  "sha256": "ef2b0c2ea2389cd3359619ac58d258af6e657c3cac53415ab3ded62b83b54588",
+  "old_mode": "0o644",
+  "new_mode": "0o700",
+  "only_owned_single_link_copy_modified": true,
+  "reviewer_execution": "R45 executed5API, no3Galaxy; first attempt Permission denied; permissions unchanged by reviewer.",
+  "records": [
+    {
+      "command": [
+        "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/edda-galaxy-ef2b0c2ea2389cd3359619ac58d258af6e657c3cac53415ab3ded62b83b54588",
+        "tiered::storage::import_storage_tests::physical_cost_tests::physical_lookup_plan_tests::plan_output_omits_parameter_expressions_and_bounds_traversal",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "exit_code": 0,
+      "raw_sha256": "9b2e75539effec6507656b8340ced6371a546375e4b4d691b87068cffb199768",
+      "raw_utf8": "\nrunning 1 test\ntest tiered::storage::import_storage_tests::physical_cost_tests::physical_lookup_plan_tests::plan_output_omits_parameter_expressions_and_bounds_traversal ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 89 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "command": [
+        "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/edda-galaxy-ef2b0c2ea2389cd3359619ac58d258af6e657c3cac53415ab3ded62b83b54588",
+        "tiered::storage::import_storage_tests::physical_cost_tests::physical_header_support::report_auth::tests::owned_report_authentication_refuses_paths_hash_types_bounds_and_changes",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "exit_code": 0,
+      "raw_sha256": "3d352ba327e1dc8c256de9cb5b6f6893495c6d9c0fe6e86a9e5ec6376ab3962c",
+      "raw_utf8": "\nrunning 1 test\ntest tiered::storage::import_storage_tests::physical_cost_tests::physical_header_support::report_auth::tests::owned_report_authentication_refuses_paths_hash_types_bounds_and_changes ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 89 filtered out; finished in 0.03s\n\n"
+    },
+    {
+      "command": [
+        "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/edda-galaxy-ef2b0c2ea2389cd3359619ac58d258af6e657c3cac53415ab3ded62b83b54588",
+        "tiered::storage::import_storage_tests::physical_cost_tests::physical_header_support::report_auth::tests::retained_pin_and_header_limit_are_fixed_before_external_io",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "exit_code": 0,
+      "raw_sha256": "03c2d9a491938679883ffbe0ca1267b32dfd2e30fa8d8ba9f53b256eddf21b98",
+      "raw_utf8": "\nrunning 1 test\ntest tiered::storage::import_storage_tests::physical_cost_tests::physical_header_support::report_auth::tests::retained_pin_and_header_limit_are_fixed_before_external_io ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 89 filtered out; finished in 0.00s\n\n"
+    }
+  ]
+}

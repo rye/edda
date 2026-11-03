@@ -359,3 +359,6 @@ async fn generated_headers_compare_directory_layouts() -> Result<()> {
 async fn authenticated_headers_compare_directory_layouts() -> Result<()> {
 	run(true).await
 }
+
+#[path = "physical_header_bridge_tests.rs"]
+mod indexed_bridge;

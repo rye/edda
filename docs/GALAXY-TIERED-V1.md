@@ -2108,3 +2108,159 @@ all S10 functions remain unchanged after child wiring removal. New gate<=8KiB an
 new worker<=12KiB keep ALL S11 attempts within the original64KiB combined allowance.
 No real source/report was opened by the lead's generated plan work. Physical
 adoption, population capacity, normalization and live approval remain OPEN.
+
+R44 scoped PASS at 3bac3899ee703bd3e094794b7cd743f88be606ea released one existing
+S worker for the separately labelled S11b variant. Reviewer independently executed
+all three authorized exact pure tests and verified source/log/hash reconstruction,
+helper/index charging and the cumulative evidence allowance. It did not rerun SQL,
+build, Clippy, actual measurement or protected payload reads. The original timeout
+stage/cause remains unestablished. Production adoption and capacity remain open.
+
+S11b worker commit d80d44e9003a355c4b2d2ceee9e9c00777017795 is preserved as lead
+cherry-pick50eaa17; its sole reported child wiring is integrated. Both exact proofs
+passed once, with explicit cleanup and fixture-slot release. Lead verified the
+bounded XZ archive, each file/log/source hash, original S11 body reconstruction,
+complete model/prefix counts, equal semantic/query digests, all physical fork/object
+partitions and active subsets. Both added indexes are present even in the empty
+frame. The raw XZ transport is a disclosed change from preferred gzip-base64;
+all original logs remain losslessly verifiable and the cumulative packet stays
+within its original allowance. No new measurement artifact or repeated actual run
+is added by integration. Detailed observations remain in the bounded worker packet;
+independent result review is due. This accepts no population fit or physical layout.
+
+Lead also compiled the next test-only sealed slot-store/staging contract in
+[MARKET-CONTEXT-SLOT-ADAPTER.md](../apps/edda-ingest-api/MARKET-CONTEXT-SLOT-ADAPTER.md).
+Heap value capacity and requested mapped span use distinct typed extent variants.
+One fixed 256-slot MaybeUninit stage is typed-initialized before publication, with
+whole append admission and no partial store mutation. Two exact adapter controls
+and three prior mapping controls pass, including default ContextIndex Send+Sync.
+API Clippy passes with only its two prior exceptions. The existing index still
+uses Vec and no physical-profile or production authority is created. Stage/metadata
+and external allocations remain outside mapping C. This compiled interface and
+bounded checked-page integration assignment require review before a dependent
+worker; raw/authority/agreement/work kernels remain unchanged.
+
+R45 scoped PASS at eff667894b6e7221e1d3a2fe3eafa06b4dd8d448 accepts the retained
+S11b observations and releases the bounded P11 test-only slot adapter. Five API
+controls ran independently; three Galaxy controls did not run because the copied
+executable had mode 0644. Lead subsequently verified ownership/hash/single-link
+identity, changed only that owned copy's mode, and ran those three exact pure
+controls successfully. This is lead execution, not reviewer execution.
+
+P11 identified that the sealed heap contract was nested in a Unix-only module.
+The focused portable-boundary correction moves it to an index sibling and keeps
+mapped implementations Unix-gated. Six exact component tests, a host import-only
+harness and focused Clippy pass; no PostgreSQL or report read was performed for
+this correction. See [correction provenance](evidence/galaxy-tiered-v1/portable-slot-boundary/provenance.json).
+P11 preliminary owned SQL proofs passed, but final source-bound reruns and
+independent integrated review remain pending. Full profile/reservation support,
+production adoption, capacity and lifecycle gates remain open.
+
+The backup component/order seed is now compiled behind cfg(test) in runtime.
+It fixes galaxyformat2 versus runtimeformat6 SQL partitions, common snapshot
+arguments, empty-rebuild scratch data exclusions, separately attributable market
+archives and one six-section restore order. Galaxy SQL producers enforce no-owner
+and no-ACL on restore as well as dump; dump no-owner alone is ignored for custom
+archives. The order guard withholds COMMIT on producer/sink/order/constraint failure
+or abort, but its completion assertions are not verified executor capabilities.
+Three exact pure controls and strict runtime lib/tests Clippy pass. Existing
+production backup reconstructs exactly after removing the test-module declaration.
+See [compiled component boundary](../crates/edda-runtime/TIERED-BACKUP-COMPONENTS.md)
+and [seed provenance](evidence/galaxy-tiered-v1/backup-component-seed/provenance.json).
+No bundle, tool subprocess, PG fixture or private/source/report read was performed.
+The manifest, role inventory, fresh reservation, exclusions, TOC/SQL acknowledgement
+and quarantine/publication contracts remain pending; no backup worker or operation
+is released by this seed. Independent seed review remains pending.
+
+P11 worker82b179e070f3046144b0d4314e2edf9e5bc671d7 is preserved as lead2f43b16.
+The exact retained child wiring is now applied. The index has a heap-default generic
+sealed store and whole-page typed staging before one append/cursor publication;
+mapped mode remains Unix-only and owner-thread-bound. Both component files
+reconstruct correction837d3f9 after removing only allowed visibility changes.
+All source/retained/raw/migration hashes and every worker raw-log hash verified.
+Lead reran nine exact pure controls and focused API Clippy with only the two prior
+exceptions; all passed. Lead did not rerun PostgreSQL. The worker's two final
+corrected-source selections passed in1.04s/1.17s with sampled allocated peaks
+41,107,456/41,119,744 bytes and cleanup confirmed. These are sampled observations,
+not quotas or absolute peaks. See [integrated provenance](evidence/galaxy-tiered-v1/p11-integrated/provenance.json).
+Independent integrated review is pending. No R39/R40 mapped consumer, operational
+reservation, whole-profile support, normalization or capacity acceptance follows.
+
+R46 independently reviewed exact3d49073e023b54e944132d3c14c71b40d8e17095:
+A scoped PASS for the integrated P11 test-only adapter/portable common boundary;
+B scoped PASS for the test-only backup component/order seed. No P1/P2 found.
+It independently ran all twelve permitted exact prebuilt pure tests (nine API,
+three runtime); all passed, with binary hashes checked before/after each run.
+It verified ancestry, protected20/12/8/6 groups, worker/source/log/wiring hashes,
+complete component reconstruction and unchanged production backup. It ran no build,
+Clippy, formatting, PostgreSQL, services, reports or protected payload reads.
+Executable identity is not independent compiler-to-frozen-SHA attestation.
+P11 evidence57,459/65,536B, worker30,393/40,960B, gate21,643/24,576B;
+backup seed9,824B and unchanged S11 measurement65,500/65,536B all verify.
+The Galaxy mode-fix controls remain lead execution, not R45 execution. Neither
+PASS establishes non-Unix compilation, physical/profile/reservation support,
+a backup executor/snapshot/SQL acknowledgement protocol, adoption or full V1.
+The next backup manifest/inventory contract remains lead-owned and unimplemented.
+
+A strict, test-only SQL-component manifest section now complements the R46 order
+seed. It admits <=64KiB before JSON parsing and fixes two ordered components,
+profile/path/scope/category, declared archive SHA/length, original snapshot argument,
+source description, tool major and empty-rebuild scratch behavior. Duplicate/
+unknown/missing fields, partial/extra components, substitutions, overflow and
+logical transfer-limit excess refuse. Six exact pure controls (three new, three
+unchanged order/profile controls) and strict runtime Clippy/fmt/diff pass.
+The parent plan reconstructs exactly after removing only serde derives/imports
+and the new test child; production backup is unchanged. Combined backup seed+
+section evidence16,604B remains below32KiB. See [component-section provenance](evidence/galaxy-tiered-v1/backup-component-manifest/provenance.json).
+This descriptive section creates no verified endpoint/file/snapshot, allocation
+reservation or complete backup manifest. Migration/state/role/private inventories,
+freshness/exclusions, TOC/SQL acknowledgements and quarantine/publication remain
+mandatory future contracts. Independent component-section review is pending;
+no backup worker or operational format2/6 path is released.
+
+R47 scoped PASS at64e13281673de92f325ac92bd84998ec78ff374c closes review of the
+strict test-only SQL-component manifest section only; no P1/P2 found. Reviewer
+independently ran all six authorized exact prebuilt tests, one per invocation,
+with binary hashes checked before/after: six PASS. It verified parent/R46/anchors,
+strict parsing and matching rules, full parent-plan reconstruction, unchanged
+production backup/tools/files/roles, protected20/12/8/6+8 and P11 identities, and
+all20 raw-log hashes within16,604B evidence. Clippy/fmt/build are inspected evidence;
+compiler-to-frozen-SHA correspondence remains unattested. Clean before/after,
+no edits/builds/PG/services/protected reads. Full manifest/state/role/private
+inventories, snapshot/file authentication, reservation/physical envelope,
+executor/quarantine/restore/capacity/full V1 remain OPEN. No operational release.
+
+S12 read-only intake at47f8671 identified26durabletables,2UNLOGGEDscratch definitions
+and source_descriptor_id_seq. The lead's closed schema41 registry now records all
+171storedcolumns/kinds/nullability/PKs across28tables; a source-only Python check
+agrees with named0036/0039–41DDL. This is not live catalog or full schema acceptance.
+The compiled whole-row framing kernel checks all cells/row bytes before hashing,
+preserves finite IEEE bits/UTF-8/bytea/JSONB text/NULL/timestamp micros/logical cube
+bounds, and domain-binds registry/table/footer counts. Six Python reference vectors
+match, including zero rows and signed zero. Five exact pure controls plus strict
+runtime Clippy/fmt/diff pass after retained fixture-lifetime/byte-spelling diagnostics.
+No PostgreSQL, tools, report/source/private payload or operational capture ran.
+See [state framing gate](../crates/edda-runtime/TIERED-BACKUP-STATE-INVENTORY.md)
+and [bounded provenance](evidence/galaxy-tiered-v1/state-registry-gate/provenance.json).
+Independent review must pass before releasing one existing S worker for ONLY the
+bounded pure ordered-row owner and descriptive state-section implementation.
+No SQL capture/audit bridge or full manifest/backup operation is released. Exported
+snapshots do not freeze sequence state; allocation quiescence and fresh-target
+sequence/restore rollback/quarantine proofs remain explicit future requirements.
+All migration/source/retained/raw/runtime authorities are unchanged. Physical
+reservation/freshness/exclusions, real typed catalog/extraction/server-work bounds,
+roles/private inventories, full executor/restore/capacity/activation remain OPEN.
+
+R48 scoped Gate PASS atb0866e833478df838ea850a60caa282ce3b8ca91 releases ONE existing
+S worker under the frozen PURE state framing assignment only. No P1/P2 found.
+Reviewer independently ran all five permitted exact prebuilt tests, each passing
+with binary hashes checked before/after, and reconstructed the registry hash/six
+vectors plus28table/171column source-DDL agreement in memory. It verified the
+sequence association, protected20/12/8/6+8 and P11 identities, full parent-plan
+reconstruction, unchanged production backup, and16,849B evidence/failed/accepted
+logs. Clean before/after; no edits/artifacts/builds/Cargo/Clippy/fmt/SQL/PG/services/
+payload reads. Clippy/fmt remain inspected evidence; compiler-to-SHA correspondence
+unattested. The existing S worker may implement only the pure ordered-row owner
+and descriptive state section with frozen shared bodies, exact tests and bounded
+evidence. SQL capture/audit bridge, physical reservation, full inventories,
+sequence quiescence, executor/quarantine/restore, capacity/cutover/full V1 stay OPEN.

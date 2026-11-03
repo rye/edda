@@ -2403,3 +2403,27 @@ protocol/client allocation, RSS/quota/reservation allowance. Whole-table cumulat
 limits/deadline/EOF, actual-writer snapshot proofs, sequence quiescence, remaining
 role/private/manifest, physical owner/fresh audit/reservation/exclusions, executor/
 ack/quarantine/coherent restore/capacity/cutover/full V1 remain OPEN.
+
+R52 found a concrete P2 at0b3992ba65ff42362e58871b98c6b48fe1d9365e: the new
+projection SQL and decoder counted a NULL frame as1byte, while the unchanged frozen
+Framer always writes tag+u64 length=9bytes. The mandatory Framer prevented oversized
+publication, but SQL exact-frame metadata/admission was wrong. The reviewed sample
+could be admitted as47bytes under48 while its real frame is71; DataRow84does not
+mask it. R52 independently ran4authorized pure controls and verified source/evidence/
+protection hashes; SQL/Clippy were inspected only. The projection gate is BLOCKED
+pending correction review; no extraction/backup worker was released.
+
+The narrow correction now uses9+payload in both SQL and checked decoder arithmetic;
+the original frame/kernel/authority/registry sources stay unchanged. The identical
+new regression failed against parent runtime in0.64s with the exact admission
+disagreement, then passed corrected source in0.85s. Both owned clusters explicitly
+confirmed cleanup. Red/green source/test/binary identities and lossless logs are
+retained; no independent compiler-to-source attestation is claimed. Limits48/70
+refuse with all raw projections NULL,71/72 admit exact71byte frames, and all26
+durable layouts now directly compare SQL metadata to frozen Framer byte counts.
+Four exact pure controls and strict runtime Clippy/fmt/diff pass. Correction packet
+11,365B plus original10,762B totals22,127B. See [R52 correction provenance](evidence/galaxy-tiered-v1/state-projection-r52/provenance.json).
+Independent re-review remains pending. Whole-table cumulative/work/EOF/deadline,
+actual-writer snapshot proofs, sequence quiescence, server/client physical envelope,
+remaining inventories/manifest, physical owner/reservation/fresh audit/exclusions,
+executor/ack/quarantine/coherent restore/capacity/cutover/full V1 remain OPEN.

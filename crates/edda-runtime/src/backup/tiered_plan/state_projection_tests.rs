@@ -189,6 +189,68 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 	let mut db = database.connect().await?;
 	sqlx::raw_sql("SET log_min_messages='panic';SET log_min_error_statement='panic';SET log_error_verbosity='terse'").execute(&mut db).await?;
 	let mut tx = begin(&mut db).await?;
+	// R52: all six cells have a nine-byte envelope, including three NULLs.
+	// The transfer limit is deliberately roomy, so only frame admission decides.
+	let deferred = Projection::new("edda_galaxy_v1.import_deferred").unwrap();
+	let mut frozen = Framer::new(deferred.table(), bounds()).unwrap();
+	frozen.push(&sample(deferred.table())).unwrap();
+	let frozen_bytes = frozen.finish().unwrap().framed_bytes;
+	anyhow::ensure!(frozen_bytes == 71, "R52 frozen sample changed");
+	for cap in [48, 70, 71, 72] {
+		let l = Limits {
+			field_bytes: 16,
+			framed_bytes: cap,
+			key_bytes: 16,
+			data_row_bytes: 1024,
+		};
+		let row = deferred
+			.next(&mut tx, None, l)
+			.await
+			.map_err(anyhow::Error::msg)?
+			.ok_or_else(|| anyhow::anyhow!("R52 sample missing"))?;
+		let mut exact = Framer::new(
+			deferred.table(),
+			Bounds {
+				rows: 1,
+				row_bytes: cap,
+				total_bytes: cap,
+				key_bytes: 16,
+			},
+		)
+		.unwrap();
+		let should_fit = exact.push(&sample(deferred.table())).is_ok();
+		anyhow::ensure!(
+			row.try_get::<bool, _>(0)? == should_fit,
+			"R52 projection and frozen Framer disagree on NULL admission"
+		);
+		anyhow::ensure!(row.try_get::<i64, _>(1)? == 71, "R52 NULL frame metadata");
+		anyhow::ensure!(
+			row.try_get::<i64, _>(3)? == 84,
+			"R52 DataRow control changed"
+		);
+		if should_fit {
+			let cells = deferred.decode(&row, l).map_err(anyhow::Error::msg)?;
+			let mut decoded = Framer::new(deferred.table(), bounds()).unwrap();
+			decoded
+				.push(&cells[..deferred.table().columns.len()])
+				.unwrap();
+			anyhow::ensure!(
+				decoded.finish().unwrap().framed_bytes == 71,
+				"R52 decoded frame"
+			);
+		} else {
+			anyhow::ensure!(
+				deferred.decode(&row, l).is_err(),
+				"R52 decoder admitted refusal"
+			);
+			for i in 4..row.len() {
+				anyhow::ensure!(
+					row.try_get_raw(i)?.is_null(),
+					"R52 refused row exposed values"
+				);
+			}
+		}
+	}
 	for table in TABLES
 		.iter()
 		.filter(|t| t.persistence == Persistence::Durable)
@@ -204,7 +266,10 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 		actual.push(&cells[..table.columns.len()]).unwrap();
 		let mut expected = Framer::new(table, bounds()).unwrap();
 		expected.push(&sample(table)).unwrap();
-		assert_eq!(actual.finish().unwrap(), expected.finish().unwrap());
+		let actual = actual.finish().unwrap();
+		let expected = expected.finish().unwrap();
+		assert_eq!(row.try_get::<i64, _>(1)? as u64, expected.framed_bytes);
+		assert_eq!(actual, expected);
 		let cursor = table
 			.key
 			.iter()

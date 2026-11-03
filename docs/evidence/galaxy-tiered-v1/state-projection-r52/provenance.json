@@ -1,0 +1,82 @@
+{
+  "parent": "0b3992ba65ff42362e58871b98c6b48fe1d9365e",
+  "scope": "Narrow R52 NULL frame correction only; no extraction/backup/worker release. Frozen kernel and authorities unchanged.",
+  "finding": "Projection SQL+decoder counted NULL as1 while frozen Framer writes tag+u64 length=9; parent would admit47 under48 while actual71 refuses. Mandatory Framer prevented over-cap publication, but exact admission/metadata claim was false.",
+  "source_sha256": {
+    "crates/edda-runtime/src/backup/tiered_plan/state_projection.rs": "dd001ceeb7ddf93fc9fdde4e9f1396d80e58dc7de7e568940e8889819ad8c1cc",
+    "crates/edda-runtime/src/backup/tiered_plan/state_projection_tests.rs": "d5b19f5a142ea9ae4868b0f1b7957fedfe1bbb27dc659f5f26078eaa36997bdb",
+    "crates/edda-runtime/TIERED-BACKUP-PROJECTION.md": "4498c7081fd40f1df95fcd59f1a87f52cc2339adf9ebfb8ef2b994af105dbe69"
+  },
+  "red_source_sha256": {
+    "crates/edda-runtime/src/backup/tiered_plan/state_projection.rs": "c8c1898891e2993350ba42728f2da528043d80b97ec6687e152b5ebe85613497",
+    "crates/edda-runtime/src/backup/tiered_plan/state_projection_tests.rs": "d5b19f5a142ea9ae4868b0f1b7957fedfe1bbb27dc659f5f26078eaa36997bdb"
+  },
+  "green_source_sha256": {
+    "crates/edda-runtime/src/backup/tiered_plan/state_projection.rs": "dd001ceeb7ddf93fc9fdde4e9f1396d80e58dc7de7e568940e8889819ad8c1cc",
+    "crates/edda-runtime/src/backup/tiered_plan/state_projection_tests.rs": "d5b19f5a142ea9ae4868b0f1b7957fedfe1bbb27dc659f5f26078eaa36997bdb"
+  },
+  "test_identity_red_green": true,
+  "red_runtime_equals_exact_parent": true,
+  "regression_delta_sha256": "59bced6d01a1b89676b488352057f0bdd8ea05e255693aa3768df1bfb0061aee",
+  "regression_delta_matches_current_test_diff": true,
+  "frozen_kernel_sha256": "87bdbd2f5542a4bf6b79ecdec91afe1cea1d32a613aef5873318ac3d1b28bd84",
+  "frozen_kernel_unchanged": true,
+  "reference_sha256": {
+    "docs/evidence/galaxy-tiered-v1/state-projection/provenance.json": "f3c5b0192ddc74572dc64fdd1353f8a2c516b0757a1dd78580d13736f5522ea3",
+    "docs/evidence/galaxy-tiered-v1/p11-worker/provenance.json": "eadeb47eb3a9e0f314131e5396350e12336c3f9eb0d5fb91fbf3c4e792bd1714",
+    "docs/evidence/galaxy-tiered-v1/snapshot-audit/provenance.json": "f754c6806b2910e5660d6188fdfb25a0535c3f2c907fcbcdca90a7392afaae44",
+    "docs/evidence/galaxy-tiered-v1/state-catalog/provenance.json": "ae0c65c138a0dbb329c23b83e87004a8a6b84e6ce82e3b7659b84d941a1c75a4",
+    "docs/evidence/galaxy-tiered-v1/state-inventory-integrated/provenance.json": "ce745f5696b0b502240fcc667ae23e91d71953172c1b41948cf2251bdbfce9da"
+  },
+  "protected_verified": "Source20/Retained12/Raw8/Migration6, P11 component/other kernels except previously pending child wiring, R50 sources6/runtime8, R51 nonkernel catalog/dependency sources, R49 nonkernel state/productionbackup. Kernel unchanged from R52 parent, including prior reviewed appends.",
+  "logs_sha256": "8aeaf3c7bb5346bfc81a234d17fb0ad318e5734e0823cbb07ee940f47ed1043d",
+  "binaries": {
+    "red": {
+      "path": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/edda_runtime-0d7dbe57b9d014b9bd774c8b5c7cddc1c2603bcda57bfe2521667fc6c7c91781",
+      "sha256": "0d7dbe57b9d014b9bd774c8b5c7cddc1c2603bcda57bfe2521667fc6c7c91781"
+    },
+    "green": {
+      "path": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/edda_runtime-4b0dc46006fdd43f66fd18fd9992fc6100534f4059dbbdfee198759750b24145",
+      "sha256": "4b0dc46006fdd43f66fd18fd9992fc6100534f4059dbbdfee198759750b24145"
+    }
+  },
+  "binary_limit": "Actual retained executable identities; no independent compiler-to-frozen-source attestation. Both owned regular0700 copies; red and green source/test hashes recorded before executions, green before/after equal.",
+  "environment": {
+    "CARGO_TARGET_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/target",
+    "CARGO_BUILD_BUILD_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/build"
+  },
+  "results": {
+    "red_exit": 101,
+    "red_reason": "R52 projection and frozen Framer disagree on NULL admission",
+    "red_seconds": 0.64,
+    "red_samples": {
+      "allocated_sample_peak": 40960000,
+      "cap_bytes": 268435456,
+      "cleanup_confirmed": true,
+      "limits": "SQL-type-only; cooperative samples not quota/absolute peak; startup/synchronous pauses unsampled; no capture or physical authority",
+      "logical_sample_peak": 40890018,
+      "period_ms": 20,
+      "proof": "guarded_typed_projection",
+      "samples": 5
+    },
+    "green_exit": 0,
+    "green_seconds": 0.85,
+    "green_samples": {
+      "allocated_sample_peak": 41377792,
+      "cap_bytes": 268435456,
+      "cleanup_confirmed": true,
+      "limits": "SQL-type-only; cooperative samples not quota/absolute peak; startup/synchronous pauses unsampled; no capture or physical authority",
+      "logical_sample_peak": 41307810,
+      "period_ms": 20,
+      "proof": "guarded_typed_projection",
+      "samples": 8
+    },
+    "boundaries": "48/70 refuse and null every raw projection;71/72 admit and decode/frame71 exactly; proposed binaryDataRow remains84. All26durable/163column SQL frame metadata now directly compared to frozen Framer reports.",
+    "four_exact_pure": "passed individually",
+    "strict_runtime_lib_tests_clippy": "passed without suppressions",
+    "fmt_and_diff": "passed",
+    "final_source_maps": "identical"
+  },
+  "limits": "Two sequential owned SQL-type-only clusters, one at a time, <=46generatedrows/<=2MiB values,120s,256MiB cooperative20ms logical/allocated monitoring; red+green explicit cleanup confirmed. Startup/synchronous pauses unsampled, no separate WAL/quota/RSS/absolute peak. No real payload, service or operational capture. Original failed R52 gate is retained without relabeling it as PASS.",
+  "remaining": "Independent R52 correction review; full-table/all-table cumulative orchestration/EOF/work/deadline, businesswriter/importedsnapshot, sequence/quiescence, server/clientphysical/metadata envelope, operator/role/private/fullmanifest, owner/R/reservation/freshaudit/exclusions, receipts/transport/backups/executor/ack/quarantine/coherentrestore/capacity/cutover/fullV1 remain open."
+}

@@ -42,7 +42,8 @@ framed-row length, exact escaped composite-key length and the proposed binary
 DataRow length. Variable fields use octet lengths of their actual projected text
 or bytea, including timestamp-send output, rather than storage size. A bounded
 bytea key counts zero bytes only when its length fits the field bound. SQL NULL
-has a one-byte frame tag; non-NULL fields have tag/length/payload. Cube frame
+has a nine-byte envelope: one tag and eight zero length bytes. Non-NULL fields
+have the same nine-byte envelope plus payload. Cube frame
 payload is 49 bytes while its seven wire values total 52 bytes. A DataRow includes
 its 7-byte header, four-byte length/null headers for every field, the 25 bytes of
 four non-NULL admission/length fields, and admitted application payload.

@@ -136,9 +136,8 @@ impl Projection {
 			} else {
 				len.clone()
 			});
-			frames.push(format!(
-				"CASE WHEN {v} IS NULL THEN 1::pg_catalog.int8 ELSE 9+({present}) END"
-			));
+			// The frozen frame always writes tag + u64 length, including NULL.
+			frames.push(format!("9::pg_catalog.int8+({len})"));
 			fields.push(format!("({len})<=$1"));
 		}
 		let mut keys = Vec::new();
@@ -461,11 +460,8 @@ impl Projection {
 				return Err("projection field limit");
 			}
 			expected = expected
-				.checked_add(if matches!(value, Cell::Null) {
-					1
-				} else {
-					9 + n
-				})
+				.checked_add(9)
+				.and_then(|bytes| bytes.checked_add(n))
 				.ok_or("projection frame overflow")?;
 			cells[i] = value;
 		}

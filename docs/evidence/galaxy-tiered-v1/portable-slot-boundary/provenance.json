@@ -19,5 +19,12 @@
   },
   "results": "Host import harness, six exact component controls, focused Clippy and formatting/diff checks passed. Initial compile diagnostic retained, not behavioral red evidence.",
   "limitations": "No PG, actual report, source payload, operational invocation or non-Unix cross-compilation. Host harness has dummy Slot and proves only common import independence. No whole physical profile or compiler-to-commit attestation.",
-  "logs_sha256": "c8d3d4cada868e3617d3e1a1c6d15da757110e377ddda31db342bcfd2eb38d63"
+  "logs_sha256": "c8d3d4cada868e3617d3e1a1c6d15da757110e377ddda31db342bcfd2eb38d63",
+  "binary": {
+    "path": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/edda_ingest_api-d1ce1d115cf78a95321561ff20202781cfddbcfe96eeac9fb43305022f739bcc",
+    "sha256": "d1ce1d115cf78a95321561ff20202781cfddbcfe96eeac9fb43305022f739bcc",
+    "source": "/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-ingest-api/b9e39bcbc0dba51f/out/edda_ingest_api-b9e39bcbc0dba51f",
+    "mode": "0700",
+    "limits": "Executable identity, not independent compiler-to-frozen-commit attestation"
+  }
 }

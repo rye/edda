@@ -1,0 +1,82 @@
+{
+  "baseline_merge": "ac6decd260aeaee5d4095e67c403601ca17c001b",
+  "timing_merge": "5547b217abecaea706a378532bc3970fb66c5168",
+  "dispatch": "c8875236ced1031d4d86815162f742d35b1946ad",
+  "approved_timing_correction": "3261fdd49b3a17144d3e1b357580e8a99e07a457",
+  "ancestors_verified": [
+    "1d813ca",
+    "7a4c3c6",
+    "92a0a78",
+    "ba2d48f",
+    "cf50c14",
+    "32773b5",
+    "0e295f12",
+    "ac295ac",
+    "aae01b2",
+    "c887523",
+    "3261fdd"
+  ],
+  "protected_inputs": {
+    "group_memberships": 55,
+    "unique_paths": 53,
+    "reference": "immutable dispatch docs/evidence/galaxy-tiered-v1/prepaid-seed/provenance.json five unchanged input groups",
+    "reference_sha256": "cd4fd3add1b58e85ccaf97a7c7ff7fb21515049aa2e782c9e9368b768901ea11",
+    "before_after_manifest_sha256": "06cd435e967e5a50b0cce3911deb98216e964e5c1a4700bf94989f30ea6fb1e6",
+    "algorithm": "SHA256(json.dumps(path_to_SHA256_map,sort_keys=True).encode()); all individual hashes compared before/after each fixture"
+  },
+  "merge_resolution": "Only physical_cost_tests add/add: exact dispatch source retained after verified removal of trailing support declaration reconstructs worker S10 bytes. Old S10 wiring duplicate saved at /private/tmp/edda-s11-prior-wiring.patch; removed only after dispatch equivalence proof.",
+  "source_test_wiring_auth_validator_support_binary_hashes": "full before/after maps in generated.json and actual.json; equality asserted on each fixture",
+  "copied_binary": {
+    "path": "/private/tmp/edda-s11-review-binary/edda-galaxy-5be4aa909f9b000ca5710a87ead1f5e0f4b92b60ce33fed60606311d1b2920ce",
+    "sha256": "5be4aa909f9b000ca5710a87ead1f5e0f4b92b60ce33fed60606311d1b2920ce",
+    "attestation": "matches both final pre/post executable hashes; copied after tests and Clippy, not independent compiler-to-SHA evidence"
+  },
+  "commands": {
+    "generated": "cargo test -p edda-galaxy --lib tiered::storage::import_storage_tests::physical_cost_tests::physical_header_cost_tests::generated_headers_compare_directory_layouts -- --ignored --exact --nocapture --test-threads=1",
+    "actual": "EDDA_S11_PREFLIGHT_REPORT=/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/.edda/tiered-v1/preflight-5e9bc46.json cargo test -p edda-galaxy --lib tiered::storage::import_storage_tests::physical_cost_tests::physical_header_cost_tests::authenticated_headers_compare_directory_layouts -- --ignored --exact --nocapture --test-threads=1",
+    "build_environment": "CARGO_TARGET_DIR=/private/tmp/edda-s9-target CARGO_BUILD_BUILD_DIR=/private/tmp/edda-s9-build; both OWNER files verified equal S9 t3-63ca1f79 deea559"
+  },
+  "results": {
+    "generated": "PASS 1.52s,100 generated observations, every identity in all 3 layouts; native queries/frame partition/explicit cleanup pass",
+    "actual": "FAIL exit101:240-second entire comparison deadline; test result240.15s, wrapper240.250789s. No accepted actual per-model aggregate or partial-success subset. Phase of timeout not retained.",
+    "checks": "strict galaxy all-target Clippy, fmt and diff pass",
+    "pg_slot": "released; no further worker PG planned"
+  },
+  "cleanup": {
+    "generated": "in-test stop/drop and absent root asserted, emitted owned_cleanup_confirmed=true",
+    "actual": "outer timeout unwound through IsolatedPostgres Drop; explicit in-test post-success assertion not reached. Post-run read-only /private/tmp/edda-pg-* filename inventory found zero roots. No unowned resources removed."
+  },
+  "bounds": {
+    "one_owned_cluster": true,
+    "cluster_bytes": 268435456,
+    "interval_ms": 20,
+    "entire_proof_seconds": 240,
+    "report_and_actual_typed_limit": 16777216,
+    "generated_records": 100,
+    "generated_source_and_typed_limit": 2097152,
+    "worker_evidence_limit": 40960,
+    "combined_limit": 65536,
+    "gate_bytes": 21388,
+    "df_available_KiB_initial": 266800000,
+    "df_available_KiB_final": 268000000
+  },
+  "log_encoding": "Raw transcripts preserved exactly with SHA256. Successful output has gzip-hex aggregate JSON; Python gzip.decompress(bytes.fromhex(wire[aggregate_gzip_hex])) reconstructs exact decoded_json_bytes/SHA. This is lossless dictionary compression of aggregate metadata only, not a source/canonical codec. Allocation frames use inherited S10 dictionaries; active bytes subset all-scoped, never additive.",
+  "preliminary_diagnostics": {
+    "manifest_check": "Initially assumed55 distinct paths; corrected to55 group memberships/53 paths before any PG run. No source change.",
+    "untimed_generated": {
+      "exit": 0,
+      "wrapper_sha256": "cf2f405a1ad2a30c034677749455c55412dcc126c3b2e794608178b28cd23074",
+      "test_sha256": "4de2db28919b1856189ef4220ee6c691e112be99a6fa8d1fd959d50ff7b0909f",
+      "scope": "superseded generated-only pass before approved timing correction; not final proof, actual report not opened by this run"
+    }
+  },
+  "limitations": [
+    "Actual measurement acceptance remains blocked by the240s failure; no actual allocation totals or admission timings claimed from failed run.",
+    "Timed port is used and independently supplies authentication and full validation durations on successful actual completion. Generated mode does not authenticate a report.",
+    "No S10/shared helper/Cargo/storage/parser/sourceFP/grants/runtime schema changes. Only new child and pending wiring.",
+    "Preserve pinned retained report witness and artifact; never rehash a narrow header. No whole Values/source paths/private payloads or real SQL load.",
+    "Sampling excludes startup/report work and unsampled transients; blocking filesystem work not preemptible. No quota or physical capacity claim.",
+    "Base clock statistics omit embedded exception clocks; logical sizes not physical attribution. Bulk and row SQL timings not throughput comparison.",
+    "No forecast, population uniqueness, representativeness, fit/adoption, full V1 or activation/retirement acceptance."
+  ]
+}

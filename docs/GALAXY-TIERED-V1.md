@@ -2517,3 +2517,21 @@ or GUC writes belong to the reader. Original cluster/row/byte/deadline/architect
 ceilings stay unchanged. Independent correction review and an explicit new slot
 are required before the existing S worker resumes. Integration/result review and
 all physical/authority/backup/restore/capacity/full-V1 gates remain OPEN.
+
+R55 scoped A/B PASS at441f33cd1a5d5813a3d7e906401b490e8db256fb approves the fixed
+18-setting helper/two timeout substitutions and EXPLICIT positive-fixture1MiB/8MiB
+configuration within unchanged4MiB/16MiB maxima. Preserve64KiB/zero-temp as refusal,
+not success; reader never changes GUCs or falls back. Reviewer independently ran
+all9authorized exact pure tests, checking owned0700 binaries/SHA before/after each;
+verified all23packet logs, source/reconstruction/protected inputs and24,440B lead
+plus39,154B stopped-worker totals. PG/Clippy/fmt remain inspected evidence; no
+independent compiler-to-source attestation. Original historical message stays
+unknown and remaining low-profile audit statement unpinned. Clean before/after.
+
+Lead now explicitly regrants the SAME existing S worker its TWO named S13 synthetic
+PG proofs only, sequential/exclusive, under the corrected READ contract and all
+unchanged global/file/resource/deadline/evidence caps. Its diagnostic7013771 and
+14,714B packet remain immutable; continuation must fit total32,768B worker evidence.
+No other PG/operational action is released. S13 remains incomplete/unaccepted until
+delivery, lead integration and independent final-result review; every authority,
+physical-envelope, backup/restore/capacity/full-V1 gate and both ceilings stay OPEN.

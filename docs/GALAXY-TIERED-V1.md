@@ -2061,3 +2061,20 @@ output/allocator/retired costs remain unknown and block whole-profile support.
 Independent component review is due. Source/dump/retained/raw/migration inputs
 remain unchanged; the private index/agreement policy fingerprint changes because
 of the appended test module declaration. No operational numeric R is selected.
+
+R43 scoped PASS at 628115d3cccc9a6ab21a6cf3349d99db860e3f9d closes the unused
+typed mapped-slot component and additive S11 timing compatibility gates. Reviewer
+independently executed all 22 authorized exact tests and verified three copied
+executable hashes before/after, source/log hashes, 54 unchanged inputs, exact full
+parent index reconstruction and five additional unchanged kernels. Evidence sizes
+match 29,633 / 22,147 bytes. Build/Clippy/fmt remain inspected evidence, without
+independent compiler-to-SHA attestation. Native mapping failure and physical
+reclamation were not exercised. Both inventories remained clean.
+
+The current ContextIndex still uses Vec. A checked-page storage adapter, whole
+physical profile, epoch owner/reservation, operational R and production adoption
+remain unaccepted. S11's pending timing question is answered: use the committed
+3261fdd49b3a17144d3e1b357580e8a99e07a457 additive timing port, preserving separate
+measurements. Its actual comparison/evidence remains worker-owned and outside R43;
+the worker retains the sole owned PG slot until it reports cleanup and release.
+No live load, activation, retirement or full V1 acceptance follows.

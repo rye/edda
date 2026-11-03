@@ -651,3 +651,7 @@ mod state_read_budget;
 #[cfg(test)]
 #[path = "state_direct_settings.rs"]
 mod state_direct_settings;
+
+#[cfg(test)]
+#[path = "state_sql_rows.rs"]
+mod state_sql_rows;

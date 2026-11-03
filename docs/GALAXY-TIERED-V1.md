@@ -2535,3 +2535,49 @@ unchanged global/file/resource/deadline/evidence caps. Its diagnostic7013771 and
 No other PG/operational action is released. S13 remains incomplete/unaccepted until
 delivery, lead integration and independent final-result review; every authority,
 physical-envelope, backup/restore/capacity/full-V1 gate and both ceilings stay OPEN.
+
+
+S13 continuation delivered7adce91c986c0161fd5c744c4619061e97897f38 and was integrated
+by fast-forward, preserving diagnostic7013771 and all prior lead/worker history.
+Every1,115old lead tracked blob identity survives unchanged; only two new owned
+Rust files and worker evidence arrive. The exact approved kernel child is applied;
+removing it reconstructs the complete8e03764 parent kernel byte-for-byte. All code
+remains private cfg(test), with no production or operational consumer.
+
+The complete descriptive reader charges every one-row projection attempt before
+SQL, including actual EOF; borrowed binary values feed the unchanged ordered
+Framer, and cumulative row/frame/DataRow/query/deadline limits refuse the whole
+operation. Final catalog/context/PID/VXID/snapshot/settings checks precede returned
+reports. Sequence observation is a separate single SELECT, explicitly non-MVCC;
+the proof observes different sequence state inside one snapshot, not quiescence.
+No reader GUC/transaction/sequence writes or fallback are introduced.
+
+Lead integrated exact snapshot proof passes1.46s and limits/refusals2.85s. The
+imported snapshot remains old across typed state publication; a fresh read differs.
+Restricted complete-reader, all26durable reports, scratch exclusion, cumulative
+caps/EOF, capability/context/representation refusals, deadline/task cancellation
+and owned cleanup are exercised. This is an atomic state fixture, NOT the source
+engine or a coherent backup proof. Both owned clusters report cleanup; the PG slot
+is FREE. Maximum allocated sample42,139,648B is a cooperative observation, not an
+absolute peak/RSS/quota. Nine exact pure controls and strict Runtime lib/tests
+Clippy/offline/fmt/diff pass. No broad suite, real source/report/private payload,
+live service, operational capture, load, activation or retirement occurred.
+
+[Integrated provenance](evidence/galaxy-tiered-v1/state-sql-rows-integrated/provenance.json)
+retains commands, complete logs, source maps and copied0700 executable identity.
+Worker31,652B + gate/correction24,440B + integration7,732B =63,824B <=65,536B.
+The original minimum-profile failure and historical message uncertainty remain
+intact. The worker's inner preliminary archive digest reconstructs a former wrapper
+without its provenance member; the root continuation digest binds the retained
+full wrapper. Integration records this distinction explicitly. Initial uncommitted
+packaging exceeded the remaining allowance and was repackaged losslessly as XZ;
+no accepted log was shortened. Executable identity/source maps do not establish
+independent compiler-to-frozen-source attestation.
+
+Independent integrated result review remains due. S13 is not accepted beyond its
+bounded descriptive scope. Full manifest/operator/role/private authority, sequence
+quiescence, arbitrary server/client physical envelopes, owner/R/reservations/fresh
+audit/exclusions/publication, production fairness/durable attempts/legacy context
+and commerce, receipts/files/transport/TOC/SQL acknowledgement/executor/quarantine/
+coherent restore, capacity/cutover/full V1 remain OPEN. The dump-wide architecture
+and fixed1GiB market/236,990,713,146B overall ceilings are unchanged.

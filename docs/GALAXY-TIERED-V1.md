@@ -2229,3 +2229,24 @@ compiler-to-frozen-SHA correspondence remains unattested. Clean before/after,
 no edits/builds/PG/services/protected reads. Full manifest/state/role/private
 inventories, snapshot/file authentication, reservation/physical envelope,
 executor/quarantine/restore/capacity/full V1 remain OPEN. No operational release.
+
+S12 read-only intake at47f8671 identified26durabletables,2UNLOGGEDscratch definitions
+and source_descriptor_id_seq. The lead's closed schema41 registry now records all
+171storedcolumns/kinds/nullability/PKs across28tables; a source-only Python check
+agrees with named0036/0039–41DDL. This is not live catalog or full schema acceptance.
+The compiled whole-row framing kernel checks all cells/row bytes before hashing,
+preserves finite IEEE bits/UTF-8/bytea/JSONB text/NULL/timestamp micros/logical cube
+bounds, and domain-binds registry/table/footer counts. Six Python reference vectors
+match, including zero rows and signed zero. Five exact pure controls plus strict
+runtime Clippy/fmt/diff pass after retained fixture-lifetime/byte-spelling diagnostics.
+No PostgreSQL, tools, report/source/private payload or operational capture ran.
+See [state framing gate](../crates/edda-runtime/TIERED-BACKUP-STATE-INVENTORY.md)
+and [bounded provenance](evidence/galaxy-tiered-v1/state-registry-gate/provenance.json).
+Independent review must pass before releasing one existing S worker for ONLY the
+bounded pure ordered-row owner and descriptive state-section implementation.
+No SQL capture/audit bridge or full manifest/backup operation is released. Exported
+snapshots do not freeze sequence state; allocation quiescence and fresh-target
+sequence/restore rollback/quarantine proofs remain explicit future requirements.
+All migration/source/retained/raw/runtime authorities are unchanged. Physical
+reservation/freshness/exclusions, real typed catalog/extraction/server-work bounds,
+roles/private inventories, full executor/restore/capacity/activation remain OPEN.

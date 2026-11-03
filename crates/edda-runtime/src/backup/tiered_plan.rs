@@ -24,6 +24,8 @@ enum Charge {
 
 #[cfg(test)]
 mod component_manifest;
+#[cfg(test)]
+mod state_inventory;
 impl Component {
 	fn path(self) -> &'static str {
 		match self {

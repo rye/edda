@@ -121,3 +121,43 @@ The option behavior above was checked against primary
 They document imported snapshots, custom-archive ownership behavior, SQL output
 and the three restore sections. These references establish tool semantics only,
 not execution or acceptance of this proposed executor.
+
+## Bounded SQL-component manifest section
+
+The next test-only child compiles the SQL component section of a future enclosing
+manifest. It is deliberately incomplete as a whole backup manifest. Its own
+component_manifest_version is 1; profile still selects proposed galaxyformat2 or
+runtimeformat6. It binds a non-nil bundle UUID, declared source database/operator/
+canonical decimal system identifier, matching PostgreSQL/tool major and the exact
+bounded snapshot argument to exactly two ordered component entries. Each entry
+has the fixed relative path, declared schema-selection scope, positive logical
+archive length, lowercase full SHA-256 and fixed accounting category. Scratch
+restoration can only be empty_rebuild_required.
+
+Raw bytes are bounded to 65,536 before serde parsing. Every object rejects unknown
+and duplicate fields; fixed arrays reject missing or extra components. Invalid
+metadata yields fixed errors, without echoing supplied JSON. Path/category/scope
+substitution, swapped components, format downgrade, source/snapshot/major mismatch,
+unknown costs, checked sum overflow and explicit transfer-limit excess refuse.
+Logical total/market transfer limits cannot exceed the fixed overall/market
+ceilings. This only bounds declared archive lengths. No physical usage, target
+expansion, WAL, staging overlap, freshness or remaining budget is inferred.
+
+Match carries caller assertions. The parser returns a descriptive value, not an
+opaque admission capability. A hash with valid syntax is not evidence that any
+archive was read, hashed or captured under the named snapshot. The scope label
+AuditedCoreExcludingMarket does not audit schemas. Database/operator/system and
+major equality do not authenticate a local endpoint or authorize roles. The
+existing verified endpoint, no-follow bounded file/hash routines and future
+keeper/inventory executor must independently establish these facts.
+
+This section cannot replace the full format2/6 manifest. Migration versions,
+checksums/shapes and extension prerequisites; exact logged-run/deferred/market
+heads/gaps/positions/receipts/clock inventory and comparison encoding; runtime
+role/private-authority/file inventories; limits/reservation freshness and
+postrestore audit versions remain mandatory unimplemented contracts. No digest
+placeholder certifies any of them. The enclosing strict decoder must retain the
+same overall 64KiB metadata ceiling, not add 64KiB per nested section. Raw manifest
+bytes must be authenticated as read; reserialization is not original-byte proof.
+No full-manifest, role, reservation, SQL acknowledgement, backup worker or
+operational format gate is released by these pure component-section tests.

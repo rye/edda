@@ -1,22 +1,29 @@
 //! Test-only component/order contract. No subprocess, SQL or manifest admission.
 use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum Profile {
 	Galaxy2,
 	Runtime6,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum Component {
 	Galaxy,
 	Core,
 	Market,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum Charge {
 	Overall,
 	MarketAndOverall,
 }
+
+#[cfg(test)]
+mod component_manifest;
 impl Component {
 	fn path(self) -> &'static str {
 		match self {

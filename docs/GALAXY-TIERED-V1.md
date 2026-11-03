@@ -2201,3 +2201,19 @@ The Galaxy mode-fix controls remain lead execution, not R45 execution. Neither
 PASS establishes non-Unix compilation, physical/profile/reservation support,
 a backup executor/snapshot/SQL acknowledgement protocol, adoption or full V1.
 The next backup manifest/inventory contract remains lead-owned and unimplemented.
+
+A strict, test-only SQL-component manifest section now complements the R46 order
+seed. It admits <=64KiB before JSON parsing and fixes two ordered components,
+profile/path/scope/category, declared archive SHA/length, original snapshot argument,
+source description, tool major and empty-rebuild scratch behavior. Duplicate/
+unknown/missing fields, partial/extra components, substitutions, overflow and
+logical transfer-limit excess refuse. Six exact pure controls (three new, three
+unchanged order/profile controls) and strict runtime Clippy/fmt/diff pass.
+The parent plan reconstructs exactly after removing only serde derives/imports
+and the new test child; production backup is unchanged. Combined backup seed+
+section evidence16,604B remains below32KiB. See [component-section provenance](evidence/galaxy-tiered-v1/backup-component-manifest/provenance.json).
+This descriptive section creates no verified endpoint/file/snapshot, allocation
+reservation or complete backup manifest. Migration/state/role/private inventories,
+freshness/exclusions, TOC/SQL acknowledgements and quarantine/publication remain
+mandatory future contracts. Independent component-section review is pending;
+no backup worker or operational format2/6 path is released.

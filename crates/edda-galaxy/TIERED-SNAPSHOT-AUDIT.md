@@ -23,8 +23,18 @@ establish operation exclusions before invoking the bridge. Admission requires:
 - A stable active backend transaction, checked by two own PID/virtual-XID samples.
 
 Admission metadata is queried through qualified pg_catalog functions, types,
-relations and operators before trusting the caller's path. Timeout values come
-from numeric pg_settings milliseconds; no permissive duration parser is used.
+relations and operators before trusting the caller's path. Timeout values use
+direct current_setting reads, PostgreSQL's native interval/numeric conversion to
+integral milliseconds and an explicit zero case; no custom duration parser or
+pg_settings enumeration is used. Policy limits and the returned numeric types are
+unchanged. A settings-view scan can materialize more than a filtered result and
+spill even for a narrow request under low work_mem/zero temp allowance.
+The [PostgreSQL executor](https://github.com/postgres/postgres/blob/REL_18_STABLE/src/backend/executor/execSRF.c)
+uses a work_mem-backed tuplestore for table-function results; filtering the final
+result count does not bound this intermediate work.
+Only server-emitted built-in GUC values enter these conversions, never collector
+timestamps or arbitrary caller duration strings. Other structural queries can
+still spill/refuse; this change is not a metadata or server allocation envelope.
 The source metadata statement itself precedes timeout admission. There is no
 wall-clock cancellation/deadline guarantee and no memory/server-work quota.
 

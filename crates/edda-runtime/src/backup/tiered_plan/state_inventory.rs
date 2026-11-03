@@ -647,3 +647,7 @@ mod state_projection;
 #[cfg(test)]
 #[path = "state_read_budget.rs"]
 mod state_read_budget;
+
+#[cfg(test)]
+#[path = "state_direct_settings.rs"]
+mod state_direct_settings;

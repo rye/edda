@@ -2486,3 +2486,34 @@ under the frozen240s/256MiB/64generated-row/2MiB limits; no other PG or operatio
 action is released. Lead integration and independent result review remain due.
 All consumer/authority/physical-envelope/backup/restore/capacity/full-V1 objections
 stay OPEN; both fixed byte ceilings remain unchanged.
+
+S13 stopped and released its PG slot at diagnostic7013771f5ce92c9e723fffb6dc873706f39c918d.
+The implementation is INCOMPLETE/UNACCEPTED and not merged: old-state read returned
+SQLSTATE53400 in its new sorted settings-view query; original backend message is
+absent, second proof/strict final checks were not run. Four preliminary failures
+and owned cleanup remain in the immutable14,714B worker packet. No resource retry
+of S13 has occurred after that stop.
+
+Lead metadata-only reproductions at unchanged64KiB/zero-temp now return the exact
+temporary-file-limit message for both the worker query and the audit's unsorted
+settings subqueries. A new fixed18-value direct helper passes0.62s at those same
+limits, including7native timeout-unit cases and0application rows. Only the typed
+audit's two timeout expressions change to direct native ms conversion; its policy,
+numeric result types, body and existing tests remain unchanged. The full auditor
+still resource-refuses64KiB/zero-temp after that fix; the remaining internal failing
+statement is unpinned and this diagnostic is NOT accepted traversal evidence.
+
+The existing audit regression passes0.94s; original R54 positive1MiB/8MiB metadata
+gate passes0.76s. All owned cleanup confirmed;9pure controls, strict Galaxy/Runtime
+Clippy/fmt/diff pass. No source/retained/raw/migration fingerprint input or schema/
+shape/grant/codec changes. [Correction evidence](evidence/galaxy-tiered-v1/direct-settings-correction/provenance.json)
+is7,158B with a bounded binary-XZ packet; original gate plus correction24,440B,
+with stopped worker39,154B. No independent compiler-to-frozen-source attestation.
+
+The appended READ contract proposes an EXPLICIT positive-fixture change from
+failed64KiB/zero-temp to the previously validated1MiB/8MiB profile, within the
+unchanged4MiB/16MiB admission maxima. Preserve minimum-profile refusal; no fallback
+or GUC writes belong to the reader. Original cluster/row/byte/deadline/architecture
+ceilings stay unchanged. Independent correction review and an explicit new slot
+are required before the existing S worker resumes. Integration/result review and
+all physical/authority/backup/restore/capacity/full-V1 gates remain OPEN.

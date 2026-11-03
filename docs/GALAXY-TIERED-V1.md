@@ -2185,3 +2185,19 @@ corrected-source selections passed in1.04s/1.17s with sampled allocated peaks
 not quotas or absolute peaks. See [integrated provenance](evidence/galaxy-tiered-v1/p11-integrated/provenance.json).
 Independent integrated review is pending. No R39/R40 mapped consumer, operational
 reservation, whole-profile support, normalization or capacity acceptance follows.
+
+R46 independently reviewed exact3d49073e023b54e944132d3c14c71b40d8e17095:
+A scoped PASS for the integrated P11 test-only adapter/portable common boundary;
+B scoped PASS for the test-only backup component/order seed. No P1/P2 found.
+It independently ran all twelve permitted exact prebuilt pure tests (nine API,
+three runtime); all passed, with binary hashes checked before/after each run.
+It verified ancestry, protected20/12/8/6 groups, worker/source/log/wiring hashes,
+complete component reconstruction and unchanged production backup. It ran no build,
+Clippy, formatting, PostgreSQL, services, reports or protected payload reads.
+Executable identity is not independent compiler-to-frozen-SHA attestation.
+P11 evidence57,459/65,536B, worker30,393/40,960B, gate21,643/24,576B;
+backup seed9,824B and unchanged S11 measurement65,500/65,536B all verify.
+The Galaxy mode-fix controls remain lead execution, not R45 execution. Neither
+PASS establishes non-Unix compilation, physical/profile/reservation support,
+a backup executor/snapshot/SQL acknowledgement protocol, adoption or full V1.
+The next backup manifest/inventory contract remains lead-owned and unimplemented.

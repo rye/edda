@@ -1,0 +1,18 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-ingest-api",
+    "--lib",
+    "market_context_work::tests::one_turn_discards_only_one_unstarted_item_and_bounds_total_work",
+    "--",
+    "--exact",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "ed714183cb63766c24661b625bdad7ada0bbea21947163c532390dc32a815bea",
+  "raw_utf8": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s\n     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-ingest-api/b9e39bcbc0dba51f/out/edda_ingest_api-b9e39bcbc0dba51f)\n\nrunning 1 test\ntest market_context_work::tests::one_turn_discards_only_one_unstarted_item_and_bounds_total_work ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.03s\n\n"
+}

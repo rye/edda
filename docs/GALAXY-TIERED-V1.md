@@ -2037,3 +2037,74 @@ samples-only wrapper and all admission bodies. Authentication covers bounded
 file/hash admission; validation includes directory projection and every shared
 report check. This is an additive diagnostic correction, no weakened requirement
 or parser duplication. Focused tests/strict Clippy are recorded with the correction.
+
+P10 read-only [component intake](evidence/galaxy-tiered-v1/context-domain-p10.md)
+identified the retained fixed Slot store as the narrow useful mapping seam. Raw
+artifact/decoder/page allocations cannot be replaced by copying into another arena;
+cache replacement and clipped-page overlap remain real external costs. Lead added
+a Unix test-only [typed mapped component](../apps/edda-ingest-api/MARKET-CONTEXT-SLOT-STORAGE.md)
+as an unused child of the index. Existing ContextIndex Vec, two-pass reducer,
+selection and all authority/queue/resolver bodies reconstruct unchanged. A private
+mapped store checks page/alignment/capacity before mapping, initializes Slot values
+with typed writes, admits a whole append before mutation and exposes only a borrowed
+initialized prefix. It cannot grow, reset, serialize, export pointers or refund.
+
+Three exact component tests and all 17 exact prior API compatibility controls pass;
+Clippy passes with only the two prior API baseline exceptions. Every actual mapping
+in a component proof is <=1MiB, at most two coexist; there is no PG or data-file use.
+Full page-rounded requested span is reported regardless of used length, not RSS/
+residency/kernel overhead or a process quota. The prototype is NOT a supported
+physical profile and is not wired into ContextIndex or admission. OS/Rust primary
+references and unsafe-site invariants are documented. Next storage-adapter/checked-
+page integration requires its own gate. All external parser/SQLx/fence/channel/
+output/allocator/retired costs remain unknown and block whole-profile support.
+Independent component review is due. Source/dump/retained/raw/migration inputs
+remain unchanged; the private index/agreement policy fingerprint changes because
+of the appended test module declaration. No operational numeric R is selected.
+
+R43 scoped PASS at 628115d3cccc9a6ab21a6cf3349d99db860e3f9d closes the unused
+typed mapped-slot component and additive S11 timing compatibility gates. Reviewer
+independently executed all 22 authorized exact tests and verified three copied
+executable hashes before/after, source/log hashes, 54 unchanged inputs, exact full
+parent index reconstruction and five additional unchanged kernels. Evidence sizes
+match 29,633 / 22,147 bytes. Build/Clippy/fmt remain inspected evidence, without
+independent compiler-to-SHA attestation. Native mapping failure and physical
+reclamation were not exercised. Both inventories remained clean.
+
+The current ContextIndex still uses Vec. A checked-page storage adapter, whole
+physical profile, epoch owner/reservation, operational R and production adoption
+remain unaccepted. S11's pending timing question is answered: use the committed
+3261fdd49b3a17144d3e1b357580e8a99e07a457 additive timing port, preserving separate
+measurements. Its actual comparison/evidence remains worker-owned and outside R43;
+the worker retains the sole owned PG slot until it reports cleanup and release.
+No live load, activation, retirement or full V1 acceptance follows.
+
+S11 worker commit 5d357202623d925433b75debfd3b215dbf978e55 is preserved as lead
+cherry-pick 68b94c7. Its generated 100-record comparison passed in 1.52s with full
+readback/query checks. The actual 10,000-header proof FAILED at the unchanged
+240-second entire deadline; no actual aggregate, phase marker or accepted layout
+measurement exists. The worker stopped without retry/target reduction/resource
+extension. Owned timeout cleanup unwound; post-run inventory found no fixture
+roots. Strict Clippy/fmt/diff passed; these are worker results, not lead reruns.
+The sole PG slot was released. Gate22,147 + worker22,898 = 45,045 retained bytes;
+worker's earlier 44,286 total used the older21,388-byte gate snapshot.
+
+Lead integrated only the reported S11 child wiring and investigated the candidate
+lookup issue in a new generated-only plan fixture. With 900 observations/897
+identities, the unchanged projected Compact directory query scanned both tables,
+removing896 rows per table for its selected hit. Two explicit address-expression
+B-trees changed both access paths to indexed lookups; every identity round-tripped
+before/after and runtime audit still refused the diagnostic schema. All additional
+index allocation is retained in scoped frames. This is a different compact
+compatibility variant, not acceptance or a hidden alteration of pure Compact.
+It does not establish the timeout stage of the failed actual run.
+
+The compiled helper and separately labelled
+[S11b follow-up brief](../crates/edda-galaxy-contract/S11B-INDEXED-COMPACT-MEASUREMENT.md)
+require stage markers, unchanged full target and resource limits, explicit extra
+index accounting and equal prefix-statistics controls for all models. A new actual
+proof requires independent gate review first. Original failure evidence/source and
+all S10 functions remain unchanged after child wiring removal. New gate<=8KiB and
+new worker<=12KiB keep ALL S11 attempts within the original64KiB combined allowance.
+No real source/report was opened by the lead's generated plan work. Physical
+adoption, population capacity, normalization and live approval remain OPEN.

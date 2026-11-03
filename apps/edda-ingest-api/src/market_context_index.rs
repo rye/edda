@@ -386,3 +386,7 @@ impl Enumeration<'_> {
 
 #[path = "market_context_index_tests.rs"]
 mod tests;
+
+#[cfg(unix)]
+#[path = "market_context_slots.rs"]
+mod mapped_slots;

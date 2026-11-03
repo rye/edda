@@ -1,0 +1,21 @@
+{
+  "command": [
+    "cargo",
+    "clippy",
+    "--offline",
+    "-p",
+    "edda-ingest-api",
+    "--lib",
+    "--tests",
+    "--",
+    "-D",
+    "warnings",
+    "-A",
+    "clippy::collapsible_if",
+    "-A",
+    "clippy::drain_collect"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "2d8d10983dc88d0d7a1a8116606c406f151d9e2f2418b547c5ee00b698676db2",
+  "raw_utf8": "    Checking edda-ingest-api v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-ingest-api)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.91s\n"
+}

@@ -1,0 +1,16 @@
+{
+  "command": [
+    "cargo",
+    "clippy",
+    "--offline",
+    "-p",
+    "edda-galaxy",
+    "--all-targets",
+    "--",
+    "-D",
+    "warnings"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "fbfedcdfc62326e995a63adc308368de4da5332acf17653b216b11962f489822",
+  "raw_utf8": "    Checking edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.14s\n"
+}

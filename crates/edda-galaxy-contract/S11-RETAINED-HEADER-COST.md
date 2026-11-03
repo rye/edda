@@ -39,7 +39,7 @@ No worker lint suppression or artificial optional-port references are permitted.
 ## Authenticated input and evidence scope
 
 The ignored exact test MUST require explicit EDDA_S11_PREFLIGHT_REPORT and pass its
-Path to report_auth::authenticated_headers. That port admits ONLY this existing
+Path to report_auth::authenticated_headers_timed. That port admits ONLY this existing
 S9 hardlink; do not discover or copy another report:
 
 ```text
@@ -124,7 +124,9 @@ Record WAL LSN deltas separately from allocated WAL files, cluster logical/alloc
 periodic peaks, monitor count, temporary counters and observed free space. No names,
 coordinates, payloads, private references or individual errors in output.
 
-Separate authentication, validation (includes directory projection checks, not just
+The additive helper returns (Samples, authentication Duration, validation Duration);
+the original samples-only helper remains compatible. Use these independent
+measurements. Separate authentication, validation (includes directory projection checks, not just
 JSON decode), adaptation, batch preparation, BEGIN, write, COMMIT, readback and
 allocation times. Writes use differing Reference bulk versus experimental row SQL;
 these are not throughput comparisons. Monitoring adds observer overhead. No cold

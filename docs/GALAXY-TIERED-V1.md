@@ -2019,3 +2019,21 @@ for this gate. Measurements would not establish representativeness, fit or adopt
 Physical reservation/profile/owner/fresh-audit ports, production fairness, legacy
 context authority/durable attempts, receipt/file/backup lifecycle, commerce conversion,
 capacity/cutover and full V1 remain OPEN. No new user decision or live approval follows.
+
+R42 scoped PASS at c8875236ced1031d4d86815162f742d35b1946ad closes ordinary-
+producer refusal (A) and releases bounded S11 implementation/retained-report
+measurement (B). Reviewer independently executed all ten exact copied tests and
+verified all 55 unchanged inputs, source/log/binary hashes, parent S10 reconstruction
+and evidence sizes 9,562 / 14,352 bytes. Builds/Clippy/fmt remain inspected evidence,
+without compiler-to-SHA attestation. Both inventories were clean. No physical
+owner/profile, full V1, capacity, load, activation or retirement acceptance follows.
+
+S11 reuses its existing approved checkout, merge ac6decd, and owns the sole PG
+fixture slot. Generated development passed in 1.52s with all three layouts, full
+readback/query equality and cleanup; the report remained unopened. It correctly
+escalated the brief's separate authentication/validation timing requirement. Lead
+adds authenticated_headers_timed -> (Samples, Duration, Duration), retaining the
+samples-only wrapper and all admission bodies. Authentication covers bounded
+file/hash admission; validation includes directory projection and every shared
+report check. This is an additive diagnostic correction, no weakened requirement
+or parser duplication. Focused tests/strict Clippy are recorded with the correction.

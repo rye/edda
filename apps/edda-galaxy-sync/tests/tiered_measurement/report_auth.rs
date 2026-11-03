@@ -5,6 +5,7 @@ use std::{
 	io::Read,
 	os::unix::fs::{MetadataExt, OpenOptionsExt},
 	path::Path,
+	time::{Duration, Instant},
 };
 const REPORT: &str = "/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/.edda/tiered-v1/preflight-5e9bc46.json";
 pub const REPORT_SHA: &str = "a0f58abe2382834f083eea6147ea3df2f74b1049f9e4814e748273d281cfa0aa";
@@ -20,11 +21,21 @@ fn identity(m: &Metadata) -> (u64, u64, u64, i64, i64, i64, i64) {
 	)
 }
 pub fn authenticated_headers(path: &Path) -> Result<report::Samples> {
+	Ok(authenticated_headers_timed(path)?.0)
+}
+/// Authentication includes path/type/identity/bounded read/SHA admission;
+/// validation includes all shared report checks and header projection work.
+/// Returns (samples, authentication duration, validation duration). The legacy
+/// samples-only port discards both optional timing values without changing data.
+pub fn authenticated_headers_timed(path: &Path) -> Result<(report::Samples, Duration, Duration)> {
+	let start = Instant::now();
 	ensure!(
 		path.as_os_str() == std::ffi::OsStr::new(REPORT),
 		"retained report path refused"
 	);
 	let bytes = read_authenticated(path, REPORT_SHA)?;
+	let authentication = start.elapsed();
+	let start = Instant::now();
 	let samples = report::validate_headers_only(&bytes, 10000)?;
 	ensure!(
 		samples.whole.is_empty() && samples.headers.len() == 10000,
@@ -35,7 +46,7 @@ pub fn authenticated_headers(path: &Path) -> Result<report::Samples> {
 			&& samples.summary["index_exclusions"]["excluded_size_or_zero_allowance"] == 0,
 		"report selection refused"
 	);
-	Ok(samples)
+	Ok((samples, authentication, start.elapsed()))
 }
 
 fn read_authenticated(path: &Path, expected_sha: &str) -> Result<Vec<u8>> {

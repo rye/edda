@@ -2078,3 +2078,33 @@ remain unaccepted. S11's pending timing question is answered: use the committed
 measurements. Its actual comparison/evidence remains worker-owned and outside R43;
 the worker retains the sole owned PG slot until it reports cleanup and release.
 No live load, activation, retirement or full V1 acceptance follows.
+
+S11 worker commit 5d357202623d925433b75debfd3b215dbf978e55 is preserved as lead
+cherry-pick 68b94c7. Its generated 100-record comparison passed in 1.52s with full
+readback/query checks. The actual 10,000-header proof FAILED at the unchanged
+240-second entire deadline; no actual aggregate, phase marker or accepted layout
+measurement exists. The worker stopped without retry/target reduction/resource
+extension. Owned timeout cleanup unwound; post-run inventory found no fixture
+roots. Strict Clippy/fmt/diff passed; these are worker results, not lead reruns.
+The sole PG slot was released. Gate22,147 + worker22,898 = 45,045 retained bytes;
+worker's earlier 44,286 total used the older21,388-byte gate snapshot.
+
+Lead integrated only the reported S11 child wiring and investigated the candidate
+lookup issue in a new generated-only plan fixture. With 900 observations/897
+identities, the unchanged projected Compact directory query scanned both tables,
+removing896 rows per table for its selected hit. Two explicit address-expression
+B-trees changed both access paths to indexed lookups; every identity round-tripped
+before/after and runtime audit still refused the diagnostic schema. All additional
+index allocation is retained in scoped frames. This is a different compact
+compatibility variant, not acceptance or a hidden alteration of pure Compact.
+It does not establish the timeout stage of the failed actual run.
+
+The compiled helper and separately labelled
+[S11b follow-up brief](../crates/edda-galaxy-contract/S11B-INDEXED-COMPACT-MEASUREMENT.md)
+require stage markers, unchanged full target and resource limits, explicit extra
+index accounting and equal prefix-statistics controls for all models. A new actual
+proof requires independent gate review first. Original failure evidence/source and
+all S10 functions remain unchanged after child wiring removal. New gate<=8KiB and
+new worker<=12KiB keep ALL S11 attempts within the original64KiB combined allowance.
+No real source/report was opened by the lead's generated plan work. Physical
+adoption, population capacity, normalization and live approval remain OPEN.

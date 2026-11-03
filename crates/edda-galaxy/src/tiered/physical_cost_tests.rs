@@ -925,3 +925,9 @@ async fn seen_persistence_control_measures_all_forks() -> Result<()> {
 
 #[path = "physical_header_support.rs"]
 mod physical_header_support;
+
+#[path = "physical_header_cost_tests.rs"]
+mod physical_header_cost_tests;
+
+#[path = "physical_lookup_plan_tests.rs"]
+mod physical_lookup_plan_tests;

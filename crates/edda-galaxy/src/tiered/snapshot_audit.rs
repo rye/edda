@@ -17,8 +17,8 @@ const SETTINGS: &str = "SELECT
  pg_catalog.current_schemas(true::pg_catalog.bool),
  pg_catalog.current_setting('session_replication_role'::pg_catalog.text),
  pg_catalog.current_setting('row_security'::pg_catalog.text),
- (SELECT s.setting::pg_catalog.int8 FROM pg_catalog.pg_settings s WHERE s.name OPERATOR(pg_catalog.=) 'statement_timeout'::pg_catalog.text),
- (SELECT s.setting::pg_catalog.int8 FROM pg_catalog.pg_settings s WHERE s.name OPERATOR(pg_catalog.=) 'lock_timeout'::pg_catalog.text)";
+ CASE WHEN pg_catalog.current_setting('statement_timeout'::pg_catalog.text) OPERATOR(pg_catalog.=) '0'::pg_catalog.text THEN 0::pg_catalog.int8 ELSE (pg_catalog.extract('epoch'::pg_catalog.text,pg_catalog.current_setting('statement_timeout'::pg_catalog.text)::pg_catalog.interval) OPERATOR(pg_catalog.*) 1000::pg_catalog.numeric)::pg_catalog.int8 END,
+ CASE WHEN pg_catalog.current_setting('lock_timeout'::pg_catalog.text) OPERATOR(pg_catalog.=) '0'::pg_catalog.text THEN 0::pg_catalog.int8 ELSE (pg_catalog.extract('epoch'::pg_catalog.text,pg_catalog.current_setting('lock_timeout'::pg_catalog.text)::pg_catalog.interval) OPERATOR(pg_catalog.*) 1000::pg_catalog.numeric)::pg_catalog.int8 END";
 fn valid(settings: &Settings) -> Result<()> {
 	ensure!(
 		matches!(settings.0.as_str(), "repeatable read" | "serializable") && settings.1 == "on",

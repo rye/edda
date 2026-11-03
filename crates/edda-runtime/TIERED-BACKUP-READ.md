@@ -220,3 +220,48 @@ Full inventories/manifest, operator/private authority, external exclusions and
 sequence quiescence, physical owner/R/reservation/fresh audit, executor/TOC/SQL ack/
 quarantine/coherent restore, transport/lifecycle/capacity/cutover/full V1 remain OPEN.
 The market 1073741824-byte pool and overall 236990713146-byte ceiling are unchanged.
+
+## S13 resource stop and conditional recovery correction
+
+Worker diagnostic7013771 is incomplete and unaccepted. Its old-state read stopped
+with SQLSTATE53400 in the bulk pg_settings stamp query; the original backend
+message was not retained. New lead METADATA-ONLY reproductions at identical64KiB
+work_mem/zero temp_file_limit return the bounded message that a temporary file
+exceeds temp_file_limit, both for that exact query and the audit's unsorted scalar
+settings-view subqueries. This establishes the reproduction, not a retrospective
+attestation of the missing historical message. Removing only ORDER BY is not a fix.
+
+The lead-owned state_direct_settings::read_direct_settings now reads exactly18
+fixed values in one binary row using current_setting, with native PostgreSQL
+interval/numeric conversion for integral ms and pg_size_bytes for integral KiB.
+Zero and the unlimited-temp sentinel remain explicit; policy still refuses an
+unlimited temp_file_limit. It neither changes settings nor uses a custom duration
+parser, caller-provided setting names, a settings-view scan or a sort. The shared
+snapshot auditor similarly replaces only its two timeout lookups; original
+returned numeric types, admission limits and transaction behavior are unchanged.
+The worker must consume this reviewed port rather than reproduce its converters.
+
+The full auditor still resource-refuses the minimum64KiB/zero-temp profile after
+the direct-timeout correction in the generated metadata diagnostic; its remaining
+internal failing statement is not pinned by this probe. Keep that result as refusal;
+the declared admission range never promised every allowed configuration could
+complete every schema. The direct-setting change grants no server memory bound.
+PostgreSQL's table-function executor can materialize before a filtered result is
+returned; see [PostgreSQL18 executor source](https://github.com/postgres/postgres/blob/REL_18_STABLE/src/backend/executor/execSRF.c).
+
+After independent correction PASS, lead authorizes an EXPLICIT positive-fixture
+configuration change from the failed64KiB/zero-temp setup to work_mem1MiB and
+temp_file_limit8MiB, the original R54 lead metadata profile. This changes the test
+configuration; it does NOT expand the frozen allowed ranges (up to4MiB/16MiB),
+256MiB whole-cluster ceiling, application row/byte caps, deadlines or either fixed
+architecture budget. Preserve the original failed proof and keep a minimum-profile
+negative read/no-result check; do not relabel that profile as successful. The reader
+itself still NEVER sets or relaxes caller GUCs.
+
+S13 remains stopped until that correction review passes and lead explicitly
+regrants its two named PG selections. No automated resource retry, target reduction
+or larger cap is authorized by this appendix. Existing diagnostic commit/history
+and packet stay immutable. Follow-up worker evidence must fit its remaining
+32768-byte combined worker allowance. Original gate plus correction must fit
+24576bytes; all lead/worker stage evidence stays within65536bytes. Actual consumer
+proofs/result review and all listed operational objections remain OPEN.

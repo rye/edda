@@ -2486,3 +2486,52 @@ under the frozen240s/256MiB/64generated-row/2MiB limits; no other PG or operatio
 action is released. Lead integration and independent result review remain due.
 All consumer/authority/physical-envelope/backup/restore/capacity/full-V1 objections
 stay OPEN; both fixed byte ceilings remain unchanged.
+
+S13 stopped and released its PG slot at diagnostic7013771f5ce92c9e723fffb6dc873706f39c918d.
+The implementation is INCOMPLETE/UNACCEPTED and not merged: old-state read returned
+SQLSTATE53400 in its new sorted settings-view query; original backend message is
+absent, second proof/strict final checks were not run. Four preliminary failures
+and owned cleanup remain in the immutable14,714B worker packet. No resource retry
+of S13 has occurred after that stop.
+
+Lead metadata-only reproductions at unchanged64KiB/zero-temp now return the exact
+temporary-file-limit message for both the worker query and the audit's unsorted
+settings subqueries. A new fixed18-value direct helper passes0.62s at those same
+limits, including7native timeout-unit cases and0application rows. Only the typed
+audit's two timeout expressions change to direct native ms conversion; its policy,
+numeric result types, body and existing tests remain unchanged. The full auditor
+still resource-refuses64KiB/zero-temp after that fix; the remaining internal failing
+statement is unpinned and this diagnostic is NOT accepted traversal evidence.
+
+The existing audit regression passes0.94s; original R54 positive1MiB/8MiB metadata
+gate passes0.76s. All owned cleanup confirmed;9pure controls, strict Galaxy/Runtime
+Clippy/fmt/diff pass. No source/retained/raw/migration fingerprint input or schema/
+shape/grant/codec changes. [Correction evidence](evidence/galaxy-tiered-v1/direct-settings-correction/provenance.json)
+is7,158B with a bounded binary-XZ packet; original gate plus correction24,440B,
+with stopped worker39,154B. No independent compiler-to-frozen-source attestation.
+
+The appended READ contract proposes an EXPLICIT positive-fixture change from
+failed64KiB/zero-temp to the previously validated1MiB/8MiB profile, within the
+unchanged4MiB/16MiB admission maxima. Preserve minimum-profile refusal; no fallback
+or GUC writes belong to the reader. Original cluster/row/byte/deadline/architecture
+ceilings stay unchanged. Independent correction review and an explicit new slot
+are required before the existing S worker resumes. Integration/result review and
+all physical/authority/backup/restore/capacity/full-V1 gates remain OPEN.
+
+R55 scoped A/B PASS at441f33cd1a5d5813a3d7e906401b490e8db256fb approves the fixed
+18-setting helper/two timeout substitutions and EXPLICIT positive-fixture1MiB/8MiB
+configuration within unchanged4MiB/16MiB maxima. Preserve64KiB/zero-temp as refusal,
+not success; reader never changes GUCs or falls back. Reviewer independently ran
+all9authorized exact pure tests, checking owned0700 binaries/SHA before/after each;
+verified all23packet logs, source/reconstruction/protected inputs and24,440B lead
+plus39,154B stopped-worker totals. PG/Clippy/fmt remain inspected evidence; no
+independent compiler-to-source attestation. Original historical message stays
+unknown and remaining low-profile audit statement unpinned. Clean before/after.
+
+Lead now explicitly regrants the SAME existing S worker its TWO named S13 synthetic
+PG proofs only, sequential/exclusive, under the corrected READ contract and all
+unchanged global/file/resource/deadline/evidence caps. Its diagnostic7013771 and
+14,714B packet remain immutable; continuation must fit total32,768B worker evidence.
+No other PG/operational action is released. S13 remains incomplete/unaccepted until
+delivery, lead integration and independent final-result review; every authority,
+physical-envelope, backup/restore/capacity/full-V1 gate and both ceilings stay OPEN.

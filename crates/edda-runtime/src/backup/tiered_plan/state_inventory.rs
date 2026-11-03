@@ -643,3 +643,7 @@ mod state_catalog;
 #[cfg(test)]
 #[path = "state_projection.rs"]
 mod state_projection;
+
+#[cfg(test)]
+#[path = "state_read_budget.rs"]
+mod state_read_budget;

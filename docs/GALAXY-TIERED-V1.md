@@ -2440,3 +2440,35 @@ operational adoption is released. The next gate must freeze complete descriptive
 traversal with cumulative row/frame/DataRow/query/deadline limits and explicit
 refusal/EOF behavior, while keeping sequence observations non-snapshot authority.
 All existing physical, authority, restore, capacity and full-V1 gates stay OPEN.
+
+The next conditional S13 gate adds a pure, nonallocating logical ReadLimits/Budget
+for26ordered durable tables: coupled Framer/projection bounds,64framed rows,
+2MiBframes,4MiBapplication DataRows,26..128precharged projection attempts and a
+single1..30000ms deadline. One in-flight read receives at most remaining DataRow
+allowance; actual validated bytes remain charged, EOF costs an attempt, and every
+table needs actual EOF/report agreement. Errors poison completion; no partial
+report success or physical reservation is inferred. Projection's existing exact
+metadata/binary size-check body is factored unchanged for the later consumer;
+the complete parent reconstructs, with only valid-method visibility additionally
+shared. One existing contract dev edge is added for future typed fixture writers.
+
+Six new exact pure controls plus three compatibility selections pass; strict
+runtime lib/tests Clippy/fmt/diff pass without suppressions. Initial test tuple
+signature lint is retained and fixed by a type alias. The existing R53 SQL proof
+passes0.76s after helper factoring, sampled allocated41,377,792B, cleanup confirmed.
+A separate owned metadata/settings gate passes0.78s, allocated41,672,704B, cleanup
+confirmed. Its fresh PG18 schema41 has5metadata rows, largest saved-shape text
+65,509B and total198,222B: narrowly within the unchanged65,536B field cap, with no
+claim for other installed representations. Final pure-helper/test-style changes
+do not alter either SQL fixture body; source binding limitations are explicit.
+
+See [descriptive traversal contract and conditional worker assignment](../crates/edda-runtime/TIERED-BACKUP-READ.md)
+and [gate provenance](evidence/galaxy-tiered-v1/state-read-gate/provenance.json),
+17,282B. This implements NO full consumer. Independent gate review must pass before
+ONE existing S worker is released for only two new private files and two exact
+owned synthetic proofs, fixed limits and <=32KiB evidence. It must prove complete
+descriptive traversal/context/EOF/cumulative refusals, real typed-writer imported-
+snapshot consistency, restricted access, one-shot non-MVCC sequence observation
+and owned cleanup. No full manifest/backup/restore, arbitrary server/client memory
+envelope, physical owner/R/reservation/fresh audit/exclusions, operator/private
+authority, production lifecycle/capacity/cutover/full V1 acceptance follows.

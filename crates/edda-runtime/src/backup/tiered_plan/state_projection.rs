@@ -13,7 +13,7 @@ pub(super) struct Limits {
 	pub data_row_bytes: u64,
 }
 impl Limits {
-	fn valid(self) -> bool {
+	pub(super) fn valid(self) -> bool {
 		self.field_bytes > 0
 			&& self.field_bytes <= 65536
 			&& self.framed_bytes >= self.field_bytes
@@ -318,12 +318,9 @@ impl Projection {
 			.await
 			.map_err(|_| "projection SQL refused")
 	}
-	pub(super) fn decode<'r>(
-		&self,
-		row: &'r PgRow,
-		limits: Limits,
-	) -> Result<[Cell<'r>; MAX_COLUMNS]> {
-		if !limits.valid() || row.len() != self.types.len() {
+	/// Validated binary DataRow size, including a refused row's NULL projections.
+	pub(super) fn data_row_bytes(&self, row: &PgRow) -> Result<u64> {
+		if row.len() != self.types.len() {
 			return Err("projection result layout refused");
 		}
 		let mut wire = 7u64 + 4 * row.len() as u64;
@@ -352,6 +349,17 @@ impl Projection {
 					.ok_or("projection transfer overflow")?;
 			}
 		}
+		Ok(wire)
+	}
+	pub(super) fn decode<'r>(
+		&self,
+		row: &'r PgRow,
+		limits: Limits,
+	) -> Result<[Cell<'r>; MAX_COLUMNS]> {
+		if !limits.valid() {
+			return Err("projection result layout refused");
+		}
+		let wire = self.data_row_bytes(row)?;
 		if wire > limits.data_row_bytes
 			|| !row
 				.try_get::<bool, _>(0)

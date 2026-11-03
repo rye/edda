@@ -639,3 +639,7 @@ mod state_inventory_manifest;
 #[cfg(test)]
 #[path = "state_catalog.rs"]
 mod state_catalog;
+
+#[cfg(test)]
+#[path = "state_projection.rs"]
+mod state_projection;

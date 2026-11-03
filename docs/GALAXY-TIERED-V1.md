@@ -2374,3 +2374,32 @@ not release extraction or backup. Typed/NULL projections, guarded transfer/serve
 work, sequence quiescence, operator/role/private authority, remaining inventories/
 manifest, physical owner/reservation/publication, executor/ack/quarantine/coherent
 restore/capacity/cutover/full V1 remain OPEN.
+
+An unused private cfg(test) single-row projection component now builds explicit
+prepared binary keyset SQL from registered durable layouts. Text/domain keys use
+C ordering; native signed/bool/bytea keys preserve their order and zero escapes.
+SQL computes actual projected field lengths, framed-row/key sizes and proposed
+DataRow bytes before returning values; admission failure nulls every application
+projection and remains refusal. Decoder checks all result names/exact builtin
+types including NULLs and binary format, recomputes actual DataRow/frame lengths,
+then returns fixed-array borrowed/scalar cells. Existing Framer remains mandatory
+for real key/order/count/total publication. No table orchestration or capture is
+released, and external server/catalog/DDL trust remains a caller precondition.
+
+The exact final SQL-TYPE-ONLY proof passed0.83s with46generated rows across26
+durable layouts/163columns, sampled allocated41,377,792B/logical41,307,820B,
+8cooperative20ms samples and cleanup confirmed. Mirrors deliberately omit business
+checks/FKs/identity/migrations and are not canonical databases. Complete expected
+framing, JSONB precision/NULL distinctions, timestamps, float bits, world/u64 and
+multiple key ordering, guard refusals and NULL-type mismatch are covered. Four
+exact pure controls plus strict runtime Clippy/fmt/diff pass. Preliminary pointer-
+identity and extension-namespace fixture diagnostics remain distinct. All protected
+20/12/8/6 and accepted catalog/audit/state/production backup inputs are unchanged;
+the parent kernel reconstructs after one appended child. Evidence is10,762B at
+[projection provenance](evidence/galaxy-tiered-v1/state-projection/provenance.json);
+see the [projection contract](../crates/edda-runtime/TIERED-BACKUP-PROJECTION.md).
+Independent review is pending. DataRow logical caps grant no server-work, complete
+protocol/client allocation, RSS/quota/reservation allowance. Whole-table cumulative
+limits/deadline/EOF, actual-writer snapshot proofs, sequence quiescence, remaining
+role/private/manifest, physical owner/fresh audit/reservation/exclusions, executor/
+ack/quarantine/coherent restore/capacity/cutover/full V1 remain OPEN.

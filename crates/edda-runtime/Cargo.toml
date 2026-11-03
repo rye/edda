@@ -24,6 +24,7 @@ edda-commander = { path = "../edda-commander" }
 edda-journal-protocol = { path = "../edda-journal-protocol" }
 
 [dev-dependencies]
+edda-galaxy = { path = "../edda-galaxy" }
 edda-collector = { path = "../../apps/edda-collector" }
 tokio.workspace = true
 edda-domain = { path = "../edda-domain" }

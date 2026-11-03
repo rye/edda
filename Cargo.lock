@@ -1071,6 +1071,7 @@ dependencies = [
  "edda-commander",
  "edda-domain",
  "edda-files",
+ "edda-galaxy",
  "edda-ingestion",
  "edda-journal-protocol",
  "edda-pg-session",

@@ -635,3 +635,7 @@ mod state_ordered_rows;
 #[cfg(test)]
 #[path = "state_inventory_manifest.rs"]
 mod state_inventory_manifest;
+
+#[cfg(test)]
+#[path = "state_catalog.rs"]
+mod state_catalog;

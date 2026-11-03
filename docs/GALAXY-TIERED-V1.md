@@ -2333,3 +2333,30 @@ typed extraction, server-work/metadata allocation, sequence quiescence, remainin
 inventories, reservation/freshness/exclusions, executor/quarantine/coherent restore,
 capacity/cutover/full V1 remain OPEN. The next boundary is a bounded test-only
 catalog/typed-extraction contract, not an operational capture command.
+
+The next private cfg(test) preflight now checks the live closed28-table/171-column
+catalog and effective read capabilities, after the reviewed typed snapshot audit.
+It adds no application-row or sequence-value read. Qualified type/domain/base,
+visible order/nullability/PK/persistence/collation/identity, RLS/inheritance and
+the exact internal descriptor-sequence link must agree. Schema usage, every
+stored-column SELECT, sequence SELECT and four projection-function capabilities
+are required; no grants are made outside the owned fixture. This does not prove
+operator/private authority, locale implementation or a complete object inventory.
+The reused structural auditor still owns checks/shapes/history/routines/indexes.
+
+Four exact pure controls and strict runtime lib/tests Clippy/fmt/diff pass.
+The final owned metadata-only proof passed1.11s, sampled allocated41,795,584B,
+logical41,725,612B,25cooperative20ms samples, cleanup confirmed. Earlier catalog
+smallint decoding and blocked fixture-DDL diagnostics are retained, without a
+behavior-red claim. Startup/synchronous scan pauses are unsampled; these are not
+quota, RSS, absolute-peak, capture or reservation results. All20/12/8/6 protected
+inputs, R50 audit sources and existing state/production backup bodies are preserved;
+the old state kernel reconstructs exactly after removing one child append. The
+only dependency change is an existing Galaxy dev edge for the owned runtime test.
+See [catalog contract](../crates/edda-runtime/TIERED-BACKUP-CATALOG.md) and
+[catalog provenance](evidence/galaxy-tiered-v1/state-catalog/provenance.json).
+Independent exact-SHA review is pending; no extraction or backup worker is released.
+Precision-safe projections/NULL metadata, guarded row/key transfer and server work,
+sequence quiescence, remaining role/private inventories/full manifest, physical
+owner/reservation/freshness/exclusions, executor/ack/quarantine/coherent restore,
+capacity/cutover/full V1 remain OPEN. No real payload or service was accessed.

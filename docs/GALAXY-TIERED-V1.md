@@ -2472,3 +2472,17 @@ snapshot consistency, restricted access, one-shot non-MVCC sequence observation
 and owned cleanup. No full manifest/backup/restore, arbitrary server/client memory
 envelope, physical owner/R/reservation/fresh audit/exclusions, operator/private
 authority, production lifecycle/capacity/cutover/full V1 acceptance follows.
+
+R54 GATE PASS at30709f81b221276c0254669ac85a927c5d8bb1ad releases ONE existing
+S worker solely under TIERED-BACKUP-READ.md. Reviewer found no P1/P2, independently
+ran all9authorized exact pure selectors with regular0700 executable/SHA checks
+before/after each, verified full Projection/kernel/Cargo reconstructions, protected
+inventories, parent/anchors and all31raw evidence members. PG/build/Clippy/fmt were
+inspected evidence only; compiler-to-frozen-SHA attestation remains unestablished.
+Clean before/after, no writes/SQL/services/permission changes. The bounded worker
+may implement only its two new private descriptive files and proofs. Lead now
+grants its PG slot exclusively for the TWO named synthetic selections, sequential,
+under the frozen240s/256MiB/64generated-row/2MiB limits; no other PG or operational
+action is released. Lead integration and independent result review remain due.
+All consumer/authority/physical-envelope/backup/restore/capacity/full-V1 objections
+stay OPEN; both fixed byte ceilings remain unchanged.

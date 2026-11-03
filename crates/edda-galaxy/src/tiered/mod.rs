@@ -17,7 +17,7 @@ pub use market_adapters::{companion_market, eddn_market};
 pub mod markets;
 mod merge;
 mod migration;
-pub use migration::{audit_tiered, migrate_tiered};
+pub use migration::{audit_tiered, audit_tiered_snapshot_tx, migrate_tiered};
 mod read;
 mod storage;
 pub use adapter::{

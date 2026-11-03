@@ -2264,3 +2264,225 @@ unattested. The existing S worker may implement only the pure ordered-row owner
 and descriptive state section with frozen shared bodies, exact tests and bounded
 evidence. SQL capture/audit bridge, physical reservation, full inventories,
 sequence quiescence, executor/quarantine/restore, capacity/cutover/full V1 stay OPEN.
+
+S12 worker82d318e661f3fdf1518d76ef0f23e09f544b2a99 is preserved as leadfc18db9;
+its exact retained two-child wiring is applied. Ordered framing now canonicalizes
+only exact durable registry descriptors, reserves two bounded key buffers, checks
+strict bytewise/composite/native signed PK order, stages whole-row hash/counters/
+key publication and poisons finish on refusal. The strict descriptive state section
+binds26ordered durable reports, explicit sequence state and aggregate checksum.
+Empty/partial/extra/unknown/duplicate/overflow/limit substitutions are tested;
+reports remain caller assertions without SQL origin/EOF/completeness authority.
+Lead reran all14exact pure controls plus strict runtime Clippy/fmt/diff: PASS.
+Worker/source/log/reference hashes and all protected inputs verify; worker baseline
+and approved dispatch have identical trees and only five NEW files were committed.
+Shared kernel reconstructs exactly after removing the retained child append.
+See [integrated state provenance](evidence/galaxy-tiered-v1/state-inventory-integrated/provenance.json).
+Independent integrated review is pending. No SQL capture, audit bridge, PG, backup
+tool, server or protected payload access occurred. Same-snapshot catalog/extraction,
+sequence quiescence, remaining inventories, physical reservation/freshness/exclusions,
+executor/quarantine/coherent restore/capacity/cutover/full V1 remain OPEN.
+
+R49 scoped PASS at8ef53055c11725e4d5a6a5b78bafd492ae1d6d2b closes independent
+review of the pure ordered framing/descriptive state integration. No P1/P2 found.
+Reviewer independently ran14exact prebuilt tests with hash checks before/after:
+14PASS. It verified all anchors/dispatch/R48 ancestry, exact kernel reconstruction,
+unchanged old1082tracked identities, source/wiring/evidence/reference hashes and
+43,236B packet; no writes/builds/Cargo/Clippy/fmt/PG/operational actions. Retained
+Clippy/fmt are inspected evidence; compiler-to-frozen-source attestation remains
+unestablished. This grants no capture/backup worker release. Same-snapshot audit,
+real typed extraction/catalog/server work, sequence quiescence, remaining role/
+private inventories, reservations/exclusions/freshness, executor/quarantine/coherent
+restore/capacity/cutover/full V1 remain OPEN. The next lead-owned boundary is a
+SELECT-only typed transaction audit; the existing idle audit cannot join a keeper.
+
+The additive audit_tiered_snapshot_tx library port now reuses structural checks in
+the caller's RR/serializable READ ONLY transaction, without beginning/committing,
+changing settings, explicit locks, migration or repair. It requires an exact safe
+path/effective schemas (no implicit pg_temp), origin, row_security off and finite
+query timeouts; settings must still match before success. A generic active-backend
+probe checks two own PID/VXID samples, refusing stale typed handles after literal
+COMMIT. Factoring the old sample preserves its exact SQL/body; complete old pg-session,
+tiered migration and export sources reconstruct after reversing declared additions.
+The unchanged idle audit retains historical40/pending acceptance; strict bridge
+requires registered41/no pending legacy intent. No runtime capture consumes it.
+Four exact pure controls and strict pg-session/Galaxy all-target Clippy/fmt/diff pass.
+The final exact owned metadata-only SQL proof passed0.93s; sampled allocated peak
+41,689,088B, WAL8,388,608B, cleanup confirmed. It proves caller/nested/imported snapshot
+behavior, unchanged context/unassigned XID/history/control/sequence, drift and unsafe
+input refusal, stale handles, temp shadow refusal and owned task-abort cleanup.
+This is not a capture, sequence-quiescence or executor-token/rollback proof. Initial
+Clippy and pre-postcondition SQL results are retained truthfully. See [bridge contract](../crates/edda-galaxy/TIERED-SNAPSHOT-AUDIT.md)
+and [audit provenance](evidence/galaxy-tiered-v1/snapshot-audit/provenance.json).
+Independent bridge review is pending. Full endpoint/snapshot/data/role authentication,
+metadata/server-work allocation envelope, typed capture/live catalog, sequence
+quiescence/reservation/freshness/exclusions, full manifest/executor/quarantine/restore,
+capacity/cutover/full V1 remain OPEN. No live service or real payload was accessed.
+
+R50 exact scoped PASS ate8f9e8c19c014d816ddd5bd7948dd92b387d589d closes review of
+the unused typed structural audit port. No P1/P2 found. Reviewer independently ran
+four permitted exact prebuilt pure tests with hashes before/after: allPASS. It
+verified full reconstruction of all three parent sources, unchanged sample SQL,
+no runtime consumer, source/provenance/70protected hashes and25raw-log hashes within
+11,512B evidence. Final0.93s owned PG proof/resources/cleanup were inspected, not
+rerun; compiler-to-frozen-source correspondence remains unattested. Clean before/
+after with no writes/artifacts/builds/Cargo/Clippy/fmt/SQL/PG/services/payload reads.
+Success remains unit Result, not snapshot/capture/operational authority. No capture
+or backup worker release follows. Closed live-catalog agreement, precision-safe
+typed extraction, server-work/metadata allocation, sequence quiescence, remaining
+inventories, reservation/freshness/exclusions, executor/quarantine/coherent restore,
+capacity/cutover/full V1 remain OPEN. The next boundary is a bounded test-only
+catalog/typed-extraction contract, not an operational capture command.
+
+The next private cfg(test) preflight now checks the live closed28-table/171-column
+catalog and effective read capabilities, after the reviewed typed snapshot audit.
+It adds no application-row or sequence-value read. Qualified type/domain/base,
+visible order/nullability/PK/persistence/collation/identity, RLS/inheritance and
+the exact internal descriptor-sequence link must agree. Schema usage, every
+stored-column SELECT, sequence SELECT and four projection-function capabilities
+are required; no grants are made outside the owned fixture. This does not prove
+operator/private authority, locale implementation or a complete object inventory.
+The reused structural auditor still owns checks/shapes/history/routines/indexes.
+
+Four exact pure controls and strict runtime lib/tests Clippy/fmt/diff pass.
+The final owned metadata-only proof passed1.11s, sampled allocated41,795,584B,
+logical41,725,612B,25cooperative20ms samples, cleanup confirmed. Earlier catalog
+smallint decoding and blocked fixture-DDL diagnostics are retained, without a
+behavior-red claim. Startup/synchronous scan pauses are unsampled; these are not
+quota, RSS, absolute-peak, capture or reservation results. All20/12/8/6 protected
+inputs, R50 audit sources and existing state/production backup bodies are preserved;
+the old state kernel reconstructs exactly after removing one child append. The
+only dependency change is an existing Galaxy dev edge for the owned runtime test.
+See [catalog contract](../crates/edda-runtime/TIERED-BACKUP-CATALOG.md) and
+[catalog provenance](evidence/galaxy-tiered-v1/state-catalog/provenance.json).
+Independent exact-SHA review is pending; no extraction or backup worker is released.
+Precision-safe projections/NULL metadata, guarded row/key transfer and server work,
+sequence quiescence, remaining role/private inventories/full manifest, physical
+owner/reservation/freshness/exclusions, executor/ack/quarantine/coherent restore,
+capacity/cutover/full V1 remain OPEN. No real payload or service was accessed.
+
+R51 scoped PASS atc3e3015b478ca4734cde6eeb80fe43fee7237853 closes the catalog/
+effective-read preflight gate. Reviewer independently ran the four authorized
+exact prebuilt controls, one each, with regular0700 executable identity and SHA
+checks before/after every run:4PASS. It verified the9,998B packet, bounded20,972B
+decode/all25members, source/before-after maps, complete parent-kernel reconstruction,
+all protected inventories/anchors and dev-only dependency edge. No P1/P2 found.
+PG/Clippy/fmt are inspected evidence; compiler-to-frozen-source correspondence is
+unattested. First two diagnostic panic runs still lack explicit resource/cleanup
+reports. Clean before/after, no edits/builds/SQL/services/payload access. This does
+not release extraction or backup. Typed/NULL projections, guarded transfer/server
+work, sequence quiescence, operator/role/private authority, remaining inventories/
+manifest, physical owner/reservation/publication, executor/ack/quarantine/coherent
+restore/capacity/cutover/full V1 remain OPEN.
+
+An unused private cfg(test) single-row projection component now builds explicit
+prepared binary keyset SQL from registered durable layouts. Text/domain keys use
+C ordering; native signed/bool/bytea keys preserve their order and zero escapes.
+SQL computes actual projected field lengths, framed-row/key sizes and proposed
+DataRow bytes before returning values; admission failure nulls every application
+projection and remains refusal. Decoder checks all result names/exact builtin
+types including NULLs and binary format, recomputes actual DataRow/frame lengths,
+then returns fixed-array borrowed/scalar cells. Existing Framer remains mandatory
+for real key/order/count/total publication. No table orchestration or capture is
+released, and external server/catalog/DDL trust remains a caller precondition.
+
+The exact final SQL-TYPE-ONLY proof passed0.83s with46generated rows across26
+durable layouts/163columns, sampled allocated41,377,792B/logical41,307,820B,
+8cooperative20ms samples and cleanup confirmed. Mirrors deliberately omit business
+checks/FKs/identity/migrations and are not canonical databases. Complete expected
+framing, JSONB precision/NULL distinctions, timestamps, float bits, world/u64 and
+multiple key ordering, guard refusals and NULL-type mismatch are covered. Four
+exact pure controls plus strict runtime Clippy/fmt/diff pass. Preliminary pointer-
+identity and extension-namespace fixture diagnostics remain distinct. All protected
+20/12/8/6 and accepted catalog/audit/state/production backup inputs are unchanged;
+the parent kernel reconstructs after one appended child. Evidence is10,762B at
+[projection provenance](evidence/galaxy-tiered-v1/state-projection/provenance.json);
+see the [projection contract](../crates/edda-runtime/TIERED-BACKUP-PROJECTION.md).
+Independent review is pending. DataRow logical caps grant no server-work, complete
+protocol/client allocation, RSS/quota/reservation allowance. Whole-table cumulative
+limits/deadline/EOF, actual-writer snapshot proofs, sequence quiescence, remaining
+role/private/manifest, physical owner/fresh audit/reservation/exclusions, executor/
+ack/quarantine/coherent restore/capacity/cutover/full V1 remain OPEN.
+
+R52 found a concrete P2 at0b3992ba65ff42362e58871b98c6b48fe1d9365e: the new
+projection SQL and decoder counted a NULL frame as1byte, while the unchanged frozen
+Framer always writes tag+u64 length=9bytes. The mandatory Framer prevented oversized
+publication, but SQL exact-frame metadata/admission was wrong. The reviewed sample
+could be admitted as47bytes under48 while its real frame is71; DataRow84does not
+mask it. R52 independently ran4authorized pure controls and verified source/evidence/
+protection hashes; SQL/Clippy were inspected only. The projection gate is BLOCKED
+pending correction review; no extraction/backup worker was released.
+
+The narrow correction now uses9+payload in both SQL and checked decoder arithmetic;
+the original frame/kernel/authority/registry sources stay unchanged. The identical
+new regression failed against parent runtime in0.64s with the exact admission
+disagreement, then passed corrected source in0.85s. Both owned clusters explicitly
+confirmed cleanup. Red/green source/test/binary identities and lossless logs are
+retained; no independent compiler-to-source attestation is claimed. Limits48/70
+refuse with all raw projections NULL,71/72 admit exact71byte frames, and all26
+durable layouts now directly compare SQL metadata to frozen Framer byte counts.
+Four exact pure controls and strict runtime Clippy/fmt/diff pass. Correction packet
+11,365B plus original10,762B totals22,127B. See [R52 correction provenance](evidence/galaxy-tiered-v1/state-projection-r52/provenance.json).
+Independent re-review remains pending. Whole-table cumulative/work/EOF/deadline,
+actual-writer snapshot proofs, sequence quiescence, server/client physical envelope,
+remaining inventories/manifest, physical owner/reservation/fresh audit/exclusions,
+executor/ack/quarantine/coherent restore/capacity/cutover/full V1 remain OPEN.
+
+R53 scoped PASS at1072b8a3cdc1311d48f5778837b6c2a013bcf6b6 closes the R52 NULL-
+frame P2. Reviewer verified unchanged nine-byte frozen envelopes, identical red/
+green test identity/parent-runtime/delta hashes, all20correction log members and
+22,127B combined evidence, protected inventories/anchors and unchanged kernel.
+Four authorized exact prebuilt pure controls passed with executable checks before/
+after each run. SQL red/green, Clippy/fmt and resource/cleanup records were inspected,
+not independently rerun; compiler-to-frozen-source attestation remains unestablished.
+Clean before/after, no writes/builds/SQL/services. No extraction/backup worker or
+operational adoption is released. The next gate must freeze complete descriptive
+traversal with cumulative row/frame/DataRow/query/deadline limits and explicit
+refusal/EOF behavior, while keeping sequence observations non-snapshot authority.
+All existing physical, authority, restore, capacity and full-V1 gates stay OPEN.
+
+The next conditional S13 gate adds a pure, nonallocating logical ReadLimits/Budget
+for26ordered durable tables: coupled Framer/projection bounds,64framed rows,
+2MiBframes,4MiBapplication DataRows,26..128precharged projection attempts and a
+single1..30000ms deadline. One in-flight read receives at most remaining DataRow
+allowance; actual validated bytes remain charged, EOF costs an attempt, and every
+table needs actual EOF/report agreement. Errors poison completion; no partial
+report success or physical reservation is inferred. Projection's existing exact
+metadata/binary size-check body is factored unchanged for the later consumer;
+the complete parent reconstructs, with only valid-method visibility additionally
+shared. One existing contract dev edge is added for future typed fixture writers.
+
+Six new exact pure controls plus three compatibility selections pass; strict
+runtime lib/tests Clippy/fmt/diff pass without suppressions. Initial test tuple
+signature lint is retained and fixed by a type alias. The existing R53 SQL proof
+passes0.76s after helper factoring, sampled allocated41,377,792B, cleanup confirmed.
+A separate owned metadata/settings gate passes0.78s, allocated41,672,704B, cleanup
+confirmed. Its fresh PG18 schema41 has5metadata rows, largest saved-shape text
+65,509B and total198,222B: narrowly within the unchanged65,536B field cap, with no
+claim for other installed representations. Final pure-helper/test-style changes
+do not alter either SQL fixture body; source binding limitations are explicit.
+
+See [descriptive traversal contract and conditional worker assignment](../crates/edda-runtime/TIERED-BACKUP-READ.md)
+and [gate provenance](evidence/galaxy-tiered-v1/state-read-gate/provenance.json),
+17,282B. This implements NO full consumer. Independent gate review must pass before
+ONE existing S worker is released for only two new private files and two exact
+owned synthetic proofs, fixed limits and <=32KiB evidence. It must prove complete
+descriptive traversal/context/EOF/cumulative refusals, real typed-writer imported-
+snapshot consistency, restricted access, one-shot non-MVCC sequence observation
+and owned cleanup. No full manifest/backup/restore, arbitrary server/client memory
+envelope, physical owner/R/reservation/fresh audit/exclusions, operator/private
+authority, production lifecycle/capacity/cutover/full V1 acceptance follows.
+
+R54 GATE PASS at30709f81b221276c0254669ac85a927c5d8bb1ad releases ONE existing
+S worker solely under TIERED-BACKUP-READ.md. Reviewer found no P1/P2, independently
+ran all9authorized exact pure selectors with regular0700 executable/SHA checks
+before/after each, verified full Projection/kernel/Cargo reconstructions, protected
+inventories, parent/anchors and all31raw evidence members. PG/build/Clippy/fmt were
+inspected evidence only; compiler-to-frozen-SHA attestation remains unestablished.
+Clean before/after, no writes/SQL/services/permission changes. The bounded worker
+may implement only its two new private descriptive files and proofs. Lead now
+grants its PG slot exclusively for the TWO named synthetic selections, sequential,
+under the frozen240s/256MiB/64generated-row/2MiB limits; no other PG or operational
+action is released. Lead integration and independent result review remain due.
+All consumer/authority/physical-envelope/backup/restore/capacity/full-V1 objections
+stay OPEN; both fixed byte ceilings remain unchanged.

@@ -1,0 +1,17 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-galaxy",
+    "--lib",
+    "tiered::storage::import_storage_tests::physical_cost_tests::physical_header_support::report_auth::tests::retained_pin_and_header_limit_are_fixed_before_external_io",
+    "--",
+    "--exact",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "3e15df046815794fa4866218fb6037f0db7bf59762bfa572a00f311986933357",
+  "raw_utf8": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s\n     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/436670298f40c3da/out/edda_galaxy-436670298f40c3da)\n\nrunning 1 test\ntest tiered::storage::import_storage_tests::physical_cost_tests::physical_header_support::report_auth::tests::retained_pin_and_header_limit_are_fixed_before_external_io ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 83 filtered out; finished in 0.00s\n\n"
+}

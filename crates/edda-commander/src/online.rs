@@ -19,6 +19,11 @@ const INTENT: &str = ".commander-receipt-intent";
 #[path = "processed_read.rs"]
 mod processed_read;
 pub use processed_read::{PROCESSED_READ_CONTRACT, ProcessedReadFence, ProcessedReadPage};
+#[path = "processed_read_work.rs"]
+mod processed_read_work;
+pub use processed_read_work::{
+	PROCESSED_READ_WORK_CONTRACT, ProcessedReadBudget, ProcessedReadLimit, ProcessedReadUsage,
+};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApiAuthority {
@@ -556,6 +561,14 @@ impl OnlineArchive {
 		db: &mut PgConnection,
 		after: u64,
 	) -> Result<(u64, Vec<StoredRecord>)> {
+		self.read_processed_records_inner(db, after, None).await
+	}
+	async fn read_processed_records_inner(
+		&self,
+		db: &mut PgConnection,
+		after: u64,
+		mut budget: Option<&mut ProcessedReadBudget>,
+	) -> Result<(u64, Vec<StoredRecord>)> {
 		self.verify_local()?;
 		attach_writer_session(db).await?;
 		let status = receipt_status(db).await?;
@@ -601,7 +614,15 @@ impl OnlineArchive {
 				.as_ref()
 				.is_none_or(|(a, _)| a.kind != kind || a.key != key)
 			{
-				cache = Some(self.archive.artifact(kind, key)?);
+				cache = Some(if let Some(work) = budget.as_deref_mut() {
+					let expected = locator["artifact_bytes"]
+						.as_u64()
+						.context("processed artifact length missing")?;
+					work.artifact(expected)?;
+					self.archive.artifact_at_most(kind, key, expected)?
+				} else {
+					self.archive.artifact(kind, key)?
+				});
 			}
 			let (artifact, values) = cache.as_ref().unwrap();
 			ensure!(

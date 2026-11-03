@@ -28,6 +28,12 @@ policy to be independently reviewed, not claims that the source authenticates th
 game or proves no uncaptured history ever existed. No actual private journal/file
 or source payload was opened for this work.
 
+The subsequent [M6 source audit](../../docs/evidence/galaxy-tiered-v1/companion-source-shapes-m6.md)
+confirms that mandatory LoadGame version presence, exact4.0 support and exact
+journal/file timestamp matching are conservative support policies, not upstream
+field-presence or synchronization guarantees. It changes no frozen mapping rule;
+absent/unsupported evidence continues to defer pending a reviewed revision.
+
 ## Compiled contract
 
 `market_context_candidate::evaluate(snapshot,attachment,records)` takes one original

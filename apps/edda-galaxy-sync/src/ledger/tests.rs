@@ -41,6 +41,97 @@ fn guard() -> Guard {
 		max_entries: 100_000,
 	}
 }
+#[test]
+fn epoch_marker_blocks_acquisition_staging_and_commit_without_refund() -> Result<()> {
+	let owned = tempfile::tempdir()?;
+	let a = args(owned.path())?;
+	let roots = a.roots()?;
+	fs::write(&a.output, b"prior synthetic ledger")?;
+	let publisher = Publisher::acquire(&a.output, &roots)?;
+	let pending = publisher.stage_legacy(b"replacement synthetic ledger")?;
+	let epoch = publisher.context_epoch_path()?;
+	// A cooperative future epoch creator must hold this same producer lock.
+	// Also refuse unexpected/restored entries introduced after acquisition.
+	fs::write(&epoch, b"synthetic durable stop marker; not ownership")?;
+	ensure!(
+		publisher.commit_legacy(&pending).is_err(),
+		"epoch permitted rename"
+	);
+	ensure!(
+		fs::read(&a.output)? == b"prior synthetic ledger",
+		"prior ledger changed"
+	);
+	drop(pending);
+	ensure!(!publisher.pending.exists(), "owned pending file retained");
+	ensure!(
+		publisher.stage_legacy(b"lower charge").is_err(),
+		"epoch permitted staging"
+	);
+	drop(publisher);
+	ensure!(epoch.exists(), "owner drop refunded epoch");
+	ensure!(
+		Publisher::acquire(&a.output, &roots).is_err(),
+		"free lock authorized takeover"
+	);
+	ensure!(
+		fs::read(&a.output)? == b"prior synthetic ledger",
+		"reacquisition changed ledger"
+	);
+	// Only this fixture removes its marker. Production has no removal/recovery API.
+	fs::remove_file(&epoch)?;
+	let publisher = Publisher::acquire(&a.output, &roots)?;
+	let pending = publisher.stage_legacy(b"absent-marker compatibility")?;
+	publisher.commit_legacy(&pending)?;
+	drop(pending);
+	ensure!(
+		fs::read(&a.output)? == b"absent-marker compatibility",
+		"legacy publication failed"
+	);
+	Ok(())
+}
+#[test]
+fn every_epoch_entry_fails_closed_without_parsing_or_cleanup() -> Result<()> {
+	for kind in [
+		"empty",
+		"malformed",
+		"directory",
+		"dangling-symlink",
+		"hardlink",
+	] {
+		let owned = tempfile::tempdir()?;
+		let a = args(owned.path())?;
+		let roots = a.roots()?;
+		fs::write(&a.output, b"unchanged")?;
+		let publisher = Publisher::acquire(&a.output, &roots)?;
+		let epoch = publisher.context_epoch_path()?;
+		match kind {
+			"empty" => fs::write(&epoch, b"")?,
+			"malformed" => fs::write(&epoch, b"{not a receipt")?,
+			"directory" => fs::create_dir(&epoch)?,
+			"dangling-symlink" => symlink(owned.path().join("absent"), &epoch)?,
+			"hardlink" => fs::hard_link(&a.output, &epoch)?,
+			_ => unreachable!(),
+		}
+		let before = fs::symlink_metadata(&epoch)?;
+		ensure!(
+			publisher.stage_legacy(b"replacement").is_err(),
+			"entry permitted staging"
+		);
+		ensure!(!publisher.pending.exists(), "refusal created pending file");
+		drop(publisher);
+		ensure!(
+			Publisher::acquire(&a.output, &roots).is_err(),
+			"entry permitted acquisition"
+		);
+		let after = fs::symlink_metadata(&epoch)?;
+		ensure!(
+			(before.dev(), before.ino(), before.len()) == (after.dev(), after.ino(), after.len()),
+			"marker altered"
+		);
+		ensure!(fs::read(&a.output)? == b"unchanged", "entry changed ledger");
+	}
+	Ok(())
+}
 fn root(path: &Path, category: Category, postgres: bool) -> Root {
 	Root {
 		path: path.into(),

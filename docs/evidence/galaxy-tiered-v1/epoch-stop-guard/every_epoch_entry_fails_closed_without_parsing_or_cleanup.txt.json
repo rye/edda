@@ -1,0 +1,18 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-galaxy-sync",
+    "--bin",
+    "galaxy-ledger",
+    "ledger::tests::every_epoch_entry_fails_closed_without_parsing_or_cleanup",
+    "--",
+    "--exact",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "0de9f6088a4a648ba663de9e837cfe6135cbfaab11162a0c7b81cd1412d07b4f",
+  "raw_utf8": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s\n     Running unittests src/bin/galaxy-ledger.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy-sync/ffbcd24245c0e0fb/out/galaxy_ledger-ffbcd24245c0e0fb)\n\nrunning 1 test\ntest ledger::tests::every_epoch_entry_fails_closed_without_parsing_or_cleanup ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s\n\n"
+}

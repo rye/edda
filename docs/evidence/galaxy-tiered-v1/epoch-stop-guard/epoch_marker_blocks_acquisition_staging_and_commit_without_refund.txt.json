@@ -1,0 +1,18 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-galaxy-sync",
+    "--bin",
+    "galaxy-ledger",
+    "ledger::tests::epoch_marker_blocks_acquisition_staging_and_commit_without_refund",
+    "--",
+    "--exact",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "3d3b0668d6eb99f933fffd01f46e1a57d2ce95d008fff39d246bda9a211cc179",
+  "raw_utf8": "   Compiling edda-galaxy-sync v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-galaxy-sync)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.58s\n     Running unittests src/bin/galaxy-ledger.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy-sync/ffbcd24245c0e0fb/out/galaxy_ledger-ffbcd24245c0e0fb)\n\nrunning 1 test\ntest ledger::tests::epoch_marker_blocks_acquisition_staging_and_commit_without_refund ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.02s\n\n"
+}

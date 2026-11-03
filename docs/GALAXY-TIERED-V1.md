@@ -721,11 +721,12 @@ Transport/file lifecycle wiring remains outstanding.
 | Spatial cells/classifier | Pinned assets, boundary vectors, S1 depth20/size splits; verified preflight selected42,958,727 records | Classifier/count evidence demonstrated; uniqueness unverified |
 | Exactly one committed detail authority | Domain FKs/assertions and transitions | Bounded fixtures demonstrated |
 | Concurrency/rollback/cancellation | R7/S1–S4 and paused commodity lookup; actual CLI-token and task-abort importer proofs | Bounded fixtures demonstrated; retained conversion/catch-up pending |
-| Dump-wide index/regional coverage | Reviewed receipt projection, S6 SQL loader and actual system/commodity/HTTP responses | Bounded end-to-end coverage demonstrated; integration review pending; no live import claimed |
+| Dump-wide index/regional coverage | Reviewed receipt projection, S6 SQL loader and actual system/commodity/HTTP responses | Bounded end-to-end coverage demonstrated and R26 reviewed; no live import claimed |
 | Import checkpoints/duplicates/EOF | P5/P6 engine: seven resume boundaries, lost UNLOGGED scratch, all-witness gate, terminal repair, CRC/JSON/EOF refusal | Bounded engine demonstrated; real throughput and regional acceptance unverified |
 | One market lifecycle | M1/M2/M3 head/zero/empty/replay/age/auxiliary proofs | Backend/adapters demonstrated; transport/files pending |
+| Companion observation authority | R23/R30/R35/R36/R38/R39 test-only wire/raw/index/agreement composition; bounded owner proof | Physical reservation, durable attempts, legacy adapter and production lifecycle remain open |
 | Commander commodity entry point | Existing Rust façade and in-process HTTP | HTTP demonstrated; combined MCP equivalence pending |
-| Retained facts/unchanged EDDN admission | Verified read/field bridge; non-commerce mapper and guarded island round trips; source resume/split regressions | Bounded mapping/storage demonstrated; independent review, version-bound progress, commerce and catch-up remain pending |
+| Retained facts/unchanged EDDN admission | Verified read/field bridge; non-commerce mapper and guarded island round trips; source resume/split regressions | R27–R31 reviewed bridge/mapping/bound progress/test-only lifecycle; commerce and operational catch-up remain pending |
 | Migration/drift/grants | Fault/shape and restricted query/source-role proofs; R11/R19/R20 security refusals | Fixtures demonstrated; no live grant provisioning or cutover |
 | Backup/restore/rollback after new writes | Design and historical inventory | Implementation unverified |
 | Full-source accounting/uniqueness | Verified read-only EOF/SHA/CRC:203,339,502 scanned,42,958,727 selected records | One pass complete; uniqueness remains unverified; no SQL ingestion |
@@ -1814,3 +1815,207 @@ Clean before/after inventories and diff passed. The two layouts, unchanged decod
 view bridge with required audit refusal, full-u64/world/fact/geometry/accounting
 obligations and worker bounds are frozen. No future measurement, production schema
 adoption, capacity, activation or source retirement acceptance follows.
+
+
+Lead recorded the M6 primary-source audit against6cff0b8 in
+[companion-source-shapes-m6.md](evidence/galaxy-tiered-v1/companion-source-shapes-m6.md).
+LoadGame version fields are documented but not guaranteed present by the inspected
+consumer; EDMC uses a broader4.0.0 threshold, and exact Market journal/file time
+equality is not established. Current numeric3.8/4.0, mandatory classifiable
+LoadGame and exact normalized-time rules remain explicit conservative availability
+policies, not upstream guarantees. Historical station-address anchors remain
+required. No mapping revision, tolerance, current-position substitution or market
+normalization follows. Reported source pins are retained; the lead did not
+independently re-fetch those sources.
+
+Lead added the generic additive raw-read work allowance documented in
+[PROCESSED-READ-WORK.md](../crates/edda-commander/PROCESSED-READ-WORK.md).
+A logical256-record/4MiB result may require several encoded artifact reads;
+budgeted calls now charge each cache miss before I/O, read at the published
+artifact length, and retain charges across failures/retries. One non-cloneable
+operation budget caps page attempts, artifacts and encoded bytes plus sentinels.
+Old callers retain their previous behavior; no route/normalization is activated.
+Full parent archive/online bytes reconstruct exactly after the declared additive
+refactor removals. Scope/capture code,20SourceFP/12retained inputs and0036–0041
+remain unchanged. Ephemeral context-index fingerprint includes the new source.
+
+Fourteen exact pure/filesystem tests passed, plus the existing three-record owned
+raw-reader SQL fixture with cache-hit/re-read/clipped-result/limit/grown-file and
+restricted READ ONLY assertions:0.98s,41,132,032 sampled allocated bytes, cleanup
+confirmed. Strict commander Clippy and API Clippy with only its existing two
+baseline exceptions passed; fmt/diff passed. Evidence/provenance totals33084 bytes
+under64KiB. Initial descriptor-comparison compilation and fixture-only metadata
+query failures are retained as diagnostics, not behavioral red controls. Copied
+executables establish identity, not independent compiler-to-commit attestation.
+Independent review remains due. This work bound is not a physical reservation,
+allocator quota, deadline or new market allowance; scheduling, durable attempts,
+complete semantic agreement, legacy adapter, receipts/files/backup and capacity
+gates remain open.
+
+S10 delivered0e295f12d7054b1c4d385bcd85808376d67377dc and was cherry-picked as
+bd00c8c with its exact approved test-only wiring. Worker two exact synthetic SQL
+proofs passed: layouts9.47s/78,782,464 periodic sampled bytes; Seen0.66s/41,885,696.
+Lead verified worker source/wiring/helper/fixture,20SourceFP/12retained hashes and
+raw evidence, and ran strict integrated galaxy all-target Clippy. No duplicate
+lead PG run is claimed. All897 identities round-tripped through the unchanged
+decoder, with query-set/FK/rollback/task-abort/old-new snapshot assertions.
+
+For this synthetic input only, active directory/evidence/descriptor allocation at
+900 observations was reference704512/compact720896/fused573440 bytes; after100
+churn attempts plus rollback/cancellation rehearsals it was1007616/1138688/868352.
+All scoped tables, including renamed empty originals, remain separately visible
+in the aggregate. Compact keys did not lower these observed costs; fused rows
+used fewer bytes in these independent frames. Neither is selected for production.
+Seen+lease at1000rows measured logged155648/unlogged180224 allocated bytes,
+including init forks. UNLOGGED is not a disk-free durable recovery substitute.
+
+The Seen explicit snapshot42057728 exceeds its periodic monitor41885696, and the
+UNLOGGED phase had no timer sample (reported0); the lead summary distinguishes
+those observations instead of calling the monitor an absolute peak. Combined
+gate/worker/lead cost evidence62489 bytes stays below64KiB. Experimental row SQL
+and baseline bulk timing are not throughput comparisons. No summed savings,
+reclamation, population forecast/fit, production migration/encoding adoption,
+scope/ceiling change or activation follows. Independent result review is due;
+full physical adoption/capacity and operational gates remain open.
+
+R38 scoped PASS at ac295ac6708e0e1b69a27e54b990763f37dbca20 closes both the raw
+read-work bound and S10 synthetic diagnostic integration gates. Reviewer verified
+ancestry, parent online/archive reconstruction, unchanged scope/capture prefix,
+all20SourceFP/12retained inputs and0036–0041; independently executed all14 exact
+hash-verified copied tests, all passed. Allocation-frame replay reproduces all
+six lead totals/object/fork partitions and62489-byte evidence bound. PG/Clippy
+remain inspected evidence; executable identity is not compiler-to-SHA attestation.
+Before/after HEAD/status clean. Neither pass selects a physical layout or releases
+normalization, live load/activation, source retirement or full V1 acceptance.
+
+Lead developed the next test-only ephemeral composition in
+[MARKET-CONTEXT-AGREEMENT.md](../apps/edda-ingest-api/MARKET-CONTEXT-AGREEMENT.md).
+It accepts immutable original inputs and a separately supplied server fence,
+checks enrollment/fence metadata before raw parsing, enumerates every matching
+candidate AND uncertainty, reads full segments under ONE shared R38 budget,
+reuses R30 unchanged, and requires unanimous world/system plus original digest.
+The hint cannot choose away competitors. Final live authority is rechecked;
+old original fences remain stable after later conflicting evidence. The output
+is no VerifiedMarketContext or normalization capability. All wiring is cfg(test).
+
+Fourteen exact pure tests passed (two new, twelve unchanged). One exact26-record
+owned PG proof passed1.20s/41,152,512 sampled allocated bytes, cleanup confirmed:
+one/two agreeing/equivalent-time observations, either hint, world/system conflict,
+matching uncertainty, missing anchor, future version/revision, empty/unknown-time
+lookup, enrollment/fence/reference mismatch, all finite work/segment/selection
+refusals, changed raw authority, READ ONLY/no writes and same-session reopen.
+API Clippy passed with only its two prior baseline exceptions; fmt/diff passed.
+Evidence29362 bytes<64KiB; initial warning control and earlier pre-guard PG pass
+are disclosed separately, without a behavioral red claim. Frozen helpers,
+20SourceFP/12retained inputs and0036–0041 are unchanged. Independent review is due.
+Borrowed immutability/enrollment consistency does NOT establish durable original
+attempts or HTTP authentication. Physical reservations, owner scheduling/read
+slots/deadlines, legacy authority, receipts/files/transport/backups, production
+normalization, capacity and cutover remain open. No real/private/source/report
+payload or live service/operational command was used.
+
+R39 scoped PASS at fb21c9fdbf5ad49d4fe8e17efaba2dc054cc356f closes the ephemeral
+agreement gate only. Reviewer verified exact parent/ancestry, all source/input/
+wrapper/raw/binary hashes,20SourceFP/12retained/8raw-reader/6migration inputs and
+29362-byte evidence. All14 authorized exact tests passed independently with binary
+hash checked before/after. PG/Clippy/fmt remain inspected evidence, without an
+independent compiler-to-SHA attestation. Clean before/after. Physical reservations,
+fair production scheduling, legacy authority, durable authenticated original
+attempts, receipts/files/transport/backup, normalization/capacity/cutover stay open.
+
+Lead added test-only [context work ownership](../apps/edda-ingest-api/MARKET-CONTEXT-WORK.md).
+One shared permit count covers fixed-key queued jobs, active work and buffered
+replies. Caller timeout/drop/actual task abort cannot release a running owner's
+capacity or cancel its socket. Active-owner abandonment permanently closes
+admission before returned permits can be reused. Cooperative agreement checkpoints
+stop subsequent work and discard late results; the R39 no-op wrapper reconstructs
+the original body exactly after declared checkpoint removals. Existing production
+SQL/legacy read/upload workers and authority helpers remain byte-identical.
+
+Seventeen individually exact async/pure tests passed, including synchronous work
+on a blocking owner while single-thread Tokio heartbeat progresses, queued limits,
+single-item turns, buffered replies, deadline/task-abort retention and owner poison.
+The extended26-record real-SQL fixture passed1.52s/41,152,512 sampled allocated
+bytes, cleanup confirmed: hold fixture raw_index lock, observe actual owner wait,
+timeout/abort caller while capacity staysBusy, release only fixture blocker, observe
+cooperative cancellation, then reuse the same READ ONLY owning connection for
+exact agreeing retry. No backend/process cancellation or normalized write occurs.
+API Clippy (only prior two baseline exceptions), fmt/diff pass. Evidence36911 bytes
+under64KiB includes initial fixture lifetime compile diagnostics without a runtime
+red-control claim. Source20/retained12/raw8/migrations0036–0041 are unchanged.
+Independent review is due. This bounds work ownership, NOT physical memory;
+allocator/reservations and production actor/fairness/durable lifecycle remain gated.
+
+R40 scoped PASS at223638234fd57d6dd8b051ad61740bacad5a97a7 closes the bounded
+work-ownership gate. Reviewer verified exact parent/ancestry, seven source hashes,
+20SourceFP/12retained/8raw/6migration/9runtime inputs, all wrapper/raw digests and
+36911-byte evidence; reconstructed full R39 body/prefix/root. All17 permitted
+exact non-PG tests passed independently with stable binary hashes. PG/Clippy/fmt
+remain inspected evidence, not independent execution/compiler-to-SHA attestation.
+Clean before/after. Physical accounting, fair production actor integration,
+legacy authority/durable attempts/lifecycle, normalization/capacity/cutover stay open.
+
+P9 read-only [allocation intake](evidence/galaxy-tiered-v1/context-prepayment-p9.md)
+confirmed the additive formula and actual audited allocation port. Lead accepts
+an initial cohosted single-owner, constant prepaid epoch under operator quiescence;
+no live broker or further user budget choice is introduced. Unknown physical
+coverage remains a genuine blocker. The existing producer lock cannot fence old
+usable ledgers/cached GUCs; no current owner/allocator admission follows.
+
+Lead implemented the [prepayment arithmetic/wire seed](../apps/edda-galaxy-sync/CONTEXT-PREPAYMENT.md).
+Non-filesystem R is added only to aggregate staging, entering market and overall
+checks once while preserving F-D-E, backend64MiB reserve/margin/free-disk checks.
+Existing calculate always suppliesSome(0); its entire parent source reconstructs
+after declared additions are removed, preserving old bytes/audit/CLI behavior.
+Strict test-only descriptors bind finite configuration, declared envelope, epoch,
+endpoint/database and policy/profile to exact ledger SHA plus staging components.
+WireMatched is data only: no supported allocator, fresh DB audit, owner, file
+publication, active-latch or activation API exists. Current CLI cannot host an
+active epoch. Synthetic4096-byte values are not an operational allocation.
+
+Four new exact pure tests and the old exact formula test passed, including exact
+both-cap edges/+1 refusal, unknown/overflow, zero compatibility, rehashed old
+undercharged ledger and strict bounded/duplicate/null/mismatch cases. Strict
+ledger-test Clippy/fmt/diff and help-only CLI passed; no PG/resource fixture or
+real ledger/source/report/private payload was used. The intentionally optional
+snapshot_scoped TEST helper gains one targeted dead_code attribute for legacy
+default-only harnesses; its full body reconstructs unchanged. No runtime/contract
+lint exception added. All source/retained/raw/runtime/migration inputs are unchanged.
+Independent seed review is due. Physical envelope, epoch exclusion/publication,
+fresh capability audit, startup/receipt/file/backup lifecycle and operational
+acceptance remain open. No operational R is selected; load/activation stay unapproved.
+
+R41 scoped PASS ataae01b296424a31fbbba028b3de669240683068f closes the arithmetic/
+wire seed only. Reviewer checked parent reconstruction, all source/input/log hashes,
+27470-byte evidence and five exact hash-verified prebuilt tests, all passed. Builds/
+Clippy/fmt/help remain inspected evidence, without independent compiler-to-SHA
+binding. No operational R, supported allocator or physical owner follows.
+
+Lead added the ordinary producer's durable stop-marker refusal: acquisition,
+staging and pre-rename checks reject ANY .<ledger-name>.context-epoch.json entry
+under checked private-parent/producer-lock identity. Marker data is never trusted,
+expired or removed; releasing the lock cannot refund it. Actual common FS helpers
+prove refusal/preservation and absent-marker compatibility; three prior exact
+filesystem/formula controls pass. Freshness remains in the async public wrapper;
+this round does not execute full DB publication or create an epoch owner. Every
+future owner transition must honor the same producer lock. This is cooperative
+namespace protection, not arbitrary filesystem-mutation detection or a quota.
+
+S11 intake identified a child-test seam reusing independent S10 models and decoder,
+plus explicit edda-sources/libc dev edges. Lead froze
+[S11-RETAINED-HEADER-COST.md](../crates/edda-galaxy-contract/S11-RETAINED-HEADER-COST.md),
+shared S9's authenticated opener, and compiled Galaxy's test-only support without
+opening the report. Parser/report-validator/footprint/S10 model bodies remain
+unchanged. Two owned-file exact tests refuse wrong path/hash/type/size/mutation;
+header-only regression and S9 helper regression pass, strict Clippy/fmt/diff pass.
+The unchanged S9 actual opener is factored, not a second parser or source authority.
+Targeted optional-parser/report dead_code annotations are test-only and explicit.
+
+Independent gate review is due before worker release. S11 permits only the pinned
+retained report after release: full10000 target, all-identity readback and native
+query equality across three independent layouts;256MiB/240s one owned cluster,
+combined64KiB aggregate evidence. No initial report read or PG fixture was performed
+for this gate. Measurements would not establish representativeness, fit or adoption.
+Physical reservation/profile/owner/fresh-audit ports, production fairness, legacy
+context authority/durable attempts, receipt/file/backup lifecycle, commerce conversion,
+capacity/cutover and full V1 remain OPEN. No new user decision or live approval follows.

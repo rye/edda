@@ -1,0 +1,17 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-galaxy",
+    "--lib",
+    "tiered::storage::import_storage_tests::physical_cost_tests::physical_header_support::report_auth::tests::owned_report_authentication_refuses_paths_hash_types_bounds_and_changes",
+    "--",
+    "--exact",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "0e3b95afdba5fca3d92696922fe07682b9ee4ba75c59d38afa02b11c714faf5a",
+  "raw_utf8": "   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.83s\n     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/436670298f40c3da/out/edda_galaxy-436670298f40c3da)\n\nrunning 1 test\ntest tiered::storage::import_storage_tests::physical_cost_tests::physical_header_support::report_auth::tests::owned_report_authentication_refuses_paths_hash_types_bounds_and_changes ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 83 filtered out; finished in 0.03s\n\n"
+}

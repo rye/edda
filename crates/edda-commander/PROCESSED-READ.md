@@ -4,8 +4,9 @@ Contract ID: `edda-commander-processed-read-v1`. Lead owns this additive Rust
 boundary. It reuses OnlineArchive, the existing Ingest connection, existing SQL
 ports and immutable artifact verifier. There is no second journal mirror, new
 database object/grant, schema migration, HTTP route or market normalization caller.
-The existing read_processed_records implementation and construction consumers are
-unchanged.
+Existing read_processed_records behavior and construction consumers are preserved.
+The shared reader now accepts an optional additive work allowance; existing calls
+use the original path. See [PROCESSED-READ-WORK.md](PROCESSED-READ-WORK.md).
 
 ## Interfaces and scope
 
@@ -90,6 +91,8 @@ admit at most256 records/4MiB raw and8MiB encoded bytes. Selected record reads r
 that page, rather than adding a SQL port or grant. Decoding, metadata, output
 vectors and overlapping artifact/page copies are additional allocations. These
 logical bounds are not an allocator quota or a complete peak measurement.
+The new budgeted variants separately charge every artifact cache miss before I/O;
+the unbudgeted variants do not provide that per-operation aggregate work bound.
 
 Only the existing owning Ingest worker may use this boundary. No Reader, Interest
 or market-query capability is widened. An owned fixture exercises a login granted

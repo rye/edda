@@ -1,0 +1,18 @@
+{
+  "command": [
+    "cargo",
+    "clippy",
+    "--offline",
+    "-p",
+    "edda-galaxy-sync",
+    "--bin",
+    "galaxy-ledger",
+    "--tests",
+    "--",
+    "-D",
+    "warnings"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "f4552d4b8bb0d385f5de16e37b89f9539038dda0132ecfd307dcfae7dafdc53e",
+  "raw_utf8": "    Checking edda-galaxy-sync v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-galaxy-sync)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.42s\n"
+}

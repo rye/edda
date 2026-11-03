@@ -1,0 +1,260 @@
+{
+  "parent": "223638234fd57d6dd8b051ad61740bacad5a97a7",
+  "prior_gate": "R40 PASS; physical reservation still OPEN",
+  "scope": "Arithmetic and exact-byte descriptor data only; no allocator or owner capability/activation path.",
+  "source_sha256": {
+    "apps/edda-galaxy-sync/src/ledger.rs": "ffa4833238f0dd9775f15b798641b521327c864c3b7a5ffe1b8dd7927542d6a7",
+    "apps/edda-galaxy-sync/src/ledger/context_contract.rs": "fb2c2eec37393835dfb563d9b418604ca6cfeb49401159360b8f1b3523490e3e",
+    "apps/edda-galaxy-sync/tests/tiered_measurement/footprint.rs": "8f879a7365fc5b8a1a07ce84a235d9a0fb444e6abfba21d68753447519806e19",
+    "apps/edda-galaxy-sync/CONTEXT-PREPAYMENT.md": "98e084dc7688fd73daffd650dfa5a2a828e80e0219938e144aeb0311fa8ac233",
+    "docs/evidence/galaxy-tiered-v1/context-prepayment-p9.md": "c38b214928181b8ff8b7fd93ca5abcc7674f1e380e70e3b8870c8dde1b159397",
+    "apps/edda-galaxy-sync/src/bin/galaxy-ledger.rs": "7167dec391a9ced5e92509540d758a8549dfcda7ff67e521362bb04fb73892e0"
+  },
+  "unchanged_source_fingerprint_inputs": {
+    "crates/edda-galaxy/src/tiered/import_protocol.rs": "8dcf96e6d2323d86504e08342b2eacd0c1e1ab39909068154325c998ec49839a",
+    "crates/edda-galaxy/src/tiered/import_batch.rs": "8cc0a228d4f72816e02ce2e8a24f1b09ff3e5583a1bae22b83a327ceb13200c9",
+    "crates/edda-galaxy/src/tiered/adapter.rs": "52675c73f338f2a6408d63223883c6d60184ca3e0c1e62558637c4f76fe6f989",
+    "crates/edda-galaxy/src/tiered/merge.rs": "f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0",
+    "crates/edda-galaxy/src/tiered/codec.rs": "a418ffcf69d0945e2ca812ee243a121602419f720efc4a2a013d83e7dcbb22e9",
+    "crates/edda-galaxy/src/tiered/market_adapters.rs": "069b631f27857ec39dc901ff7585bcf052dfa82a01c1d67b9cedcacc013f3ec1",
+    "crates/edda-galaxy-contract/sql/import_recovery.sql": "6bfd7a1a4a107d077dadac9c2b7d8a250309ee6ed6a4592f3c67c77ec9a24169",
+    "crates/edda-galaxy-contract/IMPORT-RECOVERY.md": "057278d5ecf1873cce0e06014bc002c081574acb15f09df58801ea701271343d",
+    "crates/edda-galaxy-contract/src/lib.rs": "b5064a39a60a46de143239a8bc149a84a2f5c4b3cec5354629227676f8014add",
+    "crates/edda-galaxy-contract/src/canonical.rs": "9e7aaaf26fd26b37d4014a4327e5c62d7bf89cb5ff4c39001657e79535e9ca7d",
+    "crates/edda-galaxy-contract/src/interfaces.rs": "2d476710d358147f4206d9dc2d0f6fff081f4d66960d24540777d1c1af14f5a3",
+    "crates/edda-galaxy-contract/src/market.rs": "55acf41c68988f5fe9eaceb7653e4b28b8ebf04ae554718c085a69c0928c8057",
+    "crates/edda-galaxy-contract/src/envelope.rs": "cd6fe7481d517e284fc0002c4ce4edfc624659bda3c039e63d8475155588998f",
+    "crates/edda-galaxy-contract/src/region.rs": "26da56ce6f4663c2ce1b5cb49af45022b83f1f1b952936837dcde0160074e8c7",
+    "crates/edda-galaxy-contract/sql/details.sql": "851d478bfc89b06d6a6f00438f53e67139f503b35daac5a898da0cfc6128cf38",
+    "crates/edda-galaxy-contract/sql/markets.sql": "d16e5471b506f8987ecd0edae69fd9ab8e1617fb86ef8a39226e9e36c8bfde0b",
+    "crates/edda-galaxy-contract/CONTRACT.md": "b40aaf93c5405fdffcec9c1d5f067d6e7d9e60051476a49616fe685bcfc5e750",
+    "crates/edda-galaxy-contract/SOURCE-MAPPINGS.md": "5df3177fc29bb9750a8b765b3b9a9d14b9621eed46425f3e84bb892af4fdf8b5",
+    "apps/edda-galaxy-sync/src/parser.rs": "b0bbce8795f1a890afd30cef1e9fa003144f1ce76c9c6950fc51b2cf91f29e75",
+    "assets/elite-dangerous-region-map/RegionMapData.json": "600906fb444782b8c721bb0583e5c9c58ef1d589081263c9aa1386befd1f3fb5"
+  },
+  "unchanged_retained_binding_inputs": {
+    "crates/edda-galaxy/src/tiered/legacy_conversion.rs": "64e0653a65cda970be2e65bf68c80830b305da708304d9b3194a0c97dc28c1d8",
+    "crates/edda-galaxy-contract/LEGACY-PROGRESS.md": "a222313aa735b9c2ee255f06f128417fae323c92db773b157d48e59e5e509418",
+    "crates/edda-galaxy-contract/LEGACY-MAPPINGS.md": "d08ccba64e87ecdc90e6997721ae464faaa96dfe0b76cf73d29d3d63f929e3dc",
+    "crates/edda-galaxy-contract/LEGACY-CONVERSION.md": "7ffacffee79e6688f5aaef4756a0751a336c48b5c2e3b8cd9e997f06a28bccfa",
+    "crates/edda-galaxy/src/tiered/legacy_adapter.rs": "cb15801860afa2a9981bb18fb73b937766cd7e304e7889cbc4b9729b533e89db",
+    "crates/edda-galaxy/src/retained_baseline.rs": "31ab7e69ecfd03aaae0176ce84c5b31ae9aa8cf5f1711f06ba3f87aca27494e7",
+    "crates/edda-galaxy/src/chunks.rs": "d225a6589d70faeb3000ddcd4d5589ff6759f71059246d3873ea6441c1d6a078",
+    "crates/edda-galaxy/src/lib.rs": "5e0601b4adc85527bb0d7b131555d081dce650d210373394431486936586f04e",
+    "crates/edda-galaxy/src/tiered/merge.rs": "f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0",
+    "crates/edda-galaxy/src/tiered/storage.rs": "2b1e7953743f61b2819e2217c8111d98ee6c9634ef80ec7dba47feabf25a0faa",
+    "crates/edda-galaxy/src/tiered/codec.rs": "a418ffcf69d0945e2ca812ee243a121602419f720efc4a2a013d83e7dcbb22e9",
+    "crates/edda-galaxy-contract/sql/legacy_conversion.sql": "9fddde29916ff7231bfdb890c0d04c9f81eeb6725e626aa95433ba21542d6e92"
+  },
+  "unchanged_raw_read_inputs": {
+    "crates/edda-commander/src/archive.rs": "027f6c725f2176b4ae6f4dcd6843dd91c61ddd7174d8a5e02d25879691308c27",
+    "crates/edda-commander/src/online.rs": "41cb2988ef3ef39af5e4d5b7815847c1e14d40d6d4f4ab4331d437e74aaca235",
+    "crates/edda-commander/src/lib.rs": "76919c37fe326552a4a7793a015153aa9a9406bcb456625f40b7455b31d69805",
+    "crates/edda-commander/src/processed_read.rs": "60c0123a4df3d52ecce59808f4f6a9557969e612015513c69be673cee738577d",
+    "crates/edda-commander/src/processed_read_work.rs": "818261300f9ff4de487a73608b04f126ad3af94f74bbd002569095c8d114d556",
+    "crates/edda-commander/tests/processed_read.rs": "f253cc89d6caf8260dfe32a30dcdae504e00f104a34657eac800ccaa88db6025",
+    "crates/edda-commander/PROCESSED-READ.md": "d0d68b5d131411bdf88621ac7fea1f4681cfa58a06c54d744ca767b875266f6a",
+    "crates/edda-commander/PROCESSED-READ-WORK.md": "9ebdfe0b6061dc0ce14a3a1f532e4ab0464db18662f05673368370d7c22b00ef"
+  },
+  "unchanged_migrations": {
+    "migrations/0036_galaxy_state.sql": "51f663873861cf34c94dca5db66e80a3d60eee244282f064e99169bcd6d3cd45",
+    "migrations/0037_galaxy_commodity_keys.sql": "0f31e9c9a05dc4d7f700df552888731fac93afcc04644e27a8a29cda99022ffc",
+    "migrations/0038_galaxy_station_address.sql": "b79eefa65f127e1adfbf4beccb24e22ff05199f7e5d33efec439e50b523dc5c6",
+    "migrations/0039_galaxy_tiered.sql": "dc1ef66d0b764971f17c668c5c2d0fa928405e3e447d46e7e8cbfa5965af48c3",
+    "migrations/0040_galaxy_import_recovery.sql": "a2302dc89f2c919973bebc6bfc31fb4f9c7cb60adcfa44a7d1a8e0a9c1239e94",
+    "migrations/0041_galaxy_legacy_conversion.sql": "57bc8f2672b54d97b5f9f10cf858207bf747cdb558b59a437c49d45fc96a193b"
+  },
+  "unchanged_runtime_and_authority": {
+    "apps/edda-ingest-api/src/sql_backend.rs": "2b51dcb7f766ba03ed2f9b0446c1b86f3faceb2a01a27d95ad1d0de991e38b8b",
+    "apps/edda-ingest-api/src/store_reads.rs": "b390b0936fc1bcb8df85ea675658d7be13b66b760062528c5ac59b6306bf5dcd",
+    "apps/edda-ingest-api/src/work.rs": "0afb5bd447a5ce6f69d319754affe39bedf84ffb7d65e436aeaf1eca45c95b87",
+    "apps/edda-ingest-api/src/market_context_candidate.rs": "e07ded4aa9a4fc48f10b9cccf35691da2244d569fae13a3c514a01232b13a0bd",
+    "apps/edda-ingest-api/src/market_context_keys.rs": "31a93851dc85478d946d4c40b0af8b6d6569b3e50c93de372fd8ebfaa93402b9",
+    "apps/edda-ingest-api/src/market_context_index.rs": "8de10b08cad0e0bd1e0671d6ed910db6f2adf33cb2438d4ea6a7478cb6ce18c6",
+    "apps/edda-ingest-api/tests/fixtures/market-context-candidate.json": "c3192bc2ad1204db4559a5d7ce2e075bda189237697bf00ec2b6e87f9d3889c7",
+    "crates/edda-journal-protocol/src/companion_context.rs": "627760376b80f83c45895ee42e64527fb48a6c196e02f89c1e149bf49cb8b1f6",
+    "crates/edda-journal-protocol/src/lib.rs": "5a115bbe1d9f5ec433099cd39b9e45d3288ecd68cdbb14065ad683aca88a06a5"
+  },
+  "compatibility": {
+    "reconstructed_full_parent_ledger_sha256": "7cd3ec4b9d2e553ad18dc5896e0e2330b5c2ba575c3e2eac05f98a912d568ed9",
+    "reconstructed_full_parent_footprint_sha256": "8486d680f2f33fe07be8e45e1bdaf4e64c684654ca283b7148356aa7b0345977",
+    "recipe": [
+      "Use unchanged current calculate signature. In calculate_with_context remove only leading reservation/context inputs, retain body from let sql_low; remove add staging context line; replace let mut computed and conditional nonzero audit with original Ok(Computed). Remove test-module registration. Entire ledger source reconstructs parent bytes, including Args/Publisher/run. Current calculate always supplies Some(0).",
+      "Remove the single targeted optional snapshot_scoped dead_code annotation. Full shared footprint helper reconstructs parent. No measurement behavior or outputs changed."
+    ]
+  },
+  "logs": {
+    "docs/evidence/galaxy-tiered-v1/prepaid-seed/final-validation.txt.json": {
+      "wrapper_sha256": "937984ed35675163582f8be8e17409ace99523257557edfee181a1e08ca50ac2",
+      "raw_sha256": "62db9ab2bf1caa0c2668361e5ed39c112b52bfc22f11975cf8a5b1fdf3be0f90"
+    },
+    "docs/evidence/galaxy-tiered-v1/prepaid-seed/initial-compile-diagnostic.txt.json": {
+      "wrapper_sha256": "23e8e85704ef227f72655b9ab21623da72244624151d4c469c82499445b93596",
+      "raw_sha256": "c0b914bb7f8ab1a40dd84dd97fa12d73b43cd8e86ce768ddc745b16279b9501b"
+    },
+    "docs/evidence/galaxy-tiered-v1/prepaid-seed/initial-clippy-diagnostic.txt.json": {
+      "wrapper_sha256": "4ea50e90dd00186032a105cf969bf38e7f4add3249f5e25adbd51ec7c9cabea0",
+      "raw_sha256": "cd281ba75155cab38d46657204367b01d621c2b7db701a26a29113381235b78f"
+    },
+    "docs/evidence/galaxy-tiered-v1/prepaid-seed/help.txt.json": {
+      "wrapper_sha256": "fbc0b4eef9dbfe24be5cb2f91517dc5762c53e1a7df410313e36b911ace86497",
+      "raw_sha256": "2df18fd88f714c980487ef66c29f115526e978769491865952cafbefe0e2bd40"
+    }
+  },
+  "commands": [
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-galaxy-sync",
+        "--bin",
+        "galaxy-ledger",
+        "ledger::context_contract::non_filesystem_prepayment_enters_both_caps_exactly_once",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-galaxy-sync",
+        "--bin",
+        "galaxy-ledger",
+        "ledger::context_contract::prepayment_unknown_overflow_and_fixed_ceiling_refusals",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-galaxy-sync",
+        "--bin",
+        "galaxy-ledger",
+        "ledger::context_contract::exact_ledger_sidecar_binding_preserves_legacy_wire",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-galaxy-sync",
+        "--bin",
+        "galaxy-ledger",
+        "ledger::context_contract::reservation_metadata_and_missing_coverage_fail_closed",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-galaxy-sync",
+        "--bin",
+        "galaxy-ledger",
+        "ledger::tests::exact_formula_sparse_sql_delta_fixed_caps_and_bounded_serialization",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--offline",
+        "-p",
+        "edda-galaxy-sync",
+        "--bin",
+        "galaxy-ledger",
+        "--tests",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit": 0
+    }
+  ],
+  "help_command": "cargo run --offline -p edda-galaxy-sync --bin galaxy-ledger -- --help",
+  "help_mode": "Help only, exit0; no operational invocation/nonzero context option.",
+  "build_environment": {
+    "CARGO_TARGET_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/target",
+    "CARGO_BUILD_BUILD_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/build",
+    "offline": true
+  },
+  "binary": {
+    "path": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/galaxy_ledger-ffbcd24245c0e0fb-413f5985953d1a21ee161d9ad5a0c8444b2f4991556200d7dadadaca798442c8",
+    "sha256": "413f5985953d1a21ee161d9ad5a0c8444b2f4991556200d7dadadaca798442c8"
+  },
+  "results": {
+    "exact_tests": "Five passed individually: four new arithmetic/wire tests, old exact F-D-E/delta/cap/wire regression.",
+    "boundaries": "Unknown/overflow/free-space/market/overall refusal; exact market and overall edge accepted, +1 rejected; R once in each subtotal and absent from F/E/overall_other; zero output identical.",
+    "wire": "Exact SHA, complete descriptor/components, known costs, epoch/profile/config mismatch, unknown/duplicate/null fields and byte caps; rehashed old undercharged ledger still refuses.",
+    "strict_clippy": "PASS0.60s, no command-line exceptions; one intentional optional TEST helper dead_code attribute only.",
+    "fmt_diff": "PASS"
+  },
+  "resources": {
+    "pg_fixtures": 0,
+    "servers_or_real_source_ledger_report_reads": 0,
+    "numeric_fixture_R": 4096,
+    "R_is_arithmetic_not_approved_operational_allocation": true,
+    "ledger_bound": 65536,
+    "sidecar_bound": 16384,
+    "evidence_bound": 65536,
+    "df_available_KiB": 267600000
+  },
+  "diagnostics": [
+    "Initial new arithmetic test moved a scalar Reservations input then reused its number; added Clone/Copy for arithmetic DTO only, not a resource/owner capability. Failed compiler log retained; no initial source/binary hashes or behavioral red claim.",
+    "Initial five tests passed, then broad bin --tests Clippy exposed preexisting intentionally optional snapshot_scoped unused in legacy P3 harness. Added one targeted test-support annotation; helper body reconstructs exactly. Final strict command passes, no runtime/contract lint exceptions."
+  ],
+  "remaining": [
+    "No supported physical allocator profile: declared Envelope and fingerprints are data, not measured/approved coverage. WireMatched is not ReservedCharges and has no activation API.",
+    "No active-epoch latch/owner exclusion, file publication/read port, actual DB freshness/role/schema/allocation audit or consumer/startup support. Current CLI cannot host an active epoch; positive R is reachable only by test callers.",
+    "Before production: quiesce/drain old cached ledgers/operations; stable prepaid R in all refreshes; charged ledger before matching sidecar; durable latch/no automatic Drop/PID/lock takeover or refund; restore quarantine and new epoch.",
+    "P9 intake is supplied read-only source research, not an independent physical measurement. No new numeric user budget or sub-pool proposed.",
+    "Single1GiB market pool/236990713146 overall/backend64MiB/margin/source scope/EDDN/visibility unchanged; normalization/capacity/load/activation/retirement remain unaccepted.",
+    "Final hashes gathered after execution; copied executable identity does not independently attest compiler-to-frozen-SHA correspondence."
+  ]
+}

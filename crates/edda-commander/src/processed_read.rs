@@ -1,6 +1,6 @@
 //! Historical selections reuse the owning archive's verified replay boundary.
 //! These values certify raw-prefix scope, not game semantics or market context.
-use super::{ApiAuthority, OnlineArchive, receipt_status};
+use super::{ApiAuthority, OnlineArchive, ProcessedReadBudget, receipt_status};
 use crate::{CommanderProfile, StoredRecord};
 use anyhow::{Context, Result, ensure};
 use sqlx::PgConnection;
@@ -158,6 +158,7 @@ impl OnlineArchive {
 		fence: &ProcessedReadFence,
 		after: u64,
 		one: bool,
+		budget: Option<&mut ProcessedReadBudget>,
 	) -> Result<ProcessedReadPage> {
 		ensure!(after <= fence.through, "read cursor beyond captured prefix");
 		let before = self.capture_processed_read_fence(db).await?;
@@ -172,7 +173,9 @@ impl OnlineArchive {
 			// checker. Its SQL page is <=256 records/4MiB logical raw bytes.
 			// Reading one selected row still verifies one bounded existing page;
 			// it never scans the history to reach the requested sequence.
-			self.read_processed_records(db, after).await?.1
+			self.read_processed_records_inner(db, after, budget)
+				.await?
+				.1
 		};
 		records.retain(|r| r.record.sequence <= fence.through);
 		if one {
@@ -216,7 +219,8 @@ impl OnlineArchive {
 		fence: &ProcessedReadFence,
 		after: u64,
 	) -> Result<ProcessedReadPage> {
-		self.fenced_processed_read(db, fence, after, false).await
+		self.fenced_processed_read(db, fence, after, false, None)
+			.await
 	}
 
 	/// The sequence is a selection hint, not authority. Zero or an identity
@@ -232,7 +236,36 @@ impl OnlineArchive {
 			sequence > 0 && sequence <= fence.through,
 			"selected sequence outside captured prefix"
 		);
-		self.fenced_processed_read(db, fence, sequence - 1, true)
+		self.fenced_processed_read(db, fence, sequence - 1, true, None)
+			.await
+	}
+
+	/// Share one budget across the entire caller operation. Cached artifact hits
+	/// in a page are free; every actual cache miss is charged before bounded I/O.
+	pub async fn read_fenced_processed_page_with_budget(
+		&self,
+		db: &mut PgConnection,
+		fence: &ProcessedReadFence,
+		after: u64,
+		budget: &mut ProcessedReadBudget,
+	) -> Result<ProcessedReadPage> {
+		budget.page()?;
+		self.fenced_processed_read(db, fence, after, false, Some(budget))
+			.await
+	}
+	pub async fn read_fenced_processed_record_with_budget(
+		&self,
+		db: &mut PgConnection,
+		fence: &ProcessedReadFence,
+		sequence: u64,
+		budget: &mut ProcessedReadBudget,
+	) -> Result<ProcessedReadPage> {
+		budget.page()?;
+		ensure!(
+			sequence > 0 && sequence <= fence.through,
+			"selected sequence outside captured prefix"
+		);
+		self.fenced_processed_read(db, fence, sequence - 1, true, Some(budget))
 			.await
 	}
 }

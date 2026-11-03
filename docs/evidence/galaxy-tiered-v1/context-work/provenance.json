@@ -1,0 +1,460 @@
+{
+  "parent": "fb21c9fdbf5ad49d4fe8e17efaba2dc054cc356f",
+  "prior_gates": [
+    "R23 wire",
+    "R30 candidate",
+    "R35 raw fence incarnation",
+    "R36 enumeration",
+    "R38 raw work bounds and S10 diagnostics",
+    "R39 ephemeral agreement"
+  ],
+  "source_sha256": {
+    "apps/edda-ingest-api/src/lib.rs": "13715932dcb3934ffbbfa6d755a3f68c7eff54ae28f4a91adf944148259b2de6",
+    "apps/edda-ingest-api/src/market_context_work.rs": "9672a2e0fce976503b7840fdb3aec9ab168886472568e8de328b276355f0a3c8",
+    "apps/edda-ingest-api/src/market_context_work_tests.rs": "8f0b53eac6136bf4d4b6e92e968d077d8e6d05840779c80d442a9ff0746a9414",
+    "apps/edda-ingest-api/src/market_context_agreement.rs": "0d4fab1eab4c26b50b4defcd5a7f7e2153a178d98c396819f2cd07790145a96e",
+    "apps/edda-ingest-api/src/market_context_agreement_tests.rs": "f2bd213e4381c8a085e0b8b2dbec6f327b339c3891121394ca8a619f93727385",
+    "apps/edda-ingest-api/MARKET-CONTEXT-WORK.md": "99b415f31bd189c9b5da7a9b9e7dadcb0da577762c9c0f20c3e32d23f1894ece",
+    "apps/edda-ingest-api/MARKET-CONTEXT-AGREEMENT.md": "5aef2f15d6d43c5d6d2285991e66cee583c5a207793fa48c99fa00b77afae3de"
+  },
+  "unchanged_source_fingerprint_inputs": {
+    "crates/edda-galaxy/src/tiered/import_protocol.rs": "8dcf96e6d2323d86504e08342b2eacd0c1e1ab39909068154325c998ec49839a",
+    "crates/edda-galaxy/src/tiered/import_batch.rs": "8cc0a228d4f72816e02ce2e8a24f1b09ff3e5583a1bae22b83a327ceb13200c9",
+    "crates/edda-galaxy/src/tiered/adapter.rs": "52675c73f338f2a6408d63223883c6d60184ca3e0c1e62558637c4f76fe6f989",
+    "crates/edda-galaxy/src/tiered/merge.rs": "f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0",
+    "crates/edda-galaxy/src/tiered/codec.rs": "a418ffcf69d0945e2ca812ee243a121602419f720efc4a2a013d83e7dcbb22e9",
+    "crates/edda-galaxy/src/tiered/market_adapters.rs": "069b631f27857ec39dc901ff7585bcf052dfa82a01c1d67b9cedcacc013f3ec1",
+    "crates/edda-galaxy-contract/sql/import_recovery.sql": "6bfd7a1a4a107d077dadac9c2b7d8a250309ee6ed6a4592f3c67c77ec9a24169",
+    "crates/edda-galaxy-contract/IMPORT-RECOVERY.md": "057278d5ecf1873cce0e06014bc002c081574acb15f09df58801ea701271343d",
+    "crates/edda-galaxy-contract/src/lib.rs": "b5064a39a60a46de143239a8bc149a84a2f5c4b3cec5354629227676f8014add",
+    "crates/edda-galaxy-contract/src/canonical.rs": "9e7aaaf26fd26b37d4014a4327e5c62d7bf89cb5ff4c39001657e79535e9ca7d",
+    "crates/edda-galaxy-contract/src/interfaces.rs": "2d476710d358147f4206d9dc2d0f6fff081f4d66960d24540777d1c1af14f5a3",
+    "crates/edda-galaxy-contract/src/market.rs": "55acf41c68988f5fe9eaceb7653e4b28b8ebf04ae554718c085a69c0928c8057",
+    "crates/edda-galaxy-contract/src/envelope.rs": "cd6fe7481d517e284fc0002c4ce4edfc624659bda3c039e63d8475155588998f",
+    "crates/edda-galaxy-contract/src/region.rs": "26da56ce6f4663c2ce1b5cb49af45022b83f1f1b952936837dcde0160074e8c7",
+    "crates/edda-galaxy-contract/sql/details.sql": "851d478bfc89b06d6a6f00438f53e67139f503b35daac5a898da0cfc6128cf38",
+    "crates/edda-galaxy-contract/sql/markets.sql": "d16e5471b506f8987ecd0edae69fd9ab8e1617fb86ef8a39226e9e36c8bfde0b",
+    "crates/edda-galaxy-contract/CONTRACT.md": "b40aaf93c5405fdffcec9c1d5f067d6e7d9e60051476a49616fe685bcfc5e750",
+    "crates/edda-galaxy-contract/SOURCE-MAPPINGS.md": "5df3177fc29bb9750a8b765b3b9a9d14b9621eed46425f3e84bb892af4fdf8b5",
+    "apps/edda-galaxy-sync/src/parser.rs": "b0bbce8795f1a890afd30cef1e9fa003144f1ce76c9c6950fc51b2cf91f29e75",
+    "assets/elite-dangerous-region-map/RegionMapData.json": "600906fb444782b8c721bb0583e5c9c58ef1d589081263c9aa1386befd1f3fb5"
+  },
+  "unchanged_retained_binding_inputs": {
+    "crates/edda-galaxy/src/tiered/legacy_conversion.rs": "64e0653a65cda970be2e65bf68c80830b305da708304d9b3194a0c97dc28c1d8",
+    "crates/edda-galaxy-contract/LEGACY-PROGRESS.md": "a222313aa735b9c2ee255f06f128417fae323c92db773b157d48e59e5e509418",
+    "crates/edda-galaxy-contract/LEGACY-MAPPINGS.md": "d08ccba64e87ecdc90e6997721ae464faaa96dfe0b76cf73d29d3d63f929e3dc",
+    "crates/edda-galaxy-contract/LEGACY-CONVERSION.md": "7ffacffee79e6688f5aaef4756a0751a336c48b5c2e3b8cd9e997f06a28bccfa",
+    "crates/edda-galaxy/src/tiered/legacy_adapter.rs": "cb15801860afa2a9981bb18fb73b937766cd7e304e7889cbc4b9729b533e89db",
+    "crates/edda-galaxy/src/retained_baseline.rs": "31ab7e69ecfd03aaae0176ce84c5b31ae9aa8cf5f1711f06ba3f87aca27494e7",
+    "crates/edda-galaxy/src/chunks.rs": "d225a6589d70faeb3000ddcd4d5589ff6759f71059246d3873ea6441c1d6a078",
+    "crates/edda-galaxy/src/lib.rs": "5e0601b4adc85527bb0d7b131555d081dce650d210373394431486936586f04e",
+    "crates/edda-galaxy/src/tiered/merge.rs": "f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0",
+    "crates/edda-galaxy/src/tiered/storage.rs": "2b1e7953743f61b2819e2217c8111d98ee6c9634ef80ec7dba47feabf25a0faa",
+    "crates/edda-galaxy/src/tiered/codec.rs": "a418ffcf69d0945e2ca812ee243a121602419f720efc4a2a013d83e7dcbb22e9",
+    "crates/edda-galaxy-contract/sql/legacy_conversion.sql": "9fddde29916ff7231bfdb890c0d04c9f81eeb6725e626aa95433ba21542d6e92"
+  },
+  "unchanged_raw_read_inputs": {
+    "crates/edda-commander/src/archive.rs": "027f6c725f2176b4ae6f4dcd6843dd91c61ddd7174d8a5e02d25879691308c27",
+    "crates/edda-commander/src/online.rs": "41cb2988ef3ef39af5e4d5b7815847c1e14d40d6d4f4ab4331d437e74aaca235",
+    "crates/edda-commander/src/lib.rs": "76919c37fe326552a4a7793a015153aa9a9406bcb456625f40b7455b31d69805",
+    "crates/edda-commander/src/processed_read.rs": "60c0123a4df3d52ecce59808f4f6a9557969e612015513c69be673cee738577d",
+    "crates/edda-commander/src/processed_read_work.rs": "818261300f9ff4de487a73608b04f126ad3af94f74bbd002569095c8d114d556",
+    "crates/edda-commander/tests/processed_read.rs": "f253cc89d6caf8260dfe32a30dcdae504e00f104a34657eac800ccaa88db6025",
+    "crates/edda-commander/PROCESSED-READ.md": "d0d68b5d131411bdf88621ac7fea1f4681cfa58a06c54d744ca767b875266f6a",
+    "crates/edda-commander/PROCESSED-READ-WORK.md": "9ebdfe0b6061dc0ce14a3a1f532e4ab0464db18662f05673368370d7c22b00ef"
+  },
+  "unchanged_migrations": {
+    "migrations/0036_galaxy_state.sql": "51f663873861cf34c94dca5db66e80a3d60eee244282f064e99169bcd6d3cd45",
+    "migrations/0037_galaxy_commodity_keys.sql": "0f31e9c9a05dc4d7f700df552888731fac93afcc04644e27a8a29cda99022ffc",
+    "migrations/0038_galaxy_station_address.sql": "b79eefa65f127e1adfbf4beccb24e22ff05199f7e5d33efec439e50b523dc5c6",
+    "migrations/0039_galaxy_tiered.sql": "dc1ef66d0b764971f17c668c5c2d0fa928405e3e447d46e7e8cbfa5965af48c3",
+    "migrations/0040_galaxy_import_recovery.sql": "a2302dc89f2c919973bebc6bfc31fb4f9c7cb60adcfa44a7d1a8e0a9c1239e94",
+    "migrations/0041_galaxy_legacy_conversion.sql": "57bc8f2672b54d97b5f9f10cf858207bf747cdb558b59a437c49d45fc96a193b"
+  },
+  "unchanged_runtime_and_authority": {
+    "apps/edda-ingest-api/src/sql_backend.rs": "2b51dcb7f766ba03ed2f9b0446c1b86f3faceb2a01a27d95ad1d0de991e38b8b",
+    "apps/edda-ingest-api/src/store_reads.rs": "b390b0936fc1bcb8df85ea675658d7be13b66b760062528c5ac59b6306bf5dcd",
+    "apps/edda-ingest-api/src/work.rs": "0afb5bd447a5ce6f69d319754affe39bedf84ffb7d65e436aeaf1eca45c95b87",
+    "apps/edda-ingest-api/src/market_context_candidate.rs": "e07ded4aa9a4fc48f10b9cccf35691da2244d569fae13a3c514a01232b13a0bd",
+    "apps/edda-ingest-api/src/market_context_keys.rs": "31a93851dc85478d946d4c40b0af8b6d6569b3e50c93de372fd8ebfaa93402b9",
+    "apps/edda-ingest-api/src/market_context_index.rs": "8de10b08cad0e0bd1e0671d6ed910db6f2adf33cb2438d4ea6a7478cb6ce18c6",
+    "apps/edda-ingest-api/tests/fixtures/market-context-candidate.json": "c3192bc2ad1204db4559a5d7ce2e075bda189237697bf00ec2b6e87f9d3889c7",
+    "crates/edda-journal-protocol/src/companion_context.rs": "627760376b80f83c45895ee42e64527fb48a6c196e02f89c1e149bf49cb8b1f6",
+    "crates/edda-journal-protocol/src/lib.rs": "5a115bbe1d9f5ec433099cd39b9e45d3288ecd68cdbb14065ad683aca88a06a5"
+  },
+  "compatibility": {
+    "resolver_body_without_checkpoints_sha256": "89e7675c3e8ad7912a1349847c0697d0aa35f146609c6ab0ab06defe9120bf03",
+    "agreement_prefix_without_fingerprint_additions_sha256": "7ecc757aedec242abe1350cc48d29c1b5a15aa161b3631ad15afe6a5ab3a8be3",
+    "root_lib_without_cfg_test_addition_sha256": "e8adea6ea79fb127371f52b0663dd2dcd73126681868ed097ef4f373926c7cc4"
+  },
+  "compatibility_recipe": [
+    "Current resolve delegates to resolve_controlled with ||Ok(()). Strip checkpoint()? lines and replace let verdict=...;match verdict with original direct match; full resolver body equals R39 parent.",
+    "Before resolver, remove only two added work fingerprint inputs; entire agreement prefix equals parent.",
+    "Remove only three cfg(test) work-module wiring lines; full API root equals parent. Existing production workers byte-identical."
+  ],
+  "logs": {
+    "docs/evidence/galaxy-tiered-v1/context-work/final-validation.txt.json": {
+      "wrapper_sha256": "817be8f4eb9c83f245206e3888f412c14c47a2b7f78f7afead1c802c1e346c45",
+      "raw_sha256": "b249d244a35c51e0516ff909f3f802e5b291906ff796e4e2740874fa86a82b24"
+    },
+    "docs/evidence/galaxy-tiered-v1/context-work/pg-final.txt.json": {
+      "wrapper_sha256": "c7c6cf1f9a758cba5f0f8602adf538ec9627c0294457de7c1f3e7492bd30d017",
+      "raw_sha256": "e2da8b01a8557b6af74144114c90a702c63a45266d23b17b4700329873af072d"
+    },
+    "docs/evidence/galaxy-tiered-v1/context-work/integration-compile-diagnostic.txt.json": {
+      "wrapper_sha256": "0aa30129c69950402e0e7d7668989a103dee9c4f564e34e545f9263e107842a7",
+      "raw_sha256": "fda2851dad831053c49c15f864cfc50cdd862bef322e3a17b58ec3ffe96046d8"
+    }
+  },
+  "commands": [
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_work::tests::one_turn_discards_only_one_unstarted_item_and_bounds_total_work",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_work::tests::blocked_owner_keeps_capacity_after_request_timeout_and_task_abort",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_work::tests::abandoning_active_owner_poison_closes_queued_and_future_admission",
+        "--",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_agreement::tests::disagreement_or_digest_mismatch_poison_the_whole_consensus",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_agreement::tests::agreement_limits_are_finite_before_any_source_work",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_index::tests::fixed_key_slots_preserve_unsigned_identity_and_uncertainty_matrix",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_index::tests::context_segment_bounds_and_discontinuities_never_restore_missing_proof",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_keys::tests::unrelated_event_is_not_market_but_does_not_validate_segment_semantics",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_keys::tests::uncertain_identity_or_clock_blocks_every_plausible_competitor",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_keys::tests::duplicate_fields_and_unframed_input_cannot_certify_absence",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_keys::tests::lookup_matches_original_instant_without_world_or_system_filter",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_candidate::tests::station_specific_segment_produces_only_a_private_semantic_candidate",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_candidate::tests::candidate_limits_and_docked_location_support_unsigned_world_scoped_identity",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_candidate::tests::candidate_segment_refuses_gaps_replacements_tampering_and_duplicate_identity",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_candidate::tests::segment_requires_matching_station_address_and_exact_observation_instant",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_candidate::tests::candidate_clock_identity_and_byte_continuity_errors_never_create_context",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "market_context_candidate::tests::station_segment_world_travel_unknown_and_clock_boundaries_defer",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--offline",
+        "-p",
+        "edda-ingest-api",
+        "--lib",
+        "--tests",
+        "--",
+        "-D",
+        "warnings",
+        "-A",
+        "clippy::collapsible_if",
+        "-A",
+        "clippy::drain_collect"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit": 0
+    }
+  ],
+  "pg_command": "cargo test --offline -p edda-ingest-api --lib market_context_agreement::tests::all_candidates_share_one_budget_and_original_snapshot -- --exact --ignored --nocapture --test-threads=1",
+  "build_environment": {
+    "CARGO_TARGET_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/target",
+    "CARGO_BUILD_BUILD_DIR": "/private/tmp/edda-v1-integrate-build-ff2d/build",
+    "offline": true
+  },
+  "binary": {
+    "path": "/private/tmp/edda-v1-integrate-build-ff2d/review-binaries/edda_ingest_api-b9e39bcbc0dba51f-cb6bd93d032033c158317ccabe9250c355dc382bd0dee5daddfda483828ceb60",
+    "sha256": "cb6bd93d032033c158317ccabe9250c355dc382bd0dee5daddfda483828ceb60"
+  },
+  "results": {
+    "async_and_pure": "17 individually exact passes: three new async ownership proofs plus14 R39 agreement/key/candidate/index regressions",
+    "ownership_cases": "Fixed key/count/time admission, queued cancellation/deadline and single-item turns, completed reply keeps permit, same semaphore across client clones, actual waiting-task abort, real spawn_blocking synchronous barrier with current-thread Tokio heartbeat, control clone without permit, permanently poisoned gate on active owner abandonment.",
+    "owned_pg": "PASS1.52s; existing26-record proof plus actual held raw_index SQL wait: caller timeout/abort returns while blocker held, gate staysBusy, release only fixture blocker, controlled resolver observes stop after actual read, late outcome discarded, same READONLY owning session retries agree. ExistingR39 cases preserved.",
+    "allocated_sample_peak": 41152512,
+    "logical_sample_peak": 41055844,
+    "samples": 52,
+    "cleanup_confirmed": true,
+    "clippy": "PASS0.95s; existing API collapsible_if/drain_collect exceptions only",
+    "fmt_diff": "PASS"
+  },
+  "resources": {
+    "one_owned_cluster": true,
+    "records": 26,
+    "record_limit": 64,
+    "total_authority_and_artifact_bytes_limit": 2097152,
+    "cluster_cap_bytes": 268435456,
+    "period_ms": 20,
+    "deadline_seconds": 120,
+    "async_blocking_barrier_timeout_seconds": 3,
+    "request_deadline_fixture_ms": 250,
+    "evidence_bound_bytes": 65536,
+    "df_available_KiB": 268400000
+  },
+  "diagnostics": [
+    "Initial integration fixture compilation rejected moving the borrowed owner db reference across loop iterations and borrowing a returned async closure control. Corrected fixture reborrows/async move only; failed transcript retained. Initial source hashes were not captured; NOT a runtime behavioral red control.",
+    "Earlier pure/PG controls passed before buffered-reply permit transfer, owner poison availability and final guards. Only final-validation/pg-final establish final-source acceptance; no historical red claim.",
+    "One apply_patch context mismatch changed no files and ran no tests. Corrected exact context; no behavioral/evidence claim follows."
+  ],
+  "decisions": [
+    "The entire work queue is cfg(test), fixed keys only; no raw snapshots/closures queued, no endpoint or production actor changed.",
+    "Capacity counts queued+active+buffered-unconsumed replies. Ticket drop/timeout never frees an active slot or aborts an owner query. Control cloning cannot duplicate a permit.",
+    "Active owner abandonment/owner drop closes admission permanently before capacity can be reused. Returned counters after closure mean zero usable capacity; pending server cleanup is not asserted complete.",
+    "Controlled agreement stops at cooperative boundaries, never drops an owner SELECT because its caller left. Unrestricted wrapper reproduces parent behavior; policy fingerprint adds work source.",
+    "No physical reservation/allocator quota/market allowance is granted. Generic returned T and its buffers after consumption still require downstream lifetime accounting. Backend64MiB reserve is not repurposed."
+  ],
+  "remaining": [
+    "Physical accounting/reservations across one1GiB market pool and236990713146 overall ceiling, fresh producer/consumer cooperation, allocator/decode/retained/replacement/transient costs.",
+    "Fair production actor/background page integration, runtime configuration, legacy authority and authenticated durable original attempts/receipts/files/transport/coherent backups.",
+    "Production normalization, capacity/layout adoption/cutover/live load/activation/retirement remain unaccepted.",
+    "Nonpreemptible filesystem calls and SQL cleanup remain owner-held/cooperative; caller deadline is not a hard worker/server termination bound.",
+    "Source/report/private payload/live service/operational command never accessed; periodic samples after startup are neither absolute peaks nor quotas.",
+    "Copied binary identity and post-execution source hashes are not independent compiler-to-SHA attestation."
+  ]
+}

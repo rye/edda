@@ -8,9 +8,6 @@ use sha2::{Digest, Sha256};
 use sqlx::Connection;
 use std::{
 	collections::{BTreeMap, BTreeSet},
-	fs::{self, Metadata, OpenOptions},
-	io::Read,
-	os::unix::fs::{MetadataExt, OpenOptionsExt},
 	path::Path,
 	time::{Duration, Instant},
 };
@@ -20,71 +17,14 @@ pub mod footprint;
 pub mod parser;
 #[path = "tiered_measurement/report.rs"]
 pub mod report;
-const REPORT: &str = "/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/.edda/tiered-v1/preflight-5e9bc46.json";
-const REPORT_SHA: &str = "a0f58abe2382834f083eea6147ea3df2f74b1049f9e4814e748273d281cfa0aa";
+#[path = "tiered_measurement/report_auth.rs"]
+pub mod report_auth;
 const BATCH_BYTES: usize = 8 * 1024 * 1024;
 const FOCUS: [&str; 3] = [
 	"edda_galaxy_v1.system_index",
 	"edda_galaxy_v1.directory_evidence",
 	"edda_galaxy_v1.source_descriptor",
 ];
-fn identity(m: &Metadata) -> (u64, u64, u64, i64, i64, i64, i64) {
-	(
-		m.dev(),
-		m.ino(),
-		m.len(),
-		m.mtime(),
-		m.mtime_nsec(),
-		m.ctime(),
-		m.ctime_nsec(),
-	)
-}
-fn authenticated_headers() -> Result<report::Samples> {
-	let path =
-		std::env::var_os("EDDA_S9_PREFLIGHT_REPORT").context("explicit S9 report mode required")?;
-	ensure!(path == Path::new(REPORT), "S9 report path refused");
-	let before = fs::symlink_metadata(REPORT)?;
-	ensure!(
-		before.file_type().is_file() && before.len() <= report::MAX_REPORT as u64,
-		"report type/size refused"
-	);
-	let file = OpenOptions::new()
-		.read(true)
-		.custom_flags(libc::O_NOFOLLOW)
-		.open(REPORT)?;
-	ensure!(
-		identity(&file.metadata()?) == identity(&before),
-		"report changed at open"
-	);
-	let mut bytes = Vec::new();
-	(&file)
-		.take(report::MAX_REPORT as u64 + 1)
-		.read_to_end(&mut bytes)?;
-	ensure!(
-		bytes.len() <= report::MAX_REPORT && bytes.len() as u64 == before.len(),
-		"report read bound"
-	);
-	ensure!(
-		identity(&file.metadata()?) == identity(&before)
-			&& identity(&fs::symlink_metadata(REPORT)?) == identity(&before),
-		"report changed during read"
-	);
-	ensure!(
-		format!("{:x}", Sha256::digest(&bytes)) == REPORT_SHA,
-		"report SHA refused"
-	);
-	let samples = report::validate_headers_only(&bytes, 10000)?;
-	ensure!(
-		samples.whole.is_empty() && samples.headers.len() == 10000,
-		"report header target refused"
-	);
-	ensure!(
-		samples.summary["selection_policy"] == "HashRanked"
-			&& samples.summary["index_exclusions"]["excluded_size_or_zero_allowance"] == 0,
-		"report selection refused"
-	);
-	Ok(samples)
-}
 fn synthetic() -> Result<report::Samples> {
 	let mut headers: Vec<report::Witnessed> = Vec::new();
 	let mut bytes = 0;
@@ -394,13 +334,15 @@ async fn measure(
 		written = target;
 	}
 	Ok(
-		json!({"measurement":"S9-current-directory-only-v1","mode":if actual {"authenticated-retained-report"} else {"synthetic"},"selection":samples.summary,"report_sha256":if actual {Some(REPORT_SHA)} else {None},"authentication_and_parsing_ms":authentication_ms,"migration_ms":migration_ms,"baseline":baseline,"phases":phases,"limits":{"cluster_bytes":268435456,"monitor_ms":20,"proof_seconds":240},"semantics":["transaction timings include real outer durability; exclude adaptation, setup, readback and diagnostics","monitor runs during writes and adds observer overhead; sampled peaks are not absolute quotas","all distinct identities read through actual facade after each cumulative commit","all-new eligibility is not instrumented branch execution","logical costs and relation lengths are not physical inode allocation","all baseline relations are listed; per-phase other relations and length crosschecks encode only changes from that baseline, with unchanged values inherited","report authenticates retained measurement only; complete-record header hashes cannot be recomputed; no fresh source authority","header-only validation does not re-establish whole-record semantic/header correspondence","ranked sample records do not establish population uniqueness or representativeness; no extrapolation or fit forecast"]}),
+		json!({"measurement":"S9-current-directory-only-v1","mode":if actual {"authenticated-retained-report"} else {"synthetic"},"selection":samples.summary,"report_sha256":if actual {Some(report_auth::REPORT_SHA)} else {None},"authentication_and_parsing_ms":authentication_ms,"migration_ms":migration_ms,"baseline":baseline,"phases":phases,"limits":{"cluster_bytes":268435456,"monitor_ms":20,"proof_seconds":240},"semantics":["transaction timings include real outer durability; exclude adaptation, setup, readback and diagnostics","monitor runs during writes and adds observer overhead; sampled peaks are not absolute quotas","all distinct identities read through actual facade after each cumulative commit","all-new eligibility is not instrumented branch execution","logical costs and relation lengths are not physical inode allocation","all baseline relations are listed; per-phase other relations and length crosschecks encode only changes from that baseline, with unchanged values inherited","report authenticates retained measurement only; complete-record header hashes cannot be recomputed; no fresh source authority","header-only validation does not re-establish whole-record semantic/header correspondence","ranked sample records do not establish population uniqueness or representativeness; no extrapolation or fit forecast"]}),
 	)
 }
 async fn proof(actual: bool) -> Result<()> {
 	let authentication = Instant::now();
 	let samples = if actual {
-		authenticated_headers()?
+		let path = std::env::var_os("EDDA_S9_PREFLIGHT_REPORT")
+			.context("explicit S9 report mode required")?;
+		report_auth::authenticated_headers(Path::new(&path))?
 	} else {
 		synthetic()?
 	};

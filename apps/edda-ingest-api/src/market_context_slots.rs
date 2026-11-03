@@ -10,7 +10,7 @@ use std::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Failure {
+pub(crate) enum Failure {
 	Geometry,
 	Capacity,
 	MappingUnavailable,
@@ -54,7 +54,7 @@ impl Geometry {
 /// One private anonymous mapping, no allocator fallback or growth. Only Slot is
 /// accepted: it is Copy and has no nested ownership. No generic allocation API,
 /// raw-pointer export, serialized handle, reset or reservation-refund operation.
-pub(super) struct MappedSlots {
+pub(crate) struct MappedSlots {
 	base: NonNull<Slot>,
 	geometry: Geometry,
 	initialized: usize,
@@ -63,7 +63,7 @@ pub(super) struct MappedSlots {
 	_owner_thread: PhantomData<Rc<()>>,
 }
 impl MappedSlots {
-	pub(super) fn new(capacity: usize, mapping_limit: usize) -> Result<Self> {
+	pub(crate) fn new(capacity: usize, mapping_limit: usize) -> Result<Self> {
 		// SAFETY: sysconf takes this constant selector and no borrowed pointers.
 		let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
 		let page = usize::try_from(page).map_err(|_| Failure::Geometry)?;

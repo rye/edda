@@ -4,13 +4,13 @@ use std::mem::{MaybeUninit, size_of};
 
 const PAGE_SLOTS: usize = 256;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum AppendFailure {
+pub(crate) enum AppendFailure {
 	Capacity,
 }
 /// Distinct units: heap value capacity is logical, mapped span is requested VM.
 /// Neither branch claims whole-profile support, residency or refund authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Extent {
+pub(crate) enum Extent {
 	HeapValues { bytes: usize },
 	MappedSpan { bytes: usize },
 }
@@ -19,7 +19,7 @@ pub(super) mod sealed {
 }
 /// Only the two audited private stores implement this contract. Once accepted,
 /// append performs no further admission, allocation or source interpretation.
-pub(super) trait SlotStore: sealed::Sealed {
+pub(crate) trait SlotStore: sealed::Sealed {
 	fn initialized(&self) -> &[Slot];
 	fn capacity(&self) -> usize;
 	fn append(&mut self, slots: &[Slot]) -> Result<(), AppendFailure>;
@@ -56,18 +56,18 @@ impl SlotStore for Vec<Slot> {
 }
 /// Fixed stack staging for one checked page. These values carry no raw-prefix
 /// authority, cursor or fence. Full source validation must precede publication.
-pub(super) struct PreparedSlots {
+pub(crate) struct PreparedSlots {
 	values: [MaybeUninit<Slot>; PAGE_SLOTS],
 	initialized: usize,
 }
 impl PreparedSlots {
-	pub(super) fn new() -> Self {
+	pub(crate) fn new() -> Self {
 		Self {
 			values: [MaybeUninit::uninit(); PAGE_SLOTS],
 			initialized: 0,
 		}
 	}
-	pub(super) fn push(&mut self, slot: Slot) -> Result<(), AppendFailure> {
+	pub(crate) fn push(&mut self, slot: Slot) -> Result<(), AppendFailure> {
 		if self.initialized == PAGE_SLOTS {
 			return Err(AppendFailure::Capacity);
 		}
@@ -75,7 +75,7 @@ impl PreparedSlots {
 		self.initialized += 1;
 		Ok(())
 	}
-	pub(super) fn as_slice(&self) -> &[Slot] {
+	pub(crate) fn as_slice(&self) -> &[Slot] {
 		// SAFETY: MaybeUninit<Slot> has Slot's size/alignment; its one fixed array
 		// holds exactly this initialized prefix, populated by typed writes. Slot
 		// is Copy, so no element destructor is needed. The borrow prevents mutation

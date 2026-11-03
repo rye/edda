@@ -2360,3 +2360,17 @@ Precision-safe projections/NULL metadata, guarded row/key transfer and server wo
 sequence quiescence, remaining role/private inventories/full manifest, physical
 owner/reservation/freshness/exclusions, executor/ack/quarantine/coherent restore,
 capacity/cutover/full V1 remain OPEN. No real payload or service was accessed.
+
+R51 scoped PASS atc3e3015b478ca4734cde6eeb80fe43fee7237853 closes the catalog/
+effective-read preflight gate. Reviewer independently ran the four authorized
+exact prebuilt controls, one each, with regular0700 executable identity and SHA
+checks before/after every run:4PASS. It verified the9,998B packet, bounded20,972B
+decode/all25members, source/before-after maps, complete parent-kernel reconstruction,
+all protected inventories/anchors and dev-only dependency edge. No P1/P2 found.
+PG/Clippy/fmt are inspected evidence; compiler-to-frozen-source correspondence is
+unattested. First two diagnostic panic runs still lack explicit resource/cleanup
+reports. Clean before/after, no edits/builds/SQL/services/payload access. This does
+not release extraction or backup. Typed/NULL projections, guarded transfer/server
+work, sequence quiescence, operator/role/private authority, remaining inventories/
+manifest, physical owner/reservation/publication, executor/ack/quarantine/coherent
+restore/capacity/cutover/full V1 remain OPEN.

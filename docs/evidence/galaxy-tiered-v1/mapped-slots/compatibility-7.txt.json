@@ -1,0 +1,17 @@
+{
+  "command": [
+    "cargo",
+    "test",
+    "--offline",
+    "-p",
+    "edda-ingest-api",
+    "--lib",
+    "market_context_keys::tests::unrelated_event_is_not_market_but_does_not_validate_segment_semantics",
+    "--",
+    "--exact",
+    "--nocapture"
+  ],
+  "exit_code": 0,
+  "raw_sha256": "84418e26c4fdccc4947d85af25e9a27f10dcc73e20c148ae1126062c6c10aa8f",
+  "raw_utf8": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s\n     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-ingest-api/b9e39bcbc0dba51f/out/edda_ingest_api-b9e39bcbc0dba51f)\n\nrunning 1 test\ntest market_context_keys::tests::unrelated_event_is_not_market_but_does_not_validate_segment_semantics ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.00s\n\n"
+}

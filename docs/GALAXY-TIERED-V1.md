@@ -2037,3 +2037,27 @@ samples-only wrapper and all admission bodies. Authentication covers bounded
 file/hash admission; validation includes directory projection and every shared
 report check. This is an additive diagnostic correction, no weakened requirement
 or parser duplication. Focused tests/strict Clippy are recorded with the correction.
+
+P10 read-only [component intake](evidence/galaxy-tiered-v1/context-domain-p10.md)
+identified the retained fixed Slot store as the narrow useful mapping seam. Raw
+artifact/decoder/page allocations cannot be replaced by copying into another arena;
+cache replacement and clipped-page overlap remain real external costs. Lead added
+a Unix test-only [typed mapped component](../apps/edda-ingest-api/MARKET-CONTEXT-SLOT-STORAGE.md)
+as an unused child of the index. Existing ContextIndex Vec, two-pass reducer,
+selection and all authority/queue/resolver bodies reconstruct unchanged. A private
+mapped store checks page/alignment/capacity before mapping, initializes Slot values
+with typed writes, admits a whole append before mutation and exposes only a borrowed
+initialized prefix. It cannot grow, reset, serialize, export pointers or refund.
+
+Three exact component tests and all 17 exact prior API compatibility controls pass;
+Clippy passes with only the two prior API baseline exceptions. Every actual mapping
+in a component proof is <=1MiB, at most two coexist; there is no PG or data-file use.
+Full page-rounded requested span is reported regardless of used length, not RSS/
+residency/kernel overhead or a process quota. The prototype is NOT a supported
+physical profile and is not wired into ContextIndex or admission. OS/Rust primary
+references and unsafe-site invariants are documented. Next storage-adapter/checked-
+page integration requires its own gate. All external parser/SQLx/fence/channel/
+output/allocator/retired costs remain unknown and block whole-profile support.
+Independent component review is due. Source/dump/retained/raw/migration inputs
+remain unchanged; the private index/agreement policy fingerprint changes because
+of the appended test module declaration. No operational numeric R is selected.

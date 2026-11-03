@@ -2250,3 +2250,17 @@ sequence/restore rollback/quarantine proofs remain explicit future requirements.
 All migration/source/retained/raw/runtime authorities are unchanged. Physical
 reservation/freshness/exclusions, real typed catalog/extraction/server-work bounds,
 roles/private inventories, full executor/restore/capacity/activation remain OPEN.
+
+R48 scoped Gate PASS atb0866e833478df838ea850a60caa282ce3b8ca91 releases ONE existing
+S worker under the frozen PURE state framing assignment only. No P1/P2 found.
+Reviewer independently ran all five permitted exact prebuilt tests, each passing
+with binary hashes checked before/after, and reconstructed the registry hash/six
+vectors plus28table/171column source-DDL agreement in memory. It verified the
+sequence association, protected20/12/8/6+8 and P11 identities, full parent-plan
+reconstruction, unchanged production backup, and16,849B evidence/failed/accepted
+logs. Clean before/after; no edits/artifacts/builds/Cargo/Clippy/fmt/SQL/PG/services/
+payload reads. Clippy/fmt remain inspected evidence; compiler-to-SHA correspondence
+unattested. The existing S worker may implement only the pure ordered-row owner
+and descriptive state section with frozen shared bodies, exact tests and bounded
+evidence. SQL capture/audit bridge, physical reservation, full inventories,
+sequence quiescence, executor/quarantine/restore, capacity/cutover/full V1 stay OPEN.

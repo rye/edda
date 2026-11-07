@@ -17,6 +17,7 @@ ignored `.edda/plans/`.
 | Current commander, inventory, body context | [private reads](PRIVATE-READ-CONTRACTS.md), [freshness](PRIVATE-FRESHNESS.md) | `edda-commander`, `edda-commander-state`, `edda-body-context` |
 | Commodity buying, cargo, construction | [galaxy queries](GALAXY-QUERY.md), [companion files](COMPANION-FILES.md), [construction](CONSTRUCTION-QUERIES.md) | `edda-galaxy`, `edda-files`, `edda-ingest-api` |
 | Colony build order, links, outfitting, self-supply | [colonisation mechanics](COLONISATION.md), [planning skill](../.agents/skills/edda-colonisation/SKILL.md); personal state in ignored `.edda/plans/` | Research plus Edda observations; no exact production simulator |
+| Local PvE, rings and colony security | [bounty hunting](BOUNTY-HUNTING.md), [HIP 76875 objectives](plans/HIP-76875.md) | Distinguish observed RES, system security and market-link effects |
 | System/body/material catalog | [catalog sample](CATALOG-SAMPLE.md), [material queries](MATERIAL-QUERY.md), [body reconciliation](BODY-RECONCILIATION.md) | `edda-catalog`, `edda-search`, `edda-sources` |
 | Full dumps, EDDN, spool/replay | [galaxy sync](GALAXY-SYNC.md), [galaxy crate](../crates/edda-galaxy/README.md) | `edda-galaxy-sync`, `edda-galaxy` |
 | Bounded prepared imports/hydration | [source contract](SOURCE-CONTRACT.md), [prepared format](PREPARED-SOURCE-FORMAT.md), [BroadScan](BROAD-SCAN.md), [cache](CACHE-CONTROLLER.md) | `edda-importer`, `edda-ingestion`, `edda-cache` |

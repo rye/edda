@@ -91,6 +91,14 @@ A system can have several specialized markets; they need not all be combined
 into one station. Stock observed today also reflects purchasing and BGS effects.
 [Community link/body discussion](https://wiki.herzbube.ch/wiki/EDColonisation).
 
+## Security and recreational combat
+
+For a colony intended as a fleet home and local bounty-hunting base, consult
+[bounty hunting and security](BOUNTY-HUNTING.md). Keep system policing, RES type
+and faction conflict separate. An interest in combat does not automatically
+require lowering security or replacing an economic build with Military support.
+Use observed local sites to test whether extra infrastructure is useful.
+
 ## Facility candidates, points and evidence conflicts
 
 The community planner data distinguishes Janus (High Tech Hub), Athena/Caelus

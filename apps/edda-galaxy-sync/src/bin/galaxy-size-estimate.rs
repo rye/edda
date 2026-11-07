@@ -13,6 +13,11 @@ use std::{
 	io::{self, BufReader, Read, Write},
 	os::unix::fs::MetadataExt,
 	path::{Path, PathBuf},
+	sync::{
+		Arc, Condvar, Mutex,
+		atomic::{AtomicBool, Ordering},
+		mpsc,
+	},
 	time::{Duration, Instant},
 };
 
@@ -38,6 +43,12 @@ struct Args {
 	output_dir: PathBuf,
 	#[arg(long, default_value_t = 86400)]
 	max_seconds: u64,
+	/// Conversion/counting workers. Decompression and parsing have separate threads.
+	#[arg(long, default_value_t = default_workers())]
+	workers: usize,
+}
+fn default_workers() -> usize {
+	std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).clamp(1, 8))
 }
 
 #[derive(Default, Clone, Serialize)]
@@ -101,7 +112,7 @@ impl Scope {
 	}
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default, Clone, Serialize)]
 struct Census {
 	whole_galaxy: Scope,
 	region18: Scope,
@@ -195,6 +206,203 @@ impl Census {
 	}
 }
 
+macro_rules! sum_fields {
+	($into:ident, $other:ident; $($field:ident),+ $(,)?) => {$(
+		$into.$field = $into.$field.checked_add($other.$field).context("census counter overflow")?;
+	)+};
+}
+impl JsonBytes {
+	fn merge(&mut self, other: &Self) -> Result<()> {
+		sum_fields!(self, other; serialized_utf8, string_values_utf8, object_keys_utf8, strings, keys, values);
+		Ok(())
+	}
+}
+impl Scope {
+	fn merge(&mut self, other: &Self) -> Result<()> {
+		sum_fields!(self, other; records, original_object_bytes, index_accepted, index_refused, index_name_utf8, index_address_decimal_utf8);
+		self.source.merge(&other.source)?;
+		self.index_wire.merge(&other.index_wire)
+	}
+}
+impl Census {
+	fn merge(&mut self, other: &Self) -> Result<()> {
+		self.whole_galaxy.merge(&other.whole_galaxy)?;
+		self.region18.merge(&other.region18)?;
+		sum_fields!(self, other; unlocated, detail_adapter_accepted, detail_adapter_refused,
+			detail_adapter_refused_source_bytes, detail_codec_accepted, detail_codec_refused,
+			detail_codec_refused_source_bytes, region18_bodies, region18_stations);
+		self.region18_metadata_wire
+			.merge(&other.region18_metadata_wire)?;
+		self.region18_single_system_packed_wire
+			.merge(&other.region18_single_system_packed_wire)?;
+		self.region18_commerce_wire
+			.merge(&other.region18_commerce_wire)
+	}
+}
+const QUEUED_SOURCE_BYTES: usize = 128 * 1024 * 1024;
+struct Inflight {
+	bytes: Mutex<usize>,
+	available: Condvar,
+	failed: AtomicBool,
+}
+impl Inflight {
+	fn acquire(&self, bytes: usize) -> Result<()> {
+		ensure!(bytes <= QUEUED_SOURCE_BYTES, "record exceeds work budget");
+		let mut used = self.bytes.lock().unwrap();
+		while *used + bytes > QUEUED_SOURCE_BYTES && !self.failed.load(Ordering::Relaxed) {
+			used = self.available.wait(used).unwrap();
+		}
+		ensure!(
+			!self.failed.load(Ordering::Relaxed),
+			"measurement worker failed"
+		);
+		*used += bytes;
+		Ok(())
+	}
+	fn release(&self, bytes: usize) {
+		*self.bytes.lock().unwrap() -= bytes;
+		self.available.notify_all();
+	}
+	fn fail(&self) {
+		self.failed.store(true, Ordering::Relaxed);
+		self.available.notify_all();
+	}
+}
+fn snapshot(slots: &[Mutex<Census>]) -> Result<Census> {
+	let mut total = Census::default();
+	for slot in slots {
+		let guard = slot
+			.lock()
+			.map_err(|_| anyhow::anyhow!("measurement worker panicked"))?;
+		total.merge(&guard)?;
+	}
+	Ok(total)
+}
+fn parallel_census(
+	reader: &mut impl Read,
+	workers: usize,
+	artifact: &str,
+	start: Instant,
+	max_seconds: u64,
+	mut progress: impl FnMut(&Census) -> Result<()>,
+) -> (Census, Result<u64>) {
+	let slots: Vec<_> = (0..workers)
+		.map(|_| Mutex::new(Census::default()))
+		.collect();
+	let inflight = Inflight {
+		bytes: Mutex::new(0),
+		available: Condvar::new(),
+		failed: AtomicBool::new(false),
+	};
+	let result = std::thread::scope(|scope| {
+		let (tx, rx) = mpsc::sync_channel::<(parser::RecordMetadata, Value)>(workers * 2);
+		let rx = Arc::new(Mutex::new(rx));
+		let mut handles = Vec::new();
+		for slot in &slots {
+			let rx = rx.clone();
+			let inflight = &inflight;
+			handles.push(scope.spawn(move || -> Result<()> {
+				let mut local = Census::default();
+				let mut published = Instant::now();
+				while !inflight.failed.load(Ordering::Relaxed) {
+					let job = rx.lock().unwrap().recv();
+					let Ok((meta, raw)) = job else { break };
+					let bytes = meta.original_object_bytes as usize;
+					let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+						local.record(meta, raw, artifact)
+					}))
+					.unwrap_or_else(|_| Err(anyhow::anyhow!("measurement worker panicked")));
+					inflight.release(bytes);
+					if result.is_err() {
+						inflight.fail();
+					}
+					if result.is_err() || published.elapsed() >= Duration::from_secs(1) {
+						*slot.lock().unwrap() = local.clone();
+						published = Instant::now();
+					}
+					result?;
+				}
+				*slot.lock().unwrap() = local;
+				Ok(())
+			}));
+		}
+		drop(rx);
+		let mut next = Duration::from_secs(60);
+		let parsed = parser::array_with_metadata(reader, MAX_SYSTEM_BYTES, |meta, raw| {
+			ensure!(
+				start.elapsed().as_secs() < max_seconds,
+				"size census deadline exceeded"
+			);
+			let bytes = meta.original_object_bytes as usize;
+			inflight.acquire(bytes)?;
+			if tx.send((meta, raw)).is_err() {
+				inflight.release(bytes);
+				anyhow::bail!("measurement workers stopped");
+			}
+			if start.elapsed() >= next {
+				progress(&snapshot(&slots)?)?;
+				next = start.elapsed() + Duration::from_secs(60);
+			}
+			Ok(())
+		});
+		drop(tx);
+		let mut result = parsed;
+		for handle in handles {
+			match handle.join() {
+				Ok(Ok(())) => {}
+				Ok(Err(e)) => {
+					result = Err(e);
+				}
+				Err(_) => {
+					result = Err(anyhow::anyhow!("measurement worker panicked"));
+				}
+			}
+		}
+		result
+	});
+	match snapshot(&slots) {
+		Ok(census) => {
+			let result = result.and_then(|n| {
+				ensure!(
+					census.whole_galaxy.records == n,
+					"worker record accounting mismatch"
+				);
+				Ok(n)
+			});
+			(census, result)
+		}
+		Err(e) => (Census::default(), Err(e)),
+	}
+}
+
+// Two bounded chunks let inflate/hash overlap parsing and conversion.
+struct DecodedPipe {
+	rx: mpsc::Receiver<io::Result<Vec<u8>>>,
+	chunk: Vec<u8>,
+	at: usize,
+}
+impl Read for DecodedPipe {
+	fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+		if out.is_empty() {
+			return Ok(0);
+		}
+		if self.at == self.chunk.len() {
+			match self.rx.recv() {
+				Ok(Ok(chunk)) => {
+					self.chunk = chunk;
+					self.at = 0;
+				}
+				Ok(Err(e)) => return Err(e),
+				Err(_) => return Ok(0),
+			}
+		}
+		let n = out.len().min(self.chunk.len() - self.at);
+		out[..n].copy_from_slice(&self.chunk[self.at..self.at + n]);
+		self.at += n;
+		Ok(n)
+	}
+}
+
 struct Meter<R> {
 	inner: R,
 	bytes: u64,
@@ -270,49 +478,80 @@ fn run(args: Args) -> Result<()> {
 		"galaxy-size-estimate aggregate reports only\n",
 	)?;
 	let start = Instant::now();
-	let mut census = Census::default();
-	let mut next = Duration::from_secs(60);
+	ensure!((1..=16).contains(&args.workers), "workers must be 1..16");
 	let artifact = args.expected_sha256.to_ascii_lowercase();
-	let mut compressed = Meter::new(file);
-	let mut buffered = BufReader::new(&mut compressed);
-	let decoder = flate2::bufread::MultiGzDecoder::new(&mut buffered);
-	let mut decoded = Meter::new(decoder);
-	decoded.hashing = false;
-	let result = parser::array_with_metadata(
-		&mut BufReader::new(&mut decoded),
-		MAX_SYSTEM_BYTES,
-		|meta, raw| {
-			ensure!(
-				start.elapsed().as_secs() < args.max_seconds,
-				"size census deadline exceeded"
+	let (census, result, compressed, decompressed_bytes, decode_result) = std::thread::scope(
+		|scope| {
+			let (tx, rx) = mpsc::sync_channel(2);
+			let decoder = scope.spawn(move || {
+				let mut compressed = Meter::new(file);
+				let mut buffered = BufReader::with_capacity(256 * 1024, &mut compressed);
+				let mut decoder = flate2::bufread::MultiGzDecoder::new(&mut buffered);
+				let mut decoded_bytes = 0;
+				let result = loop {
+					let mut chunk = vec![0; 1024 * 1024];
+					match decoder.read(&mut chunk) {
+						Ok(0) => break Ok(()),
+						Ok(n) => {
+							decoded_bytes += n as u64;
+							chunk.truncate(n);
+							if tx.send(Ok(chunk)).is_err() {
+								break Err(io::Error::other("parser stopped"));
+							}
+						}
+						Err(e) => {
+							let _ = tx.send(Err(io::Error::new(e.kind(), "gzip decode refused")));
+							break Err(e);
+						}
+					}
+				};
+				drop(decoder);
+				drop(buffered);
+				(compressed, decoded_bytes, result)
+			});
+			let mut pipe = BufReader::new(DecodedPipe {
+				rx,
+				chunk: Vec::new(),
+				at: 0,
+			});
+			let (census, result) = parallel_census(
+				&mut pipe,
+				args.workers,
+				&artifact,
+				start,
+				args.max_seconds,
+				|census| {
+					let summary = json!({"complete":false,"parallel_workers":args.workers,"elapsed_seconds":start.elapsed().as_secs(),"census":census,"progress_scope":"completed records; in-flight records may leave gaps"});
+					save(&args.output_dir, "progress.json", &summary)?;
+					eprintln!(
+						"size census: {} records, {} region18, {}s, {} workers",
+						census.whole_galaxy.records,
+						census.region18.records,
+						start.elapsed().as_secs(),
+						args.workers
+					);
+					Ok(())
+				},
 			);
-			census.record(meta, raw, &artifact)?;
-			if start.elapsed() >= next {
-				let summary = json!({"complete":false,"elapsed_seconds":start.elapsed().as_secs(),"census":census});
-				save(&args.output_dir, "progress.json", &summary)?;
-				eprintln!(
-					"size census: {} records, {} region18, {}s",
-					census.whole_galaxy.records,
-					census.region18.records,
-					start.elapsed().as_secs()
-				);
-				next = start.elapsed() + Duration::from_secs(60);
-			}
-			Ok(())
+			drop(pipe);
+			let (compressed, bytes, decoded) = decoder
+				.join()
+				.map_err(|_| anyhow::anyhow!("decompression thread panicked"))?;
+			Ok::<_, anyhow::Error>((census, result, compressed, bytes, decoded))
 		},
-	);
-	let decompressed_bytes = decoded.bytes;
-	drop(decoded);
-	drop(buffered);
+	)?;
 	let digest = format!("{:x}", compressed.hash.clone().finalize());
 	let unchanged = identity(&compressed.inner.metadata()?) == initial
 		&& identity(&std::fs::metadata(&args.source)?) == initial;
 	let verified = result.is_ok()
+		&& decode_result.is_ok()
 		&& unchanged
 		&& compressed.bytes == args.expected_length
 		&& digest == artifact;
 	let report = json!({
-		"version":"galaxy-size-census-v1", "complete":verified,
+		"version":"galaxy-size-census-v2", "complete":verified,
+		"parallel_workers":args.workers,"queued_source_byte_limit":QUEUED_SOURCE_BYTES,
+		"pipeline":"one inflate/hash thread; one parser; bounded conversion/counting workers",
 		"source_identity_unchanged":unchanged,"compressed_bytes":compressed.bytes,
 		"compressed_sha256":digest,"expected_sha256":artifact,"decompressed_bytes":decompressed_bytes,
 		"elapsed_seconds":start.elapsed().as_secs(),"census":census,
@@ -330,6 +569,7 @@ fn run(args: Args) -> Result<()> {
 	});
 	save(&args.output_dir, "report.json", &report)?;
 	result?;
+	decode_result?;
 	ensure!(verified, "source changed or artifact hash/length mismatch");
 	println!("{}", serde_json::to_string(&report)?);
 	Ok(())
@@ -388,6 +628,55 @@ mod tests {
 		Ok(())
 	}
 	#[test]
+	fn parallel_counts_equal_serial_for_all_worker_counts_and_partial_input() -> Result<()> {
+		let records: Vec<_> = (0..32)
+			.map(|i| {
+				json!({
+					"id64":i,"name":format!("Generated 雪 {i}"),
+					"coords":{"x":if i%3==0 {30000}else{0},"y":0,"z":0},
+					"date":"2026-11-01T00:00:00Z",
+					"padding":if i==1 {"x".repeat(128*1024)}else{String::new()},
+					"bodies":[{"bodyId":i,"updateTime":"2026-11-01T00:00:00Z","extra":0.000007}]
+				})
+			})
+			.collect();
+		let bytes = serde_json::to_vec(&records)?;
+		ensure!(bytes.len() < 2 * 1024 * 1024, "generated fixture bound");
+		let artifact = "4".repeat(64);
+		let mut serial = Census::default();
+		let count =
+			parser::array_with_metadata(&mut bytes.as_slice(), MAX_SYSTEM_BYTES, |meta, raw| {
+				serial.record(meta, raw, &artifact)
+			})?;
+		for workers in [1, 2, 4, 8] {
+			let (parallel, result) = parallel_census(
+				&mut bytes.as_slice(),
+				workers,
+				&artifact,
+				Instant::now(),
+				30,
+				|_| Ok(()),
+			);
+			assert_eq!(result?, count);
+			assert_eq!(
+				serde_json::to_value(&parallel)?,
+				serde_json::to_value(&serial)?
+			);
+			let (partial, result) = parallel_census(
+				&mut &bytes[..bytes.len() - 1],
+				workers,
+				&artifact,
+				Instant::now(),
+				30,
+				|_| Ok(()),
+			);
+			assert!(result.is_err());
+			assert!(partial.whole_galaxy.records <= 32);
+		}
+		Ok(())
+	}
+
+	#[test]
 	fn census_checks_complete_gzip_hash_and_marks_mismatched_artifact_incomplete() -> Result<()> {
 		let root = std::env::temp_dir().join(format!(
 			"edda-size-census-test-{}-{}",
@@ -412,6 +701,7 @@ mod tests {
 				expected_sha256: hash,
 				output_dir: root.join(name),
 				max_seconds: 30,
+				workers: 3,
 			};
 			run(args("valid", format!("{:x}", Sha256::digest(&bytes))))?;
 			let report: Value =

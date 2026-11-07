@@ -1,0 +1,84 @@
+# Agent context
+
+This is the small entry point for this checkout, reviewed on 2026-11-07 at
+`c98d854`. It routes to maintained contracts rather than replacing them.
+The [dataset inventory](DATASETS.md) records dated local evidence; the
+[scaffolding analysis](AGENT-SCAFFOLDING.md) explains the conversation findings.
+
+The user's durable [HIP 76875 system plan](plans/HIP-76875.md) records station
+selections, reserved sites and current development priorities. Read it before
+recommending further colony construction. Transient observations remain in
+ignored `.edda/plans/`.
+
+## Choose the relevant context
+
+| Task | Start with | Implementation owner |
+| --- | --- | --- |
+| Current commander, inventory, body context | [private reads](PRIVATE-READ-CONTRACTS.md), [freshness](PRIVATE-FRESHNESS.md) | `edda-commander`, `edda-commander-state`, `edda-body-context` |
+| Commodity buying, cargo, construction | [galaxy queries](GALAXY-QUERY.md), [companion files](COMPANION-FILES.md), [construction](CONSTRUCTION-QUERIES.md) | `edda-galaxy`, `edda-files`, `edda-ingest-api` |
+| Colony build order, links, outfitting, self-supply | [colonisation mechanics](COLONISATION.md), [planning skill](../.agents/skills/edda-colonisation/SKILL.md); personal state in ignored `.edda/plans/` | Research plus Edda observations; no exact production simulator |
+| System/body/material catalog | [catalog sample](CATALOG-SAMPLE.md), [material queries](MATERIAL-QUERY.md), [body reconciliation](BODY-RECONCILIATION.md) | `edda-catalog`, `edda-search`, `edda-sources` |
+| Full dumps, EDDN, spool/replay | [galaxy sync](GALAXY-SYNC.md), [galaxy crate](../crates/edda-galaxy/README.md) | `edda-galaxy-sync`, `edda-galaxy` |
+| Bounded prepared imports/hydration | [source contract](SOURCE-CONTRACT.md), [prepared format](PREPARED-SOURCE-FORMAT.md), [BroadScan](BROAD-SCAN.md), [cache](CACHE-CONTROLLER.md) | `edda-importer`, `edda-ingestion`, `edda-cache` |
+| API/MCP behavior and authorization | [MCP bridge](MCP-BRIDGE.md), [reader scope](READER-SCOPE.md), [crate boundaries](CRATE-BOUNDARIES.md) | `edda-ingest-api`, `edda-mcp-server` |
+
+## Three storage contexts
+
+**Material catalog, implemented here:** `edda_catalog` has permanent system/body
+identities, a separate XYZ positions table with a 3D cube GiST index, retained
+source observations/materials and explicit coverage/tier state. Prepared imports
+and cache hydration feed it. Its coverage is independent of the galaxy store.
+
+**Retained galaxy store, implemented here:** `edda_galaxy` retains selected whole
+systems in gzip `bytea` batches, with address-to-chunk membership and an independent
+JSONB entity/evidence projection for EDDN and commodity queries. Sync admission
+uses a frozen inclusive axis-aligned box, not region 18. The public commodity
+query does not join the private `Market.json` history in this checkout.
+
+**Tiered V1, separate implementation branch:** on 2026-11-07, `git worktree list`
+locates `tiered-galaxy-v1-integrate` under the user's T3 worktrees. It is not merged
+here. Consult that checkout's `docs/GALAXY-TIERED-V1.md` current acceptance table,
+`docs/GALAXY-TIERED-V1-OPERATIONS.md` and
+`crates/edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md}` when working on it.
+Do not resurrect the obsolete `/private/tmp/edda-tiered-galaxy-v1` path or change
+checkouts automatically.
+
+The recorded target is a dump-wide narrow world/system identity/name/XYZ index,
+region-18 (Inner Orion Spur) details in spatial packed/unpacked storage, and a
+single reconciled market query/store across dump, EDDN and normalized companion
+market observations. Its recorded market pool is 1 GiB within the
+236,990,713,146-byte overall ceiling. These are design decisions, not evidence of
+a live load or cutover. The market decision does not expose commander location,
+credentials or arbitrary private companion envelopes. Existing EDDN admission
+must not silently widen when a global directory is added.
+
+## Evidence discipline
+
+Use source observation time for age; receipt, import, access and artifact download
+times answer different questions. Keep missing, unknown, explicit empty and
+observed zero distinct. Use world plus lossless game identity; a body ID is scoped
+to its system and names may be ambiguous. Do not cast u64 addresses through signed
+integers or JavaScript numbers.
+
+Code and migrations establish implemented behavior; focused tests establish what
+was verified; receipts establish recorded progress; bounded live reads establish
+what the selected running service currently returns. When they disagree, report
+the mismatch and its scope. Old specs and the long `SESSION-HANDOFF.md` contain
+historical statements; read their dates and component scope before applying them.
+No result is evidence of a complete galaxy, guaranteed stock or a confirmed farm.
+
+## Verification
+
+Documentation/skill changes: validate local links, skill frontmatter and
+`git diff --check`; no application restart is needed.
+
+Rust changes: run `cargo fmt --all`, focused tests and scoped Clippy. The checked-in
+`scripts/verify.py` defines `boundaries`, `fast`, `process`, `postgres` and `platform`
+lanes. Inspect a lane before running it: ordinary MCP proofs also launch fixture
+servers; the process/PostgreSQL lanes start owned children/clusters. Follow the
+server ownership rule and task-specific consent. Never select `edda-dev` as an
+integration-test scratch database. See [Rust verification](RUST-VERIFICATION.md).
+
+When handing off, state checkout/commit, changed behavior, verification and its
+limits, and any remaining operator restart/migration. Do not copy stale process
+IDs, approval grants or task-specific agent coordination into durable instructions.

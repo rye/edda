@@ -1,5 +1,40 @@
 # Working agreements
 
+## Start here
+
+- Check `git status --short`, the branch and checkout before editing. Preserve
+  unrelated work. Work in this checkout unless the user requests another.
+- Read [agent context](docs/AGENT-CONTEXT.md) for task routing and current versus
+  proposed storage. Read only the linked documents relevant to the task.
+- For data questions, use [edda-query-data](.agents/skills/edda-query-data/SKILL.md).
+  For schema/import work, use
+  [edda-data-model](.agents/skills/edda-data-model/SKILL.md). For dump inventory
+  and capacity work, use [edda-datasets](.agents/skills/edda-datasets/SKILL.md).
+  These repository skills can be read directly by agents without skill discovery.
+- For colony development, market-link design, outfitting or local construction
+  supply, use [edda-colonisation](.agents/skills/edda-colonisation/SKILL.md) and the
+  [mechanics reference](docs/COLONISATION.md). Recover earlier selections from
+  available chat history before asking the user to repeat them.
+
+## Evidence and operations
+
+- Keep implemented code, test evidence, loaded data and running service behavior
+  distinct. A successful build does not activate it; a completed source scan does
+  not establish a complete index or geographic survey.
+- Prefer bounded MCP/API reads for game questions. Public commodity results and
+  private captured market history are separate in this checkout; check applicable
+  snapshots before recommending purchases. Preserve source timestamps and identity.
+- Do not bulk-load the live database, migrate/cut over services, or retire source
+  artifacts based solely on authorization to implement code. Prepare the exact
+  scope, budget, command and recovery procedure for operator approval when needed.
+- Keep `.edda` credentials, raw journals, companion envelopes and private scope
+  evidence out of tracked documentation. Use aggregate metadata and synthetic
+  examples. Do not print token files or credential-bearing connection strings.
+- Use focused checks appropriate to the change; see
+  [verification routing](docs/AGENT-CONTEXT.md#verification). Tests that launch
+  servers still need the server consent below unless already authorized in the
+  current task. Do not treat another conversation's fixture permission as global.
+
 ## Formatting
 
 - Use tabs for code indentation. Preserve syntactically required whitespace and

@@ -143,6 +143,10 @@ exemptions must be handled separately. A planner is a model, not game authority.
 4. For each candidate, record exact menu type/variant, body, prerequisites,
    points before/after, strong-link recipients, weak effects elsewhere, system
    stat effects, commodities gained, local supply gaps and scarce slots consumed.
+   Show the predicted economy strengths and ranking at each target port against
+   a dated observed baseline. A weak High Tech link does not by itself establish
+   a High-Tech-primary market. Keep intrinsic body effects and link additions
+   separate; label unobserved opening economies as estimates.
 5. Reserve future construction-supply sites while advancing the first priority.
    Compare construction manifests to local observed stock; prefer builds with
    useful local inputs without assuming the build pays for itself immediately.

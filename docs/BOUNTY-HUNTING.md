@@ -4,6 +4,10 @@ Research checked 2026-11-07. Use this when balancing colony security with casual
 local PvE. It complements [colonisation planning](COLONISATION.md); it is not a
 ship-build guide or an exact NPC-spawn model.
 
+HIP 76875's user specifically wants **frequent police-assisted bounty kills**:
+engaging WANTED ships already fighting law enforcement. Sustained fight density
+and low waiting time matter; unsupported combat is not the objective.
+
 ## System security and RES type are separate
 
 Resource Extraction Sites are ring locations with miners, pirates and, depending
@@ -16,9 +20,10 @@ confirm local WANTED status before attacking.
 [Community RES reference](https://elite-dangerous.fandom.com/wiki/Resource_Extraction_Site).
 
 Security level influences authority presence/response outside those exceptions.
-Lower-security systems generally provide less police support. Choosing a HazRES
-is a more direct way to seek unsupported combat than deliberately reducing the
-security of a hauling headquarters. Do not promise exact pirate spawn counts,
+Lower-security systems generally provide less police support. This does not
+establish the number of active police in a particular RES instance. HazRES is
+appropriate for an unsupported-combat preference, not police-assisted kills.
+Do not promise exact pirate spawn counts,
 bounty values or the creation of a particular RES from a security score.
 [Bounty-hunting guide](https://www.keengamer.com/articles/guides/10-elite-dangerous-horizons-tips-for-bounty-hunting/).
 
@@ -61,3 +66,71 @@ useful security and use existing RES variety. Judge the actual local experience
 before commissioning combat-specific infrastructure. Record a security-category
 target only if the user chooses one; an interest in bounty hunting alone does
 not select Low security or Anarchy.
+
+## Research on sustained police-assisted activity
+
+Research extended 2026-11-07. The search found community guides and reports, but
+**no controlled current study or official formula isolating population, station
+distance, security and RES police persistence**. This is a search limitation,
+not proof that no such research exists.
+
+Start by testing a **High-intensity RES in a lawful, High-security system**.
+These are two separate labels. The community PvE wiki recommends High RES for
+police-assisted kills but gives no guaranteed patrol count.
+[PvE Combat Wiki](https://sites.google.com/view/ed-pve-combat/location-catalogue/resource-extraction-sites).
+
+- **System security:** a BGS research-community guide describes stronger and
+  more numerous crime responders at High security. That supports the starting
+  filter, not a steady-state RES patrol-count or replacement-rate formula.
+  Do not transfer supercruise response claims directly into RES density predictions.
+  [BGS guide, 2024 edition](https://sinc.science/guides/sinc/).
+- **Instance variability:** the RES wiki reports poor spawns even in High RES/
+  High-security combinations, degradation over time, fresh instance rolls and
+  contacts far from the marker. This supports repeated samples; it does not
+  establish why a particular police patrol left.
+  [RES spawn variables](https://elite-dangerous.fandom.com/wiki/Resource_Extraction_Site#Ship_spawn_variables).
+- **Practical corroboration:** PTN reports variable pirate activity and recommends
+  trying a fresh instance. Its AFK results are not police-assisted measurements
+  and should not be quoted as this user's expected kill rate.
+  [PTN guide](https://pilotstradenetwork.com/afk-laser-disco/).
+- **Population:** a 2018 community guide asserts more population means more RES
+  ships, without a controlled comparison or police-specific curve. Retain this
+  as a hypothesis, not a construction prescription or population threshold.
+  [Historical guide](https://steamcommunity.com/sharedfiles/filedetails/?id=1438827170).
+- **Station distance:** helpful for repair/rearm and total trip time; this search
+  did not establish a causal relationship with RES police density. A new station
+  near a ring cannot be promised to generate more patrols.
+- **Other potential confounders:** faction state, jurisdiction, other commanders,
+  session age, sensor coverage and position relative to the marker. Distinguish
+  unseen contacts from confirmed departures. No exact player-count multiplier,
+  sensor radius threshold or police departure timer was established here.
+
+The user has observed police kill several targets and then leave. Preserve this
+without inventing a despawn timer. Visible police count alone is also insufficient
+when they are idle or targets are scarce. Existing advice does not establish a
+reliable population/security-building recipe for this preferred experience.
+
+## Proposed local sampling
+
+This is a small experiment to inform a decision, not work already performed:
+
+1. Locate the actual High RES in HIP 76875. Record body/ring, security, controlling
+   faction/state, mode and other commanders. Keep ship, sensors, cargo and position
+   comparable; avoid active mission pursuers as a confounder.
+2. Observe three fresh sessions of about 15 minutes. Separate initial waiting
+   from sustained activity. Another commander may keep an instance alive, so do
+   not assume every re-entry recreates it. Reset only outside active combat.
+3. Record first-police delay, approximate police/target counts, new police-engaged
+   WANTED targets, credited assisted kills, idle minutes and police return/departure.
+   Note observation coverage; absence from sensors is not confirmed despawning.
+4. Repeat at another local High RES if available. If all are poor, use a familiar
+   busy High RES elsewhere as a benchmark under comparable conditions.
+5. Judge **credited assisted kills per active minute, idle time and total trip
+   time**, retaining variation between sessions. Do not select solely by maximum
+   police count or maximum enemy difficulty.
+
+Journal bounty events can help track credited-bounty cadence. Edda does not
+provide a complete nearby-NPC census, engagement map or police arrival/departure
+log; those observations need the player or separately authorized recording.
+Bounty counts are not total spawns or all kills by police. Assess repeatable
+local performance before spending construction effort on unverified spawn effects.

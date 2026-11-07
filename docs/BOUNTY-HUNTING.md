@@ -8,6 +8,13 @@ HIP 76875's user specifically wants **frequent police-assisted bounty kills**:
 engaging WANTED ships already fighting law enforcement. Sustained fight density
 and low waiting time matter; unsupported combat is not the objective.
 
+The user accepts practical, probabilistic advice based on corroborated community
+experience. A formula or controlled trial is not required. **High security,
+substantial population and a High RES are the working target combination**,
+with RNG expected. Security has stronger support than population; distinguish
+confidence without refusing to use population as a positive preference. Station
+proximity remains chiefly a convenience preference. Avoid guaranteed thresholds.
+
 ## System security and RES type are separate
 
 Resource Extraction Sites are ring locations with miners, pirates and, depending
@@ -94,9 +101,12 @@ police-assisted kills but gives no guaranteed patrol count.
   and should not be quoted as this user's expected kill rate.
   [PTN guide](https://pilotstradenetwork.com/afk-laser-disco/).
 - **Population:** a 2018 community guide asserts more population means more RES
-  ships, without a controlled comparison or police-specific curve. Retain this
-  as a hypothesis, not a construction prescription or population threshold.
+  ships, without a controlled comparison or police-specific curve. Use this as
+  a lower-confidence positive heuristic, not a formula or population threshold.
+  An independent player report favors high-population, High-security systems too;
+  distinguish independent observations from copied claims.
   [Historical guide](https://steamcommunity.com/sharedfiles/filedetails/?id=1438827170).
+  [Player experience](https://www.reddit.com/r/EliteDangerous/comments/rxmxds).
 - **Station distance:** helpful for repair/rearm and total trip time; this search
   did not establish a causal relationship with RES police density. A new station
   near a ring cannot be promised to generate more patrols.
@@ -107,12 +117,16 @@ police-assisted kills but gives no guaranteed patrol count.
 
 The user has observed police kill several targets and then leave. Preserve this
 without inventing a despawn timer. Visible police count alone is also insufficient
-when they are idle or targets are scarce. Existing advice does not establish a
-reliable population/security-building recipe for this preferred experience.
+when they are idle or targets are scarce. Existing advice does not establish an
+exact recipe, but supports favoring useful security and population growth
+alongside economy and fleet goals. Describe the combat benefit as likely rather
+than promised; prefer builds that serve several objectives.
 
-## Proposed local sampling
+## Optional local comparison
 
-This is a small experiment to inform a decision, not work already performed:
+The user does not want formal sampling to block practical advice. This is an
+optional comparison if ordinary play leaves a decision unclear, not a prerequisite
+for recommendations or work already performed:
 
 1. Locate the actual High RES in HIP 76875. Record body/ring, security, controlling
    faction/state, mode and other commanders. Keep ship, sensors, cargo and position
@@ -132,5 +146,20 @@ This is a small experiment to inform a decision, not work already performed:
 Journal bounty events can help track credited-bounty cadence. Edda does not
 provide a complete nearby-NPC census, engagement map or police arrival/departure
 log; those observations need the player or separately authorized recording.
-Bounty counts are not total spawns or all kills by police. Assess repeatable
-local performance before spending construction effort on unverified spawn effects.
+Bounty counts are not total spawns or all kills by police. Use normal play,
+remembered experience and past journals to refine recommendations; do not require
+a dedicated experiment before making a reasonable choice.
+
+## Personal history as evidence
+
+A bounded November 7 review of the 36 copied journals found 180 distinct bounty
+events in 18 inferred systems. Historical Location/FSDJump context supplies
+population/security at the time. Detailed results remain ignored at
+`.edda/results/bounty-history-2026-11-07.json`.
+
+Use this history to recover familiar benchmark systems without asking the user
+to reconstruct every trip. It does not establish police assistance, RES type,
+user enjoyment or total hunting effort. Descriptive clusters group same-system
+bounty records separated by no more than 20 minutes; they are not proven instances.
+First-to-last bounty spans do not yield unbiased kills-per-hour estimates. Avoid
+treating unequal clusters as a controlled security/population comparison.

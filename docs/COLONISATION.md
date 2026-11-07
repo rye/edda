@@ -59,6 +59,16 @@ claiming either suppression or complete supply.
 [Official Vanguards Patch 1](https://steamcommunity.com/games/elitedangerous/announcements/detail/508463559463666137),
 [readable reproduction](https://steamdb.info/patchnotes/19682748/).
 
+CMM is a concrete case: community production/consumption tables list Industrial,
+High Tech and Military as consumers. Keep Refinery in the **top two at the
+surface producer**, including after proposed links. Protection is per port,
+not the system's displayed economy pair. A separate consumer market is not
+automatically a drain on a shared system inventory; evaluate the producer's own
+economy mix. Other-body supporting facilities still contribute weak links.
+If Refinery falls to third or below, competing consumption can suppress CMM.
+A protected Refinery/Industrial pair can coexist under the August rule.
+[Community commodity and compatibility research](https://svbkresearchinstitute.com/colonization).
+
 Community commodity restrictions make surface/orbital placement consequential:
 CMM and Ceramic Composite require surface Refinery; Insulating Membrane requires
 orbital Refinery. A Civilian surface port on a rocky body is a candidate CMM

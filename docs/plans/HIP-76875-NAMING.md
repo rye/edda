@@ -133,3 +133,10 @@ Cell** for Military, and **House of Dust** or **House of Fire** for Refinery.
 **Empyrean** is a good orbital alternative. These aesthetic recommendations
 do not change the strong/weak links or construction points in the
 [system plan](HIP-76875.md). Do not record any as selected until the user chooses.
+
+The subsequent consolidated assistant shortlist is **Magenta Mountain → Fort
+Whipple → Yu Garden → The Last Oasis → The Castle in the Air**, in proposed
+post-Castle construction order. Fort Whipple follows the Inner Cell discussion;
+Yu Garden and The Last Oasis incorporate the expanded lyric search. This is a
+recommendation, not a record that the user has selected or deployed these names.
+The current name/type/body table lives in the system plan.

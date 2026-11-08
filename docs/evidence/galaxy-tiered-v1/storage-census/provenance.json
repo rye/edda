@@ -1,0 +1,30 @@
+{
+  "scanner_commit": "cc7d2e3",
+  "source_code_sha256": "8e500cbf702a334127aaa2b387c85e84f9c82657c8b6e0272802dc2c482d3d8a",
+  "binary_sha256": "8637b11e6ba353e3ea2d046e7651df9257ac9d57b62fdd3ec3d57dc6178fd9f7",
+  "source_compressed_sha256": "23eec585904a3c3acde0f8b34f8acecde3ca7c75d657f1aefd1f6c43e92a47ae",
+  "source_compressed_bytes": 118495356573,
+  "workers": 8,
+  "completion": {
+    "exit": 0,
+    "started_unix": 1794087363.656476,
+    "finished_unix": 1794096571.530509,
+    "elapsed_seconds": 9207.874034166336,
+    "stdout.log": {
+      "bytes": 3298,
+      "sha256": "08095991cbab33706f92d06ddb445ecfcc8c3c4630fa0905e345c1e3c0d90c75"
+    },
+    "stderr.log": {
+      "bytes": 10280,
+      "sha256": "76c0acee1fd79dcb536ca557d9a7338a799d0de1d2cbb8c426aa3fea1f41b3c6"
+    },
+    "report_sha256": "070be7053d430235a09c01d83fd042135b36804e24181b66c953432bd191581b"
+  },
+  "artifacts": {
+    "report.json": "070be7053d430235a09c01d83fd042135b36804e24181b66c953432bd191581b",
+    "summary.json": "899a2f45c63a83ca682252d1a557f1d5d61bf657c4a26dfa181916bf93d9bb75"
+  },
+  "runtime_artifacts": "/private/tmp/edda-size-parallel-by32uy3n",
+  "validation": "Exact generated serial/parallel equality at1/2/4/8workers, optimized old/new equality64records, hash/CRC/truncation checks, strict Clippy/fmt; final complete source hash/length/identity verified. No database was populated.",
+  "estimate_scope": "User requested population storage estimates. Prior sample-only no-forecast statements remain historical acceptance limits; these new extrapolations are explicitly rough planning estimates, not capacity/adoption acceptance."
+}

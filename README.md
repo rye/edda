@@ -1,5 +1,10 @@
 # Edda
 
+For agent work, start with [AGENTS.md](AGENTS.md) and the
+[context guide](docs/AGENT-CONTEXT.md). The [dataset inventory](docs/DATASETS.md)
+and [data-model map](docs/DATA-MODEL.md) distinguish collected artifacts, retained
+data and the separate tiered-storage implementation.
+
 Edda is a Rust project for querying Elite Dangerous galaxy
 data alongside a commander's current location and material inventory through
 Model Context Protocol (MCP) tools and SQL. The prototype also captures and

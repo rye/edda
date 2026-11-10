@@ -1,0 +1,60 @@
+---
+name: edda-query-data
+description: Answer Edda game-data questions using local MCP/API evidence, including markets, construction, commander context and material searches. Use for choosing and reconciling observations rather than changing storage code.
+---
+
+# Query Edda data
+
+Resolve paths from the repository root. Read `docs/AGENT-CONTEXT.md` for store
+boundaries and `docs/DATASETS.md` when coverage matters. Inspect actual available
+tool schemas; documentation does not prove a tool is exposed in this session.
+
+## Choose evidence
+
+- Location: `get_commander_context`; retain confirmed-position evidence and gaps.
+  An explicit query center is distinct from a destination or selected body.
+- Buying commodities: `find_commodity` queries the local public galaxy store.
+  It does not query Inara or fetch upstream stock. Engineering materials instead
+  use `search_bodies` and `get_material_inventory`.
+- Captured markets: `list_market_snapshots`, filtered by exact market ID when
+  known, then `get_game_file(name="Market.json", snapshot_id=...)`. The latest
+  file may belong to another station; select immutable history for station-specific
+  evidence. Use pagination/bounds from the actual schema.
+- Cargo: `get_game_file` for `Cargo.json`; check source timestamp and identity.
+  Depot requirements: `get_construction_depot`, with latest/history/as-of semantics.
+- Bodies: `get_body_context` is private journal evidence; `get_body`/`get_system`
+  are public lookups. Aggregate signals do not identify individual POIs.
+- `wait_for_events` is a bounded explicit wait, not autonomous monitoring or replay.
+
+## Market and delivery workflow
+
+Read destination requirements and relevant cargo before planning. Separate a
+projected delivery from a confirming depot report. Ask for capacity if needed and
+unknown, or label the assumption; do not reuse an old chat's ship load.
+
+For candidate markets, check relevant retained companion history as well as the
+public result. Match stable market ID, system/world and original observation
+time; names alone cannot resolve carrier relocation. Read snapshot commodities:
+the index only establishes that a snapshot exists. Compare source times rather
+than receipt times. Preserve observed zero stock; a newer zero must not be hidden
+by an older positive-stock public search. Missing stock is unknown. Do not assume
+the proposed unified market resolver is deployed.
+
+Identify the source and age when an observation changes a recommendation. State
+unavailable evidence paths. Keep private envelopes and unrelated journal content
+out of reports and tracked files. Manual comparison does not authorize copying
+private snapshots into public SQL.
+
+Report quantities and candidate stations with observation age, stock, coverage
+and relevant access uncertainty. Distances are proximity, not jump-route proofs.
+A limited or empty partial search does not establish the global optimum or
+absence of supply. Separate planned arithmetic from observed facts.
+
+For SQL fallback, inspect owning migrations/views, use an existing restricted
+reader and a READ ONLY transaction with statement timeout and LIMIT. Do not
+migrate, grant roles or download sources just to inspect a result. `search_bodies`
+can submit hydration intent: use its exposed opt-out for pure reads, and never
+treat a receipt as completed hydration.
+
+Read `docs/GALAXY-QUERY.md`, `docs/COMPANION-FILES.md`,
+`docs/CONSTRUCTION-QUERIES.md` and `docs/MATERIAL-QUERY.md` as relevant.

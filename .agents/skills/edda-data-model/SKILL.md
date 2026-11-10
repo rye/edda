@@ -1,6 +1,6 @@
 ---
 name: edda-data-model
-description: Trace or change Edda schemas, source mappings, reconciliation and ingestion boundaries. Use for data-model and processing work, including distinguishing this checkout from the separate tiered galaxy implementation.
+description: Trace or change Edda schemas, source mappings, reconciliation and ingestion boundaries. Use for data-model and processing work, including distinguishing the opt-in tiered galaxy implementation from loaded schemas and active services.
 ---
 
 # Understand and change the data model
@@ -31,10 +31,12 @@ Preserve these invariants where applicable:
 - Historical migration checksums and prepared identities stay immutable. New
   semantics need additive/versioned changes and compatibility evidence.
 
-For tiered work, locate `tiered-galaxy-v1-integrate` using `git worktree list` and
-read its current contract/acceptance register. Do not invent local equivalents or
-assume those migrations ran here. Before changes across seams, make the affected
-identities, winner rules, coverage/query behavior and migration path concrete.
+For tiered work, use the main checkout and its local contract/acceptance
+register. The former integration branch is consolidated here; do not create or
+switch to another implementation worktree. Do not invent contract equivalents or
+assume the included migrations ran against an actual database. Before changes
+across seams, make the affected identities, winner rules, coverage/query behavior
+and migration path concrete.
 Coordinate ownership if workers are already involved; this skill does not itself
 request delegation or another checkout.
 

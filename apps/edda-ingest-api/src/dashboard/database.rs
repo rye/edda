@@ -86,10 +86,10 @@ async fn snapshot(State(state): State<Database>, headers: HeaderMap) -> Response
 	let Ok(mut cached) = state.cached.try_lock() else {
 		return failure("storage_snapshot_busy");
 	};
-	if let Some((at, value)) = &*cached {
-		if at.elapsed() < Duration::from_secs(10) {
-			return secured(Json(value.clone()));
-		}
+	if let Some((at, value)) = &*cached
+		&& at.elapsed() < Duration::from_secs(10)
+	{
+		return secured(Json(value.clone()));
 	}
 	match tokio::time::timeout(Duration::from_secs(8), read_snapshot(pool)).await {
 		Ok(Ok(value)) => {

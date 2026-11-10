@@ -1,5 +1,9 @@
 # Original tiered galaxy V1 handoff
 
+Consolidation update, 2026-11-09: implementation code and evidence are in main.
+Continue in the main checkout; the isolated-checkout workflow below is historical.
+Source integration does not authorize database activation or a substantial load.
+
 Historical requirements, preserved verbatim below. Later user decisions take precedence: dump-wide index with region-18 details; one market store/query/LRU pool with a 1 GiB budget; market facts are not split by private/public visibility. Commander context and non-market companion data remain authorized separately. See GALAXY-TIERED-V1.md and the contract package for accepted decisions and review responses.
 
 Edda tiered galaxy storage — implementation handoff

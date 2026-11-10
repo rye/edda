@@ -7,6 +7,10 @@ every conversation. Claims were cross-checked against main `c98d854`, bounded
 local artifact metadata and the separate tiered branch's decision register.
 Private payloads and credentials are intentionally excluded.
 
+Consolidation update, 2026-11-09: V1 source and aggregate census evidence are now
+in main. The discussion below records the earlier branch separation; current
+routing is in `AGENT-CONTEXT.md`, and it no longer requires another worktree.
+
 ## Opportunities supported by the history
 
 **Choose all relevant evidence paths.** In the

@@ -1,10 +1,10 @@
 # Dataset inventory
 
-Reviewed 2026-11-07 in the main checkout at `c98d854`. This is an inventory of
-available artifacts and recorded processing, not a live database census. No SQL
-load, upstream download, full checksum or full decompression was performed for
-this review. Paths under `.edda` are ignored operational evidence and may not
-exist in another clone. Do not commit their private contents.
+Updated 2026-11-09 for consolidation into main. This is an inventory of
+available artifacts and recorded processing, not a live database census. This
+update reused the completed Rust census and did not run another source scan,
+upstream download or SQL load. Paths under `.edda` are ignored operational
+evidence and may not exist in another clone. Do not commit their private contents.
 
 ## Available evidence
 
@@ -18,7 +18,7 @@ exist in another clone. Do not commit their private contents.
 | HIP 76875 prepared regional evidence | `.edda/regions/hip76875-identity-single-v2/region-manifest.json`; `.edda/extracts/`; [catalog sample](CATALOG-SAMPLE.md) | README records 45 public bodies loaded by operator preparation. Inspect actual extract manifest, revision, digest and retained coverage for current use; a requested 150 ly radius does not certify complete 150 ly coverage. |
 | Copied private journals | `.edda/journals/`, aggregate results under `.edda/results/`; [event support](JOURNAL-EVENT-SUPPORT.md), [SQL replay](JOURNAL-SQL-REPLAY.md) | 36 local journal files; prior acceptance records 33,369 complete records. Parser recognition, inventory agreement and live transport continuity are separate. No raw contents were reviewed here. |
 | Companion files and private market history | `.edda/server/companion/`, `market-history/`; [companion contract](COMPANION-FILES.md) | 22 immutable market-history files present at review. This is not 22 unique stations. Latest companion state and history are separate; use snapshot source time, stable market ID and digest. Contents remain private. |
-| Tiered V1 regional scans/fixtures | Separate `tiered-galaxy-v1-integrate` checkout and its evidence register | Conversation reports a completed earlier scan of 203.3 million input records and about 43.0 million region-18 records, not distinct IDs or committed tiered rows. A new three-scenario estimator was reported started on November 7; no final result was verified here. |
+| Tiered V1 regional scans/fixtures | Local [census report](evidence/galaxy-tiered-v1/storage-census/report.json), [planning estimates](evidence/galaxy-tiered-v1/storage-census/summary.json) and acceptance register | Completed parallel Rust census: 203,339,502 input records, 42,958,727 region18 records; verified compressed SHA/length/stable identity. No tiered rows loaded. Accepted regional metadata/detail serialization totals 2.165 TB before database compression; 1,312 adapter-refused records represent 944,671,549 raw bytes and are excluded from that detail total. Index disk projections remain sample-based, not measured population allocation. |
 
 ## Full-source identity and accounting
 
@@ -27,8 +27,10 @@ as `.edda/galaxy-sync/artifacts/1823df20c7d5616d058651f75ddf2a75bf4569e38482d5d4
 two hardlinks and the pinned size. Count this source allocation once. The suffix
 alone is not evidence of incomplete download. The manifest SHA-256 field is null;
 the artifact key and opaque completion-receipt string must not be presented as a
-freshly verified content digest. Earlier conversation evidence reports gzip EOF
-verification; this inventory did not rerun it.
+freshly verified content digest. The later completed Rust census separately
+verified compressed SHA-256
+`23eec585904a3c3acde0f8b34f8acecde3ca7c75d657f1aefd1f6c43e92a47ae`,
+length and gzip EOF; see the retained census report. This update did not rerun it.
 
 The full-source manifest's epoch `coverage_start` is a declaration, not evidence
 that every game observation since 1970 exists. `coverage.json` is a persisted
@@ -39,9 +41,11 @@ prove address uniqueness, complete game knowledge, or current stock.
 ## Processing paths and refresh
 
 The [data-model guide](DATA-MODEL.md) separates the prepared material catalog,
-retained galaxy store and private commander pipeline. Tiered V1 is a separate
-branch, with no verified live cutover here; its target scope is dump-wide index
-plus region-18 details. Do not reinterpret current box-scoped checkpoints as V1
+retained galaxy store and private commander pipeline. Tiered V1 code is now
+integrated here, with no live cutover performed by that integration. Its current
+implemented scope is dump-wide index plus region18 details; region18-only indexing
+is a proposed capacity alternative, pending implementation and full regional
+on-disk measurement. Do not reinterpret current box-scoped checkpoints as V1
 progress or load region-18 data based on this inventory.
 
 To refresh, inspect bounded manifests/receipts and relevant file metadata first;

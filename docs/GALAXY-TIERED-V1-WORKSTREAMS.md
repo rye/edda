@@ -1,4 +1,8 @@
-# Bounded V1 implementation assignments
+# Historical bounded V1 implementation assignments
+
+Consolidated into main on 2026-11-09. No assignments below are currently active;
+continue work in the main checkout. Retained briefs explain existing code and
+evidence, and do not authorize new workers or worktrees.
 
 Owner: lead integrator. Contract/slice baseline:
 `92a0a7862c92e3ae5c3b3c3fecc3df3074120cfc`, independently passed in round 7.

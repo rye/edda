@@ -1,8 +1,8 @@
 # Data model and processing map
 
-This guide describes main checkout `c98d854`, reviewed 2026-11-07. Follow linked
-code and subsequent migrations for exact constraints. The separate tiered branch
-is described at the end, not as an installed schema.
+Updated 2026-11-09 for consolidation into main. Follow linked code and
+subsequent migrations for exact constraints. Tiered V1 code is included here;
+its opt-in implementation is distinct from an installed or activated schema.
 
 ## Prepared public material catalog
 
@@ -82,16 +82,18 @@ and original game timestamp. Query it with `list_market_snapshots` then
 projection, not a public stock source. Source age, receipt age, sequence continuity
 and parser recognition answer different questions.
 
-## Tiered V1 target and branch boundary
+## Tiered V1 implementation and activation boundary
 
-Use `git worktree list` to locate `tiered-galaxy-v1-integrate`. Its current
-`docs/GALAXY-TIERED-V1.md` acceptance table and
-`crates/edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md}` govern that branch.
-They are not files or migrations installed in this checkout.
+The local `docs/GALAXY-TIERED-V1.md` acceptance table and
+`crates/edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md}` govern this
+implementation. Source consolidation does not execute its migrations or activate
+tiered reads. Continue implementation in the main checkout.
 
 The recorded direction separates a dump-wide permanent world/address/name/XYZ
 directory, mutable metadata, spatial packed/unpacked regional details and market
-storage with its own lifecycle. Initial details select region 18. All normalized
+storage with its own lifecycle. Initial details select region 18. Region18-only
+indexing is a proposed capacity alternative, not the implemented dump-wide index
+policy. All normalized
 market observations use one reconciliation/query path, including companion market
 facts, with one 1 GiB pool. Raw commander envelopes retain their authorization.
 Reconciliation precedes stock filtering and limiting, so newer zero stock cannot

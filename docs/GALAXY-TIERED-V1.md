@@ -1,6 +1,9 @@
 # Tiered galaxy V1: gate record
 
-Status: **implementation in progress; contract, bounded-worker and R10 slice gates passed**.
+Status: **code consolidated into main; capacity and operational activation remain unfinished**.
+Continue work in `/Users/kristofer/Development/github.com/rye/edda` on `main`.
+The former integration/worker isolation below records historical implementation
+steps, not a direction to recreate those worktrees or restart delegated work.
 This is the decision/evidence register. The normative candidate is
 `crates/edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md,src,sql,tests}`.
 Additive migrations exist in code and have run only in owned disposable fixtures.
@@ -17,10 +20,11 @@ table below governs. The lead owns this document and cross-workstream decisions.
   absent from implementation checkouts and must not be committed.
 - Initial lead checkout: `/private/tmp/edda-tiered-galaxy-v1`, branch `tiered-galaxy-v1`,
   explicitly created from the baseline. No dirty parent inputs were inherited.
-- Current lead checkout: `/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate`,
+- Former lead checkout: `/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate`,
   branch `tiered-galaxy-v1-integrate`, bound at `2b66af4754c8f554c9956a9b564b2f38c2093b8a`.
-  The second checkout was redundant; preserve both and ask before any further
-  worktree creation or switching. No implementation workers are active yet.
+  This was the redundant implementation checkout. On 2026-11-09 the user approved
+  consolidation into main and retirement of the extra worktrees after preserving
+  local inputs. No implementation workers are currently active.
 - Three read-only audits inspected storage/imports, queries/EDDN/markets, and
   regional assets/operational evidence. They did not implement changes.
 - No Edda server or live PostgreSQL lifecycle action is authorized. Bounded owned

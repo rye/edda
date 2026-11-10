@@ -1,7 +1,8 @@
 # Agent context
 
-This is the small entry point for this checkout, reviewed on 2026-11-07 at
-`c98d854`. It routes to maintained contracts rather than replacing them.
+This is the small entry point for this checkout, updated on 2026-11-09 for
+consolidation into main. It routes to maintained contracts rather than replacing
+them.
 The [dataset inventory](DATASETS.md) records dated local evidence; the
 [scaffolding analysis](AGENT-SCAFFOLDING.md) explains the conversation findings.
 
@@ -36,21 +37,26 @@ JSONB entity/evidence projection for EDDN and commodity queries. Sync admission
 uses a frozen inclusive axis-aligned box, not region 18. The public commodity
 query does not join the private `Market.json` history in this checkout.
 
-**Tiered V1, separate implementation branch:** on 2026-11-07, `git worktree list`
-locates `tiered-galaxy-v1-integrate` under the user's T3 worktrees. It is not merged
-here. Consult that checkout's `docs/GALAXY-TIERED-V1.md` current acceptance table,
-`docs/GALAXY-TIERED-V1-OPERATIONS.md` and
-`crates/edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md}` when working on it.
-Do not resurrect the obsolete `/private/tmp/edda-tiered-galaxy-v1` path or change
-checkouts automatically.
+**Tiered V1, integrated opt-in implementation:** the former
+`tiered-galaxy-v1-integrate` code is now in this checkout. Continue work here.
+Consult [the acceptance register](GALAXY-TIERED-V1.md),
+[operator preparation](GALAXY-TIERED-V1-OPERATIONS.md) and the local
+[contract](../crates/edda-galaxy-contract/CONTRACT.md) and
+[source mappings](../crates/edda-galaxy-contract/SOURCE-MAPPINGS.md).
+Code integration does not install schemas, load data or change the running
+service. Legacy storage remains the default; tiered migration and reader selection
+are explicit operations. Do not recreate an implementation worktree or use the
+obsolete `/private/tmp/edda-tiered-galaxy-v1` path.
 
 The recorded target is a dump-wide narrow world/system identity/name/XYZ index,
 region-18 (Inner Orion Spur) details in spatial packed/unpacked storage, and a
 single reconciled market query/store across dump, EDDN and normalized companion
 market observations. Its recorded market pool is 1 GiB within the
-236,990,713,146-byte overall ceiling. These are design decisions, not evidence of
-a live load or cutover. The market decision does not expose commander location,
-credentials or arbitrary private companion envelopes. Existing EDDN admission
+236,990,713,146-byte overall ceiling. Region18-only indexing and full details were
+subsequently discussed as a capacity alternative; that narrower indexing policy
+is not implemented yet. These are design decisions, not evidence of a live load
+or cutover. The market decision does not expose commander location, credentials
+or arbitrary private companion envelopes. Existing EDDN admission
 must not silently widen when a global directory is added.
 
 ## Evidence discipline

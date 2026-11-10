@@ -226,11 +226,7 @@ async fn inspect(state: Inspector, query: Cursor) -> Result<Value, crate::failur
 	})
 	.await?;
 	if let Some(center) = center {
-		let mut events = batch["events"]
-			.as_array_mut()
-			.unwrap()
-			.drain(..)
-			.collect::<Vec<_>>();
+		let mut events = std::mem::take(batch["events"].as_array_mut().unwrap());
 		let resolved = resolve_positions(state.pool.as_ref(), &events).await;
 		let mut outside = 0;
 		let mut unlocated = 0;
@@ -363,12 +359,11 @@ pub(super) async fn resolve_positions(pool: Option<&sqlx::PgPool>, events: &[Val
 		}
 	}
 	for (index, candidates) in candidates {
-		if candidates.len() == 1 {
-			if let (Some((event_index, _)), Some(position)) =
+		if candidates.len() == 1
+			&& let (Some((event_index, _)), Some(position)) =
 				(keys.get(index), coords(&candidates[0]))
-			{
-				result.positions.insert(*event_index, position);
-			}
+		{
+			result.positions.insert(*event_index, position);
 		}
 	}
 	result.status = "available";

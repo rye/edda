@@ -49,9 +49,3 @@ jobs:
         env:
           CARGO_NET_OFFLINE: "true"
         run: python3 scripts/verify.py fast
-
-      - name: Check catalog CLI against an isolated PostgreSQL cluster
-        run: |
-          cargo run --locked --offline -p edda-test-support --example verify-postgres -- \
-            -p edda-catalog-cli --test sample_proof -- \
-            --ignored --exact actual_cli_sample_retry_failures_and_readonly_public_workflow

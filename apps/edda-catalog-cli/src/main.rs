@@ -646,7 +646,10 @@ mod database_config_tests {
 	#[test]
 	fn resolves_and_validates_database() {
 		assert_eq!(database_name(None, None).unwrap(), "edda-dev");
-		assert_eq!(database_name(None, Some("configured")).unwrap(), "configured");
+		assert_eq!(
+			database_name(None, Some("configured")).unwrap(),
+			"configured"
+		);
 		assert_eq!(
 			database_name(Some("explicit"), Some("configured")).unwrap(),
 			"explicit"

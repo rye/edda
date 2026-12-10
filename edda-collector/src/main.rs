@@ -4,6 +4,14 @@ use edda_collector::{MAX_SPOOL_BYTES, Store};
 use edda_journal_protocol::BatchReceipt;
 use std::{io::Read, path::PathBuf, time::Duration};
 
+#[cfg(unix)]
+fn listen_for_interrupt() -> std::io::Result<tokio::signal::unix::Signal> {
+	tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+}
+
+#[cfg(windows)]
+use tokio::signal::windows::ctrl_c as listen_for_interrupt;
+
 fn retry_delay(base_seconds: u64) -> Result<Duration> {
 	// Equal jitter avoids both synchronized retries and zero-delay retry storms.
 	let max_millis = base_seconds.clamp(1, 60) * 1000;
@@ -144,6 +152,8 @@ async fn main() -> Result<()> {
 		return Ok(());
 	}
 	store.enroll(&args.collector_id)?;
+	// Keep SIGINTs received between cancellable operations pending for the next wait.
+	let mut interrupt = listen_for_interrupt().context("register collector interrupt handler")?;
 	eprintln!(
 		"collector ready; stream={}, pending={}",
 		store.state.stream_id,
@@ -163,7 +173,7 @@ async fn main() -> Result<()> {
 			for snapshot in snapshots {
 				let result = tokio::select! {
 					result = client.post(server.join("/v1/collector/files")?).bearer_auth(&token).json(&snapshot).send() => result,
-					_ = tokio::signal::ctrl_c() => return Ok(()),
+					_ = interrupt.recv() => return Ok(()),
 				};
 				match result {
 					Ok(mut response) if response.status().is_success() => {
@@ -171,7 +181,7 @@ async fn main() -> Result<()> {
 						loop {
 							let chunk = tokio::select! {
 								result = response.chunk() => result,
-								_ = tokio::signal::ctrl_c() => return Ok(()),
+								_ = interrupt.recv() => return Ok(()),
 							};
 							let chunk = match chunk {
 								Ok(Some(chunk)) => chunk,
@@ -223,7 +233,7 @@ async fn main() -> Result<()> {
 					!args.once,
 					"companion delivery unavailable; pending snapshot retained"
 				);
-				tokio::select! { _ = tokio::time::sleep(retry_delay(retry_seconds)?) => {}, _ = tokio::signal::ctrl_c() => return Ok(()) }
+				tokio::select! { _ = tokio::time::sleep(retry_delay(retry_seconds)?) => {}, _ = interrupt.recv() => return Ok(()) }
 				retry_seconds = (retry_seconds * 2).min(60);
 				continue;
 			}
@@ -253,7 +263,7 @@ async fn main() -> Result<()> {
 				.body(payload);
 			let result = tokio::select! {
 				result = request.send() => result,
-				_ = tokio::signal::ctrl_c() => return Ok(()),
+				_ = interrupt.recv() => return Ok(()),
 			};
 			let response = match result {
 				Ok(response) => response,
@@ -288,7 +298,7 @@ async fn main() -> Result<()> {
 			loop {
 				let chunk = tokio::select! {
 					result = response.chunk() => result,
-					_ = tokio::signal::ctrl_c() => return Ok(()),
+					_ = interrupt.recv() => return Ok(()),
 				};
 				let chunk = match chunk {
 					Ok(Some(chunk)) => chunk,
@@ -331,7 +341,7 @@ async fn main() -> Result<()> {
 		if network_failed {
 			tokio::select! {
 				_ = tokio::time::sleep(retry_delay(retry_seconds)?) => {},
-				_ = tokio::signal::ctrl_c() => return Ok(()),
+				_ = interrupt.recv() => return Ok(()),
 			}
 			retry_seconds = (retry_seconds * 2).min(60);
 			continue;
@@ -344,7 +354,35 @@ async fn main() -> Result<()> {
 		}
 		tokio::select! {
 			_ = tokio::time::sleep(Duration::from_secs(args.poll_seconds)) => {},
-			_ = tokio::signal::ctrl_c() => return Ok(()),
+			_ = interrupt.recv() => return Ok(()),
 		}
+	}
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+	use super::*;
+
+	#[tokio::test]
+	async fn interrupt_between_waits_is_retained() -> Result<()> {
+		let mut interrupt = listen_for_interrupt()?;
+		let mut witness = listen_for_interrupt()?;
+		tokio::select! {
+			biased;
+			_ = interrupt.recv() => panic!("unexpected initial interrupt"),
+			() = std::future::ready(()) => {}
+		}
+		// Signal this test process while the collector has no receive future.
+		assert_eq!(unsafe { libc::raise(libc::SIGINT) }, 0);
+		assert_eq!(
+			tokio::time::timeout(Duration::from_secs(3), witness.recv()).await?,
+			Some(())
+		);
+		tokio::select! {
+			biased;
+			got = interrupt.recv() => assert_eq!(got, Some(())),
+			() = std::future::ready(()) => panic!("interrupt lost between waits"),
+		}
+		Ok(())
 	}
 }

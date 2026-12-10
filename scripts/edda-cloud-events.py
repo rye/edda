@@ -361,6 +361,19 @@ class Bridge:
             self.save_context(context)
             return context
 
+    def clear_objective(self, args):
+        if args != {}:
+            raise RpcError("Expected no arguments")
+        with self.lock, self.db:
+            # Serialize with both the listener and other processes using this state.
+            self.db.execute("BEGIN IMMEDIATE")
+            context = self.companion_context()
+            objective = context["objective"]
+            if objective is not None and objective["status"] == "active":
+                context["objective"] = None
+                self.save_context(context)
+            return context
+
     def remember_note(self, args):
         if not isinstance(args, dict) or set(args) != {"note"} or not bounded_text(args["note"], 500):
             raise RpcError("Expected one user-requested note of at most 500 characters")
@@ -547,6 +560,9 @@ class Bridge:
                                                "target_market_id": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$"}},
                                                "required": ["description"], "additionalProperties": False},
                                "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}},
+                              {"name": "clear_companion_objective", "description": "Stop tracking the active objective only when the user explicitly asks. Leave notes, location and subscriptions alone. A completed objective is not changed.",
+                               "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+                               "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}},
                               {"name": "remember_companion_note", "description": "Retain a preference or useful context the user asks Edda to remember. Keep notes relevant to the companion task; do not archive unrelated private conversation or journal text. Retains the latest 16 notes.",
                                "inputSchema": {"type": "object", "properties": {"note": {"type": "string", "minLength": 1, "maxLength": 500}}, "required": ["note"], "additionalProperties": False},
                                "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}}]}
@@ -556,6 +572,8 @@ class Bridge:
                 result = self.status() if name == "get_event_bridge_status" else self.companion_context()
             elif name == "set_companion_objective":
                 result = self.set_objective(args)
+            elif name == "clear_companion_objective":
+                result = self.clear_objective(args)
             elif name == "remember_companion_note":
                 result = self.remember_note(args)
             else:

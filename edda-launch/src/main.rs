@@ -24,6 +24,11 @@ enum Client {
 		#[arg(last = true, allow_hyphen_values = true)]
 		arguments: Vec<OsString>,
 	},
+	/// Check MCP reader dependencies without starting a transport.
+	McpPreflight {
+		#[arg(last = true, allow_hyphen_values = true)]
+		arguments: Vec<OsString>,
+	},
 	/// Terminal event client; speech remains opt-in through --speak.
 	Events {
 		#[arg(last = true, allow_hyphen_values = true)]
@@ -57,8 +62,11 @@ fn command(args: Args, defaults: Defaults) -> Result<Command> {
 			&& workspace.join("edda-events-client/Cargo.toml").is_file(),
 		"select an Edda workspace containing the companion applications"
 	);
+	let preflight = matches!(args.client, Client::McpPreflight { .. });
 	let (package, extra, catalog) = match args.client {
-		Client::Mcp { arguments } => ("edda-mcp-server", arguments, true),
+		Client::Mcp { arguments } | Client::McpPreflight { arguments } => {
+			("edda-mcp-server", arguments, true)
+		}
 		Client::Events { arguments } => ("edda-events-client", arguments, false),
 	};
 	let mut command = if let Some(directory) = args.bin_dir {
@@ -75,6 +83,9 @@ fn command(args: Args, defaults: Defaults) -> Result<Command> {
 		cargo.args(["run", "--quiet", "-p", package, "--"]);
 		cargo
 	};
+	if preflight {
+		command.arg("preflight");
+	}
 	command.current_dir(workspace).args([
 		OsString::from("--server"),
 		OsString::from("http://127.0.0.1:8733"),

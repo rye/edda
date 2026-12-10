@@ -3,7 +3,8 @@ use clap::Parser;
 use std::path::PathBuf;
 #[derive(Parser)]
 #[command(
-	about = "Edda MCP bridge over stdio by default; optional authenticated loopback backend for a trusted TLS proxy"
+	about = "Edda MCP bridge over stdio by default; optional authenticated loopback backend for a trusted TLS proxy",
+	after_help = "Use edda-mcp-server preflight [OPTIONS] to check reader dependencies and exit."
 )]
 pub(crate) struct Args {
 	#[command(flatten)]

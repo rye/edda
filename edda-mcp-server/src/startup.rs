@@ -4,19 +4,60 @@ use rmcp::{ServiceExt, transport::stdio};
 use std::{fs::File, io::Read, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 pub async fn run() -> Result<()> {
-	let args: Args = edda_config::parse("edda-mcp-server")?;
-	let base = reqwest::Url::parse(&args.server).context("invalid server URL")?;
-	ensure!(
-		base.username().is_empty()
-			&& base.password().is_none()
-			&& base.query().is_none()
-			&& base.fragment().is_none(),
-		"server URL must not contain credentials/query/fragment"
-	);
-	ensure!(
-		base.scheme() == "https" || (base.scheme() == "http" && args.allow_insecure_http),
-		"HTTPS required; development LAN HTTP needs --allow-insecure-http"
-	);
+	let mut argv = std::env::args_os().skip(1);
+	let preflight = argv.next().as_deref() == Some(std::ffi::OsStr::new("preflight"));
+	let args: Args = if preflight {
+		edda_config::try_parse_from(
+			"edda-mcp-server",
+			std::iter::once("edda-mcp-server".into()).chain(argv),
+		)
+		.map_err(|error| {
+			if let Some(help) = error.downcast_ref::<clap::Error>()
+				&& help.kind() == clap::error::ErrorKind::DisplayHelp
+			{
+				help.exit();
+			}
+			anyhow::anyhow!(
+				"invalid MCP configuration: check --config, --server, --token-file and paired catalog options"
+			)
+		})?
+	} else {
+		edda_config::parse("edda-mcp-server")?
+	};
+	let config_error = |error| {
+		if preflight {
+			anyhow::anyhow!(
+				"invalid MCP configuration: check upstream URL, transport settings and catalog database/user"
+			)
+		} else {
+			error
+		}
+	};
+	let base = server_url(&args).map_err(config_error)?;
+	let token = reader_token(&args).map_err(|error| {
+		if preflight {
+			anyhow::anyhow!(
+				"invalid reader credential: check --token-file contents, path and permissions"
+			)
+		} else {
+			error
+		}
+	})?;
+	let (bridge, inbound) = configure(args, base, token).map_err(config_error)?;
+	if preflight {
+		return crate::preflight::run(&bridge).await;
+	}
+	// Stdout is exclusively MCP JSON-RPC; credentials and raw payloads are never logged.
+	if let Some(config) = inbound {
+		http::serve(bridge, config).await?;
+	} else {
+		let server = bridge.serve(stdio()).await?;
+		server.waiting().await?;
+	}
+	Ok(())
+}
+
+fn reader_token(args: &Args) -> Result<String> {
 	if args.http_transport.http_bind.is_some() {
 		http::validate_secret_file(&args.token_file)?;
 	}
@@ -29,6 +70,30 @@ pub async fn run() -> Result<()> {
 		token.len() <= 4096 && !token.trim().is_empty(),
 		"token file must contain 1–4096 bytes"
 	);
+	Ok(token)
+}
+
+fn server_url(args: &Args) -> Result<reqwest::Url> {
+	let base = reqwest::Url::parse(&args.server).context("invalid server URL")?;
+	ensure!(
+		base.username().is_empty()
+			&& base.password().is_none()
+			&& base.query().is_none()
+			&& base.fragment().is_none(),
+		"server URL must not contain credentials/query/fragment"
+	);
+	ensure!(
+		base.scheme() == "https" || (base.scheme() == "http" && args.allow_insecure_http),
+		"HTTPS required; development LAN HTTP needs --allow-insecure-http"
+	);
+	Ok(base)
+}
+
+fn configure(
+	args: Args,
+	base: reqwest::Url,
+	token: String,
+) -> Result<(Bridge, Option<http::Config>)> {
 	let inbound = http::Config::load(&args.http_transport, token.trim())?;
 	if let Some(config) = &inbound {
 		config.upstream(&base)?;
@@ -97,12 +162,5 @@ pub async fn run() -> Result<()> {
 			})
 			.transpose()?,
 	};
-	// Stdout is exclusively MCP JSON-RPC; credentials and raw payloads are never logged.
-	if let Some(config) = inbound {
-		http::serve(bridge, config).await?;
-	} else {
-		let server = bridge.serve(stdio()).await?;
-		server.waiting().await?;
-	}
-	Ok(())
+	Ok((bridge, inbound))
 }

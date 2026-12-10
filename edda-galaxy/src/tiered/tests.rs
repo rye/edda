@@ -638,3 +638,88 @@ async fn proof() -> Result<()> {
 	pg.stop().await?;
 	Ok(())
 }
+
+#[test]
+fn live_body_temperature_survives_dump_replay() -> Result<()> {
+	let f = fixture();
+	let dump = spansh_record(&f["inputs"][0], World::Live, None)?.details;
+	let row = &f["legacy_overlay"];
+	let data = &row["data"];
+	let id = SystemAddress::new(1);
+	let provenance = crate::expand_provenance(&row["provenance"], data)?;
+	let body = read::project_body_overlay(dump.key, id, data, &provenance)?;
+	let live = SystemDetails {
+		key: dump.key,
+		metadata: SystemMetadata {
+			primary_star_class: None,
+			primary_star_class_ambiguous: false,
+			population: None,
+			allegiance: None,
+			government: None,
+			extensions: Extensions::new(),
+		},
+		bodies: vec![body],
+		stations: vec![],
+	};
+	let expected = reconcile_details(&dump, &live)?;
+	assert_eq!(expected, reconcile_details(&live, &dump)?);
+	for repeated in [&dump, &live] {
+		assert_eq!(expected, reconcile_details(&expected, repeated)?);
+	}
+	let planet = |details: &SystemDetails| {
+		details
+			.bodies
+			.iter()
+			.position(|b| b.identity == BodyIdentity::GameBodyId(id))
+			.unwrap()
+	};
+	let original = &dump.bodies[planet(&dump)];
+	let winner = &expected.bodies[planet(&expected)];
+	let temperature = winner.temperature_k.as_ref().unwrap();
+	assert_eq!(temperature.value.get(), 170.);
+	assert_eq!(
+		temperature.observed_at.as_deref(),
+		Some("2026-11-02T00:00:00.000000000Z")
+	);
+	assert_eq!(temperature.support.len(), 1);
+	let support = temperature.support.first().unwrap();
+	assert_eq!(support.source, "synthetic-eddn");
+	assert_eq!(support.source_schema, "legacy-entity-v36");
+	assert_eq!(support.transformation, "edda-legacy-overlay-v1");
+	assert!(support.artifact_sha256.is_none());
+	assert_eq!(support.source_path, "/surfaceTemperature");
+	assert_eq!(support.record_sha256, "a".repeat(64));
+	assert_eq!(
+		support.record_digest_scope,
+		RecordDigestScope::LegacyObservation
+	);
+	assert_eq!(support.original_timestamp, temperature.observed_at);
+	let old = original.temperature_k.as_ref().unwrap();
+	assert_eq!(old.value.get(), 150.5);
+	assert_eq!(
+		old.observed_at.as_deref(),
+		Some("2026-10-17T00:00:00.000000000Z")
+	);
+	assert_eq!(old.support.first().unwrap().source, "spansh");
+	let public = body_projection(winner)?;
+	assert_eq!(public["surfaceTemperature"].as_f64(), Some(170.));
+	assert_eq!(public["isLandable"], false);
+	assert!(!original.landable.as_ref().unwrap().value);
+	assert_eq!(winner.landable, original.landable);
+	assert_eq!(expected.bodies.len(), dump.bodies.len());
+	assert_eq!(expected.bodies[0], dump.bodies[0]);
+	let mut other = live.clone();
+	other.key.world = World::Legacy;
+	assert!(reconcile_details(&dump, &other).is_err());
+	assert!(
+		read::project_body_overlay(other.key, SystemAddress::new(0), data, &provenance).is_err()
+	);
+	other.key.address = SystemAddress::new(42);
+	assert!(read::project_body_overlay(other.key, id, data, &provenance).is_err());
+	let envelope = PackedDetails {
+		contract: VERSION.into(),
+		systems: vec![expected.into_parts().1],
+	};
+	assert_eq!(codec::decode_packed(codec::packed(&envelope)?)?, envelope);
+	Ok(())
+}

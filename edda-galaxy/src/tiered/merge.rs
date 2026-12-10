@@ -146,7 +146,7 @@ fn resolve_parent(
 	}
 	Ok(())
 }
-fn merge_body(target: &mut BodyDetail, body: &BodyDetail) -> Result<()> {
+pub(super) fn merge_body(target: &mut BodyDetail, body: &BodyDetail) -> Result<()> {
 	ensure!(target.identity == body.identity, "body identity mismatch");
 	if let (Some(a), Some(b)) = (target.body_address, body.body_address) {
 		ensure!(a == b, "conflicting body address alias");

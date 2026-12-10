@@ -27,23 +27,23 @@ fn observed<T>(value: T, field: &str, provenance: &Value) -> Result<Fact<T>> {
 	fact.validate()?;
 	Ok(fact)
 }
+fn overlay_fact<T: DeserializeOwned + Serialize>(
+	data: &Value,
+	provenance: &Value,
+	field: &str,
+) -> Result<Option<Fact<T>>> {
+	data.get(field)
+		.filter(|v| !v.is_null())
+		.map(|value| observed(serde_json::from_value(value.clone())?, field, provenance))
+		.transpose()
+}
 fn overlay_field<T: Serialize + Clone + DeserializeOwned>(
 	current: &mut Option<Fact<T>>,
 	data: &Value,
 	provenance: &Value,
 	field: &str,
 ) -> Result<()> {
-	if !data[field].is_null() {
-		merge::optional(
-			current,
-			&Some(observed(
-				serde_json::from_value(data[field].clone())?,
-				field,
-				provenance,
-			)?),
-		)?;
-	}
-	Ok(())
+	merge::optional(current, &overlay_fact(data, provenance, field)?)
 }
 async fn overlay(
 	db: &mut PgConnection,
@@ -85,6 +85,61 @@ fn overlay_extensions(
 		}
 	}
 	validate_extensions(extensions)
+}
+
+/// Project one legacy body row selected by its world, system and game body ID.
+pub(super) fn project_body_overlay(
+	key: SystemKey,
+	id: SystemAddress,
+	data: &Value,
+	provenance: &Value,
+) -> Result<BodyDetail> {
+	// Older sparse rows can rely on their lookup key. When the payload also
+	// identifies the body, require it to agree before applying any fields.
+	if let Some(address) = data.get("systemAddress").filter(|v| !v.is_null()) {
+		ensure!(
+			address == &json!(key.address) || address.as_u64() == Some(key.address.get()),
+			"overlay system identity mismatch"
+		);
+	}
+	let mut identity_support = BTreeSet::new();
+	if let Some(body_id) = data.get("bodyId").filter(|v| !v.is_null()) {
+		ensure!(
+			body_id.as_u64() == Some(id.get()) || body_id == &json!(id),
+			"overlay body identity mismatch"
+		);
+		identity_support = observed(id, "bodyId", provenance)?.support;
+	}
+	let mut extensions = Extensions::new();
+	overlay_extensions(
+		&mut extensions,
+		data,
+		provenance,
+		&[
+			"systemAddress",
+			"bodyId",
+			"name",
+			"subType",
+			"isLandable",
+			"surfaceTemperature",
+			"materials",
+		],
+	)?;
+	Ok(BodyDetail {
+		identity: BodyIdentity::GameBodyId(id),
+		identity_support,
+		body_address: None,
+		name: overlay_fact(data, provenance, "name")?,
+		sub_type: overlay_fact(data, provenance, "subType")?,
+		landable: overlay_fact(data, provenance, "isLandable")?,
+		temperature_k: overlay_fact(data, provenance, "surfaceTemperature")?,
+		materials_percent: overlay_fact(data, provenance, "materials")?,
+		body_type: None,
+		main_star: None,
+		spectral_class: None,
+		parents: None,
+		extensions,
+	})
 }
 
 fn directory_overlay(
@@ -197,30 +252,8 @@ pub(super) async fn read_boundary<F: Future<Output = Result<()>>>(
 				&& let Some((data, provenance)) =
 					overlay(&mut tx, k, "body", &format!("{}:{id}", k.address)).await?
 			{
-				overlay_field(&mut body.name, &data, &provenance, "name")?;
-				overlay_field(&mut body.sub_type, &data, &provenance, "subType")?;
-				overlay_field(&mut body.landable, &data, &provenance, "isLandable")?;
-				overlay_field(
-					&mut body.temperature_k,
-					&data,
-					&provenance,
-					"surfaceTemperature",
-				)?;
-				overlay_field(&mut body.materials_percent, &data, &provenance, "materials")?;
-				overlay_extensions(
-					&mut body.extensions,
-					&data,
-					&provenance,
-					&[
-						"systemAddress",
-						"bodyId",
-						"name",
-						"subType",
-						"isLandable",
-						"surfaceTemperature",
-						"materials",
-					],
-				)?;
+				let incoming = project_body_overlay(k, id, &data, &provenance)?;
+				merge::merge_body(body, &incoming)?;
 			}
 		}
 		for station in &mut details.stations {

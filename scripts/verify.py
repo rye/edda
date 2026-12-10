@@ -7,9 +7,9 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 
-def run(*args):
+def run(*args, check=True):
     print('+ ' + ' '.join(args), flush=True)
-    subprocess.run(args, cwd=ROOT, check=True)
+    return subprocess.run(args, cwd=ROOT, check=check)
 
 def boundaries():
     metadata = json.loads(subprocess.check_output(
@@ -52,7 +52,14 @@ def main():
     boundaries()
     if lane == 'fast':
         run('cargo', 'clippy', '--workspace', '--all-targets', '--offline', '--', '-D', 'warnings')
-        run('cargo', 'test', '--workspace', '--offline', '--no-fail-fast')
+        version = '0.9.152'
+        installed = subprocess.run(['cargo', 'nextest', '--version'], cwd=ROOT,
+                                   capture_output=True, text=True)
+        if installed.returncode or f'release: {version}' not in installed.stdout.splitlines():
+            raise SystemExit(f'Install the runner with: cargo install cargo-nextest --locked --version {version}')
+        suite = run('cargo', 'nextest', 'run', '--workspace', '--locked', '--offline', '--no-fail-fast', check=False)
+        run('cargo', 'test', '--workspace', '--doc', '--locked', '--offline', '--no-fail-fast')
+        suite.check_returncode()
     elif lane in ('process', 'postgres'):
         run('cargo', 'build', '--workspace', '--bins', '--offline')
         if lane == 'process':

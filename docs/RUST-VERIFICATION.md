@@ -2,6 +2,28 @@
 
 ## Refactoring verification lanes
 
+Before the first CI run, the runner owner must install nextest as the account
+that runs the self-hosted macOS runner. The workflow adds `$HOME/.cargo/bin`
+to its path. Use the same version for local verification.
+
+```sh
+cargo install cargo-nextest --locked --version 0.9.152 --root "$HOME/.cargo"
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo nextest --version
+```
+
+With Cargo's bin directory on your path, run the routine checks from the repository root:
+
+```sh
+cargo fetch --locked
+cargo fmt --all -- --check
+python3 scripts/verify.py fast
+```
+
+The fast lane uses nextest for ordinary workspace tests and Cargo for workspace
+doctests. Both use their default ignored-test selection. To list ordinary
+tests without executing them, run `cargo nextest list --workspace --locked --offline`.
+
 Run `python3 scripts/verify.py boundaries` for Cargo-metadata dependency checks,
 or choose one of these explicit offline lanes:
 

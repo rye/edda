@@ -1,24 +1,37 @@
 //! Opt-in, bounded, serial client-side audio. Tests use fake jobs; never real audio.
-use crate::continuation::{BodyMessage, Continuation};
-use anyhow::{Context, Result, bail};
+use crate::continuation::BodyMessage;
+#[cfg(any(test, target_os = "macos"))]
+use crate::continuation::Continuation;
+#[cfg(target_os = "macos")]
+use anyhow::Context;
+use anyhow::{Result, bail};
+#[cfg(any(test, target_os = "macos"))]
 use serde::{Deserialize, Serialize};
+#[cfg(all(unix, any(test, target_os = "macos")))]
+use std::fs::File;
 use std::{
 	collections::{BTreeSet, VecDeque},
-	fs::{self, File, OpenOptions},
-	io::Write,
 	path::PathBuf,
 	sync::{Arc, Condvar, Mutex},
+};
+#[cfg(any(test, target_os = "macos"))]
+use std::{
+	fs::{self, OpenOptions},
+	io::Write,
 	time::{Duration, Instant},
 };
 
 const MAX_PENDING: usize = 64;
+#[cfg(any(test, target_os = "macos"))]
 const MAX_LEDGER: usize = 4096;
+#[cfg(any(test, target_os = "macos"))]
 const AUDIO_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
 pub struct Utterance {
 	pub id: String,
 	pub text: String,
+	#[cfg(any(test, target_os = "macos"))]
 	pub observed_at_unix: u64,
 	/// Derived suggestions must remain in the latest eligible-key snapshot.
 	pub eligibility_key: Option<String>,
@@ -26,6 +39,7 @@ pub struct Utterance {
 	pub priority: bool,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 #[derive(Default, Serialize, Deserialize)]
 struct Ledger {
 	attempted: VecDeque<String>,
@@ -80,11 +94,13 @@ pub struct Audio {
 	thread: Option<std::thread::JoinHandle<()>>,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 trait Job: Send {
 	fn finished(&mut self) -> Result<bool>;
 	fn cancel(&mut self);
 }
 
+#[cfg(any(test, target_os = "macos"))]
 trait Sink: Send + 'static {
 	fn start(&mut self, text: &str) -> Result<Box<dyn Job>>;
 }
@@ -140,12 +156,14 @@ impl Drop for MacJob {
 	}
 }
 
+#[cfg(any(test, target_os = "macos"))]
 fn fresh(observed: u64, activation: u64, now: u64, max_age: u64) -> bool {
 	observed >= activation.saturating_sub(5)
 		&& observed <= now.saturating_add(5)
 		&& now.saturating_sub(observed) <= max_age
 }
 
+#[cfg(any(test, target_os = "macos"))]
 fn eligible(item: &Utterance, state: &Pending) -> bool {
 	!state.stopped
 		&& item
@@ -154,6 +172,7 @@ fn eligible(item: &Utterance, state: &Pending) -> bool {
 			.is_none_or(|key| state.eligible.contains(key) || state.scoring_eligible.contains(key))
 }
 
+#[cfg(any(test, target_os = "macos"))]
 fn drive(job: &mut dyn Job, shared: &Shared, item: &Utterance, timeout: Duration) -> Result<bool> {
 	let started = Instant::now();
 	loop {
@@ -176,6 +195,7 @@ fn drive(job: &mut dyn Job, shared: &Shared, item: &Utterance, timeout: Duration
 	}
 }
 
+#[cfg(any(test, target_os = "macos"))]
 fn persist(path: &std::path::Path, ledger: &Ledger) -> Result<()> {
 	if let Some(parent) = path.parent() {
 		fs::create_dir_all(parent)?;
@@ -220,6 +240,7 @@ impl Audio {
 		}
 	}
 
+	#[cfg(any(test, target_os = "macos"))]
 	fn start(
 		path: PathBuf,
 		max_age: u64,

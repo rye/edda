@@ -225,6 +225,7 @@ fn derived(
 		priority: true,
 		id,
 		text: safe_text(&text.replace(&label, &edda_event_narration::spoken_label(&label))),
+		#[cfg(any(test, target_os = "macos"))]
 		observed_at_unix: observed,
 		body: Some(BodyMessage {
 			system: opportunity.system_address.clone(),
@@ -335,6 +336,7 @@ impl Session {
 		Some(Utterance {
 			id: format!("connection:{}", self.session_id),
 			text: "Edda event client connected. Speech enabled.".into(),
+			#[cfg(any(test, target_os = "macos"))]
 			observed_at_unix: now(),
 			eligibility_key: None,
 			priority: false,
@@ -516,6 +518,7 @@ impl Session {
 								text: safe_text(&edda_event_narration::speech_text(
 									&payload, &narration,
 								)),
+								#[cfg(any(test, target_os = "macos"))]
 								observed_at_unix: observed,
 								eligibility_key: scoring_key,
 								priority,

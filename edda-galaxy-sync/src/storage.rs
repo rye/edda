@@ -129,17 +129,30 @@ mod tests {
 
 	#[cfg(unix)]
 	#[test]
-	fn legacy_records_reject_non_utf8_and_symlinks_without_panicking() -> Result<()> {
-		use std::os::unix::{ffi::OsStrExt, fs::symlink};
+	fn legacy_records_reject_non_utf8_names() {
+		use std::os::unix::ffi::OsStrExt;
+		assert!(record_sequence(OsStr::from_bytes(b"bad-\xff.json")).is_err());
+	}
 
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn legacy_records_reject_non_utf8_directory_entries() -> Result<()> {
+		use std::os::unix::ffi::OsStrExt;
 		let d = tempfile::tempdir()?;
 		let queue = d.path().join("queue");
 		fs::create_dir(&queue)?;
-		let invalid = queue.join(OsStr::from_bytes(b"bad-\xff.json"));
-		fs::write(&invalid, b"{}")?;
+		fs::write(queue.join(OsStr::from_bytes(b"bad-\xff.json")), b"{}")?;
 		assert!(records(d.path()).is_err());
-		fs::remove_file(invalid)?;
+		Ok(())
+	}
 
+	#[cfg(unix)]
+	#[test]
+	fn legacy_records_reject_symlinks() -> Result<()> {
+		use std::os::unix::fs::symlink;
+		let d = tempfile::tempdir()?;
+		let queue = d.path().join("queue");
+		fs::create_dir(&queue)?;
 		let target = d.path().join("must-not-be-read");
 		fs::write(&target, b"{}")?;
 		symlink(&target, queue.join("00000000000000000001.json"))?;

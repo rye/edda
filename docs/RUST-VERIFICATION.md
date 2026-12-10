@@ -2,9 +2,11 @@
 
 ## Refactoring verification lanes
 
-Before the first CI run, the runner owner must install nextest as the account
-that runs the self-hosted macOS runner. The workflow adds `$HOME/.cargo/bin`
-to its path. Use the same version for local verification.
+The self-hosted macOS job downloads the upstream universal macOS archive for
+cargo-nextest 0.9.152, verifies its pinned SHA-256 digest, and adds the
+extracted binary directory to the job PATH under `RUNNER_TEMP`.
+
+For local verification, install the same version once:
 
 ```sh
 cargo install cargo-nextest --locked --version 0.9.152 --root "$HOME/.cargo"

@@ -39,6 +39,23 @@ jobs:
           cargo clippy --version
           python3 --version
 
+      - name: Install pinned nextest for this job
+        run: |
+          root=$(mktemp -d "$RUNNER_TEMP/nextest.XXXXXXXX")
+          archive=cargo-nextest-0.9.152-universal-apple-darwin.tar.gz
+          curl --fail --silent --show-error --location --proto '=https' \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/$archive" -o "$root/$archive"
+          cd "$root"
+          echo "2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76  $archive" | shasum -a 256 -c -
+          mkdir bin
+          tar -xzf "$archive" -C bin cargo-nextest
+          echo "$root/bin" >> "$GITHUB_PATH"
+
+      - name: Verify job nextest
+        run: |
+          command -v cargo-nextest
+          cargo nextest --version
+
       - name: Fetch locked dependencies
         run: cargo fetch --locked
 

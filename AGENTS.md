@@ -11,6 +11,8 @@
   [edda-data-model](.agents/skills/edda-data-model/SKILL.md). For dump inventory
   and capacity work, use [edda-datasets](.agents/skills/edda-datasets/SKILL.md).
   These repository skills can be read directly by agents without skill discovery.
+- To pick up and implement a GitHub issue, use
+  [edda-implement-issue](.agents/skills/edda-implement-issue/SKILL.md).
 - For colony development, market-link design, outfitting or local construction
   supply, use [edda-colonisation](.agents/skills/edda-colonisation/SKILL.md) and the
   [mechanics reference](docs/COLONISATION.md). Recover earlier selections from

@@ -41,6 +41,14 @@ Write for a maintainer deciding whether to pick up the work. Use a short title
 that names one concrete change. Put one independently verifiable outcome in
 each issue; keep related steps together if they only make sense as one change.
 
+File changes to the software, tests, or durable documentation that another
+contributor can implement and verify without access to the maintainer's
+computer, network, or private data. Use portable reproduction steps or
+fixtures. Keep one-off setup, validation of a particular deployment, device
+names, dated local progress, and handoff notes in private session state.
+If a local obstacle exposes a general gap, file the reusable change, not
+the machine-specific task.
+
 - **Problem or change:** Say what is missing, wrong, or worth changing, and why
   it matters. Link the current code, failing check, or decision that supports
   it. For a bug, state expected and observed behavior.

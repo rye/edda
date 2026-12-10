@@ -167,6 +167,17 @@ database name. The test makes no live credential or role changes.
 
 ## Catalog sample parity
 
+Routine PR CI does not start or connect to PostgreSQL. To opt in locally to the
+catalog CLI smoke test, run this from the repository root with PostgreSQL tools
+installed. The harness provides its own disposable cluster and connection
+settings rather than using your development database credentials.
+
+```sh
+cargo run --locked --offline -p edda-test-support --example verify-postgres -- \
+  -p edda-catalog-cli --test sample_proof -- \
+  --ignored --exact actual_cli_sample_retry_failures_and_readonly_public_workflow
+```
+
 The old catalog script mixed migration/loading and rollback-only fixture writes
 with reads against a caller-selected database, defaulting to `edda-dev`. Those
 mutation assertions now run only in generated disposable databases, through the

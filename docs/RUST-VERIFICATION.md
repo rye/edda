@@ -2,6 +2,30 @@
 
 ## Refactoring verification lanes
 
+The self-hosted macOS job downloads the upstream universal macOS archive for
+cargo-nextest 0.9.152, verifies its pinned SHA-256 digest, and adds the
+extracted binary directory to the job PATH under `RUNNER_TEMP`.
+
+For local verification, install the same version once:
+
+```sh
+cargo install cargo-nextest --locked --version 0.9.152 --root "$HOME/.cargo"
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo nextest --version
+```
+
+With Cargo's bin directory on your path, run the routine checks from the repository root:
+
+```sh
+cargo fetch --locked
+cargo fmt --all -- --check
+python3 scripts/verify.py fast
+```
+
+The fast lane uses nextest for ordinary workspace tests and Cargo for workspace
+doctests. Both use their default ignored-test selection. To list ordinary
+tests without executing them, run `cargo nextest list --workspace --locked --offline`.
+
 Run `python3 scripts/verify.py boundaries` for Cargo-metadata dependency checks,
 or choose one of these explicit offline lanes:
 

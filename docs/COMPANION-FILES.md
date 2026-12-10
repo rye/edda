@@ -70,7 +70,7 @@ the collector default. Snapshot content stays private and is not published publi
 
 The collector, ingestion API, event client and MCP server automatically read
 `config.toml` in the current directory if present, otherwise
-`apps/<crate-name>/config.toml`. `--config PATH` selects an explicit file.
+`<crate-name>/config.toml`. `--config PATH` selects an explicit file.
 `--no-config` disables automatic loading for fully explicit launches and isolated
 process tests; it conflicts with `--config`.
 Each has a committed `config.toml.example` beside its manifest. Copy the example
@@ -98,8 +98,8 @@ launch is the simplest way to use TOML without launcher overrides.
 ## Gaspra
 
 Clone this repository once on Gaspra, with Rust and the Visual Studio C++ build
-tools installed. Copy `apps/edda-collector/config.toml.example` to
-`apps/edda-collector/config.toml`. Edit the Mac address, Windows username and
+tools installed. Copy `edda-collector/config.toml.example` to
+`edda-collector/config.toml`. Edit the Mac address, Windows username and
 **existing** state/token locations. Do not create a new collector identity or
 delete its state. The Mac API must be upgraded/restarted before snapshot uploads.
 

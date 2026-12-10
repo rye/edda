@@ -1,0 +1,275 @@
+use anyhow::Result;
+use edda_galaxy::{migrate, migrate_online};
+use edda_test_support::IsolatedPostgres;
+use serde_json::{Value, json};
+use sqlx::Connection;
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL online DDL lifecycle proof"]
+async fn online_keys_migration() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	let mut writer = database.connect().await?;
+	migrate(&mut db).await?;
+	let settings: (String,String,String) = sqlx::query_as("SELECT current_setting('lock_timeout'),current_setting('statement_timeout'),current_setting('search_path')").fetch_one(&mut db).await?;
+	let old: (String, Value) =
+		sqlx::query_as("SELECT checksum,shape FROM edda_galaxy.migration WHERE version=36")
+			.fetch_one(&mut db)
+			.await?;
+	let volatility: String = sqlx::query_scalar("SELECT provolatile::text FROM pg_proc WHERE oid='jsonb_path_query_array(jsonb,jsonpath,jsonb,boolean)'::regprocedure").fetch_one(&mut db).await?;
+	assert_eq!(volatility, "i");
+	sqlx::query("INSERT INTO edda_galaxy.entity(world,kind,key,data) VALUES('live','station','1',$1),('legacy','station','2',$1),('live','system','3',$1)").bind(json!({"market":{"commodities":{"gold":{"stock":10,"buyPrice":123},"silver":{"stock":20}}}})).execute(&mut db).await?;
+	// No adoption even of an exact valid index without persisted intent.
+	sqlx::raw_sql(include_str!(
+		"../../migrations/0037_galaxy_commodity_keys.sql"
+	))
+	.execute(&mut db)
+	.await?;
+	assert!(migrate_online(&mut db).await.is_err());
+	sqlx::query("DROP INDEX CONCURRENTLY edda_galaxy.galaxy_station_commodity_keys")
+		.execute(&mut db)
+		.await?;
+	// A writer spanning the concurrent build forces a bounded, recoverable failure.
+	let mut tx = writer.begin().await?;
+	sqlx::query("UPDATE edda_galaxy.entity SET data=data WHERE key='1'")
+		.execute(&mut *tx)
+		.await?;
+	assert!(migrate_online(&mut db).await.is_err());
+	let restored: (String,String,String) = sqlx::query_as("SELECT current_setting('lock_timeout'),current_setting('statement_timeout'),current_setting('search_path')").fetch_one(&mut db).await?;
+	assert_eq!(settings, restored);
+	let invalid: bool = sqlx::query_scalar("SELECT NOT indisvalid FROM pg_index WHERE indexrelid='edda_galaxy.galaxy_station_commodity_keys'::regclass").fetch_one(&mut db).await?;
+	assert!(invalid);
+	tx.rollback().await?;
+	// Pending target intent never masks invalidity of an older tracked index.
+	let mut tx = db.begin().await?;
+	sqlx::query("UPDATE pg_index SET indisvalid=false WHERE indexrelid='edda_galaxy.galaxy_system_name'::regclass").execute(&mut *tx).await?;
+	assert!(migrate(&mut tx).await.is_err());
+	tx.rollback().await?;
+	migrate_online(&mut db).await?;
+	// Simulate interruption after a valid build but before recording final shape.
+	sqlx::query("UPDATE edda_galaxy.migration SET shape=jsonb_build_object('pending',(SELECT shape FROM edda_galaxy.migration WHERE version=37)) WHERE version=38").execute(&mut db).await?;
+	migrate_online(&mut db).await?;
+	migrate(&mut db).await?;
+	let retained: (String, Value) =
+		sqlx::query_as("SELECT checksum,shape FROM edda_galaxy.migration WHERE version=36")
+			.fetch_one(&mut db)
+			.await?;
+	assert_eq!(old, retained);
+	let count = "SELECT count(*) FROM edda_galaxy.entity WHERE world='live' AND kind='station' AND jsonb_path_query_array(data,'$.market.commodities ? (@.type() == \"object\").keyvalue().key'::jsonpath) ? $1";
+	for (symbol, expected) in [("gold", 1i64), ("silver", 1), ("123", 0), ("stock", 0)] {
+		assert_eq!(
+			sqlx::query_scalar::<_, i64>(count)
+				.bind(symbol)
+				.fetch_one(&mut db)
+				.await?,
+			expected
+		);
+	}
+	sqlx::query("INSERT INTO edda_galaxy.entity(world,kind,key) SELECT 'live','station','filler-'||g FROM generate_series(1,3000) g").execute(&mut db).await?;
+	sqlx::query("ANALYZE edda_galaxy.entity")
+		.execute(&mut db)
+		.await?;
+	sqlx::query("SET enable_seqscan=off")
+		.execute(&mut db)
+		.await?;
+	let plan: Value = sqlx::query_scalar(&format!("EXPLAIN (FORMAT JSON) {count}"))
+		.bind("gold")
+		.fetch_one(&mut db)
+		.await?;
+	assert!(
+		plan.to_string().contains("galaxy_station_commodity_keys"),
+		"{plan}"
+	);
+	for commodities in [json!({"silver":{"stock":999}}), json!({}), Value::Null] {
+		sqlx::query("UPDATE edda_galaxy.entity SET data=jsonb_build_object('market',jsonb_build_object('commodities',$1::jsonb)) WHERE key='1'").bind(commodities).execute(&mut db).await?;
+		assert_eq!(
+			sqlx::query_scalar::<_, i64>(count)
+				.bind("gold")
+				.fetch_one(&mut db)
+				.await?,
+			0
+		);
+	}
+	// Genuine drift and invalid metadata are not silently repaired.
+	sqlx::query("CREATE INDEX unrelated ON edda_galaxy.entity(key)")
+		.execute(&mut db)
+		.await?;
+	assert!(migrate_online(&mut db).await.is_err());
+	sqlx::query("DROP INDEX edda_galaxy.unrelated")
+		.execute(&mut db)
+		.await?;
+	let mut tx = db.begin().await?;
+	assert!(migrate_online(&mut tx).await.is_err());
+	tx.rollback().await?;
+	migrate(&mut db).await?;
+	sqlx::query("BEGIN").execute(&mut db).await?;
+	sqlx::query("UPDATE edda_galaxy.entity SET data='{}' WHERE key='2'")
+		.execute(&mut db)
+		.await?;
+	assert!(migrate_online(&mut db).await.is_err());
+	sqlx::query("ROLLBACK").execute(&mut db).await?;
+	let preserved: bool =
+		sqlx::query_scalar("SELECT data <> '{}'::jsonb FROM edda_galaxy.entity WHERE key='2'")
+			.fetch_one(&mut db)
+			.await?;
+	assert!(preserved);
+	drop(db);
+	drop(writer);
+	drop(database);
+	drop(pg);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL online DDL lifecycle proof"]
+async fn online_address_migration() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	let mut writer = database.connect().await?;
+	migrate(&mut db).await?;
+	// Install the historical 0037 shape exactly as an existing deployment did.
+	let sql = include_str!("../../migrations/0037_galaxy_commodity_keys.sql");
+	sqlx::raw_sql(sql).execute(&mut db).await?;
+	let shape: Value = sqlx::query_scalar(include_str!("../src/shape.sql"))
+		.fetch_one(&mut db)
+		.await?;
+	use sha2::{Digest, Sha256};
+	sqlx::query("INSERT INTO edda_galaxy.migration VALUES(37,$1,$2)")
+		.bind(format!("{:x}", Sha256::digest(sql.as_bytes())))
+		.bind(shape)
+		.execute(&mut db)
+		.await?;
+	let history: Vec<(i32, String, Value)> =
+		sqlx::query_as("SELECT version,checksum,shape FROM edda_galaxy.migration ORDER BY version")
+			.fetch_all(&mut db)
+			.await?;
+	sqlx::raw_sql(
+		"SET lock_timeout='731ms'; SET statement_timeout='43s'; SET search_path='public, pg_catalog'",
+	)
+	.execute(&mut db)
+	.await?;
+	let settings: (String,String,String) = sqlx::query_as("SELECT current_setting('lock_timeout'),current_setting('statement_timeout'),current_setting('search_path')").fetch_one(&mut db).await?;
+	// Even an exact valid address index is unowned without the ledger intent.
+	sqlx::raw_sql(include_str!(
+		"../../migrations/0038_galaxy_station_address.sql"
+	))
+	.execute(&mut db)
+	.await?;
+	assert!(migrate_online(&mut db).await.is_err());
+	sqlx::query("DROP INDEX CONCURRENTLY edda_galaxy.galaxy_station_address")
+		.execute(&mut db)
+		.await?;
+	sqlx::query("INSERT INTO edda_galaxy.entity(world,kind,key,data) VALUES('live','station','a','{\"position\":{\"systemAddress\":\"18446744073709551615\"}}'),('legacy','station','b','{\"position\":{\"systemAddress\":\"18446744073709551615\"}}')").execute(&mut db).await?;
+	let mut tx = writer.begin().await?;
+	sqlx::query("UPDATE edda_galaxy.entity SET data=data WHERE key='a'")
+		.execute(&mut *tx)
+		.await?;
+	assert!(migrate_online(&mut db).await.is_err());
+	let invalid: bool = sqlx::query_scalar("SELECT NOT indisvalid FROM pg_index WHERE indexrelid='edda_galaxy.galaxy_station_address'::regclass").fetch_one(&mut db).await?;
+	assert!(invalid);
+	tx.rollback().await?;
+	// A pending 0038 must not conceal damage to the older 0037 index.
+	let mut tx = db.begin().await?;
+	sqlx::query("UPDATE pg_index SET indisvalid=false WHERE indexrelid='edda_galaxy.galaxy_station_commodity_keys'::regclass").execute(&mut *tx).await?;
+	assert!(migrate(&mut tx).await.is_err());
+	tx.rollback().await?;
+	// A similarly named INVALID object with a different definition is never dropped.
+	sqlx::query("DROP INDEX CONCURRENTLY edda_galaxy.galaxy_station_address")
+		.execute(&mut db)
+		.await?;
+	sqlx::query("CREATE INDEX galaxy_station_address ON edda_galaxy.entity(key)")
+		.execute(&mut db)
+		.await?;
+	sqlx::query("UPDATE pg_index SET indisvalid=false WHERE indexrelid='edda_galaxy.galaxy_station_address'::regclass").execute(&mut db).await?;
+	assert!(migrate_online(&mut db).await.is_err());
+	let wrong: String = sqlx::query_scalar(
+		"SELECT pg_get_indexdef('edda_galaxy.galaxy_station_address'::regclass)",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	assert!(wrong.contains("(key)"));
+	sqlx::query("DROP INDEX CONCURRENTLY edda_galaxy.galaxy_station_address")
+		.execute(&mut db)
+		.await?;
+	// Retry an owned exact INVALID build, then finalize a valid interrupted build.
+	sqlx::raw_sql(include_str!(
+		"../../migrations/0038_galaxy_station_address.sql"
+	))
+	.execute(&mut db)
+	.await?;
+	sqlx::query("UPDATE pg_index SET indisvalid=false WHERE indexrelid='edda_galaxy.galaxy_station_address'::regclass").execute(&mut db).await?;
+	migrate_online(&mut db).await?;
+	sqlx::query("UPDATE edda_galaxy.migration SET shape=jsonb_build_object('pending',(SELECT shape FROM edda_galaxy.migration WHERE version=37)) WHERE version=38").execute(&mut db).await?;
+	let oid: i64 =
+		sqlx::query_scalar("SELECT 'edda_galaxy.galaxy_station_address'::regclass::oid::bigint")
+			.fetch_one(&mut db)
+			.await?;
+	migrate_online(&mut db).await?;
+	assert_eq!(
+		oid,
+		sqlx::query_scalar::<_, i64>(
+			"SELECT 'edda_galaxy.galaxy_station_address'::regclass::oid::bigint"
+		)
+		.fetch_one(&mut db)
+		.await?
+	);
+	let retained: Vec<(i32, String, Value)> = sqlx::query_as(
+		"SELECT version,checksum,shape FROM edda_galaxy.migration WHERE version<38 ORDER BY version",
+	)
+	.fetch_all(&mut db)
+	.await?;
+	assert_eq!(history, retained);
+	let restored: (String,String,String) = sqlx::query_as("SELECT current_setting('lock_timeout'),current_setting('statement_timeout'),current_setting('search_path')").fetch_one(&mut db).await?;
+	assert_eq!(settings, restored);
+	// Altered historical shapes are detected even when the latest catalog matches.
+	let mut tx = db.begin().await?;
+	sqlx::query(
+		"UPDATE edda_galaxy.migration SET shape=jsonb_set(shape,'{indexes}','[]') WHERE version=37",
+	)
+	.execute(&mut *tx)
+	.await?;
+	assert!(migrate(&mut tx).await.is_err());
+	tx.rollback().await?;
+	sqlx::query("SET enable_seqscan=off")
+		.execute(&mut db)
+		.await?;
+	let query = "SELECT key FROM edda_galaxy.entity WHERE world='live' AND kind='station' AND data->'position'->>'systemAddress'=$1";
+	let plan: Value = sqlx::query_scalar(&format!("EXPLAIN (FORMAT JSON) {query}"))
+		.bind("18446744073709551615")
+		.fetch_one(&mut db)
+		.await?;
+	assert!(
+		plan.to_string().contains("galaxy_station_address"),
+		"{plan}"
+	);
+	let keys: Vec<String> = sqlx::query_scalar(query)
+		.bind("18446744073709551615")
+		.fetch_all(&mut db)
+		.await?;
+	assert_eq!(keys, ["a"]);
+	// Literal BEGIN must retain both transaction-local settings and writes.
+	sqlx::raw_sql(
+		"BEGIN; SET LOCAL lock_timeout='911ms'; UPDATE edda_galaxy.entity SET data='{}' WHERE key='a'",
+	)
+	.execute(&mut db)
+	.await?;
+	assert!(migrate_online(&mut db).await.is_err());
+	assert_eq!(
+		sqlx::query_scalar::<_, String>("SHOW lock_timeout")
+			.fetch_one(&mut db)
+			.await?,
+		"911ms"
+	);
+	sqlx::query("ROLLBACK").execute(&mut db).await?;
+	assert_eq!(
+		sqlx::query_scalar::<_, String>(query)
+			.bind("18446744073709551615")
+			.fetch_one(&mut db)
+			.await?,
+		"a"
+	);
+	migrate(&mut db).await?;
+	Ok(())
+}

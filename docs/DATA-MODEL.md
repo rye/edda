@@ -54,11 +54,11 @@ EDDN capture can advance while projection is deferred. See
 
 Missing/null updates preserve known facts; independent nested observation times
 and deterministic equal-time tie rules govern reconciliation. Inspect
-`crates/edda-galaxy/src/{lib,chunks}.rs` before changing those semantics.
+`edda-galaxy/src/{lib,chunks}.rs` before changing those semantics.
 `find_commodity` uses this store's station/market projection and does not read
 private companion history. Market identity survives carrier moves; stock must
 belong to a consistent station position/time. Unknown stock is not observed zero.
-Read [the galaxy crate](../crates/edda-galaxy/README.md) and
+Read [the galaxy crate](../edda-galaxy/README.md) and
 [commodity query contract](GALAXY-QUERY.md).
 
 ## Private commander pipeline
@@ -85,7 +85,7 @@ and parser recognition answer different questions.
 ## Tiered V1 implementation and activation boundary
 
 The local `docs/GALAXY-TIERED-V1.md` acceptance table and
-`crates/edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md}` govern this
+`edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md}` govern this
 implementation. Source consolidation does not execute its migrations or activate
 tiered reads. Continue implementation in the main checkout.
 

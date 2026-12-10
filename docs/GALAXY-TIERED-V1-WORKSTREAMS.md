@@ -42,7 +42,7 @@ coverage without requiring body canonicalization. Existing retained trees surviv
 an index-only update and move atomically if their retained directory position moves.
 A new indexed-only system never acquires an invented empty detail tree.
 
-Owned files: crates/edda-galaxy/src/tiered/storage.rs, codec.rs; new focused spatial
+Owned files: edda-galaxy/src/tiered/storage.rs, codec.rs; new focused spatial
 helper and tests under that directory. Propose root module wiring to the lead;
 do not edit lib.rs, read.rs, adapter.rs, migrations or shared contracts. Existing
 public ingest_details/set_packed signatures remain. The lead authorizes this
@@ -80,9 +80,9 @@ an existing artifact without importer adoption/locks, SQL writes, checkpoint
 mutation, source replacement, downloads, or a converted full copy. Worker tests
 use synthetic files only; the lead coordinates the single full-source scan later.
 
-Owned files: apps/edda-galaxy-sync/src/bin/galaxy-preflight.rs, focused preflight
+Owned files: edda-galaxy-sync/src/bin/galaxy-preflight.rs, focused preflight
 helpers/tests, parser.rs and that application's Cargo.toml if required. Also owns
-crates/edda-galaxy/src/tiered/adapter.rs only for the exact narrow projection below
+edda-galaxy/src/tiered/adapter.rs only for the exact narrow projection below
 and tests in a new focused file; do not alter proven full-adapter semantics without
 lead agreement. Propose root module wiring to lead. Approved additive signature:
 
@@ -130,7 +130,7 @@ receipt times, exact head selection, 30-day age, earlier LRU, gap markers and th
 approved total cap. Accept already resolved world/system identities; never resolve
 through the global directory in a way that widens old EDDN admission.
 
-Owned files: new crates/edda-galaxy/src/tiered/markets.rs and market-focused helpers/
+Owned files: new edda-galaxy/src/tiered/markets.rs and market-focused helpers/
 tests only. Root module/lib.rs/API/MCP/companion wiring, migration registration,
 grants and old-writer cutover belong to lead. Do not edit contract SQL; propose
 changes with tests. Do not create another source/visibility query branch or pool.
@@ -292,7 +292,7 @@ contract is completed; it does not by itself claim importer/EOF acceptance.
 ## P3 bounded physical report measurement
 
 P continues in its existing checkout at merged lead baseline 5e9bc46. Own a new
-ignored integration measurement test under apps/edda-galaxy-sync/tests only.
+ignored integration measurement test under edda-galaxy-sync/tests only.
 Use explicit owned PostgreSQL (256 MiB/240 seconds), default synthetic 100/1000
 headers, and optional bounded verified preflight-v2 report samples. Never open
 source paths from reports. Validate report versions/integrity and sample raw
@@ -442,7 +442,7 @@ is the lead commit containing this brief, with contract ancestors 7a4c3c6, 92a0a
 79c3605, e188b1b and corrected composition 0259e5d. R17 independently passed the
 corrected source boundary; full engine acceptance is still pending.
 
-Own only a new source_batch_adversarial_tests.rs under crates/edda-galaxy/src/tiered
+Own only a new source_batch_adversarial_tests.rs under edda-galaxy/src/tiered
 and focused evidence files. Propose the exact uncommitted cfg(test) module wiring
 needed in import_batch.rs; do not commit root wiring or implementation changes.
 No schema/API/identity/provenance/locking/retention changes. Escalate an actual

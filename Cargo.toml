@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "apps/*"]
+members = ["edda-*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,4 +17,4 @@ tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 axum = "0.8"
 anyhow = "1"
-edda-journal-protocol = { path = "crates/edda-journal-protocol" }
+edda-journal-protocol = { path = "edda-journal-protocol" }

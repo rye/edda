@@ -5,7 +5,7 @@ Continue work in `/Users/kristofer/Development/github.com/rye/edda` on `main`.
 The former integration/worker isolation below records historical implementation
 steps, not a direction to recreate those worktrees or restart delegated work.
 This is the decision/evidence register. The normative candidate is
-`crates/edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md,src,sql,tests}`.
+`edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md,src,sql,tests}`.
 Additive migrations exist in code and have run only in owned disposable fixtures.
 No live migration/load, application activation or source retirement has occurred.
 Earlier dated sections retain historical draft status; the current acceptance
@@ -244,7 +244,7 @@ binding and remain excluded from acceptance. Final contract review is still due.
 
 ## Historical executable draft, revision 1
 
-`crates/edda-galaxy-contract` now provides compilable draft world/identity/directory,
+`edda-galaxy-contract` now provides compilable draft world/identity/directory,
 cell addressing, classifier, import-binding, accounting and market-allocation
 interfaces with common expected vectors. See its README for the exact lead-owned
 technical choices, transition/snapshot obligations and remaining contract gaps.
@@ -974,7 +974,7 @@ API with an 8 MiB limit. Writes safely refuse, but exceptional index support is
 not demonstrated. Lead owns the correction; delegated synthetic index inputs
 remain below 8 MiB. R16 otherwise found no gate blocker and ran the unbound
 prebuilt galaxy binary (29 passed, ten ignored); no builds/PG tests were rerun.
-The bounded engine brief is apps/edda-galaxy-sync/TIERED-IMPORT.md. The lead keeps
+The bounded engine brief is edda-galaxy-sync/TIERED-IMPORT.md. The lead keeps
 schema, exceptional input, ledger integration, retained facts and operational
 activation/capacity work; real source ingestion is not delegated or approved.
 
@@ -1833,7 +1833,7 @@ normalization follows. Reported source pins are retained; the lead did not
 independently re-fetch those sources.
 
 Lead added the generic additive raw-read work allowance documented in
-[PROCESSED-READ-WORK.md](../crates/edda-commander/PROCESSED-READ-WORK.md).
+[PROCESSED-READ-WORK.md](../edda-commander/PROCESSED-READ-WORK.md).
 A logical256-record/4MiB result may require several encoded artifact reads;
 budgeted calls now charge each cache miss before I/O, read at the published
 artifact length, and retain charges across failures/retries. One non-cloneable
@@ -1893,7 +1893,7 @@ Before/after HEAD/status clean. Neither pass selects a physical layout or releas
 normalization, live load/activation, source retirement or full V1 acceptance.
 
 Lead developed the next test-only ephemeral composition in
-[MARKET-CONTEXT-AGREEMENT.md](../apps/edda-ingest-api/MARKET-CONTEXT-AGREEMENT.md).
+[MARKET-CONTEXT-AGREEMENT.md](../edda-ingest-api/MARKET-CONTEXT-AGREEMENT.md).
 It accepts immutable original inputs and a separately supplied server fence,
 checks enrollment/fence metadata before raw parsing, enumerates every matching
 candidate AND uncertainty, reads full segments under ONE shared R38 budget,
@@ -1927,7 +1927,7 @@ independent compiler-to-SHA attestation. Clean before/after. Physical reservatio
 fair production scheduling, legacy authority, durable authenticated original
 attempts, receipts/files/transport/backup, normalization/capacity/cutover stay open.
 
-Lead added test-only [context work ownership](../apps/edda-ingest-api/MARKET-CONTEXT-WORK.md).
+Lead added test-only [context work ownership](../edda-ingest-api/MARKET-CONTEXT-WORK.md).
 One shared permit count covers fixed-key queued jobs, active work and buffered
 replies. Caller timeout/drop/actual task abort cannot release a running owner's
 capacity or cancel its socket. Active-owner abandonment permanently closes
@@ -1966,7 +1966,7 @@ no live broker or further user budget choice is introduced. Unknown physical
 coverage remains a genuine blocker. The existing producer lock cannot fence old
 usable ledgers/cached GUCs; no current owner/allocator admission follows.
 
-Lead implemented the [prepayment arithmetic/wire seed](../apps/edda-galaxy-sync/CONTEXT-PREPAYMENT.md).
+Lead implemented the [prepayment arithmetic/wire seed](../edda-galaxy-sync/CONTEXT-PREPAYMENT.md).
 Non-filesystem R is added only to aggregate staging, entering market and overall
 checks once while preserving F-D-E, backend64MiB reserve/margin/free-disk checks.
 Existing calculate always suppliesSome(0); its entire parent source reconstructs
@@ -2007,7 +2007,7 @@ namespace protection, not arbitrary filesystem-mutation detection or a quota.
 
 S11 intake identified a child-test seam reusing independent S10 models and decoder,
 plus explicit edda-sources/libc dev edges. Lead froze
-[S11-RETAINED-HEADER-COST.md](../crates/edda-galaxy-contract/S11-RETAINED-HEADER-COST.md),
+[S11-RETAINED-HEADER-COST.md](../edda-galaxy-contract/S11-RETAINED-HEADER-COST.md),
 shared S9's authenticated opener, and compiled Galaxy's test-only support without
 opening the report. Parser/report-validator/footprint/S10 model bodies remain
 unchanged. Two owned-file exact tests refuse wrong path/hash/type/size/mutation;
@@ -2046,7 +2046,7 @@ P10 read-only [component intake](evidence/galaxy-tiered-v1/context-domain-p10.md
 identified the retained fixed Slot store as the narrow useful mapping seam. Raw
 artifact/decoder/page allocations cannot be replaced by copying into another arena;
 cache replacement and clipped-page overlap remain real external costs. Lead added
-a Unix test-only [typed mapped component](../apps/edda-ingest-api/MARKET-CONTEXT-SLOT-STORAGE.md)
+a Unix test-only [typed mapped component](../edda-ingest-api/MARKET-CONTEXT-SLOT-STORAGE.md)
 as an unused child of the index. Existing ContextIndex Vec, two-pass reducer,
 selection and all authority/queue/resolver bodies reconstruct unchanged. A private
 mapped store checks page/alignment/capacity before mapping, initializes Slot values
@@ -2104,7 +2104,7 @@ compatibility variant, not acceptance or a hidden alteration of pure Compact.
 It does not establish the timeout stage of the failed actual run.
 
 The compiled helper and separately labelled
-[S11b follow-up brief](../crates/edda-galaxy-contract/S11B-INDEXED-COMPACT-MEASUREMENT.md)
+[S11b follow-up brief](../edda-galaxy-contract/S11B-INDEXED-COMPACT-MEASUREMENT.md)
 require stage markers, unchanged full target and resource limits, explicit extra
 index accounting and equal prefix-statistics controls for all models. A new actual
 proof requires independent gate review first. Original failure evidence/source and
@@ -2133,7 +2133,7 @@ is added by integration. Detailed observations remain in the bounded worker pack
 independent result review is due. This accepts no population fit or physical layout.
 
 Lead also compiled the next test-only sealed slot-store/staging contract in
-[MARKET-CONTEXT-SLOT-ADAPTER.md](../apps/edda-ingest-api/MARKET-CONTEXT-SLOT-ADAPTER.md).
+[MARKET-CONTEXT-SLOT-ADAPTER.md](../edda-ingest-api/MARKET-CONTEXT-SLOT-ADAPTER.md).
 Heap value capacity and requested mapped span use distinct typed extent variants.
 One fixed 256-slot MaybeUninit stage is typed-initialized before publication, with
 whole append admission and no partial store mutation. Two exact adapter controls
@@ -2169,7 +2169,7 @@ archives. The order guard withholds COMMIT on producer/sink/order/constraint fai
 or abort, but its completion assertions are not verified executor capabilities.
 Three exact pure controls and strict runtime lib/tests Clippy pass. Existing
 production backup reconstructs exactly after removing the test-module declaration.
-See [compiled component boundary](../crates/edda-runtime/TIERED-BACKUP-COMPONENTS.md)
+See [compiled component boundary](../edda-runtime/TIERED-BACKUP-COMPONENTS.md)
 and [seed provenance](evidence/galaxy-tiered-v1/backup-component-seed/provenance.json).
 No bundle, tool subprocess, PG fixture or private/source/report read was performed.
 The manifest, role inventory, fresh reservation, exclusions, TOC/SQL acknowledgement
@@ -2244,7 +2244,7 @@ bounds, and domain-binds registry/table/footer counts. Six Python reference vect
 match, including zero rows and signed zero. Five exact pure controls plus strict
 runtime Clippy/fmt/diff pass after retained fixture-lifetime/byte-spelling diagnostics.
 No PostgreSQL, tools, report/source/private payload or operational capture ran.
-See [state framing gate](../crates/edda-runtime/TIERED-BACKUP-STATE-INVENTORY.md)
+See [state framing gate](../edda-runtime/TIERED-BACKUP-STATE-INVENTORY.md)
 and [bounded provenance](evidence/galaxy-tiered-v1/state-registry-gate/provenance.json).
 Independent review must pass before releasing one existing S worker for ONLY the
 bounded pure ordered-row owner and descriptive state-section implementation.
@@ -2316,7 +2316,7 @@ The final exact owned metadata-only SQL proof passed0.93s; sampled allocated pea
 behavior, unchanged context/unassigned XID/history/control/sequence, drift and unsafe
 input refusal, stale handles, temp shadow refusal and owned task-abort cleanup.
 This is not a capture, sequence-quiescence or executor-token/rollback proof. Initial
-Clippy and pre-postcondition SQL results are retained truthfully. See [bridge contract](../crates/edda-galaxy/TIERED-SNAPSHOT-AUDIT.md)
+Clippy and pre-postcondition SQL results are retained truthfully. See [bridge contract](../edda-galaxy/TIERED-SNAPSHOT-AUDIT.md)
 and [audit provenance](evidence/galaxy-tiered-v1/snapshot-audit/provenance.json).
 Independent bridge review is pending. Full endpoint/snapshot/data/role authentication,
 metadata/server-work allocation envelope, typed capture/live catalog, sequence
@@ -2357,7 +2357,7 @@ quota, RSS, absolute-peak, capture or reservation results. All20/12/8/6 protecte
 inputs, R50 audit sources and existing state/production backup bodies are preserved;
 the old state kernel reconstructs exactly after removing one child append. The
 only dependency change is an existing Galaxy dev edge for the owned runtime test.
-See [catalog contract](../crates/edda-runtime/TIERED-BACKUP-CATALOG.md) and
+See [catalog contract](../edda-runtime/TIERED-BACKUP-CATALOG.md) and
 [catalog provenance](evidence/galaxy-tiered-v1/state-catalog/provenance.json).
 Independent exact-SHA review is pending; no extraction or backup worker is released.
 Precision-safe projections/NULL metadata, guarded row/key transfer and server work,
@@ -2401,7 +2401,7 @@ identity and extension-namespace fixture diagnostics remain distinct. All protec
 20/12/8/6 and accepted catalog/audit/state/production backup inputs are unchanged;
 the parent kernel reconstructs after one appended child. Evidence is10,762B at
 [projection provenance](evidence/galaxy-tiered-v1/state-projection/provenance.json);
-see the [projection contract](../crates/edda-runtime/TIERED-BACKUP-PROJECTION.md).
+see the [projection contract](../edda-runtime/TIERED-BACKUP-PROJECTION.md).
 Independent review is pending. DataRow logical caps grant no server-work, complete
 protocol/client allocation, RSS/quota/reservation allowance. Whole-table cumulative
 limits/deadline/EOF, actual-writer snapshot proofs, sequence quiescence, remaining
@@ -2466,7 +2466,7 @@ confirmed. Its fresh PG18 schema41 has5metadata rows, largest saved-shape text
 claim for other installed representations. Final pure-helper/test-style changes
 do not alter either SQL fixture body; source binding limitations are explicit.
 
-See [descriptive traversal contract and conditional worker assignment](../crates/edda-runtime/TIERED-BACKUP-READ.md)
+See [descriptive traversal contract and conditional worker assignment](../edda-runtime/TIERED-BACKUP-READ.md)
 and [gate provenance](evidence/galaxy-tiered-v1/state-read-gate/provenance.json),
 17,282B. This implements NO full consumer. Independent gate review must pass before
 ONE existing S worker is released for only two new private files and two exact

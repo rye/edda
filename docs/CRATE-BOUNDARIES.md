@@ -6,11 +6,11 @@ Each component continues to own its SQL, authorization and operational policy.
 
 | Crate | Owns | Principal consumers |
 |---|---|---|
-| [edda-pg-session](../crates/edda-pg-session/Cargo.toml) | Read-only PostgreSQL backend/virtual-transaction checks for idle-only and SQLx-owned-or-idle composition | Commander, runtime, ingestion, catalog, cache, search |
-| [edda-prepared-source](../crates/edda-prepared-source/Cargo.toml) | Prepared manifest/JSONL format, bounded readers/inspection, hashes, revision compatibility and encoding | Importer, ingestion, catalog |
-| [edda-commander-state](../crates/edda-commander-state/Cargo.toml) | Pure journal reduction, private location/inventory state, parser/reducer versions and bounded checkpoint codec | Commander; existing API imports through commander |
-| [edda-journal-archive](../crates/edda-journal-archive/Cargo.toml) | Stored-record/batch values, versioned format, capped codecs, canonical artifact filenames and generic bounded reads | Commander state, commander storage, ingest API, optional private mirror |
-| [edda-http](../crates/edda-http/Cargo.toml) | Explicit TCP bind, optional direct TLS and bounded HTTP/1 connection/header/shutdown mechanics | Ingest API and MCP HTTP server |
+| [edda-pg-session](../edda-pg-session/Cargo.toml) | Read-only PostgreSQL backend/virtual-transaction checks for idle-only and SQLx-owned-or-idle composition | Commander, runtime, ingestion, catalog, cache, search |
+| [edda-prepared-source](../edda-prepared-source/Cargo.toml) | Prepared manifest/JSONL format, bounded readers/inspection, hashes, revision compatibility and encoding | Importer, ingestion, catalog |
+| [edda-commander-state](../edda-commander-state/Cargo.toml) | Pure journal reduction, private location/inventory state, parser/reducer versions and bounded checkpoint codec | Commander; existing API imports through commander |
+| [edda-journal-archive](../edda-journal-archive/Cargo.toml) | Stored-record/batch values, versioned format, capped codecs, canonical artifact filenames and generic bounded reads | Commander state, commander storage, ingest API, optional private mirror |
+| [edda-http](../edda-http/Cargo.toml) | Explicit TCP bind, optional direct TLS and bounded HTTP/1 connection/header/shutdown mechanics | Ingest API and MCP HTTP server |
 
 ```mermaid
 flowchart TD

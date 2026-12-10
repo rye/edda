@@ -27,7 +27,7 @@ Large regional catalogs also require the explicit market-index upgrade:
 It builds migrations 0037 and 0038 concurrently: commodity names and exact
 station system addresses, without indexing stock or price values. This does not
 restart the API or ingestion clients. See the
-[online migration contract](../crates/edda-galaxy/README.md#online-commodity-key-index)
+[online migration contract](../edda-galaxy/README.md#online-commodity-key-index)
 for timeouts, interruption recovery and schema auditing. Query code changes
 still require rebuilding and restarting the operator-managed API.
 

@@ -44,7 +44,7 @@ try {
     foreach ($Name in @('edda-collector.exe', 'edda-collector-admin.exe')) {
         Copy-Item -LiteralPath (Join-Path $BinaryDirectory $Name) -Destination $Output
     }
-    Copy-Item -LiteralPath (Join-Path $Repository 'apps/edda-collector/README.md') -Destination (Join-Path $Output 'COLLECTOR.md')
+    Copy-Item -LiteralPath (Join-Path $Repository 'edda-collector/README.md') -Destination (Join-Path $Output 'COLLECTOR.md')
     Copy-Item -LiteralPath (Join-Path $Repository 'docs/DIRECT-TLS.md') -Destination $Output
     Copy-Item -LiteralPath (Join-Path $Repository 'docs/COLLECTOR-RECOVERY.md') -Destination $Output
     $Build = [ordered]@{

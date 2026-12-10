@@ -1,6 +1,6 @@
 # Commander backup audit review
 
-`crates/edda-runtime/tests/commander_backup_review.rs` independently checks the
+`edda-runtime/tests/commander_backup_review.rs` independently checks the
 commander-owned read-only backup audit. All inputs are synthetic, in an owned
 PostgreSQL cluster and private temporary raw archive. These Unix-only tests are
 ignored during ordinary test runs:

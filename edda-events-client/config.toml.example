@@ -1,0 +1,15 @@
+server = "http://127.0.0.1:8733"
+token_file = "../.edda/reader.token"
+state_dir = "../.edda/events-client"
+allow_insecure_http = true
+speak = true
+# Starting capacity until a live Loadout reports CargoCapacity.
+construction_load_tonnes = 1265
+# Omit events to use defaults, including hotspot reports and excluding embark/disembark.
+# events = ["Docked", "FSDJump", "SAASignalsFound"]
+
+# Quicker, consecutive announcements; speech remains serial.
+speech_rate = 210
+min_speech_seconds = 0
+# score_details = true
+# material = "yttrium"

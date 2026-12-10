@@ -42,7 +42,7 @@ peak bytes, ceiling and recovery path reviewable. Follow session authorization
 and `AGENTS.md`; inventory does not authorize a load, replacement server or source
 retirement.
 
-Relevant code: `apps/edda-galaxy-sync/src/{parser,chunks,checkpoint,download,budget,
-spool}.rs`. `crates/edda-galaxy/examples/measure-sample.rs` uses a disposable
+Relevant code: `edda-galaxy-sync/src/{parser,chunks,checkpoint,download,budget,
+spool}.rs`. `edda-galaxy/examples/measure-sample.rs` uses a disposable
 PostgreSQL fixture; it is not a pure in-memory counter. Read `docs/GALAXY-SYNC.md`
 for the operation and `docs/PREPARED-SOURCE-FORMAT.md` for prepared identities.

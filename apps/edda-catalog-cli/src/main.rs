@@ -18,8 +18,9 @@ const MAX_CONTEXT_BYTES: usize = 1024 * 1024;
 #[derive(Parser)]
 #[command(about = "Edda sample PostgreSQL migrations, loading and read-only material search")]
 struct Args {
-	#[arg(long, default_value = "edda-dev")]
-	database: String,
+	/// Target database; defaults to PGDATABASE, then edda-dev.
+	#[arg(long)]
+	database: Option<String>,
 	/// Explicit legacy registration bypass for isolated development only.
 	#[arg(long, global = true)]
 	allow_unmeasured_resources_for_development: bool,
@@ -284,13 +285,43 @@ async fn fetch_center(
 		context_metadata(&v, "commander_api", now()),
 	))
 }
-#[tokio::main]
-async fn main() -> Result<()> {
-	let args = Args::parse();
+fn database_name<'a>(explicit: Option<&'a str>, configured: Option<&'a str>) -> Result<&'a str> {
+	let name = explicit.or(configured).unwrap_or("edda-dev");
 	ensure!(
-		!["postgres", "template0", "template1"].contains(&args.database.as_str()),
+		!name.trim().is_empty() && !["postgres", "template0", "template1"].contains(&name),
 		"use a dedicated Edda database"
 	);
+	Ok(name)
+}
+
+fn connect_options(database: &str) -> Result<PgConnectOptions> {
+	// SQLx resolves pgpass at construction. Pass the final database through its
+	// URL parser so it selects credentials after applying the dbname override.
+	let mut url = reqwest::Url::parse("postgresql:///")?;
+	url.query_pairs_mut().append_pair("dbname", database);
+	Ok(url
+		.as_str()
+		.parse::<PgConnectOptions>()?
+		.application_name("edda-sample"))
+}
+
+fn main() -> Result<()> {
+	let args = Args::parse();
+	let env_file = std::path::Path::new(".env");
+	if env_file.try_exists()? {
+		// Load before starting Tokio. Keep values out of dotenv parse errors.
+		dotenvy::from_path(env_file).map_err(|_| anyhow::anyhow!("could not load .env"))?;
+	}
+	let configured = std::env::var("PGDATABASE").ok();
+	let database = database_name(args.database.as_deref(), configured.as_deref())?;
+	let options = connect_options(database)?;
+	tokio::runtime::Builder::new_multi_thread()
+		.enable_all()
+		.build()?
+		.block_on(run(args, options))
+}
+
+async fn run(args: Args, options: PgConnectOptions) -> Result<()> {
 	ensure!(
 		args.allow_unmeasured_resources_for_development
 			|| !matches!(
@@ -301,10 +332,6 @@ async fn main() -> Result<()> {
 			),
 		"measured registration requires edda-import-work register with resource options; the catalog CLI alias requires --allow-unmeasured-resources-for-development"
 	);
-	// libpq-style PGHOST/PGPORT/PGUSER/PGPASSFILE are read by SQLx; no secrets in CLI arguments.
-	let options = PgConnectOptions::new()
-		.database(&args.database)
-		.application_name("edda-sample");
 	let mut db = PgConnection::connect_with(&options)
 		.await
 		.context("connect to dedicated Edda database")?;
@@ -609,5 +636,30 @@ mod tests {
 		let error = fetch_center(&server, &token.0, true).await.unwrap_err();
 		assert!(error.to_string().contains("exceeds limit"), "{error:#}");
 		task.await.unwrap();
+	}
+}
+
+#[cfg(test)]
+mod database_config_tests {
+	use super::{connect_options, database_name};
+
+	#[test]
+	fn resolves_and_validates_database() {
+		assert_eq!(database_name(None, None).unwrap(), "edda-dev");
+		assert_eq!(database_name(None, Some("configured")).unwrap(), "configured");
+		assert_eq!(
+			database_name(Some("explicit"), Some("configured")).unwrap(),
+			"explicit"
+		);
+		for name in ["", " ", "postgres", "template0", "template1"] {
+			assert!(database_name(None, Some(name)).is_err());
+		}
+	}
+
+	#[test]
+	fn passes_exact_database_to_sqlx() {
+		let name = "test name&other=value/#";
+		let options = connect_options(name).unwrap();
+		assert_eq!(options.get_database(), Some(name));
 	}
 }

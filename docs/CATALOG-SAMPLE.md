@@ -2,6 +2,17 @@
 
 The dedicated `edda-dev` database lives in the existing PostgreSQL cluster on the development Mac. The name uses a hyphen by user preference. No separate PostgreSQL instance/data directory was initialized. The live journal server still uses its private filesystem archive; this database holds the public sample only.
 
+## Local database settings
+
+Copy `.env.example` to `.env` in the repository root and set the host, port,
+user, and database. The catalog CLI reads it from its working directory
+without sourcing a shell file. Exported values win over the file;
+`--database` overrides `PGDATABASE`. With neither, the CLI uses `edda-dev`.
+
+Keep passwords out of the sample and use a database-specific entry in
+`~/.pgpass` (or set `PGPASSFILE`). For example, after creating your dedicated
+database, run `cargo run -p edda-catalog-cli -- migrate` from the root.
+
 ## Commands
 
 The CLI uses SQLx with libpq-style PGHOST/PGPORT/PGUSER/PGPASSFILE defaults. Keep passwords in local credential configuration, not arguments/chat. The proof uses the local Unix socket and existing role. Database/schema setup requires database-owner privileges. `configure-reader` provisions the restricted `edda_material_reader` public query role; this does not provision importer/controller service roles.

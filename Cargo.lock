@@ -632,6 +632,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "dotenvy",
  "edda-cache",
  "edda-catalog",
  "edda-domain",

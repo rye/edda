@@ -1,8 +1,9 @@
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
+	ffi::OsStr,
 	fs::{self, File, OpenOptions},
 	io::{Read, Write},
 	path::{Path, PathBuf},
@@ -55,13 +56,40 @@ pub fn hash(p: &Path) -> Result<String> {
 	}
 	Ok(format!("{:x}", h.finalize()))
 }
+// Ignore non-record files (for example, atomic-write .tmp files). A
+// malformed .json candidate is an error rather than an invisible queue gap.
+fn record_sequence(name: &OsStr) -> Result<Option<u64>> {
+	if !name.as_encoded_bytes().ends_with(b".json") {
+		return Ok(None);
+	}
+	let stem = name
+		.to_str()
+		.and_then(|name| name.strip_suffix(".json"))
+		.context("queue record name is not UTF-8")?;
+	ensure!(
+		stem.len() == 20 && stem.bytes().all(|digit| digit.is_ascii_digit()),
+		"expected a 20-digit queue sequence"
+	);
+	let sequence = stem
+		.parse::<u64>()
+		.context("queue sequence is out of range")?;
+	ensure!(sequence > 0, "queue sequence must be positive");
+	Ok(Some(sequence))
+}
+
 pub fn records(root: &Path) -> Result<Vec<(u64, PathBuf)>> {
 	let mut out = Vec::new();
-	for e in fs::read_dir(root.join("queue"))? {
-		let p = e?.path();
-		if p.extension().is_some_and(|s| s == "json") {
-			let n = p.file_stem().unwrap().to_str().unwrap().parse()?;
-			out.push((n, p));
+	for entry in fs::read_dir(root.join("queue"))? {
+		let entry = entry?;
+		let path = entry.path();
+		if let Some(sequence) = record_sequence(&entry.file_name())
+			.with_context(|| format!("invalid legacy queue filename {path:?}"))?
+		{
+			ensure!(
+				entry.file_type()?.is_file(),
+				"not a regular queue file: {path:?}"
+			);
+			out.push((sequence, path));
 		}
 	}
 	out.sort_by_key(|x| x.0);
@@ -76,6 +104,49 @@ pub use crate::spool::{Queue, Reader};
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn legacy_records_require_canonical_positive_sequences() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let queue = d.path().join("queue");
+		fs::create_dir(&queue)?;
+		let canonical = queue.join("00000000000000000001.json");
+		fs::write(&canonical, b"{}")?;
+		fs::write(queue.join("00000000000000000002.tmp"), b"{}")?;
+		assert_eq!(records(d.path())?, vec![(1, canonical)]);
+		for name in [
+			"1.json",
+			"+0000000000000000001.json",
+			"00000000000000000000.json",
+			"18446744073709551616.json",
+		] {
+			let path = queue.join(name);
+			fs::write(&path, b"{}")?;
+			assert!(records(d.path()).is_err(), "accepted {name}");
+			fs::remove_file(path)?;
+		}
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn legacy_records_reject_non_utf8_and_symlinks_without_panicking() -> Result<()> {
+		use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+		let d = tempfile::tempdir()?;
+		let queue = d.path().join("queue");
+		fs::create_dir(&queue)?;
+		let invalid = queue.join(OsStr::from_bytes(b"bad-\xff.json"));
+		fs::write(&invalid, b"{}")?;
+		assert!(records(d.path()).is_err());
+		fs::remove_file(invalid)?;
+
+		let target = d.path().join("must-not-be-read");
+		fs::write(&target, b"{}")?;
+		symlink(&target, queue.join("00000000000000000001.json"))?;
+		assert!(records(d.path()).is_err());
+		Ok(())
+	}
+
 	#[test]
 	fn durable_reopen_ack_and_quota() -> Result<()> {
 		let d = tempfile::tempdir()?;

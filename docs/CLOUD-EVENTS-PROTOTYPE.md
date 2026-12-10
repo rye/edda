@@ -19,6 +19,10 @@ The bridge persists a separate companion context in its private SQLite state:
 
 - `get_companion_context` reads the current objective, requested notes and observed location.
 - `set_companion_objective` changes the goal only when requested by the user.
+- `clear_companion_objective` takes no arguments and stops tracking the active
+  goal only when explicitly requested. It persists across restart; repeating
+  it with no active goal is a no-op. It leaves completed objectives, notes,
+  location, subscriptions and journal history unchanged.
 - `remember_companion_note` retains up to 16 relevant notes the user asks to remember.
 - Every captured event includes a context snapshot, so independent event runs
   receive the stored goal instead of depending solely on model conversation history.

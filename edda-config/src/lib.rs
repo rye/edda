@@ -11,6 +11,17 @@ pub fn parse_from<T: Parser>(
 	application: &str,
 	input: impl IntoIterator<Item = OsString>,
 ) -> Result<T> {
+	try_parse_from(application, input).map_err(|error| match error.downcast::<clap::Error>() {
+		Ok(clap) => clap.exit(),
+		Err(other) => other,
+	})
+}
+
+/// Resolve the same configuration while letting callers redact parser errors.
+pub fn try_parse_from<T: Parser>(
+	application: &str,
+	input: impl IntoIterator<Item = OsString>,
+) -> Result<T> {
 	let mut args: Vec<_> = input.into_iter().collect();
 	ensure!(!args.is_empty(), "missing executable name");
 	let mut command = T::command()
@@ -31,8 +42,8 @@ pub fn parse_from<T: Parser>(
 		.iter()
 		.any(|v| v == "--help" || v == "-h" || v == "--version" || v == "-V")
 	{
-		command.get_matches_from(args);
-		unreachable!();
+		return T::from_arg_matches_mut(&mut command.try_get_matches_from(args)?)
+			.map_err(Into::into);
 	}
 	let mut explicit = None;
 	let mut no_config = false;
@@ -134,9 +145,7 @@ pub fn parse_from<T: Parser>(
 		}
 	}
 	merged.extend(args.into_iter().skip(1));
-	let mut matches = command
-		.try_get_matches_from_mut(merged)
-		.unwrap_or_else(|error| error.exit());
+	let mut matches = command.try_get_matches_from_mut(merged)?;
 	T::from_arg_matches_mut(&mut matches).map_err(Into::into)
 }
 

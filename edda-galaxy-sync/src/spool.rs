@@ -325,25 +325,22 @@ impl Reader {
 				Ok(ids.len())
 			}
 			Self::Legacy(_) => {
-				let mut count = 0;
-				for (seq, path) in storage::records(root)?
-					.into_iter()
-					.filter(|r| r.0 <= ack)
-					.take(limit)
-				{
-					if !storage::old_enough(&path, older_than, now)? {
-						continue;
+				let mut eligible = Vec::new();
+				for (seq, path) in storage::records(root)? {
+					if seq > ack || eligible.len() == limit {
+						break;
 					}
-					ensure!(seq <= ack, "cleanup boundary");
-					if apply {
-						fs::remove_file(path)?;
+					if storage::old_enough(&path, older_than, now)? {
+						eligible.push(path);
 					}
-					count += 1;
 				}
 				if apply {
+					for path in &eligible {
+						fs::remove_file(path)?;
+					}
 					storage::sync_dir(&root.join("queue"))?;
 				}
-				Ok(count)
+				Ok(eligible.len())
 			}
 		}
 	}
@@ -385,6 +382,43 @@ mod tests {
 				1
 			);
 		}
+		Ok(())
+	}
+
+	#[test]
+	fn legacy_cleanup_counts_only_eligible_acknowledged_files() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let queue = d.path().join("queue");
+		fs::create_dir(&queue)?;
+		for (seq, modified) in [
+			(1, SystemTime::now()),
+			(2, UNIX_EPOCH),
+			(3, UNIX_EPOCH),
+			(4, UNIX_EPOCH),
+		] {
+			let file = fs::File::create(queue.join(format!("{seq:020}.json")))?;
+			file.set_modified(modified)?;
+		}
+		let mut reader = Reader::open(d.path())?;
+		let alias = queue.join("2.json");
+		fs::write(&alias, b"{}")?;
+		assert!(reader.cleanup(d.path(), 3, 3600, 1, true).is_err());
+		assert!(alias.is_file());
+		assert!(reader.contains(2)?);
+		fs::remove_file(alias)?;
+
+		assert_eq!(reader.cleanup(d.path(), 3, 3600, 0, true)?, 0);
+		assert_eq!(reader.cleanup(d.path(), 3, 3600, 1, false)?, 1);
+		assert!(reader.contains(2)?);
+		assert_eq!(reader.cleanup(d.path(), 3, 3600, 1, true)?, 1);
+		assert!(reader.contains(1)?);
+		assert!(!reader.contains(2)?);
+		assert!(reader.contains(3)?);
+		assert!(reader.contains(4)?);
+		assert_eq!(reader.cleanup(d.path(), 3, 3600, 10, true)?, 1);
+		assert!(reader.contains(1)?);
+		assert!(!reader.contains(3)?);
+		assert!(reader.contains(4)?);
 		Ok(())
 	}
 

@@ -214,6 +214,51 @@ class Contract(unittest.TestCase):
         self.bridge.message(self.docking(11, 101))
         self.assertEqual(self.bridge.companion_context()["objective"], context["objective"])
 
+    def test_clear_active_objective_survives_restart_and_later_dockings(self):
+        def call(method, **params):
+            return self.bridge.rpc({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+
+        tools = call("tools/list")["tools"]
+        self.assertIn("clear_companion_objective", [tool["name"] for tool in tools])
+        with self.assertRaises(module.RpcError):
+            call("tools/call", name="clear_companion_objective", arguments={"force": True})
+
+        targets = {"target_system_address": "18446744073709551615", "target_market_id": "9007199254740993"}
+        first = self.arm_return(**targets)
+        self.bridge.remember_note({"note": "Keep this note."})
+        self.params["arguments"] = {"types": ["Docked"], "max_events": None}
+        subscription = self.bridge.subscribe(self.params)["id"]
+        self.bridge.message(event(11, "FSDJump", payload={"event": "FSDJump", "StarSystem": "Example System"}))
+        before = self.bridge.companion_context()
+
+        cleared = call("tools/call", name="clear_companion_objective", arguments={})["structuredContent"]
+        self.assertEqual(cleared, {**before, "objective": None})
+        self.assertEqual(call("tools/call", name="clear_companion_objective")["structuredContent"], cleared)
+        self.assertFalse(self.bridge.deliver_one())
+
+        self.bridge.db.close()
+        self.bridge = module.Bridge(self.temp.name, self.send)
+        self.assertEqual(self.bridge.companion_context(), cleared)
+        self.bridge.message({"type": "ready", "schema_version": 1, "live_only": True, "latest_sequence": 11})
+        self.bridge.message(self.docking(12, 101, replay=True))
+        self.assertFalse(self.bridge.deliver_one())
+        self.bridge.message(self.docking(13, 102))
+        self.assertTrue(self.bridge.deliver_one())
+        delivered = json.loads(self.sent[-1][1])
+        self.assertEqual(self.sent[-1][0]["id"], subscription)
+        self.assertIsNone(delivered["data"]["context"]["objective"])
+        self.assertEqual(delivered["data"]["context"]["notes"], before["notes"])
+
+        second = self.arm_return(105, **targets)
+        self.assertNotEqual(second["revision"], first["revision"])
+        self.bridge.message(self.docking(14, 102))  # Old observation on a new source sequence.
+        self.assertEqual(self.bridge.companion_context()["objective"]["status"], "active")
+        self.bridge.message(self.docking(15, 106))
+        completed = self.bridge.companion_context()
+        self.assertEqual(completed["objective"]["status"], "completed")
+        self.assertEqual(completed["objective"]["completion_evidence"]["objective_revision"], second["revision"])
+        self.assertEqual(call("tools/call", name="clear_companion_objective")["structuredContent"], completed)
+
     def test_restart_preserves_subscription_and_pending_delivery(self):
         self.bridge.subscribe(self.params)
         self.bridge.message(event())

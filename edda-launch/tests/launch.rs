@@ -130,3 +130,25 @@ fn missing_workspace_or_companion_fails_before_launch() {
 			.contains("select an Edda workspace")
 	);
 }
+
+#[test]
+fn mcp_preflight_forwards_the_same_reader_options() {
+	let f = Fixture::new();
+	let invoke = |mode| {
+		f.launch()
+			.env("EDDA_READER_TOKEN_FILE", "reader-file")
+			.env("EDDA_CATALOG_USER", "reader-role")
+			.args([mode, "--", "--no-config"])
+			.output()
+			.unwrap()
+	};
+	let normal = invoke("mcp");
+	let check = invoke("mcp-preflight");
+	assert_eq!(check.status.code(), Some(23));
+	let text = String::from_utf8(check.stdout).unwrap();
+	assert_eq!(text.lines().nth(1), Some("preflight"));
+	assert_eq!(
+		text.replacen("\npreflight\n", "\n", 1).as_bytes(),
+		normal.stdout
+	);
+}

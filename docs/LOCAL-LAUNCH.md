@@ -34,6 +34,22 @@ HTTP opt-in and the independent private-reader file `.edda/reader.token`.
 configured local environment. The companion validates credentials and access;
 there is no fallback to a collector token or privileged database role.
 
+Before connecting an MCP client, check the same resolved reader settings:
+
+```sh
+cargo run --quiet -p edda-launch -- mcp-preflight
+```
+
+For a directly configured companion, use `edda-mcp-server preflight` followed
+by its usual configuration arguments. The check sends an authenticated
+`HEAD /health/reader` to the ingestion API (three-second deadline). A successful
+response confirms reader authorization and upstream readiness without returning
+commander data. An older ingestion API may lack this route. If a catalog is
+configured, its existing bounded read-only probe checks the restricted login
+and catalog state. An omitted catalog is reported explicitly. Diagnostics go
+to stderr and failure returns a nonzero exit status. This command does not open
+an MCP transport or exercise optional demand delivery.
+
 Arguments after `--` pass literally to the companion, without shell evaluation:
 
 ```sh

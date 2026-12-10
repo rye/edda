@@ -30,3 +30,6 @@ libc = "0.2"
 [dev-dependencies]
 edda-test-support = { path = "../edda-test-support" }
 tempfile = "3"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

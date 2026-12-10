@@ -30,6 +30,21 @@ the objective completed. A jump or docking at a different station/system does
 not satisfy it. The monitor remains ongoing after completion, ready for a new
 user prompt or objective.
 
+For a current return objective, supply both `target_system_address` and
+`target_market_id` as unsigned decimal strings (CLI:
+`--target-system-address` and `--target-market-id`). Names remain display
+labels. A name-only target can record an unconfirmed match but cannot complete;
+re-arm explicitly with confirmed IDs. An older active objective without a
+revision also needs re-arming. Historical completed objectives remain readable.
+
+Each arm creates a new revision and captures the known stream sequence when
+available. Completion requires a matching live docking strictly newer than
+both that sequence and the activation timestamp. A same-second observation
+without finer precision is not proof of freshness. This assumes the game and
+bridge clocks agree and the journal sequence stays on its existing authority.
+Replaying or receiving a second docking does not replace completion evidence.
+These rules apply to the bridge state, not delivery or speech guarantees.
+
 `types` accepts 1–64 names. Delivery queues are capped at 64 pending events per
 subscription; overload is visible as `backlog_dropped`. Slow callback network I/O
 does not block journal ingestion or status reads. Stop/refresh operations

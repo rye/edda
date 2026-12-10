@@ -32,6 +32,8 @@ MAX_FRAME = 1024 * 1024
 MAX_SUBSCRIPTIONS = 8
 MAX_PENDING_PER_SUBSCRIPTION = 64
 TYPE_PATTERN = re.compile(r"[A-Za-z0-9_]{1,64}\Z")
+U64_DECIMAL = re.compile(r"(?:0|[1-9][0-9]{0,19})\Z")
+U64_MAX = (1 << 64) - 1
 
 
 def encoded(value):
@@ -46,6 +48,23 @@ def bounded_text(value, limit):
     if not isinstance(value, str) or not value.strip() or len(value) > limit or any(ord(c) < 32 for c in value):
         return None
     return value.strip()
+
+
+def decimal_id(value):
+    """Retain exact game IDs across JSON consumers with 53-bit numbers."""
+    if isinstance(value, str) and U64_DECIMAL.fullmatch(value):
+        value = int(value)
+    if type(value) is int and 0 <= value <= U64_MAX:
+        return str(value)
+    return None
+
+
+def observation_time(value):
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo is not None else None
+    except (AttributeError, TypeError, ValueError):
+        return None
 
 
 class RpcError(Exception):
@@ -163,11 +182,7 @@ def compact(event):
     if not isinstance(payload, dict) or payload.get("event") != kind:
         return None
     observed = event.get("observed_at")
-    try:
-        parsed = datetime.fromisoformat(observed.replace("Z", "+00:00"))
-        if parsed.tzinfo is None:
-            return None
-    except (AttributeError, TypeError, ValueError):
+    if observation_time(observed) is None:
         return None
     # Purposefully omit arbitrary text (ReceiveText etc.) and raw payloads.
     return {"eventId": "evt_" + event["id"], "name": NAME, "timestamp": observed,
@@ -311,7 +326,7 @@ class Bridge:
         self.db.execute("UPDATE companion_state SET document=? WHERE id=1", (encoded(context).decode(),))
 
     def set_objective(self, args):
-        if not isinstance(args, dict) or set(args) - {"description", "target_station", "target_system"}:
+        if not isinstance(args, dict) or set(args) - {"description", "target_station", "target_system", "target_system_address", "target_market_id"}:
             raise RpcError("Invalid objective arguments")
         description = bounded_text(args.get("description"), 1000)
         if not description:
@@ -322,10 +337,27 @@ class Bridge:
             if value is not None and not bounded_text(value, 200):
                 raise RpcError("Invalid objective target")
             targets[key] = bounded_text(value, 200) if value is not None else None
+        for key in ("target_system_address", "target_market_id"):
+            value = args.get(key)
+            if value is not None and (not isinstance(value, str) or decimal_id(value) is None):
+                raise RpcError("Objective IDs must be unsigned 64-bit decimal strings")
+            targets[key] = value
+        if (targets["target_system_address"] is None) != (targets["target_market_id"] is None):
+            raise RpcError("Supply both target_system_address and target_market_id")
         with self.lock, self.db:
+            # The CLI can re-arm while another process owns the journal stream.
+            self.db.execute("BEGIN IMMEDIATE")
             context = self.companion_context()
+            known_sequences = [seq for seq in (self.latest_sequence, (context["location"] or {}).get("sequence"))
+                               if type(seq) is int]
+            target = ("resolved" if targets["target_market_id"] is not None else
+                      "name_only" if targets["target_station"] is not None else "unspecified")
             context["objective"] = {"description": description, **targets, "status": "active",
-                                    "source": "user_request", "set_at": iso(time.time()), "completion_evidence": None}
+                                    "target_identity": target,
+                                    "revision": secrets.token_hex(16),
+                                    "after_sequence": max(known_sequences, default=None),
+                                    "source": "user_request", "set_at": iso(time.time()),
+                                    "completion_evidence": None, "unconfirmed_docking": None}
             self.save_context(context)
             return context
 
@@ -333,6 +365,7 @@ class Bridge:
         if not isinstance(args, dict) or set(args) != {"note"} or not bounded_text(args["note"], 500):
             raise RpcError("Expected one user-requested note of at most 500 characters")
         with self.lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
             context = self.companion_context()
             text = bounded_text(args["note"], 500)
             context["notes"] = [note for note in context["notes"] if note["text"] != text]
@@ -347,17 +380,39 @@ class Bridge:
         if kind in ("Location", "FSDJump", "CarrierJump", "Docked", "Undocked"):
             context["location"] = {"system": bounded_text(payload.get("StarSystem"), 200),
                                    "station": bounded_text(payload.get("StationName"), 200) if kind == "Docked" else None,
+                                   "system_address": decimal_id(payload.get("SystemAddress")),
+                                   "market_id": decimal_id(payload.get("MarketID")) if kind == "Docked" else None,
                                    "basis": kind, "sequence": event["sequence"], "observed_at": event["observed_at"]}
         objective = context["objective"]
         if objective and objective["status"] == "active" and kind == "Docked":
-            station, system = bounded_text(payload.get("StationName"), 200), bounded_text(payload.get("StarSystem"), 200)
-            if (objective.get("target_station") and station
-                    and station.casefold() == objective["target_station"].casefold()
-                    and (not objective.get("target_system") or (system and system.casefold() == objective["target_system"].casefold()))):
-                objective["status"] = "completed"
-                objective["completion_evidence"] = {"kind": kind, "sequence": event["sequence"], "observed_at": event["observed_at"]}
+            self.observe_objective_docking(objective, context["location"], event)
         self.save_context(context)
         return context
+
+    @staticmethod
+    def observe_objective_docking(objective, location, event):
+        # Legacy active objectives lack a revision and must be explicitly re-armed.
+        # A newer stream sequence alone cannot make an old imported event fresh.
+        revision = objective.get("revision")
+        after = objective.get("after_sequence")
+        armed = observation_time(objective.get("set_at"))
+        observed = observation_time(event["observed_at"])
+        if (not revision or (after is not None and event["sequence"] <= after)
+                or armed is None or observed is None or observed <= armed):
+            return
+        evidence = {"kind": "Docked", "event_id": event["id"], "sequence": event["sequence"],
+                    "observed_at": event["observed_at"], "objective_revision": revision,
+                    "system_address": location["system_address"], "market_id": location["market_id"]}
+        if objective["target_identity"] == "resolved":
+            if (location["system_address"] == objective["target_system_address"]
+                    and location["market_id"] == objective["target_market_id"]):
+                objective["status"] = "completed"
+                objective["completion_evidence"] = evidence
+        elif (objective["target_identity"] == "name_only" and objective["unconfirmed_docking"] is None
+              and location["station"] and location["station"].casefold() == objective["target_station"].casefold()
+              and (not objective["target_system"]
+                   or (location["system"] and location["system"].casefold() == objective["target_system"].casefold()))):
+            objective["unconfirmed_docking"] = evidence
 
     def message(self, message):
         with self.lock, self.db:
@@ -377,6 +432,7 @@ class Bridge:
                 self.latest_sequence = event["sequence"]
                 self.last_event_kind = event["kind"]
                 self.last_event_observed_at = event["observed_at"]
+                self.db.execute("BEGIN IMMEDIATE")
                 projected["data"]["context"] = self.observe_context(event)
                 for sub in self.db.execute("SELECT * FROM subscriptions WHERE expires>?", (time.time(),)).fetchall():
                     args = json.loads(sub["arguments"])
@@ -484,9 +540,11 @@ class Bridge:
                               {"name": "get_companion_context", "description": "Read the persisted user objective, requested notes and observed location. Use this on each event before interpreting progress. User prompts in the same chat remain conversation context.",
                                "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
                                "annotations": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}},
-                              {"name": "set_companion_objective", "description": "Use when the user explicitly sets or changes their game objective. Save it across event runs and restarts. Do not call merely because a journal event occurs. Docking at a named target with matching system supplies completion evidence.",
+                              {"name": "set_companion_objective", "description": "Use when the user explicitly sets or changes their game objective. Save it across event runs and restarts. Do not call merely because a journal event occurs. A fresh docking at both target IDs completes a resolved return objective. Name-only matches are unconfirmed.",
                                "inputSchema": {"type": "object", "properties": {"description": {"type": "string", "minLength": 1, "maxLength": 1000},
-                                               "target_station": {"type": "string", "minLength": 1, "maxLength": 200}, "target_system": {"type": "string", "minLength": 1, "maxLength": 200}},
+                                               "target_station": {"type": "string", "minLength": 1, "maxLength": 200}, "target_system": {"type": "string", "minLength": 1, "maxLength": 200},
+                                               "target_system_address": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$"},
+                                               "target_market_id": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$"}},
                                                "required": ["description"], "additionalProperties": False},
                                "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False}},
                               {"name": "remember_companion_note", "description": "Retain a preference or useful context the user asks Edda to remember. Keep notes relevant to the companion task; do not archive unrelated private conversation or journal text. Retains the latest 16 notes.",
@@ -565,11 +623,16 @@ def main():
     mode.add_argument("--objective", help="Persist an explicitly requested user objective without starting a listener")
     parser.add_argument("--target-station")
     parser.add_argument("--target-system")
+    parser.add_argument("--target-system-address")
+    parser.add_argument("--target-market-id")
     args = parser.parse_args()
     os.umask(0o077)
     bridge = Bridge(args.state_dir)
     if args.objective:
-        print(json.dumps(bridge.set_objective({"description": args.objective, "target_station": args.target_station, "target_system": args.target_system}), indent=2))
+        print(json.dumps(bridge.set_objective({"description": args.objective, "target_station": args.target_station,
+                                              "target_system": args.target_system,
+                                              "target_system_address": args.target_system_address,
+                                              "target_market_id": args.target_market_id}), indent=2))
         return
     if args.status:
         status = bridge.status()

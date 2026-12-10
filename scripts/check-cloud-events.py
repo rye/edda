@@ -123,26 +123,96 @@ class Contract(unittest.TestCase):
             worker.join(3)
             reader.join(3)
 
-    def test_objective_is_attached_persists_and_requires_matching_docking(self):
-        self.bridge.set_objective({"description": "Return to Polygondwana Land", "target_station": "Polygondwana Land", "target_system": "HIP 76875"})
+    def arm_return(self, at=100, **targets):
+        with patch.object(module.time, "time", return_value=at):
+            return self.bridge.set_objective({"description": "Return to Example Port", **targets})["objective"]
+
+    def docking(self, sequence, when, address=18446744073709551615, market=9007199254740993,
+                station="Example Port", system="Example System", **overrides):
+        return event(sequence, "Docked", observed_at=module.iso(when),
+                     payload={"event": "Docked", "StationName": station, "StarSystem": system,
+                              "SystemAddress": address, "MarketID": market}, **overrides)
+
+    def test_objective_uses_exact_ids_and_fresh_revision_across_restart(self):
+        targets = {"target_station": "Example Port", "target_system": "Example System",
+                   "target_system_address": "18446744073709551615", "target_market_id": "9007199254740993"}
+        first = self.arm_return(**targets)
         self.bridge.remember_note({"note": "Keep my return trip in context."})
         self.params["arguments"] = {"types": ["FSDJump", "Docked"], "max_events": None}
         self.bridge.subscribe(self.params)
-        self.bridge.message(event(11, "FSDJump", payload={"event": "FSDJump", "StarSystem": "HIP 76875"}))
+        self.bridge.message(event(11, "FSDJump", payload={"event": "FSDJump", "StarSystem": "Example System"}))
         self.bridge.deliver_one()
         snapshot = json.loads(self.sent[-1][1])["data"]["context"]
         self.assertEqual(snapshot["objective"]["status"], "active")
-        self.assertEqual(snapshot["location"]["system"], "HIP 76875")
-        self.bridge.message(event(12, "Docked", payload={"event": "Docked", "StationName": "Polygondwana Land", "StarSystem": "Other system"}))
-        self.assertEqual(self.bridge.companion_context()["objective"]["status"], "active")
-        self.bridge.message(event(13, "Docked", payload={"event": "Docked", "StationName": "Polygondwana Land", "StarSystem": "HIP 76875"}))
+        self.assertEqual(snapshot["location"]["system"], "Example System")
+        old_docking = self.docking(12, 101)
+        self.bridge.message(old_docking)
+        self.assertEqual(self.bridge.companion_context()["objective"]["status"], "completed")
+
+        # Re-arm with a second handle, just like a terminal CLI while the bridge runs.
+        listener = self.bridge
+        self.bridge = module.Bridge(self.temp.name, self.send)
+        try:
+            second = self.arm_return(105, **targets)
+        finally:
+            self.bridge.db.close()
+            self.bridge = listener
+        self.assertNotEqual(first["revision"], second["revision"])
+        self.assertEqual(second["after_sequence"], 12)
         self.bridge.db.close()
         self.bridge = module.Bridge(self.temp.name, self.send)
+        self.bridge.message({"type": "ready", "schema_version": 1, "live_only": True, "latest_sequence": 12})
+        self.bridge.message(old_docking)
+        self.bridge.message(self.docking(13, 108, replay=True))
+        self.bridge.message(self.docking(14, 101))  # Old source observation, new sequence.
+        self.bridge.message(self.docking(15, 105))   # Same second is not provably after activation.
+        self.bridge.message(self.docking(16, 109, market=9007199254740992))  # Same display names.
+        self.bridge.message(self.docking(17, 110, address=18446744073709551614))
+        self.bridge.message(self.docking(18, 111, market=None))
+        self.assertEqual(self.bridge.companion_context()["objective"], second)
+        fresh = self.docking(19, 112, station="Changed display name")
+        self.bridge.message(fresh)
+        self.bridge.message(fresh)
+        self.bridge.message(self.docking(20, 113))
         context = self.bridge.companion_context()
         self.assertEqual(context["objective"]["status"], "completed")
-        self.assertEqual(context["objective"]["completion_evidence"]["sequence"], 13)
+        self.assertEqual(context["objective"]["completion_evidence"],
+                         {"kind": "Docked", "sequence": 19, "event_id": "source-19",
+                          "observed_at": module.iso(112), "objective_revision": second["revision"],
+                          "system_address": "18446744073709551615", "market_id": "9007199254740993"})
         self.assertEqual(context["notes"][0]["text"], "Keep my return trip in context.")
         self.assertEqual(snapshot["objective"]["status"], "active")
+
+    def test_name_only_docking_is_unconfirmed_and_does_not_auto_resolve(self):
+        self.arm_return(target_station="Example Port", target_system="Example System")
+        self.bridge.message(self.docking(11, 101, system="Other system"))
+        self.assertIsNone(self.bridge.companion_context()["objective"]["unconfirmed_docking"])
+        self.bridge.message(self.docking(12, 102, station="EXAMPLE PORT"))
+        objective = self.bridge.companion_context()["objective"]
+        self.assertEqual(objective["target_identity"], "name_only")
+        self.assertEqual(objective["status"], "active")
+        self.assertIsNone(objective["completion_evidence"])
+        self.assertEqual(objective["unconfirmed_docking"]["market_id"], "9007199254740993")
+
+    def test_invalid_target_ids_do_not_replace_objective(self):
+        before = self.arm_return(target_station="Example Port")
+        for targets in ({"target_market_id": "42"},
+                        {"target_system_address": "42", "target_market_id": 9007199254740993},
+                        {"target_system_address": "18446744073709551616", "target_market_id": "3"},
+                        {"target_system_address": "2", "target_market_id": "3e5"}):
+            with self.subTest(targets=targets), self.assertRaises(module.RpcError):
+                self.arm_return(**targets)
+        self.assertEqual(self.bridge.companion_context()["objective"], before)
+
+    def test_legacy_active_objective_does_not_complete_until_rearmed(self):
+        context = self.bridge.companion_context()
+        context["objective"] = {"description": "Legacy return", "target_station": "Example Port",
+                                "target_system": "Example System", "status": "active",
+                                "set_at": module.iso(100), "completion_evidence": None}
+        with self.bridge.db:
+            self.bridge.save_context(context)
+        self.bridge.message(self.docking(11, 101))
+        self.assertEqual(self.bridge.companion_context()["objective"], context["objective"])
 
     def test_restart_preserves_subscription_and_pending_delivery(self):
         self.bridge.subscribe(self.params)

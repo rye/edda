@@ -56,6 +56,21 @@ issue only when authorized. If the next action or evidence is unclear, keep it
 in the review list instead of filing it. Keep private inputs and credentials
 out of issues; don't assume filing authorizes an import or rollout.
 
+### Keep related work current
+
+- When a change alters another issue's scope, status, acceptance criteria, or
+  blocker, update that issue with what changed and what's left. Link the evidence;
+  skip routine progress comments. Use GitHub's **Blocked by** and **Blocking**
+  links for real prerequisites. Update the existing Project item, if there is
+  one, instead of tracking the same status in two places.
+- On PRs targeting the default branch, use `Closes #123` only when merging the
+  PR will satisfy the whole issue. For partial work, use `Part of #123`, say
+  what's left, and leave the issue open. If an operator step remains, say so.
+- During review, check each closing link against the issue's acceptance criteria
+  and the latest PR evidence. Downgrade incomplete closing links to plain
+  references before merge. After merge, verify the intended issues closed and
+  update affected dependencies or Project status as needed.
+
 ## Formatting
 
 - Use tabs for code indentation. Preserve syntactically required whitespace and

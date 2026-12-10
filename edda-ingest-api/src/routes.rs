@@ -95,6 +95,20 @@ pub(crate) async fn opportunities(
 	Ok(Json(app.opportunities().await?))
 }
 
+async fn reader_ready(
+	State(app): State<App>,
+	headers: HeaderMap,
+) -> Result<impl axum::response::IntoResponse, HttpError> {
+	if !authorized(&headers, &app.credentials.reader) {
+		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+	}
+	app.ready().await?;
+	Ok((
+		StatusCode::NO_CONTENT,
+		[(axum::http::header::CACHE_CONTROL, "no-store")],
+	))
+}
+
 pub(crate) async fn ready(State(app): State<App>) -> std::result::Result<Json<Value>, HttpError> {
 	Ok(Json(app.ready().await?))
 }
@@ -212,6 +226,7 @@ pub(crate) fn router(app: App) -> Router {
 			get(|| async { Json(json!({"status":"ok"})) }),
 		)
 		.route("/health/ready", get(ready))
+		.route("/health/reader", axum::routing::head(reader_ready))
 		.merge(http_boundary::upload_router(&app))
 		.route("/v1/commander/context", get(context))
 		.route("/v1/commander/construction", get(construction))

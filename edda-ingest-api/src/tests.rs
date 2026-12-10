@@ -181,6 +181,38 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
 		shutdown,
 	};
 	let router = router(app.clone());
+	for (token, expected) in [
+		(None, StatusCode::UNAUTHORIZED),
+		(
+			Some("synthetic-collector-audience-token"),
+			StatusCode::UNAUTHORIZED,
+		),
+		(
+			Some("synthetic-interest-audience-token"),
+			StatusCode::UNAUTHORIZED,
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			StatusCode::NO_CONTENT,
+		),
+	] {
+		let mut request = Request::head("/health/reader");
+		if let Some(token) = token {
+			request = request.header("authorization", format!("Bearer {token}"));
+		}
+		let response = router
+			.clone()
+			.oneshot(request.body(Body::empty()).unwrap())
+			.await
+			.unwrap();
+		assert_eq!(response.status(), expected);
+		assert!(
+			axum::body::to_bytes(response.into_body(), 0)
+				.await
+				.unwrap()
+				.is_empty()
+		);
+	}
 	let payload = serde_json::to_vec(&batch(vec![rec(
 		1,
 		r#"{"event":"Location","StarPos":[1,2,3],"SystemAddress":42}"#,

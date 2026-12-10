@@ -18,14 +18,12 @@ sections are the full contract, not a claim of completed deployment.
 ```text
 edda/
   Cargo.toml
-  crates/
-    edda-domain/  edda-catalog/  edda-sources/  edda-prepared-source/
-    edda-ingestion/  edda-cache/  edda-journal-protocol/
-    edda-journal-archive/  edda-commander-state/  edda-commander/
-    edda-search/  edda-pg-session/  edda-http/  edda-runtime/
-  apps/
-    edda-importer/  edda-cache-controller/  edda-collector/
-    edda-ingest-api/  edda-mcp-server/
+  edda-domain/  edda-catalog/  edda-sources/  edda-prepared-source/
+  edda-ingestion/  edda-cache/  edda-journal-protocol/
+  edda-journal-archive/  edda-commander-state/  edda-commander/
+  edda-search/  edda-pg-session/  edda-http/  edda-runtime/
+  edda-importer/  edda-cache-controller/  edda-collector/
+  edda-ingest-api/  edda-mcp-server/
   migrations/
   fixtures/
   specs/<component>/SPEC.md

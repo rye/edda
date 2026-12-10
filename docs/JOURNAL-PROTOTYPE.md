@@ -128,7 +128,7 @@ The audience process proof additionally checks required/distinct files, all
 endpoint denials, isolated legacy-sharing behavior and restart durability. Direct
 router tests verify the same capability matrix.
 
-Synthetic integration is validated on the macOS development host. The collector has also compiled and run on Windows, and a live Windows-to-Mac LAN upload has delivered real journal records with no reported transport gaps. Full-history catch-up, Windows crash/power-loss durability and broader real-event reducer coverage still require validation. The filesystem server is intentionally an initial sample-scale implementation: legacy per-record files plus new durable batch files and in-memory receipt indexes; the collector commits bounded capture snapshots. Neither is yet a throughput claim for very large journal histories. See the [collector](../apps/edda-collector/README.md) and [server](../apps/edda-ingest-api/README.md) limitations.
+Synthetic integration is validated on the macOS development host. The collector has also compiled and run on Windows, and a live Windows-to-Mac LAN upload has delivered real journal records with no reported transport gaps. Full-history catch-up, Windows crash/power-loss durability and broader real-event reducer coverage still require validation. The filesystem server is intentionally an initial sample-scale implementation: legacy per-record files plus new durable batch files and in-memory receipt indexes; the collector commits bounded capture snapshots. Neither is yet a throughput claim for very large journal histories. See the [collector](../edda-collector/README.md) and [server](../edda-ingest-api/README.md) limitations.
 
 ## Next slice
 

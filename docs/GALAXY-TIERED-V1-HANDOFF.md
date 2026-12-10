@@ -88,10 +88,10 @@ ceiling. Do not adopt 32 GB as an approved value.
 3. Existing components and evidence
 
 Inspect:
-- apps/edda-galaxy-sync/{src/main.rs,src/parser.rs,src/chunks.rs}
-- crates/edda-galaxy/src/chunks.rs
-- crates/edda-galaxy/src/{lib.rs,migration.rs}
-- crates/edda-galaxy/README.md
+- edda-galaxy-sync/{src/main.rs,src/parser.rs,src/chunks.rs}
+- edda-galaxy/src/chunks.rs
+- edda-galaxy/src/{lib.rs,migration.rs}
+- edda-galaxy/README.md
 - docs/{GALAXY-SYNC,GALAXY-STATE-PLAN,GALAXY-QUERY,COMPANION-FILES}.md
 - Existing galaxy migrations, query SQL, API/MCP entry points, companion
   market history, backup/restore behavior, and disposable PostgreSQL fixtures.

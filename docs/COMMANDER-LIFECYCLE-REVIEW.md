@@ -1,6 +1,6 @@
 # Independent checkpoint lifecycle review
 
-`crates/edda-runtime/tests/commander_lifecycle_review.rs` uses owned PostgreSQL
+`edda-runtime/tests/commander_lifecycle_review.rs` uses owned PostgreSQL
 and synthetic private raw archives. It performs no live migration, service
 restart or credential action. All seven Unix-only cases are opt-in:
 

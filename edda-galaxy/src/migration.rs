@@ -1,0 +1,226 @@
+use super::*;
+pub async fn migrate(db: &mut PgConnection) -> Result<()> {
+	let mut tx = db.begin().await?;
+	// Serializes concurrent first-time schema installation without global locks.
+	sqlx::query("SELECT pg_advisory_xact_lock(3671360036)")
+		.execute(&mut *tx)
+		.await?;
+	let previous_path: String = sqlx::query_scalar("SELECT current_setting('search_path')")
+		.fetch_one(&mut *tx)
+		.await?;
+	sqlx::query("SELECT set_config('search_path','pg_catalog,public',true)")
+		.execute(&mut *tx)
+		.await?;
+	let sql = include_str!("../../migrations/0036_galaxy_state.sql");
+	let digest = format!("{:x}", Sha256::digest(sql.as_bytes()));
+	let installed: bool =
+		sqlx::query_scalar("SELECT to_regclass('edda_galaxy.migration') IS NOT NULL")
+			.fetch_one(&mut *tx)
+			.await?;
+	let schema_exists: bool =
+		sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='edda_galaxy')")
+			.fetch_one(&mut *tx)
+			.await?;
+	ensure!(
+		!schema_exists || installed,
+		"untracked galaxy schema; refusing to adopt existing objects"
+	);
+	if installed {
+		check(&mut tx).await?;
+	}
+	if !installed {
+		sqlx::raw_sql(sql).execute(&mut *tx).await?;
+		let shape = schema_shape(&mut tx).await?;
+		sqlx::query("INSERT INTO edda_galaxy.migration(version,checksum,shape) VALUES(36,$1,$2) ON CONFLICT DO NOTHING").bind(digest).bind(shape).execute(&mut *tx).await?;
+	}
+
+	sqlx::query("SELECT set_config('search_path',$1,true)")
+		.bind(previous_path)
+		.execute(&mut *tx)
+		.await?;
+	tx.commit().await?;
+	Ok(())
+}
+async fn schema_shape(db: &mut PgConnection) -> Result<Value> {
+	Ok(sqlx::query_scalar(include_str!("shape.sql"))
+		.fetch_one(db)
+		.await?)
+}
+struct OnlineMigration {
+	version: i32,
+	sql: &'static str,
+	index: &'static str,
+	definition: &'static str,
+}
+const ONLINE: &[OnlineMigration] = &[
+	OnlineMigration {
+		version: 37,
+		sql: include_str!("../../migrations/0037_galaxy_commodity_keys.sql"),
+		index: "galaxy_station_commodity_keys",
+		definition: "CREATE INDEX galaxy_station_commodity_keys ON edda_galaxy.entity USING gin (jsonb_path_query_array(data, '$.\"market\".\"commodities\"?(@.type() == \"object\").keyvalue().\"key\"'::jsonpath)) WHERE ((world = 'live'::text) AND (kind = 'station'::text))",
+	},
+	OnlineMigration {
+		version: 38,
+		sql: include_str!("../../migrations/0038_galaxy_station_address.sql"),
+		index: "galaxy_station_address",
+		definition: "CREATE INDEX galaxy_station_address ON edda_galaxy.entity USING btree ((((data -> 'position'::text) ->> 'systemAddress'::text))) WHERE ((world = 'live'::text) AND (kind = 'station'::text))",
+	},
+];
+fn checksum(sql: &str) -> String {
+	format!("{:x}", Sha256::digest(sql.as_bytes()))
+}
+fn without_online_index(mut shape: Value, migration: &OnlineMigration) -> Result<Value> {
+	let indexes = shape["indexes"]
+		.as_array_mut()
+		.context("invalid schema shape")?;
+	if let Some(i) = indexes.iter().position(|v| v[0] == migration.index) {
+		ensure!(
+			indexes[i][1] == migration.definition,
+			"galaxy schema drift: unexpected online index"
+		);
+		indexes.remove(i);
+	}
+	Ok(shape)
+}
+pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
+	let rows =
+		sqlx::query("SELECT version,checksum,shape FROM edda_galaxy.migration ORDER BY version")
+			.fetch_all(&mut *db)
+			.await?;
+	ensure!(
+		rows.first().is_some_and(|r| r.get::<i32, _>(0) == 36),
+		"untracked galaxy migration; refusing to adopt existing objects"
+	);
+	ensure!(rows.len() <= ONLINE.len() + 1, "unknown galaxy migration");
+	ensure!(
+		rows[0].get::<String, _>(1)
+			== checksum(include_str!("../../migrations/0036_galaxy_state.sql")),
+		"galaxy migration checksum drift"
+	);
+	let mut tracked: Value = rows[0].get(2);
+	let mut pending = None;
+	for (offset, row) in rows.iter().skip(1).enumerate() {
+		let migration = &ONLINE[offset];
+		ensure!(
+			row.get::<i32, _>(0) == migration.version,
+			"unknown galaxy migration"
+		);
+		ensure!(
+			row.get::<String, _>(1) == checksum(migration.sql),
+			"galaxy migration checksum drift"
+		);
+		let next: Value = row.get(2);
+		if let Some(base) = next.get("pending") {
+			ensure!(
+				offset + 2 == rows.len() && next == json!({"pending": tracked}),
+				"galaxy schema drift: invalid pending history"
+			);
+			ensure!(*base == tracked, "galaxy schema drift");
+			pending = Some(migration);
+		} else {
+			ensure!(
+				next != tracked && without_online_index(next.clone(), migration)? == tracked,
+				"galaxy schema drift: invalid migration history"
+			);
+			tracked = next;
+		}
+	}
+	let shape = schema_shape(db).await?;
+	let audited = if let Some(migration) = pending {
+		without_online_index(shape, migration)?
+	} else {
+		shape
+	};
+	ensure!(audited == tracked, "galaxy schema drift");
+	// Only the exact target owned by the latest committed pending intent may be
+	// INVALID. Older indexes must remain ready, valid and live throughout recovery.
+	let invalid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND ($1::text IS NULL OR c.relname <> $1) AND NOT (i.indisvalid AND i.indisready AND i.indislive))")
+		.bind(pending.map(|m| m.index)).fetch_one(db).await?;
+	ensure!(!invalid, "galaxy schema drift: invalid baseline index");
+	Ok(())
+}
+
+/// Explicit online upgrade, on a dedicated autocommit connection (not a pool
+/// transaction). Uses a session lock and restores session settings on errors.
+/// Cancellation requires discarding the connection; persisted pending intent
+/// allows a subsequent invocation to recover its own incomplete index.
+pub async fn migrate_online(db: &mut PgConnection) -> Result<()> {
+	edda_pg_session::ensure_idle_connection(db).await?;
+	let settings: (String,String,String) = sqlx::query_as("SELECT current_setting('lock_timeout'),current_setting('statement_timeout'),current_setting('search_path')").fetch_one(&mut *db).await?;
+	let mut locked = false;
+	let result = async {
+		sqlx::query("SELECT set_config('lock_timeout','2s',false),set_config('statement_timeout','30min',false),set_config('search_path','pg_catalog,public',false)").execute(&mut *db).await?;
+		// Bounded acquisition: never queue behind another online migrator.
+		locked = sqlx::query_scalar("SELECT pg_try_advisory_lock(3671360036)")
+			.fetch_one(&mut *db).await?;
+		ensure!(locked, "another galaxy migration is running");
+		migrate(db).await?;
+		upgrade(db).await
+	}.await;
+	let unlock = if locked {
+		sqlx::query("SELECT pg_advisory_unlock(3671360036)")
+			.execute(&mut *db)
+			.await
+			.map(|_| ())
+	} else {
+		Ok(())
+	};
+	let restore = sqlx::query("SELECT set_config('lock_timeout',$1,false),set_config('statement_timeout',$2,false),set_config('search_path',$3,false)").bind(settings.0).bind(settings.1).bind(settings.2).execute(&mut *db).await;
+	result?;
+	unlock?;
+	restore?;
+	Ok(())
+}
+async fn upgrade(db: &mut PgConnection) -> Result<()> {
+	for migration in ONLINE {
+		upgrade_step(db, migration).await?;
+	}
+	Ok(())
+}
+async fn upgrade_step(db: &mut PgConnection, migration: &OnlineMigration) -> Result<()> {
+	// Audit before recording intent, so no arbitrary pre-existing object is adopted.
+	check(db).await?;
+	let tracked: Option<Value> =
+		sqlx::query_scalar("SELECT shape FROM edda_galaxy.migration WHERE version=$1")
+			.bind(migration.version)
+			.fetch_optional(&mut *db)
+			.await?;
+	if tracked.as_ref().is_some_and(|v| v.get("pending").is_none()) {
+		return Ok(());
+	}
+	if tracked.is_none() {
+		let base = schema_shape(db).await?;
+		sqlx::query("INSERT INTO edda_galaxy.migration(version,checksum,shape) VALUES($1,$2,$3)")
+			.bind(migration.version)
+			.bind(checksum(migration.sql))
+			.bind(json!({"pending":base}))
+			.execute(&mut *db)
+			.await?;
+	}
+	let qualified = format!("edda_galaxy.{}", migration.index);
+	let state: Option<bool> = sqlx::query_scalar("SELECT i.indisvalid AND i.indisready AND i.indislive FROM pg_index i WHERE i.indexrelid=to_regclass($1)")
+		.bind(&qualified).fetch_optional(&mut *db).await?;
+	if state == Some(false) {
+		// check() validated committed intent, canonical definition and older indexes.
+		sqlx::query(&format!("DROP INDEX CONCURRENTLY {qualified}"))
+			.execute(&mut *db)
+			.await?;
+	}
+	if state != Some(true) {
+		sqlx::raw_sql(migration.sql).execute(&mut *db).await?;
+	}
+	check(db).await?;
+	let shape = schema_shape(db).await?;
+	ensure!(
+		shape["indexes"].as_array().is_some_and(|a| a
+			.iter()
+			.any(|v| v[0] == migration.index && v[1] == migration.definition)),
+		"missing online index"
+	);
+	sqlx::query("UPDATE edda_galaxy.migration SET shape=$1 WHERE version=$2")
+		.bind(shape)
+		.bind(migration.version)
+		.execute(&mut *db)
+		.await?;
+	check(db).await
+}

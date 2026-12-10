@@ -14,7 +14,7 @@ cargo test -p edda-ingest-api --test sql_process -- --ignored
 
 ## HTTP process contract
 
-`apps/edda-ingest-api/tests/sql_process.rs` verifies:
+`edda-ingest-api/tests/sql_process.rs` verifies:
 
 | Case | Observed boundary |
 | --- | --- |
@@ -31,7 +31,7 @@ every kernel-buffer or slow-network queue overflow.
 
 ## Independent receipt authority review
 
-`crates/edda-runtime/tests/commander_online_review.rs` uses actual restricted
+`edda-runtime/tests/commander_online_review.rs` uses actual restricted
 writer sessions and verifies exact committed-retry metadata, refusal of offline
 generation activation after online binding, sparse extents across unsigned
 sequence boundaries, metadata-only durable intents and validation rollback,
@@ -47,6 +47,6 @@ regressions rather than recorded pre-fix runtime failures.
 
 The owner separately tests crash exits at durable receipt stages, unfinished
 scratch retention, physical root/lock identity and writer-session takeover
-fences in `crates/edda-runtime/tests/commander_online.rs`. This document does not
+fences in `edda-runtime/tests/commander_online.rs`. This document does not
 extend those checks into Windows, power-loss/filesystem durability, an automatic
 live authority handover, a cross-host rebind, or automatic speech delivery.

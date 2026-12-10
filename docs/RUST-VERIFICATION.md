@@ -68,22 +68,22 @@ privileges; they accept no caller-selected database/archive destination.
 
 | Retired workflow assertion | Rust evidence |
 |---|---|
-| Repeat private migration, mixed legacy/batch archives, contiguous checkpoint stops at a gap, retry inserts zero and verifies old prefix | [Private projection test](../crates/edda-private-journal/tests/projection.rs), using the actual `edda-journal-projector` CLI |
+| Repeat private migration, mixed legacy/batch archives, contiguous checkpoint stops at a gap, retry inserts zero and verifies old prefix | [Private projection test](../edda-private-journal/tests/projection.rs), using the actual `edda-journal-projector` CLI |
 | Arrival of the missing record unlocks buffered later records; source files remain byte-identical | Private projection test compares SQL fact/cursor counts and hashes of enrolled raw archive files |
 | Unsigned address and inventory-delta payload are preserved | Private projection test queries PostgreSQL JSON fields, including `18446744073709551615`; every original raw line is compared to `BYTEA` |
 | Below-cursor source rewrite fails without changing prior facts/cursor | Private projection test replaces/restores an actual legacy fixture file and runs a new projector process |
 | Malformed JSON, CRLF, escaped NUL, literal NUL and enormous numeric JSON literal remain lossless | Private projection test checks exact raw bytes, null text convenience fields only for literal NUL, malformed disposition and preserved PostgreSQL JSON text |
-| Follow/restart and exactly-once raw delta | Private projection test runs the actual follow process; [commander/catalog test](../apps/edda-mcp-server/tests/commander_catalog.rs) also follows a movement batch durably written by the actual ingestion API, then verifies repeat projection |
+| Follow/restart and exactly-once raw delta | Private projection test runs the actual follow process; [commander/catalog test](../edda-mcp-server/tests/commander_catalog.rs) also follows a movement batch durably written by the actual ingestion API, then verifies repeat projection |
 | CLI status uses the contiguous checkpoint; duplicate event IDs are scoped to collector/stream | Private projection test invokes CLI status and mirrors the same event into a distinct stream |
 | Invalid digest rejects the source before any new fact; SQL failure on a later row rolls back all rows in that batch and its checkpoint | Private projection test injects an invalid record and a disposable SQL CHECK constraint, then verifies retry after removing each fault |
 | Actual API-centered catalog CLI and MCP queries honor old confirmed position, ignore planned jump, preserve source versus receipt ages and return partial provenance | Commander/catalog test starts the actual API with independent collector/reader files and calls both real catalog CLI and MCP binaries |
 | Confirmed movement changes the center/empty reason without creating public identities from private coordinates | Commander/catalog test posts through the transport credential, waits for raw mirror follow, checks both query paths and unchanged public count/generation |
 | Healthy API without location refuses implicit query; explicit public coordinates still work, including with private API stopped | Commander/catalog test starts a separate empty archive and tests missing center, explicit center and offline private API |
-| Actual MCP discovery, case normalization, percentage/distance/provenance, malformed bounds/SQL-like keys/foreign commander fields | Commander/catalog test uses actual MCP JSON-RPC calls; [query test](../apps/edda-mcp-server/tests/search_query.rs) adds filter/cursor schema and generation checks |
-| Restricted reader cannot turn off a read-only convention and write; owner credentials fail; private mirror is inaccessible | Commander/catalog test uses an actual restricted login and negative writes/private reads/owner MCP calls; [reader-scope test](../apps/edda-mcp-server/tests/reader_scope.rs) adds dormant column-grant cases |
+| Actual MCP discovery, case normalization, percentage/distance/provenance, malformed bounds/SQL-like keys/foreign commander fields | Commander/catalog test uses actual MCP JSON-RPC calls; [query test](../edda-mcp-server/tests/search_query.rs) adds filter/cursor schema and generation checks |
+| Restricted reader cannot turn off a read-only convention and write; owner credentials fail; private mirror is inaccessible | Commander/catalog test uses an actual restricted login and negative writes/private reads/owner MCP calls; [reader-scope test](../edda-mcp-server/tests/reader_scope.rs) adds dormant column-grant cases |
 | Private or unrelated fields from even an authenticated API never enter MCP output/errors; source and receipt ages stay separate | Commander/catalog test includes an adversarial synthetic HTTP response with extra private chat, a target and moving/missing confirmed coordinates |
-| Unconfigured catalog is visibly unavailable while private context remains usable; absent demand service does not imply hydration | Commander/catalog test plus [hydration protocol proof](../apps/edda-mcp-server/tests/hydration.rs) for controller rejection/outage/timeout/cancellation |
-| Public selection labels/geometry stay private | Commander/catalog test loads a manifest containing synthetic private selection metadata and checks the public result; [manifest privacy test](../crates/edda-catalog/tests/manifest_privacy.rs) verifies the SQL whitelist/CHECK and legacy redaction |
+| Unconfigured catalog is visibly unavailable while private context remains usable; absent demand service does not imply hydration | Commander/catalog test plus [hydration protocol proof](../edda-mcp-server/tests/hydration.rs) for controller rejection/outage/timeout/cancellation |
+| Public selection labels/geometry stay private | Commander/catalog test loads a manifest containing synthetic private selection metadata and checks the public result; [manifest privacy test](../edda-catalog/tests/manifest_privacy.rs) verifies the SQL whitelist/CHECK and legacy redaction |
 
 The old material script asserted a universal read-only tool hint. That assertion
 is deliberately replaced by `readOnlyHint=false` for search, matching the now
@@ -93,7 +93,7 @@ obsolete hint would contradict the current MCP contract.
 
 ## MCP protocol and live-workflow parity
 
-The default-running [bridge protocol proof](../apps/edda-mcp-server/tests/bridge_protocol.rs)
+The default-running [bridge protocol proof](../edda-mcp-server/tests/bridge_protocol.rs)
 replaces the broad synthetic Python bridge harness. It starts a generated
 loopback HTTP/SSE fixture and the real MCP subprocess. It needs no database,
 live credential or running ingestion service.
@@ -110,7 +110,7 @@ live credential or running ingestion service.
 | Honest no-event deadline and lag report | One-second bounded wait returns `deadline` under three seconds; lag returns dropped 3 and `lagged` |
 | Invalid event filters/bounds/unknown fields and unsupported tools fail | Wire requests are rejected; invalid waits cause no private HTTP request |
 | Redirect, HTTP body, SSE frame and compact-result limits | Additional actual-server tests reject redirected credential forwarding, known/unknown-length JSON over 1 MiB, malformed/missing ready, frames over 1 MiB and compact results over 256 KiB |
-| Former `--live` initialize/discover/context/one wait workflow | [Rust example](../apps/edda-mcp-server/examples/check_bridge.rs), using the same [bounded client/summary](../apps/edda-mcp-server/tests/support/bridge_check.rs); its synthetic workflow test verifies exactly one context GET plus one event GET, no writes or extra calls |
+| Former `--live` initialize/discover/context/one wait workflow | [Rust example](../edda-mcp-server/examples/check_bridge.rs), using the same [bounded client/summary](../edda-mcp-server/tests/support/bridge_check.rs); its synthetic workflow test verifies exactly one context GET plus one event GET, no writes or extra calls |
 
 The client deliberately speaks newline-delimited JSON-RPC rather than adding a
 second SDK dependency. The server continues to use the pinned local rmcp server
@@ -191,7 +191,7 @@ cargo test -p edda-catalog-cli --test sample_proof -- --include-ignored
 This target has two isolated PostgreSQL tests and one ordinary synthetic input
 test. It never selects a live database, loads the operator's existing extract or
 contacts a source provider. No Python, `psql` subprocess or regex copy of production
-SQL is needed. [Sample proof](../apps/edda-catalog-cli/tests/sample_proof.rs) records
+SQL is needed. [Sample proof](../edda-catalog-cli/tests/sample_proof.rs) records
 the exact assertions before retirement of `check-catalog-sample.py`:
 
 | Former catalog assertion/workflow | Rust evidence |
@@ -203,11 +203,11 @@ the exact assertions before retirement of `check-catalog-sample.py`:
 | Checksum-valid conflicting body ID64 fails, committed counts and previous query results unchanged | Generated second manifest/payload binds existing body identity to a conflicting unsigned address; exact `body address conflict` failure and prior results verified |
 | Positive/negative 150 ly boundary, 150.0001 outside point, cube corner outside exact sphere, false/unknown landability and unsigned maximum system identity | Second isolated database imports valid projection/coverage fixtures; actual production CLI query returns exactly the two 150 ly boundary bodies, including `18446744073709551615` |
 | Read-only transaction rejects deletion and leaves counts unchanged | Negative DELETE occurs only inside a disposable database READ ONLY transaction, then rollback; no such write is attempted in live-public mode |
-| Preserve public result/EXPLAIN artifact and print candidate metadata | Shared [public sample helper](../apps/edda-catalog-cli/tests/support/sample_check.rs) and [explicit Rust example](../apps/edda-catalog-cli/examples/check_sample.rs); synthetic proof verifies artifact round-trip and refusal to overwrite an existing file |
+| Preserve public result/EXPLAIN artifact and print candidate metadata | Shared [public sample helper](../edda-catalog-cli/tests/support/sample_check.rs) and [explicit Rust example](../edda-catalog-cli/examples/check_sample.rs); synthetic proof verifies artifact round-trip and refusal to overwrite an existing file |
 | Useful proof against already prepared public data | Explicit `--live-public` example reads a chosen existing catalog through a required restricted reader; source comparison and query run without migrate/load/seed/DELETE/source download |
 
-[Material query acceptance](../crates/edda-search/tests/material_query.rs) adds
-filter/pagination/tie and generation fencing. [Spatial plan acceptance](../crates/edda-search/tests/spatial_plan.rs)
+[Material query acceptance](../edda-search/tests/material_query.rs) adds
+filter/pagination/tie and generation fencing. [Spatial plan acceptance](../edda-search/tests/spatial_plan.rs)
 measures selective dense/sparse fixtures with natural plans. The earlier
 `real_public_catalog_material_protocol` MCP proof remains separate saved public
 evidence; it was not invoked by this migration. Existing historical artifacts

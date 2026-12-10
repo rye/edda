@@ -1,0 +1,22 @@
+# Paths relative to this file. Keep the existing archive and collector token.
+bind = "0.0.0.0:8733"
+data_dir = "../.edda/server"
+token_file = "../.edda/collector.token"
+reader_token_file = "../.edda/reader.token"
+collector_id = "game-pc"
+# Optional direct TLS; configure matching trusted hostname on Gaspra:
+# tls_cert_file = "../.edda/server-cert.pem"
+# tls_key_file = "../.edda/server-key.pem"
+
+# Optional independently provisioned public galaxy reader (no automatic migrations):
+# galaxy_database = "edda"
+# galaxy_user = "edda_galaxy_reader"
+
+# Optional read-only dashboard inspection of an existing galaxy-sync worker queue:
+# dashboard_sync_dir = "../.edda/galaxy-sync"
+
+# Private local dashboard: trust devices on this network and connect without a token.
+# dashboard_trusted_devices = true
+# Independent database storage monitor / maintenance login (existing role; no grants created):
+# dashboard_database = "edda-dev"
+# dashboard_maintenance_user = "your_existing_postgres_operator"

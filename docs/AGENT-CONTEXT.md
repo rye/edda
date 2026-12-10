@@ -20,7 +20,7 @@ ignored `.edda/plans/`.
 | Colony build order, links, outfitting, self-supply | [colonisation mechanics](COLONISATION.md), [planning skill](../.agents/skills/edda-colonisation/SKILL.md); personal state in ignored `.edda/plans/` | Research plus Edda observations; no exact production simulator |
 | Local PvE, rings and colony security | [bounty hunting](BOUNTY-HUNTING.md), [HIP 76875 objectives](plans/HIP-76875.md) | Distinguish observed RES, system security and market-link effects |
 | System/body/material catalog | [catalog sample](CATALOG-SAMPLE.md), [material queries](MATERIAL-QUERY.md), [body reconciliation](BODY-RECONCILIATION.md) | `edda-catalog`, `edda-search`, `edda-sources` |
-| Full dumps, EDDN, spool/replay | [galaxy sync](GALAXY-SYNC.md), [galaxy crate](../crates/edda-galaxy/README.md) | `edda-galaxy-sync`, `edda-galaxy` |
+| Full dumps, EDDN, spool/replay | [galaxy sync](GALAXY-SYNC.md), [galaxy crate](../edda-galaxy/README.md) | `edda-galaxy-sync`, `edda-galaxy` |
 | Bounded prepared imports/hydration | [source contract](SOURCE-CONTRACT.md), [prepared format](PREPARED-SOURCE-FORMAT.md), [BroadScan](BROAD-SCAN.md), [cache](CACHE-CONTROLLER.md) | `edda-importer`, `edda-ingestion`, `edda-cache` |
 | API/MCP behavior and authorization | [MCP bridge](MCP-BRIDGE.md), [reader scope](READER-SCOPE.md), [crate boundaries](CRATE-BOUNDARIES.md) | `edda-ingest-api`, `edda-mcp-server` |
 
@@ -41,8 +41,8 @@ query does not join the private `Market.json` history in this checkout.
 `tiered-galaxy-v1-integrate` code is now in this checkout. Continue work here.
 Consult [the acceptance register](GALAXY-TIERED-V1.md),
 [operator preparation](GALAXY-TIERED-V1-OPERATIONS.md) and the local
-[contract](../crates/edda-galaxy-contract/CONTRACT.md) and
-[source mappings](../crates/edda-galaxy-contract/SOURCE-MAPPINGS.md).
+[contract](../edda-galaxy-contract/CONTRACT.md) and
+[source mappings](../edda-galaxy-contract/SOURCE-MAPPINGS.md).
 Code integration does not install schemas, load data or change the running
 service. Legacy storage remains the default; tiered migration and reader selection
 are explicit operations. Do not recreate an implementation worktree or use the

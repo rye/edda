@@ -47,7 +47,7 @@ database whose CONNECT grants remain closed. [HTTP bearer overlap](HTTP-CREDENTI
 workflow. Database-password rotation, collector handover and production
 activation remain separate contracts.
 
-The [owned real-login tests](../crates/edda-runtime/tests/commander_enrollment.rs)
+The [owned real-login tests](../edda-runtime/tests/commander_enrollment.rs)
 cover all three scopes, idempotence, NULL password storage, unchanged database
 ACL/profile, atomic refusals, and caller transaction integrity. The actual
 [SQL HTTP process proof](COMMANDER-HTTP-ACCEPTANCE.md) now uses this enrollment

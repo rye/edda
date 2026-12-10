@@ -56,7 +56,7 @@ API configuration setting before the operator's restart:
 
 ```toml
 # Relative to the API configuration file; use your existing sync root.
-dashboard_sync_dir = "../../.edda/galaxy-sync"
+dashboard_sync_dir = "../.edda/galaxy-sync"
 ```
 
 The equivalent CLI flag is `--dashboard-sync-dir /absolute/path/to/galaxy-sync`.

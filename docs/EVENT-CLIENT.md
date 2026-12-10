@@ -58,4 +58,4 @@ exploration-state cancellation. It verifies graceful server shutdown with an
 active SSE client and waits for the new live watermark before testing reconnect.
 The signal-based process proof runs on Unix; Windows crash acceptance remains
 separate. See the [hub spec](../specs/events/SPEC.md) and
-[client details](../apps/edda-events-client/README.md).
+[client details](../edda-events-client/README.md).

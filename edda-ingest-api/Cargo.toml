@@ -1,0 +1,43 @@
+[package]
+name = "edda-ingest-api"
+default-run = "edda-ingest-api"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+edda-galaxy = { path = "../edda-galaxy" }
+edda-catalog = { path = "../edda-catalog" }
+edda-config = { path = "../edda-config" }
+anyhow.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+axum.workspace = true
+clap.workspace = true
+edda-domain = { path = "../edda-domain" }
+edda-files = { path = "../edda-files" }
+edda-http = { path = "../edda-http" }
+edda-commander = { path = "../edda-commander" }
+edda-journal-archive = { path = "../edda-journal-archive" }
+edda-runtime = { path = "../edda-runtime" }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+sha2.workspace = true
+edda-events = { path = "../edda-events" }
+edda-exploration = { path = "../edda-exploration" }
+edda-journal-protocol.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+reqwest.workspace = true
+getrandom = "0.4"
+libc = "0.2"
+
+[dev-dependencies]
+edda-galaxy-contract = { path = "../edda-galaxy-contract" }
+edda-collector = { path = "../edda-collector" }
+edda-test-support = { path = "../edda-test-support" }
+tower = { version = "0.5", features = ["util"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

@@ -35,6 +35,27 @@
   servers still need the server consent below unless already authorized in the
   current task. Do not treat another conversation's fixture permission as global.
 
+## GitHub issues
+
+Write for a maintainer deciding whether to pick up the work. Use a short title
+that names one concrete change. Put one independently verifiable outcome in
+each issue; keep related steps together if they only make sense as one change.
+
+- **Problem or change:** Say what is missing, wrong, or worth changing, and why
+  it matters. Link the current code, failing check, or decision that supports
+  it. For a bug, state expected and observed behavior.
+- **Approach:** Outline the smallest useful change. Name relevant boundaries,
+  dependencies, or open decisions; mark proposals as proposals.
+- **Acceptance criteria:** List observable results and how to verify them.
+  Say what needs a fixture, real data, or an operator check when it matters.
+
+Before filing, check current code and tests, existing issues (including closed
+ones), and open PRs. Use old plans as leads, not as proof work is still open.
+Don't file completed work, duplicate issues, or vague cleanup. Amend a matching
+issue only when authorized. If the next action or evidence is unclear, keep it
+in the review list instead of filing it. Keep private inputs and credentials
+out of issues; don't assume filing authorizes an import or rollout.
+
 ## Formatting
 
 - Use tabs for code indentation. Preserve syntactically required whitespace and

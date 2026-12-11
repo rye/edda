@@ -51,7 +51,7 @@ impl Bridge {
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		let operation = async {
-			crate::galaxy::validate(&args)?;
+			ensure!(args.is_valid(), "invalid_commodity_query");
 			self.post("/v1/galaxy/find-commodity", &serde_json::to_value(args)?)
 				.await
 		};

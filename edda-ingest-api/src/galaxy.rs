@@ -14,20 +14,6 @@ use sqlx::{
 };
 use std::{path::PathBuf, time::Duration};
 
-fn valid(query: &CommodityQuery) -> bool {
-	!query.commodity.trim().is_empty()
-		&& query.commodity.len() <= 128
-		&& !query.commodity.chars().any(char::is_control)
-		&& query.commodity.bytes().any(|b| b.is_ascii_alphanumeric())
-		&& query.radius_ly.is_finite()
-		&& (0.0..=100_000.0).contains(&query.radius_ly)
-		&& (1..=100).contains(&query.limit)
-		&& query.min_stock <= i64::MAX as u64
-		&& query.max_age_seconds.is_none_or(|n| n <= i64::MAX as u64)
-		&& query
-			.center
-			.is_none_or(|p| p.iter().all(|n| n.is_finite() && n.abs() <= 1e7))
-}
 #[derive(Clone)]
 struct Galaxy {
 	app: App,
@@ -182,7 +168,7 @@ async fn find(
 async fn find_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value>, Error> {
 	let query: CommodityQuery = serde_json::from_slice(&body)
 		.map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_commodity_query"))?;
-	if !valid(&query) {
+	if !query.is_valid() {
 		return Err(error(StatusCode::BAD_REQUEST, "invalid_commodity_query"));
 	}
 	let (center, context) = if let Some(center) = query.center {

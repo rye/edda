@@ -65,6 +65,7 @@ def main():
         if lane == 'process':
             tests('edda-ingest-api', 'credential_audiences', 'ingress', 'journal_process', 'sql_process', 'tls_transport')
             tests('edda-mcp-server', 'bridge_protocol', 'http_transport')
+            tests('edda-reader-client')
             tests('edda-collector', 'outage_recovery', 'rejection_recovery', 'tls_transport')
         else:
             tests('edda-galaxy', 'postgres', 'query_plan', 'online_migration')

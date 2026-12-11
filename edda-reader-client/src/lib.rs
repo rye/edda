@@ -187,6 +187,7 @@ mod tests {
 	}
 
 	#[tokio::test]
+	#[ignore = "opens a loopback listener; run with the process lane or --include-ignored"]
 	async fn client_returns_302_without_following_location() -> anyhow::Result<()> {
 		let listener = TcpListener::bind("127.0.0.1:0").await?;
 		let url = format!("http://{}/original", listener.local_addr()?);

@@ -501,11 +501,12 @@ async fn sql_http_receipts_audiences_and_restart_keep_raw_and_live_boundaries() 
 async fn http_contract() -> Result<()> {
 	let mut f = Fixture::new().await?;
 	f.start().await?;
+	let interest_path = "/internal/v1/commander-interest";
 	for (path, token) in [
 		("/v1/commander/context", TRANSPORT),
 		("/v1/commander/events", INTEREST),
-		("/internal/v1/commander-interest", READER),
-		("/internal/v1/commander-interest", TRANSPORT),
+		(interest_path, READER),
+		(interest_path, TRANSPORT),
 	] {
 		ensure!(
 			f.client
@@ -530,6 +531,14 @@ async fn http_contract() -> Result<()> {
 				== StatusCode::UNAUTHORIZED
 		);
 	}
+	let unlocated = f.get(interest_path, INTEREST).await?;
+	ensure!(
+		unlocated["source_revision"] == 0
+			&& unlocated["confirmed_position"].is_null()
+			&& unlocated["observed_at"].is_null()
+			&& unlocated["received_at_unix"].is_null()
+			&& unlocated["transport_gap"] == false
+	);
 	let mut stream = Sse::connect(&f, "Location,MaterialCollected,ReceiveText").await?;
 	ensure!(stream.next().await?["type"] == "ready");
 	let one = record(
@@ -548,6 +557,8 @@ async fn http_contract() -> Result<()> {
 		"durable extent incorrectly waited for or equaled derived checkpoint"
 	);
 	ensure!(f.wait_through(1).await?["transport_gap"] == true);
+	let gapped = f.get(interest_path, INTEREST).await?;
+	ensure!(gapped["source_revision"] == 1 && gapped["transport_gap"] == true);
 	let event = stream.event(1).await?;
 	ensure!(event["replay"] == false && event["kind"] == "Location");
 	let duplicate = f.post(&batch(vec![one])).await?;
@@ -569,6 +580,11 @@ async fn http_contract() -> Result<()> {
 	let closed = f.post(&batch(vec![two])).await?;
 	ensure!(closed["received_through"] == 3);
 	ensure!(f.wait_through(3).await?["transport_gap"] == false);
+	let healed = f.get(interest_path, INTEREST).await?;
+	ensure!(healed["source_revision"] == 3 && healed["transport_gap"] == false);
+	for field in ["confirmed_position", "observed_at", "received_at_unix"] {
+		ensure!(healed[field] == gapped[field], "gap repair changed {field}");
+	}
 	stream.event(2).await?;
 	stream.event(3).await?;
 	let inventory = f.get("/v1/commander/inventory", READER).await?;
@@ -596,7 +612,7 @@ async fn http_contract() -> Result<()> {
 		stream.event(4).await?["payload"]["Message"] == PRIVATE,
 		"authorized private raw SSE lost payload"
 	);
-	let minimal = f.get("/internal/v1/commander-interest", INTEREST).await?;
+	let minimal = f.get(interest_path, INTEREST).await?;
 	let encoded = serde_json::to_string(&minimal)?;
 	for forbidden in [PRIVATE, "materials", "raw_line", "file_id", "StarSystem"] {
 		ensure!(

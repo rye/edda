@@ -13,6 +13,7 @@ mod failure;
 mod freshness;
 mod galaxy;
 mod http_boundary;
+mod interest_view;
 mod inventory_view;
 mod legacy;
 mod market_history;

@@ -400,6 +400,10 @@ async fn coarse_interest_has_independent_scope_and_replays_confirmed_prefix() {
 	);
 	app.store.lock().unwrap().failed = true;
 	assert_eq!(
+		app.interest().await.unwrap_err().code,
+		"store_restart_required"
+	);
+	assert_eq!(
 		coarse_interest(State(app.clone()), headers.clone())
 			.await
 			.err()
@@ -421,6 +425,153 @@ async fn coarse_interest_has_independent_scope_and_replays_confirmed_prefix() {
 		coarse_interest(State(app), headers).await.err().unwrap().0,
 		StatusCode::UNAUTHORIZED
 	);
+}
+
+#[tokio::test]
+async fn coarse_interest_filesystem_replay_matches_sql_view_rows() {
+	use crate::sql_backend::{InterestRow, interest_from_row};
+
+	let temp = Temp::new();
+	let open = || Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let mut store = open();
+	store.ingest(batch(vec![])).unwrap();
+	let (_sender, shutdown) = tokio::sync::watch::channel(false);
+	let mut app = App {
+		store: Arc::new(Mutex::new(store)).into(),
+		read_slots: store_reads::slots(),
+		freshness: None,
+		credentials: Credentials::new(
+			"synthetic-transport-test-token",
+			"synthetic-main-private-token",
+			None,
+			false,
+		)
+		.unwrap(),
+		commander_id: CommanderId::new("synthetic").unwrap(),
+		collector_id: Arc::new("collector".into()),
+		hub: Hub::new(3),
+		shutdown,
+	};
+	let location = r#"{"event":"Location","StarPos":[1,0,-3],"timestamp":"2000-01-01T00:00:00Z"}"#;
+	let target = r#"{"event":"FSDTarget","StarPos":[9,9,9]}"#;
+	let arrival = r#"{"event":"FSDJump","StarPos":[0,0,0],"timestamp":""}"#;
+	let observed_at = Some("2000-01-01T00:00:00Z");
+	let generation = "a".repeat(64);
+	// The fixtures model the narrow SELECT after each addition to the same journal.
+	for (records, revision, position, observed_at, received_at, gap) in [
+		(vec![], "0", None, None, None, false),
+		(
+			vec![(1, location, 123), (3, target, 124)],
+			"1",
+			Some([1.0, 0.0, -3.0]),
+			observed_at,
+			Some("123"),
+			true,
+		),
+		(
+			vec![(2, target, 125)],
+			"3",
+			Some([1.0, 0.0, -3.0]),
+			observed_at,
+			Some("123"),
+			false,
+		),
+		(
+			vec![(4, arrival, 0)],
+			"4",
+			Some([0.0; 3]),
+			Some(""),
+			Some("0"),
+			false,
+		),
+	] {
+		for (sequence, line, received_at_unix) in records {
+			let path = app.store.lock().unwrap().record_path(sequence);
+			let stored = StoredRecord {
+				record: rec(sequence, line),
+				received_at_unix,
+			};
+			atomic_write_new(&path, &serde_json::to_vec(&stored).unwrap()).unwrap();
+		}
+		drop(app.store);
+		app.store = Arc::new(Mutex::new(open())).into();
+		let mut filesystem = app.interest().await.unwrap();
+		let sql = interest_from_row(
+			Some(InterestRow {
+				commander_id: "synthetic".into(),
+				source_generation: generation.clone(),
+				source_revision: revision.into(),
+				confirmed_position: position.map(Vec::from),
+				observed_at: observed_at.map(str::to_owned),
+				received_at_unix: received_at.map(str::to_owned),
+				transport_gap: gap,
+			}),
+			&app.commander_id,
+		)
+		.unwrap();
+		assert_eq!(filesystem.source_revision.to_string(), revision);
+		assert_eq!(
+			filesystem.confirmed_position,
+			position.map(|[x, y, z]| PositionLy { x, y, z })
+		);
+		assert_eq!(filesystem.observed_at.as_deref(), observed_at);
+		assert_eq!(
+			filesystem.received_at_unix,
+			received_at.map(|value| value.parse().unwrap())
+		);
+		assert_eq!(filesystem.transport_gap, gap);
+		assert_ne!(filesystem.source_generation, sql.source_generation);
+		filesystem
+			.source_generation
+			.clone_from(&sql.source_generation);
+		assert_eq!(filesystem, sql);
+	}
+}
+
+#[test]
+fn coarse_interest_sql_distinguishes_unlocated_unavailable_and_invalid() {
+	use crate::sql_backend::{InterestRow, interest_from_row};
+
+	let commander = CommanderId::new("synthetic").unwrap();
+	let unlocated = || InterestRow {
+		commander_id: "synthetic".into(),
+		source_generation: "a".repeat(64),
+		source_revision: "0".into(),
+		confirmed_position: None,
+		observed_at: None,
+		received_at_unix: None,
+		transport_gap: false,
+	};
+	let interest = interest_from_row(Some(unlocated()), &commander).unwrap();
+	assert_eq!(interest.confirmed_position, None);
+	assert_eq!(interest.source_revision, 0);
+	let missing = interest_from_row(None, &commander).unwrap_err();
+	assert_eq!(missing.code, "commander_interest_unavailable");
+	assert!(matches!(
+		missing.kind,
+		crate::failure::FailureKind::Unavailable
+	));
+	for invalid in [
+		InterestRow {
+			received_at_unix: Some("0".into()),
+			..unlocated()
+		},
+		InterestRow {
+			confirmed_position: Some(vec![]),
+			..unlocated()
+		},
+		InterestRow {
+			commander_id: "other".into(),
+			..unlocated()
+		},
+	] {
+		let invalid = interest_from_row(Some(invalid), &commander).unwrap_err();
+		assert_eq!(invalid.code, "commander_interest_invalid");
+		assert!(matches!(
+			invalid.kind,
+			crate::failure::FailureKind::Unavailable
+		));
+	}
 }
 
 #[tokio::test]

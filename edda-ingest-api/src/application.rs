@@ -2,11 +2,11 @@
 use crate::{
 	Credentials, Store,
 	failure::{Failure, FailureKind, fail},
+	interest_view::InterestProjection,
 	inventory_view, now, private_views, sql_backend, store_reads,
 	work::UploadPermit,
 };
-use edda_domain::CommanderId;
-use edda_domain::{CoarseInterest, PositionLy};
+use edda_domain::{CoarseInterest, CommanderId};
 use edda_events::Hub;
 use edda_exploration::RULE_VERSION;
 use edda_journal_protocol::{BatchReceipt, JournalBatch, MAX_BATCH_RECORDS, SCHEMA_VERSION};
@@ -183,24 +183,16 @@ impl App {
 					.unwrap()
 				)
 			);
-			let value = CoarseInterest {
-				schema_version: 1,
-				commander_id,
+			InterestProjection {
 				source_generation: generation,
 				source_revision: store.projection.processed_through,
-				confirmed_position: location.map(|l| PositionLy {
-					x: l.star_pos_ly[0],
-					y: l.star_pos_ly[1],
-					z: l.star_pos_ly[2],
-				}),
+				confirmed_position: location.map(|l| l.star_pos_ly),
 				observed_at: location.and_then(|l| l.observed_at.clone()),
 				received_at_unix: location.map(|l| l.received_at_unix),
 				transport_gap: store.has_gaps(),
-			};
-			value
-				.validate()
-				.map_err(|_| fail(FailureKind::Unavailable, "interest_projection_unavailable"))?;
-			Ok(value)
+			}
+			.into_interest(commander_id)
+			.map_err(|_| fail(FailureKind::Unavailable, "interest_projection_unavailable"))
 		})
 		.await
 	}

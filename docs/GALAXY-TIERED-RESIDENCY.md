@@ -131,3 +131,46 @@ before using retained legacy data for this workflow. The existing backup
 prototype's frozen schema-41 inventory also needs a compatibility proof before
 it can capture a database with the 0043 relation. The fixture proof does
 not activate a service or replace the legacy baseline.
+
+## Proposal for durable pending system updates
+
+A pending update carries sparse canonical system metadata, bodies and stations.
+It uses the legacy overlay projections at the input boundary and the same
+detail reducer for coalescing and applying deltas. A sparse legacy body or
+station row can carry its identity only in the lookup key. In that case, the
+pending projection records that key as the identity witness using the row's
+stamped provenance. Directory and market updates follow their existing paths.
+
+The marker is the source position in one bound capture stream, such as the
+sequence in an EDDN queue. A retry reuses the position and typed observations.
+Coalescing keeps the greatest included position, even when its observations
+lose on source time. A system delta can cover nonconsecutive positions, so its
+position alone cannot advance the capture ACK or reject a lower-position
+observation. Bind a durable marker to its capture stream and let the worker
+advance its contiguous ACK only over committed outcomes.
+
+Order and grouping equivalence apply to canonical inputs below the reducer
+and encoded size caps. A coalesce that exceeds a cap returns an error and
+leaves both inputs intact. The pending value uses the per-system encoded
+ceiling, including its progress marker.
+
+For the durable step in #21, key a pending table by world and system address
+and give each pending value a revision that changes on every write. Reuse
+the existing capture admission rules. Under the same system serialization as
+residency changes, apply unpacked observations directly through the reducer.
+For packed systems, stage or coalesce the typed delta while leaving the
+envelope packed. On a cap error, retain the pending value and defer the
+incoming source record. Report pending counts, bytes, oldest pending
+position and deferrals. Enforce a total pending storage budget in addition
+to the per-system ceiling.
+
+Read packed details, metadata and pending work in one snapshot and reconcile
+them for the response. Promotion should use the same merge and publish the
+new detail authority and its consumed source marker and pending revision in
+one transaction. Serialize a racing writer with promotion so its delta
+either enters that transaction's input revision or applies to the newly
+published authority. A retry sees the committed revision and its progress
+marker together. Compaction may free only a revision covered by durable
+publication. It must compare the revision before reclaiming the pending
+value, since a concurrent update can add evidence without raising its
+highest source position.

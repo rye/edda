@@ -122,3 +122,50 @@ contribution evidence, source-time and sequence lookup, stable history cursors,
 invalid/unknown data, bounded history, filesystem gap/restart rebuilding, actual
 SQL/HTTP/CLI crash recovery and MCP argument/result preservation. Queries remain
 available from the in-memory view after fixture raw files are made unavailable.
+
+## Suggest a construction haul
+
+Call `GET /v1/commander/construction/haul?market_id=123456&cargo_capacity=128`
+with the private reader credential, or call the read-only MCP tool
+`suggest_construction_haul` with
+`{"market_id":"123456","cargo_capacity":128}`. HTTP responses use
+`Cache-Control: no-store`. Use a decimal-string `market_id`, an exact
+case-insensitive `station_name`, or omit both to use the explicitly docked
+depot. Ambiguous names return alternative market IDs. The haul reads the same
+fenced construction view and returns its existing unavailability errors during
+cache lag or rebuild.
+
+`cargo_capacity` is the commander's stated free space in units, from 1 to 4096.
+The optional `max_market_age_seconds` defaults to 3600 and accepts 60 to 604800.
+Only the commander's retained `Market.json` snapshots are considered. The latest
+snapshot per market is chosen by game time, with ties broken by snapshot ID.
+Snapshots with unknown timestamps sort after dated snapshots. At most 64
+distinct markets are considered, including any excluded depot market in that
+window. `candidates_truncated` indicates whether more distinct markets were
+retained.
+
+Age is measured from the market file's own RFC3339 game timestamp to server
+time. Missing or invalid timestamps and timestamps over 300 seconds ahead yield
+`unknown_age`. Older observations yield `stale` when they exceed the stated
+limit. An unreadable snapshot or an incomplete or malformed `Items` array
+yields `partial`. Capture and receipt times do not establish freshness.
+
+A missing depot report yields `no_report`. A contribution newer than the
+report yields `awaiting_report`. Reported completion or failure yields
+`complete` or `failed`, and a valid report with zero demand yields
+`nothing_remaining`. These outcomes return an empty load.
+
+Eligible supply requires positive integer `Stock` and `BuyPrice` on an
+unambiguous canonical commodity match. Within each market, requirements are
+filled by descending remaining amount, then canonical name. Each line is capped
+by remaining demand, observed stock, and free space before the line. The chosen
+market supplies the most total units, with ties broken by newest game timestamp
+and then smallest numeric market ID. If no market offers matching eligible
+stock, the result is `no_eligible_market`.
+
+The result includes the depot report's original sequence, event ID, timestamp
+and receipt evidence, the selected market's snapshot ID and age, the bounds for
+each load line, and up to 64 market summaries with their eligibility reasons.
+This is advice for one pickup using observed stock, which may have changed.
+The haul performs no route optimization and makes no changes to cargo,
+deliveries, or inventory.

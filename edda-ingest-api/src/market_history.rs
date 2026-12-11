@@ -1,4 +1,5 @@
 //! Private immutable market observations, independent of the public catalog.
+use crate::construction_haul::{MarketEvidence, shortlist};
 use anyhow::{Context, Result, ensure};
 use edda_journal_protocol::{CompanionSnapshot, MAX_BATCH_BYTES};
 use serde::Deserialize;
@@ -80,6 +81,17 @@ pub(crate) fn load(path: &Path) -> Result<Value> {
 		"archived file grew beyond bound"
 	);
 	Ok(serde_json::from_slice(&bytes)?)
+}
+
+pub(crate) fn load_candidate(root: &Path, id: &str) -> Result<Value> {
+	ensure!(valid_id(id), "invalid snapshot id");
+	let mut value = load(&root.join(format!("{id}.json")))?;
+	let snapshot: CompanionSnapshot = serde_json::from_value(value["snapshot"].take())?;
+	ensure!(
+		snapshot.name == "Market.json" && snapshot.sha256 == id && snapshot.valid(),
+		"market snapshot identity mismatch"
+	);
+	Ok(serde_json::from_str(&snapshot.content)?)
 }
 
 impl History {
@@ -213,6 +225,16 @@ impl History {
 		Ok(
 			json!({"snapshots":rows,"total":total,"offset":offset,"has_more":offset.saturating_add(rows.len()) < total,"retention":"immutable_market_snapshots","max_snapshots":MAX_COUNT,"max_bytes":MAX_BYTES,"caveat":"Only observed market files are retained. Original game timestamps, market IDs and station/system labels describe each observation; receipt time does not establish freshness."}),
 		)
+	}
+
+	pub(crate) fn haul_candidates(&self) -> Result<(PathBuf, Vec<MarketEvidence>, bool)> {
+		let observations = self
+			.entries
+			.values()
+			.map(|value| serde_json::from_value(value.clone()))
+			.collect::<serde_json::Result<_>>()?;
+		let (markets, truncated) = shortlist(observations);
+		Ok((self.root.clone(), markets, truncated))
 	}
 
 	pub fn read(&self, id: &str) -> Result<Option<Value>> {

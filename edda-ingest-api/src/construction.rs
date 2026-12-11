@@ -29,14 +29,14 @@ fn label(value: Option<&Value>) -> Option<String> {
             .collect(),
     )
 }
-fn key(value: &str) -> String {
+pub(crate) fn key(value: &str) -> String {
 	value
+		.to_ascii_lowercase()
 		.trim_start_matches('$')
 		.trim_end_matches(';')
 		.trim_end_matches("_name")
 		.chars()
 		.filter(|c| c.is_ascii_alphanumeric())
-		.flat_map(char::to_lowercase)
 		.collect()
 }
 fn clock(value: &str) -> Option<i64> {

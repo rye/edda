@@ -1,5 +1,5 @@
 //! Separate private latest-file authority. Companion data never enters journal reduction.
-use crate::{Credentials, http_boundary};
+use crate::{App, Credentials, construction_haul, http_boundary};
 use axum::{
 	Extension, Json, Router,
 	extract::{DefaultBodyLimit, Path, Query, State},
@@ -25,11 +25,16 @@ struct Files {
 	history: Arc<Mutex<crate::market_history::History>>,
 }
 
-pub(crate) fn router(
-	root: PathBuf,
-	credentials: Credentials,
-	collector: String,
-) -> anyhow::Result<Router> {
+pub(crate) fn router(root: PathBuf, app: App) -> anyhow::Result<Router> {
+	let files = open_files(root, app.credentials.clone(), app.collector_id.to_string())?;
+	let haul = Router::new()
+		.route("/v1/commander/construction/haul", get(suggest_haul))
+		.layer(axum::middleware::map_response(no_store))
+		.with_state((app, files.clone()));
+	Ok(file_routes(files).merge(haul))
+}
+
+fn open_files(root: PathBuf, credentials: Credentials, collector: String) -> anyhow::Result<Files> {
 	fs::create_dir_all(&root)?;
 	#[cfg(unix)]
 	{
@@ -43,23 +48,107 @@ pub(crate) fn router(
 	if root.join("Market.json").exists() {
 		history.capture(&load(&root.join("Market.json"))?)?;
 	}
-	let files = Files {
+	Ok(Files {
 		root: Arc::new(root),
 		lock: Arc::new(Mutex::new(())),
-		credentials: credentials.clone(),
+		credentials,
 		collector: Arc::new(collector),
 		reads: Arc::new(tokio::sync::Semaphore::new(4)),
 		history: Arc::new(Mutex::new(history)),
-	};
-	Ok(http_boundary::protect(
+	})
+}
+
+fn file_routes(files: Files) -> Router {
+	http_boundary::protect(
 		Router::new().route("/v1/collector/files", post(upload)),
-		credentials.collector,
+		files.credentials.collector,
 	)
 	.route("/v1/commander/files/{name}", get(read))
 	.route("/v1/commander/market-snapshots", get(list_markets))
 	.route("/v1/commander/market-snapshots/{id}", get(read_market))
 	.layer(DefaultBodyLimit::max(MAX_BATCH_BYTES))
-	.with_state(files))
+	.with_state(files)
+}
+
+async fn no_store(mut response: axum::response::Response) -> axum::response::Response {
+	response.headers_mut().insert(
+		axum::http::header::CACHE_CONTROL,
+		axum::http::HeaderValue::from_static("no-store"),
+	);
+	response
+}
+
+async fn suggest_haul(
+	State((app, files)): State<(App, Files)>,
+	headers: HeaderMap,
+	Query(query): Query<edda_domain::query::ConstructionHaulQuery>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+	use crate::failure::{FailureKind, fail};
+
+	if !files.credentials.reader.authorizes(&headers)
+		|| files.credentials.collector.authorizes(&headers)
+	{
+		return Err((
+			StatusCode::UNAUTHORIZED,
+			Json(json!({"error":"unauthorized"})),
+		));
+	}
+	query
+		.validate()
+		.map_err(|_| fail(FailureKind::Invalid, "invalid_construction_haul_query"))?;
+	let limits = construction_haul::Limits {
+		cargo_capacity: query.cargo_capacity,
+		max_market_age_seconds: query.max_market_age_seconds.unwrap_or(3600),
+	};
+	let selector = crate::construction::Query {
+		market_id: query.market_id,
+		station_name: query.station_name,
+		..Default::default()
+	};
+	let view = app.construction(selector).await?;
+	let depot = construction_haul::Depot::from_view(view)
+		.map_err(|_| fail(FailureKind::Internal, "construction_report_unavailable"))?;
+	let now = std::time::SystemTime::now().into();
+	if !depot.needs_markets() {
+		return Ok(Json(construction_haul::suggest(
+			&depot,
+			Vec::new(),
+			now,
+			limits,
+			false,
+		)));
+	}
+	let permit = files
+		.reads
+		.clone()
+		.try_acquire_owned()
+		.map_err(|_| fail(FailureKind::Busy, "market_reads_busy"))?;
+	let result = tokio::task::spawn_blocking(move || {
+		let _permit = permit;
+		let (root, markets, truncated) = files
+			.history
+			.lock()
+			.map_err(|_| fail(FailureKind::Unavailable, "market_history_unavailable"))?
+			.haul_candidates()
+			.map_err(|_| fail(FailureKind::Unavailable, "market_history_unavailable"))?;
+		let markets = markets
+			.into_iter()
+			.map(|market| {
+				let body = if depot.needs_body(&market, now, limits) {
+					crate::market_history::load_candidate(&root, &market.snapshot_id).ok()
+				} else {
+					None
+				};
+				depot.market(market, body.as_ref())
+			})
+			.collect();
+		Ok::<_, crate::failure::Failure>(construction_haul::suggest(
+			&depot, markets, now, limits, truncated,
+		))
+	})
+	.await
+	.map_err(|_| fail(FailureKind::Unavailable, "market_history_unavailable"))??;
+	Ok(Json(result))
 }
 
 type Error = (StatusCode, &'static str);
@@ -251,7 +340,8 @@ mod tests {
 			false,
 		)
 		.unwrap();
-		let app = router(root.clone(), credentials.clone(), "gaspra".into()).unwrap();
+		let app =
+			file_routes(open_files(root.clone(), credentials.clone(), "gaspra".into()).unwrap());
 		let mut snapshot = CompanionSnapshot {
 			schema_version: 1,
 			collector_id: "gaspra".into(),
@@ -327,7 +417,8 @@ mod tests {
 				.status(),
 			StatusCode::OK
 		);
-		let restarted = router(root.clone(), credentials, "gaspra".into()).unwrap();
+		let restarted =
+			file_routes(open_files(root.clone(), credentials, "gaspra".into()).unwrap());
 		let response = restarted
 			.oneshot(read("synthetic-reader-audience-token"))
 			.await

@@ -30,6 +30,54 @@ pub struct ConstructionQuery {
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+pub struct ConstructionHaulQuery {
+	/// Exact market ID as a decimal string. Cannot be combined with station_name.
+	pub market_id: Option<String>,
+	/// Exact station label. With neither selector, use only the explicitly docked depot.
+	pub station_name: Option<String>,
+	/// Stated free cargo space in units.
+	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 4096)))]
+	pub cargo_capacity: u64,
+	/// Maximum age of the game's market observation in seconds. Defaults to 3600.
+	#[cfg_attr(feature = "schemars", schemars(range(min = 60, max = 604800)))]
+	pub max_market_age_seconds: Option<u64>,
+}
+
+impl ConstructionHaulQuery {
+	pub fn validate(&self) -> anyhow::Result<()> {
+		use anyhow::ensure;
+		ensure!(
+			(1..=4096).contains(&self.cargo_capacity),
+			"cargo_capacity must be 1..4096"
+		);
+		ensure!(
+			self.max_market_age_seconds
+				.is_none_or(|age| (60..=604800).contains(&age)),
+			"max_market_age_seconds must be 60..604800"
+		);
+		ensure!(
+			self.market_id.is_none() || self.station_name.is_none(),
+			"choose market_id or station_name"
+		);
+		ensure!(
+			self.market_id
+				.as_ref()
+				.is_none_or(|id| id.parse::<u64>().is_ok_and(|v| v.to_string() == *id)),
+			"market_id must be a canonical decimal string"
+		);
+		ensure!(
+			self.station_name
+				.as_ref()
+				.is_none_or(|name| !name.is_empty() && name.len() <= 512),
+			"invalid station name"
+		);
+		Ok(())
+	}
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CommodityQuery {
 	/// Exact market commodity name or symbol. Engineering materials are not commodities.
 	pub commodity: String,
@@ -109,6 +157,45 @@ mod tests {
 		}
 		for invalid in [json!({"market_id": u64::MAX}), json!({"unexpected": true})] {
 			assert!(from_value::<ConstructionQuery>(invalid).is_err());
+		}
+	}
+
+	#[test]
+	fn haul_requires_stated_capacity_and_valid_bounds_and_selectors() {
+		for missing_or_invalid in [
+			json!({}),
+			json!({"cargo_capacity":1.5}),
+			json!({"cargo_capacity":1,"unexpected":true}),
+		] {
+			assert!(serde_json::from_value::<ConstructionHaulQuery>(missing_or_invalid).is_err());
+		}
+		for invalid in [
+			json!({"cargo_capacity":0}),
+			json!({"cargo_capacity":4097}),
+			json!({"cargo_capacity":1,"max_market_age_seconds":59}),
+			json!({"cargo_capacity":1,"max_market_age_seconds":604801}),
+			json!({"cargo_capacity":1,"market_id":"01"}),
+			json!({"cargo_capacity":1,"station_name":""}),
+			json!({"cargo_capacity":1,"market_id":"1","station_name":"Depot"}),
+		] {
+			assert!(
+				serde_json::from_value::<ConstructionHaulQuery>(invalid)
+					.unwrap()
+					.validate()
+					.is_err()
+			);
+		}
+		for valid in [
+			json!({"cargo_capacity":1}),
+			json!({"cargo_capacity":4096,"max_market_age_seconds":604800,"market_id":"18446744073709551615"}),
+			json!({"cargo_capacity":1,"max_market_age_seconds":60,"station_name":"Depot"}),
+		] {
+			assert!(
+				serde_json::from_value::<ConstructionHaulQuery>(valid)
+					.unwrap()
+					.validate()
+					.is_ok()
+			);
 		}
 	}
 

@@ -34,7 +34,7 @@ Provisional identity policy: never merge two provider-only records on fuzzy name
 - `coverage_for(scope, tier)` returns source-relative hydration/freshness facts.
 - `evict_details(plan_item, expected_generation)` performs only authorized tier deletion.
 
-A system-detail merge commits its tree, material projection and hydration generation atomically. Partial batches cannot advertise complete coverage. Multiple public writers use deterministic reconciliation and concurrency control.
+A system-detail merge commits its tree, material projection and hydration generation atomically. Partial batches cannot advertise complete coverage. Multiple public writers use deterministic reconciliation and concurrency control; newer ingestion time alone never wins.
 
 For conflicting observations of one proven-identical body, `whole-observation-v3`
 uses the active normalizer revision when recorded for that provider, snapshot,

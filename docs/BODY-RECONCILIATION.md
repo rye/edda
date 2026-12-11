@@ -28,8 +28,11 @@ row** only when all of the following agree with that baseline.
 Equivalent candidates sort with retained materials first, then by descending
 artifact key.
 The baseline remains eligible. Composition always joins to the selected row's
-artifact key. Unknown or evicted composition stays unknown without cross-source
-fill. Per-field merging is out of scope.
+artifact key. No field is coalesced from another observation, and retained
+composition from an older parser or newer/different/conflicting source is not
+allowed to override the baseline. Corrected unknown fields, and unknown or
+evicted composition, stay unknown without cross-source fill. Per-field merging
+is out of scope.
 
 Selection preserves competing evidence subject to retention. `read_body`
 exposes the selected observation's artifact key, provider, source SHA-256,

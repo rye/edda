@@ -57,6 +57,7 @@ async fn retained_extracts_prove_one_sphere_and_requested_tier_until_eviction() 
 	let materials = DetailTier::BodyMaterials;
 	let gap = coverage_for_region(&mut db, sphere(0.0, 1.25), materials).await?;
 	assert_eq!(gap["status"], "partial");
+	assert_eq!(gap["candidates_truncated"], false);
 	assert!(gap["source_proof"].is_null());
 
 	let request = sphere(-3.25, 0.5);
@@ -114,6 +115,25 @@ async fn retained_extracts_prove_one_sphere_and_requested_tier_until_eviction() 
 		coverage_for_region(&mut db, request, DetailTier::SystemCoordinates).await?["status"],
 		"complete"
 	);
+
+	// Seventeen radius-eligible sources trigger the lookahead without
+	// covering the gap. A wider request filters all of them out.
+	for address in 2..=16 {
+		let outlying = extract(address, sphere(50.0, 2.0))?;
+		load_extract(&mut db, &outlying.0).await?;
+	}
+	let truncated = coverage_for_region(&mut db, sphere(0.0, 1.25), materials).await?;
+	assert_eq!(truncated["status"], "partial");
+	assert_eq!(truncated["candidates_truncated"], true);
+	assert_eq!(truncated["reason"], "source_sphere_candidate_limit_reached");
+
+	let too_wide = coverage_for_region(&mut db, sphere(-3.0, 3.0), materials).await?;
+	assert_eq!(too_wide["status"], "unknown");
+	assert_eq!(
+		too_wide["reason"],
+		"no_retained_source_sphere_with_radius_margin"
+	);
+	assert_eq!(too_wide["candidates_truncated"], false);
 	Ok(())
 }
 

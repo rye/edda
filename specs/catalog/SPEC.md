@@ -53,7 +53,9 @@ Spansh sphere extract. The extract must have completed its scan, located every
 system, included both projection families and quarantined no records. One
 retained source sphere must conservatively contain the request. Every member of
 that source must have complete coverage for the requested tier with the expected
-selection policy and active projection revision.
+selection policy and active projection revision. The source's own coordinates
+at extraction time define its scope, and later catalog position corrections or
+overrides leave the proof's membership intact.
 
 The check bounds candidate and membership reads. Unions, explicit-system
 imports and legacy imports without geometry cannot establish a regional proof.

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 
-const MAX_SOURCES: i64 = 16;
+const MAX_SOURCES: usize = 16;
 const MAX_SYSTEMS_PER_SOURCE: i64 = 100_000;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
@@ -25,9 +25,6 @@ impl CoverageSphere {
 	}
 
 	fn contains(self, request: Self) -> bool {
-		if self.center_ly == request.center_ly {
-			return self.radius_ly >= request.radius_ly;
-		}
 		// Manhattan distance bounds Euclidean distance from above. Round each
 		// nontrivial operation outward. Overflow or an uncertain boundary
 		// can rule out a proof but cannot silently admit an uncovered point.
@@ -42,7 +39,9 @@ impl CoverageSphere {
 		let dx = delta(self.center_ly.x, request.center_ly.x);
 		let dy = delta(self.center_ly.y, request.center_ly.y);
 		let dz = delta(self.center_ly.z, request.center_ly.z);
-		add(add(add(dx, dy), dz), request.radius_ly) <= self.radius_ly
+		// Leave room for rounding in the extractor's distance calculation,
+		// including when the two spheres share a center.
+		add(add(add(dx, dy), dz), request.radius_ly).next_up() < self.radius_ly
 	}
 }
 
@@ -163,9 +162,18 @@ impl Verdict {
 		}
 	}
 
-	fn status_and_reason(&self) -> (&'static str, Option<&'static str>) {
+	fn status_and_reason(
+		&self,
+		candidates_truncated: bool,
+	) -> (&'static str, Option<&'static str>) {
+		if candidates_truncated && *self != Self::Complete {
+			return ("partial", Some("source_sphere_candidate_limit_reached"));
+		}
 		match self {
-			Self::Unknown => ("unknown", Some("no_retained_source_sphere")),
+			Self::Unknown => (
+				"unknown",
+				Some("no_retained_source_sphere_with_radius_margin"),
+			),
 			Self::Unproven => (
 				"partial",
 				Some("no_containing_source_sphere_proven_within_limits"),
@@ -180,8 +188,8 @@ impl Verdict {
 }
 
 /// Check an operator-owned sphere proof against the current catalog snapshot.
-/// At most 16 candidates and 100,001 membership rows per candidate are read.
-/// Overflowing either budget can leave a request without a proof.
+/// Checks up to 16 candidates and 100,001 membership rows per candidate.
+/// An extra candidate row detects truncation without checking its membership.
 pub async fn coverage_for_region(
 	db: &mut PgConnection,
 	request: CoverageSphere,
@@ -194,14 +202,17 @@ pub async fn coverage_for_region(
 		"SELECT g.*,a.provider,a.source_sha256,a.normalizer_revision
 		 FROM edda_catalog.source_sphere g
 		 JOIN edda_catalog.source_artifact a USING(artifact_key)
-		 ORDER BY g.artifact_key LIMIT $1",
+		 WHERE g.radius_ly > $1
+		 ORDER BY g.artifact_key LIMIT $2",
 	)
-	.bind(MAX_SOURCES)
+	.bind(request.radius_ly)
+	.bind(MAX_SOURCES as i64 + 1)
 	.fetch_all(&mut *tx)
 	.await?;
+	let candidates_truncated = rows.len() > MAX_SOURCES;
 	let mut proof = None;
 	let mut verdict = Verdict::Unknown;
-	for row in rows {
+	for row in rows.into_iter().take(MAX_SOURCES) {
 		let candidate = Candidate {
 			sphere: CoverageSphere {
 				center_ly: PositionLy {
@@ -263,7 +274,7 @@ pub async fn coverage_for_region(
 		}
 	}
 	tx.commit().await?;
-	let (status, reason) = verdict.status_and_reason();
+	let (status, reason) = verdict.status_and_reason(candidates_truncated);
 	Ok(json!({
 		"status": status,
 		"reason": reason,
@@ -271,6 +282,7 @@ pub async fn coverage_for_region(
 		"tier": tier,
 		"catalog_generation": generation,
 		"source_proof": proof,
+		"candidates_truncated": candidates_truncated,
 		"interpretation": "Completeness applies only to the declared source scope and requested tier and does not establish galaxy completeness.",
 	}))
 }
@@ -350,8 +362,30 @@ mod tests {
 	}
 
 	#[test]
+	fn concentric_spheres_require_a_radius_margin() {
+		let source = sphere(0.0, 1.0);
+		assert!(!source.contains(sphere(0.0, 1.0)));
+		assert!(!source.contains(sphere(0.0, 1.0_f64.next_down())));
+		assert!(source.contains(sphere(0.0, 0.5)));
+	}
+
+	#[test]
+	fn candidate_limit_is_reported_only_in_the_absence_of_a_proof() {
+		for verdict in [Verdict::Unknown, Verdict::Unproven, Verdict::Incomplete] {
+			assert_eq!(
+				verdict.status_and_reason(true),
+				("partial", Some("source_sphere_candidate_limit_reached"))
+			);
+		}
+		assert_eq!(
+			Verdict::Complete.status_and_reason(true),
+			("complete", None)
+		);
+		assert_eq!(Verdict::Unknown.status_and_reason(false).0, "unknown");
+	}
+
+	#[test]
 	fn containment_rounds_outward_at_boundaries() {
-		assert!(sphere(0.0, 1.0).contains(sphere(0.0, 1.0)));
 		assert!(!sphere(0.0, 1.0).contains(sphere(0.0, 1.0_f64.next_up())));
 		assert!(!sphere(0.0, 1.0).contains(sphere(1.0, 0.0)));
 		// Rounded subtraction or addition alone would pass these checks.

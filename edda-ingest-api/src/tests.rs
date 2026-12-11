@@ -157,6 +157,53 @@ fn audience_configuration_rejects_reused_malformed_or_unbounded_credentials() {
 	}
 }
 
+#[test]
+fn scan_index_tracks_processed_prefix_and_rebuilds_after_reopening_archive() {
+	let temp = Temp::new();
+	let scan = rec(
+		2,
+		r#"{"event":"Scan","SystemAddress":18446744073709551615,"BodyID":1}"#,
+	);
+	let keys = [(u64::MAX, 1), (10, 1)];
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	store.ingest(batch(vec![scan])).unwrap();
+	let behind_gap =
+		store
+			.journal_indexes
+			.scan_evidence(&keys, store.received_through, store.has_gaps());
+	assert_eq!(behind_gap["coverage"]["processed_through"], "0");
+	assert_eq!(behind_gap["coverage"]["transport_gap"], true);
+	assert_eq!(behind_gap["bodies"][0]["status"], "unknown");
+
+	store
+		.ingest(batch(vec![rec(
+			1,
+			r#"{"event":"Location","SystemAddress":10}"#,
+		)]))
+		.unwrap();
+	let processed =
+		store
+			.journal_indexes
+			.scan_evidence(&keys, store.received_through, store.has_gaps());
+	assert_eq!(processed["coverage"]["processed_through"], "2");
+	assert_eq!(processed["bodies"][0]["status"], "scanned");
+	assert_eq!(
+		processed["bodies"][1]["status"],
+		"not_observed_in_imported_journals"
+	);
+
+	drop(store);
+	let reopened = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	assert_eq!(
+		reopened.journal_indexes.scan_evidence(
+			&keys,
+			reopened.received_through,
+			reopened.has_gaps()
+		),
+		processed
+	);
+}
+
 #[tokio::test]
 async fn router_enforces_collector_reader_and_interest_audiences() {
 	use axum::{body::Body, http::Request};
@@ -256,6 +303,7 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
 		"/v1/commander/context",
 		"/v1/commander/inventory",
 		"/v1/commander/body-context",
+		"/v1/commander/body-scans?bodies=42%3A1%2C18446744073709551615%3A1",
 		"/v1/commander/opportunities",
 		"/v1/commander/events",
 	] {
@@ -313,6 +361,47 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
 			expected
 		);
 	}
+	let body_scans = |path| {
+		Request::get(path)
+			.header("authorization", "Bearer synthetic-reader-audience-token")
+			.body(Body::empty())
+			.unwrap()
+	};
+	let scan_path = "/v1/commander/body-scans?bodies=42%3A1%2C18446744073709551615%3A1";
+	let response = router.clone().oneshot(body_scans(scan_path)).await.unwrap();
+	let bytes = axum::body::to_bytes(response.into_body(), 4096)
+		.await
+		.unwrap();
+	let scan: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+	assert_eq!(scan["coverage"]["processed_through"], "1");
+	assert_eq!(
+		scan["bodies"][0]["status"],
+		"not_observed_in_imported_journals"
+	);
+	assert_eq!(scan["bodies"][1]["system_address"], u64::MAX.to_string());
+	assert_eq!(app.store.lock().unwrap().received_through, 1);
+	let invalid = "/v1/commander/body-scans?bodies=42%3A%2B1";
+	assert_eq!(
+		router
+			.clone()
+			.oneshot(body_scans(invalid))
+			.await
+			.unwrap()
+			.status(),
+		StatusCode::BAD_REQUEST
+	);
+	// A received record has yet to be included in the processed view.
+	app.store.lock().unwrap().received_through = 2;
+	assert_eq!(
+		router
+			.clone()
+			.oneshot(body_scans(scan_path))
+			.await
+			.unwrap()
+			.status(),
+		StatusCode::SERVICE_UNAVAILABLE
+	);
+	app.store.lock().unwrap().received_through = 1;
 	for path in ["/health/live", "/health/ready"] {
 		assert_eq!(
 			router

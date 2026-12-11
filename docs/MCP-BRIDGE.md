@@ -48,6 +48,7 @@ new default startup refuses shared collector/reader credentials.
 | `get_commander_context` | none | Last confirmed system/address/coordinates, source/receipt ages and synchronization ([read schema 2](PRIVATE-READ-CONTRACTS.md)) |
 | `get_material_inventory` | none | Engineering counts, category completeness and separate category source/receipt evidence ([schema 2](INVENTORY-PROVENANCE.md)) |
 | `get_body_context` | none | Private approach/arrival/landing or last-scan context, scoped decimal-string body identity, dated signal counts and explicit unknown selection/receipt/public enrichment |
+| `find_route_neutron_stars` | Optional `offset`, `limit` (1–8, default 8) | Cataloged neutron stars in the latest imported route, with separate public coverage and scoped private scan evidence |
 | `get_game_file` | `name`, optional `snapshot_id`, `field`, `offset`, `limit` | Latest private game companion file or an immutable market snapshot; bounded array pages and capture/receipt metadata ([capture guide](COMPANION-FILES.md)) |
 | `list_market_snapshots` | optional `market_id`, `offset`, `limit` | Retained commodity market observations across stations and times, with immutable snapshot IDs and source timestamps |
 | `get_exploration_opportunities` | none | Up to 100 private biological candidates, evidence timestamps and uncertainty |
@@ -249,6 +250,31 @@ The current journal transport exposes scans, signals, approach, arrival, landing
 The private body dossier combines `(SystemAddress, BodyID)`-scoped journal scans and signal counts, naming its evidence basis such as `scanned`, `approach`, `arrived` or `landed`. Planetary mining, geological and biological counts remain distinct, and private evidence does not enter the public catalog automatically. Public cached enrichment is optional and source-labeled; the current frozen public sample does not cover the inspected HIP 76875 body context.
 
 True current navigation selection may require a separately versioned opaque companion-snapshot transport for [`Status.json` and its `Destination {System, Body, Name}`](https://doc.elitedangereuse.fr/Status%20File/). This file is replaced periodically rather than appended to a journal. The collector currently does not forward it. A future implementation must validate actual destination/ring identity semantics and keep selection separate from confirmed location; this bridge does not add collector support or advertise selected-body tools.
+
+## Neutron stars on the imported route
+
+`find_route_neutron_stars` reads the latest private `NavRoute.json` and uses its
+in-file `timestamp` as route evidence. At most eight waypoints are returned in
+file order. Use `page.next_offset` for the next page and compare
+`route.snapshot_sha256` across calls to detect a changed route. The catalog
+lookup covers at most eight distinct addresses in one read-only snapshot. It
+examines up to 100 retained body entries plus one lookahead per system and returns
+up to eight candidates per system. Each limit has a truncation flag.
+
+Public catalog candidates have the exact `sub_type` value `Neutron Star`,
+which both source adapters preserve as supplied. [Spansh schema](https://raw.githubusercontent.com/spansh/elite_dangerous_schemas/main/model.openapi.json) · [EDSM body classifications](https://www.edsm.net/en/faq/bodies)
+
+The route's `StarClass` is separate evidence and carries no body ID. An uncovered
+system, partial details, or a truncated listing has `public_coverage: "unknown"`.
+If coverage is unknown and there are no known candidates, `known_neutron_stars`
+is null. `source_complete` describes retained fields from a public source.
+An empty candidate list describes the retained data only.
+
+The bridge requests up to 64 exact system/body pairs from the private journal
+index. If that read is unavailable, candidates keep `scan_status: "unknown"`
+and `journal_coverage` is null. An available response includes processed-prefix
+coverage and the index bounds. Addresses and body IDs are decimal strings.
+See the [private reader contract](COMPANION-FILES.md#route-scan-evidence).
 
 ## Nearest commodity tool
 

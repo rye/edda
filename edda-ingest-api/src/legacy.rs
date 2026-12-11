@@ -31,7 +31,7 @@ pub(crate) struct Store {
 	pub(crate) events: HashMap<String, u64>,
 	pub(crate) received_through: u64,
 	pub(crate) projection: Projection,
-	pub(crate) construction: crate::construction::Index,
+	pub(crate) journal_indexes: crate::journal_indexes::Indexes,
 	pub(crate) event_hub: Option<Hub>,
 	pub(crate) event_startup_sequence: u64,
 }
@@ -194,7 +194,7 @@ impl Store {
 				parser_version: parser,
 				..Default::default()
 			},
-			construction: crate::construction::Index::default(),
+			journal_indexes: crate::journal_indexes::Indexes::default(),
 			event_hub: None,
 			event_startup_sequence: 0,
 		};
@@ -479,7 +479,7 @@ impl Store {
 			// Parse once. Unknown valid event fields remain available to the private
 			// feed even when the current state reducer does not understand them.
 			let parsed = serde_json::from_str::<Value>(&stored.record.raw_line).ok();
-			self.construction.apply(parsed.as_ref(), &stored)?;
+			self.journal_indexes.apply(parsed.as_ref(), &stored)?;
 			let disposition = match parsed.as_ref() {
 				Some(value) => self.projection.apply_parsed(value, &stored),
 				None => self.projection.malformed_record(),

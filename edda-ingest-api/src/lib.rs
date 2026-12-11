@@ -15,6 +15,7 @@ mod galaxy;
 mod http_boundary;
 mod interest_view;
 mod inventory_view;
+mod journal_indexes;
 mod legacy;
 mod market_history;
 mod postgres_options;

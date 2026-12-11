@@ -19,6 +19,7 @@ pub const MAX_LINE_BYTES: usize = 1024 * 1024;
 pub const TOOLS: [&str; 14] = [
 	"find_commodity",
 	"get_construction_depot",
+	"find_route_neutron_stars",
 	"list_market_snapshots",
 	"get_game_file",
 	"get_commander_context",

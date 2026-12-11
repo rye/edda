@@ -69,7 +69,6 @@ new default startup refuses shared collector/reader credentials.
 |---|---|---|
 | `find_commodity` | `commodity`, optional `center`, `radius_ly`, `limit`, `min_stock`, `max_age_seconds`, `include_carriers` | Nearest local observed markets selling stock, through the authenticated API; source age/provenance and partial coverage ([query guide](GALAXY-QUERY.md)) |
 | `get_construction_depot` | site selector, optional view/commodity/as-of/history filters | Indexed private depot requirements and original evidence; no raw-file scan ([query guide](CONSTRUCTION-QUERIES.md)) |
-| `suggest_construction_haul` | stated cargo capacity, optional site selector and market age limit | Read-only load suggestion from the latest depot report and observed private market stock ([haul guide](CONSTRUCTION-QUERIES.md#suggest-a-construction-haul)) |
 | `suggest_construction_haul` | `cargo_capacity`, optional `market_id` or `station_name`, optional `max_market_age_seconds` | One pickup suggestion based on a private depot report and captured market evidence. Returns per-line bounds and excluded markets ([haul guide](CONSTRUCTION-QUERIES.md#suggest-a-construction-haul)) |
 | `get_commander_context` | none | Last confirmed system/address/coordinates, source/receipt ages and synchronization ([read schema 2](PRIVATE-READ-CONTRACTS.md)) |
 | `get_material_inventory` | none | Engineering counts, category completeness and separate category source/receipt evidence ([schema 2](INVENTORY-PROVENANCE.md)) |

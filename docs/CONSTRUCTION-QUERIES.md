@@ -150,10 +150,14 @@ time. Missing or invalid timestamps and timestamps over 300 seconds ahead yield
 limit. An unreadable snapshot or an incomplete or malformed `Items` array
 yields `partial`. Capture and receipt times do not establish freshness.
 
-A missing depot report yields `no_report`. A contribution newer than the
+The haul evaluates these gates in order. A missing depot report yields
+`no_report`. A journal sequence gap yields `transport_gap`, because newer
+records may still await processing. A malformed depot report newer than the
+latest valid one yields `newer_invalid_report`. A contribution newer than the
 report yields `awaiting_report`. Reported completion or failure yields
 `complete` or `failed`, and a valid report with zero demand yields
-`nothing_remaining`. These outcomes return an empty load.
+`nothing_remaining`. These outcomes return an empty load. Every response with
+a haul result includes the construction view's `transport_gap` flag.
 
 Eligible supply requires positive integer `Stock` and `BuyPrice` on an
 unambiguous canonical commodity match. Within each market, requirements are

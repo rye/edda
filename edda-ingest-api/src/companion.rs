@@ -129,8 +129,7 @@ async fn suggest_haul(
 			.history
 			.lock()
 			.map_err(|_| fail(FailureKind::Unavailable, "market_history_unavailable"))?
-			.haul_candidates()
-			.map_err(|_| fail(FailureKind::Unavailable, "market_history_unavailable"))?;
+			.haul_candidates();
 		let markets = markets
 			.into_iter()
 			.map(|market| {

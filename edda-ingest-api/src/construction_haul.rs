@@ -49,6 +49,10 @@ impl Depot {
 			"ambiguous_station"
 		} else if report.is_null() {
 			"no_report"
+		} else if view["transport_gap"] == true {
+			"transport_gap"
+		} else if !site["newer_invalid_report"].is_null() && site["newer_invalid_report"] != false {
+			"newer_invalid_report"
 		} else if site["awaiting_report_after_contribution"] == true {
 			"awaiting_report"
 		} else if report["construction_complete"] == true {
@@ -77,10 +81,19 @@ impl Depot {
 #[derive(Debug, Deserialize)]
 pub(crate) struct MarketEvidence {
 	pub(crate) snapshot_id: String,
-	market_id: String,
+	#[serde(deserialize_with = "market_id")]
+	market_id: u64,
 	station_name: Option<String>,
 	star_system: Option<String>,
 	observed_at: Option<String>,
+}
+
+fn market_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+	let text = String::deserialize(deserializer)?;
+	text.parse::<u64>()
+		.ok()
+		.filter(|id| id.to_string() == text)
+		.ok_or_else(|| serde::de::Error::custom("market_id must be a canonical decimal string"))
 }
 
 impl MarketEvidence {
@@ -92,15 +105,10 @@ impl MarketEvidence {
 		DateTime::parse_from_rfc3339(value).ok()
 	}
 
-	fn id(&self) -> u64 {
-		// The history index only admits summaries with canonical u64 IDs.
-		self.market_id.parse().expect("canonical market ID")
-	}
-
 	fn render(&self, age_seconds: Option<i64>) -> Value {
 		json!({
 			"snapshot_id": self.snapshot_id,
-			"market_id": self.market_id,
+			"market_id": self.market_id.to_string(),
 			"station_name": self.station_name,
 			"star_system": self.star_system,
 			"observed_at": self.observed_at,
@@ -113,12 +121,12 @@ pub(crate) fn shortlist(mut observations: Vec<MarketEvidence>) -> (Vec<MarketEvi
 	observations.sort_by_cached_key(|market| {
 		(
 			Reverse(market.time()),
-			market.id(),
+			market.market_id,
 			market.snapshot_id.clone(),
 		)
 	});
 	let mut seen = BTreeSet::new();
-	observations.retain(|market| seen.insert(market.id()));
+	observations.retain(|market| seen.insert(market.market_id));
 	let truncated = observations.len() > MAX_MARKETS;
 	observations.truncate(MAX_MARKETS);
 	(observations, truncated)
@@ -141,7 +149,7 @@ impl Depot {
 		Option<&'static str>,
 	) {
 		let time = evidence.time();
-		if Some(evidence.id()) == self.market_id {
+		if Some(evidence.market_id) == self.market_id {
 			return (time, None, Some("depot_market"));
 		}
 		let Some(age) = time.map(|time| now.signed_duration_since(time)) else {
@@ -194,7 +202,7 @@ pub(crate) fn suggest(
 			if units == 0 {
 				"no_matching_stock"
 			} else {
-				let rank = (units, time, Reverse(candidate.evidence.id()));
+				let rank = (units, time, Reverse(candidate.evidence.market_id));
 				if best.is_none_or(|previous| rank > previous) {
 					best = Some(rank);
 					market = evidence.clone();
@@ -213,6 +221,7 @@ pub(crate) fn suggest(
 	let mut out = json!({
 		"status": if best.is_some() { "ok" } else { depot.status },
 		"site": depot.view["site"],
+		"transport_gap": depot.view["transport_gap"] == true,
 		"market": market,
 		"load": load,
 		"total_units": total_units,
@@ -343,7 +352,7 @@ mod tests {
 	fn evidence(id: u64, timestamp: Option<&str>, snapshot_id: &str) -> MarketEvidence {
 		MarketEvidence {
 			snapshot_id: snapshot_id.into(),
-			market_id: id.to_string(),
+			market_id: id,
 			station_name: Some("Supply".into()),
 			star_system: Some("Test System".into()),
 			observed_at: timestamp.map(str::to_owned),
@@ -461,6 +470,49 @@ mod tests {
 			assert_eq!(out["load"], json!([]));
 			assert_eq!(out["markets_considered"], 0);
 		}
+	}
+
+	#[test]
+	fn newer_invalid_report_blocks_load_before_awaiting_report() {
+		let mut view = view(&[("steel", 1)]);
+		let invalid_report = json!({"sequence":"10","event_id":"invalid-report"});
+		view["site"]["newer_invalid_report"] = invalid_report.clone();
+		view["site"]["awaiting_report_after_contribution"] = json!(true);
+		let out = fixture(view.clone(), 1).suggest(false);
+		assert_eq!(out["status"], "newer_invalid_report");
+		assert_eq!(out["site"]["newer_invalid_report"], invalid_report);
+		assert_eq!(out["load"], json!([]));
+		assert_eq!(out["transport_gap"], false);
+
+		view["site"]["newer_invalid_report"] = json!(false);
+		assert_eq!(
+			fixture(view.clone(), 1).suggest(false)["status"],
+			"awaiting_report"
+		);
+		view["site"]["newer_invalid_report"] = invalid_report;
+		view["snapshot"] = Value::Null;
+		assert_eq!(fixture(view, 1).suggest(false)["status"], "no_report");
+	}
+
+	#[test]
+	fn transport_gap_blocks_load_before_newer_invalid_report() {
+		let mut view = view(&[("steel", 1)]);
+		view["transport_gap"] = json!(true);
+		view["site"]["newer_invalid_report"] = json!({"sequence":"10"});
+		let mut haul = fixture(view.clone(), 1);
+		haul.observe(
+			evidence(2, Some(RECENT), "ready"),
+			Some(&json!({"Items":[row("steel",1,1)]})),
+		);
+		let out = haul.suggest(false);
+		assert_eq!(out["status"], "transport_gap");
+		assert_eq!(out["load"], json!([]));
+		assert_eq!(out["transport_gap"], true);
+
+		view["snapshot"] = Value::Null;
+		let out = fixture(view, 1).suggest(false);
+		assert_eq!(out["status"], "no_report");
+		assert_eq!(out["transport_gap"], true);
 	}
 
 	#[test]

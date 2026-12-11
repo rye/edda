@@ -525,6 +525,13 @@ fn render(observation: &Observation, query: &Query, resources: bool) -> Value {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn canonical_commodity_name_handles_case_in_name_and_suffix() {
+		for name in ["$Steel_name;", "$steel_name;", "$STEEL_NAME;", "Steel"] {
+			assert_eq!(key(name), "steel", "{name}");
+		}
+	}
 	use edda_journal_protocol::{JournalBatch, JournalRecord, event_id};
 	fn stored(seq: u64, value: Value) -> StoredRecord {
 		let raw_line = format!("{value}\n");

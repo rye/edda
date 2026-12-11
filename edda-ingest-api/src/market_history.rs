@@ -227,14 +227,14 @@ impl History {
 		)
 	}
 
-	pub(crate) fn haul_candidates(&self) -> Result<(PathBuf, Vec<MarketEvidence>, bool)> {
+	pub(crate) fn haul_candidates(&self) -> (PathBuf, Vec<MarketEvidence>, bool) {
 		let observations = self
 			.entries
 			.values()
-			.map(|value| serde_json::from_value(value.clone()))
-			.collect::<serde_json::Result<_>>()?;
+			.filter_map(|value| MarketEvidence::deserialize(value).ok())
+			.collect();
 		let (markets, truncated) = shortlist(observations);
-		Ok((self.root.clone(), markets, truncated))
+		(self.root.clone(), markets, truncated)
 	}
 
 	pub fn read(&self, id: &str) -> Result<Option<Value>> {
@@ -262,6 +262,32 @@ mod tests {
 		};
 		json!({"snapshot":snapshot,"received_at_unix":200})
 	}
+	#[test]
+	fn haul_candidates_drop_invalid_market_ids_before_ranking() {
+		let mut history = History {
+			root: PathBuf::new(),
+			entries: BTreeMap::new(),
+			bytes: 0,
+		};
+		for (id, snapshot) in [
+			("not-a-number", "invalid"),
+			("01", "leading-zero"),
+			("18446744073709551616", "overflow"),
+			("18446744073709551615", "valid"),
+		] {
+			history.entries.insert(
+				snapshot.into(),
+				json!({
+					"market_id": id, "snapshot_id": snapshot, "observed_at": "2026-10-31T22:00:00Z"
+				}),
+			);
+		}
+		let (_, markets, truncated) = history.haul_candidates();
+		assert!(!truncated);
+		assert_eq!(markets.len(), 1);
+		assert_eq!(markets[0].snapshot_id, "valid");
+	}
+
 	#[test]
 	fn stations_versions_deduplication_paging_and_restart_preserve_exact_observations() {
 		let root =

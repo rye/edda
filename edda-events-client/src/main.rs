@@ -9,6 +9,7 @@ use continuation::{BodyMessage, Continuation};
 use edda_events::{STREAM_SCHEMA_VERSION, StreamMessage};
 use edda_exploration::Opportunity;
 use edda_exploration_scoring::{Alert, Category, ScoringState};
+use edda_reader_client::{ServerUrlError, TokenFileError};
 use std::{
 	collections::{BTreeSet, VecDeque},
 	fs::OpenOptions,
@@ -714,18 +715,15 @@ async fn main() -> Result<()> {
 		args.max_age_seconds > 0 && args.max_age_seconds <= 3600,
 		"max age must be 1–3600 seconds"
 	);
-	let server = reqwest::Url::parse(&args.server)?;
-	ensure!(
-		server.username().is_empty()
-			&& server.password().is_none()
-			&& server.query().is_none()
-			&& server.fragment().is_none(),
-		"server URL must not contain credentials, query or fragment"
-	);
-	ensure!(
-		server.scheme() == "https" || (server.scheme() == "http" && args.allow_insecure_http),
-		"HTTPS required; HTTP needs explicit --allow-insecure-http for development LAN"
-	);
+	let server = edda_reader_client::server_url(&args.server, args.allow_insecure_http).map_err(
+		|error| match error {
+			ServerUrlError::Parse(error) => error.into(),
+			ServerUrlError::PrivateComponents => anyhow::Error::new(error),
+			ServerUrlError::Scheme => anyhow::anyhow!(
+				"HTTPS required; HTTP needs explicit --allow-insecure-http for development LAN"
+			),
+		},
+	)?;
 	let mut endpoint = server.join("/v1/commander/events")?;
 	let mut subscriptions: BTreeSet<_> = args.events.iter().map(String::as_str).collect();
 	subscriptions.extend(CARGO_CONTEXT_EVENTS.iter().copied());
@@ -739,9 +737,13 @@ async fn main() -> Result<()> {
 		"types",
 		&subscriptions.into_iter().collect::<Vec<_>>().join(","),
 	);
-	let token = std::fs::read_to_string(&args.token_file).context("read token file")?;
-	let token = token.trim();
-	ensure!(!token.is_empty(), "token file is empty");
+	let token =
+		edda_reader_client::read_token_file(&args.token_file).map_err(|error| match error {
+			TokenFileError::Open(error) | TokenFileError::Read(error) => {
+				anyhow::Error::new(error).context("read token file")
+			}
+			TokenFileError::TooLarge | TokenFileError::Empty => anyhow::Error::new(error),
+		})?;
 	std::fs::create_dir_all(&args.state_dir)?;
 	let lock = OpenOptions::new()
 		.create(true)
@@ -761,9 +763,8 @@ async fn main() -> Result<()> {
 	} else {
 		None
 	};
-	let client = reqwest::Client::builder()
+	let client = edda_reader_client::client_builder()
 		.connect_timeout(Duration::from_secs(10))
-		.redirect(reqwest::redirect::Policy::none())
 		.build()?;
 	let mut session = Session::new();
 	let work = async {
@@ -772,7 +773,7 @@ async fn main() -> Result<()> {
 			if let Err(error) = connection(
 				&client,
 				&endpoint,
-				token,
+				token.expose_secret(),
 				&mut session,
 				&args,
 				audio.as_ref(),

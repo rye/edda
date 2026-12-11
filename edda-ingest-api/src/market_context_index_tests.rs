@@ -483,3 +483,12 @@ async fn checked_pages_enumerate_all_candidates_and_uncertainty_atomically() -> 
 
 #[path = "market_context_index_storage_tests.rs"]
 mod store_modes;
+
+#[test]
+fn pinned_fingerprints_match_dda5901() -> anyhow::Result<()> {
+	assert_eq!(
+		super::fingerprint()?,
+		"b43da4b071afb7488aa4aa32f4a5e7dd857099eae3ffb3d7db1421215e6e0779"
+	);
+	Ok(())
+}

@@ -6,8 +6,8 @@ selection, authority, world mapping or public query signature is introduced.
 The R25 gate passed exact969e8d4a3764fe73c5bfa4e67b24873e9d834ac0. Runtime
 SystemRead and commodity response consumers now share the reviewed loader inside
 their existing transactions. This integration does not activate a running server.
-Source import fingerprint inputs stay unchanged; this is query interpretation of
-durable receipts, not an import change.
+Query coverage interprets durable receipts using the pinned source import
+revision identifiers.
 The shared source-specific feasibility validator is also used when saving/loading
 current source-run progress, including terminal receipt repair. Generic Accounting
 still permits independent stages and is not by itself a combined-run validator.

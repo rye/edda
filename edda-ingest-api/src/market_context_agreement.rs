@@ -5,21 +5,19 @@ use super::market_context_keys::LookupKey;
 use super::{market_context_candidate as candidate, market_context_index as index};
 use anyhow::{Context, Result, ensure};
 use edda_commander::{OnlineArchive, ProcessedReadBudget, ProcessedReadFence, ProcessedReadLimit};
-use edda_galaxy_contract::{SystemKey, semantic_hash};
+use edda_galaxy_contract::SystemKey;
 use edda_journal_protocol::{
 	CompanionSnapshot, JournalRecord, JournalReference, MarketContextAttachmentV2,
 };
 use sqlx::PgConnection;
 
+// Pinned revision identifier. Change deliberately when semantics change.
+// Includes the index, processed-read work and context work revisions.
+const AGREEMENT_FINGERPRINT: &str =
+	"834ddb4a080235b04cb38301c741818785faedf7edac96b70da3fbf86e427972";
+
 pub(super) fn fingerprint() -> Result<String> {
-	semantic_hash(&(
-		"edda-companion-context-agreement-v1",
-		index::fingerprint()?,
-		edda_commander::PROCESSED_READ_WORK_CONTRACT,
-		include_str!("market_context_agreement.rs"),
-		super::market_context_work::CONTRACT,
-		include_str!("market_context_work.rs"),
-	))
+	Ok(AGREEMENT_FINGERPRINT.to_owned())
 }
 
 /// Caller-supplied immutable server fence, not derived from captured_through.

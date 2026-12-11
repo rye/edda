@@ -3,10 +3,7 @@ use anyhow::{Context, Result, ensure};
 use edda_domain::PositionLy;
 use edda_domain::confirmed_location::{self, DecodeError};
 use serde_json::{Value, json};
-use sqlx::{
-	Connection, PgPool,
-	postgres::{PgConnectOptions, PgPoolOptions},
-};
+use sqlx::{Connection, PgPool, postgres::PgConnectOptions};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(crate) use crate::catalog_args::*;
@@ -133,21 +130,12 @@ impl Catalog {
 		let options = PgConnectOptions::new()
 			.database(database)
 			.username(user)
-			.application_name("edda-mcp-catalog")
-			.options([
-				("default_transaction_read_only", "on"),
-				("statement_timeout", "5000"),
-				("search_path", "pg_catalog,public"),
-			]);
-		let pool = PgPoolOptions::new().max_connections(2)
-            .acquire_timeout(Duration::from_secs(3))
-            .after_connect(|connection, _| Box::pin(async move {
-                // READ ONLY does not constrain later SET ROLE capabilities.
-                // Audit every reachable identity under pinned metadata scope.
-                edda_catalog::reader_scope::verify_public_reader(connection).await
-                    .map_err(|_|sqlx::Error::Protocol("catalog requires a restricted read-only role; unsafe reachable capabilities refused".into()))?;
-                Ok(())
-            })).connect_lazy_with(options);
+			.application_name("edda-mcp-catalog");
+		let pool = edda_catalog::reader_scope::public_reader_pool(
+			options,
+			"catalog requires a restricted read-only role; unsafe reachable capabilities refused",
+			None,
+		);
 		Ok(Self { pool })
 	}
 
@@ -234,6 +222,47 @@ fn confirmed_center_at(value: &Value, now: u64) -> Result<(PositionLy, Value)> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[tokio::test]
+	async fn catalog_uses_the_lazy_public_reader_baseline() {
+		let catalog = Catalog::new("fixture_catalog", "fixture_reader").unwrap();
+		let options = catalog.pool.connect_options();
+		assert_eq!(options.get_database(), Some("fixture_catalog"));
+		assert_eq!(options.get_username(), "fixture_reader");
+		assert_eq!(options.get_application_name(), Some("edda-mcp-catalog"));
+		assert_eq!(
+			options.get_options(),
+			Some(
+				"-c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog,public"
+			)
+		);
+		assert_eq!(catalog.pool.options().get_max_connections(), 2);
+		assert_eq!(
+			catalog.pool.options().get_acquire_timeout(),
+			Duration::from_secs(3)
+		);
+		assert_eq!(catalog.pool.size(), 0);
+	}
+
+	#[test]
+	fn catalog_requires_a_dedicated_database_and_user() {
+		for database in ["", "postgres", "template0", "template1"] {
+			assert_eq!(
+				Catalog::new(database, "fixture_reader")
+					.err()
+					.unwrap()
+					.to_string(),
+				"use a dedicated Edda catalog database"
+			);
+		}
+		assert_eq!(
+			Catalog::new("fixture_catalog", "")
+				.err()
+				.unwrap()
+				.to_string(),
+			"catalog reader user is required"
+		);
+	}
 
 	#[test]
 	fn missing_confirmed_location_never_uses_target_or_explicit_coordinates() {

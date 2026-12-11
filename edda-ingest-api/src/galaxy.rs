@@ -12,7 +12,10 @@ use sqlx::{
 	PgPool,
 	postgres::{PgConnectOptions, PgPoolOptions},
 };
-use std::{path::PathBuf, time::Duration};
+use std::{
+	path::{Path, PathBuf},
+	time::Duration,
+};
 
 #[derive(Clone)]
 struct Galaxy {
@@ -98,43 +101,96 @@ fn pool_with_options(
 	ledger: Option<PathBuf>,
 	allow_privileged_login: bool,
 ) -> PgPool {
-	let tiered = ledger.is_some();
-	let options = options.application_name("edda-api-galaxy-reader").options([
-		(
-			"default_transaction_read_only",
-			if tiered { "off" } else { "on" },
+	let options = options.application_name("edda-api-galaxy-reader");
+	match ledger {
+		Some(path) => tiered_pool_with_options(options, path),
+		None if allow_privileged_login => PgPoolOptions::new()
+			.max_connections(2)
+			.acquire_timeout(Duration::from_secs(3))
+			.connect_lazy_with(options.options([
+				("default_transaction_read_only", "on"),
+				("edda.galaxy_layout", "legacy"),
+				("statement_timeout", "5000"),
+				("work_mem", "4MB"),
+				("search_path", "pg_catalog,public"),
+			])),
+		None => edda_catalog::reader_scope::public_reader_pool(
+			options.options([("edda.galaxy_layout", "legacy"), ("work_mem", "4MB")]),
+			"galaxy reader capability audit refused",
+			Some(|db| Box::pin(verify_legacy_galaxy_reader(db))),
 		),
-		(
-			"edda.galaxy_layout",
-			if tiered { "tiered-v1" } else { "legacy" },
-		),
+	}
+}
+
+async fn verify_legacy_galaxy_reader(db: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
+	let unsafe_function: bool = sqlx::query_scalar("WITH RECURSIVE reachable(oid) AS (SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN(current_user,session_user) UNION SELECT m.roleid FROM pg_catalog.pg_auth_members m JOIN reachable r ON m.member=r.oid) SELECT EXISTS(SELECT 1 FROM reachable r JOIN pg_catalog.pg_roles role ON role.oid=r.oid CROSS JOIN pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_galaxy' AND p.prosecdef AND pg_catalog.has_function_privilege(role.rolname,p.oid,'EXECUTE'))")
+		.fetch_one(db)
+		.await?;
+	if unsafe_function {
+		return Err(sqlx::Error::Protocol(
+			"galaxy reader definer capability refused".into(),
+		));
+	}
+	Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TieredReaderStep {
+	MarketQueryAudit,
+	SchemaAudit,
+	RefreshLedger,
+}
+
+impl TieredReaderStep {
+	async fn run(self, db: &mut sqlx::PgConnection, ledger: &Path) -> Result<(), sqlx::Error> {
+		match self {
+			Self::MarketQueryAudit => edda_catalog::reader_scope::verify_market_query_reader(db)
+				.await
+				.map_err(|_| sqlx::Error::Protocol("tiered query capability audit refused".into())),
+			Self::SchemaAudit => edda_galaxy::tiered::audit_tiered(db)
+				.await
+				.map_err(|_| sqlx::Error::Protocol("tiered schema audit refused".into())),
+			Self::RefreshLedger => set_ledger(db, ledger.to_path_buf()).await,
+		}
+	}
+}
+
+const TIERED_AFTER_CONNECT: [TieredReaderStep; 3] = [
+	TieredReaderStep::MarketQueryAudit,
+	TieredReaderStep::SchemaAudit,
+	TieredReaderStep::RefreshLedger,
+];
+const TIERED_BEFORE_ACQUIRE: TieredReaderStep = TieredReaderStep::RefreshLedger;
+
+fn tiered_pool_with_options(options: PgConnectOptions, ledger: PathBuf) -> PgPool {
+	let options = options.options([
+		("default_transaction_read_only", "off"),
+		("edda.galaxy_layout", "tiered-v1"),
 		("statement_timeout", "5000"),
 		("work_mem", "4MB"),
 		("search_path", "pg_catalog,public"),
 	]);
 	let on_connect = ledger.clone();
-	PgPoolOptions::new().max_connections(2).acquire_timeout(Duration::from_secs(3))
-		.after_connect(move |db,_| {
-			let ledger=on_connect.clone();
+	PgPoolOptions::new()
+		.max_connections(2)
+		.acquire_timeout(Duration::from_secs(3))
+		.after_connect(move |db, _| {
+			let path = on_connect.clone();
 			Box::pin(async move {
-				if let Some(path)=ledger {
-					edda_catalog::reader_scope::verify_market_query_reader(db).await
-						.map_err(|_|sqlx::Error::Protocol("tiered query capability audit refused".into()))?;
-					edda_galaxy::tiered::audit_tiered(db).await.map_err(|_|sqlx::Error::Protocol("tiered schema audit refused".into()))?;
-					set_ledger(db,path).await?;
-				} else if !allow_privileged_login {
-					edda_catalog::reader_scope::verify_public_reader(db).await
-						.map_err(|_|sqlx::Error::Protocol("galaxy reader capability audit refused".into()))?;
-					let unsafe_function: bool = sqlx::query_scalar("WITH RECURSIVE reachable(oid) AS (SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN(current_user,session_user) UNION SELECT m.roleid FROM pg_catalog.pg_auth_members m JOIN reachable r ON m.member=r.oid) SELECT EXISTS(SELECT 1 FROM reachable r JOIN pg_catalog.pg_roles role ON role.oid=r.oid CROSS JOIN pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_galaxy' AND p.prosecdef AND pg_catalog.has_function_privilege(role.rolname,p.oid,'EXECUTE'))").fetch_one(&mut *db).await?;
-					if unsafe_function {return Err(sqlx::Error::Protocol("galaxy reader definer capability refused".into()));}
+				for step in TIERED_AFTER_CONNECT {
+					step.run(db, &path).await?;
 				}
 				Ok(())
 			})
 		})
-		.before_acquire(move |db,_| {
-			let ledger=ledger.clone();
-			Box::pin(async move { if let Some(path)=ledger {set_ledger(db,path).await?;} Ok(true) })
-		}).connect_lazy_with(options)
+		.before_acquire(move |db, _| {
+			let path = ledger.clone();
+			Box::pin(async move {
+				TIERED_BEFORE_ACQUIRE.run(db, &path).await?;
+				Ok(true)
+			})
+		})
+		.connect_lazy_with(options)
 }
 
 pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
@@ -248,3 +304,64 @@ mod pool_tests;
 #[cfg(test)]
 #[path = "galaxy_tiered_tests.rs"]
 mod tiered_tests;
+
+#[cfg(test)]
+mod reader_pool_tests {
+	use super::*;
+
+	fn assert_lazy_pool(pool: &PgPool, gucs: &str) {
+		let options = pool.connect_options();
+		assert_eq!(options.get_database(), Some("fixture_galaxy"));
+		assert_eq!(options.get_username(), "fixture_reader");
+		assert_eq!(
+			options.get_application_name(),
+			Some("edda-api-galaxy-reader")
+		);
+		assert_eq!(options.get_options(), Some(gucs));
+		assert_eq!(pool.options().get_max_connections(), 2);
+		assert_eq!(pool.options().get_acquire_timeout(), Duration::from_secs(3));
+		assert_eq!(pool.size(), 0);
+	}
+
+	#[tokio::test]
+	async fn legacy_galaxy_uses_the_lazy_public_reader_baseline() {
+		let pool = reader_pool(PoolConfig {
+			database: Some("fixture_galaxy"),
+			user: Some("fixture_reader"),
+			..PoolConfig::default()
+		})
+		.unwrap()
+		.unwrap();
+		assert_lazy_pool(
+			&pool,
+			"-c edda.galaxy_layout=legacy -c work_mem=4MB -c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog,public",
+		);
+	}
+
+	#[tokio::test]
+	async fn tiered_galaxy_uses_its_own_lazy_writable_reader_settings() {
+		let pool = reader_pool(PoolConfig {
+			database: Some("fixture_galaxy"),
+			user: Some("fixture_reader"),
+			ledger: Some("fixture-market-ledger.json".into()),
+			..PoolConfig::default()
+		})
+		.unwrap()
+		.unwrap();
+		assert_lazy_pool(
+			&pool,
+			"-c default_transaction_read_only=off -c edda.galaxy_layout=tiered-v1 -c statement_timeout=5000 -c work_mem=4MB -c search_path=pg_catalog,public",
+		);
+	}
+
+	#[test]
+	fn tiered_galaxy_audits_before_loading_and_refreshing_the_ledger() {
+		use TieredReaderStep::{MarketQueryAudit, RefreshLedger, SchemaAudit};
+
+		assert_eq!(
+			TIERED_AFTER_CONNECT,
+			[MarketQueryAudit, SchemaAudit, RefreshLedger]
+		);
+		assert_eq!(TIERED_BEFORE_ACQUIRE, RefreshLedger);
+	}
+}

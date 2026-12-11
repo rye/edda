@@ -4,28 +4,52 @@
 
 The bridge uses the [official Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk), pinned to [`rmcp` 3.7.0](https://docs.rs/rmcp/3.7.0/rmcp/) with server, schema/macros and stdio transport support. The dependency version was verified against primary SDK documentation on 25 October 2026. The proof exercises the legacy initialize lifecycle with protocol `2025-11-25`; the SDK performs version negotiation.
 
-## Start it
+## Configure a local stdio client
 
-Run from the repository root after the development Edda server is already running:
+This example uses Claude Desktop on macOS. It assumes the Edda API is already
+running at `http://127.0.0.1:8733` and its private-reader token file is available
+at `.edda/reader.token` under the checkout root. Build both executables once from
+the repository root:
 
 ```sh
-cargo run --quiet -p edda-launch -- mcp
+cargo build --locked --target-dir target -p edda-launch -p edda-mcp-server
 ```
 
-The Rust launcher starts `cargo run --quiet -p edda-mcp-server` with settings from the shared connection profile, environment and local app configuration. Its development fallbacks are the loopback API at `http://127.0.0.1:8733`, private-reader token file `.edda/reader.token`, and an HTTP opt-in for that default server. It does not create a credential, start/restart the ingestion server or play audio. Its stdout is MCP JSON-RPC, so a terminal invocation waits for an MCP client rather than displaying a dashboard. Compiler errors and diagnostics use stderr. See [local launch](LOCAL-LAUNCH.md) for explicit workspace/binary paths and literal argument forwarding.
+In `~/Library/Application Support/Claude/claude_desktop_config.json`, add the
+configuration below. If the file already has an `mcpServers` object, merge the
+`edda` entry into it. Replace every `/absolute/path/to/edda` with the absolute
+path to the checkout root.
 
-For an MCP host that accepts an executable plus arguments, the corresponding launch is:
-
-```text
-command: sh
-arguments: ["/ABSOLUTE/PATH/TO/edda/scripts/start-mcp-bridge.sh"]
+```json
+{
+	"mcpServers": {
+		"edda": {
+			"command": "/absolute/path/to/edda/target/debug/edda-launch",
+			"args": [
+				"--workspace", "/absolute/path/to/edda",
+				"--bin-dir", "/absolute/path/to/edda/target/debug",
+				"mcp", "--", "--no-config"
+			]
+		}
+	}
+}
 ```
 
-That shell path remains a compatibility delegate to the Rust launcher; existing
-host configurations need not be changed by this code migration. A built
-`edda-launch` can instead be configured with `--workspace /path/to/edda mcp`.
+The client launches the built executable directly from any working directory,
+without a shell or Cargo at launch. The launcher runs the bridge from
+`--workspace`, where the default reader token path resolves. `--no-config`
+skips automatic TOML loading so local settings cannot switch this entry to
+HTTP transport. Stdout carries only MCP JSON-RPC, and diagnostics go to stderr.
+Client registration and credential provisioning are operator steps. See
+[launcher defaults and environment overrides](LOCAL-LAUNCH.md).
 
-Alternatively build `cargo build -p edda-mcp-server` and configure the host to launch the resulting executable with `--server URL --token-file /absolute/path/to/reader-token [--allow-insecure-http]`. Use the actual Cargo target directory (`cargo metadata --no-deps --format-version 1` reports it); this workspace may use a shared target directory. This document does not install or change the host's configuration, and does not establish that an already-running conversation dynamically discovers a new server.
+Fully quit and reopen Claude Desktop, then ask it to call Edda's
+`get_commander_context` with `{}`. Expect a commander context result with
+synchronization state. Location can be unknown. If the bridge fails to start,
+check `~/Library/Logs/Claude/mcp-server-edda.log` for stderr diagnostics.
+See the [Claude Desktop setup reference](https://py.sdk.modelcontextprotocol.io/get-started/real-host/#claude-desktop).
+
+Without `--bin-dir`, the Rust launcher starts `cargo run --quiet -p edda-mcp-server`. It takes settings from the shared connection profile, environment and local app configuration; `--no-config` skips automatic file selection (see [local launch](LOCAL-LAUNCH.md)). Its development fallbacks are the loopback API at `http://127.0.0.1:8733`, private-reader token file `.edda/reader.token`, and an HTTP opt-in for that default server. It does not create a credential, start/restart the ingestion server or play audio. Its stdout is MCP JSON-RPC, so a terminal invocation waits for an MCP client rather than displaying a dashboard. Compiler errors and diagnostics use stderr. See [local launch](LOCAL-LAUNCH.md) for explicit workspace/binary paths and literal argument forwarding.
 
 HTTPS is required unless HTTP is explicitly enabled for the trusted development LAN. HTTP does not encrypt the bearer token or private commander data. URLs cannot contain embedded credentials, query strings or fragments. Tokens are read from a bounded local file, never passed inline or printed. Redirects are disabled.
 

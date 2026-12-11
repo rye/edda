@@ -36,6 +36,7 @@ The audit refuses:
 - Schema usage, table/column reads, sequence reads or callable capabilities in
   Edda's private/operational ingestion, cache, retention, runtime, journal and
   commander schemas, even if schema usage would currently make a grant dormant.
+  It also refuses reads of the operator-only catalog source sphere table.
 - Role `ADMIN OPTION`, object grant options, and explicit privileged/unknown or
   delegating parameter ACLs. Parameter ACL inspection is conditional on that
   catalog existing, preserving older PostgreSQL compatibility.

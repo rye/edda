@@ -42,7 +42,7 @@ impl SystemSelector {
 		Ok(())
 	}
 }
-async fn transaction(db: &mut PgConnection) -> Result<Transaction<'_, Postgres>> {
+pub(crate) async fn transaction(db: &mut PgConnection) -> Result<Transaction<'_, Postgres>> {
 	edda_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")

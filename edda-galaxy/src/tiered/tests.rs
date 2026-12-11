@@ -167,6 +167,43 @@ fn adapter_preserves_the_shared_semantic_fixture() -> Result<()> {
 }
 
 #[test]
+fn duplicate_extension_observations_coalesce_in_both_orders_and_replay() -> Result<()> {
+	let one = spansh_record(&fixture()["inputs"][0], World::Live, None)?.details;
+	let field = "futureSystemField";
+	let first = &one.metadata.extensions["spansh"][field].observations[0];
+	let mut second = first.clone();
+	let mut witness = first.support.first().unwrap().clone();
+	witness.record_sha256 = "b".repeat(64);
+	assert!(!first.support.contains(&witness));
+	second.support = [witness.clone()].into();
+
+	let mut two = one.clone();
+	two.metadata
+		.extensions
+		.get_mut("spansh")
+		.unwrap()
+		.get_mut(field)
+		.unwrap()
+		.observations
+		.push(second);
+	let mut absent = one.clone();
+	absent
+		.metadata
+		.extensions
+		.get_mut("spansh")
+		.unwrap()
+		.remove(field);
+
+	let result = assert_overlay_replay(&one, &two)?;
+	let history = &result.metadata.extensions["spansh"][field].observations;
+	let mut coalesced = first.clone();
+	coalesced.support.insert(witness);
+	assert_eq!(history, &[coalesced]);
+	assert_eq!(result, assert_overlay_replay(&absent, &two)?);
+	Ok(())
+}
+
+#[test]
 fn explicit_body_address_witness_promotes_and_remaps_station_parent() -> Result<()> {
 	let f = fixture();
 	let mut fallback = f["inputs"][0].clone();

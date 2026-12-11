@@ -16,15 +16,25 @@ pub(super) fn optional<T: Serialize + Clone>(
 	Ok(())
 }
 fn extensions(current: &mut Extensions, incoming: &Extensions) -> Result<()> {
+	// A validated history can still contain duplicate observations. Rebuild
+	// histories on either side, including fields supplied by only one side.
+	for history in current.values_mut().flat_map(|fields| fields.values_mut()) {
+		let mut canonical = Extension {
+			observations: Vec::new(),
+		};
+		for observation in &history.observations {
+			canonical.observe(observation.clone())?;
+		}
+		*history = canonical;
+	}
 	for (namespace, fields) in incoming {
-		for (field, value) in fields {
+		for (field, history) in fields {
 			let target = current.entry(namespace.clone()).or_default();
-			if let Some(target) = target.get_mut(field) {
-				for observation in &value.observations {
-					target.observe(observation.clone())?;
-				}
-			} else {
-				target.insert(field.clone(), value.clone());
+			let canonical = target.entry(field.clone()).or_insert_with(|| Extension {
+				observations: Vec::new(),
+			});
+			for observation in &history.observations {
+				canonical.observe(observation.clone())?;
 			}
 		}
 	}
@@ -195,6 +205,11 @@ pub(super) fn merge_station(target: &mut StationDetail, station: &StationDetail)
 
 /// Reconcile on a clone, so alias conflicts, caps and validation never publish a
 /// partial update. Both database writes and adapter fixtures use this reducer.
+///
+/// The 256-witness fact cap fails closed with `fact provenance cap exceeded`
+/// and the caller defers the source record. Success at the cap can depend on
+/// grouping: merging A with B can overflow, while merging B with a newer C
+/// first can replace B's witnesses before merging with A.
 pub fn reconcile_details(
 	current: &SystemDetails,
 	incoming: &SystemDetails,

@@ -1,33 +1,212 @@
 use super::*;
+use axum::{
+	body::{Body, to_bytes},
+	http::Request,
+};
+use tower::ServiceExt;
+
+async fn assert_maintenance_response(app: &Router, body: String, accepted: bool) {
+	let response = app
+		.clone()
+		.oneshot(
+			Request::post("/v1/dashboard/maintenance")
+				.header("authorization", "Bearer synthetic-dashboard-token")
+				.header("content-type", "application/json")
+				.body(Body::from(body.clone()))
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	let (status, expected) = if accepted {
+		(
+			StatusCode::SERVICE_UNAVAILABLE,
+			br#"{"error":"database_not_configured"}"#.as_slice(),
+		)
+	} else {
+		(
+			StatusCode::BAD_REQUEST,
+			br#"{"error":"invalid_maintenance_operation"}"#.as_slice(),
+		)
+	};
+	assert_eq!(response.status(), status, "{body}");
+	assert_eq!(
+		to_bytes(response.into_body(), 4096).await.unwrap(),
+		expected,
+		"{body}"
+	);
+}
+
+#[tokio::test]
+async fn maintenance_request_wire_matrix() {
+	let app = router(
+		Credential::new("synthetic-dashboard-token"),
+		&Options::default(),
+	)
+	.unwrap();
+	for action in [
+		"analyze",
+		"vacuum",
+		"purge_evidence",
+		"compact_baseline",
+		"unknown",
+	] {
+		for (table, table_accepted, no_table) in [
+			("", false, true),
+			(r#","table":null"#, false, true),
+			(r#","table":"entity""#, true, false),
+			(r#","table":"evidence""#, true, false),
+			(r#","table":"baseline_chunk""#, true, false),
+			(r#","table":"baseline_system""#, true, false),
+			(r#","table":"""#, false, false),
+			(r#","table":"pg_authid""#, false, false),
+			(r#","table":"entity; DROP TABLE x""#, false, false),
+			(r#","table":{"entity":null}"#, false, false),
+		] {
+			let table_accepted = match action {
+				"analyze" | "vacuum" => table_accepted,
+				_ => no_table,
+			};
+			// Limit acceptance for table maintenance, evidence purge and baseline compaction.
+			for (limit, [table_limit, purge_limit, compact_limit]) in [
+				("", [true, true, false]),
+				(r#","limit":null"#, [false; 3]),
+				(r#","limit":0"#, [true, false, false]),
+				(r#","limit":-1"#, [true, false, false]),
+				(r#","limit":1"#, [true; 3]),
+				(r#","limit":5"#, [true; 3]),
+				(r#","limit":6"#, [true, true, false]),
+				(r#","limit":10000"#, [true, true, false]),
+				(r#","limit":10001"#, [true, false, false]),
+				(r#","limit":9223372036854775807"#, [true, false, false]),
+				(r#","limit":9223372036854775808"#, [false; 3]),
+				(r#","limit":1.0"#, [false; 3]),
+				(r#","limit":1.5"#, [false; 3]),
+				(r#","limit":"1""#, [false; 3]),
+				(r#","limit":true"#, [false; 3]),
+			] {
+				let limit_accepted = match action {
+					"analyze" | "vacuum" => table_limit,
+					"purge_evidence" => purge_limit,
+					"compact_baseline" => compact_limit,
+					_ => false,
+				};
+				for (suffix, fields_accepted) in [
+					("", true),
+					(r#","apply":false"#, true),
+					(r#","apply":true"#, true),
+					(r#","apply":null"#, false),
+					(r#","extra":0"#, false),
+				] {
+					let body = format!(r#"{{"action":"{action}"{table}{limit}{suffix}}}"#);
+					assert_maintenance_response(
+						&app,
+						body,
+						table_accepted && limit_accepted && fields_accepted,
+					)
+					.await;
+				}
+			}
+		}
+	}
+}
+
+#[tokio::test]
+async fn maintenance_request_json_forms() {
+	let app = router(
+		Credential::new("synthetic-dashboard-token"),
+		&Options::default(),
+	)
+	.unwrap();
+	for (body, accepted) in [
+		(r#"{"action":{"vacuum":null},"table":"entity"}"#, true),
+		(r#"["analyze","entity"]"#, true),
+		(r#"["compact_baseline",null,1,true]"#, true),
+		(r#"["compact_baseline",null]"#, false),
+		(r#"["analyze","entity",1,false,0]"#, false),
+		(
+			r#"{"action":"vacuum","table":"entity","table":"entity"}"#,
+			false,
+		),
+		(
+			r#"{"action":"vacuum","table":"entity","limit":1,"limit":1}"#,
+			false,
+		),
+		(r#"{"table":"entity"}"#, false),
+		(r#"{"action":null,"table":"entity"}"#, false),
+		(r#"{"action":1,"table":"entity"}"#, false),
+		(r#"{"action":"Vacuum","table":"entity"}"#, false),
+		(r#"{"action":"vacuum","table":"ENTITY"}"#, false),
+		(r#"{"action":"vacuum","table":"entity"} true"#, false),
+		("null", false),
+		("{", false),
+	] {
+		assert_maintenance_response(&app, body.into(), accepted).await;
+	}
+}
 
 #[test]
-fn operations_are_bounded_and_do_not_accept_arbitrary_sql() {
-	for value in [
-		json!({"action":"vacuum","table":"entity"}),
-		json!({"action":"analyze","table":"baseline_system"}),
-		json!({"action":"purge_evidence","limit":1000}),
-		json!({"action":"compact_baseline","limit":5}),
+fn maintenance_decodes_typed_operations_and_modes() {
+	for (body, operation, mode) in [
+		(
+			br#"{"action":"analyze","table":"baseline_system","limit":-1}"#.as_slice(),
+			Operation::Table(TableCommand::Analyze, MaintenanceTable("baseline_system")),
+			Mode::Preview,
+		),
+		(
+			br#"{"action":"vacuum","table":"entity","apply":true}"#,
+			Operation::Table(TableCommand::Vacuum, MaintenanceTable("entity")),
+			Mode::Apply,
+		),
+		(
+			br#"{"action":"purge_evidence","table":null,"apply":false}"#,
+			Operation::PurgeEvidence(BatchLimit(1000)),
+			Mode::Preview,
+		),
+		(
+			br#"{"action":"purge_evidence","limit":10000,"apply":true}"#,
+			Operation::PurgeEvidence(BatchLimit(10_000)),
+			Mode::Apply,
+		),
+		(
+			br#"{"action":"compact_baseline","limit":5}"#,
+			Operation::CompactBaseline(BatchLimit(5)),
+			Mode::Preview,
+		),
 	] {
-		assert!(serde_json::from_value::<Operation>(value).unwrap().valid());
+		assert_eq!(decode_operation(body).unwrap(), (operation, mode));
 	}
-	for value in [
-		json!({"action":"vacuum","table":"entity; DROP TABLE x"}),
-		json!({"action":"vacuum","table":"pg_authid"}),
-		json!({"action":"purge_evidence","limit":10001}),
-		json!({"action":"compact_baseline","limit":6}),
-		json!({"action":"compact_baseline","limit":0}),
+	for body in [
+		br#"{"action":"analyze","table":{"entity":null}}"#.as_slice(),
+		br#"{"action":"vacuum","table":"pg_authid"}"#,
+		br#"{"action":"purge_evidence","limit":10001}"#,
+		br#"{"action":"compact_baseline"}"#,
 	] {
-		assert!(!serde_json::from_value::<Operation>(value).unwrap().valid());
+		assert!(decode_operation(body).is_err());
 	}
-	assert!(
-		serde_json::from_value::<Operation>(json!({"action":"sql","query":"SELECT 1"})).is_err()
-	);
-	assert!(
-		serde_json::from_value::<Operation>(
-			json!({"action":"vacuum","table":"entity","query":"SELECT 1"})
-		)
-		.is_err()
-	);
+}
+
+#[test]
+fn maintenance_preview_has_no_table_command_and_uses_dry_run() {
+	for (command, name) in [
+		(TableCommand::Analyze, "ANALYZE"),
+		(TableCommand::Vacuum, "VACUUM (ANALYZE)"),
+	] {
+		for (mode, applied, status) in [
+			(Mode::Preview, false, "preview"),
+			(Mode::Apply, true, "completed"),
+		] {
+			let (sql, result) = table_maintenance(command, MaintenanceTable("entity"), mode);
+			assert_eq!(
+				sql,
+				applied.then(|| format!("{name} edda_galaxy.\"entity\""))
+			);
+			assert_eq!(
+				result,
+				json!({"status":status,"operation":name,"table":"entity","applied":applied,"effect":"ANALYZE refreshes planner statistics. Ordinary VACUUM makes dead space reusable; it does not shrink the database file. No VACUUM FULL or service restart is performed."})
+			);
+			assert_eq!(mode.dry_run(), !applied);
+		}
+	}
 }
 
 #[tokio::test]
@@ -58,13 +237,11 @@ async fn storage_previews_and_maintenance_preserve_current_evidence() -> anyhow:
 			.iter()
 			.any(|t| t["name"] == "entity")
 	);
-	let operation = |action, table, apply| Operation {
-		action,
-		table,
-		limit: 1,
-		apply,
+	let run = |body: &str| {
+		let (operation, mode) = decode_operation(body.as_bytes()).unwrap();
+		run_operation(&pool, operation, mode)
 	};
-	let preview = run_operation(&pool, operation(Action::PurgeEvidence, None, false)).await?;
+	let preview = run(r#"{"action":"purge_evidence","limit":1}"#).await?;
 	assert_eq!(preview["eligible"], 1);
 	assert_eq!(preview["deleted"], 0);
 	assert_eq!(
@@ -75,24 +252,27 @@ async fn storage_previews_and_maintenance_preserve_current_evidence() -> anyhow:
 		.await?,
 		1
 	);
-	let result = run_operation(&pool, operation(Action::PurgeEvidence, None, true)).await?;
+	let result = run(r#"{"action":"purge_evidence","limit":1,"apply":true}"#).await?;
 	assert_eq!(result["deleted"], 1);
 	let retained:Vec<String>=sqlx::query_scalar("SELECT hash FROM edda_galaxy.evidence WHERE hash IN ('old-current','recent-unused') ORDER BY hash").fetch_all(&mut db).await?;
 	assert_eq!(retained, vec!["old-current", "recent-unused"]);
-	for action in [Action::Analyze, Action::Vacuum] {
-		let preview = run_operation(&pool, operation(action, Some("entity".into()), false)).await?;
+	for action in ["analyze", "vacuum"] {
+		let preview = run(&format!(r#"{{"action":"{action}","table":"entity"}}"#)).await?;
 		assert_eq!(preview["applied"], false);
 		assert_eq!(
-			run_operation(&pool, operation(action, Some("entity".into()), true)).await?["status"],
+			run(&format!(
+				r#"{{"action":"{action}","table":"entity","apply":true}}"#
+			))
+			.await?["status"],
 			"completed"
 		);
 	}
 	assert_eq!(
-		run_operation(&pool, operation(Action::CompactBaseline, None, false)).await?["status"],
+		run(r#"{"action":"compact_baseline","limit":1}"#).await?["status"],
 		"preview"
 	);
 	assert_eq!(
-		run_operation(&pool, operation(Action::CompactBaseline, None, true)).await?["status"],
+		run(r#"{"action":"compact_baseline","limit":1,"apply":true}"#).await?["status"],
 		"completed"
 	);
 	assert_eq!(

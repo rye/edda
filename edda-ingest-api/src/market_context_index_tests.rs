@@ -485,10 +485,10 @@ async fn checked_pages_enumerate_all_candidates_and_uncertainty_atomically() -> 
 mod store_modes;
 
 #[test]
-fn pinned_fingerprints_match_dda5901() -> anyhow::Result<()> {
+fn index_fingerprint_matches_pinned_revision() -> anyhow::Result<()> {
 	assert_eq!(
 		super::fingerprint()?,
-		"b43da4b071afb7488aa4aa32f4a5e7dd857099eae3ffb3d7db1421215e6e0779"
+		"71afbbd09f5037f31284891969662b010e1dd940de5eba02eba597fe1e60f168"
 	);
 	Ok(())
 }

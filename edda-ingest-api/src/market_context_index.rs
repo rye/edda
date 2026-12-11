@@ -12,7 +12,7 @@ const MAX_ENTRIES: usize = 16_384;
 const MAX_SEGMENT_BYTES: usize = 16 * 1024 * 1024;
 // Pinned revision identifier. Change deliberately when semantics change. Coordinate with the agreement revision.
 // Includes the keys and processed-read revisions.
-const INDEX_FINGERPRINT: &str = "b43da4b071afb7488aa4aa32f4a5e7dd857099eae3ffb3d7db1421215e6e0779";
+const INDEX_FINGERPRINT: &str = "71afbbd09f5037f31284891969662b010e1dd940de5eba02eba597fe1e60f168";
 
 pub(super) fn fingerprint() -> anyhow::Result<String> {
 	Ok(INDEX_FINGERPRINT.to_owned())

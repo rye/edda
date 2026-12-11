@@ -167,6 +167,32 @@ pub(super) fn merge_body(target: &mut BodyDetail, body: &BodyDetail) -> Result<(
 	extensions(&mut target.extensions, &body.extensions)
 }
 
+pub(super) fn merge_metadata(target: &mut SystemMetadata, metadata: &SystemMetadata) -> Result<()> {
+	optional(&mut target.population, &metadata.population)?;
+	optional(&mut target.allegiance, &metadata.allegiance)?;
+	optional(&mut target.government, &metadata.government)?;
+	extensions(&mut target.extensions, &metadata.extensions)
+}
+
+pub(super) fn merge_station(target: &mut StationDetail, station: &StationDetail) -> Result<()> {
+	ensure!(
+		target.market_id == station.market_id,
+		"station identity mismatch"
+	);
+	target
+		.identity_support
+		.extend(station.identity_support.clone());
+	optional(&mut target.parent_body, &station.parent_body)?;
+	optional(&mut target.name, &station.name)?;
+	optional(&mut target.station_type, &station.station_type)?;
+	optional(
+		&mut target.carrier_docking_access,
+		&station.carrier_docking_access,
+	)?;
+	optional(&mut target.services, &station.services)?;
+	extensions(&mut target.extensions, &station.extensions)
+}
+
 /// Reconcile on a clone, so alias conflicts, caps and validation never publish a
 /// partial update. Both database writes and adapter fixtures use this reducer.
 pub fn reconcile_details(
@@ -178,10 +204,7 @@ pub fn reconcile_details(
 	ensure!(current.key == incoming.key, "cross-system detail merge");
 	let mut next = current.clone();
 	let mut incoming = incoming.clone();
-	optional(&mut next.metadata.population, &incoming.metadata.population)?;
-	optional(&mut next.metadata.allegiance, &incoming.metadata.allegiance)?;
-	optional(&mut next.metadata.government, &incoming.metadata.government)?;
-	extensions(&mut next.metadata.extensions, &incoming.metadata.extensions)?;
+	merge_metadata(&mut next.metadata, &incoming.metadata)?;
 	let mut aliases = BTreeMap::new();
 	let mut addresses = BTreeMap::new();
 	for body in next.bodies.iter().chain(&incoming.bodies) {
@@ -213,16 +236,7 @@ pub fn reconcile_details(
 			.iter_mut()
 			.find(|s| s.market_id == station.market_id)
 		{
-			target.identity_support.extend(station.identity_support);
-			optional(&mut target.parent_body, &station.parent_body)?;
-			optional(&mut target.name, &station.name)?;
-			optional(&mut target.station_type, &station.station_type)?;
-			optional(
-				&mut target.carrier_docking_access,
-				&station.carrier_docking_access,
-			)?;
-			optional(&mut target.services, &station.services)?;
-			extensions(&mut target.extensions, &station.extensions)?;
+			merge_station(target, &station)?;
 		} else {
 			next.stations.push(station);
 		}

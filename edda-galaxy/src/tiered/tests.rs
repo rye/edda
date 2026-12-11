@@ -723,3 +723,183 @@ fn live_body_temperature_survives_dump_replay() -> Result<()> {
 	assert_eq!(codec::decode_packed(codec::packed(&envelope)?)?, envelope);
 	Ok(())
 }
+
+fn assert_live_overlay_witness<T>(fact: &Fact<T>, path: &str) {
+	let time = Some("2026-11-02T00:00:00.000000000Z");
+	assert_eq!(fact.observed_at.as_deref(), time);
+	assert_eq!(fact.support.len(), 1);
+	let witness = fact.support.first().unwrap();
+	assert_eq!(witness.source, "synthetic-eddn");
+	assert_eq!(witness.source_path, path);
+	assert_eq!(witness.record_sha256, "a".repeat(64));
+	assert_eq!(
+		witness.record_digest_scope,
+		RecordDigestScope::LegacyObservation
+	);
+	assert_eq!(witness.original_timestamp.as_deref(), time);
+}
+
+fn assert_overlay_replay(dump: &SystemDetails, live: &SystemDetails) -> Result<SystemDetails> {
+	let merged = reconcile_details(dump, live)?;
+	assert_eq!(merged, reconcile_details(live, dump)?);
+	assert_eq!(merged, reconcile_details(&merged, dump)?);
+	assert_eq!(merged, reconcile_details(&merged, live)?);
+	Ok(merged)
+}
+
+#[test]
+fn live_system_metadata_survives_dump_replay() -> Result<()> {
+	let f = fixture();
+	let mut raw = f["inputs"][0].clone();
+	raw["government"] = json!("Democracy");
+	raw["allegiance"] = json!("Independent");
+	let dump = spansh_record(&raw, World::Live, None)?.details;
+	let data = json!({
+		"world": "live",
+		"systemAddress": dump.key.address.get(),
+		"id64": dump.key.address,
+		"name": "Synthetic Renamed System",
+		"coords": [0, 0, 0],
+		"population": 120,
+		"allegiance": "Alliance",
+		"futureSystemField": {"live": true}
+	});
+	let provenance = crate::expand_provenance(&f["legacy_overlay"]["provenance"], &data)?;
+	let live = SystemDetails {
+		key: dump.key,
+		metadata: read::project_system_metadata_overlay(dump.key, &data, &provenance)?,
+		bodies: vec![],
+		stations: vec![],
+	};
+	let expected = assert_overlay_replay(&dump, &live)?;
+	let mut metadata = dump.metadata.clone();
+	merge::merge_metadata(&mut metadata, &live.metadata)?;
+	assert_eq!(metadata, expected.metadata);
+	assert_eq!(dump.metadata.population.as_ref().unwrap().value, 0);
+	let population = metadata.population.as_ref().unwrap();
+	assert_eq!(population.value, 120);
+	assert_live_overlay_witness(population, "/population");
+	let allegiance = metadata.allegiance.as_ref().unwrap();
+	assert_eq!(allegiance.value, "Alliance");
+	assert_live_overlay_witness(allegiance, "/allegiance");
+	assert_eq!(metadata.government, dump.metadata.government);
+	let government = metadata.government.as_ref().unwrap();
+	assert_eq!(government.value, "Democracy");
+	assert_eq!(
+		government.observed_at.as_deref(),
+		Some("2026-10-18T20:55:18.000000000Z")
+	);
+	assert_eq!(government.support.first().unwrap().source, "spansh");
+	let legacy = &metadata.extensions["legacy-overlay"];
+	assert!(!legacy.contains_key("name") && !legacy.contains_key("coords"));
+	let extension = &legacy["futureSystemField"];
+	assert_eq!(extension.reported_value()?, json!({"live": true}));
+	assert_live_overlay_witness(&extension.observations[0], "/futureSystemField");
+	assert_eq!(
+		metadata.extensions["spansh"]["futureSystemField"].reported_value()?,
+		json!({"retained": true})
+	);
+
+	for (field, mismatched) in [
+		("systemAddress", json!("42")),
+		("id64", json!(42)),
+		("world", json!("legacy")),
+	] {
+		let mut invalid = data.clone();
+		invalid[field] = mismatched;
+		let error =
+			read::project_system_metadata_overlay(dump.key, &invalid, &provenance).unwrap_err();
+		assert_eq!(
+			error.to_string(),
+			format!("overlay {field} identity mismatch")
+		);
+	}
+	let mut other = live.clone();
+	other.key.address = SystemAddress::new(42);
+	assert!(reconcile_details(&dump, &other).is_err());
+	other.key = SystemKey {
+		world: World::Legacy,
+		..dump.key
+	};
+	assert!(reconcile_details(&dump, &other).is_err());
+	Ok(())
+}
+
+#[test]
+fn live_station_fields_survive_dump_replay() -> Result<()> {
+	let f = fixture();
+	let dump = spansh_record(&f["inputs"][0], World::Live, None)?.details;
+	let original = &dump.stations[0];
+	let id = original.market_id;
+	let data = json!({
+		"world": "live",
+		"marketId": id,
+		"id": id.get(),
+		"position": {"system": "Synthetic Contract Alpha", "systemAddress": dump.key.address},
+		"name": "Synthetic Renamed Port",
+		"type": null,
+		"carrierDockingAccess": "all",
+		"services": ["Refuel"]
+	});
+	let provenance = crate::expand_provenance(&f["legacy_overlay"]["provenance"], &data)?;
+	let station = read::project_station_overlay(dump.key, id, &data, &provenance)?;
+	let mut live = dump.clone();
+	live.stations = vec![station.clone()];
+	live.bodies.clear();
+	live.metadata = read::project_system_metadata_overlay(dump.key, &json!({}), &provenance)?;
+	let expected = assert_overlay_replay(&dump, &live)?;
+	let mut merged = original.clone();
+	merge::merge_station(&mut merged, &station)?;
+	assert_eq!(expected.stations, [merged.clone()]);
+	assert_eq!(original.name.as_ref().unwrap().value, "Synthetic Port");
+	let name = merged.name.as_ref().unwrap();
+	assert_eq!(name.value, "Synthetic Renamed Port");
+	assert_live_overlay_witness(name, "/name");
+	let docking = merged.carrier_docking_access.as_ref().unwrap();
+	assert_eq!(docking.value, "all");
+	assert_live_overlay_witness(docking, "/carrierDockingAccess");
+	assert_eq!(merged.station_type, original.station_type);
+	let retained_type = merged.station_type.as_ref().unwrap();
+	assert_eq!(retained_type.value, "Coriolis Starport");
+	assert_eq!(
+		retained_type.observed_at.as_deref(),
+		Some("2026-10-20T00:00:00.000000000Z")
+	);
+	assert_eq!(retained_type.support.first().unwrap().source, "spansh");
+	assert_eq!(merged.services, original.services);
+	assert_eq!(merged.parent_body, original.parent_body);
+	let position = &merged.extensions["legacy-overlay"]["position"];
+	assert_eq!(position.reported_value()?, data["position"]);
+	assert_live_overlay_witness(&position.observations[0], "/position");
+	assert!(!merged.extensions["legacy-overlay"].contains_key("marketId"));
+	assert!(merged.identity_support.iter().any(|witness| {
+		witness.source_path == "/marketId" && witness.record_sha256 == "a".repeat(64)
+	}));
+
+	for (field, mismatched) in [
+		("marketId", json!(42)),
+		("id", json!("42")),
+		("systemAddress", json!("42")),
+		("world", json!("legacy")),
+	] {
+		let mut invalid = data.clone();
+		invalid[field] = mismatched;
+		let error = read::project_station_overlay(dump.key, id, &invalid, &provenance).unwrap_err();
+		assert_eq!(
+			error.to_string(),
+			format!("overlay {field} identity mismatch")
+		);
+	}
+	let mut moved = data.clone();
+	moved["position"]["systemAddress"] = json!("42");
+	let error = read::project_station_overlay(dump.key, id, &moved, &provenance).unwrap_err();
+	assert_eq!(
+		error.to_string(),
+		"overlay position.systemAddress identity mismatch"
+	);
+	let mut other = station;
+	other.market_id = SystemAddress::new(42);
+	assert!(merge::merge_station(&mut merged, &other).is_err());
+	assert_eq!(expected.stations, [merged]);
+	Ok(())
+}

@@ -112,6 +112,7 @@ fn reconcile(
 	prefix: &str,
 	time: &str,
 	source: &str,
+	latest: &str,
 ) -> Result<()> {
 	if !current.is_object() {
 		*current = json!({});
@@ -130,12 +131,15 @@ fn reconcile(
 			for old in current[field].as_array().into_iter().flatten() {
 				members.insert(member_key(old, bodies)?, old.clone());
 			}
-			for member in value
+			let incoming = value
 				.as_array()
-				.context("baseline members must be an array")?
-			{
+				.context("baseline members must be an array")?;
+			for member in incoming {
 				let key = member_key(member, bodies)?;
 				let t = source_time(member)?;
+				if beyond_tolerance(&t, latest) {
+					continue;
+				}
 				reconcile(
 					members.entry(key.clone()).or_insert(json!({})),
 					member,
@@ -143,14 +147,19 @@ fn reconcile(
 					&path(&p, &key),
 					&t,
 					source,
+					latest,
 				)?;
 			}
-			current[field] = members.into_values().collect::<Vec<_>>().into();
+			if !members.is_empty() || incoming.is_empty() {
+				current[field] = members.into_values().collect::<Vec<_>>().into();
+			}
 		} else if ["signals", "market", "shipyard", "outfitting"].contains(&field.as_str())
 			&& value.is_object()
 		{
 			let t = source_time(value)?;
-			reconcile(&mut current[field], value, stamps, &p, &t, source)?;
+			if !beyond_tolerance(&t, latest) {
+				reconcile(&mut current[field], value, stamps, &p, &t, source, latest)?;
+			}
 		} else {
 			let digest = hash(value);
 			let previous = stamps.get(&p);
@@ -197,6 +206,7 @@ pub async fn ingest_spansh_chunk(
 	systems: &[Value],
 	artifact: &str,
 ) -> Result<IngestReport> {
+	let latest = latest_observation_time(SystemTime::now().into());
 	ensure!(
 		!systems.is_empty() && systems.len() <= 64,
 		"chunk requires 1..64 systems"
@@ -225,6 +235,12 @@ pub async fn ingest_spansh_chunk(
 	let mut old_chunks = BTreeMap::<String, i32>::new();
 	let mut changed = false;
 	for (address, system) in sorted {
+		// Project the actual observation, never stamp inherited old fields fresh.
+		patches.extend(spansh_patches(system)?);
+		let time = source_time(system)?;
+		if beyond_tolerance(&time, &latest) {
+			continue;
+		}
 		let old = record(&mut tx, &address).await?;
 		let before = old.as_ref().map(serde_json::to_value).transpose()?;
 		let mut merged = old.unwrap_or_default();
@@ -233,12 +249,11 @@ pub async fn ingest_spansh_chunk(
 			system,
 			&mut merged.stamps,
 			"",
-			&source_time(system)?,
+			&time,
 			artifact,
+			&latest,
 		)?;
 		changed |= before.as_ref() != Some(&serde_json::to_value(&merged)?);
-		// Project the actual observation, never stamp inherited old fields fresh.
-		patches.extend(spansh_patches(system)?);
 		if let Some(chunk) = sqlx::query_scalar::<_, String>(
 			"SELECT chunk FROM edda_galaxy.baseline_system WHERE address=$1",
 		)
@@ -251,7 +266,7 @@ pub async fn ingest_spansh_chunk(
 		addresses.push(address);
 		records.push(merged);
 	}
-	let mut report = apply(&mut tx, "live", patches, artifact).await?;
+	let mut report = apply(&mut tx, "live", patches, artifact, &latest).await?;
 	if !changed {
 		tx.commit().await?;
 		return Ok(report);
@@ -461,6 +476,50 @@ pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Res
 	.await?;
 	tx.commit().await?;
 	Ok(body.is_object().then_some(body))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn baseline_skips_future_members_and_independently_dated_facts() -> Result<()> {
+		let latest = latest_observation_time("2026-11-01T00:00:00Z".parse()?);
+		let mut current = Value::Null;
+		let mut stamps = BTreeMap::new();
+		for input in [
+			json!({"stations":[{"id":42,"name":"old","updateTime":"2026-10-31T00:00:00Z"}]}),
+			json!({"stations":[
+				{"id":42,"name":"future","updateTime":"2198-01-01T00:00:00Z"},
+				{"id":43,"name":"future new member","updateTime":"2198-01-01T00:00:00Z"}
+			]}),
+			json!({"stations":[{
+				"id":42,"name":"valid","updateTime":"2026-11-01T00:05:00Z",
+				"market":{"updateTime":"2198-01-01T00:00:00Z","commodities":[]}
+			}]}),
+		] {
+			reconcile(
+				&mut current,
+				&input,
+				&mut stamps,
+				"",
+				&source_time(&input)?,
+				"test",
+				&latest,
+			)?;
+		}
+		assert_eq!(
+			current["stations"],
+			json!([
+				{"id":42,"name":"valid","updateTime":"2026-11-01T00:05:00Z"}
+			])
+		);
+		assert_eq!(
+			stamps["/stations/42/name"][0],
+			"2026-11-01T00:05:00.000000000Z"
+		);
+		Ok(())
+	}
 }
 
 // Conversion boundary is gated independently before runtime consumers use it.

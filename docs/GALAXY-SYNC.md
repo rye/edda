@@ -253,6 +253,32 @@ this unfilled range after finalization.
 
 ## Maintenance and validation
 
+The retained galaxy store allows source observation times up to 24 hours ahead
+of Edda's UTC clock at the start of each ingest. Entity projection skips patches
+strictly beyond that cutoff and preserves the existing source times and tie rules
+for accepted patches. Compressed Spansh baseline reconciliation also skips
+out-of-tolerance system, body, station, and independently dated fact subtrees.
+The worker's ingest report and the Spansh and archive import checkpoints expose
+`skipped_future_patches`, which counts skipped entity patches.
+
+To find projected fields already carrying future-dated provenance, run this
+read-only query. It resolves each field's revision using the compact dictionary
+and its field exceptions.
+
+```sql
+SELECT e.world, e.kind, e.key, f.field,
+	r.stamp->>0 AS observed_at, r.stamp->>2 AS source
+FROM edda_galaxy.entity AS e
+CROSS JOIN LATERAL jsonb_object_keys(e.data) AS f(field)
+CROSS JOIN LATERAL (
+	SELECT (e.provenance->'v')->COALESCE((e.provenance->'x'->>f.field)::int, 0) AS stamp
+) AS r
+WHERE (r.stamp->>0)::timestamptz > now() + interval '24 hours';
+```
+
+The query checks the entity projection. Compressed baseline stamps are stored
+inside the chunks. Existing affected data requires an operator-approved repair.
+
 ```sh
 "$SYNC" --root "$ROOT" cleanup --limit 1000
 "$SYNC" --root "$ROOT" cleanup --limit 1000 --apply

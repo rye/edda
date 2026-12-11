@@ -41,6 +41,7 @@ async fn main() -> Result<()> {
 	let started = Instant::now();
 	let mut systems = 0;
 	let mut applied_fields = 0;
+	let mut skipped_future_patches = 0;
 	let mut bytes = 0;
 	let mut batch = Vec::new();
 	let mut batch_bytes = 2;
@@ -60,9 +61,9 @@ async fn main() -> Result<()> {
 		let encoded = serde_json::to_vec(&value)?;
 		if !batch.is_empty() && (batch.len() == 64 || batch_bytes + encoded.len() + 1 > 1024 * 1024)
 		{
-			applied_fields += ingest_spansh_chunk(&mut db, &batch, "bounded-sample")
-				.await?
-				.applied;
+			let report = ingest_spansh_chunk(&mut db, &batch, "bounded-sample").await?;
+			applied_fields += report.applied;
+			skipped_future_patches += report.skipped_future_patches;
 			batch.clear();
 			batch_bytes = 2;
 		}
@@ -78,9 +79,9 @@ async fn main() -> Result<()> {
 		}
 	}
 	if !batch.is_empty() {
-		applied_fields += ingest_spansh_chunk(&mut db, &batch, "bounded-sample")
-			.await?
-			.applied;
+		let report = ingest_spansh_chunk(&mut db, &batch, "bounded-sample").await?;
+		applied_fields += report.applied;
+		skipped_future_patches += report.skipped_future_patches;
 	}
 	let input_gzip_bytes = input_gzip.finish()?.0;
 	let relations:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('table',c.relname,'heap_bytes',pg_relation_size(c.oid),'toast_including_its_index_bytes',CASE WHEN c.reltoastrelid=0 THEN 0 ELSE pg_total_relation_size(c.reltoastrelid) END,'table_index_bytes',pg_indexes_size(c.oid),'total_bytes',pg_total_relation_size(c.oid)) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relkind='r' ORDER BY c.relname").fetch_all(&mut db).await?;
@@ -89,7 +90,7 @@ async fn main() -> Result<()> {
 	println!(
 		"{}",
 		serde_json::to_string_pretty(
-			&json!({"sample_only":true,"complete_baseline":false,"input_bytes":bytes,"input_gzip_bytes":input_gzip_bytes,"relations":relations,"systems":systems,"limit":limit,"limit_reached":systems==limit,"applied_fields":applied_fields,"seconds":started.elapsed().as_secs_f64(),"entities":entities,"storage":status(&mut db).await?,"cluster_bytes":pg.footprint_bytes()?})
+			&json!({"sample_only":true,"complete_baseline":false,"input_bytes":bytes,"input_gzip_bytes":input_gzip_bytes,"relations":relations,"systems":systems,"limit":limit,"limit_reached":systems==limit,"applied_fields":applied_fields,"skipped_future_patches":skipped_future_patches,"seconds":started.elapsed().as_secs_f64(),"entities":entities,"storage":status(&mut db).await?,"cluster_bytes":pg.footprint_bytes()?})
 		)?
 	);
 	pg.stop().await?;

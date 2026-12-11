@@ -1,12 +1,13 @@
 //! Permanent galaxy projections. No network, regional eviction, or receipt-time
 //! freshness. All entity updates from one input commit together.
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, Row};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::SystemTime;
 mod chunks;
 #[cfg(test)]
 use edda_test_support::IsolatedPostgres;
@@ -67,6 +68,8 @@ pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Res
 pub struct IngestReport {
 	pub classification: &'static str,
 	pub applied: u64,
+	/// Projected entity patches beyond the 24-hour receipt-time tolerance.
+	pub skipped_future_patches: u64,
 	pub duplicate: bool,
 	pub ignored: bool,
 }
@@ -99,6 +102,14 @@ fn timestamp(v: &Value) -> Result<String> {
 	Ok(parsed
 		.with_timezone(&Utc)
 		.to_rfc3339_opts(SecondsFormat::Nanos, true))
+}
+fn latest_observation_time(received_at: DateTime<Utc>) -> String {
+	(received_at + TimeDelta::days(1)).to_rfc3339_opts(SecondsFormat::Nanos, true)
+}
+fn beyond_tolerance(time: &str, latest: &str) -> bool {
+	// Normalized four-digit UTC years sort chronologically. An offset at the
+	// end of year 9999 can normalize to a signed, expanded positive year.
+	time.starts_with('+') || time > latest
 }
 fn id(v: &Value) -> Result<String> {
 	Ok(v.as_u64()
@@ -261,6 +272,7 @@ pub async fn ingest_eddn(
 	envelope: &Value,
 	source: &str,
 ) -> Result<IngestReport> {
+	let latest = latest_observation_time(SystemTime::now().into());
 	let schema = envelope["$schemaRef"]
 		.as_str()
 		.unwrap_or("")
@@ -450,12 +462,13 @@ pub async fn ingest_eddn(
 		}
 	}
 	// Header/uploader/gateway/source are deliberately absent from identity.
-	apply(db, world(envelope), patches, source).await
+	apply(db, world(envelope), patches, source, &latest).await
 }
 fn ignored() -> IngestReport {
 	IngestReport {
 		classification: "ignored",
 		applied: 0,
+		skipped_future_patches: 0,
 		duplicate: false,
 		ignored: true,
 	}
@@ -624,12 +637,25 @@ fn merge(
 	}
 	changed
 }
+fn skip_future_patches(patches: &mut Vec<Patch>, latest: &str) -> u64 {
+	let count = patches.len();
+	patches.retain(|p| !beyond_tolerance(&p.time, latest));
+	(count - patches.len()) as u64
+}
 async fn apply(
 	db: &mut PgConnection,
 	world: &str,
 	mut patches: Vec<Patch>,
 	source: &str,
+	latest: &str,
 ) -> Result<IngestReport> {
+	let skipped_future_patches = skip_future_patches(&mut patches, latest);
+	if patches.is_empty() {
+		return Ok(IngestReport {
+			skipped_future_patches,
+			..ignored()
+		});
+	}
 	// All writers lock entities in the same order. Stable ordering also covers
 	// repeated station entries in nested provider exports.
 	patches.sort_by(|a, b| (a.kind, &a.key, &a.time).cmp(&(b.kind, &b.key, &b.time)));
@@ -647,6 +673,7 @@ async fn apply(
 		return Ok(IngestReport {
 			classification: "duplicate",
 			applied: 0,
+			skipped_future_patches,
 			duplicate: true,
 			ignored: false,
 		});
@@ -713,6 +740,7 @@ async fn apply(
 	Ok(IngestReport {
 		classification: if applied > 0 { "applied" } else { "ignored" },
 		applied,
+		skipped_future_patches,
 		duplicate: false,
 		ignored: applied == 0,
 	})
@@ -844,6 +872,54 @@ pub async fn purge_evidence(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn future_patches_do_not_freeze_fields() -> Result<()> {
+		let latest = latest_observation_time("2026-11-01T00:00:00Z".parse()?);
+		let station = |time, name| -> Result<Patch> {
+			Ok(patch(
+				"station",
+				"42".into(),
+				&timestamp(&json!(time))?,
+				json!({"name":name}),
+			))
+		};
+		let mut data = json!({});
+		let mut provenance = json!({});
+		let mut ingest = |mut patches: Vec<Patch>| {
+			let skipped = skip_future_patches(&mut patches, &latest);
+			for p in patches {
+				merge(
+					&mut data,
+					&mut provenance,
+					&p.data,
+					&p.time,
+					"hash",
+					"source",
+				);
+			}
+			(skipped, data.clone(), provenance.clone())
+		};
+		let initial = ingest(vec![station("2026-10-31T00:00:00Z", "old")?]);
+		let rejected = ingest(vec![station("2198-01-01T00:00:00Z", "future")?]);
+		assert_eq!(rejected, (1, initial.1, initial.2));
+		let accepted = ingest(vec![
+			station("2198-01-01T00:00:00Z", "still future")?,
+			station("2026-11-01T01:05:00+01:00", "new")?,
+		]);
+		assert_eq!(accepted.0, 1);
+		assert_eq!(accepted.1["name"], "new");
+		assert_eq!(accepted.2["name"][0], "2026-11-01T00:05:00.000000000Z");
+		Ok(())
+	}
+	#[test]
+	fn future_patch_cutoff_is_inclusive_to_the_nanosecond() -> Result<()> {
+		let latest = latest_observation_time("2026-11-01T00:00:00Z".parse()?);
+		assert!(!beyond_tolerance(&latest, &latest));
+		assert!(beyond_tolerance("2026-11-02T00:00:00.000000001Z", &latest));
+		let expanded_year = timestamp(&json!("9999-12-31T23:59:59-01:00"))?;
+		assert!(beyond_tolerance(&expanded_year, &latest));
+		Ok(())
+	}
 	#[test]
 	fn deterministic_field_merge_and_null_semantics() {
 		let observations = [

@@ -265,9 +265,14 @@ async fn retained_pipeline_postgres() -> Result<()> {
 	{
 		let mut tx = db.begin().await?;
 		let mut changed = base.clone();
-		changed["date"] = json!("2030-01-01T00:00:00Z");
+		changed["date"] = json!("2026-09-03T00:00:00Z");
 		changed["population"] = json!(1000);
-		ingest_spansh_system(&mut tx, &changed, "rollback").await?;
+		assert!(
+			ingest_spansh_system(&mut tx, &changed, "rollback")
+				.await?
+				.applied
+				> 0
+		);
 		tx.rollback().await?;
 	}
 	assert_eq!(data(&mut db).await?, before);
@@ -365,9 +370,14 @@ async fn retained_pipeline_postgres() -> Result<()> {
 	let raw_before = read_system(&mut db, u64::MAX).await?;
 	let mut pending = db.begin().await?;
 	let mut uncommitted = base.clone();
-	uncommitted["date"] = json!("2040-01-01T00:00:00Z");
+	uncommitted["date"] = json!("2026-09-04T00:00:00Z");
 	uncommitted["population"] = json!(99999);
-	ingest_spansh_system(&mut pending, &uncommitted, "crash-uncommitted").await?;
+	assert!(
+		ingest_spansh_system(&mut pending, &uncommitted, "crash-uncommitted")
+			.await?
+			.applied
+			> 0
+	);
 	pg.crash().await?;
 	drop(pending);
 	drop(db);
@@ -524,7 +534,7 @@ async fn compressed_chunks_preserve_facts_partial_updates_and_reclaim_members() 
 		let mut tx = db.begin().await?;
 		ingest_spansh_system(
 			&mut tx,
-			&json!({"id64":2,"name":"rolled back","date":"2030-01-01T00:00:00Z"}),
+			&json!({"id64":2,"name":"rolled back","date":"2026-04-01T00:00:00Z"}),
 			"rollback",
 		)
 		.await?;

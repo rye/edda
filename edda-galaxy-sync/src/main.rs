@@ -234,6 +234,8 @@ struct Progress {
 	deferred: u64,
 	#[serde(default)]
 	outside: u64,
+	#[serde(default)]
+	skipped_future_patches: u64,
 	ordinal: u64,
 	complete: bool,
 }
@@ -557,12 +559,14 @@ async fn import(
 		let mut reader = BufReader::new(input);
 		if kind != "archive" {
 			let mut chunks = chunks::Chunks::new(progress);
-			let mut commit = |values: &[Value]| -> Result<()> {
+			let mut commit = |values: &[Value]| -> Result<u64> {
 				guard.check()?;
 				handle.block_on(async {
 					budget.check(&mut connection).await?;
-					edda_galaxy::ingest_spansh_chunk(&mut connection, values, &identity).await?;
-					Ok(())
+					let report =
+						edda_galaxy::ingest_spansh_chunk(&mut connection, values, &identity)
+							.await?;
+					Ok(report.skipped_future_patches)
 				})
 			};
 			let mut checkpoint = |p: &Progress| atomic(&progress_path, p);
@@ -586,11 +590,12 @@ async fn import(
 				handle.block_on(budget.check(&mut connection))?;
 				match handle.block_on(scope::eddn_decision(&mut connection, &scope, &v))? {
 					scope::Decision::Selected => {
-						handle.block_on(edda_galaxy::ingest_eddn(
+						let report = handle.block_on(edda_galaxy::ingest_eddn(
 							&mut connection,
 							&v,
 							&format!("edgalaxydata:{identity}"),
 						))?;
+						progress.skipped_future_patches += report.skipped_future_patches;
 						progress.selected += 1;
 					}
 					scope::Decision::Outside => progress.outside += 1,

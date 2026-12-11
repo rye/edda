@@ -6,7 +6,7 @@ use axum::{
 	http::{HeaderMap, StatusCode},
 	routing::post,
 };
-use serde::Deserialize;
+use edda_domain::query::CommodityQuery;
 use serde_json::{Value, json};
 use sqlx::{
 	PgPool,
@@ -14,50 +14,19 @@ use sqlx::{
 };
 use std::{path::PathBuf, time::Duration};
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Query {
-	commodity: String,
-	#[serde(default, alias = "center_ly")]
-	center: Option<[f64; 3]>,
-	#[serde(default = "radius")]
-	radius_ly: f64,
-	#[serde(default = "limit")]
-	limit: u32,
-	#[serde(default = "stock")]
-	min_stock: u64,
-	#[serde(default)]
-	max_age_seconds: Option<u64>,
-	#[serde(default = "carriers")]
-	include_carriers: bool,
-}
-fn radius() -> f64 {
-	100.0
-}
-fn limit() -> u32 {
-	20
-}
-fn stock() -> u64 {
-	1
-}
-fn carriers() -> bool {
-	true
-}
-impl Query {
-	fn valid(&self) -> bool {
-		!self.commodity.trim().is_empty()
-			&& self.commodity.len() <= 128
-			&& !self.commodity.chars().any(char::is_control)
-			&& self.commodity.bytes().any(|b| b.is_ascii_alphanumeric())
-			&& self.radius_ly.is_finite()
-			&& (0.0..=100_000.0).contains(&self.radius_ly)
-			&& (1..=100).contains(&self.limit)
-			&& self.min_stock <= i64::MAX as u64
-			&& self.max_age_seconds.is_none_or(|n| n <= i64::MAX as u64)
-			&& self
-				.center
-				.is_none_or(|p| p.iter().all(|n| n.is_finite() && n.abs() <= 1e7))
-	}
+fn valid(query: &CommodityQuery) -> bool {
+	!query.commodity.trim().is_empty()
+		&& query.commodity.len() <= 128
+		&& !query.commodity.chars().any(char::is_control)
+		&& query.commodity.bytes().any(|b| b.is_ascii_alphanumeric())
+		&& query.radius_ly.is_finite()
+		&& (0.0..=100_000.0).contains(&query.radius_ly)
+		&& (1..=100).contains(&query.limit)
+		&& query.min_stock <= i64::MAX as u64
+		&& query.max_age_seconds.is_none_or(|n| n <= i64::MAX as u64)
+		&& query
+			.center
+			.is_none_or(|p| p.iter().all(|n| n.is_finite() && n.abs() <= 1e7))
 }
 #[derive(Clone)]
 struct Galaxy {
@@ -211,9 +180,9 @@ async fn find(
 		.map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))?
 }
 async fn find_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value>, Error> {
-	let query: Query = serde_json::from_slice(&body)
+	let query: CommodityQuery = serde_json::from_slice(&body)
 		.map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_commodity_query"))?;
-	if !query.valid() {
+	if !valid(&query) {
 		return Err(error(StatusCode::BAD_REQUEST, "invalid_commodity_query"));
 	}
 	let (center, context) = if let Some(center) = query.center {

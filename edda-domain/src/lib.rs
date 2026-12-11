@@ -3,6 +3,8 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod query;
+
 mod values;
 pub use values::*;
 mod body_tree;

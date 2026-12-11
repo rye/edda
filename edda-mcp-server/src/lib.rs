@@ -2,7 +2,6 @@
 mod catalog;
 mod catalog_args;
 mod config;
-mod construction;
 mod event_args;
 mod event_wait;
 mod galaxy;

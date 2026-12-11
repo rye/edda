@@ -6,6 +6,7 @@ use crate::{
 	views::*,
 };
 use anyhow::{Context, Result, ensure};
+use edda_domain::query::{CommodityQuery, ConstructionQuery};
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
 	handler::server::wrapper::Parameters,
@@ -46,11 +47,11 @@ impl Bridge {
 	)]
 	async fn find_commodity(
 		&self,
-		Parameters(args): Parameters<crate::galaxy::Args>,
+		Parameters(args): Parameters<CommodityQuery>,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		let operation = async {
-			args.validate()?;
+			crate::galaxy::validate(&args)?;
 			self.post("/v1/galaxy/find-commodity", &serde_json::to_value(args)?)
 				.await
 		};
@@ -70,7 +71,7 @@ impl Bridge {
 	)]
 	async fn get_construction_depot(
 		&self,
-		Parameters(args): Parameters<crate::construction::Args>,
+		Parameters(args): Parameters<ConstructionQuery>,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		let operation = async {
@@ -545,3 +546,7 @@ mod tests {
 		);
 	}
 }
+
+#[cfg(test)]
+#[path = "query_contract_tests.rs"]
+mod query_contract_tests;

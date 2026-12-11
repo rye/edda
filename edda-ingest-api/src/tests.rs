@@ -1554,17 +1554,10 @@ fn expanded_parser_replays_raw_history_with_versioned_dispositions_and_no_double
 	assert_eq!(legacy.projection.unknown_events, 2);
 }
 
-#[tokio::test]
-async fn galaxy_route_auth_validation_and_confirmed_center() {
-	use axum::{
-		body::{Body, to_bytes},
-		http::Request,
-	};
-	use tower::ServiceExt;
-	let temp = Temp::new();
+fn query_test_app(temp: &Temp) -> App {
 	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);
-	let app = App {
+	App {
 		store: Arc::new(Mutex::new(store)).into(),
 		read_slots: store_reads::slots(),
 		freshness: None,
@@ -1579,7 +1572,18 @@ async fn galaxy_route_auth_validation_and_confirmed_center() {
 		collector_id: Arc::new("collector".into()),
 		hub: Hub::new(0),
 		shutdown,
+	}
+}
+
+#[tokio::test]
+async fn galaxy_route_auth_validation_and_confirmed_center() {
+	use axum::{
+		body::{Body, to_bytes},
+		http::Request,
 	};
+	use tower::ServiceExt;
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
 	let router = crate::galaxy::router(app.clone(), None, None).unwrap();
 	for (token, payload, status, code) in [
 		(None, "not-json", 401, "unauthorized"),
@@ -1630,6 +1634,24 @@ async fn galaxy_route_auth_validation_and_confirmed_center() {
 			r#"{"commodity":"gold","center":[0,0,0]}"#,
 			503,
 			"galaxy_unavailable",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold","center_ly":[10000000,-10000000,0],"radius_ly":100000,"limit":100,"min_stock":9223372036854775807,"max_age_seconds":9223372036854775807,"include_carriers":false}"#,
+			503,
+			"galaxy_unavailable",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold","center":[0,0,0],"center_ly":[0,0,0]}"#,
+			400,
+			"invalid_commodity_query",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold","limit":101}"#,
+			400,
+			"invalid_commodity_query",
 		),
 	] {
 		let mut req =
@@ -1722,6 +1744,87 @@ async fn galaxy_route_auth_validation_and_confirmed_center() {
 		String::from_utf8_lossy(&body).contains("galaxy_unavailable"),
 		"confirmed context should resolve without live collector: {body:?}"
 	);
+}
+
+#[tokio::test]
+async fn construction_route_keeps_reader_scope_query_limits_and_decimal_ids() {
+	use axum::{
+		body::{Body, to_bytes},
+		http::Request,
+	};
+	use tower::ServiceExt;
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	app.store.lock().unwrap().ingest(batch(vec![
+		rec(1, r#"{"event":"Docked","StationName":"Synthetic Depot","MarketID":18446744073709551615,"SystemAddress":18446744073709551614}"#),
+		rec(2, r#"{"event":"ColonisationConstructionDepot","MarketID":18446744073709551615,"ResourcesRequired":[]}"#),
+		rec(3, r#"{"event":"ColonisationConstructionDepot","MarketID":18446744073709551615,"ResourcesRequired":[]}"#),
+	])).unwrap();
+	let router = router(app);
+	for (method, query, token, status) in [
+		("GET", "", "synthetic-collector-audience-token", 401),
+		("POST", "", "synthetic-reader-audience-token", 405),
+		("GET", "", "synthetic-reader-audience-token", 200),
+		(
+			"GET",
+			"?market_id=18446744073709551615&view=history&limit=1",
+			"synthetic-reader-audience-token",
+			200,
+		),
+		(
+			"GET",
+			"?market_id=18446744073709551615&view=history&limit=100",
+			"synthetic-reader-audience-token",
+			200,
+		),
+		(
+			"GET",
+			"?market_id=18446744073709551616",
+			"synthetic-reader-audience-token",
+			400,
+		),
+		("GET", "?limit=0", "synthetic-reader-audience-token", 400),
+		("GET", "?limit=101", "synthetic-reader-audience-token", 400),
+		(
+			"GET",
+			"?unexpected=true",
+			"synthetic-reader-audience-token",
+			400,
+		),
+	] {
+		let response = router
+			.clone()
+			.oneshot(
+				Request::builder()
+					.method(method)
+					.uri(format!("/v1/commander/construction{query}"))
+					.header("authorization", format!("Bearer {token}"))
+					.body(Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(response.status().as_u16(), status, "{method} {query}");
+		if status == 200 {
+			let body: Value =
+				serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap())
+					.unwrap();
+			assert_eq!(body["site"]["market_id"], "18446744073709551615");
+			assert_eq!(
+				body["site"]["identity"]["system_address"],
+				"18446744073709551614"
+			);
+			if query.is_empty() {
+				assert_eq!(body["snapshot"]["evidence"]["sequence"], "3");
+			} else {
+				let expected_count = if query.ends_with("limit=1") { 1 } else { 2 };
+				assert_eq!(
+					body["observations"].as_array().unwrap().len(),
+					expected_count
+				);
+			}
+		}
+	}
 }
 
 #[tokio::test]

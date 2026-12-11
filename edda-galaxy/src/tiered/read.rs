@@ -84,13 +84,13 @@ fn check_overlay_address(value: &Value, expected: SystemAddress, field: &str) ->
 	Ok(())
 }
 
-fn check_overlay_system(key: SystemKey, data: &Value) -> Result<()> {
+fn check_overlay_world(key: SystemKey, data: &Value) -> Result<()> {
 	let world = &data["world"];
 	ensure!(
 		world.is_null() || world.as_str() == Some(storage::world(key.world)),
 		"overlay world identity mismatch"
 	);
-	check_overlay_address(&data["systemAddress"], key.address, "systemAddress")
+	Ok(())
 }
 
 /// Project system fields kept with the retained details. Directory facts have
@@ -100,7 +100,8 @@ pub(super) fn project_system_metadata_overlay(
 	data: &Value,
 	provenance: &Value,
 ) -> Result<SystemMetadata> {
-	check_overlay_system(key, data)?;
+	check_overlay_world(key, data)?;
+	check_overlay_address(&data["systemAddress"], key.address, "systemAddress")?;
 	check_overlay_address(&data["id64"], key.address, "id64")?;
 	Ok(SystemMetadata {
 		primary_star_class: None,
@@ -122,21 +123,36 @@ pub(super) fn project_station_overlay(
 	market_id: SystemAddress,
 	data: &Value,
 	provenance: &Value,
-) -> Result<StationDetail> {
-	check_overlay_system(key, data)?;
-	check_overlay_address(
-		&data["position"]["systemAddress"],
-		key.address,
-		"position.systemAddress",
-	)?;
-	let mut identity_support = BTreeSet::new();
+) -> Result<Option<StationDetail>> {
+	check_overlay_world(key, data)?;
 	for field in ["marketId", "id"] {
 		check_overlay_address(&data[field], market_id, field)?;
+	}
+	// A carrier keeps its market ID when it moves. Its current overlay belongs
+	// to the new system and can be skipped when reading the former system.
+	for (field, value) in [
+		("systemAddress", &data["systemAddress"]),
+		("position.systemAddress", &data["position"]["systemAddress"]),
+	] {
+		if value.is_null() {
+			continue;
+		}
+		let address = value
+			.as_u64()
+			.map(SystemAddress::new)
+			.or_else(|| value.as_str().and_then(|address| address.parse().ok()))
+			.with_context(|| format!("invalid overlay {field}"))?;
+		if address != key.address {
+			return Ok(None);
+		}
+	}
+	let mut identity_support = BTreeSet::new();
+	for field in ["marketId", "id"] {
 		if !data[field].is_null() {
 			identity_support.extend(observed(market_id, field, provenance)?.support);
 		}
 	}
-	Ok(StationDetail {
+	Ok(Some(StationDetail {
 		market_id,
 		identity_support,
 		parent_body: None,
@@ -151,7 +167,20 @@ pub(super) fn project_station_overlay(
 			provenance,
 			&["marketId", "name", "type", "carrierDockingAccess"],
 		)?,
-	})
+	}))
+}
+
+pub(super) fn apply_station_overlay(
+	key: SystemKey,
+	station: &mut StationDetail,
+	data: &Value,
+	provenance: &Value,
+) -> Result<bool> {
+	let Some(incoming) = project_station_overlay(key, station.market_id, data, provenance)? else {
+		return Ok(false);
+	};
+	merge::merge_station(station, &incoming)?;
+	Ok(true)
 }
 
 /// Project one legacy body row selected by its world, system and game body ID.
@@ -303,8 +332,7 @@ pub(super) async fn read_boundary<F: Future<Output = Result<()>>>(
 			if let Some((data, provenance)) =
 				overlay(&mut tx, k, "station", &station.market_id.to_string()).await?
 			{
-				let incoming = project_station_overlay(k, station.market_id, &data, &provenance)?;
-				merge::merge_station(station, &incoming)?;
+				apply_station_overlay(k, station, &data, &provenance)?;
 			}
 		}
 		details.refresh_primary_star_class();

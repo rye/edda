@@ -842,14 +842,19 @@ fn live_station_fields_survive_dump_replay() -> Result<()> {
 		"services": ["Refuel"]
 	});
 	let provenance = crate::expand_provenance(&f["legacy_overlay"]["provenance"], &data)?;
-	let station = read::project_station_overlay(dump.key, id, &data, &provenance)?;
+	let station = read::project_station_overlay(dump.key, id, &data, &provenance)?.unwrap();
 	let mut live = dump.clone();
 	live.stations = vec![station.clone()];
 	live.bodies.clear();
 	live.metadata = read::project_system_metadata_overlay(dump.key, &json!({}), &provenance)?;
 	let expected = assert_overlay_replay(&dump, &live)?;
 	let mut merged = original.clone();
-	merge::merge_station(&mut merged, &station)?;
+	assert!(read::apply_station_overlay(
+		dump.key,
+		&mut merged,
+		&data,
+		&provenance
+	)?);
 	assert_eq!(expected.stations, [merged.clone()]);
 	assert_eq!(original.name.as_ref().unwrap().value, "Synthetic Port");
 	let name = merged.name.as_ref().unwrap();
@@ -879,7 +884,6 @@ fn live_station_fields_survive_dump_replay() -> Result<()> {
 	for (field, mismatched) in [
 		("marketId", json!(42)),
 		("id", json!("42")),
-		("systemAddress", json!("42")),
 		("world", json!("legacy")),
 	] {
 		let mut invalid = data.clone();
@@ -890,16 +894,58 @@ fn live_station_fields_survive_dump_replay() -> Result<()> {
 			format!("overlay {field} identity mismatch")
 		);
 	}
-	let mut moved = data.clone();
-	moved["position"]["systemAddress"] = json!("42");
-	let error = read::project_station_overlay(dump.key, id, &moved, &provenance).unwrap_err();
-	assert_eq!(
-		error.to_string(),
-		"overlay position.systemAddress identity mismatch"
-	);
 	let mut other = station;
 	other.market_id = SystemAddress::new(42);
 	assert!(merge::merge_station(&mut merged, &other).is_err());
 	assert_eq!(expected.stations, [merged]);
+	Ok(())
+}
+
+#[test]
+fn moved_carrier_overlay_leaves_former_system_station_intact() -> Result<()> {
+	let f = fixture();
+	let mut raw = f["inputs"][0].clone();
+	raw["bodies"][1]["stations"][0]["type"] = json!("Fleet Carrier");
+	let dump = spansh_record(&raw, World::Live, None)?.details;
+	let original = &dump.stations[0];
+	let mut retained = original.clone();
+	let row = json!({
+		"world": "live",
+		"marketId": original.market_id,
+		"id": original.market_id.get(),
+		"name": "Synthetic Moved Carrier",
+		"type": "FleetCarrier",
+		"services": ["Refuel"]
+	});
+	let mut nested = row.clone();
+	nested["position"] = json!({"systemAddress": "42", "system": "Synthetic Destination"});
+	let mut top_level = row;
+	top_level["systemAddress"] = json!(42);
+	for moved in [nested, top_level] {
+		let provenance = crate::expand_provenance(&f["legacy_overlay"]["provenance"], &moved)?;
+		assert!(!read::apply_station_overlay(
+			dump.key,
+			&mut retained,
+			&moved,
+			&provenance
+		)?);
+		assert_eq!(&retained, original);
+
+		for (field, mismatched) in [
+			("world", json!("legacy")),
+			("marketId", json!("99")),
+			("id", json!(99)),
+		] {
+			let mut invalid = moved.clone();
+			invalid[field] = mismatched;
+			let error = read::apply_station_overlay(dump.key, &mut retained, &invalid, &provenance)
+				.unwrap_err();
+			assert_eq!(
+				error.to_string(),
+				format!("overlay {field} identity mismatch")
+			);
+			assert_eq!(&retained, original);
+		}
+	}
 	Ok(())
 }

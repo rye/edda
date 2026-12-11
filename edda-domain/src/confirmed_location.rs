@@ -1,5 +1,5 @@
 //! Decode confirmed movement evidence from a commander context response.
-use edda_domain::{PositionLy, SystemAddress};
+use crate::{PositionLy, SystemAddress};
 use serde_json::{Map, Value};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -130,6 +130,7 @@ mod tests {
 				DecodeError::WrongCoordinateCount,
 			),
 			(
+				// With arbitrary_precision, as_f64 rejects overflow before NonFiniteCoordinates.
 				serde_json::from_str(r#"{"confirmed_location":{"star_pos_ly":[1,1e400,3]}}"#)
 					.unwrap(),
 				DecodeError::InvalidCoordinate("y"),

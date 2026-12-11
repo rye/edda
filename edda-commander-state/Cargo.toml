@@ -13,4 +13,3 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 edda-journal-archive = { path = "../edda-journal-archive" }
 edda-exploration = { path = "../edda-exploration" }
 edda-body-context = { path = "../edda-body-context" }
-edda-domain = { path = "../edda-domain" }

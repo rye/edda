@@ -634,7 +634,6 @@ dependencies = [
  "dotenvy",
  "edda-cache",
  "edda-catalog",
- "edda-commander-state",
  "edda-domain",
  "edda-ingestion",
  "edda-runtime",
@@ -698,7 +697,6 @@ dependencies = [
  "anyhow",
  "chrono",
  "edda-body-context",
- "edda-domain",
  "edda-exploration",
  "edda-journal-archive",
  "serde",
@@ -720,6 +718,7 @@ name = "edda-domain"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "serde",
  "serde_json",
 ]
@@ -997,7 +996,6 @@ dependencies = [
  "edda-cache",
  "edda-cache-client",
  "edda-catalog",
- "edda-commander-state",
  "edda-config",
  "edda-domain",
  "edda-event-narration",

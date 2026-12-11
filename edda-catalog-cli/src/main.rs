@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
-use edda_commander_state::confirmed_location::{self, ConfirmedLocation, DecodeError};
 use edda_domain::PositionLy;
+use edda_domain::confirmed_location::{self, ConfirmedLocation, DecodeError};
 use serde_json::Value;
 use sqlx::{
 	Connection,

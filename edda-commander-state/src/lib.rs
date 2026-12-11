@@ -20,7 +20,6 @@ pub fn require_supported_versions(parser: u32, reducer: u32) -> anyhow::Result<(
 	Ok(())
 }
 mod checkpoint;
-pub mod confirmed_location;
 mod expanded_events;
 mod inventory;
 mod reconciliation;

@@ -1,7 +1,7 @@
 //! Bounded catalog read port. No migrations, importer or source-provider calls.
 use anyhow::{Context, Result, ensure};
-use edda_commander_state::confirmed_location::{self, DecodeError};
 use edda_domain::PositionLy;
+use edda_domain::confirmed_location::{self, DecodeError};
 use serde_json::{Value, json};
 use sqlx::{
 	Connection, PgPool,

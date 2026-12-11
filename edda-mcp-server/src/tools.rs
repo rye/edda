@@ -140,7 +140,7 @@ impl Bridge {
 		)
 	}
 	#[tool(
-		description = "Find cataloged neutron stars along the latest imported NavRoute.json in waypoint order. Report public catalog coverage and exact private Scan evidence separately. Pages contain up to eight systems and preserve the route's original timestamp. Missing coverage stays unknown.",
+		description = "Find cataloged neutron stars along the latest imported NavRoute.json in waypoint order. Report public catalog coverage and exact private Scan evidence separately. Pages contain up to eight systems and preserve the route's original timestamp. An empty candidate list never establishes absence.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,

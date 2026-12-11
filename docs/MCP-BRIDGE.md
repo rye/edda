@@ -264,16 +264,20 @@ up to eight candidates per system. Each limit has a truncation flag.
 Public catalog candidates have the exact `sub_type` value `Neutron Star`,
 which both source adapters preserve as supplied. [Spansh schema](https://raw.githubusercontent.com/spansh/elite_dangerous_schemas/main/model.openapi.json) · [EDSM body classifications](https://www.edsm.net/en/faq/bodies)
 
-The route's `StarClass` is separate evidence and carries no body ID. An uncovered
-system, partial details, or a truncated listing has `public_coverage: "unknown"`.
-If coverage is unknown and there are no known candidates, `known_neutron_stars`
-is null. `source_complete` describes retained fields from a public source.
-An empty candidate list describes the retained data only.
+The route's `StarClass` is separate evidence and carries no body ID.
+`public_coverage` is `none` when there is no catalog entry or catalog read,
+`partial` when details are incomplete or a result bound is reached, and
+`retained_details` when the retained tier meets its field requirements and
+the listing is untruncated. `known_neutron_stars` is null for `none` coverage. An empty
+candidate list means the query found no matches in retained data and never
+establishes absence in the game.
 
 The bridge requests up to 64 exact system/body pairs from the private journal
 index. If that read is unavailable, candidates keep `scan_status: "unknown"`
-and `journal_coverage` is null. An available response includes processed-prefix
-coverage and the index bounds. Addresses and body IDs are decimal strings.
+and `journal_coverage` is null. An unavailable read has a safe reason in
+`catalog_unavailable_reason` or `journal_unavailable_reason`. An available journal read
+includes processed-prefix coverage and the index bounds. Addresses and body
+IDs are decimal strings.
 See the [private reader contract](COMPANION-FILES.md#route-scan-evidence).
 
 ## Nearest commodity tool

@@ -123,18 +123,17 @@ struct JournalEvidence {
 }
 
 impl JournalEvidence {
-	fn from_response(keys: &[BodyKey], response: Value) -> Result<Self> {
-		let response: ScanResponse = serde_json::from_value(response)?;
-		ensure!(
-			response.bodies.len() == keys.len(),
-			"incomplete scan response"
-		);
+	fn from_response(keys: &[BodyKey], response: Value) -> Result<Self, &'static str> {
+		let response: ScanResponse =
+			serde_json::from_value(response).map_err(|_| "invalid_response")?;
+		if response.bodies.len() != keys.len() {
+			return Err("invalid_response");
+		}
 		let mut statuses = HashMap::new();
 		for (&key, scan) in keys.iter().zip(response.bodies) {
-			ensure!(
-				key == (scan.system_address, scan.body_id.parse()?),
-				"scan response identity mismatch"
-			);
+			if key.0 != scan.system_address || scan.body_id.parse() != Ok(key.1) {
+				return Err("invalid_response");
+			}
 			statuses.insert(key, scan.status);
 		}
 		Ok(Self {
@@ -145,9 +144,17 @@ impl JournalEvidence {
 	}
 }
 
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PublicCoverage {
+	None,
+	Partial,
+	RetainedDetails,
+}
+
 struct Candidates<'a> {
 	stars: Vec<&'a RouteBody>,
-	source_complete: bool,
+	coverage: PublicCoverage,
 	body_list_truncated: bool,
 	stars_truncated: bool,
 }
@@ -156,7 +163,7 @@ fn candidates(list: Option<&RouteBodyList>) -> Candidates<'_> {
 	let Some(list) = list else {
 		return Candidates {
 			stars: Vec::new(),
-			source_complete: false,
+			coverage: PublicCoverage::None,
 			body_list_truncated: false,
 			stars_truncated: false,
 		};
@@ -173,7 +180,11 @@ fn candidates(list: Option<&RouteBodyList>) -> Candidates<'_> {
 	stars.truncate(MAX_STARS_PER_SYSTEM);
 	Candidates {
 		stars,
-		source_complete: list.source_complete && !list.truncated && !stars_truncated,
+		coverage: if list.source_complete && !list.truncated && !stars_truncated {
+			PublicCoverage::RetainedDetails
+		} else {
+			PublicCoverage::Partial
+		},
 		body_list_truncated: list.truncated,
 		stars_truncated,
 	}
@@ -181,10 +192,15 @@ fn candidates(list: Option<&RouteBodyList>) -> Candidates<'_> {
 
 fn compose(
 	page: &RoutePage,
-	catalog_status: &str,
+	(catalog_status, catalog_unavailable_reason): (&str, Option<&str>),
 	matches: &HashMap<SystemAddress, Candidates<'_>>,
-	journal: Option<&JournalEvidence>,
+	journal: Result<Option<&JournalEvidence>, &str>,
 ) -> Value {
+	let (journal_status, journal_unavailable_reason, journal) = match journal {
+		Ok(Some(evidence)) => ("available", None, Some(evidence)),
+		Ok(None) => ("not_requested", None, None),
+		Err(reason) => ("unavailable", Some(reason), None),
+	};
 	let systems: Vec<_> = page
 		.waypoints
 		.iter()
@@ -213,13 +229,13 @@ fn compose(
 					})
 				})
 				.collect::<Vec<_>>();
-			let known_stars = (candidates.source_complete || !stars.is_empty()).then_some(stars);
+			let known_stars = (candidates.coverage != PublicCoverage::None).then_some(stars);
 			json!({
 				"waypoint_index": page.offset + index,
 				"system_address": waypoint.address,
 				"route_system_name": waypoint.name,
 				"route_star_class": waypoint.star_class,
-				"public_coverage": if candidates.source_complete { "source_complete" } else { "unknown" },
+				"public_coverage": candidates.coverage,
 				"body_list_truncated": candidates.body_list_truncated,
 				"neutron_star_results_truncated": candidates.stars_truncated,
 				"known_neutron_stars": known_stars,
@@ -227,21 +243,13 @@ fn compose(
 		})
 		.collect();
 	let next = page.offset.saturating_add(systems.len());
-	let journal_status = if journal.is_some() {
-		"available"
-	} else if matches
-		.values()
-		.any(|candidates| !candidates.stars.is_empty())
-	{
-		"unavailable"
-	} else {
-		"not_requested"
-	};
 	json!({
 		"route": {"timestamp": page.timestamp, "snapshot_sha256": page.snapshot_sha256},
 		"page": {"offset": page.offset, "total_waypoints": page.total, "next_offset": (next < page.total).then_some(next)},
 		"catalog_status": catalog_status,
+		"catalog_unavailable_reason": catalog_unavailable_reason,
 		"journal_status": journal_status,
+		"journal_unavailable_reason": journal_unavailable_reason,
 		"journal_coverage": journal.map(|evidence| &evidence.coverage),
 		"journal_limits": journal.map(|evidence| &evidence.limits),
 		"limits": {
@@ -284,17 +292,18 @@ impl Bridge {
 			.collect::<BTreeSet<_>>()
 			.into_iter()
 			.collect();
-		let (catalog_status, lists) = match &self.catalog {
-			_ if addresses.is_empty() => ("not_requested", HashMap::new()),
-			None => ("unconfigured", HashMap::new()),
+		let (catalog, lists) = match &self.catalog {
+			_ if addresses.is_empty() => (("not_requested", None), HashMap::new()),
+			None => (("unconfigured", None), HashMap::new()),
 			Some(catalog) => match tokio::time::timeout(
 				DEPENDENCY_DEADLINE,
 				catalog.route_body_lists(&addresses),
 			)
 			.await
 			{
-				Ok(Ok(lists)) => ("available", lists),
-				_ => ("unavailable", HashMap::new()),
+				Ok(Ok(lists)) => (("available", None), lists),
+				Ok(Err(_)) => (("unavailable", Some("catalog_read_failed")), HashMap::new()),
+				Err(_) => (("unavailable", Some("timeout")), HashMap::new()),
 			},
 		};
 		let matches: HashMap<_, _> = lists
@@ -312,25 +321,30 @@ impl Bridge {
 			.collect();
 		keys.sort_unstable();
 		let journal = if keys.is_empty() {
-			None
+			Ok(None)
 		} else {
-			tokio::time::timeout(DEPENDENCY_DEADLINE, self.route_scan_evidence(&keys))
-				.await
-				.ok()
-				.and_then(Result::ok)
+			match tokio::time::timeout(DEPENDENCY_DEADLINE, self.route_scan_evidence(&keys)).await {
+				Ok(result) => result.map(Some),
+				Err(_) => Err("timeout".to_owned()),
+			}
 		};
-		Ok(compose(&page, catalog_status, &matches, journal.as_ref()))
+		let journal = journal.as_ref().map(Option::as_ref).map_err(String::as_str);
+		Ok(compose(&page, catalog, &matches, journal))
 	}
 
-	async fn route_scan_evidence(&self, keys: &[BodyKey]) -> Result<JournalEvidence> {
+	async fn route_scan_evidence(&self, keys: &[BodyKey]) -> Result<JournalEvidence, String> {
 		let bodies = keys
 			.iter()
 			.map(|(address, body)| format!("{address}:{body}"))
 			.collect::<Vec<_>>()
 			.join(",");
-		let mut url = self.base.join("/v1/commander/body-scans")?;
+		let mut url = self
+			.base
+			.join("/v1/commander/body-scans")
+			.map_err(|_| "invalid_request")?;
 		url.query_pairs_mut().append_pair("bodies", &bodies);
-		JournalEvidence::from_response(keys, self.get_response(url.as_str()).await?)
+		JournalEvidence::from_response(keys, self.get_scan_response(url).await?)
+			.map_err(str::to_owned)
 	}
 }
 
@@ -392,7 +406,7 @@ mod tests {
 		)
 		.unwrap();
 
-		let result = compose(&page, "available", &matches, Some(&journal));
+		let result = compose(&page, ("available", None), &matches, Ok(Some(&journal)));
 		let systems = result["systems"].as_array().unwrap();
 		assert_eq!(result["route"]["timestamp"], "2026-11-01T00:00:00Z");
 		assert_eq!(result["journal_coverage"]["processed_through"], "9");
@@ -415,14 +429,77 @@ mod tests {
 
 	#[test]
 	fn missing_catalog_coverage_keeps_waypoint_and_unknown_candidates() {
-		let result = compose(&page(2, 1), "available", &HashMap::new(), None);
+		let result = compose(&page(2, 1), ("available", None), &HashMap::new(), Ok(None));
 		let systems = result["systems"].as_array().unwrap();
 		assert_eq!(systems.len(), 1);
 		assert_eq!(systems[0]["waypoint_index"], 2);
 		assert_eq!(systems[0]["route_star_class"], "N");
-		assert_eq!(systems[0]["public_coverage"], "unknown");
+		assert_eq!(systems[0]["public_coverage"], "none");
 		assert!(systems[0]["known_neutron_stars"].is_null());
 		assert!(result["page"]["next_offset"].is_null());
+	}
+
+	#[test]
+	fn retained_details_empty_candidates_make_no_absence_claim() {
+		for bodies in [vec![body(1, "Rocky body")], Vec::new()] {
+			let list = RouteBodyList {
+				bodies,
+				source_complete: true,
+				truncated: false,
+			};
+			let matches = HashMap::from([(SystemAddress::new(u64::MAX), candidates(Some(&list)))]);
+			let result = compose(&page(0, 1), ("available", None), &matches, Ok(None));
+			assert_eq!(
+				result["systems"][0],
+				json!({
+					"waypoint_index": 0,
+					"system_address": u64::MAX.to_string(),
+					"route_system_name": "First",
+					"route_star_class": "N",
+					"public_coverage": "retained_details",
+					"body_list_truncated": false,
+					"neutron_star_results_truncated": false,
+					"known_neutron_stars": [],
+				})
+			);
+		}
+	}
+
+	#[test]
+	fn identity_mismatch_invalidates_the_entire_journal_response() {
+		let address = SystemAddress::new(u64::MAX);
+		let list = RouteBodyList {
+			bodies: vec![body(1, "Neutron Star"), body(2, "Neutron Star")],
+			source_complete: true,
+			truncated: false,
+		};
+		let matches = HashMap::from([(address, candidates(Some(&list)))]);
+		let journal = JournalEvidence::from_response(
+			&[(address, 1), (address, 2)],
+			json!({
+				"bodies":[
+					{"system_address":address,"body_id":"1","status":"scanned"},
+					{"system_address":"5","body_id":"2","status":"not_observed_in_imported_journals"}
+				],
+				"coverage":{"processed_through":"9","received_through":"9","transport_gap":false,
+					"index_truncated":false,"indexed_body_keys":"1","unscoped_scan_events":"0"},
+				"limits":{"query_bodies":64,"indexed_body_keys":1000000}
+			}),
+		);
+		let result = compose(
+			&page(0, 1),
+			("available", None),
+			&matches,
+			journal.as_ref().map(Some).map_err(|&reason| reason),
+		);
+		assert_eq!(result["journal_status"], "unavailable");
+		assert_eq!(result["journal_unavailable_reason"], "invalid_response");
+		assert!(result["journal_coverage"].is_null());
+		let stars = result["systems"][0]["known_neutron_stars"]
+			.as_array()
+			.unwrap();
+		assert_eq!(stars.len(), 2);
+		assert!(stars.iter().all(|star| star["scan_status"] == "unknown"));
 	}
 
 	#[test]
@@ -435,11 +512,11 @@ mod tests {
 			truncated: true,
 		};
 		let matches = HashMap::from([(SystemAddress::new(u64::MAX), candidates(Some(&list)))]);
-		let result = compose(&page(0, 1), "available", &matches, None);
+		let result = compose(&page(0, 1), ("available", None), &matches, Err("timeout"));
 		let system = &result["systems"][0];
 		assert_eq!(result["page"]["next_offset"], 1);
 		assert_eq!(result["journal_status"], "unavailable");
-		assert_eq!(system["public_coverage"], "unknown");
+		assert_eq!(system["public_coverage"], "partial");
 		assert_eq!(system["body_list_truncated"], true);
 		assert_eq!(system["neutron_star_results_truncated"], true);
 		let stars = system["known_neutron_stars"].as_array().unwrap();

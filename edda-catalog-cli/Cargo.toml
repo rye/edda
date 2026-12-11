@@ -10,10 +10,10 @@ clap.workspace = true
 dotenvy = "0.15"
 serde_json.workspace = true
 reqwest.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 tokio.workspace = true
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
 edda-catalog = { path = "../edda-catalog" }
+edda-commander-state = { path = "../edda-commander-state" }
 edda-search = { path = "../edda-search" }
 edda-domain = { path = "../edda-domain" }
 edda-ingestion = { path = "../edda-ingestion" }

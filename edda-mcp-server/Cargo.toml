@@ -23,6 +23,7 @@ edda-events = { path = "../edda-events" }
 edda-event-narration = { path = "../edda-event-narration" }
 edda-search = { path = "../edda-search" }
 edda-catalog = { path = "../edda-catalog" }
+edda-commander-state = { path = "../edda-commander-state" }
 edda-domain = { path = "../edda-domain" }
 edda-cache-client = { path = "../edda-cache-client" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

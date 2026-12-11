@@ -630,11 +630,11 @@ name = "edda-catalog-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "dotenvy",
  "edda-cache",
  "edda-catalog",
+ "edda-commander-state",
  "edda-domain",
  "edda-ingestion",
  "edda-runtime",
@@ -698,6 +698,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "edda-body-context",
+ "edda-domain",
  "edda-exploration",
  "edda-journal-archive",
  "serde",
@@ -996,6 +997,7 @@ dependencies = [
  "edda-cache",
  "edda-cache-client",
  "edda-catalog",
+ "edda-commander-state",
  "edda-config",
  "edda-domain",
  "edda-event-narration",

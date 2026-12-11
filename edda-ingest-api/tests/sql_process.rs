@@ -531,6 +531,7 @@ async fn http_contract() -> Result<()> {
 				== StatusCode::UNAUTHORIZED
 		);
 	}
+	// Replaying the empty archive writes a revision-zero checkpoint before activation.
 	let unlocated = f.get(interest_path, INTEREST).await?;
 	ensure!(
 		unlocated["source_revision"] == 0

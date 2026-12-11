@@ -457,7 +457,7 @@ async fn coarse_interest_filesystem_replay_matches_sql_view_rows() {
 	let arrival = r#"{"event":"FSDJump","StarPos":[0,0,0],"timestamp":""}"#;
 	let observed_at = Some("2000-01-01T00:00:00Z");
 	let generation = "a".repeat(64);
-	// The fixtures model the narrow SELECT after each addition to the same journal.
+	// Hand-written SQL rows verify the read mapper alongside filesystem replay; the SQL reducer never runs here.
 	for (records, revision, position, observed_at, received_at, gap) in [
 		(vec![], "0", None, None, None, false),
 		(

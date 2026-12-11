@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+edda-config = { path = "../edda-config" }
 
 [dev-dependencies]
 uuid.workspace = true

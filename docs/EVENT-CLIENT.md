@@ -23,10 +23,11 @@ cargo run -p edda-events-client -- --server http://127.0.0.1:8733 --token-file .
 
 The client announces its first successful connection once per process when speech is enabled. It prints connection/sequence status and periodic received-count/last-event information. Omit `--speak` for terminal-only diagnostics. All automated checks keep real audio off.
 
-The [Rust local launcher](LOCAL-LAUNCH.md) also provides these local defaults:
-`cargo run --quiet -p edda-launch -- events -- --speak`. Its shell compatibility
-entry point delegates configuration to Rust. Neither launcher enables audio
-unless explicitly requested or creates/restarts the server.
+Run `cargo run --quiet -p edda-launch -- events -- --speak` to use the shared
+connection profile with local fallback settings. [Rust local launcher](LOCAL-LAUNCH.md)
+
+The shell compatibility entry point delegates configuration to Rust. Audio
+remains opt-in, and the launcher works with an already-running server.
 
 Defaults cover bounty awards, incurred crime penalties, surface landing, docking, jumps, ordinary scans, discovery/body signals, all-bodies-found, DSS completion and organic sampling. Ordinary FSS/mining/geological confirmations do not require biological signals. The existing biological-DSS suggestions run separately and carry evidence/uncertainty.
 

@@ -634,6 +634,7 @@ dependencies = [
  "dotenvy",
  "edda-cache",
  "edda-catalog",
+ "edda-config",
  "edda-domain",
  "edda-ingestion",
  "edda-reader-client",
@@ -644,6 +645,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
+ "tempfile",
  "tokio",
  "uuid",
 ]
@@ -711,6 +713,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "tempfile",
  "toml",
 ]
 
@@ -757,6 +760,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
 ]
@@ -984,6 +988,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "edda-config",
  "uuid",
 ]
 
@@ -1018,6 +1023,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
+ "tempfile",
  "tokio",
  "tower",
  "uuid",

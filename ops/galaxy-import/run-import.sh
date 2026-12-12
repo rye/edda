@@ -5,6 +5,7 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 # shellcheck source=ops/galaxy-import/common.sh
 . "$SCRIPT_DIR/common.sh"
 load_env
+require_role import
 load_database_env
 : "${SOURCE_DUMP:?Set SOURCE_DUMP}" "${ARTIFACT_KEY:?Set ARTIFACT_KEY}" "${SCOPE_ARGS:?Set SCOPE_ARGS}"
 cd "$RUN_ROOT"

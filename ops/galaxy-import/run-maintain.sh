@@ -5,25 +5,13 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 # shellcheck source=ops/galaxy-import/common.sh
 . "$SCRIPT_DIR/common.sh"
 load_env
-load_database_env
+require_role maintain
 export EDDA_IMPORT_ENV
 if [ "$#" -eq 0 ]; then
 	exec "$SCRIPT_DIR/run-maintain.sh" "$RUN_ROOT"
 fi
 [ "$#" -eq 1 ] && [ "$1" = "$RUN_ROOT" ] || die "Maintenance RUN_ROOT mismatch"
-SCOPE_ARGS=${SCOPE_ARGS:---all}
-interval=${MAINTAIN_INTERVAL_SECONDS:-21600}
-require_uint "$interval" MAINTAIN_INTERVAL_SECONDS
-[ "$interval" -ge 3600 ] && [ "$interval" -le 604800 ] ||
-	die "MAINTAIN_INTERVAL_SECONDS must be 3600 through 604800"
-set --
-if [ -n "${MAINTAIN_BOOTSTRAP:-}" ]; then
-	set -- --bootstrap "$MAINTAIN_BOOTSTRAP"
-fi
-[ -r "${MAINTAIN_BUDGET_MANIFEST:-$MANIFEST}" ] || die "A full compressed dump manifest is required for configure-budget"
 cd "$RUN_ROOT"
-mkdir -p tmp
-export TMPDIR="$RUN_ROOT/tmp"
 SYNC=$BIN_DIR/edda-galaxy-sync
 
 step() {
@@ -68,6 +56,7 @@ cleanup() {
 # shellcheck disable=SC2329
 stop() {
 	stop_child
+	[ -z "$owns_pid" ] || rm -f restart.count
 	say "stopped by signal" || :
 	exit 143
 }
@@ -79,6 +68,56 @@ if [ -x "$BIN_DIR/run-maintain.sh" ] && [ "$SCRIPT_DIR" != "$(CDPATH='' cd -- "$
 fi
 live_pid run.pid run-import.sh && die "An import is already running in this root (PID $pid)"
 maintain_live_pid && die "Maintenance is already running (PID $pid)"
+if [ -e disk-floor.stop ]; then
+	printf '%s\n' "Disk-floor stop is active. Restore free space and remove $RUN_ROOT/disk-floor.stop." >&2
+	exit 0
+fi
+
+# Bound automatic retries when successive runs fail within ten minutes.
+now=$(date +%s)
+attempts=0
+if [ -f restart.count ]; then
+	IFS=' ' read -r last attempts < restart.count || die "Cannot read restart.count"
+	require_uint "$last" last_start
+	require_uint "$attempts" restart_attempts
+	if [ "$((now - last))" -ge 600 ]; then
+		attempts=0
+	elif [ "$attempts" -ge 5 ]; then
+		printf '%s\n' "Maintenance restart limit reached. Check the logs and remove $RUN_ROOT/restart.count to retry." >&2
+		exit 0
+	fi
+fi
+printf '%s %s\n' "$now" "$((attempts + 1))" > restart.count
+
+load_database_env
+floor_status=0
+disk_floor "$DATA_VOLUME" || floor_status=$?
+case "$floor_status" in
+	1)
+		touch disk-floor.stop
+		rm -f restart.count
+		printf '%s\n' "Disk reserve breached. Restore free space and remove $RUN_ROOT/disk-floor.stop." >&2
+		exit 0
+		;;
+	2) die "Cannot measure free space on $DATA_VOLUME";;
+esac
+SCOPE_ARGS=${SCOPE_ARGS:---all}
+interval=${MAINTAIN_INTERVAL_SECONDS:-21600}
+require_uint "$interval" MAINTAIN_INTERVAL_SECONDS
+[ "$interval" -ge 3600 ] && [ "$interval" -le 604800 ] ||
+	die "MAINTAIN_INTERVAL_SECONDS must be 3600 through 604800"
+set --
+if [ -n "${MAINTAIN_BOOTSTRAP:-}" ]; then
+	set -- --bootstrap "$MAINTAIN_BOOTSTRAP"
+fi
+[ -r "${MAINTAIN_BUDGET_MANIFEST:-$MANIFEST}" ] || die "A full compressed dump manifest is required for configure-budget"
+if [ -n "${MAINTAIN_BOOTSTRAP:-}" ]; then
+	help=$("$SYNC" maintain --help) || die "Cannot read maintain help from $SYNC"
+	printf '%s\n' "$help" | grep -Eq '(^|[[:space:]])--bootstrap([[:space:]=]|$)' ||
+		die "MAINTAIN_BOOTSTRAP requires a binary supporting maintain --bootstrap"
+fi
+mkdir -p tmp
+export TMPDIR="$RUN_ROOT/tmp"
 owns_pid=1
 printf '%s\n' "$$" > run.pid
 rm -f import.pid
@@ -105,4 +144,8 @@ rc=0
 wait "$child" || rc=$?
 child=
 say "maintain exit=$rc"
+if [ -e disk-floor.stop ] || [ "$rc" -eq 0 ]; then
+	rm -f restart.count
+	exit 0
+fi
 exit "$rc"

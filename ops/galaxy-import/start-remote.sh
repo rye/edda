@@ -44,6 +44,11 @@ remote='
 		. "$clone/ops/galaxy-import/common.sh"
 	fi
 	load_env
+	if [ "$runner_name" = run-maintain.sh ]; then
+		require_role maintain
+	else
+		require_role import
+	fi
 	[ "$RUN_ROOT" = "$run_root" ] || die "Remote RUN_ROOT does not match workstation RUN_ROOT"
 	[ ! -d "$RUN_ROOT/.deploy-lock" ] || die "A deploy is in progress"
 	live_pid "$RUN_ROOT/run.pid" "$runner_identity" "$identity_match" && die "Runner is already running (PID $pid)"
@@ -61,8 +66,18 @@ remote='
 	fi
 	nohup "$runner" "$@" </dev/null >> "$launch_log" 2>&1 &
 	launched=$!
-	for attempt in 1 2 3 4 5; do
+	attempt=0
+	while [ "$attempt" -lt 30 ]; do
+		attempt=$((attempt + 1))
 		if live_pid "$RUN_ROOT/run.pid" "$runner_identity" "$identity_match" && [ "$pid" = "$launched" ]; then
+			if [ "$runner_name" = run-maintain.sh ]; then
+				if ! live_pid "$RUN_ROOT/import.pid" "edda-galaxy-sync --root $ROOT"; then
+					sleep 1
+					continue
+				fi
+				sleep 1
+				kill -0 "$launched" 2>/dev/null || break
+			fi
 			printf "Started runner PID %s. See %s/run.log.\n" "$pid" "$RUN_ROOT"
 			exit 0
 		fi

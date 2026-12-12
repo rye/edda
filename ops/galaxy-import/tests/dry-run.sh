@@ -23,6 +23,7 @@ export DATABASE_URL='postgresql:///fixture?host=/tmp&port=5432&user=fixture'
 mkdir -p "$HOME" "$tmp/stubs" "$RUN_ROOT/bin" "$RUN_ROOT/root/imports"
 export PATH="$tmp/stubs:$PATH"
 cat > "$EDDA_IMPORT_ENV" <<'ENV'
+EDDA_ROLE=import
 DATA_VOLUME="$RUN_ROOT/.."
 DISK_RESERVE_BYTES=1025
 SOURCE_DUMP="$RUN_ROOT/dump with spaces.json.gz"
@@ -34,11 +35,16 @@ cat > "$RUN_ROOT/bin/edda-galaxy-sync" <<'STUB'
 #!/bin/sh
 set -eu
 [ -n "$DATABASE_URL" ]
+if [ "$*" = "maintain --help" ]; then
+	[ -n "${OLD_BINARY:-}" ] || echo '  --bootstrap <MODE>'
+	exit 0
+fi
 printf 'sync' >> "$CALLS"
 printf ' <%s>' "$@" >> "$CALLS"
 printf '\n' >> "$CALLS"
 case " $* " in
 	*' maintain '*)
+		[ -z "${FAIL_MAINTAIN:-}" ] || exit 2
 		if [ -n "${HOLD_MAINTAIN:-}" ]; then
 			trap 'exit 143' TERM
 			while :; do sleep 1; done
@@ -127,6 +133,11 @@ if IFS= read -r incoming; then
 else
 	sh -c "$command" </dev/null
 fi
+STUB
+cat > "$tmp/stubs/id" <<'STUB'
+#!/bin/sh
+[ "$1" = -u ] || exit 1
+echo "${TEST_UID:-501}"
 STUB
 chmod +x "$RUN_ROOT/bin/"* "$tmp/stubs/"*
 
@@ -303,6 +314,10 @@ if [ "$rc" -ne 143 ]; then
 fi
 
 # Maintenance uses a separate state directory and a metadata-only budget anchor.
+import_env=$EDDA_IMPORT_ENV
+export EDDA_IMPORT_ENV="$tmp/maintain.env"
+sed 's/^EDDA_ROLE=import$/EDDA_ROLE=maintain/' "$import_env" > "$EDDA_IMPORT_ENV"
+export EDDA_IMPORT_REMOTE_ENV="$EDDA_IMPORT_ENV"
 export RUN_ROOT="$fixture/maintenance"
 mkdir -p "$RUN_ROOT/bin" "$RUN_ROOT/root"
 cp "$fixture/run/bin/edda-galaxy-sync" "$RUN_ROOT/bin/"
@@ -313,6 +328,23 @@ mkdir "$RUN_ROOT/.deploy-lock"
 refuses 'deploy is in progress' "$SCRIPTS/run-maintain.sh"
 refuses 'deploy is in progress' "$SCRIPTS/start-remote-maintain.sh"
 rmdir "$RUN_ROOT/.deploy-lock"
+: > "$CALLS"
+refuses 'Refusing to run as root' env TEST_UID=0 "$SCRIPTS/run-maintain.sh"
+refuses 'Refusing to run as root' env TEST_UID=0 "$SCRIPTS/deploy.sh"
+refuses 'Set EDDA_ROLE=maintain' env EDDA_IMPORT_ENV="$import_env" "$SCRIPTS/run-maintain.sh"
+refuses 'Set EDDA_ROLE=import' "$SCRIPTS/run-import.sh"
+refuses 'requires a binary supporting maintain --bootstrap' env OLD_BINARY=1 MAINTAIN_BOOTSTRAP=month "$SCRIPTS/run-maintain.sh"
+refuses 'Could not confirm maintenance startup' env OLD_BINARY=1 MAINTAIN_BOOTSTRAP=month "$SCRIPTS/start-remote-maintain.sh"
+[ ! -s "$CALLS" ]
+[ ! -e "$RUN_ROOT/run.pid" ]
+AVAILABLE=1 "$SCRIPTS/run-maintain.sh" 2> "$tmp/floor"
+grep -q 'Disk reserve breached' "$tmp/floor"
+[ -f "$RUN_ROOT/disk-floor.stop" ]
+"$SCRIPTS/run-maintain.sh" 2> "$tmp/floor"
+grep -q 'Disk-floor stop is active' "$tmp/floor"
+[ ! -s "$CALLS" ]
+rm "$RUN_ROOT/disk-floor.stop"
+refuses 'Could not confirm maintenance startup' env FAIL_MAINTAIN=1 "$SCRIPTS/start-remote-maintain.sh"
 : > "$CALLS"
 MAINTAIN_BOOTSTRAP=month MAINTAIN_INTERVAL_SECONDS=3600 "$SCRIPTS/run-maintain.sh"
 root=$RUN_ROOT/root
@@ -348,13 +380,27 @@ if kill -0 "$maintainer" 2>/dev/null; then
 fi
 [ ! -e "$RUN_ROOT/run.pid" ]
 [ ! -e "$RUN_ROOT/import.pid" ]
-rc=0
-AVAILABLE=1 HOLD_MAINTAIN=1 "$SCRIPTS/run-maintain.sh" || rc=$?
-[ "$rc" -eq 143 ]
+HOLD_MAINTAIN=1 WATCHDOG_INTERVAL_SECONDS=1 "$SCRIPTS/run-maintain.sh" &
+runner=$!
+children=$runner
+await_file "$RUN_ROOT/import.pid"
+echo 1 > "$RUN_ROOT/available"
+wait "$runner"
+children=
+[ -f "$RUN_ROOT/disk-floor.stop" ]
 grep -q 'STOP: free space below 2 KiB' "$RUN_ROOT/watchdog.log"
+rm "$RUN_ROOT/disk-floor.stop" "$RUN_ROOT/available"
 HOLD_MAINTAIN=1 "$SCRIPTS/start-remote-maintain.sh"
 "$SCRIPTS/stop-maintain.sh"
-export RUN_ROOT="$fixture/run"
+printf '%s 5\n' "$(date +%s)" > "$RUN_ROOT/restart.count"
+: > "$CALLS"
+"$SCRIPTS/run-maintain.sh" 2> "$tmp/restart"
+grep -q 'restart limit reached' "$tmp/restart"
+[ ! -s "$CALLS" ]
+export RUN_ROOT="$fixture/run" EDDA_IMPORT_ENV="$import_env" EDDA_IMPORT_REMOTE_ENV="$import_env"
+mkdir -p "$CARGO_TARGET_DIR/.galaxy-deploy-lock"
+refuses 'Another deploy uses CARGO_TARGET_DIR' "$SCRIPTS/deploy.sh"
+rmdir "$CARGO_TARGET_DIR/.galaxy-deploy-lock"
 
 : > "$CALLS"
 if COMMIT=aaaaaaaaaaaaaaaa FAIL_BUILD=1 "$SCRIPTS/deploy.sh"; then

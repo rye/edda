@@ -9,6 +9,8 @@ die() {
 }
 
 load_env() {
+	[ "$(id -u)" -ne 0 ] || die "Refusing to run as root"
+	unset EDDA_ROLE
 	EDDA_IMPORT_ENV=${EDDA_IMPORT_ENV:-"$HOME/.config/edda/galaxy-import.env"}
 	case "$EDDA_IMPORT_ENV" in /*) ;; *) die "EDDA_IMPORT_ENV must be absolute";; esac
 	[ -r "$EDDA_IMPORT_ENV" ] || die "Cannot read $EDDA_IMPORT_ENV"
@@ -19,6 +21,18 @@ load_env() {
 	BIN_DIR=${BIN_DIR:-"$RUN_ROOT/bin"}
 	ROOT=$RUN_ROOT/root
 	MANIFEST=$RUN_ROOT/baseline-manifest.json
+}
+
+require_role() {
+	[ "${EDDA_ROLE:-}" = "$1" ] || die "Set EDDA_ROLE=$1 in $EDDA_IMPORT_ENV"
+}
+
+# Return 1 below the floor and 2 if free space cannot be measured.
+disk_floor() {
+	available=$(df -Pk "$1" | awk 'NR==2 {print $4}')
+	case "$available" in ''|*[!0-9]*) return 2;; esac
+	minimum_kib=$(awk -v bytes="$DISK_RESERVE_BYTES" 'BEGIN {n=bytes/1024; printf "%.0f\n", int(n)+(n>int(n))}')
+	[ "$available" -ge "$minimum_kib" ]
 }
 
 load_database_env() {

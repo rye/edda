@@ -29,7 +29,7 @@ done
 
 refuse_running() {
 	if [ -z "$allow_running" ] && maintain_live_pid; then
-		die "Maintenance PID $pid is running. Run $BIN_DIR/stop-maintain.sh before deploying."
+		die "Maintenance PID $pid is running. Run $BIN_DIR/stop-maintain.sh or, for launchd, sudo launchctl bootout system/org.example.edda.galaxy-maintain before deploying."
 	fi
 	if [ -z "$allow_running" ] && live_pid "$RUN_ROOT/run.pid" run-import.sh; then
 		die "Importer PID $pid is running. Run $BIN_DIR/stop.sh before deploying."
@@ -39,6 +39,7 @@ refuse_running() {
 cd "$SCRIPT_DIR/../.."
 mkdir -p "$RUN_ROOT"
 lock=
+target_lock=
 transition=
 fallback=
 stage=
@@ -54,6 +55,7 @@ cleanup() {
 	[ -z "$build_root" ] || rm -rf "$build_root"
 	[ -z "$stage" ] || rm -rf "$stage"
 	[ -z "$transition" ] || rmdir "$transition"
+	[ -z "$target_lock" ] || rmdir "$target_lock"
 	[ -z "$lock" ] || rmdir "$lock"
 }
 trap cleanup EXIT
@@ -67,6 +69,9 @@ lock=$RUN_ROOT/.deploy-lock
 refuse_running
 rmdir "$transition"
 transition=
+mkdir -p "$CARGO_TARGET_DIR"
+mkdir "$CARGO_TARGET_DIR/.galaxy-deploy-lock" 2>/dev/null || die "Another deploy uses CARGO_TARGET_DIR"
+target_lock=$CARGO_TARGET_DIR/.galaxy-deploy-lock
 status=$(git status --porcelain)
 [ -z "$status" ] || die "Refusing to deploy from a dirty tree"
 
@@ -103,7 +108,6 @@ fi
 target_fallback=$RUN_ROOT/bin-$(printf '%.12s' "$commit")
 [ ! -e "$target_fallback" ] || die "Target already exists as a fallback: $target_fallback. Move it outside the fallback names before deploying."
 
-mkdir -p "$CARGO_TARGET_DIR"
 build_root=$(mktemp -d "$CARGO_TARGET_DIR/.deploy-source.XXXXXX")
 git worktree add --detach "$build_root/source" "$commit"
 checkout=$build_root/source

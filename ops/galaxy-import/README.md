@@ -8,6 +8,8 @@
 2. Copy `galaxy-import.env.example` to
    `$HOME/.config/edda/galaxy-import.env` and customize it. Export
    `EDDA_IMPORT_ENV` to use a different absolute path outside the clone.
+   Set `EDDA_ROLE=import` in existing import environments before using
+   the updated scripts. Run the host scripts as the unprivileged operator.
    Keep credentials out of this file and out of `DATABASE_URL`. Direct runs
    inherit an exported `PGPASSWORD` or use the host account's `~/.pgpass`.
 3. Create `RUN_ROOT` and put the import's `baseline-manifest.json` there.
@@ -88,13 +90,15 @@ before resuming.
 1. Copy `galaxy-maintain.env.example` to
    `$HOME/.config/edda/galaxy-maintain.env` and export `EDDA_IMPORT_ENV` with
    that absolute path for all host commands, including deploy and stop.
-   Create a dedicated `RUN_ROOT` with its own `root/` and `bin/`. Use the
+   Set `EDDA_ROLE=maintain` and create a dedicated `RUN_ROOT` with its own
+   `root/` and `bin/`. Use a separate clone and Cargo target directory for
+   maintenance deployments that may overlap an import deployment. Use the
    same database volume and free-space reserve as the full importer.
-2. Point `MAINTAIN_BUDGET_MANIFEST` at a genuine pinned compressed full-dump
-   manifest or put it at `RUN_ROOT/baseline-manifest.json`. The budget CLI
-   requires this metadata even in disk-floor-only mode. Reuse the full
-   import's manifest or obtain one using the CLI's metadata-only `inspect`
-   command. The maintenance runner never adopts or downloads the full dump.
+2. Copy a genuine pinned compressed full-dump manifest to
+   `RUN_ROOT/baseline-manifest.json`. The budget CLI requires this metadata
+   even in disk-floor-only mode. Copy the full import's manifest or obtain
+   one using the CLI's metadata-only `inspect` command. The runner uses this
+   manifest only as a budget anchor.
 3. Deploy with `ops/galaxy-import/deploy.sh` using the maintenance environment.
    For a fresh root, deploy a build with the month bootstrap support from
    #134. Set `MAINTAIN_BOOTSTRAP=month` once you accept the historical gap
@@ -116,7 +120,18 @@ the reserve. The watchdog logs to `watchdog.log`. The loop checks for month,
 week, and daily updates every six hours by default. Read
 `RUN_ROOT/root/maintenance.json` for the latest cycle result and timestamp.
 Check `run.log` for previous cycles and startup steps, and `launch.log` for
-errors launching the runner.
+errors launching the runner. An SSH launch waits up to 30 seconds for the
+maintenance process to appear. If startup takes longer, check the logs and PID
+before retrying.
+
+The runner checks the database volume before any startup step. A low-space
+check or watchdog stop creates `RUN_ROOT/disk-floor.stop` and exits cleanly.
+Restore free space above the reserve, remove that marker, and start the runner
+again. For launchd, use `sudo launchctl kickstart system/org.example.edda.galaxy-maintain`
+if the job is still loaded. After five starts less than ten minutes apart, the
+runner stops automatic retries on its next invocation within that window.
+Inspect the failure in the logs, correct it, and remove `RUN_ROOT/restart.count`
+before restarting.
 
 Use `"$RUN_ROOT/bin/stop-maintain.sh"` before upgrading, then run `deploy.sh`
 with the maintenance environment and restart using the same root. The full

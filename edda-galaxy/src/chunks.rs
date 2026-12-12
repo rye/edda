@@ -277,6 +277,8 @@ async fn write_membership(
 }
 
 struct ChunkInput {
+	invalid_clocks: u64,
+	stale_clocks: u64,
 	latest: String,
 	patches: Vec<Patch>,
 	admitted: BTreeMap<String, (usize, String)>,
@@ -304,16 +306,30 @@ fn chunk_input(systems: &[Value]) -> Result<ChunkInput> {
 	}
 	let mut patches = Vec::new();
 	let mut admitted = BTreeMap::new();
+	let mut invalid_clocks = 0;
+	let mut stale_clocks = 0;
 	for (address, index) in sorted {
 		let system = &systems[index];
 		// Project the actual observation, never stamp inherited old fields fresh.
-		patches.extend(spansh_patches(system)?);
-		let time = source_time(system)?;
+		let mut projected = spansh_patches(system)?;
+		let date = source_time(system)?;
+		let (time, invalid, stale) = spansh_system_time(system, &projected[0].time, &latest);
+		invalid_clocks += invalid;
+		stale_clocks += stale;
+		projected[0].time.clone_from(&time);
+		patches.extend(projected);
+		let time = if system["timestamps"].is_object() && !system["date"].is_null() {
+			time
+		} else {
+			date
+		};
 		if !beyond_tolerance(&time, &latest) {
 			admitted.insert(address, (index, time));
 		}
 	}
 	Ok(ChunkInput {
+		invalid_clocks,
+		stale_clocks,
 		latest,
 		patches,
 		admitted,
@@ -459,6 +475,8 @@ async fn write_chunk(
 		(&fallback.0, fallback.1.as_ref())
 	};
 	let mut report = apply(&mut tx, "live", &input.patches, artifact, &input.latest).await?;
+	report.invalid_spansh_system_clocks = input.invalid_clocks;
+	report.stale_spansh_system_clocks = input.stale_clocks;
 	let Some(encoded) = encoded else {
 		measure(Phase::Commit, tx.commit(), |_| 0).await?;
 		return Ok(report);
@@ -721,6 +739,148 @@ pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Res
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn system_uses_its_oldest_clock_and_ignores_body_clocks() -> Result<()> {
+		let input = json!({
+			"id64":7,"name":"System","date":"2026-11-01 00:00:00",
+			"factions":[],"controllingFaction":{"name":"Faction"},
+			"timestamps":{
+				"factions":"2026-10-31 23:55:00","powers":"2026-11-01T01:50:00+02:00",
+				"powerState":"9999-12-31T23:59:59-01:00"
+			},
+			"bodies":[{
+				"bodyId":1,"meanAnomaly":10,"updateTime":"2026-11-01 00:00:00",
+				"timestamps":{"meanAnomaly":"2021-10-31T00:00:00Z"}
+			}]
+		});
+		let mut record = Record::default();
+		let latest = latest_observation_time("2026-11-01T00:00:00Z".parse()?);
+		let chunk = chunk_input(std::slice::from_ref(&input))?;
+		let time = chunk.admitted["7"].1.clone();
+		reconcile(
+			&mut record.system,
+			&input,
+			&mut record.stamps,
+			"",
+			&time,
+			"dump",
+			&latest,
+		)?;
+		for field in [
+			"/id64",
+			"/name",
+			"/date",
+			"/factions",
+			"/controllingFaction",
+			"/timestamps",
+		] {
+			assert_eq!(record.stamps[field][0], "2026-10-31T23:50:00.000000000Z");
+		}
+		for field in ["/bodies/body:1/meanAnomaly", "/bodies/body:1/updateTime"] {
+			assert_eq!(record.stamps[field][0], "2026-11-01T00:00:00.000000000Z");
+		}
+		assert_eq!(chunk.patches[0].time, time);
+		assert_eq!(record.system["timestamps"], input["timestamps"]);
+		Ok(())
+	}
+
+	#[test]
+	fn record_without_attribute_clocks_keeps_legacy_bytes_and_hash() -> Result<()> {
+		let input = json!({"date":"2026-11-01 00:00:00","id64":7,"name":"System"});
+		let mut record = Record::default();
+		let latest = latest_observation_time("2026-11-01T00:00:00Z".parse()?);
+		reconcile(
+			&mut record.system,
+			&input,
+			&mut record.stamps,
+			"",
+			&chunk_input(std::slice::from_ref(&input))?.admitted["7"].1,
+			"dump",
+			&latest,
+		)?;
+		let raw = serde_json::to_vec(&[pack(&record)])?;
+		let legacy = br#"[{"system":{"date":"2026-11-01 00:00:00","id64":7,"name":"System"},"stamps":{"":{"v":[["2026-11-01T00:00:00.000000000Z","dump"]],"x":{}}}}]"#;
+		assert_eq!(raw, legacy);
+		assert_eq!(
+			format!("{:x}", Sha256::digest(&raw)),
+			"80c4c2cba83cb9b10b9031ba28bab042abf9c1c52e80279042dd8e22feda51fe"
+		);
+		Ok(())
+	}
+
+	#[tokio::test]
+	#[ignore = "explicit isolated PostgreSQL attribute-clock proof"]
+	async fn eddn_factions_win_between_attribute_and_system_times() -> Result<()> {
+		let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+		let dump = json!({
+			"id64":7,"name":"System","date":"2026-11-01 00:00:00",
+			"factions":[{"name":"Spansh"}],"controllingFaction":{"name":"Spansh"},
+			"timestamps":{"factions":"2026-10-31 23:40:00"}
+		});
+		let eddn = json!({
+			"$schemaRef":"https://eddn.edcd.io/schemas/journal/1",
+			"header":{"gameversion":"4.0.0"},
+			"message":{
+				"event":"FSDJump","SystemAddress":7,"StarSystem":"System","StarPos":[1,2,3],
+				"timestamp":"2026-10-31T23:50:00Z",
+				"Factions":[{"Name":"EDDN"}],"SystemFaction":{"Name":"EDDN"}
+			}
+		});
+		for dump_first in [true, false] {
+			let mut db = pg.create_database().await?.connect().await?;
+			migrate(&mut db).await?;
+			if dump_first {
+				ingest_spansh_chunk(&mut db, std::slice::from_ref(&dump), "dump").await?;
+				ingest_eddn(&mut db, &eddn, "eddn").await?;
+			} else {
+				ingest_eddn(&mut db, &eddn, "eddn").await?;
+				ingest_spansh_chunk(&mut db, std::slice::from_ref(&dump), "dump").await?;
+			}
+			let result = read_system(&mut db, 7).await?.context("system")?;
+			assert_eq!(result["factions"], eddn["message"]["Factions"]);
+			assert_eq!(
+				result["controllingFaction"],
+				eddn["message"]["SystemFaction"]
+			);
+		}
+		pg.stop().await?;
+		Ok(())
+	}
+
+	#[test]
+	fn invalid_stale_and_future_system_clocks_keep_the_date() -> Result<()> {
+		for (date, clocks, invalid, stale, admitted) in [
+			(
+				"2026-11-01T00:00:00Z",
+				json!({"unrelated":"invalid","powers":42,"factions":"2026-10-31T23:55:00Z"}),
+				2,
+				0,
+				true,
+			),
+			(
+				"2026-11-01T00:00:00Z",
+				json!({"factions":"2026-10-31T22:59:59Z"}),
+				0,
+				1,
+				true,
+			),
+			(
+				"2198-01-01T00:00:00Z",
+				json!({"factions":"2026-10-31T23:55:00Z"}),
+				0,
+				0,
+				false,
+			),
+		] {
+			let chunk =
+				chunk_input(&[json!({"id64":7,"name":"System","date":date,"timestamps":clocks})])?;
+			assert_eq!((chunk.invalid_clocks, chunk.stale_clocks), (invalid, stale));
+			assert_eq!(!chunk.admitted.is_empty(), admitted);
+			assert_eq!(chunk.patches[0].time, timestamp(&json!(date))?);
+		}
+		Ok(())
+	}
 
 	#[test]
 	fn baseline_skips_future_members_and_independently_dated_facts() -> Result<()> {

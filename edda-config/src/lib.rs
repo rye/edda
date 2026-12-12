@@ -477,6 +477,12 @@ mod tests {
 			legacy_settings.token_file,
 			root.join(app).join("legacy.token")
 		);
+		let selected_without_table = parse(&[], Some("edda.toml")).unwrap();
+		assert_eq!(selected_without_table.server, "legacy");
+		assert_eq!(
+			selected_without_table.token_file,
+			root.join(app).join("legacy.token")
+		);
 		assert_eq!(
 			parse(
 				&[

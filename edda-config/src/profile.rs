@@ -190,12 +190,10 @@ impl ConnectionSources {
 		if let Some(path) = files.selected_config(directory, env) {
 			let settings = read_table(&path, "TOML configuration")?;
 			if settings.values().any(toml::Value::is_table) {
-				let mut document = Profile::new(path.clone(), settings)?;
-				config = Some(
-					document
-						.take_application(application)
-						.unwrap_or_else(|| (path, toml::Table::new())),
-				);
+				// Without this app's table, fall back to the legacy files, as
+				// discovery does, so apps can migrate one at a time.
+				let mut document = Profile::new(path, settings)?;
+				config = document.take_application(application);
 				shared = Some(document);
 			} else {
 				config = Some((path, settings));

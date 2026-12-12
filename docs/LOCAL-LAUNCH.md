@@ -44,7 +44,10 @@ For example, `data_dir` maps to `--data-dir`. The settings file is selected in
 this order.
 
 1. `--config PATH`, then `EDDA_CONFIG`. The selected file must exist and can
-   contain app tables or the legacy flat settings for one app.
+   contain app tables or the legacy flat settings for one app. If it has app
+   tables but none for this app, continue to the legacy locations in step 3.
+   A flat file applies to every app that selects it, so point `EDDA_CONFIG` at
+   a flat file only when a single app inherits it.
 2. The nearest `edda.toml` found by walking up from the working directory.
    Its app table replaces the legacy file for that app, even if the table is
    empty. If the table is absent, continue to the legacy locations.
@@ -89,6 +92,11 @@ defaults from the discovered `edda.toml`. When selecting a shared file via
 a separate profile is selected. Pass `--no-config` to skip automatic file
 selection, including `EDDA_CONFIG` and `EDDA_PROFILE`. An explicit
 `--profile PATH` can still supply connection defaults.
+
+A file selected only by `--profile` or `EDDA_PROFILE` never supplies app
+tables. Once `edda.toml` holds an app table, replace `--profile PATH` with
+`--config PATH` in launches that run outside the repository (for example an
+MCP host registration), or the app table is ignored there.
 
 The launcher forwards `--config PATH` and `--profile PATH` to the companion
 and inherits `EDDA_CONFIG` and `EDDA_PROFILE`. Relative selection paths resolve

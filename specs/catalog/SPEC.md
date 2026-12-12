@@ -11,7 +11,7 @@ coordinates. Cache retention now uses closed SQL functions with a verified
 restricted login; importer public merge uses closed leased ports with actual
 restricted-login proofs. [Strict body-tier equivalence](../../docs/BODY-RECONCILIATION.md)
 preserves retained composition only between proven identical normalized
-observations. Full per-field reconciliation remains open. See
+observations. See
 [sample proof and limits](../../docs/CATALOG-SAMPLE.md).
 
 ## Ownership and exclusions
@@ -34,7 +34,18 @@ Provisional identity policy: never merge two provider-only records on fuzzy name
 - `coverage_for(scope, tier)` returns source-relative hydration/freshness facts.
 - `evict_details(plan_item, expected_generation)` performs only authorized tier deletion.
 
-A system-detail merge commits its tree, material projection and hydration generation atomically. Partial batches cannot advertise complete coverage. Multiple public writers use deterministic reconciliation and concurrency control; newer ingestion time alone never wins. Exact per-field precedence remains open and must be versioned before production merges.
+A system-detail merge commits its tree, material projection and hydration generation atomically. Partial batches cannot advertise complete coverage. Multiple public writers use deterministic reconciliation and concurrency control; newer ingestion time alone never wins.
+
+For conflicting observations of one proven-identical body, `whole-observation-v3`
+uses the active normalizer revision when recorded for that provider, snapshot,
+system, and body projection family. It ranks eligible observations by descending
+source observation time (nulls last), then descending source snapshot key, then
+descending artifact key. Among observations proven equivalent to that baseline,
+it prefers retained materials, breaking ties by descending artifact key.
+Selection preserves competing evidence subject to retention. `read_body` exposes
+the selected observation's evidence and a summary of conflicts in retained
+observations. Unknown or evicted composition stays unknown without cross-source
+fill. Per-field merging is out of scope.
 
 Importer supplies immutable artifact references owned by ingestion. Coverage belongs here because retention changes it even after an import succeeds. Do not equate an import-run status with present queryability.
 

@@ -6,6 +6,9 @@ use edda_catalog::{
 	import::DetailTier,
 	load_extract,
 	read::{SystemSelector, read_body},
+	retention::{
+		EvictionTier, execute_eviction, plan_eviction, protection_revision, replace_guards,
+	},
 };
 use edda_domain::{GameBodyId, PositionLy, SystemAddress, SystemId};
 use edda_test_support::TestDatabase;
@@ -13,6 +16,174 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
 use tier::{edit_body, extract, load_tier, preflight_first_wins, sql_winner};
+
+const CONFLICT_SYSTEM: SystemSelector = SystemSelector::Address {
+	system_address: SystemAddress::new(42),
+};
+// With no paired coordinate digest, snapshot keys are these label hashes
+// followed by a colon. The first sorts higher (ea10… > 7d75…).
+const FIRST_SNAPSHOT: &str = "conflicting-body-a";
+const SECOND_SNAPSHOT: &str = "conflicting-body-b-4";
+
+fn conflicting_extracts(first_time_missing: bool) -> Result<[common::Extract; 2]> {
+	let make_extract = |label, polonium, time_missing| {
+		let mut body = common::body(
+			1,
+			"Synthetic Public 1",
+			json!([]),
+			json!({"polonium": polonium}),
+		);
+		if time_missing {
+			body["observed_at"] = Value::Null;
+		}
+		common::Extract::for_system(
+			42,
+			"Synthetic Public",
+			PositionLy {
+				x: 0.0,
+				y: 0.0,
+				z: 0.0,
+			},
+			json!([body]),
+			label,
+		)
+	};
+	Ok([
+		make_extract(FIRST_SNAPSHOT, 0.5, first_time_missing)?,
+		make_extract(SECOND_SNAPSHOT, 9.0, false)?,
+	])
+}
+
+async fn check_conflict_readback(
+	first_time_missing: bool,
+	winner: usize,
+	winner_label: &str,
+	winner_percent: f64,
+) -> Result<()> {
+	let extracts = conflicting_extracts(first_time_missing)?;
+	let mut previous_evidence = None;
+	for order in [[0, 1], [1, 0]] {
+		let database = TestDatabase::create().await?;
+		let mut db = database.connect().await?;
+		edda_catalog::migrate(&mut db).await?;
+		let mut artifacts = [String::new(), String::new()];
+		for index in order {
+			let receipt = load_extract(&mut db, &extracts[index].0).await?;
+			artifacts[index] = receipt["artifact_key"]
+				.as_str()
+				.context("missing artifact key")?
+				.to_owned();
+		}
+		if !first_time_missing {
+			assert!(
+				artifacts[0] < artifacts[1],
+				"fixture must distinguish descending snapshot and artifact order"
+			);
+		}
+		let result = read_body(&mut db, &CONFLICT_SYSTEM, GameBodyId(1)).await?;
+		let body = &result["body"];
+		assert_eq!(body["material_status"], "complete", "load order {order:?}");
+		assert_eq!(
+			body["materials"],
+			json!([{"key": "polonium", "percent": winner_percent, "grade": 4}]),
+			"load order {order:?}"
+		);
+		assert_eq!(
+			body["evidence"],
+			json!({
+				"artifact_key": artifacts[winner],
+				"source_sha256": format!("{:x}", Sha256::digest(winner_label.as_bytes())),
+				"provider": "edsm",
+				"observed_at": "2026-01-01 00:00:00+00",
+				"normalizer_revision": 2,
+				"reconciliation_version": "whole-observation-v3",
+			}),
+			"load order {order:?}"
+		);
+		assert_eq!(body["conflicts"]["retained_observations"], 2);
+		assert_eq!(body["conflicts"]["material_values_differ"], true);
+		if let Some(previous) = previous_evidence.replace(body["evidence"].clone()) {
+			assert_eq!(
+				body["evidence"], previous,
+				"evidence changed with load order"
+			);
+		}
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL conflict readback for equal source times in both import orders"]
+async fn equal_body_observation_times_break_ties_by_snapshot_key() -> Result<()> {
+	check_conflict_readback(false, 0, FIRST_SNAPSHOT, 0.5).await
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL conflict readback for null source time in both import orders"]
+async fn dated_body_observation_wins_over_null_time() -> Result<()> {
+	check_conflict_readback(true, 1, SECOND_SNAPSHOT, 9.0).await
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL readback after guarded eviction and competing-source rehydration"]
+async fn evicted_body_composition_does_not_fall_back_to_conflicting_snapshot() -> Result<()> {
+	let [first, second] = conflicting_extracts(false)?;
+	let database = TestDatabase::create().await?;
+	let mut db = database.connect().await?;
+	edda_catalog::migrate(&mut db).await?;
+	let winner = load_extract(&mut db, &first.0).await?;
+	load_extract(&mut db, &second.0).await?;
+
+	let before = read_body(&mut db, &CONFLICT_SYSTEM, GameBodyId(1)).await?;
+	assert_eq!(
+		before["body"]["evidence"]["artifact_key"],
+		winner["artifact_key"]
+	);
+	assert_eq!(before["body"]["materials"][0]["percent"], 0.5);
+	assert_eq!(before["body"]["conflicts"]["material_values_differ"], true);
+	let id = before["alternatives"][0]["system_id"]
+		.as_i64()
+		.context("missing system ID")?;
+	let generation = edda_catalog::catalog_generation(&mut db).await?;
+	let revision = protection_revision(&mut db).await?;
+	replace_guards(&mut db, generation, revision, "tier-proof-v1", 60, &[]).await?;
+	let plan = plan_eviction(
+		&mut db,
+		&[SystemId::new(id)?],
+		EvictionTier::BodyMaterials,
+		100,
+		60,
+	)
+	.await?;
+	execute_eviction(
+		&mut db,
+		plan["plan_id"].as_str().context("missing plan ID")?,
+		generation,
+	)
+	.await?;
+
+	let after = read_body(&mut db, &CONFLICT_SYSTEM, GameBodyId(1)).await?;
+	assert_eq!(after["body"]["material_status"], "evicted");
+	assert_eq!(after["body"]["materials"], Value::Null);
+	assert_eq!(after["body"]["evidence"], before["body"]["evidence"]);
+
+	// The eviction port clears materials for all sources in the system.
+	// Restore only the losing source to prove its composition cannot leak in.
+	let restored = load_tier(&mut db, &second.0, DetailTier::BodyMaterials).await?;
+	let retained_percent: f64 = sqlx::query_scalar(
+		"SELECT percent FROM edda_catalog.body_material_observation WHERE artifact_key=$1 AND material_key='polonium'",
+	)
+	.bind(restored["artifact_key"].as_str().context("missing restored artifact key")?)
+	.fetch_one(&mut db)
+	.await?;
+	assert_eq!(retained_percent, 9.0);
+	let after = read_body(&mut db, &CONFLICT_SYSTEM, GameBodyId(1)).await?;
+	assert_eq!(after["body"]["material_status"], "evicted");
+	assert_eq!(after["body"]["materials"], Value::Null);
+	assert_eq!(after["body"]["evidence"], before["body"]["evidence"]);
+	assert_eq!(after["body"]["conflicts"]["retained_observations"], 2);
+	Ok(())
+}
 
 #[tokio::test]
 #[ignore = "disposable actual SQL equivalent-source cross-tier projection/search proof, both import orders"]

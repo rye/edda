@@ -10,6 +10,7 @@ edda-galaxy = { path = "../edda-galaxy" }
 edda-catalog = { path = "../edda-catalog" }
 edda-config = { path = "../edda-config" }
 anyhow.workspace = true
+percent-encoding = "2"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 axum = { workspace = true, features = ["ws"] }
 clap.workspace = true

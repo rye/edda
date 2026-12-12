@@ -1,0 +1,253 @@
+use super::*;
+use crate::dashboard::{Options, router_with_options, tests::Fixture};
+use axum::{
+	body::{Body, to_bytes},
+	http::Request,
+};
+use sqlx::postgres::PgPoolOptions;
+use tower::ServiceExt;
+
+const READER: &str = "Bearer synthetic-reader-audience-token";
+
+fn test_app(fixture: &Fixture) -> App {
+	let store = crate::Store::open(fixture.0.join("private"), "collector".into()).unwrap();
+	let (_sender, shutdown) = tokio::sync::watch::channel(false);
+	App {
+		store: Arc::new(std::sync::Mutex::new(store)).into(),
+		read_slots: crate::store_reads::slots(),
+		freshness: None,
+		credentials: crate::Credentials::new(
+			"synthetic-collector-audience-token",
+			"synthetic-reader-audience-token",
+			None,
+			false,
+		)
+		.unwrap(),
+		commander_id: edda_domain::CommanderId::new("fixture").unwrap(),
+		collector_id: Arc::new("collector".into()),
+		hub: edda_events::Hub::new(0),
+		shutdown,
+	}
+}
+
+#[tokio::test]
+async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Result<()> {
+	let fixture = Fixture::new();
+	let app = test_app(&fixture);
+	let reader = READER;
+	let private = crate::dashboard::router(app.clone(), None, None);
+	let trusted = router_with_options(
+		app.clone(),
+		None,
+		None,
+		Options {
+			trusted_devices: true,
+			..Default::default()
+		},
+	)?;
+	for path in [
+		"/v1/dashboard/galaxy/imports",
+		"/v1/dashboard/galaxy/coverage",
+	] {
+		for auth in [
+			None,
+			Some("Bearer synthetic-collector-audience-token"),
+			Some(reader),
+		] {
+			let mut request = Request::get(path);
+			if let Some(auth) = auth {
+				request = request.header(header::AUTHORIZATION, auth);
+			}
+			let response = private
+				.clone()
+				.oneshot(request.body(Body::empty())?)
+				.await?;
+			assert_eq!(
+				response.status(),
+				if auth == Some(reader) {
+					StatusCode::OK
+				} else {
+					StatusCode::UNAUTHORIZED
+				}
+			);
+		}
+		let response = trusted
+			.clone()
+			.oneshot(Request::get(path).body(Body::empty())?)
+			.await?;
+		assert_eq!(response.status(), StatusCode::OK);
+		let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+		assert_eq!(value["status"], "not_configured");
+		let response = trusted
+			.clone()
+			.oneshot(
+				Request::get(path)
+					.header(header::HOST, "edda.local")
+					.header(header::ORIGIN, "http://other.local")
+					.header("sec-fetch-site", "same-site")
+					.body(Body::empty())?,
+			)
+			.await?;
+		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+	}
+
+	std::fs::create_dir(fixture.0.join("imports"))?;
+	fixture.write(
+		"imports/test.json",
+		json!({"ordinal":u64::MAX,"complete":true}),
+	);
+	let configured = crate::dashboard::router(app, Some(fixture.0.clone()), None);
+	let response = configured
+		.oneshot(
+			Request::get("/v1/dashboard/galaxy/imports")
+				.header(header::AUTHORIZATION, reader)
+				.body(Body::empty())?,
+		)
+		.await?;
+	assert_eq!(response.status(), StatusCode::OK);
+	let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+	assert_eq!(value["local"]["imports"][0]["ordinal"], u64::MAX);
+
+	let app_script = private
+		.clone()
+		.oneshot(Request::get("/dashboard/app.js").body(Body::empty())?)
+		.await?;
+	let galaxy_script = private
+		.oneshot(Request::get("/dashboard/galaxy.js").body(Body::empty())?)
+		.await?;
+	assert_eq!(galaxy_script.status(), StatusCode::OK);
+	for key in [
+		header::CONTENT_TYPE,
+		header::CACHE_CONTROL,
+		header::CONTENT_SECURITY_POLICY,
+		header::X_CONTENT_TYPE_OPTIONS,
+		header::REFERRER_POLICY,
+	] {
+		assert_eq!(galaxy_script.headers()[&key], app_script.headers()[key]);
+	}
+	Ok(())
+}
+
+async fn read_feed(router: &Router, name: &str) -> anyhow::Result<Value> {
+	let response = router
+		.clone()
+		.oneshot(
+			Request::get(format!("/v1/dashboard/galaxy/{name}"))
+				.header(header::AUTHORIZATION, READER)
+				.body(Body::empty())?,
+		)
+		.await?;
+	assert_eq!(response.status(), StatusCode::OK);
+	Ok(serde_json::from_slice(
+		&to_bytes(response.into_body(), 2 * 1024 * 1024).await?,
+	)?)
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL galaxy-sync fixture; uses the existing service only"]
+async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()> {
+	let database = edda_test_support::TestDatabase::create().await?;
+	let mut db = database.connect().await?;
+	let pool = PgPoolOptions::new()
+		.connect_with(database.options())
+		.await?;
+	let fixture = Fixture::new();
+	std::fs::create_dir(fixture.0.join("imports"))?;
+	fixture.write("imports/file.json", json!({"ordinal":9,"complete":false}));
+	let app = test_app(&fixture);
+	let new_router = || router(app.clone(), Some(fixture.0.clone()), Some(pool.clone()));
+
+	let missing = new_router();
+	let progress = read_feed(&missing, "imports").await?;
+	assert_eq!(progress["status"], "migration_required");
+	assert!(progress["database_bytes"].as_i64().unwrap() > 0);
+	assert_eq!(progress["local"]["imports"][0]["ordinal"], 9);
+	assert_eq!(
+		read_feed(&missing, "coverage").await?["status"],
+		"migration_required"
+	);
+
+	edda_galaxy::migrate(&mut db).await?;
+	let empty = new_router();
+	let progress = read_feed(&empty, "imports").await?;
+	assert_eq!(progress["status"], "available");
+	assert_eq!(progress["imports"], json!([]));
+	assert_eq!(progress["local"]["imports"][0]["ordinal"], 9);
+	let coverage = read_feed(&empty, "coverage").await?;
+	assert_eq!(coverage["status"], "available");
+	assert_eq!(coverage["snapshots"], json!({}));
+
+	sqlx::raw_sql(
+		r#"
+		INSERT INTO edda_galaxy.import_progress(
+			root, scope_hash, source, observed_at, ordinal, selected, outside, deferred, complete,
+			skipped_future_patches, source_position, source_total, database_volume_free_bytes,
+			database_volume_total_bytes, database_bytes
+		)
+		SELECT 'root', 'scope', 'dump', now() - interval '800 minutes' + n * interval '1 minute',
+			n * 10, n * 3, n * 6, n, false, 2, n * 100, 100000, 8000, 15000, n * 1000
+		FROM generate_series(1, 700) AS n;
+		INSERT INTO edda_galaxy.import_progress(root,scope_hash,source,observed_at,ordinal,selected,outside,deferred,complete)
+		VALUES
+			('root','scope','expired',now()-interval '8 days',1,0,1,0,true),
+			('other','scope','dump',now()-interval '2 minutes',5,0,5,0,true),
+			('root','scope','without denominator',now()-interval '3 minutes',1,0,1,0,false),
+			('root','scope','without denominator',now()-interval '2 minutes',2,0,2,0,false);
+		INSERT INTO edda_galaxy.coverage_snapshot(kind,root,scope_hash,source,ordinal,observed_at,complete,data)
+		VALUES
+			('import','root','scope','dump',500,now()-interval '3 hours',false,'{"schema":1}'),
+			('import','root','scope','dump',7000,now()-interval '2 hours',false,'{"schema":1,"resumed_gap_ordinals":99,"people":"18446744073709551616"}'),
+			('store',NULL,NULL,NULL,NULL,now()-interval '1 hour',true,'{"schema":1,"evidence":{"sources":[],"eddn_days":[]}}');
+		"#,
+	)
+	.execute(&mut db)
+	.await?;
+	// An existing route cache keeps its original observation until refresh.
+	assert_eq!(read_feed(&empty, "imports").await?["imports"], json!([]));
+
+	let available = new_router();
+	let progress = read_feed(&available, "imports").await?;
+	assert!(progress["sampled_at_unix"].is_u64());
+	assert!(progress["local"].is_null());
+	let imports = progress["imports"].as_array().unwrap();
+	assert_eq!(imports.len(), 3);
+	let dump = imports
+		.iter()
+		.find(|row| row["root"] == "root" && row["source"] == "dump")
+		.unwrap();
+	let history = dump["history"].as_array().unwrap();
+	assert_eq!(history.len(), 500);
+	assert_eq!(history.last().unwrap()[2], 7000);
+	assert!(
+		history
+			.windows(2)
+			.all(|rows| rows[0][2].as_i64() < rows[1][2].as_i64())
+	);
+	assert_eq!(dump["latest"]["ordinal"], 7000);
+	assert_eq!(dump["latest"]["selected"], 2100);
+	assert_eq!(dump["latest"]["source_position"], 70000);
+	assert_eq!(dump["latest"]["database_bytes"], 700000);
+	assert_eq!(dump["latest"]["database_volume_free_bytes"], 8000);
+	assert!((dump["latest"]["items_per_second"].as_f64().unwrap() - 1.0 / 6.0).abs() < 0.000001);
+	assert_eq!(dump["latest"]["eta_seconds"].as_f64(), Some(18000.0));
+	let other = imports.iter().find(|row| row["root"] == "other").unwrap();
+	assert_eq!(other["latest"]["complete"], true);
+	assert!(other["latest"]["items_per_second"].is_null());
+	let no_total = imports
+		.iter()
+		.find(|row| row["source"] == "without denominator")
+		.unwrap();
+	assert!(no_total["latest"]["items_per_second"].is_number());
+	assert!(no_total["latest"]["eta_seconds"].is_null());
+	let coverage = read_feed(&available, "coverage").await?;
+	assert_eq!(coverage["snapshots"]["import"]["ordinal"], 7000);
+	assert_eq!(coverage["snapshots"]["import"]["resumed_gap_ordinals"], 99);
+	assert_eq!(
+		coverage["snapshots"]["import"]["data"]["people"],
+		"18446744073709551616"
+	);
+	assert_eq!(coverage["snapshots"]["store"]["complete"], true);
+	assert_eq!(coverage["snapshots"]["store"]["resumed_gap_ordinals"], 0);
+	assert!(coverage["snapshots"]["store"]["data"]["evidence"].is_object());
+	Ok(())
+}

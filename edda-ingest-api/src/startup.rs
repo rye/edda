@@ -109,6 +109,8 @@ pub async fn run() -> Result<()> {
 		crate::dashboard::Options {
 			trusted_devices: args.dashboard_trusted_devices,
 			database: args.dashboard_database,
+			database_host: args.dashboard_database_host,
+			database_port: args.dashboard_database_port,
 			maintenance_user: args.dashboard_maintenance_user,
 		},
 	)?;

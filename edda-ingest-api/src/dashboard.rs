@@ -29,11 +29,14 @@ struct Inspector {
 
 mod commander;
 mod database;
+mod galaxy;
 mod pwa;
 #[derive(Clone, Default)]
 pub(crate) struct Options {
 	pub trusted_devices: bool,
 	pub database: Option<String>,
+	pub database_host: Option<String>,
+	pub database_port: Option<u16>,
 	pub maintenance_user: Option<String>,
 }
 
@@ -80,19 +83,21 @@ pub(crate) fn router_with_options(
 			get(crate::announcements::websocket),
 		)
 		.with_state(dashboard_app.clone());
+	let database_pool = database::pool(&options)?;
 	let mut private = Router::new()
 		.route("/v1/dashboard/eddn", get(eddn))
 		.with_state(Inspector {
 			app: dashboard_app.clone(),
-			root,
+			root: root.clone(),
 			pool,
 		})
 		.merge(streams)
 		.merge(commander::router(dashboard_app.clone()))
 		.merge(database::router(
 			dashboard_app.credentials.reader,
-			&options,
-		)?);
+			database_pool.clone(),
+		))
+		.merge(galaxy::router(dashboard_app, root, database_pool));
 	if let Some(header) = trusted_header {
 		private = private.layer(axum::middleware::from_fn_with_state(header, trusted_access));
 	}
@@ -113,6 +118,7 @@ fn shell_router() -> Router {
 		.route("/dashboard/app.js", get(script))
 		.route("/dashboard/voice.js", get(voice_script))
 		.route("/dashboard/commander.js", get(commander::script))
+		.route("/dashboard/galaxy.js", get(galaxy::script))
 		.route("/dashboard/style.css", get(style))
 		.merge(pwa::router())
 }
@@ -538,4 +544,4 @@ fn read_batch(root: &Path, after: Option<u64>) -> anyhow::Result<Value> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

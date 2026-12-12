@@ -141,7 +141,23 @@ Table size already includes TOAST; ordinary indexes are added once. Dead-row
 estimates are not an exact bloat or reclaimable-byte measurement.
 
 The database and existing maintenance login are configured independently of the
-restricted galaxy search reader. Monitoring runs in read-only transactions.
+restricted galaxy search reader. Monitoring runs in read-only transactions. To use a remote PostgreSQL database
+for both the Storage and Galaxy tabs, set the optional host and port alongside
+the database and maintenance login:
+
+```toml
+dashboard_database = "edda_galaxy"
+dashboard_maintenance_user = "your_existing_postgres_operator"
+dashboard_database_host = "postgres.example.invalid"
+dashboard_database_port = 5544
+```
+
+The corresponding CLI flags are `--dashboard-database-host` and
+`--dashboard-database-port`. Omitting both keeps the existing local connection
+defaults. Configure PostgreSQL authentication through the API user's pgpass
+file. The dashboard accepts plain connection fields and has no password
+setting. Maintenance operations target the same configured database.
+
 Maintenance uses explicit JSON POSTs to `/v1/dashboard/maintenance`, with a
 preview followed by a separate Apply button. Supported operations are:
 
@@ -162,6 +178,66 @@ requests have a 35-second deadline. After an uncertain failure/cancel, refresh
 state before retrying; no mutation is automatically retried. PostgreSQL enforces
 operator privileges. No arbitrary SQL, table editing, migrations, process starts,
 process stops or queue deletion are exposed.
+
+## Galaxy view
+
+The **Galaxy** tab reads the database configured for Storage & maintenance,
+including a remote database. Apply the galaxy-sync migration that creates
+`edda_galaxy.import_progress` and `edda_galaxy.coverage_snapshot` on that target.
+Until the tables exist, the view prompts you to apply the migration. The API
+reads published progress and coverage rows. Galaxy polling does not scan
+systems, evidence, or packed chunks, or run the coverage producer.
+
+- **Import progress** shows the latest row per root, scope, and source observed
+  in the last seven days. The percent and ETA require a usable source position
+  and total. Without those fields, the view still shows the scanned-record
+  ordinal and selected, outside, deferred, and skipped future patch counters.
+  Records per second uses the change in ordinal between consecutive database
+  samples. ETA uses the change in source position between samples with the
+  same total. A counter reset or missing sample can leave these unknown.
+  Charts keep the newest point in each server-side bucket, up to 500 points
+  per import, and show selected systems, scanned records, and database size.
+- **Disk** shows volume free, used, and total and database size from the most
+  recent import sample. It also shows a separate live PostgreSQL database-size
+  measurement. Volume figures describe the machine that published the
+  sample. Missing measurements are shown as Unknown.
+- **Coverage** lets you choose between the newest import snapshot, which
+  tallies systems selected by that import, and the newest store snapshot,
+  which reflects an operator-run rescan. The selected snapshot supplies the
+  density and height views, population totals and buckets, allegiance,
+  economies, and station counts. The density view can switch between all and
+  populated systems and between the 10 ly detail grid when present and the
+  galaxy-wide grid. Landmark labels come from the snapshot. A resumed import
+  can omit earlier ordinals from its tally. The view shows the gap when the
+  producer reports it.
+- **Evidence sources and daily EDDN counts** always use the store snapshot.
+  Run galaxy-sync's `coverage-snapshot` on the target database to create or
+  refresh that snapshot.
+- **Local checkpoint files** are a fallback when `dashboard_sync_dir` is set
+  and no database progress rows are available in the window, including when
+  the database or migration is unconfigured. The API reads only local
+  `imports/*.json` files, up to 64 files of at most 256 KiB from the first
+  256 directory entries. Local rates use consecutive API polls. The API
+  does not access the import host's filesystem.
+
+The browser polls progress and coverage independently every five seconds
+while Galaxy is visible. Database responses are cached for 20 seconds
+and read in repeatable-read, read-only transactions. Each statement has a
+five-second timeout and each database sample has an eight-second deadline.
+The view displays the age of each observation. A successful poll can return
+an old import or store snapshot until the producer publishes a newer one.
+
+To check the view with synthetic data, load the dashboard HTML, stylesheet
+and `galaxy.js` from local files. Call `GalaxyDashboard.renderImports(payload)`
+and `GalaxyDashboard.renderCoverage(payload)` and append the returned fragments
+to `#galaxy-imports` and `#galaxy-coverage` with the Galaxy section visible.
+The imports payload has the status, live `database_bytes`, sample time, and
+`imports` array with `root`, `scope_hash`, `source`, `latest`, and `history`.
+History rows are `[observed_at, selected, ordinal, database_bytes]`.
+The coverage payload has the status, sample time, and `snapshots` with
+`import` and/or `store` entries containing metadata and schema 1 `data`.
+Use decimal strings for synthetic integer values above JavaScript's safe
+range. The production dashboard preserves those values when parsing the API.
 
 ## Inspecting events
 

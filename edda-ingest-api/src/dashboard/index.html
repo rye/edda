@@ -11,6 +11,7 @@
 	<link rel="apple-touch-icon" href="/dashboard/icons/icon-180.png">
 	<link rel="stylesheet" href="/dashboard/style.css">
 	<script src="/dashboard/pwa.js" defer></script>
+	<script src="/dashboard/galaxy.js" defer></script>
 	<script src="/dashboard/app.js" defer></script>
 	<script src="/dashboard/voice.js" defer></script>
 	<script src="/dashboard/commander.js" defer></script>
@@ -35,7 +36,7 @@
 			<button id="forget-reader" type="button">Forget token</button>
 			<span id="token-note">Connect automatically on this device</span>
 		</form>
-		<nav class="workspace-tabs" aria-label="Dashboard view"><button type="button" id="view-events" aria-pressed="true">Live events</button><button type="button" id="view-commander" aria-pressed="false">Commander</button><button type="button" id="view-storage" aria-pressed="false">Storage &amp; maintenance</button></nav>
+		<nav class="workspace-tabs" aria-label="Dashboard view"><button type="button" id="view-events" aria-pressed="true">Live events</button><button type="button" id="view-commander" aria-pressed="false">Commander</button><button type="button" id="view-storage" aria-pressed="false">Storage &amp; maintenance</button><button type="button" id="view-galaxy" aria-pressed="false">Galaxy</button></nav>
 		<section id="commander-view" hidden aria-label="Commander">
 			<p id="commander-status" role="status">Connect to view commander state.</p>
 			<div class="commander-grid">
@@ -44,6 +45,10 @@
 				<section class="commander-card"><h2>Exploration opportunities</h2><div id="commander-opportunities"></div></section>
 				<section class="commander-card"><h2>Body context</h2><div id="commander-body-context"></div></section>
 			</div>
+		</section>
+		<section id="galaxy-view" aria-label="Galaxy" hidden>
+			<div id="galaxy-imports"><h2>Import progress</h2><p>Connect to view imports.</p></div>
+			<div id="galaxy-coverage"><h2>Retained galaxy coverage</h2><p>Connect to view coverage.</p></div>
 		</section>
 		<section id="storage-view" hidden aria-label="Storage and maintenance">
 			<div class="panel-heading"><h2>Database storage</h2><button id="storage-refresh" type="button">Refresh</button></div>

@@ -2,12 +2,13 @@
 
 // Bump the version when changing the shell. Leave unrelated origin caches alone.
 const CACHE_PREFIX = "edda-observatory-shell-";
-const CACHE_NAME = CACHE_PREFIX + "v3";
+const CACHE_NAME = CACHE_PREFIX + "v5";
 const SHELL_PATHS = [
 	"/dashboard",
 	"/dashboard/",
 	"/dashboard/app.js",
 	"/dashboard/commander.js",
+	"/dashboard/galaxy.js",
 	"/dashboard/pwa.js",
 	"/dashboard/voice.js",
 	"/dashboard/style.css",

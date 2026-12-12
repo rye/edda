@@ -301,32 +301,82 @@ async fn ingest_eddn_inner(
 	.await
 }
 
+const PROJECTED_EDDN: &[(&str, Option<&str>, &str)] = &[
+	("commodity/3", None, "Commodity"),
+	("journal/1", Some("Scan"), "Journal.Scan"),
+	("journal/1", Some("Docked"), "Journal.Docked"),
+	("journal/1", Some("FSDJump"), "Journal.FSDJump"),
+	(
+		"fssbodysignals/1",
+		Some("FSSBodySignals"),
+		"Journal.FSSBodySignals",
+	),
+	(
+		"fssallbodiesfound/1",
+		Some("FSSAllBodiesFound"),
+		"Journal.FSSAllBodiesFound",
+	),
+	(
+		"fssdiscoveryscan/1",
+		Some("FSSDiscoveryScan"),
+		"Journal.FSSDiscoveryScan",
+	),
+	(
+		"scanbarycentre/1",
+		Some("ScanBaryCentre"),
+		"Journal.ScanBaryCentre",
+	),
+	("codexentry/1", Some("CodexEntry"), "Journal.CodexEntry"),
+	("journal/1", Some("Location"), "Journal.Location"),
+	(
+		"journal/1",
+		Some("SAASignalsFound"),
+		"Journal.SAASignalsFound",
+	),
+	("journal/1", Some("CarrierJump"), "Journal.CarrierJump"),
+	(
+		"fsssignaldiscovered/1",
+		Some("FSSSignalDiscovered"),
+		"Journal.FSSSignalDiscovered",
+	),
+	(
+		"approachsettlement/1",
+		Some("ApproachSettlement"),
+		"Journal.ApproachSettlement",
+	),
+	(
+		"navbeaconscan/1",
+		Some("NavBeaconScan"),
+		"Journal.NavBeaconScan",
+	),
+];
+
+/// Archive families consumed by the EDDN projector.
+pub fn projected_archive_families() -> impl Iterator<Item = &'static str> {
+	PROJECTED_EDDN.iter().map(|(_, _, family)| *family)
+}
+
 fn eddn_patches(envelope: &Value) -> Result<Vec<Patch>> {
 	let schema = envelope["$schemaRef"]
 		.as_str()
 		.unwrap_or("")
 		.trim_end_matches('#');
-	let commodity = schema == "https://eddn.edcd.io/schemas/commodity/3";
-	let expected_event = match schema {
-		"https://eddn.edcd.io/schemas/journal/1" => None,
-		"https://eddn.edcd.io/schemas/fssbodysignals/1" => Some("FSSBodySignals"),
-		"https://eddn.edcd.io/schemas/fssallbodiesfound/1" => Some("FSSAllBodiesFound"),
-		"https://eddn.edcd.io/schemas/fssdiscoveryscan/1" => Some("FSSDiscoveryScan"),
-		"https://eddn.edcd.io/schemas/fsssignaldiscovered/1" => Some("FSSSignalDiscovered"),
-		"https://eddn.edcd.io/schemas/scanbarycentre/1" => Some("ScanBaryCentre"),
-		"https://eddn.edcd.io/schemas/codexentry/1" => Some("CodexEntry"),
-		"https://eddn.edcd.io/schemas/approachsettlement/1" => Some("ApproachSettlement"),
-		"https://eddn.edcd.io/schemas/navbeaconscan/1" => Some("NavBeaconScan"),
-		_ if commodity => None,
-		_ => return Ok(Vec::new()),
+	let Some(schema) = schema.strip_prefix("https://eddn.edcd.io/schemas/") else {
+		return Ok(Vec::new());
+	};
+	let Some((_, expected_event, _)) = PROJECTED_EDDN.iter().find(|(value, _, _)| *value == schema)
+	else {
+		return Ok(Vec::new());
 	};
 	let m = &envelope["message"];
-	if let Some(expected) = expected_event {
-		ensure!(m["event"] == expected, "schema/event mismatch");
+	if schema != "journal/1"
+		&& let Some(expected) = expected_event
+	{
+		ensure!(m["event"] == *expected, "schema/event mismatch");
 	}
 	let time = timestamp(&m["timestamp"])?;
 	let mut patches = vec![];
-	if commodity {
+	if expected_event.is_none() {
 		let system = eddn_system_name(envelope)?;
 		let mut data = fields(
 			m,
@@ -344,23 +394,9 @@ fn eddn_patches(envelope: &Value) -> Result<Vec<Patch>> {
 		patches.push(patch("station", id(&m["marketId"])?, &time, data));
 	} else {
 		let event = text(m, "event")?;
-		if ![
-			"Docked",
-			"FSDJump",
-			"Scan",
-			"Location",
-			"SAASignalsFound",
-			"CarrierJump",
-			"CodexEntry",
-			"FSSBodySignals",
-			"FSSAllBodiesFound",
-			"FSSDiscoveryScan",
-			"FSSSignalDiscovered",
-			"ScanBaryCentre",
-			"ApproachSettlement",
-			"NavBeaconScan",
-		]
-		.contains(&event)
+		if !PROJECTED_EDDN
+			.iter()
+			.any(|(_, projected, _)| *projected == Some(event))
 		{
 			return Ok(Vec::new());
 		}
@@ -492,6 +528,35 @@ fn eddn_patches(envelope: &Value) -> Result<Vec<Patch>> {
 	}
 	Ok(patches)
 }
+#[cfg(test)]
+#[test]
+fn projected_schema_events_have_archive_families() -> Result<()> {
+	let mut families = std::collections::HashSet::new();
+	for (schema, event, family) in PROJECTED_EDDN {
+		assert!(families.insert(family), "duplicate archive family {family}");
+		assert_eq!(
+			*family,
+			event.map_or_else(|| "Commodity".into(), |event| format!("Journal.{event}"))
+		);
+		let fixture = json!({
+			"$schemaRef": format!("https://eddn.edcd.io/schemas/{schema}"),
+			"message": {
+				"event": event,
+				"timestamp": "2026-12-01T00:00:00Z",
+				"systemName": "Sol",
+				"SystemName": "Sol",
+				"StarSystem": "Sol",
+				"System": "Sol",
+				"SystemAddress": 1,
+				"StarPos": [0, 0, 0],
+				"marketId": 2
+			}
+		});
+		assert!(!eddn_patches(&fixture)?.is_empty(), "{family}");
+	}
+	Ok(())
+}
+
 fn ignored() -> IngestReport {
 	IngestReport {
 		classification: "ignored",

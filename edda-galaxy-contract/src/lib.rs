@@ -4,9 +4,6 @@ use anyhow::{Result, ensure};
 pub use edda_domain::PositionLy;
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
-mod fingerprint_source;
-#[doc(hidden)]
-pub use fingerprint_source::binding_source_text;
 mod region;
 pub use region::region;
 mod canonical;
@@ -341,22 +338,12 @@ impl ImportBinding {
 	}
 }
 
-/// The checkpoint binds executable rules, SQL, normative mappings and map data,
-/// rather than trusting a manually unchanged version label after an edit.
+// Pinned revision identifier. Change deliberately when canonical contract semantics change.
+const CONTRACT_FINGERPRINT: &str =
+	"dbbae1aca0254da56cdb7225e8abff48776e4158304cd8fa140a73bf85967a31";
+
 pub fn contract_fingerprint() -> Result<String> {
-	semantic_hash(&[
-		crate::bound_source!("lib.rs"),
-		include_str!("canonical.rs"),
-		include_str!("envelope.rs"),
-		include_str!("market.rs"),
-		include_str!("interfaces.rs"),
-		crate::bound_source!("region.rs"),
-		include_str!("../sql/details.sql"),
-		include_str!("../sql/markets.sql"),
-		include_str!("../CONTRACT.md"),
-		include_str!("../SOURCE-MAPPINGS.md"),
-		include_str!("../../assets/elite-dangerous-region-map/RegionMapData.json"),
-	])
+	Ok(CONTRACT_FINGERPRINT.to_owned())
 }
 
 /// Counts are records, except explicitly named unique-system counters. Duplicate

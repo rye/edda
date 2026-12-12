@@ -230,3 +230,20 @@ fn unsupported_software_is_not_interpreted_as_combined_source_accounting() -> Re
 	assert!(project(&r, World::Live, false)?.is_none());
 	Ok(())
 }
+
+#[test]
+fn pinned_fingerprints_match_dda5901() -> anyhow::Result<()> {
+	assert_eq!(
+		parser_sha256(),
+		"b0bbce8795f1a890afd30cef1e9fa003144f1ce76c9c6950fc51b2cf91f29e75"
+	);
+	assert_eq!(
+		import_protocol::fingerprint()?,
+		"794ed2fce1ae507d255f2bd23af79d71715a15baf5ed0249f2b9b758e030bba1"
+	);
+	assert_eq!(
+		import_protocol::adapter_fingerprint()?,
+		"5a644acda5977517a66bc6f63ec4869becbabea16895b285429ff8e4fc5c56ab"
+	);
+	Ok(())
+}

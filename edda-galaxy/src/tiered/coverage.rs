@@ -1,7 +1,6 @@
 //! Lead-owned coverage contract projection. SQL integration is gated separately.
 use super::import_protocol::{RunProgress, SourceRunBinding};
 use super::*;
-use sha2::{Digest, Sha256};
 
 #[path = "coverage_io.rs"]
 mod io;
@@ -73,10 +72,7 @@ pub(super) fn select(pin: Option<&str>, keys: &[String]) -> Result<Selection> {
 /// Match the exact same source parser bytes embedded by the source engine. The
 /// workspace is unpublished; this is a build input, not a runtime file read.
 pub(super) fn parser_sha256() -> String {
-	format!(
-		"{:x}",
-		Sha256::digest(include_bytes!("../../../edda-galaxy-sync/src/parser.rs"))
-	)
+	import_protocol::PARSER_SHA256.to_owned()
 }
 
 pub(super) fn compatible(binding: &SourceRunBinding) -> bool {

@@ -7,10 +7,12 @@ this policy cannot establish final commercial conversion or cutover completion.
 
 `legacy_conversion::AcceptedBinding::current()` constructs the only accepted
 binding. Its immutable serializable descriptor contains version, policy, world,
-canonical-contract fingerprint, and named SHA-256 inputs for the binding itself,
-this policy, mapping/read contracts, mapper, read/field bridge, legacy chunk codec,
-legacy merge code, reconciliation, retained admission, physical codec and progress SQL. Canonical JSON
-SHA-256 gives the stored32-byte digest. Save the descriptor and exact implementation
+canonical-contract fingerprint, and named pinned revision identifiers for the
+binding, policy, mapping/read contracts, mapper, read/field bridge, legacy chunk
+codec, legacy merge, reconciliation, retained admission, physical codec and
+progress SQL. Update the applicable identifiers deliberately when semantics change.
+Canonical JSON SHA-256 of the descriptor gives the stored 32-byte digest.
+Save the descriptor and exact implementation
 commit in operational reports. A stored digest is evidence of past processing;
 decoding one does not make it accepted. Changes conservatively require revalidation.
 This descriptor is separate from dump source-run bindings; their existing inputs

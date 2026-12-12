@@ -11,6 +11,13 @@ No live migration/load, application activation or source retirement has occurred
 Earlier dated sections retain historical draft status; the current acceptance
 table below governs. The lead owns this document and cross-workstream decisions.
 
+Current durable fingerprints for the canonical contract, stage, parser, adapter,
+retained conversion inputs and private market context are pinned revision
+identifiers. Change the relevant identifiers deliberately when semantics change.
+Review the private context keys, index and agreement together when changing an
+upstream revision, starting with the canonical contract for keys. The historical
+gate records below describe how the original values were generated.
+
 ## Baseline and isolation
 
 - Baseline: `1d813ca0268a27ebc2cb210daed9b5c6966cb622`.

@@ -493,6 +493,74 @@ const GalaxyDashboard = (() => {
 		return fragment;
 	}
 
+	function renderWriteTiming(data, view = {}, now = Date.now()) {
+		const fragment = document.createDocumentFragment();
+		fragment.append(node("h2", "Store write timing"));
+		if (data.status !== "available") {
+			const status = node("p", statusText[data.status] ?? unknown);
+			status.setAttribute("role", "status");
+			fragment.append(status);
+			return fragment;
+		}
+		const timing = value => {
+			if (value == null) return unknown;
+			if (value < 1000) return `${number(value)} µs`;
+			return `${number(value / 1000)} ms`;
+		};
+		for (const [kind, title] of [["eddn", "EDDN"], ["import", "Import"]]) {
+			const section = node("section");
+			section.className = "galaxy-card";
+			section.append(node("h3", title));
+			const phases = data.phases.filter(item => item.source_kind === kind);
+			if (!phases.length) {
+				section.append(node("p", "No timing windows have been published."));
+				fragment.append(section);
+				continue;
+			}
+			section.append(table(
+				["Phase", "Operations/s", "Rows/s", "p50", "p95", "Max", "Errors", "Window age"],
+				phases.map(({ phase, latest }) => [
+					phase, number(latest?.operations_per_second), number(latest?.rows_per_second),
+					timing(latest?.p50_micros), timing(latest?.p95_micros), timing(latest?.max_micros),
+					count(latest?.errors), age(latest?.window_end, now),
+				]),
+			));
+			const trends = node("div");
+			const draw = phase => {
+				const item = phases.find(item => item.phase === phase);
+				const drawMetric = (label, field, format) => {
+					const points = [];
+					for (const sample of item.trend) {
+						const previous = points.at(-1);
+						if (previous && sample.window_end - previous[0] > 300) {
+							points.push([previous[0] + 300, null]);
+						}
+						points.push([sample.window_end, sample[field]]);
+					}
+					return chart(label, points, {
+						x: date,
+						describe: visible => `Latest chart value ${format(visible.at(-1)[1])}`,
+					});
+				};
+				trends.replaceChildren(grid(
+					drawMetric("p50", "p50_micros", timing),
+					drawMetric("p95", "p95_micros", timing),
+					drawMetric("Max", "max_micros", timing),
+					drawMetric("Rows/s", "rows_per_second", number),
+				));
+			};
+			const key = `write-timing-${kind}`;
+			const initial = phases.find(item => item.phase === view[key])?.phase ?? phases[0].phase;
+			const controls = node("div");
+			controls.className = "galaxy-controls";
+			controls.append(select("24-hour trend", phases.map(item => [item.phase, item.phase]), initial, draw, key));
+			draw(initial);
+			section.append(controls, trends);
+			fragment.append(section);
+		}
+		return fragment;
+	}
+
 	const busy = new WeakSet();
 	const lastPayload = new WeakMap();
 
@@ -502,7 +570,12 @@ const GalaxyDashboard = (() => {
 		const tables = [...target.querySelectorAll(".storage-table-wrap")];
 		const focused = document.activeElement;
 		const offsets = tables.map(table => table.scrollLeft);
-		target.replaceChildren(part === "imports" ? renderImports(data, now) : renderCoverage(data, view, now));
+		const renderers = {
+			imports: () => renderImports(data, now),
+			coverage: () => renderCoverage(data, view, now),
+			"write-timing": () => renderWriteTiming(data, view, now),
+		};
+		target.replaceChildren(renderers[part]());
 		target.querySelectorAll(".storage-table-wrap").forEach((table, index) => {
 			if (tables[index] === focused) table.focus({preventScroll:true});
 			table.scrollLeft = offsets[index] ?? 0;
@@ -516,7 +589,7 @@ const GalaxyDashboard = (() => {
 		if (!session || session.controller.signal.aborted || busy.has(session)) return;
 		busy.add(session);
 		try {
-			await Promise.all(["imports", "coverage"].map(async part => {
+			await Promise.all(["imports", "coverage", "write-timing"].map(async part => {
 				const target = document.getElementById(`galaxy-${part}`);
 				let payload;
 				let data;
@@ -549,5 +622,5 @@ const GalaxyDashboard = (() => {
 		}
 	}
 
-	return { renderImports, renderCoverage, refresh, poll };
+	return { renderImports, renderCoverage, renderWriteTiming, refresh, poll };
 })();

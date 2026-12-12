@@ -142,7 +142,7 @@ td { font-family:ui-monospace,monospace; }
 }
 #galaxy-view h2 { font-size:16px; }
 #galaxy-view p { color:var(--muted); font-size:12px; line-height:1.7; }
-#galaxy-coverage { border-top:1px solid var(--line); padding-top:12px; margin-top:18px; }
+#galaxy-coverage, #galaxy-write-timing { border-top:1px solid var(--line); padding-top:12px; margin-top:18px; }
 .galaxy-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:16px; }
 .galaxy-grid figure, .galaxy-card > figure { margin:0; }
 .galaxy-grid h3, #galaxy-view figcaption { font-size:13px; margin:8px 0; }

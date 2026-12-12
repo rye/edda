@@ -19,7 +19,7 @@ fn test_app(fixture: &Fixture) -> App {
 		credentials: crate::Credentials::new(
 			"synthetic-collector-audience-token",
 			"synthetic-reader-audience-token",
-			None,
+			Some("synthetic-interest-audience-token"),
 			false,
 		)
 		.unwrap(),
@@ -48,10 +48,12 @@ async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Re
 	for path in [
 		"/v1/dashboard/galaxy/imports",
 		"/v1/dashboard/galaxy/coverage",
+		"/v1/dashboard/galaxy/write-timing",
 	] {
 		for auth in [
 			None,
 			Some("Bearer synthetic-collector-audience-token"),
+			Some("Bearer synthetic-interest-audience-token"),
 			Some(reader),
 		] {
 			let mut request = Request::get(path);
@@ -90,6 +92,16 @@ async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Re
 			.await?;
 		assert_eq!(response.status(), StatusCode::FORBIDDEN);
 	}
+
+	let response = private
+		.clone()
+		.oneshot(
+			Request::post("/v1/dashboard/galaxy/write-timing")
+				.header(header::AUTHORIZATION, reader)
+				.body(Body::empty())?,
+		)
+		.await?;
+	assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
 
 	std::fs::create_dir(fixture.0.join("imports"))?;
 	fixture.write(
@@ -249,5 +261,124 @@ async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()
 	assert_eq!(coverage["snapshots"]["store"]["complete"], true);
 	assert_eq!(coverage["snapshots"]["store"]["resumed_gap_ordinals"], 0);
 	assert!(coverage["snapshots"]["store"]["data"]["evidence"].is_object());
+	Ok(())
+}
+
+async fn write_timing_migration_mirror(db: &mut PgConnection) -> sqlx::Result<()> {
+	// mirror of migration 0045; replace with edda_galaxy::migrate after it merges
+	sqlx::raw_sql(
+		r#"
+		CREATE SCHEMA edda_galaxy;
+		CREATE TABLE edda_galaxy.write_timing (
+			window_start timestamptz NOT NULL,
+			window_end timestamptz NOT NULL CHECK (window_end = window_start + interval '60 seconds'),
+			process text NOT NULL CHECK (octet_length(process) BETWEEN 1 AND 128),
+			root text NOT NULL CHECK (octet_length(root) BETWEEN 1 AND 4096),
+			source_kind text NOT NULL CHECK (source_kind IN ('eddn', 'import')),
+			phase text NOT NULL CHECK (octet_length(phase) BETWEEN 1 AND 32),
+			count bigint NOT NULL CHECK (count > 0),
+			rows bigint NOT NULL CHECK (rows >= 0),
+			total_micros bigint NOT NULL CHECK (total_micros >= 0),
+			max_micros bigint NOT NULL CHECK (max_micros >= 0),
+			p50_micros bigint NOT NULL CHECK (p50_micros BETWEEN 0 AND max_micros),
+			p95_micros bigint NOT NULL CHECK (p95_micros BETWEEN p50_micros AND max_micros),
+			errors bigint NOT NULL CHECK (errors BETWEEN 0 AND count),
+			histogram bigint[] NOT NULL CHECK (
+				array_ndims(histogram) = 1 AND array_lower(histogram, 1) = 1
+				AND cardinality(histogram) = 32 AND array_position(histogram, NULL) IS NULL
+				AND 0 <= ALL(histogram)
+			),
+			PRIMARY KEY (window_start, process, source_kind, phase)
+		);
+
+		CREATE INDEX galaxy_write_timing_window_end ON edda_galaxy.write_timing (window_end DESC);
+		"#,
+	)
+	.execute(db)
+	.await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL write timing fixture; uses the existing service only"]
+async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> anyhow::Result<()> {
+	let database = edda_test_support::TestDatabase::create().await?;
+	let mut db = database.connect().await?;
+	let pool = PgPoolOptions::new()
+		.connect_with(database.options())
+		.await?;
+	let fixture = Fixture::new();
+	let app = test_app(&fixture);
+	let new_router = || router(app.clone(), None, Some(pool.clone()));
+
+	let missing = read_feed(&new_router(), "write-timing").await?;
+	assert_eq!(missing["status"], "migration_required");
+	write_timing_migration_mirror(&mut db).await?;
+	let empty = new_router();
+	assert_eq!(
+		read_feed(&empty, "write-timing").await?["phases"],
+		json!([])
+	);
+
+	sqlx::raw_sql(
+		r#"
+		WITH finish AS (SELECT date_trunc('minute', now()) AS at),
+		windows AS (
+			SELECT at - n * interval '1 minute' AS window_end, 'worker-a' AS process,
+				'eddn' AS source_kind, 'entity_upsert' AS phase, 90 AS count, 60 AS rows,
+				90 AS total, 1 AS maximum, 0 AS errors, 2 AS bucket
+			FROM finish, generate_series(0, 1439) n
+			UNION ALL
+			SELECT at, 'worker-b', 'eddn', 'entity_upsert', 10, 120, 50000, 5000, 2, 14 FROM finish
+			UNION ALL
+			SELECT at - interval '2 days', 'import-a', 'import', 'chunk_write', 1, 60, 7, 7, 0, 4 FROM finish
+			UNION ALL
+			SELECT at - interval '8 days', 'expired', 'import', 'expired', 1, 1, 0, 0, 0, 1 FROM finish
+			UNION ALL
+			SELECT at + interval '1 minute', 'future', 'import', 'future', 1, 1, 0, 0, 0, 1 FROM finish
+		)
+		INSERT INTO edda_galaxy.write_timing
+		SELECT window_end - interval '1 minute', window_end, process, '/fixture', source_kind, phase,
+			count, rows, total, maximum, maximum, maximum, errors,
+			ARRAY(SELECT CASE WHEN n = bucket THEN count::bigint ELSE 0 END FROM generate_series(1, 32) n)
+		FROM windows
+		"#,
+	)
+	.execute(&mut db)
+	.await?;
+	assert_eq!(
+		read_feed(&empty, "write-timing").await?["phases"],
+		json!([])
+	);
+	let payload = read_feed(&new_router(), "write-timing").await?;
+	assert_eq!(payload["status"], "available");
+	assert!(payload["sampled_at_unix"].is_u64());
+	let phases = payload["phases"].as_array().unwrap();
+	assert_eq!(phases.len(), 2);
+	let entity = &phases[0];
+	assert_eq!(entity["source_kind"], "eddn");
+	assert_eq!(entity["phase"], "entity_upsert");
+	let latest = &entity["latest"];
+	assert_eq!(latest["p50_micros"], 1);
+	assert_eq!(latest["p95_micros"], 5000);
+	assert_eq!(latest["max_micros"], 5000);
+	assert_eq!(latest["operations_per_second"], 100.0 / 60.0);
+	assert_eq!(latest["rows_per_second"], 3.0);
+	assert_eq!(latest["errors"], "2");
+	assert_eq!(latest["minutes"], 1);
+	let trend = entity["trend"].as_array().unwrap();
+	assert_eq!(trend.len(), 288);
+	assert!(trend.windows(2).all(|pair| {
+		pair[1]["window_end"].as_u64().unwrap() - pair[0]["window_end"].as_u64().unwrap() == 300
+	}));
+	let last_point = trend.last().unwrap();
+	assert_eq!(last_point["window_end"], latest["window_end"]);
+	assert_eq!(last_point["minutes"], 5);
+	assert_eq!(last_point["p95_micros"], 1);
+	assert_eq!(last_point["max_micros"], 5000);
+	assert_eq!(last_point["rows_per_second"], 1.4);
+	assert_eq!(phases[1]["source_kind"], "import");
+	assert_eq!(phases[1]["latest"]["rows_per_second"], 1.0);
+	assert_eq!(phases[1]["trend"], json!([]));
 	Ok(())
 }

@@ -29,14 +29,14 @@ fn label(value: Option<&Value>) -> Option<String> {
             .collect(),
     )
 }
-fn key(value: &str) -> String {
+pub(crate) fn key(value: &str) -> String {
 	value
+		.to_ascii_lowercase()
 		.trim_start_matches('$')
 		.trim_end_matches(';')
 		.trim_end_matches("_name")
 		.chars()
 		.filter(|c| c.is_ascii_alphanumeric())
-		.flat_map(char::to_lowercase)
 		.collect()
 }
 fn clock(value: &str) -> Option<i64> {
@@ -525,6 +525,13 @@ fn render(observation: &Observation, query: &Query, resources: bool) -> Value {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn canonical_commodity_name_handles_case_in_name_and_suffix() {
+		for name in ["$Steel_name;", "$steel_name;", "$STEEL_NAME;", "Steel"] {
+			assert_eq!(key(name), "steel", "{name}");
+		}
+	}
 	use edda_journal_protocol::{JournalBatch, JournalRecord, event_id};
 	fn stored(seq: u64, value: Value) -> StoredRecord {
 		let raw_line = format!("{value}\n");

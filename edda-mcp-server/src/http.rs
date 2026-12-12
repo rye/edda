@@ -978,7 +978,7 @@ mod tests {
 		)?;
 		ensure!(
 			value["result"]["tools"].as_array().is_some_and(|rows| {
-				rows.len() == 15
+				rows.len() == 16
 					&& rows.iter().any(|r| r["name"] == "get_commander_context")
 					&& rows.iter().any(|r| r["name"] == "recent_commander_events")
 			}),

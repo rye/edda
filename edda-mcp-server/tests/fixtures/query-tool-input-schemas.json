@@ -138,5 +138,46 @@
 			"commodity"
 		],
 		"type": "object"
+	},
+	"suggest_construction_haul": {
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"additionalProperties": false,
+		"properties": {
+			"cargo_capacity": {
+				"description": "Stated free cargo space in units.",
+				"format": "uint64",
+				"maximum": 4096,
+				"minimum": 1,
+				"type": "integer"
+			},
+			"market_id": {
+				"description": "Exact market ID as a decimal string. Cannot be combined with station_name.",
+				"type": [
+					"string",
+					"null"
+				]
+			},
+			"max_market_age_seconds": {
+				"description": "Maximum age of the game's market observation in seconds. Defaults to 3600.",
+				"format": "uint64",
+				"maximum": 604800,
+				"minimum": 60,
+				"type": [
+					"integer",
+					"null"
+				]
+			},
+			"station_name": {
+				"description": "Exact station label. With neither selector, use only the explicitly docked depot.",
+				"type": [
+					"string",
+					"null"
+				]
+			}
+		},
+		"required": [
+			"cargo_capacity"
+		],
+		"type": "object"
 	}
 }

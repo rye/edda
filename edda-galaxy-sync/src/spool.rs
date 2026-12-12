@@ -3,6 +3,7 @@
 use crate::storage;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -156,6 +157,25 @@ pub enum Reader {
 	Sqlite(Connection),
 	Legacy(PathBuf),
 }
+
+#[derive(Serialize)]
+#[serde(tag = "format")]
+pub enum QueueSummary {
+	#[serde(rename = "sqlite-wal-v2")]
+	Sqlite {
+		queue_records: i64,
+		queue_bytes: i64,
+		pending: i64,
+		quarantine_records: i64,
+	},
+	#[serde(rename = "legacy-files")]
+	Legacy {
+		queue_records: usize,
+		queue_bytes: u64,
+		pending: usize,
+	},
+}
+
 impl Reader {
 	pub fn open(root: &Path) -> Result<Self> {
 		ready(root)?;
@@ -229,7 +249,7 @@ impl Reader {
 		}
 		Ok(())
 	}
-	pub fn summary(&self, ack: u64) -> Result<Value> {
+	pub fn summary(&self, ack: u64) -> Result<QueueSummary> {
 		match self {
 			Self::Sqlite(db) => {
 				let (count, bytes): (i64, i64) = db.query_row(
@@ -244,9 +264,12 @@ impl Reader {
 				)?;
 				let quarantined: i64 =
 					db.query_row("SELECT count(*) FROM quarantine", [], |r| r.get(0))?;
-				Ok(
-					serde_json::json!({"format":"sqlite-wal-v2","queue_records":count,"queue_bytes":bytes,"ack":ack,"pending":pending,"quarantine_records":quarantined}),
-				)
+				Ok(QueueSummary::Sqlite {
+					queue_records: count,
+					queue_bytes: bytes,
+					pending,
+					quarantine_records: quarantined,
+				})
 			}
 			Self::Legacy(root) => {
 				let rows = storage::records(root)?;
@@ -256,9 +279,11 @@ impl Reader {
 					.collect::<std::io::Result<Vec<_>>>()?
 					.into_iter()
 					.sum();
-				Ok(
-					serde_json::json!({"format":"legacy-files","queue_records":rows.len(),"queue_bytes":bytes,"ack":ack,"pending":rows.iter().filter(|r|r.0>ack).count()}),
-				)
+				Ok(QueueSummary::Legacy {
+					queue_records: rows.len(),
+					queue_bytes: bytes,
+					pending: rows.iter().filter(|r| r.0 > ack).count(),
+				})
 			}
 		}
 	}
@@ -442,7 +467,13 @@ mod tests {
 		assert!(!reader.contains(1)?);
 		assert!(reader.contains(2)?);
 		assert!(reader.contains(3)?);
-		assert_eq!(reader.summary(2)?["quarantine_records"], 1);
+		assert!(matches!(
+			reader.summary(2)?,
+			QueueSummary::Sqlite {
+				quarantine_records: 1,
+				..
+			}
+		));
 		assert_eq!(q.push(&json!({"x":2}))?, 4);
 		if let Reader::Sqlite(db) = &reader {
 			db.execute("UPDATE messages SET payload=X'00' WHERE sequence=3", [])?;
@@ -498,7 +529,10 @@ mod tests {
 		let reader = Reader::open(d.path())?;
 		assert_eq!(reader.raw(4)?, raw);
 		assert_eq!(storage::ack(d.path())?, 2);
-		assert_eq!(reader.summary(2)?["pending"], 2);
+		assert!(matches!(
+			reader.summary(2)?,
+			QueueSummary::Sqlite { pending: 2, .. }
+		));
 		assert_eq!(
 			Queue::open(d.path(), 10000, 0)?.push(&json!({"next":true}))?,
 			5

@@ -9,6 +9,7 @@ mod reporting;
 mod scope;
 mod spansh;
 mod spool;
+mod status;
 mod storage;
 mod storage_limit;
 use anyhow::{Context, Result, ensure};
@@ -1053,62 +1054,7 @@ async fn main() -> Result<()> {
 		}
 		Command::Migrate => edda_galaxy::migrate(&mut db(&c.database_url).await?).await?,
 		Command::Status => {
-			for name in [
-				"worker-state.json",
-				"maintenance.json",
-				"catch-up-state.json",
-			] {
-				if c.root.join(name).exists() {
-					println!(
-						"{}",
-						json!({"state_file":name,"state":load::<Value>(&c.root.join(name))?})
-					);
-				}
-			}
-			let scope = scope::Scope::load_optional(&c.root)?;
-			let scope_form = scope.as_ref().map(scope::Scope::form);
-			let coverage = match scope {
-				Some(scope::Scope::Box { .. }) => {
-					"bounded axis-aligned box; partial published observations"
-				}
-				Some(scope::Scope::All { .. }) => "galaxy-wide; partial published observations",
-				None => "scope unconfigured",
-			};
-			println!(
-				"{}",
-				json!({"scope":scope,"scope_form":scope_form,"coverage":coverage})
-			);
-			let queue = storage::Reader::open(&c.root)?;
-			let ack = storage::ack(&c.root)?;
-			let mut schemas = std::collections::BTreeMap::<String, u64>::new();
-			for key in queue.pending_schemas(ack, 1000)? {
-				*schemas.entry(key).or_default() += 1;
-			}
-			let count = |name: &str| -> Result<usize> {
-				let p = c.root.join(name);
-				if !p.exists() {
-					return Ok(0);
-				}
-				Ok(fs::read_dir(p)?
-					.filter_map(Result::ok)
-					.filter(|e| {
-						e.path()
-							.extension()
-							.is_some_and(|x| x == if name == "rejected" { "zlib" } else { "json" })
-					})
-					.count())
-			};
-			println!(
-				"{}",
-				json!({"pending_schema_sample_limit":1000,"pending_by_schema":schemas,"wire_rejected_retained":count("rejected")?,"projector_quarantine_files_including_sidecars":count("quarantine")?})
-			);
-			println!("{}", {
-				let mut report = queue.summary(ack)?;
-				report["free_bytes"] = json!(fs2::available_space(&c.root)?);
-				report["loss"] =
-					json!("PUB/SUB delivery is unacknowledged; see capture-events.jsonl");
-				report
-			});
+			status::print_local(&c.root)?;
 			if c.database_url.is_some() {
 				println!(
 					"{}",
@@ -2004,10 +1950,13 @@ mod postgres_tests {
 			.await?;
 		assert_eq!(attempts, 3);
 		assert_eq!(storage::ack(root)?, 2);
-		assert_eq!(
-			storage::Reader::open(root)?.summary(2)?["quarantine_records"],
-			1
-		);
+		assert!(matches!(
+			storage::Reader::open(root)?.summary(2)?,
+			spool::QueueSummary::Sqlite {
+				quarantine_records: 1,
+				..
+			}
+		));
 		worker(root, &url, true, Some(1), &guard).await?;
 		let r = budget::report(root, &url).await?;
 		let actual: i64 = sqlx::query_scalar("SELECT COALESCE(sum(pg_total_relation_size(c.oid)),0)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relkind IN ('r','m')").fetch_one(&mut conn).await?;

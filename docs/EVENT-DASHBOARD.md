@@ -155,6 +155,43 @@ The existing eight-subscriber service limit still applies. A lag notice incremen
 the gap count. Reconnecting begins at a new live watermark; the number of events
 missed while disconnected is unknown and is not included in that counter.
 
+### WebSocket event clients
+
+- `GET /v1/commander/events/ws` requires a private-reader bearer token. Use this
+  endpoint from clients that can set an `Authorization` header on the upgrade.
+- `GET /v1/dashboard/events/ws` uses the same access settings as dashboard SSE.
+  In trusted-device mode it can upgrade without a bearer token. Every dashboard
+  upgrade requires an HTTP or HTTPS `Origin` whose authority matches `Host`.
+  Missing or mismatched origins return HTTP 403 `dashboard_origin_refused`.
+
+Both endpoints share the SSE subscriber limit, queue capacity, and optional
+`?types=FSDJump,Location` filter. A full hub returns HTTP 429
+`too_many_subscribers`. `Last-Event-ID` returns HTTP 400 `replay_not_supported`.
+Every WebSocket text frame carries the same JSON as the SSE `data:` payload.
+The first frame is `ready` with the current watermark and `live_only:true`.
+Current state snapshots can follow, along with live events and lag notices.
+Reconnects start at a fresh watermark without replay.
+
+Send a JSON text message to replace the filter on an open socket:
+
+```json
+{"v":1,"type":"subscribe","types":["FSDJump","Location"]}
+```
+
+Use an empty array to receive all types. The limit is 64 names of up to 64 ASCII
+letters, digits, or underscores each. A successful command replaces the
+subscription in its existing slot, discards the prior queue and pending lag,
+and sends a fresh `ready` watermark followed by any current snapshot. The new
+filter applies to events published after the replacement.
+
+The server sends a Ping every 15 seconds and accepts Ping and Pong frames.
+Invalid commands, binary messages, and messages or frames over 4,096 bytes
+close with code 1008. An expired reader credential also closes with 1008.
+Server shutdown closes with 1001. Code 1011 signals an unavailable event hub
+during filter replacement.
+
+### EDDN inspector
+
 `GET /v1/dashboard/eddn` (or the bearer-only `/v1/inspector/eddn`) is reader-authenticated and opt-in through the configured
 root. It accepts `scope=nearby` (default), `radius_ly=50` (default, finite 1–500),
 and `after=DECIMAL_SEQUENCE`. `scope=all` opts into the firehose. The first request

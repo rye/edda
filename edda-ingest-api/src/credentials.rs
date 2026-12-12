@@ -42,6 +42,22 @@ fn equal(left: &[u8; 32], right: &[u8; 32]) -> bool {
 		== 0
 }
 impl Credential {
+	#[cfg(test)]
+	pub(crate) fn with_previous_for_test(
+		mut self,
+		secret: &str,
+		deadline: std::time::Instant,
+	) -> Self {
+		self.previous = Some(Previous {
+			digest: Self::new(secret).digest,
+			expiry: Expiry {
+				until_unix: u64::MAX,
+				deadline,
+			},
+		});
+		self
+	}
+
 	pub(crate) fn new(secret: &str) -> Self {
 		Self {
 			digest: Sha256::digest(secret.as_bytes()).into(),

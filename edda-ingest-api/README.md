@@ -26,6 +26,8 @@ Default binding is `127.0.0.1:8733`; select a LAN binding explicitly. The unchan
 | `GET /v1/commander/body-context` | Private-reader bearer | Current/historical private body evidence and explicit unknowns |
 | `GET /v1/commander/opportunities` | Private-reader bearer | Current-system private exploration suggestions, evidence and footfall caveats |
 | `GET /v1/commander/events?types=Bounty,CommitCrime,Docked` | Private-reader bearer | Bounded live-only private SSE events and coalesced exploration state |
+| `GET /v1/commander/events/ws` | Private-reader bearer | WebSocket version of the commander event stream |
+| `GET /v1/dashboard/events/ws` | Dashboard access and matching `Origin` | WebSocket version of the dashboard event stream |
 | `GET /internal/v1/commander-interest` | Independent optional interest bearer | Minimum persisted-prefix location interest for cache |
 | `GET /health/live` | None | Process liveness |
 | `GET /health/ready` | None | Ready after raw archive recovery |
@@ -64,6 +66,25 @@ The ingestion server performs **no audio or action delivery**. Use the separate 
 Filters are comma-separated literal ASCII alphanumeric/underscore names, at most 64 names of 64 characters each. Omit `types` for all private events. There are at most eight subscribers, each with a 16-event queue and approximately 1 MiB frame limit. Slow readers receive `lagged` notices; the server never waits for subscriber processing. State uses a separate latest-value channel so event queue pressure or filters cannot hide a departure or DSS invalidation. Large snapshots are replaced with an explicit empty/truncated state. Fifteen-second SSE comments keep idle connections alive. Ctrl-C closes active SSE streams through a shutdown signal so graceful server shutdown does not wait forever for subscribers.
 
 Only newly processed records beyond the highest durable server-startup sequence become live events. Startup archive replay, previously buffered gap records, and duplicate uploads do not publish history. Requests carrying `Last-Event-ID` are rejected with HTTP 400 `replay_not_supported`. Events are published after raw commit and ordered reduction; a feed delivery is not a promise that the collector's HTTP acknowledgment completed. Reconnect using current state and client-side freshness/deduplication policies; this feed is best-effort delivery, not a replacement for the raw archive.
+
+The WebSocket endpoints send one JSON text message per SSE data payload, starting
+with a `ready` watermark. They share the same live-only delivery, snapshots, lag
+notices, initial `types` filter, subscriber cap, and replay rejection. The
+commander endpoint requires the bearer on upgrade. The dashboard endpoint uses
+trusted-device access when enabled and the private-reader bearer otherwise. It
+requires an HTTP or HTTPS `Origin` matching `Host` and returns HTTP 403
+`dashboard_origin_refused` for a missing or mismatched origin. The embedded
+dashboard continues to use SSE.
+
+To replace the filter, send
+`{"v":1,"type":"subscribe","types":["FSDJump","Location"]}` as text. An empty
+`types` array selects all types. The change uses the same subscriber slot and
+starts with a new `ready` watermark. Queued events and pending lag for the old
+filter are discarded. The server sends a Ping every 15 seconds. Each client
+message and frame is limited to 4,096 bytes. Invalid or oversized client
+messages and expired reader credentials close with code 1008. Server shutdown
+closes with 1001, and an unavailable hub during filter replacement closes with
+1011. See the [dashboard event documentation](../docs/EVENT-DASHBOARD.md#websocket-event-clients).
 
 Derived `ExplorationOpportunity` events carry an `Opportunity` directly in their payload and use the opportunity ID/evidence fingerprint as a stable event identity. They publish only on meaningful evidence changes. The separate unfiltered `exploration` snapshot contains `{opportunities:[...],truncated:bool}` for the current confirmed system, capped at 128 suggestions. DSS completion/departure suppress eligibility through that snapshot even when the client's raw type filters omit those game events. Formatting, cooldown, freshness decisions and Mac speech are client responsibilities.
 

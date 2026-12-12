@@ -15,6 +15,21 @@ pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 pub const DEFAULT_QUEUE_CAPACITY: usize = 16;
 pub const MAX_SUBSCRIBERS: usize = 8;
 
+pub fn valid_event_type(kind: &str) -> bool {
+	!kind.is_empty()
+		&& kind.len() <= 64
+		&& kind
+			.bytes()
+			.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn validate_types(types: &[String]) -> Result<(), &'static str> {
+	if types.len() > 64 || types.iter().any(|kind| !valid_event_type(kind)) {
+		return Err("invalid_event_types");
+	}
+	Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JournalEvent {
 	pub id: String,
@@ -144,14 +159,7 @@ impl Hub {
 		types: Vec<String>,
 		capacity: usize,
 	) -> Result<Subscription, &'static str> {
-		if types.len() > 64
-			|| types.iter().any(|t| {
-				t.is_empty()
-					|| t.len() > 64
-					|| !t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-			}) {
-			return Err("invalid_event_types");
-		}
+		validate_types(&types)?;
 		if !(1..=32).contains(&capacity) {
 			return Err("invalid_queue_capacity");
 		}
@@ -160,26 +168,55 @@ impl Hub {
 		if state.subscribers.len() >= MAX_SUBSCRIBERS {
 			return Err("too_many_subscribers");
 		}
+		let (subscriber, subscription) = state.subscription(types, capacity);
+		state.subscribers.push(subscriber);
+		Ok(subscription)
+	}
+
+	/// Start a fresh live subscription in the same slot. Discard the old queue
+	/// and sample the watermark atomically with respect to publication.
+	pub fn replace_subscription(
+		&self,
+		subscription: &mut Subscription,
+		types: Vec<String>,
+	) -> Result<(), &'static str> {
+		validate_types(&types)?;
+		let mut state = self.0.lock().map_err(|_| "event_hub_unavailable")?;
+		let slot = state
+			.subscribers
+			.iter()
+			.position(|entry| Arc::ptr_eq(&entry.dropped, &subscription.dropped))
+			.ok_or("subscription_unavailable")?;
+		let (sender, receiver) = state.subscription(types, subscription.events.max_capacity());
+		state.subscribers[slot] = sender;
+		*subscription = receiver;
+		Ok(())
+	}
+}
+
+impl State {
+	fn subscription(&self, types: Vec<String>, capacity: usize) -> (Subscriber, Subscription) {
 		let (sender, events) = mpsc::channel(capacity);
-		let (snapshots, snapshot_rx) = watch::channel(state.latest_snapshot.clone());
+		let (snapshots, snapshot_rx) = watch::channel(self.latest_snapshot.clone());
 		let dropped = Arc::new(AtomicU64::new(0));
-		state.subscribers.push(Subscriber {
+		let subscriber = Subscriber {
 			types: types.into_iter().collect(),
 			events: sender,
 			snapshots,
 			dropped: dropped.clone(),
-		});
-		Ok(Subscription {
+		};
+		let subscription = Subscription {
 			ready: Some(StreamMessage::Ready {
 				schema_version: STREAM_SCHEMA_VERSION,
 				live_only: true,
-				latest_sequence: state.latest_sequence,
+				latest_sequence: self.latest_sequence,
 			}),
 			initial_snapshot: true,
 			events,
 			snapshots: snapshot_rx,
 			dropped,
-		})
+		};
+		(subscriber, subscription)
 	}
 }
 

@@ -29,6 +29,8 @@ The client automatically receives `Loadout` events for `CargoCapacity` even with
 
 The client formats selected events through `edda-event-narration` and never prints raw payloads. Unknown explicitly subscribed event kinds receive a kind-only confirmation. Earned bounty vouchers are distinct from penalties incurred; no confirmation claims a running credit balance or inventory total.
 
+Default subscriptions include `CrimeBountyPayoff`. The client announces separate totals for fines and bounties paid across jurisdictions, includes the highest tier when reported, and identifies global payoffs. Missing or invalid amounts produce a payoff confirmation without totals.
+
 Connections begin after the server's current sequence watermark. Reconnects are live-only and do not request historical replay. Source event times, meaningful-change sequences and independent landability/biology timestamps gate derived speech. Old or missing footfall evidence cannot add a no-footfall phrase. `--max-age-seconds` defaults to 120; historical or missing-time data stays silent. Event summaries can appear in the terminal even when age policy prevents audio.
 
 One client state directory (`--state-dir`, default `.edda/events-client`) holds an exclusive process lock and a bounded audio-attempt ledger. Preserve it between restarts to avoid repeated audio attempts for the same stable event IDs. Speech uses a serial queue capped at 64 and no artificial minimum spacing by default (`--min-speech-seconds 0`). Exploration alerts go ahead of pending routine observations, preserving alert order. Queue overflow drops routine observations first; this is best-effort feedback, not an audit log. Raw journals remain the durable history on the server.

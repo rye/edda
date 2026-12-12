@@ -1,0 +1,93 @@
+import type { Config } from "./config";
+import { galaxy } from "./galaxy";
+import { authorizes, dashboardAsset, json, originRefused, secured, tokenDigest } from "./http";
+import { proxyHttp, proxyWebSocket, upstreamUnavailable, websocket, type Bridge } from "./proxy";
+
+const nextPage = `<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Edda galaxy dashboard</title>
+	<script type="module" src="/next/app.js"></script>
+</head>
+<body>
+	<div id="app"></div>
+</body>
+</html>`;
+
+export async function start(config: Config) {
+	const reader = await tokenDigest(config.trustedDevices ? undefined : config.readerTokenFile);
+	const bundle = await Bun.build({
+		entrypoints: [`${import.meta.dir}/next.tsx`],
+		target: "browser",
+		minify: true,
+		define: { "process.env.NODE_ENV": '"production"' },
+	});
+	if (!bundle.success || bundle.outputs.length !== 1) throw new Error("cannot build the /next bundle");
+	const [app] = bundle.outputs;
+	const galaxyFeeds = await galaxy(config.database);
+	const server = Bun.serve<Bridge>({
+		hostname: config.hostname,
+		port: config.port,
+		websocket,
+		development: false,
+		error: () => json('{"error":"internal_error"}', 500),
+		async fetch(request, server) {
+			let incoming: URL;
+			try {
+				incoming = new URL(request.url);
+			} catch {
+				return json('{"error":"bad_request"}', 400);
+			}
+			const path = incoming.pathname;
+			const head = request.method === "HEAD";
+			const read = head || request.method === "GET";
+			if (read && path === "/") return secured(null, 302, { location: "/dashboard" });
+			if (read && path === "/dashboard/session") {
+				return json(head ? "" : JSON.stringify({ trusted_devices: config.trustedDevices }));
+			}
+			if (read && (path === "/dashboard" || path.startsWith("/dashboard/"))) {
+				return dashboardAsset(config.dashboardDir, path, head);
+			}
+			if (read && path === "/next/app.js") {
+				return secured(head ? null : app, 200, { "content-type": "text/javascript; charset=utf-8" });
+			}
+			if (read && (path === "/next" || path.startsWith("/next/"))) {
+				return secured(head ? null : nextPage, 200, { "content-type": "text/html; charset=utf-8" });
+			}
+
+			const dashboard = path.startsWith("/v1/dashboard/");
+			const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
+			if (dashboard && (config.trustedDevices || upgrade) && originRefused(request.headers, upgrade)) {
+				return json('{"error":"dashboard_origin_refused"}', 403);
+			}
+			const feed = galaxyFeeds.native.get(path);
+			if (feed) {
+				if (!read) return secured(null, 405, { allow: "GET, HEAD" });
+				if (!authorizes(request.headers, reader, config.trustedDevices)) return secured(null, 401);
+				const body = await feed();
+				return json(head ? "" : body);
+			}
+			if (path.startsWith("/v1/") || path === "/health" || path.startsWith("/health/")) {
+				// Keep an upstream in trusted mode from expanding the token-mode edge.
+				// Rust still validates every explicit Authorization on proxied routes.
+				if (dashboard && !config.trustedDevices && !request.headers.has("authorization")) return secured(null, 401);
+				if (!config.upstream) return upstreamUnavailable();
+				const url = new URL(config.upstream);
+				url.pathname = path;
+				url.search = incoming.search;
+				server.timeout(request, 0);
+				return upgrade ? proxyWebSocket(request, url, dashboard, server) : proxyHttp(request, url, dashboard);
+			}
+			return secured(null, 404);
+		},
+	});
+	return {
+		server,
+		async close() {
+			await server.stop(true);
+			await galaxyFeeds.close();
+		},
+	};
+}

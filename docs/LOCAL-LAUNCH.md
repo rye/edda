@@ -34,12 +34,15 @@ in the workspace root and replace the placeholders for the apps you run.
 | Application table | Example settings |
 | --- | --- |
 | `[edda-ingest-api]` | API bind address, data directory, collector and reader credential paths, dashboard and galaxy database options |
+| `[edda-ui]` | Bun dashboard bind address, upstream origin, reader credential path, trusted-devices mode, and dashboard database settings |
 | `[edda-mcp-server]` | Private reader, public catalog, demand, and MCP transport options |
 | `[edda-events-client]` | Event selection, state directory, and speech settings |
 | `[edda-collector]` | Journal and state directories, collector identity, and upload options |
 | `[edda-catalog-cli]` | Management database and private reader options for commander-center search |
 
-Each app reads its own table. Use the same flat keys as in its legacy file.
+Each app reads its own table. The Bun dashboard uses shared tables only.
+See the [UI setup guide](../apps/edda-ui/README.md) for its defaults.
+For the Rust apps, use the same flat keys as in their legacy files.
 For example, `data_dir` maps to `--data-dir`. The settings file is selected in
 this order.
 
@@ -68,7 +71,7 @@ The same file can contain connection defaults shared by the following apps.
 
 | Connection table | Fields | Consumers |
 | --- | --- | --- |
-| `[reader]` | `server`, `token_file`, `allow_insecure_http` | MCP, events, catalog CLI commander-center search |
+| `[reader]` | `server`, `token_file`, `allow_insecure_http` | MCP, events, catalog CLI commander-center search, Bun UI |
 | `[catalog]` | `database`, `user` | MCP's restricted public catalog login |
 | `[demand]` | `server`, `token_file`, `namespace`, `allow_loopback_http` | MCP's optional demand endpoint |
 | `[management]` | `database` | Catalog CLI's dedicated management database |

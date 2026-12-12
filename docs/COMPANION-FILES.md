@@ -68,18 +68,20 @@ the collector default. Snapshot content stays private and is not published publi
 
 ## Configuration
 
-The collector, ingestion API, event client and MCP server automatically read
-`config.toml` in the current directory if present, otherwise
-`<crate-name>/config.toml`. `--config PATH` selects an explicit file.
+The collector, ingestion API, event client and MCP server read their settings
+from the `[app]` table of a shared `edda.toml` (see `edda.example.toml`), or
+from a legacy per-app `config.toml`. [Local launch](LOCAL-LAUNCH.md#shared-configuration)
+describes the lookup order, `--config PATH`, `EDDA_CONFIG` and migration.
 `--no-config` disables automatic loading for fully explicit launches and isolated
 process tests; it conflicts with `--config`.
-Each has a committed `config.toml.example` beside its manifest. Copy the example
-and edit it once. Local `config.toml` files and token files are ignored by Git.
+Each app also has a committed `config.toml.example` beside its manifest. Local
+`edda.toml` and `config.toml` files and token files are ignored by Git.
 
 Keys use existing CLI names with underscores. CLI values override file values;
 built-in defaults apply last. Unknown keys and invalid TOML fail before startup.
-Paths in TOML are relative to the config file, while CLI paths are relative to
-the working directory. Use absolute Windows paths in single-quoted TOML strings.
+Path values ending in `_file` or `_dir` (and the API's `commander_sql_config`)
+are relative to the config file; other values and CLI paths are relative to the
+working directory. Use absolute Windows paths in single-quoted TOML strings.
 Shell variables such as `$env:USERPROFILE`, `%LOCALAPPDATA%` and `~` are not expanded.
 Credentials remain in separate token files; TOML stores their paths only.
 

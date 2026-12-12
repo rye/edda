@@ -39,6 +39,7 @@ libc = "0.2"
 edda-galaxy-contract = { path = "../edda-galaxy-contract" }
 edda-collector = { path = "../edda-collector" }
 edda-test-support = { path = "../edda-test-support" }
+tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 tokio-tungstenite = "0.29"
 

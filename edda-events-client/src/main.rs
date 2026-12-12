@@ -537,6 +537,7 @@ mod profile_tests {
 		let args = parse(&[], None);
 		assert_eq!(args.server, "http://127.0.0.1:8733");
 		assert_eq!(args.token_file, root.join("path/to/reader.token"));
+		assert_eq!(args.state_dir, root.join("path/to/events-state"));
 		assert!(args.allow_insecure_http);
 		assert!(!args.speak);
 
@@ -545,7 +546,7 @@ mod profile_tests {
 			"server='https://config.example.test'\ntoken_file='config.token'",
 		)
 		.unwrap();
-		let args = parse(&[], Some("environment.token"));
+		let args = parse(&["--config=config.toml"], Some("environment.token"));
 		assert_eq!(args.server, "https://config.example.test");
 		assert_eq!(args.token_file, PathBuf::from("environment.token"));
 		let args = parse(

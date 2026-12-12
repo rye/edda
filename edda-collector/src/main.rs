@@ -359,10 +359,30 @@ async fn main() -> Result<()> {
 	}
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
 	use super::*;
 
+	#[test]
+	fn collector_resolves_its_example_table() -> Result<()> {
+		let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+			.parent()
+			.unwrap();
+		let args: Args = edda_config::try_parse_from(
+			"edda-collector",
+			[
+				"edda-collector".into(),
+				"--config".into(),
+				root.join("edda.example.toml").into_os_string(),
+			],
+		)?;
+		assert_eq!(args.collector_id, "example-collector");
+		assert_eq!(args.journal_dir, root.join("path/to/journals"));
+		assert_eq!(args.token_file, root.join("path/to/collector.token"));
+		Ok(())
+	}
+
+	#[cfg(unix)]
 	#[tokio::test]
 	async fn interrupt_between_waits_is_retained() -> Result<()> {
 		let mut interrupt = listen_for_interrupt()?;

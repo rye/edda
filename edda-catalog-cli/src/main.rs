@@ -772,6 +772,12 @@ mod profile_tests {
 
 		std::fs::write(root.join("config.toml"), "database='config_db'").unwrap();
 		assert_eq!(database(&["migrate"], &[]), "config_db");
+		std::fs::write(
+			root.join("edda.toml"),
+			"[edda-catalog-cli]\ndatabase='app_db'\n[management]\ndatabase='profile_db'",
+		)
+		.unwrap();
+		assert_eq!(database(&["migrate"], &[]), "app_db");
 		let env = [("PGDATABASE", "env_db")];
 		assert_eq!(database(&["migrate"], &env), "env_db");
 		assert_eq!(
@@ -843,7 +849,7 @@ mod profile_tests {
 
 		let args = parse(
 			root,
-			&["search", "--token-file=cli.token"],
+			&["search", "--config=config.toml", "--token-file=cli.token"],
 			&[("EDDA_READER_TOKEN_FILE", "env.token")],
 		)
 		.unwrap();

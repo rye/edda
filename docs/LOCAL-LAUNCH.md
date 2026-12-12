@@ -26,38 +26,81 @@ The launcher does not guess the Cargo target directory, download dependencies,
 install binaries or build anything in binary-directory mode. In Cargo mode,
 ordinary Cargo build behavior applies. Nothing launches until explicitly run.
 
-## Shared connection profile
+## Shared configuration
 
 Copy [`edda.example.toml`](../edda.example.toml) to the gitignored `edda.toml`
-in the workspace root and replace the placeholders. Use the sections you need.
+in the workspace root and replace the placeholders for the apps you run.
 
-| Section | Fields | Consumers |
+| Application table | Example settings |
+| --- | --- |
+| `[edda-ingest-api]` | API bind address, data directory, collector and reader credential paths, dashboard and galaxy database options |
+| `[edda-mcp-server]` | Private reader, public catalog, demand, and MCP transport options |
+| `[edda-events-client]` | Event selection, state directory, and speech settings |
+| `[edda-collector]` | Journal and state directories, collector identity, and upload options |
+| `[edda-catalog-cli]` | Management database and private reader options for commander-center search |
+
+Each app reads its own table. Use the same flat keys as in its legacy file.
+For example, `data_dir` maps to `--data-dir`. The settings file is selected in
+this order.
+
+1. `--config PATH`, then `EDDA_CONFIG`. The selected file must exist and can
+   contain app tables or the legacy flat settings for one app. If it has app
+   tables but none for this app, continue to the legacy locations in step 3.
+   A flat file applies to every app that selects it, so point `EDDA_CONFIG` at
+   a flat file only when a single app inherits it.
+2. The nearest `edda.toml` found by walking up from the working directory.
+   Its app table replaces the legacy file for that app, even if the table is
+   empty. If the table is absent, continue to the legacy locations.
+3. `config.toml` in the working directory, then `<application>/config.toml`
+   relative to that directory.
+
+To migrate an app, copy its flat settings under the matching table header in
+`edda.toml`. Rebase relative `_file` and `_dir` values (and the API's
+`commander_sql_config`) from the old file's directory to the new file's
+directory. Update any `--config` or `EDDA_CONFIG` that points to the old file
+if you want to use discovery. Apps can migrate one at a time by leaving out
+their tables until ready. Unknown tables fail when the shared file is loaded.
+Each app checks keys in its own table against its CLI.
+
+### Connection defaults
+
+The same file can contain connection defaults shared by the following apps.
+
+| Connection table | Fields | Consumers |
 | --- | --- | --- |
 | `[reader]` | `server`, `token_file`, `allow_insecure_http` | MCP, events, catalog CLI commander-center search |
 | `[catalog]` | `database`, `user` | MCP's restricted public catalog login |
 | `[demand]` | `server`, `token_file`, `namespace`, `allow_loopback_http` | MCP's optional demand endpoint |
 | `[management]` | `database` | Catalog CLI's dedicated management database |
 
-Use credential file paths and database/role names. Keep the private-reader,
-demand and collector credentials separate. The collector and ingest API use
-their own configuration. Relative token paths resolve from the profile's
-directory. Unknown sections and keys fail configuration.
+Use credential file paths and database and role names. Keep private-reader,
+demand, and collector credentials separate. The API and collector use their
+own app tables for credentials. Relative token paths in connection tables
+resolve from the file containing those tables.
 
-Connection settings use this order, from highest to lowest priority.
+Explicit command-line flags override file settings. For connection options
+with existing environment overrides, priority is CLI, environment, app
+settings, connection defaults, then built-in defaults. Those variables are
+`EDDA_READER_TOKEN_FILE`, `EDDA_CATALOG_DATABASE`, `EDDA_CATALOG_USER`, and
+`PGDATABASE` for the catalog CLI. The catalog CLI loads its existing `.env`
+before resolving settings.
 
-1. Explicit command-line options, including companion options after the launcher's `--`.
-2. `EDDA_READER_TOKEN_FILE`, `EDDA_CATALOG_DATABASE`, `EDDA_CATALOG_USER`, and
-   `PGDATABASE` for the catalog CLI. The catalog CLI loads its existing `.env`
-   before resolving settings.
-3. The companion's local `config.toml`, including one selected with `--config`.
-4. The shared profile.
-5. Application defaults.
+For compatibility, `--profile PATH` and `EDDA_PROFILE` still select the file
+for connection defaults only. A legacy flat app file can use connection
+defaults from the discovered `edda.toml`. When selecting a shared file via
+`--config` or `EDDA_CONFIG`, its connection tables supply those defaults unless
+a separate profile is selected. Pass `--no-config` to skip automatic file
+selection, including `EDDA_CONFIG` and `EDDA_PROFILE`. An explicit
+`--profile PATH` can still supply connection defaults.
 
-Select a profile with `--profile PATH` or `EDDA_PROFILE`, in that order. The
-launcher resolves relative selection paths from `--workspace`. An explicitly
-selected file must exist. The default `edda.toml` is optional. Pass
-`--no-config` to the companion to skip automatic `config.toml` and profile
-selection, including `EDDA_PROFILE`. An explicit `--profile PATH` still loads that file.
+A file selected only by `--profile` or `EDDA_PROFILE` never supplies app
+tables. Once `edda.toml` holds an app table, replace `--profile PATH` with
+`--config PATH` in launches that run outside the repository (for example an
+MCP host registration), or the app table is ignored there.
+
+The launcher forwards `--config PATH` and `--profile PATH` to the companion
+and inherits `EDDA_CONFIG` and `EDDA_PROFILE`. Relative selection paths resolve
+from the selected `--workspace`.
 
 Without configured values, the launcher supplies `http://127.0.0.1:8733`,
 `.edda/reader.token`, and the HTTP opt-in for that default server. For MCP it

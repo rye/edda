@@ -34,7 +34,9 @@ pub fn try_parse_from<T: Parser>(
 	application: &str,
 	input: impl IntoIterator<Item = OsString>,
 ) -> Result<T> {
-	parse_settings(application, Path::new(""), input, None, |_| None)
+	parse_settings(application, Path::new(""), input, None, |key| {
+		std::env::var_os(key)
+	})
 }
 
 pub struct SubcommandBindings<'a> {
@@ -134,26 +136,49 @@ impl ConfigFiles {
 		Ok(files)
 	}
 
-	fn read_config(&self, application: &str, directory: &Path) -> Result<(PathBuf, toml::Table)> {
-		let local = directory.join("config.toml");
-		let path = self
-			.config
-			.as_ref()
+	fn selected_config(
+		&self,
+		directory: &Path,
+		env: &impl Fn(&str) -> Option<OsString>,
+	) -> Option<PathBuf> {
+		if self.no_config {
+			return None;
+		}
+		self.config
+			.clone()
+			.or_else(|| env("EDDA_CONFIG").map(PathBuf::from))
 			.map(|path| directory.join(path))
-			.unwrap_or_else(|| {
-				if local.is_file() {
-					local
-				} else {
-					directory.join(application).join("config.toml")
-				}
-			});
-		let settings = if self.config.is_some() || (!self.no_config && path.exists()) {
+	}
+
+	fn read_legacy(&self, application: &str, directory: &Path) -> Result<(PathBuf, toml::Table)> {
+		let local = directory.join("config.toml");
+		let path = if !self.no_config && local.is_file() {
+			local
+		} else {
+			directory.join(application).join("config.toml")
+		};
+		let settings = if !self.no_config && path.try_exists()? {
 			read_table(&path, "TOML configuration")?
 		} else {
 			toml::Table::new()
 		};
 		Ok((path, settings))
 	}
+}
+
+fn discover_shared(directory: &Path) -> Result<Option<PathBuf>> {
+	let directory = std::path::absolute(if directory.as_os_str().is_empty() {
+		Path::new(".")
+	} else {
+		directory
+	})?;
+	for ancestor in directory.ancestors() {
+		let path = ancestor.join("edda.toml");
+		if path.try_exists()? {
+			return Ok(Some(path));
+		}
+	}
+	Ok(None)
 }
 
 fn read_table(path: &Path, label: &str) -> Result<toml::Table> {
@@ -197,15 +222,15 @@ fn config_args(
 	};
 	ensure!(!values.is_empty(), "empty configuration array for {key}");
 	let value = values.join(",");
-	let value = if key.ends_with("_file") || key.ends_with("_dir") || key == "commander_sql_config"
-	{
-		path.parent()
-			.unwrap_or(Path::new(""))
-			.join(value)
-			.into_os_string()
-	} else {
-		value.into()
-	};
+	let value =
+		if flag.ends_with("-file") || flag.ends_with("-dir") || flag == "commander-sql-config" {
+			path.parent()
+				.unwrap_or(Path::new(""))
+				.join(value)
+				.into_os_string()
+		} else {
+			value.into()
+		};
 	Setting::Value(value).append(flag, output);
 	Ok(())
 }
@@ -225,7 +250,7 @@ fn parse_settings<T: Parser>(
 				.long("config")
 				.value_name("PATH")
 				.global(profile.is_some())
-				.help("Local TOML configuration file"),
+				.help("Shared or per-application TOML file (overrides EDDA_CONFIG)"),
 		)
 		.arg(
 			Arg::new("no_config")
@@ -357,21 +382,150 @@ mod tests {
 		events: Vec<String>,
 	}
 	#[test]
-	fn legacy_parser_keeps_flat_config_without_loading_connection_profiles() {
+	fn shared_config_selects_each_app_and_resolves_paths_from_its_file() {
 		let directory = tempfile::tempdir().unwrap();
 		let root = directory.path();
+		let child = root.join("nested/work");
+		std::fs::create_dir_all(&child).unwrap();
+		let mut shared = String::from("[reader]\ntoken_file='profile.token'\n");
+		for application in APPLICATIONS {
+			shared.push_str(&format!(
+				"[{application}]\nserver='{application}'\ntoken_file='{application}.token'\n"
+			));
+		}
+		std::fs::write(root.join("edda.toml"), shared).unwrap();
 		std::fs::write(
-			root.join("config.toml"),
-			"server='flat-config'\ntoken_file='placeholder.token'",
+			child.join("config.toml"),
+			"server='legacy'\ntoken_file='legacy.token'",
 		)
 		.unwrap();
-		std::fs::write(root.join("edda.toml"), "invalid profile").unwrap();
-		let parsed: Settings = parse_settings("test", root, [OsString::from("test")], None, |_| {
-			panic!("legacy parser must not read profile environment")
-		})
+		for application in APPLICATIONS {
+			let parse = |extra: &[&str]| {
+				parse_settings::<Settings>(
+					application,
+					&child,
+					std::iter::once(*application)
+						.chain(extra.iter().copied())
+						.map(Into::into),
+					None,
+					|_| None,
+				)
+				.unwrap()
+			};
+			let parsed = parse(&[]);
+			assert_eq!(parsed.server, *application);
+			assert_eq!(parsed.token_file, root.join(format!("{application}.token")));
+			assert_eq!(parse(&["--server=override"]).server, "override");
+		}
+	}
+
+	#[test]
+	fn config_selection_prefers_cli_then_environment_then_shared_then_legacy() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		let app = "edda-collector";
+		std::fs::create_dir(root.join(app)).unwrap();
+		let legacy = root.join(app).join("config.toml");
+		let shared = root.join("edda.toml");
+		std::fs::write(&legacy, "server='legacy'\ntoken_file='legacy.token'").unwrap();
+		std::fs::write(
+			&shared,
+			"[edda-collector]\nserver='shared'\ntoken_file='shared.token'",
+		)
 		.unwrap();
-		assert_eq!(parsed.server, "flat-config");
-		assert_eq!(parsed.token_file, root.join("placeholder.token"));
+		std::fs::write(
+			root.join("environment.toml"),
+			"[edda-collector]\nserver='env'\ntoken-file='env.token'",
+		)
+		.unwrap();
+		std::fs::write(
+			root.join("explicit.toml"),
+			"server='cli-file'\ntoken_file='cli-file.token'",
+		)
+		.unwrap();
+		let parse = |args: &[&str], selected: Option<&str>| {
+			parse_settings::<Settings>(
+				app,
+				root,
+				std::iter::once(app)
+					.chain(args.iter().copied())
+					.map(Into::into),
+				None,
+				|key| {
+					(key == "EDDA_CONFIG")
+						.then_some(selected)
+						.flatten()
+						.map(Into::into)
+				},
+			)
+		};
+		assert_eq!(
+			parse(&["--config=explicit.toml"], Some("environment.toml"))
+				.unwrap()
+				.server,
+			"cli-file"
+		);
+		let environment = parse(&[], Some("environment.toml")).unwrap();
+		assert_eq!(environment.server, "env");
+		assert_eq!(environment.token_file, root.join("env.token"));
+		assert!(parse(&[], Some("missing.toml")).is_err());
+		assert_eq!(parse(&[], None).unwrap().server, "shared");
+		std::fs::write(&shared, "[edda-events-client]\nspeak=true").unwrap();
+		let legacy_settings = parse(&[], None).unwrap();
+		assert_eq!(legacy_settings.server, "legacy");
+		assert_eq!(
+			legacy_settings.token_file,
+			root.join(app).join("legacy.token")
+		);
+		let selected_without_table = parse(&[], Some("edda.toml")).unwrap();
+		assert_eq!(selected_without_table.server, "legacy");
+		assert_eq!(
+			selected_without_table.token_file,
+			root.join(app).join("legacy.token")
+		);
+		assert_eq!(
+			parse(
+				&[
+					"--no-config",
+					"--server=manual",
+					"--token-file=manual.token"
+				],
+				Some("missing.toml")
+			)
+			.unwrap()
+			.server,
+			"manual"
+		);
+	}
+
+	#[test]
+	fn unknown_shared_tables_and_active_keys_are_rejected_without_values() {
+		let directory = tempfile::tempdir().unwrap();
+		for (source, message) in [
+			(
+				"[edda-collecter]\nserver='private-value'",
+				"unknown connection profile section or application table",
+			),
+			(
+				"[edda-collector]\nunknown='private-value'",
+				"unknown configuration key: unknown",
+			),
+			(
+				"edda-collector='private-value'",
+				"application configuration sections must be tables",
+			),
+		] {
+			std::fs::write(directory.path().join("edda.toml"), source).unwrap();
+			let error = parse_settings::<Settings>(
+				"edda-collector",
+				directory.path(),
+				["edda-collector".into()],
+				None,
+				|_| None,
+			)
+			.unwrap_err();
+			assert_eq!(error.to_string(), message);
+		}
 	}
 
 	#[test]

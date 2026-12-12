@@ -41,6 +41,22 @@ Sources: the [SteamDB patch notes listing](https://steamdb.info/patchnotes/27235
 and the [joinkult.gg patch summary](https://joinkult.gg/games/elite-dangerous/patches).
 Treat them as leads, not as an authoritative ruleset.
 
+### Journal changes seen in 4.5.0.0
+
+Journals written by game build r337337 confirm three changes:
+
+- A new `CrimeBountyPayoff` event records fines or bounties paid off. It has
+  `WasGlobalPayoff`, `MaxTierPaidOff`, and a `Jurisdictions` list, where each
+  entry has `Type`, `Name`, `FactionID`, `CrimeTier`, `Bounty` and `Fine`.
+- `ShipTargeted` at full scan no longer includes `Bounty`. It reports
+  `GlobalBounty`, `GlobalFine`, `LocalUnconfirmedFactionBounty` and
+  `LocalUnconfirmedFactionFine` instead. A pirate can carry an unconfirmed local
+  bounty in addition to its global bounty.
+- `FSDJump` can report `Un-policed` system security with government `None`.
+
+The earned `Bounty` voucher event is unchanged. No `CommitCrime` example from
+4.5 has been seen yet. Announcing payoffs is tracked in #78.
+
 The working recommendation stays the same: a High RES in a lawful High-security
 system. Re-confirm that police still assist there before relying on it. Edda
 stores journals from 4.5 verbatim. New crime or notoriety event kinds are kept

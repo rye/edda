@@ -59,10 +59,19 @@ enum Command {
 	StorageReport,
 
 	ConfigureScope {
-		#[arg(long, num_args = 3, allow_hyphen_values = true)]
+		/// Admit located systems across the galaxy.
+		#[arg(long, conflicts_with_all = ["center_ly", "half_extent_ly"])]
+		all: bool,
+		#[arg(
+			long,
+			num_args = 3,
+			allow_hyphen_values = true,
+			required_unless_present = "all"
+		)]
 		center_ly: Vec<f64>,
-		#[arg(long, default_value_t = 500.)]
-		half_extent_ly: f64,
+		/// Box half extent in light-years (default: 500).
+		#[arg(long, requires = "center_ly")]
+		half_extent_ly: Option<f64>,
 	},
 	Adopt {
 		#[arg(long)]
@@ -236,6 +245,36 @@ struct Progress {
 	outside: u64,
 	ordinal: u64,
 	complete: bool,
+}
+impl Progress {
+	fn load(path: &Path, scope_hash: &str) -> Result<Self> {
+		let mut progress: Self = if path.try_exists()? {
+			load(path)?
+		} else {
+			Self::default()
+		};
+		if progress.scope_hash.is_empty() && progress.ordinal == 0 {
+			progress.scope_hash = scope_hash.into();
+		}
+		ensure!(
+			progress.scope_hash == scope_hash,
+			"scope changed; checkpoint cannot resume"
+		);
+		Ok(progress)
+	}
+}
+fn configure_scope(root: &Path, scope: scope::Scope) -> Result<scope::Scope> {
+	scope.validate()?;
+	let _guard = lock(root, "scope.lock")?;
+	if let Some(stored) = scope::Scope::load_optional(root)? {
+		ensure!(
+			stored == scope,
+			"scope is immutable; use a new root for a different scope"
+		);
+		return Ok(stored);
+	}
+	atomic(&root.join("scope.json"), &scope)?;
+	Ok(scope)
 }
 fn init(root: &Path) -> Result<()> {
 	fs::create_dir_all(root)?;
@@ -514,26 +553,16 @@ async fn import(
 	let _guard = lock(root, "import.lock")?;
 	let scope = scope::Scope::load(root).context("configure-scope required before import")?;
 	let p = download::verified(root, a)?;
+	let scope_hash = scope.id();
 	let progress_path = root
 		.join("imports")
-		.join(format!("{}-{}.json", a.id(), scope.id()));
-	let mut progress: Progress = if progress_path.exists() {
-		load(&progress_path)?
-	} else {
-		Progress::default()
-	};
-	if progress.scope_hash.is_empty() && progress.ordinal == 0 {
-		progress.scope_hash = scope.id();
-	}
-	ensure!(
-		progress.scope_hash == scope.id(),
-		"scope changed; checkpoint cannot resume"
-	);
+		.join(format!("{}-{scope_hash}.json", a.id()));
+	let mut progress = Progress::load(&progress_path, &scope_hash)?;
 	if progress.complete {
 		if a.kind == "archive" && archive_commodity(a)? && progress.deferred > 0 {
 			// Journals may now locate systems that were unknown on an earlier pass.
 			progress = Progress {
-				scope_hash: scope.id(),
+				scope_hash,
 				..Progress::default()
 			};
 		} else {
@@ -567,7 +596,7 @@ async fn import(
 			};
 			let mut checkpoint = |p: &Progress| atomic(&progress_path, p);
 			parser::array(&mut reader, bound, |n, v| {
-				let decision = scope.decide(&v["coords"]);
+				let decision = scope.spansh_decision(&v);
 				chunks.accept(n, decision, v, &mut commit, &mut checkpoint)
 			})?;
 			chunks.flush(&mut commit, &mut checkpoint)?;
@@ -673,10 +702,10 @@ async fn main() -> Result<()> {
 			budget::configure(&c.root, &a, include_path, margin_bytes, source_path)?;
 		}
 		Command::StorageReport => {
-			println!(
-				"{}",
-				budget::report(&c.root, &mut db(&c.database_url).await?).await?
-			);
+			let scope = scope::Scope::load_optional(&c.root)?;
+			let mut report = budget::report(&c.root, &mut db(&c.database_url).await?).await?;
+			report["scope_form"] = json!(scope.as_ref().map(scope::Scope::form));
+			println!("{report}");
 		}
 
 		Command::Inspect {
@@ -838,29 +867,27 @@ async fn main() -> Result<()> {
 			);
 		}
 		Command::ConfigureScope {
+			all,
 			center_ly,
 			half_extent_ly,
 		} => {
-			let s = scope::Scope {
-				center_ly: center_ly
-					.try_into()
-					.map_err(|_| anyhow::anyhow!("three center coordinates required"))?,
-				half_extent_ly,
-			};
-			s.validate()?;
-			let p = c.root.join("scope.json");
-			if p.exists() {
-				ensure!(
-					scope::Scope::load(&c.root)? == s,
-					"scope is immutable; use a new root for a different scope"
-				);
+			let requested = if all {
+				scope::Scope::All { all: true }
 			} else {
-				atomic(&p, &s)?;
+				scope::Scope::Box {
+					center_ly: center_ly
+						.try_into()
+						.map_err(|_| anyhow::anyhow!("three center coordinates required"))?,
+					half_extent_ly: half_extent_ly.unwrap_or(500.),
+				}
+			};
+			let s = configure_scope(&c.root, requested)?;
+			let mut report = json!({"scope_hash":s.id(),"scope_form":s.form()});
+			if let scope::Scope::Box { half_extent_ly, .. } = s {
+				report["half_extent_ly"] = json!(half_extent_ly);
+				report["center"] = json!("stored in private operational scope.json");
 			}
-			println!(
-				"{}",
-				json!({"scope_hash":s.id(),"half_extent_ly":s.half_extent_ly,"center":"stored in private operational scope.json"})
-			);
+			println!("{report}");
 		}
 		Command::Adopt { manifest, input } => {
 			let a: Artifact = load(&manifest)?;
@@ -880,9 +907,18 @@ async fn main() -> Result<()> {
 					);
 				}
 			}
+			let scope = scope::Scope::load_optional(&c.root)?;
+			let scope_form = scope.as_ref().map(scope::Scope::form);
+			let coverage = match scope {
+				Some(scope::Scope::Box { .. }) => {
+					"bounded axis-aligned box; partial published observations"
+				}
+				Some(scope::Scope::All { .. }) => "galaxy-wide; partial published observations",
+				None => "scope unconfigured",
+			};
 			println!(
 				"{}",
-				json!({"scope":scope::Scope::load(&c.root).ok(),"coverage":"bounded axis-aligned box; partial published observations"})
+				json!({"scope":scope,"scope_form":scope_form,"coverage":coverage})
 			);
 			let queue = storage::Reader::open(&c.root)?;
 			let ack = storage::ack(&c.root)?;
@@ -926,6 +962,7 @@ async fn main() -> Result<()> {
 			required_bytes,
 			reserve_bytes,
 		} => {
+			let scope = scope::Scope::load_optional(&c.root)?;
 			let free = fs2::available_space(&c.root)?;
 			let memory = std::process::Command::new("sysctl")
 				.args(["-n", "hw.memsize"])
@@ -948,7 +985,7 @@ async fn main() -> Result<()> {
 
 			println!(
 				"{}",
-				json!({"free_bytes":free,"required_bytes":required_bytes,"reserve_bytes":reserve_bytes,"admitted":free>=required_bytes.saturating_add(reserve_bytes),"database_capacity":"measure PostgreSQL volume separately; expansion depends on data/indexes"})
+				json!({"scope_form":scope.as_ref().map(scope::Scope::form),"free_bytes":free,"required_bytes":required_bytes,"reserve_bytes":reserve_bytes,"admitted":free>=required_bytes.saturating_add(reserve_bytes),"database_capacity":"measure PostgreSQL volume separately; expansion depends on data/indexes"})
 			);
 			ensure!(
 				free >= required_bytes.saturating_add(reserve_bytes),
@@ -1209,6 +1246,84 @@ async fn retry_rejected(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use scope::Scope;
+
+	#[test]
+	fn configure_scope_requires_one_explicit_form() -> Result<()> {
+		assert!(Cli::try_parse_from(["sync", "configure-scope"]).is_err());
+		assert!(
+			Cli::try_parse_from(["sync", "configure-scope", "--half-extent-ly", "300"]).is_err()
+		);
+		assert!(
+			Cli::try_parse_from([
+				"sync",
+				"configure-scope",
+				"--all",
+				"--half-extent-ly",
+				"300"
+			])
+			.is_err()
+		);
+		assert!(
+			Cli::try_parse_from([
+				"sync",
+				"configure-scope",
+				"--all",
+				"--center-ly",
+				"0",
+				"0",
+				"0"
+			])
+			.is_err()
+		);
+		Cli::try_parse_from(["sync", "configure-scope", "--all"])?;
+		Cli::try_parse_from(["sync", "configure-scope", "--center-ly", "-1", "0", "1"])?;
+
+		let boxed = Scope::Box {
+			center_ly: [-1., 0., 1.],
+			half_extent_ly: 500.,
+		};
+		let all = Scope::All { all: true };
+		for (initial, different) in [(boxed.clone(), all.clone()), (all, boxed)] {
+			let root = tempfile::tempdir()?;
+			assert!(Scope::load_optional(root.path())?.is_none());
+			assert_eq!(configure_scope(root.path(), initial.clone())?, initial);
+			assert!(configure_scope(root.path(), different).is_err());
+			assert_eq!(configure_scope(root.path(), initial.clone())?, initial);
+			assert_eq!(Scope::load(root.path())?, initial);
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn checkpoints_refuse_cross_scope_resume() -> Result<()> {
+		let root = tempfile::tempdir()?;
+		let boxed = Scope::Box {
+			center_ly: [0.; 3],
+			half_extent_ly: 500.,
+		}
+		.id();
+		let all = Scope::All { all: true }.id();
+		for (saved, other) in [(&boxed, &all), (&all, &boxed)] {
+			let path = root.path().join(format!("artifact-{saved}.json"));
+			let other_path = root.path().join(format!("artifact-{other}.json"));
+			let progress = Progress {
+				scope_hash: saved.clone(),
+				ordinal: 42,
+				..Progress::default()
+			};
+			atomic(&path, &progress)?;
+			assert_eq!(Progress::load(&path, saved)?.ordinal, 42);
+			assert_eq!(Progress::load(&other_path, other)?.ordinal, 0);
+			assert_eq!(
+				Progress::load(&path, other).err().unwrap().to_string(),
+				"scope changed; checkpoint cannot resume"
+			);
+			fs::remove_file(path)?;
+		}
+		Ok(())
+	}
+
 	fn a(kind: &str, start: &str, end: &str, bytes: u64) -> Artifact {
 		Artifact {
 			url: "https://example.test/dump".into(),
@@ -1465,7 +1580,7 @@ mod postgres_tests {
 		init(root)?;
 		atomic(
 			&root.join("scope.json"),
-			&scope::Scope {
+			&scope::Scope::Box {
 				center_ly: [0.; 3],
 				half_extent_ly: 500.,
 			},

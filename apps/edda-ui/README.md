@@ -26,8 +26,10 @@ directory, runs PostgreSQL and both APIs against synthetic data on ephemeral
 loopback ports, and cleans up afterward. It compares the three native feeds,
 including database import progress and local checkpoint fallback. Put
 `initdb`, `postgres`, and `psql` on `PATH` or set `EDDA_UI_PG_BIN` to their
-directory. Run the test as an ordinary user. On macOS, `EDDA_UI_FIXTURE_BACKGROUND=1` lowers the priority of the
-build and fixture processes.
+directory. Run the test as an ordinary user. On macOS,
+`EDDA_UI_FIXTURE_BACKGROUND=1` lowers the priority of the build and fixture
+processes. The parity check compares `items_per_second` numerically because
+Rust can serialize an integral rate as `0.0` and Bun as `0`.
 
 ```sh
 EDDA_UI_PARITY=1 bun test test/parity.test.ts
@@ -113,6 +115,11 @@ bundle, and three native feeds under `/v1/dashboard/galaxy/`:
 the original JSON numeric tokens on the wire. Bun streams other `/v1/*` and
 `/health` routes to Rust, including SSE and both dashboard WebSocket streams.
 Maintenance and private write routes also stay with Rust.
+
+Bun enumerates the checkpoint directory eagerly, while Rust reads a bounded
+number of entries. Bun examines at most 256 entries and reads at most 64
+checkpoint files. A scan that takes longer than two seconds returns
+`unavailable`; subsequent requests return `busy` until the scan settles.
 
 ## Switch over and back
 

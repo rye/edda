@@ -77,8 +77,8 @@ async function stop(proc: ReturnType<typeof Bun.spawn> | undefined) {
 // Replace numeric primitives with their original JSON source before sorting object
 // keys. Comparing the resulting bytes preserves integers and decimal scale.
 function canonical(text: string) {
-	const value = JSON.parse(text, (_key: string, value: unknown, context?: { source?: string }) =>
-		typeof value === "number" ? { "$numeric": context!.source } : value);
+	const value = JSON.parse(text, (key: string, value: unknown, context?: { source?: string }) =>
+		typeof value === "number" && key !== "items_per_second" ? { "$numeric": context!.source } : value);
 	// Each server records its own request time. Checkpoint mtime and all other fields must match.
 	delete value.sampled_at_unix;
 	return JSON.stringify(value, (_key, value) => {
@@ -184,8 +184,8 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 					'synthetic', 9007199254741593, 202, 403, 0, false, 400, 1000, 5678);
 			INSERT INTO edda_galaxy.write_timing
 			SELECT finish - interval '1 minute', finish, 'fixture', 'source', 'import', 'stage',
-				5, 17, 9007199254740993, 9007199254740993, 2, 4, 0,
-				array_fill(0::bigint, ARRAY[31]) || 5::bigint
+				100, 17, 9007199254740993, 9007199254740993, 3, 15, 0,
+				ARRAY[0,0,50,40,5,4,1]::bigint[] || array_fill(0::bigint, ARRAY[25])
 			FROM (SELECT date_trunc('minute', now()) - interval '5 minutes' AS finish) AS bounds;
 			INSERT INTO edda_galaxy.coverage_snapshot (kind, root, source, ordinal, observed_at, complete, data)
 			VALUES ('import', 'fixture', 'synthetic', 9007199254740993, '2026-01-01 UTC', true,
@@ -236,6 +236,11 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 				expect(payload.imports[0].latest.items_per_second).toBe(10);
 				expect(payload.local).toBeUndefined();
 			}
+			if (path.endsWith("/write-timing")) {
+				for (const point of [payload.phases[0].latest, payload.phases[0].trend[0]]) {
+					expect(point).toMatchObject({ p50_micros: 3, p90_micros: 7, p95_micros: 15, p99_micros: 31 });
+				}
+			}
 			expect(canonical(actual)).toBe(canonical(expected));
 			const again = await fetch(new URL(path, ui.server.url), { headers });
 			expect(await again.text()).toBe(actual);
@@ -276,17 +281,24 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 			readerTokenFile: readerFile, trustedDevices: false,
 		});
 		fixturePorts.push(localUi.server.port!);
-		try {
-			const [native, original] = await Promise.all([localUi.server.url, localBase].map(base =>
+		async function poll() {
+			const responses = await Promise.all([localUi.server.url, localBase].map(base =>
 				fetch(new URL(imports, base), { headers })));
-			expect(native.status).toBe(200);
-			expect(original.status).toBe(200);
-			const [actual, expected] = await Promise.all([native.text(), original.text()]);
+			for (const response of responses) expect(response.status).toBe(200);
+			const [actual, expected] = await Promise.all(responses.map(response => response.text()));
+			expect(canonical(actual)).toBe(canonical(expected));
+			return actual;
+		}
+		try {
+			const actual = await poll();
 			expect(actual).toContain("18446744073709551615");
 			const local = JSON.parse(actual).local;
 			expect(local.imports).toContainEqual(expect.objectContaining({ name: "fixture.json", items_per_second: null }));
 			expect(local.imports).toContainEqual(expect.objectContaining({ name: "duplicate.json", status: "unavailable" }));
-			expect(canonical(actual)).toBe(canonical(expected));
+			await writeFile(join(syncDir, "imports", "séquence.json"), '[5,1,null,null,false,null,"fixture"]');
+			const second = JSON.parse(await poll()).local.imports;
+			expect(second).toContainEqual(expect.objectContaining({ name: "fixture.json", items_per_second: 0, restarted: false }));
+			expect(second).toContainEqual(expect.objectContaining({ name: "séquence.json", items_per_second: null, restarted: true }));
 		} finally {
 			await localUi.close();
 		}

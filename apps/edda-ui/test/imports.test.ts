@@ -42,6 +42,8 @@ test("checkpoint scan handles missing, unreadable, oversized and non-regular fil
 	await unlink(published);
 	expect(tracker.record(await scan(root), 2000).imports.at(-1)).toEqual({ name: "ok.json", status: "missing" });
 	expect(tracker.record(await scan(root), 3000).imports.some(row => row.name === "ok.json")).toBe(false);
+	await writeFile(published, checkpoint);
+	expect(tracker.record(await scan(root), 3500).imports.some(row => row.name === "ok.json")).toBe(true);
 	await rename(dir, join(root, "renamed"));
 	await symlink("renamed", dir);
 	expect(tracker.record(await scan(root), 4000)).toEqual({ status: "unavailable", truncated: false, imports: [] });
@@ -86,6 +88,10 @@ test("checkpoint rates track poll time, atomic updates, completion and restarts"
 	expect(await publish(9000, 45, 3, false, "changed")).toMatchObject({ items_per_second: null, restarted: true });
 	expect(await publish(10000, 45, 3, false, "changed")).toMatchObject({ items_per_second: null, restarted: true });
 	expect(await publish(11000, 4, 4, false, "changed")).toMatchObject({ items_per_second: null, restarted: true });
+	await writeFile(path, '{"ordinal":5,"selected":4,"scope_hash":"changed"}');
+	expect(tracker.record(await scan(root), 12000).imports[0]).toMatchObject({
+		items_per_second: null, complete: null, restarted: false,
+	});
 }));
 
 test("checkpoint feed reports concurrent scans as busy and keeps exact wire integers", async () => fixture(async (root, dir) => {
@@ -96,3 +102,18 @@ test("checkpoint feed reports concurrent scans as busy and keeps exact wire inte
 	expect(JSON.parse(await feed())).toEqual({ status: "busy", imports: [] });
 	expect(await scan).toContain('"ordinal":18446744073709551615');
 }));
+
+test("a stalled checkpoint scan times out and releases its slot on settlement", async () => {
+	for (const fails of [false, true]) {
+		const stalled = Promise.withResolvers<Awaited<ReturnType<typeof scan>>>();
+		const empty = { files: new Map(), status: "missing", truncated: false } as const;
+		let attempts = 0;
+		const feed = checkpointFeed("unused", async () => ++attempts === 1 ? stalled.promise : empty, 10);
+		expect(JSON.parse(await feed())).toEqual({ status: "unavailable", imports: [] });
+		expect(JSON.parse(await feed())).toEqual({ status: "busy", imports: [] });
+		if (fails) stalled.reject(new Error("fixture failure"));
+		else stalled.resolve(empty);
+		await Bun.sleep(0);
+		expect(JSON.parse(await feed())).toEqual({ status: "missing", truncated: false, imports: [] });
+	}
+});

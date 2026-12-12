@@ -87,14 +87,14 @@ async function read(path: string): Promise<Sample | ReadStatus> {
 		try {
 			const stat = await file.stat({ bigint: true });
 			if (!stat.isFile() || stat.size > MAX_BYTES) return unavailable;
-			const bytes = Buffer.alloc(MAX_BYTES + 1);
+			const bytes = Buffer.alloc(Number(stat.size) + 1);
 			let length = 0;
 			while (length < bytes.length) {
 				const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
 				if (!bytesRead) break;
 				length += bytesRead;
 			}
-			if (length > MAX_BYTES) return unavailable;
+			if (length === bytes.length) return unavailable;
 			return {
 				checkpoint: checkpoint(bytes.subarray(0, length)),
 				identity: process.platform === "win32" ? undefined : `${stat.dev}:${stat.ino}`,
@@ -197,18 +197,24 @@ export class Tracker {
 	}
 }
 
-export function checkpointFeed(root: string) {
+export function checkpointFeed(root: string, scanRoot = scan, timeoutMs = 2000) {
 	const tracker = new Tracker();
 	let busy = false;
 	return async () => {
 		if (busy) return '{"status":"busy","imports":[]}';
 		busy = true;
+		const pending = Promise.resolve().then(() => scanRoot(root)).catch(() => undefined)
+			.finally(() => { busy = false; });
+		const timeout = Promise.withResolvers<undefined>();
+		const timer = setTimeout(() => timeout.resolve(undefined), timeoutMs);
 		try {
-			const result = tracker.record(await scan(root), performance.now());
+			const scanned = await Promise.race([pending, timeout.promise]);
+			if (!scanned) return '{"status":"unavailable","imports":[]}';
+			const result = tracker.record(scanned, performance.now());
 			return JSON.stringify(result, (_key, value) =>
 				typeof value === "bigint" ? exactJson.rawJSON(String(value)) : value);
 		} finally {
-			busy = false;
+			clearTimeout(timer);
 		}
 	};
 }

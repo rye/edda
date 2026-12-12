@@ -157,6 +157,53 @@ fn audience_configuration_rejects_reused_malformed_or_unbounded_credentials() {
 	}
 }
 
+#[test]
+fn scan_index_tracks_processed_prefix_and_rebuilds_after_reopening_archive() {
+	let temp = Temp::new();
+	let scan = rec(
+		2,
+		r#"{"event":"Scan","SystemAddress":18446744073709551615,"BodyID":1}"#,
+	);
+	let keys = [(u64::MAX, 1), (10, 1)];
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	store.ingest(batch(vec![scan])).unwrap();
+	let behind_gap =
+		store
+			.journal_indexes
+			.scan_evidence(&keys, store.received_through, store.has_gaps());
+	assert_eq!(behind_gap["coverage"]["processed_through"], "0");
+	assert_eq!(behind_gap["coverage"]["transport_gap"], true);
+	assert_eq!(behind_gap["bodies"][0]["status"], "unknown");
+
+	store
+		.ingest(batch(vec![rec(
+			1,
+			r#"{"event":"Location","SystemAddress":10}"#,
+		)]))
+		.unwrap();
+	let processed =
+		store
+			.journal_indexes
+			.scan_evidence(&keys, store.received_through, store.has_gaps());
+	assert_eq!(processed["coverage"]["processed_through"], "2");
+	assert_eq!(processed["bodies"][0]["status"], "scanned");
+	assert_eq!(
+		processed["bodies"][1]["status"],
+		"not_observed_in_imported_journals"
+	);
+
+	drop(store);
+	let reopened = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	assert_eq!(
+		reopened.journal_indexes.scan_evidence(
+			&keys,
+			reopened.received_through,
+			reopened.has_gaps()
+		),
+		processed
+	);
+}
+
 #[tokio::test]
 async fn router_enforces_collector_reader_and_interest_audiences() {
 	use axum::{body::Body, http::Request};
@@ -256,6 +303,7 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
 		"/v1/commander/context",
 		"/v1/commander/inventory",
 		"/v1/commander/body-context",
+		"/v1/commander/body-scans?bodies=42%3A1%2C18446744073709551615%3A1",
 		"/v1/commander/opportunities",
 		"/v1/commander/events",
 	] {
@@ -313,6 +361,47 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
 			expected
 		);
 	}
+	let body_scans = |path| {
+		Request::get(path)
+			.header("authorization", "Bearer synthetic-reader-audience-token")
+			.body(Body::empty())
+			.unwrap()
+	};
+	let scan_path = "/v1/commander/body-scans?bodies=42%3A1%2C18446744073709551615%3A1";
+	let response = router.clone().oneshot(body_scans(scan_path)).await.unwrap();
+	let bytes = axum::body::to_bytes(response.into_body(), 4096)
+		.await
+		.unwrap();
+	let scan: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+	assert_eq!(scan["coverage"]["processed_through"], "1");
+	assert_eq!(
+		scan["bodies"][0]["status"],
+		"not_observed_in_imported_journals"
+	);
+	assert_eq!(scan["bodies"][1]["system_address"], u64::MAX.to_string());
+	assert_eq!(app.store.lock().unwrap().received_through, 1);
+	let invalid = "/v1/commander/body-scans?bodies=42%3A%2B1";
+	assert_eq!(
+		router
+			.clone()
+			.oneshot(body_scans(invalid))
+			.await
+			.unwrap()
+			.status(),
+		StatusCode::BAD_REQUEST
+	);
+	// A received record has yet to be included in the processed view.
+	app.store.lock().unwrap().received_through = 2;
+	assert_eq!(
+		router
+			.clone()
+			.oneshot(body_scans(scan_path))
+			.await
+			.unwrap()
+			.status(),
+		StatusCode::SERVICE_UNAVAILABLE
+	);
+	app.store.lock().unwrap().received_through = 1;
 	for path in ["/health/live", "/health/ready"] {
 		assert_eq!(
 			router
@@ -400,6 +489,10 @@ async fn coarse_interest_has_independent_scope_and_replays_confirmed_prefix() {
 	);
 	app.store.lock().unwrap().failed = true;
 	assert_eq!(
+		app.interest().await.unwrap_err().code,
+		"store_restart_required"
+	);
+	assert_eq!(
 		coarse_interest(State(app.clone()), headers.clone())
 			.await
 			.err()
@@ -421,6 +514,153 @@ async fn coarse_interest_has_independent_scope_and_replays_confirmed_prefix() {
 		coarse_interest(State(app), headers).await.err().unwrap().0,
 		StatusCode::UNAUTHORIZED
 	);
+}
+
+#[tokio::test]
+async fn coarse_interest_filesystem_replay_matches_sql_view_rows() {
+	use crate::sql_backend::{InterestRow, interest_from_row};
+
+	let temp = Temp::new();
+	let open = || Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let mut store = open();
+	store.ingest(batch(vec![])).unwrap();
+	let (_sender, shutdown) = tokio::sync::watch::channel(false);
+	let mut app = App {
+		store: Arc::new(Mutex::new(store)).into(),
+		read_slots: store_reads::slots(),
+		freshness: None,
+		credentials: Credentials::new(
+			"synthetic-transport-test-token",
+			"synthetic-main-private-token",
+			None,
+			false,
+		)
+		.unwrap(),
+		commander_id: CommanderId::new("synthetic").unwrap(),
+		collector_id: Arc::new("collector".into()),
+		hub: Hub::new(3),
+		shutdown,
+	};
+	let location = r#"{"event":"Location","StarPos":[1,0,-3],"timestamp":"2000-01-01T00:00:00Z"}"#;
+	let target = r#"{"event":"FSDTarget","StarPos":[9,9,9]}"#;
+	let arrival = r#"{"event":"FSDJump","StarPos":[0,0,0],"timestamp":""}"#;
+	let observed_at = Some("2000-01-01T00:00:00Z");
+	let generation = "a".repeat(64);
+	// Hand-written SQL rows verify the read mapper alongside filesystem replay; the SQL reducer never runs here.
+	for (records, revision, position, observed_at, received_at, gap) in [
+		(vec![], "0", None, None, None, false),
+		(
+			vec![(1, location, 123), (3, target, 124)],
+			"1",
+			Some([1.0, 0.0, -3.0]),
+			observed_at,
+			Some("123"),
+			true,
+		),
+		(
+			vec![(2, target, 125)],
+			"3",
+			Some([1.0, 0.0, -3.0]),
+			observed_at,
+			Some("123"),
+			false,
+		),
+		(
+			vec![(4, arrival, 0)],
+			"4",
+			Some([0.0; 3]),
+			Some(""),
+			Some("0"),
+			false,
+		),
+	] {
+		for (sequence, line, received_at_unix) in records {
+			let path = app.store.lock().unwrap().record_path(sequence);
+			let stored = StoredRecord {
+				record: rec(sequence, line),
+				received_at_unix,
+			};
+			atomic_write_new(&path, &serde_json::to_vec(&stored).unwrap()).unwrap();
+		}
+		drop(app.store);
+		app.store = Arc::new(Mutex::new(open())).into();
+		let mut filesystem = app.interest().await.unwrap();
+		let sql = interest_from_row(
+			Some(InterestRow {
+				commander_id: "synthetic".into(),
+				source_generation: generation.clone(),
+				source_revision: revision.into(),
+				confirmed_position: position.map(Vec::from),
+				observed_at: observed_at.map(str::to_owned),
+				received_at_unix: received_at.map(str::to_owned),
+				transport_gap: gap,
+			}),
+			&app.commander_id,
+		)
+		.unwrap();
+		assert_eq!(filesystem.source_revision.to_string(), revision);
+		assert_eq!(
+			filesystem.confirmed_position,
+			position.map(|[x, y, z]| PositionLy { x, y, z })
+		);
+		assert_eq!(filesystem.observed_at.as_deref(), observed_at);
+		assert_eq!(
+			filesystem.received_at_unix,
+			received_at.map(|value| value.parse().unwrap())
+		);
+		assert_eq!(filesystem.transport_gap, gap);
+		assert_ne!(filesystem.source_generation, sql.source_generation);
+		filesystem
+			.source_generation
+			.clone_from(&sql.source_generation);
+		assert_eq!(filesystem, sql);
+	}
+}
+
+#[test]
+fn coarse_interest_sql_distinguishes_unlocated_unavailable_and_invalid() {
+	use crate::sql_backend::{InterestRow, interest_from_row};
+
+	let commander = CommanderId::new("synthetic").unwrap();
+	let unlocated = || InterestRow {
+		commander_id: "synthetic".into(),
+		source_generation: "a".repeat(64),
+		source_revision: "0".into(),
+		confirmed_position: None,
+		observed_at: None,
+		received_at_unix: None,
+		transport_gap: false,
+	};
+	let interest = interest_from_row(Some(unlocated()), &commander).unwrap();
+	assert_eq!(interest.confirmed_position, None);
+	assert_eq!(interest.source_revision, 0);
+	let missing = interest_from_row(None, &commander).unwrap_err();
+	assert_eq!(missing.code, "commander_interest_unavailable");
+	assert!(matches!(
+		missing.kind,
+		crate::failure::FailureKind::Unavailable
+	));
+	for invalid in [
+		InterestRow {
+			received_at_unix: Some("0".into()),
+			..unlocated()
+		},
+		InterestRow {
+			confirmed_position: Some(vec![]),
+			..unlocated()
+		},
+		InterestRow {
+			commander_id: "other".into(),
+			..unlocated()
+		},
+	] {
+		let invalid = interest_from_row(Some(invalid), &commander).unwrap_err();
+		assert_eq!(invalid.code, "commander_interest_invalid");
+		assert!(matches!(
+			invalid.kind,
+			crate::failure::FailureKind::Unavailable
+		));
+	}
 }
 
 #[tokio::test]
@@ -1314,17 +1554,10 @@ fn expanded_parser_replays_raw_history_with_versioned_dispositions_and_no_double
 	assert_eq!(legacy.projection.unknown_events, 2);
 }
 
-#[tokio::test]
-async fn galaxy_route_auth_validation_and_confirmed_center() {
-	use axum::{
-		body::{Body, to_bytes},
-		http::Request,
-	};
-	use tower::ServiceExt;
-	let temp = Temp::new();
+fn query_test_app(temp: &Temp) -> App {
 	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);
-	let app = App {
+	App {
 		store: Arc::new(Mutex::new(store)).into(),
 		read_slots: store_reads::slots(),
 		freshness: None,
@@ -1339,7 +1572,18 @@ async fn galaxy_route_auth_validation_and_confirmed_center() {
 		collector_id: Arc::new("collector".into()),
 		hub: Hub::new(0),
 		shutdown,
+	}
+}
+
+#[tokio::test]
+async fn galaxy_route_auth_validation_and_confirmed_center() {
+	use axum::{
+		body::{Body, to_bytes},
+		http::Request,
 	};
+	use tower::ServiceExt;
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
 	let router = crate::galaxy::router(app.clone(), None, None).unwrap();
 	for (token, payload, status, code) in [
 		(None, "not-json", 401, "unauthorized"),
@@ -1390,6 +1634,24 @@ async fn galaxy_route_auth_validation_and_confirmed_center() {
 			r#"{"commodity":"gold","center":[0,0,0]}"#,
 			503,
 			"galaxy_unavailable",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold","center_ly":[10000000,-10000000,0],"radius_ly":100000,"limit":100,"min_stock":9223372036854775807,"max_age_seconds":9223372036854775807,"include_carriers":false}"#,
+			503,
+			"galaxy_unavailable",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold","center":[0,0,0],"center_ly":[0,0,0]}"#,
+			400,
+			"invalid_commodity_query",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold","limit":101}"#,
+			400,
+			"invalid_commodity_query",
 		),
 	] {
 		let mut req =
@@ -1482,6 +1744,87 @@ async fn galaxy_route_auth_validation_and_confirmed_center() {
 		String::from_utf8_lossy(&body).contains("galaxy_unavailable"),
 		"confirmed context should resolve without live collector: {body:?}"
 	);
+}
+
+#[tokio::test]
+async fn construction_route_keeps_reader_scope_query_limits_and_decimal_ids() {
+	use axum::{
+		body::{Body, to_bytes},
+		http::Request,
+	};
+	use tower::ServiceExt;
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	app.store.lock().unwrap().ingest(batch(vec![
+		rec(1, r#"{"event":"Docked","StationName":"Synthetic Depot","MarketID":18446744073709551615,"SystemAddress":18446744073709551614}"#),
+		rec(2, r#"{"event":"ColonisationConstructionDepot","MarketID":18446744073709551615,"ResourcesRequired":[]}"#),
+		rec(3, r#"{"event":"ColonisationConstructionDepot","MarketID":18446744073709551615,"ResourcesRequired":[]}"#),
+	])).unwrap();
+	let router = router(app);
+	for (method, query, token, status) in [
+		("GET", "", "synthetic-collector-audience-token", 401),
+		("POST", "", "synthetic-reader-audience-token", 405),
+		("GET", "", "synthetic-reader-audience-token", 200),
+		(
+			"GET",
+			"?market_id=18446744073709551615&view=history&limit=1",
+			"synthetic-reader-audience-token",
+			200,
+		),
+		(
+			"GET",
+			"?market_id=18446744073709551615&view=history&limit=100",
+			"synthetic-reader-audience-token",
+			200,
+		),
+		(
+			"GET",
+			"?market_id=18446744073709551616",
+			"synthetic-reader-audience-token",
+			400,
+		),
+		("GET", "?limit=0", "synthetic-reader-audience-token", 400),
+		("GET", "?limit=101", "synthetic-reader-audience-token", 400),
+		(
+			"GET",
+			"?unexpected=true",
+			"synthetic-reader-audience-token",
+			400,
+		),
+	] {
+		let response = router
+			.clone()
+			.oneshot(
+				Request::builder()
+					.method(method)
+					.uri(format!("/v1/commander/construction{query}"))
+					.header("authorization", format!("Bearer {token}"))
+					.body(Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(response.status().as_u16(), status, "{method} {query}");
+		if status == 200 {
+			let body: Value =
+				serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap())
+					.unwrap();
+			assert_eq!(body["site"]["market_id"], "18446744073709551615");
+			assert_eq!(
+				body["site"]["identity"]["system_address"],
+				"18446744073709551614"
+			);
+			if query.is_empty() {
+				assert_eq!(body["snapshot"]["evidence"]["sequence"], "3");
+			} else {
+				let expected_count = if query.ends_with("limit=1") { 1 } else { 2 };
+				assert_eq!(
+					body["observations"].as_array().unwrap().len(),
+					expected_count
+				);
+			}
+		}
+	}
 }
 
 #[tokio::test]

@@ -15,8 +15,6 @@ use tokio::{
 	time::Instant,
 };
 
-pub(super) const CONTRACT: &str = "edda-companion-context-work-v1";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Failure {
 	InvalidLimit,

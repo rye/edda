@@ -1,0 +1,142 @@
+{
+	"get_construction_depot": {
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"additionalProperties": false,
+		"properties": {
+			"at_sequence": {
+				"default": null,
+				"description": "In latest view, select the last processed report at or before this sequence.",
+				"type": [
+					"string",
+					"null"
+				]
+			},
+			"at_time": {
+				"default": null,
+				"description": "In latest view, select a retained report at or before this RFC3339 source timestamp.",
+				"type": [
+					"string",
+					"null"
+				]
+			},
+			"before_sequence": {
+				"default": null,
+				"description": "Exclusive sequence cursor returned by history paging.",
+				"type": [
+					"string",
+					"null"
+				]
+			},
+			"changes_only": {
+				"default": false,
+				"description": "In history view, omit repeated reports with unchanged full state.",
+				"type": "boolean"
+			},
+			"commodity": {
+				"default": null,
+				"description": "Canonical commodity name or localized display name, for example structuralregulators.",
+				"type": [
+					"string",
+					"null"
+				]
+			},
+			"limit": {
+				"default": null,
+				"description": "History page size, 1..100; default 25. Latest requirements are bounded separately.",
+				"format": "uint",
+				"minimum": 0,
+				"type": [
+					"integer",
+					"null"
+				]
+			},
+			"market_id": {
+				"default": null,
+				"description": "Exact market ID as a decimal string. Cannot be combined with station_name.",
+				"type": [
+					"string",
+					"null"
+				]
+			},
+			"remaining_only": {
+				"default": false,
+				"description": "In latest view, include only resources with positive remaining amounts.",
+				"type": "boolean"
+			},
+			"station_name": {
+				"default": null,
+				"description": "Exact station label; ambiguous matches return alternatives.",
+				"type": [
+					"string",
+					"null"
+				]
+			},
+			"view": {
+				"default": null,
+				"description": "latest (default), history (newest sequence first), or sites (all retained depots).",
+				"type": [
+					"string",
+					"null"
+				]
+			}
+		},
+		"type": "object"
+	},
+	"find_commodity": {
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"additionalProperties": false,
+		"properties": {
+			"center": {
+				"description": "Explicit [x,y,z] light-year coordinates; omission uses last confirmed commander location.",
+				"items": {
+					"format": "double",
+					"type": "number"
+				},
+				"maxItems": 3,
+				"minItems": 3,
+				"type": [
+					"array",
+					"null"
+				]
+			},
+			"commodity": {
+				"description": "Exact market commodity name or symbol. Engineering materials are not commodities.",
+				"type": "string"
+			},
+			"include_carriers": {
+				"default": true,
+				"type": "boolean"
+			},
+			"limit": {
+				"default": 20,
+				"format": "uint32",
+				"minimum": 0,
+				"type": "integer"
+			},
+			"max_age_seconds": {
+				"default": null,
+				"format": "uint64",
+				"minimum": 0,
+				"type": [
+					"integer",
+					"null"
+				]
+			},
+			"min_stock": {
+				"default": 1,
+				"format": "uint64",
+				"minimum": 0,
+				"type": "integer"
+			},
+			"radius_ly": {
+				"default": 100.0,
+				"format": "double",
+				"type": "number"
+			}
+		},
+		"required": [
+			"commodity"
+		],
+		"type": "object"
+	}
+}

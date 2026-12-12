@@ -1,4 +1,6 @@
 //! Optional per-task write observer. Callers own collection and publication.
+//! Entity upsert and lock, baseline system, and evidence ref calls count
+//! batches. Their row totals count affected or locked rows.
 use std::{
 	cell::RefCell,
 	future::Future,

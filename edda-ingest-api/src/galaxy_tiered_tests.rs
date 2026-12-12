@@ -9,7 +9,6 @@ use edda_events::Hub;
 use edda_galaxy_contract::*;
 use edda_journal_protocol::{JournalBatch, JournalRecord, event_id};
 use edda_test_support::IsolatedPostgres;
-use sha2::{Digest, Sha256};
 use sqlx::Connection;
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
@@ -275,10 +274,7 @@ async fn install_index_complete_detail_refused_receipt(
 		},
 		stage_contract: edda_galaxy::tiered::import_protocol::VERSION.into(),
 		stage_fingerprint: edda_galaxy::tiered::import_protocol::fingerprint()?,
-		parser_sha256: format!(
-			"{:x}",
-			Sha256::digest(include_bytes!("../../edda-galaxy-sync/src/parser.rs"))
-		),
+		parser_sha256: edda_galaxy::tiered::import_protocol::PARSER_SHA256.to_owned(),
 		adapter_sha256: edda_galaxy::tiered::import_protocol::adapter_fingerprint()?,
 		artifact_bytes: 100,
 	};

@@ -1,11 +1,15 @@
 //! Compressed baseline snapshots. Relational rows scale with systems, not bodies.
 use super::*;
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use sqlx::postgres::PgQueryResult;
 use std::io::{Read, Write};
+
+#[cfg(test)]
+mod batch_tests;
 
 const MIB: usize = 1024 * 1024;
 const MAX_DECODED: usize = 64 * MIB;
-#[derive(Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 struct Record {
 	system: Value,
 	// Field stamps stay inside the compressed payload, never in body/index rows.
@@ -199,6 +203,60 @@ async fn record(db: &mut PgConnection, address: &str) -> Result<Option<Record>> 
 	})
 	.transpose()
 }
+// Map each SQL row to its selected records before collecting the results,
+// so unselected data from up to 64 old chunks is never retained in memory.
+async fn chunk_records(
+	db: &mut PgConnection,
+	addresses: &[&str],
+) -> Result<Vec<(String, BTreeMap<String, Record>)>> {
+	let rows = sqlx::query(
+		"SELECT c.hash,c.payload,m.addresses,m.ordinals
+		 FROM (
+			SELECT chunk,array_agg(address ORDER BY address) AS addresses,
+			       array_agg(ordinal ORDER BY address) AS ordinals
+			FROM edda_galaxy.baseline_system WHERE address=ANY($1) GROUP BY chunk
+		 ) m JOIN edda_galaxy.baseline_chunk c ON c.hash=m.chunk",
+	)
+	.bind(addresses)
+	.map(|row: sqlx::postgres::PgRow| {
+		let selected = || -> Result<_> {
+			let decoded = decode(row.get::<&[u8], _>(1))?;
+			let addresses: Vec<String> = row.get(2);
+			let ordinals: Vec<i32> = row.get(3);
+			addresses
+				.into_iter()
+				.zip(ordinals)
+				.map(|(address, ordinal)| {
+					let record = decoded
+						.get(ordinal as usize)
+						.context("invalid baseline ordinal")?;
+					Ok((address, record.clone()))
+				})
+				.collect::<Result<BTreeMap<_, _>>>()
+		};
+		selected().map(|records| (row.get(0), records))
+	})
+	.fetch_all(db)
+	.await?;
+	rows.into_iter().collect()
+}
+
+async fn write_membership(
+	db: &mut PgConnection,
+	addresses: &[&str],
+	chunk: &str,
+) -> Result<PgQueryResult, sqlx::Error> {
+	sqlx::query(
+		"INSERT INTO edda_galaxy.baseline_system(address,chunk,ordinal)
+		 SELECT address,$2,ordinal-1 FROM unnest($1::text[]) WITH ORDINALITY AS m(address,ordinal)
+		 ON CONFLICT(address) DO UPDATE SET chunk=excluded.chunk,ordinal=excluded.ordinal",
+	)
+	.bind(addresses)
+	.bind(chunk)
+	.execute(db)
+	.await
+}
+
 /// At most 64 systems and 1 MiB of serialized input; one exceptional system may
 /// be at most 16 MiB. Complete admitted raw facts are retained in gzip chunks.
 pub async fn ingest_spansh_chunk(
@@ -229,21 +287,30 @@ pub async fn ingest_spansh_chunk(
 	sqlx::query("SELECT pg_advisory_xact_lock(3671360037)")
 		.execute(&mut *tx)
 		.await?;
-	let mut records = Vec::new();
-	let mut addresses = Vec::new();
 	let mut patches = Vec::new();
-	let mut old_chunks = BTreeMap::<String, i32>::new();
-	let mut changed = false;
-	for (address, system) in sorted {
+	let mut admitted = Vec::new();
+	for (address, system) in &sorted {
 		// Project the actual observation, never stamp inherited old fields fresh.
 		patches.extend(spansh_patches(system)?);
 		let time = source_time(system)?;
-		if beyond_tolerance(&time, &latest) {
-			continue;
+		if !beyond_tolerance(&time, &latest) {
+			admitted.push((address.as_str(), system, time));
 		}
-		let old = record(&mut tx, &address).await?;
-		let before = old.as_ref().map(serde_json::to_value).transpose()?;
-		let mut merged = old.unwrap_or_default();
+	}
+	let addresses: Vec<_> = admitted.iter().map(|(address, _, _)| *address).collect();
+	let mut previous = BTreeMap::new();
+	let mut ref_deltas = BTreeMap::<String, i32>::new();
+	if !addresses.is_empty() {
+		for (chunk, records) in chunk_records(&mut tx, &addresses).await? {
+			ref_deltas.insert(chunk, -(records.len() as i32));
+			previous.extend(records);
+		}
+	}
+	let mut records = Vec::new();
+	let mut changed = false;
+	for (address, system, time) in admitted {
+		let old = previous.remove(address);
+		let mut merged = old.clone().unwrap_or_default();
 		reconcile(
 			&mut merged.system,
 			system,
@@ -253,17 +320,7 @@ pub async fn ingest_spansh_chunk(
 			artifact,
 			&latest,
 		)?;
-		changed |= before.as_ref() != Some(&serde_json::to_value(&merged)?);
-		if let Some(chunk) = sqlx::query_scalar::<_, String>(
-			"SELECT chunk FROM edda_galaxy.baseline_system WHERE address=$1",
-		)
-		.bind(&address)
-		.fetch_optional(&mut *tx)
-		.await?
-		{
-			*old_chunks.entry(chunk).or_default() += 1;
-		}
-		addresses.push(address);
+		changed |= old.as_ref() != Some(&merged);
 		records.push(merged);
 	}
 	let mut report = apply(&mut tx, "live", patches, artifact, &latest).await?;
@@ -280,19 +337,26 @@ pub async fn ingest_spansh_chunk(
 	)
 	.await?
 	.0;
-	for (ordinal, address) in addresses.iter().enumerate() {
-		measure(Phase::BaselineSystem, sqlx::query("INSERT INTO edda_galaxy.baseline_system(address,chunk,ordinal) VALUES($1,$2,$3) ON CONFLICT(address) DO UPDATE SET chunk=excluded.chunk,ordinal=excluded.ordinal")
-			.bind(address).bind(&digest).bind(ordinal as i32).execute(&mut *tx), sqlx::postgres::PgQueryResult::rows_affected).await?;
-	}
-	*old_chunks.entry(digest).or_default() -= addresses.len() as i32;
-	for (chunk, decrement) in old_chunks {
-		if decrement != 0 {
-			sqlx::query("UPDATE edda_galaxy.baseline_chunk SET refs=refs-$2 WHERE hash=$1")
-				.bind(chunk)
-				.bind(decrement)
-				.execute(&mut *tx)
-				.await?;
-		}
+	measure(
+		Phase::BaselineSystem,
+		write_membership(&mut tx, &addresses, &digest),
+		PgQueryResult::rows_affected,
+	)
+	.await?;
+	*ref_deltas.entry(digest).or_default() += addresses.len() as i32;
+	let (hashes, deltas): (Vec<_>, Vec<_>) = ref_deltas
+		.into_iter()
+		.filter(|(_, delta)| *delta != 0)
+		.unzip();
+	if !hashes.is_empty() {
+		sqlx::query(
+			"UPDATE edda_galaxy.baseline_chunk c SET refs=c.refs+d.delta
+			 FROM unnest($1::text[],$2::integer[]) d(hash,delta) WHERE c.hash=d.hash",
+		)
+		.bind(&hashes)
+		.bind(&deltas)
+		.execute(&mut *tx)
+		.await?;
 	}
 	sqlx::query("DELETE FROM edda_galaxy.baseline_chunk WHERE hash IN (SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs=0 ORDER BY hash LIMIT 100)").execute(&mut *tx).await?;
 	measure(
@@ -301,12 +365,10 @@ pub async fn ingest_spansh_chunk(
 		|rows| *rows as u64,
 	)
 	.await?;
-	if changed {
-		report.classification = "applied";
-		report.applied += addresses.len() as u64;
-		report.ignored = false;
-		report.duplicate = false;
-	}
+	report.classification = "applied";
+	report.applied += addresses.len() as u64;
+	report.ignored = false;
+	report.duplicate = false;
 	measure(Phase::Commit, tx.commit(), |_| 0).await?;
 	Ok(report)
 }
@@ -360,16 +422,22 @@ async fn compact_fragments(db: &mut PgConnection, limit: i64) -> Result<usize> {
 			);
 		}
 		let new = store(db, &retained).await?.0;
-		for (i, (address, _)) in live.iter().enumerate() {
-			sqlx::query(
-				"UPDATE edda_galaxy.baseline_system SET chunk=$2,ordinal=$3 WHERE address=$1",
-			)
-			.bind(address)
-			.bind(&new)
-			.bind(i as i32)
-			.execute(&mut *db)
-			.await?;
-		}
+		let addresses: Vec<_> = live.iter().map(|(address, _)| address.as_str()).collect();
+		// Standalone maintenance only requires UPDATE on existing membership.
+		let moved = sqlx::query(
+			"UPDATE edda_galaxy.baseline_system s SET chunk=$2,ordinal=m.ordinal-1
+			 FROM unnest($1::text[]) WITH ORDINALITY AS m(address,ordinal)
+			 WHERE s.address=m.address",
+		)
+		.bind(&addresses)
+		.bind(&new)
+		.execute(&mut *db)
+		.await?
+		.rows_affected();
+		ensure!(
+			moved == live.len() as u64,
+			"compaction moved an unexpected number of baseline systems"
+		);
 		sqlx::query("UPDATE edda_galaxy.baseline_chunk SET refs=refs+$2 WHERE hash=$1")
 			.bind(new)
 			.bind(live.len() as i32)

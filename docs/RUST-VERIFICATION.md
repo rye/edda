@@ -18,6 +18,14 @@ With Cargo's bin directory on your path, run the routine checks from the reposit
 
 ```sh
 cargo fetch --locked
+mise run verify
+```
+
+Run `mise run fmt`, `mise run clippy`, or `mise run test` for individual checks.
+The routine task runs the same commands as CI, which can also be run directly
+without mise after fetching dependencies:
+
+```sh
 cargo fmt --all -- --check
 python3 scripts/verify.py fast
 ```
@@ -192,10 +200,10 @@ database name. The test makes no live credential or role changes.
 
 ## Catalog sample parity
 
-Routine PR CI does not start or connect to PostgreSQL. To opt in locally to the
-catalog CLI smoke test, run this from the repository root with PostgreSQL tools
-installed. The harness provides its own disposable cluster and connection
-settings rather than using your development database credentials.
+Run `mise run postgres-smoke` from the repository root with PostgreSQL tools
+installed to opt in to the catalog CLI smoke test. Routine verification and PR
+CI run without PostgreSQL. The harness provides its own disposable cluster and
+connection settings. The equivalent command without mise is:
 
 ```sh
 cargo run --locked --offline -p edda-test-support --example verify-postgres -- \

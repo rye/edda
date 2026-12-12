@@ -1,6 +1,7 @@
 //! Bounded authenticated private HTTP reads.
 use crate::{Bridge, MAX_HTTP_BYTES};
 use anyhow::{Context, Result, ensure};
+use reqwest::{Response, StatusCode};
 use serde_json::Value;
 use std::time::Duration;
 impl Bridge {
@@ -41,12 +42,7 @@ impl Bridge {
 		limit: usize,
 		commodity_errors: bool,
 	) -> Result<Value> {
-		let mut response = request
-			.bearer_auth(self.token.as_str())
-			.timeout(Duration::from_secs(8))
-			.send()
-			.await
-			.context("server request failed")?;
+		let response = self.send(request).await.context("server request failed")?;
 		if commodity_errors && response.status() == reqwest::StatusCode::CONFLICT {
 			anyhow::bail!(
 				"center_unavailable: no confirmed commander coordinates; supply explicit center [x,y,z]"
@@ -57,22 +53,115 @@ impl Bridge {
 			"server returned HTTP {}; response body withheld",
 			response.status()
 		);
+		bounded_json(response, limit).await
+	}
+
+	async fn send(&self, request: reqwest::RequestBuilder) -> reqwest::Result<Response> {
+		request
+			.bearer_auth(self.token.as_str())
+			.timeout(Duration::from_secs(8))
+			.send()
+			.await
+	}
+
+	pub(crate) async fn get_scan_response(
+		&self,
+		url: reqwest::Url,
+	) -> std::result::Result<Value, String> {
+		let response = self.send(self.http.get(url)).await.map_err(|error| {
+			if error.is_timeout() {
+				"timeout"
+			} else {
+				"transport_error"
+			}
+			.to_owned()
+		})?;
+		let status = response.status();
+		if !status.is_success() {
+			let body = bounded_json(response, 4096).await.ok();
+			return Err(scan_http_error(status, body.as_ref()));
+		}
+		bounded_json(response, MAX_HTTP_BYTES)
+			.await
+			.map_err(|_| "invalid_response".to_owned())
+	}
+}
+
+fn scan_http_error(status: StatusCode, body: Option<&Value>) -> String {
+	// Only relay known machine codes. An upstream proxy can return arbitrary JSON.
+	let code = body.and_then(|body| body["error"].as_str());
+	match (status, code) {
+		(StatusCode::UNAUTHORIZED, Some(code @ "unauthorized"))
+		| (StatusCode::BAD_REQUEST, Some(code @ "invalid_body_scan_query"))
+		| (
+			StatusCode::SERVICE_UNAVAILABLE,
+			Some(
+				code @ ("journal_index_rebuilding"
+				| "journal_index_unavailable"
+				| "journal_index_scope_changed"
+				| "journal_index_fence_unavailable"
+				| "journal_index_fence_invalid"
+				| "journal_index_fence_timeout"
+				| "commander_reader_busy"
+				| "store_read_busy"
+				| "store_read_timeout"
+				| "store_read_worker_unavailable"
+				| "store_unavailable"
+				| "store_restart_required"),
+			),
+		) => format!("api_error:{code}"),
+		_ => format!("api_error:http_{}", status.as_u16()),
+	}
+}
+
+async fn bounded_json(mut response: Response, limit: usize) -> Result<Value> {
+	ensure!(
+		response.content_length().is_none_or(|n| n <= limit as u64),
+		"server response exceeds limit"
+	);
+	let mut bytes = Vec::new();
+	while let Some(chunk) = response
+		.chunk()
+		.await
+		.context("server response interrupted")?
+	{
 		ensure!(
-			response.content_length().is_none_or(|n| n <= limit as u64),
+			bytes.len() + chunk.len() <= limit,
 			"server response exceeds limit"
 		);
-		let mut bytes = Vec::new();
-		while let Some(chunk) = response
-			.chunk()
-			.await
-			.context("server response interrupted")?
-		{
-			ensure!(
-				bytes.len() + chunk.len() <= limit,
-				"server response exceeds limit"
-			);
-			bytes.extend_from_slice(&chunk);
-		}
-		serde_json::from_slice(&bytes).context("server returned invalid JSON")
+		bytes.extend_from_slice(&chunk);
+	}
+	serde_json::from_slice(&bytes).context("server returned invalid JSON")
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use serde_json::json;
+
+	#[test]
+	fn scan_http_errors_preserve_only_recognized_codes_and_status() {
+		let unavailable = StatusCode::SERVICE_UNAVAILABLE;
+		assert_eq!(
+			scan_http_error(
+				unavailable,
+				Some(&json!({"error":"journal_index_rebuilding"}))
+			),
+			"api_error:journal_index_rebuilding"
+		);
+		assert_eq!(
+			scan_http_error(
+				unavailable,
+				Some(&json!({"error":"private_backend_detail"}))
+			),
+			"api_error:http_503"
+		);
+		assert_eq!(
+			scan_http_error(
+				StatusCode::UNAUTHORIZED,
+				Some(&json!({"error":"unauthorized"}))
+			),
+			"api_error:unauthorized"
+		);
 	}
 }

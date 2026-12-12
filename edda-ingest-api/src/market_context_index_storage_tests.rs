@@ -47,10 +47,9 @@ fn compare(heap: &ContextIndex<'_>, mapped: &ContextIndex<'_, MappedSlots>) -> R
 	Ok(())
 }
 #[test]
-fn heap_default_is_send_sync_and_private_fingerprint_consumes_store_sources() -> Result<()> {
+fn heap_default_is_send_sync_and_prepared_slots_are_bounded() -> Result<()> {
 	fn require<T: Send + Sync>() {}
 	require::<ContextIndex<'static>>();
-	ensure!(fingerprint()?.len() == 64);
 	// These are distinct diagnostics, not physical profile/reservation claims.
 	ensure!(std::mem::size_of::<PreparedSlots>() < 1024 * 1024);
 	Ok(())

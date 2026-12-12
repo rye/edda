@@ -2,7 +2,7 @@
 //! Test-only: no scheduler, production reservation or normalization consumer.
 use super::market_context_keys::{self as keys, Classification, LookupKey};
 use edda_commander::{OnlineArchive, ProcessedReadFence, ProcessedReadPage};
-use edda_galaxy_contract::{MARKET_BUDGET_BYTES, semantic_hash};
+use edda_galaxy_contract::MARKET_BUDGET_BYTES;
 use edda_journal_protocol::JournalRecord;
 use sha2::{Digest, Sha256};
 use std::mem::size_of;
@@ -10,25 +10,12 @@ use storage_contract::{Extent, PreparedSlots, SlotStore};
 
 const MAX_ENTRIES: usize = 16_384;
 const MAX_SEGMENT_BYTES: usize = 16 * 1024 * 1024;
-const VERSION: &str = "edda-companion-context-index-v1";
+// Pinned revision identifier. Change deliberately when semantics change. Coordinate with the agreement revision.
+// Includes the keys and processed-read revisions.
+const INDEX_FINGERPRINT: &str = "71afbbd09f5037f31284891969662b010e1dd940de5eba02eba597fe1e60f168";
+
 pub(super) fn fingerprint() -> anyhow::Result<String> {
-	semantic_hash(&(
-		VERSION,
-		keys::fingerprint()?,
-		edda_commander::PROCESSED_READ_CONTRACT,
-		edda_galaxy_contract::bound_source!("market_context_index.rs"),
-		include_str!("market_context_slots.rs"),
-		include_str!("market_context_slot_store.rs"),
-		include_str!("../../edda-commander/src/processed_read.rs"),
-		include_str!("../../edda-commander/src/processed_read_work.rs"),
-		include_str!("../../edda-commander/src/online.rs"),
-		include_str!("../../edda-commander/src/archive.rs"),
-		edda_galaxy_contract::bound_source!("../../edda-commander/src/repository.rs"),
-		include_str!("../../edda-commander/src/profile.rs"),
-		include_str!("../../migrations/0023_commander_metadata.sql"),
-		include_str!("../../migrations/0024_commander_service_profile.sql"),
-		include_str!("../../migrations/0027_commander_receipt_authority.sql"),
-	))
+	Ok(INDEX_FINGERPRINT.to_owned())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

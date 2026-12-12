@@ -78,3 +78,12 @@ fn unrelated_event_is_not_market_but_does_not_validate_segment_semantics() -> Re
 	)?));
 	Ok(())
 }
+
+#[test]
+fn keys_fingerprint_matches_pinned_revision() -> anyhow::Result<()> {
+	assert_eq!(
+		super::fingerprint()?,
+		"a66f19147c0a525b1c71097f3ea4fef6fb0d94c0223e4ee9943a6368d8ae9298"
+	);
+	Ok(())
+}

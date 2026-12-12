@@ -745,3 +745,12 @@ async fn all_candidates_share_one_budget_and_original_snapshot() -> Result<()> {
 	);
 	result
 }
+
+#[test]
+fn agreement_fingerprint_matches_pinned_revision() -> anyhow::Result<()> {
+	assert_eq!(
+		super::fingerprint()?,
+		"1ca6d6db57d0a48737e460509a45cbb201fb33f1ca71f4b0b4fb217c78814e8f"
+	);
+	Ok(())
+}

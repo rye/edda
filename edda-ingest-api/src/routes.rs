@@ -5,7 +5,7 @@ use crate::{
 use anyhow::Result;
 use axum::{
 	Extension, Json, Router,
-	extract::{DefaultBodyLimit, Query, State},
+	extract::{DefaultBodyLimit, Query, State, rejection::QueryRejection},
 	http::{HeaderMap, StatusCode},
 	response::sse::{Event, KeepAlive, Sse},
 	routing::get,
@@ -53,6 +53,20 @@ pub(crate) async fn construction(
 		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
 	}
 	Ok(Json(app.construction(query).await?))
+}
+async fn body_scans(
+	State(app): State<App>,
+	headers: HeaderMap,
+	query: std::result::Result<Query<crate::journal_indexes::ScanQuery>, QueryRejection>,
+) -> std::result::Result<Json<Value>, HttpError> {
+	if !authorized(&headers, &app.credentials.reader) {
+		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+	}
+	let keys = query
+		.ok()
+		.and_then(|Query(query)| query.keys())
+		.ok_or_else(|| error(StatusCode::BAD_REQUEST, "invalid_body_scan_query"))?;
+	Ok(Json(app.body_scans(keys).await?))
 }
 pub(crate) async fn coarse_interest(
 	State(app): State<App>,
@@ -247,6 +261,7 @@ pub(crate) fn router(app: App) -> Router {
 			get(crate::recent_events::recent_events),
 		)
 		.route("/v1/commander/construction", get(construction))
+		.route("/v1/commander/body-scans", get(body_scans))
 		.route("/internal/v1/commander-interest", get(coarse_interest))
 		.route("/v1/commander/body-context", get(body_context))
 		.route("/v1/commander/inventory", get(inventory))

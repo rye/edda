@@ -148,3 +148,33 @@ async fn old_exclusion_must_precede_repeatable_snapshot() -> Result<()> {
 	}).await??;
 	Ok(())
 }
+
+#[test]
+fn pinned_fingerprints_match_dda5901() -> anyhow::Result<()> {
+	let binding = AcceptedBinding::current()?;
+	let descriptor = concat!(
+		r#"{"version":"edda-retained-conversion-v1","policy":"non-commerce-whole-record-v1","world":"live","canonical_contract":"dbbae1aca0254da56cdb7225e8abff48776e4158304cd8fa140a73bf85967a31","inputs":{"#,
+		r#""binding":"64e0653a65cda970be2e65bf68c80830b305da708304d9b3194a0c97dc28c1d8","#,
+		r#""legacy_chunk_codec":"d225a6589d70faeb3000ddcd4d5589ff6759f71059246d3873ea6441c1d6a078","#,
+		r#""legacy_field_merge":"5e0601b4adc85527bb0d7b131555d081dce650d210373394431486936586f04e","#,
+		r#""mapper":"cb15801860afa2a9981bb18fb73b937766cd7e304e7889cbc4b9729b533e89db","#,
+		r#""mapping_contract":"d08ccba64e87ecdc90e6997721ae464faaa96dfe0b76cf73d29d3d63f929e3dc","#,
+		r#""physical_codec":"a418ffcf69d0945e2ca812ee243a121602419f720efc4a2a013d83e7dcbb22e9","#,
+		r#""policy":"a222313aa735b9c2ee255f06f128417fae323c92db773b157d48e59e5e509418","#,
+		r#""progress_sql":"9fddde29916ff7231bfdb890c0d04c9f81eeb6725e626aa95433ba21542d6e92","#,
+		r#""read_contract":"7ffacffee79e6688f5aaef4756a0751a336c48b5c2e3b8cd9e997f06a28bccfa","#,
+		r#""read_field_bridge":"31ab7e69ecfd03aaae0176ce84c5b31ae9aa8cf5f1711f06ba3f87aca27494e7","#,
+		r#""reconciliation":"f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0","#,
+		r#""retained_admission":"2b1e7953743f61b2819e2217c8111d98ee6c9634ef80ec7dba47feabf25a0faa"}}"#,
+	);
+	assert_eq!(serde_json::to_string(binding.descriptor())?, descriptor);
+	assert_eq!(
+		binding.digest(),
+		[
+			0x80, 0x6a, 0xb2, 0xf2, 0xe8, 0xe5, 0xeb, 0xe8, 0xfc, 0xb0, 0xe1, 0x96, 0x93, 0xdb,
+			0x48, 0x50, 0x79, 0x46, 0xe3, 0x67, 0xa5, 0x20, 0x86, 0x6d, 0x96, 0xc1, 0x6e, 0xf5,
+			0x92, 0x53, 0x54, 0x8e
+		]
+	);
+	Ok(())
+}

@@ -2,6 +2,7 @@ use super::*;
 use crate::parser;
 use chrono::{SecondsFormat, TimeDelta, Utc};
 use edda_test_support::IsolatedPostgres;
+use sha2::{Digest, Sha256};
 use std::{
 	collections::{BTreeMap, BTreeSet},
 	io::Write,
@@ -1495,5 +1496,16 @@ async fn query_coverage_body(pg: &IsolatedPostgres) -> Result<()> {
 	);
 	query.close().await?;
 	owner.close().await?;
+	Ok(())
+}
+
+#[test]
+fn pinned_fingerprints_match_dda5901() -> anyhow::Result<()> {
+	let (_root, config) = fixture(&records())?;
+	let report = Preflight::load(&config.report)?;
+	assert_eq!(
+		binding(&config, &report)?.parser_sha256,
+		"b0bbce8795f1a890afd30cef1e9fa003144f1ce76c9c6950fc51b2cf91f29e75"
+	);
 	Ok(())
 }

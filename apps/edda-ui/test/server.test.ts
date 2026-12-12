@@ -1,0 +1,244 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { start } from "../src/server";
+
+const token = "synthetic-reader-credential-only";
+const feed = "/v1/dashboard/galaxy/coverage";
+const events = "/v1/dashboard/events";
+const streamPath = "/v1/dashboard/announcements";
+const wsPath = "/v1/dashboard/announcements/ws";
+const auth = { authorization: `Bearer ${token}` };
+let directory: string;
+let stub: ReturnType<typeof Bun.serve>;
+let tokenUi: Awaited<ReturnType<typeof start>>;
+let trustedUi: Awaited<ReturnType<typeof start>>;
+let finishStream: () => void;
+let upstreamFinished = false;
+
+beforeAll(async () => {
+	directory = await mkdtemp(join(tmpdir(), "edda-ui-http-"));
+	await mkdir(join(directory, "icons"));
+	await writeFile(join(directory, "index.html"), "<h1>Legacy fixture</h1>");
+	await writeFile(join(directory, "app.js"), "// first revision");
+	await writeFile(join(directory, "sw.js"), "// service worker");
+	await writeFile(join(directory, "icons", "icon.svg"), "<svg/>");
+	await writeFile(join(directory, "hidden.rs"), "private fixture");
+	await writeFile(join(directory, ".hidden.js"), "private fixture");
+	await symlink(join(directory, "hidden.rs"), join(directory, "linked.js"));
+	await writeFile(join(directory, "reader.token"), ` ${token}\n`);
+	stub = Bun.serve({
+		hostname: "127.0.0.1", port: 0,
+		async fetch(request, server) {
+			const url = new URL(request.url);
+			if (url.pathname === wsPath) {
+				if (request.headers.get("origin") !== server.url.origin ||
+					request.headers.get("host") !== server.url.host || request.headers.has("authorization")) return new Response(null, { status: 403 });
+				if (server.upgrade(request, { data: undefined, headers: { "sec-websocket-protocol": "edda-test" } })) return;
+				return new Response(null, { status: 400 });
+			}
+			if (url.pathname === streamPath) {
+				const encode = new TextEncoder();
+				const stream = new ReadableStream({
+					start(controller) {
+						controller.enqueue(encode.encode("data: first\n\n"));
+						finishStream = () => {
+							upstreamFinished = true;
+							controller.enqueue(encode.encode("data: second\n\n"));
+							controller.close();
+						};
+					},
+				});
+				return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+			}
+			if (url.pathname === events && request.headers.get("origin") !== server.url.origin) {
+				return new Response(null, { status: 403 });
+			}
+			if (url.pathname === events && request.headers.has("authorization")) return new Response(null, { status: 401 });
+			return Response.json({
+				path: url.pathname, query: url.search, body: await request.text(),
+				authForwarded: request.headers.get("authorization") === auth.authorization,
+				forwardingHeader: request.headers.has("x-forwarded-host"),
+			}, { headers: { connection: "x-hop", "x-hop": "upstream only" } });
+		},
+		websocket: {
+			open(ws) { ws.send("ready"); },
+			message(ws, message) { ws.send(message); },
+		},
+	});
+	const config = { hostname: "127.0.0.1", port: 0, dashboardDir: directory, upstream: stub.url };
+	tokenUi = await start({ ...config, trustedDevices: false, readerTokenFile: join(directory, "reader.token") });
+	trustedUi = await start({ ...config, trustedDevices: true });
+});
+afterAll(async () => {
+	await tokenUi?.close();
+	await trustedUi?.close();
+	await stub?.stop(true);
+	if (directory) await rm(directory, { recursive: true, force: true });
+});
+
+function rawGet(url: URL, path: string, extra: string[] = [], host = url.host) {
+	return new Promise<string>((resolve, reject) => {
+		const socket = connect({ port: Number(url.port), host: "127.0.0.1" }, () => {
+			socket.write([`GET ${path} HTTP/1.1`, `Host: ${host}`, "Connection: close", ...extra, "", ""].join("\r\n"));
+		});
+		const chunks: Buffer[] = [];
+		socket.on("data", chunk => chunks.push(Buffer.from(chunk)));
+		socket.on("end", () => resolve(Buffer.concat(chunks).toString()));
+		socket.on("error", reject);
+	});
+}
+
+test("legacy allowlist, secured headers, reloads, session, and /next bundle", async () => {
+	const url = tokenUi.server.url;
+	const shell = await fetch(new URL("/dashboard", url));
+	expect(await shell.text()).toContain("Legacy fixture");
+	expect(shell.headers.get("cache-control")).toBe("no-store");
+	expect(shell.headers.get("content-security-policy")).toContain("script-src 'self'");
+	expect(shell.headers.get("x-content-type-options")).toBe("nosniff");
+	expect(shell.headers.get("referrer-policy")).toBe("no-referrer");
+	expect((await fetch(new URL("/dashboard/sw.js", url))).headers.get("service-worker-allowed")).toBe("/dashboard");
+	expect((await fetch(new URL("/dashboard/icons/icon.svg", url))).status).toBe(200);
+	for (const path of ["hidden.rs", "galaxy/snapshots.sql", ".hidden.js", "linked.js", "icons/%2e%2e%2fapp.js", "icons/nested/icon.svg", "index.html"]) {
+		expect((await fetch(new URL(`/dashboard/${path}`, url))).status).toBe(404);
+	}
+	for (const path of ["/dashboard/../app.js", "/dashboard/icons/%2e%2e/hidden.rs"]) {
+		expect(await rawGet(url, path)).toMatch(/^HTTP\/1\.1 404 /);
+	}
+	expect(await (await fetch(new URL("/dashboard/app.js", url))).text()).toBe("// first revision");
+	await writeFile(join(directory, "app.js"), "// second revision");
+	expect(await (await fetch(new URL("/dashboard/app.js", url))).text()).toBe("// second revision");
+	expect(await (await fetch(new URL("/dashboard/session", url))).json()).toEqual({ trusted_devices: false });
+	expect(await (await fetch(new URL("/dashboard/session", trustedUi.server.url))).json()).toEqual({ trusted_devices: true });
+	expect(await (await fetch(new URL("/next/galaxy", url))).text()).toContain('src="/next/app.js"');
+	expect(await (await fetch(new URL("/next/app.js", url))).text()).toContain("Write timing");
+});
+
+test("native token auth accepts one correct bearer and rejects repeated Authorization lines", async () => {
+	const server = tokenUi.server;
+	const url = new URL(feed, server.url);
+	expect((await fetch(url)).status).toBe(401);
+	expect((await fetch(url, { headers: { authorization: "bearer wrong" } })).status).toBe(401);
+	expect(await (await fetch(url, { headers: auth })).json()).toEqual({ status: "not_configured" });
+	for (const duplicate of [auth.authorization, "Bearer synthetic-second-credential", ""]) {
+		const raw = await rawGet(url, feed, [`Authorization: ${auth.authorization}`, `Authorization: ${duplicate}`]);
+		expect(raw).toMatch(/^HTTP\/1\.1 (401|400) /);
+	}
+});
+
+test("trusted mode checks origin at the edge and leaves credential injection to Rust", async () => {
+	const url = trustedUi.server.url;
+	const headers = { origin: url.origin };
+	expect((await fetch(new URL(feed, url), { headers })).status).toBe(200);
+	expect((await fetch(new URL(feed, url), { headers: auth })).status).toBe(401);
+	for (const path of [feed, events, wsPath]) {
+		for (const headers of [new Headers({ origin: "http://other.test" }), new Headers({ "sec-fetch-site": "cross-site" })]) {
+			const response = await fetch(new URL(path, url), { headers });
+			expect(response.status).toBe(403);
+			expect(await response.json()).toEqual({ error: "dashboard_origin_refused" });
+		}
+	}
+	expect((await fetch(new URL(events, url), { headers })).status).toBe(200);
+	expect((await fetch(new URL(events, url), { headers: { ...headers, ...auth } })).status).toBe(401);
+	expect((await fetch(new URL(events, tokenUi.server.url))).status).toBe(401);
+});
+
+function rawUpgrade(url: URL, path: string, extra: string[] = []) {
+	return new Promise<string>((resolve, reject) => {
+		const socket = connect({ port: Number(url.port), host: "127.0.0.1" }, () => {
+			socket.write([
+				`GET ${path} HTTP/1.1`, `Host: ${url.host}`, "Connection: Upgrade", "Upgrade: websocket",
+				"Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", ...extra, "", "",
+			].join("\r\n"));
+		});
+		socket.setTimeout(2000, () => socket.destroy(new Error("upgrade timed out")));
+		socket.once("data", chunk => {
+			resolve(Buffer.from(chunk).toString().split("\r\n")[0]);
+			socket.destroy();
+		});
+		socket.on("error", reject);
+	});
+}
+
+test("WebSocket upgrades require a same-origin Origin in both modes", async () => {
+	for (const ui of [tokenUi, trustedUi]) {
+		const url = ui.server.url;
+		for (const extra of [[], ["Origin: http://other.test"], ["Origin: null"], [`Origin: ${url.origin}`, "Sec-Fetch-Site: cross-site"]]) {
+			expect(await rawUpgrade(url, wsPath, [...extra, `Authorization: ${auth.authorization}`])).toMatch(/^HTTP\/1\.1 403 /);
+		}
+	}
+	expect(await rawUpgrade(trustedUi.server.url, wsPath, [`Origin: ${trustedUi.server.url.origin}`, "Sec-WebSocket-Protocol: edda-test"])).toMatch(/^HTTP\/1\.1 101 /);
+});
+
+test("malformed Host is a 400, not a 500", async () => {
+	expect(await rawGet(tokenUi.server.url, "/v1/example", [], "x/y?")).toMatch(/^HTTP\/1\.1 400 /);
+});
+
+test("proxies request and response, health routes, and strips hop-by-hop headers", async () => {
+	const url = tokenUi.server.url;
+	const response = await fetch(new URL("/v1/example?q=one", url), {
+		method: "POST", body: "synthetic input", headers: { ...auth, "x-forwarded-host": "untrusted.test" },
+	});
+	expect(response.headers.has("x-hop")).toBe(false);
+	expect(await response.json()).toEqual({
+		path: "/v1/example", query: "?q=one", body: "synthetic input", authForwarded: true, forwardingHeader: false,
+	});
+	expect((await fetch(new URL("/health/ready", url))).status).toBe(200);
+});
+
+test("streams the first SSE event before the upstream ends", async () => {
+	const response = await fetch(new URL(streamPath, trustedUi.server.url), { signal: AbortSignal.timeout(2000) });
+	const reader = response.body!.getReader();
+	try {
+		expect(response.headers.get("content-type")).toBe("text/event-stream");
+		expect(new TextDecoder().decode((await reader.read()).value)).toBe("data: first\n\n");
+		expect(upstreamFinished).toBe(false);
+		finishStream();
+		expect(new TextDecoder().decode((await reader.read()).value)).toBe("data: second\n\n");
+		expect((await reader.read()).done).toBe(true);
+	} finally {
+		await reader.cancel();
+	}
+});
+
+test("bridges WebSocket text and binary in both directions and closes cleanly", async () => {
+	const base = trustedUi.server.url;
+	const url = new URL(wsPath, base);
+	url.protocol = "ws:";
+	const BunWebSocket = WebSocket as unknown as new (url: URL, options: Bun.WebSocketOptions) => WebSocket;
+	const ws = new BunWebSocket(url, { headers: { origin: base.origin }, protocols: ["edda-test"] });
+	ws.binaryType = "arraybuffer";
+	try {
+		const result = await new Promise<{ values: unknown[]; code: number }>((resolve, reject) => {
+			const values: unknown[] = [];
+			ws.addEventListener("error", () => reject(new Error("bridge failed")));
+			ws.addEventListener("message", ({ data }) => {
+				values.push(typeof data === "string" ? data : [...new Uint8Array(data)]);
+				if (values.length === 1) ws.send("from client");
+				if (values.length === 2) ws.send(new Uint8Array([21, 42]));
+				if (values.length === 3) ws.close(1000);
+			});
+			ws.addEventListener("close", event => resolve({ values, code: event.code }));
+		});
+		expect(ws.protocol).toBe("edda-test");
+		expect(result).toEqual({ values: ["ready", "from client", [21, 42]], code: 1000 });
+	} finally {
+		ws.close();
+	}
+});
+
+test("unavailable upstream returns a redacted 502", async () => {
+	const dead = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+	const upstream = dead.url;
+	await dead.stop(true);
+	const ui = await start({ hostname: "127.0.0.1", port: 0, dashboardDir: directory, upstream, trustedDevices: false });
+	try {
+		const response = await fetch(new URL("/health/ready", ui.server.url));
+		expect(response.status).toBe(502);
+		expect(await response.json()).toEqual({ error: "upstream_unavailable" });
+	} finally {
+		await ui.close();
+	}
+});

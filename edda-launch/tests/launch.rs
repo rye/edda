@@ -19,7 +19,7 @@ impl Fixture {
 			let path = root.join("bin").join(name);
 			// This owned inert probe prints literal arguments and never opens a
 			// credential or network socket. Its exit code verifies exec behavior.
-			fs::write(&path, "#!/bin/sh\npwd\nprintf '%s\\n' \"$@\"\nexit 23\n").unwrap();
+			fs::write(&path, "#!/bin/sh\npwd -P\nprintf '%s\\n' \"$@\"\nexit 23\n").unwrap();
 			fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 		}
 		Self(root)
@@ -48,8 +48,10 @@ impl Drop for Fixture {
 #[test]
 fn mcp_keeps_stdout_clean_defaults_scoped_and_arguments_literal() {
 	let f = Fixture::new();
+	let workspace = fs::canonicalize(&f.0).unwrap();
 	let out = f
 		.launch()
+		.current_dir(workspace.parent().unwrap())
 		.args([
 			"mcp",
 			"--",
@@ -61,8 +63,10 @@ fn mcp_keeps_stdout_clean_defaults_scoped_and_arguments_literal() {
 	assert_eq!(out.status.code(), Some(23));
 	assert!(out.stderr.is_empty());
 	let text = String::from_utf8(out.stdout).unwrap();
+	let mut lines = text.lines();
+	assert_eq!(lines.next(), workspace.to_str());
 	assert_eq!(
-		text.lines().skip(1).collect::<Vec<_>>(),
+		lines.collect::<Vec<_>>(),
 		[
 			"--server",
 			"http://127.0.0.1:8733",

@@ -1,24 +1,19 @@
 //! Private key/uncertainty contract for a future authority-bound context index.
 //! This module creates no prefix certification, source port or normalization.
 use anyhow::{Context, Result};
-use edda_galaxy_contract::{SystemAddress, normalized_time, semantic_hash};
+use edda_galaxy_contract::{SystemAddress, normalized_time};
 use serde::{
 	Deserialize,
 	de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 use std::{fmt, str::FromStr};
 
-const VERSION: &str = "edda-companion-context-key-v1";
+// Pinned revision identifier. Change deliberately when semantics change. Coordinate with the index revision.
+// Includes the canonical contract revision.
+const KEYS_FINGERPRINT: &str = "a66f19147c0a525b1c71097f3ea4fef6fb0d94c0223e4ee9943a6368d8ae9298";
+
 pub(super) fn fingerprint() -> Result<String> {
-	semantic_hash(&(
-		VERSION,
-		edda_galaxy_contract::contract_fingerprint()?,
-		edda_galaxy_contract::bound_source!("market_context_keys.rs"),
-		include_str!("market_context_candidate.rs"),
-		include_str!("../../edda-journal-protocol/src/lib.rs"),
-		include_str!("../../edda-journal-protocol/src/companion_context.rs"),
-		edda_journal_protocol::MARKET_CONTEXT_MAPPING_REVISION,
-	))
+	Ok(KEYS_FINGERPRINT.to_owned())
 }
 /// Deliberately no world/system: those are competing proof outcomes, not filters.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

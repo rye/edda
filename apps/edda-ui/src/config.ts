@@ -1,0 +1,206 @@
+import { isIP } from "node:net";
+import { dirname, resolve } from "node:path";
+import { open, stat } from "node:fs/promises";
+
+export const dashboardSource = resolve(import.meta.dir, "../../../edda-ingest-api/src/dashboard");
+
+const databaseKeys = [
+	"dashboard_database", "dashboard_database_host", "dashboard_database_port", "dashboard_maintenance_user",
+] as const;
+const keys = new Set<string>(["bind", "upstream", "dashboard_dir", "reader_token_file",
+	"dashboard_trusted_devices", ...databaseKeys]);
+
+export interface DatabaseConfig {
+	name: string;
+	user: string;
+	host?: string;
+	port?: number;
+}
+
+export interface Config {
+	hostname: string;
+	port: number;
+	upstream?: URL;
+	dashboardDir: string;
+	readerTokenFile?: string;
+	trustedDevices: boolean;
+	database?: DatabaseConfig;
+}
+
+function table(value: unknown): Record<string, unknown> {
+	if (value === undefined) return Object.create(null);
+	if (!value || typeof value !== "object" || Array.isArray(value) || value instanceof Date) {
+		throw new Error("configuration sections must be tables");
+	}
+	return Object.assign(Object.create(null), value);
+}
+
+async function discover(cwd: string) {
+	for (let parent = cwd; ; parent = dirname(parent)) {
+		const path = resolve(parent, "edda.toml");
+		try {
+			await stat(path);
+			return path;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("cannot find shared configuration");
+		}
+		if (dirname(parent) === parent) return;
+	}
+}
+
+export async function readUtf8(path: string, limit: number, label: string) {
+	const bytes = Buffer.alloc(limit + 1);
+	let length = 0;
+	try {
+		const file = await open(path, "r");
+		try {
+			while (length < bytes.length) {
+				const { bytesRead } = await file.read(bytes, length, bytes.length - length);
+				if (!bytesRead) break;
+				length += bytesRead;
+			}
+		} finally {
+			await file.close();
+		}
+	} catch {
+		throw new Error(`cannot read ${label}`);
+	}
+	if (length > limit) throw new Error(`${label} exceeds ${limit / 1024} KiB`);
+	try {
+		return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, length));
+	} catch {
+		throw new Error(`${label} must be UTF-8`);
+	}
+}
+
+function cli(args: string[]) {
+	const overrides: Record<string, string | boolean> = Object.create(null);
+	let config: string | undefined;
+	let noConfig = false;
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i];
+		if (arg === "--no-config") {
+			noConfig = true;
+			continue;
+		}
+		const equal = arg.indexOf("=");
+		const flag = equal < 0 ? arg : arg.slice(0, equal);
+		const key = flag.slice(2).replaceAll("-", "_");
+		if (!flag.startsWith("--") || (flag !== "--config" && !keys.has(key))) {
+			throw new Error("unknown command-line option");
+		}
+		if (Object.hasOwn(overrides, key) || (key === "config" && config !== undefined)) {
+			throw new Error("duplicate command-line option");
+		}
+		if (key === "dashboard_trusted_devices" && equal < 0) {
+			overrides[key] = true;
+			continue;
+		}
+		const value = equal < 0 ? args[++i] : arg.slice(equal + 1);
+		if (!value || (equal < 0 && value.startsWith("--"))) throw new Error("command-line option requires a value");
+		if (key === "config") config = value;
+		else if (key === "dashboard_trusted_devices") {
+			if (value !== "true" && value !== "false") throw new Error("invalid dashboard_trusted_devices");
+			overrides[key] = value === "true";
+		} else overrides[key] = value;
+	}
+	if (noConfig && config !== undefined) throw new Error("--config conflicts with --no-config");
+	return { config, noConfig, overrides };
+}
+
+function text(value: unknown, key: string): string | undefined {
+	if (value === undefined) return;
+	if (typeof value !== "string" || !value || /\p{Cc}/u.test(value)) throw new Error(`invalid ${key}`);
+	return value;
+}
+
+export function portNumber(value: unknown, min = 1) {
+	const port = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+	if (typeof port !== "number" || !Number.isInteger(port) || port < min || port > 65535) {
+		throw new Error("invalid port");
+	}
+	return port;
+}
+
+function databaseConfig(settings: Record<string, unknown>): DatabaseConfig | undefined {
+	if (!databaseKeys.some(key => Object.hasOwn(settings, key))) return;
+	const name = text(settings.dashboard_database, "dashboard_database");
+	const user = text(settings.dashboard_maintenance_user, "dashboard_maintenance_user");
+	if (!name || !user || ["postgres", "template0", "template1"].includes(name) || /[:=/\x3f#]/.test(name + user)) {
+		throw new Error("dashboard database and maintenance user must be configured together using plain names");
+	}
+	const host = text(settings.dashboard_database_host, "dashboard_database_host");
+	if (host && !(isIP(host) && !host.includes("%")) && !/^[a-z\d._-]+$/i.test(host)) {
+		throw new Error("invalid dashboard database host");
+	}
+	const port = settings.dashboard_database_port === undefined ? undefined : portNumber(settings.dashboard_database_port);
+	return { name, user, host, port };
+}
+
+function upstreamUrl(value: unknown, allowInsecureHttp: boolean): URL | undefined {
+	if (value === undefined) return;
+	let url: URL;
+	try {
+		url = new URL(text(value, "upstream")!);
+	} catch {
+		throw new Error("invalid upstream URL");
+	}
+	if (url.username || url.password || url.href.includes("?") || url.href.includes("#") || url.pathname !== "/") {
+		throw new Error("upstream must be an HTTP origin without credentials");
+	}
+	const loopback = url.hostname === "localhost" || url.hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(url.hostname);
+	if (url.protocol !== "https:" && !(url.protocol === "http:" && (loopback || allowInsecureHttp))) {
+		throw new Error("upstream requires HTTPS or explicit insecure HTTP permission");
+	}
+	return url;
+}
+
+export async function loadConfig(args: string[], cwd = process.cwd(), env = process.env): Promise<Config> {
+	const options = cli(args);
+	const selected = options.config ?? env.EDDA_CONFIG;
+	if (!options.noConfig && selected === "") throw new Error("cannot read shared configuration");
+	const path = options.noConfig ? undefined : selected !== undefined ? resolve(cwd, selected) : await discover(resolve(cwd));
+	let shared: Record<string, unknown> = {};
+	if (path) {
+		const source = await readUtf8(path, 65536, "shared configuration");
+		try {
+			shared = table(Bun.TOML.parse(source));
+		} catch {
+			throw new Error("invalid shared configuration");
+		}
+	}
+	const app = table(shared["edda-ui"]);
+	const reader = table(shared.reader);
+	const ingest = table(shared["edda-ingest-api"]);
+	const fileDir = path ? dirname(path) : cwd;
+	for (const key of Object.keys(app)) {
+		if (!keys.has(key)) throw new Error("unknown edda-ui configuration key");
+		if (key.endsWith("_dir") || key.endsWith("_file")) app[key] = resolve(fileDir, text(app[key], key)!);
+	}
+	const settings = { ...app, ...options.overrides };
+	const bind = text(settings.bind, "bind") ?? "127.0.0.1:8740";
+	const address = /^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/.exec(bind);
+	const hostname = address?.[1] ?? address?.[2];
+	if (!address || !hostname || !isIP(hostname)) throw new Error("bind must be an IP address and port");
+	const trustedDevices = settings.dashboard_trusted_devices ?? false;
+	if (typeof trustedDevices !== "boolean") throw new Error("invalid dashboard_trusted_devices");
+	if (reader.allow_insecure_http !== undefined && typeof reader.allow_insecure_http !== "boolean") {
+		throw new Error("invalid reader allow_insecure_http");
+	}
+	const database = databaseKeys.some(key => Object.hasOwn(settings, key))
+		? databaseConfig(settings)
+		: databaseConfig(Object.fromEntries(databaseKeys.filter(key => Object.hasOwn(ingest, key)).map(key => [key, ingest[key]])));
+	// Like the Rust reader binding: CLI, then EDDA_READER_TOKEN_FILE, then file settings.
+	const tokenFromCli = Object.hasOwn(options.overrides, "reader_token_file");
+	const tokenFromEnv = tokenFromCli ? undefined : env.EDDA_READER_TOKEN_FILE || undefined;
+	const tokenPath = text(tokenFromEnv ?? settings.reader_token_file ?? reader.token_file, "reader_token_file");
+	return {
+		hostname,
+		port: portNumber(address[3], 0),
+		upstream: upstreamUrl(settings.upstream ?? reader.server, reader.allow_insecure_http === true),
+		dashboardDir: settings.dashboard_dir === undefined ? dashboardSource : resolve(cwd, text(settings.dashboard_dir, "dashboard_dir")!),
+		readerTokenFile: tokenPath && resolve(tokenFromCli || tokenFromEnv ? cwd : fileDir, tokenPath),
+		trustedDevices,
+		database,
+	};
+}

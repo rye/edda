@@ -43,23 +43,35 @@ def tests(package, *targets):
         args += ['--test', target]
     run(*args, '--', '--include-ignored', '--test-threads=1')
 
+def clippy():
+    run('cargo', 'clippy', '--workspace', '--all-targets', '--offline', '--', '-D', 'warnings')
+
+def workspace_tests():
+    version = '0.9.152'
+    installed = subprocess.run(['cargo', 'nextest', '--version'], cwd=ROOT,
+                               capture_output=True, text=True)
+    if installed.returncode or f'release: {version}' not in installed.stdout.splitlines():
+        raise SystemExit(f'Install the runner with: cargo install cargo-nextest --locked --version {version}')
+    suite = run('cargo', 'nextest', 'run', '--workspace', '--locked', '--offline', '--no-fail-fast', check=False)
+    run('cargo', 'test', '--workspace', '--doc', '--locked', '--offline', '--no-fail-fast')
+    suite.check_returncode()
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('lane', choices=['boundaries', 'fast', 'process', 'postgres', 'platform'])
+    parser.add_argument('lane', choices=['boundaries', 'clippy', 'test', 'fast', 'process', 'postgres', 'platform'])
     lane = parser.parse_args().lane
     if lane == 'platform':
         raise SystemExit('Platform acceptance is manual: see docs/WINDOWS-COLLECTOR-BUILD.md and docs/DIRECT-TLS.md. No deployment is performed.')
+    if lane == 'clippy':
+        clippy()
+        return
+    if lane == 'test':
+        workspace_tests()
+        return
     boundaries()
     if lane == 'fast':
-        run('cargo', 'clippy', '--workspace', '--all-targets', '--offline', '--', '-D', 'warnings')
-        version = '0.9.152'
-        installed = subprocess.run(['cargo', 'nextest', '--version'], cwd=ROOT,
-                                   capture_output=True, text=True)
-        if installed.returncode or f'release: {version}' not in installed.stdout.splitlines():
-            raise SystemExit(f'Install the runner with: cargo install cargo-nextest --locked --version {version}')
-        suite = run('cargo', 'nextest', 'run', '--workspace', '--locked', '--offline', '--no-fail-fast', check=False)
-        run('cargo', 'test', '--workspace', '--doc', '--locked', '--offline', '--no-fail-fast')
-        suite.check_returncode()
+        clippy()
+        workspace_tests()
     elif lane in ('process', 'postgres'):
         run('cargo', 'build', '--workspace', '--bins', '--offline')
         if lane == 'process':

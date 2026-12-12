@@ -2,16 +2,15 @@
 mod catalog;
 mod catalog_args;
 mod config;
-mod construction;
 mod event_args;
 mod event_wait;
-mod galaxy;
 mod game_file;
 mod http;
 mod hydration;
 mod preflight;
 mod private_api;
 mod private_views;
+mod route_neutron_stars;
 mod search;
 mod sse;
 mod startup;

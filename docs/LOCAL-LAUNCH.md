@@ -5,26 +5,20 @@ It starts only the selected companion client. It does not start/restart the
 ingestion server, create/read token values, configure PostgreSQL, register an MCP
 host, enable speech, change live settings or connect a cloud tunnel.
 
-From the repository root:
+For MCP client configuration, follow the
+[local stdio setup](MCP-BRIDGE.md#configure-a-local-stdio-client).
+
+To run the terminal event client during development, use the repository root:
 
 ```sh
-cargo run --quiet -p edda-launch -- mcp
 cargo run --quiet -p edda-launch -- events
 ```
 
-The default child is `cargo run --quiet -p edda-mcp-server` or
-`cargo run --quiet -p edda-events-client`. Its working directory is the verified
-Edda workspace selected by `--workspace PATH` (default current directory).
-To use explicitly built companion executables instead of invoking Cargo:
-
-```sh
-edda-launch --workspace /path/to/edda --bin-dir /path/to/actual/cargo-target/debug mcp
-```
-
-The binary directory must already exist and contain the selected companion.
-The launcher does not guess the Cargo target directory, download dependencies,
-install binaries or build anything in binary-directory mode. In Cargo mode,
-ordinary Cargo build behavior applies. Nothing launches until explicitly run.
+When `--bin-dir PATH` is supplied, the launcher runs the selected companion
+directly from that directory, which must already contain its executable.
+Otherwise, it runs the companion with `cargo run --quiet -p` and ordinary Cargo
+build behavior applies. In both modes the companion's working directory is the
+verified Edda workspace selected by `--workspace PATH` (default current directory).
 
 ## Shared configuration
 
@@ -34,12 +28,15 @@ in the workspace root and replace the placeholders for the apps you run.
 | Application table | Example settings |
 | --- | --- |
 | `[edda-ingest-api]` | API bind address, data directory, collector and reader credential paths, dashboard and galaxy database options |
+| `[edda-ui]` | Bun dashboard bind address, upstream origin, reader credential path, trusted-devices mode, and dashboard database settings |
 | `[edda-mcp-server]` | Private reader, public catalog, demand, and MCP transport options |
 | `[edda-events-client]` | Event selection, state directory, and speech settings |
 | `[edda-collector]` | Journal and state directories, collector identity, and upload options |
 | `[edda-catalog-cli]` | Management database and private reader options for commander-center search |
 
-Each app reads its own table. Use the same flat keys as in its legacy file.
+Each app reads its own table. The Bun dashboard uses shared tables only.
+See the [UI setup guide](../apps/edda-ui/README.md) for its defaults.
+For the Rust apps, use the same flat keys as in their legacy files.
 For example, `data_dir` maps to `--data-dir`. The settings file is selected in
 this order.
 
@@ -68,7 +65,7 @@ The same file can contain connection defaults shared by the following apps.
 
 | Connection table | Fields | Consumers |
 | --- | --- | --- |
-| `[reader]` | `server`, `token_file`, `allow_insecure_http` | MCP, events, catalog CLI commander-center search |
+| `[reader]` | `server`, `token_file`, `allow_insecure_http` | MCP, events, catalog CLI commander-center search, Bun UI |
 | `[catalog]` | `database`, `user` | MCP's restricted public catalog login |
 | `[demand]` | `server`, `token_file`, `namespace`, `allow_loopback_http` | MCP's optional demand endpoint |
 | `[management]` | `database` | Catalog CLI's dedicated management database |

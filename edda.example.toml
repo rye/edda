@@ -28,6 +28,18 @@ collector_id = "example-collector"
 # galaxy_database = "example_galaxy_db"
 # galaxy_user = "example_galaxy_reader"
 
+# Optional Bun dashboard. See apps/edda-ui/README.md.
+# [edda-ui]
+# bind = "127.0.0.1:8740"
+# upstream = "http://127.0.0.1:8733"
+# dashboard_dir = "edda-ingest-api/src/dashboard"
+# reader_token_file = "path/to/reader.token"
+# dashboard_trusted_devices = false
+# dashboard_database = "example_dashboard_db"
+# dashboard_maintenance_user = "example_dashboard_operator"
+# dashboard_database_host = "127.0.0.1"
+# dashboard_database_port = 5432
+
 [edda-mcp-server]
 # Reader, catalog, and demand defaults come from the connection tables above.
 # demand_namespace = "example-mcp"

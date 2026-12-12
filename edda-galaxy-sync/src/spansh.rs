@@ -108,7 +108,7 @@ impl Import<'_> {
 		let initial_ordinal = progress.ordinal;
 		let mut chunks = Chunks::new(progress);
 		let mut emit = |batch| send.blocking_send(batch).context("Spansh writer stopped");
-		let scanned = parser::array(&mut reader, self.bound, |n, v| {
+		let scanned = parser::array(&mut reader, self.bound, initial_ordinal, |n, v| {
 			check_import_interrupt(self.stop)?;
 			anyhow::ensure!(!send.is_closed(), "Spansh writer stopped");
 			chunks.accept(n, self.scope.spansh_decision(&v), v, bytes.get(), &mut emit)

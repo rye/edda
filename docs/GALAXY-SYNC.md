@@ -198,6 +198,103 @@ written only after full parser/decompressor EOF and checksum validation. A crash
 or malformed/truncated stream leaves a resumable checkpoint behind the committed
 tail; canonical ingestion safely deduplicates that tail on replay.
 
+## PostgreSQL import progress and coverage
+
+Apply legacy migration `0044_galaxy_import_progress.sql` with the updated
+`edda-galaxy-sync migrate` command before starting the import. Use the initialized
+sync root and the target writer connection. Import, reconcile, maintain, catch-up,
+and coverage-snapshot do not apply migrations at startup. The migration is
+idempotent and independent of the optional online galaxy indexes.
+
+```sh
+"$SYNC" --root "$ROOT" migrate
+"$SYNC" --root "$ROOT" --database-volume-path /actual/local/postgres/volume \
+  import --manifest /private/baseline-manifest.json
+```
+
+- `edda_galaxy.import_progress` mirrors durable checkpoints by canonical sync
+  root path, scope hash and artifact ID (the source identifier in the checkpoint
+  filename). At checkpoint boundaries it records up to one sample every 60 s,
+  plus a sample on completion, SIGINT or a storage reserve/budget stop. A stop
+  reports the last durable prefix and exits nonzero. Progress history is
+  retained without automatic pruning, at about 1,440 rows per day for each
+  active import. To prune it manually, the operator can run a date-bounded
+  `DELETE` on the writer database, for example
+  `DELETE FROM edda_galaxy.import_progress WHERE observed_at < now() - interval '30 days';`.
+  Choose a cutoff that preserves any history the dashboard needs.
+- Disk fields report available and total bytes for the sync root and optionally
+  `database_volume_path` (`--database-volume-path` or
+  `EDDA_GALAXY_DATABASE_VOLUME_PATH`). The existing `--database-volume` also
+  supplies the telemetry path if the new option is absent. Measurements are
+  local to the importer, so omit the volume setting if PostgreSQL storage is
+  remote. Unavailable filesystem measurements are NULL. The database size
+  comes from a separate, time-limited `pg_database_size(current_database())`
+  probe when a progress sample is due and the previous probe is at least five
+  minutes old. Rows use the latest probe result, or NULL if that probe failed
+  or timed out. The new option measures
+  capacity. Use `--database-volume` to enforce a reserve on that volume.
+- `source_total` is the verified artifact's pinned byte length for raw, gzip and
+  bzip2 inputs, including archives. `source_position` is the number of artifact
+  bytes read by the input stream, including buffered lookahead. It can reach
+  the total before the record checkpoint reaches EOF and cannot serve as a seek
+  offset. A stop before any new checkpoint may have no position. The ordinal
+  is the durable record count.
+- `edda_galaxy.coverage_snapshot` keeps the latest three import samples per
+  root, scope and source. It records the checkpoint ordinal at the first
+  checkpoint after each ten-minute interval and always at completion. Import
+  snapshots count selected source records, including nested stations and
+  projected archive observations. Archive counts can include repeat
+  observations of the same entity. Import evidence is NULL.
+- On resume the importer uses the latest usable snapshot at or before the local
+  checkpoint. `resumed_gap_ordinals` counts skipped ordinals that the restored
+  tallies did not cover, cumulatively across resumes. Without a usable snapshot
+  the new tallies start empty and the gap is the entire saved prefix. A restored
+  snapshot carries its original detail grid forward.
+- Import telemetry is best effort. Writes use a separate connection and
+  short transactions with a one-second statement timeout and a two-second
+  client deadline per operation. On a timeout or connection failure, due
+  publications retry on a fresh connection after an exponential backoff
+  starting at one second and capped at ten minutes. In-memory coverage tallies
+  continue accumulating during outages. The durable import checkpoint remains
+  authoritative. Missing tables produce a warning and disable further reporting
+  for the command.
+
+Schema 1 counts use JSON numbers. Population sums use decimal strings. The
+sparse 256 × 256 galaxy grid covers X −45,000 to +45,000 and Z −25,000 to
++70,000 ly with a square cell size of exactly 95,000 ÷ 256 = 371.09375 ly.
+Outlying coordinates are clamped to the nearest bin along each axis. Height
+uses 400 bins of 25 ly from −5,000 to +5,000 ly, clamping outliers into the edge
+bins. A box scope uses 10 ly detail cells over its X/Z extent. With a
+galaxy-wide scope, optional `coverage_detail` (`--coverage-detail X Z HALF_EXTENT_LY`)
+selects a 10 ly detail grid with a positive half extent up to 500 ly. Without
+either setting the detail grid is NULL.
+
+Allegiance and economy count populated systems. Station types count selected
+station records. Category lists show the top 32 and put the remainder in
+`other`. The importer tracks at most 256 distinct labels per category and
+128 bytes per label. Excess values add to `other` and set `truncated`. A
+private continuation table preserves category counts across import resumes.
+
+Run an on-demand store rescan against the migrated database to aggregate current
+live system and station projections and retained evidence. Its PostgreSQL
+read transaction uses repeatable read with a one-hour statement timeout by
+default. The command then inserts a complete store snapshot in a short write
+transaction and keeps the latest three store snapshots across all runs.
+
+```sh
+"$SYNC" --root "$ROOT" coverage-snapshot --statement-timeout-seconds 3600
+```
+
+The rescan groups data in PostgreSQL. Its evidence section includes retained
+source counts and up to 4,096 UTC days of EDDN live counts, with truncation
+recorded if the day or source list exceeds its limit. The store view reflects
+reconciled entity fields. In particular, a Spansh import can count population
+and economy from source records even when the legacy projection has no such
+fields on those systems. Import landmarks use the first matching record.
+Store landmarks use the earliest name observation still present in the projection
+when duplicate exact names exist. Store scans can be expensive on a large database.
+Use the updated migration-aware binary for subsequent legacy migrations.
+
 ## Periodic Spansh maintenance
 
 `reconcile --manifests /private/snapshot-list.json` refreshes each manifest URL

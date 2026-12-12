@@ -1,0 +1,196 @@
+#![cfg(unix)]
+
+use anyhow::{Context, Result, ensure};
+use edda_test_support::IsolatedPostgres;
+use serde_json::{Value, json};
+use std::{fs, process::Stdio, time::Duration};
+use tokio::{
+	process::Command,
+	time::{sleep, timeout},
+};
+
+const WAIT: Duration = Duration::from_secs(90);
+
+#[tokio::test]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn import_signals_checkpoint_and_resume() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	for signal in [libc::SIGTERM, libc::SIGINT] {
+		let database = pg.create_database().await?;
+		let mut db = database.connect().await?;
+		edda_galaxy::migrate(&mut db).await?;
+		let options = database.options();
+		let mut url = reqwest::Url::parse("postgresql:///postgres")?;
+		url.set_path(database.name());
+		url.query_pairs_mut()
+			.append_pair(
+				"host",
+				pg.socket_dir().to_str().context("fixture socket path")?,
+			)
+			.append_pair("port", &options.get_port().to_string())
+			.append_pair("user", options.get_username());
+
+		let temp = tempfile::tempdir()?;
+		let root = temp.path().join("sync");
+		let source = temp.path().join("source.json.gz");
+		let manifest = temp.path().join("manifest.json");
+		let stderr = temp.path().join("import.stderr");
+		let systems: Vec<_> = (1..=4096)
+			.map(|n| {
+				json!({
+					"id64": n, "name": format!("Fixture {n}"),
+					"coords": {"x":0,"y":0,"z":0}, "updateTime":"2026-10-30T00:00:00Z"
+				})
+			})
+			.collect();
+		let mut encoder =
+			flate2::write::GzEncoder::new(fs::File::create(&source)?, flate2::Compression::fast());
+		serde_json::to_writer(&mut encoder, &systems)?;
+		encoder.finish()?;
+		fs::write(
+			&manifest,
+			serde_json::to_vec(&json!({
+				"url":"https://example.invalid/source.json", "bytes":source.metadata()?.len(),
+				"etag":"\"fixture\"", "encoding":"gzip", "kind":"full",
+				"coverage_start":"2026-10-30T00:00:00Z", "coverage_end":"2026-10-31T00:00:00Z"
+			}))?,
+		)?;
+		let command = || {
+			let mut cmd = Command::new(env!("CARGO_BIN_EXE_edda-galaxy-sync"));
+			cmd.arg("--root")
+				.arg(&root)
+				.args(["--database-url", url.as_str(), "--disk-reserve-bytes", "0"])
+				.kill_on_drop(true);
+			cmd
+		};
+		let manifest_arg = manifest.to_str().context("manifest path")?;
+		for args in [
+			vec!["init"],
+			vec!["configure-scope", "--all"],
+			vec![
+				"adopt",
+				"--manifest",
+				manifest_arg,
+				"--input",
+				source.to_str().context("source path")?,
+			],
+			vec!["configure-budget", "--manifest", manifest_arg],
+		] {
+			let output = timeout(WAIT, command().args(&args).output()).await??;
+			ensure!(
+				output.status.success(),
+				"{args:?}: {}",
+				String::from_utf8_lossy(&output.stderr)
+			);
+		}
+
+		// Hold a later chunk after earlier groups have committed. The same
+		// trigger rejects any attempt to write a committed row during resume.
+		sqlx::raw_sql(
+			"
+			CREATE FUNCTION import_gate() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				IF TG_NARGS > 0 THEN
+					IF NEW.address::numeric <= TG_ARGV[0]::numeric THEN
+						RAISE EXCEPTION 'import replayed committed address %', NEW.address;
+					END IF;
+				ELSIF NEW.address::numeric = 1025 THEN
+					PERFORM pg_advisory_xact_lock(144);
+				END IF;
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER import_gate BEFORE INSERT ON edda_galaxy.baseline_system
+				FOR EACH ROW EXECUTE FUNCTION import_gate();
+			SELECT pg_advisory_lock(144);
+		",
+		)
+		.execute(&mut db)
+		.await?;
+		let mut child = command()
+			.args(["import", "--manifest", manifest_arg])
+			.stderr(Stdio::from(fs::File::create(&stderr)?))
+			.spawn()?;
+		timeout(WAIT, async {
+			loop {
+				ensure!(child.try_wait()?.is_none(), "import exited: {}", fs::read_to_string(&stderr)?);
+				let waiting: bool = sqlx::query_scalar(
+					"SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = 144 AND NOT granted)"
+				).fetch_one(&mut db).await?;
+				if waiting {
+					break Ok::<_, anyhow::Error>(());
+				}
+				sleep(Duration::from_millis(50)).await;
+			}
+		}).await.context("waiting for the import transaction gate")??;
+		// SAFETY: the child is still alive, blocked at the gate, and owned by this test.
+		ensure!(
+			unsafe { libc::kill(child.id().context("import PID")? as libc::pid_t, signal) } == 0,
+			"send signal: {}",
+			std::io::Error::last_os_error()
+		);
+		timeout(WAIT, async {
+			loop {
+				if fs::read_to_string(&stderr)?.contains("Import shutdown requested") {
+					break Ok::<_, anyhow::Error>(());
+				}
+				ensure!(
+					child.try_wait()?.is_none(),
+					"import did not handle signal {signal}"
+				);
+				sleep(Duration::from_millis(50)).await;
+			}
+		})
+		.await
+		.context("waiting for signal acknowledgment")??;
+		sqlx::query("SELECT pg_advisory_unlock(144)")
+			.execute(&mut db)
+			.await?;
+		let status = timeout(WAIT, child.wait()).await??;
+		ensure!(
+			status.code() == Some(130),
+			"{status}: {}",
+			fs::read_to_string(&stderr)?
+		);
+
+		let (count, committed): (i64, i64) = sqlx::query_as(
+			"SELECT count(*), max(address::bigint) FROM edda_galaxy.baseline_system",
+		)
+		.fetch_one(&mut db)
+		.await?;
+		assert_eq!(count, committed);
+		let checkpoint = fs::read_dir(root.join("imports"))?
+			.next()
+			.context("checkpoint")??
+			.path();
+		let progress: Value = serde_json::from_slice(&fs::read(&checkpoint)?)?;
+		assert!((1025..4096).contains(&committed));
+		assert_eq!(progress["ordinal"], committed);
+		assert_eq!(progress["complete"], false);
+		sqlx::raw_sql(&format!(
+			"
+			DROP TRIGGER import_gate ON edda_galaxy.baseline_system;
+			CREATE TRIGGER import_gate BEFORE INSERT ON edda_galaxy.baseline_system
+				FOR EACH ROW EXECUTE FUNCTION import_gate('{committed}');
+		"
+		))
+		.execute(&mut db)
+		.await?;
+
+		let output = timeout(
+			WAIT,
+			command()
+				.args(["import", "--manifest", manifest_arg])
+				.output(),
+		)
+		.await??;
+		ensure!(
+			output.status.success(),
+			"resume: {}",
+			String::from_utf8_lossy(&output.stderr)
+		);
+		let progress: Value = serde_json::from_slice(&fs::read(checkpoint)?)?;
+		assert_eq!(progress["ordinal"], 4096);
+		assert_eq!(progress["complete"], true);
+	}
+	pg.stop().await
+}

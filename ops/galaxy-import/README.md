@@ -53,7 +53,13 @@ the prerequisite's runner is alive.
 ## Planned stop and upgrade
 
 1. Run `"$RUN_ROOT/bin/stop.sh"` on the database host. It sends SIGTERM to the
-   runner and waits for it to exit. Check `run.log` for the stop.
+   runner, which forwards SIGTERM to the importer and waits for it to exit.
+   The disk watchdog can also signal the importer directly. On SIGINT or
+   SIGTERM, the importer stops admitting work, settles the open transaction
+   group, publishes the checkpoint for committed work, and exits with status
+   130. The importer exits with status 124 if shutdown exceeds 30 seconds.
+   After a timeout, resume from the last published checkpoint. This can replay
+   committed rows. Check `run.log` for the stop and any timeout message.
 2. Run `ops/galaxy-import/deploy.sh`. It stages the scripts and both binaries together, moves the previous
    `bin/` to `bin-<old short SHA>/`, and records the full new SHA in
    `bin/DEPLOYED`. A preexisting manual install without a commit marker moves

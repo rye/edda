@@ -559,6 +559,67 @@ async fn import(
 	guard: &ResourceGuard,
 	bootstrap_month: bool,
 ) -> Result<()> {
+	import_with_shutdown(root, url, a, bound, guard, bootstrap_month, tokio::signal::ctrl_c()).await
+}
+
+#[cfg(unix)]
+fn import_signals() -> std::io::Result<impl Future<Output = std::io::Result<()>>> {
+	use tokio::signal::unix::{SignalKind, signal};
+	let mut interrupt = signal(SignalKind::interrupt())?;
+	let mut terminate = signal(SignalKind::terminate())?;
+	Ok(async move {
+		tokio::select! {
+			_ = interrupt.recv() => {}
+			_ = terminate.recv() => {}
+		}
+		Ok(())
+	})
+}
+
+async fn import_with_shutdown(
+	root: &Path,
+	url: &Option<String>,
+	a: &Artifact,
+	bound: usize,
+	guard: &ResourceGuard,
+	bootstrap_month: bool,
+	shutdown: impl Future<Output = std::io::Result<()>>,
+) -> Result<()> {
+	const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
+	let stop = Arc::new(AtomicBool::new(false));
+	let work = import_artifact(root, url, a, bound, guard, bootstrap_month, Arc::clone(&stop));
+	tokio::pin!(work);
+	tokio::select! {
+		biased;
+		signal = shutdown => {
+			signal?;
+			stop.store(true, Ordering::Relaxed);
+			eprintln!("Import shutdown requested; publishing committed progress");
+			match tokio::time::timeout(SHUTDOWN_DEADLINE, work).await {
+				Ok(result) => {
+					result?;
+					Err(ImportInterrupted.into())
+				}
+				Err(_) => {
+					eprintln!("Import shutdown timed out after 30 seconds; resume from the last published checkpoint");
+					// Dropping the runtime would wait for the blocking importer.
+					std::process::exit(124);
+				}
+			}
+		}
+		result = &mut work => result,
+	}
+}
+
+async fn import_artifact(
+	root: &Path,
+	url: &Option<String>,
+	a: &Artifact,
+	bound: usize,
+	guard: &ResourceGuard,
+	bootstrap_month: bool,
+	stop: Arc<AtomicBool>,
+) -> Result<()> {
 	let limit = StorageLimit::load(root)?;
 	guard.check(&limit)?;
 	a.validate(true)?;
@@ -571,7 +632,11 @@ async fn import(
 	);
 	let _guard = lock(root, "import.lock")?;
 	let scope = scope::Scope::load(root).context("configure-scope required before import")?;
-	let artifact = download::verified(root, a, false)?;
+	let artifact_root = root.to_path_buf();
+	let candidate = a.clone();
+	let artifact = tokio::task::spawn_blocking(move || download::verified(&artifact_root, &candidate, false))
+		.await??;
+	check_import_interrupt(&stop)?;
 	let scope_hash = scope.id();
 	let progress_path = root
 		.join("imports")
@@ -618,8 +683,7 @@ async fn import(
 		&progress,
 	)
 	.await;
-	let interrupted = Arc::new(AtomicBool::new(false));
-	let stop = Arc::clone(&interrupted);
+	check_import_interrupt(&stop)?;
 	let (observer, publisher) = write_timing::start(root, url.as_deref(), "import");
 	let (observer, spansh_setup) = if kind == "archive" {
 		(observer, None)
@@ -733,16 +797,7 @@ async fn import(
 		}
 		result.map(|_| ())
 	};
-	let mut task = tokio::task::spawn_blocking(move || observe_blocking(observer, work));
-	let result = tokio::select! {
-		result = &mut task => result,
-		signal = tokio::signal::ctrl_c() => {
-			if signal.is_ok() {
-				interrupted.store(true, Ordering::Relaxed);
-			}
-			task.await
-		}
-	};
+	let result = tokio::task::spawn_blocking(move || observe_blocking(observer, work)).await;
 	publisher.finish().await;
 	result??;
 	Ok(())
@@ -1166,15 +1221,27 @@ async fn main() -> Result<()> {
 			manifest,
 			max_record_bytes,
 		} => {
-			import(
+			#[cfg(unix)]
+			let shutdown = import_signals()?;
+			#[cfg(not(unix))]
+			let shutdown = tokio::signal::ctrl_c();
+			let result = import_with_shutdown(
 				&c.root,
 				&c.database_url,
 				&load(&manifest)?,
 				max_record_bytes,
 				&guard,
 				false,
+				shutdown,
 			)
-			.await?
+			.await;
+			if let Err(error) = &result
+				&& import_interrupted(error)
+			{
+				eprintln!("{error:#}");
+				std::process::exit(130);
+			}
+			result?;
 		}
 		Command::Reconcile {
 			manifests,

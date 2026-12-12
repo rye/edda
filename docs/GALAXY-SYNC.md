@@ -187,6 +187,11 @@ start timestamp is an operator coverage label, not a claim about earliest data.
 Archive dates/families are explicit. Redirects, weak/missing validators and HTTP
 transport are refused in production. A trusted upstream SHA256 can additionally
 be set in the manifest; ETag is never represented as a cryptographic checksum.
+Downloads sync each 64 MiB of progress and again at completion if needed.
+Resume truncates the partial file to its last recorded synced length before
+requesting the remaining bytes. A partial file from an older version has no
+synced-length record and restarts from byte zero.
+
 Do not refresh a manifest for an already-running download: preserve the pinned
 manifest with its partial file. Mutable URLs may no longer serve an older pin.
 

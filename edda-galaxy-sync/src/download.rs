@@ -66,7 +66,20 @@ pub fn client() -> Result<Client> {
 		.read_timeout(Duration::from_secs(120))
 		.build()?)
 }
+const SYNC_BYTES: u64 = 64 * 1024 * 1024;
+
 pub async fn fetch(root: &Path, a: &Artifact, reserve: u64, loopback: bool) -> Result<PathBuf> {
+	fetch_with_sync(root, a, reserve, loopback, SYNC_BYTES, fs::File::sync_all).await
+}
+
+async fn fetch_with_sync(
+	root: &Path,
+	a: &Artifact,
+	reserve: u64,
+	loopback: bool,
+	sync_bytes: u64,
+	mut sync: impl FnMut(&fs::File) -> std::io::Result<()>,
+) -> Result<PathBuf> {
 	a.validate(loopback)?;
 	let _guard = lock(root, "download.lock")?;
 	let dir = root.join("artifacts");
@@ -88,8 +101,37 @@ pub async fn fetch(root: &Path, a: &Artifact, reserve: u64, loopback: bool) -> R
 		atomic(&pin, a)?;
 	}
 	let part = dir.join(format!("{id}.part"));
-	let mut offset = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-	ensure!(offset <= a.bytes, "oversized partial artifact");
+	let synced = part.with_extension("part.synced");
+	let mut offset = match fs::metadata(&part) {
+		Ok(metadata) => {
+			let length = metadata.len();
+			ensure!(length <= a.bytes, "oversized partial artifact");
+			let durable: u64 = if synced.try_exists()? {
+				load(&synced)?
+			} else {
+				0
+			};
+			ensure!(
+				durable <= length,
+				"partial artifact is shorter than its durable checkpoint"
+			);
+			if length != durable {
+				OpenOptions::new()
+					.write(true)
+					.open(&part)?
+					.set_len(durable)?;
+			}
+			durable
+		}
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+			if synced.try_exists()? {
+				fs::remove_file(&synced)?;
+				sync_dir(&dir)?;
+			}
+			0
+		}
+		Err(error) => return Err(error.into()),
+	};
 	ensure!(
 		fs2::available_space(&dir)? >= (a.bytes - offset).saturating_add(reserve),
 		"insufficient measured free space for artifact + reserve"
@@ -146,6 +188,7 @@ pub async fn fetch(root: &Path, a: &Artifact, reserve: u64, loopback: bool) -> R
 			ensure!(len == a.bytes - offset, "length mismatch");
 		}
 		let mut f = OpenOptions::new().create(true).append(true).open(&part)?;
+		let mut durable = offset;
 		while let Some(chunk) = response
 			.chunk()
 			.await
@@ -160,17 +203,25 @@ pub async fn fetch(root: &Path, a: &Artifact, reserve: u64, loopback: bool) -> R
 				"disk reserve reached"
 			);
 			f.write_all(&chunk)?;
-			f.sync_data()?;
 			offset += chunk.len() as u64;
+			if offset - durable >= sync_bytes {
+				sync(&f)?;
+				atomic(&synced, &offset)?;
+				durable = offset;
+			}
 		}
-		f.sync_all()?;
 		ensure!(offset == a.bytes, "truncated response; rerun to resume");
+		if offset != durable {
+			sync(&f)?;
+			atomic(&synced, &offset)?;
+		}
 	}
 	let mut file = open_artifact(&part)?;
 	let (digest, stamp) = hash_file(&mut file, a.bytes)?;
 	check_digest(a, &digest)?;
 	// Crash between publication and receipt is recoverable by validating the published file.
 	fs::rename(&part, &final_path)?;
+	fs::remove_file(&synced)?;
 	sync_dir(&dir)?;
 	let published = FileStamp::read(&file.metadata()?, a.bytes)?;
 	ensure!(
@@ -614,17 +665,21 @@ mod tests {
 			"ETag: \"v1\"\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\n",
 			"def",
 		);
-		let a = artifact(url);
+		let mut a = artifact(url);
+		a.sha256 = Some(format!(
+			"{:x}",
+			<sha2::Sha256 as sha2::Digest>::digest(b"abcdef")
+		));
 		let d = tempfile::tempdir()?;
 		fs::create_dir(d.path().join("artifacts"))?;
-		fs::write(
-			d.path().join("artifacts").join(format!("{}.part", a.id())),
-			b"abc",
-		)?;
+		let part = d.path().join("artifacts").join(format!("{}.part", a.id()));
+		fs::write(&part, b"abcBAD")?;
+		atomic(&part.with_extension("part.synced"), &3u64)?;
 		let p = fetch(d.path(), &a, 0, true).await?;
 		let request = t.join().unwrap().to_lowercase();
 		assert!(request.contains("range: bytes=3-"));
 		assert!(request.contains("if-match: \"v1\""));
+		assert!(request.contains("if-range: \"v1\""));
 		assert_eq!(fs::read(&p)?, b"abcdef");
 		// Receipt avoids a second request, and catches corruption.
 		assert_eq!(fetch(d.path(), &a, 0, true).await?, p);
@@ -632,6 +687,31 @@ mod tests {
 		assert!(fetch(d.path(), &a, 0, true).await.is_err());
 		Ok(())
 	}
+	#[tokio::test]
+	async fn synchronizes_large_body_by_bytes() -> Result<()> {
+		let cadence = 1024 * 1024;
+		let body = "x".repeat(4 * cadence + cadence / 2);
+		let headers = format!("ETag: \"v1\"\r\nContent-Length: {}\r\n", body.len());
+		let (url, task) = fixture("200 OK", &headers, &body);
+		let mut a = artifact(url);
+		a.bytes = body.len() as u64;
+		let root = tempfile::tempdir()?;
+		fs::create_dir(root.path().join("artifacts"))?;
+		let mut syncs = 0;
+		let path = fetch_with_sync(root.path(), &a, 0, true, cadence as u64, |file| {
+			syncs += 1;
+			file.sync_all()
+		})
+		.await?;
+		task.join().unwrap();
+		assert!(
+			syncs > 1 && syncs <= a.bytes.div_ceil(cadence as u64) + 1,
+			"{syncs} syncs"
+		);
+		assert_eq!(fs::read(path)?, body.as_bytes());
+		Ok(())
+	}
+
 	#[tokio::test]
 	async fn changed_validator_retains_partial() -> Result<()> {
 		let (url, t) = fixture(
@@ -644,6 +724,7 @@ mod tests {
 		fs::create_dir(d.path().join("artifacts"))?;
 		let p = d.path().join("artifacts").join(format!("{}.part", a.id()));
 		fs::write(&p, b"abc")?;
+		atomic(&p.with_extension("part.synced"), &3u64)?;
 		assert!(fetch(d.path(), &a, 0, true).await.is_err());
 		t.join().unwrap();
 		assert_eq!(fs::read(p)?, b"abc");

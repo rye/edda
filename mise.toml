@@ -34,11 +34,3 @@ cargo run --locked --offline -p edda-test-support --example verify-postgres -- \
 	--ignored --exact actual_cli_sample_retry_failures_and_readonly_public_workflow
 """
 
-[tasks.ui]
-description = "Install locked Bun UI dependencies and run type checks and fast tests"
-dir = "apps/edda-ui"
-run = [
-	"bun install --frozen-lockfile",
-	"bun run typecheck",
-	"bun test",
-]

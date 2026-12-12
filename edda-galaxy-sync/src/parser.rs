@@ -1,11 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use edda_galaxy::write_timing::{Phase, record};
-use serde::Deserialize;
-use serde::de::{Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
-use std::borrow::Cow;
-use std::collections::BTreeSet;
-use std::fmt;
 use std::io::{BufRead, Read};
 use std::time::Instant;
 fn byte(r: &mut impl Read) -> Result<Option<u8>> {
@@ -24,14 +19,175 @@ fn token(r: &mut impl Read) -> Result<Option<u8>> {
 		}
 	}
 }
-/// Validate the first `skip` objects and deliver only the remaining systems.
+/// Skip the verified, checkpointed prefix and deliver the remaining systems.
 pub fn array(
-	r: &mut impl Read,
+	r: &mut impl BufRead,
 	max: usize,
 	skip: u64,
 	mut accept: impl FnMut(u64, Value) -> Result<()>,
 ) -> Result<u64> {
-	scan_array(r, max, skip, |meta, value, _| accept(meta.ordinal, value))
+	if skip == 0 {
+		return array_with_metadata(r, max, |meta, value| accept(meta.ordinal, value));
+	}
+	check_array_bound(max)?;
+	let mut offset = 0;
+	let opener = resume_token(r, &mut offset)?;
+	ensure!(
+		opener == Some(b'['),
+		"expected array at byte {}",
+		offset - u64::from(opener.is_some())
+	);
+	let mut next = resume_token(r, &mut offset)?;
+	if next == Some(b']') {
+		ensure!(
+			resume_token(r, &mut offset)?.is_none(),
+			"trailing data at byte {}",
+			offset - 1
+		);
+		return Ok(0);
+	}
+	for ordinal in 1..=skip {
+		let start = offset - u64::from(next.is_some());
+		ensure!(
+			next == Some(b'{'),
+			"expected system object at record {ordinal}, byte {start}"
+		);
+		// Both framing paths end a record when the root object's delimiter closes.
+		// Serde can reject its contents but cannot change that boundary. The import
+		// checkpoint is keyed by artifact ID, and download::verified re-hashes the
+		// artifact against its SHA-256 completion receipt before every import.
+		// Each checkpointed record has already passed full JSON validation.
+		skip_object(r, max, &mut offset)
+			.with_context(|| format!("skipped record {ordinal} at byte {start}"))?;
+		let separator = resume_token(r, &mut offset)?;
+		match separator {
+			Some(b',') => next = resume_token(r, &mut offset)?,
+			Some(b']') => {
+				ensure!(
+					resume_token(r, &mut offset)?.is_none(),
+					"trailing data after record {ordinal} at byte {}",
+					offset - 1
+				);
+				return Ok(ordinal);
+			}
+			_ => anyhow::bail!(
+				"expected comma or closing array after record {ordinal} at byte {}",
+				offset - u64::from(separator.is_some())
+			),
+		}
+	}
+	ensure!(
+		next == Some(b'{'),
+		"expected system object at record {}, byte {}",
+		skip + 1,
+		offset - u64::from(next.is_some()),
+	);
+	scan_array_tail(r, max, skip, next, |meta, value, _| {
+		accept(meta.ordinal, value)
+	})
+}
+
+fn resume_token(r: &mut impl BufRead, offset: &mut u64) -> Result<Option<u8>> {
+	loop {
+		let bytes = r.fill_buf()?;
+		if bytes.is_empty() {
+			return Ok(None);
+		}
+		let next = bytes
+			.iter()
+			.position(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
+		let token = next.map(|i| bytes[i]);
+		let consumed = next.map_or(bytes.len(), |i| i + 1);
+		r.consume(consumed);
+		*offset += consumed as u64;
+		if token.is_some() {
+			return Ok(token);
+		}
+	}
+}
+
+fn skip_object(r: &mut impl BufRead, max: usize, offset: &mut u64) -> Result<()> {
+	// serde_json's recursion limit permits at most 127 nested containers,
+	// including the root object. Keep the effective full-decoder limit.
+	let mut stack = [(b'}', 0); 127];
+	let mut depth = 1;
+	let mut remaining = max - 1; // The opener was consumed by resume_token.
+	let mut quoted = false;
+	let mut escaped = false;
+	let mut keys = 0;
+	while depth > 0 {
+		let bytes = r.fill_buf()?;
+		ensure!(!bytes.is_empty(), "truncated object");
+		ensure!(remaining > 0, "record exceeds byte bound");
+		let bytes = &bytes[..bytes.len().min(remaining)];
+		let mut i = 0;
+		while i < bytes.len() {
+			if quoted {
+				if escaped {
+					i += 1;
+					escaped = false;
+					continue;
+				}
+				let Some(next) = bytes[i..].iter().position(|b| matches!(b, b'"' | b'\\')) else {
+					i = bytes.len();
+					break;
+				};
+				i += next;
+				escaped = bytes[i] == b'\\';
+				quoted = escaped;
+			} else {
+				let Some(next) = bytes[i..]
+					.iter()
+					.position(|b| matches!(b, b'"' | b'{' | b'}' | b'[' | b']' | b':'))
+				else {
+					i = bytes.len();
+					break;
+				};
+				i += next;
+				match bytes[i] {
+					b'"' => quoted = true,
+					b'{' | b'[' => {
+						ensure!(depth < stack.len(), "nesting bound");
+						stack[depth] = (if bytes[i] == b'{' { b'}' } else { b']' }, 0);
+						depth += 1;
+					}
+					b':' => {
+						// A colon outside a string counts once for the record and
+						// for the current container.
+						keys += 1;
+						let object_keys = &mut stack[depth - 1].1;
+						*object_keys += 1;
+						ensure!(
+							keys <= edda_sources::MAX_KEYS_PER_RECORD,
+							"record key bound"
+						);
+						ensure!(
+							*object_keys <= edda_sources::MAX_KEYS_PER_OBJECT,
+							"object key bound"
+						);
+					}
+					closing => {
+						depth -= 1;
+						ensure!(stack[depth].0 == closing, "mismatched delimiter");
+						if depth == 0 {
+							i += 1;
+							break;
+						}
+					}
+				}
+			}
+			i += 1;
+		}
+		r.consume(i);
+		*offset += i as u64;
+		remaining -= i;
+	}
+	Ok(())
+}
+
+fn check_array_bound(max: usize) -> Result<()> {
+	ensure!(max > 0 && max <= 256 * 1024 * 1024, "invalid record bound");
+	Ok(())
 }
 
 #[allow(dead_code)] // Consumed by standalone preflight; legacy importer keeps its binding.
@@ -61,20 +217,20 @@ pub fn array_with_raw_record(
 	max: usize,
 	accept: impl FnMut(RecordMetadata, Value, &[u8]) -> Result<()>,
 ) -> Result<u64> {
-	scan_array(r, max, 0, accept)
+	check_array_bound(max)?;
+	ensure!(token(r)? == Some(b'['), "expected array");
+	let next = token(r)?;
+	scan_array_tail(r, max, 0, next, accept)
 }
 
-fn scan_array(
+fn scan_array_tail(
 	r: &mut impl Read,
 	max: usize,
-	skip: u64,
+	mut n: u64,
+	mut next: Option<u8>,
 	mut accept: impl FnMut(RecordMetadata, Value, &[u8]) -> Result<()>,
 ) -> Result<u64> {
 	use sha2::{Digest, Sha256};
-	ensure!(max > 0 && max <= 256 * 1024 * 1024, "invalid record bound");
-	ensure!(token(r)? == Some(b'['), "expected array");
-	let mut n = 0;
-	let mut next = token(r)?;
 	if next == Some(b']') {
 		ensure!(token(r)?.is_none(), "trailing data");
 		return Ok(0);
@@ -86,8 +242,6 @@ fn scan_array(
 		buf.clear();
 		buf.push(b'{');
 		stack.push(b'}');
-		let skipped = n < skip;
-		let mut keys = 0;
 		let mut quoted = false;
 		let mut escape = false;
 		while !stack.is_empty() {
@@ -108,37 +262,22 @@ fn scan_array(
 					b'{' => stack.push(b'}'),
 					b'[' => stack.push(b']'),
 					b'}' | b']' => ensure!(stack.pop() == Some(b), "mismatched delimiter"),
-					// In well-formed JSON each colon outside a string denotes
-					// a key. Counting here excludes serde's internal maps for
-					// arbitrary-precision numbers from the record-wide limit.
-					b':' if skipped => {
-						keys += 1;
-						ensure!(
-							keys <= edda_sources::MAX_KEYS_PER_RECORD,
-							"record key bound"
-						);
-					}
 					_ => {}
 				}
 				ensure!(stack.len() <= 128, "nesting bound");
 			}
 		}
 		n += 1;
-		if skipped {
-			serde_json::from_slice::<SkippedValue>(&buf)
-				.with_context(|| format!("invalid JSON in skipped record {n}"))?;
-		} else {
-			let value = decode_record(&buf, max)?;
-			accept(
-				RecordMetadata {
-					ordinal: n,
-					original_object_bytes: buf.len() as u64,
-					original_object_sha256: format!("{:x}", Sha256::digest(&buf)),
-				},
-				value,
-				&buf,
-			)?;
-		}
+		let value = decode_record(&buf, max)?;
+		accept(
+			RecordMetadata {
+				ordinal: n,
+				original_object_bytes: buf.len() as u64,
+				original_object_sha256: format!("{:x}", Sha256::digest(&buf)),
+			},
+			value,
+			&buf,
+		)?;
 		match token(r)? {
 			Some(b',') => next = token(r)?,
 			Some(b']') => break,
@@ -147,72 +286,6 @@ fn scan_array(
 	}
 	ensure!(token(r)?.is_none(), "trailing data");
 	Ok(n)
-}
-
-/// Unlike IgnoredAny, deserialize_any validates UTF-8 and surrogate pairs.
-/// The visitor drops scalars and sequences and retains only keys for duplicate
-/// detection, borrowing unescaped keys directly from the framed record.
-struct SkippedValue;
-
-#[derive(Deserialize)]
-#[serde(transparent)]
-struct ObjectKey<'a>(#[serde(borrow)] Cow<'a, str>);
-
-impl<'de> Deserialize<'de> for SkippedValue {
-	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-		deserializer.deserialize_any(Self)
-	}
-}
-
-impl<'de> Visitor<'de> for SkippedValue {
-	type Value = Self;
-
-	fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-		formatter.write_str("a JSON value")
-	}
-
-	fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self, A::Error> {
-		let mut keys = BTreeSet::new();
-		while let Some(ObjectKey(key)) = map.next_key()? {
-			if !keys.insert(key) {
-				return Err(A::Error::custom("duplicate object key"));
-			}
-			if keys.len() > edda_sources::MAX_KEYS_PER_OBJECT {
-				return Err(A::Error::custom("object key bound"));
-			}
-			map.next_value::<Self>()?;
-		}
-		Ok(self)
-	}
-
-	fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self, A::Error> {
-		while seq.next_element::<Self>()?.is_some() {}
-		Ok(self)
-	}
-
-	fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
-		Ok(self)
-	}
-
-	fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
-		Ok(self)
-	}
-
-	fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
-		Ok(self)
-	}
-
-	fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
-		Ok(self)
-	}
-
-	fn visit_str<E>(self, _: &str) -> Result<Self, E> {
-		Ok(self)
-	}
-
-	fn visit_unit<E>(self) -> Result<Self, E> {
-		Ok(self)
-	}
 }
 
 pub fn lines(
@@ -283,6 +356,7 @@ pub fn decompress(data: &[u8], max: usize) -> Result<Value> {
 mod tests {
 	use super::*;
 	use serde_json::json;
+	use std::io::BufReader;
 
 	fn check_resume_suffixes(input: &str, records: &[&str]) -> Result<()> {
 		let mut full = Vec::new();
@@ -294,11 +368,13 @@ mod tests {
 			Ok(())
 		})?;
 		assert_eq!(total, records.len() as u64);
-		for skip in 0..=records.len() + 1 {
+		for (skip, capacity) in
+			(0..=records.len() + 1).flat_map(|skip| [1, 7, 8192].map(|size| (skip, size)))
+		{
 			let mut resumed = Vec::new();
 			assert_eq!(
 				array(
-					&mut input.as_bytes(),
+					&mut BufReader::with_capacity(capacity, input.as_bytes()),
 					4096,
 					skip as u64,
 					|ordinal, value| {
@@ -328,20 +404,25 @@ mod tests {
 
 	#[test]
 	fn generated_json_resumes_at_each_checkpoint() -> Result<()> {
+		let mut state = 0x75f9_2026_94f3_1771;
 		let records = (0..48)
 			.map(|n| {
+				let bits = sample(&mut state);
 				let mut value = json!([
 					n,
-					n as f64 / 7.0,
-					format!("{}\")[]{{}}😀,", "\\".repeat(n % 8))
+					bits as f64 / 7.0,
+					format!("{}\")[]{{}}😀,", "\\".repeat((bits % 12) as usize)),
 				]);
-				for depth in 0..n % 12 {
-					value = match (n >> depth) & 1 {
+				for depth in 0..bits % 14 {
+					value = match (bits >> depth) & 1 {
 						0 => json!([false, null, value]),
-						_ => json!({format!("key {depth}"): value}),
+						_ => json!({format!("key : {{ {depth}"): value}),
 					};
 				}
-				json!({"ordinal":n, "nested":value}).to_string()
+				let whitespace = ["", " ", "\r\n", "\t"][bits as usize % 4];
+				format!(
+					r#"{{{whitespace}"ordinal":{n}, "nested":{value}, "escaped":"\uD83D\uDE00"}}"#
+				)
 			})
 			.collect::<Vec<_>>();
 		let input = format!("[{}]", records.join("\n, \t"));
@@ -353,31 +434,37 @@ mod tests {
 
 	#[test]
 	fn malformed_skipped_prefix_never_delivers_the_suffix() {
-		let malformed: &[&[u8]] = &[
-			br#"{bad}"#,
-			br#"{"x":0 "y":1}"#,
-			br#"{"x":01}"#,
-			br#"{"x":1e}"#,
-			br#"{"x":truee}"#,
-			br#"{"x":"\q"}"#,
-			br#"{"x":"\u00zz"}"#,
-			br#"{"x":"\ud800"}"#,
-			b"{\"x\":\"\xff\"}",
-			br#"{"x":1,"\u0078":2}"#,
-			br#"{"x":[1,]}"#,
-			br#"{"x":[1}}"#,
-			br#"{"x":"unterminated"#,
-		];
-		for bad in malformed {
-			let source = [b"[".as_slice(), bad, b",{}]"].concat();
-			let result = array(&mut source.as_slice(), 4096, 1, |_, _| {
-				panic!("delivered a suffix after malformed prefix: {bad:?}");
-			});
-			assert!(result.is_err(), "{bad:?}");
+		for mut source in [
+			b"[{}, {] , {}]".as_slice(),
+			br#"[{}, {"x":"unterminated}, {}]"#,
+			b"[{},]",
+			b"[{}",
+			b"[{}]x",
+			b"[{}{}]",
+			b"[{}, []]",
+		] {
+			assert!(array(&mut source, 4096, 2, |_, _| unreachable!()).is_err());
 		}
-		for mut bad in [b"[{},]".as_slice(), b"[{}", b"[{}]x", b"[{}{}]", b"[[]]"] {
-			assert!(array(&mut bad, 4096, 1, |_, _| unreachable!()).is_err());
-		}
+		let err = array(&mut b"[{}, {]]".as_slice(), 4096, 2, |_, _| unreachable!()).unwrap_err();
+		assert_eq!(
+			format!("{err:#}"),
+			"skipped record 2 at byte 5: mismatched delimiter"
+		);
+	}
+
+	#[test]
+	fn verified_prefix_is_framed_without_decoding() -> Result<()> {
+		let input = b"[{bad}, {}]";
+		assert!(array(&mut input.as_slice(), 4096, 0, |_, _| unreachable!()).is_err());
+		assert_eq!(
+			array(&mut input.as_slice(), 4096, 1, |ordinal, value| {
+				assert_eq!(ordinal, 2);
+				assert_eq!(value, json!({}));
+				Ok(())
+			})?,
+			2,
+		);
+		Ok(())
 	}
 
 	#[test]
@@ -385,7 +472,7 @@ mod tests {
 		for skip in [0, 1] {
 			assert_eq!(array(&mut b"[{}]".as_slice(), 2, skip, |_, _| Ok(()))?, 1);
 			let err = array(&mut b"[{}]".as_slice(), 1, skip, |_, _| unreachable!()).unwrap_err();
-			assert!(err.to_string().contains("record exceeds byte bound"));
+			assert!(format!("{err:#}").contains("record exceeds byte bound"));
 			for depth in [126, 127, 128] {
 				let source = format!("[{{\"x\":{}0{}}}]", "[".repeat(depth), "]".repeat(depth));
 				assert_eq!(
@@ -414,55 +501,91 @@ mod tests {
 		Ok(())
 	}
 
+	// Deterministic xorshift for reproducible generated fixtures.
+	fn sample(state: &mut u64) -> u64 {
+		*state ^= *state << 13;
+		*state ^= *state >> 7;
+		*state ^= *state << 17;
+		*state
+	}
+
 	#[test]
 	#[ignore = "synthetic gzip resume benchmark"]
 	fn benchmark_gzip_resume() -> Result<()> {
 		use flate2::{Compression, read::MultiGzDecoder, write::GzEncoder};
-		use std::io::{BufReader, Seek, Write};
+		use std::io::{Seek, Write};
 
-		const CHECKPOINT: u64 = 60_000;
-		let bodies = (0..32)
-			.map(|id| {
-				json!({
-					"bodyId": id, "name": format!("System A 1 {id}"),
-					"subType": "High metal content world", "isLandable": false,
-					"gravity": 0.42, "distanceToArrival": 865.35,
-					"materials": {"Iron": 21.48, "Nickel": 6.72, "Carbon": 15.21},
-				})
-			})
-			.collect::<Vec<_>>();
-		let system = json!({"id64": 42, "coords": {"x": 1, "y": 2, "z": 3}, "bodies": bodies});
-		let record = serde_json::to_vec(&system)?;
+		const CHECKPOINT: u64 = 100_000;
 		let mut fixture = tempfile::tempfile()?;
-		let mut gzip = GzEncoder::new(&mut fixture, Compression::fast());
+		let mut gzip = GzEncoder::new(&mut fixture, Compression::default());
 		gzip.write_all(b"[")?;
-		for _ in 0..CHECKPOINT {
+		let mut raw_bytes = br#"[{"id64":43}]"#.len() as u64;
+		let mut state = 0x4137_bb2a_e943_8471;
+		let mut record = Vec::new();
+		for ordinal in 0..CHECKPOINT {
+			let bits = sample(&mut state);
+			let bodies = (0..16 + bits % 5)
+				.map(|id| {
+					let subtype = ["High metal content world", "Rocky body", "Icy body"]
+						[((bits >> id) % 3) as usize];
+					json!({
+						"bodyId": id, "name": format!("Sector {} A {}", ordinal % 2048, id),
+						"subType": subtype,
+						"isLandable": (bits >> id) & 1 != 0,
+						"gravity": (100 + id * 17 + ((bits >> (id * 3)) & 15)) as f64 / 1000.0,
+						"distanceToArrival": (86535 + id * 977) as f64 / 100.0,
+						"materials": {"Iron": 21.48, "Nickel": 6.72, "Carbon": 15.21},
+					})
+				})
+				.collect::<Vec<_>>();
+			let system = json!({
+				"id64": 3_000_000 + ordinal, "name": format!("Sector {} A", ordinal % 2048),
+				"coords": {"x": bits % 16384, "y": (bits >> 16) % 4096, "z": (bits >> 30) % 16384},
+				"bodies": bodies,
+			});
+			record.clear();
+			serde_json::to_writer(&mut record, &system)?;
 			gzip.write_all(&record)?;
 			gzip.write_all(b",\n")?;
+			raw_bytes += record.len() as u64 + 2;
 		}
 		gzip.write_all(br#"{"id64":43}]"#)?;
 		gzip.finish()?;
-		let raw_bytes = CHECKPOINT * (record.len() as u64 + 2) + br#"[{"id64":43}]"#.len() as u64;
+		let compressed_bytes = fixture.metadata()?.len();
 		eprintln!(
-			"fixture: {raw_bytes} raw bytes, {} gzip bytes",
-			fixture.metadata()?.len()
+			"fixture: {raw_bytes} raw bytes, {compressed_bytes} gzip bytes, {:.1}x ratio",
+			raw_bytes as f64 / compressed_bytes as f64,
 		);
 
-		for skip in [0, CHECKPOINT, CHECKPOINT, 0, 0, CHECKPOINT] {
-			fixture.rewind()?;
-			let mut reader = BufReader::new(MultiGzDecoder::new(BufReader::new(&mut fixture)));
-			let start = Instant::now();
-			let mut resumed = 0;
-			let count = array(&mut reader, 16_384, skip, |ordinal, value| {
-				if ordinal > CHECKPOINT {
-					assert_eq!(value["id64"], 43);
-					resumed += 1;
+		for _ in 0..3 {
+			for (mode, skip) in [
+				("full decode", Some(0)),
+				("skip", Some(CHECKPOINT)),
+				("decompress only", None),
+			] {
+				fixture.rewind()?;
+				let mut reader = BufReader::new(MultiGzDecoder::new(BufReader::new(&mut fixture)));
+				let start = Instant::now();
+				if let Some(skip) = skip {
+					let mut resumed = 0;
+					let count = array(&mut reader, 16_384, skip, |ordinal, value| {
+						if ordinal > CHECKPOINT {
+							assert_eq!(value["id64"], 43);
+							resumed += 1;
+						}
+						Ok(())
+					})?;
+					assert_eq!(count, CHECKPOINT + 1);
+					assert_eq!(resumed, 1);
+				} else {
+					assert_eq!(std::io::copy(&mut reader, &mut std::io::sink())?, raw_bytes);
 				}
-				Ok(())
-			})?;
-			assert_eq!(count, CHECKPOINT + 1);
-			assert_eq!(resumed, 1);
-			eprintln!("skip={skip}: {:.3}s", start.elapsed().as_secs_f64());
+				let elapsed = start.elapsed().as_secs_f64();
+				eprintln!(
+					"{mode}: {elapsed:.3}s, {:.1} MB/s",
+					raw_bytes as f64 / elapsed / 1e6
+				);
+			}
 		}
 		Ok(())
 	}

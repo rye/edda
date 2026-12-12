@@ -18,6 +18,9 @@ const nextPage = `<!doctype html>
 </body>
 </html>`;
 
+const reactRoutes = new Set(["/", "/backfill", "/galaxy"]);
+const aliases = new Map([["/next", "/"], ["/next/", "/"], ["/next/backfill", "/backfill"], ["/next/galaxy", "/galaxy"]]);
+
 export async function start(config: Config) {
 	const reader = await tokenDigest(config.trustedDevices ? undefined : config.readerTokenFile);
 	const bundle = await Bun.build({
@@ -45,7 +48,6 @@ export async function start(config: Config) {
 			const path = incoming.pathname;
 			const head = request.method === "HEAD";
 			const read = head || request.method === "GET";
-			if (read && path === "/") return secured(null, 302, { location: "/dashboard" });
 			if (read && path === "/dashboard/session") {
 				return json(head ? "" : JSON.stringify({ trusted_devices: config.trustedDevices }));
 			}
@@ -59,7 +61,13 @@ export async function start(config: Config) {
 			if (read && path === "/next/app.js") {
 				return secured(head ? null : app, 200, { "content-type": "text/javascript; charset=utf-8" });
 			}
-			if (read && (path === "/next" || path.startsWith("/next/"))) {
+			if (read && path === "/next/legacy-bridge.js") {
+				return secured(head ? null : Bun.file(`${import.meta.dir}/next/legacy-bridge.js`), 200,
+					{ "content-type": "text/javascript; charset=utf-8" });
+			}
+			const alias = aliases.get(path);
+			if (read && alias) return secured(null, 302, { location: alias + incoming.search });
+			if (read && reactRoutes.has(path)) {
 				return secured(head ? null : nextPage, 200, { "content-type": "text/html; charset=utf-8" });
 			}
 

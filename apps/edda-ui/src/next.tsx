@@ -8,6 +8,10 @@ import { useFeed, type CoverageFeed, type ImportFeed, type TimingFeed } from "./
 import { GalaxyView } from "./next/galaxy-view";
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+const legacyTabs = [
+	["events", "Live events"], ["commander", "Commander"],
+	["ingest", "Ingest"], ["storage", "Storage & maintenance"],
+];
 
 function Dashboard() {
 	return <>
@@ -15,10 +19,10 @@ function Dashboard() {
 			<div className="header-content">
 				<span className="brand">Edda</span>
 				<nav aria-label="Dashboard">
-					<Link to="/galaxy" activeOptions={{ exact: true }}>Galaxy</Link>
 					<Link to="/backfill" activeOptions={{ exact: true }}>Backfill</Link>
+					<Link to="/galaxy" activeOptions={{ exact: true }}>Galaxy</Link>
+					{legacyTabs.map(([hash, label]) => <a key={hash} href={`/dashboard#${hash}`}>{label}</a>)}
 				</nav>
-				<a className="legacy" href="/dashboard">Legacy dashboard</a>
 			</div>
 		</header>
 		<main><DashboardAccess><Outlet /></DashboardAccess></main>
@@ -38,10 +42,10 @@ function BackfillRoute() {
 }
 
 const root = createRootRoute({ component: Dashboard });
-const home = createRoute({ getParentRoute: () => root, path: "/", component: GalaxyRoute });
+const home = createRoute({ getParentRoute: () => root, path: "/", component: BackfillRoute });
 const galaxy = createRoute({ getParentRoute: () => root, path: "/galaxy", component: GalaxyRoute });
 const backfill = createRoute({ getParentRoute: () => root, path: "/backfill", component: BackfillRoute });
-const router = createRouter({ routeTree: root.addChildren([home, galaxy, backfill]), basepath: "/next" });
+const router = createRouter({ routeTree: root.addChildren([home, galaxy, backfill]) });
 
 createRoot(document.getElementById("app")!).render(
 	<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>,

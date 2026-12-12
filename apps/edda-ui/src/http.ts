@@ -63,6 +63,19 @@ const assetTypes: Record<string, string> = {
 	".webp": "image/webp",
 };
 
+const bridgeTag = Buffer.from('<script src="/next/legacy-bridge.js" defer></script>');
+let missingHeadLogged = false;
+
+function injectLegacyBridge(body: Buffer<ArrayBuffer>) {
+	const anchor = body.indexOf("</head>");
+	if (anchor < 0 && !missingHeadLogged) {
+		console.warn("Legacy dashboard shell is missing </head> for the Bun bridge");
+		missingHeadLogged = true;
+	}
+	if (anchor < 0 || body.includes(bridgeTag)) return body;
+	return Buffer.concat([body.subarray(0, anchor), bridgeTag, body.subarray(anchor)]);
+}
+
 export async function dashboardAsset(root: string, path: string, head: boolean) {
 	const shell = path === "/dashboard" || path === "/dashboard/";
 	const asset = shell ? "index.html" : path.slice("/dashboard/".length);
@@ -79,7 +92,9 @@ export async function dashboardAsset(root: string, path: string, head: boolean) 
 			if (!(await file.stat()).isFile()) return secured(null, 404);
 			const headers = new Headers({ "content-type": type });
 			if (asset === "sw.js") headers.set("service-worker-allowed", "/dashboard");
-			return secured(head ? null : await file.readFile(), 200, headers);
+			if (head) return secured(null, 200, headers);
+			const body = await file.readFile();
+			return secured(shell ? injectLegacyBridge(body) : body, 200, headers);
 		} finally {
 			await file.close();
 		}

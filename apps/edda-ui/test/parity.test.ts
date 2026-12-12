@@ -267,12 +267,15 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 		}
 	});
 
-	test("serves the same legacy shell", async () => {
+	test("serves the Rust legacy shell with one external Bun bridge added", async () => {
 		const [shell, rustShell] = await Promise.all([
 			fetch(new URL("/dashboard", ui.server.url)),
 			fetch(new URL("/dashboard", upstream)),
 		]);
-		expect(await shell.text()).toBe(await rustShell.text());
+		const bridge = '<script src="/next/legacy-bridge.js" defer></script>';
+		const actual = await shell.text();
+		expect(actual.split(bridge)).toHaveLength(2);
+		expect(actual.replace(bridge, "")).toBe(await rustShell.text());
 	});
 
 	test("matches Rust for a local scan with no configured database", async () => {

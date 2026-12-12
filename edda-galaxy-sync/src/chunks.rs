@@ -25,7 +25,7 @@ impl Chunks {
 		n: u64,
 		decision: Decision,
 		value: Value,
-		commit: &mut impl FnMut(&[Value]) -> Result<()>,
+		commit: &mut impl FnMut(&[Value]) -> Result<u64>,
 		checkpoint: &mut impl FnMut(&Progress) -> Result<()>,
 	) -> Result<()> {
 		if n <= self.progress.ordinal {
@@ -57,11 +57,11 @@ impl Chunks {
 	}
 	pub fn flush(
 		&mut self,
-		commit: &mut impl FnMut(&[Value]) -> Result<()>,
+		commit: &mut impl FnMut(&[Value]) -> Result<u64>,
 		checkpoint: &mut impl FnMut(&Progress) -> Result<()>,
 	) -> Result<()> {
 		if !self.pending.is_empty() {
-			commit(&self.pending)?;
+			self.progress.skipped_future_patches += commit(&self.pending)?;
 		}
 		checkpoint(&self.progress)?;
 		self.pending.clear();
@@ -105,7 +105,7 @@ mod tests {
 			json!({"bodies":[1]}),
 			&mut |v| {
 				rows.extend_from_slice(v);
-				Ok(())
+				Ok(0)
 			},
 			&mut |_| Ok(()),
 		)?;
@@ -113,9 +113,12 @@ mod tests {
 			.flush(
 				&mut |v| {
 					rows.extend_from_slice(v);
-					Ok(())
+					Ok(2)
 				},
-				&mut |_| anyhow::bail!("crash after commit"),
+				&mut |p| {
+					assert_eq!(p.skipped_future_patches, 2);
+					anyhow::bail!("crash after commit")
+				},
 			)
 			.unwrap_err();
 		assert_eq!(rows.len(), 1);
@@ -143,7 +146,7 @@ mod tests {
 					json!({"id":n}),
 					&mut |v| {
 						size.set(v.len());
-						Ok(())
+						Ok(0)
 					},
 					&mut |p| {
 						batches.push((p.ordinal, size.replace(0)));
@@ -154,7 +157,7 @@ mod tests {
 			c.flush(
 				&mut |v| {
 					size.set(v.len());
-					Ok(())
+					Ok(0)
 				},
 				&mut |p| {
 					batches.push((p.ordinal, size.replace(0)));
@@ -175,7 +178,7 @@ mod tests {
 				json!({"id":n,"raw":"x".repeat(if n == 3 { MAX + 1 } else { 300000 })}),
 				&mut |v| {
 					sizes.borrow_mut().push(v.len());
-					Ok(())
+					Ok(0)
 				},
 				&mut |_| Ok(()),
 			)?;
@@ -183,7 +186,7 @@ mod tests {
 		c.flush(
 			&mut |v| {
 				sizes.borrow_mut().push(v.len());
-				Ok(())
+				Ok(0)
 			},
 			&mut |_| Ok(()),
 		)?;

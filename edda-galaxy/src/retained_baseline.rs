@@ -307,6 +307,7 @@ mod tests {
 			"",
 			"2026-10-18T00:00:00.000000000Z",
 			"legacy-source",
+			"2026-10-19T00:00:00.000000000Z",
 		)?;
 		for (path, stamp) in fixture["stamp_overrides"].as_object().unwrap() {
 			record.stamps.insert(path.clone(), stamp.clone());

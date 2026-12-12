@@ -1,4 +1,4 @@
-use super::{ConfigFiles, explicit_flag, read_table};
+use super::{ConfigFiles, discover_shared, explicit_flag, read_table};
 use anyhow::{Result, ensure};
 use std::{
 	ffi::OsString,
@@ -75,34 +75,37 @@ const SCHEMA: &[Binding] = &[
 	MANAGEMENT_DATABASE,
 ];
 
+pub(super) const APPLICATIONS: &[&str] = &[
+	"edda-ingest-api",
+	"edda-mcp-server",
+	"edda-events-client",
+	"edda-collector",
+	"edda-catalog-cli",
+];
+
 pub(super) struct Profile {
 	path: PathBuf,
 	settings: toml::Table,
 }
 
 impl Profile {
-	pub(super) fn load(
-		directory: &Path,
-		files: &ConfigFiles,
-		env: &impl Fn(&str) -> Option<OsString>,
-	) -> Result<Self> {
-		let explicit = files.profile.clone().or_else(|| {
-			if files.no_config {
-				None
-			} else {
-				env("EDDA_PROFILE").map(PathBuf::from)
-			}
-		});
-		let path = directory.join(explicit.as_deref().unwrap_or(Path::new("edda.toml")));
-		let settings = if explicit.is_some() || (!files.no_config && path.try_exists()?) {
-			read_table(&path, "connection profile")?
-		} else {
-			toml::Table::new()
-		};
+	fn read(path: PathBuf) -> Result<Self> {
+		let settings = read_table(&path, "connection profile")?;
+		Self::new(path, settings)
+	}
+
+	fn new(path: PathBuf, settings: toml::Table) -> Result<Self> {
 		for (section, value) in &settings {
+			if APPLICATIONS.contains(&section.as_str()) {
+				ensure!(
+					value.is_table(),
+					"application configuration sections must be tables"
+				);
+				continue;
+			}
 			ensure!(
 				SCHEMA.iter().any(|field| field.section == section),
-				"unknown connection profile section"
+				"unknown connection profile section or application table"
 			);
 			let table = value
 				.as_table()
@@ -123,6 +126,13 @@ impl Profile {
 			}
 		}
 		Ok(Self { path, settings })
+	}
+
+	fn take_application(&mut self, application: &str) -> Option<(PathBuf, toml::Table)> {
+		let toml::Value::Table(table) = self.settings.remove(application)? else {
+			unreachable!("application sections were validated as tables");
+		};
+		Some((self.path.clone(), table))
 	}
 
 	fn value(&self, binding: Binding) -> Option<Setting> {
@@ -175,10 +185,53 @@ impl ConnectionSources {
 		profile: bool,
 		env: &impl Fn(&str) -> Option<OsString>,
 	) -> Result<Self> {
-		let (config_path, config) = files.read_config(application, directory)?;
-		let profile = profile
-			.then(|| Profile::load(directory, files, env))
-			.transpose()?;
+		let mut config = None;
+		let mut shared = None;
+		if let Some(path) = files.selected_config(directory, env) {
+			let settings = read_table(&path, "TOML configuration")?;
+			if settings.values().any(toml::Value::is_table) {
+				let mut document = Profile::new(path.clone(), settings)?;
+				config = Some(
+					document
+						.take_application(application)
+						.unwrap_or_else(|| (path, toml::Table::new())),
+				);
+				shared = Some(document);
+			} else {
+				config = Some((path, settings));
+			}
+		}
+		let profile_path = if profile {
+			files.profile.clone().or_else(|| {
+				(!files.no_config)
+					.then(|| env("EDDA_PROFILE").map(PathBuf::from))
+					.flatten()
+			})
+		} else {
+			None
+		};
+		// A legacy flat config can still use shared connection defaults, as
+		// before. A selected shared file supplies both kinds of settings.
+		if !files.no_config
+			&& shared.is_none()
+			&& (config.is_none() || (profile && profile_path.is_none()))
+			&& let Some(path) = discover_shared(directory)?
+		{
+			let mut document = Profile::read(path)?;
+			if config.is_none() {
+				config = document.take_application(application);
+			}
+			shared = Some(document);
+		}
+		let (config_path, config) = match config {
+			Some(config) => config,
+			None => files.read_legacy(application, directory)?,
+		};
+		let profile = match profile_path {
+			Some(path) => Some(Profile::read(directory.join(path))?),
+			None if profile => shared,
+			None => None,
+		};
 		Ok(Self {
 			config,
 			config_path,
@@ -383,7 +436,7 @@ mod tests {
 		for (source, message) in [
 			(
 				"[writer]\ntoken='placeholder-value'",
-				"unknown connection profile section",
+				"unknown connection profile section or application table",
 			),
 			(
 				"[reader]\nunknown='placeholder-value'",

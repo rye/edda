@@ -170,4 +170,18 @@ mod tests {
 		assert_eq!(args.demand_namespace, "example-mcp");
 		assert!(args.allow_insecure_http && args.allow_demand_loopback_http);
 	}
+
+	#[test]
+	fn mcp_table_combines_app_settings_with_reader_defaults() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		fs::write(
+			root.join("edda.toml"),
+			"[reader]\ntoken_file='reader.token'\n[edda-mcp-server]\ndemand_namespace='app-mcp'\n[edda-events-client]\nspeak=true",
+		)
+		.unwrap();
+		let args = parse(root, &[], &[]).unwrap();
+		assert_eq!(args.demand_namespace, "app-mcp");
+		assert_eq!(args.token_file, root.join("reader.token"));
+	}
 }

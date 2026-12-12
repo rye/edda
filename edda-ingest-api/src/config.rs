@@ -1,6 +1,7 @@
 use clap::Parser;
 use std::{net::SocketAddr, path::PathBuf};
 #[derive(Parser)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 #[command(
 	about = "Edda private journal ingestion prototype; optional direct HTTPS or separately managed TLS proxy"
 )]
@@ -70,4 +71,56 @@ pub(crate) struct Args {
 	/// Deprecated: speech delivery has moved to the separate edda-events-client.
 	#[arg(long)]
 	pub(crate) speak_exploration: bool,
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::{ffi::OsString, fs, path::Path};
+
+	#[test]
+	fn shared_api_table_resolves_the_same_args_as_flat_config() -> anyhow::Result<()> {
+		let directory = tempfile::tempdir()?;
+		let flat = directory.path().join("config.toml");
+		let shared = directory.path().join("edda.toml");
+		let settings = r#"
+bind = "127.0.0.1:9876"
+data_dir = "example-data"
+token_file = "collector.token"
+reader_token_file = "reader.token"
+collector_id = "example-collector"
+dashboard_trusted_devices = true
+dashboard_database = "example_dashboard_db"
+dashboard_maintenance_user = "example_dashboard_operator"
+dashboard_sync_dir = "example-sync"
+galaxy_database = "example_galaxy_db"
+galaxy_user = "example_galaxy_reader"
+"#;
+		fs::write(&flat, settings)?;
+		fs::write(
+			&shared,
+			format!(
+				"[edda-ingest-api]{settings}\n[edda-events-client]\nspeak=true\n[reader]\ntoken_file='other-reader.token'\n"
+			),
+		)?;
+		let resolve = |path: &Path| {
+			edda_config::try_parse_from::<Args>(
+				"edda-ingest-api",
+				[
+					OsString::from("edda-ingest-api"),
+					OsString::from("--config"),
+					path.as_os_str().to_owned(),
+				],
+			)
+		};
+		let args = resolve(&shared)?;
+		assert_eq!(args, resolve(&flat)?);
+		assert_eq!(args.bind.port(), 9876);
+		assert_eq!(args.data_dir, directory.path().join("example-data"));
+		assert_eq!(
+			args.reader_token_file,
+			Some(directory.path().join("reader.token"))
+		);
+		Ok(())
+	}
 }

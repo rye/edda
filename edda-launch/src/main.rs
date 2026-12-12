@@ -15,6 +15,9 @@ struct Args {
 	/// Launch an already-built companion from this directory instead of Cargo.
 	#[arg(long, global = true)]
 	bin_dir: Option<PathBuf>,
+	/// Configuration file for the companion, relative to the selected workspace.
+	#[arg(long, global = true)]
+	config: Option<PathBuf>,
 	/// Shared profile path relative to the selected workspace.
 	#[arg(long, global = true)]
 	profile: Option<PathBuf>,
@@ -73,6 +76,9 @@ fn command(args: Args, env: impl Fn(&str) -> Option<OsString>) -> Result<Command
 	};
 	if preflight {
 		command.arg("preflight");
+	}
+	if let Some(config) = args.config {
+		extra.splice(..0, [OsString::from("--config"), config.into_os_string()]);
 	}
 	if let Some(profile) = args.profile {
 		extra.splice(..0, [OsString::from("--profile"), profile.into_os_string()]);
@@ -197,6 +203,27 @@ mod tests {
 			.command_args(&["events", "--", "--token-file=cli.token"], &env)
 			.unwrap();
 		assert_eq!(args, ["--token-file=cli.token"]);
+	}
+
+	#[test]
+	fn launcher_selects_and_forwards_companion_config() {
+		let workspace = Workspace::new();
+		fs::write(
+			workspace.0.join("shared.toml"),
+			"[edda-events-client]\nserver='https://reader.example.test'\ntoken_file='reader.token'",
+		)
+		.unwrap();
+		let args = workspace
+			.command_args(
+				&["events", "--config", "shared.toml", "--", "--speak"],
+				&[("EDDA_CONFIG", "missing.toml")],
+			)
+			.unwrap();
+		assert_eq!(args, ["--config", "shared.toml", "--speak"]);
+		let args = workspace
+			.command_args(&["events"], &[("EDDA_CONFIG", "shared.toml")])
+			.unwrap();
+		assert!(args.is_empty());
 	}
 
 	#[test]

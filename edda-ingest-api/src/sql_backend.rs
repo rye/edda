@@ -2,6 +2,7 @@
 //! collector/controller work or raw-content SQL storage occurs in handlers.
 use super::{Store, now, valid_event_type};
 use crate::failure::{Failure, FailureKind, fail};
+use crate::interest_view::InterestProjection;
 use anyhow::{Context, Result, ensure};
 use edda_commander::{Projection, StoredRecord};
 
@@ -9,7 +10,7 @@ use edda_commander::{
 	ApiAuthority, CheckpointBounds, OnlineArchive, RuntimeContext, TickOutput, lookup_receipts,
 	read_runtime_context, receipt_status, record_metadata,
 };
-use edda_domain::{CoarseInterest, CommanderId, PositionLy};
+use edda_domain::{CoarseInterest, CommanderId};
 use edda_events::{Hub, StateSnapshot};
 use edda_journal_protocol::{BatchReceipt, JournalBatch, RecordRejection, SCHEMA_VERSION};
 use edda_runtime::{CommanderCapability, verify_commander_service};
@@ -195,6 +196,48 @@ pub(super) struct ConstructionFence {
 	pub received_through: u64,
 	pub transport_gap: bool,
 }
+
+pub(super) struct InterestRow {
+	pub(super) commander_id: String,
+	pub(super) source_generation: String,
+	pub(super) source_revision: String,
+	pub(super) confirmed_position: Option<Vec<f64>>,
+	pub(super) observed_at: Option<String>,
+	pub(super) received_at_unix: Option<String>,
+	pub(super) transport_gap: bool,
+}
+
+pub(super) fn interest_from_row(
+	row: Option<InterestRow>,
+	commander: &CommanderId,
+) -> std::result::Result<CoarseInterest, Failure> {
+	let row =
+		row.ok_or_else(|| fail(FailureKind::Unavailable, "commander_interest_unavailable"))?;
+	let decode = || -> Result<CoarseInterest> {
+		ensure!(
+			row.commander_id == commander.as_str(),
+			"fixed interest commander changed"
+		);
+		InterestProjection {
+			source_generation: row.source_generation,
+			source_revision: row.source_revision.parse()?,
+			confirmed_position: row
+				.confirmed_position
+				.map(|position| {
+					position
+						.try_into()
+						.map_err(|_| anyhow::anyhow!("interest position shape differs"))
+				})
+				.transpose()?,
+			observed_at: row.observed_at,
+			received_at_unix: row.received_at_unix.map(|n| n.parse()).transpose()?,
+			transport_gap: row.transport_gap,
+		}
+		.into_interest(commander.clone())
+	};
+	decode().map_err(|_| fail(FailureKind::Unavailable, "commander_interest_invalid"))
+}
+
 impl Backend {
 	pub(super) async fn construction_fence(
 		self: &Arc<Self>,
@@ -399,40 +442,24 @@ impl Backend {
 			.acquire()
 			.await
 			.map_err(|_| fail(FailureKind::Unavailable, "commander_interest_busy"))?;
-		let row=sqlx::query("SELECT commander_id,source_generation,source_revision::pg_catalog.text,confirmed_position,observed_at,received_at_unix::pg_catalog.text,transport_gap FROM edda_commander.active_interest").fetch_one(&mut *db).await.map_err(|_|fail(FailureKind::Unavailable,"commander_interest_unavailable"))?;
-		let make = || -> Result<CoarseInterest> {
-			ensure!(
-				row.get::<String, _>("commander_id") == self.commander.as_str(),
-				"fixed interest commander changed"
-			);
-			let position: Option<Vec<f64>> = row.get("confirmed_position");
-			let position = position
-				.map(|p| {
-					ensure!(p.len() == 3, "interest position shape differs");
-					Ok(PositionLy {
-						x: p[0],
-						y: p[1],
-						z: p[2],
-					})
-				})
-				.transpose()?;
-			let value = CoarseInterest {
-				schema_version: 1,
-				commander_id: self.commander.clone(),
-				source_generation: row.get("source_generation"),
-				source_revision: row.get::<String, _>("source_revision").parse()?,
-				confirmed_position: position,
-				observed_at: row.get("observed_at"),
-				received_at_unix: row
-					.get::<Option<String>, _>("received_at_unix")
-					.map(|n| n.parse())
-					.transpose()?,
-				transport_gap: row.get("transport_gap"),
-			};
-			value.validate()?;
-			Ok(value)
-		};
-		make().map_err(|_| fail(FailureKind::Unavailable, "commander_interest_invalid"))
+		let row = sqlx::query(
+			"SELECT commander_id,source_generation,source_revision::pg_catalog.text,confirmed_position,observed_at,received_at_unix::pg_catalog.text,transport_gap FROM edda_commander.active_interest",
+		)
+		.try_map(|row: sqlx::postgres::PgRow| {
+			Ok(InterestRow {
+				commander_id: row.try_get("commander_id")?,
+				source_generation: row.try_get("source_generation")?,
+				source_revision: row.try_get("source_revision")?,
+				confirmed_position: row.try_get("confirmed_position")?,
+				observed_at: row.try_get("observed_at")?,
+				received_at_unix: row.try_get("received_at_unix")?,
+				transport_gap: row.try_get("transport_gap")?,
+			})
+		})
+		.fetch_optional(&mut *db)
+		.await
+		.map_err(|_| fail(FailureKind::Unavailable, "commander_interest_unavailable"))?;
+		interest_from_row(row, &self.commander)
 	}
 	pub(super) fn ready(&self) -> bool {
 		self.available.load(Ordering::Acquire)

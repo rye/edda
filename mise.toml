@@ -1,3 +1,9 @@
+# CI installs exactly these versions with `mise install`, so local checks match CI.
+[tools]
+rust = { version = "1.100.0", profile = "minimal", components = "rustfmt,clippy" }
+bun = "1.4.5"
+cargo-nextest = "0.9.152"
+
 [tasks.fmt]
 description = "Check Rust formatting"
 run = "cargo fmt --all -- --check"

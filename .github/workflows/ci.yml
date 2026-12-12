@@ -3,85 +3,177 @@ name: Edda CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  merge_group:
 
 permissions:
   contents: read
 
 concurrency:
-  group: edda-ci-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: edda-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+defaults:
+  run:
+    shell: bash
+
+# Rust, Bun and nextest come from mise.toml and mise.lock, the same versions
+# `mise install` provides locally.
+#
+# Cargo caches: pushes to main save a fresh cache per job (without workspace
+# crates) whenever mise.lock or Cargo.lock changes. Pull requests restore the
+# exact match, or else the newest main cache for the same toolchain, and never
+# save. Main never restores across Cargo.lock changes, so stale dependency
+# builds do not pile up in the cache.
 
 jobs:
-  verify:
-    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: [self-hosted, macOS, ARM64, edda]
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
+  lint:
+    name: fmt, boundaries and Bun
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
 
-      - name: Check runner tools
+      - name: Check for a local .env
         run: |
-          if [ -d "$HOME/.cargo/bin" ]; then
-            export PATH="$HOME/.cargo/bin:$PATH"
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          fi
           test ! -e .env && test ! -L .env || {
             echo "CI must run without a local .env file."
             exit 1
           }
-          cargo --version
-          cargo fmt --version
-          cargo clippy --version
-          python3 --version
 
-      - name: Install pinned nextest for this job
-        run: |
-          root=$(mktemp -d "$RUNNER_TEMP/nextest.XXXXXXXX")
-          archive=cargo-nextest-0.9.152-universal-apple-darwin.tar.gz
-          curl --fail --silent --show-error --location --proto '=https' \
-            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/$archive" -o "$root/$archive"
-          cd "$root"
-          echo "2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76  $archive" | shasum -a 256 -c -
-          mkdir bin
-          tar -xzf "$archive" -C bin cargo-nextest
-          echo "$root/bin" >> "$GITHUB_PATH"
-
-      - name: Verify job nextest
-        run: |
-          command -v cargo-nextest
-          cargo nextest --version
-
-      - name: Install pinned Bun for this job
-        run: |
-          root=$(mktemp -d "$RUNNER_TEMP/bun.XXXXXXXX")
-          archive=bun-darwin-aarch64.zip
-          curl --fail --silent --show-error --location --proto '=https' \
-            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/$archive" -o "$root/$archive"
-          cd "$root"
-          echo "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10  $archive" | shasum -a 256 -c -
-          unzip -q "$archive"
-          echo "$root/bun-darwin-aarch64" >> "$GITHUB_PATH"
+      - name: Install tools pinned in mise.toml
+        uses: ./.github/actions/setup-mise
 
       - name: Check Bun dashboard
-        working-directory: apps/edda-ui
-        run: |
-          test "$(bun --version)" = 1.4.5
-          bun install --frozen-lockfile
-          bun run typecheck
-          bun test
-
-      - name: Fetch locked dependencies
-        run: cargo fetch --locked
+        run: mise run ui
 
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Check boundaries, Clippy, and workspace tests
+      - name: Check crate boundaries
         env:
           CARGO_NET_OFFLINE: "true"
-        run: python3 scripts/verify.py fast
+        run: python3 scripts/verify.py boundaries
+
+  clippy:
+    name: Clippy
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install tools pinned in mise.toml
+        uses: ./.github/actions/setup-mise
+
+      - name: Restore Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-clippy-${{ runner.os }}-${{ hashFiles('mise.lock') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('cargo-clippy-{0}-{1}-', runner.os, hashFiles('mise.lock')) || '' }}
+
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+
+      - name: Clippy with warnings denied
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: python3 scripts/verify.py clippy
+
+      - name: Drop workspace builds from the cache
+        if: ${{ github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        run: python3 scripts/ci-prune-target.py
+
+      - name: Save Cargo cache
+        if: ${{ github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  test:
+    name: Workspace tests
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install tools pinned in mise.toml
+        uses: ./.github/actions/setup-mise
+
+      - name: Restore Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-test-${{ runner.os }}-${{ hashFiles('mise.lock') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('cargo-test-{0}-{1}-', runner.os, hashFiles('mise.lock')) || '' }}
+
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+
+      - name: Workspace tests and doctests
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: python3 scripts/verify.py test
+
+      - name: Drop workspace builds from the cache
+        if: ${{ github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        run: python3 scripts/ci-prune-target.py
+
+      - name: Save Cargo cache
+        if: ${{ github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  # The "protect main" ruleset requires a check named `verify`. It passes only
+  # when every job above passed, so the ruleset needs no update when jobs change.
+  verify:
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    needs: [lint, clippy, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass
+        env:
+          LINT: ${{ needs.lint.result }}
+          CLIPPY: ${{ needs.clippy.result }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          echo "lint=$LINT clippy=$CLIPPY test=$TEST"
+          test "$LINT" = success && test "$CLIPPY" = success && test "$TEST" = success

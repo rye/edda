@@ -31,13 +31,14 @@ After updating this app, run `git pull` and restart your Bun server on port
 
 ## Install and verify
 
-Use **Bun 1.4.5**, pinned in `package.json` and CI. Run `mise run ui` from any
-directory in the repository to check the Bun version, install locked
-dependencies, typecheck, and run the fast tests. The fast server tests start
+Use **Bun 1.4.5**, pinned in `package.json` and the repository's `mise.toml`;
+`mise install` provides it. Run `mise run ui` from any directory in the
+repository to check the Bun version, install locked dependencies, typecheck,
+and run the fast tests. CI runs the same task. The fast server tests start
 loopback fixtures. Startup builds the browser bundle in memory and works offline
 after installation.
 
-To run the CI commands directly:
+To run the same commands directly:
 
 ```sh
 cd apps/edda-ui
@@ -64,9 +65,8 @@ Rust can serialize an integral rate as `0.0` and Bun as `0`.
 EDDA_UI_PARITY=1 bun test test/parity.test.ts
 ```
 
-CI installs the pinned macOS ARM64 Bun release after checking its archive
-against the release's published SHA-256. It runs type checking and the fast
-tests. The isolated PostgreSQL parity test is local and opt-in.
+CI installs Bun with `mise install`, which checks the download against the
+SHA-256 in `mise.lock`, then runs `mise run ui`. The isolated PostgreSQL parity test is local and opt-in.
 
 ## Shared configuration
 

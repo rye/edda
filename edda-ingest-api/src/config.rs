@@ -23,11 +23,24 @@ pub(crate) struct Args {
 	/// Optional read-only EDDN inspector over this galaxy-sync root's acknowledged queue.
 	#[arg(long)]
 	pub(crate) dashboard_sync_dir: Option<PathBuf>,
-	/// Public galaxy database; requires a separately provisioned restricted reader.
+	/// Public galaxy database; uses a separately provisioned restricted reader by default.
 	#[arg(long, requires = "galaxy_user")]
 	pub(crate) galaxy_database: Option<String>,
 	#[arg(long, requires = "galaxy_database")]
 	pub(crate) galaxy_user: Option<String>,
+	/// Optional PostgreSQL host name or address for the galaxy database.
+	#[arg(long, requires = "galaxy_database")]
+	pub(crate) galaxy_database_host: Option<String>,
+	/// Optional PostgreSQL port for the galaxy database.
+	#[arg(long, requires = "galaxy_database", value_parser = clap::value_parser!(u16).range(1..))]
+	pub(crate) galaxy_database_port: Option<u16>,
+	/// Allow a privileged login for legacy galaxy queries, skipping the reader capability audit.
+	#[arg(
+		long,
+		requires = "galaxy_database",
+		conflicts_with = "galaxy_market_ledger"
+	)]
+	pub(crate) galaxy_allow_privileged_login: bool,
 	/// Explicit tiered galaxy cutover. Refresh this measured external market ledger
 	/// independently; a missing/stale ledger refuses tiered market queries.
 	#[arg(long, requires_all = ["galaxy_database", "galaxy_user"])]
@@ -82,6 +95,81 @@ pub(crate) struct Args {
 mod tests {
 	use super::*;
 	use crate::dashboard::tests::Fixture;
+
+	#[test]
+	fn galaxy_pool_flags_require_database_and_keep_tiered_strict() -> anyhow::Result<()> {
+		use clap::error::ErrorKind;
+		let parse = |flags: &[&str]| {
+			Args::try_parse_from(
+				[
+					"edda-ingest-api",
+					"--data-dir=synthetic",
+					"--token-file=synthetic.token",
+					"--reader-token-file=synthetic.reader",
+					"--collector-id=fixture",
+				]
+				.into_iter()
+				.chain(flags.iter().copied()),
+			)
+		};
+		for flag in [
+			"--galaxy-database-host=db.example.invalid",
+			"--galaxy-database-port=6543",
+			"--galaxy-allow-privileged-login",
+		] {
+			assert_eq!(
+				parse(&[flag]).err().unwrap().kind(),
+				ErrorKind::MissingRequiredArgument
+			);
+		}
+		let args = parse(&["--galaxy-database=galaxy_fixture", "--galaxy-user=reader"])?;
+		assert_eq!(args.galaxy_database_host, None);
+		assert_eq!(args.galaxy_database_port, None);
+		assert!(!args.galaxy_allow_privileged_login);
+		let result = parse(&[
+			"--galaxy-database=galaxy_fixture",
+			"--galaxy-user=reader",
+			"--galaxy-market-ledger=ledger.json",
+			"--galaxy-allow-privileged-login",
+		]);
+		assert_eq!(result.err().unwrap().kind(), ErrorKind::ArgumentConflict);
+		Ok(())
+	}
+
+	#[test]
+	fn galaxy_pool_config_accepts_flat_toml() -> anyhow::Result<()> {
+		let fixture = Fixture::new();
+		let config = fixture.0.join("config.toml");
+		std::fs::write(
+			&config,
+			r#"
+data_dir = "synthetic"
+token_file = "synthetic.token"
+reader_token_file = "synthetic.reader"
+collector_id = "fixture"
+galaxy_database = "galaxy_fixture"
+galaxy_user = "owner_fixture"
+galaxy_database_host = "db.example.invalid"
+galaxy_database_port = 6543
+galaxy_allow_privileged_login = true
+"#,
+		)?;
+		let args = edda_config::try_parse_from::<Args>(
+			"edda-ingest-api",
+			[
+				"edda-ingest-api".into(),
+				"--config".into(),
+				config.into_os_string(),
+			],
+		)?;
+		assert_eq!(
+			args.galaxy_database_host.as_deref(),
+			Some("db.example.invalid")
+		);
+		assert_eq!(args.galaxy_database_port, Some(6543));
+		assert!(args.galaxy_allow_privileged_login);
+		Ok(())
+	}
 
 	#[test]
 	fn remote_dashboard_database_config_accepts_toml_and_cli_overrides() -> anyhow::Result<()> {

@@ -130,9 +130,10 @@ fn dashboard_database_options_keep_local_defaults_and_encode_remote_parts() -> a
 		Some("edda-dashboard-maintenance")
 	);
 	assert_eq!(
-		remote_url(
-			"dash@fixture",
+		crate::postgres_options::remote_url(
+			"dashboard",
 			"galaxy warehouse",
+			"dash@fixture",
 			Some("db.example.invalid"),
 			Some(6543)
 		)?,

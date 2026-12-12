@@ -21,6 +21,7 @@ edda-journal-archive = { path = "../edda-journal-archive" }
 edda-runtime = { path = "../edda-runtime" }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
 sha2.workspace = true
+edda-announcements = { path = "../edda-announcements" }
 edda-events = { path = "../edda-events" }
 edda-exploration = { path = "../edda-exploration" }
 edda-journal-protocol.workspace = true

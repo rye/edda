@@ -173,11 +173,15 @@ function handleJournal(message) {
 
 // Handles SSE comments, CRLF split across chunks, multi-line data, and UTF-8
 // split across reads. Bounds pending text even when a broken peer omits a newline.
-async function consumeSSE(body, signal, onMessage) {
+async function consumeSSE(body, signal, onMessage, eventFilter) {
 	const reader = body.getReader();
 	const decoder = new TextDecoder();
-	let buffer = "", data = [];
-	const dispatch = () => { if (data.length) onMessage(parseExact(data.join("\n"))); data = []; };
+	let buffer = "", data = [], event = "";
+	const dispatch = () => {
+		if (data.length && (!eventFilter || event === eventFilter)) onMessage(parseExact(data.join("\n")));
+		data = [];
+		event = "";
+	};
 	try {
 		while (!signal.aborted) {
 			const { value, done } = await reader.read();
@@ -189,6 +193,7 @@ async function consumeSSE(body, signal, onMessage) {
 				const line = buffer.slice(0, end).replace(/\r$/, "");
 				buffer = buffer.slice(end + 1);
 				if (!line) dispatch();
+				else if (line.startsWith("event:")) event = line.slice(6).replace(/^ /, "");
 				else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
 				if (data.reduce((n, part) => n + part.length, 0) > 2 * 1024 * 1024) throw new Error("Event frame exceeds inspector limit");
 			}
@@ -203,9 +208,9 @@ function sleep(ms, signal) {
 		signal.addEventListener("abort", finish, { once: true });
 	});
 }
-async function request(path, session, options = {}) {
-	const response = await fetch(path, { ...options, headers: { ...options.headers, ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}) }, signal: session.controller.signal, cache: "no-store", credentials: "omit", redirect: "error" });
-	if (state.session !== session || session.controller.signal.aborted) throw new DOMException("Session closed", "AbortError");
+async function request(path, session, options = {}, signal = session.controller.signal) {
+	const response = await fetch(path, { ...options, headers: { ...options.headers, ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}) }, signal, cache: "no-store", credentials: "omit", redirect: "error" });
+	if (state.session !== session || signal.aborted) throw new DOMException("Session closed", "AbortError");
 	if (response.status === 401 || response.status === 403) {
 		rememberToken(null);
 		disconnect();
@@ -316,6 +321,7 @@ function disconnect() {
 	$("maintenance-apply").disabled = true;
 	if (state.session) { state.session.controller.abort(); state.session.token = ""; }
 	state.session = null;
+	window.voiceDashboard?.syncSession();
 	state.journalLive = false;
 	$("connection-dot").classList.remove("live");
 	$("session-status").textContent = "Disconnected";
@@ -335,6 +341,7 @@ function startSession(token = "") {
 	disconnect();
 	const session = { token, controller: new AbortController() };
 	state.session = session;
+	window.voiceDashboard?.syncSession();
 	$("token").disabled = true;
 	$("connect").hidden = true;
 	$("disconnect").hidden = false;

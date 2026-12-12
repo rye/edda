@@ -28,6 +28,8 @@ Default binding is `127.0.0.1:8733`; select a LAN binding explicitly. The unchan
 | `GET /v1/commander/events?types=Bounty,CommitCrime,Docked` | Private-reader bearer | Bounded live-only private SSE events and coalesced exploration state |
 | `GET /v1/commander/events/ws` | Private-reader bearer | WebSocket version of the commander event stream |
 | `GET /v1/dashboard/events/ws` | Dashboard access and matching `Origin` | WebSocket version of the dashboard event stream |
+| `GET /v1/dashboard/announcements` | Dashboard access | Live `announcement` SSE for browser voice |
+| `GET /v1/dashboard/announcements/ws` | Dashboard access and matching `Origin` | WebSocket voice commands for trusted devices |
 | `GET /internal/v1/commander-interest` | Independent optional interest bearer | Minimum persisted-prefix location interest for cache |
 | `GET /health/live` | None | Process liveness |
 | `GET /health/ready` | None | Ready after raw archive recovery |
@@ -42,6 +44,30 @@ that flag fails. Interest remains separate in compatibility mode. This option
 does not activate or change any existing live service.
 
 The shared `edda-journal-protocol` crate defines the wire payload and limits. Receipts distinguish durable contiguous arrival (`received_through`) from records examined by the current parser (`processed_through`). Examined records can be malformed or unsupported: consult warnings, transport gaps and inventory completeness. An unknown event can affect inventory, so unknown events conservatively invalidate inventory completeness until a later authoritative snapshot. They still remain in the private raw archive for future interpretation.
+
+## Dashboard voice transports
+
+Both announcement endpoints begin with the event stream's `ready` JSON
+(`schema_version`, `live_only`, and `latest_sequence` watermark). The
+WebSocket sends one JSON text message per frame and the SSE endpoint sends one
+JSON payload per `announcement` event, including `ready`. Voice uses the shared
+policy's default subscriptions, freshness window and construction fallback.
+Each connection consumes one of the eight shared event subscriber slots.
+Delivery is live-only and `Last-Event-ID` is refused.
+
+Commands are `{"type":"speak","id":"…","text":"…","priority":0,"expires_at":123}`
+and `{"type":"retract","id":"…"}`. Priority 0 is routine and 1 is an exploration
+alert. Expiry is an inclusive Unix timestamp in seconds. Retraction removes or
+cancels speech by ID. A lagged connection retracts eligible alerts and closes;
+a new connection starts live at its own watermark.
+
+WebSockets require exactly one `Origin` matching `Host`. Browser voice uses
+WebSocket in trusted-device mode and bearer-authenticated SSE otherwise. The
+WebSocket sends Ping every 15 seconds and accepts Close, Ping and Pong. Close
+codes are 1008 for data messages, oversized messages or credential expiry,
+1001 for server shutdown, and 1011 for a failed or lagged event feed. SSE uses
+15-second keepalive comments. Speech acknowledgment over the control channel is
+future work.
 
 ## Persistence and replay
 

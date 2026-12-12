@@ -27,24 +27,31 @@ use tower::ServiceExt;
 
 const COMMANDER: &str = "/v1/commander/events/ws";
 const DASHBOARD: &str = "/v1/dashboard/events/ws";
-const COLLECTOR: &str = "synthetic-transport-test-token";
-const READER: &str = "synthetic-private-test-token";
+pub(crate) const COLLECTOR: &str = "synthetic-transport-test-token";
+pub(crate) const READER: &str = "synthetic-private-test-token";
 const PREVIOUS: &str = "synthetic-previous-reader-token";
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 
-type Client = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub(crate) type Client = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-struct Fixture {
+pub(crate) struct Fixture {
 	_temp: Temp,
-	address: SocketAddr,
-	routes: Router,
-	hub: Hub,
-	shutdown: watch::Sender<bool>,
+	pub(crate) address: SocketAddr,
+	pub(crate) routes: Router,
+	pub(crate) hub: Hub,
+	pub(crate) shutdown: watch::Sender<bool>,
 	server: JoinHandle<anyhow::Result<()>>,
 }
 
 impl Fixture {
 	async fn new(previous_deadline: Option<Instant>) -> Self {
+		Self::with_dashboard(true, previous_deadline).await
+	}
+
+	pub(crate) async fn with_dashboard(
+		trusted_devices: bool,
+		previous_deadline: Option<Instant>,
+	) -> Self {
 		let temp = Temp::new();
 		let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 		let hub = Hub::new(10);
@@ -71,7 +78,7 @@ impl Fixture {
 				None,
 				None,
 				dashboard::Options {
-					trusted_devices: true,
+					trusted_devices,
 					..Default::default()
 				},
 			)
@@ -95,7 +102,11 @@ impl Fixture {
 		}
 	}
 
-	async fn connect(&self, path: &str, headers: &[(&str, &str)]) -> Result<Client, Error> {
+	pub(crate) async fn connect(
+		&self,
+		path: &str,
+		headers: &[(&str, &str)],
+	) -> Result<Client, Error> {
 		let mut request = format!("ws://{}{path}", self.address)
 			.into_client_request()
 			.unwrap();
@@ -137,11 +148,11 @@ impl Drop for Fixture {
 	}
 }
 
-fn bearer(token: &str) -> String {
+pub(crate) fn bearer(token: &str) -> String {
 	format!("Bearer {token}")
 }
 
-fn rejected(result: Result<Client, Error>, expected: StatusCode) {
+pub(crate) fn rejected(result: Result<Client, Error>, expected: StatusCode) {
 	let Err(Error::Http(response)) = result else {
 		panic!("expected HTTP rejection, got {result:?}");
 	};
@@ -156,7 +167,7 @@ async fn next(socket: &mut Client, wait: Duration) -> Message {
 		.unwrap()
 }
 
-async fn text(socket: &mut Client) -> String {
+pub(crate) async fn text(socket: &mut Client) -> String {
 	let Message::Text(text) = next(socket, IO_TIMEOUT).await else {
 		panic!("expected JSON text");
 	};
@@ -167,7 +178,7 @@ async fn json_frame(socket: &mut Client) -> Value {
 	serde_json::from_str(&text(socket).await).unwrap()
 }
 
-async fn assert_close(socket: &mut Client, expected: CloseCode) {
+pub(crate) async fn assert_close(socket: &mut Client, expected: CloseCode) {
 	let Message::Close(Some(frame)) = next(socket, IO_TIMEOUT).await else {
 		panic!("expected a WebSocket close frame");
 	};
@@ -177,6 +188,10 @@ async fn assert_close(socket: &mut Client, expected: CloseCode) {
 }
 
 async fn sse_text(sse: &mut axum::body::BodyDataStream) -> String {
+	sse_data(sse, "event: edda\ndata: ").await
+}
+
+pub(crate) async fn sse_data(sse: &mut axum::body::BodyDataStream, prefix: &str) -> String {
 	let bytes = timeout(IO_TIMEOUT, sse.next())
 		.await
 		.unwrap()
@@ -184,7 +199,7 @@ async fn sse_text(sse: &mut axum::body::BodyDataStream) -> String {
 		.unwrap();
 	std::str::from_utf8(&bytes)
 		.unwrap()
-		.strip_prefix("event: edda\ndata: ")
+		.strip_prefix(prefix)
 		.unwrap()
 		.strip_suffix("\n\n")
 		.unwrap()

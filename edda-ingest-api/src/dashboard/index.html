@@ -7,6 +7,7 @@
 	<title>Edda · Observatory</title>
 	<link rel="stylesheet" href="/dashboard/style.css">
 	<script src="/dashboard/app.js" defer></script>
+	<script src="/dashboard/voice.js" defer></script>
 </head>
 <body>
 	<header class="masthead">
@@ -48,6 +49,13 @@
 			</section>
 		</section>
 		<div id="events-view">
+		<section class="eddn-controls" aria-label="Dashboard voice">
+			<label><input id="voice-enabled" type="checkbox"> Enable voice</label>
+			<label for="voice-rate">Speech rate</label>
+			<input id="voice-rate" type="number" min="0.5" max="2" step="0.1" value="1">
+			<button id="voice-test" type="button">Test voice</button>
+			<span id="voice-status" role="status"></span>
+		</section>
 		<section class="metrics" aria-label="Stream health">
 			<div class="metric"><span class="metric-label">COLLECTOR JOURNAL</span><strong id="journal-status">Offline</strong><span id="journal-note">Waiting for a connection</span></div>
 			<div class="metric"><span class="metric-label">EDDN OBSERVATIONS</span><strong id="eddn-status">Offline</strong><span id="eddn-note">Optional worker feed</span></div>

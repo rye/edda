@@ -630,7 +630,7 @@ async fn import(
 				Ok(skipped)
 			};
 			let mut checkpoint = &mut publish;
-			parser::array(&mut reader, bound, |n, v| {
+			parser::array(&mut reader, bound, progress.ordinal, |n, v| {
 				let decision = scope.decide(&v["coords"]);
 				chunks.accept(n, decision, v, &mut commit, &mut checkpoint)
 			})

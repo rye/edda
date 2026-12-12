@@ -591,7 +591,8 @@ impl Checkpoint {
 	fn committed(&mut self, mut batch: Batch) {
 		if batch.progress.ordinal > self.progress.ordinal {
 			batch.progress.skipped_future_patches = self.progress.skipped_future_patches;
-			batch.progress.dropped_older_fields_including_equal = self.progress.dropped_older_fields_including_equal;
+			batch.progress.dropped_older_fields_including_equal =
+				self.progress.dropped_older_fields_including_equal;
 			self.progress = batch.progress;
 			self.input_bytes = Some(batch.input_bytes);
 			self.cadence.completed();

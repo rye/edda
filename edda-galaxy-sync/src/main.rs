@@ -695,7 +695,8 @@ async fn import(
 						&format!("edgalaxydata:{identity}"),
 					))?;
 					progress.skipped_future_patches += report.skipped_future_patches;
-					progress.dropped_older_fields_including_equal += report.dropped_older_fields_including_equal;
+					progress.dropped_older_fields_including_equal +=
+						report.dropped_older_fields_including_equal;
 					progress.selected += 1;
 					if !report.ignored {
 						reporting.borrow_mut().archive(&v);

@@ -21,7 +21,10 @@ use std::time::Duration;
 pub(crate) mod test_footprint;
 pub mod tiered;
 pub mod write_timing;
-pub use chunks::{compact_baseline, ingest_spansh_chunk};
+pub use chunks::{
+	PreparedSpanshChunk, compact_baseline, ingest_prepared_spansh_chunk, ingest_spansh_chunk,
+	prepare_spansh_chunk,
+};
 use write_timing::{Phase, measure};
 
 pub async fn read_system(db: &mut PgConnection, address: u64) -> Result<Option<Value>> {
@@ -197,7 +200,7 @@ fn coords(v: &Value) -> Result<Value> {
 	);
 	Ok(a)
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Patch {
 	kind: &'static str,
 	key: String,

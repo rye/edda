@@ -18,6 +18,7 @@ pub enum Phase {
 	Decode,
 	Apply,
 	ChunkWrite,
+	Prepare,
 	EntityUpsert,
 	EntityLock,
 	EvidenceInsert,
@@ -31,10 +32,11 @@ pub enum Phase {
 }
 
 impl Phase {
-	pub const ALL: [Self; 13] = [
+	pub const ALL: [Self; 14] = [
 		Self::Decode,
 		Self::Apply,
 		Self::ChunkWrite,
+		Self::Prepare,
 		Self::EntityUpsert,
 		Self::EntityLock,
 		Self::EvidenceInsert,
@@ -52,6 +54,7 @@ impl Phase {
 			Self::Decode => "decode",
 			Self::Apply => "apply",
 			Self::ChunkWrite => "chunk_write",
+			Self::Prepare => "prepare",
 			Self::EntityUpsert => "entity_upsert",
 			Self::EntityLock => "entity_lock",
 			Self::EvidenceInsert => "evidence_insert",

@@ -2,7 +2,10 @@
 use super::*;
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use sqlx::postgres::PgQueryResult;
-use std::io::{Read, Write};
+use std::{
+	io::{Read, Write},
+	sync::Arc,
+};
 
 #[cfg(test)]
 mod batch_tests;
@@ -165,11 +168,12 @@ fn reconcile(
 				reconcile(&mut current[field], value, stamps, &p, &t, source, latest)?;
 			}
 		} else {
-			let digest = hash(value);
-			let previous = stamps.get(&p);
-			let previous_time = previous.and_then(|v| v[0].as_str()).unwrap_or("");
-			let previous_hash = hash(&current[field]);
-			if (time, digest.as_str()) > (previous_time, previous_hash.as_str()) {
+			let previous_time = stamps.get(&p).and_then(|v| v[0].as_str()).unwrap_or("");
+			if time > previous_time
+				|| (time == previous_time
+					&& value != &current[field]
+					&& hash(value) > hash(&current[field]))
+			{
 				current[field] = value.clone();
 				stamps.insert(p, json!([time, source]));
 			}
@@ -203,12 +207,17 @@ async fn record(db: &mut PgConnection, address: &str) -> Result<Option<Record>> 
 	})
 	.transpose()
 }
+type Membership = BTreeMap<String, (String, i32)>;
+
 // Map each SQL row to its selected records before collecting the results,
 // so unselected data from up to 64 old chunks is never retained in memory.
 async fn chunk_records(
 	db: &mut PgConnection,
 	addresses: &[&str],
-) -> Result<Vec<(String, BTreeMap<String, Record>)>> {
+) -> Result<(Membership, BTreeMap<String, Record>)> {
+	if addresses.is_empty() {
+		return Ok((Membership::new(), BTreeMap::new()));
+	}
 	let rows = sqlx::query(
 		"SELECT c.hash,c.payload,m.addresses,m.ordinals
 		 FROM (
@@ -220,6 +229,7 @@ async fn chunk_records(
 	.bind(addresses)
 	.map(|row: sqlx::postgres::PgRow| {
 		let selected = || -> Result<_> {
+			let hash: String = row.get(0);
 			let decoded = decode(row.get::<&[u8], _>(1))?;
 			let addresses: Vec<String> = row.get(2);
 			let ordinals: Vec<i32> = row.get(3);
@@ -230,15 +240,23 @@ async fn chunk_records(
 					let record = decoded
 						.get(ordinal as usize)
 						.context("invalid baseline ordinal")?;
-					Ok((address, record.clone()))
+					Ok((address, (hash.clone(), ordinal), record.clone()))
 				})
-				.collect::<Result<BTreeMap<_, _>>>()
+				.collect::<Result<Vec<_>>>()
 		};
-		selected().map(|records| (row.get(0), records))
+		selected()
 	})
 	.fetch_all(db)
 	.await?;
-	rows.into_iter().collect()
+	let mut membership = Membership::new();
+	let mut records = BTreeMap::new();
+	for row in rows {
+		for (address, location, record) in row? {
+			membership.insert(address.clone(), location);
+			records.insert(address, record);
+		}
+	}
+	Ok((membership, records))
 }
 
 async fn write_membership(
@@ -257,13 +275,16 @@ async fn write_membership(
 	.await
 }
 
-/// At most 64 systems and 1 MiB of serialized input; one exceptional system may
-/// be at most 16 MiB. Complete admitted raw facts are retained in gzip chunks.
-pub async fn ingest_spansh_chunk(
-	db: &mut PgConnection,
-	systems: &[Value],
-	artifact: &str,
-) -> Result<IngestReport> {
+#[derive(Clone)]
+struct ChunkInput {
+	latest: String,
+	patches: Vec<Patch>,
+	admitted: BTreeMap<String, (usize, String)>,
+}
+
+fn chunk_input(systems: &[Value]) -> Result<ChunkInput> {
+	// Preparation fixes the tolerance boundary once, potentially a few seconds
+	// before writing. The writer and a stale-prefetch retry use that same time.
 	let latest = latest_observation_time(SystemTime::now().into());
 	ensure!(
 		!systems.is_empty() && systems.len() <= 64,
@@ -275,71 +296,183 @@ pub async fn ingest_spansh_chunk(
 		"baseline input chunk exceeds byte bound"
 	);
 	let mut sorted = BTreeMap::new();
-	for system in systems {
+	for (index, system) in systems.iter().enumerate() {
 		ensure!(
-			sorted.insert(id(&system["id64"])?, system).is_none(),
+			sorted.insert(id(&system["id64"])?, index).is_none(),
 			"duplicate system in chunk"
 		);
 	}
-	let mut tx = db.begin().await?;
-	// Baseline writers share a short transaction lock; EDDN overlays are independent.
-	// It also serializes chunk ref changes and maintenance with winner selection.
-	sqlx::query("SELECT pg_advisory_xact_lock(3671360037)")
-		.execute(&mut *tx)
-		.await?;
 	let mut patches = Vec::new();
-	let mut admitted = Vec::new();
-	for (address, system) in &sorted {
+	let mut admitted = BTreeMap::new();
+	for (address, index) in sorted {
+		let system = &systems[index];
 		// Project the actual observation, never stamp inherited old fields fresh.
 		patches.extend(spansh_patches(system)?);
 		let time = source_time(system)?;
 		if !beyond_tolerance(&time, &latest) {
-			admitted.push((address.as_str(), system, time));
+			admitted.insert(address, (index, time));
 		}
 	}
-	let addresses: Vec<_> = admitted.iter().map(|(address, _, _)| *address).collect();
-	let mut previous = BTreeMap::new();
-	let mut ref_deltas = BTreeMap::<String, i32>::new();
-	if !addresses.is_empty() {
-		for (chunk, records) in chunk_records(&mut tx, &addresses).await? {
-			ref_deltas.insert(chunk, -(records.len() as i32));
-			previous.extend(records);
-		}
-	}
+	Ok(ChunkInput {
+		latest,
+		patches,
+		admitted,
+	})
+}
+
+fn reconcile_chunk(
+	input: &ChunkInput,
+	systems: &[Value],
+	artifact: &str,
+	mut previous: BTreeMap<String, Record>,
+) -> Result<Option<EncodedChunk>> {
 	let mut records = Vec::new();
 	let mut changed = false;
-	for (address, system, time) in admitted {
+	for (address, (index, time)) in &input.admitted {
 		let old = previous.remove(address);
 		let mut merged = old.clone().unwrap_or_default();
 		reconcile(
 			&mut merged.system,
-			system,
+			&systems[*index],
 			&mut merged.stamps,
 			"",
-			&time,
+			time,
 			artifact,
-			&latest,
+			&input.latest,
 		)?;
 		changed |= old.as_ref() != Some(&merged);
 		records.push(merged);
 	}
-	let mut report = apply(&mut tx, "live", patches, artifact, &latest).await?;
-	if !changed {
+	if changed {
+		Ok(Some(encode(&records)?))
+	} else {
+		Ok(None)
+	}
+}
+
+/// A candidate baseline write computed against an unlocked membership snapshot.
+pub struct PreparedSpanshChunk {
+	systems: Arc<[Value]>,
+	artifact: String,
+	input: ChunkInput,
+	membership: Membership,
+	encoded: Option<EncodedChunk>,
+}
+
+/// Prepare on a separate connection outside the writer transaction.
+pub async fn prepare_spansh_chunk(
+	db: &mut PgConnection,
+	systems: Arc<[Value]>,
+	artifact: String,
+) -> Result<PreparedSpanshChunk> {
+	let input = chunk_input(&systems)?;
+	let addresses: Vec<_> = input.admitted.keys().map(String::as_str).collect();
+	let (membership, previous) = chunk_records(db, &addresses).await?;
+	let encoded = reconcile_chunk(&input, &systems, &artifact, previous)?;
+	Ok(PreparedSpanshChunk {
+		systems,
+		artifact,
+		input,
+		membership,
+		encoded,
+	})
+}
+
+/// At most 64 systems and 1 MiB of serialized input; one exceptional system may
+/// be at most 16 MiB. Complete admitted raw facts are retained in gzip chunks.
+pub async fn ingest_spansh_chunk(
+	db: &mut PgConnection,
+	systems: &[Value],
+	artifact: &str,
+) -> Result<IngestReport> {
+	let input = chunk_input(systems)?;
+	write_chunk(db, systems, artifact, input, None).await
+}
+
+/// Validate the prefetched snapshot under the baseline lock before using it.
+pub async fn ingest_prepared_spansh_chunk(
+	db: &mut PgConnection,
+	chunk: &PreparedSpanshChunk,
+) -> Result<IngestReport> {
+	write_chunk(
+		db,
+		&chunk.systems,
+		&chunk.artifact,
+		chunk.input.clone(),
+		Some(chunk),
+	)
+	.await
+}
+
+async fn write_chunk(
+	db: &mut PgConnection,
+	systems: &[Value],
+	artifact: &str,
+	input: ChunkInput,
+	prepared: Option<&PreparedSpanshChunk>,
+) -> Result<IngestReport> {
+	let mut tx = db.begin().await?;
+	// Serialize baseline membership and maintenance with winner selection.
+	// EDDN overlays are independent of the baseline lock.
+	sqlx::query("SELECT pg_advisory_xact_lock(3671360037)")
+		.execute(&mut *tx)
+		.await?;
+	let addresses: Vec<_> = input.admitted.keys().map(String::as_str).collect();
+	let valid = if let Some(chunk) = prepared {
+		let current: Vec<(String, String, i32)> = if addresses.is_empty() {
+			Vec::new()
+		} else {
+			sqlx::query_as(
+				"SELECT address,chunk,ordinal FROM edda_galaxy.baseline_system WHERE address=ANY($1)",
+			)
+			.bind(&addresses)
+			.fetch_all(&mut *tx)
+			.await?
+		};
+		current.len() == chunk.membership.len()
+			&& current.into_iter().all(|(address, hash, ordinal)| {
+				chunk
+					.membership
+					.get(&address)
+					.is_some_and(|(old_hash, old_ordinal)| {
+						*old_hash == hash && *old_ordinal == ordinal
+					})
+			})
+	} else {
+		false
+	};
+	let fallback;
+	let (membership, encoded) = if let Some(chunk) = prepared.filter(|_| valid) {
+		(&chunk.membership, chunk.encoded.as_ref())
+	} else {
+		// An overlapping earlier batch or maintenance can move records between
+		// prefetch and validation, including within the current writer group.
+		let (membership, previous) = chunk_records(&mut tx, &addresses).await?;
+		fallback = (
+			membership,
+			reconcile_chunk(&input, systems, artifact, previous)?,
+		);
+		(&fallback.0, fallback.1.as_ref())
+	};
+	let mut report = apply(&mut tx, "live", input.patches, artifact, &input.latest).await?;
+	let Some(encoded) = encoded else {
 		measure(Phase::Commit, tx.commit(), |_| 0).await?;
 		return Ok(report);
-	}
-	// A replay has no raw storage churn. Field times can change without data
-	// changing, so compare complete encoded records against the existing chunks.
-	let digest = measure(
+	};
+	let digest = &encoded.digest;
+	measure(
 		Phase::BaselineChunk,
-		store(&mut tx, &records),
-		|(_, rows)| *rows,
+		insert_chunk(&mut tx, encoded),
+		|rows| *rows,
 	)
-	.await?
-	.0;
+	.await?;
+	let mut ref_deltas = BTreeMap::<&str, i32>::new();
+	for (hash, _) in membership.values() {
+		*ref_deltas.entry(hash).or_default() -= 1;
+	}
 	measure(
 		Phase::BaselineSystem,
-		write_membership(&mut tx, &addresses, &digest),
+		write_membership(&mut tx, &addresses, digest),
 		PgQueryResult::rows_affected,
 	)
 	.await?;
@@ -372,7 +505,15 @@ pub async fn ingest_spansh_chunk(
 	measure(Phase::Commit, tx.commit(), |_| 0).await?;
 	Ok(report)
 }
-async fn store(db: &mut PgConnection, records: &[Record]) -> Result<(String, u64)> {
+struct EncodedChunk {
+	digest: String,
+	payload: Vec<u8>,
+	raw_bytes: i32,
+	raw_system_bytes: i32,
+	entries: i32,
+}
+
+fn encode(records: &[Record]) -> Result<EncodedChunk> {
 	let raw = serde_json::to_vec(&records.iter().map(pack).collect::<Vec<_>>())?;
 	ensure!(
 		raw.len() <= MAX_DECODED,
@@ -388,10 +529,26 @@ async fn store(db: &mut PgConnection, records: &[Record]) -> Result<(String, u64
 	let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
 	encoder.write_all(&raw)?;
 	let payload = encoder.finish()?;
-	let stored = sqlx::query("INSERT INTO edda_galaxy.baseline_chunk(hash,payload,raw_bytes,raw_system_bytes,entries) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
-		.bind(&digest).bind(payload).bind(i32::try_from(raw.len())?).bind(i32::try_from(raw_system_bytes)?).bind(records.len() as i32).execute(db).await?;
-	Ok((digest, stored.rows_affected()))
+	Ok(EncodedChunk {
+		digest,
+		payload,
+		raw_bytes: i32::try_from(raw.len())?,
+		raw_system_bytes: i32::try_from(raw_system_bytes)?,
+		entries: records.len() as i32,
+	})
 }
+
+async fn insert_chunk(db: &mut PgConnection, chunk: &EncodedChunk) -> Result<u64> {
+	let stored = sqlx::query("INSERT INTO edda_galaxy.baseline_chunk(hash,payload,raw_bytes,raw_system_bytes,entries) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
+		.bind(&chunk.digest).bind(&chunk.payload).bind(chunk.raw_bytes).bind(chunk.raw_system_bytes).bind(chunk.entries).execute(db).await?;
+	Ok(stored.rows_affected())
+}
+async fn store(db: &mut PgConnection, records: &[Record]) -> Result<(String, u64)> {
+	let chunk = encode(records)?;
+	let rows = insert_chunk(db, &chunk).await?;
+	Ok((chunk.digest, rows))
+}
+
 // Repack at most two partially superseded chunks per input. This also drains
 // fragmentation from earlier inputs; cold winners cannot pin stale raw systems
 // indefinitely. The baseline advisory lock covers these index/ref mutations.

@@ -14,6 +14,7 @@ fn args(root: &Path) -> Result<Args> {
 	fs::create_dir_all(&source)?;
 	Ok(Args {
 		database_url: "explicit-unused-synthetic".into(),
+		sync_root: None,
 		overall_root: vec![root.into()],
 		source_root: vec![source],
 		latest_root: vec![],
@@ -357,6 +358,24 @@ fn exact_formula_sparse_sql_delta_fixed_caps_and_bounded_serialization() -> Resu
 		calculate(&sparse, 1, 1, OVERALL_CEILING_BYTES, u64::MAX, "a", "b").is_err(),
 		"overall cap ignored"
 	);
+	let raised = StorageLimit {
+		ceiling_bytes: Some(300_000_000_000),
+		disk_floor: None,
+	};
+	let measured = calculate_with_context(
+		&sparse,
+		1,
+		1,
+		Reservations {
+			limit: &raised,
+			remaining_download: 240_000_000_000,
+			context_prepaid: Some(0),
+		},
+		u64::MAX,
+		"a",
+		"b",
+	)?;
+	assert_eq!(measured.audit["overall_cap"], 300_000_000_000u64);
 	ensure!(
 		calculate(&sparse, 1, 1, 0, MARGIN, "a", "b").is_err(),
 		"free margin/reserve ignored"

@@ -27,11 +27,16 @@ struct Inspector {
 	pool: Option<sqlx::PgPool>,
 }
 
+mod commander;
 mod database;
+mod galaxy;
+mod pwa;
 #[derive(Clone, Default)]
 pub(crate) struct Options {
 	pub trusted_devices: bool,
 	pub database: Option<String>,
+	pub database_host: Option<String>,
+	pub database_port: Option<u16>,
 	pub maintenance_user: Option<String>,
 }
 
@@ -65,34 +70,57 @@ pub(crate) fn router_with_options(
 	}
 	let streams = Router::new()
 		.route("/v1/dashboard/events", get(crate::routes::events))
+		.route(
+			"/v1/dashboard/events/ws",
+			get(crate::event_ws::dashboard_events),
+		)
+		.route(
+			"/v1/dashboard/announcements",
+			get(crate::announcements::sse),
+		)
+		.route(
+			"/v1/dashboard/announcements/ws",
+			get(crate::announcements::websocket),
+		)
 		.with_state(dashboard_app.clone());
+	let database_pool = database::pool(&options)?;
 	let mut private = Router::new()
 		.route("/v1/dashboard/eddn", get(eddn))
 		.with_state(Inspector {
 			app: dashboard_app.clone(),
-			root,
+			root: root.clone(),
 			pool,
 		})
 		.merge(streams)
+		.merge(commander::router(dashboard_app.clone()))
 		.merge(database::router(
 			dashboard_app.credentials.reader,
-			&options,
-		)?);
+			database_pool.clone(),
+		))
+		.merge(galaxy::router(dashboard_app, root, database_pool));
 	if let Some(header) = trusted_header {
 		private = private.layer(axum::middleware::from_fn_with_state(header, trusted_access));
 	}
 	let trusted = options.trusted_devices;
-	Ok(Router::new()
-		.route("/dashboard", get(page))
-		.route("/dashboard/", get(page))
-		.route("/dashboard/app.js", get(script))
-		.route("/dashboard/style.css", get(style))
+	Ok(shell_router()
 		.route(
 			"/dashboard/session",
 			get(move || async move { secured(Json(json!({"trusted_devices":trusted}))) }),
 		)
 		.merge(legacy)
 		.merge(private))
+}
+
+fn shell_router() -> Router {
+	Router::new()
+		.route("/dashboard", get(page))
+		.route("/dashboard/", get(page))
+		.route("/dashboard/app.js", get(script))
+		.route("/dashboard/voice.js", get(voice_script))
+		.route("/dashboard/commander.js", get(commander::script))
+		.route("/dashboard/galaxy.js", get(galaxy::script))
+		.route("/dashboard/style.css", get(style))
+		.merge(pwa::router())
 }
 
 async fn trusted_access(
@@ -105,19 +133,9 @@ async fn trusted_access(
 	let cross_site = headers
 		.get("sec-fetch-site")
 		.is_some_and(|v| v == "cross-site");
-	let wrong_origin = headers.get(header::ORIGIN).is_some_and(|origin| {
-		let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
-		let origin = origin.to_str().ok().and_then(|v| {
-			v.strip_prefix("https://")
-				.or_else(|| v.strip_prefix("http://"))
-		});
-		origin.is_none() || origin != host
-	});
+	let wrong_origin = headers.contains_key(header::ORIGIN) && !origin_matches_host(headers);
 	if cross_site || wrong_origin {
-		return secured((
-			StatusCode::FORBIDDEN,
-			Json(json!({"error":"dashboard_origin_refused"})),
-		));
+		return origin_refused();
 	}
 	if !request.headers().contains_key(header::AUTHORIZATION) {
 		request
@@ -127,13 +145,40 @@ async fn trusted_access(
 	next.run(request).await
 }
 
+pub(crate) fn origin_matches_host(headers: &HeaderMap) -> bool {
+	let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+	let origin = headers.get(header::ORIGIN).and_then(|v| {
+		let value = v.to_str().ok()?;
+		value
+			.strip_prefix("https://")
+			.or_else(|| value.strip_prefix("http://"))
+	});
+	origin.is_some() && origin == host
+}
+
+pub(crate) fn origin_refused() -> Response {
+	secured((
+		StatusCode::FORBIDDEN,
+		Json(json!({"error":"dashboard_origin_refused"})),
+	))
+}
+
+const CONTENT_SECURITY_POLICY: &str = concat!(
+	"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; ",
+	"img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; ",
+	"manifest-src 'self'; worker-src 'self'"
+);
+
 fn secured(body: impl IntoResponse) -> Response {
 	let mut response = body.into_response();
 	let headers = response.headers_mut();
 	headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
 	headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
 	headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
-	headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'".parse().unwrap());
+	headers.insert(
+		header::CONTENT_SECURITY_POLICY,
+		header::HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+	);
 	response
 }
 
@@ -144,6 +189,12 @@ async fn script() -> Response {
 	secured((
 		[(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
 		include_str!("dashboard/app.js"),
+	))
+}
+async fn voice_script() -> Response {
+	secured((
+		[(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+		include_str!("dashboard/voice.js"),
 	))
 }
 async fn style() -> Response {
@@ -493,4 +544,4 @@ fn read_batch(root: &Path, after: Option<u64>) -> anyhow::Result<Value> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

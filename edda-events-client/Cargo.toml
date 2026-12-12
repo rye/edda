@@ -8,12 +8,9 @@ publish.workspace = true
 edda-config = { path = "../edda-config" }
 anyhow.workspace = true
 clap.workspace = true
+edda-announcements = { path = "../edda-announcements" }
 edda-events = { path = "../edda-events" }
-edda-event-narration = { path = "../edda-event-narration" }
-edda-exploration-scoring = { path = "../edda-exploration-scoring" }
-edda-exploration = { path = "../edda-exploration" }
 edda-reader-client = { path = "../edda-reader-client" }
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true

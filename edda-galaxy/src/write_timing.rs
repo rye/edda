@@ -1,0 +1,108 @@
+//! Optional per-task write observer. Callers own collection and publication.
+use std::{
+	cell::RefCell,
+	future::Future,
+	time::{Duration, Instant},
+};
+
+pub type Observer = Box<dyn FnMut(Option<(Phase, Duration, u64, bool)>) + Send>;
+
+tokio::task_local! {
+	static OBSERVER: RefCell<Observer>;
+}
+
+#[derive(Clone, Copy)]
+pub enum Phase {
+	Decode,
+	Apply,
+	ChunkWrite,
+	EntityUpsert,
+	EntityLock,
+	EvidenceInsert,
+	EvidenceRefs,
+	EvidencePrune,
+	BaselineChunk,
+	BaselineSystem,
+	BaselineMaintenance,
+	Commit,
+	Checkpoint,
+}
+
+impl Phase {
+	pub const ALL: [Self; 13] = [
+		Self::Decode,
+		Self::Apply,
+		Self::ChunkWrite,
+		Self::EntityUpsert,
+		Self::EntityLock,
+		Self::EvidenceInsert,
+		Self::EvidenceRefs,
+		Self::EvidencePrune,
+		Self::BaselineChunk,
+		Self::BaselineSystem,
+		Self::BaselineMaintenance,
+		Self::Commit,
+		Self::Checkpoint,
+	];
+
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Decode => "decode",
+			Self::Apply => "apply",
+			Self::ChunkWrite => "chunk_write",
+			Self::EntityUpsert => "entity_upsert",
+			Self::EntityLock => "entity_lock",
+			Self::EvidenceInsert => "evidence_insert",
+			Self::EvidenceRefs => "evidence_refs",
+			Self::EvidencePrune => "evidence_prune",
+			Self::BaselineChunk => "baseline_chunk",
+			Self::BaselineSystem => "baseline_system",
+			Self::BaselineMaintenance => "baseline_maintenance",
+			Self::Commit => "commit",
+			Self::Checkpoint => "checkpoint",
+		}
+	}
+}
+
+pub async fn observe<F: Future>(observer: Observer, future: F) -> F::Output {
+	OBSERVER.scope(RefCell::new(observer), future).await
+}
+
+/// The blocking import parser drives the database futures on this same thread.
+pub fn observe_blocking<T>(observer: Observer, work: impl FnOnce() -> T) -> T {
+	OBSERVER.sync_scope(RefCell::new(observer), work)
+}
+
+pub fn tick() {
+	let _ = OBSERVER.try_with(|observer| observer.borrow_mut()(None));
+}
+
+pub fn record<T, E>(
+	phase: Phase,
+	start: Instant,
+	result: &Result<T, E>,
+	rows: impl FnOnce(&T) -> u64,
+) {
+	let _ = OBSERVER.try_with(|observer| {
+		observer.borrow_mut()(Some((
+			phase,
+			start.elapsed(),
+			result.as_ref().map_or(0, rows),
+			result.is_err(),
+		)));
+	});
+}
+
+pub async fn measure<T, E>(
+	phase: Phase,
+	future: impl Future<Output = Result<T, E>>,
+	rows: impl FnOnce(&T) -> u64,
+) -> Result<T, E> {
+	if OBSERVER.try_with(|_| ()).is_err() {
+		return future.await;
+	}
+	let start = Instant::now();
+	let result = future.await;
+	record(phase, start, &result, rows);
+	result
+}

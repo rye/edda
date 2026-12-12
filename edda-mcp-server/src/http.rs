@@ -834,6 +834,132 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn recent_events_tool_reads_bounded_pages_with_the_private_reader() -> Result<()> {
+		use axum::extract::Query;
+		use std::{collections::HashMap, sync::Mutex};
+
+		let cursor = u64::MAX - 4;
+		let next = u64::MAX - 1;
+		let mut page = json!({
+			"live_only_stream": true,
+			"ring": {"capacity_frames":256,"capacity_bytes":1048576,"retained":3,
+				"oldest_sequence":next-1,"latest_sequence":u64::MAX},
+			"next_after": next,
+			"has_more": true,
+			"gap": {"requested_after":cursor,"oldest_available":next-1},
+		});
+		let mut frames = Vec::new();
+		let mut compact = Vec::new();
+		for (id, sequence, kind, payload) in [
+			(
+				"message-id",
+				next - 1,
+				"ReceiveText",
+				json!({
+					"event":"ReceiveText","Message":"PRIVATE_CHAT","From":"PRIVATE_SENDER"
+				}),
+			),
+			(
+				"friend-id",
+				next,
+				"Friends",
+				json!({
+					"event":"Friends","Name":"PRIVATE_FRIEND","Status":"Online"
+				}),
+			),
+		] {
+			let mut summary = json!({
+				"id":id,"sequence":sequence,"kind":kind,"observed_at":"2026-12-11T12:00:00Z",
+				"received_at_unix":u64::MAX,"system_address":u64::MAX.to_string(),
+			});
+			let mut event = summary.clone();
+			event["payload"] = payload;
+			event["replay"] = json!(false);
+			frames.push(json!({"type":"event","event":event}));
+			summary["summary"] = json!(format!("Journal event {kind} received."));
+			compact.push(summary);
+		}
+		let mut expected = page.clone();
+		expected["frames"] = json!(compact);
+		page["frames"] = json!(frames);
+		page["unrecognized"] = json!("PRIVATE_UNRECOGNIZED");
+
+		let seen = Arc::new(Mutex::new(Vec::new()));
+		let seen_upstream = seen.clone();
+		let upstream = Router::new().route(
+			"/v1/commander/events/recent",
+			axum::routing::get(
+				move |headers: HeaderMap, Query(query): Query<HashMap<String, String>>| {
+					let seen = seen_upstream.clone();
+					let page = page.clone();
+					async move {
+						assert_eq!(headers[header::AUTHORIZATION], format!("Bearer {READER}"));
+						seen.lock().unwrap().push(query);
+						axum::Json(page)
+					}
+				},
+			),
+		);
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+		let base = format!("http://{}", listener.local_addr()?);
+		let task = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+		let root = Owned::new();
+		let config =
+			Config::load(&options(root.token(), "127.0.0.1:9876".parse()?), READER)?.unwrap();
+		let app = router(bridge(&base), config);
+		let call = |arguments| {
+			let app = app.clone();
+			async move {
+				let body = json!({
+					"jsonrpc":"2.0","id":1,"method":"tools/call",
+					"params":{"name":"recent_commander_events","arguments":arguments}
+				});
+				let response = app.oneshot(request(&body.to_string())).await?;
+				ensure!(response.status() == StatusCode::OK);
+				Ok::<Value, anyhow::Error>(serde_json::from_slice(
+					&axum::body::to_bytes(response.into_body(), MAX_RESPONSE).await?,
+				)?)
+			}
+		};
+		for arguments in [
+			json!({"after":cursor.to_string(),"types":["ReceiveText","Friends"],"limit":2}),
+			json!({"after":cursor}),
+			json!({}),
+		] {
+			let response = call(arguments).await?;
+			assert_ne!(response["result"]["isError"], true, "{response}");
+			let text = response["result"]["content"][0]["text"]
+				.as_str()
+				.context("tool result missing")?;
+			assert_eq!(serde_json::from_str::<Value>(text)?, expected);
+		}
+		for invalid in [
+			json!({"after":"+1"}),
+			json!({"after":"18446744073709551616"}),
+			json!({"limit":101}),
+			json!({"types":["Scan,Docked"]}),
+			json!({"unknown":true}),
+		] {
+			let response = call(invalid).await?;
+			assert!(response["result"]["isError"] == true || response["error"].is_object());
+		}
+		assert_eq!(
+			*seen.lock().unwrap(),
+			[
+				HashMap::from([
+					("after".into(), cursor.to_string()),
+					("types".into(), "ReceiveText,Friends".into()),
+					("limit".into(), "2".into()),
+				]),
+				HashMap::from([("after".into(), cursor.to_string())]),
+				HashMap::new(),
+			]
+		);
+		task.abort();
+		Ok(())
+	}
+
+	#[tokio::test]
 	async fn stateless_sdk_auth_origin_host_and_input_bounds_are_enforced_before_dispatch()
 	-> Result<()> {
 		let root = Owned::new();
@@ -851,10 +977,12 @@ mod tests {
 			&axum::body::to_bytes(response.into_body(), MAX_RESPONSE).await?,
 		)?;
 		ensure!(
-			value["result"]["tools"]
-				.as_array()
-				.is_some_and(|rows| rows.iter().any(|r| r["name"] == "get_commander_context")),
-			"official SDK did not list tools"
+			value["result"]["tools"].as_array().is_some_and(|rows| {
+				rows.len() == 14
+					&& rows.iter().any(|r| r["name"] == "get_commander_context")
+					&& rows.iter().any(|r| r["name"] == "recent_commander_events")
+			}),
+			"official SDK tool inventory differs from the expected contract"
 		);
 		for (name, value, code) in [
 			("authorization", "Bearer invalid", StatusCode::UNAUTHORIZED),

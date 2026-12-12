@@ -137,8 +137,11 @@
 			const utterance = new SpeechSynthesisUtterance(text);
 			utterance.rate = rate;
 			utterance.onend = done;
-			utterance.onerror = () => {
-				status.textContent = "Speech unavailable. Try Test voice.";
+			utterance.onerror = event => {
+				// Cancellation after a retraction or reconnect is not a speech failure.
+				if (event.error !== "interrupted" && event.error !== "canceled") {
+					status.textContent = "Speech unavailable. Try Test voice.";
+				}
 				done();
 			};
 			synth.speak(utterance);
@@ -191,6 +194,11 @@
 					const response = await request(endpoint, session, {}, signal);
 					if (!response.headers.get("content-type")?.includes("text/event-stream")) throw new Error("Expected an announcement stream");
 					await consumeSSE(response.body, signal, onMessage, "announcement");
+				}
+				// A stream that ends cleanly still waits before reconnecting.
+				if (!signal.aborted) {
+					status.textContent = "Reconnecting voice";
+					await sleep(1000, signal);
 				}
 			} catch {
 				if (signal.aborted) break;

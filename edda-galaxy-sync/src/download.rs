@@ -342,7 +342,10 @@ fn hash_file_with_check(
 	let mut count = 0;
 	loop {
 		check()?;
-		let read = file.read(&mut buf)?;
+		let read = match file.read(&mut buf) {
+			Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+			result => result?,
+		};
 		if read == 0 {
 			break;
 		}
@@ -606,6 +609,19 @@ mod tests {
 	}
 
 	#[cfg(unix)]
+	#[test]
+	fn interrupted_rehash_does_not_publish_receipt() -> Result<()> {
+		let (root, a, path) = legacy_fixture()?;
+		let result = verified_with_check(root.path(), &a, false, || {
+			Err(crate::ImportInterrupted.into())
+		});
+		assert!(result.as_ref().is_err_and(crate::import_interrupted));
+		assert!(!path.with_extension("verified.json").exists());
+		verified(root.path(), &a, false)?;
+		assert!(path.with_extension("verified.json").exists());
+		Ok(())
+	}
+
 	#[test]
 	fn unchanged_sparse_fixture_takes_metadata_only_path() -> Result<()> {
 		let (root, mut a, old_path) = legacy_fixture()?;

@@ -638,7 +638,9 @@ async fn import_artifact(
 	let candidate = a.clone();
 	let hash_stop = Arc::clone(&stop);
 	let artifact = tokio::task::spawn_blocking(move || {
-		download::verified_with_check(&artifact_root, &candidate, false, || check_import_interrupt(&hash_stop))
+		download::verified_with_check(&artifact_root, &candidate, false, || {
+			check_import_interrupt(&hash_stop)
+		})
 	})
 	.await??;
 	check_import_interrupt(&stop)?;

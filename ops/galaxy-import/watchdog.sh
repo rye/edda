@@ -9,9 +9,12 @@ LOG=$RUN_ROOT/watchdog.log
 PSQL=${PSQL:-psql}
 interval=${WATCHDOG_INTERVAL_SECONDS:-300}
 require_uint "$interval" WATCHDOG_INTERVAL_SECONDS
-# Round up to a whole KiB for df -k.
-minimum_kib=$(awk -v bytes="$DISK_RESERVE_BYTES" 'BEGIN {n=bytes/1024; printf "%.0f\n", int(n)+(n>int(n))}')
 probe_file=$(mktemp "$RUN_ROOT/.watchdog-probe.XXXXXX") || probe_file=
+identity=edda-galaxy-sync
+if [ "${1:-}" = --maintain ]; then
+	require_role maintain
+	identity="edda-galaxy-sync --root $ROOT"
+fi
 active=
 cleanup() {
 	if [ -n "$active" ]; then
@@ -29,20 +32,20 @@ active=$!
 wait "$active"
 active=
 
-while live_pid "$RUN_ROOT/import.pid" edda-galaxy-sync; do
+while live_pid "$RUN_ROOT/import.pid" "$identity"; do
 	import_pid=$pid
-	available=$(df -Pk "$DATA_VOLUME" | awk 'NR==2 {print $4}') || available=
-	case "$available" in
-		''|*[!0-9]*) ;;
-		*)
-			if [ "$available" -lt "$minimum_kib" ] &&
-				live_pid "$RUN_ROOT/import.pid" edda-galaxy-sync && [ "$pid" = "$import_pid" ]; then
-				kill -TERM "$pid" 2>/dev/null || :
-				printf 'STOP: free space below %s KiB; SIGTERM %s\n' "$minimum_kib" "$pid" >> "$LOG" || :
-				exit 0
-			fi
-			;;
-	esac
+	floor_status=0
+	disk_floor "$DATA_VOLUME" || floor_status=$?
+	if [ "$floor_status" -eq 1 ] &&
+		live_pid "$RUN_ROOT/import.pid" "$identity" && [ "$pid" = "$import_pid" ]; then
+		if [ "${1:-}" = --maintain ]; then
+			touch "$RUN_ROOT/disk-floor.stop" || :
+		fi
+		printf 'STOP: free space below %s KiB; SIGTERM %s\n' "$minimum_kib" "$pid" >> "$LOG" || :
+		kill -TERM "$pid" 2>/dev/null || :
+		exit 0
+	fi
+	[ "$floor_status" -ne 2 ] || available=
 
 	db=
 	if [ -n "$probe_file" ]; then

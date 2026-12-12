@@ -5,6 +5,12 @@ set -eu
 : "${PGPASS_PORT:?Set PGPASS_PORT}"
 : "${PGPASS_DATABASE:?Set PGPASS_DATABASE}"
 : "${PGPASS_USER:?Set PGPASS_USER}"
+runner_name=run-import.sh
+case "${1:-}" in
+	--maintain) runner_name=run-maintain.sh;;
+	'') ;;
+	*) echo "Usage: start-remote.sh [--maintain]" >&2; exit 1;;
+esac
 case "$RUN_ROOT" in /*) ;; *) echo "RUN_ROOT must be absolute" >&2; exit 1;; esac
 
 quote() {
@@ -17,6 +23,13 @@ remote='
 	set -eu
 	umask 077
 	run_root=$1
+	runner_name=$4
+	runner_identity=$runner_name
+	identity_match=
+	if [ "$runner_name" = run-maintain.sh ]; then
+		runner_identity="$runner_name $run_root"
+		identity_match=suffix
+	fi
 	clone=${2:-"$HOME/edda"}
 	EDDA_IMPORT_ENV=${3:-"$HOME/.config/edda/galaxy-import.env"}
 	export EDDA_IMPORT_ENV
@@ -31,27 +44,46 @@ remote='
 		. "$clone/ops/galaxy-import/common.sh"
 	fi
 	load_env
+	if [ "$runner_name" = run-maintain.sh ]; then
+		require_role maintain
+	else
+		require_role import
+	fi
 	[ "$RUN_ROOT" = "$run_root" ] || die "Remote RUN_ROOT does not match workstation RUN_ROOT"
 	[ ! -d "$RUN_ROOT/.deploy-lock" ] || die "A deploy is in progress"
-	live_pid "$RUN_ROOT/run.pid" run-import.sh && die "An import is already running (PID $pid)"
+	live_pid "$RUN_ROOT/run.pid" "$runner_identity" "$identity_match" && die "Runner is already running (PID $pid)"
 	if [ -n "${REQUIRE_IDLE_PID_FILE:-}" ] && live_pid "$REQUIRE_IDLE_PID_FILE" run-import.sh; then
 		die "Prerequisite importer is still running (PID $pid)"
 	fi
-	runner=$BIN_DIR/run-import.sh
-	[ -x "$runner" ] || runner=$clone/ops/galaxy-import/run-import.sh
+	runner=$BIN_DIR/$runner_name
+	[ -x "$runner" ] || runner=$clone/ops/galaxy-import/$runner_name
 	launch_log=$RUN_ROOT/launch.log
 	touch "$launch_log"
 	first_line=$(wc -l < "$launch_log")
-	nohup "$runner" </dev/null >> "$launch_log" 2>&1 &
+	set --
+	if [ "$runner_name" = run-maintain.sh ]; then
+		set -- "$RUN_ROOT"
+	fi
+	nohup "$runner" "$@" </dev/null >> "$launch_log" 2>&1 &
 	launched=$!
-	for attempt in 1 2 3 4 5; do
-		if live_pid "$RUN_ROOT/run.pid" run-import.sh && [ "$pid" = "$launched" ]; then
-			printf "Started importer PID %s. See %s/run.log.\n" "$pid" "$RUN_ROOT"
+	attempt=0
+	while [ "$attempt" -lt 30 ]; do
+		attempt=$((attempt + 1))
+		if live_pid "$RUN_ROOT/run.pid" "$runner_identity" "$identity_match" && [ "$pid" = "$launched" ]; then
+			if [ "$runner_name" = run-maintain.sh ]; then
+				if ! live_pid "$RUN_ROOT/import.pid" "edda-galaxy-sync --root $ROOT"; then
+					sleep 1
+					continue
+				fi
+				sleep 1
+				kill -0 "$launched" 2>/dev/null || break
+			fi
+			printf "Started runner PID %s. See %s/run.log.\n" "$launched" "$RUN_ROOT"
 			exit 0
 		fi
 		if ! kill -0 "$launched" 2>/dev/null; then
-			if wait "$launched"; then
-				printf "Importer completed during startup. See %s/run.log.\n" "$RUN_ROOT"
+			if wait "$launched" && [ "$runner_name" = run-import.sh ]; then
+				printf "Runner completed during startup. See %s/run.log.\n" "$RUN_ROOT"
 				exit 0
 			fi
 			break
@@ -59,6 +91,9 @@ remote='
 		sleep 1
 	done
 	tail -n "+$((first_line + 1))" "$launch_log" >&2
+	if [ "$runner_name" = run-maintain.sh ]; then
+		die "Could not confirm maintenance startup. See $launch_log and $RUN_ROOT/run.log"
+	fi
 	die "Could not confirm importer startup. See $launch_log and $RUN_ROOT/run.log"
 '
 # Match the first applicable .pgpass entry, including escaped colons and backslashes.
@@ -85,4 +120,4 @@ awk '
 		if (i == 5) {print field[5]; exit}
 	}
 ' "$HOME/.pgpass" |
-	ssh -T -o BatchMode=yes -- "$EDDA_IMPORT_HOST" "sh -c $(quote "$remote") sh $(quote "$RUN_ROOT") $(quote "${EDDA_IMPORT_CLONE:-}") $(quote "${EDDA_IMPORT_REMOTE_ENV:-}")"
+	ssh -T -o BatchMode=yes -- "$EDDA_IMPORT_HOST" "sh -c $(quote "$remote") sh $(quote "$RUN_ROOT") $(quote "${EDDA_IMPORT_CLONE:-}") $(quote "${EDDA_IMPORT_REMOTE_ENV:-}") $(quote "$runner_name")"

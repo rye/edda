@@ -23,6 +23,7 @@ export DATABASE_URL='postgresql:///fixture?host=/tmp&port=5432&user=fixture'
 mkdir -p "$HOME" "$tmp/stubs" "$RUN_ROOT/bin" "$RUN_ROOT/root/imports"
 export PATH="$tmp/stubs:$PATH"
 cat > "$EDDA_IMPORT_ENV" <<'ENV'
+EDDA_ROLE=import
 DATA_VOLUME="$RUN_ROOT/.."
 DISK_RESERVE_BYTES=1025
 SOURCE_DUMP="$RUN_ROOT/dump with spaces.json.gz"
@@ -34,10 +35,27 @@ cat > "$RUN_ROOT/bin/edda-galaxy-sync" <<'STUB'
 #!/bin/sh
 set -eu
 [ -n "$DATABASE_URL" ]
+if [ "$*" = "maintain --help" ]; then
+	[ -n "${OLD_BINARY:-}" ] || echo '  --bootstrap <MODE>'
+	exit 0
+fi
 printf 'sync' >> "$CALLS"
 printf ' <%s>' "$@" >> "$CALLS"
 printf '\n' >> "$CALLS"
 case " $* " in
+	*' migrate '*)
+		if [ -n "${CHECK_DB:-}" ] && [ ! -f "$RUN_ROOT/db-back" ]; then
+			[ -z "${LONG_RUN:-}" ] || printf '1600\n' > "$RUN_ROOT/clock"
+			exit 20
+		fi
+		;;
+	*' maintain '*)
+		[ -z "${FAIL_MAINTAIN:-}" ] || exit 2
+		if [ -n "${HOLD_MAINTAIN:-}" ]; then
+			trap 'exit 143' TERM
+			while :; do sleep 1; done
+		fi
+		;;
 	*' import '*)
 		if [ -n "${HOLD_IMPORT:-}" ]; then
 			trap 'exit 143' TERM
@@ -72,6 +90,10 @@ STUB
 cat > "$tmp/stubs/git" <<'STUB'
 #!/bin/sh
 set -eu
+if [ "$*" = "rev-parse --git-common-dir" ]; then
+	printf '%s\n' "$GIT_COMMON_FIXTURE"
+	exit 0
+fi
 case "$1 ${2:-}" in
 	"worktree add") printf 'git worktree add --detach %s\n' "$5" >> "$CALLS";;
 	"worktree remove") echo 'git worktree remove --force' >> "$CALLS";;
@@ -121,6 +143,31 @@ if IFS= read -r incoming; then
 else
 	sh -c "$command" </dev/null
 fi
+STUB
+cat > "$tmp/stubs/id" <<'STUB'
+#!/bin/sh
+[ "$1" = -u ] || exit 1
+echo "${TEST_UID:-501}"
+STUB
+export GIT_COMMON_FIXTURE="$tmp/git-common"
+mkdir "$GIT_COMMON_FIXTURE"
+cat > "$tmp/stubs/date" <<'STUB'
+#!/bin/sh
+if [ "$*" = +%s ] && [ -n "${LONG_RUN:-}" ]; then
+	cat "$RUN_ROOT/clock"
+else
+	exec /bin/date "$@"
+fi
+STUB
+cat > "$tmp/stubs/sleep" <<'STUB'
+#!/bin/sh
+case "${STUB_BACKOFF:-}:$*" in
+	1:60|1:120|1:240|1:480|1:960|1:1920|1:3600)
+		printf '%s\n' "$1" >> "$RUN_ROOT/delays"
+		[ -z "${HOLD_BACKOFF:-}" ] || exec /bin/sleep "$1"
+		;;
+	*) exec /bin/sleep "$@";;
+esac
 STUB
 chmod +x "$RUN_ROOT/bin/"* "$tmp/stubs/"*
 
@@ -296,6 +343,134 @@ if [ "$rc" -ne 143 ]; then
 	exit 1
 fi
 
+# Maintenance uses a separate state directory and a metadata-only budget anchor.
+import_env=$EDDA_IMPORT_ENV
+export EDDA_IMPORT_ENV="$tmp/maintain.env"
+sed 's/^EDDA_ROLE=import$/EDDA_ROLE=maintain/' "$import_env" > "$EDDA_IMPORT_ENV"
+export EDDA_IMPORT_REMOTE_ENV="$EDDA_IMPORT_ENV"
+export RUN_ROOT="$fixture/maintenance" STUB_BACKOFF=1
+mkdir -p "$RUN_ROOT/bin" "$RUN_ROOT/root"
+cp "$fixture/run/bin/edda-galaxy-sync" "$RUN_ROOT/bin/"
+touch "$RUN_ROOT/baseline-manifest.json"
+refuses 'Cannot read' env EDDA_IMPORT_ENV="$tmp/missing" "$SCRIPTS/run-maintain.sh"
+refuses 'Remote import environment is missing' env EDDA_IMPORT_REMOTE_ENV="$tmp/missing" "$SCRIPTS/start-remote-maintain.sh"
+mkdir "$RUN_ROOT/.deploy-lock"
+refuses 'deploy is in progress' "$SCRIPTS/run-maintain.sh"
+refuses 'deploy is in progress' "$SCRIPTS/start-remote-maintain.sh"
+rmdir "$RUN_ROOT/.deploy-lock"
+: > "$CALLS"
+refuses 'Refusing to run as root' env TEST_UID=0 "$SCRIPTS/run-maintain.sh"
+refuses 'Refusing to run as root' env TEST_UID=0 "$SCRIPTS/deploy.sh"
+refuses 'Set EDDA_ROLE=maintain' env EDDA_IMPORT_ENV="$import_env" "$SCRIPTS/run-maintain.sh"
+refuses 'Set EDDA_ROLE=import' "$SCRIPTS/run-import.sh"
+refuses 'requires a binary supporting maintain --bootstrap' env OLD_BINARY=1 MAINTAIN_BOOTSTRAP=month "$SCRIPTS/run-maintain.sh"
+refuses 'Could not confirm maintenance startup' env OLD_BINARY=1 MAINTAIN_BOOTSTRAP=month "$SCRIPTS/start-remote-maintain.sh"
+[ ! -s "$CALLS" ]
+[ ! -e "$RUN_ROOT/run.pid" ]
+AVAILABLE=1 "$SCRIPTS/run-maintain.sh" 2> "$tmp/floor"
+grep -q 'Disk reserve breached' "$tmp/floor"
+[ -f "$RUN_ROOT/disk-floor.stop" ]
+"$SCRIPTS/run-maintain.sh" 2> "$tmp/floor"
+grep -q 'Disk-floor stop is active' "$tmp/floor"
+[ ! -s "$CALLS" ]
+rm "$RUN_ROOT/disk-floor.stop"
+refuses 'Could not confirm maintenance startup' env FAIL_MAINTAIN=1 "$SCRIPTS/start-remote-maintain.sh"
+: > "$CALLS"
+MAINTAIN_BOOTSTRAP=month MAINTAIN_INTERVAL_SECONDS=3600 "$SCRIPTS/run-maintain.sh"
+root=$RUN_ROOT/root
+cat > "$tmp/maintain-expected" <<EXPECTED
+sync <--root> <$root> <init>
+sync <--root> <$root> <migrate>
+sync <--root> <$root> <configure-scope> <--all>
+sync <--root> <$root> <--database-volume> <$RUN_ROOT/..> <--disk-reserve-bytes> <1025> <configure-budget> <--manifest> <$RUN_ROOT/baseline-manifest.json> <--disk-floor-only>
+sync <--root> <$root> <--database-volume> <$RUN_ROOT/..> <--disk-reserve-bytes> <1025> <maintain> <--reserve-bytes> <1025> <--interval-seconds> <3600> <--bootstrap> <month>
+EXPECTED
+diff -u "$tmp/maintain-expected" "$CALLS"
+
+HOLD_MAINTAIN=1 "$SCRIPTS/run-maintain.sh" "$RUN_ROOT" &
+runner=$!
+children=$runner
+await_file "$RUN_ROOT/import.pid"
+IFS= read -r maintainer < "$RUN_ROOT/import.pid"
+refuses 'already running' "$SCRIPTS/run-maintain.sh"
+refuses 'already running' "$SCRIPTS/start-remote-maintain.sh"
+refuses 'is running' "$SCRIPTS/deploy.sh"
+mkdir "$fixture/other"
+printf '%s\n' "$runner" > "$fixture/other/run.pid"
+RUN_ROOT="$fixture/other" "$SCRIPTS/stop-maintain.sh" | grep -q 'No maintenance runner'
+kill -0 "$runner"
+"$SCRIPTS/stop-maintain.sh"
+rc=0
+wait "$runner" || rc=$?
+children=
+[ "$rc" -eq 143 ]
+if kill -0 "$maintainer" 2>/dev/null; then
+	echo "Maintenance process survived runner stop" >&2
+	exit 1
+fi
+[ ! -e "$RUN_ROOT/run.pid" ]
+[ ! -e "$RUN_ROOT/import.pid" ]
+HOLD_MAINTAIN=1 WATCHDOG_INTERVAL_SECONDS=1 "$SCRIPTS/run-maintain.sh" &
+runner=$!
+children=$runner
+await_file "$RUN_ROOT/import.pid"
+echo 1 > "$RUN_ROOT/available"
+wait "$runner"
+children=
+[ -f "$RUN_ROOT/disk-floor.stop" ]
+grep -q 'STOP: free space below 2 KiB' "$RUN_ROOT/watchdog.log"
+rm "$RUN_ROOT/disk-floor.stop" "$RUN_ROOT/available"
+HOLD_MAINTAIN=1 "$SCRIPTS/start-remote-maintain.sh"
+"$SCRIPTS/stop-maintain.sh"
+# Early failures keep retrying through the cap, and startup recovers when DB returns.
+: > "$RUN_ROOT/restart.count"
+: > "$RUN_ROOT/delays"
+for _ in 1 2 3 4 5 6 7 8; do
+	rc=0
+	CHECK_DB=1 "$SCRIPTS/run-maintain.sh" || rc=$?
+	[ "$rc" -eq 20 ]
+done
+printf '%s\n' 60 120 240 480 960 1920 3600 > "$tmp/expected-delays"
+diff -u "$tmp/expected-delays" "$RUN_ROOT/delays"
+: > "$RUN_ROOT/delays"
+HOLD_BACKOFF=1 CHECK_DB=1 "$SCRIPTS/run-maintain.sh" &
+runner=$!
+children=$runner
+await_file "$RUN_ROOT/delays"
+[ ! -e "$RUN_ROOT/run.pid" ]
+[ ! -d "$RUN_ROOT/.bin-transition" ]
+kill -TERM "$runner"
+rc=0
+wait "$runner" || rc=$?
+children=
+[ "$rc" -eq 143 ]
+touch "$RUN_ROOT/db-back"
+CHECK_DB=1 "$SCRIPTS/run-maintain.sh"
+[ ! -e "$RUN_ROOT/restart.count" ]
+rm "$RUN_ROOT/db-back"
+
+# A long failed run clears the previous short-failure streak.
+printf '3\n' > "$RUN_ROOT/restart.count"
+printf '1000\n' > "$RUN_ROOT/clock"
+rc=0
+LONG_RUN=1 CHECK_DB=1 "$SCRIPTS/run-maintain.sh" || rc=$?
+[ "$rc" -eq 20 ]
+[ ! -e "$RUN_ROOT/restart.count" ]
+: > "$RUN_ROOT/delays"
+rc=0
+CHECK_DB=1 "$SCRIPTS/run-maintain.sh" || rc=$?
+[ "$rc" -eq 20 ]
+[ ! -s "$RUN_ROOT/delays" ]
+[ "$(cat "$RUN_ROOT/restart.count")" -eq 1 ]
+
+export RUN_ROOT="$fixture/run" EDDA_IMPORT_ENV="$import_env" EDDA_IMPORT_REMOTE_ENV="$import_env"
+mkdir -p "$CARGO_TARGET_DIR/.galaxy-deploy-lock"
+refuses "$CARGO_TARGET_DIR/.galaxy-deploy-lock" "$SCRIPTS/deploy.sh"
+rmdir "$CARGO_TARGET_DIR/.galaxy-deploy-lock"
+mkdir "$GIT_COMMON_FIXTURE/galaxy-deploy.lock"
+refuses "$GIT_COMMON_FIXTURE/galaxy-deploy.lock" "$SCRIPTS/deploy.sh"
+rmdir "$GIT_COMMON_FIXTURE/galaxy-deploy.lock"
+
 : > "$CALLS"
 if COMMIT=aaaaaaaaaaaaaaaa FAIL_BUILD=1 "$SCRIPTS/deploy.sh"; then
 	echo 'Expected build failure' >&2
@@ -324,6 +499,8 @@ diff -u "$tmp/deploy-expected" "$CALLS"
 [ "$(cat "$RUN_ROOT/bin/DEPLOYED")" = aaaaaaaaaaaaaaaa ]
 [ -x "$RUN_ROOT/bin-unknown/edda-galaxy-sync" ]
 [ -x "$RUN_ROOT/bin/run-import.sh" ]
+[ -x "$RUN_ROOT/bin/run-maintain.sh" ]
+[ -x "$RUN_ROOT/bin/stop-maintain.sh" ]
 [ -r "$RUN_ROOT/bin/common.sh" ]
 refuses 'to use the deployed scripts' "$SCRIPTS/run-import.sh"
 COMMIT=bbbbbbbbbbbbbbbb "$SCRIPTS/deploy.sh" --allow-running refs/heads/release > "$tmp/deploy"

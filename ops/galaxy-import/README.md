@@ -8,6 +8,8 @@
 2. Copy `galaxy-import.env.example` to
    `$HOME/.config/edda/galaxy-import.env` and customize it. Export
    `EDDA_IMPORT_ENV` to use a different absolute path outside the clone.
+   Set `EDDA_ROLE=import` in existing import environments before using
+   the updated scripts. Run the host scripts as the unprivileged operator.
    Keep credentials out of this file and out of `DATABASE_URL`. Direct runs
    inherit an exported `PGPASSWORD` or use the host account's `~/.pgpass`.
 3. Create `RUN_ROOT` and put the import's `baseline-manifest.json` there.
@@ -82,3 +84,78 @@ during the final swap can leave the clone ahead of `bin/DEPLOYED`. If an abrupt 
 deploy have exited before removing the stale lock. If the swap was interrupted
 and `bin/` is missing, restore the previous fallback directory to `bin/`
 before resuming.
+
+## Continuous maintenance
+
+1. Copy `galaxy-maintain.env.example` to
+   `$HOME/.config/edda/galaxy-maintain.env` and export `EDDA_IMPORT_ENV` with
+   that absolute path for all host commands, including deploy and stop.
+   Set `EDDA_ROLE=maintain` and create a dedicated `RUN_ROOT` with its own
+   `root/` and `bin/`. Use a separate clone and Cargo target directory for
+   parallel maintenance and import deployments. Deploys from a shared Git
+   checkout are serialized by a lock in the Git common directory. Use the
+   same database volume and free-space reserve as the full importer.
+2. Copy a genuine pinned compressed full-dump manifest to
+   `RUN_ROOT/baseline-manifest.json`. The budget CLI requires this metadata
+   even in disk-floor-only mode. Copy the full import's manifest or obtain
+   one using the CLI's metadata-only `inspect` command. The runner uses this
+   manifest only as a budget anchor.
+3. Deploy with `ops/galaxy-import/deploy.sh` using the maintenance environment.
+   For a fresh root, deploy a build with the month bootstrap support from
+   #134. Set `MAINTAIN_BOOTSTRAP=month` once you accept the historical gap
+   before the month snapshot, then start the runner. This bootstrap provides
+   partial published coverage. Keep the root and its coverage history across
+   upgrades. Leave the bootstrap variable unset for a build without the flag.
+4. Run `"$RUN_ROOT/bin/run-maintain.sh"` as the host account. For an SSH
+   launch, use the same workstation settings as the full importer, with
+   the maintenance `RUN_ROOT` and `EDDA_IMPORT_REMOTE_ENV` set to the absolute
+   maintenance environment path on the host. Invoke
+   `ops/galaxy-import/start-remote-maintain.sh`. The workstation password
+   travels through SSH stdin.
+
+The runner initializes scope (galaxy-wide by default, or set `SCOPE_ARGS`),
+migrates, and configures the disk-floor budget before entering the maintenance
+loop. It passes the same reserve to the download guard and uses the shared disk
+watchdog to terminate the maintenance process if the database volume falls below
+the reserve. The watchdog logs to `watchdog.log`. The loop checks for month,
+week, and daily updates every six hours by default. Read
+`RUN_ROOT/root/maintenance.json` for the latest cycle result and timestamp.
+Check `run.log` for previous cycles and startup steps, and `launch.log` for
+errors launching the runner. An SSH launch waits up to 30 seconds for the
+maintenance process to appear. If startup takes longer, check the logs and PID
+before retrying.
+
+The runner checks the database volume before any startup step. A low-space
+check or watchdog stop creates `RUN_ROOT/disk-floor.stop` and exits cleanly.
+Restore free space above the reserve, remove that marker, and start the runner
+again. For launchd, use `sudo launchctl kickstart system/org.example.edda.galaxy-maintain`
+if the job is still loaded.
+
+After a short failed run, the runner waits 60 seconds before the next startup.
+The delay doubles for successive short runs up to one hour. The runner logs
+each wait in `run.log`. A run that lasts at least ten minutes resets the delay.
+An SSH launch may time out while the runner is waiting.
+
+Use `"$RUN_ROOT/bin/stop-maintain.sh"` before upgrading, then run `deploy.sh`
+with the maintenance environment and restart using the same root. The full
+import can have its own deployment and state on the same host. Schedule the
+two writers separately when they target the same database. Their root-local
+locks allow both processes to run concurrently and their shared disk reserve
+does not coordinate writes or allocate capacity between them.
+
+### macOS boot service
+
+For reboot persistence, customize `galaxy-maintain.plist.example` and install
+it as a system LaunchDaemon in `/Library/LaunchDaemons` with root ownership
+and mode 644. Set the service account, its home, the maintenance paths and the
+client tool search path. Give that account a mode-600 `~/.pgpass` matching the
+password-free URL. This stores a reusable password on the host so launchd can
+reconnect after reboot without workstation access. Restrict access to that
+account and its backups.
+
+After deployment, load the customized plist with
+`sudo launchctl bootstrap system /Library/LaunchDaemons/org.example.edda.galaxy-maintain.plist`.
+Before a planned stop or upgrade, use
+`sudo launchctl bootout system/org.example.edda.galaxy-maintain` to disable
+automatic relaunch. Check the logs for shutdown and load the plist again after
+the upgrade. Use only one launch method for the maintenance root.

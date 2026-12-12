@@ -9,6 +9,8 @@ die() {
 }
 
 load_env() {
+	[ "$(id -u)" -ne 0 ] || die "Refusing to run as root"
+	unset EDDA_ROLE
 	EDDA_IMPORT_ENV=${EDDA_IMPORT_ENV:-"$HOME/.config/edda/galaxy-import.env"}
 	case "$EDDA_IMPORT_ENV" in /*) ;; *) die "EDDA_IMPORT_ENV must be absolute";; esac
 	[ -r "$EDDA_IMPORT_ENV" ] || die "Cannot read $EDDA_IMPORT_ENV"
@@ -19,6 +21,18 @@ load_env() {
 	BIN_DIR=${BIN_DIR:-"$RUN_ROOT/bin"}
 	ROOT=$RUN_ROOT/root
 	MANIFEST=$RUN_ROOT/baseline-manifest.json
+}
+
+require_role() {
+	[ "${EDDA_ROLE:-}" = "$1" ] || die "Set EDDA_ROLE=$1 in $EDDA_IMPORT_ENV"
+}
+
+# Return 1 below the floor and 2 if free space cannot be measured.
+disk_floor() {
+	available=$(df -Pk "$1" | awk 'NR==2 {print $4}')
+	case "$available" in ''|*[!0-9]*) return 2;; esac
+	minimum_kib=$(awk -v bytes="$DISK_RESERVE_BYTES" 'BEGIN {n=bytes/1024; printf "%.0f\n", int(n)+(n>int(n))}')
+	[ "$available" -ge "$minimum_kib" ]
 }
 
 load_database_env() {
@@ -39,13 +53,24 @@ say() {
 live_pid() {
 	[ -f "$1" ] && IFS= read -r pid < "$1" || return 1
 	case "$pid" in ''|0*|1|*[!0-9]*) return 1;; esac
-	pid_matches "$pid" "$2"
+	pid_matches "$pid" "$2" "${3:-}"
 }
 
 pid_matches() {
 	command_line=$(ps -ww -p "$1" -o command= 2>/dev/null) || return 1
+	if [ "${3:-}" = suffix ]; then
+		case "$command_line" in
+			*"/$2"|*" $2"|"$2") return 0;;
+			*) return 1;;
+		esac
+	fi
 	case "$command_line" in
 		*" $2"|*"/$2"|*" $2 "*|*"/$2 "*|"$2"|"$2 "*) return 0;;
 		*) return 1;;
 	esac
+}
+
+# The runner puts its absolute run root last in its process arguments.
+maintain_live_pid() {
+	live_pid "$RUN_ROOT/run.pid" "run-maintain.sh $RUN_ROOT" suffix
 }

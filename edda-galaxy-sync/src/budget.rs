@@ -798,8 +798,11 @@ pub(crate) mod tests {
 			.open(&source)?
 			.set_len(1024 * 1024 + 1)?;
 		assert!(shared_filesystem_report(root, &changed).is_err());
-		fs::remove_file(&source)?;
-		fs::write(&source, [0u8])?;
+		// Create the replacement before the old file goes away, so it cannot
+		// reuse the freed inode number (ext4 does; APFS does not).
+		let replacement = source.with_extension("replacement");
+		fs::write(&replacement, [0u8])?;
+		fs::rename(&replacement, &source)?;
 		assert!(shared_filesystem_report(root, &changed).is_err());
 		Ok(())
 	}

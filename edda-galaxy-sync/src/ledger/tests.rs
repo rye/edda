@@ -241,8 +241,19 @@ fn wal_tablespace_symlinks_and_query_temp_are_counted_once() -> Result<()> {
 		.filter(|e| e.pg_directory)
 		.map(|e| (e.inode, e.bytes))
 		.collect();
+	// The pgsql_tmp directory's own blocks count as query temp too. APFS reports
+	// zero blocks for directories; ext4 does not.
+	let query_temp: BTreeMap<_, _> = observed
+		.entries
+		.iter()
+		.filter(|e| e.query_temp)
+		.map(|e| (e.inode, e.bytes))
+		.collect();
+	let temp_file = fs::metadata(temp.join("pgsql_tmp_synthetic"))?;
 	ensure!(
-		a.query_temp_bytes == fs::metadata(temp.join("pgsql_tmp_synthetic"))?.blocks() * 512
+		query_temp.contains_key(&(temp_file.dev(), temp_file.ino()))
+			&& a.query_temp_bytes == query_temp.values().sum::<u64>()
+			&& a.query_temp_bytes >= temp_file.blocks() * 512
 			&& a.pg_directory_bytes == directories.values().sum::<u64>(),
 		"PG temp/directory allocated blocks missing"
 	);

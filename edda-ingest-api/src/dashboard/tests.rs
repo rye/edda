@@ -392,7 +392,12 @@ async fn nearby_resolves_exact_systems_with_restricted_reader() -> anyhow::Resul
 		)
 		.await?;
 	}
-	let pool = crate::galaxy::reader_pool(Some(database.name()), Some(&role))?.unwrap();
+	let pool = crate::galaxy::reader_pool(crate::galaxy::PoolConfig {
+		database: Some(database.name()),
+		user: Some(&role),
+		..Default::default()
+	})?
+	.unwrap();
 	let event = |name: &str, address: Value, version: &str| json!({"payload":{"systemName":name,"SystemAddress":address},"envelope":{"header":{"gameversion":version}}});
 	let events = vec![
 		event("Near", Value::Null, "4.2"),

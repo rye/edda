@@ -31,9 +31,27 @@ restart the API or ingestion clients. See the
 for timeouts, interruption recovery and schema auditing. Query code changes
 still require rebuilding and restarting the operator-managed API.
 
-Build the updated API and MCP binaries. Before enabling queries, provision the additive galaxy schema using the separate galaxy maintenance workflow and a dedicated public read-only login. The API accepts `--galaxy-database <database> --galaxy-user <restricted-reader>` (equivalent config keys `galaxy_database` and `galaxy_user`). Neither option is enabled by default. Without a configured reader the route remains authenticated and reports HTTP 503 `galaxy_unavailable` after validation/center resolution.
+Build the updated API and MCP binaries. Before enabling queries, provision the additive galaxy schema using the separate galaxy maintenance workflow. Configure the pool with `--galaxy-database <database> --galaxy-user <login>` (config keys `galaxy_database` and `galaxy_user`). The default configuration uses a dedicated public read-only login. Without a configured reader the route remains authenticated and reports HTTP 503 `galaxy_unavailable` after validation/center resolution.
 
 Grant that login CONNECT to the dedicated database, USAGE on `edda_galaxy`, and SELECT on the galaxy query relations. It must have no ownership, writes, private-schema access, administrative/delegating privileges or reachable privileged roles. The API reuses the public catalog capability audit on every new pool connection and refuses executable galaxy SECURITY DEFINER capabilities. Connections default to read-only transactions, two connections maximum, a 3-second acquisition timeout and a 5-second statement timeout; the complete query, including confirmed-position resolution, has a 7-second deadline after body receipt. No migrations or role grants run in the query service. Commander SQL authority and MCP public catalog configuration remain separate.
+
+Use `--galaxy-database-host <hostname-or-IP>` and `--galaxy-database-port <port>`
+(config keys `galaxy_database_host` and `galaxy_database_port`) to override the
+PostgreSQL endpoint for this pool. Both options require a configured database
+and login. Supply IPv6 addresses without brackets and ports from 1 through
+65535. Omitted fields use the existing PostgreSQL defaults. When either
+override is set, SQLx resolves pgpass using the effective host, port, database,
+and login. Without an override, pgpass is looked up with the operating-system
+user name, so set `--galaxy-database-host` (even `localhost`) for a login whose
+password lives in pgpass.
+
+In a trusted single-operator legacy setup, set `--galaxy-allow-privileged-login`
+(config key `galaxy_allow_privileged_login = true`) to allow the database owner
+or another privileged login. This bypasses the public-reader capability and
+galaxy SECURITY DEFINER checks. Sessions keep their read-only transaction
+default and existing timeouts. The login retains its PostgreSQL privileges,
+including the ability to change the transaction default. The API rejects this
+option at startup when `--galaxy-market-ledger` is set.
 
 The operator must restart the API with the selected database/reader options and restart the MCP client process to advertise the new tool. Implementation and tests do not restart the running service, edit runtime configuration or migrate `edda-dev`.
 
@@ -80,3 +98,8 @@ they never launch an Edda application server or target live application data.
 `cargo test -p edda-ingest-api --lib galaxy_route` covers bearer audiences, invalid arguments, unknown fields, unknown center, explicit center without commander context, and retained confirmed context. `cargo test -p edda-mcp-server --test galaxy_bridge` uses a real stdio MCP subprocess and synthetic authenticated HTTP API to check discovery, schemas, calls, defaults, filtering arguments, validation and unauthorized forwarding. Existing bridge and HTTP transport tests cover the expanded tool inventory and preserved transport controls.
 
 The explicitly invoked disposable integration test is `cargo test -p edda-ingest-api --lib galaxy_route -- --include-ignored`. It creates its own `edda_test_*` database and role, installs the galaxy schema there, ingests two market fixtures, checks nearest order/prices/age/provenance and material non-matching, verifies that an omitted center orders markets by the confirmed position, then confirms write grants and executable galaxy SECURITY DEFINER functions make the reader fail closed. It was run successfully; it does not use `edda-dev`.
+
+`cargo test -p edda-ingest-api --lib galaxy_pool_owner_login -- --ignored`
+uses an existing local PostgreSQL server and a disposable database to verify
+that the default pool refuses the owner login and the opt-in pool allows reads
+while rejecting writes in its default read-only transactions.

@@ -58,23 +58,13 @@ fn connect_options(options: &Options) -> anyhow::Result<Option<PgConnectOptions>
 			}),
 		"select a dashboard database and existing maintenance login using plain names"
 	);
-	anyhow::ensure!(
-		options.database_port != Some(0),
-		"invalid dashboard database port"
-	);
-	let connection = if options.database_host.is_none() && options.database_port.is_none() {
-		PgConnectOptions::new().database(database).username(user)
-	} else {
-		// SQLx resolves pgpass after applying the URL's database, login, host and port.
-		remote_url(
-			user,
-			database,
-			options.database_host.as_deref(),
-			options.database_port,
-		)?
-		.parse::<PgConnectOptions>()
-		.map_err(|_| anyhow::anyhow!("invalid dashboard database connection options"))?
-	};
+	let connection = crate::postgres_options::connect_options(
+		"dashboard",
+		database,
+		user,
+		options.database_host.as_deref(),
+		options.database_port,
+	)?;
 	Ok(Some(
 		connection
 			.application_name("edda-dashboard-maintenance")
@@ -84,37 +74,6 @@ fn connect_options(options: &Options) -> anyhow::Result<Option<PgConnectOptions>
 				("search_path", "pg_catalog,pg_temp"),
 			]),
 	))
-}
-
-fn remote_url(
-	user: &str,
-	database: &str,
-	host: Option<&str>,
-	port: Option<u16>,
-) -> anyhow::Result<String> {
-	use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-	let user = utf8_percent_encode(user, NON_ALPHANUMERIC);
-	let database = utf8_percent_encode(database, NON_ALPHANUMERIC);
-	let mut url = format!("postgres:///?user={user}&dbname={database}");
-	if let Some(host) = host {
-		anyhow::ensure!(
-			host.parse::<std::net::IpAddr>().is_ok()
-				|| (!host.is_empty()
-					&& host
-						.bytes()
-						.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'.' | b'-' | b'_'))),
-			"invalid dashboard database host"
-		);
-		// A query parameter also preserves bare IPv6 addresses for SQLx's pgpass key.
-		url.push_str(&format!(
-			"&host={}",
-			utf8_percent_encode(host, NON_ALPHANUMERIC)
-		));
-	}
-	if let Some(port) = port {
-		url.push_str(&format!("&port={port}"));
-	}
-	Ok(url)
 }
 
 pub(super) fn router(credential: Credential, pool: Option<PgPool>) -> Router {

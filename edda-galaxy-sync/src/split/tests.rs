@@ -7,6 +7,7 @@ fn policy(systems: Option<u64>) -> Policy {
 	Policy {
 		systems: systems.and_then(NonZeroU64::new),
 		index_systems: true,
+		zstd_level: 3,
 	}
 }
 
@@ -47,8 +48,8 @@ fn verify_shards(dir: &Path, manifest: &Manifest, expected: &[String]) -> Result
 		let raw = zstd::stream::decode_all(compressed.as_slice())?;
 		assert_eq!(entry.raw_bytes, raw.len() as u64);
 		let end = ordinal + entry.system_count as usize;
-		assert_eq!(entry.first_ordinal, ordinal as u64 + 1);
-		assert_eq!(entry.last_ordinal, end as u64);
+		assert_eq!(entry.first_ordinal, Some(ordinal as u64 + 1));
+		assert_eq!(entry.last_ordinal, Some(end as u64));
 		assert_eq!(
 			raw,
 			format!("[{}]", expected[ordinal..end].join(",")).as_bytes()
@@ -96,7 +97,14 @@ fn round_trip_and_whole() -> Result<()> {
 		("1day", None),
 	] {
 		let out = tmp.path().join(tier);
-		let split = split(&Input::Local(source.clone()), &out, tier, policy(count), 1)?;
+		let split = split(
+			&Input::Local(source.clone()),
+			&out,
+			tier,
+			policy(count),
+			1,
+			0,
+		)?;
 		assert!(split.complete);
 		assert_eq!(
 			split.shards.len(),
@@ -125,13 +133,13 @@ fn local_resume_matches_uninterrupted_bytes() -> Result<()> {
 		policy(Some(2)),
 		1,
 		&Client::new(),
-		|_| anyhow::bail!("interrupted"),
+		(0, &|_| Ok(u64::MAX), |_| anyhow::bail!("interrupted")),
 	);
 	assert_eq!(result.unwrap_err().to_string(), "interrupted");
 	assert_eq!(manifest(&interrupted)?.shards.len(), 1);
 	assert!(checkpoint_offset(&interrupted)? > 0);
-	let resumed = split(&input, &interrupted, "full", policy(Some(2)), 1)?;
-	let uninterrupted = split(&input, &fresh, "full", policy(Some(2)), 1)?;
+	let resumed = split(&input, &interrupted, "full", policy(Some(2)), 1, 0)?;
+	let uninterrupted = split(&input, &fresh, "full", policy(Some(2)), 1, 0)?;
 	assert_eq!(resumed, uninterrupted);
 	assert_eq!(
 		fs::read(interrupted.join("manifest.json"))?,
@@ -173,9 +181,10 @@ fn https_resume_uses_range_and_changed_etag_aborts() -> Result<()> {
 	let url = format!("https://localhost:{}/dump.gz", tcp.local_addr()?.port()).parse()?;
 	let server = thread::spawn(move || -> Result<u64> {
 		let mut resumed_at = 0;
-		for (request_number, expected) in ["HEAD", "GET", "HEAD", "GET", "HEAD", "GET"]
-			.into_iter()
-			.enumerate()
+		for (request_number, expected) in
+			["HEAD", "GET", "HEAD", "GET", "HEAD", "GET", "HEAD", "GET"]
+				.into_iter()
+				.enumerate()
 		{
 			let (socket, _) = tcp.accept()?;
 			socket.set_read_timeout(Some(Duration::from_secs(10)))?;
@@ -212,6 +221,12 @@ fn https_resume_uses_range_and_changed_etag_aborts() -> Result<()> {
 					stream,
 					"HTTP/1.1 412 Precondition Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 				)?;
+			} else if request_number == 5 {
+				assert!(start > 0);
+				write!(
+					stream,
+					"HTTP/1.1 200 OK\r\nETag: \"fixture\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+				)?;
 			} else {
 				let status = if start == 0 {
 					"200 OK"
@@ -220,7 +235,7 @@ fn https_resume_uses_range_and_changed_etag_aborts() -> Result<()> {
 				};
 				write!(
 					stream,
-					"HTTP/1.1 {status}\r\nETag: \"fixture\"\r\nLast-Modified: Sat, 12 Dec 2026 04:39:29 GMT\r\nContent-Length: {}\r\nConnection: close\r\n",
+					"HTTP/1.1 {status}\r\nETag: \"fixture\"\r\nLast-Modified: Sat, 01 Jan 2000 00:00:00 GMT\r\nContent-Length: {}\r\nConnection: close\r\n",
 					data.len() - start
 				)?;
 				if start != 0 {
@@ -263,7 +278,7 @@ fn https_resume_uses_range_and_changed_etag_aborts() -> Result<()> {
 		policy(Some(2)),
 		1,
 		&client,
-		|_| anyhow::bail!("interrupted"),
+		(0, &|_| Ok(u64::MAX), |_| anyhow::bail!("interrupted")),
 	);
 	assert!(result.is_err());
 	assert_eq!(manifest(tmp.path())?.shards.len(), 1);
@@ -277,10 +292,22 @@ fn https_resume_uses_range_and_changed_etag_aborts() -> Result<()> {
 		policy(Some(2)),
 		1,
 		&client,
-		|_| Ok(()),
+		(0, &|_| Ok(u64::MAX), |_| Ok(())),
 	)
 	.unwrap_err();
 	assert!(error.to_string().contains("ETag changed"));
+	assert_eq!(manifest(tmp.path())?, partial);
+	let error = run(
+		&input,
+		tmp.path(),
+		"full",
+		policy(Some(2)),
+		1,
+		&client,
+		(0, &|_| Ok(u64::MAX), |_| Ok(())),
+	)
+	.unwrap_err();
+	assert!(error.to_string().contains("200 OK"));
 	assert_eq!(manifest(tmp.path())?, partial);
 	let resumed = run(
 		&input,
@@ -289,7 +316,7 @@ fn https_resume_uses_range_and_changed_etag_aborts() -> Result<()> {
 		policy(Some(2)),
 		1,
 		&client,
-		|_| Ok(()),
+		(0, &|_| Ok(u64::MAX), |_| Ok(())),
 	)?;
 	verify_shards(tmp.path(), &resumed, &records)?;
 	assert_eq!(server.join().unwrap()?, offset);
@@ -304,8 +331,8 @@ fn compression_worker_count_preserves_bytes() -> Result<()> {
 	let input = Input::Local(source);
 	let one = tmp.path().join("one");
 	let four = tmp.path().join("four");
-	let first = split(&input, &one, "1day", policy(None), 1)?;
-	let second = split(&input, &four, "1day", policy(None), 4)?;
+	let first = split(&input, &one, "1day", policy(None), 1, 0)?;
+	let second = split(&input, &four, "1day", policy(None), 4, 0)?;
 	assert_eq!(first, second);
 	for name in ["manifest.json", "000001.json.zst"] {
 		assert_eq!(fs::read(one.join(name))?, fs::read(four.join(name))?);
@@ -321,15 +348,136 @@ fn validates_framing_without_decoding_payload() -> Result<()> {
 	fs::write(&file, gzip(&[valid_frame.into()])?)?;
 	let input = Input::Local(file.clone());
 	let out = tmp.path().join("framed");
-	let output = split(&input, &out, "full", policy(None), 1)?;
+	let output = split(&input, &out, "full", policy(None), 1, 0)?;
 	assert!(output.complete);
 	let data = zstd::stream::decode_all(File::open(out.join(&output.shards[0].file))?)?;
 	assert_eq!(data, format!("[{valid_frame}]").as_bytes());
 	let invalid_frame = r#"{"id64":42,"payload":[}}"#;
 	fs::write(file, gzip(&[invalid_frame.into()])?)?;
 	let out = tmp.path().join("unframed");
-	let error = split(&input, &out, "full", policy(None), 1).unwrap_err();
+	let error = split(&input, &out, "full", policy(None), 1, 0).unwrap_err();
 	assert!(format!("{error:#}").contains("mismatched record delimiter"));
 	assert!(manifest(&out)?.shards.is_empty());
 	Ok(())
+}
+
+#[test]
+fn reserve_cleans_up_unpublished_shard_and_retry_discards_crash_debris() -> Result<()> {
+	let tmp = tempdir()?;
+	let source = tmp.path().join("source.gz");
+	fs::write(&source, gzip(&records(0))?)?;
+	let input = Input::Local(source);
+	let output = tmp.path().join("queue");
+	let client = Client::new();
+	let invoke = |available: &dyn Fn(&Path) -> io::Result<u64>| {
+		run(
+			&input,
+			&output,
+			"full",
+			policy(Some(2)),
+			1,
+			&client,
+			(100, available, |_| Ok(())),
+		)
+	};
+	let error = invoke(&|_| Ok(99)).unwrap_err();
+	assert!(error.to_string().contains("before shard"));
+	let calls = std::cell::Cell::new(0);
+	let error = invoke(&|_| {
+		let call = calls.get();
+		calls.set(call + 1);
+		Ok(if call == 0 { u64::MAX } else { 99 })
+	})
+	.unwrap_err();
+	assert!(format!("{error:#}").contains("while writing shard"));
+	assert!(!output.join("shard.part").exists());
+	assert!(manifest(&output)?.shards.is_empty());
+	fs::write(output.join("shard.part"), b"unfinished compressed bytes")?;
+	let result = invoke(&|_| Ok(u64::MAX))?;
+	verify_shards(&output, &result, &records(0))
+}
+
+#[test]
+fn whole_empty_array_has_null_bounds_and_private_source_path() -> Result<()> {
+	let tmp = tempdir()?;
+	let source = tmp.path().join("private-name.gz");
+	fs::write(&source, gzip(&[])?)?;
+	let output = tmp.path().join("queue");
+	let result = split(&Input::Local(source), &output, "1day", policy(None), 1, 0)?;
+	assert!(result.complete);
+	let [shard] = result.shards.as_slice() else {
+		anyhow::bail!("expected one shard")
+	};
+	assert_eq!(
+		(
+			shard.first_ordinal,
+			shard.last_ordinal,
+			shard.first_id64,
+			shard.last_id64
+		),
+		(None, None, None, None)
+	);
+	assert_eq!(
+		zstd::stream::decode_all(File::open(output.join(&shard.file))?)?,
+		b"[]"
+	);
+	assert!(!fs::read_to_string(output.join("manifest.json"))?.contains("private-name"));
+	Ok(())
+}
+
+#[test]
+fn process_death_before_publish_resumes_cleanly() -> Result<()> {
+	const CHILD: &str = "EDDA_SPLIT_CRASH_FIXTURE";
+	fn invoke(root: &Path, available: &dyn Fn(&Path) -> io::Result<u64>) -> Result<Manifest> {
+		run(
+			&Input::Local(root.join("source.gz")),
+			&root.join("queue"),
+			"full",
+			policy(Some(2)),
+			1,
+			&Client::new(),
+			(0, available, |_| Ok(())),
+		)
+	}
+	if let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) {
+		invoke(&root, &|output| {
+			if output.join("shard.part").exists() {
+				fs::write(root.join("mid-shard"), b"ready")?;
+				loop {
+					thread::park();
+				}
+			}
+			Ok(u64::MAX)
+		})?;
+		anyhow::bail!("crash fixture completed unexpectedly");
+	}
+	let tmp = tempdir()?;
+	let records = records(0);
+	fs::write(tmp.path().join("source.gz"), gzip(&records)?)?;
+	let mut child = std::process::Command::new(std::env::current_exe()?)
+		.args([
+			"--exact",
+			"split::tests::process_death_before_publish_resumes_cleanly",
+		])
+		.env(CHILD, tmp.path())
+		.spawn()?;
+	let deadline = std::time::Instant::now() + Duration::from_secs(15);
+	let ready = loop {
+		if tmp.path().join("mid-shard").exists() {
+			break true;
+		}
+		if child.try_wait()?.is_some() || std::time::Instant::now() >= deadline {
+			break false;
+		}
+		thread::sleep(Duration::from_millis(20));
+	};
+	let _ = child.kill();
+	child.wait()?;
+	ensure!(ready, "crash fixture did not reach its write boundary");
+	let output = tmp.path().join("queue");
+	assert!(output.join("shard.part").exists());
+	assert!(manifest(&output)?.shards.is_empty());
+	let result = invoke(tmp.path(), &|_| Ok(u64::MAX))?;
+	assert!(!output.join("shard.part").exists());
+	verify_shards(&output, &result, &records)
 }

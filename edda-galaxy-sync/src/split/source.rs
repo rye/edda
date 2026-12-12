@@ -23,12 +23,12 @@ pub struct Source {
 	local_modified: Option<SystemTime>,
 }
 
-impl Source {
-	pub(super) fn verify_local(&self) -> Result<()> {
-		if let Some(modified) = self.local_modified {
-			let metadata = std::fs::metadata(&self.location)?;
+impl Input {
+	pub(super) fn verify_local(&self, source: &Source) -> Result<()> {
+		if let (Self::Local(path), Some(modified)) = (self, source.local_modified) {
+			let metadata = std::fs::metadata(path)?;
 			ensure!(
-				metadata.len() == self.size && metadata.modified()? == modified,
+				metadata.len() == source.size && metadata.modified()? == modified,
 				"local source changed during split"
 			);
 		}
@@ -55,10 +55,7 @@ impl Input {
 				ensure!(metadata.is_file(), "source must be a regular file");
 				Ok((
 					Source {
-						location: path
-							.to_str()
-							.context("source path must be UTF-8")?
-							.to_owned(),
+						location: "local gzip".into(),
 						size: metadata.len(),
 						local_modified: Some(metadata.modified()?),
 						etag: None,

@@ -372,6 +372,7 @@ const GALAXY_MAINTENANCE_SECTION: &str = "galaxy-maintenance";
 pub struct GalaxyShardPolicy {
 	pub systems: Option<std::num::NonZeroU64>,
 	pub index_systems: bool,
+	pub zstd_level: i32,
 }
 
 pub fn galaxy_shard_policy(directory: &Path, tier: &str) -> Result<GalaxyShardPolicy> {
@@ -413,9 +414,20 @@ fn shard_policy(config: Option<&toml::Table>, tier: &str) -> Result<GalaxyShardP
 		.map(|value| value.as_bool().context("index_systems must be a boolean"))
 		.transpose()?
 		.unwrap_or(tier != "full");
+	let zstd_level = table
+		.and_then(|tier| tier.get("zstd_level"))
+		.map(|value| {
+			value
+				.as_integer()
+				.filter(|level| (1..=22).contains(level))
+				.context("zstd_level must be an integer between 1 and 22")
+		})
+		.transpose()?
+		.unwrap_or(3) as i32;
 	Ok(GalaxyShardPolicy {
 		systems,
 		index_systems,
+		zstd_level,
 	})
 }
 
@@ -690,6 +702,7 @@ mod shard_policy_tests {
 [galaxy-maintenance.tiers.full]
 shard_systems = 3
 index_systems = true
+zstd_level = 9
 [galaxy-maintenance.tiers."1month"]
 shard_systems = "whole"
 [galaxy-maintenance.tiers."7days"]
@@ -711,6 +724,7 @@ shard_systems = 1
 			let configured = shard_policy(Some(&config), tier)?;
 			assert_eq!(configured.systems.map(|n| n.get()), override_count);
 			assert_eq!(configured.index_systems, index);
+			assert_eq!(configured.zstd_level, if tier == "full" { 9 } else { 3 });
 		}
 		Ok(())
 	}

@@ -19,7 +19,6 @@ use std::{
 	path::Path,
 };
 
-const LEVEL: i32 = 3;
 const SCHEMA: &str = include_str!("split/index.sql");
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +28,7 @@ pub struct Manifest {
 	pub tier: String,
 	pub shard_systems: Option<u64>,
 	pub index_systems: bool,
+	pub zstd_level: i32,
 	pub complete: bool,
 	pub shards: Vec<Shard>,
 }
@@ -36,10 +36,10 @@ pub struct Manifest {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shard {
 	pub file: String,
-	pub first_ordinal: u64,
-	pub last_ordinal: u64,
-	pub first_id64: u64,
-	pub last_id64: u64,
+	pub first_ordinal: Option<u64>,
+	pub last_ordinal: Option<u64>,
+	pub first_id64: Option<u64>,
+	pub last_id64: Option<u64>,
 	pub system_count: u64,
 	pub raw_bytes: u64,
 	pub compressed_bytes: u64,
@@ -110,14 +110,29 @@ pub fn split(
 	tier: &str,
 	policy: Policy,
 	workers: u32,
+	reserve_bytes: u64,
 ) -> Result<Manifest> {
 	let client = Client::builder()
 		.https_only(true)
 		.redirect(reqwest::redirect::Policy::none())
 		.timeout(std::time::Duration::from_secs(60))
 		.build()?;
-	run(input, output, tier, policy, workers, &client, |_| Ok(()))
+	run(
+		input,
+		output,
+		tier,
+		policy,
+		workers,
+		&client,
+		(
+			reserve_bytes,
+			&|path| fs2::available_space(path),
+			|_| Ok(()),
+		),
+	)
 }
+
+type RunHooks<'a, F> = (u64, &'a dyn Fn(&Path) -> io::Result<u64>, F);
 
 fn run(
 	input: &Input,
@@ -126,7 +141,7 @@ fn run(
 	policy: Policy,
 	workers: u32,
 	client: &Client,
-	mut published: impl FnMut(&Shard) -> Result<()>,
+	(reserve, available, mut published): RunHooks<impl FnMut(&Shard) -> Result<()>>,
 ) -> Result<Manifest> {
 	ensure!(
 		(1..=4).contains(&workers),
@@ -135,11 +150,12 @@ fn run(
 	let (source, opened) = input.inspect(client)?;
 	let size = source.size;
 	let mut manifest = Manifest {
-		version: 1,
+		version: 2,
 		source,
 		tier: tier.to_owned(),
 		shard_systems: policy.systems.map(|value| value.get()),
 		index_systems: policy.index_systems,
+		zstd_level: policy.zstd_level,
 		complete: false,
 		shards: Vec::new(),
 	};
@@ -150,6 +166,12 @@ fn run(
 		.write(true)
 		.open(output.join("split.lock"))?;
 	FileExt::try_lock_exclusive(&lock)?;
+	let tmp = PartialShard(output.join("shard.part"));
+	match fs::remove_file(&tmp.0) {
+		Ok(()) => {}
+		Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+		Err(error) => return Err(error.into()),
+	}
 	let index = output.join("index.sqlite");
 	ensure!(
 		!output.join("manifest.json").try_exists()? || index.try_exists()?,
@@ -157,7 +179,14 @@ fn run(
 	);
 	let mut db = Connection::open(index)?;
 	db.execute_batch(SCHEMA)?;
-	let binding = serde_json::to_string(&manifest)?;
+	let local_path_hash = match input {
+		Input::Local(path) => Some(format!(
+			"{:x}",
+			Sha256::digest(path.canonicalize()?.as_os_str().as_encoded_bytes())
+		)),
+		Input::Https { .. } => None,
+	};
+	let binding = serde_json::to_string(&(&manifest, local_path_hash))?;
 	db.execute("INSERT OR IGNORE INTO source VALUES (1, ?1)", [&binding])?;
 	let existing: String = db.query_row(
 		"SELECT binding FROM source WHERE singleton = 1",
@@ -204,22 +233,36 @@ fn run(
 			"expected source array"
 		);
 	}
-	let mut last_ordinal = manifest.shards.last().map_or(0, |shard| shard.last_ordinal);
+	let mut last_ordinal = manifest
+		.shards
+		.last()
+		.and_then(|shard| shard.last_ordinal)
+		.unwrap_or(0);
 	let mut record = Vec::new();
 	while !resume.complete {
 		let (access, source_offset) = reader.checkpoint();
 		let source_access_offset = access.range_start();
 		let shard = manifest.shards.len() + 1;
 		let filename = format!("{shard:06}.json.zst");
-		let tmp = output.join("shard.part");
+		let estimate = manifest
+			.shards
+			.last()
+			.map_or(size.saturating_sub(source_access_offset), |previous| {
+				previous.compressed_bytes
+			});
+		ensure!(
+			available(output)? >= reserve.saturating_add(estimate),
+			"disk reserve reached before shard {shard} (need {estimate} bytes above the {reserve}-byte reserve)"
+		);
 		let file = BufWriter::with_capacity(
 			128 * 1024,
 			ShardFile {
-				file: File::create(&tmp)?,
+				file: File::create(&tmp.0)?,
 				digest: Sha256::new(),
+				check_space: || available(output).map(|free| free.saturating_sub(reserve)),
 			},
 		);
-		let mut encoder = zstd::stream::write::Encoder::new(file, LEVEL)?;
+		let mut encoder = zstd::stream::write::Encoder::new(file, policy.zstd_level)?;
 		// Keep the same MT encoder mode and job boundaries at every worker count.
 		encoder.multithread(workers)?;
 		encoder.set_parameter(zstd::zstd_safe::CParameter::JobSize(1024 * 1024))?;
@@ -286,10 +329,10 @@ fn run(
 		let compressed_bytes = file.file.metadata()?.len();
 		let entry = Shard {
 			file: filename,
-			first_ordinal: if count == 0 { 0 } else { last_ordinal + 1 },
-			last_ordinal: last_ordinal + count,
-			first_id64: bounds.first,
-			last_id64: bounds.last,
+			first_ordinal: (count != 0).then_some(last_ordinal + 1),
+			last_ordinal: (count != 0).then_some(last_ordinal + count),
+			first_id64: (count != 0).then_some(bounds.first),
+			last_id64: (count != 0).then_some(bounds.last),
 			system_count: count,
 			raw_bytes,
 			compressed_bytes,
@@ -297,8 +340,8 @@ fn run(
 			source_offset,
 			source_access_offset,
 		};
-		manifest.source.verify_local()?;
-		fs::rename(&tmp, output.join(&entry.file))?;
+		input.verify_local(&manifest.source)?;
+		fs::rename(&tmp.0, output.join(&entry.file))?;
 		File::open(output)?.sync_all()?;
 		tx.execute(
 			"INSERT INTO shards VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -320,7 +363,7 @@ fn run(
 			[serde_json::to_vec(&resume)?],
 		)?;
 		tx.commit()?;
-		last_ordinal = entry.last_ordinal;
+		last_ordinal += count;
 		manifest.shards.push(entry);
 		manifest.complete = resume.complete;
 		publish(output, &manifest)?;
@@ -329,13 +372,25 @@ fn run(
 	Ok(manifest)
 }
 
-struct ShardFile {
-	file: File,
-	digest: Sha256,
+struct PartialShard(std::path::PathBuf);
+
+impl Drop for PartialShard {
+	fn drop(&mut self) {
+		let _ = fs::remove_file(&self.0);
+	}
 }
 
-impl Write for ShardFile {
+struct ShardFile<F> {
+	file: File,
+	digest: Sha256,
+	check_space: F,
+}
+
+impl<F: Fn() -> io::Result<u64>> Write for ShardFile<F> {
 	fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+		if (self.check_space)()? < bytes.len() as u64 {
+			return Err(io::Error::other("disk reserve reached while writing shard"));
+		}
 		let count = self.file.write(bytes)?;
 		self.digest.update(&bytes[..count]);
 		Ok(count)

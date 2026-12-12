@@ -68,6 +68,9 @@ enum Command {
 		output: PathBuf,
 		#[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=4))]
 		compression_threads: u32,
+		/// Free bytes to leave on the output volume.
+		#[arg(long, default_value_t = 10 * 1024 * 1024 * 1024)]
+		reserve_bytes: u64,
 	},
 	Init,
 	Migrate,
@@ -752,6 +755,7 @@ async fn main() -> Result<()> {
 		tier,
 		output,
 		compression_threads,
+		reserve_bytes,
 	} = c.command
 	{
 		use edda_galaxy_sync::split::{Input, split};
@@ -766,7 +770,14 @@ async fn main() -> Result<()> {
 			Input::Local(input.into())
 		};
 		let manifest = tokio::task::spawn_blocking(move || {
-			split(&input, &output, &tier, policy, compression_threads)
+			split(
+				&input,
+				&output,
+				&tier,
+				policy,
+				compression_threads,
+				reserve_bytes,
+			)
 		})
 		.await??;
 		println!("published {} shards", manifest.shards.len());

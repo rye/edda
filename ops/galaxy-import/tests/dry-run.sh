@@ -38,6 +38,12 @@ printf 'sync' >> "$CALLS"
 printf ' <%s>' "$@" >> "$CALLS"
 printf '\n' >> "$CALLS"
 case " $* " in
+	*' maintain '*)
+		if [ -n "${HOLD_MAINTAIN:-}" ]; then
+			trap 'exit 143' TERM
+			while :; do sleep 1; done
+		fi
+		;;
 	*' import '*)
 		if [ -n "${HOLD_IMPORT:-}" ]; then
 			trap 'exit 143' TERM
@@ -296,6 +302,60 @@ if [ "$rc" -ne 143 ]; then
 	exit 1
 fi
 
+# Maintenance uses a separate state directory and a metadata-only budget anchor.
+export RUN_ROOT="$fixture/maintenance"
+mkdir -p "$RUN_ROOT/bin" "$RUN_ROOT/root"
+cp "$fixture/run/bin/edda-galaxy-sync" "$RUN_ROOT/bin/"
+touch "$RUN_ROOT/baseline-manifest.json"
+refuses 'Cannot read' env EDDA_IMPORT_ENV="$tmp/missing" "$SCRIPTS/run-maintain.sh"
+refuses 'Remote import environment is missing' env EDDA_IMPORT_REMOTE_ENV="$tmp/missing" "$SCRIPTS/start-remote-maintain.sh"
+mkdir "$RUN_ROOT/.deploy-lock"
+refuses 'deploy is in progress' "$SCRIPTS/run-maintain.sh"
+refuses 'deploy is in progress' "$SCRIPTS/start-remote-maintain.sh"
+rmdir "$RUN_ROOT/.deploy-lock"
+: > "$CALLS"
+MAINTAIN_BOOTSTRAP=month MAINTAIN_INTERVAL_SECONDS=3600 "$SCRIPTS/run-maintain.sh"
+root=$RUN_ROOT/root
+cat > "$tmp/maintain-expected" <<EXPECTED
+sync <--root> <$root> <init>
+sync <--root> <$root> <migrate>
+sync <--root> <$root> <configure-scope> <--all>
+sync <--root> <$root> <--database-volume> <$RUN_ROOT/..> <--disk-reserve-bytes> <1025> <configure-budget> <--manifest> <$RUN_ROOT/baseline-manifest.json> <--disk-floor-only>
+sync <--root> <$root> <--database-volume> <$RUN_ROOT/..> <--disk-reserve-bytes> <1025> <maintain> <--reserve-bytes> <1025> <--interval-seconds> <3600> <--bootstrap> <month>
+EXPECTED
+diff -u "$tmp/maintain-expected" "$CALLS"
+
+HOLD_MAINTAIN=1 "$SCRIPTS/run-maintain.sh" "$RUN_ROOT" &
+runner=$!
+children=$runner
+await_file "$RUN_ROOT/import.pid"
+IFS= read -r maintainer < "$RUN_ROOT/import.pid"
+refuses 'already running' "$SCRIPTS/run-maintain.sh"
+refuses 'already running' "$SCRIPTS/start-remote-maintain.sh"
+refuses 'is running' "$SCRIPTS/deploy.sh"
+mkdir "$fixture/other"
+printf '%s\n' "$runner" > "$fixture/other/run.pid"
+RUN_ROOT="$fixture/other" "$SCRIPTS/stop-maintain.sh" | grep -q 'No maintenance runner'
+kill -0 "$runner"
+"$SCRIPTS/stop-maintain.sh"
+rc=0
+wait "$runner" || rc=$?
+children=
+[ "$rc" -eq 143 ]
+if kill -0 "$maintainer" 2>/dev/null; then
+	echo "Maintenance process survived runner stop" >&2
+	exit 1
+fi
+[ ! -e "$RUN_ROOT/run.pid" ]
+[ ! -e "$RUN_ROOT/import.pid" ]
+rc=0
+AVAILABLE=1 HOLD_MAINTAIN=1 "$SCRIPTS/run-maintain.sh" || rc=$?
+[ "$rc" -eq 143 ]
+grep -q 'STOP: free space below 2 KiB' "$RUN_ROOT/watchdog.log"
+HOLD_MAINTAIN=1 "$SCRIPTS/start-remote-maintain.sh"
+"$SCRIPTS/stop-maintain.sh"
+export RUN_ROOT="$fixture/run"
+
 : > "$CALLS"
 if COMMIT=aaaaaaaaaaaaaaaa FAIL_BUILD=1 "$SCRIPTS/deploy.sh"; then
 	echo 'Expected build failure' >&2
@@ -324,6 +384,8 @@ diff -u "$tmp/deploy-expected" "$CALLS"
 [ "$(cat "$RUN_ROOT/bin/DEPLOYED")" = aaaaaaaaaaaaaaaa ]
 [ -x "$RUN_ROOT/bin-unknown/edda-galaxy-sync" ]
 [ -x "$RUN_ROOT/bin/run-import.sh" ]
+[ -x "$RUN_ROOT/bin/run-maintain.sh" ]
+[ -x "$RUN_ROOT/bin/stop-maintain.sh" ]
 [ -r "$RUN_ROOT/bin/common.sh" ]
 refuses 'to use the deployed scripts' "$SCRIPTS/run-import.sh"
 COMMIT=bbbbbbbbbbbbbbbb "$SCRIPTS/deploy.sh" --allow-running refs/heads/release > "$tmp/deploy"

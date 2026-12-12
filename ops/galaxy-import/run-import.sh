@@ -59,6 +59,7 @@ trap stop TERM INT HUP
 if [ -x "$BIN_DIR/run-import.sh" ] && [ "$SCRIPT_DIR" != "$(CDPATH='' cd -- "$BIN_DIR" && pwd)" ]; then
 	die "Run $BIN_DIR/run-import.sh to use the deployed scripts"
 fi
+maintain_live_pid && die "Maintenance is already running in this root (PID $pid)"
 live_pid run.pid run-import.sh && die "An import is already running (PID $pid)"
 if [ -n "${REQUIRE_IDLE_PID_FILE:-}" ] && live_pid "$REQUIRE_IDLE_PID_FILE" run-import.sh; then
 	die "Prerequisite importer is still running (PID $pid)"

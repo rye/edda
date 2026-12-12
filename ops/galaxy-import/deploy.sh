@@ -28,6 +28,9 @@ for arg do
 done
 
 refuse_running() {
+	if [ -z "$allow_running" ] && maintain_live_pid; then
+		die "Maintenance PID $pid is running. Run $BIN_DIR/stop-maintain.sh before deploying."
+	fi
 	if [ -z "$allow_running" ] && live_pid "$RUN_ROOT/run.pid" run-import.sh; then
 		die "Importer PID $pid is running. Run $BIN_DIR/stop.sh before deploying."
 	fi
@@ -86,7 +89,8 @@ if [ -e "$BIN_DIR" ]; then
 			''|*[!0-9a-f]*) die "Invalid commit in bin/DEPLOYED";;
 		esac
 		if [ "$old_commit" = "$commit" ] && [ -x "$BIN_DIR/edda-galaxy-sync" ] &&
-			[ -x "$BIN_DIR/edda-galaxy-migrate-online" ] && [ -x "$BIN_DIR/run-import.sh" ]; then
+			[ -x "$BIN_DIR/edda-galaxy-migrate-online" ] && [ -x "$BIN_DIR/run-import.sh" ] &&
+			[ -x "$BIN_DIR/run-maintain.sh" ] && [ -x "$BIN_DIR/stop-maintain.sh" ]; then
 			git merge --ff-only "$commit"
 			printf 'Already deployed %s\n' "$commit"
 			exit 0
@@ -116,7 +120,7 @@ checkout=$build_root/source
 stage=$(mktemp -d "$RUN_ROOT/.deploy-stage.XXXXXX")
 install -m 755 "$CARGO_TARGET_DIR/release/edda-galaxy-sync" "$stage/edda-galaxy-sync"
 install -m 755 "$CARGO_TARGET_DIR/release/examples/migrate-online" "$stage/edda-galaxy-migrate-online"
-for script in run-import.sh watchdog.sh post-import.sh stop.sh; do
+for script in run-import.sh watchdog.sh post-import.sh stop.sh run-maintain.sh stop-maintain.sh; do
 	install -m 755 "$checkout/ops/galaxy-import/$script" "$stage/$script"
 done
 install -m 644 "$checkout/ops/galaxy-import/common.sh" "$stage/common.sh"
@@ -167,6 +171,7 @@ stage=
 )
 printf 'Deployed %s into %s\n' "$commit" "$BIN_DIR"
 printf 'Stop with %s/stop.sh\nStart with %s/run-import.sh\n' "$BIN_DIR" "$BIN_DIR"
+printf 'Maintenance stop: %s/stop-maintain.sh\nMaintenance start: %s/run-maintain.sh\n' "$BIN_DIR" "$BIN_DIR"
 # Show a command for the operator to run with the server's PGDATA.
 # shellcheck disable=SC2016
 printf '%s\n' 'For a planned PostgreSQL restart, run:' \

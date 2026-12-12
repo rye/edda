@@ -39,13 +39,24 @@ say() {
 live_pid() {
 	[ -f "$1" ] && IFS= read -r pid < "$1" || return 1
 	case "$pid" in ''|0*|1|*[!0-9]*) return 1;; esac
-	pid_matches "$pid" "$2"
+	pid_matches "$pid" "$2" "${3:-}"
 }
 
 pid_matches() {
 	command_line=$(ps -ww -p "$1" -o command= 2>/dev/null) || return 1
+	if [ "${3:-}" = suffix ]; then
+		case "$command_line" in
+			*"/$2"|*" $2"|"$2") return 0;;
+			*) return 1;;
+		esac
+	fi
 	case "$command_line" in
 		*" $2"|*"/$2"|*" $2 "*|*"/$2 "*|"$2"|"$2 "*) return 0;;
 		*) return 1;;
 	esac
+}
+
+# The runner puts its absolute run root last in its process arguments.
+maintain_live_pid() {
+	live_pid "$RUN_ROOT/run.pid" "run-maintain.sh $RUN_ROOT" suffix
 }

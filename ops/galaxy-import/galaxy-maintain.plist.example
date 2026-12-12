@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.example.edda.galaxy-maintain</string>
+	<key>UserName</key>
+	<string>galaxy_operator</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/mnt/galaxy/maintenance/bin/run-maintain.sh</string>
+		<string>/mnt/galaxy/maintenance</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>/Users/galaxy_operator</string>
+		<key>EDDA_IMPORT_ENV</key>
+		<string>/Users/galaxy_operator/.config/edda/galaxy-maintain.env</string>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>60</integer>
+	<key>StandardOutPath</key>
+	<string>/mnt/galaxy/maintenance/launch.log</string>
+	<key>StandardErrorPath</key>
+	<string>/mnt/galaxy/maintenance/launch.log</string>
+</dict>
+</plist>

@@ -510,3 +510,45 @@ async fn trusted_dashboard_is_scoped_to_dashboard_routes_and_rejects_cross_origi
 		.unwrap();
 	assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
+
+#[test]
+fn dashboard_workspace_tabs_match_their_panels_and_hash_routes() {
+	let html = include_str!("index.html");
+	let app = include_str!("app.js");
+	let galaxy = include_str!("galaxy.js");
+	let mut position = 0;
+	for view in [
+		"events",
+		"commander",
+		"ingest",
+		"backfill",
+		"galaxy",
+		"storage",
+	] {
+		let tab = format!(r#"id="view-{view}" aria-controls="{view}-view""#);
+		position += html[position..].find(&tab).unwrap() + tab.len();
+		assert!(html.contains(&format!(r#"id="{view}-view""#)));
+	}
+	assert!(app.contains("location.hash = view"));
+	assert!(app.contains("location.hash.slice(1)"));
+	assert!(app.contains(r#"addEventListener("hashchange", showWorkspace)"#));
+	let (_, events) = html.split_once(r#"id="events-view""#).unwrap();
+	let (events, ingest) = events.split_once(r#"id="ingest-view""#).unwrap();
+	assert!(!events.contains(r#"value="eddn""#));
+	for id in [
+		"eddn-scope",
+		"eddn-radius",
+		"eddn-event-list",
+		"eddn-write-timing",
+	] {
+		assert!(ingest.contains(&format!(r#"id="{id}""#)));
+	}
+	for (workspace, feed, target) in [
+		("ingest", "write-timing", "eddn-write-timing"),
+		("backfill", "imports", "galaxy-imports"),
+		("galaxy", "coverage", "galaxy-coverage"),
+	] {
+		assert!(galaxy.contains(&format!(r#"{workspace}: [["{feed}", "{target}""#)));
+		assert!(html.contains(&format!(r#"id="{target}""#)));
+	}
+}

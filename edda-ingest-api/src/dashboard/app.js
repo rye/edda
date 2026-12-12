@@ -14,10 +14,11 @@ function parseExact(text, stringKeys) {
 }
 
 const $ = id => document.getElementById(id);
-const state = {
-	rows: [], bytes: 0, selected: null, view: "fields", frozen: false, frozenRows: [],
-	total: 0, gaps: 0, evicted: 0, lastArrival: null, serial: 0, session: null, journalLive: false,
-};
+function eventBuffer() {
+	return { rows: [], bytes: 0, selected: null, view: "fields", frozen: false, frozenRows: [], total: 0, gaps: 0, evicted: 0, lastArrival: null, serial: 0 };
+}
+const state = { ...eventBuffer(), session: null, journalLive: false };
+const eddn = eventBuffer();
 state.eddnRevision = 0;
 state.eddnFilter = { scope: "nearby", radius: "50" };
 state.outsideRadius = 0;
@@ -49,58 +50,64 @@ function metrics() {
 	$("buffer-count").textContent = `${state.rows.length} retained · ${state.evicted} evicted`;
 	$("last-arrival").textContent = state.lastArrival ? `Last arrival ${state.lastArrival.toLocaleTimeString()}` : "No arrivals yet";
 }
-function addEvent(event) {
+function addEvent(event, buffer = state) {
 	const raw = JSON.stringify(event);
 	const size = new TextEncoder().encode(raw).length;
-	state.total += 1;
-	state.lastArrival = new Date();
-	if (size > 2 * 1024 * 1024) { state.gaps += 1; metrics(); return; }
-	const row = { event, key: ++state.serial, size, search: raw.toLowerCase(), arrived: state.lastArrival };
-	state.rows.unshift(row);
-	state.bytes += size;
-	while (state.rows.length > 300 || state.bytes > 8 * 1024 * 1024) {
-		state.bytes -= state.rows.pop().size;
-		state.evicted += 1;
+	buffer.total += 1;
+	buffer.lastArrival = new Date();
+	if (size > 2 * 1024 * 1024) { buffer.gaps += 1; if (buffer === state) metrics(); return; }
+	const row = { event, key: ++buffer.serial, size, search: raw.toLowerCase(), arrived: buffer.lastArrival };
+	buffer.rows.unshift(row);
+	buffer.bytes += size;
+	while (buffer.rows.length > 300 || buffer.bytes > 8 * 1024 * 1024) {
+		buffer.bytes -= buffer.rows.pop().size;
+		buffer.evicted += 1;
 	}
-	metrics();
-	scheduleRender();
+	if (buffer === state) metrics();
+	scheduleRender(buffer);
 }
-let renderPending = false;
-function scheduleRender() {
-	if (renderPending || state.frozen) return;
-	renderPending = true;
-	requestAnimationFrame(() => { renderPending = false; renderList(); });
+function scheduleRender(buffer) {
+	if (buffer.renderPending || buffer.frozen) return;
+	buffer.renderPending = true;
+	requestAnimationFrame(() => { buffer.renderPending = false; renderList(buffer); });
 }
-function renderList() {
-	const rows = state.frozen ? state.frozenRows : state.rows;
-	const selectedKind = $("kind").value;
-	const kinds = [...new Set(rows.map(row => row.event.kind))].sort();
-	if (selectedKind !== "all" && !kinds.includes(selectedKind)) kinds.push(selectedKind);
-	$("kind").replaceChildren(new Option("All event types", "all"), ...kinds.map(kind => new Option(kind, kind)));
-	$("kind").value = selectedKind;
-	const source = $("source").value;
-	const search = $("search").value.trim().toLowerCase();
-	const visible = rows.filter(row => (source === "all" || row.event.source === source) && (selectedKind === "all" || row.event.kind === selectedKind) && (!search || row.search.includes(search)));
-	$("visible-count").textContent = `${visible.length} EVENTS`;
-	const list = $("event-list");
+function renderList(buffer = state) {
+	const live = buffer === state;
+	const rows = buffer.frozen ? buffer.frozenRows : buffer.rows;
+	let visible = rows;
+	if (live) {
+		const kind = $("kind");
+		const selectedKind = kind.value;
+		const kinds = [...new Set(rows.map(row => row.event.kind))].sort();
+		if (selectedKind !== "all" && !kinds.includes(selectedKind)) kinds.push(selectedKind);
+		if (kinds.join("\n") !== [...kind.options].slice(1).map(option => option.value).join("\n")) {
+			kind.replaceChildren(new Option("All event types", "all"), ...kinds.map(value => new Option(value, value)));
+			kind.value = selectedKind;
+		}
+		const source = $("source").value;
+		const search = $("search").value.trim().toLowerCase();
+		visible = rows.filter(row => (source === "all" || row.event.source === source) && (selectedKind === "all" || row.event.kind === selectedKind) && (!search || row.search.includes(search)));
+	}
+	$(live ? "visible-count" : "eddn-visible-count").textContent = `${visible.length} EVENTS`;
+	const list = $(live ? "event-list" : "eddn-event-list");
 	const scroll = list.scrollTop;
 	const elements = visible.map(row => {
 		const event = row.event;
-		const button = node("button", `event-row${state.selected?.key === row.key ? " selected" : ""}`);
+		const button = node("button", `event-row${buffer.selected?.key === row.key ? " selected" : ""}`);
 		button.type = "button";
-		button.setAttribute("aria-pressed", String(state.selected?.key === row.key));
+		button.setAttribute("aria-pressed", String(buffer.selected?.key === row.key));
 		button.append(node("span", "event-time", row.arrived.toLocaleTimeString([], { hour12: false })));
 		const text = node("span");
 		const title = node("span", "row-title");
 		title.append(node("span", "", event.kind), node("span", `badge ${event.source}`, sourceNames[event.source]));
 		text.append(title, node("span", "row-summary", summary(event)));
 		button.append(text, node("span", "row-arrow", "↗"));
-		button.addEventListener("click", () => { state.selected = row; renderDetail(); renderList(); });
+		button.addEventListener("click", () => { buffer.selected = row; renderDetail(buffer); renderList(buffer); });
 		return button;
 	});
 	if (!elements.length) {
 		const empty = node("div", "empty-list");
-		empty.append(node("span", "empty-glyph", "⌁"), node("h3", "", rows.length ? "No matching events" : "Listening starts here"), node("p", "", rows.length ? "Try another source, event type, or search term." : "Connect with your private-reader token. New events will appear here as they arrive."));
+		empty.append(node("span", "empty-glyph", "⌁"), node("h3", "", rows.length ? "No matching events" : "Listening starts here"), node("p", "", rows.length ? "Try another source, event type, or search term." : live ? "New events appear here while Live events is open." : "Worker-acknowledged observations appear here while Ingest is open."));
 		elements.push(empty);
 	}
 	list.replaceChildren(...elements);
@@ -126,17 +133,36 @@ function fields(value, parent, depth = 0, allowance = { remaining: 1000 }) {
 		}
 	}
 }
-function renderDetail() {
-	const row = state.selected;
-	$("detail-empty").hidden = !!row;
-	$("detail-content").hidden = !row;
-	$("copy").disabled = !row;
+function mountDetail(buffer, target) {
+	const panel = $("event-detail-template").content.firstElementChild.cloneNode(true);
+	const controls = new Map([...panel.querySelectorAll("[id]")].map(element => [element.id, element]));
+	for (const element of controls.values()) element.id = `${target}-${element.id}`;
+	buffer.detail = name => controls.get(name);
+	buffer.detailPanel = panel;
+	for (const tab of panel.querySelectorAll("[data-view]")) {
+		tab.addEventListener("click", () => { buffer.view = tab.dataset.view; renderDetail(buffer); });
+	}
+	buffer.detail("copy").addEventListener("click", async () => {
+		if (!buffer.selected) return;
+		const e = buffer.selected.event;
+		try { await navigator.clipboard.writeText(JSON.stringify(buffer.view === "envelope" ? e : e.payload, null, 2)); tell("Selected JSON copied to clipboard."); }
+		catch { tell("Clipboard unavailable. Select and copy text from the JSON view.", true); }
+	});
+	$(target).replaceWith(panel);
+}
+
+function renderDetail(buffer) {
+	const { detail } = buffer;
+	const row = buffer.selected;
+	detail("detail-empty").hidden = !!row;
+	detail("detail-content").hidden = !row;
+	detail("copy").disabled = !row;
 	if (!row) return;
 	const e = row.event;
-	$("detail-kind").textContent = e.kind;
-	$("detail-source").className = `badge ${e.source}`;
-	$("detail-source").textContent = sourceNames[e.source];
-	$("detail-summary").textContent = summary(e);
+	detail("detail-kind").textContent = e.kind;
+	detail("detail-source").className = `badge ${e.source}`;
+	detail("detail-source").textContent = sourceNames[e.source];
+	detail("detail-summary").textContent = summary(e);
 	const metadata = {
 		"Sequence": e.sequence ?? "Not recorded", "Event ID": e.id ?? "Not recorded",
 		"Observed": dateText(e.observed_at), "Received": dateText(e.received_at_unix),
@@ -144,13 +170,13 @@ function renderDetail() {
 		"Replay": e.replay == null ? "Unknown · may include worker replay" : e.replay ? "Yes" : "No · live stream",
 	};
 	if (e.distance_ly != null) metadata["Distance"] = `${Number(e.distance_ly).toFixed(2)} ly · from confirmed position at delivery`;
-	$("detail-meta").replaceChildren(...Object.entries(metadata).flatMap(([key, value]) => [node("dt", "", key), node("dd", "", String(value))]));
-	$("fields").replaceChildren();
-	if (state.view === "fields") fields(e.payload, $("fields"));
-	$("fields").hidden = state.view !== "fields";
-	$("json").hidden = state.view === "fields";
-	$("json").textContent = JSON.stringify(state.view === "envelope" ? e : e.payload, null, 2);
-	for (const tab of document.querySelectorAll("[data-view]")) tab.setAttribute("aria-pressed", String(tab.dataset.view === state.view));
+	detail("detail-meta").replaceChildren(...Object.entries(metadata).flatMap(([key, value]) => [node("dt", "", key), node("dd", "", String(value))]));
+	detail("fields").replaceChildren();
+	if (buffer.view === "fields") fields(e.payload, detail("fields"));
+	detail("fields").hidden = buffer.view !== "fields";
+	detail("json").hidden = buffer.view === "fields";
+	detail("json").textContent = JSON.stringify(buffer.view === "envelope" ? e : e.payload, null, 2);
+	for (const tab of buffer.detailPanel.querySelectorAll("[data-view]")) tab.setAttribute("aria-pressed", String(tab.dataset.view === buffer.view));
 }
 function handleJournal(message) {
 	switch (message.type) {
@@ -225,24 +251,24 @@ async function request(path, session, options = {}, signal = session.controller.
 	if (!response.ok) throw new Error(`HTTP ${response.status}`);
 	return response;
 }
-async function journalLoop(session) {
+async function journalLoop(session, signal) {
 	let delay = 1000, connectedBefore = false;
-	while (!session.controller.signal.aborted) {
+	while (!signal.aborted) {
 		try {
 			$("journal-status").textContent = "Connecting";
-			const response = await request("/v1/dashboard/events", session);
+			const response = await request("/v1/dashboard/events", session, {}, signal);
 			if (!response.headers.get("content-type")?.includes("text/event-stream")) throw new Error("Expected an event stream");
 			if (connectedBefore) tell("Collector stream reconnected at a new live watermark. Offline activity is not replayed.", true);
 			connectedBefore = true;
-			await consumeSSE(response.body, session.controller.signal, message => { if (state.session === session) { delay = 1000; handleJournal(message); } });
+			await consumeSSE(response.body, signal, message => { if (!signal.aborted && state.session === session) { delay = 1000; handleJournal(message); } });
 		} catch (error) {
-			if (session.controller.signal.aborted) break;
+			if (signal.aborted) break;
 			state.journalLive = false;
 			$("connection-dot").classList.remove("live");
 			$("session-status").textContent = "Collector reconnecting";
 			$("journal-status").textContent = "Reconnecting";
 			$("journal-note").textContent = `${error.message} · retry in ${delay / 1000}s`;
-			await sleep(delay, session.controller.signal);
+			await sleep(delay, signal);
 			delay = Math.min(delay * 2, 30000);
 		}
 	}
@@ -251,10 +277,11 @@ function eddnSettings() {
 	return { ...state.eddnFilter, revision: state.eddnRevision };
 }
 function applyEddnBatch(batch) {
+	$("eddn-queue").textContent = batch.through == null ? "" : `Worker ACK ${batch.through} · ${batch.pending} pending`;
 	if (batch.status === "center_unavailable") {
 		$("eddn-status").textContent = "Waiting for location";
 		$("eddn-note").textContent = "No confirmed commander coordinates";
-		$("eddn-filter-note").textContent = "Nearby EDDN waits for a confirmed location. Collector events continue.";
+		$("eddn-filter-note").textContent = "Nearby EDDN waits for a confirmed location.";
 		return;
 	}
 	const filter = batch.filter || {};
@@ -263,28 +290,28 @@ function applyEddnBatch(batch) {
 	$("eddn-filter-count").textContent = `${state.outsideRadius.toLocaleString()} outside radius · ${state.unlocated.toLocaleString()} unlocated · excluded before delivery`;
 	const location = filter.location?.system_name || "last confirmed position";
 	const lookup = filter.lookup_status === "not_configured" ? " · galaxy reader not configured" : filter.lookup_status === "unavailable" ? " · galaxy lookup unavailable" : "";
-	$("eddn-filter-note").textContent = filter.scope === "all" ? "All EDDN enabled · collector events always included" : `Within ${filter.radius_ly} ly of ${location}${filter.transport_gap ? " · journal transport gap" : ""}${lookup}`;
+	$("eddn-filter-note").textContent = filter.scope === "all" ? "All EDDN enabled" : `Within ${filter.radius_ly} ly of ${location}${filter.transport_gap ? " · journal transport gap" : ""}${lookup}`;
 	$("eddn-status").textContent = batch.has_more ? "Catching up" : "Observing";
-	$("eddn-note").textContent = batch.has_more ? `${batch.pending} queue records remain · reading consecutive pages` : `Worker ACK ${batch.through} · liveness unknown`;
+	$("eddn-note").textContent = batch.has_more ? `${batch.pending} queue records remain · reading consecutive pages` : "Worker liveness unknown";
 	if (batch.reset) tell("EDDN worker watermark moved backward. Inspector reset to its current position; replay status is unknown.", true);
 	if (batch.skipped) {
-		state.gaps += Number(batch.skipped);
+		eddn.gaps += Number(batch.skipped);
+		$("eddn-gaps").textContent = `${eddn.gaps.toLocaleString()} inspection gaps this session`;
 		const reasons = Object.entries(batch.skip_reasons || {}).map(([reason, count]) => `${count} ${reason}`).join(", ");
 		tell(`EDDN queue records unavailable: ${reasons || batch.skipped}. These are inspection gaps; outside-radius and unlocated events are counted separately.`, true);
 	}
-	for (const event of batch.events) addEvent(event);
-	metrics();
+	for (const event of batch.events) addEvent(event, eddn);
 }
-async function eddnLoop(session) {
-	let cursor = null, delay = 1000;
-	while (!session.controller.signal.aborted) {
+async function eddnLoop(session, signal) {
+	let delay = 1000;
+	while (!signal.aborted) {
 		try {
 			const settings = eddnSettings();
 			const params = new URLSearchParams({ scope: settings.scope, radius_ly: settings.radius });
-			if (cursor !== null) params.set("after", cursor);
-			const response = await request(`/v1/dashboard/eddn?${params}`, session);
+			if (session.eddnCursor != null) params.set("after", session.eddnCursor);
+			const response = await request(`/v1/dashboard/eddn?${params}`, session, {}, signal);
 			const batch = parseExact(await response.text());
-			if (state.session !== session || session.controller.signal.aborted) break;
+			if (state.session !== session || signal.aborted) break;
 			// A response for a superseded radius must not populate the new view.
 			if (settings.revision !== state.eddnRevision) continue;
 			if (batch.status === "not_configured") {
@@ -293,15 +320,15 @@ async function eddnLoop(session) {
 				return;
 			}
 			applyEddnBatch(batch);
-			if (batch.next_after !== undefined) cursor = batch.next_after;
+			if (batch.next_after !== undefined) session.eddnCursor = batch.next_after;
 			delay = batch.has_more ? 100 : 1000;
 		} catch (error) {
-			if (session.controller.signal.aborted) break;
+			if (signal.aborted) break;
 			$("eddn-status").textContent = "Unavailable";
 			$("eddn-note").textContent = `${error.message} · retrying`;
 			delay = Math.min(delay * 2, 30000);
 		}
-		await sleep(delay, session.controller.signal);
+		await sleep(delay, signal);
 	}
 }
 function changeEddnFilter() {
@@ -313,15 +340,16 @@ function changeEddnFilter() {
 	$("eddn-radius").disabled = $("eddn-scope").value === "all";
 	$("eddn-filter-count").textContent = "0 outside radius · 0 unlocated";
 	$("eddn-filter-note").textContent = "Filter updated · applies to the next EDDN page";
-	// Remove older EDDN rows that were admitted under a different filter.
-	state.rows = state.rows.filter(row => row.event.source !== "eddn");
-	state.frozenRows = state.frozenRows.filter(row => row.event.source !== "eddn");
-	state.bytes = state.rows.reduce((sum,row) => sum + row.size, 0);
-	if (state.selected?.event.source === "eddn") state.selected = null;
-	metrics(); renderList(); renderDetail();
+	// Remove rows admitted under the previous filter.
+	eddn.rows = [];
+	eddn.bytes = 0;
+	eddn.selected = null;
+	renderList(eddn);
+	renderDetail(eddn);
 }
 for (const id of ["eddn-scope", "eddn-radius"]) $(id).addEventListener("change", changeEddnFilter);
 function disconnect() {
+	state.workspaceController?.abort();
 	state.pendingMaintenance = null;
 	$("maintenance-apply").disabled = true;
 	if (state.session) { state.session.controller.abort(); state.session.token = ""; }
@@ -334,6 +362,9 @@ function disconnect() {
 	$("eddn-status").textContent = "Offline";
 	$("journal-note").textContent = "Connection closed";
 	$("eddn-note").textContent = "Connection closed";
+	$("eddn-queue").textContent = "";
+	$("eddn-gaps").textContent = "";
+	eddn.gaps = 0;
 	$("connect").hidden = false;
 	$("disconnect").hidden = true;
 	$("token").disabled = false;
@@ -353,11 +384,11 @@ function startSession(token = "") {
 	$("disconnect").hidden = false;
 	$("session-status").textContent = "Connecting";
 	tell("Live-only session. The list uses browser arrival time; event details preserve source timestamps. No historical replay.");
-	void journalLoop(session);
-	void eddnLoop(session);
-	void storageLoop(session);
+	// The collector stream is live-only and feeds Commander refreshes, so it
+	// runs for the whole session regardless of the visible tab.
+	void journalLoop(session, session.controller.signal);
+	startWorkspaceReads();
 	window.commanderDashboard?.onSessionChange();
-	void GalaxyDashboard.poll(session, request, parseExact, sleep);
 }
 $("connection-form").addEventListener("submit", event => {
 	event.preventDefault();
@@ -393,7 +424,7 @@ async function initializeAccess() {
 	} catch { /* Keep manual access available when bootstrap is unavailable. */ }
 }
 $("disconnect").addEventListener("click", () => { disconnect(); tell("Disconnected. Retained events remain visible until cleared or this page is closed."); });
-for (const id of ["search", "source", "kind"]) $(id).addEventListener(id === "search" ? "input" : "change", renderList);
+for (const id of ["search", "source", "kind"]) $(id).addEventListener(id === "search" ? "input" : "change", () => renderList());
 $("pause").addEventListener("click", () => {
 	state.frozen = !state.frozen;
 	state.frozenRows = state.frozen ? state.rows.slice() : [];
@@ -404,17 +435,13 @@ $("pause").addEventListener("click", () => {
 });
 $("clear").addEventListener("click", () => {
 	state.rows = []; state.frozenRows = []; state.bytes = 0; state.selected = null;
-	metrics(); renderList(); renderDetail();
-});
-for (const tab of document.querySelectorAll("[data-view]")) tab.addEventListener("click", () => { state.view = tab.dataset.view; renderDetail(); });
-$("copy").addEventListener("click", async () => {
-	if (!state.selected) return;
-	const e = state.selected.event;
-	try { await navigator.clipboard.writeText(JSON.stringify(state.view === "envelope" ? e : e.payload, null, 2)); tell("Selected JSON copied to clipboard."); }
-	catch { tell("Clipboard unavailable. Select and copy text from the JSON view.", true); }
+	metrics(); renderList(); renderDetail(state);
 });
 window.addEventListener("pagehide", disconnect);
+mountDetail(state, "event-detail");
+mountDetail(eddn, "eddn-detail");
 renderList();
+renderList(eddn);
 
 function bytesText(value) {
 	let number=Number(value || 0);const units=["B","KiB","MiB","GiB","TiB"];
@@ -451,31 +478,56 @@ function renderStorage(snapshot) {
 		const row=node("tr");for(const value of [index.name,index.table,bytesText(index.bytes),Number(index.scans).toLocaleString()])row.append(node("td","",value));return row;
 	}));
 }
-async function storageOnce(session) {
-	if(state.storageBusy||!session||state.session!==session)return;
-	state.storageBusy=true;
+async function storageOnce(session, signal = state.workspaceController?.signal) {
+	if (!session || !signal || signal.aborted || state.storageBusy === signal) return;
+	state.storageBusy = signal;
 	try {
-		const response=await request("/v1/dashboard/database",session);
-		const value=parseExact(await response.text());
-		if(state.session===session)renderStorage(value);
-	} catch(error) {
-		if(!session.controller.signal.aborted)$("storage-status").textContent=`Database snapshot unavailable (${error.message}). Previous measurements may be stale.`;
-	} finally {state.storageBusy=false;}
+		const response = await request("/v1/dashboard/database", session, {}, signal);
+		const value = parseExact(await response.text());
+		if (!signal.aborted && state.session === session) renderStorage(value);
+	} catch (error) {
+		if (!signal.aborted) $("storage-status").textContent = `Database snapshot unavailable (${error.message}). Previous measurements may be stale.`;
+	} finally {
+		if (state.storageBusy === signal) state.storageBusy = null;
+	}
 }
-async function storageLoop(session) {
-	while(!session.controller.signal.aborted) {await storageOnce(session);await sleep(10000,session.controller.signal);}
+async function pollWorkspace(read, interval, signal) {
+	while (!signal.aborted) {
+		if (!document.hidden) await read();
+		await sleep(interval, signal);
+	}
 }
-const workspaceViews = ["events", "commander", "storage", "galaxy"];
-for(const view of workspaceViews)$("view-"+view).addEventListener("click",()=>{
+const workspaceViews = ["events", "commander", "ingest", "backfill", "galaxy", "storage"];
+function startWorkspaceReads() {
+	state.workspaceController?.abort();
+	const session = state.session;
+	if (!session) return;
+	const controller = new AbortController();
+	state.workspaceController = controller;
+	const { signal } = controller;
+	const view = state.workspaceView;
+	if (view === "ingest") void eddnLoop(session, signal);
+	if (view === "storage") void pollWorkspace(() => storageOnce(session, signal), 10000, signal);
+	if (["ingest", "backfill", "galaxy"].includes(view)) {
+		void pollWorkspace(() => GalaxyDashboard.refresh(view, session, signal, request, parseExact), 5000, signal);
+	}
+}
+function showWorkspace() {
+	const hash = location.hash.slice(1);
+	const view = workspaceViews.includes(hash) ? hash : "events";
+	if (state.workspaceView === view) return;
+	state.workspaceView = view;
 	for (const name of workspaceViews) {
 		$(name+"-view").hidden = name !== view;
 		$("view-"+name).setAttribute("aria-pressed", String(name === view));
 	}
+	startWorkspaceReads();
 	window.commanderDashboard?.onVisibilityChange();
-	if(view==="storage")void storageOnce(state.session);
-	if(view==="galaxy")void GalaxyDashboard.refresh(state.session, request, parseExact);
-});
-$("storage-refresh").addEventListener("click",()=>void storageOnce(state.session));
+}
+for (const view of workspaceViews) $("view-"+view).addEventListener("click", () => { location.hash = view; });
+window.addEventListener("hashchange", showWorkspace);
+showWorkspace();
+$("storage-refresh").addEventListener("click", () => void storageOnce(state.session));
 function clearMaintenancePreview() {
 	state.pendingMaintenance=null;$("maintenance-apply").disabled=true;
 	$("maintenance-status").textContent="Preview the selected operation before applying it.";

@@ -142,7 +142,7 @@ estimates are not an exact bloat or reclaimable-byte measurement.
 
 The database and existing maintenance login are configured independently of the
 restricted galaxy search reader. Monitoring runs in read-only transactions. To use a remote PostgreSQL database
-for both the Storage and Galaxy tabs, set the optional host and port alongside
+for the Storage, Ingest, Backfill and Galaxy tabs, set the optional host and port alongside
 the database and maintenance login:
 
 ```toml
@@ -179,10 +179,34 @@ state before retrying; no mutation is automatically retried. PostgreSQL enforces
 operator privileges. No arbitrary SQL, table editing, migrations, process starts,
 process stops or queue deletion are exposed.
 
-## Galaxy view
+## Dashboard tabs
 
-The **Galaxy** tab reads the database configured for Storage & maintenance,
-including a remote database. Apply the galaxy-sync migration that creates
+The tabs are **Live events**, **Commander**, **Ingest**, **Backfill**,
+**Galaxy** and **Storage & maintenance**. The URL hash records the selected tab
+(`#events`, `#commander`, `#ingest`, `#backfill`, `#galaxy`, `#storage`), so
+reloads and back/forward navigation keep it. An unknown hash opens Live events.
+
+- **Live events** shows the commander's own collector journal, derived events
+  and state snapshots. The collector stream stays connected for the whole
+  session, whichever tab is open, so no live event is missed and Commander can
+  refresh on relevant events.
+- **Ingest** monitors EDDN input from `/v1/dashboard/eddn`: worker ACK cursor,
+  pending queue records, inspection gaps, the delivery filter, the incoming
+  EDDN event list with details, and EDDN store write timing.
+- **Backfill** shows import progress, disk, local checkpoint files and import
+  store write timing.
+- **Galaxy** shows retained galaxy coverage, system density and evidence sources.
+
+The EDDN inspector, storage and galaxy reads poll only while their tab is shown
+and the browser tab is visible. Write timing feeds both Ingest (EDDN phases)
+and Backfill (import phases). Polls update the rendered sections in place, so
+the scroll position, focus, open selections and horizontal table scroll stay
+put. A failed or busy read keeps the last good render and dims it as stale.
+
+## Backfill and Galaxy views
+
+The **Backfill** and **Galaxy** tabs read the database configured for Storage &
+maintenance, including a remote database. Apply the galaxy-sync migration that creates
 `edda_galaxy.import_progress` and `edda_galaxy.coverage_snapshot` on that target.
 Until the tables exist, the view prompts you to apply the migration. The API
 reads published progress and coverage rows. Galaxy polling does not scan
@@ -220,17 +244,21 @@ systems, evidence, or packed chunks, or run the coverage producer.
   256 directory entries. Local rates use consecutive API polls. The API
   does not access the import host's filesystem.
 
-The browser polls progress, coverage, and write timing independently every
-five seconds while Galaxy is visible. Database responses are cached for 20 seconds
+The browser polls each visible tab's galaxy endpoints every five seconds:
+progress and import write timing on Backfill, coverage on Galaxy, and EDDN
+write timing on Ingest. Database responses are cached for 20 seconds
 and read in repeatable-read, read-only transactions. Each statement has a
 five-second timeout and each database sample has an eight-second deadline.
 The view displays the age of each observation. A successful poll can return
 an old import or store snapshot until the producer publishes a newer one.
 
-To check the view with synthetic data, load the dashboard HTML, stylesheet
+To check the views with synthetic data, load the dashboard HTML, stylesheet
 and `galaxy.js` from local files. Call `GalaxyDashboard.renderImports(payload)`
 and `GalaxyDashboard.renderCoverage(payload)` and append the returned fragments
-to `#galaxy-imports` and `#galaxy-coverage` with the Galaxy section visible.
+to `#galaxy-imports` (Backfill section visible) and `#galaxy-coverage` (Galaxy
+section visible). `GalaxyDashboard.refresh(workspace, session, signal, request, parse)`
+exercises the polling path with a stub `request` that resolves to an object with
+a `text()` method.
 The imports payload has the status, live `database_bytes`, sample time, and
 `imports` array with `root`, `scope_hash`, `source`, `latest`, and `history`.
 History rows are `[observed_at, selected, ordinal, database_bytes]`.
@@ -241,12 +269,33 @@ range. The production dashboard preserves those values when parsing the API.
 
 ### Store write timing
 
-The Galaxy view shows the latest published minute per source kind and phase,
-combining EDDN worker or import processes that reported that minute. Operations
-include failed calls. Rates use the reported minute, and errors are summed.
-The dashboard merges histogram counts to calculate p50 and p95. Max is the
-largest observed duration. The table includes each window's age. An older
-phase can still appear in the table when its 24-hour trend has no data.
+Ingest shows EDDN phases and Backfill shows import phases. Each table lists the
+latest published minute per phase, combining the EDDN worker or import
+processes that reported that minute. Operations include failed calls. Rates use
+the reported minute, and errors are summed. The API merges histogram counts to
+calculate p50, p90, p95 and p99 by nearest rank. Max is the largest observed
+duration. The table includes each window's age. An older phase can still appear
+in the table when its 24-hour trend has no data.
+
+Histogram buckets are powers of two: bucket *b* counts durations below
+2^(b-1) µs, and the last bucket is open-ended. A percentile reports its
+bucket's upper bound, clamped to the window max (the open bucket reports the
+max), so it is accurate to within a factor of two. A reported 0 µs means
+under 1 µs.
+
+For the phase chosen in the 24-hour trend selector, one latency chart draws
+p50, p90, p99 and max as four lines on a single shared y axis: solid, dashed,
+dotted and dash-dot. The axis is logarithmic by default, with one tick per
+decade, and a separate "< 1 µs" baseline appears only when a zero is present.
+A selector switches to a linear axis. Pointing at the chart shows all four
+values for the nearest window. Rows per second is a separate chart because its
+units differ. **Trend data** expands a table of every trend point.
+
+Each `latest` and `trend` point in the response has `window_end` (Unix seconds),
+`minutes`, `operations_per_second`, `rows_per_second`, `errors` (decimal
+string), and `p50_micros`, `p90_micros`, `p95_micros`, `p99_micros` and
+`max_micros` (integers or null). `p90_micros` and `p99_micros` were added
+without changing the other fields.
 
 The read-only `GET /v1/dashboard/galaxy/write-timing` uses the same access,
 pool, timeouts, and cache as the other Galaxy reads. An unconfigured pool shows
@@ -260,8 +309,9 @@ spans create gaps. Percentiles and max combine the samples in each span.
 The table and charts do not add together different phases because they overlap.
 
 For synthetic rendering, load the dashboard HTML, stylesheet and `galaxy.js`
-from local files, make the Galaxy section visible, then append
-`GalaxyDashboard.renderWriteTiming(payload)` to `#galaxy-write-timing`.
+from local files, make the Backfill section visible, then append
+`GalaxyDashboard.renderWriteTiming(payload, "import", {}, Date.now())` to
+`#import-write-timing`. Pass `"eddn"` and `#eddn-write-timing` on Ingest.
 Use a payload like this one, or pass `{status: "migration_required"}` to
 check the unavailable state.
 
@@ -269,7 +319,8 @@ check the unavailable state.
 const windowEnd = Math.floor(Date.now() / 60000) * 60;
 const latest = {
 	window_end: windowEnd, minutes: 1, operations_per_second: 10, rows_per_second: 20,
-	p50_micros: 800, p95_micros: 3000, max_micros: 4500, errors: "0",
+	p50_micros: 800, p90_micros: 2000, p95_micros: 3000, p99_micros: 4095,
+	max_micros: 4500, errors: "0",
 };
 const payload = {
 	status: "available",
@@ -278,8 +329,8 @@ const payload = {
 		{source_kind: "import", phase: "chunk_write", latest, trend: [latest]},
 	],
 };
-document.getElementById("galaxy-write-timing")
-	.replaceChildren(GalaxyDashboard.renderWriteTiming(payload));
+document.getElementById("import-write-timing")
+	.replaceChildren(GalaxyDashboard.renderWriteTiming(payload, "import", {}, Date.now()));
 ```
 
 ## Inspecting events
@@ -289,8 +340,8 @@ document.getElementById("galaxy-write-timing")
 - EDDN defaults to a **50 ly sphere around the latest confirmed commander
   position**, independently of the galaxy-sync import box. Radius is adjustable
   from 1–500 ly. “All EDDN · firehose” explicitly disables geographic filtering.
-  Collector events are unaffected. Changing the delivery filter clears retained
-  EDDN rows; other sources and the live cursor are preserved.
+  The filter lives on the Ingest tab. Changing it clears retained EDDN rows; the
+  Live events list and the EDDN cursor are preserved.
 - The API resolves commander coordinates on each page, so the filter follows
   confirmed jumps. No confirmed location means nearby EDDN waits; it never falls
   back to an origin, the configured region center, or all traffic. Existing
@@ -302,7 +353,7 @@ document.getElementById("galaxy-write-timing")
   game world and optional address. Missing/ambiguous matches and unknown worlds
   remain unlocated. No fuzzy names, privileged roles or upstream requests are
   used. Without that reader only events carrying coordinates can be admitted.
-- Outside-radius and unlocated counts are separate from delivery gaps. A database
+- Outside-radius and unlocated counts are separate from inspection gaps. A database
   lookup failure is displayed explicitly; unresolved records are excluded.
 - Search covers the payload and envelope, including names and IDs. Source and
   event-type filters apply to the retained buffer, not upstream subscriptions.

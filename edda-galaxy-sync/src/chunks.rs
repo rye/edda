@@ -53,7 +53,7 @@ impl Chunks {
 		self.progress.observed_data_cutoff = self
 			.progress
 			.observed_data_cutoff
-			.max(edda_galaxy::spansh_coverage::newest_observation(&value));
+			.max(crate::spansh_chain::newest_observation(&value));
 		match decision {
 			Decision::Selected => {
 				self.pending.push(value);

@@ -329,12 +329,8 @@ bytes only; with `index_systems` enabled, `index.sqlite` also grows by about
 
 ## PostgreSQL import progress and coverage
 
-Apply the legacy import progress and Spansh coverage migrations with the updated
-`edda-galaxy-sync migrate` command before starting the import. Migration 0047
-adds a separate table without rewriting existing galaxy data. Apply it during
-a planned stop with matching builds for galaxy writers. Older builds reject
-the new schema in their drift checks, including when restarting a galaxy-wide
-import. Use the initialized
+Apply the legacy import progress migration with the updated
+`edda-galaxy-sync migrate` command before starting the import. Use the initialized
 sync root and the target writer connection. Import, reconcile, maintain, catch-up,
 and coverage-snapshot do not apply migrations at startup. The migration is
 idempotent and independent of the optional online galaxy indexes.
@@ -443,13 +439,17 @@ receipts separately record the newest parsed record time, including records
 outside the configured scope. Resuming a checkpoint written before 0047 can
 produce an observation maximum for the newly decoded suffix only.
 
-PostgreSQL stores the generation history by scope. Status and the dashboard
-show the current continuous interval, earlier gaps and completed or incomplete
-full baselines. A legacy `coverage.json` watermark is carried forward as an
-unanchored label on the next import or maintenance selection. To register a
-completed full baseline on an upgraded root, run `import` with its original
-verified artifact and manifest. The importer uses its complete receipt after
-verifying the artifact. Use `status --spansh-coverage` for the scoped chain alone.
+The chain is written atomically to `spansh-coverage.json` in the sync root.
+Use `status --spansh-coverage` to report the interval, gaps, and baseline
+status. An older `coverage.json` watermark is retained as an unanchored label.
+Run `maintain --bootstrap month --once` in a separate, initialized maintenance
+root with its own configured scope to seed the chain explicitly. The recorded
+operator-accepted gap begins at the tracking epoch (1970-01-01 UTC) and ends
+at the start of the month window. Subsequent runs can omit `--bootstrap`.
+Run the full importer from its own root. The per-root import locks allow
+both processes to proceed while the database advisory lock serializes chunk
+writes. Each root has its own filesystem budget accounting, so account for
+the other root's disk footprint when setting shared capacity limits.
 
 `maintain` is a foreground supervisor for Spansh:
 

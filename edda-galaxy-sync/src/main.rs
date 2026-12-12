@@ -176,6 +176,11 @@ enum Command {
 		max_record_bytes: usize,
 		#[arg(long)]
 		allow_full: bool,
+		/// Start an empty chain from the 1month dump and accept the earlier gap.
+		#[arg(long, value_enum, conflicts_with = "allow_full")]
+		bootstrap: Option<Bootstrap>,
+		#[arg(long, hide = true)]
+		allow_loopback_http: bool,
 		/// Run one reconciliation cycle and fail explicitly on a cycle error.
 		#[arg(long)]
 		once: bool,
@@ -292,6 +297,18 @@ enum Command {
 		apply: bool,
 	},
 }
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Bootstrap {
+	Month,
+}
+
+#[derive(Clone, Copy)]
+struct MaintenancePolicy {
+	allow_full: bool,
+	bootstrap_month: bool,
+	loopback: bool,
+}
+
 #[derive(Clone, Serialize, Deserialize, Default)]
 struct Progress {
 	#[serde(default)]
@@ -538,10 +555,11 @@ async fn import(
 	a: &Artifact,
 	bound: usize,
 	guard: &ResourceGuard,
+	bootstrap_month: bool,
 ) -> Result<()> {
 	let limit = StorageLimit::load(root)?;
 	guard.check(&limit)?;
-	a.validate(false)?;
+	a.validate(true)?;
 	ensure!(
 		matches!(
 			a.kind.as_str(),
@@ -566,20 +584,17 @@ async fn import(
 			};
 		} else {
 			if a.kind != "archive" {
-				let mut connection = db(url).await?;
-				spansh_chain::import_legacy(root, &mut connection, &scope_hash).await?;
-				spansh_chain::record(&mut connection, &scope_hash, a, &progress).await?;
+				spansh_chain::record(root, a, &progress, bootstrap_month)?;
 			}
 			return Ok(());
 		}
 	}
-	budget::ensure_baseline(root, a)?;
+	budget::ensure_import(root, a)?;
 	let mut connection = db(url).await?;
 	let mut budget = budget::Monitor::load(root)?;
 	budget.check(&mut connection).await?;
 	if a.kind != "archive" {
-		spansh_chain::import_legacy(root, &mut connection, &scope_hash).await?;
-		spansh_chain::record(&mut connection, &scope_hash, a, &progress).await?;
+		spansh_chain::record(root, a, &progress, bootstrap_month)?;
 	}
 	let handle = tokio::runtime::Handle::current();
 	let artifact = a.clone();
@@ -625,7 +640,7 @@ async fn import(
 				scope: &scope,
 				stop: &stop,
 				artifact: &identity,
-				coverage_artifact: Some(&artifact),
+				coverage_artifact: Some((&artifact, bootstrap_month)),
 				checkpoint: &progress_path,
 				guard: &guard,
 				limit: &limit,
@@ -906,6 +921,8 @@ async fn main() -> Result<()> {
 			reserve_bytes,
 			max_record_bytes,
 			allow_full,
+			bootstrap,
+			allow_loopback_http,
 			once,
 		} => {
 			ensure!(
@@ -920,7 +937,11 @@ async fn main() -> Result<()> {
 					[&full_url, &day_url, &week_url, &month_url],
 					reserve_bytes,
 					max_record_bytes,
-					allow_full,
+					MaintenancePolicy {
+						allow_full,
+						bootstrap_month: matches!(bootstrap, Some(Bootstrap::Month)),
+						loopback: allow_loopback_http,
+					},
 					&guard,
 				)
 				.await;
@@ -1040,22 +1061,26 @@ async fn main() -> Result<()> {
 			spansh_coverage: true,
 		} => {
 			let scope = scope::Scope::load(&c.root)?;
-			let coverage =
-				spansh_chain::status(&c.root, &mut db(&c.database_url).await?, &scope.id()).await?;
-			println!("{}", coverage);
+			println!(
+				"{}",
+				spansh_chain::State::load(&c.root, &scope.id())?.status()
+			);
 		}
 		Command::Status {
 			spansh_coverage: false,
 		} => {
 			status::print_local(&c.root)?;
+			if spansh_chain::State::exists(&c.root)?
+				&& let Some(scope) = scope::Scope::load_optional(&c.root)?
+			{
+				let coverage = spansh_chain::State::load(&c.root, &scope.id())?.status();
+				println!("{}", json!({"spansh_coverage":coverage}));
+			}
 			if c.database_url.is_some() {
-				let mut connection = db(&c.database_url).await?;
-				println!("{}", edda_galaxy::status(&mut connection).await?);
-				if let Some(scope) = scope::Scope::load_optional(&c.root)? {
-					let coverage =
-						spansh_chain::status(&c.root, &mut connection, &scope.id()).await?;
-					println!("{}", json!({"spansh_coverage":coverage}));
-				}
+				println!(
+					"{}",
+					edda_galaxy::status(&mut db(&c.database_url).await?).await?
+				);
 			}
 		}
 		Command::Preflight {
@@ -1144,6 +1169,7 @@ async fn main() -> Result<()> {
 				&load(&manifest)?,
 				max_record_bytes,
 				&guard,
+				false,
 			)
 			.await?
 		}
@@ -1165,11 +1191,11 @@ async fn main() -> Result<()> {
 				)?;
 				list.push(a);
 			}
-			if let Some(a) =
-				spansh_chain::choose(&c.root, &mut db(&c.database_url).await?, &list, false).await?
-			{
+			let scope = scope::Scope::load(&c.root)?;
+			let state = spansh_chain::State::load(&c.root, &scope.id())?;
+			if let Some(a) = spansh_chain::select(&list, &state.generations, false, false)? {
 				download::fetch(&c.root, a, reserve_bytes, false).await?;
-				import(&c.root, &c.database_url, a, max_record_bytes, &guard).await?;
+				import(&c.root, &c.database_url, a, max_record_bytes, &guard, false).await?;
 			} else {
 				println!("no newer snapshot");
 			}
@@ -1219,7 +1245,7 @@ async fn main() -> Result<()> {
 			atomic(&ledger, &plan)?;
 			for a in &list {
 				download::fetch(&c.root, a, reserve_bytes, false).await?;
-				import(&c.root, &c.database_url, a, max_record_bytes, &guard).await?;
+				import(&c.root, &c.database_url, a, max_record_bytes, &guard, false).await?;
 			}
 			let available_until = list.iter().map(|a| a.coverage_end).max();
 			let listener: Value = load(&c.root.join("listener.json"))?;
@@ -1449,22 +1475,31 @@ async fn maintenance_cycle(
 	urls: [&str; 4],
 	reserve: u64,
 	bound: usize,
-	allow_full: bool,
+	policy: MaintenancePolicy,
 	guard: &ResourceGuard,
 ) -> Result<Value> {
 	let _guard = lock(root, "reconcile.lock")?;
+	let scope = scope::Scope::load(root)?;
+	let scope_hash = scope.id();
+	let state = spansh_chain::State::load(root, &scope_hash)?;
 	let mut list = Vec::new();
 	for (url, kind) in urls.into_iter().zip(["full", "day", "week", "month"]) {
-		let a = download::discover(Artifact {
-			url: url.into(),
-			kind: kind.into(),
-			encoding: "gzip".into(),
-			bytes: 1,
-			etag: "\"probe\"".into(),
-			sha256: None,
-			coverage_start: chrono::DateTime::UNIX_EPOCH,
-			coverage_end: chrono::Utc::now(),
-		})
+		if kind == "full" && !policy.allow_full {
+			continue;
+		}
+		let a = download::discover_with_loopback(
+			Artifact {
+				url: url.into(),
+				kind: kind.into(),
+				encoding: "gzip".into(),
+				bytes: 1,
+				etag: r#""probe""#.into(),
+				sha256: None,
+				coverage_start: chrono::DateTime::UNIX_EPOCH,
+				coverage_end: chrono::Utc::now(),
+			},
+			policy.loopback,
+		)
 		.await?;
 		atomic(
 			&root
@@ -1474,16 +1509,23 @@ async fn maintenance_cycle(
 		)?;
 		list.push(a);
 	}
-	let mut connection = db(url).await?;
-	let Some(a) = spansh_chain::choose(root, &mut connection, &list, allow_full).await? else {
-		return Ok(json!({"at":chrono::Utc::now(),"result":"no newer snapshot"}));
+	let Some(a) = spansh_chain::select(
+		&list,
+		&state.generations,
+		policy.allow_full,
+		policy.bootstrap_month,
+	)?
+	else {
+		return Ok(
+			json!({"at":chrono::Utc::now(),"result":"no newer snapshot","spansh_coverage":state.status()}),
+		);
 	};
-	drop(connection);
-	download::fetch(root, a, reserve, false).await?;
-	import(root, url, a, bound, guard).await?;
+	download::fetch(root, a, reserve, policy.loopback).await?;
+	import(root, url, a, bound, guard, policy.bootstrap_month).await?;
 	Ok(
 		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,
-		"data_cutoff":edda_galaxy::spansh_coverage::cutoff(a.coverage_end)}),
+		"data_cutoff":spansh_chain::cutoff(a.coverage_end),
+		"spansh_coverage":spansh_chain::State::load(root, &scope_hash)?.status()}),
 	)
 }
 
@@ -1832,7 +1874,7 @@ mod postgres_tests {
 			reserve: 0,
 			reporting: reporting::Config::default(),
 		};
-		import(root, &url, &a, 16777216, &guard).await?;
+		import(root, &url, &a, 16777216, &guard, false).await?;
 		let checkpoint = root.join("imports").join(format!(
 			"{}-{}.json",
 			a.id(),
@@ -1863,7 +1905,7 @@ mod postgres_tests {
 		assert!(chunks < 100);
 		// Simulate lost local checkpoint after database commits: all batches replay.
 		fs::remove_file(&checkpoint)?;
-		import(root, &url, &a, 16777216, &guard).await?;
+		import(root, &url, &a, 16777216, &guard, false).await?;
 		let after: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_chunk")
 			.fetch_one(&mut conn)
 			.await?;
@@ -2026,7 +2068,7 @@ mod postgres_tests {
 		sqlx::query("ALTER SEQUENCE public.eddn_retry RESTART")
 			.execute(&mut conn)
 			.await?;
-		import(root, &url, &archive, 16777216, &guard).await?;
+		import(root, &url, &archive, 16777216, &guard, false).await?;
 		let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM public.eddn_retry")
 			.fetch_one(&mut conn)
 			.await?;

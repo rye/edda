@@ -127,11 +127,27 @@ pub fn configure(
 		},
 	)
 }
-pub fn ensure_baseline(root: &Path, a: &Artifact) -> Result<()> {
-	if !root.join(CONFIG_FILE).exists() {
-		configure(root, a, vec![], 21474836480, None, StorageLimit::default())?;
+pub fn ensure_import(root: &Path, a: &Artifact) -> Result<()> {
+	if root.join(CONFIG_FILE).try_exists()? || ledger_configured(root)? {
+		return Ok(());
 	}
-	Ok(())
+	let limit = StorageLimit::default();
+	if !matches!(a.kind.as_str(), "day" | "week" | "month") {
+		return configure(root, a, vec![], 21474836480, None, limit);
+	}
+	// A rolling-only root tracks files it actually retains. There is no full
+	// artifact or future full-download reservation in this root.
+	totals(&limit, a.bytes, [0; 5])?;
+	storage::atomic(
+		&root.join(CONFIG_FILE),
+		&Config {
+			full_manifest: a.clone(),
+			include_paths: Vec::new(),
+			margin_bytes: 21474836480,
+			source: None,
+			limit,
+		},
+	)
 }
 // Physical allocation includes temporary files. Dedupe overlapping paths and adopted hardlinks.
 #[cfg(test)]
@@ -228,8 +244,12 @@ fn filesystem_report_until(
 	config: &Config,
 	deadline: Option<Instant>,
 ) -> Result<(u64, u64, Vec<Value>)> {
-	let m = source_state(root, config)?;
-	let remaining = config.full_manifest.bytes - m.len();
+	let source = (config.full_manifest.kind == "full")
+		.then(|| source_state(root, config))
+		.transpose()?;
+	let remaining = source
+		.as_ref()
+		.map_or(0, |m| config.full_manifest.bytes - m.len());
 	let mut seen = HashSet::new();
 	let mut paths = Vec::new();
 	let mut filesystem = 0u64;
@@ -239,7 +259,7 @@ fn filesystem_report_until(
 		paths.push(json!({"path":p,"additional_allocated_bytes":n}));
 	}
 	ensure!(
-		seen.contains(&(m.dev(), m.ino())),
+		source.is_none_or(|m| seen.contains(&(m.dev(), m.ino()))),
 		"include paths no longer cover source"
 	);
 	Ok((filesystem, remaining, paths))
@@ -415,11 +435,12 @@ async fn report_inner(
 		return ledger::report(root, db).await;
 	}
 	let config: Config = storage::load(&root.join(CONFIG_FILE))
-		.context("configure-budget with the pinned full manifest before worker/rolling import")?;
+		.context("initialize import budget or configure-budget with the pinned full manifest")?;
 	config.limit.validate()?;
 	if config.limit.disk_floor.is_some() {
 		return disk_only_report(root, &config.limit);
 	}
+	let shared = shared && config.full_manifest.kind == "full";
 	loop {
 		check_deadline(deadline)?;
 		let filesystem_started = Instant::now();
@@ -483,7 +504,7 @@ async fn report_inner(
 			[filesystem, remaining, tables, indexes, config.margin_bytes],
 		)?;
 		return Ok(
-			json!({"anchor_manifest":config.full_manifest.id(),"full_compressed_bytes":config.full_manifest.bytes,"budget_mode":config.limit.mode(),"hard_budget_bytes":config.limit.ceiling_bytes,"main_bytes":main,"tables_including_toast_bytes":tables,"indexes_bytes":indexes,"schema_total_bytes":tables+indexes,"relations":relations,"filesystem_paths":paths,"filesystem_allocated_bytes":filesystem,"source_remaining_reserved_bytes":remaining,"margin_bytes":config.margin_bytes,"accounted_total_bytes":total,"headroom_bytes":config.limit.ceiling_bytes.map(|ceiling| ceiling.saturating_sub(total)),"admitted":config.limit.admits(total),"measurement_ms":started.elapsed().as_millis(),"postgres_measurement_ms":postgres_ms,"filesystem_measurement_ms":filesystem_ms,"filesystem_scan_ms":scan_ms,"filesystem_sample_age_ms":sample_age_ms,"filesystem_shared":shared,"measurement":"main is a subset of table bytes; TOAST includes its index; ordinary indexes added once. Explicit paths must cover external sources, queues, staging and WAL; exclude PostgreSQL relation files already counted. Concurrent writes may change sampled usage. Admission shares one filesystem measurement for up to 30 seconds after completion; explicit storage-report always scans afresh."}),
+			json!({"anchor_manifest":config.full_manifest.id(),"anchor_kind":config.full_manifest.kind,"full_compressed_bytes":(config.full_manifest.kind == "full").then_some(config.full_manifest.bytes),"budget_mode":config.limit.mode(),"hard_budget_bytes":config.limit.ceiling_bytes,"main_bytes":main,"tables_including_toast_bytes":tables,"indexes_bytes":indexes,"schema_total_bytes":tables+indexes,"relations":relations,"filesystem_paths":paths,"filesystem_allocated_bytes":filesystem,"source_remaining_reserved_bytes":remaining,"margin_bytes":config.margin_bytes,"accounted_total_bytes":total,"headroom_bytes":config.limit.ceiling_bytes.map(|ceiling| ceiling.saturating_sub(total)),"admitted":config.limit.admits(total),"measurement_ms":started.elapsed().as_millis(),"postgres_measurement_ms":postgres_ms,"filesystem_measurement_ms":filesystem_ms,"filesystem_scan_ms":scan_ms,"filesystem_sample_age_ms":sample_age_ms,"filesystem_shared":shared,"measurement":"main is a subset of table bytes; TOAST includes its index; ordinary indexes added once. Explicit paths must cover external sources, queues, staging and WAL; exclude PostgreSQL relation files already counted. Concurrent writes may change sampled usage. Admission shares one filesystem measurement for up to 30 seconds after completion; explicit storage-report always scans afresh."}),
 		);
 	}
 }

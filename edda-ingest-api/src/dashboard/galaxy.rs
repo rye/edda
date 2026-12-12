@@ -197,15 +197,7 @@ async fn read_coverage(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<Value
 	let snapshots: Value = sqlx::query_scalar(include_str!("galaxy/snapshots.sql"))
 		.fetch_one(&mut **tx)
 		.await?;
-	let mut spansh = Vec::new();
-	if edda_galaxy::spansh_coverage::available(tx).await? {
-		let scopes = edda_galaxy::spansh_coverage::read(tx, None).await?;
-		for (scope, generations) in scopes {
-			let chain = edda_galaxy::spansh_coverage::Chain::from_generations(&generations);
-			spansh.push(json!({"scope_hash":scope,"chain":chain}));
-		}
-	}
-	Ok(json!({"status":"available","snapshots":snapshots,"spansh_coverage":spansh}))
+	Ok(json!({"status":"available","snapshots":snapshots}))
 }
 
 async fn read_write_timing(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<Value> {

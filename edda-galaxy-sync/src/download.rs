@@ -460,8 +460,12 @@ impl Read for ArtifactReader {
 /// Refresh artifact identity with HEAD. Preserve the historical publication-based
 /// manifest fields for artifact IDs and resumable downloads. The Spansh chain
 /// derives its window separately; archive bounds remain operator supplied.
-pub async fn discover(mut a: Artifact) -> Result<Artifact> {
-	a.validate(false)?;
+pub async fn discover(a: Artifact) -> Result<Artifact> {
+	discover_with_loopback(a, false).await
+}
+
+pub async fn discover_with_loopback(mut a: Artifact, loopback: bool) -> Result<Artifact> {
+	a.validate(loopback)?;
 	let previous_etag = a.etag.clone();
 	let r = client()?
 		.head(&a.url)
@@ -508,7 +512,7 @@ pub async fn discover(mut a: Artifact) -> Result<Artifact> {
 	if a.etag != previous_etag {
 		a.sha256 = None;
 	}
-	a.validate(false)?;
+	a.validate(loopback)?;
 	Ok(a)
 }
 

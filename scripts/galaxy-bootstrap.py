@@ -405,7 +405,7 @@ class Bootstrap:
 		result = subprocess.run(self.base + ['status', '--spansh-coverage'],
 			capture_output=True, text=True, timeout=15)
 		if result.returncode != 0:
-			raise RuntimeError('could not read PostgreSQL Spansh coverage')
+			raise RuntimeError('could not read local Spansh coverage')
 		return json.loads(result.stdout)
 
 	def retire_artifacts(self, apply=False, limit=2):
@@ -420,7 +420,7 @@ class Bootstrap:
 			for name in ('reconcile.lock', 'download.lock', 'import.lock'):
 				lock = stack.enter_context((self.root / name).open('a+'))
 				fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-			covered_until = self.spansh_coverage().get('covered_until')
+			covered_until = self.spansh_coverage()['chain'].get('covered_until')
 			coverage = dt.datetime.fromisoformat(covered_until.replace('Z', '+00:00')) if covered_until else None
 			for manifest_path in sorted((self.root / 'artifacts').glob('*.manifest.json')):
 				manifest = read(manifest_path)

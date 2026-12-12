@@ -246,7 +246,7 @@ pub struct Import<'a> {
 	pub scope: &'a Scope,
 	pub stop: &'a AtomicBool,
 	pub artifact: &'a str,
-	pub coverage_artifact: Option<&'a Artifact>,
+	pub coverage_artifact: Option<(&'a Artifact, bool)>,
 	pub checkpoint: &'a Path,
 	pub guard: &'a ResourceGuard,
 	pub limit: &'a crate::storage_limit::StorageLimit,
@@ -291,15 +291,9 @@ impl Import<'_> {
 				check_import_interrupt(self.stop)?;
 				let mut complete = checkpoint.progress.clone();
 				complete.complete = true;
-				if let Some(artifact) = self.coverage_artifact {
-					// The writer has committed every chunk and the parser reached
-					// EOF. Publish cross-host coverage before the local receipt.
-					handle.block_on(spansh_chain::record(
-						db,
-						&complete.scope_hash,
-						artifact,
-						&complete,
-					))?;
+				if let Some((artifact, bootstrap_month)) = self.coverage_artifact {
+					// The writer committed every chunk and the parser reached EOF.
+					spansh_chain::record(&self.guard.root, artifact, &complete, bootstrap_month)?;
 				}
 				checkpoint.progress = complete;
 				checkpoint.input_bytes = Some(bytes);

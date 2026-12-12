@@ -82,7 +82,6 @@ pub struct IngestReport {
 }
 pub use edda_galaxy_contract::CommodityQuery;
 mod migration;
-pub mod spansh_coverage;
 pub use migration::{migrate, migrate_online};
 /// Explicit operator setup for standalone deployments. No credentials, role
 /// creation, membership changes, write grants, or SECURITY DEFINER functions.
@@ -102,15 +101,14 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	tx.commit().await?;
 	Ok(())
 }
-fn parse_timestamp(v: &Value) -> Result<DateTime<Utc>> {
+fn timestamp(v: &Value) -> Result<String> {
 	let raw = v.as_str().context("missing observation timestamp")?;
 	// Spansh exports may use a UTC space separator without an offset.
 	let parsed = DateTime::parse_from_rfc3339(raw)
 		.or_else(|_| DateTime::parse_from_rfc3339(&format!("{}Z", raw.replace(' ', "T"))))?;
-	Ok(parsed.with_timezone(&Utc))
-}
-fn timestamp(v: &Value) -> Result<String> {
-	Ok(parse_timestamp(v)?.to_rfc3339_opts(SecondsFormat::Nanos, true))
+	Ok(parsed
+		.with_timezone(&Utc)
+		.to_rfc3339_opts(SecondsFormat::Nanos, true))
 }
 fn latest_observation_time(received_at: DateTime<Utc>) -> String {
 	(received_at + TimeDelta::days(1)).to_rfc3339_opts(SecondsFormat::Nanos, true)

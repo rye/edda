@@ -1,99 +1,251 @@
-use crate::{Artifact, Progress, scope::Scope, storage::load};
-use anyhow::{Context, Result, bail};
-use chrono::{DateTime, Utc};
-use edda_galaxy::spansh_coverage::{self as coverage, Chain, Generation};
+use crate::{
+	Artifact, Progress,
+	storage::{atomic, load},
+};
+use anyhow::{Context, Result, bail, ensure};
+use chrono::{DateTime, Days, NaiveTime, TimeDelta, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::PgConnection;
 use std::path::Path;
 
-fn legacy(root: &Path) -> Result<Option<DateTime<Utc>>> {
-	let path = root.join("coverage.json");
-	path.try_exists()?.then(|| load(&path)).transpose()
+type Instant = DateTime<Utc>;
+const TOLERANCE: TimeDelta = TimeDelta::minutes(15);
+
+/// The latest scheduled 22:00 UTC cutoff at or before publication.
+pub fn cutoff(published: Instant) -> Instant {
+	let scheduled = published
+		.date_naive()
+		.and_time(NaiveTime::from_hms_opt(22, 0, 0).unwrap())
+		.and_utc();
+	if scheduled > published {
+		return scheduled
+			.checked_sub_days(Days::new(1))
+			.unwrap_or(Instant::MIN_UTC);
+	}
+	scheduled
 }
 
-pub async fn import_legacy(root: &Path, db: &mut PgConnection, scope: &str) -> Result<()> {
-	if let Some(cutoff) = legacy(root)? {
-		coverage::record(
-			db,
-			scope,
-			&Generation {
+pub fn window_start(kind: &str, cutoff: Instant) -> Option<Instant> {
+	let days = match kind {
+		"full" => 0,
+		"day" => 1,
+		"week" => 7,
+		"month" => 30,
+		_ => return None,
+	};
+	cutoff.checked_sub_days(Days::new(days))
+}
+
+pub fn joins(start: Instant, end: Instant) -> bool {
+	start - end <= TOLERANCE
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Generation {
+	pub kind: String,
+	pub source_url: String,
+	pub etag: String,
+	pub artifact: String,
+	pub cutoff: Instant,
+	pub observed_data_cutoff: Option<Instant>,
+	pub complete: bool,
+}
+
+#[derive(Default, Serialize)]
+pub struct Chain<'a> {
+	pub anchor: Option<&'a Generation>,
+	pub baseline_status: &'static str,
+	pub incomplete_baseline: Option<&'a Generation>,
+	pub continuous_since: Option<Instant>,
+	pub covered_until: Option<Instant>,
+	pub gaps: Vec<Gap>,
+	pub legacy_watermark: Option<Instant>,
+}
+
+#[derive(Serialize)]
+pub struct Gap {
+	pub from: Instant,
+	pub until: Instant,
+}
+
+impl<'a> Chain<'a> {
+	pub fn from_generations(generations: &'a [Generation]) -> Self {
+		let mut chain = Self::default();
+		let latest = |kind: &str, complete| {
+			generations
+				.iter()
+				.filter(|g| g.kind == kind && g.complete == complete)
+				.max_by_key(|g| g.cutoff)
+		};
+		chain.anchor = latest("full", true);
+		chain.incomplete_baseline = latest("full", false);
+		chain.legacy_watermark = latest("legacy", false).map(|g| g.cutoff);
+		let mut windows: Vec<_> = generations
+			.iter()
+			.filter(|g| g.complete)
+			.filter_map(|g| Some((window_start(&g.kind, g.cutoff)?, g.cutoff)))
+			.collect();
+		windows.sort_unstable();
+		for (start, end) in windows {
+			if let Some(previous) = chain.covered_until {
+				if !joins(start, previous) {
+					chain.gaps.push(Gap {
+						from: previous,
+						until: start,
+					});
+					chain.continuous_since = Some(start);
+				}
+			} else {
+				chain.continuous_since = Some(start);
+			}
+			chain.covered_until = Some(
+				chain
+					.covered_until
+					.map_or(end, |previous| previous.max(end)),
+			);
+		}
+		chain.baseline_status = if chain
+			.anchor
+			.is_some_and(|a| Some(a.cutoff) >= chain.continuous_since)
+		{
+			"anchored"
+		} else if chain.incomplete_baseline.is_some() {
+			"baseline incomplete"
+		} else {
+			"unanchored"
+		};
+		chain
+	}
+}
+
+pub fn newest_observation(value: &Value) -> Option<Instant> {
+	match value {
+		Value::Object(fields) => fields
+			.iter()
+			.filter_map(|(key, value)| {
+				if matches!(key.as_str(), "date" | "updateTime") {
+					value.as_str().and_then(|raw| {
+						DateTime::parse_from_rfc3339(raw)
+							.or_else(|_| {
+								DateTime::parse_from_rfc3339(&format!("{}Z", raw.replace(' ', "T")))
+							})
+							.ok()
+							.map(|time| time.with_timezone(&Utc))
+					})
+				} else {
+					newest_observation(value)
+				}
+			})
+			.max(),
+		Value::Array(items) => items.iter().filter_map(newest_observation).max(),
+		_ => None,
+	}
+}
+
+const FILE: &str = "spansh-coverage.json";
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct State {
+	scope_hash: String,
+	pub generations: Vec<Generation>,
+	accepted_gap: Option<AcceptedGap>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct AcceptedGap {
+	start: Instant,
+	end: Instant,
+	accepted_by_operator: bool,
+}
+
+impl State {
+	pub fn exists(root: &Path) -> Result<bool> {
+		Ok(root.join(FILE).try_exists()? || root.join("coverage.json").try_exists()?)
+	}
+
+	pub fn load(root: &Path, scope: &str) -> Result<Self> {
+		let path = root.join(FILE);
+		if path.try_exists()? {
+			let state: Self = load(&path)?;
+			ensure!(state.scope_hash == scope, "Spansh chain scope changed");
+			return Ok(state);
+		}
+		let mut state = Self {
+			scope_hash: scope.into(),
+			..Self::default()
+		};
+		let legacy = root.join("coverage.json");
+		if legacy.try_exists()? {
+			state.generations.push(Generation {
 				kind: "legacy".into(),
 				source_url: String::new(),
 				etag: String::new(),
 				artifact: String::new(),
-				cutoff,
+				cutoff: load(&legacy)?,
 				observed_data_cutoff: None,
 				complete: false,
-			},
-		)
-		.await?;
+			});
+		}
+		Ok(state)
 	}
-	Ok(())
+
+	pub fn status(&self) -> Value {
+		json!({"scope_hash":self.scope_hash,
+			"chain":Chain::from_generations(&self.generations),"accepted_gap":self.accepted_gap})
+	}
 }
 
-pub async fn record(
-	db: &mut PgConnection,
-	scope: &str,
-	a: &Artifact,
-	progress: &Progress,
-) -> Result<()> {
-	coverage::record(
-		db,
-		scope,
-		&Generation {
+/// Called under import.lock, after the final chunk commit and successful EOF.
+pub fn record(root: &Path, a: &Artifact, progress: &Progress, bootstrap_month: bool) -> Result<()> {
+	let mut state = State::load(root, &progress.scope_hash)?;
+	let cutoff = cutoff(a.coverage_end);
+	if bootstrap_month
+		&& a.kind == "month"
+		&& progress.complete
+		&& Chain::from_generations(&state.generations)
+			.covered_until
+			.is_none()
+	{
+		state.accepted_gap = Some(AcceptedGap {
+			start: DateTime::UNIX_EPOCH,
+			end: window_start("month", cutoff).context("month window out of range")?,
+			accepted_by_operator: true,
+		});
+	}
+	let observed = progress
+		.observed_data_cutoff
+		.filter(|_| progress.observation_scan_start == Some(1));
+	if let Some(g) = state
+		.generations
+		.iter_mut()
+		.find(|g| g.kind == a.kind && g.source_url == a.url && g.etag == a.etag)
+	{
+		g.complete |= progress.complete;
+		g.observed_data_cutoff = g.observed_data_cutoff.max(observed);
+	} else {
+		state.generations.push(Generation {
 			kind: a.kind.clone(),
 			source_url: a.url.clone(),
 			etag: a.etag.clone(),
 			artifact: a.id(),
-			cutoff: coverage::cutoff(a.coverage_end),
-			observed_data_cutoff: progress
-				.observed_data_cutoff
-				.filter(|_| progress.observation_scan_start == Some(1)),
+			cutoff,
+			observed_data_cutoff: observed,
 			complete: progress.complete,
-		},
-	)
-	.await
-	.context("record Spansh coverage (requires galaxy migration 0047)")?;
-	Ok(())
-}
-
-pub async fn status(root: &Path, db: &mut PgConnection, scope: &str) -> Result<Value> {
-	let local_legacy = legacy(root)?;
-	if !coverage::available(db).await? {
-		return Ok(json!({"status":"migration_required","legacy_watermark":local_legacy}));
+		});
 	}
-	let scopes = coverage::read(db, Some(scope)).await?;
-	let mut chain = Chain::from_generations(scopes.get(scope).map_or(&[], Vec::as_slice));
-	chain.legacy_watermark = chain.legacy_watermark.max(local_legacy);
-	Ok(serde_json::to_value(chain)?)
+	atomic(&root.join(FILE), &state)
 }
 
-pub async fn choose<'a>(
-	root: &Path,
-	db: &mut PgConnection,
-	artifacts: &'a [Artifact],
-	allow_full: bool,
-) -> Result<Option<&'a Artifact>> {
-	let scope = Scope::load(root)?.id();
-	import_legacy(root, db, &scope).await?;
-	let scopes = coverage::read(db, Some(&scope))
-		.await
-		.context("read Spansh coverage (requires galaxy migration 0047)")?;
-	select(
-		artifacts,
-		scopes.get(&scope).map_or(&[], Vec::as_slice),
-		allow_full,
-	)
-}
-
-fn select<'a>(
+pub fn select<'a>(
 	artifacts: &'a [Artifact],
 	generations: &[Generation],
 	allow_full: bool,
+	bootstrap_month: bool,
 ) -> Result<Option<&'a Artifact>> {
 	let end = Chain::from_generations(generations).covered_until;
 	let mut has_newer = false;
 	let mut full: Option<&Artifact> = None;
+	let mut month: Option<&Artifact> = None;
 	let mut rolling: Option<(&Artifact, i64, DateTime<Utc>)> = None;
 	for a in artifacts {
 		let cutoff = coverage::cutoff(a.coverage_end);
@@ -113,6 +265,9 @@ fn select<'a>(
 			}
 			continue;
 		}
+		if a.kind == "month" && month.is_none_or(|m| m.coverage_end < a.coverage_end) {
+			month = Some(a);
+		}
 		let days = (cutoff - start).num_days();
 		if end.is_some_and(|t| coverage::joins(start, t))
 			&& rolling
@@ -127,18 +282,21 @@ fn select<'a>(
 	if let Some((a, _, _)) = rolling {
 		return Ok(Some(a));
 	}
+	if bootstrap_month && end.is_none() && month.is_some() {
+		return Ok(month);
+	}
 	if allow_full && full.is_some() {
 		return Ok(full);
 	}
 	bail!(
-		"broken Spansh coverage chain; no rolling tier bridges it. Provide a full baseline explicitly or pass --allow-full to maintain"
+		"broken Spansh coverage chain; no rolling tier bridges it. For an empty chain, pass --bootstrap month to accept the earlier gap"
 	)
 }
 
 #[cfg(test)]
 mod tests {
+	use super as coverage;
 	use super::*;
-	use chrono::TimeDelta;
 
 	fn publication(day: i64) -> DateTime<Utc> {
 		"2026-12-12T04:39:29Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::days(day)
@@ -174,10 +332,10 @@ mod tests {
 		let mut generations = vec![generation(&artifact("full", 0), true)];
 		for day in 1..=3 {
 			let list = ["full", "month", "week", "day"].map(|tier| artifact(tier, day));
-			let selected = select(&list, &generations, false)?.unwrap();
+			let selected = select(&list, &generations, false, false)?.unwrap();
 			assert_eq!(selected.kind, "day");
 			generations.push(generation(selected, true));
-			assert!(select(&list, &generations, false)?.is_none());
+			assert!(select(&list, &generations, false, false)?.is_none());
 		}
 		let chain = Chain::from_generations(&generations);
 		assert_eq!(
@@ -190,20 +348,26 @@ mod tests {
 
 		for (new_day, tier) in [(5, "week"), (13, "month")] {
 			let list = ["full", "month", "week", "day"].map(|kind| artifact(kind, new_day));
-			assert_eq!(select(&list, &generations, false)?.unwrap().kind, tier);
+			assert_eq!(
+				select(&list, &generations, false, false)?.unwrap().kind,
+				tier
+			);
 		}
 		let list = ["full", "day", "week", "month"].map(|kind| artifact(kind, 43));
 		assert!(
-			select(&list, &generations, false)
+			select(&list, &generations, false, false)
 				.unwrap_err()
 				.to_string()
 				.contains("broken Spansh coverage chain")
 		);
-		assert_eq!(select(&list, &generations, true)?.unwrap().kind, "full");
+		assert_eq!(
+			select(&list, &generations, true, false)?.unwrap().kind,
+			"full"
+		);
 
 		let mut repeated = artifact("day", 4);
 		repeated.etag = artifact("day", 1).etag;
-		assert!(select(&[repeated], &generations, false)?.is_none());
+		assert!(select(&[repeated], &generations, false, false)?.is_none());
 		Ok(())
 	}
 
@@ -257,58 +421,6 @@ mod tests {
 			publication(0) + TimeDelta::minutes(15),
 			publication(0)
 		));
-		Ok(())
-	}
-
-	#[tokio::test]
-	#[ignore = "explicit isolated PostgreSQL coverage and migration proof"]
-	async fn spansh_chain_postgres_migration_and_receipt() -> Result<()> {
-		let pg = edda_test_support::IsolatedPostgres::start().await?;
-		let database = pg.create_database().await?;
-		let mut db = database.connect().await?;
-		edda_galaxy::migrate_online(&mut db).await?;
-		edda_galaxy::migrate_online(&mut db).await?;
-
-		let root = tempfile::tempdir()?;
-		let scope = "fixture";
-		crate::storage::atomic(&root.path().join("coverage.json"), &publication(0))?;
-		import_legacy(root.path(), &mut db, scope).await?;
-		let full = artifact("full", 0);
-		record(&mut db, scope, &full, &Progress::default()).await?;
-		let day = artifact("day", 1);
-		let receipt = Progress {
-			complete: true,
-			observed_data_cutoff: Some("2026-12-12T21:59:00Z".parse()?),
-			observation_scan_start: Some(1),
-			..Progress::default()
-		};
-		record(&mut db, scope, &day, &receipt).await?;
-		record(&mut db, scope, &day, &Progress::default()).await?;
-		let scopes = coverage::read(&mut db, None).await?;
-		assert_eq!(scopes[scope].len(), 3);
-		let imported = scopes[scope].iter().find(|g| g.kind == "day").unwrap();
-		assert!(imported.complete);
-		assert_eq!(imported.observed_data_cutoff, receipt.observed_data_cutoff);
-		assert_eq!(
-			status(root.path(), &mut db, scope).await?["baseline_status"],
-			"baseline incomplete"
-		);
-		record(&mut db, scope, &full, &receipt).await?;
-		assert_eq!(
-			status(root.path(), &mut db, scope).await?["baseline_status"],
-			"anchored"
-		);
-
-		sqlx::query("ALTER TABLE edda_galaxy.spansh_coverage ADD COLUMN drift text")
-			.execute(&mut db)
-			.await?;
-		assert!(
-			edda_galaxy::migrate(&mut db)
-				.await
-				.unwrap_err()
-				.to_string()
-				.contains("schema drift: Spansh coverage")
-		);
 		Ok(())
 	}
 }

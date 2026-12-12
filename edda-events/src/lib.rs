@@ -110,7 +110,7 @@ impl Hub {
 		Self(Arc::new(Mutex::new(State {
 			latest_sequence,
 			latest_snapshot: None,
-			recent: recent::RecentEvents::new(capacity_frames, capacity_bytes),
+			recent: recent::RecentEvents::new(latest_sequence, capacity_frames, capacity_bytes),
 			subscribers: Vec::new(),
 		})))
 	}

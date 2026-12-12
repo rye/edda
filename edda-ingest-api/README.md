@@ -135,16 +135,18 @@ watermark that can repeat, so use the commander state endpoints for those views.
 - Supply `after` as a decimal unsigned 64-bit sequence to return matching
   frames strictly after it, oldest first. Continue with `next_after` and keep
   the same filter. `has_more` means more matching retained frames follow. An
-  exhausted page advances `next_after` through the latest attempted event
-  publication in this process, including filtered or dropped frames. Sequences
+  exhausted page advances `next_after` to the startup watermark or the latest
+  attempted event publication, including filtered or dropped frames. Sequences
   are JSON integers, as in SSE.
 - `ring` reports the frame and byte capacities, retained count, and oldest
   and latest retained sequences. Both endpoints of an empty window are null.
-  `gap` reports the requested cursor and oldest retained sequence when earlier
-  frames may have been evicted or a publish was too large. A cursor beyond this
-  process's event watermark returns an empty page with `gap.cursor_ahead: true`
-  and the current watermark (zero before any event publish) as `next_after`.
-  This can happen after restart. The cursor has no process identifier.
+  `gap` reports the requested cursor and oldest retained sequence when
+  `after` precedes the startup watermark or a frame lost to eviction or size
+  limits. Missing journal numbers alone do not indicate loss. A cursor beyond
+  this process's event watermark returns an empty page with
+  `gap.cursor_ahead: true` and the current watermark as `next_after`. Before
+  the first event publish, the current watermark is the startup watermark.
+  The cursor has no process identifier.
 
 ## Ingestion timing
 

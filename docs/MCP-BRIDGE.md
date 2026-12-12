@@ -52,7 +52,7 @@ new default startup refuses shared collector/reader credentials.
 | `list_market_snapshots` | optional `market_id`, `offset`, `limit` | Retained commodity market observations across stations and times, with immutable snapshot IDs and source timestamps |
 | `get_exploration_opportunities` | none | Up to 100 private biological candidates, evidence timestamps and uncertainty |
 | `wait_for_events` | `types`, optional `timeout_seconds` and `max_events` | One bounded, caller-initiated live event wait; compact confirmations only |
-| `recent_commander_events` | Optional `after`, `types`, `limit` | Bounded recent in-memory event frames, with `next_after`, `has_more`, and explicit cursor gaps |
+| `recent_commander_events` | Optional `after`, `types`, `limit` | Compact confirmations from the recent in-memory event window, with `next_after`, `has_more`, and explicit cursor gaps |
 | `search_bodies` | `material`, filters, optional `radius_ly`, `limit`, one of `center_ly`/`center_system_address`/`center_system_name`, `request_hydration` | Retained composition candidates, public center resolution, provenance, partial coverage and optional background-demand receipt |
 | `get_system` | One of `system_address`, `system_name`, or `provider`/`provider_key`; optional `limit` | Exact public identity resolution, ambiguous alternatives, bounded bodies and source evidence |
 | `get_body` | `system_address`, `game_body_id` | Public retained attributes, materials, unknowns or an unavailable identity stub |
@@ -210,16 +210,18 @@ sequence stay together. Check `gap` for evictions, oversized events or a
 cursor ahead of the current window after restart. The full contract is in
 the [ingestion API README](../edda-ingest-api/README.md#recent-commander-events).
 
-This tool returns the same private event payloads as the live SSE API. Its
-result still uses the bridge's 256 KiB result cap. If a page exceeds the cap,
-try a smaller `limit` or narrower `types`. A single large frame can exceed
-the MCP cap even at `limit: 1`.
+The reader-only HTTP endpoint returns full SSE-shaped event frames. The MCP
+tool replaces `frames` with the same compact confirmations as
+`wait_for_events`, and preserves the API's ring status, cursor and gap metadata.
+Events without confirmations can leave a page with fewer rows while
+`next_after` still advances. The bridge's 256 KiB result cap can apply when
+a single sequence group exceeds the requested page limit.
 
 ## Bounds and privacy
 
 The bridge allows two concurrent tool executions, uses eight-second ordinary HTTP deadlines, caps ordinary HTTP JSON bodies and SSE frames at 1 MiB, permits up to 4 MiB for companion-file envelopes before paging, caps cumulative event-wait input at 4 MiB, and caps each compact MCP result payload at 256 KiB. Cancellation drops in-flight HTTP/SSE work. Oversized results fail clearly rather than returning falsely complete data.
 
-API outputs are projected to tool-specific fields. `wait_for_events` responses contain IDs, sequence, kind, a bounded formatter summary and observation/receipt metadata. Its output excludes raw event payloads. Explicitly subscribing to a chat/friends/unknown event returns only a kind-level fallback confirmation, not its content. Error response bodies are withheld. Planetary composition, biological candidates and reported footfall remain evidence rather than guaranteed sites, yields or bonuses.
+API outputs are projected to tool-specific fields. Both `wait_for_events` and `recent_commander_events` return IDs, sequence, kind, bounded formatter summaries, and observation/receipt metadata. Chat, friends, and unknown events get kind-level confirmations. Raw journal payloads stay in the reader-scoped API and never enter either tool result. Error response bodies are withheld. Planetary composition, biological candidates and reported footfall remain evidence rather than guaranteed sites, yields or bonuses.
 
 ## Synthetic proof
 

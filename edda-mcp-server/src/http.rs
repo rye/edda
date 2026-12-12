@@ -838,23 +838,52 @@ mod tests {
 		use axum::extract::Query;
 		use std::{collections::HashMap, sync::Mutex};
 
-		let cursor = u64::MAX - 3;
+		let cursor = u64::MAX - 4;
 		let next = u64::MAX - 1;
-		let page = json!({
+		let mut page = json!({
 			"live_only_stream": true,
-			"ring": {"capacity_frames":256,"capacity_bytes":1048576,"retained":2,"oldest_sequence":next,"latest_sequence":u64::MAX},
-			"frames": [{
-				"type":"event",
-				"event":{
-					"id":"fixture","sequence":next,"kind":"Scan","observed_at":null,
-					"received_at_unix":0,"system_address":null,"payload":{"fixture":true},"replay":false
-				}
-			}],
+			"ring": {"capacity_frames":256,"capacity_bytes":1048576,"retained":3,
+				"oldest_sequence":next-1,"latest_sequence":u64::MAX},
 			"next_after": next,
 			"has_more": true,
-			"gap": {"requested_after":cursor,"oldest_available":next},
+			"gap": {"requested_after":cursor,"oldest_available":next-1},
 		});
-		let expected = page.clone();
+		let mut frames = Vec::new();
+		let mut compact = Vec::new();
+		for (id, sequence, kind, payload) in [
+			(
+				"message-id",
+				next - 1,
+				"ReceiveText",
+				json!({
+					"event":"ReceiveText","Message":"PRIVATE_CHAT","From":"PRIVATE_SENDER"
+				}),
+			),
+			(
+				"friend-id",
+				next,
+				"Friends",
+				json!({
+					"event":"Friends","Name":"PRIVATE_FRIEND","Status":"Online"
+				}),
+			),
+		] {
+			let mut summary = json!({
+				"id":id,"sequence":sequence,"kind":kind,"observed_at":"2026-12-11T12:00:00Z",
+				"received_at_unix":u64::MAX,"system_address":u64::MAX.to_string(),
+			});
+			let mut event = summary.clone();
+			event["payload"] = payload;
+			event["replay"] = json!(false);
+			frames.push(json!({"type":"event","event":event}));
+			summary["summary"] = json!(format!("Journal event {kind} received."));
+			compact.push(summary);
+		}
+		let mut expected = page.clone();
+		expected["frames"] = json!(compact);
+		page["frames"] = json!(frames);
+		page["unrecognized"] = json!("PRIVATE_UNRECOGNIZED");
+
 		let seen = Arc::new(Mutex::new(Vec::new()));
 		let seen_upstream = seen.clone();
 		let upstream = Router::new().route(
@@ -893,11 +922,12 @@ mod tests {
 			}
 		};
 		for arguments in [
-			json!({"after":cursor.to_string(),"types":["Scan","Docked"],"limit":2}),
+			json!({"after":cursor.to_string(),"types":["ReceiveText","Friends"],"limit":2}),
 			json!({"after":cursor}),
 			json!({}),
 		] {
 			let response = call(arguments).await?;
+			assert_ne!(response["result"]["isError"], true, "{response}");
 			let text = response["result"]["content"][0]["text"]
 				.as_str()
 				.context("tool result missing")?;
@@ -918,7 +948,7 @@ mod tests {
 			[
 				HashMap::from([
 					("after".into(), cursor.to_string()),
-					("types".into(), "Scan,Docked".into()),
+					("types".into(), "ReceiveText,Friends".into()),
 					("limit".into(), "2".into()),
 				]),
 				HashMap::from([("after".into(), cursor.to_string())]),

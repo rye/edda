@@ -1,12 +1,12 @@
 //! Bounded journal event window owned by the publishing hub.
 use crate::{JournalEvent, StreamMessage};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, sync::Arc};
 
 pub(crate) const CAPACITY_FRAMES: usize = 256;
 pub(crate) const CAPACITY_BYTES: usize = 1024 * 1024;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct RecentPage {
 	pub live_only_stream: bool,
 	pub ring: RingStatus,
@@ -16,7 +16,7 @@ pub struct RecentPage {
 	pub gap: Option<Gap>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct RingStatus {
 	pub capacity_frames: usize,
 	pub capacity_bytes: usize,
@@ -25,11 +25,11 @@ pub struct RingStatus {
 	pub latest_sequence: Option<u64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Gap {
 	pub requested_after: u64,
 	pub oldest_available: Option<u64>,
-	#[serde(skip_serializing_if = "is_false")]
+	#[serde(default, skip_serializing_if = "is_false")]
 	pub cursor_ahead: bool,
 }
 
@@ -42,18 +42,20 @@ pub(crate) struct RecentEvents {
 	capacity_bytes: usize,
 	bytes: usize,
 	frames: VecDeque<(Arc<JournalEvent>, usize)>,
+	baseline: u64,
 	latest_sequence: u64,
 	lost_through: u64,
 }
 
 impl RecentEvents {
-	pub(crate) fn new(capacity_frames: usize, capacity_bytes: usize) -> Self {
+	pub(crate) fn new(baseline: u64, capacity_frames: usize, capacity_bytes: usize) -> Self {
 		Self {
 			capacity_frames,
 			capacity_bytes,
 			bytes: 0,
 			frames: VecDeque::new(),
-			latest_sequence: 0,
+			baseline,
+			latest_sequence: baseline,
 			lost_through: 0,
 		}
 	}
@@ -80,11 +82,7 @@ impl RecentEvents {
 		let oldest = self.frames.front().map(|(frame, _)| frame.sequence);
 		let cursor_ahead = after.is_some_and(|after| after > self.latest_sequence);
 		let gap = after
-			.filter(|&after| {
-				cursor_ahead
-					|| after < self.lost_through
-					|| oldest.is_some_and(|oldest| after < oldest.saturating_sub(1))
-			})
+			.filter(|&after| cursor_ahead || after < self.baseline || after < self.lost_through)
 			.map(|requested_after| Gap {
 				requested_after,
 				oldest_available: oldest,
@@ -280,7 +278,7 @@ mod tests {
 	}
 
 	#[test]
-	fn restart_has_an_empty_window_independent_of_live_state_watermark() {
+	fn restart_uses_the_startup_cursor_and_sparse_sequences_have_no_gap() {
 		let hub = Hub::new(42);
 		hub.snapshot(crate::StateSnapshot {
 			topic: "exploration".into(),
@@ -292,19 +290,38 @@ mod tests {
 		replay.replay = true;
 		assert!(!hub.publish(replay));
 
+		let page = hub.recent_page(None, &[], 5).unwrap();
+		assert!(page.frames.is_empty());
+		assert_eq!(page.next_after, 42);
+		assert_eq!(page.ring.latest_sequence, None);
+		assert!(page.gap.is_none());
+
 		let page = hub.recent_page(Some(42), &[], 5).unwrap();
 		assert!(page.frames.is_empty());
-		assert_eq!(page.next_after, 0);
-		assert_eq!(page.ring.latest_sequence, None);
-		assert!(page.gap.unwrap().cursor_ahead);
+		assert_eq!(page.next_after, 42);
+		assert!(page.gap.is_none());
 
-		hub.publish(event(43, "Docked"));
+		hub.publish(event(47, "Docked"));
+		hub.publish(event(50, "Scan"));
+		let page = hub.recent_page(Some(42), &[], 5).unwrap();
+		assert_eq!(sequences(&page), [47, 50]);
+		assert_eq!(page.next_after, 50);
+		assert!(page.gap.is_none());
+
+		let page = hub.recent_page(Some(45), &[], 5).unwrap();
+		assert_eq!(sequences(&page), [47, 50]);
+		assert!(page.gap.is_none());
+
 		let page = hub.recent_page(Some(41), &[], 5).unwrap();
-		assert_eq!(sequences(&page), [43]);
-		assert!(!page.gap.unwrap().cursor_ahead);
-		let page = hub.recent_page(Some(44), &[], 5).unwrap();
+		assert_eq!(sequences(&page), [47, 50]);
+		let gap = page.gap.unwrap();
+		assert_eq!(gap.requested_after, 41);
+		assert_eq!(gap.oldest_available, Some(47));
+		assert!(!gap.cursor_ahead);
+
+		let page = hub.recent_page(Some(51), &[], 5).unwrap();
 		assert!(page.frames.is_empty());
-		assert_eq!(page.next_after, 43);
+		assert_eq!(page.next_after, 50);
 		assert!(page.gap.unwrap().cursor_ahead);
 	}
 }

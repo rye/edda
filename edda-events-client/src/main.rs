@@ -89,6 +89,7 @@ struct Session {
 	policy: Option<Policy>,
 	activation: u64,
 	greeting_sent: bool,
+	#[cfg(any(test, target_os = "macos"))]
 	session_id: String,
 	received_count: u64,
 	last_kind: Option<String>,
@@ -110,6 +111,7 @@ impl Session {
 			policy: None,
 			activation: now(),
 			greeting_sent: false,
+			#[cfg(any(test, target_os = "macos"))]
 			session_id: uuid::Uuid::new_v4().to_string(),
 			received_count: 0,
 			last_kind: None,
@@ -122,12 +124,15 @@ impl Session {
 		}
 		self.greeting_sent = true;
 		Some(Utterance {
+			#[cfg(any(test, target_os = "macos"))]
 			id: format!("connection:{}", self.session_id),
+			#[cfg(any(test, target_os = "macos"))]
 			text: "Edda event client connected. Speech enabled.".into(),
 			#[cfg(any(test, target_os = "macos"))]
 			observed_at_unix: now(),
 			eligibility_key: None,
 			priority: false,
+			#[cfg(any(test, target_os = "macos"))]
 			body: None,
 		})
 	}

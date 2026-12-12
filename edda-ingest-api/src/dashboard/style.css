@@ -144,8 +144,8 @@ td { font-family:ui-monospace,monospace; }
 #galaxy-view p { color:var(--muted); font-size:12px; line-height:1.7; }
 #galaxy-coverage { border-top:1px solid var(--line); padding-top:12px; margin-top:18px; }
 .galaxy-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:16px; }
-.galaxy-grid figure { margin:0; }
-.galaxy-grid h3, .galaxy-grid figcaption { font-size:13px; margin:8px 0; }
+.galaxy-grid figure, .galaxy-card > figure { margin:0; }
+.galaxy-grid h3, #galaxy-view figcaption { font-size:13px; margin:8px 0; }
 .galaxy-grid canvas {
 	display:block;
 	width:min(100%,620px);
@@ -156,6 +156,7 @@ td { font-family:ui-monospace,monospace; }
 }
 .galaxy-card { border-top:1px solid var(--line); margin-top:18px; padding-top:12px; }
 .galaxy-card h3 { overflow-wrap:anywhere; }
+.galaxy-card > figure { max-width:480px; }
 #galaxy-view p, .galaxy-metrics dd { overflow-wrap:anywhere; }
 .galaxy-metrics {
 	display:grid;
@@ -169,7 +170,7 @@ td { font-family:ui-monospace,monospace; }
 .galaxy-controls { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:8px 0; }
 .galaxy-controls label { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
 #galaxy-view progress, #galaxy-view meter { width:100%; accent-color:var(--accent); }
-.galaxy-grid .galaxy-chart { display:block; width:100%; height:auto; background:var(--bg); border:1px solid var(--line); border-radius:5px; }
+.galaxy-chart { display:block; width:100%; height:auto; background:var(--bg); border:1px solid var(--line); border-radius:5px; }
 .galaxy-axis { fill:none; stroke:var(--line); }
 .galaxy-line { fill:none; stroke:var(--accent); stroke-width:2; }
 .galaxy-bar { fill:var(--accent); }

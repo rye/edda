@@ -1599,3 +1599,112 @@ async fn galaxy_route_queries_fixture_with_restricted_reader() -> anyhow::Result
 	);
 	Ok(())
 }
+
+#[tokio::test]
+async fn recent_events_route_requires_a_reader_and_uses_no_live_subscriber_slot() {
+	use axum::{
+		body::{Body, to_bytes},
+		http::{Request, header},
+	};
+	use edda_events::StreamMessage;
+	use tower::ServiceExt;
+
+	let temp = Temp::new();
+	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	let (_sender, shutdown) = tokio::sync::watch::channel(false);
+	let hub = Hub::new(0);
+	let router = router(App {
+		store: Arc::new(Mutex::new(store)).into(),
+		read_slots: store_reads::slots(),
+		freshness: None,
+		credentials: Credentials::new(
+			"synthetic-collector-audience-token",
+			"synthetic-reader-audience-token",
+			Some("synthetic-interest-audience-token"),
+			false,
+		)
+		.unwrap(),
+		commander_id: CommanderId::new("synthetic").unwrap(),
+		collector_id: Arc::new("collector".into()),
+		hub: hub.clone(),
+		shutdown,
+	});
+	let subscriptions: Vec<_> = (0..edda_events::MAX_SUBSCRIBERS)
+		.map(|_| hub.subscribe(vec![], 1).unwrap())
+		.collect();
+	let send = |path: String, token: Option<&str>| {
+		let mut req = Request::get(path);
+		if let Some(token) = token {
+			req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+		}
+		router.clone().oneshot(req.body(Body::empty()).unwrap())
+	};
+
+	let path = "/v1/commander/events/recent";
+	for token in [
+		None,
+		Some("synthetic-collector-audience-token"),
+		Some("synthetic-interest-audience-token"),
+	] {
+		let response = send(path.to_owned(), token).await.unwrap();
+		assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+	}
+
+	let reader = Some("synthetic-reader-audience-token");
+	for query in [
+		"after=",
+		"after=%2B1",
+		"after=-1",
+		"after=1.5",
+		"after=18446744073709551616",
+		"after=1&after=2",
+		"limit=0",
+		"limit=101",
+		"limit=bad",
+		"types=Scan,,Docked",
+		"unknown=1",
+	] {
+		let response = send(format!("{path}?{query}"), reader).await.unwrap();
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+		assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+	}
+
+	let event = JournalEvent {
+		id: "fixture".into(),
+		sequence: 1,
+		kind: "Scan".into(),
+		observed_at: None,
+		received_at_unix: 0,
+		system_address: None,
+		payload: json!({"event":"Scan","SystemAddress":u64::MAX}),
+		replay: false,
+	};
+	hub.publish(event.clone());
+	hub.publish(JournalEvent {
+		sequence: 2,
+		kind: "Docked".into(),
+		..event.clone()
+	});
+	let response = send(format!("{path}?after=0&types=Scan&limit=1"), reader)
+		.await
+		.unwrap();
+	assert_eq!(response.status(), StatusCode::OK);
+	assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+	let body = to_bytes(response.into_body(), 4096).await.unwrap();
+	let page: Value = serde_json::from_slice(&body).unwrap();
+	assert_eq!(
+		page,
+		json!({
+			"live_only_stream": true,
+			"ring": {"capacity_frames":256,"capacity_bytes":1048576,"retained":2,"oldest_sequence":1,"latest_sequence":2},
+			"frames": [StreamMessage::Event {event}],
+			"next_after": 2,
+			"has_more": false,
+			"gap": null,
+		})
+	);
+	assert!(hub.subscribe(vec![], 1).is_err());
+	drop(subscriptions);
+	assert!(hub.subscribe(vec![], 1).is_ok());
+}

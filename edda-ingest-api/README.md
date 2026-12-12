@@ -30,6 +30,7 @@ Default binding is `127.0.0.1:8733`; select a LAN binding explicitly. The unchan
 | `GET /v1/dashboard/events/ws` | Dashboard access and matching `Origin` | WebSocket version of the dashboard event stream |
 | `GET /v1/dashboard/announcements` | Dashboard access | Live `announcement` SSE for browser voice |
 | `GET /v1/dashboard/announcements/ws` | Dashboard access and matching `Origin` | WebSocket voice commands for trusted devices |
+| `GET /v1/commander/events/recent` | Private-reader bearer | Bounded in-memory page of recent event frames |
 | `GET /internal/v1/commander-interest` | Independent optional interest bearer | Minimum persisted-prefix location interest for cache |
 | `GET /health/live` | None | Process liveness |
 | `GET /health/ready` | None | Ready after raw archive recovery |
@@ -113,6 +114,39 @@ closes with 1001, and an unavailable hub during filter replacement closes with
 1011. See the [dashboard event documentation](../docs/EVENT-DASHBOARD.md#websocket-event-clients).
 
 Derived `ExplorationOpportunity` events carry an `Opportunity` directly in their payload and use the opportunity ID/evidence fingerprint as a stable event identity. They publish only on meaningful evidence changes. The separate unfiltered `exploration` snapshot contains `{opportunities:[...],truncated:bool}` for the current confirmed system, capped at 128 suggestions. DSS completion/departure suppress eligibility through that snapshot even when the client's raw type filters omit those game events. Formatting, cooldown, freshness decisions and Mac speech are client responsibilities.
+
+### Recent commander events
+
+`GET /v1/commander/events/recent` returns JSON with `Cache-Control: no-store`.
+The in-memory window retains up to 256 published event frames and 1 MiB of
+their serialized JSON. The window is lost on API restart and is
+neither a complete history nor an archive replay. SSE remains live-only and
+still refuses `Last-Event-ID`. Recent reads use zero live subscriber slots.
+Each frame has the same JSON shape and private payload as a live SSE event.
+Ready and lag notices are subscriber-specific. Snapshots carry a current-state
+watermark that can repeat, so use the commander state endpoints for those views.
+
+- `limit` accepts 1–100 and defaults to 50. A page stays within that limit
+  unless its first matching sequence group alone exceeds it. A source event and
+  its derived frames can share a sequence and are returned together when retained.
+- `types` uses the same filter as SSE. Omit `after` for the newest matching
+  frames in oldest-first order. That initial page has `has_more: false` because
+  subsequent calls page forward.
+- Supply `after` as a decimal unsigned 64-bit sequence to return matching
+  frames strictly after it, oldest first. Continue with `next_after` and keep
+  the same filter. `has_more` means more matching retained frames follow. An
+  exhausted page advances `next_after` to the startup watermark or the latest
+  attempted event publication, including filtered or dropped frames. Sequences
+  are JSON integers, as in SSE.
+- `ring` reports the frame and byte capacities, retained count, and oldest
+  and latest retained sequences. Both endpoints of an empty window are null.
+  `gap` reports the requested cursor and oldest retained sequence when
+  `after` precedes the startup watermark or a frame lost to eviction or size
+  limits. Missing journal numbers alone do not indicate loss. A cursor beyond
+  this process's event watermark returns an empty page with
+  `gap.cursor_ahead: true` and the current watermark as `next_after`. Before
+  the first event publish, the current watermark is the startup watermark.
+  The cursor has no process identifier.
 
 ## Ingestion timing
 

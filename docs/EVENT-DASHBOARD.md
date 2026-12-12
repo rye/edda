@@ -323,6 +323,16 @@ separate from browser storage. The dashboard chooses continuation phrasing in
 stream order. The CLI can use completed playback order; dashboard speech
 acknowledgment over the control channel is future work.
 
+## Recent commander events for MCP clients
+
+The reader-authenticated recent-events API and the MCP tool
+`recent_commander_events` expose a window of published event frames bounded at
+256 frames and 1 MiB. The window is lost on ingestion API restart. It is neither
+a complete history nor an archive replay. Live subscribers still connect
+at the current watermark, and SSE continues to refuse `Last-Event-ID`.
+Current commander state is available through the existing state endpoints and
+tools. See the [recent-events API contract](../edda-ingest-api/README.md#recent-commander-events).
+
 ## Verification
 
 `cargo test -p edda-ingest-api --lib` covers the existing SSE contract and adds

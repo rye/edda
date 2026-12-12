@@ -242,6 +242,10 @@ pub(crate) fn router(app: App) -> Router {
 		.route("/health/reader", axum::routing::head(reader_ready))
 		.merge(http_boundary::upload_router(&app))
 		.route("/v1/commander/context", get(context))
+		.route(
+			"/v1/commander/events/recent",
+			get(crate::recent_events::recent_events),
+		)
 		.route("/v1/commander/construction", get(construction))
 		.route("/internal/v1/commander-interest", get(coarse_interest))
 		.route("/v1/commander/body-context", get(body_context))

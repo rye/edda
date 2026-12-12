@@ -24,9 +24,9 @@ use std::{
 	time::Duration,
 };
 use uuid::Uuid;
-struct Temp(PathBuf);
+pub(super) struct Temp(pub(super) PathBuf);
 impl Temp {
-	fn new() -> Self {
+	pub(super) fn new() -> Self {
 		let p = std::env::temp_dir().join(format!("edda-server-test-{}", Uuid::new_v4()));
 		fs::create_dir_all(&p).unwrap();
 		Self(p)

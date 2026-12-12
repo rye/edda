@@ -65,6 +65,10 @@ pub(crate) fn router_with_options(
 	}
 	let streams = Router::new()
 		.route("/v1/dashboard/events", get(crate::routes::events))
+		.route(
+			"/v1/dashboard/events/ws",
+			get(crate::event_ws::dashboard_events),
+		)
 		.with_state(dashboard_app.clone());
 	let mut private = Router::new()
 		.route("/v1/dashboard/eddn", get(eddn))
@@ -105,19 +109,9 @@ async fn trusted_access(
 	let cross_site = headers
 		.get("sec-fetch-site")
 		.is_some_and(|v| v == "cross-site");
-	let wrong_origin = headers.get(header::ORIGIN).is_some_and(|origin| {
-		let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
-		let origin = origin.to_str().ok().and_then(|v| {
-			v.strip_prefix("https://")
-				.or_else(|| v.strip_prefix("http://"))
-		});
-		origin.is_none() || origin != host
-	});
+	let wrong_origin = headers.contains_key(header::ORIGIN) && !origin_matches_host(headers);
 	if cross_site || wrong_origin {
-		return secured((
-			StatusCode::FORBIDDEN,
-			Json(json!({"error":"dashboard_origin_refused"})),
-		));
+		return origin_refused();
 	}
 	if !request.headers().contains_key(header::AUTHORIZATION) {
 		request
@@ -125,6 +119,24 @@ async fn trusted_access(
 			.insert(header::AUTHORIZATION, credential);
 	}
 	next.run(request).await
+}
+
+pub(crate) fn origin_matches_host(headers: &HeaderMap) -> bool {
+	let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+	let origin = headers.get(header::ORIGIN).and_then(|v| {
+		let value = v.to_str().ok()?;
+		value
+			.strip_prefix("https://")
+			.or_else(|| value.strip_prefix("http://"))
+	});
+	origin.is_some() && origin == host
+}
+
+pub(crate) fn origin_refused() -> Response {
+	secured((
+		StatusCode::FORBIDDEN,
+		Json(json!({"error":"dashboard_origin_refused"})),
+	))
 }
 
 fn secured(body: impl IntoResponse) -> Response {

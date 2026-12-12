@@ -156,9 +156,10 @@ async fn read_feed(router: &Router, name: &str) -> anyhow::Result<Value> {
 }
 
 #[tokio::test]
-#[ignore = "disposable PostgreSQL galaxy-sync fixture; uses the existing service only"]
+#[ignore = "explicit owned PostgreSQL galaxy coverage fixture"]
 async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()> {
-	let database = edda_test_support::TestDatabase::create().await?;
+	let pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	let pool = PgPoolOptions::new()
 		.connect_with(database.options())
@@ -205,6 +206,11 @@ async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()
 			('other','scope','dump',now()-interval '2 minutes',5,0,5,0,true),
 			('root','scope','without denominator',now()-interval '3 minutes',1,0,1,0,false),
 			('root','scope','without denominator',now()-interval '2 minutes',2,0,2,0,false);
+		INSERT INTO edda_galaxy.spansh_coverage
+			(scope_hash,kind,source_url,etag,artifact,cutoff,complete)
+		VALUES
+			('scope','full','https://example.test/full','full-etag','baseline','2026-12-10T22:00:00Z',true),
+			('scope','day','https://example.test/day','day-etag','rolling','2026-12-11T22:00:00Z',true);
 		INSERT INTO edda_galaxy.coverage_snapshot(kind,root,scope_hash,source,ordinal,observed_at,complete,data)
 		VALUES
 			('import','root','scope','dump',500,now()-interval '3 hours',false,'{"schema":1}'),
@@ -252,6 +258,11 @@ async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()
 	assert!(no_total["latest"]["items_per_second"].is_number());
 	assert!(no_total["latest"]["eta_seconds"].is_null());
 	let coverage = read_feed(&available, "coverage").await?;
+	let chain = &coverage["spansh_coverage"][0]["chain"];
+	assert_eq!(chain["anchor"]["artifact"], "baseline");
+	assert_eq!(chain["continuous_since"], "2026-12-10T22:00:00Z");
+	assert_eq!(chain["covered_until"], "2026-12-11T22:00:00Z");
+	assert_eq!(chain["gaps"], json!([]));
 	assert_eq!(coverage["snapshots"]["import"]["ordinal"], 7000);
 	assert_eq!(coverage["snapshots"]["import"]["resumed_gap_ordinals"], 99);
 	assert_eq!(

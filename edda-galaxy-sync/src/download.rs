@@ -457,7 +457,9 @@ impl Read for ArtifactReader {
 	}
 }
 
-/// HEAD-only metadata refresh; the operator supplies coverage, never inferred from mtime.
+/// Refresh artifact identity with HEAD. Preserve the historical publication-based
+/// manifest fields for artifact IDs and resumable downloads. The Spansh chain
+/// derives its window separately; archive bounds remain operator supplied.
 pub async fn discover(mut a: Artifact) -> Result<Artifact> {
 	a.validate(false)?;
 	let previous_etag = a.etag.clone();

@@ -483,6 +483,27 @@ const GalaxyDashboard = (() => {
 			fragment.append(status);
 			return fragment;
 		}
+		for (const {scope_hash, chain} of data.spansh_coverage ?? []) {
+			const section = node("section");
+			section.append(node("h3", "Spansh coverage"), node("p", `Scope ${scope_hash}`));
+			const anchor = chain.anchor;
+			section.append(
+				node("p", `Baseline: ${chain.baseline_status}`),
+				node("p", `Anchor: ${anchor ? `${anchor.cutoff} (${anchor.etag})` : unknown}`),
+				node("p", `Continuous since: ${chain.continuous_since ?? unknown}`),
+				node("p", `Covered until: ${chain.covered_until ?? unknown}`),
+			);
+			if (chain.incomplete_baseline) {
+				section.append(node("p", `Incomplete full baseline: ${chain.incomplete_baseline.cutoff}`));
+			}
+			if (chain.legacy_watermark) {
+				section.append(node("p", `Legacy watermark (unanchored): ${chain.legacy_watermark}`));
+			}
+			for (const {from, until} of chain.gaps) {
+				section.append(node("p", `Gap: ${from} to ${until}`));
+			}
+			fragment.append(section);
+		}
 		const snapshots = data.snapshots;
 		const options = [["import", "Import snapshot"], ["store", "Store snapshot"]].filter(([kind]) => snapshots[kind]);
 		if (!options.length) fragment.append(node("p", "No coverage snapshots have been published."));

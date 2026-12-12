@@ -11,6 +11,7 @@ mod parser_tests;
 mod reporting;
 mod scope;
 mod spansh;
+mod spansh_chain;
 mod spool;
 mod status;
 mod storage;
@@ -205,7 +206,11 @@ enum Command {
 		#[arg(long)]
 		output: PathBuf,
 	},
-	Status,
+	Status {
+		/// Print only the Spansh chain for the configured scope.
+		#[arg(long)]
+		spansh_coverage: bool,
+	},
 	Preflight {
 		#[arg(long)]
 		required_bytes: u64,
@@ -240,7 +245,7 @@ enum Command {
 		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
 	},
-	/// Select full baseline or smallest rolling dump covering the last completed import.
+	/// Select the smallest newer rolling dump that extends continuous coverage.
 	Reconcile {
 		#[arg(long)]
 		manifests: PathBuf,
@@ -299,6 +304,10 @@ struct Progress {
 	outside: u64,
 	#[serde(default)]
 	skipped_future_patches: u64,
+	#[serde(default)]
+	observed_data_cutoff: Option<chrono::DateTime<chrono::Utc>>,
+	#[serde(default)]
+	observation_scan_start: Option<u64>,
 	ordinal: u64,
 	complete: bool,
 }
@@ -556,7 +565,11 @@ async fn import(
 				..Progress::default()
 			};
 		} else {
-			update_coverage(root, a)?;
+			if a.kind != "archive" {
+				let mut connection = db(url).await?;
+				spansh_chain::import_legacy(root, &mut connection, &scope_hash).await?;
+				spansh_chain::record(&mut connection, &scope_hash, a, &progress).await?;
+			}
 			return Ok(());
 		}
 	}
@@ -564,7 +577,12 @@ async fn import(
 	let mut connection = db(url).await?;
 	let mut budget = budget::Monitor::load(root)?;
 	budget.check(&mut connection).await?;
+	if a.kind != "archive" {
+		spansh_chain::import_legacy(root, &mut connection, &scope_hash).await?;
+		spansh_chain::record(&mut connection, &scope_hash, a, &progress).await?;
+	}
 	let handle = tokio::runtime::Handle::current();
+	let artifact = a.clone();
 	let identity = a.id();
 	let kind = a.kind.clone();
 	let encoding = a.encoding.clone();
@@ -607,6 +625,7 @@ async fn import(
 				scope: &scope,
 				stop: &stop,
 				artifact: &identity,
+				coverage_artifact: Some(&artifact),
 				checkpoint: &progress_path,
 				guard: &guard,
 				limit: &limit,
@@ -708,7 +727,6 @@ async fn import(
 	};
 	publisher.finish().await;
 	result??;
-	update_coverage(root, a)?;
 	Ok(())
 }
 fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {
@@ -718,36 +736,6 @@ fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {
 	result
 }
 
-fn update_coverage(root: &Path, a: &Artifact) -> Result<()> {
-	if a.kind != "archive" {
-		let p = root.join("coverage.json");
-		let old = if p.exists() {
-			Some(load::<chrono::DateTime<chrono::Utc>>(&p)?)
-		} else {
-			None
-		};
-		if old.is_none_or(|t| t < a.coverage_end) {
-			atomic(&p, &a.coverage_end)?;
-		}
-	}
-	Ok(())
-}
-fn select(list: &[Artifact], covered: Option<chrono::DateTime<chrono::Utc>>) -> Result<&Artifact> {
-	let selected = if let Some(t) = covered {
-		list.iter()
-			.filter(|a| {
-				matches!(a.kind.as_str(), "day" | "week" | "month" | "full")
-					&& (a.kind == "full" || a.coverage_start <= t)
-					&& a.coverage_end > t
-			})
-			.min_by_key(|a| a.bytes)
-	} else {
-		list.iter()
-			.filter(|a| a.kind == "full")
-			.max_by_key(|a| a.coverage_end)
-	};
-	selected.context("no artifact covers the gap; provide a newer full baseline")
-}
 #[tokio::main]
 async fn main() -> Result<()> {
 	let c = Cli::parse();
@@ -1048,13 +1036,26 @@ async fn main() -> Result<()> {
 			println!("{}", download::adopt(&c.root, &a, &input)?.display());
 		}
 		Command::Migrate => edda_galaxy::migrate(&mut db(&c.database_url).await?).await?,
-		Command::Status => {
+		Command::Status {
+			spansh_coverage: true,
+		} => {
+			let scope = scope::Scope::load(&c.root)?;
+			let coverage =
+				spansh_chain::status(&c.root, &mut db(&c.database_url).await?, &scope.id()).await?;
+			println!("{}", coverage);
+		}
+		Command::Status {
+			spansh_coverage: false,
+		} => {
 			status::print_local(&c.root)?;
 			if c.database_url.is_some() {
-				println!(
-					"{}",
-					edda_galaxy::status(&mut db(&c.database_url).await?).await?
-				);
+				let mut connection = db(&c.database_url).await?;
+				println!("{}", edda_galaxy::status(&mut connection).await?);
+				if let Some(scope) = scope::Scope::load_optional(&c.root)? {
+					let coverage =
+						spansh_chain::status(&c.root, &mut connection, &scope.id()).await?;
+					println!("{}", json!({"spansh_coverage":coverage}));
+				}
 			}
 		}
 		Command::Preflight {
@@ -1164,18 +1165,14 @@ async fn main() -> Result<()> {
 				)?;
 				list.push(a);
 			}
-			let covered = if c.root.join("coverage.json").exists() {
-				Some(load(&c.root.join("coverage.json"))?)
+			if let Some(a) =
+				spansh_chain::choose(&c.root, &mut db(&c.database_url).await?, &list, false).await?
+			{
+				download::fetch(&c.root, a, reserve_bytes, false).await?;
+				import(&c.root, &c.database_url, a, max_record_bytes, &guard).await?;
 			} else {
-				None
-			};
-			if covered.is_some_and(|t| list.iter().all(|a| a.coverage_end <= t)) {
 				println!("no newer snapshot");
-				return Ok(());
 			}
-			let a = select(&list, covered)?;
-			download::fetch(&c.root, a, reserve_bytes, false).await?;
-			import(&c.root, &c.database_url, a, max_record_bytes, &guard).await?;
 		}
 		Command::CatchUp {
 			manifests,
@@ -1435,38 +1432,6 @@ mod tests {
 		Ok(())
 	}
 
-	fn a(kind: &str, start: &str, end: &str, bytes: u64) -> Artifact {
-		Artifact {
-			url: "https://example.test/dump".into(),
-			bytes,
-			sha256: None,
-			etag: "\"v1\"".into(),
-			encoding: "gzip".into(),
-			kind: kind.into(),
-			coverage_start: start.parse().unwrap(),
-			coverage_end: end.parse().unwrap(),
-		}
-	}
-	#[test]
-	fn reconciliation_covers_gap() -> Result<()> {
-		let list = vec![
-			a("full", "2020-01-01T00:00:00Z", "2026-10-31T00:00:00Z", 100),
-			a("day", "2026-10-30T00:00:00Z", "2026-10-31T00:00:00Z", 1),
-			a("week", "2026-10-24T00:00:00Z", "2026-10-31T00:00:00Z", 7),
-			a("month", "2026-10-01T00:00:00Z", "2026-10-31T00:00:00Z", 30),
-		];
-		assert_eq!(select(&list, None)?.kind, "full");
-		for (t, k) in [
-			("2026-10-30T12:00:00Z", "day"),
-			("2026-10-25T00:00:00Z", "week"),
-			("2026-10-10T00:00:00Z", "month"),
-			("2026-09-01T00:00:00Z", "full"),
-		] {
-			assert_eq!(select(&list, Some(t.parse()?))?.kind, k);
-		}
-		assert!(select(&list[1..], Some("2026-09-01T00:00:00Z".parse()?)).is_err());
-		Ok(())
-	}
 	#[test]
 	fn rejected_wire_is_durable_and_bounded() -> Result<()> {
 		let d = tempfile::tempdir()?;
@@ -1509,27 +1474,16 @@ async fn maintenance_cycle(
 		)?;
 		list.push(a);
 	}
-	let covered = if root.join("coverage.json").exists() {
-		Some(load::<chrono::DateTime<chrono::Utc>>(
-			&root.join("coverage.json"),
-		)?)
-	} else {
-		None
+	let mut connection = db(url).await?;
+	let Some(a) = spansh_chain::choose(root, &mut connection, &list, allow_full).await? else {
+		return Ok(json!({"at":chrono::Utc::now(),"result":"no newer snapshot"}));
 	};
-	if covered.is_some_and(|t| list.iter().all(|a| a.coverage_end <= t)) {
-		return Ok(
-			json!({"at":chrono::Utc::now(),"result":"no newer snapshot","coverage_end":covered}),
-		);
-	}
-	let a = select(&list, covered.map(|t| t - chrono::Duration::hours(6)))?;
-	ensure!(
-		a.kind != "full" || allow_full,
-		"full baseline required to cover gap; measure storage and pass --allow-full explicitly"
-	);
+	drop(connection);
 	download::fetch(root, a, reserve, false).await?;
 	import(root, url, a, bound, guard).await?;
 	Ok(
-		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,"coverage_end":a.coverage_end,"overlap_seconds":21600,"coverage":"partial published observations only; Last-Modified is a snapshot freshness proxy, not guaranteed source completeness"}),
+		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,
+		"data_cutoff":edda_galaxy::spansh_coverage::cutoff(a.coverage_end)}),
 	)
 }
 

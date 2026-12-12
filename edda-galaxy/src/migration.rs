@@ -1,5 +1,5 @@
 use super::*;
-const TELEMETRY: &[(i32, &str, &str)] = &[
+const ADDITIVE: &[(i32, &str, &str)] = &[
 	(
 		44,
 		include_str!("../../migrations/0044_galaxy_import_progress.sql"),
@@ -9,6 +9,11 @@ const TELEMETRY: &[(i32, &str, &str)] = &[
 		45,
 		include_str!("../../migrations/0045_galaxy_write_timing.sql"),
 		"write timing",
+	),
+	(
+		47,
+		include_str!("../../migrations/0047_galaxy_spansh_coverage.sql"),
+		"Spansh coverage",
 	),
 ];
 
@@ -47,8 +52,8 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 		sqlx::query("INSERT INTO edda_galaxy.migration(version,checksum,shape) VALUES(36,$1,$2) ON CONFLICT DO NOTHING").bind(digest).bind(shape).execute(&mut *tx).await?;
 	}
 
-	// The telemetry tables are independent of the optional concurrent indexes.
-	for &(version, sql, _) in TELEMETRY {
+	// The additive tables are independent of the optional concurrent indexes.
+	for &(version, sql, _) in ADDITIVE {
 		let installed: bool = sqlx::query_scalar(
 			"SELECT EXISTS(SELECT 1 FROM edda_galaxy.migration WHERE version=$1)",
 		)
@@ -133,7 +138,7 @@ pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 		rows.first().is_some_and(|r| r.get::<i32, _>(0) == 36),
 		"untracked galaxy migration; refusing to adopt existing objects"
 	);
-	for &(version, sql, name) in TELEMETRY {
+	for &(version, sql, name) in ADDITIVE {
 		let shape = schema_shape(db, version).await?;
 		if let Some(index) = rows.iter().position(|r| r.get::<i32, _>(0) == version) {
 			let migration = rows.remove(index);

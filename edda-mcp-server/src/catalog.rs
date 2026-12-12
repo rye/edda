@@ -86,6 +86,19 @@ impl Catalog {
 			.context("catalog reader unavailable")?;
 		edda_catalog::read::read_system(&mut db, &selector, args.limit).await
 	}
+	pub(crate) async fn route_body_lists(
+		&self,
+		addresses: &[edda_domain::SystemAddress],
+	) -> Result<
+		std::collections::HashMap<edda_domain::SystemAddress, edda_catalog::read::RouteBodyList>,
+	> {
+		let mut db = self
+			.pool
+			.acquire()
+			.await
+			.context("catalog reader unavailable")?;
+		edda_catalog::read::read_route_body_lists(&mut db, addresses).await
+	}
 	pub async fn body(&self, args: &BodyArgs) -> Result<Value> {
 		let selector = edda_catalog::read::SystemSelector::Address {
 			system_address: args.system_address.parse()?,

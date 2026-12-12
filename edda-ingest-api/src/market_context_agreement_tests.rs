@@ -747,10 +747,10 @@ async fn all_candidates_share_one_budget_and_original_snapshot() -> Result<()> {
 }
 
 #[test]
-fn pinned_fingerprints_match_dda5901() -> anyhow::Result<()> {
+fn agreement_fingerprint_matches_pinned_revision() -> anyhow::Result<()> {
 	assert_eq!(
 		super::fingerprint()?,
-		"834ddb4a080235b04cb38301c741818785faedf7edac96b70da3fbf86e427972"
+		"1ca6d6db57d0a48737e460509a45cbb201fb33f1ca71f4b0b4fb217c78814e8f"
 	);
 	Ok(())
 }

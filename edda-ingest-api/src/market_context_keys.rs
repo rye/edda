@@ -10,7 +10,7 @@ use std::{fmt, str::FromStr};
 
 // Pinned revision identifier. Change deliberately when semantics change. Coordinate with the index revision.
 // Includes the canonical contract revision.
-const KEYS_FINGERPRINT: &str = "e371add5286e4bddb773f9ddf57f60ea8c422c8fcbd234ab80f0704197671ab4";
+const KEYS_FINGERPRINT: &str = "a66f19147c0a525b1c71097f3ea4fef6fb0d94c0223e4ee9943a6368d8ae9298";
 
 pub(super) fn fingerprint() -> Result<String> {
 	Ok(KEYS_FINGERPRINT.to_owned())

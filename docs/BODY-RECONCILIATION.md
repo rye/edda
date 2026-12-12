@@ -10,11 +10,14 @@ the body read reported `unhydrated`.
 
 ## Exact, versioned equivalence
 
-Selection first finds the same baseline winner as v2: active normalization for
-that provider/snapshot/system/body family, then newest source observation time,
-snapshot key and artifact key. A second bounded correlated selection may prefer
-a retained-material **whole observation row** only when all of these agree with
-that baseline:
+`whole-observation-v3` defines deterministic precedence for conflicting
+observations of the same proven body identity. Selection first restricts
+candidates to the body projection family and, where an active normalizer
+revision is recorded for the provider, snapshot, and system, to that revision.
+It selects the baseline by descending source observation time (nulls last),
+then descending source snapshot key, then descending artifact key. A second
+bounded correlated selection may prefer a retained-material **whole observation
+row** only when all of the following agree with that baseline.
 
 - provider, immutable source hash and paired snapshot key;
 - normalizer revision, permanent body identity and source observation time;
@@ -22,11 +25,20 @@ that baseline:
 - null-safe equal name, landability, arrival distance, temperature, parent chain,
   body type and subtype.
 
-Candidates sort by materials retained, then artifact key for deterministic ties.
+Equivalent candidates sort with retained materials first, then by descending
+artifact key.
 The baseline remains eligible. Composition always joins to the selected row's
 artifact key. No field is coalesced from another observation, and retained
 composition from an older parser or newer/different/conflicting source is not
-allowed to override the baseline. Corrected unknown fields stay unknown.
+allowed to override the baseline. Corrected unknown fields, and unknown or
+evicted composition, stay unknown without cross-source fill. Per-field merging
+is out of scope.
+
+Selection preserves competing evidence subject to retention. `read_body`
+exposes the selected observation's artifact key, provider, source SHA-256,
+observation time, normalizer revision, and reconciliation version. Its conflict
+summary counts retained observations and reports whether retained attributes
+differ and whether retained percentages disagree for any material key.
 
 The proof hashes the complete original prepared normalized body before tier
 filtering removes composition. Both the Rust owner loader and closed restricted
@@ -97,6 +109,3 @@ body-observation lookups per selected body rather than one. Latest full-query
 medians were 9.21–16.49 ms, with no temporary blocks in the measured material
 plans. Results are warm synthetic samples, not a galaxy-scale claim. Larger
 per-body observation histories and full workload costs still need measurement.
-
-This is a narrow equivalent-observation tier fix. The broader per-field
-precedence/conflict policy remains open in the catalog specification.

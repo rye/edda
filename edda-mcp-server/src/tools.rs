@@ -6,6 +6,7 @@ use crate::{
 	views::*,
 };
 use anyhow::{Context, Result, ensure};
+use edda_domain::query::{CommodityQuery, ConstructionQuery};
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
 	handler::server::wrapper::Parameters,
@@ -46,11 +47,11 @@ impl Bridge {
 	)]
 	async fn find_commodity(
 		&self,
-		Parameters(args): Parameters<crate::galaxy::Args>,
+		Parameters(args): Parameters<CommodityQuery>,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		let operation = async {
-			args.validate()?;
+			ensure!(args.is_valid(), "invalid_commodity_query");
 			self.post("/v1/galaxy/find-commodity", &serde_json::to_value(args)?)
 				.await
 		};
@@ -70,7 +71,7 @@ impl Bridge {
 	)]
 	async fn get_construction_depot(
 		&self,
-		Parameters(args): Parameters<crate::construction::Args>,
+		Parameters(args): Parameters<ConstructionQuery>,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		let operation = async {
@@ -139,6 +140,28 @@ impl Bridge {
 			tokio::select! { _ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9), operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("game file deadline exceeded"))) },
 		)
 	}
+	#[tool(
+		description = "Find cataloged neutron stars along the latest imported NavRoute.json in waypoint order. Report public catalog coverage and exact private Scan evidence separately. Pages contain up to eight systems and preserve the route's original timestamp. An empty candidate list never establishes absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn find_route_neutron_stars(
+		&self,
+		Parameters(args): Parameters<crate::route_neutron_stars::Args>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		let operation =
+			tokio::time::timeout(Duration::from_secs(10), self.route_neutron_stars(args));
+		json_result(tokio::select! {
+			_ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = operation => result.unwrap_or_else(|_| Err(anyhow::anyhow!("route query deadline exceeded"))),
+		})
+	}
+
 	#[tool(
 		description = "List private retained market snapshots across stations and observation times, optionally filtered by exact market_id. Returns market/station/system identity, original game timestamp and immutable snapshot_id. Read commodity rows using get_game_file with name Market.json and that snapshot_id. These are observed historical prices, not a live galaxy-wide market feed.",
 		annotations(
@@ -523,3 +546,7 @@ mod tests {
 		);
 	}
 }
+
+#[cfg(test)]
+#[path = "query_contract_tests.rs"]
+mod query_contract_tests;

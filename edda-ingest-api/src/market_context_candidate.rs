@@ -82,7 +82,7 @@ fn world(version: Option<&str>, timestamp: &str) -> Option<World> {
 		return None;
 	}
 	match parts[..2] {
-		["4", "0"] => Some(World::Live),
+		["4", _] => Some(World::Live),
 		["3", "8"] => Some(World::Legacy),
 		_ => None,
 	}

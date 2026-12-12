@@ -116,8 +116,25 @@ async fn service_worker_only_caches_allowlisted_static_routes() {
 	let (_, paths) = SERVICE_WORKER.split_once("const SHELL_PATHS = ").unwrap();
 	let (paths, _) = paths.split_once(';').unwrap();
 	let paths: Vec<String> = serde_json::from_str(paths).unwrap();
-	assert!(paths.iter().any(|path| path == "/dashboard"));
-	assert!(paths.iter().any(|path| path == "/dashboard/"));
+	assert!(SERVICE_WORKER.contains(r#"CACHE_PREFIX + "v7""#));
+	assert_eq!(
+		paths,
+		[
+			"/dashboard",
+			"/dashboard/",
+			"/dashboard/app.js",
+			"/dashboard/commander.js",
+			"/dashboard/galaxy.js",
+			"/dashboard/pwa.js",
+			"/dashboard/voice.js",
+			"/dashboard/style.css",
+			"/dashboard/manifest.webmanifest",
+			"/dashboard/icons/icon.svg",
+			"/dashboard/icons/icon-180.png",
+			"/dashboard/icons/icon-192.png",
+			"/dashboard/icons/icon-512.png",
+		],
+	);
 	let router = shell_router();
 	for path in paths {
 		assert!(path == "/dashboard" || path.starts_with("/dashboard/"));

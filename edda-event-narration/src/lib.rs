@@ -50,6 +50,9 @@ fn narrate_inner(
 			None => "Bounty voucher awarded; amount unavailable.".into(),
 		},
 		"CommitCrime" => crime_text(event),
+		"CrimeBountyPayoff" => {
+			crime_payoff_text(event).unwrap_or_else(|| "Crime payoff recorded.".into())
+		}
 		"ColonisationConstructionDepot" => construction_text(event, load_tonnes),
 		"ColonisationContribution" => {
 			"Construction delivery recorded. Awaiting a depot report for remaining loads.".into()
@@ -272,6 +275,53 @@ fn crime_text(event: &Value) -> String {
 		text.push_str(" Penalty amount unavailable.");
 	}
 	text
+}
+
+fn crime_payoff_text(event: &Value) -> Option<String> {
+	let jurisdictions = event.get("Jurisdictions")?.as_array()?;
+	let mut fine = 0_u64;
+	let mut bounty = 0_u64;
+	for jurisdiction in jurisdictions {
+		fine = fine.checked_add(jurisdiction.get("Fine")?.as_u64()?)?;
+		bounty = bounty.checked_add(jurisdiction.get("Bounty")?.as_u64()?)?;
+	}
+	if fine == 0 && bounty == 0 {
+		return None;
+	}
+
+	let mut sentences = Vec::new();
+	match event
+		.get("WasGlobalPayoff")
+		.map_or(Some(0), Value::as_u64)?
+	{
+		0 => {}
+		1 => sentences.push("Global payoff.".into()),
+		_ => return None,
+	}
+	for (description, amount) in [("Fines paid", fine), ("Bounties paid", bounty)] {
+		if amount > 0 {
+			sentences.push(format!(
+				"{description}: {} credits.",
+				grouped_credits(amount)
+			));
+		}
+	}
+	if let Some(value) = event.get("MaxTierPaidOff") {
+		sentences.push(format!("Tier {}.", value.as_u64()?));
+	}
+	Some(sentences.join(" "))
+}
+
+fn grouped_credits(amount: u64) -> String {
+	let digits = amount.to_string();
+	let mut grouped = String::new();
+	for (index, digit) in digits.bytes().enumerate() {
+		if index > 0 && (digits.len() - index).is_multiple_of(3) {
+			grouped.push(',');
+		}
+		grouped.push(char::from(digit));
+	}
+	grouped
 }
 
 /// Bounded body label, shortened when the event supplies its system name.
@@ -691,6 +741,87 @@ mod tests {
 			text(json!({"event":"CommitCrime"})),
 			"Crime recorded. Penalty amount unavailable."
 		);
+	}
+
+	#[test]
+	fn payoff_announces_a_single_fine_and_highest_tier() {
+		assert_eq!(
+			text(json!({
+				"event": "CrimeBountyPayoff", "WasGlobalPayoff": 0, "MaxTierPaidOff": 1,
+				"Jurisdictions": [
+					{"Type": "Faction", "Name": "Example Faction", "FactionID": 123,
+					 "CrimeTier": 1, "Bounty": 0, "Fine": 22176}
+				]
+			})),
+			"Fines paid: 22,176 credits. Tier 1."
+		);
+	}
+
+	#[test]
+	fn payoff_sums_each_kind_across_jurisdictions() {
+		assert_eq!(
+			text(json!({
+				"event": "CrimeBountyPayoff", "WasGlobalPayoff": 0, "MaxTierPaidOff": 3,
+				"Jurisdictions": [
+					{"CrimeTier": 3, "Bounty": 3200, "Fine": 400},
+					{"CrimeTier": 1, "Bounty": 100, "Fine": 800}
+				]
+			})),
+			"Fines paid: 1,200 credits. Bounties paid: 3,300 credits. Tier 3."
+		);
+	}
+
+	#[test]
+	fn global_payoff_is_identified() {
+		assert_eq!(
+			text(json!({
+				"event": "CrimeBountyPayoff", "WasGlobalPayoff": 1, "MaxTierPaidOff": 2,
+				"Jurisdictions": [{"Bounty": 1000000, "Fine": 0}]
+			})),
+			"Global payoff. Bounties paid: 1,000,000 credits. Tier 2."
+		);
+	}
+
+	#[test]
+	fn invalid_payoff_jurisdictions_receive_only_a_confirmation() {
+		assert_eq!(
+			text(json!({"event": "CrimeBountyPayoff", "MaxTierPaidOff": 1})),
+			"Crime payoff recorded."
+		);
+		for jurisdictions in [
+			json!({}),
+			json!([]),
+			json!([{"Bounty": 0, "Fine": 0}]),
+			json!([{"Bounty": 20, "Fine": 10}, null]),
+			json!([{"Bounty": 20, "Fine": 10}, {"Bounty": "1", "Fine": 1}]),
+			json!([{"Bounty": 20, "Fine": 10}, {"Bounty": 1, "Fine": -1}]),
+			json!([{"Bounty": 20, "Fine": 10}, {"Bounty": 1}]),
+			json!([{"Bounty": 20, "Fine": 10}, {"Fine": 1}]),
+			json!([{"Bounty": u64::MAX, "Fine": 10}, {"Bounty": 1, "Fine": 0}]),
+			json!([{"Bounty": 20, "Fine": u64::MAX}, {"Bounty": 0, "Fine": 1}]),
+		] {
+			assert_eq!(
+				text(json!({
+					"event": "CrimeBountyPayoff", "WasGlobalPayoff": 1, "MaxTierPaidOff": 3,
+					"Jurisdictions": jurisdictions
+				})),
+				"Crime payoff recorded.",
+				"{jurisdictions}"
+			);
+		}
+	}
+
+	#[test]
+	fn payoff_uses_only_valid_reported_metadata() {
+		let mut event = json!({
+			"event": "CrimeBountyPayoff", "Jurisdictions": [{"Bounty": 0, "Fine": 10}]
+		});
+		assert_eq!(text(event.clone()), "Fines paid: 10 credits.");
+		event["MaxTierPaidOff"] = json!(-1);
+		assert_eq!(text(event.clone()), "Crime payoff recorded.");
+		event["MaxTierPaidOff"] = json!(1);
+		event["WasGlobalPayoff"] = json!(2);
+		assert_eq!(text(event), "Crime payoff recorded.");
 	}
 
 	#[test]

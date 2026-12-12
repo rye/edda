@@ -16,7 +16,7 @@ use std::{
 	fs::File,
 	io::BufReader,
 	path::Path,
-	sync::{Arc, atomic::AtomicBool},
+	sync::{Arc, Mutex, atomic::AtomicBool},
 	thread,
 	time::{Duration, Instant},
 };
@@ -38,9 +38,13 @@ pub fn prefetch_pool(options: sqlx::postgres::PgConnectOptions) -> PgPool {
 		.acquire_timeout(PREPARE_ACQUIRE_TIMEOUT)
 		.after_connect(|db, _| {
 			Box::pin(async move {
-				sqlx::query("SET default_transaction_read_only = on")
-					.execute(db)
-					.await?;
+				for setting in [
+					"SET default_transaction_read_only = on",
+					"SET statement_timeout = '5s'",
+					"SET idle_in_transaction_session_timeout = '5s'",
+				] {
+					sqlx::query(setting).execute(&mut *db).await?;
+				}
 				Ok(())
 			})
 		})
@@ -118,6 +122,27 @@ impl OrderedPreparation {
 	}
 }
 
+#[derive(Default)]
+struct PrepareCooldown {
+	until: Option<Instant>,
+	delay: Duration,
+}
+
+impl PrepareCooldown {
+	fn record(&mut self, started: Instant, now: Instant, success: bool) {
+		// A job already in flight cannot reset or extend a newer cooldown.
+		if self.until.is_some_and(|until| started < until) {
+			return;
+		}
+		if success {
+			*self = Self::default();
+		} else {
+			self.delay = (self.delay * 2).clamp(Duration::from_secs(30), Duration::from_secs(60));
+			self.until = Some(now + self.delay);
+		}
+	}
+}
+
 async fn prepare_queue(
 	mut parsed: mpsc::Receiver<Batch>,
 	ordered: mpsc::Sender<PreparingBatch>,
@@ -125,6 +150,7 @@ async fn prepare_queue(
 	artifact: &str,
 ) {
 	let workers = Arc::new(Semaphore::new(PREPARE_WORKERS));
+	let cooldown = Arc::new(Mutex::new(PrepareCooldown::default()));
 	while let Ok(slot) = ordered.reserve().await {
 		let batch = tokio::select! {
 			() = ordered.closed() => break,
@@ -142,6 +168,16 @@ async fn prepare_queue(
 		if ordered.is_closed() {
 			break;
 		}
+		if cooldown
+			.lock()
+			.unwrap()
+			.until
+			.is_some_and(|until| Instant::now() < until)
+		{
+			slot.send(PreparingBatch { batch, job: None });
+			continue;
+		}
+		let cooldown = Arc::clone(&cooldown);
 		let pool = pool.clone();
 		let systems = Arc::clone(&batch.values);
 		let artifact = artifact.to_owned();
@@ -149,10 +185,28 @@ async fn prepare_queue(
 		let job = tokio::task::spawn_blocking(move || {
 			let _permit = permit;
 			let start = Instant::now();
-			let result = handle.block_on(async {
-				let mut db = pool.acquire().await?;
-				edda_galaxy::prepare_spansh_chunk(&mut db, systems, artifact).await
-			});
+			let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+				handle.block_on(async {
+					let mut db = pool.acquire().await?;
+					match timeout(
+						Duration::from_secs(6),
+						edda_galaxy::prepare_spansh_chunk(&mut db, systems, artifact),
+					)
+					.await
+					{
+						Ok(result) => result,
+						Err(error) => {
+							db.close_on_drop();
+							Err(error).context("Spansh preparation reader deadline")
+						}
+					}
+				})
+			}))
+			.unwrap_or_else(|_| Err(anyhow::anyhow!("Spansh preparation worker panicked")));
+			cooldown
+				.lock()
+				.unwrap()
+				.record(start, Instant::now(), result.is_ok());
 			(start.elapsed(), result)
 		});
 		slot.send(PreparingBatch {

@@ -530,8 +530,8 @@ async fn busy_preparation_pool_falls_back_to_inline() -> Result<()> {
 		values: vec![system(1)].into(),
 	})
 	.await?;
-	drop(send);
-	let (send, queue) = mpsc::channel(1);
+
+	let (ordered, queue) = mpsc::channel(1);
 	let mut recv = OrderedPreparation {
 		queue,
 		head: None,
@@ -540,7 +540,7 @@ async fn busy_preparation_pool_falls_back_to_inline() -> Result<()> {
 	let counts = Arc::new(std::sync::Mutex::new((0, 0)));
 	let observed = Arc::clone(&counts);
 	let ((), batch) = tokio::join!(
-		prepare_queue(parsed, send, pool, "fixture"),
+		prepare_queue(parsed, ordered, pool, "fixture"),
 		edda_galaxy::write_timing::observe(
 			Box::new(move |sample| {
 				if let Some((phase, _, _, error)) = sample {
@@ -552,10 +552,29 @@ async fn busy_preparation_pool_falls_back_to_inline() -> Result<()> {
 					}
 				}
 			}),
-			timeout(Duration::from_secs(10), recv.recv())
+			async {
+				let first = timeout(Duration::from_secs(10), recv.recv())
+					.await?
+					.unwrap();
+				send.send(Batch {
+					progress: Progress {
+						ordinal: 2,
+						..Progress::default()
+					},
+					input_bytes: 2,
+					values: vec![system(2)].into(),
+				})
+				.await?;
+				drop(send);
+				let second = timeout(Duration::from_secs(10), recv.recv())
+					.await?
+					.unwrap();
+				assert!(second.prepared.is_none());
+				Ok::<_, anyhow::Error>(first)
+			}
 		)
 	);
-	let batch = batch?.unwrap();
+	let batch = batch?;
 	assert!(batch.prepared.is_none());
 	assert_eq!(*counts.lock().unwrap(), (1, 1));
 	ChunkTimings::default()

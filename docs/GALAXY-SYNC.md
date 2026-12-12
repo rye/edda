@@ -756,15 +756,31 @@ recompute percentiles from their sum.
 | --- | --- |
 | `decode` | JSON decoding/validation of one record. No rows counted. |
 | `apply` | EDDN message preparation and projection, including its transaction. One row unit per non-ignored successful message, including duplicates. |
-| `chunk_write` | Spansh chunk write through savepoint release, including baseline preparation, projection and maintenance. Row units are system inputs in committed groups. Rolled-back attempts contribute timing without rows. |
+| `chunk_write` | Spansh chunk write through savepoint release, including inline preparation when needed, projection and maintenance. Row units are system inputs in committed groups. Rolled-back attempts contribute timing without rows. |
+| `prepare` | Speculative baseline preparation, including reader acquisition, fetch, reconciliation, and encoding. Row units are system inputs on success. |
+| `prepare_wait` | Writer time waiting on an ordered preparation job. Checkpoint and group deadlines can split one job into several wait samples. No rows counted. |
+| `prepare_hit` | Prepared membership validated under the writer lock. One row unit per chunk. |
+| `prepare_fallback` | Fetch and reconcile after prepared membership failed validation. One row unit per successfully recomputed chunk. |
 | `entity_upsert` | Entity insert or update statement. |
 | `entity_lock` | Read of the current entity with a row lock. One row per successful read. |
 | `evidence_insert`, `evidence_refs`, `evidence_prune` | Evidence insert, reference update and bounded cleanup statements. |
-| `baseline_chunk` | Encode, compress and insert a baseline chunk. |
+| `baseline_chunk` | Insert an encoded baseline chunk. |
 | `baseline_system` | Baseline system membership upsert. |
 | `baseline_maintenance` | Repack fragmented baseline chunks. Row units are chunks repacked. |
 | `commit` | Transaction commit or nested savepoint release. No rows counted. |
 | `checkpoint` | Durable import checkpoint or worker ACK and diagnostic-state writes. No rows counted. |
+
+Hits and validation fallbacks count chunks per write attempt, including retries.
+After a preparation failure the importer skips speculative work for 30 seconds,
+backing off to 60 seconds if the next attempt fails. Workers already in flight
+can finish. Inline writes and checkpoints continue during the cooldown.
+
+A Spansh import can hold five regular database connections: one writer, up to
+two read-only preparation connections, one write-timing publisher, and one
+progress reporting connection. Reporting can open a sixth transient connection
+for a size probe. Preparation readers use a 1.5-second acquisition deadline,
+5-second statement and idle-in-transaction timeouts, and a 6-second client
+deadline for preparation after acquisition.
 
 Phases overlap. SQL calls can succeed inside a transaction that later rolls
 back, so statement row counts measure work and may exceed net committed rows.

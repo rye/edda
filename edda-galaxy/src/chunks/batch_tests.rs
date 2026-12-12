@@ -651,42 +651,63 @@ async fn prepared_baseline_equivalence_and_writer_timing() -> Result<()> {
 		})
 		.collect();
 	for (phase, batches) in ["fresh", "replay", "update"].into_iter().zip(batches) {
+		let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+		let observed = Arc::clone(&hits);
 		let mut inline_time = Duration::ZERO;
 		let mut prepared_time = Duration::ZERO;
-		for (i, group) in batches.chunks(4).enumerate() {
-			let mut candidates = Vec::new();
-			for batch in group {
-				let candidate =
-					prepare_spansh_chunk(&mut reader, Arc::clone(batch), "fixture".into()).await?;
-				assert_eq!(candidate.encoded.is_none(), phase == "replay");
-				candidates.push(candidate);
-			}
-			let mut inline_tx = inline.begin().await?;
-			let mut prepared_tx = writer.begin().await?;
-			for (index, (batch, candidate)) in group.iter().zip(&candidates).enumerate() {
-				// Alternate call order to reduce scheduling and cache bias.
-				let (old, new) = if (i + index).is_multiple_of(2) {
-					let start = Instant::now();
-					let old = ingest_spansh_chunk(&mut inline_tx, batch, "fixture").await?;
-					inline_time += start.elapsed();
-					let start = Instant::now();
-					let new = ingest_prepared_spansh_chunk(&mut prepared_tx, candidate).await?;
-					prepared_time += start.elapsed();
-					(old, new)
-				} else {
-					let start = Instant::now();
-					let new = ingest_prepared_spansh_chunk(&mut prepared_tx, candidate).await?;
-					prepared_time += start.elapsed();
-					let start = Instant::now();
-					let old = ingest_spansh_chunk(&mut inline_tx, batch, "fixture").await?;
-					inline_time += start.elapsed();
-					(old, new)
-				};
-				assert_eq!(serde_json::to_value(old)?, serde_json::to_value(new)?);
-			}
-			inline_tx.commit().await?;
-			prepared_tx.commit().await?;
-		}
+		write_timing::observe(
+			Box::new(move |sample| {
+				if matches!(sample, Some((Phase::PrepareHit, _, 1, false))) {
+					observed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+				}
+			}),
+			async {
+				for (i, group) in batches.chunks(4).enumerate() {
+					let mut candidates = Vec::new();
+					for batch in group {
+						let candidate =
+							prepare_spansh_chunk(&mut reader, Arc::clone(batch), "fixture".into())
+								.await?;
+						assert_eq!(candidate.encoded.is_none(), phase == "replay");
+						candidates.push(candidate);
+					}
+					let mut inline_tx = inline.begin().await?;
+					let mut prepared_tx = writer.begin().await?;
+					for (index, (batch, candidate)) in group.iter().zip(&candidates).enumerate() {
+						// Alternate call order to reduce scheduling and cache bias.
+						let (old, new) = if (i + index).is_multiple_of(2) {
+							let start = Instant::now();
+							let old = ingest_spansh_chunk(&mut inline_tx, batch, "fixture").await?;
+							inline_time += start.elapsed();
+							let start = Instant::now();
+							let new =
+								ingest_prepared_spansh_chunk(&mut prepared_tx, candidate).await?;
+							prepared_time += start.elapsed();
+							(old, new)
+						} else {
+							let start = Instant::now();
+							let new =
+								ingest_prepared_spansh_chunk(&mut prepared_tx, candidate).await?;
+							prepared_time += start.elapsed();
+							let start = Instant::now();
+							let old = ingest_spansh_chunk(&mut inline_tx, batch, "fixture").await?;
+							inline_time += start.elapsed();
+							(old, new)
+						};
+						assert_eq!(serde_json::to_value(old)?, serde_json::to_value(new)?);
+					}
+					inline_tx.commit().await?;
+					prepared_tx.commit().await?;
+				}
+				Ok::<_, anyhow::Error>(())
+			},
+		)
+		.await?;
+		assert_eq!(
+			hits.load(std::sync::atomic::Ordering::Relaxed),
+			batches.len(),
+			"{phase}"
+		);
 		assert_eq!(
 			snapshot(&mut inline).await?,
 			snapshot(&mut writer).await?,
@@ -772,5 +793,21 @@ async fn prepared_group_rechecks_new_duplicate_address() -> Result<()> {
 			.fetch_all(&mut reader)
 			.await?;
 	assert_eq!(refs, [(1, 1)]);
+
+	let replay = prepare_spansh_chunk(
+		&mut reader,
+		vec![fixture_system(address, 2)].into(),
+		"second".into(),
+	)
+	.await?;
+	assert_eq!(replay.membership.len(), 1);
+	assert!(replay.encoded.is_none());
+	sqlx::raw_sql(
+		"DELETE FROM edda_galaxy.baseline_system; DELETE FROM edda_galaxy.baseline_chunk",
+	)
+	.execute(&mut writer)
+	.await?;
+	ingest_prepared_spansh_chunk(&mut writer, &replay).await?;
+	assert!(record(&mut reader, &address.to_string()).await?.is_some());
 	Ok(())
 }

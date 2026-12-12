@@ -34,7 +34,7 @@ const CARGO_CONTEXT_EVENTS: &[&str] = &[
 
 pub const DEFAULT_CONSTRUCTION_LOAD_TONNES: u64 = 1265;
 pub const DEFAULT_MAX_AGE_SECONDS: u64 = 120;
-pub const DEFAULT_EVENTS: &str = "Bounty,CommitCrime,Touchdown,Docked,FSDJump,LaunchSRV,DockSRV,Scan,FSSDiscoveryScan,FSSBodySignals,FSSAllBodiesFound,SAAScanComplete,SAASignalsFound,ScanOrganic,ColonisationConstructionDepot,ColonisationContribution";
+pub const DEFAULT_EVENTS: &str = "Bounty,CommitCrime,CrimeBountyPayoff,Touchdown,Docked,FSDJump,LaunchSRV,DockSRV,Scan,FSSDiscoveryScan,FSSBodySignals,FSSAllBodiesFound,SAAScanComplete,SAASignalsFound,ScanOrganic,ColonisationConstructionDepot,ColonisationContribution";
 
 pub struct Config {
 	pub events: Vec<String>,

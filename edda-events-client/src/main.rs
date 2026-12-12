@@ -475,6 +475,7 @@ fn default_subscriptions_include_hotspots_but_omit_embark_and_disembark() {
 	])
 	.unwrap();
 	for kind in [
+		"CrimeBountyPayoff",
 		"LaunchSRV",
 		"DockSRV",
 		"SAASignalsFound",

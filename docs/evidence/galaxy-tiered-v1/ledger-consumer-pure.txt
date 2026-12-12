@@ -1,9 +1,0 @@
-   Compiling edda-galaxy-sync v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-galaxy-sync)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.86s
-     Running unittests src/main.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy-sync/d5b8d8a6f267a67c/out/edda_galaxy_sync-d5b8d8a6f267a67c)
-
-running 1 test
-test budget::ledger::tests::bounded_shared_reader_and_binding_fail_closed ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out; finished in 0.01s
-

@@ -1,4 +1,0 @@
-{
-  "raw_utf8": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s\n     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-ingest-api/b9e39bcbc0dba51f/out/edda_ingest_api-b9e39bcbc0dba51f)\n\nrunning 4 tests\ntest market_context_keys::tests::unrelated_event_is_not_market_but_does_not_validate_segment_semantics ... ok\ntest market_context_keys::tests::uncertain_identity_or_clock_blocks_every_plausible_competitor ... ok\ntest market_context_keys::tests::duplicate_fields_and_unframed_input_cannot_certify_absence ... ok\ntest market_context_keys::tests::lookup_matches_original_instant_without_world_or_system_filter ... ok\n\ntest result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 70 filtered out; finished in 0.02s\n\n",
-  "raw_sha256": "92d386a2b0c622143b0ad2b282bc892da16c36b917b95093eb4f7f851938695e"
-}

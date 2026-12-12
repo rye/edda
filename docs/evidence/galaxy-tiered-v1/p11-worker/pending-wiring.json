@@ -1,7 +1,0 @@
-{
-  "path": "apps/edda-ingest-api/src/market_context_index_tests.rs",
-  "patch": "diff --git a/apps/edda-ingest-api/src/market_context_index_tests.rs b/apps/edda-ingest-api/src/market_context_index_tests.rs\nindex 14a13e7..96a137a 100644\n--- a/apps/edda-ingest-api/src/market_context_index_tests.rs\n+++ b/apps/edda-ingest-api/src/market_context_index_tests.rs\n@@ -480,3 +480,6 @@ async fn checked_pages_enumerate_all_candidates_and_uncertainty_atomically() ->\n \t);\n \tresult\n }\n+\n+#[path = \"market_context_index_storage_tests.rs\"]\n+mod store_modes;\n",
-  "patch_sha256": "8827b2de4accacde5e759a2894f7e283c04205220cfdb73f38e2eb2a68032183",
-  "declaration_bytes": "\n#[path = \"market_context_index_storage_tests.rs\"]\nmod store_modes;\n",
-  "declaration_sha256": "393bbbad2e272b180a11b10c03c9a46b1afe191ebfd94432e56fcba56228a4de"
-}

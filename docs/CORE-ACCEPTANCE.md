@@ -147,6 +147,4 @@ locality/read amplification, preparation and recovery evidence, not a query-trig
 full scan. Performance values inherited from v0.3 remain proposals until measured
 under a representative workload.
 
-The full goal remains open. Use the [session handoff](SESSION-HANDOFF.md) for the
-current live-state checkpoint and integrated test results; this matrix does not
-authorize production activation or replace that checkpoint.
+The full goal remains open. This matrix does not authorize production activation.

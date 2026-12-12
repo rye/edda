@@ -1,9 +1,0 @@
-   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.38s
-     Running tests/postgres.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy/db2741137debb74f/out/postgres-db2741137debb74f)
-
-running 1 test
-compressed fixture storage: {"baseline_storage":{"all_index_bytes":172032,"chunks":7,"decoded_with_stamps_bytes":2981,"gzip_payload_bytes":1328,"raw_system_bytes":1374,"system_index_bytes":32768,"system_index_rows":10},"coverage":"partial","entities":[{"count":2,"kind":"station","world":"live"},{"count":10,"kind":"system","world":"live"}],"retention":"Permanent entity winners; superseded evidence eligible after 30 days; bounded automatic cleanup and explicit maintenance.","storage_bytes":270336}
-test compressed_chunks_preserve_facts_partial_updates_and_reclaim_members ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.98s

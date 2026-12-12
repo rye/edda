@@ -29,8 +29,7 @@ scale, representative resource pressure, remote transport and deployment
 hardening remain unfinished.
 Restricted cache roles/composition, audited interest-generation adoption,
 numeric filters and generation-fenced pagination, coarse-interest priority,
-guarded rehydration and controller/importer recovery now have isolated tests. The
-current checklist is in [the session handoff](../docs/SESSION-HANDOFF.md).
+guarded rehydration and controller/importer recovery now have isolated tests.
 The original [v0.3 technical specification](../elite-dangerous-mcp-technical-spec.md)
 remains historical input; this tree supersedes its conflicting initial scope
 and boundaries.

@@ -1,9 +1,0 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s
-     Running unittests src/lib.rs (/Users/kristofer/.cargo/build/debug/build/edda-galaxy/55536f5b18c7b74b/out/edda_galaxy-55536f5b18c7b74b)
-
-running 1 test
-{"cluster_allocated_bytes":71053312,"drift_refused":true,"historical_checksum_shape_preserved":true,"idempotent":true,"mid_ddl_fault_rollback":true,"no_activation_or_load":true,"outer_transaction_preserved":true,"proof":"tiered_additive_migration","unregistered_refused":true}
-test tiered::migration::tests::additive_registration_audits_and_refusals ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out; finished in 1.32s
-

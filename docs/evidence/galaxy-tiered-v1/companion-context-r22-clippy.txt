@@ -1,2 +1,0 @@
-    Checking edda-journal-protocol v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-journal-protocol)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.19s

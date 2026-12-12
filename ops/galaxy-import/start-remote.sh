@@ -78,7 +78,7 @@ remote='
 				sleep 1
 				kill -0 "$launched" 2>/dev/null || break
 			fi
-			printf "Started runner PID %s. See %s/run.log.\n" "$pid" "$RUN_ROOT"
+			printf "Started runner PID %s. See %s/run.log.\n" "$launched" "$RUN_ROOT"
 			exit 0
 		fi
 		if ! kill -0 "$launched" 2>/dev/null; then

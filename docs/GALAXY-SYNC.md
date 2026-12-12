@@ -442,10 +442,12 @@ produce an observation maximum for the newly decoded suffix only.
 The chain is written atomically to `spansh-coverage.json` in the sync root.
 Use `status --spansh-coverage` to report the interval, gaps, and baseline
 status. An older `coverage.json` watermark is retained as an unanchored label.
-Run `maintain --bootstrap month --once` in a separate, initialized maintenance
-root with its own configured scope to seed the chain explicitly. The recorded
-operator-accepted gap begins at the tracking epoch (1970-01-01 UTC) and ends
-at the start of the month window. Subsequent runs can omit `--bootstrap`.
+Run `maintain --bootstrap month` in a separate, initialized maintenance root
+with its own configured scope to seed the chain explicitly. The recorded
+accepted gap begins at the tracking epoch (1970-01-01 UTC) and ends at the
+start of the month window. `--bootstrap` applies only while the chain is empty,
+so it can stay set on later runs; `ops/galaxy-import/run-maintain.sh` passes it
+from `MAINTAIN_BOOTSTRAP`.
 Run the full importer from its own root. The per-root import locks allow
 both processes to proceed while the database advisory lock serializes chunk
 writes. Each root has its own filesystem budget accounting, so account for

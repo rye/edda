@@ -4,7 +4,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use serde_json::Value;
-use sqlx::{Connection, PgConnection};
+use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 use std::{
 	path::{Path, PathBuf},
 	sync::{
@@ -17,6 +17,9 @@ use std::{
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(60);
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(600);
 const WRITE_DEADLINE: Duration = Duration::from_secs(2);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(600);
+const SIZE_INTERVAL: Duration = Duration::from_secs(300);
+const SIZE_DEADLINE: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Default)]
 pub struct Config {
@@ -39,25 +42,40 @@ struct Cadence {
 	snapshot: Instant,
 }
 impl Cadence {
-	fn progress_due(&mut self, now: Instant, force: bool) -> bool {
-		if force
+	fn progress_due(&self, now: Instant, force: bool) -> bool {
+		force
 			|| self
 				.progress
 				.is_none_or(|last| now.duration_since(last) >= PROGRESS_INTERVAL)
-		{
-			self.progress = Some(now);
-			true
-		} else {
-			false
+	}
+
+	fn snapshot_due(&self, now: Instant, complete: bool) -> bool {
+		complete || now.duration_since(self.snapshot) >= SNAPSHOT_INTERVAL
+	}
+}
+
+struct Retry {
+	next: Option<Instant>,
+	delay: Duration,
+}
+
+impl Default for Retry {
+	fn default() -> Self {
+		Self {
+			next: None,
+			delay: Duration::from_secs(1),
 		}
 	}
-	fn snapshot_due(&mut self, now: Instant, complete: bool) -> bool {
-		if complete || now.duration_since(self.snapshot) >= SNAPSHOT_INTERVAL {
-			self.snapshot = now;
-			true
-		} else {
-			false
-		}
+}
+
+impl Retry {
+	fn ready(&self, now: Instant) -> bool {
+		self.next.is_none_or(|next| now >= next)
+	}
+
+	fn failed(&mut self, now: Instant) {
+		self.next = Some(now + self.delay);
+		self.delay = (self.delay * 2).min(MAX_RETRY_DELAY);
 	}
 }
 
@@ -80,8 +98,11 @@ pub struct Import {
 	key: ImportKey,
 	config: Config,
 	total: u64,
+	options: Option<PgConnectOptions>,
 	db: Option<PgConnection>,
 	cadence: Cadence,
+	retry: Retry,
+	database_size: Option<(Instant, Option<i64>)>,
 	tallies: Option<Tallies>,
 	warned: bool,
 }
@@ -96,59 +117,66 @@ impl Import {
 		detail: Option<GridSpec>,
 		p: &Progress,
 	) -> Self {
+		let canonical_root = root
+			.canonicalize()
+			.ok()
+			.and_then(|path| path.into_os_string().into_string().ok());
+		let options = canonical_root
+			.as_ref()
+			.and(url.as_deref())
+			.and_then(|url| url.parse().ok());
+		let missing = config.missing.load(Ordering::Relaxed);
+		let mut tallies = Tallies::new(detail);
+		tallies.resumed_gap_ordinals = p.ordinal;
 		let mut import = Self {
 			key: ImportKey {
-				root: String::new(),
+				root: canonical_root.unwrap_or_default(),
 				scope_hash: p.scope_hash.clone(),
 				source,
 			},
 			config,
 			total,
+			options,
 			db: None,
 			cadence: Cadence {
 				progress: None,
 				snapshot: Instant::now(),
 			},
-			tallies: None,
+			retry: Retry::default(),
+			database_size: None,
+			tallies: (!missing).then_some(tallies),
 			warned: false,
 		};
-		if import.config.missing.load(Ordering::Relaxed) {
+		if missing {
 			return import;
 		}
-		match tokio::time::timeout(WRITE_DEADLINE, async {
-			let root = root.canonicalize()?;
-			let root = root
-				.to_str()
-				.context("invalid sync root encoding")?
-				.to_owned();
-			let db = crate::db(url).await?;
-			Ok::<_, anyhow::Error>((root, db))
-		})
-		.await
-		{
-			Ok(Ok((root, db))) => {
-				import.key.root = root;
-				import.db = Some(db);
-			}
-			_ => {
-				import.warn("connection or canonical root unavailable");
-				return import;
-			}
+		if import.options.is_none() {
+			import.warn("invalid reporting connection options or canonical root");
+			return import;
 		}
 		if p.ordinal != 0 {
-			let resume = tokio::time::timeout(WRITE_DEADLINE, import.resume(p.ordinal)).await;
-			match resume {
-				Ok(Ok(tallies)) => import.tallies = tallies,
-				Ok(Err(err)) => import.failed(&err),
-				Err(_) => import.timed_out(),
+			let attempt = tokio::time::timeout(WRITE_DEADLINE, async {
+				import.connect().await?;
+				if let Some(tallies) = import.resume(p.ordinal).await? {
+					import.tallies = Some(tallies);
+				}
+				Ok(())
+			})
+			.await;
+			if !import.record_attempt(attempt) {
+				import.retry.failed(Instant::now());
 			}
 		}
-		if import.db.is_some() && import.tallies.is_none() {
-			let mut tallies = Tallies::new(detail);
-			tallies.resumed_gap_ordinals = p.ordinal;
-			import.tallies = Some(tallies);
-		}
 		import
+	}
+
+	async fn connect(&mut self) -> Result<()> {
+		let options = self
+			.options
+			.as_ref()
+			.context("missing reporting connection options")?;
+		self.db = Some(PgConnection::connect_with(options).await?);
+		Ok(())
 	}
 
 	async fn resume(&mut self, ordinal: u64) -> Result<Option<Tallies>> {
@@ -194,27 +222,90 @@ impl Import {
 	}
 
 	pub async fn publish(&mut self, p: &Progress, position: Option<u64>, stopping: bool) {
-		if self.db.is_none() {
+		self.publish_at(p, position, stopping, Instant::now()).await;
+	}
+
+	async fn publish_at(
+		&mut self,
+		p: &Progress,
+		position: Option<u64>,
+		stopping: bool,
+		now: Instant,
+	) {
+		if self.config.missing.load(Ordering::Relaxed) {
+			self.db = None;
+			self.tallies = None;
 			return;
 		}
-		let now = Instant::now();
-		if self.cadence.progress_due(now, stopping || p.complete) {
-			let result =
-				tokio::time::timeout(WRITE_DEADLINE, self.progress(p, position, stopping)).await;
-			match result {
-				Ok(Ok(())) => {}
-				Ok(Err(err)) => self.failed(&err),
-				Err(_) => self.timed_out(),
+		if self.options.is_none() || !self.retry.ready(now) {
+			return;
+		}
+		let progress_due = self.cadence.progress_due(now, stopping || p.complete);
+		let snapshot_due = self.cadence.snapshot_due(now, p.complete);
+		if !progress_due && !snapshot_due {
+			return;
+		}
+		if self.db.is_none() {
+			let attempt = tokio::time::timeout(WRITE_DEADLINE, self.connect()).await;
+			if !self.record_attempt(attempt) {
+				self.retry.failed(Instant::now());
+				return;
 			}
 		}
-		if self.db.is_some() && self.cadence.snapshot_due(now, p.complete) {
-			let result = tokio::time::timeout(WRITE_DEADLINE, self.snapshot(p)).await;
-			match result {
-				Ok(Ok(())) => {}
-				Ok(Err(err)) => self.failed(&err),
-				Err(_) => self.timed_out(),
+		let mut success = true;
+		if progress_due {
+			let attempt = tokio::time::timeout(WRITE_DEADLINE, async {
+				let bytes = self.database_bytes(now).await;
+				self.progress(p, position, stopping, bytes).await
+			})
+			.await;
+			if self.record_attempt(attempt) {
+				self.cadence.progress = Some(now);
+			} else {
+				success = false;
 			}
 		}
+		if snapshot_due && self.db.is_some() {
+			let attempt = tokio::time::timeout(WRITE_DEADLINE, self.snapshot(p)).await;
+			if self.record_attempt(attempt) {
+				self.cadence.snapshot = now;
+			} else {
+				success = false;
+			}
+		}
+		if success {
+			self.retry = Retry::default();
+			if std::mem::take(&mut self.warned) {
+				eprintln!("galaxy import telemetry: publication recovered");
+			}
+		} else {
+			self.retry.failed(Instant::now());
+		}
+	}
+
+	async fn database_bytes(&mut self, now: Instant) -> Option<i64> {
+		if let Some((sampled, bytes)) = self.database_size
+			&& now.duration_since(sampled) < SIZE_INTERVAL
+		{
+			return bytes;
+		}
+		let options = self.options.as_ref()?;
+		// A separate connection keeps a slow or canceled size probe out of the
+		// progress transaction. The probe has only a fraction of its deadline.
+		let bytes = tokio::time::timeout(SIZE_DEADLINE, async {
+			let mut db = PgConnection::connect_with(options).await?;
+			sqlx::query("SET statement_timeout = '200ms'")
+				.execute(&mut db)
+				.await?;
+			sqlx::query_scalar("SELECT pg_database_size(current_database())")
+				.fetch_one(&mut db)
+				.await
+		})
+		.await
+		.ok()
+		.and_then(Result::ok);
+		self.database_size = Some((now, bytes));
+		bytes
 	}
 
 	async fn progress(
@@ -222,6 +313,7 @@ impl Import {
 		p: &Progress,
 		position: Option<u64>,
 		stopping: bool,
+		bytes: Option<i64>,
 	) -> Result<()> {
 		let root_path = Path::new(&self.key.root);
 		let (root_free, root_total) = disk(Some(root_path));
@@ -236,9 +328,8 @@ impl Import {
 				complete, skipped_future_patches, source_position, source_total, root_free_bytes,
 				root_total_bytes, database_volume_free_bytes, database_volume_total_bytes, database_bytes
 			)
-			SELECT $1,$2,$3,clock_timestamp(),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
-				pg_database_size(current_database())
-			WHERE $16 OR NOT EXISTS (
+			SELECT $1,$2,$3,clock_timestamp(),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16
+			WHERE $17 OR NOT EXISTS (
 				SELECT FROM edda_galaxy.import_progress
 				WHERE root=$1 AND scope_hash=$2 AND source=$3 AND observed_at > now() - interval '60 seconds'
 			)
@@ -259,6 +350,7 @@ impl Import {
 		.bind(root_total)
 		.bind(volume_free)
 		.bind(volume_total)
+		.bind(bytes)
 		.bind(stopping || p.complete)
 		.execute(&mut *tx)
 		.await?;
@@ -305,29 +397,49 @@ impl Import {
 			self.warned = true;
 		}
 	}
+	fn record_attempt(&mut self, result: Result<Result<()>, tokio::time::error::Elapsed>) -> bool {
+		match result {
+			Ok(Ok(())) => return true,
+			Ok(Err(err)) => self.failed(&err),
+			Err(_) => self.timed_out(),
+		}
+		false
+	}
+
 	fn failed(&mut self, err: &anyhow::Error) {
-		if err
-			.downcast_ref::<sqlx::Error>()
+		let error = err.downcast_ref::<sqlx::Error>();
+		let code = error
 			.and_then(sqlx::Error::as_database_error)
-			.and_then(sqlx::error::DatabaseError::code)
-			.is_some_and(|code| code == "42P01")
-		{
-			if !self.config.missing.swap(true, Ordering::Relaxed) {
-				eprintln!(
-					"warning: galaxy import telemetry: tables missing; run migrate before the next import"
-				);
+			.and_then(sqlx::error::DatabaseError::code);
+		match code.as_deref() {
+			Some("42P01") => {
+				if !self.config.missing.swap(true, Ordering::Relaxed) {
+					eprintln!(
+						"warning: galaxy import telemetry: tables missing; run migrate before the next import"
+					);
+				}
+				self.db = None;
+				self.tallies = None;
 			}
-			self.db = None;
-			self.tallies = None;
-		} else {
-			self.warn("publication or restore failed");
+			Some("57014") => self.timed_out(),
+			_ => {
+				if matches!(
+					error,
+					Some(sqlx::Error::Io(_) | sqlx::Error::Tls(_) | sqlx::Error::Protocol(_))
+				) || code.is_some_and(|code| {
+					code.starts_with("08") || matches!(code.as_ref(), "57P01" | "57P02" | "57P03")
+				}) {
+					self.db = None;
+				}
+				self.warn("publication or restore failed; will retry");
+			}
 		}
 	}
+
 	fn timed_out(&mut self) {
-		self.warn("database deadline exceeded; disabled for this import");
-		// A cancelled query can leave protocol work queued on this connection.
+		self.warn("database deadline exceeded; will retry");
+		// A canceled query can leave protocol work queued on this connection.
 		self.db = None;
-		self.tallies = None;
 	}
 }
 
@@ -424,12 +536,34 @@ mod tests {
 			snapshot: start,
 		};
 		assert!(cadence.progress_due(start, false));
+		assert!(cadence.progress_due(start, false)); // Due until a publication succeeds.
+		cadence.progress = Some(start);
 		assert!(!cadence.progress_due(start + Duration::from_secs(59), false));
 		assert!(cadence.progress_due(start + Duration::from_secs(60), false));
-		assert!(cadence.progress_due(start + Duration::from_secs(61), true));
+		assert!(cadence.progress_due(start + Duration::from_secs(1), true));
 		assert!(!cadence.snapshot_due(start + Duration::from_secs(599), false));
 		assert!(cadence.snapshot_due(start + Duration::from_secs(600), false));
-		assert!(cadence.snapshot_due(start + Duration::from_secs(601), true));
+		assert!(cadence.snapshot_due(start + Duration::from_secs(1), true));
+		cadence.snapshot = start + SNAPSHOT_INTERVAL;
+		assert!(!cadence.snapshot_due(cadence.snapshot, false));
+	}
+
+	#[test]
+	fn coverage_reporting_reconnect_backoff() {
+		let mut now = Instant::now();
+		let mut retry = Retry::default();
+		assert!(retry.ready(now));
+		for delay in [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 600, 600] {
+			retry.failed(now);
+			let due = now + Duration::from_secs(delay);
+			assert!(!retry.ready(due - Duration::from_millis(1)));
+			assert!(retry.ready(due));
+			now = due;
+		}
+		retry = Retry::default();
+		assert!(retry.ready(now));
+		retry.failed(now);
+		assert!(retry.ready(now + Duration::from_secs(1)));
 	}
 
 	async fn fixture(database: &TestDatabase, root: &Path) -> Result<Import> {
@@ -445,11 +579,14 @@ mod tests {
 			},
 			config: Config::default(),
 			total: 100,
+			options: Some(database.options()),
 			db: Some(database.connect().await?),
 			cadence: Cadence {
 				progress: None,
 				snapshot: Instant::now(),
 			},
+			retry: Retry::default(),
+			database_size: None,
 			tallies: Some(Tallies::new(None)),
 			warned: false,
 		})
@@ -466,19 +603,19 @@ mod tests {
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 42]);
+		assert_eq!(versions, [36, 44]);
 		edda_galaxy::migrate_online(&mut db).await?;
 		// Recreate the shape of an existing installation with both online indexes.
 		sqlx::raw_sql(
 			"DROP TABLE edda_galaxy.coverage_import_categories, edda_galaxy.coverage_snapshot, edda_galaxy.import_progress;
-			DELETE FROM edda_galaxy.migration WHERE version=42",
+			DELETE FROM edda_galaxy.migration WHERE version=44",
 		).execute(&mut db).await?;
 		edda_galaxy::migrate(&mut db).await?;
 		let versions: Vec<i32> =
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 37, 38, 42]);
+		assert_eq!(versions, [36, 37, 38, 44]);
 
 		let root = tempfile::tempdir()?;
 		let mut import = fixture(&database, root.path()).await?;
@@ -544,6 +681,66 @@ mod tests {
 		assert_eq!(resumed.resumed_gap_ordinals, 2);
 		resumed.spansh(&json!({"coords":[0,0,0]}));
 		assert_eq!(resumed.snapshot().0["resumed_gap_ordinals"], 2);
+		Ok(())
+	}
+
+	#[tokio::test]
+	#[ignore = "requires a disposable PostgreSQL test database"]
+	async fn coverage_reporting_postgres_reconnect_preserves_tallies() -> Result<()> {
+		let database = TestDatabase::create().await?;
+		let mut db = database.connect().await?;
+		edda_galaxy::migrate(&mut db).await?;
+		let root = tempfile::tempdir()?;
+		let mut import = fixture(&database, root.path()).await?;
+		let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+			.fetch_one(import.db.as_mut().context("reporting connection")?)
+			.await?;
+		let terminated: bool = sqlx::query_scalar(
+			"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid=$1",
+		)
+		.bind(pid)
+		.fetch_one(&mut db)
+		.await?;
+		assert!(terminated);
+
+		let record = json!({"coords":[1,2,3]});
+		import.spansh(std::slice::from_ref(&record));
+		let mut p = Progress {
+			ordinal: 1,
+			selected: 1,
+			..Progress::default()
+		};
+		import.publish(&p, None, false).await;
+		assert!(import.db.is_none());
+		assert!(import.warned);
+		let next = import.retry.next.context("scheduled reconnect")?;
+		p.ordinal = 2;
+		p.selected = 2;
+		p.complete = true;
+		import.spansh(&[record]);
+		// Even forced samples honor backoff. An unavailable size sample also
+		// allows the recovered publication to commit with NULL database_bytes.
+		import.database_size = Some((next, None));
+		import
+			.publish_at(&p, Some(100), false, next - Duration::from_millis(1))
+			.await;
+		assert!(import.db.is_none());
+		import.publish_at(&p, Some(100), false, next).await;
+		assert!(import.db.is_some());
+		assert!(!import.warned);
+		assert!(import.retry.next.is_none());
+		let progress: (i64, bool, Option<i64>) = sqlx::query_as(
+			"SELECT ordinal, complete, database_bytes FROM edda_galaxy.import_progress",
+		)
+		.fetch_one(&mut db)
+		.await?;
+		assert_eq!(progress, (2, true, None));
+		let data: Value = sqlx::query_scalar(
+			"SELECT data FROM edda_galaxy.coverage_snapshot WHERE ordinal=2 AND complete",
+		)
+		.fetch_one(&mut db)
+		.await?;
+		assert_eq!(data["systems"], 2);
 		Ok(())
 	}
 

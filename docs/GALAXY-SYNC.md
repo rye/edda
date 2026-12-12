@@ -200,7 +200,7 @@ tail; canonical ingestion safely deduplicates that tail on replay.
 
 ## PostgreSQL import progress and coverage
 
-Apply legacy migration `0042_galaxy_import_progress.sql` with the updated
+Apply legacy migration `0044_galaxy_import_progress.sql` with the updated
 `edda-galaxy-sync migrate` command before starting the import. Use the initialized
 sync root and the target writer connection. Import, reconcile, maintain, catch-up,
 and coverage-snapshot do not apply migrations at startup. The migration is
@@ -216,14 +216,22 @@ idempotent and independent of the optional online galaxy indexes.
   root path, scope hash and artifact ID (the source identifier in the checkpoint
   filename). At checkpoint boundaries it records up to one sample every 60 s,
   plus a sample on completion, SIGINT or a storage reserve/budget stop. A stop
-  reports the last durable prefix and exits nonzero. Progress history is retained.
+  reports the last durable prefix and exits nonzero. Progress history is
+  retained without automatic pruning, at about 1,440 rows per day for each
+  active import. To prune it manually, the operator can run a date-bounded
+  `DELETE` on the writer database, for example
+  `DELETE FROM edda_galaxy.import_progress WHERE observed_at < now() - interval '30 days';`.
+  Choose a cutoff that preserves any history the dashboard needs.
 - Disk fields report available and total bytes for the sync root and optionally
   `database_volume_path` (`--database-volume-path` or
   `EDDA_GALAXY_DATABASE_VOLUME_PATH`). The existing `--database-volume` also
   supplies the telemetry path if the new option is absent. Measurements are
   local to the importer, so omit the volume setting if PostgreSQL storage is
   remote. Unavailable filesystem measurements are NULL. The database size
-  comes from `pg_database_size(current_database())`. The new option measures
+  comes from a separate, time-limited `pg_database_size(current_database())`
+  probe when a progress sample is due and the previous probe is at least five
+  minutes old. Rows use the latest probe result, or NULL if that probe failed
+  or timed out. The new option measures
   capacity. Use `--database-volume` to enforce a reserve on that volume.
 - `source_total` is the verified artifact's pinned byte length for raw, gzip and
   bzip2 inputs, including archives. `source_position` is the number of artifact
@@ -244,8 +252,12 @@ idempotent and independent of the optional online galaxy indexes.
   snapshot carries its original detail grid forward.
 - Import telemetry is best effort. Writes use a separate connection and
   short transactions with a one-second statement timeout and a two-second
-  client deadline. Failure leaves the durable import checkpoint authoritative.
-  Missing tables produce a warning and disable further reporting for the command.
+  client deadline per operation. On a timeout or connection failure, due
+  publications retry on a fresh connection after an exponential backoff
+  starting at one second and capped at ten minutes. In-memory coverage tallies
+  continue accumulating during outages. The durable import checkpoint remains
+  authoritative. Missing tables produce a warning and disable further reporting
+  for the command.
 
 Schema 1 counts use JSON numbers. Population sums use decimal strings. The
 sparse 256 × 256 galaxy grid covers X −45,000 to +45,000 and Z −25,000 to

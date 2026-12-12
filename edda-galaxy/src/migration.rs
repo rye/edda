@@ -1,5 +1,5 @@
 use super::*;
-const IMPORT_PROGRESS_SQL: &str = include_str!("../../migrations/0042_galaxy_import_progress.sql");
+const IMPORT_PROGRESS_SQL: &str = include_str!("../../migrations/0044_galaxy_import_progress.sql");
 
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	let mut tx = db.begin().await?;
@@ -38,14 +38,14 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 
 	// The telemetry tables are independent of the optional concurrent indexes.
 	if !sqlx::query_scalar::<_, bool>(
-		"SELECT EXISTS(SELECT 1 FROM edda_galaxy.migration WHERE version=42)",
+		"SELECT EXISTS(SELECT 1 FROM edda_galaxy.migration WHERE version=44)",
 	)
 	.fetch_one(&mut *tx)
 	.await?
 	{
 		sqlx::raw_sql(IMPORT_PROGRESS_SQL).execute(&mut *tx).await?;
 		let shape = schema_shape(&mut tx, true).await?;
-		sqlx::query("INSERT INTO edda_galaxy.migration(version,checksum,shape) VALUES(42,$1,$2)")
+		sqlx::query("INSERT INTO edda_galaxy.migration(version,checksum,shape) VALUES(44,$1,$2)")
 			.bind(checksum(IMPORT_PROGRESS_SQL))
 			.bind(shape)
 			.execute(&mut *tx)
@@ -111,8 +111,8 @@ pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 		"untracked galaxy migration; refusing to adopt existing objects"
 	);
 	let telemetry = schema_shape(db, true).await?;
-	if rows.last().is_some_and(|r| r.get::<i32, _>(0) == 42) {
-		let migration = rows.pop().context("missing telemetry migration")?;
+	if let Some(index) = rows.iter().position(|r| r.get::<i32, _>(0) == 44) {
+		let migration = rows.remove(index);
 		ensure!(
 			migration.get::<String, _>(1) == checksum(IMPORT_PROGRESS_SQL),
 			"galaxy migration checksum drift"

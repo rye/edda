@@ -34,7 +34,12 @@ export async function start(config: Config) {
 		development: false,
 		error: () => json('{"error":"internal_error"}', 500),
 		async fetch(request, server) {
-			const incoming = new URL(request.url);
+			let incoming: URL;
+			try {
+				incoming = new URL(request.url);
+			} catch {
+				return json('{"error":"bad_request"}', 400);
+			}
 			const path = incoming.pathname;
 			const head = request.method === "HEAD";
 			const read = head || request.method === "GET";

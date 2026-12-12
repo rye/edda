@@ -7,8 +7,9 @@ try {
 		const { server, close } = await start(config);
 		console.log(`Edda UI listening on ${server.url.origin}`);
 		for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void close());
-	} catch {
-		console.error("cannot start Edda UI");
+	} catch (error) {
+		// Startup errors are redacted at their source; never include file contents.
+		console.error(`cannot start Edda UI: ${error instanceof Error ? error.message : "unknown error"}`);
 		process.exitCode = 1;
 	}
 } catch (error) {

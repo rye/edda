@@ -190,13 +190,16 @@ export async function loadConfig(args: string[], cwd = process.cwd(), env = proc
 	const database = databaseKeys.some(key => Object.hasOwn(settings, key))
 		? databaseConfig(settings)
 		: databaseConfig(Object.fromEntries(databaseKeys.filter(key => Object.hasOwn(ingest, key)).map(key => [key, ingest[key]])));
-	const tokenPath = text(settings.reader_token_file ?? reader.token_file, "reader_token_file");
+	// Like the Rust reader binding: CLI, then EDDA_READER_TOKEN_FILE, then file settings.
+	const tokenFromCli = Object.hasOwn(options.overrides, "reader_token_file");
+	const tokenFromEnv = tokenFromCli ? undefined : env.EDDA_READER_TOKEN_FILE || undefined;
+	const tokenPath = text(tokenFromEnv ?? settings.reader_token_file ?? reader.token_file, "reader_token_file");
 	return {
 		hostname,
 		port: portNumber(address[3], 0),
 		upstream: upstreamUrl(settings.upstream ?? reader.server, reader.allow_insecure_http === true),
 		dashboardDir: settings.dashboard_dir === undefined ? dashboardSource : resolve(cwd, text(settings.dashboard_dir, "dashboard_dir")!),
-		readerTokenFile: tokenPath && resolve(Object.hasOwn(options.overrides, "reader_token_file") ? cwd : fileDir, tokenPath),
+		readerTokenFile: tokenPath && resolve(tokenFromCli || tokenFromEnv ? cwd : fileDir, tokenPath),
 		trustedDevices,
 		database,
 	};

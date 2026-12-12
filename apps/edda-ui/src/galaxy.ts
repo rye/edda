@@ -17,7 +17,8 @@ export function findPassword(source: string, target: readonly string[]): string 
 			else raw[raw.length - 1] += char;
 		}
 		const unescape = (field: string) => field.replace(/\\(.)/g, "$1");
-		if (raw.length === 5 && target.every((value, i) => raw[i] === "*" || unescape(raw[i]) === value)) {
+		// Like libpq, ignore fields after the password.
+		if (raw.length >= 5 && target.every((value, i) => raw[i] === "*" || unescape(raw[i]) === value)) {
 			return unescape(raw[4]);
 		}
 	}

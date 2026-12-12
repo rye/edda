@@ -69,6 +69,17 @@ test("validates known keys, UTF-8, file size, and upstream policy with redacted 
 	expect((await loadConfig([], child, {})).upstream?.origin).toBe("http://example.test");
 });
 
+test("reader token path follows CLI, environment, app table, then reader table", async () => {
+	const file = join(root, "edda.toml");
+	await writeFile(file, '[reader]\ntoken_file="shared.token"');
+	expect((await loadConfig([], child, {})).readerTokenFile).toBe(join(root, "shared.token"));
+	await writeFile(file, '[reader]\ntoken_file="shared.token"\n[edda-ui]\nreader_token_file="ui.token"');
+	expect((await loadConfig([], child, {})).readerTokenFile).toBe(join(root, "ui.token"));
+	const env = { EDDA_READER_TOKEN_FILE: "env.token" };
+	expect((await loadConfig([], child, env)).readerTokenFile).toBe(join(child, "env.token"));
+	expect((await loadConfig(["--reader-token-file=cli.token"], child, env)).readerTokenFile).toBe(join(child, "cli.token"));
+});
+
 test("inherits the entire ingest database group or uses the entire UI group", async () => {
 	const file = join(root, "edda.toml");
 	const ingest = `[edda-ingest-api]
@@ -98,6 +109,8 @@ ignored:5442:*:observer:other
 	expect(await pgpass(file, target)).toBe("pass:word\\here");
 	expect(await pgpass(file, ["localhost", "5442", "synthetic", "observer"])).toBe("fallback");
 	expect(await pgpass(file, ["localhost", "5443", "synthetic", "observer"])).toBeUndefined();
+	await writeFile(file, "extra:5442:*:observer:secret:ignored\n", { mode: 0o600 });
+	expect(await pgpass(file, ["extra", "5442", "synthetic", "observer"])).toBe("secret");
 	await chmod(file, 0o640);
 	expect(await pgpass(file, target)).toBeUndefined();
 });

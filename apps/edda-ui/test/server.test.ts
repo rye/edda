@@ -79,10 +79,10 @@ afterAll(async () => {
 	if (directory) await rm(directory, { recursive: true, force: true });
 });
 
-function rawGet(url: URL, path: string, extra: string[] = []) {
+function rawGet(url: URL, path: string, extra: string[] = [], host = url.host) {
 	return new Promise<string>((resolve, reject) => {
 		const socket = connect({ port: Number(url.port), host: "127.0.0.1" }, () => {
-			socket.write([`GET ${path} HTTP/1.1`, `Host: ${url.host}`, "Connection: close", ...extra, "", ""].join("\r\n"));
+			socket.write([`GET ${path} HTTP/1.1`, `Host: ${host}`, "Connection: close", ...extra, "", ""].join("\r\n"));
 		});
 		const chunks: Buffer[] = [];
 		socket.on("data", chunk => chunks.push(Buffer.from(chunk)));
@@ -143,6 +143,37 @@ test("trusted mode checks origin at the edge and leaves credential injection to 
 	expect((await fetch(new URL(events, url), { headers })).status).toBe(200);
 	expect((await fetch(new URL(events, url), { headers: { ...headers, ...auth } })).status).toBe(401);
 	expect((await fetch(new URL(events, tokenUi.server.url))).status).toBe(401);
+});
+
+function rawUpgrade(url: URL, path: string, extra: string[] = []) {
+	return new Promise<string>((resolve, reject) => {
+		const socket = connect({ port: Number(url.port), host: "127.0.0.1" }, () => {
+			socket.write([
+				`GET ${path} HTTP/1.1`, `Host: ${url.host}`, "Connection: Upgrade", "Upgrade: websocket",
+				"Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", ...extra, "", "",
+			].join("\r\n"));
+		});
+		socket.setTimeout(2000, () => socket.destroy(new Error("upgrade timed out")));
+		socket.once("data", chunk => {
+			resolve(Buffer.from(chunk).toString().split("\r\n")[0]);
+			socket.destroy();
+		});
+		socket.on("error", reject);
+	});
+}
+
+test("WebSocket upgrades require a same-origin Origin in both modes", async () => {
+	for (const ui of [tokenUi, trustedUi]) {
+		const url = ui.server.url;
+		for (const extra of [[], ["Origin: http://other.test"], ["Origin: null"], [`Origin: ${url.origin}`, "Sec-Fetch-Site: cross-site"]]) {
+			expect(await rawUpgrade(url, wsPath, [...extra, `Authorization: ${auth.authorization}`])).toMatch(/^HTTP\/1\.1 403 /);
+		}
+	}
+	expect(await rawUpgrade(trustedUi.server.url, wsPath, [`Origin: ${trustedUi.server.url.origin}`, "Sec-WebSocket-Protocol: edda-test"])).toMatch(/^HTTP\/1\.1 101 /);
+});
+
+test("malformed Host is a 400, not a 500", async () => {
+	expect(await rawGet(tokenUi.server.url, "/v1/example", [], "x/y?")).toMatch(/^HTTP\/1\.1 400 /);
 });
 
 test("proxies request and response, health routes, and strips hop-by-hop headers", async () => {

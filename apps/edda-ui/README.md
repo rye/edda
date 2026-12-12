@@ -69,7 +69,10 @@ Relative file and directory values resolve from the TOML file's directory.
 CLI flags use hyphens, for example `--reader-token-file`, and take precedence
 over TOML values. CLI paths resolve from the working directory. Use
 `--dashboard-trusted-devices` or `--dashboard-trusted-devices=false` to
-override the trusted mode setting.
+override the trusted mode setting. As in the Rust reader binding, the reader
+credential path comes from `--reader-token-file`, then `EDDA_READER_TOKEN_FILE`
+(resolved from the working directory), then `reader_token_file`, then
+`[reader].token_file`.
 
 When the UI supplies none of the four database keys, the entire database
 group comes from `[edda-ingest-api]`. Supplying any key on the UI side selects
@@ -111,7 +114,7 @@ Maintenance and private write routes also stay with Rust.
    Point `[edda-ui].upstream` (or `[reader].server`) to that API. Match trusted
    mode on both servers, or configure their common reader credential.
 2. From the repo root, run
-   `bun --cwd apps/edda-ui run start --bind 127.0.0.1:8740`. Open
+   `bun run --cwd apps/edda-ui start --bind 127.0.0.1:8740`. Open
    `http://127.0.0.1:8740/dashboard`, then check the feeds and streams before
    directing dashboard users to the new port.
 3. To keep the old public dashboard address, during a planned restart move

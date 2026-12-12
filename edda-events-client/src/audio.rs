@@ -2,6 +2,7 @@
 #[cfg(target_os = "macos")]
 use anyhow::Context;
 use anyhow::{Result, bail};
+#[cfg(any(test, target_os = "macos"))]
 use edda_announcements::BodyMessage;
 #[cfg(any(test, target_os = "macos"))]
 use edda_announcements::Continuation;
@@ -29,12 +30,15 @@ const AUDIO_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
 pub struct Utterance {
+	#[cfg(any(test, target_os = "macos"))]
 	pub id: String,
+	#[cfg(any(test, target_os = "macos"))]
 	pub text: String,
 	#[cfg(any(test, target_os = "macos"))]
 	pub observed_at_unix: u64,
 	/// Derived suggestions must remain in the latest eligible-key snapshot.
 	pub eligibility_key: Option<String>,
+	#[cfg(any(test, target_os = "macos"))]
 	pub body: Option<BodyMessage>,
 	pub priority: bool,
 }
@@ -42,11 +46,14 @@ pub struct Utterance {
 impl From<edda_announcements::Utterance> for Utterance {
 	fn from(item: edda_announcements::Utterance) -> Self {
 		Self {
+			#[cfg(any(test, target_os = "macos"))]
 			id: item.id,
+			#[cfg(any(test, target_os = "macos"))]
 			text: item.text,
 			#[cfg(any(test, target_os = "macos"))]
 			observed_at_unix: item.observed_at_unix,
 			eligibility_key: item.eligibility_key,
+			#[cfg(any(test, target_os = "macos"))]
 			body: item.body,
 			priority: item.priority,
 		}

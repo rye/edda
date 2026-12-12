@@ -15,7 +15,7 @@ if ! grep -q '"complete"[[:space:]]*:[[:space:]]*true' "$ROOT"/imports/"$ARTIFAC
 fi
 
 child=
-trap 'if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null || :; wait "$child" || :; fi; exit 143' TERM INT
+trap 'if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null || :; wait "$child" || :; fi; exit 143' TERM INT HUP
 "$BIN_DIR/edda-galaxy-migrate-online" >> "$RUN_ROOT/run.log" 2>&1 &
 child=$!
 rc=0

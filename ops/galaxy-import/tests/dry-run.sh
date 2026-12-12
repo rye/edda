@@ -2,7 +2,16 @@
 set -eu
 SCRIPTS=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+children=
+cleanup() {
+	for child in $children; do
+		kill -TERM "$child" 2>/dev/null || :
+		wait "$child" 2>/dev/null || :
+	done
+	rm -rf "$tmp"
+}
+trap cleanup EXIT
+export SCRIPTS
 fixture="$tmp/fixture's directory"
 export HOME="$tmp/home"
 export CALLS="$tmp/calls"
@@ -29,7 +38,13 @@ printf 'sync' >> "$CALLS"
 printf ' <%s>' "$@" >> "$CALLS"
 printf '\n' >> "$CALLS"
 case " $* " in
-	*' import '*) printf '{"complete": true}\n' > "$RUN_ROOT/root/imports/fixture-scope.json";;
+	*' import '*)
+		if [ -n "${HOLD_IMPORT:-}" ]; then
+			trap 'exit 143' TERM
+			while :; do sleep 1; done
+		fi
+		printf '{"complete": true}\n' > "$RUN_ROOT/root/imports/fixture-scope.json"
+		;;
 esac
 STUB
 cat > "$RUN_ROOT/bin/edda-galaxy-migrate-online" <<'STUB'
@@ -41,6 +56,11 @@ exit "${FAIL_ONLINE:-0}"
 STUB
 cat > "$tmp/stubs/psql" <<'STUB'
 #!/bin/sh
+set -eu
+[ "$PGCONNECT_TIMEOUT" = 10 ]
+[ "$PGOPTIONS" = '-c statement_timeout=15000' ]
+printf '%s\n' "$$" > "$RUN_ROOT/probed"
+if [ -n "${HANG_PROBE:-}" ]; then exec sleep 30; fi
 echo 24
 STUB
 cat > "$tmp/stubs/df" <<'STUB'
@@ -50,30 +70,56 @@ echo "fixture 100 20 ${AVAILABLE:-80} 20% /"
 STUB
 cat > "$tmp/stubs/git" <<'STUB'
 #!/bin/sh
-printf 'git %s\n' "$*" >> "$CALLS"
+set -eu
+case "$1 ${2:-}" in
+	"worktree add") printf 'git worktree add --detach %s\n' "$5" >> "$CALLS";;
+	"worktree remove") echo 'git worktree remove --force' >> "$CALLS";;
+	*) printf 'git %s\n' "$*" >> "$CALLS";;
+esac
 case "$1" in
 	status) printf '%s' "${DIRTY:-}";;
 	merge-base) [ -z "${DIVERGED:-}" ];;
 	rev-parse) printf '%s\n' "${COMMIT:?}";;
+	worktree)
+		if [ "$2" = add ]; then
+			mkdir -p "$4/ops"
+			cp -R "$SCRIPTS" "$4/ops/galaxy-import"
+		else
+			rm -rf "$4"
+		fi
+		;;
 esac
 STUB
 cat > "$tmp/stubs/cargo" <<'STUB'
 #!/bin/sh
 set -eu
 [ -n "$CARGO_HOME" ] && [ "$CARGO_BUILD_JOBS" -eq 4 ]
+case "$PWD" in "$CARGO_TARGET_DIR"/.deploy-source.*/source) ;; *) exit 1;; esac
+[ -d "$RUN_ROOT/.deploy-lock" ]
+if [ -n "${FAIL_BUILD:-}" ]; then exit 20; fi
 printf 'cargo %s\n' "$*" >> "$CALLS"
 mkdir -p "$CARGO_TARGET_DIR/release/examples"
 printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/edda-galaxy-sync"
 printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/examples/migrate-online"
 STUB
+cat > "$tmp/stubs/taskpolicy" <<'STUB'
+#!/bin/sh
+set -eu
+[ "$1" = -c ] && [ "$2" = utility ]
+shift 2
+exec "$@"
+STUB
 cat > "$tmp/stubs/ssh" <<'STUB'
 #!/bin/sh
 set -eu
 for command do :; done
-IFS= read -r incoming
-[ "$incoming" = 'fixture:pass\word' ]
-case "$command" in *"$incoming"*) exit 99;; esac
-printf '%s\n' "$incoming" | sh -c "$command"
+if IFS= read -r incoming; then
+	[ "$incoming" = 'fixture:pass\word' ]
+	case "$command" in *"$incoming"*) exit 99;; esac
+	printf '%s\n' "$incoming" | sh -c "$command"
+else
+	sh -c "$command" </dev/null
+fi
 STUB
 chmod +x "$RUN_ROOT/bin/"* "$tmp/stubs/"*
 
@@ -84,7 +130,10 @@ refuses() {
 		echo "Expected failure: $*" >&2
 		exit 1
 	fi
-	grep -F "$expected" "$tmp/refusal"
+	if ! grep -Fq "$expected" "$tmp/refusal"; then
+		cat "$tmp/refusal" >&2
+		exit 1
+	fi
 }
 
 refuses 'Cannot read' env EDDA_IMPORT_ENV="$tmp/missing" "$SCRIPTS/run-import.sh"
@@ -92,23 +141,50 @@ refuses 'Cannot read' env EDDA_IMPORT_ENV="$tmp/missing" "$SCRIPTS/deploy.sh"
 refuses 'dirty tree' env DIRTY=changed "$SCRIPTS/deploy.sh"
 refuses 'non-fast-forward' env DIVERGED=1 "$SCRIPTS/deploy.sh"
 : > "$CALLS"
-printf '%s\n' "$$" > "$RUN_ROOT/run.pid"
-refuses 'already running' "$SCRIPTS/run-import.sh"
-refuses 'is running' "$SCRIPTS/deploy.sh"
+await_file() {
+	for _ in 1 2 3 4 5; do
+		[ ! -s "$1" ] || return 0
+		sleep 1
+	done
+	echo "Timed out waiting for $1" >&2
+	return 1
+}
 mkdir -p "$fixture/clone/ops"
 ln -s "$SCRIPTS" "$fixture/clone/ops/galaxy-import"
+export EDDA_IMPORT_HOST=db-host EDDA_IMPORT_CLONE="$fixture/clone"
+export EDDA_IMPORT_REMOTE_ENV="$EDDA_IMPORT_ENV"
+export PGPASS_PORT=5432 PGPASS_DATABASE=fixture PGPASS_USER=fixture
+
+: > "$HOME/.pgpass"
+refuses 'No matching password' "$SCRIPTS/start-remote.sh"
 printf '%s\n' 'db-host:5432:fixture:fixture:fixture\:pass\\word' > "$HOME/.pgpass"
-refuses 'already running' env EDDA_IMPORT_HOST=db-host EDDA_IMPORT_CLONE="$fixture/clone" \
-	EDDA_IMPORT_REMOTE_ENV="$EDDA_IMPORT_ENV" PGPASS_PORT=5432 PGPASS_DATABASE=fixture PGPASS_USER=fixture \
-	"$SCRIPTS/start-remote.sh"
-[ "$(cat "$CALLS")" = "git status --porcelain" ]
-: > "$CALLS"
-rm "$RUN_ROOT/run.pid"
-if REQUIRE_DONE_LOG="$tmp/missing-prerequisite" "$SCRIPTS/run-import.sh"; then
-	echo 'Expected prerequisite refusal' >&2
+
+sleep 30 &
+unrelated=$!
+children=$unrelated
+printf '%s\n' "$unrelated" > "$RUN_ROOT/run.pid"
+"$SCRIPTS/stop.sh" | grep -q 'No importer is running'
+kill -0 "$unrelated"
+printf '%s\n' "$unrelated" > "$RUN_ROOT/import.pid"
+AVAILABLE=1 "$SCRIPTS/watchdog.sh"
+kill -0 "$unrelated"
+kill -TERM "$unrelated"
+wait "$unrelated" 2>/dev/null || :
+children=
+
+mkdir "$RUN_ROOT/.deploy-lock"
+refuses 'deploy is in progress' "$SCRIPTS/run-import.sh"
+refuses 'deploy is in progress' sh -x "$SCRIPTS/start-remote.sh"
+if grep -Fq 'fixture:pass' "$tmp/refusal"; then
+	echo 'Password appeared in launcher trace' >&2
 	exit 1
 fi
-grep -F 'Required log has no ALL DONE entry' "$RUN_ROOT/run.log"
+rmdir "$RUN_ROOT/.deploy-lock"
+refuses 'Required log does not end with ALL DONE' env REQUIRE_DONE_LOG="$tmp/missing-prerequisite" "$SCRIPTS/run-import.sh"
+printf '%s\n' 'ALL DONE' 'a new run started' > "$tmp/previous.log"
+refuses 'Required log does not end with ALL DONE' env REQUIRE_DONE_LOG="$tmp/previous.log" "$SCRIPTS/run-import.sh"
+refuses 'Could not confirm importer startup' env REQUIRE_DONE_LOG="$tmp/previous.log" "$SCRIPTS/start-remote.sh"
+grep -q 'Required log does not end with ALL DONE' "$tmp/refusal"
 
 "$SCRIPTS/run-import.sh"
 root=$RUN_ROOT/root
@@ -142,40 +218,100 @@ fi
 grep -q 'migrate-online exit=1$' "$RUN_ROOT/run.log"
 [ "$(grep -c ' ALL DONE$' "$RUN_ROOT/run.log")" -eq "$done_count" ]
 
-sleep 30 &
-sleeper=$!
-printf '%s\n' "$sleeper" > "$RUN_ROOT/import.pid"
-AVAILABLE=1 "$SCRIPTS/watchdog.sh"
-wait "$sleeper" 2>/dev/null || :
-grep -q 'available_kib=1 db_bytes=24 checkpoint=' "$RUN_ROOT/watchdog.log"
-grep -q 'STOP: free space below 2 KiB' "$RUN_ROOT/watchdog.log"
-rm "$RUN_ROOT/import.pid"
-
-sleep 30 &
-sleeper=$!
-printf '%s\n' "$sleeper" > "$RUN_ROOT/run.pid"
+rm -f "$RUN_ROOT/probed"
+HOLD_IMPORT=1 HANG_PROBE=1 "$SCRIPTS/run-import.sh" &
+runner=$!
+children=$runner
+await_file "$RUN_ROOT/import.pid"
+IFS= read -r importer < "$RUN_ROOT/import.pid"
+# The probe starts with the expected timeouts. Stop must also cancel a hung client.
+await_file "$RUN_ROOT/probed"
+IFS= read -r probe < "$RUN_ROOT/probed"
+refuses 'already running' "$SCRIPTS/run-import.sh"
+refuses 'is running' "$SCRIPTS/deploy.sh"
+refuses 'already running' "$SCRIPTS/start-remote.sh"
+cp "$RUN_ROOT/run.pid" "$tmp/prerequisite.pid"
+mv "$RUN_ROOT/run.pid" "$tmp/runner.pid"
+refuses 'Prerequisite importer is still running' env REQUIRE_IDLE_PID_FILE="$tmp/prerequisite.pid" "$SCRIPTS/start-remote.sh"
+mv "$tmp/runner.pid" "$RUN_ROOT/run.pid"
+# A directory at the log path forces append failure even when the test runs as root.
+mv "$RUN_ROOT/run.log" "$RUN_ROOT/run.saved"
+mkdir "$RUN_ROOT/run.log"
 "$SCRIPTS/stop.sh"
-wait "$sleeper" 2>/dev/null || :
-rm "$RUN_ROOT/run.pid"
+rc=0
+wait "$runner" || rc=$?
+children=
+[ "$rc" -eq 143 ]
+if kill -0 "$importer" 2>/dev/null; then
+	echo 'Importer survived runner stop' >&2
+	exit 1
+fi
+if kill -0 "$probe" 2>/dev/null; then
+	echo 'Telemetry probe survived runner stop' >&2
+	exit 1
+fi
+[ ! -e "$RUN_ROOT/run.pid" ]
+[ ! -e "$RUN_ROOT/import.pid" ]
+rmdir "$RUN_ROOT/run.log"
+mv "$RUN_ROOT/run.saved" "$RUN_ROOT/run.log"
 
+rm -f "$RUN_ROOT/watchdog.log"
+mkdir "$RUN_ROOT/watchdog.log"
+HOLD_IMPORT=1 "$RUN_ROOT/bin/edda-galaxy-sync" import &
+importer=$!
+children=$importer
+printf '%s\n' "$importer" > "$RUN_ROOT/import.pid"
+rm -f "$RUN_ROOT/probed"
+AVAILABLE=1 "$SCRIPTS/watchdog.sh"
+rc=0
+wait "$importer" || rc=$?
+children=
+[ "$rc" -eq 143 ]
+[ ! -e "$RUN_ROOT/probed" ]
+rm "$RUN_ROOT/import.pid"
+rmdir "$RUN_ROOT/watchdog.log"
+
+: > "$CALLS"
+if COMMIT=aaaaaaaaaaaaaaaa FAIL_BUILD=1 "$SCRIPTS/deploy.sh"; then
+	echo 'Expected build failure' >&2
+	exit 1
+fi
+[ ! -e "$RUN_ROOT/bin/DEPLOYED" ]
+if grep -q '^git merge --ff-only' "$CALLS"; then
+	echo 'Clone changed before build completed' >&2
+	exit 1
+fi
 : > "$CALLS"
 COMMIT=aaaaaaaaaaaaaaaa "$SCRIPTS/deploy.sh"
 cat > "$tmp/deploy-expected" <<'EXPECTED'
 git status --porcelain
 git fetch origin
 git merge-base --is-ancestor HEAD origin/main
-git merge --ff-only origin/main
-git rev-parse HEAD
+git rev-parse --verify origin/main^{commit}
+git worktree add --detach aaaaaaaaaaaaaaaa
 cargo build --locked --release -p edda-galaxy-sync --bin edda-galaxy-sync
 cargo build --locked --release -p edda-galaxy --example migrate-online
+git status --porcelain
+git merge --ff-only aaaaaaaaaaaaaaaa
+git worktree remove --force
 EXPECTED
 diff -u "$tmp/deploy-expected" "$CALLS"
 [ "$(cat "$RUN_ROOT/bin/DEPLOYED")" = aaaaaaaaaaaaaaaa ]
 [ -x "$RUN_ROOT/bin-unknown/edda-galaxy-sync" ]
-printf '%s\n' "$$" > "$RUN_ROOT/run.pid"
-COMMIT=bbbbbbbbbbbbbbbb "$SCRIPTS/deploy.sh" --allow-running refs/heads/release
+[ -x "$RUN_ROOT/bin/run-import.sh" ]
+[ -r "$RUN_ROOT/bin/common.sh" ]
+refuses 'to use the deployed scripts' "$SCRIPTS/run-import.sh"
+COMMIT=bbbbbbbbbbbbbbbb "$SCRIPTS/deploy.sh" --allow-running refs/heads/release > "$tmp/deploy"
 grep -q '^git fetch origin refs/heads/release$' "$CALLS"
+grep -q 'Removing fallback .*bin-unknown$' "$tmp/deploy"
 [ "$(cat "$RUN_ROOT/bin/DEPLOYED")" = bbbbbbbbbbbbbbbb ]
 [ -x "$RUN_ROOT/bin-aaaaaaaaaaaa/edda-galaxy-migrate-online" ]
+[ -x "$RUN_ROOT/bin-aaaaaaaaaaaa/run-import.sh" ]
 [ ! -e "$RUN_ROOT/bin-unknown" ]
+: > "$CALLS"
+refuses 'Target already exists as a fallback' env COMMIT=aaaaaaaaaaaaaaaa "$SCRIPTS/deploy.sh"
+if grep -q '^cargo ' "$CALLS"; then
+	echo 'Built a target that already exists as a fallback' >&2
+	exit 1
+fi
 echo 'Galaxy import dry-run checks passed'

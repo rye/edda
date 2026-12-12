@@ -11,29 +11,54 @@ interval=${WATCHDOG_INTERVAL_SECONDS:-300}
 require_uint "$interval" WATCHDOG_INTERVAL_SECONDS
 # Round up to a whole KiB for df -k.
 minimum_kib=$(awk -v bytes="$DISK_RESERVE_BYTES" 'BEGIN {n=bytes/1024; printf "%.0f\n", int(n)+(n>int(n))}')
-sleeper=
-trap 'if [ -n "$sleeper" ]; then kill -TERM "$sleeper" 2>/dev/null || :; wait "$sleeper" || :; fi; exit 0' TERM INT
+probe_file=$(mktemp "$RUN_ROOT/.watchdog-probe.XXXXXX") || probe_file=
+active=
+cleanup() {
+	if [ -n "$active" ]; then
+		kill -TERM "$active" 2>/dev/null || :
+		wait "$active" || :
+	fi
+	[ -z "$probe_file" ] || rm -f "$probe_file"
+}
+trap cleanup EXIT
+trap 'exit 0' TERM INT HUP
 
-while live_pid "$RUN_ROOT/import.pid"; do
+# Give the background command time to exec before inspecting its identity.
+sleep 1 &
+active=$!
+wait "$active"
+active=
+
+while live_pid "$RUN_ROOT/import.pid" edda-galaxy-sync; do
 	import_pid=$pid
 	available=$(df -Pk "$DATA_VOLUME" | awk 'NR==2 {print $4}') || available=
-	db=$("$PSQL" -w "$DATABASE_URL" -XAtq -c 'select pg_database_size(current_database())' 2>/dev/null) || db=
-	checkpoint=$(cat "$ROOT"/imports/*.json 2>/dev/null) || :
-	printf '%s available_kib=%s db_bytes=%s checkpoint=%s\n' \
-		"$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "${available:-unknown}" "${db:-unknown}" "${checkpoint:-none}" >> "$LOG"
 	case "$available" in
 		''|*[!0-9]*) ;;
 		*)
 			if [ "$available" -lt "$minimum_kib" ] &&
-				live_pid "$RUN_ROOT/import.pid" && [ "$pid" = "$import_pid" ]; then
-				printf 'STOP: free space below %s KiB; SIGTERM %s\n' "$minimum_kib" "$pid" >> "$LOG"
-				kill -TERM "$pid"
+				live_pid "$RUN_ROOT/import.pid" edda-galaxy-sync && [ "$pid" = "$import_pid" ]; then
+				kill -TERM "$pid" 2>/dev/null || :
+				printf 'STOP: free space below %s KiB; SIGTERM %s\n' "$minimum_kib" "$pid" >> "$LOG" || :
 				exit 0
 			fi
 			;;
 	esac
+
+	db=
+	if [ -n "$probe_file" ]; then
+		PGCONNECT_TIMEOUT=10 PGOPTIONS="${PGOPTIONS:+$PGOPTIONS }-c statement_timeout=15000" \
+			"$PSQL" -w "$DATABASE_URL" -XAtq -c 'select pg_database_size(current_database())' > "$probe_file" 2>/dev/null &
+		active=$!
+		if wait "$active"; then
+			db=$(cat "$probe_file") || db=
+		fi
+		active=
+	fi
+	checkpoint=$(cat "$ROOT"/imports/*.json 2>/dev/null) || :
+	printf '%s available_kib=%s db_bytes=%s checkpoint=%s\n' \
+		"$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "${available:-unknown}" "${db:-unknown}" "${checkpoint:-none}" >> "$LOG" || :
 	sleep "$interval" &
-	sleeper=$!
-	wait "$sleeper"
-	sleeper=
+	active=$!
+	wait "$active"
+	active=
 done

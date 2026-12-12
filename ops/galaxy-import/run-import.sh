@@ -21,21 +21,26 @@ step() {
 	child=$!
 	wait "$child" || rc=$?
 	child=
-	say "$name exit=$rc"
+	if [ "$name" != post-import ] || [ "$rc" -ne 0 ]; then
+		say "$name exit=$rc"
+	fi
 	[ "$rc" -eq 0 ] || exit "$rc"
 }
-
-if [ -n "${REQUIRE_DONE_LOG:-}" ] && ! grep -Eq '(^|[[:space:]])ALL DONE$' "$REQUIRE_DONE_LOG" 2>/dev/null; then
-	say "Required log has no ALL DONE entry: $REQUIRE_DONE_LOG"
-	exit 2
-fi
 
 mkdir .bin-transition 2>/dev/null || die "A start or binary swap is in progress"
 transition=1
 owns_pid=
 child=
 watchdog=
+stop_child() {
+	if [ -n "$child" ]; then
+		kill -TERM "$child" 2>/dev/null || :
+		wait "$child" || :
+		child=
+	fi
+}
 cleanup() {
+	stop_child
 	if [ -n "$watchdog" ]; then
 		kill -TERM "$watchdog" 2>/dev/null || :
 		wait "$watchdog" || :
@@ -44,16 +49,26 @@ cleanup() {
 	[ -z "$transition" ] || rmdir .bin-transition
 }
 stop() {
-	say "stopped by signal"
-	if [ -n "$child" ]; then
-		kill -TERM "$child" 2>/dev/null || :
-		wait "$child" || :
-	fi
+	stop_child
+	say "stopped by signal" || :
 	exit 143
 }
 trap cleanup EXIT
-trap stop TERM INT
-live_pid run.pid && die "An import is already running (PID $pid)"
+trap stop TERM INT HUP
+[ ! -d .deploy-lock ] || die "A deploy is in progress"
+if [ -x "$BIN_DIR/run-import.sh" ] && [ "$SCRIPT_DIR" != "$(CDPATH='' cd -- "$BIN_DIR" && pwd)" ]; then
+	die "Run $BIN_DIR/run-import.sh to use the deployed scripts"
+fi
+live_pid run.pid run-import.sh && die "An import is already running (PID $pid)"
+if [ -n "${REQUIRE_IDLE_PID_FILE:-}" ] && live_pid "$REQUIRE_IDLE_PID_FILE" run-import.sh; then
+	die "Prerequisite importer is still running (PID $pid)"
+fi
+if [ -n "${REQUIRE_DONE_LOG:-}" ]; then
+	last_status=$(awk 'NF {line=$0} END {print line}' "$REQUIRE_DONE_LOG" 2>/dev/null) || last_status=
+	if ! printf '%s\n' "$last_status" | grep -Eq '(^|[[:space:]])ALL DONE$'; then
+		die "Required log does not end with ALL DONE: $REQUIRE_DONE_LOG"
+	fi
+fi
 owns_pid=1
 printf '%s\n' "$$" > run.pid
 rm -f import.pid

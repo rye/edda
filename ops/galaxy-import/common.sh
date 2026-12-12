@@ -39,5 +39,13 @@ say() {
 live_pid() {
 	[ -f "$1" ] && IFS= read -r pid < "$1" || return 1
 	case "$pid" in ''|0*|1|*[!0-9]*) return 1;; esac
-	kill -0 "$pid" 2>/dev/null
+	pid_matches "$pid" "$2"
+}
+
+pid_matches() {
+	command_line=$(ps -ww -p "$1" -o command= 2>/dev/null) || return 1
+	case "$command_line" in
+		*" $2"|*"/$2"|*" $2 "*|*"/$2 "*|"$2"|"$2 "*) return 0;;
+		*) return 1;;
+	esac
 }

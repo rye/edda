@@ -28,32 +28,44 @@ for arg do
 done
 
 refuse_running() {
-	if [ -z "$allow_running" ] && live_pid "$RUN_ROOT/run.pid"; then
-		die "Importer PID $pid is running. Run $SCRIPT_DIR/stop.sh before deploying."
+	if [ -z "$allow_running" ] && live_pid "$RUN_ROOT/run.pid" run-import.sh; then
+		die "Importer PID $pid is running. Run $BIN_DIR/stop.sh before deploying."
 	fi
 }
 
 cd "$SCRIPT_DIR/../.."
-status=$(git status --porcelain)
-[ -z "$status" ] || die "Refusing to deploy from a dirty tree"
-refuse_running
 mkdir -p "$RUN_ROOT"
-lock=$RUN_ROOT/.deploy-lock
-mkdir "$lock" 2>/dev/null || die "Another deploy is in progress"
+lock=
 transition=
 fallback=
 stage=
+build_root=
+checkout=
 cleanup() {
 	if [ -n "$fallback" ] && [ ! -e "$BIN_DIR" ] && [ -d "$fallback" ]; then
-		mv "$fallback" "$BIN_DIR"
+		mv "$fallback" "$BIN_DIR" || :
 	fi
+	if [ -n "$checkout" ]; then
+		git worktree remove --force "$checkout" || :
+	fi
+	[ -z "$build_root" ] || rm -rf "$build_root"
 	[ -z "$stage" ] || rm -rf "$stage"
 	[ -z "$transition" ] || rmdir "$transition"
-	rmdir "$lock"
+	[ -z "$lock" ] || rmdir "$lock"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'exit 143' TERM HUP
+
+mkdir "$RUN_ROOT/.bin-transition" 2>/dev/null || die "An importer start or deploy is in progress"
+transition=$RUN_ROOT/.bin-transition
+mkdir "$RUN_ROOT/.deploy-lock" 2>/dev/null || die "Another deploy is in progress"
+lock=$RUN_ROOT/.deploy-lock
+refuse_running
+rmdir "$transition"
+transition=
+status=$(git status --porcelain)
+[ -z "$status" ] || die "Refusing to deploy from a dirty tree"
 
 if [ -n "$ref" ]; then
 	git fetch origin "$ref"
@@ -63,24 +75,9 @@ else
 	target=origin/main
 fi
 git merge-base --is-ancestor HEAD "$target" || die "Refusing a non-fast-forward deploy"
-git merge --ff-only "$target"
-commit=$(git rev-parse HEAD)
-if [ -f "$BIN_DIR/DEPLOYED" ] && [ "$(cat "$BIN_DIR/DEPLOYED")" = "$commit" ] &&
-	[ -x "$BIN_DIR/edda-galaxy-sync" ] && [ -x "$BIN_DIR/edda-galaxy-migrate-online" ]; then
-	printf 'Already deployed %s\n' "$commit"
-	exit 0
-fi
-
-cargo build --locked --release -p edda-galaxy-sync --bin edda-galaxy-sync
-cargo build --locked --release -p edda-galaxy --example migrate-online
-stage=$(mktemp -d "$RUN_ROOT/.deploy-stage.XXXXXX")
-install -m 755 "$CARGO_TARGET_DIR/release/edda-galaxy-sync" "$stage/edda-galaxy-sync"
-install -m 755 "$CARGO_TARGET_DIR/release/examples/migrate-online" "$stage/edda-galaxy-migrate-online"
-printf '%s\n' "$commit" > "$stage/DEPLOYED"
-
-mkdir "$RUN_ROOT/.bin-transition" 2>/dev/null || die "An importer start is in progress"
-transition=$RUN_ROOT/.bin-transition
-refuse_running
+commit=$(git rev-parse --verify "$target^{commit}")
+case "$commit" in ''|*[!0-9a-f]*) die "Invalid target commit";; esac
+fallback_path=
 if [ -e "$BIN_DIR" ]; then
 	old=unknown
 	if [ -f "$BIN_DIR/DEPLOYED" ]; then
@@ -88,18 +85,54 @@ if [ -e "$BIN_DIR" ]; then
 		case "$old_commit" in
 			''|*[!0-9a-f]*) die "Invalid commit in bin/DEPLOYED";;
 		esac
+		if [ "$old_commit" = "$commit" ] && [ -x "$BIN_DIR/edda-galaxy-sync" ] &&
+			[ -x "$BIN_DIR/edda-galaxy-migrate-online" ] && [ -x "$BIN_DIR/run-import.sh" ]; then
+			git merge --ff-only "$commit"
+			printf 'Already deployed %s\n' "$commit"
+			exit 0
+		fi
 		old=$(printf '%.12s' "$old_commit")
 	fi
 	fallback_path=$RUN_ROOT/bin-$old
 	[ ! -e "$fallback_path" ] || die "Fallback already exists: $fallback_path"
+fi
+target_fallback=$RUN_ROOT/bin-$(printf '%.12s' "$commit")
+[ ! -e "$target_fallback" ] || die "Target already exists as a fallback: $target_fallback. Move it outside the fallback names before deploying."
+
+mkdir -p "$CARGO_TARGET_DIR"
+build_root=$(mktemp -d "$CARGO_TARGET_DIR/.deploy-source.XXXXXX")
+git worktree add --detach "$build_root/source" "$commit"
+checkout=$build_root/source
+(
+	cd "$checkout"
+	if command -v taskpolicy >/dev/null 2>&1; then
+		set -- nice -n 10 taskpolicy -c utility cargo
+	else
+		set -- cargo
+	fi
+	"$@" build --locked --release -p edda-galaxy-sync --bin edda-galaxy-sync
+	"$@" build --locked --release -p edda-galaxy --example migrate-online
+)
+stage=$(mktemp -d "$RUN_ROOT/.deploy-stage.XXXXXX")
+install -m 755 "$CARGO_TARGET_DIR/release/edda-galaxy-sync" "$stage/edda-galaxy-sync"
+install -m 755 "$CARGO_TARGET_DIR/release/examples/migrate-online" "$stage/edda-galaxy-migrate-online"
+for script in run-import.sh watchdog.sh post-import.sh stop.sh; do
+	install -m 755 "$checkout/ops/galaxy-import/$script" "$stage/$script"
+done
+install -m 644 "$checkout/ops/galaxy-import/common.sh" "$stage/common.sh"
+printf '%s\n' "$commit" > "$stage/DEPLOYED"
+
+refuse_running
+status=$(git status --porcelain)
+[ -z "$status" ] || die "Refusing to deploy from a dirty tree"
+git merge --ff-only "$commit"
+if [ -n "$fallback_path" ]; then
 	fallback=$fallback_path
 	mv "$BIN_DIR" "$fallback"
 	touch "$fallback"
 fi
 mv "$stage" "$BIN_DIR"
 stage=
-rmdir "$transition"
-transition=
 
 # Sort safe, generated directory names by when they were made fallbacks.
 (
@@ -116,6 +149,7 @@ transition=
 	done
 	if [ -n "$fallback" ]; then
 		if [ "$keep" -eq 0 ]; then
+			printf 'Removing fallback %s\n' "$fallback"
 			rm -rf "$fallback"
 		else
 			keep=$((keep - 1))
@@ -125,14 +159,17 @@ transition=
 		# Only the generated directory names validated above are passed to ls.
 		# shellcheck disable=SC2012
 		ls -dt "$@" | awk -v keep="$keep" 'NR > keep' |
-			while IFS= read -r entry; do rm -rf "./$entry"; done
+			while IFS= read -r entry; do
+				printf 'Removing fallback %s\n' "$RUN_ROOT/$entry"
+				rm -rf "./$entry"
+			done
 	fi
 )
 printf 'Deployed %s into %s\n' "$commit" "$BIN_DIR"
-printf '%s\n' 'From the clone, stop with ops/galaxy-import/stop.sh' \
-	'Start with ops/galaxy-import/run-import.sh'
+printf 'Stop with %s/stop.sh\nStart with %s/run-import.sh\n' "$BIN_DIR" "$BIN_DIR"
 # Show a command for the operator to run with the server's PGDATA.
 # shellcheck disable=SC2016
 printf '%s\n' 'For a planned PostgreSQL restart, run:' \
 	'  pg_ctl -D "$PGDATA" stop' \
-	'  LC_ALL=en_US.UTF-8 pg_ctl -D "$PGDATA" start'
+	'  mkdir -p "$PGDATA/log"' \
+	'  LC_ALL=en_US.UTF-8 pg_ctl -D "$PGDATA" -l "$PGDATA/log/startup.log" start'

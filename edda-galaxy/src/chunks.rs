@@ -10,6 +10,8 @@ use std::{
 
 #[cfg(test)]
 mod batch_tests;
+#[cfg(test)]
+mod precedence_tests;
 
 const MIB: usize = 1024 * 1024;
 const MAX_DECODED: usize = 64 * MIB;
@@ -121,10 +123,11 @@ fn reconcile(
 	time: &str,
 	source: &str,
 	latest: &str,
-) -> Result<()> {
+) -> Result<u64> {
 	if !current.is_object() {
 		*current = json!({});
 	}
+	let mut dropped = 0;
 	for (field, value) in incoming
 		.as_object()
 		.context("baseline member must be an object")?
@@ -148,7 +151,7 @@ fn reconcile(
 				if beyond_tolerance(&t, latest) {
 					continue;
 				}
-				reconcile(
+				dropped += reconcile(
 					members.entry(key.clone()).or_insert(json!({})),
 					member,
 					stamps,
@@ -166,21 +169,21 @@ fn reconcile(
 		{
 			let t = source_time(value)?;
 			if !beyond_tolerance(&t, latest) {
-				reconcile(&mut current[field], value, stamps, &p, &t, source, latest)?;
+				dropped += reconcile(&mut current[field], value, stamps, &p, &t, source, latest)?;
 			}
 		} else {
 			let previous_time = stamps.get(&p).and_then(|v| v[0].as_str()).unwrap_or("");
-			if time > previous_time
-				|| (time == previous_time
-					&& value != &current[field]
-					&& hash(value) > hash(&current[field]))
-			{
-				current[field] = value.clone();
-				stamps.insert(p, json!([time, source]));
+			match observation_precedence(time, value, previous_time, &current[field]) {
+				Precedence::Incoming => {
+					current[field] = value.clone();
+					stamps.insert(p, json!([time, source]));
+				}
+				Precedence::Older => dropped += 1,
+				Precedence::Keep => {}
 			}
 		}
 	}
-	Ok(())
+	Ok(dropped)
 }
 fn decode(payload: &[u8]) -> Result<Vec<Record>> {
 	let mut decoded = Vec::new();
@@ -341,13 +344,14 @@ fn reconcile_chunk(
 	systems: &[Value],
 	artifact: &str,
 	mut previous: BTreeMap<String, Record>,
-) -> Result<Option<EncodedChunk>> {
+) -> Result<(Option<EncodedChunk>, u64)> {
 	let mut records = Vec::new();
 	let mut changed = false;
+	let mut dropped_older_fields_including_equal = 0;
 	for (address, (index, time)) in &input.admitted {
 		let old = previous.remove(address);
 		let mut merged = old.clone().unwrap_or_default();
-		reconcile(
+		dropped_older_fields_including_equal += reconcile(
 			&mut merged.system,
 			&systems[*index],
 			&mut merged.stamps,
@@ -359,11 +363,12 @@ fn reconcile_chunk(
 		changed |= old.as_ref() != Some(&merged);
 		records.push(merged);
 	}
-	if changed {
-		Ok(Some(encode(&records)?))
+	let encoded = if changed {
+		Some(encode(&records)?)
 	} else {
-		Ok(None)
-	}
+		None
+	};
+	Ok((encoded, dropped_older_fields_including_equal))
 }
 
 /// A candidate baseline write computed against an unlocked membership snapshot.
@@ -373,6 +378,7 @@ pub struct PreparedSpanshChunk {
 	input: ChunkInput,
 	membership: Membership,
 	encoded: Option<EncodedChunk>,
+	dropped: u64,
 }
 
 /// Prepare on a separate connection outside the writer transaction.
@@ -384,13 +390,14 @@ pub async fn prepare_spansh_chunk(
 	let input = chunk_input(&systems)?;
 	let addresses: Vec<_> = input.admitted.keys().map(String::as_str).collect();
 	let (membership, previous) = chunk_records(db, &addresses).await?;
-	let encoded = reconcile_chunk(&input, &systems, &artifact, previous)?;
+	let (encoded, dropped) = reconcile_chunk(&input, &systems, &artifact, previous)?;
 	Ok(PreparedSpanshChunk {
 		systems,
 		artifact,
 		input,
 		membership,
 		encoded,
+		dropped,
 	})
 }
 
@@ -456,25 +463,26 @@ async fn write_chunk(
 		false
 	};
 	let fallback;
-	let (membership, encoded) = if let Some(chunk) = prepared.filter(|_| valid) {
+	let (membership, encoded, dropped) = if let Some(chunk) = prepared.filter(|_| valid) {
 		write_timing::record_elapsed(Phase::PrepareHit, Duration::ZERO, 1, false);
-		(&chunk.membership, chunk.encoded.as_ref())
+		(&chunk.membership, chunk.encoded.as_ref(), chunk.dropped)
 	} else {
 		// An overlapping earlier batch or maintenance can move records between
 		// prefetch and validation, including within the current writer group.
 		let reconcile_inline = async {
 			let (membership, previous) = chunk_records(&mut tx, &addresses).await?;
-			let encoded = reconcile_chunk(input, systems, artifact, previous)?;
-			Ok::<_, anyhow::Error>((membership, encoded))
+			let (encoded, dropped) = reconcile_chunk(input, systems, artifact, previous)?;
+			Ok::<_, anyhow::Error>((membership, encoded, dropped))
 		};
 		fallback = if prepared.is_some() {
 			measure(Phase::PrepareFallback, reconcile_inline, |_| 1).await?
 		} else {
 			reconcile_inline.await?
 		};
-		(&fallback.0, fallback.1.as_ref())
+		(&fallback.0, fallback.1.as_ref(), fallback.2)
 	};
 	let mut report = apply(&mut tx, "live", &input.patches, artifact, &input.latest).await?;
+	report.dropped_older_fields_including_equal += dropped;
 	report.invalid_spansh_system_clocks = input.invalid_clocks;
 	report.stale_spansh_system_clocks = input.stale_clocks;
 	let Some(encoded) = encoded else {
@@ -680,7 +688,7 @@ async fn overlay(
 			let time = provenance[field][0].as_str().unwrap_or("");
 			let p = path(prefix, field);
 			let old = stamps.get(&p).and_then(|v| v[0].as_str()).unwrap_or("");
-			if time > old || (time == old && hash(value) > hash(&raw[field])) {
+			if observation_precedence(time, value, old, &raw[field]) == Precedence::Incoming {
 				raw[field] = value.clone();
 			}
 		}

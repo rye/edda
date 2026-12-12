@@ -77,6 +77,8 @@ pub struct IngestReport {
 	pub applied: u64,
 	/// Projected entity patches beyond the 24-hour receipt-time tolerance.
 	pub skipped_future_patches: u64,
+	/// Strictly older fields, including values identical to the stored value.
+	pub dropped_older_fields_including_equal: u64,
 	/// Invalid system attribute clock entries that caused a fallback to the system date.
 	pub invalid_spansh_system_clocks: u64,
 	/// Systems that fell back to their date because the oldest clock exceeded the lag limit.
@@ -598,6 +600,7 @@ fn ignored() -> IngestReport {
 		classification: "ignored",
 		applied: 0,
 		skipped_future_patches: 0,
+		dropped_older_fields_including_equal: 0,
 		invalid_spansh_system_clocks: 0,
 		stale_spansh_system_clocks: 0,
 		duplicate: false,
@@ -741,6 +744,29 @@ fn refs(p: &Value) -> BTreeSet<String> {
 		.filter_map(|v| v[1].as_str().map(str::to_owned))
 		.collect()
 }
+#[derive(PartialEq, Eq)]
+enum Precedence {
+	Incoming,
+	Older,
+	Keep,
+}
+
+fn observation_precedence(
+	time: &str,
+	value: &Value,
+	stored_time: &str,
+	stored_value: &Value,
+) -> Precedence {
+	use std::cmp::Ordering;
+	match time.cmp(stored_time) {
+		Ordering::Greater => Precedence::Incoming,
+		Ordering::Less => Precedence::Older,
+		Ordering::Equal if value == stored_value => Precedence::Keep,
+		Ordering::Equal if hash(value) > hash(stored_value) => Precedence::Incoming,
+		Ordering::Equal => Precedence::Keep,
+	}
+}
+
 /// Merge unit: non-null top-level field; atomic composites include coordinates,
 /// position, arrays, material maps and entire commodity snapshots. Ties use the
 /// canonical field value hash so equivalent Spansh/EDDN values deduplicate.
@@ -751,22 +777,25 @@ fn merge(
 	time: &str,
 	evidence: &str,
 	source: &str,
-) -> u64 {
+) -> (u64, u64) {
 	let mut changed = 0;
+	let mut dropped = 0;
 	for (field, value) in incoming.as_object().expect("patch object") {
 		if value.is_null() {
 			continue;
 		}
 		let previous_time = provenance[field][0].as_str().unwrap_or("");
-		let wins =
-			time > previous_time || (time == previous_time && hash(value) > hash(&data[field]));
-		if wins {
-			data[field] = value.clone();
-			provenance[field] = json!([time, evidence, source]);
-			changed += 1;
+		match observation_precedence(time, value, previous_time, &data[field]) {
+			Precedence::Incoming => {
+				data[field] = value.clone();
+				provenance[field] = json!([time, evidence, source]);
+				changed += 1;
+			}
+			Precedence::Older => dropped += 1,
+			Precedence::Keep => {}
 		}
 	}
-	changed
+	(changed, dropped)
 }
 fn skip_future_patches(patches: &mut Vec<impl std::borrow::Borrow<Patch>>, latest: &str) -> u64 {
 	let count = patches.len();
@@ -847,6 +876,7 @@ async fn apply(
 	if patches.is_empty() {
 		return Ok(IngestReport {
 			skipped_future_patches,
+			dropped_older_fields_including_equal: 0,
 			invalid_spansh_system_clocks: 0,
 			stale_spansh_system_clocks: 0,
 			..ignored()
@@ -875,6 +905,7 @@ async fn apply(
 			classification: "duplicate",
 			applied: 0,
 			skipped_future_patches,
+			dropped_older_fields_including_equal: 0,
 			invalid_spansh_system_clocks: 0,
 			stale_spansh_system_clocks: 0,
 			duplicate: true,
@@ -927,6 +958,7 @@ async fn apply(
 	);
 
 	let mut applied = 0;
+	let mut dropped_older_fields_including_equal = 0;
 	let mut ref_deltas = BTreeMap::<String, i64>::new();
 	let mut changed_kinds = Vec::new();
 	let mut changed_keys = Vec::new();
@@ -943,7 +975,7 @@ async fn apply(
 		let old_refs = refs(&provenance);
 		let mut changed = 0;
 		for (i, p) in group.iter().enumerate() {
-			let fields = merge(
+			let (fields, dropped) = merge(
 				&mut data,
 				&mut provenance,
 				&p.data,
@@ -955,6 +987,7 @@ async fn apply(
 				normalize_jsonb(&mut data)?;
 			}
 			changed += fields;
+			dropped_older_fields_including_equal += dropped;
 		}
 		if changed > 0 {
 			let new_refs = refs(&provenance);
@@ -1024,6 +1057,7 @@ async fn apply(
 		classification: if applied > 0 { "applied" } else { "ignored" },
 		applied,
 		skipped_future_patches,
+		dropped_older_fields_including_equal,
 		invalid_spansh_system_clocks: 0,
 		stale_spansh_system_clocks: 0,
 		duplicate: false,

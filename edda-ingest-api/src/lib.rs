@@ -18,6 +18,7 @@ mod legacy;
 mod market_history;
 mod private_views;
 mod read_models;
+mod recent_events;
 mod routes;
 mod sql_backend;
 mod startup;

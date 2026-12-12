@@ -717,8 +717,11 @@ fn publish(hub: &Hub, cutoff: u64, tick: TickOutput) {
 		if stored.record.sequence <= cutoff || !valid_event_type(kind) {
 			continue;
 		}
-		for event in crate::event_presentation::events(&projection, &stored, &value, kind) {
-			hub.publish(event);
-		}
+		hub.publish_record(crate::event_presentation::events(
+			&projection,
+			&stored,
+			&value,
+			kind,
+		));
 	}
 }

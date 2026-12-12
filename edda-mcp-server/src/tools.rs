@@ -1,6 +1,9 @@
 //! MCP schemas, cancellation budgets, tool annotations and response encoding.
 use crate::{
-	Bridge, MAX_OUTPUT_BYTES, catalog, event_args::WaitArgs, hydration, private_views, views::*,
+	Bridge, MAX_OUTPUT_BYTES, catalog,
+	event_args::{RecentArgs, WaitArgs, valid_event_type},
+	hydration, private_views,
+	views::*,
 };
 use anyhow::{Context, Result, ensure};
 use rmcp::{
@@ -383,6 +386,47 @@ impl Bridge {
 	}
 
 	#[tool(
+		description = "Read a bounded recent in-memory window of private commander event frames, lost on API restart. This is not an archive or complete history. Omit after for the newest frames; page with next_after and check gap for missed frames or a cursor ahead of the current window. Frames contain private event payloads.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn recent_commander_events(
+		&self,
+		Parameters(args): Parameters<RecentArgs>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		let operation = async {
+			let mut url = self.base.join("/v1/commander/events/recent")?;
+			if let Some(after) = args.after {
+				url.query_pairs_mut()
+					.append_pair("after", &after.sequence()?.to_string());
+			}
+			if let Some(types) = args.types {
+				ensure!(
+					types.len() <= 64 && types.iter().all(|kind| valid_event_type(kind)),
+					"types must contain up to 64 bounded event names"
+				);
+				url.query_pairs_mut().append_pair("types", &types.join(","));
+			}
+			if let Some(limit) = args.limit {
+				ensure!((1..=100).contains(&limit), "limit must be 1–100");
+				url.query_pairs_mut()
+					.append_pair("limit", &limit.to_string());
+			}
+			// The API bounds serialized frames to 1 MiB. Allow room for
+			// JSON separators and page metadata within the upstream read.
+			self.get_limit(url.as_str(), crate::MAX_HTTP_BYTES + 1024)
+				.await
+		};
+		let result = tokio::select! {_ = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=operation=>result};
+		json_result(result)
+	}
+
+	#[tool(
 		description = "Explicitly wait for newly arriving private journal events for at most 20 seconds, returning bounded compact confirmations only. This is a client-initiated tool wait, not autonomous push, historical replay, continuous monitoring, or guaranteed delivery. No raw chat, friends or journal payloads are returned.",
 		annotations(
 			read_only_hint = true,
@@ -400,11 +444,8 @@ impl Bridge {
 			|| args.types.len() > 16
 			|| !(1..=20).contains(&args.timeout_seconds)
 			|| !(1..=20).contains(&args.max_events)
-			|| args.types.iter().any(|kind| {
-				kind.is_empty()
-					|| kind.len() > 64
-					|| !kind.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-			}) {
+			|| args.types.iter().any(|kind| !valid_event_type(kind))
+		{
 			return Err(McpError::invalid_params(
 				"types must contain 1–16 bounded event names; timeout_seconds and max_events must be 1–20",
 				None,

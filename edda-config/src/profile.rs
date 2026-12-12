@@ -97,7 +97,9 @@ impl Profile {
 
 	fn new(path: PathBuf, settings: toml::Table) -> Result<Self> {
 		for (section, value) in &settings {
-			if APPLICATIONS.contains(&section.as_str()) {
+			if APPLICATIONS.contains(&section.as_str())
+				|| section == super::GALAXY_MAINTENANCE_SECTION
+			{
 				ensure!(
 					value.is_table(),
 					"application configuration sections must be tables"

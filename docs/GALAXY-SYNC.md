@@ -260,6 +260,70 @@ written only after full parser/decompressor EOF and checksum validation. A crash
 or malformed/truncated stream leaves a resumable checkpoint behind the committed
 tail; canonical ingestion safely deduplicates that tail on replay.
 
+## Prepare a Spansh shard queue
+
+```sh
+edda-galaxy-sync split /path/to/galaxy.json.gz --tier full --output /path/to/queue
+edda-galaxy-sync split https://downloads.spansh.co.uk/galaxy_1day.json.gz \
+	--etag '"publication-etag"' --tier 1day --output /path/to/daily-queue
+```
+
+Use one output directory per publication and keep its source and settings fixed
+on retry. The command works without PostgreSQL or an initialized sync root.
+It accepts a single gzip member containing a top-level array of system objects.
+Each numbered `.json.zst` file is its own zstd frame, compressed at the tier's
+`zstd_level` (default 3), and contains a JSON array of exact source record
+bytes. `--compression-threads` accepts 1 through 4 and
+defaults to 1. Additional compression threads are most useful at higher zstd
+levels. At level 3, serial inflate and record scanning can limit throughput.
+
+`--reserve-bytes` defaults to 10 GiB on the output volume. Before each shard,
+the splitter checks for room above the reserve using the preceding shard size
+or, for the first shard, the compressed source size. It checks compressed
+writes against the reserve and discards the partial shard on failure.
+
+Set overrides in `edda.toml` under `[galaxy-maintenance.tiers.<tier>]`. Quote
+the tier key when desired, for example `[galaxy-maintenance.tiers."1month"]`.
+
+| Tier | Default `shard_systems` | Default `index_systems` |
+| --- | --- | --- |
+| `full` | 1000000 | false |
+| `1month` | 10000 | true |
+| `7days` | `"whole"` | true |
+| `1day` | `"whole"` | true |
+
+Design decision: `"whole"` recompresses the source into a single zstd shard.
+All tiers accept `zstd_level` from 1 to 22 and default to 3. An empty array
+produces one shard with null ordinal and ID bounds. A numeric setting counts systems,
+regardless of their size. Only the current record and bounded codec buffers
+need to be held in memory. Validation checks gzip integrity, array and object
+framing, and the root metadata needed by the index. The importer is responsible
+for full record validation.
+
+The SQLite `index.sqlite` transaction commits the published shard metadata,
+optional system rows, and the gzip checkpoint together after the shard file
+is durable. `manifest.json` is replaced atomically after that commit. Consumers
+should use its shard list as the publication boundary and its `complete` flag
+to decide when the entire source has been split. A retry repairs a manifest
+that fell behind its durable SQLite index. The manifest reports one-based
+inclusive ordinal ranges, SHA-256 of each compressed file, compressed and
+uncompressed byte sizes, and offsets in the source stream.
+
+The `shards` table contains unsigned ID and UTC timestamp ranges. When enabled,
+`systems` contains global ordinal, shard number, id64, and the stamped instant.
+IDs are eight-byte big-endian blobs, so byte ordering matches unsigned numeric
+ordering. Dates are UTC RFC 3339 strings with nanosecond precision, with SQL
+NULL for a missing date. Until #132 lands, the splitter uses the root `date`.
+
+Resume seeks to the saved gzip access point and inflates only the suffix. Over
+HTTPS, the command requires a strong ETag and makes an `If-Match` request with
+`Range` for a nonzero access point. A changed ETag requires a new output queue.
+Supply the final HTTPS URL directly because redirects are disabled. Rerun the
+same command after a drop to resume at the last durable checkpoint. Local
+manifest sources are labeled `local gzip`. The free-space reserve covers shard
+bytes only; with `index_systems` enabled, `index.sqlite` also grows by about
+77 MB per million systems.
+
 ## PostgreSQL import progress and coverage
 
 Apply legacy migration `0044_galaxy_import_progress.sql` with the updated

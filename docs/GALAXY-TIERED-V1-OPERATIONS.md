@@ -5,6 +5,11 @@ installation, application activation or source retirement has been executed.
 Dump-wide index and region-18 details remain the approved initial scope. The
 market allocation is one 1 GiB pool, inside 236,990,713,146 total bytes.
 
+## Single-system residency
+
+Use the [residency runbook](GALAXY-TIERED-RESIDENCY.md) to exercise schema
+registration and pack/unpack on synthetic data in a throwaway database.
+
 ## Shared allocation admission
 
 `galaxy-ledger` produces a strict bounded `VerifiedCharges` file from explicit

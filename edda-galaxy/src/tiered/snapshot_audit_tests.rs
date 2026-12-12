@@ -40,7 +40,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	sqlx::raw_sql("SET log_min_messages='panic';SET log_min_error_statement='panic';SET log_error_verbosity='terse'").execute(&mut db).await?;
-	migrate_tiered(&mut db).await?;
+	migrate_tiered_through(&mut db, 41).await?;
 	audit_tiered(&mut db).await?;
 	let baseline = state(&mut db).await?;
 	let metadata:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy.migration)+(SELECT count(*) FROM edda_galaxy_v1.migration)+(SELECT count(*) FROM edda_market.control),(SELECT sum(pg_column_size(shape)) FROM edda_galaxy_v1.migration)").fetch_one(&mut db).await?;
@@ -189,7 +189,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		assert!(audit_tiered_snapshot_tx(&mut tx).await.is_err());
 		tx.rollback().await?;
 	}
-	migrate_tiered(&mut db).await?;
+	migrate_tiered_through(&mut db, 41).await?;
 	assert_eq!(state(&mut db).await?, baseline);
 	cancellation(&database, &mut db).await?;
 	assert_eq!(state(&mut db).await?, baseline);

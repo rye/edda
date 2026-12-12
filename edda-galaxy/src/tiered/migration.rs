@@ -12,14 +12,18 @@ use sha2::{Digest, Sha256};
 const SQL: &str = include_str!("../../../migrations/0039_galaxy_tiered.sql");
 const RECOVERY_SQL: &str = include_str!("../../../migrations/0040_galaxy_import_recovery.sql");
 const CONVERSION_SQL: &str = include_str!("../../../migrations/0041_galaxy_legacy_conversion.sql");
+const RESIDENCY_SQL: &str = include_str!("../../../migrations/0043_galaxy_system_residency.sql");
 const FIRST_VERSION: i32 = 39;
-const LATEST_VERSION: i32 = 41;
+pub const TIERED_SCHEMA_VERSION: i32 = 43;
+// Version 42 belongs to the separate catalog registry.
+const REGISTERED_VERSIONS: [i32; 4] = [FIRST_VERSION, 40, 41, TIERED_SCHEMA_VERSION];
 
 fn checksum(version: i32) -> String {
 	let sql = match version {
 		39 => SQL,
 		40 => RECOVERY_SQL,
 		41 => CONVERSION_SQL,
+		TIERED_SCHEMA_VERSION => RESIDENCY_SQL,
 		_ => unreachable!("unregistered migration"),
 	};
 	format!("{:x}", Sha256::digest(sql.as_bytes()))
@@ -95,6 +99,80 @@ fn without_conversion_binding(current: &Value) -> Result<Value> {
 	);
 	Ok(previous)
 }
+// Compare with the saved predecessor after removing the new relation and
+// restoring the old function entry. The live function body must come from 0043.
+fn without_system_residency(current: &Value, previous: &Value) -> Result<Value> {
+	let mut restored = current.clone();
+	for (field, object_name, added) in [
+		(
+			"relations",
+			1,
+			&[
+				"system_packed",
+				"system_packed_pkey",
+				"system_packed_region",
+			][..],
+		),
+		("columns", 1, &["system_packed"][..]),
+		("constraints", 2, &["system_packed"][..]),
+		(
+			"indexes",
+			1,
+			&["system_packed_pkey", "system_packed_region"][..],
+		),
+		("types", 1, &["system_packed", "_system_packed"][..]),
+	] {
+		restored[field]
+			.as_array_mut()
+			.context("missing shape entries")?
+			.retain(|row| {
+				row[0] != "edda_galaxy_v1"
+					|| !row[object_name]
+						.as_str()
+						.is_some_and(|name| added.contains(&name))
+			});
+	}
+	let functions = restored["routines"]
+		.as_array_mut()
+		.context("missing routines")?;
+	let is_guard = |row: &Value| {
+		row[0] == "edda_galaxy_v1" && row[1] == "assert_chunk" && row[2] == "w text, c bytea"
+	};
+	let guard = functions
+		.iter_mut()
+		.find(|row| is_guard(row))
+		.context("missing residency guard")?;
+	let predecessor = previous["routines"]
+		.as_array()
+		.context("missing predecessor routines")?
+		.iter()
+		.find(|row| is_guard(row))
+		.context("missing predecessor guard")?;
+	let source = |sql: &'static str| {
+		sql.split_once("FUNCTION edda_galaxy_v1.assert_chunk")
+			.unwrap()
+			.1
+			.split_once(" AS $$")
+			.unwrap()
+			.1
+			.split_once("$$;")
+			.unwrap()
+			.0
+	};
+	let mut expected = predecessor.clone();
+	let definition = predecessor[3]
+		.as_str()
+		.context("invalid predecessor guard")?;
+	ensure!(
+		definition.contains(source(SQL)),
+		"historical chunk guard drift"
+	);
+	expected[3] = json!(definition.replacen(source(SQL), source(RESIDENCY_SQL), 1));
+	ensure!(*guard == expected, "system residency guard drift");
+	*guard = predecessor.clone();
+	Ok(restored)
+}
+
 async fn check(db: &mut PgConnection) -> Result<()> {
 	let rows: Vec<(i32, String, Value)> = sqlx::query_as(
 		"SELECT version,checksum,shape FROM edda_galaxy_v1.migration ORDER BY version",
@@ -102,12 +180,12 @@ async fn check(db: &mut PgConnection) -> Result<()> {
 	.fetch_all(&mut *db)
 	.await?;
 	ensure!(
-		!rows.is_empty() && rows.len() <= usize::try_from(LATEST_VERSION - FIRST_VERSION + 1)?,
+		!rows.is_empty() && rows.len() <= REGISTERED_VERSIONS.len(),
 		"unknown/untracked tiered migration history"
 	);
 	for (index, (version, stored_checksum, _)) in rows.iter().enumerate() {
 		ensure!(
-			*version == FIRST_VERSION + i32::try_from(index)?,
+			*version == REGISTERED_VERSIONS[index],
 			"unknown/untracked tiered migration history"
 		);
 		ensure!(
@@ -120,9 +198,9 @@ async fn check(db: &mut PgConnection) -> Result<()> {
 		current == rows.last().expect("nonempty history").2,
 		"tiered schema drift"
 	);
-	if rows.last().expect("nonempty history").0 == 41 {
+	if rows.len() >= 3 {
 		ensure!(
-			without_conversion_binding(&current)? == rows[1].2,
+			without_conversion_binding(&rows[2].2)? == rows[1].2,
 			"0041 is not the exact registered delta from saved 0040"
 		);
 	}
@@ -130,9 +208,19 @@ async fn check(db: &mut PgConnection) -> Result<()> {
 		current["public_acl"].is_null(),
 		"unsafe tiered PUBLIC capabilities"
 	);
-	let compression:Vec<(String,String)>=sqlx::query_as("SELECT attcompression::text,attstorage::text FROM pg_attribute WHERE attrelid IN ('edda_galaxy_v1.chunk'::regclass,'edda_market.observation'::regclass) AND attname='payload'").fetch_all(db).await?;
+	let residency = rows
+		.last()
+		.is_some_and(|row| row.0 == TIERED_SCHEMA_VERSION);
+	if residency {
+		ensure!(
+			without_system_residency(&current, &rows[2].2)? == rows[2].2,
+			"0043 is not the registered delta from saved 0041"
+		);
+	}
+	let compression:Vec<(String,String)>=sqlx::query_as("SELECT attcompression::text,attstorage::text FROM pg_attribute WHERE attrelid IN ('edda_galaxy_v1.chunk'::regclass,'edda_market.observation'::regclass,to_regclass('edda_galaxy_v1.system_packed')) AND attname='payload'").fetch_all(db).await?;
 	ensure!(
-		compression.len() == 2 && compression.iter().all(|(c, s)| c == "l" && s == "x"),
+		compression.len() == 2 + usize::from(residency)
+			&& compression.iter().all(|(c, s)| c == "l" && s == "x"),
 		"tiered details require LZ4/EXTENDED support"
 	);
 	Ok(())
@@ -149,6 +237,10 @@ async fn check(db: &mut PgConnection) -> Result<()> {
 	reason = "schema transitions and checks follow one ordered migration transaction"
 )]
 pub async fn migrate_tiered(db: &mut PgConnection) -> Result<()> {
+	migrate_tiered_through(db, TIERED_SCHEMA_VERSION).await
+}
+
+async fn migrate_tiered_through(db: &mut PgConnection, target: i32) -> Result<()> {
 	edda_pg_session::ensure_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	sqlx::query("SELECT set_config('search_path','pg_catalog,public',true),set_config('lock_timeout','2s',true),set_config('statement_timeout','30s',true)").execute(&mut *tx).await?;
@@ -213,19 +305,23 @@ pub async fn migrate_tiered(db: &mut PgConnection) -> Result<()> {
 	let latest: i32 = sqlx::query_scalar("SELECT max(version) FROM edda_galaxy_v1.migration")
 		.fetch_one(&mut *tx)
 		.await?;
-	for version in (latest + 1)..=LATEST_VERSION {
+	for pair in REGISTERED_VERSIONS.windows(2) {
+		let (predecessor, version) = (pair[0], pair[1]);
+		if version <= latest || version > target {
+			continue;
+		}
 		let excluded: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
 			.bind(import_protocol::IMPORT_ADVISORY_LOCK)
 			.fetch_one(&mut *tx)
 			.await?;
 		ensure!(excluded, "an import is active; tiered upgrade refused");
-		if version == 41 {
+		if matches!(version, 41 | TIERED_SCHEMA_VERSION) {
 			let excluded: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(3671360037)")
 				.fetch_one(&mut *tx)
 				.await?;
 			ensure!(
 				excluded,
-				"a retained baseline operation is active; conversion upgrade refused"
+				"a retained baseline operation is active; tiered upgrade refused"
 			);
 		}
 		// Audit the installed predecessor before applying each immutable delta.
@@ -233,18 +329,24 @@ pub async fn migrate_tiered(db: &mut PgConnection) -> Result<()> {
 		let ddl = match version {
 			40 => RECOVERY_SQL,
 			41 => CONVERSION_SQL,
+			TIERED_SCHEMA_VERSION => RESIDENCY_SQL,
 			_ => unreachable!(),
 		};
 		sqlx::raw_sql(ddl).execute(&mut *tx).await?;
 		let baseline = shape(&mut tx).await?;
-		if version == 41 {
+		if version >= 41 {
 			let previous: Value =
-				sqlx::query_scalar("SELECT shape FROM edda_galaxy_v1.migration WHERE version=40")
+				sqlx::query_scalar("SELECT shape FROM edda_galaxy_v1.migration WHERE version=$1")
+					.bind(predecessor)
 					.fetch_one(&mut *tx)
 					.await?;
 			ensure!(
-				without_conversion_binding(&baseline)? == previous,
-				"unexpected 0041 shape delta"
+				(if version == 41 {
+					without_conversion_binding(&baseline)?
+				} else {
+					without_system_residency(&baseline, &previous)?
+				}) == previous,
+				"unexpected {version:04} shape delta"
 			);
 		}
 		sqlx::query("INSERT INTO edda_galaxy_v1.migration VALUES($1,$2,$3)")
@@ -318,6 +420,12 @@ mod tests {
 				.unwrap(),
 			include_str!("../../../edda-galaxy-contract/sql/legacy_conversion.sql")
 		);
+		assert_eq!(
+			RESIDENCY_SQL
+				.strip_prefix("-- Registration of the additive system residency contract.\n")
+				.unwrap(),
+			include_str!("../../../edda-galaxy-contract/sql/system_residency.sql")
+		);
 	}
 
 	#[tokio::test]
@@ -372,9 +480,20 @@ mod tests {
 		.execute(&mut db)
 		.await?;
 		let settings:(String,String,String)=sqlx::query_as("SELECT current_setting('search_path'),current_setting('lock_timeout'),current_setting('statement_timeout')").fetch_one(&mut db).await?;
+		migrate_tiered_through(&mut db, 41).await?;
+		audit_tiered(&mut db).await?;
+		let predecessor: Value =
+			sqlx::query_scalar("SELECT shape FROM edda_galaxy_v1.migration WHERE version=41")
+				.fetch_one(&mut db)
+				.await?;
 		migrate_tiered(&mut db).await?;
 		migrate_tiered(&mut db).await?;
 		audit_tiered(&mut db).await?;
+		let kept_predecessor: Value =
+			sqlx::query_scalar("SELECT shape FROM edda_galaxy_v1.migration WHERE version=41")
+				.fetch_one(&mut db)
+				.await?;
+		assert_eq!(kept_predecessor, predecessor);
 		let restored:(String,String,String)=sqlx::query_as("SELECT current_setting('search_path'),current_setting('lock_timeout'),current_setting('statement_timeout')").fetch_one(&mut db).await?;
 		assert_eq!(settings, restored);
 		let retained: (String, Value) =
@@ -382,8 +501,16 @@ mod tests {
 				.fetch_one(&mut db)
 				.await?;
 		assert_eq!(old, retained);
-		let counts:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy_v1.migration),(SELECT count(*) FROM edda_galaxy_v1.system_index)").fetch_one(&mut db).await?;
-		assert_eq!(counts, (3, 0));
+		let versions: Vec<i32> =
+			sqlx::query_scalar("SELECT version FROM edda_galaxy_v1.migration ORDER BY version")
+				.fetch_all(&mut db)
+				.await?;
+		assert_eq!(versions, [39, 40, 41, 43]);
+		let directory_rows: i64 =
+			sqlx::query_scalar("SELECT count(*) FROM edda_galaxy_v1.system_index")
+				.fetch_one(&mut db)
+				.await?;
+		assert_eq!(directory_rows, 0);
 		let kept: (Value, Value, i64) =
 			sqlx::query_as("SELECT binding,progress,last_ordinal FROM edda_galaxy_v1.import_run")
 				.fetch_one(&mut db)
@@ -423,6 +550,14 @@ mod tests {
 				"ALTER TABLE edda_galaxy_v1.chunk ALTER COLUMN payload SET COMPRESSION lz4",
 			),
 			(
+				"ALTER TABLE edda_galaxy_v1.system_packed ALTER COLUMN payload SET COMPRESSION pglz",
+				"ALTER TABLE edda_galaxy_v1.system_packed ALTER COLUMN payload SET COMPRESSION lz4",
+			),
+			(
+				"DROP INDEX edda_galaxy_v1.system_packed_region",
+				"CREATE INDEX system_packed_region ON edda_galaxy_v1.system_packed(world,region)",
+			),
+			(
 				"ALTER TABLE edda_market.control DISABLE TRIGGER market_clock_advance",
 				"ALTER TABLE edda_market.control ENABLE TRIGGER market_clock_advance",
 			),
@@ -455,7 +590,7 @@ mod tests {
 				.fetch_one(&mut db)
 				.await?;
 				assert_eq!(tampered, "0".repeat(64));
-				for version in FIRST_VERSION..=LATEST_VERSION {
+				for version in REGISTERED_VERSIONS {
 					sqlx::query("UPDATE edda_galaxy_v1.migration SET checksum=$1 WHERE version=$2")
 						.bind(checksum(version))
 						.bind(version)

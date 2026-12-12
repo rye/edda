@@ -209,14 +209,15 @@ async fn proof() -> Result<()> {
 	assert_eq!(pair.0.committed_records, 2);
 	assert_eq!(pair.1.committed_records, 1);
 	fresh.rollback().await?;
-	// 0041 preserves the interpreted source contract; 0040 remains supported.
+	// 0041 and 0043 preserve the interpreted source contract; 0040 remains supported.
 	// This registration-only transaction does not bless a mismatched live schema:
 	// normal connection admission separately performs the complete schema audit.
 	let mut supported40 = db.begin().await?;
 	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
 		.execute(&mut *supported40)
 		.await?;
-	sqlx::query("DELETE FROM edda_galaxy_v1.migration WHERE version=41")
+	sqlx::query("DELETE FROM edda_galaxy_v1.migration WHERE version IN (41,$1)")
+		.bind(TIERED_SCHEMA_VERSION)
 		.execute(&mut *supported40)
 		.await?;
 	assert_eq!(

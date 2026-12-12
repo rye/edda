@@ -351,16 +351,7 @@ async fn proof() -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut writer = database.connect().await?;
 	let mut reader = database.connect().await?;
-	crate::migrate(&mut writer).await?;
-	sqlx::raw_sql("CREATE EXTENSION cube WITH SCHEMA public")
-		.execute(&mut writer)
-		.await?;
-	sqlx::raw_sql(include_str!(
-		"../../../edda-galaxy-contract/sql/details.sql"
-	))
-	.execute(&mut writer)
-	.await?;
-	// SQL remains deliberately unregistered; integration will add audited 0039.
+	migrate_tiered(&mut writer).await?;
 	let f = fixture();
 	let inputs = inputs(&f)?;
 	let k = inputs[0].directory.key;

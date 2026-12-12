@@ -1,0 +1,34 @@
+[
+	{
+		"id64": 18446744073709550001,
+		"name": "Fixture Residency One",
+		"coords": {"x": 1, "y": 1, "z": 1},
+		"date": "2026-11-01 00:00:00",
+		"population": 12,
+		"bodies": [
+			{"bodyId": 0, "name": "Fixture Residency One A", "type": "Star", "mainStar": true, "spectralClass": "K", "updateTime": "2026-11-01 00:00:00"},
+			{"bodyId": 10, "name": "Fixture Residency One A 1", "type": "Planet", "isLandable": true, "updateTime": "2026-11-01 00:00:00"}
+		],
+		"stations": [
+			{"id": 91000001, "name": "Fixture Terminal", "type": "Coriolis Starport", "services": ["Refuel"], "updateTime": "2026-11-01 00:00:00"}
+		]
+	},
+	{
+		"id64": 18446744073709550002,
+		"name": "Fixture Residency Two",
+		"coords": {"x": 2, "y": 1, "z": 1},
+		"date": "2026-11-01 00:00:00",
+		"bodies": [
+			{"bodyId": 0, "name": "Fixture Residency Two A", "type": "Star", "updateTime": "2026-11-01 00:00:00"}
+		]
+	},
+	{
+		"id64": 18446744073709550003,
+		"name": "Fixture Residency Three",
+		"coords": {"x": 3, "y": 1, "z": 1},
+		"date": "2026-11-01 00:00:00",
+		"bodies": [
+			{"bodyId": 0, "name": "Fixture Residency Three A", "type": "Star", "updateTime": "2026-11-01 00:00:00"}
+		]
+	}
+]

@@ -431,7 +431,7 @@ pub(crate) fn body_projection(body: &BodyDetail) -> Result<Value> {
 	}
 	Ok(Value::Object(out))
 }
-pub(crate) fn system_projection(read: &SystemRead) -> Result<Value> {
+pub fn system_projection(read: &SystemRead) -> Result<Value> {
 	let mut out = if let Some(d) = &read.details {
 		extensions(&d.metadata.extensions)?
 	} else {

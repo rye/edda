@@ -24,7 +24,9 @@ pub use market_adapters::{companion_market, eddn_market};
 pub mod markets;
 mod merge;
 mod migration;
-pub use migration::{audit_tiered, audit_tiered_snapshot_tx, migrate_tiered};
+pub use migration::{
+	TIERED_SCHEMA_VERSION, audit_tiered, audit_tiered_snapshot_tx, migrate_tiered,
+};
 mod read;
 mod storage;
 pub use adapter::{
@@ -32,13 +34,15 @@ pub use adapter::{
 	spansh_record_with_raw_digest, spansh_system_key,
 };
 pub use merge::reconcile_details;
+pub(crate) use read::body_projection;
 pub use read::read;
-pub(crate) use read::{body_projection, system_projection};
+pub use read::system_projection;
 #[cfg(test)]
 mod tests;
 pub use storage::{
-	DetailWriteReport, SourceWrite, SourceWriteReport, ingest_details, ingest_details_tx,
-	ingest_index, ingest_index_batch_tx, ingest_index_tx, ingest_source_batch_tx, set_packed,
+	DetailWriteReport, Residency, ResidencyReport, ResidencyStatus, SourceWrite, SourceWriteReport,
+	ingest_details, ingest_details_tx, ingest_index, ingest_index_batch_tx, ingest_index_tx,
+	ingest_source_batch_tx, set_packed, set_system_packed, system_residency,
 };
 
 /// Absent is legacy. Unknown settings fail closed rather than picking a layout.

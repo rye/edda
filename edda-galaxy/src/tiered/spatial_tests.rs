@@ -51,15 +51,7 @@ async fn proof() -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	let mut reader = database.connect().await?;
-	crate::migrate(&mut db).await?;
-	sqlx::raw_sql("CREATE EXTENSION cube WITH SCHEMA public")
-		.execute(&mut db)
-		.await?;
-	sqlx::raw_sql(include_str!(
-		"../../../edda-galaxy-contract/sql/details.sql"
-	))
-	.execute(&mut db)
-	.await?;
+	migrate_tiered(&mut db).await?;
 	let first = input(u64::MAX, 0.)?;
 	let root = Cell::root_for(first.directory.position_ly)?;
 	// New directory-only entries never acquire an invented empty retained tree.
@@ -90,8 +82,11 @@ async fn proof() -> Result<()> {
 			pg.assert_storage_bound()?;
 		}
 	}
-	write.publish(World::Live, root, trees, false).await?;
+	write
+		.publish(World::Live, root, trees, false, &BTreeSet::new())
+		.await?;
 	write.commit().await?;
+	set_system_packed(&mut db, first.directory.key, true, false).await?;
 	let extra = input(2000, 1. / 1024.)?;
 	// Fault after parent authority is removed must restore the old leaf.
 	sqlx::raw_sql("CREATE FUNCTION public.s_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.state='internal' THEN RAISE EXCEPTION 'synthetic split fault'; END IF; RETURN NEW; END $$; CREATE TRIGGER s_fault BEFORE INSERT ON edda_galaxy_v1.chunk FOR EACH ROW EXECUTE FUNCTION public.s_fault()")
@@ -164,6 +159,18 @@ async fn proof() -> Result<()> {
 	);
 	let leaf = membership(&mut db, first.directory.key).await?.unwrap();
 	assert_eq!(leaf.depth(), MAX_DEPTH);
+	assert_eq!(
+		system_residency(&mut reader, first.directory.key)
+			.await?
+			.residency,
+		Residency::SystemPacked
+	);
+	assert_eq!(
+		system_residency(&mut reader, input(1, 0.)?.directory.key)
+			.await?
+			.residency,
+		Residency::Unpacked
+	);
 	assert_ne!(
 		leaf,
 		membership(&mut db, extra.directory.key).await?.unwrap()
@@ -274,7 +281,7 @@ async fn proof() -> Result<()> {
 	let mut bad = first.details.clone().into_parts().1;
 	bad.key.world = World::Legacy;
 	invalid
-		.publish(World::Legacy, root, vec![bad], true)
+		.publish(World::Legacy, root, vec![bad], true, &BTreeSet::new())
 		.await?;
 	assert!(invalid.commit().await.is_err());
 	assert!(

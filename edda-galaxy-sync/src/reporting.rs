@@ -16,7 +16,7 @@ use std::{
 
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(60);
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(600);
-const WRITE_DEADLINE: Duration = Duration::from_secs(2);
+pub(crate) const WRITE_DEADLINE: Duration = Duration::from_secs(2);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(600);
 const SIZE_INTERVAL: Duration = Duration::from_secs(300);
 const SIZE_DEADLINE: Duration = Duration::from_millis(250);
@@ -54,7 +54,7 @@ impl Cadence {
 	}
 }
 
-struct Retry {
+pub(crate) struct Retry {
 	next: Option<Instant>,
 	delay: Duration,
 }
@@ -69,13 +69,15 @@ impl Default for Retry {
 }
 
 impl Retry {
-	fn ready(&self, now: Instant) -> bool {
+	pub(crate) fn ready(&self, now: Instant) -> bool {
 		self.next.is_none_or(|next| now >= next)
 	}
 
-	fn failed(&mut self, now: Instant) {
-		self.next = Some(now + self.delay);
+	pub(crate) fn failed(&mut self, now: Instant) -> Instant {
+		let next = now + self.delay;
+		self.next = Some(next);
 		self.delay = (self.delay * 2).min(MAX_RETRY_DELAY);
+		next
 	}
 }
 
@@ -453,7 +455,7 @@ fn disk(path: Option<&Path>) -> (Option<i64>, Option<i64>) {
 	)
 }
 
-async fn short_timeout(db: &mut PgConnection) -> Result<()> {
+pub(crate) async fn short_timeout(db: &mut PgConnection) -> Result<()> {
 	sqlx::query("SET LOCAL statement_timeout = '1s'")
 		.execute(db)
 		.await?;
@@ -603,7 +605,7 @@ mod tests {
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 44]);
+		assert_eq!(versions, [36, 44, 45]);
 		edda_galaxy::migrate_online(&mut db).await?;
 		// Recreate the shape of an existing installation with both online indexes.
 		sqlx::raw_sql(
@@ -615,7 +617,7 @@ mod tests {
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 37, 38, 44]);
+		assert_eq!(versions, [36, 37, 38, 44, 45]);
 
 		let root = tempfile::tempdir()?;
 		let mut import = fixture(&database, root.path()).await?;

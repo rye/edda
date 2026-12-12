@@ -268,15 +268,21 @@ pub async fn ingest_spansh_chunk(
 	}
 	let mut report = apply(&mut tx, "live", patches, artifact, &latest).await?;
 	if !changed {
-		tx.commit().await?;
+		measure(Phase::Commit, tx.commit(), |_| 0).await?;
 		return Ok(report);
 	}
 	// A replay has no raw storage churn. Field times can change without data
 	// changing, so compare complete encoded records against the existing chunks.
-	let digest = store(&mut tx, &records).await?;
+	let digest = measure(
+		Phase::BaselineChunk,
+		store(&mut tx, &records),
+		|(_, rows)| *rows,
+	)
+	.await?
+	.0;
 	for (ordinal, address) in addresses.iter().enumerate() {
-		sqlx::query("INSERT INTO edda_galaxy.baseline_system(address,chunk,ordinal) VALUES($1,$2,$3) ON CONFLICT(address) DO UPDATE SET chunk=excluded.chunk,ordinal=excluded.ordinal")
-			.bind(address).bind(&digest).bind(ordinal as i32).execute(&mut *tx).await?;
+		measure(Phase::BaselineSystem, sqlx::query("INSERT INTO edda_galaxy.baseline_system(address,chunk,ordinal) VALUES($1,$2,$3) ON CONFLICT(address) DO UPDATE SET chunk=excluded.chunk,ordinal=excluded.ordinal")
+			.bind(address).bind(&digest).bind(ordinal as i32).execute(&mut *tx), sqlx::postgres::PgQueryResult::rows_affected).await?;
 	}
 	*old_chunks.entry(digest).or_default() -= addresses.len() as i32;
 	for (chunk, decrement) in old_chunks {
@@ -289,17 +295,22 @@ pub async fn ingest_spansh_chunk(
 		}
 	}
 	sqlx::query("DELETE FROM edda_galaxy.baseline_chunk WHERE hash IN (SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs=0 ORDER BY hash LIMIT 100)").execute(&mut *tx).await?;
-	compact_fragments(&mut tx, 2).await?;
+	measure(
+		Phase::BaselineMaintenance,
+		compact_fragments(&mut tx, 2),
+		|rows| *rows as u64,
+	)
+	.await?;
 	if changed {
 		report.classification = "applied";
 		report.applied += addresses.len() as u64;
 		report.ignored = false;
 		report.duplicate = false;
 	}
-	tx.commit().await?;
+	measure(Phase::Commit, tx.commit(), |_| 0).await?;
 	Ok(report)
 }
-async fn store(db: &mut PgConnection, records: &[Record]) -> Result<String> {
+async fn store(db: &mut PgConnection, records: &[Record]) -> Result<(String, u64)> {
 	let raw = serde_json::to_vec(&records.iter().map(pack).collect::<Vec<_>>())?;
 	ensure!(
 		raw.len() <= MAX_DECODED,
@@ -315,9 +326,9 @@ async fn store(db: &mut PgConnection, records: &[Record]) -> Result<String> {
 	let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
 	encoder.write_all(&raw)?;
 	let payload = encoder.finish()?;
-	sqlx::query("INSERT INTO edda_galaxy.baseline_chunk(hash,payload,raw_bytes,raw_system_bytes,entries) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
+	let stored = sqlx::query("INSERT INTO edda_galaxy.baseline_chunk(hash,payload,raw_bytes,raw_system_bytes,entries) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
 		.bind(&digest).bind(payload).bind(i32::try_from(raw.len())?).bind(i32::try_from(raw_system_bytes)?).bind(records.len() as i32).execute(db).await?;
-	Ok(digest)
+	Ok((digest, stored.rows_affected()))
 }
 // Repack at most two partially superseded chunks per input. This also drains
 // fragmentation from earlier inputs; cold winners cannot pin stale raw systems
@@ -348,7 +359,7 @@ async fn compact_fragments(db: &mut PgConnection, limit: i64) -> Result<usize> {
 					.context("invalid live baseline ordinal")?,
 			);
 		}
-		let new = store(db, &retained).await?;
+		let new = store(db, &retained).await?.0;
 		for (i, (address, _)) in live.iter().enumerate() {
 			sqlx::query(
 				"UPDATE edda_galaxy.baseline_system SET chunk=$2,ordinal=$3 WHERE address=$1",

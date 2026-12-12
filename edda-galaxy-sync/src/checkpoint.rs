@@ -3,6 +3,7 @@
 //! this batching; every captured frame keeps its original durable publication.
 use crate::storage;
 use anyhow::{Result, ensure};
+use edda_galaxy::write_timing::{Phase, record};
 use serde_json::{Value, json};
 use std::{
 	path::{Path, PathBuf},
@@ -74,16 +75,21 @@ impl Worker {
 		if let Some((sequence, report)) = &self.latest {
 			// ACK is authoritative; diagnostic state may lag it if its publication
 			// fails. Both files retain atomic rename + file/directory fsync.
-			storage::atomic(&self.root.join("ack.json"), sequence)?;
-			storage::atomic(
-				&self.root.join("worker-state.json"),
-				&json!({
-					"processed_through": sequence, "scope_hash": self.scope_hash,
-					"last_outcome": report,
-					"checkpoint_policy": "after 100 completed records or 1 second of processing; uncheckpointed commits replay safely",
-					"retention": "deferred/outside messages remain replayable only until explicit queue cleanup"
-				}),
-			)?;
+			let start = Instant::now();
+			let publication = (|| {
+				storage::atomic(&self.root.join("ack.json"), sequence)?;
+				storage::atomic(
+					&self.root.join("worker-state.json"),
+					&json!({
+						"processed_through": sequence, "scope_hash": self.scope_hash,
+						"last_outcome": report,
+						"checkpoint_policy": "after 100 completed records or 1 second of processing; uncheckpointed commits replay safely",
+						"retention": "deferred/outside messages remain replayable only until explicit queue cleanup"
+					}),
+				)
+			})();
+			record(Phase::Checkpoint, start, &publication, |_| 0);
+			publication?;
 			self.durable = *sequence;
 			self.latest = None;
 			self.cadence.published();

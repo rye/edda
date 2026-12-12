@@ -863,6 +863,7 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "uuid",
  "zeromq",
 ]
 

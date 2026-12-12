@@ -14,6 +14,12 @@ pub(crate) struct Args {
 	/// Existing PostgreSQL operator login; no roles or grants are created by the API.
 	#[arg(long, requires = "dashboard_database")]
 	pub(crate) dashboard_maintenance_user: Option<String>,
+	/// Optional PostgreSQL host name or address for the dashboard database.
+	#[arg(long, requires_all = ["dashboard_database", "dashboard_maintenance_user"])]
+	pub(crate) dashboard_database_host: Option<String>,
+	/// Optional PostgreSQL port for the dashboard database.
+	#[arg(long, requires_all = ["dashboard_database", "dashboard_maintenance_user"], value_parser = clap::value_parser!(u16).range(1..))]
+	pub(crate) dashboard_database_port: Option<u16>,
 	/// Optional read-only EDDN inspector over this galaxy-sync root's acknowledged queue.
 	#[arg(long)]
 	pub(crate) dashboard_sync_dir: Option<PathBuf>,
@@ -70,4 +76,62 @@ pub(crate) struct Args {
 	/// Deprecated: speech delivery has moved to the separate edda-events-client.
 	#[arg(long)]
 	pub(crate) speak_exploration: bool,
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::dashboard::tests::Fixture;
+
+	#[test]
+	fn remote_dashboard_database_config_accepts_toml_and_cli_overrides() -> anyhow::Result<()> {
+		let fixture = Fixture::new();
+		let config = fixture.0.join("config.toml");
+		let values = r#"
+data_dir = "synthetic"
+token_file = "synthetic.token"
+reader_token_file = "synthetic.reader"
+collector_id = "fixture"
+dashboard_database = "galaxy_fixture"
+dashboard_maintenance_user = "dashboard_fixture"
+dashboard_database_host = "db.example.invalid"
+dashboard_database_port = 6543
+"#;
+		std::fs::write(&config, values)?;
+		let parse = |overrides: &[&str]| {
+			let mut args = vec![
+				"edda-ingest-api".into(),
+				"--config".into(),
+				config.clone().into_os_string(),
+			];
+			args.extend(overrides.iter().map(std::ffi::OsString::from));
+			edda_config::try_parse_from::<Args>("edda-ingest-api", args)
+		};
+		let args = parse(&[])?;
+		assert_eq!(
+			args.dashboard_database_host.as_deref(),
+			Some("db.example.invalid")
+		);
+		assert_eq!(args.dashboard_database_port, Some(6543));
+		let args = parse(&[
+			"--dashboard-database-host=localhost",
+			"--dashboard-database-port=5544",
+		])?;
+		assert_eq!(args.dashboard_database_host.as_deref(), Some("localhost"));
+		assert_eq!(args.dashboard_database_port, Some(5544));
+		assert!(parse(&["--dashboard-database-port=0"]).is_err());
+
+		std::fs::write(
+			&config,
+			format!("{values}\ndashboard_database_password = 'fixture'\n"),
+		)?;
+		assert!(
+			parse(&[])
+				.err()
+				.unwrap()
+				.to_string()
+				.contains("unknown configuration key")
+		);
+		Ok(())
+	}
 }

@@ -52,6 +52,7 @@ new default startup refuses shared collector/reader credentials.
 | `list_market_snapshots` | optional `market_id`, `offset`, `limit` | Retained commodity market observations across stations and times, with immutable snapshot IDs and source timestamps |
 | `get_exploration_opportunities` | none | Up to 100 private biological candidates, evidence timestamps and uncertainty |
 | `wait_for_events` | `types`, optional `timeout_seconds` and `max_events` | One bounded, caller-initiated live event wait; compact confirmations only |
+| `recent_commander_events` | Optional `after`, `types`, `limit` | Compact confirmations from the recent in-memory event window, with `next_after`, `has_more`, and explicit cursor gaps |
 | `search_bodies` | `material`, filters, optional `radius_ly`, `limit`, one of `center_ly`/`center_system_address`/`center_system_name`, `request_hydration` | Retained composition candidates, public center resolution, provenance, partial coverage and optional background-demand receipt |
 | `get_system` | One of `system_address`, `system_name`, or `provider`/`provider_key`; optional `limit` | Exact public identity resolution, ambiguous alternatives, bounded bodies and source evidence |
 | `get_body` | `system_address`, `game_body_id` | Public retained attributes, materials, unknowns or an unavailable identity stub |
@@ -192,11 +193,35 @@ Example wait arguments:
 
 `wait_for_events` **does not provide autonomous push into a conversation**. It returns only after an MCP client invokes it. This proof does not implement hosted plugin events, webhooks or any assumption that local voice conversations support external proactive delivery. A future hosted event integration needs an explicitly supported client/runtime contract and a separate design.
 
+### Recent commander events
+
+`recent_commander_events` reads the reader-only recent-events API without
+opening a live subscription. Its window holds at most 256 frames and 1 MiB
+of serialized JSON and is lost on ingestion API restart. It is neither a
+complete event history nor a replay of the archive. Current commander state
+comes from the existing state tools.
+
+Omit `after` to read the newest matching frames in oldest-first order. Pass
+`next_after` as `after` to page forward. The tool accepts a decimal string
+or an integer cursor. Use decimal strings and lossless parsing of the
+returned JSON for sequences above JavaScript's safe integer range. The
+default `limit` is 50, with accepted values from 1 to 100. Frames sharing a
+sequence stay together. Check `gap` for evictions, oversized events or a
+cursor ahead of the current window after restart. The full contract is in
+the [ingestion API README](../edda-ingest-api/README.md#recent-commander-events).
+
+The reader-only HTTP endpoint returns full SSE-shaped event frames. The MCP
+tool replaces `frames` with the same compact confirmations as
+`wait_for_events`, and preserves the API's ring status, cursor and gap metadata.
+Events without confirmations can leave a page with fewer rows while
+`next_after` still advances. The bridge's 256 KiB result cap can apply when
+a single sequence group exceeds the requested page limit.
+
 ## Bounds and privacy
 
 The bridge allows two concurrent tool executions, uses eight-second ordinary HTTP deadlines, caps ordinary HTTP JSON bodies and SSE frames at 1 MiB, permits up to 4 MiB for companion-file envelopes before paging, caps cumulative event-wait input at 4 MiB, and caps each compact MCP result payload at 256 KiB. Cancellation drops in-flight HTTP/SSE work. Oversized results fail clearly rather than returning falsely complete data.
 
-API outputs are projected to tool-specific fields. Event responses contain IDs, sequence, kind, a bounded formatter summary and observation/receipt metadata; raw payloads never appear. Explicitly subscribing to a chat/friends/unknown event returns only a kind-level fallback confirmation, not its content. Error response bodies are withheld. Planetary composition, biological candidates and reported footfall remain evidence rather than guaranteed sites, yields or bonuses.
+API outputs are projected to tool-specific fields. Both `wait_for_events` and `recent_commander_events` return IDs, sequence, kind, bounded formatter summaries, and observation/receipt metadata. Chat, friends, and unknown events get kind-level confirmations. Raw journal payloads stay in the reader-scoped API and never enter either tool result. Error response bodies are withheld. Planetary composition, biological candidates and reported footfall remain evidence rather than guaranteed sites, yields or bonuses.
 
 ## Synthetic proof
 
@@ -205,7 +230,7 @@ cargo build -p edda-mcp-server
 cargo test -p edda-mcp-server --test bridge_protocol
 ```
 
-The Rust proof starts an isolated synthetic HTTP/SSE server and real MCP subprocess. It checks initialization, all thirteen tools and object schemas, current side-effect hints, authenticated calls, exact unsigned identifier and source timestamp preservation, body/inventory/opportunity privacy views, fragmented SSE cutoff/replay/dedup, raw-chat exclusion, bounded timeout/lag and unsupported-tool rejection. Companion-file reads additionally verify market-row pagination, exact unsigned market identifiers, history listing and immutable snapshot selection. Construction queries verify commodity/as-of selectors and original report evidence. It also verifies redirect refusal and HTTP/frame/result size limits. It uses temporary credentials and does not access live journals, restart the development server, change host configuration or play audio. [Rust verification parity](RUST-VERIFICATION.md) maps every retired Python assertion.
+The Rust proof starts an isolated synthetic HTTP/SSE server and real MCP subprocess. It checks initialization, all fourteen tools and object schemas, current side-effect hints, authenticated calls, exact unsigned identifier and source timestamp preservation, body/inventory/opportunity privacy views, fragmented SSE cutoff/replay/dedup, raw-chat exclusion, bounded timeout/lag and unsupported-tool rejection. Companion-file reads additionally verify market-row pagination, exact unsigned market identifiers, history listing and immutable snapshot selection. Construction queries verify commodity/as-of selectors and original report evidence. It also verifies redirect refusal and HTTP/frame/result size limits. It uses temporary credentials and does not access live journals, restart the development server, change host configuration or play audio. [Rust verification parity](RUST-VERIFICATION.md) maps every retired Python assertion.
 
 An explicit live mode performs the same MCP initialization/tool discovery, reads the running server's confirmed context, then waits at most ten seconds for newly arriving `Disembark`, `Embark`, `Scan`, `FSSBodySignals`, `Docked` or `Touchdown` confirmations:
 

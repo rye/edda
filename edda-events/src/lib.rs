@@ -1,4 +1,7 @@
 //! Private, live-only event fanout. The durable journal remains the replay authority.
+mod recent;
+pub use recent::{Gap, RecentPage, RingStatus};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -14,6 +17,21 @@ pub const STREAM_SCHEMA_VERSION: u32 = 1;
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 pub const DEFAULT_QUEUE_CAPACITY: usize = 16;
 pub const MAX_SUBSCRIBERS: usize = 8;
+
+pub fn valid_event_type(kind: &str) -> bool {
+	!kind.is_empty()
+		&& kind.len() <= 64
+		&& kind
+			.bytes()
+			.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn validate_types(types: &[String]) -> Result<(), &'static str> {
+	if types.len() > 64 || types.iter().any(|kind| !valid_event_type(kind)) {
+		return Err("invalid_event_types");
+	}
+	Ok(())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JournalEvent {
@@ -64,6 +82,7 @@ struct Subscriber {
 struct State {
 	latest_sequence: u64,
 	latest_snapshot: Option<StateSnapshot>,
+	recent: recent::RecentEvents,
 	subscribers: Vec<Subscriber>,
 }
 
@@ -76,36 +95,51 @@ fn fits(message: &StreamMessage) -> bool {
 
 impl Hub {
 	pub fn new(latest_sequence: u64) -> Self {
+		Self::with_recent_capacity(
+			latest_sequence,
+			recent::CAPACITY_FRAMES,
+			recent::CAPACITY_BYTES,
+		)
+	}
+
+	pub fn with_recent_capacity(
+		latest_sequence: u64,
+		capacity_frames: usize,
+		capacity_bytes: usize,
+	) -> Self {
 		Self(Arc::new(Mutex::new(State {
 			latest_sequence,
 			latest_snapshot: None,
+			recent: recent::RecentEvents::new(latest_sequence, capacity_frames, capacity_bytes),
 			subscribers: Vec::new(),
 		})))
 	}
 
 	/// Never waits on a subscriber. A slow subscriber gets an explicit lag notice.
 	pub fn publish(&self, event: JournalEvent) -> bool {
-		if event.replay {
-			return false;
-		}
+		self.0.lock().is_ok_and(|mut state| state.publish(event))
+	}
+
+	/// Publish all frames from one journal record atomically for recent readers.
+	/// Returns the live delivery eligibility of each frame in input order.
+	pub fn publish_record(&self, events: Vec<JournalEvent>) -> Vec<bool> {
 		let Ok(mut state) = self.0.lock() else {
-			return false;
+			return vec![false; events.len()];
 		};
-		state.latest_sequence = state.latest_sequence.max(event.sequence);
-		state.subscribers.retain(|s| !s.events.is_closed());
-		let valid = fits(&StreamMessage::Event {
-			event: event.clone(),
-		});
-		let event = Arc::new(event);
-		for subscriber in &state.subscribers {
-			if !subscriber.types.is_empty() && !subscriber.types.contains(&event.kind) {
-				continue;
-			}
-			if !valid || subscriber.events.try_send(event.clone()).is_err() {
-				subscriber.dropped.fetch_add(1, Ordering::Relaxed);
-			}
-		}
-		valid
+		events
+			.into_iter()
+			.map(|event| state.publish(event))
+			.collect()
+	}
+
+	pub fn recent_page(
+		&self,
+		after: Option<u64>,
+		types: &[String],
+		limit: usize,
+	) -> Result<RecentPage, &'static str> {
+		let state = self.0.lock().map_err(|_| "event_hub_unavailable")?;
+		Ok(state.recent.page(after, types, limit))
 	}
 
 	/// A separate replacement channel prevents a full event queue hiding a jump/DSS update.
@@ -144,14 +178,7 @@ impl Hub {
 		types: Vec<String>,
 		capacity: usize,
 	) -> Result<Subscription, &'static str> {
-		if types.len() > 64
-			|| types.iter().any(|t| {
-				t.is_empty()
-					|| t.len() > 64
-					|| !t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-			}) {
-			return Err("invalid_event_types");
-		}
+		validate_types(&types)?;
 		if !(1..=32).contains(&capacity) {
 			return Err("invalid_queue_capacity");
 		}
@@ -160,26 +187,82 @@ impl Hub {
 		if state.subscribers.len() >= MAX_SUBSCRIBERS {
 			return Err("too_many_subscribers");
 		}
+		let (subscriber, subscription) = state.subscription(types, capacity);
+		state.subscribers.push(subscriber);
+		Ok(subscription)
+	}
+
+	/// Start a fresh live subscription in the same slot. Discard the old queue
+	/// and sample the watermark atomically with respect to publication.
+	pub fn replace_subscription(
+		&self,
+		subscription: &mut Subscription,
+		types: Vec<String>,
+	) -> Result<(), &'static str> {
+		validate_types(&types)?;
+		let mut state = self.0.lock().map_err(|_| "event_hub_unavailable")?;
+		let slot = state
+			.subscribers
+			.iter()
+			.position(|entry| Arc::ptr_eq(&entry.dropped, &subscription.dropped))
+			.ok_or("subscription_unavailable")?;
+		let (sender, receiver) = state.subscription(types, subscription.events.max_capacity());
+		state.subscribers[slot] = sender;
+		*subscription = receiver;
+		Ok(())
+	}
+}
+
+impl State {
+	fn subscription(&self, types: Vec<String>, capacity: usize) -> (Subscriber, Subscription) {
 		let (sender, events) = mpsc::channel(capacity);
-		let (snapshots, snapshot_rx) = watch::channel(state.latest_snapshot.clone());
+		let (snapshots, snapshot_rx) = watch::channel(self.latest_snapshot.clone());
 		let dropped = Arc::new(AtomicU64::new(0));
-		state.subscribers.push(Subscriber {
+		let subscriber = Subscriber {
 			types: types.into_iter().collect(),
 			events: sender,
 			snapshots,
 			dropped: dropped.clone(),
-		});
-		Ok(Subscription {
+		};
+		let subscription = Subscription {
 			ready: Some(StreamMessage::Ready {
 				schema_version: STREAM_SCHEMA_VERSION,
 				live_only: true,
-				latest_sequence: state.latest_sequence,
+				latest_sequence: self.latest_sequence,
 			}),
 			initial_snapshot: true,
 			events,
 			snapshots: snapshot_rx,
 			dropped,
+		};
+		(subscriber, subscription)
+	}
+}
+
+impl State {
+	fn publish(&mut self, event: JournalEvent) -> bool {
+		if event.replay {
+			return false;
+		}
+		self.latest_sequence = self.latest_sequence.max(event.sequence);
+		self.subscribers.retain(|s| !s.events.is_closed());
+		let bytes = serde_json::to_vec(&StreamMessage::Event {
+			event: event.clone(),
 		})
+		.ok()
+		.map(|encoded| encoded.len())
+		.filter(|&bytes| bytes <= MAX_FRAME_BYTES - 1024);
+		let event = Arc::new(event);
+		self.recent.record(event.clone(), bytes);
+		for subscriber in &self.subscribers {
+			if !subscriber.types.is_empty() && !subscriber.types.contains(&event.kind) {
+				continue;
+			}
+			if bytes.is_none() || subscriber.events.try_send(event.clone()).is_err() {
+				subscriber.dropped.fetch_add(1, Ordering::Relaxed);
+			}
+		}
+		bytes.is_some()
 	}
 }
 

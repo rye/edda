@@ -1,5 +1,7 @@
 //! HTTP and SSE adapters. No storage authority selection belongs here.
-use crate::{App, Credential, http_boundary, store_reads, valid_event_type};
+use crate::{
+	App, Credential, credentials::Authorization, http_boundary, store_reads, valid_event_type,
+};
 use anyhow::Result;
 use axum::{
 	Extension, Json, Router,
@@ -17,7 +19,7 @@ use std::{collections::BTreeSet, convert::Infallible, sync::Arc, time::Duration}
 fn authorized(headers: &HeaderMap, credential: &Credential) -> bool {
 	credential.authorizes(headers)
 }
-type HttpError = (StatusCode, Json<Value>);
+pub(crate) type HttpError = (StatusCode, Json<Value>);
 fn error(status: StatusCode, code: &str) -> HttpError {
 	(status, Json(json!({"error": code})))
 }
@@ -134,18 +136,21 @@ pub(crate) fn event_filter(types: Option<&str>) -> Result<Vec<String>, &'static 
 	Ok(output.into_iter().collect())
 }
 
-pub(crate) async fn events(
-	State(app): State<App>,
-	headers: HeaderMap,
-	Query(query): Query<EventQuery>,
-) -> std::result::Result<
-	Sse<impl futures_util::Stream<Item = std::result::Result<Event, Infallible>>>,
-	HttpError,
-> {
+pub(crate) const EVENT_KEEPALIVE: Duration = Duration::from_secs(15);
+
+pub(crate) fn encode_event(message: &StreamMessage) -> Option<String> {
+	serde_json::to_string(message).ok()
+}
+
+pub(crate) async fn subscribe_events(
+	app: &App,
+	headers: &HeaderMap,
+	query: EventQuery,
+) -> Result<(Subscription, Authorization), HttpError> {
 	let authorization = app
 		.credentials
 		.reader
-		.authorization(&headers)
+		.authorization(headers)
 		.ok_or_else(|| error(StatusCode::UNAUTHORIZED, "unauthorized"))?;
 	if headers.contains_key("last-event-id") {
 		return Err(error(StatusCode::BAD_REQUEST, "replay_not_supported"));
@@ -153,7 +158,7 @@ pub(crate) async fn events(
 	let types = event_filter(query.types.as_deref())
 		.map_err(|code| error(StatusCode::BAD_REQUEST, code))?;
 	let hub = app.hub.clone();
-	let subscription = store_reads::offload(&app, move || {
+	let subscription = store_reads::offload(app, move || {
 		hub.subscribe(types, DEFAULT_QUEUE_CAPACITY)
 			.map_err(|code| {
 				let status = match code {
@@ -167,6 +172,18 @@ pub(crate) async fn events(
 			})
 	})
 	.await?;
+	Ok((subscription, authorization))
+}
+
+pub(crate) async fn events(
+	State(app): State<App>,
+	headers: HeaderMap,
+	Query(query): Query<EventQuery>,
+) -> std::result::Result<
+	Sse<impl futures_util::Stream<Item = std::result::Result<Event, Infallible>>>,
+	HttpError,
+> {
+	let (subscription, authorization) = subscribe_events(&app, &headers, query).await?;
 	// The initial Ready frame states live-only delivery and a sequence watermark;
 	// raw history remains private durable input, not an unbounded feed replay API.
 	let stream = futures_util::stream::unfold(
@@ -187,18 +204,14 @@ pub(crate) async fn events(
 			if !authorization.valid() {
 				return None;
 			}
-			let encoded = serde_json::to_string(&message).ok()?;
+			let encoded = encode_event(&message)?;
 			Some((
 				Ok::<Event, Infallible>(Event::default().event("edda").data(encoded)),
 				(subscription, shutdown, authorization),
 			))
 		},
 	);
-	Ok(Sse::new(stream).keep_alive(
-		KeepAlive::new()
-			.interval(Duration::from_secs(15))
-			.text("edda-live"),
-	))
+	Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(EVENT_KEEPALIVE).text("edda-live")))
 }
 
 pub(crate) async fn receive_event(
@@ -229,12 +242,20 @@ pub(crate) fn router(app: App) -> Router {
 		.route("/health/reader", axum::routing::head(reader_ready))
 		.merge(http_boundary::upload_router(&app))
 		.route("/v1/commander/context", get(context))
+		.route(
+			"/v1/commander/events/recent",
+			get(crate::recent_events::recent_events),
+		)
 		.route("/v1/commander/construction", get(construction))
 		.route("/internal/v1/commander-interest", get(coarse_interest))
 		.route("/v1/commander/body-context", get(body_context))
 		.route("/v1/commander/inventory", get(inventory))
 		.route("/v1/commander/opportunities", get(opportunities))
 		.route("/v1/commander/events", get(events))
+		.route(
+			"/v1/commander/events/ws",
+			get(crate::event_ws::commander_events),
+		)
 		.layer(DefaultBodyLimit::max(MAX_BATCH_BYTES))
 		.with_state(app)
 }

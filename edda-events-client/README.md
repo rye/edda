@@ -14,6 +14,11 @@ cargo run -p edda-events-client -- \
 
 Omit `--speak` for terminal output only. `--allow-insecure-http` is an explicit trusted-LAN development opt-in: HTTP does not encrypt the private journal data or bearer credential. Use HTTPS for an untrusted network. The server stream is `/v1/commander/events`; the collector continues to upload independently.
 
+The dashboard can also speak the same live announcements through the browser.
+Its **Enable voice** toggle starts off. Choose one speaker per game session:
+use `--speak` with dashboard voice off, or enable dashboard voice and omit
+`--speak`. Both use the same announcement policy and maintain separate ledgers.
+
 With `--speak`, the first successful connection queues one confirmation: “Edda event client connected. Speech enabled.” This checks the audio channel without waiting for a game event. It is generated locally, is not journal replay, and does not repeat on network reconnect within the same process. The console shows the current sequence, subscriptions, and a received-count/last-event status at most every 30 seconds, only when the count changes. Missing or old event timestamps produce an explicit audio-suppression reason while summaries remain visible.
 
 Default journal subscriptions include `SAASignalsFound` alongside scan, travel, vehicle and other selected confirmations. Ring surface-scan reports announce recognized commodity hotspot names and counts. Ring scans omit landability commentary. Spoken system, body and station identifiers read digits individually (for example, HIP 76875 becomes “HIP seven six eight seven five”); terminal labels and spoken quantities retain their ordinary form. Override subscriptions with `--events Bounty,Touchdown,Docked` to reduce interruptions. `--no-exploration` disables derived biological suggestions without changing direct journal subscriptions. Generic scan confirmations do not require biological signals, while biological exploration suggestions do.

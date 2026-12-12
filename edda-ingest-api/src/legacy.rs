@@ -546,12 +546,9 @@ impl Store {
 		// Old durable records may only become reducible after a new gap-filling
 		// upload. They still are replay, not live event deliveries.
 		if stored.record.sequence > self.event_startup_sequence && valid_event_type(kind) {
-			for (index, event) in
-				crate::event_presentation::events(&self.projection, stored, value, kind)
-					.into_iter()
-					.enumerate()
-			{
-				if !hub.publish(event) {
+			let events = crate::event_presentation::events(&self.projection, stored, value, kind);
+			for (index, delivered) in hub.publish_record(events).into_iter().enumerate() {
+				if !delivered {
 					if index == 0 {
 						eprintln!("event_feed event_omitted=frame_size_limit");
 					} else {

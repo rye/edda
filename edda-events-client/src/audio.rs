@@ -1,10 +1,10 @@
 //! Opt-in, bounded, serial client-side audio. Tests use fake jobs; never real audio.
-use crate::continuation::BodyMessage;
-#[cfg(any(test, target_os = "macos"))]
-use crate::continuation::Continuation;
 #[cfg(target_os = "macos")]
 use anyhow::Context;
 use anyhow::{Result, bail};
+use edda_announcements::BodyMessage;
+#[cfg(any(test, target_os = "macos"))]
+use edda_announcements::Continuation;
 #[cfg(any(test, target_os = "macos"))]
 use serde::{Deserialize, Serialize};
 #[cfg(all(unix, any(test, target_os = "macos")))]
@@ -37,6 +37,20 @@ pub struct Utterance {
 	pub eligibility_key: Option<String>,
 	pub body: Option<BodyMessage>,
 	pub priority: bool,
+}
+
+impl From<edda_announcements::Utterance> for Utterance {
+	fn from(item: edda_announcements::Utterance) -> Self {
+		Self {
+			id: item.id,
+			text: item.text,
+			#[cfg(any(test, target_os = "macos"))]
+			observed_at_unix: item.observed_at_unix,
+			eligibility_key: item.eligibility_key,
+			body: item.body,
+			priority: item.priority,
+		}
+	}
 }
 
 #[cfg(any(test, target_os = "macos"))]
@@ -159,8 +173,7 @@ impl Drop for MacJob {
 #[cfg(any(test, target_os = "macos"))]
 fn fresh(observed: u64, activation: u64, now: u64, max_age: u64) -> bool {
 	observed >= activation.saturating_sub(5)
-		&& observed <= now.saturating_add(5)
-		&& now.saturating_sub(observed) <= max_age
+		&& edda_announcements::component_fresh(observed, now, max_age)
 }
 
 #[cfg(any(test, target_os = "macos"))]

@@ -1,0 +1,624 @@
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+const LANDMARKS: [&str; 8] = [
+	"Sol",
+	"HIP 76875",
+	"Shinrarta Dezhra",
+	"Achenar",
+	"Alioth",
+	"Colonia",
+	"Sagittarius A*",
+	"Deciat",
+];
+const CATEGORY_LIMIT: usize = 256;
+const LABEL_LIMIT: usize = 128;
+const TOP: usize = 32;
+const HEIGHT_ORIGIN: f64 = -5000.;
+const HEIGHT_CELL: f64 = 25.;
+const HEIGHT_BINS: u16 = 400;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GridSpec {
+	cell_ly: f64,
+	origin_x: f64,
+	origin_z: f64,
+	width: u16,
+	height: u16,
+	#[serde(skip)]
+	pub max: Option<[f64; 2]>,
+}
+
+pub const GALAXY: GridSpec = GridSpec {
+	cell_ly: 95_000. / 256.,
+	origin_x: -45_000.,
+	origin_z: -25_000.,
+	width: 256,
+	height: 256,
+	max: None,
+};
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Detail {
+	pub x: f64,
+	pub z: f64,
+	pub half_extent_ly: f64,
+}
+impl Detail {
+	#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+	pub fn grid(self) -> Result<GridSpec> {
+		ensure!(
+			self.x.is_finite()
+				&& self.z.is_finite()
+				&& self.half_extent_ly > 0.
+				&& self.half_extent_ly <= 500.
+				&& self.x + self.half_extent_ly > self.x - self.half_extent_ly
+				&& self.z + self.half_extent_ly > self.z - self.half_extent_ly,
+			"coverage detail requires finite coordinates and a half extent in (0, 500] ly"
+		);
+		let size = (self.half_extent_ly / 5.).ceil() as u16;
+		Ok(GridSpec {
+			cell_ly: 10.,
+			origin_x: self.x - self.half_extent_ly,
+			origin_z: self.z - self.half_extent_ly,
+			width: size,
+			height: size,
+			max: Some([self.x + self.half_extent_ly, self.z + self.half_extent_ly]),
+		})
+	}
+}
+
+pub fn detail(scope: &Value, configured: Option<Detail>) -> Result<Option<GridSpec>> {
+	let detail = if let (Some(center), Some(half_extent_ly)) =
+		(point(&scope["center_ly"]), scope["half_extent_ly"].as_f64())
+	{
+		Some(Detail {
+			x: center[0],
+			z: center[2],
+			half_extent_ly,
+		})
+	} else {
+		configured
+	};
+	detail.map(Detail::grid).transpose()
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn bin(p: f64, origin: f64, cell: f64, size: u16) -> u16 {
+	((p - origin) / cell).floor().clamp(0., f64::from(size - 1)) as u16
+}
+
+struct Grid {
+	spec: GridSpec,
+	counts: Vec<[u64; 2]>,
+}
+impl Grid {
+	fn new(spec: GridSpec) -> Self {
+		Self {
+			spec,
+			counts: vec![[0; 2]; usize::from(spec.width) * usize::from(spec.height)],
+		}
+	}
+	fn index(&self, ix: u16, iz: u16) -> usize {
+		usize::from(iz) * usize::from(self.spec.width) + usize::from(ix)
+	}
+	fn add(&mut self, x: f64, z: f64, populated: u64) {
+		let s = self.spec;
+		let i = self.index(
+			bin(x, s.origin_x, s.cell_ly, s.width),
+			bin(z, s.origin_z, s.cell_ly, s.height),
+		);
+		self.counts[i][0] += 1;
+		self.counts[i][1] += populated;
+	}
+	fn snapshot(&self) -> Value {
+		let mut cells = Vec::new();
+		for iz in 0..self.spec.height {
+			for ix in 0..self.spec.width {
+				let [systems, populated] = self.counts[self.index(ix, iz)];
+				if systems != 0 {
+					cells.push((ix, iz, systems, populated));
+				}
+			}
+		}
+		let mut data = json!(self.spec);
+		data["cells"] = json!(cells);
+		data
+	}
+	fn restore(&mut self, data: &Value) -> Result<()> {
+		let spec: GridSpec = serde_json::from_value(data.clone())?;
+		ensure!(
+			spec == GridSpec {
+				max: None,
+				..self.spec
+			},
+			"coverage grid geometry changed"
+		);
+		for (ix, iz, count, populated) in
+			serde_json::from_value::<Vec<(u16, u16, u64, u64)>>(data["cells"].clone())?
+		{
+			ensure!(ix < spec.width && iz < spec.height, "invalid coverage cell");
+			let i = self.index(ix, iz);
+			self.counts[i] = [count, populated];
+		}
+		Ok(())
+	}
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Category {
+	count: u64,
+	#[serde(with = "decimal")]
+	population: u128,
+}
+mod decimal {
+	use serde::{Deserialize, Deserializer, Serializer, de::Error};
+	pub fn serialize<S: Serializer>(n: &u128, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.collect_str(n)
+	}
+	pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u128, D::Error> {
+		String::deserialize(deserializer)?
+			.parse()
+			.map_err(D::Error::custom)
+	}
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Categories {
+	labels: BTreeMap<String, Category>,
+	overflow: u64,
+}
+impl Categories {
+	fn add(&mut self, label: &str, population: u64) {
+		let count = if let Some(count) = self.labels.get_mut(label) {
+			count
+		} else if self.labels.len() < CATEGORY_LIMIT && label.len() <= LABEL_LIMIT {
+			self.labels.entry(label.to_owned()).or_default()
+		} else {
+			self.overflow += 1;
+			return;
+		};
+		count.count += 1;
+		count.population += u128::from(population);
+	}
+	fn top(&self, format: impl Fn(&str, &Category) -> Value) -> (Vec<Value>, u64) {
+		let mut ordered: Vec<_> = self.labels.iter().collect();
+		ordered.sort_unstable_by(|a, b| b.1.count.cmp(&a.1.count).then_with(|| a.0.cmp(b.0)));
+		let other = self.overflow + ordered.iter().skip(TOP).map(|(_, c)| c.count).sum::<u64>();
+		(
+			ordered
+				.into_iter()
+				.take(TOP)
+				.map(|(l, c)| format(l, c))
+				.collect(),
+			other,
+		)
+	}
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Continuation {
+	detail_max: Option<[f64; 2]>,
+	allegiance: Categories,
+	economy: Categories,
+	stations: Categories,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Bounds {
+	min: [f64; 3],
+	max: [f64; 3],
+}
+#[derive(Serialize, Deserialize)]
+struct Landmark {
+	name: String,
+	x: f64,
+	y: f64,
+	z: f64,
+}
+
+pub struct Tallies {
+	systems: u64,
+	populated: u64,
+	population_unknown: u64,
+	people: u128,
+	bounds: Option<Bounds>,
+	galaxy: Grid,
+	detail: Option<Grid>,
+	height: [[u64; 2]; HEIGHT_BINS as usize],
+	buckets: [u64; 22],
+	landmarks: BTreeMap<String, Landmark>,
+	categories: Continuation,
+	pub resumed_gap_ordinals: u64,
+}
+
+fn point(raw: &Value) -> Option<[f64; 3]> {
+	let p = if raw.is_array() {
+		[raw[0].as_f64()?, raw[1].as_f64()?, raw[2].as_f64()?]
+	} else {
+		[raw["x"].as_f64()?, raw["y"].as_f64()?, raw["z"].as_f64()?]
+	};
+	p.iter().all(|p| p.is_finite()).then_some(p)
+}
+
+fn economy(raw: &Value) -> &str {
+	let label = raw.as_str().unwrap_or("(unknown)");
+	label
+		.strip_prefix("$economy_")
+		.and_then(|s| s.strip_suffix(';'))
+		.unwrap_or(label)
+}
+
+fn station_type(raw: &Value) -> &str {
+	match raw.as_str() {
+		Some("Coriolis" | "Coriolis Starport") => "Coriolis starport",
+		Some("Orbis" | "Orbis Starport") => "Orbis starport",
+		Some("Ocellus" | "Ocellus Starport") => "Ocellus starport",
+		Some("FleetCarrier" | "Drake-Class Carrier") => "Fleet carrier",
+		None | Some("") => "(unknown)",
+		Some(label)
+			if label
+				.as_bytes()
+				.windows(b"construction depot".len())
+				.any(|s| s.eq_ignore_ascii_case(b"construction depot")) =>
+		{
+			"Construction depot"
+		}
+		Some(label) => label,
+	}
+}
+
+fn bucket_label(index: usize) -> String {
+	match index {
+		0 => "unknown".to_owned(),
+		1 => "0".to_owned(),
+		_ => format!("1{}", "0".repeat(index - 2)),
+	}
+}
+
+impl Tallies {
+	pub fn new(spec: Option<GridSpec>) -> Self {
+		Self {
+			systems: 0,
+			populated: 0,
+			population_unknown: 0,
+			people: 0,
+			bounds: None,
+			galaxy: Grid::new(GALAXY),
+			detail: spec.map(Grid::new),
+			height: [[0; 2]; HEIGHT_BINS as usize],
+			buckets: [0; 22],
+			landmarks: BTreeMap::new(),
+			categories: Continuation {
+				detail_max: spec.and_then(|s| s.max),
+				..Continuation::default()
+			},
+			resumed_gap_ordinals: 0,
+		}
+	}
+	fn system(
+		&mut self,
+		coords: &Value,
+		population: &Value,
+		allegiance: &Value,
+		eco: &Value,
+		name: Option<&str>,
+	) {
+		let pop = population.as_u64();
+		let populated = u64::from(pop.is_some_and(|n| n > 0));
+		self.systems += 1;
+		self.populated += populated;
+		match pop {
+			None => {
+				self.population_unknown += 1;
+				self.buckets[0] += 1;
+			}
+			Some(0) => self.buckets[1] += 1,
+			Some(n) => {
+				self.people += u128::from(n);
+				self.buckets[2 + n.ilog10() as usize] += 1;
+				self.categories.allegiance.add(
+					allegiance
+						.as_str()
+						.filter(|s| !s.is_empty())
+						.unwrap_or("(none)"),
+					n,
+				);
+				self.categories.economy.add(economy(eco), 0);
+			}
+		}
+		if let Some(p @ [x, y, z]) = point(coords) {
+			let bounds = self.bounds.get_or_insert(Bounds { min: p, max: p });
+			for (i, n) in p.into_iter().enumerate() {
+				bounds.min[i] = bounds.min[i].min(n);
+				bounds.max[i] = bounds.max[i].max(n);
+			}
+			self.galaxy.add(x.min(45_000.), z, populated);
+			if let Some(g) = &mut self.detail {
+				let [max_x, max_z] = g.spec.max.expect("detail extents");
+				if x >= g.spec.origin_x && x <= max_x && z >= g.spec.origin_z && z <= max_z {
+					g.add(x, z, populated);
+				}
+			}
+			let i = usize::from(bin(y, HEIGHT_ORIGIN, HEIGHT_CELL, HEIGHT_BINS));
+			self.height[i][0] += 1;
+			self.height[i][1] += populated;
+			if let Some(name) =
+				name.filter(|n| LANDMARKS.contains(n) && !self.landmarks.contains_key(*n))
+			{
+				self.landmarks.insert(
+					name.into(),
+					Landmark {
+						name: name.into(),
+						x,
+						y,
+						z,
+					},
+				);
+			}
+		}
+	}
+	pub fn spansh(&mut self, system: &Value) {
+		self.system(
+			&system["coords"],
+			&system["population"],
+			&system["allegiance"],
+			&system["primaryEconomy"],
+			system["name"].as_str(),
+		);
+		let bodies = system["bodies"].as_array().into_iter().flatten();
+		for parent in std::iter::once(system).chain(bodies) {
+			for station in parent["stations"].as_array().into_iter().flatten() {
+				self.categories
+					.stations
+					.add(station_type(&station["type"]), 0);
+			}
+		}
+	}
+	pub fn archive(&mut self, record: &Value) {
+		let m = &record["message"];
+		if m["marketId"].as_u64().is_some() {
+			self.categories
+				.stations
+				.add(station_type(&m["stationType"]), 0);
+		} else {
+			self.system(
+				&m["StarPos"],
+				&m["Population"],
+				&m["SystemAllegiance"],
+				&m["SystemEconomy"],
+				edda_galaxy::eddn_system_name(record).ok(),
+			);
+			if !m["MarketID"].is_null() {
+				self.categories
+					.stations
+					.add(station_type(&m["StationType"]), 0);
+			}
+		}
+	}
+	pub fn snapshot(&self) -> (Value, &Continuation) {
+		let (allegiance, other_allegiance) = self.categories.allegiance.top(
+			|label, c| json!({"label":label,"systems":c.count,"population":c.population.to_string()}),
+		);
+		let (economy, other_economy) = self
+			.categories
+			.economy
+			.top(|label, c| json!({"label":label,"systems":c.count}));
+		let (stations, other_stations) = self
+			.categories
+			.stations
+			.top(|label, c| json!({"label":label,"count":c.count}));
+		let bins: Vec<_> = self
+			.height
+			.iter()
+			.enumerate()
+			.filter_map(|(i, &[n, p])| (n > 0).then_some((i, n, p)))
+			.collect();
+		let buckets: Vec<_> = self
+			.buckets
+			.iter()
+			.enumerate()
+			.filter(|&(_, &n)| n > 0)
+			.map(|(i, &n)| json!({"label":bucket_label(i),"systems":n}))
+			.collect();
+		let mut data = json!({
+			"schema":1, "systems":self.systems, "populated":self.populated,
+			"population_unknown":self.population_unknown, "people":self.people.to_string(),
+			"bounds":self.bounds, "galaxy_grid":self.galaxy.snapshot(),
+			"detail_grid":self.detail.as_ref().map(Grid::snapshot),
+			"height":{"bin_ly":HEIGHT_CELL,"origin_y":HEIGHT_ORIGIN,"bins":bins},
+			"allegiance":allegiance, "economy":economy, "population_buckets":buckets,
+			"stations":stations, "landmarks":self.landmarks.values().collect::<Vec<_>>(),
+			"evidence":null, "other":{"allegiance":other_allegiance,"economy":other_economy,"stations":other_stations},
+			"truncated": self.categories.allegiance.overflow != 0 || self.categories.economy.overflow != 0 || self.categories.stations.overflow != 0
+		});
+		if self.resumed_gap_ordinals != 0 {
+			data["resumed_gap_ordinals"] = json!(self.resumed_gap_ordinals);
+		}
+		(data, &self.categories)
+	}
+	pub fn restore(data: &Value, categories: Continuation) -> Result<Self> {
+		ensure!(data["schema"] == 1, "unknown coverage snapshot schema");
+		let mut detail: Option<GridSpec> = serde_json::from_value(data["detail_grid"].clone())?;
+		if let Some(spec) = &mut detail {
+			ensure!(
+				(1..=100).contains(&spec.width)
+					&& (1..=100).contains(&spec.height)
+					&& spec.cell_ly == 10.
+					&& categories.detail_max.is_some(),
+				"invalid coverage detail grid"
+			);
+			spec.max = categories.detail_max;
+		}
+		let mut tallies = Self::new(detail);
+		tallies.systems = serde_json::from_value(data["systems"].clone())?;
+		tallies.populated = serde_json::from_value(data["populated"].clone())?;
+		tallies.population_unknown = serde_json::from_value(data["population_unknown"].clone())?;
+		tallies.people = data["people"].as_str().unwrap_or("").parse()?;
+		tallies.bounds = serde_json::from_value(data["bounds"].clone())?;
+		tallies.galaxy.restore(&data["galaxy_grid"])?;
+		if let Some(grid) = &mut tallies.detail {
+			grid.restore(&data["detail_grid"])?;
+		}
+		for (i, n, p) in
+			serde_json::from_value::<Vec<(usize, u64, u64)>>(data["height"]["bins"].clone())?
+		{
+			ensure!(i < tallies.height.len(), "invalid height bin");
+			tallies.height[i] = [n, p];
+		}
+		let buckets = data["population_buckets"].as_array();
+		for (i, count) in tallies.buckets.iter_mut().enumerate() {
+			if let Some(bucket) = buckets
+				.into_iter()
+				.flatten()
+				.find(|b| b["label"] == bucket_label(i))
+			{
+				*count = serde_json::from_value(bucket["systems"].clone())?;
+			}
+		}
+		for landmark in serde_json::from_value::<Vec<Landmark>>(data["landmarks"].clone())? {
+			tallies.landmarks.insert(landmark.name.clone(), landmark);
+		}
+		tallies.categories = categories;
+		tallies.resumed_gap_ordinals = data["resumed_gap_ordinals"].as_u64().unwrap_or(0);
+		Ok(tallies)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn coverage_bounds_population_and_landmarks() -> Result<()> {
+		let detail = Detail {
+			x: 0.,
+			z: 0.,
+			half_extent_ly: 12.,
+		}
+		.grid()?;
+		let mut tallies = Tallies::new(Some(detail));
+		for record in [
+			json!({"name":"Sol","coords":{"x":0,"y":0,"z":0},"population":9007199254740993u64,
+				"allegiance":"Federation","primaryEconomy":"$economy_HighTech;",
+				"stations":[{"type":"Coriolis"},{"type":"Coriolis Starport"}],
+				"bodies":[{"stations":[{"type":"Planetary CONSTRUCTION DEPOT"}]}]}),
+			json!({"name":"Sol","coords":[-45000,-6000,-25000],"population":0}),
+			json!({"coords":[45000,6000,70000],"population":-1}),
+			json!({"coords":[12,1,12],"population":1,"stations":[{},{"type":"Drake-Class Carrier"}]}),
+			json!({"coords":[13,1,13]}),
+		] {
+			tallies.spansh(&record);
+		}
+		let (data, _) = tallies.snapshot();
+		assert_eq!(data["systems"], 5);
+		assert_eq!(data["populated"], 2);
+		assert_eq!(data["population_unknown"], 2);
+		assert_eq!(data["people"], "9007199254740994");
+		assert_eq!(
+			data["bounds"],
+			json!({"min":[-45000.,-6000.,-25000.],"max":[45000.,6000.,70000.]})
+		);
+		assert_eq!(data["galaxy_grid"]["cell_ly"], 371.09375);
+		assert_eq!(data["galaxy_grid"]["cells"][0], json!([0, 0, 1, 0]));
+		assert_eq!(data["galaxy_grid"]["cells"][2], json!([242, 255, 1, 0]));
+		assert_eq!(
+			data["detail_grid"]["cells"],
+			json!([[1, 1, 1, 1], [2, 2, 1, 1]])
+		);
+		assert_eq!(
+			data["height"]["bins"],
+			json!([[0, 1, 0], [200, 3, 2], [399, 1, 0]])
+		);
+		assert_eq!(
+			data["landmarks"],
+			json!([{"name":"Sol","x":0.0,"y":0.0,"z":0.0}])
+		);
+		assert_eq!(data["economy"][1]["label"], "HighTech");
+		assert_eq!(data["allegiance"][1]["population"], "9007199254740993");
+		assert_eq!(
+			data["stations"][0],
+			json!({"label":"Coriolis starport","count":2})
+		);
+		assert_eq!(data["stations"][2]["label"], "Construction depot");
+		assert_eq!(data["stations"][3]["label"], "Fleet carrier");
+		assert_eq!(
+			data["population_buckets"][1],
+			json!({"label":"0","systems":1})
+		);
+		Ok(())
+	}
+
+	#[test]
+	fn coverage_top_categories_round_trip_with_hidden_tallies() -> Result<()> {
+		let spec = Detail {
+			x: 0.,
+			z: 0.,
+			half_extent_ly: 500.,
+		}
+		.grid()?;
+		let mut tallies = Tallies::new(Some(spec));
+		for n in 0..40 {
+			tallies.spansh(&json!({
+				"coords":[0,1,2],"population":10,"allegiance":format!("label{n:02}"),
+				"primaryEconomy":format!("$economy_E{n:02};"),
+				"stations":[{"type":format!("T{n:02}")}]
+			}));
+		}
+		tallies.resumed_gap_ordinals = 54;
+		let (data, categories) = tallies.snapshot();
+		assert_eq!(data["allegiance"].as_array().unwrap().len(), 32);
+		assert_eq!(
+			data["other"],
+			json!({"allegiance":8,"economy":8,"stations":8})
+		);
+		assert_eq!(data["truncated"], false);
+		let state = serde_json::from_slice(&serde_json::to_vec(categories)?)?;
+		let mut restored = Tallies::restore(&data, state)?;
+		assert_eq!(restored.snapshot().0, data);
+		let new = json!({"coords":[0,1,2],"population":1,"allegiance":"label39","stations":[{"type":"T39"}]});
+		tallies.spansh(&new);
+		restored.spansh(&new);
+		assert_eq!(tallies.snapshot().0, restored.snapshot().0);
+		assert_eq!(restored.snapshot().0["allegiance"][0]["label"], "label39");
+		Ok(())
+	}
+
+	#[test]
+	fn coverage_snapshot_size_is_bounded() -> Result<()> {
+		let detail = Detail {
+			x: 0.,
+			z: 0.,
+			half_extent_ly: 500.,
+		}
+		.grid()?;
+		let mut tallies = Tallies::new(Some(detail));
+		for grid in [Some(&mut tallies.galaxy), tallies.detail.as_mut()]
+			.into_iter()
+			.flatten()
+		{
+			grid.counts.fill([1_000_000_000, 1_000_000_000]);
+		}
+		tallies.height.fill([1_000_000_000, 1_000_000_000]);
+		for category in [
+			&mut tallies.categories.allegiance,
+			&mut tallies.categories.economy,
+			&mut tallies.categories.stations,
+		] {
+			for n in 0..257 {
+				category.add(&format!("{n:03}{}", "x".repeat(125)), u64::MAX);
+			}
+			assert_eq!(category.labels.len(), 256);
+		}
+		let (data, categories) = tallies.snapshot();
+		assert_eq!(data["truncated"], true);
+		// PostgreSQL jsonb renders a space after each separator.
+		let wire = serde_json::to_string(&data)?;
+		let spaces = wire.bytes().filter(|b| matches!(b, b',' | b':')).count();
+		assert!(wire.len() + spaces < 3 * 1024 * 1024);
+		assert!(serde_json::to_vec(categories)?.len() < 1024 * 1024);
+		Ok(())
+	}
+}

@@ -1,7 +1,7 @@
 //! Bounded live-only event consumption; no historical replay or raw tool output.
 use crate::{Bridge, MAX_HTTP_BYTES, event_args::WaitArgs, sse};
 use anyhow::{Context, Result, ensure};
-use edda_events::{STREAM_SCHEMA_VERSION, StreamMessage};
+use edda_events::{JournalEvent, RecentPage, STREAM_SCHEMA_VERSION, StreamMessage};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Duration};
 impl Bridge {
@@ -87,13 +87,11 @@ impl Bridge {
 							|| event.sequence <= first
 							|| !types.contains(&event.kind)
 							|| !seen.insert(event.id.clone())
-							|| event.payload.get("event").and_then(Value::as_str)
-								!= Some(event.kind.as_str())
 						{
 							continue;
 						}
-						if let Some(narration) = edda_event_narration::narrate(&event.payload) {
-							summaries.push(json!({"id":event.id,"sequence":event.sequence,"kind":narration.kind,"summary":narration.text,"observed_at":event.observed_at,"received_at_unix":event.received_at_unix,"system_address":event.system_address}));
+						if let Some(summary) = compact_event(event) {
+							summaries.push(summary);
 							if summaries.len() >= args.max_events {
 								reason = "limit";
 								break 'read;
@@ -117,4 +115,60 @@ impl Bridge {
 			json!({"events":summaries,"live_only":true,"after_sequence":cutoff,"stop_reason":reason,"dropped":dropped,"requested_timeout_seconds":args.timeout_seconds,"delivery":"bounded client-initiated wait; no autonomous push or historical replay"}),
 		)
 	}
+}
+
+pub(crate) fn compact_recent_page(page: Value) -> Result<Value> {
+	// Decode the upstream envelope so arbitrary fields cannot enter the tool result.
+	let RecentPage {
+		live_only_stream,
+		ring,
+		frames,
+		next_after,
+		has_more,
+		gap,
+	} = serde_json::from_value(page).context("invalid recent event page")?;
+	let frames: Vec<_> = frames
+		.into_iter()
+		.filter_map(|frame| match frame {
+			StreamMessage::Event { event } => compact_event(event),
+			_ => None,
+		})
+		.collect();
+	Ok(json!({
+		"live_only_stream": live_only_stream,
+		"ring": ring,
+		"frames": frames,
+		"next_after": next_after,
+		"has_more": has_more,
+		"gap": gap,
+	}))
+}
+
+fn compact_event(event: JournalEvent) -> Option<Value> {
+	if event.replay || event.payload.get("event").and_then(Value::as_str) != Some(&event.kind) {
+		return None;
+	}
+	let narration = edda_event_narration::narrate(&event.payload)?;
+	// Measure JSON bytes, including escapes. Some formatters aggregate repeated
+	// signal reports and can produce long summaries even with bounded labels.
+	let summary = if serde_json::to_vec(&narration.text).is_ok_and(|text| text.len() <= 1024) {
+		narration.text
+	} else {
+		format!("Journal event {} received.", narration.kind)
+	};
+	// The API takes observed_at from journal text. Preserve short values as
+	// supplied and omit oversized ones. At most 64 bytes expand to 386 in JSON.
+	let observed_at = event.observed_at.filter(|timestamp| timestamp.len() <= 64);
+	// Ingest emits a hex digest or a derived ASCII event ID under 128 bytes,
+	// and a decimal u64 system address. With the bounded text and ASCII kind,
+	// each serialized confirmation from ingest is under 2 KiB.
+	Some(json!({
+		"id": event.id,
+		"sequence": event.sequence,
+		"kind": narration.kind,
+		"summary": summary,
+		"observed_at": observed_at,
+		"received_at_unix": event.received_at_unix,
+		"system_address": event.system_address,
+	}))
 }

@@ -4,9 +4,17 @@
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<meta name="color-scheme" content="dark">
+	<meta name="theme-color" content="#0d1116">
 	<title>Edda · Observatory</title>
+	<link rel="manifest" href="/dashboard/manifest.webmanifest">
+	<link rel="icon" type="image/svg+xml" href="/dashboard/icons/icon.svg">
+	<link rel="apple-touch-icon" href="/dashboard/icons/icon-180.png">
 	<link rel="stylesheet" href="/dashboard/style.css">
+	<script src="/dashboard/pwa.js" defer></script>
+	<script src="/dashboard/galaxy.js" defer></script>
 	<script src="/dashboard/app.js" defer></script>
+	<script src="/dashboard/voice.js" defer></script>
+	<script src="/dashboard/commander.js" defer></script>
 </head>
 <body>
 	<header class="masthead">
@@ -14,6 +22,7 @@
 		<span class="private-label">PRIVATE WORKSPACE</span>
 	</header>
 	<main>
+		<div id="api-offline" class="notice warning" role="status" hidden>API unreachable — showing cached app shell; live data unavailable</div>
 		<section class="intro">
 			<div><p class="eyebrow">EDDA / OPERATIONS</p><h1>Observatory<span class="accent">.</span></h1><p class="subtitle">Live input, database storage, and maintenance.</p></div>
 			<div class="session"><span id="connection-dot" class="dot"></span><span id="session-status" role="status">Disconnected</span></div>
@@ -27,7 +36,21 @@
 			<button id="forget-reader" type="button">Forget token</button>
 			<span id="token-note">Connect automatically on this device</span>
 		</form>
-		<nav class="workspace-tabs" aria-label="Dashboard view"><button type="button" id="view-events" aria-pressed="true">Live events</button><button type="button" id="view-storage" aria-pressed="false">Storage &amp; maintenance</button></nav>
+		<nav class="workspace-tabs" aria-label="Dashboard view"><button type="button" id="view-events" aria-pressed="true">Live events</button><button type="button" id="view-commander" aria-pressed="false">Commander</button><button type="button" id="view-storage" aria-pressed="false">Storage &amp; maintenance</button><button type="button" id="view-galaxy" aria-pressed="false">Galaxy</button></nav>
+		<section id="commander-view" hidden aria-label="Commander">
+			<p id="commander-status" role="status">Connect to view commander state.</p>
+			<div class="commander-grid">
+				<section class="commander-card"><h2>Confirmed location</h2><div id="commander-context"></div></section>
+				<section class="commander-card"><h2>Material inventory</h2><div id="commander-inventory"></div></section>
+				<section class="commander-card"><h2>Exploration opportunities</h2><div id="commander-opportunities"></div></section>
+				<section class="commander-card"><h2>Body context</h2><div id="commander-body-context"></div></section>
+			</div>
+		</section>
+		<section id="galaxy-view" aria-label="Galaxy" hidden>
+			<div id="galaxy-imports"><h2>Import progress</h2><p>Connect to view imports.</p></div>
+			<div id="galaxy-write-timing"><h2>Store write timing</h2><p>Connect to view write timing.</p></div>
+			<div id="galaxy-coverage"><h2>Retained galaxy coverage</h2><p>Connect to view coverage.</p></div>
+		</section>
 		<section id="storage-view" hidden aria-label="Storage and maintenance">
 			<div class="panel-heading"><h2>Database storage</h2><button id="storage-refresh" type="button">Refresh</button></div>
 			<p id="storage-status" role="status">Connect to monitor your database.</p>
@@ -48,6 +71,13 @@
 			</section>
 		</section>
 		<div id="events-view">
+		<section class="eddn-controls" aria-label="Dashboard voice">
+			<label><input id="voice-enabled" type="checkbox"> Enable voice</label>
+			<label for="voice-rate">Speech rate</label>
+			<input id="voice-rate" type="number" min="0.5" max="2" step="0.1" value="1">
+			<button id="voice-test" type="button">Test voice</button>
+			<span id="voice-status" role="status"></span>
+		</section>
 		<section class="metrics" aria-label="Stream health">
 			<div class="metric"><span class="metric-label">COLLECTOR JOURNAL</span><strong id="journal-status">Offline</strong><span id="journal-note">Waiting for a connection</span></div>
 			<div class="metric"><span class="metric-label">EDDN OBSERVATIONS</span><strong id="eddn-status">Offline</strong><span id="eddn-note">Optional worker feed</span></div>

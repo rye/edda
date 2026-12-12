@@ -28,6 +28,7 @@ struct Inspector {
 }
 
 mod database;
+mod pwa;
 #[derive(Clone, Default)]
 pub(crate) struct Options {
 	pub trusted_devices: bool,
@@ -94,18 +95,23 @@ pub(crate) fn router_with_options(
 		private = private.layer(axum::middleware::from_fn_with_state(header, trusted_access));
 	}
 	let trusted = options.trusted_devices;
-	Ok(Router::new()
-		.route("/dashboard", get(page))
-		.route("/dashboard/", get(page))
-		.route("/dashboard/app.js", get(script))
-		.route("/dashboard/voice.js", get(voice_script))
-		.route("/dashboard/style.css", get(style))
+	Ok(shell_router()
 		.route(
 			"/dashboard/session",
 			get(move || async move { secured(Json(json!({"trusted_devices":trusted}))) }),
 		)
 		.merge(legacy)
 		.merge(private))
+}
+
+fn shell_router() -> Router {
+	Router::new()
+		.route("/dashboard", get(page))
+		.route("/dashboard/", get(page))
+		.route("/dashboard/app.js", get(script))
+		.route("/dashboard/voice.js", get(voice_script))
+		.route("/dashboard/style.css", get(style))
+		.merge(pwa::router())
 }
 
 async fn trusted_access(
@@ -148,13 +154,22 @@ pub(crate) fn origin_refused() -> Response {
 	))
 }
 
+const CONTENT_SECURITY_POLICY: &str = concat!(
+	"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; ",
+	"img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; ",
+	"manifest-src 'self'; worker-src 'self'"
+);
+
 fn secured(body: impl IntoResponse) -> Response {
 	let mut response = body.into_response();
 	let headers = response.headers_mut();
 	headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
 	headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
 	headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
-	headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'".parse().unwrap());
+	headers.insert(
+		header::CONTENT_SECURITY_POLICY,
+		header::HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+	);
 	response
 }
 

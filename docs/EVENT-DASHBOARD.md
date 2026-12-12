@@ -14,6 +14,42 @@ or launch the live service.
 Open `/dashboard` on the API's existing origin, for example
 `http://127.0.0.1:8733/dashboard` for a loopback development service.
 
+### Install Edda Observatory on the Mac
+
+- **Safari (macOS Sonoma 14 or later)** — open the dashboard and choose
+  **File → Add to Dock**, then click **Add**. [Safari web app instructions](https://support.apple.com/en-us/104996)
+- **Chrome** — open the dashboard and click the install icon in the address bar,
+  or choose **⋮ → Cast, save, and share → Install page as app**.
+  [Chrome web app instructions](https://support.google.com/chrome/answer/9658361?hl=en)
+
+Both `http://127.0.0.1` and `http://localhost` are secure contexts for the
+dashboard on the Mac running the API. Installation and offline support from
+other devices require a browser-trusted HTTPS address configured through
+[the API's direct TLS setup](DIRECT-TLS.md).
+
+Open the dashboard while the API is reachable so the browser can cache the
+static app shell. The service worker prefers the network and can reopen the
+HTML, scripts, stylesheet, manifest, and icons from that cache when offline.
+Session configuration, API responses, and events stay out of the shell cache.
+When the API cannot be reached, the app shows “API unreachable — showing cached
+app shell; live data unavailable.” The notice clears when the API responds
+successfully. Reopening the app uses the existing trusted-device or
+remembered-token connection flow.
+
+The icon's source is `edda-ingest-api/src/dashboard/icons/icon.svg`. Regenerate
+the committed PNGs from the repository root with `rsvg-convert` (2.63.4 used):
+
+```sh
+icons=edda-ingest-api/src/dashboard/icons
+for size in 180 192 512; do
+	rsvg-convert --width "$size" --height "$size" \
+		--output "$icons/icon-$size.png" "$icons/icon.svg"
+done
+```
+
+When adding shell resources, update `SHELL_PATHS` and the cache version in
+`edda-ingest-api/src/dashboard/sw.js`.
+
 ### Trusted-device access
 
 For this private local deployment, configure:

@@ -4,8 +4,13 @@
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<meta name="color-scheme" content="dark">
+	<meta name="theme-color" content="#0d1116">
 	<title>Edda · Observatory</title>
+	<link rel="manifest" href="/dashboard/manifest.webmanifest">
+	<link rel="icon" type="image/svg+xml" href="/dashboard/icons/icon.svg">
+	<link rel="apple-touch-icon" href="/dashboard/icons/icon-180.png">
 	<link rel="stylesheet" href="/dashboard/style.css">
+	<script src="/dashboard/pwa.js" defer></script>
 	<script src="/dashboard/app.js" defer></script>
 	<script src="/dashboard/voice.js" defer></script>
 </head>
@@ -15,6 +20,7 @@
 		<span class="private-label">PRIVATE WORKSPACE</span>
 	</header>
 	<main>
+		<div id="api-offline" class="notice warning" role="status" hidden>API unreachable — showing cached app shell; live data unavailable</div>
 		<section class="intro">
 			<div><p class="eyebrow">EDDA / OPERATIONS</p><h1>Observatory<span class="accent">.</span></h1><p class="subtitle">Live input, database storage, and maintenance.</p></div>
 			<div class="session"><span id="connection-dot" class="dot"></span><span id="session-status" role="status">Disconnected</span></div>

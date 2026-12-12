@@ -1,0 +1,24 @@
+[tasks.fmt]
+description = "Check Rust formatting"
+run = "cargo fmt --all -- --check"
+
+[tasks.clippy]
+description = "Check all workspace targets with Clippy"
+run = "python3 scripts/verify.py clippy"
+
+[tasks.test]
+description = "Run ordinary workspace tests and doctests"
+run = "python3 scripts/verify.py test"
+
+[tasks.verify]
+description = "Run routine verification without PostgreSQL"
+depends = ["fmt"]
+run = "python3 scripts/verify.py fast"
+
+[tasks.postgres-smoke]
+description = "Run the catalog CLI smoke test in a disposable PostgreSQL cluster"
+run = """
+cargo run --locked --offline -p edda-test-support --example verify-postgres -- \
+	-p edda-catalog-cli --test sample_proof -- \
+	--ignored --exact actual_cli_sample_retry_failures_and_readonly_public_workflow
+"""

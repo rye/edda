@@ -21,3 +21,5 @@ CREATE TABLE edda_galaxy.write_timing (
 );
 
 CREATE INDEX galaxy_write_timing_window_end ON edda_galaxy.write_timing (window_end DESC);
+
+REVOKE ALL ON edda_galaxy.write_timing FROM PUBLIC;

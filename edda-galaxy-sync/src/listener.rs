@@ -1,13 +1,13 @@
 use crate::{
-	budgeted_capture, event, parser, retain_rejected, spool,
+	budgeted_capture, event, event_at, parser, retain_rejected, spool,
 	storage::{Queue, atomic},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::{
-	path::Path,
+	path::{Path, PathBuf},
 	sync::{
-		Arc,
+		Arc, Mutex,
 		atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
 		mpsc::{self, RecvTimeoutError},
 	},
@@ -19,6 +19,8 @@ use zeromq::{Socket, SocketRecv, ZmqMessage};
 const BATCH_RECORDS: usize = 128;
 const BATCH_BYTES: usize = 16 * 1024 * 1024;
 const BATCH_WAIT: Duration = Duration::from_millis(25);
+const DRAIN_LIMIT: Duration = Duration::from_secs(30);
+type Timestamp = chrono::DateTime<chrono::Utc>;
 const STATUS_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
@@ -29,8 +31,53 @@ struct Stats {
 	cancelled: AtomicBool,
 }
 
+#[derive(Default)]
+struct Lifecycle {
+	connected: Option<Timestamp>,
+	reconnect: Option<(Timestamp, &'static str)>,
+	reconnects: usize,
+}
+
+struct Handoff {
+	sender: Option<mpsc::Sender<Input>>,
+	lifecycle: Lifecycle,
+	failure: Option<String>,
+}
+
+struct Shared {
+	stats: Stats,
+	handoff: Mutex<Handoff>,
+}
+
+impl Shared {
+	fn new() -> (Arc<Self>, mpsc::Receiver<Input>) {
+		let (sender, incoming) = mpsc::channel();
+		(
+			Arc::new(Self {
+				stats: Stats::default(),
+				handoff: Mutex::new(Handoff {
+					sender: Some(sender),
+					lifecycle: Lifecycle::default(),
+					failure: None,
+				}),
+			}),
+			incoming,
+		)
+	}
+
+	fn close(&self, failure: Option<String>) {
+		let mut handoff = self.handoff.lock().unwrap();
+		if let Some(failure) = failure {
+			handoff.failure.get_or_insert(failure);
+			self.stats.cancelled.store(true, Relaxed);
+		}
+		handoff.sender.take();
+	}
+}
+
 struct Frame {
 	message: ZmqMessage,
+	oversized: bool,
 	received_at: SystemTime,
 	received: Instant,
 	charge: usize,
@@ -38,52 +85,83 @@ struct Frame {
 
 enum Input {
 	Frame(Frame),
-	Connected,
-	Reconnect(&'static str, oneshot::Sender<()>),
+	Lifecycle,
 }
 
 struct Inbox {
-	send: mpsc::Sender<Input>,
-	stats: Arc<Stats>,
+	shared: Arc<Shared>,
 	byte_limit: usize,
+	record_bound: usize,
 }
 
 impl Inbox {
 	fn enqueue(
 		&mut self,
-		message: ZmqMessage,
+		mut message: ZmqMessage,
 		received_at: SystemTime,
 		received: Instant,
 	) -> Result<()> {
-		// Charge multipart payloads and framing, including empty frames.
-		let charge = message.iter().fold(size_of::<Input>(), |bytes, part| {
-			bytes
-				.saturating_add(part.len())
-				.saturating_add(size_of_val(part))
-		});
-		// Only this producer can add bytes. The processor may free space
-		// concurrently, so a successful check also covers the reservation.
-		let depth = self.stats.queued_bytes.load(Relaxed);
-		if charge > self.byte_limit - depth {
-			self.stats.dropped_messages.fetch_add(1, Relaxed);
+		let charge = |message: &ZmqMessage| {
+			message.iter().fold(size_of::<Input>(), |bytes, part| {
+				bytes
+					.saturating_add(part.len())
+					.saturating_add(size_of_val(part))
+			})
+		};
+		let mut bytes = charge(&message);
+		let oversized = bytes > self.byte_limit;
+		if oversized {
+			// Copy only the diagnostic prefix, so a Bytes slice cannot pin
+			// the oversized transport allocation in the application queue.
+			let prefix = message.get(0).map_or_else(Vec::new, |part| {
+				part[..part.len().min(self.record_bound)].to_vec()
+			});
+			message = prefix.into();
+			bytes = charge(&message);
+		}
+		let handoff = self.shared.handoff.lock().unwrap();
+		let Some(send) = &handoff.sender else {
+			anyhow::bail!("capture input closed");
+		};
+		let stats = &self.shared.stats;
+		let depth = stats.queued_bytes.load(Relaxed);
+		if bytes > self.byte_limit - depth {
+			stats.dropped_messages.fetch_add(1, Relaxed);
 			return Ok(());
 		}
-		let previous = self.stats.queued_bytes.fetch_add(charge, Relaxed);
-		self.stats
-			.high_water_bytes
-			.fetch_max(previous + charge, Relaxed);
-		if self
-			.send
+		let previous = stats.queued_bytes.fetch_add(bytes, Relaxed);
+		stats.high_water_bytes.fetch_max(previous + bytes, Relaxed);
+		if send
 			.send(Input::Frame(Frame {
 				message,
+				oversized,
 				received_at,
 				received,
-				charge,
+				charge: bytes,
 			}))
 			.is_err()
 		{
-			self.stats.queued_bytes.fetch_sub(charge, Relaxed);
+			stats.queued_bytes.fetch_sub(bytes, Relaxed);
 			anyhow::bail!("capture processor exited");
+		}
+		Ok(())
+	}
+
+	fn transition(&self, at: Timestamp, reason: Option<&'static str>) -> Result<()> {
+		let mut handoff = self.shared.handoff.lock().unwrap();
+		let new_marker =
+			handoff.lifecycle.connected.is_none() && handoff.lifecycle.reconnect.is_none();
+		if let Some(reason) = reason {
+			handoff.lifecycle.reconnect = Some((at, reason));
+			handoff.lifecycle.reconnects += 1;
+		} else {
+			handoff.lifecycle.connected = Some(at);
+		}
+		// Coalesce transitions during a stall behind a single channel marker.
+		if new_marker && let Some(send) = &handoff.sender {
+			send.send(Input::Lifecycle)
+				.ok()
+				.context("capture processor exited")?;
 		}
 		Ok(())
 	}
@@ -109,11 +187,7 @@ async fn receive(endpoint: &str, inbox: &mut Inbox) -> Result<()> {
 		})
 		.await;
 		let reason = if matches!(setup, Ok(Ok(()))) {
-			inbox
-				.send
-				.send(Input::Connected)
-				.ok()
-				.context("capture processor exited")?;
+			inbox.transition(chrono::Utc::now(), None)?;
 			while let Ok(result) =
 				tokio::time::timeout(Duration::from_secs(120), receive_one(&mut socket, inbox))
 					.await
@@ -127,15 +201,9 @@ async fn receive(endpoint: &str, inbox: &mut Inbox) -> Result<()> {
 		} else {
 			"connection failed; possible loss"
 		};
+		let at = chrono::Utc::now();
 		drop(socket);
-		// Keep lifecycle messages bounded even if the processor stalls across reconnects.
-		let (done, persisted) = oneshot::channel();
-		inbox
-			.send
-			.send(Input::Reconnect(reason, done))
-			.ok()
-			.context("capture processor exited")?;
-		persisted.await.context("capture processor exited")?;
+		inbox.transition(at, Some(reason))?;
 		tokio::time::sleep(Duration::from_secs(delay)).await;
 		delay = (delay * 2).min(60);
 	}
@@ -153,83 +221,123 @@ pub async fn listen(
 		(1..=256 * 1024 * 1024).contains(&bound),
 		"invalid record bound"
 	);
-	// Leave room for at least one maximum-size single-frame record and its metadata.
-	let byte_limit = (64 * 1024 * 1024).max(bound + 1024);
-	let stats = Arc::new(Stats::default());
-	let (send, incoming) = mpsc::channel();
-	let mut inbox = Inbox {
-		send,
-		stats: stats.clone(),
-		byte_limit,
-	};
-	let root_owned = root.to_owned();
 	let endpoint_owned = endpoint.to_owned();
-	let worker_stats = stats.clone();
-	let (ready, started) = oneshot::channel();
+	capture(
+		Processor::new(
+			root,
+			endpoint,
+			reserve,
+			bound,
+			(64 * 1024 * 1024).max(bound + 1024),
+		),
+		max,
+		move |mut inbox| async move { receive(&endpoint_owned, &mut inbox).await },
+		tokio::signal::ctrl_c,
+		|admit| async move {
+			let reader = async move {
+				let _ = admit.send(());
+				std::future::pending::<Result<()>>().await
+			};
+			match budget_url {
+				Some(url) => budgeted_capture(root, url, Duration::from_secs(30), reader).await,
+				None => reader.await,
+			}
+		},
+	)
+	.await
+}
+
+async fn capture<R, S, B>(
+	processor: Processor,
+	max: u64,
+	receive: impl FnOnce(Inbox) -> R,
+	mut shutdown: impl FnMut() -> S,
+	budget: impl FnOnce(oneshot::Sender<()>) -> B,
+) -> Result<()>
+where
+	R: Future<Output = Result<()>> + Send + 'static,
+	S: Future<Output = std::io::Result<()>>,
+	B: Future<Output = Result<()>>,
+{
+	let byte_limit = processor.byte_limit;
+	let record_bound = processor.bound;
+	let (shared, incoming) = Shared::new();
 	let (admit, admitted) = oneshot::channel();
-	let processor_endpoint = endpoint_owned.clone();
-	let mut worker = tokio::task::spawn_blocking(move || {
-		if admitted.blocking_recv().is_err() {
-			return Ok(());
+	let (ready, started) = oneshot::channel();
+	let mut budget = std::pin::pin!(budget(admit));
+	let mut admitted = std::pin::pin!(admitted);
+	tokio::select! {
+		biased;
+		result = &mut budget => {
+			if let Err(error) = &result {
+				event(&processor.root, "capture_failed", &format!("{error:#}"))?;
+			}
+			return result;
 		}
-		let queue = Queue::open(&root_owned, max, reserve)?;
+		result = &mut admitted => result.context("capture admission ended")?,
+		result = shutdown() => return Ok(result?),
+	}
+
+	let worker_shared = shared.clone();
+	let mut worker = tokio::task::spawn_blocking(move || {
+		let queue = Queue::open(&processor.root, max, processor.reserve)?;
 		event(
-			&root_owned,
+			&processor.root,
 			"capture_start",
 			"possible gap since prior capture; reconciliation required",
 		)?;
 		let _ = ready.send(());
-		Processor::new(&root_owned, &processor_endpoint, reserve, bound, byte_limit).run(
-			queue,
-			incoming,
-			&worker_stats,
-		)
+		processor.run(queue, incoming, &worker_shared)
 	});
-	// Keep the worker alive until the controller knows whether to drain or
-	// abandon the backlog. Only the receiver can enqueue data.
-	let controller_send = inbox.send.clone();
+
 	let mut receiver = tokio::task::JoinSet::new();
-	let reader = {
-		let receiver = &mut receiver;
-		async move {
-			admit.send(()).ok().context("capture processor exited")?;
-			started.await.context("capture processor failed to start")?;
-			receiver.spawn(async move {
-				tokio::select! {
-					result = receive(&endpoint_owned, &mut inbox) => result,
-					result = tokio::signal::ctrl_c() => Ok(result?),
-				}
-			});
-			receiver
-				.join_next()
-				.await
-				.context("missing receive task")??
-		}
+	let read = async {
+		started.await.context("capture processor failed to start")?;
+		receiver.spawn(receive(Inbox {
+			shared: shared.clone(),
+			byte_limit,
+			record_bound,
+		}));
+		receiver
+			.join_next()
+			.await
+			.context("missing receive task")?
+			.context("capture receive task failed")?
 	};
-	let admission = async {
-		match budget_url {
-			Some(url) => budgeted_capture(root, url, Duration::from_secs(30), reader).await,
-			None => reader.await,
-		}
+	let stopped = tokio::select! {
+		biased;
+		result = &mut worker => return result?,
+		result = &mut budget => result,
+		result = read => result,
+		result = shutdown() => result.map_err(Into::into),
 	};
-	let received = tokio::select! {
-		result = admission => result,
-		result = &mut worker => {
-			return result?;
-		},
-	};
-	if received.is_err() {
-		stats.cancelled.store(true, Relaxed);
-	}
+	shared.close(stopped.as_ref().err().map(|error| format!("{error:#}")));
 	receiver.shutdown().await;
-	drop(controller_send);
-	worker.await??;
-	received
+	if let Err(error) = stopped {
+		worker.await??;
+		return Err(error);
+	}
+
+	let forced = tokio::select! {
+		biased;
+		result = &mut worker => return result?,
+		result = &mut budget => result,
+		result = shutdown() => {
+			result.map_err(anyhow::Error::from).and_then(|()| Err(anyhow::anyhow!("second operator interrupt")))
+		}
+		_ = tokio::time::sleep(DRAIN_LIMIT) => Err(anyhow::anyhow!("capture drain deadline exceeded")),
+	};
+	if let Err(error) = forced {
+		shared.close(Some(format!("{error:#}")));
+		worker.await??;
+		return Err(error);
+	}
+	worker.await?
 }
 
-struct Processor<'a> {
-	root: &'a Path,
-	endpoint: &'a str,
+struct Processor {
+	root: PathBuf,
+	endpoint: String,
 	reserve: u64,
 	bound: usize,
 	byte_limit: usize,
@@ -240,17 +348,11 @@ struct Processor<'a> {
 	max_durable_ms: u128,
 }
 
-impl<'a> Processor<'a> {
-	fn new(
-		root: &'a Path,
-		endpoint: &'a str,
-		reserve: u64,
-		bound: usize,
-		byte_limit: usize,
-	) -> Self {
+impl Processor {
+	fn new(root: &Path, endpoint: &str, reserve: u64, bound: usize, byte_limit: usize) -> Self {
 		Self {
-			root,
-			endpoint,
+			root: root.to_owned(),
+			endpoint: endpoint.to_owned(),
 			reserve,
 			bound,
 			byte_limit,
@@ -266,7 +368,7 @@ impl<'a> Processor<'a> {
 		let total = stats.dropped_messages.load(Relaxed);
 		if total > self.reported_drops {
 			event(
-				self.root,
+				&self.root,
 				"capture_loss",
 				&format!(
 					"receive buffer overflow: dropped_messages={} total_dropped_messages={total}",
@@ -295,17 +397,20 @@ impl<'a> Processor<'a> {
 
 	fn decode(&self, frame: Frame) -> Result<Option<spool::Record>> {
 		let first = frame.message.get(0);
-		if frame.message.len() != 1 || first.is_none_or(|part| part.len() > self.bound) {
+		if frame.oversized
+			|| frame.message.len() != 1
+			|| first.is_none_or(|part| part.len() > self.bound)
+		{
 			if let Some(part) = first {
 				retain_rejected(
-					self.root,
+					&self.root,
 					&part[..part.len().min(self.bound)],
 					"multipart/oversized: diagnostic first frame prefix only; incomplete",
 					self.reserve,
 				)?;
 			}
 			event(
-				self.root,
+				&self.root,
 				"rejected",
 				"multipart/oversized compressed record; record lost",
 			)?;
@@ -315,38 +420,83 @@ impl<'a> Processor<'a> {
 		match parser::decompress(part, self.bound) {
 			Ok(value) => Ok(Some(spool::Record::encode(&value, frame.received_at)?)),
 			Err(error) => {
-				retain_rejected(self.root, part, &format!("{error:#}"), self.reserve)?;
+				retain_rejected(&self.root, part, &format!("{error:#}"), self.reserve)?;
 				Ok(None)
 			}
 		}
+	}
+
+	fn publish_transitions(&mut self, shared: &Shared) -> Result<()> {
+		let lifecycle = std::mem::take(&mut shared.handoff.lock().unwrap().lifecycle);
+		if let Some((at, reason)) = lifecycle.reconnect {
+			let detail = format!("{reason}, reconnects={}", lifecycle.reconnects);
+			event_at(&self.root, "reconnect", &detail, at)?;
+		}
+		if let Some(at) = lifecycle.connected {
+			self.started_at = Some(at);
+			self.report(&shared.stats)?;
+		}
+		Ok(())
 	}
 
 	fn run(
 		mut self,
 		mut queue: Queue,
 		incoming: mpsc::Receiver<Input>,
-		stats: &Stats,
+		shared: &Shared,
 	) -> Result<()> {
-		let result = self.process(&mut queue, incoming, stats);
-		let report = self.report(stats);
-		if let Err(error) = result {
-			event(self.root, "capture_failed", &format!("{error:#}"))?;
-			return Err(error);
+		let mut batch = Vec::with_capacity(BATCH_RECORDS);
+		let mut abandoned = (0, 0);
+		let result = self.process(&mut queue, &incoming, shared, &mut batch, &mut abandoned);
+		// Close admission under the same lock used by senders before taking
+		// the final count. No frame can join the backlog after this point.
+		shared.close(None);
+		while let Ok(input) = incoming.try_recv() {
+			if let Input::Frame(frame) = input {
+				shared.stats.queued_bytes.fetch_sub(frame.charge, Relaxed);
+				abandoned.0 += 1;
+				abandoned.1 += frame.charge;
+			}
 		}
-		report?;
-		if !stats.cancelled.load(Relaxed) {
-			event(self.root, "capture_stop", "operator interrupt")?;
+		let pending = batch.len();
+		let (queued, bytes) = abandoned;
+		let loss = if queued > 0 || pending > 0 {
+			let detail = format!(
+				"abandoned at shutdown: queued={queued} bytes={bytes} pending_batch={pending}"
+			);
+			event(&self.root, "capture_loss", &detail).inspect_err(|error| {
+				eprintln!("capture_loss: {detail}, event write failed: {error:#}");
+			})
+		} else {
+			Ok(())
+		};
+		let failure = shared.handoff.lock().unwrap().failure.take();
+		let result = result.and_then(|()| match failure {
+			Some(failure) => Err(anyhow::anyhow!(failure)),
+			None => Ok(()),
+		});
+		let report = self.report(&shared.stats);
+		let outcome = result
+			.and(loss)
+			.and(report)
+			.and_then(|()| event(&self.root, "capture_stop", "operator interrupt"));
+		if let Err(error) = &outcome
+			&& let Err(log_error) = event(&self.root, "capture_failed", &format!("{error:#}"))
+		{
+			eprintln!("capture_failed: {error:#}, event write failed: {log_error:#}");
 		}
-		Ok(())
+		outcome
 	}
 
 	fn process(
 		&mut self,
 		queue: &mut Queue,
-		incoming: mpsc::Receiver<Input>,
-		stats: &Stats,
+		incoming: &mpsc::Receiver<Input>,
+		shared: &Shared,
+		batch: &mut Vec<spool::Record>,
+		abandoned: &mut (usize, usize),
 	) -> Result<()> {
-		let mut batch = Vec::with_capacity(BATCH_RECORDS);
+		let stats = &shared.stats;
 		let mut bytes = 0;
 		let mut oldest = None::<Instant>;
 		let mut flush_at = None::<Instant>;
@@ -363,7 +513,7 @@ impl<'a> Processor<'a> {
 					|| bytes >= BATCH_BYTES
 					|| flush_at.is_some_and(|deadline| now >= deadline))
 			{
-				queue.push_batch(&batch).with_context(|| {
+				queue.push_batch(batch).with_context(|| {
 					format!(
 						"batch of {} records did not commit; possible loss",
 						batch.len()
@@ -382,7 +532,10 @@ impl<'a> Processor<'a> {
 				return result;
 			}
 			if now >= report_at {
-				self.report(stats)?;
+				if let Err(error) = self.report(stats) {
+					finished = Some(Err(error));
+					continue;
+				}
 				report_at = Instant::now() + STATUS_INTERVAL;
 			}
 			let deadline = report_at.min(flush_at.unwrap_or(report_at));
@@ -390,8 +543,11 @@ impl<'a> Processor<'a> {
 				Ok(Input::Frame(frame)) => {
 					stats.queued_bytes.fetch_sub(frame.charge, Relaxed);
 					if stats.cancelled.load(Relaxed) {
+						abandoned.0 += 1;
+						abandoned.1 += frame.charge;
 						return Ok(());
 					}
+					let charge = frame.charge;
 					let received = frame.received;
 					let processing_started = Instant::now();
 					match self.decode(frame) {
@@ -402,16 +558,17 @@ impl<'a> Processor<'a> {
 							batch.push(record);
 						}
 						Ok(None) => {}
-						Err(error) => finished = Some(Err(error)),
+						Err(error) => {
+							abandoned.0 += 1;
+							abandoned.1 += charge;
+							finished = Some(Err(error));
+						}
 					}
 				}
-				Ok(Input::Connected) => {
-					self.started_at = Some(chrono::Utc::now());
-					self.report(stats)?;
-				}
-				Ok(Input::Reconnect(reason, done)) => {
-					event(self.root, "reconnect", reason)?;
-					let _ = done.send(());
+				Ok(Input::Lifecycle) => {
+					if let Err(error) = self.publish_transitions(shared) {
+						finished = Some(Err(error));
+					}
 				}
 				Err(RecvTimeoutError::Timeout) => {}
 				Err(RecvTimeoutError::Disconnected) => finished = Some(Ok(())),
@@ -492,27 +649,272 @@ mod tests {
 		Ok(())
 	}
 
+	#[derive(Clone, Copy)]
+	enum Exit {
+		Interrupt,
+		SecondInterrupt,
+		Budget,
+		BudgetDuringDrain,
+		Processor,
+		Panic,
+	}
+
+	async fn shutdown_fixture(exit: Exit) -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path();
+		spool::initialize(root)?;
+		let (interrupt, interrupted) = tokio::sync::mpsc::unbounded_channel();
+		let interrupted = Arc::new(tokio::sync::Mutex::new(interrupted));
+		let (refuse, refused) = oneshot::channel();
+		let refuse = Mutex::new(Some(refuse));
+		let (start, start_reading) = oneshot::channel();
+		let (online, online_rx) = oneshot::channel();
+		let (queued, queued_rx) = oneshot::channel();
+		let worker = capture(
+			Processor::new(root, "synthetic", 0, 1024, 1024 * 1024),
+			if matches!(exit, Exit::Processor) {
+				0
+			} else {
+				1_000_000
+			},
+			move |mut inbox| async move {
+				let _ = online.send(inbox.shared.clone());
+				start_reading.await?;
+				let at = chrono::Utc::now();
+				inbox.transition(at, None)?;
+				for n in 1..=300 {
+					inbox.enqueue(wire(n)?.into(), at.into(), Instant::now())?;
+				}
+				let _ = queued.send(());
+				assert!(!matches!(exit, Exit::Panic), "fixture receive panic");
+				std::future::pending().await
+			},
+			move || {
+				let interrupted = interrupted.clone();
+				async move {
+					interrupted.lock().await.recv().await;
+					Ok(())
+				}
+			},
+			move |admit| async move {
+				let _ = admit.send(());
+				refused.await?;
+				anyhow::bail!("fixture budget refusal")
+			},
+		);
+		let fixture = async {
+			let shared = online_rx.await?;
+			let spool::Reader::Sqlite(db) = spool::Reader::open(root)? else {
+				unreachable!();
+			};
+			db.execute_batch("BEGIN IMMEDIATE")?;
+			start.send(()).unwrap();
+			queued_rx.await?;
+			assert!(shared.stats.queued_bytes.load(Relaxed) > 0);
+			match exit {
+				Exit::Interrupt | Exit::SecondInterrupt | Exit::BudgetDuringDrain => {
+					interrupt.send(()).unwrap()
+				}
+				Exit::Budget => refuse.lock().unwrap().take().unwrap().send(()).unwrap(),
+				Exit::Processor | Exit::Panic => {}
+			}
+			if !matches!(exit, Exit::Processor) {
+				tokio::time::timeout(Duration::from_secs(5), async {
+					while shared.handoff.lock().unwrap().sender.is_some() {
+						tokio::task::yield_now().await;
+					}
+				})
+				.await?;
+			}
+			match exit {
+				Exit::SecondInterrupt => interrupt.send(()).unwrap(),
+				Exit::BudgetDuringDrain => refuse.lock().unwrap().take().unwrap().send(()).unwrap(),
+				_ => {}
+			}
+			if matches!(exit, Exit::SecondInterrupt | Exit::BudgetDuringDrain) {
+				tokio::time::timeout(Duration::from_secs(5), async {
+					while !shared.stats.cancelled.load(Relaxed) {
+						tokio::task::yield_now().await;
+					}
+				})
+				.await?;
+			}
+			db.execute_batch("ROLLBACK")?;
+			Ok::<_, anyhow::Error>(())
+		};
+		let (result, fixture_result) = tokio::time::timeout(Duration::from_secs(10), async {
+			tokio::join!(worker, fixture)
+		})
+		.await?;
+		fixture_result?;
+		let latest = spool::Reader::open(root)?.latest()?;
+		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
+		match exit {
+			Exit::Interrupt => {
+				result?;
+				assert_eq!(latest, 300);
+				assert!(events.contains("capture_stop"));
+				assert!(!events.contains("abandoned at shutdown"));
+			}
+			_ => {
+				let error = format!("{:#}", result.unwrap_err());
+				assert!(
+					error.contains(match exit {
+						Exit::Budget | Exit::BudgetDuringDrain => "fixture budget refusal",
+						Exit::SecondInterrupt => "second operator interrupt",
+						Exit::Panic => "fixture receive panic",
+						_ => "queue quota reached",
+					}),
+					"{error}"
+				);
+				let loss = events.find("abandoned at shutdown: queued=").unwrap();
+				assert!(loss < events.find("capture_failed").unwrap());
+				let counts: Vec<u64> = events[loss..]
+					.split('"')
+					.next()
+					.unwrap()
+					.split_whitespace()
+					.skip(3)
+					.take(3)
+					.map(|field| {
+						field
+							.trim_end_matches('"')
+							.split_once('=')
+							.unwrap()
+							.1
+							.parse()
+					})
+					.collect::<std::result::Result<_, _>>()?;
+				assert_eq!(latest + counts[0] + counts[2], 300);
+				assert!(counts[1] > 0);
+			}
+		}
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn interrupt_drains_backlog() -> Result<()> {
+		shutdown_fixture(Exit::Interrupt).await
+	}
+
+	#[tokio::test]
+	async fn budget_refusal_counts_abandonment() -> Result<()> {
+		shutdown_fixture(Exit::Budget).await
+	}
+
+	#[tokio::test]
+	async fn processor_error_counts_abandonment_and_fails_capture() -> Result<()> {
+		shutdown_fixture(Exit::Processor).await
+	}
+
+	#[tokio::test]
+	async fn a_second_interrupt_abandons_the_backlog() -> Result<()> {
+		shutdown_fixture(Exit::SecondInterrupt).await
+	}
+
+	#[tokio::test]
+	async fn budget_refusal_still_applies_during_drain() -> Result<()> {
+		shutdown_fixture(Exit::BudgetDuringDrain).await
+	}
+
+	#[tokio::test]
+	async fn receive_task_panic_is_logged() -> Result<()> {
+		shutdown_fixture(Exit::Panic).await
+	}
+
+	#[tokio::test]
+	async fn status_write_failure_flushes_prepared_records() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path();
+		spool::initialize(root)?;
+		std::fs::create_dir(root.join("listener.json"))?;
+		let error = capture(
+			Processor::new(root, "synthetic", 0, 1024, 8192),
+			1_000_000,
+			|mut inbox| async move {
+				inbox.enqueue(wire(1)?.into(), SystemTime::now(), Instant::now())?;
+				inbox.transition(chrono::Utc::now(), None)
+			},
+			std::future::pending,
+			|admit| async {
+				let _ = admit.send(());
+				std::future::pending().await
+			},
+		)
+		.await;
+		assert!(error.is_err());
+		assert_eq!(spool::Reader::open(root)?.latest()?, 1);
+		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
+		assert!(events.contains("capture_failed"));
+		assert!(!events.contains("abandoned at shutdown"));
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn oversized_input_preserves_the_rejected_prefix() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path();
+		spool::initialize(root)?;
+		let connected_at = Timestamp::from_timestamp(123, 0).unwrap();
+		let reconnect_at = connected_at + chrono::Duration::seconds(5);
+		capture(
+			Processor::new(root, "synthetic", 0, 64, 1024),
+			1_000_000,
+			move |mut inbox| async move {
+				inbox.transition(connected_at, None)?;
+				inbox.enqueue(vec![42u8; 2048].into(), connected_at.into(), Instant::now())?;
+				inbox.transition(reconnect_at, Some("fixture reconnect"))?;
+				Ok(())
+			},
+			std::future::pending,
+			|admit| async {
+				let _ = admit.send(());
+				std::future::pending().await
+			},
+		)
+		.await?;
+		let status: serde_json::Value = crate::storage::load(&root.join("listener.json"))?;
+		assert_eq!(status["started_at"], json!(connected_at));
+		assert_eq!(status["channel_dropped_messages"], 0);
+		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
+		assert!(events.contains("multipart/oversized compressed record"));
+		assert!(events.lines().any(|line| {
+			line.contains("\"kind\":\"reconnect\"")
+				&& line.contains(&json!(reconnect_at).to_string())
+		}));
+		let prefix = std::fs::read_dir(root.join("rejected"))?
+			.filter_map(|entry| entry.ok().map(|entry| entry.path()))
+			.find(|path| path.extension().is_some_and(|ext| ext == "zlib"))
+			.context("missing retained prefix")?;
+		assert_eq!(std::fs::read(prefix)?, vec![42; 64]);
+		Ok(())
+	}
+
 	#[tokio::test]
 	async fn pub_burst_is_durable_and_ordered() -> Result<()> {
 		let dir = tempfile::tempdir()?;
 		let root = dir.path();
 		spool::initialize(root)?;
 		let (mut pub_socket, mut sub_socket) = connected_pair().await?;
-		let (send, incoming) = mpsc::channel();
-		let stats = Arc::new(Stats::default());
+		let (shared, incoming) = Shared::new();
 		let mut inbox = Inbox {
-			send,
-			stats: stats.clone(),
+			shared: shared.clone(),
 			byte_limit: 8 * 1024 * 1024,
+			record_bound: 1024,
 		};
-		inbox.send.send(Input::Connected).unwrap();
+		inbox.transition(chrono::Utc::now(), None)?;
+		let worker_shared = shared.clone();
 		let path = root.to_owned();
 		let worker = tokio::task::spawn_blocking(move || {
 			let queue = Queue::open(&path, 1_000_000, 0)?;
-			Processor::new(&path, "loopback", 0, 1024, 8 * 1024 * 1024).run(queue, incoming, &stats)
+			Processor::new(&path, "loopback", 0, 1024, 8 * 1024 * 1024).run(
+				queue,
+				incoming,
+				&worker_shared,
+			)
 		});
 		burst(&mut pub_socket, &mut sub_socket, &mut inbox, 1, 10_000).await?;
-		drop(inbox);
+		shared.close(None);
 		worker.await??;
 		let reader = spool::Reader::open(root)?;
 		assert_eq!(reader.latest()?, 10_000);
@@ -529,43 +931,47 @@ mod tests {
 	#[tokio::test]
 	async fn blocked_sqlite_sink_reports_receive_overflow() -> Result<()> {
 		static BUSY: AtomicBool = AtomicBool::new(false);
+		static RELEASE: AtomicBool = AtomicBool::new(false);
+		struct Release;
+		impl Drop for Release {
+			fn drop(&mut self) {
+				RELEASE.store(true, Relaxed);
+			}
+		}
+		let _release = Release;
 		let dir = tempfile::tempdir()?;
 		let root = dir.path();
 		spool::initialize(root)?;
 		let (mut pub_socket, mut sub_socket) = connected_pair().await?;
 		let queue = Queue::open(root, 1_000_000, 0)?;
-		queue.set_busy_handler(|attempt| {
+		queue.set_busy_handler(|_| {
 			BUSY.store(true, Relaxed);
-			std::thread::sleep(Duration::from_millis(1));
-			attempt < 5000
+			while !RELEASE.load(Relaxed) {
+				std::thread::sleep(Duration::from_millis(1));
+			}
+			true
 		})?;
 		let spool::Reader::Sqlite(mut reader_db) = spool::Reader::open(root)? else {
 			unreachable!();
 		};
 		let lock = reader_db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-		let (send, incoming) = mpsc::channel();
-		let stats = Arc::new(Stats::default());
+		let (shared, incoming) = Shared::new();
 		let byte_limit = 1024;
 		let mut inbox = Inbox {
-			send,
-			stats: stats.clone(),
+			shared: shared.clone(),
 			byte_limit,
+			record_bound: 512,
 		};
-		inbox.send.send(Input::Connected).unwrap();
-		let before = SystemTime::now()
-			.duration_since(SystemTime::UNIX_EPOCH)?
-			.as_secs();
-		burst(&mut pub_socket, &mut sub_socket, &mut inbox, 1, 1).await?;
-		let after = SystemTime::now()
-			.duration_since(SystemTime::UNIX_EPOCH)?
-			.as_secs();
+		inbox.transition(chrono::Utc::now(), None)?;
+		let received_at = SystemTime::UNIX_EPOCH + Duration::from_secs(123);
+		inbox.enqueue(wire(1)?.into(), received_at, Instant::now())?;
 		let path = root.to_owned();
-		let worker_stats = stats.clone();
+		let worker_shared = shared.clone();
 		let worker = tokio::task::spawn_blocking(move || {
 			Processor::new(&path, "loopback", 0, 1024, byte_limit).run(
 				queue,
 				incoming,
-				&worker_stats,
+				&worker_shared,
 			)
 		});
 		tokio::time::timeout(Duration::from_secs(4), async {
@@ -579,6 +985,7 @@ mod tests {
 			burst(&mut pub_socket, &mut sub_socket, &mut inbox, 2, 100),
 		)
 		.await??;
+		let stats = &shared.stats;
 		let losses = stats.dropped_messages.load(Relaxed);
 		assert!(losses > 0 && losses < 100);
 		assert!(stats.high_water_bytes.load(Relaxed) <= byte_limit);
@@ -586,10 +993,9 @@ mod tests {
 			lock.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, u64>(0))?,
 			0
 		);
-		// Delay commit until the wall-clock receive timestamp is distinguishable.
-		tokio::time::sleep(Duration::from_secs(1)).await;
 		lock.rollback()?;
-		drop(inbox);
+		RELEASE.store(true, Relaxed);
+		shared.close(None);
 		worker.await??;
 		let reader = spool::Reader::open(root)?;
 		assert_eq!(reader.latest()?, (101 - losses) as u64);
@@ -601,11 +1007,10 @@ mod tests {
 			[],
 			|row| row.get(0),
 		)?;
-		assert!((before..=after).contains(&captured_at));
+		assert_eq!(captured_at, 123);
 		let status: serde_json::Value = crate::storage::load(&root.join("listener.json"))?;
 		assert_eq!(status["channel_dropped_messages"], losses);
 		assert_eq!(status["channel_depth_bytes"], 0);
-		assert!(status["max_receive_to_durable_ms"].as_u64().unwrap() >= 1000);
 		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
 		assert!(
 			events

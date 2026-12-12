@@ -138,8 +138,8 @@ it never restarts clients. Budget for the temporary duplicate spool before copyi
 EDDN PUB/SUB offers neither replay nor a delivery sequence: **capture is not
 lossless**. Connection errors/120-second silence cause reconnect with 1–60 second
 backoff. `capture-events.jsonl` records starts, stops, rejects, possible gaps,
-and counted `capture_loss` events for messages dropped when the receive buffer
-fills. The buffer charges compressed payload and framing bytes, with a 64 MiB
+and counted `capture_loss` events for receive buffer overflow and abandoned
+backlogs. The buffer charges compressed payload and framing bytes, with a 64 MiB
 minimum budget that grows if needed to admit one maximum-size frame.
 `listener.json` reports queue depth and high-water bytes, dropped messages,
 latest and largest batches, and maximum receive-to-durable latency. The
@@ -582,7 +582,9 @@ A cooperative yield between frames lets the monitor run while buffered receives
 stay ready. A check timeout (120 seconds), error or refusal stops this
 invocation's reader and exits nonzero after the processor releases the queue
 lock. The processor stops taking new batches on refusal. A write already in
-progress can finish. The old running listener must be replaced by its owner to enable this.
+progress can finish. The first interrupt drains the receive queue while budget
+checks continue. A second interrupt or a 30-second drain deadline abandons the
+remaining backlog and logs its size once the processor can resume. The old running listener must be replaced by its owner to enable this.
 The filesystem walker checks its deadline between entries/batches and while
 waiting for the shared lock. A kernel filesystem call itself cannot be
 interrupted, so this is a cooperative deadline rather than a guaranteed process

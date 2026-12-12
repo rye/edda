@@ -327,15 +327,23 @@ async fn db(url: &Option<String>) -> Result<sqlx::PgConnection> {
 	.map_err(Into::into)
 }
 fn event(root: &Path, kind: &str, detail: &str) -> Result<()> {
+	event_at(root, kind, detail, chrono::Utc::now())
+}
+fn event_at(
+	root: &Path,
+	kind: &str,
+	detail: &str,
+	at: chrono::DateTime<chrono::Utc>,
+) -> Result<()> {
 	use std::io::Write;
 	let mut f = fs::OpenOptions::new()
 		.create(true)
 		.append(true)
 		.open(root.join("capture-events.jsonl"))?;
-	// The budget monitor and capture processor may append concurrently.
+	// Append the complete JSON line in one write.
 	let line = format!(
 		"{}\n",
-		json!({"at":chrono::Utc::now(),"kind":kind,"detail":detail,"coverage":"EDDN PUB/SUB has no replay or sequence guarantee; loss may be unmeasurable"})
+		json!({"at":at,"kind":kind,"detail":detail,"coverage":"EDDN PUB/SUB has no replay or sequence guarantee; loss may be unmeasurable"})
 	);
 	f.write_all(line.as_bytes())?;
 	f.sync_all()?;
@@ -401,13 +409,12 @@ async fn budgeted_capture(
 					eprintln!("capture budget: {r}");
 				}
 				Err(e) => {
-					event(root, "capture_failed", &format!("combined budget: {e:#}"))?;
-					return Err(e);
+					return Err(e).context("combined budget");
 				}
 			}
 		}
 	};
-	// Returning drops the receive future and closes its socket.
+	// The caller owns the capture lifecycle after admission.
 	tokio::select! { r = reader => r, r = monitor => r }
 }
 async fn worker(
@@ -1988,7 +1995,7 @@ mod postgres_tests {
 		.await?;
 		assert!(refused.is_err());
 		assert!(lock(root, "capture.lock").is_ok());
-		assert!(fs::read_to_string(root.join("capture-events.jsonl"))?.contains("combined budget"));
+		assert!(format!("{:#}", refused.unwrap_err()).contains("combined budget"));
 		// Capture can publish while a finite worker drain enumerates the directory.
 		// Read a consecutive prefix through the observed watermark, then drain the
 		// remainder: directory enumeration itself is not a consistent snapshot.

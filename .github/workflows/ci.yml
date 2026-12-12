@@ -55,11 +55,7 @@ jobs:
         uses: ./.github/actions/setup-mise
 
       - name: Check Bun dashboard
-        working-directory: apps/edda-ui
-        run: |
-          bun install --frozen-lockfile
-          bun run typecheck
-          bun test
+        run: mise run ui
 
       - name: Check formatting
         run: cargo fmt --all -- --check

@@ -31,12 +31,18 @@ After updating this app, run `git pull` and restart your Bun server on port
 
 ## Install and verify
 
-Use **Bun 1.4.5**, pinned in `package.json` and the repository's `mise.toml`. Install dependencies once.
-Startup builds the browser bundle in memory and works offline after installation.
+Use **Bun 1.4.5**, pinned in `package.json` and the repository's `mise.toml`;
+`mise install` provides it. Run `mise run ui` from any directory in the
+repository to check the Bun version, install locked dependencies, typecheck,
+and run the fast tests. CI runs the same task. The fast server tests start
+loopback fixtures. Startup builds the browser bundle in memory and works offline
+after installation.
+
+To run the same commands directly:
 
 ```sh
 cd apps/edda-ui
-bun --version
+test "$(bun --version)" = 1.4.5
 bun install --frozen-lockfile
 bun run typecheck
 bun test
@@ -60,7 +66,7 @@ EDDA_UI_PARITY=1 bun test test/parity.test.ts
 ```
 
 CI installs Bun with `mise install`, which checks the download against the
-SHA-256 in `mise.lock`. It runs type checking and the fast tests. The isolated PostgreSQL parity test is local and opt-in.
+SHA-256 in `mise.lock`, then runs `mise run ui`. The isolated PostgreSQL parity test is local and opt-in.
 
 ## Shared configuration
 

@@ -8,10 +8,8 @@ The default implementation is a local stdio adapter, described in
 [`docs/MCP-BRIDGE.md`](../../docs/MCP-BRIDGE.md). A separately enabled
 [authenticated HTTP backend](../../docs/MCP-HTTP.md) binds only to loopback for
 a configured static client and trusted TLS proxy; external client/proxy
-integration remains separate. It advertises `get_commander_context`,
-`get_material_inventory`, `get_body_context`, `get_exploration_opportunities`,
-bounded `wait_for_events`, `search_bodies`, `get_system`, `get_body` and
-`get_cache_coverage`. Commander reads use the
+integration remains separate. The bridge guide lists the
+[advertised tools](../../docs/MCP-BRIDGE.md#advertised-tools). Commander reads use the
 authenticated ingestion API; catalog material search uses a restricted
 SELECT-only PostgreSQL role. Owner, admin and catalog-write credentials are
 refused. Optional separately authenticated post-query hydration intent is

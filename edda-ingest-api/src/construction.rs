@@ -735,6 +735,7 @@ mod tests {
 			.ingest(batch(vec![one.record.clone(), three.record.clone()]))
 			.unwrap();
 		let gap = store
+			.journal_indexes
 			.construction
 			.query(&query(), store.received_through, store.has_gaps())
 			.unwrap();
@@ -745,6 +746,7 @@ mod tests {
 		store.ingest(batch(vec![two.record])).unwrap();
 		store.ingest(batch(vec![one.record, three.record])).unwrap();
 		let expected = store
+			.journal_indexes
 			.construction
 			.query(&query(), store.received_through, store.has_gaps())
 			.unwrap();
@@ -754,6 +756,7 @@ mod tests {
 		let store = crate::Store::open(root.clone(), "fixture".into()).unwrap();
 		assert_eq!(
 			store
+				.journal_indexes
 				.construction
 				.query(&query(), store.received_through, store.has_gaps())
 				.unwrap(),
@@ -762,6 +765,7 @@ mod tests {
 		std::fs::rename(root.join("batches"), root.join("offline-batches")).unwrap();
 		assert_eq!(
 			store
+				.journal_indexes
 				.construction
 				.query(&query(), store.received_through, store.has_gaps())
 				.unwrap(),

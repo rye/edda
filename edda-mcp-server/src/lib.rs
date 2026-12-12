@@ -12,6 +12,7 @@ mod hydration;
 mod preflight;
 mod private_api;
 mod private_views;
+mod route_neutron_stars;
 mod search;
 mod sse;
 mod startup;

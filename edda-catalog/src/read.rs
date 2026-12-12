@@ -312,6 +312,92 @@ pub async fn read_body(
 	Ok(outcome.into_response(selector, generation, details))
 }
 
+pub const MAX_ROUTE_SYSTEMS: usize = 8;
+pub const MAX_ROUTE_BODIES_PER_SYSTEM: usize = 100;
+
+pub struct RouteBody {
+	pub body_id: u64,
+	pub name: String,
+	pub sub_type: Option<String>,
+	pub observed_at: Option<String>,
+}
+
+pub struct RouteBodyList {
+	pub bodies: Vec<RouteBody>,
+	pub source_complete: bool,
+	pub truncated: bool,
+}
+
+/// Read bounded body lists under one catalog snapshot. A complete tier describes
+/// the retained source's fields, with no assertion about bodies absent upstream.
+pub async fn read_route_body_lists(
+	db: &mut PgConnection,
+	addresses: &[SystemAddress],
+) -> Result<std::collections::HashMap<SystemAddress, RouteBodyList>> {
+	ensure!(
+		addresses.len() <= MAX_ROUTE_SYSTEMS,
+		"route system limit exceeded"
+	);
+	let mut tx = transaction(db).await?;
+	let addresses: Vec<_> = addresses.iter().map(ToString::to_string).collect();
+	let rows = sqlx::query(
+		"SELECT s.system_address::text AS address,
+			EXISTS (
+				SELECT 1 FROM edda_catalog.source_system_coverage c
+				JOIN edda_catalog.source_artifact a USING (artifact_key)
+				LEFT JOIN edda_catalog.source_projection_activation p
+					ON p.provider=a.provider AND p.source_snapshot_key=a.source_snapshot_key
+					AND p.system_id=c.system_id AND p.family='body'
+				WHERE c.system_id=s.id AND c.tier='body_details' AND c.status='complete'
+					AND (p.active_revision IS NULL OR p.active_revision=a.normalizer_revision)
+					AND coalesce(a.manifest->'projection_families','[\"system\",\"body\"]'::jsonb) ? 'body'
+			) AS source_complete,
+			b.game_body_id::text AS body_id, left(b.canonical_name,128) AS name,
+			left(o.sub_type,128) AS sub_type, o.observed_at::text AS observed_at
+		FROM edda_catalog.system_catalog s
+		LEFT JOIN LATERAL (
+			SELECT id,game_body_id,canonical_name FROM edda_catalog.body_catalog
+			WHERE system_id=s.id ORDER BY game_body_id LIMIT $2
+		) b ON true
+		LEFT JOIN LATERAL (
+			SELECT sub_type,observed_at FROM edda_read.latest_body_observation
+			WHERE body_id=b.id LIMIT 1
+		) o ON true
+		WHERE s.system_address=ANY($1::text[]::numeric[])
+		ORDER BY s.system_address,b.game_body_id",
+	)
+	.bind(addresses)
+	.bind((MAX_ROUTE_BODIES_PER_SYSTEM + 1) as i64)
+	.fetch_all(&mut *tx)
+	.await?;
+	let mut systems = std::collections::HashMap::new();
+	for row in rows {
+		let address = row.try_get::<String, _>("address")?.parse()?;
+		let source_complete = row.try_get("source_complete")?;
+		let list = systems.entry(address).or_insert_with(|| RouteBodyList {
+			bodies: Vec::new(),
+			source_complete,
+			truncated: false,
+		});
+		if let Some(body_id) = row.try_get::<Option<String>, _>("body_id")? {
+			if list.bodies.len() == MAX_ROUTE_BODIES_PER_SYSTEM {
+				list.truncated = true;
+				continue;
+			}
+			let sub_type = row.try_get::<Option<String>, _>("sub_type")?;
+			list.source_complete &= sub_type.as_ref().is_some_and(|value| !value.is_empty());
+			list.bodies.push(RouteBody {
+				body_id: body_id.parse()?,
+				name: row.try_get("name")?,
+				sub_type,
+				observed_at: row.try_get("observed_at")?,
+			});
+		}
+	}
+	tx.commit().await?;
+	Ok(systems)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

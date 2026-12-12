@@ -57,42 +57,60 @@ impl App {
 		&self,
 		query: crate::construction::Query,
 	) -> Result<Value, Failure> {
+		self.read_journal_indexes(move |indexes, received, gap| {
+			indexes
+				.construction
+				.query(&query, received, gap)
+				.map_err(|_| fail(FailureKind::Invalid, "invalid_construction_query"))
+		})
+		.await
+	}
+	pub(crate) async fn body_scans(
+		&self,
+		keys: Vec<crate::journal_indexes::BodyKey>,
+	) -> Result<Value, Failure> {
+		self.read_journal_indexes(move |indexes, received, gap| {
+			Ok(indexes.scan_evidence(&keys, received, gap))
+		})
+		.await
+	}
+	async fn read_journal_indexes(
+		&self,
+		read: impl FnOnce(&crate::journal_indexes::Indexes, u64, bool) -> Result<Value, Failure>
+		+ Send
+		+ 'static,
+	) -> Result<Value, Failure> {
 		if let Some(sql) = self.store.sql() {
 			if !sql.ready() {
-				return Err(fail(
-					FailureKind::Unavailable,
-					"construction_index_unavailable",
-				));
+				return Err(fail(FailureKind::Unavailable, "journal_index_unavailable"));
 			}
-			let context = sql.construction_fence().await?;
+			let context = sql.journal_index_fence().await?;
 			if context.generation_id != sql.generation_id {
 				return Err(fail(
 					FailureKind::Unavailable,
-					"construction_index_scope_changed",
+					"journal_index_scope_changed",
 				));
 			}
-			let cache = sql.construction.clone();
+			let cache = sql.journal_indexes.clone();
 			return store_reads::offload(self, move || {
-				let index = cache.lock().map_err(|_| {
-					fail(FailureKind::Unavailable, "construction_index_unavailable")
-				})?;
-				if index.through != context.processed_through {
-					return Err(fail(
-						FailureKind::Unavailable,
-						"construction_index_rebuilding",
-					));
+				let indexes = cache
+					.lock()
+					.map_err(|_| fail(FailureKind::Unavailable, "journal_index_unavailable"))?;
+				if indexes.through() != context.processed_through {
+					return Err(fail(FailureKind::Unavailable, "journal_index_rebuilding"));
 				}
-				index
-					.query(&query, context.received_through, context.transport_gap)
-					.map_err(|_| fail(FailureKind::Invalid, "invalid_construction_query"))
+				read(&indexes, context.received_through, context.transport_gap)
 			})
 			.await;
 		}
 		store_reads::store(self, FailureKind::Unavailable, move |store| {
-			store
-				.construction
-				.query(&query, store.received_through, store.has_gaps())
-				.map_err(|_| fail(FailureKind::Invalid, "invalid_construction_query"))
+			let indexes = &store.journal_indexes;
+			if indexes.through() != store.projection.processed_through
+				|| indexes.through() != store.received_through
+			{
+				return Err(fail(FailureKind::Unavailable, "journal_index_rebuilding"));
+			}
+			read(indexes, store.received_through, store.has_gaps())
 		})
 		.await
 	}

@@ -66,6 +66,31 @@ Historical prices are not advertised as live prices.
 HTTP retains the existing explicit development-only client opt-in; HTTPS remains
 the collector default. Snapshot content stays private and is not published publicly.
 
+## Route scan evidence
+
+The read-only MCP route query combines `GET /v1/commander/files/NavRoute.json`
+with the local public catalog and this reader-only endpoint:
+
+```text
+GET /v1/commander/body-scans?bodies=42%3A1%2C18446744073709551615%3A1
+```
+
+The decoded `bodies` value contains 1–64 comma-separated
+`system_address:body_id` pairs of unsigned decimal strings. The response's
+`bodies` array echoes each pair in request order with a `status` of `scanned`,
+`not_observed_in_imported_journals`, or `unknown`. Only a processed `Scan` with
+both matching IDs supplies scan evidence. Missing matches stay unknown during
+a transport gap or after index truncation. Existing positive matches remain
+available in either case.
+
+Both storage authorities maintain an in-memory index of up to 1,000,000 distinct
+pairs using the same verified processed prefix as the
+[construction cache](CONSTRUCTION-QUERIES.md). The endpoint returns HTTP 503
+while the index is unavailable or behind the processed prefix. Its `coverage`
+reports `processed_through`, `received_through`, `indexed_body_keys` and
+`unscoped_scan_events` as decimal strings, plus `transport_gap` and
+`index_truncated` flags. These reads do not modify the archive or catalog.
+
 ## Configuration
 
 The collector, ingestion API, event client and MCP server read their settings

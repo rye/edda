@@ -179,7 +179,7 @@ struct Job {
 }
 pub(super) struct Backend {
 	pub(super) generation_id: uuid::Uuid,
-	pub(super) construction: Arc<std::sync::Mutex<crate::construction::Index>>,
+	pub(super) journal_indexes: Arc<std::sync::Mutex<crate::journal_indexes::Indexes>>,
 	jobs: mpsc::Sender<Job>,
 	reader: PgPool,
 	interest: PgPool,
@@ -190,7 +190,7 @@ pub(super) struct Backend {
 	reader_slots: Arc<tokio::sync::Semaphore>,
 	interest_slots: Arc<tokio::sync::Semaphore>,
 }
-pub(super) struct ConstructionFence {
+pub(super) struct JournalIndexFence {
 	pub generation_id: uuid::Uuid,
 	pub processed_through: u64,
 	pub received_through: u64,
@@ -239,9 +239,9 @@ pub(super) fn interest_from_row(
 }
 
 impl Backend {
-	pub(super) async fn construction_fence(
+	pub(super) async fn journal_index_fence(
 		self: &Arc<Self>,
-	) -> std::result::Result<ConstructionFence, Failure> {
+	) -> std::result::Result<JournalIndexFence, Failure> {
 		let permit = self
 			.reader_slots
 			.clone()
@@ -256,21 +256,21 @@ impl Backend {
 				.await
 				.map_err(|_| fail(FailureKind::Unavailable, "commander_reader_busy"))?;
 			// Small indexed metadata only: no checkpoint blob or raw history per lookup.
-			let row=sqlx::query("SELECT generation_id::pg_catalog.text,processed_through::pg_catalog.text,received_through::pg_catalog.text,transport_gap FROM edda_commander.active_context").fetch_one(&mut *db).await.map_err(|_|fail(FailureKind::Unavailable,"construction_fence_unavailable"))?;
-			let decode = || -> anyhow::Result<ConstructionFence> {
-				Ok(ConstructionFence {
+			let row=sqlx::query("SELECT generation_id::pg_catalog.text,processed_through::pg_catalog.text,received_through::pg_catalog.text,transport_gap FROM edda_commander.active_context").fetch_one(&mut *db).await.map_err(|_|fail(FailureKind::Unavailable,"journal_index_fence_unavailable"))?;
+			let decode = || -> anyhow::Result<JournalIndexFence> {
+				Ok(JournalIndexFence {
 					generation_id: row.try_get::<String, _>("generation_id")?.parse()?,
 					processed_through: row.try_get::<String, _>("processed_through")?.parse()?,
 					received_through: row.try_get::<String, _>("received_through")?.parse()?,
 					transport_gap: row.try_get("transport_gap")?,
 				})
 			};
-			decode().map_err(|_| fail(FailureKind::Unavailable, "construction_fence_invalid"))
+			decode().map_err(|_| fail(FailureKind::Unavailable, "journal_index_fence_invalid"))
 		});
 		tokio::time::timeout(Duration::from_secs(2), work)
 			.await
-			.map_err(|_| fail(FailureKind::Unavailable, "construction_fence_timeout"))?
-			.map_err(|_| fail(FailureKind::Unavailable, "construction_fence_unavailable"))?
+			.map_err(|_| fail(FailureKind::Unavailable, "journal_index_fence_timeout"))?
+			.map_err(|_| fail(FailureKind::Unavailable, "journal_index_fence_unavailable"))?
 	}
 	pub(super) async fn start(
 		path: &Path,
@@ -331,8 +331,10 @@ impl Backend {
 		let (jobs, receiver) = mpsc::channel(2);
 		let (started, ready) = oneshot::channel();
 		let available = Arc::new(AtomicBool::new(false));
-		let construction = Arc::new(std::sync::Mutex::new(crate::construction::Index::default()));
-		let worker_construction = construction.clone();
+		let journal_indexes = Arc::new(std::sync::Mutex::new(
+			crate::journal_indexes::Indexes::default(),
+		));
+		let worker_indexes = journal_indexes.clone();
 		let flag = available.clone();
 		let handle = tokio::runtime::Handle::current();
 		tokio::task::spawn_blocking(move || {
@@ -344,7 +346,7 @@ impl Backend {
 				shutdown,
 				WorkerViews {
 					available: flag,
-					construction: worker_construction,
+					journal_indexes: worker_indexes,
 				},
 				started,
 			))
@@ -356,7 +358,7 @@ impl Backend {
 		Ok((
 			Arc::new(Self {
 				generation_id,
-				construction,
+				journal_indexes,
 				jobs,
 				reader,
 				interest,
@@ -473,7 +475,7 @@ impl Drop for Availability {
 }
 struct WorkerViews {
 	available: Arc<AtomicBool>,
-	construction: Arc<std::sync::Mutex<crate::construction::Index>>,
+	journal_indexes: Arc<std::sync::Mutex<crate::journal_indexes::Indexes>>,
 }
 async fn worker(
 	pool: PgPool,
@@ -486,7 +488,7 @@ async fn worker(
 ) {
 	let WorkerViews {
 		available,
-		construction,
+		journal_indexes,
 	} = views;
 	let _guard = Availability(available.clone());
 	let initialize = async {
@@ -501,10 +503,10 @@ async fn worker(
 		let context = read_runtime_context(&mut db, &archive.profile().checkpoint)
 			.await?
 			.context("active checkpoint missing")?;
-		reconcile_construction(
+		reconcile_journal_indexes(
 			&archive,
 			&mut db,
-			&construction,
+			&journal_indexes,
 			context.projection.processed_through,
 		)
 		.await?;
@@ -546,10 +548,10 @@ async fn worker(
 			let context = read_runtime_context(&mut db, &archive.profile().checkpoint)
 				.await?
 				.context("active checkpoint missing")?;
-			reconcile_construction(
+			reconcile_journal_indexes(
 				&archive,
 				&mut db,
-				&construction,
+				&journal_indexes,
 				context.projection.processed_through,
 			)
 			.await?;
@@ -689,20 +691,20 @@ async fn receive(
 		.parse()?;
 	Ok(receipt)
 }
-async fn reconcile_construction(
+async fn reconcile_journal_indexes(
 	archive: &OnlineArchive,
 	db: &mut PgConnection,
-	cache: &std::sync::Mutex<crate::construction::Index>,
+	cache: &std::sync::Mutex<crate::journal_indexes::Indexes>,
 	target: u64,
 ) -> Result<()> {
 	loop {
 		let after = cache
 			.lock()
-			.map_err(|_| anyhow::anyhow!("construction cache unavailable"))?
-			.through;
+			.map_err(|_| anyhow::anyhow!("journal index unavailable"))?
+			.through();
 		ensure!(
 			after <= target,
-			"construction cache scope changed; rebuild required"
+			"journal index scope changed; rebuild required"
 		);
 		if after == target {
 			return Ok(());
@@ -710,11 +712,11 @@ async fn reconcile_construction(
 		let (processed, records) = archive.read_processed_records(db, after).await?;
 		ensure!(
 			processed == target,
-			"construction checkpoint changed during rebuild"
+			"journal checkpoint changed during rebuild"
 		);
 		let mut index = cache
 			.lock()
-			.map_err(|_| anyhow::anyhow!("construction cache unavailable"))?;
+			.map_err(|_| anyhow::anyhow!("journal index unavailable"))?;
 		for stored in records {
 			let parsed = serde_json::from_str(&stored.record.raw_line).ok();
 			index.apply(parsed.as_ref(), &stored)?;

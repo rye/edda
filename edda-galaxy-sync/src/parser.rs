@@ -1,6 +1,8 @@
 use anyhow::{Result, ensure};
+use edda_galaxy::write_timing::{Phase, record};
 use serde_json::Value;
 use std::io::{BufRead, Read};
+use std::time::Instant;
 fn byte(r: &mut impl Read) -> Result<Option<u8>> {
 	let mut b = [0];
 	Ok(if r.read(&mut b)? == 0 {
@@ -89,7 +91,7 @@ pub fn array_with_raw_record(
 				ensure!(stack.len() <= 128, "nesting bound");
 			}
 		}
-		let value = edda_sources::parse_public_json_record(&buf, max)?;
+		let value = decode_record(&buf, max)?;
 		n += 1;
 		accept(
 			RecordMetadata {
@@ -129,10 +131,17 @@ pub fn lines(
 			continue;
 		}
 		n += 1;
-		accept(n, edda_sources::parse_public_json_record(&buf, max)?)?;
+		accept(n, decode_record(&buf, max)?)?;
 	}
 	Ok(n)
 }
+fn decode_record(bytes: &[u8], max: usize) -> Result<Value> {
+	let start = Instant::now();
+	let result = edda_sources::parse_public_json_record(bytes, max);
+	record(Phase::Decode, start, &result, |_| 0);
+	result
+}
+
 pub fn decompress(data: &[u8], max: usize) -> Result<Value> {
 	use flate2::{Decompress, FlushDecompress, Status};
 	let mut d = Decompress::new(true);

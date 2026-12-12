@@ -1,4 +1,5 @@
 //! Private journal service composition. The binary only owns the Tokio runtime.
+mod announcements;
 mod application;
 mod companion;
 mod construction;
@@ -7,6 +8,7 @@ mod config;
 mod credentials;
 mod dashboard;
 mod event_presentation;
+mod event_ws;
 mod failure;
 mod freshness;
 mod galaxy;
@@ -16,6 +18,7 @@ mod legacy;
 mod market_history;
 mod private_views;
 mod read_models;
+mod recent_events;
 mod routes;
 mod sql_backend;
 mod startup;
@@ -23,6 +26,7 @@ mod store_reads;
 mod work;
 use application::{App, StoreAuthority};
 use credentials::{Credential, Credentials};
+use edda_events::valid_event_type;
 use legacy::Store;
 use routes::{ingest, router};
 use serde_json::Value;
@@ -52,14 +56,6 @@ fn decimal_address(v: Option<&Value>) -> Option<String> {
 		Value::Number(n) => n.as_u64().map(|n| n.to_string()),
 		_ => None,
 	}
-}
-
-fn valid_event_type(kind: &str) -> bool {
-	!kind.is_empty()
-		&& kind.len() <= 64
-		&& kind
-			.bytes()
-			.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 #[cfg(test)]

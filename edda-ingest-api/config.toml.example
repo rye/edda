@@ -20,3 +20,6 @@ collector_id = "game-pc"
 # Independent database storage monitor / maintenance login (existing role; no grants created):
 # dashboard_database = "edda-dev"
 # dashboard_maintenance_user = "your_existing_postgres_operator"
+# Optional remote PostgreSQL endpoint (authentication via pgpass):
+# dashboard_database_host = "postgres.example.invalid"
+# dashboard_database_port = 5544

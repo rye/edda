@@ -14,6 +14,42 @@ or launch the live service.
 Open `/dashboard` on the API's existing origin, for example
 `http://127.0.0.1:8733/dashboard` for a loopback development service.
 
+### Install Edda Observatory on the Mac
+
+- **Safari (macOS Sonoma 14 or later)** — open the dashboard and choose
+  **File → Add to Dock**, then click **Add**. [Safari web app instructions](https://support.apple.com/en-us/104996)
+- **Chrome** — open the dashboard and click the install icon in the address bar,
+  or choose **⋮ → Cast, save, and share → Install page as app**.
+  [Chrome web app instructions](https://support.google.com/chrome/answer/9658361?hl=en)
+
+Both `http://127.0.0.1` and `http://localhost` are secure contexts for the
+dashboard on the Mac running the API. Installation and offline support from
+other devices require a browser-trusted HTTPS address configured through
+[the API's direct TLS setup](DIRECT-TLS.md).
+
+Open the dashboard while the API is reachable so the browser can cache the
+static app shell. The service worker prefers the network and can reopen the
+HTML, scripts, stylesheet, manifest, and icons from that cache when offline.
+Session configuration, API responses, and events stay out of the shell cache.
+When the API cannot be reached, the app shows “API unreachable — showing cached
+app shell; live data unavailable.” The notice clears when the API responds
+successfully. Reopening the app uses the existing trusted-device or
+remembered-token connection flow.
+
+The icon's source is `edda-ingest-api/src/dashboard/icons/icon.svg`. Regenerate
+the committed PNGs from the repository root with `rsvg-convert` (2.63.4 used):
+
+```sh
+icons=edda-ingest-api/src/dashboard/icons
+for size in 180 192 512; do
+	rsvg-convert --width "$size" --height "$size" \
+		--output "$icons/icon-$size.png" "$icons/icon.svg"
+done
+```
+
+When adding shell resources, update `SHELL_PATHS` and the cache version in
+`edda-ingest-api/src/dashboard/sw.js`.
+
 ### Trusted-device access
 
 For this private local deployment, configure:
@@ -66,6 +102,32 @@ Without this option the EDDN card says “Not configured”; journal inspection
 continues independently. Before the worker creates its first ACK, the optional
 EDDN feed reports unavailable and retries.
 
+## Commander view
+
+Open **Commander** to see the last confirmed location, material inventory,
+current-system exploration opportunities, and body context. Location includes
+source and receipt ages, the transport gap, and parser warnings. Inventory
+shows completeness for Raw, Manufactured, and Encoded separately. An observed
+zero is shown as zero. Unknown counts, unobserved categories, empty snapshots,
+and incomplete data are labeled separately. Source-age policy applies to the
+individual observations reported by the API.
+
+Body context shows the journal-derived current body and last scanned body in
+the confirmed system. The API takes no body selector and does not observe the
+game's selected target. Scan facts and signal reports retain their own evidence.
+Exploration opportunities are suggestions based on private journal observations.
+
+The view reads `/v1/dashboard/commander/{context,inventory,opportunities,body-context}`
+through the same reader handlers as the regular commander API. Trusted mode uses
+the existing server-side reader credential and origin checks. Other deployments
+use the dashboard's private-reader session. Large integer IDs display as exact
+decimal strings.
+
+The dashboard reads state on open and coalesces relevant collector events and
+stream snapshots into a refresh after one second. It polls again after 60 seconds
+without an event-triggered refresh. Refreshes run while the Commander view and
+browser tab are visible.
+
 ## Storage and maintenance
 
 The **Storage & maintenance** tab polls `/v1/dashboard/database` every ten
@@ -79,7 +141,23 @@ Table size already includes TOAST; ordinary indexes are added once. Dead-row
 estimates are not an exact bloat or reclaimable-byte measurement.
 
 The database and existing maintenance login are configured independently of the
-restricted galaxy search reader. Monitoring runs in read-only transactions.
+restricted galaxy search reader. Monitoring runs in read-only transactions. To use a remote PostgreSQL database
+for both the Storage and Galaxy tabs, set the optional host and port alongside
+the database and maintenance login:
+
+```toml
+dashboard_database = "edda_galaxy"
+dashboard_maintenance_user = "your_existing_postgres_operator"
+dashboard_database_host = "postgres.example.invalid"
+dashboard_database_port = 5544
+```
+
+The corresponding CLI flags are `--dashboard-database-host` and
+`--dashboard-database-port`. Omitting both keeps the existing local connection
+defaults. Configure PostgreSQL authentication through the API user's pgpass
+file. The dashboard accepts plain connection fields and has no password
+setting. Maintenance operations target the same configured database.
+
 Maintenance uses explicit JSON POSTs to `/v1/dashboard/maintenance`, with a
 preview followed by a separate Apply button. Supported operations are:
 
@@ -100,6 +178,109 @@ requests have a 35-second deadline. After an uncertain failure/cancel, refresh
 state before retrying; no mutation is automatically retried. PostgreSQL enforces
 operator privileges. No arbitrary SQL, table editing, migrations, process starts,
 process stops or queue deletion are exposed.
+
+## Galaxy view
+
+The **Galaxy** tab reads the database configured for Storage & maintenance,
+including a remote database. Apply the galaxy-sync migration that creates
+`edda_galaxy.import_progress` and `edda_galaxy.coverage_snapshot` on that target.
+Until the tables exist, the view prompts you to apply the migration. The API
+reads published progress and coverage rows. Galaxy polling does not scan
+systems, evidence, or packed chunks, or run the coverage producer.
+
+- **Import progress** shows the latest row per root, scope, and source observed
+  in the last seven days. The percent and ETA require a usable source position
+  and total. Without those fields, the view still shows the scanned-record
+  ordinal and selected, outside, deferred, and skipped future patch counters.
+  Records per second uses the change in ordinal between consecutive database
+  samples. ETA uses the change in source position between samples with the
+  same total. A counter reset or missing sample can leave these unknown.
+  Charts keep the newest point in each server-side bucket, up to 500 points
+  per import, and show selected systems, scanned records, and database size.
+- **Disk** shows volume free, used, and total and database size from the most
+  recent import sample. It also shows a separate live PostgreSQL database-size
+  measurement. Volume figures describe the machine that published the
+  sample. Missing measurements are shown as Unknown.
+- **Coverage** lets you choose between the newest import snapshot, which
+  tallies systems selected by that import, and the newest store snapshot,
+  which reflects an operator-run rescan. The selected snapshot supplies the
+  density and height views, population totals and buckets, allegiance,
+  economies, and station counts. The density view can switch between all and
+  populated systems and between the 10 ly detail grid when present and the
+  galaxy-wide grid. Landmark labels come from the snapshot. A resumed import
+  can omit earlier ordinals from its tally. The view shows the gap when the
+  producer reports it.
+- **Evidence sources and daily EDDN counts** always use the store snapshot.
+  Run galaxy-sync's `coverage-snapshot` on the target database to create or
+  refresh that snapshot.
+- **Local checkpoint files** are a fallback when `dashboard_sync_dir` is set
+  and no database progress rows are available in the window, including when
+  the database or migration is unconfigured. The API reads only local
+  `imports/*.json` files, up to 64 files of at most 256 KiB from the first
+  256 directory entries. Local rates use consecutive API polls. The API
+  does not access the import host's filesystem.
+
+The browser polls progress, coverage, and write timing independently every
+five seconds while Galaxy is visible. Database responses are cached for 20 seconds
+and read in repeatable-read, read-only transactions. Each statement has a
+five-second timeout and each database sample has an eight-second deadline.
+The view displays the age of each observation. A successful poll can return
+an old import or store snapshot until the producer publishes a newer one.
+
+To check the view with synthetic data, load the dashboard HTML, stylesheet
+and `galaxy.js` from local files. Call `GalaxyDashboard.renderImports(payload)`
+and `GalaxyDashboard.renderCoverage(payload)` and append the returned fragments
+to `#galaxy-imports` and `#galaxy-coverage` with the Galaxy section visible.
+The imports payload has the status, live `database_bytes`, sample time, and
+`imports` array with `root`, `scope_hash`, `source`, `latest`, and `history`.
+History rows are `[observed_at, selected, ordinal, database_bytes]`.
+The coverage payload has the status, sample time, and `snapshots` with
+`import` and/or `store` entries containing metadata and schema 1 `data`.
+Use decimal strings for synthetic integer values above JavaScript's safe
+range. The production dashboard preserves those values when parsing the API.
+
+### Store write timing
+
+The Galaxy view shows the latest published minute per source kind and phase,
+combining EDDN worker or import processes that reported that minute. Operations
+include failed calls. Rates use the reported minute, and errors are summed.
+The dashboard merges histogram counts to calculate p50 and p95. Max is the
+largest observed duration. The table includes each window's age. An older
+phase can still appear in the table when its 24-hour trend has no data.
+
+The read-only `GET /v1/dashboard/galaxy/write-timing` uses the same access,
+pool, timeouts, and cache as the other Galaxy reads. An unconfigured pool shows
+“Not configured.” A database without migration 0045 shows the migration
+required message. The configured dashboard database login needs schema usage
+and SELECT on `edda_galaxy.write_timing`.
+
+Trend charts group the last 24 hours into at most 288 five-minute spans per
+phase. Rates divide by the number of minutes with reports in the span. Empty
+spans create gaps. Percentiles and max combine the samples in each span.
+The table and charts do not add together different phases because they overlap.
+
+For synthetic rendering, load the dashboard HTML, stylesheet and `galaxy.js`
+from local files, make the Galaxy section visible, then append
+`GalaxyDashboard.renderWriteTiming(payload)` to `#galaxy-write-timing`.
+Use a payload like this one, or pass `{status: "migration_required"}` to
+check the unavailable state.
+
+```js
+const windowEnd = Math.floor(Date.now() / 60000) * 60;
+const latest = {
+	window_end: windowEnd, minutes: 1, operations_per_second: 10, rows_per_second: 20,
+	p50_micros: 800, p95_micros: 3000, max_micros: 4500, errors: "0",
+};
+const payload = {
+	status: "available",
+	phases: [
+		{source_kind: "eddn", phase: "entity_upsert", latest, trend: [latest]},
+		{source_kind: "import", phase: "chunk_write", latest, trend: [latest]},
+	],
+};
+document.getElementById("galaxy-write-timing")
+	.replaceChildren(GalaxyDashboard.renderWriteTiming(payload));
+```
 
 ## Inspecting events
 
@@ -155,6 +336,43 @@ The existing eight-subscriber service limit still applies. A lag notice incremen
 the gap count. Reconnecting begins at a new live watermark; the number of events
 missed while disconnected is unknown and is not included in that counter.
 
+### WebSocket event clients
+
+- `GET /v1/commander/events/ws` requires a private-reader bearer token. Use this
+  endpoint from clients that can set an `Authorization` header on the upgrade.
+- `GET /v1/dashboard/events/ws` uses the same access settings as dashboard SSE.
+  In trusted-device mode it can upgrade without a bearer token. Every dashboard
+  upgrade requires an HTTP or HTTPS `Origin` whose authority matches `Host`.
+  Missing or mismatched origins return HTTP 403 `dashboard_origin_refused`.
+
+Both endpoints share the SSE subscriber limit, queue capacity, and optional
+`?types=FSDJump,Location` filter. A full hub returns HTTP 429
+`too_many_subscribers`. `Last-Event-ID` returns HTTP 400 `replay_not_supported`.
+Every WebSocket text frame carries the same JSON as the SSE `data:` payload.
+The first frame is `ready` with the current watermark and `live_only:true`.
+Current state snapshots can follow, along with live events and lag notices.
+Reconnects start at a fresh watermark without replay.
+
+Send a JSON text message to replace the filter on an open socket:
+
+```json
+{"v":1,"type":"subscribe","types":["FSDJump","Location"]}
+```
+
+Use an empty array to receive all types. The limit is 64 names of up to 64 ASCII
+letters, digits, or underscores each. A successful command replaces the
+subscription in its existing slot, discards the prior queue and pending lag,
+and sends a fresh `ready` watermark followed by any current snapshot. The new
+filter applies to events published after the replacement.
+
+The server sends a Ping every 15 seconds and accepts Ping and Pong frames.
+Invalid commands, binary messages, and messages or frames over 4,096 bytes
+close with code 1008. An expired reader credential also closes with 1008.
+Server shutdown closes with 1001. Code 1011 signals an unavailable event hub
+during filter replacement.
+
+### EDDN inspector
+
 `GET /v1/dashboard/eddn` (or the bearer-only `/v1/inspector/eddn`) is reader-authenticated and opt-in through the configured
 root. It accepts `scope=nearby` (default), `radius_ly=50` (default, finite 1–500),
 and `after=DECIMAL_SEQUENCE`. `scope=all` opts into the firehose. The first request
@@ -199,6 +417,40 @@ promise detection of a replay that advances beyond the prior ACK between polls.
 Unchanged ACKs do not establish worker liveness: the dashboard explicitly labels
 liveness unknown. The durable journal archive and retained EDDN input remain the
 authorities, not this best-effort browser view.
+
+## Voice
+
+Dashboard voice is off by default. Select **Enable voice** to receive live
+announcements through the browser's Web Speech API. **Test voice** checks
+browser audio without waiting for a game event. The rate setting (0.5–2.0) is
+saved on this device. Use only one speaker for the same game session: dashboard
+voice or the Mac events client with `--speak`. Both use the same Rust policy.
+
+Voice uses one extra slot in the same eight-subscriber limit as the event
+stream. It uses `/v1/dashboard/announcements/ws` on trusted devices or an
+authenticated streaming fetch to `/v1/dashboard/announcements` in reader-token
+mode. Disabling voice or disconnecting closes its stream and clears pending
+speech. Transport reconnects use backoff and begin at a new live watermark.
+The browser drops expired items, prioritizes exploration alerts over queued
+routine observations, and cancels retracted alerts, including active ones.
+
+The browser keeps up to 512 attempted IDs and their timestamps in local
+storage. Browsers with Web Locks coordinate simultaneous attempts across tabs.
+If storage is unavailable the current tab still deduplicates in memory. Without
+Web Locks, simultaneous attempts in separate tabs can race. The CLI ledger is
+separate from browser storage. The dashboard chooses continuation phrasing in
+stream order. The CLI can use completed playback order; dashboard speech
+acknowledgment over the control channel is future work.
+
+## Recent commander events for MCP clients
+
+The reader-authenticated recent-events API and the MCP tool
+`recent_commander_events` expose a window of published event frames bounded at
+256 frames and 1 MiB. The window is lost on ingestion API restart. It is neither
+a complete history nor an archive replay. Live subscribers still connect
+at the current watermark, and SSE continues to refuse `Last-Event-ID`.
+Current commander state is available through the existing state endpoints and
+tools. See the [recent-events API contract](../edda-ingest-api/README.md#recent-commander-events).
 
 ## Verification
 

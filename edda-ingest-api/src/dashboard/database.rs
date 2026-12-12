@@ -28,41 +28,103 @@ struct Database {
 	cached: Arc<Mutex<Option<(Instant, Value)>>>,
 }
 
-pub(super) fn router(credential: Credential, options: &Options) -> anyhow::Result<Router> {
-	let pool = match (&options.database, &options.maintenance_user) {
-		(None, None) => None,
-		(Some(database), Some(user)) => {
-			anyhow::ensure!(
-				!["postgres", "template0", "template1", ""].contains(&database.as_str())
-					&& !user.is_empty(),
-				"select an application database and existing maintenance login"
-			);
-			Some(
-				PgPoolOptions::new()
-					.max_connections(2)
-					.acquire_timeout(Duration::from_secs(3))
-					.connect_lazy_with(
-						PgConnectOptions::new()
-							.database(database)
-							.username(user)
-							.application_name("edda-dashboard-maintenance")
-							.options([
-								("statement_timeout", "30000"),
-								("lock_timeout", "1000"),
-								("search_path", "pg_catalog,pg_temp"),
-							]),
-					),
-			)
-		}
-		_ => anyhow::bail!("dashboard database and maintenance user must be configured together"),
+pub(super) fn pool(options: &Options) -> anyhow::Result<Option<PgPool>> {
+	Ok(connect_options(options)?.map(|options| {
+		PgPoolOptions::new()
+			.max_connections(2)
+			.acquire_timeout(Duration::from_secs(3))
+			.connect_lazy_with(options)
+	}))
+}
+
+fn connect_options(options: &Options) -> anyhow::Result<Option<PgConnectOptions>> {
+	let (Some(database), Some(user)) = (&options.database, &options.maintenance_user) else {
+		anyhow::ensure!(
+			options.database.is_none()
+				&& options.maintenance_user.is_none()
+				&& options.database_host.is_none()
+				&& options.database_port.is_none(),
+			"dashboard database and maintenance user must be configured together"
+		);
+		return Ok(None);
 	};
+	anyhow::ensure!(
+		!["postgres", "template0", "template1", ""].contains(&database.as_str())
+			&& !user.is_empty()
+			&& [database, user].into_iter().all(|part| {
+				!part
+					.chars()
+					.any(|ch| ch.is_control() || matches!(ch, ':' | '=' | '/' | '?' | '#'))
+			}),
+		"select a dashboard database and existing maintenance login using plain names"
+	);
+	anyhow::ensure!(
+		options.database_port != Some(0),
+		"invalid dashboard database port"
+	);
+	let connection = if options.database_host.is_none() && options.database_port.is_none() {
+		PgConnectOptions::new().database(database).username(user)
+	} else {
+		// SQLx resolves pgpass after applying the URL's database, login, host and port.
+		remote_url(
+			user,
+			database,
+			options.database_host.as_deref(),
+			options.database_port,
+		)?
+		.parse::<PgConnectOptions>()
+		.map_err(|_| anyhow::anyhow!("invalid dashboard database connection options"))?
+	};
+	Ok(Some(
+		connection
+			.application_name("edda-dashboard-maintenance")
+			.options([
+				("statement_timeout", "30000"),
+				("lock_timeout", "1000"),
+				("search_path", "pg_catalog,pg_temp"),
+			]),
+	))
+}
+
+fn remote_url(
+	user: &str,
+	database: &str,
+	host: Option<&str>,
+	port: Option<u16>,
+) -> anyhow::Result<String> {
+	use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+	let user = utf8_percent_encode(user, NON_ALPHANUMERIC);
+	let database = utf8_percent_encode(database, NON_ALPHANUMERIC);
+	let mut url = format!("postgres:///?user={user}&dbname={database}");
+	if let Some(host) = host {
+		anyhow::ensure!(
+			host.parse::<std::net::IpAddr>().is_ok()
+				|| (!host.is_empty()
+					&& host
+						.bytes()
+						.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'.' | b'-' | b'_'))),
+			"invalid dashboard database host"
+		);
+		// A query parameter also preserves bare IPv6 addresses for SQLx's pgpass key.
+		url.push_str(&format!(
+			"&host={}",
+			utf8_percent_encode(host, NON_ALPHANUMERIC)
+		));
+	}
+	if let Some(port) = port {
+		url.push_str(&format!("&port={port}"));
+	}
+	Ok(url)
+}
+
+pub(super) fn router(credential: Credential, pool: Option<PgPool>) -> Router {
 	let state = Database {
 		credential,
 		pool,
 		operations: Arc::new(Semaphore::new(1)),
 		cached: Arc::new(Mutex::new(None)),
 	};
-	Ok(crate::http_boundary::protect_with_body_limit(
+	crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/dashboard/database", get(snapshot))
 			.route("/v1/dashboard/maintenance", post(maintenance))
@@ -70,7 +132,7 @@ pub(super) fn router(credential: Credential, options: &Options) -> anyhow::Resul
 		credential,
 		4096,
 	)
-	.with_state(state))
+	.with_state(state)
 }
 
 fn failure(code: &str) -> Response {

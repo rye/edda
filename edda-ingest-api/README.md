@@ -26,6 +26,11 @@ Default binding is `127.0.0.1:8733`; select a LAN binding explicitly. The unchan
 | `GET /v1/commander/body-context` | Private-reader bearer | Current/historical private body evidence and explicit unknowns |
 | `GET /v1/commander/opportunities` | Private-reader bearer | Current-system private exploration suggestions, evidence and footfall caveats |
 | `GET /v1/commander/events?types=Bounty,CommitCrime,Docked` | Private-reader bearer | Bounded live-only private SSE events and coalesced exploration state |
+| `GET /v1/commander/events/ws` | Private-reader bearer | WebSocket version of the commander event stream |
+| `GET /v1/dashboard/events/ws` | Dashboard access and matching `Origin` | WebSocket version of the dashboard event stream |
+| `GET /v1/dashboard/announcements` | Dashboard access | Live `announcement` SSE for browser voice |
+| `GET /v1/dashboard/announcements/ws` | Dashboard access and matching `Origin` | WebSocket voice commands for trusted devices |
+| `GET /v1/commander/events/recent` | Private-reader bearer | Bounded in-memory page of recent event frames |
 | `GET /internal/v1/commander-interest` | Independent optional interest bearer | Minimum persisted-prefix location interest for cache |
 | `GET /health/live` | None | Process liveness |
 | `GET /health/ready` | None | Ready after raw archive recovery |
@@ -40,6 +45,30 @@ that flag fails. Interest remains separate in compatibility mode. This option
 does not activate or change any existing live service.
 
 The shared `edda-journal-protocol` crate defines the wire payload and limits. Receipts distinguish durable contiguous arrival (`received_through`) from records examined by the current parser (`processed_through`). Examined records can be malformed or unsupported: consult warnings, transport gaps and inventory completeness. An unknown event can affect inventory, so unknown events conservatively invalidate inventory completeness until a later authoritative snapshot. They still remain in the private raw archive for future interpretation.
+
+## Dashboard voice transports
+
+Both announcement endpoints begin with the event stream's `ready` JSON
+(`schema_version`, `live_only`, and `latest_sequence` watermark). The
+WebSocket sends one JSON text message per frame and the SSE endpoint sends one
+JSON payload per `announcement` event, including `ready`. Voice uses the shared
+policy's default subscriptions, freshness window and construction fallback.
+Each connection consumes one of the eight shared event subscriber slots.
+Delivery is live-only and `Last-Event-ID` is refused.
+
+Commands are `{"type":"speak","id":"…","text":"…","priority":0,"expires_at":123}`
+and `{"type":"retract","id":"…"}`. Priority 0 is routine and 1 is an exploration
+alert. Expiry is an inclusive Unix timestamp in seconds. Retraction removes or
+cancels speech by ID. A lagged connection retracts eligible alerts and closes;
+a new connection starts live at its own watermark.
+
+WebSockets require exactly one `Origin` matching `Host`. Browser voice uses
+WebSocket in trusted-device mode and bearer-authenticated SSE otherwise. The
+WebSocket sends Ping every 15 seconds and accepts Close, Ping and Pong. Close
+codes are 1008 for data messages, oversized messages or credential expiry,
+1001 for server shutdown, and 1011 for a failed or lagged event feed. SSE uses
+15-second keepalive comments. Speech acknowledgment over the control channel is
+future work.
 
 ## Persistence and replay
 
@@ -65,7 +94,59 @@ Filters are comma-separated literal ASCII alphanumeric/underscore names, at most
 
 Only newly processed records beyond the highest durable server-startup sequence become live events. Startup archive replay, previously buffered gap records, and duplicate uploads do not publish history. Requests carrying `Last-Event-ID` are rejected with HTTP 400 `replay_not_supported`. Events are published after raw commit and ordered reduction; a feed delivery is not a promise that the collector's HTTP acknowledgment completed. Reconnect using current state and client-side freshness/deduplication policies; this feed is best-effort delivery, not a replacement for the raw archive.
 
+The WebSocket endpoints send one JSON text message per SSE data payload, starting
+with a `ready` watermark. They share the same live-only delivery, snapshots, lag
+notices, initial `types` filter, subscriber cap, and replay rejection. The
+commander endpoint requires the bearer on upgrade. The dashboard endpoint uses
+trusted-device access when enabled and the private-reader bearer otherwise. It
+requires an HTTP or HTTPS `Origin` matching `Host` and returns HTTP 403
+`dashboard_origin_refused` for a missing or mismatched origin. The embedded
+dashboard continues to use SSE.
+
+To replace the filter, send
+`{"v":1,"type":"subscribe","types":["FSDJump","Location"]}` as text. An empty
+`types` array selects all types. The change uses the same subscriber slot and
+starts with a new `ready` watermark. Queued events and pending lag for the old
+filter are discarded. The server sends a Ping every 15 seconds. Each client
+message and frame is limited to 4,096 bytes. Invalid or oversized client
+messages and expired reader credentials close with code 1008. Server shutdown
+closes with 1001, and an unavailable hub during filter replacement closes with
+1011. See the [dashboard event documentation](../docs/EVENT-DASHBOARD.md#websocket-event-clients).
+
 Derived `ExplorationOpportunity` events carry an `Opportunity` directly in their payload and use the opportunity ID/evidence fingerprint as a stable event identity. They publish only on meaningful evidence changes. The separate unfiltered `exploration` snapshot contains `{opportunities:[...],truncated:bool}` for the current confirmed system, capped at 128 suggestions. DSS completion/departure suppress eligibility through that snapshot even when the client's raw type filters omit those game events. Formatting, cooldown, freshness decisions and Mac speech are client responsibilities.
+
+### Recent commander events
+
+`GET /v1/commander/events/recent` returns JSON with `Cache-Control: no-store`.
+The in-memory window retains up to 256 published event frames and 1 MiB of
+their serialized JSON. The window is lost on API restart and is
+neither a complete history nor an archive replay. SSE remains live-only and
+still refuses `Last-Event-ID`. Recent reads use zero live subscriber slots.
+Each frame has the same JSON shape and private payload as a live SSE event.
+Ready and lag notices are subscriber-specific. Snapshots carry a current-state
+watermark that can repeat, so use the commander state endpoints for those views.
+
+- `limit` accepts 1–100 and defaults to 50. A page stays within that limit
+  unless its first matching sequence group alone exceeds it. A source event and
+  its derived frames can share a sequence and are returned together when retained.
+- `types` uses the same filter as SSE. Omit `after` for the newest matching
+  frames in oldest-first order. That initial page has `has_more: false` because
+  subsequent calls page forward.
+- Supply `after` as a decimal unsigned 64-bit sequence to return matching
+  frames strictly after it, oldest first. Continue with `next_after` and keep
+  the same filter. `has_more` means more matching retained frames follow. An
+  exhausted page advances `next_after` to the startup watermark or the latest
+  attempted event publication, including filtered or dropped frames. Sequences
+  are JSON integers, as in SSE.
+- `ring` reports the frame and byte capacities, retained count, and oldest
+  and latest retained sequences. Both endpoints of an empty window are null.
+  `gap` reports the requested cursor and oldest retained sequence when
+  `after` precedes the startup watermark or a frame lost to eviction or size
+  limits. Missing journal numbers alone do not indicate loss. A cursor beyond
+  this process's event watermark returns an empty page with
+  `gap.cursor_ahead: true` and the current watermark as `next_after`. Before
+  the first event publish, the current watermark is the startup watermark.
+  The cursor has no process identifier.
 
 ## Ingestion timing
 

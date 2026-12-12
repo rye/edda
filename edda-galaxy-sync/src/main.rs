@@ -1,25 +1,33 @@
 mod budget;
 mod checkpoint;
 mod chunks;
+mod coverage;
 mod download;
 mod parser;
+mod reporting;
 mod scope;
 mod spool;
 mod storage;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use download::Artifact;
+use edda_galaxy::write_timing::{Phase, measure, observe, observe_blocking, record, tick};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Connection;
 use std::{
+	cell::{Cell, RefCell},
 	fs::{self, File},
 	io::{BufReader, Read},
 	path::{Path, PathBuf},
-	time::Duration,
+	sync::Arc,
+	sync::atomic::{AtomicBool, Ordering},
+	time::{Duration, Instant},
 };
 use storage::{atomic, load, lock};
 use zeromq::{Socket, SocketRecv};
+
+mod write_timing;
 #[derive(Parser)]
 #[command(about = "Durable EDDN capture and independent complete-galaxy projection")]
 struct Cli {
@@ -31,6 +39,12 @@ struct Cli {
 	disk_reserve_bytes: u64,
 	#[arg(long)]
 	database_volume: Option<PathBuf>,
+	/// Import telemetry volume measured on this host.
+	#[arg(long, env = "EDDA_GALAXY_DATABASE_VOLUME_PATH")]
+	database_volume_path: Option<PathBuf>,
+	/// Detail heatmap center X, center Z and half extent in light years.
+	#[arg(long, num_args = 3, allow_hyphen_values = true)]
+	coverage_detail: Option<Vec<f64>>,
 	#[command(subcommand)]
 	command: Command,
 }
@@ -38,6 +52,11 @@ struct Cli {
 enum Command {
 	Init,
 	Migrate,
+	/// Aggregate the retained galaxy store and publish one coverage snapshot.
+	CoverageSnapshot {
+		#[arg(long, default_value_t = 3600)]
+		statement_timeout_seconds: u64,
+	},
 	/// Explicitly use the fresh measured P4 ledger for this root's budget checks.
 	BindLedger {
 		#[arg(long)]
@@ -224,7 +243,7 @@ enum Command {
 		apply: bool,
 	},
 }
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 struct Progress {
 	#[serde(default)]
 	scope_hash: String,
@@ -234,6 +253,8 @@ struct Progress {
 	deferred: u64,
 	#[serde(default)]
 	outside: u64,
+	#[serde(default)]
+	skipped_future_patches: u64,
 	ordinal: u64,
 	complete: bool,
 }
@@ -463,7 +484,9 @@ async fn worker(
 			let raw = queue.raw(n)?;
 			guard.check()?;
 			budget.check(&mut connection).await?;
+			let start = Instant::now();
 			let parsed = serde_json::from_slice::<Value>(&raw);
+			record(Phase::Decode, start, &parsed, |_| 0);
 			let schema = parsed.as_ref().ok().map(|v| v["$schemaRef"].clone());
 			let outcome = match parsed {
 				Ok(v) => scope::ingest(&mut connection, &scope, &v, "eddn-live").await,
@@ -487,6 +510,7 @@ async fn worker(
 			checkpoint.completed(n, report)?;
 			ack = n;
 		}
+		tick();
 		checkpoint.flush()?;
 		if once {
 			break;
@@ -495,6 +519,7 @@ async fn worker(
 	}
 	Ok(())
 }
+
 async fn import(
 	root: &Path,
 	url: &Option<String>,
@@ -550,72 +575,147 @@ async fn import(
 	let kind = a.kind.clone();
 	let encoding = a.encoding.clone();
 	let guard = guard.clone();
+	let detail = coverage::detail(
+		&serde_json::to_value(&scope)?,
+		guard.reporting.coverage_detail,
+	)?;
+	let mut reporting = reporting::Import::open(
+		root,
+		url,
+		guard.reporting.clone(),
+		identity.clone(),
+		a.bytes,
+		detail,
+		&progress,
+	)
+	.await;
+	let interrupted = Arc::new(AtomicBool::new(false));
+	let stop = Arc::clone(&interrupted);
+	let (observer, publisher) = write_timing::start(root, url.as_deref(), "import");
 	// Parser backpressure bounds resident data to one chunk plus one raw object.
-	tokio::task::spawn_blocking(move || -> Result<()> {
-		let source = BufReader::new(File::open(p)?);
+	let work = move || -> Result<()> {
+		let input_bytes = Cell::new(0);
+		let source = BufReader::new(CountedInput {
+			file: File::open(p)?,
+			bytes: &input_bytes,
+		});
+		// All decoder reads, including raw artifacts, act on the counted input.
 		let input = decode(source, &encoding)?;
-		let mut reader = BufReader::new(input);
-		if kind != "archive" {
-			let mut chunks = chunks::Chunks::new(progress);
-			let mut commit = |values: &[Value]| -> Result<()> {
+		let mut reader = BufReader::new(InterruptibleInput { input, stop: &stop });
+		let reporting = RefCell::new(&mut reporting);
+		let mut durable = progress.clone();
+		let mut durable_position = None;
+		let mut publish = |p: &Progress| -> Result<()> {
+			timed_checkpoint(|| atomic(&progress_path, p))?;
+			durable = p.clone();
+			durable_position = Some(input_bytes.get());
+			handle.block_on(reporting.borrow_mut().publish(p, durable_position, false));
+			Ok(())
+		};
+		let result = if kind != "archive" {
+			let mut chunks = chunks::Chunks::new(progress.clone());
+			let mut commit = |values: &[Value]| -> Result<u64> {
 				guard.check()?;
-				handle.block_on(async {
+				let skipped = handle.block_on(async {
 					budget.check(&mut connection).await?;
-					edda_galaxy::ingest_spansh_chunk(&mut connection, values, &identity).await?;
-					Ok(())
-				})
+					let report = measure(
+						Phase::ChunkWrite,
+						edda_galaxy::ingest_spansh_chunk(&mut connection, values, &identity),
+						|_| values.len() as u64,
+					)
+					.await?;
+					Ok::<_, anyhow::Error>(report.skipped_future_patches)
+				})?;
+				reporting.borrow_mut().spansh(values);
+				Ok(skipped)
 			};
-			let mut checkpoint = |p: &Progress| atomic(&progress_path, p);
+			let mut checkpoint = &mut publish;
 			parser::array(&mut reader, bound, |n, v| {
 				let decision = scope.decide(&v["coords"]);
 				chunks.accept(n, decision, v, &mut commit, &mut checkpoint)
-			})?;
-			chunks.flush(&mut commit, &mut checkpoint)?;
-			progress = chunks.progress;
+			})
+			.and_then(|_| chunks.flush(&mut commit, &mut checkpoint))
+			.map(|()| progress = chunks.progress)
 		} else {
 			let mut checkpoint = checkpoint::Cadence::new();
-			parser::lines(&mut reader, bound, |n, v| {
+			let scanned = parser::lines(&mut reader, bound, |n, v| {
+				check_import_interrupt(&stop)?;
 				if n <= progress.ordinal {
 					return Ok(());
 				}
 				if checkpoint.due() {
-					atomic(&progress_path, &progress)?;
+					publish(&progress)?;
 					checkpoint.published();
 				}
 				guard.check()?;
 				handle.block_on(budget.check(&mut connection))?;
 				match handle.block_on(scope::eddn_decision(&mut connection, &scope, &v))? {
 					scope::Decision::Selected => {
-						handle.block_on(edda_galaxy::ingest_eddn(
+						let report = handle.block_on(edda_galaxy::ingest_eddn(
 							&mut connection,
 							&v,
 							&format!("edgalaxydata:{identity}"),
 						))?;
+						progress.skipped_future_patches += report.skipped_future_patches;
 						progress.selected += 1;
+						if !report.ignored {
+							reporting.borrow_mut().archive(&v);
+						}
 					}
 					scope::Decision::Outside => progress.outside += 1,
 					scope::Decision::Deferred => progress.deferred += 1,
 				}
 				progress.ordinal = n;
-				// Archive observations still commit individually. Publish only an
-				// already completed prefix; a crash replays the uncheckpointed tail.
 				checkpoint.completed();
 				if checkpoint.due() {
-					atomic(&progress_path, &progress)?;
+					publish(&progress)?;
 					checkpoint.published();
 				}
 				Ok(())
-			})?;
+			});
+			scanned.map(|_| ())
+		};
+		if result.is_ok() {
+			progress.complete = true;
+			return publish(&progress);
 		}
-
-		progress.complete = true;
-		atomic(&progress_path, &progress)?;
-		Ok(())
-	})
-	.await??;
+		if result.as_ref().is_err_and(is_clean_import_stop) {
+			if kind == "archive" && progress.ordinal > durable.ordinal {
+				// The uncheckpointed prefix of archive observations already committed.
+				timed_checkpoint(|| atomic(&progress_path, &progress))?;
+				durable = progress;
+				durable_position = Some(input_bytes.get());
+			}
+			handle.block_on(
+				reporting
+					.borrow_mut()
+					.publish(&durable, durable_position, true),
+			);
+		}
+		result
+	};
+	let mut task = tokio::task::spawn_blocking(move || observe_blocking(observer, work));
+	let result = tokio::select! {
+		result = &mut task => result,
+		signal = tokio::signal::ctrl_c() => {
+			if signal.is_ok() {
+				interrupted.store(true, Ordering::Relaxed);
+			}
+			task.await
+		}
+	};
+	publisher.finish().await;
+	result??;
 	update_coverage(root, a)?;
 	Ok(())
 }
+fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {
+	let start = Instant::now();
+	let result = write();
+	record(Phase::Checkpoint, start, &result, |_| 0);
+	result
+}
+
 fn update_coverage(root: &Path, a: &Artifact) -> Result<()> {
 	if a.kind != "archive" {
 		let p = root.join("coverage.json");
@@ -649,10 +749,45 @@ fn select(list: &[Artifact], covered: Option<chrono::DateTime<chrono::Utc>>) -> 
 #[tokio::main]
 async fn main() -> Result<()> {
 	let c = Cli::parse();
+	let coverage_detail = c.coverage_detail.as_deref().map(|values| {
+		let [x, z, half_extent_ly] =
+			<[f64; 3]>::try_from(values).expect("clap requires three values");
+		coverage::Detail {
+			x,
+			z,
+			half_extent_ly,
+		}
+	});
+	let report_config = reporting::Config::new(
+		c.database_volume_path
+			.clone()
+			.or_else(|| c.database_volume.clone()),
+		coverage_detail,
+	);
+	if let Command::CoverageSnapshot {
+		statement_timeout_seconds,
+	} = c.command
+	{
+		let scope = if c.root.join("scope.json").try_exists()? {
+			serde_json::to_value(scope::Scope::load(&c.root)?)?
+		} else {
+			Value::Null
+		};
+		let detail = coverage::detail(&scope, coverage_detail)?;
+		let id = reporting::rescan(
+			&mut db(&c.database_url).await?,
+			detail,
+			statement_timeout_seconds,
+		)
+		.await?;
+		println!("{}", json!({"snapshot_id":id}));
+		return Ok(());
+	}
 	let guard = ResourceGuard {
 		root: c.root.clone(),
 		database_volume: c.database_volume.clone(),
 		reserve: c.disk_reserve_bytes,
+		reporting: report_config,
 	};
 	if matches!(c.command, Command::Init) {
 		init(&c.root)?;
@@ -661,7 +796,7 @@ async fn main() -> Result<()> {
 	}
 	ensure!(spool::exists(&c.root), "run init first");
 	match c.command {
-		Command::Init => {}
+		Command::Init | Command::CoverageSnapshot { .. } => {}
 		Command::BindLedger { ledger } => budget::bind_ledger(&c.root, &ledger)?,
 		Command::ConfigureBudget {
 			manifest,
@@ -776,6 +911,9 @@ async fn main() -> Result<()> {
 							return Err(e);
 						}
 					}
+				}
+				if cycle.as_ref().is_err_and(import_interrupted) {
+					return cycle.map(|_| ());
 				}
 				let state = match cycle {
 					Ok(v) => v,
@@ -972,7 +1110,15 @@ async fn main() -> Result<()> {
 			.await?
 		}
 		Command::Worker { once, replay_from } => {
-			worker(&c.root, &c.database_url, once, replay_from, &guard).await?
+			let (observer, publisher) =
+				write_timing::start(&c.root, c.database_url.as_deref(), "eddn");
+			let result = observe(
+				observer,
+				worker(&c.root, &c.database_url, once, replay_from, &guard),
+			)
+			.await;
+			publisher.finish().await;
+			result?;
 		}
 		Command::Download {
 			manifest,
@@ -1312,6 +1458,7 @@ struct ResourceGuard {
 	root: PathBuf,
 	database_volume: Option<PathBuf>,
 	reserve: u64,
+	reporting: reporting::Config,
 }
 impl ResourceGuard {
 	fn check(&self) -> Result<()> {
@@ -1369,7 +1516,60 @@ fn archive_url(day: chrono::NaiveDate, family: &str) -> String {
 		day.format("%Y-%m")
 	)
 }
-fn decode(source: impl Read + 'static, encoding: &str) -> Result<Box<dyn Read>> {
+struct CountedInput<'a> {
+	file: File,
+	bytes: &'a Cell<u64>,
+}
+impl Read for CountedInput<'_> {
+	fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+		let count = self.file.read(buffer)?;
+		self.bytes.set(self.bytes.get() + count as u64);
+		Ok(count)
+	}
+}
+
+struct InterruptibleInput<'a, R> {
+	input: R,
+	stop: &'a AtomicBool,
+}
+impl<R: Read> Read for InterruptibleInput<'_, R> {
+	fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+		if self.stop.load(Ordering::Relaxed) {
+			return Err(std::io::Error::other(ImportInterrupted));
+		}
+		self.input.read(buffer)
+	}
+}
+
+#[derive(Debug)]
+struct ImportInterrupted;
+impl std::fmt::Display for ImportInterrupted {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("import interrupted; durable checkpoint retained")
+	}
+}
+impl std::error::Error for ImportInterrupted {}
+
+fn check_import_interrupt(stop: &AtomicBool) -> Result<()> {
+	if stop.load(Ordering::Relaxed) {
+		return Err(ImportInterrupted.into());
+	}
+	Ok(())
+}
+
+fn import_interrupted(err: &anyhow::Error) -> bool {
+	err.is::<ImportInterrupted>()
+		|| err
+			.downcast_ref::<std::io::Error>()
+			.and_then(std::io::Error::get_ref)
+			.is_some_and(|inner| inner.is::<ImportInterrupted>())
+}
+
+fn is_clean_import_stop(err: &anyhow::Error) -> bool {
+	import_interrupted(err) || err.to_string().starts_with("RESOURCE STOP:")
+}
+
+fn decode<'a>(source: impl Read + 'a, encoding: &str) -> Result<Box<dyn Read + 'a>> {
 	Ok(match encoding {
 		"gzip" => Box::new(flate2::read::MultiGzDecoder::new(source)),
 		"bzip2" => Box::new(bzip2::read::MultiBzDecoder::new(source)),
@@ -1415,6 +1615,7 @@ mod guard_tests {
 			root: d.path().into(),
 			database_volume: Some(d.path().into()),
 			reserve: 0,
+			reporting: reporting::Config::default(),
 		};
 		g.check()?;
 		g.reserve = u64::MAX;
@@ -1494,6 +1695,7 @@ mod postgres_tests {
 			root: root.into(),
 			database_volume: None,
 			reserve: 0,
+			reporting: reporting::Config::default(),
 		};
 		import(root, &url, &a, 16777216, &guard).await?;
 		let checkpoint = root.join("imports").join(format!(

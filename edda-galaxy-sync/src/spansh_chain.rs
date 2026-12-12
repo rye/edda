@@ -248,8 +248,8 @@ pub fn select<'a>(
 	let mut month: Option<&Artifact> = None;
 	let mut rolling: Option<(&Artifact, i64, DateTime<Utc>)> = None;
 	for a in artifacts {
-		let cutoff = coverage::cutoff(a.coverage_end);
-		let Some(start) = coverage::window_start(&a.kind, cutoff) else {
+		let cutoff = cutoff(a.coverage_end);
+		let Some(start) = window_start(&a.kind, cutoff) else {
 			continue;
 		};
 		if end.is_some_and(|t| cutoff <= t)
@@ -269,7 +269,7 @@ pub fn select<'a>(
 			month = Some(a);
 		}
 		let days = (cutoff - start).num_days();
-		if end.is_some_and(|t| coverage::joins(start, t))
+		if end.is_some_and(|t| joins(start, t))
 			&& rolling
 				.is_none_or(|(_, best, latest)| days < best || (days == best && cutoff > latest))
 		{
@@ -295,7 +295,6 @@ pub fn select<'a>(
 
 #[cfg(test)]
 mod tests {
-	use super as coverage;
 	use super::*;
 
 	fn publication(day: i64) -> DateTime<Utc> {
@@ -321,7 +320,7 @@ mod tests {
 			source_url: artifact.url.clone(),
 			etag: artifact.etag.clone(),
 			artifact: artifact.id(),
-			cutoff: coverage::cutoff(artifact.coverage_end),
+			cutoff: cutoff(artifact.coverage_end),
 			observed_data_cutoff: None,
 			complete,
 		}
@@ -338,11 +337,8 @@ mod tests {
 			assert!(select(&list, &generations, false, false)?.is_none());
 		}
 		let chain = Chain::from_generations(&generations);
-		assert_eq!(
-			chain.continuous_since,
-			Some(coverage::cutoff(publication(0)))
-		);
-		assert_eq!(chain.covered_until, Some(coverage::cutoff(publication(3))));
+		assert_eq!(chain.continuous_since, Some(cutoff(publication(0))));
+		assert_eq!(chain.covered_until, Some(cutoff(publication(3))));
 		assert!(chain.gaps.is_empty());
 		assert_eq!(chain.baseline_status, "anchored");
 
@@ -381,18 +377,15 @@ mod tests {
 		let partial = Chain::from_generations(&generations);
 		assert!(partial.anchor.is_none());
 		assert_eq!(partial.baseline_status, "baseline incomplete");
-		assert_eq!(
-			partial.covered_until,
-			Some(coverage::cutoff(publication(1)))
-		);
+		assert_eq!(partial.covered_until, Some(cutoff(publication(1))));
 
 		generations[0] = generation(&full, true);
 		generations.push(generation(&artifact("day", 3), true));
 		let broken = Chain::from_generations(&generations);
 		assert_eq!(broken.baseline_status, "unanchored");
 		assert_eq!(broken.gaps.len(), 1);
-		assert_eq!(broken.gaps[0].from, coverage::cutoff(publication(1)));
-		assert_eq!(broken.gaps[0].until, coverage::cutoff(publication(2)));
+		assert_eq!(broken.gaps[0].from, cutoff(publication(1)));
+		assert_eq!(broken.gaps[0].until, cutoff(publication(2)));
 
 		generations.push(generation(&artifact("week", 3), true));
 		let repaired = Chain::from_generations(&generations);
@@ -409,15 +402,15 @@ mod tests {
 			("2027-01-01T00:00:01Z", "2026-12-31T22:00:00Z"),
 			("2027-01-01T22:00:00Z", "2027-01-01T22:00:00Z"),
 		] {
-			let cutoff = coverage::cutoff(modified.parse()?);
+			let cutoff = cutoff(modified.parse()?);
 			assert_eq!(cutoff, expected.parse::<DateTime<Utc>>()?);
 			assert_eq!(
-				cutoff - coverage::window_start("day", cutoff).unwrap(),
+				cutoff - window_start("day", cutoff).unwrap(),
 				TimeDelta::hours(24)
 			);
 		}
-		assert!(!coverage::joins(publication(1), publication(0)));
-		assert!(coverage::joins(
+		assert!(!joins(publication(1), publication(0)));
+		assert!(joins(
 			publication(0) + TimeDelta::minutes(15),
 			publication(0)
 		));

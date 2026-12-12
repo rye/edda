@@ -128,7 +128,18 @@ pub fn configure(
 	)
 }
 pub fn ensure_import(root: &Path, a: &Artifact) -> Result<()> {
-	if root.join(CONFIG_FILE).try_exists()? || ledger_configured(root)? {
+	if ledger_configured(root)? {
+		return Ok(());
+	}
+	let config_path = root.join(CONFIG_FILE);
+	if config_path.try_exists()? {
+		if a.kind == "full" {
+			let config: Config = storage::load(&config_path)?;
+			ensure!(
+				config.full_manifest.kind == "full",
+				"use a separate root for the full import"
+			);
+		}
 		return Ok(());
 	}
 	let limit = StorageLimit::default();
@@ -139,7 +150,7 @@ pub fn ensure_import(root: &Path, a: &Artifact) -> Result<()> {
 	// artifact or future full-download reservation in this root.
 	totals(&limit, a.bytes, [0; 5])?;
 	storage::atomic(
-		&root.join(CONFIG_FILE),
+		&config_path,
 		&Config {
 			full_manifest: a.clone(),
 			include_paths: Vec::new(),

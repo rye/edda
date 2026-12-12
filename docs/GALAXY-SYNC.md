@@ -436,7 +436,7 @@ The nominal cutoff is the most recent 22:00 UTC at publication. Rolling
 windows extend 1, 7 or 30 days back from it. The 30-day duration is provisional.
 Abutting windows and gaps of up to 15 minutes count as continuous. Import
 receipts separately record the newest parsed record time, including records
-outside the configured scope. Resuming a checkpoint written before 0047 can
+outside the configured scope. Resuming a checkpoint created before receipt observation tracking can
 produce an observation maximum for the newly decoded suffix only.
 
 The chain is written atomically to `spansh-coverage.json` in the sync root.

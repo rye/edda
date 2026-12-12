@@ -108,6 +108,16 @@ async fn coverage(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
 	))
 }
 
+/// The available response contains `status`, `sampled_at_unix` and `phases`.
+/// Each phase has `source_kind` (eddn/import), `phase`, a `latest` minute
+/// (nullable), and up to 288 five-minute `trend` points ordered by window end.
+/// Each point contains `window_end` (Unix seconds), `minutes` sampled,
+/// `operations_per_second`, `rows_per_second`, `errors` (decimal string),
+/// and `p50_micros`, `p90_micros`, `p95_micros`, `p99_micros`, `max_micros`.
+/// Percentiles are nearest ranks from summed histogram buckets with factor-of-two
+/// resolution. Estimates report the bucket's inclusive upper bound clamped to
+/// the observed maximum. The overflow bucket reports that maximum.
+/// Non-available reads return a status such as `not_configured` or `busy`.
 async fn write_timing(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
 	if !state.app.credentials.reader.authorizes(&headers) {
 		return secured(StatusCode::UNAUTHORIZED);

@@ -36,7 +36,15 @@
 			<button id="forget-reader" type="button">Forget token</button>
 			<span id="token-note">Connect automatically on this device</span>
 		</form>
-		<nav class="workspace-tabs" aria-label="Dashboard view"><button type="button" id="view-events" aria-pressed="true">Live events</button><button type="button" id="view-commander" aria-pressed="false">Commander</button><button type="button" id="view-storage" aria-pressed="false">Storage &amp; maintenance</button><button type="button" id="view-galaxy" aria-pressed="false">Galaxy</button></nav>
+		<nav class="workspace-tabs" aria-label="Dashboard view">
+			<button type="button" id="view-events" aria-controls="events-view" aria-pressed="true">Live events</button>
+			<button type="button" id="view-commander" aria-controls="commander-view" aria-pressed="false">Commander</button>
+			<button type="button" id="view-ingest" aria-controls="ingest-view" aria-pressed="false">Ingest</button>
+			<button type="button" id="view-backfill" aria-controls="backfill-view" aria-pressed="false">Backfill</button>
+			<button type="button" id="view-galaxy" aria-controls="galaxy-view" aria-pressed="false">Galaxy</button>
+			<button type="button" id="view-storage" aria-controls="storage-view" aria-pressed="false">Storage &amp; maintenance</button>
+		</nav>
+		<div id="notice" class="notice" role="status">Live events begin when you connect. Earlier activity is not replayed.</div>
 		<section id="commander-view" hidden aria-label="Commander">
 			<p id="commander-status" role="status">Connect to view commander state.</p>
 			<div class="commander-grid">
@@ -46,9 +54,11 @@
 				<section class="commander-card"><h2>Body context</h2><div id="commander-body-context"></div></section>
 			</div>
 		</section>
-		<section id="galaxy-view" aria-label="Galaxy" hidden>
+		<section id="backfill-view" aria-label="Backfill" hidden>
 			<div id="galaxy-imports"><h2>Import progress</h2><p>Connect to view imports.</p></div>
-			<div id="galaxy-write-timing"><h2>Store write timing</h2><p>Connect to view write timing.</p></div>
+			<div id="import-write-timing"><h2>Store write timing</h2><p>Connect to view write timing.</p></div>
+		</section>
+		<section id="galaxy-view" aria-label="Galaxy" hidden>
 			<div id="galaxy-coverage"><h2>Retained galaxy coverage</h2><p>Connect to view coverage.</p></div>
 		</section>
 		<section id="storage-view" hidden aria-label="Storage and maintenance">
@@ -71,39 +81,56 @@
 			</section>
 		</section>
 		<div id="events-view">
-		<section class="eddn-controls" aria-label="Dashboard voice">
-			<label><input id="voice-enabled" type="checkbox"> Enable voice</label>
-			<label for="voice-rate">Speech rate</label>
-			<input id="voice-rate" type="number" min="0.5" max="2" step="0.1" value="1">
-			<button id="voice-test" type="button">Test voice</button>
-			<span id="voice-status" role="status"></span>
-		</section>
-		<section class="metrics" aria-label="Stream health">
-			<div class="metric"><span class="metric-label">COLLECTOR JOURNAL</span><strong id="journal-status">Offline</strong><span id="journal-note">Waiting for a connection</span></div>
-			<div class="metric"><span class="metric-label">EDDN OBSERVATIONS</span><strong id="eddn-status">Offline</strong><span id="eddn-note">Optional worker feed</span></div>
-			<div class="metric"><span class="metric-label">EVENTS THIS SESSION</span><strong id="event-count">0</strong><span id="buffer-count">0 retained · bounded buffer</span></div>
-			<div class="metric"><span class="metric-label">DELIVERY GAPS</span><strong id="gap-count">0</strong><span id="last-arrival">No arrivals yet</span></div>
-		</section>
-		<section class="eddn-controls" aria-label="EDDN delivery filter">
-			<label for="eddn-scope">EDDN delivery</label>
-			<select id="eddn-scope"><option value="nearby">Near my commander</option><option value="all">All EDDN · firehose</option></select>
-			<label for="eddn-radius">Radius</label><input id="eddn-radius" type="number" min="1" max="500" step="1" value="50"><span>ly</span>
-			<span id="eddn-filter-note">Follows your last confirmed position · collector events always included</span>
-			<span id="eddn-filter-count">0 outside radius · 0 unlocated</span>
-		</section>
-		<div id="notice" class="notice" role="status">Live events begin when you connect. Earlier activity is not replayed.</div>
-		<section class="workspace" aria-label="Event workspace">
-			<div class="feed-panel">
-				<div class="panel-heading"><h2><span class="accent">◉</span> Incoming events</h2><div><button id="pause" type="button" aria-pressed="false">Freeze list</button><button id="clear" type="button">Clear</button></div></div>
-				<div class="filters">
-					<label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search payload, name, or ID…" aria-label="Search events"></label>
-					<select id="source" aria-label="Filter by source"><option value="all">All sources</option><option value="collector">Collector</option><option value="eddn">EDDN</option><option value="derived">Derived</option><option value="snapshot">State snapshots</option></select>
-					<select id="kind" aria-label="Filter by event type"><option value="all">All event types</option></select>
+			<section class="eddn-controls" aria-label="Dashboard voice">
+				<label><input id="voice-enabled" type="checkbox"> Enable voice</label>
+				<label for="voice-rate">Speech rate</label>
+				<input id="voice-rate" type="number" min="0.5" max="2" step="0.1" value="1">
+				<button id="voice-test" type="button">Test voice</button>
+				<span id="voice-status" role="status"></span>
+			</section>
+			<section class="metrics" aria-label="Stream health">
+				<div class="metric"><span class="metric-label">COLLECTOR JOURNAL</span><strong id="journal-status">Offline</strong><span id="journal-note">Waiting for a connection</span></div>
+				<div class="metric"><span class="metric-label">EVENTS THIS SESSION</span><strong id="event-count">0</strong><span id="buffer-count">0 retained · bounded buffer</span></div>
+				<div class="metric"><span class="metric-label">DELIVERY GAPS</span><strong id="gap-count">0</strong><span id="last-arrival">No arrivals yet</span></div>
+			</section>
+			<section class="workspace" aria-label="Event workspace">
+				<div class="feed-panel">
+					<div class="panel-heading"><h2><span class="accent">◉</span> Incoming events</h2><div><button id="pause" type="button" aria-pressed="false">Freeze list</button><button id="clear" type="button">Clear</button></div></div>
+					<div class="filters">
+						<label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search payload, name, or ID…" aria-label="Search events"></label>
+						<select id="source" aria-label="Filter by source"><option value="all">All sources</option><option value="collector">Collector</option><option value="derived">Derived</option><option value="snapshot">State snapshots</option></select>
+						<select id="kind" aria-label="Filter by event type"><option value="all">All event types</option></select>
+					</div>
+					<div class="list-caption"><span id="visible-count">0 EVENTS</span><span>NEWEST FIRST</span></div>
+					<div id="event-list" class="event-list" aria-label="Incoming events"></div>
+					<div class="panel-footer"><span id="buffer-note">Up to 300 events / 8 MiB in memory</span><span id="freeze-note">LIVE VIEW</span></div>
 				</div>
-				<div class="list-caption"><span id="visible-count">0 EVENTS</span><span>NEWEST FIRST</span></div>
-				<div id="event-list" class="event-list" aria-label="Incoming events"></div>
-				<div class="panel-footer"><span id="buffer-note">Up to 300 events / 8 MiB in memory</span><span id="freeze-note">LIVE VIEW</span></div>
-			</div>
+				<div id="event-detail"></div>
+			</section>
+		</div>
+		<section id="ingest-view" aria-label="Ingest" hidden>
+			<section class="metrics" aria-label="EDDN queue health">
+				<div class="metric"><span class="metric-label">EDDN OBSERVATIONS</span><strong id="eddn-status">Offline</strong><span id="eddn-note">Optional worker feed</span><span id="eddn-queue"></span></div>
+			</section>
+			<section class="eddn-controls" aria-label="EDDN delivery filter">
+				<label for="eddn-scope">EDDN delivery</label>
+				<select id="eddn-scope"><option value="nearby">Near my commander</option><option value="all">All EDDN · firehose</option></select>
+				<label for="eddn-radius">Radius</label><input id="eddn-radius" type="number" min="1" max="500" step="1" value="50"><span>ly</span>
+				<span id="eddn-filter-note">Follows your last confirmed position</span>
+				<span id="eddn-filter-count">0 outside radius · 0 unlocated</span>
+			</section>
+			<section class="workspace" aria-label="EDDN event workspace">
+				<div class="feed-panel">
+					<div class="panel-heading"><h2>Incoming EDDN events</h2></div>
+					<div class="list-caption"><span id="eddn-visible-count">0 EVENTS</span><span>NEWEST FIRST</span></div>
+					<div id="eddn-event-list" class="event-list" aria-label="Incoming EDDN events"></div>
+					<div class="panel-footer">Up to 300 events / 8 MiB in memory</div>
+				</div>
+				<div id="eddn-detail"></div>
+			</section>
+			<div id="eddn-write-timing"><h2>Store write timing</h2><p>Connect to view write timing.</p></div>
+		</section>
+		<template id="event-detail-template">
 			<aside class="detail-panel" aria-label="Selected event">
 				<div class="panel-heading"><h2>Event details</h2><button id="copy" type="button" disabled>Copy JSON</button></div>
 				<div id="detail-empty" class="detail-empty"><span class="empty-glyph" aria-hidden="true">{ }</span><h3>A closer look</h3><p>Select an event to explore its parsed fields, source evidence, and complete envelope.</p></div>
@@ -114,8 +141,7 @@
 					<p class="detail-footnote">Large integer literals are displayed as exact decimal strings to preserve IDs. EDDN receipt times and replay status are unknown when not recorded upstream.</p>
 				</div>
 			</aside>
-		</section>
-		</div>
+		</template>
 		<footer class="page-footer"><span>EDDA / INPUT OBSERVABILITY</span><span>Local operations · Private journals stay private</span></footer>
 	</main>
 </body>

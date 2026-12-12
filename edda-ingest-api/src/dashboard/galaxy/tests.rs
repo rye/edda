@@ -290,11 +290,13 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 		WITH finish AS (SELECT date_trunc('minute', now()) AS at),
 		windows AS (
 			SELECT at - n * interval '1 minute' AS window_end, 'worker-a' AS process,
-				'eddn' AS source_kind, 'entity_upsert' AS phase, 90 AS count, 60 AS rows,
-				90 AS total, 1 AS maximum, 0 AS errors, 2 AS bucket
+				'eddn' AS source_kind, 'entity_upsert' AS phase, CASE WHEN n = 0 THEN 89 ELSE 90 END AS count, 60 AS rows,
+				CASE WHEN n = 0 THEN 89 ELSE 90 END AS total, 1 AS maximum, 0 AS errors, 2 AS bucket
 			FROM finish, generate_series(0, 1439) n
 			UNION ALL
-			SELECT at, 'worker-b', 'eddn', 'entity_upsert', 10, 120, 50000, 5000, 2, 14 FROM finish
+			SELECT at, 'worker-b', 'eddn', 'entity_upsert', 8, 80, 800, 100, 0, 8 FROM finish
+			UNION ALL
+			SELECT at, 'worker-c', 'eddn', 'entity_upsert', 3, 40, 15000, 5000, 2, 14 FROM finish
 			UNION ALL
 			SELECT at - interval '2 days', 'import-a', 'import', 'chunk_write', 1, 60, 7, 7, 0, 4 FROM finish
 			UNION ALL
@@ -325,7 +327,11 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 	assert_eq!(entity["phase"], "entity_upsert");
 	let latest = &entity["latest"];
 	assert_eq!(latest["p50_micros"], 1);
-	assert_eq!(latest["p95_micros"], 5000);
+	// 89 at 1 µs, eight in the bucket ending at 127 µs and three
+	// in the bucket ending at 8191 µs (clamped to 5000 µs).
+	assert_eq!(latest["p90_micros"], 127);
+	assert_eq!(latest["p95_micros"], 127);
+	assert_eq!(latest["p99_micros"], 5000);
 	assert_eq!(latest["max_micros"], 5000);
 	assert_eq!(latest["operations_per_second"], 100.0 / 60.0);
 	assert_eq!(latest["rows_per_second"], 3.0);
@@ -339,7 +345,21 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 	let last_point = trend.last().unwrap();
 	assert_eq!(last_point["window_end"], latest["window_end"]);
 	assert_eq!(last_point["minutes"], 5);
+	// Four additional minutes add 360 observations to the first bucket.
+	assert_eq!(last_point["p90_micros"], 1);
 	assert_eq!(last_point["p95_micros"], 1);
+	assert_eq!(last_point["p99_micros"], 127);
+	for point in std::iter::once(latest).chain(trend) {
+		let ordered = [
+			"p50_micros",
+			"p90_micros",
+			"p95_micros",
+			"p99_micros",
+			"max_micros",
+		]
+		.map(|key| point[key].as_u64().unwrap());
+		assert!(ordered.windows(2).all(|pair| pair[0] <= pair[1]));
+	}
 	assert_eq!(last_point["max_micros"], 5000);
 	assert_eq!(last_point["rows_per_second"], 1.4);
 	assert_eq!(phases[1]["source_kind"], "import");

@@ -26,7 +26,7 @@ const GalaxyDashboard = (() => {
 		return Number.isNaN(time.getTime()) ? unknown : time.toLocaleString();
 	}
 
-	function table(headers, rows) {
+	function table(headers, rows, keys = []) {
 		const wrap = node("div");
 		wrap.className = "storage-table-wrap";
 		wrap.tabIndex = 0;
@@ -38,8 +38,9 @@ const GalaxyDashboard = (() => {
 			headings.append(heading);
 		}
 		const body = grid.createTBody();
-		for (const values of rows) {
+		for (const [index, values] of rows.entries()) {
 			const row = body.insertRow();
+			if (keys[index] != null) row.dataset.key = keys[index];
 			for (const value of values) {
 				const cell = node("td");
 				cell.append(value);
@@ -77,11 +78,14 @@ const GalaxyDashboard = (() => {
 
 	function updateAge(label, now) {
 		const seconds = (now - Number(label.dataset.observed)) / 1000;
-		label.textContent = seconds < -1 ? `in ${duration(-seconds)}` : `${duration(Math.max(0, seconds))} ago`;
+		const value = seconds < -1 ? `in ${duration(-seconds)}` : `${duration(Math.max(0, seconds))} ago`;
+		if (label.textContent !== value) label.firstChild.data = value;
 	}
 
 	function observed(label, value, now) {
 		const note = node("p", `${label} · `);
+		note.className = "galaxy-sample";
+		note.title = `${label} · ${date(value)}`;
 		note.append(age(value, now));
 		return note;
 	}
@@ -131,12 +135,8 @@ const GalaxyDashboard = (() => {
 		const figure = node("figure");
 		figure.append(node("figcaption", title));
 		const visible = points.filter(([, value]) => value != null);
-		if (!visible.length) {
-			figure.append(node("p", "No samples."));
-			return figure;
-		}
 		const width = 360, height = 110, pad = 4;
-		const minX = visible[0][0], maxX = visible.at(-1)[0];
+		const minX = visible[0]?.[0] ?? 0, maxX = visible.at(-1)?.[0] ?? 0;
 		const maxY = visible.reduce((max, [, all, populated]) =>
 			Math.max(max, Number(all), Number(populated ?? 0)), 1);
 		const x = value => minX === maxX ? width / 2 : pad + (width - 2 * pad) * (value - minX) / (maxX - minX);
@@ -170,10 +170,12 @@ const GalaxyDashboard = (() => {
 				previous = true;
 			}
 			graph.append(svg("path", { d: path, class: "galaxy-line" }));
-			const [at, value] = visible.at(-1);
-			graph.append(svg("circle", { cx: x(at), cy: y(value), r: 3, class: "galaxy-bar" }));
+			const last = visible.at(-1);
+			graph.append(svg("circle", { cx: x(last?.[0] ?? 0), cy: y(last?.[1] ?? 0), r: last ? 3 : 0, class: "galaxy-bar" }));
 		}
-		figure.append(graph, node("p", `${options.x(minX)} to ${options.x(maxX)} · ${options.describe(visible)}`));
+		const caption = node("p", visible.length ? `${options.x(minX)} to ${options.x(maxX)} · ${options.describe(visible)}` : "No samples.");
+		caption.className = "galaxy-chart-caption";
+		figure.append(graph, caption);
 		return figure;
 	}
 
@@ -191,8 +193,10 @@ const GalaxyDashboard = (() => {
 					count(item.ordinal), count(item.selected), count(item.outside), count(item.deferred),
 					count(item.skipped_future_patches), number(item.items_per_second), age(item.modified_at_unix, now),
 				]),
+				local.imports.map(item => item.name),
 			));
 		}
+		section.dataset.key = "local";
 		return section;
 	}
 
@@ -200,9 +204,14 @@ const GalaxyDashboard = (() => {
 		return value == null ? unknown : Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 });
 	}
 
+	function importKey(item) {
+		return JSON.stringify([item.source, item.root, item.scope_hash]);
+	}
+
 	function renderImport(item, now) {
 		const section = node("section");
 		section.className = "galaxy-card";
+		section.dataset.key = importKey(item);
 		const latest = item.latest;
 		const position = latest.source_position == null ? null : BigInt(latest.source_position);
 		const total = latest.source_total == null ? null : BigInt(latest.source_total);
@@ -210,16 +219,15 @@ const GalaxyDashboard = (() => {
 			node("h3", item.source),
 			observed(`${item.root} · scope ${item.scope_hash} · ${latest.complete ? "Complete" : "Incomplete"} · Observed`, latest.observed_at, now),
 		);
-		if (position != null && total > 0n && position >= 0n && position <= total) {
-			const percent = Number(position * 10000n / total) / 100;
-			const progress = node("progress");
-			progress.max = 100;
-			progress.value = percent;
-			progress.setAttribute("aria-label", "Source progress");
-			section.append(progress, node("p", `${percent.toFixed(2)}% · ${count(position)} of ${count(total)} source units`));
-		} else {
-			section.append(node("p", "Percentage unavailable. This import has no usable source position and total."));
-		}
+		const usable = position != null && total > 0n && position >= 0n && position <= total;
+		const percent = usable ? Number(position * 10000n / total) / 100 : 0;
+		const progress = node("progress");
+		progress.max = 100;
+		progress.value = percent;
+		progress.setAttribute("aria-label", "Source progress");
+		progress.classList.toggle("progress-unavailable", !usable);
+		progress.setAttribute("aria-hidden", String(!usable));
+		section.append(progress, node("p", usable ? `${percent.toFixed(2)}% · ${count(position)} of ${count(total)} source units` : "Percentage unavailable."));
 		const entries = [
 			["Ordinal", count(latest.ordinal)], ["Selected", count(latest.selected)], ["Outside", count(latest.outside)],
 			["Deferred", count(latest.deferred)], ["Skipped future patches", count(latest.skipped_future_patches)],
@@ -249,6 +257,7 @@ const GalaxyDashboard = (() => {
 			["Volume free", bytes(free)], ["Volume used", bytes(used)], ["Volume total", bytes(total)],
 			["Database at import sample", bytes(recent?.database_bytes)], ["Database size · live", bytes(data.database_bytes)],
 		]));
+		section.dataset.key = "disk";
 		if (recent) section.append(observed(`Volume sample from ${data.imports[0].source}`, recent.observed_at, now));
 		section.append(observed("Live database size measured", data.sampled_at_unix, now));
 		return section;
@@ -265,12 +274,15 @@ const GalaxyDashboard = (() => {
 			fragment.append(node("p", "No database progress samples in the last seven days."));
 		}
 		if (data.database_bytes != null || data.imports?.length) fragment.append(disk(data, now));
-		for (const item of data.imports ?? []) fragment.append(renderImport(item, now));
+		// The feed orders imports by the latest observation. Keep cards in
+		// identity order so a new sample cannot move the user's scroll anchor.
+		const imports = [...(data.imports ?? [])].sort((a, b) => importKey(a).localeCompare(importKey(b)));
+		for (const item of imports) fragment.append(renderImport(item, now));
 		if (data.local) fragment.append(renderLocal(data.local, now));
 		return fragment;
 	}
 
-	function select(label, values, value, update, key) {
+	function select(label, values, value, key) {
 		const control = node("label", label);
 		const input = node("select");
 		input.dataset.galaxyControl = key;
@@ -280,7 +292,7 @@ const GalaxyDashboard = (() => {
 			input.append(option);
 		}
 		input.value = value;
-		input.addEventListener("change", () => update(input.value));
+		input.dataset.initial = value;
 		control.append(input);
 		return control;
 	}
@@ -292,26 +304,22 @@ const GalaxyDashboard = (() => {
 			section.append(node("p", "No density grid."));
 			return section;
 		}
-		const body = node("div");
 		const controls = node("div");
 		controls.className = "galaxy-controls";
 		const options = [];
 		if (data.detail_grid) options.push(["detail", "Detail grid"]);
 		if (data.galaxy_grid) options.push(["galaxy", "Galaxy-wide grid"]);
-		let layout = options.some(([kind]) => kind === view.grid) ? view.grid : options[0][0];
-		let filter = view.filter === "populated" ? "populated" : "all";
-		const draw = () => {
-			body.replaceChildren(density(data[`${layout}_grid`], data.landmarks ?? [], filter === "populated"));
-		};
+		const layout = options.some(([kind]) => kind === view.grid) ? view.grid : options[0][0];
+		const filter = view.filter === "populated" ? "populated" : "all";
 		controls.append(
-			select("Systems", [["all", "All"], ["populated", "Populated"]], filter,
-				value => { filter = value; draw(); }, "filter"),
-			select("Grid", options, layout, value => { layout = value; draw(); }, "grid"),
+			select("Systems", [["all", "All"], ["populated", "Populated"]], filter, "filter"),
+			select("Grid", options, layout, "grid"),
 		);
-		draw();
-		section.append(controls, body);
+		section.append(controls, density(data[`${layout}_grid`], data.landmarks ?? [], filter === "populated"));
 		return section;
 	}
+
+	const canvasContents = new WeakMap();
 
 	function density(map, landmarks, populated) {
 		const figure = node("figure");
@@ -323,6 +331,7 @@ const GalaxyDashboard = (() => {
 		canvas.height = Math.ceil(height + 2 * margin);
 		canvas.setAttribute("role", "img");
 		canvas.setAttribute("aria-label", `${populated ? "Populated" : "All"} systems per cell. X to the right, Z up.`);
+		canvasContents.set(canvas, JSON.stringify([map, landmarks, populated]));
 		const ctx = canvas.getContext("2d");
 		const index = populated ? 3 : 2;
 		let total = 0n;
@@ -476,24 +485,131 @@ const GalaxyDashboard = (() => {
 		const options = [["import", "Import snapshot"], ["store", "Store snapshot"]].filter(([kind]) => snapshots[kind]);
 		if (!options.length) fragment.append(node("p", "No coverage snapshots have been published."));
 		else {
-			const body = node("div");
 			const controls = node("div");
 			controls.className = "galaxy-controls";
-			const initial = snapshots[view.snapshot] ? view.snapshot : options[0][0];
-			const draw = kind => {
-				const choices = Object.fromEntries([...body.querySelectorAll("[data-galaxy-control]")]
-					.map(control => [control.dataset.galaxyControl, control.value]));
-				body.replaceChildren(renderAtlas(snapshots[kind], kind, {...view, ...choices}, now));
-			};
-			controls.append(select("Coverage source", options, initial, draw, "snapshot"));
-			draw(initial);
-			fragment.append(controls, body);
+			const kind = snapshots[view.snapshot] ? view.snapshot : options[0][0];
+			controls.append(select("Coverage source", options, kind, "snapshot"));
+			fragment.append(controls, renderAtlas(snapshots[kind], kind, view, now));
 		}
 		fragment.append(evidence(snapshots.store, now));
 		return fragment;
 	}
 
-	function renderWriteTiming(data, view = {}, now = Date.now()) {
+	const latencySeries = [
+		["p50", "p50_micros"], ["p90", "p90_micros"], ["p99", "p99_micros"], ["Max", "max_micros"],
+	];
+
+	function timing(value) {
+		if (value == null) return unknown;
+		return value < 1000 ? `${number(value)} µs` : `${number(value / 1000)} ms`;
+	}
+
+	const latencyPlots = new WeakMap();
+	const latencyPointers = new WeakMap();
+
+	function showLatencySample(graph, pointer) {
+		const plot = latencyPlots.get(graph);
+		if (!plot.points.length) return;
+		const position = graph.createSVGPoint();
+		position.x = pointer.clientX;
+		position.y = pointer.clientY;
+		const transform = graph.getScreenCTM();
+		if (!transform) return;
+		const cursor = position.matrixTransform(transform.inverse()).x;
+		const sample = plot.points.reduce((nearest, point) =>
+			Math.abs(plot.x(point.window_end) - cursor) < Math.abs(plot.x(nearest.window_end) - cursor) ? point : nearest);
+		const line = graph.querySelector(".latency-cursor");
+		const x = plot.x(sample.window_end);
+		line.setAttribute("x1", x);
+		line.setAttribute("x2", x);
+		line.removeAttribute("visibility");
+		graph.parentElement.querySelector(".latency-readout").textContent = [
+			date(sample.window_end), ...latencySeries.map(([label, field]) => `${label} ${timing(sample[field])}`),
+		].join(" · ");
+	}
+
+	function latencyChart(points, scale) {
+		const figure = node("figure");
+		figure.className = "latency-figure";
+		const logarithmic = scale === "log";
+		const legend = node("ul");
+		legend.className = "latency-legend";
+		for (const [index, [label]] of latencySeries.entries()) {
+			const item = node("li", label);
+			const sample = svg("svg", { width: 26, height: 12, "aria-hidden": "true" });
+			sample.append(svg("path", { d: "M0 6H26", class: `latency-series series-${index}` }));
+			item.prepend(sample);
+			legend.append(item);
+		}
+		const width = 600, height = 200, left = 72, right = 582, top = 12, bottom = 168;
+		const start = points[0]?.window_end ?? 0;
+		const end = points.at(-1)?.window_end ?? start;
+		const x = time => start === end ? (left + right) / 2 : left + (right - left) * (time - start) / (end - start);
+		const max = points.reduce((value, point) => Math.max(value, Number(point.max_micros ?? 0)), 1);
+		// Reserve a separate baseline for genuine zero-duration samples on the log scale.
+		const lowest = logarithmic ? bottom - 14 : bottom;
+		const span = Math.max(1, Math.ceil(Math.log10(max)));
+		const upper = logarithmic ? 10 ** span : max;
+		const y = value => logarithmic
+			? value === 0 ? bottom : lowest - (lowest - top) * Math.log10(value) / span
+			: bottom - (bottom - top) * value / upper;
+		const graph = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Write latency, ${scale} scale` });
+		graph.classList.add("galaxy-chart", "latency-chart");
+		const tick = (label, atX, atY, anchor) => {
+			const text = svg("text", { x: atX, y: atY, "text-anchor": anchor });
+			text.textContent = label;
+			return text;
+		};
+		const yTicks = logarithmic
+			? [0, ...Array.from({ length: span + 1 }, (_, i) => i).filter(i => i % Math.ceil(span / 4) === 0 || i === span).map(i => 10 ** i)]
+			: [0, upper / 4, upper / 2, upper * 3 / 4, upper];
+		for (const value of yTicks) {
+			graph.append(svg("path", { d: `M${left} ${y(value)} H${right}`, class: "galaxy-axis" }),
+				tick(timing(value), left - 8, y(value) + 4, "end"));
+		}
+		graph.append(svg("path", { d: `M${left} ${top} V${bottom}`, class: "galaxy-axis" }));
+		const timeLabel = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+		for (const fraction of points.length ? start === end ? [0] : [0, 0.25, 0.5, 0.75, 1] : []) {
+			const time = start + (end - start) * fraction;
+			const atX = x(time);
+			graph.append(svg("path", { d: `M${atX} ${bottom} v5`, class: "galaxy-axis" }),
+				tick(timeLabel.format(time * 1000), atX, bottom + 22, fraction === 1 ? "end" : "middle"));
+		}
+		for (const [index, [, field]] of latencySeries.entries()) {
+			let path = "";
+			let previous = null;
+			for (const point of points) {
+				if (point[field] == null) { previous = null; continue; }
+				const atX = x(point.window_end);
+				const atY = y(Number(point[field]));
+				path += previous != null && point.window_end - previous <= 300 ? `L${atX} ${atY} ` : `M${atX} ${atY} h0.01 `;
+				previous = point.window_end;
+			}
+			graph.append(svg("path", { d: path, class: `latency-series series-${index}` }));
+		}
+		graph.append(svg("line", { y1: top, y2: bottom, class: "latency-cursor", visibility: "hidden" }));
+		latencyPlots.set(graph, { points, x });
+		graph.addEventListener("pointermove", event => {
+			const pointer = { clientX: event.clientX, clientY: event.clientY };
+			latencyPointers.set(graph, pointer);
+			showLatencySample(graph, pointer);
+		});
+		graph.addEventListener("pointerleave", () => {
+			latencyPointers.delete(graph);
+			graph.querySelector(".latency-cursor").setAttribute("visibility", "hidden");
+			graph.parentElement.querySelector(".latency-readout").textContent = latencyPrompt(latencyPlots.get(graph).points);
+		});
+		const tooltip = node("p", latencyPrompt(points));
+		tooltip.className = "latency-readout";
+		figure.append(node("figcaption", "Write latency · local time"), legend, graph, tooltip);
+		return figure;
+	}
+
+	function latencyPrompt(points) {
+		return points.length ? "Point to the chart to see the nearest window." : "No samples.";
+	}
+
+	function renderWriteTiming(data, kind, view, now) {
 		const fragment = document.createDocumentFragment();
 		fragment.append(node("h2", "Store write timing"));
 		if (data.status !== "available") {
@@ -502,125 +618,143 @@ const GalaxyDashboard = (() => {
 			fragment.append(status);
 			return fragment;
 		}
-		const timing = value => {
-			if (value == null) return unknown;
-			if (value < 1000) return `${number(value)} µs`;
-			return `${number(value / 1000)} ms`;
-		};
-		for (const [kind, title] of [["eddn", "EDDN"], ["import", "Import"]]) {
-			const section = node("section");
-			section.className = "galaxy-card";
-			section.append(node("h3", title));
-			const phases = data.phases.filter(item => item.source_kind === kind);
-			if (!phases.length) {
-				section.append(node("p", "No timing windows have been published."));
-				fragment.append(section);
-				continue;
-			}
-			section.append(table(
-				["Phase", "Operations/s", "Rows/s", "p50", "p95", "Max", "Errors", "Window age"],
-				phases.map(({ phase, latest }) => [
-					phase, number(latest?.operations_per_second), number(latest?.rows_per_second),
-					timing(latest?.p50_micros), timing(latest?.p95_micros), timing(latest?.max_micros),
-					count(latest?.errors), age(latest?.window_end, now),
-				]),
-			));
-			const trends = node("div");
-			const draw = phase => {
-				const item = phases.find(item => item.phase === phase);
-				const drawMetric = (label, field, format) => {
-					const points = [];
-					for (const sample of item.trend) {
-						const previous = points.at(-1);
-						if (previous && sample.window_end - previous[0] > 300) {
-							points.push([previous[0] + 300, null]);
-						}
-						points.push([sample.window_end, sample[field]]);
-					}
-					return chart(label, points, {
-						x: date,
-						describe: visible => `Latest chart value ${format(visible.at(-1)[1])}`,
-					});
-				};
-				trends.replaceChildren(grid(
-					drawMetric("p50", "p50_micros", timing),
-					drawMetric("p95", "p95_micros", timing),
-					drawMetric("Max", "max_micros", timing),
-					drawMetric("Rows/s", "rows_per_second", number),
-				));
-			};
-			const key = `write-timing-${kind}`;
-			const initial = phases.find(item => item.phase === view[key])?.phase ?? phases[0].phase;
-			const controls = node("div");
-			controls.className = "galaxy-controls";
-			controls.append(select("24-hour trend", phases.map(item => [item.phase, item.phase]), initial, draw, key));
-			draw(initial);
-			section.append(controls, trends);
-			fragment.append(section);
+		const phases = data.phases.filter(item => item.source_kind === kind).sort((a, b) => a.phase.localeCompare(b.phase));
+		if (!phases.length) {
+			fragment.append(node("p", "No timing windows have been published."));
+			return fragment;
 		}
+		const section = node("section");
+		section.className = "galaxy-card";
+		section.append(table(
+			["Phase", "Operations/s", "Rows/s", "p50", "p90", "p95", "p99", "Max", "Errors", "Window age"],
+			phases.map(({ phase, latest }) => [
+				phase, number(latest?.operations_per_second), number(latest?.rows_per_second),
+				timing(latest?.p50_micros), timing(latest?.p90_micros), timing(latest?.p95_micros),
+				timing(latest?.p99_micros), timing(latest?.max_micros), count(latest?.errors), age(latest?.window_end, now),
+			]),
+			phases.map(item => item.phase),
+		));
+		const item = phases.find(item => item.phase === view.phase) ?? phases[0];
+		const scale = view.scale === "linear" ? "linear" : "log";
+		const controls = node("div");
+		controls.className = "galaxy-controls";
+		controls.append(select("24-hour trend", phases.map(({phase}) => [phase, phase]), item.phase, "phase"),
+			select("Latency scale", [["log", "Log"], ["linear", "Linear"]], scale, "scale"));
+		const throughput = [];
+		for (const point of item.trend) {
+			const previous = throughput.at(-1);
+			if (previous && point.window_end - previous[0] > 300) throughput.push([previous[0] + 300, null]);
+			throughput.push([point.window_end, point.rows_per_second]);
+		}
+		const details = node("details");
+		details.className = "latency-data";
+		details.append(node("summary", "Trend data"),
+			table(["Window end", "p50", "p90", "p95", "p99", "Max", "Rows/s"], item.trend.map(point => [
+				date(point.window_end), timing(point.p50_micros), timing(point.p90_micros), timing(point.p95_micros),
+				timing(point.p99_micros), timing(point.max_micros), number(point.rows_per_second),
+			]), item.trend.map(point => point.window_end)));
+		const trends = grid(latencyChart(item.trend, scale), chart("Rows/s", throughput, {
+			x: date, describe: points => `Latest chart value ${number(points.at(-1)[1])}`,
+		}));
+		trends.classList.add("timing-charts");
+		section.append(controls, trends, details);
+		fragment.append(section);
 		return fragment;
 	}
 
-	const busy = new WeakSet();
+	// Patch the rendered data without detaching live controls, scroll containers
+	// or anchor nodes. Keys keep rows/cards associated with their source when
+	// new observations or phases enter the result.
+	function patchChildren(target, next) {
+		let current = target.firstChild;
+		const keyed = new Map([...target.children].filter(child => child.dataset?.key != null)
+			.map(child => [child.dataset.key, child]));
+		const retained = new Set();
+		for (const child of [...next.childNodes]) {
+			const key = child.dataset?.key;
+			const match = key == null ? current : keyed.get(key);
+			if (match?.nodeName !== child.nodeName || (key == null && match.dataset?.key != null) ||
+				(match.localName === "canvas" && canvasContents.get(match) !== canvasContents.get(child))) {
+				target.insertBefore(child, current);
+				retained.add(child);
+				continue;
+			}
+			if (match !== current) target.insertBefore(match, current);
+			retained.add(match);
+			current = match.nextSibling;
+			if (match.nodeType === Node.TEXT_NODE) {
+				if (match.data !== child.data) match.data = child.data;
+			} else {
+				patchElement(match, child);
+			}
+		}
+		for (const child of [...target.childNodes]) if (!retained.has(child)) child.remove();
+	}
+
+	function patchElement(target, next) {
+		if (target.localName === "canvas" || (target.localName === "select" && target.isEqualNode(next))) return;
+		for (const attr of [...target.attributes]) {
+			if (attr.name !== "open" && !next.hasAttribute(attr.name)) target.removeAttribute(attr.name);
+		}
+		for (const { name, value } of next.attributes) {
+			if (target.getAttribute(name) !== value) target.setAttribute(name, value);
+		}
+		if (latencyPlots.has(next)) latencyPlots.set(target, latencyPlots.get(next));
+		patchChildren(target, next);
+		if (next.localName === "select" && target.value !== next.value) target.value = next.value;
+	}
+
 	const lastPayload = new WeakMap();
+	const rendered = new WeakMap();
+	const parts = {
+		ingest: [["write-timing", "eddn-write-timing", "eddn"]],
+		backfill: [["imports", "galaxy-imports"], ["write-timing", "import-write-timing", "import"]],
+		galaxy: [["coverage", "galaxy-coverage"]],
+	};
 
-	function renderInto(target, part, data, now) {
-		const controls = [...target.querySelectorAll("[data-galaxy-control]")];
-		const view = Object.fromEntries(controls.map(control => [control.dataset.galaxyControl, control.value]));
-		const tables = [...target.querySelectorAll(".storage-table-wrap")];
-		const focused = document.activeElement;
-		const offsets = tables.map(table => table.scrollLeft);
-		const renderers = {
-			imports: () => renderImports(data, now),
-			coverage: () => renderCoverage(data, view, now),
-			"write-timing": () => renderWriteTiming(data, view, now),
-		};
-		target.replaceChildren(renderers[part]());
-		target.querySelectorAll(".storage-table-wrap").forEach((table, index) => {
-			if (tables[index] === focused) table.focus({preventScroll:true});
-			table.scrollLeft = offsets[index] ?? 0;
-		});
-		if (controls.includes(focused)) {
-			target.querySelector(`[data-galaxy-control="${focused.dataset.galaxyControl}"]`)?.focus({preventScroll:true});
-		}
+	function renderInto(target, now) {
+		const { part, kind, data, view } = rendered.get(target);
+		const fragment = part === "imports" ? renderImports(data, now)
+			: part === "coverage" ? renderCoverage(data, view, now)
+			: renderWriteTiming(data, kind, view, now);
+		patchChildren(target, fragment);
+		const graph = target.querySelector(".latency-chart");
+		const pointer = latencyPointers.get(graph);
+		if (pointer) showLatencySample(graph, pointer);
 	}
 
-	async function refresh(session, request, parse) {
-		if (!session || session.controller.signal.aborted || busy.has(session)) return;
-		busy.add(session);
-		try {
-			await Promise.all(["imports", "coverage", "write-timing"].map(async part => {
-				const target = document.getElementById(`galaxy-${part}`);
-				let payload;
-				let data;
-				try {
-					const response = await request(`/v1/dashboard/galaxy/${part}`, session);
-					payload = await response.text();
-					data = parse(payload);
-				} catch {
-					payload = '{"status":"unavailable"}';
-					data = { status: "unavailable" };
-				}
-				if (session.controller.signal.aborted) return;
-				const now = Date.now();
-				if (payload !== lastPayload.get(target) && !(data.status === "busy" && lastPayload.has(target))) {
-					renderInto(target, part, data, now);
-					lastPayload.set(target, payload);
-				} else {
-					target.querySelectorAll("[data-observed]").forEach(label => updateAge(label, now));
-				}
-			}));
-		} finally {
-			busy.delete(session);
-		}
+	async function refresh(workspace, session, signal, request, parse) {
+		await Promise.all(parts[workspace].map(async ([part, id, kind]) => {
+			const target = document.getElementById(id);
+			let payload, data;
+			try {
+				const response = await request(`/v1/dashboard/galaxy/${part}`, session, {}, signal);
+				payload = await response.text();
+				data = parse(payload);
+			} catch {
+				payload = '{"status":"unavailable"}';
+				data = { status: "unavailable" };
+			}
+			if (signal.aborted) return;
+			const now = Date.now();
+			if (payload === lastPayload.get(target) || (data.status === "busy" && lastPayload.has(target))) {
+				target.querySelectorAll("[data-observed]").forEach(label => updateAge(label, now));
+				return;
+			}
+			if (!rendered.has(target)) {
+				target.addEventListener("change", event => {
+					const control = event.target.dataset.galaxyControl;
+					if (!control) return;
+					rendered.get(target).view[control] = event.target.value;
+					renderInto(target, Date.now());
+				});
+			}
+			const view = rendered.get(target)?.view ?? {};
+			rendered.set(target, { part, kind, data, view });
+			renderInto(target, now);
+			lastPayload.set(target, payload);
+		}));
 	}
 
-	async function poll(session, request, parse, sleep) {
-		while (!session.controller.signal.aborted) {
-			if (!document.getElementById("galaxy-view").hidden) await refresh(session, request, parse);
-			await sleep(5000, session.controller.signal);
-		}
-	}
-
-	return { renderImports, renderCoverage, renderWriteTiming, refresh, poll };
+	return { refresh };
 })();

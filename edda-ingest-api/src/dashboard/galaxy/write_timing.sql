@@ -32,11 +32,15 @@ WITH bounds AS (
 	FROM buckets
 ), percentiles AS (
 	SELECT t.series, t.source_kind, t.phase, t.point_end,
-		min(CASE WHEN r.bucket = 32 THEN t.max_micros ELSE least((1::bigint << (r.bucket - 1)::int) - 1, t.max_micros) END)
-			FILTER (WHERE r.cumulative >= ceil(t.operations * 0.50)) AS p50_micros,
-		min(CASE WHEN r.bucket = 32 THEN t.max_micros ELSE least((1::bigint << (r.bucket - 1)::int) - 1, t.max_micros) END)
-			FILTER (WHERE r.cumulative >= ceil(t.operations * 0.95)) AS p95_micros
+		min(bound) FILTER (WHERE r.cumulative >= ceil(t.operations * 0.50)) AS p50_micros,
+		min(bound) FILTER (WHERE r.cumulative >= ceil(t.operations * 0.90)) AS p90_micros,
+		min(bound) FILTER (WHERE r.cumulative >= ceil(t.operations * 0.95)) AS p95_micros,
+		min(bound) FILTER (WHERE r.cumulative >= ceil(t.operations * 0.99)) AS p99_micros
 	FROM totals t JOIN ranks r USING (series, source_kind, phase, point_end)
+	CROSS JOIN LATERAL (
+		SELECT CASE WHEN r.bucket = 32 THEN t.max_micros
+			ELSE least((1::bigint << (r.bucket - 1)::int) - 1, t.max_micros) END AS bound
+	) AS bucket_bounds
 	GROUP BY t.series, t.source_kind, t.phase, t.point_end
 ), points AS (
 	SELECT series, source_kind, phase, point_end, jsonb_build_object(
@@ -45,7 +49,8 @@ WITH bounds AS (
 		'operations_per_second', (operations / (60 * minutes))::double precision,
 		'rows_per_second', (rows / (60 * minutes))::double precision,
 		'errors', errors::text,
-		'p50_micros', p50_micros, 'p95_micros', p95_micros, 'max_micros', max_micros
+		'p50_micros', p50_micros, 'p90_micros', p90_micros, 'p95_micros', p95_micros,
+		'p99_micros', p99_micros, 'max_micros', max_micros
 	) AS point
 	FROM totals JOIN percentiles USING (series, source_kind, phase, point_end)
 ), phases AS (

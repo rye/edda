@@ -39,6 +39,49 @@ fn check(records: &[JournalRecord], want: Deferral) -> Result<()> {
 	Ok(())
 }
 #[test]
+fn world_accepts_numeric_live_minor_versions() {
+	for version in ["4.1", "4.1.0.0", "4.5.0.0", "4.5.0.100"] {
+		assert_eq!(
+			world(Some(version), MIN_WORLD_MAPPING_TIME),
+			Some(World::Live),
+			"{version}"
+		);
+	}
+	for version in [
+		"5.0.0.0",
+		"3.7.0.0",
+		"4.5 Beta 1",
+		"4.x.0.0",
+		"4..0",
+		"4",
+		"4.5.0.0.0",
+		&format!("4.{}", "5".repeat(63)),
+	] {
+		assert_eq!(
+			world(Some(version), MIN_WORLD_MAPPING_TIME),
+			None,
+			"{version}"
+		);
+	}
+}
+#[test]
+fn station_segment_accepts_matching_and_mixed_live_minor_versions() -> Result<()> {
+	for load_version in ["4.5.0.0", "4.0.0.1475"] {
+		let (snapshot, mut attachment, mut records) = fixture()?;
+		for (index, version) in [(0, "4.5.0.0"), (1, load_version)] {
+			let mut event: Value = serde_json::from_str(&records[index].raw_line)?;
+			event["gameversion"] = json!(version);
+			replace(&mut records, index, event);
+		}
+		attach(&mut attachment, &records);
+		let Verdict::Candidate(candidate) = evaluate(&snapshot, &attachment, &records)? else {
+			panic!("Live candidate missing for LoadGame version {load_version}");
+		};
+		assert_eq!(candidate.key.world, World::Live);
+	}
+	Ok(())
+}
+#[test]
 fn station_specific_segment_produces_only_a_private_semantic_candidate() -> Result<()> {
 	let (snapshot, a, records) = fixture()?;
 	let expected: Value = serde_json::from_str(include_str!(

@@ -14,7 +14,7 @@ use sqlx::PgConnection;
 // Pinned revision identifier. Change deliberately when semantics change.
 // Includes the index, processed-read work and context work revisions.
 const AGREEMENT_FINGERPRINT: &str =
-	"834ddb4a080235b04cb38301c741818785faedf7edac96b70da3fbf86e427972";
+	"1ca6d6db57d0a48737e460509a45cbb201fb33f1ca71f4b0b4fb217c78814e8f";
 
 pub(super) fn fingerprint() -> Result<String> {
 	Ok(AGREEMENT_FINGERPRINT.to_owned())

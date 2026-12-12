@@ -43,13 +43,16 @@ pub(crate) async fn dashboard_events(
 	Query(query): Query<EventQuery>,
 	upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
-	if headers.get_all(header::ORIGIN).iter().count() != 1
-		|| headers.get_all(header::HOST).iter().count() != 1
-		|| !dashboard::origin_matches_host(&headers)
-	{
+	if !dashboard_origin_allowed(&headers) {
 		return dashboard::origin_refused();
 	}
 	upgrade_events(app, &headers, query, upgrade).await
+}
+
+pub(crate) fn dashboard_origin_allowed(headers: &HeaderMap) -> bool {
+	headers.get_all(header::ORIGIN).iter().count() == 1
+		&& headers.get_all(header::HOST).iter().count() == 1
+		&& dashboard::origin_matches_host(headers)
 }
 
 async fn upgrade_events(
@@ -84,17 +87,23 @@ async fn serve(
 		_ = shutdown.wait_for(|stopping| *stopping) => {
 			Some(close_frame(close_code::AWAY, "server shutting down"))
 		}
-		_ = async {
-			if authorization.valid() {
-				match authorization.deadline() {
-					Some(deadline) => time::sleep_until(Instant::from_std(deadline)).await,
-					None => future::pending().await,
-				}
-			}
-		} => Some(expired()),
+		_ = wait_for_reader_expiry(authorization) => Some(expired()),
 		close = forward(&mut socket, &app.hub, &mut subscription, authorization) => close,
 	};
 	drop(subscription);
+	close_socket(&mut socket, close).await;
+}
+
+pub(crate) async fn wait_for_reader_expiry(authorization: Authorization) {
+	if authorization.valid() {
+		match authorization.deadline() {
+			Some(deadline) => time::sleep_until(Instant::from_std(deadline)).await,
+			None => future::pending().await,
+		}
+	}
+}
+
+pub(crate) async fn close_socket(socket: &mut WebSocket, close: Option<CloseFrame>) {
 	if let Some(close) = close {
 		let _ = time::timeout(CLOSE_TIMEOUT, async {
 			if socket.send(Message::Close(Some(close))).await.is_ok() {
@@ -160,7 +169,7 @@ fn expired() -> CloseFrame {
 	close_frame(close_code::POLICY, "reader credential expired")
 }
 
-fn close_frame(code: u16, reason: &'static str) -> CloseFrame {
+pub(crate) fn close_frame(code: u16, reason: &'static str) -> CloseFrame {
 	CloseFrame {
 		code,
 		reason: reason.into(),
@@ -168,4 +177,4 @@ fn close_frame(code: u16, reason: &'static str) -> CloseFrame {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

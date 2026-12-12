@@ -237,6 +237,30 @@ Unchanged ACKs do not establish worker liveness: the dashboard explicitly labels
 liveness unknown. The durable journal archive and retained EDDN input remain the
 authorities, not this best-effort browser view.
 
+## Voice
+
+Dashboard voice is off by default. Select **Enable voice** to receive live
+announcements through the browser's Web Speech API. **Test voice** checks
+browser audio without waiting for a game event. The rate setting (0.5–2.0) is
+saved on this device. Use only one speaker for the same game session: dashboard
+voice or the Mac events client with `--speak`. Both use the same Rust policy.
+
+Voice uses one extra slot in the same eight-subscriber limit as the event
+stream. It uses `/v1/dashboard/announcements/ws` on trusted devices or an
+authenticated streaming fetch to `/v1/dashboard/announcements` in reader-token
+mode. Disabling voice or disconnecting closes its stream and clears pending
+speech. Transport reconnects use backoff and begin at a new live watermark.
+The browser drops expired items, prioritizes exploration alerts over queued
+routine observations, and cancels retracted alerts, including active ones.
+
+The browser keeps up to 512 attempted IDs and their timestamps in local
+storage. Browsers with Web Locks coordinate simultaneous attempts across tabs.
+If storage is unavailable the current tab still deduplicates in memory. Without
+Web Locks, simultaneous attempts in separate tabs can race. The CLI ledger is
+separate from browser storage. The dashboard chooses continuation phrasing in
+stream order. The CLI can use completed playback order; dashboard speech
+acknowledgment over the control channel is future work.
+
 ## Verification
 
 `cargo test -p edda-ingest-api --lib` covers the existing SSE contract and adds

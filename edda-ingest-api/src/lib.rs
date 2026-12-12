@@ -1,4 +1,5 @@
 //! Private journal service composition. The binary only owns the Tokio runtime.
+mod announcements;
 mod application;
 mod companion;
 mod construction;

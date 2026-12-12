@@ -549,6 +549,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "edda-announcements"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "edda-event-narration",
+ "edda-events",
+ "edda-exploration",
+ "edda-exploration-scoring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "edda-body-context"
 version = "0.1.0"
 dependencies = [
@@ -753,13 +767,10 @@ name = "edda-events-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
+ "edda-announcements",
  "edda-config",
- "edda-event-narration",
  "edda-events",
- "edda-exploration",
- "edda-exploration-scoring",
  "fs2",
  "reqwest",
  "serde",
@@ -905,6 +916,7 @@ dependencies = [
  "axum",
  "chrono",
  "clap",
+ "edda-announcements",
  "edda-catalog",
  "edda-collector",
  "edda-commander",

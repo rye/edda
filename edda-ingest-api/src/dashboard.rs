@@ -69,6 +69,14 @@ pub(crate) fn router_with_options(
 			"/v1/dashboard/events/ws",
 			get(crate::event_ws::dashboard_events),
 		)
+		.route(
+			"/v1/dashboard/announcements",
+			get(crate::announcements::sse),
+		)
+		.route(
+			"/v1/dashboard/announcements/ws",
+			get(crate::announcements::websocket),
+		)
 		.with_state(dashboard_app.clone());
 	let mut private = Router::new()
 		.route("/v1/dashboard/eddn", get(eddn))
@@ -90,6 +98,7 @@ pub(crate) fn router_with_options(
 		.route("/dashboard", get(page))
 		.route("/dashboard/", get(page))
 		.route("/dashboard/app.js", get(script))
+		.route("/dashboard/voice.js", get(voice_script))
 		.route("/dashboard/style.css", get(style))
 		.route(
 			"/dashboard/session",
@@ -156,6 +165,12 @@ async fn script() -> Response {
 	secured((
 		[(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
 		include_str!("dashboard/app.js"),
+	))
+}
+async fn voice_script() -> Response {
+	secured((
+		[(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+		include_str!("dashboard/voice.js"),
 	))
 }
 async fn style() -> Response {

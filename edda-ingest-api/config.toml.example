@@ -11,6 +11,11 @@ collector_id = "game-pc"
 # Optional independently provisioned public galaxy reader (no automatic migrations):
 # galaxy_database = "edda"
 # galaxy_user = "edda_galaxy_reader"
+# Optional remote PostgreSQL endpoint for the galaxy reader (authentication via pgpass):
+# galaxy_database_host = "postgres.example.invalid"
+# galaxy_database_port = 5544
+# Trusted single-operator setups only: allow an owner or other privileged login (read-only sessions):
+# galaxy_allow_privileged_login = true
 
 # Optional read-only dashboard inspection of an existing galaxy-sync worker queue:
 # dashboard_sync_dir = "../.edda/galaxy-sync"

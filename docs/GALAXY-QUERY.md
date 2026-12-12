@@ -41,7 +41,9 @@ PostgreSQL endpoint for this pool. Both options require a configured database
 and login. Supply IPv6 addresses without brackets and ports from 1 through
 65535. Omitted fields use the existing PostgreSQL defaults. When either
 override is set, SQLx resolves pgpass using the effective host, port, database,
-and login.
+and login. Without an override, pgpass is looked up with the operating-system
+user name, so set `--galaxy-database-host` (even `localhost`) for a login whose
+password lives in pgpass.
 
 In a trusted single-operator legacy setup, set `--galaxy-allow-privileged-login`
 (config key `galaxy_allow_privileged_login = true`) to allow the database owner

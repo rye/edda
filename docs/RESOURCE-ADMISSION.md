@@ -45,6 +45,18 @@ refuses outstanding acquisition commitments.
 
 ## Admission and hysteresis
 
+Check an import estimate against current admission evidence:
+
+```sh
+cargo run --quiet -p edda-catalog-cli -- runtime import-readiness \
+  --database-growth-bytes 1048576 --source-growth-bytes 0 --staging-growth-bytes 262144
+```
+
+Supply all three additional byte estimates. Use zero only when no growth is
+expected for that resource. The JSON status is `ready`, `over_budget`, or
+`insufficient_evidence`. The report is advisory and reserves no capacity.
+Runtime admission and write-time budget checks still apply.
+
 Unknown, unconfigured, stale, invalid or pre-restart samples deny new resource
 work. Pressure, insufficient projected space and expired unresolved acquisition
 commitments also deny it. The SQL gate repeats checks for direct runtime callers;

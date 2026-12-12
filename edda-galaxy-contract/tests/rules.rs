@@ -346,3 +346,12 @@ fn staging_address_bits_and_root_locks_are_world_scoped() -> Result<()> {
 	assert_ne!(root.root_lock(World::Live)?, root.root_lock(World::Legacy)?);
 	Ok(())
 }
+
+#[test]
+fn pinned_fingerprints_match_dda5901() -> anyhow::Result<()> {
+	assert_eq!(
+		contract_fingerprint()?,
+		"dbbae1aca0254da56cdb7225e8abff48776e4158304cd8fa140a73bf85967a31"
+	);
+	Ok(())
+}

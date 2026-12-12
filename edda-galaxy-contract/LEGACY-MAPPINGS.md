@@ -108,7 +108,8 @@ S7's read-only audit found that the existing four-column conversion_progress row
 cannot distinguish adapter policies. Lead accepts a new nullable32-byte
 `conversion_binding` digest via additive0041. The compiled descriptor and pure skip decision, sequential
 registration and exact schema-delta audit are specified in LEGACY-PROGRESS.md.
-Do not edit0036–0040 or base source fingerprint inputs. NULL/older bindings remain
+Migrations 0036–0040 are immutable. The base source import revision identifiers
+are independent of conversion. NULL/older bindings remain
 historical evidence and cannot skip work. Revalidation must preserve newer V1 facts.
 
 A current digest must bind versioned conversion policy (initially non-commerce),

@@ -106,7 +106,12 @@ fn cutoff(clock: &MarketClock) -> Result<String> {
 	.to_rfc3339_opts(SecondsFormat::Nanos, true))
 }
 impl VerifiedCharges {
-	fn check(&self, now: &str, relation_bytes: u64) -> Result<AllocationReport> {
+	fn check(
+		&self,
+		now: &str,
+		relation_bytes: u64,
+		ceiling_bytes: Option<u64>,
+	) -> Result<AllocationReport> {
 		let measured = normalized_time(Some(&self.measured_at))?.unwrap();
 		let until = normalized_time(Some(&self.valid_until))?.unwrap();
 		ensure!(
@@ -152,7 +157,7 @@ impl VerifiedCharges {
 			.and_then(|n| n.checked_add(MARKET_IN_FLIGHT_BYTES))
 			.context("allocation overflow")?;
 		ensure!(
-			overall <= OVERALL_CEILING_BYTES,
+			ceiling_bytes.is_none_or(|ceiling| overall <= ceiling),
 			"overall allocation exhausted"
 		);
 		ensure!(
@@ -177,12 +182,22 @@ pub async fn allocated_bytes(db: &mut PgConnection) -> Result<u64> {
 	Ok(bytes.try_into()?)
 }
 async fn allocation(db: &mut PgConnection, charges: &VerifiedCharges) -> Result<AllocationReport> {
+	audit_allocation_with_ceiling(db, charges, Some(OVERALL_CEILING_BYTES)).await
+}
+
+/// Read-only sync-root admission with an explicit overall ceiling policy.
+/// The market cap, ledger freshness, and measured reserve still apply.
+pub async fn audit_allocation_with_ceiling(
+	db: &mut PgConnection,
+	charges: &VerifiedCharges,
+	ceiling_bytes: Option<u64>,
+) -> Result<AllocationReport> {
 	let now: String = sqlx::query_scalar(
 		"SELECT to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US')||'000Z'",
 	)
 	.fetch_one(&mut *db)
 	.await?;
-	charges.check(&now, allocated_bytes(db).await?)
+	charges.check(&now, allocated_bytes(db).await?, ceiling_bytes)
 }
 
 /// Read-only cooperative admission audit. Uses the same fresh-charge, market

@@ -1,0 +1,89 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
+import { extname, join } from "node:path";
+import { readUtf8 } from "./config";
+
+const securityHeaders = {
+	"cache-control": "no-store",
+	"x-content-type-options": "nosniff",
+	"referrer-policy": "no-referrer",
+	"content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; manifest-src 'self'; worker-src 'self'",
+};
+
+export function secured(body: BodyInit | null, status = 200, headers?: HeadersInit) {
+	const result = new Headers(headers);
+	for (const [name, value] of Object.entries(securityHeaders)) result.set(name, value);
+	return new Response(body, { status, headers: result });
+}
+
+export function json(body: string, status = 200) {
+	return secured(body, status, { "content-type": "application/json" });
+}
+
+const digest = (secret: string) => createHash("sha256").update(secret).digest();
+
+export async function tokenDigest(path?: string) {
+	if (!path) return;
+	const token = (await readUtf8(path, 4096, "reader token file")).replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+	if (!/^[!-~]{24,4096}$/.test(token)) throw new Error("invalid reader credential");
+	return digest(token);
+}
+
+export function authorizes(headers: Headers, reader: Buffer | undefined, trusted: boolean) {
+	const auth = headers.get("authorization");
+	if (trusted) return auth === null;
+	if (!reader || !auth?.startsWith("Bearer ")) return false;
+	const token = auth.slice("Bearer ".length);
+	// A comma can be an HTTP API's representation of combined header lines.
+	// Reject it even in a valid token when we cannot prove header cardinality.
+	return /^[!-~]{1,4096}$/.test(token) && !token.includes(",") && timingSafeEqual(reader, digest(token));
+}
+
+export function originMatches(headers: Headers) {
+	const origin = headers.get("origin");
+	const host = headers.get("host");
+	return host !== null && /^[^,\s/]+$/.test(host) &&
+		/^https?:\/\//.test(origin ?? "") && origin!.replace(/^https?:\/\//, "") === host;
+}
+
+export function originRefused(headers: Headers, requireOrigin = false) {
+	return headers.get("sec-fetch-site")?.split(",").some(value => value.trim() === "cross-site") ||
+		((requireOrigin || headers.has("origin")) && !originMatches(headers));
+}
+
+const assetTypes: Record<string, string> = {
+	".html": "text/html; charset=utf-8",
+	".js": "text/javascript; charset=utf-8",
+	".css": "text/css; charset=utf-8",
+	".webmanifest": "application/manifest+json",
+	".svg": "image/svg+xml",
+	".png": "image/png",
+	".ico": "image/x-icon",
+	".webp": "image/webp",
+};
+
+export async function dashboardAsset(root: string, path: string, head: boolean) {
+	const shell = path === "/dashboard" || path === "/dashboard/";
+	const asset = shell ? "index.html" : path.slice("/dashboard/".length);
+	const type = assetTypes[extname(asset)];
+	if (!/^(?:icons\/)?[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(asset) || !type || (!shell && asset.endsWith(".html"))) {
+		return secured(null, 404);
+	}
+	try {
+		const filename = join(root, asset);
+		// Reject symlinked assets and directories within the configured root.
+		if (await realpath(filename) !== join(await realpath(root), asset)) return secured(null, 404);
+		const file = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+		try {
+			if (!(await file.stat()).isFile()) return secured(null, 404);
+			const headers = new Headers({ "content-type": type });
+			if (asset === "sw.js") headers.set("service-worker-allowed", "/dashboard");
+			return secured(head ? null : await file.readFile(), 200, headers);
+		} finally {
+			await file.close();
+		}
+	} catch {
+		return secured(null, 404);
+	}
+}

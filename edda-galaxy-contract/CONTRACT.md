@@ -284,7 +284,9 @@ The overall 20 GiB margin is additional and cannot be spent as retained payload.
 ## Import and source integrity
 
 Bind source SHA, classifier, parser, transformation, contract version/fingerprint,
-world and independent index/detail selection. Checkpoint only committed outcomes.
+world and independent index/detail selection. The contract fingerprint is a
+pinned revision identifier. Change it deliberately when contract semantics
+change. Checkpoint only committed outcomes.
 SourceSeen is rebuildable UNLOGGED staging, never authoritative data: address bits
 encode u64 losslessly in bigint and track first ordinal/first selected ordinal so
 replay of the same ordinal is not miscounted as a duplicate. No full converted copy

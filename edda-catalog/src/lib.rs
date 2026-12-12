@@ -20,7 +20,9 @@ pub mod cache_data;
 pub mod import;
 pub mod read;
 pub mod reader_scope;
+mod regional_coverage;
 use import::{DetailTier, ExtractSelection};
+pub use regional_coverage::{CoverageSphere, coverage_for_region};
 
 const MIGRATION: &str = include_str!("../../migrations/0001_sample_catalog.sql");
 const INTEGRITY_MIGRATION: &str = include_str!("../../migrations/0003_catalog_integrity.sql");
@@ -38,6 +40,9 @@ const LEASED_IMPORT_MIGRATION: &str =
 	include_str!("../../migrations/0017_catalog_leased_import.sql");
 const EQUIVALENT_BODY_MIGRATION: &str =
 	include_str!("../../migrations/0025_equivalent_body_projection.sql");
+
+const SOURCE_SPHERE_MIGRATION: &str =
+	include_str!("../../migrations/0042_catalog_source_sphere.sql");
 
 /// Operator-only role setup; never called by request handlers.
 pub async fn configure_material_reader(db: &mut PgConnection) -> Result<()> {
@@ -70,6 +75,7 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 		(12, MUTATION_PORT_MIGRATION),
 		(17, LEASED_IMPORT_MIGRATION),
 		(25, EQUIVALENT_BODY_MIGRATION),
+		(42, SOURCE_SPHERE_MIGRATION),
 	] {
 		let hash = format!("{:x}", Sha256::digest(migration.as_bytes()));
 		let existing: Option<String> =
@@ -577,6 +583,16 @@ async fn load_extract_inner(
 	let pending=sqlx::query("SELECT count(*) FILTER(WHERE entity_kind='system' AND resolved_system_id IS NULL) AS systems,count(*) FILTER(WHERE entity_kind='body' AND resolved_body_id IS NULL) AS bodies FROM edda_catalog.unresolved_public_entity WHERE artifact_key=$1").bind(&key).fetch_one(&mut *tx).await?;
 	let unresolved_systems = pending.get::<i64, _>("systems");
 	let unresolved_bodies = pending.get::<i64, _>("bodies");
+	if !existing
+		&& !force_reconcile
+		&& selection.is_none()
+		&& broad.is_none()
+		&& quarantine.is_none()
+		&& unresolved_systems == 0
+		&& unresolved_bodies == 0
+	{
+		regional_coverage::record_source_sphere(&mut tx, &key, &m, &families).await?;
+	}
 	tx.commit().await?;
 	Ok(
 		json!({"artifact_key":key,"already_loaded":existing,"rehydrated_systems":rehydrated_systems,"audited_systems":audited_systems,"systems":systems,"bodies":bodies,"scanned_bytes":scanned_bytes,"discarded_systems":discarded_systems,"merged_systems":changed_systems,"coverage":"partial","unresolved_systems":unresolved_systems,"unresolved_bodies":unresolved_bodies}),

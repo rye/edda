@@ -2,11 +2,11 @@
 
 Owner: lead integrator. This is an additive executable stage contract consumed by
 the source importer; it does not alter the already running preflight's canonical
-selection or adapter contract fingerprint. `tiered::import_protocol::fingerprint`
-binds this document, its Rust reducer and import_recovery.sql. SourceRunBinding
-additionally binds the existing ImportBinding, compressed artifact length, parser
-implementation digest and adapter/reconciliation implementation digest. A resume
-requires exact equality, never merely the same artifact or geographic selection.
+selection contract fingerprint. SourceRunBinding binds the existing ImportBinding,
+compressed artifact length and pinned stage, parser and adapter revision
+identifiers. Update each identifier deliberately when its semantics change. A
+resume requires exact equality, never merely the same artifact or geographic
+selection.
 
 The first occurrence of a valid raw unsigned system ID is distinct from its first
 successful index or detail commit. Duplicates count all later records with a known

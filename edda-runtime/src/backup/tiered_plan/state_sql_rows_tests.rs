@@ -76,10 +76,7 @@ fn binding() -> TestResult<ip::SourceRunBinding> {
 		},
 		stage_contract: ip::VERSION.into(),
 		stage_fingerprint: ip::fingerprint()?,
-		parser_sha256: format!(
-			"{:x}",
-			Sha256::digest(include_bytes!("../../../../edda-galaxy-sync/src/parser.rs"))
-		),
+		parser_sha256: ip::PARSER_SHA256.to_owned(),
 		adapter_sha256: ip::adapter_fingerprint()?,
 		artifact_bytes: 512,
 	};

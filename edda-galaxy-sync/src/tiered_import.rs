@@ -4,7 +4,6 @@ use edda_galaxy::tiered::{self, import_protocol as ip, markets};
 use edda_galaxy_contract::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 use std::{
 	fs::File,
@@ -89,7 +88,7 @@ fn binding(config: &Config, report: &Preflight) -> Result<ip::SourceRunBinding> 
 		},
 		stage_contract: ip::VERSION.into(),
 		stage_fingerprint: ip::fingerprint()?,
-		parser_sha256: format!("{:x}", Sha256::digest(include_bytes!("parser.rs"))),
+		parser_sha256: ip::PARSER_SHA256.to_owned(),
 		adapter_sha256: ip::adapter_fingerprint()?,
 		artifact_bytes: report.length,
 	};

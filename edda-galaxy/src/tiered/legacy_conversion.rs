@@ -2,9 +2,60 @@
 use super::*;
 use crate::chunks::retained::Reference;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 pub(crate) const VERSION: &str = "edda-retained-conversion-v1";
+// Pinned revision identifiers. Change the applicable entries deliberately when semantics change.
+const LEGACY_CONVERSION_INPUT_REVISIONS: &[(&str, &str)] = &[
+	(
+		"binding",
+		"64e0653a65cda970be2e65bf68c80830b305da708304d9b3194a0c97dc28c1d8",
+	),
+	(
+		"legacy_chunk_codec",
+		"d225a6589d70faeb3000ddcd4d5589ff6759f71059246d3873ea6441c1d6a078",
+	),
+	(
+		"legacy_field_merge",
+		"5e0601b4adc85527bb0d7b131555d081dce650d210373394431486936586f04e",
+	),
+	(
+		"mapper",
+		"cb15801860afa2a9981bb18fb73b937766cd7e304e7889cbc4b9729b533e89db",
+	),
+	(
+		"mapping_contract",
+		"d08ccba64e87ecdc90e6997721ae464faaa96dfe0b76cf73d29d3d63f929e3dc",
+	),
+	(
+		"physical_codec",
+		"a418ffcf69d0945e2ca812ee243a121602419f720efc4a2a013d83e7dcbb22e9",
+	),
+	(
+		"policy",
+		"a222313aa735b9c2ee255f06f128417fae323c92db773b157d48e59e5e509418",
+	),
+	(
+		"progress_sql",
+		"9fddde29916ff7231bfdb890c0d04c9f81eeb6725e626aa95433ba21542d6e92",
+	),
+	(
+		"read_contract",
+		"7ffacffee79e6688f5aaef4756a0751a336c48b5c2e3b8cd9e997f06a28bccfa",
+	),
+	(
+		"read_field_bridge",
+		"31ab7e69ecfd03aaae0176ce84c5b31ae9aa8cf5f1711f06ba3f87aca27494e7",
+	),
+	(
+		"reconciliation",
+		"f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0",
+	),
+	(
+		"retained_admission",
+		"2b1e7953743f61b2819e2217c8111d98ee6c9634ef80ec7dba47feabf25a0faa",
+	),
+];
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Descriptor {
@@ -23,40 +74,14 @@ pub(crate) struct AcceptedBinding {
 }
 impl AcceptedBinding {
 	pub(crate) fn current() -> Result<Self> {
-		let sources = [
-			("binding", bound_source!("legacy_conversion.rs")),
-			(
-				"policy",
-				include_str!("../../../edda-galaxy-contract/LEGACY-PROGRESS.md"),
-			),
-			(
-				"mapping_contract",
-				include_str!("../../../edda-galaxy-contract/LEGACY-MAPPINGS.md"),
-			),
-			(
-				"read_contract",
-				include_str!("../../../edda-galaxy-contract/LEGACY-CONVERSION.md"),
-			),
-			("mapper", include_str!("legacy_adapter.rs")),
-			("read_field_bridge", include_str!("../retained_baseline.rs")),
-			("legacy_chunk_codec", include_str!("../chunks.rs")),
-			("legacy_field_merge", bound_source!("../lib.rs")),
-			("reconciliation", include_str!("merge.rs")),
-			("retained_admission", include_str!("storage.rs")),
-			("physical_codec", include_str!("codec.rs")),
-			(
-				"progress_sql",
-				include_str!("../../../edda-galaxy-contract/sql/legacy_conversion.sql"),
-			),
-		];
 		let descriptor = Descriptor {
 			version: VERSION.into(),
 			policy: "non-commerce-whole-record-v1".into(),
 			world: World::Live,
 			canonical_contract: contract_fingerprint()?,
-			inputs: sources
-				.into_iter()
-				.map(|(name, bytes)| (name.into(), format!("{:x}", Sha256::digest(bytes))))
+			inputs: LEGACY_CONVERSION_INPUT_REVISIONS
+				.iter()
+				.map(|&(name, revision)| (name.into(), revision.into()))
 				.collect(),
 		};
 		// Canonical JSON, same deterministic hash algorithm as shared contracts.

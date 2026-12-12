@@ -226,7 +226,7 @@ async fn verify_capability_grants_mode(
 	);
 	verify_nondelegating(db, role, bound_role).await?;
 	verify_parameter_grants(db, role, bound_role).await?;
-	let private_read:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND (n.nspname=ANY($2::pg_catalog.text[]) OR ($3='cache' AND n.nspname='edda_cache' AND c.relname NOT IN ('policy','interest','pin','demand','demand_key','demand_work')) OR ($3='importer' AND n.nspname='edda_ingestion' AND c.relname NOT IN ('source_reference','source_access','source_scope','work','attempt','work_interest')) OR ($3<>'reader' AND n.nspname='edda_runtime' AND c.relname<>'role_binding')) AND pg_catalog.has_any_column_privilege($1,c.oid,'SELECT'))")
+	let private_read:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND (n.nspname=ANY($2::pg_catalog.text[]) OR (n.nspname='edda_catalog' AND c.relname='source_sphere') OR ($3='cache' AND n.nspname='edda_cache' AND c.relname NOT IN ('policy','interest','pin','demand','demand_key','demand_work')) OR ($3='importer' AND n.nspname='edda_ingestion' AND c.relname NOT IN ('source_reference','source_access','source_scope','work','attempt','work_interest')) OR ($3<>'reader' AND n.nspname='edda_runtime' AND c.relname<>'role_binding')) AND pg_catalog.has_any_column_privilege($1,c.oid,'SELECT'))")
         .bind(role).bind(read_schemas).bind(capability).fetch_one(&mut *db).await?;
 	ensure!(
 		!private_read,
@@ -238,7 +238,7 @@ async fn verify_capability_grants_mode(
 		!private_usage,
 		"service role has forbidden private schema access"
 	);
-	let cross_owner_write:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND n.nspname=ANY($2::pg_catalog.text[]) AND (pg_catalog.has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR pg_catalog.has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES')))")
+	let cross_owner_write:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND (n.nspname=ANY($2::pg_catalog.text[]) OR (n.nspname='edda_catalog' AND c.relname='source_sphere')) AND (pg_catalog.has_table_privilege($1,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR pg_catalog.has_any_column_privilege($1,c.oid,'INSERT,UPDATE,REFERENCES')))")
         .bind(role).bind(write_schemas).fetch_one(&mut *db).await?;
 	ensure!(
 		!cross_owner_write,

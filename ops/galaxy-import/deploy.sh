@@ -40,6 +40,7 @@ cd "$SCRIPT_DIR/../.."
 mkdir -p "$RUN_ROOT"
 lock=
 target_lock=
+clone_lock=
 transition=
 fallback=
 stage=
@@ -56,6 +57,7 @@ cleanup() {
 	[ -z "$stage" ] || rm -rf "$stage"
 	[ -z "$transition" ] || rmdir "$transition"
 	[ -z "$target_lock" ] || rmdir "$target_lock"
+	[ -z "$clone_lock" ] || rmdir "$clone_lock"
 	[ -z "$lock" ] || rmdir "$lock"
 }
 trap cleanup EXIT
@@ -64,13 +66,18 @@ trap 'exit 143' TERM HUP
 
 mkdir "$RUN_ROOT/.bin-transition" 2>/dev/null || die "An importer start or deploy is in progress"
 transition=$RUN_ROOT/.bin-transition
-mkdir "$RUN_ROOT/.deploy-lock" 2>/dev/null || die "Another deploy is in progress"
+mkdir "$RUN_ROOT/.deploy-lock" 2>/dev/null || die "Another deploy holds $RUN_ROOT/.deploy-lock. If stale, remove that directory."
 lock=$RUN_ROOT/.deploy-lock
 refuse_running
 rmdir "$transition"
 transition=
+git_common_dir=$(git rev-parse --git-common-dir)
+clone_lock_path=$git_common_dir/galaxy-deploy.lock
+mkdir "$clone_lock_path" 2>/dev/null ||
+	die "Another deploy holds $clone_lock_path. If stale, remove that directory."
+clone_lock=$clone_lock_path
 mkdir -p "$CARGO_TARGET_DIR"
-mkdir "$CARGO_TARGET_DIR/.galaxy-deploy-lock" 2>/dev/null || die "Another deploy uses CARGO_TARGET_DIR"
+mkdir "$CARGO_TARGET_DIR/.galaxy-deploy-lock" 2>/dev/null || die "Another deploy holds $CARGO_TARGET_DIR/.galaxy-deploy-lock. If stale, remove that directory."
 target_lock=$CARGO_TARGET_DIR/.galaxy-deploy-lock
 status=$(git status --porcelain)
 [ -z "$status" ] || die "Refusing to deploy from a dirty tree"

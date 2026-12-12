@@ -92,7 +92,8 @@ before resuming.
    that absolute path for all host commands, including deploy and stop.
    Set `EDDA_ROLE=maintain` and create a dedicated `RUN_ROOT` with its own
    `root/` and `bin/`. Use a separate clone and Cargo target directory for
-   maintenance deployments that may overlap an import deployment. Use the
+   parallel maintenance and import deployments. Deploys from a shared Git
+   checkout are serialized by a lock in the Git common directory. Use the
    same database volume and free-space reserve as the full importer.
 2. Copy a genuine pinned compressed full-dump manifest to
    `RUN_ROOT/baseline-manifest.json`. The budget CLI requires this metadata
@@ -128,10 +129,12 @@ The runner checks the database volume before any startup step. A low-space
 check or watchdog stop creates `RUN_ROOT/disk-floor.stop` and exits cleanly.
 Restore free space above the reserve, remove that marker, and start the runner
 again. For launchd, use `sudo launchctl kickstart system/org.example.edda.galaxy-maintain`
-if the job is still loaded. After five starts less than ten minutes apart, the
-runner stops automatic retries on its next invocation within that window.
-Inspect the failure in the logs, correct it, and remove `RUN_ROOT/restart.count`
-before restarting.
+if the job is still loaded.
+
+After a short failed run, the runner waits 60 seconds before the next startup.
+The delay doubles for successive short runs up to one hour. The runner logs
+each wait in `run.log`. A run that lasts at least ten minutes resets the delay.
+An SSH launch may time out while the runner is waiting.
 
 Use `"$RUN_ROOT/bin/stop-maintain.sh"` before upgrading, then run `deploy.sh`
 with the maintenance environment and restart using the same root. The full

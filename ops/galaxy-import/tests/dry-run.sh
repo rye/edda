@@ -43,6 +43,12 @@ printf 'sync' >> "$CALLS"
 printf ' <%s>' "$@" >> "$CALLS"
 printf '\n' >> "$CALLS"
 case " $* " in
+	*' migrate '*)
+		if [ -n "${CHECK_DB:-}" ] && [ ! -f "$RUN_ROOT/db-back" ]; then
+			[ -z "${LONG_RUN:-}" ] || printf '1600\n' > "$RUN_ROOT/clock"
+			exit 20
+		fi
+		;;
 	*' maintain '*)
 		[ -z "${FAIL_MAINTAIN:-}" ] || exit 2
 		if [ -n "${HOLD_MAINTAIN:-}" ]; then
@@ -84,6 +90,10 @@ STUB
 cat > "$tmp/stubs/git" <<'STUB'
 #!/bin/sh
 set -eu
+if [ "$*" = "rev-parse --git-common-dir" ]; then
+	printf '%s\n' "$GIT_COMMON_FIXTURE"
+	exit 0
+fi
 case "$1 ${2:-}" in
 	"worktree add") printf 'git worktree add --detach %s\n' "$5" >> "$CALLS";;
 	"worktree remove") echo 'git worktree remove --force' >> "$CALLS";;
@@ -138,6 +148,26 @@ cat > "$tmp/stubs/id" <<'STUB'
 #!/bin/sh
 [ "$1" = -u ] || exit 1
 echo "${TEST_UID:-501}"
+STUB
+export GIT_COMMON_FIXTURE="$tmp/git-common"
+mkdir "$GIT_COMMON_FIXTURE"
+cat > "$tmp/stubs/date" <<'STUB'
+#!/bin/sh
+if [ "$*" = +%s ] && [ -n "${LONG_RUN:-}" ]; then
+	cat "$RUN_ROOT/clock"
+else
+	exec /bin/date "$@"
+fi
+STUB
+cat > "$tmp/stubs/sleep" <<'STUB'
+#!/bin/sh
+case "${STUB_BACKOFF:-}:$*" in
+	1:60|1:120|1:240|1:480|1:960|1:1920|1:3600)
+		printf '%s\n' "$1" >> "$RUN_ROOT/delays"
+		[ -z "${HOLD_BACKOFF:-}" ] || exec /bin/sleep "$1"
+		;;
+	*) exec /bin/sleep "$@";;
+esac
 STUB
 chmod +x "$RUN_ROOT/bin/"* "$tmp/stubs/"*
 
@@ -318,7 +348,7 @@ import_env=$EDDA_IMPORT_ENV
 export EDDA_IMPORT_ENV="$tmp/maintain.env"
 sed 's/^EDDA_ROLE=import$/EDDA_ROLE=maintain/' "$import_env" > "$EDDA_IMPORT_ENV"
 export EDDA_IMPORT_REMOTE_ENV="$EDDA_IMPORT_ENV"
-export RUN_ROOT="$fixture/maintenance"
+export RUN_ROOT="$fixture/maintenance" STUB_BACKOFF=1
 mkdir -p "$RUN_ROOT/bin" "$RUN_ROOT/root"
 cp "$fixture/run/bin/edda-galaxy-sync" "$RUN_ROOT/bin/"
 touch "$RUN_ROOT/baseline-manifest.json"
@@ -392,15 +422,54 @@ grep -q 'STOP: free space below 2 KiB' "$RUN_ROOT/watchdog.log"
 rm "$RUN_ROOT/disk-floor.stop" "$RUN_ROOT/available"
 HOLD_MAINTAIN=1 "$SCRIPTS/start-remote-maintain.sh"
 "$SCRIPTS/stop-maintain.sh"
-printf '%s 5\n' "$(date +%s)" > "$RUN_ROOT/restart.count"
-: > "$CALLS"
-"$SCRIPTS/run-maintain.sh" 2> "$tmp/restart"
-grep -q 'restart limit reached' "$tmp/restart"
-[ ! -s "$CALLS" ]
+# Early failures keep retrying through the cap, and startup recovers when DB returns.
+: > "$RUN_ROOT/restart.count"
+: > "$RUN_ROOT/delays"
+for attempt in 1 2 3 4 5 6 7 8; do
+	rc=0
+	CHECK_DB=1 "$SCRIPTS/run-maintain.sh" || rc=$?
+	[ "$rc" -eq 20 ]
+done
+printf '%s\n' 60 120 240 480 960 1920 3600 > "$tmp/expected-delays"
+diff -u "$tmp/expected-delays" "$RUN_ROOT/delays"
+: > "$RUN_ROOT/delays"
+HOLD_BACKOFF=1 CHECK_DB=1 "$SCRIPTS/run-maintain.sh" &
+runner=$!
+children=$runner
+await_file "$RUN_ROOT/delays"
+[ ! -e "$RUN_ROOT/run.pid" ]
+[ ! -d "$RUN_ROOT/.bin-transition" ]
+kill -TERM "$runner"
+rc=0
+wait "$runner" || rc=$?
+children=
+[ "$rc" -eq 143 ]
+touch "$RUN_ROOT/db-back"
+CHECK_DB=1 "$SCRIPTS/run-maintain.sh"
+[ ! -e "$RUN_ROOT/restart.count" ]
+rm "$RUN_ROOT/db-back"
+
+# A long failed run clears the previous short-failure streak.
+printf '3\n' > "$RUN_ROOT/restart.count"
+printf '1000\n' > "$RUN_ROOT/clock"
+rc=0
+LONG_RUN=1 CHECK_DB=1 "$SCRIPTS/run-maintain.sh" || rc=$?
+[ "$rc" -eq 20 ]
+[ ! -e "$RUN_ROOT/restart.count" ]
+: > "$RUN_ROOT/delays"
+rc=0
+CHECK_DB=1 "$SCRIPTS/run-maintain.sh" || rc=$?
+[ "$rc" -eq 20 ]
+[ ! -s "$RUN_ROOT/delays" ]
+[ "$(cat "$RUN_ROOT/restart.count")" -eq 1 ]
+
 export RUN_ROOT="$fixture/run" EDDA_IMPORT_ENV="$import_env" EDDA_IMPORT_REMOTE_ENV="$import_env"
 mkdir -p "$CARGO_TARGET_DIR/.galaxy-deploy-lock"
-refuses 'Another deploy uses CARGO_TARGET_DIR' "$SCRIPTS/deploy.sh"
+refuses "$CARGO_TARGET_DIR/.galaxy-deploy-lock" "$SCRIPTS/deploy.sh"
 rmdir "$CARGO_TARGET_DIR/.galaxy-deploy-lock"
+mkdir "$GIT_COMMON_FIXTURE/galaxy-deploy.lock"
+refuses "$GIT_COMMON_FIXTURE/galaxy-deploy.lock" "$SCRIPTS/deploy.sh"
+rmdir "$GIT_COMMON_FIXTURE/galaxy-deploy.lock"
 
 : > "$CALLS"
 if COMMIT=aaaaaaaaaaaaaaaa FAIL_BUILD=1 "$SCRIPTS/deploy.sh"; then

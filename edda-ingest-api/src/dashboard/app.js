@@ -357,6 +357,7 @@ function startSession(token = "") {
 	void eddnLoop(session);
 	void storageLoop(session);
 	window.commanderDashboard?.onSessionChange();
+	void GalaxyDashboard.poll(session, request, parseExact, sleep);
 }
 $("connection-form").addEventListener("submit", event => {
 	event.preventDefault();
@@ -464,7 +465,7 @@ async function storageOnce(session) {
 async function storageLoop(session) {
 	while(!session.controller.signal.aborted) {await storageOnce(session);await sleep(10000,session.controller.signal);}
 }
-const workspaceViews = ["events", "storage", "commander"];
+const workspaceViews = ["events", "commander", "storage", "galaxy"];
 for(const view of workspaceViews)$("view-"+view).addEventListener("click",()=>{
 	for (const name of workspaceViews) {
 		$(name+"-view").hidden = name !== view;
@@ -472,6 +473,7 @@ for(const view of workspaceViews)$("view-"+view).addEventListener("click",()=>{
 	}
 	window.commanderDashboard?.onVisibilityChange();
 	if(view==="storage")void storageOnce(state.session);
+	if(view==="galaxy")void GalaxyDashboard.refresh(state.session, request, parseExact);
 });
 $("storage-refresh").addEventListener("click",()=>void storageOnce(state.session));
 function clearMaintenancePreview() {

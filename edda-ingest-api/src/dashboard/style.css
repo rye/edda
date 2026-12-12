@@ -133,3 +133,47 @@ td { font-family:ui-monospace,monospace; }
 @media(max-width:700px) {
 	.commander-grid { grid-template-columns:minmax(0,1fr); }
 }
+#galaxy-view {
+	border:1px solid var(--line);
+	background:var(--panel);
+	border-radius:8px;
+	padding:16px 18px;
+	min-width:0;
+}
+#galaxy-view h2 { font-size:16px; }
+#galaxy-view p { color:var(--muted); font-size:12px; line-height:1.7; }
+#galaxy-coverage { border-top:1px solid var(--line); padding-top:12px; margin-top:18px; }
+.galaxy-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:16px; }
+.galaxy-grid figure { margin:0; }
+.galaxy-grid h3, .galaxy-grid figcaption { font-size:13px; margin:8px 0; }
+.galaxy-grid canvas {
+	display:block;
+	width:min(100%,620px);
+	height:auto;
+	background:var(--bg);
+	border:1px solid var(--line);
+	image-rendering:pixelated;
+}
+.galaxy-card { border-top:1px solid var(--line); margin-top:18px; padding-top:12px; }
+.galaxy-card h3 { overflow-wrap:anywhere; }
+#galaxy-view p, .galaxy-metrics dd { overflow-wrap:anywhere; }
+.galaxy-metrics {
+	display:grid;
+	grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));
+	gap:12px;
+	margin:14px 0;
+}
+.galaxy-metrics div { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px; }
+.galaxy-metrics dt { color:var(--muted); font-size:11px; }
+.galaxy-metrics dd { font:600 14px ui-monospace,monospace; margin:5px 0 0; }
+.galaxy-controls { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:8px 0; }
+.galaxy-controls label { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+#galaxy-view progress, #galaxy-view meter { width:100%; accent-color:var(--accent); }
+.galaxy-grid .galaxy-chart { display:block; width:100%; height:auto; background:var(--bg); border:1px solid var(--line); border-radius:5px; }
+.galaxy-axis { fill:none; stroke:var(--line); }
+.galaxy-line { fill:none; stroke:var(--accent); stroke-width:2; }
+.galaxy-bar { fill:var(--accent); }
+.galaxy-populated-bar { fill:var(--blue); }
+.galaxy-bars { display:grid; gap:7px; list-style:none; padding:0; margin:0 0 16px; font-size:12px; }
+.galaxy-bars li { display:flex; align-items:baseline; flex-wrap:wrap; justify-content:space-between; gap:3px 8px; overflow-wrap:anywhere; }
+.galaxy-bars li meter { height:7px; }

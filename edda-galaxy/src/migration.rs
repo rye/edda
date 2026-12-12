@@ -101,6 +101,12 @@ const ONLINE: &[OnlineMigration] = &[
 		index: "galaxy_station_address",
 		definition: "CREATE INDEX galaxy_station_address ON edda_galaxy.entity USING btree ((((data -> 'position'::text) ->> 'systemAddress'::text))) WHERE ((world = 'live'::text) AND (kind = 'station'::text))",
 	},
+	OnlineMigration {
+		version: 46,
+		sql: include_str!("../../migrations/0046_galaxy_baseline_system_chunk.sql"),
+		index: "galaxy_baseline_system_chunk",
+		definition: "CREATE INDEX galaxy_baseline_system_chunk ON edda_galaxy.baseline_system USING btree (chunk)",
+	},
 ];
 fn checksum(sql: &str) -> String {
 	format!("{:x}", Sha256::digest(sql.as_bytes()))

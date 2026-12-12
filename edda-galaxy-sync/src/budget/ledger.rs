@@ -57,12 +57,14 @@ pub(super) async fn report(root: &Path, db: &mut PgConnection) -> Result<Value> 
 	let mut charges = load_market_ledger(&binding.path)?;
 	// Keep an operator's stricter old margin, but never add the old filesystem
 	// walk or SQL totals to F-D-E: those allocations already appear in the ledger.
-	let extra_margin = if root.join("storage-budget.json").try_exists()? {
-		let old: Config = storage::load(&root.join("storage-budget.json"))?;
-		old.margin_bytes.saturating_sub(OVERALL_MARGIN)
+	let (limit, extra_margin) = if root.join(CONFIG_FILE).try_exists()? {
+		let old: Config = storage::load(&root.join(CONFIG_FILE))?;
+		(old.limit, old.margin_bytes.saturating_sub(OVERALL_MARGIN))
 	} else {
-		0
+		(StorageLimit::default(), 0)
 	};
+	limit.validate()?;
+	limit.check_floor(root)?;
 	if extra_margin > 0 {
 		let other = charges
 			.overall_other_bytes
@@ -70,7 +72,15 @@ pub(super) async fn report(root: &Path, db: &mut PgConnection) -> Result<Value> 
 		charges.overall_other_bytes =
 			Some(other.checked_add(extra_margin).context("budget overflow")?);
 	}
-	let allocation = markets::audit_allocation(db, &charges).await?;
+	let allocation = markets::audit_allocation_with_ceiling(db, &charges, limit.ceiling_bytes)
+		.await
+		.with_context(|| {
+			format!(
+				"RESOURCE STOP: measured-ledger admission refused (budget_mode={}, hard_budget_bytes={})",
+				limit.mode(),
+				json!(limit.ceiling_bytes)
+			)
+		})?;
 	let other = charges
 		.overall_other_bytes
 		.context("unknown overall allocation")?;
@@ -88,7 +98,7 @@ pub(super) async fn report(root: &Path, db: &mut PgConnection) -> Result<Value> 
 		"ledger expired before admission completed"
 	);
 	Ok(
-		json!({"admitted":true,"mode":"measured-ledger-v1","hard_budget_bytes":OVERALL_CEILING_BYTES,"accounted_total_bytes":total,"headroom_bytes":OVERALL_CEILING_BYTES.saturating_sub(total),"market_relation_bytes":allocation.relation_bytes,"market_external_bytes":allocation.external_bytes,"market_total_bytes":allocation.total_bytes,"market_reserve_bytes":edda_galaxy_contract::MARKET_IN_FLIGHT_BYTES,"overall_other_bytes":other,"extra_operator_margin_bytes":extra_margin,"ledger_remaining_ms":remaining.as_millis() as u64,"filesystem_sample_age_ms":0,"measurement_ms":started.elapsed().as_millis(),"measurement":"Fresh explicit F-D-E ledger plus current SQL market allocation. No second filesystem/SQL sum. Cooperative periodic admission, not an absolute quota; external/in-flight growth and blocked filesystem calls remain risks."}),
+		json!({"admitted":true,"mode":"measured-ledger-v1","budget_mode":limit.mode(),"hard_budget_bytes":limit.ceiling_bytes,"accounted_total_bytes":total,"headroom_bytes":limit.ceiling_bytes.map(|ceiling| ceiling.saturating_sub(total)),"market_relation_bytes":allocation.relation_bytes,"market_external_bytes":allocation.external_bytes,"market_total_bytes":allocation.total_bytes,"market_reserve_bytes":edda_galaxy_contract::MARKET_IN_FLIGHT_BYTES,"overall_other_bytes":other,"extra_operator_margin_bytes":extra_margin,"ledger_remaining_ms":remaining.as_millis() as u64,"filesystem_sample_age_ms":0,"measurement_ms":started.elapsed().as_millis(),"measurement":"Fresh explicit F-D-E ledger plus current SQL market allocation. No second filesystem/SQL sum. Cooperative periodic admission, not an absolute quota; external/in-flight growth and blocked filesystem calls remain risks."}),
 	)
 }
 

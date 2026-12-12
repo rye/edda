@@ -8,6 +8,7 @@ mod reporting;
 mod scope;
 mod spool;
 mod storage;
+mod storage_limit;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use download::Artifact;
@@ -25,6 +26,7 @@ use std::{
 	time::{Duration, Instant},
 };
 use storage::{atomic, load, lock};
+use storage_limit::{CONFIG_FILE, DiskFloor, StorageLimit, check_space};
 use zeromq::{Socket, SocketRecv};
 
 mod write_timing;
@@ -35,8 +37,9 @@ struct Cli {
 	root: PathBuf,
 	#[arg(long, env = "DATABASE_URL", hide_env_values = true)]
 	database_url: Option<String>,
-	#[arg(long, default_value_t = 10737418240)]
-	disk_reserve_bytes: u64,
+	/// Free bytes to reserve on both volumes (default 10 GiB).
+	#[arg(long)]
+	disk_reserve_bytes: Option<u64>,
 	#[arg(long)]
 	database_volume: Option<PathBuf>,
 	/// Import telemetry volume measured on this host.
@@ -73,15 +76,30 @@ enum Command {
 		/// Stable partial source filename; reserve its remaining pinned bytes.
 		#[arg(long)]
 		source_path: Option<PathBuf>,
+		/// Maximum accounted bytes for this root (default 236990713146).
+		#[arg(long, conflicts_with = "disk_floor_only")]
+		ceiling_bytes: Option<u64>,
+		/// Use the configured disk reserve on the sync and database volumes.
+		#[arg(long)]
+		disk_floor_only: bool,
 	},
 	/// Detailed heap/TOAST/index and retained filesystem accounting.
 	StorageReport,
 
 	ConfigureScope {
-		#[arg(long, num_args = 3, allow_hyphen_values = true)]
+		/// Admit located systems across the galaxy.
+		#[arg(long, conflicts_with_all = ["center_ly", "half_extent_ly"])]
+		all: bool,
+		#[arg(
+			long,
+			num_args = 3,
+			allow_hyphen_values = true,
+			required_unless_present = "all"
+		)]
 		center_ly: Vec<f64>,
-		#[arg(long, default_value_t = 500.)]
-		half_extent_ly: f64,
+		/// Box half extent in light-years (default: 500).
+		#[arg(long, requires = "center_ly")]
+		half_extent_ly: Option<f64>,
 	},
 	Adopt {
 		#[arg(long)]
@@ -258,6 +276,36 @@ struct Progress {
 	ordinal: u64,
 	complete: bool,
 }
+impl Progress {
+	fn load(path: &Path, scope_hash: &str) -> Result<Self> {
+		let mut progress: Self = if path.try_exists()? {
+			load(path)?
+		} else {
+			Self::default()
+		};
+		if progress.scope_hash.is_empty() && progress.ordinal == 0 {
+			progress.scope_hash = scope_hash.into();
+		}
+		ensure!(
+			progress.scope_hash == scope_hash,
+			"scope changed; checkpoint cannot resume"
+		);
+		Ok(progress)
+	}
+}
+fn configure_scope(root: &Path, scope: scope::Scope) -> Result<scope::Scope> {
+	scope.validate()?;
+	let _guard = lock(root, "scope.lock")?;
+	if let Some(stored) = scope::Scope::load_optional(root)? {
+		ensure!(
+			stored == scope,
+			"scope is immutable; use a new root for a different scope"
+		);
+		return Ok(stored);
+	}
+	atomic(&root.join("scope.json"), &scope)?;
+	Ok(scope)
+}
 fn init(root: &Path) -> Result<()> {
 	fs::create_dir_all(root)?;
 	spool::initialize(root)?;
@@ -300,11 +348,14 @@ async fn guarded_listen(
 	bound: usize,
 ) -> Result<()> {
 	let measured = budget::ledger_configured(root)?;
+	let limit = StorageLimit::load(root)?;
 	ensure!(
 		!measured || url.is_some(),
 		"bound ledger requires an explicit database for capture admission"
 	);
-	if url.is_none() || (!measured && !root.join("storage-budget.json").exists()) {
+	if limit.disk_floor.is_none()
+		&& (url.is_none() || (!measured && !root.join(CONFIG_FILE).exists()))
+	{
 		return listen(root, endpoint, max, reserve, bound).await;
 	}
 	budgeted_capture(
@@ -338,7 +389,7 @@ async fn budgeted_capture(
 			{
 				Ok(r) => {
 					ensure!(
-						r["mode"] == initial["mode"],
+						r["mode"] == initial["mode"] && r["budget_mode"] == initial["budget_mode"],
 						"capture budget mode changed during admission; operator restart required"
 					);
 					delay = budget::next_delay(&r, interval);
@@ -446,7 +497,8 @@ async fn worker(
 	replay: Option<u64>,
 	guard: &ResourceGuard,
 ) -> Result<()> {
-	guard.check()?;
+	let limit = StorageLimit::load(root)?;
+	guard.check(&limit)?;
 	let scope = scope::Scope::load(root).context("configure-scope required before projection")?;
 	let _guard = lock(root, "worker.lock")?;
 	let queue = storage::Reader::open(root)?;
@@ -467,7 +519,7 @@ async fn worker(
 	let interrupted = tokio::signal::ctrl_c();
 	tokio::pin!(interrupted);
 	loop {
-		guard.check()?;
+		guard.check(&limit)?;
 		let through = queue.latest()?.max(ack);
 		while ack < through {
 			tokio::select! {
@@ -482,7 +534,7 @@ async fn worker(
 			checkpoint.flush_if_due()?;
 			let n = ack.checked_add(1).context("queue sequence overflow")?;
 			let raw = queue.raw(n)?;
-			guard.check()?;
+			guard.check(&limit)?;
 			budget.check(&mut connection).await?;
 			let start = Instant::now();
 			let parsed = serde_json::from_slice::<Value>(&raw);
@@ -527,7 +579,8 @@ async fn import(
 	bound: usize,
 	guard: &ResourceGuard,
 ) -> Result<()> {
-	guard.check()?;
+	let limit = StorageLimit::load(root)?;
+	guard.check(&limit)?;
 	a.validate(false)?;
 	ensure!(
 		matches!(
@@ -539,26 +592,16 @@ async fn import(
 	let _guard = lock(root, "import.lock")?;
 	let scope = scope::Scope::load(root).context("configure-scope required before import")?;
 	let p = download::verified(root, a)?;
+	let scope_hash = scope.id();
 	let progress_path = root
 		.join("imports")
-		.join(format!("{}-{}.json", a.id(), scope.id()));
-	let mut progress: Progress = if progress_path.exists() {
-		load(&progress_path)?
-	} else {
-		Progress::default()
-	};
-	if progress.scope_hash.is_empty() && progress.ordinal == 0 {
-		progress.scope_hash = scope.id();
-	}
-	ensure!(
-		progress.scope_hash == scope.id(),
-		"scope changed; checkpoint cannot resume"
-	);
+		.join(format!("{}-{scope_hash}.json", a.id()));
+	let mut progress = Progress::load(&progress_path, &scope_hash)?;
 	if progress.complete {
 		if a.kind == "archive" && archive_commodity(a)? && progress.deferred > 0 {
 			// Journals may now locate systems that were unknown on an earlier pass.
 			progress = Progress {
-				scope_hash: scope.id(),
+				scope_hash,
 				..Progress::default()
 			};
 		} else {
@@ -615,7 +658,7 @@ async fn import(
 		let result = if kind != "archive" {
 			let mut chunks = chunks::Chunks::new(progress.clone());
 			let mut commit = |values: &[Value]| -> Result<u64> {
-				guard.check()?;
+				guard.check(&limit)?;
 				let skipped = handle.block_on(async {
 					budget.check(&mut connection).await?;
 					let report = measure(
@@ -631,7 +674,7 @@ async fn import(
 			};
 			let mut checkpoint = &mut publish;
 			parser::array(&mut reader, bound, |n, v| {
-				let decision = scope.decide(&v["coords"]);
+				let decision = scope.spansh_decision(&v);
 				chunks.accept(n, decision, v, &mut commit, &mut checkpoint)
 			})
 			.and_then(|_| chunks.flush(&mut commit, &mut checkpoint))
@@ -647,7 +690,7 @@ async fn import(
 					publish(&progress)?;
 					checkpoint.published();
 				}
-				guard.check()?;
+				guard.check(&limit)?;
 				handle.block_on(budget.check(&mut connection))?;
 				match handle.block_on(scope::eddn_decision(&mut connection, &scope, &v))? {
 					scope::Decision::Selected => {
@@ -786,7 +829,7 @@ async fn main() -> Result<()> {
 	let guard = ResourceGuard {
 		root: c.root.clone(),
 		database_volume: c.database_volume.clone(),
-		reserve: c.disk_reserve_bytes,
+		reserve: c.disk_reserve_bytes.unwrap_or(10737418240),
 		reporting: report_config,
 	};
 	if matches!(c.command, Command::Init) {
@@ -803,15 +846,19 @@ async fn main() -> Result<()> {
 			include_path,
 			margin_bytes,
 			source_path,
+			ceiling_bytes,
+			disk_floor_only,
 		} => {
+			let limit =
+				guard.storage_limit(ceiling_bytes, disk_floor_only, c.disk_reserve_bytes)?;
 			let a: Artifact = load(&manifest)?;
-			budget::configure(&c.root, &a, include_path, margin_bytes, source_path)?;
+			budget::configure(&c.root, &a, include_path, margin_bytes, source_path, limit)?;
 		}
 		Command::StorageReport => {
-			println!(
-				"{}",
-				budget::report(&c.root, &mut db(&c.database_url).await?).await?
-			);
+			let scope = scope::Scope::load_optional(&c.root)?;
+			let mut report = budget::report(&c.root, &c.database_url).await?;
+			report["scope_form"] = json!(scope.as_ref().map(scope::Scope::form));
+			println!("{report}");
 		}
 
 		Command::Inspect {
@@ -976,29 +1023,27 @@ async fn main() -> Result<()> {
 			);
 		}
 		Command::ConfigureScope {
+			all,
 			center_ly,
 			half_extent_ly,
 		} => {
-			let s = scope::Scope {
-				center_ly: center_ly
-					.try_into()
-					.map_err(|_| anyhow::anyhow!("three center coordinates required"))?,
-				half_extent_ly,
-			};
-			s.validate()?;
-			let p = c.root.join("scope.json");
-			if p.exists() {
-				ensure!(
-					scope::Scope::load(&c.root)? == s,
-					"scope is immutable; use a new root for a different scope"
-				);
+			let requested = if all {
+				scope::Scope::All { all: true }
 			} else {
-				atomic(&p, &s)?;
+				scope::Scope::Box {
+					center_ly: center_ly
+						.try_into()
+						.map_err(|_| anyhow::anyhow!("three center coordinates required"))?,
+					half_extent_ly: half_extent_ly.unwrap_or(500.),
+				}
+			};
+			let s = configure_scope(&c.root, requested)?;
+			let mut report = json!({"scope_hash":s.id(),"scope_form":s.form()});
+			if let scope::Scope::Box { half_extent_ly, .. } = s {
+				report["half_extent_ly"] = json!(half_extent_ly);
+				report["center"] = json!("stored in private operational scope.json");
 			}
-			println!(
-				"{}",
-				json!({"scope_hash":s.id(),"half_extent_ly":s.half_extent_ly,"center":"stored in private operational scope.json"})
-			);
+			println!("{report}");
 		}
 		Command::Adopt { manifest, input } => {
 			let a: Artifact = load(&manifest)?;
@@ -1018,9 +1063,18 @@ async fn main() -> Result<()> {
 					);
 				}
 			}
+			let scope = scope::Scope::load_optional(&c.root)?;
+			let scope_form = scope.as_ref().map(scope::Scope::form);
+			let coverage = match scope {
+				Some(scope::Scope::Box { .. }) => {
+					"bounded axis-aligned box; partial published observations"
+				}
+				Some(scope::Scope::All { .. }) => "galaxy-wide; partial published observations",
+				None => "scope unconfigured",
+			};
 			println!(
 				"{}",
-				json!({"scope":scope::Scope::load(&c.root).ok(),"coverage":"bounded axis-aligned box; partial published observations"})
+				json!({"scope":scope,"scope_form":scope_form,"coverage":coverage})
 			);
 			let queue = storage::Reader::open(&c.root)?;
 			let ack = storage::ack(&c.root)?;
@@ -1064,6 +1118,8 @@ async fn main() -> Result<()> {
 			required_bytes,
 			reserve_bytes,
 		} => {
+			let scope = scope::Scope::load_optional(&c.root)?;
+			let limit = StorageLimit::load(&c.root)?;
 			let free = fs2::available_space(&c.root)?;
 			let memory = std::process::Command::new("sysctl")
 				.args(["-n", "hw.memsize"])
@@ -1084,10 +1140,12 @@ async fn main() -> Result<()> {
 				println!("{}", json!({"postgres_database_bytes":bytes}));
 			}
 
+			let floor = limit.check_floor(&c.root);
 			println!(
 				"{}",
-				json!({"free_bytes":free,"required_bytes":required_bytes,"reserve_bytes":reserve_bytes,"admitted":free>=required_bytes.saturating_add(reserve_bytes),"database_capacity":"measure PostgreSQL volume separately; expansion depends on data/indexes"})
+				json!({"scope_form":scope.as_ref().map(scope::Scope::form),"free_bytes":free,"required_bytes":required_bytes,"reserve_bytes":reserve_bytes,"admitted":free>=required_bytes.saturating_add(reserve_bytes)&&floor.is_ok(),"budget_mode":limit.mode(),"hard_budget_bytes":limit.ceiling_bytes,"database_capacity":"measure PostgreSQL volume separately; expansion depends on data/indexes"})
 			);
+			floor?;
 			ensure!(
 				free >= required_bytes.saturating_add(reserve_bytes),
 				"resource admission failed"
@@ -1264,7 +1322,7 @@ async fn main() -> Result<()> {
 			);
 		}
 		Command::CompactBaseline { limit, apply } => {
-			guard.check()?;
+			guard.check(&StorageLimit::load(&c.root)?)?;
 			let mut connection = db(&c.database_url).await?;
 			budget::Monitor::load(&c.root)?
 				.check(&mut connection)
@@ -1321,6 +1379,7 @@ async fn retry_rejected(
 	max: usize,
 	guard: &ResourceGuard,
 ) -> Result<()> {
+	let limit = StorageLimit::load(root)?;
 	ensure!(
 		(1..=256 * 1024 * 1024).contains(&max),
 		"invalid record bound"
@@ -1341,7 +1400,7 @@ async fn retry_rejected(
 				continue;
 			}
 		};
-		guard.check()?;
+		guard.check(&limit)?;
 		let scope = scope::Scope::load(root)?;
 		let report = scope::ingest(&mut connection, &scope, &v, "eddn-recovered-wire").await?;
 		atomic(
@@ -1355,6 +1414,84 @@ async fn retry_rejected(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use scope::Scope;
+
+	#[test]
+	fn configure_scope_requires_one_explicit_form() -> Result<()> {
+		assert!(Cli::try_parse_from(["sync", "configure-scope"]).is_err());
+		assert!(
+			Cli::try_parse_from(["sync", "configure-scope", "--half-extent-ly", "300"]).is_err()
+		);
+		assert!(
+			Cli::try_parse_from([
+				"sync",
+				"configure-scope",
+				"--all",
+				"--half-extent-ly",
+				"300"
+			])
+			.is_err()
+		);
+		assert!(
+			Cli::try_parse_from([
+				"sync",
+				"configure-scope",
+				"--all",
+				"--center-ly",
+				"0",
+				"0",
+				"0"
+			])
+			.is_err()
+		);
+		Cli::try_parse_from(["sync", "configure-scope", "--all"])?;
+		Cli::try_parse_from(["sync", "configure-scope", "--center-ly", "-1", "0", "1"])?;
+
+		let boxed = Scope::Box {
+			center_ly: [-1., 0., 1.],
+			half_extent_ly: 500.,
+		};
+		let all = Scope::All { all: true };
+		for (initial, different) in [(boxed.clone(), all.clone()), (all, boxed)] {
+			let root = tempfile::tempdir()?;
+			assert!(Scope::load_optional(root.path())?.is_none());
+			assert_eq!(configure_scope(root.path(), initial.clone())?, initial);
+			assert!(configure_scope(root.path(), different).is_err());
+			assert_eq!(configure_scope(root.path(), initial.clone())?, initial);
+			assert_eq!(Scope::load(root.path())?, initial);
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn checkpoints_refuse_cross_scope_resume() -> Result<()> {
+		let root = tempfile::tempdir()?;
+		let boxed = Scope::Box {
+			center_ly: [0.; 3],
+			half_extent_ly: 500.,
+		}
+		.id();
+		let all = Scope::All { all: true }.id();
+		for (saved, other) in [(&boxed, &all), (&all, &boxed)] {
+			let path = root.path().join(format!("artifact-{saved}.json"));
+			let other_path = root.path().join(format!("artifact-{other}.json"));
+			let progress = Progress {
+				scope_hash: saved.clone(),
+				ordinal: 42,
+				..Progress::default()
+			};
+			atomic(&path, &progress)?;
+			assert_eq!(Progress::load(&path, saved)?.ordinal, 42);
+			assert_eq!(Progress::load(&other_path, other)?.ordinal, 0);
+			assert_eq!(
+				Progress::load(&path, other).err().unwrap().to_string(),
+				"scope changed; checkpoint cannot resume"
+			);
+			fs::remove_file(path)?;
+		}
+		Ok(())
+	}
+
 	fn a(kind: &str, start: &str, end: &str, bytes: u64) -> Artifact {
 		Artifact {
 			url: "https://example.test/dump".into(),
@@ -1461,16 +1598,39 @@ struct ResourceGuard {
 	reporting: reporting::Config,
 }
 impl ResourceGuard {
-	fn check(&self) -> Result<()> {
-		for p in std::iter::once(&self.root).chain(self.database_volume.iter()) {
-			let free = fs2::available_space(p)
-				.with_context(|| format!("measure storage {}", p.display()))?;
-			ensure!(
-				free >= self.reserve,
-				"RESOURCE STOP: {} has {free} free bytes below reserve {}; durable progress retained",
-				p.display(),
-				self.reserve
-			);
+	fn storage_limit(
+		&self,
+		ceiling_bytes: Option<u64>,
+		disk_floor_only: bool,
+		disk_reserve_bytes: Option<u64>,
+	) -> Result<StorageLimit> {
+		let mut limit = StorageLimit::default();
+		if disk_floor_only {
+			let reserve_bytes = disk_reserve_bytes
+				.filter(|&bytes| bytes > 0)
+				.context("disk-floor-only requires a nonzero --disk-reserve-bytes")?;
+			let volume = self
+				.database_volume
+				.as_ref()
+				.context("disk-floor-only requires --database-volume")?;
+			limit.ceiling_bytes = None;
+			limit.disk_floor = Some(DiskFloor {
+				database_volume: fs::canonicalize(volume)
+					.with_context(|| format!("resolve database volume {}", volume.display()))?,
+				reserve_bytes,
+			});
+		} else if ceiling_bytes.is_some() {
+			limit.ceiling_bytes = ceiling_bytes;
+		}
+		Ok(limit)
+	}
+
+	fn check(&self, limit: &StorageLimit) -> Result<()> {
+		if limit.disk_floor.is_some() {
+			return limit.check_floor(&self.root);
+		}
+		for path in std::iter::once(&self.root).chain(self.database_volume.iter()) {
+			check_space(path, self.reserve)?;
 		}
 		Ok(())
 	}
@@ -1617,12 +1777,83 @@ mod guard_tests {
 			reserve: 0,
 			reporting: reporting::Config::default(),
 		};
-		g.check()?;
+		g.check(&StorageLimit::default())?;
 		g.reserve = u64::MAX;
-		assert!(g.check().is_err());
+		assert!(g.check(&StorageLimit::default()).is_err());
 		g.reserve = 0;
 		g.database_volume = Some(d.path().join("missing"));
-		assert!(g.check().is_err());
+		assert!(g.check(&StorageLimit::default()).is_err());
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn disk_floor_only_requires_explicit_guards_and_uses_the_persisted_reserve() -> Result<()>
+	{
+		let root = tempfile::tempdir()?;
+		let mut guard = ResourceGuard {
+			root: root.path().into(),
+			database_volume: None,
+			reserve: u64::MAX,
+			reporting: reporting::Config::default(),
+		};
+		assert!(guard.storage_limit(None, true, Some(1)).is_err());
+		guard.database_volume = Some(root.path().into());
+		assert!(guard.storage_limit(None, true, None).is_err());
+		assert!(guard.storage_limit(None, true, Some(0)).is_err());
+
+		let args = [
+			"edda-galaxy-sync",
+			"--database-volume",
+			root.path().to_str().unwrap(),
+			"--disk-reserve-bytes",
+			"53687091200",
+			"configure-budget",
+			"--manifest",
+			"full.json",
+			"--disk-floor-only",
+		];
+		let cli = Cli::try_parse_from(args)?;
+		assert!(matches!(
+			cli.command,
+			Command::ConfigureBudget {
+				disk_floor_only: true,
+				..
+			}
+		));
+		assert_eq!(cli.disk_reserve_bytes, Some(50 * 1024 * 1024 * 1024));
+		assert!(
+			Cli::try_parse_from(args.into_iter().chain(["--ceiling-bytes", "300000000000"]))
+				.is_err()
+		);
+
+		let limit = guard.storage_limit(None, true, Some(1))?;
+		budget::configure(
+			root.path(),
+			&budget::tests::anchor(u64::MAX),
+			vec![],
+			u64::MAX,
+			None,
+			limit,
+		)?;
+		let limit = StorageLimit::load(root.path())?;
+		assert!(limit.admits(u64::MAX));
+		guard.check(&limit)?;
+		let report = budget::report(root.path(), &None).await?;
+		assert_eq!(report["admitted"], true);
+		assert_eq!(report["budget_mode"], "disk-floor-only");
+		assert!(report["hard_budget_bytes"].is_null());
+
+		let limit = guard.storage_limit(None, true, Some(u64::MAX))?;
+		budget::configure(
+			root.path(),
+			&budget::tests::anchor(1),
+			vec![],
+			0,
+			None,
+			limit,
+		)?;
+		let error = budget::report(root.path(), &None).await.unwrap_err();
+		assert!(format!("{error:#}").contains("below reserve"));
 		Ok(())
 	}
 }
@@ -1666,7 +1897,7 @@ mod postgres_tests {
 		init(root)?;
 		atomic(
 			&root.join("scope.json"),
-			&scope::Scope {
+			&scope::Scope::Box {
 				center_ly: [0.; 3],
 				half_extent_ly: 500.,
 			},
@@ -1689,7 +1920,14 @@ mod postgres_tests {
 		};
 		let mut anchor = a.clone();
 		anchor.bytes = 118495356573;
-		budget::configure(root, &anchor, vec![], 0, Some(source.clone()))?;
+		budget::configure(
+			root,
+			&anchor,
+			vec![],
+			0,
+			Some(source.clone()),
+			StorageLimit::default(),
+		)?;
 		download::adopt(root, &a, &source)?;
 		let guard = ResourceGuard {
 			root: root.into(),
@@ -1745,7 +1983,7 @@ mod postgres_tests {
 			1
 		);
 		worker(root, &url, true, Some(1), &guard).await?;
-		let r = budget::report(root, &mut conn).await?;
+		let r = budget::report(root, &url).await?;
 		let actual: i64 = sqlx::query_scalar("SELECT COALESCE(sum(pg_total_relation_size(c.oid)),0)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relkind IN ('r','m')").fetch_one(&mut conn).await?;
 		assert_eq!(r["schema_total_bytes"], actual);
 		assert_eq!(
@@ -1760,7 +1998,14 @@ mod postgres_tests {
 		);
 		let before = storage::ack(root)?;
 
-		budget::configure(root, &anchor, vec![], u64::MAX / 2, Some(source.clone()))?;
+		budget::configure(
+			root,
+			&anchor,
+			vec![],
+			u64::MAX / 2,
+			Some(source.clone()),
+			StorageLimit::default(),
+		)?;
 		assert!(budget::Monitor::load(root)?.check(&mut conn).await.is_err());
 		assert!(budget::background_check(root, &url).await.is_err());
 		assert!(
@@ -1772,10 +2017,24 @@ mod postgres_tests {
 		assert!(worker(root, &url, true, None, &guard).await.is_err());
 		assert_eq!(storage::ack(root)?, before);
 		// Exercise the periodic controller after admission, with an idle owned reader.
-		budget::configure(root, &anchor, vec![], 0, Some(source.clone()))?;
+		budget::configure(
+			root,
+			&anchor,
+			vec![],
+			0,
+			Some(source.clone()),
+			StorageLimit::default(),
+		)?;
 		let reader = async {
 			let _owned_queue = storage::Queue::open(root, u64::MAX, 0)?;
-			budget::configure(root, &anchor, vec![], u64::MAX / 2, Some(source.clone()))?;
+			budget::configure(
+				root,
+				&anchor,
+				vec![],
+				u64::MAX / 2,
+				Some(source.clone()),
+				StorageLimit::default(),
+			)?;
 			std::future::pending::<Result<()>>().await
 		};
 		let refused = tokio::time::timeout(
@@ -1789,7 +2048,14 @@ mod postgres_tests {
 		// Capture can publish while a finite worker drain enumerates the directory.
 		// Read a consecutive prefix through the observed watermark, then drain the
 		// remainder: directory enumeration itself is not a consistent snapshot.
-		budget::configure(root, &anchor, vec![], 0, Some(source.clone()))?;
+		budget::configure(
+			root,
+			&anchor,
+			vec![],
+			0,
+			Some(source.clone()),
+			StorageLimit::default(),
+		)?;
 		let capture_root = root.to_path_buf();
 		let publisher = tokio::task::spawn_blocking(move || -> Result<()> {
 			let mut queue = storage::Queue::open(&capture_root, u64::MAX, 0)?;

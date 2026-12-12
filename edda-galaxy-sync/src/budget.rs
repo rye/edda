@@ -1,9 +1,14 @@
-//! Fixed overall ceiling with periodic allocation and pinned-source reservation.
+//! Per-root overall ceiling with periodic allocation and pinned-source reservation.
 #[cfg(target_os = "macos")]
 mod macos;
-use crate::{download::Artifact, storage};
+use crate::{
+	download::Artifact,
+	storage,
+	storage_limit::{CONFIG_FILE, StorageLimit},
+};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
+#[cfg(test)]
 use edda_galaxy_contract::OVERALL_CEILING_BYTES;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -27,15 +32,15 @@ const SAMPLE_INTERVAL: Duration = Duration::from_secs(30);
 // This operational deadline does not change the numeric storage cap/margin.
 const AUDIT_TIMEOUT: Duration = Duration::from_secs(120);
 
-fn totals(anchor_bytes: u64, charges: [u64; 5]) -> Result<(u64, u64)> {
+fn totals(limit: &StorageLimit, anchor_bytes: u64, charges: [u64; 5]) -> Result<u64> {
 	ensure!(
-		anchor_bytes > 0 && anchor_bytes <= OVERALL_CEILING_BYTES,
-		"source anchor cannot fit within the fixed overall storage ceiling"
+		anchor_bytes > 0 && limit.admits(anchor_bytes),
+		"source anchor cannot fit within the configured overall storage ceiling ({:?} bytes)",
+		limit.ceiling_bytes
 	);
-	let total = charges
+	charges
 		.into_iter()
-		.try_fold(0u64, |sum, n| sum.checked_add(n).context("budget overflow"))?;
-	Ok((OVERALL_CEILING_BYTES, total))
+		.try_fold(0u64, |sum, n| sum.checked_add(n).context("budget overflow"))
 }
 
 pub fn next_delay(report: &Value, interval: Duration) -> Duration {
@@ -54,6 +59,8 @@ struct Config {
 	margin_bytes: u64,
 	#[serde(default)]
 	source: Option<Source>,
+	#[serde(flatten)]
+	limit: StorageLimit,
 }
 #[derive(Serialize, Deserialize)]
 struct Source {
@@ -67,7 +74,9 @@ pub fn configure(
 	paths: Vec<PathBuf>,
 	margin: u64,
 	source: Option<PathBuf>,
+	limit: StorageLimit,
 ) -> Result<()> {
+	limit.validate()?;
 	a.validate(false)?;
 	ensure!(
 		a.kind == "full",
@@ -77,7 +86,7 @@ pub fn configure(
 		a.encoding != "raw",
 		"budget requires a compressed full dump"
 	);
-	totals(a.bytes, [0; 5])?;
+	totals(&limit, a.bytes, [0; 5])?;
 	let paths = paths
 		.iter()
 		.map(fs::canonicalize)
@@ -108,18 +117,19 @@ pub fn configure(
 		})
 		.transpose()?;
 	storage::atomic(
-		&root.join("storage-budget.json"),
+		&root.join(CONFIG_FILE),
 		&Config {
 			full_manifest: a.clone(),
 			include_paths: paths,
 			margin_bytes: margin,
 			source,
+			limit,
 		},
 	)
 }
 pub fn ensure_baseline(root: &Path, a: &Artifact) -> Result<()> {
-	if !root.join("storage-budget.json").exists() {
-		configure(root, a, vec![], 21474836480, None)?;
+	if !root.join(CONFIG_FILE).exists() {
+		configure(root, a, vec![], 21474836480, None, StorageLimit::default())?;
 	}
 	Ok(())
 }
@@ -330,6 +340,31 @@ fn shared_filesystem_report_until(
 	storage::atomic(&cache, &sample)?;
 	Ok(sample)
 }
+fn disk_only_report(root: &Path, limit: &StorageLimit) -> Result<Value> {
+	limit.check_floor(root)?;
+	Ok(
+		json!({"admitted":true,"budget_mode":limit.mode(),"hard_budget_bytes":limit.ceiling_bytes,"disk_reserve_bytes":limit.disk_floor.as_ref().map(|floor| floor.reserve_bytes)}),
+	)
+}
+
+async fn open_report(
+	root: &Path,
+	url: &Option<String>,
+	deadline: Option<Instant>,
+) -> Result<Value> {
+	let limit = StorageLimit::load(root)?;
+	if limit.disk_floor.is_some() && !ledger_configured(root)? {
+		return disk_only_report(root, &limit);
+	}
+	report_inner(
+		root,
+		&mut crate::db(url).await?,
+		deadline.is_some(),
+		deadline,
+	)
+	.await
+}
+
 // The filesystem walk and PostgreSQL query run off the capture reader's executor.
 pub async fn background_check(root: &Path, url: &Option<String>) -> Result<Value> {
 	let root = root.to_path_buf();
@@ -345,7 +380,7 @@ pub async fn background_check(root: &Path, url: &Option<String>) -> Result<Value
 		tokio::task::spawn_blocking(move || {
 			handle.block_on(async {
 				tokio::time::timeout(AUDIT_TIMEOUT, async {
-					report_inner(&root, &mut crate::db(&url).await?, true, Some(deadline)).await
+					open_report(&root, &url, Some(deadline)).await
 				})
 				.await
 				.context("combined budget operation timed out")?
@@ -360,8 +395,8 @@ pub async fn background_check(root: &Path, url: &Option<String>) -> Result<Value
 	);
 	Ok(r)
 }
-pub async fn report(root: &Path, db: &mut PgConnection) -> Result<Value> {
-	report_inner(root, db, false, None).await
+pub async fn report(root: &Path, url: &Option<String>) -> Result<Value> {
+	open_report(root, url, None).await
 }
 async fn admission_report(root: &Path, db: &mut PgConnection) -> Result<Value> {
 	let deadline = Instant::now() + AUDIT_TIMEOUT;
@@ -379,8 +414,12 @@ async fn report_inner(
 	if ledger_configured(root)? {
 		return ledger::report(root, db).await;
 	}
-	let config: Config = storage::load(&root.join("storage-budget.json"))
+	let config: Config = storage::load(&root.join(CONFIG_FILE))
 		.context("configure-budget with the pinned full manifest before worker/rolling import")?;
+	config.limit.validate()?;
+	if config.limit.disk_floor.is_some() {
+		return disk_only_report(root, &config.limit);
+	}
 	loop {
 		check_deadline(deadline)?;
 		let filesystem_started = Instant::now();
@@ -438,12 +477,13 @@ async fn report_inner(
 			indexes += i;
 			relations.push(json!({"name":row.get::<String,_>("relname"),"main_bytes":m,"table_including_toast_bytes":t,"indexes_bytes":i,"total_bytes":t+i}));
 		}
-		let (limit, total) = totals(
+		let total = totals(
+			&config.limit,
 			config.full_manifest.bytes,
 			[filesystem, remaining, tables, indexes, config.margin_bytes],
 		)?;
 		return Ok(
-			json!({"anchor_manifest":config.full_manifest.id(),"full_compressed_bytes":config.full_manifest.bytes,"hard_budget_bytes":limit,"main_bytes":main,"tables_including_toast_bytes":tables,"indexes_bytes":indexes,"schema_total_bytes":tables+indexes,"relations":relations,"filesystem_paths":paths,"filesystem_allocated_bytes":filesystem,"source_remaining_reserved_bytes":remaining,"margin_bytes":config.margin_bytes,"accounted_total_bytes":total,"headroom_bytes":limit.saturating_sub(total),"admitted":total<=limit,"measurement_ms":started.elapsed().as_millis(),"postgres_measurement_ms":postgres_ms,"filesystem_measurement_ms":filesystem_ms,"filesystem_scan_ms":scan_ms,"filesystem_sample_age_ms":sample_age_ms,"filesystem_shared":shared,"measurement":"main is a subset of table bytes; TOAST includes its index; ordinary indexes added once. Explicit paths must cover external sources, queues, staging and WAL; exclude PostgreSQL relation files already counted. Concurrent writes may change sampled usage. Admission shares one filesystem measurement for up to 30 seconds after completion; explicit storage-report always scans afresh."}),
+			json!({"anchor_manifest":config.full_manifest.id(),"full_compressed_bytes":config.full_manifest.bytes,"budget_mode":config.limit.mode(),"hard_budget_bytes":config.limit.ceiling_bytes,"main_bytes":main,"tables_including_toast_bytes":tables,"indexes_bytes":indexes,"schema_total_bytes":tables+indexes,"relations":relations,"filesystem_paths":paths,"filesystem_allocated_bytes":filesystem,"source_remaining_reserved_bytes":remaining,"margin_bytes":config.margin_bytes,"accounted_total_bytes":total,"headroom_bytes":config.limit.ceiling_bytes.map(|ceiling| ceiling.saturating_sub(total)),"admitted":config.limit.admits(total),"measurement_ms":started.elapsed().as_millis(),"postgres_measurement_ms":postgres_ms,"filesystem_measurement_ms":filesystem_ms,"filesystem_scan_ms":scan_ms,"filesystem_sample_age_ms":sample_age_ms,"filesystem_shared":shared,"measurement":"main is a subset of table bytes; TOAST includes its index; ordinary indexes added once. Explicit paths must cover external sources, queues, staging and WAL; exclude PostgreSQL relation files already counted. Concurrent writes may change sampled usage. Admission shares one filesystem measurement for up to 30 seconds after completion; explicit storage-report always scans afresh."}),
 		);
 	}
 }
@@ -465,18 +505,24 @@ pub struct Monitor {
 	root: PathBuf,
 	next: Instant,
 	measured_mode: bool,
+	limit: StorageLimit,
 }
 impl Monitor {
 	pub fn load(root: &Path) -> Result<Self> {
 		let measured_mode = ledger_configured(root)?;
-		if !measured_mode {
-			let _: Config = storage::load(&root.join("storage-budget.json"))
-				.context("configure-budget required")?;
-		}
+		let limit = if measured_mode {
+			StorageLimit::load(root)?
+		} else {
+			let config: Config =
+				storage::load(&root.join(CONFIG_FILE)).context("configure-budget required")?;
+			config.limit
+		};
+		limit.validate()?;
 		Ok(Self {
 			root: root.into(),
 			next: Instant::now(),
 			measured_mode,
+			limit,
 		})
 	}
 	pub async fn check(&mut self, db: &mut PgConnection) -> Result<()> {
@@ -484,41 +530,73 @@ impl Monitor {
 			ledger_configured(&self.root)? == self.measured_mode,
 			"budget mode changed; explicit operator restart required"
 		);
+		self.limit.check_floor(&self.root)?;
 		if Instant::now() < self.next {
 			return Ok(());
 		}
 		let r = admission_report(&self.root, db).await?;
 		ensure!(
+			r["budget_mode"] == self.limit.mode(),
+			"budget mode changed; explicit operator restart required"
+		);
+		ensure!(
 			r["admitted"] == true,
-			"RESOURCE STOP: fixed overall galaxy storage budget exceeded: {r}"
+			"RESOURCE STOP: overall galaxy storage budget exceeded: {r}"
 		);
 		self.next = Instant::now() + next_delay(&r, SAMPLE_INTERVAL);
 		Ok(())
 	}
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 	use super::*;
 	#[test]
-	fn changing_source_anchors_cannot_raise_the_fixed_ceiling() -> Result<()> {
+	fn default_budget_preserves_legacy_configs_and_ceiling() -> Result<()> {
+		let root = tempfile::tempdir()?;
+		let a = anchor(118_495_356_573);
+		let legacy = json!({"full_manifest":a,"include_paths":[],"margin_bytes":0,"source":null});
+		storage::atomic(&root.path().join(CONFIG_FILE), &legacy)?;
+		let config: Config = storage::load(&root.path().join(CONFIG_FILE))?;
+		let limit = StorageLimit::load(root.path())?;
+		assert_eq!(config.limit.ceiling_bytes, Some(236_990_713_146));
+		assert_eq!(limit.ceiling_bytes, config.limit.ceiling_bytes);
+		assert_eq!(serde_json::to_value(&config)?, legacy);
+
 		let margin = 20 * 1024 * 1024 * 1024;
-		for anchor_bytes in [1, 118_495_356_573, 190_000_000_000] {
-			let (limit, total) = totals(
-				anchor_bytes,
-				[OVERALL_CEILING_BYTES - margin - 30, 10, 10, 10, margin],
-			)?;
-			assert_eq!(limit, 236_990_713_146);
-			assert_eq!(total, limit);
-			let (same, over) = totals(
-				anchor_bytes,
-				[OVERALL_CEILING_BYTES - margin - 30, 11, 10, 10, margin],
-			)?;
-			assert_eq!(same, limit);
-			assert!(over > same);
+		for bytes in [1, a.bytes, 190_000_000_000] {
+			let charges = [OVERALL_CEILING_BYTES - margin - 30, 10, 10, 10, margin];
+			assert!(limit.admits(totals(&limit, bytes, charges)?));
+			let over = [charges[0] + 1, 10, 10, 10, margin];
+			assert!(!limit.admits(totals(&limit, bytes, over)?));
 		}
-		assert!(totals(OVERALL_CEILING_BYTES + 1, [0; 5]).is_err());
-		assert!(totals(0, [0; 5]).is_err());
-		assert!(totals(1, [u64::MAX, 1, 0, 0, 0]).is_err());
+		assert!(totals(&limit, OVERALL_CEILING_BYTES + 1, [0; 5]).is_err());
+		assert!(totals(&limit, 0, [0; 5]).is_err());
+		assert!(totals(&limit, 1, [u64::MAX, 1, 0, 0, 0]).is_err());
+		Ok(())
+	}
+
+	#[test]
+	fn configured_ceiling_admits_above_237_gb() -> Result<()> {
+		let root = tempfile::tempdir()?;
+		let limit = StorageLimit {
+			ceiling_bytes: Some(300_000_000_000),
+			disk_floor: None,
+		};
+		configure(
+			root.path(),
+			&anchor(120_000_000_000),
+			vec![],
+			0,
+			None,
+			limit,
+		)?;
+		let limit = StorageLimit::load(root.path())?;
+		assert!(limit.admits(totals(
+			&limit,
+			120_000_000_000,
+			[240_000_000_000, 0, 0, 0, 0]
+		)?));
+		assert!(!limit.admits(300_000_000_001));
 		Ok(())
 	}
 
@@ -533,8 +611,8 @@ mod tests {
 			let root=pg.root().join("spool"); fs::create_dir(&root)?;
 			let source=root.join("source.part"); fs::write(&source,[0u8])?;
 			for bytes in [118_495_356_573,190_000_000_000] {
-				configure(&root,&anchor(bytes),vec![],20*1024*1024*1024,Some(source.clone()))?;
-				let r=report(&root,&mut db).await?;
+				configure(&root,&anchor(bytes),vec![],20*1024*1024*1024,Some(source.clone()), StorageLimit::default())?;
+				let r=report_inner(&root,&mut db,false,None).await?;
 				assert_eq!(r["hard_budget_bytes"],236_990_713_146u64);
 				assert_eq!(r["source_remaining_reserved_bytes"],bytes-1);
 				let names=r["relations"].as_array().unwrap().iter().filter_map(|x|x["name"].as_str()).collect::<Vec<_>>();
@@ -542,8 +620,8 @@ mod tests {
 				let expected:i64=sqlx::query_scalar("SELECT sum(pg_total_relation_size(c.oid))::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind IN('r','m')").fetch_one(&mut db).await?;
 				assert_eq!(r["schema_total_bytes"],expected);
 			}
-			configure(&root,&anchor(118_495_356_573),vec![],OVERALL_CEILING_BYTES,Some(source))?;
-			assert_eq!(report(&root,&mut db).await?["admitted"],false);
+			configure(&root,&anchor(118_495_356_573),vec![],OVERALL_CEILING_BYTES,Some(source), StorageLimit::default())?;
+			assert_eq!(report_inner(&root,&mut db,false,None).await?["admitted"],false);
 			pg.assert_storage_bound()?;
 			println!("{}",json!({"proof":"fixed_legacy_budget","ceiling_independent_of_source_anchor":true,"legacy_v1_market_relations_charged":true,"over_ceiling_refused":true,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?}));
 			use sqlx::Connection; db.close().await?; pg.stop().await?;
@@ -551,7 +629,7 @@ mod tests {
 		}).await??;
 		Ok(())
 	}
-	pub(super) fn anchor(bytes: u64) -> Artifact {
+	pub(crate) fn anchor(bytes: u64) -> Artifact {
 		Artifact {
 			url: "https://example.invalid/full.gz".into(),
 			bytes,
@@ -571,9 +649,26 @@ mod tests {
 		let source = d.path().join("full.gz.part");
 		fs::write(&source, vec![1u8; 4096])?;
 		let a = anchor(16384);
-		assert!(configure(&root, &a, vec![], 0, Some(source.clone())).is_err());
-		configure(&root, &a, vec![d.path().into()], 0, Some(source.clone()))?;
-		let c: Config = storage::load(&root.join("storage-budget.json"))?;
+		assert!(
+			configure(
+				&root,
+				&a,
+				vec![],
+				0,
+				Some(source.clone()),
+				StorageLimit::default()
+			)
+			.is_err()
+		);
+		configure(
+			&root,
+			&a,
+			vec![d.path().into()],
+			0,
+			Some(source.clone()),
+			StorageLimit::default(),
+		)?;
+		let c: Config = storage::load(&root.join(CONFIG_FILE))?;
 		let (allocated_before, remaining, _) = filesystem_report(&root, &c)?;
 		assert_eq!(remaining, 12288);
 		fs::hard_link(&source, root.join("adopted"))?;
@@ -609,8 +704,8 @@ mod tests {
 			.join("artifacts")
 			.join(format!("{}.artifact", a.id()));
 		fs::write(&source, vec![0; 4096])?;
-		configure(d.path(), &a, vec![], 0, None)?;
-		let c = storage::load(&d.path().join("storage-budget.json"))?;
+		configure(d.path(), &a, vec![], 0, None, StorageLimit::default())?;
+		let c = storage::load(&d.path().join(CONFIG_FILE))?;
 		assert_eq!(filesystem_report(d.path(), &c)?.1, 0);
 		fs::write(&source, [0])?;
 		assert!(filesystem_report(d.path(), &c).is_err());
@@ -646,12 +741,13 @@ mod tests {
 			vec![],
 			123,
 			Some(source.clone()),
+			StorageLimit::default(),
 		)?;
 		let first = std::thread::scope(|scope| -> Result<Vec<FilesystemSample>> {
 			let handles: Vec<_> = (0..6)
 				.map(|_| {
 					scope.spawn(|| -> Result<FilesystemSample> {
-						let config: Config = storage::load(&root.join("storage-budget.json"))?;
+						let config: Config = storage::load(&root.join(CONFIG_FILE))?;
 						shared_filesystem_report(root, &config)
 					})
 				})
@@ -662,7 +758,7 @@ mod tests {
 			assert_eq!(sample.completed_at, first[0].completed_at);
 			assert_eq!(sample.allocated_bytes, first[0].allocated_bytes);
 		}
-		let config: Config = storage::load(&root.join("storage-budget.json"))?;
+		let config: Config = storage::load(&root.join(CONFIG_FILE))?;
 		let cache = root.join("filesystem-budget-sample.json");
 		let mut old: FilesystemSample = storage::load(&cache)?;
 		old.completed_at = Utc::now() - chrono::Duration::seconds(31);
@@ -678,8 +774,9 @@ mod tests {
 			vec![],
 			456,
 			Some(source.clone()),
+			StorageLimit::default(),
 		)?;
-		let changed: Config = storage::load(&root.join("storage-budget.json"))?;
+		let changed: Config = storage::load(&root.join(CONFIG_FILE))?;
 		assert_ne!(
 			shared_filesystem_report(root, &changed)?.config_digest,
 			refreshed.config_digest
@@ -701,8 +798,15 @@ mod tests {
 		assert!(allocated_until(d.path(), &mut HashSet::new(), Some(Instant::now())).is_err());
 		let source = d.path().join("full.gz.part");
 		fs::write(&source, [0u8])?;
-		configure(d.path(), &anchor(4096), vec![], 0, Some(source))?;
-		let config: Config = storage::load(&d.path().join("storage-budget.json"))?;
+		configure(
+			d.path(),
+			&anchor(4096),
+			vec![],
+			0,
+			Some(source),
+			StorageLimit::default(),
+		)?;
+		let config: Config = storage::load(&d.path().join(CONFIG_FILE))?;
 		let _held_lock = storage::lock(d.path(), "filesystem-budget.lock")?;
 		assert!(
 			shared_filesystem_report_until(

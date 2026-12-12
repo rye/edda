@@ -5,11 +5,11 @@ streaming Spansh imports, and optional one-time archive catch-up. The operator
 owns process launches, migrations, credentials and restart decisions. No command
 starts the API. Use a dedicated writer connection URL via `DATABASE_URL`.
 
-The current projection is a **frozen axis-aligned box**, at most ±500 Ly on each
-axis around an explicitly supplied confirmed position. It is not a complete
-galaxy database, a sphere, or guaranteed complete coverage inside the box. Whole
-selected system objects, including station and body trees, reach the galaxy
-crate unchanged. The compressed baseline still traverses the full galaxy.
+The projection scope is immutable for a given root. Choose an inclusive
+axis-aligned box, at most ±500 Ly on each axis around a confirmed position, or
+an explicit galaxy-wide scope. Both traverse the full compressed baseline and
+pass whole selected system objects, including station and body trees, to the
+galaxy crate. Coverage in either form depends on published observations.
 
 ```sh
 cargo build -p edda-galaxy-sync
@@ -22,14 +22,54 @@ ROOT=.edda/galaxy-sync
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" migrate
 ```
 
+For galaxy-wide projection, use a separate initialized root and run
+`configure-scope --all` there to write `{"all":true}` to `scope.json`. The box
+form stores `center_ly` and `half_extent_ly`. The two forms are mutually
+exclusive. Galaxy-wide baseline imports select systems with a valid unsigned
+address, name, and finite three-dimensional coordinates.
+
 The parent/operator supplies the confirmed center; never commit private
 `scope.json`, commander evidence, credentials or downloaded artifacts. Scope
 configuration is immutable: repeating identical configuration is safe; a changed
 scope requires a different root and explicit replay/import. Existing database
 rows are not deleted by scope configuration. Use a separate database for a
 separate scope when strict exclusion of previous rows matters. Import checkpoint
-names and contents include the scope SHA256, so progress cannot resume under a
-moved center. Raw capture has no scope filter.
+names and contents include the scope SHA-256. Existing box files and hashes
+remain compatible. Galaxy-wide imports start their own checkpoints and use the
+existing per-system reconciliation when the database already contains box data.
+Raw capture has no scope filter. `status`, `preflight`, and `storage-report`
+report `scope_form` as `box`, `galaxy-wide`, or `null` before configuration.
+
+### Galaxy-wide capacity
+
+The estimated PostgreSQL footprint is **200–300 GB**. The decoded Spansh dump
+is about 620 GB, averaging about 3 KB per system. A roughly 995,000-system box
+import retained about 32 GB of raw system JSON in baseline chunks at a 6.4×
+compression ratio. That box averaged about 32 KB per system. Applying the
+observed compression ratio to the full dump estimates about 100 GB for baseline
+chunks. Per-system storage observed in the box projects to about 110 GB for
+system entity rows and their indexes and 35 GB for `baseline_system`. These
+figures extrapolate from a box import and exclude the retained dump and
+operational headroom.
+
+The operator decides whether to run a galaxy-wide import. Before starting,
+review the projected database and retained artifacts against the fixed
+[storage ceiling](#compressed-baseline-chunks-and-the-storage-ceiling). Measure
+free space and reserves on the source and PostgreSQL volumes and keep the disk
+watchdog and storage budget active.
+
+## Upgrade the baseline chunk index
+
+When upgrading to a build with migration 0046, stop the importer. Set
+`DATABASE_URL` to the writer database and run this command from the updated
+checkout.
+
+```sh
+cargo run --release -p edda-galaxy --example migrate-online
+```
+
+Restart the importer from the new build. It resumes from its checkpoint.
+Older importer binaries refuse to start once version 46 is recorded.
 
 ## Capture and project independently
 
@@ -66,12 +106,14 @@ Application data errors are copied durably into SQLite's `quarantine` table befo
 advancing, so one malformed record cannot permanently block later messages.
 
 `StarPos` controls live spatial selection when supplied. Otherwise the projector
-requires exactly one same-world stored system with exact name (and matching
-SystemAddress when present) and known in-box coordinates. It never fuzzy matches
-or creates globally unlocated systems. Commodity messages therefore become
+uses an exact same-world stored system name and a matching SystemAddress when
+present. Box mode requires one candidate with stored coordinates and selects
+it if those coordinates are in the box. Galaxy-wide mode requires a unique
+candidate with valid coordinates and admits supported, located EDDN traffic
+across the galaxy, so the store continues growing. Commodity messages can become
 projectable after a baseline or located Journal observation establishes their
-system. Missing/ambiguous positions are explicitly deferred; out-of-box records
-are ignored. Both remain in the raw queue until explicit cleanup. Replay after
+system. Missing or ambiguous locations are deferred and out-of-box records are
+ignored. Both remain in the raw queue until explicit cleanup. Replay after
 baseline to recover earlier deferred commodity observations. The galaxy crate
 reports unsupported schemas/events as ignored. Worker output includes sequence,
 schema and scope decision; `worker-state.json` records the latest checkpointed
@@ -438,16 +480,40 @@ relation directory: its heap, TOAST and indexes are counted from PostgreSQL.
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" storage-report
 ```
 
-The hard budget is fixed at **236,990,713,146 bytes**, including the margin. This
-was derived from twice the historical pinned 118,495,356,573-byte source; changing
-the source manifest does not change the ceiling. The importer and worker check
-at startup and at most every 30 seconds
-before their next database mutation. A failed check stops without advancing the
-next checkpoint/ack. The margin must cover growth between samples, concurrent
-capture, in-flight transactions and WAL. This is a periodic admission guard,
-not a PostgreSQL/filesystem quota guaranteeing zero transient overshoot.
+Each root defaults to a hard ceiling of **236,990,713,146 bytes**, including the
+margin. Existing `storage-budget.json` files without a ceiling setting continue
+to use that value. The historical ceiling was twice the 118,495,356,573-byte
+source pin. The configured ceiling is independent of the source size. Use
+`configure-budget --ceiling-bytes 400000000000` with the full pin and any retained
+paths to set a different ceiling on that root. Re-running `configure-budget`
+without either mode flag restores the default ceiling. The importer and worker audit
+accounted usage at startup and before database mutations at intervals of up to
+30 seconds. A failed check stops before advancing the next checkpoint or ack.
+The margin covers growth between samples, concurrent capture, in-flight
+transactions and WAL.
 
-`storage-report` lists ordinary tables in edda_galaxy, edda_galaxy_v1 and edda_market,
+For a dedicated volume, `--disk-floor-only` removes the overall byte ceiling.
+Supply an existing local database volume path and an explicit nonzero reserve.
+The root stores both values, and the importer and worker check free space on
+both volumes before each batch. For a 50 GiB reserve, run:
+
+```sh
+"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" --disk-reserve-bytes 53687091200 \
+  configure-budget --manifest "$FULL_MANIFEST" --disk-floor-only
+```
+
+Restart affected sync invocations after switching modes or changing the
+persisted disk floor. For roots bound to an allocation ledger, pass
+`galaxy-ledger --sync-root "$ROOT"` alongside the producer's existing inventory
+arguments. The binding still enforces ledger freshness, the market budget and
+its measured free-space requirements. Admission is cooperative and allows
+transient growth between checks.
+
+`preflight` and `storage-report` show the effective `budget_mode` and
+`hard_budget_bytes`. The ceiling is `null` in disk-floor-only mode. A disk-floor-only
+root without a ledger binding checks free space directly for its storage report.
+In ceiling mode, `storage-report` lists ordinary tables in edda_galaxy,
+edda_galaxy_v1 and edda_market,
 including rebuildable staging, with each table's `pg_relation_size` main
 fork, `pg_table_size` (including TOAST and its index and ancillary forks), and
 `pg_indexes_size`. Total is **table size plus indexes**; main size is shown for
@@ -581,7 +647,9 @@ python3 scripts/galaxy-bootstrap.py \
   --config /private/path/bootstrap-config.json
 ```
 
-The private immutable config supplies `database_url`, `database_volume`,
+The supervisor is for the approved 500 Ly box and its box-specific acceptance
+checks. Run galaxy-wide operations with the sync CLI. The private immutable
+supervisor config supplies `database_url`, `database_volume`,
 `download_pid`, `worker_pid`, `worker_command` (the exact expected command),
 `headers` (the external transfer response-header path), `archive_from`,
 `archive_until` (until-exclusive finalized UTC dates, at most 31 days),

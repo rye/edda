@@ -2,10 +2,73 @@
 //! migrations, SET ROLE or mutation. Membership is checked conservatively even
 //! where NOINHERIT/SET options would currently hide a capability.
 use anyhow::{Context, Result, ensure};
-use sqlx::{Connection, PgConnection, Row};
-use std::time::Duration;
+use sqlx::{
+	Connection, PgConnection, PgPool, Row,
+	postgres::{PgConnectOptions, PgPoolOptions},
+};
+use std::{future::Future, pin::Pin, time::Duration};
 
 pub const MAX_READER_ROLES: usize = 64;
+
+pub type AdditionalReaderAudit =
+	for<'a> fn(
+		&'a mut PgConnection,
+	) -> Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send + 'a>>;
+
+#[derive(Clone, Copy)]
+enum ReaderCheck {
+	Public(&'static str),
+	Additional(AdditionalReaderAudit),
+}
+
+impl ReaderCheck {
+	async fn verify(self, db: &mut PgConnection) -> Result<(), sqlx::Error> {
+		match self {
+			// READ ONLY does not constrain later SET ROLE capabilities.
+			Self::Public(error) => verify_public_reader(db)
+				.await
+				.map_err(|_| sqlx::Error::Protocol(error.into())),
+			Self::Additional(audit) => audit(db).await,
+		}
+	}
+}
+
+fn public_reader_checks(
+	audit_error: &'static str,
+	additional_audit: Option<AdditionalReaderAudit>,
+) -> [Option<ReaderCheck>; 2] {
+	[
+		Some(ReaderCheck::Public(audit_error)),
+		additional_audit.map(ReaderCheck::Additional),
+	]
+}
+
+/// Connect lazily with the public-reader limits and mandatory capability audit.
+/// An adapter may add a narrower audit after the shared check succeeds.
+pub fn public_reader_pool(
+	options: PgConnectOptions,
+	audit_error: &'static str,
+	additional_audit: Option<AdditionalReaderAudit>,
+) -> PgPool {
+	let options = options.options([
+		("default_transaction_read_only", "on"),
+		("statement_timeout", "5000"),
+		("search_path", "pg_catalog,public"),
+	]);
+	let checks = public_reader_checks(audit_error, additional_audit);
+	PgPoolOptions::new()
+		.max_connections(2)
+		.acquire_timeout(Duration::from_secs(3))
+		.after_connect(move |db, _| {
+			Box::pin(async move {
+				for check in checks.into_iter().flatten() {
+					check.verify(db).await?;
+				}
+				Ok(())
+			})
+		})
+		.connect_lazy_with(options)
+}
 
 /// Bounded startup audit of current/session identities and their complete
 /// transitive membership closure. Login attributes are deliberately permitted:
@@ -187,4 +250,25 @@ AND (a.privilege_type='ALTER SYSTEM' OR (a.privilege_type='SET' AND s.context IS
 	}
 	tx.commit().await?;
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn public_reader_after_connect_checks_always_start_with_public_audit() {
+		assert!(matches!(
+			public_reader_checks("catalog audit refused", None),
+			[Some(ReaderCheck::Public("catalog audit refused")), None]
+		));
+		let additional: AdditionalReaderAudit = |_| Box::pin(async { Ok(()) });
+		assert!(matches!(
+			public_reader_checks("galaxy audit refused", Some(additional)),
+			[
+				Some(ReaderCheck::Public("galaxy audit refused")),
+				Some(ReaderCheck::Additional(_))
+			]
+		));
+	}
 }

@@ -26,12 +26,26 @@ async fn galaxy_pool_connection_options_preserve_defaults_and_accept_remote_endp
 	assert_eq!(port_only.connect_options().get_host(), baseline.get_host());
 	assert_eq!(port_only.connect_options().get_port(), 6543);
 
-	let remote = reader_pool(config(Some("2001:db8::1"), Some(6543)))?.unwrap();
-	let remote = remote.connect_options();
-	assert_eq!(remote.get_host(), "2001:db8::1");
-	assert_eq!(remote.get_port(), 6543);
-	assert_eq!(remote.get_database(), Some("galaxy warehouse"));
-	assert_eq!(remote.get_username(), "reader@fixture");
+	for allow_privileged_login in [false, true] {
+		let remote = reader_pool(PoolConfig {
+			allow_privileged_login,
+			..config(Some("2001:db8::1"), Some(6543))
+		})?
+		.unwrap();
+		let remote = remote.connect_options();
+		assert_eq!(remote.get_host(), "2001:db8::1");
+		assert_eq!(remote.get_port(), 6543);
+		assert_eq!(remote.get_database(), Some("galaxy warehouse"));
+		assert_eq!(remote.get_username(), "reader@fixture");
+	}
+	assert!(
+		reader_pool(PoolConfig {
+			allow_privileged_login: true,
+			ledger: Some("fixture-market-ledger.json".into()),
+			..config(None, None)
+		})
+		.is_err()
+	);
 
 	for host in ["", "/tmp", "db.example.invalid?password=fixture"] {
 		assert!(reader_pool(config(Some(host), None)).is_err());
@@ -41,7 +55,7 @@ async fn galaxy_pool_connection_options_preserve_defaults_and_accept_remote_endp
 }
 
 #[tokio::test]
-#[ignore = "explicit disposable PostgreSQL owner-login fixture; uses the existing service only"]
+#[ignore = "explicit disposable PostgreSQL owner-login fixture; run with verify-postgres"]
 async fn galaxy_pool_owner_login_requires_opt_in_and_rejects_writes() -> anyhow::Result<()> {
 	let database = edda_test_support::TestDatabase::create().await?;
 	let mut owner = database.connect().await?;
@@ -72,13 +86,24 @@ async fn galaxy_pool_owner_login_requires_opt_in_and_rejects_writes() -> anyhow:
 
 	let privileged = reader_pool(config(true))?.unwrap();
 	let mut reader = privileged.acquire().await?;
-	let settings: (String, String, String) = sqlx::query_as(
+	let settings: (String, String, String, String, String, String) = sqlx::query_as(
 		"SELECT current_user::text, current_setting('default_transaction_read_only'),
-		current_setting('statement_timeout')",
+		current_setting('statement_timeout'), current_setting('edda.galaxy_layout'),
+		current_setting('work_mem'), current_setting('search_path')",
 	)
 	.fetch_one(&mut *reader)
 	.await?;
-	assert_eq!(settings, (login, "on".into(), "5s".into()));
+	assert_eq!(
+		settings,
+		(
+			login,
+			"on".into(),
+			"5s".into(),
+			"legacy".into(),
+			"4MB".into(),
+			"pg_catalog,public".into(),
+		)
+	);
 	let id: i32 = sqlx::query_scalar("SELECT id FROM public.owner_fixture")
 		.fetch_one(&mut *reader)
 		.await?;

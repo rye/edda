@@ -49,9 +49,15 @@ while live_pid "$RUN_ROOT/import.pid" edda-galaxy-sync; do
 		PGCONNECT_TIMEOUT=10 PGOPTIONS="${PGOPTIONS:+$PGOPTIONS }-c statement_timeout=15000" \
 			"$PSQL" -w "$DATABASE_URL" -XAtq -c 'select pg_database_size(current_database())' > "$probe_file" 2>/dev/null &
 		active=$!
+		# The libpq timeouts bound connecting and the statement, not a stalled
+		# backend or socket; never let the probe block the next disk check.
+		(sleep "${PROBE_TIMEOUT_SECONDS:-30}"; kill "$active" 2>/dev/null) &
+		probe_killer=$!
 		if wait "$active"; then
 			db=$(cat "$probe_file") || db=
 		fi
+		kill "$probe_killer" 2>/dev/null || :
+		wait "$probe_killer" 2>/dev/null || :
 		active=
 	fi
 	checkpoint=$(cat "$ROOT"/imports/*.json 2>/dev/null) || :

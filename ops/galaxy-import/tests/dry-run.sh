@@ -66,7 +66,8 @@ STUB
 cat > "$tmp/stubs/df" <<'STUB'
 #!/bin/sh
 echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
-echo "fixture 100 20 ${AVAILABLE:-80} 20% /"
+available=${AVAILABLE:-$(cat "$RUN_ROOT/available" 2>/dev/null || echo 80)}
+echo "fixture 100 20 $available 20% /"
 STUB
 cat > "$tmp/stubs/git" <<'STUB'
 #!/bin/sh
@@ -270,6 +271,30 @@ children=
 [ ! -e "$RUN_ROOT/probed" ]
 rm "$RUN_ROOT/import.pid"
 rmdir "$RUN_ROOT/watchdog.log"
+
+# A hung telemetry probe must not block the next disk-floor check.
+HOLD_IMPORT=1 "$RUN_ROOT/bin/edda-galaxy-sync" import &
+importer=$!
+printf '%s\n' "$importer" > "$RUN_ROOT/import.pid"
+rm -f "$RUN_ROOT/probed" "$RUN_ROOT/available"
+HANG_PROBE=1 PROBE_TIMEOUT_SECONDS=1 WATCHDOG_INTERVAL_SECONDS=1 "$SCRIPTS/watchdog.sh" &
+watchdog=$!
+(sleep 20; kill -KILL "$importer") 2>/dev/null &
+guard=$!
+children="$importer $watchdog $guard"
+await_file "$RUN_ROOT/probed"
+echo 1 > "$RUN_ROOT/available"
+rc=0
+wait "$importer" || rc=$?
+wait "$watchdog" || :
+kill "$guard" 2>/dev/null || :
+wait "$guard" 2>/dev/null || :
+children=
+rm -f "$RUN_ROOT/available" "$RUN_ROOT/import.pid"
+if [ "$rc" -ne 143 ]; then
+	echo "Hung probe blocked the disk floor (importer exit $rc)" >&2
+	exit 1
+fi
 
 : > "$CALLS"
 if COMMIT=aaaaaaaaaaaaaaaa FAIL_BUILD=1 "$SCRIPTS/deploy.sh"; then

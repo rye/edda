@@ -11,16 +11,26 @@ use std::{
 };
 
 const RECORDS: u64 = 100;
-const INTERVAL: Duration = Duration::from_secs(1);
+pub(crate) const INTERVAL: Duration = Duration::from_secs(1);
 
 pub struct Cadence {
 	pending: u64,
+	limit: Option<u64>,
+	interval: Duration,
 	published_at: Instant,
 }
 impl Cadence {
 	pub fn new() -> Self {
+		Self::with_limit(Some(RECORDS), INTERVAL)
+	}
+	pub fn time_only(interval: Duration) -> Self {
+		Self::with_limit(None, interval)
+	}
+	fn with_limit(limit: Option<u64>, interval: Duration) -> Self {
 		Self {
 			pending: 0,
+			limit,
+			interval,
 			published_at: Instant::now(),
 		}
 	}
@@ -28,7 +38,21 @@ impl Cadence {
 		self.pending += 1;
 	}
 	pub fn due(&self) -> bool {
-		self.pending > 0 && (self.pending >= RECORDS || self.published_at.elapsed() >= INTERVAL)
+		self.remaining()
+			.is_some_and(|remaining| remaining.is_zero())
+	}
+	pub fn remaining(&self) -> Option<Duration> {
+		self.remaining_at(Instant::now())
+	}
+	fn remaining_at(&self, now: Instant) -> Option<Duration> {
+		(self.pending > 0).then(|| {
+			if self.limit.is_some_and(|limit| self.pending >= limit) {
+				Duration::ZERO
+			} else {
+				self.interval
+					.saturating_sub(now.saturating_duration_since(self.published_at))
+			}
+		})
 	}
 	pub fn published(&mut self) {
 		self.pending = 0;
@@ -101,6 +125,27 @@ impl Worker {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn time_only_cadence_waits_a_full_interval_after_each_publication() {
+		let mut cadence = Cadence::time_only(INTERVAL);
+		for _ in 0..2 {
+			let started = cadence.published_at;
+			for _ in 0..320 {
+				cadence.completed();
+				assert_eq!(
+					cadence.remaining_at(started + INTERVAL - Duration::from_millis(1)),
+					Some(Duration::from_millis(1))
+				);
+			}
+			assert_eq!(
+				cadence.remaining_at(started + INTERVAL),
+				Some(Duration::ZERO)
+			);
+			cadence.published();
+			assert_eq!(cadence.remaining(), None);
+		}
+	}
 
 	#[test]
 	fn crash_replays_only_the_unpublished_contiguous_suffix() -> Result<()> {

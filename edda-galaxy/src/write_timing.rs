@@ -85,13 +85,17 @@ pub fn record<T, E>(
 	result: &Result<T, E>,
 	rows: impl FnOnce(&T) -> u64,
 ) {
+	record_elapsed(
+		phase,
+		start.elapsed(),
+		result.as_ref().map_or(0, rows),
+		result.is_err(),
+	);
+}
+
+pub fn record_elapsed(phase: Phase, elapsed: Duration, rows: u64, error: bool) {
 	let _ = OBSERVER.try_with(|observer| {
-		observer.borrow_mut()(Some((
-			phase,
-			start.elapsed(),
-			result.as_ref().map_or(0, rows),
-			result.is_err(),
-		)));
+		observer.borrow_mut()(Some((phase, elapsed, rows, error)));
 	});
 }
 

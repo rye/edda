@@ -201,6 +201,27 @@ pub async fn eddn_decision(db: &mut sqlx::PgConnection, s: &Scope, v: &Value) ->
 	.await?;
 	Ok(s.decide_stored(&rows))
 }
+/// Each call opens a fresh transaction. Canonical evidence dedupes replay.
+pub async fn write_eddn(
+	db: &mut sqlx::PgConnection,
+	value: &Value,
+	source: &str,
+) -> Result<edda_galaxy::IngestReport> {
+	let mut retries = 0;
+	loop {
+		match edda_galaxy::ingest_eddn(db, value, source).await {
+			Ok(report) => return Ok(report),
+			Err(error) => {
+				let Some(delay) = crate::db_retry::backoff(&error, retries) else {
+					return Err(error);
+				};
+				tokio::time::sleep(delay).await;
+				retries += 1;
+			}
+		}
+	}
+}
+
 pub async fn ingest(
 	db: &mut sqlx::PgConnection,
 	s: &Scope,
@@ -229,7 +250,7 @@ pub async fn ingest(
 	}
 	match eddn_decision(db, s, v).await? {
 		Decision::Selected => {
-			Ok(json!({"scope":"selected","report":edda_galaxy::ingest_eddn(db,v,source).await?}))
+			Ok(json!({"scope":"selected","report":write_eddn(db,v,source).await?}))
 		}
 		Decision::Outside => {
 			Ok(json!({"scope":"outside","classification":"ignored_outside_scope"}))

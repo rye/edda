@@ -127,7 +127,8 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
    OR ($2 AND pg_catalog.has_any_column_privilege(s.role_name,c.oid,'SELECT') AND NOT(
     n.nspname='edda_galaxy_v1' OR (n.nspname='edda_galaxy' AND c.relname='migration') OR
     (n.nspname='edda_market' AND c.relname IN('current','retained_history','head','position','identity','access','station_context','control'))))
-   OR (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander')
+   OR ((n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander')
+        OR (n.nspname='edda_catalog' AND c.relname='source_sphere'))
        AND pg_catalog.has_any_column_privilege(s.role_name,c.oid,'SELECT')))
  WHEN c.relkind='S' THEN (pg_catalog.has_sequence_privilege(s.role_name,c.oid,'USAGE,UPDATE')
    OR (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander')

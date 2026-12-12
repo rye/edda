@@ -27,10 +27,9 @@ cargo run -p edda-catalog-cli -- --database edda-dev search \
   --radius-ly 150 --material polonium --explain
 ```
 
-`migrate` applies catalog-owned checksummed migrations 0001, 0003–0007 and 0011,
-ingestion-owned 0008/0009 and cache-owned 0010; 0002 belongs to the separate private journal
-projection. Reapplying the same
-version is safe, while source drift fails. `load` verifies extract metadata,
+`migrate` applies catalog-owned checksummed migrations, including 0042 for regional coverage, as well as the ingestion and
+cache migrations. Migration 0002 belongs to the separate private journal
+projection. Reapplying the same version is safe, while source drift fails. `load` verifies extract metadata,
 line bounds, output SHA-256 and counts in one transaction. Repeated loads of
 the same source/output are idempotent. Failed validation rolls back. The loader
 is sample-scale, not a COPY/bulk-throughput implementation.
@@ -68,7 +67,7 @@ import rollback. It does not write to edda-dev.
 
 For an existing system/game-body key, a missing body ID64 can be filled and a known ID64 is preserved when a later record omits it. Contradictory known body ID64 values reject the entire artifact transaction instead of attaching new observations to the wrong identity.
 
-All sample artifacts report partial coverage. Query results describe cataloged planetary composition, not guaranteed harvesting yield or confirmed farming sites. Coverage counts describe the sample catalog, not completeness inside the requested sphere. No automatic source hydration, eviction controller or full-region completeness calculation is implemented.
+All sample artifacts report partial coverage. Query results describe cataloged planetary composition, not guaranteed harvesting yield or confirmed farming sites. The sample search reports point coverage. The operator library provides the separate regional proof.
 
 ## Exact identity and public read ports
 
@@ -114,6 +113,16 @@ declared fields from that source/system were processed and retained. It does not
 establish complete regional or game coverage. Body scan time never substitutes
 for coordinate observation time. Unknown input body lists are unhydrated;
 missing attributes/parents/materials remain partial.
+
+Migration 0042 gives the operator library a sphere proof for first-time owner
+imports of fully scanned Spansh sphere extracts with both projection families,
+no unlocated systems and no quarantine. The check requires one containing
+source and complete active coverage for the requested tier across its full
+selected membership. Overlapping sources cannot be combined, and eviction or
+projection supersession can invalidate a proof. Older, scoped, leased and EDSM
+pair imports provide no sphere evidence. The statement applies to the supplied
+snapshot and tier at the returned catalog generation. Source geometry stays
+operator-only.
 
 ```sh
 cargo run --quiet -p edda-catalog-cli -- --database edda-dev coverage \

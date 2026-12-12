@@ -1,5 +1,5 @@
 use crate::storage::{atomic, load, lock, sync_dir};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Client, header};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -299,7 +299,11 @@ fn check_receipt(path: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtif
 	if !force && stamp.identity.is_some() && verified.try_exists()? {
 		let receipt: Receipt = load(&verified)?;
 		if receipt.sha256 == expected && receipt.stamp == stamp {
-			return Ok(VerifiedArtifact { file, expected });
+			return Ok(VerifiedArtifact {
+				file,
+				expected,
+				receipt: Some(verified),
+			});
 		}
 	}
 	// Old receipts and metadata changes require a full check against the original digest.
@@ -315,7 +319,11 @@ fn check_receipt(path: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtif
 			stamp,
 		},
 	)?;
-	Ok(VerifiedArtifact { file, expected })
+	Ok(VerifiedArtifact {
+		file,
+		expected,
+		receipt: Some(verified),
+	})
 }
 
 pub fn verified(root: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtifact> {
@@ -326,6 +334,8 @@ pub fn verified(root: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtifa
 pub struct VerifiedArtifact {
 	file: File,
 	expected: String,
+	/// The metadata receipt that let this open skip hashing, if any.
+	receipt: Option<PathBuf>,
 }
 
 impl VerifiedArtifact {
@@ -334,13 +344,18 @@ impl VerifiedArtifact {
 		let mut file = File::open(path)?;
 		let size = file.metadata()?.len();
 		let (expected, _) = hash_file(&mut file, size)?;
-		Ok(Self { file, expected })
+		Ok(Self {
+			file,
+			expected,
+			receipt: None,
+		})
 	}
 
 	pub fn reader(&self) -> Result<ArtifactReader> {
 		Ok(ArtifactReader {
 			file: self.file.try_clone()?,
 			expected: self.expected.clone(),
+			receipt: self.receipt.clone(),
 			digest: Sha256::new(),
 		})
 	}
@@ -349,6 +364,7 @@ impl VerifiedArtifact {
 pub struct ArtifactReader {
 	file: File,
 	expected: String,
+	receipt: Option<PathBuf>,
 	digest: Sha256,
 }
 
@@ -357,11 +373,28 @@ impl ArtifactReader {
 		// A decoder can finish without asking its reader for physical EOF.
 		io::copy(&mut self.file, &mut self.digest)?;
 		let actual = format!("{:x}", self.digest.finalize());
-		ensure!(
-			actual == self.expected,
-			"artifact integrity failure at EOF: SHA256 mismatch"
-		);
-		Ok(())
+		if actual == self.expected {
+			return Ok(());
+		}
+		// Drop the metadata receipt so the next open hashes the file and refuses it
+		// before importing, even if size, inode and timestamps are unchanged.
+		if let Some(receipt) = &self.receipt {
+			match fs::remove_file(receipt) {
+				Ok(()) => {}
+				Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+				Err(e) => {
+					return Err(anyhow::Error::new(e).context(format!(
+						"artifact integrity failure at EOF: SHA256 mismatch; \
+						 could not remove {}",
+						receipt.display()
+					)));
+				}
+			}
+		}
+		bail!(
+			"artifact integrity failure at EOF: SHA256 mismatch; run `verify --manifest` \
+			 before importing again"
+		)
 	}
 }
 
@@ -498,6 +531,26 @@ mod tests {
 			FileStamp::read(&file.metadata()?, a.bytes)?,
 		)?;
 		verified(root.path(), &a, false)?;
+		Ok(())
+	}
+
+	#[test]
+	fn eof_mismatch_revokes_metadata_receipt() -> Result<()> {
+		let (root, a, path) = legacy_fixture()?;
+		// A receipt whose digest the unchanged bytes cannot match stands in for
+		// corruption that leaves size, inode and timestamps intact.
+		let file = File::open(&path)?;
+		atomic(&path.with_extension("complete.json"), &"0".repeat(64))?;
+		publish_receipt(
+			&path,
+			"0".repeat(64),
+			FileStamp::read(&file.metadata()?, a.bytes)?,
+		)?;
+		let mut reader = verified(root.path(), &a, false)?.reader()?;
+		io::copy(&mut reader, &mut io::sink())?;
+		assert!(reader.finish().is_err());
+		assert!(!path.with_extension("verified.json").exists());
+		assert!(verified(root.path(), &a, false).is_err());
 		Ok(())
 	}
 

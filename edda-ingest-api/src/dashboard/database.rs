@@ -143,7 +143,7 @@ async fn read_snapshot(pool: &PgPool) -> anyhow::Result<Value> {
 }
 
 const TABLES: &[&str] = &["entity", "evidence", "baseline_chunk", "baseline_system"];
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Action {
 	Analyze,
@@ -153,7 +153,7 @@ enum Action {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Operation {
+struct MaintenanceRequest {
 	action: Action,
 	#[serde(default)]
 	table: Option<String>,
@@ -165,16 +165,91 @@ struct Operation {
 fn batch_limit() -> i64 {
 	1000
 }
-impl Operation {
-	fn valid(&self) -> bool {
-		match self.action {
-			Action::Analyze | Action::Vacuum => {
-				self.table.as_deref().is_some_and(|t| TABLES.contains(&t))
-			}
-			Action::PurgeEvidence => self.table.is_none() && (1..=10000).contains(&self.limit),
-			Action::CompactBaseline => self.table.is_none() && (1..=5).contains(&self.limit),
+#[derive(Debug, PartialEq, Eq)]
+struct MaintenanceTable(&'static str);
+
+impl MaintenanceTable {
+	fn new(name: &str) -> Option<Self> {
+		TABLES
+			.iter()
+			.copied()
+			.find(|&table| table == name)
+			.map(Self)
+	}
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct BatchLimit<const MAX: i64>(i64);
+
+impl<const MAX: i64> BatchLimit<MAX> {
+	fn new(limit: i64) -> Option<Self> {
+		(1..=MAX).contains(&limit).then_some(Self(limit))
+	}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TableCommand {
+	Analyze,
+	Vacuum,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Operation {
+	Table(TableCommand, MaintenanceTable),
+	PurgeEvidence(BatchLimit<10_000>),
+	CompactBaseline(BatchLimit<5>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+	Preview,
+	Apply,
+}
+
+impl Mode {
+	fn dry_run(self) -> bool {
+		matches!(self, Self::Preview)
+	}
+
+	fn status(self) -> &'static str {
+		match self {
+			Self::Preview => "preview",
+			Self::Apply => "completed",
 		}
 	}
+}
+
+#[derive(Debug)]
+struct InvalidMaintenanceOperation;
+
+fn decode_operation(body: &[u8]) -> Result<(Operation, Mode), InvalidMaintenanceOperation> {
+	let request: MaintenanceRequest =
+		serde_json::from_slice(body).map_err(|_| InvalidMaintenanceOperation)?;
+	// Table operations have always accepted and ignored any signed integer limit.
+	let table = || {
+		request
+			.table
+			.as_deref()
+			.and_then(MaintenanceTable::new)
+			.ok_or(InvalidMaintenanceOperation)
+	};
+	let operation = match request.action {
+		Action::Analyze => Operation::Table(TableCommand::Analyze, table()?),
+		Action::Vacuum => Operation::Table(TableCommand::Vacuum, table()?),
+		Action::PurgeEvidence if request.table.is_none() => Operation::PurgeEvidence(
+			BatchLimit::new(request.limit).ok_or(InvalidMaintenanceOperation)?,
+		),
+		Action::CompactBaseline if request.table.is_none() => Operation::CompactBaseline(
+			BatchLimit::new(request.limit).ok_or(InvalidMaintenanceOperation)?,
+		),
+		_ => return Err(InvalidMaintenanceOperation),
+	};
+	let mode = if request.apply {
+		Mode::Apply
+	} else {
+		Mode::Preview
+	};
+	Ok((operation, mode))
 }
 
 async fn maintenance(
@@ -193,9 +268,9 @@ async fn maintenance(
 	}) {
 		return secured(StatusCode::UNSUPPORTED_MEDIA_TYPE);
 	}
-	let operation = match serde_json::from_slice::<Operation>(&body) {
-		Ok(op) if op.valid() => op,
-		_ => {
+	let (operation, mode) = match decode_operation(&body) {
+		Ok(decoded) => decoded,
+		Err(InvalidMaintenanceOperation) => {
 			return secured((
 				StatusCode::BAD_REQUEST,
 				Json(json!({"error":"invalid_maintenance_operation"})),
@@ -211,7 +286,12 @@ async fn maintenance(
 			Json(json!({"error":"maintenance_busy"})),
 		));
 	};
-	match tokio::time::timeout(Duration::from_secs(35), run_operation(pool, operation)).await {
+	match tokio::time::timeout(
+		Duration::from_secs(35),
+		run_operation(pool, operation, mode),
+	)
+	.await
+	{
 		Ok(Ok(result)) => {
 			*state.cached.lock().await = None;
 			secured(Json(result))
@@ -220,57 +300,56 @@ async fn maintenance(
 	}
 }
 
-async fn run_operation(pool: &PgPool, operation: Operation) -> anyhow::Result<Value> {
-	anyhow::ensure!(operation.valid(), "invalid maintenance operation");
+fn table_maintenance(
+	command: TableCommand,
+	table: MaintenanceTable,
+	mode: Mode,
+) -> (Option<String>, Value) {
+	let command = match command {
+		TableCommand::Analyze => "ANALYZE",
+		TableCommand::Vacuum => "VACUUM (ANALYZE)",
+	};
+	let table = table.0;
+	let sql = match mode {
+		Mode::Preview => None,
+		Mode::Apply => Some(format!("{command} edda_galaxy.\"{table}\"")),
+	};
+	let result = json!({"status":mode.status(),"operation":command,"table":table,"applied":!mode.dry_run(),"effect":"ANALYZE refreshes planner statistics. Ordinary VACUUM makes dead space reusable; it does not shrink the database file. No VACUUM FULL or service restart is performed."});
+	(sql, result)
+}
+
+async fn run_operation(pool: &PgPool, operation: Operation, mode: Mode) -> anyhow::Result<Value> {
 	let mut db = pool.acquire().await?;
-	match operation.action {
-		Action::Analyze | Action::Vacuum => {
-			let table = operation.table.unwrap();
-			let command = if matches!(operation.action, Action::Vacuum) {
-				"VACUUM (ANALYZE)"
-			} else {
-				"ANALYZE"
-			};
-			if operation.apply {
-				sqlx::query(&format!("{command} edda_galaxy.\"{table}\""))
-					.execute(&mut *db)
-					.await?;
+	match operation {
+		Operation::Table(command, table) => {
+			let (sql, result) = table_maintenance(command, table, mode);
+			if let Some(sql) = sql {
+				sqlx::query(&sql).execute(&mut *db).await?;
 			}
-			Ok(
-				json!({"status":if operation.apply{"completed"}else{"preview"},"operation":command,"table":table,"applied":operation.apply,"effect":"ANALYZE refreshes planner statistics. Ordinary VACUUM makes dead space reusable; it does not shrink the database file. No VACUUM FULL or service restart is performed."}),
-			)
+			Ok(result)
 		}
-		Action::PurgeEvidence => {
+		Operation::PurgeEvidence(limit) => {
 			let before = chrono::DateTime::from_timestamp(crate::now() as i64 - 30 * 86400, 0)
 				.unwrap()
 				.to_rfc3339();
 			let mut result =
-				edda_galaxy::purge_evidence(&mut db, &before, operation.limit, !operation.apply)
-					.await?;
-			result["status"] = json!(if operation.apply {
-				"completed"
-			} else {
-				"preview"
-			});
+				edda_galaxy::purge_evidence(&mut db, &before, limit.0, mode.dry_run()).await?;
+			result["status"] = json!(mode.status());
 			result["effect"] = json!(
 				"Only evidence with zero references older than 30 days. Current entity winners and private journals are preserved. Vacuum afterward to reuse dead space."
 			);
 			Ok(result)
 		}
-		Action::CompactBaseline => {
+		Operation::CompactBaseline(limit) => {
 			let unused: i64 = sqlx::query_scalar(
 				"SELECT count(*) FROM (SELECT 1 FROM edda_galaxy.baseline_chunk WHERE refs=0 LIMIT $1) c",
 			)
-			.bind(operation.limit)
+			.bind(limit.0)
 			.fetch_one(&mut *db)
 			.await?;
 			let mut result =
-				edda_galaxy::compact_baseline(&mut db, operation.limit, !operation.apply).await?;
-			result["status"] = json!(if operation.apply {
-				"completed"
-			} else {
-				"preview"
-			});
+				edda_galaxy::compact_baseline(&mut db, limit.0, mode.dry_run()).await?;
+			result["status"] = json!(mode.status());
 			result["eligible_unreferenced"] = json!(unused);
 			result["effect"] = json!(
 				"Repack partially referenced compressed chunks and delete unreferenced chunks. Current baseline system references are preserved. Bounded to 5 chunks; may temporarily require extra memory and disk space."

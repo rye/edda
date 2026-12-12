@@ -56,6 +56,19 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+	/// Split one Spansh gzip publication into a durable shard queue.
+	Split {
+		/// Local gzip path or HTTPS URL.
+		input: String,
+		#[arg(long, requires = "input")]
+		etag: Option<String>,
+		#[arg(long, value_parser = ["full", "1month", "7days", "1day"])]
+		tier: String,
+		#[arg(long)]
+		output: PathBuf,
+		#[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=4))]
+		compression_threads: u32,
+	},
 	Init,
 	Migrate,
 	/// Aggregate the retained galaxy store and publish one coverage snapshot.
@@ -733,6 +746,32 @@ fn select(list: &[Artifact], covered: Option<chrono::DateTime<chrono::Utc>>) -> 
 #[tokio::main]
 async fn main() -> Result<()> {
 	let c = Cli::parse();
+	if let Command::Split {
+		input,
+		etag,
+		tier,
+		output,
+		compression_threads,
+	} = c.command
+	{
+		use edda_galaxy_sync::split::{Input, split};
+		let policy = edda_config::galaxy_shard_policy(Path::new("."), &tier)?;
+		let input = if input.contains("://") {
+			Input::Https {
+				url: input.parse()?,
+				etag: etag.context("HTTPS input requires --etag")?,
+			}
+		} else {
+			ensure!(etag.is_none(), "--etag requires an HTTPS URL");
+			Input::Local(input.into())
+		};
+		let manifest = tokio::task::spawn_blocking(move || {
+			split(&input, &output, &tier, policy, compression_threads)
+		})
+		.await??;
+		println!("published {} shards", manifest.shards.len());
+		return Ok(());
+	}
 	let coverage_detail = c.coverage_detail.as_deref().map(|values| {
 		let [x, z, half_extent_ly] =
 			<[f64; 3]>::try_from(values).expect("clap requires three values");
@@ -780,7 +819,7 @@ async fn main() -> Result<()> {
 	}
 	ensure!(spool::exists(&c.root), "run init first");
 	match c.command {
-		Command::Init | Command::CoverageSnapshot { .. } => {}
+		Command::Init | Command::CoverageSnapshot { .. } | Command::Split { .. } => {}
 		Command::BindLedger { ledger } => budget::bind_ledger(&c.root, &ledger)?,
 		Command::ConfigureBudget {
 			manifest,

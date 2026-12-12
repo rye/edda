@@ -209,7 +209,7 @@ function sleep(ms, signal) {
 	});
 }
 async function request(path, session, options = {}, signal = session.controller.signal) {
-	const response = await fetch(path, { ...options, headers: { ...options.headers, ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}) }, signal, cache: "no-store", credentials: "omit", redirect: "error" });
+	const response = await fetchDashboard(path, { ...options, headers: { ...options.headers, ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}) }, signal, cache: "no-store", credentials: "omit", redirect: "error" });
 	if (state.session !== session || signal.aborted) throw new DOMException("Session closed", "AbortError");
 	if (response.status === 401 || response.status === 403) {
 		rememberToken(null);
@@ -360,10 +360,15 @@ $("connection-form").addEventListener("submit", event => {
 });
 $("forget-reader").addEventListener("click",()=>{rememberToken(null);disconnect();tell("Saved reader token removed from this device.");});
 async function initializeAccess() {
+	if (state.session) return;
+	const response = await fetchDashboard("/dashboard/session", { cache: "no-store", credentials: "omit", redirect: "error" }).catch(() => {
+		// Retry bootstrap when the app opens from cache before the API is back.
+		setTimeout(initializeAccess, 5000);
+	});
+	if (!response?.ok) return;
 	try {
-		const response = await fetch("/dashboard/session",{cache:"no-store",credentials:"omit",redirect:"error"});
-		if (!response.ok) return;
 		const config = await response.json();
+		if (state.session) return;
 		state.trustedDevices = config.trusted_devices === true;
 		if (state.trustedDevices) {
 			rememberToken(null);

@@ -597,7 +597,7 @@ async fn import(
 		spansh_chain::record(root, a, &progress, bootstrap_month)?;
 	}
 	let handle = tokio::runtime::Handle::current();
-	let artifact = a.clone();
+	let coverage_source = a.clone();
 	let identity = a.id();
 	let kind = a.kind.clone();
 	let encoding = a.encoding.clone();
@@ -640,7 +640,7 @@ async fn import(
 				scope: &scope,
 				stop: &stop,
 				artifact: &identity,
-				coverage_artifact: Some((&artifact, bootstrap_month)),
+				coverage_artifact: Some((&coverage_source, bootstrap_month)),
 				checkpoint: &progress_path,
 				guard: &guard,
 				limit: &limit,

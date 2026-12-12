@@ -4,7 +4,7 @@ use axum::{
 	body::{Body, to_bytes},
 	http::Request,
 };
-use sqlx::{PgConnection, postgres::PgPoolOptions};
+use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 
 const READER: &str = "Bearer synthetic-reader-audience-token";
@@ -128,31 +128,6 @@ async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Re
 	Ok(())
 }
 
-async fn migration_mirror(db: &mut PgConnection) -> sqlx::Result<()> {
-	// mirror of the galaxy-import-progress migration; replace with edda_galaxy::migrate after it merges
-	sqlx::raw_sql(
-		r#"
-		CREATE SCHEMA edda_galaxy;
-		CREATE TABLE edda_galaxy.import_progress(
-			root text, scope_hash text, observed_at timestamptz, source text,
-			ordinal bigint, selected bigint, outside bigint, deferred bigint, complete boolean,
-			skipped_future_patches bigint, source_position bigint, source_total bigint,
-			root_free_bytes bigint, root_total_bytes bigint, database_volume_free_bytes bigint,
-			database_volume_total_bytes bigint, database_bytes bigint,
-			PRIMARY KEY (root, scope_hash, source, observed_at)
-		);
-		CREATE TABLE edda_galaxy.coverage_snapshot(
-			id bigserial PRIMARY KEY, kind text CHECK (kind IN ('import','store')),
-			root text, scope_hash text, source text, ordinal bigint, observed_at timestamptz,
-			complete boolean, data jsonb
-		);
-		"#,
-	)
-	.execute(db)
-	.await?;
-	Ok(())
-}
-
 async fn read_feed(router: &Router, name: &str) -> anyhow::Result<Value> {
 	let response = router
 		.clone()
@@ -192,7 +167,7 @@ async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()
 		"migration_required"
 	);
 
-	migration_mirror(&mut db).await?;
+	edda_galaxy::migrate(&mut db).await?;
 	let empty = new_router();
 	let progress = read_feed(&empty, "imports").await?;
 	assert_eq!(progress["status"], "available");

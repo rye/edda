@@ -13,8 +13,7 @@ Optional direct TLS, corrected-parser authority upgrade and bounded complete-rec
 Spansh quarantine are implemented slices; they do not establish deployment or
 full-source scale. The [acceptance matrix](../../docs/CORE-ACCEPTANCE.md) owns current
 acceptance status; [crate boundaries](../../docs/CRATE-BOUNDARIES.md) records the
-application/module ownership and [session handoff](../../docs/SESSION-HANDOFF.md)
-records operational context.
+application/module ownership.
 
 ## Product and scope
 

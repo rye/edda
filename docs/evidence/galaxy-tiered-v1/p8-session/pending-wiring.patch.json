@@ -1,4 +1,0 @@
-{
-  "raw_utf8": "diff --git a/crates/edda-galaxy/src/tiered/mod.rs b/crates/edda-galaxy/src/tiered/mod.rs\nindex c3dfb61..96de8a3 100644\n--- a/crates/edda-galaxy/src/tiered/mod.rs\n+++ b/crates/edda-galaxy/src/tiered/mod.rs\n@@ -54,3 +54,6 @@ mod legacy_adapter;\n \n #[cfg(test)]\n mod legacy_conversion;\n+\n+#[cfg(test)]\n+mod legacy_conversion_session;\n",
-  "raw_sha256": "e1875c61c2691c016a143ec924dbc2f5990dc8a1edccc749c957f95850c94ac5"
-}

@@ -84,10 +84,9 @@ and parser recognition answer different questions.
 
 ## Tiered V1 implementation and activation boundary
 
-The local `docs/GALAXY-TIERED-V1.md` acceptance table and
 `edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md}` govern this
-implementation. Source consolidation does not execute its migrations or activate
-tiered reads. Continue implementation in the main checkout.
+implementation. Building it does not execute its migrations or activate tiered
+reads.
 
 The recorded direction separates a dump-wide permanent world/address/name/XYZ
 directory, mutable metadata, spatial packed/unpacked regional details and market

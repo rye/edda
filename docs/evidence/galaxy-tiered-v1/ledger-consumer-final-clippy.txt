@@ -1,2 +1,0 @@
-    Checking edda-galaxy-sync v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/apps/edda-galaxy-sync)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.89s

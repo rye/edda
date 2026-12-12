@@ -38,16 +38,13 @@ uses an immutable inclusive axis-aligned box or an explicit galaxy-wide scope.
 The public commodity query does not join the private `Market.json` history in
 this checkout.
 
-**Tiered V1, integrated opt-in implementation:** the former
-`tiered-galaxy-v1-integrate` code is now in this checkout. Continue work here.
-Consult [the acceptance register](GALAXY-TIERED-V1.md),
+**Tiered V1, integrated opt-in implementation:** consult
 [operator preparation](GALAXY-TIERED-V1-OPERATIONS.md) and the local
 [contract](../edda-galaxy-contract/CONTRACT.md) and
 [source mappings](../edda-galaxy-contract/SOURCE-MAPPINGS.md).
 Code integration does not install schemas, load data or change the running
 service. Legacy storage remains the default; tiered migration and reader selection
-are explicit operations. Do not recreate an implementation worktree or use the
-obsolete `/private/tmp/edda-tiered-galaxy-v1` path.
+are explicit operations.
 
 The recorded target is a dump-wide narrow world/system identity/name/XYZ index,
 region-18 (Inner Orion Spur) details in spatial packed/unpacked storage, and a
@@ -71,8 +68,8 @@ integers or JavaScript numbers.
 Code and migrations establish implemented behavior; focused tests establish what
 was verified; receipts establish recorded progress; bounded live reads establish
 what the selected running service currently returns. When they disagree, report
-the mismatch and its scope. Old specs and the long `SESSION-HANDOFF.md` contain
-historical statements; read their dates and component scope before applying them.
+the mismatch and its scope. Old specs contain historical statements; read their
+dates and component scope before applying them.
 No result is evidence of a complete galaxy, guaranteed stock or a confirmed farm.
 
 ## Verification

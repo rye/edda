@@ -82,8 +82,7 @@ arbitrary legacy-vs-canonical digest rank can resolve competing retained evidenc
 | AM-PROMOTE | Verified original-location capability, newer unresolved zero/empty barrier, original-value fidelity and source reconciliation | OPEN; no normalization released |
 | AM-SEPARATE | Every baseline commerce leaf has durable verified authority/pin, no chunk leakage, atomic reference/progress publication, entity-only delta catch-up | OPEN; old whole-record deferral remains |
 
-M5 read-only evidence and proposals are retained under
-`docs/evidence/galaxy-tiered-v1/legacy-commerce-m5.md`. New reference/pin/barrier/index
+New reference/pin/barrier/index
 metadata must fit the existing1GiB pool. New payload archives do not acquire an
 overall-only rollback exception by name. No source/legacy authority is deleted or
 retired by this read bridge, and no role/grant or existing EDDN/query behavior changes.

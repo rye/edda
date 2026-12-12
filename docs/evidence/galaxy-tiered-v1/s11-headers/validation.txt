@@ -1,6 +1,0 @@
-exit 0: CARGO_TARGET_DIR=/private/tmp/edda-s9-target CARGO_BUILD_BUILD_DIR=/private/tmp/edda-s9-build cargo clippy -p edda-galaxy --all-targets -- -D warnings
-    Checking edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/t3-63ca1f79/crates/edda-galaxy)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.49s
-exit 0: cargo fmt --all
-exit 0: cargo fmt --all -- --check
-exit 0: git diff --check

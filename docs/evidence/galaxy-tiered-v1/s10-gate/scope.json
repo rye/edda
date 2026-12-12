@@ -1,5 +1,0 @@
-{
-  "raw_utf8": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s\n     Running tests/physical_cost_contract.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy-sync/8695d503ee32b3a4/out/physical_cost_contract-8695d503ee32b3a4)\n\nrunning 1 test\ntest footprint::fixture_schema_scope_is_closed_and_unique ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\n\n",
-  "raw_sha256": "862e1ee57839926b3f5dfcff21c3d0f59aebba29a22f71a38af3c81e083d5760",
-  "acceptance": true
-}

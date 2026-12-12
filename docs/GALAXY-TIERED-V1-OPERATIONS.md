@@ -81,8 +81,7 @@ activation are distinct remaining steps. Preserve old stores and newer retained
 facts until conversion and verification pass. Existing EDDN scope/name resolution
 must remain unchanged while its overlay continues to serve reads.
 
-The verified full preflight report and sample measurements are in
-GALAXY-TIERED-V1.md and docs/evidence/galaxy-tiered-v1. Capacity has not passed:
+Capacity has not passed:
 no substantial load command is ready for approval. Its eventual package must pin
 the integrated SHA, exact source/report/checkpoint/ledger/database/scope, measured
 storage/throughput and forecasts, fresh affected-filesystem free space, bounded

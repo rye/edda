@@ -1,9 +1,0 @@
-   Compiling edda-galaxy v0.1.0 (/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/crates/edda-galaxy)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.64s
-     Running unittests src/lib.rs (/private/tmp/edda-v1-integrate-build-ff2d/build/debug/build/edda-galaxy/55536f5b18c7b74b/out/edda_galaxy-55536f5b18c7b74b)
-
-running 1 test
-test tiered::codec::tests::ordinary_decimal_extension_retains_its_canonical_hash ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.01s
-

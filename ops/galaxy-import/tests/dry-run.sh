@@ -425,7 +425,7 @@ HOLD_MAINTAIN=1 "$SCRIPTS/start-remote-maintain.sh"
 # Early failures keep retrying through the cap, and startup recovers when DB returns.
 : > "$RUN_ROOT/restart.count"
 : > "$RUN_ROOT/delays"
-for attempt in 1 2 3 4 5 6 7 8; do
+for _ in 1 2 3 4 5 6 7 8; do
 	rc=0
 	CHECK_DB=1 "$SCRIPTS/run-maintain.sh" || rc=$?
 	[ "$rc" -eq 20 ]

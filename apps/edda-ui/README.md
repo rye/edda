@@ -31,12 +31,17 @@ After updating this app, run `git pull` and restart your Bun server on port
 
 ## Install and verify
 
-Use **Bun 1.4.5**, pinned in `package.json` and CI. Install dependencies once.
-Startup builds the browser bundle in memory and works offline after installation.
+Use **Bun 1.4.5**, pinned in `package.json` and CI. Run `mise run ui` from any
+directory in the repository to check the Bun version, install locked
+dependencies, typecheck, and run the fast tests. The fast server tests start
+loopback fixtures. Startup builds the browser bundle in memory and works offline
+after installation.
+
+To run the CI commands directly:
 
 ```sh
 cd apps/edda-ui
-bun --version
+test "$(bun --version)" = 1.4.5
 bun install --frozen-lockfile
 bun run typecheck
 bun test

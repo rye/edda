@@ -15,6 +15,17 @@ description = "Run routine verification without PostgreSQL"
 depends = ["fmt"]
 run = "python3 scripts/verify.py fast"
 
+[tasks.ui]
+description = "Check the Bun dashboard"
+dir = "{{config_root}}/apps/edda-ui"
+run = """
+set -e
+test "$(bun --version)" = 1.4.5
+bun install --frozen-lockfile
+bun run typecheck
+bun test
+"""
+
 [tasks.postgres-smoke]
 description = "Run the catalog CLI smoke test in a disposable PostgreSQL cluster"
 run = """

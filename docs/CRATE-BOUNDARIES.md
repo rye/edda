@@ -1,6 +1,6 @@
 # Extracted crate boundaries
 
-The five shared seams are now separate workspace crates. Existing component
+Shared seams are implemented in separate workspace crates. Existing component
 entry points retain compatibility reexports where callers already use them.
 Each component continues to own its SQL, authorization and operational policy.
 
@@ -11,6 +11,7 @@ Each component continues to own its SQL, authorization and operational policy.
 | [edda-commander-state](../edda-commander-state/Cargo.toml) | Pure journal reduction, private location/inventory state, parser/reducer versions and bounded checkpoint codec | Commander; existing API imports through commander |
 | [edda-journal-archive](../edda-journal-archive/Cargo.toml) | Stored-record/batch values, versioned format, capped codecs, canonical artifact filenames and generic bounded reads | Commander state, commander storage, ingest API, optional private mirror |
 | [edda-http](../edda-http/Cargo.toml) | Explicit TCP bind, optional direct TLS and bounded HTTP/1 connection/header/shutdown mechanics | Ingest API and MCP HTTP server |
+| [edda-reader-client](../edda-reader-client/Cargo.toml) | Private-reader URL validation, bounded bearer-file loading and redirect-free HTTP client builder | Catalog CLI, MCP server and events client |
 
 ```mermaid
 flowchart TD

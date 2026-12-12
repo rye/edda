@@ -659,6 +659,7 @@ dependencies = [
  "edda-catalog",
  "edda-domain",
  "edda-ingestion",
+ "edda-reader-client",
  "edda-runtime",
  "edda-search",
  "edda-test-support",
@@ -771,6 +772,7 @@ dependencies = [
  "edda-announcements",
  "edda-config",
  "edda-events",
+ "edda-reader-client",
  "fs2",
  "reqwest",
  "serde",
@@ -1028,6 +1030,7 @@ dependencies = [
  "edda-ingestion",
  "edda-journal-protocol",
  "edda-private-journal",
+ "edda-reader-client",
  "edda-runtime",
  "edda-search",
  "edda-test-support",
@@ -1082,6 +1085,17 @@ dependencies = [
  "sqlx",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "edda-reader-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

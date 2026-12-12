@@ -33,6 +33,7 @@ or choose one of these explicit offline lanes:
   tests. Ignored database acceptance is not implied by this lane.
 - `process`: builds sibling binaries, then runs ingestion, MCP HTTP/protocol,
   collector recovery and TLS process proofs, including their owned-cluster cases.
+  It also runs the private-reader redirect test against a loopback listener.
 - `postgres`: builds sibling binaries, then runs transaction/fence, acquisition,
   watermark, commander lifecycle/parser-upgrade, backup/rebind, source quarantine,
   combined workload and query/reader acceptance. PostgreSQL tools must already

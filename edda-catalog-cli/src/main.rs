@@ -2,6 +2,7 @@ use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use edda_domain::PositionLy;
 use edda_domain::confirmed_location::{self, ConfirmedLocation, DecodeError};
+use edda_reader_client::{ServerUrlError, TokenFileError};
 use serde_json::Value;
 use sqlx::{
 	Connection,
@@ -10,7 +11,7 @@ use sqlx::{
 use std::{
 	fs::File,
 	io::Read,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -217,18 +218,18 @@ fn read_center(path: &PathBuf) -> Result<(PositionLy, Value)> {
 }
 
 fn commander_endpoint(server: &str, allow_http: bool) -> Result<reqwest::Url> {
-	let server = reqwest::Url::parse(server).context("invalid commander server URL")?;
-	ensure!(
-		server.username().is_empty()
-			&& server.password().is_none()
-			&& server.query().is_none()
-			&& server.fragment().is_none(),
-		"commander server URL must not contain credentials, query or fragment"
-	);
-	ensure!(
-		server.scheme() == "https" || (server.scheme() == "http" && allow_http),
-		"commander server requires HTTPS; trusted-LAN HTTP needs --allow-insecure-http"
-	);
+	let server =
+		edda_reader_client::server_url(server, allow_http).map_err(|error| match error {
+			ServerUrlError::Parse(error) => {
+				anyhow::Error::new(error).context("invalid commander server URL")
+			}
+			ServerUrlError::PrivateComponents => anyhow::anyhow!(
+				"commander server URL must not contain credentials, query or fragment"
+			),
+			ServerUrlError::Scheme => anyhow::anyhow!(
+				"commander server requires HTTPS; trusted-LAN HTTP needs --allow-insecure-http"
+			),
+		})?;
 	server
 		.join("/v1/commander/context")
 		.context("invalid commander endpoint")
@@ -236,27 +237,27 @@ fn commander_endpoint(server: &str, allow_http: bool) -> Result<reqwest::Url> {
 
 async fn fetch_center(
 	server: &str,
-	token_file: &PathBuf,
+	token_file: &Path,
 	allow_http: bool,
 ) -> Result<(PositionLy, Value)> {
 	let endpoint = commander_endpoint(server, allow_http)?;
-	let mut token = String::new();
-	File::open(token_file)
-		.context("cannot read commander token file")?
-		.take(4097)
-		.read_to_string(&mut token)
-		.context("invalid commander token file")?;
-	ensure!(token.len() <= 4096, "commander token file exceeds limit");
-	let token = token.trim();
-	ensure!(!token.is_empty(), "commander token file is empty");
-	let client = reqwest::Client::builder()
+	let token = edda_reader_client::read_token_file(token_file).map_err(|error| match error {
+		TokenFileError::Open(error) => {
+			anyhow::Error::new(error).context("cannot read commander token file")
+		}
+		TokenFileError::Read(error) => {
+			anyhow::Error::new(error).context("invalid commander token file")
+		}
+		TokenFileError::TooLarge => anyhow::anyhow!("commander token file exceeds limit"),
+		TokenFileError::Empty => anyhow::anyhow!("commander token file is empty"),
+	})?;
+	let client = edda_reader_client::client_builder()
 		.connect_timeout(Duration::from_secs(5))
 		.timeout(Duration::from_secs(10))
-		.redirect(reqwest::redirect::Policy::none())
 		.build()?;
 	let mut response = client
 		.get(endpoint)
-		.bearer_auth(token)
+		.bearer_auth(token.expose_secret())
 		.send()
 		.await
 		.context("commander context request failed")?;

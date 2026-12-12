@@ -25,6 +25,7 @@ edda-search = { path = "../edda-search" }
 edda-catalog = { path = "../edda-catalog" }
 edda-domain = { path = "../edda-domain" }
 edda-cache-client = { path = "../edda-cache-client" }
+edda-reader-client = { path = "../edda-reader-client" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
 

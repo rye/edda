@@ -315,16 +315,40 @@ relation directory: its heap, TOAST and indexes are counted from PostgreSQL.
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" storage-report
 ```
 
-The hard budget is fixed at **236,990,713,146 bytes**, including the margin. This
-was derived from twice the historical pinned 118,495,356,573-byte source; changing
-the source manifest does not change the ceiling. The importer and worker check
-at startup and at most every 30 seconds
-before their next database mutation. A failed check stops without advancing the
-next checkpoint/ack. The margin must cover growth between samples, concurrent
-capture, in-flight transactions and WAL. This is a periodic admission guard,
-not a PostgreSQL/filesystem quota guaranteeing zero transient overshoot.
+Each root defaults to a hard ceiling of **236,990,713,146 bytes**, including the
+margin. Existing `storage-budget.json` files without a ceiling setting continue
+to use that value. The historical ceiling was twice the 118,495,356,573-byte
+source pin. The configured ceiling is independent of the source size. Use
+`configure-budget --ceiling-bytes 400000000000` with the full pin and any retained
+paths to set a different ceiling on that root. Re-running `configure-budget`
+without either mode flag restores the default ceiling. The importer and worker audit
+accounted usage at startup and before database mutations at intervals of up to
+30 seconds. A failed check stops before advancing the next checkpoint or ack.
+The margin covers growth between samples, concurrent capture, in-flight
+transactions and WAL.
 
-`storage-report` lists ordinary tables in edda_galaxy, edda_galaxy_v1 and edda_market,
+For a dedicated volume, `--disk-floor-only` removes the overall byte ceiling.
+Supply an existing local database volume path and an explicit nonzero reserve.
+The root stores both values, and the importer and worker check free space on
+both volumes before each batch. For a 50 GiB reserve, run:
+
+```sh
+"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" --disk-reserve-bytes 53687091200 \
+  configure-budget --manifest "$FULL_MANIFEST" --disk-floor-only
+```
+
+Restart affected sync invocations after switching modes or changing the
+persisted disk floor. For roots bound to an allocation ledger, pass
+`galaxy-ledger --sync-root "$ROOT"` alongside the producer's existing inventory
+arguments. The binding still enforces ledger freshness, the market budget and
+its measured free-space requirements. Admission is cooperative and allows
+transient growth between checks.
+
+`preflight` and `storage-report` show the effective `budget_mode` and
+`hard_budget_bytes`. The ceiling is `null` in disk-floor-only mode. A disk-floor-only
+root without a ledger binding checks free space directly for its storage report.
+In ceiling mode, `storage-report` lists ordinary tables in edda_galaxy,
+edda_galaxy_v1 and edda_market,
 including rebuildable staging, with each table's `pg_relation_size` main
 fork, `pg_table_size` (including TOAST and its index and ancillary forks), and
 `pg_indexes_size`. Total is **table size plus indexes**; main size is shown for

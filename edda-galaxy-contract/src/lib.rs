@@ -20,6 +20,7 @@ pub use interfaces::*;
 
 pub const VERSION: &str = "edda-tiered-galaxy-v1-draft-4";
 pub const CLASSIFIER: &str = "ed-region-6c1191a58e1e593966f44f16235ab39d1ad24d84-rust-f64-v1";
+/// Default sync-root ceiling and overall limit for standalone tiered consumers.
 pub const OVERALL_CEILING_BYTES: u64 = 236_990_713_146;
 /// User-approved total for the single market lifecycle; no source/visibility split.
 pub const MARKET_BUDGET_BYTES: u64 = 1_073_741_824;

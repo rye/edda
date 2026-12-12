@@ -6,6 +6,7 @@ mod parser;
 mod scope;
 mod spool;
 mod storage;
+mod storage_limit;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use download::Artifact;
@@ -19,6 +20,7 @@ use std::{
 	time::Duration,
 };
 use storage::{atomic, load, lock};
+use storage_limit::{CONFIG_FILE, DiskFloor, StorageLimit, check_space};
 use zeromq::{Socket, SocketRecv};
 #[derive(Parser)]
 #[command(about = "Durable EDDN capture and independent complete-galaxy projection")]
@@ -27,8 +29,9 @@ struct Cli {
 	root: PathBuf,
 	#[arg(long, env = "DATABASE_URL", hide_env_values = true)]
 	database_url: Option<String>,
-	#[arg(long, default_value_t = 10737418240)]
-	disk_reserve_bytes: u64,
+	/// Free bytes to reserve on both volumes (default 10 GiB).
+	#[arg(long)]
+	disk_reserve_bytes: Option<u64>,
 	#[arg(long)]
 	database_volume: Option<PathBuf>,
 	#[command(subcommand)]
@@ -54,6 +57,12 @@ enum Command {
 		/// Stable partial source filename; reserve its remaining pinned bytes.
 		#[arg(long)]
 		source_path: Option<PathBuf>,
+		/// Maximum accounted bytes for this root (default 236990713146).
+		#[arg(long, conflicts_with = "disk_floor_only")]
+		ceiling_bytes: Option<u64>,
+		/// Use the configured disk reserve on the sync and database volumes.
+		#[arg(long)]
+		disk_floor_only: bool,
 	},
 	/// Detailed heap/TOAST/index and retained filesystem accounting.
 	StorageReport,
@@ -279,11 +288,14 @@ async fn guarded_listen(
 	bound: usize,
 ) -> Result<()> {
 	let measured = budget::ledger_configured(root)?;
+	let limit = StorageLimit::load(root)?;
 	ensure!(
 		!measured || url.is_some(),
 		"bound ledger requires an explicit database for capture admission"
 	);
-	if url.is_none() || (!measured && !root.join("storage-budget.json").exists()) {
+	if limit.disk_floor.is_none()
+		&& (url.is_none() || (!measured && !root.join(CONFIG_FILE).exists()))
+	{
 		return listen(root, endpoint, max, reserve, bound).await;
 	}
 	budgeted_capture(
@@ -317,7 +329,7 @@ async fn budgeted_capture(
 			{
 				Ok(r) => {
 					ensure!(
-						r["mode"] == initial["mode"],
+						r["mode"] == initial["mode"] && r["budget_mode"] == initial["budget_mode"],
 						"capture budget mode changed during admission; operator restart required"
 					);
 					delay = budget::next_delay(&r, interval);
@@ -425,7 +437,8 @@ async fn worker(
 	replay: Option<u64>,
 	guard: &ResourceGuard,
 ) -> Result<()> {
-	guard.check()?;
+	let limit = StorageLimit::load(root)?;
+	guard.check(&limit)?;
 	let scope = scope::Scope::load(root).context("configure-scope required before projection")?;
 	let _guard = lock(root, "worker.lock")?;
 	let queue = storage::Reader::open(root)?;
@@ -446,7 +459,7 @@ async fn worker(
 	let interrupted = tokio::signal::ctrl_c();
 	tokio::pin!(interrupted);
 	loop {
-		guard.check()?;
+		guard.check(&limit)?;
 		let through = queue.latest()?.max(ack);
 		while ack < through {
 			tokio::select! {
@@ -461,7 +474,7 @@ async fn worker(
 			checkpoint.flush_if_due()?;
 			let n = ack.checked_add(1).context("queue sequence overflow")?;
 			let raw = queue.raw(n)?;
-			guard.check()?;
+			guard.check(&limit)?;
 			budget.check(&mut connection).await?;
 			let parsed = serde_json::from_slice::<Value>(&raw);
 			let schema = parsed.as_ref().ok().map(|v| v["$schemaRef"].clone());
@@ -502,7 +515,8 @@ async fn import(
 	bound: usize,
 	guard: &ResourceGuard,
 ) -> Result<()> {
-	guard.check()?;
+	let limit = StorageLimit::load(root)?;
+	guard.check(&limit)?;
 	a.validate(false)?;
 	ensure!(
 		matches!(
@@ -558,7 +572,7 @@ async fn import(
 		if kind != "archive" {
 			let mut chunks = chunks::Chunks::new(progress);
 			let mut commit = |values: &[Value]| -> Result<()> {
-				guard.check()?;
+				guard.check(&limit)?;
 				handle.block_on(async {
 					budget.check(&mut connection).await?;
 					edda_galaxy::ingest_spansh_chunk(&mut connection, values, &identity).await?;
@@ -582,7 +596,7 @@ async fn import(
 					atomic(&progress_path, &progress)?;
 					checkpoint.published();
 				}
-				guard.check()?;
+				guard.check(&limit)?;
 				handle.block_on(budget.check(&mut connection))?;
 				match handle.block_on(scope::eddn_decision(&mut connection, &scope, &v))? {
 					scope::Decision::Selected => {
@@ -652,7 +666,7 @@ async fn main() -> Result<()> {
 	let guard = ResourceGuard {
 		root: c.root.clone(),
 		database_volume: c.database_volume.clone(),
-		reserve: c.disk_reserve_bytes,
+		reserve: c.disk_reserve_bytes.unwrap_or(10737418240),
 	};
 	if matches!(c.command, Command::Init) {
 		init(&c.root)?;
@@ -668,15 +682,16 @@ async fn main() -> Result<()> {
 			include_path,
 			margin_bytes,
 			source_path,
+			ceiling_bytes,
+			disk_floor_only,
 		} => {
+			let limit =
+				guard.storage_limit(ceiling_bytes, disk_floor_only, c.disk_reserve_bytes)?;
 			let a: Artifact = load(&manifest)?;
-			budget::configure(&c.root, &a, include_path, margin_bytes, source_path)?;
+			budget::configure(&c.root, &a, include_path, margin_bytes, source_path, limit)?;
 		}
 		Command::StorageReport => {
-			println!(
-				"{}",
-				budget::report(&c.root, &mut db(&c.database_url).await?).await?
-			);
+			println!("{}", budget::report(&c.root, &c.database_url).await?);
 		}
 
 		Command::Inspect {
@@ -926,6 +941,7 @@ async fn main() -> Result<()> {
 			required_bytes,
 			reserve_bytes,
 		} => {
+			let limit = StorageLimit::load(&c.root)?;
 			let free = fs2::available_space(&c.root)?;
 			let memory = std::process::Command::new("sysctl")
 				.args(["-n", "hw.memsize"])
@@ -946,10 +962,12 @@ async fn main() -> Result<()> {
 				println!("{}", json!({"postgres_database_bytes":bytes}));
 			}
 
+			let floor = limit.check_floor(&c.root);
 			println!(
 				"{}",
-				json!({"free_bytes":free,"required_bytes":required_bytes,"reserve_bytes":reserve_bytes,"admitted":free>=required_bytes.saturating_add(reserve_bytes),"database_capacity":"measure PostgreSQL volume separately; expansion depends on data/indexes"})
+				json!({"free_bytes":free,"required_bytes":required_bytes,"reserve_bytes":reserve_bytes,"admitted":free>=required_bytes.saturating_add(reserve_bytes)&&floor.is_ok(),"budget_mode":limit.mode(),"hard_budget_bytes":limit.ceiling_bytes,"database_capacity":"measure PostgreSQL volume separately; expansion depends on data/indexes"})
 			);
+			floor?;
 			ensure!(
 				free >= required_bytes.saturating_add(reserve_bytes),
 				"resource admission failed"
@@ -1118,7 +1136,7 @@ async fn main() -> Result<()> {
 			);
 		}
 		Command::CompactBaseline { limit, apply } => {
-			guard.check()?;
+			guard.check(&StorageLimit::load(&c.root)?)?;
 			let mut connection = db(&c.database_url).await?;
 			budget::Monitor::load(&c.root)?
 				.check(&mut connection)
@@ -1175,6 +1193,7 @@ async fn retry_rejected(
 	max: usize,
 	guard: &ResourceGuard,
 ) -> Result<()> {
+	let limit = StorageLimit::load(root)?;
 	ensure!(
 		(1..=256 * 1024 * 1024).contains(&max),
 		"invalid record bound"
@@ -1195,7 +1214,7 @@ async fn retry_rejected(
 				continue;
 			}
 		};
-		guard.check()?;
+		guard.check(&limit)?;
 		let scope = scope::Scope::load(root)?;
 		let report = scope::ingest(&mut connection, &scope, &v, "eddn-recovered-wire").await?;
 		atomic(
@@ -1314,16 +1333,39 @@ struct ResourceGuard {
 	reserve: u64,
 }
 impl ResourceGuard {
-	fn check(&self) -> Result<()> {
-		for p in std::iter::once(&self.root).chain(self.database_volume.iter()) {
-			let free = fs2::available_space(p)
-				.with_context(|| format!("measure storage {}", p.display()))?;
-			ensure!(
-				free >= self.reserve,
-				"RESOURCE STOP: {} has {free} free bytes below reserve {}; durable progress retained",
-				p.display(),
-				self.reserve
-			);
+	fn storage_limit(
+		&self,
+		ceiling_bytes: Option<u64>,
+		disk_floor_only: bool,
+		disk_reserve_bytes: Option<u64>,
+	) -> Result<StorageLimit> {
+		let mut limit = StorageLimit::default();
+		if disk_floor_only {
+			let reserve_bytes = disk_reserve_bytes
+				.filter(|&bytes| bytes > 0)
+				.context("disk-floor-only requires a nonzero --disk-reserve-bytes")?;
+			let volume = self
+				.database_volume
+				.as_ref()
+				.context("disk-floor-only requires --database-volume")?;
+			limit.ceiling_bytes = None;
+			limit.disk_floor = Some(DiskFloor {
+				database_volume: fs::canonicalize(volume)
+					.with_context(|| format!("resolve database volume {}", volume.display()))?,
+				reserve_bytes,
+			});
+		} else if ceiling_bytes.is_some() {
+			limit.ceiling_bytes = ceiling_bytes;
+		}
+		Ok(limit)
+	}
+
+	fn check(&self, limit: &StorageLimit) -> Result<()> {
+		if limit.disk_floor.is_some() {
+			return limit.check_floor(&self.root);
+		}
+		for path in std::iter::once(&self.root).chain(self.database_volume.iter()) {
+			check_space(path, self.reserve)?;
 		}
 		Ok(())
 	}
@@ -1416,12 +1458,82 @@ mod guard_tests {
 			database_volume: Some(d.path().into()),
 			reserve: 0,
 		};
-		g.check()?;
+		g.check(&StorageLimit::default())?;
 		g.reserve = u64::MAX;
-		assert!(g.check().is_err());
+		assert!(g.check(&StorageLimit::default()).is_err());
 		g.reserve = 0;
 		g.database_volume = Some(d.path().join("missing"));
-		assert!(g.check().is_err());
+		assert!(g.check(&StorageLimit::default()).is_err());
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn disk_floor_only_requires_explicit_guards_and_uses_the_persisted_reserve() -> Result<()>
+	{
+		let root = tempfile::tempdir()?;
+		let mut guard = ResourceGuard {
+			root: root.path().into(),
+			database_volume: None,
+			reserve: u64::MAX,
+		};
+		assert!(guard.storage_limit(None, true, Some(1)).is_err());
+		guard.database_volume = Some(root.path().into());
+		assert!(guard.storage_limit(None, true, None).is_err());
+		assert!(guard.storage_limit(None, true, Some(0)).is_err());
+
+		let args = [
+			"edda-galaxy-sync",
+			"--database-volume",
+			root.path().to_str().unwrap(),
+			"--disk-reserve-bytes",
+			"53687091200",
+			"configure-budget",
+			"--manifest",
+			"full.json",
+			"--disk-floor-only",
+		];
+		let cli = Cli::try_parse_from(args)?;
+		assert!(matches!(
+			cli.command,
+			Command::ConfigureBudget {
+				disk_floor_only: true,
+				..
+			}
+		));
+		assert_eq!(cli.disk_reserve_bytes, Some(50 * 1024 * 1024 * 1024));
+		assert!(
+			Cli::try_parse_from(args.into_iter().chain(["--ceiling-bytes", "300000000000"]))
+				.is_err()
+		);
+
+		let limit = guard.storage_limit(None, true, Some(1))?;
+		budget::configure(
+			root.path(),
+			&budget::tests::anchor(u64::MAX),
+			vec![],
+			u64::MAX,
+			None,
+			limit,
+		)?;
+		let limit = StorageLimit::load(root.path())?;
+		assert!(limit.admits(u64::MAX));
+		guard.check(&limit)?;
+		let report = budget::report(root.path(), &None).await?;
+		assert_eq!(report["admitted"], true);
+		assert_eq!(report["budget_mode"], "disk-floor-only");
+		assert!(report["hard_budget_bytes"].is_null());
+
+		let limit = guard.storage_limit(None, true, Some(u64::MAX))?;
+		budget::configure(
+			root.path(),
+			&budget::tests::anchor(1),
+			vec![],
+			0,
+			None,
+			limit,
+		)?;
+		let error = budget::report(root.path(), &None).await.unwrap_err();
+		assert!(format!("{error:#}").contains("below reserve"));
 		Ok(())
 	}
 }
@@ -1488,7 +1600,14 @@ mod postgres_tests {
 		};
 		let mut anchor = a.clone();
 		anchor.bytes = 118495356573;
-		budget::configure(root, &anchor, vec![], 0, Some(source.clone()))?;
+		budget::configure(
+			root,
+			&anchor,
+			vec![],
+			0,
+			Some(source.clone()),
+			StorageLimit::default(),
+		)?;
 		download::adopt(root, &a, &source)?;
 		let guard = ResourceGuard {
 			root: root.into(),
@@ -1543,7 +1662,7 @@ mod postgres_tests {
 			1
 		);
 		worker(root, &url, true, Some(1), &guard).await?;
-		let r = budget::report(root, &mut conn).await?;
+		let r = budget::report(root, &url).await?;
 		let actual: i64 = sqlx::query_scalar("SELECT COALESCE(sum(pg_total_relation_size(c.oid)),0)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relkind IN ('r','m')").fetch_one(&mut conn).await?;
 		assert_eq!(r["schema_total_bytes"], actual);
 		assert_eq!(
@@ -1558,7 +1677,14 @@ mod postgres_tests {
 		);
 		let before = storage::ack(root)?;
 
-		budget::configure(root, &anchor, vec![], u64::MAX / 2, Some(source.clone()))?;
+		budget::configure(
+			root,
+			&anchor,
+			vec![],
+			u64::MAX / 2,
+			Some(source.clone()),
+			StorageLimit::default(),
+		)?;
 		assert!(budget::Monitor::load(root)?.check(&mut conn).await.is_err());
 		assert!(budget::background_check(root, &url).await.is_err());
 		assert!(
@@ -1570,10 +1696,24 @@ mod postgres_tests {
 		assert!(worker(root, &url, true, None, &guard).await.is_err());
 		assert_eq!(storage::ack(root)?, before);
 		// Exercise the periodic controller after admission, with an idle owned reader.
-		budget::configure(root, &anchor, vec![], 0, Some(source.clone()))?;
+		budget::configure(
+			root,
+			&anchor,
+			vec![],
+			0,
+			Some(source.clone()),
+			StorageLimit::default(),
+		)?;
 		let reader = async {
 			let _owned_queue = storage::Queue::open(root, u64::MAX, 0)?;
-			budget::configure(root, &anchor, vec![], u64::MAX / 2, Some(source.clone()))?;
+			budget::configure(
+				root,
+				&anchor,
+				vec![],
+				u64::MAX / 2,
+				Some(source.clone()),
+				StorageLimit::default(),
+			)?;
 			std::future::pending::<Result<()>>().await
 		};
 		let refused = tokio::time::timeout(
@@ -1587,7 +1727,14 @@ mod postgres_tests {
 		// Capture can publish while a finite worker drain enumerates the directory.
 		// Read a consecutive prefix through the observed watermark, then drain the
 		// remainder: directory enumeration itself is not a consistent snapshot.
-		budget::configure(root, &anchor, vec![], 0, Some(source.clone()))?;
+		budget::configure(
+			root,
+			&anchor,
+			vec![],
+			0,
+			Some(source.clone()),
+			StorageLimit::default(),
+		)?;
 		let capture_root = root.to_path_buf();
 		let publisher = tokio::task::spawn_blocking(move || -> Result<()> {
 			let mut queue = storage::Queue::open(&capture_root, u64::MAX, 0)?;

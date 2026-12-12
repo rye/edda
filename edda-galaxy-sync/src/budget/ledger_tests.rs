@@ -73,7 +73,7 @@ async fn proof() -> Result<()> {
 	let value = charges(&now, 2)?;
 	fs::write(&path, serde_json::to_vec(&value)?)?;
 	bind_ledger(&root, &path)?;
-	let r = super::super::report(&root, &mut db).await?;
+	let r = report_inner(&root, &mut db, false, None).await?;
 	assert_eq!(r["mode"], "measured-ledger-v1");
 	assert_eq!(r["hard_budget_bytes"], OVERALL_CEILING_BYTES);
 	let relation = markets::allocated_bytes(&mut db).await?;
@@ -112,9 +112,10 @@ async fn proof() -> Result<()> {
 		include_paths: vec![root.join("does-not-exist")],
 		margin_bytes: OVERALL_MARGIN + 777,
 		source: None,
+		limit: StorageLimit::default(),
 	};
 	storage::atomic(&root.join("storage-budget.json"), &old)?;
-	let report = super::super::report(&root, &mut db).await?;
+	let report = report_inner(&root, &mut db, false, None).await?;
 	assert_eq!(report["extra_operator_margin_bytes"], 777);
 	assert_eq!(
 		report["accounted_total_bytes"],
@@ -137,12 +138,12 @@ async fn proof() -> Result<()> {
 	);
 	value.staging_bytes = None;
 	fs::write(&path, serde_json::to_vec(&value)?)?;
-	assert!(super::super::report(&root, &mut db).await.is_err());
+	assert!(report_inner(&root, &mut db, false, None).await.is_err());
 	assert!(background_check(&root, &url).await.is_err());
 	value.staging_bytes = Some(0);
 	value.overall_other_bytes = Some(OVERALL_CEILING_BYTES);
 	fs::write(&path, serde_json::to_vec(&value)?)?;
-	assert!(super::super::report(&root, &mut db).await.is_err());
+	assert!(report_inner(&root, &mut db, false, None).await.is_err());
 	let clock: String = sqlx::query_scalar("SELECT clock_high_water FROM edda_market.control")
 		.fetch_one(&mut db)
 		.await?;

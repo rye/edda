@@ -232,7 +232,7 @@ fn unsupported_software_is_not_interpreted_as_combined_source_accounting() -> Re
 }
 
 #[test]
-fn pinned_fingerprints_match_dda5901() -> anyhow::Result<()> {
+fn pinned_fingerprints_match_recorded_revisions() -> anyhow::Result<()> {
 	assert_eq!(
 		parser_sha256(),
 		"b0bbce8795f1a890afd30cef1e9fa003144f1ce76c9c6950fc51b2cf91f29e75"
@@ -243,7 +243,7 @@ fn pinned_fingerprints_match_dda5901() -> anyhow::Result<()> {
 	);
 	assert_eq!(
 		import_protocol::adapter_fingerprint()?,
-		"5a644acda5977517a66bc6f63ec4869becbabea16895b285429ff8e4fc5c56ab"
+		"e9d3c6569d6bf64f565e24b310c7809797f4bb39573be92016615f9db42154b5"
 	);
 	Ok(())
 }

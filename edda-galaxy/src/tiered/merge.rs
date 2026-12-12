@@ -16,15 +16,25 @@ pub(super) fn optional<T: Serialize + Clone>(
 	Ok(())
 }
 fn extensions(current: &mut Extensions, incoming: &Extensions) -> Result<()> {
+	// A validated history can still contain duplicate observations. Rebuild
+	// histories on either side, including fields supplied by only one side.
+	for history in current.values_mut().flat_map(|fields| fields.values_mut()) {
+		let mut canonical = Extension {
+			observations: Vec::new(),
+		};
+		for observation in &history.observations {
+			canonical.observe(observation.clone())?;
+		}
+		*history = canonical;
+	}
 	for (namespace, fields) in incoming {
-		for (field, value) in fields {
+		for (field, history) in fields {
 			let target = current.entry(namespace.clone()).or_default();
-			if let Some(target) = target.get_mut(field) {
-				for observation in &value.observations {
-					target.observe(observation.clone())?;
-				}
-			} else {
-				target.insert(field.clone(), value.clone());
+			let canonical = target.entry(field.clone()).or_insert_with(|| Extension {
+				observations: Vec::new(),
+			});
+			for observation in &history.observations {
+				canonical.observe(observation.clone())?;
 			}
 		}
 	}
@@ -146,7 +156,7 @@ fn resolve_parent(
 	}
 	Ok(())
 }
-fn merge_body(target: &mut BodyDetail, body: &BodyDetail) -> Result<()> {
+pub(super) fn merge_body(target: &mut BodyDetail, body: &BodyDetail) -> Result<()> {
 	ensure!(target.identity == body.identity, "body identity mismatch");
 	if let (Some(a), Some(b)) = (target.body_address, body.body_address) {
 		ensure!(a == b, "conflicting body address alias");
@@ -167,8 +177,39 @@ fn merge_body(target: &mut BodyDetail, body: &BodyDetail) -> Result<()> {
 	extensions(&mut target.extensions, &body.extensions)
 }
 
+pub(super) fn merge_metadata(target: &mut SystemMetadata, metadata: &SystemMetadata) -> Result<()> {
+	optional(&mut target.population, &metadata.population)?;
+	optional(&mut target.allegiance, &metadata.allegiance)?;
+	optional(&mut target.government, &metadata.government)?;
+	extensions(&mut target.extensions, &metadata.extensions)
+}
+
+pub(super) fn merge_station(target: &mut StationDetail, station: &StationDetail) -> Result<()> {
+	ensure!(
+		target.market_id == station.market_id,
+		"station identity mismatch"
+	);
+	target
+		.identity_support
+		.extend(station.identity_support.clone());
+	optional(&mut target.parent_body, &station.parent_body)?;
+	optional(&mut target.name, &station.name)?;
+	optional(&mut target.station_type, &station.station_type)?;
+	optional(
+		&mut target.carrier_docking_access,
+		&station.carrier_docking_access,
+	)?;
+	optional(&mut target.services, &station.services)?;
+	extensions(&mut target.extensions, &station.extensions)
+}
+
 /// Reconcile on a clone, so alias conflicts, caps and validation never publish a
 /// partial update. Both database writes and adapter fixtures use this reducer.
+///
+/// The 256-witness fact cap fails closed with `fact provenance cap exceeded`
+/// and the caller defers the source record. Success at the cap can depend on
+/// grouping: merging A with B can overflow, while merging B with a newer C
+/// first can replace B's witnesses before merging with A.
 pub fn reconcile_details(
 	current: &SystemDetails,
 	incoming: &SystemDetails,
@@ -178,10 +219,7 @@ pub fn reconcile_details(
 	ensure!(current.key == incoming.key, "cross-system detail merge");
 	let mut next = current.clone();
 	let mut incoming = incoming.clone();
-	optional(&mut next.metadata.population, &incoming.metadata.population)?;
-	optional(&mut next.metadata.allegiance, &incoming.metadata.allegiance)?;
-	optional(&mut next.metadata.government, &incoming.metadata.government)?;
-	extensions(&mut next.metadata.extensions, &incoming.metadata.extensions)?;
+	merge_metadata(&mut next.metadata, &incoming.metadata)?;
 	let mut aliases = BTreeMap::new();
 	let mut addresses = BTreeMap::new();
 	for body in next.bodies.iter().chain(&incoming.bodies) {
@@ -213,16 +251,7 @@ pub fn reconcile_details(
 			.iter_mut()
 			.find(|s| s.market_id == station.market_id)
 		{
-			target.identity_support.extend(station.identity_support);
-			optional(&mut target.parent_body, &station.parent_body)?;
-			optional(&mut target.name, &station.name)?;
-			optional(&mut target.station_type, &station.station_type)?;
-			optional(
-				&mut target.carrier_docking_access,
-				&station.carrier_docking_access,
-			)?;
-			optional(&mut target.services, &station.services)?;
-			extensions(&mut target.extensions, &station.extensions)?;
+			merge_station(target, &station)?;
 		} else {
 			next.stations.push(station);
 		}

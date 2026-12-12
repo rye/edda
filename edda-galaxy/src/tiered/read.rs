@@ -27,23 +27,15 @@ fn observed<T>(value: T, field: &str, provenance: &Value) -> Result<Fact<T>> {
 	fact.validate()?;
 	Ok(fact)
 }
-fn overlay_field<T: Serialize + Clone + DeserializeOwned>(
-	current: &mut Option<Fact<T>>,
+fn overlay_fact<T: DeserializeOwned + Serialize>(
 	data: &Value,
 	provenance: &Value,
 	field: &str,
-) -> Result<()> {
-	if !data[field].is_null() {
-		merge::optional(
-			current,
-			&Some(observed(
-				serde_json::from_value(data[field].clone())?,
-				field,
-				provenance,
-			)?),
-		)?;
-	}
-	Ok(())
+) -> Result<Option<Fact<T>>> {
+	data.get(field)
+		.filter(|v| !v.is_null())
+		.map(|value| observed(serde_json::from_value(value.clone())?, field, provenance))
+		.transpose()
 }
 async fn overlay(
 	db: &mut PgConnection,
@@ -67,24 +59,181 @@ async fn overlay(
 	})
 	.transpose()
 }
-fn overlay_extensions(
-	extensions: &mut Extensions,
-	data: &Value,
-	stamps: &Value,
-	known: &[&str],
-) -> Result<()> {
+fn project_overlay_extensions(data: &Value, stamps: &Value, known: &[&str]) -> Result<Extensions> {
+	let mut extensions = Extensions::new();
 	for (field, value) in data.as_object().context("overlay must be an object")? {
 		if !known.contains(&field.as_str()) && !value.is_null() {
-			let incoming = observed(value.clone(), field, stamps)?;
-			let target = extensions.entry("legacy-overlay".into()).or_default();
-			if let Some(extension) = target.get_mut(field) {
-				extension.observe(incoming)?;
-			} else {
-				target.insert(field.clone(), incoming.into());
-			}
+			extensions
+				.entry("legacy-overlay".into())
+				.or_default()
+				.insert(
+					field.clone(),
+					observed(value.clone(), field, stamps)?.into(),
+				);
 		}
 	}
-	validate_extensions(extensions)
+	validate_extensions(&extensions)?;
+	Ok(extensions)
+}
+
+fn check_overlay_address(value: &Value, expected: SystemAddress, field: &str) -> Result<()> {
+	ensure!(
+		value.is_null() || value.as_u64() == Some(expected.get()) || value == &json!(expected),
+		"overlay {field} identity mismatch"
+	);
+	Ok(())
+}
+
+fn check_overlay_world(key: SystemKey, data: &Value) -> Result<()> {
+	let world = &data["world"];
+	ensure!(
+		world.is_null() || world.as_str() == Some(storage::world(key.world)),
+		"overlay world identity mismatch"
+	);
+	Ok(())
+}
+
+/// Project system fields kept with the retained details. Directory facts have
+/// their own projection and are never copied into metadata extensions.
+pub(super) fn project_system_metadata_overlay(
+	key: SystemKey,
+	data: &Value,
+	provenance: &Value,
+) -> Result<SystemMetadata> {
+	check_overlay_world(key, data)?;
+	check_overlay_address(&data["systemAddress"], key.address, "systemAddress")?;
+	check_overlay_address(&data["id64"], key.address, "id64")?;
+	Ok(SystemMetadata {
+		primary_star_class: None,
+		primary_star_class_ambiguous: false,
+		population: overlay_fact(data, provenance, "population")?,
+		allegiance: overlay_fact(data, provenance, "allegiance")?,
+		government: overlay_fact(data, provenance, "government")?,
+		extensions: project_overlay_extensions(
+			data,
+			provenance,
+			&["name", "coords", "population", "allegiance", "government"],
+		)?,
+	})
+}
+
+/// Project a retained station's legacy row using the lookup world and market ID.
+pub(super) fn project_station_overlay(
+	key: SystemKey,
+	market_id: SystemAddress,
+	data: &Value,
+	provenance: &Value,
+) -> Result<Option<StationDetail>> {
+	check_overlay_world(key, data)?;
+	for field in ["marketId", "id"] {
+		check_overlay_address(&data[field], market_id, field)?;
+	}
+	// A carrier keeps its market ID when it moves. Its current overlay belongs
+	// to the new system and can be skipped when reading the former system.
+	for (field, value) in [
+		("systemAddress", &data["systemAddress"]),
+		("position.systemAddress", &data["position"]["systemAddress"]),
+	] {
+		if value.is_null() {
+			continue;
+		}
+		let address = value
+			.as_u64()
+			.map(SystemAddress::new)
+			.or_else(|| value.as_str().and_then(|address| address.parse().ok()))
+			.with_context(|| format!("invalid overlay {field}"))?;
+		if address != key.address {
+			return Ok(None);
+		}
+	}
+	let mut identity_support = BTreeSet::new();
+	for field in ["marketId", "id"] {
+		if !data[field].is_null() {
+			identity_support.extend(observed(market_id, field, provenance)?.support);
+		}
+	}
+	Ok(Some(StationDetail {
+		market_id,
+		identity_support,
+		parent_body: None,
+		name: overlay_fact(data, provenance, "name")?,
+		station_type: overlay_fact(data, provenance, "type")?,
+		carrier_docking_access: overlay_fact(data, provenance, "carrierDockingAccess")?,
+		services: None,
+		// Keep legacy position and services as extensions. A payload marketId
+		// is an identity witness and would fail the market-content extension guard.
+		extensions: project_overlay_extensions(
+			data,
+			provenance,
+			&["marketId", "name", "type", "carrierDockingAccess"],
+		)?,
+	}))
+}
+
+pub(super) fn apply_station_overlay(
+	key: SystemKey,
+	station: &mut StationDetail,
+	data: &Value,
+	provenance: &Value,
+) -> Result<bool> {
+	let Some(incoming) = project_station_overlay(key, station.market_id, data, provenance)? else {
+		return Ok(false);
+	};
+	merge::merge_station(station, &incoming)?;
+	Ok(true)
+}
+
+/// Project one legacy body row selected by its world, system and game body ID.
+pub(super) fn project_body_overlay(
+	key: SystemKey,
+	id: SystemAddress,
+	data: &Value,
+	provenance: &Value,
+) -> Result<BodyDetail> {
+	// Older sparse rows can rely on their lookup key. When the payload also
+	// identifies the body, require it to agree before applying any fields.
+	if let Some(address) = data.get("systemAddress").filter(|v| !v.is_null()) {
+		ensure!(
+			address == &json!(key.address) || address.as_u64() == Some(key.address.get()),
+			"overlay system identity mismatch"
+		);
+	}
+	let mut identity_support = BTreeSet::new();
+	if let Some(body_id) = data.get("bodyId").filter(|v| !v.is_null()) {
+		ensure!(
+			body_id.as_u64() == Some(id.get()) || body_id == &json!(id),
+			"overlay body identity mismatch"
+		);
+		identity_support = observed(id, "bodyId", provenance)?.support;
+	}
+	let extensions = project_overlay_extensions(
+		data,
+		provenance,
+		&[
+			"systemAddress",
+			"bodyId",
+			"name",
+			"subType",
+			"isLandable",
+			"surfaceTemperature",
+			"materials",
+		],
+	)?;
+	Ok(BodyDetail {
+		identity: BodyIdentity::GameBodyId(id),
+		identity_support,
+		body_address: None,
+		name: overlay_fact(data, provenance, "name")?,
+		sub_type: overlay_fact(data, provenance, "subType")?,
+		landable: overlay_fact(data, provenance, "isLandable")?,
+		temperature_k: overlay_fact(data, provenance, "surfaceTemperature")?,
+		materials_percent: overlay_fact(data, provenance, "materials")?,
+		body_type: None,
+		main_star: None,
+		spectral_class: None,
+		parents: None,
+		extensions,
+	})
 }
 
 fn directory_overlay(
@@ -93,7 +242,7 @@ fn directory_overlay(
 	data: &Value,
 	provenance: &Value,
 ) -> Result<()> {
-	overlay_field(name, data, provenance, "name")?;
+	merge::optional(name, &overlay_fact(data, provenance, "name")?)?;
 	if let Some(coords) = data.get("coords").filter(|v| !v.is_null()) {
 		let p = if let Some(a) = coords.as_array() {
 			ensure!(a.len() == 3, "invalid overlay position");
@@ -165,30 +314,8 @@ pub(super) async fn read_boundary<F: Future<Output = Result<()>>>(
 	if let Some((data, provenance)) = system_overlay {
 		directory_overlay(&mut name, &mut position_ly, &data, &provenance)?;
 		if let Some(details) = &mut details {
-			overlay_field(
-				&mut details.metadata.population,
-				&data,
-				&provenance,
-				"population",
-			)?;
-			overlay_field(
-				&mut details.metadata.allegiance,
-				&data,
-				&provenance,
-				"allegiance",
-			)?;
-			overlay_field(
-				&mut details.metadata.government,
-				&data,
-				&provenance,
-				"government",
-			)?;
-			overlay_extensions(
-				&mut details.metadata.extensions,
-				&data,
-				&provenance,
-				&["name", "coords", "population", "allegiance", "government"],
-			)?;
+			let incoming = project_system_metadata_overlay(k, &data, &provenance)?;
+			merge::merge_metadata(&mut details.metadata, &incoming)?;
 		}
 	}
 	if let Some(details) = &mut details {
@@ -197,50 +324,15 @@ pub(super) async fn read_boundary<F: Future<Output = Result<()>>>(
 				&& let Some((data, provenance)) =
 					overlay(&mut tx, k, "body", &format!("{}:{id}", k.address)).await?
 			{
-				overlay_field(&mut body.name, &data, &provenance, "name")?;
-				overlay_field(&mut body.sub_type, &data, &provenance, "subType")?;
-				overlay_field(&mut body.landable, &data, &provenance, "isLandable")?;
-				overlay_field(
-					&mut body.temperature_k,
-					&data,
-					&provenance,
-					"surfaceTemperature",
-				)?;
-				overlay_field(&mut body.materials_percent, &data, &provenance, "materials")?;
-				overlay_extensions(
-					&mut body.extensions,
-					&data,
-					&provenance,
-					&[
-						"systemAddress",
-						"bodyId",
-						"name",
-						"subType",
-						"isLandable",
-						"surfaceTemperature",
-						"materials",
-					],
-				)?;
+				let incoming = project_body_overlay(k, id, &data, &provenance)?;
+				merge::merge_body(body, &incoming)?;
 			}
 		}
 		for station in &mut details.stations {
 			if let Some((data, provenance)) =
 				overlay(&mut tx, k, "station", &station.market_id.to_string()).await?
 			{
-				overlay_field(&mut station.name, &data, &provenance, "name")?;
-				overlay_field(&mut station.station_type, &data, &provenance, "type")?;
-				overlay_field(
-					&mut station.carrier_docking_access,
-					&data,
-					&provenance,
-					"carrierDockingAccess",
-				)?;
-				overlay_extensions(
-					&mut station.extensions,
-					&data,
-					&provenance,
-					&["name", "type", "carrierDockingAccess"],
-				)?;
+				apply_station_overlay(k, station, &data, &provenance)?;
 			}
 		}
 		details.refresh_primary_star_class();

@@ -238,13 +238,14 @@ async fn binding_body(pg: &IsolatedPostgres) -> Result<()> {
 		"compaction refreshed field witnesses"
 	);
 	let newer = spansh_record(
-		&json!({"id64":1,"name":"New canonical","coords":{"x":200000,"y":0,"z":0},"population":99,"date":"2027-01-01T00:00:00Z"}),
+		&json!({"id64":1,"name":"New canonical","coords":{"x":200000,"y":0,"z":0},"population":99,"date":"2026-11-03T00:00:00Z"}),
 		World::Live,
 		None,
 	)?;
 	ingest_details(&mut db, &newer).await?;
-	let overlay = json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0.0"},"message":{"event":"Location","timestamp":"2027-01-02T00:00:00Z","SystemAddress":1,"StarSystem":"Overlay winner","StarPos":[200000,0,0]}});
-	crate::ingest_eddn(&mut db, &overlay, "fixture overlay").await?;
+	let overlay = json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0.0"},"message":{"event":"Location","timestamp":"2026-11-04T00:00:00Z","SystemAddress":1,"StarSystem":"Overlay winner","StarPos":[200000,0,0]}});
+	let report = crate::ingest_eddn(&mut db, &overlay, "fixture overlay").await?;
+	ensure!(report.applied > 0, "fixture overlay was not admitted");
 	let mut updated = raw(1);
 	updated["date"] = json!("2026-11-02T00:00:00Z");
 	updated["name"] = json!("Legacy changed");

@@ -26,10 +26,12 @@ const GalaxyDashboard = (() => {
 		return Number.isNaN(time.getTime()) ? unknown : time.toLocaleString();
 	}
 
-	function table(headers, rows, keys = []) {
+	function table(headers, rows, keys = [], label = `${headers.slice(0, 3).join(", ")} table`) {
 		const wrap = node("div");
 		wrap.className = "storage-table-wrap";
 		wrap.tabIndex = 0;
+		wrap.setAttribute("role", "region");
+		wrap.setAttribute("aria-label", label);
 		const grid = node("table");
 		const headings = grid.createTHead().insertRow();
 		for (const name of headers) {
@@ -501,7 +503,8 @@ const GalaxyDashboard = (() => {
 
 	function timing(value) {
 		if (value == null) return unknown;
-		return value < 1000 ? `${number(value)} µs` : `${number(value / 1000)} ms`;
+		if (value < 1000) return `${number(value)} µs`;
+		return value < 1000000 ? `${number(value / 1000)} ms` : `${number(value / 1000000)} s`;
 	}
 
 	const latencyPlots = new WeakMap();
@@ -528,6 +531,31 @@ const GalaxyDashboard = (() => {
 		].join(" · ");
 	}
 
+	// Decade ticks from the smallest positive sample to the largest, with an even
+	// step. Zero gets its own baseline only when a zero sample is present.
+	function logAxis(values, max, top, bottom) {
+		const positive = values.filter(value => value > 0);
+		const low = Math.floor(Math.log10(Math.min(max, ...positive)));
+		const span = Math.max(1, Math.ceil(Math.log10(max)) - low);
+		const step = Math.ceil(span / 6);
+		const decades = step * Math.ceil(span / step);
+		const zero = values.some(value => value === 0);
+		const lowest = zero ? bottom - 16 : bottom;
+		const yTicks = Array.from({ length: decades / step + 1 }, (_, i) => 10 ** (low + i * step));
+		if (zero) yTicks.unshift(0);
+		const y = value => value === 0 ? bottom : lowest - (lowest - top) * (Math.log10(value) - low) / decades;
+		return { yTicks, y };
+	}
+
+	function linearAxis(max, top, bottom) {
+		const raw = max / 4;
+		const power = 10 ** Math.floor(Math.log10(raw));
+		const step = [1, 2, 5, 10].map(factor => factor * power).find(value => value >= raw);
+		const upper = step * Math.ceil(max / step);
+		const yTicks = Array.from({ length: Math.round(upper / step) + 1 }, (_, i) => i * step);
+		return { yTicks, y: value => bottom - (bottom - top) * value / upper };
+	}
+
 	function latencyChart(points, scale) {
 		const figure = node("figure");
 		figure.className = "latency-figure";
@@ -545,14 +573,10 @@ const GalaxyDashboard = (() => {
 		const start = points[0]?.window_end ?? 0;
 		const end = points.at(-1)?.window_end ?? start;
 		const x = time => start === end ? (left + right) / 2 : left + (right - left) * (time - start) / (end - start);
-		const max = points.reduce((value, point) => Math.max(value, Number(point.max_micros ?? 0)), 1);
-		// Reserve a separate baseline for genuine zero-duration samples on the log scale.
-		const lowest = logarithmic ? bottom - 14 : bottom;
-		const span = Math.max(1, Math.ceil(Math.log10(max)));
-		const upper = logarithmic ? 10 ** span : max;
-		const y = value => logarithmic
-			? value === 0 ? bottom : lowest - (lowest - top) * Math.log10(value) / span
-			: bottom - (bottom - top) * value / upper;
+		const values = points.flatMap(point => latencySeries.map(([, field]) => point[field]))
+			.filter(value => value != null).map(Number);
+		const max = Math.max(1, ...values);
+		const { yTicks, y } = logarithmic ? logAxis(values, max, top, bottom) : linearAxis(max, top, bottom);
 		const graph = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Write latency, ${scale} scale` });
 		graph.classList.add("galaxy-chart", "latency-chart");
 		const tick = (label, atX, atY, anchor) => {
@@ -560,12 +584,12 @@ const GalaxyDashboard = (() => {
 			text.textContent = label;
 			return text;
 		};
-		const yTicks = logarithmic
-			? [0, ...Array.from({ length: span + 1 }, (_, i) => i).filter(i => i % Math.ceil(span / 4) === 0 || i === span).map(i => 10 ** i)]
-			: [0, upper / 4, upper / 2, upper * 3 / 4, upper];
 		for (const value of yTicks) {
+			// On the log scale zero is the histogram's sub-microsecond bucket, drawn on a
+			// separate baseline below the first decade.
+			const label = logarithmic && value === 0 ? "< 1 µs" : timing(value);
 			graph.append(svg("path", { d: `M${left} ${y(value)} H${right}`, class: "galaxy-axis" }),
-				tick(timing(value), left - 8, y(value) + 4, "end"));
+				tick(label, left - 8, y(value) + 4, "end"));
 		}
 		graph.append(svg("path", { d: `M${left} ${top} V${bottom}`, class: "galaxy-axis" }));
 		const timeLabel = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
@@ -609,7 +633,7 @@ const GalaxyDashboard = (() => {
 		return points.length ? "Point to the chart to see the nearest window." : "No samples.";
 	}
 
-	function renderWriteTiming(data, kind, view, now) {
+	function renderWriteTiming(data, kind, view = {}, now = Date.now()) {
 		const fragment = document.createDocumentFragment();
 		fragment.append(node("h2", "Store write timing"));
 		if (data.status !== "available") {
@@ -633,6 +657,7 @@ const GalaxyDashboard = (() => {
 				timing(latest?.p99_micros), timing(latest?.max_micros), count(latest?.errors), age(latest?.window_end, now),
 			]),
 			phases.map(item => item.phase),
+			"Latest write timing window by phase",
 		));
 		const item = phases.find(item => item.phase === view.phase) ?? phases[0];
 		const scale = view.scale === "linear" ? "linear" : "log";
@@ -652,7 +677,7 @@ const GalaxyDashboard = (() => {
 			table(["Window end", "p50", "p90", "p95", "p99", "Max", "Rows/s"], item.trend.map(point => [
 				date(point.window_end), timing(point.p50_micros), timing(point.p90_micros), timing(point.p95_micros),
 				timing(point.p99_micros), timing(point.max_micros), number(point.rows_per_second),
-			]), item.trend.map(point => point.window_end)));
+			]), item.trend.map(point => point.window_end), `Write timing trend for ${item.phase}`));
 		const trends = grid(latencyChart(item.trend, scale), chart("Rows/s", throughput, {
 			x: date, describe: points => `Latest chart value ${number(points.at(-1)[1])}`,
 		}));
@@ -665,30 +690,46 @@ const GalaxyDashboard = (() => {
 	// Patch the rendered data without detaching live controls, scroll containers
 	// or anchor nodes. Keys keep rows/cards associated with their source when
 	// new observations or phases enter the result.
+	// Match first, remove what is gone, then move only nodes that are out of
+	// order: moving a node blurs focus and resets its scroll position.
 	function patchChildren(target, next) {
-		let current = target.firstChild;
 		const keyed = new Map([...target.children].filter(child => child.dataset?.key != null)
 			.map(child => [child.dataset.key, child]));
-		const retained = new Set();
+		const used = new Set();
+		const advance = sibling => {
+			while (sibling && used.has(sibling)) sibling = sibling.nextSibling;
+			return sibling;
+		};
+		let cursor = target.firstChild;
+		const plan = [];
 		for (const child of [...next.childNodes]) {
 			const key = child.dataset?.key;
-			const match = key == null ? current : keyed.get(key);
-			if (match?.nodeName !== child.nodeName || (key == null && match.dataset?.key != null) ||
+			cursor = advance(cursor);
+			const match = key == null ? cursor : keyed.get(key);
+			if (!match || used.has(match) || match.nodeName !== child.nodeName ||
+				(key == null && match.dataset?.key != null) ||
 				(match.localName === "canvas" && canvasContents.get(match) !== canvasContents.get(child))) {
-				target.insertBefore(child, current);
-				retained.add(child);
+				plan.push([child, null]);
 				continue;
 			}
-			if (match !== current) target.insertBefore(match, current);
-			retained.add(match);
-			current = match.nextSibling;
+			used.add(match);
+			plan.push([match, child]);
+			if (match === cursor) cursor = match.nextSibling;
+		}
+		for (const child of [...target.childNodes]) if (!used.has(child)) child.remove();
+		let at = target.firstChild;
+		for (const [placed] of plan) {
+			if (placed === at) at = at.nextSibling;
+			else target.insertBefore(placed, at);
+		}
+		for (const [match, child] of plan) {
+			if (!child) continue;
 			if (match.nodeType === Node.TEXT_NODE) {
 				if (match.data !== child.data) match.data = child.data;
 			} else {
 				patchElement(match, child);
 			}
 		}
-		for (const child of [...target.childNodes]) if (!retained.has(child)) child.remove();
 	}
 
 	function patchElement(target, next) {
@@ -700,8 +741,10 @@ const GalaxyDashboard = (() => {
 			if (target.getAttribute(name) !== value) target.setAttribute(name, value);
 		}
 		if (latencyPlots.has(next)) latencyPlots.set(target, latencyPlots.get(next));
+		// Read the selection before patching moves options out of the new select.
+		const value = next.localName === "select" ? next.value : null;
 		patchChildren(target, next);
-		if (next.localName === "select" && target.value !== next.value) target.value = next.value;
+		if (value != null && target.value !== value) target.value = value;
 	}
 
 	const lastPayload = new WeakMap();
@@ -726,7 +769,7 @@ const GalaxyDashboard = (() => {
 	async function refresh(workspace, session, signal, request, parse) {
 		await Promise.all(parts[workspace].map(async ([part, id, kind]) => {
 			const target = document.getElementById(id);
-			let payload, data;
+			let payload, data, failed = false;
 			try {
 				const response = await request(`/v1/dashboard/galaxy/${part}`, session, {}, signal);
 				payload = await response.text();
@@ -734,10 +777,16 @@ const GalaxyDashboard = (() => {
 			} catch {
 				payload = '{"status":"unavailable"}';
 				data = { status: "unavailable" };
+				failed = true;
 			}
 			if (signal.aborted) return;
 			const now = Date.now();
-			if (payload === lastPayload.get(target) || (data.status === "busy" && lastPayload.has(target))) {
+			// Keep the last good render through a failed or busy read so the layout
+			// above the viewport does not collapse; mark it stale instead.
+			const keep = lastPayload.has(target) && (failed || data.status === "busy");
+			if (failed && keep) target.dataset.stale = "true";
+			else delete target.dataset.stale;
+			if (payload === lastPayload.get(target) || keep) {
 				target.querySelectorAll("[data-observed]").forEach(label => updateAge(label, now));
 				return;
 			}
@@ -756,5 +805,6 @@ const GalaxyDashboard = (() => {
 		}));
 	}
 
-	return { refresh };
+	// The renderers are exported for synthetic checks; see docs/EVENT-DASHBOARD.md.
+	return { refresh, renderImports, renderCoverage, renderWriteTiming };
 })();

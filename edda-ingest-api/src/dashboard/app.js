@@ -296,6 +296,7 @@ function applyEddnBatch(batch) {
 	if (batch.reset) tell("EDDN worker watermark moved backward. Inspector reset to its current position; replay status is unknown.", true);
 	if (batch.skipped) {
 		eddn.gaps += Number(batch.skipped);
+		$("eddn-gaps").textContent = `${eddn.gaps.toLocaleString()} inspection gaps this session`;
 		const reasons = Object.entries(batch.skip_reasons || {}).map(([reason, count]) => `${count} ${reason}`).join(", ");
 		tell(`EDDN queue records unavailable: ${reasons || batch.skipped}. These are inspection gaps; outside-radius and unlocated events are counted separately.`, true);
 	}
@@ -362,6 +363,8 @@ function disconnect() {
 	$("journal-note").textContent = "Connection closed";
 	$("eddn-note").textContent = "Connection closed";
 	$("eddn-queue").textContent = "";
+	$("eddn-gaps").textContent = "";
+	eddn.gaps = 0;
 	$("connect").hidden = false;
 	$("disconnect").hidden = true;
 	$("token").disabled = false;
@@ -381,6 +384,9 @@ function startSession(token = "") {
 	$("disconnect").hidden = false;
 	$("session-status").textContent = "Connecting";
 	tell("Live-only session. The list uses browser arrival time; event details preserve source timestamps. No historical replay.");
+	// The collector stream is live-only and feeds Commander refreshes, so it
+	// runs for the whole session regardless of the visible tab.
+	void journalLoop(session, session.controller.signal);
 	startWorkspaceReads();
 	window.commanderDashboard?.onSessionChange();
 }
@@ -487,23 +493,19 @@ async function storageOnce(session, signal = state.workspaceController?.signal) 
 }
 async function pollWorkspace(read, interval, signal) {
 	while (!signal.aborted) {
-		await read();
+		if (!document.hidden) await read();
 		await sleep(interval, signal);
 	}
 }
 const workspaceViews = ["events", "commander", "ingest", "backfill", "galaxy", "storage"];
 function startWorkspaceReads() {
 	state.workspaceController?.abort();
-	state.journalLive = false;
-	$("connection-dot").classList.remove("live");
 	const session = state.session;
 	if (!session) return;
 	const controller = new AbortController();
 	state.workspaceController = controller;
 	const { signal } = controller;
-	$("session-status").textContent = "Connected";
 	const view = state.workspaceView;
-	if (view === "events") void journalLoop(session, signal);
 	if (view === "ingest") void eddnLoop(session, signal);
 	if (view === "storage") void pollWorkspace(() => storageOnce(session, signal), 10000, signal);
 	if (["ingest", "backfill", "galaxy"].includes(view)) {

@@ -198,5 +198,6 @@ td { font-family:ui-monospace,monospace; }
 .latency-cursor { stroke:var(--muted); stroke-dasharray:2 4; }
 .latency-data summary { cursor:pointer; }
 .latency-data .storage-table-wrap { height:14rem; overflow:auto; }
+[data-stale] { opacity:.6; transition:opacity .2s; }
 .latency-readout { height:3.4em; margin-bottom:0; overflow:auto; }
 #ingest-view > .metrics { grid-template-columns:minmax(0,22rem); }

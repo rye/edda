@@ -23,12 +23,26 @@ use tokio::{runtime::Handle, sync::mpsc, time::timeout};
 
 const QUEUED_CHUNKS: usize = 2;
 const GROUP_CHUNKS: usize = 4;
-const GROUP_TIME: Duration = Duration::from_secs(1);
+#[derive(Clone, Copy)]
+pub struct Timing {
+	group: Duration,
+	checkpoint: Duration,
+}
+
+impl Default for Timing {
+	fn default() -> Self {
+		Self {
+			group: Duration::from_secs(1),
+			checkpoint: crate::checkpoint::INTERVAL,
+		}
+	}
+}
 
 pub struct Import<'a> {
 	pub source: &'a Path,
 	pub encoding: &'a str,
 	pub bound: usize,
+	pub timing: Timing,
 	pub scope: &'a Scope,
 	pub stop: &'a AtomicBool,
 	pub artifact: &'a str,
@@ -52,7 +66,7 @@ impl Import<'_> {
 			let initial = progress.clone();
 			let parser =
 				scope.spawn(move || observe_blocking(observer, || self.parse(initial, send)));
-			let mut checkpoint = Checkpoint::new(progress);
+			let mut checkpoint = Checkpoint::new(progress, self.timing.checkpoint);
 			let written =
 				handle.block_on(self.write(&mut recv, db, budget, reporting, &mut checkpoint));
 			// Disconnect before joining: the parser may be waiting on a full channel.
@@ -175,7 +189,7 @@ impl Import<'_> {
 				skipped += timings
 					.ingest(&mut tx, batches.last().unwrap(), self.artifact)
 					.await?;
-				if batches.len() == GROUP_CHUNKS || started.elapsed() >= GROUP_TIME {
+				if batches.len() == GROUP_CHUNKS || started.elapsed() >= self.timing.group {
 					break;
 				}
 				match self.can_extend(budget) {
@@ -186,12 +200,12 @@ impl Import<'_> {
 						break;
 					}
 				}
-				let remaining = GROUP_TIME.saturating_sub(started.elapsed());
+				let remaining = self.timing.group.saturating_sub(started.elapsed());
 				let Ok(Some(next)) = timeout(remaining, recv.recv()).await else {
 					break;
 				};
 				match self.can_extend(budget) {
-					Ok(true) if started.elapsed() < GROUP_TIME => batches.push(next),
+					Ok(true) if started.elapsed() < self.timing.group => batches.push(next),
 					Ok(_) => {
 						*pending = Some(next);
 						break;
@@ -321,12 +335,12 @@ struct Checkpoint {
 }
 
 impl Checkpoint {
-	fn new(progress: Progress) -> Self {
+	fn new(progress: Progress, interval: Duration) -> Self {
 		Self {
 			durable_ordinal: progress.ordinal,
 			progress,
 			input_bytes: None,
-			cadence: Cadence::time_only(),
+			cadence: Cadence::time_only(interval),
 		}
 	}
 

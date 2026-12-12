@@ -646,6 +646,7 @@ async fn import(
 	let work = move || -> Result<()> {
 		if let Some(observer) = parser_observer {
 			return spansh::Import {
+				timing: spansh::Timing::default(),
 				source: &p,
 				encoding: &encoding,
 				bound,

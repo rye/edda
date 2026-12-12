@@ -11,6 +11,9 @@ use std::{
 	},
 };
 
+// Exercise transaction faults independently of background scheduling and disk speed.
+const FAULT_WINDOW: Duration = Duration::from_secs(60);
+
 struct Fixture {
 	root: PathBuf,
 	options: PgConnectOptions,
@@ -64,6 +67,10 @@ impl Fixture {
 				}),
 				|| {
 					Import {
+						timing: Timing {
+							group: FAULT_WINDOW,
+							checkpoint: FAULT_WINDOW,
+						},
 						source: &root.join("source.json"),
 						encoding: "raw",
 						bound: 1024,
@@ -140,7 +147,7 @@ fn configure_budget(root: &Path, margin: u64) -> Result<()> {
 fn parsed_chunks_are_checkpointed_only_after_commit_and_flush() -> Result<()> {
 	let dir = tempfile::tempdir()?;
 	let path = dir.path().join("progress.json");
-	let mut checkpoint = Checkpoint::new(Progress::default());
+	let mut checkpoint = Checkpoint::new(Progress::default(), crate::checkpoint::INTERVAL);
 	let mut chunks = Chunks::new(Progress::default());
 	let mut batches = Vec::new();
 	let mut emit = |batch| {
@@ -188,6 +195,7 @@ fn galaxy_wide_parser_admits_distant_systems_and_defers_unlocated_ones() -> Resu
 	};
 	let (send, mut recv) = mpsc::channel(2);
 	Import {
+		timing: Timing::default(),
 		source: &source,
 		encoding: "raw",
 		bound: 1024,
@@ -224,7 +232,7 @@ async fn group_rollback_retry_stop_and_checkpoint_replay() -> Result<()> {
 	let mut fixture = Fixture {
 		root: root.path().to_path_buf(),
 		options: database.options(),
-		sample_interval: Duration::from_secs(30),
+		sample_interval: FAULT_WINDOW,
 		scope: Scope::Box {
 			center_ly: [0.; 3],
 			half_extent_ly: 500.,

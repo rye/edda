@@ -59,7 +59,7 @@ Rust can serialize an integral rate as `0.0` and Bun as `0`.
 EDDA_UI_PARITY=1 bun test test/parity.test.ts
 ```
 
-CI installs the pinned macOS ARM64 Bun release after checking its archive
+CI installs the pinned Linux x64 Bun release after checking its archive
 against the release's published SHA-256. It runs type checking and the fast
 tests. The isolated PostgreSQL parity test is local and opt-in.
 

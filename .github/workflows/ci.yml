@@ -3,50 +3,68 @@ name: Edda CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: edda-ci-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: edda-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The "protect main" ruleset requires a check named `verify`; keep the job id.
   verify:
-    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: [self-hosted, macOS, ARM64, edda]
+    if: ${{ github.event_name == 'push' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
       run:
         shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
 
-      - name: Check runner tools
+      - name: Check for a local .env
         run: |
-          if [ -d "$HOME/.cargo/bin" ]; then
-            export PATH="$HOME/.cargo/bin:$PATH"
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          fi
           test ! -e .env && test ! -L .env || {
             echo "CI must run without a local .env file."
             exit 1
           }
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
           cargo --version
           cargo fmt --version
           cargo clippy --version
           python3 --version
 
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+
       - name: Install pinned nextest for this job
         run: |
           root=$(mktemp -d "$RUNNER_TEMP/nextest.XXXXXXXX")
-          archive=cargo-nextest-0.9.152-universal-apple-darwin.tar.gz
+          archive=cargo-nextest-0.9.152-x86_64-unknown-linux-gnu.tar.gz
           curl --fail --silent --show-error --location --proto '=https' \
             "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/$archive" -o "$root/$archive"
           cd "$root"
-          echo "2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76  $archive" | shasum -a 256 -c -
+          echo "d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a  $archive" | sha256sum -c -
           mkdir bin
           tar -xzf "$archive" -C bin cargo-nextest
           echo "$root/bin" >> "$GITHUB_PATH"
@@ -59,13 +77,13 @@ jobs:
       - name: Install pinned Bun for this job
         run: |
           root=$(mktemp -d "$RUNNER_TEMP/bun.XXXXXXXX")
-          archive=bun-darwin-aarch64.zip
+          archive=bun-linux-x64.zip
           curl --fail --silent --show-error --location --proto '=https' \
             "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/$archive" -o "$root/$archive"
           cd "$root"
-          echo "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10  $archive" | shasum -a 256 -c -
+          echo "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb  $archive" | sha256sum -c -
           unzip -q "$archive"
-          echo "$root/bun-darwin-aarch64" >> "$GITHUB_PATH"
+          echo "$root/bun-linux-x64" >> "$GITHUB_PATH"
 
       - name: Check Bun dashboard
         working-directory: apps/edda-ui

@@ -2,9 +2,10 @@
 
 ## Refactoring verification lanes
 
-The self-hosted macOS job downloads the upstream universal macOS archive for
-cargo-nextest 0.9.152, verifies its pinned SHA-256 digest, and adds the
-extracted binary directory to the job PATH under `RUNNER_TEMP`.
+CI runs on GitHub-hosted Ubuntu runners. The job downloads the upstream
+`x86_64-unknown-linux-gnu` archive for cargo-nextest 0.9.152, verifies its
+pinned SHA-256 digest, and adds the extracted binary directory to the job PATH
+under `RUNNER_TEMP`.
 
 For local verification, install the same version once:
 

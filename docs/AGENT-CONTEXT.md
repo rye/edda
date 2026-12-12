@@ -34,8 +34,9 @@ and cache hydration feed it. Its coverage is independent of the galaxy store.
 **Retained galaxy store, implemented here:** `edda_galaxy` retains selected whole
 systems in gzip `bytea` batches, with address-to-chunk membership and an independent
 JSONB entity/evidence projection for EDDN and commodity queries. Sync admission
-uses a frozen inclusive axis-aligned box, not region 18. The public commodity
-query does not join the private `Market.json` history in this checkout.
+uses an immutable inclusive axis-aligned box or an explicit galaxy-wide scope.
+The public commodity query does not join the private `Market.json` history in
+this checkout.
 
 **Tiered V1, integrated opt-in implementation:** the former
 `tiered-galaxy-v1-integrate` code is now in this checkout. Continue work here.

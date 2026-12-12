@@ -5,11 +5,11 @@ streaming Spansh imports, and optional one-time archive catch-up. The operator
 owns process launches, migrations, credentials and restart decisions. No command
 starts the API. Use a dedicated writer connection URL via `DATABASE_URL`.
 
-The current projection is a **frozen axis-aligned box**, at most ±500 Ly on each
-axis around an explicitly supplied confirmed position. It is not a complete
-galaxy database, a sphere, or guaranteed complete coverage inside the box. Whole
-selected system objects, including station and body trees, reach the galaxy
-crate unchanged. The compressed baseline still traverses the full galaxy.
+The projection scope is immutable for a given root. Choose an inclusive
+axis-aligned box, at most ±500 Ly on each axis around a confirmed position, or
+an explicit galaxy-wide scope. Both traverse the full compressed baseline and
+pass whole selected system objects, including station and body trees, to the
+galaxy crate. Coverage in either form depends on published observations.
 
 ```sh
 cargo build -p edda-galaxy-sync
@@ -22,14 +22,41 @@ ROOT=.edda/galaxy-sync
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" migrate
 ```
 
+For galaxy-wide projection, use a separate initialized root and run
+`configure-scope --all` there to write `{"all":true}` to `scope.json`. The box
+form stores `center_ly` and `half_extent_ly`. The two forms are mutually
+exclusive. Galaxy-wide baseline imports select systems with a valid unsigned
+address, name, and finite three-dimensional coordinates.
+
 The parent/operator supplies the confirmed center; never commit private
 `scope.json`, commander evidence, credentials or downloaded artifacts. Scope
 configuration is immutable: repeating identical configuration is safe; a changed
 scope requires a different root and explicit replay/import. Existing database
 rows are not deleted by scope configuration. Use a separate database for a
 separate scope when strict exclusion of previous rows matters. Import checkpoint
-names and contents include the scope SHA256, so progress cannot resume under a
-moved center. Raw capture has no scope filter.
+names and contents include the scope SHA-256. Existing box files and hashes
+remain compatible. Galaxy-wide imports start their own checkpoints and use the
+existing per-system reconciliation when the database already contains box data.
+Raw capture has no scope filter. `status`, `preflight`, and `storage-report`
+report `scope_form` as `box`, `galaxy-wide`, or `null` before configuration.
+
+### Galaxy-wide capacity
+
+The estimated PostgreSQL footprint is **200–300 GB**. The decoded Spansh dump
+is about 620 GB, averaging about 3 KB per system. A roughly 995,000-system box
+import retained about 32 GB of raw system JSON in baseline chunks at a 6.4×
+compression ratio. That box averaged about 32 KB per system. Applying the
+observed compression ratio to the full dump estimates about 100 GB for baseline
+chunks. Per-system storage observed in the box projects to about 110 GB for
+system entity rows and their indexes and 35 GB for `baseline_system`. These
+figures extrapolate from a box import and exclude the retained dump and
+operational headroom.
+
+The operator decides whether to run a galaxy-wide import. Before starting,
+review the projected database and retained artifacts against the fixed
+[storage ceiling](#compressed-baseline-chunks-and-the-storage-ceiling). Measure
+free space and reserves on the source and PostgreSQL volumes and keep the disk
+watchdog and storage budget active.
 
 ## Capture and project independently
 
@@ -66,12 +93,14 @@ Application data errors are copied durably into SQLite's `quarantine` table befo
 advancing, so one malformed record cannot permanently block later messages.
 
 `StarPos` controls live spatial selection when supplied. Otherwise the projector
-requires exactly one same-world stored system with exact name (and matching
-SystemAddress when present) and known in-box coordinates. It never fuzzy matches
-or creates globally unlocated systems. Commodity messages therefore become
+uses an exact same-world stored system name and a matching SystemAddress when
+present. Box mode requires one candidate with stored coordinates and selects
+it if those coordinates are in the box. Galaxy-wide mode requires a unique
+candidate with valid coordinates and admits supported, located EDDN traffic
+across the galaxy, so the store continues growing. Commodity messages can become
 projectable after a baseline or located Journal observation establishes their
-system. Missing/ambiguous positions are explicitly deferred; out-of-box records
-are ignored. Both remain in the raw queue until explicit cleanup. Replay after
+system. Missing or ambiguous locations are deferred and out-of-box records are
+ignored. Both remain in the raw queue until explicit cleanup. Replay after
 baseline to recover earlier deferred commodity observations. The galaxy crate
 reports unsupported schemas/events as ignored. Worker output includes sequence,
 schema and scope decision; `worker-state.json` records the latest checkpointed
@@ -581,7 +610,9 @@ python3 scripts/galaxy-bootstrap.py \
   --config /private/path/bootstrap-config.json
 ```
 
-The private immutable config supplies `database_url`, `database_volume`,
+The supervisor is for the approved 500 Ly box and its box-specific acceptance
+checks. Run galaxy-wide operations with the sync CLI. The private immutable
+supervisor config supplies `database_url`, `database_volume`,
 `download_pid`, `worker_pid`, `worker_command` (the exact expected command),
 `headers` (the external transfer response-header path), `archive_from`,
 `archive_until` (until-exclusive finalized UTC dates, at most 31 days),

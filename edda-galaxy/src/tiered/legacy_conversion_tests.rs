@@ -150,7 +150,7 @@ async fn old_exclusion_must_precede_repeatable_snapshot() -> Result<()> {
 }
 
 #[test]
-fn pinned_fingerprints_match_dda5901() -> anyhow::Result<()> {
+fn pinned_fingerprints_match_recorded_revisions() -> anyhow::Result<()> {
 	let binding = AcceptedBinding::current()?;
 	let descriptor = concat!(
 		r#"{"version":"edda-retained-conversion-v1","policy":"non-commerce-whole-record-v1","world":"live","canonical_contract":"dbbae1aca0254da56cdb7225e8abff48776e4158304cd8fa140a73bf85967a31","inputs":{"#,
@@ -164,16 +164,16 @@ fn pinned_fingerprints_match_dda5901() -> anyhow::Result<()> {
 		r#""progress_sql":"9fddde29916ff7231bfdb890c0d04c9f81eeb6725e626aa95433ba21542d6e92","#,
 		r#""read_contract":"7ffacffee79e6688f5aaef4756a0751a336c48b5c2e3b8cd9e997f06a28bccfa","#,
 		r#""read_field_bridge":"31ab7e69ecfd03aaae0176ce84c5b31ae9aa8cf5f1711f06ba3f87aca27494e7","#,
-		r#""reconciliation":"f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0","#,
+		r#""reconciliation":"d86a56e6f59a63da6a3b0db1c157262ccaa1a3c1861e88805badc1b2ba482a90","#,
 		r#""retained_admission":"2b1e7953743f61b2819e2217c8111d98ee6c9634ef80ec7dba47feabf25a0faa"}}"#,
 	);
 	assert_eq!(serde_json::to_string(binding.descriptor())?, descriptor);
 	assert_eq!(
 		binding.digest(),
 		[
-			0x80, 0x6a, 0xb2, 0xf2, 0xe8, 0xe5, 0xeb, 0xe8, 0xfc, 0xb0, 0xe1, 0x96, 0x93, 0xdb,
-			0x48, 0x50, 0x79, 0x46, 0xe3, 0x67, 0xa5, 0x20, 0x86, 0x6d, 0x96, 0xc1, 0x6e, 0xf5,
-			0x92, 0x53, 0x54, 0x8e
+			0xf8, 0xad, 0x36, 0xa0, 0x39, 0x2f, 0xe9, 0x42, 0xea, 0x64, 0x0b, 0x86, 0xf2, 0x22,
+			0xb0, 0x04, 0x24, 0x28, 0x98, 0xae, 0x15, 0x15, 0x24, 0x9d, 0x3e, 0x3e, 0x91, 0x4e,
+			0x04, 0xac, 0x02, 0x72
 		]
 	);
 	Ok(())

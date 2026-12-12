@@ -47,8 +47,10 @@ const LEGACY_CONVERSION_INPUT_REVISIONS: &[(&str, &str)] = &[
 		"31ab7e69ecfd03aaae0176ce84c5b31ae9aa8cf5f1711f06ba3f87aca27494e7",
 	),
 	(
+		// Bumped from the dda5901 value when reconciliation began canonicalizing
+		// extension histories (#19).
 		"reconciliation",
-		"f97d83336498fc73d4c375324ee13b9f81d26b43b47dcf03c5c8a56f96dd34e0",
+		"d86a56e6f59a63da6a3b0db1c157262ccaa1a3c1861e88805badc1b2ba482a90",
 	),
 	(
 		"retained_admission",

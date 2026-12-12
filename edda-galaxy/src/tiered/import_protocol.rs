@@ -46,9 +46,11 @@ pub struct RunProgress {
 }
 
 // Pinned revision identifiers. Change each deliberately when its semantics change.
+// The adapter revision was bumped from the dda5901 value when reconciliation began
+// canonicalizing extension histories (#19).
 const STAGE_FINGERPRINT: &str = "794ed2fce1ae507d255f2bd23af79d71715a15baf5ed0249f2b9b758e030bba1";
 const ADAPTER_FINGERPRINT: &str =
-	"5a644acda5977517a66bc6f63ec4869becbabea16895b285429ff8e4fc5c56ab";
+	"e9d3c6569d6bf64f565e24b310c7809797f4bb39573be92016615f9db42154b5";
 /// Pinned parser revision shared by source import and coverage checks. Update on semantic changes.
 pub const PARSER_SHA256: &str = "b0bbce8795f1a890afd30cef1e9fa003144f1ce76c9c6950fc51b2cf91f29e75";
 

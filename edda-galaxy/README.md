@@ -135,18 +135,21 @@ and 204,800 bytes. Timings were approximately 0.38 and 4.68 seconds. Per-table
 heap/TOAST/index breakdowns are emitted by the example. These are finite prefix
 samples and include small-table/page/index fixed costs, not a capacity forecast.
 
-## Online commodity-key and station-address indexes
+## Online indexes
 
 `migrate` installs 0036 and audits the latest tracked schema. Upgrade explicitly
 on a dedicated autocommit connection using `migrate_online`, or run:
 
 ```sh
-PGDATABASE=edda-dev cargo run -p edda-galaxy --example migrate-online
+cargo run -p edda-galaxy --example migrate-online
 ```
 
-Set the usual PostgreSQL `PGHOST`, `PGPORT`, and `PGUSER` environment variables
-when needed. No server restart is required for the index. The helper rejects
-both SQLx transactions and literal SQL `BEGIN` before changing session state.
+Set `DATABASE_URL` to the writer database. When it is unset, the helper uses
+the usual PostgreSQL `PG*` connection variables. For the 0046 importer upgrade,
+follow the [galaxy-sync operator steps](../docs/GALAXY-SYNC.md#upgrade-the-baseline-chunk-index).
+
+The helper rejects both SQLx transactions and literal SQL `BEGIN` before
+changing session state.
 It uses `lock_timeout=2s`, `statement_timeout=30min`, and concurrent index DDL;
 it restores session settings when returning. Discard a connection if its future
 is cancelled. Rerun the same command after a lock timeout or interruption.

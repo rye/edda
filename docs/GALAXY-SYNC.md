@@ -58,6 +58,19 @@ review the projected database and retained artifacts against the fixed
 free space and reserves on the source and PostgreSQL volumes and keep the disk
 watchdog and storage budget active.
 
+## Upgrade the baseline chunk index
+
+When upgrading to a build with migration 0046, stop the importer. Set
+`DATABASE_URL` to the writer database and run this command from the updated
+checkout.
+
+```sh
+cargo run --release -p edda-galaxy --example migrate-online
+```
+
+Restart the importer from the new build. It resumes from its checkpoint.
+Older importer binaries refuse to start once version 46 is recorded.
+
 ## Capture and project independently
 
 Run these as separate operator-managed processes. Start capture before baseline

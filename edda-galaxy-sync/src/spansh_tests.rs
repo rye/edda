@@ -1,5 +1,5 @@
 use super::*;
-use crate::{download::Artifact, storage::load};
+use crate::{download::Artifact, storage::load, storage_limit::StorageLimit};
 use serde_json::{Value, json};
 use sqlx::postgres::PgConnectOptions;
 use std::{
@@ -71,6 +71,7 @@ impl Fixture {
 						stop: &stop,
 						artifact: "fixture",
 						checkpoint: &root.join("progress.json"),
+						limit: &StorageLimit::default(),
 						guard: &ResourceGuard {
 							root: root.clone(),
 							database_volume: None,
@@ -131,6 +132,7 @@ fn configure_budget(root: &Path, margin: u64) -> Result<()> {
 		vec![],
 		margin,
 		Some(root.join("source.json")),
+		StorageLimit::default(),
 	)
 }
 
@@ -194,6 +196,7 @@ fn galaxy_wide_parser_admits_distant_systems_and_defers_unlocated_ones() -> Resu
 		artifact: "fixture",
 		checkpoint: &dir.path().join("progress.json"),
 		guard: &guard,
+		limit: &StorageLimit::default(),
 	}
 	.parse(Progress::default(), send)?;
 	let batch = recv.try_recv()?;

@@ -282,6 +282,7 @@ fn computed(peak: Option<u64>) -> Result<Computed> {
 		20_000,
 		30_000,
 		Reservations {
+			limit: &StorageLimit::default(),
 			remaining_download: 777,
 			context_prepaid: peak,
 		},
@@ -340,11 +341,13 @@ fn prepayment_unknown_overflow_and_fixed_ceiling_refusals() -> Result<()> {
 	let market_edge = MARKET_BUDGET_BYTES - MARKET_IN_FLIGHT_BYTES - 60_000;
 	ensure!(computed(Some(market_edge)).is_ok() && computed(Some(market_edge + 1)).is_err());
 	let r = Reservations {
+		limit: &StorageLimit::default(),
 		remaining_download: 0,
 		context_prepaid: Some(4096),
 	};
 	ensure!(calculate_with_context(&allocation(), 20_000, 30_000, r, MARGIN, "a", "b").is_err());
 	let r = Reservations {
+		limit: &StorageLimit::default(),
 		remaining_download: OVERALL_CEILING_BYTES
 			- MARGIN
 			- 50_000
@@ -366,6 +369,7 @@ fn prepayment_unknown_overflow_and_fixed_ceiling_refusals() -> Result<()> {
 			== OVERALL_CEILING_BYTES
 	);
 	let r = Reservations {
+		limit: &StorageLimit::default(),
 		remaining_download: r.remaining_download,
 		context_prepaid: Some(1),
 	};

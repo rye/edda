@@ -34,6 +34,7 @@ pub struct Import<'a> {
 	pub artifact: &'a str,
 	pub checkpoint: &'a Path,
 	pub guard: &'a ResourceGuard,
+	pub limit: &'a crate::storage_limit::StorageLimit,
 }
 
 impl Import<'_> {
@@ -151,7 +152,7 @@ impl Import<'_> {
 	}
 
 	async fn admit(&self, db: &mut PgConnection, budget: &mut budget::Monitor) -> Result<()> {
-		self.guard.check()?;
+		self.guard.check(self.limit)?;
 		budget.check(db).await
 	}
 
@@ -214,7 +215,7 @@ impl Import<'_> {
 
 	fn can_extend(&self, budget: &budget::Monitor) -> Result<bool> {
 		check_import_interrupt(self.stop)?;
-		self.guard.check()?;
+		self.guard.check(self.limit)?;
 		Ok(!budget.sample_due()?)
 	}
 
@@ -241,7 +242,7 @@ impl Import<'_> {
 				for batch in batches {
 					if !batch.values.is_empty() {
 						check_import_interrupt(self.stop)?;
-						self.guard.check()?;
+						self.guard.check(self.limit)?;
 						skipped += timings.ingest(&mut tx, batch, self.artifact).await?;
 					}
 				}

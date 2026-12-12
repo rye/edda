@@ -1,9 +1,12 @@
 //! Explicit metadata-only ledger producer. No adoption, import, grants or activation.
+use crate::storage_limit::StorageLimit;
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, SecondsFormat, TimeDelta};
 use clap::Parser;
 use edda_galaxy::tiered::markets::{self, VerifiedCharges};
-use edda_galaxy_contract::{MARKET_BUDGET_BYTES, MARKET_IN_FLIGHT_BYTES, OVERALL_CEILING_BYTES};
+#[cfg(test)]
+use edda_galaxy_contract::OVERALL_CEILING_BYTES;
+use edda_galaxy_contract::{MARKET_BUDGET_BYTES, MARKET_IN_FLIGHT_BYTES};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
@@ -59,6 +62,9 @@ fn add(total: &mut u64, n: u64) -> Result<()> {
 pub struct Args {
 	#[arg(long, hide_env_values = true)]
 	pub database_url: String,
+	/// Use the sync root's configured overall ceiling and disk reserve.
+	#[arg(long)]
+	pub sync_root: Option<PathBuf>,
 	#[arg(long, required = true)]
 	pub overall_root: Vec<PathBuf>,
 	#[arg(long, required = true)]
@@ -190,6 +196,7 @@ pub struct Computed {
 	pub charges: VerifiedCharges,
 	pub audit: Value,
 }
+#[cfg(test)]
 fn calculate(
 	a: &inventory::Allocation,
 	sql_before: u64,
@@ -206,6 +213,7 @@ fn calculate(
 		Reservations {
 			remaining_download: reservation,
 			context_prepaid: Some(0),
+			limit: &StorageLimit::default(),
 		},
 		free,
 		start,
@@ -214,7 +222,8 @@ fn calculate(
 }
 /// Arithmetic inputs only, never an allocation or ownership capability.
 #[derive(Clone, Copy)]
-struct Reservations {
+struct Reservations<'a> {
+	limit: &'a StorageLimit,
 	remaining_download: u64,
 	/// Disjoint non-filesystem prepayment; unknown must never mean zero.
 	context_prepaid: Option<u64>,
@@ -223,7 +232,7 @@ fn calculate_with_context(
 	a: &inventory::Allocation,
 	sql_before: u64,
 	sql_after: u64,
-	reservations: Reservations,
+	reservations: Reservations<'_>,
 	free: u64,
 	start: &str,
 	valid_until: &str,
@@ -256,8 +265,10 @@ fn calculate_with_context(
 	let mut overall = other;
 	add(&mut overall, market)?;
 	ensure!(
-		overall <= OVERALL_CEILING_BYTES,
-		"fixed overall cap exhausted"
+		reservations.limit.admits(overall),
+		"RESOURCE STOP: overall cap exhausted (budget_mode={}, hard_budget_bytes={})",
+		reservations.limit.mode(),
+		json!(reservations.limit.ceiling_bytes)
 	);
 	ensure!(
 		free >= MARGIN + MARKET_IN_FLIGHT_BYTES,
@@ -275,7 +286,7 @@ fn calculate_with_context(
 		},
 		audit: json!({
 			"allocation":a,"sql_market_before":sql_before,"sql_market_after":sql_after,"sql_guard_min":sql_low,"sql_cap_check_max":sql_high,"physical_minus_sql_delta":delta,
-			"remaining_download_reservation":reservation,"overall_margin":MARGIN,"market_in_flight_reserve":MARKET_IN_FLIGHT_BYTES,"market_cap":MARKET_BUDGET_BYTES,"overall_cap":OVERALL_CEILING_BYTES,
+			"remaining_download_reservation":reservation,"overall_margin":MARGIN,"market_in_flight_reserve":MARKET_IN_FLIGHT_BYTES,"market_cap":MARKET_BUDGET_BYTES,"overall_cap":reservations.limit.ceiling_bytes,
 			"formula":"overall_other=F-D-E+remaining_download_reservation+20GiB; staging=external_staging+max(D-min(SQL_before,SQL_after),0)",
 			"alias_priority":"physical market relation files (D) before external allocation (E); external aliases: backup > latest/history > staging; every inode once overall and once in market allocation",
 			"risks":"periodic admission, not a coherent filesystem snapshot or absolute quota; producer publication lock does not bind other writers; concurrent growth, WAL and in-flight writes remain risks"
@@ -403,6 +414,13 @@ pub async fn measure(
 ) -> Result<(Computed, Guard)> {
 	args.validate()?;
 	cancel.check()?;
+	let limit = if let Some(root) = &args.sync_root {
+		let limit = StorageLimit::load(root)?;
+		limit.check_floor(root)?;
+		limit
+	} else {
+		StorageLimit::default()
+	};
 	// Conservative local deadline starts BEFORE the server clock round trip.
 	let began = Instant::now();
 	let start = db_clock(db).await?;
@@ -448,15 +466,22 @@ pub async fn measure(
 	let free_after = free_space(&roots, &guard)?;
 	let end = db_clock(db).await?;
 	fresh(&start, &until, &end, &guard)?;
-	let mut result = calculate(
+	let mut result = calculate_with_context(
 		&allocation,
 		sql_before,
 		sql_after,
-		args.remaining_download_bytes,
+		Reservations {
+			limit: &limit,
+			remaining_download: args.remaining_download_bytes,
+			context_prepaid: Some(0),
+		},
 		free_before.min(free_after).min(inventory.free),
 		&start,
 		&until,
 	)?;
+	if let Some(root) = &args.sync_root {
+		limit.check_floor(root)?;
+	}
 	result.audit["version"] = json!("galaxy-external-ledger-v1");
 	result.audit["entries_visited"] = json!(inventory.visited);
 	result.audit["elapsed_ms"] = json!(began.elapsed().as_millis() as u64);

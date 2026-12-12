@@ -38,11 +38,7 @@ async fn assert_maintenance_response(app: &Router, body: String, accepted: bool)
 
 #[tokio::test]
 async fn maintenance_request_wire_matrix() {
-	let app = router(
-		Credential::new("synthetic-dashboard-token"),
-		&Options::default(),
-	)
-	.unwrap();
+	let app = router(Credential::new("synthetic-dashboard-token"), None);
 	for action in [
 		"analyze",
 		"vacuum",
@@ -112,11 +108,7 @@ async fn maintenance_request_wire_matrix() {
 
 #[tokio::test]
 async fn maintenance_request_json_forms() {
-	let app = router(
-		Credential::new("synthetic-dashboard-token"),
-		&Options::default(),
-	)
-	.unwrap();
+	let app = router(Credential::new("synthetic-dashboard-token"), None);
 	for (body, accepted) in [
 		(r#"{"action":{"vacuum":null},"table":"entity"}"#, true),
 		(r#"["analyze","entity"]"#, true),

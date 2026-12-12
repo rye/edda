@@ -672,7 +672,8 @@ fn skip_future_patches(patches: &mut Vec<Patch>, latest: &str) -> u64 {
 }
 // The row-wise path read its own JSONB writes between patches. PostgreSQL
 // expands numeric exponents and removes the sign on zero. Preserve those
-// spellings for value hashes when an equal-time patch follows in this batch.
+// spellings when another patch for the same entity follows. Equal-time patches
+// hash the stored spelling to break ties.
 fn normalize_jsonb(value: &mut Value) -> Result<()> {
 	match value {
 		Value::Array(items) => items.iter_mut().try_for_each(normalize_jsonb),
@@ -745,8 +746,8 @@ async fn apply(
 			..ignored()
 		});
 	}
-	// All writers lock entities in the same order. Stable ordering also covers
-	// repeated station entries in nested provider exports.
+	// Stable ordering preserves time order for repeated station entries in
+	// nested provider exports.
 	patches.sort_by(|a, b| (a.kind, &a.key, &a.time).cmp(&(b.kind, &b.key, &b.time)));
 	let identity = json!({"world":world,"patches":patches.iter().map(|p| json!([p.kind,p.key,p.time,p.data])).collect::<Vec<_>>()});
 	let digest = hash(&identity);
@@ -794,12 +795,13 @@ async fn apply(
 		sqlx::postgres::PgQueryResult::rows_affected,
 	)
 	.await?;
-	// The C collation matches Rust's bytewise order. The first statement
-	// claims missing keys in this order too, without revisiting visible keys.
-	let locked: Vec<(Value, Value)> = measure(
+	// Each statement uses Rust's bytewise key order. The INSERT claims missing
+	// keys first, then SELECT locks all keys. Across apply calls in an outer
+	// transaction, held locks can still form a cycle with a concurrent writer.
+	let locked: Vec<(String, String, Value, Value)> = measure(
 		Phase::EntityLock,
 		sqlx::query_as(
-			"SELECT e.data,e.provenance
+			"SELECT e.kind,e.key,e.data,e.provenance
 			 FROM unnest($2::text[],$3::text[]) k(kind,key)
 			 JOIN edda_galaxy.entity e ON e.world=$1 AND e.kind=k.kind AND e.key=k.key
 			 ORDER BY e.kind COLLATE \"C\",e.key COLLATE \"C\" FOR UPDATE OF e",
@@ -822,7 +824,13 @@ async fn apply(
 	let mut changed_keys = Vec::new();
 	let mut changed_data = Vec::new();
 	let mut changed_provenance = Vec::new();
-	for (group, (mut data, provenance)) in patches.chunk_by(same_entity).zip(locked) {
+	for (group, (kind, key, mut data, provenance)) in patches.chunk_by(same_entity).zip(locked) {
+		ensure!(
+			group[0].kind == kind && group[0].key == key,
+			"locked entity {kind}/{key} does not match patch group {}/{}",
+			group[0].kind,
+			group[0].key
+		);
 		let mut provenance = expand_provenance(&provenance, &data)?;
 		let old_refs = refs(&provenance);
 		let mut changed = 0;

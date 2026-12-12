@@ -423,7 +423,16 @@ async fn compact_fragments(db: &mut PgConnection, limit: i64) -> Result<usize> {
 		}
 		let new = store(db, &retained).await?.0;
 		let addresses: Vec<_> = live.iter().map(|(address, _)| address.as_str()).collect();
-		write_membership(db, &addresses, &new).await?;
+		// Standalone maintenance only requires UPDATE on existing membership.
+		sqlx::query(
+			"UPDATE edda_galaxy.baseline_system s SET chunk=$2,ordinal=m.ordinal-1
+			 FROM unnest($1::text[]) WITH ORDINALITY AS m(address,ordinal)
+			 WHERE s.address=m.address",
+		)
+		.bind(&addresses)
+		.bind(&new)
+		.execute(&mut *db)
+		.await?;
 		sqlx::query("UPDATE edda_galaxy.baseline_chunk SET refs=refs+$2 WHERE hash=$1")
 			.bind(new)
 			.bind(live.len() as i32)

@@ -479,6 +479,51 @@ async fn batched_ingestion_equivalence() -> Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "explicit isolated PostgreSQL maintenance privilege proof"]
+async fn compact_baseline_with_membership_update_grant() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = test_database(&pg).await?;
+	ingest_spansh_chunk(
+		&mut db,
+		&[fixture_system(1, 1), fixture_system(2, 1)],
+		"fixture",
+	)
+	.await?;
+	// Leave address 2 at its original ordinal in a partially referenced chunk.
+	sqlx::raw_sql(
+		"DELETE FROM edda_galaxy.baseline_system WHERE address='1';
+		 UPDATE edda_galaxy.baseline_chunk SET refs=1;
+		 CREATE ROLE compact_fixture;
+		 GRANT USAGE ON SCHEMA edda_galaxy TO compact_fixture;
+		 GRANT SELECT, INSERT, UPDATE, DELETE ON edda_galaxy.baseline_chunk TO compact_fixture;
+		 GRANT SELECT, UPDATE ON edda_galaxy.baseline_system TO compact_fixture;",
+	)
+	.execute(&mut db)
+	.await?;
+	let mut tx = db.begin().await?;
+	sqlx::query("SET LOCAL ROLE compact_fixture")
+		.execute(&mut *tx)
+		.await?;
+	let can_insert: bool =
+		sqlx::query_scalar("SELECT has_table_privilege('edda_galaxy.baseline_system','INSERT')")
+			.fetch_one(&mut *tx)
+			.await?;
+	assert!(!can_insert);
+	assert_eq!(compact_baseline(&mut tx, 1, false).await?["repacked"], 1);
+	tx.commit().await?;
+	let membership: Vec<(String, i32, i32, i32)> = sqlx::query_as(
+		"SELECT s.address,s.ordinal,c.entries,c.refs
+		 FROM edda_galaxy.baseline_system s JOIN edda_galaxy.baseline_chunk c ON c.hash=s.chunk",
+	)
+	.fetch_all(&mut db)
+	.await?;
+	assert_eq!(membership, [("2".into(), 0, 1, 1)]);
+	assert_eq!(record(&mut db, "2").await?.unwrap().system["id64"], 2);
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test]
 #[ignore = "explicit isolated PostgreSQL timing fixture"]
 async fn batched_ingestion_timing() -> Result<()> {
 	use std::time::Instant;

@@ -4,6 +4,10 @@ use clap::{Subcommand, ValueEnum};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use std::{fs::File, io::Read, path::PathBuf};
+
+mod import_readiness;
+pub use import_readiness::ImportGrowth;
+
 #[derive(Debug, Clone, ValueEnum)]
 pub enum Capability {
 	Cache,
@@ -93,6 +97,11 @@ pub enum Command {
 	ResourceObserve,
 	/// Aggregate admission status. Does not measure disk or delete anything.
 	ResourceStatus,
+	/// Report advisory storage readiness for a proposed import as JSON.
+	ImportReadiness {
+		#[command(flatten)]
+		growth: ImportGrowth,
+	},
 	/// List at most two outstanding acquisition commitments for crash recovery.
 	ResourceReservations,
 	/// Release a known acquisition commitment; does not remove any files.
@@ -165,6 +174,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 		}
 		Command::ResourceObserve => edda_ingestion::observe_resources(db).await,
 		Command::ResourceStatus => edda_ingestion::resource_admission(db, 0, 0, 0).await,
+		Command::ImportReadiness { growth } => import_readiness::report(db, growth).await,
 		Command::ResourceReservations => edda_ingestion::resource_reservations(db).await,
 		Command::ResourceRelease { reservation_id } => {
 			edda_ingestion::release_resources(db, reservation_id.parse()?).await

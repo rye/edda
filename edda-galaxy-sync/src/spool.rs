@@ -94,6 +94,28 @@ pub fn initialize(root: &Path) -> Result<()> {
 	storage::atomic_raw(&root.join("queue"), FENCE)
 }
 
+pub struct Record {
+	payload: Vec<u8>,
+	checksum: [u8; 32],
+	captured_at: i64,
+}
+
+impl Record {
+	pub fn encode(value: &Value, received_at: SystemTime) -> Result<Self> {
+		let mut payload = serde_json::to_vec(value)?;
+		payload.push(b'\n');
+		Ok(Self {
+			checksum: Sha256::digest(&payload).into(),
+			payload,
+			captured_at: i64::try_from(received_at.duration_since(UNIX_EPOCH)?.as_secs())?,
+		})
+	}
+
+	pub fn payload_len(&self) -> usize {
+		self.payload.len()
+	}
+}
+
 pub struct Queue {
 	root: PathBuf,
 	db: Connection,
@@ -118,11 +140,25 @@ impl Queue {
 			_lock: guard,
 		})
 	}
+	#[cfg(test)]
+	pub fn set_busy_handler(&self, handler: fn(i32) -> bool) -> Result<()> {
+		Ok(self.db.busy_handler(Some(handler))?)
+	}
+
+	#[cfg(test)]
 	pub fn push(&mut self, value: &Value) -> Result<u64> {
-		let mut payload = serde_json::to_vec(value)?;
-		payload.push(b'\n');
+		self.push_batch(&[Record::encode(value, SystemTime::now())?])
+	}
+
+	/// Commit a nonempty ordered batch, returning its first sequence.
+	pub fn push_batch(&mut self, records: &[Record]) -> Result<u64> {
+		ensure!(!records.is_empty(), "empty capture batch");
+		let batch_bytes: u64 = records
+			.iter()
+			.map(|record| record.payload_len() as u64)
+			.sum();
 		ensure!(
-			fs2::available_space(&self.root)? >= self.reserve.saturating_add(payload.len() as u64),
+			fs2::available_space(&self.root)? >= self.reserve.saturating_add(batch_bytes),
 			"LOSS RISK: free disk reserve reached; capture stopped"
 		);
 		let tx = self
@@ -135,17 +171,24 @@ impl Queue {
 		)?;
 		ensure!(
 			(bytes as u64)
-				.checked_add(payload.len() as u64)
+				.checked_add(batch_bytes)
 				.is_some_and(|n| n <= self.max),
 			"LOSS RISK: queue quota reached; capture stopped"
 		);
-		let next = seq.checked_add(1).context("queue sequence overflow")?;
-		let checksum = Sha256::digest(&payload).to_vec();
-		let captured_at = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?;
-		tx.execute(
-			"INSERT INTO messages VALUES(?1,?2,?3,?4)",
-			params![seq, payload, checksum, captured_at],
-		)?;
+		let next = seq
+			.checked_add(i64::try_from(records.len())?)
+			.context("queue sequence overflow")?;
+		{
+			let mut insert = tx.prepare_cached("INSERT INTO messages VALUES(?1,?2,?3,?4)")?;
+			for (sequence, record) in (seq..next).zip(records) {
+				insert.execute(params![
+					sequence,
+					record.payload,
+					record.checksum.as_slice(),
+					record.captured_at
+				])?;
+			}
+		}
 		tx.execute("UPDATE queue_meta SET next_sequence=?1 WHERE id=1", [next])?;
 		tx.commit()?;
 		Ok(seq as u64)
@@ -382,6 +425,24 @@ mod tests {
 				1
 			);
 		}
+		Ok(())
+	}
+
+	#[test]
+	fn rejected_batch_leaves_sequence_and_quota_unchanged() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path();
+		initialize(root)?;
+		let records = [
+			Record::encode(&json!({"n": 1}), UNIX_EPOCH)?,
+			Record::encode(&json!({"n": 2}), UNIX_EPOCH)?,
+		];
+		let mut queue = Queue::open(root, records[0].payload_len() as u64, 0)?;
+		let reader = Reader::open(root)?;
+		assert!(queue.push_batch(&records).is_err());
+		assert_eq!(reader.latest()?, 0);
+		assert_eq!(queue.push_batch(&records[..1])?, 1);
+		assert_eq!(reader.raw(1)?, b"{\"n\":1}\n");
 		Ok(())
 	}
 

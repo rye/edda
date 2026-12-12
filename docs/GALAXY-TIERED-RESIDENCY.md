@@ -28,6 +28,13 @@ migrations 0039, 0040, 0041, and 0043. It also upgrades an audited 0041
 installation directly to 0043. Migration 0042 belongs to the separate catalog
 registry. Use a fresh database if a disposable preview fixture registered
 system residency under 0042.
+
+0043 is recorded in `edda_galaxy_v1.migration`. A database can already have
+legacy migrations 0044–0046 recorded in `edda_galaxy.migration`. Use
+`galaxy-schema install` to apply 0043 and `galaxy-schema audit` to check both
+registries. The `migrate-online` command continues to manage legacy indexes
+independently.
+
 Registration creates schema objects and the empty market control record.
 It performs no data load or conversion and leaves application layout selection
 to the operator. A 0043 deployment needs updated tiered readers and writers and

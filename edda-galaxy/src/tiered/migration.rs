@@ -481,6 +481,18 @@ mod tests {
 		.await?;
 		let settings:(String,String,String)=sqlx::query_as("SELECT current_setting('search_path'),current_setting('lock_timeout'),current_setting('statement_timeout')").fetch_one(&mut db).await?;
 		migrate_tiered_through(&mut db, 41).await?;
+		// Legacy telemetry and concurrent indexes can all predate tiered 0043.
+		crate::migrate_online(&mut db).await?;
+		let legacy_ledger =
+			"SELECT version,checksum,shape FROM edda_galaxy.migration ORDER BY version";
+		let legacy_before: Vec<(i32, String, Value)> =
+			sqlx::query_as(legacy_ledger).fetch_all(&mut db).await?;
+		assert!(
+			legacy_before
+				.iter()
+				.map(|row| row.0)
+				.eq([36, 37, 38, 44, 45, 46])
+		);
 		audit_tiered(&mut db).await?;
 		let predecessor: Value =
 			sqlx::query_scalar("SELECT shape FROM edda_galaxy_v1.migration WHERE version=41")
@@ -488,7 +500,11 @@ mod tests {
 				.await?;
 		migrate_tiered(&mut db).await?;
 		migrate_tiered(&mut db).await?;
+		crate::migrate_online(&mut db).await?;
 		audit_tiered(&mut db).await?;
+		let legacy_after: Vec<(i32, String, Value)> =
+			sqlx::query_as(legacy_ledger).fetch_all(&mut db).await?;
+		assert_eq!(legacy_before, legacy_after);
 		let kept_predecessor: Value =
 			sqlx::query_scalar("SELECT shape FROM edda_galaxy_v1.migration WHERE version=41")
 				.fetch_one(&mut db)

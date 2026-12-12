@@ -78,7 +78,7 @@ pub async fn fetch(root: &Path, a: &Artifact, reserve: u64, loopback: bool) -> R
 		return Ok(final_path);
 	}
 	if final_path.exists() {
-		let (digest, stamp) = hash_file(&mut File::open(&final_path)?, a.bytes)?;
+		let (digest, stamp) = hash_file(&mut open_artifact(&final_path)?, a.bytes)?;
 		check_digest(a, &digest)?;
 		publish_receipt(&final_path, digest, stamp)?;
 		return Ok(final_path);
@@ -166,7 +166,7 @@ pub async fn fetch(root: &Path, a: &Artifact, reserve: u64, loopback: bool) -> R
 		f.sync_all()?;
 		ensure!(offset == a.bytes, "truncated response; rerun to resume");
 	}
-	let mut file = File::open(&part)?;
+	let mut file = open_artifact(&part)?;
 	let (digest, stamp) = hash_file(&mut file, a.bytes)?;
 	check_digest(a, &digest)?;
 	// Crash between publication and receipt is recoverable by validating the published file.
@@ -268,6 +268,14 @@ fn check_digest(a: &Artifact, digest: &str) -> Result<()> {
 	Ok(())
 }
 
+fn open_artifact(path: &Path) -> Result<File> {
+	ensure!(
+		path.metadata()?.is_file(),
+		"artifact must be a regular file"
+	);
+	Ok(File::open(path)?)
+}
+
 fn hash_file(file: &mut File, size: u64) -> Result<(String, FileStamp)> {
 	let before = FileStamp::read(&file.metadata()?, size)?;
 	let mut digest = Sha256::new();
@@ -283,7 +291,7 @@ fn hash_file(file: &mut File, size: u64) -> Result<(String, FileStamp)> {
 
 fn check_receipt(path: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtifact> {
 	let _guard = receipt_lock(path)?;
-	let mut file = File::open(path)?;
+	let mut file = open_artifact(path)?;
 	let stamp = FileStamp::read(&file.metadata()?, a.bytes)?;
 	let expected: String = load(&path.with_extension("complete.json"))?;
 	check_digest(a, &expected)?;
@@ -321,6 +329,14 @@ pub struct VerifiedArtifact {
 }
 
 impl VerifiedArtifact {
+	#[cfg(test)]
+	pub fn fixture(path: &Path) -> Result<Self> {
+		let mut file = File::open(path)?;
+		let size = file.metadata()?.len();
+		let (expected, _) = hash_file(&mut file, size)?;
+		Ok(Self { file, expected })
+	}
+
 	pub fn reader(&self) -> Result<ArtifactReader> {
 		Ok(ArtifactReader {
 			file: self.file.try_clone()?,
@@ -615,13 +631,13 @@ mod tests {
 pub fn adopt(root: &Path, a: &Artifact, input: &Path) -> Result<PathBuf> {
 	a.validate(false)?;
 	let _guard = lock(root, "download.lock")?;
-	let mut source = File::open(input)?;
+	let mut source = open_artifact(input)?;
 	let (digest, stamp) = hash_file(&mut source, a.bytes)?;
 	check_digest(a, &digest)?;
 	let dir = root.join("artifacts");
 	let p = dir.join(format!("{}.artifact", a.id()));
 	let stamp = if p.exists() {
-		let (existing, stamp) = hash_file(&mut File::open(&p)?, a.bytes)?;
+		let (existing, stamp) = hash_file(&mut open_artifact(&p)?, a.bytes)?;
 		ensure!(existing == digest, "existing artifact differs");
 		stamp
 	} else {

@@ -1,5 +1,9 @@
 use super::*;
-use crate::{download::Artifact, storage::load, storage_limit::StorageLimit};
+use crate::{
+	download::{Artifact, VerifiedArtifact},
+	storage::load,
+	storage_limit::StorageLimit,
+};
 use serde_json::{Value, json};
 use sqlx::postgres::PgConnectOptions;
 use std::{
@@ -66,12 +70,13 @@ impl Fixture {
 					}
 				}),
 				|| {
+					let source = VerifiedArtifact::fixture(&root.join("source.json"))?;
 					Import {
 						timing: Timing {
 							group: FAULT_WINDOW,
 							checkpoint: FAULT_WINDOW,
 						},
-						source: &root.join("source.json"),
+						source: &source,
 						encoding: "raw",
 						bound: 1024,
 						scope: &scope,
@@ -186,6 +191,7 @@ fn galaxy_wide_parser_admits_distant_systems_and_defers_unlocated_ones() -> Resu
 		&source,
 		br#"[{"id64":1,"name":"Unlocated"},{"id64":2,"name":"Distant","coords":{"x":50000,"y":0,"z":0}}]"#,
 	)?;
+	let source = VerifiedArtifact::fixture(&source)?;
 	let stop = AtomicBool::new(false);
 	let guard = ResourceGuard {
 		root: dir.path().into(),

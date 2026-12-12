@@ -76,6 +76,7 @@ async fn proof() -> anyhow::Result<()> {
 	let pool = pool_with_options(
 		database.options().username("fixture_http_query"),
 		Some(ledger.clone()),
+		false,
 	);
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);
 	let app = App {
@@ -226,6 +227,7 @@ async fn proof() -> anyhow::Result<()> {
 	let unsafe_pool = pool_with_options(
 		database.options().username("fixture_http_query"),
 		Some(ledger),
+		false,
 	);
 	let unsafe_router = router_with_pool(app.clone(), Some(unsafe_pool.clone()));
 	assert_eq!(

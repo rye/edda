@@ -16,6 +16,7 @@ mod http_boundary;
 mod inventory_view;
 mod legacy;
 mod market_history;
+mod postgres_options;
 mod private_views;
 mod read_models;
 mod recent_events;

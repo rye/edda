@@ -119,7 +119,7 @@ enum Command {
 		#[arg(
 			long,
 			value_delimiter = ',',
-			default_value = "Commodity,Journal.Scan,Journal.Docked,Journal.FSDJump,Journal.FSSBodySignals,Journal.FSSAllBodiesFound,Journal.FSSDiscoveryScan,Journal.ScanBaryCentre,Journal.CodexEntry"
+			default_values = edda_galaxy::projected_archive_families()
 		)]
 		families: Vec<String>,
 		#[arg(long)]
@@ -2149,5 +2149,38 @@ mod archive_order_tests {
 		assert_eq!(urls, list.iter().map(|a| a.url.clone()).collect::<Vec<_>>());
 		assert!(order_archives(&mut [make("Unknown", "2026-10-30")?]).is_err());
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+#[test]
+fn archive_family_defaults_match_projector() {
+	let cli = Cli::try_parse_from([
+		"edda-galaxy-sync",
+		"discover-archives",
+		"--from",
+		"2026-12-01",
+		"--until",
+		"2026-12-02",
+		"--output",
+		"archives.json",
+	])
+	.unwrap();
+	let Command::DiscoverArchives { families, .. } = cli.command else {
+		panic!("expected archive discovery");
+	};
+	assert_eq!(
+		families,
+		edda_galaxy::projected_archive_families().collect::<Vec<_>>()
+	);
+	for family in [
+		"Location",
+		"SAASignalsFound",
+		"CarrierJump",
+		"FSSSignalDiscovered",
+		"ApproachSettlement",
+		"NavBeaconScan",
+	] {
+		assert!(families.contains(&format!("Journal.{family}")));
 	}
 }

@@ -365,7 +365,6 @@ cycle before the supervisor observes SIGINT. Capture remains independent.
 
 ```sh
 "$SYNC" --root "$ROOT" discover-archives --from "$START_DATE" --until "$EXCLUSIVE_END_DATE" \
-  --families Commodity,Journal.Scan,Journal.Docked,Journal.FSDJump,Journal.FSSBodySignals \
   --output /private/finalized-archive-list.json
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" catch-up \
   --manifests /private/finalized-archive-list.json --from "$RANGE_START_UTC" --until "$RANGE_END_UTC"
@@ -374,7 +373,8 @@ cycle before the supervisor observes SIGINT. Capture remains independent.
 Discovery constructs completed-date EDGalaxyData `YYYY-MM/Family-DATE.jsonl.bz2`
 URLs and HEAD-pins them; no body is downloaded. Dates are UTC, until-exclusive,
 maximum 31 days, and may not include today. Missing selected family files fail
-explicitly; choose known available relevant families. Commodity and Journal
+explicitly. Discovery defaults to every family the projector reads. Use
+`--families` to select a subset of available families. Commodity and Journal
 families enter the same scoped `ingest_eddn` path as live data. Capture must
 already own the capture lock. The explicit finite catch-up range/list is pinned
 in a ledger, imports/downloads are receipted, and an identical rerun is a no-op.

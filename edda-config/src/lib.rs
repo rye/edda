@@ -1,17 +1,29 @@
-//! Flat TOML settings mapped to the application's existing, validated CLI.
+//! TOML settings mapped to the application's existing, validated CLI.
+mod profile;
+
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Arg, ArgAction, Parser};
-use std::{ffi::OsString, io::Read, path::PathBuf};
+use profile::Setting;
+pub use profile::*;
+use std::{
+	ffi::OsString,
+	io::Read,
+	path::{Path, PathBuf},
+};
 
 pub fn parse<T: Parser>(application: &str) -> Result<T> {
-	parse_from(application, std::env::args_os())
+	parse_or_exit(try_parse_from(application, std::env::args_os()))
 }
 
 pub fn parse_from<T: Parser>(
 	application: &str,
 	input: impl IntoIterator<Item = OsString>,
 ) -> Result<T> {
-	try_parse_from(application, input).map_err(|error| match error.downcast::<clap::Error>() {
+	parse_or_exit(try_parse_from(application, input))
+}
+
+pub fn parse_or_exit<T>(parsed: Result<T>) -> Result<T> {
+	parsed.map_err(|error| match error.downcast::<clap::Error>() {
 		Ok(clap) => clap.exit(),
 		Err(other) => other,
 	})
@@ -22,6 +34,214 @@ pub fn try_parse_from<T: Parser>(
 	application: &str,
 	input: impl IntoIterator<Item = OsString>,
 ) -> Result<T> {
+	parse_settings(application, Path::new(""), input, None, |key| {
+		std::env::var_os(key)
+	})
+}
+
+pub struct SubcommandBindings<'a> {
+	pub name: &'a str,
+	pub bindings: &'a [Binding],
+	/// An explicit flag that selects an alternative to the configured options.
+	pub opt_out_flag: &'a str,
+}
+
+#[derive(Default)]
+pub struct Bindings<'a> {
+	pub root: &'a [Binding],
+	pub subcommand: Option<SubcommandBindings<'a>>,
+}
+
+pub fn try_parse_profile<T: Parser>(application: &str, bindings: Bindings<'_>) -> Result<T> {
+	try_parse_profile_from(
+		application,
+		Path::new(""),
+		std::env::args_os(),
+		bindings,
+		|key| std::env::var_os(key),
+	)
+}
+
+pub fn try_parse_profile_from<T: Parser>(
+	application: &str,
+	directory: &Path,
+	input: impl IntoIterator<Item = OsString>,
+	bindings: Bindings<'_>,
+	env: impl Fn(&str) -> Option<OsString>,
+) -> Result<T> {
+	parse_settings(application, directory, input, Some(bindings), env)
+}
+
+pub fn help_requested(args: &[OsString]) -> bool {
+	args.iter()
+		.take_while(|arg| *arg != "--")
+		.any(|arg| arg == "--help" || arg == "-h" || arg == "--version" || arg == "-V")
+}
+
+fn explicit_flag(args: &[OsString], flag: &str) -> bool {
+	let long = format!("--{flag}");
+	args.iter().take_while(|arg| *arg != "--").any(|arg| {
+		arg.as_encoded_bytes()
+			.strip_prefix(long.as_bytes())
+			.is_some_and(|tail| tail.is_empty() || tail.starts_with(b"="))
+	})
+}
+
+#[derive(Default)]
+struct ConfigFiles {
+	config: Option<PathBuf>,
+	profile: Option<PathBuf>,
+	no_config: bool,
+}
+
+impl ConfigFiles {
+	fn extract(args: &mut Vec<OsString>, profile: bool) -> Result<Self> {
+		let mut files = Self::default();
+		let mut index = 0;
+		while index < args.len() && args[index] != "--" {
+			if args[index] == "--no-config" {
+				files.no_config = true;
+				args.remove(index);
+				continue;
+			}
+			let Some((flag, path)) = [
+				("--config", &mut files.config),
+				("--profile", &mut files.profile),
+			]
+			.into_iter()
+			.filter(|(flag, _)| profile || *flag == "--config")
+			.find(|(flag, _)| explicit_flag(&args[index..=index], &flag[2..])) else {
+				index += 1;
+				continue;
+			};
+			ensure!(path.is_none(), "{flag} supplied twice");
+			let option = args.remove(index);
+			*path = Some(if option == flag {
+				ensure!(
+					index < args.len() && !args[index].as_encoded_bytes().starts_with(b"--"),
+					"{flag} requires a path"
+				);
+				PathBuf::from(args.remove(index))
+			} else {
+				let value = option
+					.to_str()
+					.with_context(|| format!("use {flag} PATH for paths that are not UTF-8"))?;
+				PathBuf::from(&value[flag.len() + 1..])
+			});
+		}
+		ensure!(
+			!files.no_config || files.config.is_none(),
+			"--config conflicts with --no-config"
+		);
+		Ok(files)
+	}
+
+	fn selected_config(
+		&self,
+		directory: &Path,
+		env: &impl Fn(&str) -> Option<OsString>,
+	) -> Option<PathBuf> {
+		if self.no_config {
+			return None;
+		}
+		self.config
+			.clone()
+			.or_else(|| env("EDDA_CONFIG").map(PathBuf::from))
+			.map(|path| directory.join(path))
+	}
+
+	fn read_legacy(&self, application: &str, directory: &Path) -> Result<(PathBuf, toml::Table)> {
+		let local = directory.join("config.toml");
+		let path = if !self.no_config && local.is_file() {
+			local
+		} else {
+			directory.join(application).join("config.toml")
+		};
+		let settings = if !self.no_config && path.try_exists()? {
+			read_table(&path, "TOML configuration")?
+		} else {
+			toml::Table::new()
+		};
+		Ok((path, settings))
+	}
+}
+
+fn discover_shared(directory: &Path) -> Result<Option<PathBuf>> {
+	let directory = std::path::absolute(if directory.as_os_str().is_empty() {
+		Path::new(".")
+	} else {
+		directory
+	})?;
+	for ancestor in directory.ancestors() {
+		let path = ancestor.join("edda.toml");
+		if path.try_exists()? {
+			return Ok(Some(path));
+		}
+	}
+	Ok(None)
+}
+
+fn read_table(path: &Path, label: &str) -> Result<toml::Table> {
+	let mut bytes = Vec::new();
+	std::fs::File::open(path)
+		.with_context(|| format!("cannot open {label}"))?
+		.take(65537)
+		.read_to_end(&mut bytes)?;
+	ensure!(bytes.len() <= 65536, "{label} exceeds 64 KiB");
+	let source = std::str::from_utf8(&bytes).with_context(|| format!("{label} must be UTF-8"))?;
+	// TOML diagnostics may include private values.
+	toml::from_str(source).map_err(|_| anyhow::anyhow!("invalid {label}"))
+}
+
+fn config_args(
+	key: &str,
+	value: &toml::Value,
+	argument: &Arg,
+	path: &Path,
+	output: &mut Vec<OsString>,
+) -> Result<()> {
+	let flag = argument
+		.get_long()
+		.expect("configuration uses long arguments");
+	let values = match (argument.get_action(), value) {
+		(ArgAction::SetTrue, toml::Value::Boolean(enabled)) => {
+			Setting::Switch(*enabled).append(flag, output);
+			return Ok(());
+		}
+		(_, toml::Value::String(v)) => vec![v.clone()],
+		(_, toml::Value::Integer(v)) => vec![v.to_string()],
+		(_, toml::Value::Array(v)) => v
+			.iter()
+			.map(|v| {
+				v.as_str()
+					.map(str::to_owned)
+					.context("configuration arrays require strings")
+			})
+			.collect::<Result<_>>()?,
+		_ => bail!("unsupported configuration value for {key}"),
+	};
+	ensure!(!values.is_empty(), "empty configuration array for {key}");
+	let value = values.join(",");
+	let value =
+		if flag.ends_with("-file") || flag.ends_with("-dir") || flag == "commander-sql-config" {
+			path.parent()
+				.unwrap_or(Path::new(""))
+				.join(value)
+				.into_os_string()
+		} else {
+			value.into()
+		};
+	Setting::Value(value).append(flag, output);
+	Ok(())
+}
+
+fn parse_settings<T: Parser>(
+	application: &str,
+	directory: &Path,
+	input: impl IntoIterator<Item = OsString>,
+	profile: Option<Bindings<'_>>,
+	env: impl Fn(&str) -> Option<OsString>,
+) -> Result<T> {
 	let mut args: Vec<_> = input.into_iter().collect();
 	ensure!(!args.is_empty(), "missing executable name");
 	let mut command = T::command()
@@ -29,124 +249,120 @@ pub fn try_parse_from<T: Parser>(
 			Arg::new("config")
 				.long("config")
 				.value_name("PATH")
-				.help("Local TOML configuration file"),
+				.global(profile.is_some())
+				.help("Shared or per-application TOML file (overrides EDDA_CONFIG)"),
 		)
 		.arg(
 			Arg::new("no_config")
 				.long("no-config")
+				.global(profile.is_some())
 				.action(ArgAction::SetTrue)
-				.help("Disable automatic local config loading"),
+				.help(if profile.is_some() {
+					"Disable automatic local config and profile loading"
+				} else {
+					"Disable automatic local config loading"
+				}),
 		);
-	// Help/version must remain available even with missing/invalid local settings.
-	if args
-		.iter()
-		.any(|v| v == "--help" || v == "-h" || v == "--version" || v == "-V")
-	{
+	if profile.is_some() {
+		command = command.arg(
+			Arg::new("profile")
+				.long("profile")
+				.value_name("PATH")
+				.global(true)
+				.help("Shared Edda connection profile"),
+		);
+	}
+	if help_requested(&args) {
 		return T::from_arg_matches_mut(&mut command.try_get_matches_from(args)?)
 			.map_err(Into::into);
 	}
-	let mut explicit = None;
-	let mut no_config = false;
-	let mut index = 1;
-	while index < args.len() {
-		if args[index] == "--no-config" {
-			no_config = true;
-			args.remove(index);
-		} else if args[index] == "--config" {
-			ensure!(index + 1 < args.len(), "--config requires a path");
-			ensure!(explicit.is_none(), "--config supplied twice");
-			args.remove(index);
-			explicit = Some(PathBuf::from(args.remove(index)));
-		} else if let Some(path) = args[index]
-			.to_str()
-			.and_then(|v| v.strip_prefix("--config="))
-		{
-			ensure!(explicit.is_none(), "--config supplied twice");
-			explicit = Some(PathBuf::from(path));
-			args.remove(index);
-		} else {
-			index += 1;
-		}
-	}
-	ensure!(
-		!no_config || explicit.is_none(),
-		"--config conflicts with --no-config"
-	);
-	let local = PathBuf::from("config.toml");
-	let path = explicit.clone().unwrap_or_else(|| {
-		if local.is_file() {
-			local
-		} else {
-			PathBuf::from(application).join("config.toml")
-		}
-	});
-	let mut merged = vec![args[0].clone()];
-	if explicit.is_some() || (!no_config && path.exists()) {
-		let mut bytes = Vec::new();
-		std::fs::File::open(&path)
-			.context("cannot open TOML configuration")?
-			.take(65537)
-			.read_to_end(&mut bytes)?;
-		ensure!(bytes.len() <= 65536, "configuration exceeds 64 KiB");
-		let source = std::str::from_utf8(&bytes).context("configuration must be UTF-8")?;
-		// Do not echo malformed settings (which could contain private values).
-		let settings: toml::Table =
-			toml::from_str(source).map_err(|_| anyhow::anyhow!("invalid TOML configuration"))?;
-		for (key, value) in settings {
-			let flag = key.replace('_', "-");
-			let argument = command
-				.get_arguments()
-				.find(|arg| arg.get_long() == Some(flag.as_str()))
-				.context(format!("unknown configuration key: {key}"))?;
-			ensure!(
-				flag != "config" && flag != "no-config" && flag != "help" && flag != "version",
-				"reserved configuration key"
-			);
-			// Explicit CLI arguments replace the entire configured value, including lists.
-			if args[1..].iter().any(|v| {
-				v.to_str().is_some_and(|v| {
-					v == format!("--{flag}") || v.starts_with(&format!("--{flag}="))
-				})
-			}) {
-				continue;
-			}
-			let values: Vec<String> = match (argument.get_action(), value) {
-				(ArgAction::SetTrue, toml::Value::Boolean(true)) => {
-					merged.push(format!("--{flag}").into());
+	let executable = args.remove(0);
+	let files = ConfigFiles::extract(&mut args, profile.is_some())?;
+	let sources = ConnectionSources::new(application, directory, &files, profile.is_some(), &env)?;
+	let Bindings { root, subcommand } = profile.unwrap_or_default();
+	let scoped = if let Some(scope) = subcommand {
+		let selected = command
+			.clone()
+			.ignore_errors(true)
+			.try_get_matches_from(std::iter::once(&executable).chain(&args))?;
+		let active = selected.subcommand_name() == Some(scope.name)
+			&& !explicit_flag(&args, scope.opt_out_flag);
+		Some((
+			scope.bindings,
+			command
+				.find_subcommand(scope.name)
+				.expect("declared subcommand"),
+			active,
+		))
+	} else {
+		None
+	};
+
+	let mut merged = vec![executable];
+	let mut tail = Vec::new();
+	for (key, value) in &sources.config {
+		let flag = key.replace('_', "-");
+		ensure!(
+			!matches!(
+				flag.as_str(),
+				"config" | "no-config" | "profile" | "help" | "version"
+			),
+			"reserved configuration key"
+		);
+		let (command, bindings, output) = match scoped {
+			Some((bindings, subcommand, active))
+				if bindings.iter().any(|binding| binding.flag == flag) =>
+			{
+				if !active {
 					continue;
 				}
-				(ArgAction::SetTrue, toml::Value::Boolean(false)) => continue,
-				(_, toml::Value::String(v)) => vec![v],
-				(_, toml::Value::Integer(v)) => vec![v.to_string()],
-				(_, toml::Value::Array(v)) => v
-					.into_iter()
-					.map(|v| {
-						v.as_str()
-							.map(str::to_owned)
-							.context("configuration arrays require strings")
-					})
-					.collect::<Result<_>>()?,
-				_ => bail!("unsupported configuration value for {key}"),
-			};
-			ensure!(!values.is_empty(), "empty configuration array for {key}");
-			let mut value = values.join(",");
-			// File-config paths are relative to their config file. CLI paths keep CLI semantics.
-			if (key.ends_with("_file") || key.ends_with("_dir") || key == "commander_sql_config")
-				&& !PathBuf::from(&value).is_absolute()
-			{
-				value = path
-					.parent()
-					.unwrap_or(std::path::Path::new("."))
-					.join(value)
-					.to_string_lossy()
-					.into_owned();
+				(subcommand, bindings, &mut tail)
 			}
-			merged.push(format!("--{flag}={value}").into());
+			_ => (&command, root, &mut merged),
+		};
+		let argument = command
+			.get_arguments()
+			.find(|arg| arg.get_long() == Some(&flag))
+			.with_context(|| format!("unknown configuration key: {key}"))?;
+		let env_wins = bindings.iter().any(|binding| {
+			binding.flag == flag && ConnectionSources::environment(*binding, &env).is_some()
+		});
+		if !explicit_flag(&args, &flag) && !env_wins {
+			config_args(key, value, argument, &sources.config_path, output)?;
 		}
 	}
-	merged.extend(args.into_iter().skip(1));
-	let mut matches = command.try_get_matches_from_mut(merged)?;
-	T::from_arg_matches_mut(&mut matches).map_err(Into::into)
+	append_bindings(&sources, &args, root, &env, &mut merged);
+	if let Some((bindings, _, true)) = scoped {
+		append_bindings(&sources, &args, bindings, &env, &mut tail);
+	}
+	let end_of_options = args
+		.iter()
+		.position(|arg| arg == "--")
+		.unwrap_or(args.len());
+	args.splice(end_of_options..end_of_options, tail);
+	merged.extend(args);
+	T::from_arg_matches_mut(&mut command.try_get_matches_from_mut(merged)?).map_err(Into::into)
+}
+
+fn append_bindings(
+	sources: &ConnectionSources,
+	args: &[OsString],
+	bindings: &[Binding],
+	env: &impl Fn(&str) -> Option<OsString>,
+	output: &mut Vec<OsString>,
+) {
+	for binding in bindings {
+		if explicit_flag(args, binding.flag) {
+			continue;
+		}
+		let configured = sources.has_config(binding.flag);
+		let setting = ConnectionSources::environment(*binding, env)
+			.map(Setting::Value)
+			.or_else(|| (!configured).then(|| sources.profile(*binding)).flatten());
+		if let Some(setting) = setting {
+			setting.append(binding.flag, output);
+		}
+	}
 }
 
 #[cfg(test)]
@@ -165,6 +381,153 @@ mod tests {
 		#[arg(long, value_delimiter = ',')]
 		events: Vec<String>,
 	}
+	#[test]
+	fn shared_config_selects_each_app_and_resolves_paths_from_its_file() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		let child = root.join("nested/work");
+		std::fs::create_dir_all(&child).unwrap();
+		let mut shared = String::from("[reader]\ntoken_file='profile.token'\n");
+		for application in APPLICATIONS {
+			shared.push_str(&format!(
+				"[{application}]\nserver='{application}'\ntoken_file='{application}.token'\n"
+			));
+		}
+		std::fs::write(root.join("edda.toml"), shared).unwrap();
+		std::fs::write(
+			child.join("config.toml"),
+			"server='legacy'\ntoken_file='legacy.token'",
+		)
+		.unwrap();
+		for application in APPLICATIONS {
+			let parse = |extra: &[&str]| {
+				parse_settings::<Settings>(
+					application,
+					&child,
+					std::iter::once(*application)
+						.chain(extra.iter().copied())
+						.map(Into::into),
+					None,
+					|_| None,
+				)
+				.unwrap()
+			};
+			let parsed = parse(&[]);
+			assert_eq!(parsed.server, *application);
+			assert_eq!(parsed.token_file, root.join(format!("{application}.token")));
+			assert_eq!(parse(&["--server=override"]).server, "override");
+		}
+	}
+
+	#[test]
+	fn config_selection_prefers_cli_then_environment_then_shared_then_legacy() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		let app = "edda-collector";
+		std::fs::create_dir(root.join(app)).unwrap();
+		let legacy = root.join(app).join("config.toml");
+		let shared = root.join("edda.toml");
+		std::fs::write(&legacy, "server='legacy'\ntoken_file='legacy.token'").unwrap();
+		std::fs::write(
+			&shared,
+			"[edda-collector]\nserver='shared'\ntoken_file='shared.token'",
+		)
+		.unwrap();
+		std::fs::write(
+			root.join("environment.toml"),
+			"[edda-collector]\nserver='env'\ntoken-file='env.token'",
+		)
+		.unwrap();
+		std::fs::write(
+			root.join("explicit.toml"),
+			"server='cli-file'\ntoken_file='cli-file.token'",
+		)
+		.unwrap();
+		let parse = |args: &[&str], selected: Option<&str>| {
+			parse_settings::<Settings>(
+				app,
+				root,
+				std::iter::once(app)
+					.chain(args.iter().copied())
+					.map(Into::into),
+				None,
+				|key| {
+					(key == "EDDA_CONFIG")
+						.then_some(selected)
+						.flatten()
+						.map(Into::into)
+				},
+			)
+		};
+		assert_eq!(
+			parse(&["--config=explicit.toml"], Some("environment.toml"))
+				.unwrap()
+				.server,
+			"cli-file"
+		);
+		let environment = parse(&[], Some("environment.toml")).unwrap();
+		assert_eq!(environment.server, "env");
+		assert_eq!(environment.token_file, root.join("env.token"));
+		assert!(parse(&[], Some("missing.toml")).is_err());
+		assert_eq!(parse(&[], None).unwrap().server, "shared");
+		std::fs::write(&shared, "[edda-events-client]\nspeak=true").unwrap();
+		let legacy_settings = parse(&[], None).unwrap();
+		assert_eq!(legacy_settings.server, "legacy");
+		assert_eq!(
+			legacy_settings.token_file,
+			root.join(app).join("legacy.token")
+		);
+		let selected_without_table = parse(&[], Some("edda.toml")).unwrap();
+		assert_eq!(selected_without_table.server, "legacy");
+		assert_eq!(
+			selected_without_table.token_file,
+			root.join(app).join("legacy.token")
+		);
+		assert_eq!(
+			parse(
+				&[
+					"--no-config",
+					"--server=manual",
+					"--token-file=manual.token"
+				],
+				Some("missing.toml")
+			)
+			.unwrap()
+			.server,
+			"manual"
+		);
+	}
+
+	#[test]
+	fn unknown_shared_tables_and_active_keys_are_rejected_without_values() {
+		let directory = tempfile::tempdir().unwrap();
+		for (source, message) in [
+			(
+				"[edda-collecter]\nserver='private-value'",
+				"unknown connection profile section or application table",
+			),
+			(
+				"[edda-collector]\nunknown='private-value'",
+				"unknown configuration key: unknown",
+			),
+			(
+				"edda-collector='private-value'",
+				"application configuration sections must be tables",
+			),
+		] {
+			std::fs::write(directory.path().join("edda.toml"), source).unwrap();
+			let error = parse_settings::<Settings>(
+				"edda-collector",
+				directory.path(),
+				["edda-collector".into()],
+				None,
+				|_| None,
+			)
+			.unwrap_err();
+			assert_eq!(error.to_string(), message);
+		}
+	}
+
 	#[test]
 	fn config_paths_cli_precedence_lists_and_unknown_keys() {
 		let root = std::env::temp_dir().join(format!(

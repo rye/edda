@@ -1,6 +1,8 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use edda_domain::PositionLy;
+use edda_domain::confirmed_location::{self, ConfirmedLocation, DecodeError};
+use edda_reader_client::{ServerUrlError, TokenFileError};
 use serde_json::Value;
 use sqlx::{
 	Connection,
@@ -9,11 +11,23 @@ use sqlx::{
 use std::{
 	fs::File,
 	io::Read,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const MAX_CONTEXT_BYTES: usize = 1024 * 1024;
+const CONNECTION: edda_config::Bindings<'static> = edda_config::Bindings {
+	root: &[edda_config::MANAGEMENT_DATABASE],
+	subcommand: Some(edda_config::SubcommandBindings {
+		name: "search",
+		bindings: &[
+			edda_config::READER_SERVER.with_flag("commander-server"),
+			edda_config::READER_TOKEN,
+			edda_config::READER_HTTP,
+		],
+		opt_out_flag: "center-file",
+	}),
+};
 
 #[derive(Parser)]
 #[command(about = "Edda sample PostgreSQL migrations, loading and read-only material search")]
@@ -139,61 +153,67 @@ fn now() -> u64 {
 		.as_secs()
 }
 
-fn center_from_value(v: &Value) -> Result<PositionLy> {
-	if let Some(location) = v.get("confirmed_location") {
-		let p = location
-			.get("star_pos_ly")
-			.and_then(Value::as_array)
-			.context(
-				"confirmed commander location unavailable; no default or target location substituted",
-			)?;
-		ensure!(p.len() == 3, "invalid confirmed position");
-		return PositionLy {
-			x: p[0].as_f64().context("invalid x")?,
-			y: p[1].as_f64().context("invalid y")?,
-			z: p[2].as_f64().context("invalid z")?,
+fn confirmed_center_error(error: DecodeError) -> anyhow::Error {
+	match error {
+		DecodeError::MissingLocation => {
+			anyhow::anyhow!("commander response has no confirmed location")
 		}
-		.validate();
-	}
-	serde_json::from_value::<PositionLy>(v.get("coords").unwrap_or(v).clone())?.validate()
-}
-
-fn age(observed: Option<u64>, current: u64) -> (Option<u64>, &'static str) {
-	match observed {
-		Some(at) if at <= current => (Some(current - at), "known"),
-		Some(_) => (None, "future_timestamp"),
-		None => (None, "unknown"),
+		DecodeError::InvalidLocation | DecodeError::MissingCoordinates => anyhow::anyhow!(
+			"confirmed commander location unavailable; no default or target location substituted"
+		),
+		DecodeError::WrongCoordinateCount => anyhow::anyhow!("invalid confirmed position"),
+		DecodeError::InvalidCoordinate(axis) => anyhow::anyhow!("invalid {axis}"),
+		DecodeError::NonFiniteCoordinates => anyhow::anyhow!("non-finite coordinates"),
 	}
 }
 
-fn context_metadata(v: &Value, kind: &str, current: u64) -> Value {
-	let location = v.get("confirmed_location");
-	let observed = location
-		.and_then(|l| l.get("observed_at"))
-		.and_then(Value::as_str);
-	let observed_unix = observed
-		.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-		.and_then(|d| u64::try_from(d.timestamp()).ok());
-	let (source_age, age_status) = age(observed_unix, current);
-	let receipt = location
-		.and_then(|l| l.get("received_at_unix"))
-		.and_then(Value::as_u64);
-	let (receipt_age, receipt_age_status) = age(receipt, current);
+fn context_metadata(v: &Value, kind: &str, location: Option<&ConfirmedLocation<'_>>) -> Value {
+	let fields = location.map(|location| location.fields);
+	let source_age = location
+		.map(|location| location.source_age)
+		.unwrap_or_default();
+	let receipt_age = location
+		.map(|location| location.receipt_age)
+		.unwrap_or_default();
 	serde_json::json!({
 		"kind":kind,
-		"system_name":location.and_then(|l|l.get("system_name")).and_then(Value::as_str),
-		"system_address":location.and_then(|l|l.get("system_address")).and_then(Value::as_str),
-		"observed_at":observed,
-		"source_age_seconds":source_age,
-		"source_age_status":age_status,
-		"received_at_unix":receipt,
-		"receipt_age_seconds":receipt_age,
-		"receipt_age_status":receipt_age_status,
-		"location_sequence":location.and_then(|l|l.get("sequence")).and_then(Value::as_u64),
+		"system_name":fields.and_then(|l|l.get("system_name")).and_then(Value::as_str),
+		"system_address":fields.and_then(|l|l.get("system_address")).and_then(Value::as_str),
+		"observed_at":location.and_then(|l|l.observed_at),
+		"source_age_seconds":source_age.seconds(),
+		"source_age_status":source_age.status(),
+		"received_at_unix":location.and_then(|l|l.received_at_unix),
+		"receipt_age_seconds":receipt_age.seconds(),
+		"receipt_age_status":receipt_age.status(),
+		"location_sequence":fields.and_then(|l|l.get("sequence")).and_then(Value::as_u64),
 		"transport_gap":v.get("transport_gap").and_then(Value::as_bool),
 		"warnings":v.get("warnings").and_then(Value::as_array),
 		"policy":"last confirmed position accepted regardless of age; no live collector update required"
 	})
+}
+
+fn center_file_value(v: &Value, current: u64) -> Result<(PositionLy, Value)> {
+	match confirmed_location::decode(v, current) {
+		Ok(location) => Ok((
+			location.position,
+			context_metadata(v, "center_file", Some(&location)),
+		)),
+		Err(DecodeError::MissingLocation) => {
+			let center =
+				serde_json::from_value::<PositionLy>(v.get("coords").unwrap_or(v).clone())?
+					.validate()?;
+			Ok((center, context_metadata(v, "center_file", None)))
+		}
+		Err(error) => Err(confirmed_center_error(error)),
+	}
+}
+
+fn commander_center_value(v: &Value, current: u64) -> Result<(PositionLy, Value)> {
+	let location = confirmed_location::decode(v, current).map_err(confirmed_center_error)?;
+	Ok((
+		location.position,
+		context_metadata(v, "commander_api", Some(&location)),
+	))
 }
 
 fn read_center(path: &PathBuf) -> Result<(PositionLy, Value)> {
@@ -206,25 +226,22 @@ fn read_center(path: &PathBuf) -> Result<(PositionLy, Value)> {
 		"center metadata too large"
 	);
 	let v: Value = serde_json::from_slice(&bytes)?;
-	Ok((
-		center_from_value(&v)?,
-		context_metadata(&v, "center_file", now()),
-	))
+	center_file_value(&v, now())
 }
 
 fn commander_endpoint(server: &str, allow_http: bool) -> Result<reqwest::Url> {
-	let server = reqwest::Url::parse(server).context("invalid commander server URL")?;
-	ensure!(
-		server.username().is_empty()
-			&& server.password().is_none()
-			&& server.query().is_none()
-			&& server.fragment().is_none(),
-		"commander server URL must not contain credentials, query or fragment"
-	);
-	ensure!(
-		server.scheme() == "https" || (server.scheme() == "http" && allow_http),
-		"commander server requires HTTPS; trusted-LAN HTTP needs --allow-insecure-http"
-	);
+	let server =
+		edda_reader_client::server_url(server, allow_http).map_err(|error| match error {
+			ServerUrlError::Parse(error) => {
+				anyhow::Error::new(error).context("invalid commander server URL")
+			}
+			ServerUrlError::PrivateComponents => anyhow::anyhow!(
+				"commander server URL must not contain credentials, query or fragment"
+			),
+			ServerUrlError::Scheme => anyhow::anyhow!(
+				"commander server requires HTTPS; trusted-LAN HTTP needs --allow-insecure-http"
+			),
+		})?;
 	server
 		.join("/v1/commander/context")
 		.context("invalid commander endpoint")
@@ -232,27 +249,27 @@ fn commander_endpoint(server: &str, allow_http: bool) -> Result<reqwest::Url> {
 
 async fn fetch_center(
 	server: &str,
-	token_file: &PathBuf,
+	token_file: &Path,
 	allow_http: bool,
 ) -> Result<(PositionLy, Value)> {
 	let endpoint = commander_endpoint(server, allow_http)?;
-	let mut token = String::new();
-	File::open(token_file)
-		.context("cannot read commander token file")?
-		.take(4097)
-		.read_to_string(&mut token)
-		.context("invalid commander token file")?;
-	ensure!(token.len() <= 4096, "commander token file exceeds limit");
-	let token = token.trim();
-	ensure!(!token.is_empty(), "commander token file is empty");
-	let client = reqwest::Client::builder()
+	let token = edda_reader_client::read_token_file(token_file).map_err(|error| match error {
+		TokenFileError::Open(error) => {
+			anyhow::Error::new(error).context("cannot read commander token file")
+		}
+		TokenFileError::Read(error) => {
+			anyhow::Error::new(error).context("invalid commander token file")
+		}
+		TokenFileError::TooLarge => anyhow::anyhow!("commander token file exceeds limit"),
+		TokenFileError::Empty => anyhow::anyhow!("commander token file is empty"),
+	})?;
+	let client = edda_reader_client::client_builder()
 		.connect_timeout(Duration::from_secs(5))
 		.timeout(Duration::from_secs(10))
-		.redirect(reqwest::redirect::Policy::none())
 		.build()?;
 	let mut response = client
 		.get(endpoint)
-		.bearer_auth(token)
+		.bearer_auth(token.expose_secret())
 		.send()
 		.await
 		.context("commander context request failed")?;
@@ -276,17 +293,10 @@ async fn fetch_center(
 		bytes.extend_from_slice(&chunk);
 	}
 	let v: Value = serde_json::from_slice(&bytes).context("invalid commander context JSON")?;
-	ensure!(
-		v.get("confirmed_location").is_some(),
-		"commander response has no confirmed location"
-	);
-	Ok((
-		center_from_value(&v)?,
-		context_metadata(&v, "commander_api", now()),
-	))
+	commander_center_value(&v, now())
 }
-fn database_name<'a>(explicit: Option<&'a str>, configured: Option<&'a str>) -> Result<&'a str> {
-	let name = explicit.or(configured).unwrap_or("edda-dev");
+fn database_name(configured: Option<&str>) -> Result<&str> {
+	let name = configured.unwrap_or("edda-dev");
 	ensure!(
 		!name.trim().is_empty() && !["postgres", "template0", "template1"].contains(&name),
 		"use a dedicated Edda database"
@@ -306,14 +316,23 @@ fn connect_options(database: &str) -> Result<PgConnectOptions> {
 }
 
 fn main() -> Result<()> {
-	let args = Args::parse();
+	let argv: Vec<_> = std::env::args_os().collect();
 	let env_file = std::path::Path::new(".env");
-	if env_file.try_exists()? {
+	if !edda_config::help_requested(&argv) && env_file.try_exists()? {
 		// Load before starting Tokio. Keep values out of dotenv parse errors.
 		dotenvy::from_path(env_file).map_err(|_| anyhow::anyhow!("could not load .env"))?;
 	}
-	let configured = std::env::var("PGDATABASE").ok();
-	let database = database_name(args.database.as_deref(), configured.as_deref())?;
+	let args: Args = edda_config::parse_or_exit(edda_config::try_parse_profile_from(
+		"edda-catalog-cli",
+		Path::new(""),
+		argv,
+		CONNECTION,
+		|key| match key {
+			"PGDATABASE" => std::env::var(key).ok().map(Into::into),
+			_ => std::env::var_os(key),
+		},
+	))?;
+	let database = database_name(args.database.as_deref())?;
 	let options = connect_options(database)?;
 	tokio::runtime::Builder::new_multi_thread()
 		.enable_all()
@@ -467,46 +486,96 @@ mod tests {
 	}
 
 	#[test]
-	fn old_confirmed_location_is_used_and_source_age_is_not_receipt_age() {
+	fn commander_center_retains_metadata_and_independent_ages() {
 		let context = location();
-		let center = center_from_value(&context).unwrap();
+		let (center, metadata) = commander_center_value(&context, 1000).unwrap();
 		assert_eq!((center.x, center.y, center.z), (1.0, -2.0, 3.0));
-		let metadata = context_metadata(&context, "commander_api", 1000);
-		assert_eq!(metadata["source_age_seconds"], 900);
-		assert_eq!(metadata["receipt_age_seconds"], 890);
-		assert_eq!(metadata["system_address"], "18446744073709551615");
-		assert_eq!(metadata["source_age_status"], "known");
+		assert_eq!(
+			metadata,
+			json!({
+				"kind":"commander_api",
+				"system_name":"Synthetic last location",
+				"system_address":"18446744073709551615",
+				"observed_at":"1970-01-01T00:01:40Z",
+				"source_age_seconds":900,
+				"source_age_status":"known",
+				"received_at_unix":110,
+				"receipt_age_seconds":890,
+				"receipt_age_status":"known",
+				"location_sequence":42,
+				"transport_gap":false,
+				"warnings":[],
+				"policy":"last confirmed position accepted regardless of age; no live collector update required"
+			})
+		);
 	}
 
 	#[test]
-	fn missing_location_never_substitutes_a_target_or_zero_position() {
+	fn commander_center_rejects_fallbacks_with_existing_diagnostics() {
+		for (context, diagnostic) in [
+			(
+				json!({"target":{"star_pos_ly":[1,2,3]}, "coords":{"x":0,"y":0,"z":0}}),
+				"commander response has no confirmed location",
+			),
+			(
+				json!({"confirmed_location":null,"target":{"star_pos_ly":[0,0,0]}}),
+				"confirmed commander location unavailable; no default or target location substituted",
+			),
+			(
+				json!({"confirmed_location":{"star_pos_ly":[1,2]}}),
+				"invalid confirmed position",
+			),
+			(
+				json!({"confirmed_location":{"star_pos_ly":[1,"2",3]}}),
+				"invalid y",
+			),
+		] {
+			assert_eq!(
+				commander_center_value(&context, 1000)
+					.unwrap_err()
+					.to_string(),
+				diagnostic
+			);
+		}
+	}
+
+	#[test]
+	fn center_file_accepts_explicit_coordinates_or_confirmed_context() {
+		for context in [
+			json!({"x":0,"y":0,"z":0}),
+			json!({"coords":{"x":0,"y":0,"z":0}}),
+		] {
+			let (center, metadata) = center_file_value(&context, 1000).unwrap();
+			assert_eq!((center.x, center.y, center.z), (0.0, 0.0, 0.0));
+			assert_eq!(metadata["kind"], "center_file");
+			assert_eq!(metadata["source_age_status"], "unknown");
+			assert!(metadata["source_age_seconds"].is_null());
+		}
+		let (center, metadata) = center_file_value(&location(), 1000).unwrap();
+		assert_eq!(center.y, -2.0);
+		assert_eq!(metadata["source_age_seconds"], 900);
 		assert!(
-			center_from_value(&json!({"confirmed_location":null,"target":{"star_pos_ly":[0,0,0]}}))
-				.is_err()
-		);
-		assert!(center_from_value(&json!({"confirmed_location":{"star_pos_ly":[1,2]}})).is_err());
-		assert!(
-			center_from_value(&json!({"confirmed_location":{"star_pos_ly":[1,"2",3]}})).is_err()
-		);
-		assert_eq!(
-			center_from_value(&json!({"coords":{"x":-1,"y":2,"z":3}}))
-				.unwrap()
-				.x,
-			-1.0
+			center_file_value(
+				&json!({"confirmed_location":null, "coords":{"x":0,"y":0,"z":0}}),
+				1000,
+			)
+			.is_err()
 		);
 	}
 
 	#[test]
 	fn unknown_and_future_source_times_are_explicit_not_false_zero_age() {
 		let mut context = location();
-		context["confirmed_location"]["observed_at"] = Value::Null;
-		let metadata = context_metadata(&context, "commander_api", 1000);
-		assert!(metadata["source_age_seconds"].is_null());
-		assert_eq!(metadata["source_age_status"], "unknown");
-		context["confirmed_location"]["observed_at"] = json!("2099-01-01T00:00:00Z");
-		let metadata = context_metadata(&context, "commander_api", 1000);
-		assert!(metadata["source_age_seconds"].is_null());
-		assert_eq!(metadata["source_age_status"], "future_timestamp");
+		for (source, status) in [
+			(Value::Null, "unknown"),
+			(json!("1970-01-01T00:16:41Z"), "future_timestamp"),
+		] {
+			context["confirmed_location"]["observed_at"] = source;
+			let (_, metadata) = commander_center_value(&context, 1000).unwrap();
+			assert!(metadata["source_age_seconds"].is_null());
+			assert_eq!(metadata["source_age_status"], status);
+			assert_eq!(metadata["receipt_age_seconds"], 890);
+		}
 	}
 
 	#[test]
@@ -645,17 +714,10 @@ mod database_config_tests {
 
 	#[test]
 	fn resolves_and_validates_database() {
-		assert_eq!(database_name(None, None).unwrap(), "edda-dev");
-		assert_eq!(
-			database_name(None, Some("configured")).unwrap(),
-			"configured"
-		);
-		assert_eq!(
-			database_name(Some("explicit"), Some("configured")).unwrap(),
-			"explicit"
-		);
+		assert_eq!(database_name(None).unwrap(), "edda-dev");
+		assert_eq!(database_name(Some("configured")).unwrap(), "configured");
 		for name in ["", " ", "postgres", "template0", "template1"] {
-			assert!(database_name(None, Some(name)).is_err());
+			assert!(database_name(Some(name)).is_err());
 		}
 	}
 
@@ -664,5 +726,164 @@ mod database_config_tests {
 		let name = "test name&other=value/#";
 		let options = connect_options(name).unwrap();
 		assert_eq!(options.get_database(), Some(name));
+	}
+}
+
+#[cfg(test)]
+mod profile_tests {
+	use super::*;
+
+	fn parse(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<Args> {
+		edda_config::try_parse_profile_from(
+			"edda-catalog-cli",
+			root,
+			std::iter::once("edda-catalog-cli")
+				.chain(args.iter().copied())
+				.map(Into::into),
+			CONNECTION,
+			|key| {
+				env.iter()
+					.find(|(name, _)| *name == key)
+					.map(|(_, value)| (*value).into())
+			},
+		)
+	}
+
+	#[test]
+	fn management_database_precedence_uses_pgdatabase() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		let database = |args: &[&str], env: &[(&str, &str)]| {
+			database_name(parse(root, args, env).unwrap().database.as_deref())
+				.unwrap()
+				.to_owned()
+		};
+		assert_eq!(database(&["migrate"], &[]), "edda-dev");
+
+		std::fs::write(
+			root.join("edda.toml"),
+			"[management]\ndatabase='profile_db'\n[catalog]\ndatabase='reader_db'",
+		)
+		.unwrap();
+		assert_eq!(
+			database(&["migrate"], &[("EDDA_CATALOG_DATABASE", "other_db")]),
+			"profile_db"
+		);
+
+		std::fs::write(root.join("config.toml"), "database='config_db'").unwrap();
+		assert_eq!(database(&["migrate"], &[]), "config_db");
+		std::fs::write(
+			root.join("edda.toml"),
+			"[edda-catalog-cli]\ndatabase='app_db'\n[management]\ndatabase='profile_db'",
+		)
+		.unwrap();
+		assert_eq!(database(&["migrate"], &[]), "app_db");
+		let env = [("PGDATABASE", "env_db")];
+		assert_eq!(database(&["migrate"], &env), "env_db");
+		assert_eq!(
+			database(&["--database", "cli_db", "migrate"], &env),
+			"cli_db"
+		);
+	}
+
+	#[test]
+	fn example_profile_resolves_catalog_search_and_preserves_file_centers() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		std::fs::write(
+			root.join("example.toml"),
+			include_str!("../../edda.example.toml"),
+		)
+		.unwrap();
+		let args = parse(root, &["search", "--profile=example.toml"], &[]).unwrap();
+		assert_eq!(args.database.as_deref(), Some("example_management_db"));
+		match args.command {
+			Command::Search {
+				commander_server,
+				token_file,
+				allow_insecure_http,
+				..
+			} => {
+				assert_eq!(commander_server.as_deref(), Some("http://127.0.0.1:8733"));
+				assert_eq!(token_file, Some(root.join("path/to/reader.token")));
+				assert!(allow_insecure_http);
+			}
+			_ => panic!("expected search"),
+		}
+
+		let args = parse(
+			root,
+			&[
+				"--profile=example.toml",
+				"search",
+				"--center-file=center.json",
+			],
+			&[("EDDA_READER_TOKEN_FILE", "env.token")],
+		)
+		.unwrap();
+		match args.command {
+			Command::Search {
+				center_file,
+				commander_server,
+				token_file,
+				allow_insecure_http,
+				..
+			} => {
+				assert_eq!(center_file, Some(PathBuf::from("center.json")));
+				assert!(commander_server.is_none() && token_file.is_none() && !allow_insecure_http);
+			}
+			_ => panic!("expected search"),
+		}
+	}
+
+	#[test]
+	fn catalog_search_accepts_existing_reader_flags_and_scoped_config() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		std::fs::write(
+			root.join("edda.toml"),
+			include_str!("../../edda.example.toml"),
+		)
+		.unwrap();
+		std::fs::write(root.join("config.toml"), "commander_server='https://config.example.test'\ntoken_file='config.token'\nallow_insecure_http=false").unwrap();
+
+		let args = parse(
+			root,
+			&["search", "--config=config.toml", "--token-file=cli.token"],
+			&[("EDDA_READER_TOKEN_FILE", "env.token")],
+		)
+		.unwrap();
+		match args.command {
+			Command::Search {
+				commander_server,
+				token_file,
+				allow_insecure_http,
+				..
+			} => {
+				assert_eq!(
+					commander_server.as_deref(),
+					Some("https://config.example.test")
+				);
+				assert_eq!(token_file, Some(PathBuf::from("cli.token")));
+				assert!(!allow_insecure_http);
+			}
+			_ => panic!("expected search"),
+		}
+		assert!(parse(root, &["migrate"], &[]).is_ok());
+		assert!(
+			parse(
+				root,
+				&[
+					"--no-config",
+					"search",
+					"--commander-server",
+					"https://example.test",
+					"--token-file",
+					"cli.token"
+				],
+				&[]
+			)
+			.is_ok()
+		);
 	}
 }

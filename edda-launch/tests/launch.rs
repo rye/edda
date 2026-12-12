@@ -31,6 +31,8 @@ impl Fixture {
 			.arg(&self.0)
 			.arg("--bin-dir")
 			.arg(self.0.join("bin"))
+			.env_remove("EDDA_CONFIG")
+			.env_remove("EDDA_PROFILE")
 			.env_remove("EDDA_READER_TOKEN_FILE")
 			.env_remove("EDDA_CATALOG_DATABASE")
 			.env_remove("EDDA_CATALOG_USER");

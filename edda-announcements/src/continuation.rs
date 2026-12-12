@@ -9,17 +9,38 @@ pub struct BodyMessage {
 	pub followup: String,
 }
 
-#[derive(Default)]
-pub struct Continuation {
-	last: Option<(String, String, Instant)>,
+pub struct Continuation<T = Instant> {
+	last: Option<(String, String, T)>,
 }
 
-impl Continuation {
-	pub fn text<'a>(&self, full: &'a str, body: Option<&'a BodyMessage>, at: Instant) -> &'a str {
+impl<T> Default for Continuation<T> {
+	fn default() -> Self {
+		Self { last: None }
+	}
+}
+
+pub trait Moment: Copy {
+	fn elapsed_since(self, earlier: Self) -> Duration;
+}
+
+impl Moment for Instant {
+	fn elapsed_since(self, earlier: Self) -> Duration {
+		self.saturating_duration_since(earlier)
+	}
+}
+
+impl Moment for u64 {
+	fn elapsed_since(self, earlier: Self) -> Duration {
+		Duration::from_secs(self.saturating_sub(earlier))
+	}
+}
+
+impl<T: Moment> Continuation<T> {
+	pub fn text<'a>(&self, full: &'a str, body: Option<&'a BodyMessage>, at: T) -> &'a str {
 		if let (Some((system, name, last)), Some(body)) = (&self.last, body)
 			&& system == &body.system
 			&& name == &body.name
-			&& at.saturating_duration_since(*last) < WINDOW
+			&& at.elapsed_since(*last) < WINDOW
 		{
 			&body.followup
 		} else {
@@ -27,7 +48,7 @@ impl Continuation {
 		}
 	}
 
-	pub fn record(&mut self, body: Option<&BodyMessage>, at: Instant) {
+	pub fn record(&mut self, body: Option<&BodyMessage>, at: T) {
 		self.last = body.map(|body| (body.system.clone(), body.name.clone(), at));
 	}
 }

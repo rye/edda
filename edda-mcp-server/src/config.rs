@@ -1,3 +1,23 @@
+use edda_config::{
+	Bindings, CATALOG_DATABASE, CATALOG_USER, DEMAND_HTTP, DEMAND_NAMESPACE, DEMAND_SERVER,
+	DEMAND_TOKEN, READER_HTTP, READER_SERVER, READER_TOKEN,
+};
+
+pub(crate) const CONNECTION: Bindings<'static> = Bindings {
+	root: &[
+		READER_SERVER,
+		READER_TOKEN,
+		READER_HTTP,
+		CATALOG_DATABASE,
+		CATALOG_USER,
+		DEMAND_SERVER,
+		DEMAND_TOKEN,
+		DEMAND_NAMESPACE,
+		DEMAND_HTTP,
+	],
+	subcommand: None,
+};
+
 use crate::http;
 use clap::Parser;
 use std::path::PathBuf;
@@ -31,4 +51,137 @@ pub(crate) struct Args {
 	pub(crate) demand_namespace: String,
 	#[arg(long)]
 	pub(crate) allow_demand_loopback_http: bool,
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::{ffi::OsString, fs, path::Path};
+
+	fn parse(directory: &Path, args: &[&str], env: &[(&str, &str)]) -> anyhow::Result<Args> {
+		edda_config::try_parse_profile_from(
+			"edda-mcp-server",
+			directory,
+			std::iter::once("edda-mcp-server")
+				.chain(args.iter().copied())
+				.map(OsString::from),
+			CONNECTION,
+			|key| {
+				env.iter()
+					.find(|(name, _)| *name == key)
+					.map(|(_, value)| (*value).into())
+			},
+		)
+	}
+
+	#[test]
+	fn catalog_connection_precedence_keeps_direct_defaults() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		let cli_reader = "--token-file=cli.token";
+		let defaults = parse(root, &[cli_reader], &[]).unwrap();
+		assert_eq!(defaults.catalog_database, None);
+		assert_eq!(defaults.catalog_user, None);
+		assert_eq!(defaults.server, "http://127.0.0.1:8733");
+
+		fs::write(
+			root.join("edda.toml"),
+			"[catalog]\ndatabase='profile_db'\nuser='profile_user'",
+		)
+		.unwrap();
+		let profile = parse(root, &[cli_reader], &[("PGDATABASE", "management_db")]).unwrap();
+		assert_eq!(profile.catalog_database.as_deref(), Some("profile_db"));
+		assert_eq!(profile.catalog_user.as_deref(), Some("profile_user"));
+
+		fs::write(
+			root.join("config.toml"),
+			"catalog_database='config_db'\ncatalog_user='config_user'",
+		)
+		.unwrap();
+		let config = parse(root, &[cli_reader], &[]).unwrap();
+		assert_eq!(config.catalog_database.as_deref(), Some("config_db"));
+		assert_eq!(config.catalog_user.as_deref(), Some("config_user"));
+
+		let env = [
+			("EDDA_CATALOG_DATABASE", "env_db"),
+			("EDDA_CATALOG_USER", "env_user"),
+		];
+		let environment = parse(root, &[cli_reader], &env).unwrap();
+		assert_eq!(environment.catalog_database.as_deref(), Some("env_db"));
+		assert_eq!(environment.catalog_user.as_deref(), Some("env_user"));
+		let explicit = parse(
+			root,
+			&[
+				cli_reader,
+				"--catalog-database",
+				"cli_db",
+				"--catalog-user=cli_user",
+			],
+			&env,
+		)
+		.unwrap();
+		assert_eq!(explicit.catalog_database.as_deref(), Some("cli_db"));
+		assert_eq!(explicit.catalog_user.as_deref(), Some("cli_user"));
+	}
+
+	#[test]
+	fn reader_and_demand_token_files_do_not_cross_roles() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		fs::write(
+			root.join("edda.toml"),
+			"[reader]\ntoken_file='reader.token'",
+		)
+		.unwrap();
+		let reader = parse(root, &[], &[]).unwrap();
+		assert_eq!(reader.token_file, root.join("reader.token"));
+		assert!(reader.demand_token_file.is_none());
+		assert!(parse(root, &["--demand-server=https://example.test"], &[]).is_err());
+
+		fs::write(
+			root.join("edda.toml"),
+			"[demand]\nserver='https://example.test'\ntoken_file='demand.token'",
+		)
+		.unwrap();
+		assert!(parse(root, &[], &[]).is_err());
+		let demand = parse(root, &["--token-file=cli.token"], &[]).unwrap();
+		assert_eq!(demand.token_file, Path::new("cli.token"));
+		assert_eq!(demand.demand_token_file, Some(root.join("demand.token")));
+	}
+
+	#[test]
+	fn example_profile_resolves_mcp_options() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		fs::write(
+			root.join("example.toml"),
+			include_str!("../../edda.example.toml"),
+		)
+		.unwrap();
+		let args = parse(root, &["--profile=example.toml"], &[]).unwrap();
+		assert_eq!(args.server, "http://127.0.0.1:8733");
+		assert_eq!(args.token_file, root.join("path/to/reader.token"));
+		assert_eq!(args.catalog_database.as_deref(), Some("example_catalog_db"));
+		assert_eq!(args.catalog_user.as_deref(), Some("example_catalog_reader"));
+		assert_eq!(
+			args.demand_token_file,
+			Some(root.join("path/to/demand.token"))
+		);
+		assert_eq!(args.demand_namespace, "example-mcp");
+		assert!(args.allow_insecure_http && args.allow_demand_loopback_http);
+	}
+
+	#[test]
+	fn mcp_table_combines_app_settings_with_reader_defaults() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		fs::write(
+			root.join("edda.toml"),
+			"[reader]\ntoken_file='reader.token'\n[edda-mcp-server]\ndemand_namespace='app-mcp'\n[edda-events-client]\nspeak=true",
+		)
+		.unwrap();
+		let args = parse(root, &[], &[]).unwrap();
+		assert_eq!(args.demand_namespace, "app-mcp");
+		assert_eq!(args.token_file, root.join("reader.token"));
+	}
 }

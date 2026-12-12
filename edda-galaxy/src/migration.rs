@@ -1,4 +1,17 @@
 use super::*;
+const TELEMETRY: &[(i32, &str, &str)] = &[
+	(
+		44,
+		include_str!("../../migrations/0044_galaxy_import_progress.sql"),
+		"import progress",
+	),
+	(
+		45,
+		include_str!("../../migrations/0045_galaxy_write_timing.sql"),
+		"write timing",
+	),
+];
+
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	let mut tx = db.begin().await?;
 	// Serializes concurrent first-time schema installation without global locks.
@@ -30,8 +43,30 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	}
 	if !installed {
 		sqlx::raw_sql(sql).execute(&mut *tx).await?;
-		let shape = schema_shape(&mut tx).await?;
+		let shape = schema_shape(&mut tx, 36).await?;
 		sqlx::query("INSERT INTO edda_galaxy.migration(version,checksum,shape) VALUES(36,$1,$2) ON CONFLICT DO NOTHING").bind(digest).bind(shape).execute(&mut *tx).await?;
+	}
+
+	// The telemetry tables are independent of the optional concurrent indexes.
+	for &(version, sql, _) in TELEMETRY {
+		let installed: bool = sqlx::query_scalar(
+			"SELECT EXISTS(SELECT 1 FROM edda_galaxy.migration WHERE version=$1)",
+		)
+		.bind(version)
+		.fetch_one(&mut *tx)
+		.await?;
+		if !installed {
+			sqlx::raw_sql(sql).execute(&mut *tx).await?;
+			let shape = schema_shape(&mut tx, version).await?;
+			sqlx::query(
+				"INSERT INTO edda_galaxy.migration(version,checksum,shape) VALUES($1,$2,$3)",
+			)
+			.bind(version)
+			.bind(checksum(sql))
+			.bind(shape)
+			.execute(&mut *tx)
+			.await?;
+		}
 	}
 
 	sqlx::query("SELECT set_config('search_path',$1,true)")
@@ -41,8 +76,9 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	tx.commit().await?;
 	Ok(())
 }
-async fn schema_shape(db: &mut PgConnection) -> Result<Value> {
+async fn schema_shape(db: &mut PgConnection, version: i32) -> Result<Value> {
 	Ok(sqlx::query_scalar(include_str!("shape.sql"))
+		.bind(version)
 		.fetch_one(db)
 		.await?)
 }
@@ -65,6 +101,12 @@ const ONLINE: &[OnlineMigration] = &[
 		index: "galaxy_station_address",
 		definition: "CREATE INDEX galaxy_station_address ON edda_galaxy.entity USING btree ((((data -> 'position'::text) ->> 'systemAddress'::text))) WHERE ((world = 'live'::text) AND (kind = 'station'::text))",
 	},
+	OnlineMigration {
+		version: 46,
+		sql: include_str!("../../migrations/0046_galaxy_baseline_system_chunk.sql"),
+		index: "galaxy_baseline_system_chunk",
+		definition: "CREATE INDEX galaxy_baseline_system_chunk ON edda_galaxy.baseline_system USING btree (chunk)",
+	},
 ];
 fn checksum(sql: &str) -> String {
 	format!("{:x}", Sha256::digest(sql.as_bytes()))
@@ -83,7 +125,7 @@ fn without_online_index(mut shape: Value, migration: &OnlineMigration) -> Result
 	Ok(shape)
 }
 pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
-	let rows =
+	let mut rows =
 		sqlx::query("SELECT version,checksum,shape FROM edda_galaxy.migration ORDER BY version")
 			.fetch_all(&mut *db)
 			.await?;
@@ -91,6 +133,28 @@ pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 		rows.first().is_some_and(|r| r.get::<i32, _>(0) == 36),
 		"untracked galaxy migration; refusing to adopt existing objects"
 	);
+	for &(version, sql, name) in TELEMETRY {
+		let shape = schema_shape(db, version).await?;
+		if let Some(index) = rows.iter().position(|r| r.get::<i32, _>(0) == version) {
+			let migration = rows.remove(index);
+			ensure!(
+				migration.get::<String, _>(1) == checksum(sql),
+				"galaxy migration checksum drift: {name}"
+			);
+			ensure!(
+				migration.get::<Value, _>(2) == shape,
+				"galaxy schema drift: {name}"
+			);
+		} else {
+			ensure!(
+				shape
+					.as_object()
+					.is_some_and(|shape| shape.values().all(Value::is_null)),
+				"untracked galaxy {name} schema"
+			);
+		}
+	}
+
 	ensure!(rows.len() <= ONLINE.len() + 1, "unknown galaxy migration");
 	ensure!(
 		rows[0].get::<String, _>(1)
@@ -125,7 +189,7 @@ pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 			tracked = next;
 		}
 	}
-	let shape = schema_shape(db).await?;
+	let shape = schema_shape(db, 36).await?;
 	let audited = if let Some(migration) = pending {
 		without_online_index(shape, migration)?
 	} else {
@@ -189,7 +253,7 @@ async fn upgrade_step(db: &mut PgConnection, migration: &OnlineMigration) -> Res
 		return Ok(());
 	}
 	if tracked.is_none() {
-		let base = schema_shape(db).await?;
+		let base = schema_shape(db, 36).await?;
 		sqlx::query("INSERT INTO edda_galaxy.migration(version,checksum,shape) VALUES($1,$2,$3)")
 			.bind(migration.version)
 			.bind(checksum(migration.sql))
@@ -210,7 +274,7 @@ async fn upgrade_step(db: &mut PgConnection, migration: &OnlineMigration) -> Res
 		sqlx::raw_sql(migration.sql).execute(&mut *db).await?;
 	}
 	check(db).await?;
-	let shape = schema_shape(db).await?;
+	let shape = schema_shape(db, 36).await?;
 	ensure!(
 		shape["indexes"].as_array().is_some_and(|a| a
 			.iter()

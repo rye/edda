@@ -28,41 +28,62 @@ struct Database {
 	cached: Arc<Mutex<Option<(Instant, Value)>>>,
 }
 
-pub(super) fn router(credential: Credential, options: &Options) -> anyhow::Result<Router> {
-	let pool = match (&options.database, &options.maintenance_user) {
-		(None, None) => None,
-		(Some(database), Some(user)) => {
-			anyhow::ensure!(
-				!["postgres", "template0", "template1", ""].contains(&database.as_str())
-					&& !user.is_empty(),
-				"select an application database and existing maintenance login"
-			);
-			Some(
-				PgPoolOptions::new()
-					.max_connections(2)
-					.acquire_timeout(Duration::from_secs(3))
-					.connect_lazy_with(
-						PgConnectOptions::new()
-							.database(database)
-							.username(user)
-							.application_name("edda-dashboard-maintenance")
-							.options([
-								("statement_timeout", "30000"),
-								("lock_timeout", "1000"),
-								("search_path", "pg_catalog,pg_temp"),
-							]),
-					),
-			)
-		}
-		_ => anyhow::bail!("dashboard database and maintenance user must be configured together"),
+pub(super) fn pool(options: &Options) -> anyhow::Result<Option<PgPool>> {
+	Ok(connect_options(options)?.map(|options| {
+		PgPoolOptions::new()
+			.max_connections(2)
+			.acquire_timeout(Duration::from_secs(3))
+			.connect_lazy_with(options)
+	}))
+}
+
+fn connect_options(options: &Options) -> anyhow::Result<Option<PgConnectOptions>> {
+	let (Some(database), Some(user)) = (&options.database, &options.maintenance_user) else {
+		anyhow::ensure!(
+			options.database.is_none()
+				&& options.maintenance_user.is_none()
+				&& options.database_host.is_none()
+				&& options.database_port.is_none(),
+			"dashboard database and maintenance user must be configured together"
+		);
+		return Ok(None);
 	};
+	anyhow::ensure!(
+		!["postgres", "template0", "template1", ""].contains(&database.as_str())
+			&& !user.is_empty()
+			&& [database, user].into_iter().all(|part| {
+				!part
+					.chars()
+					.any(|ch| ch.is_control() || matches!(ch, ':' | '=' | '/' | '?' | '#'))
+			}),
+		"select a dashboard database and existing maintenance login using plain names"
+	);
+	let connection = crate::postgres_options::connect_options(
+		"dashboard",
+		database,
+		user,
+		options.database_host.as_deref(),
+		options.database_port,
+	)?;
+	Ok(Some(
+		connection
+			.application_name("edda-dashboard-maintenance")
+			.options([
+				("statement_timeout", "30000"),
+				("lock_timeout", "1000"),
+				("search_path", "pg_catalog,pg_temp"),
+			]),
+	))
+}
+
+pub(super) fn router(credential: Credential, pool: Option<PgPool>) -> Router {
 	let state = Database {
 		credential,
 		pool,
 		operations: Arc::new(Semaphore::new(1)),
 		cached: Arc::new(Mutex::new(None)),
 	};
-	Ok(crate::http_boundary::protect_with_body_limit(
+	crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/dashboard/database", get(snapshot))
 			.route("/v1/dashboard/maintenance", post(maintenance))
@@ -70,7 +91,7 @@ pub(super) fn router(credential: Credential, options: &Options) -> anyhow::Resul
 		credential,
 		4096,
 	)
-	.with_state(state))
+	.with_state(state)
 }
 
 fn failure(code: &str) -> Response {

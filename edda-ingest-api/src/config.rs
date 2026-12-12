@@ -1,6 +1,7 @@
 use clap::Parser;
 use std::{net::SocketAddr, path::PathBuf};
 #[derive(Parser)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 #[command(
 	about = "Edda private journal ingestion prototype; optional direct HTTPS or separately managed TLS proxy"
 )]
@@ -14,14 +15,33 @@ pub(crate) struct Args {
 	/// Existing PostgreSQL operator login; no roles or grants are created by the API.
 	#[arg(long, requires = "dashboard_database")]
 	pub(crate) dashboard_maintenance_user: Option<String>,
+	/// Optional PostgreSQL host name or address for the dashboard database.
+	#[arg(long, requires_all = ["dashboard_database", "dashboard_maintenance_user"])]
+	pub(crate) dashboard_database_host: Option<String>,
+	/// Optional PostgreSQL port for the dashboard database.
+	#[arg(long, requires_all = ["dashboard_database", "dashboard_maintenance_user"], value_parser = clap::value_parser!(u16).range(1..))]
+	pub(crate) dashboard_database_port: Option<u16>,
 	/// Optional read-only EDDN inspector over this galaxy-sync root's acknowledged queue.
 	#[arg(long)]
 	pub(crate) dashboard_sync_dir: Option<PathBuf>,
-	/// Public galaxy database; requires a separately provisioned restricted reader.
+	/// Public galaxy database; uses a separately provisioned restricted reader by default.
 	#[arg(long, requires = "galaxy_user")]
 	pub(crate) galaxy_database: Option<String>,
 	#[arg(long, requires = "galaxy_database")]
 	pub(crate) galaxy_user: Option<String>,
+	/// Optional PostgreSQL host name or address for the galaxy database.
+	#[arg(long, requires = "galaxy_database")]
+	pub(crate) galaxy_database_host: Option<String>,
+	/// Optional PostgreSQL port for the galaxy database.
+	#[arg(long, requires = "galaxy_database", value_parser = clap::value_parser!(u16).range(1..))]
+	pub(crate) galaxy_database_port: Option<u16>,
+	/// Allow a privileged login for legacy galaxy queries, skipping the reader capability audit.
+	#[arg(
+		long,
+		requires = "galaxy_database",
+		conflicts_with = "galaxy_market_ledger"
+	)]
+	pub(crate) galaxy_allow_privileged_login: bool,
 	/// Explicit tiered galaxy cutover. Refresh this measured external market ledger
 	/// independently; a missing/stale ledger refuses tiered market queries.
 	#[arg(long, requires_all = ["galaxy_database", "galaxy_user"])]
@@ -70,4 +90,184 @@ pub(crate) struct Args {
 	/// Deprecated: speech delivery has moved to the separate edda-events-client.
 	#[arg(long)]
 	pub(crate) speak_exploration: bool,
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::dashboard::tests::Fixture;
+	use std::{ffi::OsString, fs, path::Path};
+
+	#[test]
+	fn shared_api_table_resolves_the_same_args_as_flat_config() -> anyhow::Result<()> {
+		let directory = tempfile::tempdir()?;
+		let flat = directory.path().join("config.toml");
+		let shared = directory.path().join("edda.toml");
+		let settings = r#"
+bind = "127.0.0.1:9876"
+data_dir = "example-data"
+token_file = "collector.token"
+reader_token_file = "reader.token"
+collector_id = "example-collector"
+dashboard_trusted_devices = true
+dashboard_database = "example_dashboard_db"
+dashboard_maintenance_user = "example_dashboard_operator"
+dashboard_sync_dir = "example-sync"
+galaxy_database = "example_galaxy_db"
+galaxy_user = "example_galaxy_reader"
+"#;
+		fs::write(&flat, settings)?;
+		fs::write(
+			&shared,
+			format!(
+				"[edda-ingest-api]{settings}\n[edda-events-client]\nspeak=true\n[reader]\ntoken_file='other-reader.token'\n"
+			),
+		)?;
+		let resolve = |path: &Path| {
+			edda_config::try_parse_from::<Args>(
+				"edda-ingest-api",
+				[
+					OsString::from("edda-ingest-api"),
+					OsString::from("--config"),
+					path.as_os_str().to_owned(),
+				],
+			)
+		};
+		let args = resolve(&shared)?;
+		assert_eq!(args, resolve(&flat)?);
+		assert_eq!(args.bind.port(), 9876);
+		assert_eq!(args.data_dir, directory.path().join("example-data"));
+		assert_eq!(
+			args.reader_token_file,
+			Some(directory.path().join("reader.token"))
+		);
+		Ok(())
+	}
+
+	#[test]
+	fn galaxy_pool_flags_require_database_and_keep_tiered_strict() -> anyhow::Result<()> {
+		use clap::error::ErrorKind;
+		let parse = |flags: &[&str]| {
+			Args::try_parse_from(
+				[
+					"edda-ingest-api",
+					"--data-dir=synthetic",
+					"--token-file=synthetic.token",
+					"--reader-token-file=synthetic.reader",
+					"--collector-id=fixture",
+				]
+				.into_iter()
+				.chain(flags.iter().copied()),
+			)
+		};
+		for flag in [
+			"--galaxy-database-host=db.example.invalid",
+			"--galaxy-database-port=6543",
+			"--galaxy-allow-privileged-login",
+		] {
+			assert_eq!(
+				parse(&[flag]).err().unwrap().kind(),
+				ErrorKind::MissingRequiredArgument
+			);
+		}
+		let args = parse(&["--galaxy-database=galaxy_fixture", "--galaxy-user=reader"])?;
+		assert_eq!(args.galaxy_database_host, None);
+		assert_eq!(args.galaxy_database_port, None);
+		assert!(!args.galaxy_allow_privileged_login);
+		let result = parse(&[
+			"--galaxy-database=galaxy_fixture",
+			"--galaxy-user=reader",
+			"--galaxy-market-ledger=ledger.json",
+			"--galaxy-allow-privileged-login",
+		]);
+		assert_eq!(result.err().unwrap().kind(), ErrorKind::ArgumentConflict);
+		Ok(())
+	}
+
+	#[test]
+	fn galaxy_pool_config_accepts_flat_toml() -> anyhow::Result<()> {
+		let fixture = Fixture::new();
+		let config = fixture.0.join("config.toml");
+		std::fs::write(
+			&config,
+			r#"
+data_dir = "synthetic"
+token_file = "synthetic.token"
+reader_token_file = "synthetic.reader"
+collector_id = "fixture"
+galaxy_database = "galaxy_fixture"
+galaxy_user = "owner_fixture"
+galaxy_database_host = "db.example.invalid"
+galaxy_database_port = 6543
+galaxy_allow_privileged_login = true
+"#,
+		)?;
+		let args = edda_config::try_parse_from::<Args>(
+			"edda-ingest-api",
+			[
+				"edda-ingest-api".into(),
+				"--config".into(),
+				config.into_os_string(),
+			],
+		)?;
+		assert_eq!(
+			args.galaxy_database_host.as_deref(),
+			Some("db.example.invalid")
+		);
+		assert_eq!(args.galaxy_database_port, Some(6543));
+		assert!(args.galaxy_allow_privileged_login);
+		Ok(())
+	}
+
+	#[test]
+	fn remote_dashboard_database_config_accepts_toml_and_cli_overrides() -> anyhow::Result<()> {
+		let fixture = Fixture::new();
+		let config = fixture.0.join("config.toml");
+		let values = r#"
+data_dir = "synthetic"
+token_file = "synthetic.token"
+reader_token_file = "synthetic.reader"
+collector_id = "fixture"
+dashboard_database = "galaxy_fixture"
+dashboard_maintenance_user = "dashboard_fixture"
+dashboard_database_host = "db.example.invalid"
+dashboard_database_port = 6543
+"#;
+		std::fs::write(&config, values)?;
+		let parse = |overrides: &[&str]| {
+			let mut args = vec![
+				"edda-ingest-api".into(),
+				"--config".into(),
+				config.clone().into_os_string(),
+			];
+			args.extend(overrides.iter().map(std::ffi::OsString::from));
+			edda_config::try_parse_from::<Args>("edda-ingest-api", args)
+		};
+		let args = parse(&[])?;
+		assert_eq!(
+			args.dashboard_database_host.as_deref(),
+			Some("db.example.invalid")
+		);
+		assert_eq!(args.dashboard_database_port, Some(6543));
+		let args = parse(&[
+			"--dashboard-database-host=localhost",
+			"--dashboard-database-port=5544",
+		])?;
+		assert_eq!(args.dashboard_database_host.as_deref(), Some("localhost"));
+		assert_eq!(args.dashboard_database_port, Some(5544));
+		assert!(parse(&["--dashboard-database-port=0"]).is_err());
+
+		std::fs::write(
+			&config,
+			format!("{values}\ndashboard_database_password = 'fixture'\n"),
+		)?;
+		assert!(
+			parse(&[])
+				.err()
+				.unwrap()
+				.to_string()
+				.contains("unknown configuration key")
+		);
+		Ok(())
+	}
 }

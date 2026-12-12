@@ -5,11 +5,11 @@ streaming Spansh imports, and optional one-time archive catch-up. The operator
 owns process launches, migrations, credentials and restart decisions. No command
 starts the API. Use a dedicated writer connection URL via `DATABASE_URL`.
 
-The current projection is a **frozen axis-aligned box**, at most ±500 Ly on each
-axis around an explicitly supplied confirmed position. It is not a complete
-galaxy database, a sphere, or guaranteed complete coverage inside the box. Whole
-selected system objects, including station and body trees, reach the galaxy
-crate unchanged. The compressed baseline still traverses the full galaxy.
+The projection scope is immutable for a given root. Choose an inclusive
+axis-aligned box, at most ±500 Ly on each axis around a confirmed position, or
+an explicit galaxy-wide scope. Both traverse the full compressed baseline and
+pass whole selected system objects, including station and body trees, to the
+galaxy crate. Coverage in either form depends on published observations.
 
 ```sh
 cargo build -p edda-galaxy-sync
@@ -22,14 +22,54 @@ ROOT=.edda/galaxy-sync
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" migrate
 ```
 
+For galaxy-wide projection, use a separate initialized root and run
+`configure-scope --all` there to write `{"all":true}` to `scope.json`. The box
+form stores `center_ly` and `half_extent_ly`. The two forms are mutually
+exclusive. Galaxy-wide baseline imports select systems with a valid unsigned
+address, name, and finite three-dimensional coordinates.
+
 The parent/operator supplies the confirmed center; never commit private
 `scope.json`, commander evidence, credentials or downloaded artifacts. Scope
 configuration is immutable: repeating identical configuration is safe; a changed
 scope requires a different root and explicit replay/import. Existing database
 rows are not deleted by scope configuration. Use a separate database for a
 separate scope when strict exclusion of previous rows matters. Import checkpoint
-names and contents include the scope SHA256, so progress cannot resume under a
-moved center. Raw capture has no scope filter.
+names and contents include the scope SHA-256. Existing box files and hashes
+remain compatible. Galaxy-wide imports start their own checkpoints and use the
+existing per-system reconciliation when the database already contains box data.
+Raw capture has no scope filter. `status`, `preflight`, and `storage-report`
+report `scope_form` as `box`, `galaxy-wide`, or `null` before configuration.
+
+### Galaxy-wide capacity
+
+The estimated PostgreSQL footprint is **200–300 GB**. The decoded Spansh dump
+is about 620 GB, averaging about 3 KB per system. A roughly 995,000-system box
+import retained about 32 GB of raw system JSON in baseline chunks at a 6.4×
+compression ratio. That box averaged about 32 KB per system. Applying the
+observed compression ratio to the full dump estimates about 100 GB for baseline
+chunks. Per-system storage observed in the box projects to about 110 GB for
+system entity rows and their indexes and 35 GB for `baseline_system`. These
+figures extrapolate from a box import and exclude the retained dump and
+operational headroom.
+
+The operator decides whether to run a galaxy-wide import. Before starting,
+review the projected database and retained artifacts against the fixed
+[storage ceiling](#compressed-baseline-chunks-and-the-storage-ceiling). Measure
+free space and reserves on the source and PostgreSQL volumes and keep the disk
+watchdog and storage budget active.
+
+## Upgrade the baseline chunk index
+
+When upgrading to a build with migration 0046, stop the importer. Set
+`DATABASE_URL` to the writer database and run this command from the updated
+checkout.
+
+```sh
+cargo run --release -p edda-galaxy --example migrate-online
+```
+
+Restart the importer from the new build. It resumes from its checkpoint.
+Older importer binaries refuse to start once version 46 is recorded.
 
 ## Capture and project independently
 
@@ -66,12 +106,14 @@ Application data errors are copied durably into SQLite's `quarantine` table befo
 advancing, so one malformed record cannot permanently block later messages.
 
 `StarPos` controls live spatial selection when supplied. Otherwise the projector
-requires exactly one same-world stored system with exact name (and matching
-SystemAddress when present) and known in-box coordinates. It never fuzzy matches
-or creates globally unlocated systems. Commodity messages therefore become
+uses an exact same-world stored system name and a matching SystemAddress when
+present. Box mode requires one candidate with stored coordinates and selects
+it if those coordinates are in the box. Galaxy-wide mode requires a unique
+candidate with valid coordinates and admits supported, located EDDN traffic
+across the galaxy, so the store continues growing. Commodity messages can become
 projectable after a baseline or located Journal observation establishes their
-system. Missing/ambiguous positions are explicitly deferred; out-of-box records
-are ignored. Both remain in the raw queue until explicit cleanup. Replay after
+system. Missing or ambiguous locations are deferred and out-of-box records are
+ignored. Both remain in the raw queue until explicit cleanup. Replay after
 baseline to recover earlier deferred commodity observations. The galaxy crate
 reports unsupported schemas/events as ignored. Worker output includes sequence,
 schema and scope decision; `worker-state.json` records the latest checkpointed
@@ -198,6 +240,103 @@ written only after full parser/decompressor EOF and checksum validation. A crash
 or malformed/truncated stream leaves a resumable checkpoint behind the committed
 tail; canonical ingestion safely deduplicates that tail on replay.
 
+## PostgreSQL import progress and coverage
+
+Apply legacy migration `0044_galaxy_import_progress.sql` with the updated
+`edda-galaxy-sync migrate` command before starting the import. Use the initialized
+sync root and the target writer connection. Import, reconcile, maintain, catch-up,
+and coverage-snapshot do not apply migrations at startup. The migration is
+idempotent and independent of the optional online galaxy indexes.
+
+```sh
+"$SYNC" --root "$ROOT" migrate
+"$SYNC" --root "$ROOT" --database-volume-path /actual/local/postgres/volume \
+  import --manifest /private/baseline-manifest.json
+```
+
+- `edda_galaxy.import_progress` mirrors durable checkpoints by canonical sync
+  root path, scope hash and artifact ID (the source identifier in the checkpoint
+  filename). At checkpoint boundaries it records up to one sample every 60 s,
+  plus a sample on completion, SIGINT or a storage reserve/budget stop. A stop
+  reports the last durable prefix and exits nonzero. Progress history is
+  retained without automatic pruning, at about 1,440 rows per day for each
+  active import. To prune it manually, the operator can run a date-bounded
+  `DELETE` on the writer database, for example
+  `DELETE FROM edda_galaxy.import_progress WHERE observed_at < now() - interval '30 days';`.
+  Choose a cutoff that preserves any history the dashboard needs.
+- Disk fields report available and total bytes for the sync root and optionally
+  `database_volume_path` (`--database-volume-path` or
+  `EDDA_GALAXY_DATABASE_VOLUME_PATH`). The existing `--database-volume` also
+  supplies the telemetry path if the new option is absent. Measurements are
+  local to the importer, so omit the volume setting if PostgreSQL storage is
+  remote. Unavailable filesystem measurements are NULL. The database size
+  comes from a separate, time-limited `pg_database_size(current_database())`
+  probe when a progress sample is due and the previous probe is at least five
+  minutes old. Rows use the latest probe result, or NULL if that probe failed
+  or timed out. The new option measures
+  capacity. Use `--database-volume` to enforce a reserve on that volume.
+- `source_total` is the verified artifact's pinned byte length for raw, gzip and
+  bzip2 inputs, including archives. `source_position` is the number of artifact
+  bytes read by the input stream, including buffered lookahead. It can reach
+  the total before the record checkpoint reaches EOF and cannot serve as a seek
+  offset. A stop before any new checkpoint may have no position. The ordinal
+  is the durable record count.
+- `edda_galaxy.coverage_snapshot` keeps the latest three import samples per
+  root, scope and source. It records the checkpoint ordinal at the first
+  checkpoint after each ten-minute interval and always at completion. Import
+  snapshots count selected source records, including nested stations and
+  projected archive observations. Archive counts can include repeat
+  observations of the same entity. Import evidence is NULL.
+- On resume the importer uses the latest usable snapshot at or before the local
+  checkpoint. `resumed_gap_ordinals` counts skipped ordinals that the restored
+  tallies did not cover, cumulatively across resumes. Without a usable snapshot
+  the new tallies start empty and the gap is the entire saved prefix. A restored
+  snapshot carries its original detail grid forward.
+- Import telemetry is best effort. Writes use a separate connection and
+  short transactions with a one-second statement timeout and a two-second
+  client deadline per operation. On a timeout or connection failure, due
+  publications retry on a fresh connection after an exponential backoff
+  starting at one second and capped at ten minutes. In-memory coverage tallies
+  continue accumulating during outages. The durable import checkpoint remains
+  authoritative. Missing tables produce a warning and disable further reporting
+  for the command.
+
+Schema 1 counts use JSON numbers. Population sums use decimal strings. The
+sparse 256 × 256 galaxy grid covers X −45,000 to +45,000 and Z −25,000 to
++70,000 ly with a square cell size of exactly 95,000 ÷ 256 = 371.09375 ly.
+Outlying coordinates are clamped to the nearest bin along each axis. Height
+uses 400 bins of 25 ly from −5,000 to +5,000 ly, clamping outliers into the edge
+bins. A box scope uses 10 ly detail cells over its X/Z extent. With a
+galaxy-wide scope, optional `coverage_detail` (`--coverage-detail X Z HALF_EXTENT_LY`)
+selects a 10 ly detail grid with a positive half extent up to 500 ly. Without
+either setting the detail grid is NULL.
+
+Allegiance and economy count populated systems. Station types count selected
+station records. Category lists show the top 32 and put the remainder in
+`other`. The importer tracks at most 256 distinct labels per category and
+128 bytes per label. Excess values add to `other` and set `truncated`. A
+private continuation table preserves category counts across import resumes.
+
+Run an on-demand store rescan against the migrated database to aggregate current
+live system and station projections and retained evidence. Its PostgreSQL
+read transaction uses repeatable read with a one-hour statement timeout by
+default. The command then inserts a complete store snapshot in a short write
+transaction and keeps the latest three store snapshots across all runs.
+
+```sh
+"$SYNC" --root "$ROOT" coverage-snapshot --statement-timeout-seconds 3600
+```
+
+The rescan groups data in PostgreSQL. Its evidence section includes retained
+source counts and up to 4,096 UTC days of EDDN live counts, with truncation
+recorded if the day or source list exceeds its limit. The store view reflects
+reconciled entity fields. In particular, a Spansh import can count population
+and economy from source records even when the legacy projection has no such
+fields on those systems. Import landmarks use the first matching record.
+Store landmarks use the earliest name observation still present in the projection
+when duplicate exact names exist. Store scans can be expensive on a large database.
+Use the updated migration-aware binary for subsequent legacy migrations.
+
 ## Periodic Spansh maintenance
 
 `reconcile --manifests /private/snapshot-list.json` refreshes each manifest URL
@@ -252,6 +391,32 @@ Remote archive capture itself may have gaps. Preserve and explicitly revisit
 this unfilled range after finalization.
 
 ## Maintenance and validation
+
+The retained galaxy store allows source observation times up to 24 hours ahead
+of Edda's UTC clock at the start of each ingest. Entity projection skips patches
+strictly beyond that cutoff and preserves the existing source times and tie rules
+for accepted patches. Compressed Spansh baseline reconciliation also skips
+out-of-tolerance system, body, station, and independently dated fact subtrees.
+The worker's ingest report and the Spansh and archive import checkpoints expose
+`skipped_future_patches`, which counts skipped entity patches.
+
+To find projected fields already carrying future-dated provenance, run this
+read-only query. It resolves each field's revision using the compact dictionary
+and its field exceptions.
+
+```sql
+SELECT e.world, e.kind, e.key, f.field,
+	r.stamp->>0 AS observed_at, r.stamp->>2 AS source
+FROM edda_galaxy.entity AS e
+CROSS JOIN LATERAL jsonb_object_keys(e.data) AS f(field)
+CROSS JOIN LATERAL (
+	SELECT (e.provenance->'v')->COALESCE((e.provenance->'x'->>f.field)::int, 0) AS stamp
+) AS r
+WHERE (r.stamp->>0)::timestamptz > now() + interval '24 hours';
+```
+
+The query checks the entity projection. Compressed baseline stamps are stored
+inside the chunks. Existing affected data requires an operator-approved repair.
 
 ```sh
 "$SYNC" --root "$ROOT" cleanup --limit 1000
@@ -482,7 +647,9 @@ python3 scripts/galaxy-bootstrap.py \
   --config /private/path/bootstrap-config.json
 ```
 
-The private immutable config supplies `database_url`, `database_volume`,
+The supervisor is for the approved 500 Ly box and its box-specific acceptance
+checks. Run galaxy-wide operations with the sync CLI. The private immutable
+supervisor config supplies `database_url`, `database_volume`,
 `download_pid`, `worker_pid`, `worker_command` (the exact expected command),
 `headers` (the external transfer response-header path), `archive_from`,
 `archive_until` (until-exclusive finalized UTC dates, at most 31 days),
@@ -540,3 +707,74 @@ Admission/retention failures remain visible instead of raising the ceiling.
 
 Use `python3 scripts/test-galaxy-bootstrap.py` for the supervisor's offline
 header, process-ownership, bounded-cleanup/finally, durable-resumption, API-acceptance and obsolete-artifact-retention checks.
+
+## Store write timing
+
+Run the explicit `migrate` command against the writer database to install
+migration 0045. Then restart the EDDN worker or run the updated importer at a
+time you choose. The timing writer starts with those processes. If the table is
+missing, it warns once and disables publication for the life of that run.
+
+Each row in `edda_galaxy.write_timing` describes one phase with completed
+operations in a UTC minute. The primary key is
+`(window_start, process, source_kind, phase)`. Both timestamps are
+`timestamptz` and `window_end` is exactly 60 seconds after `window_start`.
+`process` is a PID plus a random UUID for the measurement run. `root` is the
+canonical sync directory. `source_kind` is `eddn` for live projection or
+`import` for Spansh and EDDN archive imports. Readers can aggregate matching
+minutes across process identities.
+
+`count` includes successes and errors. `errors` counts failed calls.
+`rows` counts successful SQL rows affected or the units specified below.
+`total_micros` and `max_micros` include failed calls. `histogram` is a
+one-based 32-element bigint array. Bucket 1 contains zero microseconds, buckets
+2–31 cover `[2^(i-2), 2^(i-1)-1]` microseconds for bucket `i`, and bucket
+32 starts at `2^30` microseconds. Quantiles use the nearest rank from the
+bucket counts, reporting the bucket upper bound capped by the observed maximum.
+The final bucket uses the observed maximum. All counters and stored percentiles
+are nonnegative bigints. Keep the bucket counts when combining samples and
+recompute percentiles from their sum.
+
+| Phase | Measured work and row unit |
+| --- | --- |
+| `decode` | JSON decoding/validation of one record. No rows counted. |
+| `apply` | EDDN message preparation and projection, including its transaction. One row unit per non-ignored successful message, including duplicates. |
+| `chunk_write` | Full Spansh chunk transaction, including baseline preparation, projection and maintenance. Row units are admitted system inputs in successful chunks. |
+| `entity_upsert` | Entity insert or update statement. |
+| `entity_lock` | Read of the current entity with a row lock. One row per successful read. |
+| `evidence_insert`, `evidence_refs`, `evidence_prune` | Evidence insert, reference update and bounded cleanup statements. |
+| `baseline_chunk` | Encode, compress and insert a baseline chunk. |
+| `baseline_system` | Baseline system membership upsert. |
+| `baseline_maintenance` | Repack fragmented baseline chunks. Row units are chunks repacked. |
+| `commit` | Transaction commit or nested savepoint release. No rows counted. |
+| `checkpoint` | Durable import checkpoint or worker ACK and diagnostic-state writes. No rows counted. |
+
+Phases overlap. SQL calls can succeed inside a transaction that later rolls
+back, so statement row counts measure work and may exceed net committed rows.
+Client-side monotonic wall time includes network and queueing, including server
+lock waits, which are not separated. The decode phase excludes input framing and
+decompression. The opt-in tiered importer uses a separate storage path.
+
+Windows are handed off as they close, at a measurement or worker idle poll.
+Long operations can defer rollover until their next measurement. Empty windows
+are omitted, and the open window can be lost on exit. Publication uses a
+separate connection and transaction, a 1-second statement timeout and a 2-second
+client deadline. Failures reconnect with exponential backoff capped at 10
+minutes. Twelve closed windows can queue behind one in flight. Further closed
+windows are dropped and counted in the publisher log. Each successful flush
+prunes at most 500 rows whose `window_end` is older than seven days.
+
+For server-side timing, the operator may add `pg_stat_statements` to the
+existing `shared_preload_libraries` list, schedule a PostgreSQL restart, and
+then run `CREATE EXTENSION IF NOT EXISTS pg_stat_statements` in the target
+database. Compare changes in calls, execution time, rows and block or WAL
+counters over the same interval. [PostgreSQL pg_stat_statements documentation](https://www.postgresql.org/docs/current/pgstatstatements.html)
+
+For a controlled investigation, a PostgreSQL superuser can load
+`auto_explain` in a diagnostic session with `LOAD 'auto_explain'` and set a
+threshold such as `SET auto_explain.log_min_duration = '250ms'`. To inspect
+worker sessions, the operator can arrange for session preload and a threshold
+for the selected role and database before opening fresh connections. Keep
+`log_analyze` off initially and review overhead and log exposure before
+collecting plans. Remove the diagnostic settings when finished.
+[PostgreSQL auto_explain documentation](https://www.postgresql.org/docs/current/auto-explain.html)

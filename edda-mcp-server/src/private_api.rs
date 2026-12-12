@@ -5,12 +5,15 @@ use serde_json::Value;
 use std::time::Duration;
 impl Bridge {
 	pub(crate) async fn get(&self, path: &str) -> Result<Value> {
+		self.get_limit(path, MAX_HTTP_BYTES).await
+	}
+	pub(crate) async fn get_limit(&self, path: &str, limit: usize) -> Result<Value> {
 		let _permit = self
 			.slots
 			.clone()
 			.try_acquire_owned()
 			.context("too many concurrent bridge calls")?;
-		self.get_response(path).await
+		self.get_response_limit(path, limit).await
 	}
 	pub(crate) async fn get_response(&self, path: &str) -> Result<Value> {
 		self.get_response_limit(path, MAX_HTTP_BYTES).await

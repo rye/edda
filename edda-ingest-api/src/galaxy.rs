@@ -1,4 +1,4 @@
-//! Commodity queries near explicit or confirmed commander XYZ through an audited pool.
+//! Commodity queries near explicit or confirmed commander XYZ through a dedicated pool.
 use crate::App;
 use axum::{
 	Json, Router,
@@ -12,7 +12,7 @@ use sqlx::{
 	PgPool,
 	postgres::{PgConnectOptions, PgPoolOptions},
 };
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,53 +70,60 @@ pub(crate) fn router(
 	database: Option<&str>,
 	user: Option<&str>,
 ) -> anyhow::Result<Router> {
-	let pool = reader_pool(database, user)?;
+	let pool = reader_pool(PoolConfig {
+		database,
+		user,
+		..PoolConfig::default()
+	})?;
 	Ok(router_with_pool(app, pool))
 }
 
-pub(crate) fn reader_pool(
-	database: Option<&str>,
-	user: Option<&str>,
-) -> anyhow::Result<Option<PgPool>> {
-	configured_pool(database, user, None)
+#[derive(Default)]
+pub(crate) struct PoolConfig<'a> {
+	pub(crate) database: Option<&'a str>,
+	pub(crate) user: Option<&'a str>,
+	pub(crate) host: Option<&'a str>,
+	pub(crate) port: Option<u16>,
+	pub(crate) allow_privileged_login: bool,
+	pub(crate) ledger: Option<PathBuf>,
 }
-pub(crate) fn tiered_reader_pool(
-	database: Option<&str>,
-	user: Option<&str>,
-	ledger: std::path::PathBuf,
-) -> anyhow::Result<Option<PgPool>> {
+pub(crate) fn reader_pool(config: PoolConfig<'_>) -> anyhow::Result<Option<PgPool>> {
 	anyhow::ensure!(
-		database.is_some() && user.is_some(),
-		"tiered query requires a dedicated database and restricted query role"
+		!config.allow_privileged_login || config.ledger.is_none(),
+		"privileged galaxy login is only available for legacy queries"
 	);
-	configured_pool(database, user, Some(ledger))
-}
-fn configured_pool(
-	database: Option<&str>,
-	user: Option<&str>,
-	ledger: Option<std::path::PathBuf>,
-) -> anyhow::Result<Option<PgPool>> {
-	match (database, user) {
-		(None, None) => Ok(None),
+	match (config.database, config.user) {
+		(None, None)
+			if config.host.is_none()
+				&& config.port.is_none()
+				&& !config.allow_privileged_login
+				&& config.ledger.is_none() =>
+		{
+			Ok(None)
+		}
 		(Some(database), Some(user)) => {
 			anyhow::ensure!(
 				!database.is_empty()
 					&& !["postgres", "template0", "template1"].contains(&database)
 					&& !user.is_empty(),
-				"use a dedicated galaxy database and restricted reader"
+				"use a dedicated galaxy database and an existing login"
 			);
 			Ok(Some(pool_with_options(
-				PgConnectOptions::new().database(database).username(user),
-				ledger,
+				crate::postgres_options::connect_options(
+					"galaxy",
+					database,
+					user,
+					config.host,
+					config.port,
+				)?,
+				config.ledger,
+				config.allow_privileged_login,
 			)))
 		}
 		_ => anyhow::bail!("galaxy database and reader user must be configured together"),
 	}
 }
-async fn set_ledger(
-	db: &mut sqlx::PgConnection,
-	path: std::path::PathBuf,
-) -> Result<(), sqlx::Error> {
+async fn set_ledger(db: &mut sqlx::PgConnection, path: PathBuf) -> Result<(), sqlx::Error> {
 	let text = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
 		Ok(serde_json::to_string(
 			&edda_galaxy::tiered::load_market_ledger(&path)?,
@@ -131,7 +138,11 @@ async fn set_ledger(
 		.await?;
 	Ok(())
 }
-fn pool_with_options(options: PgConnectOptions, ledger: Option<std::path::PathBuf>) -> PgPool {
+fn pool_with_options(
+	options: PgConnectOptions,
+	ledger: Option<PathBuf>,
+	allow_privileged_login: bool,
+) -> PgPool {
 	let tiered = ledger.is_some();
 	let options = options.application_name("edda-api-galaxy-reader").options([
 		(
@@ -156,7 +167,7 @@ fn pool_with_options(options: PgConnectOptions, ledger: Option<std::path::PathBu
 						.map_err(|_|sqlx::Error::Protocol("tiered query capability audit refused".into()))?;
 					edda_galaxy::tiered::audit_tiered(db).await.map_err(|_|sqlx::Error::Protocol("tiered schema audit refused".into()))?;
 					set_ledger(db,path).await?;
-				} else {
+				} else if !allow_privileged_login {
 					edda_catalog::reader_scope::verify_public_reader(db).await
 						.map_err(|_|sqlx::Error::Protocol("galaxy reader capability audit refused".into()))?;
 					let unsafe_function: bool = sqlx::query_scalar("WITH RECURSIVE reachable(oid) AS (SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN(current_user,session_user) UNION SELECT m.roleid FROM pg_catalog.pg_auth_members m JOIN reachable r ON m.member=r.oid) SELECT EXISTS(SELECT 1 FROM reachable r JOIN pg_catalog.pg_roles role ON role.oid=r.oid CROSS JOIN pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_galaxy' AND p.prosecdef AND pg_catalog.has_function_privilege(role.rolname,p.oid,'EXECUTE'))").fetch_one(&mut *db).await?;
@@ -276,6 +287,9 @@ async fn find_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value
 	value["center_context"] = context;
 	Ok(Json(value))
 }
+#[cfg(test)]
+#[path = "galaxy_pool_tests.rs"]
+mod pool_tests;
 #[cfg(test)]
 #[path = "galaxy_tiered_tests.rs"]
 mod tiered_tests;

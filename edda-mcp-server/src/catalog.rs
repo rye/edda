@@ -1,6 +1,7 @@
 //! Bounded catalog read port. No migrations, importer or source-provider calls.
 use anyhow::{Context, Result, ensure};
 use edda_domain::PositionLy;
+use edda_domain::confirmed_location::{self, DecodeError};
 use serde_json::{Value, json};
 use sqlx::{
 	Connection, PgPool,
@@ -180,63 +181,98 @@ impl Catalog {
 }
 
 pub fn confirmed_center(value: &Value) -> Result<(PositionLy, Value)> {
-	let location = value
-		.get("confirmed_location")
-		.filter(|v| v.is_object())
-		.context(
-			"center_unavailable: no confirmed commander location; no target or default substituted",
-		)?;
-	let p = location
-		.get("star_pos_ly")
-		.and_then(Value::as_array)
-		.filter(|p| p.len() == 3)
-		.context("center_unavailable: confirmed coordinates missing")?;
-	let center = PositionLy {
-		x: p[0].as_f64().context("invalid x")?,
-		y: p[1].as_f64().context("invalid y")?,
-		z: p[2].as_f64().context("invalid z")?,
-	}
-	.validate()?;
 	let now = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
 		.unwrap_or_default()
 		.as_secs();
-	let observed = location.get("observed_at").and_then(Value::as_str);
-	let source = observed
-		.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-		.and_then(|d| u64::try_from(d.timestamp()).ok());
-	let receipt = location.get("received_at_unix").and_then(Value::as_u64);
-	let age = |at: Option<u64>| match at {
-		Some(at) if at <= now => (Some(now - at), "known"),
-		Some(_) => (None, "future_timestamp"),
-		None => (None, "unknown"),
-	};
-	let (source_age, source_status) = age(source);
-	let (receipt_age, receipt_status) = age(receipt);
+	confirmed_center_at(value, now)
+}
+
+fn confirmed_center_at(value: &Value, now: u64) -> Result<(PositionLy, Value)> {
+	let location = confirmed_location::decode(value, now).map_err(|error| match error {
+		DecodeError::MissingLocation | DecodeError::InvalidLocation => anyhow::anyhow!(
+			"center_unavailable: no confirmed commander location; no target or default substituted"
+		),
+		DecodeError::MissingCoordinates | DecodeError::WrongCoordinateCount => {
+			anyhow::anyhow!("center_unavailable: confirmed coordinates missing")
+		}
+		DecodeError::InvalidCoordinate(axis) => anyhow::anyhow!("invalid {axis}"),
+		DecodeError::NonFiniteCoordinates => anyhow::anyhow!("non-finite coordinates"),
+	})?;
 	Ok((
-		center,
-		json!({"kind":"commander_api", "system_name":location.get("system_name"), "system_address":location.get("system_address"), "observed_at":observed, "source_age_seconds":source_age, "source_age_status":source_status, "received_at_unix":receipt, "receipt_age_seconds":receipt_age, "receipt_age_status":receipt_status, "location_sequence":location.get("sequence"), "transport_gap":value.get("transport_gap"), "policy":"last confirmed position accepted regardless of age; no live collector update required"}),
+		location.position,
+		json!({
+			"kind":"commander_api",
+			"system_name":location.fields.get("system_name"),
+			"system_address":location.fields.get("system_address"),
+			"observed_at":location.observed_at,
+			"source_age_seconds":location.source_age.seconds(),
+			"source_age_status":location.source_age.status(),
+			"received_at_unix":location.received_at_unix,
+			"receipt_age_seconds":location.receipt_age.seconds(),
+			"receipt_age_status":location.receipt_age.status(),
+			"location_sequence":location.fields.get("sequence"),
+			"transport_gap":value.get("transport_gap"),
+			"policy":"last confirmed position accepted regardless of age; no live collector update required"
+		}),
 	))
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
 	#[test]
-	fn missing_confirmed_location_never_uses_target() {
-		assert!(
-			confirmed_center(&json!({"confirmed_location":null,"target":{"star_pos_ly":[0,0,0]}}))
-				.is_err()
+	fn missing_confirmed_location_never_uses_target_or_explicit_coordinates() {
+		for context in [
+			json!({"target":{"star_pos_ly":[1,2,3]}}),
+			json!({"confirmed_location":null, "coords":{"x":0,"y":0,"z":0}}),
+		] {
+			assert_eq!(
+				confirmed_center(&context).unwrap_err().to_string(),
+				"center_unavailable: no confirmed commander location; no target or default substituted"
+			);
+		}
+		assert_eq!(
+			confirmed_center(&json!({"confirmed_location":{"star_pos_ly":[]}}))
+				.unwrap_err()
+				.to_string(),
+			"center_unavailable: confirmed coordinates missing"
 		);
 	}
+
 	#[test]
-	fn source_age_is_preserved_separately_from_receipt() {
-		let (_, metadata) = confirmed_center(&json!({"confirmed_location":{"star_pos_ly":[1,-2,3],"observed_at":"2001-01-01T00:00:00Z","received_at_unix":1,"sequence":40}})).unwrap();
-		assert_eq!(metadata["observed_at"], "2001-01-01T00:00:00Z");
-		assert_eq!(metadata["source_age_status"], "known");
-		assert_ne!(
-			metadata["source_age_seconds"],
-			metadata["receipt_age_seconds"]
+	fn confirmed_center_retains_metadata_and_independent_ages() {
+		let context = json!({
+			"confirmed_location":{
+				"star_pos_ly":[1,-2,3],
+				"system_name":"Synthetic last location",
+				"system_address":"18446744073709551615",
+				"observed_at":"1970-01-01T00:16:41Z",
+				"received_at_unix":110,
+				"sequence":40
+			},
+			"transport_gap":false,
+			"warnings":[]
+		});
+		let (center, metadata) = confirmed_center_at(&context, 1000).unwrap();
+		assert_eq!((center.x, center.y, center.z), (1.0, -2.0, 3.0));
+		assert_eq!(
+			metadata,
+			json!({
+				"kind":"commander_api",
+				"system_name":"Synthetic last location",
+				"system_address":"18446744073709551615",
+				"observed_at":"1970-01-01T00:16:41Z",
+				"source_age_seconds":null,
+				"source_age_status":"future_timestamp",
+				"received_at_unix":110,
+				"receipt_age_seconds":890,
+				"receipt_age_status":"known",
+				"location_sequence":40,
+				"transport_gap":false,
+				"policy":"last confirmed position accepted regardless of age; no live collector update required"
+			})
 		);
 	}
 }

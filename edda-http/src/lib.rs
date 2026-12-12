@@ -1,12 +1,26 @@
 //! Bounded HTTP/1 listener and connection ownership. Applications provide their
 //! router, authentication, body policy and durable work/permit lifetimes.
 use anyhow::{Result, ensure};
-use axum::Router;
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use axum::{
+	Router,
+	http::{HeaderValue, StatusCode, header},
+	middleware::map_response,
+	response::Response,
+};
+use hyper::rt::{Read, ReadBufCursor, Write};
+use hyper_util::rt::TokioIo;
+use std::{
+	io::{self, IoSlice},
+	net::SocketAddr,
+	pin::Pin,
+	sync::Arc,
+	task::{Context, Poll},
+	time::Duration,
+};
 use tokio::{
 	io::{AsyncRead, AsyncWrite},
 	net::{TcpListener, TcpSocket},
-	sync::{Semaphore, watch},
+	sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch},
 };
 mod tls;
 pub use tls::TlsConfig;
@@ -103,6 +117,20 @@ pub async fn serve_transport(
 	tls: Option<TlsConfig>,
 ) -> Result<()> {
 	limits.validate()?;
+	let app = if limits.keep_alive {
+		app
+	} else {
+		// Disabling Hyper's keep-alive flag would also append "close" to
+		// the Connection header of a successful upgrade.
+		app.layer(map_response(|mut response: Response| async {
+			if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+				response
+					.headers_mut()
+					.insert(header::CONNECTION, HeaderValue::from_static("close"));
+			}
+			response
+		}))
+	};
 	let slots = Arc::new(Semaphore::new(limits.connections));
 	let mut children = tokio::task::JoinSet::new();
 	loop {
@@ -121,7 +149,6 @@ pub async fn serve_transport(
 				let mut shutdown=shutdown.clone();
 				let deadline=limits.connection_lifetime.map(|d|tokio::time::Instant::now()+d);
 				children.spawn(async move {
-					let _permit=permit;
 					if let Some(tls)=tls {
 						let until=tokio::time::Instant::now()+tls.handshake_timeout;
 						let until=deadline.map_or(until,|deadline|deadline.min(until));
@@ -129,9 +156,9 @@ pub async fn serve_transport(
 							result=tokio::time::timeout_at(until,tls.acceptor.accept(stream))=>result,
 							_=stopping(&mut shutdown)=>return,
 						};
-						if let Ok(Ok(stream))=handshake {connection(stream,app,limits,shutdown,deadline).await;}
+						if let Ok(Ok(stream))=handshake {connection(stream,permit,app,limits,shutdown,deadline).await;}
 					} else {
-						connection(stream,app,limits,shutdown,deadline).await;
+						connection(stream,permit,app,limits,shutdown,deadline).await;
 					}
 				});
 			}
@@ -146,6 +173,34 @@ pub async fn serve_transport(
 }
 async fn connection<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 	stream: I,
+	permit: OwnedSemaphorePermit,
+	app: Router,
+	limits: Limits,
+	mut shutdown: watch::Receiver<bool>,
+	deadline: Option<tokio::time::Instant>,
+) {
+	let (closed, mut transport_closed) = oneshot::channel();
+	let io = ConnectionIo {
+		io: TokioIo::new(stream),
+		_permit: permit,
+		_closed: closed,
+	};
+	drive_http(io, app, limits, shutdown.clone(), deadline).await;
+	// The HTTP driver returns after handing off an upgrade. The I/O keeps
+	// its physical slot, and graceful shutdown waits for the upgraded owner.
+	if let Shutdown::Graceful(drain) = limits.shutdown {
+		tokio::select! {
+			_ = &mut transport_closed => {}
+			_ = stopping(&mut shutdown) => {
+				let until = tokio::time::Instant::now() + drain;
+				let _ = tokio::time::timeout_at(deadline.map_or(until, |d| d.min(until)), transport_closed).await;
+			}
+		}
+	}
+}
+
+async fn drive_http<I: Read + Write + Unpin + Send + 'static>(
+	io: I,
 	app: Router,
 	limits: Limits,
 	mut shutdown: watch::Receiver<bool>,
@@ -156,12 +211,11 @@ async fn connection<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 	builder
 		.timer(hyper_util::rt::TokioTimer::new())
 		.header_read_timeout(limits.header_timeout)
-		.keep_alive(limits.keep_alive)
 		.max_buf_size(limits.header_buffer_bytes);
 	if let Some(headers) = limits.max_headers {
 		builder.max_headers(headers);
 	}
-	let connection = builder.serve_connection(hyper_util::rt::TokioIo::new(stream), service);
+	let connection = builder.serve_connection(io, service).with_upgrades();
 	tokio::pin!(connection);
 	match limits.shutdown {
 		Shutdown::Abort => {
@@ -181,5 +235,51 @@ async fn connection<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 				}
 			}
 		}
+	}
+}
+
+struct ConnectionIo<I> {
+	io: TokioIo<I>,
+	_permit: OwnedSemaphorePermit,
+	_closed: oneshot::Sender<()>,
+}
+
+impl<I: AsyncRead + Unpin> Read for ConnectionIo<I> {
+	fn poll_read(
+		self: Pin<&mut Self>,
+		cx: &mut Context<'_>,
+		buf: ReadBufCursor<'_>,
+	) -> Poll<io::Result<()>> {
+		Pin::new(&mut self.get_mut().io).poll_read(cx, buf)
+	}
+}
+
+impl<I: AsyncWrite + Unpin> Write for ConnectionIo<I> {
+	fn poll_write(
+		self: Pin<&mut Self>,
+		cx: &mut Context<'_>,
+		buf: &[u8],
+	) -> Poll<io::Result<usize>> {
+		Pin::new(&mut self.get_mut().io).poll_write(cx, buf)
+	}
+
+	fn poll_write_vectored(
+		self: Pin<&mut Self>,
+		cx: &mut Context<'_>,
+		bufs: &[IoSlice<'_>],
+	) -> Poll<io::Result<usize>> {
+		Pin::new(&mut self.get_mut().io).poll_write_vectored(cx, bufs)
+	}
+
+	fn is_write_vectored(&self) -> bool {
+		self.io.is_write_vectored()
+	}
+
+	fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+		Pin::new(&mut self.get_mut().io).poll_flush(cx)
+	}
+
+	fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+		Pin::new(&mut self.get_mut().io).poll_shutdown(cx)
 	}
 }

@@ -17,6 +17,14 @@ pub async fn run() -> Result<()> {
 		);
 	}
 	let credentials = Credentials::load(&args)?;
+	let galaxy_pool = crate::galaxy::reader_pool(crate::galaxy::PoolConfig {
+		database: args.galaxy_database.as_deref(),
+		user: args.galaxy_user.as_deref(),
+		host: args.galaxy_database_host.as_deref(),
+		port: args.galaxy_database_port,
+		allow_privileged_login: args.galaxy_allow_privileged_login,
+		ledger: args.galaxy_market_ledger,
+	})?;
 	let companion_root = args.data_dir.join("companion");
 	let companion_collector = args.collector_id.clone();
 	let tls = match (&args.tls_cert_file, &args.tls_key_file) {
@@ -71,15 +79,6 @@ pub async fn run() -> Result<()> {
 		hub,
 		shutdown,
 	};
-	let galaxy_pool = if let Some(ledger) = args.galaxy_market_ledger {
-		crate::galaxy::tiered_reader_pool(
-			args.galaxy_database.as_deref(),
-			args.galaxy_user.as_deref(),
-			ledger,
-		)?
-	} else {
-		crate::galaxy::reader_pool(args.galaxy_database.as_deref(), args.galaxy_user.as_deref())?
-	};
 	let galaxy = crate::galaxy::router_with_pool(app.clone(), galaxy_pool.clone());
 	let listener = edda_http::bind(
 		args.bind,
@@ -109,6 +108,8 @@ pub async fn run() -> Result<()> {
 		crate::dashboard::Options {
 			trusted_devices: args.dashboard_trusted_devices,
 			database: args.dashboard_database,
+			database_host: args.dashboard_database_host,
+			database_port: args.dashboard_database_port,
 			maintenance_user: args.dashboard_maintenance_user,
 		},
 	)?;

@@ -10,8 +10,9 @@ edda-galaxy = { path = "../edda-galaxy" }
 edda-catalog = { path = "../edda-catalog" }
 edda-config = { path = "../edda-config" }
 anyhow.workspace = true
+percent-encoding = "2"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-axum.workspace = true
+axum = { workspace = true, features = ["ws"] }
 clap.workspace = true
 edda-domain = { path = "../edda-domain" }
 edda-files = { path = "../edda-files" }
@@ -21,6 +22,7 @@ edda-journal-archive = { path = "../edda-journal-archive" }
 edda-runtime = { path = "../edda-runtime" }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
 sha2.workspace = true
+edda-announcements = { path = "../edda-announcements" }
 edda-events = { path = "../edda-events" }
 edda-exploration = { path = "../edda-exploration" }
 edda-journal-protocol.workspace = true
@@ -37,7 +39,9 @@ libc = "0.2"
 edda-galaxy-contract = { path = "../edda-galaxy-contract" }
 edda-collector = { path = "../edda-collector" }
 edda-test-support = { path = "../edda-test-support" }
+tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
+tokio-tungstenite = "0.29"
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"

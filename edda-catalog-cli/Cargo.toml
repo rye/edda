@@ -7,10 +7,10 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+edda-config = { path = "../edda-config" }
 dotenvy = "0.15"
 serde_json.workspace = true
 reqwest.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 tokio.workspace = true
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
 edda-catalog = { path = "../edda-catalog" }
@@ -19,8 +19,10 @@ edda-domain = { path = "../edda-domain" }
 edda-ingestion = { path = "../edda-ingestion" }
 edda-cache = { path = "../edda-cache" }
 edda-runtime = { path = "../edda-runtime" }
+edda-reader-client = { path = "../edda-reader-client" }
 
 [dev-dependencies]
+tempfile = "3"
 edda-test-support = { path = "../edda-test-support" }
 sha2.workspace = true
 uuid.workspace = true

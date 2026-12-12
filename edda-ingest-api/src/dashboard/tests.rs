@@ -9,15 +9,15 @@ use std::{
 };
 use tower::ServiceExt;
 
-struct Fixture(PathBuf);
+pub(crate) struct Fixture(pub(crate) PathBuf);
 impl Fixture {
-	fn new() -> Self {
+	pub(crate) fn new() -> Self {
 		let root =
 			std::env::temp_dir().join(format!("edda-inspector-test-{}", uuid::Uuid::new_v4()));
 		fs::create_dir_all(root.join("queue")).unwrap();
 		Self(root)
 	}
-	fn write(&self, name: &str, value: Value) {
+	pub(super) fn write(&self, name: &str, value: Value) {
 		fs::write(self.0.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
 	}
 	fn event(&self, sequence: u64) {
@@ -392,7 +392,12 @@ async fn nearby_resolves_exact_systems_with_restricted_reader() -> anyhow::Resul
 		)
 		.await?;
 	}
-	let pool = crate::galaxy::reader_pool(Some(database.name()), Some(&role))?.unwrap();
+	let pool = crate::galaxy::reader_pool(crate::galaxy::PoolConfig {
+		database: Some(database.name()),
+		user: Some(&role),
+		..Default::default()
+	})?
+	.unwrap();
 	let event = |name: &str, address: Value, version: &str| json!({"payload":{"systemName":name,"SystemAddress":address},"envelope":{"header":{"gameversion":version}}});
 	let events = vec![
 		event("Near", Value::Null, "4.2"),

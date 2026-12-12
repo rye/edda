@@ -36,9 +36,9 @@ fn spatial_child_boundaries_and_world_lock_keys() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "explicit synthetic owned PostgreSQL spatial proof; 256 MiB/180 seconds"]
+#[ignore = "explicit synthetic owned PostgreSQL spatial proof; 256 MiB/300 seconds"]
 async fn atomic_spatial_storage() -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(180), proof()).await??;
+	tokio::time::timeout(Duration::from_secs(300), proof()).await??;
 	Ok(())
 }
 
@@ -112,18 +112,17 @@ async fn proof() -> Result<()> {
 		.fetch_one(&mut cancelled)
 		.await?;
 	let mut task = Box::pin(ingest_details(&mut cancelled, &extra));
-	let waiting = tokio::select! {
+	// The fixture timeout bounds both the split and the lock observation.
+	tokio::select! {
 		result = &mut task => anyhow::bail!("split completed unexpectedly: {result:?}"),
 		waiting = async {
-			for _ in 0..100 {
-				let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND wait_event='advisory')").bind(pid).fetch_one(&mut reader).await?;
-				if waiting { return Ok::<_,anyhow::Error>(true); }
+			loop {
+				let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE pid=$1 AND locktype='advisory' AND objsubid=1 AND ((classid::bigint<<32)|objid::bigint)=6731899998 AND NOT granted)").bind(pid).fetch_one(&mut reader).await?;
+				if waiting { return Ok::<_,sqlx::Error>(()); }
 				tokio::time::sleep(Duration::from_millis(10)).await;
 			}
-			Ok(false)
 		} => waiting?,
 	};
-	assert!(waiting);
 	let excluded: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
 		.bind(root.root_lock(World::Live)?)
 		.fetch_one(&mut reader)

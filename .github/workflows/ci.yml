@@ -14,20 +14,22 @@ concurrency:
   group: edda-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  # The "protect main" ruleset requires a check named `verify`; keep the job id.
-  verify:
-    if: ${{ github.event_name == 'push' || !github.event.pull_request.draft }}
+  lint:
+    name: fmt, boundaries and Bun
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    env:
-      CARGO_TERM_COLOR: always
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -40,40 +42,11 @@ jobs:
             exit 1
           }
 
-      - name: Free runner disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-
       - name: Install stable Rust
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup toolchain install stable --profile minimal --component rustfmt
           rustup default stable
           cargo --version
-          cargo fmt --version
-          cargo clippy --version
-          python3 --version
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.event_name == 'push' }}
-
-      - name: Install pinned nextest for this job
-        run: |
-          root=$(mktemp -d "$RUNNER_TEMP/nextest.XXXXXXXX")
-          archive=cargo-nextest-0.9.152-x86_64-unknown-linux-gnu.tar.gz
-          curl --fail --silent --show-error --location --proto '=https' \
-            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/$archive" -o "$root/$archive"
-          cd "$root"
-          echo "d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a  $archive" | sha256sum -c -
-          mkdir bin
-          tar -xzf "$archive" -C bin cargo-nextest
-          echo "$root/bin" >> "$GITHUB_PATH"
-
-      - name: Verify job nextest
-        run: |
-          command -v cargo-nextest
-          cargo nextest --version
 
       - name: Install pinned Bun for this job
         run: |
@@ -100,7 +73,92 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Check boundaries, Clippy, and workspace tests
+      - name: Check crate boundaries
         env:
           CARGO_NET_OFFLINE: "true"
-        run: python3 scripts/verify.py fast
+        run: python3 scripts/verify.py boundaries
+
+  clippy:
+    name: Clippy
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          cargo clippy --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+
+      - name: Clippy with warnings denied
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: python3 scripts/verify.py clippy
+
+  test:
+    name: Workspace tests
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Install pinned nextest for this job
+        run: |
+          root=$(mktemp -d "$RUNNER_TEMP/nextest.XXXXXXXX")
+          archive=cargo-nextest-0.9.152-x86_64-unknown-linux-gnu.tar.gz
+          curl --fail --silent --show-error --location --proto '=https' \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/$archive" -o "$root/$archive"
+          cd "$root"
+          echo "d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a  $archive" | sha256sum -c -
+          mkdir bin
+          tar -xzf "$archive" -C bin cargo-nextest
+          echo "$root/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+
+      - name: Workspace tests and doctests
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: python3 scripts/verify.py test
+
+  # The "protect main" ruleset requires a check named `verify`. It passes only
+  # when every job above passed, so the ruleset needs no update when jobs change.
+  verify:
+    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    needs: [lint, clippy, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass
+        env:
+          LINT: ${{ needs.lint.result }}
+          CLIPPY: ${{ needs.clippy.result }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          echo "lint=$LINT clippy=$CLIPPY test=$TEST"
+          test "$LINT" = success && test "$CLIPPY" = success && test "$TEST" = success

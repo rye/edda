@@ -2,9 +2,13 @@
 
 // JSON IDs can exceed Number.MAX_SAFE_INTEGER. Tokenize literals before parsing;
 // string tokens are left untouched, including escaped quotes and embedded digits.
-function parseExact(text) {
-	return JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, token => {
-		if (/^-?\d+$/.test(token) && !Number.isSafeInteger(Number(token))) return JSON.stringify(token);
+function parseExact(text, stringKeys) {
+	return JSON.parse(text.replace(/("(?:[^"\\]|\\.)*")(?:(\s*:\s*)(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?))?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g, (token, key, colon, keyedNumber, bareNumber) => {
+		const number = keyedNumber ?? bareNumber;
+		if (number && /^-?\d+$/.test(number) &&
+			((key && stringKeys?.has(JSON.parse(key))) || !Number.isSafeInteger(Number(number)))) {
+			return (key ? key + colon : "") + JSON.stringify(number);
+		}
 		return token;
 	}));
 }
@@ -169,6 +173,7 @@ function handleJournal(message) {
 			tell("Collector feed lagged: some live events were dropped. The archive remains authoritative.", true);
 			break;
 	}
+	window.commanderDashboard?.onJournal(message);
 }
 
 // Handles SSE comments, CRLF split across chunks, multi-line data, and UTF-8
@@ -333,6 +338,7 @@ function disconnect() {
 	$("disconnect").hidden = true;
 	$("token").disabled = false;
 	$("token").value = "";
+	window.commanderDashboard?.onSessionChange();
 }
 function rememberToken(token) {
 	try { if (token) localStorage.setItem("edda.readerToken",token); else localStorage.removeItem("edda.readerToken"); } catch { /* Private browsing may disable persistence. */ }
@@ -350,6 +356,7 @@ function startSession(token = "") {
 	void journalLoop(session);
 	void eddnLoop(session);
 	void storageLoop(session);
+	window.commanderDashboard?.onSessionChange();
 }
 $("connection-form").addEventListener("submit", event => {
 	event.preventDefault();
@@ -457,9 +464,13 @@ async function storageOnce(session) {
 async function storageLoop(session) {
 	while(!session.controller.signal.aborted) {await storageOnce(session);await sleep(10000,session.controller.signal);}
 }
-for(const view of ["events","storage"])$("view-"+view).addEventListener("click",()=>{
-	$("events-view").hidden=view!=="events";$("storage-view").hidden=view!=="storage";
-	$("view-events").setAttribute("aria-pressed",String(view==="events"));$("view-storage").setAttribute("aria-pressed",String(view==="storage"));
+const workspaceViews = ["events", "storage", "commander"];
+for(const view of workspaceViews)$("view-"+view).addEventListener("click",()=>{
+	for (const name of workspaceViews) {
+		$(name+"-view").hidden = name !== view;
+		$("view-"+name).setAttribute("aria-pressed", String(name === view));
+	}
+	window.commanderDashboard?.onVisibilityChange();
 	if(view==="storage")void storageOnce(state.session);
 });
 $("storage-refresh").addEventListener("click",()=>void storageOnce(state.session));

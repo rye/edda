@@ -102,6 +102,32 @@ Without this option the EDDN card says “Not configured”; journal inspection
 continues independently. Before the worker creates its first ACK, the optional
 EDDN feed reports unavailable and retries.
 
+## Commander view
+
+Open **Commander** to see the last confirmed location, material inventory,
+current-system exploration opportunities, and body context. Location includes
+source and receipt ages, the transport gap, and parser warnings. Inventory
+shows completeness for Raw, Manufactured, and Encoded separately. An observed
+zero is shown as zero. Unknown counts, unobserved categories, empty snapshots,
+and incomplete data are labeled separately. Source-age policy applies to the
+individual observations reported by the API.
+
+Body context shows the journal-derived current body and last scanned body in
+the confirmed system. The API takes no body selector and does not observe the
+game's selected target. Scan facts and signal reports retain their own evidence.
+Exploration opportunities are suggestions based on private journal observations.
+
+The view reads `/v1/dashboard/commander/{context,inventory,opportunities,body-context}`
+through the same reader handlers as the regular commander API. Trusted mode uses
+the existing server-side reader credential and origin checks. Other deployments
+use the dashboard's private-reader session. Large integer IDs display as exact
+decimal strings.
+
+The dashboard reads state on open and coalesces relevant collector events and
+stream snapshots into a refresh after one second. It polls again after 60 seconds
+without an event-triggered refresh. Refreshes run while the Commander view and
+browser tab are visible.
+
 ## Storage and maintenance
 
 The **Storage & maintenance** tab polls `/v1/dashboard/database` every ten

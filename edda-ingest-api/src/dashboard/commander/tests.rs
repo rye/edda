@@ -1,0 +1,202 @@
+use super::super::{Options, router, router_with_options};
+use crate::{App, Credentials, Store, routes, store_reads};
+use axum::{
+	Router,
+	body::{Body, to_bytes},
+	http::{Request, StatusCode, header},
+	response::Response,
+};
+use edda_commander::StoredRecord;
+use edda_journal_protocol::JournalRecord;
+use serde_json::{Value, json};
+use std::{
+	fs,
+	path::PathBuf,
+	sync::{Arc, Mutex},
+};
+use tower::ServiceExt;
+
+const READER: &str = "Bearer synthetic-reader-audience-token";
+const HOST: &str = "edda.local:8733";
+
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+	fn drop(&mut self) {
+		let _ = fs::remove_dir_all(&self.0);
+	}
+}
+
+fn app(scratch: &Scratch) -> App {
+	let mut store = Store::open(scratch.0.clone(), "collector".into()).unwrap();
+	for (index, value) in [
+		json!({"event":"Location","StarSystem":"Synthetic","StarPos":[0,1,2],"SystemAddress":u64::MAX}),
+		json!({"event":"Materials","Raw":[{"Name":"Iron","Count":0}],"Encoded":[]}),
+		json!({"event":"Scan","SystemAddress":u64::MAX,"BodyID":u64::MAX,"BodyName":"Synthetic 1","Landable":true}),
+		json!({"event":"SAASignalsFound","SystemAddress":u64::MAX,"BodyID":u64::MAX,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":1}]}),
+		json!({"event":"ApproachBody","SystemAddress":u64::MAX,"BodyID":u64::MAX}),
+		json!({"event":"SyntheticUnsupportedEvent"}),
+	]
+	.into_iter()
+	.enumerate()
+	{
+		let sequence = index as u64 + 1;
+		store.projection.apply_parsed(
+			&value,
+			&StoredRecord {
+				record: JournalRecord {
+					sequence,
+					event_id: format!("synthetic-{sequence}"),
+					file_id: "synthetic-journal".into(),
+					byte_offset: sequence * 100,
+					raw_line: format!("{value}\n"),
+				},
+				// Fix age status across both HTTP reads regardless of wall-clock rollover.
+				received_at_unix: u64::MAX,
+			},
+		);
+		store.projection.processed_through = sequence;
+		store.received_through = sequence;
+	}
+	let (_sender, shutdown) = tokio::sync::watch::channel(false);
+	App {
+		store: Arc::new(Mutex::new(store)).into(),
+		read_slots: store_reads::slots(),
+		freshness: None,
+		credentials: Credentials::new(
+			"synthetic-collector-audience-token",
+			"synthetic-reader-audience-token",
+			None,
+			false,
+		)
+		.unwrap(),
+		commander_id: edda_domain::CommanderId::new("fixture").unwrap(),
+		collector_id: Arc::new("collector".into()),
+		hub: edda_events::Hub::new(0),
+		shutdown,
+	}
+}
+
+async fn send(router: &Router, request: axum::http::request::Builder) -> Response {
+	router
+		.clone()
+		.oneshot(request.body(Body::empty()).unwrap())
+		.await
+		.unwrap()
+}
+
+async fn body(response: Response) -> Value {
+	serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn commander_wrappers_share_reader_responses_and_enforce_dashboard_origin() {
+	let scratch =
+		Scratch(std::env::temp_dir().join(format!("edda-commander-{}", uuid::Uuid::new_v4())));
+	let app = app(&scratch);
+	let legacy = router(app.clone(), None, None);
+	let trusted = router_with_options(
+		app.clone(),
+		None,
+		None,
+		Options {
+			trusted_devices: true,
+			..Default::default()
+		},
+	)
+	.unwrap()
+	.merge(routes::router(app));
+
+	for (route, pointer, value) in [
+		(
+			"context",
+			"/confirmed_location/system_address",
+			json!(u64::MAX.to_string()),
+		),
+		("inventory", "/materials/Raw/iron", json!(0)),
+		("opportunities", "/opportunities/0/body_id", json!(u64::MAX)),
+		(
+			"body-context",
+			"/current_body/identity/body_id",
+			json!(u64::MAX.to_string()),
+		),
+	] {
+		let reader_path = format!("/v1/commander/{route}");
+		let dashboard_path = format!("/v1/dashboard/commander/{route}");
+		assert_eq!(
+			send(&trusted, Request::get(&reader_path)).await.status(),
+			StatusCode::UNAUTHORIZED,
+			"{route}"
+		);
+		assert_eq!(
+			send(&legacy, Request::get(&dashboard_path)).await.status(),
+			StatusCode::UNAUTHORIZED,
+			"{route}"
+		);
+		let reader = send(
+			&trusted,
+			Request::get(&reader_path).header(header::AUTHORIZATION, READER),
+		)
+		.await;
+		assert_eq!(reader.status(), StatusCode::OK, "{route}");
+		let expected = body(reader).await;
+		assert_eq!(expected.pointer(pointer), Some(&value), "{route}");
+		let bearer = send(
+			&legacy,
+			Request::get(&dashboard_path).header(header::AUTHORIZATION, READER),
+		)
+		.await;
+		assert_eq!(bearer.status(), StatusCode::OK, "{route}");
+		assert_eq!(body(bearer).await, expected, "{route}");
+		let same_origin = send(
+			&trusted,
+			Request::get(&dashboard_path)
+				.header(header::HOST, HOST)
+				.header(header::ORIGIN, format!("http://{HOST}"))
+				.header("sec-fetch-site", "same-origin"),
+		)
+		.await;
+		assert_eq!(same_origin.status(), StatusCode::OK, "{route}");
+		assert_eq!(body(same_origin).await, expected, "{route}");
+
+		let wrong_origin = Request::get(&dashboard_path)
+			.header(header::HOST, HOST)
+			.header(header::ORIGIN, "http://other.local:8733")
+			.header("sec-fetch-site", "same-site");
+		let cross_site = Request::get(&dashboard_path)
+			.header(header::HOST, HOST)
+			.header("sec-fetch-site", "cross-site");
+		for request in [wrong_origin, cross_site] {
+			let response = send(&trusted, request).await;
+			assert_eq!(response.status(), StatusCode::FORBIDDEN, "{route}");
+			assert_eq!(body(response).await["error"], "dashboard_origin_refused");
+		}
+	}
+}
+
+#[tokio::test]
+async fn commander_script_uses_the_dashboard_asset_headers() {
+	let scratch =
+		Scratch(std::env::temp_dir().join(format!("edda-commander-{}", uuid::Uuid::new_v4())));
+	let router = router(app(&scratch), None, None);
+	let response = send(&router, Request::get("/dashboard/commander.js")).await;
+	assert_eq!(response.status(), StatusCode::OK);
+	let headers = response.headers();
+	assert_eq!(
+		headers[header::CONTENT_TYPE],
+		"text/javascript; charset=utf-8"
+	);
+	assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+	assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+	assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+	assert!(
+		headers[header::CONTENT_SECURITY_POLICY]
+			.to_str()
+			.unwrap()
+			.contains("script-src 'self'")
+	);
+	assert_eq!(
+		to_bytes(response.into_body(), 64 * 1024).await.unwrap(),
+		include_str!("../commander.js").as_bytes(),
+	);
+}

@@ -27,6 +27,7 @@ struct Inspector {
 	pool: Option<sqlx::PgPool>,
 }
 
+mod commander;
 mod database;
 mod pwa;
 #[derive(Clone, Default)]
@@ -87,6 +88,7 @@ pub(crate) fn router_with_options(
 			pool,
 		})
 		.merge(streams)
+		.merge(commander::router(dashboard_app.clone()))
 		.merge(database::router(
 			dashboard_app.credentials.reader,
 			&options,
@@ -110,6 +112,7 @@ fn shell_router() -> Router {
 		.route("/dashboard/", get(page))
 		.route("/dashboard/app.js", get(script))
 		.route("/dashboard/voice.js", get(voice_script))
+		.route("/dashboard/commander.js", get(commander::script))
 		.route("/dashboard/style.css", get(style))
 		.merge(pwa::router())
 }

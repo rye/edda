@@ -1,0 +1,137 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import { BackfillView } from "../src/next/backfill-view";
+import { axis, latency, nearest, series, windows } from "../src/next/chart-data";
+import { useFeed, type CoverageFeed, type ImportFeed, type TimingFeed } from "../src/next/feeds";
+import { GalaxyView } from "../src/next/galaxy-view";
+import { feedFixtures } from "./next-fixtures";
+
+test("extracts latency and throughput series, and splits absent windows and absent values", () => {
+	const points = [
+		{ window_end: "900", p50_micros: "25", rows_per_second: 100 },
+		{ window_end: "1200", p50_micros: null, rows_per_second: 0 },
+		{ window_end: "1500", p50_micros: 100, rows_per_second: 200 },
+		{ window_end: "2100", p50_micros: 10, rows_per_second: 50 },
+	];
+	const times = windows(points);
+	expect(series(points, times, "p50_micros")).toEqual({
+		field: "p50_micros", values: [25, null, 100, 10],
+		segments: [[{ at: 900, value: 25 }], [{ at: 1500, value: 100 }], [{ at: 2100, value: 10 }]],
+	});
+	expect(series(points, times, "rows_per_second").segments.map(value => value.length)).toEqual([3, 1]);
+	for (const field of ["p90_micros", "p99_micros"] as const) {
+		expect(series(points, times, field)).toEqual({ field, values: [null, null, null, null], segments: [] });
+	}
+});
+
+test("generates common log and linear axes, latency units and nearest hover windows", () => {
+	const log = axis([0, 10, 100, 1000], true);
+	expect(log.ticks).toEqual([0, 10, 100, 1000]);
+	expect(log.position(0)).toBe(0);
+	expect(log.position(100) - log.position(10)).toBeCloseTo(log.position(1000) - log.position(100));
+	const linear = axis([0, 4000], false);
+	expect(linear.ticks).toEqual([0, 1000, 2000, 3000, 4000]);
+	expect(linear.position(1000)).toBe(.25);
+	expect(latency(250)).toBe("250 µs");
+	expect(latency(1500)).toBe("1.5 ms");
+	expect(nearest([], 8)).toBe(-1);
+	const times = [100, 400, 1000];
+	expect([-5, 250, 251, 800, 1050].map(at => nearest(times, at))).toEqual([0, 0, 1, 2, 2]);
+});
+
+test("Galaxy and Backfill retain mounted cards, charts, focus and phase selection across a poll", async () => {
+	const window = new Window({ settings: { disableJavaScriptEvaluation: true } });
+	let fixture = feedFixtures();
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const settings = {
+		window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true,
+		fetch: async (path: string) => {
+			const name = path.split("/").at(-1) as keyof typeof fixture;
+			return Response.json(fixture[name]);
+		},
+	};
+	const previous = Object.fromEntries(Object.keys(settings).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	for (const [key, value] of Object.entries(settings)) {
+		Object.defineProperty(globalThis, key, { value, writable: true, configurable: true });
+	}
+	try {
+		const { createRoot } = await import("react-dom/client");
+		const mount = document.createElement("div");
+		document.body.append(mount);
+		const root = createRoot(mount);
+		function SyntheticDashboard() {
+			const credentials = { revision: 0 };
+			const coverage = useFeed<CoverageFeed>("coverage", credentials);
+			const imports = useFeed<ImportFeed>("imports", credentials);
+			const timing = useFeed<TimingFeed>("write-timing", credentials);
+			return <>
+				<GalaxyView {...coverage} />
+				<BackfillView imports={imports.data} timing={timing.data} />
+			</>;
+		}
+		const refetch = async () => act(async () => {
+			await client.refetchQueries();
+			// TanStack Query batches observer notifications on the next task.
+			await Bun.sleep(0);
+		});
+		try {
+			await act(async () => root.render(<QueryClientProvider client={client}>
+				<SyntheticDashboard />
+			</QueryClientProvider>));
+			await refetch();
+			const get = <T extends Element>(selector: string) => mount.querySelector<T>(selector)!;
+			const snapshot = get('[data-snapshot="store"]');
+			const canvas = get('[data-snapshot="store"] canvas');
+			const checkpoint = get("[data-checkpoint]");
+			const card = get("[data-import]");
+			const source = '[data-source="import"]';
+			const phase = get<HTMLSelectElement>(`${source} select`);
+			const chart = get<SVGSVGElement>(`${source} [data-chart="Write latency"] .plot-frame svg`);
+			const throughput = get(`${source} [data-chart="Throughput"] .plot-frame svg`);
+			expect(snapshot.textContent).toContain("142");
+			expect(checkpoint.textContent).toContain("Restarted");
+			expect(card.textContent).toContain("100");
+			const change = async (select: HTMLSelectElement, value: string) => act(async () => {
+				select.value = value;
+				select.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+			});
+			await change(get('[data-snapshot="store"] .controls label:nth-child(2) select'), "populated");
+			await change(phase, "store");
+			phase.focus();
+			expect(get(`${source} .legend`).textContent).toContain("p90 · unavailable");
+			expect(get(`${source} details`).textContent).toContain("Unavailable");
+			fixture = feedFixtures(7);
+			await refetch();
+			expect(snapshot).toBe(get('[data-snapshot="store"]'));
+			expect(canvas).toBe(get('[data-snapshot="store"] canvas'));
+			expect(canvas.getAttribute("aria-label")).toContain("Populated");
+			expect(checkpoint).toBe(get("[data-checkpoint]"));
+			expect(checkpoint.textContent).toContain("207");
+			expect(card).toBe(get("[data-import]"));
+			expect(card.textContent).toContain("107");
+			expect(chart).toBe(get(`${source} [data-chart="Write latency"] .plot-frame svg`));
+			expect(throughput).toBe(get(`${source} [data-chart="Throughput"] .plot-frame svg`));
+			expect(phase).toBe(get(`${source} select`));
+			expect(phase.value).toBe("store");
+			expect(document.activeElement).toBe(phase);
+			const readout = get(`${source} [data-chart="Write latency"] .readout`);
+			const latest = readout.textContent;
+			await act(async () => {
+				chart.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Home", bubbles: true }) as unknown as Event);
+			});
+			expect(readout.textContent).not.toBe(latest);
+			expect(readout.textContent).toContain("p99 unavailable");
+		} finally {
+			await act(async () => root.unmount());
+			client.clear();
+		}
+	} finally {
+		for (const [key, descriptor] of Object.entries(previous)) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+		await window.happyDOM.close();
+	}
+});

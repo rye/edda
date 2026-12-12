@@ -9,6 +9,8 @@ const nextPage = `<!doctype html>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>Edda galaxy dashboard</title>
+	<link rel="stylesheet" href="/next/app.css">
+	<link rel="icon" href="/dashboard/icons/icon.svg">
 	<script type="module" src="/next/app.js"></script>
 </head>
 <body>
@@ -26,7 +28,7 @@ export async function start(config: Config) {
 	});
 	if (!bundle.success || bundle.outputs.length !== 1) throw new Error("cannot build the /next bundle");
 	const [app] = bundle.outputs;
-	const galaxyFeeds = await galaxy(config.database);
+	const galaxyFeeds = await galaxy(config.database, config.dashboardSyncDir);
 	const server = Bun.serve<Bridge>({
 		hostname: config.hostname,
 		port: config.port,
@@ -49,6 +51,10 @@ export async function start(config: Config) {
 			}
 			if (read && (path === "/dashboard" || path.startsWith("/dashboard/"))) {
 				return dashboardAsset(config.dashboardDir, path, head);
+			}
+			if (read && path === "/next/app.css") {
+				return secured(head ? null : Bun.file(`${import.meta.dir}/next/app.css`), 200,
+					{ "content-type": "text/css; charset=utf-8" });
 			}
 			if (read && path === "/next/app.js") {
 				return secured(head ? null : app, 200, { "content-type": "text/javascript; charset=utf-8" });

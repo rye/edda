@@ -7,7 +7,7 @@ export const dashboardSource = resolve(import.meta.dir, "../../../edda-ingest-ap
 const databaseKeys = [
 	"dashboard_database", "dashboard_database_host", "dashboard_database_port", "dashboard_maintenance_user",
 ] as const;
-const keys = new Set<string>(["bind", "upstream", "dashboard_dir", "reader_token_file",
+const keys = new Set<string>(["bind", "upstream", "dashboard_dir", "dashboard_sync_dir", "reader_token_file",
 	"dashboard_trusted_devices", ...databaseKeys]);
 
 export interface DatabaseConfig {
@@ -22,6 +22,7 @@ export interface Config {
 	port: number;
 	upstream?: URL;
 	dashboardDir: string;
+	dashboardSyncDir?: string;
 	readerTokenFile?: string;
 	trustedDevices: boolean;
 	database?: DatabaseConfig;
@@ -194,11 +195,14 @@ export async function loadConfig(args: string[], cwd = process.cwd(), env = proc
 	const tokenFromCli = Object.hasOwn(options.overrides, "reader_token_file");
 	const tokenFromEnv = tokenFromCli ? undefined : env.EDDA_READER_TOKEN_FILE || undefined;
 	const tokenPath = text(tokenFromEnv ?? settings.reader_token_file ?? reader.token_file, "reader_token_file");
+	const syncFromCli = Object.hasOwn(options.overrides, "dashboard_sync_dir");
+	const syncPath = text(settings.dashboard_sync_dir ?? ingest.dashboard_sync_dir, "dashboard_sync_dir");
 	return {
 		hostname,
 		port: portNumber(address[3], 0),
 		upstream: upstreamUrl(settings.upstream ?? reader.server, reader.allow_insecure_http === true),
 		dashboardDir: settings.dashboard_dir === undefined ? dashboardSource : resolve(cwd, text(settings.dashboard_dir, "dashboard_dir")!),
+		dashboardSyncDir: syncPath && resolve(syncFromCli ? cwd : fileDir, syncPath),
 		readerTokenFile: tokenPath && resolve(tokenFromCli || tokenFromEnv ? cwd : fileDir, tokenPath),
 		trustedDevices,
 		database,

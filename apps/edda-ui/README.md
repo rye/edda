@@ -3,7 +3,7 @@
 Bun serves the legacy dashboard directly from the Rust API's frontend source
 directory. Reload the page after changing its assets. The default route is
 `/dashboard`. The experimental React dashboard is at `/next`, with TanStack
-Router for client routes and TanStack Query for the two galaxy feeds.
+Router for the Galaxy and Backfill views and TanStack Query for polling.
 
 ## Install and verify
 
@@ -18,11 +18,16 @@ bun run typecheck
 bun test
 ```
 
+From anywhere in the repo, `mise run ui` runs the frozen install, typecheck,
+and fast tests from `apps/edda-ui`.
+
 The opt-in parity test builds the Rust API into the checkout's `target`
 directory, runs PostgreSQL and both APIs against synthetic data on ephemeral
-loopback ports, and cleans up afterward. Put `initdb`, `postgres`, and `psql` on
-`PATH` or set `EDDA_UI_PG_BIN` to their directory. Run the test as an ordinary
-user.
+loopback ports, and cleans up afterward. It compares the three native feeds,
+including database import progress and local checkpoint fallback. Put
+`initdb`, `postgres`, and `psql` on `PATH` or set `EDDA_UI_PG_BIN` to their
+directory. Run the test as an ordinary user. On macOS, `EDDA_UI_FIXTURE_BACKGROUND=1` lowers the priority of the
+build and fixture processes.
 
 ```sh
 EDDA_UI_PARITY=1 bun test test/parity.test.ts
@@ -45,6 +50,7 @@ Other Rust apps recognize the UI table and ignore its contents.
 bind = "127.0.0.1:8740"
 upstream = "http://127.0.0.1:8733"
 # dashboard_dir = "edda-ingest-api/src/dashboard"
+# dashboard_sync_dir = "path/to/galaxy-sync"
 # reader_token_file = "path/to/reader.token"
 dashboard_trusted_devices = false
 # dashboard_database = "example_dashboard_db"
@@ -58,6 +64,7 @@ dashboard_trusted_devices = false
 | `bind` | `127.0.0.1:8740`. Use an IPv4 or bracketed IPv6 address and port. |
 | `upstream` | `[reader].server`. Use an HTTP(S) origin. Non-loopback HTTP requires `[reader].allow_insecure_http = true`. Without an upstream, proxy routes return 502. |
 | `dashboard_dir` | The Rust dashboard source directory in the checkout. |
+| `dashboard_sync_dir` | `[edda-ingest-api].dashboard_sync_dir`. The imports feed scans this directory’s `imports/` checkpoints when the database is unconfigured, needs the migration, or returns no import rows. Override with `--dashboard-sync-dir PATH`. |
 | `reader_token_file` | `[reader].token_file`. Use the same current reader credential as the Rust API in token mode. Without it, native token-authenticated reads return 401. |
 | `dashboard_trusted_devices` | `false`. Enable only on a trusted network with trusted mode also enabled on the Rust upstream. |
 | `dashboard_database` | Database name from the selected database group. |
@@ -101,11 +108,10 @@ boundary. For access beyond loopback, put TLS in front of the UI when carrying
 reader credentials.
 
 Bun serves the legacy shell, assets and session endpoint, the `/next` shell and
-bundle, and two native Postgres feeds under `/v1/dashboard/galaxy/`:
-`write-timing` and `coverage`. The native reads share the Rust SQL and preserve
+bundle, and three native feeds under `/v1/dashboard/galaxy/`:
+`write-timing`, `coverage`, and `imports`. The native reads share the Rust SQL and preserve
 the original JSON numeric tokens on the wire. Bun streams other `/v1/*` and
 `/health` routes to Rust, including SSE and both dashboard WebSocket streams.
-The `imports` route stays with Rust because it can fall back to a local scan.
 Maintenance and private write routes also stay with Rust.
 
 ## Switch over and back
@@ -125,8 +131,9 @@ Maintenance and private write routes also stay with Rust.
    If you swapped ports, stop Bun first, then restore the Rust listener and
    any changed caller addresses.
 
-The React view covers the two native feeds. The legacy view provides the
-other dashboard screens. A rejected upstream WebSocket handshake surfaces as
+`/next/galaxy` shows retained coverage snapshots and system density.
+`/next/backfill` shows imports, store write latency, and throughput.
+The legacy view provides the other dashboard screens. A rejected upstream WebSocket handshake surfaces as
 a generic 502 at the bridge. The spike has no separate TLS listener or reader
 credential overlap file.
 

@@ -4,6 +4,7 @@ import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { dashboardSource, portNumber, type DatabaseConfig } from "./config";
+import { checkpointFeed } from "./imports";
 
 export function findPassword(source: string, target: readonly string[]): string | undefined {
 	for (const line of source.split(/\r?\n/)) {
@@ -85,24 +86,27 @@ async function connect(config: DatabaseConfig) {
 }
 
 const feeds = {
+	"/v1/dashboard/galaxy/imports": { file: "progress.sql", table: "edda_galaxy.import_progress", key: "imports" },
 	"/v1/dashboard/galaxy/write-timing": { file: "write_timing.sql", table: "edda_galaxy.write_timing", key: "phases" },
 	"/v1/dashboard/galaxy/coverage": { file: "snapshots.sql", table: "edda_galaxy.coverage_snapshot", key: "snapshots" },
 } as const;
 const now = () => Math.floor(Date.now() / 1000);
 
-export async function galaxy(database?: DatabaseConfig) {
+export async function galaxy(database?: DatabaseConfig, syncDir?: string) {
 	const pool = database && await connect(database);
+	const local = syncDir && checkpointFeed(syncDir);
 	const native = new Map<string, () => Promise<string>>();
 	for (const [path, feed] of Object.entries(feeds)) {
 		const sql = (await Bun.file(join(dashboardSource, "galaxy", feed.file)).text()).trim();
 		// Cast at the wire boundary so Bun never decodes JSONB numbers as doubles.
+		const progress = feed.key === "imports";
 		const query = `SELECT snapshot.payload::text AS payload FROM (${sql}) AS snapshot(payload)`;
 		let busy = false;
-		let cache: { expires: number; body: string } | undefined;
-		native.set(path, async () => {
-			if (!pool) return '{"status":"not_configured"}';
-			if (busy) return '{"status":"busy"}';
-			if (cache && cache.expires > performance.now()) return cache.body;
+		let cache: { expires: number; body: string; fallback: boolean } | undefined;
+		const snapshot = async () => {
+			if (!pool) return { body: '{"status":"not_configured"}', fallback: true };
+			if (busy) return { body: '{"status":"busy"}', fallback: false };
+			if (cache && cache.expires > performance.now()) return cache;
 			busy = true;
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			let activeQuery: { cancel(): unknown } | undefined;
@@ -111,30 +115,48 @@ export async function galaxy(database?: DatabaseConfig) {
 				await tx`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`;
 				await tx`SET LOCAL statement_timeout = '5s'`;
 				const sampledAt = now();
-				const [{ exists }] = await tx`SELECT to_regclass(${feed.table}) IS NOT NULL AS exists`;
+				const metadata = progress
+					? tx`SELECT to_regclass(${feed.table}) IS NOT NULL AS exists,
+						pg_database_size(current_database())::text AS size`
+					: tx`SELECT to_regclass(${feed.table}) IS NOT NULL AS exists`;
+				activeQuery = metadata;
+				const [{ exists, size }] = await metadata;
+				const bytes = progress ? `,"database_bytes":${size}` : "";
 				if (expired) throw new Error("snapshot expired");
-				if (!exists) return `{"status":"migration_required","sampled_at_unix":${sampledAt}}`;
+				if (!exists) return {
+					body: `{"status":"migration_required","sampled_at_unix":${sampledAt}${bytes}}`,
+					fallback: true,
+				};
 				const pending = tx.unsafe(query);
 				activeQuery = pending;
-				const [{ payload }] = await pending;
-				return `{"status":"available","${feed.key}":${payload},"sampled_at_unix":${sampledAt}}`;
+				const rows: { payload: string }[] = await pending;
+				const payload = progress ? `[${rows.map(row => row.payload).join(",")}]` : rows[0].payload;
+				return {
+					body: `{"status":"available","${feed.key}":${payload},"sampled_at_unix":${sampledAt}${bytes}}`,
+					fallback: progress && rows.length === 0,
+				};
 			});
 			try {
-				const body = await Promise.race([read, new Promise<never>((_, reject) => {
+				const result = await Promise.race([read, new Promise<never>((_, reject) => {
 					timer = setTimeout(() => {
 						expired = true;
 						reject(new Error("snapshot expired"));
 						activeQuery?.cancel();
 					}, 8000);
 				})]);
-				cache = { expires: performance.now() + 20_000, body };
+				cache = { expires: performance.now() + 20_000, ...result };
 			} catch {
-				cache = { expires: performance.now() + 20_000, body: `{"status":"unavailable","sampled_at_unix":${now()}}` };
+				cache = { expires: performance.now() + 20_000, fallback: false, body: `{"status":"unavailable","sampled_at_unix":${now()}}` };
 			} finally {
 				clearTimeout(timer);
 				busy = false;
 			}
-			return cache.body;
+			return cache;
+		};
+		native.set(path, async () => {
+			const { body, fallback } = await snapshot();
+			if (progress && local && fallback) return `${body.slice(0, -1)},"local":${await local()}}`;
+			return body;
 		});
 	}
 	return { native, close: () => pool?.close() };

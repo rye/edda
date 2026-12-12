@@ -114,6 +114,10 @@ test("legacy allowlist, secured headers, reloads, session, and /next bundle", as
 	expect(await (await fetch(new URL("/dashboard/session", trustedUi.server.url))).json()).toEqual({ trusted_devices: true });
 	expect(await (await fetch(new URL("/next/galaxy", url))).text()).toContain('src="/next/app.js"');
 	expect(await (await fetch(new URL("/next/app.js", url))).text()).toContain("Write timing");
+	const css = await fetch(new URL("/next/app.css", url));
+	expect(css.headers.get("content-type")).toStartWith("text/css");
+	expect(css.headers.get("content-security-policy")).toContain("style-src 'self'");
+	expect((await fetch(new URL("/next/backfill", url))).status).toBe(200);
 });
 
 test("native token auth accepts one correct bearer and rejects repeated Authorization lines", async () => {
@@ -122,6 +126,9 @@ test("native token auth accepts one correct bearer and rejects repeated Authoriz
 	expect((await fetch(url)).status).toBe(401);
 	expect((await fetch(url, { headers: { authorization: "bearer wrong" } })).status).toBe(401);
 	expect(await (await fetch(url, { headers: auth })).json()).toEqual({ status: "not_configured" });
+	const imports = new URL("/v1/dashboard/galaxy/imports", server.url);
+	expect((await fetch(imports)).status).toBe(401);
+	expect(await (await fetch(imports, { headers: auth })).json()).toEqual({ status: "not_configured" });
 	for (const duplicate of [auth.authorization, "Bearer synthetic-second-credential", ""]) {
 		const raw = await rawGet(url, feed, [`Authorization: ${auth.authorization}`, `Authorization: ${duplicate}`]);
 		expect(raw).toMatch(/^HTTP\/1\.1 (401|400) /);

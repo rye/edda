@@ -22,24 +22,32 @@ fn charges(now: &str) -> VerifiedCharges {
 fn admission_is_fail_closed_and_counts_reserve() -> Result<()> {
 	let now = "2026-11-01T00:00:00.000000000Z";
 	let mut c = charges(now);
-	assert_eq!(c.check(now, 42)?.total_bytes, 42);
+	assert_eq!(
+		c.check(now, 42, Some(OVERALL_CEILING_BYTES))?.total_bytes,
+		42
+	);
+	c.overall_other_bytes = Some(240_000_000_000);
+	assert!(c.check(now, 42, Some(OVERALL_CEILING_BYTES)).is_err());
+	assert!(c.check(now, 42, Some(300_000_000_000)).is_ok());
+	assert!(c.check(now, 42, None).is_ok());
+	c = charges(now);
 	c.backup_bytes = None;
-	assert!(c.check(now, 42).is_err());
+	assert!(c.check(now, 42, Some(OVERALL_CEILING_BYTES)).is_err());
 	c.backup_bytes = Some(MARKET_BUDGET_BYTES - MARKET_IN_FLIGHT_BYTES - 42);
-	assert!(c.check(now, 42).is_ok());
-	assert!(c.check(now, 43).is_err());
+	assert!(c.check(now, 42, Some(OVERALL_CEILING_BYTES)).is_ok());
+	assert!(c.check(now, 43, Some(OVERALL_CEILING_BYTES)).is_err());
 	c.backup_bytes = Some(0);
 	c.valid_until = "2026-10-31T23:59:59Z".into();
-	assert!(c.check(now, 0).is_err());
+	assert!(c.check(now, 0, Some(OVERALL_CEILING_BYTES)).is_err());
 	c = charges(now);
 	c.overall_other_bytes = None;
-	assert!(c.check(now, 0).is_err());
+	assert!(c.check(now, 0, Some(OVERALL_CEILING_BYTES)).is_err());
 	c = charges(now);
 	c.free_bytes = None;
-	assert!(c.check(now, 0).is_err());
+	assert!(c.check(now, 0, Some(OVERALL_CEILING_BYTES)).is_err());
 	c = charges(now);
 	c.staging_bytes = Some(u64::MAX);
-	assert!(c.check(now, 42).is_err());
+	assert!(c.check(now, 42, Some(OVERALL_CEILING_BYTES)).is_err());
 	assert_eq!(
 		value_codec::decode_value(value_codec::encode_value(&json!({"numeric":1e10}))?)?,
 		json!({"numeric":1e10})

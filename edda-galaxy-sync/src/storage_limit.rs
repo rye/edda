@@ -1,0 +1,99 @@
+use anyhow::{Context, Result, ensure};
+use edda_galaxy_contract::OVERALL_CEILING_BYTES;
+use serde::{Deserialize, Serialize};
+use std::{
+	fs,
+	path::{Path, PathBuf},
+};
+
+pub const CONFIG_FILE: &str = "storage-budget.json";
+
+fn default_ceiling() -> Option<u64> {
+	Some(OVERALL_CEILING_BYTES)
+}
+
+fn is_default(ceiling: &Option<u64>) -> bool {
+	*ceiling == default_ceiling()
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct StorageLimit {
+	#[serde(default = "default_ceiling", skip_serializing_if = "is_default")]
+	pub ceiling_bytes: Option<u64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub disk_floor: Option<DiskFloor>,
+}
+
+impl Default for StorageLimit {
+	fn default() -> Self {
+		Self {
+			ceiling_bytes: default_ceiling(),
+			disk_floor: None,
+		}
+	}
+}
+
+impl StorageLimit {
+	pub fn load(root: &Path) -> Result<Self> {
+		let path = root.join(CONFIG_FILE);
+		let limit: Self = match fs::read(&path) {
+			Ok(bytes) => serde_json::from_slice(&bytes)
+				.with_context(|| format!("parse {}", path.display()))?,
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+			Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+		};
+		limit.validate()?;
+		Ok(limit)
+	}
+
+	pub fn validate(&self) -> Result<()> {
+		match (self.ceiling_bytes, &self.disk_floor) {
+			(Some(ceiling), None) => ensure!(ceiling > 0, "storage ceiling must be nonzero"),
+			(None, Some(floor))
+				if floor.reserve_bytes > 0 && floor.database_volume.is_absolute() => {}
+			_ => anyhow::bail!(
+				"disk-floor-only requires a database volume and a nonzero disk reserve and cannot be combined with a ceiling"
+			),
+		}
+		Ok(())
+	}
+
+	pub fn mode(&self) -> &'static str {
+		if self.ceiling_bytes.is_some() {
+			"ceiling"
+		} else {
+			"disk-floor-only"
+		}
+	}
+
+	pub fn admits(&self, total: u64) -> bool {
+		self.ceiling_bytes.is_none_or(|ceiling| total <= ceiling)
+	}
+
+	pub fn check_floor(&self, root: &Path) -> Result<()> {
+		if let Some(floor) = &self.disk_floor {
+			for path in [root, &floor.database_volume] {
+				check_space(path, floor.reserve_bytes)
+					.context("RESOURCE STOP: disk-floor-only mode (no byte ceiling)")?;
+			}
+		}
+		Ok(())
+	}
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct DiskFloor {
+	pub database_volume: PathBuf,
+	pub reserve_bytes: u64,
+}
+
+pub fn check_space(path: &Path, reserve: u64) -> Result<()> {
+	let free = fs2::available_space(path)
+		.with_context(|| format!("measure storage {}", path.display()))?;
+	ensure!(
+		free >= reserve,
+		"RESOURCE STOP: {} has {free} free bytes below reserve {reserve}; durable progress retained",
+		path.display()
+	);
+	Ok(())
+}

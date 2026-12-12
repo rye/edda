@@ -653,7 +653,6 @@ name = "edda-catalog-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "dotenvy",
  "edda-cache",
@@ -742,6 +741,7 @@ name = "edda-domain"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "serde",
  "serde_json",
 ]

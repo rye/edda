@@ -7,6 +7,7 @@ mod values;
 pub use values::*;
 mod body_tree;
 pub use body_tree::*;
+pub mod confirmed_location;
 mod interest;
 pub use interest::CoarseInterest;
 mod hydration;

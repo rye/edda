@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use edda_domain::PositionLy;
+use edda_domain::confirmed_location::{self, ConfirmedLocation, DecodeError};
 use serde_json::Value;
 use sqlx::{
 	Connection,
@@ -139,61 +140,67 @@ fn now() -> u64 {
 		.as_secs()
 }
 
-fn center_from_value(v: &Value) -> Result<PositionLy> {
-	if let Some(location) = v.get("confirmed_location") {
-		let p = location
-			.get("star_pos_ly")
-			.and_then(Value::as_array)
-			.context(
-				"confirmed commander location unavailable; no default or target location substituted",
-			)?;
-		ensure!(p.len() == 3, "invalid confirmed position");
-		return PositionLy {
-			x: p[0].as_f64().context("invalid x")?,
-			y: p[1].as_f64().context("invalid y")?,
-			z: p[2].as_f64().context("invalid z")?,
+fn confirmed_center_error(error: DecodeError) -> anyhow::Error {
+	match error {
+		DecodeError::MissingLocation => {
+			anyhow::anyhow!("commander response has no confirmed location")
 		}
-		.validate();
-	}
-	serde_json::from_value::<PositionLy>(v.get("coords").unwrap_or(v).clone())?.validate()
-}
-
-fn age(observed: Option<u64>, current: u64) -> (Option<u64>, &'static str) {
-	match observed {
-		Some(at) if at <= current => (Some(current - at), "known"),
-		Some(_) => (None, "future_timestamp"),
-		None => (None, "unknown"),
+		DecodeError::InvalidLocation | DecodeError::MissingCoordinates => anyhow::anyhow!(
+			"confirmed commander location unavailable; no default or target location substituted"
+		),
+		DecodeError::WrongCoordinateCount => anyhow::anyhow!("invalid confirmed position"),
+		DecodeError::InvalidCoordinate(axis) => anyhow::anyhow!("invalid {axis}"),
+		DecodeError::NonFiniteCoordinates => anyhow::anyhow!("non-finite coordinates"),
 	}
 }
 
-fn context_metadata(v: &Value, kind: &str, current: u64) -> Value {
-	let location = v.get("confirmed_location");
-	let observed = location
-		.and_then(|l| l.get("observed_at"))
-		.and_then(Value::as_str);
-	let observed_unix = observed
-		.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-		.and_then(|d| u64::try_from(d.timestamp()).ok());
-	let (source_age, age_status) = age(observed_unix, current);
-	let receipt = location
-		.and_then(|l| l.get("received_at_unix"))
-		.and_then(Value::as_u64);
-	let (receipt_age, receipt_age_status) = age(receipt, current);
+fn context_metadata(v: &Value, kind: &str, location: Option<&ConfirmedLocation<'_>>) -> Value {
+	let fields = location.map(|location| location.fields);
+	let source_age = location
+		.map(|location| location.source_age)
+		.unwrap_or_default();
+	let receipt_age = location
+		.map(|location| location.receipt_age)
+		.unwrap_or_default();
 	serde_json::json!({
 		"kind":kind,
-		"system_name":location.and_then(|l|l.get("system_name")).and_then(Value::as_str),
-		"system_address":location.and_then(|l|l.get("system_address")).and_then(Value::as_str),
-		"observed_at":observed,
-		"source_age_seconds":source_age,
-		"source_age_status":age_status,
-		"received_at_unix":receipt,
-		"receipt_age_seconds":receipt_age,
-		"receipt_age_status":receipt_age_status,
-		"location_sequence":location.and_then(|l|l.get("sequence")).and_then(Value::as_u64),
+		"system_name":fields.and_then(|l|l.get("system_name")).and_then(Value::as_str),
+		"system_address":fields.and_then(|l|l.get("system_address")).and_then(Value::as_str),
+		"observed_at":location.and_then(|l|l.observed_at),
+		"source_age_seconds":source_age.seconds(),
+		"source_age_status":source_age.status(),
+		"received_at_unix":location.and_then(|l|l.received_at_unix),
+		"receipt_age_seconds":receipt_age.seconds(),
+		"receipt_age_status":receipt_age.status(),
+		"location_sequence":fields.and_then(|l|l.get("sequence")).and_then(Value::as_u64),
 		"transport_gap":v.get("transport_gap").and_then(Value::as_bool),
 		"warnings":v.get("warnings").and_then(Value::as_array),
 		"policy":"last confirmed position accepted regardless of age; no live collector update required"
 	})
+}
+
+fn center_file_value(v: &Value, current: u64) -> Result<(PositionLy, Value)> {
+	match confirmed_location::decode(v, current) {
+		Ok(location) => Ok((
+			location.position,
+			context_metadata(v, "center_file", Some(&location)),
+		)),
+		Err(DecodeError::MissingLocation) => {
+			let center =
+				serde_json::from_value::<PositionLy>(v.get("coords").unwrap_or(v).clone())?
+					.validate()?;
+			Ok((center, context_metadata(v, "center_file", None)))
+		}
+		Err(error) => Err(confirmed_center_error(error)),
+	}
+}
+
+fn commander_center_value(v: &Value, current: u64) -> Result<(PositionLy, Value)> {
+	let location = confirmed_location::decode(v, current).map_err(confirmed_center_error)?;
+	Ok((
+		location.position,
+		context_metadata(v, "commander_api", Some(&location)),
+	))
 }
 
 fn read_center(path: &PathBuf) -> Result<(PositionLy, Value)> {
@@ -206,10 +213,7 @@ fn read_center(path: &PathBuf) -> Result<(PositionLy, Value)> {
 		"center metadata too large"
 	);
 	let v: Value = serde_json::from_slice(&bytes)?;
-	Ok((
-		center_from_value(&v)?,
-		context_metadata(&v, "center_file", now()),
-	))
+	center_file_value(&v, now())
 }
 
 fn commander_endpoint(server: &str, allow_http: bool) -> Result<reqwest::Url> {
@@ -276,14 +280,7 @@ async fn fetch_center(
 		bytes.extend_from_slice(&chunk);
 	}
 	let v: Value = serde_json::from_slice(&bytes).context("invalid commander context JSON")?;
-	ensure!(
-		v.get("confirmed_location").is_some(),
-		"commander response has no confirmed location"
-	);
-	Ok((
-		center_from_value(&v)?,
-		context_metadata(&v, "commander_api", now()),
-	))
+	commander_center_value(&v, now())
 }
 fn database_name<'a>(explicit: Option<&'a str>, configured: Option<&'a str>) -> Result<&'a str> {
 	let name = explicit.or(configured).unwrap_or("edda-dev");
@@ -467,46 +464,96 @@ mod tests {
 	}
 
 	#[test]
-	fn old_confirmed_location_is_used_and_source_age_is_not_receipt_age() {
+	fn commander_center_retains_metadata_and_independent_ages() {
 		let context = location();
-		let center = center_from_value(&context).unwrap();
+		let (center, metadata) = commander_center_value(&context, 1000).unwrap();
 		assert_eq!((center.x, center.y, center.z), (1.0, -2.0, 3.0));
-		let metadata = context_metadata(&context, "commander_api", 1000);
-		assert_eq!(metadata["source_age_seconds"], 900);
-		assert_eq!(metadata["receipt_age_seconds"], 890);
-		assert_eq!(metadata["system_address"], "18446744073709551615");
-		assert_eq!(metadata["source_age_status"], "known");
+		assert_eq!(
+			metadata,
+			json!({
+				"kind":"commander_api",
+				"system_name":"Synthetic last location",
+				"system_address":"18446744073709551615",
+				"observed_at":"1970-01-01T00:01:40Z",
+				"source_age_seconds":900,
+				"source_age_status":"known",
+				"received_at_unix":110,
+				"receipt_age_seconds":890,
+				"receipt_age_status":"known",
+				"location_sequence":42,
+				"transport_gap":false,
+				"warnings":[],
+				"policy":"last confirmed position accepted regardless of age; no live collector update required"
+			})
+		);
 	}
 
 	#[test]
-	fn missing_location_never_substitutes_a_target_or_zero_position() {
+	fn commander_center_rejects_fallbacks_with_existing_diagnostics() {
+		for (context, diagnostic) in [
+			(
+				json!({"target":{"star_pos_ly":[1,2,3]}, "coords":{"x":0,"y":0,"z":0}}),
+				"commander response has no confirmed location",
+			),
+			(
+				json!({"confirmed_location":null,"target":{"star_pos_ly":[0,0,0]}}),
+				"confirmed commander location unavailable; no default or target location substituted",
+			),
+			(
+				json!({"confirmed_location":{"star_pos_ly":[1,2]}}),
+				"invalid confirmed position",
+			),
+			(
+				json!({"confirmed_location":{"star_pos_ly":[1,"2",3]}}),
+				"invalid y",
+			),
+		] {
+			assert_eq!(
+				commander_center_value(&context, 1000)
+					.unwrap_err()
+					.to_string(),
+				diagnostic
+			);
+		}
+	}
+
+	#[test]
+	fn center_file_accepts_explicit_coordinates_or_confirmed_context() {
+		for context in [
+			json!({"x":0,"y":0,"z":0}),
+			json!({"coords":{"x":0,"y":0,"z":0}}),
+		] {
+			let (center, metadata) = center_file_value(&context, 1000).unwrap();
+			assert_eq!((center.x, center.y, center.z), (0.0, 0.0, 0.0));
+			assert_eq!(metadata["kind"], "center_file");
+			assert_eq!(metadata["source_age_status"], "unknown");
+			assert!(metadata["source_age_seconds"].is_null());
+		}
+		let (center, metadata) = center_file_value(&location(), 1000).unwrap();
+		assert_eq!(center.y, -2.0);
+		assert_eq!(metadata["source_age_seconds"], 900);
 		assert!(
-			center_from_value(&json!({"confirmed_location":null,"target":{"star_pos_ly":[0,0,0]}}))
-				.is_err()
-		);
-		assert!(center_from_value(&json!({"confirmed_location":{"star_pos_ly":[1,2]}})).is_err());
-		assert!(
-			center_from_value(&json!({"confirmed_location":{"star_pos_ly":[1,"2",3]}})).is_err()
-		);
-		assert_eq!(
-			center_from_value(&json!({"coords":{"x":-1,"y":2,"z":3}}))
-				.unwrap()
-				.x,
-			-1.0
+			center_file_value(
+				&json!({"confirmed_location":null, "coords":{"x":0,"y":0,"z":0}}),
+				1000,
+			)
+			.is_err()
 		);
 	}
 
 	#[test]
 	fn unknown_and_future_source_times_are_explicit_not_false_zero_age() {
 		let mut context = location();
-		context["confirmed_location"]["observed_at"] = Value::Null;
-		let metadata = context_metadata(&context, "commander_api", 1000);
-		assert!(metadata["source_age_seconds"].is_null());
-		assert_eq!(metadata["source_age_status"], "unknown");
-		context["confirmed_location"]["observed_at"] = json!("2099-01-01T00:00:00Z");
-		let metadata = context_metadata(&context, "commander_api", 1000);
-		assert!(metadata["source_age_seconds"].is_null());
-		assert_eq!(metadata["source_age_status"], "future_timestamp");
+		for (source, status) in [
+			(Value::Null, "unknown"),
+			(json!("1970-01-01T00:16:41Z"), "future_timestamp"),
+		] {
+			context["confirmed_location"]["observed_at"] = source;
+			let (_, metadata) = commander_center_value(&context, 1000).unwrap();
+			assert!(metadata["source_age_seconds"].is_null());
+			assert_eq!(metadata["source_age_status"], status);
+			assert_eq!(metadata["receipt_age_seconds"], 890);
+		}
 	}
 
 	#[test]

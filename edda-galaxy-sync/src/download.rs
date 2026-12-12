@@ -1,12 +1,13 @@
-use crate::storage::{atomic, hash, load, lock, sync_dir};
-use anyhow::{Context, Result, ensure};
+use crate::storage::{atomic, load, lock, sync_dir};
+use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Client, header};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
-	fs::{self, OpenOptions},
-	io::Write,
+	fs::{self, File, Metadata, OpenOptions},
+	io::{self, Read, Seek, Write},
 	path::{Path, PathBuf},
-	time::Duration,
+	time::{Duration, SystemTime},
 };
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Artifact {
@@ -26,7 +27,6 @@ fn gzip() -> String {
 }
 impl Artifact {
 	pub fn id(&self) -> String {
-		use sha2::{Digest, Sha256};
 		format!("{:x}", Sha256::digest(serde_json::to_vec(self).unwrap()))
 	}
 	pub fn validate(&self, loopback: bool) -> Result<()> {
@@ -74,26 +74,13 @@ pub async fn fetch(root: &Path, a: &Artifact, reserve: u64, loopback: bool) -> R
 	let final_path = dir.join(format!("{id}.artifact"));
 	let receipt = dir.join(format!("{id}.complete.json"));
 	if receipt.exists() {
-		let expected: String = load(&receipt)?;
-		ensure!(
-			final_path.metadata()?.len() == a.bytes && hash(&final_path)? == expected,
-			"completed artifact integrity failure"
-		);
+		check_receipt(&final_path, a, false)?;
 		return Ok(final_path);
 	}
 	if final_path.exists() {
-		ensure!(
-			final_path.metadata()?.len() == a.bytes,
-			"published artifact length mismatch"
-		);
-		let digest = hash(&final_path)?;
-		if let Some(expected) = &a.sha256 {
-			ensure!(
-				expected.eq_ignore_ascii_case(&digest),
-				"published artifact hash mismatch"
-			);
-		}
-		atomic(&receipt, &digest)?;
+		let (digest, stamp) = hash_file(&mut open_artifact(&final_path)?, a.bytes)?;
+		check_digest(a, &digest)?;
+		publish_receipt(&final_path, digest, stamp)?;
 		return Ok(final_path);
 	}
 	let pin = dir.join(format!("{id}.manifest.json"));
@@ -179,27 +166,244 @@ pub async fn fetch(root: &Path, a: &Artifact, reserve: u64, loopback: bool) -> R
 		f.sync_all()?;
 		ensure!(offset == a.bytes, "truncated response; rerun to resume");
 	}
-	let digest = hash(&part)?;
-	if let Some(expected) = &a.sha256 {
-		ensure!(
-			expected.eq_ignore_ascii_case(&digest),
-			"SHA256 mismatch; partial retained for diagnosis"
-		);
-	}
+	let mut file = open_artifact(&part)?;
+	let (digest, stamp) = hash_file(&mut file, a.bytes)?;
+	check_digest(a, &digest)?;
 	// Crash between publication and receipt is recoverable by validating the published file.
 	fs::rename(&part, &final_path)?;
 	sync_dir(&dir)?;
-	atomic(&receipt, &digest)?;
+	let published = FileStamp::read(&file.metadata()?, a.bytes)?;
+	ensure!(
+		stamp.same_after_link(&published),
+		"artifact changed during publication"
+	);
+	publish_receipt(&final_path, digest, published)?;
 	Ok(final_path)
 }
-pub fn verified(root: &Path, a: &Artifact) -> Result<PathBuf> {
-	let p = root.join("artifacts").join(format!("{}.artifact", a.id()));
-	let expected: String = load(&p.with_extension("complete.json"))?;
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+struct FileStamp {
+	size: u64,
+	modified: SystemTime,
+	identity: Option<(u64, u64)>,
+	changed: Option<(i64, i64)>,
+}
+
+impl FileStamp {
+	fn read(metadata: &Metadata, size: u64) -> Result<Self> {
+		ensure!(
+			metadata.is_file() && metadata.len() == size,
+			"artifact integrity failure: expected a regular file of {size} bytes"
+		);
+		#[cfg(unix)]
+		use std::os::unix::fs::MetadataExt;
+		Ok(Self {
+			size,
+			modified: metadata.modified()?,
+			#[cfg(unix)]
+			identity: Some((metadata.dev(), metadata.ino())),
+			#[cfg(unix)]
+			changed: Some((metadata.ctime(), metadata.ctime_nsec())),
+			#[cfg(not(unix))]
+			identity: None,
+			#[cfg(not(unix))]
+			changed: None,
+		})
+	}
+
+	// Rename and hardlink operations may change ctime.
+	fn same_after_link(&self, other: &Self) -> bool {
+		self.size == other.size
+			&& self.modified == other.modified
+			&& self.identity == other.identity
+	}
+}
+
+#[derive(Deserialize, Serialize)]
+struct Receipt {
+	sha256: String,
+	stamp: FileStamp,
+}
+
+fn receipt_lock(path: &Path) -> Result<File> {
+	let name = path.with_extension("verify.lock");
+	lock(
+		path.parent().context("artifact directory is missing")?,
+		name.file_name()
+			.and_then(|name| name.to_str())
+			.context("invalid artifact filename")?,
+	)
+}
+
+fn publish_receipt(path: &Path, sha256: String, stamp: FileStamp) -> Result<()> {
+	// Keep the original digest receipt readable by older binaries.
+	let _guard = receipt_lock(path)?;
+	let complete = path.with_extension("complete.json");
+	if complete.try_exists()? {
+		let expected: String = load(&complete)?;
+		ensure!(
+			expected == sha256,
+			"artifact differs from existing completion receipt"
+		);
+	} else {
+		atomic(&complete, &sha256)?;
+	}
+	atomic(
+		&path.with_extension("verified.json"),
+		&Receipt { sha256, stamp },
+	)
+}
+
+fn check_digest(a: &Artifact, digest: &str) -> Result<()> {
 	ensure!(
-		p.metadata()?.len() == a.bytes && hash(&p)? == expected,
-		"artifact integrity failure"
+		digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()),
+		"artifact integrity failure: invalid SHA256"
 	);
-	Ok(p)
+	ensure!(
+		a.sha256
+			.as_ref()
+			.is_none_or(|expected| expected.eq_ignore_ascii_case(digest)),
+		"artifact integrity failure: manifest SHA256 mismatch"
+	);
+	Ok(())
+}
+
+fn open_artifact(path: &Path) -> Result<File> {
+	ensure!(
+		path.metadata()?.is_file(),
+		"artifact must be a regular file"
+	);
+	Ok(File::open(path)?)
+}
+
+fn hash_file(file: &mut File, size: u64) -> Result<(String, FileStamp)> {
+	let before = FileStamp::read(&file.metadata()?, size)?;
+	let mut digest = Sha256::new();
+	let count = io::copy(file, &mut digest)?;
+	let after = FileStamp::read(&file.metadata()?, size)?;
+	ensure!(
+		count == size && before == after,
+		"artifact changed during verification"
+	);
+	file.rewind()?;
+	Ok((format!("{:x}", digest.finalize()), after))
+}
+
+fn check_receipt(path: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtifact> {
+	let _guard = receipt_lock(path)?;
+	let mut file = open_artifact(path)?;
+	let stamp = FileStamp::read(&file.metadata()?, a.bytes)?;
+	let expected: String = load(&path.with_extension("complete.json"))?;
+	check_digest(a, &expected)?;
+	let verified = path.with_extension("verified.json");
+	if !force && stamp.identity.is_some() && verified.try_exists()? {
+		let receipt: Receipt = load(&verified)?;
+		if receipt.sha256 == expected && receipt.stamp == stamp {
+			return Ok(VerifiedArtifact {
+				file,
+				expected,
+				receipt: Some(verified),
+			});
+		}
+	}
+	// Old receipts and metadata changes require a full check against the original digest.
+	let (actual, stamp) = hash_file(&mut file, a.bytes)?;
+	ensure!(
+		actual == expected,
+		"artifact integrity failure: SHA256 mismatch"
+	);
+	atomic(
+		&verified,
+		&Receipt {
+			sha256: actual,
+			stamp,
+		},
+	)?;
+	Ok(VerifiedArtifact {
+		file,
+		expected,
+		receipt: Some(verified),
+	})
+}
+
+pub fn verified(root: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtifact> {
+	let path = root.join("artifacts").join(format!("{}.artifact", a.id()));
+	check_receipt(&path, a, force)
+}
+
+pub struct VerifiedArtifact {
+	file: File,
+	expected: String,
+	/// The metadata receipt that let this open skip hashing, if any.
+	receipt: Option<PathBuf>,
+}
+
+impl VerifiedArtifact {
+	#[cfg(test)]
+	pub fn fixture(path: &Path) -> Result<Self> {
+		let mut file = File::open(path)?;
+		let size = file.metadata()?.len();
+		let (expected, _) = hash_file(&mut file, size)?;
+		Ok(Self {
+			file,
+			expected,
+			receipt: None,
+		})
+	}
+
+	pub fn reader(&self) -> Result<ArtifactReader> {
+		Ok(ArtifactReader {
+			file: self.file.try_clone()?,
+			expected: self.expected.clone(),
+			receipt: self.receipt.clone(),
+			digest: Sha256::new(),
+		})
+	}
+}
+
+pub struct ArtifactReader {
+	file: File,
+	expected: String,
+	receipt: Option<PathBuf>,
+	digest: Sha256,
+}
+
+impl ArtifactReader {
+	pub fn finish(mut self) -> Result<()> {
+		// A decoder can finish without asking its reader for physical EOF.
+		io::copy(&mut self.file, &mut self.digest)?;
+		let actual = format!("{:x}", self.digest.finalize());
+		if actual == self.expected {
+			return Ok(());
+		}
+		// Drop the metadata receipt so the next open hashes the file and refuses it
+		// before importing, even if size, inode and timestamps are unchanged.
+		if let Some(receipt) = &self.receipt {
+			match fs::remove_file(receipt) {
+				Ok(()) => {}
+				Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+				Err(e) => {
+					return Err(anyhow::Error::new(e).context(format!(
+						"artifact integrity failure at EOF: SHA256 mismatch; \
+						 could not remove {}",
+						receipt.display()
+					)));
+				}
+			}
+		}
+		bail!(
+			"artifact integrity failure at EOF: SHA256 mismatch; run `verify --manifest` \
+			 before importing again"
+		)
+	}
+}
+
+impl Read for ArtifactReader {
+	fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+		let count = self.file.read(buf)?;
+		self.digest.update(&buf[..count]);
+		Ok(count)
+	}
 }
 
 /// HEAD-only metadata refresh; the operator supplies coverage, never inferred from mtime.
@@ -298,6 +502,111 @@ mod tests {
 			coverage_end: "2026-10-31T00:00:00Z".parse().unwrap(),
 		}
 	}
+	fn legacy_fixture() -> Result<(tempfile::TempDir, Artifact, PathBuf)> {
+		let a = artifact("http://127.0.0.1:1/dump".into());
+		let root = tempfile::tempdir()?;
+		let dir = root.path().join("artifacts");
+		fs::create_dir(&dir)?;
+		let path = dir.join(format!("{}.artifact", a.id()));
+		fs::write(&path, b"abcdef")?;
+		atomic(
+			&path.with_extension("complete.json"),
+			&crate::storage::hash(&path)?,
+		)?;
+		Ok((root, a, path))
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn unchanged_sparse_fixture_takes_metadata_only_path() -> Result<()> {
+		let (root, mut a, old_path) = legacy_fixture()?;
+		a.bytes = 128 * 1024 * 1024 * 1024;
+		let path = old_path.with_file_name(format!("{}.artifact", a.id()));
+		let file = File::create(&path)?;
+		file.set_len(a.bytes)?;
+		// A real whole-file check cannot accept this deliberately false digest.
+		publish_receipt(
+			&path,
+			"0".repeat(64),
+			FileStamp::read(&file.metadata()?, a.bytes)?,
+		)?;
+		verified(root.path(), &a, false)?;
+		Ok(())
+	}
+
+	#[test]
+	fn eof_mismatch_revokes_metadata_receipt() -> Result<()> {
+		let (root, a, path) = legacy_fixture()?;
+		// A receipt whose digest the unchanged bytes cannot match stands in for
+		// corruption that leaves size, inode and timestamps intact.
+		let file = File::open(&path)?;
+		atomic(&path.with_extension("complete.json"), &"0".repeat(64))?;
+		publish_receipt(
+			&path,
+			"0".repeat(64),
+			FileStamp::read(&file.metadata()?, a.bytes)?,
+		)?;
+		let mut reader = verified(root.path(), &a, false)?.reader()?;
+		io::copy(&mut reader, &mut io::sink())?;
+		assert!(reader.finish().is_err());
+		assert!(!path.with_extension("verified.json").exists());
+		assert!(verified(root.path(), &a, false).is_err());
+		Ok(())
+	}
+
+	#[test]
+	fn modified_artifact_fails_before_import() -> Result<()> {
+		let (root, a, path) = legacy_fixture()?;
+		verified(root.path(), &a, false)?;
+		assert!(path.with_extension("verified.json").exists());
+		let modified = path.metadata()?.modified()?;
+		fs::write(&path, b"abcdeg")?;
+		File::options()
+			.write(true)
+			.open(&path)?
+			.set_modified(modified)?;
+		assert!(verified(root.path(), &a, false).is_err());
+		Ok(())
+	}
+
+	#[test]
+	fn truncated_artifact_fails_before_import() -> Result<()> {
+		let (root, a, path) = legacy_fixture()?;
+		verified(root.path(), &a, false)?;
+		fs::write(&path, b"abc")?;
+		assert!(verified(root.path(), &a, false).is_err());
+		Ok(())
+	}
+
+	#[test]
+	fn replaced_artifact_fails_before_import() -> Result<()> {
+		let (root, a, path) = legacy_fixture()?;
+		verified(root.path(), &a, false)?;
+		let replacement = path.with_extension("replacement");
+		fs::write(&replacement, b"ghijkl")?;
+		File::options()
+			.write(true)
+			.open(&replacement)?
+			.set_modified(path.metadata()?.modified()?)?;
+		fs::rename(replacement, path)?;
+		assert!(verified(root.path(), &a, false).is_err());
+		Ok(())
+	}
+
+	#[test]
+	fn checksum_covers_bytes_read_by_import_and_physical_eof() -> Result<()> {
+		let (root, a, path) = legacy_fixture()?;
+		let mut good = verified(root.path(), &a, true)?.reader()?;
+		good.read_exact(&mut [0; 2])?;
+		good.finish()?;
+		let opened = verified(root.path(), &a, false)?;
+		fs::write(path, b"abcdeg")?;
+		let mut reader = opened.reader()?;
+		reader.read_exact(&mut [0; 2])?;
+		assert!(reader.finish().is_err());
+		Ok(())
+	}
+
 	#[tokio::test]
 	async fn resume_and_integrity() -> Result<()> {
 		let (url, t) = fixture(
@@ -367,7 +676,7 @@ mod tests {
 			.join(format!("{}.artifact", a.id()));
 		fs::write(&p, b"abcdef")?;
 		assert_eq!(fetch(d.path(), &a, 0, true).await?, p);
-		assert!(verified(d.path(), &a).is_ok());
+		assert!(verified(d.path(), &a, false).is_ok());
 		Ok(())
 	}
 }
@@ -375,27 +684,27 @@ mod tests {
 pub fn adopt(root: &Path, a: &Artifact, input: &Path) -> Result<PathBuf> {
 	a.validate(false)?;
 	let _guard = lock(root, "download.lock")?;
-	ensure!(
-		input.metadata()?.is_file() && input.metadata()?.len() == a.bytes,
-		"adopted file must match pinned size exactly"
-	);
-	let digest = hash(input)?;
-	if let Some(expected) = &a.sha256 {
-		ensure!(
-			expected.eq_ignore_ascii_case(&digest),
-			"adoption SHA256 mismatch"
-		);
-	}
+	let mut source = open_artifact(input)?;
+	let (digest, stamp) = hash_file(&mut source, a.bytes)?;
+	check_digest(a, &digest)?;
 	let dir = root.join("artifacts");
 	let p = dir.join(format!("{}.artifact", a.id()));
-	if p.exists() {
-		ensure!(hash(&p)? == digest, "existing artifact differs");
+	let stamp = if p.exists() {
+		let (existing, stamp) = hash_file(&mut open_artifact(&p)?, a.bytes)?;
+		ensure!(existing == digest, "existing artifact differs");
+		stamp
 	} else {
 		fs::hard_link(input, &p).context("adoption requires same filesystem; no copy attempted")?;
 		sync_dir(&dir)?;
-	}
+		let linked = FileStamp::read(&p.metadata()?, a.bytes)?;
+		ensure!(
+			stamp.same_after_link(&linked),
+			"source changed during adoption"
+		);
+		linked
+	};
 	atomic(&dir.join(format!("{}.manifest.json", a.id())), a)?;
-	atomic(&dir.join(format!("{}.complete.json", a.id())), &digest)?;
+	publish_receipt(&p, digest, stamp)?;
 	Ok(p)
 }
 
@@ -419,9 +728,9 @@ mod adoption_tests {
 			coverage_end: "2026-10-31T00:00:00Z".parse()?,
 		};
 		assert!(adopt(d.path(), &a, &source).is_err());
-		a.sha256 = Some(hash(&source)?);
+		a.sha256 = Some(crate::storage::hash(&source)?);
 		let p = adopt(d.path(), &a, &source)?;
-		assert_eq!(verified(d.path(), &a)?, p);
+		verified(d.path(), &a, false)?;
 		#[cfg(unix)]
 		{
 			use std::os::unix::fs::MetadataExt;

@@ -104,6 +104,11 @@ enum Command {
 		#[arg(long, requires = "center_ly")]
 		half_extent_ly: Option<f64>,
 	},
+	/// Re-read a completed artifact and check its original SHA256 receipt.
+	Verify {
+		#[arg(long)]
+		manifest: PathBuf,
+	},
 	Adopt {
 		#[arg(long)]
 		manifest: PathBuf,
@@ -519,7 +524,7 @@ async fn import(
 	);
 	let _guard = lock(root, "import.lock")?;
 	let scope = scope::Scope::load(root).context("configure-scope required before import")?;
-	let p = download::verified(root, a)?;
+	let artifact = download::verified(root, a, false)?;
 	let scope_hash = scope.id();
 	let progress_path = root
 		.join("imports")
@@ -578,7 +583,7 @@ async fn import(
 		if let Some((observer, prefetch)) = spansh_setup {
 			return spansh::Import {
 				timing: spansh::Timing::default(),
-				source: &p,
+				source: &artifact,
 				encoding: &encoding,
 				bound,
 				scope: &scope,
@@ -598,11 +603,12 @@ async fn import(
 			);
 		}
 		let input_bytes = Cell::new(0);
+		let mut artifact_reader = artifact.reader()?;
 		let source = BufReader::new(CountedInput {
-			file: File::open(p)?,
+			reader: &mut artifact_reader,
 			bytes: &input_bytes,
 		});
-		// All decoder reads, including raw artifacts, act on the counted input.
+		// Count and hash the same compressed bytes the decoder reads.
 		let input = decode(source, &encoding)?;
 		let mut reader = BufReader::new(InterruptibleInput { input, stop: &stop });
 		let reporting = RefCell::new(&mut reporting);
@@ -651,7 +657,9 @@ async fn import(
 			}
 			Ok(())
 		});
+		drop(reader);
 		if result.is_ok() {
+			artifact_reader.finish()?;
 			progress.complete = true;
 			return publish(&progress);
 		}
@@ -977,6 +985,11 @@ async fn main() -> Result<()> {
 				report["center"] = json!("stored in private operational scope.json");
 			}
 			println!("{report}");
+		}
+		Command::Verify { manifest } => {
+			let a: Artifact = load(&manifest)?;
+			download::verified(&c.root, &a, true)?;
+			println!("verified {}", a.id());
 		}
 		Command::Adopt { manifest, input } => {
 			let a: Artifact = load(&manifest)?;
@@ -1555,12 +1568,12 @@ fn archive_url(day: chrono::NaiveDate, family: &str) -> String {
 	)
 }
 struct CountedInput<'a> {
-	file: File,
+	reader: &'a mut download::ArtifactReader,
 	bytes: &'a Cell<u64>,
 }
 impl Read for CountedInput<'_> {
 	fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-		let count = self.file.read(buffer)?;
+		let count = self.reader.read(buffer)?;
 		self.bytes.set(self.bytes.get() + count as u64);
 		Ok(count)
 	}

@@ -290,6 +290,18 @@ async fn ingest_eddn_inner(
 	source: &str,
 ) -> Result<IngestReport> {
 	let latest = latest_observation_time(SystemTime::now().into());
+	// Header/uploader/gateway/source are deliberately absent from identity.
+	apply(
+		db,
+		world(envelope),
+		eddn_patches(envelope)?,
+		source,
+		&latest,
+	)
+	.await
+}
+
+fn eddn_patches(envelope: &Value) -> Result<Vec<Patch>> {
 	let schema = envelope["$schemaRef"]
 		.as_str()
 		.unwrap_or("")
@@ -306,7 +318,7 @@ async fn ingest_eddn_inner(
 		"https://eddn.edcd.io/schemas/approachsettlement/1" => Some("ApproachSettlement"),
 		"https://eddn.edcd.io/schemas/navbeaconscan/1" => Some("NavBeaconScan"),
 		_ if commodity => None,
-		_ => return Ok(ignored()),
+		_ => return Ok(Vec::new()),
 	};
 	let m = &envelope["message"];
 	if let Some(expected) = expected_event {
@@ -350,7 +362,7 @@ async fn ingest_eddn_inner(
 		]
 		.contains(&event)
 		{
-			return Ok(ignored());
+			return Ok(Vec::new());
 		}
 		let system = eddn_system_name(envelope)?;
 		let address = id(&m["SystemAddress"])?;
@@ -478,8 +490,7 @@ async fn ingest_eddn_inner(
 			patches.push(patch("station", id(mid)?, &time, data));
 		}
 	}
-	// Header/uploader/gateway/source are deliberately absent from identity.
-	apply(db, world(envelope), patches, source, &latest).await
+	Ok(patches)
 }
 fn ignored() -> IngestReport {
 	IngestReport {
@@ -659,6 +670,67 @@ fn skip_future_patches(patches: &mut Vec<Patch>, latest: &str) -> u64 {
 	patches.retain(|p| !beyond_tolerance(&p.time, latest));
 	(count - patches.len()) as u64
 }
+// The row-wise path read its own JSONB writes between patches. PostgreSQL
+// expands numeric exponents and removes the sign on zero. Preserve those
+// spellings for value hashes when an equal-time patch follows in this batch.
+fn normalize_jsonb(value: &mut Value) -> Result<()> {
+	match value {
+		Value::Array(items) => items.iter_mut().try_for_each(normalize_jsonb),
+		Value::Object(fields) => fields.iter_mut().try_for_each(|(key, value)| {
+			ensure!(!key.contains('\0'), "NUL in entity field name");
+			normalize_jsonb(value)
+		}),
+		Value::String(value) => {
+			ensure!(!value.contains('\0'), "NUL in entity field value");
+			Ok(())
+		}
+		Value::Number(number) => {
+			let raw = number.as_str();
+			let (mantissa, exponent) = match raw.split_once(['e', 'E']) {
+				Some((mantissa, exponent)) => (mantissa, i64::from(exponent.parse::<i32>()?)),
+				None => (raw, 0),
+			};
+			let unsigned = mantissa.trim_start_matches('-');
+			let (integer, fractional) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+			let point = integer.len() as i64 + exponent;
+			let scale = (fractional.len() as i64 - exponent).max(0);
+			let first_nonzero = integer
+				.bytes()
+				.chain(fractional.bytes())
+				.position(|b| b != b'0');
+			ensure!(
+				scale <= 16_383 && first_nonzero.is_none_or(|i| point - i as i64 <= 131_072),
+				"entity number exceeds PostgreSQL numeric bounds"
+			);
+			if first_nonzero.is_none() {
+				if scale == 0 {
+					*number = 0.into();
+				} else if exponent != 0 || mantissa.starts_with('-') {
+					*number = format!("0.{:0<width$}", "", width = scale as usize).parse()?;
+				}
+			} else if exponent != 0 || raw != mantissa {
+				let digits = format!("{integer}{fractional}");
+				let mut decimal = if point <= 0 {
+					format!("0.{:0<width$}{digits}", "", width = (-point) as usize)
+				} else if point as usize >= digits.len() {
+					format!("{digits:0<width$}", width = point as usize)
+				} else {
+					let (whole, fraction) = digits.split_at(point as usize);
+					format!("{whole}.{fraction}")
+				};
+				let trimmed = decimal.trim_start_matches('0');
+				let zeros = decimal.len() - trimmed.len() - usize::from(trimmed.starts_with('.'));
+				decimal.drain(..zeros);
+				if mantissa.starts_with('-') {
+					decimal.insert(0, '-');
+				}
+				*number = decimal.parse()?;
+			}
+			Ok(())
+		}
+		Value::Null | Value::Bool(_) => Ok(()),
+	}
+}
 async fn apply(
 	db: &mut PgConnection,
 	world: &str,
@@ -700,33 +772,74 @@ async fn apply(
 			ignored: false,
 		});
 	}
-	let mut applied = 0;
-	let mut ref_deltas: BTreeMap<String, i64> = BTreeMap::new();
-	for p in patches {
-		measure(
-			Phase::EntityUpsert,
-			sqlx::query(
-				"INSERT INTO edda_galaxy.entity(world,kind,key) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-			)
-			.bind(world)
-			.bind(p.kind)
-			.bind(&p.key)
-			.execute(&mut *tx),
-			sqlx::postgres::PgQueryResult::rows_affected,
+	let same_entity = |a: &Patch, b: &Patch| a.kind == b.kind && a.key == b.key;
+	let (kinds, keys): (Vec<_>, Vec<_>) = patches
+		.chunk_by(same_entity)
+		.map(|group| (group[0].kind, group[0].key.as_str()))
+		.unzip();
+	measure(
+		Phase::EntityUpsert,
+		sqlx::query(
+			"INSERT INTO edda_galaxy.entity(world,kind,key)
+			 SELECT $1,k.kind,k.key FROM unnest($2::text[],$3::text[]) k(kind,key)
+			 WHERE NOT EXISTS (
+				SELECT 1 FROM edda_galaxy.entity e WHERE e.world=$1 AND e.kind=k.kind AND e.key=k.key
+			 )
+			 ORDER BY k.kind COLLATE \"C\",k.key COLLATE \"C\" ON CONFLICT DO NOTHING",
 		)
-		.await?;
-		let row = measure(Phase::EntityLock, sqlx::query("SELECT data,provenance FROM edda_galaxy.entity WHERE world=$1 AND kind=$2 AND key=$3 FOR UPDATE").bind(world).bind(p.kind).bind(&p.key).fetch_one(&mut *tx), |_| 1).await?;
-		let mut data: Value = row.get(0);
-		let mut provenance = expand_provenance(&row.get::<Value, _>(1), &data)?;
+		.bind(world)
+		.bind(&kinds)
+		.bind(&keys)
+		.execute(&mut *tx),
+		sqlx::postgres::PgQueryResult::rows_affected,
+	)
+	.await?;
+	// The C collation matches Rust's bytewise order. The first statement
+	// claims missing keys in this order too, without revisiting visible keys.
+	let locked: Vec<(Value, Value)> = measure(
+		Phase::EntityLock,
+		sqlx::query_as(
+			"SELECT e.data,e.provenance
+			 FROM unnest($2::text[],$3::text[]) k(kind,key)
+			 JOIN edda_galaxy.entity e ON e.world=$1 AND e.kind=k.kind AND e.key=k.key
+			 ORDER BY e.kind COLLATE \"C\",e.key COLLATE \"C\" FOR UPDATE OF e",
+		)
+		.bind(world)
+		.bind(&kinds)
+		.bind(&keys)
+		.fetch_all(&mut *tx),
+		|rows| rows.len() as u64,
+	)
+	.await?;
+	ensure!(
+		locked.len() == keys.len(),
+		"missing entity rows after insert"
+	);
+
+	let mut applied = 0;
+	let mut ref_deltas = BTreeMap::<String, i64>::new();
+	let mut changed_kinds = Vec::new();
+	let mut changed_keys = Vec::new();
+	let mut changed_data = Vec::new();
+	let mut changed_provenance = Vec::new();
+	for (group, (mut data, provenance)) in patches.chunk_by(same_entity).zip(locked) {
+		let mut provenance = expand_provenance(&provenance, &data)?;
 		let old_refs = refs(&provenance);
-		let changed = merge(
-			&mut data,
-			&mut provenance,
-			&p.data,
-			&p.time,
-			&digest,
-			source,
-		);
+		let mut changed = 0;
+		for (i, p) in group.iter().enumerate() {
+			let fields = merge(
+				&mut data,
+				&mut provenance,
+				&p.data,
+				&p.time,
+				&digest,
+				source,
+			);
+			if fields > 0 && i + 1 < group.len() {
+				normalize_jsonb(&mut data)?;
+			}
+			changed += fields;
+		}
 		if changed > 0 {
 			let new_refs = refs(&provenance);
 			for h in old_refs.difference(&new_refs) {
@@ -735,37 +848,57 @@ async fn apply(
 			for h in new_refs.difference(&old_refs) {
 				*ref_deltas.entry(h.clone()).or_default() += 1;
 			}
-			measure(
-				Phase::EntityUpsert,
-				sqlx::query(
-					"UPDATE edda_galaxy.entity SET data=$4,provenance=$5 WHERE world=$1 AND kind=$2 AND key=$3",
-				)
-				.bind(world)
-				.bind(p.kind)
-				.bind(&p.key)
-				.bind(&data)
-				.bind(compact_provenance(&provenance))
-				.execute(&mut *tx),
-				sqlx::postgres::PgQueryResult::rows_affected,
-			)
-			.await?;
+			changed_kinds.push(group[0].kind);
+			changed_keys.push(group[0].key.as_str());
+			changed_data.push(data);
+			changed_provenance.push(compact_provenance(&provenance));
 			applied += changed;
 		}
 	}
-	// Acquire shared evidence locks only after all entity locks, in hash order.
-	// This prevents overlapping multi-entity inputs from reversing lock order.
-	for (h, delta) in ref_deltas {
-		if delta != 0 {
-			measure(
-				Phase::EvidenceRefs,
-				sqlx::query("UPDATE edda_galaxy.evidence SET refs=refs+$2 WHERE hash=$1")
-					.bind(h)
-					.bind(delta)
-					.execute(&mut *tx),
-				sqlx::postgres::PgQueryResult::rows_affected,
+	if !changed_keys.is_empty() {
+		measure(
+			Phase::EntityUpsert,
+			sqlx::query(
+				"UPDATE edda_galaxy.entity e SET data=k.data,provenance=k.provenance
+				 FROM unnest($2::text[],$3::text[],$4::jsonb[],$5::jsonb[]) k(kind,key,data,provenance)
+				 WHERE e.world=$1 AND e.kind=k.kind AND e.key=k.key",
 			)
-			.await?;
-		}
+			.bind(world)
+			.bind(&changed_kinds)
+			.bind(&changed_keys)
+			.bind(&changed_data)
+			.bind(&changed_provenance)
+			.execute(&mut *tx),
+			sqlx::postgres::PgQueryResult::rows_affected,
+		)
+		.await?;
+	}
+
+	// An UPDATE's join plan does not guarantee row lock order. Lock shared
+	// evidence explicitly in hash order after all entity locks.
+	let (hashes, deltas): (Vec<_>, Vec<_>) = ref_deltas
+		.into_iter()
+		.filter(|(_, delta)| *delta != 0)
+		.unzip();
+	if !hashes.is_empty() {
+		measure(
+			Phase::EvidenceRefs,
+			sqlx::query(
+				"WITH locked AS MATERIALIZED (
+					SELECT e.hash,d.delta
+					FROM unnest($1::text[],$2::bigint[]) d(hash,delta)
+					JOIN edda_galaxy.evidence e ON e.hash=d.hash
+					ORDER BY e.hash COLLATE \"C\" FOR NO KEY UPDATE OF e
+				)
+				UPDATE edda_galaxy.evidence e SET refs=e.refs+locked.delta FROM locked
+				WHERE e.hash=locked.hash",
+			)
+			.bind(&hashes)
+			.bind(&deltas)
+			.execute(&mut *tx),
+			sqlx::postgres::PgQueryResult::rows_affected,
+		)
+		.await?;
 	}
 	// Keep superseded evidence bounded in age with bounded work per ingestion.
 	// SKIP LOCKED cannot remove evidence another writer is about to reference.

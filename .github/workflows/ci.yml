@@ -24,6 +24,15 @@ defaults:
   run:
     shell: bash
 
+# Rust, Bun and nextest come from mise.toml and mise.lock, the same versions
+# `mise install` provides locally.
+#
+# Cargo caches: pushes to main save a fresh cache per job (without workspace
+# crates) whenever mise.lock or Cargo.lock changes. Pull requests restore the
+# exact match, or else the newest main cache for the same toolchain, and never
+# save. Main never restores across Cargo.lock changes, so stale dependency
+# builds do not pile up in the cache.
+
 jobs:
   lint:
     name: fmt, boundaries and Bun
@@ -42,33 +51,15 @@ jobs:
             exit 1
           }
 
-      - name: Install stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component rustfmt
-          rustup default stable
-          cargo --version
-
-      - name: Install pinned Bun for this job
-        run: |
-          root=$(mktemp -d "$RUNNER_TEMP/bun.XXXXXXXX")
-          archive=bun-linux-x64.zip
-          curl --fail --silent --show-error --location --proto '=https' \
-            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/$archive" -o "$root/$archive"
-          cd "$root"
-          echo "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb  $archive" | sha256sum -c -
-          unzip -q "$archive"
-          echo "$root/bun-linux-x64" >> "$GITHUB_PATH"
+      - name: Install tools pinned in mise.toml
+        uses: ./.github/actions/setup-mise
 
       - name: Check Bun dashboard
         working-directory: apps/edda-ui
         run: |
-          test "$(bun --version)" = 1.4.5
           bun install --frozen-lockfile
           bun run typecheck
           bun test
-
-      - name: Fetch locked dependencies
-        run: cargo fetch --locked
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -88,15 +79,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
-          cargo clippy --version
+      - name: Install tools pinned in mise.toml
+        uses: ./.github/actions/setup-mise
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Restore Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          save-if: ${{ github.event_name == 'push' }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-clippy-${{ runner.os }}-${{ hashFiles('mise.lock') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('cargo-clippy-{0}-{1}-', runner.os, hashFiles('mise.lock')) || '' }}
 
       - name: Fetch locked dependencies
         run: cargo fetch --locked
@@ -105,6 +101,21 @@ jobs:
         env:
           CARGO_NET_OFFLINE: "true"
         run: python3 scripts/verify.py clippy
+
+      - name: Drop workspace builds from the cache
+        if: ${{ github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        run: python3 scripts/ci-prune-target.py
+
+      - name: Save Cargo cache
+        if: ${{ github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   test:
     name: Workspace tests
@@ -116,27 +127,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          cargo --version
+      - name: Install tools pinned in mise.toml
+        uses: ./.github/actions/setup-mise
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Restore Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          save-if: ${{ github.event_name == 'push' }}
-
-      - name: Install pinned nextest for this job
-        run: |
-          root=$(mktemp -d "$RUNNER_TEMP/nextest.XXXXXXXX")
-          archive=cargo-nextest-0.9.152-x86_64-unknown-linux-gnu.tar.gz
-          curl --fail --silent --show-error --location --proto '=https' \
-            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/$archive" -o "$root/$archive"
-          cd "$root"
-          echo "d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a  $archive" | sha256sum -c -
-          mkdir bin
-          tar -xzf "$archive" -C bin cargo-nextest
-          echo "$root/bin" >> "$GITHUB_PATH"
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-test-${{ runner.os }}-${{ hashFiles('mise.lock') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('cargo-test-{0}-{1}-', runner.os, hashFiles('mise.lock')) || '' }}
 
       - name: Fetch locked dependencies
         run: cargo fetch --locked
@@ -145,6 +149,21 @@ jobs:
         env:
           CARGO_NET_OFFLINE: "true"
         run: python3 scripts/verify.py test
+
+      - name: Drop workspace builds from the cache
+        if: ${{ github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        run: python3 scripts/ci-prune-target.py
+
+      - name: Save Cargo cache
+        if: ${{ github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # The "protect main" ruleset requires a check named `verify`. It passes only
   # when every job above passed, so the ruleset needs no update when jobs change.

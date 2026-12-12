@@ -2,20 +2,22 @@
 
 ## Refactoring verification lanes
 
-CI runs on GitHub-hosted Ubuntu runners. The job downloads the upstream
-`x86_64-unknown-linux-gnu` archive for cargo-nextest 0.9.152, verifies its
-pinned SHA-256 digest, and adds the extracted binary directory to the job PATH
-under `RUNNER_TEMP`.
+CI runs on GitHub-hosted Ubuntu runners. Each job installs a pinned mise
+release, checks its SHA-256 digest, and runs `mise install`. That installs the
+Rust toolchain, Bun and cargo-nextest versions listed in `mise.toml`, using the
+download URLs and checksums recorded in `mise.lock`.
 
-For local verification, install the same version once:
+Install the same versions locally from the repository root:
 
 ```sh
-cargo install cargo-nextest --locked --version 0.9.152 --root "$HOME/.cargo"
-export PATH="$HOME/.cargo/bin:$PATH"
+mise install
 cargo nextest --version
 ```
 
-With Cargo's bin directory on your path, run the routine checks from the repository root:
+After changing a version in `mise.toml`, run
+`mise lock --platform linux-x64,macos-arm64` and commit both files.
+
+Then run the routine checks from the repository root:
 
 ```sh
 cargo fetch --locked

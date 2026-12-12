@@ -558,8 +558,8 @@ async fn import(
 	bound: usize,
 	guard: &ResourceGuard,
 	bootstrap_month: bool,
-) -> Result<()> {
-	import_with_shutdown(root, url, a, bound, guard, bootstrap_month, tokio::signal::ctrl_c()).await
+) -> Result<bool> {
+	import_with_shutdown(root, url, a, bound, guard, bootstrap_month, import_signals()?).await
 }
 
 #[cfg(unix)]
@@ -576,6 +576,11 @@ fn import_signals() -> std::io::Result<impl Future<Output = std::io::Result<()>>
 	})
 }
 
+#[cfg(not(unix))]
+fn import_signals() -> std::io::Result<impl Future<Output = std::io::Result<()>>> {
+	Ok(tokio::signal::ctrl_c())
+}
+
 async fn import_with_shutdown(
 	root: &Path,
 	url: &Option<String>,
@@ -584,7 +589,7 @@ async fn import_with_shutdown(
 	guard: &ResourceGuard,
 	bootstrap_month: bool,
 	shutdown: impl Future<Output = std::io::Result<()>>,
-) -> Result<()> {
+) -> Result<bool> {
 	const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 	let stop = Arc::new(AtomicBool::new(false));
 	let work = import_artifact(root, url, a, bound, guard, bootstrap_month, Arc::clone(&stop));
@@ -596,10 +601,7 @@ async fn import_with_shutdown(
 			stop.store(true, Ordering::Relaxed);
 			eprintln!("Import shutdown requested; publishing committed progress");
 			match tokio::time::timeout(SHUTDOWN_DEADLINE, work).await {
-				Ok(result) => {
-					result?;
-					Err(ImportInterrupted.into())
-				}
+				Ok(result) => result.map(|()| true),
 				Err(_) => {
 					eprintln!("Import shutdown timed out after 30 seconds; resume from the last published checkpoint");
 					// Dropping the runtime would wait for the blocking importer.
@@ -607,7 +609,7 @@ async fn import_with_shutdown(
 				}
 			}
 		}
-		result = &mut work => result,
+		result = &mut work => result.map(|()| false),
 	}
 }
 
@@ -634,8 +636,11 @@ async fn import_artifact(
 	let scope = scope::Scope::load(root).context("configure-scope required before import")?;
 	let artifact_root = root.to_path_buf();
 	let candidate = a.clone();
-	let artifact = tokio::task::spawn_blocking(move || download::verified(&artifact_root, &candidate, false))
-		.await??;
+	let hash_stop = Arc::clone(&stop);
+	let artifact = tokio::task::spawn_blocking(move || {
+		download::verified_with_check(&artifact_root, &candidate, false, || check_import_interrupt(&hash_stop))
+	})
+	.await??;
 	check_import_interrupt(&stop)?;
 	let scope_hash = scope.id();
 	let progress_path = root
@@ -810,7 +815,18 @@ fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> Result<std::process::ExitCode> {
+	match run().await {
+		Ok(()) => Ok(std::process::ExitCode::SUCCESS),
+		Err(error) if import_interrupted(&error) => {
+			eprintln!("{error:#}");
+			Ok(std::process::ExitCode::from(130))
+		}
+		Err(error) => Err(error),
+	}
+}
+
+async fn run() -> Result<()> {
 	let c = Cli::parse();
 	if let Command::Split {
 		input,
@@ -988,24 +1004,40 @@ async fn main() -> Result<()> {
 				"interval must be 3600..604800 seconds"
 			);
 			let _guard = lock(&c.root, "maintain.lock")?;
+			let shutdown = import_signals()?;
+			tokio::pin!(shutdown);
 			loop {
-				let cycle = maintenance_cycle(
-					&c.root,
-					&c.database_url,
-					[&full_url, &day_url, &week_url, &month_url],
-					reserve_bytes,
-					max_record_bytes,
-					MaintenancePolicy {
-						allow_full,
-						bootstrap_month: matches!(bootstrap, Some(Bootstrap::Month)),
-						loopback: allow_loopback_http,
-					},
-					&guard,
-				)
-				.await;
+				let mut signaled = false;
+				let cycle = {
+					let cycle_shutdown = async {
+						let result = (&mut shutdown).await;
+						signaled = true;
+						result
+					};
+					tokio::pin!(cycle_shutdown);
+					maintain_snapshot(
+						&c.root,
+						&c.database_url,
+						max_record_bytes,
+						&guard,
+						matches!(bootstrap, Some(Bootstrap::Month)),
+						cycle_shutdown,
+						prepare_snapshot(
+							&c.root,
+							[&full_url, &day_url, &week_url, &month_url],
+							reserve_bytes,
+							MaintenancePolicy {
+								allow_full,
+								bootstrap_month: matches!(bootstrap, Some(Bootstrap::Month)),
+								loopback: allow_loopback_http,
+							},
+						),
+					)
+					.await
+				};
 				if once {
 					match cycle {
-						Ok(state) => {
+						Ok((state, _)) => {
 							atomic(&c.root.join("maintenance.json"), &state)?;
 							println!("{state}");
 							break;
@@ -1019,18 +1051,25 @@ async fn main() -> Result<()> {
 						}
 					}
 				}
-				if cycle.as_ref().is_err_and(import_interrupted) {
+				if signaled && cycle.is_err() {
 					return cycle.map(|_| ());
 				}
-				let state = match cycle {
-					Ok(v) => v,
-					Err(e) => {
-						json!({"at":chrono::Utc::now(),"error":format!("{e:#}"),"coverage":"partial; cycle failed, previous coverage retained"})
-					}
+				let (state, stopped) = match cycle {
+					Ok(outcome) => outcome,
+					Err(e) => (
+						json!({"at":chrono::Utc::now(),"error":format!("{e:#}"),"coverage":"partial; cycle failed, previous coverage retained"}),
+						false,
+					),
 				};
 				atomic(&c.root.join("maintenance.json"), &state)?;
 				println!("{state}");
-				tokio::select! {_=tokio::signal::ctrl_c()=>break,_=tokio::time::sleep(Duration::from_secs(interval_seconds))=>{}}
+				if stopped {
+					break;
+				}
+				tokio::select! {
+					signal = &mut shutdown => { signal?; break; }
+					_ = tokio::time::sleep(Duration::from_secs(interval_seconds)) => {}
+				}
 			}
 		}
 		Command::DiscoverArchives {
@@ -1221,27 +1260,15 @@ async fn main() -> Result<()> {
 			manifest,
 			max_record_bytes,
 		} => {
-			#[cfg(unix)]
-			let shutdown = import_signals()?;
-			#[cfg(not(unix))]
-			let shutdown = tokio::signal::ctrl_c();
-			let result = import_with_shutdown(
+			import(
 				&c.root,
 				&c.database_url,
 				&load(&manifest)?,
 				max_record_bytes,
 				&guard,
 				false,
-				shutdown,
 			)
-			.await;
-			if let Err(error) = &result
-				&& import_interrupted(error)
-			{
-				eprintln!("{error:#}");
-				std::process::exit(130);
-			}
-			result?;
+			.await?;
 		}
 		Command::Reconcile {
 			manifests,
@@ -1313,9 +1340,29 @@ async fn main() -> Result<()> {
 				);
 			}
 			atomic(&ledger, &plan)?;
+			let shutdown = import_signals()?;
+			tokio::pin!(shutdown);
 			for a in &list {
-				download::fetch(&c.root, a, reserve_bytes, false).await?;
-				import(&c.root, &c.database_url, a, max_record_bytes, &guard, false).await?;
+				tokio::select! {
+					biased;
+					signal = &mut shutdown => {
+						signal?;
+						return Err(ImportInterrupted.into());
+					}
+					result = download::fetch(&c.root, a, reserve_bytes, false) => { result?; }
+				}
+				if import_with_shutdown(
+					&c.root,
+					&c.database_url,
+					a,
+					max_record_bytes,
+					&guard,
+					&mut shutdown,
+				)
+				.await?
+				{
+					return Ok(());
+				}
 			}
 			let available_until = list.iter().map(|a| a.coverage_end).max();
 			let listener: Value = load(&c.root.join("listener.json"))?;
@@ -1539,16 +1586,49 @@ mod tests {
 	}
 }
 
-async fn maintenance_cycle(
+enum MaintenanceSnapshot {
+	Ready(Artifact),
+	Current(Value),
+}
+
+async fn maintain_snapshot(
 	root: &Path,
 	url: &Option<String>,
+	bound: usize,
+	guard: &ResourceGuard,
+	bootstrap_month: bool,
+	mut shutdown: impl Future<Output = std::io::Result<()>> + Unpin,
+	prepare: impl Future<Output = Result<MaintenanceSnapshot>>,
+) -> Result<(Value, bool)> {
+	let _guard = lock(root, "reconcile.lock")?;
+	let prepared = tokio::select! {
+		biased;
+		signal = &mut shutdown => {
+			signal?;
+			return Err(ImportInterrupted.into());
+		}
+		result = prepare => result?,
+	};
+	let a = match prepared {
+		MaintenanceSnapshot::Ready(artifact) => artifact,
+		MaintenanceSnapshot::Current(state) => return Ok((state, false)),
+	};
+	let stopped = import_with_shutdown(root, url, &a, bound, guard, bootstrap_month, shutdown).await?;
+	let scope = scope::Scope::load(root)?;
+	Ok((
+		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,
+		"data_cutoff":spansh_chain::cutoff(a.coverage_end),
+		"spansh_coverage":spansh_chain::State::load(root, &scope.id())?.status()}),
+		stopped,
+	))
+}
+
+async fn prepare_snapshot(
+	root: &Path,
 	urls: [&str; 4],
 	reserve: u64,
-	bound: usize,
 	policy: MaintenancePolicy,
-	guard: &ResourceGuard,
-) -> Result<Value> {
-	let _guard = lock(root, "reconcile.lock")?;
+) -> Result<MaintenanceSnapshot> {
 	let scope = scope::Scope::load(root)?;
 	let scope_hash = scope.id();
 	let state = spansh_chain::State::load(root, &scope_hash)?;
@@ -1586,17 +1666,12 @@ async fn maintenance_cycle(
 		policy.bootstrap_month,
 	)?
 	else {
-		return Ok(
+		return Ok(MaintenanceSnapshot::Current(
 			json!({"at":chrono::Utc::now(),"result":"no newer snapshot","spansh_coverage":state.status()}),
-		);
+		));
 	};
 	download::fetch(root, a, reserve, policy.loopback).await?;
-	import(root, url, a, bound, guard, policy.bootstrap_month).await?;
-	Ok(
-		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,
-		"data_cutoff":spansh_chain::cutoff(a.coverage_end),
-		"spansh_coverage":spansh_chain::State::load(root, &scope_hash)?.status()}),
-	)
+	Ok(MaintenanceSnapshot::Ready(a.clone()))
 }
 
 #[derive(Clone)]
@@ -1871,6 +1946,188 @@ mod guard_tests {
 mod postgres_tests {
 	use super::*;
 	use std::io::Write;
+
+	#[cfg(unix)]
+	#[tokio::test]
+	#[ignore = "explicit owned PostgreSQL fixture proof"]
+	async fn maintenance_sigterm_checkpoint() -> Result<()> {
+		const FIXTURE_CHILD: &str = "EDDA_MAINTENANCE_SIGNAL_FIXTURE_CHILD";
+		const WAIT: Duration = Duration::from_secs(90);
+		let Ok(fixture_url) = std::env::var(FIXTURE_CHILD) else {
+			let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+			let database = pg.create_database().await?;
+			let options = database.options();
+			let mut socket_url = reqwest::Url::parse("postgresql:///postgres")?;
+			socket_url.set_path(database.name());
+			socket_url
+				.query_pairs_mut()
+				.append_pair(
+					"host",
+					pg.socket_dir().to_str().context("fixture socket path")?,
+				)
+				.append_pair("port", &options.get_port().to_string())
+				.append_pair("user", options.get_username());
+
+			// Isolate the process-wide signal handlers from other Rust tests.
+			let output = tokio::time::timeout(
+				WAIT * 3,
+				tokio::process::Command::new(std::env::current_exe()?)
+					.args([
+						"--exact",
+						"postgres_tests::maintenance_sigterm_checkpoint",
+						"--ignored",
+						"--nocapture",
+					])
+					.env(FIXTURE_CHILD, socket_url.as_str())
+					.kill_on_drop(true)
+					.output(),
+			)
+			.await??;
+			ensure!(
+				output.status.success(),
+				"{}\n{}",
+				String::from_utf8_lossy(&output.stdout),
+				String::from_utf8_lossy(&output.stderr)
+			);
+			return pg.stop().await;
+		};
+
+		let options: sqlx::postgres::PgConnectOptions = fixture_url.parse()?;
+		let socket = options
+			.get_socket()
+			.context("fixture Unix socket")?
+			.canonicalize()?;
+		let fixture_root = socket.parent().context("fixture socket parent")?;
+		ensure!(
+			options
+				.get_database()
+				.is_some_and(|name| name.starts_with("edda_test_"))
+				&& socket.file_name().is_some_and(|name| name == "s")
+				&& fixture_root.parent() == Some(Path::new("/tmp").canonicalize()?.as_path())
+				&& fixture_root
+					.file_name()
+					.is_some_and(|name| name.to_string_lossy().starts_with("edda-pg-")),
+			"expected an isolated PostgreSQL fixture"
+		);
+		let url = Some(fixture_url);
+		let mut db = db(&url).await?;
+		let data_dir: String = sqlx::query_scalar("SHOW data_directory")
+			.fetch_one(&mut db)
+			.await?;
+		ensure!(
+			Path::new(&data_dir).canonicalize()? == fixture_root.join("data"),
+			"unexpected fixture data directory"
+		);
+		edda_galaxy::migrate(&mut db).await?;
+		let directory = tempfile::tempdir()?;
+		let root = directory.path();
+		init(root)?;
+		let scope = scope::Scope::All { all: true };
+		configure_scope(root, scope.clone())?;
+		let source = root.join("fixture.json.gz");
+		let mut encoder =
+			flate2::write::GzEncoder::new(File::create(&source)?, flate2::Compression::fast());
+		let records: Vec<_> = (1..=512)
+			.map(|n| {
+				json!({
+					"id64": n, "name": format!("Fixture {n}"),
+					"coords": {"x":0,"y":0,"z":0}, "updateTime":"2025-01-01T00:00:00Z",
+				})
+			})
+			.collect();
+		serde_json::to_writer(&mut encoder, &records)?;
+		encoder.finish()?;
+		let artifact = Artifact {
+			url: "https://example.invalid/fixture.json.gz".into(),
+			bytes: source.metadata()?.len(),
+			sha256: None,
+			etag: "\"fixture\"".into(),
+			encoding: "gzip".into(),
+			kind: "full".into(),
+			coverage_start: chrono::DateTime::UNIX_EPOCH,
+			coverage_end: chrono::Utc::now(),
+		};
+		download::adopt(root, &artifact, &source)?;
+		let guard = ResourceGuard {
+			root: root.into(),
+			database_volume: None,
+			reserve: 0,
+			reporting: reporting::Config::default(),
+		};
+		sqlx::raw_sql(
+			"
+			CREATE FUNCTION public.maintenance_gate() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				IF NEW.address = '321' THEN
+					PERFORM pg_advisory_xact_lock(144);
+				END IF;
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER maintenance_gate BEFORE INSERT ON edda_galaxy.baseline_system
+				FOR EACH ROW EXECUTE FUNCTION public.maintenance_gate();
+			SELECT pg_advisory_lock(144);
+		",
+		)
+		.execute(&mut db)
+		.await?;
+
+		let acknowledged = tokio::sync::Notify::new();
+		let signal = import_signals()?;
+		let shutdown = async {
+			signal.await?;
+			acknowledged.notify_one();
+			Ok(())
+		};
+		tokio::pin!(shutdown);
+		let cycle = maintain_snapshot(
+			root,
+			&url,
+			16 * 1024 * 1024,
+			&guard,
+			false,
+			shutdown,
+			std::future::ready(Ok(MaintenanceSnapshot::Ready(artifact.clone()))),
+		);
+		let interrupt = async {
+			loop {
+				let waiting: bool = sqlx::query_scalar(
+					"SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND objid = 144 AND NOT granted)"
+				).fetch_one(&mut db).await?;
+				if waiting {
+					break;
+				}
+				tokio::time::sleep(Duration::from_millis(50)).await;
+			}
+			// SAFETY: the subprocess owns this PID and its signal handlers.
+			ensure!(
+				unsafe { libc::kill(std::process::id() as libc::pid_t, libc::SIGTERM) } == 0,
+				"send SIGTERM: {}",
+				std::io::Error::last_os_error()
+			);
+			acknowledged.notified().await;
+			sqlx::query("SELECT pg_advisory_unlock(144)")
+				.execute(&mut db)
+				.await?;
+			Ok::<_, anyhow::Error>(())
+		};
+		let (result, sent) =
+			tokio::time::timeout(WAIT, async { tokio::join!(cycle, interrupt) }).await?;
+		sent?;
+		let error = result.expect_err("SIGTERM must interrupt the maintenance import");
+		ensure!(import_interrupted(&error), "{error:#}");
+		let committed: i64 =
+			sqlx::query_scalar("SELECT max(address::bigint) FROM edda_galaxy.baseline_system")
+				.fetch_one(&mut db)
+				.await?;
+		let path = root
+			.join("imports")
+			.join(format!("{}-{}.json", artifact.id(), scope.id()));
+		let progress: Progress = load(&path)?;
+		assert!((321..512).contains(&committed));
+		assert_eq!(progress.ordinal, committed as u64);
+		assert!(!progress.complete);
+		Ok(())
+	}
 
 	/// Owns its disposable database lifecycle; never reads DATABASE_URL.
 	#[tokio::test(flavor = "multi_thread")]

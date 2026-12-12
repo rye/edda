@@ -36,8 +36,10 @@ watchdog=
 stop_child() {
 	if [ -n "$child" ]; then
 		kill -TERM "$child" 2>/dev/null || :
-		wait "$child" || :
+		stop_rc=0
+		wait "$child" || stop_rc=$?
 		child=
+		say "import exit=$stop_rc" || :
 	fi
 }
 cleanup() {

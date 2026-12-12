@@ -50,14 +50,16 @@ earlier run must finish before this one begins. Its last nonblank line must
 end in `ALL DONE`. Set `REQUIRE_IDLE_PID_FILE` to also refuse startup while
 the prerequisite's runner is alive.
 
-## Planned stop and upgrade
+## Upgrade notes
 
 1. Run `"$RUN_ROOT/bin/stop.sh"` on the database host. It sends SIGTERM to the
    runner, which forwards SIGTERM to the importer and waits for it to exit.
    The disk watchdog can also signal the importer directly. On SIGINT or
    SIGTERM, the importer stops admitting work, settles the open transaction
    group, publishes the checkpoint for committed work, and exits with status
-   130. The importer exits with status 124 if shutdown exceeds 30 seconds.
+   130 if work remains, or 0 if it completed. A second signal during the
+   30-second window is ignored. The importer exits with status 124 if shutdown
+   exceeds 30 seconds.
    After a timeout, resume from the last published checkpoint. This can replay
    committed rows. Check `run.log` for the stop and any timeout message.
 2. Run `ops/galaxy-import/deploy.sh`. It stages the scripts and both binaries together, moves the previous
@@ -167,5 +169,6 @@ After deployment, load the customized plist with
 `sudo launchctl bootstrap system /Library/LaunchDaemons/org.example.edda.galaxy-maintain.plist`.
 Before a planned stop or upgrade, use
 `sudo launchctl bootout system/org.example.edda.galaxy-maintain` to disable
-automatic relaunch. Check the logs for shutdown and load the plist again after
+automatic relaunch. The example sets `ExitTimeOut` to 60 seconds so the
+runner can wait for the importer's 30-second shutdown deadline. Check the logs for shutdown and load the plist again after
 the upgrade. Use only one launch method for the maintenance root.

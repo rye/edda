@@ -87,7 +87,7 @@ async fn fetch_with_sync(
 	let final_path = dir.join(format!("{id}.artifact"));
 	let receipt = dir.join(format!("{id}.complete.json"));
 	if receipt.exists() {
-		check_receipt(&final_path, a, false)?;
+		check_receipt(&final_path, a, false, || Ok(()))?;
 		return Ok(final_path);
 	}
 	if final_path.exists() {
@@ -328,9 +328,27 @@ fn open_artifact(path: &Path) -> Result<File> {
 }
 
 fn hash_file(file: &mut File, size: u64) -> Result<(String, FileStamp)> {
+	hash_file_with_check(file, size, || Ok(()))
+}
+
+fn hash_file_with_check(
+	file: &mut File,
+	size: u64,
+	check: impl Fn() -> Result<()>,
+) -> Result<(String, FileStamp)> {
 	let before = FileStamp::read(&file.metadata()?, size)?;
 	let mut digest = Sha256::new();
-	let count = io::copy(file, &mut digest)?;
+	let mut buf = [0; 64 * 1024];
+	let mut count = 0;
+	loop {
+		check()?;
+		let read = file.read(&mut buf)?;
+		if read == 0 {
+			break;
+		}
+		digest.update(&buf[..read]);
+		count += read as u64;
+	}
 	let after = FileStamp::read(&file.metadata()?, size)?;
 	ensure!(
 		count == size && before == after,
@@ -340,7 +358,12 @@ fn hash_file(file: &mut File, size: u64) -> Result<(String, FileStamp)> {
 	Ok((format!("{:x}", digest.finalize()), after))
 }
 
-fn check_receipt(path: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtifact> {
+fn check_receipt(
+	path: &Path,
+	a: &Artifact,
+	force: bool,
+	check: impl Fn() -> Result<()>,
+) -> Result<VerifiedArtifact> {
 	let _guard = receipt_lock(path)?;
 	let mut file = open_artifact(path)?;
 	let stamp = FileStamp::read(&file.metadata()?, a.bytes)?;
@@ -358,7 +381,7 @@ fn check_receipt(path: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtif
 		}
 	}
 	// Old receipts and metadata changes require a full check against the original digest.
-	let (actual, stamp) = hash_file(&mut file, a.bytes)?;
+	let (actual, stamp) = hash_file_with_check(&mut file, a.bytes, check)?;
 	ensure!(
 		actual == expected,
 		"artifact integrity failure: SHA256 mismatch"
@@ -378,8 +401,17 @@ fn check_receipt(path: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtif
 }
 
 pub fn verified(root: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtifact> {
+	verified_with_check(root, a, force, || Ok(()))
+}
+
+pub fn verified_with_check(
+	root: &Path,
+	a: &Artifact,
+	force: bool,
+	check: impl Fn() -> Result<()>,
+) -> Result<VerifiedArtifact> {
 	let path = root.join("artifacts").join(format!("{}.artifact", a.id()));
-	check_receipt(&path, a, force)
+	check_receipt(&path, a, force, check)
 }
 
 pub struct VerifiedArtifact {

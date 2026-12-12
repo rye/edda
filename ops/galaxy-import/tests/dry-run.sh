@@ -52,13 +52,15 @@ case " $* " in
 	*' maintain '*)
 		[ -z "${FAIL_MAINTAIN:-}" ] || exit 2
 		if [ -n "${HOLD_MAINTAIN:-}" ]; then
-			trap 'exit 143' TERM
+			trap 'exit 130' TERM
+			printf 'ready\n' > "$RUN_ROOT/child-ready-$$"
 			while :; do sleep 1; done
 		fi
 		;;
 	*' import '*)
 		if [ -n "${HOLD_IMPORT:-}" ]; then
-			trap 'exit 143' TERM
+			trap 'exit 130' TERM
+			printf 'ready\n' > "$RUN_ROOT/child-ready-$$"
 			while :; do sleep 1; done
 		fi
 		printf '{"complete": true}\n' > "$RUN_ROOT/root/imports/fixture-scope.json"
@@ -308,13 +310,14 @@ mkdir "$RUN_ROOT/watchdog.log"
 HOLD_IMPORT=1 "$RUN_ROOT/bin/edda-galaxy-sync" import &
 importer=$!
 children=$importer
+await_file "$RUN_ROOT/child-ready-$importer"
 printf '%s\n' "$importer" > "$RUN_ROOT/import.pid"
 rm -f "$RUN_ROOT/probed"
 AVAILABLE=1 "$SCRIPTS/watchdog.sh"
 rc=0
 wait "$importer" || rc=$?
 children=
-[ "$rc" -eq 143 ]
+[ "$rc" -eq 130 ]
 [ ! -e "$RUN_ROOT/probed" ]
 rm "$RUN_ROOT/import.pid"
 rmdir "$RUN_ROOT/watchdog.log"
@@ -322,6 +325,8 @@ rmdir "$RUN_ROOT/watchdog.log"
 # A hung telemetry probe must not block the next disk-floor check.
 HOLD_IMPORT=1 "$RUN_ROOT/bin/edda-galaxy-sync" import &
 importer=$!
+children=$importer
+await_file "$RUN_ROOT/child-ready-$importer"
 printf '%s\n' "$importer" > "$RUN_ROOT/import.pid"
 rm -f "$RUN_ROOT/probed" "$RUN_ROOT/available"
 HANG_PROBE=1 PROBE_TIMEOUT_SECONDS=1 WATCHDOG_INTERVAL_SECONDS=1 "$SCRIPTS/watchdog.sh" &
@@ -338,7 +343,7 @@ kill "$guard" 2>/dev/null || :
 wait "$guard" 2>/dev/null || :
 children=
 rm -f "$RUN_ROOT/available" "$RUN_ROOT/import.pid"
-if [ "$rc" -ne 143 ]; then
+if [ "$rc" -ne 130 ]; then
 	echo "Hung probe blocked the disk floor (importer exit $rc)" >&2
 	exit 1
 fi
@@ -392,6 +397,7 @@ runner=$!
 children=$runner
 await_file "$RUN_ROOT/import.pid"
 IFS= read -r maintainer < "$RUN_ROOT/import.pid"
+await_file "$RUN_ROOT/child-ready-$maintainer"
 refuses 'already running' "$SCRIPTS/run-maintain.sh"
 refuses 'already running' "$SCRIPTS/start-remote-maintain.sh"
 refuses 'is running' "$SCRIPTS/deploy.sh"
@@ -404,6 +410,7 @@ rc=0
 wait "$runner" || rc=$?
 children=
 [ "$rc" -eq 143 ]
+grep -q 'maintain exit=130$' "$RUN_ROOT/run.log"
 if kill -0 "$maintainer" 2>/dev/null; then
 	echo "Maintenance process survived runner stop" >&2
 	exit 1
@@ -414,6 +421,8 @@ HOLD_MAINTAIN=1 WATCHDOG_INTERVAL_SECONDS=1 "$SCRIPTS/run-maintain.sh" &
 runner=$!
 children=$runner
 await_file "$RUN_ROOT/import.pid"
+IFS= read -r maintainer < "$RUN_ROOT/import.pid"
+await_file "$RUN_ROOT/child-ready-$maintainer"
 echo 1 > "$RUN_ROOT/available"
 wait "$runner"
 children=
@@ -421,6 +430,8 @@ children=
 grep -q 'STOP: free space below 2 KiB' "$RUN_ROOT/watchdog.log"
 rm "$RUN_ROOT/disk-floor.stop" "$RUN_ROOT/available"
 HOLD_MAINTAIN=1 "$SCRIPTS/start-remote-maintain.sh"
+IFS= read -r maintainer < "$RUN_ROOT/import.pid"
+await_file "$RUN_ROOT/child-ready-$maintainer"
 "$SCRIPTS/stop-maintain.sh"
 # Early failures keep retrying through the cap, and startup recovers when DB returns.
 : > "$RUN_ROOT/restart.count"

@@ -3,6 +3,7 @@ mod announcements;
 mod application;
 mod companion;
 mod construction;
+mod construction_haul;
 pub use construction::Query as ConstructionQuery;
 mod config;
 mod credentials;

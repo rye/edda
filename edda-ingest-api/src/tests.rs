@@ -2051,3 +2051,119 @@ async fn recent_events_route_requires_a_reader_and_uses_no_live_subscriber_slot(
 	drop(subscriptions);
 	assert!(hub.subscribe(vec![], 1).is_ok());
 }
+
+#[tokio::test]
+async fn construction_haul_reader_route_uses_captured_stock_without_changing_reports() {
+	use axum::{
+		body::{Body, to_bytes},
+		http::Request,
+	};
+	use edda_journal_protocol::CompanionSnapshot;
+	use sha2::{Digest, Sha256};
+	use tower::ServiceExt;
+
+	const READER: &str = "synthetic-reader-audience-token";
+	const COLLECTOR: &str = "synthetic-collector-audience-token";
+	const INTEREST: &str = "synthetic-interest-audience-token";
+	const HAUL: &str = "/v1/commander/construction/haul";
+
+	let temp = Temp::new();
+	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
+	store.ingest(batch(vec![
+		rec(1, r#"{"event":"Docked","MarketID":42,"StationName":"Depot"}"#),
+		rec(2, r#"{"event":"ColonisationConstructionDepot","MarketID":42,"timestamp":"2026-10-31T22:00:00Z","ResourcesRequired":[{"Name":"steel","RequiredAmount":20,"ProvidedAmount":5}]}"#),
+	])).unwrap();
+	let (_sender, shutdown) = tokio::sync::watch::channel(false);
+	let app = App {
+		store: Arc::new(Mutex::new(store)).into(),
+		read_slots: store_reads::slots(),
+		freshness: None,
+		credentials: Credentials::new(COLLECTOR, READER, Some(INTEREST), false).unwrap(),
+		commander_id: CommanderId::new("synthetic").unwrap(),
+		collector_id: Arc::new("collector".into()),
+		hub: Hub::new(2),
+		shutdown,
+	};
+	let router =
+		router(app.clone()).merge(crate::companion::router(temp.0.join("companion"), app).unwrap());
+	let get = |suffix: &str, token: &str| {
+		Request::get(format!("{HAUL}{suffix}"))
+			.header("authorization", format!("Bearer {token}"))
+			.body(Body::empty())
+			.unwrap()
+	};
+	for token in [COLLECTOR, INTEREST, "unrecognized"] {
+		let response = router
+			.clone()
+			.oneshot(get("?cargo_capacity=10", token))
+			.await
+			.unwrap();
+		assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+		assert_eq!(response.headers()["cache-control"], "no-store");
+	}
+	for query in [
+		"",
+		"?cargo_capacity=0",
+		"?cargo_capacity=4097",
+		"?cargo_capacity=1&max_market_age_seconds=59",
+		"?cargo_capacity=1&market_id=042",
+		"?cargo_capacity=1&market_id=42&station_name=Depot",
+	] {
+		let response = router.clone().oneshot(get(query, READER)).await.unwrap();
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+		assert_eq!(response.headers()["cache-control"], "no-store");
+	}
+
+	let timestamp: chrono::DateTime<chrono::Utc> = std::time::SystemTime::now().into();
+	let content = json!({
+		"MarketID":u64::MAX, "StationName":"Supply", "StarSystem":"Synthetic",
+		"timestamp":timestamp.to_rfc3339(),
+		"Items":[{"Name":"$STEEL_NAME;","Stock":12,"BuyPrice":1}]
+	})
+	.to_string();
+	let snapshot = CompanionSnapshot {
+		schema_version: 1,
+		collector_id: "collector".into(),
+		name: "Market.json".into(),
+		captured_at_unix: 1,
+		sha256: format!("{:x}", Sha256::digest(content.as_bytes())),
+		content,
+	};
+	let upload = Request::post("/v1/collector/files")
+		.header("authorization", format!("Bearer {COLLECTOR}"))
+		.header("content-type", "application/json")
+		.body(Body::from(serde_json::to_vec(&snapshot).unwrap()))
+		.unwrap();
+	assert_eq!(
+		router.clone().oneshot(upload).await.unwrap().status(),
+		StatusCode::OK
+	);
+
+	for query in [
+		"?cargo_capacity=10",
+		"?cargo_capacity=10&station_name=depot",
+		"?cargo_capacity=10&market_id=42",
+	] {
+		let response = router.clone().oneshot(get(query, READER)).await.unwrap();
+		assert_eq!(response.status(), StatusCode::OK);
+		assert_eq!(response.headers()["cache-control"], "no-store");
+		let body: Value =
+			serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+		assert_eq!(body["status"], "ok");
+		assert_eq!(body["site"]["market_id"], "42");
+		assert_eq!(body["site"]["latest_observation"]["sequence"], "2");
+		assert_eq!(body["market"]["market_id"], u64::MAX.to_string());
+		assert_eq!(body["market"]["snapshot_id"], snapshot.sha256);
+		assert_eq!(body["total_units"], 10);
+		assert_eq!(body["load"][0]["remaining"], 15);
+		assert_eq!(body["load"][0]["stock"], 12);
+	}
+	let response = router
+		.oneshot(get("?cargo_capacity=10&market_id=43", READER))
+		.await
+		.unwrap();
+	let body: Value =
+		serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+	assert_eq!(body["status"], "no_report");
+	assert_eq!(body["load"], json!([]));
+}

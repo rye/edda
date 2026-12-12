@@ -1,4 +1,5 @@
 //! Private immutable market observations, independent of the public catalog.
+use crate::construction_haul::{MarketEvidence, shortlist};
 use anyhow::{Context, Result, ensure};
 use edda_journal_protocol::{CompanionSnapshot, MAX_BATCH_BYTES};
 use serde::Deserialize;
@@ -80,6 +81,17 @@ pub(crate) fn load(path: &Path) -> Result<Value> {
 		"archived file grew beyond bound"
 	);
 	Ok(serde_json::from_slice(&bytes)?)
+}
+
+pub(crate) fn load_candidate(root: &Path, id: &str) -> Result<Value> {
+	ensure!(valid_id(id), "invalid snapshot id");
+	let mut value = load(&root.join(format!("{id}.json")))?;
+	let snapshot: CompanionSnapshot = serde_json::from_value(value["snapshot"].take())?;
+	ensure!(
+		snapshot.name == "Market.json" && snapshot.sha256 == id && snapshot.valid(),
+		"market snapshot identity mismatch"
+	);
+	Ok(serde_json::from_str(&snapshot.content)?)
 }
 
 impl History {
@@ -215,6 +227,16 @@ impl History {
 		)
 	}
 
+	pub(crate) fn haul_candidates(&self) -> (PathBuf, Vec<MarketEvidence>, bool) {
+		let observations = self
+			.entries
+			.values()
+			.filter_map(|value| MarketEvidence::deserialize(value).ok())
+			.collect();
+		let (markets, truncated) = shortlist(observations);
+		(self.root.clone(), markets, truncated)
+	}
+
 	pub fn read(&self, id: &str) -> Result<Option<Value>> {
 		ensure!(valid_id(id), "invalid snapshot id");
 		if !self.entries.contains_key(id) {
@@ -240,6 +262,32 @@ mod tests {
 		};
 		json!({"snapshot":snapshot,"received_at_unix":200})
 	}
+	#[test]
+	fn haul_candidates_drop_invalid_market_ids_before_ranking() {
+		let mut history = History {
+			root: PathBuf::new(),
+			entries: BTreeMap::new(),
+			bytes: 0,
+		};
+		for (id, snapshot) in [
+			("not-a-number", "invalid"),
+			("01", "leading-zero"),
+			("18446744073709551616", "overflow"),
+			("18446744073709551615", "valid"),
+		] {
+			history.entries.insert(
+				snapshot.into(),
+				json!({
+					"market_id": id, "snapshot_id": snapshot, "observed_at": "2026-10-31T22:00:00Z"
+				}),
+			);
+		}
+		let (_, markets, truncated) = history.haul_candidates();
+		assert!(!truncated);
+		assert_eq!(markets.len(), 1);
+		assert_eq!(markets[0].snapshot_id, "valid");
+	}
+
 	#[test]
 	fn stations_versions_deduplication_paging_and_restart_preserve_exact_observations() {
 		let root =

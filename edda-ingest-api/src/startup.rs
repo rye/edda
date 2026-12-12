@@ -26,7 +26,6 @@ pub async fn run() -> Result<()> {
 		ledger: args.galaxy_market_ledger,
 	})?;
 	let companion_root = args.data_dir.join("companion");
-	let companion_collector = args.collector_id.clone();
 	let tls = match (&args.tls_cert_file, &args.tls_key_file) {
 		(Some(cert), Some(key)) => Some(edda_http::TlsConfig::load(
 			cert,
@@ -113,14 +112,10 @@ pub async fn run() -> Result<()> {
 			maintenance_user: args.dashboard_maintenance_user,
 		},
 	)?;
-	let routes = router(app)
+	let routes = router(app.clone())
 		.merge(dashboard)
 		.merge(galaxy)
-		.merge(crate::companion::router(
-			companion_root,
-			credentials,
-			companion_collector,
-		)?);
+		.merge(crate::companion::router(companion_root, app)?);
 	http_boundary::serve(listener, routes, network_shutdown, tls).await?;
 	Ok(())
 }

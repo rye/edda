@@ -584,7 +584,10 @@ invocation's reader and exits nonzero after the processor releases the queue
 lock. The processor stops taking new batches on refusal. A write already in
 progress can finish. The first interrupt drains the receive queue while budget
 checks continue. A second interrupt or a 30-second drain deadline abandons the
-remaining backlog and logs its size once the processor can resume. The old running listener must be replaced by its owner to enable this.
+remaining backlog and logs its size once the processor can resume. If an in-flight
+call still prevents exit after the abort, use SIGTERM (for example, `kill PID`).
+Further Ctrl-C presses have no effect. The old running listener must be replaced
+by its owner to enable this.
 The filesystem walker checks its deadline between entries/batches and while
 waiting for the shared lock. A kernel filesystem call itself cannot be
 interrupted, so this is a cooperative deadline rather than a guaranteed process

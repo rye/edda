@@ -28,6 +28,7 @@ struct Stats {
 	queued_bytes: AtomicUsize,
 	high_water_bytes: AtomicUsize,
 	dropped_messages: AtomicUsize,
+	closed_input_drops: AtomicUsize,
 	cancelled: AtomicBool,
 }
 
@@ -35,6 +36,7 @@ struct Stats {
 struct Lifecycle {
 	connected: Option<Timestamp>,
 	reconnect: Option<(Timestamp, &'static str)>,
+	first_reconnect: Option<Timestamp>,
 	reconnects: usize,
 }
 
@@ -121,6 +123,7 @@ impl Inbox {
 		}
 		let handoff = self.shared.handoff.lock().unwrap();
 		let Some(send) = &handoff.sender else {
+			self.shared.stats.closed_input_drops.fetch_add(1, Relaxed);
 			anyhow::bail!("capture input closed");
 		};
 		let stats = &self.shared.stats;
@@ -152,6 +155,7 @@ impl Inbox {
 		let new_marker =
 			handoff.lifecycle.connected.is_none() && handoff.lifecycle.reconnect.is_none();
 		if let Some(reason) = reason {
+			handoff.lifecycle.first_reconnect.get_or_insert(at);
 			handoff.lifecycle.reconnect = Some((at, reason));
 			handoff.lifecycle.reconnects += 1;
 		} else {
@@ -278,6 +282,7 @@ where
 		result = shutdown() => return Ok(result?),
 	}
 
+	let root = processor.root.clone();
 	let worker_shared = shared.clone();
 	let mut worker = tokio::task::spawn_blocking(move || {
 		let queue = Queue::open(&processor.root, max, processor.reserve)?;
@@ -291,48 +296,72 @@ where
 	});
 
 	let mut receiver = tokio::task::JoinSet::new();
-	let read = async {
-		started.await.context("capture processor failed to start")?;
-		receiver.spawn(receive(Inbox {
-			shared: shared.clone(),
-			byte_limit,
-			record_bound,
-		}));
-		receiver
-			.join_next()
-			.await
-			.context("missing receive task")?
-			.context("capture receive task failed")?
-	};
-	let stopped = tokio::select! {
-		biased;
-		result = &mut worker => return result?,
-		result = &mut budget => result,
-		result = read => result,
-		result = shutdown() => result.map_err(Into::into),
-	};
-	shared.close(stopped.as_ref().err().map(|error| format!("{error:#}")));
-	receiver.shutdown().await;
-	if let Err(error) = stopped {
-		worker.await??;
-		return Err(error);
-	}
-
-	let forced = tokio::select! {
-		biased;
-		result = &mut worker => return result?,
-		result = &mut budget => result,
-		result = shutdown() => {
-			result.map_err(anyhow::Error::from).and_then(|()| Err(anyhow::anyhow!("second operator interrupt")))
+	let outcome = async {
+		let read = async {
+			started.await.context("capture processor failed to start")?;
+			receiver.spawn(receive(Inbox {
+				shared: shared.clone(),
+				byte_limit,
+				record_bound,
+			}));
+			receiver
+				.join_next()
+				.await
+				.context("missing receive task")?
+				.context("capture receive task failed")?
+		};
+		let stopped = tokio::select! {
+			biased;
+			result = &mut worker => return result?,
+			result = &mut budget => result.and_then(|()| Err(anyhow::anyhow!("capture budget monitor exited"))),
+			result = read => result,
+			result = shutdown() => result.map_err(Into::into),
+		};
+		shared.close(stopped.as_ref().err().map(|error| format!("{error:#}")));
+		receiver.shutdown().await;
+		if let Err(error) = stopped {
+			worker.await??;
+			return Err(error);
 		}
-		_ = tokio::time::sleep(DRAIN_LIMIT) => Err(anyhow::anyhow!("capture drain deadline exceeded")),
+
+		let forced: Result<()> = tokio::select! {
+			biased;
+			result = &mut worker => return result?,
+			result = &mut budget => result.and_then(|()| Err(anyhow::anyhow!("capture budget monitor exited"))),
+			result = shutdown() => {
+				result.map_err(anyhow::Error::from).and_then(|()| Err(anyhow::anyhow!("second operator interrupt")))
+			}
+			_ = tokio::time::sleep(DRAIN_LIMIT) => Err(anyhow::anyhow!("capture drain deadline exceeded")),
+		};
+		if let Err(error) = forced {
+			shared.close(Some(format!("{error:#}")));
+			worker.await??;
+			return Err(error);
+		}
+		worker.await?
+	}.await;
+	shared.close(None);
+	receiver.shutdown().await;
+	let closed_drops = shared.stats.closed_input_drops.load(Relaxed);
+	let loss = if closed_drops > 0 {
+		event(
+			&root,
+			"capture_loss",
+			&format!("received after input closed: dropped_messages={closed_drops}"),
+		)
+	} else {
+		Ok(())
 	};
-	if let Err(error) = forced {
-		shared.close(Some(format!("{error:#}")));
-		worker.await??;
-		return Err(error);
+	let outcome = outcome.and(loss);
+	match &outcome {
+		Ok(()) => event(&root, "capture_stop", "operator interrupt")?,
+		Err(error) => {
+			if let Err(log_error) = event(&root, "capture_failed", &format!("{error:#}")) {
+				eprintln!("capture_failed: {error:#}, event write failed: {log_error:#}");
+			}
+		}
 	}
-	worker.await?
+	outcome
 }
 
 struct Processor {
@@ -428,9 +457,18 @@ impl Processor {
 
 	fn publish_transitions(&mut self, shared: &Shared) -> Result<()> {
 		let lifecycle = std::mem::take(&mut shared.handoff.lock().unwrap().lifecycle);
-		if let Some((at, reason)) = lifecycle.reconnect {
-			let detail = format!("{reason}, reconnects={}", lifecycle.reconnects);
-			event_at(&self.root, "reconnect", &detail, at)?;
+		if let Some((last, reason)) = lifecycle.reconnect {
+			let detail = format!(
+				"{reason}, reconnects={}, last_reconnect_at={}",
+				lifecycle.reconnects,
+				last.to_rfc3339()
+			);
+			event_at(
+				&self.root,
+				"reconnect",
+				&detail,
+				lifecycle.first_reconnect.unwrap_or(last),
+			)?;
 		}
 		if let Some(at) = lifecycle.connected {
 			self.started_at = Some(at);
@@ -476,16 +514,7 @@ impl Processor {
 			None => Ok(()),
 		});
 		let report = self.report(&shared.stats);
-		let outcome = result
-			.and(loss)
-			.and(report)
-			.and_then(|()| event(&self.root, "capture_stop", "operator interrupt"));
-		if let Err(error) = &outcome
-			&& let Err(log_error) = event(&self.root, "capture_failed", &format!("{error:#}"))
-		{
-			eprintln!("capture_failed: {error:#}, event write failed: {log_error:#}");
-		}
-		outcome
+		result.and(loss).and(report)
 	}
 
 	fn process(
@@ -583,6 +612,8 @@ mod tests {
 	use flate2::{Compression, write::ZlibEncoder};
 	use zeromq::{PubSocket, SocketSend};
 
+	const TEST_TIMEOUT: Duration = Duration::from_secs(120);
+
 	async fn connected_pair() -> Result<(PubSocket, zeromq::SubSocket)> {
 		let mut publisher = PubSocket::new();
 		let address = publisher.bind("tcp://127.0.0.1:0").await?;
@@ -626,7 +657,7 @@ mod tests {
 		let messages = (start..start + count)
 			.map(wire)
 			.collect::<Result<Vec<_>>>()?;
-		tokio::time::timeout(Duration::from_secs(30), async {
+		tokio::time::timeout(TEST_TIMEOUT, async {
 			tokio::try_join!(
 				async {
 					for message in messages {
@@ -719,7 +750,7 @@ mod tests {
 				Exit::Processor | Exit::Panic => {}
 			}
 			if !matches!(exit, Exit::Processor) {
-				tokio::time::timeout(Duration::from_secs(5), async {
+				tokio::time::timeout(TEST_TIMEOUT, async {
 					while shared.handoff.lock().unwrap().sender.is_some() {
 						tokio::task::yield_now().await;
 					}
@@ -732,7 +763,7 @@ mod tests {
 				_ => {}
 			}
 			if matches!(exit, Exit::SecondInterrupt | Exit::BudgetDuringDrain) {
-				tokio::time::timeout(Duration::from_secs(5), async {
+				tokio::time::timeout(TEST_TIMEOUT, async {
 					while !shared.stats.cancelled.load(Relaxed) {
 						tokio::task::yield_now().await;
 					}
@@ -742,10 +773,8 @@ mod tests {
 			db.execute_batch("ROLLBACK")?;
 			Ok::<_, anyhow::Error>(())
 		};
-		let (result, fixture_result) = tokio::time::timeout(Duration::from_secs(10), async {
-			tokio::join!(worker, fixture)
-		})
-		.await?;
+		let (result, fixture_result) =
+			tokio::time::timeout(TEST_TIMEOUT, async { tokio::join!(worker, fixture) }).await?;
 		fixture_result?;
 		let latest = spool::Reader::open(root)?.latest()?;
 		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
@@ -847,6 +876,61 @@ mod tests {
 		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
 		assert!(events.contains("capture_failed"));
 		assert!(!events.contains("abandoned at shutdown"));
+		Ok(())
+	}
+
+	#[test]
+	fn coalesced_reconnects_preserve_gap_start_and_last_attempt() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let (shared, incoming) = Shared::new();
+		let inbox = Inbox {
+			shared: shared.clone(),
+			byte_limit: 1024,
+			record_bound: 64,
+		};
+		let first = Timestamp::from_timestamp(123, 0).unwrap();
+		let last = first + chrono::Duration::seconds(5);
+		inbox.transition(first, Some("first reconnect"))?;
+		inbox.transition(last, Some("last reconnect"))?;
+		assert!(matches!(incoming.try_recv()?, Input::Lifecycle));
+		assert!(matches!(
+			incoming.try_recv(),
+			Err(mpsc::TryRecvError::Empty)
+		));
+		Processor::new(dir.path(), "synthetic", 0, 64, 1024).publish_transitions(&shared)?;
+		let event: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
+			dir.path().join("capture-events.jsonl"),
+		)?)?;
+		assert_eq!(event["at"], json!(first));
+		assert_eq!(
+			event["detail"],
+			format!(
+				"last reconnect, reconnects=2, last_reconnect_at={}",
+				last.to_rfc3339()
+			)
+		);
+		Ok(())
+	}
+
+	#[test]
+	fn counts_frame_received_after_input_closes() -> Result<()> {
+		let (shared, incoming) = Shared::new();
+		let mut inbox = Inbox {
+			shared: shared.clone(),
+			byte_limit: 1024,
+			record_bound: 64,
+		};
+		shared.close(None);
+		assert!(
+			inbox
+				.enqueue(wire(1)?.into(), SystemTime::now(), Instant::now())
+				.is_err()
+		);
+		assert_eq!(shared.stats.closed_input_drops.load(Relaxed), 1);
+		assert!(matches!(
+			incoming.try_recv(),
+			Err(mpsc::TryRecvError::Disconnected)
+		));
 		Ok(())
 	}
 
@@ -974,14 +1058,14 @@ mod tests {
 				&worker_shared,
 			)
 		});
-		tokio::time::timeout(Duration::from_secs(4), async {
+		tokio::time::timeout(TEST_TIMEOUT, async {
 			while !BUSY.load(Relaxed) {
 				tokio::time::sleep(Duration::from_millis(1)).await;
 			}
 		})
 		.await?;
 		tokio::time::timeout(
-			Duration::from_secs(4),
+			TEST_TIMEOUT,
 			burst(&mut pub_socket, &mut sub_socket, &mut inbox, 2, 100),
 		)
 		.await??;

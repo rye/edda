@@ -170,12 +170,12 @@ fn parsed_chunks_are_checkpointed_only_after_commit_and_flush() -> Result<()> {
 }
 
 #[test]
-fn galaxy_wide_parser_admits_unlocated_and_distant_systems() -> Result<()> {
+fn galaxy_wide_parser_admits_distant_systems_and_defers_unlocated_ones() -> Result<()> {
 	let dir = tempfile::tempdir()?;
 	let source = dir.path().join("source.json");
 	fs::write(
 		&source,
-		br#"[{"id64":1},{"id64":2,"coords":{"x":50000,"y":0,"z":0}}]"#,
+		br#"[{"id64":1,"name":"Unlocated"},{"id64":2,"name":"Distant","coords":{"x":50000,"y":0,"z":0}}]"#,
 	)?;
 	let stop = AtomicBool::new(false);
 	let guard = ResourceGuard {
@@ -197,14 +197,15 @@ fn galaxy_wide_parser_admits_unlocated_and_distant_systems() -> Result<()> {
 	}
 	.parse(Progress::default(), send)?;
 	let batch = recv.try_recv()?;
-	assert_eq!(batch.values.len(), 2);
+	assert_eq!(batch.values.len(), 1);
+	assert_eq!(batch.values[0]["id64"], 2);
 	assert_eq!(
 		(
 			batch.progress.selected,
 			batch.progress.outside,
 			batch.progress.deferred
 		),
-		(2, 0, 0)
+		(1, 0, 1)
 	);
 	Ok(())
 }

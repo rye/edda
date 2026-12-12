@@ -15,6 +15,17 @@ description = "Run routine verification without PostgreSQL"
 depends = ["fmt"]
 run = "python3 scripts/verify.py fast"
 
+[tasks.ui]
+description = "Check the Bun dashboard"
+dir = "{{config_root}}/apps/edda-ui"
+run = """
+set -e
+test "$(bun --version)" = 1.4.5
+bun install --frozen-lockfile
+bun run typecheck
+bun test
+"""
+
 [tasks.postgres-smoke]
 description = "Run the catalog CLI smoke test in a disposable PostgreSQL cluster"
 run = """
@@ -23,11 +34,3 @@ cargo run --locked --offline -p edda-test-support --example verify-postgres -- \
 	--ignored --exact actual_cli_sample_retry_failures_and_readonly_public_workflow
 """
 
-[tasks.ui]
-description = "Install locked Bun UI dependencies and run type checks and fast tests"
-dir = "apps/edda-ui"
-run = [
-	"bun install --frozen-lockfile",
-	"bun run typecheck",
-	"bun test",
-]

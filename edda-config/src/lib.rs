@@ -420,6 +420,28 @@ mod tests {
 	}
 
 	#[test]
+	fn shared_ui_settings_are_ignored_by_ingest_api() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		std::fs::write(
+			root.join("edda.toml"),
+			"[edda-ingest-api]\nserver='ingest'\ntoken_file='ingest.token'\n\
+			[edda-ui]\nupstream='http://127.0.0.1:8733'\ndashboard_dir='assets'\n",
+		)
+		.unwrap();
+		let parsed = parse_settings::<Settings>(
+			"edda-ingest-api",
+			root,
+			["edda-ingest-api"].into_iter().map(Into::into),
+			None,
+			|_| None,
+		)
+		.unwrap();
+		assert_eq!(parsed.server, "ingest");
+		assert_eq!(parsed.token_file, root.join("ingest.token"));
+	}
+
+	#[test]
 	fn config_selection_prefers_cli_then_environment_then_shared_then_legacy() {
 		let directory = tempfile::tempdir().unwrap();
 		let root = directory.path();

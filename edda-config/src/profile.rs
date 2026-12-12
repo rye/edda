@@ -81,6 +81,7 @@ pub(super) const APPLICATIONS: &[&str] = &[
 	"edda-events-client",
 	"edda-collector",
 	"edda-catalog-cli",
+	"edda-ui",
 ];
 
 pub(super) struct Profile {

@@ -56,6 +56,25 @@ jobs:
           command -v cargo-nextest
           cargo nextest --version
 
+      - name: Install pinned Bun for this job
+        run: |
+          root=$(mktemp -d "$RUNNER_TEMP/bun.XXXXXXXX")
+          archive=bun-darwin-aarch64.zip
+          curl --fail --silent --show-error --location --proto '=https' \
+            "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/$archive" -o "$root/$archive"
+          cd "$root"
+          echo "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10  $archive" | shasum -a 256 -c -
+          unzip -q "$archive"
+          echo "$root/bun-darwin-aarch64" >> "$GITHUB_PATH"
+
+      - name: Check Bun dashboard
+        working-directory: apps/edda-ui
+        run: |
+          test "$(bun --version)" = 1.4.5
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun test
+
       - name: Fetch locked dependencies
         run: cargo fetch --locked
 

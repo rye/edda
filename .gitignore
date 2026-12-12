@@ -5,3 +5,5 @@ __pycache__/
 config.toml
 /.env
 /edda.toml
+/apps/edda-ui/node_modules/
+/apps/edda-ui/dist/

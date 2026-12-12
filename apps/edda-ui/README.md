@@ -1,0 +1,132 @@
+# Edda UI spike
+
+Bun serves the legacy dashboard directly from the Rust API's frontend source
+directory. Reload the page after changing its assets. The default route is
+`/dashboard`. The experimental React dashboard is at `/next`, with TanStack
+Router for client routes and TanStack Query for the two galaxy feeds.
+
+## Install and verify
+
+Use **Bun 1.4.5**, pinned in `package.json` and CI. Install dependencies once.
+Startup builds the browser bundle in memory and works offline after installation.
+
+```sh
+cd apps/edda-ui
+bun --version
+bun install --frozen-lockfile
+bun run typecheck
+bun test
+```
+
+The opt-in parity test builds the Rust API into the checkout's `target`
+directory, runs PostgreSQL and both APIs against synthetic data on ephemeral
+loopback ports, and cleans up afterward. Put `initdb`, `postgres`, and `psql` on
+`PATH` or set `EDDA_UI_PG_BIN` to their directory. Run the test as an ordinary
+user.
+
+```sh
+EDDA_UI_PARITY=1 bun test test/parity.test.ts
+```
+
+CI installs the pinned macOS ARM64 Bun release after checking its archive
+against the release's published SHA-256. It runs type checking and the fast
+tests. The isolated PostgreSQL parity test is local and opt-in.
+
+## Shared configuration
+
+`--config PATH` (or `--config=PATH`) takes precedence over `EDDA_CONFIG`, then
+the nearest `edda.toml` found by walking up from the working directory.
+`--no-config` disables environment and discovery and conflicts with `--config`.
+This app reads shared tables only. With no UI table, it uses the defaults below.
+Other Rust apps recognize the UI table and ignore its contents.
+
+```toml
+[edda-ui]
+bind = "127.0.0.1:8740"
+upstream = "http://127.0.0.1:8733"
+# dashboard_dir = "edda-ingest-api/src/dashboard"
+# reader_token_file = "path/to/reader.token"
+dashboard_trusted_devices = false
+# dashboard_database = "example_dashboard_db"
+# dashboard_maintenance_user = "example_dashboard_operator"
+# dashboard_database_host = "127.0.0.1"
+# dashboard_database_port = 5432
+```
+
+| Key | Default and behavior |
+| --- | --- |
+| `bind` | `127.0.0.1:8740`. Use an IPv4 or bracketed IPv6 address and port. |
+| `upstream` | `[reader].server`. Use an HTTP(S) origin. Non-loopback HTTP requires `[reader].allow_insecure_http = true`. Without an upstream, proxy routes return 502. |
+| `dashboard_dir` | The Rust dashboard source directory in the checkout. |
+| `reader_token_file` | `[reader].token_file`. Use the same current reader credential as the Rust API in token mode. Without it, native token-authenticated reads return 401. |
+| `dashboard_trusted_devices` | `false`. Enable only on a trusted network with trusted mode also enabled on the Rust upstream. |
+| `dashboard_database` | Database name from the selected database group. |
+| `dashboard_maintenance_user` | Existing PostgreSQL login in that group. |
+| `dashboard_database_host` | `PGHOSTADDR`, `PGHOST`, a standard local socket directory with a matching socket, or `localhost`. |
+| `dashboard_database_port` | `PGPORT` or 5432. |
+
+Relative file and directory values resolve from the TOML file's directory.
+CLI flags use hyphens, for example `--reader-token-file`, and take precedence
+over TOML values. CLI paths resolve from the working directory. Use
+`--dashboard-trusted-devices` or `--dashboard-trusted-devices=false` to
+override the trusted mode setting.
+
+When the UI supplies none of the four database keys, the entire database
+group comes from `[edda-ingest-api]`. Supplying any key on the UI side selects
+the UI group and requires its own database and login. If both groups are
+empty, native feeds report `not_configured`. PostgreSQL passwords come from
+`PGPASSFILE` or `~/.pgpass` with owner-only permissions, usually mode 0600.
+The pool identifies itself as `edda-ui-dashboard`.
+
+## Auth and route ownership
+
+In token mode, the clients use the reader token entered by the operator.
+Both clients can opt in to remembering it on the device. Bun verifies the
+current bearer token on native feeds. Use one Authorization header. Commas
+are refused on native token auth because Bun can combine repeated headers
+into a single comma-separated value. Restart the UI to reload its token file.
+The Rust API still handles its own authentication and rotation on proxied routes.
+
+For trusted devices, enable the setting on **both** servers. Bun checks
+`Sec-Fetch-Site` and the incoming Origin against Host, then rewrites an
+accepted dashboard Origin to match the upstream Host. Dashboard WebSockets
+also require a matching Origin in token mode. Bun passes an explicit
+Authorization header through and never adds one. With no Authorization
+header, Rust supplies its own process-local credential on trusted dashboard
+routes. Keep the Rust listener on loopback or behind the same trusted network
+boundary. For access beyond loopback, put TLS in front of the UI when carrying
+reader credentials.
+
+Bun serves the legacy shell, assets and session endpoint, the `/next` shell and
+bundle, and two native Postgres feeds under `/v1/dashboard/galaxy/`:
+`write-timing` and `coverage`. The native reads share the Rust SQL and preserve
+the original JSON numeric tokens on the wire. Bun streams other `/v1/*` and
+`/health` routes to Rust, including SSE and both dashboard WebSocket streams.
+The `imports` route stays with Rust because it can fall back to a local scan.
+Maintenance and private write routes also stay with Rust.
+
+## Switch over and back
+
+1. Leave the running Rust API on its current port, for example 8733.
+   Point `[edda-ui].upstream` (or `[reader].server`) to that API. Match trusted
+   mode on both servers, or configure their common reader credential.
+2. From the repo root, run
+   `bun --cwd apps/edda-ui run start --bind 127.0.0.1:8740`. Open
+   `http://127.0.0.1:8740/dashboard`, then check the feeds and streams before
+   directing dashboard users to the new port.
+3. To keep the old public dashboard address, during a planned restart move
+   the Rust API to a different bind address first. Point Bun's explicit
+   `upstream` to the new Rust address and bind Bun to the old dashboard port.
+   Update callers that need a direct Rust connection as appropriate.
+4. To switch back, send browsers directly to the Rust dashboard and stop Bun.
+   If you swapped ports, stop Bun first, then restore the Rust listener and
+   any changed caller addresses.
+
+The React view covers the two native feeds. The legacy view provides the
+other dashboard screens. A rejected upstream WebSocket handshake surfaces as
+a generic 502 at the bridge. The spike has no separate TLS listener or reader
+credential overlap file.
+
+Bun normalizes dot segments before route dispatch. The static allowlist and
+filesystem checks apply to the resulting path, so normalization can resolve to
+a public asset but cannot read files outside the allowed directories and types.

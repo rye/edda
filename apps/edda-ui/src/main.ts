@@ -1,0 +1,17 @@
+import { loadConfig } from "./config";
+import { start } from "./server";
+
+try {
+	const config = await loadConfig(Bun.argv.slice(2));
+	try {
+		const { server, close } = await start(config);
+		console.log(`Edda UI listening on ${server.url.origin}`);
+		for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void close());
+	} catch {
+		console.error("cannot start Edda UI");
+		process.exitCode = 1;
+	}
+} catch (error) {
+	console.error(error instanceof Error ? error.message : "invalid Edda UI configuration");
+	process.exitCode = 1;
+}

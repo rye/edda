@@ -1,0 +1,140 @@
+import { SQL } from "bun";
+import { existsSync } from "node:fs";
+import { open } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { dashboardSource, portNumber, type DatabaseConfig } from "./config";
+
+export function findPassword(source: string, target: readonly string[]): string | undefined {
+	for (const line of source.split(/\r?\n/)) {
+		if (!line || line.startsWith("#")) continue;
+		// Split on unescaped colons, preserving empty fields and escaped wildcards.
+		const raw = [""];
+		for (let i = 0; i < line.length; i++) {
+			const char = line[i];
+			if (char === "\\" && i + 1 < line.length) raw[raw.length - 1] += char + line[++i];
+			else if (char === ":") raw.push("");
+			else raw[raw.length - 1] += char;
+		}
+		const unescape = (field: string) => field.replace(/\\(.)/g, "$1");
+		if (raw.length === 5 && target.every((value, i) => raw[i] === "*" || unescape(raw[i]) === value)) {
+			return unescape(raw[4]);
+		}
+	}
+}
+
+export async function pgpass(path: string, target: readonly string[]) {
+	try {
+		const file = await open(path);
+		try {
+			const stat = await file.stat();
+			if (stat.isFile() && (stat.mode & 0o077) === 0) return findPassword(await file.readFile("utf8"), target);
+		} finally {
+			await file.close();
+		}
+	} catch {
+		// An absent or unreadable passfile supplies no password.
+	}
+}
+
+export function databaseAddress(config: DatabaseConfig, env = process.env) {
+	let port = config.port ?? 5432;
+	if (config.port === undefined && env.PGPORT !== undefined) {
+		try { port = portNumber(env.PGPORT); } catch { /* SQLx uses its default on invalid PGPORT. */ }
+	}
+	const host = config.host ?? (env.PGHOSTADDR || env.PGHOST ||
+		["/var/run/postgresql", "/private/tmp", "/tmp"].find(dir => existsSync(join(dir, `.s.PGSQL.${port}`))) || "localhost");
+	return { host, port };
+}
+
+function tlsMode(mode: string | undefined): "disable" | "allow" | "prefer" | "require" | "verify-ca" | "verify-full" {
+	switch (mode) {
+		case "disable":
+		case "allow":
+		case "require":
+		case "verify-ca":
+		case "verify-full":
+			return mode;
+		default:
+			return "prefer";
+	}
+}
+
+async function connect(config: DatabaseConfig) {
+	const { host, port } = databaseAddress(config);
+	const socket = host.startsWith("/");
+	const passfile = process.env.PGPASSFILE ?? join(homedir(), ".pgpass");
+	const password = await pgpass(passfile, [host, String(port), config.name, config.user])
+		?? (socket ? await pgpass(passfile, ["localhost", String(port), config.name, config.user]) : undefined);
+	// An explicit URL and password callback prevent Bun from taking credentials
+	// from DATABASE_URL or PGPASSWORD.
+	return new SQL({
+		url: "postgres://localhost/",
+		connection: { application_name: "edda-ui-dashboard", search_path: "pg_catalog,pg_temp", lock_timeout: 1000 },
+		hostname: socket ? "localhost" : host,
+		path: socket ? host : undefined,
+		port,
+		database: config.name,
+		username: config.user,
+		password: () => password ?? "",
+		tls: tlsMode(process.env.PGSSLMODE),
+		max: 2,
+		connectionTimeout: 3,
+	});
+}
+
+const feeds = {
+	"/v1/dashboard/galaxy/write-timing": { file: "write_timing.sql", table: "edda_galaxy.write_timing", key: "phases" },
+	"/v1/dashboard/galaxy/coverage": { file: "snapshots.sql", table: "edda_galaxy.coverage_snapshot", key: "snapshots" },
+} as const;
+const now = () => Math.floor(Date.now() / 1000);
+
+export async function galaxy(database?: DatabaseConfig) {
+	const pool = database && await connect(database);
+	const native = new Map<string, () => Promise<string>>();
+	for (const [path, feed] of Object.entries(feeds)) {
+		const sql = (await Bun.file(join(dashboardSource, "galaxy", feed.file)).text()).trim();
+		// Cast at the wire boundary so Bun never decodes JSONB numbers as doubles.
+		const query = `SELECT snapshot.payload::text AS payload FROM (${sql}) AS snapshot(payload)`;
+		let busy = false;
+		let cache: { expires: number; body: string } | undefined;
+		native.set(path, async () => {
+			if (!pool) return '{"status":"not_configured"}';
+			if (busy) return '{"status":"busy"}';
+			if (cache && cache.expires > performance.now()) return cache.body;
+			busy = true;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			let activeQuery: { cancel(): unknown } | undefined;
+			let expired = false;
+			const read = pool.begin(async tx => {
+				await tx`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`;
+				await tx`SET LOCAL statement_timeout = '5s'`;
+				const sampledAt = now();
+				const [{ exists }] = await tx`SELECT to_regclass(${feed.table}) IS NOT NULL AS exists`;
+				if (expired) throw new Error("snapshot expired");
+				if (!exists) return `{"status":"migration_required","sampled_at_unix":${sampledAt}}`;
+				const pending = tx.unsafe(query);
+				activeQuery = pending;
+				const [{ payload }] = await pending;
+				return `{"status":"available","${feed.key}":${payload},"sampled_at_unix":${sampledAt}}`;
+			});
+			try {
+				const body = await Promise.race([read, new Promise<never>((_, reject) => {
+					timer = setTimeout(() => {
+						expired = true;
+						reject(new Error("snapshot expired"));
+						activeQuery?.cancel();
+					}, 8000);
+				})]);
+				cache = { expires: performance.now() + 20_000, body };
+			} catch {
+				cache = { expires: performance.now() + 20_000, body: `{"status":"unavailable","sampled_at_unix":${now()}}` };
+			} finally {
+				clearTimeout(timer);
+				busy = false;
+			}
+			return cache.body;
+		});
+	}
+	return { native, close: () => pool?.close() };
+}

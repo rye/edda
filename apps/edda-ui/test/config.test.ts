@@ -1,0 +1,103 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtemp, mkdir, rm, writeFile, chmod } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { dashboardSource, loadConfig } from "../src/config";
+import { databaseAddress, pgpass } from "../src/galaxy";
+
+let root: string;
+let child: string;
+beforeEach(async () => {
+	root = await mkdtemp(join(tmpdir(), "edda-ui-config-"));
+	child = join(root, "child", "work");
+	await mkdir(child, { recursive: true });
+});
+afterEach(() => rm(root, { recursive: true, force: true }));
+
+test("selects nearest shared file, environment, explicit file, then CLI settings", async () => {
+	await writeFile(join(root, "edda.toml"), '[edda-ui]\nbind="127.0.0.1:1001"');
+	await writeFile(join(root, "child", "edda.toml"), '[edda-ui]\nbind="127.0.0.1:1002"');
+	await writeFile(join(root, "env.toml"), '[edda-ui]\nbind="127.0.0.1:1003"');
+	await writeFile(join(root, "cli.toml"), '[edda-ui]\nbind="127.0.0.1:1004"');
+	const env = { EDDA_CONFIG: "../../env.toml" };
+	expect((await loadConfig([], child, {})).port).toBe(1002);
+	expect((await loadConfig([], child, env)).port).toBe(1003);
+	expect((await loadConfig(["--config=../../cli.toml"], child, env)).port).toBe(1004);
+	expect((await loadConfig(["--config", "../../cli.toml", "--bind", "127.0.0.1:1005"], child, env)).port).toBe(1005);
+});
+
+test("--no-config suppresses environment and discovery; legacy files are ignored", async () => {
+	await writeFile(join(root, "edda.toml"), "invalid");
+	await writeFile(join(child, "config.toml"), 'bind="127.0.0.1:1001"');
+	const env = { EDDA_CONFIG: "missing.toml" };
+	expect((await loadConfig(["--no-config"], child, env)).dashboardDir).toBe(dashboardSource);
+	await expect(loadConfig([], child, env)).rejects.toThrow("cannot read shared configuration");
+	await expect(loadConfig(["--config=x", "--no-config"], child, env)).rejects.toThrow("conflicts");
+	await rm(join(root, "edda.toml"));
+	expect((await loadConfig([], child, {})).port).toBe(8740);
+});
+
+test("resolves file paths relative to the config and CLI paths relative to cwd", async () => {
+	await writeFile(join(root, "edda.toml"), `[reader]
+server="http://localhost:8741"
+token_file="reader.token"
+[edda-ui]
+dashboard_dir="assets"
+`);
+	const config = await loadConfig([], child, {});
+	expect(config.readerTokenFile).toBe(join(root, "reader.token"));
+	expect(config.dashboardDir).toBe(join(root, "assets"));
+	expect(config.upstream?.origin).toBe("http://localhost:8741");
+	expect((await loadConfig(["--reader-token-file", "cli.token"], child, {})).readerTokenFile).toBe(join(child, "cli.token"));
+});
+
+test("validates known keys, UTF-8, file size, and upstream policy with redacted errors", async () => {
+	const file = join(root, "edda.toml");
+	for (const [source, message] of [
+		['[edda-ui]\nunknown="synthetic-private-value"', "unknown edda-ui configuration key"],
+		['[edda-ui]\ndashboard_trusted_devices="true"', "invalid dashboard_trusted_devices"],
+		['[edda-ui]\nupstream="http://example.test"', "upstream requires HTTPS"],
+		['[edda-ui]\nupstream="https://synthetic-private-value@example.test"', "upstream must be an HTTP origin"],
+		['[edda-ui]\nupstream="synthetic-private-value', "invalid shared configuration"],
+		[Buffer.from([0xff]), "must be UTF-8"],
+		[" ".repeat(65537), "exceeds 64 KiB"],
+	] as const) {
+		await writeFile(file, source);
+		await expect(loadConfig([], child, {})).rejects.toThrow(message);
+	}
+	await writeFile(file, '[reader]\nserver="http://example.test"\nallow_insecure_http=true');
+	expect((await loadConfig([], child, {})).upstream?.origin).toBe("http://example.test");
+});
+
+test("inherits the entire ingest database group or uses the entire UI group", async () => {
+	const file = join(root, "edda.toml");
+	const ingest = `[edda-ingest-api]
+dashboard_database="observations"
+dashboard_maintenance_user="observer"
+dashboard_database_host="::1"
+dashboard_database_port=5442
+`;
+	await writeFile(file, ingest);
+	expect((await loadConfig([], child, {})).database).toEqual({ name: "observations", user: "observer", host: "::1", port: 5442 });
+	await expect(loadConfig(["--dashboard-database-port=5443"], child, {})).rejects.toThrow("must be configured together");
+	await writeFile(file, ingest + '[edda-ui]\ndashboard_database="ui"\ndashboard_maintenance_user="ui_reader"');
+	expect((await loadConfig(["--dashboard-database-port=5443"], child, {})).database)
+		.toEqual({ name: "ui", user: "ui_reader", host: undefined, port: 5443 });
+	expect(databaseAddress({ name: "ui", user: "ui_reader" }, { PGHOST: "/tmp/example", PGPORT: "5444" }))
+		.toEqual({ host: "/tmp/example", port: 5444 });
+});
+
+test("pgpass uses first match, wildcards and escapes, and ignores permissive files", async () => {
+	const file = join(root, "pgpass");
+	const target = ["::1", "5442", "*", "observer"];
+	await writeFile(file, String.raw`# comment
+ignored:5442:*:observer:other
+\:\:1:5442:\*:observer:pass\:word\\here
+*:5442:*:*:fallback
+`, { mode: 0o600 });
+	expect(await pgpass(file, target)).toBe("pass:word\\here");
+	expect(await pgpass(file, ["localhost", "5442", "synthetic", "observer"])).toBe("fallback");
+	expect(await pgpass(file, ["localhost", "5443", "synthetic", "observer"])).toBeUndefined();
+	await chmod(file, 0o640);
+	expect(await pgpass(file, target)).toBeUndefined();
+});

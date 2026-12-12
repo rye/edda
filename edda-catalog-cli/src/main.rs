@@ -16,6 +16,18 @@ use std::{
 };
 
 const MAX_CONTEXT_BYTES: usize = 1024 * 1024;
+const CONNECTION: edda_config::Bindings<'static> = edda_config::Bindings {
+	root: &[edda_config::MANAGEMENT_DATABASE],
+	subcommand: Some(edda_config::SubcommandBindings {
+		name: "search",
+		bindings: &[
+			edda_config::READER_SERVER.with_flag("commander-server"),
+			edda_config::READER_TOKEN,
+			edda_config::READER_HTTP,
+		],
+		opt_out_flag: "center-file",
+	}),
+};
 
 #[derive(Parser)]
 #[command(about = "Edda sample PostgreSQL migrations, loading and read-only material search")]
@@ -283,8 +295,8 @@ async fn fetch_center(
 	let v: Value = serde_json::from_slice(&bytes).context("invalid commander context JSON")?;
 	commander_center_value(&v, now())
 }
-fn database_name<'a>(explicit: Option<&'a str>, configured: Option<&'a str>) -> Result<&'a str> {
-	let name = explicit.or(configured).unwrap_or("edda-dev");
+fn database_name(configured: Option<&str>) -> Result<&str> {
+	let name = configured.unwrap_or("edda-dev");
 	ensure!(
 		!name.trim().is_empty() && !["postgres", "template0", "template1"].contains(&name),
 		"use a dedicated Edda database"
@@ -304,14 +316,23 @@ fn connect_options(database: &str) -> Result<PgConnectOptions> {
 }
 
 fn main() -> Result<()> {
-	let args = Args::parse();
+	let argv: Vec<_> = std::env::args_os().collect();
 	let env_file = std::path::Path::new(".env");
-	if env_file.try_exists()? {
+	if !edda_config::help_requested(&argv) && env_file.try_exists()? {
 		// Load before starting Tokio. Keep values out of dotenv parse errors.
 		dotenvy::from_path(env_file).map_err(|_| anyhow::anyhow!("could not load .env"))?;
 	}
-	let configured = std::env::var("PGDATABASE").ok();
-	let database = database_name(args.database.as_deref(), configured.as_deref())?;
+	let args: Args = edda_config::parse_or_exit(edda_config::try_parse_profile_from(
+		"edda-catalog-cli",
+		Path::new(""),
+		argv,
+		CONNECTION,
+		|key| match key {
+			"PGDATABASE" => std::env::var(key).ok().map(Into::into),
+			_ => std::env::var_os(key),
+		},
+	))?;
+	let database = database_name(args.database.as_deref())?;
 	let options = connect_options(database)?;
 	tokio::runtime::Builder::new_multi_thread()
 		.enable_all()
@@ -693,17 +714,10 @@ mod database_config_tests {
 
 	#[test]
 	fn resolves_and_validates_database() {
-		assert_eq!(database_name(None, None).unwrap(), "edda-dev");
-		assert_eq!(
-			database_name(None, Some("configured")).unwrap(),
-			"configured"
-		);
-		assert_eq!(
-			database_name(Some("explicit"), Some("configured")).unwrap(),
-			"explicit"
-		);
+		assert_eq!(database_name(None).unwrap(), "edda-dev");
+		assert_eq!(database_name(Some("configured")).unwrap(), "configured");
 		for name in ["", " ", "postgres", "template0", "template1"] {
-			assert!(database_name(None, Some(name)).is_err());
+			assert!(database_name(Some(name)).is_err());
 		}
 	}
 
@@ -712,5 +726,158 @@ mod database_config_tests {
 		let name = "test name&other=value/#";
 		let options = connect_options(name).unwrap();
 		assert_eq!(options.get_database(), Some(name));
+	}
+}
+
+#[cfg(test)]
+mod profile_tests {
+	use super::*;
+
+	fn parse(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<Args> {
+		edda_config::try_parse_profile_from(
+			"edda-catalog-cli",
+			root,
+			std::iter::once("edda-catalog-cli")
+				.chain(args.iter().copied())
+				.map(Into::into),
+			CONNECTION,
+			|key| {
+				env.iter()
+					.find(|(name, _)| *name == key)
+					.map(|(_, value)| (*value).into())
+			},
+		)
+	}
+
+	#[test]
+	fn management_database_precedence_uses_pgdatabase() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		let database = |args: &[&str], env: &[(&str, &str)]| {
+			database_name(parse(root, args, env).unwrap().database.as_deref())
+				.unwrap()
+				.to_owned()
+		};
+		assert_eq!(database(&["migrate"], &[]), "edda-dev");
+
+		std::fs::write(
+			root.join("edda.toml"),
+			"[management]\ndatabase='profile_db'\n[catalog]\ndatabase='reader_db'",
+		)
+		.unwrap();
+		assert_eq!(
+			database(&["migrate"], &[("EDDA_CATALOG_DATABASE", "other_db")]),
+			"profile_db"
+		);
+
+		std::fs::write(root.join("config.toml"), "database='config_db'").unwrap();
+		assert_eq!(database(&["migrate"], &[]), "config_db");
+		let env = [("PGDATABASE", "env_db")];
+		assert_eq!(database(&["migrate"], &env), "env_db");
+		assert_eq!(
+			database(&["--database", "cli_db", "migrate"], &env),
+			"cli_db"
+		);
+	}
+
+	#[test]
+	fn example_profile_resolves_catalog_search_and_preserves_file_centers() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		std::fs::write(
+			root.join("example.toml"),
+			include_str!("../../edda.example.toml"),
+		)
+		.unwrap();
+		let args = parse(root, &["search", "--profile=example.toml"], &[]).unwrap();
+		assert_eq!(args.database.as_deref(), Some("example_management_db"));
+		match args.command {
+			Command::Search {
+				commander_server,
+				token_file,
+				allow_insecure_http,
+				..
+			} => {
+				assert_eq!(commander_server.as_deref(), Some("http://127.0.0.1:8733"));
+				assert_eq!(token_file, Some(root.join("path/to/reader.token")));
+				assert!(allow_insecure_http);
+			}
+			_ => panic!("expected search"),
+		}
+
+		let args = parse(
+			root,
+			&[
+				"--profile=example.toml",
+				"search",
+				"--center-file=center.json",
+			],
+			&[("EDDA_READER_TOKEN_FILE", "env.token")],
+		)
+		.unwrap();
+		match args.command {
+			Command::Search {
+				center_file,
+				commander_server,
+				token_file,
+				allow_insecure_http,
+				..
+			} => {
+				assert_eq!(center_file, Some(PathBuf::from("center.json")));
+				assert!(commander_server.is_none() && token_file.is_none() && !allow_insecure_http);
+			}
+			_ => panic!("expected search"),
+		}
+	}
+
+	#[test]
+	fn catalog_search_accepts_existing_reader_flags_and_scoped_config() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		std::fs::write(
+			root.join("edda.toml"),
+			include_str!("../../edda.example.toml"),
+		)
+		.unwrap();
+		std::fs::write(root.join("config.toml"), "commander_server='https://config.example.test'\ntoken_file='config.token'\nallow_insecure_http=false").unwrap();
+
+		let args = parse(
+			root,
+			&["search", "--token-file=cli.token"],
+			&[("EDDA_READER_TOKEN_FILE", "env.token")],
+		)
+		.unwrap();
+		match args.command {
+			Command::Search {
+				commander_server,
+				token_file,
+				allow_insecure_http,
+				..
+			} => {
+				assert_eq!(
+					commander_server.as_deref(),
+					Some("https://config.example.test")
+				);
+				assert_eq!(token_file, Some(PathBuf::from("cli.token")));
+				assert!(!allow_insecure_http);
+			}
+			_ => panic!("expected search"),
+		}
+		assert!(parse(root, &["migrate"], &[]).is_ok());
+		assert!(
+			parse(
+				root,
+				&[
+					"--no-config",
+					"search",
+					"--commander-server",
+					"https://example.test",
+					"--token-file",
+					"cli.token"
+				],
+				&[]
+			)
+			.is_ok()
+		);
 	}
 }

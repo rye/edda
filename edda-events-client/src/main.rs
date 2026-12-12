@@ -16,6 +16,15 @@ use std::{
 	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+const CONNECTION: edda_config::Bindings<'static> = edda_config::Bindings {
+	root: &[
+		edda_config::READER_SERVER,
+		edda_config::READER_TOKEN,
+		edda_config::READER_HTTP,
+	],
+	subcommand: None,
+};
+
 #[derive(Parser)]
 #[command(about = "Private live Edda journal confirmations and exploration suggestions")]
 struct Args {
@@ -280,7 +289,10 @@ async fn connection(
 
 #[tokio::main]
 async fn main() -> Result<()> {
-	let args: Args = edda_config::parse("edda-events-client")?;
+	let args: Args = edda_config::parse_or_exit(edda_config::try_parse_profile(
+		"edda-events-client",
+		CONNECTION,
+	))?;
 	ensure!(
 		!args.events.is_empty() && args.events.len() <= 64,
 		"subscribe to 1–64 event kinds"
@@ -490,4 +502,63 @@ fn default_subscriptions_include_hotspots_but_omit_embark_and_disembark() {
 	])
 	.unwrap();
 	assert_eq!(explicit.events, vec!["Bounty"]); // explicit choices remain explicit
+}
+
+#[cfg(test)]
+mod profile_tests {
+	use super::*;
+
+	#[test]
+	fn example_profile_resolves_events_options_and_keeps_speech_opt_in() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		std::fs::write(
+			root.join("edda.toml"),
+			include_str!("../../edda.example.toml"),
+		)
+		.unwrap();
+		let parse = |args: &[&str], env: Option<&str>| {
+			edda_config::try_parse_profile_from::<Args>(
+				"edda-events-client",
+				root,
+				std::iter::once("edda-events-client")
+					.chain(args.iter().copied())
+					.map(Into::into),
+				CONNECTION,
+				|key| {
+					(key == "EDDA_READER_TOKEN_FILE")
+						.then_some(env)
+						.flatten()
+						.map(Into::into)
+				},
+			)
+			.unwrap()
+		};
+		let args = parse(&[], None);
+		assert_eq!(args.server, "http://127.0.0.1:8733");
+		assert_eq!(args.token_file, root.join("path/to/reader.token"));
+		assert!(args.allow_insecure_http);
+		assert!(!args.speak);
+
+		std::fs::write(
+			root.join("config.toml"),
+			"server='https://config.example.test'\ntoken_file='config.token'",
+		)
+		.unwrap();
+		let args = parse(&[], Some("environment.token"));
+		assert_eq!(args.server, "https://config.example.test");
+		assert_eq!(args.token_file, PathBuf::from("environment.token"));
+		let args = parse(
+			&[
+				"--server",
+				"https://cli.example.test",
+				"--token-file=cli.token",
+				"--speak",
+			],
+			Some("environment.token"),
+		);
+		assert_eq!(args.server, "https://cli.example.test");
+		assert_eq!(args.token_file, PathBuf::from("cli.token"));
+		assert!(args.speak);
+	}
 }

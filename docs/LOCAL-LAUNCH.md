@@ -26,13 +26,44 @@ The launcher does not guess the Cargo target directory, download dependencies,
 install binaries or build anything in binary-directory mode. In Cargo mode,
 ordinary Cargo build behavior applies. Nothing launches until explicitly run.
 
-Both clients receive loopback `http://127.0.0.1:8733`, an explicit development
-HTTP opt-in and the independent private-reader file `.edda/reader.token`.
-`EDDA_READER_TOKEN_FILE` overrides that path. MCP additionally receives catalog
-`edda-dev` and public reader `edda_material_reader`; `EDDA_CATALOG_DATABASE` and
-`EDDA_CATALOG_USER` override them. These convenience defaults are for an already
-configured local environment. The companion validates credentials and access;
-there is no fallback to a collector token or privileged database role.
+## Shared connection profile
+
+Copy [`edda.example.toml`](../edda.example.toml) to the gitignored `edda.toml`
+in the workspace root and replace the placeholders. Use the sections you need.
+
+| Section | Fields | Consumers |
+| --- | --- | --- |
+| `[reader]` | `server`, `token_file`, `allow_insecure_http` | MCP, events, catalog CLI commander-center search |
+| `[catalog]` | `database`, `user` | MCP's restricted public catalog login |
+| `[demand]` | `server`, `token_file`, `namespace`, `allow_loopback_http` | MCP's optional demand endpoint |
+| `[management]` | `database` | Catalog CLI's dedicated management database |
+
+Use credential file paths and database/role names. Keep the private-reader,
+demand and collector credentials separate. The collector and ingest API use
+their own configuration. Relative token paths resolve from the profile's
+directory. Unknown sections and keys fail configuration.
+
+Connection settings use this order, from highest to lowest priority.
+
+1. Explicit command-line options, including companion options after the launcher's `--`.
+2. `EDDA_READER_TOKEN_FILE`, `EDDA_CATALOG_DATABASE`, `EDDA_CATALOG_USER`, and
+   `PGDATABASE` for the catalog CLI. The catalog CLI loads its existing `.env`
+   before resolving settings.
+3. The companion's local `config.toml`, including one selected with `--config`.
+4. The shared profile.
+5. Application defaults.
+
+Select a profile with `--profile PATH` or `EDDA_PROFILE`, in that order. The
+launcher resolves relative selection paths from `--workspace`. An explicitly
+selected file must exist. The default `edda.toml` is optional. Pass
+`--no-config` to the companion to skip automatic `config.toml` and profile
+selection, including `EDDA_PROFILE`. An explicit `--profile PATH` still loads that file.
+
+Without configured values, the launcher supplies `http://127.0.0.1:8733`,
+`.edda/reader.token`, and the HTTP opt-in for that default server. For MCP it
+also supplies `edda-dev` and `edda_material_reader`. A configured server uses
+its own transport settings. The catalog CLI's `search --center-file` uses the
+explicit center file without applying configured private-reader options.
 
 Before connecting an MCP client, check the same resolved reader settings:
 

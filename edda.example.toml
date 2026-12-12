@@ -1,0 +1,18 @@
+[reader]
+server = "http://127.0.0.1:8733"
+token_file = "path/to/reader.token"
+allow_insecure_http = true
+
+[catalog]
+database = "example_catalog_db"
+user = "example_catalog_reader"
+
+# Optional demand endpoint. Remove this section if demand is disabled.
+[demand]
+server = "http://127.0.0.1:8734"
+token_file = "path/to/demand.token"
+namespace = "example-mcp"
+allow_loopback_http = true
+
+[management]
+database = "example_management_db"

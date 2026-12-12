@@ -1,4 +1,8 @@
-use crate::{Bridge, catalog, config::Args, http, hydration};
+use crate::{
+	Bridge, catalog,
+	config::{Args, CONNECTION},
+	http, hydration,
+};
 use anyhow::{Context, Result, ensure};
 use edda_reader_client::{ReaderToken, ServerUrlError, TokenFileError};
 use rmcp::{ServiceExt, transport::stdio};
@@ -8,9 +12,12 @@ pub async fn run() -> Result<()> {
 	let mut argv = std::env::args_os().skip(1);
 	let preflight = argv.next().as_deref() == Some(std::ffi::OsStr::new("preflight"));
 	let args: Args = if preflight {
-		edda_config::try_parse_from(
+		edda_config::try_parse_profile_from(
 			"edda-mcp-server",
+			std::path::Path::new(""),
 			std::iter::once("edda-mcp-server".into()).chain(argv),
+			CONNECTION,
+			|key| std::env::var_os(key),
 		)
 		.map_err(|error| {
 			if let Some(help) = error.downcast_ref::<clap::Error>()
@@ -19,11 +26,14 @@ pub async fn run() -> Result<()> {
 				help.exit();
 			}
 			anyhow::anyhow!(
-				"invalid MCP configuration: check --config, --server, --token-file and paired catalog options"
+				"invalid MCP configuration: check --config, --profile, --server, --token-file and paired catalog options"
 			)
 		})?
 	} else {
-		edda_config::parse("edda-mcp-server")?
+		edda_config::parse_or_exit(edda_config::try_parse_profile(
+			"edda-mcp-server",
+			CONNECTION,
+		))?
 	};
 	let config_error = |error| {
 		if preflight {

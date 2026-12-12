@@ -12,7 +12,7 @@ Run from the repository root after the development Edda server is already runnin
 cargo run --quiet -p edda-launch -- mcp
 ```
 
-The Rust launcher starts `cargo run --quiet -p edda-mcp-server` with the loopback API at `http://127.0.0.1:8733`, private-reader token file `.edda/reader.token`, and explicit development HTTP opt-in. `EDDA_READER_TOKEN_FILE` overrides the file path. It does not create a credential, start/restart the ingestion server or play audio. Its stdout is MCP JSON-RPC, so a terminal invocation waits for an MCP client rather than displaying a dashboard. Compiler errors and diagnostics use stderr. See [local launch](LOCAL-LAUNCH.md) for explicit workspace/binary paths and literal argument forwarding.
+The Rust launcher starts `cargo run --quiet -p edda-mcp-server` with settings from the shared connection profile, environment and local app configuration. Its development fallbacks are the loopback API at `http://127.0.0.1:8733`, private-reader token file `.edda/reader.token`, and an HTTP opt-in for that default server. It does not create a credential, start/restart the ingestion server or play audio. Its stdout is MCP JSON-RPC, so a terminal invocation waits for an MCP client rather than displaying a dashboard. Compiler errors and diagnostics use stderr. See [local launch](LOCAL-LAUNCH.md) for explicit workspace/binary paths and literal argument forwarding.
 
 For an MCP host that accepts an executable plus arguments, the corresponding launch is:
 

@@ -2,6 +2,7 @@ mod budget;
 mod checkpoint;
 mod chunks;
 mod coverage;
+mod db_retry;
 mod download;
 mod parser;
 mod reporting;
@@ -652,7 +653,7 @@ async fn import(
 			handle.block_on(budget.check(&mut connection))?;
 			match handle.block_on(scope::eddn_decision(&mut connection, &scope, &v))? {
 				scope::Decision::Selected => {
-					let report = handle.block_on(edda_galaxy::ingest_eddn(
+					let report = handle.block_on(scope::write_eddn(
 						&mut connection,
 						&v,
 						&format!("edgalaxydata:{identity}"),
@@ -1696,9 +1697,7 @@ mod postgres_tests {
 			reserve: 0,
 			reporting: reporting::Config::default(),
 		};
-		let started = Instant::now();
 		import(root, &url, &a, 16777216, &guard).await?;
-		eprintln!("fixture import wall ms: {}", started.elapsed().as_millis());
 		let checkpoint = root.join("imports").join(format!(
 			"{}-{}.json",
 			a.id(),
@@ -1739,7 +1738,31 @@ mod postgres_tests {
 			q.push(&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0.0.0"},"message":{"event":"FSDJump","timestamp":"2026-10-31T00:00:00Z","StarSystem":"Fixture 1","SystemAddress":1,"StarPos":[0,0,0]}}))?;
 			q.push(&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0"},"message":{"event":"FSDJump","timestamp":"invalid","SystemAddress":1,"StarPos":[0,0,0]}}))?;
 		}
+		// PostgreSQL sequences survive rollback, so both retryable SQLSTATEs can
+		// fail the statement once before the same message succeeds.
+		sqlx::raw_sql(
+			"
+			CREATE SEQUENCE public.eddn_retry;
+			CREATE FUNCTION public.fail_eddn_twice() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				CASE nextval('public.eddn_retry')
+					WHEN 1 THEN RAISE EXCEPTION 'fixture deadlock' USING ERRCODE = '40P01';
+					WHEN 2 THEN RAISE EXCEPTION 'fixture serialization failure' USING ERRCODE = '40001';
+					ELSE RETURN NEW;
+				END CASE;
+			END $$;
+			CREATE TRIGGER eddn_retry BEFORE INSERT ON edda_galaxy.evidence
+				FOR EACH ROW EXECUTE FUNCTION public.fail_eddn_twice();
+		",
+		)
+		.execute(&mut conn)
+		.await?;
+
 		worker(root, &url, true, None, &guard).await?;
+		let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM public.eddn_retry")
+			.fetch_one(&mut conn)
+			.await?;
+		assert_eq!(attempts, 3);
 		assert_eq!(storage::ack(root)?, 2);
 		assert_eq!(
 			storage::Reader::open(root)?.summary(2)?["quarantine_records"],
@@ -1834,7 +1857,14 @@ mod postgres_tests {
 			coverage_end: "2026-10-31T00:00:00Z".parse()?,
 		};
 		download::adopt(root, &archive, &archive_source)?;
+		sqlx::query("ALTER SEQUENCE public.eddn_retry RESTART")
+			.execute(&mut conn)
+			.await?;
 		import(root, &url, &archive, 16777216, &guard).await?;
+		let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM public.eddn_retry")
+			.fetch_one(&mut conn)
+			.await?;
+		assert_eq!(attempts, 3);
 		let path = root.join("imports").join(format!(
 			"{}-{}.json",
 			archive.id(),

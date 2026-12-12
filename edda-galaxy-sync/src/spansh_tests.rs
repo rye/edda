@@ -15,6 +15,7 @@ struct Fixture {
 	root: PathBuf,
 	options: PgConnectOptions,
 	scope: Scope,
+	sample_interval: Duration,
 }
 
 impl Fixture {
@@ -24,7 +25,7 @@ impl Fixture {
 
 	async fn run(
 		&self,
-		observer: impl FnMut(Phase, bool, &AtomicBool) + Send + 'static,
+		observer: impl FnMut(Phase, u64, bool, &AtomicBool) + Send + 'static,
 	) -> Result<()> {
 		let progress = if self.checkpoint().exists() {
 			load(&self.checkpoint())?
@@ -36,6 +37,7 @@ impl Fixture {
 		};
 		let mut db = PgConnection::connect_with(&self.options).await?;
 		let mut budget = budget::Monitor::load(&self.root)?;
+		budget.sample_interval = self.sample_interval;
 		let config = reporting::Config::default();
 		let mut reporting = reporting::Import::open(
 			&self.root,
@@ -56,8 +58,8 @@ impl Fixture {
 			let signal = Arc::clone(&stop);
 			observe_blocking(
 				Box::new(move |sample| {
-					if let Some((phase, _, _, error)) = sample {
-						observer(phase, error, &signal);
+					if let Some((phase, _, rows, error)) = sample {
+						observer(phase, rows, error, &signal);
 					}
 				}),
 				|| {
@@ -105,37 +107,17 @@ async fn retained_tables(db: &mut PgConnection) -> Result<Vec<Value>> {
 	Ok(tables)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "explicit owned PostgreSQL Spansh transaction/checkpoint proof"]
-async fn group_rollback_retry_stop_and_checkpoint_replay() -> Result<()> {
-	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
-	let database = pg.create_database().await?;
-	let mut db = database.connect().await?;
-	edda_galaxy::migrate(&mut db).await?;
-	let root = tempfile::tempdir()?;
-	let fixture = Fixture {
-		root: root.path().to_path_buf(),
-		options: database.options(),
-		scope: Scope {
-			center_ly: [0.; 3],
-			half_extent_ly: 500.,
-		},
-	};
-	let systems: Vec<_> = (1..=200)
-		.map(|n| {
-			json!({
-				"id64": n, "name": format!("Fixture {n}"),
-				"coords": {"x":0,"y":0,"z":0},
-				"updateTime": "2026-10-30T00:00:00Z",
-			})
-		})
-		.collect();
-	fs::write(
-		root.path().join("source.json"),
-		serde_json::to_vec(&systems)?,
-	)?;
+fn system(n: usize) -> Value {
+	json!({
+		"id64": n, "name": format!("Fixture {n}"),
+		"coords": {"x":0,"y":0,"z":0},
+		"updateTime": "2026-10-30T00:00:00Z",
+	})
+}
+
+fn configure_budget(root: &Path, margin: u64) -> Result<()> {
 	budget::configure(
-		root.path(),
+		root,
 		&Artifact {
 			url: "https://example.invalid/fixture.gz".into(),
 			bytes: 65536,
@@ -147,9 +129,72 @@ async fn group_rollback_retry_stop_and_checkpoint_replay() -> Result<()> {
 			coverage_end: chrono::Utc::now(),
 		},
 		vec![],
-		0,
-		Some(root.path().join("source.json")),
+		margin,
+		Some(root.join("source.json")),
+	)
+}
+
+#[test]
+fn parsed_chunks_are_checkpointed_only_after_commit_and_flush() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	let path = dir.path().join("progress.json");
+	let mut checkpoint = Checkpoint::new(Progress::default());
+	let mut chunks = Chunks::new(Progress::default());
+	let mut batches = Vec::new();
+	let mut emit = |batch| {
+		batches.push(batch);
+		Ok(())
+	};
+	for n in 1..=128 {
+		chunks.accept(
+			n,
+			crate::scope::Decision::Selected,
+			json!({"id64": n}),
+			n,
+			&mut emit,
+		)?;
+	}
+	// Parsing and a simulated failed first transaction cannot advance the file.
+	checkpoint.persist(&path)?;
+	assert!(!path.exists());
+	let mut batches = batches.into_iter();
+	checkpoint.committed(batches.next().unwrap());
+	checkpoint.persist(&path)?;
+	assert_eq!(load::<Progress>(&path)?.ordinal, 64);
+	checkpoint.committed(batches.next().unwrap());
+	// Final flush can publish a committed suffix before another interval is due.
+	assert_eq!(load::<Progress>(&path)?.ordinal, 64);
+	checkpoint.persist(&path)?;
+	assert_eq!(load::<Progress>(&path)?.ordinal, 128);
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL Spansh transaction/checkpoint proof"]
+async fn group_rollback_retry_stop_and_checkpoint_replay() -> Result<()> {
+	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate(&mut db).await?;
+	let root = tempfile::tempdir()?;
+	let mut fixture = Fixture {
+		root: root.path().to_path_buf(),
+		options: database.options(),
+		sample_interval: Duration::from_secs(30),
+		scope: Scope {
+			center_ly: [0.; 3],
+			half_extent_ly: 500.,
+		},
+	};
+	let mut systems: Vec<_> = (1..=200).map(system).collect();
+	systems[65]["date"] = json!("2198-01-01T00:00:00Z");
+	systems.push(json!({"coords": {"x":501,"y":0,"z":0}}));
+	systems.push(json!({}));
+	fs::write(
+		root.path().join("source.json"),
+		serde_json::to_vec(&systems)?,
 	)?;
+	configure_budget(root.path(), 0)?;
 
 	// Fail the second chunk after the first chunk has released its savepoint.
 	let empty = retained_tables(&mut db).await?;
@@ -159,7 +204,7 @@ async fn group_rollback_retry_stop_and_checkpoint_replay() -> Result<()> {
 	let writes = Arc::new(AtomicUsize::new(0));
 	let seen = Arc::clone(&writes);
 	let error = fixture
-		.run(move |phase, error, _| {
+		.run(move |phase, _, error, _| {
 			if matches!(phase, Phase::ChunkWrite) && !error {
 				seen.fetch_add(1, Ordering::Relaxed);
 			}
@@ -183,8 +228,8 @@ async fn group_rollback_retry_stop_and_checkpoint_replay() -> Result<()> {
 
 	// Signal stop while the first chunk is inside the outer transaction.
 	let error = fixture
-		.run(|phase, error, stop| {
-			if matches!(phase, Phase::ChunkWrite) && !error {
+		.run(|phase, _, error, stop| {
+			if matches!(phase, Phase::BaselineSystem) && !error {
 				stop.store(true, Ordering::Relaxed);
 			}
 		})
@@ -228,11 +273,14 @@ async fn group_rollback_retry_stop_and_checkpoint_replay() -> Result<()> {
 	.execute(&mut db)
 	.await?;
 	let writes = Arc::new(AtomicUsize::new(0));
+	let timed_rows = Arc::new(AtomicUsize::new(0));
 	let seen = Arc::clone(&writes);
+	let rows_seen = Arc::clone(&timed_rows);
 	let error = fixture
-		.run(move |phase, error, _| {
+		.run(move |phase, rows, error, _| {
 			if matches!(phase, Phase::ChunkWrite) && !error {
 				seen.fetch_add(1, Ordering::Relaxed);
+				rows_seen.fetch_add(rows as usize, Ordering::Relaxed);
 			}
 		})
 		.await
@@ -242,18 +290,81 @@ async fn group_rollback_retry_stop_and_checkpoint_replay() -> Result<()> {
 		"{error:#}"
 	);
 	assert_eq!(writes.load(Ordering::Relaxed), 4);
+	assert_eq!(timed_rows.load(Ordering::Relaxed), 136);
 	assert_eq!(fs::read_to_string(fixture.checkpoint())?, released);
 	let committed = retained_tables(&mut db).await?;
 	assert_eq!(committed[1].as_array().unwrap().len(), 200);
 	fs::remove_dir(fixture.checkpoint().with_extension("tmp"))?;
 
-	fixture.run(|_, _, _| {}).await?;
-	let resumed: Progress = load(&fixture.checkpoint())?;
+	fixture.run(|_, _, _, _| {}).await?;
+	let mut resumed: Progress = load(&fixture.checkpoint())?;
 	assert_eq!(
-		(resumed.ordinal, resumed.selected, resumed.complete),
-		(200, 200, true)
+		(
+			resumed.ordinal,
+			resumed.selected,
+			resumed.outside,
+			resumed.deferred,
+			resumed.skipped_future_patches,
+			resumed.complete
+		),
+		(202, 200, 1, 1, 1, true)
 	);
 	assert_eq!(retained_tables(&mut db).await?, committed);
+
+	// Expire the budget while the first chunk is writing. Its transaction
+	// commits before the refused audit, and the next chunk remains unwritten.
+	resumed.complete = false;
+	atomic(&fixture.checkpoint(), &resumed)?;
+	systems.extend((203..=400).map(system));
+	fs::write(
+		root.path().join("source.json"),
+		serde_json::to_vec(&systems)?,
+	)?;
+	fixture.sample_interval = Duration::from_millis(200);
+	let fixture_root = root.path().to_path_buf();
+	let mut refused = false;
+	let error = fixture
+		.run(move |phase, _, _, _| {
+			if matches!(phase, Phase::BaselineSystem) && !refused {
+				configure_budget(&fixture_root, u64::MAX / 2).unwrap();
+				thread::sleep(Duration::from_millis(225));
+				refused = true;
+			}
+		})
+		.await
+		.unwrap_err();
+	assert!(is_clean_import_stop(&error), "{error:#}");
+	let stopped: Progress = load(&fixture.checkpoint())?;
+	assert_eq!(
+		(
+			stopped.ordinal,
+			stopped.selected,
+			stopped.skipped_future_patches
+		),
+		(266, 264, 1)
+	);
+	assert_eq!(
+		retained_tables(&mut db).await?[1].as_array().unwrap().len(),
+		264
+	);
+
+	// A malformed tail still lets the writer drain the complete queued chunks.
+	configure_budget(root.path(), 0)?;
+	let mut malformed = serde_json::to_vec(&systems)?;
+	assert_eq!(malformed.pop(), Some(b']'));
+	malformed.extend_from_slice(b",{");
+	fs::write(root.path().join("source.json"), malformed)?;
+	let error = fixture.run(|_, _, _, _| {}).await.unwrap_err();
+	assert!(error.to_string().contains("truncated object"), "{error:#}");
+	let partial: Progress = load(&fixture.checkpoint())?;
+	assert_eq!(
+		(partial.ordinal, partial.selected, partial.complete),
+		(394, 392, false)
+	);
+	assert_eq!(
+		retained_tables(&mut db).await?[1].as_array().unwrap().len(),
+		392
+	);
 	db.close().await?;
 	pg.stop().await?;
 	Ok(())

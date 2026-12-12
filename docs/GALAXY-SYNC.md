@@ -185,9 +185,9 @@ The raw array parser is strict and bounded per complete object, validates
 framing/depth/JSON, and preserves numeric IDs/body/station trees. Import scans
 all records but sends only in-box systems to ingestion. Progress counts scanned
 (`ordinal`), selected, outside and deferred systems. Spansh checkpoints publish
-committed progress roughly once a second or after 16 completed chunk boundaries,
-whichever comes first at a transaction boundary. Completion, an operator
-interrupt, or an error also publishes any remaining committed progress.
+committed progress at most once per second, at a transaction boundary.
+Completion, an operator interrupt, or an error also publishes any remaining
+committed progress.
 Restarts rehash and decompress from the beginning, skip acknowledged ordinals,
 and replay the uncheckpointed suffix. Gzip/bzip2 truncation and decoder errors
 fail the artifact. Coverage advances only after successful traversal.
@@ -416,16 +416,24 @@ The next selected record that would exceed 1 MiB flushes the preceding chunk
 first. Absolute scan ordinals divisible by 1,000 also flush pending selections
 and mark progress through excluded records. A parser thread feeds a two-entry
 channel. The writer retains up to four batches per outer transaction and stops
-adding work after about one second. Each chunk runs in its own savepoint and
-keeps its original storage and evidence boundaries. EOF flushes a short final
-chunk after the parser and decompressor validate the complete stream.
+adding work after about one second or when a fresh budget sample is due. Budget
+audits run outside the transaction. Each chunk runs in its own savepoint and
+keeps its original storage and evidence boundaries. The pipeline can hold about
+eight batches across the writer, channel and parser, or roughly 128 MiB of
+serialized input at eight exceptional 16 MiB single-system chunks. Decoded
+values and temporary parser and writer buffers can use additional memory.
+EOF flushes a short final chunk after the parser and decompressor validate the
+complete stream.
 
 The baseline advisory lock serializes baseline writers until the outer commit.
 Entity locks are ordered within each chunk, but the next chunk can acquire a
 lower key. EDDN writers can interleave and contend for those keys because they
-use independent transactions. The importer rolls back and retries the retained
-group up to three times on PostgreSQL deadlock or serialization failure.
-A slow in-flight chunk or a retry can extend transaction time. A crash before
+use independent transactions. Either side can be selected as the deadlock
+victim. On PostgreSQL deadlock or serialization failure, the Spansh importer
+retries the retained group, and the EDDN worker, archive import, and wire replay
+retry the current message. Both paths start a fresh transaction and retry up to
+three times with backoff. A slow in-flight chunk or a retry can extend
+transaction time. A crash before
 commit leaves progress at an earlier committed prefix. A crash after commit
 but before checkpoint publication replays the same artifact/scope chunks
 through canonical deduplication.
@@ -680,7 +688,7 @@ recompute percentiles from their sum.
 | --- | --- |
 | `decode` | JSON decoding/validation of one record. No rows counted. |
 | `apply` | EDDN message preparation and projection, including its transaction. One row unit per non-ignored successful message, including duplicates. |
-| `chunk_write` | Spansh chunk write through savepoint release, including baseline preparation, projection and maintenance. Row units are admitted system inputs in successful chunks. |
+| `chunk_write` | Spansh chunk write through savepoint release, including baseline preparation, projection and maintenance. Row units are system inputs in committed groups. Rolled-back attempts contribute timing without rows. |
 | `entity_upsert` | Entity insert or update statement. |
 | `entity_lock` | Read of the current entity with a row lock. One row per successful read. |
 | `evidence_insert`, `evidence_refs`, `evidence_prune` | Evidence insert, reference update and bounded cleanup statements. |

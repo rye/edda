@@ -465,6 +465,8 @@ pub struct Monitor {
 	root: PathBuf,
 	next: Instant,
 	measured_mode: bool,
+	#[cfg(test)]
+	pub(crate) sample_interval: Duration,
 }
 impl Monitor {
 	pub fn load(root: &Path) -> Result<Self> {
@@ -477,14 +479,20 @@ impl Monitor {
 			root: root.into(),
 			next: Instant::now(),
 			measured_mode,
+			#[cfg(test)]
+			sample_interval: SAMPLE_INTERVAL,
 		})
 	}
-	pub async fn check(&mut self, db: &mut PgConnection) -> Result<()> {
+	/// Only checks the binding and deadline. Safe between chunks under database locks.
+	pub fn sample_due(&self) -> Result<bool> {
 		ensure!(
 			ledger_configured(&self.root)? == self.measured_mode,
 			"budget mode changed; explicit operator restart required"
 		);
-		if Instant::now() < self.next {
+		Ok(Instant::now() >= self.next)
+	}
+	pub async fn check(&mut self, db: &mut PgConnection) -> Result<()> {
+		if !self.sample_due()? {
 			return Ok(());
 		}
 		let r = admission_report(&self.root, db).await?;
@@ -492,7 +500,11 @@ impl Monitor {
 			r["admitted"] == true,
 			"RESOURCE STOP: fixed overall galaxy storage budget exceeded: {r}"
 		);
-		self.next = Instant::now() + next_delay(&r, SAMPLE_INTERVAL);
+		#[cfg(not(test))]
+		let sample_interval = SAMPLE_INTERVAL;
+		#[cfg(test)]
+		let sample_interval = self.sample_interval;
+		self.next = Instant::now() + next_delay(&r, sample_interval);
 		Ok(())
 	}
 }

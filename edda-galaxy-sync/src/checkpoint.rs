@@ -15,14 +15,17 @@ const INTERVAL: Duration = Duration::from_secs(1);
 
 pub struct Cadence {
 	pending: u64,
-	limit: u64,
+	limit: Option<u64>,
 	published_at: Instant,
 }
 impl Cadence {
 	pub fn new() -> Self {
-		Self::with_limit(RECORDS)
+		Self::with_limit(Some(RECORDS))
 	}
-	pub fn with_limit(limit: u64) -> Self {
+	pub fn time_only() -> Self {
+		Self::with_limit(None)
+	}
+	fn with_limit(limit: Option<u64>) -> Self {
 		Self {
 			pending: 0,
 			limit,
@@ -37,11 +40,14 @@ impl Cadence {
 			.is_some_and(|remaining| remaining.is_zero())
 	}
 	pub fn remaining(&self) -> Option<Duration> {
+		self.remaining_at(Instant::now())
+	}
+	fn remaining_at(&self, now: Instant) -> Option<Duration> {
 		(self.pending > 0).then(|| {
-			if self.pending >= self.limit {
+			if self.limit.is_some_and(|limit| self.pending >= limit) {
 				Duration::ZERO
 			} else {
-				INTERVAL.saturating_sub(self.published_at.elapsed())
+				INTERVAL.saturating_sub(now.saturating_duration_since(self.published_at))
 			}
 		})
 	}
@@ -116,6 +122,27 @@ impl Worker {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn time_only_cadence_waits_a_full_interval_after_each_publication() {
+		let mut cadence = Cadence::time_only();
+		for _ in 0..2 {
+			let started = cadence.published_at;
+			for _ in 0..320 {
+				cadence.completed();
+				assert_eq!(
+					cadence.remaining_at(started + INTERVAL - Duration::from_millis(1)),
+					Some(Duration::from_millis(1))
+				);
+			}
+			assert_eq!(
+				cadence.remaining_at(started + INTERVAL),
+				Some(Duration::ZERO)
+			);
+			cadence.published();
+			assert_eq!(cadence.remaining(), None);
+		}
+	}
 
 	#[test]
 	fn crash_replays_only_the_unpublished_contiguous_suffix() -> Result<()> {

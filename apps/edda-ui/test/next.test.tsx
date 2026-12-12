@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
@@ -41,14 +41,16 @@ test("generates common log and linear axes, latency units and nearest hover wind
 	expect([-5, 250, 251, 800, 1050].map(at => nearest(times, at))).toEqual([0, 0, 1, 2, 2]);
 });
 
-test("Galaxy and Backfill retain mounted cards, charts, focus and phase selection across a poll", async () => {
+test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared scale across a poll", async () => {
 	const window = new Window({ settings: { disableJavaScriptEvaluation: true } });
 	let fixture = feedFixtures();
+	let timingFetches = 0;
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const settings = {
 		window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (path: string) => {
 			const name = path.split("/").at(-1) as keyof typeof fixture;
+			if (name === "write-timing") timingFetches++;
 			return Response.json(fixture[name]);
 		},
 	};
@@ -56,6 +58,7 @@ test("Galaxy and Backfill retain mounted cards, charts, focus and phase selectio
 	for (const [key, value] of Object.entries(settings)) {
 		Object.defineProperty(globalThis, key, { value, writable: true, configurable: true });
 	}
+	notifyManager.setScheduler(queueMicrotask);
 	try {
 		const { createRoot } = await import("react-dom/client");
 		const mount = document.createElement("div");
@@ -73,23 +76,24 @@ test("Galaxy and Backfill retain mounted cards, charts, focus and phase selectio
 		}
 		const refetch = async () => act(async () => {
 			await client.refetchQueries();
-			// TanStack Query batches observer notifications on the next task.
-			await Bun.sleep(0);
 		});
 		try {
 			await act(async () => root.render(<QueryClientProvider client={client}>
 				<SyntheticDashboard />
 			</QueryClientProvider>));
-			await refetch();
 			const get = <T extends Element>(selector: string) => mount.querySelector<T>(selector)!;
 			const snapshot = get('[data-snapshot="store"]');
 			const canvas = get('[data-snapshot="store"] canvas');
 			const checkpoint = get("[data-checkpoint]");
 			const card = get("[data-import]");
 			const source = '[data-source="import"]';
-			const phase = get<HTMLSelectElement>(`${source} select`);
-			const chart = get<SVGSVGElement>(`${source} [data-chart="Write latency"] .plot-frame svg`);
-			const throughput = get(`${source} [data-chart="Throughput"] .plot-frame svg`);
+			const scale = get<HTMLSelectElement>('.backfill .panel:nth-child(2) .controls select');
+			const plot = `${source} [data-chart="store"][data-metric="latency"]`;
+			const chart = get<SVGSVGElement>(`${plot} .plot-frame svg`);
+			const throughput = get(`${source} [data-chart="store"][data-metric="throughput"] .plot-frame svg`);
+			expect(mount.querySelectorAll('[data-metric="latency"]')).toHaveLength(3);
+			expect(mount.querySelectorAll(".legend")).toHaveLength(1);
+			expect(timingFetches).toBe(1);
 			expect(snapshot.textContent).toContain("142");
 			expect(checkpoint.textContent).toContain("Restarted");
 			expect(card.textContent).toContain("100");
@@ -98,25 +102,31 @@ test("Galaxy and Backfill retain mounted cards, charts, focus and phase selectio
 				select.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
 			});
 			await change(get('[data-snapshot="store"] .controls label:nth-child(2) select'), "populated");
-			await change(phase, "store");
-			phase.focus();
-			expect(get(`${source} .legend`).textContent).toContain("p90 · unavailable");
-			expect(get(`${source} details`).textContent).toContain("Unavailable");
+			await change(scale, "linear");
+			chart.focus();
+			const readout = get(`${plot} .readout`);
+			expect(readout.textContent).toContain("p90 unavailable");
+			expect(chart.closest(".phase-chart")?.querySelector("details")?.textContent).toContain("Unavailable");
+			expect(chart.querySelector(".series-0 path")?.getAttribute("d")).toMatch(/H .+ V /);
+			expect(chart.querySelector(".series-3 path")?.getAttribute("d")).toMatch(/L /);
+			expect(chart.querySelectorAll(".series-0 path")).toHaveLength(2);
+			expect(readout.textContent).toContain("243 µs");
 			fixture = feedFixtures(7);
 			await refetch();
+			expect(timingFetches).toBe(2);
+			expect(get(`${plot} .readout`).textContent).toContain("250 µs");
+			expect(get('[data-snapshot="store"]').textContent).toContain("149");
+			expect(get("[data-checkpoint]").textContent).toContain("207");
+			expect(get("[data-import]").textContent).toContain("107");
 			expect(snapshot).toBe(get('[data-snapshot="store"]'));
 			expect(canvas).toBe(get('[data-snapshot="store"] canvas'));
 			expect(canvas.getAttribute("aria-label")).toContain("Populated");
 			expect(checkpoint).toBe(get("[data-checkpoint]"));
-			expect(checkpoint.textContent).toContain("207");
 			expect(card).toBe(get("[data-import]"));
-			expect(card.textContent).toContain("107");
-			expect(chart).toBe(get(`${source} [data-chart="Write latency"] .plot-frame svg`));
-			expect(throughput).toBe(get(`${source} [data-chart="Throughput"] .plot-frame svg`));
-			expect(phase).toBe(get(`${source} select`));
-			expect(phase.value).toBe("store");
-			expect(document.activeElement).toBe(phase);
-			const readout = get(`${source} [data-chart="Write latency"] .readout`);
+			expect(chart === get(`${plot} .plot-frame svg`)).toBe(true);
+			expect(throughput).toBe(get(`${source} [data-chart="store"][data-metric="throughput"] .plot-frame svg`));
+			expect(scale.value).toBe("linear");
+			expect(document.activeElement).toBe(chart);
 			const latest = readout.textContent;
 			await act(async () => {
 				chart.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Home", bubbles: true }) as unknown as Event);
@@ -128,6 +138,7 @@ test("Galaxy and Backfill retain mounted cards, charts, focus and phase selectio
 			client.clear();
 		}
 	} finally {
+		notifyManager.setScheduler(callback => setTimeout(callback, 0));
 		for (const [key, descriptor] of Object.entries(previous)) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
 			else Reflect.deleteProperty(globalThis, key);

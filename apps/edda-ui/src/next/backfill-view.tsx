@@ -1,9 +1,9 @@
-import { memo, useState } from "react";
-import { latency, latencyFields, seriesNames, tableFields } from "./chart-data";
+import { useMemo, useState } from "react";
+import { bucketResolution, latency, latencyFields, seriesNames, tableFields } from "./chart-data";
 import { number, statusLabel, time, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint,
 	type Phase, type TimingFeed, type TimingPoint } from "./feeds";
 import { FeedStatus, Metrics } from "./shared";
-import { TimingChart } from "./timing-chart";
+import { TimingChart, TimingLegend } from "./timing-chart";
 
 const noPoints: TimingPoint[] = [];
 const throughput = ["rows_per_second"] as const;
@@ -55,10 +55,8 @@ function Imports({ data, status }: { data?: ImportFeed; status?: string }) {
 	return <section className="panel">
 		<h2>Import progress</h2>
 		<FeedStatus data={data} status={status} />
-		<p className="caption">
-			{local ? `Local checkpoints · ${statusLabel(local.status)}${local.truncated ? " · Listing truncated" : ""}`
-				: `Database size ${data?.database_bytes == null ? "—" : `${number(data.database_bytes)} bytes`}`}
-		</p>
+		<p className="caption">Database size {data?.database_bytes == null ? "—" : `${number(data.database_bytes)} bytes`}</p>
+		<p className="caption">{local && `Local checkpoints · ${statusLabel(local.status)}${local.truncated ? " · Listing truncated" : ""}`}</p>
 		<div className="import-list">
 			{rows.map(item => <DatabaseImport key={key(item)} item={item} />)}
 			{local?.imports.map(item => <LocalImport key={item.name} item={item} />)}
@@ -67,11 +65,10 @@ function Imports({ data, status }: { data?: ImportFeed; status?: string }) {
 	</section>;
 }
 
-function TimingTable({ phase }: { phase?: Phase }) {
-	const trend = phase?.trend ?? noPoints;
+function TimingTable({ phase }: { phase: Phase }) {
 	const rows = [
-		{ kind: "Latest", point: phase?.latest },
-		...[...trend].reverse().map(point => ({ kind: "Trend", point })),
+		{ kind: "Latest", point: phase.latest },
+		...[...phase.trend].reverse().map(point => ({ kind: "Trend", point })),
 	];
 	return <details>
 		<summary>Latency data</summary>
@@ -88,59 +85,52 @@ function TimingTable({ phase }: { phase?: Phase }) {
 	</details>;
 }
 
-interface PhaseSelectProps {
-	phase: string | undefined;
-	options: string[];
-	onChange: (phase: string) => void;
+function phasePoints(phase: Phase) {
+	return phase.trend.length ? phase.trend : phase.latest ? [phase.latest] : noPoints;
 }
 
-// Keep the browser's open select untouched when only timing values change.
-const PhaseSelect = memo(function PhaseSelect({ phase, options, onChange }: PhaseSelectProps) {
-	return <label>Phase <select value={phase ?? ""} onChange={event => onChange(event.target.value)} disabled={!phase}>
-		{!phase && <option value="">No phases</option>}
-		{options.map(name => <option key={name} value={name}>{name}</option>)}
-	</select></label>;
-}, (before, after) => before.phase === after.phase && before.onChange === after.onChange
-	&& before.options.length === after.options.length && before.options.every((name, index) => name === after.options[index]));
+function groupPhases(phases?: Phase[]) {
+	const groups = new Map<string, Phase[]>();
+	for (const phase of phases ?? []) {
+		const group = groups.get(phase.source_kind) ?? [];
+		group.push(phase);
+		groups.set(phase.source_kind, group);
+	}
+	return [...groups].sort(([a], [b]) => byName(a, b)).map(([source, group]) =>
+		[source, group.sort((a, b) => byName(a.phase, b.phase))] as const);
+}
 
-function SourceTiming({ source, phases }: { source: string; phases: Phase[] }) {
-	const [selected, setSelected] = useState("");
+function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
+	const sources = useMemo(() => groupPhases(data?.phases), [data?.phases]);
 	const [logarithmic, setLogarithmic] = useState(true);
-	const phase = phases.find(value => value.phase === selected) ?? phases[0];
-	const points = phase?.trend.length ? phase.trend : phase?.latest ? [phase.latest] : noPoints;
-	return <article className="timing-source" data-source={source}>
-		<h3>{source}</h3>
+	return <section className="panel">
+		<h2>Write timing</h2>
+		<FeedStatus data={data} status={status} />
 		<div className="controls">
-			<PhaseSelect phase={phase?.phase} options={phases.map(value => value.phase)} onChange={setSelected} />
 			<label>Latency scale <select value={logarithmic ? "log" : "linear"}
 				onChange={event => setLogarithmic(event.target.value === "log")}>
 				<option value="log">Logarithmic</option><option value="linear">Linear</option>
 			</select></label>
 		</div>
-		<div className="charts">
-			{/* TODO(#114): p90 and p99 become available when the shared SQL publishes them. */}
-			<TimingChart title="Write latency" points={points} fields={latencyFields} logarithmic={logarithmic} />
-			<TimingChart title="Throughput" points={points} fields={throughput} />
-		</div>
-		<TimingTable phase={phase} />
-	</article>;
-}
-
-function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
-	const groups = new Map<string, Phase[]>();
-	for (const phase of data?.phases ?? []) {
-		const group = groups.get(phase.source_kind) ?? [];
-		group.push(phase);
-		groups.set(phase.source_kind, group);
-	}
-	const sources = [...groups].sort(([a], [b]) => byName(a, b));
-	return <section className="panel">
-		<h2>Write timing</h2>
-		<FeedStatus data={data} status={status} />
+		<TimingLegend fields={latencyFields} />
+		<p className="resolution">{bucketResolution}</p>
 		<div className="timing-list">
-			{sources.length ? sources.map(([source, phases]) => <SourceTiming key={source} source={source}
-				phases={phases.sort((a, b) => byName(a.phase, b.phase))} />)
-				: <SourceTiming source="No timing samples" phases={[]} />}
+			{sources.map(([source, phases]) => <section className="timing-source" key={source} data-source={source}>
+				<h3>{source} latency</h3>
+				<div className="charts">
+					{phases.map(phase => <article className="phase-chart" key={phase.phase}>
+						<TimingChart title={phase.phase} points={phasePoints(phase)} fields={latencyFields} logarithmic={logarithmic} />
+						<TimingTable phase={phase} />
+					</article>)}
+				</div>
+				<details className="throughput">
+					<summary>{source} throughput (rows/s)</summary>
+					<div className="charts">{phases.map(phase =>
+						<TimingChart key={phase.phase} title={phase.phase} points={phasePoints(phase)} fields={throughput} />)}
+					</div>
+				</details>
+			</section>)}
+			{!sources.length && <p>No timing samples</p>}
 		</div>
 	</section>;
 }

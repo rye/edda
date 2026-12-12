@@ -7,8 +7,8 @@ export function FeedStatus({ data, status }: { data?: Feed; status?: string }) {
 		|| (Boolean(status) && data?.status === "available"));
 	const state = status ?? (data ? statusLabel(data.status) : "Loading…");
 	const note = stale ? `${state} · stale` : state;
-	return <p className="feed-status" role="status" title={note}>
-		<span>{note}</span><span>Sampled {time(sampled)}</span>
+	return <p className="feed-status" title={note}>
+		<span role="status">{note}</span><span>Sampled {time(sampled)}</span>
 	</p>;
 }
 

@@ -68,10 +68,13 @@ select { max-width: min(12rem, 50vw); }
 progress { width: 100%; accent-color: var(--accent); }
 .timing-list { height: 29rem; overflow: auto; scrollbar-gutter: stable; padding: .35rem; margin: -.35rem; margin-top: 0; }
 .timing-source + .timing-source { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
-.charts { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: .65rem; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .65rem; }
+.phase-chart, .timing-chart { min-width: 0; }
+.throughput, .timing-list { margin-top: .65rem; }
+.resolution { font-size: .82rem; color: var(--muted); }
 .legend {
-	display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .15rem .4rem;
-	list-style: none; margin: .35rem 0; height: 2.6rem; padding: 0; font-size: .74rem;
+	display: flex; flex-wrap: wrap; gap: .15rem .8rem;
+	list-style: none; margin: .35rem 0; padding: 0; font-size: .74rem;
 }
 .legend li { display: flex; align-items: center; gap: .3rem; min-width: 0; }
 .legend span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -86,15 +89,13 @@ progress { width: 100%; accent-color: var(--accent); }
 .series-2 { --series: #ffd89a; --dash: 2 4; }
 .series-3 { --series: #ffa4c9; --dash: 9 4 2 4; }
 .cursor { fill: none; stroke: var(--muted); stroke-dasharray: 3 4; }
-.readout { height: 3.3rem; overflow: auto; margin-top: .35rem; font-variant-numeric: tabular-nums; }
+.readout { height: 4.95rem; overflow: auto; margin-top: .35rem; font-variant-numeric: tabular-nums; }
+.chart-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 summary { color: var(--accent); cursor: pointer; width: fit-content; }
 .table-frame { max-height: 12rem; overflow: auto; margin-top: .4rem; }
 table { width: 100%; border-collapse: collapse; font-size: .8rem; white-space: nowrap; }
 th, td { border-bottom: 1px solid var(--line); text-align: left; padding: .35rem; }
 thead { position: sticky; top: 0; background: var(--panel); }
-@media (max-width: 70rem) {
-	.charts { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 52rem) {
 	.snapshots, .backfill { grid-template-columns: minmax(0, 1fr); }
 	.header-content, main { width: calc(100% - 1.25rem); }

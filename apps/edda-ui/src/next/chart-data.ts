@@ -2,6 +2,7 @@ import { number, type SeriesField, type TimingPoint } from "./feeds";
 
 export const latencyFields = ["p50_micros", "p90_micros", "p99_micros", "max_micros"] as const;
 export const tableFields = ["p50_micros", "p90_micros", "p95_micros", "p99_micros", "max_micros"] as const;
+export const bucketResolution = "p50/p90/p99: histogram bucket upper bounds (≤2× resolution)";
 export const seriesNames: Record<SeriesField, string> = {
 	p50_micros: "p50", p90_micros: "p90", p95_micros: "p95",
 	p99_micros: "p99", max_micros: "Max", rows_per_second: "Rows/s",

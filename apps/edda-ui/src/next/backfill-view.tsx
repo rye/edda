@@ -1,12 +1,14 @@
-import { useMemo, useState } from "react";
-import { bucketResolution, latency, latencyFields, seriesNames, tableFields } from "./chart-data";
+import { useEffect, useMemo, useState } from "react";
+import { bucketResolution, latency, latencyFields, seriesNames, tableFields, windows } from "./chart-data";
 import { number, statusLabel, time, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint,
 	type Phase, type TimingFeed, type TimingPoint } from "./feeds";
 import { FeedStatus, Metrics } from "./shared";
-import { TimingChart, TimingLegend } from "./timing-chart";
+import { seriesClass, TimingChart, type TimingSeries } from "./timing-chart";
 
 const noPoints: TimingPoint[] = [];
-const throughput = ["rows_per_second"] as const;
+const preferredPhases = ["chunk_write", "commit", "checkpoint"];
+const selectionKey = "edda-backfill-latency-series";
+type LatencyField = typeof latencyFields[number];
 const byName = (a: string, b: string) => a.localeCompare(b);
 
 function ImportMetrics({ sample }: { sample: Checkpoint }) {
@@ -65,44 +67,148 @@ function Imports({ data, status }: { data?: ImportFeed; status?: string }) {
 	</section>;
 }
 
-function TimingTable({ phase }: { phase: Phase }) {
-	const rows = [
-		{ kind: "Latest", point: phase.latest },
-		...[...phase.trend].reverse().map(point => ({ kind: "Trend", point })),
-	];
+function phasePoints(phase: Phase) {
+	return phase.trend.length ? phase.trend : phase.latest ? [phase.latest] : noPoints;
+}
+
+function phaseHue(name: string) {
+	const preferred = preferredPhases.indexOf(name);
+	if (preferred >= 0) return preferred;
+	// Hash the name alone so reorderings, new phases and toggles cannot change existing hues.
+	let hash = 0;
+	for (const character of name) hash = Math.imul(hash, 31) + character.codePointAt(0)!;
+	return (hash >>> 0) % 4;
+}
+
+function timingPhases(phases: Phase[]) {
+	const counts = new Map<string, number>();
+	for (const { phase } of phases) counts.set(phase, (counts.get(phase) ?? 0) + 1);
+	return [...phases].sort((a, b) => byName(a.phase, b.phase) || byName(a.source_kind, b.source_kind)).map(phase => ({
+		...phase,
+		id: JSON.stringify([phase.source_kind, phase.phase]),
+		label: counts.get(phase.phase) === 1 ? phase.phase : `${phase.source_kind} · ${phase.phase}`,
+		hue: phaseHue(phase.phase),
+		points: phasePoints(phase),
+	}));
+}
+
+type TimingPhase = ReturnType<typeof timingPhases>[number];
+const seriesId = (phase: TimingPhase, field: LatencyField) => `${phase.id}:${field}`;
+
+function defaultSeries(phases: TimingPhase[]) {
+	const names = [...new Set(phases.map(phase => phase.phase))];
+	const defaults = names.filter(name => preferredPhases.includes(name));
+	const chosen = defaults.length ? defaults : names.slice(0, 3);
+	return new Set(phases.filter(phase => chosen.includes(phase.phase))
+		.flatMap(phase => [seriesId(phase, "p99_micros"), seriesId(phase, "max_micros")]));
+}
+
+function savedSeries() {
+	try {
+		const stored: unknown = JSON.parse(window.localStorage.getItem(selectionKey) ?? "null");
+		if (Array.isArray(stored) && stored.every(id => typeof id === "string")) return new Set<string>(stored);
+	} catch {
+		// Storage can be unavailable or contain an older format.
+	}
+}
+
+function TimingTable({ phases }: { phases: TimingPhase[] }) {
 	return <details>
 		<summary>Latency data</summary>
 		<div className="table-frame" tabIndex={0} role="region" aria-label="Latency data table">
 			<table>
-				<thead><tr><th scope="col">Window</th><th scope="col">Ended (UTC)</th>{tableFields.map(field =>
+				<thead><tr><th scope="col">Phase</th><th scope="col">Window</th><th scope="col">Ended (UTC)</th>{tableFields.map(field =>
 					<th key={field} scope="col">{seriesNames[field]}</th>)}</tr></thead>
-				<tbody>{rows.map(({ kind, point }) => <tr key={`${kind}-${point?.window_end}`}>
-					<th scope="row">{kind}</th><td>{time(point?.window_end)}</td>
+				<tbody>{phases.flatMap(phase => [
+					{ kind: "Latest", point: phase.latest },
+					...[...phase.trend].reverse().map(point => ({ kind: "Trend", point })),
+				].map(({ kind, point }) => <tr key={`${phase.id}-${kind}-${point?.window_end}`}>
+					<th scope="row">{phase.label}</th><td>{kind}</td><td>{time(point?.window_end)}</td>
 					{tableFields.map(field => <td key={field}>{point?.[field] == null ? "Unavailable" : latency(Number(point[field]))}</td>)}
-				</tr>)}</tbody>
+				</tr>))}</tbody>
 			</table>
 		</div>
 	</details>;
 }
 
-function phasePoints(phase: Phase) {
-	return phase.trend.length ? phase.trend : phase.latest ? [phase.latest] : noPoints;
-}
-
-function groupPhases(phases?: Phase[]) {
-	const groups = new Map<string, Phase[]>();
-	for (const phase of phases ?? []) {
-		const group = groups.get(phase.source_kind) ?? [];
-		group.push(phase);
-		groups.set(phase.source_kind, group);
+function TimingLegend({ phases, selected, update, defaults }: {
+	phases: TimingPhase[]; selected: Set<string>; update: (next: Set<string>) => void; defaults: Set<string>;
+}) {
+	function toggle(ids: string[]) {
+		const next = new Set(selected);
+		const all = ids.every(id => selected.has(id));
+		for (const id of ids) {
+			if (all) next.delete(id);
+			else next.add(id);
+		}
+		update(next);
 	}
-	return [...groups].sort(([a], [b]) => byName(a, b)).map(([source, group]) =>
-		[source, group.sort((a, b) => byName(a.phase, b.phase))] as const);
+
+	function groupButton(label: string, text: string, ids: string[]) {
+		const count = ids.filter(id => selected.has(id)).length;
+		return <button type="button" aria-label={label} disabled={!ids.length}
+			aria-pressed={count > 0 && (count === ids.length || "mixed")} onClick={() => toggle(ids)}>{text}</button>;
+	}
+
+	return <section className="legend" aria-label="Latency series">
+		<div className="legend-heading">
+			<h3>Latency series</h3>
+			<button type="button" disabled={!phases.length} onClick={() => update(defaults)}>Reset to defaults</button>
+		</div>
+		<div className="legend-frame" role="region" aria-label="Series toggles" tabIndex={0}>
+			<table>
+				<thead><tr><th scope="col">Phase</th>{latencyFields.map(field => <th key={field} scope="col">
+					{groupButton(`All ${seriesNames[field]} series`, seriesNames[field], phases.map(phase => seriesId(phase, field)))}
+				</th>)}</tr></thead>
+				<tbody>{phases.map(phase => <tr key={phase.id}>
+					<th scope="row">{groupButton(`All ${phase.label} series`, phase.label, latencyFields.map(field => seriesId(phase, field)))}</th>
+					{latencyFields.map(field => {
+						const id = seriesId(phase, field);
+						return <td key={field}><button type="button" className={seriesClass(phase.hue, field)}
+							aria-label={`${phase.label} ${seriesNames[field]}`} aria-pressed={selected.has(id)} onClick={() => toggle([id])}>
+							<svg viewBox="0 0 24 8" aria-hidden="true"><path d="M 1 4 H 23" /></svg>
+						</button></td>;
+					})}
+				</tr>)}</tbody>
+			</table>
+		</div>
+	</section>;
 }
 
 function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
-	const sources = useMemo(() => groupPhases(data?.phases), [data?.phases]);
+	const phases = useMemo(() => timingPhases(data?.phases ?? []), [data?.phases]);
+	const defaults = useMemo(() => defaultSeries(phases), [phases]);
+	const [selection, setSelection] = useState(savedSeries);
 	const [logarithmic, setLogarithmic] = useState(true);
+	// Capture defaults from the first populated feed. Polls only update the chart data.
+	useEffect(() => {
+		if (defaults.size) setSelection(previous => previous ?? defaults);
+	}, [defaults]);
+	const selected = selection ?? defaults;
+	function update(next: Set<string>) {
+		setSelection(next);
+		try {
+			window.localStorage.setItem(selectionKey, JSON.stringify([...next]));
+		} catch {
+			// The current view still keeps its selection when storage is blocked.
+		}
+	}
+	const times = useMemo(() => windows(phases.flatMap(phase => phase.points)), [phases]);
+	const visible = useMemo(() => {
+		const latency: TimingSeries[] = [];
+		const throughput: TimingSeries[] = [];
+		for (const phase of phases) {
+			const fields = latencyFields.filter(field => selected.has(seriesId(phase, field)));
+			if (!fields.length) continue;
+			const { label, points, hue } = phase;
+			throughput.push({ id: phase.id, label, points, hue, field: "rows_per_second" });
+			for (const field of fields) latency.push({
+				id: seriesId(phase, field), label: `${label} ${seriesNames[field]}`, points, hue, field,
+			});
+		}
+		return { latency, throughput };
+	}, [phases, selected]);
+
 	return <section className="panel">
 		<h2>Write timing</h2>
 		<FeedStatus data={data} status={status} />
@@ -112,26 +218,14 @@ function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
 				<option value="log">Logarithmic</option><option value="linear">Linear</option>
 			</select></label>
 		</div>
-		<TimingLegend fields={latencyFields} />
 		<p className="resolution">{bucketResolution}</p>
-		<div className="timing-list">
-			{sources.map(([source, phases]) => <section className="timing-source" key={source} data-source={source}>
-				<h3>{source} latency</h3>
-				<div className="charts">
-					{phases.map(phase => <article className="phase-chart" key={phase.phase}>
-						<TimingChart title={phase.phase} points={phasePoints(phase)} fields={latencyFields} logarithmic={logarithmic} />
-						<TimingTable phase={phase} />
-					</article>)}
-				</div>
-				<details className="throughput">
-					<summary>{source} throughput (rows/s)</summary>
-					<div className="charts">{phases.map(phase =>
-						<TimingChart key={phase.phase} title={phase.phase} points={phasePoints(phase)} fields={throughput} />)}
-					</div>
-				</details>
-			</section>)}
-			{!sources.length && <p>No timing samples</p>}
-		</div>
+		<TimingChart title="Write latency" series={visible.latency} times={times} metric="latency" logarithmic={logarithmic} />
+		<TimingLegend phases={phases} selected={selected} update={update} defaults={defaults} />
+		<TimingTable phases={phases} />
+		<details className="throughput">
+			<summary>Throughput (rows/s)</summary>
+			<TimingChart title="Rows per second" series={visible.throughput} times={times} metric="throughput" />
+		</details>
 	</section>;
 }
 

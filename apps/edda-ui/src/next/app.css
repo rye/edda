@@ -18,7 +18,6 @@ body { margin: 0; }
 a { color: inherit; text-underline-offset: .25em; }
 nav a { display: block; padding: .45rem .7rem; color: var(--muted); text-decoration: none; border-radius: .35rem; }
 nav a[aria-current="page"] { background: var(--line); color: #fff; }
-.legacy { margin-inline-start: auto; color: var(--muted); }
 main { padding-block: 1.4rem 2.5rem; }
 h1, h2, h3, figure, p { margin: 0; }
 h1 { font-size: clamp(1.7rem, 4vw, 2.45rem); font-weight: 680; }
@@ -66,30 +65,40 @@ select { max-width: min(12rem, 50vw); }
 }
 .progress-row { height: 1.65rem; display: flex; gap: .5rem; align-items: center; font-size: .8rem; }
 progress { width: 100%; accent-color: var(--accent); }
-.timing-list { height: 29rem; overflow: auto; scrollbar-gutter: stable; padding: .35rem; margin: -.35rem; margin-top: 0; }
-.timing-source + .timing-source { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
-.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .65rem; }
-.phase-chart, .timing-chart { min-width: 0; }
-.throughput, .timing-list { margin-top: .65rem; }
+.timing-chart { min-width: 0; margin-top: .4rem; }
+.throughput { margin-top: .65rem; }
 .resolution { font-size: .82rem; color: var(--muted); }
-.legend {
-	display: flex; flex-wrap: wrap; gap: .15rem .8rem;
-	list-style: none; margin: .35rem 0; padding: 0; font-size: .74rem;
-}
-.legend li { display: flex; align-items: center; gap: .3rem; min-width: 0; }
-.legend span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.legend svg { width: 1rem; flex: none; }
+.legend { margin-block: .65rem; font-size: 12px; }
+.legend-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .35rem; }
+.legend-frame { height: 13rem; margin-top: .35rem; overflow: auto; scrollbar-gutter: stable; }
+.legend h3, .legend table { font-size: inherit; }
+.legend td, .legend th { padding: .2rem; }
+.legend tbody th { white-space: normal; overflow-wrap: anywhere; width: 100%; }
+.legend th:not(:first-child), .legend td { text-align: center; }
+.legend button { min-height: 1.65rem; cursor: pointer; }
+.legend button:disabled { cursor: default; }
+.legend button[aria-pressed="true"] { background: var(--line); color: #fff; }
+.legend button[aria-pressed="mixed"] { border-color: var(--muted); }
+.legend button.series[aria-pressed="false"] { opacity: .55; }
+.legend button.series:focus-visible { opacity: 1; }
+.legend svg { display: block; width: 24px; height: 8px; }
 .plot-frame > svg { display: block; width: 100%; height: 170px; }
-.plot-frame text { fill: var(--muted); font: 12px system-ui, sans-serif; }
+.plot-frame text { fill: var(--muted); font: 11px system-ui, sans-serif; }
 .guide { fill: none; stroke: var(--line); }
-.series path { stroke: var(--series); stroke-width: 2; fill: none; stroke-dasharray: var(--dash); vector-effect: non-scaling-stroke; }
+.series path { stroke: var(--series); stroke-width: var(--weight, 2); fill: none; stroke-dasharray: var(--dash); vector-effect: non-scaling-stroke; }
 .series circle { fill: var(--series); }
-.series-0 { --series: var(--accent); }
-.series-1 { --series: #a6c7ff; --dash: 7 4; }
-.series-2 { --series: #ffd89a; --dash: 2 4; }
-.series-3 { --series: #ffa4c9; --dash: 9 4 2 4; }
+.hue-0 { --series: var(--accent); }
+.hue-1 { --series: #a6c7ff; }
+.hue-2 { --series: #ffd89a; }
+.hue-3 { --series: #ffa4c9; }
+.p50_micros { --dash: 2 4; }
+.p90_micros { --dash: 7 4; }
+.max_micros { --weight: 3.5; }
 .cursor { fill: none; stroke: var(--muted); stroke-dasharray: 3 4; }
-.readout { height: 4.95rem; overflow: auto; margin-top: .35rem; font-variant-numeric: tabular-nums; }
+.readout {
+	height: 5.5rem; overflow: auto; scrollbar-gutter: stable; margin-top: .35rem; font-variant-numeric: tabular-nums;
+}
+.readout ul { list-style: none; padding: 0; margin: .2rem 0 0; }
 .chart-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 summary { color: var(--accent); cursor: pointer; width: fit-content; }
 .table-frame { max-height: 12rem; overflow: auto; margin-top: .4rem; }
@@ -99,5 +108,8 @@ thead { position: sticky; top: 0; background: var(--panel); }
 @media (max-width: 52rem) {
 	.snapshots, .backfill { grid-template-columns: minmax(0, 1fr); }
 	.header-content, main { width: calc(100% - 1.25rem); }
+	.header-content { gap: .25rem .6rem; padding-block: .45rem; }
+	nav { gap: .2rem; }
+	nav a { padding: .25rem .4rem; }
 	.import-list { height: 18rem; }
 }

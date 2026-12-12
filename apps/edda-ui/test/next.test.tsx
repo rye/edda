@@ -42,7 +42,7 @@ test("generates common log and linear axes, latency units and nearest hover wind
 });
 
 test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared scale across a poll", async () => {
-	const window = new Window({ settings: { disableJavaScriptEvaluation: true } });
+	const window = new Window({ url: "http://fixture.test", settings: { disableJavaScriptEvaluation: true } });
 	let fixture = feedFixtures();
 	let timingFetches = 0;
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -86,13 +86,29 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 			const canvas = get('[data-snapshot="store"] canvas');
 			const checkpoint = get("[data-checkpoint]");
 			const card = get("[data-import]");
-			const source = '[data-source="import"]';
 			const scale = get<HTMLSelectElement>('.backfill .panel:nth-child(2) .controls select');
-			const plot = `${source} [data-chart="store"][data-metric="latency"]`;
+			const plot = '[data-metric="latency"]';
 			const chart = get<SVGSVGElement>(`${plot} .plot-frame svg`);
-			const throughput = get(`${source} [data-chart="store"][data-metric="throughput"] .plot-frame svg`);
-			expect(mount.querySelectorAll('[data-metric="latency"]')).toHaveLength(3);
+			const throughput = get('[data-metric="throughput"] .plot-frame svg');
+			const press = (label: string) => get<HTMLButtonElement>(`button[aria-label="${label}"]`);
+			const click = async (button: HTMLButtonElement) => act(async () => button.click());
+			const selected = () => mount.querySelectorAll('.legend .series[aria-pressed="true"]').length;
+			expect(mount.querySelectorAll(plot)).toHaveLength(1);
 			expect(mount.querySelectorAll(".legend")).toHaveLength(1);
+			expect(selected()).toBe(6);
+			expect(press("store p99").getAttribute("aria-pressed")).toBe("true");
+			expect(press("store p50").getAttribute("aria-pressed")).toBe("false");
+			await click(press("All p50 series"));
+			expect(selected()).toBe(9);
+			await click(press("All store series"));
+			expect(selected()).toBe(10);
+			await click(press("All store series"));
+			expect(selected()).toBe(6);
+			await click(get(".legend-heading button"));
+			expect(selected()).toBe(6);
+			await click(press("store p50"));
+			expect(selected()).toBe(7);
+			expect(window.localStorage.getItem("edda-backfill-latency-series")).toContain("p50_micros");
 			expect(timingFetches).toBe(1);
 			expect(snapshot.textContent).toContain("142");
 			expect(checkpoint.textContent).toContain("Restarted");
@@ -104,12 +120,21 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 			await change(get('[data-snapshot="store"] .controls label:nth-child(2) select'), "populated");
 			await change(scale, "linear");
 			chart.focus();
+			await act(async () => {
+				chart.dispatchEvent(new window.KeyboardEvent("keydown", { key: "End", bubbles: true }) as unknown as Event);
+			});
 			const readout = get(`${plot} .readout`);
-			expect(readout.textContent).toContain("p90 unavailable");
-			expect(chart.closest(".phase-chart")?.querySelector("details")?.textContent).toContain("Unavailable");
-			expect(chart.querySelector(".series-0 path")?.getAttribute("d")).toMatch(/H .+ V /);
-			expect(chart.querySelector(".series-3 path")?.getAttribute("d")).toMatch(/L /);
-			expect(chart.querySelectorAll(".series-0 path")).toHaveLength(2);
+			const announcement = get(`${plot} [aria-live]`);
+			const spoken = announcement.textContent;
+			const cursor = chart.querySelector(".cursor")?.getAttribute("d");
+			expect(cursor).toBeDefined();
+			expect(spoken).toContain("store p50 243 µs");
+			expect(get('.table-frame').textContent).toContain("Unavailable");
+			expect(chart.querySelector(".p50_micros path")?.getAttribute("d")).toMatch(/H .+ V /);
+			expect(chart.querySelector(".max_micros path")?.getAttribute("d")).toMatch(/L /);
+			expect(chart.querySelectorAll(".p50_micros path")).toHaveLength(2);
+			expect(readout.querySelector("li:first-child")?.textContent).toContain("store Max");
+			expect(readout.querySelector("li:last-child")?.textContent).toBe("store p99 unavailable");
 			expect(readout.textContent).toContain("243 µs");
 			fixture = feedFixtures(7);
 			await refetch();
@@ -124,15 +149,18 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 			expect(checkpoint).toBe(get("[data-checkpoint]"));
 			expect(card).toBe(get("[data-import]"));
 			expect(chart === get(`${plot} .plot-frame svg`)).toBe(true);
-			expect(throughput).toBe(get(`${source} [data-chart="store"][data-metric="throughput"] .plot-frame svg`));
+			expect(throughput).toBe(get('[data-metric="throughput"] .plot-frame svg'));
 			expect(scale.value).toBe("linear");
+			expect(selected()).toBe(7);
+			expect(chart.querySelector(".cursor")?.getAttribute("d")).toBe(cursor);
+			expect(announcement.textContent).toBe(spoken);
 			expect(document.activeElement).toBe(chart);
 			const latest = readout.textContent;
 			await act(async () => {
 				chart.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Home", bubbles: true }) as unknown as Event);
 			});
 			expect(readout.textContent).not.toBe(latest);
-			expect(readout.textContent).toContain("p99 unavailable");
+			expect(readout.textContent).toContain("store p99 unavailable");
 		} finally {
 			await act(async () => root.unmount());
 			client.clear();

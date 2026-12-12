@@ -1,21 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { axis, bucketResolution, latency, nearest, series, seriesNames, windows } from "./chart-data";
+import { axis, latency, nearest, series } from "./chart-data";
 import { number, time, type SeriesField, type TimingPoint } from "./feeds";
 
 const height = 170;
 const left = 70, top = 12, bottom = height - 26;
 const shortTime = (at: number) => new Date(at * 1000).toISOString().slice(11, 16);
-const classFor = (index: number) => `series series-${index}`;
 
-export function TimingLegend({ fields }: { fields: readonly SeriesField[] }) {
-	return <ul className="legend" aria-label="Latency series">{fields.map((field, i) => <li key={field} className={classFor(i)}>
-		<svg viewBox="0 0 24 8" aria-hidden="true"><path d="M 0 4 H 24" /></svg>
-		<span>{seriesNames[field]}</span>
-	</li>)}</ul>;
+export interface TimingSeries {
+	id: string;
+	label: string;
+	points: TimingPoint[];
+	field: SeriesField;
+	hue: number;
 }
 
-export function TimingChart({ title, points, fields, logarithmic = false }: {
-	title: string; points: TimingPoint[]; fields: readonly SeriesField[]; logarithmic?: boolean;
+export function seriesClass(hue: number, field: SeriesField) {
+	return `series hue-${hue} ${field}`;
+}
+
+export function TimingChart({ title, series: visible, times, metric, logarithmic = false }: {
+	title: string; series: TimingSeries[]; times: number[]; metric: "latency" | "throughput"; logarithmic?: boolean;
 }) {
 	const [cursor, setCursor] = useState<number>();
 	const [announcement, setAnnouncement] = useState("");
@@ -28,27 +32,28 @@ export function TimingChart({ title, points, fields, logarithmic = false }: {
 		return () => observer.disconnect();
 	}, []);
 	const right = width - 14;
-	const times = useMemo(() => windows(points), [points]);
-	const lines = useMemo(() => fields.map(field => series(points, times, field)), [fields, points, times]);
+	const lines = useMemo(() => visible.map(line => ({
+		...line, ...series(line.points, times, line.field),
+	})), [visible, times]);
 	const quantities = lines.flatMap(line => line.segments.flatMap(segment => segment.map(point => point.value)));
 	const yAxis = axis(quantities, logarithmic);
-	const isLatency = fields[0] !== "rows_per_second";
+	const isLatency = metric === "latency";
 	const format = isLatency ? latency : number;
 	const first = times[0] ?? 0, last = times.at(-1) ?? first;
 	const x = (at: number) => first === last ? (left + right) / 2 : left + (right - left) * (at - first) / (last - first);
 	const y = (value: number) => bottom - (bottom - top) * yAxis.position(value);
 	const index = nearest(times, cursor ?? last);
 	const at = times[index];
-	const describe = (selected: number) => selected < 0 ? "No samples" : [time(times[selected]), ...lines.map(line => {
-		const value = line.values[selected];
-		return `${seriesNames[line.field]} ${value === null ? "unavailable" : format(value)}`;
-	}), ...(isLatency ? [bucketResolution] : [])].join(" · ");
-	const readout = describe(index);
+	const readings = (selected: number) => selected < 0 ? [] : lines
+		.map(({ id, label, values }) => ({ id, label, value: values[selected] }))
+		.sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
+	const valueLabel = (value: number | null) => value === null ? "unavailable" : format(value);
+	const readout = readings(index);
 
-	return <figure className="timing-chart" data-chart={title} data-metric={isLatency ? "latency" : "throughput"}>
+	return <figure className="timing-chart" data-metric={metric}>
 		<figcaption>{title}</figcaption>
 		<div className="plot-frame" ref={frame}>
-			<svg role="img" aria-label={`${title} ${isLatency ? "latency" : "throughput"}`}
+			<svg role="img" aria-label={title}
 				tabIndex={0} aria-description="Use the arrow keys to inspect time windows."
 				onKeyDown={event => {
 					if (!times.length) return;
@@ -57,7 +62,9 @@ export function TimingChart({ title, points, fields, logarithmic = false }: {
 					event.preventDefault();
 					const selected = Math.max(0, Math.min(times.length - 1, offsets[event.key]));
 					setCursor(times[selected]);
-					setAnnouncement(describe(selected));
+					setAnnouncement([time(times[selected]), ...readings(selected).map(
+						line => `${line.label} ${valueLabel(line.value)}`,
+					)].join(" · "));
 				}}
 				onPointerMove={event => {
 					const svg = event.currentTarget;
@@ -72,11 +79,11 @@ export function TimingChart({ title, points, fields, logarithmic = false }: {
 					<path className="guide" d={`M ${left} ${y(tick)} H ${right}`} />
 					<text x={left - 9} y={y(tick)} textAnchor="end" dominantBaseline="middle">{format(tick)}</text>
 				</g>)}
-				{(first === last ? [first] : [first, last]).filter(Boolean).map(tick =>
+				{(times.length <= 1 ? times : [first, last]).map(tick =>
 					<text key={tick} x={x(tick)} y={height - 8} textAnchor={first === last ? "middle" : tick === first ? "start" : "end"}>
 						{shortTime(tick)} UTC
 					</text>)}
-				{lines.map((line, i) => <g key={line.field} className={classFor(i)}>
+				{lines.map(line => <g key={line.id} className={seriesClass(line.hue, line.field)}>
 					{line.segments.map(segment => segment.length === 1
 						? <circle key={segment[0].at} cx={x(segment[0].at)} cy={y(segment[0].value)} r="3" />
 						: <path key={segment[0].at} d={segment.map(({ at, value }, j) => {
@@ -86,9 +93,12 @@ export function TimingChart({ title, points, fields, logarithmic = false }: {
 				</g>)}
 				{cursor !== undefined && index >= 0 && <path className="cursor" d={`M ${x(at)} ${top} V ${bottom}`} />}
 			</svg>
-			{!quantities.length && <p className="empty">No samples</p>}
+			{!quantities.length && <p className="empty">{lines.length ? "No samples" : "No series selected"}</p>}
 		</div>
-		<p className="readout" title={readout}>{readout}</p>
+		<div className="readout" role="region" aria-label={`${title} values`} tabIndex={0}>
+			<p>{index < 0 ? "No samples" : time(at)}</p>
+			<ul>{readout.map(line => <li key={line.id}>{line.label} {valueLabel(line.value)}</li>)}</ul>
+		</div>
 		<span className="chart-announcement" aria-live="polite">{announcement}</span>
 	</figure>;
 }

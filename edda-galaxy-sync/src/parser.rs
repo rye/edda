@@ -54,8 +54,8 @@ pub fn array(
 		);
 		// Both framing paths end a record when the root object's delimiter closes.
 		// Serde can reject its contents but cannot change that boundary. The import
-		// checkpoint is keyed by artifact ID, and download::verified re-hashes the
-		// artifact against its SHA-256 completion receipt before every import.
+		// checkpoint is keyed by artifact ID. Import checks the source identity
+		// before reading and checks its SHA-256 before marking completion.
 		// Each checkpointed record has already passed full JSON validation.
 		skip_object(r, max, &mut offset)
 			.with_context(|| format!("skipped record {ordinal} at byte {start}"))?;

@@ -12,7 +12,6 @@ use edda_galaxy::write_timing::{Observer, Phase, measure, observe_blocking, reco
 use sqlx::{Connection, PgConnection};
 use std::{
 	cell::Cell,
-	fs::File,
 	io::BufReader,
 	path::Path,
 	sync::atomic::AtomicBool,
@@ -39,7 +38,7 @@ impl Default for Timing {
 }
 
 pub struct Import<'a> {
-	pub source: &'a Path,
+	pub source: &'a crate::download::VerifiedArtifact,
 	pub encoding: &'a str,
 	pub bound: usize,
 	pub timing: Timing,
@@ -96,8 +95,9 @@ impl Import<'_> {
 
 	fn parse(&self, progress: Progress, send: mpsc::Sender<Batch>) -> Result<u64> {
 		let bytes = Cell::new(0);
+		let mut artifact_reader = self.source.reader()?;
 		let source = BufReader::new(CountedInput {
-			file: File::open(self.source)?,
+			reader: &mut artifact_reader,
 			bytes: &bytes,
 		});
 		let input = decode(source, self.encoding)?;
@@ -114,6 +114,8 @@ impl Import<'_> {
 			chunks.accept(n, self.scope.spansh_decision(&v), v, bytes.get(), &mut emit)
 		})?;
 		check_import_interrupt(self.stop)?;
+		drop(reader);
+		artifact_reader.finish()?;
 		if scanned > initial_ordinal {
 			chunks.flush(&mut emit)?;
 		}

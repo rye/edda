@@ -1,11 +1,12 @@
 use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
 use serde::{Serialize, de::DeserializeOwned};
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 use std::{
 	ffi::OsStr,
 	fs::{self, File, OpenOptions},
-	io::{Read, Write},
+	io::Write,
 	path::{Path, PathBuf},
 };
 
@@ -43,17 +44,11 @@ pub fn lock(root: &Path, name: &str) -> Result<File> {
 	f.try_lock_exclusive()?;
 	Ok(f)
 }
+#[cfg(test)]
 pub fn hash(p: &Path) -> Result<String> {
 	let mut f = File::open(p)?;
 	let mut h = Sha256::new();
-	let mut buf = [0; 65536];
-	loop {
-		let n = f.read(&mut buf)?;
-		if n == 0 {
-			break;
-		}
-		h.update(&buf[..n]);
-	}
+	std::io::copy(&mut f, &mut h)?;
 	Ok(format!("{:x}", h.finalize()))
 }
 // Ignore non-record files (for example, atomic-write .tmp files). A

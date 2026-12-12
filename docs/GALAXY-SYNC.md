@@ -217,7 +217,18 @@ provided), hardlinks on the same filesystem, and writes the normal manifest and
 receipt. A different filesystem fails without copying. It cannot establish
 upstream authenticity from a locally computed digest alone: the operator must
 bind the original validator/headers to the externally completed transfer. Do
-not mutate the source after adoption; every import rechecks the linked digest.
+not mutate the source after adoption. On Unix, import startup checks the
+recorded file size, device, inode, modification time, and change time. A missing
+or changed fingerprint requires a full SHA-256 check against the original completion
+receipt before importing. An import reaching EOF checks the SHA-256 of its
+source bytes before marking completion.
+
+Run `"$SYNC" --root "$ROOT" verify --manifest /private/original-pinned-manifest.json`
+to force a complete offline check. The fast path assumes a trusted artifacts
+directory and filesystem metadata. It detects ordinary writes, truncation and
+replacement at startup. Silent corruption invisible to filesystem metadata is
+detected by the EOF or forced check. An EOF failure leaves the import incomplete
+and earlier committed batches may already exist.
 
 Preflight measures root free disk, physical memory where available, and optional
 current PostgreSQL database size. Sample sizing reports raw bytes, systems,

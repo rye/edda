@@ -279,7 +279,7 @@ fn snapshot(slots: &[Mutex<Census>]) -> Result<Census> {
 	Ok(total)
 }
 fn parallel_census(
-	reader: &mut impl Read,
+	reader: &mut impl io::BufRead,
 	workers: usize,
 	artifact: &str,
 	start: Instant,

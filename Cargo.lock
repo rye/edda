@@ -866,6 +866,7 @@ dependencies = [
  "flate2",
  "fs2",
  "libc",
+ "memchr",
  "reqwest",
  "rusqlite",
  "rustls",
@@ -1167,9 +1168,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "edda-domain",
+ "memchr",
  "serde",
  "serde_json",
  "sha2",
+ "smallvec",
 ]
 
 [[package]]

@@ -607,10 +607,11 @@ mod tests {
 				.await?;
 		assert_eq!(versions, [36, 44, 45]);
 		edda_galaxy::migrate_online(&mut db).await?;
-		// Recreate the shape of an existing installation with both online indexes.
+		// Recreate an installation with the two older online indexes.
 		sqlx::raw_sql(
 			"DROP TABLE edda_galaxy.coverage_import_categories, edda_galaxy.coverage_snapshot, edda_galaxy.import_progress;
-			DELETE FROM edda_galaxy.migration WHERE version=44",
+			DROP INDEX edda_galaxy.galaxy_baseline_system_chunk;
+			DELETE FROM edda_galaxy.migration WHERE version IN (44,46)",
 		).execute(&mut db).await?;
 		edda_galaxy::migrate(&mut db).await?;
 		let versions: Vec<i32> =

@@ -1,8 +1,38 @@
 use anyhow::Result;
 use edda_galaxy::{migrate, migrate_online};
-use edda_test_support::IsolatedPostgres;
+use edda_test_support::{IsolatedPostgres, TestDatabase};
 use serde_json::{Value, json};
-use sqlx::Connection;
+use sha2::{Digest, Sha256};
+use sqlx::{Connection, PgConnection};
+
+async fn install_historical_index(db: &mut PgConnection, version: i32, sql: &str) -> Result<()> {
+	sqlx::raw_sql(sql).execute(&mut *db).await?;
+	let shape: Value = sqlx::query_scalar(include_str!("../src/shape.sql"))
+		.bind(36)
+		.fetch_one(&mut *db)
+		.await?;
+	sqlx::query("INSERT INTO edda_galaxy.migration VALUES($1,$2,$3)")
+		.bind(version)
+		.bind(format!("{:x}", Sha256::digest(sql.as_bytes())))
+		.bind(shape)
+		.execute(db)
+		.await?;
+	Ok(())
+}
+
+async fn restore_version_38_intent(db: &mut PgConnection) -> Result<()> {
+	// Recreate an interruption before 38 was finalized or 46 started.
+	sqlx::raw_sql(
+		"DROP INDEX edda_galaxy.galaxy_baseline_system_chunk;
+		DELETE FROM edda_galaxy.migration WHERE version=46;
+		UPDATE edda_galaxy.migration
+		SET shape=jsonb_build_object('pending',(SELECT shape FROM edda_galaxy.migration WHERE version=37))
+		WHERE version=38",
+	)
+	.execute(db)
+	.await?;
+	Ok(())
+}
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL online DDL lifecycle proof"]
@@ -47,8 +77,7 @@ async fn online_keys_migration() -> Result<()> {
 	assert!(migrate(&mut tx).await.is_err());
 	tx.rollback().await?;
 	migrate_online(&mut db).await?;
-	// Simulate interruption after a valid build but before recording final shape.
-	sqlx::query("UPDATE edda_galaxy.migration SET shape=jsonb_build_object('pending',(SELECT shape FROM edda_galaxy.migration WHERE version=37)) WHERE version=38").execute(&mut db).await?;
+	restore_version_38_intent(&mut db).await?;
 	migrate_online(&mut db).await?;
 	migrate(&mut db).await?;
 	let retained: (String, Value) =
@@ -130,17 +159,12 @@ async fn online_address_migration() -> Result<()> {
 	let mut writer = database.connect().await?;
 	migrate(&mut db).await?;
 	// Install the historical 0037 shape exactly as an existing deployment did.
-	let sql = include_str!("../../migrations/0037_galaxy_commodity_keys.sql");
-	sqlx::raw_sql(sql).execute(&mut db).await?;
-	let shape: Value = sqlx::query_scalar(include_str!("../src/shape.sql"))
-		.fetch_one(&mut db)
-		.await?;
-	use sha2::{Digest, Sha256};
-	sqlx::query("INSERT INTO edda_galaxy.migration VALUES(37,$1,$2)")
-		.bind(format!("{:x}", Sha256::digest(sql.as_bytes())))
-		.bind(shape)
-		.execute(&mut db)
-		.await?;
+	install_historical_index(
+		&mut db,
+		37,
+		include_str!("../../migrations/0037_galaxy_commodity_keys.sql"),
+	)
+	.await?;
 	let history: Vec<(i32, String, Value)> =
 		sqlx::query_as("SELECT version,checksum,shape FROM edda_galaxy.migration ORDER BY version")
 			.fetch_all(&mut db)
@@ -201,7 +225,7 @@ async fn online_address_migration() -> Result<()> {
 	.await?;
 	sqlx::query("UPDATE pg_index SET indisvalid=false WHERE indexrelid='edda_galaxy.galaxy_station_address'::regclass").execute(&mut db).await?;
 	migrate_online(&mut db).await?;
-	sqlx::query("UPDATE edda_galaxy.migration SET shape=jsonb_build_object('pending',(SELECT shape FROM edda_galaxy.migration WHERE version=37)) WHERE version=38").execute(&mut db).await?;
+	restore_version_38_intent(&mut db).await?;
 	let oid: i64 =
 		sqlx::query_scalar("SELECT 'edda_galaxy.galaxy_station_address'::regclass::oid::bigint")
 			.fetch_one(&mut db)
@@ -216,7 +240,7 @@ async fn online_address_migration() -> Result<()> {
 		.await?
 	);
 	let retained: Vec<(i32, String, Value)> = sqlx::query_as(
-		"SELECT version,checksum,shape FROM edda_galaxy.migration WHERE version<38 ORDER BY version",
+		"SELECT version,checksum,shape FROM edda_galaxy.migration WHERE version NOT IN (38,46) ORDER BY version",
 	)
 	.fetch_all(&mut db)
 	.await?;
@@ -271,5 +295,88 @@ async fn online_address_migration() -> Result<()> {
 		"a"
 	);
 	migrate(&mut db).await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL test database"]
+async fn online_baseline_chunk_migration() -> Result<()> {
+	let database = TestDatabase::create().await?;
+	let mut db = database.connect().await?;
+	let mut writer = database.connect().await?;
+	migrate(&mut db).await?;
+	install_historical_index(
+		&mut db,
+		37,
+		include_str!("../../migrations/0037_galaxy_commodity_keys.sql"),
+	)
+	.await?;
+	install_historical_index(
+		&mut db,
+		38,
+		include_str!("../../migrations/0038_galaxy_station_address.sql"),
+	)
+	.await?;
+	sqlx::raw_sql(
+		"INSERT INTO edda_galaxy.baseline_chunk(hash,payload,raw_bytes,raw_system_bytes,entries,refs)
+		SELECT 'chunk-'||n, decode('00','hex'), 1, 1, 1, 1 FROM generate_series(1,4096) n;
+		INSERT INTO edda_galaxy.baseline_system(address,chunk,ordinal)
+		SELECT n::text, 'chunk-'||n, 0 FROM generate_series(1,4096) n;
+		ANALYZE edda_galaxy.baseline_system",
+	)
+	.execute(&mut db)
+	.await?;
+
+	let index_state = "SELECT indexrelid::bigint, indisvalid AND indisready AND indislive
+		FROM pg_index WHERE indexrelid='edda_galaxy.galaxy_baseline_system_chunk'::regclass";
+	// Block the concurrent build after it records its intent, leaving an invalid index to retry.
+	let mut tx = writer.begin().await?;
+	sqlx::query("UPDATE edda_galaxy.baseline_system SET ordinal=0 WHERE address='1'")
+		.execute(&mut *tx)
+		.await?;
+	assert!(migrate_online(&mut db).await.is_err());
+	let (invalid_oid, valid): (i64, bool) = sqlx::query_as(index_state).fetch_one(&mut db).await?;
+	assert!(!valid);
+	tx.rollback().await?;
+
+	migrate_online(&mut db).await?;
+	migrate(&mut db).await?;
+	let index: (i64, bool) = sqlx::query_as(index_state).fetch_one(&mut db).await?;
+	assert!(index.1);
+	assert_ne!(index.0, invalid_oid);
+	let history_sql =
+		"SELECT version,checksum,shape,xmin::text FROM edda_galaxy.migration ORDER BY version";
+	let history: Vec<(i32, String, Value, String)> =
+		sqlx::query_as(history_sql).fetch_all(&mut db).await?;
+	let versions: Vec<_> = history.iter().map(|row| row.0).collect();
+	assert_eq!(versions, [36, 37, 38, 44, 45, 46]);
+
+	migrate_online(&mut db).await?;
+	let retained: Vec<(i32, String, Value, String)> =
+		sqlx::query_as(history_sql).fetch_all(&mut db).await?;
+	let retained_index: (i64, bool) = sqlx::query_as(index_state).fetch_one(&mut db).await?;
+	assert_eq!(history, retained);
+	assert_eq!(index, retained_index);
+
+	let plan: Value = sqlx::query_scalar(
+		"EXPLAIN (FORMAT JSON) SELECT 1 FROM edda_galaxy.baseline_system WHERE chunk=$1",
+	)
+	.bind("chunk-1")
+	.fetch_one(&mut db)
+	.await?;
+	assert!(
+		plan.to_string().contains("galaxy_baseline_system_chunk"),
+		"{plan}"
+	);
+
+	let mut tx = db.begin().await?;
+	sqlx::query("UPDATE edda_galaxy.migration SET version=47 WHERE version=46")
+		.execute(&mut *tx)
+		.await?;
+	assert_eq!(
+		migrate(&mut tx).await.unwrap_err().to_string(),
+		"unknown galaxy migration"
+	);
+	tx.rollback().await?;
 	Ok(())
 }

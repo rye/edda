@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 export type Numeric = number | string;
 export interface Feed {
@@ -85,6 +86,12 @@ export interface TimingFeed extends Feed {
 	phases?: Phase[];
 }
 
+export class ReaderRefused extends Error {
+	constructor() {
+		super("Reader authentication was refused.");
+	}
+}
+
 export async function readJson<T>(path: string, signal: AbortSignal, token?: string): Promise<T> {
 	const response = await fetch(path, {
 		signal,
@@ -93,12 +100,13 @@ export async function readJson<T>(path: string, signal: AbortSignal, token?: str
 		redirect: "error",
 		headers: token ? { authorization: `Bearer ${token}` } : undefined,
 	});
-	if (!response.ok) throw new Error(response.status === 401 ? "Reader credential refused." : "Feed unavailable.");
+	if (response.status === 401 || response.status === 403) throw new ReaderRefused();
+	if (!response.ok) throw new Error("Feed unavailable.");
 	return JSON.parse(await response.text(), (_key: string, value: unknown, context?: { source?: string }) =>
 		typeof value === "number" && context?.source !== undefined ? context.source : value);
 }
 
-export interface Credentials { token?: string; revision: number }
+export interface Credentials { token?: string; revision: number; onRefused?: () => void }
 
 class TemporaryFeedError extends Error {
 	constructor(readonly feed: Feed) {
@@ -106,7 +114,7 @@ class TemporaryFeedError extends Error {
 	}
 }
 
-export function useFeed<T extends Feed>(path: string, { token, revision }: Credentials) {
+export function useFeed<T extends Feed>(path: string, { token, revision, onRefused }: Credentials) {
 	const query = useQuery({
 		queryKey: [path, revision],
 		queryFn: async ({ signal }) => {
@@ -116,9 +124,15 @@ export function useFeed<T extends Feed>(path: string, { token, revision }: Crede
 			if (path === "imports" && (feed as ImportFeed).local?.status === "busy") throw new TemporaryFeedError(feed);
 			return feed;
 		},
-		refetchInterval: 5000,
+		refetchInterval: query => query.state.error instanceof ReaderRefused ? false : 5000,
+		refetchOnWindowFocus: query => !(query.state.error instanceof ReaderRefused),
+		refetchOnReconnect: query => !(query.state.error instanceof ReaderRefused),
 		refetchIntervalInBackground: false,
 	});
+	const refused = query.error instanceof ReaderRefused;
+	useEffect(() => {
+		if (refused) onRefused?.();
+	}, [refused, onRefused]);
 	const failed = query.error instanceof TemporaryFeedError ? query.error.feed as T : undefined;
 	return {
 		data: query.data ?? failed,

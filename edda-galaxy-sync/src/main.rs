@@ -4,6 +4,7 @@ mod chunks;
 mod coverage;
 mod db_retry;
 mod download;
+mod listener;
 mod parser;
 mod reporting;
 mod scope;
@@ -30,7 +31,6 @@ use std::{
 };
 use storage::{atomic, load, lock};
 use storage_limit::{CONFIG_FILE, DiskFloor, StorageLimit, check_space};
-use zeromq::{Socket, SocketRecv};
 
 mod write_timing;
 #[derive(Parser)]
@@ -328,16 +328,25 @@ async fn db(url: &Option<String>) -> Result<sqlx::PgConnection> {
 	.map_err(Into::into)
 }
 fn event(root: &Path, kind: &str, detail: &str) -> Result<()> {
+	event_at(root, kind, detail, chrono::Utc::now())
+}
+fn event_at(
+	root: &Path,
+	kind: &str,
+	detail: &str,
+	at: chrono::DateTime<chrono::Utc>,
+) -> Result<()> {
 	use std::io::Write;
 	let mut f = fs::OpenOptions::new()
 		.create(true)
 		.append(true)
 		.open(root.join("capture-events.jsonl"))?;
-	writeln!(
-		f,
-		"{}",
-		json!({"at":chrono::Utc::now(),"kind":kind,"detail":detail,"coverage":"EDDN PUB/SUB has no replay or sequence guarantee; loss may be unmeasurable"})
-	)?;
+	// Append the complete JSON line in one write.
+	let line = format!(
+		"{}\n",
+		json!({"at":at,"kind":kind,"detail":detail,"coverage":"EDDN PUB/SUB has no replay or sequence guarantee; loss may be unmeasurable"})
+	);
+	f.write_all(line.as_bytes())?;
 	f.sync_all()?;
 	eprintln!("{kind}: {detail}");
 	Ok(())
@@ -356,16 +365,15 @@ async fn guarded_listen(
 		!measured || url.is_some(),
 		"bound ledger requires an explicit database for capture admission"
 	);
-	if limit.disk_floor.is_none()
-		&& (url.is_none() || (!measured && !root.join(CONFIG_FILE).exists()))
-	{
-		return listen(root, endpoint, max, reserve, bound).await;
-	}
-	budgeted_capture(
+	let needs_budget = limit.disk_floor.is_some()
+		|| (url.is_some() && (measured || root.join(CONFIG_FILE).exists()));
+	listener::listen(
 		root,
-		url,
-		Duration::from_secs(30),
-		listen(root, endpoint, max, reserve, bound),
+		endpoint,
+		max,
+		reserve,
+		bound,
+		needs_budget.then_some(url),
 	)
 	.await
 }
@@ -402,96 +410,13 @@ async fn budgeted_capture(
 					eprintln!("capture budget: {r}");
 				}
 				Err(e) => {
-					event(root, "capture_failed", &format!("combined budget: {e:#}"))?;
-					return Err(e);
+					return Err(e).context("combined budget");
 				}
 			}
 		}
 	};
-	// Dropping this invocation's reader closes only its owned socket/queue lock.
+	// The caller owns the capture lifecycle after admission.
 	tokio::select! { r = reader => r, r = monitor => r }
-}
-async fn listen(root: &Path, endpoint: &str, max: u64, reserve: u64, bound: usize) -> Result<()> {
-	ensure!(
-		(1..=256 * 1024 * 1024).contains(&bound),
-		"invalid record bound"
-	);
-	let mut q = storage::Queue::open(root, max, reserve)?;
-	event(
-		root,
-		"capture_start",
-		"possible gap since prior capture; reconciliation required",
-	)?;
-	let mut delay = 1;
-	loop {
-		let mut socket = zeromq::SubSocket::new();
-		let setup = tokio::time::timeout(Duration::from_secs(30), async {
-			socket.connect(endpoint).await?;
-			socket.subscribe("").await
-		})
-		.await;
-		if !matches!(setup, Ok(Ok(()))) {
-			event(root, "reconnect", "connection failed; possible loss")?;
-			tokio::select! { _=tokio::signal::ctrl_c()=>break, _=tokio::time::sleep(Duration::from_secs(delay))=>{} }
-			delay = (delay * 2).min(60);
-			continue;
-		}
-		atomic(
-			&root.join("listener.json"),
-			&json!({"started_at":chrono::Utc::now(),"endpoint":endpoint}),
-		)?;
-		loop {
-			// A buffered ZeroMQ receive can stay immediately ready while durable
-			// synchronous queue writes keep this future inside one poll. Yield
-			// between EVERY frame (including rejected ones) so the sibling budget
-			// monitor can handle completed audits, refusals and its deadline.
-			tokio::task::yield_now().await;
-			let message = tokio::select! { _=tokio::signal::ctrl_c()=>{event(root,"capture_stop","operator interrupt")?; return Ok(());}, m=tokio::time::timeout(Duration::from_secs(120),socket.recv())=>m };
-			match message {
-				Ok(Ok(m)) => {
-					delay = 1;
-					if m.len() != 1 || m.get(0).is_none_or(|b| b.len() > bound) {
-						if let Some(frame) = m.get(0) {
-							retain_rejected(
-								root,
-								&frame[..frame.len().min(bound)],
-								"multipart/oversized: diagnostic first frame prefix only; incomplete",
-								reserve,
-							)?;
-						}
-						event(
-							root,
-							"rejected",
-							"multipart/oversized compressed record; record lost",
-						)?;
-						continue;
-					}
-					match parser::decompress(m.get(0).unwrap(), bound) {
-						Ok(v) => {
-							if let Err(e) = q.push(&v) {
-								event(root, "capture_failed", &e.to_string())?;
-								return Err(e);
-							}
-						}
-						Err(e) => {
-							retain_rejected(root, m.get(0).unwrap(), &format!("{e:#}"), reserve)?;
-						}
-					}
-				}
-				_ => {
-					event(
-						root,
-						"reconnect",
-						"receive error or 120s silence; possible loss",
-					)?;
-					break;
-				}
-			}
-		}
-		tokio::time::sleep(Duration::from_secs(delay)).await;
-		delay = (delay * 2).min(60);
-	}
-	Ok(())
 }
 async fn worker(
 	root: &Path,
@@ -2019,7 +1944,7 @@ mod postgres_tests {
 		.await?;
 		assert!(refused.is_err());
 		assert!(lock(root, "capture.lock").is_ok());
-		assert!(fs::read_to_string(root.join("capture-events.jsonl"))?.contains("combined budget"));
+		assert!(format!("{:#}", refused.unwrap_err()).contains("combined budget"));
 		// Capture can publish while a finite worker drain enumerates the directory.
 		// Read a consecutive prefix through the observed watermark, then drain the
 		// remainder: directory enumeration itself is not a consistent snapshot.

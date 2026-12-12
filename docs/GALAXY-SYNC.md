@@ -85,9 +85,12 @@ acquisition; it needs no database or scope. Migrations are explicit.
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" worker --once --replay-from 1
 ```
 
-Capture zlib-decompresses one EDDN ZeroMQ frame with a bounded output (default
-16 MiB, configurable through 256 MiB), parses JSON, then commits one message to
-the local `queue.sqlite` spool before accepting the next record. SQLite uses
+The listener timestamps each ZeroMQ message at receive and hands it to a
+byte-bounded queue. A blocking processor validates framing, decompresses with a
+bounded output (default 16 MiB, configurable through 256 MiB), parses JSON, and
+commits ordered batches to the local `queue.sqlite` spool. It flushes at 128
+records, after a 25-millisecond batching window, or when encoded payloads reach
+16 MiB. Per-record processing and storage stalls can add latency. SQLite uses
 WAL, `synchronous=FULL`, and macOS full-fsync settings. Raw payloads have SHA-256
 checksums, sequence numbers form an integer primary key, and counters track quota
 usage without enumerating files. Message publication and the next sequence update
@@ -100,8 +103,8 @@ remaining tail when a finite drain completes or a graceful interrupt is handled.
 Every acknowledged selected observation has already committed in the galaxy
 crate; a crash can replay up to 100 completed records, including the threshold
 record if its checkpoint publication was interrupted, through canonical ingest
-deduplication. Capture still durably commits each frame individually. The worker
-stops on sequence gaps, payload checksum failures and database failures.
+deduplication. The worker stops on sequence gaps, payload checksum failures and
+database failures.
 Application data errors are copied durably into SQLite's `quarantine` table before
 advancing, so one malformed record cannot permanently block later messages.
 
@@ -134,12 +137,18 @@ it never restarts clients. Budget for the temporary duplicate spool before copyi
 
 EDDN PUB/SUB offers neither replay nor a delivery sequence: **capture is not
 lossless**. Connection errors/120-second silence cause reconnect with 1–60 second
-backoff. `capture-events.jsonl` records starts, stops, rejects and possible gaps.
-Quota/reserve failures stop capture without silently evicting data. Filesystem
-allocation/metadata overhead is additional to the logical queue byte quota;
-actual free-space reserve checks cover the volume. The Rust ZeroMQ library may
-buffer/allocate a wire frame before the application can enforce its compressed
-size limit; use process memory limits for a hard transport allocation ceiling.
+backoff. `capture-events.jsonl` records starts, stops, rejects, possible gaps,
+and counted `capture_loss` events for receive buffer overflow and abandoned
+backlogs. The buffer charges compressed payload and framing bytes, with a 64 MiB
+minimum budget that grows if needed to admit one maximum-size frame.
+`listener.json` reports queue depth and high-water bytes, dropped messages,
+latest and largest batches, and maximum receive-to-durable latency. The
+processor publishes these periodically and on shutdown, so updates can lag
+during a storage stall. Quota/reserve failures stop capture and roll back the
+entire affected batch. The logical queue quota counts payload bytes, and the
+free-space reserve covers filesystem allocation and metadata overhead. ZeroMQ
+can allocate a wire frame before the application enforces its compressed size
+limit. Use process memory limits for a hard transport allocation ceiling.
 
 Rejected compressed payloads are retained under `rejected/` with diagnostics,
 capped at 64 MiB total. A full quarantine stops capture. Multipart/oversized
@@ -568,21 +577,24 @@ it does not control or terminate an external curl process.
 
 With both `DATABASE_URL`/`--database-url` and budget configuration, `listen` checks
 admission before connecting, then waits 30 seconds between background checks.
-Filesystem scans and database access run away from the network reader;
-a cooperative yield between frames lets the monitor run even while buffered
-receives stay ready and per-frame durable commits keep the reader busy.
-A check timeout (120 seconds), error or refusal drops only this invocation's reader,
-socket and queue lock and exits nonzero. It never signals API/Postgres or another
-listener. The old running listener must be replaced by its owner to enable this.
+Filesystem scans and database access run away from the network reader.
+A cooperative yield between frames lets the monitor run while buffered receives
+stay ready. A check timeout (120 seconds), error or refusal stops this
+invocation's reader and exits nonzero after the processor releases the queue
+lock. The processor stops taking new batches on refusal. A write already in
+progress can finish. The first interrupt drains the receive queue while budget
+checks continue. A second interrupt or a 30-second drain deadline abandons the
+remaining backlog and logs its size once the processor can resume. If an in-flight
+call still prevents exit after the abort, use SIGTERM (for example, `kill PID`).
+Further Ctrl-C presses have no effect. The old running listener must be replaced
+by its owner to enable this.
 The filesystem walker checks its deadline between entries/batches and while
 waiting for the shared lock. A kernel filesystem call itself cannot be
 interrupted, so this is a cooperative deadline rather than a guaranteed process
 termination time.
 The deadline is operational. The SQLite queue avoids per-message filesystem
-metadata scans; the old ten-minute allowance has been removed. This does not change the fixed storage cap,
-margin, per-frame queue quota or free-space reserve. Projection/import mutations
-wait for admission; capture retains its per-frame quota/reserve checks while a
-background audit runs.
+metadata scans. Projection and import mutations wait for admission. Capture
+checks the quota and reserve for each batch while a background audit runs.
 Without both settings capture keeps only its queue quota/free-space guards.
 The 20 GiB default margin exceeds the 10 GiB queue cap and provides headroom for
 in-flight growth; include external WAL/staging paths explicitly. This remains a

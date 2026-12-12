@@ -1794,6 +1794,7 @@ mod guard_tests {
 			root: root.path().into(),
 			database_volume: None,
 			reserve: u64::MAX,
+			reporting: reporting::Config::default(),
 		};
 		assert!(guard.storage_limit(None, true, Some(1)).is_err());
 		guard.database_volume = Some(root.path().into());

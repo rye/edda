@@ -2,7 +2,8 @@
 //! Rebuilt from canonical records on startup; never a second raw-data authority.
 use anyhow::{Context, Result, ensure};
 use edda_commander::StoredRecord;
-use serde::{Deserialize, Serialize};
+pub use edda_domain::query::ConstructionQuery as Query;
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
 	collections::{BTreeMap, VecDeque},
@@ -13,22 +14,6 @@ const MAX_SITES: usize = 128;
 const MAX_OBSERVATIONS: usize = 16_384;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_RESOURCES: usize = 128;
-
-#[derive(Debug, Default, Clone, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Query {
-	pub market_id: Option<String>,
-	pub station_name: Option<String>,
-	/// latest (default), history, or sites.
-	pub view: Option<String>,
-	pub commodity: Option<String>,
-	pub remaining_only: bool,
-	pub changes_only: bool,
-	pub before_sequence: Option<String>,
-	pub at_sequence: Option<String>,
-	pub at_time: Option<String>,
-	pub limit: Option<usize>,
-}
 
 fn decimal(value: Option<&Value>) -> Option<u64> {
 	let value = value?;

@@ -1,0 +1,171 @@
+//! Wire requests shared by HTTP and MCP.
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct ConstructionQuery {
+	/// Exact market ID as a decimal string. Cannot be combined with station_name.
+	pub market_id: Option<String>,
+	/// Exact station label; ambiguous matches return alternatives.
+	pub station_name: Option<String>,
+	/// latest (default), history (newest sequence first), or sites (all retained depots).
+	pub view: Option<String>,
+	/// Canonical commodity name or localized display name, for example structuralregulators.
+	pub commodity: Option<String>,
+	/// In latest view, include only resources with positive remaining amounts.
+	pub remaining_only: bool,
+	/// In history view, omit repeated reports with unchanged full state.
+	pub changes_only: bool,
+	/// Exclusive sequence cursor returned by history paging.
+	pub before_sequence: Option<String>,
+	/// In latest view, select the last processed report at or before this sequence.
+	pub at_sequence: Option<String>,
+	/// In latest view, select a retained report at or before this RFC3339 source timestamp.
+	pub at_time: Option<String>,
+	/// History page size, 1..100; default 25. Latest requirements are bounded separately.
+	pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CommodityQuery {
+	/// Exact market commodity name or symbol. Engineering materials are not commodities.
+	pub commodity: String,
+	/// Explicit [x,y,z] light-year coordinates; omission uses last confirmed commander location.
+	#[serde(default, alias = "center_ly", skip_serializing_if = "Option::is_none")]
+	pub center: Option<[f64; 3]>,
+	#[serde(default = "radius")]
+	pub radius_ly: f64,
+	#[serde(default = "limit")]
+	pub limit: u32,
+	#[serde(default = "stock")]
+	pub min_stock: u64,
+	#[serde(default)]
+	pub max_age_seconds: Option<u64>,
+	#[serde(default = "carriers")]
+	pub include_carriers: bool,
+}
+impl CommodityQuery {
+	/// Checks the commodity request bounds shared by HTTP and MCP.
+	pub fn is_valid(&self) -> bool {
+		!self.commodity.trim().is_empty()
+			&& self.commodity.len() <= 128
+			&& !self.commodity.chars().any(char::is_control)
+			&& self.commodity.bytes().any(|b| b.is_ascii_alphanumeric())
+			&& self.radius_ly.is_finite()
+			&& (0.0..=100_000.0).contains(&self.radius_ly)
+			&& (1..=100).contains(&self.limit)
+			&& self.min_stock <= i64::MAX as u64
+			&& self.max_age_seconds.is_none_or(|n| n <= i64::MAX as u64)
+			&& self
+				.center
+				.is_none_or(|p| p.iter().all(|n| n.is_finite() && n.abs() <= 1e7))
+	}
+}
+
+fn radius() -> f64 {
+	100.0
+}
+fn limit() -> u32 {
+	20
+}
+fn stock() -> u64 {
+	1
+}
+fn carriers() -> bool {
+	true
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use serde_json::{Value, from_value, json, to_value};
+
+	#[test]
+	fn construction_wire_defaults_explicit_fields_and_decimal_ids() {
+		let defaults = json!({
+			"market_id": null, "station_name": null, "view": null, "commodity": null,
+			"remaining_only": false, "changes_only": false, "before_sequence": null,
+			"at_sequence": null, "at_time": null, "limit": null
+		});
+		for input in [
+			json!({}),
+			json!({
+				"market_id": "18446744073709551615", "view": "history",
+				"changes_only": true, "before_sequence": "42", "limit": 100
+			}),
+			json!({
+				"station_name": "Synthetic Depot", "view": "latest", "commodity": "steel",
+				"remaining_only": true, "at_sequence": "41"
+			}),
+			json!({"at_time": "2026-01-01T00:00:00Z"}),
+		] {
+			let mut expected = defaults.as_object().unwrap().clone();
+			expected.extend(input.as_object().unwrap().clone());
+			let query: ConstructionQuery = from_value(input).unwrap();
+			assert_eq!(to_value(query).unwrap(), Value::Object(expected));
+		}
+		for invalid in [json!({"market_id": u64::MAX}), json!({"unexpected": true})] {
+			assert!(from_value::<ConstructionQuery>(invalid).is_err());
+		}
+	}
+
+	#[test]
+	fn commodity_wire_defaults_explicit_fields_and_center_alias() {
+		let query: CommodityQuery = from_value(json!({"commodity": "gold"})).unwrap();
+		assert_eq!(
+			to_value(query).unwrap(),
+			json!({
+				"commodity": "gold", "radius_ly": 100.0, "limit": 20, "min_stock": 1,
+				"max_age_seconds": null, "include_carriers": true
+			})
+		);
+		let expected = json!({
+			"commodity": "gold", "center": [1.0, -2.0, 3.0], "radius_ly": 50.0,
+			"limit": 100, "min_stock": 5, "max_age_seconds": 3600, "include_carriers": false
+		});
+		let mut alias = expected.as_object().unwrap().clone();
+		let center = alias.remove("center").unwrap();
+		alias.insert("center_ly".into(), center);
+		for input in [expected.clone(), Value::Object(alias)] {
+			let query: CommodityQuery = from_value(input).unwrap();
+			assert_eq!(to_value(query).unwrap(), expected);
+		}
+		for invalid in [
+			json!({}),
+			json!({"commodity": "gold", "unexpected": true}),
+			json!({"commodity": "gold", "center": [0, 0, 0], "center_ly": [1, 1, 1]}),
+		] {
+			assert!(from_value::<CommodityQuery>(invalid).is_err());
+		}
+	}
+
+	#[test]
+	fn commodity_validation_retains_query_limits() {
+		let limits = [
+			(json!({"radius_ly": 0, "limit": 1, "min_stock": 0}), true),
+			(
+				json!({
+					"radius_ly": 100_000, "limit": 100, "min_stock": i64::MAX,
+					"max_age_seconds": i64::MAX, "center": [1e7, -1e7, 0]
+				}),
+				true,
+			),
+			(json!({"radius_ly": -1}), false),
+			(json!({"radius_ly": 100_001}), false),
+			(json!({"limit": 0}), false),
+			(json!({"limit": 101}), false),
+			(json!({"min_stock": u64::MAX}), false),
+			(json!({"max_age_seconds": u64::MAX}), false),
+			(json!({"center": [1e7 + 1.0, 0, 0]}), false),
+		];
+		for (input, valid) in limits {
+			let mut input = input;
+			input["commodity"] = json!("gold");
+			let args: CommodityQuery = from_value(input.clone()).unwrap();
+			assert_eq!(args.is_valid(), valid, "{input}");
+		}
+	}
+}

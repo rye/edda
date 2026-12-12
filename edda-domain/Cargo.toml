@@ -8,4 +8,5 @@ publish.workspace = true
 anyhow.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 serde.workspace = true
+schemars = { version = "1.2", optional = true }
 serde_json.workspace = true

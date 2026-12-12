@@ -1,9 +1,33 @@
-# Edda UI spike
+# Edda UI
 
-Bun serves the legacy dashboard directly from the Rust API's frontend source
-directory. Reload the page after changing its assets. The default route is
-`/dashboard`. The experimental React dashboard is at `/next`, with TanStack
-Router for client routes and TanStack Query for the two galaxy feeds.
+Open `http://127.0.0.1:8740/` for Backfill. The React navigation links to
+`/backfill` for import progress, write latency and throughput, and to `/galaxy`
+for coverage and system density. `/next`, `/next/backfill` and `/next/galaxy`
+redirect to those views. Live events, Commander, Ingest, and Storage &
+maintenance stay at `/dashboard#events`, `#commander`, `#ingest`, and `#storage`.
+
+On Bun, the legacy Backfill and Galaxy tabs and their old hash links open the
+React views. Bun inserts one external bridge script into the legacy HTML.
+The legacy service worker fetches the shell network-first, so an online
+installed PWA receives the bridge even when an older shell is cached. An
+offline launch can still fall back to its existing cached legacy shell.
+
+Backfill polls one timing feed. The latency legend toggles individual series,
+whole rows or percentile columns, and remembers the selection in browser
+storage. The initial selection shows p99 and Max for the available
+`chunk_write`, `commit` and `checkpoint` phases, or the first three phase names
+if none are present. Colors follow the phase, never its rank or visibility.
+The eight most-used phases each own one of eight validated colors, with the
+three defaults first. The other known phases (`apply`, `evidence_prune` and the
+`baseline_*` phases) reuse a color and add point markers. Unknown phase names
+hash into the eight colors and are also marked. A phase reported by both
+sources keeps its color, and its `eddn` series draws at reduced opacity. Legend
+rows and readout labels name the source, for example `import · commit` and
+`eddn · commit`. Their series can be toggled independently. Percentile lines
+are steps that hold each window's value back to the previous window end. Use the plot's arrow keys to inspect a time window.
+
+After updating this app, run `git pull` and restart your Bun server on port
+8740 to pick up the new routes and bundle. The Rust API can keep running.
 
 ## Install and verify
 
@@ -18,11 +42,18 @@ bun run typecheck
 bun test
 ```
 
+From anywhere in the repo, `mise run ui` runs the frozen install, typecheck,
+and fast tests from `apps/edda-ui`.
+
 The opt-in parity test builds the Rust API into the checkout's `target`
 directory, runs PostgreSQL and both APIs against synthetic data on ephemeral
-loopback ports, and cleans up afterward. Put `initdb`, `postgres`, and `psql` on
-`PATH` or set `EDDA_UI_PG_BIN` to their directory. Run the test as an ordinary
-user.
+loopback ports, and cleans up afterward. It compares the three native feeds,
+including database import progress and local checkpoint fallback. Put
+`initdb`, `postgres`, and `psql` on `PATH` or set `EDDA_UI_PG_BIN` to their
+directory. Run the test as an ordinary user. On macOS,
+`EDDA_UI_FIXTURE_BACKGROUND=1` lowers the priority of the build and fixture
+processes. The parity check compares `items_per_second` numerically because
+Rust can serialize an integral rate as `0.0` and Bun as `0`.
 
 ```sh
 EDDA_UI_PARITY=1 bun test test/parity.test.ts
@@ -45,6 +76,7 @@ Other Rust apps recognize the UI table and ignore its contents.
 bind = "127.0.0.1:8740"
 upstream = "http://127.0.0.1:8733"
 # dashboard_dir = "edda-ingest-api/src/dashboard"
+# dashboard_sync_dir = "path/to/galaxy-sync"
 # reader_token_file = "path/to/reader.token"
 dashboard_trusted_devices = false
 # dashboard_database = "example_dashboard_db"
@@ -58,6 +90,7 @@ dashboard_trusted_devices = false
 | `bind` | `127.0.0.1:8740`. Use an IPv4 or bracketed IPv6 address and port. |
 | `upstream` | `[reader].server`. Use an HTTP(S) origin. Non-loopback HTTP requires `[reader].allow_insecure_http = true`. Without an upstream, proxy routes return 502. |
 | `dashboard_dir` | The Rust dashboard source directory in the checkout. |
+| `dashboard_sync_dir` | `[edda-ingest-api].dashboard_sync_dir`. The imports feed scans this directory’s `imports/` checkpoints when the database is unconfigured, needs the migration, or returns no import rows. Override with `--dashboard-sync-dir PATH`. |
 | `reader_token_file` | `[reader].token_file`. Use the same current reader credential as the Rust API in token mode. Without it, native token-authenticated reads return 401. |
 | `dashboard_trusted_devices` | `false`. Enable only on a trusted network with trusted mode also enabled on the Rust upstream. |
 | `dashboard_database` | Database name from the selected database group. |
@@ -100,13 +133,17 @@ routes. Keep the Rust listener on loopback or behind the same trusted network
 boundary. For access beyond loopback, put TLS in front of the UI when carrying
 reader credentials.
 
-Bun serves the legacy shell, assets and session endpoint, the `/next` shell and
-bundle, and two native Postgres feeds under `/v1/dashboard/galaxy/`:
-`write-timing` and `coverage`. The native reads share the Rust SQL and preserve
+Bun serves the legacy shell, assets and session endpoint, the React shell and
+bundle, and three native feeds under `/v1/dashboard/galaxy/`:
+`write-timing`, `coverage`, and `imports`. The native reads share the Rust SQL and preserve
 the original JSON numeric tokens on the wire. Bun streams other `/v1/*` and
 `/health` routes to Rust, including SSE and both dashboard WebSocket streams.
-The `imports` route stays with Rust because it can fall back to a local scan.
 Maintenance and private write routes also stay with Rust.
+
+Bun enumerates the checkpoint directory eagerly, while Rust reads a bounded
+number of entries. Bun examines at most 256 entries and reads at most 64
+checkpoint files. A scan that takes longer than two seconds returns
+`unavailable`; subsequent requests return `busy` until the scan settles.
 
 ## Switch over and back
 
@@ -115,7 +152,7 @@ Maintenance and private write routes also stay with Rust.
    mode on both servers, or configure their common reader credential.
 2. From the repo root, run
    `bun run --cwd apps/edda-ui start --bind 127.0.0.1:8740`. Open
-   `http://127.0.0.1:8740/dashboard`, then check the feeds and streams before
+   `http://127.0.0.1:8740/`, then check the feeds and streams before
    directing dashboard users to the new port.
 3. To keep the old public dashboard address, during a planned restart move
    the Rust API to a different bind address first. Point Bun's explicit
@@ -125,9 +162,8 @@ Maintenance and private write routes also stay with Rust.
    If you swapped ports, stop Bun first, then restore the Rust listener and
    any changed caller addresses.
 
-The React view covers the two native feeds. The legacy view provides the
-other dashboard screens. A rejected upstream WebSocket handshake surfaces as
-a generic 502 at the bridge. The spike has no separate TLS listener or reader
+A rejected upstream WebSocket handshake surfaces as
+a generic 502 at the bridge. The UI has no separate TLS listener or reader
 credential overlap file.
 
 Bun normalizes dot segments before route dispatch. The static allowlist and

@@ -114,3 +114,15 @@ ignored:5442:*:observer:other
 	await chmod(file, 0o640);
 	expect(await pgpass(file, target)).toBeUndefined();
 });
+
+test("checkpoint directory follows CLI, UI, then ingest config with relative paths", async () => {
+	const file = join(root, "edda.toml");
+	const ingest = '[edda-ingest-api]\ndashboard_sync_dir="shared-sync"\n';
+	await writeFile(file, ingest);
+	expect((await loadConfig([], child, {})).dashboardSyncDir).toBe(join(root, "shared-sync"));
+	await writeFile(file, ingest + '[edda-ui]\ndashboard_sync_dir="ui-sync"\n');
+	expect((await loadConfig([], child, {})).dashboardSyncDir).toBe(join(root, "ui-sync"));
+	expect((await loadConfig(["--dashboard-sync-dir=cli-sync"], child, {})).dashboardSyncDir).toBe(join(child, "cli-sync"));
+	await writeFile(file, '[edda-ingest-api]\ndashboard_sync_dir=3\n');
+	await expect(loadConfig([], child, {})).rejects.toThrow("invalid dashboard_sync_dir");
+});

@@ -1,22 +1,29 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { openSync, closeSync } from "node:fs";
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { dashboardSource } from "../src/config";
 import { start } from "../src/server";
 
 const enabled = process.env.EDDA_UI_PARITY === "1";
+const background = process.env.EDDA_UI_FIXTURE_BACKGROUND === "1";
+const buildTimeout = background ? 30 * 60_000 : 4 * 60_000;
 const repo = resolve(import.meta.dir, "../../..");
 const database = { name: "edda_fixture", user: "edda_fixture_user", host: "127.0.0.1", port: 0 };
-const feeds = ["/v1/dashboard/galaxy/write-timing", "/v1/dashboard/galaxy/coverage"];
+const imports = "/v1/dashboard/galaxy/imports";
+const feeds = ["/v1/dashboard/galaxy/write-timing", "/v1/dashboard/galaxy/coverage", imports];
 const token = "synthetic-parity-reader-token";
 const headers = { authorization: `Bearer ${token}` };
 const fixtureEnv = { PATH: process.env.PATH ?? "", LC_ALL: "C", TZ: "UTC" };
 let directory: string;
 let postgres: ReturnType<typeof Bun.spawn>;
 let rust: ReturnType<typeof Bun.spawn>;
+let localRust: ReturnType<typeof Bun.spawn>;
+let syncDir: string;
 let ui: Awaited<ReturnType<typeof start>>;
 let upstream: URL;
+let localBase: URL;
+let readerFile: string;
 const fixturePorts: number[] = [];
 const pgEnvironment = ["PGHOSTADDR", "PGHOST", "PGPORT", "PGPASSFILE", "PGSSLMODE"] as const;
 const originalPgEnvironment = new Map(pgEnvironment.map(key => [key, process.env[key]]));
@@ -25,10 +32,15 @@ function pg(name: string) {
 	return process.env.EDDA_UI_PG_BIN ? join(process.env.EDDA_UI_PG_BIN, name) : name;
 }
 
+function fixtureCommand(command: string[]) {
+	return background
+		? ["nice", "-n", "15", "taskpolicy", "-b", ...command] : command;
+}
+
 function logged(command: string[], log: string) {
 	const fd = openSync(log, "w", 0o600);
 	try {
-		return Bun.spawn(command, { cwd: directory, env: fixtureEnv, stdin: "ignore", stdout: fd, stderr: fd });
+		return Bun.spawn(fixtureCommand(command), { cwd: directory, env: fixtureEnv, stdin: "ignore", stdout: fd, stderr: fd });
 	} finally {
 		closeSync(fd);
 	}
@@ -47,8 +59,8 @@ async function waitFor<T>(fn: () => Promise<T | undefined>, proc: ReturnType<typ
 }
 
 async function psql(...args: string[]) {
-	const proc = Bun.spawn([pg("psql"), "-X", "--no-password", "-qAt", "-v", "ON_ERROR_STOP=1",
-		"-h", database.host, "-p", String(database.port), "-U", database.user, ...args],
+	const proc = Bun.spawn(fixtureCommand([pg("psql"), "-X", "--no-password", "-qAt", "-v", "ON_ERROR_STOP=1",
+		"-h", database.host, "-p", String(database.port), "-U", database.user, ...args]),
 	{ env: fixtureEnv, stdout: "pipe", stderr: "ignore" });
 	const output = await new Response(proc.stdout).text();
 	if (await proc.exited !== 0) throw new Error("fixture SQL failed");
@@ -65,8 +77,9 @@ async function stop(proc: ReturnType<typeof Bun.spawn> | undefined) {
 // Replace numeric primitives with their original JSON source before sorting object
 // keys. Comparing the resulting bytes preserves integers and decimal scale.
 function canonical(text: string) {
-	const value = JSON.parse(text, (_key: string, value: unknown, context?: { source?: string }) =>
-		typeof value === "number" ? { "$numeric": context!.source } : value);
+	const value = JSON.parse(text, (key: string, value: unknown, context?: { source?: string }) =>
+		typeof value === "number" && key !== "items_per_second" ? { "$numeric": context!.source } : value);
+	// Each server records its own request time. Checkpoint mtime and all other fields must match.
 	delete value.sampled_at_unix;
 	return JSON.stringify(value, (_key, value) => {
 		if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -87,13 +100,13 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 			...fixtureEnv,
 			CARGO_TARGET_DIR: join(repo, "target"),
 			CARGO_BUILD_BUILD_DIR: join(repo, "target/build-dir"),
-			CARGO_BUILD_JOBS: "4",
+			CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? "2",
 			RUSTUP_HOME: process.env.RUSTUP_HOME,
 			CARGO_HOME: process.env.CARGO_HOME,
 			RUSTC_WRAPPER: "",
 		};
-		const build = Bun.spawn(["cargo", "build", "--locked", "-p", "edda-ingest-api", "--bin", "edda-ingest-api"],
-			{ cwd: repo, env, stdout: "inherit", stderr: "inherit" });
+		const build = Bun.spawn(fixtureCommand(["cargo", "build", "--locked", "-p", "edda-ingest-api", "--bin", "edda-ingest-api"]),
+			{ cwd: repo, env, stdout: "inherit", stderr: "inherit", signal: AbortSignal.timeout(buildTimeout) });
 		if (await build.exited !== 0) throw new Error("isolated Rust API build failed");
 		const cluster = join(directory, "cluster");
 		const init = logged([pg("initdb"), "-A", "trust", "--no-locale", "-E", "UTF8", "-U", database.user, "-D", cluster],
@@ -103,7 +116,7 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 			const temporary = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
 			database.port = temporary.port!;
 			await temporary.stop(true);
-		} while (database.port === 55432);
+		} while ([5432, 55432, 8733, 8740].includes(database.port));
 		fixturePorts.push(database.port);
 		process.env.PGPORT = String(database.port);
 		postgres = logged([pg("postgres"), "-D", cluster, "-h", "127.0.0.1", "-p", String(database.port),
@@ -114,29 +127,48 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 		}, postgres);
 		await psql("-d", "postgres", "-c", "CREATE DATABASE edda_fixture");
 		const collector = join(directory, "collector.token");
-		const reader = join(directory, "reader.token");
+		const reader = readerFile = join(directory, "reader.token");
 		await writeFile(collector, "synthetic-parity-collector-token", { mode: 0o600 });
 		await writeFile(reader, token, { mode: 0o600 });
-		const log = join(directory, "rust.log");
-		rust = logged([join(repo, "target/debug/edda-ingest-api"), "--no-config", "--bind", "127.0.0.1:0",
-			"--data-dir", join(directory, "data"), "--collector-id", "fixture", "--token-file", collector, "--reader-token-file", reader,
-			"--dashboard-database", database.name, "--dashboard-maintenance-user", database.user,
-			"--dashboard-database-host", database.host, "--dashboard-database-port", String(database.port)], log);
-		const address = await waitFor(async () =>
-			/listening on (127\.0\.0\.1:\d+)/.exec(await Bun.file(log).text())?.[1], rust);
-		upstream = new URL(`http://${address}`);
-		fixturePorts.push(Number(upstream.port));
-		await waitFor(async () => (await fetch(new URL("/health/ready", upstream), { signal: AbortSignal.timeout(100) })).ok || undefined, rust);
+		syncDir = join(directory, "sync");
+		await mkdir(join(syncDir, "imports"), { recursive: true });
+		await writeFile(join(syncDir, "imports", "fixture.json"),
+			'{"ordinal":18446744073709551615,"complete":false,"selected":5}');
+		await writeFile(join(syncDir, "imports", "séquence.json"), '[10,2,null,null,false,null,"fixture"]');
+		await writeFile(join(syncDir, "imports", "duplicate.json"), '{"ordinal":1,"ordinal":2}');
+		async function launch(label: string, options: string[]) {
+			const log = join(directory, `${label}.log`);
+			const proc = logged([join(repo, "target/debug/edda-ingest-api"), "--no-config", "--bind", "127.0.0.1:0",
+				"--data-dir", join(directory, label), "--collector-id", "fixture",
+				"--token-file", collector, "--reader-token-file", reader, "--dashboard-sync-dir", syncDir, ...options], log);
+			if (label === "rust") rust = proc;
+			else localRust = proc;
+			const address = await waitFor(async () =>
+				/listening on (127\.0\.0\.1:\d+)/.exec(await Bun.file(log).text())?.[1], proc);
+			const base = new URL(`http://${address}`);
+			fixturePorts.push(Number(base.port));
+			await waitFor(async () => (await fetch(new URL("/health/ready", base), { signal: AbortSignal.timeout(100) })).ok || undefined, proc);
+			return base;
+		}
+		upstream = await launch("rust", ["--dashboard-database", database.name, "--dashboard-maintenance-user", database.user,
+			"--dashboard-database-host", database.host, "--dashboard-database-port", String(database.port)]);
 		const config = {
 			database, upstream, hostname: "127.0.0.1", port: 0,
-			dashboardDir: dashboardSource, trustedDevices: false, readerTokenFile: reader,
+			dashboardDir: dashboardSource, dashboardSyncDir: syncDir, trustedDevices: false, readerTokenFile: reader,
+			// Keep the comparison independent of runner load; the timeout itself is unit-tested.
+			scanTimeoutMs: 60_000,
 		};
 		const empty = await start(config);
 		fixturePorts.push(empty.server.port!);
 		try {
 			for (const path of feeds) {
 				const response = await fetch(new URL(path, empty.server.url), { headers });
-				expect((await response.json()).status).toBe("migration_required");
+				const body = await response.json();
+				expect(body.status).toBe("migration_required");
+				if (path === imports) {
+					expect(body.database_bytes).toBeGreaterThan(0);
+					expect(body.local.imports).toContainEqual(expect.objectContaining({ name: "fixture.json", status: "available" }));
+				}
 			}
 		} finally {
 			await empty.close();
@@ -145,18 +177,26 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 		await apply("-c", "CREATE SCHEMA edda_galaxy", "-f", join(repo, "migrations/0044_galaxy_import_progress.sql"),
 			"-f", join(repo, "migrations/0045_galaxy_write_timing.sql"));
 		await apply("-c", `
+			INSERT INTO edda_galaxy.import_progress
+				(root, scope_hash, observed_at, source, ordinal, selected, outside, deferred,
+					complete, source_position, source_total, database_bytes)
+			VALUES ('fixture', 'scope', date_trunc('minute', now()) - interval '2 minutes',
+					'synthetic', 9007199254740993, 2, 3, 0, false, 100, 1000, 4567),
+				('fixture', 'scope', date_trunc('minute', now()) - interval '1 minute',
+					'synthetic', 9007199254741593, 202, 403, 0, false, 400, 1000, 5678);
 			INSERT INTO edda_galaxy.write_timing
 			SELECT finish - interval '1 minute', finish, 'fixture', 'source', 'import', 'stage',
-				5, 17, 9007199254740993, 9007199254740993, 2, 4, 0,
-				array_fill(0::bigint, ARRAY[31]) || 5::bigint
+				100, 17, 9007199254740993, 9007199254740993, 3, 15, 0,
+				ARRAY[0,0,50,40,5,4,1]::bigint[] || array_fill(0::bigint, ARRAY[25])
 			FROM (SELECT date_trunc('minute', now()) - interval '5 minutes' AS finish) AS bounds;
 			INSERT INTO edda_galaxy.coverage_snapshot (kind, root, source, ordinal, observed_at, complete, data)
 			VALUES ('import', 'fixture', 'synthetic', 9007199254740993, '2026-01-01 UTC', true,
 				'{"bigint":9007199254740993,"numeric":12345678901234567890.1234567890}');
 		`);
+		localBase = await launch("local-rust", []);
 		ui = await start(config);
 		fixturePorts.push(ui.server.port!);
-	}, 240_000);
+	}, buildTimeout + 60_000);
 
 	afterAll(async () => {
 		for (const [key, value] of originalPgEnvironment) {
@@ -164,7 +204,7 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 			else process.env[key] = value;
 		}
 		try { await ui?.close(); } finally {
-			try { await stop(rust); } finally {
+			try { await Promise.all([stop(rust), stop(localRust)]); } finally {
 				try { await stop(postgres); } finally {
 					if (directory) await rm(directory, { recursive: true, force: true });
 				}
@@ -190,7 +230,19 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 			}
 			const [actual, expected] = await Promise.all([native.text(), original.text()]);
 			expect(actual).toContain("9007199254740993");
-			expect(JSON.parse(actual).sampled_at_unix).toBeGreaterThan(0);
+			const payload = JSON.parse(actual);
+			expect(payload.sampled_at_unix).toBeGreaterThan(0);
+			if (path === imports) {
+				expect(payload.status).toBe("available");
+				expect(payload.database_bytes).toBeGreaterThan(0);
+				expect(payload.imports[0].latest.items_per_second).toBe(10);
+				expect(payload.local).toBeUndefined();
+			}
+			if (path.endsWith("/write-timing")) {
+				for (const point of [payload.phases[0].latest, payload.phases[0].trend[0]]) {
+					expect(point).toMatchObject({ p50_micros: 3, p90_micros: 7, p95_micros: 15, p99_micros: 31 });
+				}
+			}
 			expect(canonical(actual)).toBe(canonical(expected));
 			const again = await fetch(new URL(path, ui.server.url), { headers });
 			expect(await again.text()).toBe(actual);
@@ -217,15 +269,43 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 		}
 	});
 
-	test("serves the legacy shell and proxies Rust-only imports", async () => {
+	test("serves the Rust legacy shell with one external Bun bridge added", async () => {
 		const [shell, rustShell] = await Promise.all([
 			fetch(new URL("/dashboard", ui.server.url)),
 			fetch(new URL("/dashboard", upstream)),
 		]);
-		expect(await shell.text()).toBe(await rustShell.text());
-		const imports = await fetch(new URL("/v1/dashboard/galaxy/imports", ui.server.url), { headers });
-		const rustImports = await fetch(new URL("/v1/dashboard/galaxy/imports", upstream), { headers });
-		expect(imports.status).toBe(200);
-		expect(canonical(await imports.text())).toBe(canonical(await rustImports.text()));
+		const bridge = '<script src="/next/legacy-bridge.js" defer></script>';
+		const actual = await shell.text();
+		expect(actual.split(bridge)).toHaveLength(2);
+		expect(actual.replace(bridge, "")).toBe(await rustShell.text());
+	});
+
+	test("matches Rust for a local scan with no configured database", async () => {
+		const localUi = await start({
+			hostname: "127.0.0.1", port: 0, dashboardDir: dashboardSource, dashboardSyncDir: syncDir,
+			readerTokenFile: readerFile, trustedDevices: false,
+		});
+		fixturePorts.push(localUi.server.port!);
+		async function poll() {
+			const responses = await Promise.all([localUi.server.url, localBase].map(base =>
+				fetch(new URL(imports, base), { headers })));
+			for (const response of responses) expect(response.status).toBe(200);
+			const [actual, expected] = await Promise.all(responses.map(response => response.text()));
+			expect(canonical(actual)).toBe(canonical(expected));
+			return actual;
+		}
+		try {
+			const actual = await poll();
+			expect(actual).toContain("18446744073709551615");
+			const local = JSON.parse(actual).local;
+			expect(local.imports).toContainEqual(expect.objectContaining({ name: "fixture.json", items_per_second: null }));
+			expect(local.imports).toContainEqual(expect.objectContaining({ name: "duplicate.json", status: "unavailable" }));
+			await writeFile(join(syncDir, "imports", "séquence.json"), '[5,1,null,null,false,null,"fixture"]');
+			const second = JSON.parse(await poll()).local.imports;
+			expect(second).toContainEqual(expect.objectContaining({ name: "fixture.json", items_per_second: 0, restarted: false }));
+			expect(second).toContainEqual(expect.objectContaining({ name: "séquence.json", items_per_second: null, restarted: true }));
+		} finally {
+			await localUi.close();
+		}
 	});
 });

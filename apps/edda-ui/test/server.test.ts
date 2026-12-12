@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,8 @@ const events = "/v1/dashboard/events";
 const streamPath = "/v1/dashboard/announcements";
 const wsPath = "/v1/dashboard/announcements/ws";
 const auth = { authorization: `Bearer ${token}` };
+const bridgeTag = '<script src="/next/legacy-bridge.js" defer></script>';
+const fixtureShell = "<html><head><title>Legacy fixture</title></head><body></body></html>";
 let directory: string;
 let stub: ReturnType<typeof Bun.serve>;
 let tokenUi: Awaited<ReturnType<typeof start>>;
@@ -21,7 +23,7 @@ let upstreamFinished = false;
 beforeAll(async () => {
 	directory = await mkdtemp(join(tmpdir(), "edda-ui-http-"));
 	await mkdir(join(directory, "icons"));
-	await writeFile(join(directory, "index.html"), "<h1>Legacy fixture</h1>");
+	await writeFile(join(directory, "index.html"), fixtureShell);
 	await writeFile(join(directory, "app.js"), "// first revision");
 	await writeFile(join(directory, "sw.js"), "// service worker");
 	await writeFile(join(directory, "icons", "icon.svg"), "<svg/>");
@@ -91,7 +93,7 @@ function rawGet(url: URL, path: string, extra: string[] = [], host = url.host) {
 	});
 }
 
-test("legacy allowlist, secured headers, reloads, session, and /next bundle", async () => {
+test("legacy allowlist, secured headers, reloads, session, and React routes", async () => {
 	const url = tokenUi.server.url;
 	const shell = await fetch(new URL("/dashboard", url));
 	expect(await shell.text()).toContain("Legacy fixture");
@@ -112,8 +114,51 @@ test("legacy allowlist, secured headers, reloads, session, and /next bundle", as
 	expect(await (await fetch(new URL("/dashboard/app.js", url))).text()).toBe("// second revision");
 	expect(await (await fetch(new URL("/dashboard/session", url))).json()).toEqual({ trusted_devices: false });
 	expect(await (await fetch(new URL("/dashboard/session", trustedUi.server.url))).json()).toEqual({ trusted_devices: true });
-	expect(await (await fetch(new URL("/next/galaxy", url))).text()).toContain('src="/next/app.js"');
+	for (const path of ["/", "/backfill", "/galaxy"]) {
+		const page = await fetch(new URL(path, url), { redirect: "manual" });
+		expect(page.status).toBe(200);
+		expect(page.headers.get("content-security-policy")).toBe(shell.headers.get("content-security-policy"));
+		expect(await page.text()).toContain('src="/next/app.js"');
+	}
 	expect(await (await fetch(new URL("/next/app.js", url))).text()).toContain("Write timing");
+	const css = await fetch(new URL("/next/app.css", url));
+	expect(css.headers.get("content-type")).toStartWith("text/css");
+	expect(css.headers.get("content-security-policy")).toContain("style-src 'self'");
+	for (const [alias, path] of [["/next", "/"], ["/next/backfill", "/backfill"], ["/next/galaxy", "/galaxy"]]) {
+		const response = await fetch(new URL(alias, url));
+		expect(new URL(response.url).pathname).toBe(path);
+		expect(await response.text()).toContain('src="/next/app.js"');
+	}
+});
+
+test("Bun injects exactly one external bridge into the legacy shell and serves all other assets verbatim", async () => {
+	const url = tokenUi.server.url;
+	for (const path of ["/dashboard", "/dashboard/"]) {
+		const response = await fetch(new URL(path, url));
+		const body = await response.text();
+		expect(body.split(bridgeTag)).toHaveLength(2);
+		expect(body).toBe(fixtureShell.replace("</head>", bridgeTag + "</head>"));
+		expect(await (await fetch(new URL(path, url), { method: "HEAD" })).text()).toBe("");
+	}
+	const bridge = await fetch(new URL("/next/legacy-bridge.js", url));
+	expect(bridge.headers.get("content-type")).toStartWith("text/javascript");
+	expect(await bridge.text()).toContain("location.replace(path)");
+	for (const asset of ["app.js", "sw.js", "icons/icon.svg"]) {
+		const response = await fetch(new URL(`/dashboard/${asset}`, url));
+		expect(Buffer.from(await response.arrayBuffer())).toEqual(await readFile(join(directory, asset)));
+	}
+	const filename = join(directory, "index.html");
+	const noHead = Buffer.from("<h1>Legacy fixture</h1>\n");
+	try {
+		await writeFile(filename, noHead);
+		for (const path of ["/dashboard", "/dashboard/"]) {
+			const response = await fetch(new URL(path, url));
+			expect(response.status).toBe(200);
+			expect(Buffer.from(await response.arrayBuffer())).toEqual(noHead);
+		}
+	} finally {
+		await writeFile(filename, fixtureShell);
+	}
 });
 
 test("native token auth accepts one correct bearer and rejects repeated Authorization lines", async () => {
@@ -122,6 +167,9 @@ test("native token auth accepts one correct bearer and rejects repeated Authoriz
 	expect((await fetch(url)).status).toBe(401);
 	expect((await fetch(url, { headers: { authorization: "bearer wrong" } })).status).toBe(401);
 	expect(await (await fetch(url, { headers: auth })).json()).toEqual({ status: "not_configured" });
+	const imports = new URL("/v1/dashboard/galaxy/imports", server.url);
+	expect((await fetch(imports)).status).toBe(401);
+	expect(await (await fetch(imports, { headers: auth })).json()).toEqual({ status: "not_configured" });
 	for (const duplicate of [auth.authorization, "Bearer synthetic-second-credential", ""]) {
 		const raw = await rawGet(url, feed, [`Authorization: ${auth.authorization}`, `Authorization: ${duplicate}`]);
 		expect(raw).toMatch(/^HTTP\/1\.1 (401|400) /);

@@ -1,0 +1,160 @@
+import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+
+export type Numeric = number | string;
+export interface Feed {
+	status: string;
+	sampled_at_unix?: Numeric;
+}
+export interface Landmark {
+	name: string;
+	x: Numeric;
+	z: Numeric;
+}
+export interface DensityGrid {
+	width: Numeric;
+	height: Numeric;
+	cell_ly: Numeric;
+	origin_x: Numeric;
+	origin_z: Numeric;
+	cells: [Numeric, Numeric, Numeric, Numeric][];
+}
+export interface CoverageData {
+	schema: Numeric;
+	systems?: Numeric;
+	populated?: Numeric;
+	population_unknown?: Numeric;
+	people?: Numeric;
+	truncated?: boolean;
+	detail_grid?: DensityGrid | null;
+	galaxy_grid?: DensityGrid | null;
+	landmarks?: Landmark[];
+}
+export interface Snapshot {
+	source?: string;
+	observed_at: string;
+	ordinal?: Numeric;
+	complete: boolean;
+	resumed_gap_ordinals?: Numeric;
+	data: CoverageData;
+}
+export interface CoverageFeed extends Feed {
+	snapshots?: Partial<Record<"import" | "store", Snapshot>>;
+}
+export interface Checkpoint {
+	ordinal?: Numeric;
+	selected?: Numeric;
+	outside?: Numeric;
+	deferred?: Numeric;
+	skipped_future_patches?: Numeric;
+	items_per_second?: Numeric | null;
+	complete?: boolean | null;
+}
+export interface LocalCheckpoint extends Checkpoint {
+	name: string;
+	status: string;
+	restarted?: boolean;
+	modified_at_unix?: Numeric | null;
+}
+export interface ImportProgress {
+	root: string;
+	scope_hash: string;
+	source: string;
+	latest: Checkpoint & {
+		observed_at: string;
+		source_position?: Numeric | null;
+		source_total?: Numeric | null;
+		eta_seconds?: Numeric | null;
+	};
+}
+export interface ImportFeed extends Feed {
+	database_bytes?: Numeric;
+	imports?: ImportProgress[];
+	local?: { status: string; truncated?: boolean; imports: LocalCheckpoint[] };
+}
+
+export type LatencyField = "p50_micros" | "p90_micros" | "p95_micros" | "p99_micros" | "max_micros";
+export type SeriesField = LatencyField | "rows_per_second";
+export type TimingPoint = Partial<Record<SeriesField, Numeric | null>> & { window_end: Numeric };
+export interface Phase {
+	source_kind: string;
+	phase: string;
+	latest: TimingPoint | null;
+	trend: TimingPoint[];
+}
+export interface TimingFeed extends Feed {
+	phases?: Phase[];
+}
+
+export class ReaderRefused extends Error {
+	constructor() {
+		super("Reader authentication was refused.");
+	}
+}
+
+export async function readJson<T>(path: string, signal: AbortSignal, token?: string): Promise<T> {
+	const response = await fetch(path, {
+		signal,
+		credentials: "omit",
+		cache: "no-store",
+		redirect: "error",
+		headers: token ? { authorization: `Bearer ${token}` } : undefined,
+	});
+	if (response.status === 401 || response.status === 403) throw new ReaderRefused();
+	if (!response.ok) throw new Error("Feed unavailable.");
+	return JSON.parse(await response.text(), (_key: string, value: unknown, context?: { source?: string }) =>
+		typeof value === "number" && context?.source !== undefined ? context.source : value);
+}
+
+export interface Credentials { token?: string; revision: number; onRefused?: () => void }
+
+class TemporaryFeedError extends Error {
+	constructor(readonly feed: Feed) {
+		super(statusLabel(feed.status));
+	}
+}
+
+export function useFeed<T extends Feed>(path: string, { token, revision, onRefused }: Credentials) {
+	const query = useQuery({
+		queryKey: [path, revision],
+		queryFn: async ({ signal }) => {
+			const feed = await readJson<T>(`/v1/dashboard/galaxy/${path}`, signal, token);
+			// Keep the last sample and its mounted controls during transient failures.
+			if (feed.status === "busy" || feed.status === "unavailable") throw new TemporaryFeedError(feed);
+			if (path === "imports" && (feed as ImportFeed).local?.status === "busy") throw new TemporaryFeedError(feed);
+			return feed;
+		},
+		refetchInterval: query => query.state.error instanceof ReaderRefused ? false : 5000,
+		refetchOnWindowFocus: query => !(query.state.error instanceof ReaderRefused),
+		refetchOnReconnect: query => !(query.state.error instanceof ReaderRefused),
+		refetchIntervalInBackground: false,
+	});
+	const refused = query.error instanceof ReaderRefused;
+	useEffect(() => {
+		if (refused) onRefused?.();
+	}, [refused, onRefused]);
+	const failed = query.error instanceof TemporaryFeedError ? query.error.feed as T : undefined;
+	return {
+		data: query.data ?? failed,
+		status: failed && (failed as ImportFeed).local?.status === "busy" ? "Checkpoint scan busy" : query.error?.message,
+	};
+}
+
+export const statusLabel = (status: string) => ({
+	available: "Available", migration_required: "Migration required",
+	not_configured: "Database not configured", busy: "Feed busy",
+	unavailable: "Feed unavailable", missing: "Missing",
+})[status] ?? status;
+
+export function number(value?: Numeric | null, digits = 2) {
+	if (value == null) return "—";
+	const exact = String(value);
+	if (/^-?\d+$/.test(exact)) return BigInt(exact).toLocaleString();
+	return Number(exact).toLocaleString(undefined, { maximumFractionDigits: digits });
+}
+
+export function time(value?: Numeric | null) {
+	if (value == null) return "—";
+	const date = new Date(Number(value) * 1000);
+	return Number.isFinite(date.getTime()) ? date.toISOString().replace("T", " ").replace(/\.\d{3}Z$/, " UTC") : "—";
+}

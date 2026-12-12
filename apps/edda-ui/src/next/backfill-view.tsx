@@ -1,0 +1,264 @@
+import { useEffect, useMemo, useState } from "react";
+import { bucketResolution, latency, latencyFields, seriesNames, tableFields, windows } from "./chart-data";
+import { number, statusLabel, time, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint,
+	type Phase, type TimingFeed, type TimingPoint } from "./feeds";
+import { FeedStatus, Metrics } from "./shared";
+import { seriesClass, TimingChart, type TimingSeries } from "./timing-chart";
+
+const noPoints: TimingPoint[] = [];
+const preferredPhases = ["chunk_write", "commit", "checkpoint"];
+const selectionKey = "edda-backfill-latency-series";
+type LatencyField = typeof latencyFields[number];
+const byName = (a: string, b: string) => a.localeCompare(b);
+
+function ImportMetrics({ sample }: { sample: Checkpoint }) {
+	return <Metrics values={[
+		["Ordinal", number(sample.ordinal)], ["Selected", number(sample.selected)],
+		["Outside", number(sample.outside)], ["Deferred", number(sample.deferred)],
+		["Skipped future patches", number(sample.skipped_future_patches)], ["Records/s", number(sample.items_per_second)],
+	]} />;
+}
+
+function DatabaseImport({ item }: { item: ImportProgress }) {
+	const { latest } = item;
+	const position = latest.source_position == null ? null : BigInt(latest.source_position);
+	const total = latest.source_total == null ? null : BigInt(latest.source_total);
+	const progress = position != null && total != null && total > 0n && position >= 0n && position <= total
+		? Number(position * 10000n / total) / 100 : undefined;
+	return <article className="card" data-import>
+		<h3 className="caption" title={item.source}>{item.source}</h3>
+		<p className="caption" title={`${item.root} · ${item.scope_hash}`}>{item.root} · {item.scope_hash}</p>
+		<p className="caption">{latest.complete ? "Complete" : "Incomplete"} · {latest.observed_at}</p>
+		<ImportMetrics sample={latest} />
+		<div className="progress-row">
+			{progress === undefined ? "Source progress unavailable" : <>
+				<progress max={100} value={progress} aria-label="Source progress" />
+				{progress.toFixed(2)}%
+			</>}
+		</div>
+		<p className="caption">ETA at sample {latest.eta_seconds == null ? "—" : `${number(latest.eta_seconds)} s`}</p>
+	</article>;
+}
+
+function LocalImport({ item }: { item: LocalCheckpoint }) {
+	const state = item.restarted ? "Restarted" : item.status !== "available" ? statusLabel(item.status)
+		: item.complete === true ? "Complete" : item.complete === false ? "Incomplete" : "Completion unknown";
+	return <article className="card" data-checkpoint>
+		<h3 className="caption" title={item.name}>{item.name}</h3>
+		<p className="caption">{state} · Modified {time(item.modified_at_unix)}</p>
+		<ImportMetrics sample={item} />
+	</article>;
+}
+
+function Imports({ data, status }: { data?: ImportFeed; status?: string }) {
+	const key = (item: ImportProgress) => JSON.stringify([item.root, item.scope_hash, item.source]);
+	const rows = [...(data?.imports ?? [])].sort((a, b) => byName(key(a), key(b)));
+	const local = data?.local;
+	return <section className="panel">
+		<h2>Import progress</h2>
+		<FeedStatus data={data} status={status} />
+		<p className="caption">Database size {data?.database_bytes == null ? "—" : `${number(data.database_bytes)} bytes`}</p>
+		<p className="caption">{local && `Local checkpoints · ${statusLabel(local.status)}${local.truncated ? " · Listing truncated" : ""}`}</p>
+		<div className="import-list">
+			{rows.map(item => <DatabaseImport key={key(item)} item={item} />)}
+			{local?.imports.map(item => <LocalImport key={item.name} item={item} />)}
+			{!rows.length && !local?.imports.length && <p className="empty">No import samples</p>}
+		</div>
+	</section>;
+}
+
+function phasePoints(phase: Phase) {
+	return phase.trend.length ? phase.trend : phase.latest ? [phase.latest] : noPoints;
+}
+
+// Fixed categorical slots (dataviz rule: by entity, never by rank or visible order).
+// The eight most-used write-timing phases (edda-galaxy `Phase`) own one hue each;
+// the defaults take slots 0-2, which stay distinct for every pair of hues.
+const phaseSlots: Record<string, number> = {
+	chunk_write: 0, commit: 1, checkpoint: 2, decode: 3,
+	entity_upsert: 4, evidence_insert: 5, entity_lock: 6, evidence_refs: 7,
+};
+// Remaining known phases reuse a slot plus point markers, chosen so a marked phase
+// shares its hue with a phase from a different stage of the write path.
+const markedSlots: Record<string, number> = {
+	apply: 3, evidence_prune: 5, baseline_chunk: 0, baseline_system: 1, baseline_maintenance: 2,
+};
+
+export function phaseTone(name: string, sourceKind: string) {
+	let slot = phaseSlots[name];
+	let marked = false;
+	if (slot === undefined) {
+		marked = true;
+		slot = markedSlots[name];
+		if (slot === undefined) {
+			// Unknown phases hash the name alone, so new phases and toggles never repaint others.
+			let hash = 0;
+			for (const character of name) hash = Math.imul(hash, 31) + character.codePointAt(0)!;
+			slot = (hash >>> 0) % 8;
+		}
+	}
+	// EDDN series reuse their phase hue at reduced opacity; the legend and readout name the source.
+	return `hue-${slot}${marked ? " marked" : ""}${sourceKind === "import" ? "" : " source-eddn"}`;
+}
+
+export function timingPhases(phases: Phase[]) {
+	const counts = new Map<string, number>();
+	for (const { phase } of phases) counts.set(phase, (counts.get(phase) ?? 0) + 1);
+	return [...phases].sort((a, b) => byName(a.phase, b.phase) || byName(a.source_kind, b.source_kind)).map(phase => ({
+		...phase,
+		id: JSON.stringify([phase.source_kind, phase.phase]),
+		label: counts.get(phase.phase) === 1 ? phase.phase : `${phase.source_kind} · ${phase.phase}`,
+		tone: phaseTone(phase.phase, phase.source_kind),
+		points: phasePoints(phase),
+	}));
+}
+
+type TimingPhase = ReturnType<typeof timingPhases>[number];
+const seriesId = (phase: TimingPhase, field: LatencyField) => `${phase.id}:${field}`;
+
+export function defaultSeries(phases: TimingPhase[]) {
+	const names = [...new Set(phases.map(phase => phase.phase))];
+	const defaults = names.filter(name => preferredPhases.includes(name));
+	const chosen = defaults.length ? defaults : names.slice(0, 3);
+	return new Set(phases.filter(phase => chosen.includes(phase.phase))
+		.flatMap(phase => [seriesId(phase, "p99_micros"), seriesId(phase, "max_micros")]));
+}
+
+function savedSeries() {
+	try {
+		const stored: unknown = JSON.parse(window.localStorage.getItem(selectionKey) ?? "null");
+		if (Array.isArray(stored) && stored.every(id => typeof id === "string")) return new Set<string>(stored);
+	} catch {
+		// Storage can be unavailable or contain an older format.
+	}
+}
+
+function TimingTable({ phases }: { phases: TimingPhase[] }) {
+	return <details>
+		<summary>Latency data</summary>
+		<div className="table-frame" tabIndex={0} role="region" aria-label="Latency data table">
+			<table>
+				<thead><tr><th scope="col">Phase</th><th scope="col">Window</th><th scope="col">Ended (UTC)</th>{tableFields.map(field =>
+					<th key={field} scope="col">{seriesNames[field]}</th>)}</tr></thead>
+				<tbody>{phases.flatMap(phase => [
+					{ kind: "Latest", point: phase.latest },
+					...[...phase.trend].reverse().map(point => ({ kind: "Trend", point })),
+				].map(({ kind, point }) => <tr key={`${phase.id}-${kind}-${point?.window_end}`}>
+					<th scope="row">{phase.label}</th><td>{kind}</td><td>{time(point?.window_end)}</td>
+					{tableFields.map(field => <td key={field}>{point?.[field] == null ? "Unavailable" : latency(Number(point[field]))}</td>)}
+				</tr>))}</tbody>
+			</table>
+		</div>
+	</details>;
+}
+
+function TimingLegend({ phases, selected, update, defaults }: {
+	phases: TimingPhase[]; selected: Set<string>; update: (next: Set<string>) => void; defaults: Set<string>;
+}) {
+	function toggle(ids: string[]) {
+		const next = new Set(selected);
+		const all = ids.every(id => selected.has(id));
+		for (const id of ids) {
+			if (all) next.delete(id);
+			else next.add(id);
+		}
+		update(next);
+	}
+
+	function groupButton(label: string, text: string, ids: string[]) {
+		const count = ids.filter(id => selected.has(id)).length;
+		return <button type="button" aria-label={label} disabled={!ids.length}
+			aria-pressed={count > 0 && (count === ids.length || "mixed")} onClick={() => toggle(ids)}>{text}</button>;
+	}
+
+	return <section className="legend" aria-label="Latency series">
+		<div className="legend-heading">
+			<h3>Latency series</h3>
+			<button type="button" disabled={!phases.length} onClick={() => update(defaults)}>Reset to defaults</button>
+		</div>
+		<div className="legend-frame" role="region" aria-label="Series toggles" tabIndex={0}>
+			<table>
+				<thead><tr><th scope="col">Phase</th>{latencyFields.map(field => <th key={field} scope="col">
+					{groupButton(`All ${seriesNames[field]} series`, seriesNames[field], phases.map(phase => seriesId(phase, field)))}
+				</th>)}</tr></thead>
+				<tbody>{phases.map(phase => <tr key={phase.id}>
+					<th scope="row">{groupButton(`All ${phase.label} series`, phase.label, latencyFields.map(field => seriesId(phase, field)))}</th>
+					{latencyFields.map(field => {
+						const id = seriesId(phase, field);
+						return <td key={field}><button type="button" className={seriesClass(phase.tone, field)}
+							aria-label={`${phase.label} ${seriesNames[field]}`} aria-pressed={selected.has(id)} onClick={() => toggle([id])}>
+							<svg viewBox="0 0 24 8" aria-hidden="true"><path d="M 1 4 H 23" /></svg>
+						</button></td>;
+					})}
+				</tr>)}</tbody>
+			</table>
+		</div>
+	</section>;
+}
+
+function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
+	const phases = useMemo(() => timingPhases(data?.phases ?? []), [data?.phases]);
+	const defaults = useMemo(() => defaultSeries(phases), [phases]);
+	const [selection, setSelection] = useState(savedSeries);
+	const [logarithmic, setLogarithmic] = useState(true);
+	// Capture defaults from the first populated feed. Polls only update the chart data.
+	useEffect(() => {
+		if (defaults.size) setSelection(previous => previous ?? defaults);
+	}, [defaults]);
+	const selected = selection ?? defaults;
+	function update(next: Set<string>) {
+		setSelection(next);
+		try {
+			window.localStorage.setItem(selectionKey, JSON.stringify([...next]));
+		} catch {
+			// The current view still keeps its selection when storage is blocked.
+		}
+	}
+	const times = useMemo(() => windows(phases.flatMap(phase => phase.points)), [phases]);
+	const visible = useMemo(() => {
+		const latency: TimingSeries[] = [];
+		const throughput: TimingSeries[] = [];
+		for (const phase of phases) {
+			const fields = latencyFields.filter(field => selected.has(seriesId(phase, field)));
+			if (!fields.length) continue;
+			const { label, points, tone } = phase;
+			throughput.push({ id: phase.id, label, points, tone, field: "rows_per_second" });
+			for (const field of fields) latency.push({
+				id: seriesId(phase, field), label: `${label} ${seriesNames[field]}`, points, tone, field,
+			});
+		}
+		return { latency, throughput };
+	}, [phases, selected]);
+
+	return <section className="panel">
+		<h2>Write timing</h2>
+		<FeedStatus data={data} status={status} />
+		<div className="controls">
+			<label>Latency scale <select value={logarithmic ? "log" : "linear"}
+				onChange={event => setLogarithmic(event.target.value === "log")}>
+				<option value="log">Logarithmic</option><option value="linear">Linear</option>
+			</select></label>
+		</div>
+		<p className="resolution">{bucketResolution}</p>
+		<TimingChart title="Write latency" series={visible.latency} times={times} metric="latency" logarithmic={logarithmic}
+			hasPhases={phases.length > 0} />
+		<TimingLegend phases={phases} selected={selected} update={update} defaults={defaults} />
+		<TimingTable phases={phases} />
+		<details className="throughput">
+			<summary>Throughput (rows/s)</summary>
+			<TimingChart title="Rows per second" series={visible.throughput} times={times} metric="throughput" hasPhases={phases.length > 0} />
+		</details>
+	</section>;
+}
+
+export function BackfillView({ imports, timing, importStatus, timingStatus }: {
+	imports?: ImportFeed; timing?: TimingFeed; importStatus?: string; timingStatus?: string;
+}) {
+	return <section aria-labelledby="backfill-heading">
+		<h1 id="backfill-heading">Backfill</h1>
+		<div className="backfill">
+			<Imports data={imports} status={importStatus} />
+			<WriteTiming data={timing} status={timingStatus} />
+		</div>
+	</section>;
+}

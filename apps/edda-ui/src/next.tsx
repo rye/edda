@@ -1,100 +1,51 @@
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
-import { useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createRootRoute, createRoute, createRouter, Link, Outlet, RouterProvider } from "@tanstack/react-router";
+import { useContext } from "react";
 import { createRoot } from "react-dom/client";
+import { DashboardAccess, sessionContext } from "./next/access";
+import { BackfillView } from "./next/backfill-view";
+import { useFeed, type CoverageFeed, type ImportFeed, type TimingFeed } from "./next/feeds";
+import { GalaxyView } from "./next/galaxy-view";
 
-const rememberedToken = "edda.readerToken";
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-
-async function readJson(path: string, token?: string) {
-	const response = await fetch(path, {
-		credentials: "omit",
-		cache: "no-store",
-		redirect: "error",
-		headers: token ? { authorization: `Bearer ${token}` } : undefined,
-	});
-	if (!response.ok) throw new Error(response.status === 401 ? "Reader credential refused." : "Feed unavailable.");
-	return JSON.parse(await response.text(), (_key: string, value: unknown, context?: { source?: string }) =>
-		typeof value === "number" && context?.source !== undefined ? context.source : value);
-}
-
-function display(value: unknown): string {
-	if (value === null || value === undefined) return "—";
-	return typeof value === "object" ? JSON.stringify(value) : String(value);
-}
-
-function Feed({ name, path, token, revision }: { name: string; path: string; token?: string; revision: number }) {
-	const query = useQuery({
-		queryKey: [path, revision],
-		queryFn: () => readJson(`/v1/dashboard/galaxy/${path}`, token),
-		refetchInterval: 20_000,
-	});
-	const phases = query.data?.phases as { source_kind: string; phase: string; latest: Record<string, unknown> }[] | undefined;
-	const snapshots = query.data?.snapshots as Record<string, Record<string, unknown>> | undefined;
-	return <section>
-		<h2>{name}</h2>
-		{query.isPending && <p>Loading…</p>}
-		{query.error && <p role="alert">{query.error.message}</p>}
-		{query.data?.status && query.data.status !== "available" && <p>{query.data.status.replaceAll("_", " ")}</p>}
-		{phases && <table>
-			<thead><tr><th>Source</th><th>Phase</th><th>Rows/s</th><th>Operations/s</th><th>p95 (µs)</th><th>Max (µs)</th></tr></thead>
-			<tbody>{phases.map(row => <tr key={JSON.stringify([row.source_kind, row.phase])}>
-				<td>{row.source_kind}</td><td>{row.phase}</td><td>{display(row.latest?.rows_per_second)}</td>
-				<td>{display(row.latest?.operations_per_second)}</td><td>{display(row.latest?.p95_micros)}</td>
-				<td>{display(row.latest?.max_micros)}</td>
-			</tr>)}</tbody>
-		</table>}
-		{snapshots && <table>
-			<thead><tr><th>Kind</th><th>Source</th><th>Observed at</th><th>Ordinal</th><th>Complete</th></tr></thead>
-			<tbody>{Object.entries(snapshots).map(([kind, row]) => <tr key={kind}>
-				<td>{kind}</td><td>{display(row.source)}</td><td>{display(row.observed_at)}</td>
-				<td>{display(row.ordinal)}</td><td>{display(row.complete)}</td>
-			</tr>)}</tbody>
-		</table>}
-	</section>;
-}
-
-function savedToken() {
-	try { return localStorage.getItem(rememberedToken) ?? ""; } catch { return ""; }
-}
+const legacyTabs = [
+	["events", "Live events"], ["commander", "Commander"],
+	["ingest", "Ingest"], ["storage", "Storage & maintenance"],
+];
 
 function Dashboard() {
-	const session = useQuery({ queryKey: ["session"], queryFn: () => readJson("/dashboard/session") });
-	const [input, setInput] = useState(savedToken);
-	const [token, setToken] = useState(input);
-	const [remember, setRemember] = useState(input !== "");
-	const [revision, refresh] = useState(0);
-	const trusted = session.data?.trusted_devices === true;
-	return <main>
-		<h1>Edda galaxy dashboard</h1>
-		<a href="/dashboard">Legacy dashboard</a>
-		{session.isPending && <p>Loading session…</p>}
-		{session.isError && <p role="alert">Session unavailable.</p>}
-		{session.isSuccess && !trusted && <form onSubmit={event => {
-			event.preventDefault();
-			const secret = input.trim();
-			try {
-				if (remember && secret) localStorage.setItem(rememberedToken, secret);
-				else localStorage.removeItem(rememberedToken);
-			} catch { /* The browser may disable persistence. */ }
-			setToken(secret);
-			refresh(value => value + 1);
-		}}>
-			<p><label>Reader token <input type="password" autoComplete="off" value={input} onChange={event => setInput(event.target.value)} /></label></p>
-			<p><label><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} /> Remember on this device</label></p>
-			<button type="submit">Connect</button>
-		</form>}
-		{session.isSuccess && (trusted || token) && <>
-			<Feed name="Write timing" path="write-timing" token={trusted ? undefined : token} revision={revision} />
-			<Feed name="Coverage" path="coverage" token={trusted ? undefined : token} revision={revision} />
-		</>}
-	</main>;
+	return <>
+		<header className="site-header">
+			<div className="header-content">
+				<span className="brand">Edda</span>
+				<nav aria-label="Dashboard">
+					<Link to="/backfill" activeOptions={{ exact: true }}>Backfill</Link>
+					<Link to="/galaxy" activeOptions={{ exact: true }}>Galaxy</Link>
+					{legacyTabs.map(([hash, label]) => <a key={hash} href={`/dashboard#${hash}`}>{label}</a>)}
+				</nav>
+			</div>
+		</header>
+		<main><DashboardAccess><Outlet /></DashboardAccess></main>
+	</>;
 }
 
-const root = createRootRoute({ component: Outlet });
-const home = createRoute({ getParentRoute: () => root, path: "/", component: Dashboard });
-const nested = createRoute({ getParentRoute: () => root, path: "$", component: Dashboard });
-const router = createRouter({ routeTree: root.addChildren([home, nested]), basepath: "/next" });
+function GalaxyRoute() {
+	const coverage = useFeed<CoverageFeed>("coverage", useContext(sessionContext));
+	return <GalaxyView {...coverage} />;
+}
+
+function BackfillRoute() {
+	const credentials = useContext(sessionContext);
+	const imports = useFeed<ImportFeed>("imports", credentials);
+	const timing = useFeed<TimingFeed>("write-timing", credentials);
+	return <BackfillView imports={imports.data} importStatus={imports.status} timing={timing.data} timingStatus={timing.status} />;
+}
+
+const root = createRootRoute({ component: Dashboard });
+const home = createRoute({ getParentRoute: () => root, path: "/", component: BackfillRoute });
+const galaxy = createRoute({ getParentRoute: () => root, path: "/galaxy", component: GalaxyRoute });
+const backfill = createRoute({ getParentRoute: () => root, path: "/backfill", component: BackfillRoute });
+const router = createRouter({ routeTree: root.addChildren([home, galaxy, backfill]) });
 
 createRoot(document.getElementById("app")!).render(
 	<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>,

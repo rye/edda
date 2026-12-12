@@ -71,23 +71,44 @@ function phasePoints(phase: Phase) {
 	return phase.trend.length ? phase.trend : phase.latest ? [phase.latest] : noPoints;
 }
 
-function phaseHue(name: string) {
-	const preferred = preferredPhases.indexOf(name);
-	if (preferred >= 0) return preferred;
-	// Hash the name alone so reorderings, new phases and toggles cannot change existing hues.
-	let hash = 0;
-	for (const character of name) hash = Math.imul(hash, 31) + character.codePointAt(0)!;
-	return (hash >>> 0) % 4;
+// Fixed categorical slots (dataviz rule: by entity, never by rank or visible order).
+// The eight most-used write-timing phases (edda-galaxy `Phase`) own one hue each;
+// the defaults take slots 0-2, which stay distinct for every pair of hues.
+const phaseSlots: Record<string, number> = {
+	chunk_write: 0, commit: 1, checkpoint: 2, decode: 3,
+	entity_upsert: 4, evidence_insert: 5, entity_lock: 6, evidence_refs: 7,
+};
+// Remaining known phases reuse a slot plus point markers, chosen so a marked phase
+// shares its hue with a phase from a different stage of the write path.
+const markedSlots: Record<string, number> = {
+	apply: 3, evidence_prune: 5, baseline_chunk: 0, baseline_system: 1, baseline_maintenance: 2,
+};
+
+export function phaseTone(name: string, sourceKind: string) {
+	let slot = phaseSlots[name];
+	let marked = false;
+	if (slot === undefined) {
+		marked = true;
+		slot = markedSlots[name];
+		if (slot === undefined) {
+			// Unknown phases hash the name alone, so new phases and toggles never repaint others.
+			let hash = 0;
+			for (const character of name) hash = Math.imul(hash, 31) + character.codePointAt(0)!;
+			slot = (hash >>> 0) % 8;
+		}
+	}
+	// EDDN series reuse their phase hue at reduced opacity; the legend and readout name the source.
+	return `hue-${slot}${marked ? " marked" : ""}${sourceKind === "import" ? "" : " source-eddn"}`;
 }
 
-function timingPhases(phases: Phase[]) {
+export function timingPhases(phases: Phase[]) {
 	const counts = new Map<string, number>();
 	for (const { phase } of phases) counts.set(phase, (counts.get(phase) ?? 0) + 1);
 	return [...phases].sort((a, b) => byName(a.phase, b.phase) || byName(a.source_kind, b.source_kind)).map(phase => ({
 		...phase,
 		id: JSON.stringify([phase.source_kind, phase.phase]),
 		label: counts.get(phase.phase) === 1 ? phase.phase : `${phase.source_kind} · ${phase.phase}`,
-		hue: phaseHue(phase.phase),
+		tone: phaseTone(phase.phase, phase.source_kind),
 		points: phasePoints(phase),
 	}));
 }
@@ -95,7 +116,7 @@ function timingPhases(phases: Phase[]) {
 type TimingPhase = ReturnType<typeof timingPhases>[number];
 const seriesId = (phase: TimingPhase, field: LatencyField) => `${phase.id}:${field}`;
 
-function defaultSeries(phases: TimingPhase[]) {
+export function defaultSeries(phases: TimingPhase[]) {
 	const names = [...new Set(phases.map(phase => phase.phase))];
 	const defaults = names.filter(name => preferredPhases.includes(name));
 	const chosen = defaults.length ? defaults : names.slice(0, 3);
@@ -164,7 +185,7 @@ function TimingLegend({ phases, selected, update, defaults }: {
 					<th scope="row">{groupButton(`All ${phase.label} series`, phase.label, latencyFields.map(field => seriesId(phase, field)))}</th>
 					{latencyFields.map(field => {
 						const id = seriesId(phase, field);
-						return <td key={field}><button type="button" className={seriesClass(phase.hue, field)}
+						return <td key={field}><button type="button" className={seriesClass(phase.tone, field)}
 							aria-label={`${phase.label} ${seriesNames[field]}`} aria-pressed={selected.has(id)} onClick={() => toggle([id])}>
 							<svg viewBox="0 0 24 8" aria-hidden="true"><path d="M 1 4 H 23" /></svg>
 						</button></td>;
@@ -200,10 +221,10 @@ function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
 		for (const phase of phases) {
 			const fields = latencyFields.filter(field => selected.has(seriesId(phase, field)));
 			if (!fields.length) continue;
-			const { label, points, hue } = phase;
-			throughput.push({ id: phase.id, label, points, hue, field: "rows_per_second" });
+			const { label, points, tone } = phase;
+			throughput.push({ id: phase.id, label, points, tone, field: "rows_per_second" });
 			for (const field of fields) latency.push({
-				id: seriesId(phase, field), label: `${label} ${seriesNames[field]}`, points, hue, field,
+				id: seriesId(phase, field), label: `${label} ${seriesNames[field]}`, points, tone, field,
 			});
 		}
 		return { latency, throughput };
@@ -219,12 +240,13 @@ function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
 			</select></label>
 		</div>
 		<p className="resolution">{bucketResolution}</p>
-		<TimingChart title="Write latency" series={visible.latency} times={times} metric="latency" logarithmic={logarithmic} />
+		<TimingChart title="Write latency" series={visible.latency} times={times} metric="latency" logarithmic={logarithmic}
+			hasPhases={phases.length > 0} />
 		<TimingLegend phases={phases} selected={selected} update={update} defaults={defaults} />
 		<TimingTable phases={phases} />
 		<details className="throughput">
 			<summary>Throughput (rows/s)</summary>
-			<TimingChart title="Rows per second" series={visible.throughput} times={times} metric="throughput" />
+			<TimingChart title="Rows per second" series={visible.throughput} times={times} metric="throughput" hasPhases={phases.length > 0} />
 		</details>
 	</section>;
 }

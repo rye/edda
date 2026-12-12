@@ -87,10 +87,17 @@ progress { width: 100%; accent-color: var(--accent); }
 .guide { fill: none; stroke: var(--line); }
 .series path { stroke: var(--series); stroke-width: var(--weight, 2); fill: none; stroke-dasharray: var(--dash); vector-effect: non-scaling-stroke; }
 .series circle { fill: var(--series); }
-.hue-0 { --series: var(--accent); }
-.hue-1 { --series: #a6c7ff; }
-.hue-2 { --series: #ffd89a; }
-.hue-3 { --series: #ffa4c9; }
+/* Validated categorical order (dark steps on the #142233 panel): adjacent CVD ΔE ≥ 10.1, normal ≥ 21.1, contrast ≥ 3:1. */
+.hue-0 { --series: #338ced; }
+.hue-1 { --series: #e76624; }
+.hue-2 { --series: #00a888; }
+.hue-3 { --series: #d28e05; }
+.hue-4 { --series: #e24d8b; }
+.hue-5 { --series: #0aac23; }
+.hue-6 { --series: #9887ef; }
+.hue-7 { --series: #eb6263; }
+.source-eddn path { stroke-opacity: .55; }
+.series .marker { stroke: var(--panel); stroke-width: 1; }
 .p50_micros { --dash: 2 4; }
 .p90_micros { --dash: 7 4; }
 .max_micros { --weight: 3.5; }

@@ -26,6 +26,8 @@ export interface Config {
 	readerTokenFile?: string;
 	trustedDevices: boolean;
 	database?: DatabaseConfig;
+	/** Test hook: the local checkpoint scan timeout (default 2000 ms, as Rust's offload). */
+	scanTimeoutMs?: number;
 }
 
 function table(value: unknown): Record<string, unknown> {

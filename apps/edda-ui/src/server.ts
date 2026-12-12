@@ -31,7 +31,7 @@ export async function start(config: Config) {
 	});
 	if (!bundle.success || bundle.outputs.length !== 1) throw new Error("cannot build the /next bundle");
 	const [app] = bundle.outputs;
-	const galaxyFeeds = await galaxy(config.database, config.dashboardSyncDir);
+	const galaxyFeeds = await galaxy(config.database, config.dashboardSyncDir, config.scanTimeoutMs);
 	const server = Bun.serve<Bridge>({
 		hostname: config.hostname,
 		port: config.port,

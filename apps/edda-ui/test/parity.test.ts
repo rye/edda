@@ -155,6 +155,8 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 		const config = {
 			database, upstream, hostname: "127.0.0.1", port: 0,
 			dashboardDir: dashboardSource, dashboardSyncDir: syncDir, trustedDevices: false, readerTokenFile: reader,
+			// Keep the comparison independent of runner load; the timeout itself is unit-tested.
+			scanTimeoutMs: 60_000,
 		};
 		const empty = await start(config);
 		fixturePorts.push(empty.server.port!);

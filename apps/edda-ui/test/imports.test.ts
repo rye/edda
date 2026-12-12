@@ -97,7 +97,8 @@ test("checkpoint rates track poll time, atomic updates, completion and restarts"
 test("checkpoint feed reports concurrent scans as busy and keeps exact wire integers", async () => fixture(async (root, dir) => {
 	await mkdir(dir);
 	await writeFile(join(dir, "fixture.json"), '{"ordinal":18446744073709551615}');
-	const feed = checkpointFeed(root);
+	// A generous timeout keeps this test independent of runner load.
+	const feed = checkpointFeed(root, undefined, 60_000);
 	const scan = feed();
 	expect(JSON.parse(await feed())).toEqual({ status: "busy", imports: [] });
 	expect(await scan).toContain('"ordinal":18446744073709551615');

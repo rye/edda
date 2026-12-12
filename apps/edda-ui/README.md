@@ -16,11 +16,15 @@ Backfill polls one timing feed. The latency legend toggles individual series,
 whole rows or percentile columns, and remembers the selection in browser
 storage. The initial selection shows p99 and Max for the available
 `chunk_write`, `commit` and `checkpoint` phases, or the first three phase names
-if none are present. Those three preferred names have fixed colors. Other
-names use a stable hash modulo the four palette colors, so hues can be reused.
-Shared names keep the same hue and have source-qualified rows and readout
-labels such as `import · commit` and `eddn · commit`. Their series can be
-toggled independently. Use the plot's arrow keys to inspect a time window.
+if none are present. Colors follow the phase, never its rank or visibility.
+The eight most-used phases each own one of eight validated colors, with the
+three defaults first. The other known phases (`apply`, `evidence_prune` and the
+`baseline_*` phases) reuse a color and add point markers. Unknown phase names
+hash into the eight colors and are also marked. A phase reported by both
+sources keeps its color, and its `eddn` series draws at reduced opacity. Legend
+rows and readout labels name the source, for example `import · commit` and
+`eddn · commit`. Their series can be toggled independently. Percentile lines
+are steps that hold each window's value back to the previous window end. Use the plot's arrow keys to inspect a time window.
 
 After updating this app, run `git pull` and restart your Bun server on port
 8740 to pick up the new routes and bundle. The Rust API can keep running.

@@ -11,15 +11,17 @@ export interface TimingSeries {
 	label: string;
 	points: TimingPoint[];
 	field: SeriesField;
-	hue: number;
+	/** Color classes: `hue-N`, plus `marked` and `source-*` secondary encodings. */
+	tone: string;
 }
 
-export function seriesClass(hue: number, field: SeriesField) {
-	return `series hue-${hue} ${field}`;
+export function seriesClass(tone: string, field: SeriesField) {
+	return `series ${tone} ${field}`;
 }
 
-export function TimingChart({ title, series: visible, times, metric, logarithmic = false }: {
+export function TimingChart({ title, series: visible, times, metric, logarithmic = false, hasPhases = true }: {
 	title: string; series: TimingSeries[]; times: number[]; metric: "latency" | "throughput"; logarithmic?: boolean;
+	hasPhases?: boolean;
 }) {
 	const [cursor, setCursor] = useState<number>();
 	const [announcement, setAnnouncement] = useState("");
@@ -83,17 +85,20 @@ export function TimingChart({ title, series: visible, times, metric, logarithmic
 					<text key={tick} x={x(tick)} y={height - 8} textAnchor={first === last ? "middle" : tick === first ? "start" : "end"}>
 						{shortTime(tick)} UTC
 					</text>)}
-				{lines.map(line => <g key={line.id} className={seriesClass(line.hue, line.field)}>
+				{lines.map(line => <g key={line.id} className={seriesClass(line.tone, line.field)}>
 					{line.segments.map(segment => segment.length === 1
 						? <circle key={segment[0].at} cx={x(segment[0].at)} cy={y(segment[0].value)} r="3" />
 						: <path key={segment[0].at} d={segment.map(({ at, value }, j) => {
 							if (!j) return `M ${x(at)} ${y(value)}`;
-							return isLatency && line.field !== "max_micros" ? `H ${x(at)} V ${y(value)}` : `L ${x(at)} ${y(value)}`;
+							// Step-before: window_end closes each window, so its value spans the preceding interval.
+							return isLatency && line.field !== "max_micros" ? `V ${y(value)} H ${x(at)}` : `L ${x(at)} ${y(value)}`;
 						}).join(" ")} />)}
+					{line.tone.includes("marked") && line.segments.flatMap(segment => segment.length === 1 ? [] : segment.map(point =>
+						<circle key={`m${point.at}`} className="marker" cx={x(point.at)} cy={y(point.value)} r="2.5" />))}
 				</g>)}
 				{cursor !== undefined && index >= 0 && <path className="cursor" d={`M ${x(at)} ${top} V ${bottom}`} />}
 			</svg>
-			{!quantities.length && <p className="empty">{lines.length ? "No samples" : "No series selected"}</p>}
+			{!quantities.length && <p className="empty">{lines.length || !hasPhases ? "No samples" : "No series selected"}</p>}
 		</div>
 		<div className="readout" role="region" aria-label={`${title} values`} tabIndex={0}>
 			<p>{index < 0 ? "No samples" : time(at)}</p>

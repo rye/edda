@@ -92,9 +92,9 @@ const feeds = {
 } as const;
 const now = () => Math.floor(Date.now() / 1000);
 
-export async function galaxy(database?: DatabaseConfig, syncDir?: string) {
+export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTimeoutMs?: number) {
 	const pool = database && await connect(database);
-	const local = syncDir && checkpointFeed(syncDir);
+	const local = syncDir && checkpointFeed(syncDir, undefined, scanTimeoutMs);
 	const native = new Map<string, () => Promise<string>>();
 	for (const [path, feed] of Object.entries(feeds)) {
 		const sql = (await Bun.file(join(dashboardSource, "galaxy", feed.file)).text()).trim();

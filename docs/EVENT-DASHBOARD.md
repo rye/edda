@@ -220,8 +220,8 @@ systems, evidence, or packed chunks, or run the coverage producer.
   256 directory entries. Local rates use consecutive API polls. The API
   does not access the import host's filesystem.
 
-The browser polls progress and coverage independently every five seconds
-while Galaxy is visible. Database responses are cached for 20 seconds
+The browser polls progress, coverage, and write timing independently every
+five seconds while Galaxy is visible. Database responses are cached for 20 seconds
 and read in repeatable-read, read-only transactions. Each statement has a
 five-second timeout and each database sample has an eight-second deadline.
 The view displays the age of each observation. A successful poll can return
@@ -238,6 +238,49 @@ The coverage payload has the status, sample time, and `snapshots` with
 `import` and/or `store` entries containing metadata and schema 1 `data`.
 Use decimal strings for synthetic integer values above JavaScript's safe
 range. The production dashboard preserves those values when parsing the API.
+
+### Store write timing
+
+The Galaxy view shows the latest published minute per source kind and phase,
+combining EDDN worker or import processes that reported that minute. Operations
+include failed calls. Rates use the reported minute, and errors are summed.
+The dashboard merges histogram counts to calculate p50 and p95. Max is the
+largest observed duration. The table includes each window's age. An older
+phase can still appear in the table when its 24-hour trend has no data.
+
+The read-only `GET /v1/dashboard/galaxy/write-timing` uses the same access,
+pool, timeouts, and cache as the other Galaxy reads. An unconfigured pool shows
+“Not configured.” A database without migration 0045 shows the migration
+required message. The configured dashboard database login needs schema usage
+and SELECT on `edda_galaxy.write_timing`.
+
+Trend charts group the last 24 hours into at most 288 five-minute spans per
+phase. Rates divide by the number of minutes with reports in the span. Empty
+spans create gaps. Percentiles and max combine the samples in each span.
+The table and charts do not add together different phases because they overlap.
+
+For synthetic rendering, load the dashboard HTML, stylesheet and `galaxy.js`
+from local files, make the Galaxy section visible, then append
+`GalaxyDashboard.renderWriteTiming(payload)` to `#galaxy-write-timing`.
+Use a payload like this one, or pass `{status: "migration_required"}` to
+check the unavailable state.
+
+```js
+const windowEnd = Math.floor(Date.now() / 60000) * 60;
+const latest = {
+	window_end: windowEnd, minutes: 1, operations_per_second: 10, rows_per_second: 20,
+	p50_micros: 800, p95_micros: 3000, max_micros: 4500, errors: "0",
+};
+const payload = {
+	status: "available",
+	phases: [
+		{source_kind: "eddn", phase: "entity_upsert", latest, trend: [latest]},
+		{source_kind: "import", phase: "chunk_write", latest, trend: [latest]},
+	],
+};
+document.getElementById("galaxy-write-timing")
+	.replaceChildren(GalaxyDashboard.renderWriteTiming(payload));
+```
 
 ## Inspecting events
 

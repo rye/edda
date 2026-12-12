@@ -28,6 +28,7 @@ type Cache = Arc<Mutex<Option<(Instant, Value)>>>;
 enum Feed {
 	Progress,
 	Coverage,
+	WriteTiming,
 }
 
 #[derive(Clone)]
@@ -38,6 +39,7 @@ struct Galaxy {
 	progress: Arc<Mutex<imports::Tracker>>,
 	database_progress: Cache,
 	coverage: Cache,
+	write_timing: Cache,
 }
 
 pub(super) fn router(app: App, root: Option<PathBuf>, pool: Option<PgPool>) -> Router {
@@ -45,7 +47,8 @@ pub(super) fn router(app: App, root: Option<PathBuf>, pool: Option<PgPool>) -> R
 	crate::http_boundary::protect(
 		Router::new()
 			.route("/v1/dashboard/galaxy/imports", get(progress))
-			.route("/v1/dashboard/galaxy/coverage", get(coverage)),
+			.route("/v1/dashboard/galaxy/coverage", get(coverage))
+			.route("/v1/dashboard/galaxy/write-timing", get(write_timing)),
 		credential,
 	)
 	.with_state(Galaxy {
@@ -55,6 +58,7 @@ pub(super) fn router(app: App, root: Option<PathBuf>, pool: Option<PgPool>) -> R
 		progress: Arc::default(),
 		database_progress: Arc::default(),
 		coverage: Arc::default(),
+		write_timing: Arc::default(),
 	})
 }
 
@@ -104,6 +108,15 @@ async fn coverage(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
 	))
 }
 
+async fn write_timing(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
+	if !state.app.credentials.reader.authorizes(&headers) {
+		return secured(StatusCode::UNAUTHORIZED);
+	}
+	secured(Json(
+		snapshot(state.pool.as_ref(), &state.write_timing, Feed::WriteTiming).await,
+	))
+}
+
 async fn snapshot(pool: Option<&PgPool>, cache: &Cache, feed: Feed) -> Value {
 	let Some(pool) = pool else {
 		return json!({"status":"not_configured"});
@@ -138,6 +151,7 @@ async fn read_snapshot(pool: &PgPool, feed: Feed) -> sqlx::Result<Value> {
 	let mut value = match feed {
 		Feed::Progress => read_progress(&mut tx).await?,
 		Feed::Coverage => read_coverage(&mut tx).await?,
+		Feed::WriteTiming => read_write_timing(&mut tx).await?,
 	};
 	tx.commit().await?;
 	value["sampled_at_unix"] = json!(sampled_at);
@@ -174,4 +188,18 @@ async fn read_coverage(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<Value
 		.fetch_one(&mut **tx)
 		.await?;
 	Ok(json!({"status":"available","snapshots":snapshots}))
+}
+
+async fn read_write_timing(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<Value> {
+	let exists: bool =
+		sqlx::query_scalar("SELECT to_regclass('edda_galaxy.write_timing') IS NOT NULL")
+			.fetch_one(&mut **tx)
+			.await?;
+	if !exists {
+		return Ok(json!({"status":"migration_required"}));
+	}
+	let phases: Value = sqlx::query_scalar(include_str!("galaxy/write_timing.sql"))
+		.fetch_one(&mut **tx)
+		.await?;
+	Ok(json!({"status":"available","phases":phases}))
 }

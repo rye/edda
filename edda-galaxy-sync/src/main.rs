@@ -11,6 +11,7 @@ mod storage;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use download::Artifact;
+use edda_galaxy::write_timing::{Phase, measure, observe, observe_blocking, record, tick};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Connection;
@@ -21,10 +22,12 @@ use std::{
 	path::{Path, PathBuf},
 	sync::Arc,
 	sync::atomic::{AtomicBool, Ordering},
-	time::Duration,
+	time::{Duration, Instant},
 };
 use storage::{atomic, load, lock};
 use zeromq::{Socket, SocketRecv};
+
+mod write_timing;
 #[derive(Parser)]
 #[command(about = "Durable EDDN capture and independent complete-galaxy projection")]
 struct Cli {
@@ -481,7 +484,9 @@ async fn worker(
 			let raw = queue.raw(n)?;
 			guard.check()?;
 			budget.check(&mut connection).await?;
+			let start = Instant::now();
 			let parsed = serde_json::from_slice::<Value>(&raw);
+			record(Phase::Decode, start, &parsed, |_| 0);
 			let schema = parsed.as_ref().ok().map(|v| v["$schemaRef"].clone());
 			let outcome = match parsed {
 				Ok(v) => scope::ingest(&mut connection, &scope, &v, "eddn-live").await,
@@ -505,6 +510,7 @@ async fn worker(
 			checkpoint.completed(n, report)?;
 			ack = n;
 		}
+		tick();
 		checkpoint.flush()?;
 		if once {
 			break;
@@ -513,6 +519,7 @@ async fn worker(
 	}
 	Ok(())
 }
+
 async fn import(
 	root: &Path,
 	url: &Option<String>,
@@ -584,8 +591,9 @@ async fn import(
 	.await;
 	let interrupted = Arc::new(AtomicBool::new(false));
 	let stop = Arc::clone(&interrupted);
+	let (observer, publisher) = write_timing::start(root, url.as_deref(), "import");
 	// Parser backpressure bounds resident data to one chunk plus one raw object.
-	let mut task = tokio::task::spawn_blocking(move || -> Result<()> {
+	let work = move || -> Result<()> {
 		let input_bytes = Cell::new(0);
 		let source = BufReader::new(CountedInput {
 			file: File::open(p)?,
@@ -598,7 +606,7 @@ async fn import(
 		let mut durable = progress.clone();
 		let mut durable_position = None;
 		let mut publish = |p: &Progress| -> Result<()> {
-			atomic(&progress_path, p)?;
+			timed_checkpoint(|| atomic(&progress_path, p))?;
 			durable = p.clone();
 			durable_position = Some(input_bytes.get());
 			handle.block_on(reporting.borrow_mut().publish(p, durable_position, false));
@@ -610,9 +618,12 @@ async fn import(
 				guard.check()?;
 				let skipped = handle.block_on(async {
 					budget.check(&mut connection).await?;
-					let report =
-						edda_galaxy::ingest_spansh_chunk(&mut connection, values, &identity)
-							.await?;
+					let report = measure(
+						Phase::ChunkWrite,
+						edda_galaxy::ingest_spansh_chunk(&mut connection, values, &identity),
+						|_| values.len() as u64,
+					)
+					.await?;
 					Ok::<_, anyhow::Error>(report.skipped_future_patches)
 				})?;
 				reporting.borrow_mut().spansh(values);
@@ -671,7 +682,7 @@ async fn import(
 		if result.as_ref().is_err_and(is_clean_import_stop) {
 			if kind == "archive" && progress.ordinal > durable.ordinal {
 				// The uncheckpointed prefix of archive observations already committed.
-				atomic(&progress_path, &progress)?;
+				timed_checkpoint(|| atomic(&progress_path, &progress))?;
 				durable = progress;
 				durable_position = Some(input_bytes.get());
 			}
@@ -682,19 +693,29 @@ async fn import(
 			);
 		}
 		result
-	});
-	tokio::select! {
-		result = &mut task => result??,
+	};
+	let mut task = tokio::task::spawn_blocking(move || observe_blocking(observer, work));
+	let result = tokio::select! {
+		result = &mut task => result,
 		signal = tokio::signal::ctrl_c() => {
 			if signal.is_ok() {
 				interrupted.store(true, Ordering::Relaxed);
 			}
-			task.await??;
+			task.await
 		}
 	};
+	publisher.finish().await;
+	result??;
 	update_coverage(root, a)?;
 	Ok(())
 }
+fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {
+	let start = Instant::now();
+	let result = write();
+	record(Phase::Checkpoint, start, &result, |_| 0);
+	result
+}
+
 fn update_coverage(root: &Path, a: &Artifact) -> Result<()> {
 	if a.kind != "archive" {
 		let p = root.join("coverage.json");
@@ -1089,7 +1110,15 @@ async fn main() -> Result<()> {
 			.await?
 		}
 		Command::Worker { once, replay_from } => {
-			worker(&c.root, &c.database_url, once, replay_from, &guard).await?
+			let (observer, publisher) =
+				write_timing::start(&c.root, c.database_url.as_deref(), "eddn");
+			let result = observe(
+				observer,
+				worker(&c.root, &c.database_url, once, replay_from, &guard),
+			)
+			.await;
+			publisher.finish().await;
+			result?;
 		}
 		Command::Download {
 			manifest,

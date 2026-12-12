@@ -639,3 +639,74 @@ Admission/retention failures remain visible instead of raising the ceiling.
 
 Use `python3 scripts/test-galaxy-bootstrap.py` for the supervisor's offline
 header, process-ownership, bounded-cleanup/finally, durable-resumption, API-acceptance and obsolete-artifact-retention checks.
+
+## Store write timing
+
+Run the explicit `migrate` command against the writer database to install
+migration 0045. Then restart the EDDN worker or run the updated importer at a
+time you choose. The timing writer starts with those processes. If the table is
+missing, it warns once and disables publication for the life of that run.
+
+Each row in `edda_galaxy.write_timing` describes one phase with completed
+operations in a UTC minute. The primary key is
+`(window_start, process, source_kind, phase)`. Both timestamps are
+`timestamptz` and `window_end` is exactly 60 seconds after `window_start`.
+`process` is a PID plus a random UUID for the measurement run. `root` is the
+canonical sync directory. `source_kind` is `eddn` for live projection or
+`import` for Spansh and EDDN archive imports. Readers can aggregate matching
+minutes across process identities.
+
+`count` includes successes and errors. `errors` counts failed calls.
+`rows` counts successful SQL rows affected or the units specified below.
+`total_micros` and `max_micros` include failed calls. `histogram` is a
+one-based 32-element bigint array. Bucket 1 contains zero microseconds, buckets
+2–31 cover `[2^(i-2), 2^(i-1)-1]` microseconds for bucket `i`, and bucket
+32 starts at `2^30` microseconds. Quantiles use the nearest rank from the
+bucket counts, reporting the bucket upper bound capped by the observed maximum.
+The final bucket uses the observed maximum. All counters and stored percentiles
+are nonnegative bigints. Keep the bucket counts when combining samples and
+recompute percentiles from their sum.
+
+| Phase | Measured work and row unit |
+| --- | --- |
+| `decode` | JSON decoding/validation of one record. No rows counted. |
+| `apply` | EDDN message preparation and projection, including its transaction. One row unit per non-ignored successful message, including duplicates. |
+| `chunk_write` | Full Spansh chunk transaction, including baseline preparation, projection and maintenance. Row units are admitted system inputs in successful chunks. |
+| `entity_upsert` | Entity insert or update statement. |
+| `entity_lock` | Read of the current entity with a row lock. One row per successful read. |
+| `evidence_insert`, `evidence_refs`, `evidence_prune` | Evidence insert, reference update and bounded cleanup statements. |
+| `baseline_chunk` | Encode, compress and insert a baseline chunk. |
+| `baseline_system` | Baseline system membership upsert. |
+| `baseline_maintenance` | Repack fragmented baseline chunks. Row units are chunks repacked. |
+| `commit` | Transaction commit or nested savepoint release. No rows counted. |
+| `checkpoint` | Durable import checkpoint or worker ACK and diagnostic-state writes. No rows counted. |
+
+Phases overlap. SQL calls can succeed inside a transaction that later rolls
+back, so statement row counts measure work and may exceed net committed rows.
+Client-side monotonic wall time includes network and queueing, including server
+lock waits, which are not separated. The decode phase excludes input framing and
+decompression. The opt-in tiered importer uses a separate storage path.
+
+Windows are handed off as they close, at a measurement or worker idle poll.
+Long operations can defer rollover until their next measurement. Empty windows
+are omitted, and the open window can be lost on exit. Publication uses a
+separate connection and transaction, a 1-second statement timeout and a 2-second
+client deadline. Failures reconnect with exponential backoff capped at 10
+minutes. Twelve closed windows can queue behind one in flight. Further closed
+windows are dropped and counted in the publisher log. Each successful flush
+prunes at most 500 rows whose `window_end` is older than seven days.
+
+For server-side timing, the operator may add `pg_stat_statements` to the
+existing `shared_preload_libraries` list, schedule a PostgreSQL restart, and
+then run `CREATE EXTENSION IF NOT EXISTS pg_stat_statements` in the target
+database. Compare changes in calls, execution time, rows and block or WAL
+counters over the same interval. [PostgreSQL pg_stat_statements documentation](https://www.postgresql.org/docs/current/pgstatstatements.html)
+
+For a controlled investigation, a PostgreSQL superuser can load
+`auto_explain` in a diagnostic session with `LOAD 'auto_explain'` and set a
+threshold such as `SET auto_explain.log_min_duration = '250ms'`. To inspect
+worker sessions, the operator can arrange for session preload and a threshold
+for the selected role and database before opening fresh connections. Keep
+`log_analyze` off initially and review overhead and log exposure before
+collecting plans. Remove the diagnostic settings when finished.
+[PostgreSQL auto_explain documentation](https://www.postgresql.org/docs/current/auto-explain.html)

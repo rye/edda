@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 mod chunks;
 #[cfg(test)]
+extern crate self as edda_galaxy;
+#[cfg(test)]
 use edda_test_support::IsolatedPostgres;
 #[cfg(test)]
 use std::time::Duration;
@@ -18,7 +20,9 @@ use std::time::Duration;
 #[path = "../../edda-galaxy-sync/tests/tiered_measurement/footprint.rs"]
 pub(crate) mod test_footprint;
 pub mod tiered;
+pub mod write_timing;
 pub use chunks::{compact_baseline, ingest_spansh_chunk};
+use write_timing::{Phase, measure};
 
 pub async fn read_system(db: &mut PgConnection, address: u64) -> Result<Option<Value>> {
 	if tiered::enabled(db).await? {
@@ -268,6 +272,19 @@ fn world(envelope: &Value) -> &'static str {
 	}
 }
 pub async fn ingest_eddn(
+	db: &mut PgConnection,
+	envelope: &Value,
+	source: &str,
+) -> Result<IngestReport> {
+	measure(
+		Phase::Apply,
+		ingest_eddn_inner(db, envelope, source),
+		|report| u64::from(!report.ignored),
+	)
+	.await
+}
+
+async fn ingest_eddn_inner(
 	db: &mut PgConnection,
 	envelope: &Value,
 	source: &str,
@@ -667,9 +684,14 @@ async fn apply(
 		.max()
 		.context("empty observation")?;
 	let mut tx = db.begin().await?;
-	let inserted = sqlx::query("INSERT INTO edda_galaxy.evidence(hash,observed_at,source) VALUES($1,$2::text::timestamptz,$3) ON CONFLICT DO NOTHING").bind(&digest).bind(time).bind(source).execute(&mut *tx).await?.rows_affected();
+	let inserted = measure(
+		Phase::EvidenceInsert,
+		sqlx::query("INSERT INTO edda_galaxy.evidence(hash,observed_at,source) VALUES($1,$2::text::timestamptz,$3) ON CONFLICT DO NOTHING")
+			.bind(&digest).bind(time).bind(source).execute(&mut *tx),
+		sqlx::postgres::PgQueryResult::rows_affected,
+	).await?.rows_affected();
 	if inserted == 0 {
-		tx.commit().await?;
+		measure(Phase::Commit, tx.commit(), |_| 0).await?;
 		return Ok(IngestReport {
 			classification: "duplicate",
 			applied: 0,
@@ -681,15 +703,19 @@ async fn apply(
 	let mut applied = 0;
 	let mut ref_deltas: BTreeMap<String, i64> = BTreeMap::new();
 	for p in patches {
-		sqlx::query(
-			"INSERT INTO edda_galaxy.entity(world,kind,key) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+		measure(
+			Phase::EntityUpsert,
+			sqlx::query(
+				"INSERT INTO edda_galaxy.entity(world,kind,key) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+			)
+			.bind(world)
+			.bind(p.kind)
+			.bind(&p.key)
+			.execute(&mut *tx),
+			sqlx::postgres::PgQueryResult::rows_affected,
 		)
-		.bind(world)
-		.bind(p.kind)
-		.bind(&p.key)
-		.execute(&mut *tx)
 		.await?;
-		let row = sqlx::query("SELECT data,provenance FROM edda_galaxy.entity WHERE world=$1 AND kind=$2 AND key=$3 FOR UPDATE").bind(world).bind(p.kind).bind(&p.key).fetch_one(&mut *tx).await?;
+		let row = measure(Phase::EntityLock, sqlx::query("SELECT data,provenance FROM edda_galaxy.entity WHERE world=$1 AND kind=$2 AND key=$3 FOR UPDATE").bind(world).bind(p.kind).bind(&p.key).fetch_one(&mut *tx), |_| 1).await?;
 		let mut data: Value = row.get(0);
 		let mut provenance = expand_provenance(&row.get::<Value, _>(1), &data)?;
 		let old_refs = refs(&provenance);
@@ -709,15 +735,19 @@ async fn apply(
 			for h in new_refs.difference(&old_refs) {
 				*ref_deltas.entry(h.clone()).or_default() += 1;
 			}
-			sqlx::query(
-				"UPDATE edda_galaxy.entity SET data=$4,provenance=$5 WHERE world=$1 AND kind=$2 AND key=$3",
+			measure(
+				Phase::EntityUpsert,
+				sqlx::query(
+					"UPDATE edda_galaxy.entity SET data=$4,provenance=$5 WHERE world=$1 AND kind=$2 AND key=$3",
+				)
+				.bind(world)
+				.bind(p.kind)
+				.bind(&p.key)
+				.bind(&data)
+				.bind(compact_provenance(&provenance))
+				.execute(&mut *tx),
+				sqlx::postgres::PgQueryResult::rows_affected,
 			)
-			.bind(world)
-			.bind(p.kind)
-			.bind(&p.key)
-			.bind(&data)
-			.bind(compact_provenance(&provenance))
-			.execute(&mut *tx)
 			.await?;
 			applied += changed;
 		}
@@ -726,17 +756,21 @@ async fn apply(
 	// This prevents overlapping multi-entity inputs from reversing lock order.
 	for (h, delta) in ref_deltas {
 		if delta != 0 {
-			sqlx::query("UPDATE edda_galaxy.evidence SET refs=refs+$2 WHERE hash=$1")
-				.bind(h)
-				.bind(delta)
-				.execute(&mut *tx)
-				.await?;
+			measure(
+				Phase::EvidenceRefs,
+				sqlx::query("UPDATE edda_galaxy.evidence SET refs=refs+$2 WHERE hash=$1")
+					.bind(h)
+					.bind(delta)
+					.execute(&mut *tx),
+				sqlx::postgres::PgQueryResult::rows_affected,
+			)
+			.await?;
 		}
 	}
 	// Keep superseded evidence bounded in age with bounded work per ingestion.
 	// SKIP LOCKED cannot remove evidence another writer is about to reference.
-	sqlx::query("DELETE FROM edda_galaxy.evidence WHERE hash IN (SELECT hash FROM edda_galaxy.evidence WHERE refs=0 AND received_at < now()-interval '30 days' ORDER BY received_at,hash LIMIT 100 FOR UPDATE SKIP LOCKED)").execute(&mut *tx).await?;
-	tx.commit().await?;
+	measure(Phase::EvidencePrune, sqlx::query("DELETE FROM edda_galaxy.evidence WHERE hash IN (SELECT hash FROM edda_galaxy.evidence WHERE refs=0 AND received_at < now()-interval '30 days' ORDER BY received_at,hash LIMIT 100 FOR UPDATE SKIP LOCKED)").execute(&mut *tx), sqlx::postgres::PgQueryResult::rows_affected).await?;
+	measure(Phase::Commit, tx.commit(), |_| 0).await?;
 	Ok(IngestReport {
 		classification: if applied > 0 { "applied" } else { "ignored" },
 		applied,

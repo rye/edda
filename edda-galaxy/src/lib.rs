@@ -200,7 +200,7 @@ fn coords(v: &Value) -> Result<Value> {
 	);
 	Ok(a)
 }
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Patch {
 	kind: &'static str,
 	key: String,
@@ -297,7 +297,7 @@ async fn ingest_eddn_inner(
 	apply(
 		db,
 		world(envelope),
-		eddn_patches(envelope)?,
+		&eddn_patches(envelope)?,
 		source,
 		&latest,
 	)
@@ -668,9 +668,9 @@ fn merge(
 	}
 	changed
 }
-fn skip_future_patches(patches: &mut Vec<Patch>, latest: &str) -> u64 {
+fn skip_future_patches(patches: &mut Vec<impl std::borrow::Borrow<Patch>>, latest: &str) -> u64 {
 	let count = patches.len();
-	patches.retain(|p| !beyond_tolerance(&p.time, latest));
+	patches.retain(|p| !beyond_tolerance(&p.borrow().time, latest));
 	(count - patches.len()) as u64
 }
 // The row-wise path read its own JSONB writes between patches. PostgreSQL
@@ -738,10 +738,11 @@ fn normalize_jsonb(value: &mut Value) -> Result<()> {
 async fn apply(
 	db: &mut PgConnection,
 	world: &str,
-	mut patches: Vec<Patch>,
+	patches: &[Patch],
 	source: &str,
 	latest: &str,
 ) -> Result<IngestReport> {
+	let mut patches: Vec<_> = patches.iter().collect();
 	let skipped_future_patches = skip_future_patches(&mut patches, latest);
 	if patches.is_empty() {
 		return Ok(IngestReport {
@@ -776,7 +777,7 @@ async fn apply(
 			ignored: false,
 		});
 	}
-	let same_entity = |a: &Patch, b: &Patch| a.kind == b.kind && a.key == b.key;
+	let same_entity = |a: &&Patch, b: &&Patch| a.kind == b.kind && a.key == b.key;
 	let (kinds, keys): (Vec<_>, Vec<_>) = patches
 		.chunk_by(same_entity)
 		.map(|group| (group[0].kind, group[0].key.as_str()))

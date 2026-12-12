@@ -5,6 +5,7 @@ use sqlx::postgres::PgQueryResult;
 use std::{
 	io::{Read, Write},
 	sync::Arc,
+	time::Duration,
 };
 
 #[cfg(test)]
@@ -275,7 +276,6 @@ async fn write_membership(
 	.await
 }
 
-#[derive(Clone)]
 struct ChunkInput {
 	latest: String,
 	patches: Vec<Patch>,
@@ -386,7 +386,7 @@ pub async fn ingest_spansh_chunk(
 	artifact: &str,
 ) -> Result<IngestReport> {
 	let input = chunk_input(systems)?;
-	write_chunk(db, systems, artifact, input, None).await
+	write_chunk(db, systems, artifact, &input, None).await
 }
 
 /// Validate the prefetched snapshot under the baseline lock before using it.
@@ -398,7 +398,7 @@ pub async fn ingest_prepared_spansh_chunk(
 		db,
 		&chunk.systems,
 		&chunk.artifact,
-		chunk.input.clone(),
+		&chunk.input,
 		Some(chunk),
 	)
 	.await
@@ -408,7 +408,7 @@ async fn write_chunk(
 	db: &mut PgConnection,
 	systems: &[Value],
 	artifact: &str,
-	input: ChunkInput,
+	input: &ChunkInput,
 	prepared: Option<&PreparedSpanshChunk>,
 ) -> Result<IngestReport> {
 	let mut tx = db.begin().await?;
@@ -423,38 +423,42 @@ async fn write_chunk(
 			Vec::new()
 		} else {
 			sqlx::query_as(
-				"SELECT address,chunk,ordinal FROM edda_galaxy.baseline_system WHERE address=ANY($1)",
+				"SELECT address,chunk,ordinal FROM edda_galaxy.baseline_system WHERE address=ANY($1) ORDER BY address COLLATE \"C\"",
 			)
 			.bind(&addresses)
 			.fetch_all(&mut *tx)
 			.await?
 		};
-		current.len() == chunk.membership.len()
-			&& current.into_iter().all(|(address, hash, ordinal)| {
-				chunk
-					.membership
-					.get(&address)
-					.is_some_and(|(old_hash, old_ordinal)| {
-						*old_hash == hash && *old_ordinal == ordinal
-					})
-			})
+		current
+			.iter()
+			.map(|(address, hash, ordinal)| (address, hash, ordinal))
+			.eq(chunk
+				.membership
+				.iter()
+				.map(|(address, (hash, ordinal))| (address, hash, ordinal)))
 	} else {
 		false
 	};
 	let fallback;
 	let (membership, encoded) = if let Some(chunk) = prepared.filter(|_| valid) {
+		write_timing::record_elapsed(Phase::PrepareHit, Duration::ZERO, 1, false);
 		(&chunk.membership, chunk.encoded.as_ref())
 	} else {
 		// An overlapping earlier batch or maintenance can move records between
 		// prefetch and validation, including within the current writer group.
-		let (membership, previous) = chunk_records(&mut tx, &addresses).await?;
-		fallback = (
-			membership,
-			reconcile_chunk(&input, systems, artifact, previous)?,
-		);
+		let reconcile_inline = async {
+			let (membership, previous) = chunk_records(&mut tx, &addresses).await?;
+			let encoded = reconcile_chunk(input, systems, artifact, previous)?;
+			Ok::<_, anyhow::Error>((membership, encoded))
+		};
+		fallback = if prepared.is_some() {
+			measure(Phase::PrepareFallback, reconcile_inline, |_| 1).await?
+		} else {
+			reconcile_inline.await?
+		};
 		(&fallback.0, fallback.1.as_ref())
 	};
-	let mut report = apply(&mut tx, "live", input.patches, artifact, &input.latest).await?;
+	let mut report = apply(&mut tx, "live", &input.patches, artifact, &input.latest).await?;
 	let Some(encoded) = encoded else {
 		measure(Phase::Commit, tx.commit(), |_| 0).await?;
 		return Ok(report);

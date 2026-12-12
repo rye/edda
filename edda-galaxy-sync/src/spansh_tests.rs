@@ -441,35 +441,49 @@ async fn prove_group_recovery(mut db: PgConnection, options: PgConnectOptions) -
 
 #[tokio::test]
 async fn checkpoint_waits_for_the_first_preparation_and_commit() -> Result<()> {
-	fn ready(ordinal: u64) -> ReadyBatch {
-		ReadyBatch {
-			batch: Batch {
-				progress: Progress {
-					ordinal,
-					..Progress::default()
-				},
-				input_bytes: ordinal,
-				values: vec![json!({"id64": ordinal})].into(),
+	fn batch(ordinal: u64) -> Batch {
+		Batch {
+			progress: Progress {
+				ordinal,
+				..Progress::default()
 			},
-			prepared: None,
-			timing: None,
+			input_bytes: ordinal,
+			values: vec![json!({"id64": ordinal})].into(),
 		}
 	}
 	let (ordered, queue) = mpsc::channel(2);
 	let (release, wait) = tokio::sync::oneshot::channel();
+	let first = tokio::spawn(async move {
+		wait.await.unwrap();
+		panic!("injected preparation panic");
+	});
 	ordered
-		.send(tokio::spawn(async move {
-			wait.await.unwrap();
-			ready(64)
-		}))
+		.send(PreparingBatch {
+			batch: batch(64),
+			job: Some(first),
+		})
 		.await?;
-	let second = tokio::spawn(async { ready(128) });
+	let second = tokio::spawn(async {
+		(
+			Duration::ZERO,
+			Err(anyhow::anyhow!("injected preparation error")),
+		)
+	});
 	while !second.is_finished() {
 		tokio::task::yield_now().await;
 	}
-	ordered.send(second).await?;
+	ordered
+		.send(PreparingBatch {
+			batch: batch(128),
+			job: Some(second),
+		})
+		.await?;
 	drop(ordered);
-	let mut ordered = OrderedPreparation { queue, head: None };
+	let mut ordered = OrderedPreparation {
+		queue,
+		head: None,
+		warned: false,
+	};
 	let mut checkpoint = Checkpoint::new(Progress::default(), FAULT_WINDOW);
 	let dir = tempfile::tempdir()?;
 	let path = dir.path().join("progress.json");
@@ -479,8 +493,10 @@ async fn checkpoint_waits_for_the_first_preparation_and_commit() -> Result<()> {
 	assert!(!path.exists());
 
 	release.send(()).unwrap();
-	let first = ordered.recv().await?.unwrap().batch;
-	let second = ordered.recv().await?.unwrap().batch;
+	let first = ordered.recv().await.unwrap();
+	let second = ordered.recv().await.unwrap();
+	assert!(first.prepared.is_none() && second.prepared.is_none());
+	let (first, second) = (first.batch, second.batch);
 	checkpoint.persist(&path)?;
 	assert!(!path.exists());
 	assert_eq!((first.progress.ordinal, second.progress.ordinal), (64, 128));
@@ -491,6 +507,60 @@ async fn checkpoint_waits_for_the_first_preparation_and_commit() -> Result<()> {
 	checkpoint.committed(second);
 	checkpoint.persist(&path)?;
 	assert_eq!(load::<Progress>(&path)?.ordinal, 128);
-	assert!(ordered.recv().await?.is_none());
+	assert!(ordered.recv().await.is_none());
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit throwaway database on a running local PostgreSQL instance"]
+async fn busy_preparation_pool_falls_back_to_inline() -> Result<()> {
+	let database = edda_test_support::TestDatabase::create().await?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate(&mut db).await?;
+	let pool = prefetch_pool(database.options());
+	let _first = pool.acquire().await?;
+	let _second = pool.acquire().await?;
+	let (send, parsed) = mpsc::channel(1);
+	send.send(Batch {
+		progress: Progress {
+			ordinal: 1,
+			..Progress::default()
+		},
+		input_bytes: 1,
+		values: vec![system(1)].into(),
+	})
+	.await?;
+	drop(send);
+	let (send, queue) = mpsc::channel(1);
+	let mut recv = OrderedPreparation {
+		queue,
+		head: None,
+		warned: false,
+	};
+	let counts = Arc::new(std::sync::Mutex::new((0, 0)));
+	let observed = Arc::clone(&counts);
+	let ((), batch) = tokio::join!(
+		prepare_queue(parsed, send, pool, "fixture"),
+		edda_galaxy::write_timing::observe(
+			Box::new(move |sample| {
+				if let Some((phase, _, _, error)) = sample {
+					let mut counts = observed.lock().unwrap();
+					match phase {
+						Phase::Prepare if error => counts.0 += 1,
+						Phase::PrepareWait => counts.1 += 1,
+						_ => {}
+					}
+				}
+			}),
+			timeout(Duration::from_secs(10), recv.recv())
+		)
+	);
+	let batch = batch?.unwrap();
+	assert!(batch.prepared.is_none());
+	assert_eq!(*counts.lock().unwrap(), (1, 1));
+	ChunkTimings::default()
+		.ingest(&mut db, &batch, "fixture")
+		.await?;
+	assert!(edda_galaxy::read_system(&mut db, 1).await?.is_some());
 	Ok(())
 }

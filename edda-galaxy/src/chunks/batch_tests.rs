@@ -723,3 +723,54 @@ async fn prepared_baseline_equivalence_and_writer_timing() -> Result<()> {
 	reader.close().await?;
 	Ok(())
 }
+
+#[tokio::test]
+#[ignore = "explicit throwaway database on a running local PostgreSQL instance"]
+async fn prepared_group_rechecks_new_duplicate_address() -> Result<()> {
+	let database = edda_test_support::TestDatabase::create().await?;
+	let mut reader = database.connect().await?;
+	let mut writer = database.connect().await?;
+	migrate(&mut writer).await?;
+
+	let address = 1234;
+	let mut first = fixture_system(address, 1);
+	first["onlyInFirstChunk"] = json!("retained after the second write");
+	let second = fixture_system(address, 2);
+	let first = prepare_spansh_chunk(&mut reader, vec![first].into(), "first".into()).await?;
+	let second = prepare_spansh_chunk(&mut reader, vec![second].into(), "second".into()).await?;
+	assert!(first.membership.is_empty() && second.membership.is_empty());
+
+	let paths = Arc::new(Mutex::new(Vec::new()));
+	let observed = Arc::clone(&paths);
+	write_timing::observe(
+		Box::new(move |sample| {
+			if let Some((phase @ (Phase::PrepareHit | Phase::PrepareFallback), _, rows, error)) =
+				sample
+			{
+				assert_eq!((rows, error), (1, false));
+				observed.lock().unwrap().push(phase.name());
+			}
+		}),
+		async {
+			let mut tx = writer.begin().await?;
+			ingest_prepared_spansh_chunk(&mut tx, &first).await?;
+			ingest_prepared_spansh_chunk(&mut tx, &second).await?;
+			tx.commit().await?;
+			Ok::<_, anyhow::Error>(())
+		},
+	)
+	.await?;
+	assert_eq!(*paths.lock().unwrap(), ["prepare_hit", "prepare_fallback"]);
+	let retained = record(&mut reader, &address.to_string()).await?.unwrap();
+	assert_eq!(
+		retained.system["onlyInFirstChunk"],
+		"retained after the second write"
+	);
+	assert_eq!(retained.system["date"], "2025-01-02T00:00:00Z");
+	let refs: Vec<(i32, i32)> =
+		sqlx::query_as("SELECT refs,entries FROM edda_galaxy.baseline_chunk")
+			.fetch_all(&mut reader)
+			.await?;
+	assert_eq!(refs, [(1, 1)]);
+	Ok(())
+}

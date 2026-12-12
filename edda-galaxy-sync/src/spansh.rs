@@ -30,10 +30,12 @@ use tokio::{
 const QUEUED_CHUNKS: usize = 2;
 const GROUP_CHUNKS: usize = 4;
 const PREPARE_WORKERS: usize = 2;
+const PREPARE_ACQUIRE_TIMEOUT: Duration = Duration::from_millis(1500);
 
 pub fn prefetch_pool(options: sqlx::postgres::PgConnectOptions) -> PgPool {
 	sqlx::postgres::PgPoolOptions::new()
 		.max_connections(PREPARE_WORKERS as u32)
+		.acquire_timeout(PREPARE_ACQUIRE_TIMEOUT)
 		.after_connect(|db, _| {
 			Box::pin(async move {
 				sqlx::query("SET default_transaction_read_only = on")
@@ -48,46 +50,77 @@ pub fn prefetch_pool(options: sqlx::postgres::PgConnectOptions) -> PgPool {
 struct ReadyBatch {
 	batch: Batch,
 	prepared: Option<PreparedSpanshChunk>,
-	timing: Option<(Duration, bool)>,
+}
+
+type PrepareJob = JoinHandle<(Duration, Result<PreparedSpanshChunk>)>;
+
+struct PreparingBatch {
+	// Keep the input outside the job so a failed worker cannot lose a batch.
+	batch: Batch,
+	job: Option<PrepareJob>,
 }
 
 struct OrderedPreparation {
-	queue: mpsc::Receiver<JoinHandle<ReadyBatch>>,
-	head: Option<JoinHandle<ReadyBatch>>,
+	queue: mpsc::Receiver<PreparingBatch>,
+	head: Option<PreparingBatch>,
+	warned: bool,
+}
+
+struct PreparationWait(Instant);
+
+impl Drop for PreparationWait {
+	fn drop(&mut self) {
+		record_elapsed(Phase::PrepareWait, self.0.elapsed(), 0, false);
+	}
 }
 
 impl OrderedPreparation {
-	async fn recv(&mut self) -> Result<Option<ReadyBatch>> {
+	async fn recv(&mut self) -> Option<ReadyBatch> {
 		if self.head.is_none() {
 			self.head = self.queue.recv().await;
 		}
-		let Some(head) = self.head.as_mut() else {
-			return Ok(None);
+		let head = self.head.as_mut()?;
+		let prepared = if let Some(job) = &mut head.job {
+			// Deadlines can cancel recv. Preserve the head and count only
+			// time actively waiting for this job, including canceled waits.
+			let (elapsed, result) = {
+				let _wait = PreparationWait(Instant::now());
+				match job.await {
+					Ok(result) => result,
+					Err(error) => (Duration::ZERO, Err(error.into())),
+				}
+			};
+			let rows = head.batch.values.len() as u64;
+			match result {
+				Ok(prepared) => {
+					record_elapsed(Phase::Prepare, elapsed, rows, false);
+					self.warned = false;
+					Some(prepared)
+				}
+				Err(error) => {
+					record_elapsed(Phase::Prepare, elapsed, 0, true);
+					if !self.warned {
+						eprintln!(
+							"warning: Spansh preparation failed, using inline ingestion: {error:#}"
+						);
+						self.warned = true;
+					}
+					None
+				}
+			}
+		} else {
+			None
 		};
-		// Both checkpoint cadence and group deadlines can cancel recv. Keep
-		// the head in the receiver until it finishes so they cannot skip it.
-		let result = head.await.context("Spansh preparation worker panicked");
-		self.head = None;
-		let ready = result?;
-		if let Some((elapsed, failed)) = ready.timing {
-			record_elapsed(
-				Phase::Prepare,
-				elapsed,
-				if failed {
-					0
-				} else {
-					ready.batch.values.len() as u64
-				},
-				failed,
-			);
-		}
-		Ok(Some(ready))
+		Some(ReadyBatch {
+			batch: self.head.take().expect("ordered preparation head").batch,
+			prepared,
+		})
 	}
 }
 
 async fn prepare_queue(
 	mut parsed: mpsc::Receiver<Batch>,
-	ordered: mpsc::Sender<JoinHandle<ReadyBatch>>,
+	ordered: mpsc::Sender<PreparingBatch>,
 	pool: PgPool,
 	artifact: &str,
 ) {
@@ -98,6 +131,10 @@ async fn prepare_queue(
 			batch = parsed.recv() => batch,
 		};
 		let Some(batch) = batch else { break };
+		if batch.values.is_empty() {
+			slot.send(PreparingBatch { batch, job: None });
+			continue;
+		}
 		let permit = Arc::clone(&workers)
 			.acquire_owned()
 			.await
@@ -106,32 +143,22 @@ async fn prepare_queue(
 			break;
 		}
 		let pool = pool.clone();
+		let systems = Arc::clone(&batch.values);
 		let artifact = artifact.to_owned();
 		let handle = Handle::current();
-		slot.send(tokio::task::spawn_blocking(move || {
+		let job = tokio::task::spawn_blocking(move || {
 			let _permit = permit;
 			let start = Instant::now();
-			if batch.values.is_empty() {
-				return ReadyBatch {
-					batch,
-					prepared: None,
-					timing: None,
-				};
-			}
 			let result = handle.block_on(async {
 				let mut db = pool.acquire().await?;
-				edda_galaxy::prepare_spansh_chunk(&mut db, Arc::clone(&batch.values), artifact)
-					.await
+				edda_galaxy::prepare_spansh_chunk(&mut db, systems, artifact).await
 			});
-			// Speculation is optional. The inline path reports authoritative
-			// errors and retains the writer's existing retry behavior.
-			let timing = Some((start.elapsed(), result.is_err()));
-			ReadyBatch {
-				batch,
-				prepared: result.ok(),
-				timing,
-			}
-		}));
+			(start.elapsed(), result)
+		});
+		slot.send(PreparingBatch {
+			batch,
+			job: Some(job),
+		});
 	}
 	drop(ordered);
 	drop(parsed);
@@ -190,7 +217,11 @@ impl Import<'_> {
 				tokio::join!(
 					prepare_queue(parsed_batches, ordered, pool, self.artifact),
 					async {
-						let mut recv = OrderedPreparation { queue, head: None };
+						let mut recv = OrderedPreparation {
+							queue,
+							head: None,
+							warned: false,
+						};
 						self.write(&mut recv, db, budget, reporting, &mut checkpoint)
 							.await
 					}
@@ -265,11 +296,11 @@ impl Import<'_> {
 				Some(batch)
 			} else if let Some(remaining) = checkpoint.cadence.remaining() {
 				match timeout(remaining, recv.recv()).await {
-					Ok(batch) => batch?,
+					Ok(batch) => batch,
 					Err(_) => continue,
 				}
 			} else {
-				recv.recv().await?
+				recv.recv().await
 			};
 			let Some(first) = first else { return Ok(()) };
 			check_import_interrupt(self.stop)?;
@@ -327,7 +358,7 @@ impl Import<'_> {
 				}
 				let remaining = self.timing.group.saturating_sub(started.elapsed());
 				let next = match timeout(remaining, recv.recv()).await {
-					Ok(next) => next?,
+					Ok(next) => next,
 					Err(_) => break,
 				};
 				let Some(next) = next else { break };

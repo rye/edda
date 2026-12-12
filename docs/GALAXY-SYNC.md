@@ -271,8 +271,9 @@ edda-galaxy-sync split https://downloads.spansh.co.uk/galaxy_1day.json.gz \
 Use one output directory per publication and keep its source and settings fixed
 on retry. The command works without PostgreSQL or an initialized sync root.
 It accepts a single gzip member containing a top-level array of system objects.
-Each numbered `.json.zst` file is its own level-3 frame and contains a JSON array
-of exact source record bytes. `--compression-threads` accepts 1 through 4 and
+Each numbered `.json.zst` file is its own zstd frame, compressed at the tier's
+`zstd_level` (default 3), and contains a JSON array of exact source record
+bytes. `--compression-threads` accepts 1 through 4 and
 defaults to 1. Additional compression threads are most useful at higher zstd
 levels. At level 3, serial inflate and record scanning can limit throughput.
 
@@ -316,10 +317,12 @@ NULL for a missing date. Until #132 lands, the splitter uses the root `date`.
 
 Resume seeks to the saved gzip access point and inflates only the suffix. Over
 HTTPS, the command requires a strong ETag and makes an `If-Match` request with
-`Range` for a nonzero access point. A changed ETag requires a new output queue. Supply the final HTTPS URL
-directly because redirects are disabled. Rerun the same command after a drop
-to resume at the last durable checkpoint. Local manifest sources are labeled
-`local gzip`.
+`Range` for a nonzero access point. A changed ETag requires a new output queue.
+Supply the final HTTPS URL directly because redirects are disabled. Rerun the
+same command after a drop to resume at the last durable checkpoint. Local
+manifest sources are labeled `local gzip`. The free-space reserve covers shard
+bytes only; with `index_systems` enabled, `index.sqlite` also grows by about
+77 MB per million systems.
 
 ## PostgreSQL import progress and coverage
 

@@ -380,7 +380,7 @@ mod tests {
 		let version: i32 = sqlx::query_scalar("SELECT max(version) FROM edda_galaxy.migration")
 			.fetch_one(&mut db)
 			.await?;
-		assert_eq!(version, 45);
+		assert_eq!(version, 46);
 		let (send, recv) = mpsc::channel(2);
 		send.try_send(window()).ok().unwrap();
 		drop(send);

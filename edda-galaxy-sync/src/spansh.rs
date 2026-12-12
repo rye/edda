@@ -96,13 +96,7 @@ impl Import<'_> {
 		let scanned = parser::array(&mut reader, self.bound, |n, v| {
 			check_import_interrupt(self.stop)?;
 			anyhow::ensure!(!send.is_closed(), "Spansh writer stopped");
-			chunks.accept(
-				n,
-				self.scope.decide(&v["coords"]),
-				v,
-				bytes.get(),
-				&mut emit,
-			)
+			chunks.accept(n, self.scope.spansh_decision(&v), v, bytes.get(), &mut emit)
 		})?;
 		check_import_interrupt(self.stop)?;
 		if scanned > initial_ordinal {

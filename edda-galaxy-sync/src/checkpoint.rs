@@ -15,12 +15,17 @@ const INTERVAL: Duration = Duration::from_secs(1);
 
 pub struct Cadence {
 	pending: u64,
+	limit: u64,
 	published_at: Instant,
 }
 impl Cadence {
 	pub fn new() -> Self {
+		Self::with_limit(RECORDS)
+	}
+	pub fn with_limit(limit: u64) -> Self {
 		Self {
 			pending: 0,
+			limit,
 			published_at: Instant::now(),
 		}
 	}
@@ -28,7 +33,17 @@ impl Cadence {
 		self.pending += 1;
 	}
 	pub fn due(&self) -> bool {
-		self.pending > 0 && (self.pending >= RECORDS || self.published_at.elapsed() >= INTERVAL)
+		self.remaining()
+			.is_some_and(|remaining| remaining.is_zero())
+	}
+	pub fn remaining(&self) -> Option<Duration> {
+		(self.pending > 0).then(|| {
+			if self.pending >= self.limit {
+				Duration::ZERO
+			} else {
+				INTERVAL.saturating_sub(self.published_at.elapsed())
+			}
+		})
 	}
 	pub fn published(&mut self) {
 		self.pending = 0;

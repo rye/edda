@@ -6,12 +6,13 @@ mod download;
 mod parser;
 mod reporting;
 mod scope;
+mod spansh;
 mod spool;
 mod storage;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use download::Artifact;
-use edda_galaxy::write_timing::{Phase, measure, observe, observe_blocking, record, tick};
+use edda_galaxy::write_timing::{Phase, observe, observe_blocking, record, tick};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Connection;
@@ -592,8 +593,33 @@ async fn import(
 	let interrupted = Arc::new(AtomicBool::new(false));
 	let stop = Arc::clone(&interrupted);
 	let (observer, publisher) = write_timing::start(root, url.as_deref(), "import");
-	// Parser backpressure bounds resident data to one chunk plus one raw object.
+	let (observer, parser_observer) = if kind == "archive" {
+		(observer, None)
+	} else {
+		let (writer, parser) = write_timing::share(observer);
+		(writer, Some(parser))
+	};
 	let work = move || -> Result<()> {
+		if let Some(observer) = parser_observer {
+			return spansh::Import {
+				source: &p,
+				encoding: &encoding,
+				bound,
+				scope: &scope,
+				stop: &stop,
+				artifact: &identity,
+				checkpoint: &progress_path,
+				guard: &guard,
+			}
+			.run(
+				&handle,
+				progress,
+				&mut connection,
+				&mut budget,
+				&mut reporting,
+				observer,
+			);
+		}
 		let input_bytes = Cell::new(0);
 		let source = BufReader::new(CountedInput {
 			file: File::open(p)?,
@@ -612,75 +638,48 @@ async fn import(
 			handle.block_on(reporting.borrow_mut().publish(p, durable_position, false));
 			Ok(())
 		};
-		let result = if kind != "archive" {
-			let mut chunks = chunks::Chunks::new(progress.clone());
-			let mut commit = |values: &[Value]| -> Result<u64> {
-				guard.check()?;
-				let skipped = handle.block_on(async {
-					budget.check(&mut connection).await?;
-					let report = measure(
-						Phase::ChunkWrite,
-						edda_galaxy::ingest_spansh_chunk(&mut connection, values, &identity),
-						|_| values.len() as u64,
-					)
-					.await?;
-					Ok::<_, anyhow::Error>(report.skipped_future_patches)
-				})?;
-				reporting.borrow_mut().spansh(values);
-				Ok(skipped)
-			};
-			let mut checkpoint = &mut publish;
-			parser::array(&mut reader, bound, |n, v| {
-				let decision = scope.decide(&v["coords"]);
-				chunks.accept(n, decision, v, &mut commit, &mut checkpoint)
-			})
-			.and_then(|_| chunks.flush(&mut commit, &mut checkpoint))
-			.map(|()| progress = chunks.progress)
-		} else {
-			let mut checkpoint = checkpoint::Cadence::new();
-			let scanned = parser::lines(&mut reader, bound, |n, v| {
-				check_import_interrupt(&stop)?;
-				if n <= progress.ordinal {
-					return Ok(());
-				}
-				if checkpoint.due() {
-					publish(&progress)?;
-					checkpoint.published();
-				}
-				guard.check()?;
-				handle.block_on(budget.check(&mut connection))?;
-				match handle.block_on(scope::eddn_decision(&mut connection, &scope, &v))? {
-					scope::Decision::Selected => {
-						let report = handle.block_on(edda_galaxy::ingest_eddn(
-							&mut connection,
-							&v,
-							&format!("edgalaxydata:{identity}"),
-						))?;
-						progress.skipped_future_patches += report.skipped_future_patches;
-						progress.selected += 1;
-						if !report.ignored {
-							reporting.borrow_mut().archive(&v);
-						}
+		let mut checkpoint = checkpoint::Cadence::new();
+		let result = parser::lines(&mut reader, bound, |n, v| {
+			check_import_interrupt(&stop)?;
+			if n <= progress.ordinal {
+				return Ok(());
+			}
+			if checkpoint.due() {
+				publish(&progress)?;
+				checkpoint.published();
+			}
+			guard.check()?;
+			handle.block_on(budget.check(&mut connection))?;
+			match handle.block_on(scope::eddn_decision(&mut connection, &scope, &v))? {
+				scope::Decision::Selected => {
+					let report = handle.block_on(edda_galaxy::ingest_eddn(
+						&mut connection,
+						&v,
+						&format!("edgalaxydata:{identity}"),
+					))?;
+					progress.skipped_future_patches += report.skipped_future_patches;
+					progress.selected += 1;
+					if !report.ignored {
+						reporting.borrow_mut().archive(&v);
 					}
-					scope::Decision::Outside => progress.outside += 1,
-					scope::Decision::Deferred => progress.deferred += 1,
 				}
-				progress.ordinal = n;
-				checkpoint.completed();
-				if checkpoint.due() {
-					publish(&progress)?;
-					checkpoint.published();
-				}
-				Ok(())
-			});
-			scanned.map(|_| ())
-		};
+				scope::Decision::Outside => progress.outside += 1,
+				scope::Decision::Deferred => progress.deferred += 1,
+			}
+			progress.ordinal = n;
+			checkpoint.completed();
+			if checkpoint.due() {
+				publish(&progress)?;
+				checkpoint.published();
+			}
+			Ok(())
+		});
 		if result.is_ok() {
 			progress.complete = true;
 			return publish(&progress);
 		}
 		if result.as_ref().is_err_and(is_clean_import_stop) {
-			if kind == "archive" && progress.ordinal > durable.ordinal {
+			if progress.ordinal > durable.ordinal {
 				// The uncheckpointed prefix of archive observations already committed.
 				timed_checkpoint(|| atomic(&progress_path, &progress))?;
 				durable = progress;
@@ -692,7 +691,7 @@ async fn import(
 					.publish(&durable, durable_position, true),
 			);
 		}
-		result
+		result.map(|_| ())
 	};
 	let mut task = tokio::task::spawn_blocking(move || observe_blocking(observer, work));
 	let result = tokio::select! {
@@ -1671,7 +1670,7 @@ mod postgres_tests {
 				half_extent_ly: 500.,
 			},
 		)?;
-		let systems: Vec<Value> = (1..=1100).map(|n| json!({"id64":n,"name":format!("Fixture {n}"),"coords":{"x":if n>65 && n<=1000 { 501 } else { 0 },"y":0,"z":0},"updateTime":"2026-10-30T00:00:00Z","bodies":[{"bodyId":0,"id64":n,"name":format!("Fixture {n} A"),"type":"Star","updateTime":"2026-10-30T00:00:00Z"}]})).collect();
+		let systems: Vec<Value> = (1..=4096).map(|n| json!({"id64":n,"name":format!("Fixture {n}"),"coords":{"x":if n>65 && n<=1000 { 501 } else { 0 },"y":0,"z":0},"updateTime":"2026-10-30T00:00:00Z","bodies":[{"bodyId":0,"id64":n,"name":format!("Fixture {n} A"),"type":"Star","updateTime":"2026-10-30T00:00:00Z"}]})).collect();
 		let source = root.join("fixture.gz");
 		let mut encoder =
 			flate2::write::GzEncoder::new(File::create(&source)?, flate2::Compression::default());
@@ -1697,7 +1696,9 @@ mod postgres_tests {
 			reserve: 0,
 			reporting: reporting::Config::default(),
 		};
+		let started = Instant::now();
 		import(root, &url, &a, 16777216, &guard).await?;
+		eprintln!("fixture import wall ms: {}", started.elapsed().as_millis());
 		let checkpoint = root.join("imports").join(format!(
 			"{}-{}.json",
 			a.id(),
@@ -1707,7 +1708,7 @@ mod postgres_tests {
 		assert!(progress.complete);
 		assert_eq!(
 			(progress.ordinal, progress.selected, progress.outside),
-			(1100, 165, 935)
+			(4096, 3161, 935)
 		);
 		let bad_batch = [
 			json!({"id64":90001,"name":"rollback one","coords":{"x":0,"y":0,"z":0},"updateTime":"2026-10-30T00:00:00Z"}),
@@ -1721,11 +1722,11 @@ mod postgres_tests {
 		let count: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_system")
 			.fetch_one(&mut conn)
 			.await?;
-		assert_eq!(count, 165);
+		assert_eq!(count, 3161);
 		let chunks: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_chunk")
 			.fetch_one(&mut conn)
 			.await?;
-		assert!(chunks < 10);
+		assert!(chunks < 100);
 		// Simulate lost local checkpoint after database commits: all batches replay.
 		fs::remove_file(&checkpoint)?;
 		import(root, &url, &a, 16777216, &guard).await?;

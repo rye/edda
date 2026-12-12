@@ -184,13 +184,13 @@ and backups; root measurements do not attest another volume's capacity.
 The raw array parser is strict and bounded per complete object, validates
 framing/depth/JSON, and preserves numeric IDs/body/station trees. Import scans
 all records but sends only in-box systems to ingestion. Progress counts scanned
-(`ordinal`), selected, outside and deferred systems. Selected systems are batched into bounded whole-system chunks and checkpoint
-after chunk commit; excluded records checkpoint every 1,000 scans only after
-flushing pending selections. Restarts rehash
-and re-decompress from the beginning, skip acknowledged ordinals and replay any
-uncheckpointed suffix safely. This is bounded-memory but can take substantial
-read time. Gzip/bzip2 truncation and decoder errors fail the artifact; coverage
-advances only after full successful traversal.
+(`ordinal`), selected, outside and deferred systems. Spansh checkpoints publish
+committed progress roughly once a second or after 16 completed chunk boundaries,
+whichever comes first at a transaction boundary. Completion, an operator
+interrupt, or an error also publishes any remaining committed progress.
+Restarts rehash and decompress from the beginning, skip acknowledged ordinals,
+and replay the uncheckpointed suffix. Gzip/bzip2 truncation and decoder errors
+fail the artifact. Coverage advances only after successful traversal.
 
 Archive observations commit individually, then publish their completed prefix
 every 100 records or one second of processing. The final complete checkpoint is
@@ -414,12 +414,21 @@ can produce chunks smaller than 256 KiB.
 
 The next selected record that would exceed 1 MiB flushes the preceding chunk
 first. Absolute scan ordinals divisible by 1,000 also flush pending selections
-before checkpointing excluded records. Checkpoints include the counts and last
-scanned ordinal only **after the entire pending batch commits**. EOF flushes
-only after the parser and decompressor validate the complete stream. Crashes
-before flush leave no checkpoint covering those selections; crashes after commit
-but before checkpoint replay the same artifact/scope batches through the crate's
-deduplication. Replay starts from the beginning of the compressed stream.
+and mark progress through excluded records. A parser thread feeds a two-entry
+channel. The writer retains up to four batches per outer transaction and stops
+adding work after about one second. Each chunk runs in its own savepoint and
+keeps its original storage and evidence boundaries. EOF flushes a short final
+chunk after the parser and decompressor validate the complete stream.
+
+The baseline advisory lock serializes baseline writers until the outer commit.
+Entity locks are ordered within each chunk, but the next chunk can acquire a
+lower key. EDDN writers can interleave and contend for those keys because they
+use independent transactions. The importer rolls back and retries the retained
+group up to three times on PostgreSQL deadlock or serialization failure.
+A slow in-flight chunk or a retry can extend transaction time. A crash before
+commit leaves progress at an earlier committed prefix. A crash after commit
+but before checkpoint publication replays the same artifact/scope chunks
+through canonical deduplication.
 
 Configure the budget before worker/archive/rolling imports. A first full import
 can create the default configuration from its own compressed manifest, with
@@ -671,7 +680,7 @@ recompute percentiles from their sum.
 | --- | --- |
 | `decode` | JSON decoding/validation of one record. No rows counted. |
 | `apply` | EDDN message preparation and projection, including its transaction. One row unit per non-ignored successful message, including duplicates. |
-| `chunk_write` | Full Spansh chunk transaction, including baseline preparation, projection and maintenance. Row units are admitted system inputs in successful chunks. |
+| `chunk_write` | Spansh chunk write through savepoint release, including baseline preparation, projection and maintenance. Row units are admitted system inputs in successful chunks. |
 | `entity_upsert` | Entity insert or update statement. |
 | `entity_lock` | Read of the current entity with a row lock. One row per successful read. |
 | `evidence_insert`, `evidence_refs`, `evidence_prune` | Evidence insert, reference update and bounded cleanup statements. |

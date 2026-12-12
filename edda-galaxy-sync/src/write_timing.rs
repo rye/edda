@@ -6,7 +6,7 @@ use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 use std::{
 	path::Path,
 	sync::{
-		Arc,
+		Arc, Mutex,
 		atomic::{AtomicU64, Ordering},
 	},
 	time::{Duration, Instant},
@@ -120,6 +120,16 @@ impl Publisher {
 			eprintln!("warning: galaxy write timing: shutdown deadline exceeded");
 		}
 	}
+}
+
+/// Keep parser and writer samples in the same per-import timing windows.
+pub fn share(observer: Observer) -> (Observer, Observer) {
+	let shared = Arc::new(Mutex::new(observer));
+	let writer = Arc::clone(&shared);
+	(
+		Box::new(move |sample| writer.lock().unwrap()(sample)),
+		Box::new(move |sample| shared.lock().unwrap()(sample)),
+	)
 }
 
 pub fn start(root: &Path, url: Option<&str>, source_kind: &'static str) -> (Observer, Publisher) {

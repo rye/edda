@@ -1,9 +1,9 @@
 //! Bounded consistent public lookups. No source calls, private reads or writes.
 use crate::catalog_generation;
 use anyhow::{Context, Result, ensure};
-use edda_domain::{GameBodyId, SystemAddress};
+use edda_domain::{GameBodyId, PositionLy, SystemAddress};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,20 +56,116 @@ async fn transaction(db: &mut PgConnection) -> Result<Transaction<'_, Postgres>>
 		.await?;
 	Ok(tx)
 }
-async fn resolve_in(db: &mut PgConnection, selector: &SystemSelector, limit: u32) -> Result<Value> {
+#[derive(Serialize)]
+struct SystemMatch {
+	system_id: i64,
+	system_address: String,
+	name: String,
+	position_ly: Option<PositionLy>,
+}
+
+#[derive(Serialize)]
+struct UnresolvedSource {
+	artifact_key: String,
+	provider: String,
+	provider_id: Option<String>,
+	reported_name: Option<String>,
+	reason: String,
+}
+
+enum LookupOutcome {
+	Resolved(SystemMatch),
+	NotFound,
+	Unresolved {
+		sources: Vec<UnresolvedSource>,
+		has_more: bool,
+	},
+	Ambiguous {
+		alternatives: Vec<SystemMatch>,
+		has_more: bool,
+	},
+}
+
+impl LookupOutcome {
+	fn from_matches(
+		mut matches: impl ExactSizeIterator<Item = SystemMatch>,
+		pending: impl ExactSizeIterator<Item = UnresolvedSource>,
+		limit: usize,
+	) -> Self {
+		let match_count = matches.len();
+		match matches.next() {
+			Some(first) if match_count == 1 => Self::Resolved(first),
+			Some(first) => Self::Ambiguous {
+				has_more: match_count > limit,
+				alternatives: std::iter::once(first).chain(matches).take(limit).collect(),
+			},
+			None if pending.len() > 0 => Self::Unresolved {
+				has_more: pending.len() > limit,
+				sources: pending.take(limit).collect(),
+			},
+			None => Self::NotFound,
+		}
+	}
+
+	fn resolved_system_id(&self) -> Option<i64> {
+		match self {
+			Self::Resolved(system) => Some(system.system_id),
+			Self::NotFound | Self::Unresolved { .. } | Self::Ambiguous { .. } => None,
+		}
+	}
+
+	fn into_response(
+		self,
+		selector: &SystemSelector,
+		generation: i64,
+		details: Map<String, Value>,
+	) -> Value {
+		let (status, alternatives, has_more): (_, &[_], _) = match &self {
+			Self::Resolved(system) => ("resolved", std::slice::from_ref(system), false),
+			Self::NotFound => ("not_found", &[], false),
+			Self::Unresolved { .. } => ("unresolved", &[], false),
+			Self::Ambiguous {
+				alternatives,
+				has_more,
+			} => ("ambiguous", alternatives, *has_more),
+		};
+		let mut response = Map::from_iter([
+			("status".into(), json!(status)),
+			("selector".into(), json!(selector)),
+			("alternatives".into(), json!(alternatives)),
+			("has_more".into(), json!(has_more)),
+			(
+				"identity_policy".into(),
+				json!(
+					"exact public address/provider key or exact case-insensitive name; names can be ambiguous"
+				),
+			),
+		]);
+		if let Self::Unresolved { sources, has_more } = self {
+			response.insert("unresolved_have_more".into(), json!(has_more));
+			response.insert("unresolved_sources".into(), json!(sources));
+		}
+		response.insert("catalog_generation".into(), json!(generation));
+		response.extend(details);
+		Value::Object(response)
+	}
+}
+
+async fn resolve_in(
+	db: &mut PgConnection,
+	selector: &SystemSelector,
+	limit: u32,
+) -> Result<LookupOutcome> {
 	selector.validate()?;
 	ensure!((1..=100).contains(&limit), "lookup limit must be 1..100");
-	let (mode, _address, name, provider, key) = match selector {
-		SystemSelector::Address { system_address } => {
-			(0, Some(system_address.to_string()), None, None, None)
-		}
-		SystemSelector::Name { name } => (1, None, Some(name.as_str()), None, None),
+	let (mode, name, provider, key) = match selector {
+		SystemSelector::Address { .. } => (0, None, None, None),
+		SystemSelector::Name { name } => (1, Some(name.as_str()), None, None),
 		SystemSelector::Provider {
 			provider,
 			external_key,
 		} => (
 			2,
-			None,
 			None,
 			Some(provider.as_str()),
 			Some(external_key.as_str()),
@@ -80,26 +176,34 @@ async fn resolve_in(db: &mut PgConnection, selector: &SystemSelector, limit: u32
         SystemSelector::Name{name}=>sqlx::query("SELECT s.id,s.system_address::text AS system_address,s.canonical_name,p.x_ly,p.y_ly,p.z_ly FROM edda_catalog.system_catalog s LEFT JOIN edda_catalog.system_positions p ON p.system_id=s.id WHERE s.id IN (SELECT id FROM edda_catalog.system_catalog WHERE lower(canonical_name)=lower($1) UNION SELECT system_id FROM edda_catalog.system_name_alias WHERE normalized_name=lower($1)) ORDER BY s.system_address LIMIT $2").bind(name).bind(i64::from(limit)+1).fetch_all(&mut *db).await?,
         SystemSelector::Provider{provider,external_key}=>sqlx::query("SELECT s.id,s.system_address::text AS system_address,s.canonical_name,p.x_ly,p.y_ly,p.z_ly FROM edda_catalog.system_catalog s LEFT JOIN edda_catalog.system_positions p ON p.system_id=s.id JOIN edda_catalog.system_provider_alias a ON a.system_id=s.id WHERE a.provider=$1 AND a.external_key=$2 ORDER BY s.system_address LIMIT $3").bind(provider).bind(external_key).bind(i64::from(limit)+1).fetch_all(&mut *db).await?,
     };
-	let has_more = rows.len() > limit as usize;
-	let status = if rows.is_empty() {
-		"not_found"
-	} else if rows.len() == 1 {
-		"resolved"
+	let pending = if rows.is_empty() && mode != 0 {
+		sqlx::query("SELECT artifact_key,provider,provider_id,reported_name,reason FROM edda_read.unresolved_public_summary WHERE entity_kind='system' AND NOT resolved AND (($1=1 AND lower(reported_name)=lower($2)) OR ($1=2 AND provider=$3 AND 'id:'||provider_id=$4)) ORDER BY artifact_key LIMIT $5")
+			.bind(mode).bind(name).bind(provider).bind(key).bind(i64::from(limit)+1).fetch_all(&mut *db).await?
 	} else {
-		"ambiguous"
+		Vec::new()
 	};
-	let alternatives=rows.into_iter().take(limit as usize).map(|r|json!({"system_id":r.get::<i64,_>("id"),"system_address":r.get::<String,_>("system_address"),"name":r.get::<String,_>("canonical_name"),"position_ly":r.get::<Option<f64>,_>("x_ly").map(|x|json!({"x":x,"y":r.get::<f64,_>("y_ly"),"z":r.get::<f64,_>("z_ly")}))})).collect::<Vec<_>>();
-	let mut result = json!({"status":status,"selector":selector,"alternatives":alternatives,"has_more":has_more,"identity_policy":"exact public address/provider key or exact case-insensitive name; names can be ambiguous"});
-	if status == "not_found" && mode != 0 {
-		let pending=sqlx::query("SELECT artifact_key,provider,provider_id,reported_name,reason FROM edda_read.unresolved_public_summary WHERE entity_kind='system' AND NOT resolved AND (($1=1 AND lower(reported_name)=lower($2)) OR ($1=2 AND provider=$3 AND 'id:'||provider_id=$4)) ORDER BY artifact_key LIMIT $5")
-            .bind(mode).bind(name).bind(provider).bind(key).bind(i64::from(limit)+1).fetch_all(&mut *db).await?;
-		if !pending.is_empty() {
-			result["status"] = json!("unresolved");
-			result["unresolved_have_more"] = json!(pending.len() > limit as usize);
-			result["unresolved_sources"]=json!(pending.into_iter().take(limit as usize).map(|r|json!({"artifact_key":r.get::<String,_>("artifact_key"),"provider":r.get::<String,_>("provider"),"provider_id":r.get::<Option<String>,_>("provider_id"),"reported_name":r.get::<Option<String>,_>("reported_name"),"reason":r.get::<String,_>("reason")})).collect::<Vec<_>>());
-		}
-	}
-	Ok(result)
+	let matches = rows.into_iter().map(|row| SystemMatch {
+		system_id: row.get("id"),
+		system_address: row.get("system_address"),
+		name: row.get("canonical_name"),
+		position_ly: row.get::<Option<f64>, _>("x_ly").map(|x| PositionLy {
+			x,
+			y: row.get("y_ly"),
+			z: row.get("z_ly"),
+		}),
+	});
+	let pending = pending.into_iter().map(|row| UnresolvedSource {
+		artifact_key: row.get("artifact_key"),
+		provider: row.get("provider"),
+		provider_id: row.get("provider_id"),
+		reported_name: row.get("reported_name"),
+		reason: row.get("reason"),
+	});
+	Ok(LookupOutcome::from_matches(
+		matches,
+		pending,
+		limit as usize,
+	))
 }
 pub async fn resolve_system(
 	db: &mut PgConnection,
@@ -107,10 +211,10 @@ pub async fn resolve_system(
 	limit: u32,
 ) -> Result<Value> {
 	let mut tx = transaction(db).await?;
-	let mut value = resolve_in(&mut tx, selector, limit).await?;
-	value["catalog_generation"] = json!(catalog_generation(&mut tx).await?);
+	let outcome = resolve_in(&mut tx, selector, limit).await?;
+	let generation = catalog_generation(&mut tx).await?;
 	tx.commit().await?;
-	Ok(value)
+	Ok(outcome.into_response(selector, generation, Map::new()))
 }
 async fn point_coverage(db: &mut PgConnection, system: i64) -> Result<Value> {
 	let rows=sqlx::query("SELECT c.artifact_key,c.tier,c.status,c.fields,c.reasons,c.retained_generation,c.completed_at::text AS completed_at,c.earliest_observed_at::text AS earliest_observed_at,c.latest_observed_at::text AS latest_observed_at,c.unknown_observation_times,a.provider,a.source_sha256,a.normalizer_revision,CASE WHEN p.active_revision IS NULL THEN 'legacy' WHEN p.active_revision=a.normalizer_revision THEN 'active' ELSE 'superseded' END AS projection_status FROM edda_catalog.source_system_coverage c JOIN edda_catalog.source_artifact a USING(artifact_key) LEFT JOIN edda_catalog.source_projection_activation p ON p.provider=a.provider AND p.source_snapshot_key=a.source_snapshot_key AND p.system_id=c.system_id AND p.family=CASE WHEN c.tier='system_coordinates' THEN 'system' ELSE 'body' END WHERE c.system_id=$1 ORDER BY c.artifact_key,c.tier LIMIT 101").bind(system).fetch_all(db).await?;
@@ -126,21 +230,24 @@ pub async fn read_system(
 	limit: u32,
 ) -> Result<Value> {
 	let mut tx = transaction(db).await?;
-	let mut result = resolve_in(&mut tx, selector, limit).await?;
-	result["catalog_generation"] = json!(catalog_generation(&mut tx).await?);
-	if result["status"] == "resolved" {
-		let id = result["alternatives"][0]["system_id"].as_i64().unwrap();
+	let outcome = resolve_in(&mut tx, selector, limit).await?;
+	let generation = catalog_generation(&mut tx).await?;
+	let mut details = Map::new();
+	if let Some(id) = outcome.resolved_system_id() {
 		let name=sqlx::query("SELECT o.artifact_key,o.observed_at::text AS observed_at,o.evidence_basis,a.provider FROM edda_read.active_system_identity_observation o JOIN edda_catalog.source_artifact a USING(artifact_key) WHERE o.system_id=$1 ORDER BY o.observed_at DESC NULLS LAST,a.source_snapshot_key DESC,o.artifact_key DESC LIMIT 1").bind(id).fetch_optional(&mut *tx).await?;
-		result["name_evidence"]=name.map(|r|json!({"artifact_key":r.get::<String,_>("artifact_key"),"provider":r.get::<String,_>("provider"),"observed_at":r.get::<Option<String>,_>("observed_at"),"evidence_basis":r.get::<String,_>("evidence_basis")})).unwrap_or(Value::Null);
+		details.insert("name_evidence".into(), name.map(|r|json!({"artifact_key":r.get::<String,_>("artifact_key"),"provider":r.get::<String,_>("provider"),"observed_at":r.get::<Option<String>,_>("observed_at"),"evidence_basis":r.get::<String,_>("evidence_basis")})).unwrap_or(Value::Null));
 		let selected=sqlx::query("SELECT s.artifact_key,s.policy_version,s.forced,o.evidence_basis,o.observed_at::text AS observed_at,a.provider,a.source_sha256,(SELECT count(DISTINCT (x_ly,y_ly,z_ly))>1 FROM edda_read.active_system_identity_observation WHERE system_id=$1 AND x_ly IS NOT NULL) AS conflicting_coordinates FROM edda_catalog.position_selection s JOIN edda_read.active_system_identity_observation o ON o.system_id=s.system_id AND o.artifact_key=s.artifact_key JOIN edda_catalog.source_artifact a ON a.artifact_key=s.artifact_key WHERE s.system_id=$1").bind(id).fetch_optional(&mut *tx).await?;
-		result["position_evidence"]=selected.map(|r|json!({"artifact_key":r.get::<String,_>("artifact_key"),"provider":r.get::<String,_>("provider"),"source_sha256":r.get::<String,_>("source_sha256"),"observed_at":r.get::<Option<String>,_>("observed_at"),"policy_version":r.get::<String,_>("policy_version"),"evidence_basis":r.get::<String,_>("evidence_basis"),"operator_override":r.get::<bool,_>("forced"),"conflicting_source_coordinates":r.get::<bool,_>("conflicting_coordinates")})).unwrap_or(Value::Null);
+		details.insert("position_evidence".into(), selected.map(|r|json!({"artifact_key":r.get::<String,_>("artifact_key"),"provider":r.get::<String,_>("provider"),"source_sha256":r.get::<String,_>("source_sha256"),"observed_at":r.get::<Option<String>,_>("observed_at"),"policy_version":r.get::<String,_>("policy_version"),"evidence_basis":r.get::<String,_>("evidence_basis"),"operator_override":r.get::<bool,_>("forced"),"conflicting_source_coordinates":r.get::<bool,_>("conflicting_coordinates")})).unwrap_or(Value::Null));
 		let rows=sqlx::query("SELECT b.game_body_id,b.body_address::text AS body_address,b.canonical_name,o.artifact_key,o.observed_at::text AS observed_at FROM edda_catalog.body_catalog b LEFT JOIN edda_read.latest_body_observation o ON o.body_id=b.id WHERE b.system_id=$1 ORDER BY b.game_body_id LIMIT $2").bind(id).bind(i64::from(limit)+1).fetch_all(&mut *tx).await?;
-		result["bodies_have_more"] = json!(rows.len() > limit as usize);
-		result["bodies"]=json!(rows.into_iter().take(limit as usize).map(|r|json!({"game_body_id":r.get::<i64,_>("game_body_id"),"body_address":r.get::<Option<String>,_>("body_address"),"name":r.get::<String,_>("canonical_name"),"detail_status":if r.get::<Option<String>,_>("artifact_key").is_some(){"retained"}else{"unavailable"},"observed_at":r.get::<Option<String>,_>("observed_at")})).collect::<Vec<_>>());
-		result["coverage"] = point_coverage(&mut tx, id).await?;
+		details.insert(
+			"bodies_have_more".into(),
+			json!(rows.len() > limit as usize),
+		);
+		details.insert("bodies".into(), json!(rows.into_iter().take(limit as usize).map(|r|json!({"game_body_id":r.get::<i64,_>("game_body_id"),"body_address":r.get::<Option<String>,_>("body_address"),"name":r.get::<String,_>("canonical_name"),"detail_status":if r.get::<Option<String>,_>("artifact_key").is_some(){"retained"}else{"unavailable"},"observed_at":r.get::<Option<String>,_>("observed_at")})).collect::<Vec<_>>()));
+		details.insert("coverage".into(), point_coverage(&mut tx, id).await?);
 	}
 	tx.commit().await?;
-	Ok(result)
+	Ok(outcome.into_response(selector, generation, details))
 }
 pub async fn read_body(
 	db: &mut PgConnection,
@@ -149,12 +256,12 @@ pub async fn read_body(
 ) -> Result<Value> {
 	let game = i64::try_from(body.0).context("game body ID outside catalog range")?;
 	let mut tx = transaction(db).await?;
-	let mut result = resolve_in(&mut tx, selector, 100).await?;
-	result["catalog_generation"] = json!(catalog_generation(&mut tx).await?);
-	if result["status"] == "resolved" {
-		let system = result["alternatives"][0]["system_id"].as_i64().unwrap();
+	let outcome = resolve_in(&mut tx, selector, 100).await?;
+	let generation = catalog_generation(&mut tx).await?;
+	let mut details = Map::new();
+	if let Some(system) = outcome.resolved_system_id() {
 		let row=sqlx::query("SELECT b.id,b.canonical_name,b.body_address::text AS body_address,o.artifact_key,o.observed_name,o.landable,o.body_type,o.sub_type,o.arrival_distance_ls,o.temperature_k,o.observed_at::text AS observed_at,o.source_parent_chain,o.materials_supplied,o.materials_retained,o.provider,o.source_sha256,o.normalizer_revision,coalesce(to_jsonb(o)->>'reconciliation_version','whole-observation-v2') AS reconciliation_version FROM edda_catalog.body_catalog b LEFT JOIN edda_read.latest_body_observation o ON o.body_id=b.id WHERE b.system_id=$1 AND b.game_body_id=$2").bind(system).bind(game).fetch_optional(&mut *tx).await?;
-		result["body"] = if let Some(r) = row {
+		let body_detail = if let Some(r) = row {
 			let id = r.get::<i64, _>("id");
 			let artifact = r.get::<Option<String>, _>("artifact_key");
 			let name=sqlx::query("SELECT o.artifact_key,o.observed_at::text AS observed_at,a.provider FROM edda_read.active_body_identity_observation o JOIN edda_catalog.source_artifact a USING(artifact_key) WHERE o.body_id=$1 ORDER BY o.observed_at DESC NULLS LAST,a.source_snapshot_key DESC,o.artifact_key DESC LIMIT 1").bind(id).fetch_optional(&mut *tx).await?;
@@ -198,8 +305,128 @@ pub async fn read_body(
 		} else {
 			json!({"game_body_id":body,"detail_status":"not_found","interpretation":"no retained public body identity; not evidence of game-wide absence"})
 		};
-		result["coverage"] = point_coverage(&mut tx, system).await?;
+		details.insert("body".into(), body_detail);
+		details.insert("coverage".into(), point_coverage(&mut tx, system).await?);
 	}
 	tx.commit().await?;
-	Ok(result)
+	Ok(outcome.into_response(selector, generation, details))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const FIRST_JSON: &str = r#"{"name":"Fixture","position_ly":{"x":1.0,"y":-2.0,"z":3.0},"system_address":"42","system_id":41}"#;
+	const SECOND_JSON: &str = r#"{"name":"Fixture","position_ly":null,"system_address":"18446744073709551615","system_id":42}"#;
+
+	fn matches() -> [SystemMatch; 2] {
+		[
+			SystemMatch {
+				system_id: 41,
+				system_address: "42".into(),
+				name: "Fixture".into(),
+				position_ly: Some(PositionLy {
+					x: 1.0,
+					y: -2.0,
+					z: 3.0,
+				}),
+			},
+			SystemMatch {
+				system_id: 42,
+				system_address: u64::MAX.to_string(),
+				name: "Fixture".into(),
+				position_ly: None,
+			},
+		]
+	}
+
+	fn assert_lookup_json(
+		outcome: LookupOutcome,
+		status: &str,
+		alternatives: &str,
+		has_more: bool,
+		unresolved_fields: &str,
+	) {
+		let selector = SystemSelector::Name {
+			name: "Fixture".into(),
+		};
+		let response = outcome.into_response(&selector, 7, Map::new());
+		// The previous json! object serialized in serde_json::Value key order.
+		let expected = format!(
+			concat!(
+				r#"{{"alternatives":[{alternatives}],"catalog_generation":7,"has_more":{has_more},"#,
+				r#""identity_policy":"exact public address/provider key or exact case-insensitive name; names can be ambiguous","#,
+				r#""selector":{{"kind":"name","name":"Fixture"}},"status":"{status}"{unresolved_fields}}}"#,
+			),
+			alternatives = alternatives,
+			has_more = has_more,
+			status = status,
+			unresolved_fields = unresolved_fields,
+		);
+		assert_eq!(response.to_string(), expected);
+	}
+
+	#[test]
+	fn not_found_lookup_preserves_json() {
+		let outcome = LookupOutcome::from_matches(std::iter::empty(), std::iter::empty(), 2);
+		assert_eq!(outcome.resolved_system_id(), None);
+		assert_lookup_json(outcome, "not_found", "", false, "");
+	}
+
+	#[test]
+	fn resolved_lookup_preserves_json_and_exposes_detail_id() {
+		let [_, system] = matches();
+		let outcome = LookupOutcome::from_matches(std::iter::once(system), std::iter::empty(), 1);
+		assert_eq!(outcome.resolved_system_id(), Some(42));
+		assert_lookup_json(outcome, "resolved", SECOND_JSON, false, "");
+	}
+
+	#[test]
+	fn ambiguous_lookup_preserves_json_and_limits_alternatives() {
+		let outcome = LookupOutcome::from_matches(matches().into_iter(), std::iter::empty(), 2);
+		assert_eq!(outcome.resolved_system_id(), None);
+		assert_lookup_json(
+			outcome,
+			"ambiguous",
+			&format!("{FIRST_JSON},{SECOND_JSON}"),
+			false,
+			"",
+		);
+
+		let outcome = LookupOutcome::from_matches(matches().into_iter(), std::iter::empty(), 1);
+		assert_eq!(outcome.resolved_system_id(), None);
+		assert_lookup_json(outcome, "ambiguous", FIRST_JSON, true, "");
+	}
+
+	#[test]
+	fn unresolved_lookup_preserves_json_and_limits_sources() {
+		let pending = [
+			UnresolvedSource {
+				artifact_key: "fixture-a".into(),
+				provider: "edsm".into(),
+				provider_id: None,
+				reported_name: Some("Fixture".into()),
+				reason: "missing address".into(),
+			},
+			UnresolvedSource {
+				artifact_key: "fixture-b".into(),
+				provider: "edsm".into(),
+				provider_id: Some("51".into()),
+				reported_name: Some("Fixture".into()),
+				reason: "missing address".into(),
+			},
+		];
+		let outcome = LookupOutcome::from_matches(std::iter::empty(), pending.into_iter(), 1);
+		assert_eq!(outcome.resolved_system_id(), None);
+		assert_lookup_json(
+			outcome,
+			"unresolved",
+			"",
+			false,
+			concat!(
+				r#","unresolved_have_more":true,"unresolved_sources":[{"artifact_key":"fixture-a","#,
+				r#""provider":"edsm","provider_id":null,"reason":"missing address","reported_name":"Fixture"}]"#,
+			),
+		);
+	}
 }

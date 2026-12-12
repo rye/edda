@@ -118,3 +118,18 @@ td { font-family:ui-monospace,monospace; }
 #remember-label { display:flex; align-items:center; gap:6px; width:auto; }
 #remember-reader { flex:none; min-width:0; width:15px; }
 .connection-bar.trusted #token, .connection-bar.trusted #remember-label, .connection-bar.trusted #forget-reader { display:none; }
+
+.workspace-tabs { flex-wrap:wrap; column-gap:12px; row-gap:0; }
+#commander-status { color:var(--muted); font-size:12px; }
+.commander-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.commander-card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:16px; overflow-wrap:anywhere; }
+.commander-card h2 { margin:0 0 12px; }
+.commander-card h3 { margin:16px 0 8px; }
+.commander-card dl { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:6px 12px; }
+.commander-card dt { color:var(--muted); }
+.commander-card dd { margin:0; }
+.commander-card details { border-top:1px solid var(--line); padding:8px 0; }
+.commander-card summary { cursor:pointer; }
+@media(max-width:700px) {
+	.commander-grid { grid-template-columns:minmax(0,1fr); }
+}

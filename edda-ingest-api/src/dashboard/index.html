@@ -13,6 +13,7 @@
 	<script src="/dashboard/pwa.js" defer></script>
 	<script src="/dashboard/app.js" defer></script>
 	<script src="/dashboard/voice.js" defer></script>
+	<script src="/dashboard/commander.js" defer></script>
 </head>
 <body>
 	<header class="masthead">
@@ -34,7 +35,16 @@
 			<button id="forget-reader" type="button">Forget token</button>
 			<span id="token-note">Connect automatically on this device</span>
 		</form>
-		<nav class="workspace-tabs" aria-label="Dashboard view"><button type="button" id="view-events" aria-pressed="true">Live events</button><button type="button" id="view-storage" aria-pressed="false">Storage &amp; maintenance</button></nav>
+		<nav class="workspace-tabs" aria-label="Dashboard view"><button type="button" id="view-events" aria-pressed="true">Live events</button><button type="button" id="view-commander" aria-pressed="false">Commander</button><button type="button" id="view-storage" aria-pressed="false">Storage &amp; maintenance</button></nav>
+		<section id="commander-view" hidden aria-label="Commander">
+			<p id="commander-status" role="status">Connect to view commander state.</p>
+			<div class="commander-grid">
+				<section class="commander-card"><h2>Confirmed location</h2><div id="commander-context"></div></section>
+				<section class="commander-card"><h2>Material inventory</h2><div id="commander-inventory"></div></section>
+				<section class="commander-card"><h2>Exploration opportunities</h2><div id="commander-opportunities"></div></section>
+				<section class="commander-card"><h2>Body context</h2><div id="commander-body-context"></div></section>
+			</div>
+		</section>
 		<section id="storage-view" hidden aria-label="Storage and maintenance">
 			<div class="panel-heading"><h2>Database storage</h2><button id="storage-refresh" type="button">Refresh</button></div>
 			<p id="storage-status" role="status">Connect to monitor your database.</p>

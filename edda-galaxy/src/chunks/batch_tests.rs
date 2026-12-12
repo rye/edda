@@ -312,12 +312,17 @@ fn fixture_system(address: u64, day: u32) -> Value {
 async fn test_database(pg: &IsolatedPostgres) -> Result<PgConnection> {
 	let mut db = pg.create_database().await?.connect().await?;
 	migrate(&mut db).await?;
+	fix_receipt_time(&mut db).await?;
+	Ok(db)
+}
+
+async fn fix_receipt_time(db: &mut PgConnection) -> Result<()> {
 	// The original and batched calls run separately. Fix the database-generated
 	// receipt time so the comparison includes that column as well.
 	sqlx::query("ALTER TABLE edda_galaxy.evidence ALTER COLUMN received_at SET DEFAULT '2025-01-01T00:00:00Z'::timestamptz")
-		.execute(&mut db)
+		.execute(db)
 		.await?;
-	Ok(db)
+	Ok(())
 }
 
 async fn snapshot(db: &mut PgConnection) -> Result<Vec<Vec<String>>> {
@@ -557,5 +562,252 @@ async fn batched_ingestion_timing() -> Result<()> {
 	}
 	assert_eq!(snapshot(&mut old).await?, snapshot(&mut new).await?);
 	pg.stop().await?;
+	Ok(())
+}
+
+#[test]
+fn lazy_baseline_hashing_matches_eager_ordering() -> Result<()> {
+	let times = [
+		"2025-01-01T00:00:00Z",
+		"2025-01-02T00:00:00Z",
+		"2025-01-03T00:00:00Z",
+	];
+	let numbers = ["1", "1.0000", "1e9999", "18446744073709551616", "2.10e-3"]
+		.map(|n| serde_json::from_str::<Value>(n).unwrap());
+	let mut seed = 122_u64;
+	for n in 0..1024 {
+		seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+		let prior = &numbers[(seed >> 32) as usize % numbers.len()];
+		let new = &numbers[(seed >> 48) as usize % numbers.len()];
+		let prior_time = times[n % times.len()];
+		let time = times[(n / times.len()) % times.len()];
+		let mut actual = Record {
+			system: json!({"number":prior}),
+			..Record::default()
+		};
+		if !n.is_multiple_of(5) {
+			actual
+				.stamps
+				.insert("/number".into(), json!([prior_time, "old"]));
+		}
+		let mut expected = actual.clone();
+		let previous_time = expected
+			.stamps
+			.get("/number")
+			.and_then(|stamp| stamp[0].as_str())
+			.unwrap_or("");
+		if (time, hash(new)) > (previous_time, hash(prior)) {
+			expected.system["number"] = new.clone();
+			expected
+				.stamps
+				.insert("/number".into(), json!([time, "new"]));
+		}
+		reconcile(
+			&mut actual.system,
+			&json!({"number":new}),
+			&mut actual.stamps,
+			"",
+			time,
+			"new",
+			times[2],
+		)?;
+		assert!(actual == expected, "case {n}");
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit disposable local PostgreSQL equivalence and writer timing"]
+async fn prepared_baseline_equivalence_and_writer_timing() -> Result<()> {
+	use std::time::{Duration, Instant};
+
+	let inline_db = edda_test_support::TestDatabase::create().await?;
+	let prepared_db = edda_test_support::TestDatabase::create().await?;
+	let mut inline = inline_db.connect().await?;
+	let mut writer = prepared_db.connect().await?;
+	let mut reader = prepared_db.connect().await?;
+	for db in [&mut inline, &mut writer] {
+		migrate(db).await?;
+		fix_receipt_time(db).await?;
+	}
+
+	// Compare real in-transaction calls in groups of four, excluding outer
+	// commits and preparation. Each phase uses the same 32 synthetic chunks.
+	let batches: Vec<Vec<Arc<[Value]>>> = [1, 1, 2]
+		.into_iter()
+		.map(|day| {
+			(0..32)
+				.map(|batch| {
+					(1..=64)
+						.map(|n| {
+							let mut system = fixture_system(batch * 64 + n, day);
+							system["precise"] = serde_json::from_str("21.051342000000002").unwrap();
+							system
+						})
+						.collect::<Vec<_>>()
+						.into()
+				})
+				.collect()
+		})
+		.collect();
+	for (phase, batches) in ["fresh", "replay", "update"].into_iter().zip(batches) {
+		let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+		let observed = Arc::clone(&hits);
+		let mut inline_time = Duration::ZERO;
+		let mut prepared_time = Duration::ZERO;
+		write_timing::observe(
+			Box::new(move |sample| {
+				if matches!(sample, Some((Phase::PrepareHit, _, 1, false))) {
+					observed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+				}
+			}),
+			async {
+				for (i, group) in batches.chunks(4).enumerate() {
+					let mut candidates = Vec::new();
+					for batch in group {
+						let candidate =
+							prepare_spansh_chunk(&mut reader, Arc::clone(batch), "fixture".into())
+								.await?;
+						assert_eq!(candidate.encoded.is_none(), phase == "replay");
+						candidates.push(candidate);
+					}
+					let mut inline_tx = inline.begin().await?;
+					let mut prepared_tx = writer.begin().await?;
+					for (index, (batch, candidate)) in group.iter().zip(&candidates).enumerate() {
+						// Alternate call order to reduce scheduling and cache bias.
+						let (old, new) = if (i + index).is_multiple_of(2) {
+							let start = Instant::now();
+							let old = ingest_spansh_chunk(&mut inline_tx, batch, "fixture").await?;
+							inline_time += start.elapsed();
+							let start = Instant::now();
+							let new =
+								ingest_prepared_spansh_chunk(&mut prepared_tx, candidate).await?;
+							prepared_time += start.elapsed();
+							(old, new)
+						} else {
+							let start = Instant::now();
+							let new =
+								ingest_prepared_spansh_chunk(&mut prepared_tx, candidate).await?;
+							prepared_time += start.elapsed();
+							let start = Instant::now();
+							let old = ingest_spansh_chunk(&mut inline_tx, batch, "fixture").await?;
+							inline_time += start.elapsed();
+							(old, new)
+						};
+						assert_eq!(serde_json::to_value(old)?, serde_json::to_value(new)?);
+					}
+					inline_tx.commit().await?;
+					prepared_tx.commit().await?;
+				}
+				Ok::<_, anyhow::Error>(())
+			},
+		)
+		.await?;
+		assert_eq!(
+			hits.load(std::sync::atomic::Ordering::Relaxed),
+			batches.len(),
+			"{phase}"
+		);
+		assert_eq!(
+			snapshot(&mut inline).await?,
+			snapshot(&mut writer).await?,
+			"{phase}"
+		);
+		eprintln!(
+			"{phase}: {:.3} → {:.3} ms/chunk ({} chunks)",
+			inline_time.as_secs_f64() * 1000. / batches.len() as f64,
+			prepared_time.as_secs_f64() * 1000. / batches.len() as f64,
+			batches.len()
+		);
+	}
+
+	// Both candidates see the old snapshot. The first write moves address 1
+	// and compaction moves its former neighbors. The second needs both changes.
+	let first = vec![fixture_system(1, 3)];
+	let mut overlapping = fixture_system(1, 2);
+	overlapping["lateArrival"] = json!("retained from the overlapping chunk");
+	let second = vec![overlapping, fixture_system(2, 4)];
+	let candidate = prepare_spansh_chunk(&mut reader, first.clone().into(), "first".into()).await?;
+	let stale = prepare_spansh_chunk(&mut reader, second.clone().into(), "second".into()).await?;
+	let mut prepared_tx = writer.begin().await?;
+	ingest_prepared_spansh_chunk(&mut prepared_tx, &candidate).await?;
+	ingest_prepared_spansh_chunk(&mut prepared_tx, &stale).await?;
+	prepared_tx.commit().await?;
+	let mut inline_tx = inline.begin().await?;
+	ingest_spansh_chunk(&mut inline_tx, &first, "first").await?;
+	ingest_spansh_chunk(&mut inline_tx, &second, "second").await?;
+	inline_tx.commit().await?;
+	assert_eq!(snapshot(&mut inline).await?, snapshot(&mut writer).await?);
+
+	inline.close().await?;
+	writer.close().await?;
+	reader.close().await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit throwaway database on a running local PostgreSQL instance"]
+async fn prepared_group_rechecks_new_duplicate_address() -> Result<()> {
+	let database = edda_test_support::TestDatabase::create().await?;
+	let mut reader = database.connect().await?;
+	let mut writer = database.connect().await?;
+	migrate(&mut writer).await?;
+
+	let address = 1234;
+	let mut first = fixture_system(address, 1);
+	first["onlyInFirstChunk"] = json!("retained after the second write");
+	let second = fixture_system(address, 2);
+	let first = prepare_spansh_chunk(&mut reader, vec![first].into(), "first".into()).await?;
+	let second = prepare_spansh_chunk(&mut reader, vec![second].into(), "second".into()).await?;
+	assert!(first.membership.is_empty() && second.membership.is_empty());
+
+	let paths = Arc::new(Mutex::new(Vec::new()));
+	let observed = Arc::clone(&paths);
+	write_timing::observe(
+		Box::new(move |sample| {
+			if let Some((phase @ (Phase::PrepareHit | Phase::PrepareFallback), _, rows, error)) =
+				sample
+			{
+				assert_eq!((rows, error), (1, false));
+				observed.lock().unwrap().push(phase.name());
+			}
+		}),
+		async {
+			let mut tx = writer.begin().await?;
+			ingest_prepared_spansh_chunk(&mut tx, &first).await?;
+			ingest_prepared_spansh_chunk(&mut tx, &second).await?;
+			tx.commit().await?;
+			Ok::<_, anyhow::Error>(())
+		},
+	)
+	.await?;
+	assert_eq!(*paths.lock().unwrap(), ["prepare_hit", "prepare_fallback"]);
+	let retained = record(&mut reader, &address.to_string()).await?.unwrap();
+	assert_eq!(
+		retained.system["onlyInFirstChunk"],
+		"retained after the second write"
+	);
+	assert_eq!(retained.system["date"], "2025-01-02T00:00:00Z");
+	let refs: Vec<(i32, i32)> =
+		sqlx::query_as("SELECT refs,entries FROM edda_galaxy.baseline_chunk")
+			.fetch_all(&mut reader)
+			.await?;
+	assert_eq!(refs, [(1, 1)]);
+
+	let replay = prepare_spansh_chunk(
+		&mut reader,
+		vec![fixture_system(address, 2)].into(),
+		"second".into(),
+	)
+	.await?;
+	assert_eq!(replay.membership.len(), 1);
+	assert!(replay.encoded.is_none());
+	sqlx::raw_sql(
+		"DELETE FROM edda_galaxy.baseline_system; DELETE FROM edda_galaxy.baseline_chunk",
+	)
+	.execute(&mut writer)
+	.await?;
+	ingest_prepared_spansh_chunk(&mut writer, &replay).await?;
+	assert!(record(&mut reader, &address.to_string()).await?.is_some());
 	Ok(())
 }

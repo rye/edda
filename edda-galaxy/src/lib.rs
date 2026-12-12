@@ -21,7 +21,10 @@ use std::time::Duration;
 pub(crate) mod test_footprint;
 pub mod tiered;
 pub mod write_timing;
-pub use chunks::{compact_baseline, ingest_spansh_chunk};
+pub use chunks::{
+	PreparedSpanshChunk, compact_baseline, ingest_prepared_spansh_chunk, ingest_spansh_chunk,
+	prepare_spansh_chunk,
+};
 use write_timing::{Phase, measure};
 
 pub async fn read_system(db: &mut PgConnection, address: u64) -> Result<Option<Value>> {
@@ -294,7 +297,7 @@ async fn ingest_eddn_inner(
 	apply(
 		db,
 		world(envelope),
-		eddn_patches(envelope)?,
+		&eddn_patches(envelope)?,
 		source,
 		&latest,
 	)
@@ -730,9 +733,9 @@ fn merge(
 	}
 	changed
 }
-fn skip_future_patches(patches: &mut Vec<Patch>, latest: &str) -> u64 {
+fn skip_future_patches(patches: &mut Vec<impl std::borrow::Borrow<Patch>>, latest: &str) -> u64 {
 	let count = patches.len();
-	patches.retain(|p| !beyond_tolerance(&p.time, latest));
+	patches.retain(|p| !beyond_tolerance(&p.borrow().time, latest));
 	(count - patches.len()) as u64
 }
 // The row-wise path read its own JSONB writes between patches. PostgreSQL
@@ -800,10 +803,11 @@ fn normalize_jsonb(value: &mut Value) -> Result<()> {
 async fn apply(
 	db: &mut PgConnection,
 	world: &str,
-	mut patches: Vec<Patch>,
+	patches: &[Patch],
 	source: &str,
 	latest: &str,
 ) -> Result<IngestReport> {
+	let mut patches: Vec<_> = patches.iter().collect();
 	let skipped_future_patches = skip_future_patches(&mut patches, latest);
 	if patches.is_empty() {
 		return Ok(IngestReport {
@@ -838,7 +842,7 @@ async fn apply(
 			ignored: false,
 		});
 	}
-	let same_entity = |a: &Patch, b: &Patch| a.kind == b.kind && a.key == b.key;
+	let same_entity = |a: &&Patch, b: &&Patch| a.kind == b.kind && a.key == b.key;
 	let (kinds, keys): (Vec<_>, Vec<_>) = patches
 		.chunk_by(same_entity)
 		.map(|group| (group[0].kind, group[0].key.as_str()))

@@ -563,14 +563,19 @@ async fn import(
 	let interrupted = Arc::new(AtomicBool::new(false));
 	let stop = Arc::clone(&interrupted);
 	let (observer, publisher) = write_timing::start(root, url.as_deref(), "import");
-	let (observer, parser_observer) = if kind == "archive" {
+	let (observer, spansh_setup) = if kind == "archive" {
 		(observer, None)
 	} else {
+		let pool = spansh::prefetch_pool(
+			url.as_deref()
+				.context("--database-url or DATABASE_URL required")?
+				.parse()?,
+		);
 		let (writer, parser) = write_timing::share(observer);
-		(writer, Some(parser))
+		(writer, Some((parser, pool)))
 	};
 	let work = move || -> Result<()> {
-		if let Some(observer) = parser_observer {
+		if let Some((observer, prefetch)) = spansh_setup {
 			return spansh::Import {
 				timing: spansh::Timing::default(),
 				source: &p,
@@ -586,7 +591,7 @@ async fn import(
 			.run(
 				&handle,
 				progress,
-				&mut connection,
+				(&mut connection, prefetch),
 				&mut budget,
 				&mut reporting,
 				observer,

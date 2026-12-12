@@ -2,6 +2,7 @@
 use crate::{Progress, scope::Decision};
 use anyhow::Result;
 use serde_json::Value;
+use std::sync::Arc;
 
 const TARGET: usize = 512 * 1024;
 const MAX: usize = 1024 * 1024;
@@ -10,7 +11,7 @@ const SYSTEMS: usize = 64;
 pub struct Batch {
 	pub progress: Progress,
 	pub input_bytes: u64,
-	pub values: Vec<Value>,
+	pub values: Arc<[Value]>,
 }
 
 pub struct Chunks {
@@ -70,7 +71,7 @@ impl Chunks {
 		emit(Batch {
 			progress: self.progress.clone(),
 			input_bytes: self.input_bytes,
-			values: std::mem::take(&mut self.pending),
+			values: std::mem::take(&mut self.pending).into(),
 		})
 	}
 }

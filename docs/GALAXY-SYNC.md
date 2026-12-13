@@ -132,6 +132,41 @@ DELETE FROM edda_galaxy.migration WHERE version = 50;
 COMMIT;
 ```
 
+## Read a batch of projected systems
+
+Use `POST /v1/galaxy/systems:batch` with the reader bearer token to read route
+annotations from the Live entity projection. The request takes 1–256 unsigned
+decimal strings and optional facet names.
+
+```json
+{"addresses":["18446744073709551615","1"],"include":["body_signals","high_value_bodies"]}
+```
+
+The `systems` array preserves request order and returns each canonical decimal
+`address` with `status` equal to `found` or `unknown`. A found system has a
+`stations` array and any available `name`, `coords` in XYZ light years,
+`mainStarClass`, `bodyCount`, and `observed_at` (the oldest available name or
+coordinate observation). Stations expose projected `name`, `type`,
+`landingPads`, `services`, `distanceToArrival` in light seconds, and
+`padInferredFromType`, a pad-size hint from the station type that is present only
+when no pads were observed. Missing projected fields are omitted. Spansh ingestion projects a spectral class when
+exactly one body is marked as the main star. Older retained chunks can contain
+details absent from the projection.
+
+The response's `includes` object reports `available` for requested facets with
+installed tables and `unavailable` for missing tables. Available facets appear
+as arrays on found systems, with an empty array when there are no projected
+rows. The galaxy reader needs SELECT on installed facet tables. Each facet table
+needs a `system_address` column of type `numeric` or `text`, so addresses above
+2^63 compare exactly, and an index led by that column.
+
+The route reads projections in one read-only snapshot with a 750 ms statement
+timeout and does no chunk decompression. Invalid inputs, including duplicate
+numeric addresses, return HTTP 400. Requests are limited to 8 KiB. Responses
+are capped at 1 MiB. An oversized result returns HTTP 422
+`galaxy_batch_response_too_large` and can be retried in smaller batches or with
+fewer facets.
+
 ## Capture and project independently
 
 Start capture before baseline acquisition. Capture needs an initialized spool.

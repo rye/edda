@@ -40,9 +40,12 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 		tool["annotations"]["readOnlyHint"] == true
 			&& tool["inputSchema"]["additionalProperties"] == false
 	);
+	for name in ["min_pad", "allow_inferred_pads", "max_arrival_ls"] {
+		ensure!(tool["inputSchema"]["properties"][name]["description"].is_string());
+	}
 	for args in [
 		json!({"commodity":"gold","center":[0,0,0]}),
-		json!({"commodity":"gold","radius_ly":500,"min_stock":20,"max_age_seconds":60,"include_carriers":false,"limit":4}),
+		json!({"commodity":"gold","radius_ly":500,"min_stock":20,"max_age_seconds":60,"include_carriers":false,"limit":4,"min_pad":"large","allow_inferred_pads":true,"max_arrival_ls":750}),
 	] {
 		let result = client.call("find_commodity", args).await?;
 		ensure!(
@@ -58,11 +61,16 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 			&& received[0]["min_stock"] == 1
 			&& received[0]["include_carriers"] == true
 			&& received[1].get("center").is_none()
+			&& received[1]["min_pad"] == "large"
+			&& received[1]["allow_inferred_pads"] == true
+			&& received[1]["max_arrival_ls"].as_f64() == Some(750.0)
 	);
 	for args in [
 		json!({"commodity":"gold","limit":0}),
 		json!({"commodity":"gold","radius_ly":-1}),
 		json!({"commodity":"gold","unknown":1}),
+		json!({"commodity":"gold","min_pad":"huge"}),
+		json!({"commodity":"gold","max_arrival_ls":-1}),
 	] {
 		let result = client
 			.request(

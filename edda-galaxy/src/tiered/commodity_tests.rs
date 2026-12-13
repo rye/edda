@@ -57,6 +57,9 @@ async fn proof() -> Result<()> {
 		min_stock: 1,
 		max_age_seconds: None,
 		include_carriers: true,
+		min_pad: None,
+		allow_inferred_pads: false,
+		max_arrival_ls: None,
 	};
 	sqlx::query("SELECT set_config('edda.galaxy_layout','tiered-v1',false),set_config('edda.market_ledger',$1,false)")
 		.bind(serde_json::to_string(&charges)?).execute(&mut db).await?;

@@ -179,6 +179,9 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		min_stock: 1,
 		max_age_seconds: None,
 		include_carriers: true,
+		min_pad: None,
+		allow_inferred_pads: false,
+		max_arrival_ls: None,
 	};
 	let mut writer = database.connect().await?;
 	sqlx::query("SET lock_timeout=0")

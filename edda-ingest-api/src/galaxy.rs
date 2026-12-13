@@ -362,6 +362,9 @@ async fn find_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value
 				min_stock: query.min_stock,
 				max_age_seconds: query.max_age_seconds,
 				include_carriers: query.include_carriers,
+				min_pad: query.min_pad,
+				allow_inferred_pads: query.allow_inferred_pads,
+				max_arrival_ls: query.max_arrival_ls,
 			},
 		)
 		.await

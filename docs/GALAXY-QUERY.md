@@ -23,6 +23,22 @@ The query asks where the commander can **buy** the commodity: markets selling po
 
 The galaxy crate's result is preserved, including distance, stock, market prices, observation timestamps, provenance, and partial coverage limitations. The API adds `commodity_symbol` to matched rows, derives nullable `observation_age_seconds` from each source timestamp, and adds `center_context`. Observations are evidence, not a reservation or a live availability guarantee. Carrier locations can change. No EDDN, Spansh or other upstream source is contacted during a query; acquisition runs independently. The permanent `edda_galaxy` store is independent of the regional catalog's eviction policy.
 
+On the legacy galaxy layout, `min_pad` accepts `small`, `medium`, or `large`.
+The station must have a positive observed pad count at that size or larger.
+Set `allow_inferred_pads` to accept a qualifying size inferred from station type
+when observed counts are missing. `max_arrival_ls` is an inclusive, finite,
+nonnegative distance from the arrival star in light seconds. With this bound,
+stations need a known arrival distance. Both filters apply before nearest-first
+ordering and the result limit. Carrier markets still need position confirmation
+no newer than the market snapshot. The tiered layout has no station capability
+projection and refuses requests that set any of these options.
+
+Requests using these options include `landing_pads`, `pad_inferred_from_type`,
+`pad_basis` (`observed`, `inferred_from_type`, or null),
+`distance_to_arrival_ls`, and their field clocks in `observed_at`. Omit the
+options to use the original response shape. Upgrade and restart the API and MCP
+bridge to use these options.
+
 ## Nearest station queries
 
 `POST /v1/galaxy/find-station` and the read-only MCP tool `find_station`

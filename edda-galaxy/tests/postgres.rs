@@ -22,6 +22,9 @@ fn query() -> CommodityQuery {
 		min_stock: 1,
 		max_age_seconds: None,
 		include_carriers: true,
+		min_pad: None,
+		allow_inferred_pads: false,
+		max_arrival_ls: None,
 	}
 }
 async fn data(db: &mut sqlx::PgConnection) -> Result<Value> {
@@ -584,6 +587,166 @@ async fn compressed_chunks_preserve_facts_partial_updates_and_reclaim_members() 
 	let mismatches:i64=sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_chunk c WHERE refs<>(SELECT count(*) FROM edda_galaxy.baseline_system s WHERE s.chunk=c.hash)").fetch_one(&mut db).await?;
 	assert_eq!(mismatches, 0);
 	println!("compressed fixture storage: {}", status(&mut db).await?);
+	pg.stop().await?;
+	Ok(())
+}
+
+const PAD_OBSERVED: &str = "2026-01-01T00:00:00.000000000Z";
+const ARRIVAL_OBSERVED: &str = "2026-01-03T00:00:00.000000000Z";
+
+async fn seed_commodity_capabilities(db: &mut sqlx::PgConnection) -> Result<()> {
+	for (id, kind, pads, arrival) in [
+		(1, "Outpost", json!(null), json!(8)),
+		(
+			2,
+			"Orbis",
+			json!({"small":0,"medium":1,"large":0}),
+			json!(8),
+		),
+		(
+			3,
+			"Orbis",
+			json!({"small":0,"medium":0,"large":1}),
+			json!(100),
+		),
+		(4, "Orbis", json!(null), json!(9)),
+		(
+			5,
+			"Orbis",
+			json!({"small":0,"medium":0,"large":1}),
+			json!(null),
+		),
+		(
+			6,
+			"Orbis",
+			json!({"small":0,"medium":0,"large":1}),
+			json!(12),
+		),
+	] {
+		ingest_spansh_system(
+			db,
+			&json!({
+				"id64":id,"name":format!("System {id}"),"coords":[if id == 6 { 18 } else { id },0,0],"date":PAD_OBSERVED,
+				"stations":[{"id":id,"name":"Port","type":kind,"updateTime":PAD_OBSERVED,
+					"landingPads":pads,"distanceToArrival":arrival,
+					"market":{"updateTime":PAD_OBSERVED,"commodities":[
+						{"name":"Gold","symbol":"gold","supply":100,"buyPrice":5}
+					]}}]
+			}),
+			"commodity-filter-fixture",
+		)
+		.await?;
+	}
+	ingest_spansh_system(
+		db,
+		&json!({
+			"id64":6,"name":"System 6","coords":[18,0,0],"date":PAD_OBSERVED,
+			"stations":[{"id":6,"updateTime":ARRIVAL_OBSERVED,"distanceToArrival":10}]
+		}),
+		"commodity-filter-arrival-fixture",
+	)
+	.await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL commodity station capability filters"]
+async fn commodity_filters_station_capabilities_before_limiting() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	migrate_online(&mut db).await?;
+	seed_commodity_capabilities(&mut db).await?;
+	let unfiltered = find_commodity(&mut db, &query()).await?;
+	assert_eq!(unfiltered["results"].as_array().unwrap().len(), 6);
+	// Without capability options, rows keep the original response shape.
+	for row in unfiltered["results"].as_array().unwrap() {
+		for key in [
+			"landing_pads",
+			"pad_inferred_from_type",
+			"pad_basis",
+			"distance_to_arrival_ls",
+			"observed_at",
+		] {
+			assert!(row.get(key).is_none(), "{key} in {row}");
+		}
+	}
+	for sparse in [true, false] {
+		if !sparse {
+			// Extra indexed markets lacking a resolvable position force the regional
+			// strategy without changing the expected results.
+			sqlx::query("INSERT INTO edda_galaxy.entity(world,kind,key,data) SELECT 'live','station',n::text,'{\"market\":{\"commodities\":{\"gold\":{\"stock\":100}}}}'::jsonb FROM generate_series(100,228) n")
+				.execute(&mut db)
+				.await?;
+		}
+		assert_eq!(find_commodity(&mut db, &query()).await?, unfiltered);
+		let mut filtered = CommodityQuery {
+			min_pad: Some(edda_domain::query::PadSize::Large),
+			max_arrival_ls: Some(10.0),
+			limit: 1,
+			..query()
+		};
+		let strict = find_commodity(&mut db, &filtered).await?;
+		let observed = &strict["results"][0];
+		assert_eq!(observed["market_id"], "6");
+		assert_eq!(observed["pad_basis"], "observed");
+		assert_eq!(observed["landing_pads"]["large"], 1);
+		assert_eq!(observed["distance_to_arrival_ls"], 10);
+		assert_eq!(observed["observed_at"]["landing_pads"], PAD_OBSERVED);
+		assert_eq!(
+			observed["observed_at"]["distance_to_arrival_ls"],
+			ARRIVAL_OBSERVED
+		);
+		filtered.allow_inferred_pads = true;
+		let with_inference = find_commodity(&mut db, &filtered).await?;
+		let inferred = &with_inference["results"][0];
+		assert_eq!(inferred["market_id"], "4");
+		assert_eq!(inferred["pad_basis"], "inferred_from_type");
+		assert_eq!(inferred["pad_inferred_from_type"], "large");
+		assert_eq!(
+			inferred["observed_at"]["pad_inferred_from_type"],
+			PAD_OBSERVED
+		);
+		assert!(inferred["landing_pads"].is_null());
+
+		filtered.min_pad = None;
+		filtered.allow_inferred_pads = false;
+		filtered.limit = 10;
+		let distance_only = find_commodity(&mut db, &filtered).await?;
+		let ids: Vec<_> = distance_only["results"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|row| row["market_id"].as_str().unwrap())
+			.collect();
+		assert_eq!(ids, ["1", "2", "4", "6"]);
+	}
+	// The tiered layout has no station capability projection, so it refuses
+	// the options instead of ignoring them.
+	sqlx::query("SET edda.galaxy_layout='tiered-v1'")
+		.execute(&mut db)
+		.await?;
+	for filtered in [
+		CommodityQuery {
+			min_pad: Some(edda_domain::query::PadSize::Small),
+			..query()
+		},
+		CommodityQuery {
+			allow_inferred_pads: true,
+			..query()
+		},
+		CommodityQuery {
+			max_arrival_ls: Some(1000.0),
+			..query()
+		},
+	] {
+		let error = find_commodity(&mut db, &filtered).await.unwrap_err();
+		assert!(
+			error
+				.to_string()
+				.contains("require the legacy galaxy layout"),
+			"{error:#}"
+		);
+	}
 	pg.stop().await?;
 	Ok(())
 }

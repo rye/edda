@@ -26,17 +26,7 @@ WITH nearby AS MATERIALIZED (
 			AND ($10 OR NOT (coalesce(st.data->>'carrierDockingAccess','')<>''
 				OR regexp_replace(lower(coalesce(st.data->>'type','')),'[[:space:]_-]','','g')
 					IN ('fleetcarrier','drakeclasscarrier','squadroncarrier')))
-			AND ($9::float8 IS NULL OR
-				CASE WHEN jsonb_typeof(st.data->'distanceToArrival')='number'
-					THEN (st.data->>'distanceToArrival')::float8 <= $9 END)
-			AND ($7::text IS NULL OR EXISTS (
-				SELECT 1 FROM unnest(ARRAY['small','medium','large'])
-					WITH ORDINALITY AS pads(size,rank)
-				WHERE rank >= array_position(ARRAY['small','medium','large'],$7)
-					AND (CASE WHEN jsonb_typeof(st.data->'landingPads'->size)='number'
-						THEN (st.data->'landingPads'->>size)::numeric > 0 END
-						OR ($8 AND NOT (st.data ? 'landingPads') AND st.data->>'padInferredFromType'=size))
-			))
+			/* station capability filter */
 		OFFSET 0
 	) st
 	WHERE s.distance<=$5
@@ -45,21 +35,17 @@ WITH nearby AS MATERIALIZED (
 SELECT jsonb_build_object(
 	'system_address',system_address,'system_name',system->>'name','distance_ly',distance,
 	'market_id',market_id,'station_name',data->>'name','station_type',data->>'type',
-	'landing_pads',data->'landingPads','pad_inferred_from_type',data->'padInferredFromType',
-	-- Inference is stored only while observed counts are missing.
-	'pad_basis',CASE WHEN data ? 'landingPads' THEN 'observed'
-		WHEN data ? 'padInferredFromType' THEN 'inferred_from_type' END,
-	'distance_to_arrival_ls',data->'distanceToArrival','matching_services',to_jsonb($1::text[]),
-	'observed_at',(SELECT jsonb_object_agg(label,CASE WHEN data ? field THEN
-		provenance->'v'->coalesce((provenance->'x'->>field)::integer,0)->>0 END)
-		FROM (VALUES ('name','station_name'),('position','station_position'),
-			('type','station_type'),('landingPads','landing_pads'),
-			('padInferredFromType','pad_inferred_from_type'),
-			('distanceToArrival','distance_to_arrival_ls'),('services','matching_services')
-		) AS station_fields(field,label))
+	'matching_services',to_jsonb($1::text[]),
+	'observed_at',/* station capability clocks */'{}'::jsonb
+		|| (SELECT jsonb_object_agg(label,CASE WHEN data ? field THEN
+			provenance->'v'->coalesce((provenance->'x'->>field)::integer,0)->>0 END)
+			FROM (VALUES ('name','station_name'),('position','station_position'),
+				('type','station_type'),('services','matching_services')
+			) AS station_fields(field,label))
 		|| (SELECT jsonb_object_agg(label,CASE WHEN system ? field THEN
 			system_provenance->'v'->coalesce((system_provenance->'x'->>field)::integer,0)->>0 END)
 			FROM (VALUES ('name','system_name'),('coords','system_coordinates'))
 				AS system_fields(field,label)),
 	'coverage','partial')
+	|| /* station capability fields */'{}'::jsonb
 FROM matches ORDER BY distance,system_address,market_id

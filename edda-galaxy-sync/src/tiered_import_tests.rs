@@ -1485,6 +1485,9 @@ async fn query_coverage_body(pg: &IsolatedPostgres) -> Result<()> {
 			min_stock: 1,
 			max_age_seconds: None,
 			include_carriers: true,
+			min_pad: None,
+			allow_inferred_pads: false,
+			max_arrival_ls: None,
 		};
 		let response = edda_galaxy::find_commodity(&mut query, &q).await?;
 		ensure!(

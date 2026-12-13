@@ -83,6 +83,16 @@
 		"type": "object"
 	},
 	"find_commodity": {
+		"$defs": {
+			"PadSize": {
+				"enum": [
+					"small",
+					"medium",
+					"large"
+				],
+				"type": "string"
+			}
+		},
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"additionalProperties": false,
 		"properties": {
@@ -132,6 +142,29 @@
 				"default": 100.0,
 				"format": "double",
 				"type": "number"
+			},
+			"allow_inferred_pads": {
+				"description": "Allow station-type inference to satisfy the pad filter when observed counts are missing.",
+				"type": "boolean"
+			},
+			"max_arrival_ls": {
+				"description": "Maximum arrival distance in light seconds. Excludes unknown distances when set.",
+				"format": "double",
+				"type": [
+					"number",
+					"null"
+				]
+			},
+			"min_pad": {
+				"anyOf": [
+					{
+						"$ref": "#/$defs/PadSize"
+					},
+					{
+						"type": "null"
+					}
+				],
+				"description": "Minimum landing pad size. Requires observed pad counts unless inference is enabled."
 			}
 		},
 		"required": [

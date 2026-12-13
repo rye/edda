@@ -441,6 +441,9 @@ async fn proof() -> Result<()> {
 		min_stock: 1,
 		max_age_seconds: None,
 		include_carriers: true,
+		min_pad: None,
+		allow_inferred_pads: false,
+		max_arrival_ls: None,
 	};
 	let numeric: Value = serde_json::from_str(
 		r#"{"precision":0.12345678901234567890123456789,"exponent":1.234567890123456789e+40}"#,

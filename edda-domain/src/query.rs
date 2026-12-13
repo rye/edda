@@ -107,6 +107,15 @@ pub struct CommodityQuery {
 	pub max_age_seconds: Option<u64>,
 	#[serde(default = "carriers")]
 	pub include_carriers: bool,
+	/// Minimum landing pad size. Requires observed pad counts unless inference is enabled.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub min_pad: Option<PadSize>,
+	/// Allow station-type inference to satisfy the pad filter when observed counts are missing.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub allow_inferred_pads: bool,
+	/// Maximum arrival distance in light seconds. Excludes unknown distances when set.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub max_arrival_ls: Option<f64>,
 }
 impl CommodityQuery {
 	/// Checks the commodity request bounds shared by HTTP and MCP.
@@ -116,6 +125,7 @@ impl CommodityQuery {
 			&& self.commodity.len() <= 128
 			&& !self.commodity.chars().any(char::is_control)
 			&& self.commodity.bytes().any(|b| b.is_ascii_alphanumeric())
+			&& valid_arrival_distance(self.max_arrival_ls)
 			&& valid_nearby(self.center, self.radius_ly, self.limit)
 			&& i64::try_from(self.min_stock).is_ok()
 			&& self
@@ -283,11 +293,15 @@ impl StationQuery {
 				.services
 				.iter()
 				.all(|s| STATION_SERVICES.contains(&s.as_str()))
-			&& self
-				.max_arrival_ls
-				.is_none_or(|n| n.is_finite() && n >= 0.0)
+			&& valid_arrival_distance(self.max_arrival_ls)
 			&& valid_nearby(self.center, self.radius_ly, self.limit)
 	}
+}
+
+/// Whether an optional maximum arrival distance is finite and nonnegative.
+#[must_use]
+pub fn valid_arrival_distance(max_arrival_ls: Option<f64>) -> bool {
+	max_arrival_ls.is_none_or(|n| n.is_finite() && n >= 0.0)
 }
 
 fn valid_nearby(center: Option<[f64; 3]>, radius_ly: f64, limit: u32) -> bool {

@@ -1534,6 +1534,79 @@ mod postgres_tests {
 		Ok(())
 	}
 
+	/// A backend writes WAL for its own transaction only when its commit waits
+	/// for a flush; asynchronous commits leave the write to the WAL writer.
+	/// Counting client-backend WAL writes (PostgreSQL 18+ `pg_stat_io`) across
+	/// [`checkpoint::flush_wal`] therefore distinguishes a real synchronous
+	/// barrier from one PostgreSQL silently commits asynchronously, which the
+	/// flush-position comparison alone cannot do reliably.
+	#[tokio::test(flavor = "multi_thread")]
+	#[ignore = "explicit owned PostgreSQL fixture proof"]
+	async fn flush_wal_makes_the_backend_flush_wal_itself() -> Result<()> {
+		// Statistics reach shared memory when the backend goes idle after a
+		// forced flush; each read runs as a separate statement afterwards.
+		async fn backend_wal_writes(conn: &mut sqlx::PgConnection) -> Result<i64> {
+			sqlx::query("SELECT pg_catalog.pg_stat_force_next_flush()")
+				.execute(&mut *conn)
+				.await?;
+			Ok(sqlx::query_scalar(
+				"SELECT COALESCE(sum(writes), 0)::bigint FROM pg_catalog.pg_stat_io \
+				 WHERE backend_type = 'client backend' AND object = 'wal'",
+			)
+			.fetch_one(&mut *conn)
+			.await?)
+		}
+		let pg =
+			edda_test_support::IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+		let database = pg.create_database().await?;
+		let mut conn = database.connect().await?;
+		let version: i32 = sqlx::query_scalar("SELECT current_setting('server_version_num')::int")
+			.fetch_one(&mut conn)
+			.await?;
+		if version < 180_000 {
+			eprintln!("skipped: WAL rows in pg_stat_io need PostgreSQL 18 (server {version})");
+			return Ok(());
+		}
+		sqlx::raw_sql("CREATE TABLE public.async_mark(n int); SET synchronous_commit = off;")
+			.execute(&mut conn)
+			.await?;
+		let start = backend_wal_writes(&mut conn).await?;
+		// Control: asynchronous commits, with and without WAL, are not flushed
+		// by this backend, so the counter can tell the two cases apart.
+		for _ in 0..3 {
+			sqlx::query("INSERT INTO public.async_mark VALUES (1)")
+				.execute(&mut conn)
+				.await?;
+			let mut tx = conn.begin().await?;
+			sqlx::query("SELECT pg_catalog.pg_current_xact_id()")
+				.execute(&mut *tx)
+				.await?;
+			tx.commit().await?;
+		}
+		let after_async = backend_wal_writes(&mut conn).await?;
+		assert_eq!(
+			after_async, start,
+			"asynchronous commits wrote WAL from the backend"
+		);
+		for round in 1..=3 {
+			let before = backend_wal_writes(&mut conn).await?;
+			let _flushed = checkpoint::flush_wal(&mut conn).await?;
+			let after = backend_wal_writes(&mut conn).await?;
+			assert!(
+				after > before,
+				"barrier {round} did not flush WAL from the backend ({before} -> {after})"
+			);
+		}
+		let mode: String = sqlx::query_scalar("SHOW synchronous_commit")
+			.fetch_one(&mut conn)
+			.await?;
+		assert_eq!(
+			mode, "off",
+			"the barrier's setting must stay transaction-local"
+		);
+		Ok(())
+	}
+
 	/// Owns its disposable database lifecycle; never reads `DATABASE_URL`.
 	#[tokio::test(flavor = "multi_thread")]
 	#[ignore = "explicit owned PostgreSQL fixture proof"]

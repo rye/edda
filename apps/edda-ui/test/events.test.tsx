@@ -93,7 +93,7 @@ for (const trusted of [true, false]) {
 				const input = mount.querySelector<HTMLInputElement>('form.auth input[type="password"]')!;
 				await act(async () => {
 					Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, "synthetic-rotated-reader-token");
-					input.dispatchEvent(new window.Event("input", { bubbles: true }));
+					input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
 				});
 				await act(async () => [...mount.querySelectorAll("button")].find(button => button.textContent === "Connect")!.click());
 				for (let attempt = 0; attempt < 100 && (connections < 2 || cancellations < 1); attempt++) {

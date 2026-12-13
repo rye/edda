@@ -38,8 +38,8 @@ Previously overwritten files cannot be recovered retroactively.
 
 Market history is capped at 4,096 observations and 256 MiB; no automatic eviction
 occurs. At capacity, new observations are not acknowledged and stay pending at
-the collector. Other companion files retain only their latest version, with up to
-64 filenames. Quiesced runtime backup/restore now preserves these files and their
+the collector. Latest-file capture supports up to 64 filenames. Plotted-route retention
+is described below. Quiesced runtime backup/restore now preserves these files and their
 original receipt envelopes as a separate format5 authority, including immutable
 market history. See [companion recovery](BACKUP-COMPANION-RECOVERY.md) for bounds,
 validation and compatibility. Companion contents never become journal events.
@@ -66,9 +66,49 @@ Historical prices are not advertised as live prices.
 HTTP retains the existing explicit development-only client opt-in; HTTPS remains
 the collector default. Snapshot content stays private and is not published publicly.
 
+## Plotted route history
+
+Two private reader endpoints return route evidence with `Cache-Control: no-store`.
+
+- `GET /v1/commander/routes` lists the newest route plots first. Each entry
+  includes plot time, file evidence, end time and reason, explicit clear time,
+  waypoint count, and first and last systems. Unobserved plots appear with
+  unknown waypoint data.
+- `GET /v1/commander/routes/current` returns `active`, `unobserved`,
+  `cleared`, or `never_captured`. An active route includes ordered waypoints
+  with `star_system`, lossless decimal-string `system_address`, `star_pos`
+  in light-years, and `star_class`. Optional zero-based `offset` and `limit`
+  (1–64, default 64) page through the waypoints. Use `route_id` to detect
+  a re-plot between pages. The MCP `get_current_route` tool uses this endpoint.
+
+- Design decision: An observed route ID combines the file's original
+  timestamp with the SHA-256 digest of its exact contents. An unobserved
+  plot has a journal sequence and time, with a null route ID. Individual
+  jumps leave the route identity intact.
+- Design decision: Match exact source timestamps first. Within the same
+  timestamp, pair files in receipt order with journal plots in sequence
+  order, favoring the latest plots if fewer files were captured. Otherwise
+  match the earliest available file at most five seconds after a plot,
+  before any intervening re-plot or clear. An unmatched journal plot
+  remains unobserved. An unmatched valid file is route evidence on its own.
+  These rules use source timestamps for matching across transport delays.
+- Design decision: A re-plot ends its predecessor with reason `replotted`.
+  A `NavRouteClear` or explicit empty file ends the active route with reason
+  `cleared`. Empty files lacking a source timestamp use the collector's
+  capture time, identified in the clear marker. Destination arrival is
+  reflected when a clear is observed.
+- Design decision: Return the latest 64 plot entries, retaining up to 128
+  route signals in the verified processed journal prefix and up to 128
+  companion observations or 8 MiB of serialized envelopes, whichever comes
+  first. Companion retention evicts oldest receipts first. Coverage carries
+  processed/received sequences, transport gaps, and truncation. Journal route
+  signals rebuild from the archive in either storage authority. The API
+  seeds retention from an existing latest file and preserves the bounded
+  companion history across restarts and runtime backup/restore.
+
 ## Route scan evidence
 
-The read-only MCP route query combines `GET /v1/commander/files/NavRoute.json`
+The read-only MCP neutron-star query combines `GET /v1/commander/routes/current`
 with the local public catalog and this reader-only endpoint:
 
 ```text

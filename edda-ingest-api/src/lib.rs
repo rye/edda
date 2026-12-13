@@ -20,6 +20,7 @@ mod inventory_view;
 mod journal_indexes;
 mod legacy;
 mod market_history;
+mod plotted_routes;
 mod postgres_options;
 mod private_views;
 mod read_models;

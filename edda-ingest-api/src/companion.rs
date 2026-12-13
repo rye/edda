@@ -1,5 +1,5 @@
-//! Separate private latest-file authority. Companion data never enters journal reduction.
-use crate::{App, Credentials, construction_haul, http_boundary};
+//! Private companion capture, retention, and authenticated reads.
+use crate::{App, Credentials, construction_haul, http_boundary, plotted_routes};
 use axum::{
 	Extension, Json, Router,
 	extract::{DefaultBodyLimit, Path, Query, State},
@@ -29,6 +29,8 @@ pub(crate) fn router(root: PathBuf, app: App) -> anyhow::Result<Router> {
 	let files = open_files(root, app.credentials.clone(), app.collector_id.to_string())?;
 	let haul = Router::new()
 		.route("/v1/commander/construction/haul", get(suggest_haul))
+		.route("/v1/commander/routes", get(route_history))
+		.route("/v1/commander/routes/current", get(current_route))
 		.layer(axum::middleware::map_response(no_store))
 		.with_state((app, files.clone()));
 	Ok(file_routes(files).merge(haul))
@@ -47,6 +49,9 @@ fn open_files(root: PathBuf, credentials: Credentials, collector: String) -> any
 	let mut history = crate::market_history::History::open(root.join("market-history"))?;
 	if root.join("Market.json").exists() {
 		history.capture(&load(&root.join("Market.json"))?)?;
+	}
+	if root.join("NavRoute.json").exists() {
+		plotted_routes::capture(&root, &collector, &load(&root.join("NavRoute.json"))?)?;
 	}
 	Ok(Files {
 		root: Arc::new(root),
@@ -170,27 +175,130 @@ async fn upload(
 		return Err((StatusCode::BAD_REQUEST, "invalid companion snapshot"));
 	}
 	tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        let _lock = files.lock.lock().map_err(internal)?;
-        let path = files.root.join(&snapshot.name);
-        if !path.exists() && fs::read_dir(&*files.root).map_err(internal)?.count() >= 64 { return Err((StatusCode::INSUFFICIENT_STORAGE, "companion file capacity reached")); }
-        if path.exists() {
-            let old = load(&path).map_err(internal)?;
-            if old["snapshot"]["sha256"].as_str() == Some(&snapshot.sha256) { return Ok(Json(json!({"name":snapshot.name,"sha256":snapshot.sha256}))); }
-        }
-        let value = json!({"snapshot":snapshot,"received_at_unix":crate::now(),"retention":"latest_observed_version"});
-        files.history.lock().map_err(internal)?.capture(&value).map_err(internal)?;
-        let bytes = serde_json::to_vec(&value).map_err(internal)?;
-        let temp = files.root.join(".incoming");
-        // Only one writer owns this directory under the server authority lock.
-        let mut options = OpenOptions::new(); options.write(true).create(true).truncate(true);
-        #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600).custom_flags(libc::O_NOFOLLOW); }
-        let mut file = options.open(&temp).map_err(internal)?;
-        file.write_all(&bytes).map_err(internal)?; file.sync_all().map_err(internal)?;
-        fs::rename(&temp, &path).map_err(internal)?;
-        #[cfg(unix)] { std::fs::File::open(&*files.root).map_err(internal)?.sync_all().map_err(internal)?; }
-        Ok(Json(json!({"name":snapshot.name,"sha256":snapshot.sha256})))
-    }).await.map_err(internal)?
+		let _permit = permit;
+		let _lock = files.lock.lock().map_err(internal)?;
+		let path = files.root.join(&snapshot.name);
+		if !path.exists() {
+			let count = fs::read_dir(&*files.root)
+				.map_err(internal)?
+				.filter(|entry| {
+					!entry.as_ref().is_ok_and(|entry| {
+						entry.file_name()
+							== edda_journal_protocol::route_history::ROUTE_HISTORY_FILE
+					})
+				})
+				.count();
+			if count >= 64 {
+				return Err((
+					StatusCode::INSUFFICIENT_STORAGE,
+					"companion file capacity reached",
+				));
+			}
+		} else {
+			let old = load(&path).map_err(internal)?;
+			if old["snapshot"]["sha256"].as_str() == Some(&snapshot.sha256) {
+				return Ok(Json(json!({"name":snapshot.name,"sha256":snapshot.sha256})));
+			}
+		}
+		let value = json!({
+			"snapshot": snapshot,
+			"received_at_unix": crate::now(),
+			"retention": "latest_observed_version",
+		});
+		files
+			.history
+			.lock()
+			.map_err(internal)?
+			.capture(&value)
+			.map_err(internal)?;
+		if snapshot.name == "NavRoute.json" {
+			plotted_routes::capture(&files.root, &files.collector, &value).map_err(internal)?;
+		}
+		let bytes = serde_json::to_vec(&value).map_err(internal)?;
+		publish(&files.root, &path, &bytes).map_err(internal)?;
+		Ok(Json(json!({"name":snapshot.name,"sha256":snapshot.sha256})))
+	})
+	.await
+	.map_err(internal)?
+}
+
+pub(crate) fn publish(
+	root: &std::path::Path,
+	path: &std::path::Path,
+	bytes: &[u8],
+) -> std::io::Result<()> {
+	// Both destinations share the same writer lock and atomic replacement.
+	let temp = root.join(".incoming");
+	let mut options = OpenOptions::new();
+	options.write(true).create(true).truncate(true);
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::OpenOptionsExt;
+		options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+	}
+	let mut file = options.open(&temp)?;
+	file.write_all(bytes)?;
+	file.sync_all()?;
+	fs::rename(&temp, path)?;
+	#[cfg(unix)]
+	std::fs::File::open(root)?.sync_all()?;
+	Ok(())
+}
+
+async fn route_history(
+	State((app, files)): State<(App, Files)>,
+	headers: HeaderMap,
+) -> Result<Json<Value>, crate::routes::HttpError> {
+	read_routes(app, files, headers, Ok(None)).await
+}
+
+async fn current_route(
+	State((app, files)): State<(App, Files)>,
+	headers: HeaderMap,
+	page: Result<Query<plotted_routes::Page>, axum::extract::rejection::QueryRejection>,
+) -> Result<Json<Value>, crate::routes::HttpError> {
+	read_routes(app, files, headers, page.map(|Query(page)| Some(page))).await
+}
+
+async fn read_routes(
+	app: App,
+	files: Files,
+	headers: HeaderMap,
+	page: Result<Option<plotted_routes::Page>, axum::extract::rejection::QueryRejection>,
+) -> Result<Json<Value>, crate::routes::HttpError> {
+	use crate::failure::{FailureKind, fail};
+
+	if !files.credentials.reader.authorizes(&headers) {
+		return Err((
+			StatusCode::UNAUTHORIZED,
+			Json(json!({"error":"unauthorized"})),
+		));
+	}
+	let page = page
+		.ok()
+		.filter(|page| page.as_ref().is_none_or(plotted_routes::Page::valid))
+		.ok_or_else(|| fail(FailureKind::Invalid, "invalid_route_page"))?;
+	let result = app
+		.read_journal_indexes(move |indexes, received, gap| {
+			let history = {
+				let _lock = files
+					.lock
+					.lock()
+					.map_err(|_| fail(FailureKind::Unavailable, "route_history_unavailable"))?;
+				plotted_routes::load(&files.root, &files.collector)
+					.map_err(|_| fail(FailureKind::Unavailable, "route_history_unavailable"))?
+			};
+			Ok(plotted_routes::view(
+				&indexes.routes,
+				&history,
+				page.as_ref(),
+				indexes.through(),
+				received,
+				gap,
+			))
+		})
+		.await?;
+	Ok(Json(result))
 }
 
 async fn market_read(
@@ -267,17 +375,21 @@ async fn read_market(
 }
 
 fn load(path: &std::path::Path) -> anyhow::Result<Value> {
+	load_bounded(path, MAX_BATCH_BYTES)
+}
+
+pub(crate) fn load_bounded(path: &std::path::Path, maximum: usize) -> anyhow::Result<Value> {
 	use anyhow::ensure;
 	let meta = fs::symlink_metadata(path)?;
 	ensure!(
-		meta.is_file() && meta.len() <= MAX_BATCH_BYTES as u64,
+		meta.is_file() && meta.len() <= maximum as u64,
 		"invalid stored companion"
 	);
 	let mut bytes = Vec::new();
 	std::fs::File::open(path)?
-		.take(MAX_BATCH_BYTES as u64 + 1)
+		.take(maximum as u64 + 1)
 		.read_to_end(&mut bytes)?;
-	ensure!(bytes.len() <= MAX_BATCH_BYTES, "oversize stored companion");
+	ensure!(bytes.len() <= maximum, "oversize stored companion");
 	Ok(serde_json::from_slice(&bytes)?)
 }
 

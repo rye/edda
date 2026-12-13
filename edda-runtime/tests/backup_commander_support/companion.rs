@@ -107,7 +107,20 @@ async fn restore_into(
 async fn latest_and_immutable_companions_roundtrip_exactly_without_becoming_journal_facts()
 -> Result<()> {
 	let mut f = Fixture::new().await?;
-	let expected = populated(&f)?;
+	let mut expected = populated(&f)?;
+	let route = envelope(
+		f,
+		"NavRoute.json",
+		r#"{"timestamp":"2026-01-01T00:00:00Z","Route":[]}"#,
+		false,
+	);
+	let path = "companion/.route-history";
+	let history = serde_json::json!({"truncated":false,"observations":[{
+		"snapshot":route["snapshot"],"received_at_unix":route["received_at_unix"]
+	}]});
+	let bytes = put(&f, path, &history)?;
+	let route_history_bytes = bytes.len();
+	expected.insert(path.into(), bytes);
 	let raw = f.archive.hashes()?;
 	let before = f.metadata().await?;
 	let context = edda_commander::read_runtime_context(&mut f.db, &f.profile.checkpoint)
@@ -128,6 +141,7 @@ async fn latest_and_immutable_companions_roundtrip_exactly_without_becoming_jour
 		manifest["format_version"] == 5
 			&& manifest["companion"]["version"] == 1
 			&& manifest["companion"]["collector_id"] == f.profile.collector_id.as_str()
+			&& manifest["companion"]["route_history_bytes"] == route_history_bytes
 			&& manifest["companion"]["files"] == 2
 			&& manifest["companion"]["market_history"]["files"] == 2
 	);

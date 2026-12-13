@@ -3,6 +3,9 @@ use super::{
 	BackupLimits, Context, Deserialize, Path, Read, Result, Serialize, Value, digest, ensure,
 	files, fs,
 };
+use edda_journal_protocol::route_history::{
+	MAX_ROUTE_HISTORY_BYTES, ROUTE_HISTORY_FILE, RouteSnapshotHistory,
+};
 use edda_journal_protocol::{CompanionSnapshot, MAX_BATCH_BYTES, valid_companion_name};
 use sha2::{Digest, Sha256};
 
@@ -16,6 +19,8 @@ pub(super) struct Snapshot {
 	pub sha256: String,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub market_history: Option<MarketHistory>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub route_history_bytes: Option<u64>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,12 +36,16 @@ impl Snapshot {
 				&& (1..=128).contains(&self.collector_id.len())
 				&& self.files <= 64
 				&& u64::from(self.files)
+					+ u64::from(self.route_history_bytes.is_some())
 					+ self
 						.market_history
 						.as_ref()
 						.map_or(0, |history| u64::from(history.files))
 					<= u64::from(limits.max_files)
 				&& self.bytes <= limits.max_archive_bytes
+				&& self.route_history_bytes.is_none_or(
+					|bytes| bytes <= self.bytes && bytes <= MAX_ROUTE_HISTORY_BYTES as u64
+				)
 				&& digest(&self.sha256),
 			"invalid bounded companion authority summary"
 		);
@@ -195,6 +204,27 @@ fn read(path: &Path, maximum: u64) -> Result<Vec<u8>> {
 	}
 	Ok(bytes)
 }
+fn route_history(
+	path: &Path,
+	collector: &str,
+	limits: &BackupLimits,
+	hash: &mut Sha256,
+) -> Result<Option<u64>> {
+	let path = path.join(ROUTE_HISTORY_FILE);
+	if files::absent(&path)? {
+		return Ok(None);
+	}
+	let bytes = read(
+		&path,
+		limits.max_file_bytes.min(MAX_ROUTE_HISTORY_BYTES as u64),
+	)?;
+	let history: RouteSnapshotHistory = serde_json::from_slice(&bytes)
+		.map_err(|_| anyhow::anyhow!("invalid retained route envelopes"))?;
+	ensure!(history.valid(collector), "invalid retained route history");
+	absorb(hash, ROUTE_HISTORY_FILE, &bytes);
+	Ok(Some(bytes.len() as u64))
+}
+
 pub(super) fn snapshot(
 	root: &Path,
 	limits: &BackupLimits,
@@ -220,7 +250,7 @@ pub(super) fn snapshot(
 			.file_name()
 			.into_string()
 			.map_err(|_| anyhow::anyhow!("invalid companion filename"))?;
-		if name == "market-history" {
+		if name == "market-history" || name == ROUTE_HISTORY_FILE {
 			continue;
 		}
 		ensure!(
@@ -270,6 +300,10 @@ pub(super) fn snapshot(
 		hash.update(history.bytes.to_be_bytes());
 		hash.update(history.sha256.as_bytes());
 	}
+	let route_history_bytes = route_history(&path, &enrollment.collector_id, limits, &mut hash)?;
+	total = total
+		.checked_add(route_history_bytes.unwrap_or_default())
+		.context("companion byte overflow")?;
 	let snapshot = Snapshot {
 		version: 1,
 		collector_id: enrollment.collector_id,
@@ -277,6 +311,7 @@ pub(super) fn snapshot(
 		bytes: total,
 		sha256: format!("{:x}", hash.finalize()),
 		market_history,
+		route_history_bytes,
 	};
 	snapshot.validate(limits)?;
 	Ok(Some(snapshot))

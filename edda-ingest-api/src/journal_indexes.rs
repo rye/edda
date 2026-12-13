@@ -43,6 +43,7 @@ impl ScanQuery {
 #[derive(Default)]
 pub(crate) struct Indexes {
 	pub construction: crate::construction::Index,
+	pub routes: edda_commander::route_journal::RouteJournal,
 	scans: HashSet<BodyKey>,
 	scans_truncated: bool,
 	unscoped_scan_events: u64,
@@ -68,6 +69,9 @@ impl Indexes {
 		scan_limit: usize,
 	) -> anyhow::Result<()> {
 		self.construction.apply(value, stored)?;
+		if let Some(event) = value {
+			self.routes.apply(event, stored.record.sequence);
+		}
 		if let Some(scan) = value.filter(|event| event["event"] == "Scan") {
 			let key = scan["SystemAddress"].as_u64().zip(scan["BodyID"].as_u64());
 			if let Some(key) = key {

@@ -220,6 +220,11 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 			ensure!(params.get("at_time").map(String::as_str) == Some("2026-10-31T22:46:30Z"));
 			json!({"schema_version":1,"status":"ok","processed_through":"33769","snapshot":{"evidence":{"sequence":"33713","observed_at":"2026-10-31T22:46:30Z"},"resources":[{"name":"structuralregulators","remaining":535}]}})
 		}
+		"/v1/commander/routes/current" => json!({"status":"active","route":{
+			"file_timestamp":"2026-01-01T00:00:00Z",
+			"waypoint_count":1,
+			"waypoints":[{"system_address":u64::MAX.to_string(),"star_system":"Synthetic destination","star_class":"N"}]
+		}}),
 		"/v1/commander/market-snapshots" => {
 			json!({"snapshots":[{"snapshot_id":"a".repeat(64),"market_id":"18446744073709551615","station_name":"Synthetic Station"}],"total":1})
 		}
@@ -381,6 +386,13 @@ async fn actual_stdio_handshake_sixteen_tools_views_events_and_failures() -> Res
 		market["data"]["Items"][0]["Name"] == "platinum"
 			&& market["pages"]["Items"]["has_more"] == true
 	);
+	let current = call(&mut client, "get_current_route", json!({"limit":1})).await?;
+	ensure!(current["route"]["waypoints"][0]["system_address"] == u64::MAX.to_string());
+	let neutron = call(&mut client, "find_route_neutron_stars", json!({"limit":1})).await?;
+	ensure!(
+		neutron["route"]["status"] == "active"
+			&& neutron["systems"][0]["system_address"] == u64::MAX.to_string()
+	);
 	let unavailable = client
 		.request(
 			"tools/call",
@@ -525,7 +537,7 @@ async fn explicit_read_wait_workflow_is_one_bounded_sanitized_operation() -> Res
 	let report = bridge_check::read_once(binary(), &server.url, &token.0, true, 1).await?;
 	ensure!(
 		report["status"] == "passed"
-			&& report["tools"] == 16
+			&& report["tools"] == bridge_check::TOOLS.len()
 			&& report["context"]["system_address"] == "18446744073709551615"
 			&& report["context"]["location_observed_at"] == "2001-01-01T00:00:00Z"
 	);

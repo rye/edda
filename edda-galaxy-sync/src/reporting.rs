@@ -794,6 +794,11 @@ mod tests {
 	#[tokio::test]
 	#[ignore = "requires a disposable PostgreSQL test database"]
 	async fn coverage_reporting_postgres_store_rescan() -> Result<()> {
+		#[cfg(unix)]
+		let pg = edda_test_support::IsolatedPostgres::start().await?;
+		#[cfg(unix)]
+		let database = pg.create_database().await?;
+		#[cfg(not(unix))]
 		let database = TestDatabase::create().await?;
 		let mut db = database.connect().await?;
 		edda_galaxy::migrate(&mut db).await?;
@@ -810,16 +815,7 @@ mod tests {
 			half_extent_ly: 10.,
 		}
 		.grid()?;
-		let mut tallies = Tallies::new(Some(spec));
-		for (i, record) in [
-			json!({"name":"Sol","coords":[0,0,0],"population":18_446_744_073_709_551_615_u64,"primaryEconomy":"$economy_HighTech;","stations":[{"type":"Coriolis Starport"},{"type":"FleetCarrier"}]}),
-			json!({"name":"Synthetic","coords":[45001,-6000,80000],"population":0}),
-			json!({"coords":[-45001,5000,-30000]}),
-		].into_iter().enumerate() {
-			sqlx::query("INSERT INTO edda_galaxy.entity(world,kind,key,data) VALUES ('live','system',$1,$2)")
-				.bind(i.to_string()).bind(&record).execute(&mut db).await?;
-			tallies.spansh(&record);
-		}
+		let records = seed_rescan_systems(&mut db).await?;
 		sqlx::raw_sql(
 			r#"INSERT INTO edda_galaxy.entity(world,kind,key,data) VALUES
 			('live','station','1','{"type":"Coriolis Starport"}'),
@@ -851,6 +847,14 @@ mod tests {
 		);
 		assert!(sources.iter().any(|s| s["label"] == "other"));
 		stored["evidence"] = Value::Null;
+		let age_reference = stored["age_reference"]
+			.as_str()
+			.context("store snapshot age reference")?
+			.parse()?;
+		let mut tallies = Tallies::at(Some(spec), age_reference);
+		for record in &records {
+			tallies.spansh(record);
+		}
 		let expected = tallies.snapshot().0;
 		// JSONB normalizes integral float literals from some producers.
 		for field in expected.as_object().unwrap().keys() {
@@ -871,6 +875,10 @@ mod tests {
 			stored["detail_grid"]["cells"],
 			expected["detail_grid"]["cells"]
 		);
+		assert_eq!(
+			stored["detail_grid"]["cells"][0][4],
+			json!([0, 0, 0, 0, 0, 0, 1, 0])
+		);
 		assert_eq!(stored["height"]["bins"], expected["height"]["bins"]);
 		assert_eq!(stored["bounds"]["min"][0].as_f64(), Some(-45001.));
 		assert_eq!(stored["landmarks"][0]["name"], "Sol");
@@ -882,6 +890,27 @@ mod tests {
 		assert_eq!(ids.len(), 3);
 		assert!(!ids.contains(&id));
 		Ok(())
+	}
+
+	async fn seed_rescan_systems(db: &mut PgConnection) -> Result<[Value; 3]> {
+		let clock = "2010-01-01T00:00:00.000000000Z";
+		let records = [
+			json!({"name":"Sol","coords":[0,0,0],"date":clock,"population":18_446_744_073_709_551_615_u64,"primaryEconomy":"$economy_HighTech;","stations":[{"type":"Coriolis Starport"},{"type":"FleetCarrier"}]}),
+			json!({"name":"Synthetic","coords":[45001,-6000,80000],"population":0}),
+			json!({"coords":[-45001,5000,-30000]}),
+		];
+		for (i, record) in records.iter().enumerate() {
+			let clocks = record["date"]
+				.as_str()
+				.map_or_else(|| json!([]), |date| json!([[date, "fixture", "spansh"]]));
+			sqlx::query("INSERT INTO edda_galaxy.entity(world,kind,key,data,provenance) VALUES ('live','system',$1,$2,$3)")
+				.bind(i.to_string())
+				.bind(record)
+				.bind(json!({"x":{},"v":clocks}))
+				.execute(&mut *db)
+				.await?;
+		}
+		Ok(records)
 	}
 
 	#[tokio::test]

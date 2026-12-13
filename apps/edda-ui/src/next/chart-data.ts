@@ -87,6 +87,5 @@ const phaseFamilies = new Map([
 ]);
 
 export function phaseFamily(phase: string) {
-	const separator = phase.indexOf("_");
-	return separator < 0 ? "transaction" : phaseFamilies.get(phase.slice(0, separator)) ?? "transaction";
+	return phaseFamilies.get(phase.split("_")[0]) ?? "transaction";
 }

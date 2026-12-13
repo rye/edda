@@ -27,19 +27,22 @@ export function TimingChart({ title, series: visible, times, metric, logarithmic
 }) {
 	const [cursor, setCursor] = useState<number>();
 	const props = { times, metric, logarithmic, hasPhases, cursor, setCursor };
-	if (!families?.length) return <TimingPlot {...props} title={title} visible={visible} showTime />;
+	const plots = useMemo(() => (families ?? []).map(family => ({
+		family, lines: visible.filter(line => line.family === family),
+	})), [families, visible]);
+	if (!plots.length) return <TimingPlot {...props} title={title} visible={visible} showTime />;
 
-	const plots = families.map(family => ({ family, lines: visible.filter(line => line.family === family) }));
 	const bottomPlot = plots.findLastIndex(plot => plot.lines.length > 0);
 	return <section aria-label={title}>
 		{plots.map(({ family, lines }, index) => lines.length
-			? <TimingPlot key={family} {...props} title={family} visible={lines} showTime={index === bottomPlot} />
+			? <TimingPlot key={family} {...props} title={family} label={`${title}: ${family}`} visible={lines} showTime={index === bottomPlot} />
 			: <figure key={family} className="timing-chart" data-metric={metric}><figcaption>{family}</figcaption></figure>)}
+		{!visible.length && <p className="caption">No series selected</p>}
 	</section>;
 }
 
-function TimingPlot({ title, visible, times, metric, logarithmic, hasPhases, cursor, setCursor, showTime }: {
-	title: string; visible: TimingSeries[]; times: number[]; metric: "latency" | "throughput";
+function TimingPlot({ title, label = title, visible, times, metric, logarithmic, hasPhases, cursor, setCursor, showTime }: {
+	title: string; label?: string; visible: TimingSeries[]; times: number[]; metric: "latency" | "throughput";
 	logarithmic: boolean; hasPhases: boolean; cursor?: number; setCursor: (at?: number) => void; showTime: boolean;
 }) {
 	const [announcement, setAnnouncement] = useState("");
@@ -73,7 +76,7 @@ function TimingPlot({ title, visible, times, metric, logarithmic, hasPhases, cur
 	return <figure className="timing-chart" data-metric={metric}>
 		<figcaption>{title}</figcaption>
 		<div className="plot-frame" ref={frame}>
-			<svg role="img" aria-label={title}
+			<svg role="img" aria-label={label}
 				tabIndex={0} aria-description="Use the arrow keys to inspect time windows."
 				onKeyDown={event => {
 					if (!times.length) return;
@@ -118,7 +121,7 @@ function TimingPlot({ title, visible, times, metric, logarithmic, hasPhases, cur
 			</svg>
 			{!quantities.length && <p className="empty">{lines.length || !hasPhases ? "No samples" : "No series selected"}</p>}
 		</div>
-		<div className="readout" role="region" aria-label={`${title} values`} tabIndex={0}>
+		<div className="readout" role="region" aria-label={`${label} values`} tabIndex={0}>
 			<p>{index < 0 ? "No samples" : time(at)}</p>
 			<ul>{readout.map(line => <li key={line.id}>{line.label} {valueLabel(line.value)}</li>)}</ul>
 		</div>

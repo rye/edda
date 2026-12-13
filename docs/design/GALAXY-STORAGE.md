@@ -165,6 +165,98 @@ about 2 GB if the worker merges each burst once. When only the payload changes,
 no indexed column changes and the update can stay heap-only. Market updates cost
 about what they do today, because station rows already hold the market.
 
+#### What each update costs
+
+A trial compared the two row shapes in a local PostgreSQL 18 with one million
+systems. It replayed 15 minutes of system and body changes at the measured rate
+(16,650 messages, one commit each, 2.8 in a row per system) after a checkpoint,
+twice. Records were 3.9 KB of incompressible bytes.
+
+| Row shape | Heap-only updates | WAL per 15 minutes | WAL per day |
+| --- | ---: | ---: | ---: |
+| JSONB `entity` system row with its five indexes (today) | 0% | 195–199 MB | about 19 GB |
+| `system` row, written once per message | 100% | 112–129 MB | about 12 GB |
+| `system` row, written once per burst | 100% | 65–79 MB | about 7 GB |
+
+The trial covers system rows only. Station, body and evidence writes come on top
+in both layouts. A larger table spreads updates over more pages, so expect more
+WAL for full-page images in every row.
+
+- **Indexed columns.** Address, name and coordinates don't change once a system
+  is known, so in practice only a system's first message writes index entries.
+  Setting a column to the value it already has keeps the update heap-only. The
+  rule that protects this: never index an observation time or any other value
+  that changes with every message. Population, allegiance and similar values
+  change rarely and can be indexed. The share of live messages that change an
+  indexed value hasn't been measured.
+- **Bloat.** Without vacuum the trial grew 69 MB in 15 minutes, or about 7 GB a
+  day, almost all of it replaced payloads. After a vacuum the next window mostly
+  reused that space. Payload churn is about 5 million TOAST rows a day, which
+  the default 20% threshold would let build up for days. Set a scale factor near
+  1% on the TOAST table so vacuum runs daily and dead space stays at a few GB.
+- **Merging bursts.** The EDDN worker should group the messages of one
+  acknowledged batch by system and write each system once. That removes about
+  40% of the WAL and two thirds of the decode and compression work. It needs no
+  delay or new state: if the batch fails, nothing is acknowledged and it is
+  replayed.
+
+#### The compression dictionary
+
+Every payload needs the dictionary it was written with, so the dictionary is
+part of the data.
+
+- **What it saves.** Without it a record averages 1,226 bytes instead of 825,
+  about 18 GiB more. That would still be smaller than today.
+- **Where it lives.** In a `record_dictionary` table (version, bytes, SHA-256)
+  and as a file in the repository that the binary embeds. Either copy can
+  restore the other. A dictionary is about 110 KB of public Spansh text.
+- **Versions.** Rows are only ever added. Each payload starts with a format byte
+  and its dictionary version, and version 0 means no dictionary. A retrained
+  dictionary gets a new version, and old payloads stay valid until something
+  rewrites them. Migrations refuse to remove a version.
+- **Backups.** The table belongs to the same backup component as `system` and is
+  restored first. Restore checks the SHA-256 and then decodes a sample of each
+  version.
+- **If both copies are lost,** payloads of that version can't be decoded. Typed
+  columns and stations are unaffected. Spansh facts return with a full dump
+  import, and EDDN facts only as far back as the message archives are replayed.
+
+#### Observation times and the original record
+
+Each payload keeps the time and source of every field, in the form chunks use
+today: one shared stamp per object plus the exceptions. The measured sizes
+include them; they cost about 34 bytes per system. Merging compares each field
+with its own stamp, so an older dump can't overwrite a newer EDDN value, and the
+other way round. Equal times keep the existing rule based on a hash of the
+value.
+
+Two things must be settled before both sources share a record:
+
+- Spansh and EDDN name or scale some fields differently (for example signal
+  lists, radius and gravity). Each needs one canonical name and unit. Where no
+  exact conversion exists, both stay under separate names.
+- The stamp keeps the source, so a bad source can be found. But a merged field
+  has only its newest value; the value it replaced is gone.
+
+**Proposed decision:** don't keep the original Spansh record. Today's chunks
+don't either: they hold merged facts from every dump imported so far. Removing a
+bad source means deleting its fields and importing a dump again. `system` keeps
+the source digest that lets an unchanged dump record be skipped, and that repair
+must clear it, or the import would skip the system.
+
+#### Derived tables and indexes
+
+| Today | With `system` and `station` |
+| --- | --- |
+| `body_signal`, `body_value` and any later table of body facts | Keep their shape and keys. They are filled from one merged record instead of two stores, which removes the rule for choosing between them. |
+| Any narrow station search table | Keeps its shape, filled from `station`. |
+| Partial indexes on `entity` system fields | Plain indexes on typed columns. Each build scans about 6 GiB of rows instead of 24. |
+| Partial indexes on `entity` station fields | Indexes on typed `station` columns. The commodity index is an expression over the market column. |
+
+Derived tables key systems by decimal text. They can join through a cast until
+they are rebuilt with the 8-byte key. Any index a search relies on has to exist
+on the new tables before step 6 switches readers.
+
 ### Comparison
 
 | | Total size | EDDN write per system or body message | Import write per system | Read a whole system | Rollback |

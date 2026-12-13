@@ -10,7 +10,7 @@ fn body(body_id: u64, subtype: &str, terraform: &str, at: &str, mass: Option<f64
 		"terraformingState":terraform, "updateTime":at, "earthMasses":mass})
 }
 
-fn system(address: u64, bodies: Vec<Value>) -> Value {
+fn system(address: u64, bodies: &[Value]) -> Value {
 	json!({"id64":address, "name":"Value fixture", "coords":{"x":1,"y":2,"z":3},
 		"date":"2025-01-01T00:00:00Z","bodies":bodies})
 }
@@ -31,7 +31,7 @@ fn floors_and_missing_mass() -> Result<()> {
 	assert!(facts(&cold, &position, DEFAULT_FLOOR).is_none());
 	let mut rows = Retained::default();
 	rows.add(
-		&system(HIGH, vec![water, terraformable, cold, missing]),
+		&system(HIGH, &[water, terraformable, cold, missing]),
 		&BTreeMap::new(),
 		true,
 		&BodyValues {
@@ -105,7 +105,7 @@ async fn body_values_backfill_precedence_and_spatial_index() -> Result<()> {
 		&mut db,
 		&[system(
 			HIGH,
-			vec![
+			&[
 				body(7, "Water world", "", "2025-01-02T00:00:00Z", Some(1.0)),
 				body(8, "Water world", "", "2025-01-02T00:00:00Z", None),
 			],
@@ -127,7 +127,7 @@ async fn body_values_backfill_precedence_and_spatial_index() -> Result<()> {
 	);
 
 	assert_eq!(walk(&mut db, 2_000_000).await?, (1, 1));
-	assert!(indexed(&mut db).await?.is_empty());
+	assert_eq!(indexed(&mut db).await?, []);
 	assert_eq!(walk(&mut db, DEFAULT_FLOOR).await?, (1, 1));
 	assert_eq!(indexed(&mut db).await?.len(), 1);
 	sqlx::query("UPDATE edda_galaxy.backfill_cursor SET revision=$1")
@@ -165,19 +165,19 @@ async fn assert_scan_and_dump_precedence(
 		.map(|f| f.est_value_mapped)
 	);
 	ingest_eddn(db, &scan("Icy body", "", "2025-01-04T00:00:00Z"), "live").await?;
-	assert!(indexed(db).await?.is_empty());
+	assert_eq!(indexed(db).await?, []);
 
 	// Revisit the old retained value without resurrecting it.
 	sqlx::query("TRUNCATE edda_galaxy.backfill_cursor")
 		.execute(&mut *db)
 		.await?;
 	walk(db, DEFAULT_FLOOR).await?;
-	assert!(indexed(db).await?.is_empty());
+	assert_eq!(indexed(db).await?, []);
 	ingest_spansh_chunk(
 		db,
 		&[system(
 			HIGH,
-			vec![body(
+			&[body(
 				7,
 				"Water world",
 				"Terraformable",
@@ -193,19 +193,19 @@ async fn assert_scan_and_dump_precedence(
 		db,
 		&[system(
 			HIGH,
-			vec![body(7, "Icy body", "", "2025-01-07T00:00:00Z", Some(1.0))],
+			&[body(7, "Icy body", "", "2025-01-07T00:00:00Z", Some(1.0))],
 		)],
 		"cold dump",
 	)
 	.await?;
-	assert!(indexed(db).await?.is_empty());
+	assert_eq!(indexed(db).await?, []);
 	ingest_eddn(
 		db,
 		&scan("Water world", "Terraformable", "2025-01-06T00:00:00Z"),
 		"late",
 	)
 	.await?;
-	assert!(indexed(db).await?.is_empty());
+	assert_eq!(indexed(db).await?, []);
 	ingest_eddn(db, &scan("Water world", "", "2025-01-08T00:00:00Z"), "live").await?;
 	assert_eq!(indexed(db).await?[0].1, original_mapped);
 
@@ -310,7 +310,10 @@ async fn body_values_follow_all_repacked_members() -> Result<()> {
 	);
 	ingest_spansh_chunk(
 		&mut db,
-		&[system(42, vec![water.clone()]), system(43, vec![water])],
+		&[
+			system(42, std::slice::from_ref(&water)),
+			system(43, &[water]),
+		],
 		"retained",
 	)
 	.await?;
@@ -321,7 +324,7 @@ async fn body_values_follow_all_repacked_members() -> Result<()> {
 		&mut db,
 		&[system(
 			42,
-			vec![json!({"bodyId":7,"updateTime":"2025-01-03T00:00:00Z","distanceToArrival":128})],
+			&[json!({"bodyId":7,"updateTime":"2025-01-03T00:00:00Z","distanceToArrival":128})],
 		)],
 		"one member changed",
 	)

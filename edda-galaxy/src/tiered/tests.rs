@@ -2,6 +2,9 @@ use super::*;
 use edda_test_support::IsolatedPostgres;
 use std::time::Duration;
 
+#[path = "pending_tests.rs"]
+mod pending_tests;
+
 fn fixture() -> Value {
 	serde_json::from_str(include_str!(
 		"../../../edda-galaxy-contract/tests/fixtures/semantic-roundtrip.json"

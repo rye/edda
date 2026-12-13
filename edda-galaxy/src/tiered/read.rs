@@ -89,13 +89,30 @@ fn check_overlay_address(value: &Value, expected: SystemAddress, field: &str) ->
 	Ok(())
 }
 
-fn check_overlay_world(key: SystemKey, data: &Value) -> Result<()> {
+pub(super) fn check_overlay_world(key: SystemKey, data: &Value) -> Result<()> {
 	let world = &data["world"];
 	ensure!(
 		world.is_null() || world.as_str() == Some(storage::world(key.world)),
 		"overlay world identity mismatch"
 	);
 	Ok(())
+}
+
+/// Recover identity witnesses from a legacy row whose identity only appears in
+/// its lookup key. The support refers to the key of the stamped legacy entity.
+pub(super) fn overlay_key_support(data: &Value, provenance: &Value) -> Result<BTreeSet<Support>> {
+	let mut support = BTreeSet::new();
+	for (field, value) in data.as_object().context("overlay must be an object")? {
+		if !value.is_null() {
+			support.extend(observed((), field, provenance)?.support.into_iter().map(
+				|mut witness| {
+					witness.source_path = "/key".into();
+					witness
+				},
+			));
+		}
+	}
+	Ok(support)
 }
 
 /// Project system fields kept with the retained details. Directory facts have

@@ -24,6 +24,7 @@ pub use market_adapters::{companion_market, eddn_market};
 pub mod markets;
 mod merge;
 mod migration;
+mod pending;
 pub use migration::{
 	SNAPSHOT_TIERED_SCHEMA_VERSION, TIERED_SCHEMA_VERSION, audit_tiered, audit_tiered_snapshot_tx,
 	migrate_tiered, migrate_tiered_through,
@@ -35,6 +36,7 @@ pub use adapter::{
 	spansh_record_with_raw_digest, spansh_system_key,
 };
 pub use merge::reconcile_details;
+pub use pending::PendingSystemUpdate;
 pub(crate) use read::body_projection;
 pub use read::read;
 pub use read::system_projection;

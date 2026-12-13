@@ -652,7 +652,7 @@ mod tests {
 				root,
 				std::iter::once(app.into()).chain(args),
 				None,
-				None,
+				&mut [],
 				|_| None,
 			)
 		};
@@ -697,7 +697,7 @@ mod tests {
 			fs::create_dir_all(path.parent().unwrap())?;
 			fs::write(path, data)?;
 		}
-		let error = parse_settings::<Settings>(app, root, [app.into()], None, None, |_| None)
+		let error = parse_settings::<Settings>(app, root, [app.into()], None, &mut [], |_| None)
 			.unwrap_err()
 			.to_string();
 		assert!(error.contains(&old.display().to_string()));
@@ -726,7 +726,8 @@ mod tests {
 			root.join("config.toml"),
 			"server = 'local'\ntoken_file = 'local.token'\n",
 		)?;
-		let settings = parse_settings::<Settings>(app, root, [app.into()], None, None, |_| None)?;
+		let settings =
+			parse_settings::<Settings>(app, root, [app.into()], None, &mut [], |_| None)?;
 		assert_eq!(settings.server, "local");
 		assert_eq!(settings.token_file, root.join("local.token"));
 		assert!(old.is_file());
@@ -764,7 +765,7 @@ mod tests {
 						.chain(extra.iter().copied())
 						.map(Into::into),
 					None,
-					None,
+					&mut [],
 					|_| None,
 				)
 				.unwrap()
@@ -792,7 +793,7 @@ mod tests {
 			root,
 			["edda-ingest-api"].into_iter().map(Into::into),
 			None,
-			None,
+			&mut [],
 			|_| None,
 		)
 		.unwrap();
@@ -835,7 +836,7 @@ mod tests {
 					.chain(args.iter().copied())
 					.map(Into::into),
 				None,
-				None,
+				&mut [],
 				|key| {
 					(key == "EDDA_CONFIG")
 						.then_some(selected)
@@ -915,7 +916,7 @@ mod tests {
 				directory.path(),
 				["edda-collector".into()],
 				None,
-				None,
+				&mut [],
 				|_| None,
 			)
 			.unwrap_err();

@@ -431,7 +431,11 @@ pub(crate) fn body_projection(body: &BodyDetail) -> Result<Value> {
 	}
 	Ok(Value::Object(out))
 }
-pub(crate) fn system_projection(read: &SystemRead) -> Result<Value> {
+/// Project reconciled system fields into the reader JSON format.
+///
+/// # Errors
+/// Returns an error if a field cannot be encoded as JSON.
+pub fn system_projection(read: &SystemRead) -> Result<Value> {
 	let mut out = if let Some(d) = &read.details {
 		extensions(&d.metadata.extensions)?
 	} else {

@@ -40,8 +40,8 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	sqlx::raw_sql("SET log_min_messages='panic';SET log_min_error_statement='panic';SET log_error_verbosity='terse'").execute(&mut db).await?;
-	migrate_tiered(&mut db).await?;
-	audit_tiered(&mut db).await?;
+	migrate_tiered_through(&mut db, 41).await?;
+	check(&mut db).await?;
 	let baseline = state(&mut db).await?;
 	let metadata:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy.migration)+(SELECT count(*) FROM edda_galaxy_v1.migration)+(SELECT count(*) FROM edda_market.control),(SELECT sum(pg_column_size(shape)) FROM edda_galaxy_v1.migration)").fetch_one(&mut db).await?;
 	ensure!(
@@ -172,7 +172,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		.bind(json!({"pending":saved}))
 		.execute(&mut db)
 		.await?;
-	audit_tiered(&mut db).await?;
+	check(&mut db).await?;
 	{
 		let mut tx = begin(&mut db).await?;
 		assert!(audit_tiered_snapshot_tx(&mut tx).await.is_err());
@@ -181,19 +181,27 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	sqlx::query("DELETE FROM edda_galaxy.migration WHERE version=37")
 		.execute(&mut db)
 		.await?;
-	// A valid historical40 remains supported by idle audit but is not schema41.
+	// A valid historical 40 remains eligible for migration.
 	sqlx::raw_sql("BEGIN;ALTER TABLE edda_galaxy_v1.conversion_progress DROP COLUMN conversion_binding;DELETE FROM edda_galaxy_v1.migration WHERE version=41;COMMIT").execute(&mut db).await?;
-	audit_tiered(&mut db).await?;
+	check(&mut db).await?;
 	{
 		let mut tx = begin(&mut db).await?;
 		assert!(audit_tiered_snapshot_tx(&mut tx).await.is_err());
 		tx.rollback().await?;
 	}
-	migrate_tiered(&mut db).await?;
+	migrate_tiered_through(&mut db, 41).await?;
 	assert_eq!(state(&mut db).await?, baseline);
 	cancellation(&database, &mut db).await?;
 	assert_eq!(state(&mut db).await?, baseline);
-	audit_tiered(&mut db).await?;
+	check(&mut db).await?;
+	// The frozen inventory refuses a later schema until it has its own proof.
+	migrate_tiered(&mut db).await?;
+	{
+		let mut tx = begin(&mut db).await?;
+		let refusal = audit_tiered_snapshot_tx(&mut tx).await.unwrap_err();
+		assert!(refusal.to_string().contains("registered tiered schema 41"));
+		tx.rollback().await?;
+	}
 	db.close().await?;
 	Ok(())
 }

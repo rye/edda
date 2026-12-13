@@ -146,7 +146,16 @@ real name/position facts, ranks their values and carries the resulting stamps.
 A unit/null placeholder must never be reconciled as an incoming name or position.
 No long artifact/schema strings are repeated in every dump-wide directory row.
 
-Mutable system metadata remains external in both states. `PackedDetails` contains
+Migration 0043 adds `sql/system_residency.sql` without changing the existing
+chunk format. In an unpacked cell, each member has either complete rows or one
+`system_packed` envelope with exactly that world and address. The
+`(world, region)` index groups packed systems by the classifier result on
+baseline XYZ, using bucket 0 for unclassified positions. New leaves use
+per-system envelopes. Existing chunk-packed cells can still be read, written
+or explicitly converted as a group. An individual residency change requires a
+leaf with independent authorities.
+
+Mutable system metadata remains external in all representations. `PackedDetails` contains
 only complete body/station trees and keys. Unpacked system_detail rows carry exact
 body/station counts; body_detail/station_detail carry complete typed facts,
 relationships and extensions. Metadata is assembled under the same snapshot, not

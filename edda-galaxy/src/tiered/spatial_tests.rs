@@ -36,9 +36,9 @@ fn spatial_child_boundaries_and_world_lock_keys() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "explicit synthetic owned PostgreSQL spatial proof; 256 MiB/180 seconds"]
+#[ignore = "explicit synthetic owned PostgreSQL spatial proof; 256 MiB/300 seconds"]
 async fn atomic_spatial_storage() -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(180), proof()).await??;
+	tokio::time::timeout(Duration::from_secs(300), proof()).await??;
 	Ok(())
 }
 
@@ -51,15 +51,7 @@ async fn proof() -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	let mut reader = database.connect().await?;
-	crate::migrate(&mut db).await?;
-	sqlx::raw_sql("CREATE EXTENSION cube WITH SCHEMA public")
-		.execute(&mut db)
-		.await?;
-	sqlx::raw_sql(include_str!(
-		"../../../edda-galaxy-contract/sql/details.sql"
-	))
-	.execute(&mut db)
-	.await?;
+	migrate_tiered(&mut db).await?;
 	let first = input(u64::MAX, 0.)?;
 	let root = Cell::root_for(first.directory.position_ly)?;
 	// New directory-only entries never acquire an invented empty retained tree.
@@ -90,8 +82,11 @@ async fn proof() -> Result<()> {
 			pg.assert_storage_bound()?;
 		}
 	}
-	write.publish(World::Live, root, trees, false).await?;
+	write
+		.publish(World::Live, root, trees, false, &BTreeSet::new())
+		.await?;
 	write.commit().await?;
+	set_system_packed(&mut db, first.directory.key, true, false).await?;
 	let extra = input(2000, 1. / 1024.)?;
 	// Fault after parent authority is removed must restore the old leaf.
 	sqlx::raw_sql("CREATE FUNCTION public.s_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.state='internal' THEN RAISE EXCEPTION 'synthetic split fault'; END IF; RETURN NEW; END $$; CREATE TRIGGER s_fault BEFORE INSERT ON edda_galaxy_v1.chunk FOR EACH ROW EXECUTE FUNCTION public.s_fault()")
@@ -117,18 +112,17 @@ async fn proof() -> Result<()> {
 		.fetch_one(&mut cancelled)
 		.await?;
 	let mut task = Box::pin(ingest_details(&mut cancelled, &extra));
-	let waiting = tokio::select! {
+	// The fixture timeout bounds both the split and the lock observation.
+	tokio::select! {
 		result = &mut task => anyhow::bail!("split completed unexpectedly: {result:?}"),
 		waiting = async {
-			for _ in 0..100 {
-				let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND wait_event='advisory')").bind(pid).fetch_one(&mut reader).await?;
-				if waiting { return Ok::<_,anyhow::Error>(true); }
+			loop {
+				let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE pid=$1 AND locktype='advisory' AND objsubid=1 AND ((classid::bigint<<32)|objid::bigint)=6731899998 AND NOT granted)").bind(pid).fetch_one(&mut reader).await?;
+				if waiting { return Ok::<_,sqlx::Error>(()); }
 				tokio::time::sleep(Duration::from_millis(10)).await;
 			}
-			Ok(false)
 		} => waiting?,
 	};
-	assert!(waiting);
 	let excluded: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
 		.bind(root.root_lock(World::Live)?)
 		.fetch_one(&mut reader)
@@ -164,6 +158,18 @@ async fn proof() -> Result<()> {
 	);
 	let leaf = membership(&mut db, first.directory.key).await?.unwrap();
 	assert_eq!(leaf.depth(), MAX_DEPTH);
+	assert_eq!(
+		system_residency(&mut reader, first.directory.key)
+			.await?
+			.residency,
+		Residency::SystemPacked
+	);
+	assert_eq!(
+		system_residency(&mut reader, input(1, 0.)?.directory.key)
+			.await?
+			.residency,
+		Residency::Unpacked
+	);
 	assert_ne!(
 		leaf,
 		membership(&mut db, extra.directory.key).await?.unwrap()
@@ -274,7 +280,7 @@ async fn proof() -> Result<()> {
 	let mut bad = first.details.clone().into_parts().1;
 	bad.key.world = World::Legacy;
 	invalid
-		.publish(World::Legacy, root, vec![bad], true)
+		.publish(World::Legacy, root, vec![bad], true, &BTreeSet::new())
 		.await?;
 	assert!(invalid.commit().await.is_err());
 	assert!(

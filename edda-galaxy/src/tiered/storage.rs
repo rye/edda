@@ -11,6 +11,12 @@ use serde::de::DeserializeOwned;
 #[path = "import_batch.rs"]
 mod import_batch;
 pub use import_batch::{SourceWrite, SourceWriteReport, ingest_source_batch_tx};
+#[path = "system_residency.rs"]
+mod system_residency;
+pub use system_residency::{
+	Residency, ResidencyReport, ResidencyStatus, set_system_packed, system_residency,
+};
+use system_residency::{member_tree, put_system_packed, remove_system_packed};
 
 pub(super) fn world(world: World) -> &'static str {
 	match world {
@@ -120,6 +126,29 @@ pub(super) async fn directory(
 	evidence.position.validate()?;
 	Ok(Some((entry, evidence)))
 }
+async fn positions(
+	db: &mut PgConnection,
+	w: World,
+	keys: impl IntoIterator<Item = SystemKey>,
+) -> Result<BTreeMap<String, PositionLy>> {
+	let addresses: Vec<_> = keys
+		.into_iter()
+		.map(|key| key.address.to_string())
+		.collect();
+	let rows: Vec<(String, f64, f64, f64)> = sqlx::query_as(
+		"SELECT address,x,y,z FROM edda_galaxy_v1.system_index WHERE world=$1 AND address=ANY($2)",
+	)
+	.bind(world(w))
+	.bind(&addresses)
+	.fetch_all(db)
+	.await?;
+	ensure!(rows.len() == addresses.len(), "member without directory");
+	Ok(rows
+		.into_iter()
+		.map(|(address, x, y, z)| (address, PositionLy { x, y, z }))
+		.collect())
+}
+
 /// One physical directory encoder for both reconciled and new-row writes.
 struct DirectoryRecord {
 	base: Support,
@@ -268,9 +297,25 @@ pub(super) async fn trees(db: &mut PgConnection, w: World, cell: Cell) -> Result
 			return Ok(vec![]);
 		}
 		ensure!(state == "unpacked", "unknown chunk state");
-		let mut systems = Vec::new();
+		let payloads: Vec<(String, Value)> = sqlx::query_as(
+			"SELECT p.address, p.payload FROM edda_galaxy_v1.membership m
+			 JOIN edda_galaxy_v1.system_packed p USING (world,address)
+			 WHERE m.world=$1 AND m.cell=$2",
+		)
+		.bind(world(w))
+		.bind(cell.compact().to_vec())
+		.fetch_all(&mut *db)
+		.await?;
+		let mut payloads: BTreeMap<_, _> = payloads.into_iter().collect();
+		let mut systems = Vec::with_capacity(keys.len());
 		for k in &keys {
-			systems.push(unpacked(db, *k).await?);
+			systems.push(
+				if let Some(payload) = payloads.remove(&k.address.to_string()) {
+					system_residency::decode_single(payload, *k)?
+				} else {
+					unpacked(db, *k).await?
+				},
+			);
 		}
 		PackedDetails {
 			contract: VERSION.into(),
@@ -405,6 +450,15 @@ async fn put_unpacked(db: &mut PgConnection, tree: &DetailTree) -> Result<()> {
 	Ok(())
 }
 
+async fn remove_unpacked(db: &mut PgConnection, k: SystemKey) -> Result<()> {
+	sqlx::query("DELETE FROM edda_galaxy_v1.system_detail WHERE world=$1 AND address=$2")
+		.bind(world(k.world))
+		.bind(k.address.to_string())
+		.execute(db)
+		.await?;
+	Ok(())
+}
+
 /// Private transaction wrapper: all mutation paths must validate dirty chunks
 /// before commit. Dropping this value leaves `SQLx` to roll back its owned work.
 struct Write<'a> {
@@ -467,6 +521,20 @@ impl<'a> Write<'a> {
 					SystemDetails::from_parts(metadata(&mut self.tx, tree.key).await?, tree)?;
 				codec::system_bytes(&details)?;
 			}
+		}
+		self.finish(true).await
+	}
+	async fn finish(mut self, commit: bool) -> Result<()> {
+		self.guard().await?;
+		if commit {
+			self.tx.commit().await?;
+		} else {
+			self.tx.rollback().await?;
+		}
+		Ok(())
+	}
+	async fn guard(&mut self) -> Result<()> {
+		for (w, c) in &self.dirty {
 			sqlx::query("SELECT edda_galaxy_v1.assert_chunk($1,$2)")
 				.bind(world(*w))
 				.bind(c.compact().to_vec())
@@ -480,16 +548,24 @@ impl<'a> Write<'a> {
 			.execute(&mut *probe)
 			.await?;
 		probe.rollback().await?;
-		self.tx.commit().await?;
 		Ok(())
 	}
 	/// Replacements and all descendant memberships are visible at one commit.
 	/// Iteration bounds stack use even for coincident positions at depth twenty.
-	async fn subdivide(&mut self, w: World, cell: Cell, systems: Vec<DetailTree>) -> Result<()> {
+	async fn subdivide(
+		&mut self,
+		w: World,
+		cell: Cell,
+		systems: Vec<DetailTree>,
+		residencies: &BTreeMap<SystemKey, Residency>,
+		in_place: Option<&DirectoryEntry>,
+	) -> Result<()> {
+		let original_cell = cell;
 		let mut pending = vec![(cell, systems)];
 		while let Some((cell, systems)) = pending.pop() {
 			if systems.is_empty() {
-				self.publish(w, cell, systems, true).await?;
+				self.publish(w, cell, systems, true, &BTreeSet::new())
+					.await?;
 				continue;
 			}
 			let envelope = PackedDetails {
@@ -501,7 +577,42 @@ impl<'a> Write<'a> {
 			if envelope.systems.len() == 1
 				|| (envelope.systems.len() <= SPLIT_SYSTEMS && logical.max(encoded) <= SPLIT_BYTES)
 			{
-				self.publish(w, cell, envelope.systems, true).await?;
+				let packed = envelope
+					.systems
+					.iter()
+					.all(|tree| residencies[&tree.key] == Residency::ChunkPacked);
+				let system_packed = if packed {
+					BTreeSet::new()
+				} else {
+					envelope
+						.systems
+						.iter()
+						.filter_map(|tree| {
+							(residencies[&tree.key] != Residency::Unpacked).then_some(tree.key)
+						})
+						.collect()
+				};
+				if let Some(entry) = in_place.filter(|_| cell == original_cell && !packed) {
+					let tree = envelope
+						.systems
+						.iter()
+						.find(|tree| tree.key == entry.key)
+						.context("incoming system missing from leaf")?;
+					if self
+						.publish_member(
+							cell,
+							tree,
+							entry.position_ly,
+							system_packed.contains(&entry.key),
+							i32::try_from(envelope.systems.len())?,
+						)
+						.await?
+					{
+						continue;
+					}
+				}
+				self.publish(w, cell, envelope.systems, packed, &system_packed)
+					.await?;
 				continue;
 			}
 			ensure!(
@@ -509,17 +620,21 @@ impl<'a> Write<'a> {
 				"unsplittable leaf exceeds targets at maximum depth"
 			);
 			let mut children: BTreeMap<Cell, Vec<DetailTree>> = BTreeMap::new();
+			let positions = positions(
+				&mut self.tx,
+				w,
+				envelope.systems.iter().map(|tree| tree.key),
+			)
+			.await?;
 			for tree in envelope.systems {
-				let (entry, _) = directory(&mut self.tx, tree.key)
-					.await?
-					.context("member without directory")?;
 				children
-					.entry(child_for(cell, entry.position_ly)?)
+					.entry(child_for(cell, positions[&tree.key.address.to_string()])?)
 					.or_default()
 					.push(tree);
 			}
 			// Remove old authority before publishing children, then retain topology.
-			self.publish(w, cell, vec![], true).await?;
+			self.publish(w, cell, vec![], true, &BTreeSet::new())
+				.await?;
 			let (low, high) = cell.bounds_ticks();
 			sqlx::query("INSERT INTO edda_galaxy_v1.chunk VALUES($1,$2,$3,$4,public.cube($5::float8[],$6::float8[]),'internal',0,NULL,0)")
 				.bind(world(w)).bind(cell.compact().to_vec()).bind(cell.readable()).bind(i16::from(cell.depth()))
@@ -529,12 +644,113 @@ impl<'a> Write<'a> {
 		Ok(())
 	}
 
+	// New systems in all-system-packed leaves can use the persisted envelope
+	// sizes to check the exact split boundary without decoding neighbors.
+	async fn append_system_packed(
+		&mut self,
+		cell: Cell,
+		entry: &DirectoryEntry,
+		details: &SystemDetails,
+	) -> Result<bool> {
+		let leaf: Option<(i32, i64)> = sqlx::query_as(
+			"SELECT c.members, sum(p.canonical_bytes)
+			 FROM edda_galaxy_v1.chunk c
+			 JOIN edda_galaxy_v1.membership m USING (world, cell)
+			 LEFT JOIN edda_galaxy_v1.system_packed p ON p.world=m.world AND p.address=m.address
+			 WHERE c.world=$1 AND c.cell=$2 AND c.state='unpacked' AND c.members<$3
+			 GROUP BY c.members HAVING count(*)=c.members AND count(p.address)=c.members",
+		)
+		.bind(world(entry.key.world))
+		.bind(cell.compact().to_vec())
+		.bind(i32::try_from(SPLIT_SYSTEMS)?)
+		.fetch_optional(&mut *self.tx)
+		.await?;
+		let Some((members, stored_bytes)) = leaf else {
+			return Ok(false);
+		};
+		let (_, tree) = details.clone().into_parts();
+		let (payload, bytes) = system_residency::encode_single(&tree)?;
+		let empty_bytes = encoded_bytes(
+			&PackedDetails {
+				contract: VERSION.into(),
+				systems: Vec::new(),
+			},
+			MAX_CHUNK_BYTES,
+		)?;
+		// Each existing envelope contributes a comma and loses its wrapper.
+		// The physical encoding also bounds logical bytes because encoding
+		// extension values adds markers and JSON string escaping.
+		let shared_bytes = i64::from(members) * i64::try_from(empty_bytes - 1)?;
+		let leaf_bytes = stored_bytes + i64::try_from(bytes)? - shared_bytes;
+		if leaf_bytes > i64::try_from(SPLIT_BYTES)? {
+			return Ok(false);
+		}
+		put_metadata(&mut self.tx, details).await?;
+		ensure!(
+			self.insert_member(cell, tree.key, members + 1).await?,
+			"selected leaf disappeared under the root lock"
+		);
+		system_residency::put_envelope(
+			&mut self.tx,
+			tree.key,
+			region(entry.position_ly),
+			payload,
+			bytes,
+		)
+		.await?;
+		Ok(true)
+	}
+
+	async fn insert_member(&mut self, cell: Cell, key: SystemKey, members: i32) -> Result<bool> {
+		let inserted = sqlx::query(
+			"WITH target AS (
+				UPDATE edda_galaxy_v1.chunk SET members=$4
+				WHERE world=$1 AND cell=$2 AND state='unpacked' RETURNING world,cell
+			)
+			INSERT INTO edda_galaxy_v1.membership(world,address,cell)
+			SELECT world,$3,cell FROM target",
+		)
+		.bind(world(key.world))
+		.bind(cell.compact().to_vec())
+		.bind(key.address.to_string())
+		.bind(members)
+		.execute(&mut *self.tx)
+		.await?;
+		if inserted.rows_affected() == 0 {
+			return Ok(false);
+		}
+		self.dirty.insert((key.world, cell));
+		Ok(true)
+	}
+
+	// The caller holds the root and chunk locks and has detached the incoming
+	// membership. Other members keep their authority and physical rows.
+	async fn publish_member(
+		&mut self,
+		cell: Cell,
+		tree: &DetailTree,
+		position: PositionLy,
+		packed: bool,
+		members: i32,
+	) -> Result<bool> {
+		if !self.insert_member(cell, tree.key, members).await? {
+			return Ok(false);
+		}
+		if packed {
+			put_system_packed(&mut self.tx, tree, region(position)).await?;
+		} else {
+			put_unpacked(&mut self.tx, tree).await?;
+		}
+		Ok(true)
+	}
+
 	async fn publish(
 		&mut self,
 		w: World,
 		cell: Cell,
 		mut systems: Vec<DetailTree>,
 		packed: bool,
+		system_packed: &BTreeSet<SystemKey>,
 	) -> Result<()> {
 		self.dirty.insert((w, cell));
 		let old: Vec<String> = sqlx::query_scalar(
@@ -545,11 +761,13 @@ impl<'a> Write<'a> {
 		.fetch_all(&mut *self.tx)
 		.await?;
 		for address in old {
-			sqlx::query("DELETE FROM edda_galaxy_v1.system_detail WHERE world=$1 AND address=$2")
-				.bind(world(w))
-				.bind(address)
-				.execute(&mut *self.tx)
-				.await?;
+			let k = key(world(w), &address)?;
+			remove_unpacked(&mut self.tx, k).await?;
+			// A split deletes parent membership first; packed authorities
+			// follow their stable key to the children within this transaction.
+			if !systems.is_empty() && !system_packed.contains(&k) {
+				remove_system_packed(&mut self.tx, k).await?;
+			}
 		}
 		sqlx::query("DELETE FROM edda_galaxy_v1.membership WHERE world=$1 AND cell=$2")
 			.bind(world(w))
@@ -572,11 +790,21 @@ impl<'a> Write<'a> {
 		envelope.normalize();
 		let members = envelope.systems.iter().map(|t| t.key).collect();
 		envelope.validate(w, &members)?;
-		let payload = codec::packed(&envelope)?;
-		let size = encoded_bytes(&payload, MAX_CHUNK_BYTES)?;
+		let (payload, size) = if packed {
+			let payload = codec::packed(&envelope)?;
+			let size = encoded_bytes(&payload, MAX_CHUNK_BYTES)?;
+			(Some(payload), size)
+		} else {
+			(None, 0)
+		};
 		let (low, high) = cell.bounds_ticks();
 		sqlx::query("INSERT INTO edda_galaxy_v1.chunk VALUES($1,$2,$3,$4,public.cube($5::float8[],$6::float8[]),$7,$8,$9,$10) ON CONFLICT(world,cell) DO UPDATE SET state=excluded.state,members=excluded.members,payload=excluded.payload,canonical_bytes=excluded.canonical_bytes")
-			.bind(world(w)).bind(cell.compact().to_vec()).bind(cell.readable()).bind(i16::from(cell.depth())).bind(low.map(bound_ly).to_vec()).bind(high.map(bound_ly).to_vec()).bind(if packed {"packed"} else {"unpacked"}).bind(i32::try_from(envelope.systems.len())?).bind(packed.then_some(payload)).bind(if packed {i32::try_from(size)?}else{0}).execute(&mut *self.tx).await?;
+			.bind(world(w)).bind(cell.compact().to_vec()).bind(cell.readable()).bind(i16::from(cell.depth())).bind(low.map(bound_ly).to_vec()).bind(high.map(bound_ly).to_vec()).bind(if packed {"packed"} else {"unpacked"}).bind(i32::try_from(envelope.systems.len())?).bind(payload).bind(i32::try_from(size)?).execute(&mut *self.tx).await?;
+		let positions = if system_packed.is_empty() {
+			BTreeMap::new()
+		} else {
+			positions(&mut self.tx, w, system_packed.iter().copied()).await?
+		};
 		for tree in &envelope.systems {
 			sqlx::query("INSERT INTO edda_galaxy_v1.membership VALUES($1,$2,$3)")
 				.bind(world(w))
@@ -584,7 +812,17 @@ impl<'a> Write<'a> {
 				.bind(cell.compact().to_vec())
 				.execute(&mut *self.tx)
 				.await?;
-			if !packed {
+			if packed {
+				continue;
+			}
+			if system_packed.contains(&tree.key) {
+				put_system_packed(
+					&mut self.tx,
+					tree,
+					region(positions[&tree.key.address.to_string()]),
+				)
+				.await?;
+			} else {
 				put_unpacked(&mut self.tx, tree).await?;
 			}
 		}
@@ -714,53 +952,102 @@ async fn ingest_admitted(
 		|| input.is_some_and(|i| retained_legacy || region(i.directory.position_ly) == Some(18));
 	put_directory(&mut write.tx, &entry, &evidence).await?;
 	if selected {
-		let mut cells: BTreeMap<Cell, Vec<DetailTree>> = BTreeMap::new();
-		for cell in old_cell.into_iter().chain([new_cell]) {
-			if let std::collections::btree_map::Entry::Vacant(e) = cells.entry(cell) {
-				e.insert(trees(&mut write.tx, entry.key.world, cell).await?);
-			}
-		}
-		let old = cells.values_mut().find_map(|systems| {
-			systems
-				.iter()
-				.position(|t| t.key == entry.key)
-				.map(|i| systems.remove(i))
-		});
-		let details = match (old, input) {
-			(Some(old), input) => {
-				let prior =
-					SystemDetails::from_parts(metadata(&mut write.tx, entry.key).await?, old)?;
-				if let Some(input) = input {
-					reconcile_details(&prior, &input.details)?
-				} else {
-					prior
-				}
-			}
-			(None, Some(input)) => input.details.clone(),
-			(None, None) => unreachable!("index-only record selected without retained details"),
-		};
-		put_metadata(&mut write.tx, &details).await?;
-		cells
-			.get_mut(&new_cell)
-			.unwrap()
-			.push(details.into_parts().1);
-		// Remove the moving system before publishing either cell; publication order
-		// must not cause a temporary duplicate primary key across old/new roots.
-		sqlx::query("DELETE FROM edda_galaxy_v1.system_detail WHERE world=$1 AND address=$2")
-			.bind(world(entry.key.world))
-			.bind(entry.key.address.to_string())
-			.execute(&mut *write.tx)
-			.await?;
-		sqlx::query("DELETE FROM edda_galaxy_v1.membership WHERE world=$1 AND address=$2")
-			.bind(world(entry.key.world))
-			.bind(entry.key.address.to_string())
-			.execute(&mut *write.tx)
-			.await?;
-		for (cell, systems) in cells {
-			write.subdivide(entry.key.world, cell, systems).await?;
-		}
+		write_details(write, &entry, old_cell, new_cell, input).await?;
 	}
 	Ok(selected)
+}
+
+async fn write_details(
+	write: &mut Write<'_>,
+	entry: &DirectoryEntry,
+	old_cell: Option<Cell>,
+	new_cell: Cell,
+	input: Option<&CanonicalInput>,
+) -> Result<()> {
+	if old_cell.is_none()
+		&& let Some(input) = input
+		&& write
+			.append_system_packed(new_cell, entry, &input.details)
+			.await?
+	{
+		return Ok(());
+	}
+	let mut cells: BTreeMap<Cell, Vec<DetailTree>> = BTreeMap::new();
+	let mut residencies = BTreeMap::new();
+	let mut incoming_residency = Residency::SystemPacked;
+	for cell in old_cell.into_iter().chain([new_cell]) {
+		if let std::collections::btree_map::Entry::Vacant(e) = cells.entry(cell) {
+			let members: Vec<(String, bool, bool)> = sqlx::query_as(
+				"SELECT m.address::text,c.state='packed',p.address IS NOT NULL
+				FROM edda_galaxy_v1.membership m
+				JOIN edda_galaxy_v1.chunk c ON c.world=m.world AND c.cell=m.cell
+				LEFT JOIN edda_galaxy_v1.system_packed p ON p.world=m.world AND p.address=m.address
+				WHERE m.world=$1 AND m.cell=$2",
+			)
+			.bind(world(entry.key.world))
+			.bind(cell.compact().to_vec())
+			.fetch_all(&mut *write.tx)
+			.await?;
+			for (address, chunk_packed, system_packed) in members {
+				let residency = if chunk_packed {
+					if cell == new_cell {
+						incoming_residency = Residency::ChunkPacked;
+					}
+					Residency::ChunkPacked
+				} else if system_packed {
+					Residency::SystemPacked
+				} else {
+					Residency::Unpacked
+				};
+				residencies.insert(key(world(entry.key.world), &address)?, residency);
+			}
+			e.insert(trees(&mut write.tx, entry.key.world, cell).await?);
+		}
+	}
+	let old = cells.values_mut().find_map(|systems| {
+		systems
+			.iter()
+			.position(|t| t.key == entry.key)
+			.map(|i| systems.remove(i))
+	});
+	let details = match (old, input) {
+		(Some(old), input) => {
+			let prior = SystemDetails::from_parts(metadata(&mut write.tx, entry.key).await?, old)?;
+			if let Some(input) = input {
+				reconcile_details(&prior, &input.details)?
+			} else {
+				prior
+			}
+		}
+		(None, Some(input)) => input.details.clone(),
+		(None, None) => unreachable!("index-only record selected without retained details"),
+	};
+	put_metadata(&mut write.tx, &details).await?;
+	cells
+		.get_mut(&new_cell)
+		.unwrap()
+		.push(details.into_parts().1);
+	// Remove the moving system before publishing either cell; publication order
+	// must not cause a temporary duplicate primary key across old/new roots.
+	remove_unpacked(&mut write.tx, entry.key).await?;
+	residencies.entry(entry.key).or_insert(incoming_residency);
+	sqlx::query("DELETE FROM edda_galaxy_v1.membership WHERE world=$1 AND address=$2")
+		.bind(world(entry.key.world))
+		.bind(entry.key.address.to_string())
+		.execute(&mut *write.tx)
+		.await?;
+	for (cell, systems) in cells {
+		write
+			.subdivide(
+				entry.key.world,
+				cell,
+				systems,
+				&residencies,
+				(cell == new_cell).then_some(entry),
+			)
+			.await?;
+	}
+	Ok(())
 }
 
 fn root_cell(cell: Cell) -> Result<Cell> {
@@ -1023,18 +1310,27 @@ pub async fn set_packed(db: &mut PgConnection, w: World, cell: Cell, packed: boo
 	write.lock_chunks(w, [cell]).await?;
 	let trees = trees(&mut write.tx, w, cell).await?;
 	ensure!(!trees.is_empty(), "chunk not found");
-	write.publish(w, cell, trees, packed).await?;
+	write
+		.publish(w, cell, trees, packed, &BTreeSet::new())
+		.await?;
 	write.commit().await
 }
 pub(super) async fn details(db: &mut PgConnection, k: SystemKey) -> Result<Option<SystemDetails>> {
 	let Some(cell) = membership(db, k).await? else {
 		return Ok(None);
 	};
-	let tree = trees(db, k.world, cell)
+	let tree = match system_residency::chunk_state(db, k.world, cell)
 		.await?
-		.into_iter()
-		.find(|t| t.key == k)
-		.context("membership without details")?;
+		.as_str()
+	{
+		"packed" => trees(db, k.world, cell)
+			.await?
+			.into_iter()
+			.find(|t| t.key == k)
+			.context("membership without details")?,
+		"unpacked" => member_tree(db, k).await?,
+		_ => anyhow::bail!("membership outside a detail leaf"),
+	};
 	Ok(Some(SystemDetails::from_parts(
 		metadata(db, k).await?,
 		tree,

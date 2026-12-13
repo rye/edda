@@ -191,7 +191,7 @@ async fn owned(
 			sqlx::raw_sql("SET log_min_messages='panic'; SET log_min_error_statement='panic'; SET log_error_verbosity='terse'").execute(&mut db).await?;
 			audit_tiered(&mut db).await?;
 			let version:i32=sqlx::query_scalar("SELECT max(version) FROM edda_galaxy_v1.migration").fetch_one(&mut db).await?;
-			ensure!(version==41,"retained conversion requires audited schema41");
+			ensure!(version==TIERED_SCHEMA_VERSION,"retained conversion requires the current audited tiered schema");
 			allocation(&mut db,ledger).await?;
 			let acquired:bool=sqlx::query_scalar("SELECT pg_try_advisory_lock($1)").bind(OLD_LOCK).fetch_one(&mut db).await?;
 			ensure!(acquired,"old retained writer is active");

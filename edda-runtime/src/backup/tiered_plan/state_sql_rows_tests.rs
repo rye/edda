@@ -42,7 +42,7 @@ async fn setup(pg: &IsolatedPostgres) -> TestResult<(IsolatedDatabase, PgConnect
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	quiet(&mut db).await?;
-	tiered::migrate_tiered(&mut db).await?;
+	tiered::migrate_tiered_through(&mut db, tiered::SNAPSHOT_TIERED_SCHEMA_VERSION).await?;
 	assert_bounds(&mut db).await?;
 	Ok((database, db))
 }

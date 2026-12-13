@@ -44,7 +44,8 @@ pub(crate) async fn load(
 		return Ok(unknown(legacy));
 	}
 	let registered: bool =
-		sqlx::query_scalar("SELECT coalesce(max(version) IN (40,41),false) AND coalesce(bool_or(version=40),false) FROM edda_galaxy_v1.migration")
+		sqlx::query_scalar("SELECT coalesce(max(version) IN (40,41,$1),false) AND coalesce(bool_or(version=40),false) FROM edda_galaxy_v1.migration")
+			.bind(TIERED_SCHEMA_VERSION)
 			.fetch_one(&mut **tx)
 			.await?;
 	if !registered {

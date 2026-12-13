@@ -190,6 +190,9 @@ async fn binding_body(pg: &IsolatedPostgres) -> Result<()> {
 		.bind(i32::from(first.ordinal))
 		.execute(&mut db)
 		.await?;
+	// A shared-envelope fixture lets us remove membership in isolation.
+	let original_cell = storage::membership(&mut db, key(1)).await?.unwrap();
+	set_packed(&mut db, World::Live, original_cell, true).await?;
 	// Removing only fixture membership exercises the compiled presence gate.
 	let cell: Vec<u8> = sqlx::query_scalar(
 		"DELETE FROM edda_galaxy_v1.membership WHERE address='1' RETURNING cell",

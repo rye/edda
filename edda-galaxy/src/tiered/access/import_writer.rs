@@ -20,6 +20,7 @@ const WRITE_TABLES: &[&str] = &[
 	"edda_galaxy_v1.chunk",
 	"edda_galaxy_v1.membership",
 	"edda_galaxy_v1.system_detail",
+	"edda_galaxy_v1.system_packed",
 	"edda_galaxy_v1.body_detail",
 	"edda_galaxy_v1.station_detail",
 	"edda_market.control",

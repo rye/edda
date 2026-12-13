@@ -75,7 +75,7 @@ async fn direct_timeout_audit_low_resource_metadata_diagnosis() -> anyhow::Resul
 		let proof=async {
 			let database=pg.create_database().await?;let mut db=database.connect().await?;
 			sqlx::raw_sql("SET log_min_messages='panic';SET log_min_error_statement='panic';SET log_error_verbosity='terse'").execute(&mut db).await?;
-			edda_galaxy::tiered::migrate_tiered(&mut db).await?;
+			edda_galaxy::tiered::migrate_tiered_through(&mut db,edda_galaxy::tiered::SNAPSHOT_TIERED_SCHEMA_VERSION).await?;
 			let (rows,bytes):(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy.migration)+(SELECT count(*) FROM edda_galaxy_v1.migration)+(SELECT count(*) FROM edda_market.control),(SELECT sum(octet_length(shape::text)) FROM edda_galaxy_v1.migration)::int8").fetch_one(&mut db).await?;anyhow::ensure!(rows<=64&&bytes<=2_097_152,"owned generated metadata bound");
 			sqlx::raw_sql("SET work_mem='64kB';SET temp_file_limit=0;SET hash_mem_multiplier=1;SET max_parallel_workers_per_gather=0;SET jit=off;SET statement_timeout='5s';SET lock_timeout='500ms'").execute(&mut db).await?;
 			let mut tx=begin(&mut db).await?;

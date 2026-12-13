@@ -289,7 +289,7 @@ async fn fresh_metadata_fits_frozen_read_limits_and_settings() -> anyhow::Result
 			let database = pg.create_database().await?;
 			let mut db = database.connect().await?;
 			sqlx::raw_sql("SET log_min_messages='panic';SET log_min_error_statement='panic';SET log_error_verbosity='terse';SET work_mem='1MB';SET temp_file_limit='8MB';SET hash_mem_multiplier=1;SET max_parallel_workers_per_gather=0;SET jit=off").execute(&mut db).await?;
-			edda_galaxy::tiered::migrate_tiered(&mut db).await?;
+			edda_galaxy::tiered::migrate_tiered_through(&mut db,edda_galaxy::tiered::SNAPSHOT_TIERED_SCHEMA_VERSION).await?;
 			let mut tx = db.begin().await?;
 			sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ,READ ONLY;SET LOCAL search_path=pg_catalog,public;SET LOCAL row_security=off;SET LOCAL statement_timeout='5s';SET LOCAL lock_timeout='500ms'").execute(&mut *tx).await?;
 			super::super::state_catalog::inspect_catalog_and_privileges(&mut tx).await.map_err(anyhow::Error::msg)?;

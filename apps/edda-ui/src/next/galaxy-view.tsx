@@ -1,14 +1,13 @@
-import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
-	boxZoom, cellAt, colorScale, colorStorageKey, defaultColors, fullView, geometry, indexGrid,
-	keyboardView, ramp, readColors, zoomAt, type ColorSettings, type Point, type Scale,
+	cellAt, colorScale, colorStorageKey, defaultColors, indexGrid, rampStops, readColors, type ColorSettings, type Scale,
 } from "./density-map";
 import { number, type CoverageData, type CoverageFeed, type DensityGrid, type Landmark, type Snapshot } from "./feeds";
 import { FeedStatus, Metrics } from "./shared";
+import { useDensityView } from "./use-density-view";
 
 const noLandmarks: Landmark[] = [];
 type ColorProps = { colors: ColorSettings; setColors: (settings: ColorSettings) => void };
-type Box = { start: Point; end: Point };
 
 function Density({ data, colors, setColors }: { data?: CoverageData } & ColorProps) {
 	const [layout, setLayout] = useState<"detail" | "galaxy">("detail");
@@ -34,23 +33,19 @@ function Density({ data, colors, setColors }: { data?: CoverageData } & ColorPro
 
 function DensityMap({ map, landmarks, populated, colors, setColors }:
 	{ map: DensityGrid; landmarks: Landmark[]; populated: boolean } & ColorProps) {
-	const canvas = useRef<HTMLCanvasElement>(null);
-	const [size, setSize] = useState(560);
-	const [view, setView] = useState(fullView);
-	const [hover, setHover] = useState<Point>();
-	const [box, setBox] = useState<Box>();
-	const boxStart = useRef<Point>(null);
-	const pointers = useRef(new Map<number, Point>());
+	const { canvas, g, ratio, hover, focused, box, reset, handlers } = useDensityView(map);
+	const { size } = g;
 	const help = useId();
-	const g = useMemo(() => geometry(map, size, view), [map, size, view]);
 	const { rows, peak } = useMemo(() => indexGrid(map, populated), [map, populated]);
 	const scale = useMemo(() => colorScale(colors, peak), [colors, peak]);
 	const marks = useMemo(() => landmarks.flatMap(mark => {
 		const x = (Number(mark.x) - Number(map.origin_x)) / Number(map.cell_ly);
 		const z = (Number(mark.z) - Number(map.origin_z)) / Number(map.cell_ly);
-		return x >= 0 && x < Number(map.width) && z >= 0 && z < Number(map.height) ? [{ name: mark.name, x, z }] : [];
+		return x >= 0 && x < Number(map.width) && z >= 0 && z < Number(map.height) ?
+			[{ name: mark.name, x: Number(mark.x), z: Number(mark.z) }] : [];
 	}), [landmarks, map]);
-	const hit = hover && cellAt(map, g, rows, hover);
+	const hit = hover ? cellAt(map, g, rows, hover) :
+		focused ? cellAt(map, g, rows, { x: size / 2, y: size / 2 }, false) : undefined;
 	const visible = useMemo(() => {
 		const bounds = g.range({ x: 0, y: 0 }, { x: size, y: size });
 		const cells = [];
@@ -60,48 +55,19 @@ function DensityMap({ map, landmarks, populated, colors, setColors }:
 			const row = rows.get(y);
 			if (!row) continue;
 			for (let x = bounds.left; x < bounds.right; x++) {
-				const cell = row.get(x);
-				if (!cell) continue;
-				const count = BigInt(cell[populated ? 3 : 2]);
-				if (!count) continue;
+				const entry = row.get(x);
+				if (!entry || entry.count <= 0n) continue;
+				const { count } = entry;
 				total += count;
 				if (count > peak) peak = count;
 				cells.push({ x, y, count: Number(count) });
 			}
 		}
 		return { cells, total, peak };
-	}, [g, size, rows, populated]);
+	}, [g, size, rows]);
 
 	useEffect(() => {
 		const element = canvas.current!;
-		const observer = new window.ResizeObserver(([entry]) => {
-			if (entry.contentRect.width > 0) setSize(entry.contentRect.width);
-		});
-		observer.observe(element);
-		return () => observer.disconnect();
-	}, []);
-
-	useEffect(() => {
-		const center = { x: size / 2, y: size / 2 };
-		setView(current => current.zoom > g.maxZoom ? zoomAt(current, size, g.maxZoom, center, 1) : current);
-	}, [size, g.maxZoom]);
-
-	useEffect(() => {
-		const element = canvas.current!;
-		const wheel = (event: WheelEvent) => {
-			event.preventDefault();
-			const point = pointerPosition(element, size, event);
-			const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? size : 1);
-			setView(current => zoomAt(current, size, g.maxZoom, point, Math.exp(-delta * .002)));
-			setHover(point);
-		};
-		element.addEventListener("wheel", wheel, { passive: false });
-		return () => element.removeEventListener("wheel", wheel);
-	}, [size, g.maxZoom]);
-
-	useEffect(() => {
-		const element = canvas.current!;
-		const ratio = window.devicePixelRatio || 1;
 		const pixels = Math.round(size * ratio);
 		if (element.width !== pixels || element.height !== pixels) element.width = element.height = pixels;
 		const ctx = element.getContext("2d");
@@ -125,8 +91,7 @@ function DensityMap({ map, landmarks, populated, colors, setColors }:
 		ctx.fillStyle = tokens.color;
 		ctx.strokeStyle = tokens.getPropertyValue("--background").trim();
 		for (const mark of marks) {
-			const x = g.left + mark.x * g.step;
-			const y = g.top + (g.height - mark.z) * g.step;
+			const { x, y } = g.toPixel(mark);
 			if (x < 0 || y < 0 || x > size || y > size) continue;
 			const labelX = Math.max(2, Math.min(x + 6, size - ctx.measureText(mark.name).width - 4));
 			const labelY = y < 18 ? y + 15 : y - 5;
@@ -134,20 +99,7 @@ function DensityMap({ map, landmarks, populated, colors, setColors }:
 			ctx.strokeText(mark.name, labelX, labelY);
 			ctx.fillText(mark.name, labelX, labelY);
 		}
-	}, [size, visible, g, marks, scale]);
-
-	const position = (event: PointerEvent<HTMLCanvasElement>) => pointerPosition(event.currentTarget, size, event);
-	const reset = () => { setView(fullView); setHover(undefined); };
-	const finish = (event: PointerEvent<HTMLCanvasElement>, canceled = false) => {
-		if (!pointers.current.delete(event.pointerId)) return;
-		if (boxStart.current && !canceled) {
-			const start = boxStart.current;
-			const end = position(event);
-			setView(current => boxZoom(map, size, current, start, end));
-		}
-		boxStart.current = null;
-		setBox(undefined);
-	};
+	}, [canvas, size, visible, g, marks, scale, ratio]);
 
 	return <>
 		<div className="controls">
@@ -173,61 +125,27 @@ function DensityMap({ map, landmarks, populated, colors, setColors }:
 		</form>
 		<div className="density-colorbar">
 			<p className="readout">Systems per cell</p>
-			<div aria-hidden="true" className="density-ramp" style={{ background: `linear-gradient(to right in hsl, ${ramp(0)}, ${ramp(1)})` }} />
+			<div aria-hidden="true" className="density-ramp" style={{ background: `linear-gradient(to right, ${rampStops.join(", ")})` }} />
 			<div className="density-ticks">{scale.ticks.map((tick, index) => <span key={tick}
 				style={{ left: `${100 * scale.position(tick)}%`, transform: index === 0 ? undefined :
 					index === scale.ticks.length - 1 ? "translateX(-100%)" : "translateX(-50%)" }}>{number(tick)}</span>)}</div>
 		</div>
 		<div className="map-frame">
-			<canvas ref={canvas} tabIndex={0} aria-describedby={help}
+			<canvas ref={canvas} tabIndex={0} role="application" aria-roledescription="map" aria-describedby={help}
 				aria-label={`${populated ? "Populated" : "All"} systems per cell. X increases to the right and Z increases upward.`}
-				onKeyDown={event => {
-					const next = keyboardView(view, size, g.maxZoom, event.key);
-					if (!next) return;
-					event.preventDefault();
-					setHover(undefined);
-					setView(current => keyboardView(current, size, g.maxZoom, event.key) ?? current);
-				}}
-				onPointerDown={event => {
-					if (event.button !== 0 || pointers.current.size >= 2) return;
-					event.currentTarget.focus({ preventScroll: true });
-					event.currentTarget.setPointerCapture(event.pointerId);
-					const point = position(event);
-					pointers.current.set(event.pointerId, point);
-					setHover(undefined);
-					boxStart.current = pointers.current.size === 1 && event.shiftKey ? point : null;
-					setBox(boxStart.current ? { start: point, end: point } : undefined);
-				}}
-				onPointerMove={event => {
-					const point = position(event);
-					const previous = pointers.current.get(event.pointerId);
-					if (!previous) { if (!pointers.current.size) setHover(point); return; }
-					pointers.current.set(event.pointerId, point);
-					if (boxStart.current) { setBox({ start: boxStart.current, end: point }); return; }
-					const other = [...pointers.current].find(([id]) => id !== event.pointerId)?.[1];
-					if (other) {
-						const oldDistance = Math.hypot(previous.x - other.x, previous.y - other.y);
-						const newDistance = Math.hypot(point.x - other.x, point.y - other.y);
-						setView(current => zoomAt(current, size, g.maxZoom, midpoint(previous, other),
-							oldDistance > 0 ? newDistance / oldDistance : 1, midpoint(point, other)));
-					} else {
-						setView(current => ({ ...current, x: current.x + point.x - previous.x, y: current.y + point.y - previous.y }));
-					}
-				}}
-				onPointerUp={event => finish(event)}
-				onPointerCancel={event => finish(event, true)}
-				onLostPointerCapture={event => finish(event, true)}
-				onPointerLeave={() => setHover(undefined)} />
+				{...handlers} />
 			{box && <div className="density-selection" aria-hidden="true" style={{
 				left: Math.min(box.start.x, box.end.x), top: Math.min(box.start.y, box.end.y),
 				width: Math.abs(box.start.x - box.end.x), height: Math.abs(box.start.y - box.end.y),
 			}} />}
 		</div>
-		<p id={help} className="readout">Scroll or pinch to zoom. Drag to pan. Shift-drag to zoom to a box. Keys +, −, arrows and 0.</p>
-		<p className="readout density-cell">{hit
-			? `X ${number(hit.minX)} to ${number(hit.maxX)} ly · Z ${number(hit.minZ)} to ${number(hit.maxZ)} ly · ${number(hit.systems)} systems · ${number(hit.populated)} populated`
-			: "Point to a cell for counts."}</p>
-		<p className="readout">{view.zoom.toFixed(2)}× · {visible.total.toLocaleString()} {populated ? "populated systems" : "systems"} in view · peak {visible.peak.toLocaleString()} per {number(map.cell_ly)} ly cell</p>
+		<p id={help} className="readout">Scroll or pinch to zoom. Drag to pan. Shift-drag to zoom to a box. Keys +, −, arrows and 0. Escape cancels box selection.</p>
+		<div aria-live="polite" aria-atomic="true">
+			<p className="readout density-cell">{hit
+				? `X ${number(hit.minX)} to ${number(hit.maxX)} ly · Z ${number(hit.minZ)} to ${number(hit.maxZ)} ly · ${number(hit.systems)} systems · ${number(hit.populated)} populated`
+				: "Point to a cell or focus the map for counts."}</p>
+			<p className="readout density-stats">{g.view.zoom.toFixed(2)}× · {visible.total.toLocaleString()} {populated ? "populated systems" : "systems"} in view · peak {visible.peak.toLocaleString()} per {number(map.cell_ly)} ly cell</p>
+		</div>
 		{marks.length > 0 && <p className="caption" title={marks.map(mark => mark.name).join(", ")}>
 			Landmarks · {marks.map(mark => mark.name).join(", ")}
 		</p>}
@@ -236,15 +154,6 @@ function DensityMap({ map, landmarks, populated, colors, setColors }:
 
 function clearClipValidity(form: HTMLFormElement | null) {
 	(form?.elements.namedItem("high") as HTMLInputElement | null)?.setCustomValidity("");
-}
-
-function pointerPosition(element: HTMLCanvasElement, size: number, event: { clientX: number; clientY: number }): Point {
-	const rect = element.getBoundingClientRect();
-	return { x: (event.clientX - rect.left) * size / (rect.width || size), y: (event.clientY - rect.top) * size / (rect.height || size) };
-}
-
-function midpoint(a: Point, b: Point): Point {
-	return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 }
 
 function SnapshotCard({ kind, snapshot, colors, setColors }: { kind: "import" | "store"; snapshot?: Snapshot } & ColorProps) {

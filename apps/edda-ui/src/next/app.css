@@ -5,6 +5,7 @@
 	--background: #0c1622;
 	background: var(--background);
 	--panel: #142233;
+	--map-selection-fill: rgb(227 237 244 / 15%);
 	--line: #30475a;
 	--muted: #a9bac9;
 	--accent: #5fddc7;
@@ -145,7 +146,7 @@ input[type=search] {
 	position: absolute;
 	pointer-events: none;
 	border: 1px solid currentColor;
-	background: rgb(227 237 244 / 15%);
+	background: var(--map-selection-fill);
 }
 .density-clips input {
 	width: 6.5rem;

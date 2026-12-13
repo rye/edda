@@ -98,17 +98,18 @@ pub fn initialize(root: &Path) -> Result<()> {
 pub struct Record {
 	payload: Vec<u8>,
 	checksum: [u8; 32],
-	captured_at: i64,
+	pub captured_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl Record {
 	pub fn encode(value: &Value, received_at: SystemTime) -> Result<Self> {
+		received_at.duration_since(UNIX_EPOCH)?;
 		let mut payload = serde_json::to_vec(value)?;
 		payload.push(b'\n');
 		Ok(Self {
 			checksum: Sha256::digest(&payload).into(),
 			payload,
-			captured_at: i64::try_from(received_at.duration_since(UNIX_EPOCH)?.as_secs())?,
+			captured_at: received_at.into(),
 		})
 	}
 
@@ -140,6 +141,23 @@ impl Queue {
 			reserve,
 			_lock: guard,
 		})
+	}
+
+	pub fn last_capture_before(
+		&self,
+		at: chrono::DateTime<chrono::Utc>,
+	) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+		let timestamp: Option<i64> = self
+			.db
+			.query_row(
+				"SELECT captured_at FROM messages WHERE captured_at <= ?1 ORDER BY sequence DESC LIMIT 1",
+				[at.timestamp()],
+				|row| row.get(0),
+			)
+			.optional()?;
+		Ok(timestamp
+			.and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+			.filter(|time| *time < at))
 	}
 	#[cfg(test)]
 	pub fn set_busy_handler(&self, handler: fn(i32) -> bool) -> Result<()> {
@@ -188,7 +206,7 @@ impl Queue {
 					sequence,
 					record.payload,
 					record.checksum.as_slice(),
-					record.captured_at
+					record.captured_at.timestamp()
 				])?;
 			}
 		}

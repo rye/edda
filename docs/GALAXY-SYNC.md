@@ -1,9 +1,8 @@
 # Galaxy sync CLI
 
 `edda-galaxy-sync` separates always-on EDDN capture from PostgreSQL projection,
-streaming Spansh imports, and optional one-time archive catch-up. The operator
-owns process launches, migrations, credentials and restart decisions. No command
-starts the API. Use a dedicated writer connection URL via `DATABASE_URL`.
+streaming Spansh imports, archive gap fill, and manual catch-up. Use a dedicated
+writer connection URL via `DATABASE_URL`. No command starts the API.
 
 The projection scope is immutable for a given root. Choose an inclusive
 axis-aligned box, at most ±500 Ly on each axis around a confirmed position, or
@@ -541,6 +540,53 @@ status 143. Archive catch-up exits with status 130 when a signal leaves an
 archive pending. A completed list publishes its final state before exiting
 with status 0. Capture remains independent.
 
+## Fill capture gaps from finalized archives
+
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" fill-gaps --max-days 7
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" status
+```
+
+Run `fill-gaps` in the capture root that contains `capture-events.jsonl`.
+Use a configured projection scope and storage budget. Schedule `fill-gaps`
+as a separate job. `maintain` and `run-maintain.sh` do not call it.
+
+An interruption stays open until the next durable `capture_receipt`. After
+an unclean exit, the next start uses the latest durable spool timestamp or
+prior receipt. The planner adds a three-minute margin at both ends before
+rounding to UTC days. A day's archives become eligible two hours after that
+day ends. `status` reports the intervals, filled days, and pending day/family
+work. Both commands skip malformed complete event lines and report their
+count. Provide the database URL to read receipts shared by roots with the
+same projection scope.
+
+The command probes unreceipted families from the oldest eligible day forward
+and counts only days with importable archives toward `--max-days` (1 to 31).
+Use `--from` to narrow the dates probed. Journal files import before Commodity
+files. A missing `Journal.CarrierJump`, `Journal.Docked`, `Journal.FSDJump`, or
+`Journal.Location` archive holds back Commodity imports for that day. Other
+missing Journal families stay pending while Commodity imports can proceed.
+
+Each processed day/family file has a PostgreSQL receipt keyed by scope. Later
+runs skip its metadata check and ignore republications with a new ETag. The
+download is deleted after the receipt commits. The gap cache retains at most
+one interrupted download for reuse. The projector preserves the newest
+observation timestamp. `duplicate_messages` includes both live copies and
+copies already committed by a partial archive run. The fill report counts
+deferred Commodity observations by day. Those files receive receipts after
+processing, so they require an explicit replay after system locations become
+available.
+
+### Upgrade notes
+
+Update every binary that uses the projection database before any binary runs
+`migrate` to install migration 0048. An older binary rejects 0048 with
+`unknown galaxy migration`. `run-import.sh` runs migrations on every start.
+
+The updated listener records durable receipt events. Gap planning starts at
+the first `capture_receipt` and ignores earlier events in legacy logs. A log
+with no receipt history yields an empty gap plan.
+
 ## One-time finalized archive catch-up
 
 ```sh
@@ -559,8 +605,8 @@ families enter the same scoped `ingest_eddn` path as live data. Capture must
 already own the capture lock. The explicit finite catch-up range/list is pinned
 in a ledger, imports/downloads are receipted, and an identical rerun is a no-op.
 Explicit additions within the same pinned range are allowed to close a later
-finalized day; previous artifacts must remain in the list. No archive polling,
-years-long replay, or automatic archive replay occurs.
+finalized day; previous artifacts must remain in the list. `fill-gaps` can run
+independently of this pin and without a listener running.
 
 Current-day files are mutable raw JSONL, so finalized bzip2 archives are preferred.
 They cannot fill the partial-day gap to a listener started today until that day

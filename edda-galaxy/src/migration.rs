@@ -15,6 +15,11 @@ const ADDITIVE_TABLES: &[(i32, &str, &str)] = &[
 		include_str!("../../migrations/0047_galaxy_shard_import.sql"),
 		"shard import",
 	),
+	(
+		48,
+		include_str!("../../migrations/0048_galaxy_archive_receipt.sql"),
+		"archive receipts",
+	),
 ];
 
 /// # Errors

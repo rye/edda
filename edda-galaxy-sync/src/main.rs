@@ -4,6 +4,7 @@ mod chunks;
 mod coverage;
 mod db_retry;
 mod download;
+mod gaps;
 mod listener;
 mod parser;
 #[cfg(test)]
@@ -275,6 +276,18 @@ enum Command {
 		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
 	},
+	/// Fill a bounded batch of recorded capture gaps from finalized daily archives.
+	FillGaps {
+		#[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u8).range(1..=31))]
+		max_days: u8,
+		/// Earliest UTC archive day to consider in this run.
+		#[arg(long)]
+		from: Option<chrono::NaiveDate>,
+		#[arg(long, default_value_t = 10_737_418_240)]
+		reserve_bytes: u64,
+		#[arg(long, default_value_t = 16_777_216)]
+		max_record_bytes: usize,
+	},
 	Cleanup {
 		/// Minimum queue file age; cleanup never deletes newer acknowledged records.
 		#[arg(long, default_value_t = 86400)]
@@ -387,16 +400,35 @@ fn event_at(
 	detail: &str,
 	at: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
-	use std::io::Write;
+	write_capture_event(root, kind, detail, at, None)
+}
+
+fn write_capture_event(
+	root: &Path,
+	kind: &str,
+	detail: &str,
+	at: chrono::DateTime<chrono::Utc>,
+	last_durable_at: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<()> {
+	use std::io::{Read, Seek, SeekFrom, Write};
 	let mut f = fs::OpenOptions::new()
 		.create(true)
+		.read(true)
 		.append(true)
 		.open(root.join("capture-events.jsonl"))?;
 	// Append the complete JSON line in one write.
-	let line = format!(
-		"{}\n",
-		json!({"at":at,"kind":kind,"detail":detail,"coverage":"EDDN PUB/SUB has no replay or sequence guarantee; loss may be unmeasurable"})
-	);
+	let mut event = json!({"at":at,"kind":kind,"detail":detail,"coverage":"EDDN PUB/SUB has no replay or sequence guarantee; loss may be unmeasurable"});
+	if let Some(last_durable_at) = last_durable_at {
+		event["last_durable_at"] = json!(last_durable_at);
+	}
+	let mut last = *b"\n";
+	if f.metadata()?.len() > 0 {
+		f.seek(SeekFrom::End(-1))?;
+		f.read_exact(&mut last)?;
+	}
+	// Preserve the next event if a process died partway through an append.
+	let prefix = if last == *b"\n" { "" } else { "\n" };
+	let line = format!("{prefix}{event}\n");
 	f.write_all(line.as_bytes())?;
 	f.sync_all()?;
 	eprintln!("{kind}: {detail}");
@@ -565,10 +597,11 @@ async fn import(
 		a,
 		bound,
 		guard,
-		bootstrap_month,
+		ImportMode::Local { bootstrap_month },
 		import_signals()?,
 	)
 	.await
+	.map(|(interrupted, _)| interrupted)
 }
 
 #[cfg(unix)]
@@ -596,28 +629,28 @@ async fn import_with_shutdown(
 	a: &Artifact,
 	bound: usize,
 	guard: &ResourceGuard,
-	bootstrap_month: bool,
+	mode: ImportMode<'_>,
 	shutdown: impl Future<Output = std::io::Result<()>>,
-) -> Result<bool> {
+) -> Result<(bool, ArchiveImport)> {
 	let stop = Arc::new(AtomicBool::new(false));
 	// Boxed so callers' futures stay small (clippy::large_futures).
-	let work = Box::pin(import_artifact(
+	let work = Box::pin(import_verified(
 		root,
 		url,
 		a,
 		bound,
 		guard,
-		bootstrap_month,
+		mode,
 		Arc::clone(&stop),
 	));
 	finish_import(work, &stop, shutdown).await
 }
 
-async fn finish_import(
-	work: impl Future<Output = Result<()>>,
+async fn finish_import<T>(
+	work: impl Future<Output = Result<T>>,
 	stop: &AtomicBool,
 	shutdown: impl Future<Output = std::io::Result<()>>,
-) -> Result<bool> {
+) -> Result<(bool, T)> {
 	const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 	tokio::pin!(work);
 	tokio::select! {
@@ -627,30 +660,50 @@ async fn finish_import(
 			stop.store(true, Ordering::Relaxed);
 			eprintln!("Import shutdown requested; publishing committed progress");
 			if let Ok(result) = tokio::time::timeout(SHUTDOWN_DEADLINE, work).await {
-				result.map(|()| true)
+				result.map(|outcome| (true, outcome))
 			} else {
 				eprintln!("Import shutdown timed out after 30 seconds; resume from the last published checkpoint");
 				// Dropping the runtime would wait for the blocking importer.
 				std::process::exit(124);
 			}
 		}
-		result = &mut work => result.map(|()| false),
+		result = &mut work => result.map(|outcome| (false, outcome)),
 	}
 }
 
+enum ImportMode<'a> {
+	Local { bootstrap_month: bool },
+	Gap { artifact_root: &'a Path },
+}
+
+#[derive(Default)]
+struct ArchiveImport {
+	duplicates: u64,
+	deferred: u64,
+}
+
+// Gap imports rely on the database receipt and replay at most the unreceipted
+// daily file. A checkpoint in a sync root is not evidence about another database.
 #[expect(
 	clippy::too_many_lines,
 	reason = "the same import lock spans parser checkpoints and coverage publication"
 )]
-async fn import_artifact(
+async fn import_verified(
 	root: &Path,
 	url: Option<&str>,
 	a: &Artifact,
 	bound: usize,
 	guard: &ResourceGuard,
-	bootstrap_month: bool,
+	mode: ImportMode<'_>,
 	stop: Arc<AtomicBool>,
-) -> Result<()> {
+) -> Result<ArchiveImport> {
+	let local_checkpoint = matches!(mode, ImportMode::Local { .. });
+	let bootstrap_month = matches!(
+		mode,
+		ImportMode::Local {
+			bootstrap_month: true
+		}
+	);
 	let limit = StorageLimit::load(root)?;
 	guard.check(&limit)?;
 	a.validate(true)?;
@@ -663,7 +716,11 @@ async fn import_artifact(
 	);
 	let _guard = lock(root, "import.lock")?;
 	let scope = scope::Scope::load(root).context("configure-scope required before import")?;
-	let artifact_root = root.to_path_buf();
+	let artifact_root = match mode {
+		ImportMode::Local { .. } => root,
+		ImportMode::Gap { artifact_root } => artifact_root,
+	}
+	.to_path_buf();
 	let candidate = a.clone();
 	let hash_stop = Arc::clone(&stop);
 	let artifact = tokio::task::spawn_blocking(move || {
@@ -677,7 +734,14 @@ async fn import_artifact(
 	let progress_path = root
 		.join("imports")
 		.join(format!("{}-{scope_hash}.json", a.id()));
-	let mut progress = Progress::load(&progress_path, &scope_hash)?;
+	let mut progress = if local_checkpoint {
+		Progress::load(&progress_path, &scope_hash)?
+	} else {
+		Progress {
+			scope_hash: scope_hash.clone(),
+			..Progress::default()
+		}
+	};
 	if progress.complete {
 		if a.kind == "archive" && archive_commodity(a)? && progress.deferred > 0 {
 			// Journals may now locate systems that were unknown on an earlier pass.
@@ -689,7 +753,7 @@ async fn import_artifact(
 			if a.kind != "archive" {
 				spansh_chain::record(root, a, &progress, bootstrap_month)?;
 			}
-			return Ok(());
+			return Ok(ArchiveImport::default());
 		}
 	}
 	budget::ensure_import(root, a)?;
@@ -731,7 +795,7 @@ async fn import_artifact(
 		let (writer, parser) = write_timing::share(observer);
 		(writer, Some((parser, pool)))
 	};
-	let work = move || -> Result<()> {
+	let work = move || -> Result<ArchiveImport> {
 		if let Some((observer, prefetch)) = spansh_setup {
 			return spansh::Import {
 				timing: spansh::Timing::default(),
@@ -753,7 +817,8 @@ async fn import_artifact(
 				&mut budget,
 				&mut reporting,
 				observer,
-			);
+			)
+			.map(|()| ArchiveImport::default());
 		}
 		let input_bytes = Cell::new(0);
 		let mut artifact_reader = artifact.reader()?;
@@ -768,13 +833,16 @@ async fn import_artifact(
 		let mut durable = progress.clone();
 		let mut durable_position = None;
 		let mut publish = |p: &Progress| -> Result<()> {
-			timed_checkpoint(|| atomic(&progress_path, p))?;
+			if local_checkpoint {
+				timed_checkpoint(|| atomic(&progress_path, p))?;
+			}
 			durable = p.clone();
 			durable_position = Some(input_bytes.get());
 			handle.block_on(reporting.borrow_mut().publish(p, durable_position, false));
 			Ok(())
 		};
 		let mut checkpoint = checkpoint::Cadence::new();
+		let mut duplicates = 0;
 		let result = parser::lines(&mut reader, bound, |n, v| {
 			check_import_interrupt(&stop)?;
 			if n <= progress.ordinal {
@@ -793,6 +861,7 @@ async fn import_artifact(
 						&v,
 						&format!("edgalaxydata:{identity}"),
 					))?;
+					duplicates += u64::from(report.duplicate);
 					progress.skipped_future_patches += report.skipped_future_patches;
 					progress.dropped_older_fields += report.dropped_older_fields;
 					progress.selected += 1;
@@ -812,15 +881,22 @@ async fn import_artifact(
 			Ok(())
 		});
 		drop(reader);
+		let outcome = ArchiveImport {
+			duplicates,
+			deferred: progress.deferred,
+		};
 		if result.is_ok() {
 			artifact_reader.finish()?;
 			progress.complete = true;
-			return publish(&progress);
+			publish(&progress)?;
+			return Ok(outcome);
 		}
 		if result.as_ref().is_err_and(is_clean_import_stop) {
 			if progress.ordinal > durable.ordinal {
 				// The uncheckpointed prefix of archive observations already committed.
-				timed_checkpoint(|| atomic(&progress_path, &progress))?;
+				if local_checkpoint {
+					timed_checkpoint(|| atomic(&progress_path, &progress))?;
+				}
 				durable = progress;
 				durable_position = Some(input_bytes.get());
 			}
@@ -830,12 +906,11 @@ async fn import_artifact(
 					.publish(&durable, durable_position, true),
 			);
 		}
-		result.map(|_| ())
+		result.map(|_| outcome)
 	};
 	let result = tokio::task::spawn_blocking(move || observe_blocking(observer, work)).await;
 	publisher.finish().await;
-	result??;
-	Ok(())
+	result?
 }
 fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {
 	let start = Instant::now();
@@ -1130,19 +1205,8 @@ async fn run() -> Result<()> {
 							.all(|b| b.is_ascii_alphanumeric() || b == b'.'),
 						"invalid archive family"
 					);
-					let url = archive_url(day, family);
-					let start = day.and_hms_opt(0, 0, 0).unwrap().and_utc();
-					let a = download::discover(Artifact {
-						url,
-						kind: "archive".into(),
-						encoding: "bzip2".into(),
-						bytes: 1,
-						etag: "\"probe\"".into(),
-						sha256: None,
-						coverage_start: start,
-						coverage_end: start + chrono::Duration::days(1),
-					})
-					.await?;
+					let a =
+						download::discover(archive_probe(day, archive_url(day, family))).await?;
 					list.push(a);
 				}
 				day = day.succ_opt().context("date overflow")?;
@@ -1206,11 +1270,16 @@ async fn run() -> Result<()> {
 				let coverage = spansh_chain::State::load(&c.root, &scope.id())?.status();
 				println!("{}", json!({"spansh_coverage":coverage}));
 			}
-			if c.database_url.is_some() {
-				println!(
-					"{}",
-					edda_galaxy::status(&mut db(c.database_url.as_deref()).await?).await?
-				);
+			let mut connection = if c.database_url.is_some() {
+				Some(db(c.database_url.as_deref()).await?)
+			} else {
+				None
+			};
+			if let Some(report) = gaps::status(&c.root, connection.as_mut()).await? {
+				println!("{report}");
+			}
+			if let Some(connection) = connection.as_mut() {
+				println!("{}", edda_galaxy::status(connection).await?);
 			}
 		}
 		Command::Preflight {
@@ -1407,10 +1476,13 @@ async fn run() -> Result<()> {
 					a,
 					max_record_bytes,
 					&guard,
-					false,
+					ImportMode::Local {
+						bootstrap_month: false,
+					},
 					&mut shutdown,
 				)
 				.await
+				.map(|(interrupted, _)| interrupted)
 			})
 			.await?;
 			let available_until = list.iter().map(|a| a.coverage_end).max();
@@ -1418,6 +1490,24 @@ async fn run() -> Result<()> {
 			let state = json!({"requested_from":from,"requested_until":until,"processed_artifacts":list.len(),"available_until":available_until,"listener":listener,"coverage":"partial selected finalized archives; unfilled range after available_until to listener start/current day; source delivery and family completeness not guaranteed"});
 			atomic(&c.root.join("catch-up-state.json"), &state)?;
 			println!("{state}");
+		}
+		Command::FillGaps {
+			max_days,
+			from,
+			reserve_bytes,
+			max_record_bytes,
+		} => {
+			gaps::fill(
+				&guard,
+				&c.database_url,
+				gaps::FillOptions {
+					max_days,
+					from,
+					reserve_bytes,
+					max_record_bytes,
+				},
+			)
+			.await?;
 		}
 		Command::Cleanup {
 			apply,
@@ -1667,8 +1757,16 @@ async fn maintain_snapshot(
 		} => (artifact, bootstrap_month),
 		MaintenanceSnapshot::Current(state) => return Ok((state, false)),
 	};
-	let stopped =
-		import_with_shutdown(root, url, &a, bound, guard, bootstrap_month, shutdown).await?;
+	let (stopped, _) = import_with_shutdown(
+		root,
+		url,
+		&a,
+		bound,
+		guard,
+		ImportMode::Local { bootstrap_month },
+		shutdown,
+	)
+	.await?;
 	let scope = scope::Scope::load(root)?;
 	Ok((
 		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,
@@ -1817,6 +1915,19 @@ fn archive_url(day: chrono::NaiveDate, family: &str) -> String {
 		"https://edgalaxydata.space/EDDN/{}/{family}-{day}.jsonl.bz2",
 		day.format("%Y-%m")
 	)
+}
+fn archive_probe(day: chrono::NaiveDate, url: String) -> Artifact {
+	let start = day.and_hms_opt(0, 0, 0).unwrap().and_utc();
+	Artifact {
+		url,
+		kind: "archive".into(),
+		encoding: "bzip2".into(),
+		bytes: 1,
+		etag: "\"probe\"".into(),
+		sha256: None,
+		coverage_start: start,
+		coverage_end: start + chrono::Duration::days(1),
+	}
 }
 struct CountedInput<'a> {
 	reader: &'a mut download::ArtifactReader,

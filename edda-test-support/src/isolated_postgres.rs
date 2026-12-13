@@ -26,6 +26,7 @@ pub struct IsolatedPostgres {
 	bin: PathBuf,
 	child: Option<Child>,
 	options: PgConnectOptions,
+	loopback: bool,
 }
 pub struct IsolatedDatabase {
 	name: String,
@@ -65,6 +66,21 @@ impl IsolatedPostgres {
 	/// Panics if the generated socket path cannot be represented as a PostgreSQL connection
 	/// option, or the fixture child is absent after launch.
 	pub async fn start() -> Result<Self> {
+		Self::start_with_init_timeout(Duration::from_secs(90)).await
+	}
+
+	/// Use an explicit initialization deadline for a fixture on a slow host.
+	pub async fn start_with_init_timeout(init_timeout: Duration) -> Result<Self> {
+		Self::start_fixture(init_timeout, false).await
+	}
+
+	/// Bind the owned cluster to an ephemeral IPv4 loopback port that rejects
+	/// TCP connections. Fixture clients use its private Unix socket.
+	pub async fn start_loopback(init_timeout: Duration) -> Result<Self> {
+		Self::start_fixture(init_timeout, true).await
+	}
+
+	async fn start_fixture(init_timeout: Duration, loopback: bool) -> Result<Self> {
 		// SQLx appends builder AND URL options to PGOPTIONS, and exposes no
 		// clearing setter. Reject ambient startup options without mutating the
 		// process environment, then freeze this sanitized object for all users.
@@ -108,6 +124,7 @@ impl IsolatedPostgres {
 			bin,
 			child: None,
 			options,
+			loopback,
 		};
 		fs::DirBuilder::new()
 			.mode(0o700)
@@ -127,15 +144,18 @@ impl IsolatedPostgres {
 		init.stdout(Stdio::from(log.try_clone()?))
 			.stderr(Stdio::from(log));
 		fixture.child = Some(init.spawn().context("start fixture-owned initdb")?);
-		if let Err(error) =
-			wait_exit(fixture.child.as_mut().unwrap(), Duration::from_secs(90)).await
-		{
+		if let Err(error) = wait_exit(fixture.child.as_mut().unwrap(), init_timeout).await {
 			if let Some(mut child) = fixture.child.take() {
 				kill_group(&mut child);
 			}
 			return Err(error.context("fixture initdb failed/timed out"));
 		}
 		fixture.child.take();
+		if loopback {
+			let socket = tokio::net::TcpSocket::new_v4()?;
+			socket.bind(std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0).into())?;
+			fixture.options = fixture.options.clone().port(socket.local_addr()?.port());
+		}
 		fixture.start_child().await?;
 		fixture.assert_storage_bound()?;
 		Ok(fixture)
@@ -213,7 +233,7 @@ impl IsolatedPostgres {
 			.env("LC_ALL", "C")
 			.env("HOME", &self.root)
 			.env("PGHOST", self.socket_dir())
-			.env("PGPORT", PORT.to_string())
+			.env("PGPORT", self.options.get_port().to_string())
 			.env("PGUSER", ADMIN)
 			.env("PGDATABASE", "postgres")
 			.env("PGCONNECT_TIMEOUT", "2")
@@ -241,14 +261,14 @@ impl IsolatedPostgres {
 		);
 		self.assert_storage_bound()?;
 		let mut command = self.base_command("postgres");
+		let listen = if self.loopback { "127.0.0.1" } else { "" };
 		command
 			.arg("-D")
 			.arg(self.data_dir())
 			.arg("-k")
 			.arg(self.socket_dir())
-			.args(["-h", "", "-p", &PORT.to_string()]);
+			.args(["-h", listen, "-p", &self.options.get_port().to_string()]);
 		for setting in [
-			"listen_addresses=",
 			"unix_socket_permissions=0700",
 			"shared_buffers=8MB",
 			"work_mem=1MB",
@@ -305,6 +325,13 @@ impl IsolatedPostgres {
 					.fetch_one(&mut db)
 					.await?;
 				ensure!(!tcp, "owned fixture unexpectedly connected over TCP");
+				let actual: String = sqlx::query_scalar("SHOW listen_addresses")
+					.fetch_one(&mut db)
+					.await?;
+				ensure!(
+					actual == listen,
+					"unexpected PostgreSQL listener configuration"
+				);
 				return Ok(());
 			}
 			ensure!(

@@ -28,7 +28,7 @@ crc32fast = "1"
 edda-config = { path = "../edda-config" }
 zeromq = "0.6"
 chrono = { version = "0.4", features = ["serde"] }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json", "chrono"] }
 edda-galaxy = { path = "../edda-galaxy" }
 edda-galaxy-contract = { path = "../edda-galaxy-contract" }
 edda-sources = { path = "../edda-sources" }

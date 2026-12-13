@@ -358,7 +358,7 @@ async fn online_baseline_chunk_migration() -> Result<()> {
 	let history: Vec<(i32, String, Value, String)> =
 		sqlx::query_as(history_sql).fetch_all(&mut db).await?;
 	let versions: Vec<_> = history.iter().map(|row| row.0).collect();
-	assert_eq!(versions, [36, 37, 38, 44, 45, 46, 47]);
+	assert_eq!(versions, [36, 37, 38, 44, 45, 46, 47, 48]);
 
 	migrate_online(&mut db).await?;
 	let retained: Vec<(i32, String, Value, String)> =

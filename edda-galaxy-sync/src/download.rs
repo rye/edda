@@ -59,12 +59,17 @@ impl Artifact {
 		Ok(())
 	}
 }
-pub fn client() -> Result<Client> {
-	Ok(Client::builder()
+fn client(loopback: bool) -> Result<Client> {
+	let builder = Client::builder()
 		.redirect(reqwest::redirect::Policy::none())
 		.connect_timeout(Duration::from_secs(20))
-		.read_timeout(Duration::from_secs(120))
-		.build()?)
+		.read_timeout(Duration::from_secs(120));
+	let builder = if loopback {
+		builder.no_proxy()
+	} else {
+		builder
+	};
+	Ok(builder.build()?)
 }
 const SYNC_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -107,7 +112,7 @@ async fn fetch_with_sync(
 		fs2::available_space(&dir)? >= (a.bytes - offset).saturating_add(reserve),
 		"insufficient measured free space for artifact + reserve"
 	);
-	let c = client()?;
+	let c = client(loopback)?;
 	while offset < a.bytes {
 		let mut response = request_range(&c, a, offset).await?;
 		let mut f = OpenOptions::new().create(true).append(true).open(&part)?;
@@ -546,14 +551,23 @@ pub async fn discover(a: Artifact) -> Result<Artifact> {
 	discover_with_loopback(a, false).await
 }
 
-pub async fn discover_with_loopback(mut a: Artifact, loopback: bool) -> Result<Artifact> {
+pub async fn discover_with_loopback(a: Artifact, loopback: bool) -> Result<Artifact> {
+	discover_if_present(a, loopback)
+		.await?
+		.context("metadata HTTP 404 Not Found")
+}
+
+pub async fn discover_if_present(mut a: Artifact, loopback: bool) -> Result<Option<Artifact>> {
 	a.validate(loopback)?;
 	let previous_etag = a.etag.clone();
-	let r = client()?
+	let r = client(loopback)?
 		.head(&a.url)
 		.header(header::ACCEPT_ENCODING, "identity")
 		.send()
 		.await?;
+	if r.status() == reqwest::StatusCode::NOT_FOUND {
+		return Ok(None);
+	}
 	ensure!(
 		r.status() == reqwest::StatusCode::OK,
 		"metadata HTTP {}",
@@ -595,7 +609,7 @@ pub async fn discover_with_loopback(mut a: Artifact, loopback: bool) -> Result<A
 		a.sha256 = None;
 	}
 	a.validate(loopback)?;
-	Ok(a)
+	Ok(Some(a))
 }
 
 #[cfg(test)]

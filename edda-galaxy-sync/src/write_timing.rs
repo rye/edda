@@ -299,7 +299,6 @@ async fn flush(db: &mut PgConnection, identity: &Identity, window: &Window) -> R
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use edda_test_support::TestDatabase;
 
 	#[test]
 	fn write_timing_buckets_and_percentiles() {
@@ -362,7 +361,13 @@ mod tests {
 	#[tokio::test]
 	#[ignore = "requires a disposable PostgreSQL test database"]
 	async fn write_timing_postgres_migration_retention_and_missing_table() -> Result<()> {
-		let database = TestDatabase::create().await?;
+		#[cfg(unix)]
+		let pg =
+			edda_test_support::IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+		#[cfg(unix)]
+		let database = pg.create_database().await?;
+		#[cfg(not(unix))]
+		let database = edda_test_support::TestDatabase::create().await?;
 		let mut db = database.connect().await?;
 		let identity = || Identity {
 			process: "test-process".into(),
@@ -392,10 +397,12 @@ mod tests {
 
 		edda_galaxy::migrate(&mut db).await?;
 		edda_galaxy::migrate(&mut db).await?;
-		let version: i32 = sqlx::query_scalar("SELECT max(version) FROM edda_galaxy.migration")
-			.fetch_one(&mut db)
-			.await?;
-		assert_eq!(version, 45);
+		let installed: bool = sqlx::query_scalar(
+			"SELECT EXISTS(SELECT 1 FROM edda_galaxy.migration WHERE version = 45)",
+		)
+		.fetch_one(&mut db)
+		.await?;
+		assert!(installed);
 		let (send, recv) = mpsc::channel(2);
 		send.try_send(window()).ok().unwrap();
 		drop(send);

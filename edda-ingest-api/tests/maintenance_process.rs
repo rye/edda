@@ -100,8 +100,8 @@ fn initialize(dir: &Path) -> Result<()> {
 	edda_eddn::spool::initialize(&root)?;
 	fs::write(root.join("scope.json"), r#"{"all":true}"#)?;
 	for (file, token) in [
-		("collector.token", "fixture-collector"),
-		("reader.token", "fixture-reader"),
+		("collector.token", "fixture-collector-credential"),
+		("reader.token", "fixture-reader-credential"),
 	] {
 		let path = dir.join(file);
 		fs::write(&path, token)?;
@@ -130,6 +130,7 @@ async fn api(dir: &Path, url: &str, table: &str) -> Result<Child> {
 		.spawn()?;
 	let mut logs = BufReader::new(child.stderr.take().context("fixture stderr")?).lines();
 	let address = tokio::time::timeout(WAIT, async {
+		let mut last_line = String::new();
 		while let Some(line) = logs.next_line().await? {
 			if let Some((address, _)) = line
 				.strip_prefix("Edda journal prototype listening on ")
@@ -137,8 +138,9 @@ async fn api(dir: &Path, url: &str, table: &str) -> Result<Child> {
 			{
 				return Ok::<_, anyhow::Error>(address.parse::<std::net::SocketAddr>()?);
 			}
+			last_line = line;
 		}
-		anyhow::bail!("API exited before binding")
+		anyhow::bail!("API exited before binding: {last_line}")
 	})
 	.await??;
 	ensure!(address.ip().is_loopback(), "fixture API must use loopback");

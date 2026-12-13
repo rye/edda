@@ -173,7 +173,7 @@ fn without_system_residency(current: &Value, previous: &Value) -> Result<Value> 
 	Ok(restored)
 }
 
-async fn check(db: &mut PgConnection) -> Result<()> {
+async fn check(db: &mut PgConnection) -> Result<i32> {
 	let rows: Vec<(i32, String, Value)> = sqlx::query_as(
 		"SELECT version,checksum,shape FROM edda_galaxy_v1.migration ORDER BY version",
 	)
@@ -223,7 +223,7 @@ async fn check(db: &mut PgConnection) -> Result<()> {
 			&& compression.iter().all(|(c, s)| c == "l" && s == "x"),
 		"tiered details require LZ4/EXTENDED support"
 	);
-	Ok(())
+	Ok(rows.last().expect("nonempty history").0)
 }
 
 /// Dedicated idle connection only. The complete DDL/ledger transaction rolls
@@ -232,14 +232,14 @@ async fn check(db: &mut PgConnection) -> Result<()> {
 ///
 /// # Errors
 /// Returns an error if the migration history, installed shape, or database operation is invalid.
-#[expect(
-	clippy::too_many_lines,
-	reason = "schema transitions and checks follow one ordered migration transaction"
-)]
 pub async fn migrate_tiered(db: &mut PgConnection) -> Result<()> {
 	migrate_tiered_through(db, TIERED_SCHEMA_VERSION).await
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "schema transitions and checks follow one ordered migration transaction"
+)]
 async fn migrate_tiered_through(db: &mut PgConnection, target: i32) -> Result<()> {
 	edda_pg_session::ensure_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
@@ -375,7 +375,11 @@ pub async fn audit_tiered(db: &mut PgConnection) -> Result<()> {
 		.await?;
 	sqlx::query("SELECT set_config('search_path','pg_catalog,public',true),set_config('statement_timeout','10s',true)").execute(&mut *tx).await?;
 	crate::migration::check(&mut tx).await?;
-	check(&mut tx).await?;
+	let version = check(&mut tx).await?;
+	ensure!(
+		version == TIERED_SCHEMA_VERSION,
+		"tiered schema {version} requires upgrade to {TIERED_SCHEMA_VERSION}"
+	);
 	tx.commit().await?;
 	Ok(())
 }
@@ -491,9 +495,15 @@ mod tests {
 			legacy_before
 				.iter()
 				.map(|row| row.0)
-				.eq([36, 37, 38, 44, 45, 46])
+				.eq([36, 37, 38, 44, 45, 46, 47, 48])
 		);
-		audit_tiered(&mut db).await?;
+		assert!(
+			audit_tiered(&mut db)
+				.await
+				.unwrap_err()
+				.to_string()
+				.contains("requires upgrade")
+		);
 		let predecessor: Value =
 			sqlx::query_scalar("SELECT shape FROM edda_galaxy_v1.migration WHERE version=41")
 				.fetch_one(&mut db)

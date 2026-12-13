@@ -30,9 +30,9 @@ registry. Use a fresh database if a disposable preview fixture registered
 system residency under 0042.
 
 0043 is recorded in `edda_galaxy_v1.migration`. A database can already have
-legacy migrations 0044–0046 recorded in `edda_galaxy.migration`. Use
+legacy migrations 0044–0048 recorded in `edda_galaxy.migration`. Use
 `galaxy-schema install` to apply 0043 and `galaxy-schema audit` to check both
-registries. The `migrate-online` command continues to manage legacy indexes
+registries. Runtime audit requires tiered 0043. The `migrate-online` command continues to manage legacy indexes
 independently.
 
 Registration creates schema objects and the empty market control record.

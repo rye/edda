@@ -37,7 +37,8 @@ async fn still_40(db: &mut PgConnection, before: &[(i32, String, Value)]) -> Res
 	assert_eq!(history(db).await?, before);
 	let state:(i64,bool)=sqlx::query_as("SELECT (SELECT max(version) FROM edda_galaxy_v1.migration)::bigint,EXISTS(SELECT FROM pg_attribute WHERE attrelid='edda_galaxy_v1.conversion_progress'::regclass AND attname='conversion_binding' AND NOT attisdropped)").fetch_one(&mut *db).await?;
 	assert_eq!(state, (40, false));
-	audit_tiered(db).await
+	assert_eq!(check(db).await?, 40);
+	Ok(())
 }
 #[tokio::test]
 #[ignore = "exact owned 0041 migration rollback proof; <=8 synthetic rows, 256 MiB/120 seconds"]
@@ -81,8 +82,8 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	.execute(&mut db)
 	.await?;
 	cancellation(&database, &mut db, &mut blocker, &before).await?;
-	migrate_tiered(&mut db).await?;
-	migrate_tiered(&mut db).await?;
+	migrate_tiered_through(&mut db, 41).await?;
+	migrate_tiered_through(&mut db, 41).await?;
 	assert_eq!(history(&mut db).await?, before);
 	let row:(String,i32,Option<Vec<u8>>)=sqlx::query_as("SELECT legacy_chunk,legacy_ordinal,conversion_binding FROM edda_galaxy_v1.conversion_progress WHERE world='live' AND address='1'").fetch_one(&mut db).await?;
 	assert_eq!(row, ("historical-unverified-token".into(), 0, None));
@@ -100,7 +101,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		.bind(vec![7u8; 32])
 		.execute(&mut db)
 		.await?;
-	audit_tiered(&mut db).await?;
+	assert_eq!(check(&mut db).await?, 41);
 	for (alter, undo) in [
 		(
 			"ALTER TABLE edda_galaxy_v1.conversion_progress ALTER COLUMN conversion_binding SET DEFAULT decode(repeat('ab',32),'hex')",
@@ -118,7 +119,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 			.bind(forged)
 			.execute(&mut db)
 			.await?;
-		assert!(audit_tiered(&mut db).await.is_err());
+		assert!(check(&mut db).await.is_err());
 		assert!(migrate_tiered(&mut db).await.is_err());
 		sqlx::raw_sql(undo).execute(&mut db).await?;
 		let restored = shape(&mut db).await?;
@@ -126,7 +127,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 			.bind(restored)
 			.execute(&mut db)
 			.await?;
-		audit_tiered(&mut db).await?;
+		assert_eq!(check(&mut db).await?, 41);
 	}
 	println!(
 		"{}",

@@ -314,6 +314,7 @@ async fn proof() -> Result<()> {
 				&index_only.directory_evidence,
 			));
 		}
+		let started = std::time::Instant::now();
 		commit(
 			&pg,
 			&mut writer_connection,
@@ -327,7 +328,7 @@ async fn proof() -> Result<()> {
 		);
 		println!(
 			"{}",
-			json!({"phase":"seed_source_batches","committed_details":(batch+1)*128,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
+			json!({"phase":"seed_source_batches","committed_details":(batch+1)*128,"batch_elapsed_seconds":started.elapsed().as_secs_f64(),"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
 		);
 	}
 	let first = &inputs[0];

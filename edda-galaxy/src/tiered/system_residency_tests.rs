@@ -104,6 +104,10 @@ async fn versions(db: &mut PgConnection, k: SystemKey) -> Result<Vec<(String, St
 	.await?)
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture verifies one continuous residency history"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -115,7 +119,12 @@ async fn proof() -> Result<()> {
 	let a = inputs.remove(0);
 	let b = inputs.remove(0);
 	ingest_details(&mut db, &a).await?;
+	let mut first_rows = versions(&mut reader, a.directory.key).await?;
+	first_rows.retain(|row| row.0 != "chunk");
 	ingest_details(&mut db, &b).await?;
+	let mut after_insert = versions(&mut reader, a.directory.key).await?;
+	after_insert.retain(|row| row.0 != "chunk");
+	assert_eq!(after_insert, first_rows);
 	let target = a.directory.key;
 	let neighbor = b.directory.key;
 	let cell = membership(&mut db, target).await?.unwrap();
@@ -184,7 +193,7 @@ async fn proof() -> Result<()> {
 
 	// The deletion must happen after the unpacked header is in place. Inject
 	// a fault there and verify the other connection still sees the old row.
-	sqlx::raw_sql(r#"
+	sqlx::raw_sql(r"
 		CREATE FUNCTION public.residency_fault() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
 			IF EXISTS(SELECT 1 FROM edda_galaxy_v1.system_detail WHERE world=OLD.world AND address=OLD.address) THEN
@@ -194,7 +203,7 @@ async fn proof() -> Result<()> {
 		END $$;
 		CREATE TRIGGER residency_fault BEFORE DELETE ON edda_galaxy_v1.system_packed
 		FOR EACH ROW EXECUTE FUNCTION public.residency_fault();
-	"#).execute(&mut db).await?;
+	").execute(&mut db).await?;
 	let old_rows = versions(&mut reader, target).await?;
 	let error = set_system_packed(&mut db, target, false, false)
 		.await
@@ -234,6 +243,14 @@ async fn proof() -> Result<()> {
 	}
 
 	ingest_details(&mut db, &a).await?;
+	let without_chunk = |mut rows: Vec<(String, String, String)>| {
+		rows.retain(|row| row.0 != "chunk");
+		rows
+	};
+	assert_eq!(
+		without_chunk(versions(&mut reader, neighbor).await?),
+		without_chunk(neighbor_rows)
+	);
 	let relations = versions(&mut reader, target).await?;
 	assert!(relations.iter().any(|row| row.0 == "system-packed"));
 	assert!(!relations.iter().any(|row| row.0 == "header"));

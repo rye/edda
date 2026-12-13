@@ -1,4 +1,11 @@
 //! Single-system replacement inside the existing spatial lock hierarchy.
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "parent storage imports are shared with the fixtures"
+	)
+)]
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -48,7 +55,7 @@ pub(super) async fn chunk_state(db: &mut PgConnection, w: World, cell: Cell) -> 
 	)
 }
 
-fn encode_single(tree: &DetailTree) -> Result<(Value, usize)> {
+pub(super) fn encode_single(tree: &DetailTree) -> Result<(Value, usize)> {
 	let mut envelope = PackedDetails {
 		contract: VERSION.into(),
 		systems: vec![tree.clone()],
@@ -60,7 +67,7 @@ fn encode_single(tree: &DetailTree) -> Result<(Value, usize)> {
 	Ok((payload, bytes))
 }
 
-fn decode_single(payload: Value, k: SystemKey) -> Result<DetailTree> {
+pub(super) fn decode_single(payload: Value, k: SystemKey) -> Result<DetailTree> {
 	let mut envelope = codec::decode_packed(payload)?;
 	envelope.normalize();
 	envelope.validate(k.world, &[k].into())?;
@@ -84,7 +91,7 @@ pub(super) async fn member_tree(db: &mut PgConnection, k: SystemKey) -> Result<D
 	Ok(tree)
 }
 
-async fn put_envelope(
+pub(super) async fn put_envelope(
 	db: &mut PgConnection,
 	k: SystemKey,
 	region: Option<u8>,
@@ -97,7 +104,7 @@ async fn put_envelope(
 		.bind(k.address.to_string())
 		.bind(region_bucket(region))
 		.bind(payload)
-		.bind(bytes as i32)
+		.bind(i32::try_from(bytes)?)
 		.execute(db)
 		.await?;
 	Ok(())
@@ -164,6 +171,9 @@ async fn status(db: &mut PgConnection, k: SystemKey) -> Result<ResidencyStatus> 
 
 /// Report baseline directory and residency under one snapshot, without reading
 /// packed payloads or the independent live overlay.
+///
+/// # Errors
+/// Returns an error if the snapshot or stored residency cannot be read.
 pub async fn system_residency(db: &mut PgConnection, k: SystemKey) -> Result<ResidencyStatus> {
 	edda_pg_session::ensure_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
@@ -177,6 +187,9 @@ pub async fn system_residency(db: &mut PgConnection, k: SystemKey) -> Result<Res
 
 /// Change one system in a leaf with independent member authorities. A system
 /// in a legacy shared envelope needs an explicit chunk-level conversion first.
+///
+/// # Errors
+/// Returns an error if the replacement cannot be validated or published.
 pub async fn set_system_packed(
 	db: &mut PgConnection,
 	k: SystemKey,

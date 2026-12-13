@@ -338,7 +338,7 @@ fn commerce_clock_overrides_are_extracted_without_hiding_unknown_content() -> Re
 #[tokio::test]
 #[ignore = "explicit owned PostgreSQL E2E slice; 256 MiB/120 seconds; no live services"]
 async fn adapter_index_pack_unpack_existing_query() -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(120), proof()).await??;
+	tokio::time::timeout(Duration::from_secs(120), Box::pin(proof())).await??;
 	Ok(())
 }
 

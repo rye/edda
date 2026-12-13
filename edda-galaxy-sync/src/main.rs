@@ -9,6 +9,7 @@ mod parser;
 #[cfg(test)]
 mod parser_tests;
 mod reporting;
+mod retirement;
 mod scope;
 mod shard_queue;
 mod spansh;
@@ -22,6 +23,7 @@ use edda_galaxy::storage_limit::{self, CONFIG_FILE, DiskFloor, StorageLimit, che
 use edda_galaxy::write_timing::{Phase, observe, observe_blocking, record, tick};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use spansh_chain::MonthMode;
 use sqlx::Connection;
 use std::{
 	cell::{Cell, RefCell},
@@ -184,6 +186,12 @@ enum Command {
 		/// Start an empty chain from the 1month dump and accept the earlier gap.
 		#[arg(long, value_enum, conflicts_with = "allow_full")]
 		bootstrap: Option<Bootstrap>,
+		/// Accept a gap and recover from one pinned 1month dump.
+		#[arg(long, value_enum, conflicts_with_all = ["bootstrap", "allow_full"], requires = "once")]
+		rebootstrap: Option<Bootstrap>,
+		/// Number of completed rolling artifacts to retain per tier.
+		#[arg(long, default_value_t = 1)]
+		retain_completed_per_tier: usize,
 		#[arg(long, hide = true)]
 		allow_loopback_http: bool,
 		/// Run one reconciliation cycle and fail explicitly on a cycle error.
@@ -324,7 +332,8 @@ enum Bootstrap {
 #[derive(Clone, Copy)]
 struct MaintenancePolicy {
 	allow_full: bool,
-	bootstrap_month: bool,
+	retain_completed_per_tier: usize,
+	month_mode: MonthMode,
 	loopback: bool,
 }
 
@@ -553,7 +562,6 @@ async fn import(
 	a: &Artifact,
 	bound: usize,
 	guard: &ResourceGuard,
-	bootstrap_month: bool,
 ) -> Result<bool> {
 	import_with_shutdown(
 		root,
@@ -561,7 +569,9 @@ async fn import(
 		a,
 		bound,
 		guard,
-		ImportMode::Local { bootstrap_month },
+		ImportMode::Local {
+			month_mode: MonthMode::Normal,
+		},
 		import_signals()?,
 	)
 	.await
@@ -636,7 +646,7 @@ async fn finish_import<T>(
 }
 
 enum ImportMode<'a> {
-	Local { bootstrap_month: bool },
+	Local { month_mode: MonthMode },
 	Gap { artifact_root: &'a Path },
 }
 
@@ -662,12 +672,10 @@ async fn import_verified(
 	stop: Arc<AtomicBool>,
 ) -> Result<ArchiveImport> {
 	let local_checkpoint = matches!(mode, ImportMode::Local { .. });
-	let bootstrap_month = matches!(
-		mode,
-		ImportMode::Local {
-			bootstrap_month: true
-		}
-	);
+	let month_mode = match mode {
+		ImportMode::Local { month_mode } => month_mode,
+		ImportMode::Gap { .. } => MonthMode::Normal,
+	};
 	let limit = StorageLimit::load(root)?;
 	guard.check(&limit)?;
 	a.validate(true)?;
@@ -680,6 +688,22 @@ async fn import_verified(
 	);
 	let _guard = lock(root, "import.lock")?;
 	let scope = scope::Scope::load(root).context("configure-scope required before import")?;
+	let scope_hash = scope.id();
+	if matches!(month_mode, MonthMode::Rebootstrap) {
+		let state = spansh_chain::State::load(root, &scope_hash)?;
+		if !state
+			.generations
+			.iter()
+			.any(|generation| generation.complete && generation.artifact == a.id())
+		{
+			spansh_chain::select(
+				std::slice::from_ref(a),
+				&state.generations,
+				false,
+				month_mode,
+			)?;
+		}
+	}
 	let artifact_root = match mode {
 		ImportMode::Local { .. } => root,
 		ImportMode::Gap { artifact_root } => artifact_root,
@@ -694,7 +718,6 @@ async fn import_verified(
 	})
 	.await??;
 	check_import_interrupt(&stop)?;
-	let scope_hash = scope.id();
 	let progress_path = root
 		.join("imports")
 		.join(format!("{}-{scope_hash}.json", a.id()));
@@ -715,7 +738,7 @@ async fn import_verified(
 			};
 		} else {
 			if a.kind != "archive" {
-				spansh_chain::record(root, a, &progress, bootstrap_month)?;
+				spansh_chain::record(root, a, &progress, month_mode)?;
 			}
 			return Ok(ArchiveImport::default());
 		}
@@ -725,7 +748,7 @@ async fn import_verified(
 	let mut budget = budget::Monitor::load(root)?;
 	budget.check(&mut connection).await?;
 	if a.kind != "archive" {
-		spansh_chain::record(root, a, &progress, bootstrap_month)?;
+		spansh_chain::record(root, a, &progress, month_mode)?;
 	}
 	let handle = tokio::runtime::Handle::current();
 	let coverage_source = a.clone();
@@ -773,7 +796,7 @@ async fn import_verified(
 				scope: &scope,
 				stop: &stop,
 				artifact: &identity,
-				coverage_artifact: Some((&coverage_source, bootstrap_month)),
+				coverage_artifact: Some((&coverage_source, month_mode)),
 				checkpoint: spansh::CheckpointTarget::File(&progress_path),
 				guard: &guard,
 				limit: &limit,
@@ -1119,6 +1142,8 @@ async fn run() -> Result<()> {
 			max_record_bytes,
 			allow_full,
 			bootstrap,
+			rebootstrap,
+			retain_completed_per_tier,
 			allow_loopback_http,
 			once,
 		} => {
@@ -1131,6 +1156,7 @@ async fn run() -> Result<()> {
 			tokio::pin!(shutdown);
 			loop {
 				let mut signaled = false;
+				let mut retirements = Vec::new();
 				let cycle = {
 					let cycle_shutdown = async {
 						let result = (&mut shutdown).await;
@@ -1144,48 +1170,45 @@ async fn run() -> Result<()> {
 						max_record_bytes,
 						&guard,
 						cycle_shutdown,
-						prepare_snapshot(
-							&c.root,
-							[&full_url, &day_url, &week_url, &month_url],
-							reserve_bytes,
-							MaintenancePolicy {
-								allow_full,
-								bootstrap_month: matches!(bootstrap, Some(Bootstrap::Month)),
-								loopback: allow_loopback_http,
-							},
-						),
+						&mut retirements,
+						async |retirements| {
+							prepare_snapshot(
+								&c.root,
+								[&full_url, &day_url, &week_url, &month_url],
+								reserve_bytes,
+								MaintenancePolicy {
+									allow_full,
+									month_mode: match (bootstrap, rebootstrap) {
+										(_, Some(Bootstrap::Month)) => MonthMode::Rebootstrap,
+										(Some(Bootstrap::Month), _) => MonthMode::Bootstrap,
+										_ => MonthMode::Normal,
+									},
+									retain_completed_per_tier,
+									loopback: allow_loopback_http,
+								},
+								retirements,
+							)
+							.await
+						},
 					)
 					.await
 				};
-				if once {
-					match cycle {
-						Ok((state, _)) => {
-							atomic(&c.root.join("maintenance.json"), &state)?;
-							println!("{state}");
-							break;
-						}
-						Err(e) => {
-							atomic(
-								&c.root.join("maintenance.json"),
-								&json!({"at":chrono::Utc::now(),"error":format!("{e:#}")}),
-							)?;
-							return Err(e);
-						}
-					}
-				}
-				if signaled && cycle.is_err() {
+				if signaled && cycle.is_err() && !once && retirements.is_empty() {
 					return cycle.map(|_| ());
 				}
-				let (state, stopped) = match cycle {
-					Ok(outcome) => outcome,
-					Err(e) => (
-						json!({"at":chrono::Utc::now(),"error":format!("{e:#}"),"coverage":"partial; cycle failed, previous coverage retained"}),
-						false,
-					),
+				let (mut state, stopped, error) = match cycle {
+					Ok((state, stopped)) => (state, stopped, None),
+					Err(error) => (maintenance_error(&c.root, &error)?, false, Some(error)),
 				};
+				state["retirements"] = serde_json::to_value(retirements)?;
 				atomic(&c.root.join("maintenance.json"), &state)?;
+				if (once || signaled)
+					&& let Some(error) = error
+				{
+					return Err(error);
+				}
 				println!("{state}");
-				if stopped {
+				if once || stopped {
 					break;
 				}
 				tokio::select! {
@@ -1271,7 +1294,7 @@ async fn run() -> Result<()> {
 			let scope = scope::Scope::load(&c.root)?;
 			println!(
 				"{}",
-				spansh_chain::State::load(&c.root, &scope.id())?.status()
+				spansh_chain::State::load(&c.root, &scope.id())?.local_status(&c.root)?
 			);
 		}
 		Command::Status {
@@ -1281,7 +1304,8 @@ async fn run() -> Result<()> {
 			if spansh_chain::State::exists(&c.root)?
 				&& let Some(scope) = scope::Scope::load_optional(&c.root)?
 			{
-				let coverage = spansh_chain::State::load(&c.root, &scope.id())?.status();
+				let coverage =
+					spansh_chain::State::load(&c.root, &scope.id())?.local_status(&c.root)?;
 				println!("{}", json!({"spansh_coverage":coverage}));
 			}
 			let mut connection = if c.database_url.is_some() {
@@ -1372,7 +1396,6 @@ async fn run() -> Result<()> {
 				&load(&manifest)?,
 				max_record_bytes,
 				&guard,
-				false,
 			)
 			.await?;
 		}
@@ -1399,7 +1422,9 @@ async fn run() -> Result<()> {
 			}
 			let scope = scope::Scope::load(&c.root)?;
 			let state = spansh_chain::State::load(&c.root, &scope.id())?;
-			if let Some(a) = spansh_chain::select(&list, &state.generations, false, false)? {
+			if let Some(a) =
+				spansh_chain::select(&list, &state.generations, false, MonthMode::Normal)?
+			{
 				download::fetch(&c.root, a, reserve_bytes, false).await?;
 				import(
 					&c.root,
@@ -1407,7 +1432,6 @@ async fn run() -> Result<()> {
 					a,
 					max_record_bytes,
 					&guard,
-					false,
 				)
 				.await?;
 			} else {
@@ -1475,7 +1499,7 @@ async fn run() -> Result<()> {
 					max_record_bytes,
 					&guard,
 					ImportMode::Local {
-						bootstrap_month: false,
+						month_mode: MonthMode::Normal,
 					},
 					&mut shutdown,
 				)
@@ -1676,10 +1700,26 @@ mod tests {
 	}
 }
 
+const REBOOTSTRAP_PIN: &str = "spansh-rebootstrap.json";
+
+fn maintenance_error(root: &Path, error: &anyhow::Error) -> Result<Value> {
+	let broken = if let Some(broken) = error.downcast_ref::<spansh_chain::BrokenChain>() {
+		serde_json::to_value(broken)?
+	} else if root.join("maintenance.json").is_file() {
+		load::<Value>(&root.join("maintenance.json"))?["broken_chain"].clone()
+	} else {
+		Value::Null
+	};
+	Ok(
+		json!({"at":chrono::Utc::now(),"error":format!("{error:#}"),"broken_chain":broken,
+		"coverage":"partial; cycle failed, previous coverage retained"}),
+	)
+}
+
 enum MaintenanceSnapshot {
 	Ready {
 		artifact: Artifact,
-		bootstrap_month: bool,
+		policy: MaintenancePolicy,
 	},
 	Current(Value),
 }
@@ -1690,7 +1730,8 @@ async fn maintain_snapshot(
 	bound: usize,
 	guard: &ResourceGuard,
 	mut shutdown: impl Future<Output = std::io::Result<()>> + Unpin,
-	prepare: impl Future<Output = Result<MaintenanceSnapshot>>,
+	retirements: &mut Vec<retirement::Retirement>,
+	prepare: impl AsyncFnOnce(&mut Vec<retirement::Retirement>) -> Result<MaintenanceSnapshot>,
 ) -> Result<(Value, bool)> {
 	let _guard = lock(root, "reconcile.lock")?;
 	let prepared = tokio::select! {
@@ -1699,29 +1740,39 @@ async fn maintain_snapshot(
 			signal?;
 			return Err(ImportInterrupted.into());
 		}
-		result = prepare => result?,
+		result = prepare(retirements) => result?,
 	};
-	let (a, bootstrap_month) = match prepared {
-		MaintenanceSnapshot::Ready {
-			artifact,
-			bootstrap_month,
-		} => (artifact, bootstrap_month),
+	let (a, policy) = match prepared {
+		MaintenanceSnapshot::Ready { artifact, policy } => (artifact, policy),
 		MaintenanceSnapshot::Current(state) => return Ok((state, false)),
 	};
+	let month_mode = policy.month_mode;
 	let (stopped, _) = import_with_shutdown(
 		root,
 		url,
 		&a,
 		bound,
 		guard,
-		ImportMode::Local { bootstrap_month },
+		ImportMode::Local { month_mode },
 		shutdown,
 	)
 	.await?;
 	let scope = scope::Scope::load(root)?;
+	if matches!(month_mode, MonthMode::Rebootstrap) {
+		fs::remove_file(root.join(REBOOTSTRAP_PIN))?;
+		storage::sync_dir(root)?;
+	}
+	retirement::prune(
+		root,
+		&scope.id(),
+		policy.retain_completed_per_tier,
+		&[],
+		retirements,
+	)?;
 	Ok((
 		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,
 		"data_cutoff":spansh_chain::cutoff(a.coverage_end),
+		"rebootstrapped": matches!(month_mode, MonthMode::Rebootstrap),
 		"spansh_coverage":spansh_chain::State::load(root, &scope.id())?.status()}),
 		stopped,
 	))
@@ -1732,10 +1783,22 @@ async fn prepare_snapshot(
 	urls: [&str; 4],
 	reserve: u64,
 	policy: MaintenancePolicy,
+	retirements: &mut Vec<retirement::Retirement>,
 ) -> Result<MaintenanceSnapshot> {
 	let scope = scope::Scope::load(root)?;
 	let scope_hash = scope.id();
 	let state = spansh_chain::State::load(root, &scope_hash)?;
+	let pin = root.join(REBOOTSTRAP_PIN);
+	if pin.try_exists()? {
+		ensure!(
+			matches!(policy.month_mode, MonthMode::Rebootstrap),
+			"month re-bootstrap is pending; resume with maintain --rebootstrap month --once"
+		);
+		return Ok(MaintenanceSnapshot::Ready {
+			artifact: load(&pin)?,
+			policy,
+		});
+	}
 	let mut list = Vec::new();
 	for (url, kind) in urls.into_iter().zip(["full", "day", "week", "month"]) {
 		if kind == "full" && !policy.allow_full {
@@ -1763,21 +1826,31 @@ async fn prepare_snapshot(
 		)?;
 		list.push(a);
 	}
-	let Some(a) = spansh_chain::select(
+	let selected = spansh_chain::select(
 		&list,
 		&state.generations,
 		policy.allow_full,
-		policy.bootstrap_month,
-	)?
-	else {
+		policy.month_mode,
+	);
+	retirement::prune(
+		root,
+		&scope_hash,
+		policy.retain_completed_per_tier,
+		&list,
+		retirements,
+	)?;
+	let Some(a) = selected? else {
 		return Ok(MaintenanceSnapshot::Current(
 			json!({"at":chrono::Utc::now(),"result":"no newer snapshot","spansh_coverage":state.status()}),
 		));
 	};
 	download::fetch(root, a, reserve, policy.loopback).await?;
+	if matches!(policy.month_mode, MonthMode::Rebootstrap) {
+		atomic(&pin, a)?;
+	}
 	Ok(MaintenanceSnapshot::Ready {
 		artifact: a.clone(),
-		bootstrap_month: policy.bootstrap_month,
+		policy,
 	})
 }
 
@@ -2208,16 +2281,25 @@ mod postgres_tests {
 			Ok(())
 		};
 		tokio::pin!(shutdown);
+		let mut retirements = Vec::new();
 		let cycle = maintain_snapshot(
 			root,
 			url.as_deref(),
 			16 * 1024 * 1024,
 			&guard,
 			shutdown,
-			std::future::ready(Ok(MaintenanceSnapshot::Ready {
-				artifact: artifact.clone(),
-				bootstrap_month: false,
-			})),
+			&mut retirements,
+			async |_| {
+				Ok(MaintenanceSnapshot::Ready {
+					artifact: artifact.clone(),
+					policy: MaintenancePolicy {
+						allow_full: false,
+						month_mode: MonthMode::Normal,
+						loopback: true,
+						retain_completed_per_tier: 1,
+					},
+				})
+			},
 		);
 		let interrupt = async {
 			loop {
@@ -2338,7 +2420,7 @@ mod postgres_tests {
 			reserve: 0,
 			reporting: reporting::Config::default(),
 		};
-		import(root, url.as_deref(), &a, 16_777_216, &guard, false).await?;
+		import(root, url.as_deref(), &a, 16_777_216, &guard).await?;
 		let checkpoint = root.join("imports").join(format!(
 			"{}-{}.json",
 			a.id(),
@@ -2369,7 +2451,7 @@ mod postgres_tests {
 		assert!(chunks < 100);
 		// Simulate lost local checkpoint after database commits: all batches replay.
 		fs::remove_file(&checkpoint)?;
-		import(root, url.as_deref(), &a, 16_777_216, &guard, false).await?;
+		import(root, url.as_deref(), &a, 16_777_216, &guard).await?;
 		let after: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_chunk")
 			.fetch_one(&mut conn)
 			.await?;
@@ -2552,7 +2634,7 @@ mod postgres_tests {
 		sqlx::query("ALTER SEQUENCE public.eddn_retry RESTART")
 			.execute(&mut conn)
 			.await?;
-		import(root, url.as_deref(), &archive, 16_777_216, &guard, false).await?;
+		import(root, url.as_deref(), &archive, 16_777_216, &guard).await?;
 		let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM public.eddn_retry")
 			.fetch_one(&mut conn)
 			.await?;

@@ -406,14 +406,14 @@ grep -q 'Disk-floor stop is active' "$tmp/floor"
 rm "$RUN_ROOT/disk-floor.stop"
 refuses 'Could not confirm maintenance startup' env FAIL_MAINTAIN=1 "$SCRIPTS/start-remote-maintain.sh"
 : > "$CALLS"
-MAINTAIN_BOOTSTRAP=month MAINTAIN_INTERVAL_SECONDS=3600 "$SCRIPTS/run-maintain.sh"
+MAINTAIN_BOOTSTRAP=month MAINTAIN_INTERVAL_SECONDS=3600 MAINTAIN_RETAIN_COMPLETED_PER_TIER=2 "$SCRIPTS/run-maintain.sh"
 root=$RUN_ROOT/root
 cat > "$tmp/maintain-expected" <<EXPECTED
 sync <--root> <$root> <init>
 sync <--root> <$root> <migrate>
 sync <--root> <$root> <configure-scope> <--all>
 sync <--root> <$root> <--database-volume> <$RUN_ROOT/..> <--disk-reserve-bytes> <1025> <configure-budget> <--manifest> <$RUN_ROOT/baseline-manifest.json> <--disk-floor-only>
-sync <--root> <$root> <--database-volume> <$RUN_ROOT/..> <--disk-reserve-bytes> <1025> <maintain> <--reserve-bytes> <1025> <--interval-seconds> <3600> <--bootstrap> <month>
+sync <--root> <$root> <--database-volume> <$RUN_ROOT/..> <--disk-reserve-bytes> <1025> <maintain> <--reserve-bytes> <1025> <--interval-seconds> <3600> <--bootstrap> <month> <--retain-completed-per-tier> <2>
 EXPECTED
 diff -u "$tmp/maintain-expected" "$CALLS"
 

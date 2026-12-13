@@ -295,7 +295,7 @@ struct Receipt {
 	stamp: FileStamp,
 }
 
-fn receipt_lock(path: &Path) -> Result<File> {
+pub(crate) fn receipt_lock(path: &Path) -> Result<File> {
 	let name = path.with_extension("verify.lock");
 	lock(
 		path.parent().context("artifact directory is missing")?,

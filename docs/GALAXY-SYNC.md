@@ -651,7 +651,7 @@ Use the updated migration-aware binary for subsequent legacy migrations.
 publication metadata with HEAD. They choose the first newer generation that
 bridges the imported chain in this order: 1day, 7days, 1month. A completed
 generation's ETag is skipped for the same URL, tier and scope. A broken chain
-requires an explicit full import or `maintain --allow-full`.
+requires explicit recovery through a month re-bootstrap or full import.
 
 The nominal cutoff is the most recent 22:00 UTC at publication. Rolling
 windows extend 1, 7 or 30 days back from it. The 30-day duration is provisional.
@@ -669,7 +669,24 @@ accepted gap begins at the tracking epoch (1970-01-01 UTC) and ends at the
 start of the month window. `--bootstrap` applies only while the chain is empty,
 so it can stay set on later runs; `ops/galaxy-import/run-maintain.sh` passes it
 from `MAINTAIN_BOOTSTRAP`.
-Run the full importer from its own root. The per-root import locks allow
+When no rolling tier bridges the chain, `maintenance.json` and
+`status --spansh-coverage` show the last detected break, including the previous
+end, the available month window start, the gap in seconds when known, and the
+recovery command. Stop the scheduled maintenance process and run
+`maintain --rebootstrap month --once` with its existing root, scope, database,
+and resource options to accept the gap. This imports one pinned month
+generation and records the accepted gap in `accepted_gaps`. Rerun the same
+command after an interrupted import to resume the pinned generation, then
+resume normal maintenance. A continuous chain with an available bridging
+generation refuses re-bootstrap. A legacy-only root can use the same command.
+Its watermark remains visible as an unanchored label, and the first accepted
+gap extends from the tracking epoch to the new month window.
+
+To recover with a full snapshot, run an explicit full import in the affected
+root or run `maintain --allow-full --once` there. The full snapshot can anchor
+the newest chain, and older coverage history remains visible.
+
+For a concurrent full import, use a separate root. The per-root import locks allow
 both processes to proceed while the database advisory lock serializes chunk
 writes. Each root has its own filesystem budget accounting, so account for
 the other root's disk footprint when setting shared capacity limits.
@@ -697,6 +714,17 @@ phase of reconcile. SIGTERM during reconcile discovery or download exits with
 status 143. Archive catch-up exits with status 130 when a signal leaves an
 archive pending. A completed list publishes its final state before exiting
 with status 0. Capture remains independent.
+
+By default, `maintain` retains one completed source artifact per rolling tier
+for verification. Set `--retain-completed-per-tier N` to change the count
+(`0` retires all eligible rolling sources). Maintenance keeps manifests,
+download receipts, import checkpoints, and chain records. It retires older
+rolling bytes only after a durable complete checkpoint and chain entry exist.
+It also removes superseded partial downloads and their durable offsets when a
+probe reports a different ETag for the same rolling URL. Full dumps and inputs
+with incomplete import checkpoints are kept. Each cycle lists its retirements
+in `maintenance.json`. To verify retired bytes again, restore the original
+generation matching its pinned manifest and receipt.
 
 ## Fill capture gaps from finalized archives
 

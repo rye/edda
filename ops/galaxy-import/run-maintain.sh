@@ -132,6 +132,10 @@ set --
 if [ -n "${MAINTAIN_BOOTSTRAP:-}" ]; then
 	set -- --bootstrap "$MAINTAIN_BOOTSTRAP"
 fi
+if [ -n "${MAINTAIN_RETAIN_COMPLETED_PER_TIER:-}" ]; then
+	require_uint "$MAINTAIN_RETAIN_COMPLETED_PER_TIER" MAINTAIN_RETAIN_COMPLETED_PER_TIER
+	set -- "$@" --retain-completed-per-tier "$MAINTAIN_RETAIN_COMPLETED_PER_TIER"
+fi
 [ -r "${MAINTAIN_BUDGET_MANIFEST:-$MANIFEST}" ] || die "A full compressed dump manifest is required for configure-budget"
 if [ -n "${MAINTAIN_BOOTSTRAP:-}" ]; then
 	help=$("$SYNC" maintain --help) || die "Cannot read maintain help from $SYNC"

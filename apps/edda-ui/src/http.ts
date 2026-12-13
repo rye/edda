@@ -5,15 +5,16 @@ import { extname, join } from "node:path";
 import { readUtf8 } from "./config";
 
 const securityHeaders = {
-	"cache-control": "no-store",
 	"x-content-type-options": "nosniff",
 	"referrer-policy": "no-referrer",
 	"content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; manifest-src 'self'; worker-src 'self'",
 };
 
-export function secured(body: BodyInit | null, status = 200, headers?: HeadersInit) {
+// Responses are `no-store` unless a caller names another cache policy.
+export function secured(body: BodyInit | null, status = 200, headers?: HeadersInit, cache = "no-store") {
 	const result = new Headers(headers);
 	for (const [name, value] of Object.entries(securityHeaders)) result.set(name, value);
+	result.set("cache-control", cache);
 	return new Response(body, { status, headers: result });
 }
 

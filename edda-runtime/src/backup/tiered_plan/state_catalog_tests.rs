@@ -20,7 +20,7 @@ fn catalog_preflight_names_and_bounds_are_closed() {
 				.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
 		);
 	}
-	assert_eq!(names.len(), 45);
+	assert_eq!(names.len(), 47);
 	assert_eq!(FUNCTIONS.len(), 4);
 	assert_eq!(TABLES.iter().map(|t| t.columns.len()).sum::<usize>(), 171);
 }

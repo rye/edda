@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { dashboardSource, portNumber, type DatabaseConfig } from "./config";
 import { densityFeed, densityPath } from "./density";
+import { explorerFeeds, explorerReader, type ExplorerReader } from "./explorer";
 import { checkpointFeed } from "./imports";
 
 export function findPassword(source: string, target: readonly string[]): string | undefined {
@@ -93,7 +94,7 @@ const feeds = {
 } as const;
 const now = () => Math.floor(Date.now() / 1000);
 
-export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTimeoutMs?: number) {
+export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTimeoutMs?: number, explorer?: ExplorerReader) {
 	const pool = database && await connect(database);
 	const local = syncDir && checkpointFeed(syncDir, undefined, scanTimeoutMs);
 	const native = new Map<string, (query: URLSearchParams) => Promise<{ body: string; status?: number }>>();
@@ -176,5 +177,5 @@ export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTi
 			return { body };
 		});
 	}
-	return { native, close: () => pool?.close() };
+	return { native, explorer: explorerFeeds(explorer ?? (pool ? explorerReader(pool) : undefined)), close: () => pool?.close() };
 }

@@ -1295,7 +1295,7 @@ async fn run() -> Result<()> {
 			println!("{}", download::adopt(&c.root, &a, &input)?.display());
 		}
 		Command::Backfill(options) => {
-			backfill::run(&options, c.database_url.as_deref(), &guard).await?
+			backfill::run(&options, c.database_url.as_deref(), &guard).await?;
 		}
 		Command::Migrate => edda_galaxy::migrate(&mut db(c.database_url.as_deref()).await?).await?,
 		Command::Status {

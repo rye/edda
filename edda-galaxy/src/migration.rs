@@ -57,6 +57,11 @@ const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 		include_str!("../../migrations/0057_galaxy_explorer_tile.sql"),
 		"explorer tiles",
 	),
+	(
+		58,
+		include_str!("../../migrations/0058_galaxy_eddn_worker_status.sql"),
+		"EDDN worker status",
+	),
 ];
 
 /// Versions of the registered legacy migrations that add relations. Catalogs

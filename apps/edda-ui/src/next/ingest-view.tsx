@@ -16,6 +16,17 @@ interface Batch extends Feed {
 	reset?: boolean;
 	skipped?: number;
 	skip_reasons?: Record<string, number>;
+	/** "database" when a worker on another host published this sample. */
+	source?: "spool" | "database";
+	/** Opaque worker identity; the cursor applies only within one source. */
+	source_id?: string;
+	/** The request's source was replaced, so the cursor was not applied. */
+	source_changed?: boolean;
+	source_host?: string;
+	source_root?: string;
+	liveness?: "live" | "stale";
+	sample_age_seconds?: number;
+	worker?: { listener?: { channel_dropped_messages?: Numeric; last_durable_at?: string } | null } | null;
 	filter?: {
 		location?: { system_name?: string };
 		transport_gap?: boolean;
@@ -25,7 +36,34 @@ interface Batch extends Feed {
 	};
 }
 
+/** Worker liveness caption for the queue health panel. */
+export function workerCaption(sample: Pick<Batch, "source" | "source_host" | "source_root" | "liveness" | "sample_age_seconds" | "has_more" | "pending">) {
+	if (sample.source === "database") {
+		const age = sample.sample_age_seconds == null ? "unknown age" : `${number(Math.round(sample.sample_age_seconds))} s old`;
+		const where = [sample.source_host, sample.source_root].filter(Boolean).join(":");
+		return `${sample.liveness === "live" ? "Worker live" : "Worker stale"} · database sample ${age}${where ? ` · ${where}` : ""}`;
+	}
+	return sample.has_more ? `${number(sample.pending)} queue records remain · reading consecutive pages` : "Worker liveness unknown";
+}
+
 const initial = { buffer: emptyEventBuffer, outside: 0, unlocated: 0, gaps: 0, sample: undefined as Batch | undefined };
+
+/**
+ * Folds one batch into the retained events. Sequences restart when the source
+ * changes or its watermark moves backward, so retained events are dropped
+ * instead of mixed with, or duplicated by, the new sequence.
+ */
+export function applyBatch(previous: typeof initial, batch: Batch): typeof initial {
+	const restart = Boolean(batch.reset || batch.source_changed);
+	const base = restart ? { ...initial, gaps: previous.gaps } : previous;
+	return {
+		sample: batch,
+		buffer: batch.events.reduce(retainEvent, base.buffer),
+		outside: base.outside + (batch.filter?.outside_radius ?? 0),
+		unlocated: base.unlocated + (batch.filter?.unlocated ?? 0),
+		gaps: base.gaps + (batch.skipped ?? 0),
+	};
+}
 const ingestContext = createContext<{
 	filter: Filter;
 	changeFilter: (filter: Filter) => void;
@@ -44,6 +82,7 @@ function IngestPoller({ children }: { children: ReactNode }) {
 	const [state, setState] = useState(initial);
 	const [status, setStatus] = useState<string>();
 	const cursor = useRef<Numeric>(undefined);
+	const source = useRef<string>(undefined);
 	const active = useRef<AbortController>(undefined);
 
 	function changeFilter(next: Filter) {
@@ -64,6 +103,7 @@ function IngestPoller({ children }: { children: ReactNode }) {
 			active.current = controller;
 			const params = new URLSearchParams({ scope: filter.scope, radius_ly: String(filter.radius) });
 			if (cursor.current != null) params.set("after", String(cursor.current));
+			if (source.current != null) params.set("source", source.current);
 			try {
 				const batch = await readJson<Batch>(`/v1/dashboard/eddn?${params}`, signal, token);
 				if (signal.aborted) return;
@@ -72,13 +112,8 @@ function IngestPoller({ children }: { children: ReactNode }) {
 					delay = 1000;
 				} else {
 					if (batch.next_after != null) cursor.current = batch.next_after;
-					setState(previous => ({
-						sample: batch,
-						buffer: batch.events.reduce(retainEvent, previous.buffer),
-						outside: previous.outside + (batch.filter?.outside_radius ?? 0),
-						unlocated: previous.unlocated + (batch.filter?.unlocated ?? 0),
-						gaps: previous.gaps + (batch.skipped ?? 0),
-					}));
+					if (batch.source_id != null) source.current = batch.source_id;
+					setState(previous => applyBatch(previous, batch));
 					setStatus(undefined);
 					// An unconfigured sync directory only changes when the server restarts.
 					delay = batch.status === "not_configured" ? 30000 : batch.has_more ? 100 : 1000;
@@ -143,6 +178,7 @@ export function IngestView() {
 	const { sample, buffer, gaps, outside, unlocated } = state;
 	const waiting = sample?.status === "center_unavailable";
 	const detail = sample?.filter;
+	const listener = sample?.source === "database" ? sample.worker?.listener : undefined;
 	const feedState = waiting ? "Waiting for location" : sample?.status === "available"
 		? sample.has_more ? "Catching up" : "Observing" : sample?.status === "not_configured" ? "Not configured" : undefined;
 	function update(next: Filter) {
@@ -158,11 +194,15 @@ export function IngestView() {
 			<Metrics values={[
 				["Worker ACK", number(sample?.through)], ["Pending", number(sample?.pending)],
 				["Inspection gaps", number(gaps)], ["Retained events", number(buffer.rows.length)],
+				...(listener ? [
+					["Receive drops", number(listener.channel_dropped_messages)],
+					["Last durable capture", listener.last_durable_at ? time(Date.parse(listener.last_durable_at) / 1000) : "—"],
+				] satisfies [string, string][] : []),
 			]} />
-			{sample?.status === "available" && <p className="caption">{sample.has_more
-				? `${number(sample.pending)} queue records remain · reading consecutive pages` : "Worker liveness unknown"}</p>}
-			{sample?.status === "not_configured" && <p>Requires an EDDN sync directory.</p>}
+			{sample?.status === "available" && <p className="caption">{workerCaption(sample)}</p>}
+			{sample?.status === "not_configured" && <p>Requires an EDDN sync directory or a dashboard database.</p>}
 			{sample?.reset && <p role="status">Worker watermark moved backward. Inspector cursor reset.</p>}
+			{sample?.source_changed && <p role="status">EDDN source changed. Inspector cursor reset.</p>}
 			{Boolean(sample?.skipped) && <p role="status">Queue records unavailable: {
 				Object.entries(sample?.skip_reasons ?? {}).map(([reason, count]) => `${number(count)} ${reason}`).join(", ") || number(sample?.skipped)
 			}</p>}

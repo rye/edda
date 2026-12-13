@@ -25,10 +25,13 @@ struct Inspector {
 	app: App,
 	root: Option<PathBuf>,
 	pool: Option<sqlx::PgPool>,
+	/// Dashboard database: EDDN worker status published by a remote worker.
+	database: Option<std::sync::Arc<eddn_status::Reader>>,
 }
 
 mod commander;
 mod database;
+mod eddn_status;
 mod galaxy;
 mod pwa;
 #[derive(Clone, Default)]
@@ -52,12 +55,15 @@ pub(crate) fn router_with_options(
 	pool: Option<sqlx::PgPool>,
 	options: &Options,
 ) -> anyhow::Result<Router> {
+	let database_pool = database::pool(options)?;
 	let legacy = Router::new()
 		.route("/v1/inspector/eddn", get(eddn))
 		.with_state(Inspector {
 			app: app.clone(),
 			root: root.clone(),
 			pool: pool.clone(),
+			// The legacy route is outside the trusted-device layer: spool only.
+			database: None,
 		});
 	let mut dashboard_app = app;
 	let mut trusted_header = None;
@@ -84,20 +90,18 @@ pub(crate) fn router_with_options(
 			get(crate::announcements::websocket),
 		)
 		.with_state(dashboard_app.clone());
-	let database_pool = database::pool(options)?;
 	let reader = dashboard_app.credentials.reader;
-	let mut private = Router::new()
-		.route("/v1/dashboard/eddn", get(eddn))
-		.with_state(Inspector {
-			app: dashboard_app.clone(),
-			root: root.clone(),
-			pool: pool.clone(),
-		})
-		.merge(streams)
-		.merge(crate::galaxy::directory_router(dashboard_app.clone(), pool))
-		.merge(commander::router(dashboard_app.clone()))
-		.merge(database::router(reader, database_pool.clone()))
-		.merge(galaxy::router(dashboard_app, root, database_pool));
+	let mut private = eddn_router(
+		dashboard_app.clone(),
+		root.clone(),
+		pool.clone(),
+		database_pool.clone(),
+	)
+	.merge(streams)
+	.merge(crate::galaxy::directory_router(dashboard_app.clone(), pool))
+	.merge(commander::router(dashboard_app.clone()))
+	.merge(database::router(reader, database_pool.clone()))
+	.merge(galaxy::router(dashboard_app, root, database_pool));
 	let capture_status = options.capture_status.clone();
 	private = private.route(
 		"/v1/dashboard/eddn/capture",
@@ -129,6 +133,22 @@ pub(crate) fn router_with_options(
 		)
 		.merge(legacy)
 		.merge(private))
+}
+
+pub(crate) fn eddn_router(
+	app: App,
+	root: Option<PathBuf>,
+	pool: Option<sqlx::PgPool>,
+	database: Option<sqlx::PgPool>,
+) -> Router {
+	Router::new()
+		.route("/v1/dashboard/eddn", get(eddn))
+		.with_state(Inspector {
+			app,
+			root,
+			pool,
+			database: database.map(|pool| std::sync::Arc::new(eddn_status::Reader::new(pool))),
+		})
 }
 
 fn shell_router() -> Router {
@@ -235,6 +255,8 @@ enum Scope {
 #[serde(deny_unknown_fields)]
 struct Cursor {
 	after: Option<u64>,
+	/// The `source_id` the cursor came from. A different source resets it.
+	source: Option<String>,
 	#[serde(default)]
 	scope: Scope,
 	#[serde(default = "default_radius")]
@@ -267,7 +289,7 @@ async fn eddn(
 			Json(json!({"error":"invalid_inspector_radius"})),
 		));
 	}
-	if state.root.is_none() {
+	if state.root.is_none() && state.database.is_none() {
 		return secured(Json(json!({"status":"not_configured","events":[]})));
 	}
 	match inspect(state, query).await {
@@ -290,12 +312,10 @@ async fn inspect(state: Inspector, query: Cursor) -> Result<Value, crate::failur
 			json!({"status":"center_unavailable", "events":[], "radius_ly":query.radius_ly}),
 		);
 	}
-	let root = state.root.unwrap();
-	let mut batch = store_reads::offload(&state.app, move || {
-		read_batch(&root, query.after)
-			.map_err(|_| fail(FailureKind::Unavailable, "eddn_inspector_unavailable"))
-	})
-	.await?;
+	let mut batch = read_source(&state, query.after, query.source.as_deref()).await?;
+	if batch["status"] != "available" {
+		return Ok(batch);
+	}
 	if let Some(center) = center {
 		let mut events = std::mem::take(batch["events"].as_array_mut().unwrap());
 		let resolved = resolve_positions(state.pool.as_ref(), &events).await;
@@ -318,6 +338,95 @@ async fn inspect(state: Inspector, query: Cursor) -> Result<Value, crate::failur
 		batch["filter"] = json!({"scope":"all", "outside_radius":0,"unlocated":0});
 	}
 	Ok(batch)
+}
+
+/// Reads the local spool or a database copy published by a worker on another
+/// host, keeping the client's current source while it stays live. A cursor
+/// from another source is not applied: the response starts that source afresh
+/// and reports `source_changed`.
+async fn read_source(
+	state: &Inspector,
+	after: Option<u64>,
+	requested: Option<&str>,
+) -> Result<Value, crate::failure::Failure> {
+	let unavailable = || fail(FailureKind::Unavailable, "eddn_inspector_unavailable");
+	let local = match state.root.clone() {
+		Some(root) => store_reads::offload(&state.app, move || Ok(local_spool(&root))).await?,
+		None => None,
+	};
+	// A live local spool needs no database read.
+	let latest = match (&state.database, &local) {
+		(Some(reader), Some(local)) if !eddn_status::local_is_enough(local, requested) => {
+			Some(reader.latest().await)
+		}
+		(Some(reader), None) => Some(reader.latest().await),
+		_ => None,
+	};
+	let rows = match &latest {
+		Some(eddn_status::Latest::Found(rows)) => rows.as_slice(),
+		_ => &[],
+	};
+	let Some((id, choice, _)) = eddn_status::choose(local.as_ref(), rows, requested) else {
+		if latest.is_none() {
+			return Err(unavailable());
+		}
+		let status = match latest {
+			Some(eddn_status::Latest::Empty) => "no_worker_status",
+			Some(eddn_status::Latest::MigrationRequired) => "migration_required",
+			_ => "unavailable",
+		};
+		return Ok(
+			json!({"status":status,"source":"database","events":[],"sampled_at_unix":crate::now()}),
+		);
+	};
+	let changed = requested.is_some_and(|previous| previous != id);
+	let after = after.filter(|_| !changed);
+	let mut batch = match choice {
+		eddn_status::Choice::Database(row) => {
+			let reader = state.database.as_ref().ok_or_else(unavailable)?;
+			eddn_status::batch(reader.pool(), row, after)
+				.await
+				.ok_or_else(unavailable)?
+		}
+		eddn_status::Choice::Spool => {
+			let root = state.root.clone().ok_or_else(unavailable)?;
+			let mut batch = store_reads::offload(&state.app, move || {
+				read_batch(&root, after).map_err(|_| unavailable())
+			})
+			.await?;
+			batch["source"] = json!("spool");
+			batch
+		}
+	};
+	batch["source_id"] = json!(id);
+	batch["source_changed"] = json!(changed);
+	Ok(batch)
+}
+
+/// The spool readable on this host: its canonical root, ACK and the ACK's
+/// age by the local clock.
+fn local_spool(root: &Path) -> Option<eddn_status::Local> {
+	static HOST: std::sync::LazyLock<String> =
+		std::sync::LazyLock::new(edda_galaxy_sync::eddn_status::worker_host);
+	let path = root.join("ack.json");
+	let age_seconds = std::fs::metadata(&path)
+		.and_then(|m| m.modified())
+		.ok()?
+		.elapsed()
+		.map_or(0.0, |age| age.as_secs_f64());
+	let ack = read_json(&path, 64).ok()?.as_u64()?;
+	let root = root
+		.canonicalize()
+		.ok()?
+		.into_os_string()
+		.into_string()
+		.ok()?;
+	Some(eddn_status::Local {
+		host: HOST.clone(),
+		root,
+		ack,
+		age_seconds,
+	})
 }
 
 fn coords(value: &Value) -> Option<[f64; 3]> {

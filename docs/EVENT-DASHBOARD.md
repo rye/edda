@@ -102,6 +102,34 @@ Without this option the EDDN card says “Not configured”; journal inspection
 continues independently. Before the worker creates its first ACK, the optional
 EDDN feed reports unavailable and retries.
 
+When the worker runs on another host, configure the dashboard database
+instead. After migration 0058 the worker publishes its ACK, captured sequence,
+`listener.json` counters and its newest 256 outcomes to
+`edda_galaxy.eddn_worker_status` and `edda_galaxy.eddn_recent_outcome`. Rows
+are keyed by the worker's host name and canonical spool root, since two hosts
+may use the same path.
+
+The EDDN feed serves one source per client. It keeps the client's current
+source (sent back as `source` with the cursor) while that source is live.
+Otherwise it prefers a live local spool, then the most recently updated
+worker. A local spool counts as live while its `ack.json` is recent or this
+host's own worker row is live, and is skipped when its ACK is behind that
+row. Liveness ages come from the database clock for database rows and from
+the local clock for the spool, so clocks are never compared across hosts. A
+live local spool is served without a database read; otherwise the status read
+is shared by all polls for one second, and for five seconds after a failure.
+
+Responses carry `source` (`spool` or `database`) and an opaque `source_id`.
+When the request named a different source, the cursor is not applied and
+`source_changed` is true; the Ingest view then drops its retained events, as
+it does on `reset`. Database responses also carry `source_host`,
+`source_root`, `sample_age_seconds` and `liveness`, which becomes `stale`
+after 90 seconds without an update. An idle worker refreshes its row every 15
+seconds and retries a failed write after 15 seconds. Database events keep
+bounded scalar message fields and the outcome report, not the raw envelope.
+The restricted galaxy reader has no access to these tables, and the legacy
+`/v1/inspector/eddn` route reads only the local spool.
+
 ## Commander view
 
 Open **Commander** to see the last confirmed location, material inventory,

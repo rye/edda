@@ -244,6 +244,7 @@ export const statusLabel = (status: string) => ({
 	available: "Available", migration_required: "Migration required",
 	not_configured: "Database not configured", busy: "Feed busy",
 	unavailable: "Feed unavailable", missing: "Missing",
+	no_worker_status: "No worker status in database",
 })[status] ?? status;
 
 export function number(value?: Numeric | null, digits = 2) {

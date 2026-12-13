@@ -5,10 +5,39 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { start } from "../src/server";
 import { captureRetryDelay } from "../src/next/capture-status";
+import { applyBatch, workerCaption } from "../src/next/ingest-view";
+import { emptyEventBuffer } from "../src/next/events";
 import { dashboardRouter } from "../src/next/shell";
 
 test("capture feed retry delays double up to a minute", () => {
 	expect([0, 1, 2, 6, 10].map(captureRetryDelay)).toEqual([1000, 2000, 4000, 60_000, 60_000]);
+});
+
+test("worker captions name the database sample's age and root", () => {
+	expect(workerCaption({ source: "database", liveness: "live", sample_age_seconds: 4.6, source_root: "/spool/root" }))
+		.toBe("Worker live · database sample 5 s old · /spool/root");
+	expect(workerCaption({ source: "database", liveness: "live", sample_age_seconds: 1, source_host: "worker", source_root: "/spool" }))
+		.toBe("Worker live · database sample 1 s old · worker:/spool");
+	expect(workerCaption({ source: "database", liveness: "stale", sample_age_seconds: 300 }))
+		.toBe("Worker stale · database sample 300 s old");
+	expect(workerCaption({ source: "spool", has_more: false })).toBe("Worker liveness unknown");
+	expect(workerCaption({ has_more: true, pending: "12" })).toBe("12 queue records remain · reading consecutive pages");
+});
+
+test("a source change or reset restarts retained events instead of duplicating them", () => {
+	const event = (sequence: number) => ({ source: "eddn", sequence: String(sequence), id: `eddn:${sequence}`, kind: "FSDJump" });
+	const batch = (sequences: number[], extra: object = {}) => ({
+		status: "available", source_id: "a", events: sequences.map(event), skipped: 1, ...extra,
+	}) as unknown as Parameters<typeof applyBatch>[1];
+	const empty = { buffer: emptyEventBuffer, outside: 0, unlocated: 0, gaps: 0, sample: undefined };
+	const first = applyBatch(empty, batch([1, 2]));
+	const next = applyBatch(first, batch([3]));
+	expect(next.buffer.rows.map(row => row.envelope.sequence)).toEqual(["3", "2", "1"]);
+	const changed = applyBatch(next, batch([1, 2], { source_id: "b", source_changed: true }));
+	expect(changed.buffer.rows.map(row => row.envelope.sequence)).toEqual(["2", "1"]);
+	const reset = applyBatch(changed, batch([2], { reset: true }));
+	expect(reset.buffer.rows.map(row => row.envelope.sequence)).toEqual(["2"]);
+	expect(reset.gaps).toBe(4);
 });
 
 test("Ingest shows capture health and retains events across routes", async () => {

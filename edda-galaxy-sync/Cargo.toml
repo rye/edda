@@ -35,6 +35,7 @@ edda-galaxy = { path = "../edda-galaxy" }
 edda-galaxy-contract = { path = "../edda-galaxy-contract" }
 edda-sources = { path = "../edda-sources" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+whoami = { version = "1.6", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

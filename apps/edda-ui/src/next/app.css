@@ -2,7 +2,8 @@
 	color-scheme: dark;
 	font: 15px/1.5 system-ui, sans-serif;
 	color: #e3edf4;
-	background: #0c1622;
+	--background: #0c1622;
+	background: var(--background);
 	--panel: #142233;
 	--line: #30475a;
 	--muted: #a9bac9;
@@ -33,7 +34,7 @@ h3, figcaption { font-size: 1rem; font-weight: 650; }
 select, button, input { font: inherit; accent-color: var(--accent); }
 select, button, input[type=password] {
 	border: 1px solid var(--line); border-radius: .35rem; padding: .3rem .5rem;
-	background: #0c1622; color: inherit;
+	background: var(--background); color: inherit;
 }
 select { max-width: min(12rem, 50vw); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -55,7 +56,7 @@ select { max-width: min(12rem, 50vw); }
 .density { margin-top: .8rem; }
 .density figcaption span { margin-inline-start: .45rem; color: var(--muted); font-size: .8rem; font-weight: 400; }
 .map-frame, .plot-frame, .import-list { position: relative; }
-.map-frame, .plot-frame { background: #0c1622; border: 1px solid var(--line); border-radius: .45rem; }
+.map-frame, .plot-frame { background: var(--background); border: 1px solid var(--line); border-radius: .45rem; }
 .map-frame { aspect-ratio: 1; }
 .map-frame canvas { display: block; width: 100%; height: 100%; }
 .empty { position: absolute; inset: 0; display: grid; place-content: center; color: var(--muted); pointer-events: none; }
@@ -119,4 +120,20 @@ thead { position: sticky; top: 0; background: var(--panel); }
 	nav { gap: .2rem; }
 	nav a { padding: .25rem .4rem; }
 	.import-list { height: 18rem; }
+}
+
+input[type=search] {
+	border: 1px solid var(--line); border-radius: .35rem; padding: .3rem .5rem;
+	background: var(--background); color: inherit;
+}
+.event-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 1rem; align-items: start; }
+.event-list { display: grid; gap: .45rem; max-height: 34rem; overflow: auto; }
+.event-list button { text-align: start; overflow-wrap: anywhere; }
+.event-list button span { display: block; color: var(--muted); }
+.event-grid button[aria-pressed=true] { border-color: var(--accent); }
+.event-detail { overflow-wrap: anywhere; }
+.event-detail pre { max-height: 27rem; overflow: auto; white-space: pre-wrap; }
+.event-detail details { padding-inline-start: 1rem; }
+@media (max-width: 48rem) {
+	.event-grid { grid-template-columns: minmax(0, 1fr); }
 }

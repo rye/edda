@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { start } from "../src/server";
+import { readStream, reconnect } from "../src/next/stream";
 
 const token = "synthetic-reader-credential-only";
 const feed = "/v1/dashboard/galaxy/coverage";
@@ -19,6 +21,7 @@ let tokenUi: Awaited<ReturnType<typeof start>>;
 let trustedUi: Awaited<ReturnType<typeof start>>;
 let finishStream: () => void;
 let upstreamFinished = false;
+const refusedStreams = new Set<number>();
 
 beforeAll(async () => {
 	directory = await mkdtemp(join(tmpdir(), "edda-ui-http-"));
@@ -54,6 +57,14 @@ beforeAll(async () => {
 					},
 				});
 				return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+			}
+			const refusal = Number(url.searchParams.get("refuse"));
+			if (url.pathname === events && (refusal === 401 || refusal === 403)) {
+				server.timeout(request, 0);
+				return new Response(new ReadableStream({
+					start(controller) { controller.enqueue(new Uint8Array([32])); },
+					cancel() { refusedStreams.add(refusal); },
+				}), { status: refusal });
 			}
 			if (url.pathname === events && request.headers.get("origin") !== server.url.origin) {
 				return new Response(null, { status: 403 });
@@ -93,6 +104,21 @@ function rawGet(url: URL, path: string, extra: string[] = [], host = url.host) {
 	});
 }
 
+for (const status of [401, 403]) {
+	test(`proxied ${status} aborts the upstream body and invokes onRefused`, async () => {
+		const signal = AbortSignal.timeout(2000);
+		const path = new URL(`${events}?refuse=${status}`, tokenUi.server.url).href;
+		let refused = false;
+		await reconnect(signal, () => readStream(path, signal, token, () => {}),
+			() => { throw new Error("Unexpected retry"); },
+			() => { refused = true; });
+		expect(refused).toBe(true);
+		// Cancel promptly: an uncanceled refused body is otherwise released about a second later.
+		for (let attempt = 0; attempt < 20 && !refusedStreams.has(status); attempt++) await Bun.sleep(10);
+		expect(refusedStreams.has(status)).toBe(true);
+	});
+}
+
 test("legacy allowlist, secured headers, reloads, session, and React routes", async () => {
 	const url = tokenUi.server.url;
 	const shell = await fetch(new URL("/dashboard", url));
@@ -114,7 +140,7 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 	expect(await (await fetch(new URL("/dashboard/app.js", url))).text()).toBe("// second revision");
 	expect(await (await fetch(new URL("/dashboard/session", url))).json()).toEqual({ trusted_devices: false });
 	expect(await (await fetch(new URL("/dashboard/session", trustedUi.server.url))).json()).toEqual({ trusted_devices: true });
-	for (const path of ["/", "/backfill", "/galaxy"]) {
+	for (const path of ["/", "/backfill", "/galaxy", "/events"]) {
 		const page = await fetch(new URL(path, url), { redirect: "manual" });
 		expect(page.status).toBe(200);
 		expect(page.headers.get("content-security-policy")).toBe(shell.headers.get("content-security-policy"));
@@ -128,6 +154,66 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 		const response = await fetch(new URL(alias, url));
 		expect(new URL(response.url).pathname).toBe(path);
 		expect(await response.text()).toContain('src="/next/app.js"');
+	}
+});
+
+test("React PWA scope and theme match the dashboard shell", async () => {
+	const url = tokenUi.server.url;
+	const manifest = await (await fetch(new URL("/manifest.webmanifest", url))).json();
+	const css = await (await fetch(new URL("/next/app.css", url))).text();
+	expect(manifest.scope).toBe("/");
+	expect(manifest.id).toBe("/events");
+	expect(manifest.icons).toContainEqual(expect.objectContaining({ type: "image/svg+xml" }));
+	expect(manifest.icons).toContainEqual(expect.objectContaining({ sizes: "512x512", purpose: "any maskable" }));
+	expect(manifest.start_url).toBe("/events");
+	expect(css.match(/:root\s*\{[^}]*--background:\s*(#[\da-f]+);/)?.[1]).toBe(manifest.theme_color);
+	for (const route of ["/", "/backfill", "/galaxy", "/events"]) {
+		const html = await (await fetch(new URL(route, url))).text();
+		expect(html).toContain(`<meta name="theme-color" content="${manifest.theme_color}">`);
+		expect(html).toContain('href="/manifest.webmanifest"');
+		expect(html).toContain('href="/next/app.css"');
+	}
+	for (const [path, type] of [["/manifest.webmanifest", "application/manifest+json"], ["/sw.js", "text/javascript"]]) {
+		const head = await fetch(new URL(path, url), { method: "HEAD" });
+		expect(head.status).toBe(200);
+		expect(head.headers.get("content-type")).toStartWith(type!);
+		expect(await head.text()).toBe("");
+	}
+	const listeners = new Map<string, (event: unknown) => void>();
+	runInNewContext(await (await fetch(new URL("/sw.js", url))).text(), {
+		URL, self: { location: url, addEventListener: (name: string, listener: (event: unknown) => void) => listeners.set(name, listener) },
+	});
+	for (const path of ["/v1/dashboard/events", "/health", "/health/ready"]) {
+		listeners.get("fetch")!({
+			request: new Request(new URL(path, url)),
+			respondWith() { throw new Error(`Worker intercepted ${path}`); },
+		});
+	}
+});
+
+test("the injected bridge opens /events from a legacy hash or Live events click", async () => {
+	const url = tokenUi.server.url;
+	const html = await (await fetch(new URL("/dashboard#events", url))).text();
+	expect(html).toContain(bridgeTag);
+	const script = await (await fetch(new URL("/next/legacy-bridge.js", url))).text();
+	for (const direct of [true, false]) {
+		const destinations: string[] = [];
+		let click: (() => void) | undefined;
+		runInNewContext(script, {
+			location: {
+				hash: direct ? "#events" : "#commander",
+				replace: (path: string) => destinations.push(path),
+				assign: (path: string) => destinations.push(path),
+			},
+			document: { getElementById: (id: string) => id === "view-events" ? {
+				addEventListener: (_name: string, listener: (event: Event) => void) => {
+					click = () => listener(new Event("click"));
+				},
+			} : null },
+			window: { addEventListener() {} },
+		});
+		if (!direct) click!();
+		expect(destinations).toEqual(["/events"]);
 	}
 });
 

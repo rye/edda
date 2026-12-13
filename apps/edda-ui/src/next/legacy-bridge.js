@@ -1,7 +1,7 @@
 "use strict";
 
 (() => {
-	const routes = new Map([["#backfill", "/backfill"], ["#galaxy", "/galaxy"]]);
+	const routes = new Map([["#events", "/events"], ["#backfill", "/backfill"], ["#galaxy", "/galaxy"]]);
 	function followHash() {
 		const path = routes.get(location.hash);
 		if (path) location.replace(path);

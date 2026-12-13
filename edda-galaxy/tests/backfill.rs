@@ -1,6 +1,6 @@
-use super::{DryCursor, Extractor, System, backfill_wins, batch, progress};
-use crate::{ingest_spansh_chunk, migrate_online};
 use anyhow::Result;
+use edda_galaxy::backfill::{DryCursor, Extractor, System, backfill_wins, batch, progress};
+use edda_galaxy::{ingest_spansh_chunk, migrate_online};
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -16,14 +16,16 @@ impl<const REVISION: i32, const OTHER: bool> Extractor for Names<REVISION, OTHER
 		for system in systems {
 			let value = &system.record["name"];
 			let time = system.stamps["/name"][0].as_str().unwrap();
-			sqlx::query("INSERT INTO fixture VALUES ($1,$2,$3,false,0) ON CONFLICT DO NOTHING")
-				.bind(system.address)
-				.bind(value)
-				.bind(time)
-				.execute(&mut *db)
-				.await?;
+			sqlx::query(
+				"INSERT INTO public.fixture VALUES ($1,$2,$3,false,0) ON CONFLICT DO NOTHING",
+			)
+			.bind(system.address)
+			.bind(value)
+			.bind(time)
+			.execute(&mut *db)
+			.await?;
 			let (stored, stored_time, forward): (Value, String, bool) = sqlx::query_as(
-				"SELECT value,observed,forward FROM fixture WHERE address=$1 FOR UPDATE",
+				"SELECT value,observed,forward FROM public.fixture WHERE address=$1 FOR UPDATE",
 			)
 			.bind(system.address)
 			.fetch_one(&mut *db)
@@ -35,7 +37,7 @@ impl<const REVISION: i32, const OTHER: bool> Extractor for Names<REVISION, OTHER
 					(&stored, stored_time.as_str(), forward)
 				};
 			sqlx::query(
-				"UPDATE fixture SET value=$2,observed=$3,forward=$4,visits=visits+1 WHERE address=$1",
+				"UPDATE public.fixture SET value=$2,observed=$3,forward=$4,visits=visits+1 WHERE address=$1",
 			)
 			.bind(system.address)
 			.bind(value)
@@ -52,7 +54,7 @@ async fn fixture(pg: &IsolatedPostgres) -> Result<IsolatedDatabase> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	migrate_online(&mut db).await?;
-	sqlx::query("CREATE TABLE fixture(address text PRIMARY KEY,value jsonb NOT NULL,observed text NOT NULL,forward bool NOT NULL,visits integer NOT NULL)").execute(&mut db).await?;
+	sqlx::query("CREATE TABLE public.fixture(address text PRIMARY KEY,value jsonb NOT NULL,observed text NOT NULL,forward bool NOT NULL,visits integer NOT NULL)").execute(&mut db).await?;
 	Ok(database)
 }
 
@@ -99,7 +101,7 @@ async fn resume_revision_and_precedence() -> Result<()> {
 	for address in [1, 2, u64::MAX] {
 		ingest(&mut db, &[system(address)]).await?;
 	}
-	sqlx::query("INSERT INTO fixture VALUES ('1','\"Newer forward\"','2026-12-01T00:00:00.000000000Z',true,0),
+	sqlx::query("INSERT INTO public.fixture VALUES ('1','\"Newer forward\"','2026-12-01T00:00:00.000000000Z',true,0),
 		('2','\"Equal forward\"','2026-01-01T00:00:00.000000000Z',true,0)")
 		.execute(&mut db).await?;
 	let hash: String = sqlx::query_scalar("SELECT min(hash) FROM edda_galaxy.baseline_chunk")
@@ -124,7 +126,7 @@ async fn resume_revision_and_precedence() -> Result<()> {
 			.is_err()
 	);
 	assert_eq!(progress(&mut db).await?, json!([]));
-	let visits: i64 = sqlx::query_scalar("SELECT coalesce(sum(visits),0) FROM fixture")
+	let visits: i64 = sqlx::query_scalar("SELECT coalesce(sum(visits),0) FROM public.fixture")
 		.fetch_one(&mut db)
 		.await?;
 	assert_eq!(visits, 0);
@@ -141,7 +143,7 @@ async fn resume_revision_and_precedence() -> Result<()> {
 	let mut db = database.connect().await?;
 	assert_eq!(walk(&mut db, &Names::<1>).await?.1, 2);
 	let rows: Vec<(Value, i32)> =
-		sqlx::query_as("SELECT value,visits FROM fixture ORDER BY address COLLATE \"C\"")
+		sqlx::query_as("SELECT value,visits FROM public.fixture ORDER BY address COLLATE \"C\"")
 			.fetch_all(&mut db)
 			.await?;
 	assert_eq!(
@@ -208,7 +210,7 @@ async fn concurrent_import_fragmentation_and_deleted_chunk() -> Result<()> {
 	.await?;
 	assert_eq!(deleted, 2);
 	assert_eq!(walk(&mut db, &Names::<2>).await?.1, 6);
-	let visits: Vec<i32> = sqlx::query_scalar("SELECT visits FROM fixture ORDER BY address")
+	let visits: Vec<i32> = sqlx::query_scalar("SELECT visits FROM public.fixture ORDER BY address")
 		.fetch_all(&mut db)
 		.await?;
 	assert_eq!(visits, [2; 6]);

@@ -210,6 +210,3 @@ pub async fn progress(db: &mut PgConnection) -> Result<Value> {
 		"SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY extractor, shard),'[]') FROM edda_galaxy.backfill_cursor c",
 	).fetch_one(db).await?)
 }
-
-#[cfg(test)]
-mod tests;

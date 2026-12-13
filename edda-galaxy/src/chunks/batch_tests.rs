@@ -197,6 +197,8 @@ async fn apply_rowwise(
 			classification: "duplicate",
 			applied: 0,
 			skipped_future_patches,
+			invalid_spansh_system_clocks: 0,
+			stale_spansh_system_clocks: 0,
 			duplicate: true,
 			ignored: false,
 		});
@@ -276,6 +278,8 @@ async fn apply_rowwise(
 		classification: if applied > 0 { "applied" } else { "ignored" },
 		applied,
 		skipped_future_patches,
+		invalid_spansh_system_clocks: 0,
+		stale_spansh_system_clocks: 0,
 		duplicate: false,
 		ignored: applied == 0,
 	})

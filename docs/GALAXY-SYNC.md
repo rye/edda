@@ -509,6 +509,44 @@ out-of-tolerance system, body, station, and independently dated fact subtrees.
 The worker's ingest report and the Spansh and archive import checkpoints expose
 `skipped_future_patches`, which counts skipped entity patches.
 
+All system-scoped fields from one Spansh record share one observation time:
+the oldest of the system `date` and all non-null entries in the system-level
+`timestamps` object, normalized to UTC. Projected system name and coordinates
+use that same time. An invalid clock or a minimum more than one hour older
+than the system date causes the record to use its date. The ingest report
+counts invalid clock entries and systems that exceeded the lag bound.
+A future system date still excludes the system observation. Nested observations (bodies, stations, markets, signals,
+shipyards and outfitting) keep their own `updateTime`. Body attribute clocks
+can be years older than their body update and are retained as source data.
+EDDN fields use their message timestamp. The newest observation time wins
+for each stored field.
+
+Existing chunks can still be decoded. A replay preserves winning stamps, so
+an existing parent stamp that is too new will survive a replay with an older
+attribute stamp. For a bounded maintenance check, fetch the chunk containing a
+specific system with this read-only query (bind the decimal address as `$1`):
+
+```sql
+SELECT s.ordinal, encode(c.payload, 'base64') AS payload
+FROM edda_galaxy.baseline_system AS s
+JOIN edda_galaxy.baseline_chunk AS c ON c.hash = s.chunk
+WHERE s.address = $1;
+```
+
+Base64-decode and gunzip the payload, then select the zero-based ordinal.
+For example, this jq query emits the source clocks and the stored factions
+clock. Normalize the source clocks to UTC before selecting the minimum.
+Only compare a stored field against raw clocks from the same source
+observation, since a reconciled system can combine multiple observations.
+
+```jq
+.[$ordinal] |
+select(.system.factions != null and .system.timestamps != null) |
+.stamps[""] as $stamps |
+{date: .system.date, attributes: .system.timestamps,
+ stored: $stamps.v[($stamps.x.factions // 0)][0]}
+```
+
 To find projected fields already carrying future-dated provenance, run this
 read-only query. It resolves each field's revision using the compact dictionary
 and its field exceptions.

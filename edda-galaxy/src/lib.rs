@@ -77,6 +77,10 @@ pub struct IngestReport {
 	pub applied: u64,
 	/// Projected entity patches beyond the 24-hour receipt-time tolerance.
 	pub skipped_future_patches: u64,
+	/// Invalid system attribute clock entries that caused a fallback to the system date.
+	pub invalid_spansh_system_clocks: u64,
+	/// Systems that fell back to their date because the oldest clock exceeded the lag limit.
+	pub stale_spansh_system_clocks: u64,
 	pub duplicate: bool,
 	pub ignored: bool,
 }
@@ -109,6 +113,35 @@ fn timestamp(v: &Value) -> Result<String> {
 	Ok(parsed
 		.with_timezone(&Utc)
 		.to_rfc3339_opts(SecondsFormat::Nanos, true))
+}
+const MAX_SPANSH_SYSTEM_CLOCK_LAG: TimeDelta = TimeDelta::hours(1);
+
+fn spansh_system_time(system: &Value, date: &str, latest: &str) -> (String, u64, u64) {
+	let mut oldest = date.to_owned();
+	let mut invalid = 0;
+	if let Some(clocks) = system["timestamps"].as_object() {
+		for clock in clocks.values().filter(|clock| !clock.is_null()) {
+			match timestamp(clock) {
+				Ok(at) if at.starts_with('+') => invalid += 1,
+				Ok(at) if at.as_str() < oldest.as_str() => oldest = at,
+				Ok(_) => {}
+				Err(_) => invalid += 1,
+			}
+		}
+	}
+	if beyond_tolerance(date, latest) || invalid > 0 {
+		return (date.to_owned(), invalid, 0);
+	}
+	if oldest != date
+		&& let (Ok(date_at), Ok(oldest_at)) = (
+			date.parse::<DateTime<Utc>>(),
+			oldest.parse::<DateTime<Utc>>(),
+		)
+		&& date_at - oldest_at > MAX_SPANSH_SYSTEM_CLOCK_LAG
+	{
+		return (date.to_owned(), 0, 1);
+	}
+	(oldest, 0, 0)
 }
 fn latest_observation_time(received_at: DateTime<Utc>) -> String {
 	(received_at + TimeDelta::days(1)).to_rfc3339_opts(SecondsFormat::Nanos, true)
@@ -565,6 +598,8 @@ fn ignored() -> IngestReport {
 		classification: "ignored",
 		applied: 0,
 		skipped_future_patches: 0,
+		invalid_spansh_system_clocks: 0,
+		stale_spansh_system_clocks: 0,
 		duplicate: false,
 		ignored: true,
 	}
@@ -812,6 +847,8 @@ async fn apply(
 	if patches.is_empty() {
 		return Ok(IngestReport {
 			skipped_future_patches,
+			invalid_spansh_system_clocks: 0,
+			stale_spansh_system_clocks: 0,
 			..ignored()
 		});
 	}
@@ -838,6 +875,8 @@ async fn apply(
 			classification: "duplicate",
 			applied: 0,
 			skipped_future_patches,
+			invalid_spansh_system_clocks: 0,
+			stale_spansh_system_clocks: 0,
 			duplicate: true,
 			ignored: false,
 		});
@@ -985,6 +1024,8 @@ async fn apply(
 		classification: if applied > 0 { "applied" } else { "ignored" },
 		applied,
 		skipped_future_patches,
+		invalid_spansh_system_clocks: 0,
+		stale_spansh_system_clocks: 0,
 		duplicate: false,
 		ignored: applied == 0,
 	})

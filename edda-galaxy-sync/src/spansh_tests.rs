@@ -84,7 +84,7 @@ impl Fixture {
 						stop: &stop,
 						artifact: "fixture",
 						coverage_artifact: None,
-						checkpoint: &root.join("progress.json"),
+						checkpoint: CheckpointTarget::File(&root.join("progress.json")),
 						limit: &StorageLimit::default(),
 						guard: &ResourceGuard {
 							root: root.clone(),
@@ -211,7 +211,7 @@ fn galaxy_wide_parser_admits_distant_systems_and_defers_unlocated_ones() -> Resu
 		stop: &stop,
 		artifact: "fixture",
 		coverage_artifact: None,
-		checkpoint: &dir.path().join("progress.json"),
+		checkpoint: CheckpointTarget::File(&dir.path().join("progress.json")),
 		guard: &guard,
 		limit: &StorageLimit::default(),
 	}

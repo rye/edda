@@ -1,6 +1,6 @@
 use anyhow::Result;
 use edda_galaxy::{migrate, migrate_online};
-use edda_test_support::{IsolatedPostgres, TestDatabase};
+use edda_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
@@ -299,9 +299,10 @@ async fn online_address_migration() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires a disposable PostgreSQL test database"]
+#[ignore = "explicit isolated PostgreSQL online DDL lifecycle proof"]
 async fn online_baseline_chunk_migration() -> Result<()> {
-	let database = TestDatabase::create().await?;
+	let pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	let mut writer = database.connect().await?;
 	migrate(&mut db).await?;
@@ -349,7 +350,7 @@ async fn online_baseline_chunk_migration() -> Result<()> {
 	let history: Vec<(i32, String, Value, String)> =
 		sqlx::query_as(history_sql).fetch_all(&mut db).await?;
 	let versions: Vec<_> = history.iter().map(|row| row.0).collect();
-	assert_eq!(versions, [36, 37, 38, 44, 45, 46]);
+	assert_eq!(versions, [36, 37, 38, 44, 45, 46, 47]);
 
 	migrate_online(&mut db).await?;
 	let retained: Vec<(i32, String, Value, String)> =
@@ -370,7 +371,7 @@ async fn online_baseline_chunk_migration() -> Result<()> {
 	);
 
 	let mut tx = db.begin().await?;
-	sqlx::query("UPDATE edda_galaxy.migration SET version=47 WHERE version=46")
+	sqlx::query("UPDATE edda_galaxy.migration SET version=999 WHERE version=46")
 		.execute(&mut *tx)
 		.await?;
 	assert_eq!(

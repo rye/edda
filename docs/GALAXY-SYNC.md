@@ -327,6 +327,70 @@ manifest sources are labeled `local gzip`. The free-space reserve covers shard
 bytes only; with `index_systems` enabled, `index.sqlite` also grows by about
 77 MB per million systems.
 
+## Import a Spansh shard inbox
+
+Use a finalized v2 split manifest and a dedicated inbox for that manifest,
+database and scope. The importer needs the manifest and the published
+`.json.zst` files. The gzip dump and SQLite planning index can stay with the
+split output. Full-dump shards at zstd level 3 can take about 97% of the gzip
+size, or about 115 GB for a 118 GB dump. Stage a bounded set of shards at a time.
+Copy each to a temporary filename on the inbox filesystem, then rename it to
+its manifest filename after the copy is complete. Keep published files and the
+exact finalized manifest bytes immutable. PostgreSQL keys progress by the SHA-256
+of those bytes.
+
+### Upgrade notes
+
+Apply migration 0047 with `edda-galaxy-sync migrate`. Set up
+`configure-budget --disk-floor-only` with the pinned full-dump metadata. Inbox
+imports require disk-floor mode because byte-ceiling budgets account for a local
+full dump. The same reserve applies to the sync root, PostgreSQL volume, and
+inbox. Supply `--stop-file` when the watchdog marker lives outside the sync root.
+
+```sh
+"$SYNC" --root "$ROOT" migrate
+"$SYNC" --root "$ROOT" --database-volume "$DATA_VOLUME" \
+  --disk-reserve-bytes "$DISK_RESERVE_BYTES" configure-budget --disk-floor-only \
+  --manifest "$BASELINE_MANIFEST"
+"$SYNC" --root "$ROOT" import-shards \
+  --manifest "$SHARD_MANIFEST" --inbox "$INBOX" \
+  --max-bytes "$IMPORT_WINDOW_BYTES" --stop-file "$RUN_ROOT/disk-floor.stop"
+"$SYNC" --root "$ROOT" import-shards \
+  --manifest "$SHARD_MANIFEST" --inbox "$INBOX" --status
+```
+
+Each invocation drains in manifest order until it reaches a missing pending
+file, the compressed-byte allowance, or a resource stop. `--reverse` starts at
+the last entry. Set the allowance high enough for the next shard. Schedule
+finite invocations in the desired time windows. Source size, SHA-256, framing
+and system count are checked before writing rows. Only verified shards admitted
+for import count toward the allowance. A failed verification leaves the file in
+place and is reported on exit. Replace it atomically with a verified copy to retry.
+
+Every write group commits its shard-local ordinal and both rejection counters
+in PostgreSQL with its rows.
+Re-running the same manifest and scope verifies the file again and skips writes
+for the committed prefix. After EOF,
+the importer commits completion and removes the file. A verified copy left
+behind after completion is removed on retry without reapplying its rows or using
+the byte allowance. Queue status reports pending, in-progress, done and failed
+shard counts. Failed records a verification failure. In-progress includes
+paused shards with a recorded attempt. `foreign_files` lists existing files that
+fail verification under completed shard names. Queue completion requires a
+durable completion entry for every shard.
+
+Shard imports do not record a Spansh coverage-chain generation (#148). Rolling
+maintenance still needs its own [bootstrap](#periodic-spansh-maintenance).
+Baseline coverage anchors (#134), aggregate dashboard status and bounded HTTPS
+prefetch remain follow-up work.
+
+### Manual check (needs real data)
+
+Stage a few representative shards on the database host. Run with a compressed
+byte allowance and confirm the reported shard counts and inbox usage after each
+invocation. Measure free space on the inbox and PostgreSQL volumes against the
+configured reserve during the import.
+
 ## PostgreSQL import progress and coverage
 
 Apply the legacy import progress migration with the updated

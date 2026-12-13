@@ -605,7 +605,7 @@ mod tests {
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 44, 45]);
+		assert_eq!(versions, [36, 44, 45, 47]);
 		edda_galaxy::migrate_online(&mut db).await?;
 		// Recreate an installation with the two older online indexes.
 		sqlx::raw_sql(
@@ -618,7 +618,7 @@ mod tests {
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 37, 38, 44, 45]);
+		assert_eq!(versions, [36, 37, 38, 44, 45, 47]);
 
 		let root = tempfile::tempdir()?;
 		let mut import = fixture(&database, root.path()).await?;

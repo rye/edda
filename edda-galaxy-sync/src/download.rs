@@ -380,6 +380,7 @@ fn check_receipt(
 				file,
 				expected,
 				receipt: Some(verified),
+				shard_stamp: None,
 			});
 		}
 	}
@@ -400,6 +401,7 @@ fn check_receipt(
 		file,
 		expected,
 		receipt: Some(verified),
+		shard_stamp: None,
 	})
 }
 
@@ -422,9 +424,34 @@ pub struct VerifiedArtifact {
 	expected: String,
 	/// The metadata receipt that let this open skip hashing, if any.
 	receipt: Option<PathBuf>,
+	shard_stamp: Option<FileStamp>,
 }
 
 impl VerifiedArtifact {
+	pub fn shard(path: &Path, bytes: u64, sha256: &str) -> Result<Self> {
+		let published = FileStamp::read(&fs::symlink_metadata(path)?, bytes)?;
+		let file = open_artifact(path)?;
+		ensure!(
+			published == FileStamp::read(&file.metadata()?, bytes)?,
+			"shard changed while opening"
+		);
+		Ok(Self {
+			file,
+			expected: sha256.into(),
+			receipt: None,
+			shard_stamp: Some(published),
+		})
+	}
+
+	pub fn remove_shard(self, path: &Path, bytes: u64) -> Result<()> {
+		ensure!(
+			self.shard_stamp == Some(FileStamp::read(&fs::symlink_metadata(path)?, bytes)?),
+			"shard changed before deletion"
+		);
+		fs::remove_file(path)?;
+		super::storage::sync_dir(path.parent().context("shard directory is missing")?)
+	}
+
 	#[cfg(test)]
 	pub fn fixture(path: &Path) -> Result<Self> {
 		let mut file = File::open(path)?;
@@ -434,12 +461,16 @@ impl VerifiedArtifact {
 			file,
 			expected,
 			receipt: None,
+			shard_stamp: None,
 		})
 	}
 
 	pub fn reader(&self) -> Result<ArtifactReader> {
+		// Imports use one reader at a time. Cloned file handles share an offset.
+		let mut file = self.file.try_clone()?;
+		file.rewind()?;
 		Ok(ArtifactReader {
-			file: self.file.try_clone()?,
+			file,
 			expected: self.expected.clone(),
 			receipt: self.receipt.clone(),
 			digest: Sha256::new(),
@@ -476,6 +507,8 @@ impl ArtifactReader {
 					)));
 				}
 			}
+		} else {
+			bail!("artifact integrity failure at EOF: SHA256 mismatch");
 		}
 		bail!(
 			"artifact integrity failure at EOF: SHA256 mismatch; run `verify --manifest` \

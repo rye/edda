@@ -1499,7 +1499,7 @@ async fn run() -> Result<()> {
 		} => {
 			gaps::fill(
 				&guard,
-				&c.database_url,
+				c.database_url.as_deref(),
 				gaps::FillOptions {
 					max_days,
 					from,

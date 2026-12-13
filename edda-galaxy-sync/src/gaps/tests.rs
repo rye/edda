@@ -359,6 +359,10 @@ mod postgres {
 
 	#[tokio::test(flavor = "multi_thread")]
 	#[ignore = "explicit owned PostgreSQL and injected archive fixture proof"]
+	#[expect(
+		clippy::too_many_lines,
+		reason = "one fixture walks the failure, resume, rerun and status sequence"
+	)]
 	async fn gap_fill_preserves_precedence_and_resumes_after_commit() -> Result<()> {
 		let pg =
 			edda_test_support::IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
@@ -412,7 +416,7 @@ mod postgres {
 			reserve: 0,
 			reporting: reporting::Config::new(None, None),
 		};
-		crate::worker(root, &url, true, None, &guard).await?;
+		crate::worker(root, url.as_deref(), true, None, &guard).await?;
 		let mut archived_live = live;
 		archived_live["header"]["gatewayTimestamp"] = json!("2024-05-01T07:01:00Z");
 		let earlier = observation("FSDJump", "2024-05-01T06:00:00Z", 60);
@@ -441,7 +445,7 @@ mod postgres {
 		let run = || {
 			fill_at(
 				&guard,
-				&url,
+				url.as_deref(),
 				options(),
 				now,
 				async |date, family| Ok(fixture.probe(date, family)),
@@ -509,7 +513,7 @@ mod postgres {
 		assert_eq!(duplicate_count, 1);
 		assert_eq!(population(&mut connection).await?, 80);
 		assert_eq!(run().await?["archive_gap_fill"]["completed_artifacts"], 0);
-		assert!(fixture.drain_requests().is_empty());
+		assert_eq!(fixture.drain_requests(), []);
 		assert_eq!(fs::read_dir(root.join("gap-archives"))?.count(), 0);
 
 		let pending_at = Utc::now()

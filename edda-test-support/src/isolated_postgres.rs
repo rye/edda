@@ -66,16 +66,21 @@ impl IsolatedPostgres {
 	/// Panics if the generated socket path cannot be represented as a PostgreSQL connection
 	/// option, or the fixture child is absent after launch.
 	pub async fn start() -> Result<Self> {
-		Self::start_with_init_timeout(Duration::from_secs(90)).await
-	}
-
-	/// Use an explicit initialization deadline for a fixture on a slow host.
-	pub async fn start_with_init_timeout(init_timeout: Duration) -> Result<Self> {
-		Self::start_fixture(init_timeout, false).await
+		Self::start_fixture(Duration::from_secs(90), false).await
 	}
 
 	/// Bind the owned cluster to an ephemeral IPv4 loopback port that rejects
 	/// TCP connections. Fixture clients use its private Unix socket.
+	///
+	/// # Errors
+	///
+	/// Returns an error if postgreSQL binaries or fixture resources are unavailable, or cluster
+	/// initialization or startup fails within `init_timeout`.
+	///
+	/// # Panics
+	///
+	/// Panics if the generated socket path cannot be represented as a PostgreSQL connection
+	/// option, or the fixture child is absent after launch.
 	pub async fn start_loopback(init_timeout: Duration) -> Result<Self> {
 		Self::start_fixture(init_timeout, true).await
 	}

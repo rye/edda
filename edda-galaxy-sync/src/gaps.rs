@@ -285,7 +285,7 @@ fn retain_download(cache: &Path, keep: Option<&str>) -> Result<()> {
 	Ok(())
 }
 
-pub async fn fill(guard: &ResourceGuard, url: &Option<String>, options: FillOptions) -> Result<()> {
+pub async fn fill(guard: &ResourceGuard, url: Option<&str>, options: FillOptions) -> Result<()> {
 	let report = fill_at(
 		guard,
 		url,
@@ -307,7 +307,7 @@ pub async fn fill(guard: &ResourceGuard, url: &Option<String>, options: FillOpti
 
 async fn fill_at(
 	guard: &ResourceGuard,
-	url: &Option<String>,
+	url: Option<&str>,
 	options: FillOptions,
 	now: DateTime<Utc>,
 	probe: impl AsyncFnMut(NaiveDate, &'static str) -> Result<Option<download::Artifact>>,

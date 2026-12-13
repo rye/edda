@@ -494,6 +494,9 @@ fn lookup_key(event: &Value) -> Option<(String, String, Option<String>)> {
 /// Each name branch names its world as a literal. The name index is partial on
 /// the live world, so comparing `world` to a column would make PostgreSQL scan
 /// every system. Each branch's `q` conditions keep it from running otherwise.
+/// The tiered overlay is a security-barrier view over a derived `data` column,
+/// so name branches can't use that index there; its address branch can use the
+/// primary key.
 fn positions_sql(relation: &str) -> String {
 	format!(
 		"SELECT q.ordinality::bigint-1,coalesce(s.data->'coords','null'::jsonb)

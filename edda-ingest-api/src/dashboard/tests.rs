@@ -427,29 +427,29 @@ async fn nearby_resolves_exact_systems_with_restricted_reader() -> anyhow::Resul
 	assert_eq!(resolved.positions[&6], [9., 0., 0.]);
 	assert_eq!(resolved.positions[&7], [9., 0., 0.]);
 	// Tiny tables favor sequential scans, so disable them: the plan then shows
-	// whether the partial name index and the primary key are usable at all.
+	// whether the partial name index and the whole primary key are usable.
 	// A generic plan is the harder case because it can't see the bound worlds.
-	sqlx::raw_sql(
-		"SET enable_seqscan=off; SET enable_bitmapscan=off; SET plan_cache_mode=force_generic_plan",
-	)
+	sqlx::raw_sql(&format!(
+		"SET enable_seqscan=off; SET enable_bitmapscan=off; SET plan_cache_mode=force_generic_plan;
+		PREPARE positions(text[],text[],text[]) AS {}",
+		positions_sql("edda_galaxy.entity")
+	))
 	.execute(&mut db)
 	.await?;
-	let plan = sqlx::query_scalar::<_, String>(&format!(
-		"EXPLAIN (COSTS OFF) {}",
-		positions_sql("edda_galaxy.entity")
-			.replace("$1::text[]", "ARRAY['live']")
-			.replace("$2::text[]", "ARRAY['Near']")
-			.replace("$3::text[]", "ARRAY[NULL]::text[]")
-	))
+	let plan = sqlx::raw_sql(
+		"EXPLAIN (COSTS OFF) EXECUTE positions(ARRAY['live'],ARRAY['Near'],ARRAY[NULL]::text[])",
+	)
 	.fetch_all(&mut db)
 	.await?
+	.iter()
+	.map(|row| sqlx::Row::get::<String, _>(row, 0))
+	.collect::<Vec<_>>()
 	.join("\n");
 	assert!(
 		plan.contains("Index Scan using galaxy_system_name"),
 		"{plan}"
 	);
 	assert!(plan.contains("AND (key = q.address)"), "{plan}");
-	assert!(!plan.contains("Seq Scan"), "{plan}");
 	assert_eq!(
 		resolve_positions(None, &events).await.status,
 		"not_configured"

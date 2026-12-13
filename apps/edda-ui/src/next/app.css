@@ -68,6 +68,10 @@ select { max-width: min(12rem, 50vw); }
 	display: grid; align-content: start; gap: .65rem; height: 29rem;
 	overflow: auto; scrollbar-gutter: stable; margin-top: .5rem;
 }
+.finished-toggle { margin-top: .35rem; font-size: .82rem; }
+.finished-toggle[aria-pressed="true"] { background: var(--line); color: #fff; }
+.import-state { color: #e3edf4; font-weight: 620; }
+.import-state.state-active { color: var(--accent); }
 .progress-row { height: 1.65rem; display: flex; gap: .5rem; align-items: center; font-size: .8rem; }
 progress { width: 100%; accent-color: var(--accent); }
 .timing-chart { min-width: 0; margin-top: .4rem; }
@@ -107,6 +111,40 @@ progress { width: 100%; accent-color: var(--accent); }
 .p90_micros { --dash: 7 4; }
 .max_micros { --weight: 3.5; }
 .cursor { fill: none; stroke: var(--muted); stroke-dasharray: 3 4; }
+/* Coverage timeline: lanes reuse the categorical slots; text keeps the text inks. */
+.coverage-timeline { margin-top: .8rem; }
+.coverage-timeline .controls button[aria-pressed="true"], .timeline-key[aria-pressed="true"] { background: var(--line); color: #fff; }
+.timeline-frame > svg { display: block; width: 100%; }
+.timeline-frame text { fill: var(--muted); }
+.timeline-frame .lane-label { fill: #e3edf4; }
+.timeline-frame [tabindex]:focus { outline: none; }
+.timeline-frame [tabindex]:focus-visible .bar, .timeline-frame [tabindex]:focus-visible > rect:not(.hit) { stroke: var(--accent); stroke-width: 2; }
+.timeline-segment .hit, .timeline-next .hit { fill: transparent; }
+.timeline-segment .bar { fill: var(--series); stroke: var(--background); stroke-width: 2; }
+.timeline-segment.status-incomplete .bar, .timeline-segment.status-stopped .bar {
+	fill-opacity: .45; stroke: var(--series); stroke-width: 1; stroke-dasharray: 3 2;
+}
+.timeline-segment.status-active .bar { stroke: var(--series); stroke-width: 1; }
+.timeline-segment.status-superseded .bar { fill: url(#timeline-hatch); stroke: var(--series); stroke-width: 1; stroke-opacity: .7; }
+.timeline-segment .cutoff { stroke: #e3edf4; stroke-width: 2; }
+.timeline-segment.active .bar, .timeline-gap.active rect, .timeline-covered:hover rect { stroke: #e3edf4; stroke-width: 2; }
+#timeline-hatch path { stroke: var(--muted); stroke-width: 2; }
+.timeline-gap rect { fill: url(#timeline-hatch); fill-opacity: .55; stroke: var(--muted); stroke-dasharray: 3 3; }
+.timeline-gap.unaccepted rect { fill: rgba(235, 98, 99, .22); stroke: #eb6263; stroke-dasharray: none; stroke-width: 1.5; }
+.timeline-gap.unaccepted text { fill: #e3edf4; font-weight: 650; }
+.timeline-covered rect { fill: var(--accent); fill-opacity: .08; }
+.timeline-covered path { stroke: var(--accent); stroke-width: 2; }
+.timeline-next path { stroke: var(--marker); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.timeline-layers { margin-block: .65rem; font-size: 12px; }
+.timeline-layers h3 { font-size: inherit; }
+.timeline-legend { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .35rem; }
+.timeline-key { display: inline-flex; align-items: center; gap: .35rem; min-height: 1.65rem; cursor: pointer; }
+.timeline-key[aria-pressed="false"] { opacity: .55; }
+.timeline-key svg { width: 16px; height: 10px; }
+.timeline-key rect { fill: var(--series); }
+.key-covered rect { fill: var(--accent); fill-opacity: .35; stroke: var(--accent); }
+.key-gaps rect { fill: rgba(235, 98, 99, .22); stroke: #eb6263; }
+.key-next rect { fill: none; stroke: var(--marker); stroke-dasharray: 3 2; }
 .readout {
 	height: 5.5rem; overflow: auto; scrollbar-gutter: stable; margin-top: .35rem; font-variant-numeric: tabular-nums;
 }

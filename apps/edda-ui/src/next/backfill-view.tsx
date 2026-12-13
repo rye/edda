@@ -29,16 +29,27 @@ function ImportMetrics({ sample }: { sample: Checkpoint }) {
 	]} />;
 }
 
+const classificationLabels: Record<string, string> = {
+	active: "Active", complete: "Complete", superseded: "Superseded", stopped: "Stopped",
+};
+const finishedKey = "edda-backfill-show-finished";
+
+/** Imports without a classification (older feeds) stay visible as active. */
+export const isActive = (item: ImportProgress) => (item.classification ?? "active") === "active";
+
 function DatabaseImport({ item }: { item: ImportProgress }) {
 	const { latest } = item;
+	const state = item.classification ? classificationLabels[item.classification] ?? item.classification
+		: latest.complete ? "Complete" : "Incomplete";
 	const position = latest.source_position == null ? null : BigInt(latest.source_position);
 	const total = latest.source_total == null ? null : BigInt(latest.source_total);
 	const progress = position != null && total != null && total > 0n && position >= 0n && position <= total
 		? Number(position * 10000n / total) / 100 : undefined;
-	return <article className="card" data-import>
+	const range = `${item.first_observed_at ?? "—"} → ${latest.observed_at}`;
+	return <article className="card" data-import data-classification={item.classification}>
 		<h3 className="caption" title={item.source}>{item.source}</h3>
 		<p className="caption" title={`${item.root} · ${item.scope_hash}`}>{item.root} · {item.scope_hash}</p>
-		<p className="caption">{latest.complete ? "Complete" : "Incomplete"} · {latest.observed_at}</p>
+		<p className="caption" title={range}><span className={`import-state state-${item.classification ?? "unknown"}`}>{state}</span> · {range}</p>
 		<ImportMetrics sample={latest} />
 		<div className="progress-row">
 			{progress === undefined ? "Source progress unavailable" : <>
@@ -60,19 +71,42 @@ function LocalImport({ item }: { item: LocalCheckpoint }) {
 	</article>;
 }
 
+function savedFinished() {
+	try {
+		return window.localStorage.getItem(finishedKey) === "true";
+	} catch {
+		return false;
+	}
+}
+
 function Imports({ data, status }: { data?: ImportFeed; status?: string }) {
 	const key = (item: ImportProgress) => JSON.stringify([item.root, item.scope_hash, item.source]);
-	const rows = [...(data?.imports ?? [])].sort((a, b) => byName(key(a), key(b)));
+	const all = [...(data?.imports ?? [])].sort((a, b) => byName(key(a), key(b)));
+	const finished = all.filter(item => !isActive(item));
+	const [showFinished, setShowFinished] = useState(savedFinished);
+	const rows = showFinished ? [...all.filter(isActive), ...finished] : all.filter(isActive);
+	function toggleFinished() {
+		setShowFinished(!showFinished);
+		try {
+			window.localStorage.setItem(finishedKey, String(!showFinished));
+		} catch {
+			// The current view keeps the toggle when storage is blocked.
+		}
+	}
 	const local = data?.local;
 	return <section className="panel">
 		<h2>Import progress</h2>
 		<FeedStatus data={data} status={status} />
 		<p className="caption">Database size {data?.database_bytes == null ? "—" : `${number(data.database_bytes)} bytes`}</p>
 		<p className="caption">{local && `Local checkpoints · ${statusLabel(local.status)}${local.truncated ? " · Listing truncated" : ""}`}</p>
+		<button type="button" className="finished-toggle" aria-pressed={showFinished} disabled={!finished.length}
+			onClick={toggleFinished}>
+			{showFinished ? "Hide" : "Show"} finished imports ({finished.length})
+		</button>
 		<div className="import-list">
 			{rows.map(item => <DatabaseImport key={key(item)} item={item} />)}
 			{local?.imports.map(item => <LocalImport key={item.name} item={item} />)}
-			{!rows.length && !local?.imports.length && <p className="empty">No import samples</p>}
+			{!rows.length && !local?.imports.length && <p className="empty">{finished.length ? "No active imports" : "No import samples"}</p>}
 		</div>
 	</section>;
 }

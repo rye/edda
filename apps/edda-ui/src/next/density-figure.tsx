@@ -1,10 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { maxDensityCells, minDensityCellLy } from "../density-limits";
 import {
-	ageLabels, cellAt, colorScale, fullView, gridExtent, indexGrid, projectGrid, rampStops,
+	ageLabels, cellAt, colorScale, colorStorageKey, defaultColors, fullView, gridExtent, indexGrid, projectGrid, rampStops, readColors,
 	type AgeFilter, type ColorSettings, type Point, type Position, type Scale, type View,
 } from "./density-map";
-import { number, type CoverageData, type DensityGrid, type Landmark } from "./feeds";
+import { number, type CoverageData, type DensityGrid, type Landmark, type Snapshot } from "./feeds";
 import type { MapCell } from "./system-directory";
 import { useDensityView, type ViewControl } from "./use-density-view";
 import { useFineDensity, type FineStatus } from "./use-fine-density";
@@ -22,6 +22,24 @@ function matchesAgeFilter({ edge, direction }: AgeFilter, bucket: number) {
 	return direction === "older" ? bucket >= edge && bucket < 7 : bucket < edge;
 }
 export type ColorProps = { colors: ColorSettings; setColors: (settings: ColorSettings) => void };
+
+/** Color settings shared by every density map and remembered by the browser. */
+export function useDensityColors(): ColorProps {
+	const [colors, setColors] = useState(() => {
+		try { return readColors(window.localStorage); }
+		catch { return defaultColors; }
+	});
+	useEffect(() => {
+		try { window.localStorage.setItem(colorStorageKey, JSON.stringify(colors)); }
+		catch { /* Storage can be unavailable. */ }
+	}, [colors]);
+	return { colors, setColors };
+}
+
+/** The snapshot's data when this app knows its schema. */
+export function supportedData(snapshot?: Snapshot) {
+	return [1, 2].includes(Number(snapshot?.data?.schema)) ? snapshot?.data : undefined;
+}
 
 type Marker = Position & { address: string; name: string; revision?: number };
 export type DirectoryMap = { marker?: Marker; inspectCell?: (cell: MapCell) => void };

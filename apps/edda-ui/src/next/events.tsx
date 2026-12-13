@@ -170,7 +170,6 @@ export function EventsView() {
 	const visible = rows.filter(({ envelope, search }) =>
 		(!source || source === envelope.source) && (!kind || kind === envelope.kind) && search.includes(query));
 	return <>
-		<h1>Live events</h1>
 		<p role="status">{status}</p>
 		{reconnected && <p role="status">Collector stream reconnected at a new live watermark. Offline activity is not replayed.</p>}
 		{lagged && <p role="status">Collector feed lagged. Some live events were dropped.</p>}

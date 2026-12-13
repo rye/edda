@@ -40,7 +40,7 @@ for (const trusted of [true, false]) {
 		const ui = await start({
 			hostname: "127.0.0.1", port: 0, dashboardDir: import.meta.dir, upstream: upstream.url, trustedDevices: trusted, readerTokenFile,
 		});
-		const window = new Window({ url: new URL("/events", ui.server.url).href });
+		const window = new Window({ url: new URL("/backend/events", ui.server.url).href });
 		if (!trusted) window.localStorage.setItem("edda.readerToken", "synthetic-events-reader-token");
 		const httpFetch = fetch;
 		const globals = {
@@ -58,7 +58,7 @@ for (const trusted of [true, false]) {
 		environmentManager.setIsServer(() => false);
 		notifyManager.setScheduler(queueMicrotask);
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-		const router = dashboardRouter(createMemoryHistory({ initialEntries: ["/events"] }));
+		const router = dashboardRouter(createMemoryHistory({ initialEntries: ["/backend/events"] }));
 		const { createRoot } = await import("react-dom/client");
 		const mount = document.createElement("div");
 		document.body.append(mount);
@@ -76,13 +76,13 @@ for (const trusted of [true, false]) {
 			await act(async () => [...mount.querySelectorAll("button")].find(button => button.textContent === "Copy JSON")!.click());
 			expect(JSON.parse(copied)).toMatchObject({ Count: 3, ID: "9007199254740993" });
 			const header = mount.querySelector("header");
-			expect(header?.querySelector('[aria-current="page"]')?.textContent).toBe("Live events");
-			for (const to of ["/backfill", "/galaxy", "/events", "/backfill", "/events"]) {
+			expect(header?.querySelector('[aria-current="page"]')?.textContent).toBe("Backend");
+			for (const to of ["/backend/backfill", "/galaxy", "/backend/events", "/commander", "/events"]) {
 				await act(async () => {
 					await router.navigate({ to });
 					await Bun.sleep(100);
 				});
-				expect(mount.textContent?.includes("FixtureJump")).toBe(to === "/events");
+				expect(mount.textContent?.includes("FixtureJump")).toBe(to.endsWith("/events"));
 			}
 			expect(mount.textContent).toContain("FixtureJump");
 			expect(mount.querySelector("header")).toBe(header);

@@ -1,49 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { CoverageTimeline } from "./coverage-timeline";
-import { Density, type ColorProps, type DirectoryMap } from "./density-figure";
-import { colorStorageKey, defaultColors, readColors } from "./density-map";
-import { number, type CoverageFeed, type ImportFeed, type Snapshot } from "./feeds";
-import { FeedStatus, Metrics } from "./shared";
+import { Density, supportedData, useDensityColors, type DirectoryMap } from "./density-figure";
+import type { CoverageFeed, ImportFeed } from "./feeds";
+import { FeedStatus } from "./shared";
 import { CellSystems, SystemInspector, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
-
-function SnapshotCard({ kind, snapshot, colors, setColors, marker, inspectCell }: { kind: "import" | "store"; snapshot?: Snapshot } & ColorProps & DirectoryMap) {
-	const data = [1, 2].includes(Number(snapshot?.data?.schema)) ? snapshot?.data : undefined;
-	const gap = snapshot?.resumed_gap_ordinals;
-	const chain = data?.spansh_coverage?.chain;
-	const nominalEnd = data?.spansh_coverage?.nominal_covered_until;
-	return <section className="panel" data-snapshot={kind}>
-		<h2>{kind === "store" ? "Store snapshot" : "Import snapshot"}</h2>
-		<p className="caption" title={snapshot?.source}>{snapshot ? [
-			snapshot.source, snapshot.complete ? "Complete" : "Incomplete", snapshot.observed_at,
-		].filter(Boolean).join(" · ") : "No snapshot"}</p>
-		<Metrics values={[
-			["Systems", number(data?.systems)], ["Populated", number(data?.populated)],
-			["Population unknown", number(data?.population_unknown)], ["People", number(data?.people)],
-			["Ordinal", number(snapshot?.ordinal)],
-		]} />
-		<p className="caption">{snapshot && !data ? "Unsupported snapshot schema" :
-			[gap != null && BigInt(gap) > 0n ? `${number(gap)} earlier ordinals omitted` : "",
-				data?.truncated ? "Truncated snapshot" : ""].filter(Boolean).join(" · ") || " "}</p>
-		{chain && <section>
-			<h3>Spansh coverage</h3>
-			<Metrics values={[
-				["Baseline", chain.baseline_status],
-				["Anchor artifact", chain.anchor?.artifact ?? "—"],
-				["Continuous since", chain.continuous_since ?? "—"],
-				["Covered until", chain.covered_until ?? "—"],
-				...nominalEnd && nominalEnd !== chain.covered_until
-					? [["Nominal end", nominalEnd] as [string, string]] : [],
-			]} />
-			{chain.gaps.length > 0 && <details>
-				<summary>Gaps ({chain.gaps.length})</summary>
-				<ul>{chain.gaps.map(({ from, until }) => <li key={from}>{from} to {until}</li>)}</ul>
-			</details>}
-		</section>}
-		<Density live={kind === "store"} data={data} colors={colors} setColors={setColors} marker={marker}
-			inspectCell={inspectCell && (cell => inspectCell({ ...cell, observed: cell.observed ?? snapshot?.observed_at }))} />
-	</section>;
-}
 
 type CoverageProps = { data?: CoverageFeed; status?: string; imports?: ImportFeed };
 
@@ -68,26 +29,21 @@ export function GalaxyDirectoryView(props: CoverageProps) {
 
 export function GalaxyView({ data, status, imports, marker, inspectCell, sidebar, explore }:
 	CoverageProps & DirectoryMap & { sidebar?: ReactNode; explore?: ReactNode }) {
-	const [colors, setColors] = useState(() => {
-		try { return readColors(window.localStorage); }
-		catch { return defaultColors; }
-	});
-	useEffect(() => {
-		try { window.localStorage.setItem(colorStorageKey, JSON.stringify(colors)); }
-		catch { /* Storage can be unavailable. */ }
-	}, [colors]);
+	const colors = useDensityColors();
+	const store = data?.snapshots?.store;
+	const map = supportedData(store);
 	return <section aria-labelledby="galaxy-heading">
 		<h1 id="galaxy-heading">Galaxy coverage</h1>
 		{explore}
 		<FeedStatus data={data} status={status} />
 		<CoverageTimeline imports={imports} coverage={data} />
 		<div className={sidebar ? "galaxy-exploration" : undefined}>
-			<div className="snapshots">
-				<SnapshotCard kind="store" snapshot={data?.snapshots?.store} colors={colors} setColors={setColors}
-					marker={marker} inspectCell={inspectCell} />
-				<SnapshotCard kind="import" snapshot={data?.snapshots?.import} colors={colors} setColors={setColors}
-					marker={marker} inspectCell={inspectCell} />
-			</div>
+			<section className="panel galaxy-density" aria-label="System density">
+				<Density live data={map} {...colors} marker={marker}
+					inspectCell={inspectCell && (cell => inspectCell({ ...cell, observed: cell.observed ?? store?.observed_at }))} />
+				<p className="caption">{!store ? "No store snapshot" : !map ? "Unsupported snapshot schema"
+					: `Store observed ${store.observed_at}${map.truncated ? " · Truncated snapshot" : ""}`}</p>
+			</section>
 			{sidebar && <aside className="galaxy-sidebar" aria-label="Galaxy exploration">{sidebar}</aside>}
 		</div>
 	</section>;

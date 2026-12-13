@@ -1,9 +1,9 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { sessionContext } from "./access";
-import { WriteTiming } from "./backend/timing";
+import { TimingLink } from "./backend/timing";
 import { useCaptureStatus } from "./capture-status";
 import { emptyEventBuffer, EventWorkspace, retainEvent, type Envelope } from "./events";
-import { number, readJson, ReaderRefused, statusLabel, time, useFeed, type Feed, type Numeric, type TimingFeed } from "./feeds";
+import { number, readJson, ReaderRefused, statusLabel, time, type Feed, type Numeric } from "./feeds";
 import { FeedStatus, Metrics } from "./shared";
 
 type Filter = { scope: "nearby" | "all"; radius: number };
@@ -64,19 +64,14 @@ export function applyBatch(previous: typeof initial, batch: Batch): typeof initi
 		gaps: base.gaps + (batch.skipped ?? 0),
 	};
 }
-const ingestContext = createContext<{
-	filter: Filter;
-	changeFilter: (filter: Filter) => void;
-	state: typeof initial;
-	status?: string;
-} | null>(null);
 
-export function IngestSession({ children }: { children: ReactNode }) {
+export function IngestSection() {
 	const { revision } = useContext(sessionContext);
-	return <IngestPoller key={revision}>{children}</IngestPoller>;
+	return <IngestView key={revision} />;
 }
 
-function IngestPoller({ children }: { children: ReactNode }) {
+/** Polls the EDDN inspector while the section is mounted. */
+function useIngest() {
 	const { token, onRefused } = useContext(sessionContext);
 	const [filter, setFilter] = useState<Filter>({ scope: "nearby", radius: 50 });
 	const [state, setState] = useState(initial);
@@ -148,7 +143,7 @@ function IngestPoller({ children }: { children: ReactNode }) {
 		};
 	}, [filter, token, onRefused]);
 
-	return <ingestContext.Provider value={{ filter, changeFilter, state, status }}>{children}</ingestContext.Provider>;
+	return { filter, changeFilter, state, status };
 }
 
 function CaptureCard() {
@@ -170,11 +165,10 @@ function CaptureCard() {
 	</section>;
 }
 
-export function IngestView() {
-	const { filter, changeFilter, state, status } = useContext(ingestContext)!;
+function IngestView() {
+	const { filter, changeFilter, state, status } = useIngest();
 	const [selected, select] = useState<(typeof state.buffer.rows)[number] | null>(null);
 	const radiusInput = useRef<HTMLInputElement>(null);
-	const timing = useFeed<TimingFeed>("write-timing", useContext(sessionContext));
 	const { sample, buffer, gaps, outside, unlocated } = state;
 	const waiting = sample?.status === "center_unavailable";
 	const detail = sample?.filter;
@@ -185,8 +179,8 @@ export function IngestView() {
 		changeFilter(next);
 		select(null);
 	}
-	return <section className="ingest" aria-labelledby="ingest-heading">
-		<h1 id="ingest-heading">Ingest</h1>
+	return <div className="ingest">
+		<TimingLink />
 		<CaptureCard />
 		<section className="panel" aria-labelledby="eddn-queue-heading">
 			<h2 id="eddn-queue-heading">EDDN queue health</h2>
@@ -236,6 +230,5 @@ export function IngestView() {
 				emptyMessage={waiting ? "Events will appear once commander coordinates are confirmed."
 					: !sample && !status ? "Loading EDDN events…" : "No EDDN events received for this filter."} />
 		</section>
-		<WriteTiming showEddn data={timing.data} status={timing.status} />
-	</section>;
+	</div>;
 }

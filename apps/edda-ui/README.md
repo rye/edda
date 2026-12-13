@@ -1,9 +1,36 @@
 # Edda UI
 
-Open `/` or `/backfill` for import progress, write latency, and throughput,
-`/galaxy` for coverage and system density, `/explorer` for the full-screen
-galaxy explorer, or `/events` for Live events.
-These routes share one React shell, theme, and authenticated collector
+The dashboard has four pages. `/` opens the first.
+
+| Page | Shows |
+| --- | --- |
+| `/galaxy` | Coverage timeline and the system density map |
+| `/explorer` | Full-screen [galaxy explorer](#galaxy-explorer) |
+| `/commander` | The commander's journal-derived state |
+| `/backend` | Operational views, one section per path |
+
+Backend has these sections. `/backend` opens the first, and an unknown section
+shows a message with the section links.
+
+| Section | Path | Shows |
+| --- | --- | --- |
+| EDDN ingest | `/backend/ingest` | Capture health, queue health and public events near the commander |
+| Live events | `/backend/events` | The collector's live event list and inspector, and voice controls |
+| Backfill | `/backend/backfill` | Import progress and Spansh maintenance |
+| Write timing | `/backend/timing` | Write latency and throughput by phase for imports and EDDN |
+| Snapshots | `/backend/snapshots` | Store and import snapshot totals, Spansh coverage, gaps and density |
+| Storage & maintenance | `/backend/storage` | Database sizes, activity and maintenance operations |
+
+Only the open section is mounted, so only its feeds are requested. EDDN ingest
+polls its feed every second while it is open, and leaving it clears its retained
+events and delivery filter. The collector stream is the exception: it stays open
+on every page because voice and Commander depend on it.
+
+`/backfill`, `/events`, `/ingest` and `/storage` redirect to the section of the
+same name, and `/next/backfill` redirects to `/backend/backfill`. Both the
+server and the client router redirect, and both keep the query string.
+
+The pages share one React shell, theme, and authenticated collector
 connection. The collector feeds a bounded in-memory list across React route
 changes. Freeze holds the displayed rows while intake continues. Clear
 removes the retained rows. Leaving Live events resets its filters, freeze,
@@ -16,35 +43,61 @@ current shell session. Trusted-device mode uses the announcement WebSocket,
 and token mode uses authenticated announcement SSE.
 
 Bun injects an external bridge into the legacy HTML so its tabs and old
-hashes open their React routes. The React Ingest view shows capture health
+hashes open their React routes. EDDN ingest shows capture health
 and retry state when the Rust API hosts EDDN capture. Status requests back
 off on errors and stop if the API returns 404.
+
+### Add a Backend section
+
+1. Add a component file under `src/next/backend/`. It takes no props and
+   fetches its own feeds, for example
+   `useFeed("write-timing", useContext(sessionContext))`. Leave out the `h1`:
+   the layout renders the label and description.
+2. Add an entry with `id`, `label`, `description` and `component` to
+   `src/next/backend/sections.tsx`. Its position sets the navigation order. The
+   `id` is the path, in lowercase words joined by hyphens.
+3. Add the section to the table above, and its id and feed paths to
+   `test/backend.test.tsx`, which checks that it requests nothing else.
+
+The navigation and route come from the registry. The server and service worker
+need no change, because they serve the shell for any well-formed section path.
 
 ## Upgrade notes
 
 The Bun server must be restarted to serve the new routes and bundle,
-including `/explorer` and the explorer feeds. The dashboard database login
+including `/backend`, `/explorer` and the explorer feeds. The dashboard database login
 needs `SELECT` on `edda_galaxy.explorer_generation` and
 `edda_galaxy.explorer_tile` from migration 0057. The migration grants it only
 to the bound public reader; grant it to a separate dashboard login, as was
-done for `edda_galaxy.entity`. Open a
-React route online to register the service worker under the root scope.
-The React manifest has a separate app identity and starts at `/events`. The React
-worker caches public shell assets and leaves private API requests on the
-network. The legacy worker retains its own scope and cache, so a previously
+done for `edda_galaxy.entity`.
+
+After the restart, open a React route online to register or update the service
+worker under the root scope. An updated worker takes over once every open
+dashboard tab and app window has closed; until then `/backend` paths may not
+open offline. The worker caches public shell assets, answers offline page
+loads with the cached shell, and leaves private API requests on the network.
+
+The React manifest keeps its app identity, `/events`, and starts at
+`/backend/events`. An installed app that still starts at `/events` is
+redirected, online and offline. The legacy worker retains its own scope and cache, so a previously
 installed app can still open a cached legacy shell while offline.
 
-Backfill polls one timing feed. The latency legend toggles individual series,
+### Write timing
+
+`/backend/timing` has the only write timing chart. It covers import and EDDN
+phases and polls one feed. The latency legend toggles individual series,
 whole rows or percentile columns, and remembers the selection in browser
 storage. The initial selection shows p99 and Max for the available
 `chunk_write`, `commit` and `checkpoint` phases, or the first three phase names
-if none are present. Colors follow the phase, never its rank or visibility.
+if none are present. It adds the first EDDN phase when none of those come from
+EDDN. Colors follow the phase, never its rank or visibility.
 The eight most-used phases each own one of eight validated colors, with the
 three defaults first. The other known phases (`apply`, `evidence_prune` and the
 `baseline_*` phases) reuse a color and add point markers. Unknown phase names
 hash into the eight colors and are also marked. A phase reported by both
-sources keeps its color, and its `eddn` series draws at reduced opacity. Legend
-rows and readout labels name the source, for example `import · commit` and
+sources keeps its color, and `eddn` series draw at reduced opacity. Legend
+rows and readout labels always name the `eddn` source, and name `import` when
+both sources report the phase, for example `import · commit` and
 `eddn · commit`. Their series can be toggled independently. Percentile lines
 are steps that hold each window's value back to the previous window end. Use the plot's arrow keys to inspect a time window.
 
@@ -55,6 +108,8 @@ scale. Hover or use the arrow keys in any plot to inspect that window across
 the stack. The same legend controls both layouts. A family collapses to its
 title when all of its series are hidden. The latency data table lists each
 phase's family.
+
+### Backfill
 
 Backfill lists `active` imports first. Complete, superseded and stopped
 imports sit behind **Show finished imports (N)**, where N counts them, and the
@@ -314,7 +369,8 @@ a public asset but cannot read files outside the allowed directories and types.
 
 ### Galaxy density maps
 
-On `/galaxy`, select the detail or galaxy-wide grid and choose all systems or
+`/galaxy` shows the store's density with the selected system, and
+`/backend/snapshots` shows the store and import maps side by side. Select the detail or galaxy-wide grid and choose all systems or
 populated systems. Scroll or pinch to zoom around a point, drag to pan, and
 Shift-drag to fit a box of cells. Focus the map and press **+**, **−**, or an
 arrow key to navigate. The focused map reads the center cell. Press **Escape**
@@ -326,7 +382,7 @@ cells visible in the current view.
 Choose Log, Square root, or Linear and apply lower and upper clips in systems
 per cell. Counts outside the clips use the corresponding end of the color bar.
 Leave the upper clip blank to use the grid peak (or one above the lower clip
-when the peak is lower). Scale and clip settings are shared across the two maps
+when the peak is lower). Scale and clip settings are shared by every density map
 and saved in the browser. Zooming the store map requests finer cells when the
 viewport can resolve more detail than the snapshot. Live cells halve the
 snapshot cell one or more times and start on its lattice, so they nest inside

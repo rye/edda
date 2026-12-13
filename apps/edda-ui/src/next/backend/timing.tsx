@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { useContext, useEffect, useMemo, useState } from "react";
+import { sessionContext } from "../access";
 import { bucketResolution, latency, latencyFields, phaseFamily, seriesNames, tableFields, windows } from "../chart-data";
-import { time, type Phase, type TimingFeed, type TimingPoint } from "../feeds";
+import { time, useFeed, type Phase, type TimingFeed, type TimingPoint } from "../feeds";
 import { FeedStatus } from "../shared";
 import { seriesClass, TimingChart, type TimingSeries } from "../timing-chart";
 
 const noPoints: TimingPoint[] = [];
 const preferredPhases = ["chunk_write", "commit", "checkpoint"];
+// Stored keys keep their earlier names so saved choices survive.
 const layoutKey = "edda-backfill-latency-layout";
+const seriesKey = "edda-ingest-latency-series";
 type LatencyLayout = "combined" | "family";
 
 function savedLayout(): LatencyLayout {
@@ -54,13 +58,13 @@ export function phaseTone(name: string, sourceKind: string) {
 	return `hue-${slot}${marked ? " marked" : ""}${sourceKind === "import" ? "" : " source-eddn"}`;
 }
 
-export function timingPhases(phases: Phase[], showEddn = false) {
+export function timingPhases(phases: Phase[]) {
 	const counts = new Map<string, number>();
 	for (const { phase } of phases) counts.set(phase, (counts.get(phase) ?? 0) + 1);
 	return [...phases].sort((a, b) => byName(a.phase, b.phase) || byName(a.source_kind, b.source_kind)).map(phase => ({
 		...phase,
 		id: JSON.stringify([phase.source_kind, phase.phase]),
-		label: (!showEddn || phase.source_kind === "import") && counts.get(phase.phase) === 1 ? phase.phase : `${phase.source_kind} · ${phase.phase}`,
+		label: phase.source_kind === "import" && counts.get(phase.phase) === 1 ? phase.phase : `${phase.source_kind} · ${phase.phase}`,
 		tone: phaseTone(phase.phase, phase.source_kind),
 		family: phaseFamily(phase.phase),
 		points: phasePoints(phase),
@@ -70,19 +74,19 @@ export function timingPhases(phases: Phase[], showEddn = false) {
 type TimingPhase = ReturnType<typeof timingPhases>[number];
 const seriesId = (phase: TimingPhase, field: LatencyField) => `${phase.id}:${field}`;
 
-export function defaultSeries(phases: TimingPhase[], showEddn = false) {
+export function defaultSeries(phases: TimingPhase[]) {
 	const names = [...new Set(phases.map(phase => phase.phase))];
 	const defaults = names.filter(name => preferredPhases.includes(name));
 	const chosen = defaults.length ? defaults : names.slice(0, 3);
 	const eddn = phases.find(phase => phase.source_kind === "eddn" && !chosen.includes(phase.phase));
-	const includeEddn = showEddn && !phases.some(phase => phase.source_kind === "eddn" && chosen.includes(phase.phase));
+	const includeEddn = !phases.some(phase => phase.source_kind === "eddn" && chosen.includes(phase.phase));
 	return new Set(phases.filter(phase => chosen.includes(phase.phase) || (includeEddn && phase === eddn))
 		.flatMap(phase => [seriesId(phase, "p99_micros"), seriesId(phase, "max_micros")]));
 }
 
-function savedSeries(key: string) {
+function savedSeries() {
 	try {
-		const stored: unknown = JSON.parse(window.localStorage.getItem(key) ?? "null");
+		const stored: unknown = JSON.parse(window.localStorage.getItem(seriesKey) ?? "null");
 		if (Array.isArray(stored) && stored.every(id => typeof id === "string")) return new Set<string>(stored);
 	} catch {
 		// Storage can be unavailable or contain an older format.
@@ -152,11 +156,20 @@ function TimingLegend({ phases, selected, update, defaults }: {
 	</section>;
 }
 
-export function WriteTiming({ data, status, showEddn = false }: { data?: TimingFeed; status?: string; showEddn?: boolean }) {
-	const phases = useMemo(() => timingPhases(data?.phases ?? [], showEddn), [data?.phases, showEddn]);
-	const defaults = useMemo(() => defaultSeries(phases, showEddn), [phases, showEddn]);
-	const selectionKey = showEddn ? "edda-ingest-latency-series" : "edda-backfill-latency-series";
-	const [selection, setSelection] = useState(() => savedSeries(selectionKey));
+export function TimingSection() {
+	const timing = useFeed<TimingFeed>("write-timing", useContext(sessionContext));
+	return <WriteTiming data={timing.data} status={timing.status} />;
+}
+
+/** Points other sections at the one write timing chart. */
+export function TimingLink() {
+	return <p className="caption"><Link to="/backend/$section" params={{ section: "timing" }}>Write timing</Link> · latency and throughput by phase</p>;
+}
+
+export function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
+	const phases = useMemo(() => timingPhases(data?.phases ?? []), [data?.phases]);
+	const defaults = useMemo(() => defaultSeries(phases), [phases]);
+	const [selection, setSelection] = useState(savedSeries);
 	const [layout, setLayout] = useState(savedLayout);
 	const families = useMemo(() => [...new Set(phases.map(phase => phase.family))].sort(byName), [phases]);
 	function updateLayout(next: LatencyLayout) {
@@ -176,7 +189,7 @@ export function WriteTiming({ data, status, showEddn = false }: { data?: TimingF
 	function update(next: Set<string>) {
 		setSelection(next);
 		try {
-			window.localStorage.setItem(selectionKey, JSON.stringify([...next]));
+			window.localStorage.setItem(seriesKey, JSON.stringify([...next]));
 		} catch {
 			// The current view still keeps its selection when storage is blocked.
 		}
@@ -198,7 +211,7 @@ export function WriteTiming({ data, status, showEddn = false }: { data?: TimingF
 	}, [phases, selected]);
 
 	return <section className="panel">
-		<h2>Write timing</h2>
+		<h2>Phase timing</h2>
 		<FeedStatus data={data} status={status} />
 		<div className="controls">
 			<label>Layout <select value={layout} onChange={event => updateLayout(event.target.value === "family" ? "family" : "combined")}>

@@ -1,8 +1,8 @@
-import { useState } from "react";
-import { number, statusLabel, time, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint,
-	type TimingFeed } from "../feeds";
+import { useContext, useState } from "react";
+import { sessionContext } from "../access";
+import { number, statusLabel, time, useFeed, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint } from "../feeds";
 import { FeedStatus, Metrics } from "../shared";
-import { WriteTiming } from "./timing";
+import { TimingLink } from "./timing";
 
 const byName = (a: string, b: string) => a.localeCompare(b);
 
@@ -112,15 +112,17 @@ function Maintenance({ data }: { data: NonNullable<ImportFeed["maintenance"]> })
 	</section>;
 }
 
-export function BackfillView({ imports, timing, importStatus, timingStatus }: {
-	imports?: ImportFeed; timing?: TimingFeed; importStatus?: string; timingStatus?: string;
-}) {
-	return <section aria-labelledby="backfill-heading">
-		<h1 id="backfill-heading">Backfill</h1>
+export function BackfillSection() {
+	const imports = useFeed<ImportFeed>("imports", useContext(sessionContext));
+	return <>
+		<TimingLink />
+		<BackfillView imports={imports.data} importStatus={imports.status} />
+	</>;
+}
+
+export function BackfillView({ imports, importStatus }: { imports?: ImportFeed; importStatus?: string }) {
+	return <>
 		{imports?.maintenance && <Maintenance data={imports.maintenance} />}
-		<div className="backfill">
-			<Imports data={imports} status={importStatus} />
-			<WriteTiming data={timing} status={timingStatus} />
-		</div>
-	</section>;
+		<Imports data={imports} status={importStatus} />
+	</>;
 }

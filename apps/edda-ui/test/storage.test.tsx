@@ -35,7 +35,7 @@ test("storage refreshes and only applies the exact previewed settings in token m
 	const ui = await start({
 		hostname: "127.0.0.1", port: 0, dashboardDir: import.meta.dir, upstream: upstream.url, trustedDevices: false,
 	});
-	const window = new Window({ url: new URL("/storage", ui.server.url).href });
+	const window = new Window({ url: new URL("/backend/storage", ui.server.url).href });
 	window.localStorage.setItem("edda.readerToken", token);
 	const httpFetch = fetch;
 	const globals = {
@@ -56,7 +56,7 @@ test("storage refreshes and only applies the exact previewed settings in token m
 	environmentManager.setIsServer(() => false);
 	notifyManager.setScheduler(queueMicrotask);
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-	const router = dashboardRouter(createMemoryHistory({ initialEntries: ["/storage"] }));
+	const router = dashboardRouter(createMemoryHistory({ initialEntries: ["/backend/storage"] }));
 	const { createRoot } = await import("react-dom/client");
 	const mount = document.createElement("div");
 	document.body.append(mount);
@@ -84,7 +84,7 @@ test("storage refreshes and only applies the exact previewed settings in token m
 		});
 	}
 	try {
-		const page = await httpFetch(new URL("/storage", ui.server.url));
+		const page = await httpFetch(new URL("/backend/storage", ui.server.url));
 		expect(page.status).toBe(200);
 		expect(await page.text()).toContain('/next/app.js');
 		await act(async () => root.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>));

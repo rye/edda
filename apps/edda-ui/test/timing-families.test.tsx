@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { BackfillView } from "../src/next/backfill-view";
+import { WriteTiming } from "../src/next/backend/timing";
 import { phaseFamily } from "../src/next/chart-data";
 import { feedFixtures } from "./next-fixtures";
 
@@ -50,7 +50,7 @@ afterEach(async () => {
 	await window.happyDOM.close();
 });
 
-const render = (key = "initial") => act(async () => root.render(<BackfillView key={key} timing={timing} />));
+const render = (key = "initial") => act(async () => root.render(<WriteTiming key={key} data={timing} />));
 const get = <T extends Element>(selector: string) => mount.querySelector<T>(selector)!;
 const plots = () => [...mount.querySelectorAll('[data-metric="latency"]')];
 const chart = (family: string) => get<SVGSVGElement>(`svg[aria-label="Write latency: ${family}"]`);
@@ -80,9 +80,9 @@ test("family membership includes the prepare parent and the EDDN phase", async (
 	for (const [family, names] of Object.entries(membership)) {
 		const labels = [...get(`[aria-label="Write latency: ${family} values"] ul`).querySelectorAll("li")];
 		expect(labels.filter(label => label.textContent.includes(" p50 ")).map(label => label.textContent.split(" p50 ")[0]).sort())
-			.toEqual([...names].sort());
+			.toEqual(names.map(name => name === "prepare_fallback" ? "eddn · prepare_fallback" : name).sort());
 	}
-	expect(chart("prepare").querySelectorAll(".source-eddn")).toHaveLength(1);
+	expect(chart("prepare").querySelectorAll(".source-eddn")).toHaveLength(3);
 	expect(get('[aria-label="Latency data table"]').textContent).toContain("baseline_chunkbaseline");
 });
 
@@ -123,6 +123,9 @@ test("hidden families collapse and the time axis moves to the last visible plot"
 	expect(plots().at(-1)?.textContent).toBe("transaction");
 	expect(chart("transaction")).toBeNull();
 	expect(timeAxes()).toEqual(["prepare"]);
+	// The EDDN phase is also on by default.
+	await click("All eddn · prepare_fallback series");
+	await click("All eddn · prepare_fallback series");
 	await click("All p50 series");
 	await click("All p50 series");
 	expect(plots().every(plot => !plot.querySelector("svg"))).toBe(true);
@@ -162,7 +165,7 @@ test("phase colors and legend selections carry across layouts", async () => {
 	const combined = classes();
 	await change(layout(), "family");
 	expect(classes()).toEqual(combined);
-	await click("prepare_fallback p50");
+	await click("eddn · prepare_fallback p50");
 	const grouped = classes();
 	expect(grouped).toHaveLength(combined.length - 1);
 	await change(layout(), "combined");

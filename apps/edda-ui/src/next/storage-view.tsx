@@ -242,7 +242,6 @@ export function StorageView() {
 	}, [query.error, onRefused]);
 	const available = query.data?.status === "available";
 	return <div className="storage-view">
-		<h1>Storage &amp; maintenance</h1>
 		<section className="panel">
 			<div className="controls"><h2>Database storage</h2>
 				<button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>Refresh</button>

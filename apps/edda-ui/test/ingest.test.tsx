@@ -40,7 +40,7 @@ test("a source change or reset restarts retained events instead of duplicating t
 	expect(reset.gaps).toBe(4);
 });
 
-test("Ingest shows capture health and retains events across routes", async () => {
+test("EDDN ingest shows capture health and polls only while it is open", async () => {
 	const oldPage = Promise.withResolvers<Response>();
 	const seen: URLSearchParams[] = [];
 	let captureRequests = 0;
@@ -50,7 +50,6 @@ test("Ingest shows capture health and retains events across routes", async () =>
 	const secondCursor = "9007199254740994";
 	const available = { status: "available", through: secondCursor, pending: "0",
 		filter: { scope: "nearby", location: { system_name: "Fixture system" } }, events: [] };
-	const point = { window_end: 100, p99_micros: 50, max_micros: 60 };
 	const upstream = Bun.serve({
 		hostname: "127.0.0.1", port: 0,
 		fetch(request) {
@@ -65,17 +64,11 @@ test("Ingest shows capture health and retains events across routes", async () =>
 					"next_retry_at":"2000-01-01T01:00:00Z","last_error":"queue quota reached"}`,
 					{ headers: { "content-type": "application/json" } });
 			}
-			if (pathname === "/v1/dashboard/galaxy/write-timing") return Response.json({
-				status: "available", phases: [
-					{ source_kind: "import", phase: "commit", trend: [point], latest: point },
-					{ source_kind: "eddn", phase: "entity_upsert", trend: [point], latest: point },
-				],
-			});
 			if (pathname !== "/v1/dashboard/eddn") return new Response(null, { status: 404 });
 			seen.push(searchParams);
 			if (seen.length === 1) return Response.json({ status: "center_unavailable", events: [] });
 			if (seen.length === 2) return Response.json({ ...available, next_after: firstCursor, has_more: true });
-			if (searchParams.get("radius_ly") === "50") return oldPage.promise;
+			if (searchParams.get("radius_ly") === "50" && searchParams.has("after")) return oldPage.promise;
 			if (searchParams.get("after") === firstCursor) return Response.json({
 				...available, next_after: secondCursor, has_more: true, events: [row("CurrentRadiusEvent")],
 			});
@@ -85,9 +78,7 @@ test("Ingest shows capture health and retains events across routes", async () =>
 	const ui = await start({
 		hostname: "127.0.0.1", port: 0, dashboardDir: import.meta.dir, upstream: upstream.url, trustedDevices: true,
 	});
-	const window = new Window({ url: new URL("/ingest", ui.server.url).href });
-	// A saved Backfill selection should leave the Ingest defaults available.
-	window.localStorage.setItem("edda-backfill-latency-series", "[]");
+	const window = new Window({ url: new URL("/backend/ingest", ui.server.url).href });
 	const httpFetch = fetch;
 	let staleDelivered = false;
 	const globals = {
@@ -98,9 +89,7 @@ test("Ingest shows capture health and retains events across routes", async () =>
 			// Simulate a response that completes despite cancellation.
 			const stale = url.pathname === "/v1/dashboard/eddn" && url.searchParams.get("radius_ly") === "50"
 				&& url.searchParams.has("after");
-			// Bun owns timing reads. Supply chart data independently of the proxied EDDN feed.
-			const target = url.pathname === "/v1/dashboard/galaxy/write-timing" ? new URL(url.pathname, upstream.url) : url;
-			const response = await httpFetch(target, stale ? { ...init, signal: undefined } : init);
+			const response = await httpFetch(url, stale ? { ...init, signal: undefined } : init);
 			if (stale) staleDelivered = true;
 			return response;
 		},
@@ -113,7 +102,7 @@ test("Ingest shows capture health and retains events across routes", async () =>
 	environmentManager.setIsServer(() => false);
 	notifyManager.setScheduler(queueMicrotask);
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-	const router = dashboardRouter(createMemoryHistory({ initialEntries: ["/ingest"] }));
+	const router = dashboardRouter(createMemoryHistory({ initialEntries: ["/backend/ingest"] }));
 	const { createRoot } = await import("react-dom/client");
 	const mount = document.createElement("div");
 	document.body.append(mount);
@@ -128,7 +117,7 @@ test("Ingest shows capture health and retains events across routes", async () =>
 		await act(async () => root.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>));
 		await until(() => mount.textContent!.includes("Waiting for location"));
 		expect(mount.textContent).toContain("Nearby EDDN waits for a confirmed commander location.");
-		expect(mount.querySelector('nav [aria-current="page"]')?.textContent).toBe("Ingest");
+		expect(mount.querySelector("h1")?.textContent).toBe("EDDN ingest");
 
 		await until(() => seen.length >= 3);
 		expect(seen[2]?.get("after")).toBe(firstCursor);
@@ -149,17 +138,8 @@ test("Ingest shows capture health and retains events across routes", async () =>
 		expect(seen[4]?.get("after")).toBe(secondCursor);
 		expect(mount.textContent).not.toContain("SupersededEvent");
 
-		const before = seen.length;
-		await act(async () => { await router.navigate({ to: "/galaxy" }); });
-		await until(() => seen.length > before);
-		await act(async () => { await router.navigate({ to: "/ingest" }); });
 		expect(mount.textContent).toContain("CurrentRadiusEvent");
 		expect(seen.slice(4).every(request => request.get("after") === secondCursor)).toBe(true);
-		await until(() => mount.querySelector('[aria-label="eddn · entity_upsert p99"]') !== null);
-		for (const name of ["commit p99", "eddn · entity_upsert p99"]) {
-			expect(mount.querySelector(`[aria-label="${name}"]`)?.getAttribute("aria-pressed")).toBe("true");
-		}
-		expect(mount.querySelectorAll("svg g.source-eddn").length).toBeGreaterThan(0);
 		const capture = () => mount.querySelector('[aria-labelledby="eddn-capture-heading"]');
 		await until(() => capture()?.textContent?.includes("Capture failed") === true);
 		expect(captureRequests).toBeGreaterThan(1);
@@ -174,6 +154,14 @@ test("Ingest shows capture health and retains events across routes", async () =>
 		const afterNotFound = captureRequests;
 		await act(async () => { await Bun.sleep(1200); });
 		expect(captureRequests).toBe(afterNotFound);
+
+		await act(async () => { await router.navigate({ to: "/galaxy" }); });
+		const left = seen.length;
+		await act(async () => { await Bun.sleep(1300); });
+		expect(seen.length).toBe(left);
+		await act(async () => { await router.navigate({ to: "/backend/ingest" }); });
+		await until(() => seen.length > left);
+		expect(seen[left].has("after")).toBe(false);
 	} finally {
 		oldPage.resolve(new Response());
 		await act(async () => root.unmount());

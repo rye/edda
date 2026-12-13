@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { BackfillView } from "../src/next/backfill-view";
+import { BackfillView } from "../src/next/backend/backfill";
 import { CoverageTimeline } from "../src/next/coverage-timeline";
 import type { CoverageFeed, ImportFeed, ImportProgress } from "../src/next/feeds";
 import { buildTimeline, iso, nextCutoff, placeLabels, textWidth, viewRange } from "../src/next/timeline-data";

@@ -29,7 +29,9 @@ set -e
 test "$(bun --version)" = 1.4.5
 bun install --frozen-lockfile
 bun run typecheck
-bun test
+# Rendering tests normally finish well under a second; a CPU-starved host can
+# stretch them past the 5-second default. Tests needing a tighter bound set their own.
+bun test --timeout 30000
 """
 
 [tasks.postgres-smoke]

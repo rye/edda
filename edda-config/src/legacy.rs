@@ -84,16 +84,37 @@ pub(super) fn read_app_config(
 	let Some(writer) = messages else {
 		return Ok((old, original));
 	};
-	let rewritten = rewrite_config(&source, &prefix);
+	migrate(
+		&old,
+		&new,
+		&source,
+		&prefix,
+		&metadata.permissions(),
+		writer,
+	)
+	.map(|settings| settings.map_or((old, original), |settings| (new, settings)))
+}
+
+/// Moves the old config to the new path, returning `None` when the caller
+/// should keep using the old config in place.
+fn migrate(
+	old: &Path,
+	new: &Path,
+	source: &str,
+	prefix: &Path,
+	permissions: &fs::Permissions,
+	writer: &mut dyn Write,
+) -> Result<Option<toml::Table>> {
+	let rewritten = rewrite_config(source, prefix);
 	let result = (|| {
 		let updated = rewritten
 			.as_ref()
 			.map_err(|error| anyhow::anyhow!("{error:#}"))?
 			.as_deref()
-			.unwrap_or(&source);
+			.unwrap_or(source);
 		let settings = parse_config_table(updated, CONFIG_LABEL)?;
-		let staged = stage_config(&old, &new, &prefix, metadata.permissions(), updated)?;
-		publish_config(staged, &old, &new, &source)?;
+		let staged = stage_config(old, new, prefix, permissions, updated)?;
+		publish_config(staged, old, new, source)?;
 		Ok::<_, anyhow::Error>(settings)
 	})();
 	match result {
@@ -109,16 +130,16 @@ pub(super) fn read_app_config(
 				old.display(),
 				new.display(),
 			);
-			Ok((new, settings))
+			Ok(Some(settings))
 		}
 		Err(error) => {
 			if let Some(settings) =
-				reconcile_copy(&old, &new, &source, &prefix, &mut Some(&mut *writer))?
+				reconcile_copy(old, new, source, prefix, &mut Some(&mut *writer))?
 			{
-				return Ok((new, settings));
+				return Ok(Some(settings));
 			}
-			warn_move(&old, &new, writer, format_args!("{error:#}"));
-			Ok((old, original))
+			warn_move(old, new, writer, format_args!("{error:#}"));
+			Ok(None)
 		}
 	}
 }
@@ -289,7 +310,7 @@ fn stage_config(
 	old: &Path,
 	new: &Path,
 	prefix: &Path,
-	permissions: fs::Permissions,
+	permissions: &fs::Permissions,
 	updated: &str,
 ) -> Result<tempfile::NamedTempFile> {
 	let parent = new.parent().expect("app config has a parent directory");
@@ -311,7 +332,7 @@ fn stage_config(
 		.tempfile_in(parent)?;
 	temp.write_all(updated.as_bytes())?;
 	#[cfg(unix)]
-	temp.as_file().set_permissions(permissions)?;
+	temp.as_file().set_permissions(permissions.clone())?;
 	#[cfg(not(unix))]
 	let _ = permissions;
 	temp.as_file().sync_all()?;
@@ -357,11 +378,17 @@ fn remove_old(old: &Path, source: &str) -> Result<bool> {
 	}
 }
 
-fn sync_parent(_new: &Path) -> Result<()> {
-	#[cfg(unix)]
-	fs::File::open(_new.parent().expect("app config has a parent directory"))
+#[cfg(unix)]
+fn sync_parent(new: &Path) -> Result<()> {
+	fs::File::open(new.parent().expect("app config has a parent directory"))
 		.and_then(|directory| directory.sync_all())
-		.context("cannot sync the new configuration directory")?;
+		.context("cannot sync the new configuration directory")
+}
+
+// Standard library file handles cannot sync a directory on Windows.
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)]
+fn sync_parent(_new: &Path) -> Result<()> {
 	Ok(())
 }
 
@@ -465,7 +492,7 @@ mod tests {
 			let mut messages = Vec::new();
 			let error = read_app_config(APP, directory.path(), Some(&mut messages)).unwrap_err();
 			assert_eq!(error.to_string(), conflict_message(&old, &new));
-			assert!(messages.is_empty());
+			assert_eq!(messages, [] as [u8; 0]);
 			assert_eq!(fs::read_to_string(&old)?, broken);
 			assert_eq!(fs::read_to_string(&new)?, SOURCE);
 		}
@@ -499,7 +526,7 @@ mod tests {
 			&old,
 			&new,
 			&prefix(),
-			fs::metadata(&old)?.permissions(),
+			&fs::metadata(&old)?.permissions(),
 			&rewritten,
 		)?;
 		fs::write(&new, "token_file = 'other.token'\n")?;
@@ -518,7 +545,7 @@ mod tests {
 			&old,
 			&new,
 			&prefix(),
-			fs::metadata(&old)?.permissions(),
+			&fs::metadata(&old)?.permissions(),
 			SOURCE,
 		)?;
 		// Simulate the source changing type between staging and publication.
@@ -639,7 +666,7 @@ mod tests {
 			let mut messages = Vec::new();
 			let error = read_app_config(APP, directory.path(), Some(&mut messages)).unwrap_err();
 			assert_eq!(error.to_string(), conflict_message(&old, &new));
-			assert!(messages.is_empty());
+			assert_eq!(messages, [] as [u8; 0]);
 			assert_eq!(fs::read_to_string(&old)?, SOURCE);
 			assert_eq!(fs::read_to_string(&destination)?, differing);
 			let matching = if new_link {
@@ -656,7 +683,7 @@ mod tests {
 			if old_link {
 				assert_eq!(fs::read_link(&old)?, Path::new("legacy.toml"));
 				assert_eq!(fs::read_to_string(&old)?, SOURCE);
-				assert!(messages.is_empty());
+				assert_eq!(messages, [] as [u8; 0]);
 			} else {
 				assert!(!old.exists());
 			}
@@ -678,7 +705,7 @@ mod tests {
 		);
 		assert_eq!(fs::read_to_string(&old)?, SOURCE);
 		assert_eq!(fs::read_to_string(&new)?, SOURCE);
-		assert!(messages.is_empty());
+		assert_eq!(messages, [] as [u8; 0]);
 		Ok(())
 	}
 

@@ -125,7 +125,7 @@ fn launcher_reads_legacy_settings_without_moving_the_file() {
 	fs::write(&old, source).unwrap();
 	let output = f.launch().arg("events").output().unwrap();
 	assert_eq!(output.status.code(), Some(23));
-	assert!(output.stderr.is_empty());
+	assert_eq!(output.stderr, [] as [u8; 0]);
 	assert!(
 		String::from_utf8(output.stdout)
 			.unwrap()

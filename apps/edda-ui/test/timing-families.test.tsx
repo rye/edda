@@ -92,6 +92,7 @@ test("every Rust write timing phase has the expected family", async () => {
 	const expected = {
 		decode: "transaction", apply: "transaction", chunk_write: "transaction",
 		prepare: "prepare", prepare_wait: "prepare", prepare_hit: "prepare", prepare_fallback: "prepare",
+		prepare_lookup: "prepare", prepare_payload: "prepare", prepare_chunks: "prepare", prepare_reconcile: "prepare",
 		entity_upsert: "entity", entity_lock: "entity",
 		evidence_insert: "evidence", evidence_refs: "evidence", evidence_prune: "evidence",
 		baseline_chunk: "baseline", baseline_system: "baseline", baseline_maintenance: "baseline",

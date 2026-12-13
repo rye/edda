@@ -361,6 +361,8 @@ struct Progress {
 	#[serde(default)]
 	observation_scan_start: Option<u64>,
 	#[serde(default)]
+	month_observations: Option<spansh_chain::MonthObservations>,
+	#[serde(default)]
 	dropped_older_fields: u64,
 	ordinal: u64,
 	complete: bool,
@@ -1060,16 +1062,25 @@ async fn run() -> Result<()> {
 		statement_timeout_seconds,
 	} = c.command
 	{
-		let scope = if c.root.join("scope.json").try_exists()? {
-			serde_json::to_value(scope::Scope::load(&c.root)?)?
+		let scope = c
+			.root
+			.join("scope.json")
+			.try_exists()?
+			.then(|| scope::Scope::load(&c.root))
+			.transpose()?;
+		let detail = coverage::detail(&serde_json::to_value(scope.as_ref())?, coverage_detail)?;
+		let spansh = if let Some(scope) = scope
+			&& spansh_chain::State::exists(&c.root)?
+		{
+			Some(spansh_chain::State::load(&c.root, &scope.id())?.status())
 		} else {
-			Value::Null
+			None
 		};
-		let detail = coverage::detail(&scope, coverage_detail)?;
 		let id = reporting::rescan(
 			&mut db(c.database_url.as_deref()).await?,
 			detail,
 			statement_timeout_seconds,
+			spansh,
 		)
 		.await?;
 		println!("{}", json!({"snapshot_id":id}));
@@ -1893,11 +1904,13 @@ async fn maintain_snapshot(
 		&[],
 		retirements,
 	)?;
+	let state = spansh_chain::State::load(root, &scope.id())?;
 	Ok((
 		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,
-		"data_cutoff":spansh_chain::cutoff(a.coverage_end),
+		"data_cutoff":state.generation(&a).and_then(spansh_chain::Generation::covered_end),
+		"generation":state.generation(&a).map(spansh_chain::Generation::bounds),
 		"rebootstrapped": matches!(month_mode, MonthMode::Rebootstrap),
-		"spansh_coverage":spansh_chain::State::load(root, &scope.id())?.status()}),
+		"spansh_coverage":state.status()}),
 		stopped,
 	))
 }

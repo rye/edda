@@ -141,7 +141,7 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 			.map(|n| {
 				json!({
 					"id64": n, "name": format!("Fixture {n}"),
-					"coords": {"x":0,"y":0,"z":0}, "updateTime":"2026-10-30T00:00:00Z"
+					"coords": {"x":0,"y":0,"z":0}, "updateTime":"2026-10-30T21:59:00Z"
 				})
 			})
 			.collect();
@@ -357,7 +357,8 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 			assert!(!pin.exists());
 			let coverage = status().await?;
 			assert!(coverage.get("month_pin").is_none());
-			assert_eq!(coverage["chain"]["covered_until"], "2026-10-30T22:00:00Z");
+			// Coverage ends at the newest observed record, before the nominal cutoff.
+			assert_eq!(coverage["chain"]["covered_until"], "2026-10-30T21:59:00Z");
 			let output = timeout(WAIT, import().output()).await??;
 			ensure!(
 				output.status.success(),

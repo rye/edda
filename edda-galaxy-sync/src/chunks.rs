@@ -19,6 +19,8 @@ pub struct Chunks {
 	input_bytes: u64,
 	pending: Vec<Value>,
 	bytes: usize,
+	observation_ceiling: Option<chrono::DateTime<chrono::Utc>>,
+	month_window: Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>,
 }
 
 impl Chunks {
@@ -28,6 +30,24 @@ impl Chunks {
 			input_bytes: 0,
 			pending: Vec::new(),
 			bytes: 2,
+			observation_ceiling: None,
+			month_window: None,
+		}
+	}
+	/// Measure coverage bounds for a published artifact. A record cannot have
+	/// been observed after publication, so later timestamps are upstream errors
+	/// and are ignored rather than hiding a short data window.
+	pub fn measure(&mut self, artifact: &crate::Artifact) {
+		self.observation_ceiling = Some(artifact.coverage_end);
+		if artifact.kind != "month" {
+			return;
+		}
+		let nominal = crate::spansh_chain::cutoff(artifact.coverage_end);
+		self.month_window =
+			crate::spansh_chain::window_start("month", nominal).map(|start| (start, nominal));
+		if self.progress.ordinal == 0 {
+			self.progress.month_observations =
+				Some(crate::spansh_chain::MonthObservations::default());
 		}
 	}
 	pub fn accept(
@@ -50,10 +70,15 @@ impl Chunks {
 			self.flush(emit)?;
 		}
 		self.progress.observation_scan_start.get_or_insert(n);
-		self.progress.observed_data_cutoff = self
-			.progress
-			.observed_data_cutoff
-			.max(crate::spansh_chain::newest_observation(&value));
+		let newest = crate::spansh_chain::newest_observation(&value, self.observation_ceiling);
+		self.progress.observed_data_cutoff = self.progress.observed_data_cutoff.max(newest);
+		if let Some((month, observed)) = self.progress.month_observations.as_mut().zip(newest)
+			&& self
+				.month_window
+				.is_some_and(|(start, end)| (start..=end).contains(&observed))
+		{
+			month.start = Some(month.start.map_or(observed, |start| start.min(observed)));
+		}
 		match decision {
 			Decision::Selected => {
 				self.pending.push(value);
@@ -109,6 +134,82 @@ pub(super) fn serialized_size(value: &Value) -> Result<usize> {
 mod tests {
 	use super::*;
 	use serde_json::json;
+
+	fn published(kind: &str, at: &str) -> Result<crate::Artifact> {
+		Ok(crate::Artifact {
+			url: format!("https://example.invalid/{kind}"),
+			bytes: 1,
+			sha256: None,
+			etag: "\"fixture\"".into(),
+			encoding: "raw".into(),
+			kind: kind.into(),
+			coverage_start: chrono::DateTime::UNIX_EPOCH,
+			coverage_end: at.parse()?,
+		})
+	}
+
+	#[test]
+	fn timestamps_after_publication_do_not_hide_a_short_window() -> Result<()> {
+		let mut chunks = Chunks::new(Progress::default());
+		chunks.measure(&published("day", "2026-12-12T22:30:00Z")?);
+		let records = [
+			json!({"date":"2026-12-11T21:58:00Z"}),
+			// One field is an upstream outlier; the record's valid field still counts.
+			json!({"date":"2198-01-01T00:00:00Z","stations":[{"updateTime":"2026-12-11 21:59:00"}]}),
+			json!({"updateTime":"2198-06-01 00:00:00"}),
+		];
+		for (n, record) in (1..).zip(records) {
+			chunks.accept(n, Decision::Outside, record, 10, &mut |_| Ok(()))?;
+		}
+		assert_eq!(
+			chunks.progress.observed_data_cutoff,
+			Some("2026-12-11T21:59:00Z".parse()?)
+		);
+		// Without a published artifact, the newest parsed time is kept as is.
+		let mut unpublished = Chunks::new(Progress::default());
+		unpublished.accept(
+			1,
+			Decision::Outside,
+			json!({"date":"2198-01-01T00:00:00Z"}),
+			10,
+			&mut |_| Ok(()),
+		)?;
+		assert_eq!(
+			unpublished.progress.observed_data_cutoff,
+			Some("2198-01-01T00:00:00Z".parse()?)
+		);
+		Ok(())
+	}
+
+	#[test]
+	fn measured_month_start_survives_a_checkpoint() -> Result<()> {
+		let month = published("month", "2026-12-12T04:39:29Z")?;
+		let oldest = "2026-11-18T01:00:00Z";
+		let mut first = Chunks::new(Progress::default());
+		first.measure(&month);
+		first.accept(
+			1,
+			Decision::Outside,
+			json!({"date":oldest}),
+			10,
+			&mut |_| Ok(()),
+		)?;
+		let progress = serde_json::from_value(serde_json::to_value(first.progress)?)?;
+
+		let mut resumed = Chunks::new(progress);
+		resumed.measure(&month);
+		for (n, date) in [(2, "2025-01-01T00:00:00Z"), (3, "2026-12-11T21:59:00Z")] {
+			resumed.accept(n, Decision::Outside, json!({"date":date}), 10, &mut |_| {
+				Ok(())
+			})?;
+		}
+		assert_eq!(
+			resumed.progress.month_observations.unwrap().start,
+			Some(oldest.parse()?)
+		);
+		assert_eq!(resumed.progress.observation_scan_start, Some(1));
+		Ok(())
+	}
 
 	#[test]
 	fn deterministic_boundaries_and_outside_flush() -> Result<()> {

@@ -9,10 +9,17 @@ use tokio::{
 	sync::Mutex,
 };
 
-fn dump(id: u64, older: Option<Value>) -> Result<Vec<u8>> {
+fn dump(id: u64, dates: &[&str], older: Option<Value>) -> Result<Vec<u8>> {
 	let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-	let mut records = vec![json!({"id64":id,"name":format!("Fixture {id}"),
-		"coords":{"x":0,"y":0,"z":0},"date":"2026-12-10 21:59:00"})];
+	let mut records: Vec<_> = dates
+		.iter()
+		.enumerate()
+		.map(|(index, date)| {
+			let id = id + index as u64;
+			json!({"id64":id,"name":format!("Fixture {id}"),
+			"coords":{"x":0,"y":0,"z":0},"date":date})
+		})
+		.collect();
 	records.extend(older);
 	serde_json::to_writer(&mut gzip, &records)?;
 	Ok(gzip.finish()?)
@@ -75,14 +82,14 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	}
 	let full_data = roots.path().join("baseline.gz");
 	let full_manifest = roots.path().join("baseline.json");
-	let full_bytes = dump(90, None)?;
+	let full_bytes = dump(90, &["2020-12-10 21:59:00"], None)?;
 	std::fs::write(&full_data, &full_bytes)?;
 	std::fs::write(
 		&full_manifest,
 		serde_json::to_vec(&json!({
 			"url":"https://example.invalid/full","bytes":full_bytes.len(),"sha256":null,
 			"etag":"\"full\"","encoding":"gzip","kind":"full",
-			"coverage_start":"1970-01-01T00:00:00Z","coverage_end":"2026-12-11T04:39:29Z"
+			"coverage_start":"1970-01-01T00:00:00Z","coverage_end":"2020-12-11T04:39:29Z"
 		}))?,
 	)?;
 	success(
@@ -122,21 +129,39 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 				if method == "GET" {
 					state.gets.push(path.into());
 				}
-				let older = (state.release == 4).then(|| {
+				let dates: &[&str] = match state.release {
+					0 => &[
+						"2020-12-11 21:59:00",
+						"2020-11-18 01:00:00",
+						"2019-01-01 00:00:00",
+					],
+					1 => &["2020-12-11 21:59:00"],
+					2 => &["2020-12-12 21:59:00"],
+					3 => &["2020-12-14 21:59:00"],
+					4 => &["2020-12-15 21:59:00"],
+					5 => &["2021-01-24 21:59:00", "2020-12-27 01:00:00"],
+					_ if path == "/month" => &["2021-01-25 21:59:00", "2020-12-26 22:00:00"],
+					_ => &["2021-01-25 21:59:00"],
+				};
+				let older = (state.release == 5).then(|| {
 					json!({
-						"id64":103,"name":"Older name","coords":{"x":0,"y":0,"z":0},
-						"date":"2026-12-01 00:00:00"
+						"id64":140,"name":"Older name","coords":{"x":0,"y":0,"z":0},
+						"date":"2020-12-01 00:00:00"
 					})
 				});
-				(state.release, dump(100 + state.release as u64, older)?)
+				(
+					state.release,
+					dump(100 + 10 * state.release as u64, dates, older)?,
+				)
 			};
 			let modified = [
-				"Sat, 12 Dec 2026 04:39:29 GMT",
-				"Sun, 13 Dec 2026 04:39:29 GMT",
-				"Tue, 15 Dec 2026 04:39:29 GMT",
-				"Wed, 16 Dec 2026 04:39:29 GMT",
-				"Mon, 25 Jan 2027 04:39:29 GMT",
-				"Tue, 26 Jan 2027 04:39:29 GMT",
+				"Sat, 12 Dec 2020 04:39:29 GMT",
+				"Sat, 12 Dec 2020 22:30:00 GMT",
+				"Sun, 13 Dec 2020 04:39:29 GMT",
+				"Tue, 15 Dec 2020 04:39:29 GMT",
+				"Wed, 16 Dec 2020 04:39:29 GMT",
+				"Mon, 25 Jan 2021 04:39:29 GMT",
+				"Tue, 26 Jan 2021 04:39:29 GMT",
 			][release];
 			let etag = release;
 			let headers = format!(
@@ -214,28 +239,65 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	assert_eq!(
 		month["spansh_coverage"]["accepted_gap"],
 		json!({
-			"start":"1970-01-01T00:00:00Z","end":"2026-11-11T22:00:00Z","accepted_by_operator":true
+			"start":"1970-01-01T00:00:00Z","end":"2020-11-18T01:00:00Z","accepted_by_operator":true
 		})
 	);
-	for (release, expected) in [(1, "day"), (2, "week")] {
+	for (release, expected) in [(1, "day"), (2, "day"), (3, "week")] {
 		fixture.lock().await.release = release;
 		success(&mut cycle()).await?;
-		assert_eq!(state(&rolling_root)?["kind"], expected);
+		let cycle_state = state(&rolling_root)?;
+		assert_eq!(cycle_state["kind"], expected);
+		if release == 1 {
+			assert_eq!(
+				cycle_state["generation"]["nominal_cutoff"],
+				"2020-12-12T22:00:00Z"
+			);
+			assert_eq!(
+				cycle_state["generation"]["observed_data_cutoff"],
+				"2020-12-11T21:59:00Z"
+			);
+			assert_eq!(cycle_state["generation"]["shortfall_seconds"], 86_460);
+			assert_eq!(
+				cycle_state["spansh_coverage"]["chain"]["covered_until"],
+				"2020-12-11T21:59:00Z"
+			);
+		}
 	}
 	assert_eq!(
 		state(&rolling_root)?["spansh_coverage"]["chain"]["covered_until"],
-		"2026-12-14T22:00:00Z"
+		"2020-12-14T21:59:00Z"
 	);
 	success(&mut cycle()).await?;
 	assert_eq!(state(&rolling_root)?["result"], "no newer snapshot");
-	assert_eq!(fixture.lock().await.gets, ["/month", "/day", "/week"]);
+	assert_eq!(
+		fixture.lock().await.gets,
+		["/month", "/day", "/day", "/week"]
+	);
 	let systems: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_system")
 		.fetch_one(&mut db)
 		.await?;
-	assert_eq!(systems, 4);
+	assert_eq!(systems, 7);
+	let status: Value = serde_json::from_slice(
+		&success(command(&rolling_root, url.as_str()).args(["status", "--spansh-coverage"]))
+			.await?,
+	)?;
+	assert_eq!(
+		status["latest_generations"][0]["nominal_cutoff"],
+		"2020-12-12T22:00:00Z"
+	);
+	assert_eq!(
+		status["latest_generations"][0]["observed_data_cutoff"],
+		"2020-12-12T21:59:00Z"
+	);
+	success(command(&rolling_root, url.as_str()).arg("coverage-snapshot")).await?;
+	let snapshot: Value = sqlx::query_scalar(
+		"SELECT data->'spansh_coverage' FROM edda_galaxy.coverage_snapshot WHERE kind='store' ORDER BY id DESC LIMIT 1",
+	).fetch_one(&mut db).await?;
+	assert_eq!(snapshot, status);
+
 	let before = cycle().args(["--rebootstrap", "month"]).output().await?;
 	assert!(!before.status.success());
-	assert_eq!(fixture.lock().await.gets.len(), 3);
+	assert_eq!(fixture.lock().await.gets.len(), 4);
 
 	let artifacts = rolling_root.join("artifacts");
 	let (abandoned_id, manifest) = std::fs::read_dir(&artifacts)?
@@ -248,7 +310,7 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 				.to_owned();
 			let manifest = std::fs::read(&path).ok()?;
 			let value: Value = serde_json::from_slice(&manifest).ok()?;
-			(value["etag"] == "\"/month-2\"").then_some((id, manifest))
+			(value["etag"] == "\"/month-3\"").then_some((id, manifest))
 		})
 		.context("previous month pin")?;
 	std::fs::write(
@@ -259,7 +321,7 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	let offset = part.with_extension("part.synced");
 	std::fs::write(&part, b"partial")?;
 	std::fs::write(&offset, b"7")?;
-	fixture.lock().await.release = 3;
+	fixture.lock().await.release = 4;
 	success(&mut cycle()).await?;
 	assert!(!part.exists() && !offset.exists());
 	let report = state(&rolling_root)?;
@@ -278,10 +340,10 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	assert!(artifacts.join(format!("{retired}.complete.json")).exists());
 	assert!(artifacts.join(format!("{retired}.manifest.json")).exists());
 
-	fixture.lock().await.release = 4;
+	fixture.lock().await.release = 5;
 	assert!(!cycle().output().await?.status.success());
 	let broken = state(&rolling_root)?["broken_chain"].clone();
-	assert_eq!(broken["gap_seconds"], 10 * 24 * 60 * 60);
+	assert_eq!(broken["gap_seconds"], 10 * 24 * 60 * 60 + 60);
 	let status = |root: &Path| {
 		let mut cmd = command(root, url.as_str());
 		cmd.args(["status", "--spansh-coverage"]);
@@ -298,7 +360,7 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	assert!(!failed.status.success());
 	assert!(rolling_root.join("spansh-rebootstrap.json").exists());
 	let downloads = fixture.lock().await.gets.len();
-	fixture.lock().await.release = 5;
+	fixture.lock().await.release = 6;
 	success(cycle().args(["--rebootstrap", "month"])).await?;
 	assert_eq!(fixture.lock().await.gets.len(), downloads);
 	assert!(!rolling_root.join("spansh-rebootstrap.json").exists());
@@ -312,11 +374,11 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 			.exists()
 	);
 	let name: String = sqlx::query_scalar(
-		"SELECT data->>'name' FROM edda_galaxy.entity WHERE world='live' AND kind='system' AND key='103'",
+		"SELECT data->>'name' FROM edda_galaxy.entity WHERE world='live' AND kind='system' AND key='140'",
 	)
 	.fetch_one(&mut db)
 	.await?;
-	assert_eq!(name, "Fixture 103");
+	assert_eq!(name, "Fixture 140");
 	let report: Value = serde_json::from_slice(&success(&mut status(&rolling_root)).await?)?;
 	assert_eq!(
 		report["accepted_gaps"]
@@ -325,11 +387,11 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 			.len(),
 		2
 	);
-	assert_eq!(report["accepted_gaps"][1]["start"], "2026-12-15T22:00:00Z");
-	assert_eq!(report["accepted_gaps"][1]["end"], "2026-12-25T22:00:00Z");
+	assert_eq!(report["accepted_gaps"][1]["start"], "2020-12-15T21:59:00Z");
+	assert_eq!(report["accepted_gaps"][1]["end"], "2020-12-27T01:00:00Z");
 	assert!(report.get("broken_chain").is_none());
 
-	fixture.lock().await.release = 5;
+	fixture.lock().await.release = 6;
 	let refused = cycle().args(["--rebootstrap", "month"]).output().await?;
 	assert!(!refused.status.success());
 	assert!(String::from_utf8_lossy(&refused.stderr).contains("can extend the continuous chain"));
@@ -355,11 +417,11 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	let legacy = roots.path().join("legacy");
 	success(command(&legacy, url.as_str()).arg("init")).await?;
 	success(command(&legacy, url.as_str()).args(["configure-scope", "--all"])).await?;
-	std::fs::write(legacy.join("coverage.json"), br#""2026-12-14T22:00:00Z""#)?;
+	std::fs::write(legacy.join("coverage.json"), br#""2020-12-14T22:00:00Z""#)?;
 	success(cycle_for(&legacy, url.as_str()).args(["--rebootstrap", "month"])).await?;
 	let report: Value = serde_json::from_slice(&success(&mut status(&legacy)).await?)?;
-	assert_eq!(report["chain"]["legacy_watermark"], "2026-12-14T22:00:00Z");
-	assert_eq!(report["accepted_gaps"][0]["end"], "2026-12-26T22:00:00Z");
+	assert_eq!(report["chain"]["legacy_watermark"], "2020-12-14T22:00:00Z");
+	assert_eq!(report["accepted_gaps"][0]["end"], "2020-12-26T22:00:00Z");
 	server.abort();
 	Ok(())
 }

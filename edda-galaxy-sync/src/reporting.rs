@@ -487,6 +487,7 @@ pub async fn rescan(
 	db: &mut PgConnection,
 	detail: Option<GridSpec>,
 	timeout_seconds: u64,
+	spansh: Option<Value>,
 ) -> Result<i64> {
 	anyhow::ensure!(
 		(1..=86_400).contains(&timeout_seconds),
@@ -508,6 +509,9 @@ pub async fn rescan(
 		.fetch_one(&mut *read)
 		.await?;
 	read.commit().await?;
+	if let Some(spansh) = spansh {
+		data["spansh_coverage"] = spansh;
+	}
 	coverage::fit_snapshot(&mut data)?;
 
 	let mut write = db.begin().await?;
@@ -802,7 +806,7 @@ mod tests {
 		let database = TestDatabase::create().await?;
 		let mut db = database.connect().await?;
 		edda_galaxy::migrate(&mut db).await?;
-		let id = rescan(&mut db, None, 20).await?;
+		let id = rescan(&mut db, None, 20, None).await?;
 		let empty = read_snapshot(&mut db, id).await?;
 		assert_eq!(empty["systems"], 0);
 		assert_eq!(empty["people"], "0");
@@ -831,7 +835,7 @@ mod tests {
 		.await?;
 		let mut last = id;
 		for _ in 0..3 {
-			last = rescan(&mut db, Some(spec), 20).await?;
+			last = rescan(&mut db, Some(spec), 20, None).await?;
 		}
 		let mut stored = read_snapshot(&mut db, last).await?;
 		assert_eq!(stored["evidence"]["eddn_days"], json!([["2026-01-01", 1]]));

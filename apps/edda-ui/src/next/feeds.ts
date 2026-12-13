@@ -21,7 +21,15 @@ export interface DensityGrid {
 	cells: [Numeric, Numeric, Numeric, Numeric, AgeCounts?][];
 	cells_gzip?: string;
 }
+export interface SpanshChain {
+	anchor?: { artifact: string; cutoff: string; observed_data_cutoff?: string | null } | null;
+	baseline_status: string;
+	continuous_since?: string | null;
+	covered_until?: string | null;
+	gaps: { from: string; until: string }[];
+}
 export interface CoverageData {
+	spansh_coverage?: { chain: SpanshChain; nominal_covered_until?: string | null };
 	schema: Numeric;
 	age_reference?: string;
 	systems?: Numeric;

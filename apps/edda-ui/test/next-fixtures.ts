@@ -15,6 +15,14 @@ export function feedFixtures(increment = 0) {
 				schema: 1, systems: 142 + increment, populated: 16, people: "9007199254740993",
 				detail_grid: storeGrid, galaxy_grid: { ...storeGrid, cell_ly: 400 },
 				landmarks: [{ name: "Sol", x: 0, z: 0 }],
+				spansh_coverage: {
+					nominal_covered_until: "2026-12-12T22:00:00Z",
+					chain: {
+						anchor: null, baseline_status: "unanchored",
+						continuous_since: "2026-12-05T21:59:00Z", covered_until: "2026-12-11T21:59:00Z",
+						gaps: [{ from: "2026-11-30T21:59:00Z", until: "2026-12-05T21:59:00Z" }],
+					},
+				},
 			} },
 			import: { observed_at, complete: false, source: "Fixture catalog", ordinal: 50, data: {
 				schema: 1, systems: 50, detail_grid: storeGrid,

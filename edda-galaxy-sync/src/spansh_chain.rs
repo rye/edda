@@ -48,7 +48,61 @@ pub struct Generation {
 	pub artifact: String,
 	pub cutoff: Instant,
 	pub observed_data_cutoff: Option<Instant>,
+	#[serde(default)]
+	observation_scan_complete: bool,
+	#[serde(default)]
+	month_observations: Option<MonthObservations>,
 	pub complete: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct MonthObservations {
+	pub start: Option<Instant>,
+}
+
+impl Generation {
+	fn matches(&self, a: &Artifact) -> bool {
+		self.kind == a.kind && self.source_url == a.url && self.etag == a.etag
+	}
+
+	pub fn covered_end(&self) -> Option<Instant> {
+		if !self.complete {
+			return None;
+		}
+		self.observed_data_cutoff
+			.map(|observed| observed.min(self.cutoff))
+			.or_else(|| (!self.observation_scan_complete).then_some(self.cutoff))
+	}
+
+	fn window(&self) -> Option<(Instant, Instant)> {
+		let end = self.covered_end()?;
+		let start = if let Some(month) = &self.month_observations {
+			month.start?
+		} else {
+			let basis = if self.kind == "month" {
+				self.cutoff
+			} else {
+				end
+			};
+			window_start(&self.kind, basis)?
+		};
+		(start <= end).then_some((start, end))
+	}
+
+	pub fn bounds(&self) -> Value {
+		json!({
+			"artifact": self.artifact,
+			"kind": self.kind,
+			"complete": self.complete,
+			"nominal_cutoff": self.cutoff,
+			"observed_data_cutoff": self.observed_data_cutoff,
+			"window_start": self.window().map(|(start, _)| start),
+			"effective_cutoff": self.covered_end(),
+			"shortfall_seconds": self.observed_data_cutoff.map(|observed| {
+				(self.cutoff - observed).num_seconds().max(0)
+			}),
+		})
+	}
 }
 
 #[derive(Default, Serialize)]
@@ -77,14 +131,13 @@ impl<'a> Chain<'a> {
 				.filter(|g| g.kind == kind && g.complete == complete)
 				.max_by_key(|g| g.cutoff)
 		};
-		chain.anchor = latest("full", true);
+		chain.anchor = generations
+			.iter()
+			.filter(|g| g.kind == "full" && g.covered_end().is_some())
+			.max_by_key(|g| g.covered_end());
 		chain.incomplete_baseline = latest("full", false);
 		chain.legacy_watermark = latest("legacy", false).map(|g| g.cutoff);
-		let mut windows: Vec<_> = generations
-			.iter()
-			.filter(|g| g.complete)
-			.filter_map(|g| Some((window_start(&g.kind, g.cutoff)?, g.cutoff)))
-			.collect();
+		let mut windows: Vec<_> = generations.iter().filter_map(Generation::window).collect();
 		windows.sort_unstable();
 		for (start, end) in windows {
 			if let Some(previous) = chain.covered_until {
@@ -106,7 +159,7 @@ impl<'a> Chain<'a> {
 		}
 		chain.baseline_status = if chain
 			.anchor
-			.is_some_and(|a| Some(a.cutoff) >= chain.continuous_since)
+			.is_some_and(|a| a.covered_end() >= chain.continuous_since)
 		{
 			"anchored"
 		} else if chain.incomplete_baseline.is_some() {
@@ -118,7 +171,8 @@ impl<'a> Chain<'a> {
 	}
 }
 
-pub fn newest_observation(value: &Value) -> Option<Instant> {
+/// The newest timestamp in one record, ignoring timestamps after `ceiling`.
+pub fn newest_observation(value: &Value, ceiling: Option<Instant>) -> Option<Instant> {
 	match value {
 		Value::Object(fields) => fields
 			.iter()
@@ -131,13 +185,17 @@ pub fn newest_observation(value: &Value) -> Option<Instant> {
 							})
 							.ok()
 							.map(|time| time.with_timezone(&Utc))
+							.filter(|time| ceiling.is_none_or(|ceiling| *time <= ceiling))
 					})
 				} else {
-					newest_observation(value)
+					newest_observation(value, ceiling)
 				}
 			})
 			.max(),
-		Value::Array(items) => items.iter().filter_map(newest_observation).max(),
+		Value::Array(items) => items
+			.iter()
+			.filter_map(|item| newest_observation(item, ceiling))
+			.max(),
 		_ => None,
 	}
 }
@@ -193,16 +251,42 @@ impl State {
 				artifact: String::new(),
 				cutoff: load(&legacy)?,
 				observed_data_cutoff: None,
+				observation_scan_complete: false,
+				month_observations: None,
 				complete: false,
 			});
 		}
 		Ok(state)
 	}
 
+	pub fn generation(&self, artifact: &Artifact) -> Option<&Generation> {
+		self.generations.iter().find(|g| g.matches(artifact))
+	}
+
 	pub fn status(&self) -> Value {
+		let latest: Vec<_> = ["full", "day", "week", "month"]
+			.into_iter()
+			.filter_map(|kind| {
+				self.generations
+					.iter()
+					.filter(|g| g.kind == kind)
+					.max_by_key(|g| g.cutoff)
+					.map(Generation::bounds)
+			})
+			.collect();
+		// The end an earlier release reported from nominal cutoffs alone. When it
+		// is later than `chain.covered_until`, observed data moved the end back.
+		let nominal_covered_until = self
+			.generations
+			.iter()
+			.filter(|g| g.complete && window_start(&g.kind, g.cutoff).is_some())
+			.map(|g| g.cutoff)
+			.max();
 		json!({"scope_hash":self.scope_hash,
 			"chain":Chain::from_generations(&self.generations),
-			"accepted_gap":self.accepted_gaps.first(),"accepted_gaps":self.accepted_gaps})
+			"nominal_covered_until":nominal_covered_until,
+			"accepted_gap":self.accepted_gaps.first(),"accepted_gaps":self.accepted_gaps,
+			"latest_generations":latest})
 	}
 
 	pub fn local_status(&self, root: &Path) -> Result<Value> {
@@ -230,21 +314,13 @@ pub enum MonthMode {
 	Rebootstrap,
 }
 
+/// Called under import.lock, with completion only after the last commit and EOF.
 pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -> Result<()> {
 	let mut state = State::load(root, &progress.scope_hash)?;
-	let cutoff = cutoff(a.coverage_end);
 	if progress.complete {
 		state.superseded_bootstraps.remove(&a.id());
 	}
-	if a.kind == "month" && progress.complete {
-		let chain = Chain::from_generations(&state.generations);
-		let start = match mode {
-			MonthMode::Bootstrap if chain.covered_until.is_none() => Some(DateTime::UNIX_EPOCH),
-			MonthMode::Rebootstrap => chain
-				.covered_until
-				.or_else(|| chain.legacy_watermark.map(|_| DateTime::UNIX_EPOCH)),
-			_ => None,
-		};
+	let gap_start = if a.kind == "month" && progress.complete {
 		if matches!(mode, MonthMode::Bootstrap) {
 			state.superseded_bootstraps.extend(
 				state
@@ -259,38 +335,61 @@ pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -
 					.map(|g| g.artifact.clone()),
 			);
 		}
-		let end = window_start("month", cutoff).context("month window out of range")?;
-		if let Some(start) = start.filter(|&start| !joins(end, start)) {
-			eprintln!("Accepted Spansh coverage gap from {start} to {end}");
-			state.accepted_gaps.push(AcceptedGap {
-				start,
-				end,
-				accepted_by_operator: true,
-			});
+		let chain = Chain::from_generations(&state.generations);
+		match mode {
+			MonthMode::Bootstrap if chain.covered_until.is_none() => Some(DateTime::UNIX_EPOCH),
+			MonthMode::Rebootstrap => chain
+				.covered_until
+				.or_else(|| chain.legacy_watermark.map(|_| DateTime::UNIX_EPOCH)),
+			_ => None,
 		}
-	}
-	let observed = progress
-		.observed_data_cutoff
-		.filter(|_| progress.observation_scan_start == Some(1));
-	if let Some(g) = state
-		.generations
-		.iter_mut()
-		.find(|g| g.kind == a.kind && g.source_url == a.url && g.etag == a.etag)
-	{
-		if progress.complete {
-			g.artifact = a.id();
-		}
-		g.complete |= progress.complete;
-		g.observed_data_cutoff = g.observed_data_cutoff.max(observed);
+	} else {
+		None
+	};
+	let scan_complete = progress.ordinal == 0 || progress.observation_scan_start == Some(1);
+	let observed = progress.observed_data_cutoff.filter(|_| scan_complete);
+	let generation = if let Some(index) = state.generations.iter().position(|g| g.matches(a)) {
+		&mut state.generations[index]
 	} else {
 		state.generations.push(Generation {
 			kind: a.kind.clone(),
 			source_url: a.url.clone(),
 			etag: a.etag.clone(),
 			artifact: a.id(),
-			cutoff,
-			observed_data_cutoff: observed,
-			complete: progress.complete,
+			cutoff: cutoff(a.coverage_end),
+			observed_data_cutoff: None,
+			observation_scan_complete: false,
+			month_observations: None,
+			complete: false,
+		});
+		state
+			.generations
+			.last_mut()
+			.expect("generation was just added")
+	};
+	if progress.complete {
+		generation.artifact = a.id();
+		generation.complete = true;
+		generation.observation_scan_complete |= scan_complete;
+		generation.observed_data_cutoff = generation.observed_data_cutoff.max(observed);
+		if let Some(month) = &progress.month_observations {
+			generation.month_observations = Some(month.clone());
+		}
+		if generation.window().is_none() {
+			eprintln!(
+				"Spansh {} generation {} has no observed data window; it does not extend coverage",
+				generation.kind, generation.artifact
+			);
+		}
+	}
+	if let Some((start, (end, _))) = gap_start.zip(generation.window())
+		&& !joins(end, start)
+	{
+		eprintln!("Accepted Spansh coverage gap from {start} to {end}");
+		state.accepted_gaps.push(AcceptedGap {
+			start,
+			end,
+			accepted_by_operator: true,
 		});
 	}
 	state.accepted_gap = state.accepted_gaps.first().cloned();
@@ -334,10 +433,9 @@ pub fn select<'a>(
 		let Some(start) = window_start(&a.kind, cutoff) else {
 			continue;
 		};
-		if end.is_some_and(|t| cutoff <= t)
-			|| generations.iter().any(|g| {
-				g.complete && g.kind == a.kind && g.source_url == a.url && g.etag == a.etag
-			}) {
+		if end.is_some_and(|t| joins(cutoff, t))
+			|| generations.iter().any(|g| g.complete && g.matches(a))
+		{
 			continue;
 		}
 		has_newer = true;
@@ -432,6 +530,8 @@ mod tests {
 			artifact: artifact.id(),
 			cutoff: cutoff(artifact.coverage_end),
 			observed_data_cutoff: None,
+			observation_scan_complete: false,
+			month_observations: None,
 			complete,
 		}
 	}
@@ -443,12 +543,20 @@ mod tests {
 			let list = ["full", "month", "week", "day"].map(|tier| artifact(tier, day));
 			let selected = select(&list, &generations, false, MonthMode::Normal)?.unwrap();
 			assert_eq!(selected.kind, "day");
-			generations.push(generation(selected, true));
+			let mut imported = generation(selected, true);
+			imported.observed_data_cutoff = Some(imported.cutoff - TimeDelta::minutes(1));
+			generations.push(imported);
 			assert!(select(&list, &generations, false, MonthMode::Normal)?.is_none());
 		}
 		let chain = Chain::from_generations(&generations);
-		assert_eq!(chain.continuous_since, Some(cutoff(publication(0))));
-		assert_eq!(chain.covered_until, Some(cutoff(publication(3))));
+		assert_eq!(
+			chain.continuous_since,
+			Some(cutoff(publication(0)) - TimeDelta::minutes(1))
+		);
+		assert_eq!(
+			chain.covered_until,
+			Some(cutoff(publication(3)) - TimeDelta::minutes(1))
+		);
 		assert!(chain.gaps.is_empty());
 		assert_eq!(chain.baseline_status, "anchored");
 
@@ -508,6 +616,144 @@ mod tests {
 	}
 
 	#[test]
+	fn existing_month_chain_keeps_its_start_and_corrects_its_end() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let month = artifact("month", 0);
+		let nominal = cutoff(month.coverage_end);
+		let observed = nominal - TimeDelta::days(1);
+		let start = window_start("month", nominal).unwrap();
+		atomic(
+			&dir.path().join(FILE),
+			&json!({
+				"scope_hash": "scope",
+				"generations": [{
+					"kind": "month", "source_url": month.url, "etag": month.etag,
+					"artifact": month.id(), "cutoff": nominal,
+					"observed_data_cutoff": observed, "complete": true
+				}],
+				"accepted_gap": {"start": DateTime::UNIX_EPOCH, "end": start, "accepted_by_operator": true}
+			}),
+		)?;
+		let state = State::load(dir.path(), "scope")?;
+		assert_eq!(
+			state.generation(&month).unwrap().window(),
+			Some((start, observed))
+		);
+		assert_eq!(state.accepted_gaps[0].end, start);
+		Ok(())
+	}
+
+	#[test]
+	fn future_observations_never_extend_coverage_past_the_nominal_cutoff() {
+		// Stores recorded before the publication ceiling can hold upstream outliers.
+		let mut day = generation(&artifact("day", 0), true);
+		day.observed_data_cutoff = Some("2198-01-01T00:00:00Z".parse().unwrap());
+		day.observation_scan_complete = true;
+		let nominal = day.cutoff;
+		assert_eq!(day.covered_end(), Some(nominal));
+		assert_eq!(day.window(), Some((nominal - TimeDelta::days(1), nominal)));
+		assert_eq!(day.bounds()["shortfall_seconds"], 0);
+		let generations = [day];
+		let chain = Chain::from_generations(&generations);
+		assert_eq!(chain.covered_until, Some(nominal));
+	}
+
+	#[test]
+	fn empty_dump_records_completion_without_coverage() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let month = artifact("month", 0);
+		let empty = Progress {
+			scope_hash: "scope".into(),
+			month_observations: Some(MonthObservations::default()),
+			complete: true,
+			..Progress::default()
+		};
+		record(dir.path(), &month, &empty, MonthMode::Bootstrap)?;
+		let state = State::load(dir.path(), "scope")?;
+		let generation = state.generation(&month).unwrap();
+		assert!(generation.complete);
+		assert_eq!(generation.covered_end(), None);
+		let chain = Chain::from_generations(&state.generations);
+		assert_eq!(chain.covered_until, None);
+		assert!(state.accepted_gaps.is_empty());
+		// The completed generation is not downloaded again.
+		assert!(select(&[month], &state.generations, false, MonthMode::Bootstrap)?.is_none());
+		Ok(())
+	}
+
+	#[test]
+	fn observed_range_inside_the_nominal_window_bounds_coverage() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let month = artifact("month", 0);
+		let nominal = cutoff(month.coverage_end);
+		let start = nominal - TimeDelta::days(21);
+		let end = nominal - TimeDelta::hours(30);
+		let progress = Progress {
+			scope_hash: "scope".into(),
+			ordinal: 2,
+			observation_scan_start: Some(1),
+			observed_data_cutoff: Some(end),
+			month_observations: Some(MonthObservations { start: Some(start) }),
+			complete: true,
+			..Progress::default()
+		};
+		record(dir.path(), &month, &progress, MonthMode::Bootstrap)?;
+		let state = State::load(dir.path(), "scope")?;
+		let chain = Chain::from_generations(&state.generations);
+		assert_eq!(
+			(chain.continuous_since, chain.covered_until),
+			(Some(start), Some(end))
+		);
+		assert_eq!(state.accepted_gaps[0].end, start);
+		let status = state.status();
+		assert_eq!(status["nominal_covered_until"], json!(nominal));
+		assert_eq!(status["chain"]["covered_until"], json!(end));
+		// The next day's nominal window starts after the observed end.
+		let day = artifact("day", 1);
+		assert!(
+			select(&[day], &state.generations, false, MonthMode::Normal)
+				.unwrap_err()
+				.is::<BrokenChain>()
+		);
+		Ok(())
+	}
+
+	#[test]
+	fn partial_scan_cannot_publish_an_observed_cutoff() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let full = artifact("full", 0);
+		let nominal = cutoff(full.coverage_end);
+		let progress = Progress {
+			scope_hash: "scope".into(),
+			ordinal: 5,
+			observation_scan_start: Some(3),
+			observed_data_cutoff: Some(nominal - TimeDelta::days(1)),
+			..Progress::default()
+		};
+		record(dir.path(), &full, &progress, MonthMode::Normal)?;
+		let state = State::load(dir.path(), "scope")?;
+		assert!(
+			Chain::from_generations(&state.generations)
+				.covered_until
+				.is_none()
+		);
+		record(
+			dir.path(),
+			&full,
+			&Progress {
+				complete: true,
+				..progress
+			},
+			MonthMode::Normal,
+		)?;
+		let state = State::load(dir.path(), "scope")?;
+		let generation = state.generation(&full).unwrap();
+		assert!(generation.observed_data_cutoff.is_none());
+		assert_eq!(generation.covered_end(), Some(nominal));
+		Ok(())
+	}
+
+	#[test]
 	fn loads_old_accepted_gap_and_records_recovery_only_once() -> Result<()> {
 		let root = tempfile::tempdir()?;
 		let initial = artifact("month", 0);
@@ -525,8 +771,16 @@ mod tests {
 			}),
 		)?;
 		let recovery = artifact("month", 40);
+		let nominal = cutoff(recovery.coverage_end);
+		let measured_start = nominal - TimeDelta::days(25);
 		let progress = Progress {
 			scope_hash: "scope".into(),
+			ordinal: 9,
+			observed_data_cutoff: Some(nominal - TimeDelta::minutes(1)),
+			observation_scan_start: Some(1),
+			month_observations: Some(MonthObservations {
+				start: Some(measured_start),
+			}),
 			complete: true,
 			..Progress::default()
 		};
@@ -538,6 +792,7 @@ mod tests {
 		let status = state.status();
 		assert_eq!(status["accepted_gaps"][0], gap);
 		assert_eq!(status["accepted_gaps"].as_array().unwrap().len(), 2);
+		assert_eq!(status["accepted_gaps"][1]["end"], json!(measured_start));
 		// Older binaries still read the first gap.
 		let raw: Value = load(&root.path().join(FILE))?;
 		assert_eq!(raw["accepted_gap"], gap);

@@ -653,20 +653,36 @@ bridges the imported chain in this order: 1day, 7days, 1month. A completed
 generation's ETag is skipped for the same URL, tier and scope. A broken chain
 requires explicit recovery through a month re-bootstrap or full import.
 
-The nominal cutoff is the most recent 22:00 UTC at publication. Rolling
-windows extend 1, 7 or 30 days back from it. The 30-day duration is provisional.
-Abutting windows and gaps of up to 15 minutes count as continuous. Import
-receipts separately record the newest parsed record time, including records
-outside the configured scope. Resuming a checkpoint created before receipt observation tracking can
-produce an observation maximum for the newly decoded suffix only.
+The nominal cutoff is the most recent 22:00 UTC at publication. Selection uses
+the nominal windows of unimported candidates. After EOF, coverage ends at the
+earlier of the nominal cutoff and the newest parsed observation. Day and week
+windows are measured back from that effective cutoff. The month start is the
+oldest per-record observation maximum within the provisional 30-day window.
+Records outside the configured scope contribute to these measurements.
+Timestamps later than the artifact's publication time are upstream errors and
+are ignored, so one future-dated record cannot hide a short data window. A
+generation with no usable observation, such as an empty dump, is recorded as
+complete but does not extend coverage. Older
+timestamps are common in rolling dumps, and the measured interval describes
+visible observations, not a complete record of upstream modification times.
+Abutting windows and gaps of up to 15 minutes count as continuous. A scheduled
+cutoff within that tolerance of the covered end is already current for selection.
 
 The chain is written atomically to `spansh-coverage.json` in the sync root.
-Use `status --spansh-coverage` to report the interval, gaps, and baseline
-status. An older `coverage.json` watermark is retained as an unanchored label.
+Use `status --spansh-coverage` to report the interval, gaps, baseline status,
+and nominal and observed ends by tier. `nominal_covered_until` is the end
+computed from nominal cutoffs alone; when it is later than
+`chain.covered_until`, observed data moved the end back. Maintenance results
+also record the
+selected generation's cutoff shortfall in seconds. Run `coverage-snapshot`
+with the same `--root` to include the chain in the published dashboard store
+snapshot. Maintenance selection continues to use the local chain.
+An older `coverage.json` watermark is retained as an unanchored label.
+
 Run `maintain --bootstrap month` in a separate, initialized maintenance root
 with its own configured scope to seed the chain explicitly. The recorded
 accepted gap begins at the tracking epoch (1970-01-01 UTC) and ends at the
-start of the month window. `--bootstrap` applies only while the chain is empty,
+measured start of the month window. `--bootstrap` applies only while the chain is empty,
 so it can stay set on later runs; `ops/galaxy-import/run-maintain.sh` passes it
 from `MAINTAIN_BOOTSTRAP`.
 
@@ -682,8 +698,8 @@ on the next cycle.
 `maintain --bootstrap month` pins the available local month with the highest
 checkpoint ordinal, breaking ties by the latest cutoff. The normal import
 verifies the local bytes before resuming. Once that bootstrap completes and
-rolling coverage reaches the cutoff of an abandoned month from the same source,
-maintenance can retire its bytes while preserving the checkpoint and receipt.
+rolling coverage reaches the nominal cutoff of an abandoned month from the
+same source, maintenance can retire its bytes while preserving the checkpoint and receipt.
 
 Maintenance never switches away from a pinned month on its own. If the
 pinned bytes are missing or fail verification, each cycle fails, and
@@ -699,13 +715,15 @@ each field.
 
 When no rolling tier bridges the chain, `maintenance.json` and
 `status --spansh-coverage` show the last detected break, including the previous
-end, the available month window start, the gap in seconds when known, and the
-recovery command. Stop the scheduled maintenance process and run
+end, the available month candidate's nominal window start, the estimated gap
+in seconds when known, and the recovery command. Stop the scheduled maintenance
+process and run
 `maintain --rebootstrap month --once` with its existing root, scope, database,
 and resource options to accept the gap. This imports one pinned month
 generation (`spansh-rebootstrap.json`) and records the accepted gap in
-`accepted_gaps` when the import completes. The chain still lists the gap under
-`gaps`, and `continuous_since` restarts at the month window, so an accepted
+`accepted_gaps` through the measured window start when the import completes.
+The chain still lists the gap under `gaps`, and `continuous_since` restarts
+at the month window, so an accepted
 gap is never reported as coverage. While the pin exists, scheduled maintenance
 refuses to run. A pending month bootstrap pin likewise makes `--rebootstrap`
 refuse to start. Rerun the same command after an interrupted import to resume
@@ -773,6 +791,29 @@ cycle. Retirement decisions depend only on durable state, so a rerun after a
 crash completes any remaining removals. Each cycle lists its retirements in
 `maintenance.json`. To verify retired bytes again, restore the original
 generation matching its pinned manifest and receipt.
+
+### Upgrade notes
+
+Existing chain and checkpoint files remain readable. The first read after
+upgrade recomputes the intervals from the complete-scan observation maxima
+already recorded, so a previously reported end can move backward and expose
+a gap. Compare `nominal_covered_until` with `chain.covered_until` to see the
+move. The intervals are clamped to nominal cutoffs, so a recorded observation
+after publication cannot extend coverage. A backward move never starts an
+import or a deletion by itself: the next cycle selects a bridging tier or
+reports a broken chain, and retirement removes only the bytes of completed
+generations, which cannot fill a gap their own data does not cover.
+Incomplete generations still contribute no coverage, and their checkpoints
+keep protecting their artifacts. Existing month entries retain their nominal
+start until a new month generation provides a measured start. Older
+checkpoints missing prefix observations retain estimated bounds. No artifact
+IDs or ETags change.
+
+### Manual check (needs real data)
+
+On completed 1day, 7days, and 1month generations, compare `nominal_cutoff`,
+`observed_data_cutoff`, and `effective_cutoff` in `status --spansh-coverage`.
+Check the month `window_start` against the completed import receipt.
 
 ## Fill capture gaps from finalized archives
 

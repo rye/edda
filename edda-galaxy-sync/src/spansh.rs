@@ -516,6 +516,9 @@ impl Import<'_> {
 		});
 		let initial_ordinal = progress.ordinal;
 		let mut chunks = Chunks::new(progress);
+		if let Some((artifact, _)) = self.coverage_artifact {
+			chunks.measure(artifact);
+		}
 		let mut emit = |batch| send.blocking_send(batch).context("Spansh writer stopped");
 		let scanned = parser::array(&mut reader, self.bound, initial_ordinal, |n, v| {
 			check_import_interrupt(self.stop)?;

@@ -147,6 +147,10 @@ async fn run_extractor<E: Extractor>(
 					)
 					.await
 					{
+						// A transient failure leaves the previous checkpoint intact.
+						Err(error) if transient(&error) && stop.load(Ordering::Relaxed) => {
+							return Ok(());
+						}
 						Err(error)
 							if retries < MAX_RETRIES
 								&& transient(&error)

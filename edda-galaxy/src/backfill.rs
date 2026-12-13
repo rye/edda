@@ -240,8 +240,17 @@ async fn recheck_membership(
 	addresses: &[String],
 	systems: &mut Vec<System<'_>>,
 ) -> Result<()> {
+	// The cursor row serializes workers on this shard. Baseline writers never
+	// take it, and the chunk read holds no row locks. The advisory lock wait
+	// is an active statement, so the idle-in-transaction timeout does not apply.
+	sqlx::raw_sql("SET LOCAL lock_timeout='15s'; SET LOCAL statement_timeout='16s'")
+		.execute(&mut *db)
+		.await?;
 	sqlx::query("SELECT pg_advisory_xact_lock($1)")
 		.bind(chunks::BASELINE_WRITE_LOCK)
+		.execute(&mut *db)
+		.await?;
+	sqlx::raw_sql("SET LOCAL lock_timeout='500ms'; SET LOCAL statement_timeout='5s'")
 		.execute(&mut *db)
 		.await?;
 	let live: std::collections::BTreeSet<String> = sqlx::query_scalar(

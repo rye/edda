@@ -1146,6 +1146,13 @@ At the default delay, 1,000 chunks add about 25 seconds of pacing. The full
 walk reads and decodes every live chunk. Measure a bounded pass to estimate
 the remaining time on the target database.
 
+Body-value backfills can run during Spansh maintenance imports. After decoding
+a chunk, a worker queues for the baseline write lock for up to 15 seconds so
+it can run between import chunks. The membership recheck and writes use the
+usual short timeouts. If SIGTERM arrives during the wait, the worker can
+checkpoint the active batch if it gets the lock in time. A lock timeout
+preserves the previous checkpoint and the worker exits with status 130.
+
 A newer below-floor estimate deletes the sparse row. The value projection
 compares retained body facts with public Scan evidence in the existing entity
 store. Spansh backfill covers retained members. To reprice Scan-only members

@@ -371,3 +371,62 @@ async fn stations_follow_reconciled_systems_through_ingestion_and_repack() -> Re
 	pg.stop().await?;
 	Ok(())
 }
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL baseline lock proof"]
+async fn body_value_backfill_queues_between_baseline_writes() -> Result<()> {
+	use edda_galaxy::backfill::BodyValues;
+
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = fixture(&pg).await?;
+	let mut db = database.connect().await?;
+	ingest(&mut db, &[system(42)]).await?;
+	let hash: String = sqlx::query_scalar("SELECT hash FROM edda_galaxy.baseline_chunk")
+		.fetch_one(&mut db)
+		.await?;
+	let mut writer = database.connect().await?;
+	let lock = "SELECT pg_advisory_xact_lock(3671360037)";
+	let extractor = BodyValues::configured()?;
+	let (locked, wait_for_writer) = tokio::sync::oneshot::channel();
+	let imports = async {
+		let mut first = writer.begin().await?;
+		sqlx::query(lock).execute(&mut *first).await?;
+		locked.send(()).unwrap();
+		loop {
+			let waiting: bool = sqlx::query_scalar(
+				"SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory'
+				 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+				 AND classid=0 AND objid=3671360037 AND objsubid=1 AND NOT granted)",
+			)
+			.fetch_one(&mut *first)
+			.await?;
+			if waiting {
+				break;
+			}
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+		tokio::time::sleep(Duration::from_millis(750)).await;
+		first.commit().await?;
+		for _ in 0..2 {
+			let mut tx = writer.begin().await?;
+			sqlx::query(lock).execute(&mut *tx).await?;
+			tokio::time::sleep(Duration::from_secs(1)).await;
+			tx.commit().await?;
+		}
+		Ok::<_, anyhow::Error>(())
+	};
+	let backfill = async {
+		wait_for_writer.await?;
+		let result = batch(&mut db, &extractor, shard(&hash), None)
+			.await?
+			.unwrap();
+		assert_eq!(result.systems, 1);
+		assert!(result.write > Duration::from_millis(500));
+		Ok::<_, anyhow::Error>(())
+	};
+	tokio::time::timeout(Duration::from_secs(10), async {
+		tokio::try_join!(imports, backfill)
+	})
+	.await??;
+	pg.stop().await
+}

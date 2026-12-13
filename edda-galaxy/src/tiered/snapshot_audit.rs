@@ -7,6 +7,11 @@
 	)
 )]
 use super::*;
+
+/// The backup prototype inventory is frozen to this tiered schema. It refuses a
+/// later schema until that schema has its own compatibility proof.
+pub const SNAPSHOT_TIERED_SCHEMA_VERSION: i32 = 41;
+
 type Settings = (
 	String,
 	String,
@@ -77,8 +82,8 @@ pub async fn audit_tiered_snapshot_tx(tx: &mut Transaction<'_, Postgres>) -> Res
 	check(tx).await?;
 	let (latest,pending):(Option<i32>,bool)=sqlx::query_as("SELECT (SELECT pg_catalog.max(version) FROM edda_galaxy_v1.migration),(SELECT EXISTS(SELECT 1 FROM edda_galaxy.migration WHERE shape OPERATOR(pg_catalog.?) 'pending'::pg_catalog.text))").fetch_one(&mut **tx).await?;
 	ensure!(
-		latest == Some(41) && !pending,
-		"snapshot audit requires registered41 and no pending legacy migration"
+		latest == Some(SNAPSHOT_TIERED_SCHEMA_VERSION) && !pending,
+		"snapshot audit requires registered tiered schema {SNAPSHOT_TIERED_SCHEMA_VERSION} and no pending legacy migration"
 	);
 	let after: Settings = sqlx::query_as(SETTINGS).fetch_one(&mut **tx).await?;
 	ensure!(after == settings, "audit transaction context changed");

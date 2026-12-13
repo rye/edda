@@ -194,6 +194,14 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	cancellation(&database, &mut db).await?;
 	assert_eq!(state(&mut db).await?, baseline);
 	check(&mut db).await?;
+	// The frozen inventory refuses a later schema until it has its own proof.
+	migrate_tiered(&mut db).await?;
+	{
+		let mut tx = begin(&mut db).await?;
+		let refusal = audit_tiered_snapshot_tx(&mut tx).await.unwrap_err();
+		assert!(refusal.to_string().contains("registered tiered schema 41"));
+		tx.rollback().await?;
+	}
 	db.close().await?;
 	Ok(())
 }

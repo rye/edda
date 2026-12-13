@@ -25,7 +25,8 @@ pub mod markets;
 mod merge;
 mod migration;
 pub use migration::{
-	TIERED_SCHEMA_VERSION, audit_tiered, audit_tiered_snapshot_tx, migrate_tiered,
+	SNAPSHOT_TIERED_SCHEMA_VERSION, TIERED_SCHEMA_VERSION, audit_tiered, audit_tiered_snapshot_tx,
+	migrate_tiered, migrate_tiered_through,
 };
 mod read;
 mod storage;

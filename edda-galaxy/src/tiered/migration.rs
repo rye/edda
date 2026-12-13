@@ -236,11 +236,24 @@ pub async fn migrate_tiered(db: &mut PgConnection) -> Result<()> {
 	migrate_tiered_through(db, TIERED_SCHEMA_VERSION).await
 }
 
+/// Install or upgrade the tiered schema through one registered version.
+///
+/// This never downgrades an existing installation. Runtime entry points still
+/// require [`TIERED_SCHEMA_VERSION`]; an earlier target serves components that
+/// remain frozen to a historical schema, such as the schema-41 backup prototype.
+///
+/// # Errors
+/// Returns an error if `target` is not a registered tiered version, or if the
+/// migration history, installed shape, or database operation is invalid.
 #[expect(
 	clippy::too_many_lines,
 	reason = "schema transitions and checks follow one ordered migration transaction"
 )]
-async fn migrate_tiered_through(db: &mut PgConnection, target: i32) -> Result<()> {
+pub async fn migrate_tiered_through(db: &mut PgConnection, target: i32) -> Result<()> {
+	ensure!(
+		REGISTERED_VERSIONS.contains(&target),
+		"unregistered tiered schema target {target}"
+	);
 	edda_pg_session::ensure_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	sqlx::query("SELECT set_config('search_path','pg_catalog,public',true),set_config('lock_timeout','2s',true),set_config('statement_timeout','30s',true)").execute(&mut *tx).await?;
@@ -386,7 +399,7 @@ pub async fn audit_tiered(db: &mut PgConnection) -> Result<()> {
 
 #[path = "snapshot_audit.rs"]
 mod snapshot_audit;
-pub use snapshot_audit::audit_tiered_snapshot_tx;
+pub use snapshot_audit::{SNAPSHOT_TIERED_SCHEMA_VERSION, audit_tiered_snapshot_tx};
 
 #[cfg(test)]
 #[path = "migration_conversion_tests.rs"]
@@ -510,6 +523,9 @@ mod tests {
 				.await?;
 		migrate_tiered(&mut db).await?;
 		migrate_tiered(&mut db).await?;
+		// Version 42 belongs to the catalog registry; earlier targets never downgrade.
+		assert!(migrate_tiered_through(&mut db, 42).await.is_err());
+		migrate_tiered_through(&mut db, 41).await?;
 		crate::migrate_online(&mut db).await?;
 		audit_tiered(&mut db).await?;
 		let legacy_after: Vec<(i32, String, Value)> =

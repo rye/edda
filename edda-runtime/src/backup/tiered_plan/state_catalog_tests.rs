@@ -65,7 +65,11 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	sqlx::raw_sql("SET log_min_messages='panic';SET log_min_error_statement='panic';SET log_error_verbosity='terse'").execute(&mut db).await?;
-	edda_galaxy::tiered::migrate_tiered(&mut db).await?;
+	edda_galaxy::tiered::migrate_tiered_through(
+		&mut db,
+		edda_galaxy::tiered::SNAPSHOT_TIERED_SCHEMA_VERSION,
+	)
+	.await?;
 	let metadata: (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy.migration)+(SELECT count(*) FROM edda_galaxy_v1.migration)+(SELECT count(*) FROM edda_market.control),(SELECT sum(pg_column_size(shape)) FROM edda_galaxy_v1.migration)").fetch_one(&mut db).await?;
 	anyhow::ensure!(
 		metadata.0 <= 64 && metadata.1 <= 2 * 1024 * 1024,

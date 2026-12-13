@@ -1,6 +1,6 @@
 use crate::{
-	App, Credentials, Store, StoreAuthority, config::Args, http_boundary, router, sql_backend,
-	store_reads,
+	App, Credentials, Store, StoreAuthority, config, eddn_capture, http_boundary, router,
+	sql_backend, store_reads,
 };
 use anyhow::{Result, bail};
 use edda_domain::CommanderId;
@@ -9,10 +9,12 @@ use std::{
 	sync::{Arc, Mutex},
 	time::Duration,
 };
+use tokio::{sync::watch, task::JoinHandle};
 /// # Errors
 /// Returns an error if configuration, credentials, storage, or HTTP serving fail.
 pub async fn run() -> Result<()> {
-	let args: Args = edda_config::parse("edda-ingest-api")?;
+	let (args, eddn) = edda_config::parse_or_exit(config::parse_from(std::env::args_os()))?;
+	let capture = eddn.map(eddn_capture::Capture::new).transpose()?;
 	if args.speak_exploration {
 		bail!(
 			"Speech moved to edda-events-client. Start edda-ingest-api without --speak-exploration, then run edda-events-client --help for subscriptions and delivery actions."
@@ -33,8 +35,9 @@ pub async fn run() -> Result<()> {
 	if args.collector_id.is_empty() || args.collector_id.len() > 128 {
 		bail!("collector ID must contain 1–128 characters");
 	}
-	let (shutdown_sender, shutdown) = tokio::sync::watch::channel(false);
+	let (shutdown_sender, shutdown) = watch::channel(false);
 	let network_shutdown = shutdown.clone();
+	let transport_shutdown = shutdown_sender.clone();
 	let (store, hub) = if let Some(config) = &args.commander_sql_config {
 		let (backend, hub) = sql_backend::Backend::start(
 			config,
@@ -74,14 +77,10 @@ pub async fn run() -> Result<()> {
 	};
 	let galaxy = crate::galaxy::router_with_pool(app.clone(), galaxy_pool.clone());
 	let listener = bind_listener(args.bind, tls.is_some())?;
-	tokio::spawn(async move {
-		let _ = tokio::signal::ctrl_c().await;
-		// Close active SSE bodies instead of waiting forever for live streams.
-		shutdown_sender.send_replace(true);
-	});
 	let dashboard = crate::dashboard::router_with_options(
 		app.clone(),
-		args.dashboard_sync_dir,
+		args.dashboard_sync_dir
+			.or_else(|| capture.as_ref().map(|capture| capture.root().to_owned())),
 		galaxy_pool,
 		&crate::dashboard::Options {
 			trusted_devices: args.dashboard_trusted_devices,
@@ -89,14 +88,52 @@ pub async fn run() -> Result<()> {
 			database_host: args.dashboard_database_host,
 			database_port: args.dashboard_database_port,
 			maintenance_user: args.dashboard_maintenance_user,
+			capture_status: capture.as_ref().map(eddn_capture::Capture::status),
 		},
 	)?;
 	let routes = router(app.clone())
+		.merge(eddn_capture::health(
+			capture.as_ref().map(eddn_capture::Capture::status),
+		))
 		.merge(dashboard)
 		.merge(galaxy)
 		.merge(crate::companion::router(companion_root, app)?);
-	http_boundary::serve(listener, routes, network_shutdown, tls).await?;
-	Ok(())
+	let (capture_shutdown, _) = watch::channel(0);
+	let signal_task = watch_shutdown(shutdown_sender, capture_shutdown.clone())?;
+	let result = eddn_capture::serve_with_capture(capture, capture_shutdown, async move {
+		let result = http_boundary::serve(listener, routes, network_shutdown, tls).await;
+		transport_shutdown.send_replace(true);
+		result
+	})
+	.await;
+	signal_task.abort();
+	result
+}
+
+fn watch_shutdown(
+	transport: watch::Sender<bool>,
+	capture: watch::Sender<u64>,
+) -> Result<JoinHandle<()>> {
+	let mut signals = edda_eddn::ShutdownSignals::new()?;
+	Ok(tokio::spawn(async move {
+		loop {
+			if let Err(error) = signals.recv().await {
+				eprintln!("shutdown signal listener failed: {error}");
+				transport.send_replace(true);
+				capture.send_if_modified(|count| {
+					if *count != 0 {
+						return false;
+					}
+					*count = 1;
+					true
+				});
+				break;
+			}
+			// Publish every signal to capture, even after transport has stopped.
+			capture.send_modify(|count| *count += 1);
+			transport.send_replace(true);
+		}
+	}))
 }
 
 fn tls_config(

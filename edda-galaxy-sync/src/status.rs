@@ -1,7 +1,7 @@
 use crate::{
 	scope::Scope,
-	spool::QueueSummary,
-	storage::{self, Reader, load},
+	spool::{QueueSummary, Reader},
+	storage::{self, load},
 };
 use anyhow::Result;
 use serde::Serialize;

@@ -134,8 +134,9 @@ COMMIT;
 
 ## Capture and project independently
 
-Run these as separate operator-managed processes. Start capture before baseline
-acquisition; it needs no database or scope. Migrations are explicit.
+Start capture before baseline acquisition. Capture needs an initialized spool.
+Projection runs independently as a worker and uses the same spool root.
+Choose either standalone capture or capture hosted by the ingest API.
 
 ```sh
 "$SYNC" --root "$ROOT" listen --queue-bytes 10737418240 --reserve-bytes 1073741824
@@ -145,6 +146,67 @@ acquisition; it needs no database or scope. Migrations are explicit.
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" worker --once
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" worker --once --replay-from 1
 ```
+
+### Upgrade notes
+
+Upgrade every binary that reads the shared `edda.toml` before adding
+`[edda-ingest-api.eddn]` or `[edda-galaxy-sync]`. Older API binaries reject the
+embedded capture table, and older Rust applications reject the Galaxy Sync
+section. The API reads the capture table at startup. Capture is off by default.
+The API handles SIGTERM gracefully even with capture disabled.
+
+### API-hosted capture
+
+Run `edda-galaxy-sync --root "$ROOT" init` to initialize a new spool, then add
+the following table to the shared `edda.toml`.
+
+```toml
+[edda-ingest-api.eddn]
+spool_root = "path/to/galaxy-sync"
+endpoint = "tcp://eddn.edcd.io:9500"
+queue_bytes = 10737418240
+reserve_bytes = 1073741824
+max_record_bytes = 16777216
+```
+
+`spool_root` is relative to the TOML file. The endpoint and numeric bounds
+shown are defaults. `queue_bytes` bounds the spool's logical payload size,
+`reserve_bytes` protects free space on the spool volume, and
+`max_record_bytes` bounds individual wire frames and decompressed records.
+API-hosted capture supports local spool limits and the shared disk-floor-only
+budget. Use a disk-floor-only budget when projecting from the same spool with
+`worker`. Combined storage ceilings and allocation ledgers require standalone
+capture with the corresponding database budget checks. The API logs capture
+failures and attempts to resume capture in the background. Retries start after
+one second and double up to five minutes. HTTP requests remain available.
+`GET /health` reports `eddn_capture` as `null` when capture is off. When capture
+is enabled, its unauthenticated snapshot includes `failed`, `restarts`, and
+`next_retry_at`. `GET /v1/dashboard/eddn/capture` requires the reader credential
+and also includes `last_error`, which can name local paths. The status keeps
+the last error across restarts.
+
+The React Ingest view shows the embedded capture's connection, most recent
+frame, buffered bytes, loss indicators, and retry state. Both dashboards use the
+capture spool for the worker inspector when `dashboard_sync_dir` is unset. The
+worker inspector reports acknowledged observations from the spool.
+
+### Standalone capture
+
+The `listen` command reads `[edda-galaxy-sync.eddn]` from the discovered shared
+file. Use `--config PATH` to choose a file explicitly, or `--no-config` to run
+with flags and defaults. Explicit `--root` and `listen` flags override the table.
+`worker` takes its root from `--root`, which defaults to `.edda/galaxy-sync`.
+If the listener's `spool_root` differs from that default, pass its resolved
+path as `--root` before the `worker` subcommand, as shown above.
+
+Design decision: one capture per deployment, enforced by the spool lock file only.
+Captures pointed at different spool roots both run. Use a filesystem that
+provides reliable exclusive file locks. NFS and SMB may fail to enforce this
+exclusivity. An API instance configured as a standby for the same spool retries
+until the lock is released. Its rejected lock attempts leave the owner's
+capture event log untouched.
+
+### Spool and shutdown behavior
 
 The listener timestamps each ZeroMQ message at receive and hands it to a
 byte-bounded queue. A blocking processor validates framing, decompresses with a
@@ -1039,10 +1101,11 @@ invocation's reader and exits nonzero after the processor releases the queue
 lock. The processor stops taking new batches on refusal. A write already in
 progress can finish. The first interrupt drains the receive queue while budget
 checks continue. A second interrupt or a 30-second drain deadline abandons the
-remaining backlog and logs its size once the processor can resume. If an in-flight
-call still prevents exit after the abort, use SIGTERM (for example, `kill PID`).
-Further Ctrl-C presses have no effect. The old running listener must be replaced
-by its owner to enable this.
+remaining backlog and logs its size once the processor can resume. For both
+standalone and API-hosted capture, the first SIGINT or SIGTERM requests graceful
+shutdown and the second abandons the backlog. Capture records
+`capture_stop` after a successful drain. In-flight filesystem calls can delay
+shutdown.
 The filesystem walker checks its deadline between entries/batches and while
 waiting for the shared lock. A kernel filesystem call itself cannot be
 interrupted, so this is a cooperative deadline rather than a guaranteed process

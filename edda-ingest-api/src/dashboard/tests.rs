@@ -556,3 +556,60 @@ fn dashboard_workspace_tabs_match_their_panels_and_hash_routes() {
 		assert!(html.contains(&format!(r#"id="{target}""#)));
 	}
 }
+
+#[tokio::test]
+async fn capture_status_requires_the_reader_and_includes_the_last_error() {
+	let fixture = Fixture::new();
+	let store = crate::Store::open(fixture.0.join("private"), "collector".into()).unwrap();
+	let (_sender, shutdown) = tokio::sync::watch::channel(false);
+	let app = App {
+		store: Arc::new(Mutex::new(store)).into(),
+		read_slots: store_reads::slots(),
+		freshness: None,
+		credentials: crate::Credentials::new(
+			"synthetic-collector-audience-token",
+			"synthetic-reader-audience-token",
+			None,
+			false,
+		)
+		.unwrap(),
+		commander_id: edda_domain::CommanderId::new("fixture").unwrap(),
+		collector_id: Arc::new("collector".into()),
+		hub: edda_events::Hub::new(0),
+		shutdown,
+	};
+	let status = edda_eddn::CaptureStatus::default();
+	status.retry_scheduled("synthetic capture failure".into(), chrono::Utc::now());
+	let dashboard = router_with_options(
+		app,
+		None,
+		None,
+		&Options {
+			capture_status: Some(status),
+			..Default::default()
+		},
+	)
+	.unwrap();
+	let request = |token: Option<&str>| {
+		let mut request = Request::get("/v1/dashboard/eddn/capture");
+		if let Some(token) = token {
+			request = request.header("authorization", format!("Bearer {token}"));
+		}
+		request.body(Body::empty()).unwrap()
+	};
+	for token in [None, Some("synthetic-collector-audience-token")] {
+		let response = dashboard.clone().oneshot(request(token)).await.unwrap();
+		assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+	}
+	let response = dashboard
+		.oneshot(request(Some("synthetic-reader-audience-token")))
+		.await
+		.unwrap();
+	assert_eq!(response.status(), StatusCode::OK);
+	assert_eq!(response.headers()["cache-control"], "no-store");
+	let body: Value =
+		serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+	assert_eq!(body["failed"], true);
+	assert_eq!(body["last_error"], "synthetic capture failure");
+	assert!(body["next_retry_at"].is_string());
+}

@@ -1,8 +1,9 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { sessionContext } from "./access";
 import { WriteTiming } from "./backfill-view";
+import { useCaptureStatus } from "./capture-status";
 import { emptyEventBuffer, EventWorkspace, retainEvent, type Envelope } from "./events";
-import { number, readJson, ReaderRefused, statusLabel, useFeed, type Feed, type Numeric, type TimingFeed } from "./feeds";
+import { number, readJson, ReaderRefused, statusLabel, time, useFeed, type Feed, type Numeric, type TimingFeed } from "./feeds";
 import { FeedStatus, Metrics } from "./shared";
 
 type Filter = { scope: "nearby" | "all"; radius: number };
@@ -115,6 +116,25 @@ function IngestPoller({ children }: { children: ReactNode }) {
 	return <ingestContext.Provider value={{ filter, changeFilter, state, status }}>{children}</ingestContext.Provider>;
 }
 
+function CaptureCard() {
+	const { capture, retrying } = useCaptureStatus(useContext(sessionContext));
+	if (!capture) return null;
+	const connection = capture.failed ? "Capture failed" : capture.connected ? "Connected" : capture.running ? "Connecting or draining" : "Stopped";
+	return <section className="panel" aria-labelledby="eddn-capture-heading">
+		<h2 id="eddn-capture-heading">EDDN capture</h2>
+		<p className="feed-status" role="status">{connection}{retrying ? " · Status feed retrying" : ""}</p>
+		<Metrics values={[
+			["Last frame", capture.last_frame_at ? time(Date.parse(capture.last_frame_at) / 1000) : "Waiting for first frame"],
+			["Buffered bytes", number(capture.channel_depth_bytes)],
+			["Loss and reconnect events", number(capture.loss_events)],
+			["Receive drops", number(capture.dropped_messages)],
+			["Restarts", number(capture.restarts)],
+			["Next retry", capture.next_retry_at ? time(Date.parse(capture.next_retry_at) / 1000) : "—"],
+		]} />
+		{capture.last_error && <p className="caption" title={capture.last_error}>Last error: {capture.last_error}</p>}
+	</section>;
+}
+
 export function IngestView() {
 	const { filter, changeFilter, state, status } = useContext(ingestContext)!;
 	const [selected, select] = useState<(typeof state.buffer.rows)[number] | null>(null);
@@ -131,6 +151,7 @@ export function IngestView() {
 	}
 	return <section className="ingest" aria-labelledby="ingest-heading">
 		<h1 id="ingest-heading">Ingest</h1>
+		<CaptureCard />
 		<section className="panel" aria-labelledby="eddn-queue-heading">
 			<h2 id="eddn-queue-heading">EDDN queue health</h2>
 			<FeedStatus data={sample} status={status ?? feedState} />

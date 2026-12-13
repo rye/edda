@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
 	fs,
 	path::{Path, PathBuf},
+	sync::Arc,
 	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -16,6 +17,7 @@ const APPLICATION_ID: i64 = 1_162_105_138;
 const SCHEMA: &str = include_str!("spool.sql");
 const FENCE: &[u8] = b"EDDN queue format 2: messages are in queue.sqlite. This file prevents legacy binaries from recreating the flat-file queue.\n";
 
+#[must_use]
 pub fn exists(root: &Path) -> bool {
 	root.join("queue.sqlite").is_file()
 		|| root.join("queue").is_dir()
@@ -66,6 +68,8 @@ fn connection(path: &Path, create: bool) -> Result<Connection> {
 	}
 	Ok(db)
 }
+/// # Errors
+/// Returns an error if the spool database or its format marker cannot be initialized.
 pub fn initialize(root: &Path) -> Result<()> {
 	ready(root)?;
 	ensure!(
@@ -102,6 +106,8 @@ pub struct Record {
 }
 
 impl Record {
+	/// # Errors
+	/// Returns an error if the record cannot be encoded or the timestamp precedes the Unix epoch.
 	pub fn encode(value: &Value, received_at: SystemTime) -> Result<Self> {
 		received_at.duration_since(UNIX_EPOCH)?;
 		let mut payload = serde_json::to_vec(value)?;
@@ -113,8 +119,70 @@ impl Record {
 		})
 	}
 
+	/// The encoded JSON line stored in SQLite and covered by the checksum.
+	#[must_use]
+	pub fn payload(&self) -> &[u8] {
+		&self.payload
+	}
+
+	#[must_use]
+	pub fn checksum(&self) -> &[u8; 32] {
+		&self.checksum
+	}
+
+	/// Unix timestamp in seconds at receive time.
+	#[must_use]
+	pub fn captured_at(&self) -> i64 {
+		self.captured_at.timestamp()
+	}
+
+	#[must_use]
 	pub fn payload_len(&self) -> usize {
 		self.payload.len()
+	}
+}
+
+/// Exclusive ownership of one capture spool, shared with its writer.
+#[derive(Clone)]
+pub struct CaptureLock {
+	root: PathBuf,
+	_file: Arc<fs::File>,
+}
+
+impl CaptureLock {
+	/// Acquire exclusive access to this spool's capture log and writer.
+	///
+	/// # Errors
+	/// Returns an error if the lock is held or cannot be acquired.
+	pub fn acquire(root: &Path) -> Result<Self> {
+		let file = storage::lock(root, "capture.lock").map_err(|error| {
+			if error.downcast_ref::<std::io::Error>().is_some_and(|io| {
+				io.kind() == std::io::ErrorKind::WouldBlock
+					|| io.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+			}) {
+				anyhow::anyhow!("capture lock is held by another process")
+			} else {
+				error.context("acquire capture lock")
+			}
+		})?;
+		Ok(Self {
+			root: root.to_owned(),
+			_file: Arc::new(file),
+		})
+	}
+
+	/// Append an event to the capture log while holding the spool lock.
+	///
+	/// # Errors
+	/// Returns an error if the event cannot be written and synchronized.
+	pub fn record_event(
+		&self,
+		kind: &str,
+		detail: &str,
+		at: chrono::DateTime<chrono::Utc>,
+		last_durable_at: Option<chrono::DateTime<chrono::Utc>>,
+	) -> Result<()> {
+		crate::events::write_capture_event(&self.root, kind, detail, at, last_durable_at)
 	}
 }
 
@@ -123,11 +191,19 @@ pub struct Queue {
 	db: Connection,
 	max: u64,
 	reserve: u64,
-	_lock: fs::File,
+	_lock: CaptureLock,
 }
 impl Queue {
+	/// # Errors
+	/// Returns an error if the capture lock or queue database cannot be opened.
 	pub fn open(root: &Path, max: u64, reserve: u64) -> Result<Self> {
-		let guard = storage::lock(root, "capture.lock")?;
+		Self::open_locked(&CaptureLock::acquire(root)?, max, reserve)
+	}
+
+	/// # Errors
+	/// Returns an error if the queue database cannot be opened for this capture lock.
+	pub fn open_locked(lock: &CaptureLock, max: u64, reserve: u64) -> Result<Self> {
+		let root = lock.root.as_path();
 		ready(root)?;
 		ensure!(
 			!root.join("queue").is_dir(),
@@ -139,10 +215,14 @@ impl Queue {
 			db,
 			max,
 			reserve,
-			_lock: guard,
+			_lock: lock.clone(),
 		})
 	}
 
+	/// Find the last retained receipt stamped before `at`.
+	///
+	/// # Errors
+	/// Returns an error if the spool cannot be read.
 	pub fn last_capture_before(
 		&self,
 		at: chrono::DateTime<chrono::Utc>,
@@ -160,16 +240,23 @@ impl Queue {
 			.filter(|time| *time < at))
 	}
 	#[cfg(test)]
+	/// # Errors
+	/// Returns an error if SQLite refuses the busy handler.
 	pub fn set_busy_handler(&self, handler: fn(i32) -> bool) -> Result<()> {
 		Ok(self.db.busy_handler(Some(handler))?)
 	}
 
 	#[cfg(test)]
+	/// # Errors
+	/// Returns an error if the record cannot be encoded or committed.
 	pub fn push(&mut self, value: &Value) -> Result<u64> {
 		self.push_batch(&[Record::encode(value, SystemTime::now())?])
 	}
 
 	/// Commit a nonempty ordered batch, returning its first sequence.
+	///
+	/// # Errors
+	/// Returns an error if the batch is empty, violates a space limit, or cannot be committed.
 	pub fn push_batch(&mut self, records: &[Record]) -> Result<u64> {
 		ensure!(!records.is_empty(), "empty capture batch");
 		let batch_bytes: u64 = records
@@ -204,9 +291,9 @@ impl Queue {
 			for (sequence, record) in (seq..next).zip(records) {
 				insert.execute(params![
 					sequence,
-					record.payload,
-					record.checksum.as_slice(),
-					record.captured_at.timestamp()
+					record.payload(),
+					record.checksum().as_slice(),
+					record.captured_at()
 				])?;
 			}
 		}
@@ -240,6 +327,8 @@ pub enum QueueSummary {
 }
 
 impl Reader {
+	/// # Errors
+	/// Returns an error if the spool is missing, ambiguous, or unreadable.
 	pub fn open(root: &Path) -> Result<Self> {
 		ready(root)?;
 		if root.join("queue.sqlite").exists() {
@@ -253,6 +342,8 @@ impl Reader {
 			Ok(Self::Legacy(root.into()))
 		}
 	}
+	/// # Errors
+	/// Returns an error if the queue cannot be inspected.
 	pub fn contains(&self, seq: u64) -> Result<bool> {
 		match self {
 			Self::Sqlite(db) => Ok(db
@@ -266,6 +357,8 @@ impl Reader {
 			Self::Legacy(root) => Ok(root.join("queue").join(format!("{seq:020}.json")).is_file()),
 		}
 	}
+	/// # Errors
+	/// Returns an error if the queue watermark cannot be read.
 	pub fn latest(&self) -> Result<u64> {
 		match self {
 			Self::Sqlite(db) => Ok(u64::try_from(db.query_row(
@@ -276,6 +369,8 @@ impl Reader {
 			Self::Legacy(root) => Ok(storage::records(root)?.last().map_or(0, |r| r.0)),
 		}
 	}
+	/// # Errors
+	/// Returns an error if the sequence is absent, unreadable, or corrupted.
 	pub fn raw(&self, seq: u64) -> Result<Vec<u8>> {
 		match self {
 			Self::Sqlite(db) => {
@@ -297,6 +392,8 @@ impl Reader {
 			)?),
 		}
 	}
+	/// # Errors
+	/// Returns an error if the quarantine copy cannot be made durable.
 	pub fn quarantine(&self, root: &Path, seq: u64, raw: &[u8], report: &Value) -> Result<()> {
 		match self {
 			Self::Sqlite(db) => {
@@ -312,6 +409,8 @@ impl Reader {
 		}
 		Ok(())
 	}
+	/// # Errors
+	/// Returns an error if the queue cannot be inspected.
 	pub fn summary(&self, ack: u64) -> Result<QueueSummary> {
 		match self {
 			Self::Sqlite(db) => {
@@ -350,6 +449,8 @@ impl Reader {
 			}
 		}
 	}
+	/// # Errors
+	/// Returns an error if the pending queue cannot be inspected.
 	pub fn pending_schemas(&self, ack: u64, limit: usize) -> Result<Vec<String>> {
 		fn schema(raw: &[u8]) -> String {
 			serde_json::from_slice::<Value>(raw)
@@ -374,6 +475,8 @@ impl Reader {
 				.collect(),
 		}
 	}
+	/// # Errors
+	/// Returns an error if eligible records cannot be identified or removed.
 	pub fn cleanup(
 		&mut self,
 		root: &Path,

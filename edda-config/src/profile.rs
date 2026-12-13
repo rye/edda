@@ -78,6 +78,7 @@ const SCHEMA: &[Binding] = &[
 
 pub(super) const APPLICATIONS: &[&str] = &[
 	"edda-ingest-api",
+	"edda-galaxy-sync",
 	"edda-mcp-server",
 	"edda-events-client",
 	"edda-collector",
@@ -91,7 +92,7 @@ pub(super) struct Profile {
 }
 
 impl Profile {
-	fn read(path: PathBuf) -> Result<Self> {
+	pub(super) fn read(path: PathBuf) -> Result<Self> {
 		let settings = read_table(&path, "connection profile")?;
 		Self::new(path, settings)
 	}
@@ -132,7 +133,7 @@ impl Profile {
 		Ok(Self { path, settings })
 	}
 
-	fn take_application(&mut self, application: &str) -> Option<(PathBuf, toml::Table)> {
+	pub(super) fn take_application(&mut self, application: &str) -> Option<(PathBuf, toml::Table)> {
 		let toml::Value::Table(table) = self.settings.remove(application)? else {
 			unreachable!("application sections were validated as tables");
 		};

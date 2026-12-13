@@ -12,6 +12,7 @@ edda-domain = { path = "../edda-domain" }
 edda-galaxy-contract = { path = "../edda-galaxy-contract" }
 edda-pg-session = { path = "../edda-pg-session" }
 flate2 = "1"
+fs2 = "0.4"
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -22,6 +23,7 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-r
 tokio.workspace = true
 
 [dev-dependencies]
+edda-eddn = { path = "../edda-eddn" }
 edda-sources = { path = "../edda-sources" }
 edda-test-support = { path = "../edda-test-support" }
 libc = "0.2"

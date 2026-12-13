@@ -1,7 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
 use serde::{Serialize, de::DeserializeOwned};
-#[cfg(test)]
 use sha2::{Digest, Sha256};
 use std::{
 	ffi::OsStr,
@@ -10,10 +9,17 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+/// # Errors
+/// Returns an error if the directory cannot be opened or synchronized.
 pub fn sync_dir(p: &Path) -> Result<()> {
 	File::open(p)?.sync_all()?;
 	Ok(())
 }
+/// # Errors
+/// Returns an error if the JSON cannot be serialized, written, or synchronized.
+///
+/// # Panics
+/// Panics if the target path has no parent.
 pub fn atomic<T: Serialize>(p: &Path, value: &T) -> Result<()> {
 	let tmp = p.with_extension("tmp");
 	let mut f = File::create(&tmp)?;
@@ -23,6 +29,11 @@ pub fn atomic<T: Serialize>(p: &Path, value: &T) -> Result<()> {
 	fs::rename(tmp, p)?;
 	sync_dir(p.parent().unwrap())
 }
+/// # Errors
+/// Returns an error if the bytes cannot be written or synchronized.
+///
+/// # Panics
+/// Panics if the target path has no parent.
 pub fn atomic_raw(p: &Path, bytes: &[u8]) -> Result<()> {
 	let tmp = p.with_extension("tmp");
 	let mut f = File::create(&tmp)?;
@@ -31,9 +42,13 @@ pub fn atomic_raw(p: &Path, bytes: &[u8]) -> Result<()> {
 	fs::rename(tmp, p)?;
 	sync_dir(p.parent().unwrap())
 }
+/// # Errors
+/// Returns an error if the file cannot be opened or decoded.
 pub fn load<T: DeserializeOwned>(p: &Path) -> Result<T> {
 	Ok(serde_json::from_reader(File::open(p)?)?)
 }
+/// # Errors
+/// Returns an error if the lock file cannot be opened or is already locked.
 pub fn lock(root: &Path, name: &str) -> Result<File> {
 	let f = OpenOptions::new()
 		.create(true)
@@ -44,7 +59,8 @@ pub fn lock(root: &Path, name: &str) -> Result<File> {
 	f.try_lock_exclusive()?;
 	Ok(f)
 }
-#[cfg(test)]
+/// # Errors
+/// Returns an error if the file cannot be read.
 pub fn hash(p: &Path) -> Result<String> {
 	let mut f = File::open(p)?;
 	let mut h = Sha256::new();
@@ -76,6 +92,8 @@ fn record_sequence(name: &OsStr) -> Result<Option<u64>> {
 	clippy::unnecessary_debug_formatting,
 	reason = "quoted and escaped paths are part of the existing operator-facing diagnostic"
 )]
+/// # Errors
+/// Returns an error if the legacy records or their filenames are invalid.
 pub fn records(root: &Path) -> Result<Vec<(u64, PathBuf)>> {
 	let mut out = Vec::new();
 	for entry in fs::read_dir(root.join("queue"))? {
@@ -94,11 +112,14 @@ pub fn records(root: &Path) -> Result<Vec<(u64, PathBuf)>> {
 	out.sort_by_key(|x| x.0);
 	Ok(out)
 }
+/// # Errors
+/// Returns an error if the acknowledgment exists and cannot be read.
 pub fn ack(root: &Path) -> Result<u64> {
 	let p = root.join("ack.json");
 	if p.exists() { load(&p) } else { Ok(0) }
 }
-pub use crate::spool::{Queue, Reader};
+#[cfg(test)]
+use crate::spool::{Queue, Reader};
 
 #[cfg(test)]
 mod tests {
@@ -178,6 +199,9 @@ mod tests {
 }
 
 /// A future timestamp is never eligible; metadata failures fail closed.
+///
+/// # Errors
+/// Returns an error if the file metadata cannot be read.
 pub fn old_enough(path: &Path, seconds: u64, now: std::time::SystemTime) -> Result<bool> {
 	Ok(now
 		.duration_since(path.metadata()?.modified()?)

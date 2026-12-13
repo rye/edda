@@ -139,3 +139,80 @@ fn status_malformed_checkpoint_preserves_prior_output_and_error() -> Result<()> 
 	);
 	Ok(())
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn listen_drains_on_sigint_and_sigterm() -> Result<()> {
+	use std::time::Duration;
+	use tokio::{process::Command, time};
+	use zeromq::{PubSocket, Socket};
+
+	let mut publisher = PubSocket::new();
+	let endpoint = publisher.bind("tcp://127.0.0.1:0").await?;
+	for (signal, selection) in [
+		(libc::SIGINT, "env"),
+		(libc::SIGTERM, "explicit"),
+		(libc::SIGTERM, "none"),
+	] {
+		let directory = tempfile::tempdir()?;
+		let root = directory.path().join("spool");
+		fs::create_dir(&root)?;
+		edda_eddn::spool::initialize(&root)?;
+		let config = directory.path().join("edda.toml");
+		fs::write(
+			&config,
+			"[edda-galaxy-sync.eddn]\nspool_root = 'spool'\nreserve_bytes = 0\n",
+		)?;
+		let mut command = Command::new(env!("CARGO_BIN_EXE_edda-galaxy-sync"));
+		match selection {
+			"explicit" => {
+				command
+					.arg("--config")
+					.arg(&config)
+					.env("EDDA_CONFIG", directory.path().join("missing.toml"));
+			}
+			"none" => {
+				command
+					.arg("--no-config")
+					.arg("--root")
+					.arg(&root)
+					.env("EDDA_CONFIG", directory.path().join("missing.toml"));
+			}
+			_ => {
+				command.env("EDDA_CONFIG", config);
+			}
+		}
+		let mut listener = command
+			.arg("listen")
+			.arg("--endpoint")
+			.arg(endpoint.to_string())
+			.args(["--reserve-bytes", "0"])
+			.current_dir(directory.path())
+			.env_remove("DATABASE_URL")
+			.kill_on_drop(true)
+			.spawn()?;
+		time::timeout(Duration::from_secs(15), async {
+			while !root.join("listener.json").is_file() {
+				anyhow::ensure!(
+					listener.try_wait()?.is_none(),
+					"listener exited before connecting"
+				);
+				time::sleep(Duration::from_millis(10)).await;
+			}
+			Ok::<_, anyhow::Error>(())
+		})
+		.await??;
+		let pid = i32::try_from(listener.id().unwrap())?;
+		// Signal only the child created above.
+		assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+		assert!(
+			time::timeout(Duration::from_secs(15), listener.wait())
+				.await??
+				.success()
+		);
+		let events = fs::read_to_string(root.join("capture-events.jsonl"))?;
+		assert!(events.contains("\"kind\":\"capture_stop\""));
+		edda_eddn::spool::Queue::open(&root, 1_048_576, 0)?;
+	}
+	Ok(())
+}

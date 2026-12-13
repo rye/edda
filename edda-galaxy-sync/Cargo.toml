@@ -27,7 +27,7 @@ zstd = { version = "0.13", features = ["zstdmt"] }
 zlib-rs = { version = "0.6", features = ["__internal-api"] }
 crc32fast = "1"
 edda-config = { path = "../edda-config" }
-zeromq = "0.6"
+edda-eddn = { path = "../edda-eddn" }
 chrono = { version = "0.4", features = ["serde"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json", "chrono"] }
 edda-galaxy = { path = "../edda-galaxy" }
@@ -39,6 +39,7 @@ libc = "0.2"
 
 [dev-dependencies]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+zeromq = "0.6"
 edda-test-support = { path = "../edda-test-support" }
 tempfile = "3"
 

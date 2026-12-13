@@ -1,8 +1,7 @@
 #[path = "../ledger.rs"]
 mod ledger;
-#[path = "../storage_limit.rs"]
-mod storage_limit;
 use clap::Parser;
+use edda_galaxy::storage_limit;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
 	let cancel = ledger::Cancel::default();

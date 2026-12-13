@@ -9,7 +9,7 @@ const enabled = process.env.EDDA_UI_PARITY === "1";
 const background = process.env.EDDA_UI_FIXTURE_BACKGROUND === "1";
 const buildTimeout = background ? 30 * 60_000 : 4 * 60_000;
 const repo = resolve(import.meta.dir, "../../..");
-const database = { name: "edda_fixture", user: "edda_fixture_user", host: "127.0.0.1", port: 0 };
+const database = { name: "edda_test_ui_parity", user: "edda_fixture_user", host: "127.0.0.1", port: 0 };
 const imports = "/v1/dashboard/galaxy/imports";
 const feeds = ["/v1/dashboard/galaxy/write-timing", "/v1/dashboard/galaxy/coverage", imports];
 const token = "synthetic-parity-reader-token";
@@ -101,6 +101,8 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 			CARGO_TARGET_DIR: join(repo, "target"),
 			CARGO_BUILD_BUILD_DIR: join(repo, "target/build-dir"),
 			CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? "2",
+			CARGO_PROFILE_DEV_DEBUG: process.env.CARGO_PROFILE_DEV_DEBUG,
+			CARGO_INCREMENTAL: process.env.CARGO_INCREMENTAL,
 			RUSTUP_HOME: process.env.RUSTUP_HOME,
 			CARGO_HOME: process.env.CARGO_HOME,
 			RUSTC_WRAPPER: "",
@@ -125,7 +127,7 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 			await access(join(directory, `.s.PGSQL.${database.port}`));
 			return psql("-d", "postgres", "-c", "SELECT 1");
 		}, postgres);
-		await psql("-d", "postgres", "-c", "CREATE DATABASE edda_fixture");
+		await psql("-d", "postgres", "-c", "CREATE DATABASE edda_test_ui_parity");
 		const collector = join(directory, "collector.token");
 		const reader = readerFile = join(directory, "reader.token");
 		await writeFile(collector, "synthetic-parity-collector-token", { mode: 0o600 });
@@ -278,6 +280,18 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 		const actual = await shell.text();
 		expect(actual.split(bridge)).toHaveLength(2);
 		expect(actual.replace(bridge, "")).toBe(await rustShell.text());
+	});
+
+	test("proxies capture status with the same reader authorization as Rust", async () => {
+		const path = "/v1/dashboard/eddn/capture";
+		for (const base of [ui.server.url, upstream]) {
+			const anonymous = await fetch(new URL(path, base));
+			expect(anonymous.status).toBe(401);
+			const response = await fetch(new URL(path, base), { headers });
+			expect(response.status).toBe(200);
+			expect(response.headers.get("cache-control")).toBe("no-store");
+			expect(await response.json()).toBeNull();
+		}
 	});
 
 	test("matches Rust for a local scan with no configured database", async () => {

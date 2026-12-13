@@ -12,6 +12,7 @@ workspace = true
 edda-galaxy = { path = "../edda-galaxy" }
 edda-catalog = { path = "../edda-catalog" }
 edda-config = { path = "../edda-config" }
+edda-eddn = { path = "../edda-eddn" }
 anyhow.workspace = true
 percent-encoding = "2"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
@@ -39,6 +40,8 @@ getrandom = "0.4"
 libc = "0.2"
 
 [dev-dependencies]
+flate2 = "1"
+zeromq = "0.6"
 edda-galaxy-contract = { path = "../edda-galaxy-contract" }
 edda-collector = { path = "../edda-collector" }
 edda-test-support = { path = "../edda-test-support" }

@@ -126,3 +126,13 @@ test("checkpoint directory follows CLI, UI, then ingest config with relative pat
 	await writeFile(file, '[edda-ingest-api]\ndashboard_sync_dir=3\n');
 	await expect(loadConfig([], child, {})).rejects.toThrow("invalid dashboard_sync_dir");
 });
+
+test("falls back to the capture spool only when no dashboard sync directory is configured", async () => {
+	const file = join(root, "edda.toml");
+	const capture = '[edda-ingest-api.eddn]\nspool_root="capture"\n';
+	await writeFile(file, capture);
+	expect((await loadConfig([], child, {})).dashboardSyncDir).toBe(join(root, "capture"));
+	await writeFile(file, '[edda-ingest-api]\ndashboard_sync_dir="inspector"\n' + capture);
+	expect((await loadConfig([], child, {})).dashboardSyncDir).toBe(join(root, "inspector"));
+	expect((await loadConfig(["--dashboard-sync-dir=override"], child, {})).dashboardSyncDir).toBe(join(child, "override"));
+});

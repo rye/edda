@@ -1,15 +1,17 @@
 use crate::{
-	budgeted_capture, event, event_at, parser, retain_rejected, spool,
-	storage::{Queue, atomic},
-	write_capture_event,
+	Config, decompress,
+	events::{event, event_at, retain_rejected, write_capture_event},
+	spool::{CaptureLock, Queue, Record},
+	storage::atomic,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::{
 	path::{Path, PathBuf},
+	pin::Pin,
 	sync::{
 		Arc, Mutex,
-		atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+		atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering::Relaxed},
 		mpsc::{self, RecvTimeoutError},
 	},
 	time::{Duration, Instant, SystemTime},
@@ -26,18 +28,144 @@ const STATUS_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct Stats {
+	retry: Mutex<RetryStatus>,
+	running: AtomicBool,
+	connected: AtomicBool,
+	last_frame_ms: AtomicI64,
+	loss_events: AtomicUsize,
 	queued_bytes: AtomicUsize,
 	high_water_bytes: AtomicUsize,
+	total_dropped_messages: AtomicUsize,
 	dropped_messages: AtomicUsize,
 	closed_input_drops: AtomicUsize,
+	processor_drops: AtomicUsize,
 	cancelled: AtomicBool,
+}
+
+impl Stats {
+	fn begin_attempt(&self) {
+		self.cancelled.store(false, Relaxed);
+		self.queued_bytes.store(0, Relaxed);
+		self.high_water_bytes.store(0, Relaxed);
+		self.dropped_messages.store(0, Relaxed);
+		self.closed_input_drops.store(0, Relaxed);
+		self.processor_drops.store(0, Relaxed);
+	}
+
+	fn record_drop(&self, attempt_counter: &AtomicUsize) {
+		attempt_counter.fetch_add(1, Relaxed);
+		self.total_dropped_messages.fetch_add(1, Relaxed);
+	}
+}
+
+/// Read capture telemetry without accessing the spool or blocking on its writer.
+#[derive(Clone, Default)]
+pub struct CaptureStatus(Arc<Stats>);
+
+#[derive(Clone, Default)]
+struct RetryStatus {
+	failed: bool,
+	last_error: Option<String>,
+	restarts: usize,
+	next_retry_at: Option<Timestamp>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Snapshot {
+	pub running: bool,
+	pub connected: bool,
+	pub last_frame_at: Option<Timestamp>,
+	pub channel_depth_bytes: usize,
+	pub dropped_messages: usize,
+	pub loss_events: usize,
+	pub failed: bool,
+	pub last_error: Option<String>,
+	pub restarts: usize,
+	pub next_retry_at: Option<Timestamp>,
+}
+
+impl CaptureStatus {
+	/// # Panics
+	/// Panics if the capture status lock is poisoned.
+	#[must_use]
+	pub fn snapshot(&self) -> Snapshot {
+		let stats = &self.0;
+		let last_frame_ms = stats.last_frame_ms.load(Relaxed);
+		let retry = stats.retry.lock().unwrap().clone();
+		Snapshot {
+			running: stats.running.load(Relaxed),
+			connected: stats.connected.load(Relaxed),
+			last_frame_at: (last_frame_ms != 0)
+				.then(|| Timestamp::from_timestamp_millis(last_frame_ms))
+				.flatten(),
+			channel_depth_bytes: stats.queued_bytes.load(Relaxed),
+			dropped_messages: stats.total_dropped_messages.load(Relaxed),
+			loss_events: stats.loss_events.load(Relaxed),
+			failed: retry.failed,
+			last_error: retry.last_error,
+			restarts: retry.restarts,
+			next_retry_at: retry.next_retry_at,
+		}
+	}
+	/// Publish failure information for a host that supervises capture.
+	///
+	/// # Panics
+	/// Panics if the capture status lock is poisoned.
+	pub fn retry_scheduled(&self, error: String, next_retry_at: Timestamp) {
+		let mut status = self.0.retry.lock().unwrap();
+		status.failed = true;
+		status.last_error = Some(error);
+		status.next_retry_at = Some(next_retry_at);
+	}
+
+	/// # Panics
+	/// Panics if the capture status lock is poisoned.
+	pub fn retry_started(&self) {
+		let mut status = self.0.retry.lock().unwrap();
+		status.failed = false;
+		status.restarts += 1;
+		status.next_retry_at = None;
+	}
+
+	/// # Panics
+	/// Panics if the capture status lock is poisoned.
+	pub fn retry_cancelled(&self) {
+		self.0.retry.lock().unwrap().next_retry_at = None;
+	}
+}
+
+/// A sink commits ordered, validated records on the processing thread.
+pub trait Sink: Send + 'static {
+	/// Commit the batch to the sink.
+	///
+	/// # Errors
+	/// Returns an error if the batch cannot be committed.
+	fn write_batch(&mut self, records: &[Record]) -> Result<()>;
+
+	/// Return the last retained receipt before capture started, if available.
+	///
+	/// # Errors
+	/// Returns an error if the retained receipts cannot be read.
+	fn last_capture_before(&self, _at: Timestamp) -> Result<Option<Timestamp>> {
+		Ok(None)
+	}
+}
+
+impl Sink for Queue {
+	fn write_batch(&mut self, records: &[Record]) -> Result<()> {
+		self.push_batch(records).map(|_| ())
+	}
+
+	fn last_capture_before(&self, at: Timestamp) -> Result<Option<Timestamp>> {
+		Queue::last_capture_before(self, at)
+	}
 }
 
 #[derive(Default)]
 struct Lifecycle {
 	connected: Option<Timestamp>,
 	reconnect: Option<(Timestamp, &'static str)>,
-	first_reconnect: Option<Timestamp>,
+	first_reconnect: Option<(Timestamp, &'static str)>,
 	reconnects: usize,
 }
 
@@ -46,24 +174,27 @@ struct Handoff {
 	lifecycle: Lifecycle,
 	drop_times: Option<(Timestamp, Timestamp)>,
 	failure: Option<String>,
+	// The capture task unwound and left the processor as the last lock holder.
+	orphaned: bool,
 }
 
 struct Shared {
-	stats: Stats,
+	stats: Arc<Stats>,
 	handoff: Mutex<Handoff>,
 }
 
 impl Shared {
-	fn new() -> (Arc<Self>, mpsc::Receiver<Input>) {
+	fn with_status(status: CaptureStatus) -> (Arc<Self>, mpsc::Receiver<Input>) {
 		let (sender, incoming) = mpsc::channel();
 		(
 			Arc::new(Self {
-				stats: Stats::default(),
+				stats: status.0,
 				handoff: Mutex::new(Handoff {
 					sender: Some(sender),
 					lifecycle: Lifecycle::default(),
 					drop_times: None,
 					failure: None,
+					orphaned: false,
 				}),
 			}),
 			incoming,
@@ -77,6 +208,46 @@ impl Shared {
 			self.stats.cancelled.store(true, Relaxed);
 		}
 		handoff.sender.take();
+	}
+}
+
+/// Close capture input if the capture task unwinds. The processor still
+/// holds the spool lock, so it drains what it received, records the failure,
+/// and exits instead of waiting for input that can no longer arrive.
+struct CloseInputOnPanic(Arc<Shared>);
+
+impl Drop for CloseInputOnPanic {
+	fn drop(&mut self) {
+		if !std::thread::panicking() {
+			return;
+		}
+		let mut handoff = self
+			.0
+			.handoff
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		handoff
+			.failure
+			.get_or_insert_with(|| "capture task panicked; possible loss".into());
+		handoff.orphaned = true;
+		handoff.sender.take();
+	}
+}
+
+/// Report a stopped capture once its thread finishes, including after a panic.
+struct Running(CaptureStatus);
+
+impl Running {
+	fn start(status: CaptureStatus) -> Self {
+		status.0.running.store(true, Relaxed);
+		Self(status)
+	}
+}
+
+impl Drop for Running {
+	fn drop(&mut self) {
+		self.0.0.connected.store(false, Relaxed);
+		self.0.0.running.store(false, Relaxed);
 	}
 }
 
@@ -106,6 +277,11 @@ impl Inbox {
 		received_at: SystemTime,
 		received: Instant,
 	) -> Result<()> {
+		let at = Timestamp::from(received_at);
+		self.shared
+			.stats
+			.last_frame_ms
+			.store(at.timestamp_millis(), Relaxed);
 		let charge = |message: &ZmqMessage| {
 			message.iter().fold(size_of::<Input>(), |bytes, part| {
 				bytes
@@ -125,16 +301,15 @@ impl Inbox {
 			bytes = charge(&message);
 		}
 		let mut handoff = self.shared.handoff.lock().unwrap();
+		let stats = &self.shared.stats;
 		if handoff.sender.is_none() {
-			self.shared.stats.closed_input_drops.fetch_add(1, Relaxed);
+			stats.record_drop(&stats.closed_input_drops);
 			anyhow::bail!("capture input closed");
 		}
-		let stats = &self.shared.stats;
 		let depth = stats.queued_bytes.load(Relaxed);
 		if bytes > self.byte_limit - depth {
-			let at = Timestamp::from(received_at);
 			handoff.drop_times.get_or_insert((at, at)).1 = at;
-			stats.dropped_messages.fetch_add(1, Relaxed);
+			stats.record_drop(&stats.dropped_messages);
 			return Ok(());
 		}
 		let previous = stats.queued_bytes.fetch_add(bytes, Relaxed);
@@ -153,6 +328,7 @@ impl Inbox {
 			.is_err()
 		{
 			stats.queued_bytes.fetch_sub(bytes, Relaxed);
+			stats.record_drop(&stats.processor_drops);
 			anyhow::bail!("capture processor exited");
 		}
 		Ok(())
@@ -162,8 +338,13 @@ impl Inbox {
 		let mut handoff = self.shared.handoff.lock().unwrap();
 		let new_marker =
 			handoff.lifecycle.connected.is_none() && handoff.lifecycle.reconnect.is_none();
+		self.shared.stats.connected.store(reason.is_none(), Relaxed);
 		if let Some(reason) = reason {
-			handoff.lifecycle.first_reconnect.get_or_insert(at);
+			self.shared.stats.loss_events.fetch_add(1, Relaxed);
+			handoff
+				.lifecycle
+				.first_reconnect
+				.get_or_insert((at, reason));
 			handoff.lifecycle.reconnect = Some((at, reason));
 			handoff.lifecycle.reconnects += 1;
 		} else {
@@ -221,63 +402,146 @@ async fn receive(endpoint: &str, inbox: &mut Inbox) -> Result<()> {
 	}
 }
 
-#[expect(
-	clippy::option_option,
-	reason = "capture can run without budget checks, with a disk-only budget, or with a database budget"
-)]
-pub async fn listen(
-	root: &Path,
-	endpoint: &str,
-	max: u64,
-	reserve: u64,
-	bound: usize,
-	budget_url: Option<Option<&str>>,
-) -> Result<()> {
-	ensure!(
-		(1..=256 * 1024 * 1024).contains(&bound),
-		"invalid record bound"
-	);
-	let endpoint_owned = endpoint.to_owned();
-	capture(
-		Processor::new(
-			root,
-			endpoint,
-			reserve,
-			bound,
-			(64 * 1024 * 1024).max(bound + 1024),
-		),
-		max,
-		move |mut inbox| async move { receive(&endpoint_owned, &mut inbox).await },
-		tokio::signal::ctrl_c,
-		|admit| async move {
-			let reader = async move {
-				let _ = admit.send(());
-				std::future::pending::<Result<()>>().await
-			};
-			match budget_url {
-				Some(url) => budgeted_capture(root, url, Duration::from_secs(30), reader).await,
-				None => reader.await,
-			}
-		},
-	)
-	.await
+type Monitor = Pin<Box<dyn Future<Output = Result<()>>>>;
+type Admission = Box<dyn FnOnce(oneshot::Sender<()>) -> Monitor + Send>;
+
+pub struct Listener {
+	config: Config,
+	status: CaptureStatus,
+	admission: Admission,
+}
+
+impl Listener {
+	/// # Errors
+	/// Returns an error if the spool root or record bound is invalid.
+	pub fn new(config: Config) -> Result<Self> {
+		ensure!(
+			!config.spool_root.as_os_str().is_empty(),
+			"EDDN spool_root is required"
+		);
+		ensure!(
+			(1..=256 * 1024 * 1024).contains(&config.max_record_bytes),
+			"invalid record bound"
+		);
+		Ok(Self {
+			config,
+			status: CaptureStatus::default(),
+			admission: Box::new(|admit| {
+				Box::pin(async {
+					let _ = admit.send(());
+					std::future::pending().await
+				})
+			}),
+		})
+	}
+
+	#[must_use]
+	pub fn status(&self) -> CaptureStatus {
+		self.status.clone()
+	}
+
+	/// Keep a host's status handle across consecutive capture runs.
+	#[must_use]
+	pub fn with_status(mut self, status: CaptureStatus) -> Self {
+		self.status = status;
+		self
+	}
+
+	/// Set a host-owned admission check and ongoing budget monitor. The monitor
+	/// sends admission once and stays active until capture stops or is refused.
+	#[must_use]
+	pub fn with_admission<F: Future<Output = Result<()>> + 'static>(
+		mut self,
+		admission: impl FnOnce(oneshot::Sender<()>) -> F + Send + 'static,
+	) -> Self {
+		self.admission = Box::new(|admit| Box::pin(admission(admit)));
+		self
+	}
+
+	/// Drive capture until shutdown or failure. The sink is opened on the
+	/// processing thread before the socket connects. A second shutdown
+	/// notification during drain abandons the remaining backlog.
+	///
+	/// # Errors
+	/// Returns an error if capture fails, including an unsuccessful shutdown drain.
+	pub async fn run<S: Sink>(
+		self,
+		open_sink: impl FnOnce(&CaptureLock) -> Result<S> + Send + 'static,
+		mut shutdown: impl AsyncFnMut() -> std::io::Result<()> + Send + 'static,
+	) -> Result<()> {
+		let (done, finished) = oneshot::channel();
+		// Dropping the host future also requests shutdown on the worker thread.
+		let (_cancel, mut cancelled) = oneshot::channel::<()>();
+		std::thread::Builder::new()
+			.name("eddn-receiver".into())
+			.spawn(move || {
+				let config = self.config;
+				let status = self.status;
+				let bound = config.max_record_bytes;
+				// Declared before the runtime so it is dropped after the
+				// runtime waits for the processor, even while unwinding.
+				let running = Running::start(status.clone());
+				let result = tokio::runtime::Builder::new_current_thread()
+					.enable_all()
+					.build()
+					.map_err(anyhow::Error::from)
+					.and_then(|runtime| {
+						runtime.block_on(capture(
+							Processor::new(
+								&config.spool_root,
+								&config.endpoint,
+								config.reserve_bytes,
+								bound,
+								(64 * 1024 * 1024).max(bound + 1024),
+							),
+							open_sink,
+							{
+								let endpoint = config.endpoint;
+								move |mut inbox| async move { receive(&endpoint, &mut inbox).await }
+							},
+							async || {
+								tokio::select! {
+									biased;
+									result = shutdown() => result,
+									_ = &mut cancelled, if !cancelled.is_terminated() => Ok(()),
+								}
+							},
+							self.admission,
+							status,
+						))
+					});
+				drop(running);
+				let _ = done.send(result);
+			})
+			.context("start EDDN receiver thread")?;
+		finished
+			.await
+			.context("EDDN receiver thread exited unexpectedly")?
+	}
 }
 
 async fn capture<R, S, B>(
 	mut processor: Processor,
-	max: u64,
+	open_sink: impl FnOnce(&CaptureLock) -> Result<S> + Send + 'static,
 	receive: impl FnOnce(Inbox) -> R,
-	mut shutdown: impl FnMut() -> S,
+	mut shutdown: impl AsyncFnMut() -> std::io::Result<()>,
 	budget: impl FnOnce(oneshot::Sender<()>) -> B,
+	status: CaptureStatus,
 ) -> Result<()>
 where
 	R: Future<Output = Result<()>> + Send + 'static,
-	S: Future<Output = std::io::Result<()>>,
+	S: Sink,
 	B: Future<Output = Result<()>>,
 {
+	// Hold ownership through final event publication, including after the
+	// processor drops the sink. Refused contenders never publish events.
+	let capture_lock = CaptureLock::acquire(&processor.root)?;
+	let writer_lock = capture_lock.clone();
+	status.0.begin_attempt();
 	let byte_limit = processor.byte_limit;
 	let record_bound = processor.bound;
-	let (shared, incoming) = Shared::new();
+	let (shared, incoming) = Shared::with_status(status);
+	let _close_input = CloseInputOnPanic(shared.clone());
 	let (admit, admitted) = oneshot::channel();
 	let (ready, started) = oneshot::channel();
 	let mut budget = std::pin::pin!(budget(admit));
@@ -297,7 +561,7 @@ where
 	let root = processor.root.clone();
 	let worker_shared = shared.clone();
 	let mut worker = tokio::task::spawn_blocking(move || {
-		let queue = Queue::open(&processor.root, max, processor.reserve)?;
+		let queue = open_sink(&writer_lock)?;
 		processor.record_start(&queue)?;
 		let _ = ready.send(());
 		processor.run(queue, incoming, &worker_shared)
@@ -325,6 +589,7 @@ where
 			result = read => result,
 			result = shutdown() => result.map_err(Into::into),
 		};
+		shared.stats.connected.store(false, Relaxed);
 		shared.close(stopped.as_ref().err().map(|error| format!("{error:#}")));
 		receiver.shutdown().await;
 		if let Err(error) = stopped {
@@ -350,26 +615,37 @@ where
 	}.await;
 	shared.close(None);
 	receiver.shutdown().await;
-	let closed_drops = shared.stats.closed_input_drops.load(Relaxed);
-	let loss = if closed_drops > 0 {
-		event(
-			&root,
-			"capture_loss",
-			&format!("received after input closed: dropped_messages={closed_drops}"),
-		)
-	} else {
-		Ok(())
-	};
-	let outcome = outcome.and(loss);
-	match &outcome {
-		Ok(()) => event(&root, "capture_stop", "operator interrupt")?,
-		Err(error) => {
-			if let Err(log_error) = event(&root, "capture_failed", &format!("{error:#}")) {
-				eprintln!("capture_failed: {error:#}, event write failed: {log_error:#}");
-			}
-		}
+	let outcome = outcome
+		.and(report_receive_losses(&root, &shared.stats))
+		.and_then(|()| event(&root, "capture_stop", "operator interrupt"));
+	if let Err(error) = &outcome
+		&& let Err(log_error) = capture_lock.record_event(
+			"capture_failed",
+			&format!("{error:#}"),
+			chrono::Utc::now(),
+			None,
+		) {
+		eprintln!("capture_failed: {error:#}, event write failed: {log_error:#}");
 	}
 	outcome
+}
+
+fn report_receive_losses(root: &Path, stats: &Stats) -> Result<()> {
+	for (reason, drops) in [
+		("received after input closed", &stats.closed_input_drops),
+		("capture processor exited", &stats.processor_drops),
+	] {
+		let dropped = drops.load(Relaxed);
+		if dropped > 0 {
+			stats.loss_events.fetch_add(1, Relaxed);
+			event(
+				root,
+				"capture_loss",
+				&format!("{reason}: dropped_messages={dropped}"),
+			)?;
+		}
+	}
+	Ok(())
 }
 
 struct Processor {
@@ -414,6 +690,7 @@ impl Processor {
 				.take()
 				.context("missing capture loss timestamps")?;
 			drop(handoff);
+			shared.stats.loss_events.fetch_add(1, Relaxed);
 			event_at(
 				&self.root,
 				"capture_loss",
@@ -453,7 +730,7 @@ impl Processor {
 
 	// Queue cleanup can remove the spool tail before an unclean restart. The
 	// status file carries the newest durable receipt time forward instead.
-	fn record_start(&mut self, queue: &Queue) -> Result<()> {
+	fn record_start(&mut self, queue: &impl Sink) -> Result<()> {
 		let at = chrono::Utc::now();
 		let reported = std::fs::read(self.root.join("listener.json"))
 			.ok()
@@ -472,7 +749,7 @@ impl Processor {
 		Ok(())
 	}
 
-	fn confirm_recovery(&mut self, shared: &Shared, batch: &[spool::Record]) -> Result<()> {
+	fn confirm_recovery(&mut self, shared: &Shared, batch: &[Record]) -> Result<()> {
 		self.report_losses(shared)?;
 		if let Some(after) = self.recovery_after
 			&& let Some(record) = batch.iter().find(|record| record.captured_at >= after)
@@ -488,12 +765,13 @@ impl Processor {
 		Ok(())
 	}
 
-	fn decode(&self, frame: &Frame) -> Result<Option<spool::Record>> {
+	fn decode(&self, frame: &Frame, stats: &Stats) -> Result<Option<Record>> {
 		let first = frame.message.get(0);
 		if frame.oversized
 			|| frame.message.len() != 1
 			|| first.is_none_or(|part| part.len() > self.bound)
 		{
+			stats.loss_events.fetch_add(1, Relaxed);
 			if let Some(part) = first {
 				retain_rejected(
 					&self.root,
@@ -510,9 +788,10 @@ impl Processor {
 			return Ok(None);
 		}
 		let part = first.unwrap();
-		match parser::decompress(part, self.bound) {
-			Ok(value) => Ok(Some(spool::Record::encode(&value, frame.received_at)?)),
+		match decompress(part, self.bound) {
+			Ok(value) => Ok(Some(Record::encode(&value, frame.received_at)?)),
 			Err(error) => {
+				stats.loss_events.fetch_add(1, Relaxed);
 				retain_rejected(&self.root, part, &format!("{error:#}"), self.reserve)?;
 				Ok(None)
 			}
@@ -522,17 +801,13 @@ impl Processor {
 	fn publish_transitions(&mut self, shared: &Shared) -> Result<()> {
 		let lifecycle = std::mem::take(&mut shared.handoff.lock().unwrap().lifecycle);
 		if let Some((last, reason)) = lifecycle.reconnect {
+			let (first, first_reason) = lifecycle.first_reconnect.unwrap_or((last, reason));
 			let detail = format!(
-				"{reason}, reconnects={}, last_reconnect_at={}",
+				"{reason}, reconnects={}, last_reconnect_at={}, first_reason={first_reason}",
 				lifecycle.reconnects,
-				last.to_rfc3339()
+				last.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
 			);
-			event_at(
-				&self.root,
-				"reconnect",
-				&detail,
-				lifecycle.first_reconnect.unwrap_or(last),
-			)?;
+			event_at(&self.root, "reconnect", &detail, first)?;
 			self.recovery_after = Some(self.recovery_after.map_or(last, |at| at.max(last)));
 		}
 		if let Some(at) = lifecycle.connected {
@@ -548,13 +823,16 @@ impl Processor {
 	)]
 	fn run(
 		mut self,
-		mut queue: Queue,
+		mut queue: impl Sink,
 		incoming: mpsc::Receiver<Input>,
 		shared: &Shared,
 	) -> Result<()> {
 		let mut batch = Vec::with_capacity(BATCH_RECORDS);
 		let mut abandoned = (0, 0);
-		let result = self.process(&mut queue, &incoming, shared, &mut batch, &mut abandoned);
+		let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+			self.process(&mut queue, &incoming, shared, &mut batch, &mut abandoned)
+		}))
+		.unwrap_or_else(|_| Err(anyhow::anyhow!("capture processor panicked; possible loss")));
 		// Close admission under the same lock used by senders before taking
 		// the final count. No frame can join the backlog after this point.
 		shared.close(None);
@@ -568,6 +846,7 @@ impl Processor {
 		let pending = batch.len();
 		let (queued, bytes) = abandoned;
 		let loss = if queued > 0 || pending > 0 {
+			shared.stats.loss_events.fetch_add(1, Relaxed);
 			let detail = format!(
 				"abandoned at shutdown: queued={queued} bytes={bytes} pending_batch={pending}"
 			);
@@ -577,21 +856,33 @@ impl Processor {
 		} else {
 			Ok(())
 		};
-		let failure = shared.handoff.lock().unwrap().failure.take();
+		let (failure, orphaned) = {
+			let mut handoff = shared.handoff.lock().unwrap();
+			(handoff.failure.take(), handoff.orphaned)
+		};
 		let result = result.and_then(|()| match failure {
 			Some(failure) => Err(anyhow::anyhow!(failure)),
 			None => Ok(()),
 		});
 		let report = self.report(shared);
-		result.and(loss).and(report)
+		let result = result.and(loss).and(report);
+		if orphaned && let Err(error) = &result {
+			// No capture task remains to record the failure. The sink still
+			// holds the spool lock until this function returns.
+			let detail = format!("{error:#}");
+			if let Err(log_error) = event(&self.root, "capture_failed", &detail) {
+				eprintln!("capture_failed: {detail}, event write failed: {log_error:#}");
+			}
+		}
+		result
 	}
 
 	fn process(
 		&mut self,
-		queue: &mut Queue,
+		queue: &mut impl Sink,
 		incoming: &mpsc::Receiver<Input>,
 		shared: &Shared,
-		batch: &mut Vec<spool::Record>,
+		batch: &mut Vec<Record>,
 		abandoned: &mut (usize, usize),
 	) -> Result<()> {
 		let stats = &shared.stats;
@@ -611,7 +902,7 @@ impl Processor {
 					|| bytes >= BATCH_BYTES
 					|| flush_at.is_some_and(|deadline| now >= deadline))
 			{
-				queue.push_batch(batch).with_context(|| {
+				queue.write_batch(batch).with_context(|| {
 					format!(
 						"batch of {} records did not commit; possible loss",
 						batch.len()
@@ -653,7 +944,7 @@ impl Processor {
 					let charge = frame.charge;
 					let received = frame.received;
 					let processing_started = Instant::now();
-					let record = self.decode(&frame);
+					let record = self.decode(&frame, stats);
 					drop(frame);
 					match record {
 						Ok(Some(record)) => {
@@ -685,6 +976,7 @@ impl Processor {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::spool;
 	use flate2::{Compression, write::ZlibEncoder};
 	use zeromq::{PubSocket, SocketSend};
 
@@ -783,10 +1075,13 @@ mod tests {
 		let (queued, queued_rx) = oneshot::channel();
 		let worker = capture(
 			Processor::new(root, "synthetic", 0, 1024, 1024 * 1024),
-			if matches!(exit, Exit::Processor) {
-				0
-			} else {
-				1_000_000
+			move |lock| {
+				let max = if matches!(exit, Exit::Processor) {
+					0
+				} else {
+					1_000_000
+				};
+				Queue::open_locked(lock, max, 0)
 			},
 			move |mut inbox| async move {
 				let _ = online.send(inbox.shared.clone());
@@ -800,18 +1095,16 @@ mod tests {
 				assert!(!matches!(exit, Exit::Panic), "fixture receive panic");
 				std::future::pending().await
 			},
-			move || {
-				let interrupted = interrupted.clone();
-				async move {
-					interrupted.lock().await.recv().await;
-					Ok(())
-				}
+			async move || {
+				interrupted.lock().await.recv().await;
+				Ok(())
 			},
 			move |admit| async move {
 				let _ = admit.send(());
 				refused.await?;
 				anyhow::bail!("fixture budget refusal")
 			},
+			CaptureStatus::default(),
 		);
 		let fixture = async {
 			let shared = online_rx.await?;
@@ -875,6 +1168,14 @@ mod tests {
 				}),
 				"{error}"
 			);
+			assert!(
+				events
+					.lines()
+					.last()
+					.unwrap()
+					.contains("\"kind\":\"capture_failed\"")
+			);
+			assert!(!events.contains("\"kind\":\"capture_stop\""));
 			let loss = events.find("abandoned at shutdown: queued=").unwrap();
 			assert!(loss < events.find("capture_failed").unwrap());
 			let counts: Vec<u64> = events[loss..]
@@ -937,7 +1238,7 @@ mod tests {
 		std::fs::create_dir(root.join("listener.json"))?;
 		let error = capture(
 			Processor::new(root, "synthetic", 0, 1024, 8192),
-			1_000_000,
+			|lock| Queue::open_locked(lock, 1_000_000, 0),
 			|mut inbox| async move {
 				inbox.enqueue(wire(1)?.into(), SystemTime::now(), Instant::now())?;
 				inbox.transition(chrono::Utc::now(), None)
@@ -947,6 +1248,7 @@ mod tests {
 				let _ = admit.send(());
 				std::future::pending().await
 			},
+			CaptureStatus::default(),
 		)
 		.await;
 		assert!(error.is_err());
@@ -961,7 +1263,7 @@ mod tests {
 	fn restart_after_queue_cleanup_uses_reported_durable_time() -> Result<()> {
 		let dir = tempfile::tempdir()?;
 		let root = dir.path();
-		crate::init(root)?;
+		spool::initialize(root)?;
 		let durable = Timestamp::from_timestamp(1_700_000_000, 0).unwrap();
 		atomic(
 			&root.join("listener.json"),
@@ -980,7 +1282,7 @@ mod tests {
 		assert_eq!(event["last_durable_at"], json!(durable));
 
 		// A restart that commits nothing carries the earlier evidence forward.
-		let (shared, _incoming) = Shared::new();
+		let (shared, _incoming) = Shared::with_status(CaptureStatus::default());
 		processor.started_at = Some(chrono::Utc::now());
 		processor.report(&shared)?;
 		let status: serde_json::Value =
@@ -992,7 +1294,7 @@ mod tests {
 	#[test]
 	fn coalesced_reconnects_preserve_gap_start_and_last_attempt() -> Result<()> {
 		let dir = tempfile::tempdir()?;
-		let (shared, incoming) = Shared::new();
+		let (shared, incoming) = Shared::with_status(CaptureStatus::default());
 		let inbox = Inbox {
 			shared: shared.clone(),
 			byte_limit: 1024,
@@ -1015,8 +1317,8 @@ mod tests {
 		assert_eq!(
 			event["detail"],
 			format!(
-				"last reconnect, reconnects=2, last_reconnect_at={}",
-				last.to_rfc3339()
+				"last reconnect, reconnects=2, last_reconnect_at={}, first_reason=first reconnect",
+				last.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
 			)
 		);
 		Ok(())
@@ -1024,7 +1326,7 @@ mod tests {
 
 	#[test]
 	fn counts_frame_received_after_input_closes() -> Result<()> {
-		let (shared, incoming) = Shared::new();
+		let (shared, incoming) = Shared::with_status(CaptureStatus::default());
 		let mut inbox = Inbox {
 			shared: shared.clone(),
 			byte_limit: 1024,
@@ -1045,6 +1347,184 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn lock_contender_leaves_owner_events_unchanged() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path();
+		spool::initialize(root)?;
+		let _owner = Queue::open(root, 1_000_000, 0)?;
+		event(root, "capture_start", "fixture owner")?;
+		let path = root.join("capture-events.jsonl");
+		let before = std::fs::read(&path)?;
+		let error = capture(
+			Processor::new(root, "synthetic", 0, 1024, 8192),
+			|lock| Queue::open_locked(lock, 1_000_000, 0),
+			|_| async { unreachable!("a contender must not connect") },
+			std::future::pending,
+			|_| async { unreachable!("a contender must not reach admission") },
+			CaptureStatus::default(),
+		)
+		.await
+		.unwrap_err();
+		assert!(
+			error
+				.to_string()
+				.contains("capture lock is held by another process")
+		);
+		assert_eq!(std::fs::read(path)?, before);
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn host_monitor_panic_stops_the_processor_and_releases_the_spool() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path().to_owned();
+		spool::initialize(&root)?;
+		let mut publisher = PubSocket::new();
+		let endpoint = publisher.bind("tcp://127.0.0.1:0").await?;
+		let listener = Listener::new(Config {
+			spool_root: root.clone(),
+			endpoint: endpoint.to_string(),
+			queue_bytes: 1_000_000,
+			reserve_bytes: 0,
+			max_record_bytes: 1024,
+		})?;
+		let status = listener.status();
+		let run = listener
+			.with_admission(|admit| async move {
+				let _ = admit.send(());
+				tokio::time::sleep(Duration::from_millis(200)).await;
+				let monitor = || -> Result<()> { panic!("fixture monitor panic") };
+				monitor()
+			})
+			.run(
+				|lock| Queue::open_locked(lock, 1_000_000, 0),
+				async || std::future::pending().await,
+			);
+		let error = tokio::time::timeout(Duration::from_secs(15), run)
+			.await
+			.context("a panicking host monitor must not leave the processor running")?
+			.unwrap_err();
+		assert!(
+			error.to_string().contains("receiver thread exited"),
+			"{error:#}"
+		);
+		let snapshot = status.snapshot();
+		assert!(!snapshot.running);
+		assert!(!snapshot.connected);
+		CaptureLock::acquire(&root)?;
+		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
+		assert!(events.contains("\"kind\":\"capture_start\""));
+		assert!(!events.contains("\"kind\":\"capture_stop\""));
+		let last = events.lines().last().unwrap();
+		assert!(last.contains("\"kind\":\"capture_failed\""), "{events}");
+		assert!(last.contains("capture task panicked"), "{events}");
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn capture_records_frame_arriving_after_input_closes() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path();
+		spool::initialize(root)?;
+		let status = CaptureStatus::default();
+		let admit_capture = |admit: oneshot::Sender<()>| async {
+			let _ = admit.send(());
+			std::future::pending().await
+		};
+		let _ = capture(
+			Processor::new(root, "synthetic", 0, 1024, 8192),
+			|lock| Queue::open_locked(lock, 1_000_000, 0),
+			|mut inbox| async move {
+				inbox.shared.close(None);
+				inbox.enqueue(wire(1)?.into(), SystemTime::now(), Instant::now())
+			},
+			std::future::pending,
+			admit_capture,
+			status.clone(),
+		)
+		.await;
+		capture(
+			Processor::new(root, "synthetic", 0, 1024, 8192),
+			|lock| Queue::open_locked(lock, 1_000_000, 0),
+			|_| async { Ok(()) },
+			std::future::pending,
+			admit_capture,
+			status.clone(),
+		)
+		.await?;
+		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
+		assert_eq!(
+			events
+				.matches("received after input closed: dropped_messages=1")
+				.count(),
+			1
+		);
+		assert_eq!(status.snapshot().dropped_messages, 1);
+		Ok(())
+	}
+
+	#[test]
+	fn sink_panic_accounts_for_pending_and_queued_frames() -> Result<()> {
+		struct PanickingSink;
+		impl Sink for PanickingSink {
+			fn write_batch(&mut self, _: &[Record]) -> Result<()> {
+				panic!("fixture sink panic");
+			}
+		}
+		let dir = tempfile::tempdir()?;
+		let status = CaptureStatus::default();
+		let (shared, incoming) = Shared::with_status(status.clone());
+		let mut inbox = Inbox {
+			shared: shared.clone(),
+			byte_limit: 1024 * 1024,
+			record_bound: 1024,
+		};
+		for n in 0..=BATCH_RECORDS {
+			inbox.enqueue(wire(n)?.into(), SystemTime::now(), Instant::now())?;
+		}
+		let result = Processor::new(dir.path(), "synthetic", 0, 1024, 1024 * 1024).run(
+			PanickingSink,
+			incoming,
+			&shared,
+		);
+		assert!(
+			result
+				.unwrap_err()
+				.to_string()
+				.contains("processor panicked")
+		);
+		assert_eq!(status.snapshot().channel_depth_bytes, 0);
+		let events = std::fs::read_to_string(dir.path().join("capture-events.jsonl"))?;
+		let loss: serde_json::Value = serde_json::from_str(events.lines().next().unwrap())?;
+		let detail = loss["detail"].as_str().unwrap();
+		let mut fields = detail
+			.split_whitespace()
+			.filter_map(|field| field.split_once('='));
+		let queued: usize = fields.next().unwrap().1.parse()?;
+		let pending: usize = fields.nth(1).unwrap().1.parse()?;
+		assert!(queued > 0 && pending > 0);
+		assert_eq!(queued + pending, BATCH_RECORDS + 1);
+		Ok(())
+	}
+
+	#[test]
+	fn counts_send_failure_after_processor_disconnects() -> Result<()> {
+		let status = CaptureStatus::default();
+		let (shared, incoming) = Shared::with_status(status.clone());
+		drop(incoming);
+		let mut inbox = Inbox {
+			shared,
+			byte_limit: 8192,
+			record_bound: 1024,
+		};
+		let result = inbox.enqueue(wire(1)?.into(), SystemTime::now(), Instant::now());
+		assert_eq!(result.unwrap_err().to_string(), "capture processor exited");
+		assert_eq!(status.snapshot().dropped_messages, 1);
+		assert_eq!(status.snapshot().channel_depth_bytes, 0);
+		Ok(())
+	}
+
+	#[tokio::test]
 	async fn oversized_input_preserves_the_rejected_prefix() -> Result<()> {
 		let dir = tempfile::tempdir()?;
 		let root = dir.path();
@@ -1053,7 +1533,7 @@ mod tests {
 		let reconnect_at = connected_at + chrono::Duration::seconds(5);
 		capture(
 			Processor::new(root, "synthetic", 0, 64, 1024),
-			1_000_000,
+			|lock| Queue::open_locked(lock, 1_000_000, 0),
 			move |mut inbox| async move {
 				inbox.transition(connected_at, None)?;
 				inbox.enqueue(vec![42u8; 2048].into(), connected_at.into(), Instant::now())?;
@@ -1065,6 +1545,7 @@ mod tests {
 				let _ = admit.send(());
 				std::future::pending().await
 			},
+			CaptureStatus::default(),
 		)
 		.await?;
 		let status: serde_json::Value = crate::storage::load(&root.join("listener.json"))?;
@@ -1091,7 +1572,7 @@ mod tests {
 		let root = dir.path();
 		spool::initialize(root)?;
 		let (mut pub_socket, mut sub_socket) = connected_pair().await?;
-		let (shared, incoming) = Shared::new();
+		let (shared, incoming) = Shared::with_status(CaptureStatus::default());
 		let mut inbox = Inbox {
 			shared: shared.clone(),
 			byte_limit: 8 * 1024 * 1024,
@@ -1150,7 +1631,7 @@ mod tests {
 			unreachable!();
 		};
 		let lock = reader_db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-		let (shared, incoming) = Shared::new();
+		let (shared, incoming) = Shared::with_status(CaptureStatus::default());
 		let byte_limit = 1024;
 		let mut inbox = Inbox {
 			shared: shared.clone(),

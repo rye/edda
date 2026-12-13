@@ -552,8 +552,10 @@ Use a configured projection scope and storage budget. Schedule `fill-gaps`
 as a separate job. `maintain` and `run-maintain.sh` do not call it.
 
 An interruption stays open until the next durable `capture_receipt`. After
-an unclean exit, the next start uses the latest durable spool timestamp or
-prior receipt. The planner adds a three-minute margin at both ends before
+an unclean exit, the next start uses the latest durable spool timestamp, the
+`last_durable_at` time in `listener.json`, or the prior receipt, whichever is
+newest. `listener.json` keeps that time after queue cleanup removes the spool
+tail. The planner adds a three-minute margin at both ends before
 rounding to UTC days. A day's archives become eligible two hours after that
 day ends. `status` reports the intervals, filled days, and pending day/family
 work. Both commands skip malformed complete event lines and report their
@@ -574,8 +576,9 @@ one interrupted download for reuse. The projector preserves the newest
 observation timestamp. `duplicate_messages` includes both live copies and
 copies already committed by a partial archive run. The fill report counts
 deferred Commodity observations by day. Those files receive receipts after
-processing, so they require an explicit replay after system locations become
-available.
+processing, so later runs do not retry them. To replay one after Journal or
+baseline data locates its systems, delete that day's `Commodity` row from
+`edda_galaxy.archive_receipt` and run `fill-gaps` again.
 
 ### Upgrade notes
 

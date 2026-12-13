@@ -298,15 +298,7 @@ where
 	let worker_shared = shared.clone();
 	let mut worker = tokio::task::spawn_blocking(move || {
 		let queue = Queue::open(&processor.root, max, processor.reserve)?;
-		let at = chrono::Utc::now();
-		write_capture_event(
-			&processor.root,
-			"capture_start",
-			"possible gap since prior capture; reconciliation required",
-			at,
-			queue.last_capture_before(at)?,
-		)?;
-		processor.recovery_after = Some(at);
+		processor.record_start(&queue)?;
 		let _ = ready.send(());
 		processor.run(queue, incoming, &worker_shared)
 	});
@@ -388,6 +380,7 @@ struct Processor {
 	byte_limit: usize,
 	started_at: Option<chrono::DateTime<chrono::Utc>>,
 	recovery_after: Option<Timestamp>,
+	last_durable_at: Option<Timestamp>,
 	reported_drops: usize,
 	last_batch_size: usize,
 	max_batch_size: usize,
@@ -404,6 +397,7 @@ impl Processor {
 			byte_limit,
 			started_at: None,
 			recovery_after: None,
+			last_durable_at: None,
 			reported_drops: 0,
 			last_batch_size: 0,
 			max_batch_size: 0,
@@ -452,8 +446,30 @@ impl Processor {
 				"last_batch_records": self.last_batch_size,
 				"max_batch_records": self.max_batch_size,
 				"max_receive_to_durable_ms": self.max_durable_ms,
+				"last_durable_at": self.last_durable_at,
 			}),
 		)
+	}
+
+	// Queue cleanup can remove the spool tail before an unclean restart. The
+	// status file carries the newest durable receipt time forward instead.
+	fn record_start(&mut self, queue: &Queue) -> Result<()> {
+		let at = chrono::Utc::now();
+		let reported = std::fs::read(self.root.join("listener.json"))
+			.ok()
+			.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+			.and_then(|status| serde_json::from_value(status["last_durable_at"].clone()).ok())
+			.filter(|&time: &Timestamp| time < at);
+		self.last_durable_at = queue.last_capture_before(at)?.max(reported);
+		write_capture_event(
+			&self.root,
+			"capture_start",
+			"possible gap since prior capture; reconciliation required",
+			at,
+			self.last_durable_at,
+		)?;
+		self.recovery_after = Some(at);
+		Ok(())
 	}
 
 	fn confirm_recovery(&mut self, shared: &Shared, batch: &[spool::Record]) -> Result<()> {
@@ -601,6 +617,9 @@ impl Processor {
 						batch.len()
 					)
 				})?;
+				self.last_durable_at = self
+					.last_durable_at
+					.max(batch.iter().map(|record| record.captured_at).max());
 				let recovery = self.confirm_recovery(shared, batch);
 				self.last_batch_size = batch.len();
 				self.max_batch_size = self.max_batch_size.max(batch.len());
@@ -935,6 +954,38 @@ mod tests {
 		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
 		assert!(events.contains("capture_failed"));
 		assert!(!events.contains("abandoned at shutdown"));
+		Ok(())
+	}
+
+	#[test]
+	fn restart_after_queue_cleanup_uses_reported_durable_time() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path();
+		crate::init(root)?;
+		let durable = Timestamp::from_timestamp(1_700_000_000, 0).unwrap();
+		atomic(
+			&root.join("listener.json"),
+			&json!({"last_durable_at": durable}),
+		)?;
+		let queue = Queue::open(root, 10_000, 0)?;
+		let mut processor = Processor::new(root, "synthetic", 0, 64, 1024);
+		processor.record_start(&queue)?;
+		let event: serde_json::Value = serde_json::from_str(
+			std::fs::read_to_string(root.join("capture-events.jsonl"))?
+				.lines()
+				.next()
+				.unwrap(),
+		)?;
+		assert_eq!(event["kind"], "capture_start");
+		assert_eq!(event["last_durable_at"], json!(durable));
+
+		// A restart that commits nothing carries the earlier evidence forward.
+		let (shared, _incoming) = Shared::new();
+		processor.started_at = Some(chrono::Utc::now());
+		processor.report(&shared)?;
+		let status: serde_json::Value =
+			serde_json::from_slice(&std::fs::read(root.join("listener.json"))?)?;
+		assert_eq!(status["last_durable_at"], json!(durable));
 		Ok(())
 	}
 

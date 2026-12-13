@@ -376,13 +376,14 @@ impl Import<'_> {
 			}
 			self.admit(db, budget).await?;
 			check_import_interrupt(self.stop)?;
-			let (batches, skipped, result) =
+			let (batches, counts, result) =
 				self.group(first, recv, &mut pending, db, budget).await?;
 			for batch in batches {
 				reporting.spansh(&batch.batch.values);
 				checkpoint.committed(batch.batch);
 			}
-			checkpoint.progress.skipped_future_patches += skipped;
+			checkpoint.progress.skipped_future_patches += counts.future;
+			checkpoint.progress.dropped_older_fields += counts.older;
 			result?;
 		}
 	}
@@ -399,17 +400,17 @@ impl Import<'_> {
 		pending: &mut Option<ReadyBatch>,
 		db: &mut PgConnection,
 		budget: &mut budget::Monitor,
-	) -> Result<(Vec<ReadyBatch>, u64, Result<()>)> {
+	) -> Result<(Vec<ReadyBatch>, RejectionCounts, Result<()>)> {
 		let mut batches = vec![first];
 		let mut tx = db.begin().await?;
 		let started = Instant::now();
 		let mut stopped = Ok(());
 		let mut timings = ChunkTimings::default();
 		let written = async {
-			let mut skipped = 0;
+			let mut counts = RejectionCounts::default();
 			loop {
-				skipped += timings
-					.ingest(&mut tx, batches.last().unwrap(), self.artifact)
+				timings
+					.ingest(&mut tx, batches.last().unwrap(), self.artifact, &mut counts)
 					.await?;
 				if batches.len() == GROUP_CHUNKS || started.elapsed() >= self.timing.group {
 					break;
@@ -440,15 +441,15 @@ impl Import<'_> {
 					}
 				}
 			}
-			Ok(skipped)
+			Ok(counts)
 		}
 		.await;
 		let attempt = timings.finish(tx, written).await?;
-		let skipped = match attempt {
-			Ok(skipped) => skipped,
+		let counts = match attempt {
+			Ok(counts) => counts,
 			Err(error) => self.retry_group(db, budget, &batches, error).await?,
 		};
-		Ok((batches, skipped, stopped))
+		Ok((batches, counts, stopped))
 	}
 
 	fn can_extend(&self, budget: &budget::Monitor) -> Result<bool> {
@@ -466,7 +467,7 @@ impl Import<'_> {
 		budget: &mut budget::Monitor,
 		batches: &[ReadyBatch],
 		mut error: anyhow::Error,
-	) -> Result<u64> {
+	) -> Result<RejectionCounts> {
 		let mut retries = 0;
 		while let Some(delay) = db_retry::backoff(&error, retries) {
 			tokio::time::sleep(delay).await;
@@ -476,25 +477,33 @@ impl Import<'_> {
 			let mut tx = db.begin().await?;
 			let mut timings = ChunkTimings::default();
 			let result = async {
-				let mut skipped = 0;
+				let mut counts = RejectionCounts::default();
 				for batch in batches {
 					if !batch.batch.values.is_empty() {
 						check_import_interrupt(self.stop)?;
 						self.guard.check(self.limit)?;
-						skipped += timings.ingest(&mut tx, batch, self.artifact).await?;
+						timings
+							.ingest(&mut tx, batch, self.artifact, &mut counts)
+							.await?;
 					}
 				}
-				Ok(skipped)
+				Ok(counts)
 			}
 			.await;
 			match timings.finish(tx, result).await? {
-				Ok(skipped) => return Ok(skipped),
+				Ok(counts) => return Ok(counts),
 				Err(failure) => error = failure,
 			}
 			retries += 1;
 		}
 		Err(error)
 	}
+}
+
+#[derive(Default)]
+struct RejectionCounts {
+	future: u64,
+	older: u64,
 }
 
 /// Count attempts for latency and errors, but assign rows only after outer commit.
@@ -507,9 +516,10 @@ impl ChunkTimings {
 		db: &mut PgConnection,
 		batch: &ReadyBatch,
 		artifact: &str,
-	) -> Result<u64> {
+		counts: &mut RejectionCounts,
+	) -> Result<()> {
 		if batch.batch.values.is_empty() {
-			return Ok(0);
+			return Ok(());
 		}
 		let start = Instant::now();
 		let report = if let Some(prepared) = &batch.prepared {
@@ -522,18 +532,21 @@ impl ChunkTimings {
 			batch.batch.values.len() as u64,
 			report.is_err(),
 		));
-		Ok(report?.skipped_future_patches)
+		let report = report?;
+		counts.future += report.skipped_future_patches;
+		counts.older += report.dropped_older_fields;
+		Ok(())
 	}
 
 	async fn finish(
 		self,
 		tx: sqlx::Transaction<'_, sqlx::Postgres>,
-		written: Result<u64>,
-	) -> Result<Result<u64>> {
+		written: Result<RejectionCounts>,
+	) -> Result<Result<RejectionCounts>> {
 		let result = match written {
-			Ok(skipped) => measure(Phase::Commit, tx.commit(), |_| 0)
+			Ok(counts) => measure(Phase::Commit, tx.commit(), |_| 0)
 				.await
-				.map(|()| skipped)
+				.map(|()| counts)
 				.map_err(Into::into),
 			Err(error) => {
 				let rollback = tx.rollback().await;
@@ -578,6 +591,7 @@ impl Checkpoint {
 	fn committed(&mut self, mut batch: Batch) {
 		if batch.progress.ordinal > self.progress.ordinal {
 			batch.progress.skipped_future_patches = self.progress.skipped_future_patches;
+			batch.progress.dropped_older_fields = self.progress.dropped_older_fields;
 			self.progress = batch.progress;
 			self.input_bytes = Some(batch.input_bytes);
 			self.cadence.completed();

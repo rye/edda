@@ -239,6 +239,42 @@ fn galaxy_wide_parser_admits_distant_systems_and_defers_unlocated_ones() -> Resu
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL Spansh rejection-count checkpoint proof"]
+async fn checkpoint_counts_rejected_older_dump_fields() -> Result<()> {
+	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate(&mut db).await?;
+	let root = tempfile::tempdir()?;
+	let fixture = Fixture {
+		root: root.path().to_path_buf(),
+		options: database.options(),
+		sample_interval: FAULT_WINDOW,
+		scope: Scope::Box {
+			center_ly: [0.; 3],
+			half_extent_ly: 500.,
+		},
+	};
+	let mut old = system(7);
+	old["date"] = json!("2026-10-30T00:00:00Z");
+	let mut new = old.clone();
+	new["name"] = json!("New");
+	new["date"] = json!("2026-11-01T00:00:00Z");
+	new["updateTime"] = new["date"].clone();
+	edda_galaxy::ingest_spansh_chunk(&mut db, &[new], "new-dump").await?;
+	fs::write(root.path().join("source.json"), serde_json::to_vec(&[old])?)?;
+	configure_budget(root.path(), 0)?;
+
+	fixture.run(|_, _, _, _| {}).await?;
+	let progress: Progress = load(&fixture.checkpoint())?;
+	assert!(progress.complete);
+	assert_eq!(progress.dropped_older_fields, 7);
+	assert_eq!(progress.skipped_future_patches, 0);
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL Spansh transaction/checkpoint proof"]
 async fn group_rollback_retry_stop_and_checkpoint_replay() -> Result<()> {
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
@@ -594,7 +630,7 @@ async fn busy_preparation_pool_falls_back_to_inline() -> Result<()> {
 	assert!(batch.prepared.is_none());
 	assert_eq!(*counts.lock().unwrap(), (1, 1));
 	ChunkTimings::default()
-		.ingest(&mut db, &batch, "fixture")
+		.ingest(&mut db, &batch, "fixture", &mut Default::default())
 		.await?;
 	assert!(edda_galaxy::read_system(&mut db, 1).await?.is_some());
 	Ok(())

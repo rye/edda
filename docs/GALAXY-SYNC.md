@@ -507,7 +507,15 @@ strictly beyond that cutoff and preserves the existing source times and tie rule
 for accepted patches. Compressed Spansh baseline reconciliation also skips
 out-of-tolerance system, body, station, and independently dated fact subtrees.
 The worker's ingest report and the Spansh and archive import checkpoints expose
-`skipped_future_patches`, which counts skipped entity patches.
+`skipped_future_patches`, which counts skipped entity patches. The ingest
+report and local Spansh and archive import checkpoints also expose
+`dropped_older_fields`. It counts rejected baseline leaves and
+projected entity fields whose stored time is strictly newer, including
+fields whose values are identical. The same fact
+can contribute a rejection in both representations. Equal-time hash ties,
+future observations, and read-time overlay decisions do not contribute.
+A duplicate entity patch is deduplicated before comparison.
+Older checkpoints resume the counter at zero.
 
 All system-scoped fields from one Spansh record share one observation time:
 the oldest of the system `date` and all non-null entries in the system-level

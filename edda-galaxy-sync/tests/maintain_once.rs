@@ -324,15 +324,24 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	let refused = cycle().args(["--rebootstrap", "month"]).output().await?;
 	assert!(!refused.status.success());
 	assert!(String::from_utf8_lossy(&refused.stderr).contains("can extend the continuous chain"));
-	success(cycle().args(["--retain-completed-per-tier", "0"])).await?;
-	assert_eq!(state(&rolling_root)?["kind"], "day");
-	assert!(std::fs::read_dir(&artifacts)?.all(|entry| {
-		entry
-			.unwrap()
-			.path()
-			.extension()
-			.is_none_or(|extension| extension != "artifact")
-	}));
+	let zero = cycle()
+		.args(["--retain-completed-per-tier", "0"])
+		.output()
+		.await?;
+	assert!(!zero.status.success());
+	success(&mut cycle()).await?;
+	let latest = state(&rolling_root)?;
+	assert_eq!(latest["kind"], "day");
+	// The newest completed month, week, and day generations keep their bytes.
+	let mut retained: Vec<_> = std::fs::read_dir(&artifacts)?
+		.filter_map(|entry| {
+			let name = entry.ok()?.file_name().into_string().ok()?;
+			name.strip_suffix(".artifact").map(str::to_owned)
+		})
+		.collect();
+	retained.sort();
+	assert_eq!(retained.len(), 3);
+	assert!(retained.iter().any(|id| latest["artifact"] == id.as_str()));
 
 	let legacy = roots.path().join("legacy");
 	success(command(&legacy, url.as_str()).arg("init")).await?;

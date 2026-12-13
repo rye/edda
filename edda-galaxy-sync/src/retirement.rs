@@ -6,7 +6,7 @@ use anyhow::Result;
 use serde::Serialize;
 use std::{
 	collections::{HashMap, HashSet},
-	fs,
+	fs::{self, File},
 	io::ErrorKind,
 	path::Path,
 };
@@ -30,17 +30,24 @@ fn remove_file(path: &Path) -> Result<bool> {
 	}
 }
 
-pub fn prune(
-	root: &Path,
-	scope: &str,
-	keep: usize,
-	current: &[Artifact],
-	retired: &mut Vec<Retirement>,
-) -> Result<()> {
-	let _download = lock(root, "download.lock")?;
-	let _import = lock(root, "import.lock")?;
-	let dir = root.join("artifacts");
-	let state = spansh_chain::State::load(root, scope)?;
+/// Returns `None` when another process holds the lock.
+fn try_lock(acquire: impl FnOnce() -> Result<File>) -> Result<Option<File>> {
+	match acquire() {
+		Ok(file) => Ok(Some(file)),
+		Err(error)
+			if error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+				error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+			}) =>
+		{
+			Ok(None)
+		}
+		Err(error) => Err(error),
+	}
+}
+
+/// Artifact IDs with an incomplete or unreadable checkpoint in any scope, and
+/// those with a complete checkpoint in `scope`.
+fn checkpoints(root: &Path, scope: &str) -> Result<(HashSet<String>, HashSet<String>)> {
 	let mut incomplete = HashSet::new();
 	let mut complete_in_scope = HashSet::new();
 	for entry in fs::read_dir(root.join("imports"))? {
@@ -56,12 +63,43 @@ pub fn prune(
 		if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
 			continue;
 		}
-		if !Progress::load(&entry.path(), checkpoint_scope)?.complete {
-			incomplete.insert(id.to_owned());
-		} else if checkpoint_scope == scope {
-			complete_in_scope.insert(id.to_owned());
+		// An unreadable checkpoint protects its artifact instead of stopping maintenance.
+		match load::<Progress>(&entry.path()) {
+			Ok(progress) if progress.complete => {
+				if checkpoint_scope == scope {
+					complete_in_scope.insert(id.to_owned());
+				}
+			}
+			_ => {
+				incomplete.insert(id.to_owned());
+			}
 		}
 	}
+	Ok((incomplete, complete_in_scope))
+}
+
+/// Retire rolling bytes that are no longer needed. The newest `keep` completed
+/// generations of each tier are always kept, and `keep` is at least one.
+pub fn prune(
+	root: &Path,
+	scope: &str,
+	keep: usize,
+	current: &[Artifact],
+	retired: &mut Vec<Retirement>,
+) -> Result<()> {
+	let keep = keep.max(1);
+	// Another download, import or shard consumer owns this root; retry next cycle.
+	let Some(_download) = try_lock(|| lock(root, "download.lock"))? else {
+		eprintln!("Retirement deferred: another process holds download.lock");
+		return Ok(());
+	};
+	let Some(_import) = try_lock(|| lock(root, "import.lock"))? else {
+		eprintln!("Retirement deferred: another process holds import.lock");
+		return Ok(());
+	};
+	let dir = root.join("artifacts");
+	let state = spansh_chain::State::load(root, scope)?;
+	let (incomplete, complete_in_scope) = checkpoints(root, scope)?;
 
 	let mut completed: Vec<_> = state
 		.generations
@@ -96,7 +134,9 @@ pub fn prune(
 		{
 			continue;
 		}
-		let a: Artifact = load(&entry.path())?;
+		let Ok(a) = load::<Artifact>(&entry.path()) else {
+			continue;
+		};
 		if !rolling(&a.kind) || a.id() != id {
 			continue;
 		}
@@ -108,7 +148,10 @@ pub fn prune(
 				.is_ok_and(|metadata| metadata.is_file())
 		{
 			// Complete chain entry and checkpoint are the durable deletion markers.
-			let _verify = download::receipt_lock(&artifact_path)?;
+			let Some(_verify) = try_lock(|| download::receipt_lock(&artifact_path))? else {
+				eprintln!("Retirement of {id} deferred: verification in progress");
+				continue;
+			};
 			remove_file(&artifact_path)?.then_some("completed rolling generation")
 		} else if current
 			.iter()
@@ -219,6 +262,55 @@ mod tests {
 			spansh_chain::State::load(root, "scope")?.generations.len(),
 			4
 		);
+		Ok(())
+	}
+
+	#[test]
+	fn retention_keeps_newest_protects_unreadable_checkpoints_and_defers_on_locks() -> Result<()> {
+		let test = tempfile::tempdir()?;
+		let root = test.path();
+		crate::init(root)?;
+		let dir = root.join("artifacts");
+		let unreadable = artifact("week", 0);
+		let old = artifact("week", 1);
+		let latest = artifact("week", 2);
+		for item in [&unreadable, &old, &latest] {
+			pin(root, item, "artifact")?;
+			atomic(&dir.join(format!("{}.complete.json", item.id())), &"digest")?;
+			checkpoint(root, item, "scope", true)?;
+			spansh_chain::record(
+				root,
+				item,
+				&Progress {
+					scope_hash: "scope".into(),
+					complete: true,
+					..Progress::default()
+				},
+				MonthMode::Normal,
+			)?;
+		}
+		fs::write(
+			root.join("imports")
+				.join(format!("{}-scope.json", unreadable.id())),
+			b"{",
+		)?;
+		let bytes = |a: &Artifact| dir.join(format!("{}.artifact", a.id()));
+		let mut events = Vec::new();
+		for held in ["download.lock", "import.lock"] {
+			let _held = lock(root, held)?;
+			prune(root, "scope", 0, &[], &mut events)?;
+			assert!(events.is_empty());
+		}
+		let verifying = download::receipt_lock(&bytes(&old))?;
+		prune(root, "scope", 0, &[], &mut events)?;
+		assert!(events.is_empty());
+		drop(verifying);
+		// A retention of zero still keeps the newest completed generation.
+		prune(root, "scope", 0, &[], &mut events)?;
+		assert_eq!(events.len(), 1);
+		assert_eq!(events[0].artifact, old.id());
+		assert!(!bytes(&old).exists());
+		assert!(bytes(&latest).exists() && bytes(&unreadable).exists());
 		Ok(())
 	}
 

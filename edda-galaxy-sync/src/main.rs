@@ -189,8 +189,12 @@ enum Command {
 		/// Accept a gap and recover from one pinned 1month dump.
 		#[arg(long, value_enum, conflicts_with_all = ["bootstrap", "allow_full"], requires = "once")]
 		rebootstrap: Option<Bootstrap>,
-		/// Number of completed rolling artifacts to retain per tier.
-		#[arg(long, default_value_t = 1)]
+		/// Number of completed rolling artifacts to retain per tier (at least 1).
+		#[arg(
+			long,
+			default_value_t = 1,
+			value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..)
+		)]
 		retain_completed_per_tier: usize,
 		#[arg(long, hide = true)]
 		allow_loopback_http: bool,
@@ -1705,10 +1709,10 @@ const REBOOTSTRAP_PIN: &str = "spansh-rebootstrap.json";
 fn maintenance_error(root: &Path, error: &anyhow::Error) -> Result<Value> {
 	let broken = if let Some(broken) = error.downcast_ref::<spansh_chain::BrokenChain>() {
 		serde_json::to_value(broken)?
-	} else if root.join("maintenance.json").is_file() {
-		load::<Value>(&root.join("maintenance.json"))?["broken_chain"].clone()
 	} else {
-		Value::Null
+		// Keep the last detected break visible across unrelated cycle errors.
+		load::<Value>(&root.join("maintenance.json"))
+			.map_or(Value::Null, |previous| previous["broken_chain"].clone())
 	};
 	Ok(
 		json!({"at":chrono::Utc::now(),"error":format!("{error:#}"),"broken_chain":broken,
@@ -1794,10 +1798,12 @@ async fn prepare_snapshot(
 			matches!(policy.month_mode, MonthMode::Rebootstrap),
 			"month re-bootstrap is pending; resume with maintain --rebootstrap month --once"
 		);
-		return Ok(MaintenanceSnapshot::Ready {
-			artifact: load(&pin)?,
-			policy,
-		});
+		let artifact: Artifact = load(&pin)?;
+		eprintln!(
+			"Resuming month re-bootstrap from pinned artifact {}",
+			artifact.id()
+		);
+		return Ok(MaintenanceSnapshot::Ready { artifact, policy });
 	}
 	let mut list = Vec::new();
 	for (url, kind) in urls.into_iter().zip(["full", "day", "week", "month"]) {
@@ -1847,6 +1853,7 @@ async fn prepare_snapshot(
 	download::fetch(root, a, reserve, policy.loopback).await?;
 	if matches!(policy.month_mode, MonthMode::Rebootstrap) {
 		atomic(&pin, a)?;
+		eprintln!("Pinned month re-bootstrap artifact {}", a.id());
 	}
 	Ok(MaintenanceSnapshot::Ready {
 		artifact: a.clone(),

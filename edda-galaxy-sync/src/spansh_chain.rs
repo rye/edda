@@ -148,13 +148,14 @@ const FILE: &str = "spansh-coverage.json";
 pub struct State {
 	scope_hash: String,
 	pub generations: Vec<Generation>,
-	#[serde(default, skip_serializing)]
+	/// Older binaries read only this field, so it mirrors the first accepted gap.
+	#[serde(default)]
 	accepted_gap: Option<AcceptedGap>,
 	#[serde(default)]
 	accepted_gaps: Vec<AcceptedGap>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct AcceptedGap {
 	start: Instant,
 	end: Instant,
@@ -170,7 +171,10 @@ impl State {
 		let path = root.join(FILE);
 		if path.try_exists()? {
 			let mut state: Self = load(&path)?;
-			state.accepted_gaps.extend(state.accepted_gap.take());
+			let first = state.accepted_gap.take();
+			if state.accepted_gaps.is_empty() {
+				state.accepted_gaps.extend(first);
+			}
 			ensure!(state.scope_hash == scope, "Spansh chain scope changed");
 			return Ok(state);
 		}
@@ -238,6 +242,7 @@ pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -
 		};
 		let end = window_start("month", cutoff).context("month window out of range")?;
 		if let Some(start) = start.filter(|&start| !joins(end, start)) {
+			eprintln!("Accepted Spansh coverage gap from {start} to {end}");
 			state.accepted_gaps.push(AcceptedGap {
 				start,
 				end,
@@ -269,6 +274,7 @@ pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -
 			complete: progress.complete,
 		});
 	}
+	state.accepted_gap = state.accepted_gaps.first().cloned();
 	atomic(&root.join(FILE), &state)
 }
 
@@ -355,11 +361,7 @@ pub fn select<'a>(
 	if let Some((a, _, _)) = rolling {
 		return Ok(Some(a));
 	}
-	if matches!(mode, MonthMode::Bootstrap)
-		&& end.is_none()
-		&& chain.legacy_watermark.is_none()
-		&& month.is_some()
-	{
+	if matches!(mode, MonthMode::Bootstrap) && end.is_none() && month.is_some() {
 		return Ok(month);
 	}
 	if allow_full && full.is_some() {
@@ -517,6 +519,9 @@ mod tests {
 		let status = state.status();
 		assert_eq!(status["accepted_gaps"][0], gap);
 		assert_eq!(status["accepted_gaps"].as_array().unwrap().len(), 2);
+		// Older binaries still read the first gap.
+		let raw: Value = load(&root.path().join(FILE))?;
+		assert_eq!(raw["accepted_gap"], gap);
 		Ok(())
 	}
 

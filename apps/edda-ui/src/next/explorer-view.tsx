@@ -1,0 +1,805 @@
+// The full-screen galaxy explorer (docs/design/GALAXY-EXPLORER.md,
+// "Interaction model"): an orbit camera over explorer tiles, or over the
+// coverage snapshot's grid while no tile generation is built.
+import { useQuery } from "@tanstack/react-query";
+import { useRouter, useRouterState } from "@tanstack/react-router";
+import {
+	useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
+	type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
+} from "react";
+import { sessionContext } from "./access";
+import { rampStops } from "./density-map";
+import { FeedHttpError, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials } from "./feeds";
+import { CellSystems, SystemInspector, SystemSearch, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
+import {
+	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, orbit, orbitPixels, panPixels, projection, toggleMode,
+	unproject, zoomAt, type Camera, type Mode, type ScreenPoint, type Vec3, type Viewport,
+} from "./explorer/camera";
+import { cellCenter, type CellLayer } from "./explorer/layers";
+import { drawOverlay, landmarks, scaleBar } from "./explorer/overlay";
+import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, stepFor, viewBox, type AgeStep, type SnapshotChoice } from "./explorer/region";
+import { selectTiles, type Selection } from "./explorer/select";
+import {
+	ageStops, buildFrame, createFrame, createSplatState, deviceSize, dimStops, frameSources, gridSource, pickCell, pickSystem,
+	renderFrame, staleStops, type FrameSource, type PickedCell,
+} from "./explorer/splat";
+import { formatAge, formatDay, searchStale, stepThreshold, type Box, type StaleResult, type StaleRow } from "./explorer/stale";
+import { TileCache, type TileFetch } from "./explorer/tile-cache";
+import { parseExplorerFeed, type ExplorerFeed, type Manifest } from "./explorer/tile-format";
+import { decodeViewState, encodeViewSearch, maxCoordinate, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
+
+export const explorerFeedPath = "/v1/dashboard/galaxy/explorer";
+/** Viewport used until the stage has been measured (and in tests without layout). */
+export const fallbackViewport: Viewport = { width: 960, height: 640 };
+/** The known galaxy, for the home view. */
+export const galaxyRoot = { x0: -45_000, z0: -20_000, edgeLy: 90_000 };
+const maxPixelRatio = 2;
+const settleMs = 160;
+const urlThrottleMs = 250;
+const cameraKeys = ["m", "t", "d", "yaw", "pitch"] as const;
+
+type Available = Extract<ExplorerFeed, { status: "available" }>;
+type Source =
+	| { kind: "tiles"; feed: Available; manifest: Manifest; cache: TileCache }
+	| { kind: "snapshot"; choice: SnapshotChoice }
+	| { kind: "none" };
+
+export function ExplorerRoute() {
+	const credentials = useContext(sessionContext);
+	const coverage = useFeed<CoverageFeed>("coverage", credentials);
+	const explorer = useExplorerFeed(credentials);
+	return <Explorer coverage={coverage.data} explorer={explorer} credentials={credentials} />;
+}
+
+function useExplorerFeed({ token, revision, onRefused }: Credentials) {
+	const query = useQuery({
+		queryKey: ["explorer-manifest", revision],
+		queryFn: async ({ signal }) => parseExplorerFeed(await readJson<unknown>(explorerFeedPath, signal, token)),
+		refetchInterval: query => query.state.error instanceof ReaderRefused ? false : 30_000,
+		retry: false,
+	});
+	const refused = query.error instanceof ReaderRefused;
+	useEffect(() => {
+		if (refused) onRefused?.();
+	}, [refused, onRefused]);
+	return { feed: query.data, failed: query.isError };
+}
+
+function tileFetcher(token: string | undefined, onRefused: () => void): TileFetch {
+	return async (path, signal) => {
+		// Tiles are immutable within a generation, so the browser cache may keep them.
+		const response = await fetch(path, {
+			signal, credentials: "omit", redirect: "error",
+			headers: token ? { authorization: `Bearer ${token}` } : undefined,
+		});
+		if (response.status === 404) return "absent";
+		if (response.status === 401 || response.status === 403) {
+			onRefused();
+			throw new ReaderRefused();
+		}
+		if (!response.ok) throw new FeedHttpError(response.status);
+		return response.arrayBuffer();
+	};
+}
+
+const sameCameraKeys = (a: Record<string, unknown>, b: Record<string, unknown>, keys: readonly string[]) =>
+	keys.every(key => String(a[key] ?? "") === String(b[key] ?? ""));
+
+const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
+const clampTarget = (camera: Camera): Camera => {
+	const limit = (value: number) => clamp(value, -maxCoordinate, maxCoordinate);
+	return clampCamera({ ...camera, target: { x: limit(camera.target.x), y: limit(camera.target.y), z: limit(camera.target.z) } });
+};
+
+const complete = (point: { x?: number; y?: number; z?: number }): Vec3 | undefined =>
+	point.x !== undefined && point.y !== undefined && point.z !== undefined ? { x: point.x, y: point.y, z: point.z } : undefined;
+
+const plural = (value: number, unit: string) => `${number(value)} ${unit}${value === 1 ? "" : "s"}`;
+const ly = (value: number) => `${number(Math.round(value * 10) / 10, 1)} ly`;
+
+function Explorer({ coverage, explorer, credentials }: {
+	coverage?: CoverageFeed;
+	explorer: ReturnType<typeof useExplorerFeed>;
+	credentials: Credentials;
+}) {
+	const router = useRouter();
+	const location = useRouterState({ select: state => state.location });
+	const { available: directory, address, invalid, summary, select } = useSystemSelection();
+	const record = useSystemRecord(directory ? address : undefined);
+	const rootRef = useRef<HTMLElement>(null);
+	const stageRef = useRef<HTMLDivElement>(null);
+	const canvasRef = useRef<HTMLCanvasElement>(null);
+	const overlayRef = useRef<HTMLCanvasElement>(null);
+	const help = useId();
+	const [viewport, setViewport] = useState(fallbackViewport);
+	const [dpr, setDpr] = useState(1);
+
+	// Data source: tiles when a generation is built, else the coverage grid.
+	const [tileVersion, setTileVersion] = useState(0);
+	const tileBump = useRef(0);
+	const feed = explorer.feed;
+	const generation = feed?.status === "available" ? feed.generation : undefined;
+	const refusedRef = useRef(credentials.onRefused);
+	refusedRef.current = credentials.onRefused;
+	const { token, revision } = credentials;
+	// One cache per generation and credential; the context object itself changes identity on every render.
+	const cache = useMemo(() => generation ? new TileCache(generation, tileFetcher(token, () => refusedRef.current?.()), () => {
+		if (tileBump.current) return;
+		tileBump.current = window.requestAnimationFrame(() => {
+			tileBump.current = 0;
+			setTileVersion(version => version + 1);
+		});
+	}) : undefined, [generation, token, revision]);
+	useEffect(() => () => cache?.dispose(), [cache]);
+	useEffect(() => () => window.cancelAnimationFrame(tileBump.current), []);
+	// Each coverage poll parses new grid objects; keep the layer while the snapshot is the same one.
+	const choiceRef = useRef<SnapshotChoice>(undefined);
+	const choice = useMemo(() => {
+		const next = snapshotChoice(coverage);
+		if (!next || next.layer.key !== choiceRef.current?.layer.key) choiceRef.current = next;
+		return choiceRef.current;
+	}, [coverage]);
+	const snapshotLayer = choice?.layer;
+	const source: Source = useMemo(() => {
+		if (feed?.status === "available" && cache) return { kind: "tiles", feed, manifest: feed.manifest, cache };
+		if (choice) return { kind: "snapshot", choice };
+		return { kind: "none" };
+	}, [feed, cache, choice]);
+	const manifest = source.kind === "tiles" ? source.manifest : undefined;
+	const steps: AgeStep[] = useMemo(() => manifest ? manifestSteps(manifest) : snapshotLayer ? snapshotSteps(snapshotLayer) : [],
+		[manifest, snapshotLayer]);
+
+	// View state, initialized from the URL once.
+	const [initial] = useState(() => {
+		const defaults: ViewState = { camera: homeCamera({ root: galaxyRoot }, fallbackViewport), age: null, layer: "density", system: null };
+		return decodeViewState(location.search, defaults).state;
+	});
+	const [camera, setCameraState] = useState(initial.camera);
+	const [layer, setLayer] = useState<Layer>(initial.layer);
+	const [age, setAge] = useState(initial.age);
+	const cameraRef = useRef(camera);
+	const motionAt = useRef(0);
+	const commitFrame = useRef(0);
+	const flight = useRef(0);
+	const step = stepFor(steps, age);
+	useEffect(() => {
+		if (step && step.months !== age) setAge(step.months);
+	}, [step, age]);
+	const home = useMemo(() => homeCamera({ root: galaxyRoot }, viewport, camera.mode), [viewport, camera.mode]);
+
+	const commit = useCallback(() => {
+		commitFrame.current = 0;
+		setCameraState(cameraRef.current);
+	}, []);
+	const cancelFlight = useCallback(() => {
+		if (flight.current) window.cancelAnimationFrame(flight.current);
+		flight.current = 0;
+	}, []);
+	const moveCamera = useCallback((next: Camera, immediate = false) => {
+		cancelFlight();
+		cameraRef.current = clampTarget(next);
+		motionAt.current = performance.now();
+		if (immediate) {
+			if (commitFrame.current) window.cancelAnimationFrame(commitFrame.current);
+			commit();
+		} else if (!commitFrame.current) commitFrame.current = window.requestAnimationFrame(commit);
+	}, [cancelFlight, commit]);
+	const fly = useCallback((to: Camera) => {
+		cancelFlight();
+		const from = cameraRef.current;
+		const target = clampTarget(to);
+		if (reducedMotion()) {
+			moveCamera(target, true);
+			return;
+		}
+		const start = performance.now();
+		const tick = (now: number) => {
+			const t = Math.max(0, now - start) / flyDurationMs;
+			cameraRef.current = flyTo(from, target, t);
+			motionAt.current = performance.now();
+			setCameraState(cameraRef.current);
+			flight.current = t < 1 ? window.requestAnimationFrame(tick) : 0;
+		};
+		flight.current = window.requestAnimationFrame(tick);
+	}, [cancelFlight, moveCamera]);
+	useEffect(() => () => {
+		cancelFlight();
+		window.cancelAnimationFrame(commitFrame.current);
+	}, [cancelFlight]);
+
+	// URL state: replace while the camera moves, push one entry per settled view.
+	const view = useMemo(() => ({ camera, layer, age, system: address ?? null }), [camera, layer, age, address]);
+	const encoded = useMemo(() => encodeViewSearch(view), [view]);
+	const sync = useRef({ written: encodeViewSearch(initial) as Record<string, unknown>, first: true, open: false, last: 0, timer: 0, settle: 0 });
+	const locationRef = useRef(location);
+	locationRef.current = location;
+	const viewRef = useRef(view);
+	viewRef.current = view;
+	useEffect(() => {
+		const state = sync.current;
+		const current = locationRef.current.search as Record<string, unknown>;
+		if (sameCameraKeys(encoded, current, viewKeys)) {
+			state.written = encoded;
+			return;
+		}
+		const write = () => {
+			state.timer = 0;
+			// The latest view, not this effect's: later changes may arrive while the write waits.
+			const search = encodeViewSearch({ ...viewRef.current, camera: cameraRef.current });
+			const replace = state.first || state.open;
+			state.first = false;
+			state.open = true;
+			state.last = performance.now();
+			state.written = search;
+			const others = Object.fromEntries(Object.entries(locationRef.current.search as Record<string, unknown>)
+				.filter(([key]) => !(viewKeys as readonly string[]).includes(key)));
+			void router.navigate({ to: "/explorer", search: { ...others, ...search }, replace });
+		};
+		window.clearTimeout(state.settle);
+		state.settle = window.setTimeout(() => { state.open = false; }, 600);
+		if (!state.timer) state.timer = window.setTimeout(write, Math.max(0, state.last + urlThrottleMs - performance.now()));
+	}, [encoded, router]);
+	useEffect(() => () => {
+		window.clearTimeout(sync.current.timer);
+		window.clearTimeout(sync.current.settle);
+	}, []);
+	// Back, forward and links: apply URL values that differ from what was last written.
+	useEffect(() => {
+		const search = location.search as Record<string, unknown>;
+		const written = sync.current.written;
+		const decoded = decodeViewState(search, { camera: cameraRef.current, age, layer, system: null }, steps.length ? steps.map(s => s.months) : undefined).state;
+		if (!sameCameraKeys(search, written, cameraKeys) && cameraKeys.some(key => search[key] !== undefined)) {
+			sync.current.written = { ...written, ...Object.fromEntries(cameraKeys.map(key => [key, search[key]])) };
+			moveCamera(decoded.camera, true);
+		}
+		if (String(search.age ?? "") !== String(written.age ?? "") && decoded.age !== age) setAge(decoded.age);
+		if (String(search.layer ?? "") !== String(written.layer ?? "") && decoded.layer !== layer) setLayer(decoded.layer);
+	}, [location.searchStr]);
+
+	// Stage size and pixel ratio.
+	useLayoutEffect(() => {
+		const stage = stageRef.current!;
+		const measure = (width: number, height: number) => {
+			if (width > 0 && height > 0) setViewport(previous => previous.width === width && previous.height === height ? previous : { width, height });
+		};
+		measure(stage.clientWidth, stage.clientHeight);
+		setDpr(Math.min(maxPixelRatio, window.devicePixelRatio || 1));
+		const observer = new window.ResizeObserver(([entry]) => measure(Math.round(entry.contentRect.width), Math.round(entry.contentRect.height)));
+		observer.observe(stage);
+		return () => observer.disconnect();
+	}, []);
+
+	// Scene: tiles chosen by level of detail, or the snapshot grid.
+	const scene = useMemo((): { sources: FrameSource[]; requests: string[]; signature: string; selection?: Selection } => {
+		if (source.kind === "tiles") {
+			const selection = selectTiles(source.manifest, camera, viewport, source.cache.lookup);
+			return {
+				sources: frameSources(source.manifest, selection.draws), requests: selection.requests, selection,
+				signature: selection.draws.map(draw => `${draw.key}:${draw.hidden}`).join(","),
+			};
+		}
+		if (source.kind === "snapshot") return { sources: [gridSource(source.choice.layer)], requests: [], signature: source.choice.layer.key };
+		return { sources: [], requests: [], signature: "" };
+		// tileVersion re-reads the cache after tiles arrive.
+	}, [source, camera, viewport, tileVersion]);
+	useEffect(() => {
+		if (source.kind === "tiles") source.cache.want(scene.requests);
+	}, [source, scene]);
+	const threshold = step?.threshold ?? null;
+	const frameRef = useRef(createFrame());
+	// The signature names the sources; their objects change identity on every camera move.
+	const built = useMemo(() => ({ frame: buildFrame(frameRef.current, scene.sources, { layer, threshold, yRange: manifest?.y }) }),
+		[scene.signature, layer, threshold, manifest]);
+	const frame = built.frame;
+
+	// Selection.
+	const [picked, setPicked] = useState<{ address: string; position: Vec3 }>();
+	const [cell, setCell] = useState<MapCell>();
+	const recordPosition = complete(systemPosition(record.data, summary));
+	const selectedPosition = recordPosition ?? (picked && picked.address === address ? picked.position : undefined);
+	// A shared link that names both a view and a system keeps the view.
+	const flown = useRef<string | null>((location.search as Record<string, unknown>).t !== undefined ? initial.system : null);
+	useEffect(() => {
+		if (!address || flown.current === address || !selectedPosition) return;
+		flown.current = address;
+		fly(cameraAt(cameraRef.current, selectedPosition));
+	}, [address, selectedPosition?.x, selectedPosition?.y, selectedPosition?.z, fly]);
+	const selectAddress = useCallback((next: string, position: Vec3, travel: boolean) => {
+		setPicked({ address: next, position });
+		flown.current = next;
+		if (travel) fly(cameraAt(cameraRef.current, position));
+		const search = locationRef.current.search as Record<string, unknown>;
+		void router.navigate({ to: "/explorer", search: { ...search, system: next } });
+	}, [fly, router]);
+	const openCell = useCallback((layerOf: CellLayer, index: number, cellSource: string, observed?: string) => {
+		const minX = layerOf.originX + layerOf.cellX[index] * layerOf.cellLy;
+		const minZ = layerOf.originZ + layerOf.cellZ[index] * layerOf.cellLy;
+		const ages = layerOf.ages ? Array.from({ length: layerOf.scheme.buckets }, (_, b) => layerOf.ages![b * layerOf.count + index]) : undefined;
+		setCell({
+			minX, maxX: minX + layerOf.cellLy, minZ, maxZ: minZ + layerOf.cellLy, systems: layerOf.systems[index], populated: layerOf.populated[index],
+			ages, ageLabels: layerOf.scheme.bucketLabels, source: cellSource, observed,
+		});
+	}, []);
+	const cellSource = source.kind === "tiles" ? "Tile cell" : "Snapshot";
+	const observedAt = source.kind === "tiles" ? source.feed.startedAt : source.kind === "snapshot" ? source.choice.snapshot.observed_at : undefined;
+	const openPickedCell = useCallback((hit: PickedCell) => {
+		const found = frame.sources.find(candidate => candidate.key === hit.key);
+		if (found?.kind === "cells") openCell(found.layer, hit.index, cellSource, observedAt);
+	}, [frame, openCell, cellSource, observedAt]);
+	const activate = useCallback((pixel: ScreenPoint) => {
+		const current = cameraRef.current;
+		if (source.kind === "tiles") {
+			const hit = pickSystem(frame, current, viewport, pixel, 10);
+			if (hit) {
+				selectAddress(hit.address, hit.position, false);
+				return;
+			}
+		}
+		const hit = pickCell(frame, current, viewport, pixel);
+		if (hit) openPickedCell(hit);
+	}, [source, frame, viewport, selectAddress, openPickedCell]);
+
+	// Region for the staleness search.
+	const [region, setRegion] = useState<"view" | "box">("view");
+	const [box, setBox] = useState<Box>();
+	const [drawing, setDrawing] = useState(false);
+	const [draft, setDraft] = useState<Box>();
+	const settled = useSettled(camera, 200);
+	const searchBox = useMemo(() => region === "box" && box ? box : viewBox(settled, viewport), [region, box, settled, viewport]);
+	const centerPoint = selectedPosition ?? settled.target;
+	const center = useMemo(() => centerPoint, [centerPoint.x, centerPoint.y, centerPoint.z]);
+
+	// Rendering: one splat per animation frame, at a pixel ratio of 1 while moving.
+	const splatRef = useRef(createSplatState());
+	const [sharpen, setSharpen] = useState(0);
+	const marker = address && selectedPosition
+		? { position: selectedPosition, label: record.data?.name ?? summary?.name ?? `System ${address}` } : undefined;
+	useEffect(() => {
+		let timer = 0;
+		const id = window.requestAnimationFrame(() => {
+			const moving = performance.now() - motionAt.current < settleMs;
+			const canvas = canvasRef.current;
+			const ctx = canvas?.getContext("2d");
+			if (canvas && ctx && typeof ImageData !== "undefined") {
+				const ratio = moving ? 1 : dpr;
+				const size = deviceSize(viewport, ratio);
+				if (canvas.width !== size.width || canvas.height !== size.height) {
+					canvas.width = size.width;
+					canvas.height = size.height;
+				}
+				const state = renderFrame(splatRef.current, frame, camera, viewport, ratio);
+				ctx.putImageData(new ImageData(state.image, state.width, state.height), 0, 0);
+			}
+			const overlay = overlayRef.current;
+			const context = overlay?.getContext("2d");
+			if (overlay && context) {
+				const size = deviceSize(viewport, dpr);
+				if (overlay.width !== size.width || overlay.height !== size.height) {
+					overlay.width = size.width;
+					overlay.height = size.height;
+				}
+				const tokens = window.getComputedStyle(overlay);
+				const token = (name: string, fallback: string) => tokens.getPropertyValue(name).trim() || fallback;
+				drawOverlay(context, {
+					camera, viewport, dpr, landmarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
+					colors: {
+						text: token("color", "#e3edf4"), halo: token("--background", "#0c1622"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
+						marker: token("--marker", "#ffc857"), box: token("--accent", "#5fddc7"),
+					},
+				});
+			}
+			if (moving) timer = window.setTimeout(() => setSharpen(value => value + 1), settleMs);
+		});
+		return () => {
+			window.cancelAnimationFrame(id);
+			window.clearTimeout(timer);
+		};
+		// `built` stands for the frame's contents, which change in place.
+	}, [built, camera, viewport, dpr, sharpen, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label, draft, box, region]);
+
+	// Hover readout.
+	const [hover, setHover] = useState<string>();
+	const hoverFrame = useRef(0);
+	const hoverPixel = useRef<ScreenPoint>(null);
+	const describe = useCallback((pixel: ScreenPoint) => {
+		const current = cameraRef.current;
+		const point = unproject(projection(current, viewport), pixel);
+		if (!point) return undefined;
+		const where = `X ${number(Math.round(point.x))} · Z ${number(Math.round(point.z))} ly`;
+		if (source.kind === "tiles") {
+			const hit = pickSystem(frame, current, viewport, pixel, 10);
+			if (hit) {
+				const found = frame.sources.find(candidate => candidate.key === hit.key);
+				const day = found?.kind === "points" ? found.tile.seenDays[hit.index] : undefined;
+				const seen = day === undefined ? "" : ` · last seen ${formatDay(day, source.manifest.dayEpochMs) ?? "unknown"} (${formatAge(day, source.manifest.dayEpochMs, Date.now())})`;
+				return `System ${hit.address} · X ${number(hit.position.x)} Y ${number(hit.position.y)} Z ${number(hit.position.z)}${seen}`;
+			}
+		}
+		const hit = pickCell(frame, current, viewport, pixel);
+		if (!hit) return where;
+		const found = frame.sources.find(candidate => candidate.key === hit.key);
+		const stale = threshold && found?.kind === "cells" && found.layer.ages
+			? ` · ${number(threshold.older.reduce((total, b) => total + found.layer.ages![b * found.layer.count + hit.index], 0))} not seen in ${threshold.label}` : "";
+		return `${where} · ${number(hit.systems)} systems in ${ly(hit.sizeLy)} cell${stale}`;
+	}, [source, frame, viewport, threshold]);
+	const queueHover = (pixel: ScreenPoint | null) => {
+		hoverPixel.current = pixel;
+		if (hoverFrame.current) return;
+		hoverFrame.current = window.requestAnimationFrame(() => {
+			hoverFrame.current = 0;
+			setHover(hoverPixel.current ? describe(hoverPixel.current) : undefined);
+		});
+	};
+	useEffect(() => () => window.cancelAnimationFrame(hoverFrame.current), []);
+
+	// Pointer, wheel and touch input.
+	const pointers = useRef(new Map<number, ScreenPoint>());
+	const gesture = useRef<{ moved: boolean; pan: boolean; start: ScreenPoint; boxStart?: Vec3 }>(null);
+	const pixelOf = (event: { clientX: number; clientY: number }) => {
+		const rect = canvasRef.current!.getBoundingClientRect();
+		return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+	};
+	const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+		if (event.button !== 0 && event.button !== 2) return;
+		event.currentTarget.setPointerCapture?.(event.pointerId);
+		const pixel = pixelOf(event);
+		pointers.current.set(event.pointerId, pixel);
+		cancelFlight();
+		if (pointers.current.size === 1) {
+			const plane = drawing ? unproject(projection(cameraRef.current, viewport), pixel) : undefined;
+			gesture.current = {
+				moved: false, start: pixel, boxStart: plane,
+				pan: cameraRef.current.mode === "2d" || event.shiftKey || event.button === 2,
+			};
+		} else if (gesture.current) gesture.current.moved = true;
+	};
+	const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+		const pixel = pixelOf(event);
+		const previous = pointers.current.get(event.pointerId);
+		if (!previous) {
+			if (event.pointerType === "mouse") queueHover(pixel);
+			return;
+		}
+		const current = gesture.current;
+		if (!current) return;
+		if (Math.hypot(pixel.x - current.start.x, pixel.y - current.start.y) > 4) current.moved = true;
+		if (pointers.current.size === 1 && current.boxStart) {
+			const end = unproject(projection(cameraRef.current, viewport), pixel);
+			if (end) setDraft(boxFrom(current.boxStart, end));
+			pointers.current.set(event.pointerId, pixel);
+			return;
+		}
+		if (pointers.current.size === 1) {
+			const camera = cameraRef.current;
+			moveCamera(current.pan ? panPixels(camera, viewport, previous, pixel) : orbitPixels(camera, pixel.x - previous.x, pixel.y - previous.y));
+			pointers.current.set(event.pointerId, pixel);
+			return;
+		}
+		// Two fingers: pinch zooms about the midpoint, the midpoint pans and a twist yaws in 3D.
+		const [a, b] = [...pointers.current.entries()].slice(0, 2);
+		const before = [a[1], b[1]];
+		pointers.current.set(event.pointerId, pixel);
+		const after = [pointers.current.get(a[0])!, pointers.current.get(b[0])!];
+		const span = (points: ScreenPoint[]) => Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+		const mid = (points: ScreenPoint[]) => ({ x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 });
+		const angle = (points: ScreenPoint[]) => Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x);
+		let next = cameraRef.current;
+		if (span(before) > 0 && span(after) > 0) next = zoomAt(next, viewport, mid(after), span(after) / span(before));
+		next = panPixels(next, viewport, mid(before), mid(after));
+		if (next.mode === "3d") next = orbit(next, (angle(after) - angle(before)) * 180 / Math.PI, 0);
+		moveCamera(next);
+	};
+	const onPointerEnd = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+		const known = pointers.current.delete(event.pointerId);
+		event.currentTarget.releasePointerCapture?.(event.pointerId);
+		const current = gesture.current;
+		if (!known || !current || pointers.current.size) return;
+		gesture.current = null;
+		if (current.boxStart) {
+			const end = unproject(projection(cameraRef.current, viewport), pixelOf(event));
+			setDraft(undefined);
+			setDrawing(false);
+			if (current.moved && end) {
+				setBox(boxFrom(current.boxStart, end));
+				setRegion("box");
+			}
+			return;
+		}
+		if (!current.moved && event.type === "pointerup") activate(pixelOf(event));
+	};
+	useEffect(() => {
+		const canvas = canvasRef.current!;
+		const wheel = (event: WheelEvent) => {
+			event.preventDefault();
+			const rect = canvas.getBoundingClientRect();
+			const pixel = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+			const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+			moveCamera(zoomAt(cameraRef.current, viewport, pixel, Math.exp(-event.deltaY * scale * 0.0015)));
+		};
+		canvas.addEventListener("wheel", wheel, { passive: false });
+		return () => canvas.removeEventListener("wheel", wheel);
+	}, [viewport, moveCamera]);
+
+	// Full screen, with the filled viewport as the fallback.
+	const [fullscreen, setFullscreen] = useState<"none" | "native" | "filled">("none");
+	useEffect(() => {
+		const change = () => setFullscreen(document.fullscreenElement === rootRef.current ? "native" : "none");
+		document.addEventListener("fullscreenchange", change);
+		return () => document.removeEventListener("fullscreenchange", change);
+	}, []);
+	const toggleFullscreen = useCallback(() => {
+		const root = rootRef.current;
+		if (document.fullscreenElement) void document.exitFullscreen?.();
+		else if (fullscreen === "filled") setFullscreen("none");
+		else if (root?.requestFullscreen && document.fullscreenEnabled) root.requestFullscreen().catch(() => setFullscreen("filled"));
+		else setFullscreen("filled");
+	}, [fullscreen]);
+
+	const setMode = (mode: Mode) => moveCamera(toggleMode(cameraRef.current, mode), true);
+	const stepAge = (direction: 1 | -1) => setAge(stepThreshold(steps.map(s => s.months), step?.months ?? null, direction));
+	const onKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+		if (event.altKey || event.ctrlKey || event.metaKey) return;
+		const handled = () => event.preventDefault();
+		if (event.key === "Escape") {
+			if (drawing) {
+				setDrawing(false);
+				setDraft(undefined);
+			} else if (address || invalid) select();
+			else if (cell) setCell(undefined);
+			else if (fullscreen === "filled") setFullscreen("none");
+			else return;
+			return handled();
+		}
+		if (event.key === "f" || event.key === "F") return handled(), toggleFullscreen();
+		if (event.key === "[" || event.key === "]") return handled(), stepAge(event.key === "]" ? 1 : -1);
+		if (event.key === "Enter" || event.key === " ") return handled(), activate({ x: viewport.width / 2, y: viewport.height / 2 });
+		const next = keyStep(cameraRef.current, viewport, event.key, home);
+		if (next) {
+			handled();
+			moveCamera(next, true);
+		}
+	};
+
+	const status = sourceStatus(source, explorer, choice);
+	const pxPerLy = projection(camera, viewport).scale;
+	const bar = scaleBar(pxPerLy);
+	const announce = useMemo(() => `${settled.mode.toUpperCase()} view centered at X ${number(Math.round(settled.target.x))}, Z ${number(Math.round(settled.target.z))}, ${number(Math.round(settled.distance))} ly away.`, [settled]);
+	const loading = source.kind === "tiles" && scene.selection && !scene.selection.settled;
+	const failing = source.kind === "tiles" && loading && source.cache.failures > 0;
+	const recenterBox = () => {
+		setBox(viewBox(cameraRef.current, viewport));
+		setRegion("box");
+	};
+
+	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}>
+		<h1 className="visually-hidden">Galaxy explorer</h1>
+		<div className="explorer-toolbar" role="toolbar" aria-label="Explorer controls">
+			<div className="explorer-segments" role="group" aria-label="Projection">
+				{(["2d", "3d"] as const).map(mode => <button key={mode} type="button" aria-pressed={camera.mode === mode}
+					onClick={() => setMode(mode)}>{mode.toUpperCase()}</button>)}
+			</div>
+			<label>Color <select value={layer} onChange={event => setLayer(event.target.value === "age" ? "age" : "density")}>
+				<option value="density">Density</option><option value="age">Age</option>
+			</select></label>
+			<label className="explorer-age">Not seen in
+				<input type="range" min={0} max={steps.length} step={1} value={step ? steps.indexOf(step) + 1 : 0} disabled={!steps.length}
+					aria-valuetext={step ? step.label : "Off"}
+					onChange={event => {
+						const index = Number(event.target.value);
+						setAge(index > 0 ? steps[index - 1].months : null);
+					}} />
+				<output>{steps.length ? step?.label ?? "Off" : "No ages"}</output>
+			</label>
+			<label>Fly to <select value="" onChange={event => {
+				const mark = landmarks.find(candidate => candidate.name === event.target.value);
+				if (mark) fly(cameraAt(cameraRef.current, mark.position, 400));
+			}}>
+				<option value="">Landmark…</option>
+				{landmarks.map(mark => <option key={mark.name} value={mark.name}>{mark.name}</option>)}
+			</select></label>
+			<button type="button" onClick={() => fly(home)}>Reset view</button>
+			<button type="button" aria-pressed={fullscreen !== "none"} onClick={toggleFullscreen}>Full screen</button>
+			<SystemSearch />
+		</div>
+		<div ref={stageRef} className="explorer-stage">
+			<canvas ref={canvasRef} className="explorer-map" tabIndex={0} role="application" aria-roledescription="galaxy map"
+				aria-label="Galaxy map. X increases to the right and Z increases upward in 2D." aria-describedby={help}
+				data-drawing={drawing || undefined}
+				onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd}
+				onPointerLeave={event => {
+					if (!pointers.current.has(event.pointerId)) queueHover(null);
+				}}
+				onContextMenu={event => event.preventDefault()} onKeyDown={onKeyDown} />
+			<canvas ref={overlayRef} className="explorer-overlay" aria-hidden="true" />
+			<p id={help} className="visually-hidden">
+				Drag pans in 2D and orbits in 3D; shift-drag or right-drag pans in 3D. Scroll or pinch to zoom; twist two fingers to turn in 3D.
+				Keys: arrows pan, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
+				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches.
+			</p>
+			<div className="explorer-notices">
+				{status.notice && <p className="explorer-notice" role="status">{status.notice}</p>}
+				{drawing && <p className="explorer-notice" role="status">Drag on the map to draw a box. Escape cancels.</p>}
+			</div>
+			<div className="explorer-panels">
+				{(address || invalid) && directory && <SystemInspector address={address} summary={summary} record={record} close={() => select()} />}
+				{cell && (directory ? <CellSystems cell={cell} select={select} close={() => setCell(undefined)} />
+					: <section className="panel" aria-label="Systems in cell"><p role="status">System directory unavailable.</p></section>)}
+				{step && <StalePanel source={source} step={step} region={region} setRegion={setRegion} box={box} searchBox={searchBox}
+					center={center} centerLabel={selectedPosition ? "the selected system" : "the view center"} drawing={drawing}
+					startDrawing={() => setDrawing(true)} boxView={recenterBox}
+					selectRow={row => selectAddress(row.address, { x: row.x, y: row.y, z: row.z }, true)}
+					openCell={(target, index) => {
+						const point = cellCenter(target, index);
+						fly(cameraAt(cameraRef.current, point, target.cellLy * 2));
+						openCell(target, index, cellSource, observedAt);
+					}} />}
+			</div>
+			<Legend layer={layer} step={step} />
+			<div className="explorer-status">
+				<p className="readout">{status.caption}{scene.selection && ` · ${plural(scene.selection.tiles, "tile")} · ${plural(scene.selection.points, "point")}`}{failing ? " · some tiles failed, retrying" : loading ? " · loading tiles…" : ""}{scene.selection?.limited ? " · budget reached" : ""}</p>
+				<p className="readout explorer-hover">{hover ?? `${camera.mode.toUpperCase()} · ${ly(camera.distance)} from X ${number(Math.round(camera.target.x))} · Z ${number(Math.round(camera.target.z))}`}</p>
+				{bar && <p className="readout explorer-scale"><span style={{ width: bar.px }} aria-hidden="true" />{ly(bar.ly)}</p>}
+			</div>
+			<p className="visually-hidden" aria-live="polite">{announce}</p>
+		</div>
+	</section>;
+}
+
+function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFeed>, choice?: SnapshotChoice) {
+	const grid = choice && `the ${choice.kind} snapshot's ${number(choice.layer.cellLy, 0)} ly ${choice.grid === "galaxy" ? "galaxy" : "detail"} grid`;
+	if (source.kind === "tiles") {
+		const { feed, manifest } = source;
+		const built = (feed.completedAt ?? feed.startedAt).slice(0, 10);
+		return {
+			caption: `Tiles · generation ${feed.generation} · ${number(manifest.systems)} systems · scan started ${feed.startedAt.slice(0, 16).replace("T", " ")} UTC · built ${built}`,
+			notice: undefined,
+		};
+	}
+	const showing = grid ? ` Showing ${grid}: cells only, with no heights or single systems.` : " No coverage snapshot grid is available yet.";
+	const reason = explorer.failed ? "Explorer feed unavailable." : ({
+		not_built: "Tiles not built.",
+		migration_required: "Explorer tile tables are not installed.",
+		not_configured: "Explorer database not configured.",
+		unavailable: "Explorer feed unavailable.",
+	} as Record<string, string>)[explorer.feed?.status ?? ""];
+	return {
+		caption: grid ? `Snapshot grid · ${choice!.snapshot.observed_at}` : "No data",
+		notice: reason ? reason + showing : source.kind === "none" ? "Loading galaxy data…" : undefined,
+	};
+}
+
+function useSettled<T>(value: T, delay: number) {
+	const [settled, setSettled] = useState(value);
+	useEffect(() => {
+		const timer = window.setTimeout(() => setSettled(value), delay);
+		return () => window.clearTimeout(timer);
+	}, [value, delay]);
+	return settled;
+}
+
+function Legend({ layer, step }: { layer: Layer; step?: AgeStep }) {
+	const gradient = (stops: readonly string[]) => ({ background: `linear-gradient(to right, ${stops.join(", ")})` });
+	return <div className="explorer-legend" aria-label="Legend" role="group">
+		{layer === "age" ? <>
+			<p className="readout">{step ? `Share not seen in ${step.label}` : "Last seen"}</p>
+			<div className="density-ramp" style={gradient(ageStops)} aria-hidden="true" />
+			<p className="readout explorer-legend-ends"><span>{step ? "None" : "Recent"}</span><span>{step ? "All" : "Oldest"}</span></p>
+		</> : step ? <>
+			<p className="readout">Not seen in {step.label}</p>
+			<div className="density-ramp" style={gradient(staleStops)} aria-hidden="true" />
+			<p className="readout">Others</p>
+			<div className="density-ramp" style={gradient(dimStops)} aria-hidden="true" />
+		</> : <>
+			<p className="readout">Systems</p>
+			<div className="density-ramp" style={gradient(rampStops)} aria-hidden="true" />
+			<p className="readout explorer-legend-ends"><span>Few</span><span>Many</span></p>
+		</>}
+	</div>;
+}
+
+type StaleSearchState = { key: string; running: boolean; rows: StaleRow[]; result?: StaleResult; error?: string };
+
+function StalePanel({ source, step, region, setRegion, box, searchBox, center, centerLabel, drawing, startDrawing, boxView, selectRow, openCell }: {
+	source: Source;
+	step: AgeStep;
+	region: "view" | "box";
+	setRegion: (region: "view" | "box") => void;
+	box?: Box;
+	searchBox: Box;
+	center: Vec3;
+	centerLabel: string;
+	drawing: boolean;
+	startDrawing: () => void;
+	boxView: () => void;
+	selectRow: (row: StaleRow) => void;
+	openCell: (layer: CellLayer, index: number) => void;
+}) {
+	const heading = useId();
+	const name = useId();
+	const regionText = region === "box" && box
+		? `box X ${number(Math.round(box.minX))} to ${number(Math.round(box.maxX))}, Z ${number(Math.round(box.minZ))} to ${number(Math.round(box.maxZ))} ly`
+		: "the current view";
+	return <section className="panel explorer-stale" aria-labelledby={heading}>
+		<h2 id={heading}>Not seen in {step.label}</h2>
+		<fieldset className="explorer-region">
+			<legend>Region</legend>
+			<label><input type="radio" name={name} checked={region === "view"} onChange={() => setRegion("view")} /> Current view</label>
+			<label><input type="radio" name={name} checked={region === "box"} disabled={!box} onChange={() => setRegion("box")} /> Drawn box</label>
+			<div className="controls">
+				<button type="button" aria-pressed={drawing} onClick={startDrawing}>Draw box</button>
+				<button type="button" onClick={boxView}>Box this view</button>
+			</div>
+		</fieldset>
+		{source.kind === "tiles" ? <TileStaleList key={source.feed.generation} manifest={source.manifest} cache={source.cache} step={step}
+			box={searchBox} center={center} centerLabel={centerLabel} regionText={regionText} selectRow={selectRow} />
+			: source.kind === "snapshot" ? <SnapshotStaleList layer={source.choice.layer} step={step} box={searchBox} center={center}
+				regionText={regionText} openCell={openCell} /> : null}
+	</section>;
+}
+
+function SnapshotStaleList({ layer, step, box, center, regionText, openCell }: {
+	layer: CellLayer; step: AgeStep; box: Box; center: Vec3; regionText: string; openCell: (layer: CellLayer, index: number) => void;
+}) {
+	const result = useMemo(() => staleCells(layer, step.threshold, box, center), [layer, step, box, center]);
+	return <>
+		<p className="caption" role="status">{number(result.stale)} of {number(result.systems)} systems in {number(result.matched)} {result.matched === 1 ? "cell" : "cells"} · {regionText}</p>
+		<p className="readout">Snapshot cells, most stale first. Measured from the snapshot's age reference.</p>
+		{result.cells.length ? <ul className="system-results explorer-stale-list">{result.cells.map(item => <li key={item.index}>
+			<button type="button" onClick={() => openCell(layer, item.index)}>
+				<strong>{number(item.stale)} of {number(item.systems)} systems</strong>
+				<small>X {number(item.minX)} to {number(item.maxX)} · Z {number(item.minZ)} to {number(item.maxZ)} ly · {ly(item.distance)} away</small>
+			</button>
+		</li>)}</ul> : <p className="caption">No matching cells in this region.</p>}
+		{result.matched > result.cells.length && <p className="readout">First {result.cells.length} of {number(result.matched)} cells.</p>}
+	</>;
+}
+
+function TileStaleList({ manifest, cache, step, box, center, centerLabel, regionText, selectRow }: {
+	manifest: Manifest; cache: TileCache; step: AgeStep; box: Box; center: Vec3; centerLabel: string; regionText: string;
+	selectRow: (row: StaleRow) => void;
+}) {
+	const [state, setState] = useState<StaleSearchState>();
+	const request = useRef(0);
+	const key = JSON.stringify([step.months, box, center]);
+	useEffect(() => () => { request.current++; }, []);
+	const run = async (resume: boolean) => {
+		const id = ++request.current;
+		const previous = resume ? state : undefined;
+		setState({ key: previous?.key ?? key, running: true, rows: previous?.rows ?? [], result: previous?.result });
+		try {
+			const result = await searchStale({
+				center: previous ? previous.result!.frontier!.center : center, months: step.months, manifest,
+				loadTile: tileKey => cache.load(tileKey), box: previous ? previous.result!.frontier!.box : box,
+				frontier: previous?.result?.frontier ?? undefined,
+			});
+			if (id === request.current) setState({ key: previous?.key ?? key, running: false, rows: [...previous?.rows ?? [], ...result.rows], result });
+		} catch (error) {
+			if (id === request.current) setState({
+				key, running: false, rows: previous?.rows ?? [],
+				error: error instanceof ReaderRefused ? error.message : "Tiles unavailable. Try again.",
+			});
+		}
+	};
+	const outdated = state && state.key !== key;
+	const result = state?.result;
+	const now = Date.now();
+	return <>
+		<p className="readout">Nearest to {centerLabel} in {regionText}. Last seen as of the tile scan.</p>
+		<div className="controls">
+			<button type="button" disabled={state?.running} onClick={() => void run(false)}>{state ? "Search again" : "Find systems"}</button>
+			{result?.frontier && !outdated && <button type="button" disabled={state?.running} onClick={() => void run(true)}>Continue search</button>}
+		</div>
+		<p className="caption" role="status">{state?.running ? "Searching tiles…" : state?.error ? state.error : !state ? "Search the loaded region for stale systems."
+			: `${number(state.rows.length)} ${state.rows.length === 1 ? "system" : "systems"}${result && Number.isFinite(result.coveredRadiusLy) ? ` · complete within ${ly(result.coveredRadiusLy)}` : ""}${outdated ? " · region or threshold changed" : ""}`}</p>
+		{result && (result.truncated || result.absent.length > 0) && <p className="readout">Some tiles were truncated or missing; results may omit systems.</p>}
+		{state && state.rows.length > 0 && <ul className="system-results explorer-stale-list">{state.rows.map(row => <li key={row.address}>
+			<button type="button" onClick={() => selectRow(row)}>
+				<strong>System {row.address}</strong>
+				<small>Last seen {formatDay(row.seenDay, manifest.dayEpochMs) ?? "unknown"} ({formatAge(row.seenDay, manifest.dayEpochMs, now)}) · {ly(row.distance)} away</small>
+				<small>X {number(row.x)} · Y {number(row.y)} · Z {number(row.z)} ly</small>
+			</button>
+		</li>)}</ul>}
+	</>;
+}
+

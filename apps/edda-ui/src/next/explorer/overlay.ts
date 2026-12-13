@@ -1,0 +1,120 @@
+// The overlay canvas ("Camera, projection and height"): the faint Y = 0
+// grid in 3D, landmarks, the region box, and the selected system's ring,
+// label and stalk. Ordinary 2D canvas calls over the splat image.
+import { project, projection, type Camera, type Vec3, type Viewport } from "./camera";
+import type { Box } from "./stale";
+
+export interface OverlayLandmark { name: string; position: Vec3 }
+export interface OverlayInput {
+	camera: Camera;
+	viewport: Viewport;
+	dpr: number;
+	landmarks: readonly OverlayLandmark[];
+	selected?: { position: Vec3; label: string };
+	box?: Box;
+	colors: { text: string; halo: string; grid: string; marker: string; box: string };
+}
+
+export const landmarks: readonly OverlayLandmark[] = [
+	{ name: "Sol", position: { x: 0, y: 0, z: 0 } },
+	{ name: "Sagittarius A*", position: { x: 25.21875, y: -20.90625, z: 25899.96875 } },
+	{ name: "Colonia", position: { x: -9530.5, y: -910.28125, z: 19808.125 } },
+];
+
+/** Grid spacing on the plane: a power of ten giving roughly ten lines across the view. */
+export function gridSpacing(distance: number) {
+	return 10 ** Math.max(0, Math.round(Math.log10(Math.max(distance, 1) / 4)));
+}
+
+/** A round length for a scale bar of at most `maxPx` pixels at `pxPerLy`. */
+export function scaleBar(pxPerLy: number, maxPx = 120) {
+	if (!(pxPerLy > 0)) return undefined;
+	const raw = maxPx / pxPerLy;
+	const base = 10 ** Math.floor(Math.log10(raw));
+	const ly = [5, 2, 1].map(k => k * base).find(value => value <= raw) ?? base;
+	return { ly, px: ly * pxPerLy };
+}
+
+export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) {
+	const { camera, viewport, dpr, colors } = input;
+	const p = projection(camera, viewport);
+	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+	ctx.clearRect(0, 0, viewport.width, viewport.height);
+	const at = (point: Vec3) => project(p, point);
+	const segment = (a: Vec3, b: Vec3) => {
+		const from = at(a), to = at(b);
+		if (!from || !to) return;
+		ctx.moveTo(from.x, from.y);
+		ctx.lineTo(to.x, to.y);
+	};
+	if (camera.mode === "3d") {
+		const spacing = gridSpacing(camera.distance);
+		const lines = 12;
+		const cx = Math.round(camera.target.x / spacing) * spacing, cz = Math.round(camera.target.z / spacing) * spacing;
+		ctx.beginPath();
+		for (let k = -lines; k <= lines; k++) {
+			const steps = 8;
+			for (let s = 0; s < steps; s++) {
+				const a = -lines + 2 * lines * s / steps, b = -lines + 2 * lines * (s + 1) / steps;
+				segment({ x: cx + k * spacing, y: 0, z: cz + a * spacing }, { x: cx + k * spacing, y: 0, z: cz + b * spacing });
+				segment({ x: cx + a * spacing, y: 0, z: cz + k * spacing }, { x: cx + b * spacing, y: 0, z: cz + k * spacing });
+			}
+		}
+		ctx.strokeStyle = colors.grid;
+		ctx.lineWidth = 1;
+		ctx.stroke();
+	}
+	if (input.box) {
+		const { minX, maxX, minZ, maxZ } = input.box;
+		const y = camera.target.y;
+		const points = [{ x: minX, y, z: minZ }, { x: maxX, y, z: minZ }, { x: maxX, y, z: maxZ }, { x: minX, y, z: maxZ }];
+		ctx.beginPath();
+		points.forEach((point, i) => segment(point, points[(i + 1) % 4]));
+		ctx.setLineDash([6, 4]);
+		ctx.strokeStyle = colors.box;
+		ctx.lineWidth = 1.5;
+		ctx.stroke();
+		ctx.setLineDash([]);
+	}
+	ctx.font = "12px system-ui, sans-serif";
+	ctx.lineJoin = "round";
+	const label = (text: string, x: number, y: number) => {
+		const left = Math.max(2, Math.min(x + 7, viewport.width - ctx.measureText(text).width - 4));
+		const top = y < 18 ? y + 16 : y - 6;
+		ctx.lineWidth = 3;
+		ctx.strokeStyle = colors.halo;
+		ctx.strokeText(text, left, top);
+		ctx.fillStyle = colors.text;
+		ctx.fillText(text, left, top);
+	};
+	const inside = (point: { x: number; y: number }) => point.x >= -20 && point.y >= -20 && point.x <= viewport.width + 20 && point.y <= viewport.height + 20;
+	for (const mark of input.landmarks) {
+		const point = at(mark.position);
+		if (!point || !inside(point)) continue;
+		ctx.fillStyle = colors.text;
+		ctx.fillRect(point.x - 2, point.y - 2, 4, 4);
+		label(mark.name, point.x, point.y);
+	}
+	if (input.selected) {
+		const { position } = input.selected;
+		const point = at(position);
+		if (camera.mode === "3d") {
+			ctx.beginPath();
+			segment(position, { ...position, y: 0 });
+			ctx.strokeStyle = colors.marker;
+			ctx.lineWidth = 1;
+			ctx.stroke();
+		}
+		if (point && inside(point)) {
+			ctx.beginPath();
+			ctx.arc(point.x, point.y, 9, 0, 2 * Math.PI);
+			ctx.lineWidth = 4;
+			ctx.strokeStyle = colors.halo;
+			ctx.stroke();
+			ctx.lineWidth = 2;
+			ctx.strokeStyle = colors.marker;
+			ctx.stroke();
+			label(input.selected.label, point.x + 6, point.y - 4);
+		}
+	}
+}

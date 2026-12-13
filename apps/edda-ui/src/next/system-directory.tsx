@@ -4,10 +4,10 @@ import {
 	createContext, useContext, useEffect, useId, useRef, useState, type ReactNode,
 } from "react";
 import { sessionContext } from "./access";
-import { FeedHttpError, ReaderRefused, number, readJson } from "./feeds";
-import { ageLabels, type cellAt } from "./density-map";
+import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./feeds";
+import { ageLabels } from "./density-map";
 
-type DirectorySystem = {
+export type DirectorySystem = {
 	address: string;
 	name: string;
 	x: number | null;
@@ -33,7 +33,21 @@ type SystemRecord = {
 	provenance?: Provenance;
 };
 
-export type MapCell = NonNullable<ReturnType<typeof cellAt>> & { observed?: string; live?: boolean };
+export type MapCell = {
+	minX: number;
+	maxX: number;
+	minZ: number;
+	maxZ: number;
+	systems: Numeric | bigint;
+	populated: Numeric;
+	ages?: readonly Numeric[];
+	observed?: string;
+	live?: boolean;
+	/** Names the cell's source when it is neither the snapshot nor the live grid. */
+	source?: string;
+	/** Labels for `ages` when they are not the snapshot's eight buckets. */
+	ageLabels?: readonly string[];
+};
 const systemsPath = "/v1/galaxy/systems";
 const systemKeys = new Set(["id64", "systemAddress", "population"]);
 const DirectoryContext = createContext<{
@@ -86,11 +100,13 @@ export function useSystemSelection() {
 	const raw = new URLSearchParams(location.searchStr).get("system");
 	const address = validAddress(raw);
 	const { available, selection, remember } = useContext(DirectoryContext);
+	// The explorer keeps its own view and selects in place; elsewhere selection opens the galaxy page.
+	const to = location.pathname === "/explorer" ? "/explorer" : "/galaxy";
 	function select(row?: DirectorySystem) {
 		if (row) remember(row);
 		void router.navigate({
-			to: "/galaxy",
-			search: { ...(location.pathname === "/galaxy" ? location.search : {}), system: row?.address },
+			to,
+			search: { ...(location.pathname === to ? location.search : {}), system: row?.address },
 		});
 	}
 	const selected = selection?.row.address === address ? selection : undefined;
@@ -305,6 +321,8 @@ export function CellSystems({ cell, select, close }: {
 	cell: MapCell; select: (row: DirectorySystem) => void; close: () => void;
 }) {
 	const { minX, minZ, maxX, maxZ } = cell;
+	const source = cell.source ?? (cell.live ? "Live grid" : "Snapshot");
+	const labels = cell.ageLabels ?? ageLabels;
 	const path = `${systemsPath}?${new URLSearchParams({
 		x0: String(minX), z0: String(minZ), x1: String(maxX), z1: String(maxZ), limit: "50",
 	})}`;
@@ -316,11 +334,11 @@ export function CellSystems({ cell, select, close }: {
 			<button type="button" onClick={close} aria-label="Close cell results">×</button></div>
 		<dl className="system-facts">
 			<div><dt>Cell</dt><dd>X {number(minX)} to {number(maxX)} ly<small>Z {number(minZ)} to {number(maxZ)} ly</small></dd></div>
-			<div><dt>{cell.live ? "Live grid" : "Snapshot"}</dt><dd>{number(cell.systems.toString())} systems<small>{number(cell.populated)} populated · {age(cell.observed)}</small></dd></div>
+			<div><dt>{source}</dt><dd>{number(cell.systems.toString())} systems<small>{number(cell.populated)} populated · {age(cell.observed)}</small></dd></div>
 		</dl>
-		{cell.ages && <details><summary>{cell.live ? "Live observation ages" : "Snapshot observation ages"}</summary>
-			<dl className="system-sources">{cell.ages.map((count, index) => <div key={ageLabels[index]}>
-				<dt>{ageLabels[index]}</dt><dd>{number(count)}</dd>
+		{cell.ages && <details><summary>{cell.source ?? (cell.live ? "Live" : "Snapshot")} observation ages</summary>
+			<dl className="system-sources">{cell.ages.map((count, index) => <div key={labels[index] ?? index}>
+				<dt>{labels[index]}</dt><dd>{number(count)}</dd>
 			</div>)}</dl></details>}
 		{results.isPending && <p role="status">Loading systems…</p>}
 		{results.error && <p role="status">{failure(results.error)} <button type="button" onClick={() => void results.refetch()}>Retry</button></p>}

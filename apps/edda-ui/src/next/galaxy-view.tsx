@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { maxDensityCells, minDensityCellLy } from "../density-limits";
 import {
 	ageLabels, cellAt, colorScale, colorStorageKey, defaultColors, fullView, gridExtent, indexGrid, projectGrid, rampStops, readColors,
@@ -425,12 +426,14 @@ export function GalaxyDirectoryView(props: CoverageProps) {
 		{(address || invalid) && <SystemInspector address={address} summary={summary} record={record} close={() => select()} />}
 		{cell && <CellSystems cell={cell} select={select} close={() => setCell(undefined)} />}
 	</>;
-	return <GalaxyView {...props} marker={marker} inspectCell={available ? setCell : undefined}
+	const explore = <p className="caption explorer-link"><Link to="/explorer" search={address ? { system: address } : {}}>
+		Open the full-screen explorer{address ? " at the selected system" : ""}</Link> · 2D and 3D, systems not seen in months</p>;
+	return <GalaxyView {...props} marker={marker} inspectCell={available ? setCell : undefined} explore={explore}
 		sidebar={available && (address || invalid || cell) ? sidebar : undefined} />;
 }
 
-export function GalaxyView({ data, status, marker, inspectCell, sidebar }:
-	CoverageProps & DirectoryMap & { sidebar?: React.ReactNode }) {
+export function GalaxyView({ data, status, marker, inspectCell, sidebar, explore }:
+	CoverageProps & DirectoryMap & { sidebar?: ReactNode; explore?: ReactNode }) {
 	const [colors, setColors] = useState(() => {
 		try { return readColors(window.localStorage); }
 		catch { return defaultColors; }
@@ -441,6 +444,7 @@ export function GalaxyView({ data, status, marker, inspectCell, sidebar }:
 	}, [colors]);
 	return <section aria-labelledby="galaxy-heading">
 		<h1 id="galaxy-heading">Galaxy coverage</h1>
+		{explore}
 		<FeedStatus data={data} status={status} />
 		<div className={sidebar ? "galaxy-exploration" : undefined}>
 			<div className="snapshots">

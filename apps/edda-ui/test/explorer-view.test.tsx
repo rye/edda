@@ -1,0 +1,348 @@
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
+import { expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import type { CoverageFeed, DensityGrid } from "../src/next/feeds";
+import { dashboardRouter } from "../src/next/shell";
+import { buildPyramid, dayOf, fixtureMidnight, type Pyramid } from "./explorer-fixtures";
+
+const ageReference = "2026-12-13T00:00:00Z";
+// Snapshot buckets: <1 day, 1–7 days, 7–30 days, 30–90 days, 90 days–1 year, 1–3 years, 3+ years, unknown.
+const galaxyGrid: DensityGrid = {
+	width: 4, height: 4, cell_ly: 1000, origin_x: -2000, origin_z: -2000,
+	cells: [
+		[0, 0, 10, 1, [1, 1, 1, 1, 1, 2, 3, 0]],
+		[2, 3, 50, 5, [0, 0, 0, 0, 10, 20, 20, 0]],
+		[3, 1, 5, 0, [5, 0, 0, 0, 0, 0, 0, 0]],
+	],
+};
+
+function coverage(): CoverageFeed {
+	return {
+		status: "available", sampled_at_unix: Math.floor(Date.now() / 1000),
+		snapshots: {
+			store: { observed_at: "2026-12-13T00:00:00Z", complete: true, source: "Synthetic store", data: {
+				schema: 2, age_reference: ageReference, systems: 65, populated: 6, galaxy_grid: structuredClone(galaxyGrid),
+			} },
+		},
+	};
+}
+
+const today = dayOf(fixtureMidnight);
+const fixtureSystems = [
+	{ address: 1001n, x: 100, y: 10, z: 200, seenDay: today - 800, flags: 1 },
+	{ address: 1002n, x: 140, y: -5, z: 230, seenDay: today - 3, flags: 3 },
+	{ address: 1003n, x: 90, y: 0, z: 150, seenDay: 65_535, flags: 0 },
+	{ address: 1004n, x: 400, y: 20, z: 600, seenDay: today - 500, flags: 0 },
+];
+
+type Explorer = { status: "not_built" | "migration_required" } | { status: "available"; pyramid: Pyramid };
+type Fetched = { path: string; signal: AbortSignal };
+type TileTraffic = { inflight: number; max: number };
+
+async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number },
+	scenario: (fixture: {
+		get: <T extends Element>(selector: string) => T | null;
+		all: (selector: string) => Element[];
+		text: () => string;
+		waitFor: (condition: () => unknown) => Promise<void>;
+		key: (name: string, target?: Element) => Promise<void>;
+		click: (target: Element) => Promise<void>;
+		pointer: (target: Element, event: string, x: number, y: number) => Promise<void>;
+		setRange: (input: HTMLInputElement, value: string) => Promise<void>;
+		setSelect: (select: HTMLSelectElement, value: string) => Promise<void>;
+		search: () => Record<string, unknown>;
+		fetched: Fetched[];
+		tiles: TileTraffic;
+		router: ReturnType<typeof dashboardRouter>;
+		window: Window;
+	}) => Promise<void>) {
+	const window = new Window({ url: `http://fixture.test${path}` });
+	window.HTMLCanvasElement.prototype.getContext = () => null;
+	const fetched: Fetched[] = [];
+	const tiles: TileTraffic = { inflight: 0, max: 0 };
+	const directory = options.directory ?? ((url: URL) => url.searchParams.size ? Response.json([]) : Response.json({ error: "missing_query" }, { status: 400 }));
+	const globals = {
+		window, document: window.document, localStorage: window.localStorage,
+		IS_REACT_ACT_ENVIRONMENT: true, scrollTo: () => {},
+		fetch: async (input: string, init: RequestInit) => {
+			const url = new URL(input, "http://fixture.test");
+			fetched.push({ path: url.pathname + url.search, signal: init.signal! });
+			if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: true });
+			if (url.pathname === "/v1/dashboard/galaxy/coverage") return Response.json(coverage());
+			if (url.pathname === "/v1/dashboard/galaxy/explorer") {
+				const feed = options.explorer;
+				if (feed.status !== "available") return Response.json(feed);
+				return Response.json({
+					status: "available", generation: "7", format: 1, started_at: "2026-12-12T10:00:00.000000Z",
+					completed_at: "2026-12-12T11:00:00.000000Z", manifest: feed.pyramid.manifestJson,
+				});
+			}
+			const tile = url.pathname.match(/^\/v1\/dashboard\/galaxy\/explorer\/tiles\/7\/(\d+)\/(\d+)\/(\d+)$/);
+			if (tile && options.explorer.status === "available") {
+				const bytes = options.explorer.pyramid.bytes.get(`${tile[1]}/${tile[2]}/${tile[3]}`);
+				tiles.max = Math.max(tiles.max, ++tiles.inflight);
+				try {
+					if (options.tileDelayMs) await Bun.sleep(options.tileDelayMs);
+				} finally {
+					tiles.inflight--;
+				}
+				return bytes ? new Response(bytes.slice(0)) : new Response(null, { status: 404 });
+			}
+			if (url.pathname.startsWith("/v1/galaxy/")) return directory(url);
+			return new Response(null, { status: 404 });
+		},
+	};
+	const previous = Object.fromEntries(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, writable: true, configurable: true });
+	notifyManager.setScheduler(queueMicrotask);
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const router = dashboardRouter(createMemoryHistory({ initialEntries: [path] }));
+	const { createRoot } = await import("react-dom/client");
+	const mount = document.createElement("div");
+	document.body.append(mount);
+	const root = createRoot(mount);
+	const get = <T extends Element>(selector: string) => mount.querySelector<T>(selector);
+	const dispatch = (target: EventTarget, event: unknown) => act(async () => { target.dispatchEvent(event as Event); });
+	try {
+		await act(async () => root.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>));
+		await scenario({
+			get, router, window, fetched, tiles,
+			all: selector => [...mount.querySelectorAll(selector)],
+			text: () => mount.textContent ?? "",
+			search: () => router.state.location.search as Record<string, unknown>,
+			waitFor: async condition => {
+				for (let attempt = 0; attempt < 200 && !condition(); attempt++) await act(async () => { await Bun.sleep(10); });
+				expect(Boolean(condition())).toBe(true);
+			},
+			key: (key, target = get("canvas.explorer-map")!) =>
+				dispatch(target, new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })),
+			click: target => dispatch(target, new window.MouseEvent("click", { bubbles: true, cancelable: true })),
+			pointer: (target, name, x, y) => dispatch(target, new window.PointerEvent(name, {
+				bubbles: true, cancelable: true, pointerId: 1, clientX: x, clientY: y, pointerType: "mouse", button: 0,
+			})),
+			setRange: (input, value) => act(async () => {
+				Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+				input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
+				input.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+			}),
+			setSelect: (select, value) => act(async () => {
+				Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")!.set!.call(select, value);
+				select.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+			}),
+		});
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		notifyManager.setScheduler(callback => setTimeout(callback, 0));
+		for (const [key, descriptor] of Object.entries(previous)) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+		await window.happyDOM.close();
+	}
+}
+
+const notBuilt: Explorer = { status: "not_built" };
+const tileRequests = (fetched: Fetched[]) => fetched.filter(entry => entry.path.includes("/explorer/tiles/")).map(entry => entry.path);
+
+test("the explorer route fills the page below the header and draws the snapshot grid when tiles are not built", async () => {
+	await explorer("/explorer", { explorer: notBuilt }, async ({ get, all, text, waitFor, search, fetched }) => {
+		await waitFor(() => text().includes("Tiles not built."));
+		expect(get("main")!.className).toBe("explorer-main");
+		expect(get("canvas.explorer-map")!.getAttribute("role")).toBe("application");
+		expect(get('nav a[href="/explorer"]')!.getAttribute("aria-current")).toBe("page");
+		// One search box, in the explorer toolbar rather than the header.
+		await waitFor(() => all('[role="combobox"]').length === 1);
+		expect(get('.explorer-toolbar [role="combobox"]')).not.toBeNull();
+		expect(get(".explorer-notice")!.textContent).toContain("the store snapshot's 1,000 ly galaxy grid");
+		expect(get(".explorer-status")!.textContent).toContain("Snapshot grid");
+		// The view is written to the URL in canonical form.
+		await waitFor(() => search().m === "2d");
+		expect(search().t).toBe("0,0,25000");
+		expect(tileRequests(fetched)).toEqual([]);
+	});
+});
+
+test("loading a URL restores the view, camera keys rewrite it, and invalid values fall back", async () => {
+	await explorer("/explorer?m=3d&t=100,5,200&d=1500&yaw=30&pitch=40&age=12&layer=age", { explorer: notBuilt },
+		async ({ get, waitFor, key, search, router }) => {
+			await waitFor(() => get(".explorer-age output")?.textContent === "1 year");
+			expect(get('[aria-label="Projection"] button[aria-pressed="true"]')!.textContent).toBe("3D");
+			expect(get<HTMLSelectElement>(".explorer-toolbar select")!.value).toBe("age");
+			expect(get(".explorer-hover")!.textContent).toBe("3D · 1,500 ly from X 100 · Z 200");
+			expect(search()).toMatchObject({ m: "3d", t: "100,5,200", d: 1500, yaw: 30, pitch: 40, age: 12, layer: "age" });
+			await key("+");
+			await waitFor(() => search().d === 1200);
+			await key("e");
+			await waitFor(() => search().yaw === 45);
+			// Another entry in history applies its view.
+			await act(async () => { await router.navigate({ to: "/explorer", search: { ...search(), t: "-50,0,75", d: 400 } }); });
+			await waitFor(() => get(".explorer-hover")!.textContent === "3D · 400 ly from X -50 · Z 75");
+		});
+	await explorer("/explorer?m=4d&t=1,2&d=-5&age=7&layer=heat&system=abc", { explorer: notBuilt }, async ({ waitFor, search, get }) => {
+		await waitFor(() => search().m === "2d" && search().layer === undefined && search().system === undefined);
+		expect(search().t).toBe("0,0,25000");
+		// Seven months is not a snapshot step; the nearest older step is a year.
+		await waitFor(() => search().age === 12);
+		expect(get(".explorer-age output")!.textContent).toBe("1 year");
+	});
+});
+
+test("the projection toggle keeps the target and follows the 2 and 3 keys", async () => {
+	await explorer("/explorer?m=2d&t=10,0,20&d=800&yaw=0&pitch=45", { explorer: notBuilt }, async ({ get, all, click, key, waitFor, search }) => {
+		await waitFor(() => get(".explorer-map"));
+		const [flat, deep] = all('[aria-label="Projection"] button');
+		expect(flat.getAttribute("aria-pressed")).toBe("true");
+		await click(deep);
+		expect(deep.getAttribute("aria-pressed")).toBe("true");
+		await waitFor(() => search().m === "3d");
+		expect(search().t).toBe("10,0,20");
+		expect(search().d).toBe(800);
+		await key("2");
+		await waitFor(() => search().m === "2d");
+		expect(flat.getAttribute("aria-pressed")).toBe("true");
+		await key("3");
+		await waitFor(() => search().m === "3d");
+		// F toggles the filled viewport where the Fullscreen API is unavailable; Escape leaves it.
+		await key("f");
+		expect(get(".explorer")!.getAttribute("data-fullscreen")).toBe("filled");
+		await key("Escape");
+		expect(get(".explorer")!.getAttribute("data-fullscreen")).toBe("none");
+	});
+});
+
+test("clicking a snapshot cell lists its systems through the directory and a row opens the inspector", async () => {
+	const row = { address: "18446744073709551615", name: "Fixture Reach", x: 600, y: 4, z: 1400, observed_at: "2025-01-01T00:00:00Z" };
+	const directory = (url: URL) => {
+		if (url.pathname === "/v1/galaxy/systems") return url.searchParams.size ? Response.json([row]) : Response.json({ error: "missing_query" }, { status: 400 });
+		return new Response(`{"id64":${row.address},"name":"Fixture Reach","coords":{"x":600,"y":4,"z":1400}}`);
+	};
+	await explorer("/explorer?m=2d&t=500,0,1500&d=3000&yaw=0&pitch=45", { explorer: notBuilt, directory },
+		async ({ get, waitFor, pointer, click, search, fetched, key }) => {
+			await waitFor(() => get(".explorer-notice"));
+			const canvas = get("canvas.explorer-map")!;
+			// The viewport is 960 × 640 without layout; its center is the cell X 0–1,000, Z 1,000–2,000.
+			await pointer(canvas, "pointerdown", 480, 320);
+			await pointer(canvas, "pointerup", 480, 320);
+			await waitFor(() => get('[aria-label="Systems in cell"] .system-results button'));
+			expect(fetched.map(entry => entry.path)).toContain("/v1/galaxy/systems?x0=0&z0=1000&x1=1000&z1=2000&limit=50");
+			expect(get('[aria-label="Systems in cell"]')!.textContent).toContain("Snapshot50 systems");
+			await click(get('[aria-label="Systems in cell"] .system-results button')!);
+			await waitFor(() => search().system === row.address);
+			expect(get(".explorer")).not.toBeNull();
+			await waitFor(() => get('[aria-label="System inspector"] h2')?.textContent === "Fixture Reach");
+			expect(fetched.map(entry => entry.path)).toContain(`/v1/galaxy/system/${row.address}`);
+			// Choosing a row flies to the system.
+			await waitFor(() => search().t === "600,4,1400" && search().d === 60);
+			await key("Escape");
+			await waitFor(() => search().system === undefined);
+		});
+});
+
+test("tiles replace the fallback when a generation is built, and clicking a drawn system selects it", async () => {
+	const pyramid = buildPyramid(fixtureSystems);
+	await explorer("/explorer?m=2d&t=100,10,200&d=100&yaw=0&pitch=45", { explorer: { status: "available", pyramid } },
+		async ({ get, waitFor, pointer, search, fetched, text }) => {
+			await waitFor(() => tileRequests(fetched).includes("/v1/dashboard/galaxy/explorer/tiles/7/0/0/0"));
+			await waitFor(() => get(".explorer-status")!.textContent!.includes("Tiles · generation 7 · 4 systems"));
+			await waitFor(() => get(".explorer-status")!.textContent!.includes("1 tile · 4 points"));
+			expect(text()).not.toContain("Tiles not built");
+			const canvas = get("canvas.explorer-map")!;
+			await pointer(canvas, "pointerdown", 480, 320);
+			await pointer(canvas, "pointerup", 480, 320);
+			await waitFor(() => search().system === "1001");
+			await waitFor(() => fetched.some(entry => entry.path === "/v1/galaxy/system/1001"));
+			// A click on a drawn system keeps the view.
+			expect(search().t).toBe("100,10,200");
+		});
+});
+
+test("tiles are drawn by level of detail and stay within the request budget", async () => {
+	const spread = Array.from({ length: 40 }, (_, i) => ({
+		address: BigInt(5000 + i), x: (i % 8) * 4000 - 16000, y: 0, z: Math.floor(i / 8) * 4000, seenDay: today - 10 * i, flags: 0,
+	}));
+	const pyramid = buildPyramid(spread, { leafCap: 4 });
+	await explorer("/explorer?m=2d&t=0,0,8000&d=60000&yaw=0&pitch=45", { explorer: { status: "available", pyramid }, tileDelayMs: 20 },
+		async ({ get, waitFor, fetched, tiles }) => {
+			await waitFor(() => tileRequests(fetched).length > 1);
+			await waitFor(() => /\d+ tiles ·/.test(get(".explorer-status")!.textContent!) && !get(".explorer-status")!.textContent!.includes("loading tiles"));
+			const levels = tileRequests(fetched).map(path => Number(path.split("/").at(-3)));
+			expect(tileRequests(fetched)[0]).toBe("/v1/dashboard/galaxy/explorer/tiles/7/0/0/0");
+			// At 60,000 ly a level-2 cell (512 ly) is under 8 px, so nothing finer is requested.
+			expect(levels.includes(1) && levels.includes(2)).toBe(true);
+			expect(Math.max(...levels)).toBe(2);
+			expect(tiles.max).toBeLessThanOrEqual(4);
+			expect(new Set(tileRequests(fetched)).size).toBe(tileRequests(fetched).length);
+		});
+});
+
+test("the age threshold recolors without a request and lists matching snapshot cells", async () => {
+	const directory = (url: URL) => url.searchParams.size ? Response.json([]) : Response.json({ error: "missing_query" }, { status: 400 });
+	await explorer("/explorer?m=2d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt, directory },
+		async ({ get, all, waitFor, setRange, key, search, fetched, click, pointer }) => {
+			await waitFor(() => get(".explorer-notice"));
+			const slider = get<HTMLInputElement>(".explorer-age input")!;
+			expect(slider.max).toBe("4");
+			const before = fetched.length;
+			await setRange(slider, "3");
+			await waitFor(() => search().age === 12);
+			expect(slider.getAttribute("aria-valuetext")).toBe("1 year");
+			expect(get(".explorer-legend")!.textContent).toContain("Not seen in 1 year");
+			const panel = get(".explorer-stale")!;
+			expect(panel.querySelector("h2")!.textContent).toBe("Not seen in 1 year");
+			// Cells with systems older than a year: 40 in X 0–1,000 Z 1,000–2,000, then 5 at the origin cell.
+			const rows = all(".explorer-stale-list button").map(button => button.querySelector("strong")!.textContent);
+			expect(rows).toEqual(["40 of 50 systems", "5 of 10 systems"]);
+			expect(panel.querySelector('[role="status"]')!.textContent).toContain("45 of 65 systems in 2 cells");
+			await key("]");
+			await waitFor(() => search().age === 36);
+			expect(all(".explorer-stale-list button").map(button => button.querySelector("strong")!.textContent)).toEqual(["20 of 50 systems", "3 of 10 systems"]);
+			await key("[");
+				await key("[");
+				await waitFor(() => search().age === 3);
+			// Changing the threshold reads nothing from the network.
+			expect(fetched.slice(before).map(entry => entry.path).filter(path => path.includes("/explorer") || path.startsWith("/v1/galaxy/"))).toEqual([]);
+			// A drawn box restricts the region to the origin cell, X and Z −2,000 to −1,000.
+			await click(get(".explorer-region button")!);
+			const canvas = get("canvas.explorer-map")!;
+			await waitFor(() => canvas.hasAttribute("data-drawing"));
+			const scale = 640 / 2 / Math.tan(25 * Math.PI / 180) / 9000;
+			await pointer(canvas, "pointerdown", 480 - 1900 * scale, 320 + 1900 * scale);
+			await pointer(canvas, "pointermove", 480 - 100 * scale, 320 + 100 * scale);
+			await pointer(canvas, "pointerup", 480 - 100 * scale, 320 + 100 * scale);
+			await waitFor(() => get<HTMLInputElement>('.explorer-region input[type="radio"]:checked')?.parentElement?.textContent?.includes("Drawn box"));
+			expect(canvas.hasAttribute("data-drawing")).toBe(false);
+			await waitFor(() => all(".explorer-stale-list button").length === 1);
+			// Three months counts the 90 days–1 year, 1–3 years and 3+ years buckets.
+			expect(all(".explorer-stale-list button")[0].querySelector("strong")!.textContent).toBe("6 of 10 systems");
+		});
+});
+
+test("the tile staleness search lists the nearest stale systems and a row flies to its system", async () => {
+	const pyramid = buildPyramid(fixtureSystems);
+	await explorer("/explorer?m=2d&t=100,10,200&d=2000&yaw=0&pitch=45&age=12", { explorer: { status: "available", pyramid } },
+		async ({ get, all, waitFor, click, search, fetched }) => {
+			await waitFor(() => get(".explorer-status")!.textContent!.includes("Tiles · generation 7"));
+			await waitFor(() => get(".explorer-age output")?.textContent === "12 months");
+			expect(get<HTMLInputElement>(".explorer-age input")!.max).toBe("11");
+			const find = all(".explorer-stale button").find(button => button.textContent === "Find systems")!;
+			await click(find);
+			await waitFor(() => all(".explorer-stale-list button").length > 0);
+			// 1001 is 800 days old and 1004 is 500 days old; 1002 is recent and 1003 has no known age.
+			expect(all(".explorer-stale-list strong").map(node => node.textContent)).toEqual(["System 1001", "System 1004"]);
+			await click(all(".explorer-stale-list button")[1]);
+			await waitFor(() => search().system === "1004");
+			await waitFor(() => search().t === "400,20,600" && search().d === 60);
+			expect(fetched.some(entry => entry.path === "/v1/galaxy/system/1004")).toBe(true);
+		});
+});
+
+test("an absent or unmigrated tile store keeps the snapshot fallback and says why", async () => {
+	await explorer("/explorer", { explorer: { status: "migration_required" } }, async ({ get, waitFor, fetched }) => {
+		await waitFor(() => get(".explorer-notice")?.textContent?.startsWith("Explorer tile tables are not installed."));
+		expect(tileRequests(fetched)).toEqual([]);
+		expect(get(".explorer-legend")!.textContent).toContain("Systems");
+	});
+});

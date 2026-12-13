@@ -375,6 +375,7 @@ function clearClipValidity(form: HTMLFormElement | null) {
 function SnapshotCard({ kind, snapshot, colors, setColors, marker, inspectCell }: { kind: "import" | "store"; snapshot?: Snapshot } & ColorProps & DirectoryMap) {
 	const data = [1, 2].includes(Number(snapshot?.data?.schema)) ? snapshot?.data : undefined;
 	const gap = snapshot?.resumed_gap_ordinals;
+	const chain = data?.spansh_coverage?.chain;
 	return <section className="panel" data-snapshot={kind}>
 		<h2>{kind === "store" ? "Store snapshot" : "Import snapshot"}</h2>
 		<p className="caption" title={snapshot?.source}>{snapshot ? [
@@ -388,6 +389,19 @@ function SnapshotCard({ kind, snapshot, colors, setColors, marker, inspectCell }
 		<p className="caption">{snapshot && !data ? "Unsupported snapshot schema" :
 			[gap != null && BigInt(gap) > 0n ? `${number(gap)} earlier ordinals omitted` : "",
 				data?.truncated ? "Truncated snapshot" : ""].filter(Boolean).join(" · ") || " "}</p>
+		{chain && <section>
+			<h3>Spansh coverage</h3>
+			<Metrics values={[
+				["Baseline", chain.baseline_status],
+				["Anchor artifact", chain.anchor?.artifact ?? "—"],
+				["Continuous since", chain.continuous_since ?? "—"],
+				["Covered until", chain.covered_until ?? "—"],
+			]} />
+			{chain.gaps.length > 0 && <details>
+				<summary>Gaps ({chain.gaps.length})</summary>
+				<ul>{chain.gaps.map(({ from, until }) => <li key={from}>{from} to {until}</li>)}</ul>
+			</details>}
+		</section>}
 		<Density live={kind === "store"} data={data} colors={colors} setColors={setColors} marker={marker}
 			inspectCell={inspectCell && (cell => inspectCell({ ...cell, observed: cell.observed ?? snapshot?.observed_at }))} />
 	</section>;

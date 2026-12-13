@@ -19,6 +19,7 @@ pub struct Chunks {
 	input_bytes: u64,
 	pending: Vec<Value>,
 	bytes: usize,
+	month_window: Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>,
 }
 
 impl Chunks {
@@ -28,6 +29,15 @@ impl Chunks {
 			input_bytes: 0,
 			pending: Vec::new(),
 			bytes: 2,
+			month_window: None,
+		}
+	}
+	pub fn measure_month(&mut self, nominal: chrono::DateTime<chrono::Utc>) {
+		self.month_window =
+			crate::spansh_chain::window_start("month", nominal).map(|start| (start, nominal));
+		if self.progress.ordinal == 0 {
+			self.progress.month_observations =
+				Some(crate::spansh_chain::MonthObservations::default());
 		}
 	}
 	pub fn accept(
@@ -50,10 +60,15 @@ impl Chunks {
 			self.flush(emit)?;
 		}
 		self.progress.observation_scan_start.get_or_insert(n);
-		self.progress.observed_data_cutoff = self
-			.progress
-			.observed_data_cutoff
-			.max(crate::spansh_chain::newest_observation(&value));
+		let newest = crate::spansh_chain::newest_observation(&value);
+		self.progress.observed_data_cutoff = self.progress.observed_data_cutoff.max(newest);
+		if let Some((month, observed)) = self.progress.month_observations.as_mut().zip(newest)
+			&& self
+				.month_window
+				.is_some_and(|(start, end)| (start..=end).contains(&observed))
+		{
+			month.start = Some(month.start.map_or(observed, |start| start.min(observed)));
+		}
 		match decision {
 			Decision::Selected => {
 				self.pending.push(value);
@@ -109,6 +124,36 @@ pub(super) fn serialized_size(value: &Value) -> Result<usize> {
 mod tests {
 	use super::*;
 	use serde_json::json;
+
+	#[test]
+	fn measured_month_start_survives_a_checkpoint() -> Result<()> {
+		let nominal = "2026-12-11T22:00:00Z".parse()?;
+		let oldest = "2026-11-18T01:00:00Z";
+		let mut first = Chunks::new(Progress::default());
+		first.measure_month(nominal);
+		first.accept(
+			1,
+			Decision::Outside,
+			json!({"date":oldest}),
+			10,
+			&mut |_| Ok(()),
+		)?;
+		let progress = serde_json::from_value(serde_json::to_value(first.progress)?)?;
+
+		let mut resumed = Chunks::new(progress);
+		resumed.measure_month(nominal);
+		for (n, date) in [(2, "2025-01-01T00:00:00Z"), (3, "2026-12-11T21:59:00Z")] {
+			resumed.accept(n, Decision::Outside, json!({"date":date}), 10, &mut |_| {
+				Ok(())
+			})?;
+		}
+		assert_eq!(
+			resumed.progress.month_observations.unwrap().start,
+			Some(oldest.parse()?)
+		);
+		assert_eq!(resumed.progress.observation_scan_start, Some(1));
+		Ok(())
+	}
 
 	#[test]
 	fn deterministic_boundaries_and_outside_flush() -> Result<()> {

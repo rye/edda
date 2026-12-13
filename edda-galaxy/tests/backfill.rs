@@ -128,6 +128,9 @@ async fn chunk_reads_use_the_baseline_indexes() -> Result<()> {
 	let plan = plan.join("\n");
 	assert!(plan.contains("baseline_chunk_pkey"), "{plan}");
 	assert!(plan.contains("galaxy_baseline_system_chunk"), "{plan}");
+	// The hash must be the index condition, not a filter over a full index scan.
+	assert!(plan.contains("Index Cond: (hash ="), "{plan}");
+	assert!(plan.contains("Index Cond: (chunk ="), "{plan}");
 	assert!(!plan.contains("Seq Scan on baseline_"), "{plan}");
 	pg.stop().await
 }

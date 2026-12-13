@@ -71,10 +71,16 @@ the other half. Compressing each system by itself with a shared dictionary
 takes **less** space than batching 64 systems without one, so batching no longer
 has to be the price of compression.
 
-Heap-only updates are rare because every `entity` index is an expression over
-the one `data` column. PostgreSQL sees any change to `data` as a change to an
-indexed column and writes a new entry in every matching index. A single
-changed field on a system updates five indexes.
+Heap-only updates are rare because every `entity` index other than the primary
+key is an expression over the one `data` column. PostgreSQL sees any change to
+`data` as a change to an indexed column and writes a new entry in every index
+that covers the row. A single changed field on a system updates five indexes,
+even when no indexed value changed. Typed search columns, kept apart from the
+payload that changes often, remove that cost.
+
+Of these indexes only `galaxy_system_xy` is redundant. `galaxy_station_address`
+can show no scans on a store that nobody has searched yet, but regional searches
+and batch reads use it for every station lookup.
 
 ### What an EDDN message would rewrite
 

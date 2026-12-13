@@ -92,7 +92,7 @@ export class ReaderRefused extends Error {
 	}
 }
 
-export async function readJson<T>(path: string, signal: AbortSignal, token?: string): Promise<T> {
+export async function readJson<T>(path: string, signal: AbortSignal, token?: string, stringKeys?: ReadonlySet<string>): Promise<T> {
 	const response = await fetch(path, {
 		signal,
 		credentials: "omit",
@@ -102,10 +102,23 @@ export async function readJson<T>(path: string, signal: AbortSignal, token?: str
 	});
 	if (response.status === 401 || response.status === 403) throw new ReaderRefused();
 	if (!response.ok) throw new Error("Feed unavailable.");
-	return parseExact<T>(await response.text());
+	return parseExact<T>(await response.text(), stringKeys);
 }
 
-export function parseExact<T>(text: string): T {
+export function parseExact<T>(text: string, stringKeys?: ReadonlySet<string>): T {
+	// Commander identifiers need the legacy parser's behavior even on engines
+	// that do not expose the original primitive to a JSON reviver.
+	if (stringKeys) {
+		const tokens = /("(?:[^"\\]|\\.)*")(?:(\s*:\s*)(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?))?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+		return JSON.parse(text.replace(tokens, (token, key, colon, keyedNumber, bareNumber) => {
+			const number = keyedNumber ?? bareNumber;
+			if (number && /^-?\d+$/.test(number)
+				&& ((key && stringKeys.has(JSON.parse(key))) || !Number.isSafeInteger(Number(number)))) {
+				return (key ? key + colon : "") + JSON.stringify(number);
+			}
+			return token;
+		}));
+	}
 	return JSON.parse(text, (_key: string, value: unknown, context?: { source?: string }) =>
 		typeof value === "number" && context?.source !== undefined
 			&& /^-?\d+$/.test(context.source) && !Number.isSafeInteger(value) ? context.source : value);

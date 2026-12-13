@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { sessionContext } from "./access";
 import { reconnect, readStream } from "./stream";
 import { useVoice, VoiceControls } from "./voice";
@@ -23,6 +23,9 @@ type Message =
 	| { type: "lagged"; dropped: number };
 type Row = { envelope: Envelope; arrived: Date; key: number; search: string; bytes: number };
 
+type JournalListener = (message: Message) => void;
+export const journalContext = createContext<(listener: JournalListener) => () => void>(() => () => {});
+
 const empty = { rows: [] as Row[], total: 0, gaps: 0, evicted: 0, bytes: 0, last: null as Date | null };
 const eventsContext = createContext<{
 	buffer: typeof empty;
@@ -39,6 +42,11 @@ export function EventsSession({ children }: { children: ReactNode }) {
 	const [status, setStatus] = useState("Connecting");
 	const [reconnected, setReconnected] = useState(false);
 	const [lagged, setLagged] = useState(false);
+	const listeners = useRef(new Set<JournalListener>());
+	const subscribe = useCallback((listener: JournalListener) => {
+		listeners.current.add(listener);
+		return () => { listeners.current.delete(listener); };
+	}, []);
 	const voice = useVoice({ token, revision, onRefused });
 
 	useEffect(() => {
@@ -56,6 +64,7 @@ export function EventsSession({ children }: { children: ReactNode }) {
 				setStatus(`Connected · live watermark ${message.latest_sequence}`);
 				return;
 			}
+			for (const listener of listeners.current) listener(message);
 			if (message.type === "lagged") {
 				setLagged(true);
 				setBuffer(previous => ({ ...previous, gaps: previous.gaps + (Number(message.dropped) || 0) }));
@@ -88,9 +97,9 @@ export function EventsSession({ children }: { children: ReactNode }) {
 		return () => controller.abort();
 	}, [token, revision, onRefused]);
 
-	return <eventsContext.Provider value={{
+	return <journalContext.Provider value={subscribe}><eventsContext.Provider value={{
 		buffer, status, reconnected, lagged, voice, clear: () => setBuffer(previous => ({ ...previous, rows: [], bytes: 0 })),
-	}}>{children}</eventsContext.Provider>;
+	}}>{children}</eventsContext.Provider></journalContext.Provider>;
 }
 
 function summary({ payload, source }: Envelope) {

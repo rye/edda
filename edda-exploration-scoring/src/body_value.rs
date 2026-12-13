@@ -53,6 +53,10 @@ pub enum MappingBonus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "Multiple formula assumptions can apply to the same estimate"
+)]
 pub struct EstimateAssumptions {
 	pub full_terraform_bonus: bool,
 	pub first_discovery_bonus: bool,

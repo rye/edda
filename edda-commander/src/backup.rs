@@ -50,8 +50,8 @@ const MIGRATIONS: [(i32, &str); 9] = [
 		include_str!("../../migrations/0035_commander_expanded_parser.sql"),
 	),
 	(
-		53,
-		include_str!("../../migrations/0053_commander_material_neutral_parser.sql"),
+		55,
+		include_str!("../../migrations/0055_commander_material_neutral_parser.sql"),
 	),
 ];
 fn valid_migrations(migrations: &[BackupMigration]) -> bool {

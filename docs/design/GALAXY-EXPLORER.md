@@ -1,0 +1,756 @@
+# Galaxy explorer
+
+Status: proposed design. Nothing here is installed, built or running until its
+slice merges and an operator runs the build it needs. Statements about current
+behavior cite the code or document that establishes them. Sizes and durations
+are estimates unless a measurement is named.
+
+The explorer is a full-screen view in the Bun dashboard (`apps/edda-ui`) for
+moving through the retained galaxy store: from the whole galaxy down to single
+systems, in 2D or 3D, with a search for systems that have not been observed in
+a chosen number of months.
+
+## Summary
+
+- **Storage:** a sparse, adaptive quadtree of binary tiles on the X/Z plane,
+  stored as gzip `bytea` rows in PostgreSQL. Interior tiles hold a 64 × 64 grid
+  of aggregate cells with a height summary and an age histogram. Leaf tiles hold
+  individual systems with exact coordinates and a last-seen day.
+- **Build:** a bounded, resumable batch command walks the entity heap in block
+  order, partitions compact records on local scratch, and writes one tile
+  generation. Readers switch generations atomically.
+- **Serving:** the Bun server reads one tile row by primary key and passes the
+  gzip bytes through with immutable cache headers.
+- **Rendering:** the browser picks tiles by projected cell size under fixed
+  tile and point budgets and splats points on the CPU into one canvas. The same
+  tiles serve the 2D and 3D cameras.
+- **Staleness:** "seen" is the newest observation time on the live system
+  entity. Aggregate histograms drive the heat layer and prune the search.
+  Leaf days give exact results. The tiles are the staleness index; no index on
+  the entity table is added.
+
+## Current page and its limits
+
+`/galaxy` renders the coverage snapshot's sparse 256 × 256 X/Z grid (371 ly
+cells, eight age buckets) and, after zooming, a live grid from
+`/v1/dashboard/galaxy/density` ([feed](../../apps/edda-ui/src/density.ts),
+[query](../../apps/edda-ui/src/density.sql)). A cell lists up to 50 systems
+through `GET /v1/galaxy/systems` ([reader](../../edda-galaxy/src/directory.rs)).
+The [coverage section](../GALAXY-SYNC.md#postgresql-import-progress-and-coverage)
+documents the snapshot.
+
+What limits it:
+
+- Individual systems come from `edda_galaxy.entity`, one JSONB row per entity.
+  A box read through `galaxy_system_xz` costs one random heap read per system,
+  which is why the directory stops at 50 rows under its 750 ms timeout. A view
+  needs thousands of points.
+- The grids have no height. The snapshot keeps a separate galaxy-wide Y
+  histogram, so nothing can be drawn in 3D.
+- Age buckets are fixed at 7, 30 and 90 days, 1 year and 3 years, and exist
+  only per cell. There is no list of stale systems and no search by distance.
+- The live density feed aggregates entity rows per request. It is bounded to
+  16,384 ly and one query at a time, and it reports `busy` under load.
+
+## What the store holds
+
+These facts come from the code, not from the source dumps.
+
+| Fact | Where | Notes |
+| --- | --- | --- |
+| Name, coordinates | `entity.data` on live `system` rows | Written by Spansh and EDDN patches ([`spansh_patches`, `eddn_patches`](../../edda-galaxy/src/lib.rs)). |
+| Body count, main star class | `entity.data` | Spansh and FSS events. |
+| Population, allegiance, economy, government, security, factions | `entity.data` | **EDDN only.** The Spansh patch projects name, body count, main star class and coordinates. Spansh population stays in retained chunks. |
+| Field observation times | `entity.provenance` | `v` is a list of `[time, hash, source]` stamps; `x` maps exceptional fields to a stamp. |
+| Stations | separate `station` entity rows | Linked by `data->'position'->>'systemAddress'` (index from migration 0038). The station's `data` holds its market, so reading the link detoasts the whole row. |
+| Body signals, body values | `body_signal`, `body_value` | Sparse tables with `x`, `y`, `z` and an X/Z GiST index. |
+| Name prefix, X/Z box | `galaxy_system_prefix`, `galaxy_system_xz` | Migration 0050, partial indexes on live systems. |
+
+Two consequences shape the design. Filters on population or economy can only
+be as complete as EDDN capture until a later slice projects the retained
+Spansh values. A per-system station flag cannot be read cheaply in a heap
+walk, so it also belongs to a later summary table.
+
+## Level of detail
+
+### Options weighed
+
+| Option | Verdict | Reason |
+| --- | --- | --- |
+| Aggregate per view frustum in PostgreSQL | Rejected | Every pan would aggregate entity rows through the GiST index. The density feed already shows the limit: one query at a time, 16,384 ly, `busy` responses. Individual systems still cost one random read each. |
+| Narrow relational system table, spatially ordered | Rejected for now | About 100 B per row with a name, so about 15 GB of heap at 150M systems plus two indexes. PostgreSQL has no index-organized tables, so forward inserts break the physical order that makes range reads sequential. A covering index restores it at roughly double the space. |
+| Static tile files written by a batch job | Rejected | The dashboard server and PostgreSQL can run on different machines. The database connection is the only channel both are sure to share. Files would need a second distribution path and a second retention policy. |
+| Tile rows in PostgreSQL, built by a batch job | **Recommended** | A tile is one primary-key read plus its out-of-line payload, so a view costs a bounded number of random reads. The store already keeps gzip `bytea` batches (`baseline_chunk`). Tiles are compact: about 16 B per system after gzip. |
+| Octree instead of quadtree | Rejected | The known galaxy is a disc about 90,000 ly across and a few thousand thick. A quadtree on X/Z with height kept inside each tile matches the existing X/Z grid, index and box reads. It makes the 2D map an ordinary tile pyramid. The cost is that a leaf column includes systems far above and below the view. |
+
+### Tile pyramid
+
+The root square covers X from −65,536 to +65,536 ly and Z from −32,768 to
++98,304 ly (edge 131,072 ly). Tile `(level, x, z)` has edge
+`131072 / 2^level` ly and covers
+`X ∈ [−65536 + x·edge, −65536 + (x+1)·edge)`, and the same for Z from −32,768.
+Child `i = dz·2 + dx` of a tile is `(level+1, 2x+dx, 2z+dz)`. Systems outside
+the root square or without numeric coordinates are counted in the manifest and
+not placed.
+
+| Level | Tile edge (ly) | Cell (ly) |
+| --- | --- | --- |
+| 0 | 131,072 | 2,048 |
+| 5 | 4,096 | 64 |
+| 8 | 512 | 8 |
+| 11 | 64 | 1 |
+| 13 (maximum) | 16 | 0.25 |
+
+A node with at most `leaf_cap` (4,096) systems, or at the maximum level, is a
+**leaf** and stores its systems. Any other node is an **aggregate** and has up
+to four children. Sparse regions therefore show true systems early: a rim tile
+thousands of light years wide with a few hundred systems is a leaf. A leaf at
+the maximum level keeps at most 262,144 systems, lowest addresses first, and
+sets the `truncated` flag beyond that.
+
+Every tile's cells are the sums of its children's cells, pairwise. A parent
+can stand in for a child that has not loaded, and totals agree across levels.
+
+```mermaid
+flowchart TD
+	R["Level 0 aggregate<br/>64 × 64 cells of 2,048 ly"] --> A1["Level 1 aggregate"]
+	R --> L1["Level 1 leaf<br/>rim, ≤ 4,096 systems"]
+	A1 --> A2["… aggregates …"]
+	A2 --> L2["Level 9 leaf<br/>256 ly column near Sol"]
+	A2 --> L3["Level 12 leaf<br/>32 ly column in a dense region"]
+```
+
+### Tile format 1
+
+A payload is one gzip member. The uncompressed bytes are little-endian.
+
+The encoder in Rust and the decoder in TypeScript must agree on every byte of
+the uncompressed payload. Golden files compare uncompressed bytes; the gzip
+member carries no file name and a zero modification time, but its compressed
+bytes are not part of the contract.
+
+Header, 32 bytes:
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | 4 bytes | Magic `EGT1` |
+| 4 | u8 | Kind: 1 aggregate, 2 leaf |
+| 5 | u8 | Level |
+| 6 | u8 | Flags: bit 0 `truncated` |
+| 7 | u8 | Child mask, bit `dz·2 + dx`; 0 for a leaf |
+| 8 | u32 | Tile x |
+| 12 | u32 | Tile z |
+| 16 | u64 | Systems in the tile |
+| 24 | u32 | Record count `n` |
+| 28 | u8 | Age buckets per cell `B`: 13 for an aggregate, 0 for a leaf |
+| 29 | 3 bytes | Zero |
+
+The header's level, x and z equal the row's key, and its kind and system
+count equal the row's `kind` and `systems`. Unused flag bits, the three
+trailing header bytes and any padding are zero; a reader rejects a tile that
+sets them.
+
+Leaf body, `23·n` bytes, records sorted by strictly ascending address
+(addresses are unique within a leaf):
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 32 | u64 × n | System address |
+| 32 + 8n | f32 × 3n | `x, y, z` per record, in light years |
+| 32 + 20n | u16 × n | Seen day: whole days from 2014-01-01T00:00:00Z; 65,535 is unknown |
+| 32 + 22n | u8 × n | Flags: bit 0 population known, bit 1 population ≥ 1 |
+
+A leaf holds `1 ≤ n ≤ 262,144` records; only an empty root may hold none. Its
+child mask and `B` are 0. Without the `truncated` flag the header's system
+count equals `n`; with it the count is greater than `n`. The seen day is
+`floor((seen_at − epoch) / 86,400 s)`. A time before the epoch is day 0. An
+unknown time is 65,535: no stamp, the missing-clock sentinel, or a time later
+than the read time of the scan batch, exactly as for bucket 12 below. Flag
+bits 2–7 are zero.
+
+Coordinates are multiples of 1/32 ly in the sources, which `f32` represents
+exactly at galaxy scale. Addresses stay unsigned 64-bit values; the browser
+reads them as `BigUint64Array` and formats decimal strings.
+
+Aggregate body, records are nonempty cells sorted by ascending cell index.
+`a = 32 + 2n` rounded up to a multiple of 4.
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 32 | u16 × n | Cell index `cz·64 + cx` |
+| a | f32 × n | Mean Y of the cell's systems |
+| a + 4n | f32 × n | Population standard deviation of Y |
+| a + 8n | u32 × n | Systems |
+| a + 12n | u32 × n | Systems with population ≥ 1 |
+| a + 16n | u32 × B·n | Age counts, bucket-major: bucket `b` of record `i` is at index `b·n + i` |
+
+An aggregate holds `1 ≤ n ≤ 4,096` records and never sits at the maximum
+level. Child mask bit `i` is set exactly when quadrant `i` (cells with
+`cx ≥ 32` for odd `i`, `cz ≥ 32` for `i ≥ 2`) holds a system, and that child
+row exists. Every record has at least one system, populated systems do not
+exceed systems, the thirteen age counts sum to the systems, and the records'
+systems sum to the header's count. Mean and deviation are computed in `f64`
+and rounded to the nearest `f32`.
+
+Column-major arrays let gzip remove the zero high bytes of small counts and
+let the browser view each column as a typed array without copying.
+
+### Age buckets
+
+The build fixes `midnight`, the UTC midnight at or before the scan start, and
+eleven edges `midnight − m` calendar months for
+`m = 1, 2, 3, 4, 6, 9, 12, 18, 24, 36, 60`. The manifest lists the edges as
+instants, so clients never recompute them.
+
+| Bucket | Seen |
+| --- | --- |
+| 0 | At or after edge 1 (within about a month) |
+| 1–10 | Before edge `k`, at or after edge `k+1` |
+| 11 | Before the 60-month edge |
+| 12 | Unknown: no stamp, the missing-clock sentinel, or a time later than the batch's read time |
+
+"Not seen in N months" sums the buckets older than the N-month edge.
+The coverage snapshot uses the same newest stamp but measures 24-hour
+multiples back from the read time, so its counts differ from the tiles' at
+the edges. Edges fall
+on UTC midnights, so the leaf's day number classifies a system into the same
+bucket as its aggregate cell. Unknown ages match no threshold, as on the
+current page.
+
+### Selection and budgets
+
+The client walks the quadtree from the root on every camera change:
+
+1. Skip a tile whose column (its X/Z square and the manifest's Y range) is
+   outside the view.
+2. Compute the tile's projected cell size in pixels from the camera and the
+   nearest point of the column.
+3. An aggregate whose cell is larger than 8 px is refined: its loaded
+   children replace their quadrants, and missing children are requested.
+   Otherwise the tile is drawn as is. A leaf is always drawn as points.
+4. Tiles are visited nearest first. Refinement stops at the first step that
+   would draw more than 96 tiles or queue more than 400,000 points, where a
+   point is a leaf record or an aggregate cell. The frame then uses the
+   coarser tiles already chosen.
+
+Both limits are constants in the client, independent of store size. A leaf
+contributes at most `leaf_cap` points, or 262,144 at the maximum level, and an
+aggregate at most 4,096 cells. The root is always drawn once loaded, and no
+other step may cross a budget, so a frame holds at most 96 tiles and 400,000
+points. Each aggregate cell is drawn as at most six samples, so the renderer
+projects at most 2.4 million samples per frame. Requests are limited to
+four at a time and are aborted when their tile leaves the selection. Decoded
+tiles sit in a 256-entry LRU.
+
+### Camera, projection and height
+
+Coordinates are the store's: X right, Y galactic north, Z toward the core,
+in light years. The camera is an orbit camera with a target point, a distance,
+a yaw and a pitch.
+
+- **2D** is an orthographic top-down view (pitch 90°), +Z up, matching the
+  current map. Scale is pixels per light year.
+- **3D** is a perspective view with a 50° vertical field of view. Pitch is
+  limited to 5°–89.9° either side of the plane so the camera never passes
+  through the target.
+- Toggling keeps the target and matches scale at the target distance, so the
+  point under the screen center does not move.
+
+A leaf draws each system at its own Y. An aggregate cell is drawn as a short
+column of samples around its mean Y, spread by its standard deviation, using
+a fixed pseudo-random sequence per cell so the image is stable between frames.
+The number of samples grows with the logarithm of the count, and each sample
+carries an equal share of the cell's weight. A selected system gets a stalk to
+the Y = 0 plane, and the plane shows a faint grid, as depth cues.
+
+### Renderer
+
+The first renderer splats on the CPU: project each point, add its weight to a
+`Float32Array` accumulation buffer, then tone-map the buffer through a color
+lookup table into the canvas `ImageData`. A second canvas on top draws labels,
+the grid, selection and stalks with ordinary 2D calls.
+
+A throwaway benchmark of this loop in Bun's JavaScript engine drew 300,000
+points into 1920 × 1080 in 3.7 ms per frame and 1,000,000 points in 5.4 ms on
+a laptop. The 400,000-point budget therefore leaves room on slower devices.
+The loop is a pure function of points and camera, so tests can assert pixels
+without a GPU or a browser.
+
+Raw WebGL2 point sprites are the intended second backend behind the same
+interface when budgets need to grow. No library is needed for one shader
+pair. WebGPU adds nothing at these counts. WebGL2 is deferred because it
+cannot be verified in the headless test suite.
+
+### Tile updates
+
+Tiles are a **snapshot generation**, like the coverage snapshot. The manifest
+states when the scan started and completed, and the explorer shows it.
+
+- A build writes a new generation beside the current one and publishes it in
+  one short transaction. Readers name the generation in every tile URL, so a
+  view never mixes two. The build then deletes generations older than the
+  previous one in batches.
+- Positions do not change, so a stale generation is wrong only about systems
+  added or observed since its scan. It errs toward reporting a system as
+  stale.
+- A later slice adds an overlay of systems written since the scan (see
+  [Delta overlay](#delta-overlay)). Until then a bulk import or backfill is
+  followed by a rebuild.
+- Without any generation, the explorer falls back to the coverage snapshot's
+  galaxy grid as a single flat aggregate layer and says so.
+
+## Interaction model
+
+- **Route and chrome.** `/explorer` is a React route in the existing shell. The
+  canvas fills the viewport below a one-line toolbar; panels float over it.
+  **Full screen** uses the Fullscreen API on the explorer element and falls
+  back to the filled viewport where the API is unavailable. `/galaxy` links to
+  the explorer at the same center.
+- **2D/3D toggle.** A toolbar button and the `2` and `3` keys.
+- **Pointer.** Drag pans in 2D and orbits in 3D. Shift-drag or secondary-button
+  drag pans in 3D. The wheel zooms about the cursor. Click selects the nearest
+  drawn system within 10 px; clicking an aggregate cell flies to it.
+- **Touch.** One finger pans (2D) or orbits (3D). Pinch zooms. Two-finger drag
+  pans in 3D, and a two-finger twist yaws.
+- **Keyboard**, with the canvas focused: arrows pan, `+`/`−` zoom, `Q`/`E` yaw,
+  `R`/`V` pitch, `0` resets, `F` toggles full screen, `/` focuses search, `[`
+  and `]` step the age threshold, `Escape` closes the inspector.
+- **Fly-to.** The search box uses the existing prefix search
+  (`GET /v1/galaxy/systems?q=`). Choosing a result animates the target to the
+  system at a 60 ly distance and selects it. Landmark shortcuts cover Sol,
+  Sagittarius A* and Colonia. Animation eases over 600 ms and is skipped under
+  `prefers-reduced-motion`.
+- **Selection and inspector.** The selected system shows a ring, a name label
+  and the existing inspector panel (`/v1/galaxy/system/{address}`). Hover shows
+  coordinates, last-seen day and age. Leaf tiles carry no names, so hover names
+  come from the inspector read for the selected system only.
+- **URL state.** The route keeps the view in search parameters and replaces
+  history while the camera moves, then pushes an entry when it settles.
+
+| Parameter | Meaning | Example |
+| --- | --- | --- |
+| `m` | Mode | `2d`, `3d` |
+| `t` | Target `x,y,z` in ly, 0.1 ly precision | `25.2,-20.9,25899.9` |
+| `d` | Distance in ly | `1200` |
+| `yaw`, `pitch` | Degrees, 0.1° precision | `35`, `40` |
+| `age` | Stale threshold in months, one of the manifest's steps | `12` |
+| `layer` | Coloring | `density`, `age` |
+| `system` | Selected address as a decimal string | `10477373803` |
+
+`system` reuses the dashboard's existing parameter, which the router already
+keeps as a string so 64-bit addresses survive. Unknown or out-of-range values
+fall back to defaults and are rewritten.
+
+## Staleness search
+
+### What "seen" means
+
+`seen_at` is the newest observation time among the live system entity's
+provenance stamps: `max(provenance->'v'[*][0])`, excluding the missing-clock
+sentinel `0001-01-01T00:00:00.000000000Z`. It is the expression the store
+rescan and the live density feed already bucket by
+([coverage query](../../edda-galaxy-sync/src/coverage.sql)).
+
+- Every projected EDDN journal event for a system patches the system's name
+  and coordinates with the message time, so jumps, scans, dockings and signal
+  discoveries all advance it.
+- A Spansh record contributes the system clock selected at ingestion.
+- A market update writes only the station row and does not advance it.
+- It is a public-source time. It says nothing about whether the commander
+  visited; private journal history is a separate store.
+- The directory's `observed_at` is the *oldest* of the name and position
+  stamps and answers a different question. The explorer labels its value
+  "last seen" and does not reuse that field name.
+
+### No new entity index
+
+A B-tree on a `seen_at` expression over the live system rows would need a
+concurrent build across the whole entity table, about 2 GB at 47M systems,
+and maintenance on every EDDN write. It still could not answer "stale and
+near here": the planner would pick one of the age or space index and filter
+by random heap reads. The tile pyramid already stores age with position, so
+it is the index.
+
+### Heat layer
+
+With a threshold set, an aggregate cell's weight is its count of systems
+older than the threshold instead of its total, and leaf points older than the
+threshold are highlighted while the rest dim. The `age` layer colors by the
+share of stale systems in a cell, or by a point's age, on a sequential ramp.
+This is a client-side recoloring of loaded tiles: moving the slider issues no
+request.
+
+### List and search
+
+The stale list shows systems older than the threshold, nearest first, with
+last-seen day, age and distance. Its center is the selected system, or the
+camera target when nothing is selected. Selecting a row flies to the system.
+
+The search is best-first over the quadtree:
+
+1. Keep a queue of tiles ordered by the X/Z distance from the center to the
+   tile square. That distance is a lower bound on the 3D distance to anything
+   inside.
+2. Pop the nearest tile. For an aggregate, enqueue each child whose
+   quadrant has a nonzero stale count in the parent's cells. For a leaf, add
+   its stale systems to the results with their 3D distances.
+3. Stop when `limit` results are held and the next tile is farther than the
+   farthest held result, or when the tile budget is spent.
+
+The first version runs in the browser against the tile feed, with a budget of
+48 tiles and a limit of 200 rows. A search that stops on the budget reports
+the radius it covered and offers to continue from that frontier. A region
+search is the same walk restricted to tiles that intersect a box.
+
+Results come from the tile generation. Rows are labeled with the build time
+until the delta overlay exists.
+
+### Filters and routes (later slices)
+
+- **Population, economy, stations.** A small `edda_galaxy.settled_system`
+  table holds one row per system with population ≥ 1 or a non-carrier station:
+  address, coordinates, `seen_at`, population, allegiance, primary economy,
+  government, security, station count and largest pad. The forward path
+  maintains it. A backfill extractor on the existing chunk walk fills it from
+  retained records, which also recovers Spansh population the entity
+  projection lacks. On the order of 10^5 rows at roughly 200 B is tens of
+  megabytes with an X/Z GiST index, so any filter combination is a bounded
+  read. Population keeps three states: observed positive, observed zero and
+  unknown.
+- **Along a route.** The same best-first walk with distance measured to a
+  polyline of at most 256 waypoints and a corridor radius. It runs in the Rust
+  API (`POST /v1/galaxy/stale-systems`) so the MCP bridge can offer it, and it
+  reuses the tile codec written for the builder.
+
+## Data pipeline and storage
+
+```mermaid
+flowchart LR
+	E[("edda_galaxy.entity<br/>live system rows")] -- "block-range scan,<br/>short transactions" --> S["scratch partitions<br/>23 B per system"]
+	S -- "one partition at a time" --> B["tile builder"]
+	B -- "batched inserts" --> T[("explorer_tile<br/>new generation")]
+	B -- "publish" --> G[("explorer_generation")]
+	T --> F["Bun tile feed"]
+	G --> F
+	F -- "gzip passthrough,<br/>immutable cache" --> C["browser: select, decode, splat"]
+```
+
+### Tables (migration 0057)
+
+```sql
+CREATE TABLE edda_galaxy.explorer_generation (
+	generation bigint PRIMARY KEY CHECK (generation > 0),
+	started_at timestamptz NOT NULL,
+	completed_at timestamptz,
+	format smallint NOT NULL CHECK (format > 0),
+	status text NOT NULL CHECK (status IN ('building', 'ready')),
+	manifest jsonb NOT NULL DEFAULT '{}'
+);
+CREATE TABLE edda_galaxy.explorer_tile (
+	generation bigint NOT NULL,
+	systems bigint NOT NULL CHECK (systems >= 0),
+	x integer NOT NULL CHECK (x >= 0),
+	z integer NOT NULL CHECK (z >= 0),
+	level smallint NOT NULL CHECK (level BETWEEN 0 AND 13),
+	kind smallint NOT NULL CHECK (kind IN (1, 2)),
+	payload bytea NOT NULL,
+	PRIMARY KEY (generation, level, x, z)
+);
+ALTER TABLE edda_galaxy.explorer_tile ALTER COLUMN payload SET STORAGE EXTERNAL;
+```
+
+The payload is already gzip, so `EXTERNAL` storage skips a second compression
+pass, as `baseline_chunk` does. The migration grants `SELECT` on both tables
+to the bound public reader, like migrations 0053 and 0054. The dashboard's
+database login needs the same grant. There is no foreign key: generations are
+removed by the builder in batches so no single statement deletes hundreds of
+thousands of rows.
+
+### Manifest
+
+`explorer_generation.manifest` records the constants a reader needs:
+
+```json
+{
+	"root": {"x0": -65536, "z0": -32768, "edge_ly": 131072},
+	"grid": 64, "max_level": 13, "leaf_cap": 4096,
+	"day_epoch": "2014-01-01T00:00:00Z",
+	"age_months": [1, 2, 3, 4, 6, 9, 12, 18, 24, 36, 60],
+	"age_edges": ["2026-11-13T00:00:00Z", "…"],
+	"systems": "47000000", "outside": "0", "without_coordinates": "0",
+	"y": {"min": -5000.0, "max": 5000.0},
+	"tiles": {"aggregate": 12000, "leaf": 36000},
+	"payload_bytes": "1100000000"
+}
+```
+
+Counts that can exceed 2^53 are decimal strings. The example values are
+illustrative.
+
+### Build
+
+`edda-galaxy-sync explorer-tiles build` runs three resumable phases.
+
+1. **Scan.** Read `edda_galaxy.entity` in block ranges with
+   `ctid >= $1 AND ctid < $2` (a TID range scan), one short read-only
+   transaction per range under a statement timeout, with an optional delay
+   between ranges. Each live system row yields address, coordinates,
+   `seen_at` and the population state. Records are appended to scratch files
+   partitioned by level-6 tile (2,048 ly squares). The next block number is
+   the cursor.
+2. **Build.** Process one partition at a time in memory: deduplicate by
+   address keeping the newest `seen_at`, subdivide, encode tiles and keep each
+   node's 64 × 64 cell summary. Levels 0–5 are summed from the level-6
+   summaries at the end.
+3. **Write and publish.** Insert tiles in batches of a few hundred per
+   transaction, then mark the generation `ready` and prune older generations.
+
+State lives in the scratch directory and in the `building` generation row, so
+rerunning the command continues from the last completed range or partition.
+`--limit-ranges` bounds a sample run that reports rows per second, bytes read
+and the projected total, and writes no tiles. The command checks free space on
+the database volume before each write batch, like the backfill worker. It
+takes no baseline lock and no maintenance lease, since it reads the entity
+table and writes only its own tables.
+
+A block-range walk is sequential, which is the only access pattern slow
+storage serves well, and it avoids one long snapshot that would hold back
+vacuum during an import. Its cost is that a row updated during the walk can
+move to a block already passed and be missed, or be read twice. Duplicates are
+removed in the build phase. A missed row is a system observed during the scan,
+which the delta overlay covers. Until that slice exists the manifest's
+`started_at` is the honest bound on freshness.
+
+### Size and cost
+
+| Item | 47M systems | 150M systems | Basis |
+| --- | --- | --- | --- |
+| Leaf payloads | about 0.75 GB | about 2.4 GB | 23 B raw, about 16 B after gzip in a synthetic 4,096-system leaf |
+| Aggregate payloads | up to about 0.5 GB | up to about 1.5 GB | at most 4,096 cells × 70 B, about 287 KB raw per tile; sparse tiles are far smaller. If every aggregate were full, 12,000 tiles would be 3.4 GB raw before gzip |
+| Tile rows | tens of thousands | about 200,000 | leaves fill to a fraction of the 4,096 cap |
+| Transient second generation | same again | same again | removed after publish |
+| Scratch on the build host | about 1.1 GB | about 3.5 GB | 23 B per system |
+| Scan I/O | entity heap bytes ÷ sequential rate | same | The [capacity estimate](../GALAXY-SYNC.md#galaxy-wide-capacity) projects about 110 GB of system entity rows and indexes galaxy-wide. At 70 MB/s, 20–35 GB of heap is 5–9 minutes uncontended |
+| Out-of-line rows | one random read per row | same | rows whose `data` or `provenance` is stored in TOAST, such as systems with long faction lists, cost about 8 ms each on slow flash storage: 100,000 such rows add about 13 minutes |
+| Write I/O | payload bytes plus about the same in WAL | same | |
+
+Real leaf compression, aggregate sparsity, heap size and the share of
+out-of-line rows are unknown until a sample run on the target store. The
+builder prints them.
+
+Serving a cold tile costs about three random reads: the heap tuple, the TOAST
+index and the payload's chunks, which are written together. At about 8 ms per
+random read, a cold view of 96 tiles takes roughly 1–3 seconds through the
+dashboard's two pooled connections. The browser cache serves repeat views. Building on a
+populated store is an operator step with its own approval.
+
+### Delta overlay
+
+Proposed for a later slice, in the next free migration after 0057.
+
+`edda_galaxy.explorer_delta` holds one row per system written since the
+current generation's scan started: address (primary key), `x`, `y`, `z`,
+`seen_at`, flags, and a level-13 tile key with a B-tree. The galaxy `apply`
+path upserts a row when a live system entity's newest stamp advances, in the
+same transaction, for EDDN sources only. Dump imports are bulk and are followed
+by a rebuild instead. Publishing a generation deletes delta rows older than its
+scan start.
+
+A feed returns the delta rows for a tile range with a row limit. The client
+moves those systems' seen days forward and adds new systems as extra points.
+At about 70 B per row with its indexes, a million changed systems is roughly
+120 MB between builds.
+
+### Migration numbers
+
+Migration files share one sequence under `migrations/`. `0055` was the highest
+on `main` when this design was drafted, `0049` is unused history, and `0056`
+has since merged, so the tile tables take **0057**. A slice checks `migrations/` on `main` and
+on every open pull request, claims the next free number when its own pull
+request opens, and renumbers if another merges first. The delta and
+settled-system tables take the numbers free at that time. Each new relation is registered in `ADDITIVE_TABLES`
+([migration.rs](../../edda-galaxy/src/migration.rs)), in
+[shape.sql](../../edda-galaxy/src/shape.sql) and in the tiered backup state
+catalog, as 0053 and 0054 were. Additive tables install with
+`edda-galaxy-sync migrate`. None of these slices needs a concurrent index
+build.
+
+## API surface
+
+Native Bun feeds, authorized like the existing `/v1/dashboard/galaxy/*` feeds
+(reader token, or the trusted-device session).
+
+| Route | Response | Bounds |
+| --- | --- | --- |
+| `GET /v1/dashboard/galaxy/explorer` | JSON: `status` (`available`, `not_built`, `migration_required`, `not_configured`, `unavailable`), and for `available` the generation as a decimal string, `format`, `started_at`, `completed_at` and the manifest | One indexed read of the newest `ready` generation; 750 ms statement timeout; 2 s response deadline; result cached in the server for 5 s; `Cache-Control: no-store` |
+| `GET /v1/dashboard/galaxy/explorer/tiles/{generation}/{level}/{x}/{z}` | The stored gzip payload, `Content-Type: application/octet-stream`, `Content-Encoding: gzip` | Level 0–13 and indices within the level, else 400. One primary-key read under a 750 ms timeout and a 2 s response deadline. 404 when the tile is absent or its generation is absent or not `ready`. At most 16 reads outstanding; beyond that, and on a timeout, 503 with `Retry-After: 1`. |
+
+A tile never changes within its generation, so tile responses carry
+`Cache-Control: private, max-age=31536000, immutable`. 404 and error responses
+stay `no-store`. `HEAD` is answered without reading the payload.
+
+Existing routes the explorer reuses unchanged: `GET /v1/galaxy/systems?q=` for
+fly-to and `GET /v1/galaxy/system/{address}` for the inspector, both with
+their 750 ms timeout.
+
+Later slices: `GET /v1/dashboard/galaxy/explorer/delta` (tile range, at most
+4,096 rows) and `POST /v1/galaxy/stale-systems` in the Rust API (center or
+route, threshold, radius ≤ 100,000 ly, limit ≤ 200, 4 KiB body, the galaxy
+pool's existing timeouts, `no-store`).
+
+Over a Tailscale link, a cold galaxy view is about ten aggregate tiles, a few
+hundred kilobytes after gzip. The root tile alone gives a first image.
+Everything after the first visit to a region is served from the browser cache.
+
+## Phased plan
+
+Each slice is one proposed issue. Titles name one change; criteria state what
+to observe and how.
+
+### 1. Open a full-screen explorer on the coverage snapshot
+
+**Problem or change.** The galaxy map is a fixed-size 2D figure inside a
+dashboard page, with no 3D view and no shareable view state.
+
+**Approach.** Add the `/explorer` route with the orbit camera, the 2D/3D
+toggle, the CPU splat renderer, keyboard, pointer and touch input, URL state
+and full-screen mode. Feed it from the store snapshot's galaxy grid as one
+flat aggregate layer. Needs no new storage or server change beyond the route.
+About a day.
+
+**Acceptance criteria.**
+
+- `/explorer` renders the snapshot grid and fills the viewport; `F` and the
+  toolbar button enter and leave full screen. Verified by component tests
+  with a fixture feed.
+- Toggling 2D/3D keeps the target under the screen center. Verified by a unit
+  test on the camera.
+- Loading a URL with `m`, `t`, `d`, `yaw` and `pitch` restores that view, and
+  moving the camera rewrites the URL. Verified by a router test.
+- The renderer's output for a fixed point set and camera matches expected
+  pixels. Verified by a unit test with no browser.
+- An operator check on a real snapshot confirms the image is legible.
+
+### 2. Store a quadtree of explorer tiles
+
+**Problem or change.** Individual systems cost one random read each, so no
+view can show more than a few dozen.
+
+**Approach.** Migration 0057, the tile codec in `edda-galaxy`, and the
+`explorer-tiles` command in `edda-galaxy-sync` as specified above.
+
+**Acceptance criteria.**
+
+- Encoding then decoding a leaf and an aggregate returns the same records,
+  and the encoder's bytes match checked-in golden files. Unit tests.
+- On an isolated PostgreSQL fixture, a build produces tiles whose leaf
+  records equal the fixture's live systems, whose aggregate cells sum to
+  their children, and whose age buckets match the fixture's stamps, including
+  the sentinel and a future-dated stamp. Integration test.
+- Interrupting a build after the scan phase and rerunning completes the same
+  generation without duplicate tiles. Integration test.
+- `--limit-ranges` reports rate and projected size and writes no tiles.
+- A second build publishes a new generation and prunes the oldest.
+- Building on a populated store is a separate operator step.
+
+### 3. Serve explorer tiles from the Bun dashboard
+
+**Problem or change.** The browser cannot reach the tile tables.
+
+**Approach.** The two native feeds in the API section.
+
+**Acceptance criteria.**
+
+- The manifest feed reports `not_configured`, `migration_required`,
+  `not_built` and `available` for the matching database states. Tests with an
+  isolated PostgreSQL fixture.
+- A tile request returns the stored bytes unchanged with the gzip encoding
+  and immutable cache headers; out-of-range coordinates return 400 and an
+  absent tile 404, both `no-store`. Server tests.
+- Requests without the dashboard credential return 401.
+
+### 4. Draw explorer tiles with level of detail
+
+**Problem or change.** The explorer shows one coarse layer and no systems.
+
+**Approach.** The tile decoder, the selection walk with its budgets, the
+request queue and cache, leaf points with exact height, picking, the
+inspector and fly-to.
+
+**Acceptance criteria.**
+
+- The decoder reads the golden files from slice 2. Unit test.
+- For a synthetic pyramid, the selection never exceeds the tile or point
+  budget at any camera, and descends to leaves when zoomed in. Unit tests
+  over a sweep of cameras.
+- Clicking a drawn system selects it and opens the inspector; choosing a
+  search result flies to it. Component tests.
+- With no generation, the explorer shows the snapshot fallback and a notice.
+- An operator check on a built store confirms individual systems appear in
+  2D and 3D.
+
+### 5. Find systems not seen in N months
+
+**Problem or change.** Stale systems are visible only as cell counts at five
+fixed ages, with no list and no search.
+
+**Approach.** The threshold control, the heat and age layers, the stale list
+and the best-first search in the browser.
+
+**Acceptance criteria.**
+
+- For a synthetic pyramid, the search returns exactly the stale systems
+  nearest the center, in distance order, and reports a covered radius when
+  its tile budget stops it. Unit tests.
+- A cell's stale count at each threshold equals the count of leaf systems
+  below it that are older than the same edge. Unit test.
+- Moving the threshold recolors without a network request. Component test.
+- The `age` parameter restores the threshold from the URL.
+
+### 6. Overlay systems observed since the tile build
+
+Migration, forward hook in `apply`, delta feed and client merge, as in
+[Delta overlay](#delta-overlay). Criteria: a system written after the scan
+start appears with its new seen day without a rebuild (integration test);
+publishing a generation removes the delta rows it covers; the hook's cost
+appears as its own write-timing phase.
+
+### 7. Summarize settled systems for filters
+
+The `settled_system` table, its forward writes and backfill extractor, and
+population, economy and station filters on the stale list. Criteria: the
+extractor reproduces a fixture's populated and station-bearing systems with
+the three population states kept apart; a filtered search reads only the
+summary table. The backfill on a populated store is an operator step.
+
+### 8. Search stale systems along a route
+
+`POST /v1/galaxy/stale-systems` in the Rust API with a center or a waypoint
+list, and an MCP tool that forwards to it. Criteria: route and center results
+match the browser search on the same fixture tiles; request bounds are
+enforced with HTTP 400.
+
+### 9. Add a WebGL2 renderer
+
+A second backend behind the renderer interface, chosen when WebGL2 is
+available, with the CPU renderer as the fallback. Needs an interactive check
+on real hardware.
+
+## Risks and open questions
+
+Decisions marked **maintainer** need an answer before or during the named
+slice.
+
+| Topic | Risk or question | Default in this design |
+| --- | --- | --- |
+| Storage ceiling (**maintainer**) | Tiles add roughly 1–1.5 GB at 47M systems and 3–4 GB at 150M, doubled while two generations coexist. | Proceed; the builder checks free space and reports actual bytes. |
+| Build on the live store (**maintainer**) | The scan reads the whole entity heap and competes with a running import for sequential I/O. | Run a `--limit-ranges` sample first, then the full build with a delay between ranges. |
+| Meaning of "seen" (**maintainer**) | Market-only updates do not advance the system's stamps. A busy trade system could look stale if no journal event arrives. | Keep the entity's newest stamp. Counting station clocks waits for the settled-system table. |
+| Rebuild cadence (**maintainer**) | Without the delta overlay, staleness is as of the last build. | Rebuild on demand, and after bulk imports. Scheduling it in the maintenance service is a follow-up. |
+| Names in tiles (**maintainer**) | Hover cannot show names without a read per system. A gzip name column per leaf would add roughly 1 GB at 150M systems. | Leave names out; name the selected system only. |
+| Population completeness | Entity population is EDDN-only, so the `populated` counts undercount until slice 7. | Label the counts as observed, not complete. |
+| Missed rows in the block walk | A row updated during the scan can be missed until the next build or the delta overlay. | Accept and state `started_at`; do not claim completeness. |
+| Leaf columns in tall, dense regions | A 16 ly column near the core could exceed the point budget on its own. | The 262,144 cap and `truncated` flag bound it; measure on the real store. |
+| Headless verification | Tests cannot confirm the image looks right, or how it performs in a real browser. | Pixel tests cover the math; each rendering slice lists an operator check. |
+| Lattice alignment | The game's own sectors are 1,280 ly cubes on a different origin. Aligning tiles to them would let tiles carry sector names. | Not aligned; revisit only if sector labels are wanted. |
+| Tiered V1 layout | The tiered store has its own directory tables and no `entity` projection for most systems. | Out of scope; the builder reads the legacy layout only and refuses otherwise. |

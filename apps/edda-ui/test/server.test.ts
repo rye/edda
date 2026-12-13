@@ -119,6 +119,20 @@ for (const status of [401, 403]) {
 	});
 }
 
+test("density uses native dashboard authorization and validates a trusted request", async () => {
+	const path = "/v1/dashboard/galaxy/density?x0=0&z0=0&x1=20&z1=20&cells=4";
+	const tokenUrl = new URL(path, tokenUi.server.url);
+	expect((await fetch(tokenUrl)).status).toBe(401);
+	expect(await (await fetch(tokenUrl, { headers: auth })).json()).toEqual({ status: "unavailable" });
+	const trustedUrl = new URL(path, trustedUi.server.url);
+	expect(await (await fetch(trustedUrl)).json()).toEqual({ status: "unavailable" });
+	expect((await fetch(trustedUrl, { headers: { origin: "https://foreign.example" } })).status).toBe(403);
+	trustedUrl.searchParams.set("cells", "257");
+	const invalid = await fetch(trustedUrl);
+	expect(invalid.status).toBe(400);
+	expect((await invalid.json()).error).toContain("1 to 256");
+});
+
 test("legacy allowlist, secured headers, reloads, session, and React routes", async () => {
 	const url = tokenUi.server.url;
 	const shell = await fetch(new URL("/dashboard", url));

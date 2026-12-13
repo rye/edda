@@ -120,7 +120,7 @@ test("scale and clipping change colors and use the same count axis as the color 
 	expect(clip.color(99)).not.toBe(linear.color(99));
 });
 
-async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" | "age") {
+async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" | "age" | "fine") {
 	const window = new Window({ url: "http://fixture.test" });
 	let ratioQuery: ReturnType<typeof window.matchMedia>;
 	const matchMedia = window.matchMedia.bind(window);
@@ -149,7 +149,7 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 		const data: CoverageFeed = { status: "ok", snapshots: { store: {
 			complete: true, observed_at: "", data: { schema: 1, galaxy_grid: galaxy, detail_grid: galaxy },
 		} } };
-		if (scenario === "age") {
+		if (scenario === "age" || scenario === "fine") {
 			data.snapshots!.store!.data = {
 				schema: 2,
 				age_reference: "2026-11-01T12:00:00.000000Z",
@@ -358,6 +358,61 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 				expect(after[0]).toEqual(after[1]);
 			}
 
+			if (scenario === "fine") {
+				const originalFetch = globalThis.fetch;
+				const paths: URL[] = [];
+				const requested = Promise.withResolvers<void>();
+				const fallback = Promise.withResolvers<void>();
+				const response = Promise.withResolvers<Response>();
+				globalThis.fetch = Object.assign(async (input: URL | string | Request) => {
+					const path = new URL(String(input), "http://fixture.test");
+					paths.push(path);
+					if (paths.length > 1) {
+						fallback.resolve();
+						return new Response(null, { status: 404 });
+					}
+					requested.resolve();
+					return response.promise;
+				}, { preconnect: originalFetch.preconnect });
+				try {
+					render();
+					expect(paths).toHaveLength(0);
+					key("+");
+					change("label:has(option[value='2']) select", "2");
+					expect(caption()).toContain("per 10 ly cell");
+					await act(async () => { await requested.promise; });
+					expect(paths).toHaveLength(1);
+					const path = paths[0];
+					expect(path.pathname).toBe("/v1/dashboard/galaxy/density");
+					const view = geometry(galaxy, size, { ...fullView(galaxy), zoom: 1.25 });
+					const sw = view.toLy({ x: 0, y: size });
+					const ne = view.toLy({ x: size, y: 0 });
+					expect(Number(path.searchParams.get("x0"))).toBe(Math.floor(sw.x));
+					expect(Number(path.searchParams.get("z0"))).toBe(Math.floor(sw.z));
+					expect(Number(path.searchParams.get("x1"))).toBe(Math.ceil(ne.x));
+					expect(Number(path.searchParams.get("z1"))).toBe(Math.ceil(ne.z));
+					const origin = Math.floor(sw.x);
+					const cell = (Math.ceil(ne.x) - origin) / 256;
+					await act(async () => {
+						response.resolve(Response.json({ status: "available", grid: {
+							width: 256, height: 256, cell_ly: cell, origin_x: origin, origin_z: origin,
+							cells: [[128, 128, 12, 3, [2, 0, 10, 0, 0, 0, 0, 0]]],
+						} }));
+					});
+					expect(caption()).toContain("12 systems in view");
+					expect(get(".density-filtered .density-stats").textContent).toContain("10 systems in view");
+					act(() => { panFrame?.(performance.now() + 200); });
+					expect(rectangles).toHaveLength(1);
+					expect(rectangles[0][2]).toBeLessThan(4);
+					key("ArrowLeft");
+					expect(caption()).toContain("per 10 ly cell");
+					await act(async () => { await fallback.promise; });
+					expect(caption()).toContain("per 10 ly cell");
+				} finally {
+					globalThis.fetch = originalFetch;
+				}
+			}
+
 			if (scenario === "shared") {
 				function SharedMap({ control }: { control: NonNullable<Parameters<typeof useDensityView>[1]> }) {
 					const { canvas, g, handlers } = useDensityView(galaxy, control);
@@ -400,6 +455,8 @@ test("pointer controls pan, zoom, and read density cells", () => verifyMap("poin
 test("density scale and clips persist across reloads", () => verifyMap("colors"));
 test("two controlled maps follow zoom and pan from either map", () => verifyMap("shared"));
 test("age controls filter plotted cells and both maps share the viewport used by the histogram", () => verifyMap("age"));
+
+test("zoom requests fine cells for both maps and a missing feed restores the coarse grid", () => verifyMap("fine"));
 
 test("compressed grids retain exact age counts", async () => {
 	const cells = "[[0,0,9007199254740993,0,[0,0,0,0,0,0,9007199254740993,0]]]";

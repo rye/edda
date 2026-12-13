@@ -160,11 +160,17 @@ boundary. For access beyond loopback, put TLS in front of the UI when carrying
 reader credentials.
 
 Bun serves the legacy shell, assets and session endpoint, the React shell and
-bundle, and three native feeds under `/v1/dashboard/galaxy/`:
-`write-timing`, `coverage`, and `imports`. The native reads share the Rust SQL and preserve
-the original JSON numeric tokens on the wire. Bun streams other `/v1/*` and
+bundle, and four native feeds under `/v1/dashboard/galaxy/`:
+`write-timing`, `coverage`, `imports`, and `density`. The snapshot feeds share the
+Rust SQL. Native reads preserve the original JSON numeric tokens on the wire. Bun streams other `/v1/*` and
 `/health` routes to Rust, including SSE and both dashboard WebSocket streams.
 Maintenance and private write routes also stay with Rust.
+
+The live store map requests a finer X/Z grid after zooming below the snapshot
+cell size. The density feed requires the valid `galaxy_system_xz` index from
+migration 0050. It uses a 750 ms statement timeout and reports `unavailable`
+if it cannot read the grid. The map falls back to the snapshot. The import map
+continues to show historical import coverage.
 
 Bun enumerates the checkpoint directory eagerly, while Rust reads a bounded
 number of entries. Bun examines at most 256 entries and reads at most 64

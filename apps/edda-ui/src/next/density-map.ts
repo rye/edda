@@ -79,7 +79,16 @@ export function geometry(map: DensityGrid, size: number, view: View, referenceSi
 		x: current.center.x + (x - middle) / pixelsPerLy,
 		z: current.center.z - (y - middle) / pixelsPerLy,
 	});
-	const { x: left, y: top } = toPixel({ x: west, z: north });
+	return { maxZoom, view: current, clampView, toLy,
+		...projectGrid(map, { size, pixelsPerLy, toPixel }) };
+}
+
+type Projection = { size: number; pixelsPerLy: number; toPixel: (position: Position) => Point };
+
+export function projectGrid<T extends Projection>(map: DensityGrid, projection: T) {
+	const { width, height, cell, west, north } = gridExtent(map);
+	const step = cell * projection.pixelsPerLy;
+	const { x: left, y: top } = projection.toPixel({ x: west, z: north });
 	const toGrid = ({ x, y }: Point) => ({ x: (x - left) / step, y: (y - top) / step });
 	const range = (a: Point, b: Point) => {
 		const start = toGrid({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) });
@@ -89,7 +98,7 @@ export function geometry(map: DensityGrid, size: number, view: View, referenceSi
 			top: clamp(Math.floor(start.y), 0, height), bottom: clamp(Math.ceil(end.y), 0, height),
 		};
 	};
-	return { size, left, top, width, height, step, maxZoom, pixelsPerLy, view: current, clampView, toLy, toPixel, toGrid, range };
+	return { ...projection, left, top, width, height, step, toGrid, range };
 }
 
 type Geometry = ReturnType<typeof geometry>;

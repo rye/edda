@@ -124,6 +124,11 @@ flowchart TD
 
 A payload is one gzip member. The uncompressed bytes are little-endian.
 
+The encoder in Rust and the decoder in TypeScript must agree on every byte of
+the uncompressed payload. Golden files compare uncompressed bytes; the gzip
+member carries no file name and a zero modification time, but its compressed
+bytes are not part of the contract.
+
 Header, 32 bytes:
 
 | Offset | Type | Field |
@@ -140,7 +145,13 @@ Header, 32 bytes:
 | 28 | u8 | Age buckets per cell `B`: 13 for an aggregate, 0 for a leaf |
 | 29 | 3 bytes | Zero |
 
-Leaf body, `23·n` bytes, records sorted by ascending address:
+The header's level, x and z equal the row's key, and its kind and system
+count equal the row's `kind` and `systems`. Unused flag bits, the three
+trailing header bytes and any padding are zero; a reader rejects a tile that
+sets them.
+
+Leaf body, `23·n` bytes, records sorted by strictly ascending address
+(addresses are unique within a leaf):
 
 | Offset | Type | Field |
 | --- | --- | --- |
@@ -148,6 +159,14 @@ Leaf body, `23·n` bytes, records sorted by ascending address:
 | 32 + 8n | f32 × 3n | `x, y, z` per record, in light years |
 | 32 + 20n | u16 × n | Seen day: whole days from 2014-01-01T00:00:00Z; 65,535 is unknown |
 | 32 + 22n | u8 × n | Flags: bit 0 population known, bit 1 population ≥ 1 |
+
+A leaf holds `1 ≤ n ≤ 262,144` records; only an empty root may hold none. Its
+child mask and `B` are 0. Without the `truncated` flag the header's system
+count equals `n`; with it the count is greater than `n`. The seen day is
+`floor((seen_at − epoch) / 86,400 s)`. A time before the epoch is day 0. An
+unknown time is 65,535: no stamp, the missing-clock sentinel, or a time later
+than the read time of the scan batch, exactly as for bucket 12 below. Flag
+bits 2–7 are zero.
 
 Coordinates are multiples of 1/32 ly in the sources, which `f32` represents
 exactly at galaxy scale. Addresses stay unsigned 64-bit values; the browser
@@ -164,6 +183,14 @@ Aggregate body, records are nonempty cells sorted by ascending cell index.
 | a + 8n | u32 × n | Systems |
 | a + 12n | u32 × n | Systems with population ≥ 1 |
 | a + 16n | u32 × B·n | Age counts, bucket-major: bucket `b` of record `i` is at index `b·n + i` |
+
+An aggregate holds `1 ≤ n ≤ 4,096` records and never sits at the maximum
+level. Child mask bit `i` is set exactly when quadrant `i` (cells with
+`cx ≥ 32` for odd `i`, `cz ≥ 32` for `i ≥ 2`) holds a system, and that child
+row exists. Every record has at least one system, populated systems do not
+exceed systems, the thirteen age counts sum to the systems, and the records'
+systems sum to the header's count. Mean and deviation are computed in `f64`
+and rounded to the nearest `f32`.
 
 Column-major arrays let gzip remove the zero high bytes of small counts and
 let the browser view each column as a typed array without copying.
@@ -182,7 +209,10 @@ instants, so clients never recompute them.
 | 11 | Before the 60-month edge |
 | 12 | Unknown: no stamp, the missing-clock sentinel, or a time later than the batch's read time |
 
-"Not seen in N months" sums the buckets older than the N-month edge. Edges fall
+"Not seen in N months" sums the buckets older than the N-month edge.
+The coverage snapshot uses the same newest stamp but measures 24-hour
+multiples back from the read time, so its counts differ from the tiles' at
+the edges. Edges fall
 on UTC midnights, so the leaf's day number classifies a system into the same
 bucket as its aggregate cell. Unknown ages match no threshold, as on the
 current page.
@@ -198,13 +228,17 @@ The client walks the quadtree from the root on every camera change:
 3. An aggregate whose cell is larger than 8 px is refined: its loaded
    children replace their quadrants, and missing children are requested.
    Otherwise the tile is drawn as is. A leaf is always drawn as points.
-4. Tiles are visited nearest first. Refinement stops when 96 tiles are drawn
-   or 400,000 points are queued. The frame then uses the coarser tiles
-   already chosen.
+4. Tiles are visited nearest first. Refinement stops at the first step that
+   would draw more than 96 tiles or queue more than 400,000 points, where a
+   point is a leaf record or an aggregate cell. The frame then uses the
+   coarser tiles already chosen.
 
 Both limits are constants in the client, independent of store size. A leaf
-contributes at most `leaf_cap` points and an aggregate at most 4,096 cells, so
-the worst frame is bounded before any tile is decoded. Requests are limited to
+contributes at most `leaf_cap` points, or 262,144 at the maximum level, and an
+aggregate at most 4,096 cells. The root is always drawn once loaded, and no
+other step may cross a budget, so a frame holds at most 96 tiles and 400,000
+points. Each aggregate cell is drawn as at most six samples, so the renderer
+projects at most 2.4 million samples per frame. Requests are limited to
 four at a time and are aborted when their tile leaves the selection. Decoded
 tiles sit in a 256-entry LRU.
 
@@ -406,17 +440,17 @@ flowchart LR
 ```sql
 CREATE TABLE edda_galaxy.explorer_generation (
 	generation bigint PRIMARY KEY CHECK (generation > 0),
-	format smallint NOT NULL CHECK (format > 0),
-	status text NOT NULL CHECK (status IN ('building', 'ready')),
 	started_at timestamptz NOT NULL,
 	completed_at timestamptz,
+	format smallint NOT NULL CHECK (format > 0),
+	status text NOT NULL CHECK (status IN ('building', 'ready')),
 	manifest jsonb NOT NULL DEFAULT '{}'
 );
 CREATE TABLE edda_galaxy.explorer_tile (
 	generation bigint NOT NULL,
+	systems bigint NOT NULL CHECK (systems >= 0),
 	x integer NOT NULL CHECK (x >= 0),
 	z integer NOT NULL CHECK (z >= 0),
-	systems bigint NOT NULL CHECK (systems >= 0),
 	level smallint NOT NULL CHECK (level BETWEEN 0 AND 13),
 	kind smallint NOT NULL CHECK (kind IN (1, 2)),
 	payload bytea NOT NULL,
@@ -492,15 +526,22 @@ which the delta overlay covers. Until that slice exists the manifest's
 | Item | 47M systems | 150M systems | Basis |
 | --- | --- | --- | --- |
 | Leaf payloads | about 0.75 GB | about 2.4 GB | 23 B raw, about 16 B after gzip in a synthetic 4,096-system leaf |
-| Aggregate payloads | up to about 0.5 GB | up to about 1.5 GB | at most 4,096 cells × 68 B raw per tile; sparse tiles are far smaller |
+| Aggregate payloads | up to about 0.5 GB | up to about 1.5 GB | at most 4,096 cells × 70 B, about 287 KB raw per tile; sparse tiles are far smaller. If every aggregate were full, 12,000 tiles would be 3.4 GB raw before gzip |
 | Tile rows | tens of thousands | about 200,000 | leaves fill to a fraction of the 4,096 cap |
 | Transient second generation | same again | same again | removed after publish |
 | Scratch on the build host | about 1.1 GB | about 3.5 GB | 23 B per system |
-| Scan I/O | entity heap bytes ÷ sequential rate | same | at 70 MB/s, 20 GB of heap is about 5 minutes uncontended |
+| Scan I/O | entity heap bytes ÷ sequential rate | same | The [capacity estimate](../GALAXY-SYNC.md#galaxy-wide-capacity) projects about 110 GB of system entity rows and indexes galaxy-wide. At 70 MB/s, 20–35 GB of heap is 5–9 minutes uncontended |
+| Out-of-line rows | one random read per row | same | rows whose `data` or `provenance` is stored in TOAST, such as systems with long faction lists, cost about 8 ms each on slow flash storage: 100,000 such rows add about 13 minutes |
 | Write I/O | payload bytes plus about the same in WAL | same | |
 
-Real leaf compression, aggregate sparsity and heap size are unknown until a
-sample run on the target store. The builder prints them. Building on a
+Real leaf compression, aggregate sparsity, heap size and the share of
+out-of-line rows are unknown until a sample run on the target store. The
+builder prints them.
+
+Serving a cold tile costs about three random reads: the heap tuple, the TOAST
+index and the payload's chunks, which are written together. At about 8 ms per
+random read, a cold view of 96 tiles takes roughly 1–3 seconds through the
+dashboard's two pooled connections. The browser cache serves repeat views. Building on a
 populated store is an operator step with its own approval.
 
 ### Delta overlay
@@ -522,9 +563,9 @@ At about 70 B per row with its indexes, a million changed systems is roughly
 
 ### Migration numbers
 
-Migration files share one sequence under `migrations/`. `0055` is the highest
-on `main`, `0049` is unused history, and an open pull request claims `0056`,
-so the tile tables take **0057**. A slice checks `migrations/` on `main` and
+Migration files share one sequence under `migrations/`. `0055` was the highest
+on `main` when this design was drafted, `0049` is unused history, and `0056`
+has since merged, so the tile tables take **0057**. A slice checks `migrations/` on `main` and
 on every open pull request, claims the next free number when its own pull
 request opens, and renumbers if another merges first. The delta and
 settled-system tables take the numbers free at that time. Each new relation is registered in `ADDITIVE_TABLES`
@@ -542,7 +583,7 @@ Native Bun feeds, authorized like the existing `/v1/dashboard/galaxy/*` feeds
 | Route | Response | Bounds |
 | --- | --- | --- |
 | `GET /v1/dashboard/galaxy/explorer` | JSON: `status` (`available`, `not_built`, `migration_required`, `not_configured`, `unavailable`), and for `available` the generation as a decimal string, `format`, `started_at`, `completed_at` and the manifest | One indexed read of the newest `ready` generation; 750 ms statement timeout; 2 s response deadline; result cached in the server for 5 s; `Cache-Control: no-store` |
-| `GET /v1/dashboard/galaxy/explorer/tiles/{generation}/{level}/{x}/{z}` | The stored gzip payload, `Content-Type: application/octet-stream`, `Content-Encoding: gzip` | Level 0–13 and indices within the level, else 400. One primary-key read under a 750 ms timeout and a 2 s response deadline. 404 when the tile or generation is absent. At most 16 reads outstanding; beyond that, and on a timeout, 503 with `Retry-After: 1`. |
+| `GET /v1/dashboard/galaxy/explorer/tiles/{generation}/{level}/{x}/{z}` | The stored gzip payload, `Content-Type: application/octet-stream`, `Content-Encoding: gzip` | Level 0–13 and indices within the level, else 400. One primary-key read under a 750 ms timeout and a 2 s response deadline. 404 when the tile is absent or its generation is absent or not `ready`. At most 16 reads outstanding; beyond that, and on a timeout, 503 with `Retry-After: 1`. |
 
 A tile never changes within its generation, so tile responses carry
 `Cache-Control: private, max-age=31536000, immutable`. 404 and error responses

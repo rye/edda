@@ -96,8 +96,9 @@ fn signal_keys_drop_journal_symbol_wrappers() {
 }
 
 async fn traverse(db: &mut PgConnection) -> Result<()> {
+	backfill::prepare::<BodySignals>(db, None, false).await?;
 	for shard in 0..16 {
-		while backfill::batch(db, &BodySignals, shard, None)
+		while backfill::batch(db, &BodySignals, shard, backfill::DEFAULT_BATCH_SIZE, None)
 			.await?
 			.is_some()
 		{}
@@ -140,7 +141,7 @@ async fn body_signals_backfill_precedence_and_spatial_index() -> Result<()> {
 
 	traverse(&mut db).await?;
 	traverse(&mut db).await?;
-	let completed: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.backfill_cursor WHERE extractor=$1 AND revision=$2 AND complete")
+	let completed: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.backfill_toast_cursor WHERE extractor=$1 AND revision=$2 AND complete")
 		.bind(BodySignals::NAME).bind(BodySignals::REVISION).fetch_one(&mut db).await?;
 	assert_eq!(completed, 16);
 	let after_backfill: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.body_signal")

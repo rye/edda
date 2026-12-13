@@ -447,7 +447,15 @@ async fn backfill_sigterm_checkpoints_and_resumes() -> Result<()> {
 	};
 	assert!(command().arg("init").output().await?.status.success());
 	let mut child = command()
-		.args(["backfill", "--extractor", "scan", "--delay-ms", "1000"])
+		.args([
+			"backfill",
+			"--extractor",
+			"scan",
+			"--batch-size",
+			"3",
+			"--delay-ms",
+			"1000",
+		])
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped())
 		.spawn()?;
@@ -455,7 +463,7 @@ async fn backfill_sigterm_checkpoints_and_resumes() -> Result<()> {
 		loop {
 			ensure!(child.try_wait()?.is_none(), "backfill exited before signal");
 			let committed: bool = sqlx::query_scalar(
-				"SELECT EXISTS(SELECT FROM edda_galaxy.backfill_cursor WHERE chunks>0)",
+				"SELECT EXISTS(SELECT FROM edda_galaxy.backfill_toast_cursor WHERE chunks>0)",
 			)
 			.fetch_one(&mut db)
 			.await?;
@@ -488,7 +496,7 @@ async fn backfill_sigterm_checkpoints_and_resumes() -> Result<()> {
 	// retry the rolled-back batch instead of exiting.
 	let mut holder = database.connect().await?;
 	let mut held = sqlx::Connection::begin(&mut holder).await?;
-	sqlx::query("SELECT FROM edda_galaxy.backfill_cursor FOR UPDATE")
+	sqlx::query("SELECT FROM edda_galaxy.backfill_toast_cursor FOR UPDATE")
 		.execute(&mut *held)
 		.await?;
 	let resume = command()
@@ -574,7 +582,15 @@ async fn body_value_sigterm_during_lock_wait(
 		.execute(&mut *held)
 		.await?;
 	let mut child = command
-		.args(["backfill", "--extractor", "body-values", "--delay-ms", "0"])
+		.args([
+			"backfill",
+			"--extractor",
+			"body-values",
+			"--batch-size",
+			"3",
+			"--delay-ms",
+			"0",
+		])
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped())
 		.spawn()?;
@@ -620,10 +636,10 @@ async fn body_value_sigterm_during_lock_wait(
 	assert_eq!(output.status.code(), Some(130));
 	let interrupted: Value = serde_json::from_slice(&output.stdout)?;
 	assert_eq!(interrupted["interrupted"], true);
-	assert_eq!(interrupted["chunks"], 1);
+	assert_eq!(interrupted["chunks"], 3);
 	let checkpoint: i64 = sqlx::query_scalar(
-		"SELECT count(*) FROM edda_galaxy.backfill_cursor
-		 WHERE extractor='body-values' AND chunks=1 AND last_hash IS NOT NULL",
+		"SELECT count(*) FROM edda_galaxy.backfill_toast_cursor
+		 WHERE extractor='body-values' AND chunks=3 AND last_hash<>''",
 	)
 	.fetch_one(db)
 	.await?;

@@ -1,5 +1,7 @@
 use anyhow::Result;
-use edda_galaxy::backfill::{DryCursor, Extractor, System, backfill_wins, batch, progress};
+use edda_galaxy::backfill::{
+	DryCursor, Extractor, System, backfill_wins, batch, prepare, progress,
+};
 use edda_galaxy::{ingest_spansh_chunk, migrate_online};
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
@@ -70,10 +72,6 @@ async fn ingest(db: &mut PgConnection, systems: &[Value]) -> Result<()> {
 	Ok(())
 }
 
-fn shard(hash: &str) -> u8 {
-	u8::from_str_radix(&hash[..1], 16).unwrap()
-}
-
 #[derive(Default)]
 struct Walk {
 	chunks: u64,
@@ -86,10 +84,11 @@ struct Walk {
 }
 
 async fn walk<E: Extractor>(db: &mut PgConnection, extractor: &E) -> Result<Walk> {
+	prepare::<E>(db, None, false).await?;
 	let mut walk = Walk::default();
 	for shard in 0..16 {
-		while let Some(result) = batch(db, extractor, shard, None).await? {
-			walk.chunks += 1;
+		while let Some(result) = batch(db, extractor, shard, 16, None).await? {
+			walk.chunks += u64::from(result.chunks);
 			walk.systems += u64::from(result.systems);
 			walk.bytes += result.compressed_bytes;
 			walk.decoded += result.decoded_bytes;
@@ -117,36 +116,32 @@ async fn resume_revision_and_precedence() -> Result<()> {
 		.fetch_one(&mut db)
 		.await?;
 	let mut dry = DryCursor::default();
+	prepare::<Names<1>>(&mut db, None, true).await?;
 	assert!(
-		batch(&mut db, &Names::<1>, shard(&hash), Some(&mut dry))
+		batch(&mut db, &Names::<1>, 0, 1, Some(&mut dry))
 			.await?
 			.is_some()
 	);
 	assert_eq!(progress(&mut db).await?, json!([]));
+	prepare::<Names<1>>(&mut db, None, false).await?;
 	// A failed cursor update must also roll back derived writes.
 	sqlx::query(
-		"ALTER TABLE edda_galaxy.backfill_cursor ADD CONSTRAINT fixture_block_commit CHECK(chunks=0)",
+		"ALTER TABLE edda_galaxy.backfill_toast_cursor ADD CONSTRAINT fixture_block_commit CHECK(chunks=0)",
 	)
 	.execute(&mut db)
 	.await?;
-	assert!(
-		batch(&mut db, &Names::<1>, shard(&hash), None)
-			.await
-			.is_err()
-	);
+	assert!(batch(&mut db, &Names::<1>, 0, 1, None).await.is_err());
 	assert_eq!(progress(&mut db).await?, json!([]));
 	let visits: i64 = sqlx::query_scalar("SELECT coalesce(sum(visits),0) FROM public.fixture")
 		.fetch_one(&mut db)
 		.await?;
 	assert_eq!(visits, 0);
-	sqlx::query("ALTER TABLE edda_galaxy.backfill_cursor DROP CONSTRAINT fixture_block_commit")
-		.execute(&mut db)
-		.await?;
-	assert!(
-		batch(&mut db, &Names::<1>, shard(&hash), None)
-			.await?
-			.is_some()
-	);
+	sqlx::query(
+		"ALTER TABLE edda_galaxy.backfill_toast_cursor DROP CONSTRAINT fixture_block_commit",
+	)
+	.execute(&mut db)
+	.await?;
+	assert!(batch(&mut db, &Names::<1>, 0, 1, None).await?.is_some());
 	assert_eq!(progress(&mut db).await?[0]["last_hash"], hash);
 	db.close().await?;
 	let mut db = database.connect().await?;
@@ -166,11 +161,7 @@ async fn resume_revision_and_precedence() -> Result<()> {
 	assert_eq!(walk(&mut db, &Names::<1, true>).await?.systems, 3);
 	assert_eq!(walk(&mut db, &Names::<2>).await?.systems, 3);
 	assert_eq!(walk(&mut db, &Names::<1, true>).await?.systems, 0);
-	assert!(
-		batch(&mut db, &Names::<1>, shard(&hash), None)
-			.await
-			.is_err()
-	);
+	assert!(batch(&mut db, &Names::<1>, 0, 1, None).await.is_err());
 	pg.stop().await
 }
 
@@ -320,7 +311,7 @@ async fn stations_backfill_is_idempotent_and_preserves_forward_fields() -> Resul
 		"backfill:stations:synthetic-backfill"
 	);
 	assert_eq!(walk(&mut db, &Stations).await?.chunks, 0);
-	sqlx::query("DELETE FROM edda_galaxy.backfill_cursor WHERE extractor='stations'")
+	sqlx::query("DELETE FROM edda_galaxy.backfill_toast_cursor WHERE extractor='stations'")
 		.execute(&mut db)
 		.await?;
 	assert_eq!(walk(&mut db, &Stations).await?.systems, 1);
@@ -372,6 +363,120 @@ async fn stations_follow_reconciled_systems_through_ingestion_and_repack() -> Re
 	Ok(())
 }
 
+struct Visit;
+impl Extractor for Visit {
+	const NAME: &'static str = "visit";
+	const REVISION: i32 = 1;
+
+	async fn write(&self, db: &mut PgConnection, systems: &[System<'_>]) -> Result<()> {
+		let addresses: Vec<_> = systems.iter().map(|system| system.address).collect();
+		sqlx::query("INSERT INTO public.visits(address) SELECT unnest($1::text[])")
+			.bind(addresses)
+			.execute(db)
+			.await?;
+		Ok(())
+	}
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL backfill proof"]
+async fn toast_order_survives_refs_change_and_resume() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = fixture(&pg).await?;
+	let mut db = database.connect().await?;
+	sqlx::query(
+		"CREATE TABLE public.visits(visit bigint GENERATED ALWAYS AS IDENTITY, address text UNIQUE)",
+	)
+	.execute(&mut db)
+	.await?;
+	for address in 1..=8 {
+		let mut record = system(address);
+		if address > 2 {
+			record["sample"] = json!(sample(address));
+		}
+		if address == 8 {
+			ingest(&mut db, &[record, system(9)]).await?;
+		} else {
+			ingest(&mut db, &[record]).await?;
+		}
+	}
+	let (hash, value_id): (String, i64) = sqlx::query_as(
+		"SELECT c.hash, pg_column_toast_chunk_id(c.payload)::bigint
+		 FROM edda_galaxy.baseline_chunk c JOIN edda_galaxy.baseline_system s ON s.chunk=c.hash
+		 WHERE s.address='8'",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	sqlx::query("INSERT INTO edda_galaxy.backfill_cursor(extractor,shard,revision,last_hash,chunks) VALUES('visit',0,1,$1,1)")
+		.bind(&hash).execute(&mut db).await?;
+	let error = prepare::<Visit>(&mut db, None, false).await.unwrap_err();
+	assert!(
+		error
+			.to_string()
+			.contains("hash-order backfill cursor exists for visit")
+	);
+	assert_eq!(progress(&mut db).await?[0]["last_hash"], hash);
+	sqlx::query("DELETE FROM edda_galaxy.backfill_cursor WHERE extractor='visit'")
+		.execute(&mut db)
+		.await?;
+
+	prepare::<Visit>(&mut db, None, false).await?;
+	assert_eq!(batch(&mut db, &Visit, 0, 3, None).await?.unwrap().chunks, 3);
+	// Change the heap tuple of a still-live, not-yet-visited chunk.
+	let mut writer = database.connect().await?;
+	sqlx::raw_sql(
+		"BEGIN; DELETE FROM edda_galaxy.baseline_system WHERE address='9';
+		UPDATE edda_galaxy.baseline_chunk SET refs=refs-1 WHERE hash IN
+			(SELECT chunk FROM edda_galaxy.baseline_system WHERE address='8'); COMMIT",
+	)
+	.execute(&mut writer)
+	.await?;
+	let current_id: i64 = sqlx::query_scalar(
+		"SELECT pg_column_toast_chunk_id(payload)::bigint FROM edda_galaxy.baseline_chunk WHERE hash=$1",
+	)
+	.bind(&hash)
+	.fetch_one(&mut writer)
+	.await?;
+	assert_eq!(current_id, value_id);
+	assert_eq!(batch(&mut db, &Visit, 0, 2, None).await?.unwrap().chunks, 2);
+	db.close().await?;
+
+	let mut db = database.connect().await?;
+	assert_eq!(walk(&mut db, &Visit).await?.chunks, 3);
+	let expected: Vec<String> = sqlx::query_scalar(
+		"SELECT s.address FROM edda_galaxy.baseline_system s
+		 JOIN edda_galaxy.baseline_chunk c ON c.hash=s.chunk
+		 ORDER BY coalesce(pg_column_toast_chunk_id(c.payload)::bigint,0), c.hash COLLATE \"C\"",
+	)
+	.fetch_all(&mut db)
+	.await?;
+	let visited: Vec<String> =
+		sqlx::query_scalar("SELECT address FROM public.visits ORDER BY visit")
+			.fetch_all(&mut db)
+			.await?;
+	assert_eq!(visited, expected);
+	assert_eq!(visited.len(), 8);
+	assert_ne!(visited, {
+		sqlx::query_scalar::<_, String>(
+			"SELECT address FROM edda_galaxy.baseline_system ORDER BY chunk",
+		)
+		.fetch_all(&mut db)
+		.await?
+	});
+	pg.stop().await
+}
+
+fn sample(address: u64) -> Vec<String> {
+	(0..200)
+		.map(|part| {
+			format!(
+				"{:x}",
+				Sha256::digest(format!("{address}/{part}").as_bytes())
+			)
+		})
+		.collect()
+}
+
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL baseline lock proof"]
 async fn body_value_backfill_queues_between_baseline_writes() -> Result<()> {
@@ -381,9 +486,7 @@ async fn body_value_backfill_queues_between_baseline_writes() -> Result<()> {
 	let database = fixture(&pg).await?;
 	let mut db = database.connect().await?;
 	ingest(&mut db, &[system(42)]).await?;
-	let hash: String = sqlx::query_scalar("SELECT hash FROM edda_galaxy.baseline_chunk")
-		.fetch_one(&mut db)
-		.await?;
+	prepare::<BodyValues>(&mut db, None, false).await?;
 	let mut writer = database.connect().await?;
 	let lock = "SELECT pg_advisory_xact_lock(3671360037)";
 	let extractor = BodyValues::configured()?;
@@ -417,9 +520,7 @@ async fn body_value_backfill_queues_between_baseline_writes() -> Result<()> {
 	};
 	let backfill = async {
 		wait_for_writer.await?;
-		let result = batch(&mut db, &extractor, shard(&hash), None)
-			.await?
-			.unwrap();
+		let result = batch(&mut db, &extractor, 0, 1, None).await?.unwrap();
 		assert_eq!(result.systems, 1);
 		assert!(result.write > Duration::from_millis(500));
 		Ok::<_, anyhow::Error>(())

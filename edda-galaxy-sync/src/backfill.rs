@@ -4,7 +4,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
 use edda_galaxy::backfill::{
-	BaselineBusy, Batch, BodySignals, BodyValues, DryCursor, Extractor, Stations, System, batch,
+	BaselineBusy, Batch, BodySignals, BodyValues, DEFAULT_BATCH_SIZE, DryCursor, Extractor,
+	MAX_BATCH_SIZE, Stations, System, batch, prepare,
 };
 use serde_json::json;
 use sqlx::PgConnection;
@@ -19,7 +20,7 @@ pub(crate) struct Options {
 	/// Extractor to run. Scan validates the codec and records progress.
 	#[arg(long, value_enum)]
 	extractor: Choice,
-	/// Restrict this worker to one of the 16 hash ranges.
+	/// Restrict this worker to one of the 16 TOAST value-ID ranges.
 	#[arg(long, value_parser = clap::value_parser!(u8).range(0..16))]
 	shard: Option<u8>,
 	/// Maximum number of chunks processed by this invocation.
@@ -28,7 +29,10 @@ pub(crate) struct Options {
 	/// Read from the start without calling extractor writes or changing progress.
 	#[arg(long)]
 	dry_run: bool,
-	/// Delay after each committed chunk, in milliseconds.
+	/// Maximum chunk entries read and checkpointed per transaction.
+	#[arg(long, default_value_t = DEFAULT_BATCH_SIZE, value_parser = clap::value_parser!(u8).range(1..=i64::from(MAX_BATCH_SIZE)))]
+	batch_size: u8,
+	/// Delay after each committed batch, in milliseconds.
 	#[arg(long, default_value_t = 25, value_parser = clap::value_parser!(u64).range(0..=1000))]
 	delay_ms: u64,
 }
@@ -59,7 +63,7 @@ impl Extractor for Scan {
 const MAX_RETRIES: u32 = 5;
 
 /// Lock and statement timeouts, deadlocks and serialization failures roll back
-/// the whole batch, so the same chunk can be retried from its committed cursor.
+/// the whole batch, so it can be retried from its committed cursor.
 fn transient(error: &anyhow::Error) -> bool {
 	error.chain().any(|cause| {
 		cause
@@ -110,7 +114,7 @@ struct Totals {
 
 impl Totals {
 	fn add(&mut self, batch: &Batch) -> Result<()> {
-		self.chunks += 1;
+		self.chunks += u64::from(batch.chunks);
 		self.systems += u64::from(batch.systems);
 		self.missing_mass += batch.missing_mass;
 		self.bytes += u64::try_from(batch.compressed_bytes)?;
@@ -119,6 +123,30 @@ impl Totals {
 		self.decode += batch.decode;
 		self.write += batch.write;
 		Ok(())
+	}
+
+	fn report<E: Extractor>(&self, elapsed: Duration, dry_run: bool, interrupted: bool) {
+		#[expect(
+			clippy::cast_precision_loss,
+			reason = "throughput is approximate telemetry"
+		)]
+		let rate = |count: u64, duration: Duration| {
+			(!duration.is_zero()).then(|| count as f64 / duration.as_secs_f64())
+		};
+		println!(
+			"{}",
+			json!({
+				"extractor":E::NAME, "dry_run":dry_run, "interrupted":interrupted,
+				"missing_mass":self.missing_mass,
+				"chunks":self.chunks, "systems":self.systems, "compressed_bytes":self.bytes,
+				"decoded_bytes":self.decoded_bytes, "retries":self.retries,
+				"elapsed_seconds":elapsed.as_secs_f64(),
+				"read_seconds":self.read.as_secs_f64(), "read_chunks_per_second":rate(self.chunks, self.read),
+				"chunks_per_second":rate(self.chunks, elapsed), "systems_per_second":rate(self.systems, elapsed),
+				"decode_seconds":self.decode.as_secs_f64(), "decode_systems_per_second":rate(self.systems, self.decode),
+				"write_seconds":self.write.as_secs_f64(), "write_chunks_per_second":rate(self.chunks, self.write)
+			})
+		);
 	}
 }
 
@@ -146,28 +174,37 @@ async fn run_extractor<E: Extractor>(
 	let limit = options.limit.unwrap_or(u64::MAX);
 	let mut totals = Totals::default();
 	let started = Instant::now();
+	// No checkpoint exists for setup, so shutdown can drop the connection
+	// immediately without waiting for its temporary work table to finish.
+	tokio::pin!(shutdown);
+	check_space(volume, guard.reserve)?;
+	let connection = tokio::select! {
+		biased;
+		signal = &mut shutdown => {
+			signal?;
+			None
+		}
+		db = setup::<E>(url, options) => Some(db?),
+	};
+	let setup_interrupted = connection.is_none();
 	let work = async {
-		let mut db = db(url).await?;
-		let indexed: bool = sqlx::query_scalar(
-			"SELECT EXISTS(SELECT 1 FROM pg_index WHERE indexrelid=to_regclass('edda_galaxy.galaxy_baseline_system_chunk') AND indisvalid)",
-		)
-		.fetch_one(&mut db)
-		.await?;
-		ensure!(
-			indexed,
-			"backfill requires a valid galaxy baseline chunk index (migration 0046)"
-		);
+		let Some(mut db) = connection else {
+			return Ok(());
+		};
 		let shards = options.shard.map_or(0..16, |shard| shard..shard + 1);
 		for shard in shards {
 			let mut dry = DryCursor::default();
 			while !stop.load(Ordering::Relaxed) && totals.chunks < limit {
 				check_space(volume, guard.reserve)?;
+				let size =
+					u8::try_from((limit - totals.chunks).min(u64::from(options.batch_size)))?;
 				let mut retries = 0;
 				let outcome = loop {
 					let error = match batch(
 						&mut db,
 						extractor,
 						shard,
+						size,
 						options.dry_run.then_some(&mut dry),
 					)
 					.await
@@ -205,33 +242,32 @@ async fn run_extractor<E: Extractor>(
 		}
 		Ok(())
 	};
-	let (interrupted, ()) = finish_import(Box::pin(work), &stop, shutdown).await?;
-	#[expect(
-		clippy::cast_precision_loss,
-		reason = "throughput is approximate telemetry"
-	)]
-	let rate = |count: u64, duration: Duration| {
-		(!duration.is_zero()).then(|| count as f64 / duration.as_secs_f64())
+	let interrupted = if setup_interrupted {
+		drop(work);
+		true
+	} else {
+		finish_import(Box::pin(work), &stop, shutdown).await?.0
 	};
-	let elapsed = started.elapsed();
-	println!(
-		"{}",
-		json!({
-			"extractor":E::NAME, "dry_run":options.dry_run, "interrupted":interrupted,
-			"missing_mass":totals.missing_mass,
-			"chunks":totals.chunks, "systems":totals.systems, "compressed_bytes":totals.bytes,
-			"decoded_bytes":totals.decoded_bytes, "retries":totals.retries,
-			"elapsed_seconds":elapsed.as_secs_f64(),
-			"read_seconds":totals.read.as_secs_f64(), "read_chunks_per_second":rate(totals.chunks, totals.read),
-			"chunks_per_second":rate(totals.chunks, elapsed), "systems_per_second":rate(totals.systems, elapsed),
-			"decode_seconds":totals.decode.as_secs_f64(), "decode_systems_per_second":rate(totals.systems, totals.decode),
-			"write_seconds":totals.write.as_secs_f64(), "write_chunks_per_second":rate(totals.chunks, totals.write)
-		})
-	);
+	totals.report::<E>(started.elapsed(), options.dry_run, interrupted);
 	if interrupted {
 		return Err(ImportInterrupted.into());
 	}
 	Ok(())
+}
+
+async fn setup<E: Extractor>(url: Option<&str>, options: &Options) -> Result<PgConnection> {
+	let mut db = db(url).await?;
+	let indexed: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_index WHERE indexrelid=to_regclass('edda_galaxy.galaxy_baseline_system_chunk') AND indisvalid)",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	ensure!(
+		indexed,
+		"backfill requires a valid galaxy baseline chunk index (migration 0046)"
+	);
+	prepare::<E>(&mut db, options.shard, options.dry_run).await?;
+	Ok(db)
 }
 
 #[cfg(test)]

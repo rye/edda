@@ -23,7 +23,7 @@ mod precedence_tests;
 pub(crate) const BASELINE_WRITE_LOCK: i64 = 3_671_360_037;
 
 const MIB: usize = 1024 * 1024;
-const MAX_DECODED: usize = 64 * MIB;
+pub(crate) const MAX_DECODED: usize = 64 * MIB;
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Record {
 	pub(crate) system: Value,

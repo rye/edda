@@ -129,12 +129,27 @@ export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTi
 					body: `{"status":"migration_required","sampled_at_unix":${sampledAt}${bytes}}`,
 					fallback: true,
 				};
+				let maintenance = "";
+				if (progress) {
+					const statusAccess = tx`SELECT has_table_privilege(to_regclass('edda_galaxy.maintenance_status'), 'SELECT') AS readable`;
+					activeQuery = statusAccess;
+					const [{ readable }] = await statusAccess;
+					if (expired) throw new Error("snapshot expired");
+					if (readable) {
+						const status = tx`SELECT (to_jsonb(s) - 'singleton')::text AS payload
+							FROM edda_galaxy.maintenance_status s WHERE singleton`;
+						activeQuery = status;
+						const [row] = await status;
+						if (row) maintenance = `,"maintenance":${row.payload}`;
+					}
+				}
+				if (expired) throw new Error("snapshot expired");
 				const pending = tx.unsafe(query);
 				activeQuery = pending;
 				const rows: { payload: string }[] = await pending;
 				const payload = progress ? `[${rows.map(row => row.payload).join(",")}]` : rows[0].payload;
 				return {
-					body: `{"status":"available","${feed.key}":${payload},"sampled_at_unix":${sampledAt}${bytes}}`,
+					body: `{"status":"available","${feed.key}":${payload}${maintenance},"sampled_at_unix":${sampledAt}${bytes}}`,
 					fallback: progress && rows.length === 0,
 				};
 			});

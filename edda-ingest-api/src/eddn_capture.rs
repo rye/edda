@@ -309,7 +309,7 @@ max_record_bytes = 1024
 			"--config".into(),
 			config.into_os_string(),
 		])?;
-		let settings = settings.unwrap();
+		let settings = settings.eddn.unwrap();
 		assert_eq!(settings.endpoint, endpoint.to_string());
 		let capture = Capture::new(settings)?;
 		assert_eq!(capture.root(), root);
@@ -358,8 +358,8 @@ max_record_bytes = 1024
 			]
 			.map(std::ffi::OsString::from),
 		)?;
-		assert!(settings.is_none());
-		let capture = settings.map(Capture::new).transpose()?;
+		assert!(settings.eddn.is_none());
+		let capture = settings.eddn.map(Capture::new).transpose()?;
 		let (shutdown, stop) = watch::channel(0);
 		serve_with_capture(capture, shutdown, async { Ok(()) }).await?;
 		assert_eq!(*stop.borrow(), 1);

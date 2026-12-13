@@ -890,6 +890,7 @@ dependencies = [
  "edda-test-support",
  "flate2",
  "fs2",
+ "futures-util",
  "libc",
  "memchr",
  "reqwest",
@@ -969,6 +970,7 @@ dependencies = [
  "edda-files",
  "edda-galaxy",
  "edda-galaxy-contract",
+ "edda-galaxy-sync",
  "edda-http",
  "edda-journal-archive",
  "edda-journal-protocol",
@@ -2906,6 +2908,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
+ "uuid",
  "webpki-roots 0.26.11",
 ]
 
@@ -2987,6 +2990,7 @@ dependencies = [
  "stringprep",
  "thiserror 2.0.21",
  "tracing",
+ "uuid",
  "whoami",
 ]
 
@@ -3025,6 +3029,7 @@ dependencies = [
  "stringprep",
  "thiserror 2.0.21",
  "tracing",
+ "uuid",
  "whoami",
 ]
 
@@ -3051,6 +3056,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]

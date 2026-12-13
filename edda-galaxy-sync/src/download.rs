@@ -81,11 +81,21 @@ pub async fn fetch(
 	loopback: bool,
 	shutdown: impl Future<Output = io::Result<()>>,
 ) -> Result<PathBuf> {
+	fetch_with_policy(root, a, reserve, (loopback, false), shutdown).await
+}
+
+pub async fn fetch_with_policy(
+	root: &Path,
+	a: &Artifact,
+	reserve: u64,
+	policy: (bool, bool),
+	shutdown: impl Future<Output = io::Result<()>>,
+) -> Result<PathBuf> {
 	fetch_with_sync(
 		root,
 		a,
 		reserve,
-		loopback,
+		policy,
 		shutdown,
 		(SYNC_BYTES, fs::File::sync_all),
 	)
@@ -96,7 +106,7 @@ async fn fetch_with_sync(
 	root: &Path,
 	a: &Artifact,
 	reserve: u64,
-	loopback: bool,
+	(loopback, hosted): (bool, bool),
 	shutdown: impl Future<Output = io::Result<()>>,
 	sync: (u64, impl FnMut(&File) -> io::Result<()>),
 ) -> Result<PathBuf> {
@@ -122,13 +132,17 @@ async fn fetch_with_sync(
 		}
 	}
 	let a = a.clone();
-	crate::interruptible_blocking(shutdown, move |stop| {
-		let _guard = guard;
-		finish_download(&a, &dir, &final_path, &part, &synced, || {
-			crate::check_import_interrupt(stop)
-		})?;
-		Ok(final_path)
-	})
+	crate::interruptible_artifact(
+		shutdown,
+		move |stop| {
+			let _guard = guard;
+			finish_download(&a, &dir, &final_path, &part, &synced, || {
+				crate::check_import_interrupt(stop)
+			})?;
+			Ok(final_path)
+		},
+		hosted,
+	)
 	.await
 }
 
@@ -643,15 +657,45 @@ pub async fn discover_with_loopback(a: Artifact, loopback: bool) -> Result<Artif
 		.context("metadata HTTP 404 Not Found")
 }
 
-pub async fn discover_if_present(mut a: Artifact, loopback: bool) -> Result<Option<Artifact>> {
+pub async fn discover_if_present(a: Artifact, loopback: bool) -> Result<Option<Artifact>> {
+	discover_metadata(a, loopback, None, None, true).await
+}
+
+pub async fn discover_changed(
+	a: Artifact,
+	loopback: bool,
+	etag: Option<&str>,
+	modified: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<Option<Artifact>> {
+	discover_metadata(a, loopback, etag, modified, false).await
+}
+
+async fn discover_metadata(
+	mut a: Artifact,
+	loopback: bool,
+	etag: Option<&str>,
+	modified: Option<chrono::DateTime<chrono::Utc>>,
+	allow_missing: bool,
+) -> Result<Option<Artifact>> {
 	a.validate(loopback)?;
 	let previous_etag = a.etag.clone();
-	let r = client(loopback)?
+	let mut request = client(loopback)?
 		.head(&a.url)
-		.header(header::ACCEPT_ENCODING, "identity")
-		.send()
-		.await?;
-	if r.status() == reqwest::StatusCode::NOT_FOUND {
+		.header(header::ACCEPT_ENCODING, "identity");
+	if let Some(etag) = etag {
+		request = request.header(header::IF_NONE_MATCH, etag);
+	}
+	if let Some(modified) = modified {
+		request = request.header(
+			header::IF_MODIFIED_SINCE,
+			modified.format("%a, %d %b %Y %H:%M:%S GMT").to_string(),
+		);
+	}
+	let r = request.send().await?;
+	if (allow_missing && r.status() == reqwest::StatusCode::NOT_FOUND)
+		|| ((etag.is_some() || modified.is_some())
+			&& r.status() == reqwest::StatusCode::NOT_MODIFIED)
+	{
 		return Ok(None);
 	}
 	ensure!(
@@ -996,7 +1040,7 @@ mod tests {
 			root.path(),
 			&a,
 			0,
-			true,
+			(true, false),
 			std::future::pending(),
 			(cadence as u64, |file: &File| {
 				syncs += 1;

@@ -116,6 +116,7 @@ struct Identity {
 	process: String,
 	root: String,
 	source_kind: &'static str,
+	fence: Option<crate::maintenance::Fence>,
 }
 
 pub struct Publisher(Option<JoinHandle<()>>);
@@ -147,7 +148,12 @@ pub fn share(observer: Observer) -> (Observer, Observer) {
 	clippy::unchecked_time_subtraction,
 	reason = "the subsecond wall-clock offset aligns the current monotonic instant to a second boundary"
 )]
-pub fn start(root: &Path, url: Option<&str>, source_kind: &'static str) -> (Observer, Publisher) {
+pub fn start(
+	root: &Path,
+	url: Option<&str>,
+	source_kind: &'static str,
+	fence: Option<crate::maintenance::Fence>,
+) -> (Observer, Publisher) {
 	let Some((root, options)) = root
 		.canonicalize()
 		.ok()
@@ -162,6 +168,7 @@ pub fn start(root: &Path, url: Option<&str>, source_kind: &'static str) -> (Obse
 		process: format!("{}-{}", std::process::id(), uuid::Uuid::new_v4()),
 		root,
 		source_kind,
+		fence,
 	};
 	let now = chrono::Utc::now();
 	let anchor = Instant::now() - Duration::from_nanos(u64::from(now.timestamp_subsec_nanos()));
@@ -275,6 +282,9 @@ async fn flush(db: &mut PgConnection, identity: &Identity, window: &Window) -> R
 		.collect();
 	let mut tx = db.begin().await?;
 	short_timeout(&mut tx).await?;
+	if let Some(fence) = &identity.fence {
+		fence.check(&mut tx).await?;
+	}
 	sqlx::query(include_str!("write_timing.sql"))
 		.bind(window.start)
 		.bind(&identity.process)
@@ -373,6 +383,7 @@ mod tests {
 			process: "test-process".into(),
 			root: "/synthetic".into(),
 			source_kind: "eddn",
+			fence: None,
 		};
 		let start = chrono::Utc::now().timestamp().div_euclid(60) * 60 - 60;
 		let window = || {

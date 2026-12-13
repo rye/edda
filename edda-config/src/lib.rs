@@ -49,7 +49,7 @@ pub fn try_parse_from<T: Parser>(
 	application: &str,
 	input: impl IntoIterator<Item = OsString>,
 ) -> Result<T> {
-	parse_settings(application, Path::new(""), input, None, None, |key| {
+	parse_settings(application, Path::new(""), input, None, &mut [], |key| {
 		std::env::var_os(key)
 	})
 }
@@ -69,10 +69,39 @@ pub fn try_parse_with_table_from<T: Parser, C: serde::de::DeserializeOwned>(
 		Path::new(""),
 		input,
 		None,
-		Some((table, &mut nested)),
+		&mut [(table, &mut nested)],
 		|key| std::env::var_os(key),
 	)?;
 	Ok((args, decode_table(table, nested)?))
+}
+
+/// Two decoded application tables and their configuration directories.
+pub type ApplicationTables<A, B> = (Option<(A, PathBuf)>, Option<(B, PathBuf)>);
+
+/// Read two optional application tables from the same configuration as the CLI.
+///
+/// # Errors
+/// Returns an error if the command line or configuration is invalid.
+pub fn try_parse_with_tables_from<T, A, B>(
+	application: &str,
+	(first, second): (&str, &str),
+	input: impl IntoIterator<Item = OsString>,
+) -> Result<(T, ApplicationTables<A, B>)>
+where
+	T: Parser,
+	A: serde::de::DeserializeOwned,
+	B: serde::de::DeserializeOwned,
+{
+	let (mut a, mut b) = (None, None);
+	let args = parse_settings(
+		application,
+		Path::new(""),
+		input,
+		None,
+		&mut [(first, &mut a), (second, &mut b)],
+		|key| std::env::var_os(key),
+	)?;
+	Ok((args, (decode_table(first, a)?, decode_table(second, b)?)))
 }
 
 /// Read a shared application table for a host whose existing CLI is parsed separately.
@@ -157,7 +186,7 @@ pub fn try_parse_profile_from<T: Parser>(
 	bindings: Bindings<'_>,
 	env: impl Fn(&str) -> Option<OsString>,
 ) -> Result<T> {
-	parse_settings(application, directory, input, Some(bindings), None, env)
+	parse_settings(application, directory, input, Some(bindings), &mut [], env)
 }
 
 #[must_use]
@@ -376,7 +405,7 @@ fn parse_settings<T: Parser>(
 	directory: &Path,
 	input: impl IntoIterator<Item = OsString>,
 	profile: Option<Bindings<'_>>,
-	nested: Option<NestedTable<'_>>,
+	nested: &mut [NestedTable<'_>],
 	env: impl Fn(&str) -> Option<OsString>,
 ) -> Result<T> {
 	let mut args: Vec<_> = input.into_iter().collect();
@@ -390,10 +419,10 @@ fn parse_settings<T: Parser>(
 	let files = ConfigFiles::extract(&mut args, profile.is_some())?;
 	let mut sources =
 		ConnectionSources::new(application, directory, &files, profile.is_some(), &env)?;
-	if let Some((table, output)) = nested {
-		*output = sources
+	for (table, output) in nested {
+		**output = sources
 			.config
-			.remove(table)
+			.remove(*table)
 			.map(|value| (value, sources.config_path.clone()));
 	}
 	let Bindings { root, subcommand } = profile.unwrap_or_default();
@@ -623,7 +652,7 @@ mod tests {
 				root,
 				std::iter::once(app.into()).chain(args),
 				None,
-				None,
+				&mut [],
 				|_| None,
 			)
 		};
@@ -668,7 +697,7 @@ mod tests {
 			fs::create_dir_all(path.parent().unwrap())?;
 			fs::write(path, data)?;
 		}
-		let error = parse_settings::<Settings>(app, root, [app.into()], None, None, |_| None)
+		let error = parse_settings::<Settings>(app, root, [app.into()], None, &mut [], |_| None)
 			.unwrap_err()
 			.to_string();
 		assert!(error.contains(&old.display().to_string()));
@@ -697,7 +726,8 @@ mod tests {
 			root.join("config.toml"),
 			"server = 'local'\ntoken_file = 'local.token'\n",
 		)?;
-		let settings = parse_settings::<Settings>(app, root, [app.into()], None, None, |_| None)?;
+		let settings =
+			parse_settings::<Settings>(app, root, [app.into()], None, &mut [], |_| None)?;
 		assert_eq!(settings.server, "local");
 		assert_eq!(settings.token_file, root.join("local.token"));
 		assert!(old.is_file());
@@ -735,7 +765,7 @@ mod tests {
 						.chain(extra.iter().copied())
 						.map(Into::into),
 					None,
-					None,
+					&mut [],
 					|_| None,
 				)
 				.unwrap()
@@ -763,7 +793,7 @@ mod tests {
 			root,
 			["edda-ingest-api"].into_iter().map(Into::into),
 			None,
-			None,
+			&mut [],
 			|_| None,
 		)
 		.unwrap();
@@ -806,7 +836,7 @@ mod tests {
 					.chain(args.iter().copied())
 					.map(Into::into),
 				None,
-				None,
+				&mut [],
 				|key| {
 					(key == "EDDA_CONFIG")
 						.then_some(selected)
@@ -886,7 +916,7 @@ mod tests {
 				directory.path(),
 				["edda-collector".into()],
 				None,
-				None,
+				&mut [],
 				|_| None,
 			)
 			.unwrap_err();

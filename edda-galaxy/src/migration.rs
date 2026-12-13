@@ -25,6 +25,11 @@ const ADDITIVE_TABLES: &[(i32, &str, &str)] = &[
 		include_str!("../../migrations/0051_galaxy_backfill.sql"),
 		"backfill cursor",
 	),
+	(
+		52,
+		include_str!("../../migrations/0052_galaxy_maintenance.sql"),
+		"scheduled maintenance",
+	),
 ];
 
 /// Versions of the registered legacy migrations that add relations. Catalogs

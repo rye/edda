@@ -1,0 +1,974 @@
+use crate::{
+	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, REBOOTSTRAP_PIN,
+	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
+	check_import_interrupt, configure_scope, coverage, db, download, gaps, guarded_listen, import,
+	import_interrupted, import_signals, import_with_shutdown, init, interruptible_blocking, load,
+	lock, maintenance, maintenance_coverage_status, order_archives, parser, reporting,
+	retry_rejected, scope, shard_queue, spansh_chain, spool, status, storage, worker, write_timing,
+};
+use anyhow::{Context, Result, ensure};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
+use edda_galaxy::storage_limit::StorageLimit;
+use edda_galaxy::write_timing::observe;
+use serde_json::{Value, json};
+use std::{
+	fs::{self, File},
+	io::BufReader,
+	path::{Path, PathBuf},
+	sync::atomic::Ordering,
+};
+
+#[derive(Parser)]
+#[command(about = "Durable EDDN capture and independent complete-galaxy projection")]
+pub(super) struct Cli {
+	/// Shared TOML file for `listen` (overrides `EDDA_CONFIG`).
+	#[arg(long, global = true, conflicts_with = "no_config")]
+	config: Option<PathBuf>,
+	/// Disable shared TOML settings for listen.
+	#[arg(long, global = true)]
+	no_config: bool,
+	#[arg(long, default_value = ".edda/galaxy-sync")]
+	root: PathBuf,
+	#[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+	database_url: Option<String>,
+	/// Free bytes to reserve on both volumes (default 10 GiB).
+	#[arg(long)]
+	pub(super) disk_reserve_bytes: Option<u64>,
+	#[arg(long)]
+	database_volume: Option<PathBuf>,
+	/// Import telemetry volume measured on this host.
+	#[arg(long, env = "EDDA_GALAXY_DATABASE_VOLUME_PATH")]
+	database_volume_path: Option<PathBuf>,
+	/// Detail heatmap center X, center Z and half extent in light years.
+	#[arg(long, num_args = 3, allow_hyphen_values = true)]
+	coverage_detail: Option<Vec<f64>>,
+	#[command(subcommand)]
+	pub(super) command: Command,
+}
+#[derive(Subcommand)]
+pub(super) enum Command {
+	/// Split one Spansh gzip publication into a durable shard queue.
+	Split {
+		/// Local gzip path or HTTPS URL.
+		input: String,
+		#[arg(long, requires = "input")]
+		etag: Option<String>,
+		#[arg(long, value_parser = ["full", "1month", "7days", "1day"])]
+		tier: String,
+		#[arg(long)]
+		output: PathBuf,
+		#[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=4))]
+		compression_threads: u32,
+		/// Free bytes to leave on the output volume.
+		#[arg(long, default_value_t = 10 * 1024 * 1024 * 1024)]
+		reserve_bytes: u64,
+	},
+	Init,
+	Migrate,
+	/// Walk retained galaxy chunks and checkpoint an extractor.
+	Backfill(backfill::Options),
+	/// Aggregate the retained galaxy store and publish one coverage snapshot.
+	CoverageSnapshot {
+		#[arg(long, default_value_t = 3600)]
+		statement_timeout_seconds: u64,
+	},
+	/// Explicitly use the fresh measured P4 ledger for this root's budget checks.
+	BindLedger {
+		#[arg(long)]
+		ledger: PathBuf,
+	},
+	/// Persist the full compressed source anchor and additional retained filesystem paths.
+	ConfigureBudget {
+		#[arg(long)]
+		manifest: PathBuf,
+		#[arg(long)]
+		include_path: Vec<PathBuf>,
+		#[arg(long, default_value_t = 21_474_836_480)]
+		margin_bytes: u64,
+		/// Stable partial source filename; reserve its remaining pinned bytes.
+		#[arg(long)]
+		source_path: Option<PathBuf>,
+		/// Maximum accounted bytes for this root (default 236990713146).
+		#[arg(long, conflicts_with = "disk_floor_only")]
+		ceiling_bytes: Option<u64>,
+		/// Use the configured disk reserve on the sync and database volumes.
+		#[arg(long)]
+		disk_floor_only: bool,
+	},
+	/// Detailed heap/TOAST/index and retained filesystem accounting.
+	StorageReport,
+
+	ConfigureScope {
+		/// Admit located systems across the galaxy.
+		#[arg(long, conflicts_with_all = ["center_ly", "half_extent_ly"])]
+		all: bool,
+		#[arg(
+			long,
+			num_args = 3,
+			allow_hyphen_values = true,
+			required_unless_present = "all"
+		)]
+		center_ly: Vec<f64>,
+		/// Box half extent in light-years (default: 500).
+		#[arg(long, requires = "center_ly")]
+		half_extent_ly: Option<f64>,
+	},
+	/// Re-read a completed artifact and check its original SHA256 receipt.
+	Verify {
+		#[arg(long)]
+		manifest: PathBuf,
+	},
+	Adopt {
+		#[arg(long)]
+		manifest: PathBuf,
+		#[arg(long)]
+		input: PathBuf,
+	},
+	/// HEAD-only finalized `EDGalaxyData` daily archive discovery, no repeated polling.
+	DiscoverArchives {
+		#[arg(long)]
+		from: chrono::NaiveDate,
+		#[arg(long)]
+		until: chrono::NaiveDate,
+		#[arg(
+			long,
+			value_delimiter = ',',
+			default_values = edda_galaxy::projected_archive_families()
+		)]
+		families: Vec<String>,
+		#[arg(long)]
+		output: PathBuf,
+	},
+	/// Foreground Spansh-only supervisor; refresh metadata on every cycle.
+	Maintain {
+		#[arg(long, default_value = "https://downloads.spansh.co.uk/galaxy.json.gz")]
+		full_url: String,
+		#[arg(
+			long,
+			default_value = "https://downloads.spansh.co.uk/galaxy_1day.json.gz"
+		)]
+		day_url: String,
+		#[arg(
+			long,
+			default_value = "https://downloads.spansh.co.uk/galaxy_7days.json.gz"
+		)]
+		week_url: String,
+		#[arg(
+			long,
+			default_value = "https://downloads.spansh.co.uk/galaxy_1month.json.gz"
+		)]
+		month_url: String,
+		#[arg(long, default_value_t = 21600)]
+		interval_seconds: u64,
+		#[arg(long, default_value_t = 10737418240)]
+		reserve_bytes: u64,
+		#[arg(long, default_value_t = 16_777_216)]
+		max_record_bytes: usize,
+		#[arg(long)]
+		allow_full: bool,
+		/// Start an empty chain from the 1month dump and accept the earlier gap.
+		#[arg(long, value_enum, conflicts_with = "allow_full")]
+		bootstrap: Option<Bootstrap>,
+		/// Accept a gap and recover from one pinned 1month dump.
+		#[arg(long, value_enum, conflicts_with_all = ["bootstrap", "allow_full"], requires = "once")]
+		rebootstrap: Option<Bootstrap>,
+		/// Number of completed rolling artifacts to retain per tier (at least 1).
+		#[arg(
+			long,
+			default_value_t = 1,
+			value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..)
+		)]
+		retain_completed_per_tier: usize,
+		#[arg(long, hide = true)]
+		allow_loopback_http: bool,
+		/// Run one reconciliation cycle and fail explicitly on a cycle error.
+		#[arg(long)]
+		once: bool,
+	},
+	/// Read a bounded raw system JSONL sample and report sizing observations.
+	SizeSample {
+		#[arg(long)]
+		input: PathBuf,
+		#[arg(long, default_value_t = 16_777_216)]
+		max_record_bytes: usize,
+	},
+	RetryRejected {
+		#[arg(long, default_value_t = 16_777_216)]
+		max_record_bytes: usize,
+	},
+	/// Inspect HEAD metadata and publish an immutable pinned manifest (no body download).
+	Inspect {
+		#[arg(long)]
+		url: String,
+		#[arg(long)]
+		kind: String,
+		#[arg(long, default_value = "gzip")]
+		encoding: String,
+		#[arg(long)]
+		coverage_start: chrono::DateTime<chrono::Utc>,
+		#[arg(long)]
+		coverage_end: chrono::DateTime<chrono::Utc>,
+		#[arg(long)]
+		output: PathBuf,
+	},
+	Status {
+		/// Print only the Spansh chain for the configured scope.
+		#[arg(long)]
+		spansh_coverage: bool,
+	},
+	Preflight {
+		#[arg(long)]
+		required_bytes: u64,
+		#[arg(long, default_value_t = 10_737_418_240)]
+		reserve_bytes: u64,
+	},
+	Listen {
+		#[arg(long, default_value = edda_eddn::DEFAULT_ENDPOINT)]
+		endpoint: String,
+		#[arg(long, default_value_t = edda_eddn::DEFAULT_QUEUE_BYTES)]
+		queue_bytes: u64,
+		#[arg(long, default_value_t = edda_eddn::DEFAULT_RESERVE_BYTES)]
+		reserve_bytes: u64,
+		#[arg(long, default_value_t = edda_eddn::DEFAULT_MAX_RECORD_BYTES)]
+		max_record_bytes: usize,
+	},
+	Worker {
+		#[arg(long)]
+		once: bool,
+		#[arg(long)]
+		replay_from: Option<u64>,
+	},
+	Download {
+		#[arg(long)]
+		manifest: PathBuf,
+		#[arg(long, default_value_t = 10_737_418_240)]
+		reserve_bytes: u64,
+	},
+	Import {
+		#[arg(long)]
+		manifest: PathBuf,
+		#[arg(long, default_value_t = 16_777_216)]
+		max_record_bytes: usize,
+	},
+	/// Import and retire verified Spansh shards from a local inbox.
+	ImportShards(shard_queue::Args),
+	/// Select the smallest newer rolling dump that extends continuous coverage.
+	Reconcile {
+		#[arg(long)]
+		manifests: PathBuf,
+		#[arg(long, default_value_t = 10_737_418_240)]
+		reserve_bytes: u64,
+		#[arg(long, default_value_t = 16_777_216)]
+		max_record_bytes: usize,
+	},
+	/// Explicit finite one-shot archive manifest list; never polls archives.
+	CatchUp {
+		#[arg(long)]
+		manifests: PathBuf,
+		#[arg(long)]
+		from: chrono::DateTime<chrono::Utc>,
+		#[arg(long)]
+		until: chrono::DateTime<chrono::Utc>,
+		#[arg(long, default_value_t = 10_737_418_240)]
+		reserve_bytes: u64,
+		#[arg(long, default_value_t = 16_777_216)]
+		max_record_bytes: usize,
+	},
+	/// Fill a bounded batch of recorded capture gaps from finalized daily archives.
+	FillGaps {
+		#[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u8).range(1..=31))]
+		max_days: u8,
+		/// Earliest UTC archive day to consider in this run.
+		#[arg(long)]
+		from: Option<chrono::NaiveDate>,
+		#[arg(long, default_value_t = 10_737_418_240)]
+		reserve_bytes: u64,
+		#[arg(long, default_value_t = 16_777_216)]
+		max_record_bytes: usize,
+	},
+	Cleanup {
+		/// Minimum queue file age; cleanup never deletes newer acknowledged records.
+		#[arg(long, default_value_t = 86400)]
+		older_than_seconds: u64,
+		#[arg(long)]
+		apply: bool,
+		#[arg(long, default_value_t = 1000)]
+		limit: usize,
+	},
+	Purge {
+		#[arg(long)]
+		before: String,
+		#[arg(long, default_value_t = 1000)]
+		limit: i64,
+		#[arg(long)]
+		apply: bool,
+	},
+	/// Repack shadowed baseline members and retire unreferenced chunks.
+	CompactBaseline {
+		#[arg(long, default_value_t = 2)]
+		limit: i64,
+		#[arg(long)]
+		apply: bool,
+	},
+}
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(super) enum Bootstrap {
+	Month,
+}
+
+/// Runs the galaxy sync command-line application.
+///
+/// # Errors
+/// Returns an error if the selected command fails.
+pub async fn run() -> Result<std::process::ExitCode> {
+	match dispatch().await {
+		Ok(()) => Ok(std::process::ExitCode::SUCCESS),
+		Err(error) if import_interrupted(&error) => {
+			eprintln!("{error:#}");
+			Ok(std::process::ExitCode::from(130))
+		}
+		Err(error) => Err(error),
+	}
+}
+
+#[expect(
+	clippy::too_many_lines,
+	reason = "the command dispatch keeps each CLI arm with its startup and exit ordering"
+)]
+async fn dispatch() -> Result<()> {
+	let matches = Cli::command().get_matches();
+	let c = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+	if let Command::Listen {
+		endpoint,
+		queue_bytes,
+		reserve_bytes,
+		max_record_bytes,
+	} = c.command
+	{
+		let (mut config, directory) = if c.no_config {
+			None
+		} else {
+			edda_config::shared_application_table::<edda_eddn::Config>(
+				"edda-galaxy-sync",
+				"eddn",
+				c.config.as_deref(),
+			)?
+		}
+		.unwrap_or_default();
+		config.rebase(&directory);
+		let listen = matches
+			.subcommand_matches("listen")
+			.expect("listen subcommand");
+		let explicit = |name| listen.value_source(name) == Some(ValueSource::CommandLine);
+		if matches.value_source("root") == Some(ValueSource::CommandLine)
+			|| config.spool_root.as_os_str().is_empty()
+		{
+			config.spool_root = c.root;
+		}
+		if explicit("endpoint") {
+			config.endpoint = endpoint;
+		}
+		if explicit("queue_bytes") {
+			config.queue_bytes = queue_bytes;
+		}
+		if explicit("reserve_bytes") {
+			config.reserve_bytes = reserve_bytes;
+		}
+		if explicit("max_record_bytes") {
+			config.max_record_bytes = max_record_bytes;
+		}
+		ensure!(spool::exists(&config.spool_root), "run init first");
+		return guarded_listen(c.database_url, config).await;
+	}
+	if let Command::Split {
+		input,
+		etag,
+		tier,
+		output,
+		compression_threads,
+		reserve_bytes,
+	} = c.command
+	{
+		use crate::split::{Input, split_with_check};
+		let policy = edda_config::galaxy_shard_policy(Path::new("."), &tier)?;
+		let input = if input.contains("://") {
+			Input::Https {
+				url: input.parse()?,
+				etag: etag.context("HTTPS input requires --etag")?,
+			}
+		} else {
+			ensure!(etag.is_none(), "--etag requires an HTTPS URL");
+			Input::Local(input.into())
+		};
+		let manifest = interruptible_blocking(import_signals()?, move |stop| {
+			split_with_check(
+				&input,
+				&output,
+				&tier,
+				policy,
+				compression_threads,
+				reserve_bytes,
+				|| {
+					if stop.load(Ordering::Relaxed) {
+						return Err(std::io::Error::other(ImportInterrupted));
+					}
+					Ok(())
+				},
+			)
+		})
+		.await?;
+		println!("published {} shards", manifest.shards.len());
+		return Ok(());
+	}
+	let coverage_detail = c.coverage_detail.as_deref().map(|values| {
+		let [x, z, half_extent_ly] =
+			<[f64; 3]>::try_from(values).expect("clap requires three values");
+		coverage::Detail {
+			x,
+			z,
+			half_extent_ly,
+		}
+	});
+	let report_config = reporting::Config::new(
+		c.database_volume_path
+			.clone()
+			.or_else(|| c.database_volume.clone()),
+		coverage_detail,
+	);
+	if let Command::CoverageSnapshot {
+		statement_timeout_seconds,
+	} = c.command
+	{
+		let scope = c
+			.root
+			.join("scope.json")
+			.try_exists()?
+			.then(|| scope::Scope::load(&c.root))
+			.transpose()?;
+		let detail = coverage::detail(&serde_json::to_value(scope.as_ref())?, coverage_detail)?;
+		let spansh = if let Some(scope) = scope
+			&& spansh_chain::State::exists(&c.root)?
+		{
+			Some(spansh_chain::State::load(&c.root, &scope.id())?.status())
+		} else {
+			None
+		};
+		let id = reporting::rescan(
+			&mut db(c.database_url.as_deref()).await?,
+			detail,
+			statement_timeout_seconds,
+			spansh,
+		)
+		.await?;
+		println!("{}", json!({"snapshot_id":id}));
+		return Ok(());
+	}
+	let guard = ResourceGuard {
+		root: c.root.clone(),
+		database_volume: c.database_volume.clone(),
+		reserve: c.disk_reserve_bytes.unwrap_or(10_737_418_240),
+		reporting: report_config,
+		fence: None,
+		hosted: false,
+	};
+	if matches!(c.command, Command::Init) {
+		init(&c.root)?;
+		println!("initialized {}", c.root.display());
+		return Ok(());
+	}
+	ensure!(spool::exists(&c.root), "run init first");
+	match c.command {
+		Command::Init
+		| Command::CoverageSnapshot { .. }
+		| Command::Listen { .. }
+		| Command::Split { .. } => {}
+		Command::BindLedger { ledger } => budget::bind_ledger(&c.root, &ledger)?,
+		Command::ConfigureBudget {
+			manifest,
+			include_path,
+			margin_bytes,
+			source_path,
+			ceiling_bytes,
+			disk_floor_only,
+		} => {
+			let limit =
+				guard.storage_limit(ceiling_bytes, disk_floor_only, c.disk_reserve_bytes)?;
+			let a: Artifact = load(&manifest)?;
+			budget::configure(&c.root, &a, include_path, margin_bytes, source_path, limit)?;
+		}
+		Command::StorageReport => {
+			let scope = scope::Scope::load_optional(&c.root)?;
+			let mut report = budget::report(&c.root, c.database_url.as_deref()).await?;
+			report["scope_form"] = json!(scope.as_ref().map(scope::Scope::form));
+			println!("{report}");
+		}
+
+		Command::Inspect {
+			url,
+			kind,
+			encoding,
+			coverage_start,
+			coverage_end,
+			output,
+		} => {
+			ensure!(!output.exists(), "manifest output already exists");
+			let a = download::discover(Artifact {
+				url,
+				kind,
+				encoding,
+				coverage_start,
+				coverage_end,
+				bytes: 1,
+				etag: "\"probe\"".into(),
+				sha256: None,
+			})
+			.await?;
+			atomic(&output, &a)?;
+			println!("{}", serde_json::to_string_pretty(&a)?);
+		}
+		Command::RetryRejected { max_record_bytes } => {
+			retry_rejected(&c.root, c.database_url.as_deref(), max_record_bytes, &guard).await?;
+		}
+		Command::SizeSample {
+			input,
+			max_record_bytes,
+		} => {
+			ensure!(
+				(1..=256 * 1024 * 1024).contains(&max_record_bytes),
+				"invalid record bound"
+			);
+			let mut systems = 0u64;
+			let mut bodies = 0u64;
+			let mut stations = 0u64;
+			let mut largest = 0usize;
+			let bytes = input.metadata()?.len();
+			parser::lines(
+				&mut BufReader::new(File::open(input)?),
+				max_record_bytes,
+				|_, v| {
+					systems += 1;
+					bodies += v["bodies"].as_array().map_or(0, |a| a.len() as u64);
+					stations += v["stations"].as_array().map_or(0, |a| a.len() as u64);
+					largest = largest.max(serde_json::to_vec(&v)?.len());
+					Ok(())
+				},
+			)?;
+			println!(
+				"{}",
+				json!({"systems":systems,"bodies":bodies,"stations":stations,"raw_bytes":bytes,"largest_record_bytes":largest,"database_expansion":"not inferred: measure a representative isolated import including indexes/WAL"})
+			);
+		}
+		Command::Maintain {
+			full_url,
+			day_url,
+			week_url,
+			month_url,
+			interval_seconds,
+			reserve_bytes,
+			max_record_bytes,
+			allow_full,
+			bootstrap,
+			rebootstrap,
+			retain_completed_per_tier,
+			allow_loopback_http,
+			once,
+		} => {
+			maintenance::run(
+				maintenance::Config::cli(
+					maintenance::Settings {
+						root: c.root,
+						full_url,
+						day_url,
+						week_url,
+						month_url,
+						interval_seconds,
+						reserve_bytes,
+						max_record_bytes,
+						allow_full,
+						bootstrap_month: bootstrap.is_some(),
+						allow_loopback_http,
+						retain_completed_per_tier,
+					},
+					c.database_url,
+					guard,
+					once,
+					rebootstrap.is_some(),
+				),
+				import_signals()?,
+			)
+			.await?;
+		}
+		Command::DiscoverArchives {
+			from,
+			until,
+			families,
+			output,
+		} => {
+			ensure!(
+				from < until && until - from <= chrono::Duration::days(31),
+				"range must be 1..31 days (until exclusive)"
+			);
+			ensure!(
+				until <= chrono::Utc::now().date_naive(),
+				"only finalized dates before today; current-day gap remains partial"
+			);
+			ensure!(!output.exists(), "output already exists");
+			let mut list = Vec::new();
+			let mut day = from;
+			while day < until {
+				for family in &families {
+					ensure!(
+						family
+							.bytes()
+							.all(|b| b.is_ascii_alphanumeric() || b == b'.'),
+						"invalid archive family"
+					);
+					let a =
+						download::discover(archive_probe(day, archive_url(day, family))).await?;
+					list.push(a);
+				}
+				day = day.succ_opt().context("date overflow")?;
+			}
+			order_archives(&mut list)?;
+			atomic(&output, &list)?;
+			println!(
+				"{}",
+				json!({"artifacts":list.len(),"from":from,"until":until,"coverage":"partial: selected families only; current day excluded; archive availability is not delivery completeness"})
+			);
+		}
+		Command::ConfigureScope {
+			all,
+			center_ly,
+			half_extent_ly,
+		} => {
+			let requested = if all {
+				scope::Scope::All { all: true }
+			} else {
+				scope::Scope::Box {
+					center_ly: center_ly
+						.try_into()
+						.map_err(|_| anyhow::anyhow!("three center coordinates required"))?,
+					half_extent_ly: half_extent_ly.unwrap_or(500.),
+				}
+			};
+			let s = configure_scope(&c.root, requested)?;
+			let mut report = json!({"scope_hash":s.id(),"scope_form":s.form()});
+			if let scope::Scope::Box { half_extent_ly, .. } = s {
+				report["half_extent_ly"] = json!(half_extent_ly);
+				report["center"] = json!("stored in private operational scope.json");
+			}
+			println!("{report}");
+		}
+		Command::Verify { manifest } => {
+			let a: Artifact = load(&manifest)?;
+			let id = a.id();
+			interruptible_blocking(import_signals()?, move |stop| {
+				download::verified_with_check(&c.root, &a, true, || check_import_interrupt(stop))
+			})
+			.await?;
+			println!("verified {id}");
+		}
+		Command::Adopt { manifest, input } => {
+			let a: Artifact = load(&manifest)?;
+			let path = interruptible_blocking(import_signals()?, move |stop| {
+				download::adopt_with_check(&c.root, &a, &input, || check_import_interrupt(stop))
+			})
+			.await?;
+			println!("{}", path.display());
+		}
+		Command::Backfill(options) => {
+			backfill::run(&options, c.database_url.as_deref(), &guard).await?;
+		}
+		Command::Migrate => edda_galaxy::migrate(&mut db(c.database_url.as_deref()).await?).await?,
+		Command::Status {
+			spansh_coverage: true,
+		} => {
+			let scope = scope::Scope::load(&c.root)?;
+			println!("{}", maintenance_coverage_status(&c.root, &scope.id())?);
+		}
+		Command::Status {
+			spansh_coverage: false,
+		} => {
+			status::print_local(&c.root)?;
+			if (spansh_chain::State::exists(&c.root)?
+				|| c.root.join(BOOTSTRAP_PIN).try_exists()?
+				|| c.root.join(REBOOTSTRAP_PIN).try_exists()?)
+				&& let Some(scope) = scope::Scope::load_optional(&c.root)?
+			{
+				let coverage = maintenance_coverage_status(&c.root, &scope.id())?;
+				println!("{}", json!({"spansh_coverage":coverage}));
+			}
+			let mut connection = if c.database_url.is_some() {
+				Some(db(c.database_url.as_deref()).await?)
+			} else {
+				None
+			};
+			if let Some(report) = gaps::status(&c.root, connection.as_mut()).await? {
+				println!("{report}");
+			}
+			if let Some(connection) = connection.as_mut() {
+				println!("{}", edda_galaxy::status(connection).await?);
+				println!(
+					"{}",
+					json!({"backfill": edda_galaxy::backfill::progress(connection).await?})
+				);
+			}
+		}
+		Command::Preflight {
+			required_bytes,
+			reserve_bytes,
+		} => {
+			let scope = scope::Scope::load_optional(&c.root)?;
+			let limit = StorageLimit::load(&c.root)?;
+			let free = fs2::available_space(&c.root)?;
+			let memory = std::process::Command::new("sysctl")
+				.args(["-n", "hw.memsize"])
+				.output()
+				.ok()
+				.filter(|o| o.status.success())
+				.and_then(|o| String::from_utf8(o.stdout).ok())
+				.and_then(|s| s.trim().parse::<u64>().ok());
+			println!(
+				"{}",
+				json!({"physical_memory_bytes":memory,"linux_meminfo":fs::read_to_string("/proc/meminfo").ok(),"measured_at":chrono::Utc::now()})
+			);
+			if c.database_url.is_some() {
+				let mut connection = db(c.database_url.as_deref()).await?;
+				let bytes: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
+					.fetch_one(&mut connection)
+					.await?;
+				println!("{}", json!({"postgres_database_bytes":bytes}));
+			}
+
+			let floor = limit.check_floor(&c.root);
+			println!(
+				"{}",
+				json!({"scope_form":scope.as_ref().map(scope::Scope::form),"free_bytes":free,"required_bytes":required_bytes,"reserve_bytes":reserve_bytes,"admitted":free>=required_bytes.saturating_add(reserve_bytes)&&floor.is_ok(),"budget_mode":limit.mode(),"hard_budget_bytes":limit.ceiling_bytes,"database_capacity":"measure PostgreSQL volume separately; expansion depends on data/indexes"})
+			);
+			floor?;
+			ensure!(
+				free >= required_bytes.saturating_add(reserve_bytes),
+				"resource admission failed"
+			);
+		}
+		Command::Worker { once, replay_from } => {
+			let (observer, publisher) =
+				write_timing::start(&c.root, c.database_url.as_deref(), "eddn", None);
+			let result = observe(
+				observer,
+				worker(
+					&c.root,
+					c.database_url.as_deref(),
+					once,
+					replay_from,
+					&guard,
+				),
+			)
+			.await;
+			publisher.finish().await;
+			result?;
+		}
+		Command::Download {
+			manifest,
+			reserve_bytes,
+		} => {
+			let a = load(&manifest)?;
+			println!(
+				"{}",
+				download::fetch(&c.root, &a, reserve_bytes, false, import_signals()?)
+					.await?
+					.display()
+			);
+		}
+		Command::Import {
+			manifest,
+			max_record_bytes,
+		} => {
+			import(
+				&c.root,
+				c.database_url.as_deref(),
+				&load(&manifest)?,
+				max_record_bytes,
+				&guard,
+			)
+			.await?;
+		}
+		Command::ImportShards(args) => {
+			shard_queue::run(c.database_url.as_deref(), &guard, args).await?;
+		}
+		Command::Reconcile {
+			manifests,
+			reserve_bytes,
+			max_record_bytes,
+		} => {
+			let _guard = lock(&c.root, "reconcile.lock")?;
+			let templates: Vec<Artifact> = load(&manifests)?;
+			let mut list = Vec::new();
+			for a in templates {
+				let a = download::discover(a).await?;
+				atomic(
+					&c.root
+						.join("artifacts")
+						.join(format!("{}.discovered.json", a.id())),
+					&a,
+				)?;
+				list.push(a);
+			}
+			let scope = scope::Scope::load(&c.root)?;
+			let state = spansh_chain::State::load(&c.root, &scope.id())?;
+			if let Some(a) =
+				spansh_chain::select(&list, &state.generations, false, MonthMode::Normal)?
+			{
+				let shutdown = import_signals()?;
+				tokio::pin!(shutdown);
+				download::fetch(&c.root, a, reserve_bytes, false, &mut shutdown).await?;
+				import_with_shutdown(
+					&c.root,
+					c.database_url.as_deref(),
+					a,
+					max_record_bytes,
+					&guard,
+					ImportMode::Local {
+						month_mode: MonthMode::Normal,
+					},
+					&mut shutdown,
+				)
+				.await?;
+			} else {
+				println!("no newer snapshot");
+			}
+		}
+		Command::CatchUp {
+			manifests,
+			from,
+			until,
+			reserve_bytes,
+			max_record_bytes,
+		} => {
+			ensure!(
+				from < until && until - from <= chrono::Duration::days(31),
+				"explicit archive range must be 1..31 days"
+			);
+			// Exclusive lock proves a capture process currently owns the queue.
+			ensure!(
+				lock(&c.root, "capture.lock").is_err() && c.root.join("listener.json").exists(),
+				"start listener before archive catch-up"
+			);
+			let mut list: Vec<Artifact> = load(&manifests)?;
+			order_archives(&mut list)?;
+			ensure!(!list.is_empty(), "empty archive list");
+			for a in &list {
+				ensure!(
+					a.kind == "archive" && a.coverage_start >= from && a.coverage_end <= until,
+					"archive outside selected range"
+				);
+				a.validate(false)?;
+			}
+			let plan = json!({"from":from,"until":until,"artifacts":list});
+			let ledger = c.root.join("catch-up-plan.json");
+			if ledger.exists() {
+				ensure!(
+					{
+						let old = load::<Value>(&ledger)?;
+						old["from"] == plan["from"]
+							&& old["until"] == plan["until"]
+							&& old["artifacts"].as_array().is_some_and(|rows| {
+								rows.iter()
+									.all(|a| plan["artifacts"].as_array().unwrap().contains(a))
+							})
+					},
+					"one-time catch-up already pinned to another range/list"
+				);
+			}
+			atomic(&ledger, &plan)?;
+			let shutdown = import_signals()?;
+			tokio::pin!(shutdown);
+			catch_up_artifacts(&list, async |a| {
+				download::fetch(&c.root, a, reserve_bytes, false, &mut shutdown).await?;
+				import_with_shutdown(
+					&c.root,
+					c.database_url.as_deref(),
+					a,
+					max_record_bytes,
+					&guard,
+					ImportMode::Local {
+						month_mode: MonthMode::Normal,
+					},
+					&mut shutdown,
+				)
+				.await
+				.map(|(interrupted, _)| interrupted)
+			})
+			.await?;
+			let available_until = list.iter().map(|a| a.coverage_end).max();
+			let listener: Value = load(&c.root.join("listener.json"))?;
+			let state = json!({"requested_from":from,"requested_until":until,"processed_artifacts":list.len(),"available_until":available_until,"listener":listener,"coverage":"partial selected finalized archives; unfilled range after available_until to listener start/current day; source delivery and family completeness not guaranteed"});
+			atomic(&c.root.join("catch-up-state.json"), &state)?;
+			println!("{state}");
+		}
+		Command::FillGaps {
+			max_days,
+			from,
+			reserve_bytes,
+			max_record_bytes,
+		} => {
+			gaps::fill(
+				&guard,
+				c.database_url.as_deref(),
+				gaps::FillOptions {
+					max_days,
+					from,
+					reserve_bytes,
+					max_record_bytes,
+				},
+			)
+			.await?;
+		}
+		Command::Cleanup {
+			apply,
+			limit,
+			older_than_seconds,
+		} => {
+			ensure!((1..=100_000).contains(&limit), "limit must be 1..100000");
+			let _guard = lock(&c.root, "worker.lock")?;
+			let ack = storage::ack(&c.root)?;
+			let count = spool::Reader::open(&c.root)?.cleanup(
+				&c.root,
+				ack,
+				older_than_seconds,
+				limit,
+				apply,
+			)?;
+			println!("{}", json!({"eligible_records":count,"applied":apply}));
+		}
+		Command::Purge {
+			before,
+			limit,
+			apply,
+		} => {
+			ensure!((1..=100_000).contains(&limit), "limit must be 1..100000");
+			println!(
+				"{}",
+				edda_galaxy::purge_superseded(
+					&mut db(c.database_url.as_deref()).await?,
+					&before,
+					limit,
+					!apply
+				)
+				.await?
+			);
+		}
+		Command::CompactBaseline { limit, apply } => {
+			guard.check(&StorageLimit::load(&c.root)?)?;
+			let mut connection = db(c.database_url.as_deref()).await?;
+			budget::Monitor::load(&c.root)?
+				.check(&mut connection)
+				.await?;
+			println!(
+				"{}",
+				edda_galaxy::compact_baseline(&mut connection, limit, !apply).await?
+			);
+		}
+	}
+	Ok(())
+}

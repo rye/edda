@@ -29,6 +29,7 @@ fn dump(id: u64, dates: &[&str], older: Option<Value>) -> Result<Vec<u8>> {
 struct Fixture {
 	release: usize,
 	gets: Vec<String>,
+	not_modified: usize,
 }
 
 fn command(root: &Path, database: &str) -> Command {
@@ -118,10 +119,16 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 				matches!(path, "/day" | "/week" | "/month"),
 				"unexpected path {path}"
 			);
+			let mut validator = String::new();
 			loop {
 				let mut line = String::new();
 				if socket.read_line(&mut line).await? == 0 || line == "\r\n" {
 					break;
+				}
+				if let Some((name, value)) = line.split_once(':')
+					&& name.eq_ignore_ascii_case("if-none-match")
+				{
+					validator = value.trim().to_owned();
 				}
 			}
 			let (release, body) = {
@@ -164,6 +171,13 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 				"Tue, 26 Jan 2021 04:39:29 GMT",
 			][release];
 			let etag = release;
+			if method == "HEAD" && validator == format!("\"{path}-{etag}\"") {
+				server_fixture.lock().await.not_modified += 1;
+				socket
+					.write_all(b"HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n")
+					.await?;
+				continue;
+			}
 			let headers = format!(
 				"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\nETag: \"{path}-{etag}\"\r\nLast-Modified: {modified}\r\n\r\n",
 				body.len()
@@ -219,6 +233,10 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 			tokio::time::sleep(Duration::from_millis(50)).await;
 		}
 	}).await.context("both imports should wait on the shared database lock")??;
+	let contender = cycle_for(&full_root, url.as_str()).output().await?;
+	assert!(!contender.status.success());
+	assert!(String::from_utf8_lossy(&contender.stderr).contains("lease is held"));
+	assert_eq!(fixture.lock().await.gets, ["/month"]);
 	sqlx::query("COMMIT").execute(&mut gate).await?;
 	for child in [full, month] {
 		let output =
@@ -268,6 +286,7 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 		"2020-12-14T21:59:00Z"
 	);
 	success(&mut cycle()).await?;
+	assert!(fixture.lock().await.not_modified > 0);
 	assert_eq!(state(&rolling_root)?["result"], "no newer snapshot");
 	assert_eq!(
 		fixture.lock().await.gets,
@@ -351,14 +370,20 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	};
 	let report: Value = serde_json::from_slice(&success(&mut status(&rolling_root)).await?)?;
 	assert_eq!(report["broken_chain"], broken);
-	let mut missing_database = url.clone();
-	missing_database.set_path("edda_test_missing");
-	let failed = cycle_for(&rolling_root, missing_database.as_str())
-		.args(["--rebootstrap", "month"])
-		.output()
-		.await?;
+	sqlx::raw_sql(
+		"CREATE FUNCTION public.reject_month_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'fixture rejects the first month write'; END $$;
+		CREATE TRIGGER reject_month_fixture BEFORE INSERT ON edda_galaxy.baseline_system
+			FOR EACH ROW EXECUTE FUNCTION public.reject_month_fixture()",
+	)
+	.execute(&mut db)
+	.await?;
+	let failed = cycle().args(["--rebootstrap", "month"]).output().await?;
 	assert!(!failed.status.success());
 	assert!(rolling_root.join("spansh-rebootstrap.json").exists());
+	sqlx::query("DROP TRIGGER reject_month_fixture ON edda_galaxy.baseline_system")
+		.execute(&mut db)
+		.await?;
 	let downloads = fixture.lock().await.gets.len();
 	fixture.lock().await.release = 6;
 	success(cycle().args(["--rebootstrap", "month"])).await?;
@@ -423,5 +448,72 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	assert_eq!(report["chain"]["legacy_watermark"], "2020-12-14T22:00:00Z");
 	assert_eq!(report["accepted_gaps"][0]["end"], "2020-12-26T22:00:00Z");
 	server.abort();
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit process takeover with an isolated PostgreSQL fixture"]
+async fn standby_takes_over_after_killed_process_lease_expires() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate(&mut db).await?;
+	let options = database.options();
+	let mut url = reqwest::Url::parse("postgresql:///postgres")?;
+	url.set_path(database.name());
+	url.query_pairs_mut()
+		.append_pair("host", pg.socket_dir().to_str().context("fixture socket")?)
+		.append_pair("port", &options.get_port().to_string())
+		.append_pair("user", options.get_username());
+	let roots = tempfile::tempdir()?;
+	let server = TcpListener::bind("127.0.0.1:0").await?;
+	let address = server.local_addr()?;
+	let mut runners = Vec::new();
+	for name in ["holder", "standby"] {
+		let root = roots.path().join(name);
+		success(command(&root, url.as_str()).arg("init")).await?;
+		success(command(&root, url.as_str()).args(["configure-scope", "--all"])).await?;
+		let mut runner = command(&root, url.as_str());
+		runner.args(["maintain", "--allow-loopback-http", "--reserve-bytes", "0"]);
+		for tier in ["day", "week", "month"] {
+			runner
+				.arg(format!("--{tier}-url"))
+				.arg(format!("http://{address}/{name}/{tier}"));
+		}
+		runners.push(runner);
+	}
+	let mut holder = runners[0].spawn()?;
+	let (mut first, _) = tokio::time::timeout(Duration::from_secs(10), server.accept()).await??;
+	let mut request = String::new();
+	BufReader::new(&mut first).read_line(&mut request).await?;
+	assert!(request.starts_with("HEAD /holder/day "));
+	let mut standby = runners[1].spawn()?;
+	assert!(
+		tokio::time::timeout(Duration::from_millis(500), server.accept())
+			.await
+			.is_err()
+	);
+	holder.kill().await?;
+	// Keep the expiry in the future while checking that killing the process
+	// alone does not transfer ownership. Shorten the fixture's remaining wait.
+	sqlx::query(
+		"UPDATE edda_galaxy.maintenance_lease SET expires_at = clock_timestamp() + interval '1 second'",
+	)
+	.execute(&mut db)
+	.await?;
+	assert!(
+		tokio::time::timeout(Duration::from_millis(500), server.accept())
+			.await
+			.is_err()
+	);
+	let (socket, _) = tokio::time::timeout(Duration::from_secs(10), server.accept()).await??;
+	request.clear();
+	BufReader::new(socket).read_line(&mut request).await?;
+	assert!(request.starts_with("HEAD /standby/day "));
+	let token: i64 = sqlx::query_scalar("SELECT fencing_token FROM edda_galaxy.maintenance_lease")
+		.fetch_one(&mut db)
+		.await?;
+	assert_eq!(token, 2);
+	standby.kill().await?;
 	Ok(())
 }

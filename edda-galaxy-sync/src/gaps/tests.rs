@@ -425,6 +425,8 @@ mod postgres {
 			database_volume: None,
 			reserve: 0,
 			reporting: reporting::Config::new(None, None),
+			fence: None,
+			hosted: false,
 		};
 		crate::worker(root, url.as_deref(), true, None, &guard).await?;
 		let mut archived_live = live;

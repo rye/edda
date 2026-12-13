@@ -278,11 +278,28 @@ export function WriteTiming({ data, status, showEddn = false }: { data?: TimingF
 	</section>;
 }
 
+function Maintenance({ data }: { data: NonNullable<ImportFeed["maintenance"]> }) {
+	const chain = data.chain_state?.chain;
+	return <section aria-labelledby="maintenance-heading">
+		<h2 id="maintenance-heading">Spansh maintenance</h2>
+		<Metrics values={[
+			["Phase", data.phase], ["Tier", data.tier ?? "—"],
+			["ETag", data.etag ?? "—"], ["Last modified", data.last_modified ?? "—"],
+			["Artifact bytes", number(data.bytes)], ["Ordinal", number(data.ordinal)],
+			["Next poll", data.next_poll ?? "—"], ["Lease holder", data.lease_holder ?? "—"],
+			["Chain", data.chain_state?.broken_chain ? "Broken" : chain?.baseline_status ?? "—"],
+			["Covered until", chain?.covered_until ?? "—"],
+		]} />
+		{data.last_error && <p>{data.last_error}</p>}
+	</section>;
+}
+
 export function BackfillView({ imports, timing, importStatus, timingStatus }: {
 	imports?: ImportFeed; timing?: TimingFeed; importStatus?: string; timingStatus?: string;
 }) {
 	return <section aria-labelledby="backfill-heading">
 		<h1 id="backfill-heading">Backfill</h1>
+		{imports?.maintenance && <Maintenance data={imports.maintenance} />}
 		<div className="backfill">
 			<Imports data={imports} status={importStatus} />
 			<WriteTiming data={timing} status={timingStatus} />

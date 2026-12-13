@@ -1,0 +1,412 @@
+use crate::{
+	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, Progress, ResourceGuard,
+	atomic, download, import_with_shutdown, is_clean_import_stop, load, load_month_pin, lock,
+	retirement, scope, spansh_chain, storage,
+};
+#[cfg(test)]
+use crate::{configure_scope, init};
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+
+#[derive(Clone, Copy)]
+pub(crate) struct MaintenancePolicy {
+	pub(crate) allow_full: bool,
+	pub(crate) retain_completed_per_tier: usize,
+	pub(crate) month_mode: MonthMode,
+	pub(crate) loopback: bool,
+}
+
+pub(super) fn maintenance_error(root: &Path, error: &anyhow::Error) -> Result<Value> {
+	let broken = if let Some(broken) = error.downcast_ref::<spansh_chain::BrokenChain>() {
+		serde_json::to_value(broken)?
+	} else {
+		// Keep the last detected break visible across unrelated cycle errors.
+		load::<Value>(&root.join("maintenance.json"))
+			.map_or(Value::Null, |previous| previous["broken_chain"].clone())
+	};
+	Ok(
+		json!({"at":chrono::Utc::now(),"error":format!("{error:#}"),"broken_chain":broken,
+		"coverage":"partial; cycle failed, previous coverage retained"}),
+	)
+}
+
+pub(crate) enum MaintenanceSnapshot {
+	Ready {
+		artifact: Artifact,
+		policy: MaintenancePolicy,
+		reserve: u64,
+	},
+	Current(Value),
+}
+
+pub(crate) async fn maintain_snapshot(
+	root: &Path,
+	url: Option<&str>,
+	bound: usize,
+	guard: &ResourceGuard,
+	mut shutdown: impl Future<Output = std::io::Result<()>> + Unpin,
+	retirements: &mut Vec<retirement::Retirement>,
+	prepare: impl AsyncFnOnce(&mut Vec<retirement::Retirement>) -> Result<MaintenanceSnapshot>,
+) -> Result<(Value, bool)> {
+	let _guard = lock(root, "reconcile.lock")?;
+	let prepared = tokio::select! {
+		biased;
+		signal = &mut shutdown => {
+			signal?;
+			return Err(ImportInterrupted.into());
+		}
+		result = prepare(retirements) => result?,
+	};
+	let (a, policy, reserve) = match prepared {
+		MaintenanceSnapshot::Ready {
+			artifact,
+			policy,
+			reserve,
+		} => (artifact, policy, reserve),
+		MaintenanceSnapshot::Current(state) => return Ok((state, false)),
+	};
+	let month_mode = policy.month_mode;
+	// Fetch here, not in prepare, so a signal during verification reaches the
+	// hash worker instead of waiting for the hash to finish.
+	let pinned = |error: anyhow::Error| match month_mode.pin_file() {
+		// Interrupts and resource stops keep their text for callers that match on it.
+		Some(file) if !is_clean_import_stop(&error) => error.context(format!(
+			"pinned month artifact {} from {file} did not import; the pin stays until it \
+			 completes. If its local bytes are missing or corrupt, restore them or clear the \
+			 pin as described under periodic Spansh maintenance in docs/GALAXY-SYNC.md",
+			a.id()
+		)),
+		_ => error,
+	};
+	let resumed = month_mode.pin_file().is_some() && load_month_pin(root)?.is_some();
+	let fence = guard.fence.as_ref();
+	super::artifact_status(url, fence, &a, "downloading", None).await?;
+	let fetched = download::fetch_with_policy(
+		root,
+		&a,
+		reserve,
+		(policy.loopback, guard.hosted),
+		&mut shutdown,
+	)
+	.await;
+	if resumed {
+		fetched.map_err(pinned)?;
+	} else if let Some(file) = month_mode.pin_file() {
+		fetched?;
+		// Pin only a verified download. A JSON `null` pin is an operator clear.
+		atomic(&root.join(file), &a)?;
+		eprintln!("Pinned month artifact {}", a.id());
+	} else {
+		fetched?;
+	}
+	let scope_hash = scope::Scope::load(root)?.id();
+	let checkpoint = root
+		.join("imports")
+		.join(format!("{}-{scope_hash}.json", a.id()));
+	let ordinal = Progress::load(&checkpoint, &scope_hash)?.ordinal;
+	super::artifact_status(url, fence, &a, "importing", Some(ordinal)).await?;
+	let (stopped, _) = import_with_shutdown(
+		root,
+		url,
+		&a,
+		bound,
+		guard,
+		ImportMode::Local { month_mode },
+		shutdown,
+	)
+	.await
+	.map_err(pinned)?;
+	let ordinal = Progress::load(&checkpoint, &scope_hash)?.ordinal;
+	super::artifact_status(url, fence, &a, "importing", Some(ordinal)).await?;
+	let scope = scope::Scope::load(root)?;
+	if let Some(file) = month_mode.pin_file() {
+		// Successful import has durably published both checkpoint and chain entry.
+		fs::remove_file(root.join(file))?;
+		storage::sync_dir(root)?;
+	}
+	retirement::prune(
+		root,
+		&scope.id(),
+		policy.retain_completed_per_tier,
+		&[],
+		retirements,
+	)?;
+	let state = spansh_chain::State::load(root, &scope.id())?;
+	Ok((
+		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,
+		"data_cutoff":state.generation(&a).and_then(spansh_chain::Generation::covered_end),
+		"generation":state.generation(&a).map(spansh_chain::Generation::bounds),
+		"rebootstrapped": matches!(month_mode, MonthMode::Rebootstrap),
+		"spansh_coverage":state.status()}),
+		stopped,
+	))
+}
+
+fn legacy_month_bootstrap(
+	root: &Path,
+	scope: &str,
+	state: &spansh_chain::State,
+	loopback: bool,
+) -> Option<Artifact> {
+	let artifacts = root.join("artifacts");
+	state
+		.generations
+		.iter()
+		.filter(|g| g.kind == "month" && !g.complete)
+		.filter_map(|g| {
+			let id = &g.artifact;
+			if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+				return None;
+			}
+			let path = root.join("imports").join(format!("{id}-{scope}.json"));
+			let progress = Progress::load(&path, scope).ok()?;
+			let manifest: Artifact = load(&artifacts.join(format!("{id}.manifest.json"))).ok()?;
+			let source = artifacts
+				.join(format!("{id}.artifact"))
+				.symlink_metadata()
+				.ok()?;
+			(progress.ordinal > 0
+				&& manifest.kind == "month"
+				&& manifest.id() == *id
+				&& manifest.validate(loopback).is_ok()
+				&& source.is_file()
+				&& source.len() == manifest.bytes
+				&& artifacts.join(format!("{id}.complete.json")).is_file())
+			.then_some((progress.ordinal, g.cutoff, id, manifest))
+		})
+		.max_by_key(|&(ordinal, cutoff, id, _)| (ordinal, cutoff, id))
+		.map(|(_, _, _, manifest)| manifest)
+}
+
+pub(super) async fn prepare_snapshot(
+	root: &Path,
+	urls: [&str; 4],
+	reserve: u64,
+	mut policy: MaintenancePolicy,
+	retirements: &mut Vec<retirement::Retirement>,
+) -> Result<MaintenanceSnapshot> {
+	let scope = scope::Scope::load(root)?;
+	let scope_hash = scope.id();
+	let state = spansh_chain::State::load(root, &scope_hash)?;
+	if let Some((mode, artifact)) = load_month_pin(root)? {
+		match mode {
+			MonthMode::Rebootstrap => ensure!(
+				matches!(policy.month_mode, MonthMode::Rebootstrap),
+				"month re-bootstrap is pending; resume with maintain --rebootstrap month --once"
+			),
+			MonthMode::Bootstrap => ensure!(
+				!matches!(policy.month_mode, MonthMode::Rebootstrap),
+				"month bootstrap is pending; resume with maintain --bootstrap month"
+			),
+			MonthMode::Normal => unreachable!("normal maintenance does not pin a month"),
+		}
+		policy.month_mode = mode;
+		eprintln!("Resuming pinned month artifact {}", artifact.id());
+		return Ok(MaintenanceSnapshot::Ready {
+			artifact,
+			policy,
+			reserve,
+		});
+	}
+	let needs_bootstrap = matches!(policy.month_mode, MonthMode::Bootstrap)
+		&& spansh_chain::Chain::from_generations(&state.generations)
+			.covered_until
+			.is_none();
+	if needs_bootstrap
+		&& !root.join(BOOTSTRAP_PIN).try_exists()?
+		&& let Some(artifact) = legacy_month_bootstrap(root, &scope_hash, &state, policy.loopback)
+	{
+		atomic(&root.join(BOOTSTRAP_PIN), &artifact)?;
+		eprintln!("Pinned existing month bootstrap artifact {}", artifact.id());
+		return Ok(MaintenanceSnapshot::Ready {
+			artifact,
+			policy,
+			reserve,
+		});
+	}
+	let list = discover_snapshots(root, urls, policy, &state.generations).await?;
+	let selected = spansh_chain::select(
+		&list,
+		&state.generations,
+		policy.allow_full,
+		policy.month_mode,
+	);
+	retirement::prune(
+		root,
+		&scope_hash,
+		policy.retain_completed_per_tier,
+		&list,
+		retirements,
+	)?;
+	let Some(a) = selected? else {
+		return Ok(MaintenanceSnapshot::Current(
+			json!({"at":chrono::Utc::now(),"result":"no newer snapshot","spansh_coverage":state.status()}),
+		));
+	};
+	if matches!(policy.month_mode, MonthMode::Bootstrap) && (!needs_bootstrap || a.kind != "month")
+	{
+		policy.month_mode = MonthMode::Normal;
+	}
+	Ok(MaintenanceSnapshot::Ready {
+		artifact: a.clone(),
+		policy,
+		reserve,
+	})
+}
+
+async fn discover_snapshots(
+	root: &Path,
+	urls: [&str; 4],
+	policy: MaintenancePolicy,
+	generations: &[spansh_chain::Generation],
+) -> Result<Vec<Artifact>> {
+	let mut list = Vec::new();
+	for (url, kind) in urls.into_iter().zip(["full", "day", "week", "month"]) {
+		if kind == "full" && !policy.allow_full {
+			continue;
+		}
+		let imported = generations
+			.iter()
+			.filter(|generation| {
+				generation.complete
+					&& generation.kind == kind
+					&& generation.source_url == url
+					&& !generation.etag.is_empty()
+			})
+			.max_by_key(|generation| generation.cutoff);
+		let previous = imported.and_then(|generation| {
+			["discovered", "manifest"].into_iter().find_map(|suffix| {
+				let path = root
+					.join("artifacts")
+					.join(format!("{}.{suffix}.json", generation.artifact));
+				load::<Artifact>(&path)
+					.ok()
+					.filter(|artifact| artifact.id() == generation.artifact)
+			})
+		});
+		let Some(a) = download::discover_changed(
+			Artifact {
+				url: url.into(),
+				kind: kind.into(),
+				encoding: "gzip".into(),
+				bytes: 1,
+				etag: r#""probe""#.into(),
+				sha256: None,
+				coverage_start: chrono::DateTime::UNIX_EPOCH,
+				coverage_end: chrono::Utc::now(),
+			},
+			policy.loopback,
+			imported.map(|generation| generation.etag.as_str()),
+			previous.as_ref().map(|artifact| artifact.coverage_end),
+		)
+		.await?
+		else {
+			if let Some(previous) = previous {
+				list.push(previous);
+			}
+			continue;
+		};
+		atomic(
+			&root
+				.join("artifacts")
+				.join(format!("{}.discovered.json", a.id())),
+			&a,
+		)?;
+		list.push(a);
+	}
+	Ok(list)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn legacy_bootstrap_pins_furthest_checkpoint_and_retires_superseded_dump() -> Result<()> {
+	let fixture = tempfile::tempdir()?;
+	let root = fixture.path();
+	init(root)?;
+	let scope = configure_scope(root, scope::Scope::All { all: true })?.id();
+	let input = root.join("source.gz");
+	fs::write(&input, b"fixture")?;
+	let older = Artifact {
+		url: "https://example.invalid/month".into(),
+		kind: "month".into(),
+		encoding: "gzip".into(),
+		bytes: 7,
+		etag: r#""old""#.into(),
+		sha256: None,
+		coverage_start: chrono::DateTime::UNIX_EPOCH,
+		coverage_end: "2026-12-10T04:00:00Z".parse()?,
+	};
+	let newer = Artifact {
+		etag: r#""new""#.into(),
+		coverage_end: "2026-12-11T04:00:00Z".parse()?,
+		..older.clone()
+	};
+	let mut paths = Vec::new();
+	for (artifact, ordinal) in [(&older, 150), (&newer, 5)] {
+		let source = download::adopt(root, artifact, &input)?;
+		let checkpoint = root
+			.join("imports")
+			.join(format!("{}-{scope}.json", artifact.id()));
+		let progress = Progress {
+			scope_hash: scope.clone(),
+			ordinal,
+			..Progress::default()
+		};
+		atomic(&checkpoint, &progress)?;
+		spansh_chain::record(root, artifact, &progress, MonthMode::Normal)?;
+		paths.push((source, checkpoint));
+	}
+
+	let mut retired = Vec::new();
+	let prepared = prepare_snapshot(
+		root,
+		["unused"; 4],
+		0,
+		MaintenancePolicy {
+			allow_full: false,
+			month_mode: MonthMode::Bootstrap,
+			loopback: false,
+			retain_completed_per_tier: 1,
+		},
+		&mut retired,
+	)
+	.await?;
+
+	let MaintenanceSnapshot::Ready {
+		artifact, policy, ..
+	} = prepared
+	else {
+		anyhow::bail!("legacy bootstrap did not select an artifact");
+	};
+	assert_eq!(artifact.id(), older.id());
+	assert_eq!(
+		load::<Artifact>(&root.join(BOOTSTRAP_PIN))?.id(),
+		older.id()
+	);
+	assert!(retired.is_empty());
+	assert!(paths[1].0.is_file());
+
+	let mut progress = Progress::load(&paths[0].1, &scope)?;
+	assert_eq!(progress.ordinal, 150);
+	progress.complete = true;
+	spansh_chain::record(root, &artifact, &progress, policy.month_mode)?;
+	atomic(&paths[0].1, &progress)?;
+	fs::remove_file(root.join(BOOTSTRAP_PIN))?;
+	retirement::prune(root, &scope, 1, &[], &mut retired)?;
+	assert!(retired.is_empty());
+	assert!(paths[1].0.is_file());
+
+	let day = Artifact {
+		kind: "day".into(),
+		..newer.clone()
+	};
+	spansh_chain::record(root, &day, &progress, MonthMode::Normal)?;
+	retirement::prune(root, &scope, 1, &[], &mut retired)?;
+	assert_eq!(retired.len(), 1);
+	assert!(paths[0].0.is_file());
+	assert!(!paths[1].0.exists());
+	assert!(paths[1].0.with_extension("complete.json").is_file());
+	assert_eq!(Progress::load(&paths[1].1, &scope)?.ordinal, 5);
+	Ok(())
+}

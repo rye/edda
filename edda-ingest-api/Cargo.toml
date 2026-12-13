@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+edda-galaxy-sync = { path = "../edda-galaxy-sync" }
 edda-galaxy = { path = "../edda-galaxy" }
 edda-catalog = { path = "../edda-catalog" }
 edda-config = { path = "../edda-config" }

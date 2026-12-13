@@ -8,6 +8,22 @@ import { useFeed, type CoverageFeed, type ImportFeed, type TimingFeed } from "..
 import { GalaxyView } from "../src/next/galaxy-view";
 import { feedFixtures } from "./next-fixtures";
 
+test("Backfill renders the scheduled maintenance status", async () => {
+	const { renderToStaticMarkup } = await import("react-dom/server");
+	const html = renderToStaticMarkup(<BackfillView imports={{
+		status: "available",
+		maintenance: {
+			phase: "error", tier: "month", etag: '"fixture"', bytes: 132, ordinal: 17,
+			last_modified: "2020-12-12T04:39:29+00:00", next_poll: "2020-12-12T10:39:29+00:00",
+			last_error: "Fixture error", lease_holder: "fixture-holder",
+			chain_state: { broken_chain: { recovery_command: "maintain --rebootstrap month --once" } },
+		},
+	}} />);
+	for (const field of ["Spansh maintenance", "month", "fixture-holder", "Broken", "Fixture error"]) {
+		expect(html).toContain(field);
+	}
+});
+
 test("extracts latency and throughput series, and splits absent windows and absent values", () => {
 	const points = [
 		{ window_end: "900", p50_micros: "25", rows_per_second: 100 },

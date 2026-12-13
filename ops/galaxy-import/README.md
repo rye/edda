@@ -199,3 +199,34 @@ Before a planned stop or upgrade, use
 automatic relaunch. The example sets `ExitTimeOut` to 60 seconds so the
 runner can wait for the importer's 30-second shutdown deadline. Check the logs for shutdown and load the plist again after
 the upgrade. Use only one launch method for the maintenance root.
+
+### Upgrade to leased maintenance
+
+Migration 0052 adds the maintenance lease and dashboard status tables. The
+existing runner applies it through its normal `migrate` step. Keep the same root
+and `MAINTAIN_BOOTSTRAP=month` to resume a pinned bootstrap. The runner needs no
+new arguments. Use an updated migration-aware binary after 0052 is recorded.
+Apply 0052 before enabling API-hosted maintenance. Grant the Bun dashboard reader
+SELECT on `edda_galaxy.maintenance_status` to display the status in Backfill.
+
+To host the same loop in the API, set `[edda-ingest-api.maintenance]` with
+`root` pointing to the initialized, scoped root and give the API process the
+writer `DATABASE_URL`. The API refuses to start if the table is invalid or
+`DATABASE_URL` is unset. Paths are relative to the config file. Set
+`bootstrap_month = true` to opt into a fresh month bootstrap. The API does not
+apply schema migrations or configure scope. Stop the old runner before
+transferring responsibility. The lease records ownership across hosts, while
+files and checkpoints remain in the configured root. Prepare a valid root and
+its storage guards on any standby host before enabling it. A failed cycle is
+recorded in the status row and retried at the next interval. If maintenance
+stops on an error or panic, the API records it in the status row while it still
+holds the lease, keeps serving and restarts maintenance after 30 seconds. A
+transient lease renewal failure is retried on a new connection; maintenance
+stops only once the lease is lost or would have expired.
+
+Maintenance polls immediately, then every six hours by default. Once a tier
+has imported a generation, subsequent probes send its ETag and the saved
+Last-Modified value when available. HTTP 304 skips that generation. A pinned
+month bypasses discovery until it finishes. The database status is updated
+during polling, download and import. Bytes describe the pinned compressed
+artifact size and the ordinal advances as import transactions commit.

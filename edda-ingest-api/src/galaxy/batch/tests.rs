@@ -151,6 +151,10 @@ async fn batch_uses_only_projections_and_indexed_lookups() -> anyhow::Result<()>
 		.await
 		.context("explain batch fixture lookups")?;
 
+	// Exercise availability against a pre-0054 reader schema first.
+	sqlx::query("ALTER TABLE edda_galaxy.body_value RENAME TO body_value_fixture")
+		.execute(&mut db)
+		.await?;
 	let pool = sqlx::PgPool::connect_lazy_with(database.options().username("batch_reader"));
 	let temp = Temp::new();
 	let router = super::super::router_with_pool(query_test_app(&temp), Some(pool));
@@ -192,9 +196,12 @@ async fn batch_uses_only_projections_and_indexed_lookups() -> anyhow::Result<()>
 		})
 	);
 
-	sqlx::raw_sql("GRANT SELECT ON edda_galaxy.body_value TO batch_reader;")
-		.execute(&mut db)
-		.await?;
+	sqlx::raw_sql(
+		"ALTER TABLE edda_galaxy.body_value_fixture RENAME TO body_value;
+		 GRANT SELECT ON edda_galaxy.body_value TO batch_reader;",
+	)
+	.execute(&mut db)
+	.await?;
 	let response = call(&router, READER, request.clone()).await?;
 	assert_eq!(response.status(), StatusCode::OK);
 	let value: Value =

@@ -141,15 +141,9 @@ mod tests {
 		sqlx::query("SET enable_seqscan=off")
 			.execute(&mut db)
 			.await?;
-		let with_xz = plan(&mut db).await?;
-		assert!(with_xz.contains("galaxy_system_x"), "{with_xz}");
-		assert!(with_xz.contains("galaxy_station_address"), "{with_xz}");
-		sqlx::query("DROP INDEX edda_galaxy.galaxy_system_xz")
-			.execute(&mut db)
-			.await?;
-		let xy_only = plan(&mut db).await?;
-		assert!(xy_only.contains("galaxy_system_xy"), "{xy_only}");
-		assert!(xy_only.contains("galaxy_station_address"), "{xy_only}");
+		let plan = plan(&mut db).await?;
+		assert!(plan.contains("galaxy_system_xz"), "{plan}");
+		assert!(plan.contains("galaxy_station_address"), "{plan}");
 		let query = serde_json::from_value(json!({"services": ["Vista Genomics"]}))?;
 		assert_eq!(
 			super::find_station(&mut db, &query, [0.0; 3]).await?["results"]

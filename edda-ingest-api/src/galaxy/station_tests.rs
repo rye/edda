@@ -210,9 +210,6 @@ async fn station_search_intersects_filters_and_preserves_observation_clocks() ->
 		inferred["results"][0]["observed_at"]["pad_inferred_from_type"],
 		edda_galaxy::timestamp(&json!(OBSERVED))?
 	);
-	sqlx::query("DROP INDEX edda_galaxy.galaxy_system_xz")
-		.execute(&mut db)
-		.await?;
 	let mut carriers = filters;
 	carriers["include_carriers"] = json!(true);
 	assert_eq!(

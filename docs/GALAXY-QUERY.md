@@ -110,7 +110,8 @@ observed pad counts, any separately inferred size, `pad_basis` (`observed`,
 services and source times in `observed_at`. Unknown fields and their clocks are
 null. Coverage is `partial` even when the results are empty. The search joins
 stations by observed system address and uses only retained station capability
-observations. The route can use the XY system index when the XZ index is absent.
+observations. Station and commodity searches find nearby systems through the
+X/Z index from [migration 0050](GALAXY-SYNC.md#index-system-prefixes-and-galaxy-plane-boxes).
 The reader requires access to the `edda_galaxy.entity` projection; the tiered
 layout refuses the search. Restart the
 API and MCP bridge after upgrading to expose the route and tool.

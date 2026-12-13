@@ -1,13 +1,14 @@
 -- Resolve the spatial region before reading large station market documents.
+-- The galaxy is thin along Y, so the X/Z column has the fewest other systems.
 -- LATERAL fences keep each station lookup tied to an already nearby system.
 WITH nearby AS MATERIALIZED (
 	SELECT key,data,provenance,
 		sqrt(power((data->'coords'->>0)::float8-$2,2)+power((data->'coords'->>1)::float8-$3,2)+power((data->'coords'->>2)::float8-$4,2)) AS distance
 	FROM edda_galaxy.entity
 	WHERE world='live' AND kind='system' AND data ? 'coords'
-	AND point((data->'coords'->>0)::float8,(data->'coords'->>1)::float8)
-		<@ box(point($2-$5,$3-$5),point($2+$5,$3+$5))
-	AND (data->'coords'->>2)::float8 BETWEEN $4-$5 AND $4+$5
+	AND point((data->'coords'->>0)::float8,(data->'coords'->>2)::float8)
+		<@ box(point($2-$5,$4-$5),point($2+$5,$4+$5))
+	AND (data->'coords'->>1)::float8 BETWEEN $3-$5 AND $3+$5
 ), regional AS MATERIALIZED (
 	SELECT s.key AS system_address,s.data AS system,s.provenance AS system_provenance,s.distance,
 		st.key AS market_id,st.data,st.provenance

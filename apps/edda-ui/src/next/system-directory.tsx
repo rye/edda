@@ -318,7 +318,7 @@ export function CellSystems({ cell, select, close }: {
 			<div><dt>Cell</dt><dd>X {number(minX)} to {number(maxX)} ly<small>Z {number(minZ)} to {number(maxZ)} ly</small></dd></div>
 			<div><dt>{cell.live ? "Live grid" : "Snapshot"}</dt><dd>{number(cell.systems.toString())} systems<small>{number(cell.populated)} populated · {age(cell.observed)}</small></dd></div>
 		</dl>
-		{cell.ages && <details><summary>Snapshot observation ages</summary>
+		{cell.ages && <details><summary>{cell.live ? "Live observation ages" : "Snapshot observation ages"}</summary>
 			<dl className="system-sources">{cell.ages.map((count, index) => <div key={ageLabels[index]}>
 				<dt>{ageLabels[index]}</dt><dd>{number(count)}</dd>
 			</div>)}</dl></details>}

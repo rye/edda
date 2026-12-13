@@ -131,6 +131,11 @@ test("density uses native dashboard authorization and validates a trusted reques
 	const invalid = await fetch(trustedUrl);
 	expect(invalid.status).toBe(400);
 	expect((await invalid.json()).error).toContain("1 to 256");
+	trustedUrl.searchParams.set("cells", "256");
+	trustedUrl.searchParams.set("x1", "20000");
+	const wide = await fetch(trustedUrl);
+	expect(wide.status).toBe(400);
+	expect((await wide.json()).error).toContain("at most 16,384 ly");
 });
 
 test("legacy allowlist, secured headers, reloads, session, and React routes", async () => {

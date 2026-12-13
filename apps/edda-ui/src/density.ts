@@ -1,5 +1,5 @@
 import type { SQL } from "bun";
-import { maxDensityCells, minDensityCellLy } from "./density-limits";
+import { maxDensityCells, maxDensitySpanLy, minDensityCellLy } from "./density-limits";
 
 const densitySql = await Bun.file(new URL("./density.sql", import.meta.url)).text();
 
@@ -19,13 +19,17 @@ export function densityParameters(query: URLSearchParams) {
 	if (!coords.every(value => Number.isFinite(value) && Math.abs(value) <= 1_000_000) || x0 >= x1 || z0 >= z1) {
 		throw new Error("Expected an ordered X/Z box with coordinates within ±1,000,000 ly.");
 	}
+	if (Math.max(x1 - x0, z1 - z0) > maxDensitySpanLy) {
+		throw new Error(`The X/Z box must span at most ${maxDensitySpanLy.toLocaleString("en-US")} ly on each axis.`);
+	}
 	if (!Number.isInteger(cells) || cells < 1 || cells > maxDensityCells) {
 		throw new Error(`cells must be an integer from 1 to ${maxDensityCells}.`);
 	}
 	if (populated !== "true" && populated !== "false") throw new Error("populated must be true or false.");
 	const cell = Math.max(minDensityCellLy, Math.max(x1 - x0, z1 - z0) / cells);
-	const width = Math.min(cells, Math.ceil((x1 - x0) / cell));
-	const height = Math.min(cells, Math.ceil((z1 - z0) / cell));
+	// Tolerate rounding when the box is an exact multiple of the cell size.
+	const width = Math.max(1, Math.min(cells, Math.ceil((x1 - x0) / cell - 1e-9)));
+	const height = Math.max(1, Math.min(cells, Math.ceil((z1 - z0) / cell - 1e-9)));
 	return [x0, z0, x1, z1, cell, width, height, populated === "true"] as const;
 }
 
@@ -51,6 +55,8 @@ export function densityFeed(pool?: SQL) {
 			if (expired) return unavailable;
 			await tx`SET TRANSACTION READ ONLY`;
 			await tx`SET LOCAL statement_timeout = '750ms'`;
+			// Never fall back to scanning every live system if the planner misjudges the box.
+			await tx`SET LOCAL enable_seqscan = off`;
 			const [{ ready }] = await tx`SELECT EXISTS (
 				SELECT 1 FROM pg_index
 				WHERE indexrelid = to_regclass('edda_galaxy.galaxy_system_xz')

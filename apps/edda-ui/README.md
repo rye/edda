@@ -168,9 +168,12 @@ Maintenance and private write routes also stay with Rust.
 
 The live store map requests a finer X/Z grid after zooming below the snapshot
 cell size. The density feed requires the valid `galaxy_system_xz` index from
-migration 0050. It uses a 750 ms statement timeout and reports `unavailable`
-if it cannot read the grid. The map falls back to the snapshot. The import map
-continues to show historical import coverage.
+migration 0050 and reports `unavailable` without querying systems until that
+index is valid. Each request covers at most 16,384 ly and 256 cells per axis,
+with cells of at least 1 ly. The feed runs one read-only aggregate at a time
+under a 750 ms statement timeout, shares the result with identical requests,
+and reports `busy` for others. The map falls back to the snapshot when the feed
+is unavailable. The import map continues to show historical import coverage.
 
 Bun enumerates the checkpoint directory eagerly, while Rust reads a bounded
 number of entries. Bun examines at most 256 entries and reads at most 64
@@ -218,8 +221,12 @@ per cell. Counts outside the clips use the corresponding end of the color bar.
 Leave the upper clip blank to use the grid peak (or one above the lower clip
 when the peak is lower). Scale and clip settings are shared across the two maps
 and saved in the browser. Zooming the store map requests finer cells when the
-viewport can resolve more detail than the snapshot. Both panes use the live
-grid when available and show the snapshot while the request is pending.
+viewport can resolve more detail than the snapshot. Live cells halve the
+snapshot cell one or more times and start on its lattice, so they nest inside
+snapshot cells. Both panes use the live grid when available. Snapshot cells
+fill the view while the first live grid loads, and the previous live grid stays
+in place while a panned or zoomed box loads. The caption reports whether the
+live grid is loading, busy, or unavailable.
 
 Schema 2 snapshots add a smaller comparison map alongside the density map.
 Both maps share zoom, pan and a color scale. Use **Last observed** to show any

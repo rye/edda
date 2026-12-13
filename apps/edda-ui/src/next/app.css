@@ -284,6 +284,9 @@ input[type=search] {
 .storage-table { font-variant-numeric: tabular-nums; }
 .storage-table :is(th, td) { padding: .4rem .55rem; }
 .storage-table .num { text-align: right; }
+.storage-table tbody th small {
+	display: block; max-width: 52ch; color: var(--muted); font-weight: 400; white-space: normal;
+}
 .storage-table thead th { color: var(--muted); font-weight: 600; }
 .storage-table thead button {
 	border: 0; padding: 0; background: none; color: inherit; font-weight: inherit; cursor: pointer;

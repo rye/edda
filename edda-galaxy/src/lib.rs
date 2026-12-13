@@ -25,7 +25,9 @@ mod station_search;
 mod stations;
 mod system_read;
 pub use station_search::find_station;
+mod storage_descriptions;
 pub mod storage_limit;
+pub use storage_descriptions::{index_description, table_description};
 #[cfg(test)]
 #[allow(dead_code)]
 #[path = "../../edda-galaxy-sync/tests/tiered_measurement/footprint.rs"]

@@ -280,6 +280,27 @@ async fn wait_for_gate(db: &mut PgConnection, waiting: bool) -> Result<()> {
 	.await?
 }
 
+async fn hold_second_checkpoint(db: &mut PgConnection) -> Result<()> {
+	sqlx::raw_sql(
+		"
+		CREATE FUNCTION hold_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF (OLD.progress->>'ordinal')::bigint > 0
+			   AND (NEW.progress->>'ordinal')::bigint > (OLD.progress->>'ordinal')::bigint THEN
+				PERFORM pg_advisory_xact_lock(137001);
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER hold_checkpoint BEFORE UPDATE ON edda_galaxy.shard_import
+			FOR EACH ROW EXECUTE FUNCTION hold_checkpoint();
+		SELECT pg_advisory_lock(137001);
+	",
+	)
+	.execute(db)
+	.await?;
+	Ok(())
+}
+
 #[tokio::test]
 #[ignore = "starts one isolated PostgreSQL fixture and kills its importer child"]
 async fn verification_and_commit_control_deletion_and_resume() -> Result<()> {
@@ -361,23 +382,7 @@ async fn verification_and_commit_control_deletion_and_resume() -> Result<()> {
 		.await?;
 
 	// Block publication of the second group inside its row-write transaction.
-	sqlx::raw_sql(
-		"
-		CREATE FUNCTION hold_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN
-			IF (OLD.progress->>'ordinal')::bigint > 0
-			   AND (NEW.progress->>'ordinal')::bigint > (OLD.progress->>'ordinal')::bigint THEN
-				PERFORM pg_advisory_xact_lock(137001);
-			END IF;
-			RETURN NEW;
-		END $$;
-		CREATE TRIGGER hold_checkpoint BEFORE UPDATE ON edda_galaxy.shard_import
-			FOR EACH ROW EXECUTE FUNCTION hold_checkpoint();
-		SELECT pg_advisory_lock(137001);
-	",
-	)
-	.execute(&mut conn)
-	.await?;
+	hold_second_checkpoint(&mut conn).await?;
 	let mut child = fixture
 		.consume(&db)?
 		.args(["--max-bytes", &first_bytes])
@@ -445,6 +450,103 @@ async fn verification_and_commit_control_deletion_and_resume() -> Result<()> {
 		.fetch_one(&mut conn)
 		.await?;
 	assert_eq!(rows, 321);
+	pg.assert_storage_bound()?;
+	Ok(())
+}
+
+async fn rejection_counts(db: &mut PgConnection) -> Result<(i64, i64)> {
+	Ok(sqlx::query_as(
+		"SELECT (progress->>'skipped_future_patches')::bigint,
+		        (progress->>'dropped_older_fields')::bigint
+		 FROM edda_galaxy.shard_import WHERE shard=1",
+	)
+	.fetch_one(db)
+	.await?)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "starts one isolated PostgreSQL fixture and interrupts its importer child"]
+async fn shard_resume_preserves_both_rejection_counters_after_sigterm() -> Result<()> {
+	use tokio::io::{AsyncBufReadExt, BufReader};
+
+	let pg = IsolatedPostgres::start().await?;
+	let dir = tempfile::tempdir()?;
+	let records = (1..=640)
+		.map(|id| {
+			let mut record = observation(id, 1);
+			if id == 2 || id == 640 {
+				record["date"] = json!("2999-01-01T00:00:00Z");
+			}
+			record
+		})
+		.collect();
+	let fixture = Fixture::new(dir.path(), "rejections", records, 640).await?;
+	let original = fs::read(fixture.shard(0))?;
+	let newer = [observation(1, 3), observation(639, 3)];
+
+	let uninterrupted = pg.create_database().await?;
+	fixture.setup(&uninterrupted).await?;
+	let mut oracle = uninterrupted.connect().await?;
+	edda_galaxy::ingest_spansh_chunk(&mut oracle, &newer, "newer").await?;
+	success(&mut fixture.consume(&uninterrupted)?).await?;
+	let expected = rejection_counts(&mut oracle).await?;
+	drop(oracle);
+	fs::write(fixture.shard(0), original)?;
+
+	let interrupted = pg.create_database().await?;
+	fixture.setup(&interrupted).await?;
+	let mut conn = interrupted.connect().await?;
+	edda_galaxy::ingest_spansh_chunk(&mut conn, &newer, "newer").await?;
+	hold_second_checkpoint(&mut conn).await?;
+	let mut child = fixture
+		.consume(&interrupted)?
+		.stdout(Stdio::null())
+		.stderr(Stdio::piped())
+		.spawn()?;
+	let mut stderr =
+		BufReader::new(child.stderr.take().context("missing importer stderr")?).lines();
+	wait_for_gate(&mut conn, true).await?;
+	let before = rejection_counts(&mut conn).await?;
+	assert!(before.0 > 0 && before.1 > 0, "{before:?}");
+
+	let pid = i32::try_from(child.id().context("missing importer PID")?)?;
+	// SAFETY: this PID belongs to the fixture's own importer child.
+	ensure!(
+		unsafe { libc::kill(pid, libc::SIGTERM) } == 0,
+		"signal importer"
+	);
+	tokio::time::timeout(Duration::from_secs(20), async {
+		while let Some(line) = stderr.next_line().await? {
+			if line.contains("Import shutdown requested") {
+				return Ok(());
+			}
+		}
+		anyhow::bail!("importer exited without acknowledging SIGTERM");
+	})
+	.await??;
+	sqlx::query("SELECT pg_advisory_unlock(137001)")
+		.execute(&mut conn)
+		.await?;
+	let exit = tokio::time::timeout(Duration::from_secs(30), child.wait()).await??;
+	assert_eq!(exit.code(), Some(130));
+	let (ordinal, complete, failed) = progress(&mut conn).await?;
+	assert!(ordinal > 0 && ordinal < 640 && !complete && !failed);
+	let saved = rejection_counts(&mut conn).await?;
+	assert!(saved.0 >= before.0 && saved.1 >= before.1);
+	assert!(
+		saved.0 < expected.0 && saved.1 < expected.1,
+		"{saved:?} vs {expected:?}"
+	);
+	assert!(fixture.shard(0).exists());
+
+	sqlx::query("DROP TRIGGER hold_checkpoint ON edda_galaxy.shard_import")
+		.execute(&mut conn)
+		.await?;
+	success(&mut fixture.consume(&interrupted)?).await?;
+	assert_eq!(progress(&mut conn).await?, (640, true, false));
+	assert_eq!(rejection_counts(&mut conn).await?, expected);
+	assert!(!fixture.shard(0).exists());
 	pg.assert_storage_bound()?;
 	Ok(())
 }

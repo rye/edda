@@ -350,7 +350,9 @@ inbox. Supply `--stop-file` when the watchdog marker lives outside the sync root
 ```sh
 "$SYNC" --root "$ROOT" migrate
 "$SYNC" --root "$ROOT" --database-volume "$DATA_VOLUME" \
-  --disk-reserve-bytes "$DISK_RESERVE_BYTES" import-shards \
+  --disk-reserve-bytes "$DISK_RESERVE_BYTES" configure-budget --disk-floor-only \
+  --manifest "$BASELINE_MANIFEST"
+"$SYNC" --root "$ROOT" import-shards \
   --manifest "$SHARD_MANIFEST" --inbox "$INBOX" \
   --max-bytes "$IMPORT_WINDOW_BYTES" --stop-file "$RUN_ROOT/disk-floor.stop"
 "$SYNC" --root "$ROOT" import-shards \
@@ -365,7 +367,8 @@ and system count are checked before writing rows. Only verified shards admitted
 for import count toward the allowance. A failed verification leaves the file in
 place and is reported on exit. Replace it atomically with a verified copy to retry.
 
-Every write group commits its shard-local ordinal in PostgreSQL with its rows.
+Every write group commits its shard-local ordinal and both rejection counters
+in PostgreSQL with its rows.
 Re-running the same manifest and scope verifies the file again and skips writes
 for the committed prefix. After EOF,
 the importer commits completion and removes the file. A verified copy left

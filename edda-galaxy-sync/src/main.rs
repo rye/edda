@@ -602,7 +602,6 @@ async fn import_with_shutdown(
 	bootstrap_month: bool,
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<bool> {
-	const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 	let stop = Arc::new(AtomicBool::new(false));
 	let work = import_artifact(
 		root,
@@ -613,6 +612,15 @@ async fn import_with_shutdown(
 		bootstrap_month,
 		Arc::clone(&stop),
 	);
+	finish_import(work, &stop, shutdown).await
+}
+
+async fn finish_import(
+	work: impl Future<Output = Result<()>>,
+	stop: &AtomicBool,
+	shutdown: impl Future<Output = std::io::Result<()>>,
+) -> Result<bool> {
+	const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 	tokio::pin!(work);
 	tokio::select! {
 		biased;

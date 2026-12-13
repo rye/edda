@@ -390,8 +390,13 @@ impl Import<'_> {
 			if first.batch.values.is_empty() {
 				if matches!(self.checkpoint, CheckpointTarget::Shard(_)) {
 					self.admit(db, budget).await?;
-					self.save_group(db, &first, &checkpoint.progress, &RejectionCounts::default())
-						.await?;
+					self.save_group(
+						db,
+						&first,
+						&checkpoint.progress,
+						&RejectionCounts::default(),
+					)
+					.await?;
 				}
 				checkpoint.committed(first.batch);
 				continue;
@@ -399,7 +404,13 @@ impl Import<'_> {
 			self.admit(db, budget).await?;
 			check_import_interrupt(self.stop)?;
 			let (batches, counts, result) = self
-				.group(first, recv, &mut pending, (db, budget), &checkpoint.progress)
+				.group(
+					first,
+					recv,
+					&mut pending,
+					(db, budget),
+					&checkpoint.progress,
+				)
 				.await?;
 			for batch in batches {
 				reporting.spansh(&batch.batch.values);
@@ -496,7 +507,10 @@ impl Import<'_> {
 		let attempt = timings.finish(tx, written).await?;
 		let counts = match attempt {
 			Ok(counts) => counts,
-			Err(error) => self.retry_group(db, budget, &batches, previous, error).await?,
+			Err(error) => {
+				self.retry_group(db, budget, &batches, previous, error)
+					.await?
+			}
 		};
 		Ok((batches, counts, stopped))
 	}

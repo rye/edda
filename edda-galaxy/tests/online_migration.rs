@@ -371,7 +371,7 @@ async fn online_baseline_chunk_migration() -> Result<()> {
 	);
 
 	let mut tx = db.begin().await?;
-	sqlx::query("UPDATE edda_galaxy.migration SET version=48 WHERE version=46")
+	sqlx::query("UPDATE edda_galaxy.migration SET version=999 WHERE version=46")
 		.execute(&mut *tx)
 		.await?;
 	assert_eq!(

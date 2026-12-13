@@ -1,8 +1,9 @@
 //! Consume an immutable split manifest using PostgreSQL as the resume authority.
 use crate::{
-	Progress, ResourceGuard, budget, check_import_interrupt, check_space, coverage, db, decode,
-	download::VerifiedArtifact, is_clean_import_stop, lock, parser, reporting, scope::Scope,
-	spansh, storage_limit::StorageLimit, write_timing,
+	ImportInterrupted, Progress, ResourceGuard, budget, check_import_interrupt, check_space,
+	coverage, db, decode, download::VerifiedArtifact, finish_import, import_signals,
+	is_clean_import_stop, lock, parser, reporting, scope::Scope, spansh,
+	storage_limit::StorageLimit, write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use edda_galaxy::write_timing::observe_blocking;
@@ -13,10 +14,7 @@ use std::{
 	fs,
 	io::{self, BufReader, Read},
 	path::{Path, PathBuf},
-	sync::{
-		Arc, Mutex,
-		atomic::{AtomicBool, Ordering},
-	},
+	sync::{Arc, Mutex, atomic::AtomicBool},
 };
 use tokio::runtime::Handle;
 
@@ -286,6 +284,23 @@ async fn status(
 }
 
 pub async fn run(url: &Option<String>, guard: &ResourceGuard, args: Args) -> Result<()> {
+	let stop = Arc::new(AtomicBool::new(false));
+	if args.status {
+		return run_queue(url, guard, args, stop).await;
+	}
+	let work = run_queue(url, guard, args, Arc::clone(&stop));
+	if finish_import(work, &stop, import_signals()?).await? {
+		return Err(ImportInterrupted.into());
+	}
+	Ok(())
+}
+
+async fn run_queue(
+	url: &Option<String>,
+	guard: &ResourceGuard,
+	args: Args,
+	stop: Arc<AtomicBool>,
+) -> Result<()> {
 	let bytes =
 		fs::read(&args.manifest).with_context(|| format!("read {}", args.manifest.display()))?;
 	let (manifest, identity) =
@@ -299,7 +314,7 @@ pub async fn run(url: &Option<String>, guard: &ResourceGuard, args: Args) -> Res
 			&identity,
 			&scope_hash,
 			&args.inbox,
-			&AtomicBool::new(false),
+			&stop,
 		)
 		.await;
 	}
@@ -332,8 +347,6 @@ pub async fn run(url: &Option<String>, guard: &ResourceGuard, args: Args) -> Res
 	let prefetch = spansh::prefetch_pool(url.as_deref().context("database URL required")?.parse()?);
 	let (observer, publisher) = write_timing::start(&guard.root, url.as_deref(), "import");
 	let (writer, parser) = write_timing::share(observer);
-	let stop = Arc::new(AtomicBool::new(false));
-	let interrupted = Arc::clone(&stop);
 	let guard = guard.clone();
 	let url = url.clone();
 	let detail = coverage::detail(
@@ -341,7 +354,7 @@ pub async fn run(url: &Option<String>, guard: &ResourceGuard, args: Args) -> Res
 		guard.reporting.coverage_detail,
 	)?;
 	let handle = Handle::current();
-	let mut task = tokio::task::spawn_blocking(move || {
+	let task = tokio::task::spawn_blocking(move || {
 		let stop_file = args
 			.stop_file
 			.clone()
@@ -379,15 +392,7 @@ pub async fn run(url: &Option<String>, guard: &ResourceGuard, args: Args) -> Res
 			result.and(summary)
 		})
 	});
-	let result = tokio::select! {
-		result = &mut task => result,
-		signal = tokio::signal::ctrl_c() => {
-			if signal.is_ok() {
-				interrupted.store(true, Ordering::Relaxed);
-			}
-			task.await
-		}
-	};
+	let result = task.await;
 	publisher.finish().await;
 	result?
 }

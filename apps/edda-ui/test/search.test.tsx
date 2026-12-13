@@ -5,6 +5,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from "../src/next/search-fields";
 import { modes, sortRows, stationServices, type Row } from "../src/next/search-modes";
+import { explorerSearch } from "../src/next/search-view";
 import { dashboardRouter } from "../src/next/shell";
 
 const address = "18446744073709551615";
@@ -419,5 +420,19 @@ test("system names are searched through the directory in its own order", async (
 		]);
 		expect(all("th[aria-sort]")).toHaveLength(0);
 		expect(all(".search-center")).toHaveLength(0);
+	});
+});
+
+test("explorer links aim the camera at the system only when all coordinates are known", async () => {
+	const row = (coords?: Row["coords"]): Row => ({ system_address: address, coords });
+	expect(explorerSearch(row([-9530.53125, -0.04, 64.28]))).toEqual({ system: address, t: "-9530.5,0,64.3", d: 60 });
+	for (const coords of [undefined, [1, null, 3], [1, 2]]) expect(explorerSearch(row(coords))).toEqual({ system: address });
+	await page("/search?mode=commodities&commodity=Gold", () => Response.json({
+		results: [commodityRow("Near", { system_address: address, coords: [1.25, -2, 3] })],
+	}), async ({ all, waitFor }) => {
+		await waitFor(() => all("tbody tr").length === 1);
+		const href = all('tbody a')[0].getAttribute("href")!;
+		const params = new URL(href, "http://fixture.test").searchParams;
+		expect(Object.fromEntries(params)).toEqual({ system: address, t: "1.3,-2,3", d: "60" });
 	});
 });

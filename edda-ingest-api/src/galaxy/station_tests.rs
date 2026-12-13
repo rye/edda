@@ -173,6 +173,7 @@ async fn station_search_intersects_filters_and_preserves_observation_clocks() ->
 	assert_eq!(ids(&result), ["23"]);
 	let row = &result["results"][0];
 	assert_eq!(row["distance_ly"], 20.0);
+	assert_eq!(row["coords"], json!([0, 20, 0]));
 	assert_eq!(row["distance_to_arrival_ls"], 10);
 	assert_eq!(row["system_address"], u64::MAX.to_string());
 	assert_eq!(

@@ -31,7 +31,8 @@ WITH nearby AS MATERIALIZED (
 	ORDER BY s.distance,s.key,st.key LIMIT $6
 )
 SELECT jsonb_build_object(
-	'system_address',system_address,'system_name',system->>'name','distance_ly',distance,
+	'system_address',system_address,'system_name',system->>'name',
+	'coords',system->'coords','distance_ly',distance,
 	'market_id',market_id,'station_name',data->>'name','station_type',data->>'type',
 	'matching_services',to_jsonb($1::text[]),
 	'observed_at',/* station capability clocks */'{}'::jsonb

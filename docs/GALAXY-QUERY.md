@@ -104,7 +104,7 @@ names, unknown request fields and invalid filter values yield HTTP 400
   `radius_ly` defaults to 100 and `limit` to 20.
 
 Rows are ordered by straight-line system distance, then system address and market
-ID for ties. Each row includes decimal-string identity, names, station type,
+ID for ties. Each row includes decimal-string identity, names, system `coords`, station type,
 observed pad counts, any separately inferred size, `pad_basis` (`observed`,
 `inferred_from_type` or null), arrival distance, matching
 services and source times in `observed_at`. Unknown fields and their clocks are

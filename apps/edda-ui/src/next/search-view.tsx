@@ -79,13 +79,21 @@ function CenterControl({ address, center, problem, pick }: {
 	</div>;
 }
 
+/**
+ * Opens the explorer at the system, looking from 60 ly away. Without
+ * coordinates the explorer finds the system by its address.
+ */
+export function explorerSearch({ system_address: system, coords = [] }: Row) {
+	const target = coords.filter(value => typeof value === "number" && Number.isFinite(value)).map(value => Number(value!.toFixed(1)));
+	return target.length === 3 ? { system, t: target.join(","), d: 60 } : { system };
+}
+
 function SystemCell({ row }: { row: Row }) {
 	const name = row.system_name ?? `System ${row.system_address}`;
-	const search = { system: row.system_address };
 	return <>{name}<small>
-		<Link to="/explorer" search={search} aria-label={`Show ${name} in the explorer`}>Explorer</Link>
+		<Link to="/explorer" search={explorerSearch(row)} aria-label={`Show ${name} in the explorer`}>Explorer</Link>
 		{" · "}
-		<Link to="/galaxy" search={search} aria-label={`Show ${name} on the galaxy page`}>Galaxy</Link>
+		<Link to="/galaxy" search={{ system: row.system_address }} aria-label={`Show ${name} on the galaxy page`}>Galaxy</Link>
 	</small></>;
 }
 

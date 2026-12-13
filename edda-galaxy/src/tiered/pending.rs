@@ -1,5 +1,9 @@
 //! Bounded, typed detail updates for one system, independent of its residency.
-use super::*;
+use super::{
+	Extensions, MAX_SYSTEM_BYTES, SystemAddress, SystemDetails, SystemKey, SystemMetadata, Value,
+	encoded_bytes, read, reconcile_details,
+};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -15,6 +19,9 @@ impl PendingSystemUpdate {
 	/// Source position is the stable sequence of a record in one configured
 	/// capture stream (for EDDN, a queue sequence). The caller binds stream
 	/// identity and reuses the position when retrying a record.
+	///
+	/// # Errors
+	/// Returns an error if the delta is invalid or exceeds the encoded size limit.
 	pub fn new(source_position: u64, delta: SystemDetails) -> Result<Self> {
 		delta.validate()?;
 		Self::bounded(source_position, delta)
@@ -29,21 +36,28 @@ impl PendingSystemUpdate {
 		Ok(update)
 	}
 
+	#[must_use]
 	pub fn key(&self) -> SystemKey {
 		self.delta.key
 	}
 
 	/// Greatest included source position. This does not certify a contiguous
 	/// consumed prefix or identify every included record.
+	#[must_use]
 	pub fn source_position(&self) -> u64 {
 		self.source_position
 	}
 
+	/// # Errors
+	/// Returns an error if the update cannot be encoded within the size limit.
 	pub fn encoded_len(&self) -> Result<usize> {
 		encoded_bytes(self, MAX_SYSTEM_BYTES).context("encoding pending system update")
 	}
 
 	/// Convert a legacy system row with expanded field provenance.
+	///
+	/// # Errors
+	/// Returns an error if the row or its provenance cannot form a bounded delta.
 	pub fn from_system_overlay(
 		key: SystemKey,
 		source_position: u64,
@@ -56,6 +70,9 @@ impl PendingSystemUpdate {
 	}
 
 	/// Convert a legacy body row with expanded field provenance.
+	///
+	/// # Errors
+	/// Returns an error if the row or its provenance cannot form a bounded delta.
 	pub fn from_body_overlay(
 		key: SystemKey,
 		id: SystemAddress,
@@ -75,6 +92,9 @@ impl PendingSystemUpdate {
 
 	/// Convert a legacy station row with expanded field provenance. A station
 	/// recorded in another system yields no update for this system.
+	///
+	/// # Errors
+	/// Returns an error if the row or its provenance cannot form a bounded delta.
 	pub fn from_station_overlay(
 		key: SystemKey,
 		market_id: SystemAddress,
@@ -97,12 +117,17 @@ impl PendingSystemUpdate {
 	/// Merge typed deltas from the same capture stream. Positions track progress;
 	/// the reducer still processes lower positions and replays by observation rank.
 	/// Any error leaves both inputs available to the caller for deferral.
+	///
+	/// # Errors
+	/// Returns an error if the inputs cannot be reconciled within the update limits.
 	pub fn coalesce(&self, incoming: &Self) -> Result<Self> {
 		let delta = reconcile_details(&self.delta, &incoming.delta)
 			.context("coalescing pending system updates")?;
 		Self::bounded(self.source_position.max(incoming.source_position), delta)
 	}
 
+	/// # Errors
+	/// Returns an error if the update cannot be reconciled with the supplied details.
 	pub fn apply(&self, details: &SystemDetails) -> Result<SystemDetails> {
 		reconcile_details(details, &self.delta)
 	}

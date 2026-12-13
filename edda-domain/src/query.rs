@@ -88,6 +88,22 @@ impl ConstructionHaulQuery {
 /// Maximum supported observation age, in seconds (100 years of 365 days).
 pub const MAX_COMMODITY_AGE_SECONDS: u64 = 100 * 365 * 24 * 60 * 60;
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CommoditySide {
+	#[default]
+	Buy,
+	Sell,
+}
+
+impl CommoditySide {
+	#[must_use]
+	pub const fn is_buy(&self) -> bool {
+		matches!(self, Self::Buy)
+	}
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -103,6 +119,18 @@ pub struct CommodityQuery {
 	pub limit: u32,
 	#[serde(default = "stock")]
 	pub min_stock: u64,
+	/// Commander trade direction.
+	#[serde(default, skip_serializing_if = "CommoditySide::is_buy")]
+	pub side: CommoditySide,
+	/// Minimum observed demand in sell mode.
+	#[serde(
+		default = "default_min_demand",
+		skip_serializing_if = "is_default_min_demand"
+	)]
+	pub min_demand: u64,
+	/// Cargo quantity in sell mode, used to report whether observed demand covers it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub quantity: Option<u64>,
 	#[serde(default)]
 	pub max_age_seconds: Option<u64>,
 	#[serde(default = "carriers")]
@@ -128,6 +156,8 @@ impl CommodityQuery {
 			&& valid_arrival_distance(self.max_arrival_ls)
 			&& valid_nearby(self.center, self.radius_ly, self.limit)
 			&& i64::try_from(self.min_stock).is_ok()
+			&& i64::try_from(self.min_demand).is_ok()
+			&& self.quantity.is_none_or(|n| i64::try_from(n).is_ok())
 			&& self
 				.max_age_seconds
 				.is_none_or(|n| n <= MAX_COMMODITY_AGE_SECONDS)
@@ -316,6 +346,16 @@ fn radius() -> f64 {
 fn limit() -> u32 {
 	20
 }
+#[must_use]
+pub const fn default_min_demand() -> u64 {
+	1
+}
+
+#[must_use]
+pub const fn is_default_min_demand(value: &u64) -> bool {
+	*value == default_min_demand()
+}
+
 fn stock() -> u64 {
 	1
 }

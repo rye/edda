@@ -901,6 +901,10 @@ async fn query_page_boundary<F: std::future::Future<Output = Result<()>>>(
 	boundary: F,
 ) -> Result<QueryPage> {
 	ensure!(
+		query.side.is_buy(),
+		"commodity sell search requires the legacy galaxy layout"
+	);
+	ensure!(
 		query.min_pad.is_none() && query.max_arrival_ls.is_none() && !query.allow_inferred_pads,
 		"commodity station capability filters require the legacy galaxy layout"
 	);

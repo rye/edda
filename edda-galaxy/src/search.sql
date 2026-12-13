@@ -49,7 +49,12 @@ WITH nearby AS MATERIALIZED (
 	/* station capability filter */
 ), matches AS (
 	SELECT *,market_provenance->>0 AS observed_at FROM candidates
-	WHERE (commodity->>'stock')::numeric >= $10::text::numeric
+	WHERE (CASE WHEN $13::boolean THEN
+		jsonb_typeof(commodity->'demand') = 'number'
+		AND commodity->'demand' >= to_jsonb($10::text::numeric)
+		AND jsonb_typeof(commodity->'sellPrice') = 'number'
+		AND commodity->'sellPrice' > '0'::jsonb
+	ELSE (commodity->>'stock')::numeric >= $10::text::numeric END)
 	AND ($11::bigint IS NULL OR (market_provenance->>0)::timestamptz >= now()-($11::float8 * interval '1 second'))
 	AND (lower(coalesce(station_type,'')) NOT IN ('fleetcarrier','drake-class carrier')
 		OR ($12 AND position_provenance->>0 <= market_provenance->>0))
@@ -60,9 +65,12 @@ SELECT jsonb_build_object('system_address',system_address,'system_name',system->
 	'commodity',commodity,'stock',commodity->'stock','timestamp',observed_at,
 	'provenance',market_provenance,'position_provenance',position_provenance,
 	'system_provenance',(SELECT jsonb_object_agg(field,system_provenance->'v'->coalesce((system_provenance->'x'->>field)::integer,0)) FROM jsonb_object_keys(system) AS fields(field)),'coverage','partial')
-	-- Station capability fields appear only when a capability option is set.
-	|| CASE WHEN $7::text IS NOT NULL OR $8::boolean OR $9::float8 IS NOT NULL
+	-- Include station capabilities for sell requests and capability-filtered buy requests.
+	|| CASE WHEN $7::text IS NOT NULL OR $8::boolean OR $9::float8 IS NOT NULL OR $13::boolean
 		THEN /* station capability fields */'{}'::jsonb
 			|| jsonb_build_object('observed_at',/* station capability clocks */'{}'::jsonb)
 		ELSE '{}'::jsonb END
-FROM matches WHERE distance<=$5 ORDER BY distance,system_address,market_id LIMIT $6
+	/* sell result fields */
+FROM matches WHERE distance<=$5
+ORDER BY CASE WHEN $13::boolean THEN commodity->'sellPrice' END DESC,
+	distance,system_address,market_id LIMIT $6

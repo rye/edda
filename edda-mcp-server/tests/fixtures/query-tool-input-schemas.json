@@ -84,6 +84,13 @@
 	},
 	"find_commodity": {
 		"$defs": {
+			"CommoditySide": {
+				"enum": [
+					"buy",
+					"sell"
+				],
+				"type": "string"
+			},
 			"PadSize": {
 				"enum": [
 					"small",
@@ -96,6 +103,10 @@
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"additionalProperties": false,
 		"properties": {
+			"allow_inferred_pads": {
+				"description": "Allow station-type inference to satisfy the pad filter when observed counts are missing.",
+				"type": "boolean"
+			},
 			"center": {
 				"description": "Explicit [x,y,z] light-year coordinates; omission uses last confirmed commander location.",
 				"items": {
@@ -132,21 +143,6 @@
 					"null"
 				]
 			},
-			"min_stock": {
-				"default": 1,
-				"format": "uint64",
-				"minimum": 0,
-				"type": "integer"
-			},
-			"radius_ly": {
-				"default": 100.0,
-				"format": "double",
-				"type": "number"
-			},
-			"allow_inferred_pads": {
-				"description": "Allow station-type inference to satisfy the pad filter when observed counts are missing.",
-				"type": "boolean"
-			},
 			"max_arrival_ls": {
 				"description": "Maximum arrival distance in light seconds. Excludes unknown distances when set.",
 				"format": "double",
@@ -154,6 +150,12 @@
 					"number",
 					"null"
 				]
+			},
+			"min_demand": {
+				"description": "Minimum observed demand in sell mode.",
+				"format": "uint64",
+				"minimum": 0,
+				"type": "integer"
 			},
 			"min_pad": {
 				"anyOf": [
@@ -165,6 +167,30 @@
 					}
 				],
 				"description": "Minimum landing pad size. Requires observed pad counts unless inference is enabled."
+			},
+			"min_stock": {
+				"default": 1,
+				"format": "uint64",
+				"minimum": 0,
+				"type": "integer"
+			},
+			"quantity": {
+				"description": "Cargo quantity in sell mode, used to report whether observed demand covers it.",
+				"format": "uint64",
+				"minimum": 0,
+				"type": [
+					"integer",
+					"null"
+				]
+			},
+			"radius_ly": {
+				"default": 100.0,
+				"format": "double",
+				"type": "number"
+			},
+			"side": {
+				"$ref": "#/$defs/CommoditySide",
+				"description": "Commander trade direction."
 			}
 		},
 		"required": [

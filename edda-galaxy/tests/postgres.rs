@@ -20,6 +20,9 @@ fn query() -> CommodityQuery {
 		radius_ly: 20.,
 		limit: 10,
 		min_stock: 1,
+		side: edda_domain::query::CommoditySide::Buy,
+		min_demand: 1,
+		quantity: None,
 		max_age_seconds: None,
 		include_carriers: true,
 		min_pad: None,
@@ -745,6 +748,184 @@ async fn commodity_filters_station_capabilities_before_limiting() -> Result<()> 
 				.to_string()
 				.contains("require the legacy galaxy layout"),
 			"{error:#}"
+		);
+	}
+	pg.stop().await?;
+	Ok(())
+}
+
+async fn seed_sell_markets(db: &mut sqlx::PgConnection) -> Result<()> {
+	let recent = chrono::Utc::now().to_rfc3339();
+	for (id, distance, price, demand, kind, arrival, stamp) in [
+		(1, 2, 30, 100, "Orbis", 5, recent.as_str()),
+		(2, 17, 50, 40, "Orbis", 5, recent.as_str()),
+		(3, 18, 50, 100, "FleetCarrier", 5, recent.as_str()),
+		(4, 3, 99, 0, "Orbis", 5, recent.as_str()),
+		(5, 4, 0, 100, "Orbis", 5, recent.as_str()),
+		(6, 21, 99, 100, "Orbis", 5, recent.as_str()),
+		(7, 5, 99, 100, "Orbis", 5, PAD_OBSERVED),
+		(8, 6, 99, 100, "Outpost", 5, recent.as_str()),
+		(9, 7, 99, 100, "Orbis", 15, recent.as_str()),
+		(10, 8, 25, 100, "Orbis", 5, recent.as_str()),
+		(11, 9, 75, 100, "Orbis", 5, recent.as_str()),
+		(12, 10, 99, 100, "Orbis", 5, recent.as_str()),
+		(13, 11, 99, 100, "Orbis", 5, recent.as_str()),
+	] {
+		ingest_spansh_system(
+			db,
+			&json!({
+				"id64":id,"name":format!("System {id}"),"coords":[distance,0,0],"date":stamp,
+				"stations":[{"id":id,"name":"Port","type":kind,"updateTime":stamp,
+					"distanceToArrival":arrival,"landingPads":if id == 11 {
+						Value::Null
+					} else if id == 8 {
+						json!({"small":1,"medium":1,"large":0})
+					} else {
+						json!({"small":0,"medium":0,"large":1})
+					},
+					"market":{"updateTime":stamp,"commodities":[
+						{"name":"Gold","symbol":"gold","supply":0,
+							"sellPrice":if id == 12 { json!("unknown") } else { json!(price) },
+							"demand":if id == 13 { json!("unknown") } else { json!(demand) },
+							"meanPrice":if id == 2 { Some(20) } else { None }}
+					]}}]
+			}),
+			"sell-fixture",
+		)
+		.await?;
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL commodity sell search"]
+async fn commodity_sell_search_ranks_the_full_radius_after_filters() -> Result<()> {
+	use edda_domain::query::{CommoditySide, PadSize};
+
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	migrate_online(&mut db).await?;
+	seed_sell_markets(&mut db).await?;
+	for sparse in [true, false] {
+		if !sparse {
+			sqlx::query("INSERT INTO edda_galaxy.entity(world,kind,key,data) SELECT 'live','station',n::text,'{\"market\":{\"commodities\":{\"gold\":{\"demand\":100,\"sellPrice\":99}}}}'::jsonb FROM generate_series(100,228) n")
+				.execute(&mut db)
+				.await?;
+		}
+		let mut sell = CommodityQuery {
+			side: CommoditySide::Sell,
+			quantity: Some(50),
+			max_age_seconds: Some(3600),
+			min_pad: Some(PadSize::Large),
+			max_arrival_ls: Some(10.0),
+			limit: 2,
+			..query()
+		};
+		// The first ring already has two qualifying offers. Both higher-priced
+		// offers are outside it, and their prices tie.
+		let result = find_commodity(&mut db, &sell).await?;
+		let rows = result["results"].as_array().unwrap();
+		assert_eq!(rows.len(), 2);
+		assert_eq!(rows[0]["market_id"], "2");
+		assert_eq!(rows[1]["market_id"], "3");
+		assert_eq!(rows[0]["sell_price"], 50);
+		assert_eq!(rows[0]["demand"], 40);
+		assert_eq!(rows[0]["mean_price"], 20);
+		assert_eq!(rows[0]["demand_covers"], false);
+		assert_eq!(rows[1]["demand_covers"], true);
+		assert!(rows[1].get("mean_price").is_none());
+		assert_eq!(rows[0]["distance_ly"].as_f64(), Some(17.0));
+		assert!(rows[0]["timestamp"].is_string());
+		assert!(rows[0]["provenance"].is_array());
+		assert_eq!(rows[0]["pad_basis"], "observed");
+
+		sell.limit = 10;
+		let all = find_commodity(&mut db, &sell).await?;
+		assert_eq!(all["results"].as_array().unwrap().len(), 4);
+		sell.min_demand = 50;
+		sell.include_carriers = false;
+		sell.quantity = None;
+		let filtered = find_commodity(&mut db, &sell).await?;
+		let rows = filtered["results"].as_array().unwrap();
+		assert_eq!(rows.len(), 2);
+		assert_eq!(rows[0]["market_id"], "1");
+		assert_eq!(rows[1]["market_id"], "10");
+		assert!(rows[0].get("demand_covers").is_none());
+		sell.allow_inferred_pads = true;
+		let inferred = find_commodity(&mut db, &sell).await?;
+		assert_eq!(inferred["results"][0]["market_id"], "11");
+		assert_eq!(inferred["results"][0]["pad_basis"], "inferred_from_type");
+
+		sell.commodity = "unknown-fixture-commodity".into();
+		assert_eq!(find_commodity(&mut db, &sell).await?["results"], json!([]));
+	}
+	sqlx::query("SET edda.galaxy_layout='tiered-v1'")
+		.execute(&mut db)
+		.await?;
+	let error = find_commodity(
+		&mut db,
+		&CommodityQuery {
+			side: CommoditySide::Sell,
+			..query()
+		},
+	)
+	.await
+	.unwrap_err();
+	assert!(
+		error
+			.to_string()
+			.contains("sell search requires the legacy galaxy layout")
+	);
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL buy response compatibility"]
+async fn legacy_buy_response_is_byte_compatible() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	migrate_online(&mut db).await?;
+	let provenance = json!([PAD_OBSERVED, "fixture", "fixture"]);
+	let clock = json!({"v":[provenance],"x":{}});
+	sqlx::query("INSERT INTO edda_galaxy.entity(world,kind,key,data,provenance) VALUES ('live','system','1',$1,$3),('live','station','2',$2,$3)")
+		.bind(json!({"name":"Fixture","coords":[0,0,0]}))
+		.bind(json!({
+			"name":"Port","type":"Orbis","position":{"systemAddress":"1","system":"Fixture"},
+			"market":{"system":"Fixture","commodities":{"gold":{"stock":50,"buyPrice":100}}}
+		}))
+		.bind(clock)
+		.execute(&mut db)
+		.await?;
+
+	let legacy_query = json!({
+		"center_ly":[0.0,0.0,0.0],"commodity":"gold","include_carriers":true,"limit":10,
+		"max_age_seconds":null,"min_stock":1,"radius_ly":20.0
+	});
+	let expected = json!({
+		"results":[{
+			"system_address":"1","system_name":"Fixture","coords":[0,0,0],"distance_ly":0,
+			"market_id":"2","station_name":"Port","station_type":"Orbis",
+			"commodity":{"stock":50,"buyPrice":100},"stock":50,"timestamp":PAD_OBSERVED,
+			"provenance":provenance,"position_provenance":provenance,
+			"system_provenance":{"coords":provenance,"name":provenance},"coverage":"partial"
+		}],
+		"world":"live","coverage":"partial","query":legacy_query,
+		"limitations":[
+			"Observed public markets only; missing or omitted commodities do not establish availability or illegality.",
+			"Unknown/Legacy clients and unresolved or ambiguous exact system names are excluded.",
+			"Carrier markets require position confirmation no newer than the market snapshot.",
+			"Retained baseline remains queryable regardless of baseline age; timestamps describe observations, not guarantees."
+		]
+	});
+	let mut explicit_buy = legacy_query.clone();
+	explicit_buy["side"] = json!("buy");
+	let expected = serde_json::to_vec(&expected)?;
+	for args in [legacy_query, explicit_buy] {
+		let args: CommodityQuery = serde_json::from_value(args)?;
+		assert_eq!(
+			serde_json::to_vec(&find_commodity(&mut db, &args).await?)?,
+			expected
 		);
 	}
 	pg.stop().await?;

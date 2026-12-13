@@ -9,6 +9,10 @@ pub const EXPANDED_PARSER_VERSION: u32 = 3;
 pub const REDUCER_VERSION: u32 = 1;
 /// Versions understood by this binary. SQL authorities additionally require
 /// explicit versioned migration/setup before admitting parser v3.
+///
+/// # Errors
+///
+/// Returns an error if the requested parser and reducer combination is unsupported.
 pub fn require_supported_versions(parser: u32, reducer: u32) -> anyhow::Result<()> {
 	anyhow::ensure!(
 		matches!(

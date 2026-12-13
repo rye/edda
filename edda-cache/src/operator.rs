@@ -97,6 +97,8 @@ fn read_json(path: PathBuf) -> Result<Value> {
 	ensure!(raw.len() <= 65536, "operator document exceeds limit");
 	Ok(serde_json::from_slice(&raw)?)
 }
+/// # Errors
+/// Returns an error if the selected operation rejects its arguments or fails.
 pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 	match command {
 		Command::Migrate => {

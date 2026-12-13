@@ -1,5 +1,8 @@
 //! Durable admission, reconciliation and demand history.
-use super::*;
+use super::{
+	AuthScope, Connection, DemandReceipt, DemandRequest, PgConnection, Policy, Result, Row, Value,
+	cache_data, digest, ensure, json, lock, read_policy,
+};
 pub(super) async fn withdraw_demand_interests(db: &mut PgConnection, ids: &[String]) -> Result<()> {
 	sqlx::query("SELECT edda_cache.withdraw_demand_interests($1)")
 		.bind(ids)
@@ -17,6 +20,10 @@ pub(super) fn request_hash(request: &DemandRequest) -> Result<String> {
 		&json!({"center":request.center,"radius_ly":request.radius_ly,"tier":request.tier,"query_fingerprint":request.query_fingerprint}),
 	)?))
 }
+#[expect(
+	clippy::cast_sign_loss,
+	reason = "system_count is PostgreSQL cardinality of the stored array"
+)]
 pub(super) fn receipt(row: &sqlx::postgres::PgRow, status: &str, reason: &str) -> DemandReceipt {
 	DemandReceipt {
 		status: status.into(),
@@ -58,6 +65,12 @@ pub(super) async fn bind_key(
 		.await?;
 	Ok(())
 }
+/// # Errors
+/// Returns an error for invalid requests or scope, or if the admission transaction fails.
+#[expect(
+	clippy::too_many_lines,
+	reason = "the demand transaction keeps rate accounting, idempotency, reservations, and publication together"
+)]
 pub async fn admit(
 	db: &mut PgConnection,
 	scope: &AuthScope,
@@ -81,7 +94,7 @@ pub async fn admit(
 		.bind(scope.principal())
 		.fetch_one(&mut *tx)
 		.await?;
-	if requests > policy.requests_per_minute as i32 {
+	if i64::from(requests) > i64::from(policy.requests_per_minute) {
 		tx.commit().await?;
 		return Ok(DemandReceipt::rejected(
 			"rate_limited",
@@ -158,7 +171,8 @@ pub async fn admit(
 	let totals=sqlx::query("SELECT count(*) AS count,coalesce(sum(reserved_bytes),0)::bigint AS bytes FROM edda_cache.demand WHERE state='active' AND expires_at>clock_timestamp()").fetch_one(&mut *tx).await?;
 	let background = policy.max_job_bytes * u64::from(policy.background_job_slots);
 	if totals.get::<i64, _>("count") >= i64::from(policy.max_active_global)
-		|| totals.get::<i64, _>("bytes") as u64 + reserved + background > policy.max_reserved_bytes
+		|| u64::try_from(totals.get::<i64, _>("bytes"))? + reserved + background
+			> policy.max_reserved_bytes
 	{
 		tx.commit().await?;
 		return Ok(DemandReceipt::rejected(
@@ -189,7 +203,7 @@ pub async fn admit(
 		.map(|s| s.address.to_string())
 		.collect::<Vec<_>>();
 	sqlx::query("INSERT INTO edda_cache.demand(id,principal_id,request,request_hash,policy_revision,required_generation,frozen_policy,systems,reserved_bytes,expires_at,state,phase) VALUES($1,$2,$3,$4,$5,$6,$7,($8::text[])::numeric[],$9,clock_timestamp()+($10::double precision*interval '1 second'),'active',$11)")
-        .bind(&id).bind(scope.principal()).bind(serde_json::to_value(request)?).bind(&hash).bind(revision).bind(generation).bind(serde_json::to_value(&policy)?).bind(addresses).bind(reserved as i64).bind(f64::from(policy.demand_ttl_seconds)).bind(if systems.is_empty(){"waiting_for_source"}else{"queued"}).execute(&mut *tx).await?;
+        .bind(&id).bind(scope.principal()).bind(serde_json::to_value(request)?).bind(&hash).bind(revision).bind(generation).bind(serde_json::to_value(&policy)?).bind(addresses).bind(i64::try_from(reserved)?).bind(f64::from(policy.demand_ttl_seconds)).bind(if systems.is_empty(){"waiting_for_source"}else{"queued"}).execute(&mut *tx).await?;
 	bind_key(&mut tx, scope, &key, &hash, &id).await?;
 	reconcile_demand(&mut tx, &id).await?;
 	let value = receipt(
@@ -274,6 +288,8 @@ pub(super) async fn reconcile_demand(db: &mut PgConnection, id: &str) -> Result<
 		.await?;
 	Ok(())
 }
+/// # Errors
+/// Returns an error for invalid pruning bounds or if pruning fails in the database.
 pub async fn prune_demands(
 	db: &mut PgConnection,
 	older_than_seconds: u32,

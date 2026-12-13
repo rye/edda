@@ -83,6 +83,7 @@ fn address(v: Option<&Value>) -> Option<String> {
 
 impl ExplorationState {
 	/// Overflow refuses checkpoint activation while raw evidence stays retained.
+	#[must_use]
 	pub fn checkpoint_within_bounds(
 		&self,
 		max_systems: usize,
@@ -177,8 +178,8 @@ impl ExplorationState {
 				body.was_mapped = event.get("WasMapped").and_then(Value::as_bool);
 				body.was_discovered = event.get("WasDiscovered").and_then(Value::as_bool);
 				body.was_footfalled = event.get("WasFootfalled").and_then(Value::as_bool);
-				body.landable_observed_at = observed_at.clone();
-				body.footfall_observed_at = observed_at.clone();
+				body.landable_observed_at.clone_from(&observed_at);
+				body.footfall_observed_at.clone_from(&observed_at);
 			}
 			"FSSBodySignals" | "SAASignalsFound" => {
 				// Missing/empty signal rows are not an explicit assertion of zero.
@@ -190,7 +191,7 @@ impl ExplorationState {
 						biology.and_then(|v| v.get("Count")).and_then(Value::as_u64)
 					{
 						body.biological_signals = Some(count);
-						body.biology_observed_at = observed_at.clone();
+						body.biology_observed_at.clone_from(&observed_at);
 					}
 				}
 			}
@@ -202,6 +203,7 @@ impl ExplorationState {
 	}
 
 	/// Suggestions are about DSS, not a guaranteed species/first-discovery payout.
+	#[must_use]
 	pub fn opportunities_for(&self, system_address: &str) -> Vec<Opportunity> {
 		let Some(system) = self.systems.get(system_address) else {
 			return Vec::new();

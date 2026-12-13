@@ -7,15 +7,20 @@ use std::{fmt, io};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceDigest(String);
 impl SourceDigest {
+	/// # Errors
+	///
+	/// Returns an error if the input is unsupported or cannot be decoded.
 	pub fn parse(value: &str) -> Result<Self, &'static str> {
 		if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
 			return Err("source digest requires 64 hexadecimal characters");
 		}
 		Ok(Self(value.to_ascii_lowercase()))
 	}
+	#[must_use]
 	pub fn of(bytes: &[u8]) -> Self {
 		Self(format!("{:x}", Sha256::digest(bytes)))
 	}
+	#[must_use]
 	pub fn as_str(&self) -> &str {
 		&self.0
 	}

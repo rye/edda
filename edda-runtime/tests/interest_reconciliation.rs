@@ -21,7 +21,7 @@ fn projection(generation: char, revision: u64, x: f64) -> Result<CoarseInterest>
 		source_revision: revision,
 		confirmed_position: Some(PositionLy { x, y: 0.0, z: 0.0 }),
 		observed_at: Some("2000-01-01T00:00:00Z".into()),
-		received_at_unix: Some(946684810),
+		received_at_unix: Some(946_684_810),
 		transport_gap: false,
 	})
 }
@@ -42,6 +42,10 @@ async fn stored(db: &mut PgConnection) -> Result<Value> {
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL operator adoption, private audit, CAS and runtime denial proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn generation_adoption_is_explicit_audited_fenced_private_and_atomic() -> Result<()> {
 	let mut database = TestDatabase::create().await?;
 	let roles = RoleSet::with_prefix(database.name());
@@ -209,8 +213,7 @@ async fn generation_adoption_is_explicit_audited_fenced_private_and_atomic() -> 
 	for malformed in [numeric_generation, fractional_schema] {
 		let reviewed_generation = malformed["source_generation"]
 			.as_str()
-			.map(str::to_owned)
-			.unwrap_or_else(|| malformed["source_generation"].to_string());
+			.map_or_else(|| malformed["source_generation"].to_string(), str::to_owned);
 		ensure!(
 			sqlx::query(
 				"SELECT edda_cache.reconcile_interest($1,1,2,$2,$3,'operator','verified-replay')"

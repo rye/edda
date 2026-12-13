@@ -8,10 +8,18 @@ use std::{
 
 pub const CONFIG_FILE: &str = "storage-budget.json";
 
+#[expect(
+	clippy::unnecessary_wraps,
+	reason = "Serde requires a default matching the optional ceiling field"
+)]
 fn default_ceiling() -> Option<u64> {
 	Some(OVERALL_CEILING_BYTES)
 }
 
+#[expect(
+	clippy::ref_option,
+	reason = "Serde passes the optional ceiling field by reference"
+)]
 fn is_default(ceiling: &Option<u64>) -> bool {
 	*ceiling == default_ceiling()
 }

@@ -85,6 +85,10 @@ async fn wait_backend_exit(admin: &mut sqlx::PgConnection, login: &str) -> Resul
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL restricted controller startup, crash and restart proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn restricted_controller_restarts_and_rolls_back_inflight_admission_after_kill() -> Result<()>
 {
 	let mut database = TestDatabase::create().await?;
@@ -135,7 +139,7 @@ async fn restricted_controller_restarts_and_rolls_back_inflight_admission_after_
 				z: 0.0,
 			}),
 			observed_at: Some("2000-01-01T00:00:00Z".into()),
-			received_at_unix: Some(1792950000),
+			received_at_unix: Some(1_792_950_000),
 			transport_gap: false,
 		},
 	)

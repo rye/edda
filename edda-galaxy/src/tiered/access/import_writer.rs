@@ -1,4 +1,11 @@
 //! Explicit grants for a dedicated source importer, never an HTTP reader.
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use super::*;
 
 const WRITE_TABLES: &[&str] = &[
@@ -35,7 +42,7 @@ async fn restricted(db: &mut PgConnection, role: &str) -> Result<()> {
 		.fetch_one(&mut *db)
 		.await?;
 	ensure!(
-		version >= 150000,
+		version >= 150_000,
 		"restricted importer grants require PostgreSQL 15+ parameter SET privileges"
 	);
 	let safe: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname=$1 AND NOT(r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls) AND r.rolname NOT LIKE 'pg\\_%' ESCAPE '\\' AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid) AND NOT EXISTS(SELECT 1 FROM pg_database d WHERE d.datdba=r.oid) AND NOT EXISTS(SELECT 1 FROM pg_namespace n WHERE n.nspowner=r.oid) AND NOT EXISTS(SELECT 1 FROM pg_class c WHERE c.relowner=r.oid) AND NOT EXISTS(SELECT 1 FROM pg_proc p WHERE p.proowner=r.oid) AND NOT EXISTS(SELECT 1 FROM pg_type t WHERE t.typowner=r.oid))")
@@ -81,6 +88,10 @@ async fn restricted(db: &mut PgConnection, role: &str) -> Result<()> {
 }
 
 /// Read-only capability check of the named dedicated role. Does not SET ROLE.
+///
+/// # Errors
+/// Returns an error if the role's grants or configuration violate the import-writer contract or
+/// cannot be read.
 pub async fn audit_import_writer(db: &mut PgConnection, role: &str) -> Result<()> {
 	restricted(db, role).await?;
 	let connect: bool =
@@ -173,6 +184,10 @@ pub async fn audit_import_writer(db: &mut PgConnection, role: &str) -> Result<()
 
 /// Add exact source-writer grants transactionally, after a structural audit.
 /// No role/credential creation, ownership transfer, migration, SET ROLE or activation.
+///
+/// # Errors
+/// Returns an error if the role or database state is unsuitable or the grants cannot be applied
+/// and audited.
 pub async fn grant_import_writer(db: &mut PgConnection, role: &str) -> Result<()> {
 	edda_pg_session::ensure_idle_connection(db).await?;
 	audit_tiered(db).await?;

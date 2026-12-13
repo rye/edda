@@ -1,7 +1,10 @@
 //! Shared bounded ledger reader used by application and maintenance entrypoints.
-use super::*;
+use super::{Result, ensure, markets};
 use std::{fs::File, io::Read, os::unix::fs::MetadataExt, path::Path};
 
+/// # Errors
+/// Returns an error if the ledger cannot be read or does not contain admissible allocation
+/// evidence.
 pub fn load_market_ledger(path: &Path) -> Result<markets::VerifiedCharges> {
 	let before = std::fs::symlink_metadata(path)?;
 	ensure!(before.is_file(), "market ledger must be a regular file");

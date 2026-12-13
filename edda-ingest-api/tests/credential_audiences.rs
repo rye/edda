@@ -91,6 +91,10 @@ fn no_secret(line: &str) -> bool {
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn credential_overlap_expires_old_requests_and_sse_without_resetting_enrollment() -> Result<()>
 {
 	use std::time::{SystemTime, UNIX_EPOCH};
@@ -193,7 +197,7 @@ async fn credential_overlap_expires_old_requests_and_sse_without_resetting_enrol
 		let mut bytes = 0;
 		while let Some(chunk) = old.chunk().await? {
 			bytes += chunk.len();
-			ensure!(bytes <= 1048576);
+			ensure!(bytes <= 1_048_576);
 		}
 		Ok::<_, anyhow::Error>(())
 	})
@@ -279,7 +283,7 @@ async fn credential_overlap_expires_old_requests_and_sse_without_resetting_enrol
 				.chunk()
 				.await?
 				.context("current reader SSE expired with old credential")?;
-			ensure!(bytes.len() + chunk.len() <= 1048576);
+			ensure!(bytes.len() + chunk.len() <= 1_048_576);
 			bytes.extend_from_slice(&chunk);
 			if String::from_utf8_lossy(&bytes).contains("\"sequence\":2") {
 				return Ok::<_, anyhow::Error>(());
@@ -518,6 +522,10 @@ async fn startup_refuses_missing_shared_reused_interest_and_remote_legacy_creden
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn real_process_keeps_transport_private_reader_and_minimum_interest_disjoint() -> Result<()> {
 	let files = Files::new()?;
 	let mut configuration = command(&files, "server", Some("reader"));
@@ -668,6 +676,10 @@ async fn shared_audience_requires_explicit_loopback_compatibility_and_interest_s
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn inventory_categories_keep_source_receipt_and_unknown_evidence_across_restart() -> Result<()>
 {
 	let files = Files::new()?;
@@ -788,15 +800,19 @@ async fn inventory_categories_keep_source_receipt_and_unknown_evidence_across_re
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn private_context_and_body_reads_keep_invalid_source_time_unknown() -> Result<()> {
 	let files = Files::new()?;
 	let service = Running::start(command(&files, "read-time", Some("reader"))).await?;
 	let http = client()?;
 	let mut input = batch();
 	input.records = [
-        json!({"event":"Location","SystemAddress":18446744073709551615u64,"StarPos":[-1,2,3],"timestamp":"invalid-source-time"}),
-        json!({"event":"Scan","SystemAddress":18446744073709551615u64,"BodyID":9007199254740993u64,"Landable":false,"timestamp":"invalid-source-time"}),
-        json!({"event":"ApproachBody","SystemAddress":18446744073709551615u64,"BodyID":9007199254740993u64,"timestamp":"invalid-source-time"}),
+        json!({"event":"Location","SystemAddress":18_446_744_073_709_551_615_u64,"StarPos":[-1,2,3],"timestamp":"invalid-source-time"}),
+        json!({"event":"Scan","SystemAddress":18_446_744_073_709_551_615_u64,"BodyID":9_007_199_254_740_993_u64,"Landable":false,"timestamp":"invalid-source-time"}),
+        json!({"event":"ApproachBody","SystemAddress":18_446_744_073_709_551_615_u64,"BodyID":9_007_199_254_740_993_u64,"timestamp":"invalid-source-time"}),
     ].into_iter().enumerate().map(|(n, event)| {
         let sequence = n as u64 + 1;
         let raw_line = format!("{event}\n");
@@ -857,7 +873,7 @@ async fn private_context_and_body_reads_keep_invalid_source_time_unknown() -> Re
 		.as_u64()
 		.context("legacy numeric body ID missing")?;
 	ensure!(
-		legacy_id == 9007199254740993 && legacy_id as f64 as u64 != legacy_id,
+		legacy_id == (1_u64 << f64::MANTISSA_DIGITS) + 1,
 		"fixture did not cross the numeric consumer precision boundary"
 	);
 	service.stop().await?;

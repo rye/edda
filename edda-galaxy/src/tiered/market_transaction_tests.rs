@@ -18,6 +18,10 @@ async fn market_index_detail_checkpoint_commit_or_rollback_together() -> Result<
 	tokio::time::timeout(std::time::Duration::from_secs(120), proof()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -72,7 +76,7 @@ async fn proof() -> Result<()> {
 		error
 			.downcast_ref::<sqlx::Error>()
 			.and_then(|e| e.as_database_error())
-			.and_then(|e| e.code())
+			.and_then(sqlx::error::DatabaseError::code)
 			.as_deref(),
 		Some("23503")
 	);
@@ -81,7 +85,10 @@ async fn proof() -> Result<()> {
 	for commit in [false, true] {
 		let mut tx = db.begin().await?;
 		let prepared = ingest_tx(&mut tx, &[], &now, &charges, None).await?;
-		assert!(prepared.dispositions.is_empty());
+		assert_eq!(
+			prepared.dispositions,
+			[] as [edda_galaxy_contract::MarketDisposition; 0]
+		);
 		let details = crate::tiered::ingest_source_batch_tx(
 			&mut tx,
 			&[crate::tiered::SourceWrite::Details(&first)],
@@ -124,7 +131,10 @@ async fn proof() -> Result<()> {
 		.await
 		.unwrap_err();
 	assert_eq!(
-		error.as_database_error().and_then(|e| e.code()).as_deref(),
+		error
+			.as_database_error()
+			.and_then(sqlx::error::DatabaseError::code)
+			.as_deref(),
 		Some("23503")
 	);
 	negative.rollback().await?;

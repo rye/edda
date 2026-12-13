@@ -102,7 +102,7 @@ pub(super) fn directory(path: &Path) -> Result<()> {
 	{
 		use std::os::unix::fs::PermissionsExt;
 		ensure!(
-			meta.permissions().mode() & 0o077 == 0,
+			meta.permissions().mode().trailing_zeros() >= 6,
 			"backup directories require private permissions"
 		);
 	}
@@ -153,7 +153,7 @@ pub(super) fn hash(path: &Path, max: u64) -> Result<(u64, String)> {
 	let mut file = open_regular(path, max)?;
 	let mut hash = Sha256::new();
 	let mut size = 0u64;
-	let mut buffer = [0u8; 65536];
+	let mut buffer = vec![0u8; 65_536];
 	loop {
 		let n = file.read(&mut buffer)?;
 		if n == 0 {
@@ -170,7 +170,7 @@ pub(super) fn copy(source: &Path, target: &Path, max: u64) -> Result<Entry> {
 	let mut output = private_file(target)?;
 	let mut hash = Sha256::new();
 	let mut size = 0;
-	let mut buffer = [0u8; 65536];
+	let mut buffer = vec![0u8; 65_536];
 	loop {
 		let n = input.read(&mut buffer)?;
 		if n == 0 {
@@ -220,7 +220,7 @@ pub(super) fn valid_path(value: &str) -> bool {
 		}
 		"records" => {
 			name.len() == 25
-				&& name.ends_with(".json")
+				&& name.strip_suffix(".json").is_some()
 				&& name[..20].bytes().all(|c| c.is_ascii_digit())
 		}
 		"batches" => name

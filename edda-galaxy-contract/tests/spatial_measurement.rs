@@ -62,7 +62,7 @@ async fn measure() -> Result<()> {
 			.await?;
 		println!(
 			"{}",
-			json!({"synthetic_only":true,"distribution":label,"records":1000,"point_gist_bytes":sizes.0,"padded_gist_bytes":sizes.1,"padding_ly":0.0009765625,"cluster_logical_file_bytes":pg.footprint_bytes()?,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?,"radius_oracle_matched":true})
+			json!({"synthetic_only":true,"distribution":label,"records":1000,"point_gist_bytes":sizes.0,"padded_gist_bytes":sizes.1,"padding_ly":0.000_976_562_5,"cluster_logical_file_bytes":pg.footprint_bytes()?,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?,"radius_oracle_matched":true})
 		);
 		sqlx::raw_sql("DROP TABLE public.spatial_fixture")
 			.execute(&mut db)

@@ -35,6 +35,10 @@ pub struct GenerationAbortPlan {
 	pub sha256: String,
 }
 impl GenerationAbortPlan {
+	/// # Errors
+	///
+	/// Returns an error if the abort intent has invalid identifiers, bounds, or authorization
+	/// evidence.
 	pub fn validate(&self) -> Result<()> {
 		self.fence.validate()?;
 		candidate_ids(
@@ -58,7 +62,7 @@ impl GenerationAbortPlan {
 							.is_ok_and(|n| n.to_string() == p.processed_through)
 							&& digest(&p.prefix_sha256)
 							&& digest(&p.state_sha256)
-							&& (2..=1048576).contains(&p.payload_bytes))),
+							&& (2..=1_048_576).contains(&p.payload_bytes))),
 			"invalid bounded abandoned-build plan"
 		);
 		crate::online::bounded_json(self, 16384)?;
@@ -111,6 +115,10 @@ pub(crate) async fn install(db: &mut PgConnection) -> Result<()> {
 		}
 	}
 }
+/// # Errors
+///
+/// Returns an error if the database rejects or cannot install the corresponding operator
+/// capability.
 pub async fn setup_generation_abort(
 	db: &mut PgConnection,
 	path: &Path,
@@ -120,6 +128,10 @@ pub async fn setup_generation_abort(
 		lifecycle(db, path, limits, Action::SetupAbort).await?,
 	)?)
 }
+/// # Errors
+///
+/// Returns an error if the supplied generation or expected state is invalid, or the database
+/// cannot create the plan.
 pub async fn plan_generation_abort(
 	db: &mut PgConnection,
 	path: &Path,
@@ -133,6 +145,10 @@ pub async fn plan_generation_abort(
 	plan.validate()?;
 	Ok(plan)
 }
+/// # Errors
+///
+/// Returns an error if the operation or its fence is invalid, or the database refuses the
+/// requested generation change.
 pub async fn abort_building_generations(
 	db: &mut PgConnection,
 	path: &Path,

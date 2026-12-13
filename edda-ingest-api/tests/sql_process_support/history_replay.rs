@@ -35,11 +35,9 @@ impl History {
 		for (index, entry) in fs::read_dir(directory)?.enumerate() {
 			ensure!(index < 100_000, "source directory entry bound exceeded");
 			let entry = entry?;
-			if entry
-				.file_name()
-				.to_str()
-				.is_some_and(|name| name.starts_with("Journal.") && name.ends_with(".log"))
-			{
+			if entry.file_name().to_str().is_some_and(|name| {
+				name.starts_with("Journal.") && name.strip_suffix(".log").is_some()
+			}) {
 				ensure!(
 					entry.file_type()?.is_file(),
 					"source must be a regular journal file"
@@ -159,7 +157,7 @@ async fn upgrade_empty_authority(f: &mut Fixture) -> Result<()> {
 	let limits = RebindLimits {
 		max_files: ARTIFACTS,
 		max_records: RECORDS,
-		max_archive_bytes: 100663296,
+		max_archive_bytes: 100_663_296,
 		max_seconds: 60,
 	};
 	edda_runtime::commander_setup_generation_lifecycle(&mut f.admin, &f.raw, &limits).await?;
@@ -232,7 +230,7 @@ fn verify_archive_at(root: &Path, expected: &[Proof]) -> Result<BTreeMap<String,
 		);
 		let raw = read_bytes(&mut File::open(entry.path())?, MAX_ARTIFACT_BYTES)?;
 		bytes += raw.len() as u64;
-		ensure!(bytes <= 100663296, "raw artifact bytes exceeded profile");
+		ensure!(bytes <= 100_663_296, "raw artifact bytes exceeded profile");
 		let decoded = decode_batch(&raw, DecodeMode::Strict)?;
 		ensure!(
 			decoded.archive_version == edda_journal_archive::ARCHIVE_VERSION,
@@ -293,15 +291,27 @@ fn synthetic_sources(root: &Path) -> Result<PathBuf> {
 #[tokio::test]
 #[ignore = "owned SQL/HTTP history replay; optional EDDA_SQL_REPLAY_JOURNAL_DIR selects private copied input explicitly"]
 async fn bounded_history_replay_preserves_raw_and_full_checkpoint_through_crash() -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(600), history_replay(false)).await??;
+	Box::pin(tokio::time::timeout(
+		Duration::from_secs(600),
+		history_replay(false),
+	))
+	.await??;
 	Ok(())
 }
 #[tokio::test]
 #[ignore = "owned SQL/HTTP history replay, real backup/quarantined restore/rebind and post-restore delta; optional explicit copied source"]
 async fn bounded_history_backup_restore_preserves_checkpoint_and_resumes_once() -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(600), history_replay(true)).await??;
+	Box::pin(tokio::time::timeout(
+		Duration::from_secs(600),
+		history_replay(true),
+	))
+	.await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn history_replay(with_recovery: bool) -> Result<()> {
 	let started = Instant::now();
 	let mut f = Fixture::with_history_capacity(RECORDS, ARTIFACTS, 1024, 256).await?;
@@ -391,7 +401,7 @@ async fn history_replay(with_recovery: bool) -> Result<()> {
 	let mut crashed = false;
 	while let Some(record) = history.next_record()? {
 		let proof = expected
-			.get(record.sequence as usize - 1)
+			.get(usize::try_from(record.sequence).unwrap() - 1)
 			.context("source grew after preflight")?;
 		ensure!(
 			proof.event_id == record.event_id,
@@ -449,7 +459,7 @@ async fn history_replay(with_recovery: bool) -> Result<()> {
 		.fetch_one(&mut f.admin)
 		.await?;
 	ensure!(
-		index_count == expected.len() as i64,
+		index_count == i64::try_from(expected.len()).unwrap(),
 		"SQL raw index count differs from source"
 	);
 	f.stop(true).await?;

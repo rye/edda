@@ -54,6 +54,10 @@ fn heap_default_is_send_sync_and_prepared_slots_are_bounded() -> Result<()> {
 	ensure!(std::mem::size_of::<PreparedSlots>() < 1024 * 1024);
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn composition(pg: &IsolatedPostgres) -> Result<()> {
 	use std::os::unix::fs::DirBuilderExt;
 	let database = pg.create_database().await?;
@@ -98,7 +102,7 @@ async fn composition(pg: &IsolatedPostgres) -> Result<()> {
 	let scope = archive.capture_processed_read_fence(&mut db).await?;
 	let (_, rows) = source()?;
 	ensure!(rows.len() == 14);
-	let key = LookupKey::new(SystemAddress::new(4374738435), "2026-11-01T19:13:24Z")?;
+	let key = LookupKey::new(SystemAddress::new(4_374_738_435), "2026-11-01T19:13:24Z")?;
 	let other = LookupKey::new(SystemAddress::new(2), "2026-11-01T19:13:24Z")?;
 	let later = LookupKey::new(SystemAddress::new(2), "2026-11-02T19:13:24Z")?;
 	let mut heap = ContextIndex::new(&scope, 16, 8192).map_err(error)?;
@@ -118,7 +122,10 @@ async fn composition(pg: &IsolatedPostgres) -> Result<()> {
 		(0, 1024 * 1024),
 		(8192, 0),
 		(8192, span - 1),
-		(MARKET_BUDGET_BYTES as usize + 1, 1024 * 1024),
+		(
+			usize::try_from(MARKET_BUDGET_BYTES).unwrap() + 1,
+			1024 * 1024,
+		),
 	] {
 		ensure!(ContextIndex::new_mapped(&scope, 16, logical, limit).is_err());
 	}
@@ -326,7 +333,7 @@ async fn mapped_and_heap_checked_pages_have_identical_authority_and_atomicity() 
 	tokio::pin!(deadline);
 	let (mut allocated, mut logical, mut samples) = (0, 0, 0);
 	let result = loop {
-		tokio::select! {r=&mut work=>break r,_=&mut deadline=>break Err(anyhow::anyhow!("P11 proof timeout")),_=interval.tick()=>{allocated=allocated.max(pg.allocated_footprint_bytes()?);logical=logical.max(pg.footprint_bytes()?);samples+=1;if let Err(e)=pg.assert_storage_bound(){break Err(e);}}}
+		tokio::select! {r=&mut work=>break r,()=&mut deadline=>break Err(anyhow::anyhow!("P11 proof timeout")),_=interval.tick()=>{allocated=allocated.max(pg.allocated_footprint_bytes()?);logical=logical.max(pg.footprint_bytes()?);samples+=1;if let Err(e)=pg.assert_storage_bound(){break Err(e);}}}
 	};
 	drop(work);
 	pg.assert_storage_bound()?;
@@ -335,7 +342,7 @@ async fn mapped_and_heap_checked_pages_have_identical_authority_and_atomicity() 
 	ensure!(!root.exists());
 	println!(
 		"{}",
-		json!({"proof":"P11_store_modes","records":14,"allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268435456,"timeout_seconds":120,"mapping_limit":1048576,"max_live_mappings":2,"cleanup_confirmed":true,"passed":result.is_ok(),"limits":"mapped span is not residency/quota/whole-profile support; startup not continuously sampled"})
+		json!({"proof":"P11_store_modes","records":14,"allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268_435_456,"timeout_seconds":120,"mapping_limit":1_048_576,"max_live_mappings":2,"cleanup_confirmed":true,"passed":result.is_ok(),"limits":"mapped span is not residency/quota/whole-profile support; startup not continuously sampled"})
 	);
 	result
 }

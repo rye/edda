@@ -14,8 +14,8 @@ const MAX_SEGMENT_BYTES: usize = 16 * 1024 * 1024;
 // Includes the keys and processed-read revisions.
 const INDEX_FINGERPRINT: &str = "71afbbd09f5037f31284891969662b010e1dd940de5eba02eba597fe1e60f168";
 
-pub(super) fn fingerprint() -> anyhow::Result<String> {
-	Ok(INDEX_FINGERPRINT.to_owned())
+pub(super) fn fingerprint() -> &'static str {
+	INDEX_FINGERPRINT
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,15 +40,13 @@ struct Clock {
 }
 impl Clock {
 	fn new(value: &str) -> Result<Self> {
-		if value.len() > 64 {
-			return Err(Incomplete::Capacity);
-		}
+		let len = u8::try_from(value.len())
+			.ok()
+			.filter(|len| *len <= 64)
+			.ok_or(Incomplete::Capacity)?;
 		let mut bytes = [0; 64];
 		bytes[..value.len()].copy_from_slice(value.as_bytes());
-		Ok(Self {
-			bytes,
-			len: value.len() as u8,
-		})
+		Ok(Self { bytes, len })
 	}
 }
 #[derive(Clone, Copy)]
@@ -152,7 +150,7 @@ fn slot(record: &JournalRecord, segment_start: Option<u64>) -> Result<Option<Slo
 			let (market, clock) = pattern.components();
 			(
 				Pattern {
-					market: market.map(|m| m.get()),
+					market: market.map(edda_galaxy_contract::SystemAddress::get),
 					clock: clock.map(Clock::new).transpose()?,
 				},
 				true,

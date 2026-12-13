@@ -104,7 +104,7 @@ impl<T> Ticket<T> {
 	pub(super) async fn wait(mut self) -> Result<T> {
 		self.control.check()?;
 		let result = tokio::select! {biased;
-			_ = tokio::time::sleep_until(self.control.deadline)=>return Err(Failure::Deadline),
+			() = tokio::time::sleep_until(self.control.deadline)=>return Err(Failure::Deadline),
 			result=&mut self.receiver=>result.map_err(|_|Failure::OwnerUnavailable)?,
 		};
 		self.control.check()?;

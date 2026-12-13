@@ -54,7 +54,7 @@ fn request(id: u64) -> Request {
 		required_observed_after: None,
 		retry_seconds: 60,
 		max_attempts: 3,
-		max_bytes: 1048576,
+		max_bytes: 1_048_576,
 		max_bodies: 100,
 	}
 }
@@ -104,6 +104,10 @@ async fn remove_delay(admin: &mut PgConnection) -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL real importer SIGINT/kill, natural lease expiry and restart proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn cancelled_and_killed_workers_recover_fenced_work_without_partial_publication() -> Result<()>
 {
 	let mut database = TestDatabase::create().await?;
@@ -115,7 +119,7 @@ async fn cancelled_and_killed_workers_recover_fenced_work_without_partial_public
 	let mut admin = database.connect().await?;
 	edda_runtime::migrate(&mut admin).await?;
 	let _resources = resources::ResourceFixture::install(&mut admin).await?;
-	let public=common::Extract::from_systems(&[42u64,43].map(|id|json!({"system_address":id.to_string(),"name":format!("Public {id}"),"position_ly":PositionLy{x:id as f64,y:0.0,z:0.0},"observed_at":null,"provider":"edsm","bodies":[common::body(1,"Public 1",json!([]),json!({"polonium":0.5}))]})),"worker-process-recovery")?;
+	let public=common::Extract::from_systems(&[42u64,43].map(|id|json!({"system_address":id.to_string(),"name":format!("Public {id}"),"position_ly":PositionLy{x:f64::from(u32::try_from(id).expect("bounded fixture value")),y:0.0,z:0.0},"observed_at":null,"provider":"edsm","bodies":[common::body(1,"Public 1",json!([]),json!({"polonium":0.5}))]})),"worker-process-recovery")?;
 	edda_ingestion::register_prepared_source(&mut admin, &PreparedSource::inspect(&public.0)?)
 		.await?;
 	edda_runtime::configure_roles(&mut admin, &roles).await?;
@@ -152,13 +156,14 @@ async fn cancelled_and_killed_workers_recover_fenced_work_without_partial_public
 			"interrupted transaction published completion"
 		);
 		ensure!(
-			edda_catalog::catalog_generation(&mut admin).await? == index as i64,
+			edda_catalog::catalog_generation(&mut admin).await?
+				== i64::try_from(index).expect("bounded fixture value"),
 			"uncommitted public generation escaped worker process"
 		);
 		let present: bool = sqlx::query_scalar(
 			"SELECT EXISTS(SELECT 1 FROM edda_catalog.system_catalog WHERE system_address=$1::numeric)",
 		)
-		.bind(id as i64)
+		.bind(i64::try_from(id).expect("bounded fixture value"))
 		.fetch_one(&mut admin)
 		.await?;
 		ensure!(
@@ -202,7 +207,10 @@ async fn cancelled_and_killed_workers_recover_fenced_work_without_partial_public
 			attempts == ["expired", "complete"],
 			"process recovery lost attempt history"
 		);
-		ensure!(edda_catalog::catalog_generation(&mut admin).await? == index as i64 + 1);
+		ensure!(
+			edda_catalog::catalog_generation(&mut admin).await?
+				== i64::try_from(index).expect("bounded fixture value") + 1
+		);
 	}
 	let count: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_catalog.system_catalog")
 		.fetch_one(&mut admin)

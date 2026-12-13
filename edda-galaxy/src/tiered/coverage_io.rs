@@ -1,4 +1,11 @@
 //! SELECT-only receipt I/O inside the caller's existing request snapshot.
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "nested proofs share the parent storage interfaces and fixture imports"
+	)
+)]
 use super::*;
 
 const METADATA_BYTES: i32 = 64 * 1024;

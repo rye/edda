@@ -153,7 +153,7 @@ fn now() -> u64 {
 		.as_secs()
 }
 
-fn confirmed_center_error(error: DecodeError) -> anyhow::Error {
+fn confirmed_center_error(error: &DecodeError) -> anyhow::Error {
 	match error {
 		DecodeError::MissingLocation => {
 			anyhow::anyhow!("commander response has no confirmed location")
@@ -169,12 +169,8 @@ fn confirmed_center_error(error: DecodeError) -> anyhow::Error {
 
 fn context_metadata(v: &Value, kind: &str, location: Option<&ConfirmedLocation<'_>>) -> Value {
 	let fields = location.map(|location| location.fields);
-	let source_age = location
-		.map(|location| location.source_age)
-		.unwrap_or_default();
-	let receipt_age = location
-		.map(|location| location.receipt_age)
-		.unwrap_or_default();
+	let source_age = location.map_or_default(|location| location.source_age);
+	let receipt_age = location.map_or_default(|location| location.receipt_age);
 	serde_json::json!({
 		"kind":kind,
 		"system_name":fields.and_then(|l|l.get("system_name")).and_then(Value::as_str),
@@ -204,12 +200,13 @@ fn center_file_value(v: &Value, current: u64) -> Result<(PositionLy, Value)> {
 					.validate()?;
 			Ok((center, context_metadata(v, "center_file", None)))
 		}
-		Err(error) => Err(confirmed_center_error(error)),
+		Err(error) => Err(confirmed_center_error(&error)),
 	}
 }
 
 fn commander_center_value(v: &Value, current: u64) -> Result<(PositionLy, Value)> {
-	let location = confirmed_location::decode(v, current).map_err(confirmed_center_error)?;
+	let location =
+		confirmed_location::decode(v, current).map_err(|error| confirmed_center_error(&error))?;
 	Ok((
 		location.position,
 		context_metadata(v, "commander_api", Some(&location)),
@@ -316,16 +313,16 @@ fn connect_options(database: &str) -> Result<PgConnectOptions> {
 }
 
 fn main() -> Result<()> {
-	let argv: Vec<_> = std::env::args_os().collect();
+	let command_line: Vec<_> = std::env::args_os().collect();
 	let env_file = std::path::Path::new(".env");
-	if !edda_config::help_requested(&argv) && env_file.try_exists()? {
+	if !edda_config::help_requested(&command_line) && env_file.try_exists()? {
 		// Load before starting Tokio. Keep values out of dotenv parse errors.
 		dotenvy::from_path(env_file).map_err(|_| anyhow::anyhow!("could not load .env"))?;
 	}
 	let args: Args = edda_config::parse_or_exit(edda_config::try_parse_profile_from(
 		"edda-catalog-cli",
 		Path::new(""),
-		argv,
+		command_line,
 		CONNECTION,
 		|key| match key {
 			"PGDATABASE" => std::env::var(key).ok().map(Into::into),
@@ -338,6 +335,42 @@ fn main() -> Result<()> {
 		.enable_all()
 		.build()?
 		.block_on(run(args, options))
+}
+
+async fn get_system(
+	db: &mut PgConnection,
+	system_address: Option<String>,
+	name: Option<String>,
+	limit: u32,
+) -> Result<Value> {
+	let selector = if let Some(address) = system_address {
+		edda_catalog::read::SystemSelector::Address {
+			system_address: address.parse()?,
+		}
+	} else {
+		edda_catalog::read::SystemSelector::Name {
+			name: name.context("choose --system-address or --name")?,
+		}
+	};
+	edda_catalog::read::read_system(db, &selector, limit).await
+}
+
+async fn search_center(
+	center_file: Option<PathBuf>,
+	commander_server: Option<&str>,
+	token_file: Option<PathBuf>,
+	allow_insecure_http: bool,
+) -> Result<(PositionLy, Value)> {
+	if let Some(path) = center_file {
+		read_center(&path)
+	} else {
+		fetch_center(
+			commander_server.context("choose a center source")?,
+			&token_file.context("--commander-server requires --token-file")?,
+			allow_insecure_http,
+		)
+		.await
+	}
 }
 
 async fn run(args: Args, options: PgConnectOptions) -> Result<()> {
@@ -354,46 +387,41 @@ async fn run(args: Args, options: PgConnectOptions) -> Result<()> {
 	let mut db = PgConnection::connect_with(&options)
 		.await
 		.context("connect to dedicated Edda database")?;
-	let value = match args.command {
-		Command::Runtime { command } => edda_runtime::operator::execute(&mut db, command).await?,
-		Command::Cache { command } => edda_cache::operator::execute(&mut db, command).await?,
-		Command::Ingest { command } => edda_ingestion::operator::execute(&mut db, command).await?,
+	let value = execute(&mut db, args.command).await?;
+	println!("{}", serde_json::to_string_pretty(&value)?);
+	Ok(())
+}
+
+async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
+	Ok(match command {
+		Command::Runtime { command } => edda_runtime::operator::execute(db, command).await?,
+		Command::Cache { command } => edda_cache::operator::execute(db, command).await?,
+		Command::Ingest { command } => edda_ingestion::operator::execute(db, command).await?,
 		Command::ResumePositionPolicy {
 			system_address,
 			expected_generation,
 		} => {
 			edda_catalog::resume_position_selection(
-				&mut db,
+				db,
 				system_address.parse()?,
 				expected_generation,
 			)
 			.await?
 		}
 		Command::ReconcileExtract { extract_dir } => {
-			edda_catalog::reconcile_extract(&mut db, &extract_dir).await?
+			edda_catalog::reconcile_extract(db, &extract_dir).await?
 		}
 		Command::GetSystem {
 			system_address,
 			name,
 			limit,
-		} => {
-			let selector = if let Some(address) = system_address {
-				edda_catalog::read::SystemSelector::Address {
-					system_address: address.parse()?,
-				}
-			} else {
-				edda_catalog::read::SystemSelector::Name {
-					name: name.context("choose --system-address or --name")?,
-				}
-			};
-			edda_catalog::read::read_system(&mut db, &selector, limit).await?
-		}
+		} => get_system(db, system_address, name, limit).await?,
 		Command::GetBody {
 			system_address,
 			game_body_id,
 		} => {
 			edda_catalog::read::read_body(
-				&mut db,
+				db,
 				&edda_catalog::read::SystemSelector::Address {
 					system_address: system_address.parse()?,
 				},
@@ -408,7 +436,7 @@ async fn run(args: Args, options: PgConnectOptions) -> Result<()> {
 			reason,
 		} => {
 			edda_catalog::select_position(
-				&mut db,
+				db,
 				system_address.parse()?,
 				&artifact_key,
 				expected_generation,
@@ -421,27 +449,22 @@ async fn run(args: Args, options: PgConnectOptions) -> Result<()> {
 			limit,
 			execute,
 		} => {
-			edda_catalog::retention::prune_plan_history(
-				&mut db,
-				older_than_seconds,
-				limit,
-				!execute,
-			)
-			.await?
+			edda_catalog::retention::prune_plan_history(db, older_than_seconds, limit, !execute)
+				.await?
 		}
 		Command::Coverage {
 			system_address,
 			limit,
-		} => edda_catalog::coverage_for_system(&mut db, system_address.parse()?, limit).await?,
+		} => edda_catalog::coverage_for_system(db, system_address.parse()?, limit).await?,
 		Command::ConfigureReader => {
-			edda_catalog::configure_material_reader(&mut db).await?;
+			edda_catalog::configure_material_reader(db).await?;
 			serde_json::json!({"status":"configured","role":"edda_material_reader","scope":"public catalog SELECT only"})
 		}
 		Command::Migrate => {
-			edda_runtime::migrate(&mut db).await?;
-			serde_json::json!({"migrations":edda_catalog::migration_versions(&mut db).await?,"status":"applied"})
+			edda_runtime::migrate(db).await?;
+			serde_json::json!({"migrations":edda_catalog::migration_versions(db).await?,"status":"applied"})
 		}
-		Command::Load { extract_dir } => edda_catalog::load_extract(&mut db, &extract_dir).await?,
+		Command::Load { extract_dir } => edda_catalog::load_extract(db, &extract_dir).await?,
 		Command::Search {
 			center_file,
 			commander_server,
@@ -452,27 +475,20 @@ async fn run(args: Args, options: PgConnectOptions) -> Result<()> {
 			limit,
 			explain,
 		} => {
-			let (center, context) = if let Some(path) = center_file {
-				read_center(&path)?
-			} else {
-				fetch_center(
-					commander_server
-						.as_deref()
-						.context("choose a center source")?,
-					&token_file.context("--commander-server requires --token-file")?,
-					allow_insecure_http,
-				)
-				.await?
-			};
+			let (center, context) = search_center(
+				center_file,
+				commander_server.as_deref(),
+				token_file,
+				allow_insecure_http,
+			)
+			.await?;
 			let mut result =
-				edda_search::search_material(&mut db, center, radius_ly, &material, limit, explain)
+				edda_search::search_material(db, center, radius_ly, &material, limit, explain)
 					.await?;
 			result["center_context"] = context;
 			result
 		}
-	};
-	println!("{}", serde_json::to_string_pretty(&value)?);
-	Ok(())
+	})
 }
 
 #[cfg(test)]

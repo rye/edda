@@ -1,5 +1,12 @@
 //! One source batch per outer transaction. Reuses the existing Write authority
 //! guard, reconciliation and bulk index path rather than adding another writer.
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use super::*;
 
 #[derive(serde::Serialize)]
@@ -32,9 +39,17 @@ impl SourceWrite<'_> {
 /// Bounded source-ordered writes under one replacement savepoint. All relevant
 /// roots precede existing chunk locks. No directory/root lock may already be
 /// held: this is the first storage writer of one fresh outer batch transaction.
-/// Before entering, an empty markets::ingest_tx call prepares MARKET exclusion
+/// Before entering, an empty `markets::ingest_tx` call prepares MARKET exclusion
 /// and admission. Actual commerce follows storage while the same lock is held.
 /// Returned commerce is unchanged; source checkpoints still require outer COMMIT.
+///
+/// # Errors
+/// Returns an error if a write fails validation or the transaction cannot lock or update its
+/// authority.
+#[expect(
+	clippy::too_many_lines,
+	reason = "the transaction preserves global and root lock acquisition and source write ordering"
+)]
 pub async fn ingest_source_batch_tx(
 	tx: &mut Transaction<'_, Postgres>,
 	inputs: &[SourceWrite<'_>],
@@ -138,10 +153,7 @@ pub async fn ingest_source_batch_tx(
 		let retained = ingest_write(&mut write, entry, evidence, input.details(), true).await?;
 		reports.push(SourceWriteReport {
 			detail_written: input.details().is_some() && retained,
-			pending_commerce: input
-				.details()
-				.map(|v| v.commerce.clone())
-				.unwrap_or_default(),
+			pending_commerce: input.details().map_or_default(|v| v.commerce.clone()),
 		});
 	}
 	write.commit().await?;

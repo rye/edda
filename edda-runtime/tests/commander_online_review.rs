@@ -21,11 +21,11 @@ fn profile() -> Result<CommanderProfile> {
 		collector_id: CollectorId::new("review-collector")?,
 		stream_id: "review-stream".into(),
 		max_history_records: 1000,
-		max_raw_bytes: 8388608,
-		max_archive_bytes: 16777216,
+		max_raw_bytes: 8_388_608,
+		max_archive_bytes: 16_777_216,
 		max_artifacts: 100,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 512,
 			max_material_name_bytes: 128,
 			max_exploration_systems: 128,
@@ -436,7 +436,7 @@ async fn prepared_intent_contains_no_raw_content_and_validation_has_no_receipt_s
 	let mut secret = record(1);
 	secret.record.raw_line = format!(
 		"{}\n",
-		json!({"event":"ReceiveText","Message":"PRIVATE_INTENT_REVIEW_SENTINEL","StarPos":[987654,345678,456789]})
+		json!({"event":"ReceiveText","Message":"PRIVATE_INTENT_REVIEW_SENTINEL","StarPos":[987_654,345_678,456_789]})
 	);
 	secret.record.event_id = secret.record.expected_event_id();
 	let stopped = archive
@@ -449,7 +449,7 @@ async fn prepared_intent_contains_no_raw_content_and_validation_has_no_receipt_s
 		.await;
 	ensure!(stopped.is_err());
 	let bytes = fs::read(root.join(".commander-receipt-intent"))?;
-	ensure!(bytes.len() <= 270336);
+	ensure!(bytes.len() <= 270_336);
 	let sql = receipt_status(&mut writer).await?;
 	for value in [
 		std::str::from_utf8(&bytes)?.to_owned(),

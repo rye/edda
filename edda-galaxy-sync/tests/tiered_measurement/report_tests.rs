@@ -9,7 +9,7 @@ fn verified() -> Result<Value> {
 	gz.write_all(&serde_json::to_vec(&raw)?)?;
 	let bytes = gz.finish()?;
 	std::fs::write(&source, &bytes)?;
-	preflight::run(preflight::Args {
+	preflight::run(&preflight::Args {
 		source,
 		report: dest.clone(),
 		expected_length: bytes.len() as u64,
@@ -151,7 +151,7 @@ fn headers_only_preserves_admission_without_decoding_whole_values() -> Result<()
 	let whole = report::validate(&bytes)?;
 	assert_eq!(whole.whole.len(), 4);
 	let headers = report::validate_headers_only(&bytes, 10000)?;
-	assert!(headers.whole.is_empty());
+	assert_eq!(headers.whole, [] as [serde_json::Value; 0]);
 	assert_eq!(headers.headers.len(), 4);
 	assert_eq!(headers.artifact_sha256, whole.artifact_sha256);
 	assert!(

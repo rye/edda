@@ -262,7 +262,7 @@ async fn find_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value
 		.trim_end_matches(';')
 		.trim_end_matches("_name")
 		.chars()
-		.filter(|c| c.is_ascii_alphanumeric())
+		.filter(char::is_ascii_alphanumeric)
 		.flat_map(char::to_lowercase)
 		.collect();
 	let operation = async {

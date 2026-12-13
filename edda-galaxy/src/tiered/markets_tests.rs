@@ -49,7 +49,7 @@ fn admission_is_fail_closed_and_counts_reserve() -> Result<()> {
 	c.staging_bytes = Some(u64::MAX);
 	assert!(c.check(now, 42, Some(OVERALL_CEILING_BYTES)).is_err());
 	assert_eq!(
-		value_codec::decode_value(value_codec::encode_value(&json!({"numeric":1e10}))?)?,
+		value_codec::decode_value(&value_codec::encode_value(&json!({"numeric":1e10}))?)?,
 		json!({"numeric":1e10})
 	);
 	Ok(())
@@ -63,11 +63,11 @@ fn market_value_codec_fails_closed_without_exposing_wrappers() -> Result<()> {
 		json!({"encoding":"source-json-v1","value":"{"}),
 		json!({"encoding":"source-json-v1","value":"1","extra":true}),
 	] {
-		assert!(value_codec::decode_value(invalid).is_err());
+		assert!(value_codec::decode_value(&invalid).is_err());
 	}
 	let source = json!({"encoding":"source-json-v1","value":"source data, not a physical wrapper"});
 	assert_eq!(
-		value_codec::decode_value(value_codec::encode_value(&source)?)?,
+		value_codec::decode_value(&value_codec::encode_value(&source)?)?,
 		source
 	);
 	let mut deep = Value::Null;
@@ -84,6 +84,10 @@ async fn market_lifecycle_postgres() -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(180), proof()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -106,7 +110,7 @@ async fn proof() -> Result<()> {
 	))
 	.execute(&mut db)
 	.await?;
-	let mut f: Value = serde_json::from_str(include_str!(
+	let mut fixture: Value = serde_json::from_str(include_str!(
 		"../../../edda-galaxy-contract/tests/fixtures/market-reconciliation.json"
 	))?;
 	let database_now: String = sqlx::query_scalar(
@@ -115,8 +119,8 @@ async fn proof() -> Result<()> {
 	.fetch_one(&mut db)
 	.await?;
 	let shift = DateTime::parse_from_rfc3339(&database_now)?
-		- DateTime::parse_from_rfc3339(f["clock"].as_str().unwrap())?;
-	for case in f["cases"].as_array_mut().unwrap() {
+		- DateTime::parse_from_rfc3339(fixture["clock"].as_str().unwrap())?;
+	for case in fixture["cases"].as_array_mut().unwrap() {
 		for k in ["older", "newer"] {
 			case[k]["at"] = json!(
 				(DateTime::parse_from_rfc3339(case[k]["at"].as_str().unwrap())? + shift)
@@ -127,7 +131,7 @@ async fn proof() -> Result<()> {
 	let c = charges(&database_now);
 	// Future/unknown clocks defer without creating an empty or current head.
 	for time in [None, Some("9999-01-01T00:00:00Z".into())] {
-		let mut o = common::observation(&f, &f["cases"][0]["newer"])?;
+		let mut o = common::observation(&fixture, &fixture["cases"][0]["newer"])?;
 		o.snapshot.observed_at = time.clone();
 		let r = ingest(
 			&mut db,
@@ -147,7 +151,7 @@ async fn proof() -> Result<()> {
 	}
 
 	let (entry, evidence) = crate::tiered::spansh_directory(
-		&json!({"id64":f["system_address"],"name":"Synthetic","coords":{"x":0,"y":0,"z":0},"date":database_now}),
+		&json!({"id64":fixture["system_address"],"name":"Synthetic","coords":{"x":0,"y":0,"z":0},"date":database_now}),
 		World::Live,
 		None,
 	)?;
@@ -161,14 +165,14 @@ async fn proof() -> Result<()> {
 		max_age_seconds: None,
 		include_carriers: true,
 	};
-	for case in f["cases"].as_array().unwrap() {
+	for case in fixture["cases"].as_array().unwrap() {
 		sqlx::raw_sql(
 			"TRUNCATE edda_market.identity CASCADE; UPDATE edda_market.control SET head_count=0",
 		)
 		.execute(&mut db)
 		.await?;
-		let old = common::observation(&f, &case["older"])?;
-		let new = common::observation(&f, &case["newer"])?;
+		let old = common::observation(&fixture, &case["older"])?;
+		let new = common::observation(&fixture, &case["newer"])?;
 		for input in [&old, &new, &old, &new] {
 			ingest(
 				&mut db,
@@ -228,7 +232,10 @@ async fn proof() -> Result<()> {
 		)
 		.await?;
 		let h = history(&mut db, new.key, 256).await?;
-		assert!(h.observations.is_empty());
+		assert_eq!(
+			h.observations,
+			[] as [edda_galaxy_contract::MarketObservation; 0]
+		);
 		assert_eq!(h.gaps.len(), 1);
 		assert!(
 			allocated_bytes(&mut db).await? >= before,
@@ -242,7 +249,7 @@ async fn proof() -> Result<()> {
 	)
 	.execute(&mut db)
 	.await?;
-	let template = common::observation(&f, &f["cases"][0]["newer"])?;
+	let template = common::observation(&fixture, &fixture["cases"][0]["newer"])?;
 	let mut oracle = Vec::new();
 	for id in (1..=40).rev() {
 		let mut o = template.clone();
@@ -381,9 +388,14 @@ async fn proof() -> Result<()> {
 			.fetch_one(&mut db)
 			.await?;
 	assert_eq!(
-		maintain(&mut db, &database_now, &c, retained as u64 - 1)
-			.await?
-			.evicted_markets,
+		maintain(
+			&mut db,
+			&database_now,
+			&c,
+			u64::try_from(retained).expect("bounded fixture value") - 1
+		)
+		.await?
+		.evicted_markets,
 		1
 	);
 	let payloads: i64 =
@@ -486,7 +498,7 @@ async fn proof() -> Result<()> {
 		pg.allocated_footprint_bytes()?,
 		allocated_bytes(&mut db).await?
 	);
-	m2_proof(&mut db, &f, &c, &mut pg).await?;
+	m2_proof(&mut db, &fixture, &c, &mut pg).await?;
 	db.close().await?;
 	pg.stop().await?;
 	Ok(())
@@ -496,9 +508,13 @@ fn timestamp(base: &str, seconds: i64) -> String {
 	(DateTime::parse_from_rfc3339(base).unwrap() + TimeDelta::seconds(seconds))
 		.to_rfc3339_opts(SecondsFormat::Nanos, true)
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn m2_proof(
 	db: &mut PgConnection,
-	f: &Value,
+	fixture: &Value,
 	c: &VerifiedCharges,
 	pg: &mut IsolatedPostgres,
 ) -> Result<()> {
@@ -513,7 +529,7 @@ async fn m2_proof(
 	let numeric: Value = serde_json::from_str(
 		r#"{"ordinary_decimal":0.000007,"exponent":1e+40,"precision":0.123456789012345678901234567890123456789,"nested":[-4.2e-81,{"encoding":"source-json-v1","value":9.998877665544332211e+19}]}"#,
 	)?;
-	let mut commodity = common::observation(f, &f["cases"][0]["newer"])?;
+	let mut commodity = common::observation(fixture, &fixture["cases"][0]["newer"])?;
 	commodity.snapshot.observed_at = Some(timestamp(&now, -3600));
 	commodity
 		.snapshot
@@ -618,7 +634,7 @@ async fn m2_proof(
 		let support = match input {
 			CommerceObservation::Commodity(o) => &mut o.snapshot.support,
 			CommerceObservation::Auxiliary(o) => &mut o.snapshot.support,
-			_ => unreachable!(),
+			CommerceObservation::Context(_) => unreachable!(),
 		};
 		let mut extra = support.iter().next().unwrap().clone();
 		extra.source = "second-source".into();

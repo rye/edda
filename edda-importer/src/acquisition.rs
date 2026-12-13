@@ -23,6 +23,8 @@ pub struct ResourceOptions {
 	#[arg(long)]
 	pub allow_unmeasured_resources_for_development: bool,
 }
+/// # Errors
+/// Returns an error if the database URL or connection is invalid.
 pub async fn connect(database: &str) -> Result<PgConnection> {
 	ensure!(
 		!database.is_empty() && !["postgres", "template0", "template1"].contains(&database),
@@ -45,6 +47,8 @@ pub async fn connect(database: &str) -> Result<PgConnection> {
 	.context("resource connection deadline exceeded")?
 	.context("connect to attested acquisition policy database")
 }
+/// # Errors
+/// Returns an error if the source options or database cannot establish a reservation.
 pub async fn begin(
 	db: &mut PgConnection,
 	options: &ResourceOptions,
@@ -53,6 +57,10 @@ pub async fn begin(
 	begin_with_budget(db, options, source, None).await
 }
 /// Only callers that actively service renewal while awaiting workers may opt in.
+///
+/// # Errors
+/// Returns an error if the options, source identity, or budget cannot establish a live
+/// reservation.
 pub async fn begin_with_budget(
 	db: &mut PgConnection,
 	options: &ResourceOptions,
@@ -91,6 +99,8 @@ pub async fn begin_with_budget(
 	);
 	Ok(guard)
 }
+/// # Errors
+/// Returns an error if the supplied reservation is no longer live.
 pub fn check(guard: Option<&AcquisitionReservation>) -> Result<()> {
 	if let Some(guard) = guard {
 		guard.check_live()?;

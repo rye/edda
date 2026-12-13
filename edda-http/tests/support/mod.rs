@@ -24,6 +24,29 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 		.write_all(bytes)?;
 	Ok(())
 }
+fn run_openssl(openssl: &Path, root: &Path, args: &[&str]) -> Result<()> {
+	let mut child = Command::new(openssl)
+		.args(args)
+		.current_dir(root)
+		.env_clear()
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(Stdio::null())
+		.spawn()?;
+	let started = Instant::now();
+	loop {
+		if let Some(status) = child.try_wait()? {
+			ensure!(status.success(), "synthetic TLS certificate command failed");
+			return Ok(());
+		}
+		if started.elapsed() > Duration::from_secs(10) {
+			let _ = child.kill();
+			let _ = child.wait();
+			anyhow::bail!("synthetic TLS certificate command exceeded deadline");
+		}
+		std::thread::sleep(Duration::from_millis(5));
+	}
+}
 impl Certificates {
 	pub fn new() -> Result<Self> {
 		use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -45,29 +68,7 @@ impl Certificates {
 		.map(Path::new)
 		.find(|path| path.is_file())
 		.context("owned TLS fixture requires existing openssl; no installation attempted")?;
-		let run = |args: &[&str]| -> Result<()> {
-			let mut child = Command::new(openssl)
-				.args(args)
-				.current_dir(&result.root)
-				.env_clear()
-				.stdin(Stdio::null())
-				.stdout(Stdio::null())
-				.stderr(Stdio::null())
-				.spawn()?;
-			let started = Instant::now();
-			loop {
-				if let Some(status) = child.try_wait()? {
-					ensure!(status.success(), "synthetic TLS certificate command failed");
-					return Ok(());
-				}
-				if started.elapsed() > Duration::from_secs(10) {
-					let _ = child.kill();
-					let _ = child.wait();
-					anyhow::bail!("synthetic TLS certificate command exceeded deadline");
-				}
-				std::thread::sleep(Duration::from_millis(5));
-			}
-		};
+		let run = |args: &[&str]| run_openssl(openssl, &result.root, args);
 		run(&[
 			"req",
 			"-x509",

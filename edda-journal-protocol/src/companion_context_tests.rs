@@ -161,7 +161,7 @@ fn oversized_metadata_never_reaches_identity_decoding() {
 				.valid_for(&upload.snapshot)
 		};
 		assert!(!accepted);
-		let decodes = IDENTITY_DECODES.with(|count| count.get());
+		let decodes = IDENTITY_DECODES.with(std::cell::Cell::get);
 		results.push((wrapper, decodes));
 	}
 	println!("metadata admission decoder counts: {results:?}");
@@ -172,7 +172,7 @@ fn oversized_metadata_never_reaches_identity_decoding() {
 	IDENTITY_DECODES.with(|count| count.set(0));
 	assert!(fixture().valid());
 	assert_eq!(
-		IDENTITY_DECODES.with(|count| count.get()),
+		IDENTITY_DECODES.with(std::cell::Cell::get),
 		1,
 		"positive control must decode identity"
 	);

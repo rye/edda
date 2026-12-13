@@ -117,6 +117,8 @@ pub enum Command {
 		capability: Capability,
 	},
 }
+/// # Errors
+/// Returns an error if the selected operator command rejects its arguments or fails.
 pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 	match command {
 		Command::Commander { command } => crate::commander_operator::execute(db, command).await,

@@ -17,6 +17,10 @@ use sqlx::{Connection, PgConnection};
 
 #[tokio::test]
 #[ignore = "owned restricted-cache completed selector retry after fresh resource observation returns stored outcome without mutation"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn completed_selector_retry_survives_normal_resource_refresh() -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
 	let database = cluster.create_database().await?;
@@ -61,7 +65,7 @@ async fn completed_selector_retry_survives_normal_resource_refresh() -> Result<(
 	)
 	.await?;
 	let mut pressure = resource.policy.clone();
-	pressure.max_database_bytes = 1048576;
+	pressure.max_database_bytes = 1_048_576;
 	edda_ingestion::configure_resource_policy(&mut admin, &pressure).await?;
 	ensure!(edda_ingestion::observe_resources(&mut admin).await?["pressure_latched"] == true);
 	let login = format!("{}_retry_cache", database.name());
@@ -77,7 +81,7 @@ async fn completed_selector_retry_survives_normal_resource_refresh() -> Result<(
 			max_selected_systems: 1,
 			max_selected_rows: 100,
 			max_probe_rows: 100,
-			max_logical_tuple_bytes: 1048576,
+			max_logical_tuple_bytes: 1_048_576,
 			minimum_source_age_seconds: 86400,
 		},
 	)
@@ -130,7 +134,7 @@ async fn completed_selector_retry_survives_normal_resource_refresh() -> Result<(
 			max_selected_systems: 1,
 			max_selected_rows: 100,
 			max_probe_rows: 100,
-			max_logical_tuple_bytes: 1048576,
+			max_logical_tuple_bytes: 1_048_576,
 			minimum_source_age_seconds: 86400,
 		},
 	)

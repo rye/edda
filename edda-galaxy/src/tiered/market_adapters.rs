@@ -1,7 +1,11 @@
 //! Pure source adapters. Callers authorize and resolve the ORIGINAL observation
 //! system using existing admission rules; no directory/transport/file access here.
 use anyhow::{Context, Result, ensure};
-use edda_galaxy_contract::*;
+use edda_galaxy_contract::{
+	CommerceObservation, CommoditySnapshot, CommodityValues, Fact, MARKET_MAX_SNAPSHOT_BYTES,
+	MarketContext, MarketKey, MarketObservation, RecordDigestScope, Support, SystemAddress,
+	SystemKey, World, encoded_bytes, normalized_time,
+};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -11,6 +15,9 @@ const COMMODITY_SCHEMA: &str = "https://eddn.edcd.io/schemas/commodity/3";
 
 /// Already parsed Market.json only, never a collector envelope or current
 /// commander context. Missing/null Items emits context but no inventory snapshot.
+///
+/// # Errors
+/// Returns an error if the companion record cannot be mapped to valid commerce observations.
 pub fn companion_market(
 	raw: &Value,
 	location: SystemKey,
@@ -28,6 +35,9 @@ pub fn companion_market(
 
 /// Only production commodity/3 is admitted; test/unsupported schemas produce no
 /// observations. World classification is exactly the existing EDDN classifier.
+///
+/// # Errors
+/// Returns an error if the EDDN envelope cannot be mapped to valid commerce observations.
 pub fn eddn_market(
 	envelope: &Value,
 	location: SystemKey,
@@ -155,7 +165,7 @@ fn quantity(object: &Map<String, Value>, aliases: &[&str]) -> Result<Option<u64>
 fn private_key(key: &str) -> bool {
 	let key: String = key
 		.chars()
-		.filter(|c| c.is_ascii_alphanumeric())
+		.filter(char::is_ascii_alphanumeric)
 		.flat_map(char::to_lowercase)
 		.collect();
 	matches!(
@@ -232,6 +242,77 @@ fn extensions(
 	} else {
 		[(source.name().into(), Value::Object(extra))].into()
 	})
+}
+fn commodity_values(
+	items: &Value,
+	name: &str,
+	source: Source,
+) -> Result<BTreeMap<String, CommodityValues>> {
+	let mut commodities = BTreeMap::new();
+	for item in items.as_array().context("market list must be array")? {
+		let item = item.as_object().context("commodity must be object")?;
+		let symbol = crate::symbol(
+			item.get(name)
+				.and_then(Value::as_str)
+				.context("commodity name missing")?,
+		);
+		ensure!(!symbol.is_empty(), "empty normalized commodity symbol");
+		let value = CommodityValues {
+			stock: quantity(item, &["stock", "supply", "Stock"])?,
+			demand: quantity(item, &["demand", "Demand"])?,
+			buy_price: quantity(item, &["buyPrice", "BuyPrice"])?,
+			sell_price: quantity(item, &["sellPrice", "SellPrice"])?,
+			extensions: extensions(
+				item,
+				&[
+					name,
+					"stock",
+					"supply",
+					"Stock",
+					"demand",
+					"Demand",
+					"buyPrice",
+					"BuyPrice",
+					"sellPrice",
+					"SellPrice",
+				],
+				source,
+			)?,
+		};
+		ensure!(
+			commodities.insert(symbol, value).is_none(),
+			"duplicate normalized commodity name"
+		);
+	}
+	Ok(commodities)
+}
+fn snapshot_extensions(
+	object: &Map<String, Value>,
+	market_id: &str,
+	list: &str,
+	source: Source,
+) -> Result<BTreeMap<String, Value>> {
+	extensions(
+		object,
+		&[
+			market_id,
+			list,
+			"timestamp",
+			"event",
+			"SystemAddress",
+			"systemAddress",
+			"StarSystem",
+			"systemName",
+			"SystemName",
+			"StationName",
+			"stationName",
+			"StationType",
+			"stationType",
+			"CarrierDockingAccess",
+			"carrierDockingAccess",
+		],
+		source,
+	)
 }
 fn adapt(
 	raw: &Value,
@@ -318,66 +399,11 @@ fn adapt(
 	context.validate()?;
 	let mut result = vec![CommerceObservation::Context(context)];
 	if let Some(items) = object.get(list).filter(|v| !v.is_null()) {
-		let mut commodities = BTreeMap::new();
-		for item in items.as_array().context("market list must be array")? {
-			let item = item.as_object().context("commodity must be object")?;
-			let symbol = crate::symbol(
-				item.get(name)
-					.and_then(Value::as_str)
-					.context("commodity name missing")?,
-			);
-			ensure!(!symbol.is_empty(), "empty normalized commodity symbol");
-			let value = CommodityValues {
-				stock: quantity(item, &["stock", "supply", "Stock"])?,
-				demand: quantity(item, &["demand", "Demand"])?,
-				buy_price: quantity(item, &["buyPrice", "BuyPrice"])?,
-				sell_price: quantity(item, &["sellPrice", "SellPrice"])?,
-				extensions: extensions(
-					item,
-					&[
-						name,
-						"stock",
-						"supply",
-						"Stock",
-						"demand",
-						"Demand",
-						"buyPrice",
-						"BuyPrice",
-						"sellPrice",
-						"SellPrice",
-					],
-					source,
-				)?,
-			};
-			ensure!(
-				commodities.insert(symbol, value).is_none(),
-				"duplicate normalized commodity name"
-			);
-		}
+		let commodities = commodity_values(items, name, source)?;
 		let snapshot = Fact {
 			value: CommoditySnapshot {
 				commodities,
-				extensions: extensions(
-					object,
-					&[
-						market_id,
-						list,
-						"timestamp",
-						"event",
-						"SystemAddress",
-						"systemAddress",
-						"StarSystem",
-						"systemName",
-						"SystemName",
-						"StationName",
-						"stationName",
-						"StationType",
-						"stationType",
-						"CarrierDockingAccess",
-						"carrierDockingAccess",
-					],
-					source,
-				)?,
+				extensions: snapshot_extensions(object, market_id, list, source)?,
 			},
 			observed_at: observed_at.clone(),
 			support: support(list)?,

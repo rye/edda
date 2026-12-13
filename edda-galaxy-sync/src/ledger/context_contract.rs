@@ -17,6 +17,10 @@ fn digest(value: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// Declared coverage only; shape validation does not attest a physical allocator.
+#[expect(
+	clippy::struct_field_names,
+	reason = "serialized allocation fields retain their explicit byte units"
+)]
 struct Envelope {
 	domain_bytes: Option<u64>,
 	external_bytes: Option<u64>,

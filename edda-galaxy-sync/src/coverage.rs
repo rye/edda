@@ -47,7 +47,11 @@ pub struct Detail {
 	pub half_extent_ly: f64,
 }
 impl Detail {
-	#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+	#[allow(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "the validated extent and ceiling bound the grid dimension"
+	)]
 	pub fn grid(self) -> Result<GridSpec> {
 		ensure!(
 			self.x.is_finite()
@@ -85,7 +89,11 @@ pub fn detail(scope: &Value, configured: Option<Detail>) -> Result<Option<GridSp
 	detail.map(Detail::grid).transpose()
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[allow(
+	clippy::cast_possible_truncation,
+	clippy::cast_sign_loss,
+	reason = "the grid index is rounded down and clamped before conversion"
+)]
 fn bin(p: f64, origin: f64, cell: f64, size: u16) -> u16 {
 	((p - origin) / cell).floor().clamp(0., f64::from(size - 1)) as u16
 }
@@ -439,6 +447,10 @@ impl Tallies {
 		}
 		(data, &self.categories)
 	}
+	#[expect(
+		clippy::float_cmp,
+		reason = "the snapshot schema requires an exact ten light-year cell size"
+	)]
 	pub fn restore(data: &Value, categories: Continuation) -> Result<Self> {
 		ensure!(data["schema"] == 1, "unknown coverage snapshot schema");
 		let mut detail: Option<GridSpec> = serde_json::from_value(data["detail_grid"].clone())?;
@@ -501,7 +513,7 @@ mod tests {
 		.grid()?;
 		let mut tallies = Tallies::new(Some(detail));
 		for record in [
-			json!({"name":"Sol","coords":{"x":0,"y":0,"z":0},"population":9007199254740993u64,
+			json!({"name":"Sol","coords":{"x":0,"y":0,"z":0},"population":9_007_199_254_740_993_u64,
 				"allegiance":"Federation","primaryEconomy":"$economy_HighTech;",
 				"stations":[{"type":"Coriolis"},{"type":"Coriolis Starport"}],
 				"bodies":[{"stations":[{"type":"Planetary CONSTRUCTION DEPOT"}]}]}),

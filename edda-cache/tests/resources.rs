@@ -36,19 +36,23 @@ async fn raw_demand(db: &mut PgConnection, policy: &edda_cache::Policy) -> sqlx:
 	let id = uuid::Uuid::new_v4().to_string();
 	sqlx::query("INSERT INTO edda_cache.demand(id,principal_id,request,request_hash,policy_revision,required_generation,frozen_policy,systems,reserved_bytes,expires_at,state,phase) VALUES($1,'raw-resource-test',$2,$3,1,1,$4,ARRAY[42]::numeric[],$5,clock_timestamp()+interval '60 seconds','active','queued')")
         .bind(&id).bind(serde_json::to_value(support::request(0.0,0.0,"raw-resource-test-0001")).unwrap())
-        .bind("c".repeat(64)).bind(serde_json::to_value(policy).unwrap()).bind(policy.max_job_bytes as i64).execute(db).await?;
+        .bind("c".repeat(64)).bind(serde_json::to_value(policy).unwrap()).bind(i64::try_from(policy.max_job_bytes).unwrap()).execute(db).await?;
 	Ok(id)
 }
 
 #[tokio::test]
 #[ignore = "explicit disposable cache resource admission, SQL-boundary and retained-read proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn resources_fail_closed_without_disabling_retained_reads_or_expiry() -> Result<()> {
 	let database = TestDatabase::create().await?;
 	let mut db = database.connect().await?;
 	edda_cache::migrate(&mut db).await?;
 	let mut p = support::policy();
 	p.background_job_slots = 1;
-	p.max_reserved_bytes = 4 * 1048576;
+	p.max_reserved_bytes = 4 * 1_048_576;
 	configure(&mut db, &p, None).await?;
 	public_fixture(&mut db).await?;
 	let denied = admit(
@@ -180,6 +184,10 @@ async fn resources_fail_closed_without_disabling_retained_reads_or_expiry() -> R
 
 #[tokio::test]
 #[ignore = "explicit disposable frozen reservation growth-factor and guarded watermark dry-run proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn frozen_commitments_gate_sql_and_watermark_plans_remain_bounded_and_guarded() -> Result<()>
 {
 	let database = TestDatabase::create().await?;
@@ -194,7 +202,7 @@ async fn frozen_commitments_gate_sql_and_watermark_plans_remain_bounded_and_guar
 			.fetch_one(&mut db)
 			.await?;
 	let mut tight = fixture.policy.clone();
-	tight.max_database_bytes = ((bytes as u64 + 512 * 1024) * 100) / 90;
+	tight.max_database_bytes = ((u64::try_from(bytes).unwrap() + 512 * 1024) * 100) / 90;
 	tight.database_growth_factor = 128;
 	edda_ingestion::configure_resource_policy(&mut db, &tight).await?;
 	ensure!(
@@ -239,7 +247,7 @@ async fn frozen_commitments_gate_sql_and_watermark_plans_remain_bounded_and_guar
 	)
 	.await?;
 	let mut high = fixture.policy.clone();
-	high.max_database_bytes = 1048576;
+	high.max_database_bytes = 1_048_576;
 	edda_ingestion::configure_resource_policy(&mut db, &high).await?;
 	let observation = edda_ingestion::observe_resources(&mut db).await?;
 	ensure!(observation["pressure_latched"] == true);
@@ -275,7 +283,7 @@ async fn frozen_commitments_gate_sql_and_watermark_plans_remain_bounded_and_guar
 			.is_err()
 	);
 	ensure!(
-		plan_watermark(&mut db, &ids, EvictionTier::BodyMaterials, 250001)
+		plan_watermark(&mut db, &ids, EvictionTier::BodyMaterials, 250_001)
 			.await
 			.is_err()
 	);

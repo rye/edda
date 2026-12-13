@@ -27,7 +27,7 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 	file.sync_all()?;
 	Ok(())
 }
-fn record(sequence: u64, event: Value) -> StoredRecord {
+fn record(sequence: u64, event: &Value) -> StoredRecord {
 	let file_id = "private\0lifecycle".to_owned();
 	let byte_offset = sequence * 4096;
 	let raw_line = format!("{event}\n");
@@ -44,6 +44,10 @@ fn record(sequence: u64, event: Value) -> StoredRecord {
 }
 #[tokio::test]
 #[ignore = "explicit owned PostgreSQL lifecycle capacity, stale plan and protected identity proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn explicit_checkpoint_reclamation_preserves_identity_and_cas_while_opening_only_derived_slots()
 -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
@@ -55,11 +59,11 @@ async fn explicit_checkpoint_reclamation_preserves_identity_and_cas_while_openin
 		collector_id: CollectorId::new("lifecycle")?,
 		stream_id: "lifecycle-stream".into(),
 		max_history_records: 100,
-		max_raw_bytes: 1048576,
-		max_archive_bytes: 1048576,
+		max_raw_bytes: 1_048_576,
+		max_archive_bytes: 1_048_576,
 		max_artifacts: 64,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 32,
 			max_material_name_bytes: 64,
 			max_exploration_systems: 32,
@@ -85,11 +89,11 @@ async fn explicit_checkpoint_reclamation_preserves_identity_and_cas_while_openin
 	for row in [
 		record(
 			1,
-			json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[1,2,3]}),
+			&json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[1,2,3]}),
 		),
 		record(
 			2,
-			json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]}),
+			&json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]}),
 		),
 	] {
 		write(
@@ -114,7 +118,7 @@ async fn explicit_checkpoint_reclamation_preserves_identity_and_cas_while_openin
 	let limits = RebindLimits {
 		max_files: 64,
 		max_records: 100,
-		max_archive_bytes: 1048576,
+		max_archive_bytes: 1_048_576,
 		max_seconds: 60,
 	};
 	let policy = commander_setup_generation_lifecycle(&mut db, &root, &limits).await?;
@@ -178,7 +182,7 @@ async fn explicit_checkpoint_reclamation_preserves_identity_and_cas_while_openin
 			&mut db,
 			&[record(
 				3,
-				json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2}),
+				&json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2}),
 			)],
 		)
 		.await?;

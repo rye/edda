@@ -143,13 +143,17 @@ struct Counts {
 	selected_original_object_bytes: u64,
 }
 
-pub fn run(args: Args) -> Result<()> {
+pub fn run(args: &Args) -> Result<()> {
 	run_with_hook(args, |_| Ok(()))
 }
 
 // Private deterministic fixture seam, never exposed as a CLI operation.
+#[expect(
+	clippy::too_many_lines,
+	reason = "a single scan owns the digest, identity checks, sample bounds and partial report lifecycle"
+)]
 fn run_with_hook(
-	args: Args,
+	args: &Args,
 	before_final_identity: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
 	let started = Instant::now();
@@ -275,48 +279,45 @@ fn run_with_hook(
 					Some(&expected_sha256),
 					&meta.original_object_sha256,
 				);
-				match projection {
-					Err(_) => {
-						counts.index_projection_rejected += 1;
-						if report["exception_examples"].as_array().unwrap().len() < 128 {
-							report["exception_examples"].as_array_mut().unwrap().push(json!({"record":meta,"reason":"directory projection rejected; detail conversion unverified"}));
-						} else {
-							report["exception_examples_omitted"] =
-								json!(report["exception_examples_omitted"].as_u64().unwrap() + 1);
-						}
+				if projection.is_err() {
+					counts.index_projection_rejected += 1;
+					if report["exception_examples"].as_array().unwrap().len() < 128 {
+						report["exception_examples"].as_array_mut().unwrap().push(json!({"record":meta,"reason":"directory projection rejected; detail conversion unverified"}));
+					} else {
+						report["exception_examples_omitted"] =
+							json!(report["exception_examples_omitted"].as_u64().unwrap() + 1);
 					}
-					Ok(_) => {
-						counts.index_projection_eligible += 1;
-						if selected {
-							counts.regional_index_eligible_details_unverified += 1;
+				} else {
+					counts.index_projection_eligible += 1;
+					if selected {
+						counts.regional_index_eligible_details_unverified += 1;
+					}
+					// Preserve only relevant original field-clock overrides.
+					let header_size = ["id64", "name", "coords", "date"]
+						.iter()
+						.filter_map(|key| raw[*key].as_str())
+						.map(str::len)
+						.sum::<usize>();
+					index_samples.offer(&meta, header_size, || {
+						let mut header = serde_json::Map::new();
+						for field in ["id64", "name", "coords", "date"] {
+							if let Some(value) = raw.get(field) {
+								header.insert(field.into(), value.clone());
+							}
 						}
-						// Preserve only relevant original field-clock overrides.
-						let header_size = ["id64", "name", "coords", "date"]
+						let clocks: serde_json::Map<String, Value> = ["name", "coords"]
 							.iter()
-							.filter_map(|key| raw[*key].as_str())
-							.map(str::len)
-							.sum::<usize>();
-						index_samples.offer(&meta, header_size, || {
-							let mut header = serde_json::Map::new();
-							for field in ["id64", "name", "coords", "date"] {
-								if let Some(value) = raw.get(field) {
-									header.insert(field.into(), value.clone());
-								}
-							}
-							let clocks: serde_json::Map<String, Value> = ["name", "coords"]
-								.iter()
-								.filter_map(|field| {
-									raw["timestamps"]
-										.get(*field)
-										.map(|v| ((*field).into(), v.clone()))
-								})
-								.collect();
-							if !clocks.is_empty() {
-								header.insert("timestamps".into(), clocks.into());
-							}
-							json!({"record":meta,"source_header":header})
-						});
-					}
+							.filter_map(|field| {
+								raw["timestamps"]
+									.get(*field)
+									.map(|v| ((*field).into(), v.clone()))
+							})
+							.collect();
+						if !clocks.is_empty() {
+							header.insert("timestamps".into(), clocks.into());
+						}
+						json!({"record":meta,"source_header":header})
+					});
 				}
 				if selected && !matches!(args.sample_policy, SamplePolicy::None) {
 					samples.offer(&meta, raw_bytes.len(), || json!({"record":meta,"raw_record_utf8":std::str::from_utf8(raw_bytes).expect("strict JSON UTF8")}));
@@ -325,7 +326,7 @@ fn run_with_hook(
 				if progress.len() < 32
 					&& (elapsed >= next_progress || counts.scanned % args.progress_records == 0)
 				{
-					let point = json!({"elapsed_millis":elapsed.as_millis() as u64,"scanned":counts.scanned,"original_object_bytes":counts.original_object_bytes});
+					let point = json!({"elapsed_millis":u64::try_from(elapsed.as_millis())?,"scanned":counts.scanned,"original_object_bytes":counts.original_object_bytes});
 					eprintln!("galaxy-preflight progress {point}");
 					progress.push(point);
 					next_progress =
@@ -371,7 +372,7 @@ fn run_with_hook(
 	report["whole_sampling"] = json!(samples.stats);
 	report["index_samples"] = json!(index_samples.values());
 	report["index_sampling"] = json!(index_samples.stats);
-	report["elapsed_millis"] = json!(started.elapsed().as_millis() as u64);
+	report["elapsed_millis"] = json!(u64::try_from(started.elapsed().as_millis())?);
 	report["progress"] = json!(progress);
 	report["progress_limits"] = json!({"max_snapshots_and_stderr_lines":32,"seconds":args.progress_seconds,"records":args.progress_records});
 	report["integrity_verified"] = json!(result.is_ok());

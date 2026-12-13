@@ -17,7 +17,7 @@ const RAW: &[u8] = include_bytes!("../../edda-sources/tests/fixtures/spansh-arra
 struct Extract(PathBuf);
 impl Extract {
 	fn new(
-		system: Value,
+		system: &Value,
 		provider: &str,
 		revision: Option<u32>,
 		format: u32,
@@ -71,8 +71,8 @@ async fn new_spansh_unknown_arrival_supersedes_retained_legacy_value_without_cha
 	let new = serde_json::to_value(&systems[0])?;
 	let mut old = new.clone();
 	old["bodies"][0]["arrival_distance_ls"] = json!(1234.5);
-	let old = Extract::new(old, "spansh", Some(2), 2, RAW)?;
-	let new = Extract::new(new, "spansh", Some(3), 2, RAW)?;
+	let old = Extract::new(&old, "spansh", Some(2), 2, RAW)?;
+	let new = Extract::new(&new, "spansh", Some(3), 2, RAW)?;
 	for reverse in [false, true] {
 		let database = TestDatabase::create().await?;
 		let mut db = database.connect().await?;
@@ -120,8 +120,8 @@ async fn new_spansh_unknown_arrival_supersedes_retained_legacy_value_without_cha
 		)?
 		.observation;
 		let edsm = serde_json::to_value(edsm)?;
-		let legacy = Extract::new(edsm.clone(), "edsm", None, 1, raw_bodies)?;
-		let modern = Extract::new(edsm, "edsm", Some(2), 2, raw_bodies)?;
+		let legacy = Extract::new(&edsm.clone(), "edsm", None, 1, raw_bodies)?;
+		let modern = Extract::new(&edsm, "edsm", Some(2), 2, raw_bodies)?;
 		load_extract(&mut db, &legacy.0).await?;
 		load_extract(&mut db, &modern.0).await?;
 		let body = read_body(

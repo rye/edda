@@ -106,7 +106,7 @@ fn plan_metrics(plan: &Value, returned: usize) -> Value {
 		"material_observation_row_visits":relation_visits("body_material_observation"),
 		"shared_hit_blocks":plan[0]["Plan"]["Shared Hit Blocks"],
 		"shared_read_blocks":plan[0]["Plan"]["Shared Read Blocks"],
-		"logical_buffer_accesses_per_returned_body":buffers/returned.max(1) as f64,
+		"logical_buffer_accesses_per_returned_body":buffers/f64::from(u32::try_from(returned.max(1)).expect("fixture page is bounded")),
 		"max_plan_node_reported_memory_kib":nodes.iter().map(|n|number(n,"Peak Memory Usage").max(if n["Sort Space Type"]=="Memory" {number(n,"Sort Space Used")} else {0.0})).fold(0.0,f64::max),
 		"temporary_read_blocks":plan[0]["Plan"]["Temp Read Blocks"],"temporary_written_blocks":plan[0]["Plan"]["Temp Written Blocks"],
 	})
@@ -138,6 +138,10 @@ fn save_evidence(value: &Value) -> Result<PathBuf> {
 
 #[tokio::test]
 #[ignore = "explicit bounded disposable 50k-position dense/sparse spatial plan and storage sample"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "The proof shares one seeded dataset across the plan and storage comparisons"
+)]
 async fn selective_spheres_use_the_narrow_spatial_index_without_planner_forcing() -> Result<()> {
 	let database = TestDatabase::create().await?;
 	let mut db = database.connect().await?;
@@ -229,7 +233,8 @@ async fn selective_spheres_use_the_narrow_spatial_index_without_planner_forcing(
 				"selective {name} search scanned unrelated body observations: {metrics}"
 			);
 			ensure!(
-				metrics["position_heap_row_visits"].as_f64().unwrap() < (SYSTEMS as f64) / 20.0,
+				metrics["position_heap_row_visits"].as_f64().unwrap()
+					< f64::from(i32::try_from(SYSTEMS)?) / 20.0,
 				"selective {name} sphere inspected an unexpected share of positions"
 			);
 			ensure!(
@@ -255,7 +260,7 @@ async fn selective_spheres_use_the_narrow_spatial_index_without_planner_forcing(
 			cases.push(json!({"distribution":name,"min_material_percent":query.filters.min_material_percent,"radius_ly":radius,"returned_bodies":returned.len(),"has_more":response["has_more"],"nearby_systems":response["coverage"]["nearby_retained_systems"],"ordinary_full_search_elapsed_ms":elapsed,"ordinary_full_search_median_ms":sorted[1],"plan_metrics":metrics,"plan":explained["query_plan"]}));
 		}
 	}
-	let report = json!({"format_version":1,"fixture":"deterministic_shuffled_synthetic_dense_sparse_v1","scope":"disposable test database only; no upstream or galaxy-scale claim","fixture_relation_budget_bytes":512*1024*1024,"counts":counts,"seed_elapsed_ms":seed_elapsed_ms,"settings":settings,"catalog_heap_and_index_total_bytes":total_bytes,"catalog_bytes_per_system_including_representative_detail_and_provenance":total_bytes as f64/SYSTEMS as f64,"relations":sizes,"cases":cases,"measurement_limits":["warm/cache-influenced samples; no cold-cache or load-concurrency claim","full-search timing includes coverage/provenance reads; EXPLAIN execution timing covers the fixed material SQL only","logical buffer accesses count repeated accesses, not distinct disk bytes","relation row visits derive from rounded EXPLAIN per-loop averages","node memory is reported plan-node memory, not aggregate PostgreSQL/application peak RSS","direct fixture seeding is not importer throughput or WAL attribution","coverage totals and per-source observation-age aggregates still read retained catalogue data; larger-history cost remains unmeasured"]});
+	let report = json!({"format_version":1,"fixture":"deterministic_shuffled_synthetic_dense_sparse_v1","scope":"disposable test database only; no upstream or galaxy-scale claim","fixture_relation_budget_bytes":512*1024*1024,"counts":counts,"seed_elapsed_ms":seed_elapsed_ms,"settings":settings,"catalog_heap_and_index_total_bytes":total_bytes,"catalog_bytes_per_system_including_representative_detail_and_provenance":f64::from(i32::try_from(total_bytes)?)/f64::from(i32::try_from(SYSTEMS)?),"relations":sizes,"cases":cases,"measurement_limits":["warm/cache-influenced samples; no cold-cache or load-concurrency claim","full-search timing includes coverage/provenance reads; EXPLAIN execution timing covers the fixed material SQL only","logical buffer accesses count repeated accesses, not distinct disk bytes","relation row visits derive from rounded EXPLAIN per-loop averages","node memory is reported plan-node memory, not aggregate PostgreSQL/application peak RSS","direct fixture seeding is not importer throughput or WAL attribution","coverage totals and per-source observation-age aggregates still read retained catalogue data; larger-history cost remains unmeasured"]});
 	let path = save_evidence(&report)?;
 	println!(
 		"Spatial sample: systems={SYSTEMS}, catalog_heap_indexes={total_bytes} bytes; evidence={}",

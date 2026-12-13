@@ -5,6 +5,13 @@ use serde::{Deserialize, Serialize};
 pub use state::{Observation, ScoringState};
 use std::collections::BTreeMap;
 
+#[expect(
+	clippy::cast_precision_loss,
+	reason = "Speech formats approximate millions of credits to one decimal place"
+)]
+fn millions_of_credits(value: u64) -> f64 {
+	value as f64 / 1_000_000.0
+}
 pub const RULE_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -28,7 +35,7 @@ pub struct BodyEvidence {
 	pub biological_signals: Option<u64>,
 	pub mining_locations: Option<u64>,
 	pub genera: Vec<String>,
-	/// Canonical species tokens observed by ScanOrganic; values mean Analyse complete.
+	/// Canonical species tokens observed by `ScanOrganic`; values mean Analyse complete.
 	pub species: BTreeMap<String, bool>,
 }
 
@@ -122,6 +129,11 @@ pub struct Alert {
 
 impl Assessment {
 	/// Only actionable high-priority findings interrupt routine narration.
+	///
+	/// # Panics
+	///
+	/// Panics if an assessment score disappears after being selected for an alert.
+	#[must_use]
 	pub fn alerts(&self, evidence: &BodyEvidence) -> Vec<Alert> {
 		let mut alerts = Vec::new();
 		if self.cartography.score.is_some_and(|score| score >= 70)
@@ -145,15 +157,14 @@ impl Assessment {
 			let details = if let Some(value) = self.biology.known_species_base_credits {
 				format!(
 					"Identified samples: at least {:.1} million base credits. ",
-					value as f64 / 1_000_000.0
+					millions_of_credits(value)
 				)
 			} else {
 				format!(
 					"{} biological signals; species value unknown. ",
 					evidence
 						.biological_signals
-						.map(|v| v.to_string())
-						.unwrap_or_else(|| "Reported".into())
+						.map_or_else(|| "Reported".into(), |v| v.to_string())
 				)
 			};
 			let action = match self.biology.action {
@@ -191,7 +202,31 @@ fn terraformable(e: &BodyEvidence) -> bool {
 }
 
 /// Evaluate observed properties without predicting species from genus or habitat.
+#[must_use]
 pub fn assess(e: &BodyEvidence) -> Assessment {
+	let cartography = assess_cartography(e);
+	let biology = assess_biology(e);
+	let materials = assess_materials(e);
+	let priority = [
+		cartography
+			.score
+			.filter(|_| cartography.action != Action::None),
+		biology.score.filter(|_| biology.action != Action::None),
+		materials.score.filter(|_| materials.action != Action::None),
+	]
+	.into_iter()
+	.flatten()
+	.max();
+	Assessment {
+		rule_version: RULE_VERSION,
+		priority,
+		cartography,
+		biology,
+		materials,
+	}
+}
+
+fn assess_cartography(e: &BodyEvidence) -> CategoryScore {
 	let mut reasons = Vec::new();
 	let mut unknowns = Vec::new();
 	let mut value = match e.planet_class.as_deref() {
@@ -235,9 +270,10 @@ pub fn assess(e: &BodyEvidence) -> Assessment {
 	if mapping_done {
 		reasons.push("MAPPED_BY_COMMANDER".into());
 	}
-	let cartography =
-		CategoryScore::new(Category::Cartography, value, map_action, reasons, unknowns);
+	CategoryScore::new(Category::Cartography, value, map_action, reasons, unknowns)
+}
 
+fn assess_biology(e: &BodyEvidence) -> CategoryScore {
 	let mut reasons = Vec::new();
 	let mut unknowns = vec!["FIRST_LOGGED_BONUS_NOT_ESTABLISHED".into()];
 	let count = e.biological_signals;
@@ -283,7 +319,7 @@ pub fn assess(e: &BodyEvidence) -> Assessment {
 	let mut action = if unfinished {
 		Action::FinishSampling
 	} else if count.is_some_and(|count| count > 0) {
-		if mapping_done || !e.genera.is_empty() {
+		if e.mapped_by_commander || !e.genera.is_empty() {
 			Action::Sample
 		} else {
 			Action::Map
@@ -311,6 +347,10 @@ pub fn assess(e: &BodyEvidence) -> Assessment {
 	let mut biology = CategoryScore::new(Category::Biology, bio, action, reasons, unknowns);
 	biology.known_species_base_credits = (known_value > 0).then_some(known_value);
 
+	biology
+}
+
+fn assess_materials(e: &BodyEvidence) -> CategoryScore {
 	let mut reasons = Vec::new();
 	let mut unknowns = vec!["HARVEST_YIELD_AND_CARGO_PROFIT_UNKNOWN".into()];
 	let materials_score = e.materials.as_ref().map(|materials| {
@@ -344,7 +384,7 @@ pub fn assess(e: &BodyEvidence) -> Assessment {
 	if e.mining_locations.is_some_and(|count| count > 0) {
 		reasons.push("MINING_LOCATIONS_VALUE_UNKNOWN".into());
 	}
-	let materials = CategoryScore::new(
+	CategoryScore::new(
 		Category::Materials,
 		materials_score,
 		if e.landable == Some(true) && materials_score.is_some_and(|v| v >= 20) {
@@ -354,32 +394,14 @@ pub fn assess(e: &BodyEvidence) -> Assessment {
 		},
 		reasons,
 		unknowns,
-	);
-	let priority = [
-		cartography
-			.score
-			.filter(|_| cartography.action != Action::None),
-		biology.score.filter(|_| biology.action != Action::None),
-		materials.score.filter(|_| materials.action != Action::None),
-	]
-	.into_iter()
-	.flatten()
-	.max();
-	Assessment {
-		rule_version: RULE_VERSION,
-		priority,
-		cartography,
-		biology,
-		materials,
-	}
+	)
 }
 
 /// Deliberately small confirmed-species catalog. No habitat/genus inference.
 fn species_value(token: &str) -> Option<u64> {
 	match token {
-		"$Codex_Ent_Stratum_07_Name;" => Some(19_010_800),
+		"$Codex_Ent_Stratum_07_Name;" | "$Codex_Ent_Fonticulus_01_Name;" => Some(19_010_800),
 		"$Codex_Ent_Fonticulus_05_Name;" => Some(20_000_000),
-		"$Codex_Ent_Fonticulus_01_Name;" => Some(19_010_800),
 		_ => None,
 	}
 }

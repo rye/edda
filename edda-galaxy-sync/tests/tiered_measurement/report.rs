@@ -33,6 +33,8 @@ fn meta(v: &Value, scanned: u64, record_bound: u64) -> Result<(u64, String, u64)
 	);
 	Ok((ordinal, digest.into(), size))
 }
+/// # Errors
+/// Returns an error for an unreadable, oversized, or invalid report.
 pub fn load(path: &std::path::Path) -> Result<Samples> {
 	// This is the ONLY optional external file read. Never follow report source paths.
 	let file = File::open(path)?;
@@ -44,11 +46,16 @@ pub fn load(path: &std::path::Path) -> Result<Samples> {
 	file.take(MAX_REPORT as u64 + 1).read_to_end(&mut bytes)?;
 	validate(&bytes)
 }
+/// # Errors
+/// Returns an error if the report metadata or enclosed records violate the fixture contract.
 pub fn validate(bytes: &[u8]) -> Result<Samples> {
 	validate_mode(bytes, 1000, true)
 }
 /// Header-only measurement admission. Raw sample hashes/statistics still verify,
 /// but unused whole values and their semantic/header correspondence are not read.
+///
+/// # Errors
+/// Returns an error if the header-only report exceeds its bound or its evidence is inconsistent.
 pub fn validate_headers_only(bytes: &[u8], maximum: usize) -> Result<Samples> {
 	ensure!(
 		(1..=10000).contains(&maximum),
@@ -56,6 +63,10 @@ pub fn validate_headers_only(bytes: &[u8], maximum: usize) -> Result<Samples> {
 	);
 	validate_mode(bytes, maximum, false)
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the measurement fixture validates interdependent counts, bounds and record evidence as one proof"
+)]
 fn validate_mode(bytes: &[u8], maximum: usize, collect_whole: bool) -> Result<Samples> {
 	ensure!(bytes.len() <= MAX_REPORT, "report byte bound");
 	let v = edda_sources::parse_public_json_record(bytes, MAX_REPORT)?;
@@ -174,7 +185,7 @@ fn validate_mode(bytes: &[u8], maximum: usize, collect_whole: bool) -> Result<Sa
 		"original/decompressed byte accounting mismatch"
 	);
 	ensure!(
-		(original as u128) <= (scanned as u128) * (record_bound as u128),
+		u128::from(original) <= u128::from(scanned) * u128::from(record_bound),
 		"original record bytes exceed parser allowance"
 	);
 	let mut headers = Vec::new();
@@ -263,7 +274,7 @@ fn validate_mode(bytes: &[u8], maximum: usize, collect_whole: bool) -> Result<Sa
 				if collect_whole {
 					let value = edda_sources::parse_public_json_record(
 						raw.as_bytes(),
-						record_bound as usize,
+						usize::try_from(record_bound).expect("bounded fixture value"),
 					)?;
 					let position: PositionLy = serde_json::from_value(value["coords"].clone())?;
 					ticks(position)?;

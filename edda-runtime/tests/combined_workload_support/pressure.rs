@@ -77,6 +77,10 @@ async fn source_pressure_pauses_worker_without_blocking_receipts_and_resumes_wit
 	tokio::time::timeout(Duration::from_secs(75), run()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn run() -> Result<()> {
 	let bins = binaries().await?;
 	let mut cluster = IsolatedPostgres::start().await?;
@@ -205,7 +209,7 @@ async fn run() -> Result<()> {
 				"resource pressure terminated the worker"
 			);
 			let log = fs::read_to_string(root.join("pressure-worker.log"))?;
-			ensure!(log.len() < 1048576);
+			ensure!(log.len() < 1_048_576);
 			if log.matches("\"resource_paused\":true").count() >= 2 {
 				return Ok::<_, anyhow::Error>(());
 			}
@@ -280,7 +284,7 @@ async fn run() -> Result<()> {
 	children.assert_sanitized(INTEREST, READER)?;
 	let log = fs::read_to_string(root.join("pressure-worker.log"))?;
 	ensure!(
-		log.len() < 1048576
+		log.len() < 1_048_576
 			&& ![COLLECTOR, READER, INTEREST]
 				.iter()
 				.any(|secret| log.contains(secret))

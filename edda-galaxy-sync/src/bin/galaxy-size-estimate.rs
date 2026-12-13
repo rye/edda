@@ -4,7 +4,11 @@ use clap::Parser;
 #[cfg(test)]
 use edda_galaxy::tiered::spansh_record;
 use edda_galaxy::tiered::{spansh_directory_with_raw_digest, spansh_record_with_raw_digest};
-use edda_galaxy_contract::*;
+use edda_galaxy_contract::{
+	DirectoryEntry, DirectoryEvidence, Extensions, MAX_CHUNK_BYTES, MAX_SYSTEM_BYTES,
+	PackedDetails, PositionLy, SystemDetails, VERSION, World, encoded_bytes, region, ticks,
+	validate_extensions,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -130,48 +134,42 @@ struct Census {
 	region18_stations: u64,
 }
 impl Census {
-	fn record(&mut self, meta: parser::RecordMetadata, raw: Value, artifact: &str) -> Result<()> {
-		self.whole_galaxy.source(&raw, meta.original_object_bytes)?;
+	fn record(&mut self, meta: &parser::RecordMetadata, raw: &Value, artifact: &str) -> Result<()> {
+		self.whole_galaxy.source(raw, meta.original_object_bytes)?;
 		let position = serde_json::from_value::<PositionLy>(raw["coords"].clone())
 			.ok()
 			.filter(|p| ticks(*p).is_ok());
 		let selected = position.is_some_and(|p| region(p) == Some(18));
 		self.unlocated += u64::from(position.is_none());
 		if selected {
-			self.region18.source(&raw, meta.original_object_bytes)?;
+			self.region18.source(raw, meta.original_object_bytes)?;
 		}
-		match spansh_directory_with_raw_digest(
-			&raw,
+		if let Ok((entry, evidence)) = spansh_directory_with_raw_digest(
+			raw,
 			World::Live,
 			Some(artifact),
 			&meta.original_object_sha256,
 		) {
-			Ok((entry, evidence)) => {
-				self.whole_galaxy.index(&entry, &evidence)?;
-				if selected {
-					self.region18.index(&entry, &evidence)?;
-				}
+			self.whole_galaxy.index(&entry, &evidence)?;
+			if selected {
+				self.region18.index(&entry, &evidence)?;
 			}
-			Err(_) => {
-				self.whole_galaxy.index_refused += 1;
-				self.region18.index_refused += u64::from(selected);
-			}
+		} else {
+			self.whole_galaxy.index_refused += 1;
+			self.region18.index_refused += u64::from(selected);
 		}
 		if !selected {
 			return Ok(());
 		}
-		let input = match spansh_record_with_raw_digest(
-			&raw,
+		let Ok(input) = spansh_record_with_raw_digest(
+			raw,
 			World::Live,
 			Some(artifact),
 			&meta.original_object_sha256,
-		) {
-			Ok(v) => v,
-			Err(_) => {
-				self.detail_adapter_refused += 1;
-				self.detail_adapter_refused_source_bytes += meta.original_object_bytes;
-				return Ok(());
-			}
+		) else {
+			self.detail_adapter_refused += 1;
+			self.detail_adapter_refused_source_bytes += meta.original_object_bytes;
+			return Ok(());
 		};
 		self.detail_adapter_accepted += 1;
 		self.region18_bodies += input.details.bodies.len() as u64;
@@ -189,18 +187,15 @@ impl Census {
 				codec::extensions(&serde_json::from_value(metadata["extensions"].clone())?)?;
 			Ok((metadata, codec::packed(&packed)?))
 		})();
-		match encoded {
-			Ok((metadata, packed)) => {
-				self.detail_codec_accepted += 1;
-				self.region18_metadata_wire.add(&metadata)?;
-				self.region18_single_system_packed_wire.add(&packed)?;
-				self.region18_commerce_wire
-					.add(&serde_json::to_value(input.commerce)?)?;
-			}
-			Err(_) => {
-				self.detail_codec_refused += 1;
-				self.detail_codec_refused_source_bytes += meta.original_object_bytes;
-			}
+		if let Ok((metadata, packed)) = encoded {
+			self.detail_codec_accepted += 1;
+			self.region18_metadata_wire.add(&metadata)?;
+			self.region18_single_system_packed_wire.add(&packed)?;
+			self.region18_commerce_wire
+				.add(&serde_json::to_value(input.commerce)?)?;
+		} else {
+			self.detail_codec_refused += 1;
+			self.detail_codec_refused_source_bytes += meta.original_object_bytes;
 		}
 		Ok(())
 	}
@@ -307,9 +302,9 @@ fn parallel_census(
 				while !inflight.failed.load(Ordering::Relaxed) {
 					let job = rx.lock().unwrap().recv();
 					let Ok((meta, raw)) = job else { break };
-					let bytes = meta.original_object_bytes as usize;
+					let bytes = usize::try_from(meta.original_object_bytes)?;
 					let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-						local.record(meta, raw, artifact)
+						local.record(&meta, &raw, artifact)
 					}))
 					.unwrap_or_else(|_| Err(anyhow::anyhow!("measurement worker panicked")));
 					inflight.release(bytes);
@@ -333,7 +328,7 @@ fn parallel_census(
 				start.elapsed().as_secs() < max_seconds,
 				"size census deadline exceeded"
 			);
-			let bytes = meta.original_object_bytes as usize;
+			let bytes = usize::try_from(meta.original_object_bytes)?;
 			inflight.acquire(bytes)?;
 			if tx.send((meta, raw)).is_err() {
 				inflight.release(bytes);
@@ -455,7 +450,36 @@ fn save(dir: &Path, name: &str, value: &Value) -> Result<()> {
 	File::open(dir)?.sync_all()?;
 	Ok(())
 }
-fn run(args: Args) -> Result<()> {
+fn decode_stream(
+	file: File,
+	tx: &mpsc::SyncSender<io::Result<Vec<u8>>>,
+) -> (Meter<File>, u64, io::Result<()>) {
+	let mut compressed = Meter::new(file);
+	let mut buffered = BufReader::with_capacity(256 * 1024, &mut compressed);
+	let mut decoder = flate2::bufread::MultiGzDecoder::new(&mut buffered);
+	let mut decoded_bytes = 0;
+	let result = loop {
+		let mut chunk = vec![0; 1024 * 1024];
+		match decoder.read(&mut chunk) {
+			Ok(0) => break Ok(()),
+			Ok(n) => {
+				decoded_bytes += n as u64;
+				chunk.truncate(n);
+				if tx.send(Ok(chunk)).is_err() {
+					break Err(io::Error::other("parser stopped"));
+				}
+			}
+			Err(e) => {
+				let _ = tx.send(Err(io::Error::new(e.kind(), "gzip decode refused")));
+				break Err(e);
+			}
+		}
+	};
+	drop(decoder);
+	drop(buffered);
+	(compressed, decoded_bytes, result)
+}
+fn run(args: &Args) -> Result<()> {
 	ensure!(
 		args.expected_sha256.len() == 64
 			&& args.expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -483,32 +507,7 @@ fn run(args: Args) -> Result<()> {
 	let (census, result, compressed, decompressed_bytes, decode_result) = std::thread::scope(
 		|scope| {
 			let (tx, rx) = mpsc::sync_channel(2);
-			let decoder = scope.spawn(move || {
-				let mut compressed = Meter::new(file);
-				let mut buffered = BufReader::with_capacity(256 * 1024, &mut compressed);
-				let mut decoder = flate2::bufread::MultiGzDecoder::new(&mut buffered);
-				let mut decoded_bytes = 0;
-				let result = loop {
-					let mut chunk = vec![0; 1024 * 1024];
-					match decoder.read(&mut chunk) {
-						Ok(0) => break Ok(()),
-						Ok(n) => {
-							decoded_bytes += n as u64;
-							chunk.truncate(n);
-							if tx.send(Ok(chunk)).is_err() {
-								break Err(io::Error::other("parser stopped"));
-							}
-						}
-						Err(e) => {
-							let _ = tx.send(Err(io::Error::new(e.kind(), "gzip decode refused")));
-							break Err(e);
-						}
-					}
-				};
-				drop(decoder);
-				drop(buffered);
-				(compressed, decoded_bytes, result)
-			});
+			let decoder = scope.spawn(move || decode_stream(file, &tx));
 			let mut pipe = BufReader::new(DecodedPipe {
 				rx,
 				chunk: Vec::new(),
@@ -534,10 +533,10 @@ fn run(args: Args) -> Result<()> {
 				},
 			);
 			drop(pipe);
-			let (compressed, bytes, decoded) = decoder
+			let (compressed, bytes, decode_result) = decoder
 				.join()
 				.map_err(|_| anyhow::anyhow!("decompression thread panicked"))?;
-			Ok::<_, anyhow::Error>((census, result, compressed, bytes, decoded))
+			Ok::<_, anyhow::Error>((census, result, compressed, bytes, decode_result))
 		},
 	)?;
 	let digest = format!("{:x}", compressed.hash.clone().finalize());
@@ -575,7 +574,7 @@ fn run(args: Args) -> Result<()> {
 	Ok(())
 }
 fn main() -> Result<()> {
-	run(Args::parse())
+	run(&Args::parse())
 }
 
 #[cfg(test)]
@@ -597,15 +596,15 @@ mod tests {
 	#[test]
 	fn census_measures_regions_and_explicit_detail_refusals() -> Result<()> {
 		let mut census = Census::default();
-		let raw = json!({"id64":1,"name":"Generated","coords":{"x":0,"y":0,"z":0},"date":"2026-11-01T00:00:00Z","bodies":[{"bodyId":0,"name":"Generated body","updateTime":"2026-11-01T00:00:00Z","extra":0.000007}]});
+		let raw = json!({"id64":1,"name":"Generated","coords":{"x":0,"y":0,"z":0},"date":"2026-11-01T00:00:00Z","bodies":[{"bodyId":0,"name":"Generated body","updateTime":"2026-11-01T00:00:00Z","extra":0.000_007}]});
 		let n = serde_json::to_vec(&raw)?.len() as u64;
 		census.record(
-			parser::RecordMetadata {
+			&parser::RecordMetadata {
 				ordinal: 1,
 				original_object_bytes: n,
 				original_object_sha256: "1".repeat(64),
 			},
-			raw,
+			&raw,
 			&"2".repeat(64),
 		)?;
 		assert_eq!(census.whole_galaxy.records, 1);
@@ -615,12 +614,12 @@ mod tests {
 		assert!(census.region18_single_system_packed_wire.serialized_utf8 > 0);
 		let raw = json!({"id64":2,"name":"Generated","coords":{"x":0,"y":0,"z":0},"bodies":[{"name":"No identity"}]});
 		census.record(
-			parser::RecordMetadata {
+			&parser::RecordMetadata {
 				ordinal: 2,
 				original_object_bytes: 100,
 				original_object_sha256: "3".repeat(64),
 			},
-			raw,
+			&raw,
 			&"2".repeat(64),
 		)?;
 		assert_eq!(census.detail_adapter_refused, 1);
@@ -636,7 +635,7 @@ mod tests {
 					"coords":{"x":if i%3==0 {30000}else{0},"y":0,"z":0},
 					"date":"2026-11-01T00:00:00Z",
 					"padding":if i==1 {"x".repeat(128*1024)}else{String::new()},
-					"bodies":[{"bodyId":i,"updateTime":"2026-11-01T00:00:00Z","extra":0.000007}]
+					"bodies":[{"bodyId":i,"updateTime":"2026-11-01T00:00:00Z","extra":0.000_007}]
 				})
 			})
 			.collect();
@@ -646,7 +645,7 @@ mod tests {
 		let mut serial = Census::default();
 		let count =
 			parser::array_with_metadata(&mut bytes.as_slice(), MAX_SYSTEM_BYTES, |meta, raw| {
-				serial.record(meta, raw, &artifact)
+				serial.record(&meta, &raw, &artifact)
 			})?;
 		for workers in [1, 2, 4, 8] {
 			let (parallel, result) = parallel_census(
@@ -703,12 +702,12 @@ mod tests {
 				max_seconds: 30,
 				workers: 3,
 			};
-			run(args("valid", format!("{:x}", Sha256::digest(&bytes))))?;
+			run(&args("valid", format!("{:x}", Sha256::digest(&bytes))))?;
 			let report: Value =
 				serde_json::from_slice(&std::fs::read(root.join("valid/report.json"))?)?;
 			assert_eq!(report["complete"], true);
 			assert_eq!(report["census"]["region18"]["records"], 1);
-			assert!(run(args("wrong-hash", "0".repeat(64))).is_err());
+			assert!(run(&args("wrong-hash", "0".repeat(64))).is_err());
 			let report: Value =
 				serde_json::from_slice(&std::fs::read(root.join("wrong-hash/report.json"))?)?;
 			assert_eq!(report["complete"], false);
@@ -716,7 +715,7 @@ mod tests {
 			std::fs::write(&source, &bytes[..bytes.len() - 5])?;
 			let mut truncated = args("truncated", "0".repeat(64));
 			truncated.expected_length -= 5;
-			assert!(run(truncated).is_err());
+			assert!(run(&truncated).is_err());
 			Ok(())
 		})();
 		std::fs::remove_dir_all(root)?;

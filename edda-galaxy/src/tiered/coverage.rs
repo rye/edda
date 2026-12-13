@@ -1,5 +1,12 @@
 //! Lead-owned coverage contract projection. SQL integration is gated separately.
 use super::import_protocol::{RunProgress, SourceRunBinding};
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use super::*;
 
 #[path = "coverage_io.rs"]
@@ -82,6 +89,10 @@ pub(super) fn compatible(binding: &SourceRunBinding) -> bool {
 		&& binding.source.transformation == SPANSH_TRANSFORMATION
 }
 
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "receipt flags independently describe parser, decompressor, completion and witness evidence"
+)]
 pub(super) struct Receipt {
 	pub binding_hash: String,
 	pub binding: SourceRunBinding,
@@ -115,7 +126,7 @@ pub(super) fn project(
 	let a = &receipt.progress.accounting;
 	source_outcomes::validate_committed(a)?;
 	ensure!(
-		receipt.last_ordinal >= 0 && a.scanned_records == receipt.last_ordinal as u64,
+		u64::try_from(receipt.last_ordinal) == Ok(a.scanned_records),
 		"coverage ordinal mismatch"
 	);
 	ensure!(

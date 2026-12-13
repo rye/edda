@@ -212,6 +212,10 @@ async fn cli_search(
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL, real API/catalog CLI/MCP center, raw-mirror and reader/degraded-catalog proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof traces the same private and public evidence through API, catalog and MCP"
+)]
 async fn private_api_and_mcp_centers_preserve_source_age_scope_and_partial_public_coverage()
 -> Result<()> {
 	let mut database = TestDatabase::create().await?;
@@ -281,7 +285,7 @@ async fn private_api_and_mcp_centers_preserve_source_age_scope_and_partial_publi
 	let initial = [
 		record(
 			1,
-			json!({"event":"Location","timestamp":"2001-01-01T00:00:00Z","SystemAddress":18446744073709551615u64,"StarSystem":"Synthetic Private Origin","StarPos":[0,0,0],"private_chat":PRIVATE}),
+			json!({"event":"Location","timestamp":"2001-01-01T00:00:00Z","SystemAddress":18_446_744_073_709_551_615u64,"StarSystem":"Synthetic Private Origin","StarPos":[0,0,0],"private_chat":PRIVATE}),
 		),
 		record(
 			2,

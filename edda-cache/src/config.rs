@@ -27,6 +27,8 @@ pub struct Policy {
 	pub allow_eviction: bool,
 }
 impl Policy {
+	/// # Errors
+	/// Returns an error if policy identity, radii, rate, storage, or work limits are invalid.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			!self.version.is_empty()
@@ -58,7 +60,7 @@ impl Policy {
 		ensure!(
 			(1..=64).contains(&self.max_scope_systems)
 				&& (1..=64 * 1024 * 1024).contains(&self.max_job_bytes)
-				&& (1..=100000).contains(&self.max_job_bodies),
+				&& (1..=100_000).contains(&self.max_job_bodies),
 			"invalid bounded work budget"
 		);
 		ensure!(
@@ -90,6 +92,10 @@ pub struct AuthScope {
 }
 impl AuthScope {
 	/// Called only by authenticated server composition, never from tool args.
+	///
+	/// # Errors
+	/// Returns an error if the authenticated principal is empty, oversized, or contains
+	/// disallowed characters.
 	pub fn authenticated(principal: impl Into<String>, commander_id: CommanderId) -> Result<Self> {
 		let principal_id = principal.into();
 		ensure!(
@@ -117,6 +123,12 @@ pub struct Priority {
 	pub score: u32,
 	pub reasons: Vec<&'static str>,
 }
+#[expect(
+	clippy::cast_possible_truncation,
+	clippy::cast_sign_loss,
+	reason = "the distance filter keeps the deliberately truncated penalty between 0 and 10"
+)]
+#[must_use]
 pub fn priority(
 	pinned: bool,
 	demanded: bool,

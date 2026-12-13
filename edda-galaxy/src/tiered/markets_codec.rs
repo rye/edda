@@ -8,7 +8,7 @@ pub(super) fn encode_value(value: &Value) -> Result<Value> {
 	serde_json::from_str::<Value>(&original)?;
 	Ok(json!({"encoding":"source-json-v1","value":original}))
 }
-pub(super) fn decode_value(value: Value) -> Result<Value> {
+pub(super) fn decode_value(value: &Value) -> Result<Value> {
 	let object = value
 		.as_object()
 		.context("encoded market Value must be object")?;
@@ -33,7 +33,7 @@ fn extensions(value: &mut Value, encode: bool) -> Result<()> {
 		*value = if encode {
 			encode_value(value)?
 		} else {
-			decode_value(value.take())?
+			decode_value(value)?
 		};
 	}
 	Ok(())
@@ -52,7 +52,7 @@ pub(super) fn payload(kind: &str, mut value: Value, encode: bool) -> Result<Valu
 		return if encode {
 			encode_value(&value)
 		} else {
-			decode_value(value)
+			decode_value(&value)
 		};
 	}
 	extensions(

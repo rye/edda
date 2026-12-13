@@ -27,7 +27,7 @@ async fn inspect(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 	if schemas.len() != 5 || schemas.iter().any(|v| !*v) {
 		return Err("catalog schema usage refused");
 	}
-	let rows=sqlx::query("SELECT n.nspname::pg_catalog.text||'.'||c.relname::pg_catalog.text AS name,c.relkind::pg_catalog.text AS kind,c.relpersistence::pg_catalog.text AS persistence,c.relrowsecurity AS rls,c.relforcerowsecurity AS force,c.relispartition AS partition,EXISTS(SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) AS inheritance FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind NOT IN ('i','t') ORDER BY n.nspname,c.relname LIMIT $1").bind((TABLES.len()+VIEWS.len()+2) as i64).fetch_all(&mut **tx).await.map_err(|_|"catalog relation read refused")?;
+	let rows=sqlx::query("SELECT n.nspname::pg_catalog.text||'.'||c.relname::pg_catalog.text AS name,c.relkind::pg_catalog.text AS kind,c.relpersistence::pg_catalog.text AS persistence,c.relrowsecurity AS rls,c.relforcerowsecurity AS force,c.relispartition AS partition,EXISTS(SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) AS inheritance FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind NOT IN ('i','t') ORDER BY n.nspname,c.relname LIMIT $1").bind(i64::try_from(TABLES.len()+VIEWS.len()+2).map_err(|_| "catalog relation read refused")?).fetch_all(&mut **tx).await.map_err(|_|"catalog relation read refused")?;
 	if rows.len() != TABLES.len() + VIEWS.len() + 1 {
 		return Err("catalog relation set mismatch");
 	}
@@ -92,7 +92,7 @@ async fn inspect(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 	Ok(())
 }
 async fn columns(tx: &mut Transaction<'_, Postgres>, table: &Table) -> Result<()> {
-	let rows=sqlx::query("SELECT a.attname::pg_catalog.text AS name,n.nspname::pg_catalog.text||'.'||t.typname::pg_catalog.text AS kind,a.attnotnull AS required,t.typtype::pg_catalog.text AS type_kind,bn.nspname::pg_catalog.text||'.'||b.typname::pg_catalog.text AS base,a.attidentity::pg_catalog.text AS identity,a.attgenerated::pg_catalog.text AS generated,a.atttypmod AS typmod,a.attislocal AS local,a.attinhcount AS inherited,cn.nspname::pg_catalog.text||'.'||co.collname::pg_catalog.text AS collation,pg_catalog.has_column_privilege(a.attrelid,a.attnum,'SELECT'::pg_catalog.text) AS readable FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_type t ON t.oid=a.atttypid JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace LEFT JOIN pg_catalog.pg_type b ON b.oid=t.typbasetype LEFT JOIN pg_catalog.pg_namespace bn ON bn.oid=b.typnamespace LEFT JOIN pg_catalog.pg_collation co ON co.oid=a.attcollation LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid=co.collnamespace WHERE a.attrelid=pg_catalog.to_regclass($1) AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum LIMIT $2").bind(table.name).bind((table.columns.len()+1) as i64).fetch_all(&mut **tx).await.map_err(|_|"catalog column read refused")?;
+	let rows=sqlx::query("SELECT a.attname::pg_catalog.text AS name,n.nspname::pg_catalog.text||'.'||t.typname::pg_catalog.text AS kind,a.attnotnull AS required,t.typtype::pg_catalog.text AS type_kind,bn.nspname::pg_catalog.text||'.'||b.typname::pg_catalog.text AS base,a.attidentity::pg_catalog.text AS identity,a.attgenerated::pg_catalog.text AS generated,a.atttypmod AS typmod,a.attislocal AS local,a.attinhcount AS inherited,cn.nspname::pg_catalog.text||'.'||co.collname::pg_catalog.text AS collation,pg_catalog.has_column_privilege(a.attrelid,a.attnum,'SELECT'::pg_catalog.text) AS readable FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_type t ON t.oid=a.atttypid JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace LEFT JOIN pg_catalog.pg_type b ON b.oid=t.typbasetype LEFT JOIN pg_catalog.pg_namespace bn ON bn.oid=b.typnamespace LEFT JOIN pg_catalog.pg_collation co ON co.oid=a.attcollation LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid=co.collnamespace WHERE a.attrelid=pg_catalog.to_regclass($1) AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum LIMIT $2").bind(table.name).bind(i64::try_from(table.columns.len()+1).map_err(|_| "catalog column read refused")?).fetch_all(&mut **tx).await.map_err(|_|"catalog column read refused")?;
 	if rows.len() != table.columns.len() {
 		return Err("catalog column count mismatch");
 	}
@@ -148,7 +148,7 @@ async fn columns(tx: &mut Transaction<'_, Postgres>, table: &Table) -> Result<()
 			return Err("catalog column layout or privilege mismatch");
 		}
 	}
-	let (count,key):(i64,Vec<String>)=sqlx::query_as("SELECT (SELECT count(*) FROM pg_catalog.pg_constraint p WHERE p.conrelid=pg_catalog.to_regclass($1) AND p.contype='p'),ARRAY(SELECT a.attname::pg_catalog.text FROM pg_catalog.pg_constraint p CROSS JOIN LATERAL pg_catalog.unnest(p.conkey) WITH ORDINALITY k(attnum,pos) JOIN pg_catalog.pg_attribute a ON a.attrelid=p.conrelid AND a.attnum=k.attnum WHERE p.conrelid=pg_catalog.to_regclass($1) AND p.contype='p' ORDER BY k.pos LIMIT $2)").bind(table.name).bind((table.key.len()+1) as i64).fetch_one(&mut **tx).await.map_err(|_|"catalog primary key read refused")?;
+	let (count,key):(i64,Vec<String>)=sqlx::query_as("SELECT (SELECT count(*) FROM pg_catalog.pg_constraint p WHERE p.conrelid=pg_catalog.to_regclass($1) AND p.contype='p'),ARRAY(SELECT a.attname::pg_catalog.text FROM pg_catalog.pg_constraint p CROSS JOIN LATERAL pg_catalog.unnest(p.conkey) WITH ORDINALITY k(attnum,pos) JOIN pg_catalog.pg_attribute a ON a.attrelid=p.conrelid AND a.attnum=k.attnum WHERE p.conrelid=pg_catalog.to_regclass($1) AND p.contype='p' ORDER BY k.pos LIMIT $2)").bind(table.name).bind(i64::try_from(table.key.len()+1).map_err(|_| "catalog primary key read refused")?).fetch_one(&mut **tx).await.map_err(|_|"catalog primary key read refused")?;
 	if count != 1 || !key.iter().map(String::as_str).eq(table.key.iter().copied()) {
 		return Err("catalog primary key mismatch");
 	}
@@ -166,7 +166,7 @@ async fn sequence(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 		!= "pg_catalog.int4"
 		|| n("seqstart")? != 1
 		|| n("seqincrement")? != 1
-		|| n("seqmax")? != i32::MAX as i64
+		|| n("seqmax")? != i64::from(i32::MAX)
 		|| n("seqmin")? != 1
 		|| n("seqcache")? != 1
 		|| row

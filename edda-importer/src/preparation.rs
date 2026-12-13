@@ -1,18 +1,29 @@
 //! Bounded source normalization and quarantine diagnostics; publication is separate.
-use super::*;
+use super::{
+	Args, BufRead, BufReader, BufWriter, Cell, ContainerEvidence, Context, Digest, EdsmPairContext,
+	File, HashReader, Instant, MultiGzDecoder, OpenOptions, Path, PathBuf, PreparedExtract,
+	QuarantineLimits, Read, RegionalSystem, Result, Sha256, Source, SourceCapabilities,
+	SourceContainer, SourceRecord, Staging, StreamFailure, SystemObservation, Uuid, Write,
+	acquisition, bounded_json, center, ensure, fs, json, normalizer_revision, read_edsm_pair,
+	stream_spansh, stream_spansh_quarantined, validate_args,
+};
+#[expect(
+	clippy::too_many_lines,
+	reason = "walk, budgets and file staging share one failure fence until all output is prepared"
+)]
 pub(crate) fn prepare_extract(
-	args: Args,
+	args: &Args,
 	guard: Option<&edda_ingestion::AcquisitionReservation>,
 	stage_path: Option<PathBuf>,
 	staged_offset: u64,
 	quarantine: Option<QuarantineLimits>,
 ) -> Result<PreparedExtract> {
-	validate_args(&args)?;
+	validate_args(args)?;
 	if let Some(limits) = quarantine {
 		ensure!(
 			matches!(args.source, Source::Spansh)
 				&& (1..=1024).contains(&limits.max_records)
-				&& (1..=1048576).contains(&limits.max_diagnostic_bytes),
+				&& (1..=1_048_576).contains(&limits.max_diagnostic_bytes),
 			"invalid bounded Spansh quarantine policy"
 		);
 	}

@@ -167,7 +167,7 @@ struct Bounds {
 impl Bounds {
 	fn valid(self) -> bool {
 		self.rows > 0
-			&& self.rows <= i64::MAX as u64
+			&& i64::try_from(self.rows).is_ok()
 			&& self.row_bytes > 0
 			&& self.row_bytes <= self.total_bytes
 			&& self.total_bytes <= 236_990_713_146
@@ -191,6 +191,10 @@ fn sized(hash: &mut Sha256, bytes: &[u8]) {
 	);
 	hash.update(bytes);
 }
+#[expect(
+	clippy::cast_possible_truncation,
+	reason = "only compiled registry tables supply these column and key counts"
+)]
 fn table_header(hash: &mut Sha256, table: &Table) {
 	sized(hash, table.name.as_bytes());
 	hash.update([u8::from(table.persistence == Persistence::Durable)]);
@@ -205,6 +209,10 @@ fn table_header(hash: &mut Sha256, table: &Table) {
 		sized(hash, key.as_bytes());
 	}
 }
+#[expect(
+	clippy::cast_possible_truncation,
+	reason = "TABLES is the finite compiled registry"
+)]
 fn registry_hash() -> [u8; 32] {
 	let mut hash = Sha256::new();
 	sized(&mut hash, b"edda-tiered-backup-registry-v1");
@@ -282,8 +290,9 @@ fn frame(hash: &mut Sha256, table: &Table, cells: &[Cell<'_>], max_row_bytes: u6
 	if bytes > max_row_bytes {
 		return None;
 	}
+	let cell_count = u32::try_from(cells.len()).ok()?;
 	hash.update(b"R");
-	hash.update((cells.len() as u32).to_be_bytes());
+	hash.update(cell_count.to_be_bytes());
 	for cell in cells.iter().copied() {
 		hash.update([u8::from(!matches!(cell, Cell::Null))]);
 		hash.update(encoded_len(cell).to_be_bytes());
@@ -473,7 +482,7 @@ mod tests {
 		);
 		assert!(
 			SequenceState {
-				last_value: i32::MAX as i64,
+				last_value: i64::from(i32::MAX),
 				is_called: true
 			}
 			.validate()
@@ -556,7 +565,7 @@ mod tests {
 	#[test]
 	fn registry_and_six_frame_vectors_match_independent_source_only_reference() {
 		fn hex(bytes: [u8; 32]) -> String {
-			bytes.iter().map(|b| format!("{b:02x}")).collect()
+			format!("{:x}", sha2::digest::Output::<sha2::Sha256>::from(bytes))
 		}
 		let raw = include_str!("../../../tests/fixtures/tiered-state-frames-v1.json");
 		assert!(raw.len() < 8192);

@@ -99,7 +99,7 @@ async fn commander_wrappers_share_reader_responses_and_enforce_dashboard_origin(
 		app.clone(),
 		None,
 		None,
-		Options {
+		&Options {
 			trusted_devices: true,
 			..Default::default()
 		},

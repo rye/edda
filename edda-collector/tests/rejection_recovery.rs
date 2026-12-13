@@ -14,8 +14,28 @@ const SERVER_TEXT: &str = "PRIVATE_UNTRUSTED_SERVER_REASON";
 const TOKEN: &str = "synthetic-collector-only-transport-credential";
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "The proof preserves the same spool across refusal, recovery and successful delivery"
+)]
 async fn offline_pause_survives_startup_without_credentials_and_resume_delivers_original_records()
 -> Result<()> {
+	async fn deliver(
+		State(batches): State<Arc<Mutex<Vec<JournalBatch>>>>,
+		Json(batch): Json<JournalBatch>,
+	) -> Json<BatchReceipt> {
+		batches.lock().unwrap().push(batch.clone());
+		Json(BatchReceipt {
+			schema_version: SCHEMA_VERSION,
+			batch_id: batch.batch_id,
+			accepted: batch.records.iter().map(|r| r.event_id.clone()).collect(),
+			duplicates: vec![],
+			rejected: vec![],
+			received_through: batch.records.last().unwrap().sequence,
+			processed_through: batch.records.last().unwrap().sequence,
+		})
+	}
+
 	let f = Fixture::new()?;
 	let original;
 	let before;
@@ -37,21 +57,6 @@ async fn offline_pause_survives_startup_without_credentials_and_resume_delivers_
 		report["paused"] == true && report["records_removed"] == 0 && report["uploaded"] == false
 	);
 	let batches = Arc::new(Mutex::new(Vec::<JournalBatch>::new()));
-	async fn deliver(
-		State(batches): State<Arc<Mutex<Vec<JournalBatch>>>>,
-		Json(batch): Json<JournalBatch>,
-	) -> Json<BatchReceipt> {
-		batches.lock().unwrap().push(batch.clone());
-		Json(BatchReceipt {
-			schema_version: SCHEMA_VERSION,
-			batch_id: batch.batch_id,
-			accepted: batch.records.iter().map(|r| r.event_id.clone()).collect(),
-			duplicates: vec![],
-			rejected: vec![],
-			received_through: batch.records.last().unwrap().sequence,
-			processed_through: batch.records.last().unwrap().sequence,
-		})
-	}
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
 	let server = format!("http://{}", listener.local_addr()?);
 	let app = Router::new()
@@ -166,17 +171,12 @@ impl Fixture {
 
 #[cfg(unix)]
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "The proof preserves the same spool across refusal, recovery and successful delivery"
+)]
 async fn transient_retry_keeps_identity_and_sigint_stops_a_long_poll() -> Result<()> {
-	use axum::{http::StatusCode, response::IntoResponse};
-	use std::{
-		fs::OpenOptions,
-		os::unix::fs::OpenOptionsExt,
-		process::Stdio,
-		time::{Duration, Instant},
-	};
-	let f = Fixture::new()?;
 	type Calls = Arc<Mutex<Vec<(Instant, JournalBatch)>>>;
-	let calls: Calls = Arc::new(Mutex::new(vec![]));
 	async fn deliver(
 		State(calls): State<Calls>,
 		Json(batch): Json<JournalBatch>,
@@ -198,6 +198,16 @@ async fn transient_retry_keeps_identity_and_sigint_stops_a_long_poll() -> Result
 		})
 		.into_response()
 	}
+
+	use axum::{http::StatusCode, response::IntoResponse};
+	use std::{
+		fs::OpenOptions,
+		os::unix::fs::OpenOptionsExt,
+		process::Stdio,
+		time::{Duration, Instant},
+	};
+	let calls: Calls = Arc::new(Mutex::new(vec![]));
+	let f = Fixture::new()?;
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
 	let server = format!("http://{}", listener.local_addr()?);
 	let app = Router::new()
@@ -283,10 +293,12 @@ impl Drop for Server {
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "The proof preserves the same spool across refusal, recovery and successful delivery"
+)]
 async fn exact_admin_retry_retains_rejected_raw_identity_and_never_reuploads_accepted_input()
 -> Result<()> {
-	let fixture = Fixture::new()?;
-	let batches = Arc::new(Mutex::new(Vec::<JournalBatch>::new()));
 	async fn receipt(
 		State(batches): State<Arc<Mutex<Vec<JournalBatch>>>>,
 		Json(batch): Json<JournalBatch>,
@@ -315,6 +327,9 @@ async fn exact_admin_retry_retains_rejected_raw_identity_and_never_reuploads_acc
 			processed_through: if first { 1 } else { 2 },
 		})
 	}
+
+	let fixture = Fixture::new()?;
+	let batches = Arc::new(Mutex::new(Vec::<JournalBatch>::new()));
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
 	let address = listener.local_addr()?;
 	let app = Router::new()

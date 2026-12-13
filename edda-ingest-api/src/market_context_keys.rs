@@ -12,8 +12,8 @@ use std::{fmt, str::FromStr};
 // Includes the canonical contract revision.
 const KEYS_FINGERPRINT: &str = "a66f19147c0a525b1c71097f3ea4fef6fb0d94c0223e4ee9943a6368d8ae9298";
 
-pub(super) fn fingerprint() -> Result<String> {
-	Ok(KEYS_FINGERPRINT.to_owned())
+pub(super) fn fingerprint() -> &'static str {
+	KEYS_FINGERPRINT
 }
 /// Deliberately no world/system: those are competing proof outcomes, not filters.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

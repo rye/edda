@@ -1,4 +1,11 @@
 //! Structural eligibility within a caller-owned snapshot, not capture authority.
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "nested proofs share the parent storage interfaces and fixture imports"
+	)
+)]
 use super::*;
 type Settings = (
 	String,
@@ -49,7 +56,7 @@ fn valid(settings: &Settings) -> Result<()> {
 	Ok(())
 }
 /// Audit registered schema41 and completed legacy migration history inside the
-/// caller's SQLx transaction. Only SELECTs: no settings, explicit lock/sequence calls,
+/// caller's `SQLx` transaction. Only SELECTs: no settings, explicit lock/sequence calls,
 /// savepoints, commit/rollback, migration or repair. Ordinary SELECT relation
 /// locks remain owned by the caller. SQL errors may abort its transaction.
 ///
@@ -59,6 +66,9 @@ fn valid(settings: &Settings) -> Result<()> {
 /// sequence allocation, physical bounds, cancellation or a backup. Existing
 /// idle audit behavior is unchanged. Metadata/server materialization remain
 /// outside any accepted allocation envelope; statement timeouts are per query.
+///
+/// # Errors
+/// Returns an error if the transaction or installed data fails the snapshot audit.
 pub async fn audit_tiered_snapshot_tx(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 	let settings: Settings = sqlx::query_as(SETTINGS).fetch_one(&mut **tx).await?;
 	valid(&settings)?;
@@ -112,7 +122,7 @@ mod tests {
 				9 => bad.7 = Some(2001),
 				10 => bad.6 = None,
 				_ => bad.7 = None,
-			};
+			}
 			assert!(valid(&bad).is_err(), "case{field}");
 		}
 		let mut invisible = good;

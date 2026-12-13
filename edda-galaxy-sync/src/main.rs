@@ -94,7 +94,7 @@ enum Command {
 		manifest: PathBuf,
 		#[arg(long)]
 		include_path: Vec<PathBuf>,
-		#[arg(long, default_value_t = 21474836480)]
+		#[arg(long, default_value_t = 21_474_836_480)]
 		margin_bytes: u64,
 		/// Stable partial source filename; reserve its remaining pinned bytes.
 		#[arg(long)]
@@ -135,7 +135,7 @@ enum Command {
 		#[arg(long)]
 		input: PathBuf,
 	},
-	/// HEAD-only finalized EDGalaxyData daily archive discovery, no repeated polling.
+	/// HEAD-only finalized `EDGalaxyData` daily archive discovery, no repeated polling.
 	DiscoverArchives {
 		#[arg(long)]
 		from: chrono::NaiveDate,
@@ -173,7 +173,7 @@ enum Command {
 		interval_seconds: u64,
 		#[arg(long, default_value_t = 10737418240)]
 		reserve_bytes: u64,
-		#[arg(long, default_value_t = 16777216)]
+		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
 		#[arg(long)]
 		allow_full: bool,
@@ -190,11 +190,11 @@ enum Command {
 	SizeSample {
 		#[arg(long)]
 		input: PathBuf,
-		#[arg(long, default_value_t = 16777216)]
+		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
 	},
 	RetryRejected {
-		#[arg(long, default_value_t = 16777216)]
+		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
 	},
 	/// Inspect HEAD metadata and publish an immutable pinned manifest (no body download).
@@ -373,13 +373,10 @@ fn init(root: &Path) -> Result<()> {
 	fs::create_dir_all(root.join("rejected"))?;
 	Ok(())
 }
-async fn db(url: &Option<String>) -> Result<sqlx::PgConnection> {
-	sqlx::PgConnection::connect(
-		url.as_deref()
-			.context("--database-url or DATABASE_URL required")?,
-	)
-	.await
-	.map_err(Into::into)
+async fn db(url: Option<&str>) -> Result<sqlx::PgConnection> {
+	sqlx::PgConnection::connect(url.context("--database-url or DATABASE_URL required")?)
+		.await
+		.map_err(Into::into)
 }
 fn event(root: &Path, kind: &str, detail: &str) -> Result<()> {
 	event_at(root, kind, detail, chrono::Utc::now())
@@ -406,7 +403,7 @@ fn event_at(
 	Ok(())
 }
 async fn guarded_listen(
-	url: &Option<String>,
+	url: Option<&str>,
 	root: &Path,
 	endpoint: &str,
 	max: u64,
@@ -433,7 +430,7 @@ async fn guarded_listen(
 }
 async fn budgeted_capture(
 	root: &Path,
-	url: &Option<String>,
+	url: Option<&str>,
 	interval: Duration,
 	reader: impl std::future::Future<Output = Result<()>>,
 ) -> Result<()> {
@@ -474,7 +471,7 @@ async fn budgeted_capture(
 }
 async fn worker(
 	root: &Path,
-	url: &Option<String>,
+	url: Option<&str>,
 	once: bool,
 	replay: Option<u64>,
 	guard: &ResourceGuard,
@@ -511,7 +508,7 @@ async fn worker(
 					ensure!(!once, "finite replay interrupted before its watermark; durable checkpoint retained");
 					return Ok(());
 				},
-				_ = std::future::ready(()) => {}
+				() = std::future::ready(()) => {}
 			}
 			checkpoint.flush_if_due()?;
 			let n = ack.checked_add(1).context("queue sequence overflow")?;
@@ -549,14 +546,14 @@ async fn worker(
 		if once {
 			break;
 		}
-		tokio::select! { _=&mut interrupted=>break, _=tokio::time::sleep(Duration::from_secs(1))=>{} }
+		tokio::select! { _=&mut interrupted=>break, ()=tokio::time::sleep(Duration::from_secs(1))=>{} }
 	}
 	Ok(())
 }
 
 async fn import(
 	root: &Path,
-	url: &Option<String>,
+	url: Option<&str>,
 	a: &Artifact,
 	bound: usize,
 	guard: &ResourceGuard,
@@ -595,7 +592,7 @@ fn import_signals() -> std::io::Result<impl Future<Output = std::io::Result<()>>
 
 async fn import_with_shutdown(
 	root: &Path,
-	url: &Option<String>,
+	url: Option<&str>,
 	a: &Artifact,
 	bound: usize,
 	guard: &ResourceGuard,
@@ -603,7 +600,8 @@ async fn import_with_shutdown(
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<bool> {
 	let stop = Arc::new(AtomicBool::new(false));
-	let work = import_artifact(
+	// Boxed so callers' futures stay small (clippy::large_futures).
+	let work = Box::pin(import_artifact(
 		root,
 		url,
 		a,
@@ -611,7 +609,7 @@ async fn import_with_shutdown(
 		guard,
 		bootstrap_month,
 		Arc::clone(&stop),
-	);
+	));
 	finish_import(work, &stop, shutdown).await
 }
 
@@ -628,22 +626,25 @@ async fn finish_import(
 			signal?;
 			stop.store(true, Ordering::Relaxed);
 			eprintln!("Import shutdown requested; publishing committed progress");
-			match tokio::time::timeout(SHUTDOWN_DEADLINE, work).await {
-				Ok(result) => result.map(|()| true),
-				Err(_) => {
-					eprintln!("Import shutdown timed out after 30 seconds; resume from the last published checkpoint");
-					// Dropping the runtime would wait for the blocking importer.
-					std::process::exit(124);
-				}
+			if let Ok(result) = tokio::time::timeout(SHUTDOWN_DEADLINE, work).await {
+				result.map(|()| true)
+			} else {
+				eprintln!("Import shutdown timed out after 30 seconds; resume from the last published checkpoint");
+				// Dropping the runtime would wait for the blocking importer.
+				std::process::exit(124);
 			}
 		}
 		result = &mut work => result.map(|()| false),
 	}
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "the same import lock spans parser checkpoints and coverage publication"
+)]
 async fn import_artifact(
 	root: &Path,
-	url: &Option<String>,
+	url: Option<&str>,
 	a: &Artifact,
 	bound: usize,
 	guard: &ResourceGuard,
@@ -719,13 +720,12 @@ async fn import_artifact(
 	)
 	.await;
 	check_import_interrupt(&stop)?;
-	let (observer, publisher) = write_timing::start(root, url.as_deref(), "import");
+	let (observer, publisher) = write_timing::start(root, url, "import");
 	let (observer, spansh_setup) = if kind == "archive" {
 		(observer, None)
 	} else {
 		let pool = spansh::prefetch_pool(
-			url.as_deref()
-				.context("--database-url or DATABASE_URL required")?
+			url.context("--database-url or DATABASE_URL required")?
 				.parse()?,
 		);
 		let (writer, parser) = write_timing::share(observer);
@@ -840,7 +840,7 @@ async fn import_artifact(
 fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {
 	let start = Instant::now();
 	let result = write();
-	record(Phase::Checkpoint, start, &result, |_| 0);
+	record(Phase::Checkpoint, start, &result, |()| 0);
 	result
 }
 
@@ -856,6 +856,10 @@ async fn main() -> Result<std::process::ExitCode> {
 	}
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "the command dispatch keeps each CLI arm with its startup and exit ordering"
+)]
 async fn run() -> Result<()> {
 	let c = Cli::parse();
 	if let Command::Split {
@@ -918,7 +922,7 @@ async fn run() -> Result<()> {
 		};
 		let detail = coverage::detail(&scope, coverage_detail)?;
 		let id = reporting::rescan(
-			&mut db(&c.database_url).await?,
+			&mut db(c.database_url.as_deref()).await?,
 			detail,
 			statement_timeout_seconds,
 		)
@@ -929,7 +933,7 @@ async fn run() -> Result<()> {
 	let guard = ResourceGuard {
 		root: c.root.clone(),
 		database_volume: c.database_volume.clone(),
-		reserve: c.disk_reserve_bytes.unwrap_or(10737418240),
+		reserve: c.disk_reserve_bytes.unwrap_or(10_737_418_240),
 		reporting: report_config,
 	};
 	if matches!(c.command, Command::Init) {
@@ -956,7 +960,7 @@ async fn run() -> Result<()> {
 		}
 		Command::StorageReport => {
 			let scope = scope::Scope::load_optional(&c.root)?;
-			let mut report = budget::report(&c.root, &c.database_url).await?;
+			let mut report = budget::report(&c.root, c.database_url.as_deref()).await?;
 			report["scope_form"] = json!(scope.as_ref().map(scope::Scope::form));
 			println!("{report}");
 		}
@@ -985,7 +989,7 @@ async fn run() -> Result<()> {
 			println!("{}", serde_json::to_string_pretty(&a)?);
 		}
 		Command::RetryRejected { max_record_bytes } => {
-			retry_rejected(&c.root, &c.database_url, max_record_bytes, &guard).await?
+			retry_rejected(&c.root, c.database_url.as_deref(), max_record_bytes, &guard).await?;
 		}
 		Command::SizeSample {
 			input,
@@ -1030,7 +1034,7 @@ async fn run() -> Result<()> {
 			once,
 		} => {
 			ensure!(
-				(3600..=604800).contains(&interval_seconds),
+				(3600..=604_800).contains(&interval_seconds),
 				"interval must be 3600..604800 seconds"
 			);
 			let _guard = lock(&c.root, "maintain.lock")?;
@@ -1047,7 +1051,7 @@ async fn run() -> Result<()> {
 					tokio::pin!(cycle_shutdown);
 					maintain_snapshot(
 						&c.root,
-						&c.database_url,
+						c.database_url.as_deref(),
 						max_record_bytes,
 						&guard,
 						cycle_shutdown,
@@ -1097,7 +1101,7 @@ async fn run() -> Result<()> {
 				}
 				tokio::select! {
 					signal = &mut shutdown => { signal?; break; }
-					_ = tokio::time::sleep(Duration::from_secs(interval_seconds)) => {}
+					() = tokio::time::sleep(Duration::from_secs(interval_seconds)) => {}
 				}
 			}
 		}
@@ -1182,7 +1186,7 @@ async fn run() -> Result<()> {
 			let a: Artifact = load(&manifest)?;
 			println!("{}", download::adopt(&c.root, &a, &input)?.display());
 		}
-		Command::Migrate => edda_galaxy::migrate(&mut db(&c.database_url).await?).await?,
+		Command::Migrate => edda_galaxy::migrate(&mut db(c.database_url.as_deref()).await?).await?,
 		Command::Status {
 			spansh_coverage: true,
 		} => {
@@ -1205,7 +1209,7 @@ async fn run() -> Result<()> {
 			if c.database_url.is_some() {
 				println!(
 					"{}",
-					edda_galaxy::status(&mut db(&c.database_url).await?).await?
+					edda_galaxy::status(&mut db(c.database_url.as_deref()).await?).await?
 				);
 			}
 		}
@@ -1228,7 +1232,7 @@ async fn run() -> Result<()> {
 				json!({"physical_memory_bytes":memory,"linux_meminfo":fs::read_to_string("/proc/meminfo").ok(),"measured_at":chrono::Utc::now()})
 			);
 			if c.database_url.is_some() {
-				let mut connection = db(&c.database_url).await?;
+				let mut connection = db(c.database_url.as_deref()).await?;
 				let bytes: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
 					.fetch_one(&mut connection)
 					.await?;
@@ -1253,21 +1257,27 @@ async fn run() -> Result<()> {
 			max_record_bytes,
 		} => {
 			guarded_listen(
-				&c.database_url,
+				c.database_url.as_deref(),
 				&c.root,
 				&endpoint,
 				queue_bytes,
 				reserve_bytes,
 				max_record_bytes,
 			)
-			.await?
+			.await?;
 		}
 		Command::Worker { once, replay_from } => {
 			let (observer, publisher) =
 				write_timing::start(&c.root, c.database_url.as_deref(), "eddn");
 			let result = observe(
 				observer,
-				worker(&c.root, &c.database_url, once, replay_from, &guard),
+				worker(
+					&c.root,
+					c.database_url.as_deref(),
+					once,
+					replay_from,
+					&guard,
+				),
 			)
 			.await;
 			publisher.finish().await;
@@ -1291,7 +1301,7 @@ async fn run() -> Result<()> {
 		} => {
 			import(
 				&c.root,
-				&c.database_url,
+				c.database_url.as_deref(),
 				&load(&manifest)?,
 				max_record_bytes,
 				&guard,
@@ -1299,7 +1309,9 @@ async fn run() -> Result<()> {
 			)
 			.await?;
 		}
-		Command::ImportShards(args) => shard_queue::run(&c.database_url, &guard, args).await?,
+		Command::ImportShards(args) => {
+			shard_queue::run(c.database_url.as_deref(), &guard, args).await?;
+		}
 		Command::Reconcile {
 			manifests,
 			reserve_bytes,
@@ -1322,7 +1334,15 @@ async fn run() -> Result<()> {
 			let state = spansh_chain::State::load(&c.root, &scope.id())?;
 			if let Some(a) = spansh_chain::select(&list, &state.generations, false, false)? {
 				download::fetch(&c.root, a, reserve_bytes, false).await?;
-				import(&c.root, &c.database_url, a, max_record_bytes, &guard, false).await?;
+				import(
+					&c.root,
+					c.database_url.as_deref(),
+					a,
+					max_record_bytes,
+					&guard,
+					false,
+				)
+				.await?;
 			} else {
 				println!("no newer snapshot");
 			}
@@ -1383,7 +1403,7 @@ async fn run() -> Result<()> {
 				}
 				import_with_shutdown(
 					&c.root,
-					&c.database_url,
+					c.database_url.as_deref(),
 					a,
 					max_record_bytes,
 					&guard,
@@ -1404,7 +1424,7 @@ async fn run() -> Result<()> {
 			limit,
 			older_than_seconds,
 		} => {
-			ensure!((1..=100000).contains(&limit), "limit must be 1..100000");
+			ensure!((1..=100_000).contains(&limit), "limit must be 1..100000");
 			let _guard = lock(&c.root, "worker.lock")?;
 			let ack = storage::ack(&c.root)?;
 			let count = storage::Reader::open(&c.root)?.cleanup(
@@ -1421,11 +1441,11 @@ async fn run() -> Result<()> {
 			limit,
 			apply,
 		} => {
-			ensure!((1..=100000).contains(&limit), "limit must be 1..100000");
+			ensure!((1..=100_000).contains(&limit), "limit must be 1..100000");
 			println!(
 				"{}",
 				edda_galaxy::purge_superseded(
-					&mut db(&c.database_url).await?,
+					&mut db(c.database_url.as_deref()).await?,
 					&before,
 					limit,
 					!apply
@@ -1435,7 +1455,7 @@ async fn run() -> Result<()> {
 		}
 		Command::CompactBaseline { limit, apply } => {
 			guard.check(&StorageLimit::load(&c.root)?)?;
-			let mut connection = db(&c.database_url).await?;
+			let mut connection = db(c.database_url.as_deref()).await?;
 			budget::Monitor::load(&c.root)?
 				.check(&mut connection)
 				.await?;
@@ -1487,7 +1507,7 @@ fn retain_rejected(root: &Path, data: &[u8], error: &str, reserve: u64) -> Resul
 }
 async fn retry_rejected(
 	root: &Path,
-	url: &Option<String>,
+	url: Option<&str>,
 	max: usize,
 	guard: &ResourceGuard,
 ) -> Result<()> {
@@ -1625,7 +1645,7 @@ enum MaintenanceSnapshot {
 
 async fn maintain_snapshot(
 	root: &Path,
-	url: &Option<String>,
+	url: Option<&str>,
 	bound: usize,
 	guard: &ResourceGuard,
 	mut shutdown: impl Future<Output = std::io::Result<()>> + Unpin,
@@ -1844,7 +1864,7 @@ fn import_interrupted(err: &anyhow::Error) -> bool {
 		|| err
 			.downcast_ref::<std::io::Error>()
 			.and_then(std::io::Error::get_ref)
-			.is_some_and(|inner| inner.is::<ImportInterrupted>())
+			.is_some_and(<dyn std::error::Error + Send + Sync>::is::<ImportInterrupted>)
 }
 
 fn is_clean_import_stop(err: &anyhow::Error) -> bool {
@@ -1965,7 +1985,7 @@ mod guard_tests {
 		let limit = StorageLimit::load(root.path())?;
 		assert!(limit.admits(u64::MAX));
 		guard.check(&limit)?;
-		let report = budget::report(root.path(), &None).await?;
+		let report = budget::report(root.path(), None).await?;
 		assert_eq!(report["admitted"], true);
 		assert_eq!(report["budget_mode"], "disk-floor-only");
 		assert!(report["hard_budget_bytes"].is_null());
@@ -1979,7 +1999,7 @@ mod guard_tests {
 			None,
 			limit,
 		)?;
-		let error = budget::report(root.path(), &None).await.unwrap_err();
+		let error = budget::report(root.path(), None).await.unwrap_err();
 		assert!(format!("{error:#}").contains("below reserve"));
 		Ok(())
 	}
@@ -1993,6 +2013,10 @@ mod postgres_tests {
 	#[cfg(unix)]
 	#[tokio::test]
 	#[ignore = "explicit owned PostgreSQL fixture proof"]
+	#[expect(
+		clippy::too_many_lines,
+		reason = "one fixture proves signal handling and checkpoint publication in order"
+	)]
 	async fn maintenance_sigterm_checkpoint() -> Result<()> {
 		const FIXTURE_CHILD: &str = "EDDA_MAINTENANCE_SIGNAL_FIXTURE_CHILD";
 		const WAIT: Duration = Duration::from_secs(90);
@@ -2053,7 +2077,7 @@ mod postgres_tests {
 			"expected an isolated PostgreSQL fixture"
 		);
 		let url = Some(fixture_url);
-		let mut db = db(&url).await?;
+		let mut db = db(url.as_deref()).await?;
 		let data_dir: String = sqlx::query_scalar("SHOW data_directory")
 			.fetch_one(&mut db)
 			.await?;
@@ -2124,7 +2148,7 @@ mod postgres_tests {
 		tokio::pin!(shutdown);
 		let cycle = maintain_snapshot(
 			root,
-			&url,
+			url.as_deref(),
 			16 * 1024 * 1024,
 			&guard,
 			shutdown,
@@ -2155,8 +2179,10 @@ mod postgres_tests {
 				.await?;
 			Ok::<_, anyhow::Error>(())
 		};
-		let (result, sent) =
-			tokio::time::timeout(WAIT, async { tokio::join!(cycle, interrupt) }).await?;
+		let (result, sent) = Box::pin(tokio::time::timeout(WAIT, async {
+			tokio::join!(cycle, interrupt)
+		}))
+		.await?;
 		sent?;
 		let error = result.expect_err("SIGTERM must interrupt the maintenance import");
 		ensure!(import_interrupted(&error), "{error:#}");
@@ -2169,14 +2195,18 @@ mod postgres_tests {
 			.join(format!("{}-{}.json", artifact.id(), scope.id()));
 		let progress: Progress = load(&path)?;
 		assert!((321..512).contains(&committed));
-		assert_eq!(progress.ordinal, committed as u64);
+		assert_eq!(progress.ordinal, u64::try_from(committed)?);
 		assert!(!progress.complete);
 		Ok(())
 	}
 
-	/// Owns its disposable database lifecycle; never reads DATABASE_URL.
+	/// Owns its disposable database lifecycle; never reads `DATABASE_URL`.
 	#[tokio::test(flavor = "multi_thread")]
 	#[ignore = "explicit owned PostgreSQL fixture proof"]
+	#[expect(
+		clippy::too_many_lines,
+		reason = "one owned database links the import, replay, capture, storage and budget proofs"
+	)]
 	async fn isolated_worker_and_chunk_import_replay() -> Result<()> {
 		let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 		let database = pg.create_database().await?;
@@ -2192,7 +2222,7 @@ mod postgres_tests {
 			.append_pair("port", &options.get_port().to_string())
 			.append_pair("user", options.get_username());
 		let url = Some(socket_url.to_string());
-		let mut conn = db(&url).await?;
+		let mut conn = db(url.as_deref()).await?;
 		let exists: bool = sqlx::query_scalar(
 			"SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='edda_galaxy')",
 		)
@@ -2230,7 +2260,7 @@ mod postgres_tests {
 			coverage_end: chrono::Utc::now(),
 		};
 		let mut anchor = a.clone();
-		anchor.bytes = 118495356573;
+		anchor.bytes = 118_495_356_573;
 		budget::configure(
 			root,
 			&anchor,
@@ -2246,7 +2276,7 @@ mod postgres_tests {
 			reserve: 0,
 			reporting: reporting::Config::default(),
 		};
-		import(root, &url, &a, 16777216, &guard, false).await?;
+		import(root, url.as_deref(), &a, 16_777_216, &guard, false).await?;
 		let checkpoint = root.join("imports").join(format!(
 			"{}-{}.json",
 			a.id(),
@@ -2277,7 +2307,7 @@ mod postgres_tests {
 		assert!(chunks < 100);
 		// Simulate lost local checkpoint after database commits: all batches replay.
 		fs::remove_file(&checkpoint)?;
-		import(root, &url, &a, 16777216, &guard, false).await?;
+		import(root, url.as_deref(), &a, 16_777_216, &guard, false).await?;
 		let after: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_chunk")
 			.fetch_one(&mut conn)
 			.await?;
@@ -2307,7 +2337,7 @@ mod postgres_tests {
 		.execute(&mut conn)
 		.await?;
 
-		worker(root, &url, true, None, &guard).await?;
+		worker(root, url.as_deref(), true, None, &guard).await?;
 		let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM public.eddn_retry")
 			.fetch_one(&mut conn)
 			.await?;
@@ -2320,8 +2350,8 @@ mod postgres_tests {
 				..
 			}
 		));
-		worker(root, &url, true, Some(1), &guard).await?;
-		let r = budget::report(root, &url).await?;
+		worker(root, url.as_deref(), true, Some(1), &guard).await?;
+		let r = budget::report(root, url.as_deref()).await?;
 		let actual: i64 = sqlx::query_scalar("SELECT COALESCE(sum(pg_total_relation_size(c.oid)),0)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relkind IN ('r','m')").fetch_one(&mut conn).await?;
 		assert_eq!(r["schema_total_bytes"], actual);
 		assert_eq!(
@@ -2332,7 +2362,7 @@ mod postgres_tests {
 			r["accounted_total_bytes"].as_u64().unwrap(),
 			r["filesystem_allocated_bytes"].as_u64().unwrap()
 				+ r["source_remaining_reserved_bytes"].as_u64().unwrap()
-				+ actual as u64
+				+ u64::try_from(actual).expect("bounded fixture value")
 		);
 		let before = storage::ack(root)?;
 
@@ -2345,14 +2375,22 @@ mod postgres_tests {
 			StorageLimit::default(),
 		)?;
 		assert!(budget::Monitor::load(root)?.check(&mut conn).await.is_err());
-		assert!(budget::background_check(root, &url).await.is_err());
 		assert!(
-			guarded_listen(&url, root, "tcp://127.0.0.1:1", 10000, 0, 1000)
+			budget::background_check(root, url.as_deref())
+				.await
+				.is_err()
+		);
+		assert!(
+			guarded_listen(url.as_deref(), root, "tcp://127.0.0.1:1", 10_000, 0, 1000)
 				.await
 				.is_err()
 		);
 		assert!(lock(root, "capture.lock").is_ok());
-		assert!(worker(root, &url, true, None, &guard).await.is_err());
+		assert!(
+			worker(root, url.as_deref(), true, None, &guard)
+				.await
+				.is_err()
+		);
 		assert_eq!(storage::ack(root)?, before);
 		// Exercise the periodic controller after admission, with an idle owned reader.
 		budget::configure(
@@ -2377,7 +2415,7 @@ mod postgres_tests {
 		};
 		let refused = tokio::time::timeout(
 			Duration::from_secs(5),
-			budgeted_capture(root, &url, Duration::from_millis(10), reader),
+			budgeted_capture(root, url.as_deref(), Duration::from_millis(10), reader),
 		)
 		.await?;
 		assert!(refused.is_err());
@@ -2404,26 +2442,27 @@ mod postgres_tests {
 			Ok(())
 		});
 		for _ in 0..8 {
-			worker(root, &url, true, None, &guard).await?;
+			worker(root, url.as_deref(), true, None, &guard).await?;
 			if publisher.is_finished() {
 				break;
 			}
 			tokio::task::yield_now().await;
 		}
 		publisher.await??;
-		worker(root, &url, true, None, &guard).await?;
+		worker(root, url.as_deref(), true, None, &guard).await?;
 		assert_eq!(storage::ack(root)?, 752);
 		// A finalized dedicated-schema archive must accept SystemName (not
 		// StarSystem), preserve an outside prefix, and checkpoint only after EOF.
 		let valid = json!({"$schemaRef":"https://eddn.edcd.io/schemas/fssallbodiesfound/1","header":{"gameversion":"4.0"},"message":{"event":"FSSAllBodiesFound","timestamp":"2026-10-30T12:00:00Z","SystemName":"Fixture 1","SystemAddress":1,"StarPos":[0,0,0],"Count":42}});
 		let mut outside = valid.clone();
-		outside["message"]["StarPos"] = json!([10000, 0, 0]);
-		let mut encoded = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
+		outside["message"]["StarPos"] = json!([10_000, 0, 0]);
+		let mut archive_encoder =
+			bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
 		for v in [&outside, &valid] {
-			serde_json::to_writer(&mut encoded, v)?;
-			encoded.write_all(b"\n")?;
+			serde_json::to_writer(&mut archive_encoder, v)?;
+			archive_encoder.write_all(b"\n")?;
 		}
-		let compressed = encoded.finish()?;
+		let compressed = archive_encoder.finish()?;
 		let archive_source = root.join("dedicated-fixture.jsonl.bz2");
 		fs::write(&archive_source, &compressed)?;
 		let archive = Artifact {
@@ -2440,7 +2479,7 @@ mod postgres_tests {
 		sqlx::query("ALTER SEQUENCE public.eddn_retry RESTART")
 			.execute(&mut conn)
 			.await?;
-		import(root, &url, &archive, 16777216, &guard, false).await?;
+		import(root, url.as_deref(), &archive, 16_777_216, &guard, false).await?;
 		let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM public.eddn_retry")
 			.fetch_one(&mut conn)
 			.await?;

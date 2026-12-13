@@ -131,7 +131,7 @@ pub fn validate_secret_file(path: &std::path::Path) -> Result<()> {
 	{
 		use std::os::unix::fs::{MetadataExt, PermissionsExt};
 		ensure!(
-			meta.permissions().mode() & 0o077 == 0 && meta.nlink() == 1,
+			meta.permissions().mode().trailing_zeros() >= 6 && meta.nlink() == 1,
 			"HTTP credentials require private, non-linked permissions"
 		);
 	}
@@ -191,6 +191,32 @@ impl Config {
 					.all(|c| c.is_ascii_alphanumeric() || b"_.:-".contains(&c)),
 			"invalid fixed HTTP principal"
 		);
+		let (hosts, origins) = Self::public_endpoints(options)?;
+		let path = options
+			.http_token_file
+			.as_ref()
+			.context("independent HTTP token file required")?;
+		validate_secret_file(path)?;
+		let mut secret = String::new();
+		File::open(path)?.take(4097).read_to_string(&mut secret)?;
+		ensure!(secret.len() <= 4096, "HTTP credential exceeds bound");
+		let secret = secret.trim();
+		ensure!(
+			(24..=4096).contains(&secret.len()) && secret.bytes().all(|c| (33..=126).contains(&c)),
+			"invalid HTTP credential"
+		);
+		let config = Self {
+			bind,
+			_principal: principal.into(),
+			credential: hash(secret),
+			hosts,
+			origins,
+			tls,
+		};
+		config.distinct_from(reader)?;
+		Ok(Some(config))
+	}
+	fn public_endpoints(options: &Options) -> Result<(Vec<String>, Vec<Origin>)> {
 		let public_url = options
 			.http_public_url
 			.as_deref()
@@ -243,30 +269,9 @@ impl Config {
 			);
 			origins.push(origin);
 		}
-		let path = options
-			.http_token_file
-			.as_ref()
-			.context("independent HTTP token file required")?;
-		validate_secret_file(path)?;
-		let mut secret = String::new();
-		File::open(path)?.take(4097).read_to_string(&mut secret)?;
-		ensure!(secret.len() <= 4096, "HTTP credential exceeds bound");
-		let secret = secret.trim();
-		ensure!(
-			(24..=4096).contains(&secret.len()) && secret.bytes().all(|c| (33..=126).contains(&c)),
-			"invalid HTTP credential"
-		);
-		let config = Self {
-			bind,
-			_principal: principal.into(),
-			credential: hash(secret),
-			hosts,
-			origins,
-			tls,
-		};
-		config.distinct_from(reader)?;
-		Ok(Some(config))
+		Ok((hosts, origins))
 	}
+
 	pub fn distinct_from(&self, secret: &str) -> Result<()> {
 		ensure!(
 			!equal(&self.credential, &hash(secret)),
@@ -274,7 +279,7 @@ impl Config {
 		);
 		Ok(())
 	}
-	pub fn upstream(&self, url: &reqwest::Url) -> Result<()> {
+	pub(crate) fn validate_upstream(url: &reqwest::Url) -> Result<()> {
 		ensure!(
 			url.scheme() == "https" || (url.scheme() == "http" && loopback(url)),
 			"HTTP MCP upstream plaintext is limited to loopback development"
@@ -420,9 +425,8 @@ async fn protect(State(state): State<Boundary>, mut request: Request, next: Next
 		.is_some_and(|v| v["method"] == "tools/call" && v["params"]["name"] == "wait_for_events");
 	let deadline = tokio::time::Instant::now() + Duration::from_secs(if wait { 25 } else { 11 });
 	request = Request::from_parts(parts, Body::from(bytes));
-	let mut response = match tokio::time::timeout_at(deadline, next.run(request)).await {
-		Ok(response) => response,
-		Err(_) => return rejection(StatusCode::GATEWAY_TIMEOUT),
+	let Ok(mut response) = tokio::time::timeout_at(deadline, next.run(request)).await else {
+		return rejection(StatusCode::GATEWAY_TIMEOUT);
 	};
 	response
 		.headers_mut()
@@ -658,6 +662,7 @@ mod tests {
 			Self(root)
 		}
 		fn token(&self) -> PathBuf {
+			use std::io::Write;
 			let path = self.0.join("http-token");
 			let mut options = std::fs::OpenOptions::new();
 			options.create_new(true).write(true);
@@ -666,7 +671,6 @@ mod tests {
 				use std::os::unix::fs::OpenOptionsExt;
 				options.mode(0o600);
 			}
-			use std::io::Write;
 			options
 				.open(&path)
 				.unwrap()
@@ -834,6 +838,10 @@ mod tests {
 	}
 
 	#[tokio::test]
+	#[expect(
+		clippy::too_many_lines,
+		reason = "the same bridge fixture checks valid pages and malformed upstream responses"
+	)]
 	async fn recent_events_tool_reads_bounded_pages_with_the_private_reader() -> Result<()> {
 		use axum::extract::Query;
 		use std::{collections::HashMap, sync::Mutex};
@@ -842,7 +850,7 @@ mod tests {
 		let next = u64::MAX - 1;
 		let mut page = json!({
 			"live_only_stream": true,
-			"ring": {"capacity_frames":256,"capacity_bytes":1048576,"retained":3,
+			"ring": {"capacity_frames":256,"capacity_bytes":1_048_576,"retained":3,
 				"oldest_sequence":next-1,"latest_sequence":u64::MAX},
 			"next_after": next,
 			"has_more": true,

@@ -19,8 +19,9 @@ async fn apply(
 		let row: Option<(i64,Option<i64>,bool,bool)> = sqlx::query_as("SELECT first_ordinal,first_selected_ordinal,index_committed,details_committed FROM edda_galaxy_v1.import_seen WHERE address_bits=$1")
 			.bind(address_bits(id)).fetch_optional(&mut *db).await?;
 		row.map(|(first, selected, index, details)| Seen {
-			first_ordinal: first as u64,
-			first_selected_ordinal: selected.map(|v| v as u64),
+			first_ordinal: u64::try_from(first).expect("bounded fixture value"),
+			first_selected_ordinal: selected
+				.map(|v| u64::try_from(v).expect("bounded fixture value")),
 			index_committed: index,
 			details_committed: details,
 		})
@@ -30,7 +31,7 @@ async fn apply(
 	let (next, state) = advance(counts, prior.as_ref(), outcome)?;
 	if let (Some(id), Some(state)) = (outcome.address, state) {
 		sqlx::query("INSERT INTO edda_galaxy_v1.import_seen VALUES($1,$2,$3,$4,$5) ON CONFLICT(address_bits) DO UPDATE SET first_selected_ordinal=EXCLUDED.first_selected_ordinal,index_committed=EXCLUDED.index_committed,details_committed=EXCLUDED.details_committed")
-			.bind(address_bits(id)).bind(state.first_ordinal as i64).bind(state.first_selected_ordinal.map(|v|v as i64)).bind(state.index_committed).bind(state.details_committed).execute(&mut *db).await?;
+			.bind(address_bits(id)).bind(i64::try_from(state.first_ordinal).expect("bounded fixture value")).bind(state.first_selected_ordinal.map(|v|i64::try_from(v).expect("bounded fixture value"))).bind(state.index_committed).bind(state.details_committed).execute(&mut *db).await?;
 	}
 	if logged {
 		if outcome.index_reason.is_some() || outcome.detail_reason.is_some() {
@@ -40,17 +41,17 @@ async fn apply(
 					.map_err(Into::into)
 			};
 			sqlx::query("INSERT INTO edda_galaxy_v1.import_deferred VALUES(decode(repeat('ab',32),'hex'),$1,$2,decode($3,'hex'),$4,$5)")
-				.bind(outcome.ordinal as i64).bind(outcome.address.map(|v|v.to_string())).bind(&outcome.raw_record_sha256).bind(reason(outcome.index_reason)?).bind(reason(outcome.detail_reason)?).execute(&mut *db).await?;
+				.bind(i64::try_from(outcome.ordinal).expect("bounded fixture value")).bind(outcome.address.map(|v|v.to_string())).bind(&outcome.raw_record_sha256).bind(reason(outcome.index_reason)?).bind(reason(outcome.detail_reason)?).execute(&mut *db).await?;
 		}
 		sqlx::query("UPDATE edda_galaxy_v1.import_run SET progress=$1,last_ordinal=$2 WHERE binding_hash=decode(repeat('ab',32),'hex')")
-			.bind(serde_json::to_value(&next)?).bind(next.scanned_records as i64).execute(db).await?;
+			.bind(serde_json::to_value(&next)?).bind(i64::try_from(next.scanned_records).expect("bounded fixture value")).execute(db).await?;
 	}
 	Ok(next)
 }
 
 async fn witness(db: &mut PgConnection, ordinal: u64) -> Result<Option<DeferredWitness>> {
 	type WitnessRow = (Option<String>, String, Option<String>, Option<String>);
-	let row:Option<WitnessRow>=sqlx::query_as("SELECT address,encode(raw_record_sha256,'hex'),index_reason,detail_reason FROM edda_galaxy_v1.import_deferred WHERE binding_hash=decode(repeat('ab',32),'hex') AND ordinal=$1").bind(ordinal as i64).fetch_optional(db).await?;
+	let row:Option<WitnessRow>=sqlx::query_as("SELECT address,encode(raw_record_sha256,'hex'),index_reason,detail_reason FROM edda_galaxy_v1.import_deferred WHERE binding_hash=decode(repeat('ab',32),'hex') AND ordinal=$1").bind(i64::try_from(ordinal).expect("bounded fixture value")).fetch_optional(db).await?;
 	row.map(|(address, raw, index, detail)| -> Result<DeferredWitness> {
 		Ok(DeferredWitness {
 			ordinal,
@@ -74,6 +75,10 @@ async fn logged_outcomes_rebuild_scratch_at_every_boundary() -> Result<()> {
 	Ok(())
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -157,7 +162,11 @@ async fn proof() -> Result<()> {
 			sqlx::query_scalar("SELECT count(*) FROM edda_galaxy_v1.import_deferred")
 				.fetch_one(&mut db)
 				.await?;
-		verify_rebuilt_accounting(&counts, &rebuilt, witness_count as u64)?;
+		verify_rebuilt_accounting(
+			&counts,
+			&rebuilt,
+			u64::try_from(witness_count).expect("bounded fixture value"),
+		)?;
 		let scratch: Vec<(i64, i64, Option<i64>, bool, bool)> =
 			sqlx::query_as("SELECT * FROM edda_galaxy_v1.import_seen ORDER BY address_bits")
 				.fetch_all(&mut db)
@@ -209,7 +218,14 @@ async fn proof() -> Result<()> {
 			sqlx::query_scalar("SELECT count(*) FROM edda_galaxy_v1.import_deferred")
 				.fetch_one(&mut *tx)
 				.await?;
-		assert!(verify_rebuilt_accounting(&expected, &rebuilt, witness_count as u64).is_err());
+		assert!(
+			verify_rebuilt_accounting(
+				&expected,
+				&rebuilt,
+				u64::try_from(witness_count).expect("bounded fixture value")
+			)
+			.is_err()
+		);
 		tx.rollback().await?;
 	}
 	// SQL independently excludes impossible stage and witness states.

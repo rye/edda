@@ -7,6 +7,10 @@ async fn dedicated_import_writer_grants_and_denials() -> Result<()> {
 	tokio::time::timeout(std::time::Duration::from_secs(120), proof()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -59,7 +63,7 @@ async fn proof() -> Result<()> {
 		free_bytes: Some(42_949_672_960),
 	};
 	let input = spansh_record(
-		&json!({"id64":1,"name":"Synthetic","coords":{"x":0,"y":0,"z":0},"date":now,"stations":[{"id":4374738435u64,"name":"Synthetic Port","updateTime":now,"market":{"updateTime":now,"commodities":[{"name":"Gold","supply":1}]}}]}),
+		&json!({"id64":1,"name":"Synthetic","coords":{"x":0,"y":0,"z":0},"date":now,"stations":[{"id":4_374_738_435_u64,"name":"Synthetic Port","updateTime":now,"market":{"updateTime":now,"commodities":[{"name":"Gold","supply":1}]}}]}),
 		World::Live,
 		None,
 	)?;

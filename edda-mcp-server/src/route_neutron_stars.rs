@@ -401,7 +401,7 @@ mod tests {
 				],
 				"coverage":{"processed_through":"9","received_through":"9","transport_gap":false,
 					"index_truncated":false,"indexed_body_keys":"1","unscoped_scan_events":"0"},
-				"limits":{"query_bodies":64,"indexed_body_keys":1000000}
+				"limits":{"query_bodies":64,"indexed_body_keys":1_000_000}
 			}),
 		)
 		.unwrap();
@@ -483,7 +483,7 @@ mod tests {
 				],
 				"coverage":{"processed_through":"9","received_through":"9","transport_gap":false,
 					"index_truncated":false,"indexed_body_keys":"1","unscoped_scan_events":"0"},
-				"limits":{"query_bodies":64,"indexed_body_keys":1000000}
+				"limits":{"query_bodies":64,"indexed_body_keys":1_000_000}
 			}),
 		);
 		let result = compose(

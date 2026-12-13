@@ -12,11 +12,11 @@ fn profile() -> Result<CommanderProfile> {
 		collector_id: CollectorId::new("fixture")?,
 		stream_id: "fixture-stream".into(),
 		max_history_records: 100,
-		max_raw_bytes: 1048576,
-		max_archive_bytes: 2097152,
+		max_raw_bytes: 1_048_576,
+		max_archive_bytes: 2_097_152,
 		max_artifacts: 100,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 512,
 			max_material_name_bytes: 128,
 			max_exploration_systems: 128,
@@ -54,6 +54,10 @@ fn artifact(record: &StoredRecord) -> Result<ArtifactDescriptor> {
 }
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL bounded commander metadata/contiguous receipt proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof observes metadata and the receipt prefix across successive repository writes"
+)]
 async fn metadata_is_private_bounded_immutable_and_never_a_raw_content_copy() -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
 	let database = cluster.create_database().await?;

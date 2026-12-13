@@ -1,6 +1,10 @@
 use super::*;
 #[tokio::test]
 #[ignore = "explicit owned API parser2 rebuild/restart preserves raw and corrects category/source-time evidence"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn corrected_parser_rebuild_is_visible_through_actual_scoped_http_reads() -> Result<()> {
 	let mut f = Fixture::new().await?;
 	f.start().await?;
@@ -16,11 +20,11 @@ async fn corrected_parser_rebuild_is_visible_through_actual_scoped_http_reads() 
 		record(3, json!({"event":"Materials","Raw":false})),
 		record(
 			4,
-			json!({"event":"Scan","timestamp":"2000-01-01T00:00:00Z\u{0}","SystemAddress":u64::MAX,"BodyID":9007199254740993u64,"Landable":false}),
+			json!({"event":"Scan","timestamp":"2000-01-01T00:00:00Z\u{0}","SystemAddress":u64::MAX,"BodyID":9_007_199_254_740_993_u64,"Landable":false}),
 		),
 		record(
 			5,
-			json!({"event":"ApproachBody","timestamp":"x".repeat(129),"SystemAddress":u64::MAX,"BodyID":9007199254740993u64}),
+			json!({"event":"ApproachBody","timestamp":"x".repeat(129),"SystemAddress":u64::MAX,"BodyID":9_007_199_254_740_993_u64}),
 		),
 	]);
 	f.post(&input).await?;
@@ -43,7 +47,7 @@ async fn corrected_parser_rebuild_is_visible_through_actual_scoped_http_reads() 
 	let limits = RebindLimits {
 		max_files: 100,
 		max_records: 100,
-		max_archive_bytes: 2097152,
+		max_archive_bytes: 2_097_152,
 		max_seconds: 60,
 	};
 	edda_runtime::commander_setup_generation_lifecycle(&mut f.admin, &f.raw, &limits).await?;
@@ -131,6 +135,10 @@ async fn corrected_parser_rebuild_is_visible_through_actual_scoped_http_reads() 
 
 #[tokio::test]
 #[ignore = "owned SQL/API parser3 material costs/rewards, unchanged raw, restart and duplicate delivery"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn expanded_parser_material_counts_survive_http_upgrade_and_restart() -> Result<()> {
 	let mut f = Fixture::new().await?;
 	f.source_max_age_seconds = Some(60);
@@ -167,7 +175,7 @@ async fn expanded_parser_material_counts_survive_http_upgrade_and_restart() -> R
 	let limits = RebindLimits {
 		max_files: 100,
 		max_records: 100,
-		max_archive_bytes: 2097152,
+		max_archive_bytes: 2_097_152,
 		max_seconds: 60,
 	};
 	edda_runtime::commander_setup_generation_lifecycle(&mut f.admin, &f.raw, &limits).await?;

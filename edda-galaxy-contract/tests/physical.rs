@@ -12,6 +12,10 @@ async fn candidate_contract_storage() -> Result<()> {
 	Ok(())
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn measure() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -49,8 +53,9 @@ async fn measure() -> Result<()> {
 		// Deliberately compressible shape; this is NOT a representative dump sample.
 		let payload = json!({"commodities":(0..366).map(|i| json!({"symbol":format!("synthetic_{i}"),"stock":if i % 7 == 0 {0} else {n*100+i},"buy_price":1000+i,"sell_price":900+i})).collect::<Vec<_>>()});
 		source_bytes += serde_json::to_vec(&payload)?.len();
-		let address = (u64::MAX - n as u64).to_string();
-		let market = (4374738435u64 + n as u64).to_string();
+		let address = (u64::MAX - u64::try_from(n).expect("bounded fixture value")).to_string();
+		let market =
+			(4_374_738_435_u64 + u64::try_from(n).expect("bounded fixture value")).to_string();
 		let digest = format!("{n:064x}");
 		let scope = if n % 2 == 0 {
 			"public"
@@ -61,9 +66,9 @@ async fn measure() -> Result<()> {
 		sqlx::query("INSERT INTO contract_measurement.directory VALUES('live',$1,$2,$3,$4,$5)")
 			.bind(&address)
 			.bind(format!("Synthetic {n}"))
-			.bind(n as f64)
-			.bind(2. * n as f64)
-			.bind(-3. * n as f64)
+			.bind(f64::from(i32::try_from(n).expect("bounded fixture value")))
+			.bind(2. * f64::from(i32::try_from(n).expect("bounded fixture value")))
+			.bind(-3. * f64::from(i32::try_from(n).expect("bounded fixture value")))
 			.execute(&mut *tx)
 			.await?;
 		sqlx::query("INSERT INTO contract_measurement.market_identity VALUES($1,'live',$2)")

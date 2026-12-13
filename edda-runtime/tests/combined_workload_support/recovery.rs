@@ -128,12 +128,16 @@ enum Fault {
 	Crash,
 	TempFile,
 }
-const FIRST_GATE: i64 = 7819400001234;
-const RETRY_GATE: i64 = 7819400001235;
+const FIRST_GATE: i64 = 7_819_400_001_234;
+const RETRY_GATE: i64 = 7_819_400_001_235;
 async fn checkpoint_waiting(db: &mut PgConnection, fault: Fault) -> Result<bool> {
 	Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity a WHERE datname=current_database() AND application_name='edda-import-work' AND state='active' AND query LIKE 'UPDATE edda_ingestion.attempt SET state=%' AND (($1 AND wait_event='PgSleep') OR (NOT $1 AND EXISTS(SELECT 1 FROM pg_catalog.pg_locks l WHERE l.pid=a.pid AND l.locktype='advisory' AND NOT l.granted))))")
         .bind(fault == Fault::Crash).fetch_one(db).await?)
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn run(fault: Fault) -> Result<()> {
 	let bins = binaries().await?;
 	let mut cluster = IsolatedPostgres::start().await?;
@@ -172,7 +176,7 @@ async fn run(fault: Fault) -> Result<()> {
 	let config = prepare_sql(&mut admin, root, &cluster, &database).await?;
 	let mut reader =
 		PgConnection::connect_with(&database.options().username(&reader_login)).await?;
-	let mut children = Children::new(root.to_path_buf());
+	let mut children = Children::new(root.clone());
 	let base = children.start_api(&bins.api, Some(&config)).await?;
 	let http = reqwest::Client::builder()
 		.timeout(Duration::from_secs(2))
@@ -252,11 +256,11 @@ async fn run(fault: Fault) -> Result<()> {
         }).await??;
 		let log_file = std::fs::File::open(cluster.root().join("postgres.log"))?;
 		ensure!(
-			log_file.metadata()?.len() <= 1048576,
+			log_file.metadata()?.len() <= 1_048_576,
 			"owned PostgreSQL log exceeds proof bound"
 		);
 		let mut log = String::new();
-		log_file.take(1048577).read_to_string(&mut log)?;
+		log_file.take(1_048_577).read_to_string(&mut log)?;
 		let marker = log.lines().any(|line| {
 			line.contains("LOG:") && line.contains("combined_native_temp_limit_failure")
 		});
@@ -268,7 +272,7 @@ async fn run(fault: Fault) -> Result<()> {
 				&& line.contains("temp_file_limit")
 		});
 		ensure!(
-			log.len() <= 1048576 && marker && native_limit,
+			log.len() <= 1_048_576 && marker && native_limit,
 			"native temp evidence absent: bytes={}, marker={}, native_limit={}, timeout={}, permission={}",
 			log.len(),
 			marker,
@@ -476,7 +480,7 @@ async fn run(fault: Fault) -> Result<()> {
 			continue;
 		}
 		let log = fs::read(root.join(format!("{label}.log")))?;
-		ensure!(log.len() <= 1048576);
+		ensure!(log.len() <= 1_048_576);
 		for secret in [COLLECTOR, READER, INTEREST] {
 			ensure!(
 				!log.windows(secret.len())
@@ -487,7 +491,7 @@ async fn run(fault: Fault) -> Result<()> {
 	drop(reader);
 	drop(admin);
 	cluster.stop().await?;
-	let root_path = root.to_path_buf();
+	let root_path = root.clone();
 	let cluster_path = cluster.root().to_path_buf();
 	drop(children);
 	drop(source);

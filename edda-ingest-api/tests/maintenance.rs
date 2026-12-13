@@ -57,8 +57,8 @@ fn secret_creation_is_independent_private_durable_and_never_overwrites_or_prints
 					&& std::fs::metadata(path.parent().unwrap())?
 						.permissions()
 						.mode()
-						& 0o077
-						== 0
+						.trailing_zeros()
+						>= 6
 			);
 		}
 		let denied = Command::new(env!("CARGO_BIN_EXE_edda-admin"))

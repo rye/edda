@@ -35,8 +35,8 @@ fn request(addresses: &[u64]) -> Request {
 		required_observed_after: None,
 		retry_seconds: 3600,
 		max_attempts: 3,
-		max_bytes: 67108864,
-		max_bodies: 100000,
+		max_bytes: 67_108_864,
+		max_bodies: 100_000,
 	}
 }
 impl Boundary {
@@ -175,7 +175,7 @@ async fn source_registry_row_and_byte_caps_reject_new_identity_but_preserve_retr
 			.fetch_one(&mut boundary.admin)
 			.await?;
 	ensure!(
-		bytes == 4294967296,
+		bytes == 4_294_967_296,
 		"registry byte fixture did not reach exact capacity"
 	);
 	let error = edda_ingestion::register_prepared_source(&mut boundary.importer, &source)
@@ -224,6 +224,10 @@ async fn source_registry_row_and_byte_caps_reject_new_identity_but_preserve_retr
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL importer work row cap, lease concurrency, fencing and finalization proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn work_capacity_and_lease_transitions_remain_bounded_under_direct_sql() -> Result<()> {
 	let mut boundary = Boundary::new().await?;
 	let first = edda_ingestion::enqueue(&mut boundary.importer, &request(&[42])).await?;
@@ -341,7 +345,7 @@ async fn work_capacity_and_lease_transitions_remain_bounded_under_direct_sql() -
 		error
 			.context("runtime rekeyed actively leased source access")?
 			.as_database_error()
-			.and_then(|e| e.code())
+			.and_then(sqlx::error::DatabaseError::code)
 			.as_deref()
 			== Some("P0001"),
 		"source access rekey was not refused by its invariant"
@@ -410,7 +414,11 @@ async fn attempt_history_capacity_and_fabricated_checkpoints_are_closed() -> Res
 	tx.rollback().await?;
 	let error = error.context("runtime exceeded attempt history capacity")?;
 	ensure!(
-		error.as_database_error().and_then(|e| e.code()).as_deref() == Some("P0001"),
+		error
+			.as_database_error()
+			.and_then(sqlx::error::DatabaseError::code)
+			.as_deref()
+			== Some("P0001"),
 		"attempt cap was hidden by an unrelated SQL error: {error}"
 	);
 	ensure!(

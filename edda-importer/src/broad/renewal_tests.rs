@@ -29,7 +29,7 @@ async fn setup() -> Result<Fixture> {
 			&mut db,
 			&resource.policy.source_root.join("report"),
 			&resource.policy.staging_root.join("stage"),
-			1048576,
+			1_048_576,
 			2,
 			8,
 		)

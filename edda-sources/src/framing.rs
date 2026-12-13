@@ -26,6 +26,200 @@ struct Tracked<'a, R> {
 	offset: u64,
 }
 impl<R: Read> Tracked<'_, R> {
+	fn classify_record(
+		&self,
+		context: &ArtifactContext,
+		ordinal: u64,
+		record: &[u8],
+		quarantine: Option<QuarantineLimits>,
+		report: &mut StreamReport,
+	) -> Result<SourceRecord, SourceFailure> {
+		let value = crate::raw_json::parse(record).map_err(|error| {
+			self.failure(
+				context,
+				Some(ordinal),
+				error.code,
+				FailureStage::Record,
+				error.reason,
+			)
+			.record(record, error.scope)
+		});
+		let system = value.and_then(|value| {
+			crate::normalize_system(&value, "spansh", None).map_err(|_| {
+				self.failure(
+					context,
+					Some(ordinal),
+					SourceFailureCode::InvalidRecord,
+					FailureStage::Record,
+					FailureReason::InvalidValues,
+				)
+				.record(record, DigestScope::CompleteRecord)
+			})
+		});
+		Ok(match system {
+			Ok(system) => {
+				report.accepted += 1;
+				SourceRecord::Accepted(system)
+			}
+			Err(error) => {
+				let semantic = error.reason == FailureReason::InvalidValues
+					|| (error.reason == FailureReason::DuplicateObjectKey
+						&& serde_json::from_slice::<serde_json::Value>(record).is_ok());
+				let Some(limits) = quarantine.filter(|_| {
+					semantic
+						&& error.code == SourceFailureCode::InvalidRecord
+						&& error.record_digest_scope == Some(DigestScope::CompleteRecord)
+				}) else {
+					return Err(error);
+				};
+				let diagnostic_bytes =
+					serde_json::to_vec(&error).map_or(u64::MAX, |v| v.len() as u64 + 1);
+				if report.quarantined >= u64::from(limits.max_records)
+					|| diagnostic_bytes
+						> limits
+							.max_diagnostic_bytes
+							.saturating_sub(report.diagnostic_bytes)
+				{
+					return Err(self
+						.failure(
+							context,
+							Some(ordinal),
+							SourceFailureCode::OversizedRecord,
+							FailureStage::Record,
+							FailureReason::DiagnosticLimit,
+						)
+						.record(record, DigestScope::CompleteRecord));
+				}
+				report.quarantined += 1;
+				report.diagnostic_bytes += diagnostic_bytes;
+				SourceRecord::Quarantined(error)
+			}
+		})
+	}
+
+	fn begin_array(
+		&mut self,
+		context: &ArtifactContext,
+		max_record_bytes: usize,
+		quarantine: Option<QuarantineLimits>,
+	) -> Result<(), SourceFailure> {
+		if !(1..=MAX_RECORD_BYTES).contains(&max_record_bytes)
+			|| quarantine.is_some_and(|limits| {
+				!(1..=1024).contains(&limits.max_records)
+					|| !(1..=1_048_576).contains(&limits.max_diagnostic_bytes)
+			}) {
+			return Err(self.failure(
+				context,
+				None,
+				SourceFailureCode::UnsupportedSchema,
+				FailureStage::Configuration,
+				FailureReason::InvalidLimits,
+			));
+		}
+		match self.nonspace(context, None)? {
+			Some(b'[') => {}
+			None => {
+				return Err(self.failure(
+					context,
+					None,
+					SourceFailureCode::TruncatedStream,
+					FailureStage::Framing,
+					FailureReason::UnexpectedEof,
+				));
+			}
+			_ => {
+				return Err(self.failure(
+					context,
+					None,
+					SourceFailureCode::UnsupportedSchema,
+					FailureStage::Framing,
+					FailureReason::UnsupportedFraming,
+				));
+			}
+		}
+		Ok(())
+	}
+
+	fn record_bytes(
+		&mut self,
+		context: &ArtifactContext,
+		ordinal: u64,
+		max_record_bytes: usize,
+	) -> Result<Vec<u8>, SourceFailure> {
+		let mut record = vec![b'{'];
+		let mut closers = vec![b'}'];
+		let mut quoted = false;
+		let mut escaped = false;
+		while !closers.is_empty() {
+			let next = self
+				.byte(context, Some(ordinal))
+				.map_err(|e| e.record(&record, DigestScope::ConsumedRecordPrefix))?;
+			let Some(b) = next else {
+				return Err(self
+					.failure(
+						context,
+						Some(ordinal),
+						SourceFailureCode::TruncatedStream,
+						FailureStage::Record,
+						FailureReason::UnexpectedEof,
+					)
+					.record(&record, DigestScope::ConsumedRecordPrefix));
+			};
+			if record.len() >= max_record_bytes {
+				return Err(self
+					.failure(
+						context,
+						Some(ordinal),
+						SourceFailureCode::OversizedRecord,
+						FailureStage::Record,
+						FailureReason::RecordLimit,
+					)
+					.record(&record, DigestScope::ConsumedRecordPrefix));
+			}
+			record.push(b);
+			if quoted {
+				if escaped {
+					escaped = false;
+				} else if b == b'\\' {
+					escaped = true;
+				} else if b == b'"' {
+					quoted = false;
+				}
+			} else {
+				match b {
+					b'"' => quoted = true,
+					b'{' | b'[' => {
+						closers.push(if b == b'{' { b'}' } else { b']' });
+						if closers.len() > 128 {
+							return Err(self
+								.failure(
+									context,
+									Some(ordinal),
+									SourceFailureCode::InvalidRecord,
+									FailureStage::Record,
+									FailureReason::ExcessiveNesting,
+								)
+								.record(&record, DigestScope::ConsumedRecordPrefix));
+						}
+					}
+					b'}' | b']' if closers.pop() != Some(b) => {
+						return Err(self
+							.failure(
+								context,
+								Some(ordinal),
+								SourceFailureCode::InvalidRecord,
+								FailureStage::Record,
+								FailureReason::MismatchedDelimiter,
+							)
+							.record(&record, DigestScope::ConsumedRecordPrefix));
+					}
+					_ => {}
+				}
+			}
+		}
+		Ok(record)
+	}
+
 	fn byte(
 		&mut self,
 		context: &ArtifactContext,
@@ -39,7 +233,7 @@ impl<R: Read> Tracked<'_, R> {
 					self.offset = self.offset.saturating_add(1);
 					return Ok(Some(one[0]));
 				}
-				Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+				Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
 				Err(e) => {
 					return Err(self
 						.failure(
@@ -96,6 +290,11 @@ impl<R: Read> Tracked<'_, R> {
 
 /// One bounded object at a time, with explicit callback backpressure. A consumer
 /// failure is never mislabeled as corrupt source data and no suffix is consumed.
+///
+/// # Errors
+///
+/// Returns an error if the stream cannot be read within its bounds, a record is rejected by
+/// the selected policy, or a callback fails.
 pub fn stream_spansh_checked<E>(
 	input: &mut impl Read,
 	max_record_bytes: usize,
@@ -118,6 +317,11 @@ pub fn stream_spansh_checked<E>(
 /// Framing, JSON syntax, byte/depth/key bounds and decoder faults remain fatal.
 /// The consumer owns durable disposition storage and publication; its errors
 /// retain their original type and never become source faults.
+///
+/// # Errors
+///
+/// Returns an error if the stream cannot be read within its bounds, a record is rejected by
+/// the selected policy, or a callback fails.
 pub fn stream_spansh_quarantined<E>(
 	input: &mut impl Read,
 	max_record_bytes: usize,
@@ -135,46 +339,7 @@ fn stream<E>(
 	mut accept: impl FnMut(SourceRecord) -> Result<(), E>,
 ) -> Result<StreamReport, StreamFailure<E>> {
 	let mut read = Tracked { input, offset: 0 };
-	if !(1..=MAX_RECORD_BYTES).contains(&max_record_bytes)
-		|| quarantine.is_some_and(|limits| {
-			!(1..=1024).contains(&limits.max_records)
-				|| !(1..=1048576).contains(&limits.max_diagnostic_bytes)
-		}) {
-		return Err(read
-			.failure(
-				context,
-				None,
-				SourceFailureCode::UnsupportedSchema,
-				FailureStage::Configuration,
-				FailureReason::InvalidLimits,
-			)
-			.into());
-	}
-	match read.nonspace(context, None)? {
-		Some(b'[') => {}
-		None => {
-			return Err(read
-				.failure(
-					context,
-					None,
-					SourceFailureCode::TruncatedStream,
-					FailureStage::Framing,
-					FailureReason::UnexpectedEof,
-				)
-				.into());
-		}
-		_ => {
-			return Err(read
-				.failure(
-					context,
-					None,
-					SourceFailureCode::UnsupportedSchema,
-					FailureStage::Framing,
-					FailureReason::UnsupportedFraming,
-				)
-				.into());
-		}
-	}
+	read.begin_array(context, max_record_bytes, quarantine)?;
 	let mut count = 0u64;
 	let mut report = StreamReport::default();
 	let mut next = read.nonspace(context, Some(1))?;
@@ -200,143 +365,8 @@ fn stream<E>(
 					)
 					.into());
 			}
-			let mut record = vec![b'{'];
-			let mut closers = vec![b'}'];
-			let mut quoted = false;
-			let mut escaped = false;
-			while !closers.is_empty() {
-				let next = read
-					.byte(context, Some(ordinal))
-					.map_err(|e| e.record(&record, DigestScope::ConsumedRecordPrefix))?;
-				let Some(b) = next else {
-					return Err(read
-						.failure(
-							context,
-							Some(ordinal),
-							SourceFailureCode::TruncatedStream,
-							FailureStage::Record,
-							FailureReason::UnexpectedEof,
-						)
-						.record(&record, DigestScope::ConsumedRecordPrefix)
-						.into());
-				};
-				if record.len() >= max_record_bytes {
-					return Err(read
-						.failure(
-							context,
-							Some(ordinal),
-							SourceFailureCode::OversizedRecord,
-							FailureStage::Record,
-							FailureReason::RecordLimit,
-						)
-						.record(&record, DigestScope::ConsumedRecordPrefix)
-						.into());
-				}
-				record.push(b);
-				if quoted {
-					if escaped {
-						escaped = false;
-					} else if b == b'\\' {
-						escaped = true;
-					} else if b == b'"' {
-						quoted = false;
-					}
-				} else {
-					match b {
-						b'"' => quoted = true,
-						b'{' | b'[' => {
-							closers.push(if b == b'{' { b'}' } else { b']' });
-							if closers.len() > 128 {
-								return Err(read
-									.failure(
-										context,
-										Some(ordinal),
-										SourceFailureCode::InvalidRecord,
-										FailureStage::Record,
-										FailureReason::ExcessiveNesting,
-									)
-									.record(&record, DigestScope::ConsumedRecordPrefix)
-									.into());
-							}
-						}
-						b'}' | b']' if closers.pop() != Some(b) => {
-							return Err(read
-								.failure(
-									context,
-									Some(ordinal),
-									SourceFailureCode::InvalidRecord,
-									FailureStage::Record,
-									FailureReason::MismatchedDelimiter,
-								)
-								.record(&record, DigestScope::ConsumedRecordPrefix)
-								.into());
-						}
-						_ => {}
-					}
-				}
-			}
-			let value = crate::raw_json::parse(&record).map_err(|error| {
-				read.failure(
-					context,
-					Some(ordinal),
-					error.code,
-					FailureStage::Record,
-					error.reason,
-				)
-				.record(&record, error.scope)
-			});
-			let system = value.and_then(|value| {
-				crate::normalize_system(&value, "spansh", None).map_err(|_| {
-					read.failure(
-						context,
-						Some(ordinal),
-						SourceFailureCode::InvalidRecord,
-						FailureStage::Record,
-						FailureReason::InvalidValues,
-					)
-					.record(&record, DigestScope::CompleteRecord)
-				})
-			});
-			let event = match system {
-				Ok(system) => {
-					report.accepted += 1;
-					SourceRecord::Accepted(system)
-				}
-				Err(error) => {
-					let semantic = error.reason == FailureReason::InvalidValues
-						|| (error.reason == FailureReason::DuplicateObjectKey
-							&& serde_json::from_slice::<serde_json::Value>(&record).is_ok());
-					let Some(limits) = quarantine.filter(|_| {
-						semantic
-							&& error.code == SourceFailureCode::InvalidRecord
-							&& error.record_digest_scope == Some(DigestScope::CompleteRecord)
-					}) else {
-						return Err(error.into());
-					};
-					let diagnostic_bytes =
-						serde_json::to_vec(&error).map_or(u64::MAX, |v| v.len() as u64 + 1);
-					if report.quarantined >= u64::from(limits.max_records)
-						|| diagnostic_bytes
-							> limits
-								.max_diagnostic_bytes
-								.saturating_sub(report.diagnostic_bytes)
-					{
-						return Err(read
-							.failure(
-								context,
-								Some(ordinal),
-								SourceFailureCode::OversizedRecord,
-								FailureStage::Record,
-								FailureReason::DiagnosticLimit,
-							)
-							.record(&record, DigestScope::CompleteRecord)
-							.into());
-					}
-					report.quarantined += 1;
-					report.diagnostic_bytes += diagnostic_bytes;
-					SourceRecord::Quarantined(error)
-				}
-			};
+			let record = read.record_bytes(context, ordinal, max_record_bytes)?;
+			let event = read.classify_record(context, ordinal, &record, quarantine, &mut report)?;
 			if let Err(error) = accept(event) {
 				return Err(StreamFailure::Consumer {
 					record_ordinal: ordinal,

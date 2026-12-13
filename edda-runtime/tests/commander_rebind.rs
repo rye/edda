@@ -29,7 +29,7 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 	file.sync_all()?;
 	Ok(())
 }
-fn record(sequence: u64, value: Value) -> StoredRecord {
+fn record(sequence: u64, value: &Value) -> StoredRecord {
 	let file_id = "owned\0fixture".to_owned();
 	let byte_offset = sequence * 4096;
 	let raw_line = format!("{value}\n");
@@ -48,7 +48,7 @@ fn limits() -> RebindLimits {
 	RebindLimits {
 		max_files: 64,
 		max_records: 100,
-		max_archive_bytes: 1048576,
+		max_archive_bytes: 1_048_576,
 		max_seconds: 60,
 	}
 }
@@ -96,6 +96,10 @@ async fn physical_rebind_crash_worker() -> Result<()> {
 }
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL seven-owned-process crash windows and immutable checkpoint epoch proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn physical_rebind_survives_every_durable_boundary_without_reducing_deltas_twice()
 -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
@@ -107,11 +111,11 @@ async fn physical_rebind_survives_every_durable_boundary_without_reducing_deltas
 		collector_id: CollectorId::new("fixture")?,
 		stream_id: "owned-stream".into(),
 		max_history_records: 100,
-		max_raw_bytes: 1048576,
-		max_archive_bytes: 1048576,
+		max_raw_bytes: 1_048_576,
+		max_archive_bytes: 1_048_576,
 		max_artifacts: 64,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 32,
 			max_material_name_bytes: 64,
 			max_exploration_systems: 32,
@@ -137,15 +141,15 @@ async fn physical_rebind_survives_every_durable_boundary_without_reducing_deltas
 	let records = [
 		record(
 			1,
-			json!({"event":"Materials","Raw":[{"Name":"polonium","Count":10}]}),
+			&json!({"event":"Materials","Raw":[{"Name":"polonium","Count":10}]}),
 		),
 		record(
 			2,
-			json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":3}),
+			&json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":3}),
 		),
 		record(
 			3,
-			json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[1,2,3]}),
+			&json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[1,2,3]}),
 		),
 	];
 	for row in &records {
@@ -230,15 +234,15 @@ async fn physical_rebind_survives_every_durable_boundary_without_reducing_deltas
 			"owned process failed before {stage:?}: {}",
 			String::from_utf8_lossy(&output.stderr)
 		);
-		if stage != RebindStage::QuarantineCleared {
-			ensure!(
-				fs::read(target.join(".restore-incomplete"))? == q,
-				"quarantine cleared before durable postflight"
-			);
-		} else {
+		if stage == RebindStage::QuarantineCleared {
 			ensure!(
 				!target.join(".restore-incomplete").exists(),
 				"final quarantine remains"
+			);
+		} else {
+			ensure!(
+				fs::read(target.join(".restore-incomplete"))? == q,
+				"quarantine cleared before durable postflight"
 			);
 		}
 		let value: Value = if target.join(".commander-rebind-intent").exists() {
@@ -317,7 +321,7 @@ async fn physical_rebind_survives_every_durable_boundary_without_reducing_deltas
 			&mut db,
 			&[record(
 				4,
-				json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2}),
+				&json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2}),
 			)],
 		)
 		.await?;

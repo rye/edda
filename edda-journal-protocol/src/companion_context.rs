@@ -37,10 +37,12 @@ pub struct JournalReference {
 	pub event_id: String,
 }
 impl JournalReference {
+	#[must_use]
 	pub fn valid(&self) -> bool {
 		sequence(self.sequence) && digest(&self.event_id)
 	}
 	/// Equality with a journal record is not enrollment/contiguity verification.
+	#[must_use]
 	pub fn matches(&self, record: &JournalRecord) -> bool {
 		self.valid()
 			&& self.sequence == record.sequence
@@ -66,6 +68,7 @@ pub struct MarketContextAttachmentV2 {
 impl MarketContextAttachmentV2 {
 	/// Unsupported positive revisions can be durably captured but never normalized
 	/// through this revision's verifier.
+	#[must_use]
 	pub fn mapping_supported(&self) -> bool {
 		self.mapping_revision == MARKET_CONTEXT_MAPPING_REVISION
 	}
@@ -85,17 +88,18 @@ impl MarketContextAttachmentV2 {
 			&& serde_json::to_writer(MetadataSize(MAX_MARKET_CONTEXT_BYTES), self).is_ok()
 	}
 	/// A well-formed attachment still has no authority until server verification.
+	#[must_use]
 	pub fn valid_for(&self, snapshot: &CompanionSnapshot) -> bool {
-		// Admit all metadata before even the v1 raw JSON validity parser runs.
-		if !self.metadata_admitted() || snapshot.name != "Market.json" || !snapshot.valid() {
-			return false;
-		}
 		#[derive(Deserialize)]
 		struct Identity {
 			#[serde(rename = "MarketID")]
 			market_id: serde_json::Value,
 			timestamp: String,
 			event: String,
+		}
+		// Admit all metadata before even the v1 raw JSON validity parser runs.
+		if !self.metadata_admitted() || snapshot.name != "Market.json" || !snapshot.valid() {
+			return false;
 		}
 		#[cfg(test)]
 		IDENTITY_DECODES.with(|count| count.set(count.get() + 1));
@@ -139,6 +143,7 @@ pub struct CompanionUploadV2 {
 	pub observation_context: Option<MarketContextAttachmentV2>,
 }
 impl CompanionUploadV2 {
+	#[must_use]
 	pub fn valid(&self) -> bool {
 		self.schema_version == 2
 			&& self.snapshot.name == "Market.json"
@@ -146,7 +151,7 @@ impl CompanionUploadV2 {
 			&& self
 				.observation_context
 				.as_ref()
-				.is_none_or(|proof| proof.metadata_admitted())
+				.is_none_or(MarketContextAttachmentV2::metadata_admitted)
 			&& self.snapshot.valid()
 			&& self
 				.observation_context
@@ -164,12 +169,14 @@ pub enum CompanionUpload {
 	V1(CompanionSnapshot),
 }
 impl CompanionUpload {
+	#[must_use]
 	pub fn snapshot(&self) -> &CompanionSnapshot {
 		match self {
 			Self::V1(snapshot) => snapshot,
 			Self::V2(upload) => &upload.snapshot,
 		}
 	}
+	#[must_use]
 	pub fn valid(&self) -> bool {
 		match self {
 			Self::V1(snapshot) => snapshot.valid(),

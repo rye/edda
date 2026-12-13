@@ -1,7 +1,16 @@
 //! Durable spool snapshots and enrollment.
-use super::*;
+use super::{
+	Context, LimitedWriter, MAX_DIRECTORY_ENTRIES, MAX_SNAPSHOT_BYTES, MAX_SNAPSHOT_FILES,
+	OpenOptions, Path, PathBuf, Result, State, Store, Uuid, Write, ensure, fs, read_snapshot,
+	sync_directory,
+};
 impl Store {
 	/// Inspect initialized state without creating an enrollment in an empty directory.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the snapshot directory or persisted state is unavailable or invalid,
+	/// or a filesystem operation fails.
 	pub fn open_if_initialized(directory: &Path) -> Result<Option<Self>> {
 		if !directory.exists() {
 			return Ok(None);
@@ -16,6 +25,10 @@ impl Store {
 		Ok(Some(Self::open_existing(directory)?))
 	}
 
+	/// # Errors
+	///
+	/// Returns an error if the required directory, lock, profile, or persisted state cannot be
+	/// opened or validated.
 	pub fn open(directory: &Path) -> Result<Self> {
 		let mut builder = fs::DirBuilder::new();
 		builder.recursive(true);
@@ -58,6 +71,11 @@ impl Store {
 	}
 
 	/// Offline operator access never creates a new enrollment/state directory.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the snapshot directory or persisted state is unavailable or invalid,
+	/// or a filesystem operation fails.
 	pub fn open_existing(directory: &Path) -> Result<Self> {
 		ensure!(
 			directory.is_dir(),
@@ -70,6 +88,10 @@ impl Store {
 		Self::open(directory)
 	}
 
+	/// # Errors
+	///
+	/// Returns an error if the collector ID is invalid, enrollment conflicts with current state,
+	/// or the snapshot cannot be persisted.
 	pub fn enroll(&mut self, collector_id: &str) -> Result<()> {
 		ensure!(
 			!collector_id.is_empty() && collector_id.len() <= 128,
@@ -88,10 +110,14 @@ impl Store {
 				&& self.state.pending.is_empty(),
 			"state directory belongs to another collector ID"
 		);
-		self.state.collector_id = collector_id.to_owned();
+		collector_id.clone_into(&mut self.state.collector_id);
 		self.persist()
 	}
 
+	/// # Errors
+	///
+	/// Returns an error if the snapshot generation is exhausted or writing, publishing, syncing,
+	/// or pruning snapshots fails.
 	pub fn persist(&mut self) -> Result<()> {
 		let next = self
 			.generation
@@ -129,7 +155,7 @@ impl Store {
 		self.generation = next;
 		// Keep the previous committed generation as well. Interrupted temp files are never read.
 		for (generation, path) in snapshots(&self.directory)? {
-			if generation + 1 < next {
+			if generation < next - 1 {
 				fs::remove_file(path)?;
 			}
 		}

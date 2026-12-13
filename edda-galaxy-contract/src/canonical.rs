@@ -40,6 +40,8 @@ pub struct Fact<T> {
 	pub support: BTreeSet<Support>,
 }
 impl<T> Fact<T> {
+	/// # Errors
+	/// Returns an error if a support record has invalid source identity, digests, or provenance.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			!self.support.is_empty(),
@@ -97,18 +99,17 @@ impl From<Fact<Value>> for Extension {
 impl Extension {
 	/// Compatibility presentation of unknown partial patches. Original stamped
 	/// observations remain the authority; this view never refreshes their clocks.
+	///
+	/// # Errors
+	/// Returns an error if the observation count, evidence, timestamp, or serialized value is invalid.
 	pub fn reported_value(&self) -> Result<Value> {
-		ensure!(
-			(1..=256).contains(&self.observations.len()),
-			"invalid extension observation count"
-		);
 		fn apply(current: &mut Value, patch: &Value) {
 			if patch.is_null() {
 				return;
 			}
 			if let Value::Object(fields) = patch {
 				if !current.is_object() {
-					*current = Value::Object(Default::default());
+					*current = Value::Object(serde_json::Map::default());
 				}
 				for (key, value) in fields {
 					if !value.is_null() {
@@ -126,6 +127,10 @@ impl Extension {
 				*current = patch.clone();
 			}
 		}
+		ensure!(
+			(1..=256).contains(&self.observations.len()),
+			"invalid extension observation count"
+		);
 		let mut ordered = Vec::with_capacity(self.observations.len());
 		for fact in &self.observations {
 			fact.validate()?;
@@ -144,6 +149,8 @@ impl Extension {
 		}
 		Ok(current)
 	}
+	/// # Errors
+	/// Returns an error if the incoming value is invalid or observation ranks cannot be compared.
 	pub fn observe(&mut self, incoming: Fact<Value>) -> Result<()> {
 		incoming.validate()?;
 		let mut next = self.clone();
@@ -155,7 +162,7 @@ impl Extension {
 				&& semantic_hash(&fact.value)? == digest
 			{
 				fact.support.extend(incoming.support.clone());
-				fact.observed_at = time.clone();
+				fact.observed_at.clone_from(&time);
 				fact.validate()?;
 				found = true;
 				break;
@@ -185,6 +192,8 @@ impl Extension {
 	}
 }
 
+/// # Errors
+/// Returns an error if a supplied timestamp cannot be parsed.
 pub fn normalized_time(time: Option<&str>) -> Result<Option<String>> {
 	time.map(|time| {
 		if let Some((_, fraction)) = time.split_once('.') {
@@ -209,6 +218,9 @@ pub fn normalized_time(time: Option<&str>) -> Result<Option<String>> {
 
 /// Matches the existing retained-state recursive object-key sort and SHA-256
 /// rule. Array order and unknown numeric representations remain meaningful.
+///
+/// # Errors
+/// Returns an error if the input cannot be serialized as JSON.
 pub fn semantic_hash(value: &impl Serialize) -> Result<String> {
 	fn ordered(value: Value) -> Value {
 		match value {
@@ -233,6 +245,9 @@ pub fn semantic_hash(value: &impl Serialize) -> Result<String> {
 /// Compare the incoming observation with the current observation. Callers must
 /// first pin identity/world/kind; this is only the shared time/hash ordering.
 /// Unknown time ranks below known time. Equal rank retains supporting witnesses.
+///
+/// # Errors
+/// Returns an error if either supplied timestamp cannot be parsed.
 pub fn compare_observation_rank(
 	current_time: Option<&str>,
 	current_digest: &str,
@@ -257,6 +272,9 @@ impl<T: Serialize + Clone> Fact<T> {
 	/// A newer observation replaces older support even when its value is equal;
 	/// union across different instants would depend on intervening conflicts.
 	/// Equal-rank witnesses union atomically; overflow defers the observation.
+	///
+	/// # Errors
+	/// Returns an error if a fact or its supporting records cannot be validated or ranked.
 	pub fn reconcile(&mut self, incoming: &Self) -> Result<()> {
 		self.validate()?;
 		incoming.validate()?;
@@ -287,6 +305,9 @@ impl<T: Serialize + Clone> Fact<T> {
 	}
 }
 
+/// # Errors
+/// Returns an error if extension keys, observations, or encoded size violate the extension
+/// contract.
 pub fn validate_extensions(extensions: &Extensions) -> Result<()> {
 	for (namespace, fields) in extensions {
 		ensure!(!namespace.is_empty(), "missing extension source namespace");
@@ -451,6 +472,8 @@ impl SystemDetails {
 				None
 			};
 	}
+	/// # Errors
+	/// Returns an error if system, body, station, or extension fields violate the detail contract.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			!self.metadata.primary_star_class_ambiguous

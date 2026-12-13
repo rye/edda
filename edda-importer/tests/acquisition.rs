@@ -114,6 +114,10 @@ fn extract_command(
 
 #[tokio::test]
 #[ignore = "disposable measured resource roots and actual extractor/register CLI preflight, cleanup ownership and explicit development"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn extraction_and_registration_require_measurement_and_preserve_owned_cleanup() -> Result<()>
 {
 	let database = TestDatabase::create().await?;
@@ -431,7 +435,7 @@ async fn registration_expiry_rolls_back_and_keeps_recovery_commitment() -> Resul
 		&mut admin,
 		&target,
 		&resource.policy.staging_root.join("wrong-source-check"),
-		1048576,
+		1_048_576,
 		10,
 	)
 	.await?;

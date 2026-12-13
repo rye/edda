@@ -13,6 +13,10 @@ async fn authority_snapshot_and_rollback() -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(90), proof()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -38,7 +42,7 @@ async fn proof() -> Result<()> {
 	let mut tx = db.begin().await?;
 	sqlx::raw_sql("INSERT INTO edda_galaxy_v1.system_index VALUES('live','18446744073709551615','Synthetic',0,0,0); INSERT INTO edda_galaxy_v1.system_metadata VALUES('live','18446744073709551615',NULL,false,NULL,NULL,NULL,'{}'); INSERT INTO edda_galaxy_v1.source_descriptor(descriptor_hash,source,source_schema,transformation,record_digest_scope) VALUES(decode(repeat('00',32),'hex'),'synthetic','fixture-v1','contract-fixture','canonical_source_json'); INSERT INTO edda_galaxy_v1.directory_evidence VALUES('live','18446744073709551615',1,decode(repeat('11',32),'hex'),NULL,NULL,NULL,'{}',NULL)").execute(&mut *tx).await?;
 	sqlx::query("INSERT INTO edda_galaxy_v1.chunk VALUES('live',$1,$2,0,public.cube(ARRAY[0.,0.,0.],ARRAY[1024.,1024.,1024.]),'packed',1,$3,$4)")
-		.bind(&id).bind(cell.readable()).bind(&payload).bind(serde_json::to_vec(&payload)?.len() as i32).execute(&mut *tx).await?;
+		.bind(&id).bind(cell.readable()).bind(&payload).bind(i32::try_from(serde_json::to_vec(&payload)?.len()).expect("bounded fixture value")).execute(&mut *tx).await?;
 	sqlx::query("INSERT INTO edda_galaxy_v1.membership VALUES('live','18446744073709551615',$1)")
 		.bind(&id)
 		.execute(&mut *tx)
@@ -100,7 +104,7 @@ async fn proof() -> Result<()> {
 		.await?;
 	assert!(!locked);
 	sqlx::query("UPDATE edda_galaxy_v1.chunk SET state='packed',payload=$2,canonical_bytes=$3 WHERE world='live' AND cell=$1")
-		.bind(&id).bind(&payload).bind(serde_json::to_vec(&payload)?.len() as i32).execute(&mut *transition).await?;
+		.bind(&id).bind(&payload).bind(i32::try_from(serde_json::to_vec(&payload)?.len()).expect("bounded fixture value")).execute(&mut *transition).await?;
 	// Keeping the unpacked rows would create two authorities: commit guard fails.
 	assert!(
 		sqlx::query("SELECT edda_galaxy_v1.assert_chunk('live',$1)")

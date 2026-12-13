@@ -53,7 +53,7 @@ fn fixture_with_hook(
 	};
 	change(&mut args);
 	let dest = args.report.clone();
-	let result = run_with_hook(args, hook);
+	let result = run_with_hook(&args, hook);
 	let report = std::fs::read(&dest)
 		.ok()
 		.and_then(|b| serde_json::from_slice(&b).ok())
@@ -108,7 +108,7 @@ fn measured_bytes_hash_and_narrow_samples() {
 	])
 	.unwrap();
 	args.expected_length = 0;
-	assert!(run(args).is_err());
+	assert!(run(&args).is_err());
 	assert_eq!(
 		before,
 		std::fs::read(dir.path().join("report.json")).unwrap()
@@ -149,7 +149,7 @@ fn bounds_and_partial_record_accounting() {
 	result.unwrap();
 	assert_eq!(report["samples"], json!([]));
 	let (_, result, report) = fixture(&gzip(raw.as_bytes()), |a| {
-		a.expected_sha256 = "0".repeat(64)
+		a.expected_sha256 = "0".repeat(64);
 	});
 	assert!(result.is_err());
 	assert_eq!(report["parser_eof"], true);

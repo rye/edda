@@ -51,6 +51,10 @@ async fn socket_response(socket: TcpStream) -> Result<String> {
 	Ok(String::from_utf8(bytes)?)
 }
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn auth_precedes_body_and_slow_uploads_cannot_fill_the_persistence_queue() -> Result<()> {
 	let root = Owned::new()?;
 	let reserved = TcpListener::bind("127.0.0.1:0").await?;

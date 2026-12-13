@@ -28,7 +28,7 @@ async fn serve(app: axum::Router) -> Result<(String, Server)> {
 	});
 	Ok((address, Server(task)))
 }
-fn system(address: u64, name: &str, position: Value, bodies: Value) -> Value {
+fn system(address: u64, name: &str, position: &Value, bodies: &Value) -> Value {
 	json!({"system_address":address.to_string(),"name":name,"position_ly":position,"bodies":bodies,"observed_at":null,"provider":"edsm"})
 }
 fn args() -> Value {
@@ -37,6 +37,10 @@ fn args() -> Value {
 
 #[tokio::test]
 #[ignore = "disposable SQL and actual MCP public address/name center selectors, ambiguity, cursor and private/demand isolation"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One protocol proof checks selector resolution, ambiguity and continuation fencing"
+)]
 async fn public_center_selectors_override_private_context_and_never_guess_or_submit_unresolved()
 -> Result<()> {
 	let mut database = TestDatabase::create().await?;
@@ -56,32 +60,32 @@ async fn public_center_selectors_override_private_context_and_never_guess_or_sub
 		system(
 			42,
 			"Public Center",
-			json!({"x":0,"y":0,"z":0}),
-			bodies.clone(),
+			&json!({"x":0,"y":0,"z":0}),
+			&bodies.clone(),
 		),
 		system(
 			u64::MAX,
 			"Unsigned Center",
-			json!({"x":100,"y":0,"z":0}),
-			json!([common::body(
+			&json!({"x":100,"y":0,"z":0}),
+			&json!([common::body(
 				1,
 				"Unsigned1",
 				json!([]),
 				json!({"polonium":5})
 			)]),
 		),
-		system(45, "Unlocated Center", Value::Null, json!([])),
+		system(45, "Unlocated Center", &Value::Null, &json!([])),
 	];
 	// More than20 exact name matches prove bounded alternatives plus truncation.
 	for address in 100..121 {
 		systems.push(system(
 			address,
 			"Ambiguous",
-			json!({"x":address,"y":0,"z":0}),
-			json!([]),
+			&json!({"x":address,"y":0,"z":0}),
+			&json!([]),
 		));
 	}
-	let mut unresolved = system(0, "Pending Public", json!({"x":0,"y":0,"z":0}), json!([]));
+	let mut unresolved = system(0, "Pending Public", &json!({"x":0,"y":0,"z":0}), &json!([]));
 	unresolved["system_address"] = Value::Null;
 	unresolved["provider_id"] = json!("777");
 	systems.push(unresolved);
@@ -262,7 +266,7 @@ async fn public_center_selectors_override_private_context_and_never_guess_or_sub
 			&& implicit["center_context"]["source_age_seconds"]
 				.as_u64()
 				.unwrap()
-				> 1000000
+				> 1_000_000
 			&& implicit["center_context"]["receipt_age_seconds"]
 				.as_u64()
 				.unwrap()

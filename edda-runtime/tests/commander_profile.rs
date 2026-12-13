@@ -19,11 +19,11 @@ fn profile() -> Result<CommanderProfile> {
 		collector_id: CollectorId::new("fixture")?,
 		stream_id: "fixture-stream".into(),
 		max_history_records: 1000,
-		max_raw_bytes: 1048576,
-		max_archive_bytes: 2097152,
+		max_raw_bytes: 1_048_576,
+		max_archive_bytes: 2_097_152,
 		max_artifacts: 100,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 512,
 			max_material_name_bytes: 128,
 			max_exploration_systems: 128,
@@ -50,6 +50,10 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL commander fixed-scope NOLOGIN profile/actual-login proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
 	let database = cluster.create_database().await?;

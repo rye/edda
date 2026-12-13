@@ -119,7 +119,7 @@ async fn scoped_snapshot_reports_individual_indexes_without_changing_default() -
 				ensure!(footprint::snapshot_scoped(&mut db,&pg,&["public"]).await.is_err());
 				Ok::<_,anyhow::Error>(json!({"scoped_relation_allocation":groups,"individual_file_allocation":objects,"generated_rows":1000,"generated_value_bytes":bytes,"logical_sizes_not_added":true}))
 			} => r,
-			_ = monitor.violation() => Err(anyhow::anyhow!("owned helper fixture bound")),
+			() = monitor.violation() => Err(anyhow::anyhow!("owned helper fixture bound")),
 		}
 	}).await.context("owned helper fixture timeout")?;
 	monitor.check()?;

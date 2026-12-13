@@ -2,6 +2,7 @@ use super::{LocalTools, files};
 use anyhow::{Context, Result, ensure};
 use sqlx::{Connection, PgConnection, Row, postgres::PgConnectOptions};
 use std::{
+	io::Write,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
 	time::{Duration, Instant},
@@ -92,7 +93,7 @@ impl Endpoint {
 			database,
 			operator,
 			system,
-			major: (row.get::<i32, _>("version") as u32) / 10000,
+			major: (u32::try_from(row.get::<i32, _>("version"))?) / 10000,
 			port: u16::try_from(row.get::<i32, _>("port"))?,
 			socket,
 			bin,
@@ -253,7 +254,6 @@ pub(super) async fn restore_list(endpoint: &Endpoint, dump: &Path, root: &Path) 
 			filtered.push('\n');
 		}
 	}
-	use std::io::Write;
 	let path = root.join("toc.closed");
 	let mut file = files::private_file(&path)?;
 	file.write_all(filtered.as_bytes())?;

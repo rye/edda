@@ -1,4 +1,4 @@
-//! Explicit online schema upgrade using DATABASE_URL or libpq PG* variables.
+//! Explicit online schema upgrade using `DATABASE_URL` or libpq PG* variables.
 use anyhow::Result;
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 #[tokio::main]

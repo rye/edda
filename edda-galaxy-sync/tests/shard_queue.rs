@@ -303,6 +303,10 @@ async fn hold_second_checkpoint(db: &mut PgConnection) -> Result<()> {
 
 #[tokio::test]
 #[ignore = "starts one isolated PostgreSQL fixture and kills its importer child"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture walks verification, commit control, deletion and resume in order"
+)]
 async fn verification_and_commit_control_deletion_and_resume() -> Result<()> {
 	let pg = IsolatedPostgres::start().await?;
 	let dir = tempfile::tempdir()?;

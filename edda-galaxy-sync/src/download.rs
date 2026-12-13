@@ -102,91 +102,14 @@ async fn fetch_with_sync(
 	}
 	let part = dir.join(format!("{id}.part"));
 	let synced = part.with_extension("part.synced");
-	let mut offset = match fs::metadata(&part) {
-		Ok(metadata) => {
-			let length = metadata.len();
-			ensure!(length <= a.bytes, "oversized partial artifact");
-			let durable: u64 = if synced.try_exists()? {
-				load(&synced)?
-			} else {
-				0
-			};
-			ensure!(
-				durable <= length,
-				"partial artifact is shorter than its durable checkpoint"
-			);
-			if length != durable {
-				OpenOptions::new()
-					.write(true)
-					.open(&part)?
-					.set_len(durable)?;
-			}
-			durable
-		}
-		Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-			if synced.try_exists()? {
-				fs::remove_file(&synced)?;
-				sync_dir(&dir)?;
-			}
-			0
-		}
-		Err(error) => return Err(error.into()),
-	};
+	let mut offset = partial_offset(&dir, &part, &synced, a.bytes)?;
 	ensure!(
 		fs2::available_space(&dir)? >= (a.bytes - offset).saturating_add(reserve),
 		"insufficient measured free space for artifact + reserve"
 	);
 	let c = client()?;
 	while offset < a.bytes {
-		let mut request = c
-			.get(&a.url)
-			.header(header::ACCEPT_ENCODING, "identity")
-			.header(header::IF_MATCH, &a.etag);
-		if offset > 0 {
-			request = request
-				.header(header::RANGE, format!("bytes={offset}-"))
-				.header(header::IF_RANGE, &a.etag);
-		}
-		let mut response = request.send().await?;
-		ensure!(
-			response
-				.headers()
-				.get(header::ETAG)
-				.and_then(|h| h.to_str().ok())
-				== Some(&a.etag),
-			"validator changed/missing; refusing mixed artifact"
-		);
-		ensure!(
-			response
-				.headers()
-				.get(header::CONTENT_ENCODING)
-				.is_none_or(|v| v == "identity"),
-			"encoded HTTP body refused"
-		);
-		if offset > 0 {
-			ensure!(
-				response.status() == reqwest::StatusCode::PARTIAL_CONTENT,
-				"server refused resume; partial retained"
-			);
-			let expected = format!("bytes {offset}-{}/{}", a.bytes - 1, a.bytes);
-			ensure!(
-				response
-					.headers()
-					.get(header::CONTENT_RANGE)
-					.and_then(|v| v.to_str().ok())
-					== Some(&expected),
-				"invalid Content-Range"
-			);
-		} else {
-			ensure!(
-				response.status() == reqwest::StatusCode::OK,
-				"download HTTP {}",
-				response.status()
-			);
-		}
-		if let Some(len) = response.content_length() {
-			ensure!(len == a.bytes - offset, "length mismatch");
-		}
+		let mut response = request_range(&c, a, offset).await?;
 		let mut f = OpenOptions::new().create(true).append(true).open(&part)?;
 		let mut durable = offset;
 		while let Some(chunk) = response
@@ -232,6 +155,96 @@ async fn fetch_with_sync(
 	Ok(final_path)
 }
 
+fn partial_offset(dir: &Path, part: &Path, synced: &Path, size: u64) -> Result<u64> {
+	match fs::metadata(part) {
+		Ok(metadata) => {
+			let length = metadata.len();
+			ensure!(length <= size, "oversized partial artifact");
+			let durable: u64 = if synced.try_exists()? {
+				load(synced)?
+			} else {
+				0
+			};
+			ensure!(
+				durable <= length,
+				"partial artifact is shorter than its durable checkpoint"
+			);
+			if length != durable {
+				OpenOptions::new()
+					.write(true)
+					.open(part)?
+					.set_len(durable)?;
+			}
+			Ok(durable)
+		}
+		Err(error) if error.kind() == io::ErrorKind::NotFound => {
+			if synced.try_exists()? {
+				fs::remove_file(synced)?;
+				sync_dir(dir)?;
+			}
+			Ok(0)
+		}
+		Err(error) => Err(error.into()),
+	}
+}
+
+async fn request_range(
+	c: &reqwest::Client,
+	a: &Artifact,
+	offset: u64,
+) -> Result<reqwest::Response> {
+	let mut request = c
+		.get(&a.url)
+		.header(header::ACCEPT_ENCODING, "identity")
+		.header(header::IF_MATCH, &a.etag);
+	if offset > 0 {
+		request = request
+			.header(header::RANGE, format!("bytes={offset}-"))
+			.header(header::IF_RANGE, &a.etag);
+	}
+	let response = request.send().await?;
+	ensure!(
+		response
+			.headers()
+			.get(header::ETAG)
+			.and_then(|h| h.to_str().ok())
+			== Some(&a.etag),
+		"validator changed/missing; refusing mixed artifact"
+	);
+	ensure!(
+		response
+			.headers()
+			.get(header::CONTENT_ENCODING)
+			.is_none_or(|v| v == "identity"),
+		"encoded HTTP body refused"
+	);
+	if offset > 0 {
+		ensure!(
+			response.status() == reqwest::StatusCode::PARTIAL_CONTENT,
+			"server refused resume; partial retained"
+		);
+		let expected = format!("bytes {offset}-{}/{}", a.bytes - 1, a.bytes);
+		ensure!(
+			response
+				.headers()
+				.get(header::CONTENT_RANGE)
+				.and_then(|v| v.to_str().ok())
+				== Some(&expected),
+			"invalid Content-Range"
+		);
+	} else {
+		ensure!(
+			response.status() == reqwest::StatusCode::OK,
+			"download HTTP {}",
+			response.status()
+		);
+	}
+	if let Some(len) = response.content_length() {
+		ensure!(len == a.bytes - offset, "length mismatch");
+	}
+	Ok(response)
+}
+
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct FileStamp {
 	size: u64,
@@ -242,12 +255,13 @@ struct FileStamp {
 
 impl FileStamp {
 	fn read(metadata: &Metadata, size: u64) -> Result<Self> {
+		#[cfg(unix)]
+		use std::os::unix::fs::MetadataExt;
+
 		ensure!(
 			metadata.is_file() && metadata.len() == size,
 			"artifact integrity failure: expected a regular file of {size} bytes"
 		);
-		#[cfg(unix)]
-		use std::os::unix::fs::MetadataExt;
 		Ok(Self {
 			size,
 			modified: metadata.modified()?,
@@ -338,7 +352,7 @@ fn hash_file_with_check(
 ) -> Result<(String, FileStamp)> {
 	let before = FileStamp::read(&file.metadata()?, size)?;
 	let mut digest = Sha256::new();
-	let mut buf = [0; 64 * 1024];
+	let mut buf = vec![0; 64 * 1024];
 	let mut count = 0;
 	loop {
 		check()?;

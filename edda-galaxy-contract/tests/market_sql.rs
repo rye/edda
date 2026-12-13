@@ -12,6 +12,10 @@ async fn single_market_view_and_grants() -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(90), proof()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -77,7 +81,7 @@ async fn proof() -> Result<()> {
 			sqlx::query("INSERT INTO edda_market.observation VALUES('live',$1,'commodity',$2,decode($3,'hex'),$4,$5,$6,$7)")
 				.bind(observation.key.market_id.to_string()).bind(time).bind(hash)
 				.bind(observation.location.address.to_string())
-				.bind(serde_json::to_value(&observation.snapshot.value)?).bind(encoded_bytes(&observation.snapshot.value,MARKET_MAX_SNAPSHOT_BYTES)? as i32)
+				.bind(serde_json::to_value(&observation.snapshot.value)?).bind(i32::try_from(encoded_bytes(&observation.snapshot.value,MARKET_MAX_SNAPSHOT_BYTES)?).expect("bounded fixture value"))
 				.bind(serde_json::to_value(&observation.snapshot.support)?).execute(&mut db).await?;
 		}
 		let time = normalized_time(new.snapshot.observed_at.as_deref())?.unwrap();
@@ -196,7 +200,7 @@ async fn proof() -> Result<()> {
 	assert_eq!(
 		backwards
 			.as_database_error()
-			.and_then(|e| e.code())
+			.and_then(sqlx::error::DatabaseError::code)
 			.as_deref(),
 		Some("P0001")
 	);

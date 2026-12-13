@@ -1,5 +1,12 @@
 //! Opt-in V1 storage. No migrations, network or server activation on a read.
 use anyhow::{Context, Result, ensure};
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use edda_galaxy_contract::*;
 use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
@@ -41,7 +48,7 @@ pub(crate) async fn enabled(db: &mut PgConnection) -> Result<bool> {
 			.fetch_one(db)
 			.await?;
 	match layout.as_deref() {
-		None | Some("") | Some("legacy") => Ok(false),
+		None | Some("" | "legacy") => Ok(false),
 		Some("tiered-v1") => Ok(true),
 		_ => anyhow::bail!("unsupported galaxy layout"),
 	}

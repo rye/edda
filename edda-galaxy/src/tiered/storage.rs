@@ -1,3 +1,10 @@
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use super::*;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::de::DeserializeOwned;
@@ -18,9 +25,15 @@ pub(super) fn key(world: &str, address: &str) -> Result<SystemKey> {
 		address: address.parse()?,
 	})
 }
-fn json_opt<T: serde::Serialize>(value: &Option<T>) -> Result<Option<Value>> {
+#[expect(
+	clippy::cast_precision_loss,
+	reason = "cell bounds are at most 2^51 ticks, exactly representable by f64"
+)]
+fn bound_ly(ticks: i64) -> f64 {
+	ticks as f64 / 1024.
+}
+fn json_opt<T: serde::Serialize>(value: Option<&T>) -> Result<Option<Value>> {
 	value
-		.as_ref()
 		.map(serde_json::to_value)
 		.transpose()
 		.map_err(Into::into)
@@ -46,7 +59,8 @@ pub(super) async fn directory(
 		.map(|seconds| {
 			DateTime::<Utc>::from_timestamp(
 				seconds,
-				row.get::<i32, _>("base_observed_nanos") as u32,
+				u32::try_from(row.get::<i32, _>("base_observed_nanos"))
+					.context("invalid stored directory time")?,
 			)
 			.context("invalid stored directory time")
 			.map(|v| v.to_rfc3339_opts(SecondsFormat::Nanos, true))
@@ -146,8 +160,11 @@ impl DirectoryRecord {
 		Ok(Self {
 			base,
 			descriptor_hash,
-			seconds: time.as_ref().map(|t| t.timestamp()),
-			nanos: time.as_ref().map(|t| t.timestamp_subsec_nanos() as i32),
+			seconds: time.as_ref().map(chrono::DateTime::timestamp),
+			nanos: time
+				.as_ref()
+				.map(|t| i32::try_from(t.timestamp_subsec_nanos()))
+				.transpose()?,
 			exceptions: Value::Object(exceptions),
 			coordinates: evidence
 				.source_coordinates
@@ -203,7 +220,7 @@ async fn metadata(db: &mut PgConnection, k: SystemKey) -> Result<SystemMetadata>
 async fn put_metadata(db: &mut PgConnection, d: &SystemDetails) -> Result<()> {
 	codec::system_bytes(d)?;
 	sqlx::query("INSERT INTO edda_galaxy_v1.system_metadata VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(world,address) DO UPDATE SET primary_star_class=excluded.primary_star_class,primary_star_class_ambiguous=excluded.primary_star_class_ambiguous,population=excluded.population,allegiance=excluded.allegiance,government=excluded.government,extensions=excluded.extensions")
-		.bind(world(d.key.world)).bind(d.key.address.to_string()).bind(json_opt(&d.metadata.primary_star_class)?).bind(d.metadata.primary_star_class_ambiguous).bind(json_opt(&d.metadata.population)?).bind(json_opt(&d.metadata.allegiance)?).bind(json_opt(&d.metadata.government)?).bind(codec::extensions(&d.metadata.extensions)?).execute(db).await?;
+		.bind(world(d.key.world)).bind(d.key.address.to_string()).bind(json_opt(d.metadata.primary_star_class.as_ref())?).bind(d.metadata.primary_star_class_ambiguous).bind(json_opt(d.metadata.population.as_ref())?).bind(json_opt(d.metadata.allegiance.as_ref())?).bind(json_opt(d.metadata.government.as_ref())?).bind(codec::extensions(&d.metadata.extensions)?).execute(db).await?;
 	Ok(())
 }
 pub(super) async fn membership(db: &mut PgConnection, k: SystemKey) -> Result<Option<Cell>> {
@@ -326,7 +343,8 @@ async fn unpacked(db: &mut PgConnection, k: SystemKey) -> Result<DetailTree> {
 		stations.push(StationDetail {market_id:row.try_get::<String,_>("market_id")?.parse()?,identity_support:serde_json::from_value(row.try_get("identity_support")?)?,parent_body:from_opt(&row,"parent_stamp")?,name:from_opt(&row,"name")?,station_type:from_opt(&row,"station_type")?,carrier_docking_access:from_opt(&row,"carrier_docking_access")?,services:from_opt(&row,"services")?,extensions:codec::decode_extensions(row.try_get("extensions")?)?});
 	}
 	ensure!(
-		(bodies.len(), stations.len()) == (counts.0 as usize, counts.1 as usize),
+		(i32::try_from(bodies.len()), i32::try_from(stations.len()))
+			== (Ok(counts.0), Ok(counts.1)),
 		"incomplete detail rows"
 	);
 	Ok(DetailTree {
@@ -341,14 +359,14 @@ async fn put_unpacked(db: &mut PgConnection, tree: &DetailTree) -> Result<()> {
 	sqlx::query("INSERT INTO edda_galaxy_v1.system_detail VALUES($1,$2,$3,$4)")
 		.bind(w)
 		.bind(&address)
-		.bind(tree.bodies.len() as i32)
-		.bind(tree.stations.len() as i32)
+		.bind(i32::try_from(tree.bodies.len())?)
+		.bind(i32::try_from(tree.stations.len())?)
 		.execute(&mut *db)
 		.await?;
 	for body in &tree.bodies {
 		let id = serde_json::to_value(&body.identity)?;
 		sqlx::query("INSERT INTO edda_galaxy_v1.body_detail VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)")
-			.bind(w).bind(&address).bind(id["kind"].as_str().unwrap()).bind(id["id"].as_str().unwrap()).bind(serde_json::to_value(&body.identity_support)?).bind(body.body_address.map(|v|v.to_string())).bind(json_opt(&body.name)?).bind(json_opt(&body.body_type)?).bind(json_opt(&body.sub_type)?).bind(json_opt(&body.main_star)?).bind(json_opt(&body.spectral_class)?).bind(json_opt(&body.landable)?).bind(json_opt(&body.temperature_k)?).bind(json_opt(&body.materials_percent)?).bind(json_opt(&body.parents)?).bind(codec::extensions(&body.extensions)?).execute(&mut *db).await?;
+			.bind(w).bind(&address).bind(id["kind"].as_str().unwrap()).bind(id["id"].as_str().unwrap()).bind(serde_json::to_value(&body.identity_support)?).bind(body.body_address.map(|v|v.to_string())).bind(json_opt(body.name.as_ref())?).bind(json_opt(body.body_type.as_ref())?).bind(json_opt(body.sub_type.as_ref())?).bind(json_opt(body.main_star.as_ref())?).bind(json_opt(body.spectral_class.as_ref())?).bind(json_opt(body.landable.as_ref())?).bind(json_opt(body.temperature_k.as_ref())?).bind(json_opt(body.materials_percent.as_ref())?).bind(json_opt(body.parents.as_ref())?).bind(codec::extensions(&body.extensions)?).execute(&mut *db).await?;
 	}
 	for station in &tree.stations {
 		let parent = station
@@ -365,11 +383,11 @@ async fn put_unpacked(db: &mut PgConnection, tree: &DetailTree) -> Result<()> {
 		.bind(serde_json::to_value(&station.identity_support)?)
 		.bind(parent.as_ref().and_then(|v| v["kind"].as_str()))
 		.bind(parent.as_ref().and_then(|v| v["id"].as_str()))
-		.bind(json_opt(&station.parent_body)?)
-		.bind(json_opt(&station.name)?)
-		.bind(json_opt(&station.station_type)?)
-		.bind(json_opt(&station.carrier_docking_access)?)
-		.bind(json_opt(&station.services)?)
+		.bind(json_opt(station.parent_body.as_ref())?)
+		.bind(json_opt(station.name.as_ref())?)
+		.bind(json_opt(station.station_type.as_ref())?)
+		.bind(json_opt(station.carrier_docking_access.as_ref())?)
+		.bind(json_opt(station.services.as_ref())?)
 		.bind(codec::extensions(&station.extensions)?)
 		.execute(&mut *db)
 		.await?;
@@ -388,7 +406,7 @@ async fn put_unpacked(db: &mut PgConnection, tree: &DetailTree) -> Result<()> {
 }
 
 /// Private transaction wrapper: all mutation paths must validate dirty chunks
-/// before commit. Dropping this value leaves SQLx to roll back its owned work.
+/// before commit. Dropping this value leaves `SQLx` to roll back its owned work.
 struct Write<'a> {
 	tx: Transaction<'a, Postgres>,
 	dirty: BTreeSet<(World, Cell)>,
@@ -505,7 +523,7 @@ impl<'a> Write<'a> {
 			let (low, high) = cell.bounds_ticks();
 			sqlx::query("INSERT INTO edda_galaxy_v1.chunk VALUES($1,$2,$3,$4,public.cube($5::float8[],$6::float8[]),'internal',0,NULL,0)")
 				.bind(world(w)).bind(cell.compact().to_vec()).bind(cell.readable()).bind(i16::from(cell.depth()))
-				.bind(low.map(|v|v as f64/1024.).to_vec()).bind(high.map(|v|v as f64/1024.).to_vec()).execute(&mut *self.tx).await?;
+				.bind(low.map(bound_ly).to_vec()).bind(high.map(bound_ly).to_vec()).execute(&mut *self.tx).await?;
 			pending.extend(children);
 		}
 		Ok(())
@@ -558,7 +576,7 @@ impl<'a> Write<'a> {
 		let size = encoded_bytes(&payload, MAX_CHUNK_BYTES)?;
 		let (low, high) = cell.bounds_ticks();
 		sqlx::query("INSERT INTO edda_galaxy_v1.chunk VALUES($1,$2,$3,$4,public.cube($5::float8[],$6::float8[]),$7,$8,$9,$10) ON CONFLICT(world,cell) DO UPDATE SET state=excluded.state,members=excluded.members,payload=excluded.payload,canonical_bytes=excluded.canonical_bytes")
-			.bind(world(w)).bind(cell.compact().to_vec()).bind(cell.readable()).bind(i16::from(cell.depth())).bind(low.map(|v|v as f64/1024.).to_vec()).bind(high.map(|v|v as f64/1024.).to_vec()).bind(if packed {"packed"} else {"unpacked"}).bind(envelope.systems.len() as i32).bind(packed.then_some(payload)).bind(if packed {size as i32}else{0}).execute(&mut *self.tx).await?;
+			.bind(world(w)).bind(cell.compact().to_vec()).bind(cell.readable()).bind(i16::from(cell.depth())).bind(low.map(bound_ly).to_vec()).bind(high.map(bound_ly).to_vec()).bind(if packed {"packed"} else {"unpacked"}).bind(i32::try_from(envelope.systems.len())?).bind(packed.then_some(payload)).bind(if packed {i32::try_from(size)?}else{0}).execute(&mut *self.tx).await?;
 		for tree in &envelope.systems {
 			sqlx::query("INSERT INTO edda_galaxy_v1.membership VALUES($1,$2,$3)")
 				.bind(world(w))
@@ -581,6 +599,9 @@ pub struct DetailWriteReport {
 	pub pending_commerce: Vec<CommerceObservation>,
 }
 /// Reconcile and retain selected details under the same guarded spatial writer.
+///
+/// # Errors
+/// Returns an error if the input violates detail admission or the database write fails.
 pub async fn ingest_details(
 	db: &mut PgConnection,
 	input: &CanonicalInput,
@@ -595,6 +616,9 @@ pub async fn ingest_details(
 
 /// Index coverage does not imply detail coverage. Existing detail trees move
 /// with winning baseline geometry; new directory-only records stay tree-free.
+///
+/// # Errors
+/// Returns an error if the directory entry or evidence is invalid or the database write fails.
 pub async fn ingest_index(
 	db: &mut PgConnection,
 	entry: &DirectoryEntry,
@@ -740,11 +764,14 @@ async fn ingest_admitted(
 }
 
 fn root_cell(cell: Cell) -> Result<Cell> {
-	let [x, y, z] = cell.root_coordinates().map(|v| v as f64 * 1024.);
+	let [x, y, z] = cell.root_coordinates().map(|v| f64::from(v) * 1024.);
 	Cell::root_for(PositionLy { x, y, z })
 }
 
 /// Release validates a nested savepoint; only the caller's outer commit is durable.
+///
+/// # Errors
+/// Returns an error if directory validation, locking, or the transaction's write fails.
 pub async fn ingest_index_tx(
 	tx: &mut Transaction<'_, Postgres>,
 	entry: &DirectoryEntry,
@@ -756,6 +783,9 @@ pub async fn ingest_index_tx(
 }
 /// Canonical validation and replacement join the caller through a savepoint.
 /// Pending commerce is returned unchanged; it is not committed by this writer.
+///
+/// # Errors
+/// Returns an error if detail validation, locking, or the transaction's write fails.
 pub async fn ingest_details_tx(
 	tx: &mut Transaction<'_, Postgres>,
 	input: &CanonicalInput,
@@ -815,7 +845,7 @@ pub(super) async fn ingest_retained_details_tx(
 			.fetch_optional(&mut **tx)
 			.await?;
 	ensure!(
-		current == Some((reference.chunk.clone(), reference.ordinal as i32)),
+		current == Some((reference.chunk.clone(), i32::from(reference.ordinal))),
 		"retained conversion reference mismatch"
 	);
 	let mut write = Write::nested(tx).await?;
@@ -838,6 +868,10 @@ pub(super) async fn ingest_retained_details_tx(
 /// Bounded source-ordered batch. New unique identities use bulk SQL; any retained
 /// or repeated identity uses the exact single-row reducer/move implementation.
 /// Release is atomic within the caller; durability requires its outer commit.
+///
+/// # Errors
+/// Returns an error if any entry or evidence fails validation or the batch cannot be locked and
+/// written.
 pub async fn ingest_index_batch_tx(
 	tx: &mut Transaction<'_, Postgres>,
 	entries: &[(DirectoryEntry, DirectoryEvidence)],
@@ -980,6 +1014,9 @@ async fn put_new_directories(
 	Ok(())
 }
 
+/// # Errors
+/// Returns an error if the chunk cannot be decoded, validated, locked, or re-encoded in the
+/// requested representation.
 pub async fn set_packed(db: &mut PgConnection, w: World, cell: Cell, packed: bool) -> Result<()> {
 	let mut write = Write::begin(db).await?;
 	write.root(w, cell).await?;

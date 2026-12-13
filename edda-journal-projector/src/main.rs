@@ -99,7 +99,7 @@ async fn main() -> Result<()> {
 				}
 				tokio::select! {
 					_ = tokio::signal::ctrl_c() => break,
-					_ = tokio::time::sleep(Duration::from_secs(poll_seconds)) => {}
+					() = tokio::time::sleep(Duration::from_secs(poll_seconds)) => {}
 				}
 			}
 		}

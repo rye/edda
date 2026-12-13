@@ -84,6 +84,10 @@ async fn singleton_proof() -> Result<()> {
 	pg.stop().await?;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -192,7 +196,7 @@ async fn proof() -> Result<()> {
 		.await?;
 	let reversed = [SourceWrite::Details(&high), SourceWrite::Details(&low)];
 	let mut waiting = Box::pin(ingest_source_batch_tx(&mut tx, &reversed));
-	tokio::select! { result=&mut waiting => anyhow::bail!("source writer bypassed held high root: {}",result.is_ok()), _=tokio::time::sleep(Duration::from_millis(150))=>{} }
+	tokio::select! { result=&mut waiting => anyhow::bail!("source writer bypassed held high root: {}",result.is_ok()), ()=tokio::time::sleep(Duration::from_millis(150))=>{} }
 	let low_held:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE pid=$1 AND locktype='advisory' AND granted AND objsubid=1 AND ((classid::bigint<<32)|objid::bigint)=$2)").bind(pid).bind(low_root.root_lock(World::Live)?).fetch_one(&mut observer).await?;
 	assert!(
 		low_held,

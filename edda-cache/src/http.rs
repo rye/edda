@@ -50,6 +50,9 @@ async fn auth(
 	}
 	Ok(next.run(request).await)
 }
+/// # Errors
+/// Returns an error if the bearer token is invalid or the configured scope is refused by
+/// the database.
 pub async fn router(pool: PgPool, scope: AuthScope, token: &str) -> Result<Router> {
 	ensure!(
 		(24..=4096).contains(&token.len()) && !token.chars().any(char::is_control),

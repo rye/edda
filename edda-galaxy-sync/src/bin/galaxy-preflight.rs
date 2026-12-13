@@ -6,5 +6,5 @@ mod parser;
 mod preflight;
 use clap::Parser;
 fn main() -> anyhow::Result<()> {
-	preflight::run(preflight::Args::parse())
+	preflight::run(&preflight::Args::parse())
 }

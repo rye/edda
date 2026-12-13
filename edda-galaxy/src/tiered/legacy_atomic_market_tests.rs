@@ -88,7 +88,7 @@ async fn retained_atomic_market_snapshot_clock_and_world_separation() -> Result<
 	tokio::time::timeout(Duration::from_secs(120),async {
 		let mut pg=edda_test_support::IsolatedPostgres::start().await?;
 		let monitor=footprint::Monitor::start(pg.root().into(),pg.data_dir().join("pg_wal"));
-		let result=tokio::select! {r=proof(&pg)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
+		let result=tokio::select! {r=proof(&pg)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
 		println!("{}",json!({"proof":"legacy_atomic_market_read","cluster":monitor.summary(),"passed":result.is_ok()}));
 		drop(monitor);pg.stop().await?;result
 	}).await??;

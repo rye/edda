@@ -29,7 +29,7 @@ pub(super) async fn seed_companions(f: &Fixture) -> Result<()> {
 			schema_version: 1,
 			collector_id: COLLECTOR.into(),
 			name: name.into(),
-			captured_at_unix: 946684800,
+			captured_at_unix: 946_684_800,
 			sha256: format!("{:x}", Sha256::digest(content.as_bytes())),
 			content,
 		};
@@ -94,6 +94,10 @@ async fn closed_roles(db: &mut PgConnection, names: &[String]) -> Result<()> {
 	Ok(())
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 pub(super) async fn verify(
 	f: &mut Fixture,
 	profile: &CommanderProfile,
@@ -278,7 +282,7 @@ pub(super) async fn verify(
 	let rebind_limits = RebindLimits {
 		max_files: ARTIFACTS,
 		max_records: RECORDS,
-		max_archive_bytes: 100663296,
+		max_archive_bytes: 100_663_296,
 		max_seconds: 60,
 	};
 	println!("SQL history recovery: explicitly rebinding verified physical authority");
@@ -313,8 +317,9 @@ pub(super) async fn verify(
 		.material_inventory
 		.get("Raw")
 		.and_then(|items| items.iter().find(|(_, count)| **count < u64::MAX))
-		.map(|(name, count)| (name.clone(), *count))
-		.unwrap_or(("sqlrecoveryproof".into(), 0));
+		.map_or(("sqlrecoveryproof".into(), 0), |(name, count)| {
+			(name.clone(), *count)
+		});
 	let event = json!({"event":"MaterialCollected","Category":"Raw","Name":name,"Count":1});
 	let sequence = source.processed_through + 1;
 	let raw_line = format!("{event}\n");

@@ -11,6 +11,10 @@ async fn tiered_reader_has_only_market_bookkeeping_writes() -> Result<()> {
 	tokio::time::timeout(std::time::Duration::from_secs(120), proof()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof shares the same database principals across grant and refusal checks"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -47,7 +51,10 @@ async fn proof() -> Result<()> {
 	let spill=sqlx::query("SELECT count(*) FROM (SELECT repeat(md5(g::text),128) AS value FROM generate_series(1,40000) g ORDER BY value OFFSET 0) sorted")
 		.execute(&mut reader).await.unwrap_err();
 	assert_eq!(
-		spill.as_database_error().and_then(|e| e.code()).as_deref(),
+		spill
+			.as_database_error()
+			.and_then(sqlx::error::DatabaseError::code)
+			.as_deref(),
 		Some("53400")
 	);
 	sqlx::query("SET work_mem='4MB'")
@@ -102,7 +109,7 @@ async fn proof() -> Result<()> {
 	let now: String = sqlx::query_scalar("SELECT edda_market.effective_now()")
 		.fetch_one(&mut owner)
 		.await?;
-	let raw = json!({"id64":42,"name":"Synthetic","date":now,"coords":{"x":1,"y":2,"z":3},"stations":[{"id":4374738435u64,"name":"Synthetic Port","updateTime":now,"market":{"updateTime":now,"commodities":[{"name":"Gold","supply":10,"buyPrice":100}]}}]});
+	let raw = json!({"id64":42,"name":"Synthetic","date":now,"coords":{"x":1,"y":2,"z":3},"stations":[{"id":4_374_738_435u64,"name":"Synthetic Port","updateTime":now,"market":{"updateTime":now,"commodities":[{"name":"Gold","supply":10,"buyPrice":100}]}}]});
 	let input = tiered::spansh_record(&raw, serde_json::from_value(json!("live"))?, None)?;
 	tiered::ingest_index(&mut owner, &input.directory, &input.directory_evidence).await?;
 	let until:String=sqlx::query_scalar("SELECT to_char(($1::text::timestamptz+interval '60 seconds') AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US')||'000Z'")

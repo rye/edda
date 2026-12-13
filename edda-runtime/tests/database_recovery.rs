@@ -24,19 +24,15 @@ fn request(address: u64) -> Request {
 		required_observed_after: None,
 		retry_seconds: 3600,
 		max_attempts: 5,
-		max_bytes: 1048576,
+		max_bytes: 1_048_576,
 		max_bodies: 100,
 	}
 }
-fn extract(address: u64) -> Result<common::Extract> {
+fn extract(address: u64, x: f64) -> Result<common::Extract> {
 	common::Extract::for_system(
 		address,
 		&format!("Public {address}"),
-		PositionLy {
-			x: address as f64,
-			y: 0.,
-			z: 0.,
-		},
+		PositionLy { x, y: 0., z: 0. },
 		json!([common::body(
 			1,
 			&format!("Public {address} 1"),
@@ -154,6 +150,10 @@ async fn ambient_startup_options_probe() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit self-owned PostgreSQL process outage/restart/cancellation/pool-pressure proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Result<()> {
 	let mut cluster = IsolatedPostgres::start().await?;
 	let database = cluster.create_database().await?;
@@ -172,7 +172,7 @@ async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Res
 	configure_roles(&mut admin, &roles).await?;
 	authorize_login(&mut admin, &login, "importer").await?;
 	let mut importer = restricted(&database, &login).await?;
-	let initial = extract(42)?;
+	let initial = extract(42, 42.0)?;
 	let lease = register(&mut importer, &initial, 42, 120).await?;
 	ensure!(edda_ingestion::finish(&mut importer, &lease).await?["state"] == "complete");
 	let committed = durable_state(&mut admin).await?;
@@ -201,7 +201,7 @@ async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Res
 	ensure!(count == 1);
 	drop(two);
 	// Cancel a real in-flight import after its uncommitted public rows exist.
-	let cancelled = extract(43)?;
+	let cancelled = extract(43, 43.0)?;
 	let pending = register(&mut importer, &cancelled, 43, 120).await?;
 	let (send, receive) = tokio::sync::oneshot::channel();
 	let task = tokio::spawn(async move {
@@ -218,7 +218,11 @@ async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Res
 			.err()
 			.context("long query did not cancel")?;
 		ensure!(
-			error.as_database_error().and_then(|e| e.code()).as_deref() == Some("57014")
+			error
+				.as_database_error()
+				.and_then(sqlx::error::DatabaseError::code)
+				.as_deref()
+				== Some("57014")
 				&& error.to_string().contains("user request"),
 			"wrong cancellation: {error}"
 		);
@@ -288,7 +292,7 @@ async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Res
 	ensure!(count == 2, "bounded pool failed to recover after restart");
 	// Kill only this fixture process group during a second partial import. WAL
 	// recovery must discard every uncommitted fact, then fence/retry its lease.
-	let crash_source = extract(44)?;
+	let crash_source = extract(44, 44.0)?;
 	let crashed = register(&mut importer, &crash_source, 44, 2).await?;
 	let mut tx = importer.begin().await?;
 	begin_apply(&mut tx, &crashed, &crash_source).await?;

@@ -3,7 +3,7 @@ use crate::{
 	Bridge, MAX_OUTPUT_BYTES, catalog,
 	event_args::{RecentArgs, WaitArgs, valid_event_type},
 	hydration, private_views,
-	views::*,
+	views::{body_context_view, commander_context_view, opportunities_view},
 };
 use anyhow::{Context, Result, ensure};
 use edda_domain::query::{CommodityQuery, ConstructionHaulQuery, ConstructionQuery};
@@ -15,6 +15,7 @@ use rmcp::{
 	tool, tool_handler, tool_router,
 };
 use serde_json::Value;
+use std::fmt::Write as _;
 use std::time::Duration;
 fn json_result(result: Result<Value>) -> Result<CallToolResult, McpError> {
 	match result {
@@ -37,7 +38,7 @@ fn json_result(result: Result<Value>) -> Result<CallToolResult, McpError> {
 #[tool_router]
 impl Bridge {
 	#[tool(
-		description = "Find nearest observed markets selling a commodity for the commander to buy, using only the local galaxy store. Supply an exact commodity name/symbol; engineering materials are not commodities and unknown symbols are never guessed. Defaults: radius_ly 100, limit 20, min_stock 1, no age cutoff, include_carriers true. Optional center is [x,y,z] in light years; otherwise use last confirmed commander location, failing if unknown. Explicit center works offline. Results include distance, stock, prices, observation age, provenance and partial coverage; availability is not guaranteed. No upstream source requests.",
+		description = "Find nearest observed markets selling a commodity for the commander to buy, using only the local galaxy store. Supply an exact commodity name/symbol; engineering materials are not commodities and unknown symbols are never guessed. Defaults: radius_ly 100, limit 20, min_stock 1, no age cutoff, include_carriers true. Set max_age_seconds to a value from 0 through 3153600000 to limit observation age. Optional center is [x,y,z] in light years; otherwise use last confirmed commander location, failing if unknown. Explicit center works offline. Results include distance, stock, prices, observation age, provenance and partial coverage; availability is not guaranteed. No upstream source requests.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -56,7 +57,7 @@ impl Bridge {
 				.await
 		};
 		json_result(
-			tokio::select! { _ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = operation => result },
+			tokio::select! { () = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = operation => result },
 		)
 	}
 
@@ -75,7 +76,7 @@ impl Bridge {
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		json_result(tokio::select! {
-			_ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
 			result = self.construction_query("/v1/commander/construction", &args) => result,
 		})
 	}
@@ -100,7 +101,7 @@ impl Bridge {
 				.await
 		};
 		json_result(tokio::select! {
-			_ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
 			result = operation => result,
 		})
 	}
@@ -145,10 +146,10 @@ impl Bridge {
 			let source = self
 				.get_response_limit(&path, edda_journal_protocol::MAX_BATCH_BYTES)
 				.await?;
-			crate::game_file::view(source, &args)
+			crate::game_file::view(&source, &args)
 		};
 		json_result(
-			tokio::select! { _ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9), operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("game file deadline exceeded"))) },
+			tokio::select! { () = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9), operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("game file deadline exceeded"))) },
 		)
 	}
 	#[tool(
@@ -168,7 +169,7 @@ impl Bridge {
 		let operation =
 			tokio::time::timeout(Duration::from_secs(10), self.route_neutron_stars(args));
 		json_result(tokio::select! {
-			_ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
 			result = operation => result.unwrap_or_else(|_| Err(anyhow::anyhow!("route query deadline exceeded"))),
 		})
 	}
@@ -199,12 +200,12 @@ impl Bridge {
 					id.parse::<u64>().is_ok_and(|v| v.to_string() == *id),
 					"invalid market_id"
 				);
-				path.push_str(&format!("&market_id={id}"));
+				write!(path, "&market_id={id}").expect("writing to a String cannot fail");
 			}
 			self.get(&path).await
 		};
 		json_result(
-			tokio::select! { _ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9),operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("market history deadline exceeded"))) },
+			tokio::select! { () = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9),operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("market history deadline exceeded"))) },
 		)
 	}
 	#[tool(
@@ -234,7 +235,7 @@ impl Bridge {
 				.await
 		};
 		json_result(
-			tokio::select! {_=ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=tokio::time::timeout(Duration::from_secs(9),operation)=>result.unwrap_or_else(|_|Err(anyhow::anyhow!("catalog lookup deadline exceeded")))},
+			tokio::select! {()=ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=tokio::time::timeout(Duration::from_secs(9),operation)=>result.unwrap_or_else(|_|Err(anyhow::anyhow!("catalog lookup deadline exceeded")))},
 		)
 	}
 	#[tool(
@@ -264,7 +265,7 @@ impl Bridge {
 				.await
 		};
 		json_result(
-			tokio::select! {_=ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=tokio::time::timeout(Duration::from_secs(9),operation)=>result.unwrap_or_else(|_|Err(anyhow::anyhow!("catalog lookup deadline exceeded")))},
+			tokio::select! {()=ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=tokio::time::timeout(Duration::from_secs(9),operation)=>result.unwrap_or_else(|_|Err(anyhow::anyhow!("catalog lookup deadline exceeded")))},
 		)
 	}
 	#[tool(
@@ -312,7 +313,7 @@ impl Bridge {
 			.await)
 		};
 		json_result(
-			tokio::select! {_=ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=operation=>result},
+			tokio::select! {()=ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=operation=>result},
 		)
 	}
 	#[tool(
@@ -331,20 +332,19 @@ impl Bridge {
 	) -> Result<CallToolResult, McpError> {
 		// The permit covers center lookup, SQL and post-query admission together.
 		// Fast SQL must not permit an unbounded pile of slow HTTP demand calls.
-		let _permit = match self.slots.clone().try_acquire_owned() {
-			Ok(permit) => permit,
-			Err(_) => return json_result(Err(anyhow::anyhow!("too many concurrent bridge calls"))),
+		let Ok(_permit) = self.slots.clone().try_acquire_owned() else {
+			return json_result(Err(anyhow::anyhow!("too many concurrent bridge calls")));
 		};
 		let operation = self.search(&args);
 		let result = tokio::select! {
-			_ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
 			result = tokio::time::timeout(Duration::from_secs(9), operation) => result.unwrap_or_else(|_| Err(anyhow::anyhow!("catalog search deadline exceeded"))),
 		};
 		// Reserve an independent one-second post-query sub-budget (10s total).
 		// Dropping this future on cancellation also cancels the demand HTTP call.
 		let result = match result {
 			Ok(value) => tokio::select! {
-				_=ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),
+				()=ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),
 				value=hydration::finish(value,args.request_hydration,self.hydration.as_deref())=>Ok(value),
 			},
 			Err(error) => Err(error),
@@ -364,7 +364,7 @@ impl Bridge {
 		&self,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
-		let result = tokio::select! {_ = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.get("/v1/commander/context")=>result};
+		let result = tokio::select! {() = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.get("/v1/commander/context")=>result};
 		json_result(result.map(|v| commander_context_view(&v)))
 	}
 
@@ -381,7 +381,7 @@ impl Bridge {
 		&self,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
-		let result = tokio::select! {_ = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.get("/v1/commander/inventory")=>result};
+		let result = tokio::select! {() = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.get("/v1/commander/inventory")=>result};
 		json_result(result.map(|v| private_views::inventory(&v)))
 	}
 
@@ -398,7 +398,7 @@ impl Bridge {
 		&self,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
-		let result = tokio::select! {_ = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = self.get("/v1/commander/body-context") => result};
+		let result = tokio::select! {() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = self.get("/v1/commander/body-context") => result};
 		json_result(result.map(|value| body_context_view(&value)))
 	}
 
@@ -415,7 +415,7 @@ impl Bridge {
 		&self,
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
-		let result = tokio::select! {_ = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.get("/v1/commander/opportunities")=>result};
+		let result = tokio::select! {() = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.get("/v1/commander/opportunities")=>result};
 		json_result(result.map(|v| opportunities_view(&v)))
 	}
 
@@ -458,7 +458,7 @@ impl Bridge {
 				.await?;
 			crate::event_wait::compact_recent_page(page)
 		};
-		let result = tokio::select! {_ = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=operation=>result};
+		let result = tokio::select! {() = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=operation=>result};
 		json_result(result)
 	}
 
@@ -487,11 +487,15 @@ impl Bridge {
 				None,
 			));
 		}
-		let result = tokio::select! {_ = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.wait(args)=>result};
+		let result = tokio::select! {() = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.wait(args)=>result};
 		json_result(result)
 	}
 }
 
+#[expect(
+	clippy::unused_async_trait_impl,
+	reason = "The rmcp tool handler macro supplies the async trait implementation"
+)]
 #[tool_handler(
 	name = "edda-local-bridge",
 	version = "0.1.0",
@@ -549,7 +553,7 @@ mod tests {
 			.collect();
 		let page = crate::event_wait::compact_recent_page(json!({
 			"live_only_stream":true,
-			"ring":{"capacity_frames":256,"capacity_bytes":1048576,"retained":100,
+			"ring":{"capacity_frames":256,"capacity_bytes":1_048_576,"retained":100,
 				"oldest_sequence":u64::MAX-99,"latest_sequence":u64::MAX},
 			"frames":frames,"next_after":u64::MAX,"has_more":false,"gap":null,
 		}))

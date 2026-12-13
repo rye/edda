@@ -19,7 +19,7 @@ fn copy_archive(source: &Path, target: &Path) -> Result<()> {
 				fs::set_permissions(&destination, fs::Permissions::from_mode(0o700))?;
 				pending.push((entry.path(), destination));
 			} else {
-				ensure!(metadata.is_file() && metadata.len() <= 1048576);
+				ensure!(metadata.is_file() && metadata.len() <= 1_048_576);
 				fs::copy(entry.path(), destination)?;
 			}
 		}

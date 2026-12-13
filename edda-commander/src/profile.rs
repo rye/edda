@@ -17,6 +17,9 @@ pub struct CommanderProfile {
 	pub checkpoint: CheckpointBounds,
 }
 impl CommanderProfile {
+	/// # Errors
+	///
+	/// Returns an error if the profile or its resource limits violate the supported bounds.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			!self.profile_id.is_nil()
@@ -29,10 +32,10 @@ impl CommanderProfile {
 			"invalid fixed commander profile/stream identity"
 		);
 		ensure!(
-			(1..=5000000).contains(&self.max_history_records)
-				&& (1..=1099511627776).contains(&self.max_raw_bytes)
-				&& (1..=1099511627776).contains(&self.max_archive_bytes)
-				&& (1..=1000000).contains(&self.max_artifacts),
+			(1..=5_000_000).contains(&self.max_history_records)
+				&& (1..=1_099_511_627_776).contains(&self.max_raw_bytes)
+				&& (1..=1_099_511_627_776).contains(&self.max_archive_bytes)
+				&& (1..=1_000_000).contains(&self.max_artifacts),
 			"commander history requires finite explicit budgets"
 		);
 		self.checkpoint.validate()
@@ -57,6 +60,7 @@ impl Default for CommanderRoles {
 	}
 }
 impl CommanderRoles {
+	#[must_use]
 	pub fn with_prefix(prefix: &str) -> Self {
 		Self {
 			owner: format!("{prefix}_cmd_owner"),
@@ -65,9 +69,13 @@ impl CommanderRoles {
 			interest: format!("{prefix}_cmd_interest"),
 		}
 	}
+	#[must_use]
 	pub fn names(&self) -> [&str; 4] {
 		[&self.owner, &self.ingest, &self.reader, &self.interest]
 	}
+	/// # Errors
+	///
+	/// Returns an error if the profile or its resource limits violate the supported bounds.
 	pub fn validate(&self) -> Result<()> {
 		let names = self.names();
 		ensure!(

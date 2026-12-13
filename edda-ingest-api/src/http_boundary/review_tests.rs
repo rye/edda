@@ -93,6 +93,10 @@ fn request(sequence: u64) -> HttpRequest<Body> {
 		.body(Body::from(serde_json::to_vec(&batch).unwrap()))
 		.unwrap()
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn case(actual_handler: bool) -> Result<()> {
 	let owned = Owned::new()?;
 	let store = Arc::new(Mutex::new(Store::open(
@@ -127,9 +131,9 @@ async fn case(actual_handler: bool) -> Result<()> {
 		});
 	let (held_sender, held) = tokio::sync::oneshot::channel();
 	let (release_sender, release) = std::sync::mpsc::channel();
-	let blocked = store.clone();
+	let locked_store = store.clone();
 	let blocker = tokio::task::spawn_blocking(move || {
-		let _lock = blocked.lock().unwrap();
+		let _lock = locked_store.lock().unwrap();
 		let _ = held_sender.send(());
 		// A failed test cannot strand a blocking-pool thread indefinitely.
 		let _ = release.recv_timeout(Duration::from_secs(10));

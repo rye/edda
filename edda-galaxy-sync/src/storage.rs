@@ -72,6 +72,10 @@ fn record_sequence(name: &OsStr) -> Result<Option<u64>> {
 	Ok(Some(sequence))
 }
 
+#[expect(
+	clippy::unnecessary_debug_formatting,
+	reason = "quoted and escaped paths are part of the existing operator-facing diagnostic"
+)]
 pub fn records(root: &Path) -> Result<Vec<(u64, PathBuf)>> {
 	let mut out = Vec::new();
 	for entry in fs::read_dir(root.join("queue"))? {
@@ -188,7 +192,7 @@ mod retention_tests {
 		let d = tempfile::tempdir()?;
 		let p = d.path().join("row");
 		let f = File::create(&p)?;
-		let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(100000);
+		let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(100_000);
 		f.set_modified(stamp)?;
 		assert!(!old_enough(
 			&p,
@@ -198,7 +202,7 @@ mod retention_tests {
 		assert!(old_enough(
 			&p,
 			86400,
-			stamp + std::time::Duration::from_secs(86400)
+			stamp + std::time::Duration::from_hours(24)
 		)?);
 		assert!(!old_enough(
 			&p,

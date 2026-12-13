@@ -124,7 +124,11 @@ impl Read for VerifiedReader {
 				return Ok(0);
 			}
 			let remaining = self.witness.bytes - self.index as u64 * BLOCK as u64;
-			self.block = vec![0; remaining.min(BLOCK as u64) as usize];
+			self.block = vec![
+				0;
+				usize::try_from(remaining.min(BLOCK as u64))
+					.map_err(std::io::Error::other)?
+			];
 			self.position = 0;
 			self.witness.file.read_exact(&mut self.block)?;
 			self.guard.check_live().map_err(std::io::Error::other)?;

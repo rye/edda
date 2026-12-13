@@ -1,6 +1,7 @@
 //! Bounded storage monitoring and explicit operator maintenance. No arbitrary SQL.
 use super::{Options, secured};
 use crate::Credential;
+use anyhow::Context as _;
 use axum::{
 	Json, Router,
 	extract::{DefaultBodyLimit, State},
@@ -165,7 +166,7 @@ struct MaintenanceRequest {
 fn batch_limit() -> i64 {
 	1000
 }
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MaintenanceTable(&'static str);
 
 impl MaintenanceTable {
@@ -329,9 +330,10 @@ async fn run_operation(pool: &PgPool, operation: Operation, mode: Mode) -> anyho
 			Ok(result)
 		}
 		Operation::PurgeEvidence(limit) => {
-			let before = chrono::DateTime::from_timestamp(crate::now() as i64 - 30 * 86400, 0)
-				.unwrap()
-				.to_rfc3339();
+			let before =
+				chrono::DateTime::from_timestamp(i64::try_from(crate::now())? - 30 * 86_400, 0)
+					.context("evidence purge cutoff is outside the timestamp range")?
+					.to_rfc3339();
 			let mut result =
 				edda_galaxy::purge_evidence(&mut db, &before, limit.0, mode.dry_run()).await?;
 			result["status"] = json!(mode.status());

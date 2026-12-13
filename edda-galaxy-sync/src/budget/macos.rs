@@ -15,7 +15,7 @@ use std::{
 
 // ATTR_CMN_ERROR is absent from libc's constants. See sys/attr.h and
 // getattrlistbulk(2): returned attributes and per-entry error precede NAME.
-const ATTR_CMN_ERROR: u32 = 0x20000000;
+const ATTR_CMN_ERROR: u32 = 0x2000_0000;
 const COMMON: u32 = libc::ATTR_CMN_RETURNED_ATTRS
 	| ATTR_CMN_ERROR
 	| libc::ATTR_CMN_NAME
@@ -48,6 +48,10 @@ fn u32_at(bytes: &[u8], offset: usize) -> Result<u32> {
 	))
 }
 
+fn i32_at(bytes: &[u8], offset: usize) -> Result<i32> {
+	Ok(i32::from_ne_bytes(u32_at(bytes, offset)?.to_ne_bytes()))
+}
+
 fn parse(bytes: &[u8]) -> Result<Entry<'_>> {
 	// Darwin packs fields on four-byte boundaries. FSOPT_PACK_INVAL_ATTRS
 	// reserves missing common attributes, but directory entries still omit the
@@ -59,7 +63,7 @@ fn parse(bytes: &[u8]) -> Result<Entry<'_>> {
 		"bulk metadata missing name"
 	);
 	let start = 28i64
-		.checked_add(u32_at(bytes, 28)? as i32 as i64)
+		.checked_add(i64::from(i32_at(bytes, 28)?))
 		.context("bulk name offset overflow")?;
 	let start = usize::try_from(start).context("negative bulk name offset")?;
 	let end = start
@@ -91,8 +95,8 @@ fn parse(bytes: &[u8]) -> Result<Entry<'_>> {
 		name: OsStr::from_bytes(name),
 		common,
 		file,
-		error: u32_at(bytes, 24)? as i32,
-		dev: u32_at(bytes, 36)? as i32 as u64,
+		error: i32_at(bytes, 24)?,
+		dev: u64::from_ne_bytes(i64::from(i32_at(bytes, 36)?).to_ne_bytes()),
 		kind: u32_at(bytes, 40)?,
 		ino: u64::from_ne_bytes(bytes[44..52].try_into()?),
 		allocated,
@@ -128,10 +132,10 @@ pub(super) fn directory_allocated(
 		let count = unsafe {
 			libc::getattrlistbulk(
 				dir.as_raw_fd(),
-				(&mut attrs as *mut libc::attrlist).cast(),
+				(&raw mut attrs).cast(),
 				buffer.as_mut_ptr().cast(),
 				buffer.len(),
-				libc::FSOPT_PACK_INVAL_ATTRS as u64,
+				u64::from(libc::FSOPT_PACK_INVAL_ATTRS),
 			)
 		};
 		if count < 0 {
@@ -264,12 +268,7 @@ mod tests {
 		valid[32..36].copy_from_slice(&4u32.to_ne_bytes());
 		valid[60..64].copy_from_slice(b"abc\0");
 		assert_eq!(parse(&valid)?.name, "abc");
-		for (offset, value) in [
-			(28, -1i32 as u32),
-			(28, u32::MAX / 2),
-			(32, u32::MAX),
-			(32, 0),
-		] {
+		for (offset, value) in [(28, u32::MAX), (28, u32::MAX / 2), (32, u32::MAX), (32, 0)] {
 			let mut bad = valid.clone();
 			bad[offset..offset + 4].copy_from_slice(&value.to_ne_bytes());
 			assert!(parse(&bad).is_err());

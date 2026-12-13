@@ -26,13 +26,12 @@ pub const COMPANION_FILES: &[&str] = &[
 	"FCMaterials.json",
 ];
 
+#[must_use]
 pub fn valid_companion_name(name: &str) -> bool {
 	name.len() <= 64
-		&& name.ends_with(".json")
-		&& name.len() > 5
-		&& name[..name.len() - 5]
-			.bytes()
-			.all(|c| c.is_ascii_alphanumeric() || c == b'_')
+		&& name.strip_suffix(".json").is_some_and(|stem| {
+			!stem.is_empty() && stem.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+		})
 }
 
 /// A sampled file, separate from journal events and their ordered stream.
@@ -49,6 +48,7 @@ pub struct CompanionSnapshot {
 }
 
 impl CompanionSnapshot {
+	#[must_use]
 	pub fn valid(&self) -> bool {
 		self.schema_version == 1
 			&& valid_companion_name(&self.name)
@@ -82,11 +82,13 @@ pub struct JournalRecord {
 }
 
 impl JournalRecord {
+	#[must_use]
 	pub fn expected_event_id(&self) -> String {
 		event_id(&self.file_id, self.byte_offset, &self.raw_line)
 	}
 }
 
+#[must_use]
 pub fn event_id(file_id: &str, byte_offset: u64, raw_line: &str) -> String {
 	let mut hash = Sha256::new();
 	hash.update((file_id.len() as u64).to_be_bytes());

@@ -52,6 +52,10 @@ async fn refused(db: &mut PgConnection, sql: &str, id: Uuid, message: &str) -> R
 
 #[tokio::test]
 #[ignore = "owned isolated31 terminal empty/partial checkpoint insertion, proof rewrite and deletion refusal"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn terminal_abort_cannot_gain_a_checkpoint_or_rewrite_retained_proof() -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
 	let database = cluster.create_database().await?;
@@ -62,8 +66,8 @@ async fn terminal_abort_cannot_gain_a_checkpoint_or_rewrite_retained_proof() -> 
 		collector_id: CollectorId::new("abort-review")?,
 		stream_id: "abort-review-stream".into(),
 		max_history_records: 100,
-		max_raw_bytes: 1048576,
-		max_archive_bytes: 2097152,
+		max_raw_bytes: 1_048_576,
+		max_archive_bytes: 2_097_152,
 		max_artifacts: 100,
 		checkpoint: CheckpointBounds {
 			max_bytes: 8192,
@@ -111,7 +115,7 @@ async fn terminal_abort_cannot_gain_a_checkpoint_or_rewrite_retained_proof() -> 
 	let limits = RebindLimits {
 		max_files: 100,
 		max_records: 100,
-		max_archive_bytes: 2097152,
+		max_archive_bytes: 2_097_152,
 		max_seconds: 60,
 	};
 	commander_setup_generation_lifecycle(&mut db, &raw.path, &limits).await?;
@@ -247,7 +251,7 @@ async fn terminal_abort_cannot_gain_a_checkpoint_or_rewrite_retained_proof() -> 
 		.open(raw.path.join("store.lock"))?;
 	held.try_lock()?;
 	let snapshot =
-		verify_backup_archive(&mut db, &raw.path, &held, 100, 100, 2097152, 60, None).await?;
+		verify_backup_archive(&mut db, &raw.path, &held, 100, 100, 2_097_152, 60, None).await?;
 	ensure!(snapshot.version == 3 && snapshot.aborted_generation_count == Some(2));
 	for (key, value) in [
 		("version", json!(1)),

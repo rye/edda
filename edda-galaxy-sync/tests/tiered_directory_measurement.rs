@@ -33,7 +33,7 @@ fn synthetic() -> Result<report::Samples> {
 		let raw = if i == 997 {
 			headers[0].raw.clone()
 		} else {
-			json!({"id64":id,"name":format!("Generated system {id} {}", "x".repeat((i%80) as usize)),"coords":{"x":(i as f64-500.)*31.125,"y":(i%13) as f64*0.1,"z":(i%173) as f64*-7.25},"date":"2026-10-01T00:00:00Z","timestamps":{"coords":"2026-10-02T01:00:00+01:00"}})
+			json!({"id64":id,"name":format!("Generated system {id} {}", "x".repeat((i%80) as usize)),"coords":{"x":(f64::from(u32::try_from(i).expect("bounded fixture value"))-500.)*31.125,"y":f64::from(u32::try_from(i%13).expect("bounded fixture value"))*0.1,"z":f64::from(u32::try_from(i%173).expect("bounded fixture value"))*-7.25},"date":"2026-10-01T00:00:00Z","timestamps":{"coords":"2026-10-02T01:00:00+01:00"}})
 		};
 		let encoded = serde_json::to_vec(&raw)?;
 		bytes += encoded.len();
@@ -157,8 +157,12 @@ async fn diagnostics(db: &mut sqlx::PgConnection, expected: &Expected) -> Result
 		for (axis, v) in xyz.iter_mut().zip([p.value.x, p.value.y, p.value.z]) {
 			axis.push(v);
 		}
-		names.push(name.value.len() as f64);
-		chars.push(name.value.chars().count() as f64);
+		names.push(f64::from(
+			u32::try_from(name.value.len()).expect("bounded fixture value"),
+		));
+		chars.push(f64::from(
+			u32::try_from(name.value.chars().count()).expect("bounded fixture value"),
+		));
 		*normalized_names
 			.entry(name.value.to_lowercase())
 			.or_insert(0usize) += 1;
@@ -179,7 +183,7 @@ async fn diagnostics(db: &mut sqlx::PgConnection, expected: &Expected) -> Result
 		"directory-only fixture wrote detail/market authority"
 	);
 	Ok(
-		json!({"costs":costs,"indexes":indexes,"quantile_percentiles":[0,25,50,75,100],"xyz_quantiles":xyz.map(quantiles),"name_byte_quantiles":quantiles(names),"name_character_quantiles":quantiles(chars),"duplicate_lowercase_name_occurrences":normalized_names.values().map(|n|n-1).sum::<usize>(),"occupied_root_cells":roots.len(),"root_occupancy_quantiles":quantiles(roots.values().map(|n|*n as f64).collect()),"forbidden_rows":forbidden}),
+		json!({"costs":costs,"indexes":indexes,"quantile_percentiles":[0,25,50,75,100],"xyz_quantiles":xyz.map(quantiles),"name_byte_quantiles":quantiles(names),"name_character_quantiles":quantiles(chars),"duplicate_lowercase_name_occurrences":normalized_names.values().map(|n|n-1).sum::<usize>(),"occupied_root_cells":roots.len(),"root_occupancy_quantiles":quantiles(roots.values().map(|n|f64::from(u32::try_from(*n).expect("bounded fixture value"))).collect()),"forbidden_rows":forbidden}),
 	)
 }
 fn allocation_delta(now: &Value, before: &Value) -> Value {
@@ -198,12 +202,19 @@ fn allocation_delta(now: &Value, before: &Value) -> Value {
 			let b = before["relation_allocated_blocks_bytes"][name][c]
 				.as_u64()
 				.unwrap_or(0);
-			components.insert(c.into(), json!({"current":n,"delta":n as i128-b as i128}));
+			components.insert(
+				c.into(),
+				json!({"current":n,"delta":i128::from(n)-i128::from(b)}),
+			);
 		}
 		result.insert(name.into(), components.into());
 	}
 	result.into()
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn measure(
 	pg: &IsolatedPostgres,
 	monitor: &footprint::Monitor,
@@ -334,7 +345,7 @@ async fn measure(
 		written = target;
 	}
 	Ok(
-		json!({"measurement":"S9-current-directory-only-v1","mode":if actual {"authenticated-retained-report"} else {"synthetic"},"selection":samples.summary,"report_sha256":if actual {Some(report_auth::REPORT_SHA)} else {None},"authentication_and_parsing_ms":authentication_ms,"migration_ms":migration_ms,"baseline":baseline,"phases":phases,"limits":{"cluster_bytes":268435456,"monitor_ms":20,"proof_seconds":240},"semantics":["transaction timings include real outer durability; exclude adaptation, setup, readback and diagnostics","monitor runs during writes and adds observer overhead; sampled peaks are not absolute quotas","all distinct identities read through actual facade after each cumulative commit","all-new eligibility is not instrumented branch execution","logical costs and relation lengths are not physical inode allocation","all baseline relations are listed; per-phase other relations and length crosschecks encode only changes from that baseline, with unchanged values inherited","report authenticates retained measurement only; complete-record header hashes cannot be recomputed; no fresh source authority","header-only validation does not re-establish whole-record semantic/header correspondence","ranked sample records do not establish population uniqueness or representativeness; no extrapolation or fit forecast"]}),
+		json!({"measurement":"S9-current-directory-only-v1","mode":if actual {"authenticated-retained-report"} else {"synthetic"},"selection":samples.summary,"report_sha256":if actual {Some(report_auth::REPORT_SHA)} else {None},"authentication_and_parsing_ms":authentication_ms,"migration_ms":migration_ms,"baseline":baseline,"phases":phases,"limits":{"cluster_bytes":268_435_456,"monitor_ms":20,"proof_seconds":240},"semantics":["transaction timings include real outer durability; exclude adaptation, setup, readback and diagnostics","monitor runs during writes and adds observer overhead; sampled peaks are not absolute quotas","all distinct identities read through actual facade after each cumulative commit","all-new eligibility is not instrumented branch execution","logical costs and relation lengths are not physical inode allocation","all baseline relations are listed; per-phase other relations and length crosschecks encode only changes from that baseline, with unchanged values inherited","report authenticates retained measurement only; complete-record header hashes cannot be recomputed; no fresh source authority","header-only validation does not re-establish whole-record semantic/header correspondence","ranked sample records do not establish population uniqueness or representativeness; no extrapolation or fit forecast"]}),
 	)
 }
 async fn proof(actual: bool) -> Result<()> {
@@ -352,7 +363,7 @@ async fn proof(actual: bool) -> Result<()> {
 	let monitor = footprint::Monitor::start(owned_root.clone(), pg.data_dir().join("pg_wal"));
 	let result = tokio::select! {
 		r = measure(&pg, &monitor, samples, authentication_ms, actual) => r,
-		_ = monitor.violation() => Err(anyhow::anyhow!("periodic fixture bound refused")),
+		() = monitor.violation() => Err(anyhow::anyhow!("periodic fixture bound refused")),
 	};
 	let bound = monitor.check();
 	drop(monitor);

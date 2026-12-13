@@ -3,6 +3,9 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 
+/// # Errors
+///
+/// Returns an error if the catalog resource totals cannot be read.
 pub async fn resource_counts(db: &mut PgConnection) -> Result<Value> {
 	let row = sqlx::query("SELECT (SELECT count(*) FROM edda_catalog.system_catalog) AS systems,(SELECT count(*) FROM edda_catalog.system_positions) AS positions,(SELECT count(*) FROM edda_catalog.body_catalog) AS body_identities,(SELECT count(*) FROM edda_catalog.body_observation) AS body_observations,(SELECT count(*) FROM edda_catalog.body_material_observation) AS material_observations")
         .fetch_one(db).await?;

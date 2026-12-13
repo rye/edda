@@ -22,11 +22,7 @@ fn receipt(a: Accounting) -> Result<Receipt> {
 	Ok(Receipt {
 		binding_hash: semantic_hash(&binding)?,
 		binding,
-		progress: RunProgress {
-			accounting: a.clone(),
-			..Default::default()
-		},
-		last_ordinal: a.scanned_records as i64,
+		last_ordinal: i64::try_from(a.scanned_records).expect("bounded fixture value"),
 		parser_eof: a.parser_eof,
 		decompressor_eof: a.decompressor_eof,
 		complete: a.completed()?,
@@ -36,6 +32,10 @@ fn receipt(a: Accounting) -> Result<Receipt> {
 			a.detail_failed_deferred_records,
 		),
 		witness_beyond_checkpoint: false,
+		progress: RunProgress {
+			accounting: a,
+			..Default::default()
+		},
 	})
 }
 fn cases() -> Value {

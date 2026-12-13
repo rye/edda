@@ -27,7 +27,7 @@ fn archive(
 		ensure!(edda_journal_archive::valid_artifact_key("batch", &key));
 		let raw = read_bytes(&mut File::open(entry.path())?, MAX_ARTIFACT_BYTES)?;
 		bytes += raw.len() as u64;
-		ensure!(bytes <= 100663296 && artifacts.len() < ARTIFACTS as usize);
+		ensure!(bytes <= 100_663_296 && artifacts.len() < ARTIFACTS as usize);
 		for stored in decode_batch(&raw, DecodeMode::Strict)?.records {
 			let record = stored.record;
 			let index = usize::try_from(record.sequence.checked_sub(1).context("zero sequence")?)?;
@@ -153,15 +153,19 @@ async fn collect(f: &Fixture, source: &Path, binary: &Path, run: usize) -> Resul
 #[tokio::test]
 #[ignore = "actual collector and isolated SQL API history proof; build collector first; optional explicit EDDA_SQL_REPLAY_JOURNAL_DIR"]
 async fn actual_collector_preserves_history_and_restart_never_reuploads() -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(600), run(false)).await??;
+	Box::pin(tokio::time::timeout(Duration::from_secs(600), run(false))).await??;
 	Ok(())
 }
 #[tokio::test]
 #[ignore = "actual collector SQL history plus audited backup, closed restore, physical rebind and one resumed delta; build collector first"]
 async fn actual_collector_history_survives_backup_restore_rebind_and_one_delta() -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(600), run(true)).await??;
+	Box::pin(tokio::time::timeout(Duration::from_secs(600), run(true))).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn run(with_recovery: bool) -> Result<()> {
 	let started = Instant::now();
 	let binary = binary().await?;
@@ -242,7 +246,7 @@ async fn run(with_recovery: bool) -> Result<()> {
 		.fetch_one(&mut f.admin)
 		.await?;
 	ensure!(
-		indexed == expected.len() as i64,
+		indexed == i64::try_from(expected.len()).unwrap(),
 		"collector SQL index count differs from source"
 	);
 	let before = {
@@ -294,7 +298,7 @@ async fn run(with_recovery: bool) -> Result<()> {
 	let mut report = json!({"schema_version":1,"status":"passed","complete_records":expected.len(),"files":history.paths.len(),
         "source_bytes":history.source_bytes,"partial_tail_bytes":history.partial_tail_bytes,"archive_artifacts":artifacts.len(),
         "checkpoint_bytes":checkpoint.len(),"raw_source_fidelity_verified":true,"collector_restart_reupload":false,
-        "sql_api_crash_restart_verified":true,"collector_stream_initialized_once":true,"max_spool_bytes":2097152,
+        "sql_api_crash_restart_verified":true,"collector_stream_initialized_once":true,"max_spool_bytes":2_097_152,
         "parser_version":3,"malformed_events":baseline.malformed_events,"unknown_events":baseline.unknown_events,
         "elapsed_seconds":started.elapsed().as_secs_f64(),
         "scope":"Actual collector capture/delivery and isolated SQL API. No live service, independent game count validation, handover, backup, throughput or Windows claim."});

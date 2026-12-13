@@ -1,5 +1,8 @@
 //! CLI documents and dispatch for explicit parser upgrades.
-use super::*;
+use super::{
+	PgConnection, Result, Uuid, Value, authorize, commander_plan_parser_upgrade,
+	commander_setup_parser_upgrade, commander_upgrade_parser,
+};
 use anyhow::ensure;
 use clap::Subcommand;
 use serde::de::DeserializeOwned;
@@ -38,6 +41,9 @@ fn read<T: DeserializeOwned>(path: PathBuf) -> Result<T> {
 	);
 	Ok(serde_json::from_slice(&bytes)?)
 }
+/// # Errors
+/// Returns an error if the selected parser upgrade operation rejects its arguments or
+/// fails.
 pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 	authorize(db).await?;
 	match command {

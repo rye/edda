@@ -8,7 +8,7 @@ use std::{fs, path::PathBuf};
 
 struct Extract(PathBuf);
 impl Extract {
-	fn new(bodies: Value, label: &str) -> Result<Self> {
+	fn new(bodies: &Value, label: &str) -> Result<Self> {
 		let path =
 			std::env::temp_dir().join(format!("edda-catalog-integrity-{}", uuid::Uuid::new_v4()));
 		fs::create_dir(&path)?;
@@ -29,7 +29,7 @@ impl Drop for Extract {
 	}
 }
 
-fn body(id: u64, name: &str, parents: Value, materials: Value) -> Value {
+fn body(id: u64, name: &str, parents: &Value, materials: &Value) -> Value {
 	json!({"game_body_id":id,"body_address":null,"name":name,"body_type":"Planet","sub_type":"Rocky body",
         "landable":true,"arrival_distance_ls":1,"surface_temperature_k":100,"parents":parents,
         "material_percent":materials,"observed_at":"2026-01-01T00:00:00Z"})
@@ -42,6 +42,10 @@ async fn counts(db: &mut PgConnection) -> Result<(i64, i64)> {
 
 #[tokio::test]
 #[ignore = "explicit local PostgreSQL integrity proof; creates/removes a disposable database"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One SQL proof compares registry, identity and rollback using the same catalog"
+)]
 async fn public_catalog_registry_aliases_parents_and_rollback() -> Result<()> {
 	let database = TestDatabase::create().await?;
 	let mut db = database.connect().await?;
@@ -61,13 +65,13 @@ async fn public_catalog_registry_aliases_parents_and_rollback() -> Result<()> {
 		);
 	}
 	let extract = Extract::new(
-		json!([
-			body(1, "Synthetic 1", json!([]), json!({})),
+		&json!([
+			body(1, "Synthetic 1", &json!([]), &json!({})),
 			body(
 				2,
 				"Synthetic 2",
-				json!([{"Planet":1},{"Null":0}]),
-				json!({"polonium":1.25,"unobtainium":3.0})
+				&json!([{"Planet":1},{"Null":0}]),
+				&json!({"polonium":1.25,"unobtainium":3.0})
 			)
 		]),
 		"valid-one",
@@ -108,9 +112,9 @@ async fn public_catalog_registry_aliases_parents_and_rollback() -> Result<()> {
 		.await?;
 	ensure!(aliases == 2, "body aliases missing");
 	let cyclic = Extract::new(
-		json!([
-			body(1, "Cycle 1", json!([{"Planet":2}]), json!({})),
-			body(2, "Cycle 2", json!([{"Planet":1}]), json!({}))
+		&json!([
+			body(1, "Cycle 1", &json!([{"Planet":2}]), &json!({})),
+			body(2, "Cycle 2", &json!([{"Planet":1}]), &json!({}))
 		]),
 		"cycle",
 	)?;
@@ -122,7 +126,7 @@ async fn public_catalog_registry_aliases_parents_and_rollback() -> Result<()> {
 		"invalid tree changed committed catalog"
 	);
 	let invalid = Extract::new(
-		json!([body(3, "Invalid", json!([]), json!({"polonium":101}))]),
+		&json!([body(3, "Invalid", &json!([]), &json!({"polonium":101}))]),
 		"invalid-percent",
 	)?;
 	ensure!(

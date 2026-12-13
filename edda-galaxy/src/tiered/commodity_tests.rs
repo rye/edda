@@ -18,6 +18,10 @@ async fn existing_commodity_facade_reconciles_geometry_and_current_head() -> Res
 	tokio::time::timeout(std::time::Duration::from_secs(120), proof()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -84,11 +88,12 @@ async fn proof() -> Result<()> {
 	let paused = query_boundary(&mut db, World::Live, &q, &charges, boundary).await?;
 	assert_eq!(paused.len(), 1);
 	assert_eq!(paused[0].position_ly.value.x, 1.);
-	assert!(
+	assert_eq!(
 		crate::find_commodity(&mut db, &q).await?["results"]
 			.as_array()
 			.unwrap()
-			.is_empty()
+			.as_slice(),
+		[] as [Value; 0]
 	);
 	// Restore a nearer, newer coordinate and supersede stock with observed zero.
 	overlay(&mut db, 2, 1., &now).await?;
@@ -118,19 +123,21 @@ async fn proof() -> Result<()> {
 		&charges,
 	)
 	.await?;
-	assert!(
+	assert_eq!(
 		crate::find_commodity(&mut db, &q).await?["results"]
 			.as_array()
 			.unwrap()
-			.is_empty()
+			.as_slice(),
+		[] as [Value; 0]
 	);
 	let mut q_unknown = q.clone();
 	q_unknown.commodity = "polonium".into();
-	assert!(
+	assert_eq!(
 		crate::find_commodity(&mut db, &q_unknown).await?["results"]
 			.as_array()
 			.unwrap()
-			.is_empty()
+			.as_slice(),
+		[] as [Value; 0]
 	);
 	sqlx::query("BEGIN").execute(&mut db).await?;
 	assert!(crate::find_commodity(&mut db, &q).await.is_err());

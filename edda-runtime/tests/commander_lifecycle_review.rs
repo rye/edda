@@ -70,8 +70,8 @@ impl Fixture {
 			collector_id: CollectorId::new("lifecycle-review")?,
 			stream_id: "lifecycle-review-stream".into(),
 			max_history_records: 1000,
-			max_raw_bytes: 8388608,
-			max_archive_bytes: 16777216,
+			max_raw_bytes: 8_388_608,
+			max_archive_bytes: 16_777_216,
 			max_artifacts: 100,
 			checkpoint: CheckpointBounds {
 				max_bytes: 4096,
@@ -198,7 +198,7 @@ impl Fixture {
 			&lock,
 			100,
 			1000,
-			16777216,
+			16_777_216,
 			60,
 			None,
 		)
@@ -208,7 +208,7 @@ impl Fixture {
 		RebindLimits {
 			max_files: 100,
 			max_records: 1000,
-			max_archive_bytes: 16777216,
+			max_archive_bytes: 16_777_216,
 			max_seconds: 60,
 		}
 	}
@@ -260,6 +260,10 @@ async fn legacy_orphan_builds_stop_at_capacity_without_inventing_abort_or_deleti
 
 #[tokio::test]
 #[ignore = "owned real legacy snapshot and decoder-only30 DTO compatibility, bounded inventory/policy and optional-field semantics"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn snapshot_v1_omission_and_v2_policy_counts_are_strictly_versioned() -> Result<()> {
 	let mut f = Fixture::new(true).await?;
 	let legacy = f.snapshot().await?;
@@ -393,8 +397,10 @@ async fn oversized_checkpoint_is_rejected_by_inventory_before_sql_payload_alloca
 		"over-profile checkpoint passed backup lifecycle inventory"
 	);
 	let mut bytes = vec![];
-	fs::File::open(log)?.take(4194305).read_to_end(&mut bytes)?;
-	ensure!(bytes.len() <= 4194304 && start <= bytes.len());
+	fs::File::open(log)?
+		.take(4_194_305)
+		.read_to_end(&mut bytes)?;
+	ensure!(bytes.len() <= 4_194_304 && start <= bytes.len());
 	let trace = std::str::from_utf8(&bytes[start..])?;
 	ensure!(
 		trace.contains("AS invalid FROM edda_commander.generation"),
@@ -412,6 +418,10 @@ async fn oversized_checkpoint_is_rejected_by_inventory_before_sql_payload_alloca
 
 #[tokio::test]
 #[ignore = "owned actual30 policy/plan CAS, exact retired payload-only pruning, idempotency and stable source generation"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn actual_retired_reclamation_preserves_identity_receipts_metadata_and_source_generation()
 -> Result<()> {
 	let mut f = Fixture::new(true).await?;
@@ -610,6 +620,10 @@ async fn actual_retired_reclamation_preserves_identity_receipts_metadata_and_sou
 
 #[tokio::test]
 #[ignore = "owned actual30 active/building/duplicate/missing candidate refusal, policy CAS and raw-BEGIN no implicit caller commit"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn lifecycle_refuses_protected_candidates_bad_fences_and_raw_transactions_without_mutation()
 -> Result<()> {
 	let mut f = Fixture::new(true).await?;
@@ -738,6 +752,10 @@ async fn lifecycle_refuses_protected_candidates_bad_fences_and_raw_transactions_
 
 #[tokio::test]
 #[ignore = "owned actual30 private role denials and strict current/session operator qualification before policy mutation"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn lifecycle_ports_refuse_runtime_roles_downscoped_operators_and_untrusted_sessions()
 -> Result<()> {
 	let mut f = Fixture::new(true).await?;
@@ -847,6 +865,10 @@ async fn lifecycle_ports_refuse_runtime_roles_downscoped_operators_and_untrusted
 
 #[tokio::test]
 #[ignore = "owned actual28/30 prepared rebind freezes policy, refuses lifecycle mutation and protects last previous/next checkpoint references"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn pending_rebind_policy_cas_and_last_reference_protection_preserve_raw_authority()
 -> Result<()> {
 	let mut f = Fixture::new(true).await?;

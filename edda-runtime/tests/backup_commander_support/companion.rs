@@ -13,7 +13,7 @@ fn directory(path: &Path) -> Result<()> {
 fn envelope(f: &Fixture, name: &str, content: &str, history: bool) -> Value {
 	serde_json::json!({"snapshot":{"schema_version":1,"collector_id":f.profile.collector_id.as_str(),"name":name,
         "captured_at_unix":u64::MAX,"content":content,"sha256":format!("{:x}",Sha256::digest(content.as_bytes()))},
-        "received_at_unix":1234567,"retention":if history {"immutable_market_snapshot"} else {"latest_observed_version"}})
+        "received_at_unix":1_234_567,"retention":if history {"immutable_market_snapshot"} else {"latest_observed_version"}})
 }
 fn put(f: &Fixture, relative: &str, value: &Value) -> Result<Vec<u8>> {
 	let bytes = serde_json::to_vec_pretty(value)?;
@@ -210,7 +210,8 @@ async fn invalid_companions_are_refused_without_discarding_source_data() -> Resu
 			2 => changed["snapshot"]["sha256"] = serde_json::json!("0".repeat(64)),
 			3 => changed["received_at_unix"] = serde_json::json!(-1),
 			4 => {
-				changed["unexpected_private_field"] = serde_json::json!("MUST_NOT_APPEAR_IN_ERRORS")
+				changed["unexpected_private_field"] =
+					serde_json::json!("MUST_NOT_APPEAR_IN_ERRORS");
 			}
 			_ => unreachable!(),
 		}
@@ -301,7 +302,8 @@ async fn companion_manifest_and_market_identity_are_verified_before_restore_publ
 			}
 			2 => changed["companion"]["files"] = serde_json::json!(0),
 			3 => {
-				changed["companion"]["market_history"]["sha256"] = serde_json::json!("0".repeat(64))
+				changed["companion"]["market_history"]["sha256"] =
+					serde_json::json!("0".repeat(64));
 			}
 			_ => unreachable!(),
 		}

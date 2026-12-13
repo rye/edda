@@ -6,6 +6,10 @@ use serde_json::Value;
 use sqlx::{Connection, PgConnection};
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL read-only backup/restore role-audit proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn audit_refuses_stale_acl_owner_binding_and_service_without_repair() -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
 	let database = cluster.create_database().await?;

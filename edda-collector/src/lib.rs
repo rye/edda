@@ -83,6 +83,10 @@ fn read_snapshot(path: &Path, limit: usize) -> Result<State> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "The persisted checkpoint has independent current and historical source and replacement flags"
+)]
 struct Checkpoint {
 	file_id: String,
 	first_line_digest: String,
@@ -257,7 +261,7 @@ mod tests {
 		fs::write(&path, format!(" {}\r\n", "b".repeat(24))).unwrap();
 		assert_eq!(read_credential_file(&path).unwrap(), "b".repeat(24));
 		for value in [
-			"".into(),
+			String::new(),
 			"short".into(),
 			"a".repeat(4097),
 			format!("{}\u{7f}", "a".repeat(24)),
@@ -327,6 +331,28 @@ mod tests {
 		let legacy: State = serde_json::from_value(before.clone()).unwrap();
 		assert!(!legacy.paused);
 		assert_eq!(serde_json::to_value(legacy).unwrap(), before);
+	}
+
+	#[test]
+	fn last_snapshot_generation_retains_current_and_previous() {
+		let fixture = Fixture::new();
+		let mut store = fixture.store();
+		let previous = store
+			.directory
+			.join(format!("snapshot-{:020}.json", u64::MAX - 1));
+		let current = store
+			.directory
+			.join(format!("snapshot-{:020}.json", u64::MAX));
+		store.generation = u64::MAX - 2;
+		store.persist().unwrap();
+		store.persist().unwrap();
+
+		assert!(previous.is_file());
+		assert!(current.is_file());
+		assert_eq!(
+			store.persist().unwrap_err().to_string(),
+			"snapshot generation exhausted"
+		);
 	}
 
 	#[cfg(unix)]
@@ -411,7 +437,10 @@ mod tests {
 		store.acknowledge(&batch, &receipt).unwrap();
 		fs::write(f.journal(), b"first\nsecond\n").unwrap();
 		assert_eq!(store.capture(&f.root.join("journals"), CAP).unwrap(), 0);
-		assert!(store.state.pending.is_empty());
+		assert_eq!(
+			store.state.pending,
+			[] as [edda_journal_protocol::JournalRecord; 0]
+		);
 		assert_eq!(store.state.next_sequence, 3);
 		drop(store);
 		let mut store = f.store();
@@ -732,7 +761,10 @@ mod tests {
 			processed_through: 2,
 		};
 		store.acknowledge(&batch, &receipt).unwrap();
-		assert!(store.state.pending.is_empty());
+		assert_eq!(
+			store.state.pending,
+			[] as [edda_journal_protocol::JournalRecord; 0]
+		);
 	}
 
 	#[test]
@@ -953,9 +985,8 @@ mod tests {
 		file.set_len(MAX_SNAPSHOT_BYTES as u64 + 1).unwrap();
 		drop(file);
 		drop(store);
-		let error = match Store::open(&f.root.join("state")) {
-			Ok(_) => panic!("oversized latest snapshot accepted"),
-			Err(error) => error,
+		let Err(error) = Store::open(&f.root.join("state")) else {
+			panic!("oversized latest snapshot accepted");
 		};
 		assert!(
 			error

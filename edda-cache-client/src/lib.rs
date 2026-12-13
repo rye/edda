@@ -16,6 +16,8 @@ pub struct DemandRequest {
 	pub idempotency_key: String,
 }
 impl DemandRequest {
+	/// # Errors
+	/// Returns an error if the demand scope, idempotency key, or fingerprint is invalid.
 	pub fn validate(&self) -> Result<()> {
 		self.center.validate()?;
 		ensure!(
@@ -51,6 +53,9 @@ pub struct DemandReceipt {
 	pub admitted_systems: u32,
 }
 impl DemandReceipt {
+	/// # Errors
+	/// Returns an error if the receipt status and fields are inconsistent or exceed their
+	/// bounds.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			[
@@ -100,6 +105,7 @@ impl DemandReceipt {
 		);
 		Ok(())
 	}
+	#[must_use]
 	pub fn unavailable() -> Self {
 		Self {
 			status: "unavailable".into(),
@@ -110,6 +116,7 @@ impl DemandReceipt {
 			admitted_systems: 0,
 		}
 	}
+	#[must_use]
 	pub fn rejected(status: &str, reason: &str) -> Self {
 		Self {
 			status: status.into(),
@@ -174,10 +181,17 @@ pub struct DemandClient {
 	token: String,
 }
 impl DemandClient {
+	/// # Errors
+	/// Returns an error for an invalid service URL or bearer token, or if client construction
+	/// fails.
 	pub fn new(base: &str, token: String, allow_loopback_http: bool) -> Result<Self> {
 		Self::with_routing(base, token, allow_loopback_http, false)
 	}
 	/// Fixed-endpoint service mode: ambient proxy configuration cannot reroute credentials.
+	///
+	/// # Errors
+	/// Returns an error for an invalid service URL or bearer token, or if direct client
+	/// construction fails.
 	pub fn new_direct(base: &str, token: String, allow_loopback_http: bool) -> Result<Self> {
 		Self::with_routing(base, token, allow_loopback_http, true)
 	}
@@ -224,7 +238,7 @@ impl DemandClient {
 			let mut endpoint = self.endpoint.clone();
 			endpoint
 				.path_segments_mut()
-				.map_err(|_| anyhow::anyhow!("invalid status endpoint"))?
+				.map_err(|()| anyhow::anyhow!("invalid status endpoint"))?
 				.push(&id.to_string());
 			let response = self
 				.client
@@ -253,6 +267,9 @@ pub struct InterestClient {
 	token: String,
 }
 impl InterestClient {
+	/// # Errors
+	/// Returns an error for an invalid service URL, a malformed bearer token, or a client
+	/// setup failure.
 	pub fn new(base: &str, token: String, allow_loopback_http: bool) -> Result<Self> {
 		ensure!(
 			(24..=4096).contains(&token.len()) && !token.chars().any(char::is_control),
@@ -264,6 +281,9 @@ impl InterestClient {
 			token,
 		})
 	}
+	/// # Errors
+	/// Returns an error if the request fails, the response is unsuccessful or oversized, or
+	/// the reported interest is invalid.
 	pub async fn read(&self) -> Result<edda_domain::CoarseInterest> {
 		let response = self
 			.client
@@ -281,6 +301,10 @@ impl InterestClient {
 
 /// A minute-bounded retry key, namespaced by authenticated application configuration.
 /// The namespace never grants scope: the controller maps its independent credential.
+///
+/// # Errors
+/// Returns an error if the namespace has an invalid length or contains disallowed
+/// characters.
 pub fn validate_namespace(namespace: &str) -> Result<()> {
 	ensure!(
 		!namespace.is_empty()
@@ -292,6 +316,8 @@ pub fn validate_namespace(namespace: &str) -> Result<()> {
 	);
 	Ok(())
 }
+/// # Errors
+/// Returns an error if the namespace or generated demand request is invalid.
 pub fn request_for(
 	suggestion: HydrationSuggestion,
 	namespace: &str,

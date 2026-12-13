@@ -3,6 +3,7 @@ use edda_sources::{
 	ArtifactContext, FailureReason, QuarantineLimits, SourceFailureCode, StreamFailure,
 	stream_spansh_quarantined,
 };
+use std::fmt::Write as _;
 use std::io::Cursor;
 
 #[test]
@@ -15,7 +16,8 @@ fn duplicate_early_in_record_cannot_hide_a_later_object_key_limit() {
 			if key > 0 {
 				record.push(',');
 			}
-			record.push_str(&format!("\"k{}\":0", if repeated { 0 } else { key }));
+			write!(record, "\"k{}\":0", if repeated { 0 } else { key })
+				.expect("writing to a String cannot fail");
 		}
 		record.push_str("}}");
 		let input = format!(

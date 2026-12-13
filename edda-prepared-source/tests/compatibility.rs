@@ -77,7 +77,7 @@ fn original_manifest_bytes_and_source_ids_remain_exact_across_supported_revision
 		assert_eq!(source.manifest_hash(), hash);
 		assert_eq!(
 			source.normalizer_revision(),
-			revision.unwrap_or(format) as i32
+			i32::try_from(revision.unwrap_or(format))?
 		);
 		assert_eq!(source.bytes(), LINE.len() as u64);
 		assert_eq!(source.bodies(), 0);

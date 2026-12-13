@@ -123,7 +123,10 @@ mod tests {
 	#[test]
 	fn incomplete_disconnect_data_is_not_dispatched_and_empty_data_is_valid() {
 		let mut decoder = Decoder::new();
-		assert!(decoder.feed(b"data: incomplete\n").unwrap().is_empty());
+		assert_eq!(
+			decoder.feed(b"data: incomplete\n").unwrap(),
+			[] as [Frame; 0]
+		);
 		let mut decoder = Decoder::new();
 		assert_eq!(decoder.feed(b"data:\n\n").unwrap()[0].data, "");
 		assert_eq!(decoder.feed(b"data: next\r\r").unwrap()[0].data, "next");

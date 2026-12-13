@@ -5,10 +5,18 @@ use std::sync::OnceLock;
 
 #[derive(Deserialize)]
 struct Map {
-	regionmap: Vec<Vec<(usize, u8)>>,
+	regionmap: Vec<Vec<(u32, u8)>>,
 }
 
+#[expect(
+	clippy::cast_possible_truncation,
+	clippy::cast_sign_loss,
+	reason = "the floored row coordinate is checked to be in 0..2048"
+)]
+/// # Panics
+/// Panics if the compiled-in region map is malformed.
 pub fn region(position: PositionLy) -> Option<u8> {
+	static MAP: OnceLock<Map> = OnceLock::new();
 	if ![position.x, position.y, position.z]
 		.iter()
 		.all(|v| v.is_finite())
@@ -21,7 +29,6 @@ pub fn region(position: PositionLy) -> Option<u8> {
 	if !(0. ..2048.).contains(&x) || !(0. ..2048.).contains(&z) {
 		return None;
 	}
-	static MAP: OnceLock<Map> = OnceLock::new();
 	let map = MAP.get_or_init(|| {
 		serde_json::from_str(include_str!(
 			"../../assets/elite-dangerous-region-map/RegionMapData.json"
@@ -31,7 +38,7 @@ pub fn region(position: PositionLy) -> Option<u8> {
 	let mut end = 0;
 	for &(width, region) in &map.regionmap[z as usize] {
 		end += width;
-		if x < end as f64 {
+		if x < f64::from(end) {
 			return (region != 0).then_some(region);
 		}
 	}

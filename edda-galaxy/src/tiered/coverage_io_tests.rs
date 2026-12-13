@@ -35,7 +35,7 @@ async fn put(db: &mut PgConnection, b: &SourceRunBinding, a: &Accounting) -> Res
 		..Default::default()
 	};
 	sqlx::query("INSERT INTO edda_galaxy_v1.import_run VALUES(decode($1,'hex'),$2,$3,$4,$5,$6,$7) ON CONFLICT(binding_hash) DO UPDATE SET binding=excluded.binding,progress=excluded.progress,last_ordinal=excluded.last_ordinal,parser_eof=excluded.parser_eof,decompressor_eof=excluded.decompressor_eof,complete=excluded.complete")
-		.bind(&hash).bind(serde_json::to_value(b)?).bind(serde_json::to_value(progress)?).bind(a.scanned_records as i64).bind(a.parser_eof).bind(a.decompressor_eof).bind(a.completed()?).execute(db).await?;
+		.bind(&hash).bind(serde_json::to_value(b)?).bind(serde_json::to_value(progress)?).bind(i64::try_from(a.scanned_records).expect("bounded fixture value")).bind(a.parser_eof).bind(a.decompressor_eof).bind(a.completed()?).execute(db).await?;
 	Ok(hash)
 }
 async fn witness(
@@ -92,6 +92,10 @@ async fn coverage_sql_snapshot_integrity_and_roles() -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(180), proof()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -409,7 +413,10 @@ async fn proof() -> Result<()> {
 	] {
 		let error = sqlx::query(sql).execute(&mut restricted).await.unwrap_err();
 		assert_eq!(
-			error.as_database_error().and_then(|e| e.code()).as_deref(),
+			error
+				.as_database_error()
+				.and_then(sqlx::error::DatabaseError::code)
+				.as_deref(),
 			Some("42501")
 		);
 	}
@@ -439,14 +446,14 @@ async fn metadata_proof() -> Result<()> {
 	migrate_tiered(&mut db).await?;
 	let a: Accounting = serde_json::from_value(cases()["cases"][0]["accounting"].clone())?;
 	let mut b = binding(World::Live, 0xab)?;
-	b.source.parser = "".into();
+	b.source.parser = String::new();
 	let base: i32 = sqlx::query_scalar("SELECT octet_length(convert_to($1::jsonb::text,'UTF8'))")
 		.bind(serde_json::to_value(&b)?)
 		.fetch_one(&mut db)
 		.await?;
 	let remaining = METADATA_BYTES - base;
-	b.source.parser =
-		"é".repeat((remaining / 2) as usize) + if remaining % 2 == 1 { "a" } else { "" };
+	b.source.parser = "é".repeat(usize::try_from(remaining / 2).expect("bounded fixture value"))
+		+ if remaining % 2 == 1 { "a" } else { "" };
 	assert!(b.source.parser.chars().count() < METADATA_BYTES as usize);
 	put(&mut db, &b, &a).await?;
 	let bytes: i32 = sqlx::query_scalar(
@@ -476,8 +483,8 @@ async fn metadata_proof() -> Result<()> {
 		.fetch_one(&mut db)
 		.await?;
 	let remaining = METADATA_BYTES - base;
-	let mut value =
-		"é".repeat((remaining / 2) as usize) + if remaining % 2 == 1 { "a" } else { "" };
+	let mut value = "é".repeat(usize::try_from(remaining / 2).expect("bounded fixture value"))
+		+ if remaining % 2 == 1 { "a" } else { "" };
 	for oversized in [false, true] {
 		if oversized {
 			value.push('x');

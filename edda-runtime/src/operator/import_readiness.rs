@@ -7,6 +7,10 @@ use sqlx::{Connection, PgConnection};
 const MAX_GROWTH_BYTES: u64 = 1 << 40;
 
 #[derive(Debug, clap::Args, Serialize)]
+#[expect(
+	clippy::struct_field_names,
+	reason = "CLI flags and report fields include their byte units"
+)]
 pub struct ImportGrowth {
 	/// Projected additional database bytes, including estimated index growth.
 	#[arg(long, value_parser = clap::value_parser!(u64).range(..=MAX_GROWTH_BYTES))]
@@ -38,7 +42,8 @@ fn from_admission(admission: &Value, growth: &ImportGrowth) -> Value {
 	let age = admission["observation_age_seconds"].as_f64();
 	let max_age = admission["observation_max_age_seconds"]
 		.as_u64()
-		.filter(|n| (1..=300).contains(n));
+		.filter(|n| (1..=300).contains(n))
+		.and_then(|n| u32::try_from(n).ok());
 	// Admission exposes a fractional age in seconds. The bounded integer limit
 	// converts exactly to f64, and the SQL comparison also accepts equality.
 	// An attested scope additionally requires the exact SQL age check to pass.
@@ -46,7 +51,7 @@ fn from_admission(admission: &Value, growth: &ImportGrowth) -> Value {
 		&& revision.is_some()
 		&& age
 			.zip(max_age)
-			.is_some_and(|(age, max)| (0.0..=max as f64).contains(&age))
+			.is_some_and(|(age, max)| (0.0..=f64::from(max)).contains(&age))
 		&& [
 			"database_bytes",
 			"filesystem_available_bytes",
@@ -217,7 +222,7 @@ mod tests {
 		let mut admission = fresh_admission();
 		admission["observation_age_seconds"] = json!(60.0);
 		assert_eq!(from_admission(&admission, &GROWTH)["status"], "ready");
-		admission["observation_age_seconds"] = json!(60.000001);
+		admission["observation_age_seconds"] = json!(60.000_001);
 		assert_eq!(
 			from_admission(&admission, &GROWTH)["status"],
 			"insufficient_evidence"

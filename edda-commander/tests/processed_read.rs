@@ -36,6 +36,10 @@ fn record(sequence: u64) -> StoredRecord {
 		received_at_unix: 100,
 	}
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "One bounded read proof tracks the same authority through successive durability states"
+)]
 async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	use std::os::unix::fs::DirBuilderExt;
 	let database = pg.create_database().await?;
@@ -493,7 +497,7 @@ async fn fenced_processed_reads_preserve_scope_and_reverify_raw() -> Result<()> 
 	let result = loop {
 		tokio::select! {
 			r = &mut work => break r,
-			_ = &mut deadline => break Err(anyhow::anyhow!("owned context proof timeout")),
+			() = &mut deadline => break Err(anyhow::anyhow!("owned context proof timeout")),
 			_ = tick.tick() => {
 				allocated = allocated.max(pg.allocated_footprint_bytes()?);
 				logical = logical.max(pg.footprint_bytes()?);
@@ -509,7 +513,7 @@ async fn fenced_processed_reads_preserve_scope_and_reverify_raw() -> Result<()> 
 	ensure!(!root.exists(), "owned fixture cleanup incomplete");
 	println!(
 		"{}",
-		json!({"allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"bound_bytes":268435456,"runtime_bound_seconds":120,"fixture_records":3,"cleanup_confirmed":true,"limits":"periodic cooperative sampling, not a quota or absolute transient peak; startup not continuously sampled"})
+		json!({"allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"bound_bytes":268_435_456,"runtime_bound_seconds":120,"fixture_records":3,"cleanup_confirmed":true,"limits":"periodic cooperative sampling, not a quota or absolute transient peak; startup not continuously sampled"})
 	);
 	result
 }

@@ -1,13 +1,14 @@
 //! Only the compiled protocol reducer decides counters and success flags.
-use super::*;
+use super::{
+	Accounting, Connection, PgConnection, Result, Value, World, address_bits, checkpoint, ensure,
+	ip, json, tiered,
+};
 type SeenRow = (i64, Option<i64>, bool, bool);
 pub async fn tripwire(db: &mut PgConnection) -> Result<()> {
 	let (rows,bytes):(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy_v1.import_deferred),pg_total_relation_size('edda_galaxy_v1.import_deferred')::bigint").fetch_one(db).await?;
 	ensure!(
-		rows >= 0
-			&& rows as u64 <= ip::MAX_DEFERRED_RECORDS
-			&& bytes >= 0
-			&& bytes as u64 <= ip::MAX_DEFERRED_ALLOCATION_BYTES,
+		u64::try_from(rows).is_ok_and(|n| n <= ip::MAX_DEFERRED_RECORDS)
+			&& u64::try_from(bytes).is_ok_and(|n| n <= ip::MAX_DEFERRED_ALLOCATION_BYTES),
 		"global source deferral tripwire exhausted"
 	);
 	Ok(())
@@ -24,12 +25,16 @@ pub async fn apply(
 	} else {
 		None
 	};
-	let prior = row.map(|(first, selected, index, details)| ip::Seen {
-		first_ordinal: first as u64,
-		first_selected_ordinal: selected.map(|v| v as u64),
-		index_committed: index,
-		details_committed: details,
-	});
+	let prior = row
+		.map(|(first, selected, index, details)| -> Result<_> {
+			Ok(ip::Seen {
+				first_ordinal: u64::try_from(first)?,
+				first_selected_ordinal: selected.map(u64::try_from).transpose()?,
+				index_committed: index,
+				details_committed: details,
+			})
+		})
+		.transpose()?;
 	let (next, state) = ip::advance(counts, prior.as_ref(), outcome)?;
 	if let (Some(id), Some(state)) = (outcome.address, state) {
 		sqlx::query("INSERT INTO edda_galaxy_v1.import_seen VALUES($1,$2,$3,$4,$5) ON CONFLICT(address_bits) DO UPDATE SET first_selected_ordinal=EXCLUDED.first_selected_ordinal,index_committed=EXCLUDED.index_committed,details_committed=EXCLUDED.details_committed")

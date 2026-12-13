@@ -61,6 +61,11 @@ async fn bounded(db: &mut PgConnection) -> Result<()> {
 /// Operator/internal cache-owner capability. The runtime cache principal is
 /// deliberately not granted this function: it certifies guards through the
 /// cache-owned function that reads current pins/interest/leases itself.
+///
+/// # Errors
+///
+/// Returns an error if the guard projection or validity is out of range, the expected
+/// generation or revision differs, or the database rejects the replacement.
 pub async fn replace_guards(
 	db: &mut PgConnection,
 	expected_generation: i64,
@@ -70,7 +75,7 @@ pub async fn replace_guards(
 	guards: &[SystemGuard],
 ) -> Result<GuardSnapshot> {
 	ensure!(
-		guards.len() <= 100000,
+		guards.len() <= 100_000,
 		"guard projection exceeds finite bound"
 	);
 	ensure!(
@@ -87,7 +92,7 @@ pub async fn replace_guards(
 			.bind(expected_generation)
 			.bind(expected_revision)
 			.bind(policy_version)
-			.bind(valid_seconds as i32)
+			.bind(i32::try_from(valid_seconds)?)
 			.bind(ids)
 			.bind(reasons)
 			.fetch_one(&mut *tx)
@@ -96,6 +101,9 @@ pub async fn replace_guards(
 	tx.commit().await?;
 	Ok(snapshot)
 }
+/// # Errors
+///
+/// Returns an error if the guard status cannot be read or contains an invalid revision.
 pub async fn protection_revision(db: &mut PgConnection) -> Result<i64> {
 	let value: Value = sqlx::query_scalar("SELECT edda_retention.guard_status()")
 		.fetch_one(db)
@@ -105,12 +113,20 @@ pub async fn protection_revision(db: &mut PgConnection) -> Result<i64> {
 		.context("invalid protection revision")
 }
 /// Cross-owner invalidation remains inside the caller's transaction.
+///
+/// # Errors
+///
+/// Returns an error if the database rejects or cannot execute guard invalidation.
 pub async fn invalidate_guards_in_transaction(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 	sqlx::query("SELECT edda_retention.invalidate_guards()")
 		.execute(&mut **tx)
 		.await?;
 	Ok(())
 }
+/// # Errors
+///
+/// Returns an error if the system scope, row limit, or validity is out of range, or the
+/// database rejects the plan.
 pub async fn plan_eviction(
 	db: &mut PgConnection,
 	systems: &[SystemId],
@@ -123,7 +139,7 @@ pub async fn plan_eviction(
 		"eviction plan requires 1..100 systems"
 	);
 	ensure!(
-		(1..=250000).contains(&max_rows) && (1..=300).contains(&valid_seconds),
+		(1..=250_000).contains(&max_rows) && (1..=300).contains(&valid_seconds),
 		"invalid bounded eviction plan"
 	);
 	edda_pg_session::ensure_typed_or_idle_connection(db).await?;
@@ -132,13 +148,17 @@ pub async fn plan_eviction(
 	let value = sqlx::query_scalar("SELECT edda_retention.plan_eviction($1,$2,$3,$4)")
 		.bind(systems.iter().map(|s| s.get()).collect::<Vec<_>>())
 		.bind(tier.as_str())
-		.bind(max_rows as i32)
-		.bind(valid_seconds as i32)
+		.bind(i32::try_from(max_rows)?)
+		.bind(i32::try_from(valid_seconds)?)
 		.fetch_one(&mut *tx)
 		.await?;
 	tx.commit().await?;
 	Ok(value)
 }
+/// # Errors
+///
+/// Returns an error if the plan ID is invalid, the generation fence fails, or the eviction
+/// fails in the database.
 pub async fn execute_eviction(
 	db: &mut PgConnection,
 	plan_id: &str,
@@ -156,6 +176,9 @@ pub async fn execute_eviction(
 	tx.commit().await?;
 	Ok(value)
 }
+/// # Errors
+///
+/// Returns an error if the age or row limit is out of range, or the database query fails.
 pub async fn prune_plan_history(
 	db: &mut PgConnection,
 	min_age_seconds: u32,
@@ -175,8 +198,8 @@ pub async fn prune_plan_history(
 	}
 	bounded(&mut tx).await?;
 	let value = sqlx::query_scalar("SELECT edda_retention.prune_plan_history($1,$2,$3)")
-		.bind(min_age_seconds as i32)
-		.bind(limit as i32)
+		.bind(i32::try_from(min_age_seconds)?)
+		.bind(i32::try_from(limit)?)
 		.bind(dry_run)
 		.fetch_one(&mut *tx)
 		.await?;

@@ -35,6 +35,7 @@ impl Binding {
 		self
 	}
 
+	#[must_use]
 	pub const fn with_flag(mut self, flag: &'static str) -> Self {
 		self.flag = flag;
 		self
@@ -253,6 +254,9 @@ impl ConnectionSources {
 
 	/// Inspect the same configuration files as the child, without parsing or
 	/// consuming the arguments that will be forwarded to it.
+	///
+	/// # Errors
+	/// Returns an error if configuration arguments or files are invalid.
 	pub fn for_launch(
 		application: &str,
 		directory: &Path,
@@ -264,6 +268,7 @@ impl ConnectionSources {
 		Self::new(application, directory, &files, true, env)
 	}
 
+	#[must_use]
 	pub fn has_override(&self, args: &[OsString], binding: Binding) -> bool {
 		explicit_flag(args, binding.flag)
 			|| self.has_config(binding.flag)
@@ -272,6 +277,7 @@ impl ConnectionSources {
 
 	/// Supply a missing development default, or forward an existing environment
 	/// override for compatibility with clients built before profile support.
+	#[must_use]
 	pub fn launch_value(
 		&self,
 		args: &[OsString],

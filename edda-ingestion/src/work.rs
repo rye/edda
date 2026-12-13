@@ -24,6 +24,9 @@ pub struct Request {
 	pub max_bodies: u64,
 }
 impl Request {
+	/// # Errors
+	/// Returns an error if scope, priority, freshness, generation, or retry and resource
+	/// limits are invalid.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			!self.systems.is_empty() && self.systems.len() <= 64,
@@ -47,7 +50,7 @@ impl Request {
 		);
 		ensure!(
 			(1..=64 * 1024 * 1024).contains(&self.max_bytes)
-				&& (1..=100000).contains(&self.max_bodies),
+				&& (1..=100_000).contains(&self.max_bodies),
 			"work exceeds finite byte/body budgets"
 		);
 		if let Some(t) = &self.required_observed_after {
@@ -64,6 +67,8 @@ pub struct Lease {
 	pub source_id: String,
 }
 
+/// # Errors
+/// Returns an error if the request is invalid or work cannot be enqueued.
 pub async fn enqueue(db: &mut PgConnection, request: &Request) -> Result<Value> {
 	enqueue_inner(db, request, false).await
 }
@@ -73,6 +78,11 @@ pub(crate) async fn enqueue_inner(
 	interest: bool,
 ) -> Result<Value> {
 	request.validate()?;
+	let priority = i32::try_from(request.priority)?;
+	let required_revision = i32::try_from(request.required_revision)?;
+	let max_attempts = i32::try_from(request.max_attempts)?;
+	let max_bytes = i64::try_from(request.max_bytes)?;
+	let max_bodies = i64::try_from(request.max_bodies)?;
 	let systems = request
 		.systems
 		.iter()
@@ -95,7 +105,7 @@ pub(crate) async fn enqueue_inner(
 		reasons.extend(request.reasons.iter().cloned());
 		ensure!(reasons.len() <= 16, "coalesced work exceeds reason budget");
 		let stronger:bool=sqlx::query_scalar("SELECT required_generation<$2 OR required_revision<$3 OR ($4::text IS NOT NULL AND (required_observed_after IS NULL OR required_observed_after<($4::text)::timestamptz)) OR max_bytes>$5 OR max_bodies>$6 OR max_attempts>$7 OR policy_version<>$8 OR (interest_managed AND coalesce(last_error='interest_expired',false) AND NOT $9) FROM edda_ingestion.work WHERE id=$1")
-            .bind(&id).bind(request.required_generation).bind(request.required_revision as i32).bind(&request.required_observed_after).bind(request.max_bytes as i64).bind(request.max_bodies as i64).bind(request.max_attempts as i32).bind(&request.policy_version).bind(interest).fetch_one(&mut *tx).await?;
+            .bind(&id).bind(request.required_generation).bind(required_revision).bind(&request.required_observed_after).bind(max_bytes).bind(max_bodies).bind(max_attempts).bind(&request.policy_version).bind(interest).fetch_one(&mut *tx).await?;
 		if stronger {
 			let history: i64 =
 				sqlx::query_scalar("SELECT count(*) FROM edda_ingestion.attempt WHERE job_id=$1")
@@ -112,7 +122,7 @@ pub(crate) async fn enqueue_inner(
 			edda_catalog::retention::invalidate_guards_in_transaction(&mut tx).await?;
 		}
 		sqlx::query("UPDATE edda_ingestion.work SET priority=greatest(priority,$2),base_priority=CASE WHEN $13 THEN base_priority ELSE greatest(base_priority,$2) END,interest_managed=interest_managed AND $13,reasons=$3,required_generation=greatest(required_generation,$4),required_revision=greatest(required_revision,$5),required_observed_after=greatest(required_observed_after,($6::text)::timestamptz),policy_version=CASE WHEN $7 THEN $8 ELSE policy_version END,state=CASE WHEN $7 THEN 'queued' ELSE state END,attempts=CASE WHEN $7 THEN 0 ELSE attempts END,fence=fence+CASE WHEN $7 THEN 1 ELSE 0 END,worker_id=CASE WHEN $7 THEN NULL ELSE worker_id END,lease_until=CASE WHEN $7 THEN NULL ELSE lease_until END,available_at=CASE WHEN $7 THEN clock_timestamp() ELSE available_at END,retry_deadline=CASE WHEN $7 THEN clock_timestamp()+($9::double precision*interval '1 second') ELSE retry_deadline END,max_bytes=least(max_bytes,$10),max_bodies=least(max_bodies,$11),max_attempts=least(max_attempts,$12),receipt=CASE WHEN $7 THEN NULL ELSE receipt END,last_error=CASE WHEN $7 THEN NULL ELSE last_error END,updated_at=clock_timestamp() WHERE id=$1")
-            .bind(&id).bind(request.priority as i32).bind(reasons.into_iter().collect::<Vec<_>>()).bind(request.required_generation).bind(request.required_revision as i32).bind(&request.required_observed_after).bind(stronger).bind(&request.policy_version).bind(f64::from(request.retry_seconds)).bind(request.max_bytes as i64).bind(request.max_bodies as i64).bind(request.max_attempts as i32).bind(interest).execute(&mut *tx).await?;
+            .bind(&id).bind(priority).bind(reasons.into_iter().collect::<Vec<_>>()).bind(request.required_generation).bind(required_revision).bind(&request.required_observed_after).bind(stronger).bind(&request.policy_version).bind(f64::from(request.retry_seconds)).bind(max_bytes).bind(max_bodies).bind(max_attempts).bind(interest).execute(&mut *tx).await?;
 		tx.commit().await?;
 		return Ok(json!({"job_id":id,"status":"coalesced","reopened":stronger}));
 	}
@@ -125,7 +135,7 @@ pub(crate) async fn enqueue_inner(
 	);
 	let id = uuid::Uuid::new_v4().to_string();
 	sqlx::query("INSERT INTO edda_ingestion.work(id,request_key,systems,tier,priority,reasons,policy_version,required_generation,required_revision,required_observed_after,state,max_attempts,retry_deadline,max_bytes,max_bodies,base_priority,interest_managed) VALUES($1,$2,($3::text[])::numeric[],$4,$5,$6,$7,$8,$9,($10::text)::timestamptz,'queued',$11,clock_timestamp()+($12::double precision*interval '1 second'),$13,$14,$5,$15)")
-        .bind(&id).bind(key).bind(systems).bind(request.tier.as_str()).bind(request.priority as i32).bind(request.reasons.iter().collect::<Vec<_>>()).bind(&request.policy_version).bind(request.required_generation).bind(request.required_revision as i32).bind(&request.required_observed_after).bind(request.max_attempts as i32).bind(f64::from(request.retry_seconds)).bind(request.max_bytes as i64).bind(request.max_bodies as i64).bind(interest).execute(&mut *tx).await?;
+        .bind(&id).bind(key).bind(systems).bind(request.tier.as_str()).bind(priority).bind(request.reasons.iter().collect::<Vec<_>>()).bind(&request.policy_version).bind(request.required_generation).bind(required_revision).bind(&request.required_observed_after).bind(max_attempts).bind(f64::from(request.retry_seconds)).bind(max_bytes).bind(max_bodies).bind(interest).execute(&mut *tx).await?;
 	tx.commit().await?;
 	Ok(json!({"job_id":id,"status":"accepted"}))
 }
@@ -164,6 +174,9 @@ fn trigger_resource_refusal(error: &sqlx::Error) -> Option<&'static str> {
 
 /// No lease is taken when measured resource admission is paused. Direct SQL
 /// remains protected by the admission trigger, including races after preflight.
+///
+/// # Errors
+/// Returns an error if lease parameters are invalid or the claim transaction fails.
 pub async fn claim(
 	db: &mut PgConnection,
 	worker: &str,
@@ -264,6 +277,9 @@ async fn claim_outcome(
 	Ok(ClaimOutcome::Idle)
 }
 
+/// # Errors
+/// Returns an error if the lease is lost, the source is unavailable or invalid, or the
+/// catalog merge or completion fails.
 pub async fn finish(db: &mut PgConnection, lease: &Lease) -> Result<Value> {
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
@@ -277,8 +293,8 @@ pub async fn finish(db: &mut PgConnection, lease: &Lease) -> Result<Value> {
 			.collect::<Result<BTreeSet<SystemAddress>>>()?,
 		tier: DetailTier::parse(&row.get::<String, _>("tier"))?,
 		manifest_sha256: row.get("manifest_sha256"),
-		max_bytes: row.get::<i64, _>("max_bytes") as u64,
-		max_bodies: row.get::<i64, _>("max_bodies") as u64,
+		max_bytes: u64::try_from(row.get::<i64, _>("max_bytes"))?,
+		max_bodies: u64::try_from(row.get::<i64, _>("max_bodies"))?,
 	};
 	let directory: String = row.get("directory");
 	// Catalog uses a nested transaction/savepoint. Its commit cannot publish
@@ -320,6 +336,8 @@ pub async fn finish(db: &mut PgConnection, lease: &Lease) -> Result<Value> {
 	Ok(json!({"job_id":lease.job_id,"fence":lease.fence,"state":"complete","checkpoint":receipt}))
 }
 
+/// # Errors
+/// Returns an error if the reason is invalid, the lease is stale, or retry recording fails.
 pub async fn retry(
 	db: &mut PgConnection,
 	lease: &Lease,
@@ -341,7 +359,9 @@ pub async fn retry(
 	} else {
 		"retry_wait"
 	};
-	let delay = 2i32.pow(row.get::<i32, _>("attempts") as u32).min(60);
+	let delay = 2i32
+		.pow(u32::try_from(row.get::<i32, _>("attempts"))?)
+		.min(60);
 	sqlx::query("UPDATE edda_ingestion.work SET state=$3,worker_id=NULL,lease_until=NULL,last_error=$4,available_at=clock_timestamp()+($5::double precision*interval '1 second'),updated_at=clock_timestamp() WHERE id=$1 AND fence=$2")
         .bind(&lease.job_id).bind(lease.fence).bind(state).bind(error).bind(f64::from(delay)).execute(&mut *tx).await?;
 	sqlx::query("UPDATE edda_ingestion.attempt SET state=$3,error_code=$4,finished_at=clock_timestamp() WHERE job_id=$1 AND fence=$2 AND state='running'").bind(&lease.job_id).bind(lease.fence).bind(if state=="waiting_for_source"{"source_missing"}else{state}).bind(error).execute(&mut *tx).await?;
@@ -355,6 +375,8 @@ pub async fn retry(
 	)
 }
 
+/// # Errors
+/// Returns an error if the limit is invalid or the work query fails.
 pub async fn status(db: &mut PgConnection, limit: u32) -> Result<Value> {
 	ensure!((1..=100).contains(&limit), "status limit must be 1..100");
 	let mut tx = db.begin().await?;
@@ -377,17 +399,23 @@ pub async fn status(db: &mut PgConnection, limit: u32) -> Result<Value> {
 		.collect::<serde_json::Map<_, _>>();
 	tx.commit().await?;
 	Ok(
-		json!({"counts":counts,"jobs":jobs,"limits":{"source_bytes":67108864,"source_systems":64,"source_bodies":100000,"active_leases":2,"work_history":8192,"max_attempts":5},"scope":"operator_only"}),
+		json!({"counts":counts,"jobs":jobs,"limits":{"source_bytes":67_108_864,"source_systems":64,"source_bodies":100_000,"active_leases":2,"work_history":8192,"max_attempts":5},"scope":"operator_only"}),
 	)
 }
 
 /// One bounded work unit; caller stops taking new leases on shutdown. Work is
 /// rolled back on cancellation and reclaimed by finite lease expiry after crash.
+///
+/// # Errors
+/// Returns an error if a job cannot be claimed or its outcome cannot be recorded.
 pub async fn run_one(db: &mut PgConnection, worker: &str) -> Result<Value> {
 	run_one_with_lease(db, worker, 120).await
 }
 /// Operator-configured finite lease; useful for short recovery trials as well
 /// as production tuning. It never extends a lease after work was claimed.
+///
+/// # Errors
+/// Returns an error if the lease cannot be acquired or the job outcome cannot be recorded.
 pub async fn run_one_with_lease(
 	db: &mut PgConnection,
 	worker: &str,

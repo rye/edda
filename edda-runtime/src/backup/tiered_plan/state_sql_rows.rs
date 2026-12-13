@@ -211,18 +211,20 @@ async fn rows_inner(
 				.map_err(|_| "descriptive frame refused")?;
 			// decode verified this length against actual initialized cells; Framer
 			// independently checks it again through the close-table report totals.
-			let framed: u64 = row
+			let frame_bytes: u64 = row
 				.try_get::<i64, _>(1)
 				.map_err(|_| "descriptive frame count refused")?
 				.try_into()
 				.map_err(|_| "descriptive frame count refused")?;
-			trace.max_frame = trace.max_frame.max(framed);
+			trace.max_frame = trace.max_frame.max(frame_bytes);
 			trace.max_key = trace.max_key.max(
 				row.try_get::<i64, _>(2)
-					.map_err(|_| "descriptive key count refused")? as u64,
+					.map_err(|_| "descriptive key count refused")?
+					.try_into()
+					.map_err(|_| "descriptive key count refused")?,
 			);
 			budget
-				.accept_row(framed)
+				.accept_row(frame_bytes)
 				.map_err(|_| "descriptive row budget refused")?;
 			deadline_check(deadline)?;
 			previous = Some(row);

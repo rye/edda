@@ -45,7 +45,7 @@ async fn conversion_binding_upgrade_preserves_history_and_rolls_back() -> Result
 	tokio::time::timeout(Duration::from_secs(120),async {
 		let mut pg=IsolatedPostgres::start().await?;
 		let monitor=footprint::Monitor::start(pg.root().into(),pg.data_dir().join("pg_wal"));
-		let result=tokio::select! {r=proof(&pg)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
+		let result=tokio::select! {r=proof(&pg)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
 		println!("{}",json!({"proof":"conversion_binding_migration","cluster":monitor.summary()}));
 		drop(monitor);pg.stop().await?;result
 	}).await??;

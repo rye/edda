@@ -1,7 +1,8 @@
 //! Strict descriptive section. No SQL, file, snapshot or allocation authority.
 use super::*;
 use serde::{Deserialize, Serialize};
-const DURABLE: usize = 26;
+const DURABLE: usize = DURABLE_WIRE as usize;
+const DURABLE_WIRE: u32 = 26;
 const METADATA_BYTES: usize = 65_536;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,7 +40,7 @@ impl Limits {
 	fn valid(self) -> bool {
 		self.table_rows > 0
 			&& self.table_rows <= self.total_rows
-			&& self.total_rows <= i64::MAX as u64
+			&& i64::try_from(self.total_rows).is_ok()
 			&& self.table_framed_bytes > 0
 			&& self.table_framed_bytes <= self.total_framed_bytes
 			&& self.total_framed_bytes <= 236_990_713_146
@@ -62,7 +63,7 @@ fn digest(text: &str) -> Result<[u8; 32], Failure> {
 	Ok(bytes)
 }
 fn hex(bytes: [u8; 32]) -> String {
-	bytes.iter().map(|v| format!("{v:02x}")).collect()
+	format!("{:x}", sha2::digest::Output::<sha2::Sha256>::from(bytes))
 }
 fn minimum(table: &Table) -> Option<u64> {
 	table.columns.iter().copied().try_fold(5u64, |n, c| {
@@ -160,7 +161,7 @@ impl StateSection {
 		let mut hash = Sha256::new();
 		sized(&mut hash, b"edda-tiered-backup-state-v1");
 		hash.update(registry_hash());
-		hash.update((DURABLE as u32).to_be_bytes());
+		hash.update(DURABLE_WIRE.to_be_bytes());
 		for r in &self.tables {
 			sized(&mut hash, r.table.as_bytes());
 			hash.update(r.rows.to_be_bytes());
@@ -221,7 +222,7 @@ mod tests {
 			sequence: Sequence {
 				name: SEQUENCE.into(),
 				owned_by: SEQUENCE_OWNER.into(),
-				last_value: 2147483647,
+				last_value: 2_147_483_647,
 				is_called: false,
 			},
 			aggregate_sha256: String::new(),
@@ -245,7 +246,7 @@ mod tests {
 			// Independent wire reconstruction; shared sized/aggregate helpers are not used.
 			let mut wire = Vec::new();
 			let sized = |b: &mut Vec<u8>, v: &[u8]| {
-				b.extend_from_slice(&(v.len() as u32).to_be_bytes());
+				b.extend_from_slice(&u32::try_from(v.len()).unwrap().to_be_bytes());
 				b.extend_from_slice(v);
 			};
 			sized(&mut wire, b"edda-tiered-backup-state-v1");

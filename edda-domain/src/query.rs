@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct ConstructionQuery {
+	#[allow(
+		clippy::doc_markdown,
+		reason = "preserve the published JSON Schema description"
+	)]
 	/// Exact market ID as a decimal string. Cannot be combined with station_name.
 	pub market_id: Option<String>,
 	/// Exact station label; ambiguous matches return alternatives.
@@ -31,6 +35,10 @@ pub struct ConstructionQuery {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConstructionHaulQuery {
+	#[allow(
+		clippy::doc_markdown,
+		reason = "preserve the published JSON Schema description"
+	)]
 	/// Exact market ID as a decimal string. Cannot be combined with station_name.
 	pub market_id: Option<String>,
 	/// Exact station label. With neither selector, use only the explicitly docked depot.
@@ -39,11 +47,13 @@ pub struct ConstructionHaulQuery {
 	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 4096)))]
 	pub cargo_capacity: u64,
 	/// Maximum age of the game's market observation in seconds. Defaults to 3600.
-	#[cfg_attr(feature = "schemars", schemars(range(min = 60, max = 604800)))]
+	#[cfg_attr(feature = "schemars", schemars(range(min = 60, max = 604_800)))]
 	pub max_market_age_seconds: Option<u64>,
 }
 
 impl ConstructionHaulQuery {
+	/// # Errors
+	/// Returns an error if the cargo capacity, freshness bound, or depot selector is invalid.
 	pub fn validate(&self) -> anyhow::Result<()> {
 		use anyhow::ensure;
 		ensure!(
@@ -52,7 +62,7 @@ impl ConstructionHaulQuery {
 		);
 		ensure!(
 			self.max_market_age_seconds
-				.is_none_or(|age| (60..=604800).contains(&age)),
+				.is_none_or(|age| (60..=604_800).contains(&age)),
 			"max_market_age_seconds must be 60..604800"
 		);
 		ensure!(
@@ -74,6 +84,9 @@ impl ConstructionHaulQuery {
 		Ok(())
 	}
 }
+
+/// Maximum supported observation age, in seconds (100 years of 365 days).
+pub const MAX_COMMODITY_AGE_SECONDS: u64 = 100 * 365 * 24 * 60 * 60;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -97,6 +110,7 @@ pub struct CommodityQuery {
 }
 impl CommodityQuery {
 	/// Checks the commodity request bounds shared by HTTP and MCP.
+	#[must_use]
 	pub fn is_valid(&self) -> bool {
 		!self.commodity.trim().is_empty()
 			&& self.commodity.len() <= 128
@@ -105,8 +119,10 @@ impl CommodityQuery {
 			&& self.radius_ly.is_finite()
 			&& (0.0..=100_000.0).contains(&self.radius_ly)
 			&& (1..=100).contains(&self.limit)
-			&& self.min_stock <= i64::MAX as u64
-			&& self.max_age_seconds.is_none_or(|n| n <= i64::MAX as u64)
+			&& i64::try_from(self.min_stock).is_ok()
+			&& self
+				.max_age_seconds
+				.is_none_or(|n| n <= MAX_COMMODITY_AGE_SECONDS)
 			&& self
 				.center
 				.is_none_or(|p| p.iter().all(|n| n.is_finite() && n.abs() <= 1e7))
@@ -173,7 +189,7 @@ mod tests {
 			json!({"cargo_capacity":0}),
 			json!({"cargo_capacity":4097}),
 			json!({"cargo_capacity":1,"max_market_age_seconds":59}),
-			json!({"cargo_capacity":1,"max_market_age_seconds":604801}),
+			json!({"cargo_capacity":1,"max_market_age_seconds":604_801}),
 			json!({"cargo_capacity":1,"market_id":"01"}),
 			json!({"cargo_capacity":1,"station_name":""}),
 			json!({"cargo_capacity":1,"market_id":"1","station_name":"Depot"}),
@@ -187,7 +203,7 @@ mod tests {
 		}
 		for valid in [
 			json!({"cargo_capacity":1}),
-			json!({"cargo_capacity":4096,"max_market_age_seconds":604800,"market_id":"18446744073709551615"}),
+			json!({"cargo_capacity":4096,"max_market_age_seconds":604_800,"market_id":"18446744073709551615"}),
 			json!({"cargo_capacity":1,"max_market_age_seconds":60,"station_name":"Depot"}),
 		] {
 			assert!(
@@ -236,7 +252,7 @@ mod tests {
 			(
 				json!({
 					"radius_ly": 100_000, "limit": 100, "min_stock": i64::MAX,
-					"max_age_seconds": i64::MAX, "center": [1e7, -1e7, 0]
+					"max_age_seconds": MAX_COMMODITY_AGE_SECONDS, "center": [1e7, -1e7, 0]
 				}),
 				true,
 			),
@@ -245,6 +261,10 @@ mod tests {
 			(json!({"limit": 0}), false),
 			(json!({"limit": 101}), false),
 			(json!({"min_stock": u64::MAX}), false),
+			(
+				json!({"max_age_seconds": MAX_COMMODITY_AGE_SECONDS + 1}),
+				false,
+			),
 			(json!({"max_age_seconds": u64::MAX}), false),
 			(json!({"center": [1e7 + 1.0, 0, 0]}), false),
 		];

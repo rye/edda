@@ -18,6 +18,7 @@ pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 pub const DEFAULT_QUEUE_CAPACITY: usize = 16;
 pub const MAX_SUBSCRIBERS: usize = 8;
 
+#[must_use]
 pub fn valid_event_type(kind: &str) -> bool {
 	!kind.is_empty()
 		&& kind.len() <= 64
@@ -94,6 +95,7 @@ fn fits(message: &StreamMessage) -> bool {
 }
 
 impl Hub {
+	#[must_use]
 	pub fn new(latest_sequence: u64) -> Self {
 		Self::with_recent_capacity(
 			latest_sequence,
@@ -102,6 +104,7 @@ impl Hub {
 		)
 	}
 
+	#[must_use]
 	pub fn with_recent_capacity(
 		latest_sequence: u64,
 		capacity_frames: usize,
@@ -116,12 +119,20 @@ impl Hub {
 	}
 
 	/// Never waits on a subscriber. A slow subscriber gets an explicit lag notice.
+	#[expect(
+		clippy::must_use_candidate,
+		reason = "Public API used by edda-ingest-api for best-effort event delivery"
+	)]
 	pub fn publish(&self, event: JournalEvent) -> bool {
 		self.0.lock().is_ok_and(|mut state| state.publish(event))
 	}
 
 	/// Publish all frames from one journal record atomically for recent readers.
 	/// Returns the live delivery eligibility of each frame in input order.
+	#[expect(
+		clippy::must_use_candidate,
+		reason = "publication can be best effort and delivery flags are optional"
+	)]
 	pub fn publish_record(&self, events: Vec<JournalEvent>) -> Vec<bool> {
 		let Ok(mut state) = self.0.lock() else {
 			return vec![false; events.len()];
@@ -132,6 +143,8 @@ impl Hub {
 			.collect()
 	}
 
+	/// # Errors
+	/// Returns an error when the event hub is unavailable.
 	pub fn recent_page(
 		&self,
 		after: Option<u64>,
@@ -143,6 +156,10 @@ impl Hub {
 	}
 
 	/// A separate replacement channel prevents a full event queue hiding a jump/DSS update.
+	#[expect(
+		clippy::must_use_candidate,
+		reason = "Public API used by edda-ingest-api for best-effort event delivery"
+	)]
 	pub fn snapshot(&self, snapshot: StateSnapshot) -> bool {
 		let Ok(mut state) = self.0.lock() else {
 			return false;
@@ -173,6 +190,10 @@ impl Hub {
 		true
 	}
 
+	/// # Errors
+	///
+	/// Returns an error if the event types or queue capacity are invalid, or the hub is
+	/// unavailable.
 	pub fn subscribe(
 		&self,
 		types: Vec<String>,
@@ -194,6 +215,9 @@ impl Hub {
 
 	/// Start a fresh live subscription in the same slot. Discard the old queue
 	/// and sample the watermark atomically with respect to publication.
+	///
+	/// # Errors
+	/// Returns an error if the event types are invalid or the hub or subscription is unavailable.
 	pub fn replace_subscription(
 		&self,
 		subscription: &mut Subscription,

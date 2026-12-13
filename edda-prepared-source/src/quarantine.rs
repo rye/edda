@@ -8,7 +8,7 @@ use std::{
 	path::Path,
 };
 pub const MAX_QUARANTINE_RECORDS: u64 = 1024;
-pub const MAX_QUARANTINE_BYTES: u64 = 1048576;
+pub const MAX_QUARANTINE_BYTES: u64 = 1_048_576;
 pub const MAX_QUARANTINE_RECORD_BYTES: usize = 2048;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -31,6 +31,9 @@ fn hex(s: &str) -> bool {
 			.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 impl QuarantineRecord {
+	/// # Errors
+	///
+	/// Returns an error if the output ledger cannot be created.
 	pub fn new(
 		reason: QuarantineReason,
 		record_ordinal: u64,
@@ -88,6 +91,11 @@ fn same_file(before: &Metadata, after: &Metadata) -> bool {
 }
 /// Format1/2 retain their old EOF contract. Format3 cannot claim normalization
 /// completeness after a skipped record, even when its supplied input reached EOF.
+///
+/// # Errors
+///
+/// Returns an error if quarantine metadata is missing, malformed, or inconsistent with the
+/// manifest's counts.
 pub fn manifest_quarantine(manifest: &Value) -> Result<Option<QuarantineSummary>> {
 	if manifest["format_version"] == 1 || manifest["format_version"] == 2 {
 		ensure!(
@@ -144,6 +152,10 @@ pub fn manifest_quarantine(manifest: &Value) -> Result<Option<QuarantineSummary>
 		seen,
 	}))
 }
+/// # Errors
+///
+/// Returns an error if the quarantine ledger fails its declared count, digest, or byte
+/// budget, or the check callback fails.
 pub fn verify_quarantine(
 	directory: &Path,
 	summary: &QuarantineSummary,

@@ -42,6 +42,10 @@ pub struct ArchiveIdentity {
 	pub lock_inode: u64,
 }
 impl ArchiveIdentity {
+	/// # Errors
+	///
+	/// Returns an error if the authority evidence is invalid, unreadable, or unavailable on this
+	/// platform.
 	pub fn read(root: &Path, lock: &File) -> Result<Self> {
 		#[cfg(unix)]
 		{
@@ -74,6 +78,10 @@ impl ArchiveIdentity {
 	}
 }
 impl ApiAuthority {
+	/// # Errors
+	///
+	/// Returns an error if the archive identity differs from the configured physical authority or
+	/// cannot be read.
 	pub fn verify_archive(&self, root: &Path, lock: &File) -> Result<()> {
 		ensure!(
 			self.filesystem == ArchiveIdentity::read(root, lock)?,
@@ -95,13 +103,13 @@ impl Intent {
 			!self.token.is_nil()
 				&& self.artifact.kind == "batch"
 				&& crate::archive::valid_key("batch", &self.artifact.key)
-				&& (1..=8388608).contains(&self.artifact.bytes)
+				&& (1..=8_388_608).contains(&self.artifact.bytes)
 				&& (1..=256).contains(&self.artifact.records)
 				&& self.records.len() == self.artifact.records as usize,
 			"invalid bounded receipt intent"
 		);
 		ensure!(
-			bounded_json(self, 270336)?.len() <= 270336,
+			bounded_json(self, 270_336)?.len() <= 270_336,
 			"receipt intent capacity reached"
 		);
 		Ok(())
@@ -182,11 +190,16 @@ async fn durable(db: &mut PgConnection) -> Result<()> {
 /// An additional database-session fence prevents two archive copies from
 /// accepting against one SQL authority. One dedicated connection owns it;
 /// do not return that connection to a shared pool or hand it to other work.
+///
+/// # Errors
+///
+/// Returns an error if the database session cannot be attached to the required writer
+/// authority.
 pub async fn attach_writer_session(db: &mut PgConnection) -> Result<()> {
 	let owns:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype='advisory' AND l.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND l.classid=0 AND l.objid=734781944 AND l.objsubid=1 AND l.mode='ExclusiveLock' AND l.granted AND l.pid=pg_catalog.pg_backend_pid())").fetch_one(&mut *db).await?;
 	if !owns {
 		let acquired: bool = sqlx::query_scalar("SELECT pg_catalog.pg_try_advisory_lock($1)")
-			.bind(734781944_i64)
+			.bind(734_781_944_i64)
 			.fetch_one(db)
 			.await?;
 		ensure!(
@@ -230,11 +243,19 @@ async fn write_port(
 		}
 	}
 }
+/// # Errors
+///
+/// Returns an error if the receipt read fails or the requested receipt scope is outside
+/// allowed bounds.
 pub async fn receipt_status(db: &mut PgConnection) -> Result<Value> {
 	Ok(sqlx::query_scalar("SELECT edda_commander.receipt_status()")
 		.fetch_one(db)
 		.await?)
 }
+/// # Errors
+///
+/// Returns an error if the receipt read fails or the requested receipt scope is outside
+/// allowed bounds.
 pub async fn lookup_receipts(
 	db: &mut PgConnection,
 	sequences: &[u64],
@@ -253,6 +274,11 @@ pub async fn lookup_receipts(
 }
 /// Full explicit offline validation. The private marker is published before
 /// SQL binding; any failure after publication leaves legacy writes refused.
+///
+/// # Errors
+///
+/// Returns an error if the authority, active checkpoint, or receipt prefix is incompatible,
+/// or the preparation cannot be persisted.
 pub async fn prepare_api(
 	db: &mut PgConnection,
 	path: &Path,
@@ -272,7 +298,7 @@ pub async fn prepare_api(
 	let status = receipt_status(db).await?;
 	let prior_marker = read_optional::<ApiAuthority>(&archive.root.join(AUTHORITY_MARKER), 4096)?;
 	if let Some(marker) = &prior_marker {
-		marker.verify_archive(&archive.root, &archive._lock)?;
+		marker.verify_archive(&archive.root, &archive.lock)?;
 		ensure!(
 			marker.version == 1
 				&& marker.profile_id == profile.profile_id
@@ -318,7 +344,7 @@ pub async fn prepare_api(
 			.as_ref()
 			.map_or_else(Uuid::new_v4, |m| m.authority_id),
 		generation_id: generation,
-		filesystem: ArchiveIdentity::read(&archive.root, &archive._lock)?,
+		filesystem: ArchiveIdentity::read(&archive.root, &archive.lock)?,
 	};
 	ensure!(
 		marker.as_ref().is_none_or(|m| m == &expected) && !expected.authority_id.is_nil(),
@@ -363,6 +389,10 @@ pub struct TickOutput {
 	pub processed_through: u64,
 }
 impl OnlineArchive {
+	/// # Errors
+	///
+	/// Returns an error if the required directory, lock, profile, or persisted state cannot be
+	/// opened or validated.
 	pub async fn open(db: &mut PgConnection, path: &Path, expected: &ApiAuthority) -> Result<Self> {
 		ensure!(
 			expected.version == 1 && !expected.authority_id.is_nil(),
@@ -385,7 +415,7 @@ impl OnlineArchive {
 			&marker == expected && marker.profile_id == profile.profile_id,
 			"API authority marker/profile mismatch"
 		);
-		marker.verify_archive(&archive.root, &archive._lock)?;
+		marker.verify_archive(&archive.root, &archive.lock)?;
 		let status = receipt_status(db).await?;
 		ensure!(
 			status["authority_id"] == marker.authority_id.to_string()
@@ -412,15 +442,17 @@ impl OnlineArchive {
 			read_incarnation: processed_read::OpenIncarnation::new(),
 		})
 	}
+	#[must_use]
 	pub fn authority(&self) -> &ApiAuthority {
 		&self.authority
 	}
+	#[must_use]
 	pub fn profile(&self) -> &CommanderProfile {
 		&self.profile
 	}
 	fn verify_local(&self) -> Result<()> {
 		self.authority
-			.verify_archive(&self.archive.root, &self.archive._lock)?;
+			.verify_archive(&self.archive.root, &self.archive.lock)?;
 		for folder in ["records", "batches"] {
 			let metadata = fs::symlink_metadata(self.archive.root.join(folder))?;
 			ensure!(
@@ -432,7 +464,7 @@ impl OnlineArchive {
 				use std::os::unix::fs::{MetadataExt, PermissionsExt};
 				ensure!(
 					metadata.dev() == self.authority.filesystem.root_device
-						&& metadata.permissions().mode() & 0o077 == 0,
+						&& metadata.permissions().mode().trailing_zeros() >= 6,
 					"raw artifact parent must remain private on the attested volume"
 				);
 			}
@@ -441,9 +473,13 @@ impl OnlineArchive {
 	}
 	/// Release both authority fences explicitly. Dropping without this call
 	/// deliberately leaves the SQL session fenced until its connection ends.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the session or its lock cannot be released cleanly.
 	pub async fn close(self, db: &mut PgConnection) -> Result<()> {
 		let released: bool = sqlx::query_scalar("SELECT pg_catalog.pg_advisory_unlock($1)")
-			.bind(734781944_i64)
+			.bind(734_781_944_i64)
 			.fetch_one(db)
 			.await?;
 		ensure!(
@@ -460,7 +496,7 @@ impl OnlineArchive {
 	}
 	fn clear(&self, intent: &Intent) -> Result<()> {
 		let actual: Intent =
-			read_optional(&self.intent_path(), 270336)?.context("recovery intent disappeared")?;
+			read_optional(&self.intent_path(), 270_336)?.context("recovery intent disappeared")?;
 		ensure!(
 			serde_json::to_value(&actual)? == serde_json::to_value(intent)?,
 			"recovery intent changed"
@@ -478,7 +514,7 @@ impl OnlineArchive {
 		let metadata = records
 			.iter()
 			.enumerate()
-			.map(|(i, r)| crate::record_metadata(r, i as u32))
+			.map(|(i, r)| crate::record_metadata(r, u32::try_from(i)?))
 			.collect::<Result<Vec<_>>>()?;
 		ensure!(
 			serde_json::to_value(artifact)? == serde_json::to_value(&intent.artifact)?
@@ -489,11 +525,16 @@ impl OnlineArchive {
 	}
 	/// A refused/cancelled append retains its uncertainty. Recovery completes a
 	/// present verified raw artifact, or aborts only a preparation with no raw.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the receipt intent and immutable archive evidence disagree, or receipt
+	/// recovery cannot finish.
 	pub async fn recover(&self, db: &mut PgConnection) -> Result<Value> {
 		self.verify_local()?;
 		attach_writer_session(db).await?;
 		let status = receipt_status(db).await?;
-		let disk: Option<Intent> = read_optional(&self.intent_path(), 270336)?;
+		let disk: Option<Intent> = read_optional(&self.intent_path(), 270_336)?;
 		let pending: Option<Intent> = serde_json::from_value(status["pending"].clone())?;
 		ensure!(
 			absent(&scratch_path(&self.intent_path())?)?,
@@ -543,11 +584,20 @@ impl OnlineArchive {
 		}
 		Ok(json!({"status":"clean"}))
 	}
+	/// # Errors
+	///
+	/// Returns an error if the records or receipt intent are invalid, an earlier receipt needs
+	/// recovery, or persistence or the hook fails.
 	pub async fn append(&self, db: &mut PgConnection, records: &[StoredRecord]) -> Result<Value> {
 		self.append_with_hook(db, records, |_| Ok(())).await
 	}
 	/// One bounded derived-state step. Receipt acknowledgement uses the exact
 	/// extent, independently of this <=256-record/4MiB hash/reducer work unit.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the active checkpoint or raw locators are invalid, or a bounded replay
+	/// or checkpoint write fails.
 	pub async fn tick(&self, db: &mut PgConnection) -> Result<Value> {
 		let tick = self.tick_with_records(db).await?;
 		Ok(
@@ -556,6 +606,11 @@ impl OnlineArchive {
 	}
 	/// Read one bounded, verified page for a disposable secondary read model.
 	/// Receipt beyond the active processed checkpoint is never exposed here.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the bounded processed range or immutable archive evidence is invalid,
+	/// or the read fails.
 	pub async fn read_processed_records(
 		&self,
 		db: &mut PgConnection,
@@ -563,6 +618,10 @@ impl OnlineArchive {
 	) -> Result<(u64, Vec<StoredRecord>)> {
 		self.read_processed_records_inner(db, after, None).await
 	}
+	#[expect(
+		clippy::too_many_lines,
+		reason = "Historical replay preserves the checkpoint, artifact verification and prefix fence ordering"
+	)]
 	async fn read_processed_records_inner(
 		&self,
 		db: &mut PgConnection,
@@ -672,6 +731,14 @@ impl OnlineArchive {
 		self.verify_local()?;
 		Ok((through, records))
 	}
+	/// # Errors
+	///
+	/// Returns an error if the active checkpoint or raw locators are invalid, or a bounded replay
+	/// or checkpoint write fails.
+	///
+	/// # Panics
+	///
+	/// Panics if the database returns a row that does not match the expected checkpoint schema.
 	pub async fn tick_with_records(&self, db: &mut PgConnection) -> Result<TickOutput> {
 		self.verify_local()?;
 		attach_writer_session(db).await?;
@@ -761,6 +828,11 @@ impl OnlineArchive {
 	}
 	/// Hooks report durable boundaries and may stop work. A stopped operation
 	/// must recover before another append; used by owned crash-window proofs.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the records or receipt intent are invalid, an earlier receipt needs
+	/// recovery, or persistence or the hook fails.
 	pub async fn append_with_hook<F>(
 		&self,
 		db: &mut PgConnection,
@@ -783,19 +855,19 @@ impl OnlineArchive {
 		let metadata = records
 			.iter()
 			.enumerate()
-			.map(|(i, r)| crate::record_metadata(r, i as u32))
+			.map(|(i, r)| crate::record_metadata(r, u32::try_from(i)?))
 			.collect::<Result<Vec<_>>>()?;
 		ensure!(
 			records
 				.iter()
 				.map(|r| r.record.raw_line.len())
 				.sum::<usize>()
-				<= 4194304,
+				<= 4_194_304,
 			"online receipt raw bytes exceed4MiB"
 		);
 		let bytes = bounded_json(
 			&edda_journal_archive::batch_value(records)?,
-			edda_journal_archive::MAX_ARTIFACT_BYTES as usize,
+			edda_journal_archive::MAX_ARTIFACT_BYTES.try_into()?,
 		)?;
 		let intent = Intent {
 			token: Uuid::new_v4(),
@@ -804,14 +876,14 @@ impl OnlineArchive {
 				key: format!("{}.json", Uuid::new_v4()),
 				sha256: sha(&bytes),
 				bytes: bytes.len() as u64,
-				records: records.len() as u32,
+				records: u32::try_from(records.len())?,
 			},
 			records: metadata,
 		};
 		intent.validate()?;
 		write_port(db,"SELECT edda_commander.prepare_receipt($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.uuid,$3,$4)",&[self.authority.authority_id.to_string(),intent.token.to_string()],&[serde_json::to_value(&intent.artifact)?,serde_json::to_value(&intent.records)?]).await?;
 		hook(ReceiptStage::Prepared)?;
-		publish(&self.intent_path(), &bounded_json(&intent, 270336)?)?;
+		publish(&self.intent_path(), &bounded_json(&intent, 270_336)?)?;
 		hook(ReceiptStage::IntentSynced)?;
 		publish(&self.artifact_path(&intent), &bytes)?;
 		hook(ReceiptStage::RawSynced)?;

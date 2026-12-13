@@ -30,7 +30,7 @@ fn local(cluster: &IsolatedPostgres) -> LocalTools {
 		same_host_untunneled_unix_socket: true,
 	}
 }
-fn record(sequence: u64, event: Value) -> StoredRecord {
+fn record(sequence: u64, event: &Value) -> StoredRecord {
 	let raw_line = format!("{}\r\n", serde_json::to_string(&event).unwrap());
 	let file_id = "private\0backup-rebind".to_owned();
 	let byte_offset = sequence * 4096;
@@ -50,6 +50,10 @@ async fn private_state(db: &mut PgConnection) -> Result<Value> {
 }
 #[tokio::test]
 #[ignore = "explicit isolated actual pg_dump/restore v3, physical rebind28 and recapture acceptance"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_activation()
 -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
@@ -65,11 +69,11 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 		collector_id: CollectorId::new("backup-rebind")?,
 		stream_id: "backup-rebind-stream".into(),
 		max_history_records: 100,
-		max_raw_bytes: 1048576,
-		max_archive_bytes: 2097152,
+		max_raw_bytes: 1_048_576,
+		max_archive_bytes: 2_097_152,
 		max_artifacts: 100,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 32,
 			max_material_name_bytes: 128,
 			max_exploration_systems: 32,
@@ -95,11 +99,11 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 	for stored in [
 		record(
 			1,
-			json!({"event":"Location","SystemAddress":u64::MAX,"StarSystem":"PRIVATE backup rebind","StarPos":[1,2,3]}),
+			&json!({"event":"Location","SystemAddress":u64::MAX,"StarSystem":"PRIVATE backup rebind","StarPos":[1,2,3]}),
 		),
 		record(
 			2,
-			json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]}),
+			&json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]}),
 		),
 	] {
 		private::private_write(
@@ -120,7 +124,7 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 	let limits = RebindLimits {
 		max_files: 100,
 		max_records: 100,
-		max_archive_bytes: 2097152,
+		max_archive_bytes: 2_097_152,
 		max_seconds: 60,
 	};
 	for round in 0..2 {
@@ -234,7 +238,7 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 		if round == 0 {
 			let delta = record(
 				3,
-				json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2}),
+				&json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2}),
 			);
 			online
 				.append(&mut restored, std::slice::from_ref(&delta))

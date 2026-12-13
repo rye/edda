@@ -37,15 +37,22 @@ pub struct ProcessedReadFence {
 	through: u64,
 }
 impl ProcessedReadFence {
+	#[must_use]
 	pub fn processed_through(&self) -> u64 {
 		self.through
 	}
+	#[must_use]
 	pub fn profile(&self) -> &CommanderProfile {
 		&self.profile
 	}
 	/// Bound an authenticated original attempt to its historical captured cursor,
 	/// even when the server has already processed later journal records. This can
 	/// only narrow an existing checked extent; it cannot create future authority.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the prefix or owning session is invalid, or the processed cursor or
+	/// checkpoint cannot be read.
 	pub fn at_prefix(&self, through: u64) -> Result<Self> {
 		ensure!(through <= self.through, "prefix exceeds checked extent");
 		let mut prefix = self.clone();
@@ -55,6 +62,7 @@ impl ProcessedReadFence {
 	/// Prefix advancement is allowed; authority, enrollment, generation and
 	/// physical rebinds, owning backend changes or archive reopenings are not
 	/// interchangeable epochs.
+	#[must_use]
 	pub fn same_authority(&self, other: &Self) -> bool {
 		self.authority == other.authority
 			&& self.profile == other.profile
@@ -71,12 +79,15 @@ pub struct ProcessedReadPage {
 	records: Vec<StoredRecord>,
 }
 impl ProcessedReadPage {
+	#[must_use]
 	pub fn fence(&self) -> &ProcessedReadFence {
 		&self.fence
 	}
+	#[must_use]
 	pub fn after(&self) -> u64 {
 		self.after
 	}
+	#[must_use]
 	pub fn records(&self) -> &[StoredRecord] {
 		&self.records
 	}
@@ -85,6 +96,11 @@ impl ProcessedReadPage {
 impl OnlineArchive {
 	/// Call only on this archive's existing dedicated Ingest worker/connection.
 	/// No role/grant, source mirror, checkpoint or canonical row is created.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the prefix or owning session is invalid, or the processed cursor or
+	/// checkpoint cannot be read.
 	pub async fn capture_processed_read_fence(
 		&self,
 		db: &mut PgConnection,
@@ -213,6 +229,11 @@ impl OnlineArchive {
 
 	/// One <=256-record/4MiB logical page, clipped to the captured fence. Source
 	/// artifact decode buffers are additional; this is not an allocator quota.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the fence, requested range, or archive evidence is invalid, a work
+	/// limit is exceeded, or a read fails.
 	pub async fn read_fenced_processed_page(
 		&self,
 		db: &mut PgConnection,
@@ -226,6 +247,11 @@ impl OnlineArchive {
 	/// The sequence is a selection hint, not authority. Zero or an identity
 	/// beyond the captured prefix refuses; returned content uses fresh archive
 	/// verification, including when a former caller cached the same artifact.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the fence, requested range, or archive evidence is invalid, a work
+	/// limit is exceeded, or a read fails.
 	pub async fn read_fenced_processed_record(
 		&self,
 		db: &mut PgConnection,
@@ -242,6 +268,11 @@ impl OnlineArchive {
 
 	/// Share one budget across the entire caller operation. Cached artifact hits
 	/// in a page are free; every actual cache miss is charged before bounded I/O.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the fence, requested range, or archive evidence is invalid, a work
+	/// limit is exceeded, or a read fails.
 	pub async fn read_fenced_processed_page_with_budget(
 		&self,
 		db: &mut PgConnection,
@@ -253,6 +284,10 @@ impl OnlineArchive {
 		self.fenced_processed_read(db, fence, after, false, Some(budget))
 			.await
 	}
+	/// # Errors
+	///
+	/// Returns an error if the fence, requested range, or archive evidence is invalid, a work
+	/// limit is exceeded, or a read fails.
 	pub async fn read_fenced_processed_record_with_budget(
 		&self,
 		db: &mut PgConnection,

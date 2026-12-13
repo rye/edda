@@ -48,6 +48,10 @@ pub(crate) enum ConversionReport {
 	},
 }
 #[derive(Default)]
+#[expect(
+	clippy::struct_field_names,
+	reason = "hook names distinguish the failure boundary from the action at that boundary"
+)]
 struct Hooks {
 	before_commit: Option<tokio::sync::mpsc::Sender<()>>,
 	fail_before_commit: bool,
@@ -177,7 +181,7 @@ async fn owned(
 ) -> Result<ConversionReport> {
 	let result = tokio::select! {
 		biased;
-		_=cancel.wait()=>Err(anyhow::anyhow!("retained conversion cancelled")),
+		()=cancel.wait()=>Err(anyhow::anyhow!("retained conversion cancelled")),
 		r=async {
 			cancel.check()?;
 			ensure!(key.world==World::Live,"retained conversion requires Live");

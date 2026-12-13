@@ -122,7 +122,7 @@ mod tests {
 	use super::*;
 	use edda_journal_protocol::{JournalRecord, event_id};
 
-	fn apply(indexes: &mut Indexes, value: Value, cap: usize) {
+	fn apply(indexes: &mut Indexes, value: &Value, cap: usize) {
 		let sequence = indexes.through() + 1;
 		let raw_line = format!("{value}\n");
 		let stored = StoredRecord {
@@ -146,14 +146,14 @@ mod tests {
 		let mut indexes = Indexes::default();
 		apply(
 			&mut indexes,
-			json!({"event":"Scan","SystemAddress":u64::MAX,"BodyID":1}),
+			&json!({"event":"Scan","SystemAddress":u64::MAX,"BodyID":1}),
 			8,
 		);
-		apply(&mut indexes, json!({"event":"Scan","BodyID":1}), 8);
-		apply(&mut indexes, json!({"event":"Scan","SystemAddress":2}), 8);
+		apply(&mut indexes, &json!({"event":"Scan","BodyID":1}), 8);
+		apply(&mut indexes, &json!({"event":"Scan","SystemAddress":2}), 8);
 		apply(
 			&mut indexes,
-			json!({"event":"ApproachBody","SystemAddress":2,"BodyID":1}),
+			&json!({"event":"ApproachBody","SystemAddress":2,"BodyID":1}),
 			8,
 		);
 		let evidence = indexes.scan_evidence(&[(u64::MAX, 1), (2, 1)], 4, false);
@@ -176,8 +176,8 @@ mod tests {
 	fn gaps_and_truncation_make_only_missing_keys_unknown() {
 		let mut indexes = Indexes::default();
 		let first = json!({"event":"Scan","SystemAddress":2,"BodyID":1});
-		apply(&mut indexes, first.clone(), 1);
-		apply(&mut indexes, first, 1);
+		apply(&mut indexes, &first, 1);
+		apply(&mut indexes, &first, 1);
 		let keys = [(2, 1), (3, 1)];
 		let gap = indexes.scan_evidence(&keys, 2, true);
 		assert_eq!(gap["coverage"]["index_truncated"], false);
@@ -186,7 +186,7 @@ mod tests {
 		assert_eq!(gap["bodies"][1]["status"], "unknown");
 		apply(
 			&mut indexes,
-			json!({"event":"Scan","SystemAddress":3,"BodyID":1}),
+			&json!({"event":"Scan","SystemAddress":3,"BodyID":1}),
 			1,
 		);
 		let truncated = indexes.scan_evidence(&keys, 3, false);

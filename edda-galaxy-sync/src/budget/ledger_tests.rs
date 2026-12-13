@@ -52,6 +52,10 @@ async fn measured_admission_refresh_and_expiry_without_legacy_recount() -> Resul
 	tokio::time::timeout(Duration::from_secs(120), proof()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	use sqlx::Connection;
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
@@ -133,13 +137,13 @@ async fn proof() -> Result<()> {
 		.append_pair("user", options.get_username());
 	let url = Some(url.to_string());
 	assert_eq!(
-		background_check(&root, &url).await?["mode"],
+		background_check(&root, url.as_deref()).await?["mode"],
 		"measured-ledger-v1"
 	);
 	value.staging_bytes = None;
 	fs::write(&path, serde_json::to_vec(&value)?)?;
 	assert!(report_inner(&root, &mut db, false, None).await.is_err());
-	assert!(background_check(&root, &url).await.is_err());
+	assert!(background_check(&root, url.as_deref()).await.is_err());
 	value.staging_bytes = Some(0);
 	value.overall_other_bytes = Some(OVERALL_CEILING_BYTES);
 	fs::write(&path, serde_json::to_vec(&value)?)?;

@@ -33,6 +33,10 @@ pub struct Gap {
 	pub cursor_ahead: bool,
 }
 
+#[expect(
+	clippy::trivially_copy_pass_by_ref,
+	reason = "Serde passes struct fields to the predicate by reference"
+)]
 fn is_false(value: &bool) -> bool {
 	!*value
 }

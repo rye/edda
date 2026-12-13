@@ -30,6 +30,10 @@ impl Default for MaterialFilters {
 	}
 }
 impl MaterialFilters {
+	/// # Errors
+	///
+	/// Returns an error if a query filter, sphere, cursor, or result cap falls outside the
+	/// allowed range.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.min_material_percent
@@ -84,6 +88,7 @@ pub struct MaterialQuery {
 	pub resolved_center_generation: Option<i64>,
 }
 impl MaterialQuery {
+	#[must_use]
 	pub fn new(center: PositionLy, radius_ly: f64, material: &str, limit: u32) -> Self {
 		Self {
 			center,

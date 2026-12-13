@@ -95,9 +95,8 @@ fn incomplete_restore_marker_refuses_store_open_without_touching_raw() {
 		b"synthetic interrupted restore\n",
 	)
 	.unwrap();
-	let error = match Store::open(temp.0.clone(), "synthetic".into()) {
-		Ok(_) => panic!("incomplete restore opened"),
-		Err(error) => error,
+	let Err(error) = Store::open(temp.0.clone(), "synthetic".into()) else {
+		panic!("incomplete restore opened");
 	};
 	assert!(error.to_string().contains("restore archive is incomplete"));
 	assert!(!temp.0.join("records").exists());
@@ -205,6 +204,10 @@ fn scan_index_tracks_processed_prefix_and_rebuilds_after_reopening_archive() {
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn router_enforces_collector_reader_and_interest_audiences() {
 	use axum::{body::Body, http::Request};
 	use tower::ServiceExt;
@@ -743,8 +746,11 @@ async fn body_context_is_authenticated_and_rebuilt_from_durable_archive() {
 
 #[test]
 fn event_type_filters_are_bounded_and_literal() {
-	assert!(event_filter(None).unwrap().is_empty());
-	assert!(event_filter(Some("")).unwrap().is_empty());
+	assert_eq!(event_filter(None).unwrap(), [] as [std::string::String; 0]);
+	assert_eq!(
+		event_filter(Some("")).unwrap(),
+		[] as [std::string::String; 0]
+	);
 	assert_eq!(
 		event_filter(Some("Bounty,CommitCrime,Bounty")).unwrap(),
 		vec!["Bounty", "CommitCrime"]
@@ -1038,11 +1044,12 @@ async fn derived_changes_and_unfiltered_dss_snapshot_have_distinct_delivery() {
 	let Some(StreamMessage::Snapshot { snapshot }) = subscription.recv().await else {
 		panic!("missing DSS invalidation");
 	};
-	assert!(
+	assert_eq!(
 		snapshot.payload["opportunities"]
 			.as_array()
 			.unwrap()
-			.is_empty()
+			.as_slice(),
+		&[] as &[Value]
 	);
 }
 
@@ -1197,7 +1204,7 @@ fn exploration_joins_orders_filters_systems_and_preserves_meaningful_replay_evid
 	for reverse in [false, true] {
 		let temp = Temp::new();
 		let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-		let timestamp = chrono::DateTime::from_timestamp(now() as i64, 0)
+		let timestamp = chrono::DateTime::from_timestamp(i64::try_from(now()).unwrap(), 0)
 			.unwrap()
 			.to_rfc3339();
 		let location = json!({"event":"Location", "timestamp":timestamp,
@@ -1286,7 +1293,7 @@ fn timestamp_less_opportunities_preserve_unknown_evidence_time() {
 #[test]
 fn pre_start_buffered_records_are_below_the_event_startup_cutoff() {
 	let temp = Temp::new();
-	let timestamp = chrono::DateTime::from_timestamp(now() as i64, 0)
+	let timestamp = chrono::DateTime::from_timestamp(i64::try_from(now()).unwrap(), 0)
 		.unwrap()
 		.to_rfc3339();
 	{
@@ -1331,12 +1338,15 @@ fn fresh_combined_evidence_preserves_individual_old_fact_timestamps() {
 		let temp = Temp::new();
 		let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 		let current = now();
-		let fresh = chrono::DateTime::from_timestamp(current as i64, 0)
+		let fresh = chrono::DateTime::from_timestamp(i64::try_from(current).unwrap(), 0)
 			.unwrap()
 			.to_rfc3339();
-		let old = chrono::DateTime::from_timestamp(current.saturating_sub(3600) as i64, 0)
-			.unwrap()
-			.to_rfc3339();
+		let old = chrono::DateTime::from_timestamp(
+			i64::try_from(current.saturating_sub(3600)).unwrap(),
+			0,
+		)
+		.unwrap()
+		.to_rfc3339();
 		let scan = json!({"event":"Scan","timestamp":if old_biology {&fresh} else {&old},
                 "SystemAddress":42,"BodyID":7,"Landable":true});
 		let signals = json!({"event":"FSSBodySignals","timestamp":if old_biology {&old} else {&fresh},
@@ -1421,7 +1431,7 @@ fn pending_conflicts_and_batch_retries_commit_only_new_records() {
 	assert_eq!(receipt.rejected[0].reason, "sequence_conflict");
 	assert_eq!(fs::read_dir(temp.0.join("batches")).unwrap().count(), 1);
 	let receipt = store.ingest(request).unwrap();
-	assert!(receipt.accepted.is_empty());
+	assert_eq!(receipt.accepted, [] as [std::string::String; 0]);
 	assert_eq!(receipt.duplicates.len(), 3);
 	assert_eq!(fs::read_dir(temp.0.join("batches")).unwrap().count(), 1);
 	assert_eq!(store.projection.processed_through, 2);
@@ -1576,6 +1586,10 @@ fn query_test_app(temp: &Temp) -> App {
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one route fixture checks authorization, validation, and confirmed center evidence"
+)]
 async fn galaxy_route_auth_validation_and_confirmed_center() {
 	use axum::{
 		body::{Body, to_bytes},
@@ -1625,6 +1639,18 @@ async fn galaxy_route_auth_validation_and_confirmed_center() {
 		),
 		(
 			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold","center":[0,0,0],"max_age_seconds":3153600001}"#,
+			400,
+			"invalid_commodity_query",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
+			r#"{"commodity":"gold","center":[0,0,0],"max_age_seconds":3153600000}"#,
+			503,
+			"galaxy_unavailable",
+		),
+		(
+			Some("synthetic-reader-audience-token"),
 			r#"{"commodity":"gold"}"#,
 			409,
 			"center_unavailable",
@@ -1637,7 +1663,7 @@ async fn galaxy_route_auth_validation_and_confirmed_center() {
 		),
 		(
 			Some("synthetic-reader-audience-token"),
-			r#"{"commodity":"gold","center_ly":[10000000,-10000000,0],"radius_ly":100000,"limit":100,"min_stock":9223372036854775807,"max_age_seconds":9223372036854775807,"include_carriers":false}"#,
+			r#"{"commodity":"gold","center_ly":[10000000,-10000000,0],"radius_ly":100000,"limit":100,"min_stock":9223372036854775807,"max_age_seconds":3153600000,"include_carriers":false}"#,
 			503,
 			"galaxy_unavailable",
 		),
@@ -1829,6 +1855,10 @@ async fn construction_route_keeps_reader_scope_query_limits_and_decimal_ids() {
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL galaxy HTTP fixture; no edda-dev access"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn galaxy_route_queries_fixture_with_restricted_reader() -> anyhow::Result<()> {
 	use axum::{
 		body::{Body, to_bytes},
@@ -1944,6 +1974,10 @@ async fn galaxy_route_queries_fixture_with_restricted_reader() -> anyhow::Result
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the same hub proves reader authorization and unchanged live subscriber capacity"
+)]
 async fn recent_events_route_requires_a_reader_and_uses_no_live_subscriber_slot() {
 	use axum::{
 		body::{Body, to_bytes},
@@ -2040,7 +2074,7 @@ async fn recent_events_route_requires_a_reader_and_uses_no_live_subscriber_slot(
 		page,
 		json!({
 			"live_only_stream": true,
-			"ring": {"capacity_frames":256,"capacity_bytes":1048576,"retained":2,"oldest_sequence":1,"latest_sequence":2},
+			"ring": {"capacity_frames":256,"capacity_bytes":1_048_576,"retained":2,"oldest_sequence":1,"latest_sequence":2},
 			"frames": [StreamMessage::Event {event}],
 			"next_after": 2,
 			"has_more": false,
@@ -2053,6 +2087,10 @@ async fn recent_events_route_requires_a_reader_and_uses_no_live_subscriber_slot(
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the same captured evidence proves haul advice leaves the depot reports unchanged"
+)]
 async fn construction_haul_reader_route_uses_captured_stock_without_changing_reports() {
 	use axum::{
 		body::{Body, to_bytes},

@@ -1,5 +1,16 @@
 //! Bounded controller ticks and operator status.
-use super::*;
+use super::{
+	BTreeMap, Connection, Context, DetailTier, PgConnection, Priority, Result, Row, SystemAddress,
+	SystemId, Value, cache_data, ensure, expire, interest, json, lock, priority, read_policy,
+	reconcile_demand, refresh_protection, stale,
+};
+/// # Errors
+/// Returns an error if the database transaction, resource checks, or work reconciliation
+/// fails.
+#[expect(
+	clippy::too_many_lines,
+	reason = "the transaction keeps policy, protection, work expiry, and reconciliation in their required order"
+)]
 pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 	edda_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
@@ -117,6 +128,8 @@ pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 		json!({"resources":resources,"expired_demands":expired,"checked_demands":ids.len(),"background_jobs":background_count,"protected_gaps_lower_bound":protected_gap_count,"interest_stale":interest_stale,"protection":protection}),
 	)
 }
+/// # Errors
+/// Returns an error if the controller status query fails.
 pub async fn status(db: &mut PgConnection) -> Result<Value> {
 	edda_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;

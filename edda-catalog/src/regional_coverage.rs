@@ -24,6 +24,10 @@ impl CoverageSphere {
 		Ok(())
 	}
 
+	#[expect(
+		clippy::float_cmp,
+		reason = "only an exact coordinate match has zero displacement"
+	)]
 	fn contains(self, request: Self) -> bool {
 		// Manhattan distance bounds Euclidean distance from above. Round each
 		// nontrivial operation outward. Overflow or an uncertain boundary
@@ -190,6 +194,9 @@ impl Verdict {
 /// Check an operator-owned sphere proof against the current catalog snapshot.
 /// Checks up to 16 candidates and 100,001 membership rows per candidate.
 /// An extra candidate row detects truncation without checking its membership.
+///
+/// # Errors
+/// Returns an error for an invalid request sphere or a failed catalog read.
 pub async fn coverage_for_region(
 	db: &mut PgConnection,
 	request: CoverageSphere,
@@ -206,7 +213,7 @@ pub async fn coverage_for_region(
 		 ORDER BY g.artifact_key LIMIT $2",
 	)
 	.bind(request.radius_ly)
-	.bind(MAX_SOURCES as i64 + 1)
+	.bind(i64::try_from(MAX_SOURCES)? + 1)
 	.fetch_all(&mut *tx)
 	.await?;
 	let candidates_truncated = rows.len() > MAX_SOURCES;

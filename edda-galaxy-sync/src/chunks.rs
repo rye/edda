@@ -124,10 +124,10 @@ mod tests {
 				Ok(())
 			};
 			for n in start + 1..=1100 {
-				let decision = if !(70..=1000).contains(&n) {
-					Decision::Selected
-				} else {
+				let decision = if (70..=1000).contains(&n) {
 					Decision::Outside
+				} else {
+					Decision::Selected
 				};
 				c.accept(n, decision, json!({"id":n}), n, &mut emit)?;
 			}
@@ -147,7 +147,7 @@ mod tests {
 			c.accept(
 				n,
 				Decision::Selected,
-				json!({"id":n,"raw":"x".repeat(if n == 3 { MAX + 1 } else { 300000 })}),
+				json!({"id":n,"raw":"x".repeat(if n == 3 { MAX + 1 } else { 300_000 })}),
 				n,
 				&mut emit,
 			)?;

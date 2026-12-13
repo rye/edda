@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+	BTreeSet, BodyDetail, BodyIdentity, Connection, Context, Extensions, Fact, Map, PgConnection,
+	PositionLy, RecordDigestScope, Result, Row, StationDetail, Support, SystemAddress, SystemKey,
+	SystemMetadata, SystemRead, Value, coverage, ensure, json, merge, normalized_time, storage,
+	ticks, validate_extensions,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use std::future::Future;
 
@@ -242,7 +247,7 @@ fn directory_overlay(
 	data: &Value,
 	provenance: &Value,
 ) -> Result<()> {
-	merge::optional(name, &overlay_fact(data, provenance, "name")?)?;
+	merge::optional(name, overlay_fact(data, provenance, "name")?.as_ref())?;
 	if let Some(coords) = data.get("coords").filter(|v| !v.is_null()) {
 		let p = if let Some(a) = coords.as_array() {
 			ensure!(a.len() == 3, "invalid overlay position");
@@ -255,7 +260,7 @@ fn directory_overlay(
 			serde_json::from_value(coords.clone())?
 		};
 		ticks(p)?;
-		merge::optional(position, &Some(observed(p, "coords", provenance)?))?;
+		merge::optional(position, Some(&observed(p, "coords", provenance)?))?;
 	}
 	Ok(())
 }
@@ -350,6 +355,9 @@ pub(super) async fn read_boundary<F: Future<Output = Result<()>>>(
 	tx.commit().await?;
 	Ok(Some(result))
 }
+/// # Errors
+/// Returns an error if SQL fails, the read snapshot is invalid, or stored evidence cannot be
+/// decoded.
 pub async fn read(db: &mut PgConnection, k: SystemKey) -> Result<Option<SystemRead>> {
 	for attempt in 0..3 {
 		match read_boundary(db, k, async { Ok(()) }).await {
@@ -358,12 +366,9 @@ pub async fn read(db: &mut PgConnection, k: SystemKey) -> Result<Option<SystemRe
 					&& error
 						.downcast_ref::<sqlx::Error>()
 						.and_then(|e| e.as_database_error())
-						.and_then(|e| e.code())
+						.and_then(sqlx::error::DatabaseError::code)
 						.as_deref()
-						== Some("40001") =>
-			{
-				continue;
-			}
+						== Some("40001") => {}
 			result => return result,
 		}
 	}
@@ -389,7 +394,7 @@ fn extensions(value: &Extensions) -> Result<Map<String, Value>> {
 fn field<T: Serialize>(
 	out: &mut Map<String, Value>,
 	name: &str,
-	value: &Option<Fact<T>>,
+	value: Option<&Fact<T>>,
 ) -> Result<()> {
 	if let Some(value) = value {
 		out.insert(name.into(), serde_json::to_value(&value.value)?);
@@ -404,14 +409,14 @@ pub(crate) fn body_projection(body: &BodyDetail) -> Result<Value> {
 	if let Some(id) = body.body_address {
 		out.insert("id64".into(), json!(id));
 	}
-	field(&mut out, "name", &body.name)?;
-	field(&mut out, "type", &body.body_type)?;
-	field(&mut out, "subType", &body.sub_type)?;
-	field(&mut out, "mainStar", &body.main_star)?;
-	field(&mut out, "spectralClass", &body.spectral_class)?;
-	field(&mut out, "isLandable", &body.landable)?;
-	field(&mut out, "surfaceTemperature", &body.temperature_k)?;
-	field(&mut out, "materials", &body.materials_percent)?;
+	field(&mut out, "name", body.name.as_ref())?;
+	field(&mut out, "type", body.body_type.as_ref())?;
+	field(&mut out, "subType", body.sub_type.as_ref())?;
+	field(&mut out, "mainStar", body.main_star.as_ref())?;
+	field(&mut out, "spectralClass", body.spectral_class.as_ref())?;
+	field(&mut out, "isLandable", body.landable.as_ref())?;
+	field(&mut out, "surfaceTemperature", body.temperature_k.as_ref())?;
+	field(&mut out, "materials", body.materials_percent.as_ref())?;
 	if let Some(parents) = &body.parents {
 		out.insert(
 			"parents".into(),
@@ -433,8 +438,8 @@ pub(crate) fn system_projection(read: &SystemRead) -> Result<Value> {
 		Map::new()
 	};
 	out.insert("id64".into(), json!(read.key.address));
-	field(&mut out, "name", &read.name)?;
-	field(&mut out, "coords", &read.position_ly)?;
+	field(&mut out, "name", read.name.as_ref())?;
+	field(&mut out, "coords", read.position_ly.as_ref())?;
 	out.insert(
 		"index_coverage".into(),
 		serde_json::to_value(&read.index_coverage)?,
@@ -445,9 +450,9 @@ pub(crate) fn system_projection(read: &SystemRead) -> Result<Value> {
 	);
 	out.insert("details_available".into(), json!(read.details.is_some()));
 	if let Some(details) = &read.details {
-		field(&mut out, "population", &details.metadata.population)?;
-		field(&mut out, "allegiance", &details.metadata.allegiance)?;
-		field(&mut out, "government", &details.metadata.government)?;
+		field(&mut out, "population", details.metadata.population.as_ref())?;
+		field(&mut out, "allegiance", details.metadata.allegiance.as_ref())?;
+		field(&mut out, "government", details.metadata.government.as_ref())?;
 		out.insert(
 			"bodies".into(),
 			details
@@ -461,13 +466,13 @@ pub(crate) fn system_projection(read: &SystemRead) -> Result<Value> {
 		for station in &details.stations {
 			let mut value = extensions(&station.extensions)?;
 			value.insert("id".into(), json!(station.market_id));
-			field(&mut value, "name", &station.name)?;
-			field(&mut value, "type", &station.station_type)?;
-			field(&mut value, "services", &station.services)?;
+			field(&mut value, "name", station.name.as_ref())?;
+			field(&mut value, "type", station.station_type.as_ref())?;
+			field(&mut value, "services", station.services.as_ref())?;
 			field(
 				&mut value,
 				"carrierDockingAccess",
-				&station.carrier_docking_access,
+				station.carrier_docking_access.as_ref(),
 			)?;
 			stations.push(Value::Object(value));
 		}

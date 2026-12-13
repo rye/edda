@@ -9,6 +9,10 @@ use tokio::{net::TcpListener, process::Command};
 const COLLECTOR: &str = "synthetic-https-api-collector-token-0001";
 const READER: &str = "synthetic-https-api-private-reader-token-0002";
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn https_api_preserves_audience_checks_and_durable_idempotent_receipts() -> Result<()> {
 	let certs = certificates::Certificates::new()?;
 	certificates::write(&certs.root.join("collector.token"), COLLECTOR.as_bytes())?;

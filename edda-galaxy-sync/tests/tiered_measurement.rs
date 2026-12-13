@@ -131,7 +131,7 @@ async fn phase_snapshot(
 	.fetch_all(&mut *db)
 	.await?;
 	Ok(
-		json!({"phase":name,"attempted_rows":rows,"elapsed_seconds":elapsed,"attempted_rows_per_second":if elapsed>0.0 {rows as f64/elapsed}else{0.0},"allocation":allocation,"chunk_states":states.into_iter().collect::<BTreeMap<_,_>>(),"sampled_cluster_phase_peak_bytes":monitor.phase_peak().max(allocation["cluster_allocated_bytes"].as_u64().unwrap()),"deferrals_so_far":deferrals.0}),
+		json!({"phase":name,"attempted_rows":rows,"elapsed_seconds":elapsed,"attempted_rows_per_second":if elapsed>0.0 {f64::from(u32::try_from(rows).expect("bounded fixture value"))/elapsed}else{0.0},"allocation":allocation,"chunk_states":states.into_iter().collect::<BTreeMap<_,_>>(),"sampled_cluster_phase_peak_bytes":monitor.phase_peak().max(allocation["cluster_allocated_bytes"].as_u64().unwrap()),"deferrals_so_far":deferrals.0}),
 	)
 }
 async fn fixture_charges(
@@ -154,6 +154,10 @@ async fn fixture_charges(
 		free_bytes: Some(fs2::available_space(pg.root())?),
 	})
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn measure(
 	pg: &IsolatedPostgres,
 	monitor: &footprint::Monitor,
@@ -248,24 +252,18 @@ async fn measure(
 	let mut age_deferred = 0;
 	for raw in &whole {
 		monitor.check()?;
-		let input = match spansh_record(raw, World::Live, artifact.as_deref()) {
-			Ok(input) => input,
-			Err(_) => {
-				deferred.add("whole_record_adapter_refused_no_truncation");
-				continue;
-			}
+		let Ok(input) = spansh_record(raw, World::Live, artifact.as_deref()) else {
+			deferred.add("whole_record_adapter_refused_no_truncation");
+			continue;
 		};
 		let candidate = if let Some(retained) = expected.get(&input.directory.key) {
 			reconcile(&input, retained)?
 		} else {
 			input.details.clone()
 		};
-		let result = match tiered::ingest_details(&mut db, &input).await {
-			Ok(r) => r,
-			Err(_) => {
-				deferred.add("whole_record_storage_refused_no_truncation");
-				continue;
-			}
+		let Ok(result) = tiered::ingest_details(&mut db, &input).await else {
+			deferred.add("whole_record_storage_refused_no_truncation");
+			continue;
 		};
 		if !result.details_retained {
 			deferred.add("detail_selection_not_retained");
@@ -300,7 +298,7 @@ async fn measure(
 								age_deferred += 1;
 							}
 							MarketDisposition::EvictedReplay => {
-								deferred.add("market_evicted_replay")
+								deferred.add("market_evicted_replay");
 							}
 							_ => {}
 						}
@@ -410,7 +408,7 @@ async fn tiered_synthetic_measurement() -> Result<()> {
 			footprint::Monitor::start(pg.root().to_path_buf(), pg.data_dir().join("pg_wal"));
 		let result = tokio::select! {
 			r=measure(&pg,&monitor,samples)=>r,
-			_=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation monitor stopped measurement")),
+			()=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation monitor stopped measurement")),
 		};
 		drop(monitor);
 		pg.stop().await?;

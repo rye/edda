@@ -24,18 +24,18 @@ impl ResourceFixture {
 		let root = std::fs::canonicalize(root)?;
 		let identity = edda_ingestion::local_resource_identity(db).await?;
 		let policy = ResourcePolicy {
-			max_database_bytes: 1099511627776,
+			max_database_bytes: 1_099_511_627_776,
 			high_percent: 90,
 			low_percent: 60,
-			max_source_bytes: 1099511627776,
-			max_staging_bytes: 68719476736,
+			max_source_bytes: 1_099_511_627_776,
+			max_staging_bytes: 68_719_476_736,
 			min_free_bytes: 1,
 			wal_temp_backup_reserve_bytes: 0,
 			database_growth_factor: 1,
-			max_acquisition_bytes: 67108864,
+			max_acquisition_bytes: 67_108_864,
 			max_reservations: 2,
 			observation_max_age_seconds: 300,
-			max_tree_entries: 1000,
+			max_tree_entries: 1_000,
 			source_root: root.join("sources"),
 			staging_root: root.join("staging"),
 			pg_data_directory: serde_json::from_value(identity["pg_data_directory"].clone())?,

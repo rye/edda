@@ -6,6 +6,13 @@
 //! the next operation measures the still allocated blocks again.
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, SecondsFormat, TimeDelta};
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use edda_galaxy_contract::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -173,9 +180,12 @@ impl VerifiedCharges {
 	}
 }
 
-/// Sum each ordinary market table's total size once. pg_total_relation_size
+/// Sum each ordinary market table's total size once. `pg_total_relation_size`
 /// includes its heap, FSM/VM, indexes and TOAST (including TOAST indexes).
-/// Do not sum pg_toast or index catalog rows separately.
+/// Do not sum `pg_toast` or index catalog rows separately.
+///
+/// # Errors
+/// Returns an error if the market allocation cannot be measured or represented as a byte count.
 pub async fn allocated_bytes(db: &mut PgConnection) -> Result<u64> {
 	let bytes: i64 = sqlx::query_scalar("SELECT coalesce(sum(pg_total_relation_size(c.oid)),0)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_market' AND c.relkind='r'")
 		.fetch_one(db).await?;
@@ -187,6 +197,9 @@ async fn allocation(db: &mut PgConnection, charges: &VerifiedCharges) -> Result<
 
 /// Read-only sync-root admission with an explicit overall ceiling policy.
 /// The market cap, ledger freshness, and measured reserve still apply.
+///
+/// # Errors
+/// Returns an error if allocation cannot be measured or the ledger exceeds the admission bounds.
 pub async fn audit_allocation_with_ceiling(
 	db: &mut PgConnection,
 	charges: &VerifiedCharges,
@@ -203,6 +216,9 @@ pub async fn audit_allocation_with_ceiling(
 /// Read-only cooperative admission audit. Uses the same fresh-charge, market
 /// allocation, fixed overall ceiling and reserve rules as writers and queries.
 /// It takes no writer locks, changes no clocks and claims no filesystem quota.
+///
+/// # Errors
+/// Returns an error if verified charges or the locked market allocation cannot be validated.
 pub async fn audit_allocation(
 	db: &mut PgConnection,
 	charges: &VerifiedCharges,
@@ -399,6 +415,10 @@ async fn receipts(
 	}
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "payload retention, history and head updates share the established write order"
+)]
 async fn snapshot(
 	db: &mut PgConnection,
 	mut input: Snapshot<'_>,
@@ -503,7 +523,7 @@ async fn snapshot(
 	);
 	let payload = value_codec::payload(input.kind, input.fact.value.clone(), true)?;
 	sqlx::query("INSERT INTO edda_market.observation VALUES($1::edda_galaxy_v1.world,$2,$3,$4,decode($5,'hex'),$6,$7,$8,$9) ON CONFLICT(world,market_id,kind,observed_at,digest) DO UPDATE SET support=excluded.support,canonical_bytes=excluded.canonical_bytes")
-		.bind(world(input.key.world)).bind(input.key.market_id.to_string()).bind(input.kind).bind(&time).bind(&digest).bind(input.location.address.to_string()).bind(payload).bind(bytes as i32).bind(serde_json::to_value(&input.fact.support)?).execute(&mut *db).await?;
+		.bind(world(input.key.world)).bind(input.key.market_id.to_string()).bind(input.kind).bind(&time).bind(&digest).bind(input.location.address.to_string()).bind(payload).bind(i32::try_from(bytes)?).bind(serde_json::to_value(&input.fact.support)?).execute(&mut *db).await?;
 	receipts(db, &input, &time, &digest, clocks).await?;
 	if disposition == MarketDisposition::Applied {
 		sqlx::query("INSERT INTO edda_market.head(world,market_id,kind,observed_at,digest,payload_time,payload_digest) VALUES($1::edda_galaxy_v1.world,$2,$3,$4,decode($5,'hex'),$4,decode($5,'hex')) ON CONFLICT(world,market_id,kind) DO UPDATE SET observed_at=excluded.observed_at,digest=excluded.digest,payload_time=excluded.payload_time,payload_digest=excluded.payload_digest")
@@ -540,6 +560,9 @@ fn physical_input(input: &CommerceObservation) -> Result<Value> {
 }
 
 /// Atomic bounded admission for all normalized snapshot kinds and context.
+///
+/// # Errors
+/// Returns an error if the batch, clock, allocation, or database operation fails validation.
 pub async fn ingest(
 	db: &mut PgConnection,
 	inputs: &[CommerceObservation],
@@ -549,8 +572,11 @@ pub async fn ingest(
 	ingest_with_receipts(db, inputs, now, charges, None).await
 }
 
-/// Receipt clocks are original evidence keyed by Support.record_sha256, never
+/// Receipt clocks are original evidence keyed by `Support.record_sha256`, never
 /// processing time or freshness. Replay preserves the earliest known clock.
+///
+/// # Errors
+/// Returns an error if the batch, receipt clocks, allocation, or database operation is invalid.
 pub async fn ingest_with_receipts(
 	db: &mut PgConnection,
 	inputs: &[CommerceObservation],
@@ -566,8 +592,16 @@ pub async fn ingest_with_receipts(
 }
 
 /// Join an explicitly SQLx-owned import transaction through a savepoint. The
-/// caller acquires MARKET_ADVISORY_LOCK before any directory/root locks; neither
+/// caller acquires `MARKET_ADVISORY_LOCK` before any directory/root locks; neither
 /// this release nor a storage release is durable before the outer checkpoint commit.
+///
+/// # Errors
+/// Returns an error if an input, receipt clock, or allocation is invalid, or the transaction
+/// cannot apply the writes.
+#[expect(
+	clippy::too_many_lines,
+	reason = "expiry, allocation and application share the market lock and transaction order"
+)]
 pub async fn ingest_tx(
 	tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
 	inputs: &[CommerceObservation],
@@ -679,7 +713,7 @@ pub async fn ingest_tx(
 		.fetch_one(&mut *tx)
 		.await?;
 	ensure!(
-		identities as u64 <= MARKET_MAX_HEADS,
+		u64::try_from(identities).is_ok_and(|n| n <= MARKET_MAX_HEADS),
 		"market metadata cap exhausted"
 	);
 	// Validation must not change constraint modes in the outer caller. Match
@@ -713,8 +747,11 @@ async fn evict(db: &mut PgConnection, key: MarketKey) -> Result<()> {
 /// Expire markers only after persisting the clock floor. Eviction target is an
 /// explicit retained canonical-payload target, never a claim of reclaimed blocks.
 /// Physical over-budget states refuse admission and require operator reclamation.
-/// At most 4096 market evictions per call; repeat when payload_target_reached is false.
+/// At most 4096 market evictions per call; repeat when `payload_target_reached` is false.
 /// Cleanup selectors describe committed payload removals, never filesystem actions.
+///
+/// # Errors
+/// Returns an error for invalid maintenance bounds, allocation failures, or database errors.
 pub async fn maintain(
 	db: &mut PgConnection,
 	now: &str,
@@ -763,7 +800,7 @@ pub async fn maintain(
 		)
 		.fetch_one(&mut *tx)
 		.await?;
-		if retained as u64 <= retained_payload_target {
+		if u64::try_from(retained).is_ok_and(|n| n <= retained_payload_target) {
 			payload_target_reached = true;
 			break;
 		}
@@ -797,6 +834,10 @@ pub async fn maintain(
 
 /// Sole commodity backend: exact-head current view before stock/radius/LIMIT.
 /// One owned repeatable-read transaction, with only approved bookkeeping writes.
+///
+/// # Errors
+/// Returns an error if the query or market evidence is invalid, allocation cannot be verified,
+/// or SQL fails.
 pub async fn query(
 	db: &mut PgConnection,
 	selected_world: World,
@@ -825,10 +866,7 @@ async fn query_page(
 					&& error
 						.downcast_ref::<sqlx::Error>()
 						.and_then(sqlx::Error::as_database_error)
-						.is_some_and(|e| e.code().as_deref() == Some("40001")) =>
-			{
-				continue;
-			}
+						.is_some_and(|e| e.code().as_deref() == Some("40001")) => {}
 			result => return result,
 		}
 	}
@@ -851,6 +889,10 @@ async fn query_once(
 }
 // One private pause between candidate lookup and directory reconciliation proves
 // the request snapshot against a concurrent legacy overlay writer.
+#[expect(
+	clippy::too_many_lines,
+	reason = "clock, allocation, coverage and results must share the transaction snapshot and proof boundary"
+)]
 async fn query_page_boundary<F: std::future::Future<Output = Result<()>>>(
 	db: &mut PgConnection,
 	selected_world: World,
@@ -894,12 +936,14 @@ async fn query_page_boundary<F: std::future::Future<Output = Result<()>>>(
 	let now: String = sqlx::query_scalar("SELECT edda_market.effective_now()")
 		.fetch_one(&mut *tx)
 		.await?;
+	let max_market_age = u64::try_from(MARKET_MAX_AGE_SECONDS)?;
 	let max_age = query
 		.max_age_seconds
-		.unwrap_or(MARKET_MAX_AGE_SECONDS as u64)
-		.min(MARKET_MAX_AGE_SECONDS as u64);
-	let oldest = (DateTime::parse_from_rfc3339(&now)? - TimeDelta::seconds(max_age as i64))
-		.to_rfc3339_opts(SecondsFormat::Nanos, true);
+		.unwrap_or(max_market_age)
+		.min(max_market_age);
+	let oldest = (DateTime::parse_from_rfc3339(&now)?
+		- TimeDelta::seconds(i64::try_from(max_age)?))
+	.to_rfc3339_opts(SecondsFormat::Nanos, true);
 	let mut after = String::new();
 	let mut result: Vec<CommodityMatch> = Vec::new();
 	let mut boundary = Some(boundary);
@@ -1022,6 +1066,10 @@ async fn query_boundary<F: std::future::Future<Output = Result<()>>>(
 
 /// Existing application response shape with canonical support and independent
 /// coverage. The caller supplies the short-lived measured allocation ledger.
+///
+/// # Errors
+/// Returns an error if the query or stored market evidence is invalid, or SQL or serialization
+/// fails.
 pub async fn find_commodity(
 	db: &mut PgConnection,
 	q: &CommodityQuery,
@@ -1047,6 +1095,9 @@ pub async fn find_commodity(
 
 /// Bounded page of retained commodity and auxiliary history with the coarse gaps and cutoff.
 /// No fallback is ever performed from this report into the commodity resolver.
+///
+/// # Errors
+/// Returns an error if the limit is out of range or the history cannot be read or decoded.
 pub async fn history(db: &mut PgConnection, key: MarketKey, limit: u32) -> Result<HistoryReport> {
 	ensure!(limit <= 256, "history page bound exceeded");
 	edda_pg_session::ensure_idle_connection(db).await?;
@@ -1057,7 +1108,7 @@ pub async fn history(db: &mut PgConnection, key: MarketKey, limit: u32) -> Resul
 	let age_cutoff = sqlx::query_scalar("SELECT edda_market.age_cutoff()")
 		.fetch_one(&mut *tx)
 		.await?;
-	let rows=sqlx::query("SELECT kind,observed_at::text,system_address::text,payload,support,encode(digest,'hex') AS digest FROM edda_market.retained_history WHERE world=$1::edda_galaxy_v1.world AND market_id=$2 ORDER BY observed_at COLLATE \"C\" DESC,digest DESC LIMIT $3").bind(world(key.world)).bind(key.market_id.to_string()).bind(limit as i64).fetch_all(&mut *tx).await?;
+	let rows=sqlx::query("SELECT kind,observed_at::text,system_address::text,payload,support,encode(digest,'hex') AS digest FROM edda_market.retained_history WHERE world=$1::edda_galaxy_v1.world AND market_id=$2 ORDER BY observed_at COLLATE \"C\" DESC,digest DESC LIMIT $3").bind(world(key.world)).bind(key.market_id.to_string()).bind(i64::from(limit)).fetch_all(&mut *tx).await?;
 	let mut observations = Vec::new();
 	let mut auxiliary = Vec::new();
 	for row in rows {

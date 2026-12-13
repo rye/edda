@@ -25,13 +25,17 @@ async fn snapshot_transaction_audit_preserves_context_and_refuses_unsafe_inputs(
 	tokio::time::timeout(Duration::from_secs(120),async {
 		let mut pg=IsolatedPostgres::start().await?;let root=pg.root().to_path_buf();
 		let monitor=footprint::Monitor::start(root.clone(),pg.data_dir().join("pg_wal"));
-		let result=tokio::select!{r=proof(&pg)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("owned audit fixture allocation bound"))};
+		let result=tokio::select!{r=proof(&pg)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("owned audit fixture allocation bound"))};
 		let summary=monitor.summary();drop(monitor);let stopped=pg.stop().await;drop(pg);
 		let cleaned=!root.exists();println!("{}",json!({"proof":"typed_snapshot_audit","cluster":summary,"cleanup_confirmed":cleaned,"limits":"periodic samples, not quota/absolute peak; no capture or physical reservation"}));
 		stopped?;ensure!(cleaned,"owned fixture cleanup incomplete");result
 	}).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;

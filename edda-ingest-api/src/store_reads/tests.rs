@@ -33,6 +33,10 @@ async fn failure(response: axum::response::Response, code: &str) -> Result<()> {
 // A single Tokio thread makes synchronous-lock regressions observable: health
 // and timeout polling must progress while all four read workers wait on Store.
 #[tokio::test(flavor = "current_thread")]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn slow_store_reads_keep_tokio_live_and_capacity_owned_after_abort_and_timeout() -> Result<()>
 {
 	let root = std::env::temp_dir().join(format!("edda-read-offload-{}", uuid::Uuid::new_v4()));
@@ -68,9 +72,9 @@ async fn slow_store_reads_keep_tokio_live_and_capacity_owned_after_abort_and_tim
 	let routes = router(app);
 	let (held_sender, held) = tokio::sync::oneshot::channel();
 	let (release_sender, release) = std::sync::mpsc::channel();
-	let blocked = store.clone();
+	let locked_store = store.clone();
 	let blocker = tokio::task::spawn_blocking(move || {
-		let _lock = blocked.lock().unwrap();
+		let _lock = locked_store.lock().unwrap();
 		let _ = held_sender.send(());
 		let _ = release.recv_timeout(Duration::from_secs(10));
 	});

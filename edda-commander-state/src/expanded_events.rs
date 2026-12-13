@@ -92,139 +92,140 @@ impl Projection {
 /// Exact reviewed kinds only. Cargo commodities, Odyssey locker/backpack items,
 /// credit transactions and observations are distinct from engineering materials.
 /// Unknown/future kinds still take the conservative unsupported-event path.
+const MATERIAL_NEUTRAL_EVENTS: &[&str] = &[
+	"AfmuRepairs",
+	"ApproachSettlement",
+	"AsteroidCracked",
+	"Backpack",
+	"BookTaxi",
+	"Bounty",
+	"BuyAmmo",
+	"BuyDrones",
+	"BuyExplorationData",
+	"Cargo",
+	"CargoDepot",
+	"CodexEntry",
+	"CollectCargo",
+	"ColonisationBeaconDeployed",
+	"ColonisationConstructionDepot",
+	"ColonisationContribution",
+	"ColonisationSystemClaim",
+	"CommitCrime",
+	"CommunityGoal",
+	"CommunityGoalDiscard",
+	"CommunityGoalJoin",
+	"CommunityGoalReward",
+	"CompleteConstruction",
+	"CrewAssign",
+	"CrimeVictim",
+	"DataScanned",
+	"Died",
+	"Disembark",
+	"DockFighter",
+	"DockSRV",
+	"Docked",
+	"DockingDenied",
+	"DockingGranted",
+	"DockingRequested",
+	"EjectCargo",
+	"Embark",
+	"EngineerProgress",
+	"EscapeInterdiction",
+	"FSSAllBodiesFound",
+	"FSSDiscoveryScan",
+	"FSSSignalDiscovered",
+	"FactionKillBond",
+	"FetchRemoteModule",
+	"FighterDestroyed",
+	"FighterRebuilt",
+	"Friends",
+	"FuelScoop",
+	"GameModeChange",
+	"HeatDamage",
+	"HeatWarning",
+	"HullDamage",
+	"Interdiction",
+	"JetConeBoost",
+	"JoinedSquadron",
+	"LaunchDrone",
+	"LaunchFighter",
+	"LaunchSRV",
+	"Loadout",
+	"Market",
+	"MarketBuy",
+	"MarketSell",
+	"MaterialDiscovered",
+	"MiningRefined",
+	"MissionAbandoned",
+	"MissionAccepted",
+	"MissionFailed",
+	"MissionRedirected",
+	"Missions",
+	"ModuleBuy",
+	"ModuleInfo",
+	"ModuleRetrieve",
+	"ModuleSell",
+	"ModuleStore",
+	"ModuleSwap",
+	"MultiSellExplorationData",
+	"Music",
+	"NavBeaconScan",
+	"NavRoute",
+	"NavRouteClear",
+	"NpcCrewPaidWage",
+	"Outfitting",
+	"Passengers",
+	"PayBounties",
+	"PayFines",
+	"Powerplay",
+	"PowerplayCollect",
+	"PowerplayDeliver",
+	"PowerplayMerits",
+	"PowerplayRank",
+	"Progress",
+	"Promotion",
+	"ProspectedAsteroid",
+	"Rank",
+	"RebootRepair",
+	"ReceiveText",
+	"RedeemVoucher",
+	"RefuelAll",
+	"Repair",
+	"RepairAll",
+	"Reputation",
+	"ReservoirReplenished",
+	"RestockVehicle",
+	"Resurrect",
+	"ScanBaryCentre",
+	"ScanOrganic",
+	"Scanned",
+	"SearchAndRescue",
+	"SellDrones",
+	"SendText",
+	"SetUserShipName",
+	"ShieldState",
+	"ShipLocker",
+	"ShipRedeemed",
+	"ShipTargeted",
+	"Shipyard",
+	"ShipyardRedeem",
+	"ShipyardSell",
+	"ShipyardSwap",
+	"ShipyardTransfer",
+	"SquadronCreated",
+	"SquadronStartup",
+	"Statistics",
+	"StoredModules",
+	"StoredShips",
+	"SuitLoadout",
+	"SupercruiseDestinationDrop",
+	"SupercruiseEntry",
+	"USSDrop",
+	"UnderAttack",
+	"Undocked",
+	"VehicleSwitch",
+];
+
 fn material_neutral(event: &str) -> bool {
-	matches!(
-		event,
-		"AfmuRepairs"
-			| "ApproachSettlement"
-			| "AsteroidCracked"
-			| "Backpack"
-			| "BookTaxi"
-			| "Bounty"
-			| "BuyAmmo"
-			| "BuyDrones"
-			| "BuyExplorationData"
-			| "Cargo"
-			| "CargoDepot"
-			| "CodexEntry"
-			| "CollectCargo"
-			| "ColonisationBeaconDeployed"
-			| "ColonisationConstructionDepot"
-			| "ColonisationContribution"
-			| "ColonisationSystemClaim"
-			| "CommitCrime"
-			| "CommunityGoal"
-			| "CommunityGoalDiscard"
-			| "CommunityGoalJoin"
-			| "CommunityGoalReward"
-			| "CompleteConstruction"
-			| "CrewAssign"
-			| "CrimeVictim"
-			| "DataScanned"
-			| "Died"
-			| "Disembark"
-			| "DockFighter"
-			| "DockSRV"
-			| "Docked"
-			| "DockingDenied"
-			| "DockingGranted"
-			| "DockingRequested"
-			| "EjectCargo"
-			| "Embark"
-			| "EngineerProgress"
-			| "EscapeInterdiction"
-			| "FSSAllBodiesFound"
-			| "FSSDiscoveryScan"
-			| "FSSSignalDiscovered"
-			| "FactionKillBond"
-			| "FetchRemoteModule"
-			| "FighterDestroyed"
-			| "FighterRebuilt"
-			| "Friends"
-			| "FuelScoop"
-			| "GameModeChange"
-			| "HeatDamage"
-			| "HeatWarning"
-			| "HullDamage"
-			| "Interdiction"
-			| "JetConeBoost"
-			| "JoinedSquadron"
-			| "LaunchDrone"
-			| "LaunchFighter"
-			| "LaunchSRV"
-			| "Loadout"
-			| "Market"
-			| "MarketBuy"
-			| "MarketSell"
-			| "MaterialDiscovered"
-			| "MiningRefined"
-			| "MissionAbandoned"
-			| "MissionAccepted"
-			| "MissionFailed"
-			| "MissionRedirected"
-			| "Missions"
-			| "ModuleBuy"
-			| "ModuleInfo"
-			| "ModuleRetrieve"
-			| "ModuleSell"
-			| "ModuleStore"
-			| "ModuleSwap"
-			| "MultiSellExplorationData"
-			| "Music"
-			| "NavBeaconScan"
-			| "NavRoute"
-			| "NavRouteClear"
-			| "NpcCrewPaidWage"
-			| "Outfitting"
-			| "Passengers"
-			| "PayBounties"
-			| "PayFines"
-			| "Powerplay"
-			| "PowerplayCollect"
-			| "PowerplayDeliver"
-			| "PowerplayMerits"
-			| "PowerplayRank"
-			| "Progress"
-			| "Promotion"
-			| "ProspectedAsteroid"
-			| "Rank"
-			| "RebootRepair"
-			| "ReceiveText"
-			| "RedeemVoucher"
-			| "RefuelAll"
-			| "Repair"
-			| "RepairAll"
-			| "Reputation"
-			| "ReservoirReplenished"
-			| "RestockVehicle"
-			| "Resurrect"
-			| "ScanBaryCentre"
-			| "ScanOrganic"
-			| "Scanned"
-			| "SearchAndRescue"
-			| "SellDrones"
-			| "SendText"
-			| "SetUserShipName"
-			| "ShieldState"
-			| "ShipLocker"
-			| "ShipRedeemed"
-			| "ShipTargeted"
-			| "Shipyard"
-			| "ShipyardRedeem"
-			| "ShipyardSell"
-			| "ShipyardSwap"
-			| "ShipyardTransfer"
-			| "SquadronCreated"
-			| "SquadronStartup"
-			| "Statistics"
-			| "StoredModules"
-			| "StoredShips"
-			| "SuitLoadout"
-			| "SupercruiseDestinationDrop"
-			| "SupercruiseEntry"
-			| "USSDrop"
-			| "UnderAttack"
-			| "Undocked"
-			| "VehicleSwitch"
-	)
+	MATERIAL_NEUTRAL_EVENTS.binary_search(&event).is_ok()
 }

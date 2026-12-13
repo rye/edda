@@ -69,10 +69,10 @@ async fn check_conflict_readback(
 		let mut artifacts = [String::new(), String::new()];
 		for index in order {
 			let receipt = load_extract(&mut db, &extracts[index].0).await?;
-			artifacts[index] = receipt["artifact_key"]
+			receipt["artifact_key"]
 				.as_str()
 				.context("missing artifact key")?
-				.to_owned();
+				.clone_into(&mut artifacts[index]);
 		}
 		if !first_time_missing {
 			assert!(
@@ -187,6 +187,10 @@ async fn evicted_body_composition_does_not_fall_back_to_conflicting_snapshot() -
 
 #[tokio::test]
 #[ignore = "disposable actual SQL equivalent-source cross-tier projection/search proof, both import orders"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof compares selected observations across both cross-tier import orders"
+)]
 async fn equivalent_snapshot_retained_materials_survive_wrapper_tie_break() -> Result<()> {
 	let first = extract(0)?;
 	let second = extract(7)?;
@@ -370,7 +374,7 @@ async fn composition_missingness_changes_the_full_normalized_proof() -> Result<(
 		.into_iter()
 		.enumerate()
 	{
-		let e = extract(index as u32)?;
+		let e = extract(u32::try_from(index)?)?;
 		edit_body(&e, |body| body["material_percent"] = material)?;
 		load_tier(&mut db, &e.0, DetailTier::BodyDetails).await?;
 	}

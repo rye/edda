@@ -12,7 +12,7 @@ pub(crate) fn revision(manifest: &Value) -> Result<i32> {
 		(1..=65535).contains(&n),
 		"normalizer revision must be 1..65535"
 	);
-	Ok(n as i32)
+	Ok(i32::try_from(n)?)
 }
 pub(crate) fn families(manifest: &Value) -> Result<Value> {
 	let value = manifest

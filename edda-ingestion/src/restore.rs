@@ -30,6 +30,9 @@ async fn readiness(db: &mut PgConnection) -> Result<Value> {
 }
 /// Aggregate source-side readiness; never certifies absence of private file
 /// writers or external clients. Backup/restore owns those separate checks.
+///
+/// # Errors
+/// Returns an error if restored source and work readiness cannot be inspected.
 pub async fn restore_source_readiness(db: &mut PgConnection) -> Result<Value> {
 	let mut tx = db.begin().await?;
 	let result = async {
@@ -52,6 +55,9 @@ pub async fn restore_source_readiness(db: &mut PgConnection) -> Result<Value> {
 /// On an offline restored target, invalidate physical measurements and every
 /// available prepared-file path atomically. Keep IDs/digests/completed receipts;
 /// expired source leases follow the existing owner port's monotonic fence rules.
+///
+/// # Errors
+/// Returns an error if restored access and active work cannot be quiesced.
 pub async fn quiesce_restored_sources(db: &mut PgConnection) -> Result<Value> {
 	let mut tx = db.begin().await?;
 	let result=tokio::time::timeout(std::time::Duration::from_secs(10),async {

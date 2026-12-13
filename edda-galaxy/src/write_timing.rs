@@ -55,6 +55,7 @@ impl Phase {
 		Self::Checkpoint,
 	];
 
+	#[must_use]
 	pub const fn name(self) -> &'static str {
 		match self {
 			Self::Decode => "decode",
@@ -111,6 +112,8 @@ pub fn record_elapsed(phase: Phase, elapsed: Duration, rows: u64, error: bool) {
 	});
 }
 
+/// # Errors
+/// Propagates the measured operation's error.
 pub async fn measure<T, E>(
 	phase: Phase,
 	future: impl Future<Output = Result<T, E>>,

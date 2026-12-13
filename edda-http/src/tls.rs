@@ -73,6 +73,9 @@ fn read(path: &Path, max: usize, secret: bool) -> Result<Vec<u8>> {
 	}
 }
 impl TlsConfig {
+	/// # Errors
+	/// Returns an error for invalid TLS timeouts or unreadable, unsafe, oversized, or invalid
+	/// certificate and key files.
 	pub fn load(cert_file: &Path, key_file: &Path, handshake_timeout: Duration) -> Result<Self> {
 		ensure!(
 			!handshake_timeout.is_zero() && handshake_timeout <= Duration::from_secs(30),

@@ -28,7 +28,8 @@ impl Extract {
 		bodies: Value,
 		label: &str,
 	) -> Result<Self> {
-		let system = json!({"system_address":address.to_string(),"name":name,"position_ly":position,"bodies":bodies,"observed_at":null,"provider":"edsm"});
+		let mut system = json!({"system_address":address.to_string(),"name":name,"position_ly":position,"bodies":null,"observed_at":null,"provider":"edsm"});
+		system["bodies"] = bodies;
 		Self::from_system(system, label)
 	}
 	pub fn from_system(system: Value, label: &str) -> Result<Self> {
@@ -58,7 +59,10 @@ impl Drop for Extract {
 	}
 }
 pub fn body(id: u64, name: &str, parents: Value, materials: Value) -> Value {
-	json!({"game_body_id":id,"body_address":null,"name":name,"body_type":"Planet","sub_type":"Rocky body","landable":true,"arrival_distance_ls":1,"surface_temperature_k":100,"parents":parents,"material_percent":materials,"observed_at":"2026-01-01T00:00:00Z"})
+	let mut body = json!({"game_body_id":id,"body_address":null,"name":name,"body_type":"Planet","sub_type":"Rocky body","landable":true,"arrival_distance_ls":1,"surface_temperature_k":100,"parents":null,"material_percent":null,"observed_at":"2026-01-01T00:00:00Z"});
+	body["parents"] = parents;
+	body["material_percent"] = materials;
+	body
 }
 pub async fn counts(db: &mut PgConnection) -> Result<(i64, i64)> {
 	let row=sqlx::query("SELECT (SELECT count(*) FROM edda_catalog.source_artifact) AS artifacts,(SELECT count(*) FROM edda_catalog.body_observation) AS observations").fetch_one(db).await?;

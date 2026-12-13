@@ -13,11 +13,11 @@ impl Fixture {
 		Self(root)
 	}
 	fn write(&self, values: &[Value], tail: &[u8]) {
-		let mut bytes = values
-			.iter()
-			.map(|v| format!("{v}\r\n"))
-			.collect::<String>()
-			.into_bytes();
+		use std::io::Write as _;
+		let mut bytes = Vec::new();
+		for value in values {
+			write!(bytes, "{value}\r\n").unwrap();
+		}
 		bytes.extend_from_slice(tail);
 		fs::write(self.0.join("Journal.synthetic.log"), bytes).unwrap();
 	}
@@ -85,7 +85,7 @@ fn source_limits_refuse_partial_success_reports() {
 	] {
 		let output = f.run(args);
 		assert!(!output.status.success());
-		assert!(output.stdout.is_empty());
+		assert_eq!(output.stdout, [] as [u8; 0]);
 	}
 	// A complete oversized line must be refused without an unbounded read.
 	fs::write(
@@ -95,7 +95,7 @@ fn source_limits_refuse_partial_success_reports() {
 	.unwrap();
 	let output = f.run(&[]);
 	assert!(!output.status.success());
-	assert!(output.stdout.is_empty());
+	assert_eq!(output.stdout, [] as [u8; 0]);
 }
 #[test]
 fn unknown_or_malformed_history_makes_the_next_snapshot_unverifiable() {

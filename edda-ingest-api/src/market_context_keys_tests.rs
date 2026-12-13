@@ -10,7 +10,7 @@ fn lookup_matches_original_instant_without_world_or_system_filter() -> Result<()
 		);
 		assert_eq!(classify(&raw), Classification::Market(a.clone()));
 	}
-	assert_eq!(fingerprint()?.len(), 64);
+	assert_eq!(fingerprint().len(), 64);
 	Ok(())
 }
 #[test]
@@ -41,7 +41,7 @@ fn uncertain_identity_or_clock_blocks_every_plausible_competitor() -> Result<()>
 	Ok(())
 }
 #[test]
-fn duplicate_fields_and_unframed_input_cannot_certify_absence() -> Result<()> {
+fn duplicate_fields_and_unframed_input_cannot_certify_absence() {
 	for raw in [
 		"",
 		"{}",
@@ -57,7 +57,6 @@ fn duplicate_fields_and_unframed_input_cannot_certify_absence() -> Result<()> {
 	let mut raw = " ".repeat(edda_journal_protocol::MAX_RECORD_BYTES);
 	raw.push('\n');
 	assert_eq!(classify(&raw), wildcard());
-	Ok(())
 }
 #[test]
 fn unrelated_event_is_not_market_but_does_not_validate_segment_semantics() -> Result<()> {
@@ -80,10 +79,9 @@ fn unrelated_event_is_not_market_but_does_not_validate_segment_semantics() -> Re
 }
 
 #[test]
-fn keys_fingerprint_matches_pinned_revision() -> anyhow::Result<()> {
+fn keys_fingerprint_matches_pinned_revision() {
 	assert_eq!(
-		super::fingerprint()?,
+		super::fingerprint(),
 		"a66f19147c0a525b1c71097f3ea4fef6fb0d94c0223e4ee9943a6368d8ae9298"
 	);
-	Ok(())
 }

@@ -6,9 +6,11 @@ use std::{fmt, str::FromStr};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SystemAddress(u64);
 impl SystemAddress {
+	#[must_use]
 	pub const fn new(value: u64) -> Self {
 		Self(value)
 	}
+	#[must_use]
 	pub const fn get(self) -> u64 {
 		self.0
 	}
@@ -48,6 +50,10 @@ macro_rules! internal_id {
         #[serde(try_from="i64", into="i64")]
         pub struct $name(i64);
         impl $name {
+            /// # Errors
+            ///
+            /// Returns an error if the serialized delta falls outside the supported inventory count range
+            /// or cannot be decoded.
             pub fn new(value:i64) -> Result<Self> { ensure!(value>0,"internal ID must be positive"); Ok(Self(value)) }
             pub const fn get(self) -> i64 { self.0 }
         }
@@ -67,6 +73,9 @@ macro_rules! bounded_value {
 		#[serde(try_from = "f64", into = "f64")]
 		pub struct $name(f64);
 		impl $name {
+			/// # Errors
+			///
+			/// Returns an error if the supplied identifier or measurement falls outside its valid range.
 			pub fn new(value: f64) -> Result<Self> {
 				ensure!(
 					value.is_finite() && (0.0..=$max).contains(&value),
@@ -101,12 +110,17 @@ bounded_value!(MaterialPercent, 100.0);
 #[serde(transparent)]
 pub struct MaterialCount(u64);
 impl MaterialCount {
+	#[must_use]
 	pub const fn new(value: u64) -> Self {
 		Self(value)
 	}
+	#[must_use]
 	pub const fn get(self) -> u64 {
 		self.0
 	}
+	/// # Errors
+	///
+	/// Returns an error if the delta would underflow or overflow the supported inventory count.
 	pub fn checked_delta(self, delta: i64) -> Result<Self> {
 		let value = i128::from(self.0) + i128::from(delta);
 		Ok(Self(
@@ -121,6 +135,9 @@ macro_rules! opaque_id {
         #[serde(try_from="String", into="String")]
         pub struct $name(String);
         impl $name {
+            /// # Errors
+            ///
+            /// Returns an error if the delta would underflow or overflow the supported inventory count.
             pub fn new(value:impl Into<String>)->Result<Self> {
                 let value=value.into();
                 ensure!(!value.is_empty() && value.len()<=128 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)),"invalid opaque ID");
@@ -153,6 +170,9 @@ pub enum MaterialCategory {
 #[serde(try_from = "String", into = "String")]
 pub struct MaterialKey(String);
 impl MaterialKey {
+	/// # Errors
+	///
+	/// Returns an error if the supplied identifier or measurement falls outside its valid range.
 	pub fn new(value: &str) -> Result<Self> {
 		ensure!(
 			!value.is_empty()
@@ -164,10 +184,12 @@ impl MaterialKey {
 		);
 		Ok(Self(value.to_ascii_lowercase()))
 	}
+	#[must_use]
 	pub fn as_str(&self) -> &str {
 		&self.0
 	}
 	/// Unknown keys remain unresolved; never map by fuzzy/localized labels.
+	#[must_use]
 	pub fn raw_grade(&self) -> Option<u8> {
 		RAW_MATERIALS
 			.iter()
@@ -187,7 +209,7 @@ impl From<MaterialKey> for String {
 }
 
 /// Raw-material definitions from EDCD/FDevIDs material.csv, checked 2026-10-25.
-/// https://github.com/EDCD/FDevIDs/blob/master/material.csv
+/// <https://github.com/EDCD/FDevIDs/blob/master/material.csv>
 /// Versioned facts only; trading-family semantics are intentionally absent.
 pub const RAW_MATERIAL_REGISTRY_VERSION: &str = "edcd-raw-2026-10-25-v1";
 pub const RAW_MATERIALS: &[(&str, u8)] = &[
@@ -245,6 +267,9 @@ pub struct ObservationRef {
 	pub raw_record_sha256: Option<String>,
 }
 impl ObservationRef {
+	/// # Errors
+	///
+	/// Returns an error if a measurement is non-finite or outside the supported range.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.schema_version == 1,

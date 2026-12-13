@@ -136,7 +136,7 @@ async fn wait_worker<T>(
 		let next = tokio::time::Instant::from_std(guard.next_lease_check()?);
 		tokio::select! {
 			result=&mut worker=>return result?,
-			_=tokio::time::sleep_until(next)=>{},
+			()=tokio::time::sleep_until(next)=>{},
 		}
 	}
 }
@@ -152,10 +152,10 @@ impl Write for Hasher<'_> {
 }
 fn produce(
 	witness: witness::Witness,
-	guard: Arc<AcquisitionReservation>,
-	limits: Limits,
-	artifact: String,
-	sender: mpsc::Sender<Record>,
+	guard: &Arc<AcquisitionReservation>,
+	limits: &Limits,
+	artifact: &str,
+	sender: &mpsc::Sender<Record>,
 ) -> Result<bool> {
 	let mut verified = witness.reader(guard.clone());
 	let mut buffered = BufReader::with_capacity(65536, &mut verified);
@@ -169,11 +169,11 @@ fn produce(
 	let mut prefix = Sha256::new();
 	let mut ordinal = 0;
 	let context = ArtifactContext {
-		sha256: Some(SourceDigest::parse(&artifact).map_err(anyhow::Error::msg)?),
+		sha256: Some(SourceDigest::parse(artifact).map_err(anyhow::Error::msg)?),
 	};
 	let result = stream_spansh_checked(
 		&mut decoded,
-		limits.max_record_bytes as usize,
+		usize::try_from(limits.max_record_bytes)?,
 		&context,
 		|system| -> Result<()> {
 			guard.check_live()?;
@@ -304,7 +304,7 @@ async fn flush(
 	maintain(db, guard).await?;
 	guard.check_progress(
 		0,
-		witness_bytes + batch.identities.len() as u64 + batch.details.len() as u64 + 2097152,
+		witness_bytes + batch.identities.len() as u64 + batch.details.len() as u64 + 2_097_152,
 	)?;
 	let work = Staging::create(stage.join("chunk"))?;
 	let identities = chunk(
@@ -370,7 +370,7 @@ async fn consume(
 		let next = tokio::time::Instant::from_std(guard.next_lease_check()?);
 		let record = tokio::select! {
 			record=receiver.recv()=>match record {Some(record)=>record,None=>break},
-			_=tokio::time::sleep_until(next)=>continue,
+			()=tokio::time::sleep_until(next)=>continue,
 		};
 		guard.check_live()?;
 		if record.ordinal <= saved.committed_records {
@@ -386,37 +386,34 @@ async fn consume(
 		ensure!(replay_checked, "source did not reproduce saved prefix");
 		let mut system = record.system;
 		let bodies = system.bodies.take();
-		let identity = line(&system, limits.chunk_bytes as usize)?
-			.context("identity record exceeds bounded chunk");
+		let chunk_bytes = usize::try_from(limits.chunk_bytes)?;
+		let identity = line(&system, chunk_bytes)?.context("identity record exceeds bounded chunk");
 		let identity = identity?;
 		let candidate = selection.admits(&system) && bodies.is_some();
 		let body_count = bodies.as_ref().map_or(0, Vec::len) as u64;
 		system.bodies = bodies;
 		let detail = if candidate && body_count <= 1024 {
-			line(
-				&system,
-				(limits.chunk_bytes as usize).saturating_sub(identity.len()),
-			)?
+			line(&system, chunk_bytes.saturating_sub(identity.len()))?
 		} else {
 			None
 		};
-		let bytes = detail.as_ref().map_or(0, Vec::len) as u64;
+		let detail_bytes = detail.as_ref().map_or(0, Vec::len);
+		let bytes = detail_bytes as u64;
 		let admitted = candidate
 			&& detail.is_some()
 			&& batch.progress.admitted_systems < limits.max_detail_systems
 			&& batch.progress.admitted_bodies + body_count <= limits.max_detail_bodies
 			&& batch.progress.admitted_bytes + bytes <= limits.max_detail_bytes;
-		let added = identity.len() + if admitted { bytes as usize } else { 0 };
+		let added = identity.len() + if admitted { detail_bytes } else { 0 };
 		if batch.records > 0
 			&& (batch.records >= limits.chunk_records
-				|| batch.identities.len() + batch.details.len() + added
-					> limits.chunk_bytes as usize
+				|| batch.identities.len() + batch.details.len() + added > chunk_bytes
 				|| (admitted && batch.detail_bodies + body_count > 1024))
 		{
 			flush(db, run, guard, stage, witness_bytes, &mut batch).await?;
 		}
 		ensure!(
-			added <= limits.chunk_bytes as usize,
+			added <= chunk_bytes,
 			"one selected system exceeds combined bounded chunk"
 		);
 		batch.identities.extend_from_slice(&identity);
@@ -440,6 +437,10 @@ async fn consume(
 	);
 	flush(db, run, guard, stage, witness_bytes, &mut batch).await
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the reservation, renewable worker, publication and terminal cleanup share one lifecycle"
+)]
 async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 	let limits = args.limits();
 	limits.validate()?;
@@ -451,8 +452,9 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 		.map_err(anyhow::Error::msg)?
 		.as_str()
 		.to_owned();
-	let required =
-		limits.chunk_bytes + limits.max_input_bytes.div_ceil(witness::BLOCK as u64) * 32 + 2097152;
+	let required = limits.chunk_bytes
+		+ limits.max_input_bytes.div_ceil(witness::BLOCK as u64) * 32
+		+ 2_097_152;
 	ensure!(
 		required <= args.resources.resource_bytes,
 		"reservation must cover witness, chunk data and metadata together"
@@ -535,19 +537,19 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 		let producer = tokio::task::spawn_blocking(move || {
 			produce(
 				witness,
-				source_guard,
-				source_limits,
-				source_artifact,
-				sender,
+				&source_guard,
+				&source_limits,
+				&source_artifact,
+				&sender,
 			)
 		});
 		let consumed = consume(db, &mut run, &guard, &stage.path, witness_bytes, receiver).await;
 		if consumed.is_err() {
 			guard.cancel();
 		}
-		let produced = producer.await?;
+		let producer_result = producer.await?;
 		consumed?;
-		let gzip = produced?;
+		let gzip = producer_result?;
 		maintain(db, &guard).await?;
 		broad::complete(db, &mut run, &guard, source_bytes).await?;
 		fs::remove_file(stage.path.join("byte-witness.bin"))?;
@@ -602,6 +604,8 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 		}
 	}
 }
+/// # Errors
+/// Returns an error if setup, source verification, normalization, or publication fails.
 pub async fn run_cli() -> Result<()> {
 	let args = Args::parse();
 	let mut db = acquisition::connect(&args.database).await?;

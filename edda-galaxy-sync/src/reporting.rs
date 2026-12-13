@@ -112,7 +112,7 @@ pub struct Import {
 impl Import {
 	pub async fn open(
 		root: &Path,
-		url: &Option<String>,
+		url: Option<&str>,
 		config: Config,
 		source: String,
 		total: u64,
@@ -125,7 +125,7 @@ impl Import {
 			.and_then(|path| path.into_os_string().into_string().ok());
 		let options = canonical_root
 			.as_ref()
-			.and(url.as_deref())
+			.and(url)
 			.and_then(|url| url.parse().ok());
 		let missing = config.missing.load(Ordering::Relaxed);
 		let mut tallies = Tallies::new(detail);
@@ -558,7 +558,7 @@ mod tests {
 		for delay in [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 600, 600] {
 			retry.failed(now);
 			let due = now + Duration::from_secs(delay);
-			assert!(!retry.ready(due - Duration::from_millis(1)));
+			assert!(!retry.ready(due.checked_sub(Duration::from_millis(1)).unwrap()));
 			assert!(retry.ready(due));
 			now = due;
 		}
@@ -725,7 +725,12 @@ mod tests {
 		// allows the recovered publication to commit with NULL database_bytes.
 		import.database_size = Some((next, None));
 		import
-			.publish_at(&p, Some(100), false, next - Duration::from_millis(1))
+			.publish_at(
+				&p,
+				Some(100),
+				false,
+				next.checked_sub(Duration::from_millis(1)).unwrap(),
+			)
 			.await;
 		assert!(import.db.is_none());
 		import.publish_at(&p, Some(100), false, next).await;
@@ -791,7 +796,7 @@ mod tests {
 		.grid()?;
 		let mut tallies = Tallies::new(Some(spec));
 		for (i, record) in [
-			json!({"name":"Sol","coords":[0,0,0],"population":18446744073709551615u64,"primaryEconomy":"$economy_HighTech;","stations":[{"type":"Coriolis Starport"},{"type":"FleetCarrier"}]}),
+			json!({"name":"Sol","coords":[0,0,0],"population":18_446_744_073_709_551_615_u64,"primaryEconomy":"$economy_HighTech;","stations":[{"type":"Coriolis Starport"},{"type":"FleetCarrier"}]}),
 			json!({"name":"Synthetic","coords":[45001,-6000,80000],"population":0}),
 			json!({"coords":[-45001,5000,-30000]}),
 		].into_iter().enumerate() {

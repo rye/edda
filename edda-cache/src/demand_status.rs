@@ -4,6 +4,9 @@ use anyhow::{Result, ensure};
 use edda_cache_client::DemandStatus;
 use sqlx::{Connection, PgConnection, Row};
 
+/// # Errors
+/// Returns an error for an invalid demand identifier, invalid status data, or a database
+/// failure.
 pub async fn demand_status(
 	db: &mut PgConnection,
 	scope: &AuthScope,

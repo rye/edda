@@ -32,12 +32,17 @@ pub struct IsolatedDatabase {
 	options: PgConnectOptions,
 }
 impl IsolatedDatabase {
+	#[must_use]
 	pub fn name(&self) -> &str {
 		&self.name
 	}
+	#[must_use]
 	pub fn options(&self) -> PgConnectOptions {
 		self.options.clone()
 	}
+	/// # Errors
+	///
+	/// Returns an error if the database connection fails or times out.
 	pub async fn connect(&self) -> Result<PgConnection> {
 		Ok(tokio::time::timeout(
 			Duration::from_secs(3),
@@ -49,6 +54,16 @@ impl IsolatedDatabase {
 }
 impl IsolatedPostgres {
 	/// No installation/network fallback. The ignored test reports unavailable tools.
+	///
+	/// # Errors
+	///
+	/// Returns an error if postgreSQL binaries or fixture resources are unavailable, or cluster
+	/// initialization or startup fails.
+	///
+	/// # Panics
+	///
+	/// Panics if the generated socket path cannot be represented as a PostgreSQL connection
+	/// option, or the fixture child is absent after launch.
 	pub async fn start() -> Result<Self> {
 		// SQLx appends builder AND URL options to PGOPTIONS, and exposes no
 		// clearing setter. Reject ambient startup options without mutating the
@@ -125,21 +140,29 @@ impl IsolatedPostgres {
 		fixture.assert_storage_bound()?;
 		Ok(fixture)
 	}
+	#[must_use]
 	pub fn root(&self) -> &Path {
 		&self.root
 	}
+	#[must_use]
 	pub fn bin_dir(&self) -> &Path {
 		&self.bin
 	}
+	#[must_use]
 	pub fn socket_dir(&self) -> PathBuf {
 		self.root.join("s")
 	}
+	#[must_use]
 	pub fn data_dir(&self) -> PathBuf {
 		self.root.join("data")
 	}
+	#[must_use]
 	pub fn options(&self) -> PgConnectOptions {
 		self.options.clone()
 	}
+	/// # Errors
+	///
+	/// Returns an error if the database connection fails or times out.
 	pub async fn connect(&self) -> Result<PgConnection> {
 		Ok(tokio::time::timeout(
 			Duration::from_secs(3),
@@ -148,6 +171,9 @@ impl IsolatedPostgres {
 		.await
 		.context("owned PostgreSQL connect timeout")??)
 	}
+	/// # Errors
+	///
+	/// Returns an error if the fixture database cannot be created or verified.
 	pub async fn create_database(&self) -> Result<IsolatedDatabase> {
 		let name = format!("edda_test_{}", uuid::Uuid::new_v4().simple());
 		let mut db = self.connect().await?;
@@ -159,8 +185,12 @@ impl IsolatedPostgres {
 			options: self.options().database(&name),
 		})
 	}
-	/// Explicit fixture environment; no inherited PGHOST/PGSERVICE/DATABASE_URL,
+	/// Explicit fixture environment; no inherited `PGHOST/PGSERVICE/DATABASE_URL`,
 	/// credentials or external configuration files. Never returns a shell command.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the requested tool or its fixture environment cannot be prepared.
 	pub fn command(&self, tool: &str) -> Result<Command> {
 		ensure!(
 			matches!(
@@ -284,7 +314,12 @@ impl IsolatedPostgres {
 			tokio::time::sleep(Duration::from_millis(30)).await;
 		}
 	}
-	/// Fast clean shutdown of this exact owned postmaster; never pg_ctl/service.
+	/// Fast clean shutdown of this exact owned postmaster; never `pg_ctl/service`.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the owned fixture cluster cannot complete the requested lifecycle
+	/// operation.
 	pub async fn stop(&mut self) -> Result<()> {
 		if let Some(child) = self.child.as_mut() {
 			signal_child(child, libc::SIGINT)?;
@@ -300,6 +335,16 @@ impl IsolatedPostgres {
 		Ok(())
 	}
 	/// Deliberate owned-process crash for WAL recovery tests only.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the owned fixture cluster cannot complete the requested lifecycle
+	/// operation.
+	#[expect(
+		clippy::unused_async,
+		clippy::unused_async_trait_impl,
+		reason = "Public async fixture API used by edda-galaxy and edda-runtime"
+	)]
 	pub async fn crash(&mut self) -> Result<()> {
 		if let Some(mut child) = self.child.take() {
 			kill_group(&mut child);
@@ -307,21 +352,39 @@ impl IsolatedPostgres {
 		self.assert_storage_bound()?;
 		Ok(())
 	}
+	/// # Errors
+	///
+	/// Returns an error if the owned fixture cluster cannot complete the requested lifecycle
+	/// operation.
 	pub async fn restart(&mut self) -> Result<()> {
 		self.stop().await?;
 		self.start_child().await
 	}
+	/// # Errors
+	///
+	/// Returns an error if the owned fixture cluster cannot complete the requested lifecycle
+	/// operation.
 	pub async fn start_stopped(&mut self) -> Result<()> {
 		self.start_child().await
 	}
+	/// # Errors
+	///
+	/// Returns an error if the fixture inventory cannot be read or contains unsupported entries.
 	pub fn footprint_bytes(&self) -> Result<u64> {
 		bounded_tree_bytes(&self.root, false)
 	}
 	/// Allocated 512-byte blocks, including directories and deduplicating inodes.
 	/// A sampled walk is not an atomic filesystem quota or peak measurement.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the fixture inventory cannot be read or contains unsupported entries.
 	pub fn allocated_footprint_bytes(&self) -> Result<u64> {
 		bounded_tree_bytes(&self.root, true)
 	}
+	/// # Errors
+	///
+	/// Returns an error if the fixture inventory cannot be measured or exceeds the storage limit.
 	pub fn assert_storage_bound(&self) -> Result<()> {
 		ensure!(
 			self.footprint_bytes()?
@@ -495,14 +558,14 @@ mod footprint_tests {
 	use std::os::unix::fs::{MetadataExt, symlink};
 	#[test]
 	fn allocation_counts_hardlinks_once_and_rejects_symlinks() -> Result<()> {
-		let root = std::env::temp_dir().join(format!("edda-footprint-{}", uuid::Uuid::new_v4()));
-		fs::DirBuilder::new().mode(0o700).create(&root)?;
 		struct Owned(PathBuf);
 		impl Drop for Owned {
 			fn drop(&mut self) {
 				let _ = fs::remove_dir_all(&self.0);
 			}
 		}
+		let root = std::env::temp_dir().join(format!("edda-footprint-{}", uuid::Uuid::new_v4()));
+		fs::DirBuilder::new().mode(0o700).create(&root)?;
 		let _owned = Owned(root.clone());
 		let file = root.join("data");
 		fs::write(&file, b"fixture allocation")?;

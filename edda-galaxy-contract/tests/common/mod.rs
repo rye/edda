@@ -14,7 +14,7 @@ pub fn observation(fixture: &Value, row: &Value) -> Result<MarketObservation> {
 				demand: None,
 				buy_price: Some(100),
 				sell_price: Some(90),
-				extensions: Default::default(),
+				extensions: BTreeMap::default(),
 			},
 		)]
 		.into()
@@ -31,7 +31,7 @@ pub fn observation(fixture: &Value, row: &Value) -> Result<MarketObservation> {
 		snapshot: Fact {
 			value: CommoditySnapshot {
 				commodities,
-				extensions: Default::default(),
+				extensions: BTreeMap::default(),
 			},
 			observed_at: row["at"].as_str().map(str::to_owned),
 			support: [Support {

@@ -65,7 +65,7 @@ impl Default for BackupLimits {
 			max_archive_bytes: 64 * 1024 * 1024,
 			max_file_bytes: 16 * 1024 * 1024,
 			max_files: 4096,
-			max_records: 100000,
+			max_records: 100_000,
 			tool_seconds: 60,
 			min_free_bytes: 64 * 1024 * 1024,
 			restore_growth_factor: 4,
@@ -75,17 +75,17 @@ impl Default for BackupLimits {
 impl BackupLimits {
 	fn validate(&self) -> Result<()> {
 		ensure!(
-			(1048576..=137438953472).contains(&self.max_database_bytes)
-				&& (1048576..=137438953472).contains(&self.max_dump_bytes)
-				&& (1..=137438953472).contains(&self.max_archive_bytes)
-				&& (1..=67108864).contains(&self.max_file_bytes)
+			(1_048_576..=137_438_953_472).contains(&self.max_database_bytes)
+				&& (1_048_576..=137_438_953_472).contains(&self.max_dump_bytes)
+				&& (1..=137_438_953_472).contains(&self.max_archive_bytes)
+				&& (1..=67_108_864).contains(&self.max_file_bytes)
 				&& (1..=32768).contains(&self.max_files)
-				&& (1..=1000000).contains(&self.max_records)
+				&& (1..=1_000_000).contains(&self.max_records)
 				&& (1..=60).contains(&self.tool_seconds),
 			"invalid explicit finite backup limits"
 		);
 		ensure!(
-			(1..=1099511627776).contains(&self.min_free_bytes)
+			(1..=1_099_511_627_776).contains(&self.min_free_bytes)
 				&& (1..=16).contains(&self.restore_growth_factor),
 			"invalid explicit finite backup limits"
 		);
@@ -280,11 +280,17 @@ async fn verify_copied_commander(
 	Ok(())
 }
 
+/// # Errors
+/// Returns an error if backup preflight, snapshot reads, tool execution, or artifact
+/// publication fails.
 pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Value> {
 	capture(db, options, None).await
 }
 /// Explicit source-only permission to exclude audited service CONNECT grants.
 /// Restored role identities, memberships and database access remain closed.
+///
+/// # Errors
+/// Returns an error if companion metadata is invalid or the backup fails.
 pub async fn backup_with_commander_service_connect(
 	db: &mut PgConnection,
 	options: &BackupOptions,
@@ -293,6 +299,8 @@ pub async fn backup_with_commander_service_connect(
 	authorization.validate()?;
 	capture(db, options, Some(authorization)).await
 }
+/// # Errors
+/// Returns an error if the service-connect file is unsafe or invalid, or the backup fails.
 pub async fn backup_with_commander_service_connect_file(
 	db: &mut PgConnection,
 	options: &BackupOptions,
@@ -303,6 +311,10 @@ pub async fn backup_with_commander_service_connect_file(
 	let authorization = service_connect::read(path)?;
 	backup_with_commander_service_connect(db, options, &authorization).await
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "locks, one exported snapshot, artifact checks, and durable publication share a single backup workflow"
+)]
 async fn capture(
 	db: &mut PgConnection,
 	options: &BackupOptions,
@@ -437,8 +449,10 @@ async fn capture(
 			sqlx::query_scalar("SELECT pg_catalog.pg_database_size(pg_catalog.current_database())")
 				.fetch_one(&mut *snapshot)
 				.await?;
+		let database_bytes =
+			u64::try_from(database_bytes).context("database exceeds explicit backup bound")?;
 		ensure!(
-			database_bytes >= 0 && (database_bytes as u64) <= options.limits.max_database_bytes,
+			database_bytes <= options.limits.max_database_bytes,
 			"database exceeds explicit backup bound"
 		);
 		let generation = edda_catalog::catalog_generation(&mut snapshot).await?;
@@ -549,7 +563,7 @@ async fn capture(
 			exported_snapshot: exported,
 			roles,
 			source_reader_login: reader_login,
-			database_bytes: database_bytes as u64,
+			database_bytes,
 			catalog_generation: generation,
 			migrations: migration_list,
 			broad: Some(broad),
@@ -615,6 +629,50 @@ fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
 		"backup manifest exceeds bound"
 	);
 	let m: Manifest = serde_json::from_slice(&bytes)?;
+	validate_manifest_metadata(&m, limits)?;
+	let names = fs::read_dir(root)?
+		.map(|entry| entry.map(|e| e.file_name()))
+		.collect::<std::io::Result<Vec<_>>>()?;
+	ensure!(
+		names.len() == 3
+			&& names
+				.iter()
+				.all(|n| ["manifest.json", "database.dump", "archive"]
+					.iter()
+					.any(|v| n == v)),
+		"unexpected backup bundle entry"
+	);
+	let (bytes, sha) = files::hash(&root.join("database.dump"), limits.max_dump_bytes)?;
+	ensure!(
+		bytes == m.database.bytes && sha == m.database.sha256,
+		"database backup checksum mismatch"
+	);
+	if let Some(commander) = &m.commander {
+		files::verify_archive_with_authority(&root.join("archive"), &m.archive, limits, true)?;
+		let path = root.join("archive/.commander-authority");
+		files::regular(&path, 4096)?;
+		let marker: edda_commander::ApiAuthority = serde_json::from_slice(&fs::read(path)?)?;
+		ensure!(
+			marker == commander.authority,
+			"commander manifest/marker authority differs"
+		);
+	} else {
+		files::verify_archive(&root.join("archive"), &m.archive, limits)?;
+	}
+	ensure!(
+		companion::snapshot(
+			&root.join("archive"),
+			limits,
+			m.commander
+				.as_ref()
+				.map(|snapshot| snapshot.profile.collector_id.as_str())
+		)? == m.companion,
+		"companion authority differs from explicit manifest"
+	);
+	Ok(m)
+}
+
+fn validate_manifest_metadata(m: &Manifest, limits: &BackupLimits) -> Result<()> {
 	ensure!(
 		((m.format_version == 1 && m.broad.is_none() && m.commander.is_none())
 			|| (m.format_version == 2 && m.broad.is_some() && m.commander.is_none())
@@ -682,48 +740,16 @@ fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
 				&& digest(&e.sha256)),
 		"invalid or duplicate archive manifest entry"
 	);
-	let names = fs::read_dir(root)?
-		.map(|entry| entry.map(|e| e.file_name()))
-		.collect::<std::io::Result<Vec<_>>>()?;
-	ensure!(
-		names.len() == 3
-			&& names
-				.iter()
-				.all(|n| ["manifest.json", "database.dump", "archive"]
-					.iter()
-					.any(|v| n == v)),
-		"unexpected backup bundle entry"
-	);
-	let (bytes, sha) = files::hash(&root.join("database.dump"), limits.max_dump_bytes)?;
-	ensure!(
-		bytes == m.database.bytes && sha == m.database.sha256,
-		"database backup checksum mismatch"
-	);
-	if let Some(commander) = &m.commander {
-		files::verify_archive_with_authority(&root.join("archive"), &m.archive, limits, true)?;
-		let path = root.join("archive/.commander-authority");
-		files::regular(&path, 4096)?;
-		let marker: edda_commander::ApiAuthority = serde_json::from_slice(&fs::read(path)?)?;
-		ensure!(
-			marker == commander.authority,
-			"commander manifest/marker authority differs"
-		);
-	} else {
-		files::verify_archive(&root.join("archive"), &m.archive, limits)?;
-	}
-	ensure!(
-		companion::snapshot(
-			&root.join("archive"),
-			limits,
-			m.commander
-				.as_ref()
-				.map(|snapshot| snapshot.profile.collector_id.as_str())
-		)? == m.companion,
-		"companion authority differs from explicit manifest"
-	);
-	Ok(m)
+	Ok(())
 }
 
+/// # Errors
+/// Returns an error if verification, restore preflight, tool execution, or post-restore
+/// checks fail.
+#[expect(
+	clippy::too_many_lines,
+	reason = "the restore quarantine stays in force across preflight, database restore, and durable postflight"
+)]
 pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<Value> {
 	options.limits.validate()?;
 	edda_pg_session::ensure_idle_connection(db)

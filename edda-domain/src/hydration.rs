@@ -11,6 +11,7 @@ pub enum DetailTier {
 	BodyMaterials,
 }
 impl DetailTier {
+	#[must_use]
 	pub fn as_str(self) -> &'static str {
 		match self {
 			Self::SystemCoordinates => "system_coordinates",
@@ -18,6 +19,9 @@ impl DetailTier {
 			Self::BodyMaterials => "body_materials",
 		}
 	}
+	/// # Errors
+	///
+	/// Returns an error if the input is unsupported or cannot be decoded.
 	pub fn parse(s: &str) -> Result<Self> {
 		match s {
 			"system_coordinates" => Ok(Self::SystemCoordinates),

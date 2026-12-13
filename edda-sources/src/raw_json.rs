@@ -1,5 +1,5 @@
 //! Reject ambiguous raw object fields before Value can discard earlier values.
-//! This preflight recognizes key tokens; serde_json remains the grammar and
+//! This preflight recognizes key tokens; `serde_json` remains the grammar and
 //! number parser. No key, raw value or serde exception escapes in diagnostics.
 use crate::{DigestScope, FailureReason, SourceFailureCode};
 use serde_json::Value;

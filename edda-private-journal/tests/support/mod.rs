@@ -56,6 +56,10 @@ pub fn now() -> u64 {
 		.unwrap()
 		.as_secs()
 }
+#[expect(
+	clippy::needless_pass_by_value,
+	reason = "Public fixture API used by edda-runtime tests with owned JSON events"
+)]
 pub fn record(sequence: u64, event: Value) -> StoredRecord {
 	raw_record(
 		sequence,

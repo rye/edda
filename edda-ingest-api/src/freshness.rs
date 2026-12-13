@@ -19,8 +19,9 @@ impl SourceAgePolicy {
 			observation
 				.get("source_age_seconds")
 				.and_then(Value::as_u64)
-				.map(|age| json!(age > u64::from(self.max_age_seconds.get())))
-				.unwrap_or(Value::Null)
+				.map_or(Value::Null, |age| {
+					json!(age > u64::from(self.max_age_seconds.get()))
+				})
 		} else {
 			Value::Null
 		}

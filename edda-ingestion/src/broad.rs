@@ -22,31 +22,33 @@ pub struct Limits {
 impl Default for Limits {
 	fn default() -> Self {
 		Self {
-			max_records: 262144,
+			max_records: 262_144,
 			max_input_bytes: 64 * 1024 * 1024,
 			max_record_bytes: 16 * 1024 * 1024,
 			chunk_records: 32,
 			chunk_bytes: 1024 * 1024,
 			max_detail_systems: 4096,
-			max_detail_bodies: 100000,
+			max_detail_bodies: 100_000,
 			max_detail_bytes: 64 * 1024 * 1024,
 		}
 	}
 }
 impl Limits {
+	/// # Errors
+	/// Returns an error if input, chunk, or detail limits exceed the supported ranges.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
-			(1..=262144).contains(&self.max_records)
-				&& (1..=1073741824).contains(&self.max_input_bytes)
+			(1..=262_144).contains(&self.max_records)
+				&& (1..=1_073_741_824).contains(&self.max_input_bytes)
 				&& (1..=16 * 1024 * 1024).contains(&self.max_record_bytes),
 			"invalid bounded broad input limits"
 		);
 		ensure!(
 			(1..=64).contains(&self.chunk_records)
 				&& (1024..=4 * 1024 * 1024).contains(&self.chunk_bytes)
-				&& (1..=262144).contains(&self.max_detail_systems)
-				&& (1..=1000000).contains(&self.max_detail_bodies)
-				&& (1..=67108864).contains(&self.max_detail_bytes),
+				&& (1..=262_144).contains(&self.max_detail_systems)
+				&& (1..=1_000_000).contains(&self.max_detail_bodies)
+				&& (1..=67_108_864).contains(&self.max_detail_bytes),
 			"invalid bounded broad chunk/detail limits"
 		);
 		Ok(())
@@ -61,6 +63,9 @@ pub struct Plan {
 	pub resource_policy_revision: i64,
 }
 impl Plan {
+	/// # Errors
+	/// Returns an error if limits, plan versions, resource policy revision, or selection
+	/// encoding are invalid.
 	pub fn validate(&self) -> Result<()> {
 		self.limits.validate()?;
 		ensure!(
@@ -68,7 +73,7 @@ impl Plan {
 				&& self.resource_policy_revision > 0
 				&& self.selection["schema_version"] == 1
 				&& self.selection.is_object()
-				&& serde_json::to_vec(self)?.len() <= 524288,
+				&& serde_json::to_vec(self)?.len() <= 524_288,
 			"invalid bounded frozen broad plan"
 		);
 		Ok(())
@@ -111,7 +116,7 @@ pub struct Run {
 	pub state: String,
 	pub progress: Progress,
 }
-fn from_row(row: sqlx::postgres::PgRow) -> Result<Run> {
+fn from_row(row: &sqlx::postgres::PgRow) -> Result<Run> {
 	let plan: Plan = serde_json::from_value(row.get("frozen_plan"))?;
 	plan.validate()?;
 	ensure!(
@@ -121,7 +126,7 @@ fn from_row(row: sqlx::postgres::PgRow) -> Result<Run> {
 	Ok(Run {
 		id: row.get::<String, _>("run_id_text").parse()?,
 		artifact_sha256: row.get("artifact_sha256"),
-		revision: row.get::<i32, _>("normalizer_revision") as u32,
+		revision: u32::try_from(row.get::<i32, _>("normalizer_revision"))?,
 		plan,
 		plan_sha256: row.get("plan_sha256"),
 		restore_review_required: row.try_get("restore_review_required")?,
@@ -130,20 +135,25 @@ fn from_row(row: sqlx::postgres::PgRow) -> Result<Run> {
 		fence: row.get("fence"),
 		state: row.get("state"),
 		progress: Progress {
-			committed_records: row.get::<i64, _>("committed_records") as u64,
-			committed_chunks: row.get::<i64, _>("committed_chunks") as u64,
+			committed_records: u64::try_from(row.get::<i64, _>("committed_records"))?,
+			committed_chunks: u64::try_from(row.get::<i64, _>("committed_chunks"))?,
 			prefix_sha256: row.get("prefix_sha256"),
-			admitted_systems: row.get::<i64, _>("admitted_systems") as u64,
-			admitted_bodies: row.get::<i64, _>("admitted_bodies") as u64,
-			admitted_bytes: row.get::<i64, _>("admitted_bytes") as u64,
-			deferred_systems: row.get::<i64, _>("deferred_systems") as u64,
+			admitted_systems: u64::try_from(row.get::<i64, _>("admitted_systems"))?,
+			admitted_bodies: u64::try_from(row.get::<i64, _>("admitted_bodies"))?,
+			admitted_bytes: u64::try_from(row.get::<i64, _>("admitted_bytes"))?,
+			deferred_systems: u64::try_from(row.get::<i64, _>("deferred_systems"))?,
 		},
 	})
 }
 const ROW: &str = "SELECT *,id::text AS run_id_text,execution_token::text AS execution_text,encode(sha256(convert_to(frozen_plan::text,'UTF8')),'hex') AS actual_plan_hash FROM edda_ingestion.broad_scan_run WHERE id=$1::text::uuid";
+/// # Errors
+/// Returns an error if the run is absent, unreadable, or its stored plan fails validation.
 pub async fn read(db: &mut PgConnection, id: Uuid) -> Result<Run> {
-	from_row(sqlx::query(ROW).bind(id.to_string()).fetch_one(db).await?)
+	from_row(&sqlx::query(ROW).bind(id.to_string()).fetch_one(db).await?)
 }
+/// # Errors
+/// Returns an error for an invalid artifact, plan, reservation, or resume state, or on
+/// database failure.
 pub async fn begin(
 	db: &mut PgConnection,
 	artifact: &str,
@@ -164,7 +174,7 @@ pub async fn begin(
 	crate::validate_acquisition(&mut tx, guard).await?;
 	let id = if let Some(id) = resume {
 		let previous = from_row(
-			sqlx::query(&format!("{ROW} FOR UPDATE"))
+			&sqlx::query(&format!("{ROW} FOR UPDATE"))
 				.bind(id.to_string())
 				.fetch_one(&mut *tx)
 				.await?,
@@ -216,7 +226,7 @@ pub async fn begin(
 				.bind(&raw)
 				.fetch_one(&mut *tx)
 				.await?;
-		sqlx::query("INSERT INTO edda_ingestion.broad_scan_run(id,artifact_sha256,normalizer_revision,frozen_plan,plan_sha256,execution_token,fence,state,reason,prefix_sha256) VALUES($1::text::uuid,$2,$3,$4,$5,$6::text::uuid,1,'running','frozen_plan',$7)").bind(id.to_string()).bind(&artifact).bind(revision as i32).bind(raw).bind(plan_hash).bind(guard.id().to_string()).bind(digest(b"")).execute(&mut *tx).await?;
+		sqlx::query("INSERT INTO edda_ingestion.broad_scan_run(id,artifact_sha256,normalizer_revision,frozen_plan,plan_sha256,execution_token,fence,state,reason,prefix_sha256) VALUES($1::text::uuid,$2,$3,$4,$5,$6::text::uuid,1,'running','frozen_plan',$7)").bind(id.to_string()).bind(&artifact).bind(i32::try_from(revision)?).bind(raw).bind(plan_hash).bind(guard.id().to_string()).bind(digest(b"")).execute(&mut *tx).await?;
 		id
 	};
 	tx.commit().await?;
@@ -250,11 +260,54 @@ fn check_progress(run: &Run, next: &Progress) -> Result<()> {
 		next.admitted_systems <= limits.max_detail_systems
 			&& next.admitted_bodies <= limits.max_detail_bodies
 			&& next.admitted_bytes <= limits.max_detail_bytes
-			&& next.admitted_systems + next.deferred_systems <= next.committed_records,
+			&& next
+				.admitted_systems
+				.checked_add(next.deferred_systems)
+				.is_some_and(|systems| systems <= next.committed_records),
 		"broad detail admission exceeds frozen budget"
 	);
 	Ok(())
 }
+
+#[cfg(test)]
+#[test]
+fn broad_progress_rejects_overflowing_deferred_count() {
+	let run = Run {
+		id: Uuid::nil(),
+		artifact_sha256: digest(b"artifact"),
+		revision: 1,
+		plan: Plan {
+			schema_version: 1,
+			selection: json!({"schema_version": 1}),
+			limits: Limits::default(),
+			resource_policy_revision: 1,
+		},
+		plan_sha256: digest(b"plan"),
+		restore_review_required: false,
+		resume_resource_policy_revision: None,
+		execution_token: Uuid::nil(),
+		fence: 1,
+		state: "running".into(),
+		progress: Progress::default(),
+	};
+	let mut next = Progress {
+		committed_records: 2,
+		committed_chunks: 1,
+		admitted_systems: 1,
+		deferred_systems: 1,
+		..Progress::default()
+	};
+	assert!(check_progress(&run, &next).is_ok());
+	next.deferred_systems = u64::MAX;
+	assert_eq!(
+		check_progress(&run, &next).unwrap_err().to_string(),
+		"broad detail admission exceeds frozen budget"
+	);
+}
+
+/// # Errors
+/// Returns an error if the checkpoint, resource observation, acquisition fence, or catalog
+/// transaction fails.
 pub async fn commit_chunk(
 	db: &mut PgConnection,
 	run: &mut Run,
@@ -272,7 +325,7 @@ pub async fn commit_chunk(
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
 	let current = from_row(
-		sqlx::query(&format!("{ROW} FOR UPDATE"))
+		&sqlx::query(&format!("{ROW} FOR UPDATE"))
 			.bind(run.id.to_string())
 			.fetch_one(&mut *tx)
 			.await?,
@@ -301,12 +354,15 @@ pub async fn commit_chunk(
 		.await?;
 	}
 	let p = chunk.progress;
-	sqlx::query("UPDATE edda_ingestion.broad_scan_run SET committed_records=$2,identity_records=$2,committed_chunks=$3,prefix_sha256=$4,admitted_systems=$5,admitted_bodies=$6,admitted_bytes=$7,deferred_systems=$8,reason='partial_committed_prefix',updated_at=clock_timestamp() WHERE id=$1::text::uuid").bind(run.id.to_string()).bind(p.committed_records as i64).bind(p.committed_chunks as i64).bind(&p.prefix_sha256).bind(p.admitted_systems as i64).bind(p.admitted_bodies as i64).bind(p.admitted_bytes as i64).bind(p.deferred_systems as i64).execute(&mut *tx).await?;
+	sqlx::query("UPDATE edda_ingestion.broad_scan_run SET committed_records=$2,identity_records=$2,committed_chunks=$3,prefix_sha256=$4,admitted_systems=$5,admitted_bodies=$6,admitted_bytes=$7,deferred_systems=$8,reason='partial_committed_prefix',updated_at=clock_timestamp() WHERE id=$1::text::uuid").bind(run.id.to_string()).bind(i64::try_from(p.committed_records)?).bind(i64::try_from(p.committed_chunks)?).bind(&p.prefix_sha256).bind(i64::try_from(p.admitted_systems)?).bind(i64::try_from(p.admitted_bodies)?).bind(i64::try_from(p.admitted_bytes)?).bind(i64::try_from(p.deferred_systems)?).execute(&mut *tx).await?;
 	crate::validate_acquisition(&mut tx, guard).await?;
 	tx.commit().await?;
 	run.progress = p.clone();
 	Ok(())
 }
+/// # Errors
+/// Returns an error if verified bytes exceed the frozen budget, resource or fence checks
+/// fail, or the database update fails.
 pub async fn complete(
 	db: &mut PgConnection,
 	run: &mut Run,
@@ -324,23 +380,29 @@ pub async fn complete(
 	);
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
-	let changed=sqlx::query("UPDATE edda_ingestion.broad_scan_run SET state='complete',verified_eof=true,source_bytes=$4,reason='verified_eof_partial_coverage',updated_at=clock_timestamp() WHERE id=$1::text::uuid AND execution_token=$2::text::uuid AND fence=$3 AND state='running' AND committed_records=$5").bind(run.id.to_string()).bind(guard.id().to_string()).bind(run.fence).bind(verified_source_bytes as i64).bind(run.progress.committed_records as i64).execute(&mut *tx).await?.rows_affected();
+	let changed=sqlx::query("UPDATE edda_ingestion.broad_scan_run SET state='complete',verified_eof=true,source_bytes=$4,reason='verified_eof_partial_coverage',updated_at=clock_timestamp() WHERE id=$1::text::uuid AND execution_token=$2::text::uuid AND fence=$3 AND state='running' AND committed_records=$5").bind(run.id.to_string()).bind(guard.id().to_string()).bind(run.fence).bind(i64::try_from(verified_source_bytes)?).bind(i64::try_from(run.progress.committed_records)?).execute(&mut *tx).await?.rows_affected();
 	ensure!(changed == 1, "broad completion lost its execution fence");
 	crate::validate_acquisition(&mut tx, guard).await?;
 	tx.commit().await?;
 	run.state = "complete".into();
 	Ok(())
 }
+/// # Errors
+/// Returns an error if the reason code is invalid or the database update fails.
 pub async fn fail(db: &mut PgConnection, run: &Run, reason: &str) -> Result<()> {
 	crate::code(reason, 64)?;
 	sqlx::query("UPDATE edda_ingestion.broad_scan_run SET state='failed',reason=$4,updated_at=clock_timestamp() WHERE id=$1::text::uuid AND execution_token=$2::text::uuid AND fence=$3 AND state='running'").bind(run.id.to_string()).bind(run.execution_token.to_string()).bind(run.fence).bind(reason).execute(db).await?;
 	Ok(())
 }
+#[must_use]
 pub fn report(run: &Run) -> Value {
 	json!({"run_id":run.id.to_string(),"state":run.state,"verified_eof":run.state=="complete","fence":run.fence,"artifact_sha256":run.artifact_sha256,"normalizer_revision":run.revision,"plan_sha256":run.plan_sha256,"restore_review_required":run.restore_review_required,"progress":run.progress,"limits":run.plan.limits,"resource_policy_revision":run.resume_resource_policy_revision.unwrap_or(run.plan.resource_policy_revision),"original_resource_policy_revision":run.plan.resource_policy_revision,"coverage":"partial","frozen_policy_revision":run.plan.selection["policy_revision"],"frozen_interest_revision":run.plan.selection["interest_revision"],"source_resume":"replay_from_zero_verified_prefix","retained_source_copy":false})
 }
-/// Legacy empty-state predicate. Stateful backups use broad_restore's bounded
+/// Legacy empty-state predicate. Stateful backups use `broad_restore`'s bounded
 /// snapshot, quarantine and explicit target review instead.
+///
+/// # Errors
+/// Returns an error if the database cannot check for active broad scan runs.
 pub async fn backup_quiescent(db: &mut PgConnection) -> Result<bool> {
 	let present: bool = sqlx::query_scalar(
 		"SELECT pg_catalog.to_regclass('edda_ingestion.broad_scan_run') IS NOT NULL",

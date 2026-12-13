@@ -33,7 +33,7 @@ fn preflight_redacts_configuration_and_reader_errors_before_network_access() {
 			.output()
 			.unwrap();
 		assert!(!result.status.success());
-		assert!(result.stdout.is_empty());
+		assert_eq!(result.stdout, [] as [u8; 0]);
 		let error = String::from_utf8(result.stderr).unwrap();
 		assert!(error.contains(expected), "{error}");
 		assert!(!error.contains("secret-marker"));

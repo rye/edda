@@ -51,6 +51,10 @@ async fn success(command: &mut Command) -> Result<Vec<u8>> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "explicit loopback HTTP and isolated PostgreSQL maintenance fixture"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture verifies the ordered bootstrap, resume, and coexistence steps"
+)]
 async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	let pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -158,7 +162,7 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	let refused = cycle().output().await?;
 	assert!(!refused.status.success());
 	assert!(String::from_utf8_lossy(&refused.stderr).contains("--bootstrap month"));
-	assert!(fixture.lock().await.gets.is_empty());
+	assert_eq!(fixture.lock().await.gets, [] as [String; 0]);
 
 	// Hold the same xact lock used by the bulk writer until both independent
 	// import processes have reached the database write path.

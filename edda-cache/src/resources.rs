@@ -18,6 +18,10 @@ pub(crate) fn reason(receipt: &Value) -> Result<&str> {
 
 /// Safe aggregate readiness; includes conservative already admitted cache intent
 /// commitments and never installs policy or filesystem observations.
+///
+/// # Errors
+/// Returns an error if resource admission cannot be measured or the reservation totals are
+/// invalid.
 pub async fn resource_readiness(db: &mut PgConnection) -> Result<Value> {
 	gate(db, 0).await
 }
@@ -37,22 +41,23 @@ pub(crate) async fn gate(db: &mut PgConnection, additional: u64) -> Result<Value
         .fetch_one(&mut *tx).await?;
 	let background:i64=sqlx::query_scalar("SELECT (config->>'max_job_bytes')::bigint*(config->>'background_job_slots')::integer FROM edda_cache.policy WHERE singleton")
         .fetch_one(&mut *tx).await?;
+	let additional = i64::try_from(additional).context("cache resource reservation overflow")?;
 	let total = existing
 		.checked_add(background)
-		.and_then(|v| v.checked_add(additional as i64))
+		.and_then(|v| v.checked_add(additional))
 		.context("cache resource reservation overflow")?;
-	ensure!(total >= 0, "invalid cache resource reservation");
+	let total = u64::try_from(total).context("invalid cache resource reservation")?;
 	let initial = edda_ingestion::resource_admission(&mut tx, 0, 0, 0).await?;
 	let factor = initial["database_growth_factor"].as_u64().unwrap_or(1);
 	ensure!(
 		(1..=128).contains(&factor),
 		"invalid resource database growth factor"
 	);
-	let growth = (total as u64)
+	let growth = total
 		.checked_mul(factor)
-		.filter(|v| *v <= 1099511627776)
+		.filter(|v| *v <= 1_099_511_627_776)
 		.context("projected cache resource requirement exceeds finite bound")?;
-	let mut receipt = edda_ingestion::resource_admission(&mut tx, growth, 0, total as u64).await?;
+	let mut receipt = edda_ingestion::resource_admission(&mut tx, growth, 0, total).await?;
 	allowed(&receipt)?;
 	reason(&receipt)?;
 	receipt["cache_reserved_intent_bytes"] = json!(total);
@@ -63,6 +68,10 @@ pub(crate) async fn gate(db: &mut PgConnection, additional: u64) -> Result<Value
 }
 
 /// Explicit bounded candidate set; saves a guarded dry-run, never executes it.
+///
+/// # Errors
+/// Returns an error for invalid candidate bounds or if resource admission or plan creation
+/// fails.
 pub async fn plan_watermark(
 	db: &mut PgConnection,
 	systems: &[SystemId],
@@ -70,7 +79,7 @@ pub async fn plan_watermark(
 	max_rows: u32,
 ) -> Result<Value> {
 	ensure!(
-		!systems.is_empty() && systems.len() <= 100 && (1..=250000).contains(&max_rows),
+		!systems.is_empty() && systems.len() <= 100 && (1..=250_000).contains(&max_rows),
 		"invalid bounded watermark plan"
 	);
 	let resources = gate(db, 0).await?;

@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use anyhow::Result;
 use edda_galaxy_contract::*;
 use serde_json::json;
@@ -65,14 +67,14 @@ fn details() -> SystemDetails {
 			.into(),
 		}],
 		stations: vec![StationDetail {
-			market_id: SystemAddress::new(4374738435),
+			market_id: SystemAddress::new(4_374_738_435),
 			identity_support: fact(()).support,
 			parent_body: Some(fact(body)),
 			name: Some(fact("Synthetic Port".into())),
 			station_type: None,
 			carrier_docking_access: None,
 			services: Some(fact(vec![])),
-			extensions: Default::default(),
+			extensions: BTreeMap::default(),
 		}],
 	}
 }
@@ -112,7 +114,7 @@ fn packed_envelope_excludes_external_metadata_and_requires_exact_membership() ->
 		aggregate
 	);
 	assert!(packed.validate(World::Legacy, &members).is_err());
-	assert!(packed.validate(World::Live, &Default::default()).is_err());
+	assert!(packed.validate(World::Live, &BTreeSet::default()).is_err());
 	packed.systems.push(packed.systems[0].clone());
 	assert!(packed.validate(World::Live, &members).is_err());
 	assert_eq!(encoded_bytes(&"abc", 5)?, 5);

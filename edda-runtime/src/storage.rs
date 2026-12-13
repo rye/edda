@@ -3,6 +3,8 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
 
+/// # Errors
+/// Returns an error if storage counters or optional exact catalog counts cannot be queried.
 pub async fn storage(db: &mut PgConnection, exact_catalog_counts: bool) -> Result<Value> {
 	edda_pg_session::ensure_idle_connection(db)
 		.await
@@ -30,6 +32,10 @@ pub async fn storage(db: &mut PgConnection, exact_catalog_counts: bool) -> Resul
 		serde_json::Map::new()
 	};
 	let prepared = edda_ingestion::registered_resource_summary(&mut tx).await?;
+	#[expect(
+		clippy::cast_precision_loss,
+		reason = "the existing JSON ratio is a floating-point estimate derived from exact counts"
+	)]
 	let ratio = |relation: &str, key: &str| -> Value {
 		let Some(count) = exact.get(key).and_then(Value::as_i64).filter(|n| *n > 0) else {
 			return Value::Null;

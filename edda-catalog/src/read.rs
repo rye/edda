@@ -205,6 +205,9 @@ async fn resolve_in(
 		limit as usize,
 	))
 }
+/// # Errors
+///
+/// Returns an error if the selector or result limit is invalid, or the catalog lookup fails.
 pub async fn resolve_system(
 	db: &mut PgConnection,
 	selector: &SystemSelector,
@@ -224,6 +227,13 @@ async fn point_coverage(db: &mut PgConnection, system: i64) -> Result<Value> {
 		json!({"status":if scopes.is_empty(){"unhydrated"}else{"partial"},"source_tiers":scopes,"has_more":has_more,"scope":"explicit public system only; no complete regional/game coverage claim"}),
 	)
 }
+/// # Errors
+///
+/// Returns an error if the selector or result limit is invalid, or the catalog lookup fails.
+///
+/// # Panics
+///
+/// Panics if the database returns a row that does not match the expected catalog schema.
 pub async fn read_system(
 	db: &mut PgConnection,
 	selector: &SystemSelector,
@@ -235,9 +245,9 @@ pub async fn read_system(
 	let mut details = Map::new();
 	if let Some(id) = outcome.resolved_system_id() {
 		let name=sqlx::query("SELECT o.artifact_key,o.observed_at::text AS observed_at,o.evidence_basis,a.provider FROM edda_read.active_system_identity_observation o JOIN edda_catalog.source_artifact a USING(artifact_key) WHERE o.system_id=$1 ORDER BY o.observed_at DESC NULLS LAST,a.source_snapshot_key DESC,o.artifact_key DESC LIMIT 1").bind(id).fetch_optional(&mut *tx).await?;
-		details.insert("name_evidence".into(), name.map(|r|json!({"artifact_key":r.get::<String,_>("artifact_key"),"provider":r.get::<String,_>("provider"),"observed_at":r.get::<Option<String>,_>("observed_at"),"evidence_basis":r.get::<String,_>("evidence_basis")})).unwrap_or(Value::Null));
+		details.insert("name_evidence".into(), name.map_or(Value::Null, |r|json!({"artifact_key":r.get::<String,_>("artifact_key"),"provider":r.get::<String,_>("provider"),"observed_at":r.get::<Option<String>,_>("observed_at"),"evidence_basis":r.get::<String,_>("evidence_basis")})));
 		let selected=sqlx::query("SELECT s.artifact_key,s.policy_version,s.forced,o.evidence_basis,o.observed_at::text AS observed_at,a.provider,a.source_sha256,(SELECT count(DISTINCT (x_ly,y_ly,z_ly))>1 FROM edda_read.active_system_identity_observation WHERE system_id=$1 AND x_ly IS NOT NULL) AS conflicting_coordinates FROM edda_catalog.position_selection s JOIN edda_read.active_system_identity_observation o ON o.system_id=s.system_id AND o.artifact_key=s.artifact_key JOIN edda_catalog.source_artifact a ON a.artifact_key=s.artifact_key WHERE s.system_id=$1").bind(id).fetch_optional(&mut *tx).await?;
-		details.insert("position_evidence".into(), selected.map(|r|json!({"artifact_key":r.get::<String,_>("artifact_key"),"provider":r.get::<String,_>("provider"),"source_sha256":r.get::<String,_>("source_sha256"),"observed_at":r.get::<Option<String>,_>("observed_at"),"policy_version":r.get::<String,_>("policy_version"),"evidence_basis":r.get::<String,_>("evidence_basis"),"operator_override":r.get::<bool,_>("forced"),"conflicting_source_coordinates":r.get::<bool,_>("conflicting_coordinates")})).unwrap_or(Value::Null));
+		details.insert("position_evidence".into(), selected.map_or(Value::Null, |r|json!({"artifact_key":r.get::<String,_>("artifact_key"),"provider":r.get::<String,_>("provider"),"source_sha256":r.get::<String,_>("source_sha256"),"observed_at":r.get::<Option<String>,_>("observed_at"),"policy_version":r.get::<String,_>("policy_version"),"evidence_basis":r.get::<String,_>("evidence_basis"),"operator_override":r.get::<bool,_>("forced"),"conflicting_source_coordinates":r.get::<bool,_>("conflicting_coordinates")})));
 		let rows=sqlx::query("SELECT b.game_body_id,b.body_address::text AS body_address,b.canonical_name,o.artifact_key,o.observed_at::text AS observed_at FROM edda_catalog.body_catalog b LEFT JOIN edda_read.latest_body_observation o ON o.body_id=b.id WHERE b.system_id=$1 ORDER BY b.game_body_id LIMIT $2").bind(id).bind(i64::from(limit)+1).fetch_all(&mut *tx).await?;
 		details.insert(
 			"bodies_have_more".into(),
@@ -249,6 +259,13 @@ pub async fn read_system(
 	tx.commit().await?;
 	Ok(outcome.into_response(selector, generation, details))
 }
+/// # Errors
+///
+/// Returns an error if the selector or result limit is invalid, or the catalog lookup fails.
+///
+/// # Panics
+///
+/// Panics if the database returns a row that does not match the expected catalog schema.
 pub async fn read_body(
 	db: &mut PgConnection,
 	selector: &SystemSelector,
@@ -268,7 +285,7 @@ pub async fn read_body(
 			let mut data = json!({"game_body_id":body,"body_address":r.get::<Option<String>,_>("body_address"),"name":r.get::<String,_>("canonical_name"),"detail_status":if artifact.is_some(){"retained"}else{"unavailable"}});
 			let conflicts=sqlx::query("SELECT (SELECT count(*) FROM edda_catalog.body_observation WHERE body_id=$1) AS observations,(SELECT count(DISTINCT (landable,body_type,sub_type,arrival_distance_ls,temperature_k,source_parent_chain))>1 FROM edda_catalog.body_observation WHERE body_id=$1) AS attributes_differ,EXISTS(SELECT material_key FROM edda_catalog.body_material_observation WHERE body_id=$1 GROUP BY material_key HAVING count(DISTINCT percent)>1) AS materials_differ").bind(id).fetch_one(&mut *tx).await?;
 			data["conflicts"] = json!({"retained_observations":conflicts.get::<i64,_>("observations"),"attributes_differ":conflicts.get::<bool,_>("attributes_differ"),"material_values_differ":conflicts.get::<bool,_>("materials_differ")});
-			data["name_evidence"]=name.map(|r|json!({"artifact_key":r.get::<String,_>("artifact_key"),"provider":r.get::<String,_>("provider"),"observed_at":r.get::<Option<String>,_>("observed_at")})).unwrap_or(Value::Null);
+			data["name_evidence"]=name.map_or(Value::Null, |r|json!({"artifact_key":r.get::<String,_>("artifact_key"),"provider":r.get::<String,_>("provider"),"observed_at":r.get::<Option<String>,_>("observed_at")}));
 			if let Some(artifact) = artifact {
 				let known = r.get::<Option<bool>, _>("materials_supplied") == Some(true)
 					&& r.get::<Option<bool>, _>("materials_retained") == Some(true);
@@ -330,6 +347,9 @@ pub struct RouteBodyList {
 
 /// Read bounded body lists under one catalog snapshot. A complete tier describes
 /// the retained source's fields, with no assertion about bodies absent upstream.
+///
+/// # Errors
+/// Returns an error if the address count exceeds the route limit or the catalog lookup fails.
 pub async fn read_route_body_lists(
 	db: &mut PgConnection,
 	addresses: &[SystemAddress],
@@ -367,7 +387,7 @@ pub async fn read_route_body_lists(
 		ORDER BY s.system_address,b.game_body_id",
 	)
 	.bind(addresses)
-	.bind((MAX_ROUTE_BODIES_PER_SYSTEM + 1) as i64)
+	.bind(i64::try_from(MAX_ROUTE_BODIES_PER_SYSTEM + 1)?)
 	.fetch_all(&mut *tx)
 	.await?;
 	let mut systems = std::collections::HashMap::new();

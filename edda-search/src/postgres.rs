@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 use edda_domain::{DetailTier, HydrationSuggestion, PositionLy};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
-pub const MATERIAL_SEARCH_SQL: &str = r#"
+pub const MATERIAL_SEARCH_SQL: &str = r"
 WITH near AS MATERIALIZED (
  SELECT system_id,
         public.cube(ARRAY[x_ly,y_ly,z_ly]) <-> public.cube(ARRAY[$1::float8,$2::float8,$3::float8]) AS distance_ly
@@ -41,8 +41,12 @@ WHERE o.materials_retained AND m.material_key=$5
       ($13::float8,-$14::float8,($15::text)::numeric,$16::bigint))
 ORDER BY n.distance_ly,m.percent DESC,sc.system_address,b.game_body_id
 LIMIT $6
-"#;
+";
 
+/// # Errors
+///
+/// Returns an error if the query or continuation cursor is invalid, the catalog generation
+/// differs from the cursor, or the database read fails.
 pub async fn search_material(
 	db: &mut PgConnection,
 	center: PositionLy,
@@ -60,6 +64,11 @@ pub async fn search_material(
 }
 
 /// Compatibility JSON adapter for existing CLI consumers.
+///
+/// # Errors
+///
+/// Returns an error if the query or continuation cursor is invalid, the catalog generation
+/// differs from the cursor, or the database read fails.
 pub async fn search_material_query(
 	db: &mut PgConnection,
 	request: &MaterialQuery,
@@ -69,6 +78,14 @@ pub async fn search_material_query(
 		search_material_page(db, request, explain).await?,
 	)?)
 }
+/// # Errors
+///
+/// Returns an error if the query or continuation cursor is invalid, the catalog generation
+/// differs from the cursor, or the database read fails.
+#[expect(
+	clippy::too_many_lines,
+	reason = "Generation, result page, coverage and optional plan share the same read snapshot"
+)]
 pub async fn search_material_page(
 	db: &mut PgConnection,
 	request: &MaterialQuery,
@@ -155,7 +172,7 @@ pub async fn search_material_page(
 	let artifacts: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_catalog.source_artifact")
 		.fetch_one(&mut *tx)
 		.await?;
-	let retained = sqlx::query(r#"
+	let retained = sqlx::query(r"
 SELECT count(*) AS systems,
        count(*) FILTER (WHERE EXISTS(
            SELECT 1 FROM edda_catalog.body_catalog b
@@ -167,7 +184,7 @@ SELECT count(*) AS systems,
 FROM edda_catalog.system_positions p
 WHERE public.cube(ARRAY[x_ly,y_ly,z_ly]) <@ public.cube_enlarge(public.cube(ARRAY[$1::float8,$2::float8,$3::float8]),$4::float8,3)
   AND public.cube(ARRAY[x_ly,y_ly,z_ly]) <-> public.cube(ARRAY[$1::float8,$2::float8,$3::float8]) <= $4::float8
-"#).bind(center.x).bind(center.y).bind(center.z).bind(radius).fetch_one(&mut *tx).await?;
+").bind(center.x).bind(center.y).bind(center.z).bind(radius).fetch_one(&mut *tx).await?;
 	let nearby_systems: i64 = retained.get("systems");
 	let nearby_body_systems: i64 = retained.get("systems_with_body_observations");
 	let tier_rows=sqlx::query("SELECT a.provider,c.tier,c.status,count(*) AS source_systems FROM edda_catalog.source_system_coverage c JOIN edda_catalog.source_artifact a USING(artifact_key) JOIN edda_catalog.system_positions p ON p.system_id=c.system_id WHERE public.cube(ARRAY[p.x_ly,p.y_ly,p.z_ly]) <@ public.cube_enlarge(public.cube(ARRAY[$1::float8,$2::float8,$3::float8]),$4::float8,3) AND public.cube(ARRAY[p.x_ly,p.y_ly,p.z_ly]) <-> public.cube(ARRAY[$1::float8,$2::float8,$3::float8]) <= $4::float8 GROUP BY a.provider,c.tier,c.status ORDER BY a.provider,c.tier,c.status")
@@ -178,7 +195,7 @@ WHERE public.cube(ARRAY[x_ly,y_ly,z_ly]) <@ public.cube_enlarge(public.cube(ARRA
 	let tier_statuses=tier_rows.into_iter().map(|r|json!({"provider":r.get::<String,_>("provider"),"tier":r.get::<String,_>("tier"),"status":r.get::<String,_>("status"),"source_systems":r.get::<i64,_>("source_systems")})).collect::<Vec<_>>();
 	// Report declared extraction scopes alongside actually retained rows. These
 	// small samples never establish complete geographic/body coverage.
-	let source_rows = sqlx::query(r#"
+	let source_rows = sqlx::query(r"
 SELECT a.artifact_key,a.provider,a.source_sha256,a.imported_at::text AS imported_at,a.coverage_status,
        a.manifest->'source_scan_complete' AS source_scan_complete,
        a.manifest->'systems_scanned' AS systems_scanned,
@@ -188,7 +205,7 @@ SELECT a.artifact_key,a.provider,a.source_sha256,a.imported_at::text AS imported
        (SELECT min(observed_at)::text FROM edda_catalog.body_observation o WHERE o.artifact_key=a.artifact_key) AS earliest_body_observed_at,
        (SELECT max(observed_at)::text FROM edda_catalog.body_observation o WHERE o.artifact_key=a.artifact_key) AS latest_body_observed_at
 FROM edda_catalog.source_artifact a ORDER BY a.imported_at DESC,a.artifact_key LIMIT 50
-"#).fetch_all(&mut *tx).await?;
+").fetch_all(&mut *tx).await?;
 	let sources = source_rows
 		.into_iter()
 		.map(|row| {

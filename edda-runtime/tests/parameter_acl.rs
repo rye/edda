@@ -105,6 +105,10 @@ async fn grant(db: &mut PgConnection, privilege: &str, parameter: &str, role: &s
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL unique-role parameter ACL, synthetic trigger bypass and reliable revoke proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn parameter_grants_cannot_disable_trigger_or_expand_cluster_capabilities() -> Result<()> {
 	let mut database = TestDatabase::create().await?;
 	let roles = RoleSet::with_prefix(database.name());

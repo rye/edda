@@ -61,7 +61,7 @@ struct Api<'a> {
 	deadline: Option<Instant>,
 	staged_bytes: u64,
 }
-impl<'a> Api<'a> {
+impl Api<'_> {
 	fn new(base: &str) -> Result<Self> {
 		Ok(Self {
 			client: reqwest::Client::builder()
@@ -244,6 +244,10 @@ fn validate_args(args: &Args) -> Result<()> {
 	);
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "source acquisition and postflight checks share one staging and publication lifecycle"
+)]
 async fn prepare_controlled<F, Fut>(
 	args: &Args,
 	api: &mut Api<'_>,
@@ -398,6 +402,8 @@ async fn prepare(args: &Args, api: &mut Api<'_>) -> Result<Value> {
 	prepare_controlled(args, api, None, || async { Ok(()) }).await
 }
 
+/// # Errors
+/// Returns an error if acquisition, source normalization, or publication fails.
 pub async fn prepare_region_cli() -> Result<()> {
 	let Cli {
 		database,

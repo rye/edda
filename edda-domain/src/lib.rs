@@ -22,6 +22,9 @@ pub struct PositionLy {
 	pub z: f64,
 }
 impl PositionLy {
+	/// # Errors
+	///
+	/// Returns an error if any position coordinate is non-finite.
 	pub fn validate(self) -> Result<Self> {
 		ensure!(
 			[self.x, self.y, self.z].iter().all(|v| v.is_finite()),
@@ -29,6 +32,7 @@ impl PositionLy {
 		);
 		Ok(self)
 	}
+	#[must_use]
 	pub fn distance_ly(self, other: Self) -> f64 {
 		(self.x - other.x)
 			.hypot(self.y - other.y)

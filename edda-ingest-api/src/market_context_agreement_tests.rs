@@ -84,7 +84,7 @@ fn agreement_limits_are_finite_before_any_source_work() -> Result<()> {
 		ensure!(Limits::new(limits.0, limits.1, limits.2, limits.3).is_err());
 	}
 	ensure!(Limits::new(16384, 64, 16384, 16 * 1024 * 1024).is_ok());
-	ensure!(fingerprint()?.len() == 64);
+	ensure!(fingerprint().len() == 64);
 	Ok(())
 }
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -153,7 +153,7 @@ fn segment(
 		offset += record.raw_line.len() as u64;
 		rows.push(StoredRecord {
 			record,
-			received_at_unix: 1793561006,
+			received_at_unix: 1_793_561_006,
 		});
 	}
 	ensure!(rows.len() == 5 && serde_json::to_vec(&rows)?.len() < 2 * 1024 * 1024);
@@ -186,6 +186,10 @@ fn work() -> Result<ProcessedReadBudget> {
 	ProcessedReadBudget::new(64, 256, 1024 * 1024)
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn queued_waits(
 	archive: &OnlineArchive,
 	db: &mut PgConnection,
@@ -341,6 +345,10 @@ async fn append_index(
 		.map_err(|e| anyhow::anyhow!("index {e:?}"))?;
 	Ok(fence)
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	use std::os::unix::fs::DirBuilderExt;
 	let database = pg.create_database().await?;
@@ -391,14 +399,14 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	let mut index =
 		index::ContextIndex::new(&scope, 64, 16384).map_err(|e| anyhow::anyhow!("index {e:?}"))?;
 	let limits = Limits::new(64, 64, 64, 16 * 1024)?;
-	let snapshot = fixture_snapshot(4374738435)?;
+	let snapshot = fixture_snapshot(4_374_738_435)?;
 	let original = snapshot.clone();
-	let first = segment(1, 4374738435, "4.0.0.1901", 903847364995, true, false)?;
+	let first = segment(1, 4_374_738_435, "4.0.0.1901", 903_847_364_995, true, false)?;
 	let one = append_index(&archive, &mut db, &mut index, &first).await?;
 	let first_hint = hint(&snapshot, &first, one.processed_through());
 	let expected = SystemKey {
 		world: World::Live,
-		address: SystemAddress::new(903847364995),
+		address: SystemAddress::new(903_847_364_995),
 	};
 	let agreed = resolve(
 		&archive,
@@ -417,7 +425,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 				candidates: 1
 			})
 	);
-	let second = segment(6, 4374738435, "4.0.0.1901", 903847364995, true, true)?;
+	let second = segment(6, 4_374_738_435, "4.0.0.1901", 903_847_364_995, true, true)?;
 	let both = append_index(&archive, &mut db, &mut index, &second).await?;
 	for rows in [&first, &second] {
 		let hint = hint(&snapshot, rows, both.processed_through());
@@ -580,7 +588,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		.await?
 			== Decision::Deferred(Deferred::UnsupportedMapping)
 	);
-	let third = segment(11, 4374738435, "3.8.0.1", 222, true, false)?;
+	let third = segment(11, 4_374_738_435, "3.8.0.1", 222, true, false)?;
 	let conflicting = append_index(&archive, &mut db, &mut index, &third).await?;
 	let hint_conflict = hint(&snapshot, &first, conflicting.processed_through());
 	ensure!(
@@ -614,7 +622,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		&mut index,
 		&[StoredRecord {
 			record: uncertain,
-			received_at_unix: 1793561006,
+			received_at_unix: 1_793_561_006,
 		}],
 	)
 	.await?;
@@ -633,7 +641,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 			== Decision::Deferred(Deferred::Enumeration(index::Incomplete::UncertainMatch))
 	);
 	ensure!(untouched.usage() == edda_commander::ProcessedReadUsage::default());
-	let bad = segment(17, 42, "4.0.0.1901", 903847364995, false, false)?;
+	let bad = segment(17, 42, "4.0.0.1901", 903_847_364_995, false, false)?;
 	let bad_fence = append_index(&archive, &mut db, &mut index, &bad).await?;
 	let bad_snapshot = fixture_snapshot(42)?;
 	let bad_hint = hint(&bad_snapshot, &bad, bad_fence.processed_through());
@@ -649,7 +657,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		.await?
 			== Decision::Deferred(Deferred::Semantic(candidate::Deferral::NoStationAnchor))
 	);
-	let future = segment(22, 43, "4.1.0.1", 903847364995, true, false)?;
+	let future = segment(22, 43, "4.1.0.1", 903_847_364_995, true, false)?;
 	let latest = append_index(&archive, &mut db, &mut index, &future).await?;
 	let future_snapshot = fixture_snapshot(43)?;
 	let future_hint = hint(&future_snapshot, &future, latest.processed_through());
@@ -730,7 +738,7 @@ async fn all_candidates_share_one_budget_and_original_snapshot() -> Result<()> {
 	let result = loop {
 		tokio::select! {
 			result=&mut future=>break result,
-			_=&mut timeout=>break Err(anyhow::anyhow!("owned agreement proof timeout")),
+			()=&mut timeout=>break Err(anyhow::anyhow!("owned agreement proof timeout")),
 			_=tick.tick()=>{allocated=allocated.max(pg.allocated_footprint_bytes()?);logical=logical.max(pg.footprint_bytes()?);samples+=1;if let Err(error)=pg.assert_storage_bound(){break Err(error);}},
 		}
 	};
@@ -741,16 +749,15 @@ async fn all_candidates_share_one_budget_and_original_snapshot() -> Result<()> {
 	ensure!(!root.exists());
 	println!(
 		"{}",
-		json!({"allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"bound_bytes":268435456,"runtime_bound_seconds":120,"fixture_records":26,"cleanup_confirmed":true,"limits":"periodic sampling after startup, not absolute peak or quota; generated <=64 records and2MiB per artifact; no normalization or real data"})
+		json!({"allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"bound_bytes":268_435_456,"runtime_bound_seconds":120,"fixture_records":26,"cleanup_confirmed":true,"limits":"periodic sampling after startup, not absolute peak or quota; generated <=64 records and2MiB per artifact; no normalization or real data"})
 	);
 	result
 }
 
 #[test]
-fn agreement_fingerprint_matches_pinned_revision() -> anyhow::Result<()> {
+fn agreement_fingerprint_matches_pinned_revision() {
 	assert_eq!(
-		super::fingerprint()?,
+		super::fingerprint(),
 		"1ca6d6db57d0a48737e460509a45cbb201fb33f1ca71f4b0b4fb217c78814e8f"
 	);
-	Ok(())
 }

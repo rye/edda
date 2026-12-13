@@ -171,6 +171,10 @@ fn permutations(mut order: [usize; 5], start: usize, out: &mut Vec<[usize; 5]>) 
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL observation permutation proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture computes the observation oracle and verifies each write order"
+)]
 async fn mixed_source_permutations_match_the_observation_oracle() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let mut old = older_full_dump();

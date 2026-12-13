@@ -1,8 +1,15 @@
 //! Bounded companion snapshots share the durable spool, never journal identities.
-use super::*;
+use super::{
+	Context, MAX_RECORD_BYTES, MAX_SPOOL_BYTES, Path, Read, Result, Store, digest, ensure, fs,
+	state_fits,
+};
 use edda_journal_protocol::{COMPANION_FILES, CompanionSnapshot, valid_companion_name};
 
 impl Store {
+	/// # Errors
+	///
+	/// Returns an error if the source files, spool state, or capture budgets fail validation, or
+	/// capture cannot be persisted.
 	pub fn capture_companions(
 		&mut self,
 		directory: &Path,
@@ -112,6 +119,10 @@ impl Store {
 		Ok(captured)
 	}
 
+	/// # Errors
+	///
+	/// Returns an error if receipt evidence differs from pending input or the updated spool
+	/// cannot be persisted.
 	pub fn acknowledge_companion(&mut self, name: &str, sha256: &str) -> Result<()> {
 		self.ensure_unblocked()?;
 		let snapshot = self
@@ -136,6 +147,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use uuid::Uuid;
 	#[test]
 	fn sampled_bytes_survive_restart_retry_partial_rewrites_and_matching_receipts() {
 		let root = std::env::temp_dir().join(format!("edda-companion-{}", Uuid::new_v4()));

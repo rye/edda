@@ -94,6 +94,10 @@ fn digest(stored: &StoredRecord) -> Result<String> {
 }
 
 impl ArchiveIndex {
+	/// # Errors
+	///
+	/// Returns an error if the archive enrollment or records are invalid, the archive is
+	/// incomplete, or filesystem access fails.
 	pub fn scan(directory: &Path, max_records: usize) -> Result<Self> {
 		match fs::symlink_metadata(directory.join(".restore-incomplete")) {
 			Ok(_) => {
@@ -196,9 +200,11 @@ impl ArchiveIndex {
 		Ok(())
 	}
 
+	#[must_use]
 	pub fn source_records(&self) -> usize {
 		self.records.len()
 	}
+	#[must_use]
 	pub fn highest_sequence(&self) -> u64 {
 		self.records
 			.last_key_value()
@@ -214,10 +220,10 @@ impl ArchiveIndex {
 		let stored = match meta.location.clone() {
 			Location::Legacy(path) => read_json(&path, MAX_ARCHIVE_BYTES)?,
 			Location::Batch { path, index } => {
-				if !self
+				if self
 					.cache
 					.as_ref()
-					.is_some_and(|(cached, _)| cached == &path)
+					.is_none_or(|(cached, _)| cached != &path)
 				{
 					self.cache = Some((path.clone(), Self::batch(&path)?.records));
 				}
@@ -296,6 +302,9 @@ impl Facts {
 	}
 }
 
+/// # Errors
+///
+/// Returns an error if a schema migration or database operation fails.
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	let mut tx = db.begin().await?;
 	sqlx::query("SELECT pg_advisory_xact_lock(734781942)")
@@ -387,7 +396,7 @@ async fn verify_prefix(
 		// At most 16 MiB raw source per verification query even for maximum-size lines.
 		let rows = sqlx::query(&format!("SELECT {ROW_COLUMNS} FROM edda_private.journal_event WHERE collector_id=$1 AND stream_id=$2 AND source_sequence>($3::text)::numeric AND source_sequence<=($4::text)::numeric ORDER BY source_sequence LIMIT $5"))
             .bind(&archive.enrollment.collector_id).bind(&archive.enrollment.stream_id)
-            .bind(after.to_string()).bind(through.to_string()).bind(batch_size.min(16) as i64)
+            .bind(after.to_string()).bind(through.to_string()).bind(i64::try_from(batch_size.min(16))?)
             .fetch_all(&mut *db).await?;
 		ensure!(
 			!rows.is_empty(),
@@ -407,6 +416,10 @@ async fn verify_prefix(
 }
 
 /// Presence probe only; no private raw metadata is fetched or verified.
+///
+/// # Errors
+///
+/// Returns an error if the database probe for the archive mirror fails.
 pub async fn archive_mirror_present(db: &mut PgConnection) -> Result<bool> {
 	Ok(sqlx::query_scalar(
 		"SELECT pg_catalog.to_regclass('edda_private.journal_stream') IS NOT NULL",
@@ -416,6 +429,10 @@ pub async fn archive_mirror_present(db: &mut PgConnection) -> Result<bool> {
 }
 /// Read-only consistency port for a locked, offline single-archive backup.
 /// Other enrolled streams are refused rather than omitting their raw authority.
+///
+/// # Errors
+///
+/// Returns an error if the mirror conflicts with the archive or its verification query fails.
 pub async fn verify_archive_mirror(db: &mut PgConnection, archive: &ArchiveIndex) -> Result<Value> {
 	if !archive_mirror_present(db).await? {
 		return Ok(json!({"present":false,"raw_authority":"filesystem_archive"}));
@@ -451,6 +468,11 @@ pub async fn verify_archive_mirror(db: &mut PgConnection, archive: &ArchiveIndex
 
 /// Mirrors one frozen source scan using bounded transactions. A failed transaction
 /// cannot advance the cursor, and a source gap is never treated as a deletion.
+///
+/// # Errors
+///
+/// Returns an error if an archive record or SQL stream is inconsistent, the projection
+/// exceeds its limits, or a database write fails.
 pub async fn project_once(
 	db: &mut PgConnection,
 	archive: &mut ArchiveIndex,
@@ -543,6 +565,9 @@ pub async fn project_once(
 	}
 }
 
+/// # Errors
+///
+/// Returns an error if the projection status cannot be read or verified.
 pub async fn status(db: &mut PgConnection, collector_id: &str, stream_id: &str) -> Result<Value> {
 	ensure!(
 		identifier(collector_id, 128) && identifier(stream_id, 128),
@@ -650,7 +675,10 @@ mod tests {
 			vec![1, 2]
 		);
 		assert_eq!(archive.contiguous_batch(0, 1).unwrap().len(), 1);
-		assert!(archive.contiguous_batch(2, 256).unwrap().is_empty());
+		assert_eq!(
+			archive.contiguous_batch(2, 256).unwrap(),
+			[] as [edda_journal_archive::StoredRecord; 0]
+		);
 		temp.batch(vec![record(3, r#"{"event":"Bounty","TotalReward":12}"#)]);
 		let mut reopened = ArchiveIndex::scan(&temp.0, 100).unwrap();
 		assert_eq!(
@@ -712,7 +740,7 @@ mod tests {
 		let temp = Temp::new();
 		fs::write(
 			temp.0.join("batches/oversized.json"),
-			vec![b' '; MAX_ARCHIVE_BYTES as usize + 1],
+			vec![b' '; usize::try_from(MAX_ARCHIVE_BYTES).unwrap() + 1],
 		)
 		.unwrap();
 		assert!(ArchiveIndex::scan(&temp.0, 100).is_err());

@@ -143,7 +143,7 @@ impl App {
 			let mut store = app
 				.store
 				.lock()
-				.map_err(|_| fail(FailureKind::Internal, "store_unavailable"))?;
+				.map_err(|()| fail(FailureKind::Internal, "store_unavailable"))?;
 			let wait_ms = queued.elapsed().as_millis();
 			let result = store.ingest(batch).map_err(|e| {
 				if matches!(

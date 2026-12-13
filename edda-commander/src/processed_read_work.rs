@@ -37,6 +37,9 @@ pub struct ProcessedReadBudget {
 	used: ProcessedReadUsage,
 }
 impl ProcessedReadBudget {
+	/// # Errors
+	///
+	/// Returns an error if the processed read work budgets are outside the supported ranges.
 	pub fn new(pages: u32, artifacts: u32, encoded_bytes: u64) -> Result<Self> {
 		ensure!(
 			(1..=64).contains(&pages)
@@ -51,6 +54,7 @@ impl ProcessedReadBudget {
 			used: ProcessedReadUsage::default(),
 		})
 	}
+	#[must_use]
 	pub fn usage(&self) -> ProcessedReadUsage {
 		self.used
 	}
@@ -113,7 +117,7 @@ mod tests {
 			.open(owned.0.join("store.lock"))?;
 		let archive = OfflineArchive {
 			root: owned.0.clone(),
-			_lock: lock,
+			lock,
 		};
 		let mut journal = JournalRecord {
 			sequence: 1,

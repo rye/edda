@@ -1,5 +1,6 @@
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use sqlx::postgres::PgConnectOptions;
+use std::fmt::Write as _;
 
 pub(crate) fn connect_options(
 	pool: &str,
@@ -38,13 +39,10 @@ pub(crate) fn remote_url(
 			"invalid {pool} database host"
 		);
 		// A query parameter also preserves bare IPv6 addresses for SQLx's pgpass key.
-		url.push_str(&format!(
-			"&host={}",
-			utf8_percent_encode(host, NON_ALPHANUMERIC)
-		));
+		write!(url, "&host={}", utf8_percent_encode(host, NON_ALPHANUMERIC))?;
 	}
 	if let Some(port) = port {
-		url.push_str(&format!("&port={port}"));
+		write!(url, "&port={port}")?;
 	}
 	Ok(url)
 }

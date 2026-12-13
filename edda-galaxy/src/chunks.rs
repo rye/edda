@@ -1,4 +1,11 @@
 //! Compressed baseline snapshots. Relational rows scale with systems, not bodies.
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use super::*;
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use sqlx::postgres::PgQueryResult;
@@ -74,7 +81,8 @@ fn unpack(stored: StoredRecord) -> Result<Record> {
 			} else {
 				let group = groups.get(prefix).context("missing stored stamp group")?;
 				let encoded = field.replace('~', "~0").replace('/', "~1");
-				let index = group["x"][encoded].as_u64().unwrap_or(0) as usize;
+				let index = usize::try_from(group["x"][encoded].as_u64().unwrap_or(0))
+					.context("missing stored stamp")?;
 				let stamp = group["v"].get(index).context("missing stored stamp")?;
 				ensure!(
 					stamp
@@ -93,6 +101,18 @@ fn unpack(stored: StoredRecord) -> Result<Record> {
 		system: stored.system,
 		stamps,
 	})
+}
+#[test]
+fn stored_stamp_index_cannot_wrap_to_existing_entry() -> Result<()> {
+	let stored = serde_json::from_value(json!({
+		"system": {"name": "Synthetic"},
+		"stamps": {"": {"v": [["2026-11-01T00:00:00Z", "fixture"]], "x": {"name": 1_u64 << 32}}}
+	}))?;
+	let Err(error) = unpack(stored) else {
+		anyhow::bail!("out-of-range stamp index selected an existing stamp");
+	};
+	assert_eq!(error.to_string(), "missing stored stamp");
+	Ok(())
 }
 fn path(parent: &str, field: &str) -> String {
 	format!("{parent}/{}", field.replace('~', "~0").replace('/', "~1"))
@@ -203,7 +223,7 @@ async fn record(db: &mut PgConnection, address: &str) -> Result<Option<Record>> 
 	let row = sqlx::query("SELECT c.payload,s.ordinal FROM edda_galaxy.baseline_system s JOIN edda_galaxy.baseline_chunk c ON c.hash=s.chunk WHERE s.address=$1")
 		.bind(address).fetch_optional(db).await?;
 	row.map(|r| {
-		let ordinal = r.get::<i32, _>(1) as usize;
+		let ordinal = usize::try_from(r.get::<i32, _>(1)).context("invalid baseline ordinal")?;
 		decode(&r.get::<Vec<u8>, _>(0))?
 			.into_iter()
 			.nth(ordinal)
@@ -242,7 +262,7 @@ async fn chunk_records(
 				.zip(ordinals)
 				.map(|(address, ordinal)| {
 					let record = decoded
-						.get(ordinal as usize)
+						.get(usize::try_from(ordinal).context("invalid baseline ordinal")?)
 						.context("invalid baseline ordinal")?;
 					Ok((address, (hash.clone(), ordinal), record.clone()))
 				})
@@ -382,6 +402,9 @@ pub struct PreparedSpanshChunk {
 }
 
 /// Prepare on a separate connection outside the writer transaction.
+///
+/// # Errors
+/// Returns an error for malformed input, reconciliation failures, or database failures.
 pub async fn prepare_spansh_chunk(
 	db: &mut PgConnection,
 	systems: Arc<[Value]>,
@@ -403,6 +426,9 @@ pub async fn prepare_spansh_chunk(
 
 /// At most 64 systems and 1 MiB of serialized input; one exceptional system may
 /// be at most 16 MiB. Complete admitted raw facts are retained in gzip chunks.
+///
+/// # Errors
+/// Returns an error for unsupported chunk bounds, malformed records, or database failures.
 pub async fn ingest_spansh_chunk(
 	db: &mut PgConnection,
 	systems: &[Value],
@@ -413,6 +439,9 @@ pub async fn ingest_spansh_chunk(
 }
 
 /// Validate the prefetched snapshot under the baseline lock before using it.
+///
+/// # Errors
+/// Returns an error if validation, reconciliation, or the write transaction fails.
 pub async fn ingest_prepared_spansh_chunk(
 	db: &mut PgConnection,
 	chunk: &PreparedSpanshChunk,
@@ -486,7 +515,7 @@ async fn write_chunk(
 	report.invalid_spansh_system_clocks = input.invalid_clocks;
 	report.stale_spansh_system_clocks = input.stale_clocks;
 	let Some(encoded) = encoded else {
-		measure(Phase::Commit, tx.commit(), |_| 0).await?;
+		measure(Phase::Commit, tx.commit(), |()| 0).await?;
 		return Ok(report);
 	};
 	let digest = &encoded.digest;
@@ -506,7 +535,7 @@ async fn write_chunk(
 		PgQueryResult::rows_affected,
 	)
 	.await?;
-	*ref_deltas.entry(digest).or_default() += addresses.len() as i32;
+	*ref_deltas.entry(digest).or_default() += i32::try_from(addresses.len())?;
 	let (hashes, deltas): (Vec<_>, Vec<_>) = ref_deltas
 		.into_iter()
 		.filter(|(_, delta)| *delta != 0)
@@ -532,7 +561,7 @@ async fn write_chunk(
 	report.applied += addresses.len() as u64;
 	report.ignored = false;
 	report.duplicate = false;
-	measure(Phase::Commit, tx.commit(), |_| 0).await?;
+	measure(Phase::Commit, tx.commit(), |()| 0).await?;
 	Ok(report)
 }
 struct EncodedChunk {
@@ -564,7 +593,7 @@ fn encode(records: &[Record]) -> Result<EncodedChunk> {
 		payload,
 		raw_bytes: i32::try_from(raw.len())?,
 		raw_system_bytes: i32::try_from(raw_system_bytes)?,
-		entries: records.len() as i32,
+		entries: i32::try_from(records.len())?,
 	})
 }
 
@@ -603,7 +632,7 @@ async fn compact_fragments(db: &mut PgConnection, limit: i64) -> Result<usize> {
 		for (_, ordinal) in &live {
 			retained.push(
 				decoded
-					.get_mut(*ordinal as usize)
+					.get_mut(usize::try_from(*ordinal).context("invalid live baseline ordinal")?)
 					.and_then(Option::take)
 					.context("invalid live baseline ordinal")?,
 			);
@@ -627,7 +656,7 @@ async fn compact_fragments(db: &mut PgConnection, limit: i64) -> Result<usize> {
 		);
 		sqlx::query("UPDATE edda_galaxy.baseline_chunk SET refs=refs+$2 WHERE hash=$1")
 			.bind(new)
-			.bind(live.len() as i32)
+			.bind(i32::try_from(live.len())?)
 			.execute(&mut *db)
 			.await?;
 		sqlx::query("DELETE FROM edda_galaxy.baseline_chunk WHERE hash=$1")
@@ -638,6 +667,9 @@ async fn compact_fragments(db: &mut PgConnection, limit: i64) -> Result<usize> {
 	Ok(count)
 }
 /// Bounded standalone baseline maintenance. Never removes a selected system.
+///
+/// # Errors
+/// Returns an error if the maintenance limit, stored chunk, or database operation is invalid.
 pub async fn compact_baseline(db: &mut PgConnection, limit: i64, dry_run: bool) -> Result<Value> {
 	ensure!(
 		(1..=100).contains(&limit),
@@ -764,13 +796,13 @@ mod tests {
 		let mut record = Record::default();
 		let latest = latest_observation_time("2026-11-01T00:00:00Z".parse()?);
 		let chunk = chunk_input(std::slice::from_ref(&input))?;
-		let time = chunk.admitted["7"].1.clone();
+		let time = &chunk.admitted["7"].1;
 		reconcile(
 			&mut record.system,
 			&input,
 			&mut record.stamps,
 			"",
-			&time,
+			time,
 			"dump",
 			&latest,
 		)?;
@@ -787,7 +819,7 @@ mod tests {
 		for field in ["/bodies/body:1/meanAnomaly", "/bodies/body:1/updateTime"] {
 			assert_eq!(record.stamps[field][0], "2026-11-01T00:00:00.000000000Z");
 		}
-		assert_eq!(chunk.patches[0].time, time);
+		assert_eq!(&chunk.patches[0].time, time);
 		assert_eq!(record.system["timestamps"], input["timestamps"]);
 		Ok(())
 	}

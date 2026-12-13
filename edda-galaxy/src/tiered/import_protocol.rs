@@ -1,5 +1,12 @@
 //! Versioned source-run accounting. This extends, rather than changes, the
 //! canonical adapter/selection contract used by the concurrent preflight.
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use super::*;
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +28,8 @@ pub struct MarketAccounting {
 	pub evicted_replay: u64,
 }
 impl MarketAccounting {
+	/// # Errors
+	/// Returns an error if a market counter would overflow.
 	pub fn record(&mut self, disposition: MarketDisposition) -> Result<()> {
 		let counter = match disposition {
 			MarketDisposition::Applied => &mut self.applied,
@@ -54,10 +63,20 @@ const ADAPTER_FINGERPRINT: &str =
 /// Pinned parser revision shared by source import and coverage checks. Update on semantic changes.
 pub const PARSER_SHA256: &str = "b0bbce8795f1a890afd30cef1e9fa003144f1ce76c9c6950fc51b2cf91f29e75";
 
+/// Returns the pinned import stage fingerprint.
+///
+/// # Errors
+/// The current implementation always returns the pinned value.
+/// The result type preserves the existing API.
 pub fn fingerprint() -> Result<String> {
 	Ok(STAGE_FINGERPRINT.to_owned())
 }
 
+/// Returns the pinned import adapter fingerprint.
+///
+/// # Errors
+/// The current implementation always returns the pinned value.
+/// The result type preserves the existing API.
 pub fn adapter_fingerprint() -> Result<String> {
 	Ok(ADAPTER_FINGERPRINT.to_owned())
 }
@@ -79,6 +98,8 @@ fn digest(value: &str) -> bool {
 			.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 impl SourceRunBinding {
+	/// # Errors
+	/// Returns an error if the source binding or stage metadata is incompatible with this importer.
 	pub fn validate(&self) -> Result<()> {
 		self.source.validate()?;
 		ensure!(
@@ -95,6 +116,8 @@ impl SourceRunBinding {
 		);
 		Ok(())
 	}
+	/// # Errors
+	/// Returns an error if either source-run binding is invalid or they differ.
 	pub fn can_resume(&self, requested: &Self) -> Result<()> {
 		self.validate()?;
 		requested.validate()?;
@@ -145,6 +168,10 @@ pub struct DeferredWitness {
 
 /// Rebuild from raw headers and logged outcomes, without adapting canonical
 /// details. The caller must still compare the entire prefix Accounting receipt.
+///
+/// # Errors
+/// Returns an error if the deferral witness disagrees with the record identity or
+/// classification.
 pub fn reconstruct(
 	ordinal: u64,
 	address: Option<SystemAddress>,
@@ -175,8 +202,12 @@ pub fn reconstruct(
 }
 
 /// Mandatory resume gate after rebuilding the complete committed prefix. Count
-/// every logged witness in this run, including any beyond last_ordinal, so an
+/// every logged witness in this run, including any beyond `last_ordinal`, so an
 /// extra/stale row cannot hide by being skipped during streaming reconstruction.
+///
+/// # Errors
+/// Returns an error if the rebuilt counters disagree with committed accounting or witness
+/// counts.
 pub fn verify_rebuilt_accounting(
 	committed: &Accounting,
 	rebuilt: &Accounting,
@@ -212,11 +243,25 @@ pub struct Seen {
 /// caller publishes both values in the same outer transaction as domain writes.
 /// On error neither input changes. `prior` must belong to outcome.address in the
 /// lease's one world; an absent address never enters the uniqueness table.
+///
+/// # Errors
+/// Returns an error if the outcome is out of sequence, inconsistent with prior state, or
+/// overflows counters.
+#[expect(
+	clippy::too_many_lines,
+	reason = "counter updates and the per-system outcome are one protocol transition"
+)]
 pub fn advance(
 	prior_counts: &Accounting,
 	prior: Option<&Seen>,
 	outcome: &RecordOutcome,
 ) -> Result<(Accounting, Option<Seen>)> {
+	fn add(value: &mut u64, delta: bool) -> Result<()> {
+		*value = value
+			.checked_add(u64::from(delta))
+			.context("source accounting overflow")?;
+		Ok(())
+	}
 	prior_counts.validate()?;
 	ensure!(
 		!prior_counts.parser_eof && !prior_counts.decompressor_eof,
@@ -224,7 +269,7 @@ pub fn advance(
 	);
 	ensure!(
 		prior_counts.scanned_records.checked_add(1) == Some(outcome.ordinal)
-			&& outcome.ordinal <= i64::MAX as u64,
+			&& i64::try_from(outcome.ordinal).is_ok(),
 		"noncontiguous source ordinal"
 	);
 	ensure!(
@@ -311,12 +356,6 @@ pub fn advance(
 		seen.details_committed |= details;
 	}
 	let mut counts = prior_counts.clone();
-	fn add(value: &mut u64, delta: bool) -> Result<()> {
-		*value = value
-			.checked_add(u64::from(delta))
-			.context("source accounting overflow")?;
-		Ok(())
-	}
 	add(&mut counts.scanned_records, true)?;
 	add(&mut counts.selected_records, selected)?;
 	add(

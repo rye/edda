@@ -8,7 +8,7 @@ use std::time::Duration;
 
 fn input(now: &str, ordinal: u64) -> Result<CanonicalInput> {
 	let time = (DateTime::parse_from_rfc3339(now)?
-		- TimeDelta::seconds(400 - ordinal as i64 * 100))
+		- TimeDelta::seconds(400 - i64::try_from(ordinal).expect("bounded fixture value") * 100))
 	.to_rfc3339_opts(SecondsFormat::Nanos, true);
 	let mut raw = json!({"id64":1,"name":"Synthetic","date":time,"coords":{"x":(ordinal-1)*5,"y":0,"z":0},"bodies":[],"population":ordinal});
 	if ordinal == 1 {
@@ -80,7 +80,7 @@ async fn publish(
 		},
 	};
 	sqlx::query("INSERT INTO edda_galaxy_v1.import_run VALUES(decode($1,'hex'),$2,$3,$4,$5,$5,$5) ON CONFLICT(binding_hash) DO UPDATE SET progress=EXCLUDED.progress,last_ordinal=EXCLUDED.last_ordinal,parser_eof=EXCLUDED.parser_eof,decompressor_eof=EXCLUDED.decompressor_eof,complete=EXCLUDED.complete")
-		.bind(semantic_hash(binding)?).bind(serde_json::to_value(binding)?).bind(serde_json::to_value(progress)?).bind(n as i64).bind(complete).execute(&mut *tx).await?;
+		.bind(semantic_hash(binding)?).bind(serde_json::to_value(binding)?).bind(serde_json::to_value(progress)?).bind(i64::try_from(n).expect("bounded fixture value")).bind(complete).execute(&mut *tx).await?;
 	tx.commit().await?;
 	Ok(())
 }
@@ -98,15 +98,19 @@ async fn wait_market(db: &mut PgConnection, pid: i32) -> Result<()> {
 #[tokio::test]
 #[ignore = "exact request coverage proof; 3 synthetic records; one owned PG <=256 MiB/180 seconds"]
 async fn source_publication_preserves_system_and_commodity_coverage_snapshots() -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(180),async {
+	Box::pin(tokio::time::timeout(Duration::from_secs(180),async {
 		let mut pg=IsolatedPostgres::start().await?;
 		let monitor=footprint::Monitor::start(pg.root().into(),pg.data_dir().join("pg_wal"));
-		let result=tokio::select! {r=proof(&pg)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
+		let result=tokio::select! {r=proof(&pg)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
 		println!("{}",json!({"proof":"request_coverage_snapshot","cluster":monitor.summary()}));
 		drop(monitor);pg.stop().await?;result
-	}).await??;
+	})).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut owner = database.connect().await?;
@@ -163,7 +167,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		.await?
 		.context("fresh system absent")?;
 	ensure!(
-		fresh.position_ly.as_ref().unwrap().value.x == 5.
+		fresh.position_ly.as_ref().unwrap().value.x.to_bits() == (5.0_f64).to_bits()
 			&& fresh.index_coverage.committed_records == 2,
 		"fresh system did not observe atomic publication"
 	);
@@ -187,44 +191,43 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	let writer_binding = binding.clone();
 	let writer_charges = charges.clone();
 	let writer_now = now.clone();
-	tokio::task::LocalSet::new()
-		.run_until(async {
-			let mut actor = None;
-			let boundary = async {
-				actor = Some(tokio::task::spawn_local(async move {
-					publish(
-						&mut writer,
-						&third,
-						&writer_binding,
-						3,
-						&writer_now,
-						&writer_charges,
-					)
-					.await
-				}));
-				wait_market(&mut owner, pid).await
-			};
-			let old = query_page_boundary(&mut reader, World::Live, &q, &charges, boundary).await?;
-			ensure!(
-				old.matches.len() == 1
-					&& old.matches[0].distance_ly == 5.
-					&& old.index_coverage.committed_records == 2
-					&& old.index_coverage.status == CoverageStatus::Partial,
-				"commodity request mixed source publication"
-			);
-			actor.context("writer not started")?.await??;
-			let fresh = query_page(&mut reader, World::Live, &q, &charges).await?;
-			ensure!(
-				fresh.matches.len() == 1
-					&& fresh.matches[0].distance_ly == 10.
-					&& fresh.index_coverage.committed_records == 3
-					&& fresh.index_coverage.status == CoverageStatus::CompleteForArtifact
-					&& fresh.detail_coverage.status == CoverageStatus::CompleteForArtifact,
-				"fresh commodity request lost data/coverage publication"
-			);
-			Ok::<_, anyhow::Error>(())
-		})
-		.await?;
+	Box::pin(tokio::task::LocalSet::new().run_until(async {
+		let mut actor = None;
+		let boundary = async {
+			actor = Some(tokio::task::spawn_local(async move {
+				publish(
+					&mut writer,
+					&third,
+					&writer_binding,
+					3,
+					&writer_now,
+					&writer_charges,
+				)
+				.await
+			}));
+			wait_market(&mut owner, pid).await
+		};
+		let old = query_page_boundary(&mut reader, World::Live, &q, &charges, boundary).await?;
+		ensure!(
+			old.matches.len() == 1
+				&& old.matches[0].distance_ly.to_bits() == (5.0_f64).to_bits()
+				&& old.index_coverage.committed_records == 2
+				&& old.index_coverage.status == CoverageStatus::Partial,
+			"commodity request mixed source publication"
+		);
+		actor.context("writer not started")?.await??;
+		let fresh = query_page(&mut reader, World::Live, &q, &charges).await?;
+		ensure!(
+			fresh.matches.len() == 1
+				&& fresh.matches[0].distance_ly.to_bits() == (10.0_f64).to_bits()
+				&& fresh.index_coverage.committed_records == 3
+				&& fresh.index_coverage.status == CoverageStatus::CompleteForArtifact
+				&& fresh.detail_coverage.status == CoverageStatus::CompleteForArtifact,
+			"fresh commodity request lost data/coverage publication"
+		);
+		Ok::<_, anyhow::Error>(())
+	}))
+	.await?;
 	reader.close().await?;
 	owner.close().await?;
 	Ok(())

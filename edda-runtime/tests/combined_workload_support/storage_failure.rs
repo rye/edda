@@ -61,7 +61,7 @@ fn extract(
 					rlim_cur: 8192,
 					rlim_max: 8192,
 				};
-				if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) != 0 {
+				if libc::setrlimit(libc::RLIMIT_FSIZE, &raw const limit) != 0 {
 					return Err(std::io::Error::last_os_error());
 				}
 				if libc::signal(libc::SIGXFSZ, libc::SIG_IGN) == libc::SIG_ERR {
@@ -102,7 +102,7 @@ async fn write_gate(file: &mut std::fs::File, bytes: &[u8]) -> Result<()> {
 				Ok(0) => anyhow::bail!("gated source write made no progress"),
 				Ok(size) => offset += size,
 				Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-					tokio::time::sleep(Duration::from_millis(5)).await
+					tokio::time::sleep(Duration::from_millis(5)).await;
 				}
 				Err(error) => return Err(error.into()),
 			}
@@ -119,6 +119,10 @@ async fn extractor_write_failure_preserves_reservation_and_private_progress_then
 	tokio::time::timeout(Duration::from_secs(75), run()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn run() -> Result<()> {
 	let bins = binaries().await?;
 	let extractor = bins.importer.with_file_name("edda-importer");
@@ -313,7 +317,7 @@ async fn run() -> Result<()> {
 	] {
 		let log = fs::read_to_string(root.join(name))?;
 		ensure!(
-			log.len() < 1048576
+			log.len() < 1_048_576
 				&& ![COLLECTOR, READER, INTEREST]
 					.iter()
 					.any(|secret| log.contains(secret))

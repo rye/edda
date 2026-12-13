@@ -49,10 +49,14 @@ async fn audit(
 	lock: &File,
 	marker: Option<&[u8]>,
 ) -> Result<BackupSnapshot> {
-	verify_backup_archive(db, path, lock, 100, 1000, 16777216, 60, marker).await
+	verify_backup_archive(db, path, lock, 100, 1000, 16_777_216, 60, marker).await
 }
 #[tokio::test]
 #[ignore = "explicit owned PostgreSQL prepared commander streaming backup audit"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn exact_locked_snapshot_accepts_only_consistent_raw_and_explicitly_marked_copies()
 -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
@@ -64,11 +68,11 @@ async fn exact_locked_snapshot_accepts_only_consistent_raw_and_explicitly_marked
 		collector_id: CollectorId::new("synthetic")?,
 		stream_id: "synthetic-stream".into(),
 		max_history_records: 1000,
-		max_raw_bytes: 8388608,
-		max_archive_bytes: 16777216,
+		max_raw_bytes: 8_388_608,
+		max_archive_bytes: 16_777_216,
 		max_artifacts: 100,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 32,
 			max_material_name_bytes: 128,
 			max_exploration_systems: 32,
@@ -215,7 +219,7 @@ async fn exact_locked_snapshot_accepts_only_consistent_raw_and_explicitly_marked
 		.await?;
 	ensure!(audit(&mut db, &root, &lock, None).await? == before);
 	ensure!(
-		verify_backup_archive(&mut db, &root, &lock, 2, 1000, 16777216, 60, None)
+		verify_backup_archive(&mut db, &root, &lock, 2, 1000, 16_777_216, 60, None)
 			.await
 			.is_err(),
 		"file capacity ignored"

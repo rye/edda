@@ -42,6 +42,10 @@ async fn atomic_spatial_storage() -> Result<()> {
 	Ok(())
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -207,7 +211,11 @@ async fn proof() -> Result<()> {
 		let hi: f64 = row.try_get("high")?;
 		assert_eq!(
 			hi - lo,
-			1024. / (1u64 << row.try_get::<i16, _>("depth")?) as f64
+			1024.
+				/ f64::from(
+					u32::try_from(1u64 << row.try_get::<i16, _>("depth")?)
+						.expect("bounded fixture value")
+				)
 		);
 	}
 	let count: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy_v1.membership")

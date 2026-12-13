@@ -104,6 +104,7 @@ pub struct SourceCapabilities {
 	primary_references: Vec<&'static str>,
 }
 impl SourceCapabilities {
+	#[must_use]
 	pub fn for_adapter(adapter: AdapterKind) -> Self {
 		let supported = adapter != AdapterKind::Unknown;
 		Self {
@@ -182,13 +183,16 @@ impl SourceCapabilities {
             },
         }
 	}
+	#[must_use]
 	pub fn adapter(&self) -> AdapterKind {
 		self.adapter
 	}
+	#[must_use]
 	pub fn input_scope(&self) -> InputScope {
 		self.input_scope
 	}
 	/// Reading to EOF never upgrades unknown/window/point input to a baseline.
+	#[must_use]
 	pub fn certifies_complete_baseline(&self) -> bool {
 		false
 	}

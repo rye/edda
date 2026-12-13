@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 fn fixture() -> Result<(
 	CompanionSnapshot,
 	MarketContextAttachmentV2,
@@ -16,7 +17,7 @@ fn fixture() -> Result<(
 }
 // Mutated fixtures retain internally correct file offsets/digests, so the test
 // reaches semantic admission instead of merely failing an unrelated wire hash.
-fn replace(records: &mut [JournalRecord], index: usize, value: Value) {
+fn replace(records: &mut [JournalRecord], index: usize, value: &Value) {
 	records[index].raw_line = serde_json::to_string(&value).unwrap() + "\r\n";
 	reseal(records);
 }
@@ -71,7 +72,7 @@ fn station_segment_accepts_matching_and_mixed_live_minor_versions() -> Result<()
 		for (index, version) in [(0, "4.5.0.0"), (1, load_version)] {
 			let mut event: Value = serde_json::from_str(&records[index].raw_line)?;
 			event["gameversion"] = json!(version);
-			replace(&mut records, index, event);
+			replace(&mut records, index, &event);
 		}
 		attach(&mut attachment, &records);
 		let Verdict::Candidate(candidate) = evaluate(&snapshot, &attachment, &records)? else {
@@ -121,7 +122,7 @@ fn station_segment_world_travel_unknown_and_clock_boundaries_defer() -> Result<(
 		),
 		(
 			2,
-			json!({"timestamp":"2026-11-01T19:01:00Z","event":"Location","Docked":false,"MarketID":4374738435u64,"SystemAddress":903847364995u64}),
+			json!({"timestamp":"2026-11-01T19:01:00Z","event":"Location","Docked":false,"MarketID":4_374_738_435_u64,"SystemAddress":903_847_364_995_u64}),
 			Deferral::NoStationAnchor,
 		),
 		(
@@ -151,7 +152,7 @@ fn station_segment_world_travel_unknown_and_clock_boundaries_defer() -> Result<(
 		),
 	] {
 		let mut records = base.clone();
-		replace(&mut records, index, event);
+		replace(&mut records, index, &event);
 		check(&records, want)?;
 	}
 	Ok(())
@@ -161,23 +162,23 @@ fn segment_requires_matching_station_address_and_exact_observation_instant() -> 
 	let (_, _, base) = fixture()?;
 	for (event, want) in [
 		(
-			json!({"timestamp":"2026-11-01T19:13:24Z","event":"Market","MarketID":4374738435u64,"SystemAddress":12}),
+			json!({"timestamp":"2026-11-01T19:13:24Z","event":"Market","MarketID":4_374_738_435_u64,"SystemAddress":12}),
 			Deferral::ConflictingAddress,
 		),
 		(
-			json!({"timestamp":"2026-11-01T19:13:25Z","event":"Market","MarketID":4374738435u64}),
+			json!({"timestamp":"2026-11-01T19:13:25Z","event":"Market","MarketID":4_374_738_435_u64}),
 			Deferral::InvalidClockOrder,
 		),
 	] {
 		let mut records = base.clone();
-		replace(&mut records, 4, event);
+		replace(&mut records, 4, &event);
 		check(&records, want)?;
 	}
 	let mut records = base.clone();
 	replace(
 		&mut records,
 		2,
-		json!({"timestamp":"2026-11-01T19:01:00Z","event":"Docked","MarketID":123,"SystemAddress":903847364995u64}),
+		&json!({"timestamp":"2026-11-01T19:01:00Z","event":"Docked","MarketID":123,"SystemAddress":903_847_364_995_u64}),
 	);
 	check(&records, Deferral::NoStationAnchor)?;
 	let (snapshot, mut a, _) = fixture()?;
@@ -185,7 +186,7 @@ fn segment_requires_matching_station_address_and_exact_observation_instant() -> 
 	replace(
 		&mut records,
 		4,
-		json!({"timestamp":"2026-11-01T20:13:24+01:00","event":"Market","MarketID":4374738435u64}),
+		&json!({"timestamp":"2026-11-01T20:13:24+01:00","event":"Market","MarketID":4_374_738_435_u64}),
 	);
 	attach(&mut a, &records);
 	assert!(matches!(
@@ -247,12 +248,12 @@ fn candidate_limits_and_docked_location_support_unsigned_world_scoped_identity()
 	for i in [0, 1] {
 		let mut event: Value = serde_json::from_str(&records[i].raw_line)?;
 		event["gameversion"] = json!("3.8.0.1");
-		replace(&mut records, i, event);
+		replace(&mut records, i, &event);
 	}
 	replace(
 		&mut records,
 		2,
-		json!({"timestamp":"2026-11-01T19:01:00Z","event":"Location","Docked":true,"MarketID":4374738435u64,"SystemAddress":u64::MAX}),
+		&json!({"timestamp":"2026-11-01T19:01:00Z","event":"Location","Docked":true,"MarketID":4_374_738_435_u64,"SystemAddress":u64::MAX}),
 	);
 	attach(&mut a, &records);
 	let Verdict::Candidate(candidate) = evaluate(&snapshot, &a, &records)? else {
@@ -270,7 +271,7 @@ fn candidate_clock_identity_and_byte_continuity_errors_never_create_context() ->
 	for (index, event, want) in [
 		(
 			2,
-			json!({"timestamp":"2026-11-01T19:01:00Z","event":"Docked","MarketID":"04374738435","SystemAddress":903847364995u64}),
+			json!({"timestamp":"2026-11-01T19:01:00Z","event":"Docked","MarketID":"04374738435","SystemAddress":903_847_364_995_u64}),
 			Deferral::MalformedEvent,
 		),
 		(
@@ -281,7 +282,7 @@ fn candidate_clock_identity_and_byte_continuity_errors_never_create_context() ->
 		(3, json!({"event":"Music"}), Deferral::MalformedEvent),
 	] {
 		let mut records = base.clone();
-		replace(&mut records, index, event);
+		replace(&mut records, index, &event);
 		check(&records, want)?;
 	}
 	let mut gap = base.clone();
@@ -301,7 +302,6 @@ fn candidate_clock_identity_and_byte_continuity_errors_never_create_context() ->
 	let mut raw: Value = serde_json::from_str(&snapshot.content)?;
 	raw["systemAddress"] = json!(12);
 	snapshot.content = serde_json::to_string(&raw)?;
-	use sha2::{Digest, Sha256};
 	snapshot.sha256 = format!("{:x}", Sha256::digest(&snapshot.content));
 	a.snapshot_sha256 = snapshot.sha256.clone();
 	assert_eq!(

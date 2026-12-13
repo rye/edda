@@ -27,6 +27,10 @@ async fn permits_insert(
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL actual-login demand JSON/storage boundary proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn restricted_demand_insert_requires_typed_bounded_active_intent() -> Result<()> {
 	let mut database = TestDatabase::create().await?;
 	let roles = RoleSet::with_prefix(database.name());

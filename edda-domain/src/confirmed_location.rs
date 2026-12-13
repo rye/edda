@@ -29,6 +29,7 @@ impl ObservationAge {
 		}
 	}
 
+	#[must_use]
 	pub fn seconds(self) -> Option<u64> {
 		match self {
 			Self::Known(seconds) => Some(seconds),
@@ -36,6 +37,7 @@ impl ObservationAge {
 		}
 	}
 
+	#[must_use]
 	pub fn status(self) -> &'static str {
 		match self {
 			Self::Known(_) => "known",
@@ -58,6 +60,7 @@ pub struct ConfirmedLocation<'a> {
 
 impl ConfirmedLocation<'_> {
 	/// Accept both decimal strings and unsigned JSON integers without losing precision.
+	#[must_use]
 	pub fn system_address(&self) -> Option<SystemAddress> {
 		let address = self.fields.get("system_address")?;
 		match address {
@@ -69,6 +72,9 @@ impl ConfirmedLocation<'_> {
 }
 
 /// Read only confirmed coordinates. The caller supplies Unix time in seconds.
+///
+/// # Errors
+/// Returns an error when confirmed coordinates are missing or invalid.
 pub fn decode(value: &Value, now: u64) -> Result<ConfirmedLocation<'_>, DecodeError> {
 	let fields = value
 		.get("confirmed_location")

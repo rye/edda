@@ -40,6 +40,10 @@ impl Progress {
 		Ok(())
 	}
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn compare_indexed(
 	pg: &IsolatedPostgres,
 	monitor: &footprint::Monitor,
@@ -177,7 +181,7 @@ async fn proof_indexed(actual: bool, progress: &mut Progress) -> Result<()> {
 	let root = pg.root().to_path_buf();
 	progress.root = Some(root.clone());
 	let monitor = footprint::Monitor::start(root.clone(), pg.data_dir().join("pg_wal"));
-	let result = tokio::select! {r=compare_indexed(&pg,&monitor,input,actual,progress)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("S11b periodic bound refused"))};
+	let result = tokio::select! {r=compare_indexed(&pg,&monitor,input,actual,progress)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("S11b periodic bound refused"))};
 	let bounded = monitor.check();
 	let sampled = monitor.summary();
 	drop(monitor);

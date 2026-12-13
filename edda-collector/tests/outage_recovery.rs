@@ -115,12 +115,11 @@ impl Fixture {
 		let started = Instant::now();
 		let result = tokio::time::timeout(Duration::from_secs(8), child.wait()).await;
 		let timed_out = result.is_err();
-		let status = match result {
-			Ok(status) => status?,
-			Err(_) => {
-				child.kill().await?;
-				child.wait().await?
-			}
+		let status = if let Ok(status) = result {
+			status?
+		} else {
+			child.kill().await?;
+			child.wait().await?
 		};
 		let output = Output {
 			status,
@@ -338,6 +337,10 @@ async fn full_spool_outage_restart_and_deleted_source_preserve_only_captured_dur
 	tokio::time::timeout(Duration::from_secs(30), full_spool()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "The proof compares the same spool before outage, after restart and after delivery"
+)]
 async fn full_spool() -> Result<()> {
 	let fixture = Fixture::new()?;
 	let mut expected = vec!["header\r\n".to_owned()];

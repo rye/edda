@@ -176,13 +176,14 @@ fn decode_verified(
 		"legacy encoded chunk exceeds bound"
 	);
 	ensure!(
-		raw_bytes > 0 && raw_bytes as usize <= MAX_DECODED,
+		raw_bytes > 0 && usize::try_from(raw_bytes).is_ok_and(|n| n <= MAX_DECODED),
 		"invalid legacy decoded length"
 	);
 	ensure!(
 		(1..=64).contains(&entries) && (0..entries).contains(&ordinal),
 		"invalid legacy member envelope"
 	);
+	let ordinal = u8::try_from(ordinal)?;
 	ensure!(
 		chunk.len() == 64
 			&& chunk
@@ -194,10 +195,10 @@ fn decode_verified(
 	let mut raw = Vec::new();
 	decoder
 		.by_ref()
-		.take((raw_bytes as u64) + 1)
+		.take(u64::try_from(raw_bytes)? + 1)
 		.read_to_end(&mut raw)?;
 	ensure!(
-		raw.len() == raw_bytes as usize,
+		raw.len() == usize::try_from(raw_bytes)?,
 		"legacy decoded length mismatch"
 	);
 	// The extra read forces CRC/trailer verification, including the zero-length
@@ -213,7 +214,7 @@ fn decode_verified(
 	);
 	let encoded: Vec<Envelope> = serde_json::from_slice(&raw)?;
 	ensure!(
-		encoded.len() == entries as usize,
+		encoded.len() == usize::try_from(entries)?,
 		"legacy member count mismatch"
 	);
 	let mut identities = BTreeSet::new();
@@ -225,7 +226,7 @@ fn decode_verified(
 			identities.insert(canonical),
 			"duplicate legacy chunk identity"
 		);
-		if index == ordinal as usize {
+		if index == usize::from(ordinal) {
 			ensure!(
 				canonical == address,
 				"legacy reference points to another system"
@@ -250,7 +251,7 @@ fn decode_verified(
 				address,
 			},
 			chunk: chunk.into(),
-			ordinal: ordinal as u8,
+			ordinal,
 		},
 		system: chosen.system,
 		stamps: chosen.stamps,
@@ -258,7 +259,7 @@ fn decode_verified(
 }
 
 /// A joined immutable reference/payload read in the caller's repeatable snapshot.
-/// This acquires no writer lock and never calls old read_system/read_body overlays.
+/// This acquires no writer lock and never calls old `read_system/read_body` overlays.
 /// Conversion still needs the established old exclusion and a reference recheck
 /// before its own new-state/progress commit; a token is not a source-byte witness.
 pub(crate) async fn read(
@@ -273,10 +274,11 @@ pub(crate) async fn read(
 		"legacy conversion read requires a repeatable snapshot"
 	);
 	let row=sqlx::query("SELECT s.chunk,s.ordinal,c.raw_bytes,c.entries,octet_length(c.payload) AS encoded_bytes,CASE WHEN octet_length(c.payload)<=$2 THEN c.payload END AS payload FROM edda_galaxy.baseline_system s JOIN edda_galaxy.baseline_chunk c ON c.hash=s.chunk WHERE s.address=$1")
-		.bind(address.to_string()).bind(MAX_ENCODED as i32).fetch_optional(&mut **tx).await?;
+		.bind(address.to_string()).bind(i32::try_from(MAX_ENCODED)?).fetch_optional(&mut **tx).await?;
 	row.map(|row| {
 		ensure!(
-			row.try_get::<i32, _>("encoded_bytes")? as usize <= MAX_ENCODED,
+			usize::try_from(row.try_get::<i32, _>("encoded_bytes")?)
+				.is_ok_and(|n| n <= MAX_ENCODED),
 			"legacy encoded chunk exceeds bound"
 		);
 		decode_verified(
@@ -316,7 +318,11 @@ mod tests {
 		let hash = format!("{:x}", Sha256::digest(&encoded));
 		let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
 		gzip.write_all(&encoded)?;
-		Ok((gzip.finish()?, hash, encoded.len() as i32))
+		Ok((
+			gzip.finish()?,
+			hash,
+			i32::try_from(encoded.len()).expect("bounded fixture value"),
+		))
 	}
 	#[test]
 	fn exact_retained_values_and_identity_keyed_stamps_survive() -> Result<()> {
@@ -398,12 +404,13 @@ mod tests {
 			let hash = format!("{:x}", Sha256::digest(&raw));
 			let mut encoded = GzEncoder::new(Vec::new(), Compression::fast());
 			encoded.write_all(&raw)?;
-			let count = value.as_array().unwrap().len() as i32;
+			let count =
+				i32::try_from(value.as_array().unwrap().len()).expect("bounded fixture value");
 			ensure!(
 				decode_verified(
 					&encoded.finish()?,
 					&hash,
-					raw.len() as i32,
+					i32::try_from(raw.len()).expect("bounded fixture value"),
 					count,
 					0,
 					SystemAddress::new(u64::MAX)
@@ -514,7 +521,7 @@ mod tests {
 		tokio::time::timeout(Duration::from_secs(180), async {
 			let mut pg = IsolatedPostgres::start().await?;
 			let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
-			let result = tokio::select! {r=proof(&pg)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
+			let result = tokio::select! {r=proof(&pg)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
 			println!("{}",json!({"proof":"retained_baseline_read_bridge","cluster":monitor.summary()}));
 			drop(monitor);
 			pg.stop().await?;

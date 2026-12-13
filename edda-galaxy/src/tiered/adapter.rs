@@ -1,5 +1,12 @@
 //! Spansh adapter. It consumes the existing strict parser's bounded Value and
 //! retains explicitly scoped semantic or caller-supplied complete raw-record digests.
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use super::*;
 use serde::de::DeserializeOwned;
 
@@ -48,6 +55,9 @@ fn identity(value: &Value) -> Result<SystemAddress> {
 
 /// Identity-only admission for duplicate accounting, including records whose
 /// name, location or detail fields are invalid. Uses the adapter's exact ID rule.
+///
+/// # Errors
+/// Returns an error if the record lacks a valid unsigned system address.
 pub fn spansh_system_key(raw: &Value, world: World) -> Result<SystemKey> {
 	Ok(SystemKey {
 		world,
@@ -154,60 +164,14 @@ impl Source {
 		validate_extensions(&extensions)?;
 		Ok(extensions)
 	}
-	fn station(
+	fn station_market(
 		&self,
 		raw: &Value,
 		path: &str,
 		key: SystemKey,
-		parent: Option<(BodyIdentity, &Value, &str)>,
+		market_id: SystemAddress,
 		commerce: &mut Vec<CommerceObservation>,
-	) -> Result<StationDetail> {
-		let market_id = identity(&raw["id"])?;
-		let mut station = StationDetail {
-			market_id,
-			identity_support: self.fact((), raw, "id", path, "updateTime")?.support,
-			parent_body: parent
-				.map(|(id, body, body_path)| {
-					self.fact(id, body, "stations", body_path, "updateTime")
-				})
-				.transpose()?,
-			name: self.optional(raw, "name", path, "updateTime")?,
-			station_type: self.optional(raw, "type", path, "updateTime")?,
-			carrier_docking_access: self.optional(
-				raw,
-				"carrierDockingAccess",
-				path,
-				"updateTime",
-			)?,
-			services: self.optional(raw, "services", path, "updateTime")?,
-			extensions: self.extensions(
-				raw,
-				&[
-					"id",
-					"name",
-					"type",
-					"carrierDockingAccess",
-					"services",
-					"updateTime",
-					"market",
-					"shipyard",
-					"outfitting",
-				],
-				path,
-				"updateTime",
-			)?,
-		};
-		merge::capture_parent(&mut station, &BTreeMap::new())?;
-		commerce.push(CommerceObservation::Context(MarketContext {
-			key: MarketKey {
-				world: key.world,
-				market_id,
-			},
-			name: station.name.clone(),
-			station_type: station.station_type.clone(),
-			carrier_docking_access: station.carrier_docking_access.clone(),
-			location: None,
-		}));
+	) -> Result<()> {
 		if let Some(list) = raw["market"].get("commodities").filter(|v| !v.is_null()) {
 			let mut commodities = BTreeMap::new();
 			for item in list
@@ -296,6 +260,63 @@ impl Source {
 		} else {
 			ensure!(raw["market"].is_null(), "invalid market snapshot");
 		}
+		Ok(())
+	}
+	fn station(
+		&self,
+		raw: &Value,
+		path: &str,
+		key: SystemKey,
+		parent: Option<(BodyIdentity, &Value, &str)>,
+		commerce: &mut Vec<CommerceObservation>,
+	) -> Result<StationDetail> {
+		let market_id = identity(&raw["id"])?;
+		let mut station = StationDetail {
+			market_id,
+			identity_support: self.fact((), raw, "id", path, "updateTime")?.support,
+			parent_body: parent
+				.map(|(id, body, body_path)| {
+					self.fact(id, body, "stations", body_path, "updateTime")
+				})
+				.transpose()?,
+			name: self.optional(raw, "name", path, "updateTime")?,
+			station_type: self.optional(raw, "type", path, "updateTime")?,
+			carrier_docking_access: self.optional(
+				raw,
+				"carrierDockingAccess",
+				path,
+				"updateTime",
+			)?,
+			services: self.optional(raw, "services", path, "updateTime")?,
+			extensions: self.extensions(
+				raw,
+				&[
+					"id",
+					"name",
+					"type",
+					"carrierDockingAccess",
+					"services",
+					"updateTime",
+					"market",
+					"shipyard",
+					"outfitting",
+				],
+				path,
+				"updateTime",
+			)?,
+		};
+		merge::capture_parent(&mut station, &BTreeMap::new())?;
+		commerce.push(CommerceObservation::Context(MarketContext {
+			key: MarketKey {
+				world: key.world,
+				market_id,
+			},
+			name: station.name.clone(),
+			station_type: station.station_type.clone(),
+			carrier_docking_access: station.carrier_docking_access.clone(),
+			location: None,
+		}));
+		self.station_market(raw, path, key, market_id, commerce)?;
 		for (field, kind) in [
 			("shipyard", AuxiliaryMarketKind::Shipyard),
 			("outfitting", AuxiliaryMarketKind::Outfitting),
@@ -328,6 +349,9 @@ fn members<'a>(raw: &'a Value, field: &str) -> Result<&'a [Value]> {
 
 /// No SQL, downloads, scope widening or raw record replacement. Commerce is
 /// returned to its separate lifecycle, never copied into the detail aggregate.
+///
+/// # Errors
+/// Returns an error if the record cannot be hashed or fails canonical admission.
 pub fn spansh_record(
 	raw: &Value,
 	world: World,
@@ -343,6 +367,9 @@ pub fn spansh_record(
 
 /// Complete strict-parser object witness; do not pass a header digest or a
 /// reserialization. All domain and extracted commerce facts use this same scope.
+///
+/// # Errors
+/// Returns an error if the supplied record digest or canonical record is invalid.
 pub fn spansh_record_with_raw_digest(
 	raw: &Value,
 	world: World,
@@ -357,6 +384,116 @@ pub fn spansh_record_with_raw_digest(
 	record_projection(raw, world, &source)
 }
 
+fn body_parents(source: &Source, body: &Value, path: &str) -> Result<Option<Fact<Vec<ParentRef>>>> {
+	Ok(if body["parents"].is_null() {
+		None
+	} else {
+		let mut parents = Vec::new();
+		for entry in body["parents"]
+			.as_array()
+			.context("parents must be an array")?
+		{
+			let object = entry.as_object().context("parent must be object")?;
+			ensure!(object.len() == 1, "ambiguous parent relationship");
+			for (kind, id) in object {
+				parents.push(ParentRef {
+					source_kind: kind.clone(),
+					game_body_id: identity(id)?,
+				});
+			}
+		}
+		Some(source.fact(parents, body, "parents", path, "updateTime")?)
+	})
+}
+fn body_detail(source: &Source, body: &Value, path: &str) -> Result<BodyDetail> {
+	let body_address = body
+		.get("id64")
+		.filter(|v| !v.is_null())
+		.map(identity)
+		.transpose()?;
+	let (id_field, body_identity) = if body["bodyId"].is_null() {
+		(
+			"id64",
+			BodyIdentity::BodyAddress(body_address.context("body has no identity")?),
+		)
+	} else {
+		(
+			"bodyId",
+			BodyIdentity::GameBodyId(identity(&body["bodyId"])?),
+		)
+	};
+	let parents = body_parents(source, body, path)?;
+	let mut extensions = source.extensions(
+		body,
+		&[
+			"bodyId",
+			"id64",
+			"name",
+			"type",
+			"subType",
+			"mainStar",
+			"spectralClass",
+			"isLandable",
+			"surfaceTemperature",
+			"materials",
+			"parents",
+			"updateTime",
+			"stations",
+		],
+		path,
+		"updateTime",
+	)?;
+	let materials_percent = if body["materials"].is_null() {
+		None
+	} else {
+		let mut values = BTreeMap::new();
+		let mut names = BTreeMap::new();
+		for (name, value) in body["materials"]
+			.as_object()
+			.context("materials must be object")?
+		{
+			let normalized = edda_domain::MaterialKey::new(name)?.as_str().to_owned();
+			ensure!(
+				values
+					.insert(normalized.clone(), serde_json::from_value(value.clone())?)
+					.is_none(),
+				"duplicate normalized material"
+			);
+			names.insert(normalized, name);
+		}
+		extensions
+			.entry("edda.spansh-v1".into())
+			.or_default()
+			.insert(
+				"materialSourceNames".into(),
+				source
+					.fact(
+						serde_json::to_value(names)?,
+						body,
+						"materials",
+						path,
+						"updateTime",
+					)?
+					.into(),
+			);
+		Some(source.fact(values, body, "materials", path, "updateTime")?)
+	};
+	Ok(BodyDetail {
+		identity: body_identity,
+		identity_support: source.fact((), body, id_field, path, "updateTime")?.support,
+		body_address,
+		name: source.optional(body, "name", path, "updateTime")?,
+		body_type: source.optional(body, "type", path, "updateTime")?,
+		sub_type: source.optional(body, "subType", path, "updateTime")?,
+		main_star: source.optional(body, "mainStar", path, "updateTime")?,
+		spectral_class: source.optional(body, "spectralClass", path, "updateTime")?,
+		landable: source.optional(body, "isLandable", path, "updateTime")?,
+		temperature_k: source.optional(body, "surfaceTemperature", path, "updateTime")?,
+		materials_percent,
+		parents,
+		extensions,
+	})
+}
 fn record_projection(raw: &Value, world: World, source: &Source) -> Result<CanonicalInput> {
 	let (directory, directory_evidence) = directory_projection(raw, world, source)?;
 	let key = directory.key;
@@ -391,113 +528,9 @@ fn record_projection(raw: &Value, world: World, source: &Source) -> Result<Canon
 	let mut commerce = Vec::new();
 	for (index, body) in members(raw, "bodies")?.iter().enumerate() {
 		let path = format!("/bodies/{index}");
-		let body_address = body
-			.get("id64")
-			.filter(|v| !v.is_null())
-			.map(identity)
-			.transpose()?;
-		let (id_field, body_identity) = if !body["bodyId"].is_null() {
-			(
-				"bodyId",
-				BodyIdentity::GameBodyId(identity(&body["bodyId"])?),
-			)
-		} else {
-			(
-				"id64",
-				BodyIdentity::BodyAddress(body_address.context("body has no identity")?),
-			)
-		};
-		let parents = if body["parents"].is_null() {
-			None
-		} else {
-			let mut parents = Vec::new();
-			for entry in body["parents"]
-				.as_array()
-				.context("parents must be an array")?
-			{
-				let object = entry.as_object().context("parent must be object")?;
-				ensure!(object.len() == 1, "ambiguous parent relationship");
-				for (kind, id) in object {
-					parents.push(ParentRef {
-						source_kind: kind.clone(),
-						game_body_id: identity(id)?,
-					});
-				}
-			}
-			Some(source.fact(parents, body, "parents", &path, "updateTime")?)
-		};
-		let mut extensions = source.extensions(
-			body,
-			&[
-				"bodyId",
-				"id64",
-				"name",
-				"type",
-				"subType",
-				"mainStar",
-				"spectralClass",
-				"isLandable",
-				"surfaceTemperature",
-				"materials",
-				"parents",
-				"updateTime",
-				"stations",
-			],
-			&path,
-			"updateTime",
-		)?;
-		let materials_percent = if body["materials"].is_null() {
-			None
-		} else {
-			let mut values = BTreeMap::new();
-			let mut names = BTreeMap::new();
-			for (name, value) in body["materials"]
-				.as_object()
-				.context("materials must be object")?
-			{
-				let normalized = edda_domain::MaterialKey::new(name)?.as_str().to_owned();
-				ensure!(
-					values
-						.insert(normalized.clone(), serde_json::from_value(value.clone())?)
-						.is_none(),
-					"duplicate normalized material"
-				);
-				names.insert(normalized, name);
-			}
-			extensions
-				.entry("edda.spansh-v1".into())
-				.or_default()
-				.insert(
-					"materialSourceNames".into(),
-					source
-						.fact(
-							serde_json::to_value(names)?,
-							body,
-							"materials",
-							&path,
-							"updateTime",
-						)?
-						.into(),
-				);
-			Some(source.fact(values, body, "materials", &path, "updateTime")?)
-		};
-		details.bodies.push(BodyDetail {
-			identity: body_identity.clone(),
-			identity_support: source
-				.fact((), body, id_field, &path, "updateTime")?
-				.support,
-			body_address,
-			name: source.optional(body, "name", &path, "updateTime")?,
-			body_type: source.optional(body, "type", &path, "updateTime")?,
-			sub_type: source.optional(body, "subType", &path, "updateTime")?,
-			main_star: source.optional(body, "mainStar", &path, "updateTime")?,
-			spectral_class: source.optional(body, "spectralClass", &path, "updateTime")?,
-			landable: source.optional(body, "isLandable", &path, "updateTime")?,
-			temperature_k: source.optional(body, "surfaceTemperature", &path, "updateTime")?,
-			materials_percent,
-			parents,
-			extensions,
-		});
+		let detail = body_detail(source, body, &path)?;
+		let body_identity = detail.identity.clone();
+		details.bodies.push(detail);
 		for (index, station) in members(body, "stations")?.iter().enumerate() {
 			details.stations.push(source.station(
 				station,
@@ -531,6 +564,9 @@ fn record_projection(raw: &Value, world: World, source: &Source) -> Result<Canon
 }
 
 /// Directory-only projection; unrelated detail/commerce content is not converted.
+///
+/// # Errors
+/// Returns an error if the record cannot be hashed or fails directory admission.
 pub fn spansh_directory(
 	raw: &Value,
 	world: World,
@@ -546,6 +582,9 @@ pub fn spansh_directory(
 
 /// Caller must supply the strict parser's complete original object SHA-256,
 /// never a digest of a header, reserialization or incomplete record.
+///
+/// # Errors
+/// Returns an error if the supplied record digest or directory evidence is invalid.
 pub fn spansh_directory_with_raw_digest(
 	raw: &Value,
 	world: World,

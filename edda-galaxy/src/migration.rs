@@ -27,6 +27,13 @@ const ADDITIVE_TABLES: &[(i32, &str, &str)] = &[
 	),
 ];
 
+/// Versions of the registered legacy migrations that add relations. Catalogs
+/// that enumerate `edda_galaxy` relations must register each version's
+/// relations explicitly.
+pub fn additive_migration_versions() -> impl Iterator<Item = i32> {
+	ADDITIVE_TABLES.iter().map(|&(version, _, _)| version)
+}
+
 /// # Errors
 /// Returns an error if the migration lock, schema verification, or database operation fails.
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {

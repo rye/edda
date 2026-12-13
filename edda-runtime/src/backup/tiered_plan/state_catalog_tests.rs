@@ -11,6 +11,7 @@ fn catalog_preflight_names_and_bounds_are_closed() {
 		.map(|t| t.name)
 		.chain(VIEWS.iter().copied())
 		.chain([SEQUENCE])
+		.chain(ADDITIVE_RELATIONS.iter().map(|&(_, name, _)| name))
 	{
 		assert!(names.insert(name));
 		assert!(name.len() < 128);
@@ -19,9 +20,34 @@ fn catalog_preflight_names_and_bounds_are_closed() {
 				.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
 		);
 	}
-	assert_eq!(names.len(), 32);
+	assert_eq!(names.len(), 40);
 	assert_eq!(FUNCTIONS.len(), 4);
 	assert_eq!(TABLES.iter().map(|t| t.columns.len()).sum::<usize>(), 171);
+}
+#[test]
+fn additive_relations_track_registered_legacy_migrations() {
+	let registered: std::collections::BTreeSet<i32> =
+		edda_galaxy::additive_migration_versions().collect();
+	let listed: std::collections::BTreeSet<i32> = ADDITIVE_RELATIONS
+		.iter()
+		.map(|&(version, _, _)| version)
+		.collect();
+	for version in &registered {
+		assert!(
+			listed.contains(version),
+			"legacy galaxy migration {version} adds relations; register each one in ADDITIVE_RELATIONS by name and kind"
+		);
+	}
+	for version in &listed {
+		assert!(
+			registered.contains(version),
+			"ADDITIVE_RELATIONS lists migration {version}, which edda_galaxy does not register"
+		);
+	}
+	for &(_, name, kind) in ADDITIVE_RELATIONS {
+		assert!(name.starts_with("edda_galaxy."));
+		assert!(matches!(kind, "r" | "S"));
+	}
 }
 async fn begin(db: &mut PgConnection) -> anyhow::Result<Transaction<'_, Postgres>> {
 	let mut tx = db.begin().await?;
@@ -81,6 +107,10 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 	assert!(check(&mut db, true).await?);
 	for (change, undo) in [
 		(
+			"ALTER TABLE edda_galaxy.write_timing SET UNLOGGED",
+			"ALTER TABLE edda_galaxy.write_timing SET LOGGED",
+		),
+		(
 			"CREATE VIEW edda_galaxy.unregistered AS SELECT 1 AS v",
 			"DROP VIEW edda_galaxy.unregistered",
 		),
@@ -129,6 +159,44 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 		tx.rollback().await?;
 		assert!(check(&mut db, true).await?);
 	}
+	// Additive relations are required exactly when their migration is recorded,
+	// and surplus relations are reported as unregistered rather than miscounted.
+	for (change, reason) in [
+		(
+			"CREATE TABLE edda_galaxy.unregistered_table(extractor text PRIMARY KEY)",
+			"unregistered catalog relation",
+		),
+		(
+			"CREATE VIEW edda_galaxy.unregistered AS SELECT 1 AS v",
+			"unregistered catalog relation",
+		),
+		(
+			"DELETE FROM edda_galaxy.migration WHERE version=48",
+			"unregistered catalog relation",
+		),
+		(
+			"DROP TABLE edda_galaxy.coverage_import_categories",
+			"registered catalog relation missing",
+		),
+		(
+			"ALTER TABLE edda_galaxy.coverage_snapshot ALTER COLUMN id DROP DEFAULT;DROP SEQUENCE edda_galaxy.coverage_snapshot_id_seq",
+			"registered catalog relation missing",
+		),
+		(
+			"DROP TABLE edda_galaxy.archive_receipt;CREATE VIEW edda_galaxy.archive_receipt AS SELECT 1 AS v",
+			"catalog additive relation mismatch",
+		),
+		(
+			"ALTER TABLE edda_galaxy.shard_import SET UNLOGGED",
+			"catalog additive relation mismatch",
+		),
+	] {
+		let mut tx = db.begin().await?;
+		sqlx::raw_sql(change).execute(&mut *tx).await?;
+		assert_eq!(inspect(&mut tx).await, Err(reason), "{change}");
+		tx.rollback().await?;
+	}
+	assert!(check(&mut db, true).await?);
 	// Effective per-column SELECT is sufficient; a table-level grant is unnecessary.
 	sqlx::query("CREATE ROLE fixture_catalog_reader NOLOGIN")
 		.execute(&mut db)

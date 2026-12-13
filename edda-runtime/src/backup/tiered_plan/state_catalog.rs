@@ -7,6 +7,21 @@ const VIEWS: &[&str] = &[
 	"edda_market.current",
 	"edda_market.retained_history",
 ];
+// Relations added by registered legacy galaxy migrations, required by name,
+// kind and persistence once their version is recorded. Legacy migration shape
+// checks cover their columns. Component dumps keep their data and the coverage
+// sequence value; the descriptive row proof omits their contents. A unit test
+// fails when edda_galaxy registers an additive migration missing from this list.
+const ADDITIVE_RELATIONS: &[(i32, &str, &str)] = &[
+	(44, "edda_galaxy.import_progress", "r"),
+	(44, "edda_galaxy.coverage_snapshot", "r"),
+	(44, "edda_galaxy.coverage_snapshot_id_seq", "S"),
+	(44, "edda_galaxy.coverage_import_categories", "r"),
+	(45, "edda_galaxy.write_timing", "r"),
+	(47, "edda_galaxy.shard_import", "r"),
+	(48, "edda_galaxy.archive_receipt", "r"),
+	(51, "edda_galaxy.backfill_cursor", "r"),
+];
 const FUNCTIONS: &[&str] = &[
 	"pg_catalog.timestamptz_send(pg_catalog.timestamptz)",
 	"public.cube_dim(public.cube)",
@@ -27,10 +42,27 @@ async fn inspect(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 	if schemas.len() != 5 || schemas.iter().any(|v| !*v) {
 		return Err("catalog schema usage refused");
 	}
-	let rows=sqlx::query("SELECT n.nspname::pg_catalog.text||'.'||c.relname::pg_catalog.text AS name,c.relkind::pg_catalog.text AS kind,c.relpersistence::pg_catalog.text AS persistence,c.relrowsecurity AS rls,c.relforcerowsecurity AS force,c.relispartition AS partition,EXISTS(SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) AS inheritance FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind NOT IN ('i','t') ORDER BY n.nspname,c.relname LIMIT $1").bind(i64::try_from(TABLES.len()+VIEWS.len()+2).map_err(|_| "catalog relation read refused")?).fetch_all(&mut **tx).await.map_err(|_|"catalog relation read refused")?;
-	if rows.len() != TABLES.len() + VIEWS.len() + 1 {
-		return Err("catalog relation set mismatch");
-	}
+	let versions: Vec<i32> =
+		sqlx::query_scalar("SELECT version FROM edda_galaxy.migration WHERE version = ANY($1)")
+			.bind(
+				ADDITIVE_RELATIONS
+					.iter()
+					.map(|&(version, _, _)| version)
+					.collect::<Vec<_>>(),
+			)
+			.fetch_all(&mut **tx)
+			.await
+			.map_err(|_| "catalog migration read refused")?;
+	let additive: Vec<_> = ADDITIVE_RELATIONS
+		.iter()
+		.filter(|(version, _, _)| versions.contains(version))
+		.collect();
+	let expected_count = TABLES.len() + VIEWS.len() + additive.len() + 1;
+	let rows=sqlx::query("SELECT n.nspname::pg_catalog.text||'.'||c.relname::pg_catalog.text AS name,c.relkind::pg_catalog.text AS kind,c.relpersistence::pg_catalog.text AS persistence,c.relrowsecurity AS rls,c.relforcerowsecurity AS force,c.relispartition AS partition,EXISTS(SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) AS inheritance FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind NOT IN ('i','t') ORDER BY n.nspname,c.relname LIMIT $1").bind(i64::try_from(expected_count + 1).map_err(|_| "catalog relation read refused")?).fetch_all(&mut **tx).await.map_err(|_|"catalog relation read refused")?;
+	// The read is bounded one row past the expected set. Names are distinct, so
+	// a surplus row always includes an unregistered relation; checking names
+	// first reports it as such instead of as a count mismatch.
+	let found = rows.len();
 	let mut seen = std::collections::BTreeSet::new();
 	for row in rows {
 		let name: String = row
@@ -75,9 +107,18 @@ async fn inspect(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 			if kind != "S" || persistence != "p" {
 				return Err("catalog sequence relation mismatch");
 			}
+		} else if let Some((_, _, expected_kind)) =
+			additive.iter().find(|(_, relation, _)| *relation == name)
+		{
+			if kind != *expected_kind || persistence != "p" {
+				return Err("catalog additive relation mismatch");
+			}
 		} else {
 			return Err("unregistered catalog relation");
 		}
+	}
+	if found != expected_count {
+		return Err("registered catalog relation missing");
 	}
 	for table in TABLES {
 		columns(tx, table).await?;

@@ -83,6 +83,7 @@ impl Fixture {
 						scope: &scope,
 						stop: &stop,
 						artifact: "fixture",
+						coverage_artifact: None,
 						checkpoint: &root.join("progress.json"),
 						limit: &StorageLimit::default(),
 						guard: &ResourceGuard {
@@ -190,7 +191,7 @@ fn galaxy_wide_parser_admits_distant_systems_and_defers_unlocated_ones() -> Resu
 	let source = dir.path().join("source.json");
 	fs::write(
 		&source,
-		br#"[{"id64":1,"name":"Unlocated"},{"id64":2,"name":"Distant","coords":{"x":50000,"y":0,"z":0}}]"#,
+		br#"[{"id64":1,"name":"Unlocated","stations":[{"updateTime":"2026-12-12 21:59:00"}]},{"id64":2,"name":"Distant","coords":{"x":50000,"y":0,"z":0},"date":"2026-12-11T20:00:00Z"}]"#,
 	)?;
 	let source = VerifiedArtifact::fixture(&source)?;
 	let stop = AtomicBool::new(false);
@@ -209,6 +210,7 @@ fn galaxy_wide_parser_admits_distant_systems_and_defers_unlocated_ones() -> Resu
 		scope: &Scope::All { all: true },
 		stop: &stop,
 		artifact: "fixture",
+		coverage_artifact: None,
 		checkpoint: &dir.path().join("progress.json"),
 		guard: &guard,
 		limit: &StorageLimit::default(),
@@ -217,6 +219,14 @@ fn galaxy_wide_parser_admits_distant_systems_and_defers_unlocated_ones() -> Resu
 	let batch = recv.try_recv()?;
 	assert_eq!(batch.values.len(), 1);
 	assert_eq!(batch.values[0]["id64"], 2);
+	let receipt = dir.path().join("receipt.json");
+	crate::storage::atomic(&receipt, &batch.progress)?;
+	let saved: Progress = crate::storage::load(&receipt)?;
+	assert_eq!(
+		saved.observed_data_cutoff,
+		Some("2026-12-12T21:59:00Z".parse()?)
+	);
+	assert_eq!(saved.observation_scan_start, Some(1));
 	assert_eq!(
 		(
 			batch.progress.selected,

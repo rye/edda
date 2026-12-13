@@ -101,11 +101,11 @@ before resuming.
    one using the CLI's metadata-only `inspect` command. The runner uses this
    manifest only as a budget anchor.
 3. Deploy with `ops/galaxy-import/deploy.sh` using the maintenance environment.
-   For a fresh root, deploy a build with the month bootstrap support from
-   #134. Set `MAINTAIN_BOOTSTRAP=month` once you accept the historical gap
-   before the month snapshot, then start the runner. This bootstrap provides
-   partial published coverage. Keep the root and its coverage history across
-   upgrades. Leave the bootstrap variable unset for a build without the flag.
+   For a fresh root, set `MAINTAIN_BOOTSTRAP=month` to seed coverage from the
+   1-month dump and accept the historical gap before it. The flag applies only
+   while the root has no coverage chain, so it can stay set across restarts.
+   Keep the root and its coverage history across upgrades. A build without
+   `maintain --bootstrap` refuses to start while the variable is set.
 4. Run `"$RUN_ROOT/bin/run-maintain.sh"` as the host account. For an SSH
    launch, use the same workstation settings as the full importer, with
    the maintenance `RUN_ROOT` and `EDDA_IMPORT_REMOTE_ENV` set to the absolute
@@ -120,6 +120,9 @@ watchdog to terminate the maintenance process if the database volume falls below
 the reserve. The watchdog logs to `watchdog.log`. The loop checks for month,
 week, and daily updates every six hours by default. Read
 `RUN_ROOT/root/maintenance.json` for the latest cycle result and timestamp.
+After the bootstrap import completes,
+`"$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" status --spansh-coverage`
+reports the month window and the accepted gap.
 Check `run.log` for previous cycles and startup steps, and `launch.log` for
 errors launching the runner. An SSH launch waits up to 30 seconds for the
 maintenance process to appear. If startup takes longer, check the logs and PID
@@ -137,11 +140,12 @@ each wait in `run.log`. A run that lasts at least ten minutes resets the delay.
 An SSH launch may time out while the runner is waiting.
 
 Use `"$RUN_ROOT/bin/stop-maintain.sh"` before upgrading, then run `deploy.sh`
-with the maintenance environment and restart using the same root. The full
-import can have its own deployment and state on the same host. Schedule the
-two writers separately when they target the same database. Their root-local
-locks allow both processes to run concurrently and their shared disk reserve
-does not coordinate writes or allocate capacity between them.
+with the maintenance environment and restart using the same root. A full
+import can run at the same time from its own root, with its own deployment and
+state, against the same database. Root-local locks keep the two runners apart,
+and the database advisory lock serializes chunk writes. Newer observations win
+regardless of which writer applies them first. The shared disk reserve does
+not allocate capacity between the two roots, so leave room for both.
 
 ### macOS boot service
 

@@ -401,6 +401,13 @@ class Bootstrap:
 		self.sql_report()
 		self.api_smoke()
 
+	def spansh_coverage(self):
+		result = subprocess.run(self.base + ['status', '--spansh-coverage'],
+			capture_output=True, text=True, timeout=15)
+		if result.returncode != 0:
+			raise RuntimeError('could not read local Spansh coverage')
+		return json.loads(result.stdout)
+
 	def retire_artifacts(self, apply=False, limit=2):
 		"""Retire bounded obsolete rolling downloads, preserving manifests/receipts.
 
@@ -413,7 +420,8 @@ class Bootstrap:
 			for name in ('reconcile.lock', 'download.lock', 'import.lock'):
 				lock = stack.enter_context((self.root / name).open('a+'))
 				fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-			coverage = dt.datetime.fromisoformat(read(self.root / 'coverage.json').replace('Z', '+00:00'))
+			covered_until = self.spansh_coverage()['chain'].get('covered_until')
+			coverage = dt.datetime.fromisoformat(covered_until.replace('Z', '+00:00')) if covered_until else None
 			for manifest_path in sorted((self.root / 'artifacts').glob('*.manifest.json')):
 				manifest = read(manifest_path)
 				if manifest['kind'] not in ('day', 'week', 'month'):
@@ -425,7 +433,7 @@ class Bootstrap:
 				end = dt.datetime.fromisoformat(manifest['coverage_end'].replace('Z', '+00:00'))
 				if not artifact.exists() or artifact.is_symlink() or not receipt.exists():
 					continue
-				if end.timestamp() >= cutoff or coverage <= end or artifact.stat().st_mtime >= cutoff:
+				if end.timestamp() >= cutoff or coverage is None or coverage <= end or artifact.stat().st_mtime >= cutoff:
 					continue
 				if not checkpoints or not all(read(p).get('complete') and p.stat().st_mtime < cutoff for p in checkpoints):
 					continue

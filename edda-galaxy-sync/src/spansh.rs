@@ -2,8 +2,11 @@ use crate::{
 	CountedInput, InterruptibleInput, Progress, ResourceGuard, budget, check_import_interrupt,
 	checkpoint::Cadence,
 	chunks::{Batch, Chunks},
-	db_retry, decode, is_clean_import_stop, parser, reporting,
+	db_retry, decode,
+	download::Artifact,
+	is_clean_import_stop, parser, reporting,
 	scope::Scope,
+	spansh_chain,
 	storage::atomic,
 	timed_checkpoint,
 };
@@ -243,6 +246,7 @@ pub struct Import<'a> {
 	pub scope: &'a Scope,
 	pub stop: &'a AtomicBool,
 	pub artifact: &'a str,
+	pub coverage_artifact: Option<(&'a Artifact, bool)>,
 	pub checkpoint: &'a Path,
 	pub guard: &'a ResourceGuard,
 	pub limit: &'a crate::storage_limit::StorageLimit,
@@ -285,7 +289,13 @@ impl Import<'_> {
 				.map_err(|_| anyhow::anyhow!("Spansh parser panicked"));
 			let result = written.and_then(|()| parsed?).and_then(|bytes| {
 				check_import_interrupt(self.stop)?;
-				checkpoint.progress.complete = true;
+				let mut complete = checkpoint.progress.clone();
+				complete.complete = true;
+				if let Some((artifact, bootstrap_month)) = self.coverage_artifact {
+					// The writer committed every chunk and the parser reached EOF.
+					spansh_chain::record(&self.guard.root, artifact, &complete, bootstrap_month)?;
+				}
+				checkpoint.progress = complete;
 				checkpoint.input_bytes = Some(bytes);
 				Ok(())
 			});

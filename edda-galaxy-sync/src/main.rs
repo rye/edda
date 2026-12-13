@@ -11,6 +11,7 @@ mod parser_tests;
 mod reporting;
 mod scope;
 mod spansh;
+mod spansh_chain;
 mod spool;
 mod status;
 mod storage;
@@ -175,6 +176,11 @@ enum Command {
 		max_record_bytes: usize,
 		#[arg(long)]
 		allow_full: bool,
+		/// Start an empty chain from the 1month dump and accept the earlier gap.
+		#[arg(long, value_enum, conflicts_with = "allow_full")]
+		bootstrap: Option<Bootstrap>,
+		#[arg(long, hide = true)]
+		allow_loopback_http: bool,
 		/// Run one reconciliation cycle and fail explicitly on a cycle error.
 		#[arg(long)]
 		once: bool,
@@ -205,7 +211,11 @@ enum Command {
 		#[arg(long)]
 		output: PathBuf,
 	},
-	Status,
+	Status {
+		/// Print only the Spansh chain for the configured scope.
+		#[arg(long)]
+		spansh_coverage: bool,
+	},
 	Preflight {
 		#[arg(long)]
 		required_bytes: u64,
@@ -240,7 +250,7 @@ enum Command {
 		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
 	},
-	/// Select full baseline or smallest rolling dump covering the last completed import.
+	/// Select the smallest newer rolling dump that extends continuous coverage.
 	Reconcile {
 		#[arg(long)]
 		manifests: PathBuf,
@@ -287,6 +297,18 @@ enum Command {
 		apply: bool,
 	},
 }
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Bootstrap {
+	Month,
+}
+
+#[derive(Clone, Copy)]
+struct MaintenancePolicy {
+	allow_full: bool,
+	bootstrap_month: bool,
+	loopback: bool,
+}
+
 #[derive(Clone, Serialize, Deserialize, Default)]
 struct Progress {
 	#[serde(default)]
@@ -299,6 +321,10 @@ struct Progress {
 	outside: u64,
 	#[serde(default)]
 	skipped_future_patches: u64,
+	#[serde(default)]
+	observed_data_cutoff: Option<chrono::DateTime<chrono::Utc>>,
+	#[serde(default)]
+	observation_scan_start: Option<u64>,
 	ordinal: u64,
 	complete: bool,
 }
@@ -529,10 +555,11 @@ async fn import(
 	a: &Artifact,
 	bound: usize,
 	guard: &ResourceGuard,
+	bootstrap_month: bool,
 ) -> Result<()> {
 	let limit = StorageLimit::load(root)?;
 	guard.check(&limit)?;
-	a.validate(false)?;
+	a.validate(true)?;
 	ensure!(
 		matches!(
 			a.kind.as_str(),
@@ -556,15 +583,21 @@ async fn import(
 				..Progress::default()
 			};
 		} else {
-			update_coverage(root, a)?;
+			if a.kind != "archive" {
+				spansh_chain::record(root, a, &progress, bootstrap_month)?;
+			}
 			return Ok(());
 		}
 	}
-	budget::ensure_baseline(root, a)?;
+	budget::ensure_import(root, a)?;
 	let mut connection = db(url).await?;
 	let mut budget = budget::Monitor::load(root)?;
 	budget.check(&mut connection).await?;
+	if a.kind != "archive" {
+		spansh_chain::record(root, a, &progress, bootstrap_month)?;
+	}
 	let handle = tokio::runtime::Handle::current();
+	let coverage_source = a.clone();
 	let identity = a.id();
 	let kind = a.kind.clone();
 	let encoding = a.encoding.clone();
@@ -607,6 +640,7 @@ async fn import(
 				scope: &scope,
 				stop: &stop,
 				artifact: &identity,
+				coverage_artifact: Some((&coverage_source, bootstrap_month)),
 				checkpoint: &progress_path,
 				guard: &guard,
 				limit: &limit,
@@ -708,7 +742,6 @@ async fn import(
 	};
 	publisher.finish().await;
 	result??;
-	update_coverage(root, a)?;
 	Ok(())
 }
 fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {
@@ -718,36 +751,6 @@ fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {
 	result
 }
 
-fn update_coverage(root: &Path, a: &Artifact) -> Result<()> {
-	if a.kind != "archive" {
-		let p = root.join("coverage.json");
-		let old = if p.exists() {
-			Some(load::<chrono::DateTime<chrono::Utc>>(&p)?)
-		} else {
-			None
-		};
-		if old.is_none_or(|t| t < a.coverage_end) {
-			atomic(&p, &a.coverage_end)?;
-		}
-	}
-	Ok(())
-}
-fn select(list: &[Artifact], covered: Option<chrono::DateTime<chrono::Utc>>) -> Result<&Artifact> {
-	let selected = if let Some(t) = covered {
-		list.iter()
-			.filter(|a| {
-				matches!(a.kind.as_str(), "day" | "week" | "month" | "full")
-					&& (a.kind == "full" || a.coverage_start <= t)
-					&& a.coverage_end > t
-			})
-			.min_by_key(|a| a.bytes)
-	} else {
-		list.iter()
-			.filter(|a| a.kind == "full")
-			.max_by_key(|a| a.coverage_end)
-	};
-	selected.context("no artifact covers the gap; provide a newer full baseline")
-}
 #[tokio::main]
 async fn main() -> Result<()> {
 	let c = Cli::parse();
@@ -918,6 +921,8 @@ async fn main() -> Result<()> {
 			reserve_bytes,
 			max_record_bytes,
 			allow_full,
+			bootstrap,
+			allow_loopback_http,
 			once,
 		} => {
 			ensure!(
@@ -932,7 +937,11 @@ async fn main() -> Result<()> {
 					[&full_url, &day_url, &week_url, &month_url],
 					reserve_bytes,
 					max_record_bytes,
-					allow_full,
+					MaintenancePolicy {
+						allow_full,
+						bootstrap_month: matches!(bootstrap, Some(Bootstrap::Month)),
+						loopback: allow_loopback_http,
+					},
 					&guard,
 				)
 				.await;
@@ -1048,8 +1057,25 @@ async fn main() -> Result<()> {
 			println!("{}", download::adopt(&c.root, &a, &input)?.display());
 		}
 		Command::Migrate => edda_galaxy::migrate(&mut db(&c.database_url).await?).await?,
-		Command::Status => {
+		Command::Status {
+			spansh_coverage: true,
+		} => {
+			let scope = scope::Scope::load(&c.root)?;
+			println!(
+				"{}",
+				spansh_chain::State::load(&c.root, &scope.id())?.status()
+			);
+		}
+		Command::Status {
+			spansh_coverage: false,
+		} => {
 			status::print_local(&c.root)?;
+			if spansh_chain::State::exists(&c.root)?
+				&& let Some(scope) = scope::Scope::load_optional(&c.root)?
+			{
+				let coverage = spansh_chain::State::load(&c.root, &scope.id())?.status();
+				println!("{}", json!({"spansh_coverage":coverage}));
+			}
 			if c.database_url.is_some() {
 				println!(
 					"{}",
@@ -1143,6 +1169,7 @@ async fn main() -> Result<()> {
 				&load(&manifest)?,
 				max_record_bytes,
 				&guard,
+				false,
 			)
 			.await?
 		}
@@ -1164,18 +1191,14 @@ async fn main() -> Result<()> {
 				)?;
 				list.push(a);
 			}
-			let covered = if c.root.join("coverage.json").exists() {
-				Some(load(&c.root.join("coverage.json"))?)
+			let scope = scope::Scope::load(&c.root)?;
+			let state = spansh_chain::State::load(&c.root, &scope.id())?;
+			if let Some(a) = spansh_chain::select(&list, &state.generations, false, false)? {
+				download::fetch(&c.root, a, reserve_bytes, false).await?;
+				import(&c.root, &c.database_url, a, max_record_bytes, &guard, false).await?;
 			} else {
-				None
-			};
-			if covered.is_some_and(|t| list.iter().all(|a| a.coverage_end <= t)) {
 				println!("no newer snapshot");
-				return Ok(());
 			}
-			let a = select(&list, covered)?;
-			download::fetch(&c.root, a, reserve_bytes, false).await?;
-			import(&c.root, &c.database_url, a, max_record_bytes, &guard).await?;
 		}
 		Command::CatchUp {
 			manifests,
@@ -1222,7 +1245,7 @@ async fn main() -> Result<()> {
 			atomic(&ledger, &plan)?;
 			for a in &list {
 				download::fetch(&c.root, a, reserve_bytes, false).await?;
-				import(&c.root, &c.database_url, a, max_record_bytes, &guard).await?;
+				import(&c.root, &c.database_url, a, max_record_bytes, &guard, false).await?;
 			}
 			let available_until = list.iter().map(|a| a.coverage_end).max();
 			let listener: Value = load(&c.root.join("listener.json"))?;
@@ -1435,38 +1458,6 @@ mod tests {
 		Ok(())
 	}
 
-	fn a(kind: &str, start: &str, end: &str, bytes: u64) -> Artifact {
-		Artifact {
-			url: "https://example.test/dump".into(),
-			bytes,
-			sha256: None,
-			etag: "\"v1\"".into(),
-			encoding: "gzip".into(),
-			kind: kind.into(),
-			coverage_start: start.parse().unwrap(),
-			coverage_end: end.parse().unwrap(),
-		}
-	}
-	#[test]
-	fn reconciliation_covers_gap() -> Result<()> {
-		let list = vec![
-			a("full", "2020-01-01T00:00:00Z", "2026-10-31T00:00:00Z", 100),
-			a("day", "2026-10-30T00:00:00Z", "2026-10-31T00:00:00Z", 1),
-			a("week", "2026-10-24T00:00:00Z", "2026-10-31T00:00:00Z", 7),
-			a("month", "2026-10-01T00:00:00Z", "2026-10-31T00:00:00Z", 30),
-		];
-		assert_eq!(select(&list, None)?.kind, "full");
-		for (t, k) in [
-			("2026-10-30T12:00:00Z", "day"),
-			("2026-10-25T00:00:00Z", "week"),
-			("2026-10-10T00:00:00Z", "month"),
-			("2026-09-01T00:00:00Z", "full"),
-		] {
-			assert_eq!(select(&list, Some(t.parse()?))?.kind, k);
-		}
-		assert!(select(&list[1..], Some("2026-09-01T00:00:00Z".parse()?)).is_err());
-		Ok(())
-	}
 	#[test]
 	fn rejected_wire_is_durable_and_bounded() -> Result<()> {
 		let d = tempfile::tempdir()?;
@@ -1484,22 +1475,31 @@ async fn maintenance_cycle(
 	urls: [&str; 4],
 	reserve: u64,
 	bound: usize,
-	allow_full: bool,
+	policy: MaintenancePolicy,
 	guard: &ResourceGuard,
 ) -> Result<Value> {
 	let _guard = lock(root, "reconcile.lock")?;
+	let scope = scope::Scope::load(root)?;
+	let scope_hash = scope.id();
+	let state = spansh_chain::State::load(root, &scope_hash)?;
 	let mut list = Vec::new();
 	for (url, kind) in urls.into_iter().zip(["full", "day", "week", "month"]) {
-		let a = download::discover(Artifact {
-			url: url.into(),
-			kind: kind.into(),
-			encoding: "gzip".into(),
-			bytes: 1,
-			etag: "\"probe\"".into(),
-			sha256: None,
-			coverage_start: chrono::DateTime::UNIX_EPOCH,
-			coverage_end: chrono::Utc::now(),
-		})
+		if kind == "full" && !policy.allow_full {
+			continue;
+		}
+		let a = download::discover_with_loopback(
+			Artifact {
+				url: url.into(),
+				kind: kind.into(),
+				encoding: "gzip".into(),
+				bytes: 1,
+				etag: r#""probe""#.into(),
+				sha256: None,
+				coverage_start: chrono::DateTime::UNIX_EPOCH,
+				coverage_end: chrono::Utc::now(),
+			},
+			policy.loopback,
+		)
 		.await?;
 		atomic(
 			&root
@@ -1509,27 +1509,23 @@ async fn maintenance_cycle(
 		)?;
 		list.push(a);
 	}
-	let covered = if root.join("coverage.json").exists() {
-		Some(load::<chrono::DateTime<chrono::Utc>>(
-			&root.join("coverage.json"),
-		)?)
-	} else {
-		None
-	};
-	if covered.is_some_and(|t| list.iter().all(|a| a.coverage_end <= t)) {
+	let Some(a) = spansh_chain::select(
+		&list,
+		&state.generations,
+		policy.allow_full,
+		policy.bootstrap_month,
+	)?
+	else {
 		return Ok(
-			json!({"at":chrono::Utc::now(),"result":"no newer snapshot","coverage_end":covered}),
+			json!({"at":chrono::Utc::now(),"result":"no newer snapshot","spansh_coverage":state.status()}),
 		);
-	}
-	let a = select(&list, covered.map(|t| t - chrono::Duration::hours(6)))?;
-	ensure!(
-		a.kind != "full" || allow_full,
-		"full baseline required to cover gap; measure storage and pass --allow-full explicitly"
-	);
-	download::fetch(root, a, reserve, false).await?;
-	import(root, url, a, bound, guard).await?;
+	};
+	download::fetch(root, a, reserve, policy.loopback).await?;
+	import(root, url, a, bound, guard, policy.bootstrap_month).await?;
 	Ok(
-		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,"coverage_end":a.coverage_end,"overlap_seconds":21600,"coverage":"partial published observations only; Last-Modified is a snapshot freshness proxy, not guaranteed source completeness"}),
+		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,
+		"data_cutoff":spansh_chain::cutoff(a.coverage_end),
+		"spansh_coverage":spansh_chain::State::load(root, &scope_hash)?.status()}),
 	)
 }
 
@@ -1878,7 +1874,7 @@ mod postgres_tests {
 			reserve: 0,
 			reporting: reporting::Config::default(),
 		};
-		import(root, &url, &a, 16777216, &guard).await?;
+		import(root, &url, &a, 16777216, &guard, false).await?;
 		let checkpoint = root.join("imports").join(format!(
 			"{}-{}.json",
 			a.id(),
@@ -1909,7 +1905,7 @@ mod postgres_tests {
 		assert!(chunks < 100);
 		// Simulate lost local checkpoint after database commits: all batches replay.
 		fs::remove_file(&checkpoint)?;
-		import(root, &url, &a, 16777216, &guard).await?;
+		import(root, &url, &a, 16777216, &guard, false).await?;
 		let after: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_chunk")
 			.fetch_one(&mut conn)
 			.await?;
@@ -2072,7 +2068,7 @@ mod postgres_tests {
 		sqlx::query("ALTER SEQUENCE public.eddn_retry RESTART")
 			.execute(&mut conn)
 			.await?;
-		import(root, &url, &archive, 16777216, &guard).await?;
+		import(root, &url, &archive, 16777216, &guard, false).await?;
 		let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM public.eddn_retry")
 			.fetch_one(&mut conn)
 			.await?;

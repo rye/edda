@@ -89,7 +89,7 @@ class BootstrapTests(unittest.TestCase):
 			b.source = b.root / 'original.part'
 			b.source.write_bytes(b'full')
 			now = module.dt.datetime.now(module.UTC)
-			module.atomic(b.root / 'coverage.json', now.isoformat())
+			b.spansh_coverage = lambda: {'chain': {'covered_until': now.isoformat()}}
 			old = (now - module.dt.timedelta(days=32)).isoformat()
 			for identity, kind, complete in (('old-rolling', 'day', True), ('full', 'full', True), ('unfinished', 'week', False), ('latest', 'month', True)):
 				module.atomic(b.root / 'artifacts' / (identity + '.manifest.json'), {'kind': kind, 'bytes': 1, 'coverage_end': now.isoformat() if identity == 'latest' else old})
@@ -102,6 +102,9 @@ class BootstrapTests(unittest.TestCase):
 					module.os.utime(path, (now.timestamp() - 32 * 86400,) * 2)
 			b.retire_artifacts()
 			self.assertTrue((b.root / 'artifacts/old-rolling.artifact').exists())
+			with patch.object(b, 'spansh_coverage', return_value={'chain': {'legacy_watermark': now.isoformat()}}):
+				b.retire_artifacts(apply=True)
+				self.assertTrue((b.root / 'artifacts/old-rolling.artifact').exists())
 			b.retire_artifacts(apply=True)
 			self.assertFalse((b.root / 'artifacts/old-rolling.artifact').exists())
 			for identity in ('full', 'unfinished', 'latest'):

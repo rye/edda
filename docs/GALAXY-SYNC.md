@@ -179,12 +179,10 @@ wire bytes; use selected finalized archives/reconciliation to reduce that gap.
 ```
 
 `inspect` performs HEAD only. It pins HTTPS URL, exact byte length, strong ETag,
-encoding (`gzip`, `bzip2`, `raw`), family and coverage. For Spansh it refreshes
-snapshot end from Last-Modified and derives rolling day/week/30-day windows.
-Those windows are selection/freshness proxies, **not guarantees** that all
-observations occurred within them or that uploads were complete. A full baseline
-start timestamp is an operator coverage label, not a claim about earliest data.
-Archive dates/families are explicit. Redirects, weak/missing validators and HTTP
+encoding (`gzip`, `bzip2`, `raw`), family and coverage. Spansh manifest bounds
+retain their historical Last-Modified representation so artifact IDs and import
+checkpoints remain stable. Maintenance derives its data windows separately.
+Archive dates and families are explicit. Redirects, weak/missing validators and HTTP
 transport are refused in production. A trusted upstream SHA256 can additionally
 be set in the manifest; ETag is never represented as a cryptographic checksum.
 Downloads sync each 64 MiB of progress and again at completion if needed.
@@ -331,7 +329,7 @@ bytes only; with `index_systems` enabled, `index.sqlite` also grows by about
 
 ## PostgreSQL import progress and coverage
 
-Apply legacy migration `0044_galaxy_import_progress.sql` with the updated
+Apply the legacy import progress migration with the updated
 `edda-galaxy-sync migrate` command before starting the import. Use the initialized
 sync root and the target writer connection. Import, reconcile, maintain, catch-up,
 and coverage-snapshot do not apply migrations at startup. The migration is
@@ -428,12 +426,34 @@ Use the updated migration-aware binary for subsequent legacy migrations.
 
 ## Periodic Spansh maintenance
 
-`reconcile --manifests /private/snapshot-list.json` refreshes each manifest URL
-with HEAD and selects the smallest newer snapshot covering completed coverage;
-it falls back to a full baseline when necessary. Without coverage it requires a
-full baseline. `maintain` is a foreground supervisor using the four explicit
-source URLs; it refreshes discovery every cycle, applies a fixed six-hour overlap,
-and repeats **Spansh only**, never archives:
+`reconcile --manifests /private/snapshot-list.json` and `maintain` refresh
+publication metadata with HEAD. They choose the first newer generation that
+bridges the imported chain in this order: 1day, 7days, 1month. A completed
+generation's ETag is skipped for the same URL, tier and scope. A broken chain
+requires an explicit full import or `maintain --allow-full`.
+
+The nominal cutoff is the most recent 22:00 UTC at publication. Rolling
+windows extend 1, 7 or 30 days back from it. The 30-day duration is provisional.
+Abutting windows and gaps of up to 15 minutes count as continuous. Import
+receipts separately record the newest parsed record time, including records
+outside the configured scope. Resuming a checkpoint created before receipt observation tracking can
+produce an observation maximum for the newly decoded suffix only.
+
+The chain is written atomically to `spansh-coverage.json` in the sync root.
+Use `status --spansh-coverage` to report the interval, gaps, and baseline
+status. An older `coverage.json` watermark is retained as an unanchored label.
+Run `maintain --bootstrap month` in a separate, initialized maintenance root
+with its own configured scope to seed the chain explicitly. The recorded
+accepted gap begins at the tracking epoch (1970-01-01 UTC) and ends at the
+start of the month window. `--bootstrap` applies only while the chain is empty,
+so it can stay set on later runs; `ops/galaxy-import/run-maintain.sh` passes it
+from `MAINTAIN_BOOTSTRAP`.
+Run the full importer from its own root. The per-root import locks allow
+both processes to proceed while the database advisory lock serializes chunk
+writes. Each root has its own filesystem budget accounting, so account for
+the other root's disk footprint when setting shared capacity limits.
+
+`maintain` is a foreground supervisor for Spansh:
 
 ```sh
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" \

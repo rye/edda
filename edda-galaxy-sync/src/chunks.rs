@@ -49,6 +49,11 @@ impl Chunks {
 		if !self.pending.is_empty() && self.bytes + bytes > MAX {
 			self.flush(emit)?;
 		}
+		self.progress.observation_scan_start.get_or_insert(n);
+		self.progress.observed_data_cutoff = self
+			.progress
+			.observed_data_cutoff
+			.max(crate::spansh_chain::newest_observation(&value));
 		match decision {
 			Decision::Selected => {
 				self.pending.push(value);

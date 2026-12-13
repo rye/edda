@@ -9,6 +9,8 @@ use sqlx::{Connection, PgConnection, Row};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 mod chunks;
+mod directory;
+pub use directory::{DirectorySystem, directory_box, directory_prefix};
 #[cfg(test)]
 extern crate self as edda_galaxy;
 #[cfg(test)]

@@ -89,9 +89,10 @@ pub(crate) fn router_with_options(
 		.with_state(Inspector {
 			app: dashboard_app.clone(),
 			root: root.clone(),
-			pool,
+			pool: pool.clone(),
 		})
 		.merge(streams)
+		.merge(crate::galaxy::directory_router(dashboard_app.clone(), pool))
 		.merge(commander::router(dashboard_app.clone()))
 		.merge(database::router(
 			dashboard_app.credentials.reader,

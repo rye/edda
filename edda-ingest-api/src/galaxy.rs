@@ -2,11 +2,12 @@
 use crate::App;
 use axum::{
 	Json, Router,
-	extract::{DefaultBodyLimit, State},
+	extract::{DefaultBodyLimit, Path as AxumPath, Query, State},
 	http::{HeaderMap, StatusCode},
-	routing::post,
+	routing::{get, post},
 };
 use edda_domain::query::CommodityQuery;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{
 	PgPool,
@@ -203,10 +204,102 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 	)
 	.with_state(Galaxy { app, pool })
 }
+
+/// System directory reads. The dashboard mounts these with its own reader
+/// credential, so trusted-device sessions authorize them like other feeds.
+pub(crate) fn directory_router(app: App, pool: Option<PgPool>) -> Router {
+	crate::http_boundary::protect_with_body_limit(
+		Router::new()
+			.route("/v1/galaxy/systems", get(systems))
+			.route("/v1/galaxy/system/{address}", get(system))
+			.layer(DefaultBodyLimit::max(4096)),
+		app.credentials.reader,
+		4096,
+	)
+	.with_state(Galaxy { app, pool })
+}
 type Error = (StatusCode, Json<Value>);
 fn error(status: StatusCode, code: &str) -> Error {
 	(status, Json(json!({"error": code})))
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DirectoryQuery {
+	q: Option<String>,
+	x0: Option<f64>,
+	z0: Option<f64>,
+	x1: Option<f64>,
+	z1: Option<f64>,
+	limit: Option<u32>,
+}
+
+async fn directory_transaction(
+	state: &Galaxy,
+) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, Error> {
+	let pool = state.pool.as_ref().ok_or_else(directory_unavailable)?;
+	let mut tx = pool.begin().await.map_err(|_| directory_unavailable())?;
+	// A generic LIKE plan cannot derive an index range from the bound prefix.
+	sqlx::query(
+		"SELECT set_config('statement_timeout','750ms',true),
+			set_config('plan_cache_mode','force_custom_plan',true)",
+	)
+	.execute(&mut *tx)
+	.await
+	.map_err(|_| directory_unavailable())?;
+	Ok(tx)
+}
+
+fn directory_unavailable() -> Error {
+	error(
+		StatusCode::SERVICE_UNAVAILABLE,
+		"galaxy_directory_unavailable",
+	)
+}
+
+async fn systems(
+	State(state): State<Galaxy>,
+	Query(query): Query<DirectoryQuery>,
+) -> Result<Json<Vec<edda_galaxy::DirectorySystem>>, Error> {
+	let limit = i64::from(query.limit.unwrap_or(50).min(50));
+	if limit == 0 {
+		return Err(error(StatusCode::BAD_REQUEST, "invalid_system_limit"));
+	}
+	let bounds = [query.x0, query.z0, query.x1, query.z1];
+	let mut tx;
+	let rows = match (query.q.as_deref().map(str::trim), bounds) {
+		(Some(prefix), [None, None, None, None])
+			if !prefix.is_empty() && prefix.len() <= 256 && !prefix.contains('\0') =>
+		{
+			tx = directory_transaction(&state).await?;
+			edda_galaxy::directory_prefix(&mut tx, prefix, limit).await
+		}
+		(None, [Some(x0), Some(z0), Some(x1), Some(z1)])
+			if [x0, z0, x1, z1].iter().all(|n| n.is_finite()) && x0 < x1 && z0 < z1 =>
+		{
+			tx = directory_transaction(&state).await?;
+			edda_galaxy::directory_box(&mut tx, [x0, z0, x1, z1], limit).await
+		}
+		_ => return Err(error(StatusCode::BAD_REQUEST, "invalid_system_query")),
+	}
+	.map_err(|_| directory_unavailable())?;
+	tx.commit().await.map_err(|_| directory_unavailable())?;
+	Ok(Json(rows))
+}
+
+async fn system(
+	State(state): State<Galaxy>,
+	AxumPath(address): AxumPath<u64>,
+) -> Result<Json<Value>, Error> {
+	let mut tx = directory_transaction(&state).await?;
+	let result = edda_galaxy::read_system(&mut tx, address)
+		.await
+		.map_err(|_| directory_unavailable())?;
+	tx.commit().await.map_err(|_| directory_unavailable())?;
+	result
+		.map(Json)
+		.ok_or_else(|| error(StatusCode::NOT_FOUND, "system_not_found"))
+}
+
 async fn find(
 	State(state): State<Galaxy>,
 	headers: HeaderMap,

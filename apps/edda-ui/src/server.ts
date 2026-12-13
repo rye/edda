@@ -91,7 +91,8 @@ export async function start(config: Config) {
 				return secured(head ? null : nextPage, 200, { "content-type": "text/html; charset=utf-8" });
 			}
 
-			const dashboard = path.startsWith("/v1/dashboard/");
+			const dashboard = path.startsWith("/v1/dashboard/") ||
+				path === "/v1/galaxy/systems" || path.startsWith("/v1/galaxy/system/");
 			const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
 			const maintenance = path === "/v1/dashboard/maintenance" && request.method === "POST";
 			if (dashboard && (config.trustedDevices || upgrade || maintenance) && originRefused(request.headers, upgrade || (maintenance && config.trustedDevices))) {

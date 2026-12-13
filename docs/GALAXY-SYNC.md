@@ -70,6 +70,68 @@ cargo run --release -p edda-galaxy --example migrate-online
 Restart the importer from the new build. It resumes from its checkpoint.
 Older importer binaries refuse to start once version 46 is recorded.
 
+## Index system prefixes and galaxy-plane boxes
+
+Migration 0050 builds two partial indexes on existing live system entities.
+`galaxy_system_prefix` indexes lowercase names and `galaxy_system_xz` indexes
+points on the galaxy plane. The indexes use the established system observations
+from Spansh and EDDN.
+
+Set `DATABASE_URL` to the writer database. Stop the importer and other
+long-running sessions on that database, as for 0046, then run this command from
+the updated checkout.
+
+```sh
+PGOPTIONS='-c statement_timeout=5h' cargo run --release -p edda-galaxy --example migrate-online
+```
+
+The migration builds each index concurrently, one statement per index. Each
+statement uses the larger of 30 minutes and the connection's
+`statement_timeout`; `0` does not disable the limit. A large store needs the
+longer timeout above. The online migrator also sets a 2 second lock timeout. A
+transaction that stays open longer than that while a build waits for older
+snapshots cancels the build, and the next run rebuilds that index from the
+start.
+
+Rerun the same command after an interrupted or canceled build. A completed
+index is retained and an invalid index from the recorded attempt is rebuilt.
+Version 50 is recorded only after both indexes are valid. Older binaries refuse
+to start once the version 50 intent or record exists.
+
+Estimate index space as system count times the measured combined bytes per
+indexed row. Estimate build time from the same row-count ratio as a lower
+bound: each concurrent build scans the whole entity table, including station
+and body rows, and validates in a second pass. Allow separate headroom for
+temporary build files and WAL. Relation size, concurrent updates, and storage
+and cache performance affect build time. The isolated fixture
+prints elapsed migration time and both relation sizes.
+
+```sh
+cargo test --release -p edda-galaxy --lib directory_index_cost -- --ignored --test-threads=1 --nocapture
+```
+
+The system directory reads use the dashboard credential: the reader token, or
+the trusted-device session when `dashboard_trusted_devices` is set. Use
+`GET /v1/galaxy/systems?q=<prefix>&limit=<n>` for a case-insensitive literal
+name prefix, or `GET /v1/galaxy/systems?x0=&z0=&x1=&z1=&limit=` for a
+galaxy-plane box with `x0 < x1` and `z0 < z1`. The box includes its edges and
+sorts systems by distance from its center. Both list queries return up to 50
+rows, give each address as a decimal string, and report the oldest available
+observation time for the name and position. Use
+`GET /v1/galaxy/system/{address}` for one merged system. All three reads use a
+750 ms PostgreSQL statement timeout.
+
+To roll back, stop the online migrator and remove the indexes and migration
+record atomically during a maintenance window. These transactional index
+drops can block access to the entity table.
+
+```sql
+BEGIN;
+DROP INDEX IF EXISTS edda_galaxy.galaxy_system_prefix, edda_galaxy.galaxy_system_xz;
+DELETE FROM edda_galaxy.migration WHERE version = 50;
+COMMIT;
+```
+
 ## Capture and project independently
 
 Run these as separate operator-managed processes. Start capture before baseline

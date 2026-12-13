@@ -9,6 +9,9 @@ fn query() -> CommodityQuery {
 		radius_ly: 1000.,
 		limit: 5,
 		min_stock: 1,
+		side: edda_domain::query::CommoditySide::Buy,
+		min_demand: 1,
+		quantity: None,
 		max_age_seconds: None,
 		include_carriers: true,
 		min_pad: None,
@@ -70,6 +73,7 @@ async fn wide_radius_preserves_exact_nearest_results() -> Result<()> {
 				.bind("1")
 				.bind(Option::<i64>::None)
 				.bind(true)
+				.bind(false)
 				.fetch_all(&mut db)
 				.await?;
 		let actual = find_commodity(
@@ -81,7 +85,10 @@ async fn wide_radius_preserves_exact_nearest_results() -> Result<()> {
 			},
 		)
 		.await?;
-		assert_eq!(actual["results"], serde_json::json!(expected));
+		assert_eq!(
+			serde_json::to_vec(&actual["results"])?,
+			serde_json::to_vec(&expected)?
+		);
 		if limit == 1000 {
 			let rows = actual["results"].as_array().unwrap();
 			assert_eq!(rows.len(), 299);

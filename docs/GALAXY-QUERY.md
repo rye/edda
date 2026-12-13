@@ -19,7 +19,36 @@ Only `commodity` is required. Defaults are radius 100 light years, limit 20, min
 
 With no center, the API reads the authorized commander's last confirmed journal position. It never substitutes a selected destination, origin or guessed location. Missing coordinates yield HTTP 409 `center_unavailable` with instructions to supply a center. Old confirmed positions remain usable; `center_context` preserves location evidence and transport-gap state. Explicit coordinates bypass commander context entirely, so public searches work when the commander collector is offline or private context is unavailable.
 
-The query asks where the commander can **buy** the commodity: markets selling positive stock, ordered by spatial distance. Use an actual market commodity name or symbol. Raw/encoded/manufactured engineering materials are not interchangeable with market commodities; no fuzzy substitution or invented commodity match is performed. Unknown symbols and empty results must be interpreted using the galaxy store's returned status and coverage, rather than as proof that no market exists.
+Use an exact market commodity name or symbol. Unknown symbols have no
+matches. Engineering materials require their own search tools.
+
+- `side: "buy"` (default) finds markets with stock at or above `min_stock`
+  (default 1), ordered by distance.
+- `side: "sell"` finds markets paying a positive sell price with observed demand
+  at or above `min_demand` (default 1). It sorts by sell price descending, then
+  distance, system address, and market ID. Each row includes `sell_price`,
+  `demand`, and `mean_price` when reported, alongside the existing observation
+  time, provenance, and distance. Set `quantity` to get a `demand_covers` boolean.
+  Quantity does not filter rows. Demand and quantity must fit a signed 64-bit
+  integer. Carrier buy orders count as demand under the same carrier rules.
+  A price can change as cargo is sold into demand. The tiered layout refuses
+  sell mode.
+- Each side refuses the other side's options: `min_demand` other than 1 and
+  `quantity` in buy mode, and `min_stock` other than 1 in sell mode.
+
+```json
+{"commodity":"platinum","side":"sell","radius_ly":50,"quantity":300,"max_age_seconds":86400,"min_pad":"large"}
+```
+
+Design decision: Sell mode searches the entire requested sphere in one query
+using the existing sparse or regional SQL strategy. A full first ring does not
+rule out higher prices farther away. There is no distance-weighted rank in this
+version. For a commodity most markets list, sell mode therefore costs as much as
+a buy search that must expand to the full radius. It reads every station in the
+sphere, while a buy search usually stops at the 16 ly first ring. No index orders
+markets by price. The radius, the result limit and the existing five-second
+statement deadline bound the work. Use a smaller radius when a wide search
+times out.
 
 The galaxy crate's result is preserved, including distance, stock, market prices, observation timestamps, provenance, and partial coverage limitations. The API adds `commodity_symbol` to matched rows, derives nullable `observation_age_seconds` from each source timestamp, and adds `center_context`. Observations are evidence, not a reservation or a live availability guarantee. Carrier locations can change. No EDDN, Spansh or other upstream source is contacted during a query; acquisition runs independently. The permanent `edda_galaxy` store is independent of the regional catalog's eviction policy.
 
@@ -28,16 +57,16 @@ The station must have a positive observed pad count at that size or larger.
 Set `allow_inferred_pads` to accept a qualifying size inferred from station type
 when observed counts are missing. `max_arrival_ls` is an inclusive, finite,
 nonnegative distance from the arrival star in light seconds. With this bound,
-stations need a known arrival distance. Both filters apply before nearest-first
-ordering and the result limit. Carrier markets still need position confirmation
+stations need a known arrival distance. Both filters apply before ranking and
+the result limit on either side. Carrier markets still need position confirmation
 no newer than the market snapshot. The tiered layout has no station capability
 projection and refuses requests that set any of these options.
 
-Requests using these options include `landing_pads`, `pad_inferred_from_type`,
-`pad_basis` (`observed`, `inferred_from_type`, or null),
-`distance_to_arrival_ls`, and their field clocks in `observed_at`. Omit the
-options to use the original response shape. Upgrade and restart the API and MCP
-bridge to use these options.
+Sell requests and buy requests using these options include `landing_pads`,
+`pad_inferred_from_type`, `pad_basis` (`observed`, `inferred_from_type`, or null),
+`distance_to_arrival_ls`, and their field clocks in `observed_at`. Buy requests
+without capability options keep the original response shape. Upgrade and restart
+the API and MCP bridge to use sell mode.
 
 ## Nearest station queries
 

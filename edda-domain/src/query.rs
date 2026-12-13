@@ -88,6 +88,22 @@ impl ConstructionHaulQuery {
 /// Maximum supported observation age, in seconds (100 years of 365 days).
 pub const MAX_COMMODITY_AGE_SECONDS: u64 = 100 * 365 * 24 * 60 * 60;
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CommoditySide {
+	#[default]
+	Buy,
+	Sell,
+}
+
+impl CommoditySide {
+	#[must_use]
+	pub const fn is_buy(&self) -> bool {
+		matches!(self, Self::Buy)
+	}
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -101,8 +117,21 @@ pub struct CommodityQuery {
 	pub radius_ly: f64,
 	#[serde(default = "limit")]
 	pub limit: u32,
+	/// Minimum observed stock in buy mode (default 1). Refused in sell mode unless 1.
 	#[serde(default = "stock")]
 	pub min_stock: u64,
+	/// Trade direction: buy (default) finds the nearest stock; sell ranks demand by sell price, then distance.
+	#[serde(default, skip_serializing_if = "CommoditySide::is_buy")]
+	pub side: CommoditySide,
+	/// Minimum observed demand in sell mode (default 1). Refused in buy mode unless 1.
+	#[serde(
+		default = "default_min_demand",
+		skip_serializing_if = "is_default_min_demand"
+	)]
+	pub min_demand: u64,
+	/// Sell-mode cargo quantity that sets `demand_covers` without filtering. Refused in buy mode.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub quantity: Option<u64>,
 	#[serde(default)]
 	pub max_age_seconds: Option<u64>,
 	#[serde(default = "carriers")]
@@ -128,9 +157,27 @@ impl CommodityQuery {
 			&& valid_arrival_distance(self.max_arrival_ls)
 			&& valid_nearby(self.center, self.radius_ly, self.limit)
 			&& i64::try_from(self.min_stock).is_ok()
+			&& i64::try_from(self.min_demand).is_ok()
+			&& self.quantity.is_none_or(|n| i64::try_from(n).is_ok())
+			&& side_options_match(self.side, self.min_stock, self.min_demand, self.quantity)
 			&& self
 				.max_age_seconds
 				.is_none_or(|n| n <= MAX_COMMODITY_AGE_SECONDS)
+	}
+}
+
+/// Whether stock, demand and quantity options all apply to the requested side,
+/// so neither side silently ignores an option meant for the other.
+#[must_use]
+pub fn side_options_match(
+	side: CommoditySide,
+	min_stock: u64,
+	min_demand: u64,
+	quantity: Option<u64>,
+) -> bool {
+	match side {
+		CommoditySide::Buy => is_default_min_demand(&min_demand) && quantity.is_none(),
+		CommoditySide::Sell => min_stock == stock(),
 	}
 }
 
@@ -316,6 +363,16 @@ fn radius() -> f64 {
 fn limit() -> u32 {
 	20
 }
+#[must_use]
+pub const fn default_min_demand() -> u64 {
+	1
+}
+
+#[must_use]
+pub const fn is_default_min_demand(value: &u64) -> bool {
+	*value == default_min_demand()
+}
+
 fn stock() -> u64 {
 	1
 }
@@ -471,6 +528,16 @@ mod tests {
 			),
 			(json!({"max_age_seconds": u64::MAX}), false),
 			(json!({"center": [1e7 + 1.0, 0, 0]}), false),
+			(
+				json!({"side": "sell", "min_stock": 1, "min_demand": i64::MAX, "quantity": 0}),
+				true,
+			),
+			(json!({"side": "buy", "min_demand": 1}), true),
+			(json!({"side": "sell", "min_demand": u64::MAX}), false),
+			(json!({"side": "sell", "quantity": u64::MAX}), false),
+			(json!({"side": "sell", "min_stock": 5}), false),
+			(json!({"min_demand": 5}), false),
+			(json!({"quantity": 300}), false),
 		];
 		for (input, valid) in limits {
 			let mut input = input;

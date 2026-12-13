@@ -40,12 +40,20 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 		tool["annotations"]["readOnlyHint"] == true
 			&& tool["inputSchema"]["additionalProperties"] == false
 	);
-	for name in ["min_pad", "allow_inferred_pads", "max_arrival_ls"] {
+	for name in [
+		"min_pad",
+		"allow_inferred_pads",
+		"max_arrival_ls",
+		"side",
+		"min_demand",
+		"quantity",
+	] {
 		ensure!(tool["inputSchema"]["properties"][name]["description"].is_string());
 	}
 	for args in [
 		json!({"commodity":"gold","center":[0,0,0]}),
 		json!({"commodity":"gold","radius_ly":500,"min_stock":20,"max_age_seconds":60,"include_carriers":false,"limit":4,"min_pad":"large","allow_inferred_pads":true,"max_arrival_ls":750}),
+		json!({"commodity":"gold","side":"sell","min_demand":20,"quantity":30}),
 	] {
 		let result = client.call("find_commodity", args).await?;
 		ensure!(
@@ -55,7 +63,7 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 	}
 	let received = requests.lock().unwrap().clone();
 	ensure!(
-		received.len() == 2
+		received.len() == 3
 			&& received[0]["radius_ly"].as_f64() == Some(100.0)
 			&& received[0]["limit"] == 20
 			&& received[0]["min_stock"] == 1
@@ -64,23 +72,13 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 			&& received[1]["min_pad"] == "large"
 			&& received[1]["allow_inferred_pads"] == true
 			&& received[1]["max_arrival_ls"].as_f64() == Some(750.0)
+			&& received[0].get("side").is_none()
+			&& received[2]["side"] == "sell"
+			&& received[2]["min_demand"] == 20
+			&& received[2]["quantity"] == 30
 	);
-	for args in [
-		json!({"commodity":"gold","limit":0}),
-		json!({"commodity":"gold","radius_ly":-1}),
-		json!({"commodity":"gold","unknown":1}),
-		json!({"commodity":"gold","min_pad":"huge"}),
-		json!({"commodity":"gold","max_arrival_ls":-1}),
-	] {
-		let result = client
-			.request(
-				"tools/call",
-				json!({"name":"find_commodity","arguments":args}),
-			)
-			.await?;
-		ensure!(result["isError"] == true);
-	}
-	ensure!(requests.lock().unwrap().len() == 2);
+	verify_invalid_commodity_queries(&mut client).await?;
+	ensure!(requests.lock().unwrap().len() == 3);
 	let missing_center = client
 		.request(
 			"tools/call",
@@ -104,6 +102,30 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 	ensure!(result["isError"] == true && result.to_string().contains("401"));
 	client.close().await?;
 	task.abort();
+	Ok(())
+}
+
+async fn verify_invalid_commodity_queries(client: &mut support::Client) -> Result<()> {
+	for args in [
+		json!({"commodity":"gold","limit":0}),
+		json!({"commodity":"gold","radius_ly":-1}),
+		json!({"commodity":"gold","unknown":1}),
+		json!({"commodity":"gold","min_pad":"huge"}),
+		json!({"commodity":"gold","side":"trade"}),
+		json!({"commodity":"gold","side":"sell","min_demand":9_223_372_036_854_775_808_u64}),
+		json!({"commodity":"gold","quantity":300}),
+		json!({"commodity":"gold","min_demand":5}),
+		json!({"commodity":"gold","side":"sell","min_stock":5}),
+		json!({"commodity":"gold","max_arrival_ls":-1}),
+	] {
+		let result = client
+			.request(
+				"tools/call",
+				json!({"name":"find_commodity","arguments":args}),
+			)
+			.await?;
+		ensure!(result["isError"] == true);
+	}
 	Ok(())
 }
 
@@ -136,7 +158,7 @@ async fn verify_station_tool(
 		.await?;
 	ensure!(result["results"][0]["market_id"] == "18446744073709551615");
 	ensure!(result["results"][0]["observed_at"]["matching_services"] == "2026-01-02T00:00:00Z");
-	let request = requests.lock().unwrap()[2].clone();
+	let request = requests.lock().unwrap()[3].clone();
 	ensure!(request["services"] == json!(["Vista Genomics"]) && request["min_pad"] == "large");
 	ensure!(request["include_carriers"] == false && request["allow_inferred_pads"] == false);
 	ensure!(request["radius_ly"].as_f64() == Some(100.0) && request["limit"] == 20);
@@ -148,6 +170,6 @@ async fn verify_station_tool(
 		)
 		.await?;
 	ensure!(refused["isError"] == true && refused.to_string().contains("invalid_station_query"));
-	ensure!(requests.lock().unwrap().len() == 3);
+	ensure!(requests.lock().unwrap().len() == 4);
 	Ok(())
 }

@@ -224,3 +224,50 @@ async fn station_search_intersects_filters_and_preserves_observation_clocks() ->
 	pg.stop().await?;
 	Ok(())
 }
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL commodity sell route proof"]
+async fn commodity_sell_route_forwards_side_and_reports_demand() -> anyhow::Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate_online(&mut db).await?;
+	edda_galaxy::ingest_spansh_system(
+		&mut db,
+		&json!({
+			"id64":1,"name":"Market System","coords":[1,0,0],"date":OBSERVED,
+			"stations":[{"id":11,"name":"Port","type":"Orbis","updateTime":OBSERVED,
+				"market":{"updateTime":OBSERVED,"commodities":[
+					{"name":"Gold","symbol":"gold","stock":0,"demand":40,"sellPrice":60}
+				]}}]
+		}),
+		"commodity-sell-route-fixture",
+	)
+	.await?;
+	sqlx::query("CREATE ROLE commodity_reader LOGIN")
+		.execute(&mut db)
+		.await?;
+	edda_galaxy::grant_reader(&mut db, "commodity_reader").await?;
+	let pool = pool_with_options(database.options().username("commodity_reader"), None, false);
+	let temp = Temp::new();
+	let router = router_with_pool(query_test_app(&temp), Some(pool));
+	let request = json!({"commodity":"gold","side":"sell","quantity":50,"center":[0,0,0]});
+	let response = router
+		.oneshot(
+			Request::post("/v1/galaxy/find-commodity")
+				.header(header::AUTHORIZATION, format!("Bearer {READER}"))
+				.body(Body::from(serde_json::to_vec(&request)?))?,
+		)
+		.await?;
+	let status = response.status();
+	let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+	assert_eq!(status, StatusCode::OK, "{value}");
+	assert_eq!(ids(&value), ["11"]);
+	assert_eq!(value["results"][0]["commodity_symbol"], "gold");
+	assert_eq!(value["results"][0]["demand"], 40);
+	assert_eq!(value["results"][0]["demand_covers"], false);
+	assert_eq!(value["results"][0]["sell_price"], 60);
+	assert!(value["results"][0]["observation_age_seconds"].is_u64());
+	pg.stop().await?;
+	Ok(())
+}

@@ -5,7 +5,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, TimeDelta};
-use edda_domain::query::PadSize;
+pub use edda_domain::query::CommoditySide;
+use edda_domain::query::{PadSize, default_min_demand, is_default_min_demand};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -20,6 +21,15 @@ pub struct CommodityQuery {
 	pub radius_ly: f64,
 	pub limit: u32,
 	pub min_stock: u64,
+	#[serde(default, skip_serializing_if = "CommoditySide::is_buy")]
+	pub side: CommoditySide,
+	#[serde(
+		default = "default_min_demand",
+		skip_serializing_if = "is_default_min_demand"
+	)]
+	pub min_demand: u64,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub quantity: Option<u64>,
 	pub max_age_seconds: Option<u64>,
 	pub include_carriers: bool,
 	/// Minimum landing pad size. Requires observed pad counts unless inference is enabled.

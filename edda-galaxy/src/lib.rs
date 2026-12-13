@@ -99,7 +99,7 @@ pub struct IngestReport {
 	pub duplicate: bool,
 	pub ignored: bool,
 }
-pub use edda_galaxy_contract::CommodityQuery;
+pub use edda_galaxy_contract::{CommodityQuery, CommoditySide};
 
 use edda_domain::query::MAX_COMMODITY_AGE_SECONDS;
 
@@ -1338,7 +1338,16 @@ pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result
 		edda_domain::query::valid_arrival_distance(q.max_arrival_ls),
 		"invalid maximum arrival distance"
 	);
+	ensure!(
+		edda_domain::query::side_options_match(q.side, q.min_stock, q.min_demand, q.quantity),
+		"commodity stock, demand and quantity options must match the requested side"
+	);
+	let sell = !q.side.is_buy();
 	if tiered::enabled(db).await? {
+		ensure!(
+			!sell,
+			"commodity sell search requires the legacy galaxy layout"
+		);
 		// Capabilities are projected only into the legacy entity rows.
 		ensure!(
 			q.min_pad.is_none() && q.max_arrival_ls.is_none() && !q.allow_inferred_pads,
@@ -1374,7 +1383,8 @@ pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result
 	// A full-radius scan reads every regional market even when the nearest
 	// results are a few light years away. Each expansion searches the complete
 	// sphere: once it contains `limit` matches, no omitted point can rank first.
-	let mut radius = if sparse {
+	// Sell price is independent of distance, so search the full requested radius once.
+	let mut radius = if sparse || sell {
 		q.radius_ly
 	} else {
 		q.radius_ly.min(16.0)
@@ -1384,7 +1394,12 @@ pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result
 	} else {
 		include_str!("search.sql")
 	};
-	let sql = station_search::with_station_capabilities(template);
+	let sql = station_search::with_station_capabilities(template).replace(
+		"/* sell result fields */",
+		include_str!("commodity_sell_fields.sql"),
+	);
+	let minimum = if sell { q.min_demand } else { q.min_stock }.to_string();
+	let quantity = q.quantity.map(|n| n.to_string());
 	let rows = loop {
 		let query = sqlx::query(&sql)
 			.bind(&commodity)
@@ -1396,9 +1411,11 @@ pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result
 			.bind(q.min_pad.map(edda_domain::query::PadSize::as_str))
 			.bind(q.allow_inferred_pads)
 			.bind(q.max_arrival_ls)
-			.bind(q.min_stock.to_string())
+			.bind(&minimum)
 			.bind(age)
-			.bind(q.include_carriers);
+			.bind(q.include_carriers)
+			.bind(sell)
+			.bind(&quantity);
 		let rows = query.fetch_all(&mut *db).await?;
 		if rows.len() >= q.limit as usize || radius >= q.radius_ly {
 			break rows;

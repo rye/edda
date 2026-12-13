@@ -63,6 +63,8 @@ async fn second_signal_abandons_api_capture_backlog() -> Result<()> {
 	let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
 	write!(encoder, "{{\"padding\":\"{}\"}}", "x".repeat(512))?;
 	let frame = encoder.finish()?;
+	// Queue more than the writer can move into one in-flight batch.
+	let backlog_bytes = 128 * 1024;
 	time::timeout(Duration::from_secs(15), async {
 		loop {
 			for _ in 0..64 {
@@ -78,7 +80,7 @@ async fn second_signal_abandons_api_capture_backlog() -> Result<()> {
 			if health["eddn_capture"]["channel_depth_bytes"]
 				.as_u64()
 				.unwrap_or(0)
-				> 8192
+				> backlog_bytes
 			{
 				return Ok::<_, anyhow::Error>(());
 			}
@@ -101,7 +103,17 @@ async fn second_signal_abandons_api_capture_backlog() -> Result<()> {
 		"fixture API exited during the drain"
 	);
 	assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
-	time::sleep(Duration::from_millis(100)).await;
+	// Keep SQLite locked until capture has applied cancellation. Signal
+	// delivery alone leaves the writer free to drain once the lock is released.
+	time::timeout(Duration::from_secs(5), async {
+		while let Some(line) = logs.next_line().await? {
+			if line == "EDDN capture drain cancelled: second operator interrupt" {
+				return Ok(());
+			}
+		}
+		anyhow::bail!("fixture API exited before cancelling capture drain")
+	})
+	.await??;
 	db.execute_batch("ROLLBACK")?;
 	assert!(
 		time::timeout(Duration::from_secs(5), child.wait())
@@ -109,6 +121,10 @@ async fn second_signal_abandons_api_capture_backlog() -> Result<()> {
 			.success()
 	);
 	let events = fs::read_to_string(root.join("capture-events.jsonl"))?;
+	assert_abandoned_backlog(&events)
+}
+
+fn assert_abandoned_backlog(events: &str) -> Result<()> {
 	assert!(
 		events
 			.lines()
@@ -116,7 +132,27 @@ async fn second_signal_abandons_api_capture_backlog() -> Result<()> {
 				&& line.contains("second operator interrupt")),
 		"{events}"
 	);
-	assert!(events.contains("abandoned at shutdown"), "{events}");
+	let loss = events
+		.lines()
+		.map(serde_json::from_str::<Value>)
+		.collect::<serde_json::Result<Vec<_>>>()?
+		.into_iter()
+		.find(|event| {
+			event["kind"] == "capture_loss"
+				&& event["detail"]
+					.as_str()
+					.is_some_and(|detail| detail.starts_with("abandoned at shutdown: "))
+		})
+		.with_context(|| format!("missing shutdown loss event: {events}"))?;
+	let detail = loss["detail"].as_str().context("missing loss detail")?;
+	for field in ["queued=", "bytes="] {
+		let count = detail
+			.split_whitespace()
+			.find_map(|part| part.strip_prefix(field))
+			.with_context(|| format!("missing {field} in {detail}"))?
+			.parse::<usize>()?;
+		assert!(count > 0, "{detail}");
+	}
 	assert!(!events.contains("capture_stop"), "{events}");
 	Ok(())
 }

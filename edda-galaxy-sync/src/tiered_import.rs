@@ -637,7 +637,10 @@ pub async fn run(config: Config, cancel: Cancel) -> Result<Receipt> {
 	let db = tokio::select! {
 		biased;
 		() = wait_cancel(&cancel) => anyhow::bail!("source engine cancelled"),
-		r = PgConnection::connect(&config.database_url) => r?,
+		r = async {
+			let options = edda_pg_session::connect_options(Some(&config.database_url))?;
+			PgConnection::connect_with(&options).await
+		} => r?,
 	};
 	execute_owned(db, &config, cancel, &Hooks::default()).await
 }

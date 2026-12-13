@@ -341,8 +341,10 @@ async fn run_queue(
 
 	let budget = budget::Monitor::load(&guard.root)?;
 	let preparation = spansh::Preparation::from_env()?;
-	let prefetch =
-		spansh::prefetch_pool(url.context("database URL required")?.parse()?, preparation);
+	let prefetch = spansh::prefetch_pool(
+		edda_pg_session::connect_options(Some(url.context("database URL required")?))?,
+		preparation,
+	);
 	let (observer, publisher) = write_timing::start(&guard.root, url, "import", None);
 	let (writer, parser) = write_timing::share(observer);
 	let guard = guard.clone();

@@ -159,7 +159,7 @@ pub fn start(
 		.ok()
 		.and_then(|path| path.into_os_string().into_string().ok())
 		.filter(|path| path.len() <= 4096)
-		.zip(url.and_then(|url| url.parse().ok()))
+		.zip(url.and_then(|url| edda_pg_session::connect_options(Some(url)).ok()))
 	else {
 		eprintln!("warning: galaxy write timing: invalid connection options or canonical root");
 		return (Box::new(|_| {}), Publisher(None));

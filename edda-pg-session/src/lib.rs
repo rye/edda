@@ -3,6 +3,9 @@
 use anyhow::{Context, Result, ensure};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 
+mod connect;
+pub use connect::connect_options;
+
 fn idle_samples(first: (i32, &str), second: (i32, &str)) -> Result<()> {
 	ensure!(
 		first.0 == second.0 && !first.1.is_empty() && !second.1.is_empty() && first.1 != second.1,

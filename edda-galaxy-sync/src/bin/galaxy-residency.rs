@@ -159,9 +159,10 @@ async fn load_fixture(db: &mut PgConnection, world: World, path: &Path) -> Resul
 }
 
 async fn run(cli: Cli) -> Result<Value> {
-	let mut db = PgConnection::connect(&cli.database_url)
-		.await
-		.map_err(|_| anyhow::anyhow!("could not connect to the requested database"))?;
+	let mut db =
+		PgConnection::connect_with(&edda_pg_session::connect_options(Some(&cli.database_url))?)
+			.await
+			.map_err(|_| anyhow::anyhow!("could not connect to the requested database"))?;
 	let database: String = sqlx::query_scalar("SELECT current_database()")
 		.fetch_one(&mut db)
 		.await?;

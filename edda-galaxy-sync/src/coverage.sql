@@ -3,14 +3,30 @@ WITH grids AS (
 		d.width AS detail_width, d.height AS detail_height
 	FROM jsonb_to_record($1::jsonb) AS g(cell_ly float8, origin_x float8, origin_z float8, width int, height int)
 	LEFT JOIN jsonb_to_record($2::jsonb) AS d(cell_ly float8, origin_x float8, origin_z float8, width int, height int) ON true
+),
+-- Provenance uses fixed-width UTC nanoseconds. Format the thresholds once in
+-- the same representation to avoid rounding source clocks to microseconds.
+age_edges AS (
+	SELECT ARRAY(
+		SELECT to_char((transaction_timestamp() AT TIME ZONE 'UTC') - days * interval '24 hours',
+			'YYYY-MM-DD"T"HH24:MI:SS.US"000Z"')
+		FROM unnest(ARRAY[0,1,7,30,90,365,1095]) WITH ORDINALITY AS edge(days, i)
+		ORDER BY i
+	) AS clocks
 ), systems AS (
 	SELECT data->>'allegiance' AS allegiance, data->>'primaryEconomy' AS economy,
 		CASE WHEN jsonb_typeof(data->'population')='number' AND data->>'population' ~ '^[0-9]{1,20}$'
 			THEN (data->>'population')::numeric END AS raw_pop,
 		CASE WHEN jsonb_typeof(data->'coords'->0)='number' THEN (data->'coords'->>0)::float8 END AS x,
 		CASE WHEN jsonb_typeof(data->'coords'->1)='number' THEN (data->'coords'->>1)::float8 END AS y,
-		CASE WHEN jsonb_typeof(data->'coords'->2)='number' THEN (data->'coords'->>2)::float8 END AS z
-	FROM edda_galaxy.entity WHERE world='live' AND kind='system'
+		CASE WHEN jsonb_typeof(data->'coords'->2)='number' THEN (data->'coords'->>2)::float8 END AS z,
+		latest
+	FROM edda_galaxy.entity
+	CROSS JOIN LATERAL (
+		SELECT max((stamp->>0) COLLATE "C") AS latest
+		FROM jsonb_array_elements(provenance->'v') AS stamp
+	) AS clock
+	WHERE world='live' AND kind='system'
 ), bins AS (
 	SELECT *,
 		CASE WHEN raw_pop <= 18446744073709551615 THEN raw_pop END AS pop,
@@ -23,8 +39,18 @@ WITH grids AS (
 		CASE WHEN y IS NOT NULL AND x BETWEEN detail_x AND $3 AND z BETWEEN detail_z AND $4 THEN
 			greatest(0, least(detail_height-1, floor((z-detail_z)/detail_cell)))::int END AS dz,
 		CASE WHEN x IS NOT NULL AND y IS NOT NULL AND z IS NOT NULL THEN
-			greatest(0, least(399, floor((y+5000)/25)))::int END AS hy
-	FROM systems CROSS JOIN grids
+			greatest(0, least(399, floor((y+5000)/25)))::int END AS hy,
+		CASE
+			WHEN latest IS NULL OR latest = '0001-01-01T00:00:00.000000000Z' OR latest > clocks[1] THEN 7
+			WHEN latest > clocks[2] THEN 0
+			WHEN latest > clocks[3] THEN 1
+			WHEN latest > clocks[4] THEN 2
+			WHEN latest > clocks[5] THEN 3
+			WHEN latest > clocks[6] THEN 4
+			WHEN latest > clocks[7] THEN 5
+			ELSE 6
+		END AS age
+	FROM systems CROSS JOIN grids CROSS JOIN age_edges
 ), labeled AS (
 	SELECT *,
 		CASE WHEN pop>0 THEN coalesce(nullif(allegiance,''),'(none)') END AS alg,
@@ -44,6 +70,12 @@ WITH grids AS (
 	gx,gz,dx,dz,hy,alg,eco,bucket,
 	count(*) AS n, count(*) FILTER (WHERE pop>0) AS populated,
 	count(*) FILTER (WHERE pop IS NULL) AS unknown,
+	ARRAY[
+		count(*) FILTER (WHERE age=0), count(*) FILTER (WHERE age=1),
+		count(*) FILTER (WHERE age=2), count(*) FILTER (WHERE age=3),
+		count(*) FILTER (WHERE age=4), count(*) FILTER (WHERE age=5),
+		count(*) FILTER (WHERE age=6), count(*) FILTER (WHERE age=7)
+	] AS ages,
 	coalesce(sum(pop),0)::text AS people,
 	min(x) FILTER (WHERE gx IS NOT NULL) AS min_x, max(x) FILTER (WHERE gx IS NOT NULL) AS max_x,
 	min(y) FILTER (WHERE gx IS NOT NULL) AS min_y, max(y) FILTER (WHERE gx IS NOT NULL) AS max_y,
@@ -81,9 +113,9 @@ WITH grids AS (
 	FROM ranked GROUP BY section
 ), density AS (
 	SELECT
-		coalesce(jsonb_agg(jsonb_build_array(gx,gz,n,populated) ORDER BY gz,gx)
+		coalesce(jsonb_agg(jsonb_build_array(gx,gz,n,populated,ages) ORDER BY gz,gx)
 			FILTER (WHERE section='galaxy' AND gx IS NOT NULL),'[]') AS galaxy,
-		coalesce(jsonb_agg(jsonb_build_array(dx,dz,n,populated) ORDER BY dz,dx)
+		coalesce(jsonb_agg(jsonb_build_array(dx,dz,n,populated,ages) ORDER BY dz,dx)
 			FILTER (WHERE section='detail' AND dx IS NOT NULL),'[]') AS detail,
 		coalesce(jsonb_agg(jsonb_build_array(hy,n,populated) ORDER BY hy)
 			FILTER (WHERE section='height' AND hy IS NOT NULL),'[]') AS height,
@@ -135,7 +167,7 @@ WITH grids AS (
 		OR (SELECT count(*)>4096 FROM days) AS truncated
 )
 SELECT transaction_timestamp()::text, jsonb_build_object(
-	'schema',1,'systems',summary.n,'populated',summary.populated,'population_unknown',summary.unknown,
+	'schema',2,'systems',summary.n,'populated',summary.populated,'population_unknown',summary.unknown,
 	'people',summary.people,
 	'bounds',CASE WHEN min_x IS NOT NULL THEN jsonb_build_object(
 		'min',jsonb_build_array(min_x,min_y,min_z),'max',jsonb_build_array(max_x,max_y,max_z)) END,

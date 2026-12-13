@@ -11,13 +11,15 @@ export interface Landmark {
 	x: Numeric;
 	z: Numeric;
 }
+export type AgeCounts = [Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric];
 export interface DensityGrid {
 	width: Numeric;
 	height: Numeric;
 	cell_ly: Numeric;
 	origin_x: Numeric;
 	origin_z: Numeric;
-	cells: [Numeric, Numeric, Numeric, Numeric][];
+	cells: [Numeric, Numeric, Numeric, Numeric, AgeCounts?][];
+	cells_gzip?: string;
 }
 export interface CoverageData {
 	schema: Numeric;
@@ -124,6 +126,19 @@ export function parseExact<T>(text: string, stringKeys?: ReadonlySet<string>): T
 			&& /^-?\d+$/.test(context.source) && !Number.isSafeInteger(value) ? context.source : value);
 }
 
+export async function expandCoverageGrids(feed: CoverageFeed) {
+	for (const snapshot of [feed.snapshots?.import, feed.snapshots?.store]) {
+		if (Number(snapshot?.data.schema) !== 2) continue;
+		for (const grid of [snapshot?.data.galaxy_grid, snapshot?.data.detail_grid]) {
+			if (!grid?.cells_gzip) continue;
+			const bytes = Uint8Array.from(atob(grid.cells_gzip), char => char.charCodeAt(0));
+			const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+			grid.cells = parseExact<DensityGrid["cells"]>(await new Response(stream).text());
+			delete grid.cells_gzip;
+		}
+	}
+}
+
 export interface Credentials { token?: string; revision: number; onRefused?: () => void }
 
 class TemporaryFeedError extends Error {
@@ -140,6 +155,7 @@ export function useFeed<T extends Feed>(path: string, { token, revision, onRefus
 			// Keep the last sample and its mounted controls during transient failures.
 			if (feed.status === "busy" || feed.status === "unavailable") throw new TemporaryFeedError(feed);
 			if (path === "imports" && (feed as ImportFeed).local?.status === "busy") throw new TemporaryFeedError(feed);
+			if (path === "coverage") await expandCoverageGrids(feed as CoverageFeed);
 			return feed;
 		},
 		refetchInterval: query => query.state.error instanceof ReaderRefused ? false : 5000,

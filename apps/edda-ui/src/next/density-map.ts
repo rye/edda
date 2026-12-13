@@ -55,10 +55,11 @@ export function fullView(map: DensityGrid): View {
 	return { center: { x: (west + east) / 2, z: (south + north) / 2 }, zoom: 1 };
 }
 
-export function geometry(map: DensityGrid, size: number, view: View) {
+export function geometry(map: DensityGrid, size: number, view: View, referenceSize = size) {
 	const { width, height, cell, west, south, east, north } = gridExtent(map);
-	const base = (size - 2 * Math.min(20, size / 10)) / Math.max(width, height);
-	const maxZoom = Math.max(1, 64 / base);
+	const referenceStep = (referenceSize - 2 * Math.min(20, referenceSize / 10)) / Math.max(width, height);
+	const base = referenceStep * size / referenceSize;
+	const maxZoom = Math.max(1, 64 / referenceStep);
 	const clampView = ({ center, zoom }: View): View => ({
 		center: {
 			x: clamp(center.x, west + cell / 2, east - cell / 2),
@@ -135,13 +136,23 @@ export function keyboardView(map: DensityGrid, g: Geometry, key: string) {
 }
 
 type Cell = DensityGrid["cells"][number];
+export const ageLabels = ["<1 day", "1–7 days", "7–30 days", "30–90 days", "90 days–1 year", "1–3 years", "3+ years", "Unknown"];
+export type AgeFilter = { edge: number; direction: "older" | "newer" };
+
+function countByAge(cell: Cell, { edge, direction }: AgeFilter) {
+	if (edge === 0) return BigInt(cell[2]);
+	const counts = cell[4];
+	const matching = direction === "older" ? counts?.slice(edge, 7) : counts?.slice(0, edge);
+	return matching?.reduce<bigint>((total, count) => total + BigInt(count), 0n) ?? 0n;
+}
+
 type IndexedCell = { cell: Cell; count: bigint };
 
-export function indexGrid(map: DensityGrid, populated: boolean) {
+export function indexGrid(map: DensityGrid, populated: boolean, filter?: AgeFilter) {
 	const rows = new Map<number, Map<number, IndexedCell>>();
 	let peak = 0;
 	for (const cell of map.cells) {
-		const count = BigInt(cell[populated ? 3 : 2]);
+		const count = filter ? countByAge(cell, filter) : BigInt(cell[populated ? 3 : 2]);
 		const y = Number(map.height) - 1 - Number(cell[1]);
 		let row = rows.get(y);
 		if (!row) rows.set(y, row = new Map());
@@ -151,13 +162,13 @@ export function indexGrid(map: DensityGrid, populated: boolean) {
 	return { rows, peak };
 }
 
-export function cellAt(map: DensityGrid, g: ReturnType<typeof geometry>, rows: ReturnType<typeof indexGrid>["rows"], point: Point, snap = true) {
+export function cellAt(map: DensityGrid, g: ReturnType<typeof geometry>, rows: ReturnType<typeof indexGrid>["rows"], point: Point, snap = true, filtered = false) {
 	const gridPoint = g.toGrid(point);
 	const x = Math.floor(gridPoint.x);
 	const y = Math.floor(gridPoint.y);
 	if (x < 0 || x >= g.width || y < 0 || y >= g.height) return;
 	const exact = rows.get(y)?.get(x);
-	let hit = exact && (!snap || exact.count > 0n) ? exact.cell : undefined;
+	let hit = exact && (!snap || exact.count > 0n) ? exact : undefined;
 	if (!hit && snap && g.step < 8) {
 		const a = { x: point.x - 4, y: point.y - 4 };
 		const b = { x: point.x + 4, y: point.y + 4 };
@@ -168,14 +179,14 @@ export function cellAt(map: DensityGrid, g: ReturnType<typeof geometry>, rows: R
 				const candidate = rows.get(row)?.get(column);
 				const distance = Math.hypot(column + .5 - gridPoint.x, row + .5 - gridPoint.y);
 				if (!candidate || candidate.count <= 0n || distance >= nearest) continue;
-				hit = candidate.cell;
+				hit = candidate;
 				nearest = distance;
 			}
 		}
 	}
-	hit ??= exact?.cell;
+	hit ??= exact;
 	const cellSize = Number(map.cell_ly);
-	const minX = Number(map.origin_x) + Number(hit?.[0] ?? x) * cellSize;
-	const minZ = Number(map.origin_z) + Number(hit?.[1] ?? g.height - 1 - y) * cellSize;
-	return { minX, maxX: minX + cellSize, minZ, maxZ: minZ + cellSize, systems: hit?.[2] ?? 0, populated: hit?.[3] ?? 0 };
+	const minX = Number(map.origin_x) + Number(hit?.cell[0] ?? x) * cellSize;
+	const minZ = Number(map.origin_z) + Number(hit?.cell[1] ?? g.height - 1 - y) * cellSize;
+	return { minX, maxX: minX + cellSize, minZ, maxZ: minZ + cellSize, systems: filtered ? hit?.count ?? 0n : hit?.cell[2] ?? 0, populated: hit?.cell[3] ?? 0 };
 }

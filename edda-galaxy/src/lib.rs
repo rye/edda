@@ -136,7 +136,11 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	tx.commit().await?;
 	Ok(())
 }
-fn timestamp(v: &Value) -> Result<String> {
+/// Normalize an observation clock to canonical UTC with nanosecond precision.
+///
+/// # Errors
+/// Returns an error when the value has no parseable timestamp.
+pub fn timestamp(v: &Value) -> Result<String> {
 	let raw = v.as_str().context("missing observation timestamp")?;
 	// Spansh exports may use a UTC space separator without an offset.
 	let parsed = DateTime::parse_from_rfc3339(raw)
@@ -145,6 +149,28 @@ fn timestamp(v: &Value) -> Result<String> {
 		.with_timezone(&Utc)
 		.to_rfc3339_opts(SecondsFormat::Nanos, true))
 }
+/// Return the system-level date used to start Spansh clock selection.
+fn spansh_system_date(system: &Value) -> Result<String> {
+	Ok(system
+		.get("date")
+		.filter(|v| !v.is_null())
+		.map(timestamp)
+		.transpose()?
+		.unwrap_or_else(|| UNKNOWN_SPANSH_TIME.to_owned()))
+}
+
+pub const UNKNOWN_SPANSH_TIME: &str = "0001-01-01T00:00:00.000000000Z";
+
+/// Return the system observation clock using the same selection as chunk ingestion.
+///
+/// # Errors
+/// Returns an error when the system date is present but invalid.
+pub fn spansh_system_observed_at(system: &Value) -> Result<String> {
+	let date = spansh_system_date(system)?;
+	let latest = latest_observation_time(Utc::now());
+	Ok(spansh_system_time(system, &date, &latest).0)
+}
+
 const MAX_SPANSH_SYSTEM_CLOCK_LAG: TimeDelta = TimeDelta::hours(1);
 
 fn spansh_system_time(system: &Value, date: &str, latest: &str) -> (String, u64, u64) {
@@ -672,13 +698,8 @@ fn spansh_patches(system: &Value) -> Result<Vec<Patch>> {
 	let address = id(&system["id64"])?;
 	let name = text(system, "name")?;
 	// An absent source time is explicitly oldest; never substitute download time.
-	let unknown = "0001-01-01T00:00:00.000000000Z".to_string();
-	let time = system
-		.get("date")
-		.filter(|v| !v.is_null())
-		.map(timestamp)
-		.transpose()?
-		.unwrap_or(unknown.clone());
+	let unknown = UNKNOWN_SPANSH_TIME.to_owned();
+	let time = spansh_system_date(system)?;
 	let mut data = fields(system, &[("name", "name")]);
 	if let Some(c) = system.get("coords").filter(|v| !v.is_null()) {
 		data["coords"] = coords(c)?;

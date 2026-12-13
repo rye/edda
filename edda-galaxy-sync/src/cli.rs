@@ -309,9 +309,30 @@ pub(super) enum Command {
 		#[arg(long)]
 		apply: bool,
 	},
+	/// Inspect or thin the import progress samples behind the dashboard.
+	#[command(subcommand)]
+	ImportProgress(ImportProgressCommand),
 	/// Repack shadowed baseline members and retire unreferenced chunks.
 	CompactBaseline {
 		#[arg(long, default_value_t = 2)]
+		limit: i64,
+		#[arg(long)]
+		apply: bool,
+	},
+}
+#[derive(Subcommand)]
+pub(super) enum ImportProgressCommand {
+	/// Thin samples of complete and superseded imports; a dry run unless `--apply`.
+	///
+	/// Active and stopped imports keep every sample. A thinned import keeps its
+	/// first and last samples and the newest sample in each of `--samples`
+	/// equal time buckets between them. Repeating the command deletes nothing.
+	Prune {
+		/// Time buckets kept between the first and last sample of each pruned import.
+		#[arg(long, default_value_t = crate::import_progress::DEFAULT_SAMPLES)]
+		samples: i32,
+		/// Most samples deleted in one run.
+		#[arg(long, default_value_t = crate::import_progress::DEFAULT_LIMIT)]
 		limit: i64,
 		#[arg(long)]
 		apply: bool,
@@ -441,6 +462,23 @@ async fn dispatch() -> Result<()> {
 			.or_else(|| c.database_volume.clone()),
 		coverage_detail,
 	);
+	if let Command::ImportProgress(ImportProgressCommand::Prune {
+		samples,
+		limit,
+		apply,
+	}) = c.command
+	{
+		// Telemetry maintenance needs only the database, not a spool root.
+		let report = crate::import_progress::prune(
+			&mut db(c.database_url.as_deref()).await?,
+			samples,
+			limit,
+			apply,
+		)
+		.await?;
+		println!("{report}");
+		return Ok(());
+	}
 	if let Command::CoverageSnapshot {
 		statement_timeout_seconds,
 	} = c.command
@@ -487,6 +525,7 @@ async fn dispatch() -> Result<()> {
 	match c.command {
 		Command::Init
 		| Command::CoverageSnapshot { .. }
+		| Command::ImportProgress(_)
 		| Command::Listen { .. }
 		| Command::Split { .. } => {}
 		Command::BindLedger { ledger } => budget::bind_ledger(&c.root, &ledger)?,

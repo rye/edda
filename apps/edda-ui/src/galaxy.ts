@@ -131,7 +131,9 @@ export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTi
 					fallback: true,
 				};
 				let maintenance = "";
+				let parameters: (string | null)[] = [];
 				if (progress) {
+					parameters = [null];
 					const statusAccess = tx`SELECT has_table_privilege(to_regclass('edda_galaxy.maintenance_status'), 'SELECT') AS readable`;
 					activeQuery = statusAccess;
 					const [{ readable }] = await statusAccess;
@@ -141,11 +143,15 @@ export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTi
 							FROM edda_galaxy.maintenance_status s WHERE singleton`;
 						activeQuery = status;
 						const [row] = await status;
-						if (row) maintenance = `,"maintenance":${row.payload}`;
+						if (row) {
+							maintenance = `,"maintenance":${row.payload}`;
+							// The shared query classifies imports from the same status row.
+							parameters = [row.payload];
+						}
 					}
 				}
 				if (expired) throw new Error("snapshot expired");
-				const pending = tx.unsafe(query);
+				const pending = tx.unsafe(query, parameters);
 				activeQuery = pending;
 				const rows: { payload: string }[] = await pending;
 				const payload = progress ? `[${rows.map(row => row.payload).join(",")}]` : rows[0].payload;

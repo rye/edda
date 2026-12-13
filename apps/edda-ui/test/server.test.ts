@@ -113,7 +113,8 @@ for (const status of [401, 403]) {
 			() => { throw new Error("Unexpected retry"); },
 			() => { refused = true; });
 		expect(refused).toBe(true);
-		for (let attempt = 0; attempt < 100 && !refusedStreams.has(status); attempt++) await Bun.sleep(10);
+		// Cancel promptly: an uncanceled refused body is otherwise released about a second later.
+		for (let attempt = 0; attempt < 20 && !refusedStreams.has(status); attempt++) await Bun.sleep(10);
 		expect(refusedStreams.has(status)).toBe(true);
 	});
 }

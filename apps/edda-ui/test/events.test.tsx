@@ -90,10 +90,22 @@ for (const trusted of [true, false]) {
 			expect(cancellations).toBe(0);
 			expect(authorizations).toEqual([trusted ? null : "Bearer synthetic-events-reader-token"]);
 			if (!trusted) {
-				await act(async () => [...mount.querySelectorAll("button")].find(button => button.textContent === "Forget token")!.click());
-				for (let attempt = 0; attempt < 100 && cancellations === 0; attempt++) await Bun.sleep(10);
+				const input = mount.querySelector<HTMLInputElement>('form.auth input[type="password"]')!;
+				await act(async () => {
+					Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, "synthetic-rotated-reader-token");
+					input.dispatchEvent(new window.Event("input", { bubbles: true }));
+				});
+				await act(async () => [...mount.querySelectorAll("button")].find(button => button.textContent === "Connect")!.click());
+				for (let attempt = 0; attempt < 100 && (connections < 2 || cancellations < 1); attempt++) {
+					await act(async () => { await Bun.sleep(10); });
+				}
 				expect(cancellations).toBe(1);
-				expect(connections).toBe(1);
+				expect(connections).toBe(2);
+				expect(authorizations).toEqual(["Bearer synthetic-events-reader-token", "Bearer synthetic-rotated-reader-token"]);
+				await act(async () => [...mount.querySelectorAll("button")].find(button => button.textContent === "Forget token")!.click());
+				for (let attempt = 0; attempt < 100 && cancellations < 2; attempt++) await Bun.sleep(10);
+				expect(cancellations).toBe(2);
+				expect(connections).toBe(2);
 			} else {
 				await act(async () => {
 					interrupt!();

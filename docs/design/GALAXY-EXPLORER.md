@@ -25,7 +25,7 @@ a chosen number of months.
   tile and point budgets and splats points on the CPU into one canvas. The same
   tiles serve the 2D and 3D cameras.
 - **Staleness:** "seen" is the newest observation time on the live system
-  entity. Aggregate histograms drive the heat layer and prune the search.
+  entity. Aggregate histograms drive the hue readings and prune the search.
   Leaf days give exact results. The tiles are the staleness index; no index on
   the entity table is added.
 
@@ -225,26 +225,32 @@ current page.
 
 The client walks the quadtree from the root on every camera change:
 
-1. Skip a tile whose column (its X/Z square and the manifest's Y range) is
-   outside the view.
+1. Skip a tile whose column is outside the view, with a 6% margin so tiles
+   at the edge are ready before they scroll in. The column is the tile's X/Z
+   square and its own height range: the mean ± 2.5 deviations of its cells
+   for an aggregate, the exact range for a leaf. A quadrant of an aggregate
+   uses the range of that quadrant's cells.
 2. Compute the tile's projected cell size in pixels from the camera and the
    nearest point of the column.
-3. An aggregate whose cell is larger than 8 px is refined: its loaded
-   children replace their quadrants, and missing children are requested.
-   Otherwise the tile is drawn as is. A leaf is always drawn as points.
-4. Tiles are visited nearest first. Refinement stops at the first step that
-   would draw more than 96 tiles or queue more than 400,000 points, where a
-   point is a leaf record or an aggregate cell. The frame then uses the
-   coarser tiles already chosen.
+3. An aggregate whose cell is larger than 4 px is a candidate for
+   refinement: its loaded children replace their quadrants, and missing
+   children are requested. A leaf is always drawn as points.
+4. Candidates are refined largest cell on screen first, then nearest. A step
+   that would draw more than 128 tiles or queue more than 300,000 points,
+   where a point is a leaf record or an aggregate cell, is skipped and
+   smaller steps are still tried. The frame uses the coarser tile for a
+   skipped step.
+
+Ordering by size on screen spends the budget where the error is most
+visible, so a view never keeps a coarse tile in one place while refining
+past the threshold in another. Requests are issued in the same order.
 
 Both limits are constants in the client, independent of store size. A leaf
 contributes at most `leaf_cap` points, or 262,144 at the maximum level, and an
 aggregate at most 4,096 cells. The root is always drawn once loaded, and no
-other step may cross a budget, so a frame holds at most 96 tiles and 400,000
-points. Each aggregate cell is drawn as at most six samples, so the renderer
-projects at most 2.4 million samples per frame. Requests are limited to
-four at a time and are aborted when their tile leaves the selection. Decoded
-tiles sit in a 256-entry LRU.
+other step may cross a budget, so a frame holds at most 128 tiles and 300,000
+points. Requests are limited to four at a time and are aborted when their
+tile leaves the selection. Decoded tiles sit in a 256-entry LRU.
 
 ### Camera, projection and height
 
@@ -260,30 +266,62 @@ a yaw and a pitch.
 - Toggling keeps the target and matches scale at the target distance, so the
   point under the screen center does not move.
 
-A leaf draws each system at its own Y. An aggregate cell is drawn as a short
-column of samples around its mean Y, spread by its standard deviation, using
-a fixed pseudo-random sequence per cell so the image is stable between frames.
-The number of samples grows with the logarithm of the count, and each sample
-carries an equal share of the cell's weight. A selected system gets a stalk to
-the Y = 0 plane, and the plane shows a faint grid, as depth cues.
+A leaf draws each system at its own Y. An aggregate cell is drawn as a column
+of up to six samples around its mean Y, weighted by a normal distribution
+with the cell's standard deviation. A selected system gets a stalk to the
+Y = 0 plane, and the plane shows a faint grid, as depth cues.
 
 ### Renderer
 
-The first renderer splats on the CPU: project each point, add its weight to a
-`Float32Array` accumulation buffer, then tone-map the buffer through a color
-lookup table into the canvas `ImageData`. A second canvas on top draws labels,
-the grid, selection and stalks with ordinary 2D calls.
+The renderer runs on the CPU and draws two things: a continuous **density
+cloud**, and **stars** over it where systems are far enough apart on screen
+to tell from one another. A second canvas on top draws labels, the grid,
+selection and stalks with ordinary 2D calls.
 
-A throwaway benchmark of this loop in Bun's JavaScript engine drew 300,000
-points into 1920 × 1080 in 3.7 ms per frame and 1,000,000 points in 5.4 ms on
-a laptop. The 400,000-point budget therefore leaves room on slower devices.
-The loop is a pure function of points and camera, so tests can assert pixels
-without a GPU or a browser.
+**Brightness is a physical quantity.** Every system adds its weight times the
+square of the pixels per light year at its depth, so a cloud pixel holds
+systems per square light year across the line of sight. The tone curve is
+logarithmic over a fixed range, from 1 system per 10,000 ly² up to 2 per
+ly². Nothing is normalized to the frame, so a region keeps its brightness
+while the view zooms or pans, and in 3D a distant region is as bright as a
+near one of the same depth. A tilted view is brighter where the line of sight
+passes through more of the disc.
 
-Raw WebGL2 point sprites are the intended second backend behind the same
-interface when budgets need to grow. No library is needed for one shader
-pair. WebGPU adds nothing at these counts. WebGL2 is deferred because it
-cannot be verified in the headless test suite.
+**One kernel for every level of detail.** The cloud is accumulated in a
+pyramid of buffers at CSS resolution, each level half the resolution of the
+one below, and collapsed coarse to fine with a bilinear upsample. An
+aggregate cell is deposited with one 4 px kernel whatever its tile level,
+using a 3 × 3 quadratic B-spline so a lattice of cells sums to a flat field.
+A cell wider than the kernel, as drawn while finer tiles load or when a
+budget is reached, is split into a lattice of up to 8 × 8 samples. A field
+therefore looks the same from coarse cells, fine cells or a mix, with no
+seam where tiles of different levels meet. A leaf system is deposited at the
+mean spacing of the systems around it when that is wider than the kernel, so
+sparse systems form a smooth backdrop instead of isolated spots. Wider
+kernels go to coarser pyramid levels, which keeps every deposit at nine
+writes per channel.
+
+**Stars come out of the cloud by spacing.** For each leaf system and each
+aggregate cell the renderer estimates the mean spacing on screen of the
+systems around it, from a 32 × 32 count grid per leaf or the cell's count,
+smoothed over a 3 × 3 neighborhood. Leaves and aggregates use the same
+estimate, so both resolve at the same density. Between 3 and 10 px of
+spacing systems fade in as stars: a leaf system at its own position, a
+sparse cell's systems at fixed pseudo-random positions inside the cell.
+Over 3 to 40 px the cloud under them dims to 40% of its opacity and stays
+there, so a resolved region keeps a backdrop that shows where systems are
+dense.
+
+Measured in Bun's JavaScript engine at 1400 × 800 with a full 300,000-point
+frame, a 2D frame takes about 16 ms with one hue and 26 ms with a hue
+reading, and a 3D frame about 37 ms and 65 ms. The pipeline is a pure
+function of points and camera, so tests assert densities and pixels without
+a GPU or a browser.
+
+Raw WebGL2 is the intended second backend behind the same interface when
+budgets need to grow. No library is needed for one shader pair. WebGPU adds
+nothing at these counts. WebGL2 is deferred because it cannot be verified in
+the headless test suite.
 
 ### Tile updates
 
@@ -317,12 +355,17 @@ states when the scan started and completed, and the explorer shows it.
 - **Touch.** One finger pans (2D) or orbits (3D). Pinch zooms. Two-finger drag
   pans in 3D, and a two-finger twist yaws.
 - **Keyboard**, with the canvas focused: arrows pan, `+`/`−` zoom, `Q`/`E` yaw,
-  `R`/`V` pitch, `0` resets, `F` toggles full screen, `/` focuses search, `[`
-  and `]` step the age threshold, `Escape` closes the inspector.
+  `R`/`V` pitch, `0` resets, `C` flies to the commander, `F` toggles full
+  screen, `/` focuses search, `[` and `]` step the age threshold, `Escape`
+  closes the inspector.
 - **Fly-to.** The search box uses the existing prefix search
   (`GET /v1/galaxy/systems?q=`). Choosing a result animates the target to the
   system at a 60 ly distance and selects it. Landmark shortcuts cover Sol,
-  Sagittarius A* and Colonia. Animation eases over 600 ms and is skipped under
+  Sagittarius A* and Colonia. **Commander** and the `C` key fly to the
+  commander's confirmed location from the private commander context feed,
+  read again for each flight, and select that system when its address is
+  known. The button is disabled without a location, and the map marks the
+  position. Animation eases over 600 ms and is skipped under
   `prefers-reduced-motion`.
 - **Selection and inspector.** The selected system shows a ring, a name label
   and the existing inspector panel (`/v1/galaxy/system/{address}`). Hover shows
@@ -375,14 +418,23 @@ near here": the planner would pick one of the age or space index and filter
 by random heap reads. The tile pyramid already stores age with position, so
 it is the index.
 
-### Heat layer
+### Color readings
 
-With a threshold set, an aggregate cell's weight is its count of systems
-older than the threshold instead of its total, and leaf points older than the
-threshold are highlighted while the rest dim. The `age` layer colors by the
-share of stale systems in a cell, or by a point's age, on a sequential ramp.
-This is a client-side recoloring of loaded tiles: moving the slider issues no
-request.
+Brightness always shows density. The toolbar's **Color by** buttons choose
+what the hue shows:
+
+- **Density**: one hue.
+- **Last seen**: the mean age of the systems under a pixel, on a sequential
+  ramp from recent to the oldest age bucket.
+- **Stale share**: the share of systems older than the "Not seen in"
+  threshold, from none to all. Setting a threshold selects this reading, and
+  leaving it turns the threshold off.
+
+Systems with no known age are gray in both hue readings. A star takes the
+hue of its own system. The legend names the reading, both ends of the ramp
+and what a point is. The URL keeps `layer` and `age` as before; a threshold
+means the stale share whichever layer is named. All three are a client-side
+recoloring of loaded tiles: changing them issues no request.
 
 ### List and search
 
@@ -549,7 +601,7 @@ builder prints them.
 
 Serving a cold tile costs about three random reads: the heap tuple, the TOAST
 index and the payload's chunks, which are written together. At about 8 ms per
-random read, a cold view of 96 tiles takes roughly 1–3 seconds through the
+random read, a cold view of 128 tiles takes roughly 1–3 seconds through the
 dashboard's two pooled connections. The browser cache serves repeat views. Building on a
 populated store is an operator step with its own approval.
 

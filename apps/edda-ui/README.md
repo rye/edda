@@ -296,17 +296,26 @@ the 3D view. With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
 screen, `[` and `]` step the age threshold, Enter selects at the center and
 Escape closes the selection. `/` focuses the explorer's system search; choosing
-a result flies to the system.
+a result flies to the system. **Commander** and `C` fly to the commander's
+confirmed location from `/v1/dashboard/commander/context`; the button is
+disabled when that feed has no location.
+
+The map is a density cloud with individual systems drawn over it as points
+where they are far enough apart on screen to tell from one another. Brightness
+is systems per square light year of the view on a fixed scale, so it does not
+change with zoom. **Color by** chooses what the hue shows: one hue, how long
+ago systems were last seen, or the share not seen within the "Not seen in"
+threshold. The legend names the current reading.
 
 When a tile generation is available, the explorer draws tiles by level of
-detail: at most 96 tiles and 400,000 points per frame, four requests at a time,
+detail: at most 128 tiles and 300,000 points per frame, four requests at a time,
 and a 256-tile cache. Clicking a drawn system opens the inspector. Without a
 generation, it draws the coverage snapshot's galaxy grid as one flat layer of
 cells and says why tiles are absent. Clicking a cell in either source lists up
 to 50 of its systems through `GET /v1/galaxy/systems`.
 
-"Not seen in" colors cells and systems older than the chosen threshold and
-lists matches for the current view or a drawn box. With tiles, the list is
+"Not seen in" colors the map by the share of systems older than the chosen
+threshold and lists matches for the current view or a drawn box. With tiles, the list is
 the nearest stale systems from a best-first tile search of at most 48 tiles
 per step. With the snapshot, it lists the most stale cells at the snapshot's
 30-day, 90-day, 1-year and 3-year edges. Changing the threshold recolors

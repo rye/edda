@@ -11,7 +11,7 @@ export interface Budgets {
 	/** An aggregate whose projected cell is larger than this many pixels is refined. */
 	cellPx: number;
 }
-export const defaultBudgets: Budgets = { tiles: 96, points: 400_000, cellPx: 8 };
+export const defaultBudgets: Budgets = { tiles: 128, points: 300_000, cellPx: 4 };
 
 /** Synchronous cache read: a decoded tile, "absent" (404), or undefined while not loaded. */
 export type TileLookup = (key: string) => Tile | "absent" | undefined;
@@ -27,7 +27,7 @@ export interface DrawTile {
 export interface Selection {
 	/** Tiles to draw, coarse to fine. A parent fully replaced by its children is omitted. */
 	draws: DrawTile[];
-	/** Tile keys to load, nearest first. */
+	/** Tile keys to load, largest on screen first. */
 	requests: string[];
 	tiles: number;
 	points: number;
@@ -61,31 +61,69 @@ export function tilePoints(tile: Tile, hidden = 0) {
 	return points;
 }
 
+/** A height range in light years. */
+export interface Heights { min: number; max: number }
+
+/** Deviations of Y either side of a cell's mean that count as the cell's height range. */
+const heightSpread = 2.5;
+const tileHeights = new WeakMap<Tile, Heights[]>();
+
+/**
+ * Height ranges of a loaded tile: the whole tile, then each quadrant. A
+ * leaf's range is exact. An aggregate's covers `heightSpread` deviations
+ * around each cell's mean, so one far outlier does not stretch a column
+ * through the whole galaxy; an empty quadrant has an empty range.
+ */
+export function heightsOf(tile: Tile): Heights[] {
+	let heights = tileHeights.get(tile);
+	if (heights) return heights;
+	heights = Array.from({ length: 5 }, () => ({ min: Infinity, max: -Infinity }));
+	const widen = (range: Heights, low: number, high: number) => {
+		if (low < range.min) range.min = low;
+		if (high > range.max) range.max = high;
+	};
+	if (tile.kind === "leaf") for (let i = 0; i < tile.count; i++) widen(heights[0], tile.positions[3 * i + 1], tile.positions[3 * i + 1]);
+	else for (let i = 0; i < tile.count; i++) {
+		const cell = tile.cells[i];
+		const reach = heightSpread * tile.stdY[i];
+		const low = tile.meanY[i] - reach, high = tile.meanY[i] + reach;
+		widen(heights[0], low, high);
+		widen(heights[1 + ((cell >> 6) >= gridSize / 2 ? 2 : 0) + ((cell & 63) >= gridSize / 2 ? 1 : 0)], low, high);
+	}
+	tileHeights.set(tile, heights);
+	return heights;
+}
+
 interface Column { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }
 
-/** Culling and distance for tile columns under one projection. */
+/** Extra view on every side, as a share of the view, so footprints that straddle the edge are still drawn. */
+const viewMargin = 0.06;
+
+/** Culling, distance and projected cell size for tile columns under one projection. Heights default to the manifest's range. */
 export function columnTester(manifest: Manifest, p: Projection) {
-	const column = (tile: TileId): Column => {
+	const column = (tile: TileId, heights?: Heights): Column => {
 		const { minX, maxX, minZ, maxZ } = tileBounds(manifest, tile);
-		return { minX, maxX, minZ, maxZ, minY: manifest.y.min, maxY: manifest.y.max };
+		const minY = heights ? Math.max(manifest.y.min, heights.min) : manifest.y.min;
+		const maxY = heights ? Math.min(manifest.y.max, heights.max) : manifest.y.max;
+		return { minX, maxX, minZ, maxZ, minY, maxY: Math.max(minY, maxY) };
 	};
 	if (p.mode === "2d") {
-		const margin = 4 / p.scale;
-		const halfX = p.cx / p.scale + margin, halfZ = p.cy / p.scale + margin;
+		const halfX = p.cx / p.scale * (1 + 2 * viewMargin), halfZ = p.cy / p.scale * (1 + 2 * viewMargin);
 		const view = { minX: p.target.x - halfX, maxX: p.target.x + halfX, minZ: p.target.z - halfZ, maxZ: p.target.z + halfZ };
 		return {
-			visible: (tile: TileId) => {
+			visible: (tile: TileId, _heights?: Heights) => {
 				const c = column(tile);
 				return c.minX <= view.maxX && c.maxX >= view.minX && c.minZ <= view.maxZ && c.maxZ >= view.minZ;
 			},
-			distance: (tile: TileId) => {
+			distance: (tile: TileId, _heights?: Heights) => {
 				const c = column(tile);
 				return Math.hypot(Math.max(c.minX - p.target.x, 0, p.target.x - c.maxX), Math.max(c.minZ - p.target.z, 0, p.target.z - c.maxZ));
 			},
-			cellPx: (tile: TileId) => cellEdge(manifest, tile.level) * p.scale,
+			cellPx: (tile: TileId, _heights?: Heights) => cellEdge(manifest, tile.level) * p.scale,
 		};
 	}
-	const { right: r, up: u, forward: f, eye, tanX, tanY } = p;
+	const { right: r, up: u, forward: f, eye } = p;
+	const tanX = p.tanX * (1 + 2 * viewMargin), tanY = p.tanY * (1 + 2 * viewMargin);
 	const planes = [
 		{ x: r.x + f.x * tanX, y: r.y + f.y * tanX, z: r.z + f.z * tanX, d: 0 },
 		{ x: -r.x + f.x * tanX, y: -r.y + f.y * tanX, z: -r.z + f.z * tanX, d: 0 },
@@ -93,28 +131,34 @@ export function columnTester(manifest: Manifest, p: Projection) {
 		{ x: -u.x + f.x * tanY, y: -u.y + f.y * tanY, z: -u.z + f.z * tanY, d: 0 },
 		{ x: f.x, y: f.y, z: f.z, d: p.near },
 	];
-	const distance = (tile: TileId) => {
-		const c = column(tile);
+	const distance = (tile: TileId, heights?: Heights) => {
+		const c = column(tile, heights);
 		return Math.hypot(Math.max(c.minX - eye.x, 0, eye.x - c.maxX), Math.max(c.minY - eye.y, 0, eye.y - c.maxY), Math.max(c.minZ - eye.z, 0, eye.z - c.maxZ));
 	};
 	return {
-		visible: (tile: TileId) => {
-			const c = column(tile);
+		visible: (tile: TileId, heights?: Heights) => {
+			const c = column(tile, heights);
 			return planes.every(n => n.x * ((n.x > 0 ? c.maxX : c.minX) - eye.x) + n.y * ((n.y > 0 ? c.maxY : c.minY) - eye.y)
 				+ n.z * ((n.z > 0 ? c.maxZ : c.minZ) - eye.z) >= n.d);
 		},
 		distance,
-		cellPx: (tile: TileId) => cellEdge(manifest, tile.level) * p.focal / Math.max(distance(tile), 1e-9),
+		cellPx: (tile: TileId, heights?: Heights) => cellEdge(manifest, tile.level) * p.focal / Math.max(distance(tile, heights), 1e-9),
 	};
 }
 
-interface Candidate extends TileId { key: string; distance: number }
-const before = (a: Candidate, b: Candidate) => a.distance - b.distance || a.level - b.level || a.z - b.z || a.x - b.x;
+interface Candidate extends TileId { key: string; size: number; distance: number }
+/** Largest projected cells first, then nearest (to the eye, or the view center in 2D), then a fixed order. */
+const before = (a: Candidate, b: Candidate) =>
+	(a.size === b.size ? 0 : b.size - a.size) || a.distance - b.distance || a.level - b.level || a.z - b.z || a.x - b.x;
 
 /**
- * Walks the quadtree nearest first, refining aggregates whose cells are
- * larger than `budgets.cellPx` while both budgets hold. The root, once
- * loaded, is always drawn. Deterministic for equal inputs.
+ * Walks the quadtree by screen-space error: the drawn aggregate whose cells
+ * are largest on screen is refined first, while they are larger than
+ * `budgets.cellPx` and both budgets hold. When a budget runs out the detail
+ * that fits is therefore spread evenly over the view instead of gathering
+ * near the camera. A step that would cross a budget is skipped; smaller
+ * steps after it may still fit. The root, once loaded, is always drawn.
+ * Deterministic for equal inputs.
  */
 export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewport, lookup: TileLookup, budgets: Partial<Budgets> = {}): Selection {
 	const limits = { ...defaultBudgets, ...budgets };
@@ -131,8 +175,13 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 	let points = draws.get(rootKey)!.points;
 	const requests = new Map<string, Candidate>();
 	const queue: Candidate[] = [];
-	const refinable = (id: TileId, tile: Tile) => tile.kind === "aggregate" && id.level < manifest.maxLevel && test.cellPx(id) > limits.cellPx;
-	if (test.visible(root) && refinable(root, rootTile)) queue.push({ ...root, key: rootKey, distance: test.distance(root) });
+	const consider = (id: TileId, key: string, tile: Tile) => {
+		if (tile.kind !== "aggregate" || id.level >= manifest.maxLevel) return;
+		const heights = heightsOf(tile)[0];
+		const size = test.cellPx(id, heights);
+		if (size > limits.cellPx) queue.push({ ...id, key, size, distance: test.distance(id, heights) });
+	};
+	if (test.visible(root, heightsOf(rootTile)[0])) consider(root, rootKey, rootTile);
 	let limited = false;
 	while (queue.length) {
 		// Linear scan: the queue stays small (bounded by the tile budget × 4).
@@ -143,19 +192,20 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 		queue.pop();
 		const draw = draws.get(candidate.key)!;
 		const parent = draw.tile as AggregateTile;
+		const quadrants = heightsOf(parent);
 		let hidden = draw.hidden;
 		const added: { id: TileId; key: string; tile: Tile }[] = [];
 		const wanted: Candidate[] = [];
 		for (let i = 0; i < 4; i++) {
 			if (!(parent.childMask & 1 << i)) continue;
 			const id = childId(parent, i);
-			if (!test.visible(id)) {
+			if (!test.visible(id, quadrants[1 + i])) {
 				hidden |= 1 << i;
 				continue;
 			}
 			const key = tileKey(id);
 			const tile = lookup(key);
-			if (tile === undefined) wanted.push({ ...id, key, distance: test.distance(id) });
+			if (tile === undefined) wanted.push({ ...id, key, size: test.cellPx(id, quadrants[1 + i]), distance: test.distance(id, quadrants[1 + i]) });
 			else if (tile !== "absent") {
 				hidden |= 1 << i;
 				added.push({ id, key, tile });
@@ -167,7 +217,7 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 		const nextPoints = points - draw.points + parentPoints + added.reduce((total, child) => total + tilePoints(child.tile), 0);
 		if (nextTiles > limits.tiles || nextPoints > limits.points) {
 			limited = true;
-			break;
+			continue;
 		}
 		for (const request of wanted) requests.set(request.key, request);
 		tiles = nextTiles;
@@ -179,7 +229,7 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 		}
 		for (const child of added) {
 			draws.set(child.key, { key: child.key, tile: child.tile, hidden: 0, points: tilePoints(child.tile) });
-			if (refinable(child.id, child.tile)) queue.push({ ...child.id, key: child.key, distance: test.distance(child.id) });
+			consider(child.id, child.key, child.tile);
 		}
 	}
 	const ordered = [...draws.values()].sort((a, b) => a.tile.level - b.tile.level || a.tile.z - b.tile.z || a.tile.x - b.tile.x);

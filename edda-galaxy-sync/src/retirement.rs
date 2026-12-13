@@ -47,7 +47,11 @@ fn try_lock(acquire: impl FnOnce() -> Result<File>) -> Result<Option<File>> {
 
 /// Artifact IDs with an incomplete or unreadable checkpoint in any scope, and
 /// those with a complete checkpoint in `scope`.
-fn checkpoints(root: &Path, scope: &str) -> Result<(HashSet<String>, HashSet<String>)> {
+fn checkpoints(
+	root: &Path,
+	scope: &str,
+	superseded_bootstraps: &HashSet<&str>,
+) -> Result<(HashSet<String>, HashSet<String>)> {
 	let mut incomplete = HashSet::new();
 	let mut complete_in_scope = HashSet::new();
 	for entry in fs::read_dir(root.join("imports"))? {
@@ -70,12 +74,31 @@ fn checkpoints(root: &Path, scope: &str) -> Result<(HashSet<String>, HashSet<Str
 					complete_in_scope.insert(id.to_owned());
 				}
 			}
+			Ok(progress)
+				if checkpoint_scope == scope
+					&& progress.scope_hash == scope
+					&& superseded_bootstraps.contains(id) => {}
 			_ => {
 				incomplete.insert(id.to_owned());
 			}
 		}
 	}
 	Ok((incomplete, complete_in_scope))
+}
+
+fn covered_superseded_bootstraps(state: &spansh_chain::State) -> HashSet<&str> {
+	let chain = spansh_chain::Chain::from_generations(&state.generations);
+	state
+		.generations
+		.iter()
+		.filter(|g| {
+			!g.complete
+				&& chain.continuous_since <= Some(g.cutoff)
+				&& Some(g.cutoff) <= chain.covered_until
+				&& state.superseded_bootstraps.contains(&g.artifact)
+		})
+		.map(|g| g.artifact.as_str())
+		.collect()
 }
 
 /// Retire rolling bytes that are no longer needed. The newest `keep` completed
@@ -99,7 +122,8 @@ pub fn prune(
 	};
 	let dir = root.join("artifacts");
 	let state = spansh_chain::State::load(root, scope)?;
-	let (incomplete, complete_in_scope) = checkpoints(root, scope)?;
+	let superseded_bootstraps = covered_superseded_bootstraps(&state);
+	let (incomplete, complete_in_scope) = checkpoints(root, scope, &superseded_bootstraps)?;
 
 	let mut completed: Vec<_> = state
 		.generations
@@ -140,19 +164,24 @@ pub fn prune(
 		if !rolling(&a.kind) || a.id() != id {
 			continue;
 		}
-		let reason = if complete_in_scope.contains(id)
-			&& obsolete.contains(id)
+		let superseded_bootstrap = a.kind == "month" && superseded_bootstraps.contains(id);
+		let reason = if (superseded_bootstrap
+			|| (complete_in_scope.contains(id) && obsolete.contains(id)))
 			&& dir.join(format!("{id}.complete.json")).is_file()
 			&& artifact_path
 				.symlink_metadata()
 				.is_ok_and(|metadata| metadata.is_file())
 		{
-			// Complete chain entry and checkpoint are the durable deletion markers.
+			// The coverage chain records completed generations and superseded bootstraps.
 			let Some(_verify) = try_lock(|| download::receipt_lock(&artifact_path))? else {
 				eprintln!("Retirement of {id} deferred: verification in progress");
 				continue;
 			};
-			remove_file(&artifact_path)?.then_some("completed rolling generation")
+			remove_file(&artifact_path)?.then_some(if superseded_bootstrap {
+				"superseded month bootstrap"
+			} else {
+				"completed rolling generation"
+			})
 		} else if current
 			.iter()
 			.any(|latest| latest.kind == a.kind && latest.url == a.url && latest.etag != a.etag)

@@ -148,6 +148,8 @@ const FILE: &str = "spansh-coverage.json";
 pub struct State {
 	scope_hash: String,
 	pub generations: Vec<Generation>,
+	#[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+	pub superseded_bootstraps: std::collections::BTreeSet<String>,
 	/// Older binaries read only this field, so it mirrors the first accepted gap.
 	#[serde(default)]
 	accepted_gap: Option<AcceptedGap>,
@@ -231,6 +233,9 @@ pub enum MonthMode {
 pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -> Result<()> {
 	let mut state = State::load(root, &progress.scope_hash)?;
 	let cutoff = cutoff(a.coverage_end);
+	if progress.complete {
+		state.superseded_bootstraps.remove(&a.id());
+	}
 	if a.kind == "month" && progress.complete {
 		let chain = Chain::from_generations(&state.generations);
 		let start = match mode {
@@ -240,6 +245,20 @@ pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -
 				.or_else(|| chain.legacy_watermark.map(|_| DateTime::UNIX_EPOCH)),
 			_ => None,
 		};
+		if matches!(mode, MonthMode::Bootstrap) {
+			state.superseded_bootstraps.extend(
+				state
+					.generations
+					.iter()
+					.filter(|g| {
+						g.kind == "month"
+							&& !g.complete
+							&& g.source_url == a.url
+							&& g.etag != a.etag
+					})
+					.map(|g| g.artifact.clone()),
+			);
+		}
 		let end = window_start("month", cutoff).context("month window out of range")?;
 		if let Some(start) = start.filter(|&start| !joins(end, start)) {
 			eprintln!("Accepted Spansh coverage gap from {start} to {end}");

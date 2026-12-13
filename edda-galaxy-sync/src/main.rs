@@ -1339,20 +1339,18 @@ async fn run() -> Result<()> {
 			spansh_coverage: true,
 		} => {
 			let scope = scope::Scope::load(&c.root)?;
-			println!(
-				"{}",
-				spansh_chain::State::load(&c.root, &scope.id())?.local_status(&c.root)?
-			);
+			println!("{}", maintenance_coverage_status(&c.root, &scope.id())?);
 		}
 		Command::Status {
 			spansh_coverage: false,
 		} => {
 			status::print_local(&c.root)?;
-			if spansh_chain::State::exists(&c.root)?
+			if (spansh_chain::State::exists(&c.root)?
+				|| c.root.join(BOOTSTRAP_PIN).try_exists()?
+				|| c.root.join(REBOOTSTRAP_PIN).try_exists()?)
 				&& let Some(scope) = scope::Scope::load_optional(&c.root)?
 			{
-				let coverage =
-					spansh_chain::State::load(&c.root, &scope.id())?.local_status(&c.root)?;
+				let coverage = maintenance_coverage_status(&c.root, &scope.id())?;
 				println!("{}", json!({"spansh_coverage":coverage}));
 			}
 			let mut connection = if c.database_url.is_some() {
@@ -1750,7 +1748,52 @@ mod tests {
 	}
 }
 
+const BOOTSTRAP_PIN: &str = "spansh-bootstrap.json";
 const REBOOTSTRAP_PIN: &str = "spansh-rebootstrap.json";
+
+impl MonthMode {
+	fn pin_file(self) -> Option<&'static str> {
+		match self {
+			Self::Normal => None,
+			Self::Bootstrap => Some(BOOTSTRAP_PIN),
+			Self::Rebootstrap => Some(REBOOTSTRAP_PIN),
+		}
+	}
+}
+
+fn load_month_pin(root: &Path) -> Result<Option<(MonthMode, Artifact)>> {
+	for (mode, file) in [
+		(MonthMode::Rebootstrap, REBOOTSTRAP_PIN),
+		(MonthMode::Bootstrap, BOOTSTRAP_PIN),
+	] {
+		match load(&root.join(file)) {
+			Ok(Some(artifact)) => return Ok(Some((mode, artifact))),
+			Ok(None) => {}
+			Err(error)
+				if error
+					.downcast_ref::<std::io::Error>()
+					.is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => {}
+			Err(error) => return Err(error),
+		}
+	}
+	Ok(None)
+}
+
+fn maintenance_coverage_status(root: &Path, scope_hash: &str) -> Result<Value> {
+	let mut status = spansh_chain::State::load(root, scope_hash)?.local_status(root)?;
+	if let Some((mode, artifact)) = load_month_pin(root)? {
+		status["month_pin"] = json!({
+			"artifact": artifact.id(),
+			"manifest": artifact,
+			"reason": if matches!(mode, MonthMode::Bootstrap) {
+				"month bootstrap"
+			} else {
+				"month re-bootstrap"
+			},
+		});
+	}
+	Ok(status)
+}
 
 fn maintenance_error(root: &Path, error: &anyhow::Error) -> Result<Value> {
 	let broken = if let Some(broken) = error.downcast_ref::<spansh_chain::BrokenChain>() {
@@ -1804,12 +1847,27 @@ async fn maintain_snapshot(
 	let month_mode = policy.month_mode;
 	// Fetch here, not in prepare, so a signal during verification reaches the
 	// hash worker instead of waiting for the hash to finish.
-	download::fetch(root, &a, reserve, policy.loopback, &mut shutdown).await?;
-	let pin = root.join(REBOOTSTRAP_PIN);
-	if matches!(month_mode, MonthMode::Rebootstrap) && !pin.try_exists()? {
-		// Pin only a verified download, as before.
-		atomic(&pin, &a)?;
-		eprintln!("Pinned month re-bootstrap artifact {}", a.id());
+	let pinned = |error: anyhow::Error| match month_mode.pin_file() {
+		// Interrupts and resource stops keep their text for callers that match on it.
+		Some(file) if !is_clean_import_stop(&error) => error.context(format!(
+			"pinned month artifact {} from {file} did not import; the pin stays until it \
+			 completes. If its local bytes are missing or corrupt, restore them or clear the \
+			 pin as described under periodic Spansh maintenance in docs/GALAXY-SYNC.md",
+			a.id()
+		)),
+		_ => error,
+	};
+	let resumed = month_mode.pin_file().is_some() && load_month_pin(root)?.is_some();
+	let fetched = download::fetch(root, &a, reserve, policy.loopback, &mut shutdown).await;
+	if resumed {
+		fetched.map_err(pinned)?;
+	} else if let Some(file) = month_mode.pin_file() {
+		fetched?;
+		// Pin only a verified download. A JSON `null` pin is an operator clear.
+		atomic(&root.join(file), &a)?;
+		eprintln!("Pinned month artifact {}", a.id());
+	} else {
+		fetched?;
 	}
 	let (stopped, _) = import_with_shutdown(
 		root,
@@ -1820,10 +1878,12 @@ async fn maintain_snapshot(
 		ImportMode::Local { month_mode },
 		shutdown,
 	)
-	.await?;
+	.await
+	.map_err(pinned)?;
 	let scope = scope::Scope::load(root)?;
-	if matches!(month_mode, MonthMode::Rebootstrap) {
-		fs::remove_file(root.join(REBOOTSTRAP_PIN))?;
+	if let Some(file) = month_mode.pin_file() {
+		// Successful import has durably published both checkpoint and chain entry.
+		fs::remove_file(root.join(file))?;
 		storage::sync_dir(root)?;
 	}
 	retirement::prune(
@@ -1842,27 +1902,82 @@ async fn maintain_snapshot(
 	))
 }
 
+fn legacy_month_bootstrap(
+	root: &Path,
+	scope: &str,
+	state: &spansh_chain::State,
+	loopback: bool,
+) -> Option<Artifact> {
+	let artifacts = root.join("artifacts");
+	state
+		.generations
+		.iter()
+		.filter(|g| g.kind == "month" && !g.complete)
+		.filter_map(|g| {
+			let id = &g.artifact;
+			if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+				return None;
+			}
+			let path = root.join("imports").join(format!("{id}-{scope}.json"));
+			let progress = Progress::load(&path, scope).ok()?;
+			let manifest: Artifact = load(&artifacts.join(format!("{id}.manifest.json"))).ok()?;
+			let source = artifacts
+				.join(format!("{id}.artifact"))
+				.symlink_metadata()
+				.ok()?;
+			(progress.ordinal > 0
+				&& manifest.kind == "month"
+				&& manifest.id() == *id
+				&& manifest.validate(loopback).is_ok()
+				&& source.is_file()
+				&& source.len() == manifest.bytes
+				&& artifacts.join(format!("{id}.complete.json")).is_file())
+			.then_some((progress.ordinal, g.cutoff, id, manifest))
+		})
+		.max_by_key(|&(ordinal, cutoff, id, _)| (ordinal, cutoff, id))
+		.map(|(_, _, _, manifest)| manifest)
+}
+
 async fn prepare_snapshot(
 	root: &Path,
 	urls: [&str; 4],
 	reserve: u64,
-	policy: MaintenancePolicy,
+	mut policy: MaintenancePolicy,
 	retirements: &mut Vec<retirement::Retirement>,
 ) -> Result<MaintenanceSnapshot> {
 	let scope = scope::Scope::load(root)?;
 	let scope_hash = scope.id();
 	let state = spansh_chain::State::load(root, &scope_hash)?;
-	let pin = root.join(REBOOTSTRAP_PIN);
-	if pin.try_exists()? {
-		ensure!(
-			matches!(policy.month_mode, MonthMode::Rebootstrap),
-			"month re-bootstrap is pending; resume with maintain --rebootstrap month --once"
-		);
-		let artifact: Artifact = load(&pin)?;
-		eprintln!(
-			"Resuming month re-bootstrap from pinned artifact {}",
-			artifact.id()
-		);
+	if let Some((mode, artifact)) = load_month_pin(root)? {
+		match mode {
+			MonthMode::Rebootstrap => ensure!(
+				matches!(policy.month_mode, MonthMode::Rebootstrap),
+				"month re-bootstrap is pending; resume with maintain --rebootstrap month --once"
+			),
+			MonthMode::Bootstrap => ensure!(
+				!matches!(policy.month_mode, MonthMode::Rebootstrap),
+				"month bootstrap is pending; resume with maintain --bootstrap month"
+			),
+			MonthMode::Normal => unreachable!("normal maintenance does not pin a month"),
+		}
+		policy.month_mode = mode;
+		eprintln!("Resuming pinned month artifact {}", artifact.id());
+		return Ok(MaintenanceSnapshot::Ready {
+			artifact,
+			policy,
+			reserve,
+		});
+	}
+	let needs_bootstrap = matches!(policy.month_mode, MonthMode::Bootstrap)
+		&& spansh_chain::Chain::from_generations(&state.generations)
+			.covered_until
+			.is_none();
+	if needs_bootstrap
+		&& !root.join(BOOTSTRAP_PIN).try_exists()?
+		&& let Some(artifact) = legacy_month_bootstrap(root, &scope_hash, &state, policy.loopback)
+	{
+		atomic(&root.join(BOOTSTRAP_PIN), &artifact)?;
+		eprintln!("Pinned existing month bootstrap artifact {}", artifact.id());
 		return Ok(MaintenanceSnapshot::Ready {
 			artifact,
 			policy,
@@ -1914,11 +2029,108 @@ async fn prepare_snapshot(
 			json!({"at":chrono::Utc::now(),"result":"no newer snapshot","spansh_coverage":state.status()}),
 		));
 	};
+	if matches!(policy.month_mode, MonthMode::Bootstrap) && (!needs_bootstrap || a.kind != "month")
+	{
+		policy.month_mode = MonthMode::Normal;
+	}
 	Ok(MaintenanceSnapshot::Ready {
 		artifact: a.clone(),
 		policy,
 		reserve,
 	})
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn legacy_bootstrap_pins_furthest_checkpoint_and_retires_superseded_dump() -> Result<()> {
+	let fixture = tempfile::tempdir()?;
+	let root = fixture.path();
+	init(root)?;
+	let scope = configure_scope(root, scope::Scope::All { all: true })?.id();
+	let input = root.join("source.gz");
+	fs::write(&input, b"fixture")?;
+	let older = Artifact {
+		url: "https://example.invalid/month".into(),
+		kind: "month".into(),
+		encoding: "gzip".into(),
+		bytes: 7,
+		etag: r#""old""#.into(),
+		sha256: None,
+		coverage_start: chrono::DateTime::UNIX_EPOCH,
+		coverage_end: "2026-12-10T04:00:00Z".parse()?,
+	};
+	let newer = Artifact {
+		etag: r#""new""#.into(),
+		coverage_end: "2026-12-11T04:00:00Z".parse()?,
+		..older.clone()
+	};
+	let mut paths = Vec::new();
+	for (artifact, ordinal) in [(&older, 150), (&newer, 5)] {
+		let source = download::adopt(root, artifact, &input)?;
+		let checkpoint = root
+			.join("imports")
+			.join(format!("{}-{scope}.json", artifact.id()));
+		let progress = Progress {
+			scope_hash: scope.clone(),
+			ordinal,
+			..Progress::default()
+		};
+		atomic(&checkpoint, &progress)?;
+		spansh_chain::record(root, artifact, &progress, MonthMode::Normal)?;
+		paths.push((source, checkpoint));
+	}
+
+	let mut retired = Vec::new();
+	let prepared = prepare_snapshot(
+		root,
+		["unused"; 4],
+		0,
+		MaintenancePolicy {
+			allow_full: false,
+			month_mode: MonthMode::Bootstrap,
+			loopback: false,
+			retain_completed_per_tier: 1,
+		},
+		&mut retired,
+	)
+	.await?;
+
+	let MaintenanceSnapshot::Ready {
+		artifact, policy, ..
+	} = prepared
+	else {
+		anyhow::bail!("legacy bootstrap did not select an artifact");
+	};
+	assert_eq!(artifact.id(), older.id());
+	assert_eq!(
+		load::<Artifact>(&root.join(BOOTSTRAP_PIN))?.id(),
+		older.id()
+	);
+	assert!(retired.is_empty());
+	assert!(paths[1].0.is_file());
+
+	let mut progress = Progress::load(&paths[0].1, &scope)?;
+	assert_eq!(progress.ordinal, 150);
+	progress.complete = true;
+	spansh_chain::record(root, &artifact, &progress, policy.month_mode)?;
+	atomic(&paths[0].1, &progress)?;
+	fs::remove_file(root.join(BOOTSTRAP_PIN))?;
+	retirement::prune(root, &scope, 1, &[], &mut retired)?;
+	assert!(retired.is_empty());
+	assert!(paths[1].0.is_file());
+
+	let day = Artifact {
+		kind: "day".into(),
+		..newer.clone()
+	};
+	spansh_chain::record(root, &day, &progress, MonthMode::Normal)?;
+	retirement::prune(root, &scope, 1, &[], &mut retired)?;
+	assert_eq!(retired.len(), 1);
+	assert!(paths[0].0.is_file());
+	assert!(!paths[1].0.exists());
+	assert!(paths[1].0.with_extension("complete.json").is_file());
+	assert_eq!(Progress::load(&paths[1].1, &scope)?.ordinal, 5);
+	Ok(())
 }
 
 #[derive(Clone)]

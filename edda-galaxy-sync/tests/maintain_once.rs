@@ -302,6 +302,15 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	success(cycle().args(["--rebootstrap", "month"])).await?;
 	assert_eq!(fixture.lock().await.gets.len(), downloads);
 	assert!(!rolling_root.join("spansh-rebootstrap.json").exists());
+	let old_month = month["artifact"]
+		.as_str()
+		.context("original month artifact")?;
+	assert!(!artifacts.join(format!("{old_month}.artifact")).exists());
+	assert!(
+		artifacts
+			.join(format!("{old_month}.complete.json"))
+			.exists()
+	);
 	let name: String = sqlx::query_scalar(
 		"SELECT data->>'name' FROM edda_galaxy.entity WHERE world='live' AND kind='system' AND key='103'",
 	)

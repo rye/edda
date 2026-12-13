@@ -669,6 +669,34 @@ accepted gap begins at the tracking epoch (1970-01-01 UTC) and ends at the
 start of the month window. `--bootstrap` applies only while the chain is empty,
 so it can stay set on later runs; `ops/galaxy-import/run-maintain.sh` passes it
 from `MAINTAIN_BOOTSTRAP`.
+
+Spansh regenerates its 1-month dump daily. After the download and before the
+import, maintenance records the manifest in `ROOT/spansh-bootstrap.json`.
+A restarted `maintain` uses the pinned local artifact and its checkpoint even
+after the upstream ETag changes. Both forms of `status` report the artifact and
+reason under `month_pin`. Maintenance clears the pin after recording the
+completed checkpoint and coverage generation, then resumes rolling selection
+on the next cycle.
+
+**Design decision:** On an unseeded root from an older binary, the first
+`maintain --bootstrap month` pins the available local month with the highest
+checkpoint ordinal, breaking ties by the latest cutoff. The normal import
+verifies the local bytes before resuming. Once that bootstrap completes and
+rolling coverage reaches the cutoff of an abandoned month from the same source,
+maintenance can retire its bytes while preserving the checkpoint and receipt.
+
+Maintenance never switches away from a pinned month on its own. If the
+pinned bytes are missing or fail verification, each cycle fails, and
+`maintenance.json` names the pinned artifact and its pin file. Restore the
+bytes that match the pinned manifest to resume. If the pinned local artifact
+cannot be restored, stop maintenance, back up `ROOT/spansh-bootstrap.json`,
+and replace its contents with JSON `null`. Restart with
+`maintain --bootstrap month` to select the current month for an unseeded root.
+The `null` entry bypasses recovery of an older local checkpoint until
+maintenance pins the newly downloaded artifact. Rows already written from the
+abandoned month stay in the database; the newest observation still wins for
+each field.
+
 When no rolling tier bridges the chain, `maintenance.json` and
 `status --spansh-coverage` show the last detected break, including the previous
 end, the available month window start, the gap in seconds when known, and the
@@ -679,8 +707,11 @@ generation (`spansh-rebootstrap.json`) and records the accepted gap in
 `accepted_gaps` when the import completes. The chain still lists the gap under
 `gaps`, and `continuous_since` restarts at the month window, so an accepted
 gap is never reported as coverage. While the pin exists, scheduled maintenance
-refuses to run. Rerun the same command after an interrupted import to resume
-the pinned generation, then resume normal maintenance. A continuous chain with
+refuses to run. A pending month bootstrap pin likewise makes `--rebootstrap`
+refuse to start. Rerun the same command after an interrupted import to resume
+the pinned generation, then resume normal maintenance. To abandon a
+re-bootstrap whose local bytes cannot be restored, stop maintenance, then back
+up and remove `spansh-rebootstrap.json`. A continuous chain with
 an available bridging generation refuses re-bootstrap. A legacy-only root can
 use the same command or `--bootstrap month`. Its watermark remains visible as
 an unanchored label, and the first accepted gap extends from the tracking
@@ -730,15 +761,16 @@ By default, `maintain` retains one completed source artifact per rolling tier
 for verification. Set `--retain-completed-per-tier N` (at least 1) to keep
 more. The newest completed generation of each tier is always kept. Maintenance
 keeps manifests, download receipts, import checkpoints, and chain records. It
-retires older rolling bytes only after this root's complete import checkpoint
-and complete chain entry exist for that artifact. It also removes superseded
-partial downloads and their durable offsets when a probe reports a different
-ETag for the same rolling URL. Full dumps, inputs referenced by an incomplete
-or unreadable import checkpoint in any scope, and inputs imported only through
-a shard inbox are kept. When another process holds the root's download,
-import, or verification lock, retirement waits for a later cycle. Retirement
-decisions depend only on durable state, so a rerun after a crash completes
-any remaining removals. Each cycle lists its retirements in
+retires older rolling bytes once this root records a complete checkpoint and
+chain entry for the artifact or marks a month bootstrap superseded. It also
+removes superseded partial downloads and their durable offsets when a probe
+reports a different ETag for the same rolling URL. Full dumps, shard inbox
+inputs, and inputs referenced by unreadable checkpoints remain protected.
+Incomplete checkpoints protect their inputs unless the completed bootstrap
+supersedes that month in the same scope. When another process holds the
+root's download, import, or verification lock, retirement waits for a later
+cycle. Retirement decisions depend only on durable state, so a rerun after a
+crash completes any remaining removals. Each cycle lists its retirements in
 `maintenance.json`. To verify retired bytes again, restore the original
 generation matching its pinned manifest and receipt.
 

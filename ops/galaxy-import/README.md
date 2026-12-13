@@ -128,9 +128,11 @@ watchdog to terminate the maintenance process if the database volume falls below
 the reserve. The watchdog logs to `watchdog.log`. The loop checks for month,
 week, and daily updates every six hours by default. Read
 `RUN_ROOT/root/maintenance.json` for the latest cycle result and timestamp.
-After the bootstrap import completes,
-`"$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" status --spansh-coverage`
-reports the month window and the accepted gap.
+Run `"$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" status --spansh-coverage`
+to see the pinned month during bootstrap and the accepted gap after completion.
+Restarting the runner resumes the pinned month. See
+[periodic Spansh maintenance](../../docs/GALAXY-SYNC.md#periodic-spansh-maintenance)
+for how to clear a pin when the artifact is unavailable.
 Check `run.log` for previous cycles and startup steps, and `launch.log` for
 errors launching the runner. An SSH launch waits up to 30 seconds for the
 maintenance process to appear. If startup takes longer, check the logs and PID
@@ -138,10 +140,10 @@ before retrying.
 
 Maintenance retains one completed rolling dump per tier by default. Set
 `MAINTAIN_RETAIN_COMPLETED_PER_TIER` to keep more; the minimum is 1, so the
-newest completed dump of each tier is always kept. Dumps with an incomplete
-import checkpoint are never retired. Manifests, receipts, checkpoints and
-coverage history remain available. Check `maintenance.json` for completed
-dump and superseded partial retirements.
+newest completed dump of each tier is always kept. Incomplete imports retain
+their dump bytes unless a completed month bootstrap supersedes them.
+Manifests, receipts, checkpoints and coverage history remain available.
+Check `maintenance.json` for retirement results.
 
 If maintenance reports a broken chain, stop the runner and use the deployed
 binary to run `maintain --rebootstrap month --once` with the same root, writer

@@ -3,13 +3,107 @@
 use anyhow::{Context, Result, ensure};
 use edda_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
-use std::{fs, process::Stdio, time::Duration};
+use std::{
+	fs,
+	io::Write,
+	process::Stdio,
+	sync::{
+		Arc,
+		atomic::{AtomicUsize, Ordering},
+	},
+	time::Duration,
+};
 use tokio::{
+	io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+	net::TcpListener,
 	process::Command,
+	task::JoinHandle,
 	time::{sleep, timeout},
 };
 
 const WAIT: Duration = Duration::from_secs(90);
+
+struct MonthFixture {
+	base: String,
+	release: Arc<AtomicUsize>,
+	gets: Arc<AtomicUsize>,
+	server: JoinHandle<Result<()>>,
+}
+
+impl MonthFixture {
+	async fn start(original: Vec<u8>) -> Result<Self> {
+		let listener = TcpListener::bind("127.0.0.1:0").await?;
+		let base = format!("http://{}", listener.local_addr()?);
+		let release = Arc::new(AtomicUsize::new(0));
+		let gets = Arc::new(AtomicUsize::new(0));
+		let current = Arc::clone(&release);
+		let requests = Arc::clone(&gets);
+		let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+		encoder.write_all(br#"[{"id64":4097,"name":"New fixture","coords":{"x":0,"y":0,"z":0},"date":"2026-11-01 00:00:00"}]"#)?;
+		let newer = encoder.finish()?;
+		let server = tokio::spawn(async move {
+			loop {
+				let (socket, _) = listener.accept().await?;
+				let mut socket = BufReader::new(socket);
+				let mut request = String::new();
+				socket.read_line(&mut request).await?;
+				let mut words = request.split_whitespace();
+				let method = words.next().context("HTTP method")?;
+				let path = words.next().context("HTTP path")?;
+				loop {
+					let mut header = String::new();
+					if socket.read_line(&mut header).await? == 0 || header == "\r\n" {
+						break;
+					}
+				}
+				let version = current.load(Ordering::Relaxed);
+				let (body, modified) = if version == 0 {
+					(&original, "Sat, 31 Oct 2026 04:39:29 GMT")
+				} else {
+					(&newer, "Sun, 01 Nov 2026 04:39:29 GMT")
+				};
+				let headers = format!(
+					"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\nETag: \"{path}-{version}\"\r\nLast-Modified: {modified}\r\n\r\n",
+					body.len()
+				);
+				socket.write_all(headers.as_bytes()).await?;
+				if method == "GET" {
+					requests.fetch_add(1, Ordering::Relaxed);
+					socket.write_all(body).await?;
+				}
+			}
+		});
+		Ok(Self {
+			base,
+			release,
+			gets,
+			server,
+		})
+	}
+
+	fn maintain(&self, command: &mut Command) {
+		command.args([
+			"maintain",
+			"--once",
+			"--bootstrap",
+			"month",
+			"--reserve-bytes",
+			"0",
+			"--allow-loopback-http",
+		]);
+		for tier in ["day", "week", "month"] {
+			command
+				.arg(format!("--{tier}-url"))
+				.arg(format!("{}/{tier}", self.base));
+		}
+	}
+}
+
+impl Drop for MonthFixture {
+	fn drop(&mut self) {
+		self.server.abort();
+	}
+}
 
 #[tokio::test]
 #[ignore = "explicit owned PostgreSQL fixture proof"]
@@ -19,7 +113,11 @@ const WAIT: Duration = Duration::from_secs(90);
 )]
 async fn import_signals_checkpoint_and_resume() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
-	for signal in [libc::SIGTERM, libc::SIGINT] {
+	for (signal, bootstrap) in [
+		(libc::SIGTERM, false),
+		(libc::SIGINT, false),
+		(libc::SIGTERM, true),
+	] {
 		let database = pg.create_database().await?;
 		let mut db = database.connect().await?;
 		edda_galaxy::migrate(&mut db).await?;
@@ -110,8 +208,21 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 		)
 		.execute(&mut db)
 		.await?;
-		let mut child = command()
-			.args(["import", "--manifest", manifest_arg])
+		let fixture = if bootstrap {
+			Some(MonthFixture::start(fs::read(&source)?).await?)
+		} else {
+			None
+		};
+		let import = || {
+			let mut cmd = command();
+			if let Some(fixture) = &fixture {
+				fixture.maintain(&mut cmd);
+			} else {
+				cmd.args(["import", "--manifest", manifest_arg]);
+			}
+			cmd
+		};
+		let mut child = import()
 			.stderr(Stdio::from(fs::File::create(&stderr)?))
 			.spawn()?;
 		timeout(WAIT, async {
@@ -180,13 +291,59 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 		.execute(&mut db)
 		.await?;
 
-		let output = timeout(
-			WAIT,
-			command()
-				.args(["import", "--manifest", manifest_arg])
-				.output(),
-		)
-		.await??;
+		let status = || async {
+			let output = timeout(
+				WAIT,
+				command().args(["status", "--spansh-coverage"]).output(),
+			)
+			.await??;
+			ensure!(
+				output.status.success(),
+				"fixture status failed: {}",
+				String::from_utf8_lossy(&output.stderr)
+			);
+			Ok::<Value, anyhow::Error>(serde_json::from_slice(&output.stdout)?)
+		};
+		let pin = root.join("spansh-bootstrap.json");
+		if let Some(fixture) = &fixture {
+			assert_eq!(fixture.gets.load(Ordering::Relaxed), 1);
+			assert!(pin.is_file());
+			let pending = status().await?;
+			assert_eq!(pending["month_pin"]["reason"], "month bootstrap");
+			assert_eq!(pending["month_pin"]["manifest"]["etag"], r#""/month-0""#);
+			assert!(
+				checkpoint
+					.file_name()
+					.context("checkpoint name")?
+					.to_string_lossy()
+					.starts_with(
+						pending["month_pin"]["artifact"]
+							.as_str()
+							.context("pinned artifact")?
+					)
+			);
+			fixture.release.store(1, Ordering::Relaxed);
+
+			let artifact = pending["month_pin"]["artifact"]
+				.as_str()
+				.context("pinned artifact")?;
+			let local = root.join("artifacts").join(format!("{artifact}.artifact"));
+			let backup = temp.path().join("pinned-backup.gz");
+			fs::rename(&local, &backup)?;
+			let missing = timeout(WAIT, import().output()).await??;
+			fs::rename(backup, local)?;
+			assert!(!missing.status.success());
+			let error = String::from_utf8_lossy(&missing.stderr);
+			assert!(
+				error.contains(&format!("pinned month artifact {artifact}"))
+					&& error.contains("spansh-bootstrap.json"),
+				"missing pinned bytes: {error}"
+			);
+			assert!(pin.is_file());
+			assert_eq!(fixture.gets.load(Ordering::Relaxed), 1);
+		}
+
+		let output = timeout(WAIT, import().output()).await??;
 		ensure!(
 			output.status.success(),
 			"resume: {}",
@@ -195,6 +352,22 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 		let progress: Value = serde_json::from_slice(&fs::read(checkpoint)?)?;
 		assert_eq!(progress["ordinal"], 4096);
 		assert_eq!(progress["complete"], true);
+		if let Some(fixture) = &fixture {
+			assert_eq!(fixture.gets.load(Ordering::Relaxed), 1);
+			assert!(!pin.exists());
+			let coverage = status().await?;
+			assert!(coverage.get("month_pin").is_none());
+			assert_eq!(coverage["chain"]["covered_until"], "2026-10-30T22:00:00Z");
+			let output = timeout(WAIT, import().output()).await??;
+			ensure!(
+				output.status.success(),
+				"rolling cycle: {}",
+				String::from_utf8_lossy(&output.stderr)
+			);
+			let report: Value = serde_json::from_slice(&fs::read(root.join("maintenance.json"))?)?;
+			assert_eq!(report["kind"], "day");
+			assert_eq!(fixture.gets.load(Ordering::Relaxed), 2);
+		}
 	}
 	pg.stop().await
 }

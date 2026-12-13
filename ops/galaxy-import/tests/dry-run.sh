@@ -36,7 +36,7 @@ cat > "$RUN_ROOT/bin/edda-galaxy-sync" <<'STUB'
 set -eu
 [ -n "$DATABASE_URL" ]
 if [ "$*" = "maintain --help" ]; then
-	[ -n "${OLD_BINARY:-}" ] || echo '  --bootstrap <MODE>'
+	[ -n "${OLD_BINARY:-}" ] || printf '  --bootstrap <MODE>\n  --retain-completed-per-tier <N>\n'
 	exit 0
 fi
 printf 'sync' >> "$CALLS"
@@ -395,6 +395,8 @@ refuses 'Set EDDA_ROLE=maintain' env EDDA_IMPORT_ENV="$import_env" "$SCRIPTS/run
 refuses 'Set EDDA_ROLE=import' "$SCRIPTS/run-import.sh"
 refuses 'requires a binary supporting maintain --bootstrap' env OLD_BINARY=1 MAINTAIN_BOOTSTRAP=month "$SCRIPTS/run-maintain.sh"
 refuses 'Could not confirm maintenance startup' env OLD_BINARY=1 MAINTAIN_BOOTSTRAP=month "$SCRIPTS/start-remote-maintain.sh"
+refuses 'must be at least 1' env MAINTAIN_RETAIN_COMPLETED_PER_TIER=0 "$SCRIPTS/run-maintain.sh"
+refuses 'requires a binary supporting maintain --retain-completed-per-tier' env OLD_BINARY=1 MAINTAIN_RETAIN_COMPLETED_PER_TIER=2 "$SCRIPTS/run-maintain.sh"
 [ ! -s "$CALLS" ]
 [ ! -e "$RUN_ROOT/run.pid" ]
 AVAILABLE=1 "$SCRIPTS/run-maintain.sh" 2> "$tmp/floor"
@@ -406,14 +408,14 @@ grep -q 'Disk-floor stop is active' "$tmp/floor"
 rm "$RUN_ROOT/disk-floor.stop"
 refuses 'Could not confirm maintenance startup' env FAIL_MAINTAIN=1 "$SCRIPTS/start-remote-maintain.sh"
 : > "$CALLS"
-MAINTAIN_BOOTSTRAP=month MAINTAIN_INTERVAL_SECONDS=3600 "$SCRIPTS/run-maintain.sh"
+MAINTAIN_BOOTSTRAP=month MAINTAIN_INTERVAL_SECONDS=3600 MAINTAIN_RETAIN_COMPLETED_PER_TIER=2 "$SCRIPTS/run-maintain.sh"
 root=$RUN_ROOT/root
 cat > "$tmp/maintain-expected" <<EXPECTED
 sync <--root> <$root> <init>
 sync <--root> <$root> <migrate>
 sync <--root> <$root> <configure-scope> <--all>
 sync <--root> <$root> <--database-volume> <$RUN_ROOT/..> <--disk-reserve-bytes> <1025> <configure-budget> <--manifest> <$RUN_ROOT/baseline-manifest.json> <--disk-floor-only>
-sync <--root> <$root> <--database-volume> <$RUN_ROOT/..> <--disk-reserve-bytes> <1025> <maintain> <--reserve-bytes> <1025> <--interval-seconds> <3600> <--bootstrap> <month>
+sync <--root> <$root> <--database-volume> <$RUN_ROOT/..> <--disk-reserve-bytes> <1025> <maintain> <--reserve-bytes> <1025> <--interval-seconds> <3600> <--bootstrap> <month> <--retain-completed-per-tier> <2>
 EXPECTED
 diff -u "$tmp/maintain-expected" "$CALLS"
 

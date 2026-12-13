@@ -132,11 +132,23 @@ set --
 if [ -n "${MAINTAIN_BOOTSTRAP:-}" ]; then
 	set -- --bootstrap "$MAINTAIN_BOOTSTRAP"
 fi
+if [ -n "${MAINTAIN_RETAIN_COMPLETED_PER_TIER:-}" ]; then
+	require_uint "$MAINTAIN_RETAIN_COMPLETED_PER_TIER" MAINTAIN_RETAIN_COMPLETED_PER_TIER
+	[ "$MAINTAIN_RETAIN_COMPLETED_PER_TIER" -ge 1 ] ||
+		die "MAINTAIN_RETAIN_COMPLETED_PER_TIER must be at least 1"
+	set -- "$@" --retain-completed-per-tier "$MAINTAIN_RETAIN_COMPLETED_PER_TIER"
+fi
 [ -r "${MAINTAIN_BUDGET_MANIFEST:-$MANIFEST}" ] || die "A full compressed dump manifest is required for configure-budget"
-if [ -n "${MAINTAIN_BOOTSTRAP:-}" ]; then
+if [ -n "${MAINTAIN_BOOTSTRAP:-}${MAINTAIN_RETAIN_COMPLETED_PER_TIER:-}" ]; then
 	help=$("$SYNC" maintain --help) || die "Cannot read maintain help from $SYNC"
+fi
+if [ -n "${MAINTAIN_BOOTSTRAP:-}" ]; then
 	printf '%s\n' "$help" | grep -Eq '(^|[[:space:]])--bootstrap([[:space:]=]|$)' ||
 		die "MAINTAIN_BOOTSTRAP requires a binary supporting maintain --bootstrap"
+fi
+if [ -n "${MAINTAIN_RETAIN_COMPLETED_PER_TIER:-}" ]; then
+	printf '%s\n' "$help" | grep -Eq '(^|[[:space:]])--retain-completed-per-tier([[:space:]=]|$)' ||
+		die "MAINTAIN_RETAIN_COMPLETED_PER_TIER requires a binary supporting maintain --retain-completed-per-tier"
 fi
 mkdir -p tmp
 export TMPDIR="$RUN_ROOT/tmp"

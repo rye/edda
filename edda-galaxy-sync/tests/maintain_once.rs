@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use edda_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
-use std::{io::Write, path::Path, process::Stdio, sync::Arc, time::Duration};
+use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
 	io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
 	net::TcpListener,
@@ -9,14 +9,12 @@ use tokio::{
 	sync::Mutex,
 };
 
-fn dump(id: u64) -> Result<Vec<u8>> {
+fn dump(id: u64, older: Option<Value>) -> Result<Vec<u8>> {
 	let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-	write!(
-		gzip,
-		"{}",
-		json!([{"id64":id,"name":format!("Fixture {id}"),
-		"coords":{"x":0,"y":0,"z":0},"date":"2026-12-10 21:59:00"}])
-	)?;
+	let mut records = vec![json!({"id64":id,"name":format!("Fixture {id}"),
+		"coords":{"x":0,"y":0,"z":0},"date":"2026-12-10 21:59:00"})];
+	records.extend(older);
+	serde_json::to_writer(&mut gzip, &records)?;
 	Ok(gzip.finish()?)
 }
 
@@ -77,7 +75,7 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	}
 	let full_data = roots.path().join("baseline.gz");
 	let full_manifest = roots.path().join("baseline.json");
-	let full_bytes = dump(90)?;
+	let full_bytes = dump(90, None)?;
 	std::fs::write(&full_data, &full_bytes)?;
 	std::fs::write(
 		&full_manifest,
@@ -124,12 +122,21 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 				if method == "GET" {
 					state.gets.push(path.into());
 				}
-				(state.release, dump(100 + state.release as u64)?)
+				let older = (state.release == 4).then(|| {
+					json!({
+						"id64":103,"name":"Older name","coords":{"x":0,"y":0,"z":0},
+						"date":"2026-12-01 00:00:00"
+					})
+				});
+				(state.release, dump(100 + state.release as u64, older)?)
 			};
 			let modified = [
 				"Sat, 12 Dec 2026 04:39:29 GMT",
 				"Sun, 13 Dec 2026 04:39:29 GMT",
 				"Tue, 15 Dec 2026 04:39:29 GMT",
+				"Wed, 16 Dec 2026 04:39:29 GMT",
+				"Mon, 25 Jan 2027 04:39:29 GMT",
+				"Tue, 26 Jan 2027 04:39:29 GMT",
 			][release];
 			let etag = release;
 			let headers = format!(
@@ -143,8 +150,8 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 		}
 		Ok::<_, anyhow::Error>(())
 	});
-	let cycle = || {
-		let mut cmd = command(&rolling_root, url.as_str());
+	let cycle_for = |root: &Path, database: &str| {
+		let mut cmd = command(root, database);
 		cmd.args([
 			"maintain",
 			"--once",
@@ -159,6 +166,7 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 		cmd.arg("--full-url").arg(format!("http://{address}/full"));
 		cmd
 	};
+	let cycle = || cycle_for(&rolling_root, url.as_str());
 	let refused = cycle().output().await?;
 	assert!(!refused.status.success());
 	assert!(String::from_utf8_lossy(&refused.stderr).contains("--bootstrap month"));
@@ -225,6 +233,124 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 		.fetch_one(&mut db)
 		.await?;
 	assert_eq!(systems, 4);
+	let before = cycle().args(["--rebootstrap", "month"]).output().await?;
+	assert!(!before.status.success());
+	assert_eq!(fixture.lock().await.gets.len(), 3);
+
+	let artifacts = rolling_root.join("artifacts");
+	let (abandoned_id, manifest) = std::fs::read_dir(&artifacts)?
+		.find_map(|entry| {
+			let path = entry.ok()?.path();
+			let id = path
+				.file_name()?
+				.to_str()?
+				.strip_suffix(".discovered.json")?
+				.to_owned();
+			let manifest = std::fs::read(&path).ok()?;
+			let value: Value = serde_json::from_slice(&manifest).ok()?;
+			(value["etag"] == "\"/month-2\"").then_some((id, manifest))
+		})
+		.context("previous month pin")?;
+	std::fs::write(
+		artifacts.join(format!("{abandoned_id}.manifest.json")),
+		manifest,
+	)?;
+	let part = artifacts.join(format!("{abandoned_id}.part"));
+	let offset = part.with_extension("part.synced");
+	std::fs::write(&part, b"partial")?;
+	std::fs::write(&offset, b"7")?;
+	fixture.lock().await.release = 3;
+	success(&mut cycle()).await?;
+	assert!(!part.exists() && !offset.exists());
+	let report = state(&rolling_root)?;
+	let events = report["retirements"].as_array().context("retirements")?;
+	assert_eq!(events.len(), 2);
+	assert!(events.iter().any(|event| event["artifact"] == abandoned_id));
+	let retirement = events
+		.iter()
+		.find(|event| event["kind"] == "day")
+		.context("day retirement")?;
+	assert_eq!(retirement["kind"], "day");
+	let retired = retirement["artifact"]
+		.as_str()
+		.context("retired artifact id")?;
+	assert!(!artifacts.join(format!("{retired}.artifact")).exists());
+	assert!(artifacts.join(format!("{retired}.complete.json")).exists());
+	assert!(artifacts.join(format!("{retired}.manifest.json")).exists());
+
+	fixture.lock().await.release = 4;
+	assert!(!cycle().output().await?.status.success());
+	let broken = state(&rolling_root)?["broken_chain"].clone();
+	assert_eq!(broken["gap_seconds"], 10 * 24 * 60 * 60);
+	let status = |root: &Path| {
+		let mut cmd = command(root, url.as_str());
+		cmd.args(["status", "--spansh-coverage"]);
+		cmd
+	};
+	let report: Value = serde_json::from_slice(&success(&mut status(&rolling_root)).await?)?;
+	assert_eq!(report["broken_chain"], broken);
+	let mut missing_database = url.clone();
+	missing_database.set_path("edda_test_missing");
+	let failed = cycle_for(&rolling_root, missing_database.as_str())
+		.args(["--rebootstrap", "month"])
+		.output()
+		.await?;
+	assert!(!failed.status.success());
+	assert!(rolling_root.join("spansh-rebootstrap.json").exists());
+	let downloads = fixture.lock().await.gets.len();
+	fixture.lock().await.release = 5;
+	success(cycle().args(["--rebootstrap", "month"])).await?;
+	assert_eq!(fixture.lock().await.gets.len(), downloads);
+	assert!(!rolling_root.join("spansh-rebootstrap.json").exists());
+	let name: String = sqlx::query_scalar(
+		"SELECT data->>'name' FROM edda_galaxy.entity WHERE world='live' AND kind='system' AND key='103'",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	assert_eq!(name, "Fixture 103");
+	let report: Value = serde_json::from_slice(&success(&mut status(&rolling_root)).await?)?;
+	assert_eq!(
+		report["accepted_gaps"]
+			.as_array()
+			.context("accepted gaps")?
+			.len(),
+		2
+	);
+	assert_eq!(report["accepted_gaps"][1]["start"], "2026-12-15T22:00:00Z");
+	assert_eq!(report["accepted_gaps"][1]["end"], "2026-12-25T22:00:00Z");
+	assert!(report.get("broken_chain").is_none());
+
+	fixture.lock().await.release = 5;
+	let refused = cycle().args(["--rebootstrap", "month"]).output().await?;
+	assert!(!refused.status.success());
+	assert!(String::from_utf8_lossy(&refused.stderr).contains("can extend the continuous chain"));
+	let zero = cycle()
+		.args(["--retain-completed-per-tier", "0"])
+		.output()
+		.await?;
+	assert!(!zero.status.success());
+	success(&mut cycle()).await?;
+	let latest = state(&rolling_root)?;
+	assert_eq!(latest["kind"], "day");
+	// The newest completed month, week, and day generations keep their bytes.
+	let mut retained: Vec<_> = std::fs::read_dir(&artifacts)?
+		.filter_map(|entry| {
+			let name = entry.ok()?.file_name().into_string().ok()?;
+			name.strip_suffix(".artifact").map(str::to_owned)
+		})
+		.collect();
+	retained.sort();
+	assert_eq!(retained.len(), 3);
+	assert!(retained.iter().any(|id| latest["artifact"] == id.as_str()));
+
+	let legacy = roots.path().join("legacy");
+	success(command(&legacy, url.as_str()).arg("init")).await?;
+	success(command(&legacy, url.as_str()).args(["configure-scope", "--all"])).await?;
+	std::fs::write(legacy.join("coverage.json"), br#""2026-12-14T22:00:00Z""#)?;
+	success(cycle_for(&legacy, url.as_str()).args(["--rebootstrap", "month"])).await?;
+	let report: Value = serde_json::from_slice(&success(&mut status(&legacy)).await?)?;
+	assert_eq!(report["chain"]["legacy_watermark"], "2026-12-14T22:00:00Z");
+	assert_eq!(report["accepted_gaps"][0]["end"], "2026-12-26T22:00:00Z");
 	server.abort();
 	Ok(())
 }

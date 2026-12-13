@@ -136,6 +136,20 @@ errors launching the runner. An SSH launch waits up to 30 seconds for the
 maintenance process to appear. If startup takes longer, check the logs and PID
 before retrying.
 
+Maintenance retains one completed rolling dump per tier by default. Set
+`MAINTAIN_RETAIN_COMPLETED_PER_TIER` to keep more; the minimum is 1, so the
+newest completed dump of each tier is always kept. Dumps with an incomplete
+import checkpoint are never retired. Manifests, receipts, checkpoints and
+coverage history remain available. Check `maintenance.json` for completed
+dump and superseded partial retirements.
+
+If maintenance reports a broken chain, stop the runner and use the deployed
+binary to run `maintain --rebootstrap month --once` with the same root, writer
+connection, database volume, and reserve settings. Repeat that command to
+resume an interrupted recovery before starting the runner again. The
+[coverage documentation](../../docs/GALAXY-SYNC.md) also describes full-dump
+recovery and recovery from a legacy watermark.
+
 The runner checks the database volume before any startup step. A low-space
 check or watchdog stop creates `RUN_ROOT/disk-floor.stop` and exits cleanly.
 Restore free space above the reserve, remove that marker, and start the runner

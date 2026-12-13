@@ -2,7 +2,7 @@ use crate::{
 	Artifact, Progress,
 	storage::{atomic, load},
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Days, NaiveTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -148,10 +148,14 @@ const FILE: &str = "spansh-coverage.json";
 pub struct State {
 	scope_hash: String,
 	pub generations: Vec<Generation>,
+	/// Older binaries read only this field, so it mirrors the first accepted gap.
+	#[serde(default)]
 	accepted_gap: Option<AcceptedGap>,
+	#[serde(default)]
+	accepted_gaps: Vec<AcceptedGap>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct AcceptedGap {
 	start: Instant,
 	end: Instant,
@@ -166,7 +170,11 @@ impl State {
 	pub fn load(root: &Path, scope: &str) -> Result<Self> {
 		let path = root.join(FILE);
 		if path.try_exists()? {
-			let state: Self = load(&path)?;
+			let mut state: Self = load(&path)?;
+			let first = state.accepted_gap.take();
+			if state.accepted_gaps.is_empty() {
+				state.accepted_gaps.extend(first);
+			}
 			ensure!(state.scope_hash == scope, "Spansh chain scope changed");
 			return Ok(state);
 		}
@@ -191,26 +199,56 @@ impl State {
 
 	pub fn status(&self) -> Value {
 		json!({"scope_hash":self.scope_hash,
-			"chain":Chain::from_generations(&self.generations),"accepted_gap":self.accepted_gap})
+			"chain":Chain::from_generations(&self.generations),
+			"accepted_gap":self.accepted_gaps.first(),"accepted_gaps":self.accepted_gaps})
+	}
+
+	pub fn local_status(&self, root: &Path) -> Result<Value> {
+		let mut status = self.status();
+		let path = root.join("maintenance.json");
+		if path.try_exists()? {
+			let maintenance: Value = load(&path)?;
+			let chain = Chain::from_generations(&self.generations);
+			if let Some(broken) = maintenance
+				.get("broken_chain")
+				.filter(|value| !value.is_null())
+				&& broken["previous_end"] == json!(chain.covered_until.or(chain.legacy_watermark))
+			{
+				status["broken_chain"] = broken.clone();
+			}
+		}
+		Ok(status)
 	}
 }
 
-/// Called under import.lock, after the final chunk commit and successful EOF.
-pub fn record(root: &Path, a: &Artifact, progress: &Progress, bootstrap_month: bool) -> Result<()> {
+#[derive(Clone, Copy)]
+pub enum MonthMode {
+	Normal,
+	Bootstrap,
+	Rebootstrap,
+}
+
+pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -> Result<()> {
 	let mut state = State::load(root, &progress.scope_hash)?;
 	let cutoff = cutoff(a.coverage_end);
-	if bootstrap_month
-		&& a.kind == "month"
-		&& progress.complete
-		&& Chain::from_generations(&state.generations)
-			.covered_until
-			.is_none()
-	{
-		state.accepted_gap = Some(AcceptedGap {
-			start: DateTime::UNIX_EPOCH,
-			end: window_start("month", cutoff).context("month window out of range")?,
-			accepted_by_operator: true,
-		});
+	if a.kind == "month" && progress.complete {
+		let chain = Chain::from_generations(&state.generations);
+		let start = match mode {
+			MonthMode::Bootstrap if chain.covered_until.is_none() => Some(DateTime::UNIX_EPOCH),
+			MonthMode::Rebootstrap => chain
+				.covered_until
+				.or_else(|| chain.legacy_watermark.map(|_| DateTime::UNIX_EPOCH)),
+			_ => None,
+		};
+		let end = window_start("month", cutoff).context("month window out of range")?;
+		if let Some(start) = start.filter(|&start| !joins(end, start)) {
+			eprintln!("Accepted Spansh coverage gap from {start} to {end}");
+			state.accepted_gaps.push(AcceptedGap {
+				start,
+				end,
+				accepted_by_operator: true,
+			});
+		}
 	}
 	let observed = progress
 		.observed_data_cutoff
@@ -220,6 +258,9 @@ pub fn record(root: &Path, a: &Artifact, progress: &Progress, bootstrap_month: b
 		.iter_mut()
 		.find(|g| g.kind == a.kind && g.source_url == a.url && g.etag == a.etag)
 	{
+		if progress.complete {
+			g.artifact = a.id();
+		}
 		g.complete |= progress.complete;
 		g.observed_data_cutoff = g.observed_data_cutoff.max(observed);
 	} else {
@@ -233,16 +274,38 @@ pub fn record(root: &Path, a: &Artifact, progress: &Progress, bootstrap_month: b
 			complete: progress.complete,
 		});
 	}
+	state.accepted_gap = state.accepted_gaps.first().cloned();
 	atomic(&root.join(FILE), &state)
 }
+
+#[derive(Debug, Serialize)]
+pub struct BrokenChain {
+	previous_end: Option<Instant>,
+	month_start: Option<Instant>,
+	gap_seconds: Option<i64>,
+	recovery_command: &'static str,
+}
+
+impl std::fmt::Display for BrokenChain {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(
+			f,
+			"broken Spansh coverage chain; no rolling tier bridges it. Run {}",
+			self.recovery_command
+		)
+	}
+}
+
+impl std::error::Error for BrokenChain {}
 
 pub fn select<'a>(
 	artifacts: &'a [Artifact],
 	generations: &[Generation],
 	allow_full: bool,
-	bootstrap_month: bool,
+	mode: MonthMode,
 ) -> Result<Option<&'a Artifact>> {
-	let end = Chain::from_generations(generations).covered_until;
+	let chain = Chain::from_generations(generations);
+	let end = chain.covered_until;
 	let mut has_newer = false;
 	let mut full: Option<&Artifact> = None;
 	let mut month: Option<&Artifact> = None;
@@ -276,21 +339,49 @@ pub fn select<'a>(
 			rolling = Some((a, days, cutoff));
 		}
 	}
+	if matches!(mode, MonthMode::Rebootstrap) {
+		let previous = end.or(chain.legacy_watermark)
+			.context("re-bootstrap requires an existing chain or legacy watermark; use --bootstrap month for a fresh root")?;
+		ensure!(
+			rolling.is_none(),
+			"re-bootstrap refused: a rolling tier can extend the continuous chain"
+		);
+		let candidate = month.context("re-bootstrap requires a newer month snapshot")?;
+		let start = window_start("month", cutoff(candidate.coverage_end))
+			.context("month window out of range")?;
+		ensure!(
+			end.is_none() || !joins(start, previous),
+			"re-bootstrap refused: the month window overlaps the previous coverage watermark"
+		);
+		return Ok(Some(candidate));
+	}
 	if !has_newer {
 		return Ok(None);
 	}
 	if let Some((a, _, _)) = rolling {
 		return Ok(Some(a));
 	}
-	if bootstrap_month && end.is_none() && month.is_some() {
+	if matches!(mode, MonthMode::Bootstrap) && end.is_none() && month.is_some() {
 		return Ok(month);
 	}
 	if allow_full && full.is_some() {
 		return Ok(full);
 	}
-	bail!(
-		"broken Spansh coverage chain; no rolling tier bridges it. For an empty chain, pass --bootstrap month to accept the earlier gap"
-	)
+	let previous_end = end.or(chain.legacy_watermark);
+	let month_start = month.and_then(|a| window_start("month", cutoff(a.coverage_end)));
+	Err(BrokenChain {
+		previous_end,
+		month_start,
+		gap_seconds: previous_end
+			.zip(month_start)
+			.map(|(end, start)| (start - end).num_seconds().max(0)),
+		recovery_command: if previous_end.is_some() {
+			"maintain --rebootstrap month --once"
+		} else {
+			"maintain --bootstrap month --once"
+		},
+	}
+	.into())
 }
 
 #[cfg(test)]
@@ -331,10 +422,10 @@ mod tests {
 		let mut generations = vec![generation(&artifact("full", 0), true)];
 		for day in 1..=3 {
 			let list = ["full", "month", "week", "day"].map(|tier| artifact(tier, day));
-			let selected = select(&list, &generations, false, false)?.unwrap();
+			let selected = select(&list, &generations, false, MonthMode::Normal)?.unwrap();
 			assert_eq!(selected.kind, "day");
 			generations.push(generation(selected, true));
-			assert!(select(&list, &generations, false, false)?.is_none());
+			assert!(select(&list, &generations, false, MonthMode::Normal)?.is_none());
 		}
 		let chain = Chain::from_generations(&generations);
 		assert_eq!(chain.continuous_since, Some(cutoff(publication(0))));
@@ -345,25 +436,29 @@ mod tests {
 		for (new_day, tier) in [(5, "week"), (13, "month")] {
 			let list = ["full", "month", "week", "day"].map(|kind| artifact(kind, new_day));
 			assert_eq!(
-				select(&list, &generations, false, false)?.unwrap().kind,
+				select(&list, &generations, false, MonthMode::Normal)?
+					.unwrap()
+					.kind,
 				tier
 			);
 		}
 		let list = ["full", "day", "week", "month"].map(|kind| artifact(kind, 43));
 		assert!(
-			select(&list, &generations, false, false)
+			select(&list, &generations, false, MonthMode::Normal)
 				.unwrap_err()
 				.to_string()
 				.contains("broken Spansh coverage chain")
 		);
 		assert_eq!(
-			select(&list, &generations, true, false)?.unwrap().kind,
+			select(&list, &generations, true, MonthMode::Normal)?
+				.unwrap()
+				.kind,
 			"full"
 		);
 
 		let mut repeated = artifact("day", 4);
 		repeated.etag = artifact("day", 1).etag;
-		assert!(select(&[repeated], &generations, false, false)?.is_none());
+		assert!(select(&[repeated], &generations, false, MonthMode::Normal)?.is_none());
 		Ok(())
 	}
 
@@ -391,6 +486,43 @@ mod tests {
 		let repaired = Chain::from_generations(&generations);
 		assert_eq!(repaired.baseline_status, "anchored");
 		assert!(repaired.gaps.is_empty());
+	}
+
+	#[test]
+	fn loads_old_accepted_gap_and_records_recovery_only_once() -> Result<()> {
+		let root = tempfile::tempdir()?;
+		let initial = artifact("month", 0);
+		let gap = json!({
+			"start": DateTime::UNIX_EPOCH,
+			"end": window_start("month", cutoff(initial.coverage_end)),
+			"accepted_by_operator": true,
+		});
+		atomic(
+			&root.path().join(FILE),
+			&json!({
+				"scope_hash": "scope",
+				"generations": [generation(&initial, true)],
+				"accepted_gap": gap,
+			}),
+		)?;
+		let recovery = artifact("month", 40);
+		let progress = Progress {
+			scope_hash: "scope".into(),
+			complete: true,
+			..Progress::default()
+		};
+		for _ in 0..2 {
+			record(root.path(), &recovery, &progress, MonthMode::Rebootstrap)?;
+		}
+		let state = State::load(root.path(), "scope")?;
+		assert_eq!(state.generations.len(), 2);
+		let status = state.status();
+		assert_eq!(status["accepted_gaps"][0], gap);
+		assert_eq!(status["accepted_gaps"].as_array().unwrap().len(), 2);
+		// Older binaries still read the first gap.
+		let raw: Value = load(&root.path().join(FILE))?;
+		assert_eq!(raw["accepted_gap"], gap);
+		Ok(())
 	}
 
 	#[test]

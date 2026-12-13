@@ -20,12 +20,18 @@ pub struct System<'a> {
 
 /// One projection over retained systems.
 ///
-/// Deploy the forward path before backfilling. It must also cover records moved
-/// by compaction, including records copied without an updated observation.
-/// Hash cursors describe a moving store, so new or moved chunks can land behind
-/// the cursor. Writes must use guarded upserts, including tombstones where
-/// needed. Use a row lock or atomic conflict predicate to compare with forward
-/// writes, and acquire derived row locks in the same order in both paths.
+/// Deploy the forward path to every baseline writer before backfilling. Chunk
+/// hashes are content digests, so the chunk that receives a rewritten or
+/// repacked system can sort behind the cursor, and the walk then never visits
+/// that system again. The forward path must therefore project the whole
+/// reconciled record of every system whose membership changes, both in an
+/// ingested chunk and in a compaction repack, not only the fields of the
+/// incoming dump record. A retained field that wins reconciliation is otherwise
+/// lost for good. A finished range is never revisited, for the same reason.
+///
+/// Writes must use guarded upserts, including tombstones where needed. Use a
+/// row lock or atomic conflict predicate to compare with forward writes, and
+/// acquire derived row locks in the same order in both paths.
 pub trait Extractor {
 	const NAME: &'static str;
 	const REVISION: i32;
@@ -59,11 +65,15 @@ pub fn backfill_wins(
 #[derive(Default)]
 pub struct DryCursor(Option<String>);
 
-type ChunkRow = (String, Vec<u8>, Vec<i32>, Vec<String>);
+type ChunkRow = (String, Vec<u8>, i32, Vec<i32>, Vec<String>);
 
 pub struct Batch {
 	pub systems: u32,
 	pub compressed_bytes: usize,
+	/// Decoded size of the whole chunk, including stale entries.
+	pub decoded_bytes: usize,
+	/// Cursor resume and the chunk and membership read.
+	pub read: Duration,
 	pub decode: Duration,
 	pub write: Duration,
 }
@@ -83,6 +93,7 @@ pub async fn batch<E: Extractor>(
 	ensure!(E::REVISION > 0, "invalid backfill revision");
 	let floor = char::from(hex[usize::from(shard)]).to_string();
 	let ceiling = char::from(hex[usize::from(shard) + 1]).to_string();
+	let start = Instant::now();
 	let mut tx = db.begin().await?;
 	if dry.is_some() {
 		sqlx::query("SET TRANSACTION READ ONLY")
@@ -105,8 +116,8 @@ pub async fn batch<E: Extractor>(
 	// Payload and membership use the same statement snapshot. A deletion before
 	// that snapshot simply leaves no candidate at the old hash.
 	let row: Option<ChunkRow> = sqlx::query_as(
-		"SELECT c.hash,c.payload,coalesce(m.ordinals,'{}'),coalesce(m.addresses,'{}')
-		 FROM (SELECT hash,payload FROM edda_galaxy.baseline_chunk
+		"SELECT c.hash,c.payload,c.raw_bytes,coalesce(m.ordinals,'{}'),coalesce(m.addresses,'{}')
+		 FROM (SELECT hash,payload,raw_bytes FROM edda_galaxy.baseline_chunk
 		       WHERE hash > $1 AND hash < $2 AND refs > 0 ORDER BY hash LIMIT 1) c
 		 CROSS JOIN LATERAL (
 			SELECT array_agg(ordinal ORDER BY address COLLATE \"C\") AS ordinals,
@@ -118,7 +129,7 @@ pub async fn batch<E: Extractor>(
 	.bind(&ceiling)
 	.fetch_optional(&mut *tx)
 	.await?;
-	let Some((hash, payload, ordinals, addresses)) = row else {
+	let Some((hash, payload, decoded_bytes, ordinals, addresses)) = row else {
 		if dry.is_none() {
 			sqlx::query(
 				"UPDATE edda_galaxy.backfill_cursor SET complete=true WHERE extractor=$1 AND shard=$2",
@@ -132,6 +143,7 @@ pub async fn batch<E: Extractor>(
 		return Ok(None);
 	};
 	let compressed_bytes = payload.len();
+	let read = start.elapsed();
 	let start = Instant::now();
 	let records = tokio::task::spawn_blocking(move || chunks::decode(&payload)).await??;
 	let mut systems = Vec::with_capacity(addresses.len());
@@ -164,6 +176,8 @@ pub async fn batch<E: Extractor>(
 	Ok(Some(Batch {
 		systems: count,
 		compressed_bytes,
+		decoded_bytes: usize::try_from(decoded_bytes)?,
+		read,
 		decode,
 		write: if dry.is_none() {
 			start.elapsed()

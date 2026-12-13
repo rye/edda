@@ -74,22 +74,31 @@ fn shard(hash: &str) -> u8 {
 	u8::from_str_radix(&hash[..1], 16).unwrap()
 }
 
-async fn walk<E: Extractor>(
-	db: &mut PgConnection,
-	extractor: &E,
-) -> Result<(u64, u64, usize, Duration, Duration)> {
-	let (mut chunks, mut systems, mut bytes, mut decode, mut write) =
-		(0, 0, 0, Duration::ZERO, Duration::ZERO);
+#[derive(Default)]
+struct Walk {
+	chunks: u64,
+	systems: u64,
+	bytes: usize,
+	decoded: usize,
+	read: Duration,
+	decode: Duration,
+	write: Duration,
+}
+
+async fn walk<E: Extractor>(db: &mut PgConnection, extractor: &E) -> Result<Walk> {
+	let mut walk = Walk::default();
 	for shard in 0..16 {
 		while let Some(result) = batch(db, extractor, shard, None).await? {
-			chunks += 1;
-			systems += u64::from(result.systems);
-			bytes += result.compressed_bytes;
-			decode += result.decode;
-			write += result.write;
+			walk.chunks += 1;
+			walk.systems += u64::from(result.systems);
+			walk.bytes += result.compressed_bytes;
+			walk.decoded += result.decoded_bytes;
+			walk.read += result.read;
+			walk.decode += result.decode;
+			walk.write += result.write;
 		}
 	}
-	Ok((chunks, systems, bytes, decode, write))
+	Ok(walk)
 }
 
 #[tokio::test]
@@ -141,7 +150,7 @@ async fn resume_revision_and_precedence() -> Result<()> {
 	assert_eq!(progress(&mut db).await?[0]["last_hash"], hash);
 	db.close().await?;
 	let mut db = database.connect().await?;
-	assert_eq!(walk(&mut db, &Names::<1>).await?.1, 2);
+	assert_eq!(walk(&mut db, &Names::<1>).await?.systems, 2);
 	let rows: Vec<(Value, i32)> =
 		sqlx::query_as("SELECT value,visits FROM public.fixture ORDER BY address COLLATE \"C\"")
 			.fetch_all(&mut db)
@@ -154,9 +163,9 @@ async fn resume_revision_and_precedence() -> Result<()> {
 			(json!("Equal forward"), 1)
 		]
 	);
-	assert_eq!(walk(&mut db, &Names::<1, true>).await?.1, 3);
-	assert_eq!(walk(&mut db, &Names::<2>).await?.1, 3);
-	assert_eq!(walk(&mut db, &Names::<1, true>).await?.1, 0);
+	assert_eq!(walk(&mut db, &Names::<1, true>).await?.systems, 3);
+	assert_eq!(walk(&mut db, &Names::<2>).await?.systems, 3);
+	assert_eq!(walk(&mut db, &Names::<1, true>).await?.systems, 0);
 	assert!(
 		batch(&mut db, &Names::<1>, shard(&hash), None)
 			.await
@@ -191,7 +200,7 @@ async fn concurrent_import_fragmentation_and_deleted_chunk() -> Result<()> {
 	assert_eq!(
 		tokio::time::timeout(Duration::from_secs(3), walk(&mut db, &Names::<1>))
 			.await??
-			.1,
+			.systems,
 		6
 	);
 	transaction.commit().await?;
@@ -209,7 +218,7 @@ async fn concurrent_import_fragmentation_and_deleted_chunk() -> Result<()> {
 	.fetch_one(&mut db)
 	.await?;
 	assert_eq!(deleted, 2);
-	assert_eq!(walk(&mut db, &Names::<2>).await?.1, 6);
+	assert_eq!(walk(&mut db, &Names::<2>).await?.systems, 6);
 	let visits: Vec<i32> = sqlx::query_scalar("SELECT visits FROM public.fixture ORDER BY address")
 		.fetch_all(&mut db)
 		.await?;
@@ -236,11 +245,12 @@ async fn release_throughput() -> Result<()> {
 		ingest(&mut db, &records).await?;
 	}
 	let start = Instant::now();
-	let (chunks, systems, bytes, decode, write) = walk(&mut db, &Names::<1>).await?;
+	let walk = walk(&mut db, &Names::<1>).await?;
 	let elapsed = start.elapsed();
-	assert_eq!((chunks, systems), (128, 8192));
+	assert_eq!((walk.chunks, walk.systems), (128, 8192));
 	println!(
-		"chunks={chunks} systems={systems} compressed_bytes={bytes} elapsed={elapsed:?} decode={decode:?} writes={write:?}"
+		"chunks={} systems={} compressed_bytes={} decoded_bytes={} elapsed={elapsed:?} read={:?} decode={:?} writes={:?}",
+		walk.chunks, walk.systems, walk.bytes, walk.decoded, walk.read, walk.decode, walk.write
 	);
 	pg.stop().await
 }

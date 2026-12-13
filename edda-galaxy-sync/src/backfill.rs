@@ -50,11 +50,29 @@ impl Extractor for Scan {
 	}
 }
 
+/// Consecutive retries of one batch after a transient database error.
+const MAX_RETRIES: u32 = 5;
+
+/// Lock and statement timeouts, deadlocks and serialization failures roll back
+/// the whole batch, so the same chunk can be retried from its committed cursor.
+fn transient(error: &anyhow::Error) -> bool {
+	error.chain().any(|cause| {
+		cause
+			.downcast_ref::<sqlx::Error>()
+			.and_then(sqlx::Error::as_database_error)
+			.and_then(sqlx::error::DatabaseError::code)
+			.is_some_and(|code| matches!(code.as_ref(), "55P03" | "57014" | "40P01" | "40001"))
+	})
+}
+
 #[derive(Default)]
 struct Totals {
 	chunks: u64,
 	systems: u64,
 	bytes: u64,
+	decoded_bytes: u64,
+	retries: u64,
+	read: Duration,
 	decode: Duration,
 	write: Duration,
 }
@@ -64,6 +82,8 @@ impl Totals {
 		self.chunks += 1;
 		self.systems += u64::from(batch.systems);
 		self.bytes += u64::try_from(batch.compressed_bytes)?;
+		self.decoded_bytes += u64::try_from(batch.decoded_bytes)?;
+		self.read += batch.read;
 		self.decode += batch.decode;
 		self.write += batch.write;
 		Ok(())
@@ -107,14 +127,30 @@ async fn run_extractor<E: Extractor>(
 			let mut dry = DryCursor::default();
 			while !stop.load(Ordering::Relaxed) && totals.chunks < limit {
 				check_space(volume, guard.reserve)?;
-				let Some(result) = batch(
-					&mut db,
-					extractor,
-					shard,
-					options.dry_run.then_some(&mut dry),
-				)
-				.await?
-				else {
+				let mut retries = 0;
+				let outcome = loop {
+					match batch(
+						&mut db,
+						extractor,
+						shard,
+						options.dry_run.then_some(&mut dry),
+					)
+					.await
+					{
+						Err(error)
+							if retries < MAX_RETRIES
+								&& transient(&error)
+								&& !stop.load(Ordering::Relaxed) =>
+						{
+							retries += 1;
+							totals.retries += 1;
+							eprintln!("Retrying backfill batch {retries}/{MAX_RETRIES}: {error:#}");
+							tokio::time::sleep(Duration::from_millis(250 << retries)).await;
+						}
+						outcome => break outcome?,
+					}
+				};
+				let Some(result) = outcome else {
 					break;
 				};
 				totals.add(&result)?;
@@ -142,7 +178,9 @@ async fn run_extractor<E: Extractor>(
 		json!({
 			"extractor":E::NAME, "dry_run":options.dry_run, "interrupted":interrupted,
 			"chunks":totals.chunks, "systems":totals.systems, "compressed_bytes":totals.bytes,
+			"decoded_bytes":totals.decoded_bytes, "retries":totals.retries,
 			"elapsed_seconds":elapsed.as_secs_f64(),
+			"read_seconds":totals.read.as_secs_f64(), "read_chunks_per_second":rate(totals.chunks, totals.read),
 			"chunks_per_second":rate(totals.chunks, elapsed), "systems_per_second":rate(totals.systems, elapsed),
 			"decode_seconds":totals.decode.as_secs_f64(), "decode_systems_per_second":rate(totals.systems, totals.decode),
 			"write_seconds":totals.write.as_secs_f64(), "write_chunks_per_second":rate(totals.chunks, totals.write)

@@ -201,6 +201,10 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit owned PostgreSQL fixture proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one owned database spans interruption, contended resume and status"
+)]
 async fn backfill_sigterm_checkpoints_and_resumes() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -276,10 +280,21 @@ async fn backfill_sigterm_checkpoints_and_resumes() -> Result<()> {
 	assert_eq!(interrupted["interrupted"], true);
 	assert!((1..12).contains(&committed));
 
-	let output = command()
-		.args(["backfill", "--extractor", "scan", "--delay-ms", "0"])
-		.output()
+	// Hold every cursor row past the walker's lock timeout. The resumed run must
+	// retry the rolled-back batch instead of exiting.
+	let mut holder = database.connect().await?;
+	let mut held = sqlx::Connection::begin(&mut holder).await?;
+	sqlx::query("SELECT FROM edda_galaxy.backfill_cursor FOR UPDATE")
+		.execute(&mut *held)
 		.await?;
+	let resume = command()
+		.args(["backfill", "--extractor", "scan", "--delay-ms", "0"])
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		.spawn()?;
+	sleep(Duration::from_millis(1500)).await;
+	held.commit().await?;
+	let output = timeout(Duration::from_secs(30), resume.wait_with_output()).await??;
 	assert!(
 		output.status.success(),
 		"{}",
@@ -287,6 +302,8 @@ async fn backfill_sigterm_checkpoints_and_resumes() -> Result<()> {
 	);
 	let resumed: Value = serde_json::from_slice(&output.stdout)?;
 	assert_eq!(resumed["chunks"], 12 - committed);
+	assert!(resumed["retries"].as_u64().context("retry count")? >= 1);
+	assert!(resumed["decoded_bytes"].as_u64().context("decoded bytes")? > 0);
 	let output = command().arg("status").output().await?;
 	assert!(
 		output.status.success(),

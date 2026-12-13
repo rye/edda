@@ -108,7 +108,7 @@ async fn dedicated_eddn_schema_contracts() -> Result<()> {
 				assert!(system.get("discoveryProgress").is_none());
 			}
 			"fssbodysignals" => assert_eq!(
-				read_body(&mut db, u64::MAX, 1).await?.unwrap()["signals"][0]["Count"],
+				read_body(&mut db, u64::MAX, 1).await?.unwrap()["signals"]["signals"]["Biological"],
 				2
 			),
 			"fsssignaldiscovered" => assert_eq!(system["signals"][0]["SignalName"], "Beacon"),
@@ -356,7 +356,10 @@ async fn retained_pipeline_postgres() -> Result<()> {
 	let signals = json!({"$schemaRef":"https://eddn.edcd.io/schemas/fssbodysignals/1","header":{"gameversion":"4.0"},"message":{"event":"FSSBodySignals","timestamp":"2026-10-01T00:00:00Z","SystemAddress":18_446_744_073_709_551_615_u64,"StarSystem":"Sol","StarPos":[0,0,0],"BodyID":1,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":2}]}});
 	ingest_eddn(&mut db, &signals, "dedicated").await?;
 	let body = read_body(&mut db, u64::MAX, 1).await?.unwrap();
-	assert_eq!(body["signals"][0]["Count"], 2);
+	assert_eq!(
+		body["signals"]["signals"],
+		json!({"$SAA_SignalType_Biological;":2})
+	);
 	assert_eq!(body["materials"]["iron"], 10);
 	let before = data(&mut db).await?;
 	// Both checksum and physical object drift fail closed, without repair.

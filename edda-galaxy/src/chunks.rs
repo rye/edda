@@ -172,7 +172,7 @@ fn source_time(value: &Value) -> Result<String> {
 		.transpose()
 		.map(|v| v.unwrap_or_else(|| crate::UNKNOWN_SPANSH_TIME.into()))
 }
-fn member_key(value: &Value, bodies: bool) -> Result<String> {
+pub(crate) fn member_key(value: &Value, bodies: bool) -> Result<String> {
 	if bodies {
 		if let Some(v) = value.get("bodyId").filter(|v| !v.is_null()) {
 			return Ok(format!("body:{}", id(v)?));
@@ -1490,89 +1490,6 @@ pub async fn compact_baseline(db: &mut PgConnection, limit: i64, dry_run: bool) 
 	Ok(
 		json!({"eligible_fragmented":eligible,"repacked":repacked,"deleted_unreferenced":deleted,"dry_run":dry_run,"limit":limit}),
 	)
-}
-async fn overlay(
-	db: &mut PgConnection,
-	kind: &str,
-	key: &str,
-	raw: &mut Value,
-	stamps: &BTreeMap<String, Value>,
-	prefix: &str,
-) -> Result<()> {
-	if let Some(row) = sqlx::query(
-		"SELECT data,provenance FROM edda_galaxy.entity WHERE world='live' AND kind=$1 AND key=$2",
-	)
-	.bind(kind)
-	.bind(key)
-	.fetch_optional(db)
-	.await?
-	{
-		let data: Value = row.get(0);
-		let provenance = expand_provenance(&row.get::<Value, _>(1), &data)?;
-		if !raw.is_object() {
-			*raw = json!({});
-		}
-		for (field, value) in data.as_object().unwrap() {
-			if kind == "body" && field == crate::body_values::SCAN_FIELD {
-				continue;
-			}
-			let time = provenance[field][0].as_str().unwrap_or("");
-			let p = path(prefix, field);
-			let old = stamps.get(&p).and_then(|v| v[0].as_str()).unwrap_or("");
-			if observation_precedence(time, value, old, &raw[field]) == Precedence::Incoming {
-				raw[field] = value.clone();
-			}
-		}
-	}
-	Ok(())
-}
-/// Read one baseline chunk lazily and merge newer observed system fields. Bodies
-/// and station raw data remain available without per-body relational projections.
-pub async fn read_system(db: &mut PgConnection, address: u64) -> Result<Option<Value>> {
-	let mut tx = db.begin().await?;
-	let address = address.to_string();
-	let r = record(&mut tx, &address).await?;
-	let mut r = r.unwrap_or_default();
-	overlay(&mut tx, "system", &address, &mut r.system, &r.stamps, "").await?;
-	tx.commit().await?;
-	Ok(r.system.is_object().then_some(r.system))
-}
-pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Result<Option<Value>> {
-	let mut tx = db.begin().await?;
-	let address = address.to_string();
-	let r = record(&mut tx, &address).await?.unwrap_or_default();
-	let mut body = r.system["bodies"]
-		.as_array()
-		.and_then(|a| a.iter().find(|b| b["bodyId"].as_u64() == Some(body_id)))
-		.cloned()
-		.unwrap_or(Value::Null);
-	let prefix = path("/bodies", &format!("body:{body_id}"));
-	if let Some(materials) = body["materials"].as_object() {
-		body["materials"] = materials
-			.iter()
-			.map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
-			.collect::<Map<_, _>>()
-			.into();
-	}
-	// The nested raw signal wrapper has its own observation timestamp.
-	let mut stamps = r.stamps;
-	if let Some(time) = stamps
-		.get(&path(&path(&prefix, "signals"), "updateTime"))
-		.cloned()
-	{
-		stamps.insert(path(&prefix, "signals"), time);
-	}
-	overlay(
-		&mut tx,
-		"body",
-		&format!("{address}:{body_id}"),
-		&mut body,
-		&stamps,
-		&prefix,
-	)
-	.await?;
-	tx.commit().await?;
-	Ok(body.is_object().then_some(body))
 }
 
 #[cfg(test)]

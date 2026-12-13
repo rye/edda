@@ -1,7 +1,12 @@
 # Nearest commodity and station queries
 
 See the [galaxy batch read](GALAXY-SYNC.md#read-a-batch-of-projected-systems)
-for projected system and station facts by address.
+for projected system and station facts by address. For every retained fact about
+one system, use `GET /v1/galaxy/system/{address}`. It returns the system, its
+bodies and its stations, each merged from the dump record and newer EDDN
+observations. Stations follow their newest known position, so a carrier that has
+left is not listed. See [merged system reads](../edda-galaxy/README.md#merged-system-reads)
+for field shapes and limits.
 
 Tiered V1 is implemented behind an explicit cutover option and is not active on the
 user's server. It keeps one commodity query near resolved commander XYZ and one

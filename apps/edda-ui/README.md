@@ -25,7 +25,8 @@ The Bun server must be restarted to serve the new routes and bundle,
 including `/explorer` and the explorer feeds. The dashboard database login
 needs `SELECT` on `edda_galaxy.explorer_generation` and
 `edda_galaxy.explorer_tile` from migration 0057. The migration grants it only
-to the bound public reader. Open a
+to the bound public reader; grant it to a separate dashboard login, as was
+done for `edda_galaxy.entity`. Open a
 React route online to register the service worker under the root scope.
 The React manifest has a separate app identity and starts at `/events`. The React
 worker caches public shell assets and leaves private API requests on the
@@ -200,8 +201,9 @@ one stored gzip payload from `edda_galaxy.explorer_tile` unchanged, with
 `Content-Encoding: gzip`. Path parts are canonical decimal integers: the
 generation from 1 to 2^63−1, the level from 0 to 13, and `x` and `z` from 0
 to 2^level−1. Other paths return 400. Each request is one primary-key read in
-a read-only transaction under a 750 ms statement timeout. A missing tile,
-generation or table returns 404. With 16 reads outstanding, further requests
+a read-only transaction under a 750 ms statement timeout. Only tiles of a
+`ready` generation are served; a missing tile, a generation that is absent or
+still building, or a missing table returns 404. With 16 reads outstanding, further requests
 return 503 with `Retry-After: 1`, as do reads that fail or exceed the 2 s
 deadline. `HEAD` checks that the row exists without reading the payload. A
 tile never changes within its generation, so a 200 response carries

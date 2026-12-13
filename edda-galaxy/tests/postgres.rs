@@ -302,6 +302,9 @@ async fn retained_pipeline_postgres() -> Result<()> {
 	find_commodity(&mut db, &query()).await?;
 	assert!(read_system(&mut db, u64::MAX).await?.is_some());
 	assert!(read_body(&mut db, u64::MAX, 1).await?.is_some());
+	sqlx::query("SELECT 1 FROM edda_galaxy.explorer_generation, edda_galaxy.explorer_tile LIMIT 1")
+		.execute(&mut db)
+		.await?;
 	assert!(
 		sqlx::query("DELETE FROM edda_galaxy.entity")
 			.execute(&mut db)

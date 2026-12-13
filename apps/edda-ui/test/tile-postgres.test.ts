@@ -101,7 +101,8 @@ describe.skipIf(!available)("explorer feeds on an isolated PostgreSQL (needs ini
 		expect(large.length).toBeGreaterThan(8192);
 		await pool`INSERT INTO edda_galaxy.explorer_tile (generation, systems, x, z, level, kind, payload) VALUES
 			(9007199254740993, 5, 8191, 0, 13, 2, ${large}),
-			(9007199254740993, 9, 0, 0, 0, 1, ${small})`;
+			(9007199254740993, 9, 0, 0, 0, 1, ${small}),
+			(9007199254740994, 9, 0, 0, 0, 1, ${small})`;
 		for (const [path, bytes] of [["9007199254740993/13/8191/0", large], ["9007199254740993/0/0/0", small]] as const) {
 			const response = await feeds().tile(path, false);
 			expect(response.status).toBe(200);
@@ -112,6 +113,7 @@ describe.skipIf(!available)("explorer feeds on an isolated PostgreSQL (needs ini
 			expect(head.status).toBe(200);
 			expect(await head.text()).toBe("");
 		}
+		// A tile of a generation that is still building is not served.
 		for (const path of ["9007199254740993/13/8191/1", "9007199254740994/0/0/0", "9223372036854775807/0/0/0"]) {
 			for (const head of [false, true]) {
 				const response = await feeds().tile(path, head);

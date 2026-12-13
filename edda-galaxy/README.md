@@ -88,8 +88,8 @@ Missing stock is unknown, never zero. Explicit empty snapshots replace earlier
 availability. Search uses 3D distance, optional age/stock/carrier filters, and
 returns timestamps, provenance, and explicit partial-coverage limitations.
 
-`grant_reader` grants an existing restricted role schema USAGE and SELECT on entity
-and baseline tables. Migration also provisions a bound `public_reader`. No evidence
+`grant_reader` grants an existing restricted role schema USAGE and SELECT on entity,
+baseline, body signal, body value and explorer tile tables. Migration also provisions a bound `public_reader`. No evidence
 access, writes, role creation, or security-definer functions are granted. The
 operator must ensure the role has no independently granted write capabilities.
 

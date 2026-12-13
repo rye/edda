@@ -49,14 +49,17 @@ export function explorerReader(pool: SQL): ExplorerReader {
 		}),
 		tile: ({ generation, level, x, z }, head) => pool.begin("read only", async tx => {
 			if (!await prepare(tx, "edda_galaxy.explorer_tile")) return undefined;
-			// HEAD is answered from the primary key without reading the payload.
+			// Only a published generation is immutable: a build may still rewrite
+			// its own tiles. HEAD is answered without reading the payload.
 			const [row] = head
-				? await tx`SELECT true AS found FROM edda_galaxy.explorer_tile
-					WHERE generation = ${generation}::bigint AND level = ${level}::smallint
-						AND x = ${x}::integer AND z = ${z}::integer`
-				: await tx`SELECT payload FROM edda_galaxy.explorer_tile
-					WHERE generation = ${generation}::bigint AND level = ${level}::smallint
-						AND x = ${x}::integer AND z = ${z}::integer`;
+				? await tx`SELECT true AS found FROM edda_galaxy.explorer_tile t
+					JOIN edda_galaxy.explorer_generation g ON g.generation = t.generation AND g.status = 'ready'
+					WHERE t.generation = ${generation}::bigint AND t.level = ${level}::smallint
+						AND t.x = ${x}::integer AND t.z = ${z}::integer`
+				: await tx`SELECT t.payload FROM edda_galaxy.explorer_tile t
+					JOIN edda_galaxy.explorer_generation g ON g.generation = t.generation AND g.status = 'ready'
+					WHERE t.generation = ${generation}::bigint AND t.level = ${level}::smallint
+						AND t.x = ${x}::integer AND t.z = ${z}::integer`;
 			if (!row) return undefined;
 			return head ? true as const : row.payload as Uint8Array<ArrayBuffer>;
 		}),

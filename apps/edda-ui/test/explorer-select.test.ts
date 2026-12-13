@@ -1,0 +1,116 @@
+import { expect, test } from "bun:test";
+import type { Camera } from "../src/next/explorer/camera";
+import { selectTiles, type Budgets, type Selection, type TileLookup } from "../src/next/explorer/select";
+import { childIndex, parentId, tileKey, type Tile } from "../src/next/explorer/tile-format";
+import { random, sharedPyramid } from "./explorer-fixtures";
+
+const viewport = { width: 960, height: 640 };
+const pyramid = sharedPyramid();
+const { manifest } = pyramid;
+
+function cameras(count: number, seed: number): Camera[] {
+	const next = random(seed);
+	return Array.from({ length: count }, () => {
+		const anchor = pyramid.placed[Math.floor(next() * pyramid.placed.length)];
+		return {
+			mode: next() < 0.5 ? "2d" : "3d",
+			target: next() < 0.8 ? { x: anchor.x, y: anchor.y, z: anchor.z } : { x: (next() - 0.5) * 140_000, y: 0, z: (next() - 0.2) * 130_000 },
+			distance: 2 * 200_000 ** next(),
+			yaw: next() * 360,
+			pitch: (next() < 0.15 ? -1 : 1) * (5 + next() * 84.9),
+		};
+	});
+}
+
+/** A tile is drawn at most once and never overlaps a drawn ancestor's visible quadrant. */
+function assertConsistent(selection: Selection) {
+	const drawn = new Map(selection.draws.map(draw => [draw.key, draw]));
+	expect(drawn.size).toBe(selection.draws.length);
+	expect(selection.tiles).toBe(selection.draws.length);
+	expect(selection.points).toBe(selection.draws.reduce((total, draw) => total + draw.points, 0));
+	for (const draw of selection.draws) {
+		if (draw.tile.kind === "leaf") expect(draw.hidden).toBe(0);
+		let child = draw.tile as { level: number; x: number; z: number };
+		for (let parent = parentId(child); parent; child = parent, parent = parentId(parent)) {
+			const ancestor = drawn.get(tileKey(parent));
+			if (ancestor) expect(ancestor.hidden & 1 << childIndex(child)).not.toBe(0);
+		}
+	}
+}
+
+const everything: TileLookup = key => pyramid.lookup(key);
+const budgets: Partial<Budgets>[] = [{}, { tiles: 12, points: 6000 }, { tiles: 30, points: 40_000, cellPx: 4 }];
+
+test("never exceeds the budgets over a camera sweep", () => {
+	let leaves = 0, limited = 0;
+	for (const camera of cameras(400, 7)) {
+		for (const budget of budgets) {
+			const limits = { tiles: 96, points: 400_000, ...budget };
+			const selection = selectTiles(manifest, camera, viewport, everything, budget);
+			expect(selection.draws.length).toBeGreaterThan(0);
+			expect(selection.tiles).toBeLessThanOrEqual(Math.max(1, limits.tiles));
+			expect(selection.points).toBeLessThanOrEqual(limits.points);
+			expect(selection.requests).toEqual([]);
+			assertConsistent(selection);
+			if (selection.draws.some(draw => draw.tile.kind === "leaf")) leaves++;
+			if (selection.limited) limited++;
+		}
+	}
+	expect(leaves).toBeGreaterThan(100);
+	expect(limited).toBeGreaterThan(50);
+});
+
+test("progressive loading stays within budget and settles", () => {
+	for (const camera of cameras(40, 11)) {
+		const cache = new Map<string, Tile | "absent">();
+		const lookup: TileLookup = key => cache.get(key);
+		let selection = selectTiles(manifest, camera, viewport, lookup);
+		expect(selection).toMatchObject({ draws: [], requests: ["0/0/0"] });
+		for (let round = 0; round < 400 && selection.requests.length; round++) {
+			// The client loads four at a time, nearest first.
+			for (const key of selection.requests.slice(0, 4)) cache.set(key, pyramid.lookup(key));
+			selection = selectTiles(manifest, camera, viewport, lookup);
+			expect(selection.draws.length).toBeGreaterThan(0);
+			expect(selection.tiles).toBeLessThanOrEqual(96);
+			expect(selection.points).toBeLessThanOrEqual(400_000);
+			assertConsistent(selection);
+		}
+		expect(selection.requests).toEqual([]);
+		const full = selectTiles(manifest, camera, viewport, everything);
+		expect(selection.draws.map(draw => [draw.key, draw.hidden])).toEqual(full.draws.map(draw => [draw.key, draw.hidden]));
+	}
+});
+
+test("zooming in on Sol reaches leaves in 2D and 3D", () => {
+	for (const mode of ["2d", "3d"] as const) {
+		const camera: Camera = { mode, target: { x: 0, y: 0, z: 0 }, distance: 20, yaw: 0, pitch: 60 };
+		const selection = selectTiles(manifest, camera, viewport, everything);
+		const deepest = Math.max(...selection.draws.map(draw => draw.tile.level));
+		expect(deepest).toBeGreaterThanOrEqual(12);
+		expect(selection.draws.find(draw => draw.tile.level === deepest)?.tile.kind).toBe("leaf");
+		const far = selectTiles(manifest, { ...camera, distance: 300_000 }, viewport, everything);
+		expect(Math.max(...far.draws.map(draw => draw.tile.level))).toBeLessThanOrEqual(3);
+	}
+});
+
+test("is deterministic and orders requests nearest first", () => {
+	for (const camera of cameras(30, 3)) {
+		const partial: TileLookup = key => key.split("/")[0] <= "2" ? pyramid.lookup(key) : undefined;
+		const a = selectTiles(manifest, camera, viewport, partial);
+		const b = selectTiles(manifest, camera, viewport, partial);
+		expect(b).toEqual(a);
+	}
+	const near = selectTiles(manifest, { mode: "2d", target: { x: 0, y: 0, z: 0 }, distance: 20, yaw: 0, pitch: 45 }, viewport,
+		key => key === "0/0/0" ? pyramid.lookup(key) : undefined);
+	expect(near.requests[0]).toBe("1/0/0");
+	expect(near.draws.map(draw => draw.key)).toEqual(["0/0/0"]);
+});
+
+test("an absent child leaves its quadrant to the parent", () => {
+	const camera: Camera = { mode: "2d", target: { x: 0, y: 0, z: 0 }, distance: 5000, yaw: 0, pitch: 45 };
+	const missing = "1/0/0";
+	const selection = selectTiles(manifest, camera, viewport, key => key === missing ? "absent" : pyramid.lookup(key));
+	const root = selection.draws.find(draw => draw.key === "0/0/0")!;
+	expect(root.hidden & 1).toBe(0);
+	expect(selection.draws.some(draw => draw.key.startsWith("2/"))).toBe(false);
+});

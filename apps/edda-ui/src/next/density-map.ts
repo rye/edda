@@ -55,11 +55,13 @@ export function fullView(map: DensityGrid): View {
 	return { center: { x: (west + east) / 2, z: (south + north) / 2 }, zoom: 1 };
 }
 
-export function geometry(map: DensityGrid, size: number, view: View, referenceSize = size, anchor?: Position) {
+export function geometry(map: DensityGrid, size: number, view: View, referenceSize = size, anchor?: Position, minSpanLy?: number) {
 	const { width, height, cell, west, south, east, north } = gridExtent(map);
 	const referenceStep = (referenceSize - 2 * Math.min(20, referenceSize / 10)) / Math.max(width, height);
 	const base = referenceStep * size / referenceSize;
-	const maxZoom = Math.max(1, 64 / referenceStep);
+	// The live grid can resolve smaller regions than the snapshot cell limit.
+	const maxStep = minSpanLy ? Math.max(64, referenceSize * cell / minSpanLy) : 64;
+	const maxZoom = Math.max(1, maxStep / referenceStep);
 	const clampView = ({ center, zoom }: View): View => ({
 		center: {
 			x: clamp(center.x, Math.min(west + cell / 2, anchor?.x ?? Infinity), Math.max(east - cell / 2, anchor?.x ?? -Infinity)),

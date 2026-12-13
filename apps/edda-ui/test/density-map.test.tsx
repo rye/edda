@@ -56,6 +56,17 @@ test("a smaller comparison map keeps the main map's geographic extent at maximum
 	expect(smaller.toLy({ x: 0, y: 0 }).z).toBeCloseTo(primary.toLy({ x: 0, y: 0 }).z);
 });
 
+test("the live galaxy view can zoom into a 2,000 ly region on a wide canvas", () => {
+	const map = { ...galaxy, cell_ly: 95_000 / 256 };
+	const view = fullView(map);
+	const full = geometry(map, 800, view, undefined, undefined, 256);
+	const zoomed = zoomAt(full, { x: 400, y: 400 }, 800 / full.pixelsPerLy / 2000);
+	const primary = geometry(map, 800, zoomed, undefined, undefined, 256);
+	const comparison = geometry(map, 400, zoomed, 800, undefined, 256);
+	expect(primary.size / primary.pixelsPerLy).toBeCloseTo(2000);
+	expect(comparison.size / comparison.pixelsPerLy).toBeCloseTo(2000);
+});
+
 test("box zoom fits the selected cells and full view covers the grid", () => {
 	const selection = boxZoom(initial, point(100.6, 100.6), point(124.4, 124.4));
 	const result = geometry(galaxy, size, selection);

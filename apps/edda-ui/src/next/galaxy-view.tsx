@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { maxDensityCells, minDensityCellLy } from "../density-limits";
 import {
 	ageLabels, cellAt, colorScale, colorStorageKey, defaultColors, fullView, gridExtent, indexGrid, projectGrid, rampStops, readColors,
 	type AgeFilter, type ColorSettings, type Point, type Position, type Scale, type View,
@@ -84,7 +85,11 @@ function DensityMaps({ filter, ageReference, ...props }: MapProps & { filter?: A
 	const defaultView = useMemo(() => marker ?
 		{ center: { x: marker.x, z: marker.z }, zoom: 8 } : fullView(map), [map, marker]);
 	const view = manual && manual.focus === focus ? manual.view : defaultView;
-	const control = { view, onViewChange: (next: View) => setManual({ focus, view: next }) };
+	const control = {
+		view,
+		onViewChange: (next: View) => setManual({ focus, view: next }),
+		minSpanLy: props.live ? maxDensityCells * minDensityCellLy : undefined,
+	};
 	const activate = inspectCell ? (point: Point) => {
 		const cell = cellAt(activeMap, projectGrid(activeMap, mainView.g), main.rows, point, false);
 		if (cell) inspectCell({ ...cell, observed: activeReference, live: Boolean(fine) });

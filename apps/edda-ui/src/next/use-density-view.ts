@@ -4,7 +4,7 @@ import type { DensityGrid } from "./feeds";
 
 type Box = { start: Point; end: Point };
 
-export type ViewControl = { view: View; onViewChange: (view: View) => void };
+export type ViewControl = { view: View; onViewChange: (view: View) => void; minSpanLy?: number };
 
 export function useDensityView(map: DensityGrid, control?: ViewControl, referenceSize?: number, onActivate?: (point: Point) => void, anchor?: Position) {
 	const canvas = useRef<HTMLCanvasElement>(null);
@@ -12,6 +12,7 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 	const [ratio, setRatio] = useState(1);
 	const [internalView, setView] = useState(() => fullView(map));
 	const view = control?.view ?? internalView;
+	const minSpanLy = control?.minSpanLy;
 	const onViewChange = control?.onViewChange ?? setView;
 	const latestView = useRef(view);
 	const [hover, setHover] = useState<Point>();
@@ -21,7 +22,7 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 	const clickStart = useRef<Point>(null);
 	const pointers = useRef(new Map<number, Point>());
 	const pendingPan = useRef<{ frame: number; dx: number; dy: number }>(null);
-	const g = useMemo(() => geometry(map, size, view, referenceSize, anchor), [map, size, view, referenceSize, anchor]);
+	const g = useMemo(() => geometry(map, size, view, referenceSize, anchor, minSpanLy), [map, size, view, referenceSize, anchor, minSpanLy]);
 
 	useLayoutEffect(() => { latestView.current = view; }, [view]);
 
@@ -35,7 +36,7 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 		if (!pending) return;
 		window.cancelAnimationFrame(pending.frame);
 		pendingPan.current = null;
-		update(pan(geometry(map, size, latestView.current, referenceSize, anchor), pending.dx, pending.dy));
+		update(pan(geometry(map, size, latestView.current, referenceSize, anchor, minSpanLy), pending.dx, pending.dy));
 	}
 
 	function queuePan(dx: number, dy: number) {
@@ -79,7 +80,7 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 		const wheel = (event: WheelEvent) => {
 			if (event.ctrlKey) event.preventDefault();
 			if (event.metaKey || event.altKey || !event.deltaY) return;
-			const current = geometry(map, size, latestView.current, referenceSize, anchor);
+			const current = geometry(map, size, latestView.current, referenceSize, anchor, minSpanLy);
 			if (event.deltaY > 0 ? current.view.zoom <= 1 : current.view.zoom >= current.maxZoom) return;
 			event.preventDefault();
 			const point = pointerPosition(element, size, event);
@@ -89,7 +90,7 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 		};
 		element.addEventListener("wheel", wheel, { passive: false });
 		return () => element.removeEventListener("wheel", wheel);
-	}, [map, size, referenceSize, onViewChange]);
+	}, [map, size, referenceSize, anchor, minSpanLy, onViewChange]);
 
 	const position = (event: PointerEvent<HTMLCanvasElement>) => pointerPosition(event.currentTarget, size, event);
 	const cancelBox = () => {
@@ -113,7 +114,7 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 		clickStart.current = null;
 		if (start && !canceled && Math.hypot(point.x - start.x, point.y - start.y) < 4) onActivate?.(point);
 		if (boxStart.current && !canceled) {
-			update(boxZoom(geometry(map, size, latestView.current, referenceSize, anchor), boxStart.current, position(event)));
+			update(boxZoom(geometry(map, size, latestView.current, referenceSize, anchor, minSpanLy), boxStart.current, position(event)));
 		}
 		boxStart.current = null;
 		setBox(undefined);
@@ -135,7 +136,7 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 				return;
 			}
 			flushPan();
-			const next = keyboardView(map, geometry(map, size, latestView.current, referenceSize, anchor), event.key);
+			const next = keyboardView(map, geometry(map, size, latestView.current, referenceSize, anchor, minSpanLy), event.key);
 			if (!next) return;
 			event.preventDefault();
 			setHover(undefined);
@@ -170,7 +171,7 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 			}
 			const oldDistance = Math.hypot(previous.x - other.x, previous.y - other.y);
 			const newDistance = Math.hypot(point.x - other.x, point.y - other.y);
-			update(zoomAt(geometry(map, size, latestView.current, referenceSize, anchor), midpoint(previous, other),
+			update(zoomAt(geometry(map, size, latestView.current, referenceSize, anchor, minSpanLy), midpoint(previous, other),
 				oldDistance > 0 ? newDistance / oldDistance : 1, midpoint(point, other)));
 		},
 		onPointerUp: event => finish(event),

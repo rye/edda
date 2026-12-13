@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from "react";
+import { maxDensityCells, minDensityCellLy } from "../density-limits";
 import { sessionContext } from "./access";
 import type { geometry } from "./density-map";
 import { readJson, ReaderRefused, type DensityGrid, type Feed } from "./feeds";
@@ -16,8 +17,8 @@ export function useFineDensity(g: ReturnType<typeof geometry>, cell: number, ena
 	const x0 = Math.floor(southwest.x);
 	const z0 = Math.floor(southwest.z);
 	const span = Math.ceil(Math.max(northeast.x - x0, northeast.z - z0));
-	const cells = 256;
-	const query = enabled && g.view.zoom > 1 && Math.max(1, span / cells) < cell
+	const cells = maxDensityCells;
+	const query = enabled && g.view.zoom > 1 && Math.max(minDensityCellLy, span / cells) < cell
 		? new URLSearchParams({ x0: String(x0), z0: String(z0), x1: String(x0 + span),
 			z1: String(z0 + span), cells: String(cells), populated: "false" }).toString()
 		: undefined;

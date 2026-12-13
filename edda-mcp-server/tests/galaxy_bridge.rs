@@ -77,23 +77,7 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 			&& received[2]["min_demand"] == 20
 			&& received[2]["quantity"] == 30
 	);
-	for args in [
-		json!({"commodity":"gold","limit":0}),
-		json!({"commodity":"gold","radius_ly":-1}),
-		json!({"commodity":"gold","unknown":1}),
-		json!({"commodity":"gold","min_pad":"huge"}),
-		json!({"commodity":"gold","side":"trade"}),
-		json!({"commodity":"gold","side":"sell","min_demand":9223372036854775808_u64}),
-		json!({"commodity":"gold","max_arrival_ls":-1}),
-	] {
-		let result = client
-			.request(
-				"tools/call",
-				json!({"name":"find_commodity","arguments":args}),
-			)
-			.await?;
-		ensure!(result["isError"] == true);
-	}
+	verify_invalid_commodity_queries(&mut client).await?;
 	ensure!(requests.lock().unwrap().len() == 3);
 	let missing_center = client
 		.request(
@@ -118,6 +102,27 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 	ensure!(result["isError"] == true && result.to_string().contains("401"));
 	client.close().await?;
 	task.abort();
+	Ok(())
+}
+
+async fn verify_invalid_commodity_queries(client: &mut support::Client) -> Result<()> {
+	for args in [
+		json!({"commodity":"gold","limit":0}),
+		json!({"commodity":"gold","radius_ly":-1}),
+		json!({"commodity":"gold","unknown":1}),
+		json!({"commodity":"gold","min_pad":"huge"}),
+		json!({"commodity":"gold","side":"trade"}),
+		json!({"commodity":"gold","side":"sell","min_demand":9_223_372_036_854_775_808_u64}),
+		json!({"commodity":"gold","max_arrival_ls":-1}),
+	] {
+		let result = client
+			.request(
+				"tools/call",
+				json!({"name":"find_commodity","arguments":args}),
+			)
+			.await?;
+		ensure!(result["isError"] == true);
+	}
 	Ok(())
 }
 

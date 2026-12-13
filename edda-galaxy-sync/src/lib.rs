@@ -33,7 +33,7 @@ use spansh_chain::MonthMode;
 use sqlx::Connection;
 use std::{
 	cell::{Cell, RefCell},
-	fs::{self, File},
+	fs,
 	io::{BufReader, Read},
 	path::{Path, PathBuf},
 	sync::Arc,
@@ -1124,7 +1124,7 @@ mod postgres_tests {
 	use super::*;
 	#[cfg(unix)]
 	use crate::maintenance::cycle::{MaintenancePolicy, MaintenanceSnapshot, maintain_snapshot};
-	use std::io::Write;
+	use std::{fs::File, io::Write};
 
 	#[cfg(unix)]
 	#[tokio::test]
@@ -1265,9 +1265,6 @@ mod postgres_tests {
 		};
 		tokio::pin!(shutdown);
 		let mut retirements = Vec::new();
-		use crate::maintenance::cycle::{
-			MaintenancePolicy, MaintenanceSnapshot, maintain_snapshot,
-		};
 		let cycle = maintain_snapshot(
 			root,
 			url.as_deref(),

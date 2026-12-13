@@ -13,7 +13,7 @@ use edda_galaxy::write_timing::observe;
 use serde_json::{Value, json};
 use std::{
 	fs::{self, File},
-	io::{BufReader, Read},
+	io::BufReader,
 	path::{Path, PathBuf},
 	sync::atomic::Ordering,
 };

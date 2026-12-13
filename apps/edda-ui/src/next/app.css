@@ -33,7 +33,7 @@ h3, figcaption { font-size: 1rem; font-weight: 650; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-block: .5rem; }
 .controls label { display: inline-flex; align-items: center; gap: .45rem; min-width: 0; font-size: .85rem; }
 select, button, input { font: inherit; accent-color: var(--accent); }
-select, button, input[type=password] {
+select, button, input[type=password], input[type=number] {
 	border: 1px solid var(--line); border-radius: .35rem; padding: .3rem .5rem;
 	background: var(--background); color: inherit;
 }
@@ -192,13 +192,24 @@ input[type=search] {
 	width: 5rem; border: 1px solid var(--line); border-radius: .35rem; padding: .3rem .5rem;
 	background: var(--background); color: inherit;
 }
+.storage-view { display: grid; gap: 1rem; }
+.storage-view .panel { display: grid; gap: .6rem; }
+.storage-view .panel > .controls { justify-content: space-between; margin: 0; }
 .storage-scroll { overflow-x: auto; }
-.storage-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.storage-table th, .storage-table td { padding: .55rem .65rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
-.storage-table th:first-child { text-align: left; }
+.storage-table { font-variant-numeric: tabular-nums; }
+.storage-table :is(th, td) { padding: .4rem .55rem; }
+.storage-table .num { text-align: right; }
+.storage-table thead th { color: var(--muted); font-weight: 600; }
+.storage-table thead button {
+	border: 0; padding: 0; background: none; color: inherit; font-weight: inherit; cursor: pointer;
+}
+.storage-table thead button:hover, .storage-table [aria-sort] button { color: var(--accent); }
 .storage-controls { border: 0; padding: 0; margin: 0; min-width: 0; }
 .storage-controls select { max-width: 100%; }
-.storage-result { white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.storage-view, .storage-view .panel { display: grid; gap: .7rem; }
 .storage-controls input { width: 7rem; font-variant-numeric: tabular-nums; }
-.storage-confirmation { padding: .65rem; border: 1px solid var(--line); border-radius: .35rem; font-variant-numeric: tabular-nums; }
+.storage-controls:disabled { opacity: .6; }
+.storage-confirmation {
+	padding: .55rem .75rem; border: 1px solid var(--line); border-inline-start: 3px solid var(--accent);
+	border-radius: .35rem; background: #101d2b; font-variant-numeric: tabular-nums;
+}
+.storage-result { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; }

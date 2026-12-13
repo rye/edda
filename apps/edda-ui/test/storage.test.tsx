@@ -26,8 +26,9 @@ test("storage refreshes and only applies the exact previewed settings in token m
 			});
 			if (request.method !== "POST" || request.headers.get("origin") !== server.url.origin ||
 				request.headers.get("content-type")?.split(";")[0] !== "application/json") return new Response(null, { status: 403 });
-			const body = await request.json() as { apply: boolean };
+			const body = await request.json() as { apply: boolean; limit?: number };
 			requests.push(body);
+			if (body.limit === 5) return Response.json({ error: "maintenance_busy" }, { status: 429 });
 			return Response.json({ status: body.apply ? "completed" : "preview", effect: "Fixture effect" });
 		},
 	});
@@ -68,6 +69,13 @@ test("storage refreshes and only applies the exact previewed settings in token m
 		}
 		expect(mount.textContent).toContain(value);
 	}
+	async function type(value: string) {
+		await act(async () => {
+			const input = mount.querySelector('input[type="number"]')!;
+			Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+			input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
+		});
+	}
 	async function select(index: number, value: string) {
 		await act(async () => {
 			const input = mount.querySelectorAll("select")[index];
@@ -98,30 +106,37 @@ test("storage refreshes and only applies the exact previewed settings in token m
 		expect(button("Apply").disabled).toBe(true);
 		await click("Preview");
 		await see("Preview ready");
-		await act(async () => {
-			const input = mount.querySelector('input[type="number"]')!;
-			Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, "17");
-			input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
-		});
+		await type("10001");
+		expect(button("Preview").disabled).toBe(true);
+		await type("17");
 		expect(button("Apply").disabled).toBe(true);
 		await click("Preview");
 		await see("Preview ready");
 		await click("Apply");
 		await see("Operation completed");
+		await see("Fixture database 3");
 		expect(button("Apply").disabled).toBe(true);
+		await type("5");
+		await click("Preview");
+		await see("Another maintenance operation is running");
+		expect(button("Apply").disabled).toBe(true);
+		await select(0, "compact_baseline");
+		await type("6");
+		expect(button("Preview").disabled).toBe(true);
 		expect(requests).toEqual([
 			{ action: "vacuum", table: "entity", apply: false },
 			{ action: "vacuum", table: "evidence", apply: false },
 			{ action: "purge_evidence", limit: 1000, apply: false },
 			{ action: "purge_evidence", limit: 17, apply: false },
 			{ action: "purge_evidence", limit: 17, apply: true },
+			{ action: "purge_evidence", limit: 5, apply: false },
 		]);
 		const crossOrigin = await httpFetch(new URL("/v1/dashboard/maintenance", ui.server.url), {
 			method: "POST", headers: { authorization: `Bearer ${token}`, origin: "https://unrelated.example", "content-type": "application/json" },
 			body: JSON.stringify({ action: "analyze", table: "entity", apply: true }),
 		});
 		expect(crossOrigin.status).toBe(403);
-		expect(requests).toHaveLength(5);
+		expect(requests).toHaveLength(6);
 	} finally {
 		await act(async () => root.unmount());
 		client.clear();

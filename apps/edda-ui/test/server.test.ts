@@ -276,6 +276,14 @@ test("trusted mode checks origin at the edge and leaves credential injection to 
 			expect(await response.json()).toEqual({ error: "dashboard_origin_refused" });
 		}
 	}
+	// Maintenance writes need a same-origin Origin in trusted mode and refuse cross-site requests in both modes.
+	for (const [ui, headers] of [[trustedUi, {}], [trustedUi, { "sec-fetch-site": "cross-site" }], [tokenUi, { ...auth, "sec-fetch-site": "cross-site" }]] as const) {
+		const response = await fetch(new URL("/v1/dashboard/maintenance", ui.server.url), {
+			method: "POST", headers: { ...headers, "content-type": "application/json" }, body: '{"action":"analyze","table":"entity"}',
+		});
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({ error: "dashboard_origin_refused" });
+	}
 	expect((await fetch(new URL(events, url), { headers })).status).toBe(200);
 	expect((await fetch(new URL(events, url), { headers: { ...headers, ...auth } })).status).toBe(401);
 	expect((await fetch(new URL(events, tokenUi.server.url))).status).toBe(401);

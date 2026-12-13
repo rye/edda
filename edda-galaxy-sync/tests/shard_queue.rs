@@ -206,6 +206,7 @@ async fn forward_and_reverse_inbox_match_unsplit_observations() -> Result<()> {
 			for index in 0..3 {
 				assert!(!fixture.shard(index).exists());
 			}
+			assert!(!fixture.root.join("spansh-coverage.json").exists());
 		}
 		let mut conn = db.connect().await?;
 		let state = snapshot(&mut conn).await?;
@@ -298,6 +299,17 @@ async fn verification_and_commit_control_deletion_and_resume() -> Result<()> {
 	let original = fs::read(&shard)?;
 	let first_bytes = original.len().to_string();
 
+	let budget = fixture.root.join("storage-budget.json");
+	let disk_floor = fs::read(&budget)?;
+	fs::write(&budget, br#"{"ceiling_bytes":4294967296}"#)?;
+	let output = fixture.consume(&db)?.output().await?;
+	assert!(!output.status.success(), "{output:?}");
+	assert!(
+		String::from_utf8_lossy(&output.stderr)
+			.contains("requires configure-budget --disk-floor-only")
+	);
+	fs::write(&budget, disk_floor)?;
+
 	// A same-size corruption remains in the inbox, with no rows or ordinal applied.
 	let mut corrupt = original.clone();
 	let middle = corrupt.len() / 2;
@@ -315,6 +327,10 @@ async fn verification_and_commit_control_deletion_and_resume() -> Result<()> {
 	let summary: Value =
 		serde_json::from_slice(&success(fixture.consume(&db)?.arg("--status")).await?)?;
 	assert_eq!(summary["failed"], 1);
+	// The budget fits either shard individually. Corruption in the first shard
+	// leaves enough allowance for the second shard to commit.
+	assert_eq!(summary["done"], 1);
+	assert!(!fixture.shard(1).exists());
 	fs::write(&shard, &original)?;
 
 	// Use the existing stop marker and verify that import can resume once cleared.
@@ -325,6 +341,24 @@ async fn verification_and_commit_control_deletion_and_resume() -> Result<()> {
 	assert!(String::from_utf8_lossy(&output.stderr).contains("disk-floor stop marker"));
 	assert_eq!(progress(&mut conn).await?, (0, false, true));
 	fs::remove_file(marker)?;
+
+	sqlx::raw_sql(
+		"
+		CREATE FUNCTION reject_write() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'fixture write unavailable'; END $$;
+		CREATE TRIGGER reject_write BEFORE INSERT ON edda_galaxy.evidence
+			FOR EACH ROW EXECUTE FUNCTION reject_write();
+	",
+	)
+	.execute(&mut conn)
+	.await?;
+	let output = fixture.consume(&db)?.output().await?;
+	assert!(!output.status.success(), "{output:?}");
+	assert!(String::from_utf8_lossy(&output.stderr).contains("fixture write unavailable"));
+	assert_eq!(progress(&mut conn).await?, (0, false, false));
+	sqlx::query("DROP TRIGGER reject_write ON edda_galaxy.evidence")
+		.execute(&mut conn)
+		.await?;
 
 	// Block publication of the second group inside its row-write transaction.
 	sqlx::raw_sql(
@@ -356,7 +390,7 @@ async fn verification_and_commit_control_deletion_and_resume() -> Result<()> {
 	let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_system")
 		.fetch_one(&mut conn)
 		.await?;
-	assert_eq!(rows, ordinal);
+	assert_eq!(rows, ordinal + 1);
 	assert!(shard.exists());
 	let summary: Value =
 		serde_json::from_slice(&success(fixture.consume(&db)?.arg("--status")).await?)?;
@@ -383,16 +417,28 @@ async fn verification_and_commit_control_deletion_and_resume() -> Result<()> {
 	let summary: Value = serde_json::from_slice(
 		&success(fixture.consume(&db)?.args(["--max-bytes", &first_bytes])).await?,
 	)?;
-	assert_eq!(summary["done"], 1);
-	assert_eq!(summary["pending"], 1);
+	assert_eq!(summary["done"], 2);
+	assert_eq!(summary["pending"], 0);
 	assert_eq!(progress(&mut conn).await?, (320, true, false));
 	assert!(!shard.exists());
-	assert!(fixture.shard(1).exists());
+	assert!(!fixture.shard(1).exists());
+
+	fs::write(&shard, &corrupt)?;
+	let summary: Value =
+		serde_json::from_slice(&success(fixture.consume(&db)?.arg("--status")).await?)?;
+	assert_eq!(
+		summary["foreign_files"],
+		json!([fixture.manifest.shards[0].file])
+	);
+	assert_eq!(summary["failed"], 0);
+	assert_eq!(fs::read(&shard)?, corrupt);
 
 	// Restore the file to reproduce the state after commit and before unlink.
 	fs::write(&shard, original)?;
-	let summary: Value = serde_json::from_slice(&success(&mut fixture.consume(&db)?).await?)?;
+	let summary: Value =
+		serde_json::from_slice(&success(fixture.consume(&db)?.args(["--max-bytes", "0"])).await?)?;
 	assert_eq!(summary["done"], 2);
+	assert_eq!(summary["foreign_files"], json!([]));
 	assert!(!shard.exists() && !fixture.shard(1).exists());
 	assert_eq!(progress(&mut conn).await?, (320, true, false));
 	let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_system")

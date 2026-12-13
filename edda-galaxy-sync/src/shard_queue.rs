@@ -1,7 +1,7 @@
 //! Consume an immutable split manifest using PostgreSQL as the resume authority.
 use crate::{
 	Progress, ResourceGuard, budget, check_import_interrupt, check_space, coverage, db, decode,
-	download::VerifiedArtifact, is_clean_import_stop, load, lock, parser, reporting, scope::Scope,
+	download::VerifiedArtifact, is_clean_import_stop, lock, parser, reporting, scope::Scope,
 	spansh, storage_limit::StorageLimit, write_timing,
 };
 use anyhow::{Context, Result, ensure};
@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 use std::{
 	fs,
-	io::{BufReader, Read},
+	io::{self, BufReader, Read},
 	path::{Path, PathBuf},
 	sync::{
 		Arc, Mutex,
@@ -42,7 +42,8 @@ pub struct Args {
 	max_record_bytes: usize,
 }
 
-fn manifest_identity(manifest: &Manifest) -> Result<String> {
+fn parse_manifest(bytes: &[u8]) -> Result<(Manifest, String)> {
+	let manifest: Manifest = serde_json::from_slice(bytes)?;
 	ensure!(manifest.version == 2, "expected split manifest v2");
 	ensure!(manifest.complete, "expected a finalized split manifest");
 	ensure!(!manifest.shards.is_empty(), "missing manifest shards");
@@ -82,10 +83,7 @@ fn manifest_identity(manifest: &Manifest) -> Result<String> {
 		);
 		ordinal = end;
 	}
-	Ok(format!(
-		"{:x}",
-		Sha256::digest(serde_json::to_vec(manifest)?)
-	))
+	Ok((manifest, format!("{:x}", Sha256::digest(bytes))))
 }
 
 struct Inbox<'a> {
@@ -184,92 +182,136 @@ impl ShardCheckpoint<'_> {
 		Ok(progress)
 	}
 
-	async fn fail(&self, db: &mut PgConnection) -> Result<()> {
-		let progress = self.load(db).await?;
-		if !progress.complete {
-			self.save(db, &progress, true).await?;
-		}
-		Ok(())
-	}
-
-	fn verify(
-		&self,
-		path: &Path,
-		bound: usize,
-		stop: &AtomicBool,
-		complete: bool,
-	) -> Result<VerifiedArtifact> {
+	fn verify(&self, path: &Path, bound: usize, stop: &AtomicBool) -> Result<VerifiedArtifact> {
 		let source = VerifiedArtifact::shard(
 			path,
 			self.entry.compressed_bytes,
 			&self.entry.sha256.to_ascii_lowercase(),
 		)?;
 		let mut compressed = source.reader()?;
-		let mut interruptible = crate::InterruptibleInput {
+		let interruptible = crate::InterruptibleInput {
 			input: &mut compressed,
 			stop,
 		};
-		if complete {
-			// The same digest already passed framing and system-count validation.
-			std::io::copy(&mut interruptible, &mut std::io::sink())?;
-		} else {
-			let mut input = decode(interruptible, "zstd")?.take(self.entry.raw_bytes + 1);
-			let scanned = parser::array(&mut BufReader::new(&mut input), bound, 0, |n, _| {
-				ensure!(
-					n <= self.entry.system_count,
-					"shard exceeds its system count"
-				);
-				Ok(())
-			})?;
-			self.check_count(scanned)?;
-			ensure!(input.limit() == 1, "shard decompressed size mismatch");
-		}
+		let mut input = decode(interruptible, "zstd")?.take(self.entry.raw_bytes + 1);
+		let scanned = parser::array(&mut BufReader::new(&mut input), bound, 0, |n, _| {
+			ensure!(
+				n <= self.entry.system_count,
+				"shard exceeds its system count"
+			);
+			Ok(())
+		})?;
+		self.check_count(scanned)?;
+		ensure!(input.limit() == 1, "shard decompressed size mismatch");
+		drop(input);
 		compressed.finish()?;
 		Ok(source)
 	}
 }
 
+fn verify_completed(path: &Path, entry: &Shard, stop: &AtomicBool) -> Result<VerifiedArtifact> {
+	let source = VerifiedArtifact::shard(
+		path,
+		entry.compressed_bytes,
+		&entry.sha256.to_ascii_lowercase(),
+	)?;
+	let mut compressed = source.reader()?;
+	// This digest already passed framing and system-count verification.
+	io::copy(
+		&mut crate::InterruptibleInput {
+			input: &mut compressed,
+			stop,
+		},
+		&mut io::sink(),
+	)?;
+	compressed.finish()?;
+	Ok(source)
+}
+
+fn filesystem_error(error: &anyhow::Error) -> Option<&io::Error> {
+	error
+		.chain()
+		.filter_map(|cause| cause.downcast_ref::<io::Error>())
+		.find(|error| error.raw_os_error().is_some())
+}
+
 async fn status(
 	db: &mut PgConnection,
-	manifest: &str,
+	manifest: &Manifest,
+	identity: &str,
 	scope_hash: &str,
-	total: usize,
+	inbox: &Path,
+	stop: &AtomicBool,
 ) -> Result<()> {
-	let (done, in_progress, failed): (i64, i64, i64) = sqlx::query_as(
-		"SELECT count(*) FILTER (WHERE complete),
+	let (completed, in_progress, failed): (Vec<i32>, i64, i64) = sqlx::query_as(
+		"SELECT COALESCE(array_agg(shard ORDER BY shard) FILTER (WHERE complete), '{}'),
 		        count(*) FILTER (WHERE NOT complete AND NOT failed),
 		        count(*) FILTER (WHERE NOT complete AND failed)
-		 FROM (SELECT (progress->>'complete')::boolean AS complete, failed
+		 FROM (SELECT shard, (progress->>'complete')::boolean AS complete, failed
 		       FROM edda_galaxy.shard_import WHERE manifest=$1 AND scope_hash=$2) s",
 	)
-	.bind(manifest)
+	.bind(identity)
 	.bind(scope_hash)
 	.fetch_one(db)
 	.await?;
-	let pending = i64::try_from(total)? - done - in_progress - failed;
+	let total = i64::try_from(manifest.shards.len())?;
+	let done = i64::try_from(completed.len())?;
+	let pending = total - done - in_progress - failed;
 	ensure!(pending >= 0, "ledger exceeds manifest shard count");
+	let mut foreign_files = Vec::new();
+	for number in completed {
+		check_import_interrupt(stop)?;
+		let entry = manifest
+			.shards
+			.get(usize::try_from(number - 1)?)
+			.context("completed shard number exceeds manifest shard count")?;
+		match verify_completed(&inbox.join(&entry.file), entry, stop) {
+			Ok(_) => {}
+			Err(error) if is_clean_import_stop(&error) => return Err(error),
+			Err(error) => match filesystem_error(&error) {
+				Some(io) if io.kind() == io::ErrorKind::NotFound => {}
+				Some(_) => return Err(error).with_context(|| format!("inspect {}", entry.file)),
+				None => foreign_files.push(&entry.file),
+			},
+		}
+	}
 	println!(
 		"{}",
 		serde_json::json!({
-			"manifest":manifest, "pending":pending, "in_progress":in_progress, "done":done,
-			"failed":failed, "complete":done == i64::try_from(total)?,
+			"manifest":identity, "pending":pending, "in_progress":in_progress, "done":done,
+			"failed":failed, "complete":done == total, "foreign_files":foreign_files,
 		})
 	);
 	Ok(())
 }
 
 pub async fn run(url: &Option<String>, guard: &ResourceGuard, args: Args) -> Result<()> {
-	let manifest: Manifest = load(&args.manifest)?;
-	let identity = manifest_identity(&manifest)?;
+	let bytes =
+		fs::read(&args.manifest).with_context(|| format!("read {}", args.manifest.display()))?;
+	let (manifest, identity) =
+		parse_manifest(&bytes).with_context(|| format!("parse {}", args.manifest.display()))?;
 	let scope = Scope::load(&guard.root).context("configure-scope required before import")?;
 	let scope_hash = scope.id();
-	let mut db = db(url).await?;
 	if args.status {
-		return status(&mut db, &identity, &scope_hash, manifest.shards.len()).await;
+		return status(
+			&mut db(url).await?,
+			&manifest,
+			&identity,
+			&scope_hash,
+			&args.inbox,
+			&AtomicBool::new(false),
+		)
+		.await;
 	}
+	let limit = StorageLimit::load(&guard.root)?;
+	let floor = limit.disk_floor.as_ref().context(
+		"import-shards requires configure-budget --disk-floor-only; byte-ceiling budgets account for a local full dump",
+	)?;
+	let reserve = floor.reserve_bytes;
 
 	let _root_lock = lock(&guard.root, "import.lock")?;
 	let _inbox_lock = lock(&args.inbox, "consume.lock")?;
+	let mut db = db(url).await?;
 	let acquired: bool = sqlx::query_scalar(
 		"SELECT pg_try_advisory_lock(hashtextextended(jsonb_build_array($1::text,$2::text)::text, 137))",
 	)
@@ -286,7 +328,6 @@ pub async fn run(url: &Option<String>, guard: &ResourceGuard, args: Args) -> Res
 		.execute(&mut db)
 		.await?;
 
-	let limit = StorageLimit::load(&guard.root)?;
 	let budget = budget::Monitor::load(&guard.root)?;
 	let prefetch = spansh::prefetch_pool(url.as_deref().context("database URL required")?.parse()?);
 	let (observer, publisher) = write_timing::start(&guard.root, url.as_deref(), "import");
@@ -308,10 +349,7 @@ pub async fn run(url: &Option<String>, guard: &ResourceGuard, args: Args) -> Res
 		let inbox = Inbox {
 			path: &args.inbox,
 			stop_file: &stop_file,
-			reserve: limit
-				.disk_floor
-				.as_ref()
-				.map_or(guard.reserve, |floor| floor.reserve_bytes),
+			reserve,
 		};
 		observe_blocking(writer, || {
 			let mut consumer = Consumer {
@@ -332,9 +370,11 @@ pub async fn run(url: &Option<String>, guard: &ResourceGuard, args: Args) -> Res
 			let result = consumer.consume(&manifest, &identity, &scope_hash);
 			let summary = handle.block_on(status(
 				&mut consumer.db,
+				&manifest,
 				&identity,
 				&scope_hash,
-				manifest.shards.len(),
+				&args.inbox,
+				&stop,
 			));
 			result.and(summary)
 		})
@@ -399,25 +439,28 @@ impl Consumer<'_> {
 					metadata?;
 				}
 			}
-			if shard.entry.compressed_bytes > remaining {
-				break;
-			}
-			if !progress.complete {
+			let verified = if progress.complete {
+				verify_completed(&path, shard.entry, self.stop)
+			} else {
+				if shard.entry.compressed_bytes > remaining {
+					break;
+				}
 				self.inbox.check_space()?;
 				self.guard.check(self.limit)?;
-			}
-			remaining -= shard.entry.compressed_bytes;
-			let source = match shard.verify(
-				&path,
-				self.args.max_record_bytes,
-				self.stop,
-				progress.complete,
-			) {
+				shard.verify(&path, self.args.max_record_bytes, self.stop)
+			};
+			let source = match verified {
 				Ok(source) => source,
 				Err(error) if is_clean_import_stop(&error) => return Err(error),
 				Err(error) => {
 					check_import_interrupt(self.stop)?;
-					self.handle.block_on(shard.fail(&mut self.db))?;
+					if filesystem_error(&error).is_some() {
+						return Err(error).with_context(|| format!("read {}", shard.entry.file));
+					}
+					if !progress.complete {
+						self.handle
+							.block_on(shard.save(&mut self.db, &progress, true))?;
+					}
 					eprintln!("{}: {error:#}", shard.entry.file);
 					failed = true;
 					continue;
@@ -428,6 +471,7 @@ impl Consumer<'_> {
 					self.budget.check(&mut self.db).await?;
 					shard.save(&mut self.db, &progress, false).await
 				})?;
+				remaining -= shard.entry.compressed_bytes;
 				let mut reporting = self.handle.block_on(reporting::Import::open(
 					&self.guard.root,
 					self.url,
@@ -439,7 +483,7 @@ impl Consumer<'_> {
 				));
 				let parser_observer = Arc::clone(&self.observer);
 				let observer = Box::new(move |sample| parser_observer.lock().unwrap()(sample));
-				let result = spansh::Import {
+				spansh::Import {
 					source: &source,
 					encoding: "zstd",
 					bound: self.args.max_record_bytes,
@@ -459,17 +503,8 @@ impl Consumer<'_> {
 					&mut self.budget,
 					&mut reporting,
 					observer,
-				);
-				if let Err(error) = result {
-					if !is_clean_import_stop(&error) {
-						self.handle
-							.block_on(shard.fail(&mut self.db))
-							.with_context(|| {
-								format!("record failure after import error: {error:#}")
-							})?;
-					}
-					return Err(error).with_context(|| format!("import {}", shard.entry.file));
-				}
+				)
+				.with_context(|| format!("import {}", shard.entry.file))?;
 			}
 			source.remove_shard(&path, shard.entry.compressed_bytes)?;
 		}
@@ -481,6 +516,29 @@ impl Consumer<'_> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn manifest_identity_includes_unknown_fields_and_formatting() -> Result<()> {
+		let mut manifest = serde_json::json!({
+			"version":2, "tier":"full", "complete":true, "index_systems":false, "zstd_level":3,
+			"source":{"location":"local gzip","size":20},
+			"shards":[{
+				"file":"000001.json.zst", "system_count":0, "raw_bytes":2, "compressed_bytes":11,
+				"sha256":"0".repeat(64), "source_offset":0, "source_access_offset":0
+			}],
+		});
+		let original = serde_json::to_vec(&manifest)?;
+		let (parsed, identity) = parse_manifest(&original)?;
+		assert_eq!(identity, format!("{:x}", Sha256::digest(&original)));
+		let formatted = serde_json::to_vec_pretty(&manifest)?;
+		manifest["future_field"] = serde_json::json!(true);
+		for revised in [formatted, serde_json::to_vec(&manifest)?] {
+			let (other, other_identity) = parse_manifest(&revised)?;
+			assert_eq!(other, parsed);
+			assert_ne!(other_identity, identity);
+		}
+		Ok(())
+	}
 
 	#[test]
 	fn verifies_size_count_and_digest_before_import() -> Result<()> {
@@ -517,7 +575,7 @@ mod tests {
 				scope_hash: "all",
 				number: 1,
 			}
-			.verify(&path, 1024, &stop, false)
+			.verify(&path, 1024, &stop)
 		};
 
 		verify(&entry)?;

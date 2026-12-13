@@ -632,7 +632,12 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 				const most = flat ? maxCellSplit : maxColumnSplit;
 				if (footprint > most * basePx) size = footprint / most;
 				// A cell with few systems around it is spread over their spacing, like a leaf system: one system is not a dense cell.
-				if (crowd[i] < 1 && footprint > size * Math.sqrt(crowd[i])) size = footprint / Math.sqrt(crowd[i]);
+				if (crowd[i] < 1 && footprint > size * Math.sqrt(crowd[i])) {
+					size = footprint / Math.sqrt(crowd[i]);
+					// Wider than the coarsest level: drawn narrower and dimmer, at the brightness of its true width.
+					const over = Math.log2(size) - last;
+					if (over > 0) gain *= 4 ** -over;
+				}
 				if (columnSpan * column > 2 * size) {
 					// Half as many samples as kernels fit up the column, and a kernel wide enough to close the gaps between them.
 					samples = Math.min(maxColumnSamples, Math.ceil(columnSpan * column / (2 * size)));
@@ -641,7 +646,8 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 				}
 				if (size > basePx) lower = Math.min(last, Math.ceil(Math.log2(size) - 0.1));
 				const pixel = levelPixels[lower];
-				if (footprint > pixel) split = Math.min(most, footprint > 4 * pixel ? 8 : footprint > 2 * pixel ? 4 : 2);
+				// A cell spread wider than itself is one deposit: a lattice would only break it into spots.
+				if (footprint > pixel && size < footprint) split = Math.min(most, footprint > 4 * pixel ? 8 : footprint > 2 * pixel ? 4 : 2);
 			} else {
 				// The spacing of the systems of the leaf's own cell, heights included, so they merge into a smooth column.
 				const own = Math.sqrt(footprint * (footprint * sink + 2.6 * column) / crowd[i]);

@@ -415,6 +415,15 @@ describe("cloud to stars", () => {
 			expect(peak).toBeGreaterThan(0);
 			expect(peak).toBeLessThan(1 / (20 * 20));
 		}
+		// The same holds for a cell that holds one system: its density is that of the empty cells around it too.
+		const cell = buildFrame(createFrame(), [aggregate({ level: 0, x: 0, z: 0 }, 2, [{ index: 64 * 16 + 32, meanY: 0, stdY: 0, systems: 1, populated: 0, ages: ages(0, 1) }])], density);
+		for (const footprint of [8, 60, 400, 3000]) {
+			renderFrame(state, cell, flatAt(footprint / 2048, 512, { x: 1024, y: 0, z: 1024 }), view);
+			let peak = 0;
+			for (let x = 0; x < 512; x++) peak = Math.max(peak, cloudAt(state, x, 256));
+			expect(peak).toBeGreaterThan(0);
+			expect(peak).toBeLessThan(1 / 2048 ** 2);
+		}
 	});
 });
 

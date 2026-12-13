@@ -20,7 +20,7 @@ fn catalog_preflight_names_and_bounds_are_closed() {
 				.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
 		);
 	}
-	assert_eq!(names.len(), 39);
+	assert_eq!(names.len(), 40);
 	assert_eq!(FUNCTIONS.len(), 4);
 	assert_eq!(TABLES.iter().map(|t| t.columns.len()).sum::<usize>(), 171);
 }
@@ -163,7 +163,7 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 	// and surplus relations are reported as unregistered rather than miscounted.
 	for (change, reason) in [
 		(
-			"CREATE TABLE edda_galaxy.backfill_cursor(extractor text PRIMARY KEY)",
+			"CREATE TABLE edda_galaxy.unregistered_table(extractor text PRIMARY KEY)",
 			"unregistered catalog relation",
 		),
 		(

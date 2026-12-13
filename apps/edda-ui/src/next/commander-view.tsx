@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { sessionContext } from "./access";
 import { journalContext } from "./events";
-import { ReaderRefused, readJson, type Numeric } from "./feeds";
+import { ReaderRefused, readJson, time, type Numeric } from "./feeds";
 import { Metrics } from "./shared";
 
 type Age = {
@@ -74,10 +74,10 @@ function age(seconds?: Numeric | null, status?: string) {
 	if (status === "out_of_range") return "Unknown (out of range)";
 	return "Unknown";
 }
-function ages(value?: Age, prefix = ""): Field[] {
+function ages(value?: Age, prefix?: string): Field[] {
 	return [
-		[`${prefix}Source age`, age(value?.source_age_seconds, value?.source_age_status)],
-		[`${prefix}Receipt age`, age(value?.receipt_age_seconds, value?.receipt_age_status)],
+		[prefix ? `${prefix} source age` : "Source age", age(value?.source_age_seconds, value?.source_age_status)],
+		[prefix ? `${prefix} receipt age` : "Receipt age", age(value?.receipt_age_seconds, value?.receipt_age_status)],
 	];
 }
 function evidenceFields(value?: Observation): Field[] {
@@ -135,8 +135,8 @@ function MaterialCategory({ category, view }: { category: Category; view: Invent
 function ExplorationOpportunities({ view }: { view: Opportunities }) {
 	return <>
 		<Fields values={[["System address", view.system_address], ["Transport gap", gap(view.transport_gap)]]} />
-		{(view.system_address == null || view.opportunities == null) ? <p>Not observed</p>
-			: view.opportunities.length === 0 && <p>No opportunities reported for this system.</p>}
+		{(view.system_address == null || view.opportunities == null) ? <p className="note">Not observed</p>
+			: view.opportunities.length === 0 && <p className="note">No opportunities reported for this system.</p>}
 		{view.opportunities?.map((item, index) => <div className="commander-entry" key={item.body_id ?? index}>
 			<h3>{display(item.body_name)}</h3>
 			<Fields values={[
@@ -148,9 +148,9 @@ function ExplorationOpportunities({ view }: { view: Opportunities }) {
 				})],
 				["Source time", item.observed_at],
 			]} />
-			{item.explanation && <p>{item.explanation}</p>}
+			{item.explanation && <p className="note">{item.explanation}</p>}
 		</div>)}
-		{view.caveat && <p>{view.caveat}</p>}
+		{view.caveat && <p className="note">{view.caveat}</p>}
 	</>;
 }
 function BodyContext({ view }: { view: Bodies }) {
@@ -172,23 +172,23 @@ function BodyDetails({ title, body }: { title: string; body?: Body }) {
 	const reports = body?.dossier?.signal_reports;
 	return <div className="commander-entry">
 		<h3>{title}</h3>
-		{body == null ? <p>Not observed</p> : <>
+		{body == null ? <p className="note">Not observed</p> : <>
 			<Fields values={[
 				["Name", body.body_name ?? body.dossier?.body_name], ["Body ID", body.identity?.body_id ?? body.body_id],
 				["Reference basis", label(body.basis)], ...evidenceFields(body.evidence?.observation),
 			]} />
-			{scan == null ? <p>Scan not observed</p> : <Fields values={[
+			{scan == null ? <p className="note">Scan not observed</p> : <Fields values={[
 				["Planet class", scan.planet_class], ["Star type", scan.star_type], ["Landable", scan.landable],
 				["Atmosphere type", scan.atmosphere_type], ["Temperature (K)", scan.temperature_k],
 				["Distance from arrival (ls)", scan.distance_from_arrival_ls], ["Reported discovered", scan.was_discovered],
 				["Reported mapped", scan.was_mapped], ["Reported footfall", scan.was_footfalled],
-				...ages(scan.evidence?.observation, "Scan "),
+				...ages(scan.evidence?.observation, "Scan"),
 			]} />}
-			{!reports?.length && <p>Signal reports not observed</p>}
+			{!reports?.length && <p className="note">Signal reports not observed</p>}
 			{reports?.map((report, index) => <div key={index}>
-				<p>Signals · {display(report.evidence?.event_kind)}{report.truncated && " · Incomplete (truncated)"}</p>
-				{report.signals == null ? <p>Signal counts unknown</p>
-					: report.signals.length === 0 ? <p>Observed empty signal report</p>
+				<h4>Signals · {display(report.evidence?.event_kind)}{report.truncated && " · Incomplete (truncated)"}</h4>
+				{report.signals == null ? <p className="note">Signal counts unknown</p>
+					: report.signals.length === 0 ? <p className="note">Observed empty signal report</p>
 					: <Fields values={report.signals.map(signal => [
 						signal.display_name ?? signal.canonical_type ?? signal.category ?? "Unknown signal", signal.count,
 					])} />}
@@ -206,7 +206,7 @@ const sections = [
 type Payloads = {
 	context: Location; inventory: Inventory; opportunities: Opportunities; "body-context": Bodies;
 };
-type Results = { [K in keyof Payloads]?: { data?: Payloads[K]; error?: string } };
+type Results = { [K in keyof Payloads]?: { data?: Payloads[K]; error?: string; updated?: number } };
 
 const stringKeys = new Set([
 	"system_address", "body_id", "sequence", "source_sequence",
@@ -247,7 +247,10 @@ function useCommander() {
 						`/v1/dashboard/commander/${name}`, signal, token, stringKeys,
 					);
 					if (visible() && !signal.aborted) {
-						setResults(previous => ({ ...previous, [name]: data == null ? { error: "Unavailable" } : { data } }));
+						setResults(previous => ({
+							...previous,
+							[name]: data == null ? { error: "Unavailable. Retrying automatically." } : { data, updated: Date.now() / 1000 },
+						}));
 					}
 				} catch (error) {
 					if (!visible() || signal.aborted) return;
@@ -297,12 +300,18 @@ function CommanderSections() {
 		"body-context": results["body-context"]?.data && <BodyContext view={results["body-context"].data} />,
 	};
 	return <div className="commander-grid">
-		{sections.map(([name, title]) => <section key={name} className="panel" aria-labelledby={`commander-${name}`}>
-			<h2 id={`commander-${name}`}>{title}</h2>
-			{!results[name] && <p role="status">Loading…</p>}
-			{results[name]?.error && <p role="status">{results[name]?.data && "Showing last available data. "}{results[name]?.error}</p>}
-			{content[name]}
-		</section>)}
+		{sections.map(([name, title]) => {
+			const result = results[name];
+			const state = !result ? "Loading…" : !result.error ? "Current"
+				: result.data ? `Showing last available data · ${result.error}` : result.error;
+			return <section key={name} className="panel" aria-labelledby={`commander-${name}`}>
+				<h2 id={`commander-${name}`}>{title}</h2>
+				<p className="feed-status" title={state}>
+					<span role="status">{state}</span><span>Updated {time(result?.updated)}</span>
+				</p>
+				{content[name]}
+			</section>;
+		})}
 	</div>;
 }
 

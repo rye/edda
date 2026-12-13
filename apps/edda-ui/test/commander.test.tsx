@@ -3,6 +3,9 @@ import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
+import { sessionContext } from "../src/next/access";
+import { CommanderView } from "../src/next/commander-view";
+import { journalContext } from "../src/next/events";
 import { parseExact } from "../src/next/feeds";
 import { dashboardRouter } from "../src/next/shell";
 import { start } from "../src/server";
@@ -100,3 +103,90 @@ test("Commander renders proxied sections, isolates failures, and navigates in th
 		await upstream.stop(true);
 	}
 }, 30000);
+
+test("Commander refreshes one batch at a time, only while visible, and discards superseded responses", async () => {
+	const window = new Window({ url: "http://127.0.0.1/commander" });
+	let hidden = false;
+	Object.defineProperty(window.document, "hidden", { get: () => hidden, configurable: true });
+	// Responses ignore abort so that late replies exercise the discard guard.
+	const requests: { path: string; authorization: string | null; reply: (marker: string) => void }[] = [];
+	const globals = {
+		window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true,
+		fetch: (path: string, init: RequestInit) => new Promise<Response>(resolve => requests.push({
+			path, authorization: new Headers(init.headers).get("authorization"),
+			reply: marker => resolve(new Response(path.endsWith("/context")
+				? JSON.stringify({ confirmed_location: { system_name: `${marker} system` } }) : "{}")),
+		})),
+	};
+	const previous = Object.fromEntries(Object.keys(globals).map(key =>
+		[key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	for (const [key, value] of Object.entries(globals)) {
+		Object.defineProperty(globalThis, key, { value, writable: true, configurable: true });
+	}
+	let journal: ((message: never) => void) | undefined;
+	const subscribe = (listener: (message: never) => void) => {
+		journal = listener;
+		return () => { journal = undefined; };
+	};
+	const emit = (kind: string) => journal?.({ type: "event", event: { kind } } as never);
+	const { createRoot } = await import("react-dom/client");
+	const mount = document.createElement("div");
+	document.body.append(mount);
+	const root = createRoot(mount);
+	const render = (revision: number) => act(async () => root.render(
+		<sessionContext.Provider value={{ token: "synthetic-reader", revision }}>
+			<journalContext.Provider value={subscribe}><CommanderView /></journalContext.Provider>
+		</sessionContext.Provider>));
+	const settle = () => act(async () => { await Bun.sleep(20); });
+	const reply = async (from: number, marker: string) => {
+		for (const request of requests.slice(from, from + 4)) request.reply(marker);
+		await settle();
+	};
+	const location = () => mount.querySelector('section[aria-labelledby="commander-context"]')?.textContent;
+	const visibility = async (next: boolean) => {
+		hidden = !next;
+		await act(async () => { document.dispatchEvent(new window.Event("visibilitychange") as unknown as Event); });
+		await settle();
+	};
+	try {
+		await render(0);
+		expect(requests.map(request => request.path)).toEqual(
+			["context", "inventory", "opportunities", "body-context"].map(name => `/v1/dashboard/commander/${name}`));
+		expect(requests.every(request => request.authorization === "Bearer synthetic-reader")).toBe(true);
+		expect(location()).toContain("Loading…");
+
+		emit("Scan");
+		await settle();
+		expect(requests).toHaveLength(4);
+		await reply(0, "First");
+		expect(location()).toContain("First system");
+		await act(async () => { await Bun.sleep(1100); });
+		expect(requests).toHaveLength(8);
+
+		await visibility(false);
+		emit("Scan");
+		await settle();
+		expect(requests).toHaveLength(8);
+		// Showing the view again waits for the aborted batch instead of overlapping it.
+		await visibility(true);
+		expect(requests).toHaveLength(8);
+		await reply(4, "Hidden");
+		expect(location()).toContain("First system");
+		expect(location()).not.toContain("Hidden system");
+		expect(requests).toHaveLength(12);
+		await render(1);
+		expect(requests).toHaveLength(16);
+		await reply(8, "Superseded");
+		expect(location()).toContain("Loading…");
+		await reply(12, "Second");
+		expect(location()).toContain("Second system");
+		expect(location()).not.toContain("Superseded system");
+	} finally {
+		await act(async () => root.unmount());
+		for (const [key, descriptor] of Object.entries(previous)) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+		await window.happyDOM.close();
+	}
+});

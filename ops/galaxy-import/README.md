@@ -165,6 +165,17 @@ password-free URL. This stores a reusable password on the host so launchd can
 reconnect after reboot without workstation access. Restrict access to that
 account and its backups.
 
+macOS privacy controls block launchd from opening files on external or
+removable volumes for a daemon. If the run root is on such a volume, the job
+exits with code 78 (`EX_CONFIG`) before the runner starts, and the system log
+reports `Unable to open stdout path ... Operation not permitted`. Before
+loading the plist, grant Full Disk Access in System Settings > Privacy &
+Security to `/bin/sh` and to the deployed `edda-galaxy-sync` binary. Grant it
+again after a deploy replaces the binary, if macOS asks. Otherwise, keep the
+run root on the boot volume or start the runner over SSH instead. Check the
+result with `launchctl print system/<label>`: the `last exit code` must not be
+78.
+
 After deployment, load the customized plist with
 `sudo launchctl bootstrap system /Library/LaunchDaemons/org.example.edda.galaxy-maintain.plist`.
 Before a planned stop or upgrade, use

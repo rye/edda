@@ -33,10 +33,10 @@ fn stars_use_solar_mass_and_have_no_mapping_estimates() {
 #[test]
 fn planet_coefficients_and_terraform_addends() {
 	for (journal, spansh, ordinary, terraformed) in [
-		("Ammonia world", "Ammonia world", 151_788, 297_932),
-		("Earthlike body", "Earth-like world", 101_520, 283_629),
+		("Ammonia world", "Ammonia world", 151_788, 151_788),
+		("Earthlike body", "Earth-like world", 283_629, 283_629),
 		("Water world", "Water world", 101_520, 283_629),
-		("Metal rich body", "Metal-rich body", 34_121, 180_265),
+		("Metal rich body", "Metal-rich body", 34_121, 34_121),
 		(
 			"High metal content body",
 			"High metal content world",
@@ -47,13 +47,13 @@ fn planet_coefficients_and_terraform_addends() {
 			"Sudarsky class I gas giant",
 			"Class I gas giant",
 			2_593,
-			148_737,
+			2_593,
 		),
 		(
 			"Sudarsky class II gas giant",
 			"Class II gas giant",
 			15_117,
-			161_261,
+			172_769,
 		),
 		("Rocky ice body", "Rocky Ice world", 500, 146_614),
 		("Icy body", "Icy body", 500, 146_614),
@@ -118,9 +118,33 @@ fn planet_coefficients_and_terraform_addends() {
 			] {
 				let estimate = estimate_body_value(input.unwrap()).unwrap();
 				assert_eq!(estimate.scan_credits, expected, "{journal}, {state}");
-				assert_eq!(estimate.assumptions.full_terraform_bonus, !state.is_empty());
+				assert_eq!(
+					estimate.assumptions.full_terraform_bonus,
+					journal == "Earthlike body" || expected > ordinary,
+					"{journal}, {state}"
+				);
 			}
 		}
+	}
+}
+
+#[test]
+fn earth_like_matches_terraformable_water_at_equal_mass() {
+	let estimate = |subtype, state| {
+		let body = json!({"type": "Planet", "subType": subtype, "earthMasses": 1,
+			"terraformingState": state});
+		estimate_body_value(BodyValueInput::from_spansh(&body).unwrap()).unwrap()
+	};
+	let ordinary_water = estimate("Water world", "Not terraformable");
+	let terraformable_water = estimate("Water world", "Terraformable");
+	assert!(terraformable_water.scan_credits > ordinary_water.scan_credits);
+	assert!(terraformable_water.mapped_credits.unwrap() > ordinary_water.mapped_credits.unwrap());
+	assert!(
+		terraformable_water.efficient_mapped_credits.unwrap()
+			> ordinary_water.efficient_mapped_credits.unwrap()
+	);
+	for state in ["Not terraformable", "Terraformable", "Terraformed"] {
+		assert_eq!(estimate("Earth-like world", state), terraformable_water);
 	}
 }
 

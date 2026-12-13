@@ -116,12 +116,30 @@ pub fn split(
 	workers: u32,
 	reserve_bytes: u64,
 ) -> Result<Manifest> {
+	split_with_check(input, output, tier, policy, workers, reserve_bytes, || {
+		Ok(())
+	})
+}
+
+/// Split or resume, checking for cancellation during source reads and shard writes.
+///
+/// # Errors
+/// Returns the same errors as [split], or the cancellation check's error.
+pub fn split_with_check(
+	input: &Input,
+	output: &Path,
+	tier: &str,
+	policy: Policy,
+	workers: u32,
+	reserve_bytes: u64,
+	check: impl Fn() -> io::Result<()>,
+) -> Result<Manifest> {
 	let client = Client::builder()
 		.https_only(true)
 		.redirect(reqwest::redirect::Policy::none())
 		.timeout(std::time::Duration::from_secs(60))
 		.build()?;
-	run(
+	run_with_check(
 		input,
 		output,
 		tier,
@@ -132,16 +150,15 @@ pub fn split(
 			reserve_bytes,
 			&|path| fs2::available_space(path),
 			|_| Ok(()),
+			&check,
 		),
 	)
 }
 
+#[cfg(test)]
 type RunHooks<'a, F> = (u64, &'a dyn Fn(&Path) -> io::Result<u64>, F);
 
-#[expect(
-	clippy::too_many_lines,
-	reason = "the writer lock spans resume validation, shard commits, and manifest publication"
-)]
+#[cfg(test)]
 fn run(
 	input: &Input,
 	output: &Path,
@@ -149,8 +166,40 @@ fn run(
 	policy: Policy,
 	workers: u32,
 	client: &Client,
-	(reserve, available, mut published): RunHooks<impl FnMut(&Shard) -> Result<()>>,
+	(reserve, available, published): RunHooks<impl FnMut(&Shard) -> Result<()>>,
 ) -> Result<Manifest> {
+	run_with_check(
+		input,
+		output,
+		tier,
+		policy,
+		workers,
+		client,
+		(reserve, available, published, &|| Ok(())),
+	)
+}
+
+type CheckedRunHooks<'a, F> = (
+	u64,
+	&'a dyn Fn(&Path) -> io::Result<u64>,
+	F,
+	&'a dyn Fn() -> io::Result<()>,
+);
+
+#[expect(
+	clippy::too_many_lines,
+	reason = "the writer lock spans resume validation, shard commits, and manifest publication"
+)]
+fn run_with_check(
+	input: &Input,
+	output: &Path,
+	tier: &str,
+	policy: Policy,
+	workers: u32,
+	client: &Client,
+	(reserve, available, mut published, check): CheckedRunHooks<impl FnMut(&Shard) -> Result<()>>,
+) -> Result<Manifest> {
+	check()?;
 	ensure!(
 		(1..=4).contains(&workers),
 		"compression threads must be between 1 and 4"
@@ -223,7 +272,13 @@ fn run(
 	}
 
 	let mut reader = inflate::Reader::new(
-		BufReader::with_capacity(128 * 1024, opened.read(resume.point.range_start(), size)?),
+		BufReader::with_capacity(
+			128 * 1024,
+			CheckedInput {
+				input: opened.read(resume.point.range_start(), size)?,
+				check,
+			},
+		),
 		resume.point.clone(),
 	)?;
 	let first_run = manifest.shards.is_empty();
@@ -267,6 +322,7 @@ fn run(
 			ShardFile {
 				file: File::create(&tmp.0)?,
 				digest: Sha256::new(),
+				check,
 				check_space: || available(output).map(|free| free.saturating_sub(reserve)),
 			},
 		);
@@ -286,6 +342,7 @@ fn run(
 				resume.complete = true;
 			}
 			while !resume.complete {
+				check()?;
 				let ordinal = last_ordinal + count + 1;
 				ensure!(
 					next == Some(b'{'),
@@ -348,6 +405,7 @@ fn run(
 			source_offset,
 			source_access_offset,
 		};
+		check()?;
 		input.verify_local(&manifest.source)?;
 		fs::rename(&tmp.0, output.join(&entry.file))?;
 		File::open(output)?.sync_all()?;
@@ -388,14 +446,28 @@ impl Drop for PartialShard {
 	}
 }
 
-struct ShardFile<F> {
+struct CheckedInput<'a> {
+	input: Box<dyn Read>,
+	check: &'a dyn Fn() -> io::Result<()>,
+}
+
+impl Read for CheckedInput<'_> {
+	fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+		(self.check)()?;
+		self.input.read(buffer)
+	}
+}
+
+struct ShardFile<'a, F> {
 	file: File,
 	digest: Sha256,
+	check: &'a dyn Fn() -> io::Result<()>,
 	check_space: F,
 }
 
-impl<F: Fn() -> io::Result<u64>> Write for ShardFile<F> {
+impl<F: Fn() -> io::Result<u64>> Write for ShardFile<'_, F> {
 	fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+		(self.check)()?;
 		if (self.check_space)()? < bytes.len() as u64 {
 			return Err(io::Error::other("disk reserve reached while writing shard"));
 		}

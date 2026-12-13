@@ -527,7 +527,7 @@ impl Import<'_> {
 		}
 		check_import_interrupt(self.stop)?;
 		drop(reader);
-		artifact_reader.finish()?;
+		artifact_reader.finish(self.stop)?;
 		if scanned > initial_ordinal {
 			chunks.flush(&mut emit)?;
 		}

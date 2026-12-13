@@ -202,7 +202,7 @@ impl ShardCheckpoint<'_> {
 		self.check_count(scanned)?;
 		ensure!(input.limit() == 1, "shard decompressed size mismatch");
 		drop(input);
-		compressed.finish()?;
+		compressed.finish(stop)?;
 		Ok(source)
 	}
 }
@@ -213,16 +213,8 @@ fn verify_completed(path: &Path, entry: &Shard, stop: &AtomicBool) -> Result<Ver
 		entry.compressed_bytes,
 		&entry.sha256.to_ascii_lowercase(),
 	)?;
-	let mut compressed = source.reader()?;
 	// This digest already passed framing and system-count verification.
-	io::copy(
-		&mut crate::InterruptibleInput {
-			input: &mut compressed,
-			stop,
-		},
-		&mut io::sink(),
-	)?;
-	compressed.finish()?;
+	source.reader()?.finish(stop)?;
 	Ok(source)
 }
 

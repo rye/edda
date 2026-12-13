@@ -3,7 +3,8 @@
 //! number parser. No key, raw value or serde exception escapes in diagnostics.
 use crate::{DigestScope, FailureReason, SourceFailureCode};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use smallvec::SmallVec;
+use std::{borrow::Cow, collections::HashSet};
 
 pub const MAX_KEYS_PER_OBJECT: usize = 65_536;
 pub const MAX_KEYS_PER_RECORD: usize = 1_000_000;
@@ -37,11 +38,38 @@ impl JsonFailure {
 		}
 	}
 }
-enum Container {
-	Object { seen: BTreeSet<String>, keys: usize },
+// Most provider objects have a handful of keys. Larger maps use randomized
+// hashing to keep duplicate checks bounded even with adversarial keys.
+enum SeenKeys<'a> {
+	Small(SmallVec<[Cow<'a, [u8]>; 7]>),
+	Large(HashSet<Cow<'a, [u8]>>),
+}
+impl<'a> SeenKeys<'a> {
+	fn insert(&mut self, key: Cow<'a, [u8]>) -> bool {
+		match self {
+			Self::Large(seen) => seen.insert(key),
+			Self::Small(seen) => {
+				if seen.contains(&key) {
+					return false;
+				}
+				if seen.len() < seen.inline_size() {
+					seen.push(key);
+				} else {
+					let mut large = HashSet::with_capacity(seen.len() + 1);
+					large.extend(seen.drain(..));
+					large.insert(key);
+					*self = Self::Large(large);
+				}
+				true
+			}
+		}
+	}
+}
+enum Container<'a> {
+	Object { seen: SeenKeys<'a>, keys: usize },
 	Array,
 }
-fn preflight(raw: &[u8]) -> Result<(), JsonFailure> {
+fn preflight<const VALIDATE_PLAIN_KEYS: bool>(raw: &[u8]) -> Result<(), JsonFailure> {
 	let mut stack = Vec::new();
 	let mut index = 0;
 	let mut keys = 0usize;
@@ -52,19 +80,19 @@ fn preflight(raw: &[u8]) -> Result<(), JsonFailure> {
 			b'"' => {
 				let start = index;
 				index += 1;
+				let mut escaped = false;
 				loop {
-					let byte = *raw.get(index).ok_or_else(JsonFailure::eof)?;
-					index += 1;
-					match byte {
-						b'"' => break,
-						b'\\' => {
-							if index == raw.len() {
-								return Err(JsonFailure::eof());
-							}
-							index += 1;
-						}
-						_ => {}
+					let next =
+						memchr::memchr2(b'"', b'\\', &raw[index..]).ok_or_else(JsonFailure::eof)?;
+					index += next + 1;
+					if raw[index - 1] == b'"' {
+						break;
 					}
+					escaped = true;
+					if index == raw.len() {
+						return Err(JsonFailure::eof());
+					}
+					index += 1;
 				}
 				let mut next = index;
 				while raw
@@ -79,8 +107,17 @@ fn preflight(raw: &[u8]) -> Result<(), JsonFailure> {
 						keys: object_keys,
 					}) = stack.last_mut()
 				{
-					let key: String = serde_json::from_slice(&raw[start..index])
-						.map_err(|_| JsonFailure::invalid(FailureReason::InvalidJson))?;
+					let token = &raw[start..index];
+					let invalid_key = |_| JsonFailure::invalid(FailureReason::InvalidJson);
+					let key: Cow<'_, [u8]> = if escaped {
+						let decoded: String = serde_json::from_slice(token).map_err(invalid_key)?;
+						Cow::Owned(decoded.into_bytes())
+					} else {
+						if VALIDATE_PLAIN_KEYS {
+							serde_json::from_slice::<&str>(token).map_err(invalid_key)?;
+						}
+						Cow::Borrowed(&token[1..token.len() - 1])
+					};
 					keys += 1;
 					*object_keys += 1;
 					key_bytes = key_bytes.saturating_add(key.len());
@@ -104,7 +141,7 @@ fn preflight(raw: &[u8]) -> Result<(), JsonFailure> {
 				}
 				stack.push(if raw[index] == b'{' {
 					Container::Object {
-						seen: BTreeSet::new(),
+						seen: SeenKeys::Small(SmallVec::new()),
 						keys: 0,
 					}
 				} else {
@@ -131,13 +168,14 @@ fn preflight(raw: &[u8]) -> Result<(), JsonFailure> {
 	Ok(())
 }
 pub(crate) fn parse(raw: &[u8]) -> Result<Value, JsonFailure> {
-	preflight(raw)?;
-	serde_json::from_slice(raw).map_err(|error| {
-		if error.is_eof() {
-			JsonFailure::eof()
-		} else {
-			JsonFailure::invalid(FailureReason::InvalidJson)
-		}
+	// The decoder validates plain UTF-8 keys during successful parses.
+	// On failure, replay the preflight with key validation to distinguish a
+	// malformed key from a later duplicate, bound failure, or EOF.
+	preflight::<false>(raw).or_else(|_| preflight::<true>(raw))?;
+	serde_json::from_slice(raw).map_err(|error| match preflight::<true>(raw) {
+		Err(failure) => failure,
+		Ok(()) if error.is_eof() => JsonFailure::eof(),
+		Ok(()) => JsonFailure::invalid(FailureReason::InvalidJson),
 	})
 }
 

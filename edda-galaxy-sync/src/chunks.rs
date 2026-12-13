@@ -2,7 +2,7 @@
 use crate::{Progress, scope::Decision};
 use anyhow::Result;
 use serde_json::Value;
-use std::sync::Arc;
+use std::{io, sync::Arc};
 
 const TARGET: usize = 512 * 1024;
 const MAX: usize = 1024 * 1024;
@@ -42,7 +42,7 @@ impl Chunks {
 			return Ok(());
 		}
 		let bytes = if decision == Decision::Selected {
-			serde_json::to_vec(&value)?.len() + 1
+			serialized_size(&value)? + 1
 		} else {
 			0
 		};
@@ -74,6 +74,30 @@ impl Chunks {
 			values: std::mem::take(&mut self.pending).into(),
 		})
 	}
+}
+
+// Source objects may contain whitespace and escapes, and serde_json can
+// expand numbers such as 1e9 to 1e+9. Count the exact compact form to preserve
+// the existing chunk boundaries without allocating a second byte buffer.
+pub(super) fn serialized_size(value: &Value) -> Result<usize> {
+	#[derive(Default)]
+	struct ByteCount(usize);
+	impl io::Write for ByteCount {
+		fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+			self.0 += bytes.len();
+			Ok(bytes.len())
+		}
+		fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+			self.0 += bytes.len();
+			Ok(())
+		}
+		fn flush(&mut self) -> io::Result<()> {
+			Ok(())
+		}
+	}
+	let mut bytes = ByteCount::default();
+	serde_json::to_writer(&mut bytes, value)?;
+	Ok(bytes.0)
 }
 
 #[cfg(test)]

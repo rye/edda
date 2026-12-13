@@ -6,6 +6,8 @@ mod db_retry;
 mod download;
 mod listener;
 mod parser;
+#[cfg(test)]
+mod parser_tests;
 mod reporting;
 mod scope;
 mod spansh;

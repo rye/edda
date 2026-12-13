@@ -1,24 +1,10 @@
 use anyhow::{Context, Result, ensure};
 use edda_galaxy::write_timing::{Phase, record};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::io::{BufRead, Read};
 use std::time::Instant;
-fn byte(r: &mut impl Read) -> Result<Option<u8>> {
-	let mut b = [0];
-	Ok(if r.read(&mut b)? == 0 {
-		None
-	} else {
-		Some(b[0])
-	})
-}
-fn token(r: &mut impl Read) -> Result<Option<u8>> {
-	loop {
-		match byte(r)? {
-			Some(b' ' | b'\t' | b'\r' | b'\n') => {}
-			b => return Ok(b),
-		}
-	}
-}
+
 /// Skip the verified, checkpointed prefix and deliver the remaining systems.
 pub fn array(
 	r: &mut impl BufRead,
@@ -27,20 +13,20 @@ pub fn array(
 	mut accept: impl FnMut(u64, Value) -> Result<()>,
 ) -> Result<u64> {
 	if skip == 0 {
-		return array_with_metadata(r, max, |meta, value| accept(meta.ordinal, value));
+		return scan_array(r, max, |ordinal, value, _| accept(ordinal, value));
 	}
 	check_array_bound(max)?;
 	let mut offset = 0;
-	let opener = resume_token(r, &mut offset)?;
+	let opener = token(r, &mut offset)?;
 	ensure!(
 		opener == Some(b'['),
 		"expected array at byte {}",
 		offset - u64::from(opener.is_some())
 	);
-	let mut next = resume_token(r, &mut offset)?;
+	let mut next = token(r, &mut offset)?;
 	if next == Some(b']') {
 		ensure!(
-			resume_token(r, &mut offset)?.is_none(),
+			token(r, &mut offset)?.is_none(),
 			"trailing data at byte {}",
 			offset - 1
 		);
@@ -59,12 +45,12 @@ pub fn array(
 		// Each checkpointed record has already passed full JSON validation.
 		skip_object(r, max, &mut offset)
 			.with_context(|| format!("skipped record {ordinal} at byte {start}"))?;
-		let separator = resume_token(r, &mut offset)?;
+		let separator = token(r, &mut offset)?;
 		match separator {
-			Some(b',') => next = resume_token(r, &mut offset)?,
+			Some(b',') => next = token(r, &mut offset)?,
 			Some(b']') => {
 				ensure!(
-					resume_token(r, &mut offset)?.is_none(),
+					token(r, &mut offset)?.is_none(),
 					"trailing data after record {ordinal} at byte {}",
 					offset - 1
 				);
@@ -82,12 +68,12 @@ pub fn array(
 		skip + 1,
 		offset - u64::from(next.is_some()),
 	);
-	scan_array_tail(r, max, skip, next, |meta, value, _| {
-		accept(meta.ordinal, value)
+	scan_array_tail(r, max, skip, next, &mut offset, |ordinal, value, _| {
+		accept(ordinal, value)
 	})
 }
 
-fn resume_token(r: &mut impl BufRead, offset: &mut u64) -> Result<Option<u8>> {
+fn token(r: &mut impl BufRead, offset: &mut u64) -> Result<Option<u8>> {
 	loop {
 		let bytes = r.fill_buf()?;
 		if bytes.is_empty() {
@@ -111,7 +97,7 @@ fn skip_object(r: &mut impl BufRead, max: usize, offset: &mut u64) -> Result<()>
 	// including the root object. Keep the effective full-decoder limit.
 	let mut stack = [(b'}', 0); 127];
 	let mut depth = 1;
-	let mut remaining = max - 1; // The opener was consumed by resume_token.
+	let mut remaining = max - 1; // The opener was consumed by token.
 	let mut quoted = false;
 	let mut escaped = false;
 	let mut keys = 0;
@@ -203,7 +189,7 @@ pub struct RecordMetadata {
 
 #[allow(dead_code)] // Used by the tiered import and size estimation binaries.
 pub fn array_with_metadata(
-	r: &mut impl Read,
+	r: &mut impl BufRead,
 	max: usize,
 	mut accept: impl FnMut(RecordMetadata, Value) -> Result<()>,
 ) -> Result<u64> {
@@ -213,79 +199,123 @@ pub fn array_with_metadata(
 /// Raw bytes are borrowed only for the callback and cover the complete object.
 #[allow(dead_code)] // Used by the preflight binary.
 pub fn array_with_raw_record(
-	r: &mut impl Read,
+	r: &mut impl BufRead,
 	max: usize,
-	accept: impl FnMut(RecordMetadata, Value, &[u8]) -> Result<()>,
+	mut accept: impl FnMut(RecordMetadata, Value, &[u8]) -> Result<()>,
+) -> Result<u64> {
+	scan_array(r, max, |ordinal, value, raw| {
+		let metadata = RecordMetadata {
+			ordinal,
+			original_object_bytes: raw.len() as u64,
+			original_object_sha256: format!("{:x}", Sha256::digest(raw)),
+		};
+		accept(metadata, value, raw)
+	})
+}
+
+fn scan_array(
+	r: &mut impl BufRead,
+	max: usize,
+	accept: impl FnMut(u64, Value, &[u8]) -> Result<()>,
 ) -> Result<u64> {
 	check_array_bound(max)?;
-	ensure!(token(r)? == Some(b'['), "expected array");
-	let next = token(r)?;
-	scan_array_tail(r, max, 0, next, accept)
+	let mut offset = 0;
+	ensure!(token(r, &mut offset)? == Some(b'['), "expected array");
+	let next = token(r, &mut offset)?;
+	scan_array_tail(r, max, 0, next, &mut offset, accept)
 }
 
 fn scan_array_tail(
-	r: &mut impl Read,
+	r: &mut impl BufRead,
 	max: usize,
 	mut n: u64,
 	mut next: Option<u8>,
-	mut accept: impl FnMut(RecordMetadata, Value, &[u8]) -> Result<()>,
+	offset: &mut u64,
+	mut accept: impl FnMut(u64, Value, &[u8]) -> Result<()>,
 ) -> Result<u64> {
-	use sha2::{Digest, Sha256};
 	if next == Some(b']') {
-		ensure!(token(r)?.is_none(), "trailing data");
+		ensure!(token(r, offset)?.is_none(), "trailing data");
 		return Ok(0);
 	}
 	let mut buf = Vec::new();
-	let mut stack = Vec::new();
 	loop {
 		ensure!(next == Some(b'{'), "expected system object");
-		buf.clear();
-		buf.push(b'{');
-		stack.push(b'}');
-		let mut quoted = false;
-		let mut escape = false;
-		while !stack.is_empty() {
-			let b = byte(r)?.ok_or_else(|| anyhow::anyhow!("truncated object"))?;
-			ensure!(buf.len() < max, "record exceeds byte bound");
-			buf.push(b);
-			if quoted {
-				if escape {
-					escape = false;
-				} else if b == b'\\' {
-					escape = true;
-				} else if b == b'"' {
-					quoted = false;
-				}
-			} else {
-				match b {
-					b'"' => quoted = true,
-					b'{' => stack.push(b'}'),
-					b'[' => stack.push(b']'),
-					b'}' | b']' => ensure!(stack.pop() == Some(b), "mismatched delimiter"),
-					_ => {}
-				}
-				ensure!(stack.len() <= 128, "nesting bound");
-			}
-		}
+		read_object(r, max, &mut buf)?;
+		*offset += buf.len() as u64 - 1;
 		n += 1;
-		let value = decode_record(&buf, max)?;
-		accept(
-			RecordMetadata {
-				ordinal: n,
-				original_object_bytes: buf.len() as u64,
-				original_object_sha256: format!("{:x}", Sha256::digest(&buf)),
-			},
-			value,
-			&buf,
-		)?;
-		match token(r)? {
-			Some(b',') => next = token(r)?,
+		accept(n, decode_record(&buf, max)?, &buf)?;
+		match token(r, offset)? {
+			Some(b',') => next = token(r, offset)?,
 			Some(b']') => break,
 			_ => anyhow::bail!("expected comma or closing array"),
 		}
 	}
-	ensure!(token(r)?.is_none(), "trailing data");
+	ensure!(token(r, offset)?.is_none(), "trailing data");
 	Ok(n)
+}
+
+fn read_object(r: &mut impl BufRead, max: usize, buf: &mut Vec<u8>) -> Result<()> {
+	buf.clear();
+	buf.push(b'{');
+	let mut stack = [b'}'; 128];
+	let mut depth = 1;
+	let mut quoted = false;
+	let mut escaped = false;
+	while depth > 0 {
+		let bytes = r.fill_buf()?;
+		ensure!(!bytes.is_empty(), "truncated object");
+		let remaining = max - buf.len();
+		if remaining == 0 {
+			r.consume(1);
+			anyhow::bail!("record exceeds byte bound");
+		}
+		let bytes = &bytes[..bytes.len().min(remaining)];
+		let mut i = 0;
+		while i < bytes.len() {
+			if quoted {
+				if escaped {
+					i += 1;
+					escaped = false;
+					continue;
+				}
+				let Some(next) = memchr::memchr2(b'"', b'\\', &bytes[i..]) else {
+					i = bytes.len();
+					break;
+				};
+				i += next;
+				escaped = bytes[i] == b'\\';
+				quoted = escaped;
+			} else {
+				match bytes[i] {
+					b'"' => quoted = true,
+					b'{' | b'[' => {
+						if depth == stack.len() {
+							r.consume(i + 1);
+							anyhow::bail!("nesting bound");
+						}
+						stack[depth] = if bytes[i] == b'{' { b'}' } else { b']' };
+						depth += 1;
+					}
+					b'}' | b']' => {
+						depth -= 1;
+						if stack[depth] != bytes[i] {
+							r.consume(i + 1);
+							anyhow::bail!("mismatched delimiter");
+						}
+						if depth == 0 {
+							i += 1;
+							break;
+						}
+					}
+					_ => {}
+				}
+			}
+			i += 1;
+		}
+		buf.extend_from_slice(&bytes[..i]);
+		r.consume(i);
+	}
+	Ok(())
 }
 
 pub fn lines(

@@ -6,7 +6,9 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+edda-domain = { path = "../edda-domain" }
+memchr.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-edda-domain = { path = "../edda-domain" }
+smallvec.workspace = true

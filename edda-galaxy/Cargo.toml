@@ -20,6 +20,7 @@ tokio.workspace = true
 
 [dev-dependencies]
 edda-sources = { path = "../edda-sources" }
-libc = "0.2"
-tempfile = "3"
 edda-test-support = { path = "../edda-test-support" }
+libc = "0.2"
+memchr.workspace = true
+tempfile = "3"

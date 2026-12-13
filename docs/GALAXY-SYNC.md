@@ -1122,6 +1122,37 @@ to the old merge. A new complete dump observation replaces that map. For a
 real-data check, compare a known body and a known ring with source records,
 then inspect the same addresses using the batch route's `body_signals` include.
 
+### Estimated body values
+
+Install migration 0054 and upgrade every writer before backfilling. If you use
+a standalone public reader role, repeat its reader grant after migration.
+Restricted writers need SELECT, INSERT, UPDATE and DELETE on
+`edda_galaxy.body_value`.
+
+```sh
+"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" \
+  backfill --extractor body-values --limit 1000 --delay-ms 25
+```
+
+The mapped floor defaults to 300,000 Cr. Set `EDDA_BODY_VALUE_FLOOR` to the
+same whole-credit value on all writers and backfill workers. Restart the
+writers with the new setting before backfilling. A changed floor or formula
+revision resets the body's chunk-walk cursors. Use one configuration across
+concurrent workers. The bounded command reports read, decode and write
+durations and the number of retained planets skipped for missing mass.
+At the default delay, 1,000 chunks add about 25 seconds of pacing. The full
+walk reads and decodes every live chunk. Measure a bounded pass to estimate
+the remaining time on the target database.
+
+A newer below-floor estimate deletes the sparse row. The value projection
+compares retained body facts with public Scan evidence in the existing entity
+store. Spansh backfill covers retained members. To reprice Scan-only members
+after a configuration change, or to capture pre-upgrade Scan evidence, replay
+the applicable finalized `Journal.Scan` archives with the matching scope.
+The batch route's `high_value_bodies` include returns estimated scan and
+mapped credits under prior-discovery and prior-mapping assumptions, without
+a mapping efficiency bonus.
+
 ## Maintenance and validation
 
 The retained galaxy store allows source observation times up to 24 hours ahead

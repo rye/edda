@@ -75,17 +75,15 @@ enum Include {
 	HighValueBodies,
 }
 
-macro_rules! facet_rows {
-	($table:literal) => {
-		bounded_rows!(concat!(
-			"SELECT requested.address,to_jsonb(facet)::text FROM unnest($1::text[]) AS requested(address)
-			JOIN ", $table, " AS facet ON facet.system_address =
-				(jsonb_populate_record(NULL::", $table, ",
-					jsonb_build_object('system_address',requested.address))).system_address
-			ORDER BY requested.address, facet.body_id, to_jsonb(facet)"
-		))
-	};
-}
+const HIGH_VALUE_BODIES: &str = bounded_rows!(
+	"SELECT requested.address,to_jsonb(body)::text
+	FROM unnest($1::text[]) AS requested(address)
+	CROSS JOIN LATERAL (
+		SELECT * FROM edda_galaxy.body_value
+		WHERE system_address=requested.address OFFSET 0
+	) AS body
+	ORDER BY requested.address, body.est_value_mapped DESC, body.body_id"
+);
 
 impl Include {
 	fn contract(self) -> (&'static str, &'static str, &'static str) {
@@ -94,7 +92,7 @@ impl Include {
 			Self::HighValueBodies => (
 				"high_value_bodies",
 				"edda_galaxy.body_value",
-				facet_rows!("edda_galaxy.body_value"),
+				HIGH_VALUE_BODIES,
 			),
 		}
 	}

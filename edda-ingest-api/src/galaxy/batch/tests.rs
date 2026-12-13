@@ -73,7 +73,10 @@ async fn seed(db: &mut PgConnection) -> anyhow::Result<()> {
 				{"bodyId": 1, "mainStar": false, "spectralClass": "M",
 					"signals":{"updateTime":"2025-01-02T00:00:00Z",
 						"signals":{"Biological":1},"genuses":["$Codex_Ent_Stratum_Genus_Name;"]}},
-				{"bodyId": 0, "mainStar": true, "spectralClass": "K"}
+				{"bodyId": 0, "mainStar": true, "spectralClass": "K"},
+				{"bodyId": 5, "type":"Planet", "subType":"Water world",
+					"earthMasses":1, "terraformingState":"Terraformable",
+					"updateTime":"2025-01-02T00:00:00Z"}
 			],
 			"date": "2025-01-02T00:00:00Z"
 		})],
@@ -115,6 +118,7 @@ async fn assert_index_plans(db: &mut PgConnection) -> anyhow::Result<()> {
 		(SYSTEMS, "entity_pkey"),
 		(STATIONS, "galaxy_station_address"),
 		(BODY_SIGNALS, "body_signal_pkey"),
+		(HIGH_VALUE_BODIES, "body_value_pkey"),
 	] {
 		let lines: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {query}"))
 			.bind(&addresses)
@@ -188,22 +192,27 @@ async fn batch_uses_only_projections_and_indexed_lookups() -> anyhow::Result<()>
 		})
 	);
 
-	sqlx::raw_sql(
-		"CREATE TABLE edda_galaxy.body_value (system_address text, body_id int, est_value_mapped bigint);
-		 INSERT INTO edda_galaxy.body_value VALUES ('18446744073709551615',5,1000000);
-		 GRANT SELECT ON edda_galaxy.body_value TO batch_reader;",
-	)
-	.execute(&mut db)
-	.await?;
+	sqlx::raw_sql("GRANT SELECT ON edda_galaxy.body_value TO batch_reader;")
+		.execute(&mut db)
+		.await?;
 	let response = call(&router, READER, request.clone()).await?;
 	assert_eq!(response.status(), StatusCode::OK);
 	let value: Value =
 		serde_json::from_slice(&to_bytes(response.into_body(), RESPONSE_BYTES).await?)?;
 	assert_eq!(value["includes"]["high_value_bodies"], "available");
-	assert_eq!(
-		value["systems"][2]["high_value_bodies"],
-		json!([{"body_id":5,"est_value_mapped":1_000_000}])
+	let estimates = value["systems"][2]["high_value_bodies"]
+		.as_array()
+		.context("value rows")?;
+	assert_eq!(estimates.len(), 1);
+	assert_eq!(estimates[0]["body_id"], 5);
+	assert_eq!(estimates[0]["est_value_unmapped"], 283_629);
+	assert!(
+		estimates[0]["est_value_mapped"]
+			.as_u64()
+			.is_some_and(|value| value > 300_000)
 	);
+	assert!(estimates[0].get("system_address").is_none());
+	assert_eq!(value["systems"][3]["high_value_bodies"], json!([]));
 
 	for (bytes, keys) in [(1_048_576, &["1"][..]), (600_000, &["1", "2"][..])] {
 		sqlx::query("UPDATE edda_galaxy.entity SET data = data || jsonb_build_object('services',repeat('x',$1))

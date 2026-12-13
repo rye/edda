@@ -841,6 +841,7 @@ dependencies = [
  "chrono",
  "edda-domain",
  "edda-eddn",
+ "edda-exploration-scoring",
  "edda-galaxy-contract",
  "edda-pg-session",
  "edda-sources",

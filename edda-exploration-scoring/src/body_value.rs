@@ -2,6 +2,9 @@
 
 use serde_json::Value;
 
+/// Bump when formula results or source mappings change.
+pub const FORMULA_REVISION: i32 = 1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StarClass {
 	Ordinary,

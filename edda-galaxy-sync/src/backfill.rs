@@ -3,7 +3,9 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
-use edda_galaxy::backfill::{Batch, BodySignals, DryCursor, Extractor, Stations, System, batch};
+use edda_galaxy::backfill::{
+	Batch, BodySignals, BodyValues, DryCursor, Extractor, Stations, System, batch,
+};
 use serde_json::json;
 use sqlx::PgConnection;
 use std::{
@@ -36,6 +38,7 @@ enum Choice {
 	Scan,
 	Stations,
 	BodySignals,
+	BodyValues,
 }
 
 struct Scan;
@@ -71,6 +74,7 @@ fn transient(error: &anyhow::Error) -> bool {
 struct Totals {
 	chunks: u64,
 	systems: u64,
+	missing_mass: u64,
 	bytes: u64,
 	decoded_bytes: u64,
 	retries: u64,
@@ -83,6 +87,7 @@ impl Totals {
 	fn add(&mut self, batch: &Batch) -> Result<()> {
 		self.chunks += 1;
 		self.systems += u64::from(batch.systems);
+		self.missing_mass += batch.missing_mass;
 		self.bytes += u64::try_from(batch.compressed_bytes)?;
 		self.decoded_bytes += u64::try_from(batch.decoded_bytes)?;
 		self.read += batch.read;
@@ -97,6 +102,7 @@ pub(crate) async fn run(options: &Options, url: Option<&str>, guard: &ResourceGu
 		Choice::Scan => run_extractor(&Scan, options, url, guard).await,
 		Choice::Stations => run_extractor(&Stations, options, url, guard).await,
 		Choice::BodySignals => run_extractor(&BodySignals, options, url, guard).await,
+		Choice::BodyValues => run_extractor(&BodyValues::configured()?, options, url, guard).await,
 	}
 }
 
@@ -181,6 +187,7 @@ async fn run_extractor<E: Extractor>(
 		"{}",
 		json!({
 			"extractor":E::NAME, "dry_run":options.dry_run, "interrupted":interrupted,
+			"missing_mass":totals.missing_mass,
 			"chunks":totals.chunks, "systems":totals.systems, "compressed_bytes":totals.bytes,
 			"decoded_bytes":totals.decoded_bytes, "retries":totals.retries,
 			"elapsed_seconds":elapsed.as_secs_f64(),

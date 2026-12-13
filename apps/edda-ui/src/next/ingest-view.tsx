@@ -1,0 +1,180 @@
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { sessionContext } from "./access";
+import { WriteTiming } from "./backfill-view";
+import { emptyEventBuffer, EventWorkspace, retainEvent, type Envelope } from "./events";
+import { number, readJson, ReaderRefused, statusLabel, useFeed, type Feed, type Numeric, type TimingFeed } from "./feeds";
+import { FeedStatus, Metrics } from "./shared";
+
+type Filter = { scope: "nearby" | "all"; radius: number };
+interface Batch extends Feed {
+	events: Envelope[];
+	through?: Numeric;
+	pending?: Numeric;
+	next_after?: Numeric;
+	has_more?: boolean;
+	reset?: boolean;
+	skipped?: number;
+	skip_reasons?: Record<string, number>;
+	filter?: {
+		location?: { system_name?: string };
+		transport_gap?: boolean;
+		lookup_status?: string;
+		outside_radius?: number;
+		unlocated?: number;
+	};
+}
+
+const initial = { buffer: emptyEventBuffer, outside: 0, unlocated: 0, gaps: 0, sample: undefined as Batch | undefined };
+const ingestContext = createContext<{
+	filter: Filter;
+	changeFilter: (filter: Filter) => void;
+	state: typeof initial;
+	status?: string;
+} | null>(null);
+
+export function IngestSession({ children }: { children: ReactNode }) {
+	const { revision } = useContext(sessionContext);
+	return <IngestPoller key={revision}>{children}</IngestPoller>;
+}
+
+function IngestPoller({ children }: { children: ReactNode }) {
+	const { token, onRefused } = useContext(sessionContext);
+	const [filter, setFilter] = useState<Filter>({ scope: "nearby", radius: 50 });
+	const [state, setState] = useState(initial);
+	const [status, setStatus] = useState<string>();
+	const cursor = useRef<Numeric>(undefined);
+	const active = useRef<AbortController>(undefined);
+
+	function changeFilter(next: Filter) {
+		if (filter.scope === next.scope && filter.radius === next.radius) return;
+		active.current?.abort();
+		setFilter(next);
+		setState(previous => ({ ...initial, gaps: previous.gaps }));
+		setStatus(undefined);
+	}
+
+	useEffect(() => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let delay = 1000;
+		let stopped = false;
+		async function poll() {
+			const controller = new AbortController();
+			const { signal } = controller;
+			active.current = controller;
+			const params = new URLSearchParams({ scope: filter.scope, radius_ly: String(filter.radius) });
+			if (cursor.current != null) params.set("after", String(cursor.current));
+			try {
+				const batch = await readJson<Batch>(`/v1/dashboard/eddn?${params}`, signal, token);
+				if (signal.aborted) return;
+				if (batch.status === "busy" || batch.status === "unavailable") {
+					setStatus(statusLabel(batch.status));
+					delay = 1000;
+				} else {
+					if (batch.next_after != null) cursor.current = batch.next_after;
+					setState(previous => ({
+						sample: batch,
+						buffer: batch.events.reduce(retainEvent, previous.buffer),
+						outside: previous.outside + (batch.filter?.outside_radius ?? 0),
+						unlocated: previous.unlocated + (batch.filter?.unlocated ?? 0),
+						gaps: previous.gaps + (batch.skipped ?? 0),
+					}));
+					setStatus(undefined);
+					// An unconfigured sync directory only changes when the server restarts.
+					delay = batch.status === "not_configured" ? 30000 : batch.has_more ? 100 : 1000;
+				}
+			} catch (error) {
+				if (signal.aborted) return;
+				if (error instanceof ReaderRefused) {
+					stopped = true;
+					onRefused?.();
+					return;
+				}
+				setStatus("Feed unavailable · retrying");
+				delay = Math.min(delay * 2, 30000);
+			}
+			timer = setTimeout(() => {
+				if (!signal.aborted) void poll();
+			}, delay);
+		}
+		function pause() {
+			clearTimeout(timer);
+			active.current?.abort();
+		}
+		function onVisibility() {
+			pause();
+			if (!document.hidden && !stopped) void poll();
+		}
+		document.addEventListener("visibilitychange", onVisibility);
+		onVisibility();
+		return () => {
+			document.removeEventListener("visibilitychange", onVisibility);
+			pause();
+		};
+	}, [filter, token, onRefused]);
+
+	return <ingestContext.Provider value={{ filter, changeFilter, state, status }}>{children}</ingestContext.Provider>;
+}
+
+export function IngestView() {
+	const { filter, changeFilter, state, status } = useContext(ingestContext)!;
+	const [selected, select] = useState<(typeof state.buffer.rows)[number] | null>(null);
+	const radiusInput = useRef<HTMLInputElement>(null);
+	const timing = useFeed<TimingFeed>("write-timing", useContext(sessionContext));
+	const { sample, buffer, gaps, outside, unlocated } = state;
+	const waiting = sample?.status === "center_unavailable";
+	const detail = sample?.filter;
+	const feedState = waiting ? "Waiting for location" : sample?.status === "available"
+		? sample.has_more ? "Catching up" : "Observing" : sample?.status === "not_configured" ? "Not configured" : undefined;
+	function update(next: Filter) {
+		changeFilter(next);
+		select(null);
+	}
+	return <section className="ingest" aria-labelledby="ingest-heading">
+		<h1 id="ingest-heading">Ingest</h1>
+		<section className="panel" aria-labelledby="eddn-queue-heading">
+			<h2 id="eddn-queue-heading">EDDN queue health</h2>
+			<FeedStatus data={sample} status={status ?? feedState} />
+			<Metrics values={[
+				["Worker ACK", number(sample?.through)], ["Pending", number(sample?.pending)],
+				["Inspection gaps", number(gaps)], ["Retained events", number(buffer.rows.length)],
+			]} />
+			{sample?.status === "available" && <p className="caption">{sample.has_more
+				? `${number(sample.pending)} queue records remain · reading consecutive pages` : "Worker liveness unknown"}</p>}
+			{sample?.status === "not_configured" && <p>Requires an EDDN sync directory.</p>}
+			{sample?.reset && <p role="status">Worker watermark moved backward. Inspector cursor reset.</p>}
+			{Boolean(sample?.skipped) && <p role="status">Queue records unavailable: {
+				Object.entries(sample?.skip_reasons ?? {}).map(([reason, count]) => `${number(count)} ${reason}`).join(", ") || number(sample?.skipped)
+			}</p>}
+		</section>
+		<section aria-labelledby="eddn-events-heading">
+			<h2 id="eddn-events-heading">EDDN events</h2>
+			<form className="controls" onSubmit={event => {
+				event.preventDefault();
+				const radius = radiusInput.current?.valueAsNumber ?? NaN;
+				if (filter.scope === "nearby" && Number.isInteger(radius) && radius >= 1 && radius <= 500) update({ ...filter, radius });
+			}}>
+				<label>Delivery scope <select value={filter.scope} onChange={event =>
+					update({ ...filter, scope: event.target.value === "all" ? "all" : "nearby" })}>
+					<option value="nearby">Near my commander</option>
+					<option value="all">All EDDN · firehose</option>
+				</select></label>
+				<label>Radius <input ref={radiusInput} key={filter.radius} name="radius" type="number" min="1" max="500" step="1"
+					required defaultValue={filter.radius} disabled={filter.scope === "all"} /> ly</label>
+				<button disabled={filter.scope === "all"}>Apply radius</button>
+			</form>
+			<p role="status">{waiting ? "Nearby EDDN waits for a confirmed commander location."
+				: filter.scope === "all" ? "All EDDN enabled"
+				: detail ? `Within ${filter.radius} ly of ${detail.location?.system_name || "last confirmed position"}`
+				: `Nearby delivery within ${filter.radius} ly`}
+				{detail?.transport_gap && " · journal transport gap"}
+				{detail?.lookup_status === "not_configured" && " · galaxy reader not configured"}
+				{detail?.lookup_status === "unavailable" && " · galaxy lookup unavailable"}
+			</p>
+			{filter.scope === "nearby" && <p className="caption">{number(outside)} outside radius · {number(unlocated)} unlocated · excluded before delivery</p>}
+			<EventWorkspace rows={buffer.rows} selected={selected} select={select}
+				emptyMessage={waiting ? "Events will appear once commander coordinates are confirmed."
+					: !sample && !status ? "Loading EDDN events…" : "No EDDN events received for this filter."} />
+		</section>
+		<WriteTiming showEddn data={timing.data} status={timing.status} />
+	</section>;
+}

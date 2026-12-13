@@ -186,3 +186,9 @@ input[type=search] {
 .commander-grid .note { margin-block: .4rem; color: var(--muted); font-size: .85rem; }
 .commander-grid .feed-status { flex-wrap: wrap; }
 .commander-grid .feed-status span { white-space: normal; }
+.ingest > * + * { margin-top: 1rem; }
+.ingest h1 + * { margin-top: .8rem; }
+.ingest input[name="radius"] {
+	width: 5rem; border: 1px solid var(--line); border-radius: .35rem; padding: .3rem .5rem;
+	background: var(--background); color: inherit;
+}

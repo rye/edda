@@ -5,11 +5,8 @@ import { BackfillView } from "./backfill-view";
 import { CommanderView } from "./commander-view";
 import { EventsSession, EventsView } from "./events";
 import { useFeed, type CoverageFeed, type ImportFeed, type TimingFeed } from "./feeds";
+import { IngestSession, IngestView } from "./ingest-view";
 import { GalaxyView } from "./galaxy-view";
-
-const legacyTabs = [
-	["ingest", "Ingest"], ["storage", "Storage & maintenance"],
-];
 
 function Dashboard() {
 	return <>
@@ -21,11 +18,12 @@ function Dashboard() {
 					<Link to="/galaxy" activeOptions={{ exact: true }}>Galaxy</Link>
 					<Link to="/events" activeOptions={{ exact: true }}>Live events</Link>
 					<Link to="/commander" activeOptions={{ exact: true }}>Commander</Link>
-					{legacyTabs.map(([hash, label]) => <a key={hash} href={`/dashboard#${hash}`}>{label}</a>)}
+					<Link to="/ingest" activeOptions={{ exact: true }}>Ingest</Link>
+					<a href="/dashboard#storage">Storage &amp; maintenance</a>
 				</nav>
 			</div>
 		</header>
-		<main><DashboardAccess><EventsSession><Outlet /></EventsSession></DashboardAccess></main>
+		<main><DashboardAccess><EventsSession><IngestSession><Outlet /></IngestSession></EventsSession></DashboardAccess></main>
 	</>;
 }
 
@@ -48,5 +46,6 @@ export function dashboardRouter(history?: RouterHistory) {
 	const backfill = createRoute({ getParentRoute: () => root, path: "/backfill", component: BackfillRoute });
 	const events = createRoute({ getParentRoute: () => root, path: "/events", component: EventsView });
 	const commander = createRoute({ getParentRoute: () => root, path: "/commander", component: CommanderView });
-	return createRouter({ history, routeTree: root.addChildren([home, galaxy, backfill, events, commander]) });
+	const ingest = createRoute({ getParentRoute: () => root, path: "/ingest", component: IngestView });
+	return createRouter({ history, routeTree: root.addChildren([home, galaxy, backfill, events, commander, ingest]) });
 }

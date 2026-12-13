@@ -31,7 +31,7 @@ const nextPage = `<!doctype html>
 </body>
 </html>`;
 
-const reactRoutes = new Set(["/", "/backfill", "/galaxy", "/events", "/commander"]);
+const reactRoutes = new Set(["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest"]);
 const aliases = new Map([["/next", "/"], ["/next/", "/"], ["/next/backfill", "/backfill"], ["/next/galaxy", "/galaxy"]]);
 
 export async function start(config: Config) {

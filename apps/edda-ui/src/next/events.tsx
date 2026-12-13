@@ -3,9 +3,9 @@ import { sessionContext } from "./access";
 import { reconnect, readStream } from "./stream";
 import { useVoice, VoiceControls } from "./voice";
 
-const sources = { collector: "Collector", derived: "Derived", snapshot: "State" };
+const sources = { collector: "Collector", derived: "Derived", snapshot: "State", eddn: "EDDN" };
 type Source = keyof typeof sources;
-type Envelope = {
+export type Envelope = {
 	kind: string;
 	source: Source;
 	payload: unknown;
@@ -26,9 +26,26 @@ type Row = { envelope: Envelope; arrived: Date; key: number; search: string; byt
 type JournalListener = (message: Message) => void;
 export const journalContext = createContext<(listener: JournalListener) => () => void>(() => () => {});
 
-const empty = { rows: [] as Row[], total: 0, gaps: 0, evicted: 0, bytes: 0, last: null as Date | null };
+export const emptyEventBuffer = { rows: [] as Row[], total: 0, gaps: 0, evicted: 0, bytes: 0, last: null as Date | null };
+
+export function retainEvent(previous: typeof emptyEventBuffer, envelope: Envelope) {
+	const raw = JSON.stringify(envelope);
+	const size = new TextEncoder().encode(raw).length;
+	const last = new Date();
+	const total = previous.total + 1;
+	if (size > 2 * 1024 * 1024) return { ...previous, total, last, gaps: previous.gaps + 1 };
+	const rows = [{ envelope, arrived: last, key: total, search: raw.toLowerCase(), bytes: size }, ...previous.rows];
+	let bytes = previous.bytes + size;
+	let evicted = previous.evicted;
+	while (rows.length > 300 || bytes > 8 * 1024 * 1024) {
+		bytes -= rows.pop()!.bytes;
+		evicted++;
+	}
+	return { ...previous, rows, total, last, bytes, evicted };
+}
+
 const eventsContext = createContext<{
-	buffer: typeof empty;
+	buffer: typeof emptyEventBuffer;
 	status: string;
 	reconnected: boolean;
 	lagged: boolean;
@@ -38,7 +55,7 @@ const eventsContext = createContext<{
 
 export function EventsSession({ children }: { children: ReactNode }) {
 	const { token, revision, onRefused } = useContext(sessionContext);
-	const [buffer, setBuffer] = useState(empty);
+	const [buffer, setBuffer] = useState(emptyEventBuffer);
 	const [status, setStatus] = useState("Connecting");
 	const [reconnected, setReconnected] = useState(false);
 	const [lagged, setLagged] = useState(false);
@@ -78,21 +95,7 @@ export function EventsSession({ children }: { children: ReactNode }) {
 				envelope = { ...snapshot, kind: snapshot.topic, source: "snapshot", id: `snapshot:${snapshot.sequence}`,
 					replay: null, processing: "Current state snapshot" };
 			} else return;
-			const raw = JSON.stringify(envelope);
-			const size = new TextEncoder().encode(raw).length;
-			const last = new Date();
-			setBuffer(previous => {
-				const total = previous.total + 1;
-				if (size > 2 * 1024 * 1024) return { ...previous, total, last, gaps: previous.gaps + 1 };
-				const rows = [{ envelope, arrived: last, key: total, search: raw.toLowerCase(), bytes: size }, ...previous.rows];
-				let bytes = previous.bytes + size;
-				let evicted = previous.evicted;
-				while (rows.length > 300 || bytes > 8 * 1024 * 1024) {
-					bytes -= rows.pop()!.bytes;
-					evicted++;
-				}
-				return { ...previous, rows, total, last, bytes, evicted };
-			});
+			setBuffer(previous => retainEvent(previous, envelope));
 		}), seconds => setStatus(`Reconnecting in ${seconds}s · live events are not replayed`), onRefused);
 		return () => controller.abort();
 	}, [token, revision, onRefused]);
@@ -104,9 +107,10 @@ export function EventsSession({ children }: { children: ReactNode }) {
 
 function summary({ payload, source }: Envelope) {
 	const p = (payload ?? {}) as Record<string, unknown>;
-	return [p.StarSystem || p.SystemName || p.systemName, p.StationName || p.stationName,
+	return [p.StarSystem || p.SystemName || p.systemName || p.system, p.StationName || p.stationName,
 		p.BodyName || p.Body, p.Name_Localised || p.Name].filter(value => typeof value === "string").join(" · ")
-		|| (source === "snapshot" ? "Current state snapshot" : "Private journal observation");
+		|| (source === "snapshot" ? "Current state snapshot"
+			: source === "eddn" ? "Public observation · worker acknowledged" : "Private journal observation");
 }
 
 function fields(value: unknown, depth = 0, budget = { remaining: 1000 }): ReactNode {
@@ -182,7 +186,8 @@ export function EventsView() {
 			<label>Search <input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
 			<label>Source <select value={source} onChange={event => setSource(event.target.value)}>
 				<option value="">All sources</option>
-				{Object.entries(sources).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+				{Object.entries(sources).filter(([value]) => value !== "eddn")
+					.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
 			</select></label>
 			<label>Type <select value={kind} onChange={event => setKind(event.target.value)}>
 				<option value="">All event types</option>
@@ -192,15 +197,22 @@ export function EventsView() {
 			<button onClick={() => { clear(); if (frozen) freeze([]); select(null); }}>Clear</button>
 			<span>{visible.length} events{frozen && " · Frozen, intake continues"}</span>
 		</div>
-		<div className="event-grid">
-			<section className="panel event-list" aria-label="Event list">
-				{visible.length === 0 && <p>{rows.length ? "No matching events" : "Waiting for live events"}</p>}
-				{visible.map(row => <button key={row.key} aria-pressed={row === selected} onClick={() => select(row)}>
-					<strong>{row.envelope.kind}</strong> · {sources[row.envelope.source]} · {row.arrived.toLocaleTimeString()}
-					<span>{summary(row.envelope)}</span>
-				</button>)}
-			</section>
-			<Detail key={selected?.key} row={selected} />
-		</div>
+		<EventWorkspace rows={visible} selected={selected} select={select}
+			emptyMessage={rows.length ? "No matching events" : "Waiting for live events"} />
 	</>;
+}
+
+export function EventWorkspace({ rows, selected, select, emptyMessage }: {
+	rows: Row[]; selected: Row | null; select: (row: Row) => void; emptyMessage: string;
+}) {
+	return <div className="event-grid">
+		<section className="panel event-list" aria-label="Event list">
+			{rows.length === 0 && <p>{emptyMessage}</p>}
+			{rows.map(row => <button key={row.key} aria-pressed={row === selected} onClick={() => select(row)}>
+				<strong>{row.envelope.kind}</strong> · {sources[row.envelope.source]} · {row.arrived.toLocaleTimeString()}
+				<span>{summary(row.envelope)}</span>
+			</button>)}
+		</section>
+		<Detail key={selected?.key} row={selected} />
+	</div>;
 }

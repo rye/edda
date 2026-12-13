@@ -39,19 +39,21 @@ WITH nearby AS MATERIALIZED (
 	) st
 	WHERE s.distance<=$5 AND unique_name.matches=1
 ), candidates AS MATERIALIZED (
-	SELECT *,data->>'name' AS station_name,data->>'type' AS station_type,
+	SELECT *,CASE WHEN $7::text IS NOT NULL OR $8::boolean OR $9::float8 IS NOT NULL
+		THEN /* commodity capabilities */ NULL::jsonb END AS capabilities,data->>'name' AS station_name,data->>'type' AS station_type,
 		data->'market'->'commodities'->$1 AS commodity,
 		provenance->'v'->coalesce((provenance->'x'->>'market')::integer,0) AS market_provenance,
 		provenance->'v'->coalesce((provenance->'x'->>'position')::integer,0) AS position_provenance
-	FROM regional
+	FROM regional st
 	WHERE data->'market'->>'system'=data->'position'->>'system'
 	AND jsonb_typeof(data->'market'->'commodities')='object'
+	/* station capability filter */
 ), matches AS (
 	SELECT *,market_provenance->>0 AS observed_at FROM candidates
-	WHERE (commodity->>'stock')::numeric >= $7::text::numeric
-	AND ($8::bigint IS NULL OR (market_provenance->>0)::timestamptz >= now()-($8::float8 * interval '1 second'))
+	WHERE (commodity->>'stock')::numeric >= $10::text::numeric
+	AND ($11::bigint IS NULL OR (market_provenance->>0)::timestamptz >= now()-($11::float8 * interval '1 second'))
 	AND (lower(coalesce(station_type,'')) NOT IN ('fleetcarrier','drake-class carrier')
-		OR ($9 AND position_provenance->>0 <= market_provenance->>0))
+		OR ($12 AND position_provenance->>0 <= market_provenance->>0))
 )
 SELECT jsonb_build_object('system_address',system_address,'system_name',system->>'name',
 	'coords',system->'coords','distance_ly',distance,'market_id',market_id,
@@ -59,4 +61,5 @@ SELECT jsonb_build_object('system_address',system_address,'system_name',system->
 	'commodity',commodity,'stock',commodity->'stock','timestamp',observed_at,
 	'provenance',market_provenance,'position_provenance',position_provenance,
 	'system_provenance',(SELECT jsonb_object_agg(field,system_provenance->'v'->coalesce((system_provenance->'x'->>field)::integer,0)) FROM jsonb_object_keys(system) AS fields(field)),'coverage','partial')
+	|| coalesce(capabilities,'{}'::jsonb)
 FROM matches WHERE distance<=$5 ORDER BY distance,system_address,market_id LIMIT $6

@@ -107,6 +107,9 @@ fn application_futures_remain_send() {
 			min_stock: 1,
 			max_age_seconds: None,
 			include_carriers: true,
+			min_pad: None,
+			allow_inferred_pads: false,
+			max_arrival_ls: None,
 		};
 		send(crate::find_commodity(db, &q));
 	}
@@ -466,7 +469,10 @@ async fn proof() -> Result<()> {
 				limit: 1,
 				min_stock: 1,
 				max_age_seconds: None,
-				include_carriers: true
+				include_carriers: true,
+				min_pad: None,
+				allow_inferred_pads: false,
+				max_arrival_ls: None,
 			}
 		)
 		.await

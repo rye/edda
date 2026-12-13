@@ -6,6 +6,13 @@ use sqlx::PgConnection;
 
 const SEARCH: &str = include_str!("station_search.sql");
 
+pub(crate) fn with_capability_filter(template: &str) -> String {
+	template.replace(
+		"/* station capability filter */",
+		include_str!("station_capability_filter.sql").trim_end(),
+	)
+}
+
 /// Find the closest stations that satisfy all requested capability filters.
 ///
 /// # Errors
@@ -29,9 +36,10 @@ pub async fn find_station(
 	services.sort_unstable();
 	services.dedup();
 	// Search complete spheres so a filled result cannot omit a nearer station.
+	let search = with_capability_filter(SEARCH);
 	let mut radius = query.radius_ly.min(16.0);
 	let results = loop {
-		let rows: Vec<Value> = sqlx::query_scalar(SEARCH)
+		let rows: Vec<Value> = sqlx::query_scalar(&search)
 			.bind(&services)
 			.bind(center[0])
 			.bind(center[1])
@@ -62,19 +70,22 @@ mod tests {
 	use sqlx::PgConnection;
 
 	async fn plan(db: &mut PgConnection) -> Result<String> {
-		let lines: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {SEARCH}"))
-			.bind(vec!["Vista Genomics".to_owned()])
-			.bind(0.0_f64)
-			.bind(0.0_f64)
-			.bind(0.0_f64)
-			.bind(100.0_f64)
-			.bind(20_i64)
-			.bind(Some("large"))
-			.bind(false)
-			.bind(None::<f64>)
-			.bind(false)
-			.fetch_all(&mut *db)
-			.await?;
+		let lines: Vec<String> = sqlx::query_scalar(&format!(
+			"EXPLAIN {}",
+			super::with_capability_filter(SEARCH)
+		))
+		.bind(vec!["Vista Genomics".to_owned()])
+		.bind(0.0_f64)
+		.bind(0.0_f64)
+		.bind(0.0_f64)
+		.bind(100.0_f64)
+		.bind(20_i64)
+		.bind(Some("large"))
+		.bind(false)
+		.bind(None::<f64>)
+		.bind(false)
+		.fetch_all(&mut *db)
+		.await?;
 		Ok(lines.join("\n"))
 	}
 

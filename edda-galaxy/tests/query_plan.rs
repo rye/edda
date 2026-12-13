@@ -2,6 +2,21 @@ use anyhow::Result;
 use edda_galaxy::{CommodityQuery, find_commodity, migrate_online};
 use edda_test_support::IsolatedPostgres;
 
+fn query() -> CommodityQuery {
+	CommodityQuery {
+		commodity: "gold".into(),
+		center_ly: [0., 0., 0.],
+		radius_ly: 1000.,
+		limit: 5,
+		min_stock: 1,
+		max_age_seconds: None,
+		include_carriers: true,
+		min_pad: None,
+		allow_inferred_pads: false,
+		max_arrival_ls: None,
+	}
+}
+
 #[tokio::test]
 #[ignore = "owned PostgreSQL wide-radius TOAST regression"]
 async fn wide_radius_preserves_exact_nearest_results() -> Result<()> {
@@ -28,19 +43,7 @@ async fn wide_radius_preserves_exact_nearest_results() -> Result<()> {
 	sqlx::query("ANALYZE edda_galaxy.entity")
 		.execute(&mut db)
 		.await?;
-	let result = find_commodity(
-		&mut db,
-		&CommodityQuery {
-			commodity: "gold".into(),
-			center_ly: [0., 0., 0.],
-			radius_ly: 1000.,
-			limit: 5,
-			min_stock: 1,
-			max_age_seconds: None,
-			include_carriers: true,
-		},
-	)
-	.await?;
+	let result = find_commodity(&mut db, &query()).await?;
 	assert_eq!(result["results"].as_array().unwrap().len(), 5);
 	assert!(
 		result["results"]
@@ -51,6 +54,7 @@ async fn wide_radius_preserves_exact_nearest_results() -> Result<()> {
 	);
 	// Adaptive expansion must return the same complete, deterministic nearest
 	// prefix as a single full-radius query, including ties and sparse regions.
+	// The bare template uses the pre-filter predicates and result projection.
 	for (radius, limit) in [(0., 5), (17., 5), (1000., 250), (1000., 1000)] {
 		let expected: Vec<serde_json::Value> =
 			sqlx::query_scalar(include_str!("../src/search.sql"))
@@ -60,6 +64,9 @@ async fn wide_radius_preserves_exact_nearest_results() -> Result<()> {
 				.bind(0_f64)
 				.bind(radius)
 				.bind(i64::from(limit))
+				.bind(None::<&str>)
+				.bind(false)
+				.bind(None::<f64>)
 				.bind("1")
 				.bind(Option::<i64>::None)
 				.bind(true)
@@ -68,13 +75,9 @@ async fn wide_radius_preserves_exact_nearest_results() -> Result<()> {
 		let actual = find_commodity(
 			&mut db,
 			&CommodityQuery {
-				commodity: "gold".into(),
-				center_ly: [0., 0., 0.],
 				radius_ly: radius,
 				limit,
-				min_stock: 1,
-				max_age_seconds: None,
-				include_carriers: true,
+				..query()
 			},
 		)
 		.await?;
@@ -98,12 +101,7 @@ async fn wide_radius_preserves_exact_nearest_results() -> Result<()> {
 			&mut db,
 			&CommodityQuery {
 				commodity: symbol.into(),
-				center_ly: [0., 0., 0.],
-				radius_ly: 1000.,
-				limit: 5,
-				min_stock: 1,
-				max_age_seconds: None,
-				include_carriers: true,
+				..query()
 			},
 		)
 		.await?;

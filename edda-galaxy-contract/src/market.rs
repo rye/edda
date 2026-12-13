@@ -5,6 +5,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, TimeDelta};
+use edda_domain::query::PadSize;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -21,6 +22,15 @@ pub struct CommodityQuery {
 	pub min_stock: u64,
 	pub max_age_seconds: Option<u64>,
 	pub include_carriers: bool,
+	/// Minimum landing pad size. Requires observed pad counts unless inference is enabled.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub min_pad: Option<PadSize>,
+	/// Allow station-type inference to satisfy the pad filter when observed counts are missing.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub allow_inferred_pads: bool,
+	/// Maximum arrival distance in light seconds. Excludes unknown distances when set.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub max_arrival_ls: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

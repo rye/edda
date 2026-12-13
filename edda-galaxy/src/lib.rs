@@ -1313,6 +1313,10 @@ async fn apply(
 /// # Errors
 /// Returns an error if the query is invalid or the database read fails.
 pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result<Value> {
+	ensure!(
+		edda_domain::query::valid_arrival_distance(q.max_arrival_ls),
+		"invalid maximum arrival distance"
+	);
 	if tiered::enabled(db).await? {
 		let ledger: Option<String> =
 			sqlx::query_scalar("SELECT current_setting('edda.market_ledger',true)")
@@ -1349,19 +1353,26 @@ pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result
 	} else {
 		q.radius_ly.min(16.0)
 	};
+	let template = if sparse {
+		include_str!("search_sparse.sql")
+	} else {
+		include_str!("search.sql")
+	};
+	let sql = station_search::with_capability_filter(template).replace(
+		"/* commodity capabilities */ NULL::jsonb",
+		include_str!("commodity_capabilities.sql").trim_end(),
+	);
 	let rows = loop {
-		let sql = if sparse {
-			include_str!("search_sparse.sql")
-		} else {
-			include_str!("search.sql")
-		};
-		let query = sqlx::query(sql)
+		let query = sqlx::query(&sql)
 			.bind(&commodity)
 			.bind(q.center_ly[0])
 			.bind(q.center_ly[1])
 			.bind(q.center_ly[2])
 			.bind(radius)
 			.bind(i64::from(q.limit))
+			.bind(q.min_pad.map(edda_domain::query::PadSize::as_str))
+			.bind(q.allow_inferred_pads)
+			.bind(q.max_arrival_ls)
 			.bind(q.min_stock.to_string())
 			.bind(age)
 			.bind(q.include_carriers);

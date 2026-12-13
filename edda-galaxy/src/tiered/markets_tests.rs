@@ -154,6 +154,9 @@ async fn proof() -> Result<()> {
 		min_stock: 1,
 		max_age_seconds: None,
 		include_carriers: true,
+		min_pad: None,
+		allow_inferred_pads: false,
+		max_arrival_ls: None,
 	};
 	for case in fixture["cases"].as_array().unwrap() {
 		sqlx::raw_sql(
@@ -598,6 +601,9 @@ async fn m2_proof(
 		min_stock: 1,
 		max_age_seconds: None,
 		include_carriers: true,
+		min_pad: None,
+		allow_inferred_pads: false,
+		max_arrival_ls: None,
 	};
 	let matches = query(db, World::Live, &q, c).await?;
 	assert_eq!(matches.len(), 1);

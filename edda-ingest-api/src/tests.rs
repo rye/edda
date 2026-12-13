@@ -1911,7 +1911,7 @@ async fn galaxy_route_queries_fixture_with_restricted_reader() -> anyhow::Result
 	sqlx::raw_sql(&format!("CREATE ROLE {role} LOGIN; REVOKE CREATE ON SCHEMA public FROM PUBLIC; REVOKE CREATE ON DATABASE {} FROM PUBLIC; GRANT CONNECT ON DATABASE {} TO {role};", database.name(), database.name())).execute(&mut db).await?;
 	edda_galaxy::grant_reader(&mut db, &role).await?;
 	for (id, name, x) in [(42, "Near", 3), (43, "Far", 30)] {
-		edda_galaxy::ingest_spansh_system(&mut db, &json!({"id64":id,"name":name,"date":"2026-10-31T00:00:00Z","coords":{"x":x,"y":0,"z":0},"stations":[{"id":id+100,"name":"Fixture port","type":"Coriolis Starport","updateTime":"2026-10-31T00:00:00Z","market":{"updateTime":"2026-10-31T00:00:00Z","commodities":[{"name":"Gold","symbol":"gold","stock":50,"buyPrice":100,"sellPrice":90}]}}]}), "fixture").await?;
+		edda_galaxy::ingest_spansh_system(&mut db, &json!({"id64":id,"name":name,"date":"2026-10-31T00:00:00Z","coords":{"x":x,"y":0,"z":0},"stations":[{"id":id+100,"name":"Fixture port","type":"Coriolis Starport","distanceToArrival":100-x,"updateTime":"2026-10-31T00:00:00Z","market":{"updateTime":"2026-10-31T00:00:00Z","commodities":[{"name":"Gold","symbol":"gold","stock":50,"buyPrice":100,"sellPrice":90}]}}]}), "fixture").await?;
 	}
 	let temp = Temp::new();
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);
@@ -1931,27 +1931,37 @@ async fn galaxy_route_queries_fixture_with_restricted_reader() -> anyhow::Result
 		shutdown,
 	};
 	let router = crate::galaxy::router(app.clone(), Some(database.name()), Some(&role))?;
-	for (commodity, count) in [("Gold", 2), ("polonium", 0)] {
+	for (query, count, distance) in [
+		(json!({"commodity":"Gold","center":[0,0,0]}), 2, 3.0),
+		(json!({"commodity":"polonium","center":[0,0,0]}), 0, 0.0),
+		(
+			json!({"commodity":"Gold","center":[0,0,0],"min_pad":"large","max_arrival_ls":70,"allow_inferred_pads":true}),
+			1,
+			30.0,
+		),
+	] {
 		let response = router
 			.clone()
 			.oneshot(
 				Request::post("/v1/galaxy/find-commodity")
 					.header("authorization", "Bearer synthetic-reader-audience-token")
-					.body(Body::from(
-						json!({"commodity":commodity,"center":[0,0,0]}).to_string(),
-					))?,
+					.body(Body::from(query.to_string()))?,
 			)
 			.await?;
 		assert_eq!(response.status(), 200);
 		let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
 		assert_eq!(value["results"].as_array().unwrap().len(), count);
 		if count > 0 {
-			assert_eq!(value["results"][0]["distance_ly"], 3.0);
+			assert_eq!(value["results"][0]["distance_ly"], distance);
 			assert_eq!(value["results"][0]["commodity_symbol"], "gold");
 			assert_eq!(value["results"][0]["commodity"]["buyPrice"], 100);
 			assert!(value["results"][0]["observation_age_seconds"].is_number());
 			assert!(!value["results"][0]["provenance"].is_null());
 			assert_eq!(value["coverage"], "partial");
+			if count == 1 {
+				assert_eq!(value["results"][0]["pad_basis"], "inferred_from_type");
+				assert_eq!(value["results"][0]["distance_to_arrival_ls"], 70);
+			}
 		}
 	}
 	app.store.lock().unwrap().ingest(batch(vec![rec(

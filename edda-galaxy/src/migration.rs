@@ -30,6 +30,11 @@ const ADDITIVE_TABLES: &[(i32, &str, &str)] = &[
 		include_str!("../../migrations/0052_galaxy_maintenance.sql"),
 		"scheduled maintenance",
 	),
+	(
+		53,
+		include_str!("../../migrations/0053_galaxy_body_signal.sql"),
+		"body signals",
+	),
 ];
 
 /// Versions of the registered legacy migrations that add relations. Catalogs

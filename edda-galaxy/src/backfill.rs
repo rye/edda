@@ -1,6 +1,6 @@
 //! Bounded, resumable traversal of retained Spansh records.
-pub use crate::stations::Stations;
 use crate::{PgConnection, Precedence, chunks, id, observation_precedence};
+pub use crate::{signals::BodySignals, stations::Stations};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use sqlx::Connection;

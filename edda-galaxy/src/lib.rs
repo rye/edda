@@ -18,6 +18,7 @@ extern crate self as edda_galaxy;
 use edda_test_support::IsolatedPostgres;
 #[cfg(test)]
 use std::time::Duration;
+mod signals;
 mod station_search;
 mod stations;
 pub use station_search::find_station;
@@ -136,7 +137,7 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	let quoted = format!("\"{}\"", role.replace('"', "\"\""));
 	let mut tx = db.begin().await?;
 	sqlx::raw_sql(&format!(
-		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.baseline_chunk,edda_galaxy.baseline_system TO {quoted};"
+		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.baseline_chunk,edda_galaxy.baseline_system,edda_galaxy.body_signal TO {quoted};"
 	))
 	.execute(&mut *tx)
 	.await?;
@@ -399,15 +400,18 @@ async fn ingest_eddn_inner(
 ) -> Result<IngestReport> {
 	let latest = latest_observation_time(SystemTime::now().into());
 	// Header/uploader/gateway/source are deliberately absent from identity.
-	apply(
-		db,
-		world(envelope),
-		&eddn_patches(envelope)?,
-		source,
-		&latest,
-		ApplyMode::Ingest,
-	)
-	.await
+	let patches = eddn_patches(envelope)?;
+	let world = world(envelope);
+	let event = envelope["message"]["event"].as_str();
+	if world != "live" || !matches!(event, Some("FSSBodySignals" | "SAASignalsFound")) {
+		return apply(db, world, &patches, source, &latest, ApplyMode::Ingest).await;
+	}
+	let mut tx = db.begin().await?;
+	let report = apply(&mut tx, world, &patches, source, &latest, ApplyMode::Ingest).await?;
+	// Archive replays may already have an entity receipt from a pre-facet build.
+	signals::project_eddn(&mut tx, &patches, &latest).await?;
+	tx.commit().await?;
+	Ok(report)
 }
 
 const PROJECTED_EDDN: &[(&str, Option<&str>, &str)] = &[
@@ -575,6 +579,8 @@ fn eddn_body_patch(m: &Value, event: &str, address: &str, time: &str) -> Result<
 				("DistanceFromArrivalLS", "distanceToArrivalLs"),
 				("Parents", "parents"),
 				("Signals", "signals"),
+				("Genuses", "genuses"),
+				("ReserveLevel", "reserveLevel"),
 				("Atmosphere", "atmosphere"),
 				("AtmosphereComposition", "atmosphereComposition"),
 				("Volcanism", "volcanism"),
@@ -615,6 +621,13 @@ fn eddn_body_patch(m: &Value, event: &str, address: &str, time: &str) -> Result<
 				materials.insert(text(x, "Name")?.to_ascii_lowercase(), x["Percent"].clone());
 			}
 			data["materials"] = materials.into();
+		}
+		// Store the dump's reserve vocabulary, such as `Pristine`.
+		if let Some(level) = data["reserveLevel"]
+			.as_str()
+			.and_then(|level| level.strip_suffix("Resources"))
+		{
+			data["reserveLevel"] = json!(level);
 		}
 		data["systemAddress"] = json!(address);
 		return Ok(Some(patch(

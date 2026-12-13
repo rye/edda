@@ -3,8 +3,8 @@
 use anyhow::{Result, ensure};
 use clap::Parser;
 use edda_commander::{
-	CheckpointBounds, EXPANDED_PARSER_VERSION, Projection, ReconciliationStatus, StoredRecord,
-	encode_checkpoint,
+	CheckpointBounds, MATERIAL_NEUTRAL_PARSER_VERSION, Projection, ReconciliationStatus,
+	StoredRecord, encode_checkpoint,
 };
 use edda_journal_protocol::{JournalRecord, MAX_RECORD_BYTES};
 use serde_json::{Value, json};
@@ -158,7 +158,7 @@ impl MaterialAudit {
 		println!(
 			"{}",
 			serde_json::to_string_pretty(&json!({
-				"schema_version":2,"parser_version":EXPANDED_PARSER_VERSION,"status":"completed",
+				"schema_version":2,"parser_version":MATERIAL_NEUTRAL_PARSER_VERSION,"status":"completed",
 				"files":files,"source_bytes":source_bytes,"complete_records":projection.processed_through,
 				"partial_tail_bytes":partial_tail_bytes,"snapshot_categories":self.summary,
 				"snapshot_categories_by_session_boundary":self.boundary_summary,
@@ -177,7 +177,7 @@ fn main() -> Result<()> {
 	let args = Args::parse();
 	let files = journal_files(&args.journal_dir)?;
 	let mut projection = Projection {
-		parser_version: EXPANDED_PARSER_VERSION,
+		parser_version: MATERIAL_NEUTRAL_PARSER_VERSION,
 		..Default::default()
 	};
 	let bounds = CheckpointBounds {

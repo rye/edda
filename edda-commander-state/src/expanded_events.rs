@@ -1,7 +1,10 @@
-//! Parser v3 only. Recognition here concerns the Raw/Manufactured/Encoded
+//! Parser v3 and v4. Recognition here concerns the Raw/Manufactured/Encoded
 //! inventory contract; it does not claim full state models for these events.
 use crate::reducer::{canonical_category, timestamp};
-use crate::{InventoryEventKind, Projection, StoredRecord};
+use crate::{
+	EXPANDED_PARSER_VERSION, InventoryEventKind, MATERIAL_NEUTRAL_PARSER_VERSION, Projection,
+	StoredRecord,
+};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -12,6 +15,12 @@ impl Projection {
 		v: &Value,
 		stored: &StoredRecord,
 	) -> Option<&'static str> {
+		if !matches!(
+			self.parser_version,
+			EXPANDED_PARSER_VERSION | MATERIAL_NEUTRAL_PARSER_VERSION
+		) {
+			return None;
+		}
 		let (field, kind, add) = match event {
 			"EngineerCraft" => ("Ingredients", InventoryEventKind::EngineerCraft, false),
 			"Synthesis" => ("Materials", InventoryEventKind::Synthesis, false),
@@ -20,7 +29,14 @@ impl Projection {
 				InventoryEventKind::MissionCompleted,
 				true,
 			),
-			_ if material_neutral(event) => return Some("ignored_known_event"),
+			_ if MATERIAL_NEUTRAL_EVENTS.binary_search(&event).is_ok()
+				|| (self.parser_version == MATERIAL_NEUTRAL_PARSER_VERSION
+					&& V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS
+						.binary_search(&event)
+						.is_ok()) =>
+			{
+				return Some("ignored_known_event");
+			}
 			_ => return None,
 		};
 		// Rewards are optional; consumption lists must be present. No recipe
@@ -226,6 +242,53 @@ const MATERIAL_NEUTRAL_EVENTS: &[&str] = &[
 	"VehicleSwitch",
 ];
 
-fn material_neutral(event: &str) -> bool {
-	MATERIAL_NEUTRAL_EVENTS.binary_search(&event).is_ok()
+/// Parser v4 additions. The v3 table above stays fixed so existing generations
+/// replay unchanged. Each kind's documented fields name no engineering material.
+/// Microresource trades stay unsupported: `BuyMicroResources` documents Raw,
+/// Manufactured and Encoded categories.
+const V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS: &[&str] = &[
+	"CarrierJumpCancelled",
+	"CarrierJumpRequest",
+	"ClearImpound",
+	"Continued",
+	"CrewFire",
+	"CrewHire",
+	"DockingCancelled",
+	"DockingTimeout",
+	"Interdicted",
+	"MassModuleStore",
+	"ModuleSellRemote",
+	"RefuelPartial",
+	"RepairDrone",
+	"SRVDestroyed",
+	"Screenshot",
+	"SellExplorationData",
+	"SellOrganicData",
+	"SellShipOnRebuy",
+	"ShipyardBuy",
+	"ShipyardNew",
+	"WingAdd",
+	"WingInvite",
+	"WingJoin",
+	"WingLeave",
+];
+
+#[cfg(test)]
+mod tests {
+	use super::{MATERIAL_NEUTRAL_EVENTS, V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS};
+
+	#[test]
+	fn neutral_tables_are_strictly_sorted_and_disjoint() {
+		for table in [
+			MATERIAL_NEUTRAL_EVENTS,
+			V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS,
+		] {
+			assert!(table.windows(2).all(|pair| pair[0] < pair[1]));
+		}
+		assert!(
+			V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS
+				.iter()
+				.all(|event| MATERIAL_NEUTRAL_EVENTS.binary_search(event).is_err())
+		);
+	}
 }

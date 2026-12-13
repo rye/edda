@@ -33,9 +33,24 @@ Unknown event kinds still increment `unknown_events` and invalidate all three
 material categories. This list is deliberately exact; future kinds are not
 silently treated as harmless.
 
+Parser 4 also recognizes 24 routine kinds as material-neutral, including
+`SellExplorationData`, `SellOrganicData`, `Screenshot`, `RefuelPartial`,
+`ClearImpound`, docking timeouts and cancellations, interdictions, ship and
+remote-module purchases and sales, crew hiring, wing changes, carrier jump
+requests and journal continuation. Their documented fields in the
+[EDCD journal documentation](https://elite-journal.readthedocs.io/en/latest/)
+name no engineering material. Parser 3 keeps treating them as unsupported, so
+existing generations replay unchanged.
+
+Microresource trades keep conservative handling. The
+[Odyssey journal](https://elite-journal.readthedocs.io/en/latest/New%20in%20Odyssey.html#buymicroresources)
+lists Encoded, Raw and Manufactured among the categories `BuyMicroResources` can
+carry. `TechnologyBroker`, `EngineerContribution` and `ScientificResearch`
+consume materials and also stay unsupported.
+
 ## Run it
 
-The replay harness selects parser 3 by default. Use a new output directory:
+The replay harness selects parser 4 by default. Use a new output directory:
 
 ```sh
 cargo build --offline -p edda-ingest-api -p edda-collector --bins
@@ -44,11 +59,11 @@ python3 scripts/replay-journals.py \
   --run-dir .edda/results/new-expanded-history-run
 ```
 
-Pass `--parser-version 1` or `2` to compare historical behavior. The harness
+Pass `--parser-version 1`, `2`, or `3` to compare historical behavior. The harness
 reports the selected version, unsupported count, warnings, per-disposition counts
 and category completeness, alongside transport/restart acceptance.
 
-For a filesystem API, explicitly pass `--journal-parser-version 3`. Omitting the
+For a filesystem API, explicitly pass `--journal-parser-version 4`. Omitting the
 flag retains parser 1. Each open rebuilds derived state from immutable raw history;
 keep the flag in the launch configuration to select the same interpretation after
 restart. Processing diagnostics record the actual selected version.

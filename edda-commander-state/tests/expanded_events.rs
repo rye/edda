@@ -1,5 +1,7 @@
 //! Synthetic fixtures: never commit private commander journal payloads.
-use edda_commander_state::{EXPANDED_PARSER_VERSION, Projection, StoredRecord};
+use edda_commander_state::{
+	EXPANDED_PARSER_VERSION, MATERIAL_NEUTRAL_PARSER_VERSION, Projection, StoredRecord,
+};
 use serde_json::{Value, json};
 
 fn state(version: u32) -> Projection {
@@ -103,6 +105,73 @@ fn neutral_events_preserve_counts_completeness_and_observation_times() {
 	assert_eq!(p.unknown_events, 1);
 	assert!(p.inventory_complete.values().all(|v| !*v));
 }
+#[test]
+fn parser_four_preserves_inventory_after_data_sales_and_other_neutral_events() {
+	for event in [
+		json!({"event":"ClearImpound","ShipID":7}),
+		json!({"event":"RefuelPartial","Cost":53,"Amount":1.5}),
+		json!({"event":"Screenshot","Filename":"synthetic.bmp","Width":800,"Height":600}),
+		json!({"event":"SellExplorationData","Systems":["Synthetic"],"TotalEarnings":900}),
+		json!({"event":"SellOrganicData","MarketID":1,"BioData":[{"Value":300,"Bonus":0}]}),
+		json!({"event":"CarrierJumpCancelled","CarrierID":1}),
+		json!({"event":"CarrierJumpRequest","CarrierID":1,"SystemName":"Synthetic","SystemID":2}),
+		json!({"event":"Continued","Part":2}),
+		json!({"event":"CrewFire","Name":"Synthetic","CrewID":1}),
+		json!({"event":"CrewHire","Name":"Synthetic","CrewID":1,"Cost":10}),
+		json!({"event":"DockingCancelled","MarketID":1}),
+		json!({"event":"DockingTimeout","MarketID":1}),
+		json!({"event":"Interdicted","Submitted":true,"IsPlayer":false}),
+		json!({"event":"MassModuleStore","MarketID":1,"Items":[{"Slot":"Slot01","Name":"synthetic"}]}),
+		json!({"event":"ModuleSellRemote","StorageSlot":1,"SellItem":"synthetic","SellPrice":10}),
+		json!({"event":"RepairDrone","HullRepaired":1.0}),
+		json!({"event":"SRVDestroyed","ID":1,"SRVType":"synthetic"}),
+		json!({"event":"SellShipOnRebuy","ShipType":"synthetic","SellShipId":1,"ShipPrice":10}),
+		json!({"event":"ShipyardBuy","MarketID":1,"ShipType":"synthetic","ShipPrice":10}),
+		json!({"event":"ShipyardNew","ShipType":"synthetic","NewShipID":2}),
+		json!({"event":"WingAdd","Name":"Synthetic"}),
+		json!({"event":"WingInvite","Name":"Synthetic"}),
+		json!({"event":"WingJoin","Others":["Synthetic"]}),
+		json!({"event":"WingLeave"}),
+	] {
+		let mut legacy = state(EXPANDED_PARSER_VERSION);
+		assert_eq!(apply(&mut legacy, event.clone()), "unsupported_event");
+		assert_eq!(legacy.unknown_events, 1);
+		assert!(legacy.inventory_complete.values().all(|v| !*v));
+
+		let mut current = state(MATERIAL_NEUTRAL_PARSER_VERSION);
+		let mut expected = current.clone();
+		expected.processed_through += 1;
+		assert_eq!(apply(&mut current, event), "ignored_known_event");
+		assert!(current.inventory_complete.values().all(|v| *v));
+		assert_eq!(
+			serde_json::to_value(&current).unwrap(),
+			serde_json::to_value(expected).unwrap()
+		);
+	}
+}
+
+#[test]
+fn parser_four_does_not_assume_microresource_trades_or_material_spending_are_neutral() {
+	for event in [
+		"BuyMicroResources",
+		"SellMicroResources",
+		"TradeMicroResources",
+		"TechnologyBroker",
+		"EngineerContribution",
+		"ScientificResearch",
+	] {
+		let mut p = state(MATERIAL_NEUTRAL_PARSER_VERSION);
+		assert_eq!(
+			apply(
+				&mut p,
+				json!({"event":event,"MicroResources":[{"Category":"Raw","Name":"iron","Count":2}]})
+			),
+			"unsupported_event"
+		);
+		assert!(p.inventory_complete.values().all(|v| !*v));
+	}
+}
+
 #[test]
 fn legacy_versions_keep_their_original_unsupported_semantics() {
 	for version in [1, 2] {

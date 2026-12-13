@@ -173,7 +173,7 @@ async fn bounded_offline_replay_preserves_raw_and_activates_corrected_state_atom
 	ensure!(replay_generation(&mut db, &root, live, 60).await?["replayed_records"] == 0);
 	let first = activate_generation(&mut db, live, None).await?;
 	ensure!(material(&mut db, &profile.checkpoint).await? == 310);
-	let corrected = new_generation(&mut db, 4, 1).await?;
+	let corrected = new_generation(&mut db, u32::from(u16::MAX), 1).await?;
 	ensure!(
 		replay_generation(&mut db, &root, corrected, 60)
 			.await

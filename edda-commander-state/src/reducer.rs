@@ -99,9 +99,7 @@ impl Projection {
 			stored.record.sequence,
 			Some(stored.received_at_unix),
 		);
-		if self.parser_version == crate::EXPANDED_PARSER_VERSION
-			&& let Some(disposition) = self.apply_expanded_event(event, v, stored)
-		{
+		if let Some(disposition) = self.apply_expanded_event(event, v, stored) {
 			return disposition;
 		}
 		match event {

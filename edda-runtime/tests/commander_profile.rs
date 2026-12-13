@@ -328,7 +328,7 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 		"optional commander setup changed existing six-role identity binding"
 	);
 	audit_commander_profile(&mut admin).await?;
-	let future = new_generation(&mut admin, 4, 1).await?;
+	let future = new_generation(&mut admin, u32::from(u16::MAX), 1).await?;
 	replay_generation_with(&mut admin, &root, future, 60, |record| {
 		Ok(serde_json::from_str(&record.record.raw_line).ok())
 	})

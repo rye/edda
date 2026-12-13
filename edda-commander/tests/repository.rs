@@ -160,9 +160,9 @@ async fn metadata_is_private_bounded_immutable_and_never_a_raw_content_copy() ->
 		.execute(&mut db)
 		.await?;
 	let first = activate_generation(&mut db, generation, None).await?;
-	let corrected = new_generation(&mut db, 4, 1).await?;
+	let corrected = new_generation(&mut db, u32::from(u16::MAX), 1).await?;
 	let corrected_state = Projection {
-		parser_version: 4,
+		parser_version: u32::from(u16::MAX),
 		..state
 	};
 	save_projection(

@@ -121,6 +121,10 @@ async fn second_signal_abandons_api_capture_backlog() -> Result<()> {
 			.success()
 	);
 	let events = fs::read_to_string(root.join("capture-events.jsonl"))?;
+	assert_abandoned_backlog(&events)
+}
+
+fn assert_abandoned_backlog(events: &str) -> Result<()> {
 	assert!(
 		events
 			.lines()

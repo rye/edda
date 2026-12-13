@@ -92,22 +92,12 @@ async fn proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
-	sqlx::raw_sql("CREATE EXTENSION cube WITH SCHEMA public")
-		.execute(&mut db)
-		.await?;
-	sqlx::raw_sql(include_str!(
-		"../../../edda-galaxy-contract/tests/common/legacy-projection.sql"
-	))
-	.execute(&mut db)
-	.await?;
-	sqlx::raw_sql(include_str!(
-		"../../../edda-galaxy-contract/sql/details.sql"
-	))
-	.execute(&mut db)
-	.await?;
-	sqlx::raw_sql(include_str!(
-		"../../../edda-galaxy-contract/sql/markets.sql"
-	))
+	crate::tiered::migrate_tiered(&mut db).await?;
+	sqlx::raw_sql(
+		"INSERT INTO edda_galaxy.entity(world,kind,key,data)
+		 VALUES('live','station','4374738435',
+		 '{\"name\":\"Synthetic Port\",\"market\":{\"commodities\":{\"gold\":{\"stock\":5}}}}')",
+	)
 	.execute(&mut db)
 	.await?;
 	let mut fixture: Value = serde_json::from_str(include_str!(
@@ -404,8 +394,12 @@ async fn proof() -> Result<()> {
 			.fetch_one(&mut db)
 			.await?;
 	assert_eq!(payloads, 0);
-	// Only bookkeeping updates are granted to an owned fixture query role.
-	sqlx::raw_sql("CREATE ROLE fixture_market_backend_reader NOLOGIN; GRANT USAGE ON SCHEMA edda_market,edda_galaxy_v1 TO fixture_market_backend_reader; GRANT SELECT ON edda_market.current,edda_market.retained_history,edda_market.head,edda_market.control,edda_market.access,edda_market.position TO fixture_market_backend_reader; GRANT SELECT ON edda_galaxy_v1.system_index,edda_galaxy_v1.directory_evidence,edda_galaxy_v1.source_descriptor,edda_galaxy_v1.legacy_overlay TO fixture_market_backend_reader; GRANT EXECUTE ON FUNCTION edda_market.effective_now(),edda_market.age_cutoff() TO fixture_market_backend_reader; GRANT UPDATE(last_access) ON edda_market.access TO fixture_market_backend_reader; GRANT UPDATE(clock_high_water) ON edda_market.control TO fixture_market_backend_reader; CREATE SCHEMA synthetic_personal; CREATE TABLE synthetic_personal.commander(value text); SET ROLE fixture_market_backend_reader").execute(&mut db).await?;
+	sqlx::raw_sql("CREATE ROLE fixture_market_backend_reader NOLOGIN; CREATE SCHEMA synthetic_personal; CREATE TABLE synthetic_personal.commander(value text)")
+		.execute(&mut db).await?;
+	crate::tiered::grant_query_reader(&mut db, "fixture_market_backend_reader").await?;
+	sqlx::raw_sql("SET ROLE fixture_market_backend_reader")
+		.execute(&mut db)
+		.await?;
 	query(&mut db, World::Live, &q, &c).await?;
 	for denied in [
 		"SELECT payload FROM edda_market.observation",

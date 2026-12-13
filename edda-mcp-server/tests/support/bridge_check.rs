@@ -310,7 +310,7 @@ pub fn validate_discovery(value: &Value) -> Result<()> {
 	expected.sort_unstable();
 	ensure!(
 		names == expected,
-		"MCP tool inventory differs from the sixteen-tool contract"
+		"MCP tool inventory differs from the expected tool contract"
 	);
 	for tool in tools {
 		let search = tool["name"] == "search_bodies";

@@ -488,6 +488,36 @@ fn lookup_key(event: &Value) -> Option<(String, String, Option<String>)> {
 	Some((world.into(), name.into(), address))
 }
 
+/// Finds each requested system's coordinates, at most two matches per request.
+/// Binds: worlds, names, optional addresses.
+///
+/// Each name branch names its world as a literal. The name index is partial on
+/// the live world, so comparing `world` to a column would make PostgreSQL scan
+/// every system. Each branch's `q` conditions keep it from running otherwise.
+/// The tiered overlay is a security-barrier view over a derived `data` column,
+/// so name branches can't use that index there; its address branch can use the
+/// primary key.
+fn positions_sql(relation: &str) -> String {
+	format!(
+		"SELECT q.ordinality::bigint-1,coalesce(s.data->'coords','null'::jsonb)
+		FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS q(world,name,address,ordinality)
+		CROSS JOIN LATERAL (
+			SELECT data FROM {relation}
+			WHERE q.address IS NOT NULL AND world=q.world AND kind='system' AND key=q.address
+			  AND data->>'name'=q.name
+			UNION ALL
+			SELECT data FROM {relation}
+			WHERE q.address IS NULL AND q.world='live' AND world='live' AND kind='system'
+			  AND data->>'name'=q.name
+			UNION ALL
+			SELECT data FROM {relation}
+			WHERE q.address IS NULL AND q.world='legacy' AND world='legacy' AND kind='system'
+			  AND data->>'name'=q.name
+			LIMIT 2
+		) s"
+	)
+}
+
 pub(super) async fn resolve_positions(pool: Option<&sqlx::PgPool>, events: &[Value]) -> Resolved {
 	let mut result = Resolved {
 		positions: std::collections::HashMap::default(),
@@ -522,8 +552,12 @@ pub(super) async fn resolve_positions(pool: Option<&sqlx::PgPool>, events: &[Val
 		};
 		// Preserve the old scoped observation/name domain. This inspector does
 		// not use the dump-wide index to change missing/ambiguous resolution.
-		sqlx::query_as::<_, (i64, Value)>(&format!("SELECT q.ordinality::bigint-1,coalesce(s.data->'coords','null'::jsonb) FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS q(world,name,address,ordinality) CROSS JOIN LATERAL (SELECT data FROM {relation} WHERE world=q.world AND kind='system' AND data->>'name'=q.name AND (q.address IS NULL OR key=q.address) LIMIT 2) s"))
-			.bind(worlds).bind(names).bind(addresses).fetch_all(&mut *db).await
+		sqlx::query_as::<_, (i64, Value)>(&positions_sql(relation))
+			.bind(worlds)
+			.bind(names)
+			.bind(addresses)
+			.fetch_all(&mut *db)
+			.await
 	};
 	let Ok(Ok(rows)) = tokio::time::timeout(std::time::Duration::from_secs(2), work).await else {
 		result.status = "unavailable";

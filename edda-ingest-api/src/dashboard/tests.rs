@@ -396,6 +396,11 @@ async fn nearby_resolves_exact_systems_with_restricted_reader() -> anyhow::Resul
 		)
 		.await?;
 	}
+	sqlx::query("INSERT INTO edda_galaxy.entity(world,kind,key,data,provenance) VALUES('legacy','system','9',$1,$2)")
+		.bind(json!({"name":"Far","coords":{"x":9,"y":0,"z":0}}))
+		.bind(json!({"v":[],"x":{}}))
+		.execute(&mut db)
+		.await?;
 	let pool = crate::galaxy::reader_pool(crate::galaxy::PoolConfig {
 		database: Some(database.name()),
 		user: Some(&role),
@@ -410,12 +415,41 @@ async fn nearby_resolves_exact_systems_with_restricted_reader() -> anyhow::Resul
 		event("Near", Value::Null, "3.8"),
 		event("Near", Value::Null, "unknown"),
 		event("Ambiguous", json!(2), "4.2"),
+		event("Far", Value::Null, "3.8"),
+		event("Far", json!(9), "3.8"),
+		event("Far", Value::Null, "4.2"),
 	];
 	let resolved = resolve_positions(Some(&pool), &events).await;
 	assert_eq!(resolved.status, "available");
-	assert_eq!(resolved.positions.len(), 2);
+	assert_eq!(resolved.positions.len(), 4);
 	assert_eq!(resolved.positions[&0], [3., 0., 0.]);
 	assert_eq!(resolved.positions[&5], [4., 0., 0.]);
+	assert_eq!(resolved.positions[&6], [9., 0., 0.]);
+	assert_eq!(resolved.positions[&7], [9., 0., 0.]);
+	// Tiny tables favor sequential scans, so disable them: the plan then shows
+	// whether the partial name index and the whole primary key are usable.
+	// A generic plan is the harder case because it can't see the bound worlds.
+	sqlx::raw_sql(&format!(
+		"SET enable_seqscan=off; SET enable_bitmapscan=off; SET plan_cache_mode=force_generic_plan;
+		PREPARE positions(text[],text[],text[]) AS {}",
+		positions_sql("edda_galaxy.entity")
+	))
+	.execute(&mut db)
+	.await?;
+	let plan = sqlx::raw_sql(
+		"EXPLAIN (COSTS OFF) EXECUTE positions(ARRAY['live'],ARRAY['Near'],ARRAY[NULL]::text[])",
+	)
+	.fetch_all(&mut db)
+	.await?
+	.iter()
+	.map(|row| sqlx::Row::get::<String, _>(row, 0))
+	.collect::<Vec<_>>()
+	.join("\n");
+	assert!(
+		plan.contains("Index Scan using galaxy_system_name"),
+		"{plan}"
+	);
+	assert!(plan.contains("AND (key = q.address)"), "{plan}");
 	assert_eq!(
 		resolve_positions(None, &events).await.status,
 		"not_configured"

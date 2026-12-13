@@ -360,7 +360,9 @@ async fn online_baseline_chunk_migration() -> Result<()> {
 	let versions: Vec<_> = history.iter().map(|row| row.0).collect();
 	assert_eq!(
 		versions,
-		[36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57]
+		[
+			36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57
+		]
 	);
 
 	migrate_online(&mut db).await?;

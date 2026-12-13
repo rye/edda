@@ -636,7 +636,9 @@ mod tests {
 		edda_galaxy::migrate_online(&mut db).await?;
 		assert_migrations(
 			&mut db,
-			&[36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57],
+			&[
+				36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57,
+			],
 		)
 		.await?;
 		// Recreate an installation with the two older online indexes.

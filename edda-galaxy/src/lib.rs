@@ -77,7 +77,9 @@ pub struct IngestReport {
 	pub applied: u64,
 	/// Projected entity patches beyond the 24-hour receipt-time tolerance.
 	pub skipped_future_patches: u64,
+	/// Invalid system attribute clock entries that caused a fallback to the system date.
 	pub invalid_spansh_system_clocks: u64,
+	/// Systems that fell back to their date because the oldest clock exceeded the lag limit.
 	pub stale_spansh_system_clocks: u64,
 	pub duplicate: bool,
 	pub ignored: bool,
@@ -120,7 +122,8 @@ fn spansh_system_time(system: &Value, date: &str, latest: &str) -> (String, u64,
 	if let Some(clocks) = system["timestamps"].as_object() {
 		for clock in clocks.values().filter(|clock| !clock.is_null()) {
 			match timestamp(clock) {
-				Ok(at) if !at.starts_with('+') && at.as_str() < oldest.as_str() => oldest = at,
+				Ok(at) if at.starts_with('+') => invalid += 1,
+				Ok(at) if at.as_str() < oldest.as_str() => oldest = at,
 				Ok(_) => {}
 				Err(_) => invalid += 1,
 			}

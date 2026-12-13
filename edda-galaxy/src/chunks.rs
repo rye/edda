@@ -746,8 +746,7 @@ mod tests {
 			"id64":7,"name":"System","date":"2026-11-01 00:00:00",
 			"factions":[],"controllingFaction":{"name":"Faction"},
 			"timestamps":{
-				"factions":"2026-10-31 23:55:00","powers":"2026-11-01T01:50:00+02:00",
-				"powerState":"9999-12-31T23:59:59-01:00"
+				"factions":"2026-10-31 23:55:00","powers":"2026-11-01T01:50:00+02:00"
 			},
 			"bodies":[{
 				"bodyId":1,"meanAnomaly":10,"updateTime":"2026-11-01 00:00:00",
@@ -853,8 +852,8 @@ mod tests {
 		for (date, clocks, invalid, stale, admitted) in [
 			(
 				"2026-11-01T00:00:00Z",
-				json!({"unrelated":"invalid","powers":42,"factions":"2026-10-31T23:55:00Z"}),
-				2,
+				json!({"unrelated":"invalid","powers":42,"factions":"2026-10-31T23:55:00Z","powerState":"9999-12-31T23:59:59-01:00"}),
+				3,
 				0,
 				true,
 			),

@@ -17,8 +17,33 @@ pub fn array(
 	skip: u64,
 	mut accept: impl FnMut(u64, Value) -> Result<()>,
 ) -> Result<u64> {
+	scan_array_from(r, max, skip, |ordinal, value, _| accept(ordinal, value))
+}
+
+#[cfg(test)]
+fn array_from(
+	r: &mut impl BufRead,
+	max: usize,
+	skip: u64,
+	mut accept: impl FnMut(RecordMetadata, Value) -> Result<()>,
+) -> Result<u64> {
+	scan_array_from(r, max, skip, |ordinal, value, raw| {
+		accept(record_metadata(ordinal, raw), value)
+	})
+}
+
+/// Deliver each decoded system and its original JSON object bytes.
+///
+/// # Errors
+/// Returns an error for malformed or oversized input, a read failure, or a callback failure.
+pub fn scan_array_from(
+	r: &mut impl BufRead,
+	max: usize,
+	skip: u64,
+	accept: impl FnMut(u64, Value, &[u8]) -> Result<()>,
+) -> Result<u64> {
 	if skip == 0 {
-		return scan_array(r, max, |ordinal, value, _| accept(ordinal, value));
+		return scan_array(r, max, accept);
 	}
 	check_array_bound(max)?;
 	let mut offset = 0;
@@ -73,9 +98,7 @@ pub fn array(
 		skip + 1,
 		offset - u64::from(next.is_some()),
 	);
-	scan_array_tail(r, max, skip, next, &mut offset, |ordinal, value, _| {
-		accept(ordinal, value)
-	})
+	scan_array_tail(r, max, skip, next, &mut offset, accept)
 }
 
 fn token(r: &mut impl BufRead, offset: &mut u64) -> Result<Option<u8>> {
@@ -214,13 +237,21 @@ pub fn array_with_raw_record(
 	mut accept: impl FnMut(RecordMetadata, Value, &[u8]) -> Result<()>,
 ) -> Result<u64> {
 	scan_array(r, max, |ordinal, value, raw| {
-		let metadata = RecordMetadata {
-			ordinal,
-			original_object_bytes: raw.len() as u64,
-			original_object_sha256: format!("{:x}", Sha256::digest(raw)),
-		};
-		accept(metadata, value, raw)
+		accept(record_metadata(ordinal, raw), value, raw)
 	})
+}
+
+fn record_metadata(ordinal: u64, raw: &[u8]) -> RecordMetadata {
+	RecordMetadata {
+		ordinal,
+		original_object_bytes: raw.len() as u64,
+		original_object_sha256: raw_record_digest(raw),
+	}
+}
+
+#[must_use]
+pub fn raw_record_digest(raw: &[u8]) -> String {
+	format!("{:x}", Sha256::digest(raw))
 }
 
 fn scan_array(
@@ -447,6 +478,26 @@ mod tests {
 			&input,
 			&records.iter().map(String::as_str).collect::<Vec<_>>(),
 		)
+	}
+
+	#[test]
+	fn replay_digest_uses_raw_bytes_after_resume() -> Result<()> {
+		let input = br#"[{"id64":1}, {"id64": 1}, {"id64":1}]"#;
+		let mut records = Vec::new();
+		array_from(&mut input.as_slice(), 128, 0, |meta, value| {
+			records.push((meta.ordinal, meta.original_object_sha256, value));
+			Ok(())
+		})?;
+		assert_eq!(records[0].2, records[1].2);
+		assert_ne!(records[0].1, records[1].1);
+		assert_eq!(records[0].1, records[2].1);
+		let mut suffix = Vec::new();
+		array_from(&mut input.as_slice(), 128, 1, |meta, value| {
+			suffix.push((meta.ordinal, meta.original_object_sha256, value));
+			Ok(())
+		})?;
+		assert_eq!(suffix, records[1..]);
+		Ok(())
 	}
 
 	#[test]

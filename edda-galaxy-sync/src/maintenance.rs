@@ -108,6 +108,7 @@ impl Config {
 	#[must_use]
 	pub fn new(settings: Settings, database_url: String) -> Self {
 		let guard = ResourceGuard {
+			no_skip_replays: false,
 			root: settings.root.clone(),
 			database_volume: None,
 			reserve: settings.reserve_bytes,

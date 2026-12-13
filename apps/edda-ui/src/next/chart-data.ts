@@ -84,6 +84,8 @@ const phaseFamilies = new Map([
 	["entity", "entity"],
 	["evidence", "evidence"],
 	["prepare", "prepare"],
+	// Spansh scan, preparation queue and batch proof phases feed baseline preparation.
+	["spansh", "prepare"],
 ]);
 
 export function phaseFamily(phase: string) {

@@ -97,6 +97,7 @@ test("every Rust write timing phase has the expected family", async () => {
 		evidence_insert: "evidence", evidence_refs: "evidence", evidence_prune: "evidence",
 		baseline_chunk: "baseline", baseline_system: "baseline", baseline_maintenance: "baseline",
 		commit: "transaction", checkpoint: "transaction",
+		spansh_digest_lookup: "prepare", spansh_parse: "prepare", spansh_queue_wait: "prepare",
 	};
 	expect(Object.fromEntries(names.map(name => [name, phaseFamily(name)]))).toEqual(expected);
 	expect(phaseFamily("unknown_phase")).toBe("transaction");

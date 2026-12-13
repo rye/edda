@@ -360,7 +360,7 @@ async fn online_baseline_chunk_migration() -> Result<()> {
 	let versions: Vec<_> = history.iter().map(|row| row.0).collect();
 	assert_eq!(
 		versions,
-		[36, 37, 38, 44, 45, 46, 47, 48, 50, 51, 52, 53, 54]
+		[36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54]
 	);
 
 	migrate_online(&mut db).await?;
@@ -391,4 +391,43 @@ async fn online_baseline_chunk_migration() -> Result<()> {
 	);
 	tx.rollback().await?;
 	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL replay migration lock proof"]
+async fn replay_migration_bounds_baseline_lock_wait() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	migrate(&mut db).await?;
+	sqlx::raw_sql(
+		"ALTER TABLE edda_galaxy.baseline_system DROP COLUMN source_digest, DROP COLUMN source_batch;
+		 DELETE FROM edda_galaxy.migration WHERE version=49;",
+	)
+	.execute(&mut db)
+	.await?;
+	let mut reader = database.connect().await?;
+	let mut read = reader.begin().await?;
+	sqlx::query("LOCK TABLE edda_galaxy.baseline_system IN ACCESS SHARE MODE")
+		.execute(&mut *read)
+		.await?;
+	let error = migrate(&mut db).await.unwrap_err();
+	assert!(error.to_string().contains("migration 49 (Spansh replay)"));
+	assert_eq!(
+		error
+			.downcast_ref::<sqlx::Error>()
+			.and_then(sqlx::Error::as_database_error)
+			.and_then(sqlx::error::DatabaseError::code)
+			.as_deref(),
+		Some("55P03")
+	);
+	read.rollback().await?;
+	migrate(&mut db).await?;
+	let lock_timeout: String = sqlx::query_scalar("SHOW lock_timeout")
+		.fetch_one(&mut db)
+		.await?;
+	assert_eq!(lock_timeout, "500ms");
+	reader.close().await?;
+	db.close().await?;
+	pg.stop().await
 }

@@ -508,7 +508,7 @@ mod tests {
 			legacy_before
 				.iter()
 				.map(|row| row.0)
-				.eq([36, 37, 38, 44, 45, 46, 47, 48, 50, 51, 52, 53, 54])
+				.eq([36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54])
 		);
 		assert!(
 			audit_tiered(&mut db)

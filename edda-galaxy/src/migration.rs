@@ -1,5 +1,7 @@
 use super::{Connection, Context, Digest, PgConnection, Result, Row, Sha256, Value, ensure, json};
-const ADDITIVE_TABLES: &[(i32, &str, &str)] = &[
+const SPANSH_REPLAY: i32 = 49;
+
+const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 	(
 		44,
 		include_str!("../../migrations/0044_galaxy_import_progress.sql"),
@@ -19,6 +21,11 @@ const ADDITIVE_TABLES: &[(i32, &str, &str)] = &[
 		48,
 		include_str!("../../migrations/0048_galaxy_archive_receipt.sql"),
 		"archive receipts",
+	),
+	(
+		SPANSH_REPLAY,
+		include_str!("../../migrations/0049_galaxy_spansh_replay.sql"),
+		"Spansh replay",
 	),
 	(
 		51,
@@ -46,7 +53,10 @@ const ADDITIVE_TABLES: &[(i32, &str, &str)] = &[
 /// that enumerate `edda_galaxy` relations must register each version's
 /// relations explicitly.
 pub fn additive_migration_versions() -> impl Iterator<Item = i32> {
-	ADDITIVE_TABLES.iter().map(|&(version, _, _)| version)
+	TRANSACTIONAL
+		.iter()
+		.map(|&(version, _, _)| version)
+		.filter(|&version| version != SPANSH_REPLAY)
 }
 
 /// # Errors
@@ -86,8 +96,8 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 		sqlx::query("INSERT INTO edda_galaxy.migration(version,checksum,shape) VALUES(36,$1,$2) ON CONFLICT DO NOTHING").bind(digest).bind(shape).execute(&mut *tx).await?;
 	}
 
-	// Additive tables are independent of the optional concurrent indexes.
-	for &(version, sql, _) in ADDITIVE_TABLES {
+	// These changes are independent of the optional concurrent indexes.
+	for &(version, sql, name) in TRANSACTIONAL {
 		let installed: bool = sqlx::query_scalar(
 			"SELECT EXISTS(SELECT 1 FROM edda_galaxy.migration WHERE version=$1)",
 		)
@@ -95,7 +105,23 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 		.fetch_one(&mut *tx)
 		.await?;
 		if !installed {
-			sqlx::raw_sql(sql).execute(&mut *tx).await?;
+			if version == SPANSH_REPLAY {
+				let previous: String = sqlx::query_scalar("SHOW lock_timeout")
+					.fetch_one(&mut *tx)
+					.await?;
+				sqlx::query("SET LOCAL lock_timeout = '2s'")
+					.execute(&mut *tx)
+					.await?;
+				sqlx::raw_sql(sql).execute(&mut *tx).await.with_context(|| {
+					format!("migration {version} ({name}) requires a brief baseline table lock; retry after competing transactions finish")
+				})?;
+				sqlx::query("SELECT set_config('lock_timeout',$1,true)")
+					.bind(previous)
+					.execute(&mut *tx)
+					.await?;
+			} else {
+				sqlx::raw_sql(sql).execute(&mut *tx).await?;
+			}
 			let shape = schema_shape(&mut tx, version).await?;
 			sqlx::query(
 				"INSERT INTO edda_galaxy.migration(version,checksum,shape) VALUES($1,$2,$3)",
@@ -200,7 +226,7 @@ pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 		rows.first().is_some_and(|r| r.get::<i32, _>(0) == 36),
 		"untracked galaxy migration; refusing to adopt existing objects"
 	);
-	for &(version, sql, name) in ADDITIVE_TABLES {
+	for &(version, sql, name) in TRANSACTIONAL {
 		let shape = schema_shape(db, version).await?;
 		if let Some(index) = rows.iter().position(|r| r.get::<i32, _>(0) == version) {
 			let migration = rows.remove(index);

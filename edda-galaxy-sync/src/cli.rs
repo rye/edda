@@ -42,6 +42,9 @@ pub(super) struct Cli {
 	/// Detail heatmap center X, center Z and half extent in light years.
 	#[arg(long, num_args = 3, allow_hyphen_values = true)]
 	coverage_detail: Option<Vec<f64>>,
+	/// Run Spansh imports without reading or populating replay proofs.
+	#[arg(long, global = true)]
+	pub(super) no_skip_replays: bool,
 	#[command(subcommand)]
 	pub(super) command: Command,
 }
@@ -464,6 +467,7 @@ async fn dispatch() -> Result<()> {
 		return Ok(());
 	}
 	let guard = ResourceGuard {
+		no_skip_replays: c.no_skip_replays,
 		root: c.root.clone(),
 		database_volume: c.database_volume.clone(),
 		reserve: c.disk_reserve_bytes.unwrap_or(10_737_418_240),

@@ -12,21 +12,23 @@ use crate::{
 	timed_checkpoint,
 };
 use anyhow::{Context, Result};
-use edda_galaxy::PreparedSpanshChunk;
 use edda_galaxy::write_timing::{Observer, Phase, measure, observe_blocking, record_elapsed};
-use serde_json::Value;
+use edda_galaxy::{PreparedSpanshChunk, SpanshPreparationBatch, SpanshSourceBatch};
 use sqlx::{Connection, PgConnection, PgPool};
 use std::{
 	cell::Cell,
 	io::BufReader,
 	path::Path,
-	sync::{Arc, Mutex, atomic::AtomicBool},
+	sync::{
+		Arc, Mutex,
+		atomic::{AtomicBool, AtomicU64, Ordering},
+	},
 	thread,
 	time::{Duration, Instant},
 };
 use tokio::{
 	runtime::Handle,
-	sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
+	sync::{OnceCell, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
 	task::JoinHandle,
 	time::timeout,
 };
@@ -120,19 +122,44 @@ pub fn prefetch_pool(options: sqlx::postgres::PgConnectOptions, settings: Prepar
 		.connect_lazy_with(options)
 }
 
-struct ReadyBatch {
-	batch: Batch,
-	prepared: Option<PreparedSpanshChunk>,
+fn selected_digest(decision: crate::scope::Decision, disabled: bool, raw: &[u8]) -> String {
+	if decision == crate::scope::Decision::Selected && !disabled {
+		parser::raw_record_digest(raw)
+	} else {
+		String::new()
+	}
 }
 
-type PrepareResult = (Duration, Result<PreparedSpanshChunk>);
+struct ReadyBatch {
+	batch: Batch,
+	prepared: Option<Box<PreparedSpanshChunk>>,
+	source: Option<Arc<SpanshSourceBatch>>,
+	replay_epoch: Option<u64>,
+}
+
+enum Prepared {
+	Replay(u64),
+	Chunk(Box<PreparedSpanshChunk>),
+}
+
+type PrepareResult = (Duration, Result<Prepared>);
 type PrepareJob = JoinHandle<PrepareResult>;
-type PrepareRequest = (Arc<[Value]>, oneshot::Sender<PrepareResult>);
+type PrepareRequest = (SpanshPreparationBatch, oneshot::Sender<PrepareResult>);
+
+fn source_batch(batch: &Batch) -> Option<Arc<SpanshSourceBatch>> {
+	if batch.digests.first().is_none_or(String::is_empty) {
+		return None;
+	}
+	SpanshSourceBatch::new(&batch.values, Arc::clone(&batch.digests))
+		.ok()
+		.map(Arc::new)
+}
 
 struct PreparingBatch {
 	// Keep the input outside the job so a failed worker cannot lose a batch.
 	batch: Batch,
 	job: Option<PrepareJob>,
+	source: Option<Arc<SpanshSourceBatch>>,
 }
 
 struct OrderedPreparation {
@@ -143,17 +170,18 @@ struct OrderedPreparation {
 	_readers: watch::Sender<()>,
 }
 
-struct PreparationWait(Instant);
+struct PreparationWait(Phase, Instant);
 
 impl Drop for PreparationWait {
 	fn drop(&mut self) {
-		record_elapsed(Phase::PrepareWait, self.0.elapsed(), 0, false);
+		record_elapsed(self.0, self.1.elapsed(), 0, false);
 	}
 }
 
 impl OrderedPreparation {
 	async fn recv(&mut self) -> Option<ReadyBatch> {
 		if self.head.is_none() {
+			let _wait = PreparationWait(Phase::SpanshQueueWait, Instant::now());
 			self.head = self.queue.recv().await;
 		}
 		let head = self.head.as_mut()?;
@@ -161,11 +189,9 @@ impl OrderedPreparation {
 			// Deadlines can cancel recv. Preserve the head and count only
 			// time actively waiting for this job, including canceled waits.
 			let (elapsed, result) = {
-				let _wait = PreparationWait(Instant::now());
-				match job.await {
-					Ok(result) => result,
-					Err(error) => (Duration::ZERO, Err(error.into())),
-				}
+				let _wait = PreparationWait(Phase::PrepareWait, Instant::now());
+				job.await
+					.unwrap_or_else(|error| (Duration::ZERO, Err(error.into())))
 			};
 			let rows = head.batch.values.len() as u64;
 			match result {
@@ -188,9 +214,17 @@ impl OrderedPreparation {
 		} else {
 			None
 		};
+		let head = self.head.take().expect("ordered preparation head");
+		let (prepared, replay_epoch) = match prepared {
+			Some(Prepared::Chunk(chunk)) => (Some(chunk), None),
+			Some(Prepared::Replay(epoch)) => (None, Some(epoch)),
+			None => (None, None),
+		};
 		Some(ReadyBatch {
-			batch: self.head.take().expect("ordered preparation head").batch,
+			batch: head.batch,
 			prepared,
+			source: head.source,
+			replay_epoch,
 		})
 	}
 }
@@ -224,6 +258,8 @@ struct Readers {
 	cooldown: Arc<Mutex<PrepareCooldown>>,
 	observer: Arc<Mutex<Observer>>,
 	writer: watch::Receiver<()>,
+	replay_candidates: Option<Arc<OnceCell<bool>>>,
+	write_epoch: Arc<AtomicU64>,
 }
 
 async fn prepare_queue(
@@ -232,7 +268,12 @@ async fn prepare_queue(
 	pool: PgPool,
 	artifact: &str,
 	settings: Preparation,
-	(observer, writer): (Observer, watch::Receiver<()>),
+	(observer, writer, skip_replays, write_epoch): (
+		Observer,
+		watch::Receiver<()>,
+		bool,
+		Arc<AtomicU64>,
+	),
 ) {
 	let workers = Arc::new(Semaphore::new(settings.workers as usize));
 	let cooldown = Arc::new(Mutex::new(PrepareCooldown::default()));
@@ -243,6 +284,8 @@ async fn prepare_queue(
 		cooldown: Arc::clone(&cooldown),
 		observer: Arc::new(Mutex::new(observer)),
 		writer,
+		replay_candidates: skip_replays.then(|| Arc::new(OnceCell::new())),
+		write_epoch,
 	};
 	while let Ok(slot) = ordered.reserve().await {
 		let batch = tokio::select! {
@@ -251,7 +294,11 @@ async fn prepare_queue(
 		};
 		let Some(batch) = batch else { break };
 		if batch.values.is_empty() {
-			slot.send(PreparingBatch { batch, job: None });
+			slot.send(PreparingBatch {
+				batch,
+				job: None,
+				source: None,
+			});
 			continue;
 		}
 		let permit = tokio::select! {
@@ -267,7 +314,12 @@ async fn prepare_queue(
 			.until
 			.is_some_and(|until| Instant::now() < until)
 		{
-			slot.send(PreparingBatch { batch, job: None });
+			let source = source_batch(&batch);
+			slot.send(PreparingBatch {
+				batch,
+				job: None,
+				source,
+			});
 			continue;
 		}
 		// Share payload reads among batches already available without waiting
@@ -282,18 +334,25 @@ async fn prepare_queue(
 		}
 		let mut requests = Vec::new();
 		for (slot, batch) in group {
+			let source = source_batch(&batch);
 			let job = if batch.values.is_empty() {
 				None
 			} else {
 				let (send, receive) = oneshot::channel();
-				requests.push((Arc::clone(&batch.values), send));
+				requests.push((
+					SpanshPreparationBatch {
+						systems: Arc::clone(&batch.values),
+						source: source.clone(),
+					},
+					send,
+				));
 				Some(tokio::spawn(async move {
 					receive
 						.await
 						.unwrap_or_else(|error| (Duration::ZERO, Err(error.into())))
 				}))
 			};
-			slot.send(PreparingBatch { batch, job });
+			slot.send(PreparingBatch { batch, job, source });
 		}
 		spawn_preparation(requests, readers.clone(), permit);
 	}
@@ -316,11 +375,11 @@ fn spawn_preparation(
 		let deadline = readers.deadline;
 		let cooldown = Arc::clone(&readers.cooldown);
 		let observer = Arc::clone(&readers.observer);
-		let (systems, replies): (Vec<_>, Vec<_>) = requests.into_iter().unzip();
+		let (batches, replies): (Vec<_>, Vec<_>) = requests.into_iter().unzip();
 		let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
 			observe_blocking(
 				Box::new(move |sample| observer.lock().unwrap()(sample)),
-				|| handle.block_on(read_preparation_group(readers, systems)),
+				|| handle.block_on(read_preparation_group(readers, batches)),
 			)
 		}))
 		.unwrap_or_else(|_| Err(anyhow::anyhow!("Spansh preparation worker panicked")));
@@ -336,8 +395,8 @@ fn spawn_preparation(
 			.record(start, Instant::now(), result.is_ok());
 		match result {
 			Ok(prepared) => {
-				for (reply, chunk) in replies.into_iter().zip(prepared) {
-					let _ = reply.send((elapsed, Ok(chunk)));
+				for (reply, prepared) in replies.into_iter().zip(prepared) {
+					let _ = reply.send((elapsed, Ok(prepared)));
 				}
 			}
 			Err(error) => {
@@ -351,13 +410,53 @@ fn spawn_preparation(
 
 async fn read_preparation_group(
 	mut readers: Readers,
-	systems: Vec<Arc<[Value]>>,
-) -> Result<Vec<PreparedSpanshChunk>> {
+	batches: Vec<SpanshPreparationBatch>,
+) -> Result<Vec<Prepared>> {
 	let mut connection = None;
 	let result = {
 		let read = timeout(readers.deadline, async {
 			let db = connection.insert(readers.pool.acquire().await?);
-			edda_galaxy::prepare_spansh_group(db, systems, &readers.artifact).await
+			// A fresh baseline has no preexisting proofs. Check once inside
+			// the reader deadline and keep writing proofs for the next import.
+			let skip_replays = if let Some(candidates) = &readers.replay_candidates {
+				*candidates
+					.get_or_try_init(|| async {
+						sqlx::query_scalar("SELECT EXISTS(SELECT FROM edda_galaxy.baseline_system)")
+							.fetch_one(&mut **db)
+							.await
+					})
+					.await?
+			} else {
+				false
+			};
+			let mut verdicts = Vec::with_capacity(batches.len());
+			let mut prepare = Vec::new();
+			for batch in batches {
+				let epoch = readers.write_epoch.load(Ordering::SeqCst);
+				if skip_replays
+					&& let Some(source) = &batch.source
+					&& measure(Phase::SpanshDigestLookup, source.is_replay(db), |_| 1).await?
+				{
+					verdicts.push(Some(Prepared::Replay(epoch)));
+				} else {
+					verdicts.push(None);
+					prepare.push(batch);
+				}
+			}
+			let mut prepared = if prepare.is_empty() {
+				Vec::new()
+			} else {
+				edda_galaxy::prepare_spansh_source_group(db, prepare, &readers.artifact).await?
+			}
+			.into_iter();
+			Ok(verdicts
+				.into_iter()
+				.map(|verdict| {
+					verdict.unwrap_or_else(|| {
+						Prepared::Chunk(Box::new(prepared.next().expect("prepared batch")))
+					})
+				})
+				.collect())
 		});
 		tokio::select! {
 			result = read => result.context("Spansh preparation reader deadline"),
@@ -392,6 +491,7 @@ async fn unless_stopped<T>(stop: &AtomicBool, work: impl Future<Output = T>) -> 
 pub struct Timing {
 	group: Duration,
 	checkpoint: Duration,
+	skip_replays: bool,
 }
 
 impl Default for Timing {
@@ -399,6 +499,7 @@ impl Default for Timing {
 		Self {
 			group: Duration::from_secs(1),
 			checkpoint: crate::checkpoint::INTERVAL,
+			skip_replays: true,
 		}
 	}
 }
@@ -438,12 +539,14 @@ impl Import<'_> {
 			let (send, parsed_batches) = mpsc::channel(self.preparation.queue as usize);
 			let (ordered, queue) = mpsc::channel(self.preparation.queue as usize);
 			let (db, pool) = connections;
+			let skip_replays = self.timing.skip_replays && !self.guard.no_skip_replays;
 			let initial = progress.clone();
 			let (observer, worker_observer) = crate::write_timing::share(observer);
 			let (readers, writer) = watch::channel(());
 			let parser =
 				scope.spawn(move || observe_blocking(observer, || self.parse(initial, &send)));
 			let mut checkpoint = Checkpoint::new(progress, self.timing.checkpoint);
+			let write_epoch = Arc::new(AtomicU64::new(0));
 			let ((), written) = handle.block_on(async {
 				tokio::join!(
 					prepare_queue(
@@ -452,7 +555,12 @@ impl Import<'_> {
 						pool,
 						self.artifact,
 						self.preparation,
-						(worker_observer, writer),
+						(
+							worker_observer,
+							writer,
+							skip_replays,
+							Arc::clone(&write_epoch)
+						),
 					),
 					async {
 						let mut recv = OrderedPreparation {
@@ -461,8 +569,15 @@ impl Import<'_> {
 							warned: false,
 							_readers: readers,
 						};
-						self.write(&mut recv, db, budget, reporting, &mut checkpoint)
-							.await
+						self.write(
+							&mut recv,
+							db,
+							budget,
+							reporting,
+							&mut checkpoint,
+							&write_epoch,
+						)
+						.await
 					}
 				)
 			});
@@ -503,6 +618,7 @@ impl Import<'_> {
 	}
 
 	fn parse(&self, progress: Progress, send: &mpsc::Sender<Batch>) -> Result<u64> {
+		let started = Instant::now();
 		let bytes = Cell::new(0);
 		let mut artifact_reader = self.source.reader()?;
 		let source = BufReader::new(CountedInput {
@@ -519,12 +635,25 @@ impl Import<'_> {
 		if let Some((artifact, _)) = self.coverage_artifact {
 			chunks.measure(artifact);
 		}
-		let mut emit = |batch| send.blocking_send(batch).context("Spansh writer stopped");
-		let scanned = parser::array(&mut reader, self.bound, initial_ordinal, |n, v| {
-			check_import_interrupt(self.stop)?;
-			anyhow::ensure!(!send.is_closed(), "Spansh writer stopped");
-			chunks.accept(n, self.scope.spansh_decision(&v), v, bytes.get(), &mut emit)
-		})?;
+		let mut send_time = Duration::ZERO;
+		let mut emit = |batch| {
+			let started = Instant::now();
+			let result = send.blocking_send(batch);
+			send_time += started.elapsed();
+			result.context("Spansh writer stopped")
+		};
+		let scanned = parser::scan_array_from(
+			&mut reader,
+			self.bound,
+			initial_ordinal,
+			|ordinal, v, raw| {
+				check_import_interrupt(self.stop)?;
+				anyhow::ensure!(!send.is_closed(), "Spansh writer stopped");
+				let decision = self.scope.spansh_decision(&v);
+				let digest = selected_digest(decision, self.guard.no_skip_replays, raw);
+				chunks.accept(ordinal, decision, v, digest, bytes.get(), &mut emit)
+			},
+		)?;
 		if let CheckpointTarget::Shard(shard) = self.checkpoint {
 			shard.check_count(scanned)?;
 		}
@@ -534,6 +663,12 @@ impl Import<'_> {
 		if scanned > initial_ordinal {
 			chunks.flush(&mut emit)?;
 		}
+		record_elapsed(
+			Phase::SpanshParse,
+			started.elapsed().saturating_sub(send_time),
+			scanned.saturating_sub(initial_ordinal),
+			false,
+		);
 		Ok(bytes.get())
 	}
 
@@ -544,6 +679,7 @@ impl Import<'_> {
 		budget: &mut budget::Monitor,
 		reporting: &mut reporting::Import,
 		checkpoint: &mut Checkpoint,
+		write_epoch: &AtomicU64,
 	) -> Result<()> {
 		let mut pending = None;
 		loop {
@@ -568,20 +704,43 @@ impl Import<'_> {
 			if first.batch.values.is_empty() {
 				if matches!(self.checkpoint, CheckpointTarget::Shard(_)) {
 					self.admit(db, budget).await?;
+					let mut tx = db.begin().await?;
+					if let Some(fence) = &self.guard.fence {
+						fence.check(&mut tx).await?;
+					}
 					self.save_group(
-						db,
+						&mut tx,
 						&first,
 						&checkpoint.progress,
 						&RejectionCounts::default(),
 					)
 					.await?;
+					tx.commit().await?;
 				}
+				checkpoint.committed(first.batch);
+				continue;
+			}
+			// An unchanged, idle writer epoch preserves the prefetched proof.
+			// Other candidates are checked on the writer in source order.
+			let epoch = write_epoch.load(Ordering::SeqCst);
+			// Shard and leased-maintenance progress require a writer transaction
+			// even when every batch in the group is an exact replay.
+			if matches!(self.checkpoint, CheckpointTarget::File(_))
+				&& self.guard.fence.is_none()
+				&& epoch.is_multiple_of(2)
+				&& first.replay_epoch == Some(epoch)
+			{
+				check_import_interrupt(self.stop)?;
+				reporting.spansh(&first.batch.values);
+				checkpoint.progress.skipped_identical += first.batch.values.len() as u64;
 				checkpoint.committed(first.batch);
 				continue;
 			}
 			self.admit(db, budget).await?;
 			check_import_interrupt(self.stop)?;
-			let (batches, counts, result) = self
+			// An odd epoch means a group may have uncommitted writes.
+			write_epoch.fetch_add(1, Ordering::SeqCst);
+			let group = self
 				.group(
 					first,
 					recv,
@@ -589,7 +748,9 @@ impl Import<'_> {
 					(db, budget),
 					&checkpoint.progress,
 				)
-				.await?;
+				.await;
+			write_epoch.fetch_add(1, Ordering::SeqCst);
+			let (batches, counts, result) = group?;
 			for batch in batches {
 				reporting.spansh(&batch.batch.values);
 				checkpoint.committed(batch.batch);
@@ -623,6 +784,7 @@ impl Import<'_> {
 			let mut progress = last.batch.progress.clone();
 			progress.skipped_future_patches = previous.skipped_future_patches;
 			progress.dropped_older_fields = previous.dropped_older_fields;
+			progress.skipped_identical = previous.skipped_identical;
 			counts.add_to(&mut progress);
 			shard.save(db, &progress, false).await?;
 		}
@@ -643,17 +805,24 @@ impl Import<'_> {
 		(db, budget): (&mut PgConnection, &mut budget::Monitor),
 		previous: &Progress,
 	) -> Result<(Vec<ReadyBatch>, RejectionCounts, Result<()>)> {
-		if first.prepared.is_none() {
+		if first.prepared.is_none() && first.replay_epoch.is_none() {
 			let started = Instant::now();
 			let read = timeout(self.preparation.deadline, async {
 				let mut read = db.begin().await?;
 				self.preparation.statement_timeout(&mut read, true).await?;
-				let prepared = edda_galaxy::prepare_spansh_chunk(
-					&mut read,
-					Arc::clone(&first.batch.values),
-					self.artifact.to_owned(),
-				)
-				.await?;
+				let systems = Arc::clone(&first.batch.values);
+				let artifact = self.artifact.to_owned();
+				let prepared = if let Some(source) = &first.source {
+					edda_galaxy::prepare_spansh_source_chunk(
+						&mut read,
+						systems,
+						artifact,
+						Arc::clone(source),
+					)
+					.await?
+				} else {
+					edda_galaxy::prepare_spansh_chunk(&mut read, systems, artifact).await?
+				};
 				read.commit().await?;
 				Ok::<_, anyhow::Error>(prepared)
 			});
@@ -670,7 +839,7 @@ impl Import<'_> {
 				result.is_err(),
 			);
 			check_import_interrupt(self.stop)?;
-			first.prepared = Some(result?);
+			first.prepared = Some(Box::new(result?));
 		}
 		let mut batches = vec![first];
 		let mut tx = db.begin().await?;
@@ -684,7 +853,7 @@ impl Import<'_> {
 			let mut counts = RejectionCounts::default();
 			loop {
 				timings
-					.ingest(&mut tx, batches.last().unwrap(), &mut counts)
+					.ingest(&mut tx, batches.last().unwrap(), self.artifact, &mut counts)
 					.await?;
 				if batches.len() == GROUP_CHUNKS || started.elapsed() >= self.timing.group {
 					break;
@@ -704,7 +873,9 @@ impl Import<'_> {
 				match self.can_extend(budget) {
 					Ok(true)
 						if started.elapsed() < self.timing.group
-							&& (next.prepared.is_some() || next.batch.values.is_empty()) =>
+							&& (next.prepared.is_some()
+								|| next.replay_epoch.is_some()
+								|| next.batch.values.is_empty()) =>
 					{
 						batches.push(next);
 					}
@@ -768,7 +939,9 @@ impl Import<'_> {
 					if !batch.batch.values.is_empty() {
 						check_import_interrupt(self.stop)?;
 						self.check_space()?;
-						timings.ingest(&mut tx, batch, &mut counts).await?;
+						timings
+							.ingest(&mut tx, batch, self.artifact, &mut counts)
+							.await?;
 					}
 				}
 				self.save_group(&mut tx, batches.last().unwrap(), previous, &counts)
@@ -790,12 +963,14 @@ impl Import<'_> {
 struct RejectionCounts {
 	future: u64,
 	older: u64,
+	identical: u64,
 }
 
 impl RejectionCounts {
 	fn add_to(&self, progress: &mut Progress) {
 		progress.skipped_future_patches += self.future;
 		progress.dropped_older_fields += self.older;
+		progress.skipped_identical += self.identical;
 	}
 }
 
@@ -808,17 +983,29 @@ impl ChunkTimings {
 		&mut self,
 		db: &mut PgConnection,
 		batch: &ReadyBatch,
+		artifact: &str,
 		counts: &mut RejectionCounts,
 	) -> Result<()> {
 		if batch.batch.values.is_empty() {
 			return Ok(());
 		}
+		// The transaction sees any earlier writes in this group. Recheck the
+		// candidate here, including on a retry after the group rolls back.
+		if batch.replay_epoch.is_some()
+			&& let Some(source) = &batch.source
+			&& measure(Phase::SpanshDigestLookup, source.is_replay(db), |_| 1).await?
+		{
+			counts.identical += batch.batch.values.len() as u64;
+			return Ok(());
+		}
 		let start = Instant::now();
-		let prepared = batch
-			.prepared
-			.as_ref()
-			.context("Spansh batch reached writer without preparation")?;
-		let report = edda_galaxy::ingest_prepared_spansh_chunk(db, prepared).await;
+		let report = if let Some(prepared) = &batch.prepared {
+			edda_galaxy::ingest_prepared_spansh_chunk(db, prepared).await
+		} else if let Some(source) = &batch.source {
+			edda_galaxy::ingest_spansh_source_chunk(db, &batch.batch.values, artifact, source).await
+		} else {
+			edda_galaxy::ingest_spansh_chunk(db, &batch.batch.values, artifact).await
+		};
 		self.0.push((
 			start.elapsed(),
 			batch.batch.values.len() as u64,
@@ -884,6 +1071,7 @@ impl Checkpoint {
 		if batch.progress.ordinal > self.progress.ordinal {
 			batch.progress.skipped_future_patches = self.progress.skipped_future_patches;
 			batch.progress.dropped_older_fields = self.progress.dropped_older_fields;
+			batch.progress.skipped_identical = self.progress.skipped_identical;
 			self.progress = batch.progress;
 			self.input_bytes = Some(batch.input_bytes);
 			self.cadence.completed();

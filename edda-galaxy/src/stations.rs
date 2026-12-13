@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 const BACKFILL_PREFIX: &str = "backfill:stations:";
 
+// Bump SPANSH_PROJECTION_VERSION when the Spansh station projection changes.
 const SPANSH_FIELDS: [&str; 4] = ["type", "landingPads", "services", "distanceToArrival"];
 
 pub(crate) fn capability(field: &str, value: &Value) -> Option<Value> {

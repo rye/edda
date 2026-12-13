@@ -257,14 +257,24 @@ pub async fn migrate_online(db: &mut PgConnection) -> Result<()> {
 	let settings: (String,String,String) = sqlx::query_as("SELECT current_setting('lock_timeout'),current_setting('statement_timeout'),current_setting('search_path')").fetch_one(&mut *db).await?;
 	let mut locked = false;
 	let result = async {
-		sqlx::query("SELECT set_config('lock_timeout','2s',false),set_config('statement_timeout','30min',false),set_config('search_path','pg_catalog,public',false)").execute(&mut *db).await?;
+		sqlx::query(
+			"SELECT set_config('lock_timeout','2s',false),
+				set_config('statement_timeout',
+					(SELECT greatest(setting::bigint,1800000)::text
+					 FROM pg_catalog.pg_settings WHERE name='statement_timeout'),false),
+				set_config('search_path','pg_catalog,public',false)",
+		)
+		.execute(&mut *db)
+		.await?;
 		// Bounded acquisition: never queue behind another online migrator.
 		locked = sqlx::query_scalar("SELECT pg_try_advisory_lock(3671360036)")
-			.fetch_one(&mut *db).await?;
+			.fetch_one(&mut *db)
+			.await?;
 		ensure!(locked, "another galaxy migration is running");
 		migrate(db).await?;
 		upgrade(db).await
-	}.await;
+	}
+	.await;
 	let unlock = if locked {
 		sqlx::query("SELECT pg_advisory_unlock(3671360036)")
 			.execute(&mut *db)

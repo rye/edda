@@ -83,7 +83,15 @@ Set `DATABASE_URL` to the writer database and use a dedicated connection.
 cargo run --release -p edda-galaxy --example migrate-online
 ```
 
-The migration builds each index concurrently. Rerun the same command after
+The migration builds each index concurrently. Its default statement timeout
+is 30 minutes. For a larger build, set a longer timeout on the dedicated
+connection with `PGOPTIONS`.
+
+```sh
+PGOPTIONS='-c statement_timeout=5h' cargo run --release -p edda-galaxy --example migrate-online
+```
+
+Rerun the same command after
 an interrupted build. A completed index is retained and an invalid index from
 the recorded attempt is rebuilt. Older binaries refuse the version 0050 record.
 

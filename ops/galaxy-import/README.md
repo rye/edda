@@ -10,8 +10,8 @@
    `EDDA_IMPORT_ENV` to use a different absolute path outside the clone.
    Set `EDDA_ROLE=import` in existing import environments before using
    the updated scripts. Run the host scripts as the unprivileged operator.
-   Keep credentials out of this file and out of `DATABASE_URL`. Direct runs
-   inherit an exported `PGPASSWORD` or use the host account's `~/.pgpass`.
+   Keep credentials out of this file and out of `DATABASE_URL`. Set up the
+   [host account's password file](#host-local-database-credentials).
 3. Create `RUN_ROOT` and put the import's `baseline-manifest.json` there.
    Set the artifact key from the manifest and put the source dump on the same
    filesystem as the run root if adoption should use a hard link. Use one run
@@ -22,6 +22,19 @@
    by default and requires a clean checkout that can fast-forward. Pass a
    remote branch, tag, or fetchable commit to deploy that ref. Both release
    builds use the Cargo directories configured on the data volume.
+
+### Host-local database credentials
+
+For direct runs, give the account that runs the galaxy binaries a mode-600
+`$HOME/.pgpass`. To use a different file, set `PGPASSFILE` to its absolute path
+in the process environment and give it the same permissions. Add an entry in
+`host:port:database:user:password` format. For a Unix socket, use the socket
+directory from `DATABASE_URL` or `localhost` as the host field. Use the socket
+directory when sharing the file with the runner's `psql` watchdog, so it also
+works with a custom socket directory. Match the URL's port, database, and login,
+and escape colons and backslashes with a backslash.
+The first matching line wins. A password in `DATABASE_URL` takes precedence
+over `PGPASSWORD`, which takes precedence over the password file.
 
 ## Start and monitor an import
 
@@ -176,10 +189,12 @@ not allocate capacity between the two roots, so leave room for both.
 For reboot persistence, customize `galaxy-maintain.plist.example` and install
 it as a system LaunchDaemon in `/Library/LaunchDaemons` with root ownership
 and mode 644. Set the service account, its home, the maintenance paths and the
-client tool search path. Give that account a mode-600 `~/.pgpass` matching the
-password-free URL. This stores a reusable password on the host so launchd can
-reconnect after reboot without workstation access. Restrict access to that
-account and its backups.
+client tool search path. Use the service account's `HOME` for the mode-600
+`.pgpass`, or set `PGPASSFILE` to an absolute path in the plist's
+`EnvironmentVariables`. Keep the service URL password-free and omit
+`PGPASSWORD` from the plist. The service account reads its password file after
+reboot without workstation access. Restrict access to that account and its
+backups.
 
 macOS privacy controls block launchd from opening files on external or
 removable volumes for a daemon. If the run root is on such a volume, the job

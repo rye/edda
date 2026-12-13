@@ -887,6 +887,7 @@ dependencies = [
  "edda-eddn",
  "edda-galaxy",
  "edda-galaxy-contract",
+ "edda-pg-session",
  "edda-sources",
  "edda-test-support",
  "flate2",
@@ -1100,8 +1101,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "edda-test-support",
+ "home",
  "sqlx",
  "tokio",
+ "url",
 ]
 
 [[package]]

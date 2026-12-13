@@ -128,7 +128,7 @@ impl Import {
 		let options = canonical_root
 			.as_ref()
 			.and(url)
-			.and_then(|url| url.parse().ok());
+			.and_then(|url| edda_pg_session::connect_options(Some(url)).ok());
 		let missing = config.missing.load(Ordering::Relaxed);
 		let mut tallies = Tallies::new(detail);
 		tallies.resumed_gap_ordinals = p.ordinal;

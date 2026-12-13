@@ -724,7 +724,7 @@ pub async fn run(args: Args, cancel: Cancel) -> Result<()> {
 	let publisher = Publisher::acquire(&args.output, &roots)?;
 	let mut db = tokio::time::timeout(
 		Duration::from_secs(3),
-		PgConnection::connect(&args.database_url),
+		PgConnection::connect_with(&edda_pg_session::connect_options(Some(&args.database_url))?),
 	)
 	.await
 	.context("ledger database connection deadline")??;

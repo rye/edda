@@ -38,7 +38,9 @@ enum Command {
 #[tokio::main]
 async fn main() -> Result<()> {
 	let cli = Cli::parse();
-	let mut db = PgConnection::connect(&cli.database_url).await?;
+	let mut db =
+		PgConnection::connect_with(&edda_pg_session::connect_options(Some(&cli.database_url))?)
+			.await?;
 	let database: String = sqlx::query_scalar("SELECT current_database()")
 		.fetch_one(&mut db)
 		.await?;

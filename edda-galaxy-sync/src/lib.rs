@@ -113,9 +113,9 @@ fn init(root: &Path) -> Result<()> {
 	Ok(())
 }
 async fn db(url: Option<&str>) -> Result<sqlx::PgConnection> {
-	sqlx::PgConnection::connect(url.context("--database-url or DATABASE_URL required")?)
-		.await
-		.map_err(Into::into)
+	let url = url.context("--database-url or DATABASE_URL required")?;
+	let options = edda_pg_session::connect_options(Some(url))?;
+	Ok(sqlx::PgConnection::connect_with(&options).await?)
 }
 async fn guarded_listen(url: Option<String>, config: edda_eddn::Config) -> Result<()> {
 	let mut signals = edda_eddn::ShutdownSignals::new()?;
@@ -526,8 +526,9 @@ async fn import_verified(
 	} else {
 		let preparation = spansh::Preparation::from_env()?;
 		let pool = spansh::prefetch_pool(
-			url.context("--database-url or DATABASE_URL required")?
-				.parse()?,
+			edda_pg_session::connect_options(Some(
+				url.context("--database-url or DATABASE_URL required")?,
+			))?,
 			preparation,
 		);
 		let (writer, parser) = write_timing::share(observer);

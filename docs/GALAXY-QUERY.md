@@ -1,5 +1,8 @@
 # Nearest commodity queries
 
+See the [galaxy batch read](GALAXY-SYNC.md#read-a-batch-of-projected-systems)
+for projected system and station facts by address.
+
 Tiered V1 is implemented behind an explicit cutover option and is not active on the
 user's server. It keeps one commodity query near resolved commander XYZ and one
 market store/LRU across normalized dump, EDDN and companion observations. This

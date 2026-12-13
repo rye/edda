@@ -704,7 +704,19 @@ fn spansh_patches(system: &Value) -> Result<Vec<Patch>> {
 	// An absent source time is explicitly oldest; never substitute download time.
 	let unknown = UNKNOWN_SPANSH_TIME.to_owned();
 	let time = spansh_system_date(system)?;
-	let mut data = fields(system, &[("name", "name")]);
+	let mut data = fields(system, &[("name", "name"), ("bodyCount", "bodyCount")]);
+	if let Some(bodies) = system["bodies"].as_array() {
+		let mut main_stars = bodies
+			.iter()
+			.filter(|body| body["mainStar"].as_bool() == Some(true));
+		if let (Some(star), None) = (main_stars.next(), main_stars.next())
+			&& let Some(class) = star["spectralClass"]
+				.as_str()
+				.filter(|class| !class.is_empty())
+		{
+			data["mainStarClass"] = json!(class);
+		}
+	}
 	if let Some(c) = system.get("coords").filter(|v| !v.is_null()) {
 		data["coords"] = coords(c)?;
 	}

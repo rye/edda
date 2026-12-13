@@ -1564,7 +1564,7 @@ fn expanded_parser_replays_raw_history_with_versioned_dispositions_and_no_double
 	assert_eq!(legacy.projection.unknown_events, 2);
 }
 
-fn query_test_app(temp: &Temp) -> App {
+pub(super) fn query_test_app(temp: &Temp) -> App {
 	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);
 	App {

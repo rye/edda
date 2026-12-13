@@ -18,6 +18,8 @@ use std::{
 	time::Duration,
 };
 
+mod batch;
+
 #[derive(Clone)]
 struct Galaxy {
 	app: App,
@@ -202,6 +204,13 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 		app.credentials.reader,
 		4096,
 	)
+	.merge(crate::http_boundary::protect_with_body_limit(
+		Router::new()
+			.route("/v1/galaxy/systems:batch", post(batch::batch))
+			.layer(DefaultBodyLimit::max(batch::REQUEST_BYTES)),
+		app.credentials.reader,
+		batch::REQUEST_BYTES,
+	))
 	.with_state(Galaxy { app, pool })
 }
 
@@ -238,15 +247,20 @@ async fn directory_transaction(
 ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, Error> {
 	let pool = state.pool.as_ref().ok_or_else(directory_unavailable)?;
 	let mut tx = pool.begin().await.map_err(|_| directory_unavailable())?;
+	configure_directory_transaction(&mut tx).await?;
+	Ok(tx)
+}
+
+async fn configure_directory_transaction(db: &mut sqlx::PgConnection) -> Result<(), Error> {
 	// A generic LIKE plan cannot derive an index range from the bound prefix.
 	sqlx::query(
 		"SELECT set_config('statement_timeout','750ms',true),
 			set_config('plan_cache_mode','force_custom_plan',true)",
 	)
-	.execute(&mut *tx)
+	.execute(db)
 	.await
 	.map_err(|_| directory_unavailable())?;
-	Ok(tx)
+	Ok(())
 }
 
 fn directory_unavailable() -> Error {

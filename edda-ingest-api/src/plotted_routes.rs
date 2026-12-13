@@ -403,4 +403,149 @@ mod tests {
 		assert_eq!(current["status"], "unobserved");
 		assert!(current["route"]["waypoint_count"].is_null());
 	}
+
+	fn file(root: &Path, timestamp: &str, targets: &[&str], captured_at_unix: u64) {
+		let route: Vec<_> = targets
+			.iter()
+			.map(|target| json!({"StarSystem":target,"SystemAddress":u64::MAX,"StarPos":[0,0,0],"StarClass":"K"}))
+			.collect();
+		let content = json!({"timestamp":timestamp,"Route":route}).to_string();
+		let snapshot = CompanionSnapshot {
+			schema_version: 1,
+			collector_id: "synthetic".to_owned(),
+			name: "NavRoute.json".to_owned(),
+			captured_at_unix,
+			sha256: format!("{:x}", Sha256::digest(content.as_bytes())),
+			content,
+		};
+		capture(
+			root,
+			"synthetic",
+			&json!({"snapshot":snapshot,"received_at_unix":captured_at_unix}),
+		)
+		.unwrap();
+	}
+
+	fn routes(report: &Value) -> Vec<(Value, Value, Value)> {
+		report["routes"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|route| {
+				(
+					route["status"].clone(),
+					route["plotted_at"].clone(),
+					route["end_reason"].clone(),
+				)
+			})
+			.collect()
+	}
+
+	#[test]
+	fn late_files_match_only_within_the_window() {
+		let mut journal = RouteJournal::default();
+		journal.apply(
+			&json!({"event":"NavRoute","timestamp":"2026-01-01T00:00:00Z"}),
+			1,
+		);
+		let within = tempfile::tempdir().unwrap();
+		file(within.path(), "2026-01-01T00:00:05Z", &["A"], 10);
+		let report = view(
+			&journal,
+			&load(within.path(), "synthetic").unwrap(),
+			None,
+			1,
+			1,
+			false,
+		);
+		assert_eq!(
+			routes(&report),
+			[(
+				json!("observed"),
+				json!("2026-01-01T00:00:00Z"),
+				Value::Null
+			)]
+		);
+		assert_eq!(report["routes"][0]["plot_sequence"], "1");
+
+		let outside = tempfile::tempdir().unwrap();
+		file(outside.path(), "2026-01-01T00:00:06Z", &["A"], 10);
+		let report = view(
+			&journal,
+			&load(outside.path(), "synthetic").unwrap(),
+			None,
+			1,
+			1,
+			false,
+		);
+		assert_eq!(
+			routes(&report),
+			[
+				(
+					json!("observed"),
+					json!("2026-01-01T00:00:06Z"),
+					Value::Null
+				),
+				(
+					json!("unobserved"),
+					json!("2026-01-01T00:00:00Z"),
+					json!("replotted")
+				),
+			]
+		);
+	}
+
+	#[test]
+	fn backfilled_signals_order_by_source_time() {
+		let root = tempfile::tempdir().unwrap();
+		file(root.path(), "2026-01-01T00:00:00Z", &["A"], 10);
+		file(root.path(), "2026-01-01T00:01:00Z", &["B"], 70);
+		let history = load(root.path(), "synthetic").unwrap();
+		let events = [
+			json!({"event":"NavRoute","timestamp":"2026-01-01T00:00:00Z"}),
+			json!({"event":"NavRoute","timestamp":"2026-01-01T00:01:00Z"}),
+			json!({"event":"NavRouteClear","timestamp":"2026-01-01T00:02:00Z"}),
+		];
+		let mut forward = RouteJournal::default();
+		let mut backfilled = RouteJournal::default();
+		for (sequence, event) in (1..).zip(&events) {
+			forward.apply(event, sequence);
+		}
+		for (sequence, event) in (1..).zip(events.iter().rev()) {
+			backfilled.apply(event, sequence);
+		}
+		let expected = [
+			(
+				json!("observed"),
+				json!("2026-01-01T00:01:00Z"),
+				json!("cleared"),
+			),
+			(
+				json!("observed"),
+				json!("2026-01-01T00:00:00Z"),
+				json!("replotted"),
+			),
+		];
+		for journal in [&forward, &backfilled] {
+			let report = view(journal, &history, None, 3, 3, false);
+			assert_eq!(routes(&report), expected);
+			let current = view(journal, &history, Some(&Page::default()), 3, 3, false);
+			assert_eq!(current["status"], "cleared");
+		}
+	}
+
+	#[test]
+	fn an_empty_file_alone_is_cleared_not_never_captured() {
+		let root = tempfile::tempdir().unwrap();
+		file(root.path(), "2026-01-01T00:00:00Z", &[], 10);
+		let history = load(root.path(), "synthetic").unwrap();
+		let page = Page::default();
+		let report = view(&RouteJournal::default(), &history, Some(&page), 0, 0, false);
+		assert_eq!(report["status"], "cleared");
+		assert_eq!(
+			report["clear"],
+			json!({"timestamp":"2026-01-01T00:00:00Z","source":"file"})
+		);
+		assert!(report["route"].is_null());
+	}
 }

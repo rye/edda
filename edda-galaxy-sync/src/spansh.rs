@@ -26,12 +26,15 @@ use std::{
 };
 use tokio::{
 	runtime::Handle,
-	sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
+	sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
 	task::JoinHandle,
 	time::timeout,
 };
 
 const GROUP_CHUNKS: usize = 4;
+// Bound how long a writer wait can outlive SIGINT or SIGTERM.
+const STOP_POLL: Duration = Duration::from_millis(100);
+const MAX_PREPARE_MS: u32 = 300_000;
 
 #[derive(Clone, Copy)]
 pub struct Preparation {
@@ -54,6 +57,9 @@ impl Default for Preparation {
 
 impl Preparation {
 	pub fn from_env() -> Result<Self> {
+		fn millis(duration: Duration) -> u32 {
+			u32::try_from(duration.as_millis()).expect("default preparation limit fits in u32")
+		}
 		fn setting(key: &str, default: u32, max: u32) -> Result<u32> {
 			match std::env::var(key) {
 				Ok(value) => {
@@ -74,13 +80,13 @@ impl Preparation {
 			queue: setting("EDDA_SPANSH_PREPARE_QUEUE", defaults.queue, 32)?,
 			statement_timeout: Duration::from_millis(u64::from(setting(
 				"EDDA_SPANSH_PREPARE_STATEMENT_TIMEOUT_MS",
-				30_000,
-				30_000,
+				millis(defaults.statement_timeout),
+				MAX_PREPARE_MS,
 			)?)),
 			deadline: Duration::from_millis(u64::from(setting(
 				"EDDA_SPANSH_PREPARE_DEADLINE_MS",
-				30_000,
-				30_000,
+				millis(defaults.deadline),
+				MAX_PREPARE_MS,
 			)?)),
 		})
 	}
@@ -133,6 +139,8 @@ struct OrderedPreparation {
 	queue: mpsc::Receiver<PreparingBatch>,
 	head: Option<PreparingBatch>,
 	warned: bool,
+	// Dropping the writer's end cancels readers whose results nobody can use.
+	_readers: watch::Sender<()>,
 }
 
 struct PreparationWait(Instant);
@@ -208,17 +216,34 @@ impl PrepareCooldown {
 	}
 }
 
+#[derive(Clone)]
+struct Readers {
+	pool: PgPool,
+	deadline: Duration,
+	artifact: Arc<str>,
+	cooldown: Arc<Mutex<PrepareCooldown>>,
+	observer: Arc<Mutex<Observer>>,
+	writer: watch::Receiver<()>,
+}
+
 async fn prepare_queue(
 	mut parsed: mpsc::Receiver<Batch>,
 	ordered: mpsc::Sender<PreparingBatch>,
 	pool: PgPool,
 	artifact: &str,
 	settings: Preparation,
-	observer: Observer,
+	(observer, writer): (Observer, watch::Receiver<()>),
 ) {
-	let observer = Arc::new(Mutex::new(observer));
 	let workers = Arc::new(Semaphore::new(settings.workers as usize));
 	let cooldown = Arc::new(Mutex::new(PrepareCooldown::default()));
+	let readers = Readers {
+		pool,
+		deadline: settings.deadline,
+		artifact: artifact.into(),
+		cooldown: Arc::clone(&cooldown),
+		observer: Arc::new(Mutex::new(observer)),
+		writer,
+	};
 	while let Ok(slot) = ordered.reserve().await {
 		let batch = tokio::select! {
 			() = ordered.closed() => break,
@@ -229,10 +254,10 @@ async fn prepare_queue(
 			slot.send(PreparingBatch { batch, job: None });
 			continue;
 		}
-		let permit = Arc::clone(&workers)
-			.acquire_owned()
-			.await
-			.expect("open preparation pool");
+		let permit = tokio::select! {
+			() = ordered.closed() => break,
+			permit = Arc::clone(&workers).acquire_owned() => permit.expect("open preparation pool"),
+		};
 		if ordered.is_closed() {
 			break;
 		}
@@ -245,8 +270,6 @@ async fn prepare_queue(
 			slot.send(PreparingBatch { batch, job: None });
 			continue;
 		}
-		let cooldown = Arc::clone(&cooldown);
-		let pool = pool.clone();
 		// Share payload reads among batches already available without waiting
 		// for the parser or borrowing capacity from the ordered queue.
 		let mut group = vec![(slot, batch)];
@@ -272,41 +295,32 @@ async fn prepare_queue(
 			};
 			slot.send(PreparingBatch { batch, job });
 		}
-		spawn_preparation(
-			requests,
-			pool.clone(),
-			settings.deadline,
-			artifact.to_owned(),
-			permit,
-			Arc::clone(&cooldown),
-			Arc::clone(&observer),
-		);
+		spawn_preparation(requests, readers.clone(), permit);
 	}
 	drop(ordered);
 	drop(parsed);
-	// On stop or error, let the bounded number of outstanding workers finish
-	// before returning to the caller. They can only read the database.
+	// Let outstanding readers finish or observe the writer's exit before
+	// returning to the caller. They can only read the database.
 	let _drained = workers.acquire_many(settings.workers).await;
 }
 
 fn spawn_preparation(
 	requests: Vec<PrepareRequest>,
-	pool: PgPool,
-	deadline: Duration,
-	artifact: String,
+	readers: Readers,
 	permit: OwnedSemaphorePermit,
-	cooldown: Arc<Mutex<PrepareCooldown>>,
-	observer: Arc<Mutex<Observer>>,
 ) {
 	let handle = Handle::current();
 	tokio::task::spawn_blocking(move || {
 		let _permit = permit;
 		let start = Instant::now();
+		let deadline = readers.deadline;
+		let cooldown = Arc::clone(&readers.cooldown);
+		let observer = Arc::clone(&readers.observer);
 		let (systems, replies): (Vec<_>, Vec<_>) = requests.into_iter().unzip();
 		let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
 			observe_blocking(
 				Box::new(move |sample| observer.lock().unwrap()(sample)),
-				|| handle.block_on(read_preparation_group(&pool, deadline, systems, &artifact)),
+				|| handle.block_on(read_preparation_group(readers, systems)),
 			)
 		}))
 		.unwrap_or_else(|_| Err(anyhow::anyhow!("Spansh preparation worker panicked")));
@@ -336,24 +350,40 @@ fn spawn_preparation(
 }
 
 async fn read_preparation_group(
-	pool: &PgPool,
-	deadline: Duration,
+	mut readers: Readers,
 	systems: Vec<Arc<[Value]>>,
-	artifact: &str,
 ) -> Result<Vec<PreparedSpanshChunk>> {
 	let mut connection = None;
-	let result = timeout(deadline, async {
-		let db = connection.insert(pool.acquire().await?);
-		edda_galaxy::prepare_spansh_group(db, systems, artifact).await
-	})
-	.await;
+	let result = {
+		let read = timeout(readers.deadline, async {
+			let db = connection.insert(readers.pool.acquire().await?);
+			edda_galaxy::prepare_spansh_group(db, systems, &readers.artifact).await
+		});
+		tokio::select! {
+			result = read => result.context("Spansh preparation reader deadline"),
+			// The writer stopped; its sender is never used otherwise.
+			_ = readers.writer.changed() => Err(anyhow::anyhow!("Spansh writer stopped")),
+		}
+	};
 	match result {
 		Ok(result) => result,
 		Err(error) => {
+			// The abandoned statement may still be running on this connection.
 			if let Some(mut db) = connection {
 				db.close_on_drop();
 			}
-			Err(error).context("Spansh preparation reader deadline")
+			Err(error)
+		}
+	}
+}
+
+/// Await `work` until it finishes or the import is interrupted.
+async fn unless_stopped<T>(stop: &AtomicBool, work: impl Future<Output = T>) -> Result<T> {
+	tokio::pin!(work);
+	loop {
+		check_import_interrupt(stop)?;
+		if let Ok(value) = timeout(STOP_POLL, &mut work).await {
+			return Ok(value);
 		}
 	}
 }
@@ -410,6 +440,7 @@ impl Import<'_> {
 			let (db, pool) = connections;
 			let initial = progress.clone();
 			let (observer, worker_observer) = crate::write_timing::share(observer);
+			let (readers, writer) = watch::channel(());
 			let parser =
 				scope.spawn(move || observe_blocking(observer, || self.parse(initial, &send)));
 			let mut checkpoint = Checkpoint::new(progress, self.timing.checkpoint);
@@ -421,13 +452,14 @@ impl Import<'_> {
 						pool,
 						self.artifact,
 						self.preparation,
-						worker_observer
+						(worker_observer, writer),
 					),
 					async {
 						let mut recv = OrderedPreparation {
 							queue,
 							head: None,
 							warned: false,
+							_readers: readers,
 						};
 						self.write(&mut recv, db, budget, reporting, &mut checkpoint)
 							.await
@@ -521,12 +553,12 @@ impl Import<'_> {
 			let first = if let Some(batch) = pending.take() {
 				Some(batch)
 			} else if let Some(remaining) = checkpoint.cadence.remaining() {
-				match timeout(remaining, recv.recv()).await {
-					Ok(batch) => batch,
+				match timeout(remaining, unless_stopped(self.stop, recv.recv())).await {
+					Ok(batch) => batch?,
 					Err(_) => continue,
 				}
 			} else {
-				recv.recv().await
+				unless_stopped(self.stop, recv.recv()).await?
 			};
 			let Some(first) = first else { return Ok(()) };
 			check_import_interrupt(self.stop)?;
@@ -604,7 +636,7 @@ impl Import<'_> {
 	) -> Result<(Vec<ReadyBatch>, RejectionCounts, Result<()>)> {
 		if first.prepared.is_none() {
 			let started = Instant::now();
-			let result = timeout(self.preparation.deadline, async {
+			let read = timeout(self.preparation.deadline, async {
 				let mut read = db.begin().await?;
 				self.preparation.statement_timeout(&mut read, true).await?;
 				let prepared = edda_galaxy::prepare_spansh_chunk(
@@ -615,10 +647,13 @@ impl Import<'_> {
 				.await?;
 				read.commit().await?;
 				Ok::<_, anyhow::Error>(prepared)
-			})
-			.await
-			.context("Spansh fallback reader deadline")
-			.and_then(std::convert::identity);
+			});
+			// Stop without waiting for the read. The import then ends, and
+			// the statement timeout bounds the abandoned read on the server.
+			let result = unless_stopped(self.stop, read)
+				.await?
+				.context("Spansh fallback reader deadline")
+				.and_then(std::convert::identity);
 			record_elapsed(
 				Phase::PrepareFallback,
 				started.elapsed(),

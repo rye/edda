@@ -1355,8 +1355,8 @@ Set these environment variables for retained-store Spansh runs through
 | --- | ---: | ---: |
 | `EDDA_SPANSH_PREPARE_WORKERS` | 4 | 1–16 |
 | `EDDA_SPANSH_PREPARE_QUEUE` | 4 | 1–32 |
-| `EDDA_SPANSH_PREPARE_STATEMENT_TIMEOUT_MS` | 30000 | 1–30000 |
-| `EDDA_SPANSH_PREPARE_DEADLINE_MS` | 30000 | 1–30000 |
+| `EDDA_SPANSH_PREPARE_STATEMENT_TIMEOUT_MS` | 30000 | 1–300000 |
+| `EDDA_SPANSH_PREPARE_DEADLINE_MS` | 30000 | 1–300000 |
 
 Queue depth applies independently to the parsed and ordered queues. Increasing
 either concurrency setting can increase memory and database I/O. The deadline
@@ -1365,7 +1365,14 @@ in order. If its prefetch fails, the writer retries preparation once before
 opening the write group, with the configured statement timeout and deadline.
 If that retry fails, the import exits with its committed checkpoint. A
 membership change detected during validation can still require reconciliation
-under the advisory lock.
+under the advisory lock. SIGINT and SIGTERM interrupt the writer's wait and its
+retry within about 100 ms, and cancel outstanding readers, so neither limit
+extends the 30-second shutdown deadline.
+
+Memory grows with both settings. Each queued batch holds at most 64 systems
+and 1 MiB of serialized input, and each reader decodes one stored chunk at a
+time. With the defaults, expect a few hundred MiB for preparation; at the
+maximum settings, plan for several GiB.
 
 The timing feed reports membership lookup, payload fetch and decode, and
 reconciliation as `prepare_lookup`, `prepare_payload`, and

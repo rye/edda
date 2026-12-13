@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use sqlx::postgres::PgConnectOptions;
 use std::{
 	fs,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	sync::{
 		Arc,
 		atomic::{AtomicUsize, Ordering},
@@ -35,6 +35,15 @@ impl Fixture {
 		&self,
 		observer: impl FnMut(Phase, u64, bool, &AtomicBool) + Send + 'static,
 	) -> Result<()> {
+		self.run_with_stop(Arc::new(AtomicBool::new(false)), observer)
+			.await
+	}
+
+	async fn run_with_stop(
+		&self,
+		stop: Arc<AtomicBool>,
+		observer: impl FnMut(Phase, u64, bool, &AtomicBool) + Send + 'static,
+	) -> Result<()> {
 		let progress = if self.checkpoint().exists() {
 			load(&self.checkpoint())?
 		} else {
@@ -43,13 +52,8 @@ impl Fixture {
 				..Progress::default()
 			}
 		};
-		let mut db = PgConnection::connect_with(
-			&self
-				.options
-				.clone()
-				.application_name("spansh-fixture-writer"),
-		)
-		.await?;
+		let mut db =
+			PgConnection::connect_with(&self.options.clone().application_name(WRITER)).await?;
 		let pool = prefetch_pool(self.options.clone(), self.preparation);
 		let mut budget = budget::Monitor::load(&self.root)?;
 		budget.sample_interval = self.sample_interval;
@@ -70,7 +74,6 @@ impl Fixture {
 		let mut observer = observer;
 		let preparation = self.preparation;
 		tokio::task::spawn_blocking(move || {
-			let stop = Arc::new(AtomicBool::new(false));
 			let signal = Arc::clone(&stop);
 			observe_blocking(
 				Box::new(move |sample| {
@@ -556,6 +559,7 @@ async fn checkpoint_waits_for_the_first_preparation_and_commit() -> Result<()> {
 		queue,
 		head: None,
 		warned: false,
+		_readers: watch::channel(()).0,
 	};
 	let mut checkpoint = Checkpoint::new(Progress::default(), FAULT_WINDOW);
 	let dir = tempfile::tempdir()?;
@@ -611,15 +615,24 @@ async fn busy_preparation_pool_preserves_unprepared_batches() -> Result<()> {
 	.await?;
 
 	let (ordered, queue) = mpsc::channel(1);
+	let (readers, writer) = watch::channel(());
 	let mut recv = OrderedPreparation {
 		queue,
 		head: None,
 		warned: false,
+		_readers: readers,
 	};
 	let counts = Arc::new(std::sync::Mutex::new((0, 0)));
 	let observed = Arc::clone(&counts);
 	let ((), batch) = tokio::join!(
-		prepare_queue(parsed, ordered, pool, "fixture", settings, Box::new(|_| {})),
+		prepare_queue(
+			parsed,
+			ordered,
+			pool,
+			"fixture",
+			settings,
+			(Box::new(|_| {}), writer)
+		),
 		edda_galaxy::write_timing::observe(
 			Box::new(move |sample| {
 				if let Some((phase, _, _, error)) = sample {
@@ -661,6 +674,60 @@ async fn busy_preparation_pool_preserves_unprepared_batches() -> Result<()> {
 	pg.stop().await
 }
 
+// A rolling dump spans two batches: 64 systems and then one.
+const DEADLINE_SYSTEMS: usize = 65;
+const WRITER: &str = "spansh-fixture-writer";
+
+fn deadline_fixture(
+	root: &Path,
+	database: &edda_test_support::IsolatedDatabase,
+) -> Result<Fixture> {
+	let systems: Vec<_> = (7..7 + DEADLINE_SYSTEMS).map(system).collect();
+	fs::write(root.join("source.json"), serde_json::to_vec(&systems)?)?;
+	configure_budget(root, 0)?;
+	// Admission must only inspect the filesystem while the table is locked.
+	let budget_path = root.join(crate::storage_limit::CONFIG_FILE);
+	let mut config: Value = load(&budget_path)?;
+	config["ceiling_bytes"] = Value::Null;
+	config["disk_floor"] = json!({"database_volume": root, "reserve_bytes": 1});
+	crate::storage::atomic(&budget_path, &config)?;
+	Ok(Fixture {
+		root: root.to_path_buf(),
+		// The cluster's short lock timeout would mask the reader deadline.
+		options: database.options().options([("lock_timeout", "0")]),
+		sample_interval: FAULT_WINDOW,
+		preparation: Preparation::default(),
+		scope: Scope::Box {
+			center_ly: [0.; 3],
+			half_extent_ly: 500.,
+		},
+	})
+}
+
+// Wait until a baseline membership lookup from the writer, or from a
+// preparation reader, is blocked on the table lock.
+async fn wait_for_blocked_lookup(probe: &mut PgConnection, writer: bool) -> Result<()> {
+	timeout(Duration::from_secs(12), async {
+		loop {
+			let waiting: bool = sqlx::query_scalar(
+				"SELECT EXISTS (SELECT FROM pg_stat_activity
+				 WHERE datname=current_database() AND wait_event_type='Lock'
+				 AND query LIKE 'SELECT address, chunk, ordinal FROM edda_galaxy.baseline_system%'
+				 AND (application_name=$1)=$2)",
+			)
+			.bind(WRITER)
+			.bind(writer)
+			.fetch_one(&mut *probe)
+			.await?;
+			if waiting {
+				return Ok(());
+			}
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	})
+	.await?
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL Spansh preparation deadline proof"]
 async fn slow_preparation_and_unlocked_fallback() -> Result<()> {
@@ -674,28 +741,7 @@ async fn slow_preparation_and_unlocked_fallback() -> Result<()> {
 
 	for expires in [false, true] {
 		let scratch = tempfile::tempdir()?;
-		fs::write(
-			scratch.path().join("source.json"),
-			serde_json::to_vec(&[system(7)])?,
-		)?;
-		configure_budget(scratch.path(), 0)?;
-		// Admission must only inspect the filesystem while the table is locked.
-		let budget_path = scratch.path().join(crate::storage_limit::CONFIG_FILE);
-		let mut config: Value = load(&budget_path)?;
-		config["ceiling_bytes"] = Value::Null;
-		config["disk_floor"] = json!({"database_volume": scratch.path(), "reserve_bytes": 1});
-		crate::storage::atomic(&budget_path, &config)?;
-		let mut fixture = Fixture {
-			root: scratch.path().to_path_buf(),
-			// The cluster's short lock timeout would mask the reader deadline.
-			options: database.options().options([("lock_timeout", "0")]),
-			sample_interval: FAULT_WINDOW,
-			preparation: Preparation::default(),
-			scope: Scope::Box {
-				center_ly: [0.; 3],
-				half_extent_ly: 500.,
-			},
-		};
+		let mut fixture = deadline_fixture(scratch.path(), &database)?;
 		if expires {
 			fixture.preparation.deadline = Duration::from_secs(3);
 		}
@@ -715,31 +761,19 @@ async fn slow_preparation_and_unlocked_fallback() -> Result<()> {
 			_ => {}
 		});
 		let release = async {
-			timeout(Duration::from_secs(12), async {
-				loop {
-					let waiting: bool = sqlx::query_scalar(
-						"SELECT EXISTS (SELECT FROM pg_stat_activity
-						 WHERE datname=current_database() AND wait_event_type='Lock'
-						 AND query LIKE 'SELECT address, chunk, ordinal FROM edda_galaxy.baseline_system%'
-						 AND (NOT $1 OR application_name='spansh-fixture-writer'))",
-					)
-					.bind(expires)
-					.fetch_one(&mut probe)
-					.await?;
-					if waiting && (!expires || failures.load(Ordering::Relaxed) == 1) {
-						break;
-					}
-					tokio::time::sleep(Duration::from_millis(20)).await;
-				}
-				Ok::<_, anyhow::Error>(())
-			})
-			.await??;
 			if expires {
+				// Every reader has expired once the writer retries the first batch.
+				wait_for_blocked_lookup(&mut probe, true).await?;
+				assert_eq!(failures.load(Ordering::Relaxed), 1);
 				let free: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(3671360037)")
 					.fetch_one(&mut probe)
 					.await?;
 				assert!(free, "fallback lookup held the baseline write lock");
+				// Let a reader that started after the first one expire too.
+				tokio::time::sleep(Duration::from_secs(1)).await;
 			} else {
+				wait_for_blocked_lookup(&mut probe, false).await?;
+				// Exceed the previous five-second statement and reader limits.
 				tokio::time::sleep(Duration::from_millis(5200)).await;
 			}
 			lock.commit().await?;
@@ -748,8 +782,64 @@ async fn slow_preparation_and_unlocked_fallback() -> Result<()> {
 		let (imported, released) = tokio::join!(import, release);
 		released?;
 		imported?;
-		assert_eq!(fallbacks.load(Ordering::Relaxed), usize::from(expires));
-		assert!(load::<Progress>(&fixture.checkpoint())?.complete);
+		let batches = if expires { 2 } else { 0 };
+		// Each expired batch fails once and is retried once on the writer.
+		assert_eq!(failures.load(Ordering::Relaxed), batches);
+		assert_eq!(fallbacks.load(Ordering::Relaxed), batches);
+		let progress: Progress = load(&fixture.checkpoint())?;
+		assert!(progress.complete);
+		assert_eq!(progress.selected, DEADLINE_SYSTEMS as u64);
+	}
+	pg.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL Spansh preparation stop proof"]
+async fn stop_interrupts_slow_preparation() -> Result<()> {
+	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut blocker = database.connect().await?;
+	let mut probe = database.connect().await?;
+	edda_galaxy::migrate(&mut blocker).await?;
+
+	for retrying in [false, true] {
+		let scratch = tempfile::tempdir()?;
+		let mut fixture = deadline_fixture(scratch.path(), &database)?;
+		if retrying {
+			fixture.preparation.deadline = Duration::from_secs(3);
+		}
+		let mut lock = blocker.begin().await?;
+		sqlx::query("LOCK TABLE edda_galaxy.baseline_system IN ACCESS EXCLUSIVE MODE")
+			.execute(&mut *lock)
+			.await?;
+		let stop = Arc::new(AtomicBool::new(false));
+		let import = async {
+			let result = fixture
+				.run_with_stop(Arc::clone(&stop), |_, _, _, _| {})
+				.await;
+			(result, Instant::now())
+		};
+		let signal = async {
+			// Stop while a reader, or the writer's retry, waits on the lock.
+			wait_for_blocked_lookup(&mut probe, retrying).await?;
+			stop.store(true, std::sync::atomic::Ordering::Relaxed);
+			Ok::<_, anyhow::Error>(Instant::now())
+		};
+		let ((result, returned), signaled) = tokio::join!(import, signal);
+		let waited = returned.duration_since(signaled?);
+		let error = result.expect_err("stopped import completed");
+		assert!(is_clean_import_stop(&error), "{error:#}");
+		// Neither the 30-second reader deadline nor the retry delays shutdown.
+		assert!(waited < Duration::from_secs(2), "stop took {waited:?}");
+		lock.commit().await?;
+		// No batch committed, so no checkpoint was written.
+		assert!(!fixture.checkpoint().exists());
+
+		// The interrupted import resumes from its checkpoint.
+		fixture.run(|_, _, _, _| {}).await?;
+		let progress: Progress = load(&fixture.checkpoint())?;
+		assert!(progress.complete);
+		assert_eq!(progress.selected, DEADLINE_SYSTEMS as u64);
 	}
 	pg.stop().await
 }

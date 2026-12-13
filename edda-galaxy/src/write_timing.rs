@@ -24,7 +24,6 @@ pub enum Phase {
 	PrepareLookup,
 	PreparePayload,
 	PrepareReconcile,
-
 	PrepareHit,
 	PrepareFallback,
 	EntityUpsert,
@@ -76,7 +75,6 @@ impl Phase {
 			Self::PrepareLookup => "prepare_lookup",
 			Self::PreparePayload => "prepare_payload",
 			Self::PrepareReconcile => "prepare_reconcile",
-
 			Self::PrepareHit => "prepare_hit",
 			Self::PrepareFallback => "prepare_fallback",
 			Self::EntityUpsert => "entity_upsert",

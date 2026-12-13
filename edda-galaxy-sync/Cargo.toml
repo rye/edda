@@ -33,6 +33,7 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-r
 edda-galaxy = { path = "../edda-galaxy" }
 edda-galaxy-contract = { path = "../edda-galaxy-contract" }
 edda-sources = { path = "../edda-sources" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

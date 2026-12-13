@@ -211,12 +211,18 @@ SELECT on `edda_galaxy.maintenance_status` to display the status in Backfill.
 
 To host the same loop in the API, set `[edda-ingest-api.maintenance]` with
 `root` pointing to the initialized, scoped root and give the API process the
-writer `DATABASE_URL`. Paths are relative to the config file. Set
+writer `DATABASE_URL`. The API refuses to start if the table is invalid or
+`DATABASE_URL` is unset. Paths are relative to the config file. Set
 `bootstrap_month = true` to opt into a fresh month bootstrap. The API does not
 apply schema migrations or configure scope. Stop the old runner before
 transferring responsibility. The lease records ownership across hosts, while
 files and checkpoints remain in the configured root. Prepare a valid root and
-its storage guards on any standby host before enabling it.
+its storage guards on any standby host before enabling it. A failed cycle is
+recorded in the status row and retried at the next interval. If maintenance
+stops on an error or panic, the API records it in the status row while it still
+holds the lease, keeps serving and restarts maintenance after 30 seconds. A
+transient lease renewal failure is retried on a new connection; maintenance
+stops only once the lease is lost or would have expired.
 
 Maintenance polls immediately, then every six hours by default. Once a tier
 has imported a generation, subsequent probes send its ETag and the saved

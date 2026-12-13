@@ -5,19 +5,25 @@ mod lease;
 
 pub(crate) use lease::Fence;
 
-use crate::{MonthMode, ResourceGuard, atomic, db, lock, reporting, scope, spansh_chain, spool};
+use crate::{
+	MonthMode, ResourceGuard, atomic, db, is_clean_import_stop, lock, reporting, scope,
+	spansh_chain, spool,
+};
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
 use cycle::{MaintenancePolicy, maintain_snapshot, maintenance_error, prepare_snapshot};
+use futures_util::FutureExt;
 use serde::Deserialize;
 use serde_json::Value;
 use sqlx::{Connection, PgConnection};
 use std::{
+	panic::AssertUnwindSafe,
 	path::{Path, PathBuf},
 	time::Duration,
 };
 
 const RETRY: Duration = Duration::from_secs(5);
+const RENEW: Duration = Duration::from_secs(lease::TTL.unsigned_abs() / 3);
 
 /// Opt-in maintenance settings. The root holds local artifacts and checkpoints.
 #[derive(Clone, Deserialize)]
@@ -62,6 +68,30 @@ impl Settings {
 		if !self.root.as_os_str().is_empty() {
 			self.root = directory.join(&self.root);
 		}
+	}
+
+	/// Check settings that do not depend on the root or database.
+	///
+	/// # Errors
+	/// Returns an error if the interval, retention, root or tier policy is invalid.
+	pub fn validate(&self) -> Result<()> {
+		ensure!(
+			(3600..=604_800).contains(&self.interval_seconds),
+			"interval must be 3600..604800 seconds"
+		);
+		ensure!(
+			self.retain_completed_per_tier > 0,
+			"retain at least one completed artifact per tier"
+		);
+		ensure!(
+			!self.root.as_os_str().is_empty(),
+			"configure the maintenance root"
+		);
+		ensure!(
+			!self.bootstrap_month || !self.allow_full,
+			"month bootstrap and full snapshot download are mutually exclusive"
+		);
+		Ok(())
 	}
 }
 
@@ -152,23 +182,12 @@ pub async fn run(
 		invocation,
 	} = config;
 	let url = database_url.as_deref();
+	config.validate()?;
 	ensure!(
-		(3600..=604_800).contains(&config.interval_seconds),
-		"interval must be 3600..604800 seconds"
-	);
-	ensure!(
-		config.retain_completed_per_tier > 0,
-		"retain at least one completed artifact per tier"
-	);
-	ensure!(
-		!config.root.as_os_str().is_empty() && spool::exists(&config.root),
+		spool::exists(&config.root),
 		"initialize the maintenance root first"
 	);
-	ensure!(
-		!config.bootstrap_month || !config.allow_full,
-		"month bootstrap and full snapshot download are mutually exclusive"
-	);
-	let host = host()?;
+	let host = tokio::task::spawn_blocking(host).await??;
 	tokio::pin!(shutdown);
 	let mut connection = tokio::select! {
 		signal = &mut shutdown => return Ok(signal?),
@@ -194,13 +213,14 @@ pub async fn run(
 
 	guard.fence = Some(fence.clone());
 	guard.reporting.fence = Some(fence.clone());
-	let result = async {
+	// A panic would otherwise skip the status update and leave the lease to expire.
+	let result = AssertUnwindSafe(async {
 		let _guard = lock(&config.root, "maintain.lock")?;
 		let mut status_db = tokio::time::timeout(RETRY, db(url)).await??;
 		let shutdown = async {
 			tokio::select! {
 				signal = &mut shutdown => signal,
-				error = heartbeat(&fence, &mut connection) => Err(std::io::Error::other(error)),
+				error = heartbeat(&fence, url, connection) => Err(std::io::Error::other(error)),
 			}
 		};
 		Box::pin(run_owned(
@@ -212,9 +232,28 @@ pub async fn run(
 			shutdown,
 		))
 		.await
-	}
+	})
+	.catch_unwind()
+	.await
+	.unwrap_or_else(|panic| {
+		let message = panic
+			.downcast_ref::<&str>()
+			.copied()
+			.or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+			.unwrap_or("non-string payload");
+		Err(anyhow::anyhow!("Spansh maintenance panicked: {message}"))
+	});
+	let release = tokio::time::timeout(RETRY, async {
+		let mut connection = db(url).await?;
+		if let Err(error) = &result
+			&& !is_clean_import_stop(error)
+			&& let Err(status) = record_failure(&mut connection, &fence, error).await
+		{
+			eprintln!("Spansh maintenance could not record its failure: {status:#}");
+		}
+		fence.release(&mut connection).await
+	})
 	.await;
-	let release = tokio::time::timeout(RETRY, fence.release(&mut connection)).await;
 	result?;
 	release??;
 	Ok(())
@@ -231,15 +270,57 @@ fn host() -> Result<String> {
 	Ok(host)
 }
 
-async fn heartbeat(fence: &Fence, db: &mut PgConnection) -> anyhow::Error {
+/// Renew until the lease is lost. A transient failure retries on a new
+/// connection while the lease may still be valid; writers stay fenced by
+/// database time either way.
+async fn heartbeat(fence: &Fence, url: Option<&str>, connection: PgConnection) -> anyhow::Error {
+	let ttl = Duration::from_secs(lease::TTL.unsigned_abs());
+	let mut connection = Some(connection);
+	let mut renewed = tokio::time::Instant::now();
+	let mut delay = RENEW;
 	loop {
-		tokio::time::sleep(Duration::from_secs(lease::TTL.unsigned_abs() / 3)).await;
-		match tokio::time::timeout(RETRY, fence.renew(db)).await {
-			Ok(Ok(())) => {}
-			Ok(Err(error)) => return error,
-			Err(error) => return error.into(),
+		tokio::time::sleep(delay).await;
+		let attempt = tokio::time::timeout(RETRY, async {
+			let lease_db = match &mut connection {
+				Some(lease_db) => lease_db,
+				None => connection.insert(db(url).await?),
+			};
+			fence.renew(lease_db).await
+		})
+		.await
+		.unwrap_or_else(|elapsed| Err(elapsed.into()));
+		match attempt {
+			Ok(()) => {
+				renewed = tokio::time::Instant::now();
+				delay = RENEW;
+			}
+			Err(error) if error.is::<lease::Lost>() => return error,
+			Err(error) => {
+				// A timed-out query can leave protocol work queued on this connection.
+				connection = None;
+				if renewed.elapsed() + RETRY >= ttl {
+					return error.context("Spansh maintenance lease renewal failed until expiry");
+				}
+				eprintln!("Spansh maintenance lease renewal failed; retrying: {error:#}");
+				delay = RETRY;
+			}
 		}
 	}
+}
+
+async fn record_failure(db: &mut PgConnection, fence: &Fence, error: &anyhow::Error) -> Result<()> {
+	let mut tx = db.begin().await?;
+	fence.check(&mut tx).await?;
+	sqlx::query(
+		"UPDATE edda_galaxy.maintenance_status SET phase = 'error', next_poll = NULL, last_error = $2
+		WHERE singleton AND lease_holder = $1",
+	)
+	.bind(fence.holder())
+	.bind(format!("{error:#}"))
+	.execute(&mut *tx)
+	.await?;
+	tx.commit().await?;
+	Ok(())
 }
 
 async fn run_owned(
@@ -311,13 +392,14 @@ async fn run_owned(
 		let next_poll = (!invocation.once() && !stopped && !signaled).then(|| {
 			Utc::now() + chrono::TimeDelta::seconds(config.interval_seconds.cast_signed())
 		});
+		// Record the local outcome even if the database status cannot be written.
+		atomic(&root.join("maintenance.json"), &state)?;
 		let chain = spansh_chain::State::load(root, &scope.id())?.status();
 		tokio::time::timeout(
 			RETRY,
 			finish_status(status_db, fence, &state, chain, next_poll),
 		)
 		.await??;
-		atomic(&root.join("maintenance.json"), &state)?;
 		if (invocation.once() || signaled)
 			&& let Some(error) = error
 		{

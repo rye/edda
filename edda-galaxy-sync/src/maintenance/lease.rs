@@ -1,11 +1,24 @@
 use anyhow::{Result, ensure};
 use sqlx::{Connection, PgConnection};
+use std::fmt;
 use uuid::Uuid;
 
 // Shared by writer transactions and acquired exclusively for takeover. Renewal
 // touches only the lease row and can proceed during a long writer transaction.
 const FENCE_LOCK: i64 = 3_671_360_052;
 pub(super) const TTL: i64 = 60;
+
+/// The lease expired or another holder replaced it. Renewal cannot recover.
+#[derive(Debug)]
+pub(super) struct Lost;
+
+impl fmt::Display for Lost {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str("Spansh maintenance lease expired or changed holder")
+	}
+}
+
+impl std::error::Error for Lost {}
 
 #[derive(Clone)]
 pub(crate) struct Fence {
@@ -52,11 +65,11 @@ impl Fence {
 		.bind(TTL)
 		.execute(db)
 		.await?;
-		ensure!(
-			changed.rows_affected() == 1,
-			"Spansh maintenance lease expired or changed holder"
-		);
-		Ok(())
+		if changed.rows_affected() == 1 {
+			Ok(())
+		} else {
+			Err(Lost.into())
+		}
 	}
 
 	pub(super) async fn release(&self, db: &mut PgConnection) -> Result<()> {

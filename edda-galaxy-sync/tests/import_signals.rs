@@ -290,6 +290,22 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 		))
 		.execute(&mut db)
 		.await?;
+		if bootstrap {
+			// Upgrade: return the database to its schema before migration 0052.
+			// The runner's migrate step restores the lease before the pin resumes.
+			sqlx::raw_sql(
+				"DROP TABLE edda_galaxy.maintenance_lease, edda_galaxy.maintenance_status;
+				DELETE FROM edda_galaxy.migration WHERE version = 52",
+			)
+			.execute(&mut db)
+			.await?;
+			let output = timeout(WAIT, command().arg("migrate").output()).await??;
+			ensure!(
+				output.status.success(),
+				"migrate: {}",
+				String::from_utf8_lossy(&output.stderr)
+			);
+		}
 
 		let status = || async {
 			let output = timeout(
@@ -355,6 +371,20 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 		if let Some(fixture) = &fixture {
 			assert_eq!(fixture.gets.load(Ordering::Relaxed), 1);
 			assert!(!pin.exists());
+			// The missing-bytes attempt and the resume each took the lease in turn.
+			let (token, host, phase, tier, ordinal): (i64, String, String, String, i64) =
+				sqlx::query_as(
+					"SELECT l.fencing_token, l.host, s.phase, s.tier, s.ordinal
+					FROM edda_galaxy.maintenance_lease l, edda_galaxy.maintenance_status s",
+				)
+				.fetch_one(&mut db)
+				.await?;
+			assert_eq!(token, 2);
+			assert_ne!(host, "");
+			assert_eq!(
+				(phase.as_str(), tier.as_str(), ordinal),
+				("idle", "month", 4096)
+			);
 			let coverage = status().await?;
 			assert!(coverage.get("month_pin").is_none());
 			// Coverage ends at the newest observed record, before the nominal cutoff.

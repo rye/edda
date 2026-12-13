@@ -890,6 +890,7 @@ dependencies = [
  "edda-test-support",
  "flate2",
  "fs2",
+ "futures-util",
  "libc",
  "memchr",
  "reqwest",

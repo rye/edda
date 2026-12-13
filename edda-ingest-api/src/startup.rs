@@ -15,6 +15,7 @@ use tokio::{sync::watch, task::JoinHandle};
 pub async fn run() -> Result<()> {
 	let (args, services) = edda_config::parse_or_exit(config::parse_from(std::env::args_os()))?;
 	let capture = services.eddn.map(eddn_capture::Capture::new).transpose()?;
+	let maintenance = services.maintenance.map(maintenance_config).transpose()?;
 	if args.speak_exploration {
 		bail!(
 			"Speech moved to edda-events-client. Start edda-ingest-api without --speak-exploration, then run edda-events-client --help for subscriptions and delivery actions."
@@ -106,42 +107,59 @@ pub async fn run() -> Result<()> {
 		transport_shutdown.send_replace(true);
 		result
 	});
-	let result = serve_with_maintenance(services.maintenance, shutdown_services, serve).await;
+	let result = serve_with_maintenance(maintenance, shutdown_services, serve).await;
 	signal_task.abort();
 	result
 }
 
+type Maintenance = (edda_galaxy_sync::maintenance::Settings, String);
+
+/// Reject invalid settings before serving instead of retrying them forever.
+fn maintenance_config(settings: edda_galaxy_sync::maintenance::Settings) -> Result<Maintenance> {
+	settings.validate()?;
+	let database_url = std::env::var("DATABASE_URL").map_err(|_| {
+		anyhow::anyhow!("[edda-ingest-api.maintenance] requires the writer DATABASE_URL")
+	})?;
+	Ok((settings, database_url))
+}
+
 async fn serve_with_maintenance(
-	settings: Option<edda_galaxy_sync::maintenance::Settings>,
+	maintenance: Option<Maintenance>,
 	shutdown: watch::Sender<bool>,
 	serve: impl Future<Output = Result<()>>,
 ) -> Result<()> {
-	let Some(settings) = settings else {
+	let Some(maintenance) = maintenance else {
 		return serve.await;
 	};
-	let maintenance = tokio::spawn(supervise_maintenance(settings, shutdown.subscribe()));
+	let maintenance = tokio::spawn(supervise_maintenance(maintenance, shutdown.subscribe()));
 	let result = serve.await;
 	shutdown.send_replace(true);
-	maintenance.await?;
+	if let Err(error) = maintenance.await {
+		eprintln!("Spansh maintenance supervisor failed: {error}");
+	}
 	result
 }
 
 async fn supervise_maintenance(
-	settings: edda_galaxy_sync::maintenance::Settings,
+	(settings, database_url): Maintenance,
 	mut shutdown: watch::Receiver<bool>,
 ) {
+	use futures_util::FutureExt;
 	while !*shutdown.borrow() {
-		let stop = async {
-			let _ = shutdown.wait_for(|stopping| *stopping).await;
+		let mut stopping = shutdown.clone();
+		let stop = async move {
+			let _ = stopping.wait_for(|stopping| *stopping).await;
 			Ok(())
 		};
-		let result = async {
-			let database_url = std::env::var("DATABASE_URL")
-				.map_err(|_| anyhow::anyhow!("maintenance requires writer DATABASE_URL"))?;
-			let config = edda_galaxy_sync::maintenance::Config::new(settings.clone(), database_url);
-			Box::pin(edda_galaxy_sync::maintenance::run(config, stop)).await
-		}
-		.await;
+		let config =
+			edda_galaxy_sync::maintenance::Config::new(settings.clone(), database_url.clone());
+		// Contain a panic to this attempt so the API keeps serving and maintenance retries.
+		let result = std::panic::AssertUnwindSafe(Box::pin(edda_galaxy_sync::maintenance::run(
+			config, stop,
+		)))
+		.catch_unwind()
+		.await
+		.unwrap_or_else(|_| Err(anyhow::anyhow!("Spansh maintenance panicked")));
 		match result {
 			Ok(()) => return,
 			Err(_) if *shutdown.borrow() => return,

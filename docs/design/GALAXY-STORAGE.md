@@ -60,6 +60,9 @@ figures come from 348 randomly sampled chunks (19,852 systems).
 | Stored bytes per system: one zstd payload each, shared 110 KB dictionary, level 19 | 749 mean, 145 median, 6.0 KB at p99 |
 | The same at level 9 / level 3 | 866 / 951 |
 | zstd time per system: level 19 / 9 / 3 / decompress | 5,400 / 180 / 80 / 6 µs |
+| Station record JSON, with shipyard, outfitting and market | 28 KB mean |
+| Stored bytes per station record: zstd, shared dictionary, level 9 | 1,881 |
+| EDDN messages applied | 88,000 an hour, about 25 a second |
 | Entity updates that stayed heap-only (HOT) | 68 thousand of 50 million (0.14%) |
 | Read and decode rate of one record backfill | about 3,300 systems/s |
 
@@ -73,19 +76,40 @@ the one `data` column. PostgreSQL sees any change to `data` as a change to an
 indexed column and writes a new entry in every matching index. A single
 changed field on a system updates five indexes.
 
+### What an EDDN message would rewrite
+
+EDDN reports busy systems, so average record sizes understate its cost. In 256
+consecutive messages, 190 changed system or body facts, across 68 systems. 50 of
+those systems had a Spansh record:
+
+| Payload rewritten | Mean bytes per message | At 18.5 such messages a second |
+| --- | ---: | ---: |
+| The whole 64-system chunk (gzip) | 122,400 | 195 GB a day |
+| One system's record, stations included (zstd level 9) | 25,900 | 41 GB a day |
+| One system's record without stations (zstd level 9) | 3,900 | 6 GB a day |
+
+These systems average 36 stations each, and their shipyards, outfitting lists
+and markets are most of the record. Leaving stations out changes the galaxy-wide
+average little (825 bytes per system instead of 866).
+
+Messages also arrive in bursts about one system. Merging each system once for
+this group of messages, which spanned 11 seconds, would mean 2.8 times fewer
+rewrites, or about 2 GB a day. WAL adds at least as much again in every row. The
+sample is small; repeat it over a longer period before building on it.
+
 ## Options
 
-Estimates use the measurements above, 47.4 million systems and 3 EDDN messages
+Estimates use the measurements above, 47.4 million systems and 25 EDDN messages
 per second.
 
 ### A. Merge EDDN into the 64-system chunks
 
-`entity` becomes a slim index. No new table is needed, but each message must
-read, decode, merge and rewrite a whole chunk: about 330 KB of JSON to change
-one field, 56 KB of new payload, and about 57 location rows because the chunk is
-addressed by its content. At 3 messages per second that is about 14 GB of new
-payload and 15 million location updates a day before WAL. It also puts every
-EDDN write behind the record write lock that imports hold. Rejected.
+`entity` becomes a slim index and no new table is needed. But each message must
+read, decode, merge and rewrite a whole chunk, plus about 57 location rows,
+because a chunk is addressed by its content. At the measured rate that is about
+195 GB of new payload and 90 million location updates a day, before WAL. It
+also puts every EDDN write behind the record write lock that imports hold.
+Rejected.
 
 ### B. One `entity` row per body
 
@@ -103,51 +127,53 @@ Nothing is rewritten, and callers stop seeing the split. Storage, the index
 writes on every update and the two write paths all remain, and derived tables
 still need two inputs. Necessary now, but not the end state.
 
-### D. One row per system, holding the whole record (recommended)
+### D. One row per system and one per station (recommended)
 
 | Table | One row is | Columns |
 | --- | --- | --- |
-| `system` | One system | Address, name, coordinates and other searched fields as typed columns; the complete merged record, with field stamps, as one zstd payload |
-| `station` | One station or carrier | Market id, system address, name, type, services, market and their times, as `entity` station rows hold them today |
+| `system` | One system | Address, name, coordinates and other searched fields as typed columns; the merged system and body record, with field stamps, as one zstd payload |
+| `station` | One station or carrier | Market id, system address and searched fields as typed columns; the complete merged station record, including services, market, shipyard and outfitting |
 
-Spansh and EDDN both merge into `system.record` with the existing
-newest-observation rule, under a lock on that one row. `system_record_chunk`,
+Spansh and EDDN both merge into these rows with the existing newest-observation
+rule, under a lock on that one row. `system_record_chunk`,
 `system_record_location` and `entity` go away, as do chunk repacking, reference
 counts and the global record write lock. Reading everything about a system is
-one primary-key read plus its stations.
+one primary-key read plus an index read of its stations.
 
-Stations stay separate because fleet carriers move between systems, commodity
-searches need an index on markets, and markets change far more often than the
-rest. The record keeps station identity and slow-moving facts; `station` is the
-authority for position, services and market.
+Stations are kept out of the system record for three reasons: they are most of
+what an EDDN message would otherwise rewrite, fleet carriers move between
+systems, and commodity searches need an index on markets.
 
 Estimated size:
 
 | Part | GiB |
 | --- | ---: |
-| Record payloads at 749 bytes | 33 |
+| System record payloads at 825 bytes | 36 |
 | TOAST row and index overhead, payload out of line | 5 |
 | Typed columns, about 140 bytes per row | 6 |
 | Primary key on an 8-byte address, two name indexes, X/Z index | 8 |
-| Stations and their indexes | 6 |
-| **Total** | **about 58, against 96 today** |
+| Stations and their indexes | 8 |
+| **Total** | **about 63, against 96 today** |
 
-Level 19 is affordable for EDDN (3 messages per second) but would dominate an
-import, so imports would write level 9 at about 5 GiB more.
+This assumes zstd level 9 everywhere. Level 19 would save about 5 GiB, but
+compressing 47.4 million systems at 5.4 ms each takes 71 core-hours, against
+about 2.4 at level 9. At level 9, compressing for EDDN takes about 1% of one
+core.
 
-A typical EDDN message rewrites one payload of a few kilobytes: under 2 GB a
-day at the p99 record size. When only the payload changes, no indexed column
-changes and the update can stay heap-only.
+An EDDN message rewrites one payload of about 3.9 KB, or about 6 GB a day, and
+about 2 GB if the worker merges each burst once. When only the payload changes,
+no indexed column changes and the update can stay heap-only. Market updates cost
+about what they do today, because station rows already hold the market.
 
 ### Comparison
 
-| | Total size | EDDN write | Import write per system | Read a whole system | Rollback |
+| | Total size | EDDN write per system or body message | Import write per system | Read a whole system | Rollback |
 | --- | ---: | --- | --- | --- | --- |
 | Today | 96 GiB | 1 to 3 JSONB rows and all their indexes | Share of a chunk, 1 location row, 1 entity row | Merge two stores | — |
-| A | about 75 GiB | 56 KB chunk and 57 location rows | As today | One chunk | Restore the projection |
-| B | about 320 GiB | 1 to 3 rows | 5.5 rows | Many rows | Drop the body rows |
+| A | about 75 GiB | 122 KB chunk and 57 location rows | As today | One chunk | Restore the projection |
+| B | about 320 GiB | 1 to 3 rows and all their indexes | 5.5 rows | Many rows | Drop the body rows |
 | C | 96 GiB | As today | As today | Merge two stores in one place | Revert code |
-| **D** | **about 58 GiB** | One small row | One row | One row and its stations | Switch readers back |
+| **D** | **about 63 GiB** | One 3.9 KB payload | One row and its stations | One row and its stations | Switch readers back |
 
 ## Plan
 
@@ -163,14 +189,15 @@ restore.
 3. **Remove the X/Y index** after all searches use X/Z: 3 GiB, and one fifth of
    the index writes for each system update.
 4. **Add `system` and `station`, and write both layouts.** Imports and EDDN write
-   the new rows in the same transaction as the old ones. The dictionary is
-   stored in the database with a version, and each payload names its version.
+   the new rows in the same transaction as the old ones, and the EDDN worker
+   merges each burst about one system once. The dictionary is stored in the
+   database with a version, and each payload names its version.
    Undo: stop the second write and drop the tables.
-5. **Backfill.** The resumable record walk fills `system`, merging the matching
-   `entity` rows under a row lock. The existing walk reads and decodes about
-   3,300 systems a second, so reading alone takes about 4 hours for 47.4
-   million systems. Writing about 50 GiB of rows, plus WAL, will take longer;
-   measure it on a bounded range first. Both layouts need about 155 GiB
+5. **Backfill.** The resumable record walk fills `system` and `station`, merging
+   the matching `entity` rows under a row lock. The existing walk reads and
+   decodes about 3,300 systems a second, so reading alone takes about 4 hours
+   for 47.4 million systems. Writing about 55 GiB of rows, plus WAL, will take longer;
+   measure it on a bounded range first. Both layouts need about 160 GiB
    together until step 7.
 6. **Switch readers.** Compare sampled systems between the two read paths, then
    change the read function. Undo: switch it back; both layouts are current.

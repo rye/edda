@@ -826,6 +826,7 @@ dependencies = [
  "edda-test-support",
  "flate2",
  "libc",
+ "memchr",
  "serde",
  "serde_json",
  "sha2",

@@ -147,15 +147,18 @@ The `systems` array preserves request order and returns each canonical decimal
 `stations` array and any available `name`, `coords` in XYZ light years,
 `mainStarClass`, `bodyCount`, and `observed_at` (the oldest available name or
 coordinate observation). Stations expose projected `name`, `type`,
-`landingPads`, `services`, and `distanceToArrival` in light seconds. Missing
-projected fields are omitted. Spansh ingestion projects a spectral class when
+`landingPads`, `services`, `distanceToArrival` in light seconds, and
+`padInferredFromType`, a pad-size hint from the station type that is present only
+when no pads were observed. Missing projected fields are omitted. Spansh ingestion projects a spectral class when
 exactly one body is marked as the main star. Older retained chunks can contain
 details absent from the projection.
 
 The response's `includes` object reports `available` for requested facets with
 installed tables and `unavailable` for missing tables. Available facets appear
 as arrays on found systems, with an empty array when there are no projected
-rows. The galaxy reader needs SELECT on installed facet tables.
+rows. The galaxy reader needs SELECT on installed facet tables. Each facet table
+needs a `system_address` column of type `numeric` or `text`, so addresses above
+2^63 compare exactly, and an index led by that column.
 
 The route reads projections in one read-only snapshot with a 750 ms statement
 timeout and does no chunk decompression. Invalid inputs, including duplicate

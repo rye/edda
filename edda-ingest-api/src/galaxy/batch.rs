@@ -46,7 +46,8 @@ const SYSTEMS: &str = bounded_rows!(
 const STATIONS: &str = bounded_rows!(
 	"SELECT requested.address,jsonb_build_object(
 		'name',data->'name','type',data->'type','landingPads',data->'landingPads',
-		'services',data->'services','distanceToArrival',data->'distanceToArrival'
+		'services',data->'services','distanceToArrival',data->'distanceToArrival',
+		'padInferredFromType',data->'padInferredFromType'
 	)::text FROM unnest($1::text[]) AS requested(address)
 	CROSS JOIN LATERAL (
 		SELECT key,data FROM edda_galaxy.entity

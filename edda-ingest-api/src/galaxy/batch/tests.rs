@@ -94,10 +94,11 @@ async fn seed(db: &mut PgConnection) -> anyhow::Result<()> {
 			WHERE world='live' AND kind='system' AND key='18446744073709551615';
 		 INSERT INTO edda_galaxy.entity (world,kind,key,data,provenance) VALUES
 		 ('live','system','2','{"name":"Low"}','{}'),
+		 ('live','system','3','{"name":"Empty"}','{}'),
 		 ('legacy','system','1','{"name":"Wrong world"}','{}'),
 		 ('legacy','station','1','{"name":"Wrong station world","position":{"systemAddress":"18446744073709551615"}}','{}'),
 		 ('live','station','1','{"name":"High Port","type":"Coriolis","position":{"systemAddress":"18446744073709551615"},"landingPads":{"large":0},"services":["Refuel"],"distanceToArrival":0,"market":{"privateToFixture":true}}','{}'),
-		 ('live','station','2','{"name":"Low Port","position":{"systemAddress":"2"}}','{}');
+		 ('live','station','2','{"name":"Low Port","type":"Outpost","padInferredFromType":"medium","position":{"systemAddress":"2"}}','{}');
 		 ANALYZE edda_galaxy.entity;"#,
 	)
 	.execute(db)
@@ -146,8 +147,7 @@ async fn batch_uses_only_projections_and_indexed_lookups() -> anyhow::Result<()>
 	let pool = sqlx::PgPool::connect_lazy_with(database.options().username("batch_reader"));
 	let temp = Temp::new();
 	let router = super::super::router_with_pool(query_test_app(&temp), Some(pool));
-	let request =
-		json!({"addresses":["2","1",MAX_ADDRESS],"include":["body_signals","high_value_bodies"]});
+	let request = json!({"addresses":["2","1",MAX_ADDRESS,"3"],"include":["body_signals","high_value_bodies"]});
 	let response = call(&router, READER, request.clone()).await?;
 	assert_eq!(response.status(), StatusCode::OK);
 	assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
@@ -157,12 +157,15 @@ async fn batch_uses_only_projections_and_indexed_lookups() -> anyhow::Result<()>
 		value,
 		json!({
 			"systems":[
-				{"address":"2","status":"found","name":"Low","stations":[{"name":"Low Port"}]},
+				{"address":"2","status":"found","name":"Low","stations":[
+					{"name":"Low Port","type":"Outpost","padInferredFromType":"medium"}
+				]},
 				{"address":"1","status":"unknown"},
 				{"address":MAX_ADDRESS,"status":"found","name":"High","coords":[1,2,3],"mainStarClass":"K",
 				 "bodyCount":4,"observed_at":"2025-01-01","stations":[
 					{"name":"High Port","type":"Coriolis","landingPads":{"large":0},"services":["Refuel"],"distanceToArrival":0}
-				 ]}
+				 ]},
+				{"address":"3","status":"found","name":"Empty","stations":[]}
 			],
 			"includes":{"body_signals":"unavailable","high_value_bodies":"unavailable"}
 		})
@@ -184,6 +187,8 @@ async fn batch_uses_only_projections_and_indexed_lookups() -> anyhow::Result<()>
 		json!({"body_signals":"available","high_value_bodies":"unavailable"})
 	);
 	assert_eq!(value["systems"][0]["body_signals"], json!([]));
+	assert_eq!(value["systems"][3]["body_signals"], json!([]));
+	assert!(value["systems"][1].get("body_signals").is_none());
 	assert_eq!(
 		value["systems"][2]["body_signals"],
 		json!([{"body_id":3,"kind":"biological"}])

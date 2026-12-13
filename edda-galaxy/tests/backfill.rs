@@ -1,6 +1,6 @@
 use anyhow::Result;
 use edda_galaxy::backfill::{
-	DryCursor, Extractor, System, backfill_wins, batch, prepare, progress,
+	DryCursor, Extractor, READ_NEXT_CHUNKS, System, backfill_wins, batch, prepare, progress,
 };
 use edda_galaxy::{ingest_spansh_chunk, migrate_online};
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -98,6 +98,41 @@ async fn walk<E: Extractor>(db: &mut PgConnection, extractor: &E) -> Result<Walk
 		}
 	}
 	Ok(walk)
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL backfill proof"]
+async fn chunk_reads_use_the_baseline_indexes() -> Result<()> {
+	// The work list orders hashes with COLLATE "C" while the baseline
+	// indexes use the default collation. An implicit "C" comparison makes
+	// both lateral lookups scan their whole table once per key.
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = fixture(&pg).await?;
+	let mut db = database.connect().await?;
+	for address in 1..=4 {
+		ingest(&mut db, &[system(address)]).await?;
+	}
+	prepare::<Names<1>>(&mut db, None, true).await?;
+	sqlx::query("SET enable_seqscan = off")
+		.execute(&mut db)
+		.await?;
+	let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {READ_NEXT_CHUNKS}"))
+		.bind(0_i64)
+		.bind("")
+		.bind(0_i64)
+		.bind(1_i64 << 32)
+		.bind(16_i64)
+		.bind(i64::MAX)
+		.fetch_all(&mut db)
+		.await?;
+	let plan = plan.join("\n");
+	assert!(plan.contains("baseline_chunk_pkey"), "{plan}");
+	assert!(plan.contains("galaxy_baseline_system_chunk"), "{plan}");
+	// The hash must be the index condition, not a filter over a full index scan.
+	assert!(plan.contains("Index Cond: (hash ="), "{plan}");
+	assert!(plan.contains("Index Cond: (chunk ="), "{plan}");
+	assert!(!plan.contains("Seq Scan on baseline_"), "{plan}");
+	pg.stop().await
 }
 
 #[tokio::test]

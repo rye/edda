@@ -382,6 +382,42 @@ fn decode_batch(rows: Vec<ChunkRow>) -> Result<Vec<DecodedChunk>> {
 	Ok(decoded)
 }
 
+/// Reads the next work-list keys and their live payloads and memberships.
+/// Binds: last value ID, last hash, range floor, range ceiling, key limit,
+/// decoded byte budget. Run [prepare] on the same connection first.
+///
+/// Limit sorted keys before touching payloads. The lateral lookup preserves
+/// key order and uses the hash PK; payload and membership share a snapshot.
+/// Keep keys for deleted or retired rows so the cursor can pass them.
+/// The work list orders hashes with `COLLATE "C"`, but the baseline indexes
+/// use the database default collation: each lookup names the default
+/// collation explicitly so PostgreSQL can use those indexes instead of
+/// scanning `baseline_chunk` and `baseline_system` once per key.
+#[doc(hidden)]
+pub const READ_NEXT_CHUNKS: &str = "SELECT w.value_id,w.hash,c.payload,c.raw_bytes,coalesce(m.ordinals,'{}'),coalesce(m.addresses,'{}')
+	FROM (
+		SELECT value_id,hash
+		FROM (
+			SELECT value_id,hash,sum(raw_bytes) OVER (ORDER BY value_id,hash) AS bytes
+			FROM (SELECT value_id,hash,raw_bytes FROM pg_temp.edda_backfill_work
+			      WHERE (value_id,hash) > ($1,$2) AND value_id >= $3 AND value_id < $4
+			      ORDER BY value_id,hash LIMIT $5) keys
+		) sized
+		WHERE bytes <= $6 ORDER BY value_id,hash
+	) w
+	LEFT JOIN LATERAL (
+		SELECT payload,raw_bytes FROM edda_galaxy.baseline_chunk
+		WHERE hash=w.hash COLLATE \"default\" AND refs>0
+		  AND coalesce(pg_column_toast_chunk_id(payload)::bigint,0)=w.value_id
+		OFFSET 0
+	) c ON true
+	LEFT JOIN LATERAL (
+		SELECT array_agg(ordinal ORDER BY address COLLATE \"C\") AS ordinals,
+		       array_agg(address ORDER BY address COLLATE \"C\") AS addresses
+		FROM edda_galaxy.baseline_system WHERE chunk=w.hash COLLATE \"default\" AND c.raw_bytes IS NOT NULL
+	) m ON true
+	ORDER BY w.value_id,w.hash";
+
 async fn read_next_chunks(
 	db: &mut PgConnection,
 	last: &(i64, String),
@@ -389,41 +425,15 @@ async fn read_next_chunks(
 	ceiling: i64,
 	size: u8,
 ) -> Result<Vec<ChunkRow>> {
-	// Limit sorted keys before touching payloads. The lateral lookup preserves
-	// key order and uses the hash PK; payload and membership share a snapshot.
-	// Keep keys for deleted or retired rows so the cursor can pass them.
-	Ok(sqlx::query_as(
-		"SELECT w.value_id,w.hash,c.payload,c.raw_bytes,coalesce(m.ordinals,'{}'),coalesce(m.addresses,'{}')
-		 FROM (
-			SELECT value_id,hash
-			FROM (
-				SELECT value_id,hash,sum(raw_bytes) OVER (ORDER BY value_id,hash) AS bytes
-				FROM (SELECT value_id,hash,raw_bytes FROM pg_temp.edda_backfill_work
-				      WHERE (value_id,hash) > ($1,$2) AND value_id >= $3 AND value_id < $4
-				      ORDER BY value_id,hash LIMIT $5) keys
-			) sized
-			WHERE bytes <= $6 ORDER BY value_id,hash
-		 ) w
-		 LEFT JOIN LATERAL (
-			SELECT payload,raw_bytes FROM edda_galaxy.baseline_chunk
-			WHERE hash=w.hash AND refs>0 AND coalesce(pg_column_toast_chunk_id(payload)::bigint,0)=w.value_id
-			OFFSET 0
-		 ) c ON true
-		 LEFT JOIN LATERAL (
-			SELECT array_agg(ordinal ORDER BY address COLLATE \"C\") AS ordinals,
-			       array_agg(address ORDER BY address COLLATE \"C\") AS addresses
-			FROM edda_galaxy.baseline_system WHERE chunk=w.hash AND c.raw_bytes IS NOT NULL
-		 ) m ON true
-		 ORDER BY w.value_id,w.hash",
-	)
-	.bind(last.0)
-	.bind(&last.1)
-	.bind(floor)
-	.bind(ceiling)
-	.bind(i64::from(size))
-	.bind(i64::try_from(chunks::MAX_DECODED)?)
-	.fetch_all(db)
-	.await?)
+	Ok(sqlx::query_as(READ_NEXT_CHUNKS)
+		.bind(last.0)
+		.bind(&last.1)
+		.bind(floor)
+		.bind(ceiling)
+		.bind(i64::from(size))
+		.bind(i64::try_from(chunks::MAX_DECODED)?)
+		.fetch_all(db)
+		.await?)
 }
 
 async fn lock_membership(db: &mut PgConnection) -> Result<()> {

@@ -7,7 +7,6 @@ import { seriesClass, TimingChart, type TimingSeries } from "./timing-chart";
 
 const noPoints: TimingPoint[] = [];
 const preferredPhases = ["chunk_write", "commit", "checkpoint"];
-const selectionKey = "edda-backfill-latency-series";
 const layoutKey = "edda-backfill-latency-layout";
 type LatencyLayout = "combined" | "family";
 
@@ -112,13 +111,13 @@ export function phaseTone(name: string, sourceKind: string) {
 	return `hue-${slot}${marked ? " marked" : ""}${sourceKind === "import" ? "" : " source-eddn"}`;
 }
 
-export function timingPhases(phases: Phase[]) {
+export function timingPhases(phases: Phase[], showEddn = false) {
 	const counts = new Map<string, number>();
 	for (const { phase } of phases) counts.set(phase, (counts.get(phase) ?? 0) + 1);
 	return [...phases].sort((a, b) => byName(a.phase, b.phase) || byName(a.source_kind, b.source_kind)).map(phase => ({
 		...phase,
 		id: JSON.stringify([phase.source_kind, phase.phase]),
-		label: counts.get(phase.phase) === 1 ? phase.phase : `${phase.source_kind} · ${phase.phase}`,
+		label: (!showEddn || phase.source_kind === "import") && counts.get(phase.phase) === 1 ? phase.phase : `${phase.source_kind} · ${phase.phase}`,
 		tone: phaseTone(phase.phase, phase.source_kind),
 		family: phaseFamily(phase.phase),
 		points: phasePoints(phase),
@@ -128,17 +127,19 @@ export function timingPhases(phases: Phase[]) {
 type TimingPhase = ReturnType<typeof timingPhases>[number];
 const seriesId = (phase: TimingPhase, field: LatencyField) => `${phase.id}:${field}`;
 
-export function defaultSeries(phases: TimingPhase[]) {
+export function defaultSeries(phases: TimingPhase[], showEddn = false) {
 	const names = [...new Set(phases.map(phase => phase.phase))];
 	const defaults = names.filter(name => preferredPhases.includes(name));
 	const chosen = defaults.length ? defaults : names.slice(0, 3);
-	return new Set(phases.filter(phase => chosen.includes(phase.phase))
+	const eddn = phases.find(phase => phase.source_kind === "eddn" && !chosen.includes(phase.phase));
+	const includeEddn = showEddn && !phases.some(phase => phase.source_kind === "eddn" && chosen.includes(phase.phase));
+	return new Set(phases.filter(phase => chosen.includes(phase.phase) || (includeEddn && phase === eddn))
 		.flatMap(phase => [seriesId(phase, "p99_micros"), seriesId(phase, "max_micros")]));
 }
 
-function savedSeries() {
+function savedSeries(key: string) {
 	try {
-		const stored: unknown = JSON.parse(window.localStorage.getItem(selectionKey) ?? "null");
+		const stored: unknown = JSON.parse(window.localStorage.getItem(key) ?? "null");
 		if (Array.isArray(stored) && stored.every(id => typeof id === "string")) return new Set<string>(stored);
 	} catch {
 		// Storage can be unavailable or contain an older format.
@@ -208,10 +209,11 @@ function TimingLegend({ phases, selected, update, defaults }: {
 	</section>;
 }
 
-function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
-	const phases = useMemo(() => timingPhases(data?.phases ?? []), [data?.phases]);
-	const defaults = useMemo(() => defaultSeries(phases), [phases]);
-	const [selection, setSelection] = useState(savedSeries);
+export function WriteTiming({ data, status, showEddn = false }: { data?: TimingFeed; status?: string; showEddn?: boolean }) {
+	const phases = useMemo(() => timingPhases(data?.phases ?? [], showEddn), [data?.phases, showEddn]);
+	const defaults = useMemo(() => defaultSeries(phases, showEddn), [phases, showEddn]);
+	const selectionKey = showEddn ? "edda-ingest-latency-series" : "edda-backfill-latency-series";
+	const [selection, setSelection] = useState(() => savedSeries(selectionKey));
 	const [layout, setLayout] = useState(savedLayout);
 	const families = useMemo(() => [...new Set(phases.map(phase => phase.family))].sort(byName), [phases]);
 	function updateLayout(next: LatencyLayout) {

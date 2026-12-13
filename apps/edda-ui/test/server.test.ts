@@ -140,7 +140,7 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 	expect(await (await fetch(new URL("/dashboard/app.js", url))).text()).toBe("// second revision");
 	expect(await (await fetch(new URL("/dashboard/session", url))).json()).toEqual({ trusted_devices: false });
 	expect(await (await fetch(new URL("/dashboard/session", trustedUi.server.url))).json()).toEqual({ trusted_devices: true });
-	for (const path of ["/", "/backfill", "/galaxy", "/events", "/commander"]) {
+	for (const path of ["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest"]) {
 		const page = await fetch(new URL(path, url), { redirect: "manual" });
 		expect(page.status).toBe(200);
 		expect(page.headers.get("content-security-policy")).toBe(shell.headers.get("content-security-policy"));
@@ -167,7 +167,7 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 	expect(manifest.icons).toContainEqual(expect.objectContaining({ sizes: "512x512", purpose: "any maskable" }));
 	expect(manifest.start_url).toBe("/events");
 	expect(css.match(/:root\s*\{[^}]*--background:\s*(#[\da-f]+);/)?.[1]).toBe(manifest.theme_color);
-	for (const route of ["/", "/backfill", "/galaxy", "/events", "/commander"]) {
+	for (const route of ["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest"]) {
 		const html = await (await fetch(new URL(route, url))).text();
 		expect(html).toContain(`<meta name="theme-color" content="${manifest.theme_color}">`);
 		expect(html).toContain('href="/manifest.webmanifest"');
@@ -191,31 +191,33 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 	}
 });
 
-for (const view of ["events", "commander"]) test(`the injected bridge opens /${view} from a legacy hash or tab click`, async () => {
-	const url = tokenUi.server.url;
-	const html = await (await fetch(new URL(`/dashboard#${view}`, url))).text();
-	expect(html).toContain(bridgeTag);
-	const script = await (await fetch(new URL("/next/legacy-bridge.js", url))).text();
-	for (const direct of [true, false]) {
-		const destinations: string[] = [];
-		let click: (() => void) | undefined;
-		runInNewContext(script, {
-			location: {
-				hash: direct ? `#${view}` : "",
-				replace: (path: string) => destinations.push(path),
-				assign: (path: string) => destinations.push(path),
-			},
-			document: { getElementById: (id: string) => id === `view-${view}` ? {
-				addEventListener: (_name: string, listener: (event: Event) => void) => {
-					click = () => listener(new Event("click"));
+for (const route of ["/events", "/commander", "/ingest"]) {
+	test(`the injected bridge opens ${route} from a legacy hash or tab click`, async () => {
+		const url = tokenUi.server.url;
+		const html = await (await fetch(new URL(`/dashboard#${route.slice(1)}`, url))).text();
+		expect(html).toContain(bridgeTag);
+		const script = await (await fetch(new URL("/next/legacy-bridge.js", url))).text();
+		for (const direct of [true, false]) {
+			const destinations: string[] = [];
+			let click: (() => void) | undefined;
+			runInNewContext(script, {
+				location: {
+					hash: direct ? `#${route.slice(1)}` : "",
+					replace: (path: string) => destinations.push(path),
+					assign: (path: string) => destinations.push(path),
 				},
-			} : null },
-			window: { addEventListener() {} },
-		});
-		if (!direct) click!();
-		expect(destinations).toEqual([`/${view}`]);
-	}
-});
+				document: { getElementById: (id: string) => id === `view-${route.slice(1)}` ? {
+					addEventListener: (_name: string, listener: (event: Event) => void) => {
+						click = () => listener(new Event("click"));
+					},
+				} : null },
+				window: { addEventListener() {} },
+			});
+			if (!direct) click!();
+			expect(destinations).toEqual([route]);
+		}
+	});
+}
 
 test("Bun injects exactly one external bridge into the legacy shell and serves all other assets verbatim", async () => {
 	const url = tokenUi.server.url;

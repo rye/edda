@@ -140,7 +140,7 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 	expect(await (await fetch(new URL("/dashboard/app.js", url))).text()).toBe("// second revision");
 	expect(await (await fetch(new URL("/dashboard/session", url))).json()).toEqual({ trusted_devices: false });
 	expect(await (await fetch(new URL("/dashboard/session", trustedUi.server.url))).json()).toEqual({ trusted_devices: true });
-	for (const path of ["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest"]) {
+	for (const path of ["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest", "/storage"]) {
 		const page = await fetch(new URL(path, url), { redirect: "manual" });
 		expect(page.status).toBe(200);
 		expect(page.headers.get("content-security-policy")).toBe(shell.headers.get("content-security-policy"));
@@ -167,7 +167,7 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 	expect(manifest.icons).toContainEqual(expect.objectContaining({ sizes: "512x512", purpose: "any maskable" }));
 	expect(manifest.start_url).toBe("/events");
 	expect(css.match(/:root\s*\{[^}]*--background:\s*(#[\da-f]+);/)?.[1]).toBe(manifest.theme_color);
-	for (const route of ["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest"]) {
+	for (const route of ["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest", "/storage"]) {
 		const html = await (await fetch(new URL(route, url))).text();
 		expect(html).toContain(`<meta name="theme-color" content="${manifest.theme_color}">`);
 		expect(html).toContain('href="/manifest.webmanifest"');
@@ -191,7 +191,7 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 	}
 });
 
-for (const route of ["/events", "/commander", "/ingest"]) {
+for (const route of ["/events", "/commander", "/ingest", "/storage"]) {
 	test(`the injected bridge opens ${route} from a legacy hash or tab click`, async () => {
 		const url = tokenUi.server.url;
 		const html = await (await fetch(new URL(`/dashboard#${route.slice(1)}`, url))).text();
@@ -275,6 +275,14 @@ test("trusted mode checks origin at the edge and leaves credential injection to 
 			expect(response.status).toBe(403);
 			expect(await response.json()).toEqual({ error: "dashboard_origin_refused" });
 		}
+	}
+	// Maintenance writes need a same-origin Origin in trusted mode and refuse cross-site requests in both modes.
+	for (const [ui, headers] of [[trustedUi, {}], [trustedUi, { "sec-fetch-site": "cross-site" }], [tokenUi, { ...auth, "sec-fetch-site": "cross-site" }]] as const) {
+		const response = await fetch(new URL("/v1/dashboard/maintenance", ui.server.url), {
+			method: "POST", headers: { ...headers, "content-type": "application/json" }, body: '{"action":"analyze","table":"entity"}',
+		});
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({ error: "dashboard_origin_refused" });
 	}
 	expect((await fetch(new URL(events, url), { headers })).status).toBe(200);
 	expect((await fetch(new URL(events, url), { headers: { ...headers, ...auth } })).status).toBe(401);

@@ -7,6 +7,7 @@ import { EventsSession, EventsView } from "./events";
 import { useFeed, type CoverageFeed, type ImportFeed, type TimingFeed } from "./feeds";
 import { IngestSession, IngestView } from "./ingest-view";
 import { GalaxyView } from "./galaxy-view";
+import { StorageView } from "./storage-view";
 
 function Dashboard() {
 	return <>
@@ -19,7 +20,7 @@ function Dashboard() {
 					<Link to="/events" activeOptions={{ exact: true }}>Live events</Link>
 					<Link to="/commander" activeOptions={{ exact: true }}>Commander</Link>
 					<Link to="/ingest" activeOptions={{ exact: true }}>Ingest</Link>
-					<a href="/dashboard#storage">Storage &amp; maintenance</a>
+					<Link to="/storage" activeOptions={{ exact: true }}>Storage &amp; maintenance</Link>
 				</nav>
 			</div>
 		</header>
@@ -47,5 +48,6 @@ export function dashboardRouter(history?: RouterHistory) {
 	const events = createRoute({ getParentRoute: () => root, path: "/events", component: EventsView });
 	const commander = createRoute({ getParentRoute: () => root, path: "/commander", component: CommanderView });
 	const ingest = createRoute({ getParentRoute: () => root, path: "/ingest", component: IngestView });
-	return createRouter({ history, routeTree: root.addChildren([home, galaxy, backfill, events, commander, ingest]) });
+	const storage = createRoute({ getParentRoute: () => root, path: "/storage", component: StorageView });
+	return createRouter({ history, routeTree: root.addChildren([home, galaxy, backfill, events, commander, ingest, storage]) });
 }

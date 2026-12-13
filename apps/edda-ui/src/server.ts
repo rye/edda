@@ -31,7 +31,7 @@ const nextPage = `<!doctype html>
 </body>
 </html>`;
 
-const reactRoutes = new Set(["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest"]);
+const reactRoutes = new Set(["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest", "/storage"]);
 const aliases = new Map([["/next", "/"], ["/next/", "/"], ["/next/backfill", "/backfill"], ["/next/galaxy", "/galaxy"]]);
 
 export async function start(config: Config) {
@@ -93,7 +93,8 @@ export async function start(config: Config) {
 
 			const dashboard = path.startsWith("/v1/dashboard/");
 			const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
-			if (dashboard && (config.trustedDevices || upgrade) && originRefused(request.headers, upgrade)) {
+			const maintenance = path === "/v1/dashboard/maintenance" && request.method === "POST";
+			if (dashboard && (config.trustedDevices || upgrade || maintenance) && originRefused(request.headers, upgrade || (maintenance && config.trustedDevices))) {
 				return json('{"error":"dashboard_origin_refused"}', 403);
 			}
 			const feed = galaxyFeeds.native.get(path);

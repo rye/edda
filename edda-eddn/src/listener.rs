@@ -174,6 +174,8 @@ struct Handoff {
 	lifecycle: Lifecycle,
 	drop_times: Option<(Timestamp, Timestamp)>,
 	failure: Option<String>,
+	// The capture task unwound and left the processor as the last lock holder.
+	orphaned: bool,
 }
 
 struct Shared {
@@ -192,6 +194,7 @@ impl Shared {
 					lifecycle: Lifecycle::default(),
 					drop_times: None,
 					failure: None,
+					orphaned: false,
 				}),
 			}),
 			incoming,
@@ -205,6 +208,46 @@ impl Shared {
 			self.stats.cancelled.store(true, Relaxed);
 		}
 		handoff.sender.take();
+	}
+}
+
+/// Close capture input if the capture task unwinds. The processor still
+/// holds the spool lock, so it drains what it received, records the failure,
+/// and exits instead of waiting for input that can no longer arrive.
+struct CloseInputOnPanic(Arc<Shared>);
+
+impl Drop for CloseInputOnPanic {
+	fn drop(&mut self) {
+		if !std::thread::panicking() {
+			return;
+		}
+		let mut handoff = self
+			.0
+			.handoff
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		handoff
+			.failure
+			.get_or_insert_with(|| "capture task panicked; possible loss".into());
+		handoff.orphaned = true;
+		handoff.sender.take();
+	}
+}
+
+/// Report a stopped capture once its thread finishes, including after a panic.
+struct Running(CaptureStatus);
+
+impl Running {
+	fn start(status: CaptureStatus) -> Self {
+		status.0.running.store(true, Relaxed);
+		Self(status)
+	}
+}
+
+impl Drop for Running {
+	fn drop(&mut self) {
+		self.0.0.connected.store(false, Relaxed);
+		self.0.0.running.store(false, Relaxed);
 	}
 }
 
@@ -435,13 +478,15 @@ impl Listener {
 				let config = self.config;
 				let status = self.status;
 				let bound = config.max_record_bytes;
+				// Declared before the runtime so it is dropped after the
+				// runtime waits for the processor, even while unwinding.
+				let running = Running::start(status.clone());
 				let result = tokio::runtime::Builder::new_current_thread()
 					.enable_all()
 					.build()
 					.map_err(anyhow::Error::from)
 					.and_then(|runtime| {
-						status.0.running.store(true, Relaxed);
-						let result = runtime.block_on(capture(
+						runtime.block_on(capture(
 							Processor::new(
 								&config.spool_root,
 								&config.endpoint,
@@ -462,12 +507,10 @@ impl Listener {
 								}
 							},
 							self.admission,
-							status.clone(),
-						));
-						status.0.connected.store(false, Relaxed);
-						status.0.running.store(false, Relaxed);
-						result
+							status,
+						))
 					});
+				drop(running);
 				let _ = done.send(result);
 			})
 			.context("start EDDN receiver thread")?;
@@ -498,6 +541,7 @@ where
 	let byte_limit = processor.byte_limit;
 	let record_bound = processor.bound;
 	let (shared, incoming) = Shared::with_status(status);
+	let _close_input = CloseInputOnPanic(shared.clone());
 	let (admit, admitted) = oneshot::channel();
 	let (ready, started) = oneshot::channel();
 	let mut budget = std::pin::pin!(budget(admit));
@@ -812,13 +856,25 @@ impl Processor {
 		} else {
 			Ok(())
 		};
-		let failure = shared.handoff.lock().unwrap().failure.take();
+		let (failure, orphaned) = {
+			let mut handoff = shared.handoff.lock().unwrap();
+			(handoff.failure.take(), handoff.orphaned)
+		};
 		let result = result.and_then(|()| match failure {
 			Some(failure) => Err(anyhow::anyhow!(failure)),
 			None => Ok(()),
 		});
 		let report = self.report(shared);
-		result.and(loss).and(report)
+		let result = result.and(loss).and(report);
+		if orphaned && let Err(error) = &result {
+			// No capture task remains to record the failure. The sink still
+			// holds the spool lock until this function returns.
+			let detail = format!("{error:#}");
+			if let Err(log_error) = event(&self.root, "capture_failed", &detail) {
+				eprintln!("capture_failed: {detail}, event write failed: {log_error:#}");
+			}
+		}
+		result
 	}
 
 	fn process(
@@ -1315,6 +1371,53 @@ mod tests {
 				.contains("capture lock is held by another process")
 		);
 		assert_eq!(std::fs::read(path)?, before);
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn host_monitor_panic_stops_the_processor_and_releases_the_spool() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path().to_owned();
+		spool::initialize(&root)?;
+		let mut publisher = PubSocket::new();
+		let endpoint = publisher.bind("tcp://127.0.0.1:0").await?;
+		let listener = Listener::new(Config {
+			spool_root: root.clone(),
+			endpoint: endpoint.to_string(),
+			queue_bytes: 1_000_000,
+			reserve_bytes: 0,
+			max_record_bytes: 1024,
+		})?;
+		let status = listener.status();
+		let run = listener
+			.with_admission(|admit| async move {
+				let _ = admit.send(());
+				tokio::time::sleep(Duration::from_millis(200)).await;
+				let monitor = || -> Result<()> { panic!("fixture monitor panic") };
+				monitor()
+			})
+			.run(
+				|lock| Queue::open_locked(lock, 1_000_000, 0),
+				async || std::future::pending().await,
+			);
+		let error = tokio::time::timeout(Duration::from_secs(15), run)
+			.await
+			.context("a panicking host monitor must not leave the processor running")?
+			.unwrap_err();
+		assert!(
+			error.to_string().contains("receiver thread exited"),
+			"{error:#}"
+		);
+		let snapshot = status.snapshot();
+		assert!(!snapshot.running);
+		assert!(!snapshot.connected);
+		CaptureLock::acquire(&root)?;
+		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
+		assert!(events.contains("\"kind\":\"capture_start\""));
+		assert!(!events.contains("\"kind\":\"capture_stop\""));
+		let last = events.lines().last().unwrap();
+		assert!(last.contains("\"kind\":\"capture_failed\""), "{events}");
+		assert!(last.contains("capture task panicked"), "{events}");
 		Ok(())
 	}
 

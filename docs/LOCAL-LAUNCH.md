@@ -165,7 +165,6 @@ reader-only defaults/overrides, working directory, clean stdout and exit status,
 no implicit speech and missing-workspace/binary refusal. They do not read a real
 credential, contact a server, emit audio or mutate live state.
 
-
 ## EDDN capture
 
 Use `edda-galaxy-sync --root PATH listen` for standalone capture, or add

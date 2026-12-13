@@ -128,10 +128,10 @@ function CaptureCard() {
 			["Buffered bytes", number(capture.channel_depth_bytes)],
 			["Loss and reconnect events", number(capture.loss_events)],
 			["Receive drops", number(capture.dropped_messages)],
-			["Restarts", number(capture.restarts ?? 0)],
+			["Restarts", number(capture.restarts)],
 			["Next retry", capture.next_retry_at ? time(Date.parse(capture.next_retry_at) / 1000) : "—"],
 		]} />
-		{capture.last_error && <p className="caption">Last error: {capture.last_error}</p>}
+		{capture.last_error && <p className="caption" title={capture.last_error}>Last error: {capture.last_error}</p>}
 	</section>;
 }
 

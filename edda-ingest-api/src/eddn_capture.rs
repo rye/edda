@@ -105,12 +105,20 @@ async fn run_attempt(
 		.await
 }
 
+/// Unauthenticated capture health. Error text can name local paths, so only
+/// the reader-authorized dashboard status includes `last_error`.
 pub(crate) fn health(status: Option<CaptureStatus>) -> axum::Router {
 	use axum::{Json, http::header, routing::get};
 	axum::Router::new().route(
 		"/health",
 		get(move || {
-			let capture = status.as_ref().map(CaptureStatus::snapshot);
+			let capture = status.as_ref().map(|status| {
+				let mut snapshot = serde_json::json!(status.snapshot());
+				if let Some(fields) = snapshot.as_object_mut() {
+					fields.remove("last_error");
+				}
+				snapshot
+			});
 			async move {
 				(
 					[(header::CACHE_CONTROL, "no-store")],
@@ -230,9 +238,11 @@ mod tests {
 		let failure = &serde_json::from_slice::<serde_json::Value>(&body)?["eddn_capture"];
 		assert_eq!(failure["failed"], true);
 		assert_eq!(failure["restarts"], 0);
+		assert!(failure.get("last_error").is_none());
 		assert!(
-			failure["last_error"]
-				.as_str()
+			status
+				.snapshot()
+				.last_error
 				.unwrap()
 				.contains("queue quota reached")
 		);

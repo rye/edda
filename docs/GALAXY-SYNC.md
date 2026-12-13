@@ -180,8 +180,10 @@ capture with the corresponding database budget checks. The API logs capture
 failures and attempts to resume capture in the background. Retries start after
 one second and double up to five minutes. HTTP requests remain available.
 `GET /health` reports `eddn_capture` as `null` when capture is off. When capture
-is enabled, its snapshot includes `failed`, `last_error`, `restarts`, and
-`next_retry_at`. The snapshot keeps the last error across restarts.
+is enabled, its unauthenticated snapshot includes `failed`, `restarts`, and
+`next_retry_at`. `GET /v1/dashboard/eddn/capture` requires the reader credential
+and also includes `last_error`, which can name local paths. The status keeps
+the last error across restarts.
 
 The React Ingest view shows the embedded capture's connection, most recent
 frame, buffered bytes, loss indicators, and retry state. Both dashboards use the

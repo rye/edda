@@ -138,6 +138,7 @@ test("Ingest shows capture health and retains events across routes", async () =>
 		expect(capture()?.textContent).toContain("Restarts3");
 		expect(capture()?.textContent).toContain("Next retry2000-01-01 01:00:00 UTC");
 		expect(capture()?.textContent).toContain("queue quota reached");
+		expect(capture()?.querySelector(".caption")?.getAttribute("title")).toBe("queue quota reached");
 		captureUnavailable = true;
 		await act(async () => client.refetchQueries({ queryKey: ["eddn-capture"] }));
 		await until(() => capture() === null);

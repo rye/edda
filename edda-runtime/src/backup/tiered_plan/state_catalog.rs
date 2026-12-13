@@ -24,6 +24,7 @@ const ADDITIVE_RELATIONS: &[(i32, &str, &str)] = &[
 	(52, "edda_galaxy.maintenance_lease", "r"),
 	(52, "edda_galaxy.maintenance_status", "r"),
 	(53, "edda_galaxy.body_signal", "r"),
+	(54, "edda_galaxy.body_value", "r"),
 ];
 const FUNCTIONS: &[&str] = &[
 	"pg_catalog.timestamptz_send(pg_catalog.timestamptz)",

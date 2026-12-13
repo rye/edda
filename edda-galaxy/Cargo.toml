@@ -8,6 +8,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+edda-exploration-scoring = { path = "../edda-exploration-scoring" }
 edda-domain = { path = "../edda-domain" }
 edda-galaxy-contract = { path = "../edda-galaxy-contract" }
 edda-pg-session = { path = "../edda-pg-session" }

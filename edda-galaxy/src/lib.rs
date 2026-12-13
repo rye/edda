@@ -18,6 +18,7 @@ extern crate self as edda_galaxy;
 use edda_test_support::IsolatedPostgres;
 #[cfg(test)]
 use std::time::Duration;
+mod body_values;
 mod signals;
 mod station_search;
 mod stations;
@@ -137,7 +138,7 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	let quoted = format!("\"{}\"", role.replace('"', "\"\""));
 	let mut tx = db.begin().await?;
 	sqlx::raw_sql(&format!(
-		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.baseline_chunk,edda_galaxy.baseline_system,edda_galaxy.body_signal TO {quoted};"
+		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.baseline_chunk,edda_galaxy.baseline_system,edda_galaxy.body_signal,edda_galaxy.body_value TO {quoted};"
 	))
 	.execute(&mut *tx)
 	.await?;
@@ -400,17 +401,37 @@ async fn ingest_eddn_inner(
 ) -> Result<IngestReport> {
 	let latest = latest_observation_time(SystemTime::now().into());
 	// Header/uploader/gateway/source are deliberately absent from identity.
-	let patches = eddn_patches(envelope)?;
+	let mut patches = eddn_patches(envelope)?;
 	let world = world(envelope);
 	let event = envelope["message"]["event"].as_str();
 	if world != "live" || !matches!(event, Some("FSSBodySignals" | "SAASignalsFound" | "Scan")) {
 		return apply(db, world, &patches, source, &latest, ApplyMode::Ingest).await;
 	}
+	let mut project_value = false;
+	if event == Some("Scan")
+		&& let [system, body, ..] = patches.as_mut_slice()
+		&& body.kind == "body"
+		&& let Some(snapshot) =
+			body_values::scan_snapshot(&envelope["message"], &system.data["coords"], &body.time)
+		&& !beyond_tolerance(&body.time, &latest)
+	{
+		body.data[body_values::SCAN_FIELD] = snapshot;
+		project_value = true;
+	}
 	let mut tx = db.begin().await?;
+	if project_value {
+		sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
+			.bind(chunks::BASELINE_WRITE_LOCK)
+			.execute(&mut *tx)
+			.await?;
+	}
 	let report = apply(&mut tx, world, &patches, source, &latest, ApplyMode::Ingest).await?;
 	// Archive replays may already have an entity receipt from a pre-facet build.
 	// A scan refreshes the facts of a body whose signals arrived first.
 	signals::project_eddn(&mut tx, &patches, &latest).await?;
+	if project_value {
+		body_values::project_eddn(&mut tx, &patches, &latest).await?;
+	}
 	tx.commit().await?;
 	Ok(report)
 }

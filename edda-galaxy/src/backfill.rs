@@ -1,6 +1,6 @@
 //! Bounded, resumable traversal of retained Spansh records.
 use crate::{PgConnection, Precedence, chunks, id, observation_precedence};
-pub use crate::{signals::BodySignals, stations::Stations};
+pub use crate::{body_values::BodyValues, signals::BodySignals, stations::Stations};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use sqlx::Connection;
@@ -39,6 +39,27 @@ pub struct System<'a> {
 pub trait Extractor {
 	const NAME: &'static str;
 	const REVISION: i32;
+	/// Revisions encode code changes above this radix and runtime configuration
+	/// below it. A configuration change resets cursors in either direction; an
+	/// older code revision is still refused.
+	const CONFIGURATION_RADIX: i32 = 1;
+	const STABLE_MEMBERSHIP: bool = false;
+
+	fn revision(&self) -> i32 {
+		Self::REVISION
+	}
+
+	fn write_with_missing_mass_count(
+		&self,
+		db: &mut PgConnection,
+		systems: &[System<'_>],
+	) -> impl Future<Output = Result<u64>> + Send {
+		let write = self.write(db, systems);
+		async move {
+			write.await?;
+			Ok(0)
+		}
+	}
 
 	/// Project one chunk's live systems within the cursor transaction. The slice
 	/// is sorted by decimal address, using byte order. Do not commit or modify
@@ -73,6 +94,7 @@ type ChunkRow = (String, Vec<u8>, i32, Vec<i32>, Vec<String>);
 
 pub struct Batch {
 	pub systems: u32,
+	pub missing_mass: u64,
 	pub compressed_bytes: usize,
 	/// Decoded size of the whole chunk, including stale entries.
 	pub decoded_bytes: usize,
@@ -94,7 +116,8 @@ pub async fn batch<E: Extractor>(
 ) -> Result<Option<Batch>> {
 	let hex = b"0123456789abcdefg";
 	ensure!(shard < 16, "invalid backfill shard");
-	ensure!(E::REVISION > 0, "invalid backfill revision");
+	let revision = extractor.revision();
+	ensure!(revision > 0, "invalid backfill revision");
 	let floor = char::from(hex[usize::from(shard)]).to_string();
 	let ceiling = char::from(hex[usize::from(shard) + 1]).to_string();
 	let start = Instant::now();
@@ -110,29 +133,14 @@ pub async fn batch<E: Extractor>(
 	let last = if let Some(cursor) = &dry {
 		cursor.0.clone()
 	} else {
-		let (last, complete) = resume::<E>(&mut tx, shard).await?;
+		let (last, complete) = resume::<E>(&mut tx, shard, revision).await?;
 		if complete {
 			tx.commit().await?;
 			return Ok(None);
 		}
 		last
 	};
-	// Payload and membership use the same statement snapshot. A deletion before
-	// that snapshot simply leaves no candidate at the old hash.
-	let row: Option<ChunkRow> = sqlx::query_as(
-		"SELECT c.hash,c.payload,c.raw_bytes,coalesce(m.ordinals,'{}'),coalesce(m.addresses,'{}')
-		 FROM (SELECT hash,payload,raw_bytes FROM edda_galaxy.baseline_chunk
-		       WHERE hash > $1 AND hash < $2 AND refs > 0 ORDER BY hash LIMIT 1) c
-		 CROSS JOIN LATERAL (
-			SELECT array_agg(ordinal ORDER BY address COLLATE \"C\") AS ordinals,
-			       array_agg(address ORDER BY address COLLATE \"C\") AS addresses
-			FROM edda_galaxy.baseline_system WHERE chunk=c.hash
-		 ) m",
-	)
-	.bind(last.as_deref().unwrap_or(&floor))
-	.bind(&ceiling)
-	.fetch_optional(&mut *tx)
-	.await?;
+	let row = read_next_chunk(&mut tx, last.as_deref().unwrap_or(&floor), &ceiling).await?;
 	let Some((hash, payload, decoded_bytes, ordinals, addresses)) = row else {
 		if dry.is_none() {
 			sqlx::query(
@@ -168,17 +176,26 @@ pub async fn batch<E: Extractor>(
 	let count = u32::try_from(systems.len())?;
 	let decode = start.elapsed();
 	let start = Instant::now();
-	if dry.is_none() {
-		extractor.write(&mut tx, &systems).await?;
+	let missing_mass = if dry.is_none() {
+		if E::STABLE_MEMBERSHIP {
+			recheck_membership(&mut tx, &hash, &addresses, &mut systems).await?;
+		}
+		let missing_mass = extractor
+			.write_with_missing_mass_count(&mut tx, &systems)
+			.await?;
 		sqlx::query("UPDATE edda_galaxy.backfill_cursor SET last_hash=$3,chunks=chunks+1,systems=systems+$4 WHERE extractor=$1 AND shard=$2")
 			.bind(E::NAME).bind(shard).bind(&hash).bind(i64::from(count)).execute(&mut *tx).await?;
-	}
+		missing_mass
+	} else {
+		0
+	};
 	tx.commit().await?;
 	if let Some(cursor) = dry.as_mut() {
 		cursor.0 = Some(hash);
 	}
 	Ok(Some(Batch {
 		systems: count,
+		missing_mass,
 		compressed_bytes,
 		decoded_bytes: usize::try_from(decoded_bytes)?,
 		read,
@@ -191,23 +208,78 @@ pub async fn batch<E: Extractor>(
 	}))
 }
 
-async fn resume<E: Extractor>(db: &mut PgConnection, shard: i16) -> Result<(Option<String>, bool)> {
+async fn read_next_chunk(
+	db: &mut PgConnection,
+	after: &str,
+	ceiling: &str,
+) -> Result<Option<ChunkRow>> {
+	// Payload and membership use the same statement snapshot. A deletion before
+	// that snapshot simply leaves no candidate at the old hash.
+	Ok(sqlx::query_as(
+		"SELECT c.hash,c.payload,c.raw_bytes,coalesce(m.ordinals,'{}'),coalesce(m.addresses,'{}')
+		 FROM (SELECT hash,payload,raw_bytes FROM edda_galaxy.baseline_chunk
+		       WHERE hash > $1 AND hash < $2 AND refs > 0 ORDER BY hash LIMIT 1) c
+		 CROSS JOIN LATERAL (
+			SELECT array_agg(ordinal ORDER BY address COLLATE \"C\") AS ordinals,
+			       array_agg(address ORDER BY address COLLATE \"C\") AS addresses
+			FROM edda_galaxy.baseline_system WHERE chunk=c.hash
+		 ) m",
+	)
+	.bind(after)
+	.bind(ceiling)
+	.fetch_optional(db)
+	.await?)
+}
+
+// Sparse deletions leave no row for a stale backfill to compare. Serialize
+// with value writers and recheck membership after decoding. A system that
+// moved in the meantime was projected by the writer.
+async fn recheck_membership(
+	db: &mut PgConnection,
+	hash: &str,
+	addresses: &[String],
+	systems: &mut Vec<System<'_>>,
+) -> Result<()> {
+	sqlx::query("SELECT pg_advisory_xact_lock($1)")
+		.bind(chunks::BASELINE_WRITE_LOCK)
+		.execute(&mut *db)
+		.await?;
+	let live: std::collections::BTreeSet<String> = sqlx::query_scalar(
+		"SELECT address FROM edda_galaxy.baseline_system WHERE chunk=$1 AND address=ANY($2)",
+	)
+	.bind(hash)
+	.bind(addresses)
+	.fetch_all(db)
+	.await?
+	.into_iter()
+	.collect();
+	systems.retain(|system| live.contains(system.address));
+	Ok(())
+}
+
+async fn resume<E: Extractor>(
+	db: &mut PgConnection,
+	shard: i16,
+	expected_revision: i32,
+) -> Result<(Option<String>, bool)> {
 	sqlx::query(
 		"INSERT INTO edda_galaxy.backfill_cursor AS c(extractor,shard,revision) VALUES ($1,$2,$3)
 		 ON CONFLICT (extractor,shard) DO UPDATE
 		 SET revision=excluded.revision,last_hash=NULL,chunks=0,systems=0,complete=false
-		 WHERE c.revision < excluded.revision",
+		 WHERE c.revision / $4 < excluded.revision / $4
+			OR (c.revision / $4 = excluded.revision / $4 AND c.revision <> excluded.revision)",
 	)
 	.bind(E::NAME)
 	.bind(shard)
-	.bind(E::REVISION)
+	.bind(expected_revision)
+	.bind(E::CONFIGURATION_RADIX)
 	.execute(&mut *db)
 	.await?;
 	let (revision, last, complete): (i32, Option<String>, bool) = sqlx::query_as(
 		"SELECT revision,last_hash,complete FROM edda_galaxy.backfill_cursor WHERE extractor=$1 AND shard=$2 FOR UPDATE")
 		.bind(E::NAME).bind(shard).fetch_one(db).await?;
 	ensure!(
-		revision == E::REVISION,
+		revision == expected_revision,
 		"backfill binary has an older extractor revision"
 	);
 	Ok((last, complete))

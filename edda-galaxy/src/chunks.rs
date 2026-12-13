@@ -20,6 +20,8 @@ mod batch_tests;
 #[cfg(test)]
 mod precedence_tests;
 
+pub(crate) const BASELINE_WRITE_LOCK: i64 = 3_671_360_037;
+
 const MIB: usize = 1024 * 1024;
 const MAX_DECODED: usize = 64 * MIB;
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -342,7 +344,7 @@ pub(crate) fn decode(payload: &[u8]) -> Result<Vec<Record>> {
 		.map(unpack)
 		.collect()
 }
-async fn record(db: &mut PgConnection, address: &str) -> Result<Option<Record>> {
+pub(crate) async fn record(db: &mut PgConnection, address: &str) -> Result<Option<Record>> {
 	let row = sqlx::query("SELECT c.payload,s.ordinal FROM edda_galaxy.baseline_system s JOIN edda_galaxy.baseline_chunk c ON c.hash=s.chunk WHERE s.address=$1")
 		.bind(address).fetch_optional(db).await?;
 	row.map(|r| {
@@ -582,7 +584,11 @@ fn reconcile_chunk(
 	let encoded = if changed {
 		let mut encoded = encode(&records)?;
 		encoded.station_patches = retained_station_patches(&records)?;
+		let value_config = crate::body_values::BodyValues::configured()?;
 		for record in &records {
+			encoded
+				.values
+				.add(&record.system, &record.stamps, true, &value_config)?;
 			crate::signals::retained(&record.system, &record.stamps, true, &mut encoded.signals)?;
 		}
 		Some(encoded)
@@ -772,8 +778,9 @@ async fn write_chunk(
 ) -> Result<IngestReport> {
 	let mut tx = db.begin().await?;
 	// Serialize baseline membership and maintenance with winner selection.
-	// EDDN overlays are independent of the baseline lock.
-	sqlx::query("SELECT pg_advisory_xact_lock(3671360037)")
+	// Scan value projection takes this lock in shared mode.
+	sqlx::query("SELECT pg_advisory_xact_lock($1)")
+		.bind(BASELINE_WRITE_LOCK)
 		.execute(&mut *tx)
 		.await?;
 	let addresses: Vec<_> = input.admitted.keys().map(String::as_str).collect();
@@ -868,9 +875,18 @@ async fn write_chunk(
 	sqlx::query("DELETE FROM edda_galaxy.baseline_chunk WHERE hash IN (SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs=0 ORDER BY hash LIMIT 100)").execute(&mut *tx).await?;
 	let mut retained = encoded.station_patches.clone();
 	let mut signals = encoded.signals.clone();
+	let mut values = encoded.values.clone();
+	let value_config = crate::body_values::BodyValues::configured()?;
 	measure(
 		Phase::BaselineMaintenance,
-		compact_fragments(&mut tx, 2, &mut retained, &mut signals),
+		compact_fragments(
+			&mut tx,
+			2,
+			&mut retained,
+			&mut signals,
+			&mut values,
+			&value_config,
+		),
 		|rows| *rows as u64,
 	)
 	.await?;
@@ -891,6 +907,7 @@ async fn write_chunk(
 	report.invalid_spansh_system_clocks = input.invalid_clocks;
 	report.stale_spansh_system_clocks = input.stale_clocks;
 	crate::signals::write(&mut tx, signals).await?;
+	values.write(&mut tx, &value_config).await?;
 	report.classification = "applied";
 	report.applied += addresses.len() as u64;
 	report.ignored = false;
@@ -906,6 +923,7 @@ struct EncodedChunk {
 	entries: i32,
 	station_patches: Vec<Patch>,
 	signals: Vec<crate::signals::Observation>,
+	values: crate::body_values::Retained,
 }
 
 fn encode(records: &[Record]) -> Result<EncodedChunk> {
@@ -932,6 +950,7 @@ fn encode(records: &[Record]) -> Result<EncodedChunk> {
 		entries: i32::try_from(records.len())?,
 		station_patches: Vec::new(),
 		signals: Vec::new(),
+		values: crate::body_values::Retained::default(),
 	})
 }
 
@@ -954,6 +973,8 @@ async fn compact_fragments(
 	limit: i64,
 	patches: &mut Vec<Patch>,
 	signals: &mut Vec<crate::signals::Observation>,
+	values: &mut crate::body_values::Retained,
+	value_config: &crate::body_values::BodyValues,
 ) -> Result<usize> {
 	let chunks:Vec<String>=sqlx::query_scalar("SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs>0 AND refs<entries ORDER BY hash LIMIT $1").bind(limit).fetch_all(&mut *db).await?;
 	let count = chunks.len();
@@ -982,6 +1003,7 @@ async fn compact_fragments(
 		}
 		patches.extend(retained_station_patches(&retained)?);
 		for record in &retained {
+			values.add(&record.system, &record.stamps, true, value_config)?;
 			crate::signals::retained(&record.system, &record.stamps, true, signals)?;
 		}
 		let new = store(db, &retained).await?.0;
@@ -1023,7 +1045,8 @@ pub async fn compact_baseline(db: &mut PgConnection, limit: i64, dry_run: bool) 
 		"baseline maintenance limit must be 1..100"
 	);
 	let mut tx = db.begin().await?;
-	sqlx::query("SELECT pg_advisory_xact_lock(3671360037)")
+	sqlx::query("SELECT pg_advisory_xact_lock($1)")
+		.bind(BASELINE_WRITE_LOCK)
 		.execute(&mut *tx)
 		.await?;
 	let eligible:i64=sqlx::query_scalar("SELECT count(*) FROM (SELECT 1 FROM edda_galaxy.baseline_chunk WHERE refs>0 AND refs<entries LIMIT $1) c").bind(limit).fetch_one(&mut *tx).await?;
@@ -1032,7 +1055,17 @@ pub async fn compact_baseline(db: &mut PgConnection, limit: i64, dry_run: bool) 
 	} else {
 		let mut patches = Vec::new();
 		let mut signals = Vec::new();
-		let count = compact_fragments(&mut tx, limit, &mut patches, &mut signals).await?;
+		let mut values = crate::body_values::Retained::default();
+		let value_config = crate::body_values::BodyValues::configured()?;
+		let count = compact_fragments(
+			&mut tx,
+			limit,
+			&mut patches,
+			&mut signals,
+			&mut values,
+			&value_config,
+		)
+		.await?;
 		let latest = latest_observation_time(SystemTime::now().into());
 		apply(
 			&mut tx,
@@ -1044,6 +1077,7 @@ pub async fn compact_baseline(db: &mut PgConnection, limit: i64, dry_run: bool) 
 		)
 		.await?;
 		crate::signals::write(&mut tx, signals).await?;
+		values.write(&mut tx, &value_config).await?;
 		count
 	};
 	let deleted = if dry_run {
@@ -1078,6 +1112,9 @@ async fn overlay(
 			*raw = json!({});
 		}
 		for (field, value) in data.as_object().unwrap() {
+			if kind == "body" && field == crate::body_values::SCAN_FIELD {
+				continue;
+			}
 			let time = provenance[field][0].as_str().unwrap_or("");
 			let p = path(prefix, field);
 			let old = stamps.get(&p).and_then(|v| v[0].as_str()).unwrap_or("");

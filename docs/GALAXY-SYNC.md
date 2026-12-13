@@ -344,7 +344,7 @@ idempotent and independent of the optional online galaxy indexes.
 - `edda_galaxy.import_progress` mirrors durable checkpoints by canonical sync
   root path, scope hash and artifact ID (the source identifier in the checkpoint
   filename). At checkpoint boundaries it records up to one sample every 60 s,
-  plus a sample on completion, SIGINT or a storage reserve/budget stop. A stop
+  plus a sample on completion, SIGINT, SIGTERM or a storage reserve/budget stop. A stop
   reports the last durable prefix and exits nonzero. Progress history is
   retained without automatic pruning, at about 1,440 rows per day for each
   active import. To prune it manually, the operator can run a date-bounded
@@ -467,8 +467,15 @@ to `https://downloads.spansh.co.uk/galaxy.json.gz`. A full baseline/fallback is
 refused unless `--allow-full` is explicitly supplied. Failed cycles record
 partial coverage and retry on the next interval (minimum one hour); previous
 coverage is retained. `maintenance.json` records outcome. No scheduler is
-installed. SIGINT during sleep exits; a running import finishes its current
-cycle before the supervisor observes SIGINT. Capture remains independent.
+installed. SIGINT or SIGTERM during sleep exits with status 0. During an
+import, either signal stops admission, settles the open transaction group, and
+publishes committed progress. The command exits with status 130 for an
+interrupted import, 0 if the import completed, or 124 after the 30-second
+shutdown deadline. These statuses also apply to direct imports and the import
+phase of reconcile. SIGTERM during reconcile discovery or download exits with
+status 143. Archive catch-up exits with status 130 when a signal leaves an
+archive pending. A completed list publishes its final state before exiting
+with status 0. Capture remains independent.
 
 ## One-time finalized archive catch-up
 

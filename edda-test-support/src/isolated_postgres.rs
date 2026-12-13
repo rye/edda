@@ -113,7 +113,7 @@ impl IsolatedPostgres {
 			.stderr(Stdio::from(log));
 		fixture.child = Some(init.spawn().context("start fixture-owned initdb")?);
 		if let Err(error) =
-			wait_exit(fixture.child.as_mut().unwrap(), Duration::from_secs(20)).await
+			wait_exit(fixture.child.as_mut().unwrap(), Duration::from_secs(90)).await
 		{
 			if let Some(mut child) = fixture.child.take() {
 				kill_group(&mut child);

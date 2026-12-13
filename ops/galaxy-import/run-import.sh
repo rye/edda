@@ -36,8 +36,10 @@ watchdog=
 stop_child() {
 	if [ -n "$child" ]; then
 		kill -TERM "$child" 2>/dev/null || :
-		wait "$child" || :
+		stop_rc=0
+		wait "$child" || stop_rc=$?
 		child=
+		say "import exit=$stop_rc" || :
 	fi
 }
 cleanup() {
@@ -102,4 +104,10 @@ child=
 rm -f import.pid
 say "import exit=$rc"
 [ "$rc" -eq 0 ] || exit "$rc"
+floor_status=0
+disk_floor "$DATA_VOLUME" || floor_status=$?
+case "$floor_status" in
+	1) die "Skipping post-import because free space on $DATA_VOLUME is below the disk reserve";;
+	2) die "Cannot measure free space on $DATA_VOLUME before post-import";;
+esac
 step post-import "$SCRIPT_DIR/post-import.sh"

@@ -129,6 +129,9 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 			expect(window.localStorage.getItem("edda-backfill-latency-series")).toContain("p50_micros");
 			expect(timingFetches).toBe(1);
 			expect(snapshot.textContent).toContain("142");
+			expect(snapshot.textContent).toContain("Covered until2026-12-11T21:59:00Z");
+			expect(snapshot.textContent).toContain("Nominal end2026-12-12T22:00:00Z");
+			expect(snapshot.textContent).toContain("Gaps (1)");
 			expect(checkpoint.textContent).toContain("Restarted");
 			expect(card.textContent).toContain("100");
 			const change = async (select: HTMLSelectElement, value: string) => act(async () => {

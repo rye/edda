@@ -658,7 +658,11 @@ the nominal windows of unimported candidates. After EOF, coverage ends at the
 earlier of the nominal cutoff and the newest parsed observation. Day and week
 windows are measured back from that effective cutoff. The month start is the
 oldest per-record observation maximum within the provisional 30-day window.
-Records outside the configured scope contribute to these measurements. Older
+Records outside the configured scope contribute to these measurements.
+Timestamps later than the artifact's publication time are upstream errors and
+are ignored, so one future-dated record cannot hide a short data window. A
+generation with no usable observation, such as an empty dump, is recorded as
+complete but does not extend coverage. Older
 timestamps are common in rolling dumps, and the measured interval describes
 visible observations, not a complete record of upstream modification times.
 Abutting windows and gaps of up to 15 minutes count as continuous. A scheduled
@@ -666,7 +670,10 @@ cutoff within that tolerance of the covered end is already current for selection
 
 The chain is written atomically to `spansh-coverage.json` in the sync root.
 Use `status --spansh-coverage` to report the interval, gaps, baseline status,
-and nominal and observed ends by tier. Maintenance results also record the
+and nominal and observed ends by tier. `nominal_covered_until` is the end
+computed from nominal cutoffs alone; when it is later than
+`chain.covered_until`, observed data moved the end back. Maintenance results
+also record the
 selected generation's cutoff shortfall in seconds. Run `coverage-snapshot`
 with the same `--root` to include the chain in the published dashboard store
 snapshot. Maintenance selection continues to use the local chain.
@@ -790,16 +797,23 @@ generation matching its pinned manifest and receipt.
 Existing chain and checkpoint files remain readable. The first read after
 upgrade recomputes the intervals from the complete-scan observation maxima
 already recorded, so a previously reported end can move backward and expose
-a gap. Existing month entries retain their nominal start until a new month
-generation provides a measured start. Older checkpoints missing prefix
-observations retain estimated bounds. No artifact IDs or ETags change.
+a gap. Compare `nominal_covered_until` with `chain.covered_until` to see the
+move. The intervals are clamped to nominal cutoffs, so a recorded observation
+after publication cannot extend coverage. A backward move never starts an
+import or a deletion by itself: the next cycle selects a bridging tier or
+reports a broken chain, and retirement removes only the bytes of completed
+generations, which cannot fill a gap their own data does not cover.
+Incomplete generations still contribute no coverage, and their checkpoints
+keep protecting their artifacts. Existing month entries retain their nominal
+start until a new month generation provides a measured start. Older
+checkpoints missing prefix observations retain estimated bounds. No artifact
+IDs or ETags change.
 
 ### Manual check (needs real data)
 
 On completed 1day, 7days, and 1month generations, compare `nominal_cutoff`,
 `observed_data_cutoff`, and `effective_cutoff` in `status --spansh-coverage`.
 Check the month `window_start` against the completed import receipt.
-
 
 ## Fill capture gaps from finalized archives
 

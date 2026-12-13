@@ -29,7 +29,7 @@ export interface SpanshChain {
 	gaps: { from: string; until: string }[];
 }
 export interface CoverageData {
-	spansh_coverage?: { chain: SpanshChain };
+	spansh_coverage?: { chain: SpanshChain; nominal_covered_until?: string | null };
 	schema: Numeric;
 	age_reference?: string;
 	systems?: Numeric;

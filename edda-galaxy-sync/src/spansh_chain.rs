@@ -171,7 +171,8 @@ impl<'a> Chain<'a> {
 	}
 }
 
-pub fn newest_observation(value: &Value) -> Option<Instant> {
+/// The newest timestamp in one record, ignoring timestamps after `ceiling`.
+pub fn newest_observation(value: &Value, ceiling: Option<Instant>) -> Option<Instant> {
 	match value {
 		Value::Object(fields) => fields
 			.iter()
@@ -184,13 +185,17 @@ pub fn newest_observation(value: &Value) -> Option<Instant> {
 							})
 							.ok()
 							.map(|time| time.with_timezone(&Utc))
+							.filter(|time| ceiling.is_none_or(|ceiling| *time <= ceiling))
 					})
 				} else {
-					newest_observation(value)
+					newest_observation(value, ceiling)
 				}
 			})
 			.max(),
-		Value::Array(items) => items.iter().filter_map(newest_observation).max(),
+		Value::Array(items) => items
+			.iter()
+			.filter_map(|item| newest_observation(item, ceiling))
+			.max(),
 		_ => None,
 	}
 }
@@ -269,8 +274,17 @@ impl State {
 					.map(Generation::bounds)
 			})
 			.collect();
+		// The end an earlier release reported from nominal cutoffs alone. When it
+		// is later than `chain.covered_until`, observed data moved the end back.
+		let nominal_covered_until = self
+			.generations
+			.iter()
+			.filter(|g| g.complete && window_start(&g.kind, g.cutoff).is_some())
+			.map(|g| g.cutoff)
+			.max();
 		json!({"scope_hash":self.scope_hash,
 			"chain":Chain::from_generations(&self.generations),
+			"nominal_covered_until":nominal_covered_until,
 			"accepted_gap":self.accepted_gaps.first(),"accepted_gaps":self.accepted_gaps,
 			"latest_generations":latest})
 	}
@@ -360,6 +374,12 @@ pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -
 		generation.observed_data_cutoff = generation.observed_data_cutoff.max(observed);
 		if let Some(month) = &progress.month_observations {
 			generation.month_observations = Some(month.clone());
+		}
+		if generation.window().is_none() {
+			eprintln!(
+				"Spansh {} generation {} has no observed data window; it does not extend coverage",
+				generation.kind, generation.artifact
+			);
 		}
 	}
 	if let Some((start, (end, _))) = gap_start.zip(generation.window())
@@ -620,6 +640,81 @@ mod tests {
 			Some((start, observed))
 		);
 		assert_eq!(state.accepted_gaps[0].end, start);
+		Ok(())
+	}
+
+	#[test]
+	fn future_observations_never_extend_coverage_past_the_nominal_cutoff() {
+		// Stores recorded before the publication ceiling can hold upstream outliers.
+		let mut day = generation(&artifact("day", 0), true);
+		day.observed_data_cutoff = Some("2198-01-01T00:00:00Z".parse().unwrap());
+		day.observation_scan_complete = true;
+		let nominal = day.cutoff;
+		assert_eq!(day.covered_end(), Some(nominal));
+		assert_eq!(day.window(), Some((nominal - TimeDelta::days(1), nominal)));
+		assert_eq!(day.bounds()["shortfall_seconds"], 0);
+		let generations = [day];
+		let chain = Chain::from_generations(&generations);
+		assert_eq!(chain.covered_until, Some(nominal));
+	}
+
+	#[test]
+	fn empty_dump_records_completion_without_coverage() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let month = artifact("month", 0);
+		let empty = Progress {
+			scope_hash: "scope".into(),
+			month_observations: Some(MonthObservations::default()),
+			complete: true,
+			..Progress::default()
+		};
+		record(dir.path(), &month, &empty, MonthMode::Bootstrap)?;
+		let state = State::load(dir.path(), "scope")?;
+		let generation = state.generation(&month).unwrap();
+		assert!(generation.complete);
+		assert_eq!(generation.covered_end(), None);
+		let chain = Chain::from_generations(&state.generations);
+		assert_eq!(chain.covered_until, None);
+		assert!(state.accepted_gaps.is_empty());
+		// The completed generation is not downloaded again.
+		assert!(select(&[month], &state.generations, false, MonthMode::Bootstrap)?.is_none());
+		Ok(())
+	}
+
+	#[test]
+	fn observed_range_inside_the_nominal_window_bounds_coverage() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let month = artifact("month", 0);
+		let nominal = cutoff(month.coverage_end);
+		let start = nominal - TimeDelta::days(21);
+		let end = nominal - TimeDelta::hours(30);
+		let progress = Progress {
+			scope_hash: "scope".into(),
+			ordinal: 2,
+			observation_scan_start: Some(1),
+			observed_data_cutoff: Some(end),
+			month_observations: Some(MonthObservations { start: Some(start) }),
+			complete: true,
+			..Progress::default()
+		};
+		record(dir.path(), &month, &progress, MonthMode::Bootstrap)?;
+		let state = State::load(dir.path(), "scope")?;
+		let chain = Chain::from_generations(&state.generations);
+		assert_eq!(
+			(chain.continuous_since, chain.covered_until),
+			(Some(start), Some(end))
+		);
+		assert_eq!(state.accepted_gaps[0].end, start);
+		let status = state.status();
+		assert_eq!(status["nominal_covered_until"], json!(nominal));
+		assert_eq!(status["chain"]["covered_until"], json!(end));
+		// The next day's nominal window starts after the observed end.
+		let day = artifact("day", 1);
+		assert!(
+			select(&[day], &state.generations, false, MonthMode::Normal)
+				.unwrap_err()
+				.is::<BrokenChain>()
+		);
 		Ok(())
 	}
 

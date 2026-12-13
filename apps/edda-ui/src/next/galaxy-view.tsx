@@ -376,6 +376,7 @@ function SnapshotCard({ kind, snapshot, colors, setColors, marker, inspectCell }
 	const data = [1, 2].includes(Number(snapshot?.data?.schema)) ? snapshot?.data : undefined;
 	const gap = snapshot?.resumed_gap_ordinals;
 	const chain = data?.spansh_coverage?.chain;
+	const nominalEnd = data?.spansh_coverage?.nominal_covered_until;
 	return <section className="panel" data-snapshot={kind}>
 		<h2>{kind === "store" ? "Store snapshot" : "Import snapshot"}</h2>
 		<p className="caption" title={snapshot?.source}>{snapshot ? [
@@ -396,6 +397,8 @@ function SnapshotCard({ kind, snapshot, colors, setColors, marker, inspectCell }
 				["Anchor artifact", chain.anchor?.artifact ?? "—"],
 				["Continuous since", chain.continuous_since ?? "—"],
 				["Covered until", chain.covered_until ?? "—"],
+				...nominalEnd && nominalEnd !== chain.covered_until
+					? [["Nominal end", nominalEnd] as [string, string]] : [],
 			]} />
 			{chain.gaps.length > 0 && <details>
 				<summary>Gaps ({chain.gaps.length})</summary>

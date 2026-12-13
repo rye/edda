@@ -128,8 +128,18 @@ async fn catch_up_sigterm_stops_hashing_and_keeps_the_part() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "starts a loopback HTTP fixture for maintenance discovery"]
+#[ignore = "explicit loopback HTTP and isolated PostgreSQL maintenance fixture"]
 async fn maintain_sigterm_stops_hashing_a_downloaded_part() -> Result<()> {
+	let pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	edda_galaxy::migrate(&mut database.connect().await?).await?;
+	let options = database.options();
+	let mut url = reqwest::Url::parse("postgresql:///postgres")?;
+	url.set_path(database.name());
+	url.query_pairs_mut()
+		.append_pair("host", pg.socket_dir().to_str().context("fixture socket")?)
+		.append_pair("port", &options.get_port().to_string())
+		.append_pair("user", options.get_username());
 	let temp = tempfile::tempdir()?;
 	let root = temp.path();
 	success(command(root).arg("init")).await?;
@@ -161,6 +171,9 @@ async fn maintain_sigterm_stops_hashing_a_downloaded_part() -> Result<()> {
 		Ok::<_, anyhow::Error>(())
 	});
 	let mut maintain = command(root);
+	maintain
+		.args(["--database-url", url.as_str()])
+		.env_remove("PGOPTIONS");
 	maintain.args([
 		"maintain",
 		"--once",

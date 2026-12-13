@@ -96,20 +96,31 @@ pub(crate) struct Args {
 	pub(crate) speak_exploration: bool,
 }
 
+pub(crate) struct Services {
+	pub eddn: Option<edda_eddn::Config>,
+	pub maintenance: Option<edda_galaxy_sync::maintenance::Settings>,
+}
+
 pub(crate) fn parse_from(
 	input: impl IntoIterator<Item = std::ffi::OsString>,
-) -> anyhow::Result<(Args, Option<edda_eddn::Config>)> {
-	let (args, eddn) = edda_config::try_parse_with_table_from::<Args, edda_eddn::Config>(
-		"edda-ingest-api",
-		"eddn",
-		input,
-	)?;
+) -> anyhow::Result<(Args, Services)> {
+	let (args, (eddn, maintenance)) = edda_config::try_parse_with_tables_from::<
+		Args,
+		edda_eddn::Config,
+		edda_galaxy_sync::maintenance::Settings,
+	>("edda-ingest-api", ("eddn", "maintenance"), input)?;
 	Ok((
 		args,
-		eddn.map(|(mut config, directory)| {
-			config.rebase(&directory);
-			config
-		}),
+		Services {
+			eddn: eddn.map(|(mut config, directory)| {
+				config.rebase(&directory);
+				config
+			}),
+			maintenance: maintenance.map(|(mut config, directory)| {
+				config.rebase(&directory);
+				config
+			}),
+		},
 	))
 }
 

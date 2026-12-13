@@ -26,6 +26,7 @@ const SIZE_DEADLINE: Duration = Duration::from_millis(250);
 pub struct Config {
 	pub database_volume_path: Option<PathBuf>,
 	pub coverage_detail: Option<Detail>,
+	pub fence: Option<crate::maintenance::Fence>,
 	missing: Arc<AtomicBool>,
 }
 impl Config {
@@ -325,6 +326,9 @@ impl Import {
 		let db = self.db.as_mut().context("missing reporting connection")?;
 		let mut tx = db.begin().await?;
 		short_timeout(&mut tx).await?;
+		if let Some(fence) = &self.config.fence {
+			fence.check(&mut tx).await?;
+		}
 		self.key.lock(&mut tx).await?;
 		sqlx::query(
 			"INSERT INTO edda_galaxy.import_progress (
@@ -371,6 +375,9 @@ impl Import {
 		let db = self.db.as_mut().context("missing reporting connection")?;
 		let mut tx = db.begin().await?;
 		short_timeout(&mut tx).await?;
+		if let Some(fence) = &self.config.fence {
+			fence.check(&mut tx).await?;
+		}
 		self.key.lock(&mut tx).await?;
 		let id: i64 = sqlx::query_scalar(
 			"INSERT INTO edda_galaxy.coverage_snapshot
@@ -620,25 +627,25 @@ mod tests {
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 44, 45, 47, 48, 51]);
+		assert_eq!(versions, [36, 44, 45, 47, 48, 51, 52]);
 		edda_galaxy::migrate_online(&mut db).await?;
 		let versions: Vec<i32> =
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 37, 38, 44, 45, 46, 47, 48, 50, 51]);
+		assert_eq!(versions, [36, 37, 38, 44, 45, 46, 47, 48, 50, 51, 52]);
 		// Recreate an installation with the two older online indexes.
 		sqlx::raw_sql(
-			"DROP TABLE edda_galaxy.coverage_import_categories, edda_galaxy.coverage_snapshot, edda_galaxy.import_progress, edda_galaxy.archive_receipt, edda_galaxy.backfill_cursor;
+			"DROP TABLE edda_galaxy.coverage_import_categories, edda_galaxy.coverage_snapshot, edda_galaxy.import_progress, edda_galaxy.archive_receipt, edda_galaxy.backfill_cursor, edda_galaxy.maintenance_lease, edda_galaxy.maintenance_status;
 			DROP INDEX edda_galaxy.galaxy_baseline_system_chunk, edda_galaxy.galaxy_system_prefix, edda_galaxy.galaxy_system_xz;
-			DELETE FROM edda_galaxy.migration WHERE version IN (44,46,48,50,51)",
+			DELETE FROM edda_galaxy.migration WHERE version IN (44,46,48,50,51,52)",
 		).execute(&mut db).await?;
 		edda_galaxy::migrate(&mut db).await?;
 		let versions: Vec<i32> =
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 37, 38, 44, 45, 47, 48, 51]);
+		assert_eq!(versions, [36, 37, 38, 44, 45, 47, 48, 51, 52]);
 
 		let root = tempfile::tempdir()?;
 		let mut import = fixture(database.options(), root.path()).await?;

@@ -21,6 +21,8 @@ const ADDITIVE_RELATIONS: &[(i32, &str, &str)] = &[
 	(47, "edda_galaxy.shard_import", "r"),
 	(48, "edda_galaxy.archive_receipt", "r"),
 	(51, "edda_galaxy.backfill_cursor", "r"),
+	(52, "edda_galaxy.maintenance_lease", "r"),
+	(52, "edda_galaxy.maintenance_status", "r"),
 ];
 const FUNCTIONS: &[&str] = &[
 	"pg_catalog.timestamptz_send(pg_catalog.timestamptz)",

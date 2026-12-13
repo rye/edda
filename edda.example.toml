@@ -68,3 +68,10 @@ token_file = "path/to/collector.token"
 [edda-catalog-cli]
 # The management database defaults to the [management] value above.
 # database = "example_management_db"
+
+# Optional scheduled Spansh maintenance. Initialize and configure this root
+# and apply the galaxy migrations before enabling. Uses writer DATABASE_URL.
+# [edda-ingest-api.maintenance]
+# root = ".edda/galaxy-sync"
+# interval_seconds = 21600
+# bootstrap_month = false

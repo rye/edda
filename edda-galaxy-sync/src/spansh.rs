@@ -626,6 +626,12 @@ impl Import<'_> {
 			counts.add_to(&mut progress);
 			shard.save(db, &progress, false).await?;
 		}
+		if self.guard.fence.is_some() {
+			sqlx::query("UPDATE edda_galaxy.maintenance_status SET ordinal = $1 WHERE singleton")
+				.bind(i64::try_from(last.batch.progress.ordinal)?)
+				.execute(db)
+				.await?;
+		}
 		Ok(())
 	}
 
@@ -672,6 +678,9 @@ impl Import<'_> {
 		let mut stopped = Ok(());
 		let mut timings = ChunkTimings::default();
 		let written = async {
+			if let Some(fence) = &self.guard.fence {
+				fence.check(&mut tx).await?;
+			}
 			let mut counts = RejectionCounts::default();
 			loop {
 				timings
@@ -751,6 +760,9 @@ impl Import<'_> {
 			let mut tx = db.begin().await?;
 			let mut timings = ChunkTimings::default();
 			let result = async {
+				if let Some(fence) = &self.guard.fence {
+					fence.check(&mut tx).await?;
+				}
 				let mut counts = RejectionCounts::default();
 				for batch in batches {
 					if !batch.batch.values.is_empty() {

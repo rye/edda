@@ -78,9 +78,25 @@ export interface ImportProgress {
 		eta_seconds?: Numeric | null;
 	};
 }
+export interface MaintenanceStatus {
+	phase: string;
+	tier: string | null;
+	etag: string | null;
+	last_modified: string | null;
+	bytes: Numeric | null;
+	ordinal: Numeric | null;
+	next_poll: string | null;
+	last_error: string | null;
+	lease_holder: string | null;
+	chain_state: {
+		chain?: { baseline_status?: string; covered_until?: string | null };
+		broken_chain?: { recovery_command?: string } | null;
+	} | null;
+}
 export interface ImportFeed extends Feed {
 	database_bytes?: Numeric;
 	imports?: ImportProgress[];
+	maintenance?: MaintenanceStatus;
 	local?: { status: string; truncated?: boolean; imports: LocalCheckpoint[] };
 }
 

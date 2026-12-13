@@ -1,11 +1,10 @@
 use crate::{
-	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MaintenancePolicy, MonthMode,
-	REBOOTSTRAP_PIN, ResourceGuard, archive_probe, archive_url, atomic, backfill, budget,
-	catch_up_artifacts, check_import_interrupt, configure_scope, coverage, db, download, gaps,
-	guarded_listen, import, import_interrupted, import_signals, import_with_shutdown, init,
-	interruptible_blocking, load, lock, maintain_snapshot, maintenance_coverage_status,
-	maintenance_error, order_archives, parser, prepare_snapshot, reporting, retry_rejected, scope,
-	shard_queue, spansh_chain, spool, status, storage, worker, write_timing,
+	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, REBOOTSTRAP_PIN,
+	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
+	check_import_interrupt, configure_scope, coverage, db, download, gaps, guarded_listen, import,
+	import_interrupted, import_signals, import_with_shutdown, init, interruptible_blocking, load,
+	lock, maintenance, maintenance_coverage_status, order_archives, parser, reporting,
+	retry_rejected, scope, shard_queue, spansh_chain, spool, status, storage, worker, write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
@@ -17,7 +16,6 @@ use std::{
 	io::{BufReader, Read},
 	path::{Path, PathBuf},
 	sync::atomic::Ordering,
-	time::Duration,
 };
 
 #[derive(Parser)]
@@ -470,6 +468,8 @@ async fn dispatch() -> Result<()> {
 		database_volume: c.database_volume.clone(),
 		reserve: c.disk_reserve_bytes.unwrap_or(10_737_418_240),
 		reporting: report_config,
+		fence: None,
+		hosted: false,
 	};
 	if matches!(c.command, Command::Init) {
 		init(&c.root)?;
@@ -573,75 +573,30 @@ async fn dispatch() -> Result<()> {
 			allow_loopback_http,
 			once,
 		} => {
-			ensure!(
-				(3600..=604_800).contains(&interval_seconds),
-				"interval must be 3600..604800 seconds"
-			);
-			let _guard = lock(&c.root, "maintain.lock")?;
-			let shutdown = import_signals()?;
-			tokio::pin!(shutdown);
-			loop {
-				let mut signaled = false;
-				let mut retirements = Vec::new();
-				let cycle = {
-					let cycle_shutdown = async {
-						let result = (&mut shutdown).await;
-						signaled = true;
-						result
-					};
-					tokio::pin!(cycle_shutdown);
-					maintain_snapshot(
-						&c.root,
-						c.database_url.as_deref(),
+			maintenance::run(
+				maintenance::Config::cli(
+					maintenance::Settings {
+						root: c.root,
+						full_url,
+						day_url,
+						week_url,
+						month_url,
+						interval_seconds,
+						reserve_bytes,
 						max_record_bytes,
-						&guard,
-						cycle_shutdown,
-						&mut retirements,
-						async |retirements| {
-							prepare_snapshot(
-								&c.root,
-								[&full_url, &day_url, &week_url, &month_url],
-								reserve_bytes,
-								MaintenancePolicy {
-									allow_full,
-									month_mode: match (bootstrap, rebootstrap) {
-										(_, Some(Bootstrap::Month)) => MonthMode::Rebootstrap,
-										(Some(Bootstrap::Month), _) => MonthMode::Bootstrap,
-										_ => MonthMode::Normal,
-									},
-									retain_completed_per_tier,
-									loopback: allow_loopback_http,
-								},
-								retirements,
-							)
-							.await
-						},
-					)
-					.await
-				};
-				if signaled && cycle.is_err() && !once && retirements.is_empty() {
-					return cycle.map(|_| ());
-				}
-				let (mut state, stopped, error) = match cycle {
-					Ok((state, stopped)) => (state, stopped, None),
-					Err(error) => (maintenance_error(&c.root, &error)?, false, Some(error)),
-				};
-				state["retirements"] = serde_json::to_value(retirements)?;
-				atomic(&c.root.join("maintenance.json"), &state)?;
-				if (once || signaled)
-					&& let Some(error) = error
-				{
-					return Err(error);
-				}
-				println!("{state}");
-				if once || stopped {
-					break;
-				}
-				tokio::select! {
-					signal = &mut shutdown => { signal?; break; }
-					() = tokio::time::sleep(Duration::from_secs(interval_seconds)) => {}
-				}
-			}
+						allow_full,
+						bootstrap_month: bootstrap.is_some(),
+						allow_loopback_http,
+						retain_completed_per_tier,
+					},
+					c.database_url,
+					guard,
+					once,
+					rebootstrap.is_some(),
+				),
+				import_signals()?,
+			)
+			.await?;
 		}
 		Command::DiscoverArchives {
 			from,
@@ -798,7 +753,7 @@ async fn dispatch() -> Result<()> {
 		}
 		Command::Worker { once, replay_from } => {
 			let (observer, publisher) =
-				write_timing::start(&c.root, c.database_url.as_deref(), "eddn");
+				write_timing::start(&c.root, c.database_url.as_deref(), "eddn", None);
 			let result = observe(
 				observer,
 				worker(

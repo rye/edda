@@ -13,8 +13,8 @@ use tokio::{sync::watch, task::JoinHandle};
 /// # Errors
 /// Returns an error if configuration, credentials, storage, or HTTP serving fail.
 pub async fn run() -> Result<()> {
-	let (args, eddn) = edda_config::parse_or_exit(config::parse_from(std::env::args_os()))?;
-	let capture = eddn.map(eddn_capture::Capture::new).transpose()?;
+	let (args, services) = edda_config::parse_or_exit(config::parse_from(std::env::args_os()))?;
+	let capture = services.eddn.map(eddn_capture::Capture::new).transpose()?;
 	if args.speak_exploration {
 		bail!(
 			"Speech moved to edda-events-client. Start edda-ingest-api without --speak-exploration, then run edda-events-client --help for subscriptions and delivery actions."
@@ -38,6 +38,7 @@ pub async fn run() -> Result<()> {
 	let (shutdown_sender, shutdown) = watch::channel(false);
 	let network_shutdown = shutdown.clone();
 	let transport_shutdown = shutdown_sender.clone();
+	let shutdown_services = shutdown_sender.clone();
 	let (store, hub) = if let Some(config) = &args.commander_sql_config {
 		let (backend, hub) = sql_backend::Backend::start(
 			config,
@@ -100,14 +101,57 @@ pub async fn run() -> Result<()> {
 		.merge(crate::companion::router(companion_root, app)?);
 	let (capture_shutdown, _) = watch::channel(0);
 	let signal_task = watch_shutdown(shutdown_sender, capture_shutdown.clone())?;
-	let result = eddn_capture::serve_with_capture(capture, capture_shutdown, async move {
+	let serve = eddn_capture::serve_with_capture(capture, capture_shutdown, async move {
 		let result = http_boundary::serve(listener, routes, network_shutdown, tls).await;
 		transport_shutdown.send_replace(true);
 		result
-	})
-	.await;
+	});
+	let result = serve_with_maintenance(services.maintenance, shutdown_services, serve).await;
 	signal_task.abort();
 	result
+}
+
+async fn serve_with_maintenance(
+	settings: Option<edda_galaxy_sync::maintenance::Settings>,
+	shutdown: watch::Sender<bool>,
+	serve: impl Future<Output = Result<()>>,
+) -> Result<()> {
+	let Some(settings) = settings else {
+		return serve.await;
+	};
+	let maintenance = tokio::spawn(supervise_maintenance(settings, shutdown.subscribe()));
+	let result = serve.await;
+	shutdown.send_replace(true);
+	maintenance.await?;
+	result
+}
+
+async fn supervise_maintenance(
+	settings: edda_galaxy_sync::maintenance::Settings,
+	mut shutdown: watch::Receiver<bool>,
+) {
+	while !*shutdown.borrow() {
+		let stop = async {
+			let _ = shutdown.wait_for(|stopping| *stopping).await;
+			Ok(())
+		};
+		let result = async {
+			let database_url = std::env::var("DATABASE_URL")
+				.map_err(|_| anyhow::anyhow!("maintenance requires writer DATABASE_URL"))?;
+			let config = edda_galaxy_sync::maintenance::Config::new(settings.clone(), database_url);
+			Box::pin(edda_galaxy_sync::maintenance::run(config, stop)).await
+		}
+		.await;
+		match result {
+			Ok(()) => return,
+			Err(_) if *shutdown.borrow() => return,
+			Err(error) => eprintln!("Spansh maintenance stopped: {error:#}"),
+		}
+		tokio::select! {
+			_ = shutdown.wait_for(|stopping| *stopping) => return,
+			() = tokio::time::sleep(Duration::from_secs(30)) => {}
+		}
+	}
 }
 
 fn watch_shutdown(

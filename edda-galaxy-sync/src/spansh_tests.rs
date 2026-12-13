@@ -104,6 +104,8 @@ impl Fixture {
 							database_volume: None,
 							reserve: 0,
 							reporting: config,
+							fence: None,
+							hosted: false,
 						},
 					}
 					.run(
@@ -213,6 +215,8 @@ fn galaxy_wide_parser_admits_distant_systems_and_defers_unlocated_ones() -> Resu
 		database_volume: None,
 		reserve: 0,
 		reporting: reporting::Config::default(),
+		fence: None,
+		hosted: false,
 	};
 	let (send, mut recv) = mpsc::channel(2);
 	Import {

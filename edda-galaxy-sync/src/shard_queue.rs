@@ -343,7 +343,7 @@ async fn run_queue(
 	let preparation = spansh::Preparation::from_env()?;
 	let prefetch =
 		spansh::prefetch_pool(url.context("database URL required")?.parse()?, preparation);
-	let (observer, publisher) = write_timing::start(&guard.root, url, "import");
+	let (observer, publisher) = write_timing::start(&guard.root, url, "import", None);
 	let (writer, parser) = write_timing::share(observer);
 	let guard = guard.clone();
 	let url = url.map(str::to_owned);

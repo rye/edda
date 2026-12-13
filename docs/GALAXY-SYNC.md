@@ -793,8 +793,13 @@ Supply rolling URLs from the current Spansh downloads listing. Full URL defaults
 to `https://downloads.spansh.co.uk/galaxy.json.gz`. A full baseline/fallback is
 refused unless `--allow-full` is explicitly supplied. Failed cycles record
 partial coverage and retry on the next interval (minimum one hour); previous
-coverage is retained. `maintenance.json` records outcome. No scheduler is
-installed. SIGINT or SIGTERM during sleep exits with status 0. During
+coverage is retained. `maintenance.json` records the local outcome.
+Migration 0052 adds the PostgreSQL lease and status row used by both the CLI
+and opt-in API maintenance. The lease identifies the host that owns the local
+files. Completed generations supply validators for conditional HEAD requests.
+An HTTP 304 leaves the existing generation in place without downloading it.
+See the [runner upgrade and API settings](../ops/galaxy-import/README.md#upgrade-to-leased-maintenance).
+SIGINT or SIGTERM during sleep exits with status 0. During
 discovery or an HTTP download, either signal stops maintenance with status 130.
 During artifact verification, either signal stops hashing between reads and
 exits 130. The downloaded bytes stay on disk and a later run verifies them from

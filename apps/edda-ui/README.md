@@ -1,7 +1,8 @@
 # Edda UI
 
 Open `/` or `/backfill` for import progress, write latency, and throughput,
-`/galaxy` for coverage and system density, or `/events` for Live events.
+`/galaxy` for coverage and system density, `/explorer` for the full-screen
+galaxy explorer, or `/events` for Live events.
 These routes share one React shell, theme, and authenticated collector
 connection. The collector feeds a bounded in-memory list across React route
 changes. Freeze holds the displayed rows while intake continues. Clear
@@ -184,6 +185,33 @@ with cells of at least 1 ly. The feed runs one read-only aggregate at a time
 under a 750 ms statement timeout, shares the result with identical requests,
 and reports `busy` for others. The map falls back to the snapshot when the feed
 is unavailable. The import map continues to show historical import coverage.
+
+### Galaxy explorer
+
+`/explorer` fills the window below the dashboard header with one canvas. It
+switches between a top-down 2D map and a 3D orbit view, and keeps the view in
+the URL (`m`, `t`, `d`, `yaw`, `pitch`, `age`, `layer`, `system`) so a link
+restores it. Drag pans in 2D and orbits in 3D; shift-drag or right-drag pans
+in 3D. The wheel and pinch zoom about the pointer, and a two-finger twist turns
+the 3D view. With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
+`R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
+screen, `[` and `]` step the age threshold, Enter selects at the center and
+Escape closes the selection. `/` focuses the explorer's system search; choosing
+a result flies to the system.
+
+When a tile generation is available, the explorer draws tiles by level of
+detail: at most 96 tiles and 400,000 points per frame, four requests at a time,
+and a 256-tile cache. Clicking a drawn system opens the inspector. Without a
+generation, it draws the coverage snapshot's galaxy grid as one flat layer of
+cells and says why tiles are absent. Clicking a cell in either source lists up
+to 50 of its systems through `GET /v1/galaxy/systems`.
+
+"Not seen in" colors cells and systems older than the chosen threshold and
+lists matches for the current view or a drawn box. With tiles, the list is
+the nearest stale systems from a best-first tile search of at most 48 tiles
+per step. With the snapshot, it lists the most stale cells at the snapshot's
+30-day, 90-day, 1-year and 3-year edges. Changing the threshold recolors
+loaded data without a request.
 
 ### Galaxy explorer tiles
 

@@ -6,7 +6,7 @@ use axum::{
 	http::{HeaderMap, StatusCode},
 	routing::{get, post},
 };
-use edda_domain::query::CommodityQuery;
+use edda_domain::query::{CommodityQuery, StationQuery};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{
@@ -200,6 +200,7 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/galaxy/find-commodity", post(find))
+			.route("/v1/galaxy/find-station", post(find_station))
 			.layer(DefaultBodyLimit::max(4096)),
 		app.credentials.reader,
 		4096,
@@ -334,30 +335,7 @@ async fn find_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value
 	if !query.is_valid() {
 		return Err(error(StatusCode::BAD_REQUEST, "invalid_commodity_query"));
 	}
-	let (center, context) = if let Some(center) = query.center {
-		(
-			center,
-			json!({"kind":"explicit_coordinates","center_ly":center}),
-		)
-	} else {
-		let context = state.app.context().await.map_err(Error::from)?;
-		let center: [f64; 3] = serde_json::from_value(
-			context["confirmed_location"]["star_pos_ly"].clone(),
-		)
-		.map_err(|_| {
-			error(
-				StatusCode::CONFLICT,
-				"center_unavailable: no confirmed commander coordinates; supply center",
-			)
-		})?;
-		if !center.iter().all(|n| n.is_finite()) {
-			return Err(error(StatusCode::CONFLICT, "center_unavailable"));
-		}
-		(
-			center,
-			json!({"kind":"last_confirmed_commander","location":context["confirmed_location"],"transport_gap":context["transport_gap"]}),
-		)
-	};
+	let (center, context) = resolve_center(&state, query.center).await?;
 	let pool = state
 		.pool
 		.as_ref()
@@ -402,6 +380,65 @@ async fn find_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value
 			row["observation_age_seconds"] = json!(age);
 		}
 	}
+	value["center_context"] = context;
+	Ok(Json(value))
+}
+async fn resolve_center(
+	state: &Galaxy,
+	explicit: Option<[f64; 3]>,
+) -> Result<([f64; 3], Value), Error> {
+	let resolved = if let Some(center) = explicit {
+		(
+			center,
+			json!({"kind":"explicit_coordinates","center_ly":center}),
+		)
+	} else {
+		let context = state.app.context().await.map_err(Error::from)?;
+		let center: [f64; 3] = serde_json::from_value(
+			context["confirmed_location"]["star_pos_ly"].clone(),
+		)
+		.map_err(|_| {
+			error(
+				StatusCode::CONFLICT,
+				"center_unavailable: no confirmed commander coordinates; supply center",
+			)
+		})?;
+		if !center.iter().all(|n| n.is_finite()) {
+			return Err(error(StatusCode::CONFLICT, "center_unavailable"));
+		}
+		(
+			center,
+			json!({"kind":"last_confirmed_commander","location":context["confirmed_location"],"transport_gap":context["transport_gap"]}),
+		)
+	};
+	Ok(resolved)
+}
+
+async fn find_station(
+	State(state): State<Galaxy>,
+	body: axum::body::Bytes,
+) -> Result<Json<Value>, Error> {
+	tokio::time::timeout(Duration::from_secs(7), station_query(state, body))
+		.await
+		.map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))?
+}
+
+async fn station_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value>, Error> {
+	let query: StationQuery = serde_json::from_slice(&body)
+		.map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_station_query"))?;
+	if !query.is_valid() {
+		return Err(error(StatusCode::BAD_REQUEST, "invalid_station_query"));
+	}
+	let (center, context) = resolve_center(&state, query.center).await?;
+	let pool = state
+		.pool
+		.as_ref()
+		.ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_unavailable"))?;
+	let unavailable = |_| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_unavailable");
+	let mut db = pool.acquire().await.map_err(unavailable)?;
+	let mut value = edda_galaxy::find_station(&mut db, &query, center)
+		.await
+		.map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_unavailable"))?;
 	value["center_context"] = context;
 	Ok(Json(value))
 }
@@ -472,3 +509,6 @@ mod reader_pool_tests {
 		assert_eq!(TIERED_BEFORE_ACQUIRE, RefreshLedger);
 	}
 }
+
+#[cfg(test)]
+mod station_tests;

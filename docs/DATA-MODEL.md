@@ -59,7 +59,9 @@ and deterministic equal-time tie rules govern reconciliation. Inspect
 private companion history. Market identity survives carrier moves; stock must
 belong to a consistent station position/time. Unknown stock is not observed zero.
 Read [the galaxy crate](../edda-galaxy/README.md) and
-[commodity query contract](GALAXY-QUERY.md).
+[galaxy query contract](GALAXY-QUERY.md). `find_station` uses the same live
+system and station identity projection. It reads the winning capability
+fields and their individual observation clocks.
 
 ## Private commander pipeline
 

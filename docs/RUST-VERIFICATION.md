@@ -139,7 +139,7 @@ live credential or running ingestion service.
 
 | Former bridge assertion/workflow | Rust evidence |
 |---|---|
-| Actual stdio initialize/initialized handshake, tools capability, clean JSON-RPC stdout, exact sixteen-tool inventory and object schemas | Bridge protocol proof uses a bounded wire client against the pinned `rmcp = 3.7.0` server; malformed/non-protocol stdout cannot become a success |
+| Actual stdio initialize/initialized handshake, tools capability, clean JSON-RPC stdout, exact tool inventory and object schemas | Bridge protocol proof uses a bounded wire client against the pinned `rmcp = 3.7.0` server; malformed/non-protocol stdout cannot become a success |
 | Tool annotations reflect side effects | Discovery checks `readOnlyHint=false` and `idempotentHint=false` for `search_bodies`, true for pure tools, and `destructiveHint=false` throughout; the obsolete universal live-mode read-only assertion is intentionally corrected |
 | No catalog configuration reports `catalog_unavailable`; private context still works | Actual protocol call plus the commander/catalog proof above; no demand server or search call is configured in the live command |
 | Unsigned maximum system address and original source/receipt ages survive context projection | Protocol proof checks exact `18446744073709551615`, old source timestamp and separate receipt value |

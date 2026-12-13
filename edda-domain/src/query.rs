@@ -116,17 +116,184 @@ impl CommodityQuery {
 			&& self.commodity.len() <= 128
 			&& !self.commodity.chars().any(char::is_control)
 			&& self.commodity.bytes().any(|b| b.is_ascii_alphanumeric())
-			&& self.radius_ly.is_finite()
-			&& (0.0..=100_000.0).contains(&self.radius_ly)
-			&& (1..=100).contains(&self.limit)
+			&& valid_nearby(self.center, self.radius_ly, self.limit)
 			&& i64::try_from(self.min_stock).is_ok()
 			&& self
 				.max_age_seconds
 				.is_none_or(|n| n <= MAX_COMMODITY_AGE_SECONDS)
-			&& self
-				.center
-				.is_none_or(|p| p.iter().all(|n| n.is_finite() && n.abs() <= 1e7))
 	}
+}
+
+/// Canonical station service names accepted by `find_station`. Every name the
+/// source mapping in [`station_service`] produces appears here exactly once.
+pub const STATION_SERVICES: &[&str] = &[
+	"Apex Interstellar",
+	"Auto Dock",
+	"Bartender",
+	"Black Market",
+	"Commodities",
+	"Contacts",
+	"Crew Lounge",
+	"Docking",
+	"Engineering",
+	"Fleet Carrier Fuel",
+	"Fleet Carrier Management",
+	"Fleet Carrier Vendor",
+	"Flight Control",
+	"Frontline Solutions",
+	"Interstellar Factors",
+	"Material Trader",
+	"Mission Board",
+	"Outfitting",
+	"Pioneer Supplies",
+	"Powerplay",
+	"Redemption Office",
+	"Refuel",
+	"Repair",
+	"Restock",
+	"Search and Rescue",
+	"Shipyard",
+	"Social Space",
+	"Squadron Bank",
+	"Station Menu",
+	"Station Operations",
+	"Technology Broker",
+	"Universal Cartographics",
+	"Vista Genomics",
+];
+
+/// Resolve a known station service spelling or source alias.
+#[must_use]
+pub fn station_service(value: &str) -> Option<&'static str> {
+	Some(match station_symbol(value).as_str() {
+		"apexinterstellar" | "apexinterstellartransport" => "Apex Interstellar",
+		"autodock" => "Auto Dock",
+		"bartender" | "bar" => "Bartender",
+		"blackmarket" => "Black Market",
+		"carrierfuel" | "fleetcarrierfuel" => "Fleet Carrier Fuel",
+		"carriermanagement" | "fleetcarriermanagement" => "Fleet Carrier Management",
+		"carriervendor" | "fleetcarriervendor" => "Fleet Carrier Vendor",
+		"commodities" | "commoditymarket" | "market" => "Commodities",
+		"contacts" => "Contacts",
+		"crewlounge" => "Crew Lounge",
+		"dock" | "docking" => "Docking",
+		"engineer" | "engineering" => "Engineering",
+		"flightcontroller" | "flightcontrol" => "Flight Control",
+		"frontline" | "frontlinesolutions" => "Frontline Solutions",
+		"facilitator" | "interstellarfactors" | "interstellarfactorscontact" => {
+			"Interstellar Factors"
+		}
+		"materialtrader" => "Material Trader",
+		"missions" | "missionboard" => "Mission Board",
+		"outfitting" => "Outfitting",
+		"pioneersupplies" => "Pioneer Supplies",
+		"powerplay" => "Powerplay",
+		"refuel" | "refuelservice" => "Refuel",
+		"repair" => "Repair",
+		"rearm" | "restock" => "Restock",
+		"redemptionoffice" | "voucherredemption" => "Redemption Office",
+		"searchandrescue" | "searchrescue" => "Search and Rescue",
+		"shipyard" => "Shipyard",
+		"socialspace" => "Social Space",
+		"stationmenu" => "Station Menu",
+		"squadronbank" => "Squadron Bank",
+		"stationoperations" => "Station Operations",
+		"technologybroker" | "techbroker" => "Technology Broker",
+		"exploration" | "universalcartographics" => "Universal Cartographics",
+		"vistagenomics" => "Vista Genomics",
+		_ => return None,
+	})
+}
+
+/// Normalize a station capability label for comparison.
+#[must_use]
+pub fn station_symbol(value: &str) -> String {
+	value
+		.trim()
+		.trim_start_matches('$')
+		.trim_end_matches(';')
+		.chars()
+		.filter(|c| !c.is_ascii_whitespace() && !matches!(c, '-' | '_'))
+		.map(|c| c.to_ascii_lowercase())
+		.collect()
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PadSize {
+	Small,
+	Medium,
+	Large,
+}
+
+impl PadSize {
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Small => "small",
+			Self::Medium => "medium",
+			Self::Large => "large",
+		}
+	}
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct StationQuery {
+	/// Exact canonical service names; a station must offer every one.
+	#[cfg_attr(
+		feature = "schemars",
+		schemars(
+			length(min = 1),
+			extend("items" = {"type": "string", "enum": STATION_SERVICES})
+		)
+	)]
+	pub services: Vec<String>,
+	/// Minimum landing pad size.
+	pub min_pad: Option<PadSize>,
+	/// Allow a pad size inferred from station type to satisfy `min_pad` when the
+	/// station has no observed pad counts.
+	#[serde(default)]
+	pub allow_inferred_pads: bool,
+	/// Maximum distance in light seconds from the arrival star. Stations without
+	/// an observed arrival distance are excluded when this is set.
+	pub max_arrival_ls: Option<f64>,
+	/// Include known fleet and squadron carriers (excluded by default).
+	#[serde(default)]
+	pub include_carriers: bool,
+	/// Explicit [x,y,z] light-year coordinates; omission uses last confirmed commander location.
+	#[serde(default, alias = "center_ly", skip_serializing_if = "Option::is_none")]
+	pub center: Option<[f64; 3]>,
+	/// Search radius in light years, 0 to 100000 (default 100).
+	#[serde(default = "radius")]
+	pub radius_ly: f64,
+	/// Maximum rows, 1 to 100 (default 20).
+	#[serde(default = "limit")]
+	pub limit: u32,
+}
+
+impl StationQuery {
+	/// Checks service names and search bounds shared by HTTP and MCP.
+	#[must_use]
+	pub fn is_valid(&self) -> bool {
+		!self.services.is_empty()
+			&& self
+				.services
+				.iter()
+				.all(|s| STATION_SERVICES.contains(&s.as_str()))
+			&& self
+				.max_arrival_ls
+				.is_none_or(|n| n.is_finite() && n >= 0.0)
+			&& valid_nearby(self.center, self.radius_ly, self.limit)
+	}
+}
+
+fn valid_nearby(center: Option<[f64; 3]>, radius_ly: f64, limit: u32) -> bool {
+	(0.0..=100_000.0).contains(&radius_ly)
+		&& (1..=100).contains(&limit)
+		&& center.is_none_or(|p| p.iter().all(|n| n.abs() <= 1e7))
 }
 
 fn radius() -> f64 {
@@ -146,6 +313,29 @@ fn carriers() -> bool {
 mod tests {
 	use super::*;
 	use serde_json::{Value, from_value, json, to_value};
+
+	#[test]
+	fn canonical_station_services_match_the_source_mapping() {
+		assert!(
+			STATION_SERVICES.is_sorted_by(|a, b| a < b),
+			"sorted and unique"
+		);
+		for &name in STATION_SERVICES {
+			assert_eq!(station_service(name), Some(name), "{name}");
+		}
+		for alias in ["exploration", "techbroker", "$facilitator;", "rearm", "bar"] {
+			assert!(STATION_SERVICES.contains(&station_service(alias).unwrap()));
+		}
+		let query = |services: Value| {
+			from_value::<StationQuery>(json!({"services": services}))
+				.unwrap()
+				.is_valid()
+		};
+		assert!(query(json!(["Vista Genomics", "Repair"])));
+		assert!(!query(json!(["vistagenomics"])));
+		assert!(!query(json!(["Future Service"])));
+		assert!(!query(json!([])));
+	}
 
 	#[test]
 	fn construction_wire_defaults_explicit_fields_and_decimal_ids() {

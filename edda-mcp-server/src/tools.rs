@@ -6,7 +6,7 @@ use crate::{
 	views::{body_context_view, commander_context_view, opportunities_view},
 };
 use anyhow::{Context, Result, ensure};
-use edda_domain::query::{CommodityQuery, ConstructionHaulQuery, ConstructionQuery};
+use edda_domain::query::{CommodityQuery, ConstructionHaulQuery, ConstructionQuery, StationQuery};
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
 	handler::server::wrapper::Parameters,
@@ -59,6 +59,31 @@ impl Bridge {
 		json_result(
 			tokio::select! { () = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = operation => result },
 		)
+	}
+
+	#[tool(
+		description = "Find the nearest stations in the local galaxy projection that offer every requested service. Use exact names from the services enum, such as Vista Genomics or Universal Cartographics; other names are refused. Optional min_pad is small, medium or large and needs observed pad counts unless allow_inferred_pads accepts a size inferred from station type. Optional max_arrival_ls excludes stations without an observed arrival distance. Known fleet and squadron carriers are excluded unless include_carriers is true. Supply center [x,y,z] in light years or use the last confirmed commander location. Defaults: radius_ly 100, limit 20. Rows are nearest first, with straight-line distance, pad_basis (observed or inferred_from_type), per-field observation times and partial coverage.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn find_station(
+		&self,
+		Parameters(args): Parameters<StationQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		let operation = async {
+			ensure!(args.is_valid(), "invalid_station_query");
+			self.post("/v1/galaxy/find-station", &serde_json::to_value(args)?)
+				.await
+		};
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = operation => result,
+		})
 	}
 
 	#[tool(

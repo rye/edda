@@ -7,9 +7,9 @@ import { phaseFamily } from "../src/next/chart-data";
 import { feedFixtures } from "./next-fixtures";
 
 const membership = {
-	record: ["record_chunk", "record_location", "record_maintenance"],
 	entity: ["entity_upsert"],
 	prepare: ["prepare", "prepare_fallback"],
+	record: ["record_chunk", "record_location", "record_maintenance"],
 	transaction: ["chunk_write", "commit", "checkpoint"],
 };
 const fixture = feedFixtures()["write-timing"];
@@ -122,7 +122,7 @@ test("hidden families collapse and the time axis moves to the last visible plot"
 	}
 	expect(plots().at(-1)?.textContent).toBe("transaction");
 	expect(chart("transaction")).toBeNull();
-	expect(timeAxes()).toEqual(["prepare"]);
+	expect(timeAxes()).toEqual(["record"]);
 	// The EDDN phase is also on by default.
 	await click("All eddn · prepare_fallback series");
 	await click("All eddn · prepare_fallback series");

@@ -1046,3 +1046,26 @@ async fn dispatch() -> Result<()> {
 	}
 	Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn compaction_accepts_its_earlier_name() {
+		for name in ["compact-records", "compact-baseline"] {
+			let cli = Cli::try_parse_from(["edda-galaxy-sync", name, "--limit", "3"]).unwrap();
+			assert!(matches!(
+				cli.command,
+				Command::CompactRecords {
+					limit: 3,
+					apply: false
+				}
+			));
+		}
+		let mut command = Cli::command();
+		let help = command.render_long_help().to_string();
+		assert!(help.contains("compact-records"));
+		assert!(!help.contains("compact-baseline"));
+	}
+}

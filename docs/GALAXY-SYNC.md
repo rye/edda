@@ -77,12 +77,13 @@ Older importer binaries refuse to start once version 46 is recorded.
 Migration 0059 renames `baseline_chunk` to `system_record_chunk` and
 `baseline_system` to `system_record_location`, with their indexes and
 constraints. It also renames the five matching write timing phases in the
-retained samples. No table data is rewritten. The table renames need an `ACCESS EXCLUSIVE`
-lock on both tables for a few milliseconds.
+retained samples. The two record tables are not rewritten. Renaming them needs
+an `ACCESS EXCLUSIVE` lock on both for a few milliseconds.
 
 Stop the importer or maintenance, the EDDN worker, and all backfills, then run
-`"$SYNC" --root "$ROOT" migrate` and start the new binaries. `listen` does not
-connect to PostgreSQL and can keep running. New binaries need the new names, so
+`"$SYNC" --root "$ROOT" migrate` and start the new binaries. `listen` can keep
+running: it does not read or write galaxy tables, and only samples relation
+sizes when a storage budget needs them. New binaries need the new names, so
 migrate before starting them. If another transaction holds either table or the
 record write lock for more than 2 seconds, the migration fails without changes.
 Finish that transaction and run the command again.

@@ -627,25 +627,25 @@ mod tests {
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 44, 45, 47, 48, 51, 52]);
+		assert_eq!(versions, [36, 44, 45, 47, 48, 51, 52, 53]);
 		edda_galaxy::migrate_online(&mut db).await?;
 		let versions: Vec<i32> =
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 37, 38, 44, 45, 46, 47, 48, 50, 51, 52]);
+		assert_eq!(versions, [36, 37, 38, 44, 45, 46, 47, 48, 50, 51, 52, 53]);
 		// Recreate an installation with the two older online indexes.
 		sqlx::raw_sql(
-			"DROP TABLE edda_galaxy.coverage_import_categories, edda_galaxy.coverage_snapshot, edda_galaxy.import_progress, edda_galaxy.archive_receipt, edda_galaxy.backfill_cursor, edda_galaxy.maintenance_lease, edda_galaxy.maintenance_status;
+			"DROP TABLE edda_galaxy.coverage_import_categories, edda_galaxy.coverage_snapshot, edda_galaxy.import_progress, edda_galaxy.archive_receipt, edda_galaxy.backfill_cursor, edda_galaxy.maintenance_lease, edda_galaxy.maintenance_status, edda_galaxy.body_signal;
 			DROP INDEX edda_galaxy.galaxy_baseline_system_chunk, edda_galaxy.galaxy_system_prefix, edda_galaxy.galaxy_system_xz;
-			DELETE FROM edda_galaxy.migration WHERE version IN (44,46,48,50,51,52)",
+			DELETE FROM edda_galaxy.migration WHERE version IN (44,46,48,50,51,52,53)",
 		).execute(&mut db).await?;
 		edda_galaxy::migrate(&mut db).await?;
 		let versions: Vec<i32> =
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 37, 38, 44, 45, 47, 48, 51, 52]);
+		assert_eq!(versions, [36, 37, 38, 44, 45, 47, 48, 51, 52, 53]);
 
 		let root = tempfile::tempdir()?;
 		let mut import = fixture(database.options(), root.path()).await?;

@@ -76,6 +76,9 @@ fn unpack(stored: StoredRecord) -> Result<Record> {
 				}
 			} else if ["signals", "market", "shipyard", "outfitting"].contains(&field.as_str())
 				&& value.is_object()
+				&& (!is_body_count_map(prefix, field)
+					|| groups.contains_key(&p)
+					|| !groups.contains_key(prefix))
 			{
 				walk(value, &p, groups, stamps)?;
 			} else {
@@ -163,7 +166,7 @@ fn source_time(value: &Value) -> Result<String> {
 		.filter(|v| !v.is_null())
 		.map(timestamp)
 		.transpose()
-		.map(|v| v.unwrap_or_else(|| "0001-01-01T00:00:00.000000000Z".into()))
+		.map(|v| v.unwrap_or_else(|| crate::UNKNOWN_SPANSH_TIME.into()))
 }
 fn member_key(value: &Value, bodies: bool) -> Result<String> {
 	if bodies {
@@ -173,6 +176,79 @@ fn member_key(value: &Value, bodies: bool) -> Result<String> {
 		return Ok(format!("id64:{}", id(&value["id64"])?));
 	}
 	id(&value["id"])
+}
+fn is_body_count_map(prefix: &str, field: &str) -> bool {
+	field == "signals"
+		&& prefix
+			.strip_prefix("/bodies/")
+			.and_then(|member| member.split_once('/'))
+			.is_some_and(|(_, wrapper)| wrapper == "signals")
+}
+fn replace_body_counts(
+	current: &mut Value,
+	value: &Value,
+	stamps: &mut BTreeMap<String, Value>,
+	prefix: &str,
+	time: &str,
+	source: &str,
+) -> u64 {
+	let p = path(prefix, "signals");
+	let legacy_time = stamps
+		.get(&path(prefix, "updateTime"))
+		.and_then(|stamp| stamp[0].as_str())
+		.unwrap_or("");
+	let previous = stamps.get(&p).and_then(|stamp| stamp[0].as_str());
+	let decision = if previous.is_none() && time >= legacy_time {
+		// A complete map supersedes the legacy key-by-key aggregate.
+		Precedence::Incoming
+	} else {
+		observation_precedence(
+			time,
+			value,
+			previous.unwrap_or(legacy_time),
+			&current["signals"],
+		)
+	};
+	match decision {
+		Precedence::Incoming => {
+			let children = format!("{p}/");
+			let obsolete: Vec<_> = stamps
+				.range(children.clone()..)
+				.map(|(key, _)| key)
+				.take_while(|key| key.starts_with(&children))
+				.cloned()
+				.collect();
+			for key in obsolete {
+				stamps.remove(&key);
+			}
+			current["signals"] = value.clone();
+			stamps.insert(p, json!([time, source]));
+		}
+		Precedence::Older => return 1,
+		Precedence::Keep => {}
+	}
+	0
+}
+fn clear_stale_genera(current: &mut Value, stamps: &mut BTreeMap<String, Value>, prefix: &str) {
+	if is_body_count_map(prefix, "signals")
+		&& let Some(count_time) = stamps
+			.get(&path(prefix, "signals"))
+			.and_then(|stamp| stamp[0].as_str())
+		&& !crate::signals::has_biology(&current["signals"])
+	{
+		let genus_path = path(prefix, "genuses");
+		if stamps
+			.get(&genus_path)
+			.and_then(|stamp| stamp[0].as_str())
+			.is_some_and(|time| time <= count_time)
+		{
+			current
+				.as_object_mut()
+				.expect("reconciled object")
+				.remove("genuses");
+			stamps.remove(&genus_path);
+		}
+	}
 }
 fn reconcile(
 	current: &mut Value,
@@ -191,7 +267,12 @@ fn reconcile(
 		.as_object()
 		.context("baseline member must be an object")?
 	{
-		if value.is_null() {
+		if value.is_null()
+			|| (field == "genuses"
+				&& is_body_count_map(prefix, "signals")
+				&& value.as_array().is_some_and(Vec::is_empty))
+		{
+			// FSS lists provide no new genus evidence.
 			continue;
 		}
 		let p = path(prefix, field);
@@ -223,6 +304,8 @@ fn reconcile(
 			if !members.is_empty() || incoming.is_empty() {
 				current[field] = members.into_values().collect::<Vec<_>>().into();
 			}
+		} else if is_body_count_map(prefix, field) && value.is_object() {
+			dropped += replace_body_counts(current, value, stamps, prefix, time, source);
 		} else if ["signals", "market", "shipyard", "outfitting"].contains(&field.as_str())
 			&& value.is_object()
 		{
@@ -242,6 +325,7 @@ fn reconcile(
 			}
 		}
 	}
+	clear_stale_genera(current, stamps, prefix);
 	Ok(dropped)
 }
 pub(crate) fn decode(payload: &[u8]) -> Result<Vec<Record>> {
@@ -498,6 +582,9 @@ fn reconcile_chunk(
 	let encoded = if changed {
 		let mut encoded = encode(&records)?;
 		encoded.station_patches = retained_station_patches(&records)?;
+		for record in &records {
+			crate::signals::retained(&record.system, &record.stamps, true, &mut encoded.signals)?;
+		}
 		Some(encoded)
 	} else {
 		None
@@ -780,9 +867,10 @@ async fn write_chunk(
 	}
 	sqlx::query("DELETE FROM edda_galaxy.baseline_chunk WHERE hash IN (SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs=0 ORDER BY hash LIMIT 100)").execute(&mut *tx).await?;
 	let mut retained = encoded.station_patches.clone();
+	let mut signals = encoded.signals.clone();
 	measure(
 		Phase::BaselineMaintenance,
-		compact_fragments(&mut tx, 2, &mut retained),
+		compact_fragments(&mut tx, 2, &mut retained, &mut signals),
 		|rows| *rows as u64,
 	)
 	.await?;
@@ -802,6 +890,7 @@ async fn write_chunk(
 	report.dropped_older_fields += dropped;
 	report.invalid_spansh_system_clocks = input.invalid_clocks;
 	report.stale_spansh_system_clocks = input.stale_clocks;
+	crate::signals::write(&mut tx, signals).await?;
 	report.classification = "applied";
 	report.applied += addresses.len() as u64;
 	report.ignored = false;
@@ -816,6 +905,7 @@ struct EncodedChunk {
 	raw_system_bytes: i32,
 	entries: i32,
 	station_patches: Vec<Patch>,
+	signals: Vec<crate::signals::Observation>,
 }
 
 fn encode(records: &[Record]) -> Result<EncodedChunk> {
@@ -841,6 +931,7 @@ fn encode(records: &[Record]) -> Result<EncodedChunk> {
 		raw_system_bytes: i32::try_from(raw_system_bytes)?,
 		entries: i32::try_from(records.len())?,
 		station_patches: Vec::new(),
+		signals: Vec::new(),
 	})
 }
 
@@ -862,6 +953,7 @@ async fn compact_fragments(
 	db: &mut PgConnection,
 	limit: i64,
 	patches: &mut Vec<Patch>,
+	signals: &mut Vec<crate::signals::Observation>,
 ) -> Result<usize> {
 	let chunks:Vec<String>=sqlx::query_scalar("SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs>0 AND refs<entries ORDER BY hash LIMIT $1").bind(limit).fetch_all(&mut *db).await?;
 	let count = chunks.len();
@@ -889,6 +981,9 @@ async fn compact_fragments(
 			);
 		}
 		patches.extend(retained_station_patches(&retained)?);
+		for record in &retained {
+			crate::signals::retained(&record.system, &record.stamps, true, signals)?;
+		}
 		let new = store(db, &retained).await?.0;
 		let addresses: Vec<_> = live.iter().map(|(address, _)| address.as_str()).collect();
 		// Standalone maintenance only requires UPDATE on existing membership.
@@ -936,7 +1031,8 @@ pub async fn compact_baseline(db: &mut PgConnection, limit: i64, dry_run: bool) 
 		0
 	} else {
 		let mut patches = Vec::new();
-		let count = compact_fragments(&mut tx, limit, &mut patches).await?;
+		let mut signals = Vec::new();
+		let count = compact_fragments(&mut tx, limit, &mut patches, &mut signals).await?;
 		let latest = latest_observation_time(SystemTime::now().into());
 		apply(
 			&mut tx,
@@ -947,6 +1043,7 @@ pub async fn compact_baseline(db: &mut PgConnection, limit: i64, dry_run: bool) 
 			ApplyMode::Repack,
 		)
 		.await?;
+		crate::signals::write(&mut tx, signals).await?;
 		count
 	};
 	let deleted = if dry_run {
@@ -1044,6 +1141,57 @@ pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Res
 mod tests {
 	use super::*;
 
+	#[test]
+	fn legacy_signal_leaf_stamps_upgrade_to_a_complete_map() -> Result<()> {
+		let old = "2025-01-01T00:00:00.000000000Z";
+		let new = "2025-01-02T00:00:00.000000000Z";
+		let prefix = "/bodies/body:3/signals";
+		let mut record = Record {
+			system: json!({"bodies":[{"bodyId":3,"signals":{
+				"signals":{"Biological":2,"Geological":1},"genuses":["Stratum"],"updateTime":old
+			}}]}),
+			stamps: [
+				"bodyId",
+				"signals/signals/Biological",
+				"signals/signals/Geological",
+				"signals/genuses",
+				"signals/updateTime",
+			]
+			.into_iter()
+			.map(|path| (format!("/bodies/body:3/{path}"), json!([old, "fixture"])))
+			.collect(),
+		};
+		assert_eq!(unpack(pack(&record))?.stamps, record.stamps);
+		reconcile(
+			&mut record.system["bodies"][0]["signals"],
+			&json!({"signals":{"Human":1},"genuses":[]}),
+			&mut record.stamps,
+			prefix,
+			new,
+			"fixture",
+			new,
+		)?;
+		let roundtrip = unpack(pack(&record))?;
+		assert_eq!(
+			roundtrip.system["bodies"][0]["signals"]["signals"],
+			json!({"Human":1})
+		);
+		assert!(
+			roundtrip.system["bodies"][0]["signals"]
+				.get("genuses")
+				.is_none()
+		);
+		assert_eq!(
+			roundtrip.stamps[&format!("{prefix}/signals")],
+			json!([new, "fixture"])
+		);
+		assert!(
+			!roundtrip
+				.stamps
+				.contains_key(&format!("{prefix}/signals/Biological"))
+		);
+		Ok(())
+	}
 	#[test]
 	fn system_uses_its_oldest_clock_and_ignores_body_clocks() -> Result<()> {
 		let input = json!({

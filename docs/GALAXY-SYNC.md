@@ -156,7 +156,11 @@ details absent from the projection.
 The response's `includes` object reports `available` for requested facets with
 installed tables and `unavailable` for missing tables. Available facets appear
 as arrays on found systems, with an empty array when there are no projected
-rows. The galaxy reader needs SELECT on installed facet tables. Each facet table
+rows. Migration 0053 supplies the `body_signals` projection. Each body or ring
+row includes its system-local ID, coordinates, available facts, counts, any
+genus array and ring name, and the snapshot clocks. Availability indicates the
+table is installed. Coverage depends on completed ingestion and backfill.
+The galaxy reader needs SELECT on installed facet tables. Each facet table
 needs a `system_address` column of type `numeric` or `text`, so addresses above
 2^63 compare exactly, and an index led by that column.
 
@@ -1069,6 +1073,54 @@ DROP TABLE edda_galaxy.backfill_cursor;
 DELETE FROM edda_galaxy.migration WHERE version = 51;
 COMMIT;
 ```
+
+### Body and ring signals
+
+Install migration 0053 and upgrade every writer before running the signal
+backfill. Bound-role installs grant the public reader SELECT on
+`edda_galaxy.body_signal`. For a standalone reader, repeat the reader grant
+after migration. Restricted writers need SELECT, INSERT and UPDATE on
+`body_signal`.
+
+```sh
+"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" \
+  backfill --extractor body-signals --limit 1000 --delay-ms 25
+```
+
+The extractor uses its own revision and checkpoints in the 0051 cursor. It
+decodes each visited live chunk and projects counts, genera and ring hotspots.
+The command resumes from committed progress. At the default delay, 1,000
+chunks add about 25 seconds of pacing plus read, decode and write time.
+Measure the sample before extending the run. Leased forward writes execute in
+the fenced writer transaction. The backfill and standalone compaction are
+lease-exempt and compare observation clocks before replacing snapshots.
+
+Replay finalized `Journal.SAASignalsFound` and `Journal.FSSBodySignals` archives
+for pre-upgrade EDDN observations. For previously completed archives, use a
+fresh sync root with the identical scope directed at the same writer database.
+Use verified finalized manifests with the regular `download` and `import`
+commands. Existing entity receipts deduplicate the entity write while the
+signal projection independently accepts missing or newer observations.
+
+Signal counts use lowercase keys without the journal's symbol wrapper, such as
+`biological`, `planetarymininglocation` or `platinum`, and replace the full
+previously observed map. An omitted kind in a supplied map counts as zero. A
+missing count map leaves counts unchanged. A positive biological count with an empty genus list
+gives FSS evidence and preserves previously observed genera. A zero biological
+count clears genera at or before that observation. A genus observation does
+not establish a species or farm. Count and genus clocks are `timestamptz`
+values with source codes (1 for Spansh backfill, 2 for forward Spansh, and 3
+for EDDN). Empty snapshots retain their clocks in the row. Body facts fill in
+when a scan arrives after the signals: a changed Spansh record updates them,
+and an EDDN `Scan` updates an existing row without creating one.
+
+Ring rows use the ring's own local body ID, decoded from the Spansh ring ID64
+or taken from the journal's BodyID. A ring without a usable ID is skipped.
+Previously retained Spansh maps merged kinds by key. A backfill can project
+only the retained map, so it cannot recover historical omissions already lost
+to the old merge. A new complete dump observation replaces that map. For a
+real-data check, compare a known body and a known ring with source records,
+then inspect the same addresses using the batch route's `body_signals` include.
 
 ## Maintenance and validation
 

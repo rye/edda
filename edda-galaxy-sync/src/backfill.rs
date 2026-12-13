@@ -3,7 +3,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
-use edda_galaxy::backfill::{Batch, DryCursor, Extractor, Stations, System, batch};
+use edda_galaxy::backfill::{Batch, BodySignals, DryCursor, Extractor, Stations, System, batch};
 use serde_json::json;
 use sqlx::PgConnection;
 use std::{
@@ -35,6 +35,7 @@ pub(crate) struct Options {
 enum Choice {
 	Scan,
 	Stations,
+	BodySignals,
 }
 
 struct Scan;
@@ -95,6 +96,7 @@ pub(crate) async fn run(options: &Options, url: Option<&str>, guard: &ResourceGu
 	match options.extractor {
 		Choice::Scan => run_extractor(&Scan, options, url, guard).await,
 		Choice::Stations => run_extractor(&Stations, options, url, guard).await,
+		Choice::BodySignals => run_extractor(&BodySignals, options, url, guard).await,
 	}
 }
 

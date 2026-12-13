@@ -58,6 +58,16 @@ const STATIONS: &str = bounded_rows!(
 	ORDER BY station.key"
 );
 
+const BODY_SIGNALS: &str = bounded_rows!(
+	"SELECT requested.address,to_jsonb(signal)::text
+	FROM unnest($1::text[]) AS requested(address)
+	CROSS JOIN LATERAL (
+		SELECT * FROM edda_galaxy.body_signal
+		WHERE system_address=requested.address OFFSET 0
+	) AS signal
+	ORDER BY requested.address, signal.body_id"
+);
+
 #[derive(Clone, Copy, Deserialize, Eq, Hash, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Include {
@@ -80,11 +90,7 @@ macro_rules! facet_rows {
 impl Include {
 	fn contract(self) -> (&'static str, &'static str, &'static str) {
 		match self {
-			Self::BodySignals => (
-				"body_signals",
-				"edda_galaxy.body_signal",
-				facet_rows!("edda_galaxy.body_signal"),
-			),
+			Self::BodySignals => ("body_signals", "edda_galaxy.body_signal", BODY_SIGNALS),
 			Self::HighValueBodies => (
 				"high_value_bodies",
 				"edda_galaxy.body_value",

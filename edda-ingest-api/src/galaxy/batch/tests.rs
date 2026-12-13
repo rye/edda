@@ -70,7 +70,9 @@ async fn seed(db: &mut PgConnection) -> anyhow::Result<()> {
 			"coords": [1, 2, 3],
 			"bodyCount": 4,
 			"bodies": [
-				{"bodyId": 1, "mainStar": false, "spectralClass": "M"},
+				{"bodyId": 1, "mainStar": false, "spectralClass": "M",
+					"signals":{"updateTime":"2025-01-02T00:00:00Z",
+						"signals":{"Biological":1},"genuses":["$Codex_Ent_Stratum_Genus_Name;"]}},
 				{"bodyId": 0, "mainStar": true, "spectralClass": "K"}
 			],
 			"date": "2025-01-02T00:00:00Z"
@@ -81,7 +83,7 @@ async fn seed(db: &mut PgConnection) -> anyhow::Result<()> {
 	sqlx::raw_sql(
 		r#"CREATE ROLE batch_reader LOGIN;
 		 GRANT USAGE ON SCHEMA edda_galaxy TO batch_reader;
-		 GRANT SELECT ON edda_galaxy.entity TO batch_reader;
+		 GRANT SELECT ON edda_galaxy.entity, edda_galaxy.body_signal TO batch_reader;
 		 INSERT INTO edda_galaxy.entity (world,kind,key,data)
 		 SELECT 'live','system',n::text,jsonb_build_object('name','Decoy ' || n)
 		 FROM generate_series(1000,41000) n;
@@ -112,6 +114,7 @@ async fn assert_index_plans(db: &mut PgConnection) -> anyhow::Result<()> {
 	for (query, index) in [
 		(SYSTEMS, "entity_pkey"),
 		(STATIONS, "galaxy_station_address"),
+		(BODY_SIGNALS, "body_signal_pkey"),
 	] {
 		let lines: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {query}"))
 			.bind(&addresses)
@@ -151,13 +154,27 @@ async fn batch_uses_only_projections_and_indexed_lookups() -> anyhow::Result<()>
 	let response = call(&router, READER, request.clone()).await?;
 	assert_eq!(response.status(), StatusCode::OK);
 	assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-	let value: Value =
+	let mut value: Value =
 		serde_json::from_slice(&to_bytes(response.into_body(), RESPONSE_BYTES).await?)?;
+	let signals = value["systems"][2]
+		.as_object_mut()
+		.context("found system")?
+		.remove("body_signals")
+		.context("projected signals")?;
+	let signals = signals.as_array().context("signal rows")?;
+	assert_eq!(signals.len(), 1);
+	assert_eq!(signals[0]["body_id"], 1);
+	assert_eq!(signals[0]["signal_counts"], json!({"biological":1}));
+	assert_eq!(
+		signals[0]["genuses"],
+		json!(["$Codex_Ent_Stratum_Genus_Name;"])
+	);
+	assert!(signals[0].get("system_address").is_none());
 	assert_eq!(
 		value,
 		json!({
 			"systems":[
-				{"address":"2","status":"found","name":"Low","stations":[
+				{"address":"2","status":"found","name":"Low","body_signals":[],"stations":[
 					{"name":"Low Port","type":"Outpost","padInferredFromType":"medium"}
 				]},
 				{"address":"1","status":"unknown"},
@@ -165,33 +182,10 @@ async fn batch_uses_only_projections_and_indexed_lookups() -> anyhow::Result<()>
 				 "bodyCount":4,"observed_at":"2025-01-01","stations":[
 					{"name":"High Port","type":"Coriolis","landingPads":{"large":0},"services":["Refuel"],"distanceToArrival":0}
 				 ]},
-				{"address":"3","status":"found","name":"Empty","stations":[]}
+				{"address":"3","status":"found","name":"Empty","stations":[],"body_signals":[]}
 			],
-			"includes":{"body_signals":"unavailable","high_value_bodies":"unavailable"}
+			"includes":{"body_signals":"available","high_value_bodies":"unavailable"}
 		})
-	);
-
-	sqlx::raw_sql(
-		"CREATE TABLE edda_galaxy.body_signal (system_address numeric(20,0), body_id int, kind text);
-		 INSERT INTO edda_galaxy.body_signal VALUES (18446744073709551615,3,'biological');
-		 GRANT SELECT ON edda_galaxy.body_signal TO batch_reader;",
-	)
-	.execute(&mut db)
-	.await?;
-	let response = call(&router, READER, request.clone()).await?;
-	assert_eq!(response.status(), StatusCode::OK);
-	let value: Value =
-		serde_json::from_slice(&to_bytes(response.into_body(), RESPONSE_BYTES).await?)?;
-	assert_eq!(
-		value["includes"],
-		json!({"body_signals":"available","high_value_bodies":"unavailable"})
-	);
-	assert_eq!(value["systems"][0]["body_signals"], json!([]));
-	assert_eq!(value["systems"][3]["body_signals"], json!([]));
-	assert!(value["systems"][1].get("body_signals").is_none());
-	assert_eq!(
-		value["systems"][2]["body_signals"],
-		json!([{"body_id":3,"kind":"biological"}])
 	);
 
 	sqlx::raw_sql(

@@ -517,12 +517,25 @@ fn bounded_tree_bytes(root: &Path, allocated: bool) -> Result<u64> {
 			.checked_mul(512)
 			.context("owned cluster size overflow")?;
 	}
+	// PostgreSQL creates, renames and unlinks files while the walk runs, such as
+	// `pg_internal.init.<pid>`. An entry that vanishes between listing and
+	// inspection no longer occupies space, so the sample skips it.
+	let vanished = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
 	while let Some(dir) = dirs.pop() {
-		for e in fs::read_dir(dir)? {
+		let entries = match fs::read_dir(&dir) {
+			Ok(entries) => entries,
+			Err(error) if dir.as_path() != root && vanished(&error) => continue,
+			Err(error) => return Err(error.into()),
+		};
+		for e in entries {
 			let e = e?;
 			count += 1;
 			ensure!(count <= 20000, "owned cluster entry bound exceeded");
-			let m = e.path().symlink_metadata()?;
+			let m = match e.path().symlink_metadata() {
+				Ok(m) => m,
+				Err(error) if vanished(&error) => continue,
+				Err(error) => return Err(error.into()),
+			};
 			ensure!(
 				!m.file_type().is_symlink(),
 				"owned cluster contains unexpected symlink"
@@ -614,5 +627,45 @@ mod footprint_tests {
 		symlink(&file, root.join("unexpected-link"))?;
 		assert!(bounded_tree_bytes(&root, true).is_err());
 		Ok(())
+	}
+
+	#[test]
+	fn walk_skips_entries_removed_while_sampling() -> Result<()> {
+		struct Owned(PathBuf);
+		impl Drop for Owned {
+			fn drop(&mut self) {
+				let _ = fs::remove_dir_all(&self.0);
+			}
+		}
+		let root = std::env::temp_dir().join(format!("edda-footprint-{}", uuid::Uuid::new_v4()));
+		fs::DirBuilder::new().mode(0o700).create(&root)?;
+		let _owned = Owned(root.clone());
+		for n in 0..64 {
+			fs::write(root.join(format!("stable-{n}")), b"x")?;
+		}
+		let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+		// Mimic PostgreSQL's temporary files and directories that are renamed
+		// or removed while a sample lists them.
+		let churn = {
+			let (root, stop) = (root.clone(), stop.clone());
+			std::thread::spawn(move || -> std::io::Result<()> {
+				while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+					for n in 0..16 {
+						let temporary = root.join(format!("pg_internal.init.{n}"));
+						fs::write(&temporary, b"x")?;
+						fs::rename(&temporary, root.join("pg_internal.init"))?;
+						let directory = root.join(format!("pgsql_tmp{n}"));
+						fs::create_dir(&directory)?;
+						fs::write(directory.join("spill"), b"x")?;
+						fs::remove_dir_all(&directory)?;
+					}
+				}
+				Ok(())
+			})
+		};
+		let walks = (0..2000).try_for_each(|_| bounded_tree_bytes(&root, true).map(drop));
+		stop.store(true, std::sync::atomic::Ordering::Relaxed);
+		churn.join().expect("churn thread")?;
+		walks
 	}
 }

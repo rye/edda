@@ -27,7 +27,7 @@ pub(crate) struct Fence {
 }
 
 impl Fence {
-	pub(super) async fn acquire(db: &mut PgConnection, host: &str) -> Result<Option<Self>> {
+	pub(crate) async fn acquire(db: &mut PgConnection, host: &str) -> Result<Option<Self>> {
 		let mut tx = db.begin().await?;
 		let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
 			.bind(FENCE_LOCK)

@@ -12,12 +12,14 @@ pub struct Batch {
 	pub progress: Progress,
 	pub input_bytes: u64,
 	pub values: Arc<[Value]>,
+	pub digests: Arc<[String]>,
 }
 
 pub struct Chunks {
 	progress: Progress,
 	input_bytes: u64,
 	pending: Vec<Value>,
+	digests: Vec<String>,
 	bytes: usize,
 	observation_ceiling: Option<chrono::DateTime<chrono::Utc>>,
 	month_window: Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>,
@@ -29,6 +31,7 @@ impl Chunks {
 			progress,
 			input_bytes: 0,
 			pending: Vec::new(),
+			digests: Vec::new(),
 			bytes: 2,
 			observation_ceiling: None,
 			month_window: None,
@@ -55,6 +58,7 @@ impl Chunks {
 		n: u64,
 		decision: Decision,
 		value: Value,
+		digest: String,
 		input_bytes: u64,
 		emit: &mut impl FnMut(Batch) -> Result<()>,
 	) -> Result<()> {
@@ -82,6 +86,7 @@ impl Chunks {
 		match decision {
 			Decision::Selected => {
 				self.pending.push(value);
+				self.digests.push(digest);
 				self.bytes += bytes;
 				self.progress.selected += 1;
 			}
@@ -102,6 +107,7 @@ impl Chunks {
 			progress: self.progress.clone(),
 			input_bytes: self.input_bytes,
 			values: std::mem::take(&mut self.pending).into(),
+			digests: std::mem::take(&mut self.digests).into(),
 		})
 	}
 }
@@ -159,7 +165,9 @@ mod tests {
 			json!({"updateTime":"2198-06-01 00:00:00"}),
 		];
 		for (n, record) in (1..).zip(records) {
-			chunks.accept(n, Decision::Outside, record, 10, &mut |_| Ok(()))?;
+			chunks.accept(n, Decision::Outside, record, String::new(), 10, &mut |_| {
+				Ok(())
+			})?;
 		}
 		assert_eq!(
 			chunks.progress.observed_data_cutoff,
@@ -171,6 +179,7 @@ mod tests {
 			1,
 			Decision::Outside,
 			json!({"date":"2198-01-01T00:00:00Z"}),
+			String::new(),
 			10,
 			&mut |_| Ok(()),
 		)?;
@@ -191,6 +200,7 @@ mod tests {
 			1,
 			Decision::Outside,
 			json!({"date":oldest}),
+			String::new(),
 			10,
 			&mut |_| Ok(()),
 		)?;
@@ -199,9 +209,14 @@ mod tests {
 		let mut resumed = Chunks::new(progress);
 		resumed.measure(&month);
 		for (n, date) in [(2, "2025-01-01T00:00:00Z"), (3, "2026-12-11T21:59:00Z")] {
-			resumed.accept(n, Decision::Outside, json!({"date":date}), 10, &mut |_| {
-				Ok(())
-			})?;
+			resumed.accept(
+				n,
+				Decision::Outside,
+				json!({"date":date}),
+				String::new(),
+				10,
+				&mut |_| Ok(()),
+			)?;
 		}
 		assert_eq!(
 			resumed.progress.month_observations.unwrap().start,
@@ -230,7 +245,7 @@ mod tests {
 				} else {
 					Decision::Selected
 				};
-				c.accept(n, decision, json!({"id":n}), n, &mut emit)?;
+				c.accept(n, decision, json!({"id":n}), String::new(), n, &mut emit)?;
 			}
 			c.flush(&mut emit)?;
 			Ok(batches)
@@ -249,6 +264,7 @@ mod tests {
 				n,
 				Decision::Selected,
 				json!({"id":n,"raw":"x".repeat(if n == 3 { MAX + 1 } else { 300_000 })}),
+				String::new(),
 				n,
 				&mut emit,
 			)?;

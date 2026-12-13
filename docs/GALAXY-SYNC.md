@@ -47,9 +47,11 @@ import retained about 32 GB of raw system JSON in baseline chunks at a 6.4×
 compression ratio. That box averaged about 32 KB per system. Applying the
 observed compression ratio to the full dump estimates about 100 GB for baseline
 chunks. Per-system storage observed in the box projects to about 110 GB for
-system entity rows and their indexes and 35 GB for `baseline_system`. These
-figures extrapolate from a box import and exclude the retained dump and
-operational headroom.
+system entity rows and their indexes. A synthetic one-million-system membership
+emulation measured 178.4 bytes per system before replay proofs and 212.4 bytes
+with inline proofs, including indexes. Applying that growth to the previous
+35 GB `baseline_system` estimate gives about 42 GB. These figures exclude the
+retained dump and operational headroom.
 
 The operator decides whether to run a galaxy-wide import. Before starting,
 review the projected database and retained artifacts against the fixed
@@ -1640,6 +1642,25 @@ Admission/retention failures remain visible instead of raising the ceiling.
 Use `python3 scripts/test-galaxy-bootstrap.py` for the supervisor's offline
 header, process-ownership, bounded-cleanup/finally, durable-resumption, API-acceptance and obsolete-artifact-retention checks.
 
+## Exact Spansh replays
+
+Spansh imports hash each selected raw system record after the scope
+decision. An ordered batch can bypass reconciliation when its digests match
+committed membership, its input receipt is still present, and its timestamps
+are within the current admission cutoff. The writer checks the proof again if
+an earlier group may have changed the snapshot. Batches with any changed
+records go through the write path in full to preserve evidence and provenance.
+
+The batch proof includes `SPANSH_PROJECTION_VERSION`. Bump it when Spansh
+projection (including station capabilities, body signals and body values),
+reconciliation, or observation
+precedence changes so proofs made under the older rules expire. Use
+`--no-skip-replays` on import, reconcile,
+maintenance, or shard import to bypass proof lookup and population. Completed
+artifact and shard checkpoints still apply. `skipped_identical` is recorded in
+the durable file or shard checkpoint. Replay-only groups still commit shard
+checkpoints and leased maintenance progress through the writer transaction.
+
 ## Store write timing
 
 Run the explicit `migrate` command against the writer database to install
@@ -1673,6 +1694,9 @@ recompute percentiles from their sum.
 | `apply` | EDDN message preparation and projection, including its transaction. One row unit per non-ignored successful message, including duplicates. |
 | `chunk_write` | Spansh chunk write through savepoint release, including inline preparation when needed, projection and maintenance. Row units are system inputs in committed groups. Rolled-back attempts contribute timing without rows. |
 | `prepare` | Speculative baseline preparation, including reader acquisition, fetch, reconciliation, and encoding. Row units are system inputs on success. |
+| `spansh_parse` | Completed Spansh scan, including source verification and digesting. Excludes time sending batches to the preparation queue. Row units are systems scanned. |
+| `spansh_queue_wait` | Writer time waiting for the next batch to enter the ordered preparation queue. |
+| `spansh_digest_lookup` | Read-only batch proof lookup during preparation or revalidation in the writer transaction. One row unit per successful query. |
 | `prepare_wait` | Writer time waiting on an ordered preparation job. Checkpoint and group deadlines can split one job into several wait samples. No rows counted. |
 | `prepare_hit` | Prepared membership validated under the writer lock. One row unit per chunk. |
 | `prepare_lookup` | Read admitted baseline membership for admitted addresses. Row units are matched addresses. |

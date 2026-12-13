@@ -36,10 +36,13 @@ pub enum Phase {
 	BaselineMaintenance,
 	Commit,
 	Checkpoint,
+	SpanshDigestLookup,
+	SpanshParse,
+	SpanshQueueWait,
 }
 
 impl Phase {
-	pub const ALL: [Self; 21] = [
+	pub const ALL: [Self; 24] = [
 		Self::Decode,
 		Self::Apply,
 		Self::ChunkWrite,
@@ -61,6 +64,9 @@ impl Phase {
 		Self::BaselineMaintenance,
 		Self::Commit,
 		Self::Checkpoint,
+		Self::SpanshDigestLookup,
+		Self::SpanshParse,
+		Self::SpanshQueueWait,
 	];
 
 	#[must_use]
@@ -87,6 +93,9 @@ impl Phase {
 			Self::BaselineMaintenance => "baseline_maintenance",
 			Self::Commit => "commit",
 			Self::Checkpoint => "checkpoint",
+			Self::SpanshDigestLookup => "spansh_digest_lookup",
+			Self::SpanshParse => "spansh_parse",
+			Self::SpanshQueueWait => "spansh_queue_wait",
 		}
 	}
 }

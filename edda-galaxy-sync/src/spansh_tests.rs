@@ -24,6 +24,9 @@ struct Fixture {
 	scope: Scope,
 	sample_interval: Duration,
 	preparation: Preparation,
+	skip_replays: bool,
+	bound: usize,
+	artifact: &'static str,
 }
 
 impl Fixture {
@@ -42,7 +45,26 @@ impl Fixture {
 	async fn run_with_stop(
 		&self,
 		stop: Arc<AtomicBool>,
-		observer: impl FnMut(Phase, u64, bool, &AtomicBool) + Send + 'static,
+		mut observer: impl FnMut(Phase, u64, bool, &AtomicBool) + Send + 'static,
+	) -> Result<()> {
+		let signal = Arc::clone(&stop);
+		self.run_observed(
+			stop,
+			None,
+			Box::new(move |sample| {
+				if let Some((phase, _, rows, error)) = sample {
+					observer(phase, rows, error, &signal);
+				}
+			}),
+		)
+		.await
+	}
+
+	async fn run_observed(
+		&self,
+		stop: Arc<AtomicBool>,
+		fence: Option<crate::maintenance::Fence>,
+		observer: Observer,
 	) -> Result<()> {
 		let progress = if self.checkpoint().exists() {
 			load(&self.checkpoint())?
@@ -71,53 +93,50 @@ impl Fixture {
 		let handle = Handle::current();
 		let root = self.root.clone();
 		let scope = self.scope.clone();
-		let mut observer = observer;
+		let skip_replays = self.skip_replays;
+		let bound = self.bound;
+		let artifact = self.artifact;
 		let preparation = self.preparation;
 		tokio::task::spawn_blocking(move || {
-			let signal = Arc::clone(&stop);
-			observe_blocking(
-				Box::new(move |sample| {
-					if let Some((phase, _, rows, error)) = sample {
-						observer(phase, rows, error, &signal);
-					}
-				}),
-				|| {
-					let source = VerifiedArtifact::fixture(&root.join("source.json"))?;
-					let limit = StorageLimit::load(&root)?;
-					Import {
-						preparation,
-						timing: Timing {
-							group: FAULT_WINDOW,
-							checkpoint: FAULT_WINDOW,
-						},
-						source: &source,
-						encoding: "raw",
-						bound: 1024,
-						scope: &scope,
-						stop: &stop,
-						artifact: "fixture",
-						coverage_artifact: None,
-						checkpoint: CheckpointTarget::File(&root.join("progress.json")),
-						limit: &limit,
-						guard: &ResourceGuard {
-							root: root.clone(),
-							database_volume: None,
-							reserve: 0,
-							reporting: config,
-							fence: None,
-							hosted: false,
-						},
-					}
-					.run(
-						&handle,
-						progress,
-						(&mut db, pool),
-						&mut budget,
-						&mut reporting,
-						Box::new(|_| {}),
-					)
-				},
-			)
+			let (observer, parser_and_readers) = crate::write_timing::share(observer);
+			observe_blocking(observer, || {
+				let source = VerifiedArtifact::fixture(&root.join("source.json"))?;
+				let limit = StorageLimit::load(&root)?;
+				Import {
+					preparation,
+					timing: Timing {
+						group: FAULT_WINDOW,
+						checkpoint: FAULT_WINDOW,
+						skip_replays,
+					},
+					source: &source,
+					encoding: "raw",
+					bound,
+					scope: &scope,
+					stop: &stop,
+					artifact,
+					coverage_artifact: None,
+					checkpoint: CheckpointTarget::File(&root.join("progress.json")),
+					limit: &limit,
+					guard: &ResourceGuard {
+						no_skip_replays: false,
+						root: root.clone(),
+						database_volume: None,
+						reserve: 0,
+						reporting: config,
+						fence,
+						hosted: false,
+					},
+				}
+				.run(
+					&handle,
+					progress,
+					(&mut db, pool),
+					&mut budget,
+					&mut reporting,
+					parser_and_readers,
+				)
+			})
 		})
 		.await?
 	}
@@ -146,11 +165,13 @@ fn system(n: usize) -> Value {
 }
 
 fn configure_budget(root: &Path, margin: u64) -> Result<()> {
+	let source = root.join("source.json");
+	let bytes = fs::metadata(&source)?.len().max(65_536);
 	budget::configure(
 		root,
 		&Artifact {
 			url: "https://example.invalid/fixture.gz".into(),
-			bytes: 65536,
+			bytes,
 			sha256: None,
 			etag: "\"fixture\"".into(),
 			encoding: "gzip".into(),
@@ -160,7 +181,7 @@ fn configure_budget(root: &Path, margin: u64) -> Result<()> {
 		},
 		vec![],
 		margin,
-		Some(root.join("source.json")),
+		Some(source),
 		StorageLimit::default(),
 	)
 }
@@ -181,6 +202,7 @@ fn parsed_chunks_are_checkpointed_only_after_commit_and_flush() -> Result<()> {
 			n,
 			crate::scope::Decision::Selected,
 			json!({"id64": n}),
+			String::new(),
 			n,
 			&mut emit,
 		)?;
@@ -211,6 +233,7 @@ fn galaxy_wide_parser_admits_distant_systems_and_defers_unlocated_ones() -> Resu
 	let source = VerifiedArtifact::fixture(&source)?;
 	let stop = AtomicBool::new(false);
 	let guard = ResourceGuard {
+		no_skip_replays: false,
 		root: dir.path().into(),
 		database_volume: None,
 		reserve: 0,
@@ -270,6 +293,9 @@ async fn checkpoint_counts_rejected_older_dump_fields() -> Result<()> {
 		options: database.options(),
 		sample_interval: FAULT_WINDOW,
 		preparation: Preparation::default(),
+		skip_replays: true,
+		bound: 1024,
+		artifact: "fixture",
 		scope: Scope::Box {
 			center_ly: [0.; 3],
 			half_extent_ly: 500.,
@@ -322,6 +348,9 @@ async fn prove_group_recovery(mut db: PgConnection, options: PgConnectOptions) -
 		options,
 		sample_interval: FAULT_WINDOW,
 		preparation: Preparation::default(),
+		skip_replays: true,
+		bound: 1024,
+		artifact: "fixture",
 		scope: Scope::Box {
 			center_ly: [0.; 3],
 			half_extent_ly: 500.,
@@ -529,6 +558,7 @@ async fn checkpoint_waits_for_the_first_preparation_and_commit() -> Result<()> {
 			},
 			input_bytes: ordinal,
 			values: vec![json!({"id64": ordinal})].into(),
+			digests: Arc::default(),
 		}
 	}
 	let (ordered, queue) = mpsc::channel(2);
@@ -541,6 +571,7 @@ async fn checkpoint_waits_for_the_first_preparation_and_commit() -> Result<()> {
 		.send(PreparingBatch {
 			batch: batch(64),
 			job: Some(first),
+			source: None,
 		})
 		.await?;
 	let second = tokio::spawn(async {
@@ -556,6 +587,7 @@ async fn checkpoint_waits_for_the_first_preparation_and_commit() -> Result<()> {
 		.send(PreparingBatch {
 			batch: batch(128),
 			job: Some(second),
+			source: None,
 		})
 		.await?;
 	drop(ordered);
@@ -615,6 +647,7 @@ async fn busy_preparation_pool_preserves_unprepared_batches() -> Result<()> {
 		},
 		input_bytes: 1,
 		values: vec![system(1)].into(),
+		digests: Arc::default(),
 	})
 	.await?;
 
@@ -628,6 +661,7 @@ async fn busy_preparation_pool_preserves_unprepared_batches() -> Result<()> {
 	};
 	let counts = Arc::new(std::sync::Mutex::new((0, 0)));
 	let observed = Arc::clone(&counts);
+	let epoch = Arc::new(AtomicU64::new(0));
 	let ((), batch) = tokio::join!(
 		prepare_queue(
 			parsed,
@@ -635,7 +669,7 @@ async fn busy_preparation_pool_preserves_unprepared_batches() -> Result<()> {
 			pool,
 			"fixture",
 			settings,
-			(Box::new(|_| {}), writer)
+			(Box::new(|_| {}), writer, false, epoch)
 		),
 		edda_galaxy::write_timing::observe(
 			Box::new(move |sample| {
@@ -659,6 +693,7 @@ async fn busy_preparation_pool_preserves_unprepared_batches() -> Result<()> {
 					},
 					input_bytes: 2,
 					values: vec![system(2)].into(),
+					digests: Arc::default(),
 				})
 				.await?;
 				drop(send);
@@ -701,6 +736,9 @@ fn deadline_fixture(
 		options: database.options().options([("lock_timeout", "0")]),
 		sample_interval: FAULT_WINDOW,
 		preparation: Preparation::default(),
+		skip_replays: false,
+		bound: 1024,
+		artifact: "fixture",
 		scope: Scope::Box {
 			center_ly: [0.; 3],
 			half_extent_ly: 500.,
@@ -870,3 +908,397 @@ async fn assert_shared_payload_read(db: &mut PgConnection) -> Result<()> {
 	assert_eq!(*samples.lock().unwrap(), [1, 1, 1]);
 	Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit isolated PostgreSQL equivalence and statement proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture compares each retained state with replay filtering enabled and disabled"
+)]
+async fn exact_replay_preserves_rows_evidence_and_checkpoint() -> Result<()> {
+	let systems: Vec<_> = (1..=128)
+		.map(|n| {
+			let mut value = system(n);
+			value["date"] = json!("2026-10-30T00:00:00Z");
+			value["timestamps"] = json!({"factions":"2026-10-29T23:30:00Z"});
+			value
+		})
+		.collect();
+	let original = serde_json::to_vec(&systems)?;
+	let mut first = systems[..64].to_vec();
+	first[0]["name"] = json!("New first system");
+	first[0]["date"] = json!("2026-11-01T00:00:00Z");
+	first[0]["updateTime"] = first[0]["date"].clone();
+	first.extend_from_slice(&systems[..64]);
+	let lookahead = serde_json::to_vec(&first)?;
+	let mut repeated_member = system(999);
+	repeated_member["bodies"] = json!([
+		{"bodyId": 1, "name": "Older", "updateTime": "2026-10-30T00:00:00Z"},
+		{"bodyId": 1, "name": "Newer", "updateTime": "2026-10-31T00:00:00Z"}
+	]);
+	let repeated_member = serde_json::to_vec(&[repeated_member])?;
+	let mut overlap = systems;
+	overlap[69]["population"] = json!(5);
+	overlap[70]["name"] = json!("Changed system");
+	overlap[70]["date"] = json!("2026-10-31T00:00:00Z");
+	overlap[70]["updateTime"] = overlap[70]["date"].clone();
+	let overlap = serde_json::to_vec(&overlap)?;
+	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+	let mut snapshots = Vec::new();
+	for skip_replays in [false, true] {
+		let database = pg.create_database().await?;
+		let mut db = database.connect().await?;
+		edda_galaxy::migrate(&mut db).await?;
+		// Use the same receipt time on both paths to compare all evidence columns.
+		sqlx::query("ALTER TABLE edda_galaxy.evidence ALTER COLUMN received_at SET DEFAULT '2100-01-01 UTC'::timestamptz")
+			.execute(&mut db)
+			.await?;
+		let root = tempfile::tempdir()?;
+		let path = root.path().join("source.json");
+		let mut fixture = Fixture {
+			root: root.path().into(),
+			options: database.options(),
+			scope: Scope::All { all: true },
+			sample_interval: FAULT_WINDOW,
+			preparation: Preparation::default(),
+			skip_replays,
+			bound: 1024,
+			artifact: "fixture",
+		};
+		fs::write(&path, &original)?;
+		configure_budget(root.path(), 0)?;
+		fixture.run(|_, _, _, _| {}).await?;
+		let seed = retained_tables(&mut db).await?;
+		let replay_cutoffs: Vec<String> = sqlx::query_scalar(
+			"SELECT source_batch[3] FROM edda_galaxy.baseline_system WHERE source_batch IS NOT NULL ORDER BY address",
+		)
+		.fetch_all(&mut db)
+		.await?;
+		assert_eq!(replay_cutoffs, ["2026-10-30T00:00:00.000000000Z"; 2]);
+		if skip_replays {
+			// Statement triggers also reject attempted writes whose WHERE clause
+			// matches nothing or whose ON CONFLICT clause avoids changing rows.
+			sqlx::raw_sql(
+				"CREATE FUNCTION public.reject_replay_write() RETURNS trigger LANGUAGE plpgsql
+				 AS $$ BEGIN RAISE EXCEPTION 'unexpected replay statement on %', TG_TABLE_NAME; END $$",
+			)
+			.execute(&mut db)
+			.await?;
+			for table in ["baseline_chunk", "baseline_system", "entity", "evidence"] {
+				sqlx::raw_sql(&format!(
+					"CREATE TRIGGER reject_replay_write BEFORE INSERT OR UPDATE OR DELETE
+					 ON edda_galaxy.{table} FOR EACH STATEMENT EXECUTE FUNCTION public.reject_replay_write()"
+				))
+				.execute(&mut db)
+				.await?;
+			}
+		}
+
+		fs::remove_file(fixture.checkpoint())?;
+		fixture.artifact = "fixture-replay";
+		let started = Instant::now();
+		let lookups = Arc::new(AtomicU64::new(0));
+		let observed = Arc::clone(&lookups);
+		fixture
+			.run(move |phase, rows, failed, _| {
+				if matches!(phase, Phase::SpanshDigestLookup) && !failed {
+					observed.fetch_add(rows, Ordering::Relaxed);
+				}
+			})
+			.await?;
+		let elapsed = started.elapsed();
+		assert_eq!(
+			lookups.load(Ordering::Relaxed),
+			if skip_replays { 2 } else { 0 }
+		);
+		let replay = load::<Progress>(&fixture.checkpoint())?;
+		assert_eq!(replay.skipped_identical, if skip_replays { 128 } else { 0 });
+		assert_eq!(
+			(replay.ordinal, replay.selected, replay.complete),
+			(128, 128, true)
+		);
+		assert_eq!(retained_tables(&mut db).await?, seed);
+		eprintln!(
+			"128-record fixture: filter={skip_replays}, skipped={}, elapsed={elapsed:?}",
+			replay.skipped_identical
+		);
+
+		if skip_replays {
+			sqlx::query("DROP FUNCTION public.reject_replay_write() CASCADE")
+				.execute(&mut db)
+				.await?;
+		}
+		let mut overlap_snapshots = Vec::new();
+		for (source, artifact) in [
+			(&overlap, "fixture-overlap"),
+			(&original, "fixture-older"),
+			(&original, "fixture-older-replay"),
+		] {
+			fixture.artifact = artifact;
+			fs::remove_file(fixture.checkpoint())?;
+			fs::write(&path, source)?;
+			fixture.run(|_, _, _, _| {}).await?;
+			let progress = load::<Progress>(&fixture.checkpoint())?;
+			assert_eq!(
+				progress.skipped_identical,
+				if skip_replays { 64 } else { 0 }
+			);
+			assert_eq!(
+				(progress.ordinal, progress.selected, progress.complete),
+				(128, 128, true)
+			);
+			let winner = edda_galaxy::read_system(&mut db, 71).await?.unwrap();
+			assert_eq!(winner["name"], "Changed system");
+			let single_field = edda_galaxy::read_system(&mut db, 70).await?.unwrap();
+			assert_eq!(single_field["population"], 5);
+			if artifact != "fixture-overlap" {
+				assert!(progress.dropped_older_fields > 0);
+			}
+			overlap_snapshots.push((
+				retained_tables(&mut db).await?,
+				progress.dropped_older_fields,
+			));
+		}
+		fs::remove_file(fixture.checkpoint())?;
+		fs::write(&path, &lookahead)?;
+		fixture.artifact = "fixture-lookahead";
+		fixture.run(|_, _, _, _| {}).await?;
+		let progress = load::<Progress>(&fixture.checkpoint())?;
+		assert_eq!((progress.ordinal, progress.skipped_identical), (128, 0));
+		let winner = edda_galaxy::read_system(&mut db, 1).await?.unwrap();
+		assert_eq!(winner["name"], "New first system");
+		overlap_snapshots.push((
+			retained_tables(&mut db).await?,
+			progress.dropped_older_fields,
+		));
+
+		fs::write(&path, &repeated_member)?;
+		for replay in [false, true] {
+			fs::remove_file(fixture.checkpoint())?;
+			fixture.run(|_, _, _, _| {}).await?;
+			let progress = load::<Progress>(&fixture.checkpoint())?;
+			assert_eq!(progress.skipped_identical, 0);
+			assert_eq!(progress.dropped_older_fields > 0, replay);
+			overlap_snapshots.push((
+				retained_tables(&mut db).await?,
+				progress.dropped_older_fields,
+			));
+		}
+
+		snapshots.push((seed, overlap_snapshots));
+		db.close().await?;
+	}
+	assert_eq!(snapshots[0], snapshots[1]);
+	pg.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit isolated PostgreSQL proof for replay under a maintenance lease"]
+async fn leased_replay_updates_progress_and_refuses_a_stale_fence() -> Result<()> {
+	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate(&mut db).await?;
+
+	let root = tempfile::tempdir()?;
+	let systems: Vec<_> = (1..=128).map(system).collect();
+	fs::write(
+		root.path().join("source.json"),
+		serde_json::to_vec(&systems)?,
+	)?;
+	configure_budget(root.path(), 0)?;
+	let fixture = Fixture {
+		root: root.path().into(),
+		options: database.options(),
+		scope: Scope::All { all: true },
+		sample_interval: FAULT_WINDOW,
+		preparation: Preparation::default(),
+		skip_replays: true,
+		bound: 1024,
+		artifact: "fixture",
+	};
+	fixture.run(|_, _, _, _| {}).await?;
+	let retained = retained_tables(&mut db).await?;
+	let fence = crate::maintenance::Fence::acquire(&mut db, "fixture-a")
+		.await?
+		.context("fixture should acquire the maintenance lease")?;
+	// Hosted maintenance creates the status row before starting the import.
+	sqlx::query("INSERT INTO edda_galaxy.maintenance_status (phase) VALUES ('importing')")
+		.execute(&mut db)
+		.await?;
+
+	fs::remove_file(fixture.checkpoint())?;
+	let stop = Arc::new(AtomicBool::new(false));
+	fixture
+		.run_observed(Arc::clone(&stop), Some(fence.clone()), Box::new(|_| {}))
+		.await?;
+	let replay = load::<Progress>(&fixture.checkpoint())?;
+	assert!(replay.complete);
+	assert_eq!((replay.ordinal, replay.skipped_identical), (128, 128));
+	let ordinal: i64 =
+		sqlx::query_scalar("SELECT ordinal FROM edda_galaxy.maintenance_status WHERE singleton")
+			.fetch_one(&mut db)
+			.await?;
+	assert_eq!(ordinal, 128);
+
+	sqlx::query(
+		"UPDATE edda_galaxy.maintenance_lease SET expires_at=clock_timestamp()-interval '1 second'",
+	)
+	.execute(&mut db)
+	.await?;
+	let _replacement = crate::maintenance::Fence::acquire(&mut db, "fixture-b")
+		.await?
+		.context("fixture should take over the expired maintenance lease")?;
+	fs::remove_file(fixture.checkpoint())?;
+	let error = fixture
+		.run_observed(stop, Some(fence), Box::new(|_| {}))
+		.await
+		.expect_err("replay advanced with a stale lease");
+	assert!(
+		format!("{error:#}").contains("Spansh maintenance fencing check failed"),
+		"{error:#}"
+	);
+	assert!(!fixture.checkpoint().exists());
+	assert_eq!(retained_tables(&mut db).await?, retained);
+
+	db.close().await?;
+	pg.stop().await
+}
+
+#[test]
+fn hashes_only_selected_records_and_parses_the_import_opt_out() -> Result<()> {
+	use crate::scope::Decision;
+	for decision in [Decision::Outside, Decision::Deferred] {
+		assert_eq!(selected_digest(decision, false, b"raw"), "");
+	}
+	assert_eq!(selected_digest(Decision::Selected, true, b"raw"), "");
+	assert_eq!(
+		selected_digest(Decision::Selected, false, b"raw"),
+		parser::raw_record_digest(b"raw")
+	);
+	let cli = <crate::Cli as clap::Parser>::try_parse_from([
+		"edda-galaxy-sync",
+		"import",
+		"--manifest",
+		"fixture.json",
+		"--no-skip-replays",
+	])?;
+	assert!(cli.no_skip_replays);
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit isolated PostgreSQL mixed-batch replay proof"]
+async fn mixed_replay_skips_unchanged_batches_after_earlier_writes() -> Result<()> {
+	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate(&mut db).await?;
+	let root = tempfile::tempdir()?;
+	let path = root.path().join("source.json");
+	let fixture = Fixture {
+		root: root.path().into(),
+		options: database.options(),
+		scope: Scope::All { all: true },
+		sample_interval: FAULT_WINDOW,
+		preparation: Preparation::default(),
+		skip_replays: true,
+		bound: 1024,
+		artifact: "mixed-fixture",
+	};
+	let mut systems: Vec<_> = (1..=4000).map(system).collect();
+	fs::write(&path, serde_json::to_vec(&systems)?)?;
+	configure_budget(root.path(), 0)?;
+	fixture.run(|_, _, _, _| {}).await?;
+	assert_eq!(
+		load::<Progress>(&fixture.checkpoint())?.skipped_identical,
+		0
+	);
+	for (index, system) in systems.iter_mut().enumerate() {
+		if (index % 1000 / 64).is_multiple_of(2) {
+			system["name"] = json!(format!("Changed {}", index + 1));
+			system["updateTime"] = json!("2026-11-01T00:00:00Z");
+		}
+	}
+	fs::remove_file(fixture.checkpoint())?;
+	fs::write(&path, serde_json::to_vec(&systems)?)?;
+	configure_budget(root.path(), 0)?;
+	fixture.run(|_, _, _, _| {}).await?;
+	let replay = load::<Progress>(&fixture.checkpoint())?;
+	assert_eq!(
+		(replay.selected, replay.skipped_identical, replay.complete),
+		(4000, 1952, true)
+	);
+	assert_eq!(
+		edda_galaxy::read_system(&mut db, 1).await?.unwrap()["name"],
+		"Changed 1"
+	);
+	db.close().await?;
+	pg.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit isolated PostgreSQL benchmark using a pre-existing bounded raw Spansh array"]
+async fn measure_bounded_spansh_replay() -> Result<()> {
+	let source = std::env::var_os("EDDA_SPANSH_REPLAY_FIXTURE")
+		.context("EDDA_SPANSH_REPLAY_FIXTURE must name a bounded raw Spansh JSON array")?;
+	let bytes = fs::metadata(&source)?.len();
+	anyhow::ensure!(
+		bytes <= 32 * 1024 * 1024,
+		"Spansh replay fixture exceeds 32 MiB"
+	);
+	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate(&mut db).await?;
+	let root = tempfile::tempdir()?;
+	fs::copy(source, root.path().join("source.json"))?;
+	configure_budget(root.path(), 0)?;
+	let mut fixture = Fixture {
+		root: root.path().into(),
+		options: database.options(),
+		scope: Scope::All { all: true },
+		sample_interval: FAULT_WINDOW,
+		preparation: Preparation::default(),
+		skip_replays: true,
+		bound: 16 * 1024 * 1024,
+		artifact: "fixture",
+	};
+	fixture.run(|_, _, _, _| {}).await?;
+	let mut timings = [[0.0; 2]; 3];
+	for trial in &mut timings {
+		for (index, skip_replays) in [false, true].into_iter().enumerate() {
+			fixture.skip_replays = skip_replays;
+			fs::remove_file(fixture.checkpoint())?;
+			let started = Instant::now();
+			fixture.run(|_, _, _, _| {}).await?;
+			let elapsed = started.elapsed().as_secs_f64();
+			trial[index] = elapsed;
+			let replay = load::<Progress>(&fixture.checkpoint())?;
+			anyhow::ensure!(
+				replay.selected > 0,
+				"Spansh replay fixture selected no records"
+			);
+			let selected = f64::from(u32::try_from(replay.selected)?);
+			let skipped = f64::from(u32::try_from(replay.skipped_identical)?);
+			let skip_rate = 100.0 * skipped / selected;
+			eprintln!(
+				"filter={skip_replays}, bytes={bytes}, selected={}, skipped={} ({skip_rate:.1}%), elapsed={elapsed:.3}s, selected/s={:.0}",
+				replay.selected,
+				replay.skipped_identical,
+				selected / elapsed
+			);
+		}
+	}
+	let median = |index| {
+		let mut samples = timings.map(|trial| trial[index]);
+		samples.sort_unstable_by(f64::total_cmp);
+		samples[1]
+	};
+	eprintln!("median time saved: {:.3}s", median(0) - median(1));
+	db.close().await?;
+	pg.stop().await
+}
+
+#[path = "spansh_benchmark.rs"]
+mod benchmark;

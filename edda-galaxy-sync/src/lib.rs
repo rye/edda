@@ -69,6 +69,8 @@ struct Progress {
 	month_observations: Option<spansh_chain::MonthObservations>,
 	#[serde(default)]
 	dropped_older_fields: u64,
+	#[serde(default)]
+	skipped_identical: u64,
 	ordinal: u64,
 	complete: bool,
 }
@@ -829,6 +831,7 @@ fn maintenance_coverage_status(root: &Path, scope_hash: &str) -> Result<Value> {
 
 #[derive(Clone)]
 struct ResourceGuard {
+	no_skip_replays: bool,
 	root: PathBuf,
 	database_volume: Option<PathBuf>,
 	reserve: u64,
@@ -1030,6 +1033,7 @@ mod guard_tests {
 	fn disk_watchdog_checks_both_volumes() -> Result<()> {
 		let d = tempfile::tempdir()?;
 		let mut g = ResourceGuard {
+			no_skip_replays: false,
 			root: d.path().into(),
 			database_volume: Some(d.path().into()),
 			reserve: 0,
@@ -1051,6 +1055,7 @@ mod guard_tests {
 	{
 		let root = tempfile::tempdir()?;
 		let mut guard = ResourceGuard {
+			no_skip_replays: false,
 			root: root.path().into(),
 			database_volume: None,
 			reserve: u64::MAX,
@@ -1233,6 +1238,7 @@ mod postgres_tests {
 		};
 		download::adopt(root, &artifact, &source)?;
 		let guard = ResourceGuard {
+			no_skip_replays: false,
 			root: root.into(),
 			database_volume: None,
 			reserve: 0,
@@ -1400,6 +1406,7 @@ mod postgres_tests {
 		)?;
 		download::adopt(root, &a, &source)?;
 		let guard = ResourceGuard {
+			no_skip_replays: false,
 			root: root.into(),
 			database_volume: None,
 			reserve: 0,

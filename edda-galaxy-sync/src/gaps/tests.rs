@@ -421,6 +421,7 @@ mod postgres {
 			)?])?;
 		}
 		let guard = ResourceGuard {
+			no_skip_replays: false,
 			root: root.into(),
 			database_volume: None,
 			reserve: 0,

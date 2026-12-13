@@ -31,8 +31,10 @@ pub(crate) mod test_footprint;
 pub mod tiered;
 pub mod write_timing;
 pub use chunks::{
-	PreparedSpanshChunk, compact_baseline, ingest_prepared_spansh_chunk, ingest_spansh_chunk,
-	prepare_spansh_chunk, prepare_spansh_group,
+	PreparedSpanshChunk, SpanshPreparationBatch, SpanshSourceBatch, compact_baseline,
+	ingest_prepared_spansh_chunk, ingest_spansh_chunk, ingest_spansh_source_chunk,
+	prepare_spansh_chunk, prepare_spansh_group, prepare_spansh_source_chunk,
+	prepare_spansh_source_group,
 };
 use write_timing::{Phase, measure};
 
@@ -405,7 +407,15 @@ async fn ingest_eddn_inner(
 	let world = world(envelope);
 	let event = envelope["message"]["event"].as_str();
 	if world != "live" || !matches!(event, Some("FSSBodySignals" | "SAASignalsFound" | "Scan")) {
-		return apply(db, world, &patches, source, &latest, ApplyMode::Ingest).await;
+		return apply(
+			db,
+			world,
+			&patches,
+			source,
+			&latest,
+			ApplyMode::Ingest(None),
+		)
+		.await;
 	}
 	let mut project_value = false;
 	if event == Some("Scan")
@@ -425,7 +435,15 @@ async fn ingest_eddn_inner(
 			.execute(&mut *tx)
 			.await?;
 	}
-	let report = apply(&mut tx, world, &patches, source, &latest, ApplyMode::Ingest).await?;
+	let report = apply(
+		&mut tx,
+		world,
+		&patches,
+		source,
+		&latest,
+		ApplyMode::Ingest(None),
+	)
+	.await?;
 	// Archive replays may already have an entity receipt from a pre-facet build.
 	// A scan refreshes the facts of a body whose signals arrived first.
 	signals::project_eddn(&mut tx, &patches, &latest).await?;
@@ -747,6 +765,11 @@ pub async fn ingest_spansh_system(
 ) -> Result<IngestReport> {
 	ingest_spansh_chunk(db, std::slice::from_ref(system), artifact).await
 }
+// Bump this version whenever Spansh projection, reconciliation, or observation
+// precedence changes. Older replay proofs cannot certify a new projection.
+// Version 4 covers body signal and body value projections from baseline chunks.
+const SPANSH_PROJECTION_VERSION: u32 = 4;
+
 fn spansh_patches(system: &Value) -> Result<Vec<Patch>> {
 	let address = id(&system["id64"])?;
 	let name = text(system, "name")?;
@@ -888,6 +911,7 @@ enum Precedence {
 	Keep,
 }
 
+// Bump SPANSH_PROJECTION_VERSION when these ordering rules change.
 fn observation_precedence(
 	time: &str,
 	value: &Value,
@@ -1024,13 +1048,14 @@ fn normalize_jsonb(value: &mut Value) -> Result<()> {
 		Value::Null | Value::Bool(_) => Ok(()),
 	}
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ApplyMode {
-	Ingest,
+#[derive(Clone, Copy)]
+enum ApplyMode<'a> {
+	Ingest(Option<&'a Receipt>),
 	Backfill,
 	Repack,
 }
 
+#[derive(Clone)]
 struct Receipt {
 	digest: String,
 	time: String,
@@ -1075,26 +1100,33 @@ fn receipts(
 	world: &str,
 	patches: &[&Patch],
 	source: &str,
-	mode: ApplyMode,
+	mode: ApplyMode<'_>,
 ) -> Result<(Receipt, Option<Receipt>)> {
 	let observed = patches.iter().any(|p| p.source.is_none());
-	let has_retained =
-		mode == ApplyMode::Ingest && observed && patches.iter().any(|p| p.source.is_some());
+	let has_retained = matches!(mode, ApplyMode::Ingest(_))
+		&& observed
+		&& patches.iter().any(|p| p.source.is_some());
 	// Backfill and repack receipts never share an identity with an input batch.
 	// Neither does an ingestion whose own patches were all beyond tolerance.
 	let namespace = match mode {
 		ApplyMode::Backfill | ApplyMode::Repack => Some(source),
-		ApplyMode::Ingest if !observed => Some(RETAINED_STATION_EVIDENCE),
-		ApplyMode::Ingest => None,
+		ApplyMode::Ingest(_) if !observed => Some(RETAINED_STATION_EVIDENCE),
+		ApplyMode::Ingest(_) => None,
 	};
-	let raw = Receipt::new(
-		world,
-		patches
-			.iter()
-			.copied()
-			.filter(|patch| !has_retained || patch.source.is_none()),
-		namespace,
-	)?;
+	// A certifiable Spansh batch already computed its admitted input receipt
+	// so the membership proof can be written before retained patches are added.
+	let raw = if let ApplyMode::Ingest(Some(receipt)) = mode {
+		receipt.clone()
+	} else {
+		Receipt::new(
+			world,
+			patches
+				.iter()
+				.copied()
+				.filter(|patch| !has_retained || patch.source.is_none()),
+			namespace,
+		)?
+	};
 	let retained = has_retained
 		.then(|| {
 			Receipt::new(
@@ -1110,6 +1142,11 @@ fn receipts(
 	Ok((raw, retained))
 }
 
+// Stable ordering preserves time order for repeated station entries in nested exports.
+fn order_patches(patches: &mut [&Patch]) {
+	patches.sort_by(|a, b| (a.kind, &a.key, &a.time).cmp(&(b.kind, &b.key, &b.time)));
+}
+
 #[expect(
 	clippy::too_many_lines,
 	reason = "ordered entity winners and evidence references share one batch transaction"
@@ -1120,7 +1157,7 @@ async fn apply(
 	patches: &[Patch],
 	source: &str,
 	latest: &str,
-	mode: ApplyMode,
+	mode: ApplyMode<'_>,
 ) -> Result<IngestReport> {
 	let mut patches: Vec<_> = patches.iter().collect();
 	let skipped_future_patches = skip_future_patches(&mut patches, latest);
@@ -1133,9 +1170,7 @@ async fn apply(
 			..ignored()
 		});
 	}
-	// Stable ordering preserves time order for repeated station entries in
-	// nested provider exports.
-	patches.sort_by(|a, b| (a.kind, &a.key, &a.time).cmp(&(b.kind, &b.key, &b.time)));
+	order_patches(&mut patches);
 	let (receipt, retained) = receipts(world, &patches, source, mode)?;
 	let mut tx = db.begin().await?;
 	let duplicate = receipt.insert(&mut tx, source).await? == 0;
@@ -1313,7 +1348,7 @@ async fn apply(
 		)
 		.await?;
 	}
-	if mode == ApplyMode::Ingest {
+	if matches!(mode, ApplyMode::Ingest(_)) {
 		// Keep superseded evidence bounded in age with bounded work per ingestion.
 		// SKIP LOCKED cannot remove evidence another writer is about to reference.
 		measure(Phase::EvidencePrune, sqlx::query("DELETE FROM edda_galaxy.evidence WHERE hash IN (SELECT hash FROM edda_galaxy.evidence WHERE refs=0 AND received_at < now()-interval '30 days' ORDER BY received_at,hash LIMIT 100 FOR UPDATE SKIP LOCKED)").execute(&mut *tx), sqlx::postgres::PgQueryResult::rows_affected).await?;

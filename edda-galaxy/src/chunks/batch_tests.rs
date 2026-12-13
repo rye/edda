@@ -57,7 +57,7 @@ async fn ingest_spansh_chunk_rowwise(
 			"",
 			&time,
 			artifact,
-			&latest,
+			&mut ReplayClock::new(&latest),
 		)?;
 		changed |= before.as_ref() != Some(&serde_json::to_value(&merged)?);
 		if let Some(chunk) = sqlx::query_scalar::<_, String>(
@@ -195,7 +195,7 @@ async fn apply_rowwise(
 	// repeated station entries in nested provider exports.
 	patches.sort_by(|a, b| (a.kind, &a.key, &a.time).cmp(&(b.kind, &b.key, &b.time)));
 	let ordered: Vec<_> = patches.iter().collect();
-	let (receipt, retained) = receipts(world, &ordered, source, ApplyMode::Ingest)?;
+	let (receipt, retained) = receipts(world, &ordered, source, ApplyMode::Ingest(None))?;
 	let mut tx = db.begin().await?;
 	let duplicate = receipt.insert(&mut tx, source).await? == 0;
 	if duplicate && retained.is_some() {
@@ -660,7 +660,7 @@ fn lazy_baseline_hashing_matches_eager_ordering() -> Result<()> {
 			"",
 			time,
 			"new",
-			times[2],
+			&mut ReplayClock::new(times[2]),
 		)?;
 		assert!(actual == expected, "case {n}");
 	}
@@ -723,7 +723,7 @@ async fn prepared_baseline_equivalence_and_writer_timing() -> Result<()> {
 						let candidate =
 							prepare_spansh_chunk(&mut reader, Arc::clone(batch), "fixture".into())
 								.await?;
-						assert_eq!(candidate.encoded.is_none(), phase == "replay");
+						assert_eq!(candidate.reconciled.encoded.is_none(), phase == "replay");
 						candidates.push(candidate);
 					}
 					let mut inline_tx = inline.begin().await?;
@@ -857,7 +857,7 @@ async fn prepared_group_rechecks_new_duplicate_address() -> Result<()> {
 	)
 	.await?;
 	assert_eq!(replay.membership.len(), 1);
-	assert!(replay.encoded.is_none());
+	assert!(replay.reconciled.encoded.is_none());
 	sqlx::raw_sql(
 		"DELETE FROM edda_galaxy.baseline_system; DELETE FROM edda_galaxy.baseline_chunk",
 	)
@@ -930,5 +930,223 @@ async fn shared_group_read_rechecks_rewritten_chunk() -> Result<()> {
 	let kept = record(&mut reader, &kept.to_string()).await?.unwrap();
 	assert_eq!(kept.system["date"], "2025-01-03T00:00:00Z");
 	drop((reader, writer));
+	pg.stop().await
+}
+
+#[tokio::test]
+#[ignore = "explicit owned PostgreSQL projection-version replay proof"]
+async fn previous_projection_replays_the_same_station_observation() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	migrate(&mut db).await?;
+	let systems: Arc<[Value]> = vec![json!({
+		"id64": 7,
+		"name": "System",
+		"date": "2026-01-01T00:00:00Z",
+		"stations": [{
+			"id": 17,
+			"name": "Station",
+			"type": "Settlement",
+			"landingPads": {"small": 1, "medium": 0, "large": 0},
+			"services": ["refuel"],
+			"distanceToArrival": 12,
+		}],
+	})]
+	.into();
+	let digests: Arc<[String]> = vec![hash(&systems[0])].into();
+	let previous = Arc::new(SpanshSourceBatch::with_projection_version(
+		&systems,
+		Arc::clone(&digests),
+		SPANSH_PROJECTION_VERSION - 1,
+	)?);
+	let current = SpanshSourceBatch::new(&systems, digests)?;
+	let mut input = chunk_input(&systems)?;
+	// Seed the previous station projection while retaining the same raw record.
+	for patch in input
+		.patches
+		.iter_mut()
+		.filter(|patch| patch.kind == "station")
+	{
+		let fields = patch.data.as_object_mut().unwrap();
+		for field in ["landingPads", "services", "distanceToArrival"] {
+			fields.remove(field);
+		}
+	}
+	let mut old = prepare_reconciled(
+		Arc::clone(&systems),
+		"source".to_owned(),
+		input,
+		Membership::new(),
+		BTreeMap::new(),
+		Some(Arc::clone(&previous)),
+	)?;
+	old.reconciled
+		.encoded
+		.as_mut()
+		.unwrap()
+		.station_patches
+		.clear();
+	ingest_prepared_spansh_chunk(&mut db, &old).await?;
+	assert!(previous.is_replay(&mut db).await?);
+
+	let station =
+		"SELECT data FROM edda_galaxy.entity WHERE world='live' AND kind='station' AND key='17'";
+	let before: Value = sqlx::query_scalar(station).fetch_one(&mut db).await?;
+	assert!(before["landingPads"].is_null());
+	assert!(!current.is_replay(&mut db).await?);
+	ingest_spansh_source_chunk(&mut db, &systems, "source", &current).await?;
+	let after: Value = sqlx::query_scalar(station).fetch_one(&mut db).await?;
+	assert_eq!(
+		after["landingPads"],
+		json!({"small": 1, "medium": 0, "large": 0})
+	);
+	assert_eq!(after["services"], json!(["Refuel"]));
+	assert_eq!(after["distanceToArrival"], 12);
+	assert!(current.is_replay(&mut db).await?);
+
+	db.close().await?;
+	pg.stop().await
+}
+
+#[tokio::test]
+#[ignore = "explicit owned PostgreSQL replay-proof invalidation"]
+async fn replay_proof_requires_evidence_membership_and_cutoff() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	migrate(&mut db).await?;
+	let systems = [
+		json!({"id64":7, "name":"System", "coords":{"x":0,"y":0,"z":0}, "date":"2026-01-01T00:00:00Z"}),
+	];
+	let digests: Arc<[String]> = vec![hash(&systems[0])].into();
+	let source = SpanshSourceBatch::new(&systems, digests)?;
+	ingest_spansh_source_chunk(&mut db, &systems, "source", &source).await?;
+	assert!(source.is_replay(&mut db).await?);
+
+	sqlx::query("DELETE FROM edda_galaxy.evidence WHERE hash=(SELECT source_batch[2] FROM edda_galaxy.baseline_system WHERE address='7')")
+		.execute(&mut db)
+		.await?;
+	assert!(!source.is_replay(&mut db).await?);
+	// A legacy writer clears the proof in its membership upsert.
+	let systems = [
+		json!({"id64":8, "name":"System", "coords":{"x":0,"y":0,"z":0}, "date":"2026-01-01T00:00:00Z"}),
+	];
+	let source = SpanshSourceBatch::new(&systems, vec![hash(&systems[0])].into())?;
+	ingest_spansh_source_chunk(&mut db, &systems, "source", &source).await?;
+	assert!(source.is_replay(&mut db).await?);
+	let newer = [
+		json!({"id64":8, "name":"Newer", "coords":{"x":0,"y":0,"z":0}, "date":"2026-01-02T00:00:00Z"}),
+	];
+	ingest_spansh_chunk(&mut db, &newer, "legacy").await?;
+	assert!(!source.is_replay(&mut db).await?);
+
+	let mut with_future_body = systems;
+	with_future_body[0]["bodies"] = json!([
+		{"bodyId": 2, "name": "Future body", "updateTime": "2026-02-01T00:00:00Z"}
+	]);
+	let source =
+		SpanshSourceBatch::new(&with_future_body, vec![hash(&with_future_body[0])].into())?;
+	let early = "2026-01-31T00:00:00.000000000Z";
+	let late = "2026-02-02T00:00:00.000000000Z";
+	let input = chunk_input_at(&with_future_body, early.into())?;
+	write_chunk(
+		&mut db,
+		&with_future_body,
+		"source",
+		&input,
+		None,
+		Some(&source),
+	)
+	.await?;
+	assert!(read_body(&mut db, 8, 2).await?.is_none());
+	assert!(!source.is_replay_at(&mut db, late).await?);
+	let input = chunk_input_at(&with_future_body, late.into())?;
+	write_chunk(
+		&mut db,
+		&with_future_body,
+		"source",
+		&input,
+		None,
+		Some(&source),
+	)
+	.await?;
+	assert_eq!(
+		read_body(&mut db, 8, 2).await?.unwrap()["name"],
+		"Future body"
+	);
+	db.close().await?;
+	pg.stop().await
+}
+
+#[tokio::test]
+#[ignore = "explicit owned PostgreSQL one-million-system membership footprint emulation"]
+async fn measure_replay_membership_footprint() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	sqlx::query("SET statement_timeout = '60s'")
+		.execute(&mut db)
+		.await?;
+	// Run ten independent 100k-row partitions per layout so the emulation
+	// stays inside the owned cluster's storage limit even for the old layout.
+	for layout in ["main", "separate", "inline"] {
+		sqlx::raw_sql(
+			"CREATE UNLOGGED TABLE public.membership (
+			 address text PRIMARY KEY, chunk text NOT NULL, ordinal integer NOT NULL
+			);
+			CREATE INDEX ON public.membership(chunk);",
+		)
+		.execute(&mut db)
+		.await?;
+		if layout != "main" {
+			sqlx::query(
+				"ALTER TABLE public.membership ADD COLUMN source_digest bytea, ADD COLUMN source_batch text[]",
+			)
+			.execute(&mut db)
+			.await?;
+		}
+		let mut bytes = 0_i64;
+		for partition in 0_i64..10 {
+			sqlx::query("TRUNCATE public.membership")
+				.execute(&mut db)
+				.await?;
+			let insert = if layout == "inline" {
+				"INSERT INTO public.membership
+				 SELECT (1000000000000000000+n)::text, repeat(md5((n/64)::text),2), (n%64)::int,
+				        decode(repeat(md5(n::text),2),'hex'),
+				        CASE WHEN n%64=0
+				             THEN ARRAY[repeat(md5(n::text),2),repeat(md5(n::text),2),'2026-01-01T00:00:00.000000000Z'] END
+				 FROM generate_series($1::bigint,$1+99999) n"
+			} else {
+				"INSERT INTO public.membership(address,chunk,ordinal)
+				 SELECT (1000000000000000000+n)::text, repeat(md5((n/64)::text),2), (n%64)::int
+				 FROM generate_series($1::bigint,$1+99999) n"
+			};
+			sqlx::query(insert)
+				.bind(partition * 100_000)
+				.execute(&mut db)
+				.await?;
+			if layout == "separate" {
+				sqlx::query(
+					"UPDATE public.membership SET source_digest=decode(repeat(md5(address),2),'hex'),
+						source_batch=CASE WHEN ordinal=0 THEN
+							ARRAY[repeat(md5(address),2),repeat(md5(address),2),'2026-01-01T00:00:00.000000000Z'] END",
+				)
+				.execute(&mut db)
+				.await?;
+			}
+			bytes +=
+				sqlx::query_scalar::<_, i64>("SELECT pg_total_relation_size('public.membership')")
+					.fetch_one(&mut db)
+					.await?;
+			pg.assert_storage_bound()?;
+		}
+		eprintln!(
+			"membership {layout}: {bytes} bytes across 1,000,000 systems, {:.1} B/system",
+			f64::from(u32::try_from(bytes)?) / 1_000_000.
+		);
+		sqlx::query("DROP TABLE public.membership")
+			.execute(&mut db)
+			.await?;
+	}
+	db.close().await?;
 	pg.stop().await
 }

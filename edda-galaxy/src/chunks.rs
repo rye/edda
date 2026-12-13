@@ -252,6 +252,34 @@ fn clear_stale_genera(current: &mut Value, stamps: &mut BTreeMap<String, Value>,
 		}
 	}
 }
+// Replays may run with an earlier wall clock. Preserve the latest source
+// timestamp of the certified batch, including nested baseline fields.
+struct ReplayClock<'a> {
+	latest: &'a str,
+	maximum: String,
+	complete: bool,
+}
+
+impl<'a> ReplayClock<'a> {
+	fn new(latest: &'a str) -> Self {
+		Self {
+			latest,
+			maximum: String::new(),
+			complete: true,
+		}
+	}
+
+	fn admit(&mut self, time: &str) -> bool {
+		let admitted = !beyond_tolerance(time, self.latest);
+		self.complete &= admitted;
+		if admitted && time > self.maximum.as_str() {
+			time.clone_into(&mut self.maximum);
+		}
+		admitted
+	}
+}
+
+// Bump SPANSH_PROJECTION_VERSION when this reducer changes.
 fn reconcile(
 	current: &mut Value,
 	incoming: &Value,
@@ -259,7 +287,7 @@ fn reconcile(
 	prefix: &str,
 	time: &str,
 	source: &str,
-	latest: &str,
+	clock: &mut ReplayClock<'_>,
 ) -> Result<u64> {
 	if !current.is_object() {
 		*current = json!({});
@@ -282,7 +310,7 @@ fn reconcile(
 			let bodies = field == "bodies";
 			let mut members = BTreeMap::new();
 			for old in current[field].as_array().into_iter().flatten() {
-				members.insert(member_key(old, bodies)?, old.clone());
+				members.insert(member_key(old, bodies)?, (old.clone(), false));
 			}
 			let incoming = value
 				.as_array()
@@ -290,21 +318,31 @@ fn reconcile(
 			for member in incoming {
 				let key = member_key(member, bodies)?;
 				let t = source_time(member)?;
-				if beyond_tolerance(&t, latest) {
+				if !clock.admit(&t) {
 					continue;
 				}
+				let (current_member, seen) = members
+					.entry(key.clone())
+					.or_insert_with(|| (json!({}), false));
+				// A newer duplicate member can make its earlier occurrence
+				// count as a rejection on a later replay.
+				clock.complete &= !std::mem::replace(seen, true);
 				dropped += reconcile(
-					members.entry(key.clone()).or_insert(json!({})),
+					current_member,
 					member,
 					stamps,
 					&path(&p, &key),
 					&t,
 					source,
-					latest,
+					clock,
 				)?;
 			}
 			if !members.is_empty() || incoming.is_empty() {
-				current[field] = members.into_values().collect::<Vec<_>>().into();
+				current[field] = members
+					.into_values()
+					.map(|(member, _)| member)
+					.collect::<Vec<_>>()
+					.into();
 			}
 		} else if is_body_count_map(prefix, field) && value.is_object() {
 			dropped += replace_body_counts(current, value, stamps, prefix, time, source);
@@ -312,8 +350,8 @@ fn reconcile(
 			&& value.is_object()
 		{
 			let t = source_time(value)?;
-			if !beyond_tolerance(&t, latest) {
-				dropped += reconcile(&mut current[field], value, stamps, &p, &t, source, latest)?;
+			if clock.admit(&t) {
+				dropped += reconcile(&mut current[field], value, stamps, &p, &t, source, clock)?;
 			}
 		} else {
 			let previous_time = stamps.get(&p).and_then(|v| v[0].as_str()).unwrap_or("");
@@ -485,19 +523,153 @@ async fn write_membership(
 	db: &mut PgConnection,
 	addresses: &[&str],
 	chunk: &str,
+	replay: Option<(&SpanshSourceBatch, (&str, &str))>,
 ) -> Result<PgQueryResult, sqlx::Error> {
+	let (incoming, digests, anchor, proof) =
+		replay.map_or((&[][..], &[][..], None, None), |(source, evidence)| {
+			(
+				source.addresses.as_slice(),
+				source.digests.as_ref(),
+				Some(source.addresses[0].as_str()),
+				Some(source.proof(evidence)),
+			)
+		});
 	sqlx::query(
-		"INSERT INTO edda_galaxy.baseline_system(address,chunk,ordinal)
-		 SELECT address,$2,ordinal-1 FROM unnest($1::text[]) WITH ORDINALITY AS m(address,ordinal)
-		 ON CONFLICT(address) DO UPDATE SET chunk=excluded.chunk,ordinal=excluded.ordinal",
+		"INSERT INTO edda_galaxy.baseline_system(address,chunk,ordinal,source_digest,source_batch)
+		 SELECT m.address,$2,m.ordinal-1,decode(i.digest,'hex'),CASE WHEN m.address=$5 THEN $6::text[] END
+		 FROM unnest($1::text[]) WITH ORDINALITY AS m(address,ordinal)
+		 LEFT JOIN unnest($3::text[], $4::text[]) i(address,digest) USING (address)
+		 ON CONFLICT(address) DO UPDATE SET chunk=excluded.chunk,ordinal=excluded.ordinal,
+		 source_digest=excluded.source_digest,source_batch=excluded.source_batch",
 	)
 	.bind(addresses)
 	.bind(chunk)
+	.bind(incoming)
+	.bind(digests)
+	.bind(anchor)
+	.bind(proof.as_ref().map(<[&str; 3]>::as_slice))
 	.execute(db)
 	.await
 }
 
+/// The exact object digests and ordered boundaries of one parser batch.
+pub struct SpanshSourceBatch {
+	addresses: Vec<String>,
+	digests: Arc<[String]>,
+	batch_digest: String,
+}
+
+impl SpanshSourceBatch {
+	/// Build an ordered proof for the current Spansh projection.
+	///
+	/// # Errors
+	/// Returns an error if the records, addresses, or digests are invalid.
+	pub fn new(systems: &[Value], digests: Arc<[String]>) -> Result<Self> {
+		Self::with_projection_version(systems, digests, SPANSH_PROJECTION_VERSION)
+	}
+
+	fn with_projection_version(
+		systems: &[Value],
+		digests: Arc<[String]>,
+		version: u32,
+	) -> Result<Self> {
+		ensure!(
+			systems.len() == digests.len() && !systems.is_empty(),
+			"invalid Spansh digest batch"
+		);
+		let addresses: Vec<_> = systems
+			.iter()
+			.map(|value| id(&value["id64"]))
+			.collect::<Result<_>>()?;
+		let mut unique = addresses.clone();
+		unique.sort_unstable();
+		ensure!(
+			!unique.windows(2).any(|pair| pair[0] == pair[1]),
+			"duplicate system in chunk"
+		);
+		let mut hash = Sha256::new();
+		hash.update(b"edda-legacy-spansh-replay");
+		hash.update(version.to_be_bytes());
+		for digest in digests.iter() {
+			ensure!(
+				digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
+				"invalid Spansh SHA-256"
+			);
+			hash.update(digest);
+		}
+		Ok(Self {
+			addresses,
+			digests,
+			batch_digest: format!("{:x}", hash.finalize()),
+		})
+	}
+
+	/// Every individual digest must match and the exact batch must still have evidence.
+	///
+	/// # Errors
+	/// Returns an error if the database cannot check the proof.
+	pub async fn is_replay(&self, db: &mut PgConnection) -> Result<bool> {
+		self.is_replay_at(db, &latest_observation_time(SystemTime::now().into()))
+			.await
+	}
+
+	async fn is_replay_at(&self, db: &mut PgConnection, latest: &str) -> Result<bool> {
+		Ok(sqlx::query_scalar(
+			"SELECT EXISTS (
+				SELECT FROM edda_galaxy.baseline_system first
+				JOIN edda_galaxy.evidence e ON e.hash=first.source_batch[2]
+				WHERE first.address=$3 AND first.source_batch[1]=$4
+				  AND first.source_batch[3] COLLATE \"C\" <= $5
+			) AND NOT EXISTS (
+				SELECT FROM unnest($1::text[], $2::text[]) incoming(address,digest)
+				LEFT JOIN edda_galaxy.baseline_system s USING (address)
+				WHERE s.source_digest IS DISTINCT FROM decode(incoming.digest, 'hex')
+			)",
+		)
+		.bind(&self.addresses)
+		.bind(self.digests.as_ref())
+		.bind(&self.addresses[0])
+		.bind(&self.batch_digest)
+		.bind(latest)
+		.fetch_one(db)
+		.await?)
+	}
+
+	fn proof<'a>(&'a self, (evidence, cutoff): (&'a str, &'a str)) -> [&'a str; 3] {
+		[&self.batch_digest, evidence, cutoff]
+	}
+
+	// An unchanged chunk has no membership upsert. Refresh its proof only
+	// when the metadata actually differs.
+	async fn store(
+		&self,
+		db: &mut PgConnection,
+		addresses: &[&str],
+		evidence: Option<(&str, &str)>,
+	) -> Result<()> {
+		let proof = evidence.map(|evidence| self.proof(evidence));
+		sqlx::query(
+			"UPDATE edda_galaxy.baseline_system s
+			 SET source_digest=CASE WHEN $4::text[] IS NOT NULL THEN decode(incoming.digest, 'hex') END,
+			     source_batch=CASE WHEN s.address=$3 THEN $4 END
+			 FROM unnest($1::text[], $2::text[]) incoming(address,digest)
+			 WHERE s.address=incoming.address AND s.address=ANY($5)
+			   AND (s.source_digest IS DISTINCT FROM CASE WHEN $4 IS NOT NULL THEN decode(incoming.digest, 'hex') END
+			        OR s.source_batch IS DISTINCT FROM CASE WHEN s.address=$3 THEN $4 END)",
+		)
+		.bind(&self.addresses)
+		.bind(self.digests.as_ref())
+		.bind(&self.addresses[0])
+		.bind(proof.as_ref().map(<[&str; 3]>::as_slice))
+		.bind(addresses)
+		.execute(db)
+		.await?;
+		Ok(())
+	}
+}
+
 struct ChunkInput {
+	latest_system_date: String,
 	invalid_clocks: u64,
 	stale_clocks: u64,
 	latest: String,
@@ -508,7 +680,10 @@ struct ChunkInput {
 fn chunk_input(systems: &[Value]) -> Result<ChunkInput> {
 	// Preparation fixes the tolerance boundary once, potentially a few seconds
 	// before writing. The writer and a stale-prefetch retry use that same time.
-	let latest = latest_observation_time(SystemTime::now().into());
+	chunk_input_at(systems, latest_observation_time(SystemTime::now().into()))
+}
+
+fn chunk_input_at(systems: &[Value], latest: String) -> Result<ChunkInput> {
 	ensure!(
 		!systems.is_empty() && systems.len() <= 64,
 		"chunk requires 1..64 systems"
@@ -527,6 +702,7 @@ fn chunk_input(systems: &[Value]) -> Result<ChunkInput> {
 	}
 	let mut patches = Vec::new();
 	let mut admitted = BTreeMap::new();
+	let mut latest_system_date = String::new();
 	let mut invalid_clocks = 0;
 	let mut stale_clocks = 0;
 	for (address, index) in sorted {
@@ -534,6 +710,9 @@ fn chunk_input(systems: &[Value]) -> Result<ChunkInput> {
 		// Project the actual observation, never stamp inherited old fields fresh.
 		let mut projected = spansh_patches(system)?;
 		let date = source_time(system)?;
+		if projected[0].time > latest_system_date {
+			latest_system_date.clone_from(&projected[0].time);
+		}
 		let (time, invalid, stale) = spansh_system_time(system, &projected[0].time, &latest);
 		invalid_clocks += invalid;
 		stale_clocks += stale;
@@ -549,6 +728,7 @@ fn chunk_input(systems: &[Value]) -> Result<ChunkInput> {
 		}
 	}
 	Ok(ChunkInput {
+		latest_system_date,
 		invalid_clocks,
 		stale_clocks,
 		latest,
@@ -557,18 +737,38 @@ fn chunk_input(systems: &[Value]) -> Result<ChunkInput> {
 	})
 }
 
+struct ReplayProof {
+	receipt: Receipt,
+	cutoff: String,
+}
+
+struct ReconciledChunk {
+	encoded: Option<EncodedChunk>,
+	replay: Option<ReplayProof>,
+	dropped: u64,
+}
+
 fn reconcile_chunk(
 	input: &ChunkInput,
 	systems: &[Value],
 	artifact: &str,
 	mut previous: BTreeMap<String, Record>,
-) -> Result<(Option<EncodedChunk>, u64)> {
+	certify_replay: bool,
+) -> Result<ReconciledChunk> {
+	let mut clock = ReplayClock::new(&input.latest);
+	clock.complete = input.admitted.len() == systems.len();
+	// A system date outside tolerance suppresses its older scoped clocks.
+	clock.admit(&input.latest_system_date);
+	for patch in &input.patches {
+		clock.admit(&patch.time);
+	}
 	let mut records = Vec::new();
 	let mut changed = false;
 	let mut dropped_older_fields = 0;
 	for (address, (index, time)) in &input.admitted {
 		let old = previous.remove(address);
 		let mut merged = old.clone().unwrap_or_default();
+		clock.admit(time);
 		dropped_older_fields += reconcile(
 			&mut merged.system,
 			&systems[*index],
@@ -576,7 +776,7 @@ fn reconcile_chunk(
 			"",
 			time,
 			artifact,
-			&input.latest,
+			&mut clock,
 		)?;
 		changed |= old.as_ref() != Some(&merged);
 		records.push(merged);
@@ -584,6 +784,7 @@ fn reconcile_chunk(
 	let encoded = if changed {
 		let mut encoded = encode(&records)?;
 		encoded.station_patches = retained_station_patches(&records)?;
+		// Bump SPANSH_PROJECTION_VERSION when these chunk projections change.
 		let value_config = crate::body_values::BodyValues::configured()?;
 		for record in &records {
 			encoded
@@ -595,7 +796,24 @@ fn reconcile_chunk(
 	} else {
 		None
 	};
-	Ok((encoded, dropped_older_fields))
+	// Even a byte-identical retry must account for rejected older baseline fields.
+	let replay = if certify_replay && clock.complete && dropped_older_fields == 0 {
+		// Retained station patches use their own receipt. The replay marker
+		// points at the admitted input batch, including every station observation.
+		let mut input_patches: Vec<_> = input.patches.iter().collect();
+		order_patches(&mut input_patches);
+		Some(ReplayProof {
+			receipt: Receipt::new("live", input_patches.into_iter(), None)?,
+			cutoff: clock.maximum,
+		})
+	} else {
+		None
+	};
+	Ok(ReconciledChunk {
+		encoded,
+		replay,
+		dropped: dropped_older_fields,
+	})
 }
 
 /// A candidate baseline write computed against an unlocked membership snapshot.
@@ -604,8 +822,8 @@ pub struct PreparedSpanshChunk {
 	artifact: String,
 	input: ChunkInput,
 	membership: Membership,
-	encoded: Option<EncodedChunk>,
-	dropped: u64,
+	reconciled: ReconciledChunk,
+	source: Option<Arc<SpanshSourceBatch>>,
 }
 
 /// Prepare on a separate connection outside the writer transaction.
@@ -617,10 +835,32 @@ pub async fn prepare_spansh_chunk(
 	systems: Arc<[Value]>,
 	artifact: String,
 ) -> Result<PreparedSpanshChunk> {
+	prepare(db, systems, artifact, None).await
+}
+
+/// Prepare a Spansh chunk and retain its source proof for the writer.
+///
+/// # Errors
+/// Returns an error for malformed input, reconciliation failures, or database failures.
+pub async fn prepare_spansh_source_chunk(
+	db: &mut PgConnection,
+	systems: Arc<[Value]>,
+	artifact: String,
+	source: Arc<SpanshSourceBatch>,
+) -> Result<PreparedSpanshChunk> {
+	prepare(db, systems, artifact, Some(source)).await
+}
+
+async fn prepare(
+	db: &mut PgConnection,
+	systems: Arc<[Value]>,
+	artifact: String,
+	source: Option<Arc<SpanshSourceBatch>>,
+) -> Result<PreparedSpanshChunk> {
 	let input = chunk_input(&systems)?;
 	let addresses: Vec<_> = input.admitted.keys().map(String::as_str).collect();
 	let (membership, previous) = prepare_records(db, &addresses).await?;
-	prepare_reconciled(systems, artifact, input, membership, previous)
+	prepare_reconciled(systems, artifact, input, membership, previous, source)
 }
 
 /// Read the union of admitted addresses once, then reconcile each batch independently.
@@ -632,14 +872,43 @@ pub async fn prepare_spansh_group(
 	batches: Vec<Arc<[Value]>>,
 	artifact: &str,
 ) -> Result<Vec<PreparedSpanshChunk>> {
-	if let [systems] = batches.as_slice() {
+	prepare_spansh_source_group(
+		db,
+		batches
+			.into_iter()
+			.map(|systems| SpanshPreparationBatch {
+				systems,
+				source: None,
+			})
+			.collect(),
+		artifact,
+	)
+	.await
+}
+
+/// One ordered batch and its optional exact-source replay proof.
+pub struct SpanshPreparationBatch {
+	pub systems: Arc<[Value]>,
+	pub source: Option<Arc<SpanshSourceBatch>>,
+}
+
+/// Read shared payload for the batches that require preparation, preserving their source proofs.
+///
+/// # Errors
+/// Returns an error for malformed input, reconciliation failures, or database failures.
+pub async fn prepare_spansh_source_group(
+	db: &mut PgConnection,
+	batches: Vec<SpanshPreparationBatch>,
+	artifact: &str,
+) -> Result<Vec<PreparedSpanshChunk>> {
+	if let [SpanshPreparationBatch { systems, source }] = batches.as_slice() {
 		return Ok(vec![
-			prepare_spansh_chunk(db, Arc::clone(systems), artifact.to_owned()).await?,
+			prepare(db, Arc::clone(systems), artifact.to_owned(), source.clone()).await?,
 		]);
 	}
 	let inputs = batches
 		.iter()
-		.map(|systems| chunk_input(systems))
+		.map(|batch| chunk_input(&batch.systems))
 		.collect::<Result<Vec<_>>>()?;
 	let addresses: BTreeSet<_> = inputs
 		.iter()
@@ -650,7 +919,7 @@ pub async fn prepare_spansh_group(
 	batches
 		.into_iter()
 		.zip(inputs)
-		.map(|(systems, input)| {
+		.map(|(SpanshPreparationBatch { systems, source }, input)| {
 			let membership = input
 				.admitted
 				.keys()
@@ -669,7 +938,14 @@ pub async fn prepare_spansh_group(
 						.map(|record| (key.clone(), record.clone()))
 				})
 				.collect();
-			prepare_reconciled(systems, artifact.to_owned(), input, membership, previous)
+			prepare_reconciled(
+				systems,
+				artifact.to_owned(),
+				input,
+				membership,
+				previous,
+				source,
+			)
 		})
 		.collect()
 }
@@ -680,6 +956,7 @@ fn prepare_reconciled(
 	input: ChunkInput,
 	membership: Membership,
 	previous: BTreeMap<String, Record>,
+	source: Option<Arc<SpanshSourceBatch>>,
 ) -> Result<PreparedSpanshChunk> {
 	let distinct = membership
 		.values()
@@ -692,18 +969,18 @@ fn prepare_reconciled(
 		false,
 	);
 	let started = Instant::now();
-	let reconciled = reconcile_chunk(&input, &systems, &artifact, previous);
+	let reconciled = reconcile_chunk(&input, &systems, &artifact, previous, source.is_some());
 	write_timing::record(Phase::PrepareReconcile, started, &reconciled, |_| {
 		input.admitted.len() as u64
 	});
-	let (encoded, dropped) = reconciled?;
+	let reconciled = reconciled?;
 	Ok(PreparedSpanshChunk {
 		systems,
 		artifact,
 		input,
 		membership,
-		encoded,
-		dropped,
+		reconciled,
+		source,
 	})
 }
 
@@ -718,7 +995,21 @@ pub async fn ingest_spansh_chunk(
 	artifact: &str,
 ) -> Result<IngestReport> {
 	let input = chunk_input(systems)?;
-	write_chunk(db, systems, artifact, &input, None).await
+	write_chunk(db, systems, artifact, &input, None, None).await
+}
+
+/// Ingest a Spansh chunk and update its source proof in the same transaction.
+///
+/// # Errors
+/// Returns an error for unsupported chunk bounds, malformed records, or database failures.
+pub async fn ingest_spansh_source_chunk(
+	db: &mut PgConnection,
+	systems: &[Value],
+	artifact: &str,
+	source: &SpanshSourceBatch,
+) -> Result<IngestReport> {
+	let input = chunk_input(systems)?;
+	write_chunk(db, systems, artifact, &input, None, Some(source)).await
 }
 
 /// Validate the prefetched snapshot under the baseline lock before using it.
@@ -735,8 +1026,31 @@ pub async fn ingest_prepared_spansh_chunk(
 		&chunk.artifact,
 		&chunk.input,
 		Some(chunk),
+		chunk.source.as_deref(),
 	)
 	.await
+}
+
+async fn membership_matches(
+	db: &mut PgConnection,
+	addresses: &[&str],
+	expected: &Membership,
+) -> Result<bool> {
+	if addresses.is_empty() {
+		return Ok(expected.is_empty());
+	}
+	let current: Vec<(String, String, i32)> = sqlx::query_as(
+		"SELECT address,chunk,ordinal FROM edda_galaxy.baseline_system WHERE address=ANY($1) ORDER BY address COLLATE \"C\"",
+	)
+	.bind(addresses)
+	.fetch_all(db)
+	.await?;
+	Ok(current
+		.iter()
+		.map(|(address, hash, ordinal)| (address, hash, ordinal))
+		.eq(expected
+			.iter()
+			.map(|(address, (hash, ordinal))| (address, hash, ordinal))))
 }
 
 // Retained fields identical to the incoming observation need only one patch.
@@ -775,6 +1089,7 @@ async fn write_chunk(
 	artifact: &str,
 	input: &ChunkInput,
 	prepared: Option<&PreparedSpanshChunk>,
+	source: Option<&SpanshSourceBatch>,
 ) -> Result<IngestReport> {
 	let mut tx = db.begin().await?;
 	// Serialize baseline membership and maintenance with winner selection.
@@ -785,58 +1100,48 @@ async fn write_chunk(
 		.await?;
 	let addresses: Vec<_> = input.admitted.keys().map(String::as_str).collect();
 	let valid = if let Some(chunk) = prepared {
-		let current: Vec<(String, String, i32)> = if addresses.is_empty() {
-			Vec::new()
-		} else {
-			sqlx::query_as(
-				"SELECT address,chunk,ordinal FROM edda_galaxy.baseline_system WHERE address=ANY($1) ORDER BY address COLLATE \"C\"",
-			)
-			.bind(&addresses)
-			.fetch_all(&mut *tx)
-			.await?
-		};
-		current
-			.iter()
-			.map(|(address, hash, ordinal)| (address, hash, ordinal))
-			.eq(chunk
-				.membership
-				.iter()
-				.map(|(address, (hash, ordinal))| (address, hash, ordinal)))
+		membership_matches(&mut tx, &addresses, &chunk.membership).await?
 	} else {
 		false
 	};
 	let fallback;
-	let (membership, encoded, dropped) = if let Some(chunk) = prepared.filter(|_| valid) {
+	let (membership, reconciled) = if let Some(chunk) = prepared.filter(|_| valid) {
 		write_timing::record_elapsed(Phase::PrepareHit, Duration::ZERO, 1, false);
-		(&chunk.membership, chunk.encoded.as_ref(), chunk.dropped)
+		(&chunk.membership, &chunk.reconciled)
 	} else {
 		// An overlapping earlier batch or maintenance can move records between
 		// prefetch and validation, including within the current writer group.
 		let reconcile_inline = async {
 			let (membership, previous) = chunk_records(&mut tx, &addresses).await?;
-			let (encoded, dropped) = reconcile_chunk(input, systems, artifact, previous)?;
-			Ok::<_, anyhow::Error>((membership, encoded, dropped))
+			let reconciled = reconcile_chunk(input, systems, artifact, previous, source.is_some())?;
+			Ok::<_, anyhow::Error>((membership, reconciled))
 		};
 		fallback = if prepared.is_some() {
 			measure(Phase::PrepareFallback, reconcile_inline, |_| 1).await?
 		} else {
 			reconcile_inline.await?
 		};
-		(&fallback.0, fallback.1.as_ref(), fallback.2)
+		(&fallback.0, &fallback.1)
 	};
-	let Some(encoded) = encoded else {
+	let replay = reconciled.replay.as_ref();
+	let evidence = replay.map(|proof| (proof.receipt.digest.as_str(), proof.cutoff.as_str()));
+	let mode = ApplyMode::Ingest(replay.map(|proof| &proof.receipt));
+	let Some(encoded) = &reconciled.encoded else {
 		let mut report = apply(
 			&mut tx,
 			"live",
 			&input.patches,
 			artifact,
 			&input.latest,
-			ApplyMode::Ingest,
+			mode,
 		)
 		.await?;
-		report.dropped_older_fields += dropped;
+		report.dropped_older_fields += reconciled.dropped;
 		report.invalid_spansh_system_clocks = input.invalid_clocks;
 		report.stale_spansh_system_clocks = input.stale_clocks;
+		if let Some(source) = source {
+			source.store(&mut tx, &addresses, evidence).await?;
+		}
 		measure(Phase::Commit, tx.commit(), |()| 0).await?;
 		return Ok(report);
 	};
@@ -853,7 +1158,7 @@ async fn write_chunk(
 	}
 	measure(
 		Phase::BaselineSystem,
-		write_membership(&mut tx, &addresses, digest),
+		write_membership(&mut tx, &addresses, digest, source.zip(evidence)),
 		PgQueryResult::rows_affected,
 	)
 	.await?;
@@ -894,16 +1199,8 @@ async fn write_chunk(
 	let combined =
 		(!retained.is_empty()).then(|| with_retained_patches(&input.patches, retained, artifact));
 	let patches = combined.as_deref().unwrap_or(&input.patches);
-	let mut report = apply(
-		&mut tx,
-		"live",
-		patches,
-		artifact,
-		&input.latest,
-		ApplyMode::Ingest,
-	)
-	.await?;
-	report.dropped_older_fields += dropped;
+	let mut report = apply(&mut tx, "live", patches, artifact, &input.latest, mode).await?;
+	report.dropped_older_fields += reconciled.dropped;
 	report.invalid_spansh_system_clocks = input.invalid_clocks;
 	report.stale_spansh_system_clocks = input.stale_clocks;
 	crate::signals::write(&mut tx, signals).await?;
@@ -1206,7 +1503,7 @@ mod tests {
 			prefix,
 			new,
 			"fixture",
-			new,
+			&mut ReplayClock::new(new),
 		)?;
 		let roundtrip = unpack(pack(&record))?;
 		assert_eq!(
@@ -1253,7 +1550,7 @@ mod tests {
 			"",
 			time,
 			"dump",
-			&latest,
+			&mut ReplayClock::new(&latest),
 		)?;
 		for field in [
 			"/id64",
@@ -1285,7 +1582,7 @@ mod tests {
 			"",
 			&chunk_input(std::slice::from_ref(&input))?.admitted["7"].1,
 			"dump",
-			&latest,
+			&mut ReplayClock::new(&latest),
 		)?;
 		let raw = serde_json::to_vec(&[pack(&record)])?;
 		let legacy = br#"[{"system":{"date":"2026-11-01 00:00:00","id64":7,"name":"System"},"stamps":{"":{"v":[["2026-11-01T00:00:00.000000000Z","dump"]],"x":{}}}}]"#;
@@ -1389,6 +1686,7 @@ mod tests {
 		let latest = latest_observation_time("2026-11-01T00:00:00Z".parse()?);
 		let mut current = Value::Null;
 		let mut stamps = BTreeMap::new();
+		let mut clock = ReplayClock::new(&latest);
 		for input in [
 			json!({"stations":[{"id":42,"name":"old","updateTime":"2026-10-31T00:00:00Z"}]}),
 			json!({"stations":[
@@ -1407,9 +1705,11 @@ mod tests {
 				"",
 				&source_time(&input)?,
 				"test",
-				&latest,
+				&mut clock,
 			)?;
 		}
+		assert!(!clock.complete);
+		assert_eq!(clock.maximum, "2026-11-01T00:05:00.000000000Z");
 		assert_eq!(
 			current["stations"],
 			json!([

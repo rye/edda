@@ -262,6 +262,35 @@ async fn progress(db: &mut PgConnection) -> Result<(i64, bool, bool)> {
 	.await?)
 }
 
+#[tokio::test]
+#[ignore = "starts one isolated PostgreSQL fixture"]
+async fn replayed_shard_persists_skip_count() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let dir = tempfile::tempdir()?;
+	let records = (1..=64)
+		.chain(1..=64)
+		.map(|address| observation(address, 1))
+		.collect();
+	let fixture = Fixture::new(dir.path(), "replay", records, 64).await?;
+	let database = pg.create_database().await?;
+	fixture.setup(&database).await?;
+	success(&mut fixture.consume(&database)?).await?;
+	let mut db = database.connect().await?;
+	let checkpoints: Vec<(i64, i64, bool)> = sqlx::query_as(
+		"SELECT (progress->>'ordinal')::bigint, (progress->>'skipped_identical')::bigint,
+		        (progress->>'complete')::boolean FROM edda_galaxy.shard_import ORDER BY shard",
+	)
+	.fetch_all(&mut db)
+	.await?;
+	assert_eq!(checkpoints, [(64, 0, true), (64, 64, true)]);
+	let systems: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_system")
+		.fetch_one(&mut db)
+		.await?;
+	assert_eq!(systems, 64);
+	pg.assert_storage_bound()?;
+	Ok(())
+}
+
 async fn wait_for_gate(db: &mut PgConnection, waiting: bool) -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(20), async {
 		loop {

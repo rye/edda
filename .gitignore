@@ -3,6 +3,7 @@
 *.token
 __pycache__/
 config.toml
+.config.toml.migrating-*
 /.env
 /edda.toml
 /apps/edda-ui/node_modules/

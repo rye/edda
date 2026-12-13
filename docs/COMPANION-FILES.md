@@ -127,8 +127,9 @@ launch is the simplest way to use TOML without launcher overrides.
 When started from the workspace root and using per-app config discovery, the
 collector and other Rust apps move `apps/<application>/config.toml` to
 `<application>/config.toml`, keeping the existing token, state and journal path
-targets. If the move fails, the app uses the old file and prints a warning. If
-both files exist, startup reports the conflict. See the
+targets. If the move fails or encounters a symlink, the app uses the old file
+and prints a warning. Matching copies are consolidated at the new location.
+If the files differ, startup reports both paths. See the
 [local launch upgrade notes](LOCAL-LAUNCH.md#upgrade-notes) for manual moves.
 
 ## Gaspra

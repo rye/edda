@@ -112,6 +112,7 @@ struct ConfigFiles {
 	config: Option<PathBuf>,
 	profile: Option<PathBuf>,
 	no_config: bool,
+	inspect_only: bool,
 }
 
 impl ConfigFiles {
@@ -182,7 +183,9 @@ impl ConfigFiles {
 			let settings = read_table(&local, "TOML configuration")?;
 			return Ok((local, settings));
 		}
-		legacy::read_app_config(application, directory, std::io::stderr())
+		let mut stderr = std::io::stderr();
+		let messages = (!self.inspect_only).then_some(&mut stderr as &mut dyn std::io::Write);
+		legacy::read_app_config(application, directory, messages)
 	}
 }
 
@@ -587,8 +590,35 @@ mod tests {
 			.to_string();
 		assert!(error.contains(&old.display().to_string()));
 		assert!(error.contains(&new.display().to_string()));
+		assert!(error.contains(&format!(
+			"Remove {} after merging any changes into {}",
+			old.display(),
+			new.display(),
+		)));
 		assert_eq!(fs::read_to_string(old)?, "# old\n");
 		assert_eq!(fs::read_to_string(new)?, "# new\n");
+		Ok(())
+	}
+
+	#[test]
+	fn working_directory_config_takes_precedence_over_the_old_location() -> Result<()> {
+		use std::fs;
+		let directory = tempfile::tempdir()?;
+		let root = directory.path();
+		let app = "edda-collector";
+		let old = root.join("apps").join(app).join("config.toml");
+		fs::create_dir_all(old.parent().unwrap())?;
+		fs::write(&old, "server = 'old'\ntoken_file = 'old.token'\n")?;
+		fs::write(root.join("edda.toml"), "")?;
+		fs::write(
+			root.join("config.toml"),
+			"server = 'local'\ntoken_file = 'local.token'\n",
+		)?;
+		let settings = parse_settings::<Settings>(app, root, [app.into()], None, |_| None)?;
+		assert_eq!(settings.server, "local");
+		assert_eq!(settings.token_file, root.join("local.token"));
+		assert!(old.is_file());
+		assert!(!root.join(app).join("config.toml").exists());
 		Ok(())
 	}
 

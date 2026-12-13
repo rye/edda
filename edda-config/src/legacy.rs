@@ -1,7 +1,7 @@
 use super::{
 	CONFIG_SIZE_LIMIT, is_config_path_flag, parse_config_table, read_config_text, read_table,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{
 	fs,
 	io::{self, Write},
@@ -14,45 +14,116 @@ const CONFIG_LABEL: &str = "TOML configuration";
 pub(super) fn read_app_config(
 	application: &str,
 	directory: &Path,
-	mut messages: impl Write,
+	mut messages: Option<&mut dyn Write>,
 ) -> Result<(PathBuf, toml::Table)> {
 	let new = directory.join(application).join("config.toml");
 	let old = directory.join("apps").join(application).join("config.toml");
-	if !old.is_file() {
+	let metadata = match fs::symlink_metadata(&old) {
+		Ok(metadata) if metadata.is_file() || metadata.is_symlink() => metadata,
+		Ok(_) => return read_current(new),
+		Err(error)
+			if matches!(
+				error.kind(),
+				io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+			) =>
+		{
+			return read_current(new);
+		}
+		Err(error) => return Err(error).context("cannot inspect legacy configuration"),
+	};
+	if metadata.is_symlink() && !old.is_file() {
 		return read_current(new);
 	}
-	check_conflict(&old, &new)?;
 	let source = match read_config_text(&old, CONFIG_LABEL) {
-		Err(_) if !old.is_file() && new.is_file() => return read_current(new),
+		Err(error) if is_missing(&error) && new.is_file() => return read_current(new),
 		result => result?,
 	};
 	let original = parse_config_table(&source, CONFIG_LABEL)?;
+	if metadata.is_symlink() {
+		if let Some(messages) = messages {
+			let command = manual_move_command(&old, &new);
+			warn_once(
+				&old,
+				messages,
+				format_args!(
+					"using configuration {} in place because it is a symlink. Adjust the link target and relative config paths for the destination before running: {command}",
+					old.display(),
+				),
+			);
+		}
+		return Ok((old, original));
+	}
+	if let Some(reason) = destination_symlink(&new) {
+		if let Some(messages) = messages {
+			warn_move(&old, &new, messages, format_args!("{reason}"));
+		}
+		return Ok((old, original));
+	}
+
 	let prefix = Path::new("..").join("apps").join(application);
-	match move_config(&old, &new, &prefix, &source) {
+	let rewritten = rewrite_config(&source, &prefix);
+	if let Some(settings) = reconcile_copy(
+		&old,
+		&new,
+		&source,
+		rewritten.as_deref().ok(),
+		&mut messages,
+	)? {
+		return Ok((new, settings));
+	}
+	let Some(writer) = messages else {
+		return Ok((old, original));
+	};
+	let result = (|| {
+		let updated = rewritten
+			.as_ref()
+			.map_err(|error| anyhow::anyhow!("{error:#}"))?;
+		let settings = parse_config_table(updated, CONFIG_LABEL)?;
+		let staged = stage_config(&old, &new, &prefix, metadata.permissions(), updated)?;
+		publish_config(staged, &old, &new, &source)?;
+		Ok::<_, anyhow::Error>(settings)
+	})();
+	match result {
 		Ok(settings) => {
 			let _ = writeln!(
-				messages,
-				"Moved configuration {} to {}",
+				writer,
+				"Moved configuration {} to {} and rewrote relative paths for the new location",
 				old.display(),
-				new.display()
+				new.display(),
 			);
 			Ok((new, settings))
 		}
 		Err(error) => {
-			check_conflict(&old, &new)?;
-			if new.is_file() {
-				return read_current(new);
+			if let Some(settings) = reconcile_copy(
+				&old,
+				&new,
+				&source,
+				rewritten.as_deref().ok(),
+				&mut Some(&mut *writer),
+			)? {
+				return Ok((new, settings));
 			}
-			let command = manual_move_command(&old, &new);
-			let _ = writeln!(
-				messages,
-				"Warning: using configuration {} in place because the move to {} failed ({error:#}). When writable, rebase relative paths for the destination before running: {command}",
-				old.display(),
-				new.display(),
-			);
+			warn_move(&old, &new, writer, format_args!("{error:#}"));
 			Ok((old, original))
 		}
 	}
+}
+
+fn destination_symlink(new: &Path) -> Option<&'static str> {
+	let is_symlink = |path| fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink());
+	if is_symlink(new.parent().expect("app config has a parent directory")) {
+		Some("the destination directory is a symlink")
+	} else if is_symlink(new) {
+		Some("the destination config is a symlink")
+	} else {
+		None
+	}
+}
+
+fn is_missing(error: &anyhow::Error) -> bool {
+	error
+		.downcast_ref::<io::Error>()
+		.is_some_and(|error| error.kind() == io::ErrorKind::NotFound)
 }
 
 fn read_current(path: PathBuf) -> Result<(PathBuf, toml::Table)> {
@@ -64,18 +135,96 @@ fn read_current(path: PathBuf) -> Result<(PathBuf, toml::Table)> {
 	Ok((path, settings))
 }
 
-fn check_conflict(old: &Path, new: &Path) -> Result<()> {
-	if old.is_file() && new.is_file() {
-		bail!(
-			"Configuration files exist at both {} and {}",
-			old.display(),
-			new.display()
-		);
+fn reconcile_copy(
+	old: &Path,
+	new: &Path,
+	source: &str,
+	rewritten: Option<&str>,
+	messages: &mut Option<&mut dyn Write>,
+) -> Result<Option<toml::Table>> {
+	if !new.is_file() || destination_symlink(new).is_some() {
+		return Ok(None);
 	}
-	Ok(())
+	let current = match read_config_text(new, CONFIG_LABEL) {
+		Err(error) if is_missing(&error) => return Ok(None),
+		result => result.with_context(|| conflict_message(old, new))?,
+	};
+	ensure!(
+		current == source || rewritten == Some(current.as_str()),
+		"{}",
+		conflict_message(old, new),
+	);
+	let settings = parse_config_table(&current, CONFIG_LABEL)?;
+	if let Some(messages) = messages {
+		let cleanup = (|| {
+			ensure!(
+				config_directory(old)? != config_directory(new)?,
+				"both paths name the same configuration file"
+			);
+			sync_parent(new)?;
+			remove_old(old, source)
+		})();
+		match cleanup {
+			Ok(true) => {
+				let _ = writeln!(
+					messages,
+					"Using matching configuration {} and removed duplicate {}",
+					new.display(),
+					old.display()
+				);
+			}
+			Ok(false) => {}
+			Err(error) => warn_once(
+				old,
+				*messages,
+				format_args!(
+					"using matching configuration {} and keeping {} because duplicate cleanup failed ({error:#})",
+					new.display(),
+					old.display(),
+				),
+			),
+		}
+	}
+	Ok(Some(settings))
 }
 
-fn move_config(old: &Path, new: &Path, prefix: &Path, source: &str) -> Result<toml::Table> {
+fn conflict_message(old: &Path, new: &Path) -> String {
+	format!(
+		"Configuration files conflict at {} and {}. Remove {} after merging any changes into {}.",
+		old.display(),
+		new.display(),
+		old.display(),
+		new.display(),
+	)
+}
+
+fn warn_move(old: &Path, new: &Path, messages: &mut dyn Write, reason: std::fmt::Arguments<'_>) {
+	let command = manual_move_command(old, new);
+	warn_once(
+		old,
+		messages,
+		format_args!(
+			"using configuration {} in place because the move to {} failed ({reason}). Use a regular, writable destination directory and an unused destination filename. Rebase relative paths before running: {command}",
+			old.display(),
+			new.display(),
+		),
+	);
+}
+
+fn warn_once(path: &Path, messages: &mut dyn Write, warning: std::fmt::Arguments<'_>) {
+	static WARNED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+	let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+	let mut warned = WARNED
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	if !warned.contains(&path) {
+		warned.push(path);
+		drop(warned);
+		let _ = writeln!(messages, "Warning: {warning}");
+	}
+}
+
+fn rewrite_config(source: &str, prefix: &Path) -> Result<String> {
 	let mut document: DocumentMut = source
 		.parse()
 		.map_err(|_| anyhow::anyhow!("cannot edit TOML configuration"))?;
@@ -99,26 +248,86 @@ fn move_config(old: &Path, new: &Path, prefix: &Path, source: &str) -> Result<to
 		updated.len() <= CONFIG_SIZE_LIMIT,
 		"rewritten configuration exceeds 64 KiB"
 	);
-	let settings = parse_config_table(&updated, CONFIG_LABEL)?;
+	Ok(updated)
+}
+
+fn stage_config(
+	old: &Path,
+	new: &Path,
+	prefix: &Path,
+	permissions: fs::Permissions,
+	updated: &str,
+) -> Result<tempfile::NamedTempFile> {
 	let parent = new.parent().expect("app config has a parent directory");
 	fs::create_dir_all(parent)?;
-	// A symlinked destination directory may change what `..` resolves to.
 	ensure!(
-		fs::canonicalize(parent.join(prefix))?
-			== fs::canonicalize(old.parent().expect("old config has a parent directory"))?,
-		"destination cannot resolve the old configuration directory"
+		!fs::symlink_metadata(parent)?.is_symlink(),
+		"destination directory {} is a symlink",
+		parent.display(),
 	);
-	let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+	// Directory aliases can change what the rebased path resolves to.
+	let rebased_dir = fs::canonicalize(parent.join(prefix))
+		.context("destination cannot resolve the old configuration directory")?;
+	ensure!(
+		rebased_dir == config_directory(old)?,
+		"destination cannot resolve the old configuration directory",
+	);
+	let mut temp = tempfile::Builder::new()
+		.prefix(".config.toml.migrating-")
+		.tempfile_in(parent)?;
 	temp.write_all(updated.as_bytes())?;
+	#[cfg(unix)]
+	temp.as_file().set_permissions(permissions)?;
+	#[cfg(not(unix))]
+	let _ = permissions;
 	temp.as_file().sync_all()?;
+	Ok(temp)
+}
+
+fn config_directory(path: &Path) -> io::Result<PathBuf> {
+	fs::canonicalize(path.parent().expect("app config has a parent directory"))
+}
+
+fn publish_config(
+	temp: tempfile::NamedTempFile,
+	old: &Path,
+	new: &Path,
+	source: &str,
+) -> Result<()> {
 	drop(temp.persist_noclobber(new).map_err(|error| error.error)?);
-	if let Err(error) = fs::remove_file(old)
-		&& error.kind() != io::ErrorKind::NotFound
-	{
+	if let Err(error) = sync_parent(new).and_then(|()| remove_old(old, source)) {
 		fs::remove_file(new).context("cannot roll back the new configuration file")?;
-		return Err(error).context("cannot remove the old configuration file");
+		return Err(error);
 	}
-	Ok(settings)
+	Ok(())
+}
+
+fn remove_old(old: &Path, source: &str) -> Result<bool> {
+	let removed = (|| {
+		ensure!(
+			fs::symlink_metadata(old)?.is_file(),
+			"old configuration changed type during migration"
+		);
+		ensure!(
+			read_config_text(old, CONFIG_LABEL)? == source,
+			"old configuration changed during migration"
+		);
+		fs::remove_file(old)?;
+		Ok(())
+	})();
+	match removed {
+		Ok(()) => Ok(true),
+		Err(error) if is_missing(&error) => Ok(false),
+		Err(error) => Err(error).context("cannot remove the old configuration file"),
+	}
+}
+
+fn sync_parent(_new: &Path) -> Result<()> {
+	#[cfg(unix)]
+	fs::File::open(_new.parent().expect("app config has a parent directory"))
+		.and_then(|directory| directory.sync_all())
+		.context("cannot sync the new configuration directory")?;
+	Ok(())
 }
 
 fn rebase(value: &mut Value, prefix: &Path) -> Result<()> {
@@ -138,6 +347,10 @@ fn rebase(value: &mut Value, prefix: &Path) -> Result<()> {
 	let literal = matches!(value, Value::String(text) if text.as_repr()
 		.and_then(|repr| repr.as_raw().as_str())
 		.is_some_and(|raw| raw.starts_with('\'')));
+	#[cfg(windows)]
+	let rebased = rebased.replace(std::path::is_separator, std::path::MAIN_SEPARATOR_STR);
+	#[cfg(windows)]
+	let rebased = rebased.as_str();
 	let mut replacement = if literal {
 		format!("'{rebased}'")
 			.parse()
@@ -168,6 +381,221 @@ fn manual_move_command(old: &Path, new: &Path) -> String {
 mod tests {
 	use super::*;
 
+	const APP: &str = "edda-collector";
+	const SOURCE: &str = "# collector\ntoken_file = 'credential.token'\n";
+
+	fn fixture() -> Result<(tempfile::TempDir, PathBuf, PathBuf)> {
+		let directory = tempfile::tempdir()?;
+		let old = directory.path().join("apps").join(APP).join("config.toml");
+		let new = directory.path().join(APP).join("config.toml");
+		fs::create_dir_all(old.parent().unwrap())?;
+		fs::write(&old, SOURCE)?;
+		Ok((directory, old, new))
+	}
+
+	fn prefix() -> PathBuf {
+		Path::new("..").join("apps").join(APP)
+	}
+
+	#[test]
+	fn reuses_identical_and_already_rebased_copies() -> Result<()> {
+		for copy in [SOURCE.to_owned(), rewrite_config(SOURCE, &prefix())?] {
+			let (directory, old, new) = fixture()?;
+			fs::create_dir(new.parent().unwrap())?;
+			fs::write(&new, &copy)?;
+			let mut messages = Vec::new();
+			let (path, settings) = read_app_config(APP, directory.path(), Some(&mut messages))?;
+			assert_eq!(path, new);
+			assert_eq!(settings, parse_config_table(&copy, CONFIG_LABEL)?);
+			assert_eq!(fs::read_to_string(&new)?, copy);
+			assert!(!old.exists());
+			assert!(String::from_utf8(messages)?.contains("removed duplicate"));
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn publishing_never_overwrites_a_destination_created_after_staging() -> Result<()> {
+		let (directory, old, new) = fixture()?;
+		let rewritten = rewrite_config(SOURCE, &prefix())?;
+		let staged = stage_config(
+			&old,
+			&new,
+			&prefix(),
+			fs::metadata(&old)?.permissions(),
+			&rewritten,
+		)?;
+		fs::write(&new, "token_file = 'other.token'\n")?;
+		assert!(publish_config(staged, &old, &new, SOURCE).is_err());
+		assert_eq!(fs::read_to_string(&new)?, "token_file = 'other.token'\n");
+		assert_eq!(fs::read_to_string(&old)?, SOURCE);
+		let error = read_app_config(APP, directory.path(), Some(&mut Vec::new())).unwrap_err();
+		assert!(error.to_string().contains("after merging any changes into"));
+		Ok(())
+	}
+
+	#[test]
+	fn rolls_back_when_the_old_path_cannot_be_removed() -> Result<()> {
+		let (_directory, old, new) = fixture()?;
+		let staged = stage_config(
+			&old,
+			&new,
+			&prefix(),
+			fs::metadata(&old)?.permissions(),
+			SOURCE,
+		)?;
+		// Simulate the source changing type between staging and publication.
+		fs::remove_file(&old)?;
+		fs::create_dir(&old)?;
+		fs::write(old.join("preserved"), SOURCE)?;
+		let error = publish_config(staged, &old, &new, SOURCE).unwrap_err();
+		assert_eq!(
+			error.to_string(),
+			"cannot remove the old configuration file"
+		);
+		assert_eq!(fs::read_to_string(old.join("preserved"))?, SOURCE);
+		assert!(!new.exists());
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn rolls_back_and_reads_old_file_when_its_directory_is_read_only() -> Result<()> {
+		use std::os::unix::fs::PermissionsExt;
+		let (directory, old, new) = fixture()?;
+		let parent = old.parent().unwrap();
+		let permissions = fs::metadata(parent)?.permissions();
+		fs::set_permissions(parent, fs::Permissions::from_mode(0o555))?;
+		// The portable rollback fixture covers privileged runners.
+		let mut messages = Vec::new();
+		let result = if tempfile::NamedTempFile::new_in(parent).is_err() {
+			Some(read_app_config(APP, directory.path(), Some(&mut messages)))
+		} else {
+			None
+		};
+		fs::set_permissions(parent, permissions)?;
+		if let Some(result) = result {
+			assert_eq!(result?.0, old);
+			assert_eq!(fs::read_to_string(&old)?, SOURCE);
+			assert!(!new.exists());
+			assert!(
+				String::from_utf8(messages)?.contains("cannot remove the old configuration file")
+			);
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn rewrites_array_integer_and_basic_string_paths() -> Result<()> {
+		let source = "array_dir = ['one', 'two'] # array\ninteger_file = 42 # integer\nbasic_dir = \"data/nested\" # basic string\n";
+		let rewritten = rewrite_config(source, &prefix())?;
+		let settings = parse_config_table(&rewritten, CONFIG_LABEL)?;
+		let array = settings["array_dir"].as_array().unwrap();
+		assert_eq!(Path::new(array[0].as_str().unwrap()), prefix().join("one"));
+		assert_eq!(array[1].as_str(), Some("two"));
+		assert_eq!(
+			Path::new(settings["integer_file"].as_str().unwrap()),
+			prefix().join("42")
+		);
+		assert_eq!(
+			Path::new(settings["basic_dir"].as_str().unwrap()),
+			prefix().join("data").join("nested")
+		);
+		for comment in ["# array", "# integer", "# basic string"] {
+			assert!(rewritten.contains(comment));
+		}
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn keeps_absolute_and_rebases_relative_literal_paths() -> Result<()> {
+		let source = "absolute_dir = '/data/nested'\nrelative_dir = 'data/nested'\n";
+		let rewritten = rewrite_config(source, &prefix())?;
+		assert_eq!(
+			rewritten,
+			"absolute_dir = '/data/nested'\nrelative_dir = '../apps/edda-collector/data/nested'\n"
+		);
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn leaves_a_dangling_destination_symlink_intact() -> Result<()> {
+		use std::os::unix::fs::symlink;
+		let (directory, old, new) = fixture()?;
+		fs::create_dir(new.parent().unwrap())?;
+		let missing = directory.path().join("missing.toml");
+		symlink(&missing, &new)?;
+		let mut messages = Vec::new();
+		assert_eq!(
+			read_app_config(APP, directory.path(), Some(&mut messages))?.0,
+			old
+		);
+		assert_eq!(fs::read_link(&new)?, missing);
+		assert_eq!(fs::read_to_string(&old)?, SOURCE);
+		assert!(String::from_utf8(messages)?.contains("the destination config is a symlink"));
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn leaves_a_symlinked_destination_directory_intact() -> Result<()> {
+		use std::os::unix::fs::symlink;
+		let (directory, old, new) = fixture()?;
+		let target = old.parent().unwrap();
+		symlink(target, new.parent().unwrap())?;
+		let mut messages = Vec::new();
+		assert_eq!(
+			read_app_config(APP, directory.path(), Some(&mut messages))?.0,
+			old
+		);
+		assert_eq!(fs::read_link(new.parent().unwrap())?, target);
+		assert_eq!(fs::read_to_string(&old)?, SOURCE);
+		assert!(String::from_utf8(messages)?.contains("the destination directory is a symlink"));
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn preserves_a_symlinked_source_and_warns_once() -> Result<()> {
+		use std::os::unix::fs::symlink;
+		let (directory, old, new) = fixture()?;
+		let target = old.with_file_name("linked.toml");
+		fs::rename(&old, &target)?;
+		symlink("linked.toml", &old)?;
+		let mut messages = Vec::new();
+		let (path, first) = read_app_config(APP, directory.path(), Some(&mut messages))?;
+		fs::write(&target, "token_file = 'edited.token'\n")?;
+		let (again, second) = read_app_config(APP, directory.path(), Some(&mut messages))?;
+		assert_eq!(path, old);
+		assert_eq!(again, old);
+		assert_ne!(first, second);
+		assert_eq!(fs::read_link(&old)?, Path::new("linked.toml"));
+		assert!(!new.exists());
+		let warning = String::from_utf8(messages)?;
+		assert_eq!(warning.lines().count(), 1);
+		assert!(warning.contains("because it is a symlink"));
+		assert!(warning.contains(&manual_move_command(&old, &new)));
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn preserves_the_original_permissions() -> Result<()> {
+		use std::os::unix::fs::PermissionsExt;
+		let (directory, old, new) = fixture()?;
+		fs::set_permissions(&old, fs::Permissions::from_mode(0o640))?;
+		let mut messages = Vec::new();
+		assert_eq!(
+			read_app_config(APP, directory.path(), Some(&mut messages))?.0,
+			new
+		);
+		assert_eq!(fs::metadata(&new)?.permissions().mode() & 0o777, 0o640);
+		assert!(String::from_utf8(messages)?.contains("rewrote relative paths"));
+		Ok(())
+	}
+
 	#[cfg(unix)]
 	#[test]
 	fn reads_in_place_and_warns_when_destination_is_unwritable() -> Result<()> {
@@ -196,11 +624,13 @@ mod tests {
 			fs::write(&new_dir, "destination blocked")?;
 		}
 		let mut messages = Vec::new();
-		let result = read_app_config(app, root, &mut messages);
+		let result = read_app_config(app, root, Some(&mut messages));
+		let repeated = read_app_config(app, root, Some(&mut messages));
 		if !blocked {
 			fs::set_permissions(&new_dir, permissions)?;
 		}
 		let (path, settings) = result?;
+		assert_eq!(repeated?, (path.clone(), settings.clone()));
 		assert_eq!(path, old);
 		assert_eq!(settings["token_file"].as_str(), Some("collector.token"));
 		assert_eq!(fs::read_to_string(&old)?, source);
@@ -227,12 +657,14 @@ mod tests {
 			rebase(&mut value, &prefix)?;
 			assert_eq!(value.to_string(), literal);
 		}
-		let mut value = r"'data\collector.token'".parse::<Value>()?;
-		rebase(&mut value, &prefix)?;
-		assert_eq!(
-			value.to_string(),
-			r"'..\apps\edda-collector\data\collector.token'"
-		);
+		for input in [r"'data\collector.token'", "'data/collector.token'"] {
+			let mut value = input.parse::<Value>()?;
+			rebase(&mut value, &prefix)?;
+			assert_eq!(
+				value.to_string(),
+				r"'..\apps\edda-collector\data\collector.token'"
+			);
+		}
 		Ok(())
 	}
 }

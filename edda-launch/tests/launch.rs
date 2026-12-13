@@ -115,6 +115,29 @@ fn events_uses_only_reader_override_and_does_not_enable_audio() {
 }
 
 #[test]
+fn launcher_reads_legacy_settings_without_moving_the_file() {
+	let f = Fixture::new();
+	let old_dir = f.0.join("apps").join("edda-events-client");
+	fs::create_dir_all(&old_dir).unwrap();
+	fs::write(f.0.join("edda.toml"), "").unwrap();
+	let old = old_dir.join("config.toml");
+	let source = "server = 'https://reader.example.test'\ntoken_file = 'reader.token'\n";
+	fs::write(&old, source).unwrap();
+	let output = f.launch().arg("events").output().unwrap();
+	assert_eq!(output.status.code(), Some(23));
+	assert!(output.stderr.is_empty());
+	assert!(
+		String::from_utf8(output.stdout)
+			.unwrap()
+			.lines()
+			.skip(1)
+			.all(str::is_empty)
+	);
+	assert_eq!(fs::read_to_string(&old).unwrap(), source);
+	assert!(!f.0.join("edda-events-client").join("config.toml").exists());
+}
+
+#[test]
 fn missing_workspace_or_companion_fails_before_launch() {
 	let f = Fixture::new();
 	fs::remove_file(f.0.join("bin/edda-mcp-server")).unwrap();

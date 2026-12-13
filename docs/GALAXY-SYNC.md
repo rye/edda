@@ -673,41 +673,134 @@ Older checkpoints resume the counter at zero.
 
 All system-scoped fields from one Spansh record share one observation time:
 the oldest of the system `date` and all non-null entries in the system-level
-`timestamps` object, normalized to UTC. Projected system name and coordinates
-use that same time. An invalid clock or a minimum more than one hour older
-than the system date causes the record to use its date. The ingest report
-counts invalid clock entries and systems that exceeded the lag bound.
-A future system date still excludes the system observation. Nested observations (bodies, stations, markets, signals,
-shipyards and outfitting) keep their own `updateTime`. Body attribute clocks
-can be years older than their body update and are retained as source data.
+`timestamps` object, normalized to UTC. Every non-null key at this level
+participates, including `factions`, `powers`, `controllingFaction`,
+`controllingPower` and `powerState` when present. Projected system name and
+coordinates use that same time. An invalid clock or a minimum more than one
+hour older than the system date causes the record to use its date. The ingest
+report counts invalid clock entries and systems that exceeded the lag bound.
+A system date beyond the future tolerance still excludes the system observation.
+Nested observations (bodies, stations, markets, signals, shipyards and
+outfitting) keep their own `updateTime`. Body attribute clocks are retained as
+source data and excluded from the system clock. In the measured sample,
+body attribute clocks older than their body's `updateTime` lagged it by
+about one day at the median and up to 4.2 years.
 EDDN fields use their message timestamp. The newest observation time wins
-for each stored field.
+for each stored field, so an EDDN faction update between the selected Spansh
+clock and the system date wins in either ingest order.
 
-Existing chunks can still be decoded. A replay preserves winning stamps, so
-an existing parent stamp that is too new will survive a replay with an older
-attribute stamp. For a bounded maintenance check, fetch the chunk containing a
-specific system with this read-only query (bind the decimal address as `$1`):
+Baseline records written before the oldest-clock rule stamped every
+system-scoped field with the system `date`. Replay keeps those stamps because
+reconciliation keeps the newer one. Repairing them is out of scope; this
+read-only survey finds them.
 
-```sql
-SELECT s.ordinal, encode(c.payload, 'base64') AS payload
-FROM edda_galaxy.baseline_system AS s
-JOIN edda_galaxy.baseline_chunk AS c ON c.hash = s.chunk
-WHERE s.address = $1;
-```
-
-Base64-decode and gunzip the payload, then select the zero-based ordinal.
-For example, this jq query emits the source clocks and the stored factions
-clock. Normalize the source clocks to UTC before selecting the minimum.
-Only compare a stored field against raw clocks from the same source
-observation, since a reconciled system can combine multiple observations.
+Save this filter as `overstamps.jq` (written for jq 1.7). For each live record, it takes the stamp of
+the stored `timestamps` field, which identifies the Spansh observation those
+clocks came from, and applies the rule above with that stamp as the date. It
+reports the record when the rule selects an older instant, and lists the fields
+that still carry that observation's stamp.
 
 ```jq
-.[$ordinal] |
-select(.system.factions != null and .system.timestamps != null) |
-.stamps[""] as $stamps |
-{date: .system.date, attributes: .system.timestamps,
- stored: $stamps.v[($stamps.x.factions // 0)][0]}
+# Normalize like edda_galaxy::timestamp; null marks an invalid clock.
+def utc:
+	if type != "string" then null else
+		(if test("^\\d{4}-\\d{2}-\\d{2}[Tt ]") then .[0:10] + "T" + .[11:] else . end)
+		| [capture("^(?<s>\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2})(\\.(?<f>\\d{1,9}))?(?<z>[Zz]|[+-]\\d{2}:\\d{2})?$")]
+		| if length == 0 or (try (.[0].s + "Z" | fromdate | todate) catch null) != .[0].s + "Z" then null else
+			.[0]
+			| (if .z == null or .z == "Z" or .z == "z" then 0 else
+				(.z[0:1] + "1" | tonumber) * ((.z[1:3] | tonumber) * 3600 + (.z[4:6] | tonumber) * 60)
+			end) as $offset
+			| ((.s + "Z" | fromdate) - $offset | todate) as $at
+			| if $at | test("^\\d{4}-") then
+				($at | rtrimstr("Z")) + "." + ((.f // "") + "000000000")[0:9] + "Z"
+			else null end
+		end
+	end;
+def seconds: (.[0:19] + "Z" | fromdate) + (.[20:29] | tonumber) / 1e9;
+def stamp($group; $field): $group.v[$group.x[$field] // 0];
+
+.[$ordinals[]] as $record
+| ($record.stamps[""] // empty) as $group
+| ($record.system.timestamps | objects) as $clocks
+| stamp($group; "timestamps") as $observed
+| $observed[0] as $date
+| [$clocks[] | select(. != null) | utc] as $times
+| select(all($times[]; . != null))
+| ([$date] + $times | min) as $expected
+| select($expected < $date and ($date | seconds) - ($expected | seconds) <= 3600)
+| {
+	address: $record.system.id64,
+	source: $observed[1],
+	stored: $date,
+	expected: $expected,
+	fields: [
+		$record.system | to_entries[]
+		| select(.key != "bodies" and .key != "stations")
+		| select((.key | IN("signals", "market", "shipyard", "outfitting"))
+			and (.value | type == "object") | not)
+		| .key
+		| select(stamp($group; gsub("~"; "~0") | gsub("/"; "~1")) == $observed)
+	]
+}
 ```
+
+The survey pages through referenced chunks in hash order, 50 chunks per
+read-only transaction, and passes each chunk's live ordinals to the filter.
+Records left behind in fragmented chunks are skipped. Each page is an index
+range read on the chunk key plus the `baseline_system(chunk)` index from
+migration 0046. The survey reads every referenced payload once, so a
+galaxy-wide run transfers about as many bytes as the baseline chunks occupy.
+It writes one JSON line per affected system.
+
+```bash
+after=''
+while
+	rows=$(psql "$DATABASE_URL" -X -A -t -q -F ' ' -v ON_ERROR_STOP=1 -v after="$after" <<'SQL'
+BEGIN READ ONLY;
+SELECT c.hash, o.ordinals, translate(encode(c.payload, 'base64'), E'\n', '')
+FROM (
+	SELECT hash FROM edda_galaxy.baseline_chunk
+	WHERE refs > 0 AND hash > :'after'
+	ORDER BY hash
+	LIMIT 50
+) AS page
+JOIN edda_galaxy.baseline_chunk AS c USING (hash)
+CROSS JOIN LATERAL (
+	SELECT array_to_json(array_agg(s.ordinal ORDER BY s.ordinal)) AS ordinals
+	FROM edda_galaxy.baseline_system AS s
+	WHERE s.chunk = c.hash
+) AS o
+ORDER BY c.hash;
+COMMIT;
+SQL
+	) && [ -n "$rows" ]
+do
+	while read -r hash ordinals payload; do
+		printf '%s' "$payload" | base64 -d | gunzip |
+			jq -c --argjson ordinals "$ordinals" -f overstamps.jq
+	done <<<"$rows"
+	after=${rows##*$'\n'}
+	after=${after%% *}
+done
+```
+
+To check one system, run this query with the same `psql` options and
+`-v address=<decimal address>`, then pass its row through the inner loop:
+
+```sql
+SELECT c.hash, json_build_array(s.ordinal),
+	translate(encode(c.payload, 'base64'), E'\n', '')
+FROM edda_galaxy.baseline_system AS s
+JOIN edda_galaxy.baseline_chunk AS c ON c.hash = s.chunk
+WHERE s.address = :'address';
+```
+
+The filter detects only fields that still share the observation of the stored
+`timestamps` field. When a later observation replaced `timestamps`, earlier
+clocks are gone, so remaining fields from the earlier observation cannot be
+checked. Clocks that the filter cannot normalize count as invalid, so it errs
+toward not reporting a system. Entity projections are not checked.
 
 To find projected fields already carrying future-dated provenance, run this
 read-only query. It resolves each field's revision using the compact dictionary

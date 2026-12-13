@@ -64,13 +64,15 @@ Each app checks keys in its own table against its CLI.
 On startup from the workspace root, if config selection reaches the per-app
 location, Edda moves `apps/<application>/config.toml` to
 `<application>/config.toml`. It preserves comments and adjusts relative file and
-directory settings to keep their existing targets. When the destination matches
-the original or its rewritten text, Edda uses the destination and removes the
-duplicate. If the files differ, startup reports both paths and asks you to merge
-changes into the destination before removing the old file. If the move fails or
-encounters a symlink, Edda loads the old file in place and prints a manual move
-command. Adjust relative paths and any symlink target for the destination before
-using that command.
+directory settings to keep their existing targets. When both paths resolve to
+files, Edda compares their contents, including through symlinks. A match with
+the original or its rewritten text uses the destination and cleans up any
+separate regular legacy copy. If the files differ, startup reports both paths
+and asks you to merge changes into the destination before removing the old
+file. Symlinks stay in place. If there is no usable destination and the move
+is blocked, Edda loads the old file in place and prints a manual move command.
+Adjust relative paths and any symlink target for the destination before using
+that command.
 
 ### Connection defaults
 

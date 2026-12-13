@@ -18,6 +18,13 @@ pub(super) fn read_app_config(
 ) -> Result<(PathBuf, toml::Table)> {
 	let new = directory.join(application).join("config.toml");
 	let old = directory.join("apps").join(application).join("config.toml");
+	let old_read_error = || {
+		if new.is_file() {
+			conflict_message(&old, &new)
+		} else {
+			format!("Cannot read legacy configuration {}", old.display())
+		}
+	};
 	let metadata = match fs::symlink_metadata(&old) {
 		Ok(metadata) if metadata.is_file() || metadata.is_symlink() => metadata,
 		Ok(_) => return read_current(new),
@@ -29,16 +36,30 @@ pub(super) fn read_app_config(
 		{
 			return read_current(new);
 		}
-		Err(error) => return Err(error).context("cannot inspect legacy configuration"),
+		Err(error) => return Err(error).with_context(old_read_error),
 	};
 	if metadata.is_symlink() && !old.is_file() {
 		return read_current(new);
 	}
+	if new.is_file() && same_file(&old, &new) {
+		let settings = read_table(&new, CONFIG_LABEL).with_context(|| {
+			format!(
+				"Cannot read configuration {} (also named {})",
+				new.display(),
+				old.display()
+			)
+		})?;
+		return Ok((new, settings));
+	}
 	let source = match read_config_text(&old, CONFIG_LABEL) {
 		Err(error) if is_missing(&error) && new.is_file() => return read_current(new),
-		result => result?,
+		result => result.with_context(old_read_error)?,
 	};
-	let original = parse_config_table(&source, CONFIG_LABEL)?;
+	let prefix = Path::new("..").join("apps").join(application);
+	if let Some(settings) = reconcile_copy(&old, &new, &source, &prefix, &mut messages)? {
+		return Ok((new, settings));
+	}
+	let original = parse_config_table(&source, CONFIG_LABEL).with_context(old_read_error)?;
 	if metadata.is_symlink() {
 		if let Some(messages) = messages {
 			let command = manual_move_command(&old, &new);
@@ -60,24 +81,16 @@ pub(super) fn read_app_config(
 		return Ok((old, original));
 	}
 
-	let prefix = Path::new("..").join("apps").join(application);
-	let rewritten = rewrite_config(&source, &prefix);
-	if let Some(settings) = reconcile_copy(
-		&old,
-		&new,
-		&source,
-		rewritten.as_deref().ok(),
-		&mut messages,
-	)? {
-		return Ok((new, settings));
-	}
 	let Some(writer) = messages else {
 		return Ok((old, original));
 	};
+	let rewritten = rewrite_config(&source, &prefix);
 	let result = (|| {
 		let updated = rewritten
 			.as_ref()
-			.map_err(|error| anyhow::anyhow!("{error:#}"))?;
+			.map_err(|error| anyhow::anyhow!("{error:#}"))?
+			.as_deref()
+			.unwrap_or(&source);
 		let settings = parse_config_table(updated, CONFIG_LABEL)?;
 		let staged = stage_config(&old, &new, &prefix, metadata.permissions(), updated)?;
 		publish_config(staged, &old, &new, &source)?;
@@ -85,22 +98,23 @@ pub(super) fn read_app_config(
 	})();
 	match result {
 		Ok(settings) => {
+			let detail = if matches!(rewritten, Ok(Some(_))) {
+				" and rewrote relative paths for the new location"
+			} else {
+				""
+			};
 			let _ = writeln!(
 				writer,
-				"Moved configuration {} to {} and rewrote relative paths for the new location",
+				"Moved configuration {} to {}{detail}",
 				old.display(),
 				new.display(),
 			);
 			Ok((new, settings))
 		}
 		Err(error) => {
-			if let Some(settings) = reconcile_copy(
-				&old,
-				&new,
-				&source,
-				rewritten.as_deref().ok(),
-				&mut Some(&mut *writer),
-			)? {
+			if let Some(settings) =
+				reconcile_copy(&old, &new, &source, &prefix, &mut Some(&mut *writer))?
+			{
 				return Ok((new, settings));
 			}
 			warn_move(&old, &new, writer, format_args!("{error:#}"));
@@ -139,10 +153,10 @@ fn reconcile_copy(
 	old: &Path,
 	new: &Path,
 	source: &str,
-	rewritten: Option<&str>,
+	prefix: &Path,
 	messages: &mut Option<&mut dyn Write>,
 ) -> Result<Option<toml::Table>> {
-	if !new.is_file() || destination_symlink(new).is_some() {
+	if !new.is_file() {
 		return Ok(None);
 	}
 	let current = match read_config_text(new, CONFIG_LABEL) {
@@ -150,21 +164,21 @@ fn reconcile_copy(
 		result => result.with_context(|| conflict_message(old, new))?,
 	};
 	ensure!(
-		current == source || rewritten == Some(current.as_str()),
+		current == source
+			|| rewrite_config(source, prefix)
+				.ok()
+				.flatten()
+				.is_some_and(|rewritten| rewritten == current),
 		"{}",
 		conflict_message(old, new),
 	);
-	let settings = parse_config_table(&current, CONFIG_LABEL)?;
-	if let Some(messages) = messages {
-		let cleanup = (|| {
-			ensure!(
-				config_directory(old)? != config_directory(new)?,
-				"both paths name the same configuration file"
-			);
-			sync_parent(new)?;
-			remove_old(old, source)
-		})();
-		match cleanup {
+	let settings =
+		parse_config_table(&current, CONFIG_LABEL).with_context(|| conflict_message(old, new))?;
+	if let Some(messages) = messages
+		&& !same_file(old, new)
+		&& !fs::symlink_metadata(old).is_ok_and(|metadata| metadata.is_symlink())
+	{
+		match sync_parent(new).and_then(|()| remove_old(old, source)) {
 			Ok(true) => {
 				let _ = writeln!(
 					messages,
@@ -186,6 +200,23 @@ fn reconcile_copy(
 		}
 	}
 	Ok(Some(settings))
+}
+
+#[cfg(unix)]
+fn same_file(old: &Path, new: &Path) -> bool {
+	use std::os::unix::fs::MetadataExt;
+	fs::metadata(old)
+		.ok()
+		.zip(fs::metadata(new).ok())
+		.is_some_and(|(old, new)| old.dev() == new.dev() && old.ino() == new.ino())
+}
+
+#[cfg(not(unix))]
+fn same_file(old: &Path, new: &Path) -> bool {
+	fs::canonicalize(old)
+		.ok()
+		.zip(fs::canonicalize(new).ok())
+		.is_some_and(|(old, new)| old == new)
 }
 
 fn conflict_message(old: &Path, new: &Path) -> String {
@@ -224,31 +255,34 @@ fn warn_once(path: &Path, messages: &mut dyn Write, warning: std::fmt::Arguments
 	}
 }
 
-fn rewrite_config(source: &str, prefix: &Path) -> Result<String> {
+fn rewrite_config(source: &str, prefix: &Path) -> Result<Option<String>> {
 	let mut document: DocumentMut = source
 		.parse()
 		.map_err(|_| anyhow::anyhow!("cannot edit TOML configuration"))?;
+	let mut changed = false;
 	for (key, item) in document.iter_mut() {
 		if is_config_path_flag(&key.get().replace('_', "-"))
 			&& let Some(value) = item.as_value_mut()
 		{
 			// config_args joins array elements with commas before resolving the path.
-			match value {
-				Value::Array(array) => {
-					if let Some(first) = array.get_mut(0).filter(|first| first.is_str()) {
-						rebase(first, prefix)?;
-					}
-				}
-				_ => rebase(value, prefix)?,
+			let value = match value {
+				Value::Array(array) => array.get_mut(0).filter(|first| first.is_str()),
+				value => Some(value),
+			};
+			if let Some(value) = value {
+				changed |= rebase(value, prefix)?;
 			}
 		}
+	}
+	if !changed {
+		return Ok(None);
 	}
 	let updated = document.to_string();
 	ensure!(
 		updated.len() <= CONFIG_SIZE_LIMIT,
 		"rewritten configuration exceeds 64 KiB"
 	);
-	Ok(updated)
+	Ok(Some(updated))
 }
 
 fn stage_config(
@@ -295,6 +329,7 @@ fn publish_config(
 	source: &str,
 ) -> Result<()> {
 	drop(temp.persist_noclobber(new).map_err(|error| error.error)?);
+	// Make the destination name durable before removing the only old copy.
 	if let Err(error) = sync_parent(new).and_then(|()| remove_old(old, source)) {
 		fs::remove_file(new).context("cannot roll back the new configuration file")?;
 		return Err(error);
@@ -330,17 +365,17 @@ fn sync_parent(_new: &Path) -> Result<()> {
 	Ok(())
 }
 
-fn rebase(value: &mut Value, prefix: &Path) -> Result<()> {
+fn rebase(value: &mut Value, prefix: &Path) -> Result<bool> {
 	let text = match value {
 		Value::String(text) => text.value().clone(),
 		Value::Integer(number) => number.value().to_string(),
-		_ => return Ok(()),
+		_ => return Ok(false),
 	};
 	let path = Path::new(&text);
 	// Root-relative and drive-relative Windows paths also replace the base
 	// when joined, so the move within this checkout leaves them unchanged.
 	if path.has_root() || matches!(path.components().next(), Some(Component::Prefix(_))) {
-		return Ok(());
+		return Ok(false);
 	}
 	let path = prefix.join(path);
 	let rebased = path.to_str().context("rewritten path must be UTF-8")?;
@@ -360,7 +395,7 @@ fn rebase(value: &mut Value, prefix: &Path) -> Result<()> {
 	};
 	*replacement.decor_mut() = value.decor().clone();
 	*value = replacement;
-	Ok(())
+	Ok(true)
 }
 
 fn manual_move_command(old: &Path, new: &Path) -> String {
@@ -373,7 +408,7 @@ fn manual_move_command(old: &Path, new: &Path) -> String {
 		)
 	} else {
 		let quote = |path: &Path| path.to_string_lossy().replace('\'', "'\\''");
-		format!("mv -- '{}' '{}'", quote(old), quote(new))
+		format!("mv -n -- '{}' '{}'", quote(old), quote(new))
 	}
 }
 
@@ -399,7 +434,10 @@ mod tests {
 
 	#[test]
 	fn reuses_identical_and_already_rebased_copies() -> Result<()> {
-		for copy in [SOURCE.to_owned(), rewrite_config(SOURCE, &prefix())?] {
+		for copy in [
+			SOURCE.to_owned(),
+			rewrite_config(SOURCE, &prefix())?.unwrap(),
+		] {
 			let (directory, old, new) = fixture()?;
 			fs::create_dir(new.parent().unwrap())?;
 			fs::write(&new, &copy)?;
@@ -415,9 +453,48 @@ mod tests {
 	}
 
 	#[test]
+	fn reports_both_paths_for_a_broken_legacy_copy() -> Result<()> {
+		let (directory, old, new) = fixture()?;
+		fs::create_dir(new.parent().unwrap())?;
+		fs::write(&new, SOURCE)?;
+		for broken in [
+			"token_file = [".to_owned(),
+			"x".repeat(CONFIG_SIZE_LIMIT + 1),
+		] {
+			fs::write(&old, &broken)?;
+			let mut messages = Vec::new();
+			let error = read_app_config(APP, directory.path(), Some(&mut messages)).unwrap_err();
+			assert_eq!(error.to_string(), conflict_message(&old, &new));
+			assert!(messages.is_empty());
+			assert_eq!(fs::read_to_string(&old)?, broken);
+			assert_eq!(fs::read_to_string(&new)?, SOURCE);
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn moves_without_reporting_path_rewrites_when_values_stay_the_same() -> Result<()> {
+		let (directory, old, new) = fixture()?;
+		let source = "server = 'collector'\r\n";
+		fs::write(&old, source)?;
+		let mut messages = Vec::new();
+		assert_eq!(
+			read_app_config(APP, directory.path(), Some(&mut messages))?.0,
+			new
+		);
+		assert_eq!(fs::read_to_string(&new)?, source);
+		assert!(!old.exists());
+		assert_eq!(
+			String::from_utf8(messages)?.trim_end(),
+			format!("Moved configuration {} to {}", old.display(), new.display())
+		);
+		Ok(())
+	}
+
+	#[test]
 	fn publishing_never_overwrites_a_destination_created_after_staging() -> Result<()> {
 		let (directory, old, new) = fixture()?;
-		let rewritten = rewrite_config(SOURCE, &prefix())?;
+		let rewritten = rewrite_config(SOURCE, &prefix())?.unwrap();
 		let staged = stage_config(
 			&old,
 			&new,
@@ -488,7 +565,7 @@ mod tests {
 	#[test]
 	fn rewrites_array_integer_and_basic_string_paths() -> Result<()> {
 		let source = "array_dir = ['one', 'two'] # array\ninteger_file = 42 # integer\nbasic_dir = \"data/nested\" # basic string\n";
-		let rewritten = rewrite_config(source, &prefix())?;
+		let rewritten = rewrite_config(source, &prefix())?.unwrap();
 		let settings = parse_config_table(&rewritten, CONFIG_LABEL)?;
 		let array = settings["array_dir"].as_array().unwrap();
 		assert_eq!(Path::new(array[0].as_str().unwrap()), prefix().join("one"));
@@ -511,7 +588,7 @@ mod tests {
 	#[test]
 	fn keeps_absolute_and_rebases_relative_literal_paths() -> Result<()> {
 		let source = "absolute_dir = '/data/nested'\nrelative_dir = 'data/nested'\n";
-		let rewritten = rewrite_config(source, &prefix())?;
+		let rewritten = rewrite_config(source, &prefix())?.unwrap();
 		assert_eq!(
 			rewritten,
 			"absolute_dir = '/data/nested'\nrelative_dir = '../apps/edda-collector/data/nested'\n"
@@ -534,7 +611,74 @@ mod tests {
 		);
 		assert_eq!(fs::read_link(&new)?, missing);
 		assert_eq!(fs::read_to_string(&old)?, SOURCE);
-		assert!(String::from_utf8(messages)?.contains("the destination config is a symlink"));
+		let warning = String::from_utf8(messages)?;
+		assert!(warning.contains("the destination config is a symlink"));
+		assert!(warning.contains("mv -n --"));
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn reconciles_existing_files_through_symlinks() -> Result<()> {
+		use std::os::unix::fs::symlink;
+		for (old_link, new_link) in [(true, false), (false, true), (true, true)] {
+			let (directory, old, new) = fixture()?;
+			fs::create_dir(new.parent().unwrap())?;
+			if old_link {
+				fs::rename(&old, old.with_file_name("legacy.toml"))?;
+				symlink("legacy.toml", &old)?;
+			}
+			let destination = if new_link {
+				symlink("current.toml", &new)?;
+				new.with_file_name("current.toml")
+			} else {
+				new.clone()
+			};
+			let differing = "token_file = 'other.token'\n";
+			fs::write(&destination, differing)?;
+			let mut messages = Vec::new();
+			let error = read_app_config(APP, directory.path(), Some(&mut messages)).unwrap_err();
+			assert_eq!(error.to_string(), conflict_message(&old, &new));
+			assert!(messages.is_empty());
+			assert_eq!(fs::read_to_string(&old)?, SOURCE);
+			assert_eq!(fs::read_to_string(&destination)?, differing);
+			let matching = if new_link {
+				rewrite_config(SOURCE, &prefix())?.unwrap()
+			} else {
+				SOURCE.to_owned()
+			};
+			fs::write(&destination, &matching)?;
+			let (selected, settings) = read_app_config(APP, directory.path(), Some(&mut messages))?;
+			assert_eq!(selected, new);
+			assert_eq!(settings, parse_config_table(&matching, CONFIG_LABEL)?);
+			assert_eq!(fs::read_to_string(&new)?, matching);
+			assert_eq!(fs::symlink_metadata(&new)?.is_symlink(), new_link);
+			if old_link {
+				assert_eq!(fs::read_link(&old)?, Path::new("legacy.toml"));
+				assert_eq!(fs::read_to_string(&old)?, SOURCE);
+				assert!(messages.is_empty());
+			} else {
+				assert!(!old.exists());
+			}
+		}
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn silently_uses_the_current_path_for_two_names_of_the_same_file() -> Result<()> {
+		use std::os::unix::fs::symlink;
+		let (directory, old, new) = fixture()?;
+		fs::rename(old.parent().unwrap(), new.parent().unwrap())?;
+		symlink(new.parent().unwrap(), old.parent().unwrap())?;
+		let mut messages = Vec::new();
+		assert_eq!(
+			read_app_config(APP, directory.path(), Some(&mut messages))?.0,
+			new
+		);
+		assert_eq!(fs::read_to_string(&old)?, SOURCE);
+		assert_eq!(fs::read_to_string(&new)?, SOURCE);
+		assert!(messages.is_empty());
 		Ok(())
 	}
 
@@ -543,8 +687,9 @@ mod tests {
 	fn leaves_a_symlinked_destination_directory_intact() -> Result<()> {
 		use std::os::unix::fs::symlink;
 		let (directory, old, new) = fixture()?;
-		let target = old.parent().unwrap();
-		symlink(target, new.parent().unwrap())?;
+		let target = directory.path().join("separate");
+		fs::create_dir(&target)?;
+		symlink(&target, new.parent().unwrap())?;
 		let mut messages = Vec::new();
 		assert_eq!(
 			read_app_config(APP, directory.path(), Some(&mut messages))?.0,

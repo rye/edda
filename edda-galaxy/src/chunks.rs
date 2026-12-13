@@ -149,7 +149,9 @@ pub(crate) fn stations(system: &Value) -> Result<Vec<(String, &Value)>> {
 	Ok(stations)
 }
 
-fn retained_station_patches(records: &[Record]) -> Result<Vec<Patch>> {
+fn retained_station_patches<'a>(
+	records: impl IntoIterator<Item = &'a Record>,
+) -> Result<Vec<Patch>> {
 	let mut patches = Vec::new();
 	for record in records {
 		patches.extend(crate::stations::retained_patches(
@@ -748,15 +750,73 @@ struct ReconciledChunk {
 	dropped: u64,
 }
 
-fn reconcile_chunk(
+struct ReconciledRecord {
+	record: Record,
+	changed: bool,
+	dropped: u64,
+	cutoff: String,
+	complete: bool,
+}
+
+fn reconcile_record(
 	input: &ChunkInput,
 	systems: &[Value],
 	artifact: &str,
+	address: &str,
+	old: Option<&Record>,
+) -> Result<ReconciledRecord> {
+	let (index, time) = &input.admitted[address];
+	let mut record = old.cloned().unwrap_or_default();
+	let mut clock = ReplayClock::new(&input.latest);
+	clock.admit(time);
+	let dropped = reconcile(
+		&mut record.system,
+		&systems[*index],
+		&mut record.stamps,
+		"",
+		time,
+		artifact,
+		&mut clock,
+	)?;
+	Ok(ReconciledRecord {
+		changed: old != Some(&record),
+		record,
+		dropped,
+		cutoff: clock.maximum,
+		complete: clock.complete,
+	})
+}
+
+fn reconcile_records(
+	input: &ChunkInput,
+	systems: &[Value],
+	artifact: &str,
+	addresses: &[&str],
 	mut previous: BTreeMap<String, Record>,
+) -> Result<BTreeMap<String, ReconciledRecord>> {
+	addresses
+		.iter()
+		.map(|&address| {
+			let record = reconcile_record(
+				input,
+				systems,
+				artifact,
+				address,
+				previous.remove(address).as_ref(),
+			)?;
+			Ok((address.to_owned(), record))
+		})
+		.collect()
+}
+
+fn finish_reconciliation<'a>(
+	input: &ChunkInput,
+	system_count: usize,
+	results: impl IntoIterator<Item = &'a ReconciledRecord>,
 	certify_replay: bool,
 ) -> Result<ReconciledChunk> {
 	let mut clock = ReplayClock::new(&input.latest);
-	clock.complete = input.admitted.len() == systems.len();
+	clock.complete = input.admitted.len() == system_count;
 	// A system date outside tolerance suppresses its older scoped clocks.
 	clock.admit(&input.latest_system_date);
 	for patch in &input.patches {
@@ -765,25 +825,18 @@ fn reconcile_chunk(
 	let mut records = Vec::new();
 	let mut changed = false;
 	let mut dropped_older_fields = 0;
-	for (address, (index, time)) in &input.admitted {
-		let old = previous.remove(address);
-		let mut merged = old.clone().unwrap_or_default();
-		clock.admit(time);
-		dropped_older_fields += reconcile(
-			&mut merged.system,
-			&systems[*index],
-			&mut merged.stamps,
-			"",
-			time,
-			artifact,
-			&mut clock,
-		)?;
-		changed |= old.as_ref() != Some(&merged);
-		records.push(merged);
+	for result in results {
+		clock.complete &= result.complete;
+		if result.cutoff > clock.maximum {
+			clock.maximum.clone_from(&result.cutoff);
+		}
+		changed |= result.changed;
+		dropped_older_fields += result.dropped;
+		records.push(&result.record);
 	}
 	let encoded = if changed {
-		let mut encoded = encode(&records)?;
-		encoded.station_patches = retained_station_patches(&records)?;
+		let mut encoded = encode(records.iter().copied())?;
+		encoded.station_patches = retained_station_patches(records.iter().copied())?;
 		// Bump SPANSH_PROJECTION_VERSION when these chunk projections change.
 		let value_config = crate::body_values::BodyValues::configured()?;
 		for record in &records {
@@ -822,6 +875,7 @@ pub struct PreparedSpanshChunk {
 	artifact: String,
 	input: ChunkInput,
 	membership: Membership,
+	records: BTreeMap<String, ReconciledRecord>,
 	reconciled: ReconciledChunk,
 	source: Option<Arc<SpanshSourceBatch>>,
 }
@@ -969,16 +1023,23 @@ fn prepare_reconciled(
 		false,
 	);
 	let started = Instant::now();
-	let reconciled = reconcile_chunk(&input, &systems, &artifact, previous, source.is_some());
+	let reconciled = (|| {
+		let addresses: Vec<_> = input.admitted.keys().map(String::as_str).collect();
+		let records = reconcile_records(&input, &systems, &artifact, &addresses, previous)?;
+		let chunk =
+			finish_reconciliation(&input, systems.len(), records.values(), source.is_some())?;
+		Ok::<_, anyhow::Error>((records, chunk))
+	})();
 	write_timing::record(Phase::PrepareReconcile, started, &reconciled, |_| {
 		input.admitted.len() as u64
 	});
-	let reconciled = reconciled?;
+	let (records, reconciled) = reconciled?;
 	Ok(PreparedSpanshChunk {
 		systems,
 		artifact,
 		input,
 		membership,
+		records,
 		reconciled,
 		source,
 	})
@@ -1031,26 +1092,77 @@ pub async fn ingest_prepared_spansh_chunk(
 	.await
 }
 
-async fn membership_matches(
-	db: &mut PgConnection,
-	addresses: &[&str],
-	expected: &Membership,
-) -> Result<bool> {
+async fn current_membership(db: &mut PgConnection, addresses: &[&str]) -> Result<Membership> {
 	if addresses.is_empty() {
-		return Ok(expected.is_empty());
+		return Ok(Membership::new());
 	}
-	let current: Vec<(String, String, i32)> = sqlx::query_as(
-		"SELECT address,chunk,ordinal FROM edda_galaxy.baseline_system WHERE address=ANY($1) ORDER BY address COLLATE \"C\"",
+	let rows: Vec<(String, String, i32)> = sqlx::query_as(
+		"SELECT address,chunk,ordinal FROM edda_galaxy.baseline_system WHERE address=ANY($1)",
 	)
 	.bind(addresses)
 	.fetch_all(db)
 	.await?;
-	Ok(current
+	Ok(rows
+		.into_iter()
+		.map(|(address, hash, ordinal)| (address, (hash, ordinal)))
+		.collect())
+}
+
+async fn refresh_prepared(
+	db: &mut PgConnection,
+	chunk: &PreparedSpanshChunk,
+	addresses: &[&str],
+) -> Result<Option<(Membership, ReconciledChunk)>> {
+	let current = current_membership(db, addresses).await?;
+	let moved: Vec<_> = addresses
 		.iter()
-		.map(|(address, hash, ordinal)| (address, hash, ordinal))
-		.eq(expected
-			.iter()
-			.map(|(address, (hash, ordinal))| (address, hash, ordinal))))
+		.copied()
+		.filter(|&address| current.get(address) != chunk.membership.get(address))
+		.collect();
+	if moved.is_empty() {
+		write_timing::record_elapsed(Phase::PrepareHit, Duration::ZERO, 1, false);
+		return Ok(None);
+	}
+	// The caller holds the baseline write lock across validation and lookup.
+	// Newly present and removed addresses also have different membership.
+	let phase = if moved.len() == addresses.len() {
+		Phase::BaselineRebuildFull
+	} else {
+		Phase::BaselineRebuildPartial
+	};
+	let reconciled = measure(
+		phase,
+		async {
+			let (membership, previous) = chunk_records(db, &moved).await?;
+			ensure!(
+				moved
+					.iter()
+					.all(|&address| membership.get(address) == current.get(address)),
+				"baseline payload missing after membership validation"
+			);
+			let refreshed = reconcile_records(
+				&chunk.input,
+				&chunk.systems,
+				&chunk.artifact,
+				&moved,
+				previous,
+			)?;
+			let records = addresses.iter().map(|&address| {
+				refreshed
+					.get(address)
+					.unwrap_or_else(|| &chunk.records[address])
+			});
+			finish_reconciliation(
+				&chunk.input,
+				chunk.systems.len(),
+				records,
+				chunk.source.is_some(),
+			)
+		},
+		|_| moved.len() as u64,
+	)
+	.await?;
+	Ok(Some((current, reconciled)))
 }
 
 // Retained fields identical to the incoming observation need only one patch.
@@ -1099,29 +1211,21 @@ async fn write_chunk(
 		.execute(&mut *tx)
 		.await?;
 	let addresses: Vec<_> = input.admitted.keys().map(String::as_str).collect();
-	let valid = if let Some(chunk) = prepared {
-		membership_matches(&mut tx, &addresses, &chunk.membership).await?
+	let refreshed;
+	let inline;
+	let (membership, reconciled) = if let Some(chunk) = prepared {
+		refreshed = refresh_prepared(&mut tx, chunk, &addresses).await?;
+		refreshed.as_ref().map_or(
+			(&chunk.membership, &chunk.reconciled),
+			|(membership, reconciled)| (membership, reconciled),
+		)
 	} else {
-		false
-	};
-	let fallback;
-	let (membership, reconciled) = if let Some(chunk) = prepared.filter(|_| valid) {
-		write_timing::record_elapsed(Phase::PrepareHit, Duration::ZERO, 1, false);
-		(&chunk.membership, &chunk.reconciled)
-	} else {
-		// An overlapping earlier batch or maintenance can move records between
-		// prefetch and validation, including within the current writer group.
-		let reconcile_inline = async {
-			let (membership, previous) = chunk_records(&mut tx, &addresses).await?;
-			let reconciled = reconcile_chunk(input, systems, artifact, previous, source.is_some())?;
-			Ok::<_, anyhow::Error>((membership, reconciled))
-		};
-		fallback = if prepared.is_some() {
-			measure(Phase::PrepareFallback, reconcile_inline, |_| 1).await?
-		} else {
-			reconcile_inline.await?
-		};
-		(&fallback.0, &fallback.1)
+		let (membership, previous) = chunk_records(&mut tx, &addresses).await?;
+		let records = reconcile_records(input, systems, artifact, &addresses, previous)?;
+		let reconciled =
+			finish_reconciliation(input, systems.len(), records.values(), source.is_some())?;
+		inline = (membership, reconciled);
+		(&inline.0, &inline.1)
 	};
 	let replay = reconciled.replay.as_ref();
 	let evidence = replay.map(|proof| (proof.receipt.digest.as_str(), proof.cutoff.as_str()));
@@ -1223,15 +1327,15 @@ struct EncodedChunk {
 	values: crate::body_values::Retained,
 }
 
-fn encode(records: &[Record]) -> Result<EncodedChunk> {
-	let raw = serde_json::to_vec(&records.iter().map(pack).collect::<Vec<_>>())?;
+fn encode<'a>(records: impl ExactSizeIterator<Item = &'a Record> + Clone) -> Result<EncodedChunk> {
+	let raw = serde_json::to_vec(&records.clone().map(pack).collect::<Vec<_>>())?;
 	ensure!(
 		raw.len() <= MAX_DECODED,
 		"reconciled baseline chunk exceeds decoded bound"
 	);
 	let digest = format!("{:x}", Sha256::digest(&raw));
+	let entries = i32::try_from(records.len())?;
 	let raw_system_bytes: usize = records
-		.iter()
 		.map(|r| serde_json::to_vec(&r.system).map(|v| v.len()))
 		.collect::<std::result::Result<Vec<_>, _>>()?
 		.iter()
@@ -1244,7 +1348,7 @@ fn encode(records: &[Record]) -> Result<EncodedChunk> {
 		payload,
 		raw_bytes: i32::try_from(raw.len())?,
 		raw_system_bytes: i32::try_from(raw_system_bytes)?,
-		entries: i32::try_from(records.len())?,
+		entries,
 		station_patches: Vec::new(),
 		signals: Vec::new(),
 		values: crate::body_values::Retained::default(),
@@ -1257,7 +1361,7 @@ async fn insert_chunk(db: &mut PgConnection, chunk: &EncodedChunk) -> Result<u64
 	Ok(stored.rows_affected())
 }
 async fn store(db: &mut PgConnection, records: &[Record]) -> Result<(String, u64)> {
-	let chunk = encode(records)?;
+	let chunk = encode(records.iter())?;
 	let rows = insert_chunk(db, &chunk).await?;
 	Ok((chunk.digest, rows))
 }

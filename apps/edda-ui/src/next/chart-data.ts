@@ -80,6 +80,7 @@ export function latency(value: number) {
 }
 
 const phaseFamilies = new Map([
+	// Baseline rebuild phases measure work under the write lock.
 	["baseline", "baseline"],
 	["entity", "entity"],
 	["evidence", "evidence"],

@@ -1756,17 +1756,19 @@ recompute percentiles from their sum.
 | `prepare_payload` | Fetch and decode the payloads shared by a preparation group. Row units are distinct chunks fetched. |
 | `prepare_chunks` | Count the distinct stored chunks referenced by each prepared batch. |
 | `prepare_reconcile` | Reconcile and encode one batch. Row units are admitted addresses. |
-| `prepare_fallback` | Retry a failed prefetch before the write group or rebuild after membership validation fails. Sample count gives fallback attempts. |
+| `prepare_fallback` | Retry a failed prefetch before the write group. Sample count gives fallback attempts. |
 | `entity_upsert` | Entity insert or update statement. |
 | `entity_lock` | Read of the current entity with a row lock. One row per successful read. |
 | `evidence_insert`, `evidence_refs`, `evidence_prune` | Evidence insert, reference update and bounded cleanup statements. |
 | `baseline_chunk` | Insert an encoded baseline chunk. |
 | `baseline_system` | Baseline system membership upsert. |
 | `baseline_maintenance` | Repack fragmented baseline chunks. Row units are chunks repacked. |
+| `baseline_rebuild_partial` | Reconcile addresses whose membership changed, then rebuild the encoded batch using the prepared results for the other addresses. Runs under the baseline write lock. Row units are addresses refreshed. |
+| `baseline_rebuild_full` | Reconcile and rebuild a prepared batch under the baseline write lock when every admitted address changed membership. Row units are addresses refreshed. |
 | `commit` | Transaction commit or nested savepoint release. No rows counted. |
 | `checkpoint` | Durable import checkpoint or worker ACK and diagnostic-state writes. No rows counted. |
 
-Hits and validation fallbacks count chunks per write attempt, including retries.
+Hits and rebuild samples count batches per write attempt, including retries.
 After a preparation failure the importer skips speculative work for 30 seconds,
 backing off to 60 seconds if the next attempt fails. Workers already in flight
 can finish. Inline writes and checkpoints continue during the cooldown.
@@ -1826,14 +1828,15 @@ includes reader connection acquisition. The writer waits for the first batch
 in order. If its prefetch fails, the writer retries preparation once before
 opening the write group, with the configured statement timeout and deadline.
 If that retry fails, the import exits with its committed checkpoint. A
-membership change detected during validation can still require reconciliation
-under the advisory lock. SIGINT and SIGTERM interrupt the writer's wait and its
+membership change detected during validation requires reconciliation of the
+affected addresses under the advisory lock. SIGINT and SIGTERM interrupt the writer's wait and its
 retry within about 100 ms, and cancel outstanding readers, so neither limit
 extends the 30-second shutdown deadline.
 
 Memory grows with both settings. Each queued batch holds at most 64 systems
-and 1 MiB of serialized input, and each reader decodes one stored chunk at a
-time. With the defaults, expect a few hundred MiB for preparation; at the
+and 1 MiB of serialized input (up to 16 MiB for one exceptional system). A
+prepared batch also holds its reconciled records and encoded chunk, and each
+reader decodes one stored chunk at a time. With the defaults, expect a few hundred MiB for preparation; at the
 maximum settings, plan for several GiB.
 
 The timing feed reports membership lookup, payload fetch and decode, and
@@ -1842,4 +1845,5 @@ reconciliation as `prepare_lookup`, `prepare_payload`, and
 fetches each distinct chunk once for that group. Payload rows count distinct
 chunks in each fetch.
 `prepare_chunks` reports the number of distinct chunks per batch.
-`prepare_fallback` counts preparation retries and stale snapshot rebuilds.
+`prepare_fallback` counts preparation retries. The two `baseline_rebuild_*`
+phases count partial and full stale snapshot rebuilds under the lock.

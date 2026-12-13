@@ -95,6 +95,7 @@ test("every Rust write timing phase has the expected family", async () => {
 		prepare_lookup: "prepare", prepare_payload: "prepare", prepare_chunks: "prepare", prepare_reconcile: "prepare",
 		entity_upsert: "entity", entity_lock: "entity",
 		evidence_insert: "evidence", evidence_refs: "evidence", evidence_prune: "evidence",
+		baseline_rebuild_partial: "baseline", baseline_rebuild_full: "baseline",
 		baseline_chunk: "baseline", baseline_system: "baseline", baseline_maintenance: "baseline",
 		commit: "transaction", checkpoint: "transaction",
 		spansh_digest_lookup: "prepare", spansh_parse: "prepare", spansh_queue_wait: "prepare",

@@ -802,9 +802,10 @@ async fn prepared_baseline_equivalence_and_writer_timing() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "explicit throwaway database on a running local PostgreSQL instance"]
+#[ignore = "explicit isolated PostgreSQL full prepared rebuild proof"]
 async fn prepared_group_rechecks_new_duplicate_address() -> Result<()> {
-	let database = edda_test_support::TestDatabase::create().await?;
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
 	let mut reader = database.connect().await?;
 	let mut writer = database.connect().await?;
 	migrate(&mut writer).await?;
@@ -821,8 +822,12 @@ async fn prepared_group_rechecks_new_duplicate_address() -> Result<()> {
 	let observed = Arc::clone(&paths);
 	write_timing::observe(
 		Box::new(move |sample| {
-			if let Some((phase @ (Phase::PrepareHit | Phase::PrepareFallback), _, rows, error)) =
-				sample
+			if let Some((
+				phase @ (Phase::PrepareHit | Phase::BaselineRebuildFull),
+				_,
+				rows,
+				error,
+			)) = sample
 			{
 				assert_eq!((rows, error), (1, false));
 				observed.lock().unwrap().push(phase.name());
@@ -837,7 +842,10 @@ async fn prepared_group_rechecks_new_duplicate_address() -> Result<()> {
 		},
 	)
 	.await?;
-	assert_eq!(*paths.lock().unwrap(), ["prepare_hit", "prepare_fallback"]);
+	assert_eq!(
+		*paths.lock().unwrap(),
+		["prepare_hit", "baseline_rebuild_full"]
+	);
 	let retained = record(&mut reader, &address.to_string()).await?.unwrap();
 	assert_eq!(
 		retained.system["onlyInFirstChunk"],
@@ -865,7 +873,8 @@ async fn prepared_group_rechecks_new_duplicate_address() -> Result<()> {
 	.await?;
 	ingest_prepared_spansh_chunk(&mut writer, &replay).await?;
 	assert!(record(&mut reader, &address.to_string()).await?.is_some());
-	Ok(())
+	drop((reader, writer));
+	pg.stop().await
 }
 
 #[tokio::test]
@@ -876,19 +885,47 @@ async fn shared_group_read_rechecks_rewritten_chunk() -> Result<()> {
 	let mut reader = database.connect().await?;
 	let mut writer = database.connect().await?;
 	migrate(&mut writer).await?;
+	fix_receipt_time(&mut writer).await?;
+	let mut inline = test_database(&pg).await?;
 
-	// Both systems share one stored chunk before the group is prepared.
-	let (moved, kept) = (1234, 1235);
-	let mut seed = fixture_system(moved, 1);
+	let (updated, repacked, kept) = (1234, 1235, 1236);
+	let mut seed = fixture_system(updated, 1);
 	seed["onlyInSeed"] = json!("retained after both writes");
-	ingest_spansh_chunk(&mut writer, &[seed, fixture_system(kept, 1)], "seed").await?;
+	let seed = [seed, fixture_system(repacked, 1)];
+	let mut stable = fixture_system(kept, 1);
+	stable["bodies"][0] = json!({
+		"bodyId":1,"name":"A 1","updateTime":"2025-01-01T00:00:00Z",
+		"type":"Planet","subType":"Water world","terraformingState":"Terraformable",
+		"earthMasses":1.0,"signals":{"updateTime":"2025-01-01T00:00:00Z",
+			"signals":{"Biological":2}}
+	});
+	for db in [&mut writer, &mut inline] {
+		ingest_spansh_chunk(db, &seed, "seed").await?;
+		ingest_spansh_chunk(db, std::slice::from_ref(&stable), "seed").await?;
+	}
+	let mut first = fixture_system(updated, 2);
+	first["onlyInFirst"] = json!("must be read again");
+	let first: Arc<[Value]> = vec![first].into();
+	let second: Arc<[Value]> = [updated, repacked, kept]
+		.map(|address| {
+			let mut system = fixture_system(address, 3);
+			system["stations"].as_array_mut().unwrap().truncate(1);
+			system
+		})
+		.to_vec()
+		.into();
+	let digests = second.iter().map(hash).collect::<Vec<_>>().into();
+	let source = Arc::new(SpanshSourceBatch::new(&second, digests)?);
 
 	let samples = Arc::new(Mutex::new(Vec::new()));
 	let observed = Arc::clone(&samples);
-	write_timing::observe(
+	let second_report = write_timing::observe(
 		Box::new(move |sample| {
 			if let Some((
-				phase @ (Phase::PreparePayload | Phase::PrepareHit | Phase::PrepareFallback),
+				phase @ (Phase::PreparePayload
+				| Phase::PrepareHit
+				| Phase::BaselineRebuildPartial
+				| Phase::BaselineRebuildFull),
 				_,
 				rows,
 				false,
@@ -898,38 +935,309 @@ async fn shared_group_read_rechecks_rewritten_chunk() -> Result<()> {
 			}
 		}),
 		async {
-			let prepared = prepare_spansh_group(
+			let prepared = prepare_spansh_source_group(
 				&mut reader,
 				vec![
-					vec![fixture_system(moved, 2)].into(),
-					vec![fixture_system(moved, 3), fixture_system(kept, 3)].into(),
+					SpanshPreparationBatch {
+						systems: Arc::clone(&first),
+						source: None,
+					},
+					SpanshPreparationBatch {
+						systems: Arc::clone(&second),
+						source: Some(Arc::clone(&source)),
+					},
 				],
 				"group",
 			)
 			.await?;
-			// The first batch moves a shared address out of the chunk that the
-			// second batch's snapshot still names.
-			for batch in &prepared {
-				ingest_prepared_spansh_chunk(&mut writer, batch).await?;
-			}
-			Ok::<_, anyhow::Error>(())
+			let mut tx = writer.begin().await?;
+			// Updating one member also repacks the remaining member. The
+			// system stored separately still has its prepared location.
+			ingest_prepared_spansh_chunk(&mut tx, &prepared[0]).await?;
+			let second_report = ingest_prepared_spansh_chunk(&mut tx, &prepared[1]).await?;
+			tx.commit().await?;
+			Ok::<_, anyhow::Error>(second_report)
 		},
 	)
 	.await?;
 	assert_eq!(
 		*samples.lock().unwrap(),
 		[
-			("prepare_payload", 1),
+			("prepare_payload", 2),
 			("prepare_hit", 1),
-			("prepare_fallback", 1)
+			("baseline_rebuild_partial", 2)
 		]
 	);
-	let moved = record(&mut reader, &moved.to_string()).await?.unwrap();
-	assert_eq!(moved.system["onlyInSeed"], "retained after both writes");
-	assert_eq!(moved.system["date"], "2025-01-03T00:00:00Z");
-	let kept = record(&mut reader, &kept.to_string()).await?.unwrap();
-	assert_eq!(kept.system["date"], "2025-01-03T00:00:00Z");
-	drop((reader, writer));
+	let mut tx = inline.begin().await?;
+	ingest_spansh_chunk(&mut tx, &first, "group").await?;
+	assert_eq!(
+		serde_json::to_value(second_report)?,
+		serde_json::to_value(
+			ingest_spansh_source_chunk(&mut tx, &second, "group", &source).await?
+		)?
+	);
+	tx.commit().await?;
+	assert_eq!(snapshot(&mut inline).await?, snapshot(&mut writer).await?);
+	assert!(source.is_replay(&mut writer).await?);
+	assert_body_projections_match(&mut writer, &mut inline).await?;
+	drop((reader, writer, inline));
+	pg.stop().await
+}
+
+async fn assert_body_projections_match(
+	writer: &mut PgConnection,
+	inline: &mut PgConnection,
+) -> Result<()> {
+	for table in ["body_signal", "body_value"] {
+		let query = format!(
+			"SELECT row_to_json(t)::text FROM edda_galaxy.{table} t ORDER BY system_address,body_id"
+		);
+		let refreshed: Vec<String> = sqlx::query_scalar(&query).fetch_all(&mut *writer).await?;
+		let rebuilt: Vec<String> = sqlx::query_scalar(&query).fetch_all(&mut *inline).await?;
+		assert!(!refreshed.is_empty(), "{table}");
+		assert_eq!(refreshed, rebuilt, "{table}");
+	}
+	Ok(())
+}
+
+// SplitMix64 keeps the randomized fixture reproducible without a new dependency.
+struct Rng(u64);
+
+impl Rng {
+	fn next(&mut self) -> u64 {
+		self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+		let mut z = self.0;
+		z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+		z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+		z ^ (z >> 31)
+	}
+
+	fn below(&mut self, n: u64) -> u64 {
+		self.next() % n
+	}
+
+	fn sample(&mut self, pool: u64, count: u64) -> Vec<u64> {
+		let mut addresses: Vec<_> = (1..=pool).collect();
+		for i in 0..count {
+			let j = i + self.below(pool - i);
+			addresses.swap(usize::try_from(i).unwrap(), usize::try_from(j).unwrap());
+		}
+		addresses.truncate(usize::try_from(count).unwrap());
+		addresses
+	}
+}
+
+// Observation days are drawn from the whole month, so later writes can carry
+// older fields that reconciliation must drop.
+fn random_system(rng: &mut Rng, address: u64) -> Value {
+	let day = 1 + u32::try_from(rng.below(27)).unwrap();
+	let time = format!("2025-01-{day:02}T00:00:00Z");
+	let mut system = fixture_system(address, day);
+	system[format!("field{}", rng.below(4))] = json!(rng.below(3));
+	let kinds = [
+		"Water world",
+		"Earth-like world",
+		"High metal content world",
+	];
+	let bodies = (1..=1 + rng.below(2))
+		.map(|body| {
+			let mut value = json!({
+				"bodyId":body,"name":format!("A {body}"),"updateTime":time,"type":"Planet",
+				"subType":kinds[usize::try_from(rng.below(3)).unwrap()],"earthMasses":1.0,
+				"signals":{"updateTime":time,"signals":{"Biological":rng.below(4)}},
+			});
+			if rng.below(2) == 0 {
+				value["terraformingState"] = json!("Terraformable");
+			}
+			value
+		})
+		.collect::<Vec<_>>();
+	system["bodies"] = bodies.into();
+	if rng.below(3) == 0 {
+		system["stations"].as_array_mut().unwrap().truncate(1);
+	}
+	system
+}
+
+async fn galaxy_state(db: &mut PgConnection) -> Result<Vec<(String, Vec<String>)>> {
+	let tables: Vec<String> = sqlx::query_scalar(
+		"SELECT table_name::text FROM information_schema.tables
+		 WHERE table_schema='edda_galaxy' AND table_type='BASE TABLE' AND table_name<>'write_timing'
+		 ORDER BY table_name",
+	)
+	.fetch_all(&mut *db)
+	.await?;
+	let mut state = Vec::new();
+	for table in tables {
+		let rows = sqlx::query_scalar(&format!(
+			"SELECT row_to_json(t)::text FROM edda_galaxy.{table} t ORDER BY 1"
+		))
+		.fetch_all(&mut *db)
+		.await?;
+		state.push((table, rows));
+	}
+	Ok(state)
+}
+
+// Twelve of the 48 addresses start unseeded, so a group can add them
+// between preparation and writing.
+const RANDOM_POOL: u64 = 48;
+const RANDOM_SEEDED: u64 = 36;
+
+fn random_group(rng: &mut Rng, history: &mut Vec<Arc<[Value]>>) -> Vec<SpanshPreparationBatch> {
+	(0..2 + rng.below(5))
+		.map(|_| {
+			// Exact replays exercise the digest proof after neighbors move.
+			let systems = if !history.is_empty() && rng.below(4) == 0 {
+				let index = rng.below(history.len() as u64);
+				Arc::clone(&history[usize::try_from(index).unwrap()])
+			} else {
+				let count = 1 + rng.below(8);
+				let systems: Arc<[Value]> = rng
+					.sample(RANDOM_POOL, count)
+					.into_iter()
+					.map(|address| random_system(rng, address))
+					.collect::<Vec<_>>()
+					.into();
+				history.push(Arc::clone(&systems));
+				systems
+			};
+			let source = (rng.below(2) == 0).then(|| {
+				let digests = systems.iter().map(hash).collect::<Vec<_>>().into();
+				Arc::new(SpanshSourceBatch::new(&systems, digests).unwrap())
+			});
+			SpanshPreparationBatch { systems, source }
+		})
+		.collect()
+}
+
+// Prepare every batch against the same snapshot, then write them in order in
+// one transaction. Earlier writes can move later batches' addresses, and
+// compaction can renumber their neighbors.
+async fn write_prepared_group(
+	reader: &mut PgConnection,
+	writer: &mut PgConnection,
+	batches: Vec<SpanshPreparationBatch>,
+	artifact: &str,
+	paths: &mut BTreeMap<&'static str, u64>,
+) -> Result<Vec<IngestReport>> {
+	let samples = Arc::new(Mutex::new(Vec::new()));
+	let observed = Arc::clone(&samples);
+	let reports = write_timing::observe(
+		Box::new(move |sample| {
+			if let Some((
+				phase @ (Phase::PrepareHit
+				| Phase::BaselineRebuildPartial
+				| Phase::BaselineRebuildFull
+				| Phase::BaselineMaintenance),
+				_,
+				rows,
+				false,
+			)) = sample
+				&& (!matches!(phase, Phase::BaselineMaintenance) || rows > 0)
+			{
+				observed.lock().unwrap().push((phase.name(), rows));
+			}
+		}),
+		async {
+			let prepared = prepare_spansh_source_group(reader, batches, artifact).await?;
+			let mut tx = writer.begin().await?;
+			let mut reports = Vec::new();
+			for chunk in &prepared {
+				reports.push(ingest_prepared_spansh_chunk(&mut tx, chunk).await?);
+			}
+			tx.commit().await?;
+			Ok::<_, anyhow::Error>(reports)
+		},
+	)
+	.await?;
+	for (phase, rows) in samples.lock().unwrap().iter() {
+		*paths.entry(phase).or_default() += 1;
+		if phase.starts_with("baseline_rebuild") {
+			*paths.entry("refreshed_addresses").or_default() += rows;
+		}
+	}
+	Ok(reports)
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL randomized partial and full rebuild differential"]
+async fn partial_refresh_matches_full_rebuild_for_random_moves() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut paths = BTreeMap::<&'static str, u64>::new();
+	for seed in [0x5eed_0001_u64, 0x5eed_0002, 0x5eed_0003] {
+		let database = pg.create_database().await?;
+		let mut reader = database.connect().await?;
+		let mut writer = database.connect().await?;
+		migrate(&mut writer).await?;
+		fix_receipt_time(&mut writer).await?;
+		let mut inline = test_database(&pg).await?;
+		let mut rng = Rng(seed);
+		let mut seeded = 0;
+		while seeded < RANDOM_SEEDED {
+			let size = (1 + rng.below(8)).min(RANDOM_SEEDED - seeded);
+			let systems: Vec<_> = (seeded + 1..=seeded + size)
+				.map(|address| random_system(&mut rng, address))
+				.collect();
+			for db in [&mut writer, &mut inline] {
+				ingest_spansh_chunk(db, &systems, "seed").await?;
+			}
+			seeded += size;
+		}
+		let mut history = Vec::new();
+		for round in 0..30 {
+			let artifact = format!("round{}", round % 3);
+			let batches = random_group(&mut rng, &mut history);
+			let expected: Vec<_> = batches
+				.iter()
+				.map(|batch| (Arc::clone(&batch.systems), batch.source.clone()))
+				.collect();
+			let reports =
+				write_prepared_group(&mut reader, &mut writer, batches, &artifact, &mut paths)
+					.await?;
+			// The inline path reads and reconciles every admitted address.
+			let mut tx = inline.begin().await?;
+			for ((systems, source), report) in expected.iter().zip(reports) {
+				let rebuilt = match source {
+					Some(source) => {
+						ingest_spansh_source_chunk(&mut tx, systems, &artifact, source).await?
+					}
+					None => ingest_spansh_chunk(&mut tx, systems, &artifact).await?,
+				};
+				assert_eq!(
+					serde_json::to_value(report)?,
+					serde_json::to_value(rebuilt)?,
+					"seed {seed:#x} round {round}"
+				);
+			}
+			tx.commit().await?;
+			assert_eq!(
+				galaxy_state(&mut writer).await?,
+				galaxy_state(&mut inline).await?,
+				"seed {seed:#x} round {round}"
+			);
+			for source in expected.iter().filter_map(|(_, source)| source.as_ref()) {
+				assert_eq!(
+					source.is_replay(&mut writer).await?,
+					source.is_replay(&mut inline).await?,
+					"seed {seed:#x} round {round}"
+				);
+			}
+		}
+		assert_body_projections_match(&mut writer, &mut inline).await?;
+		drop((reader, writer, inline));
+	}
+	eprintln!("{paths:?}");
+	// The fixture must exercise every writer path and repack fragmented
+	// chunks, which renumbers members that no batch updated.
+	for phase in [
+		"prepare_hit",
+		"baseline_rebuild_partial",
+		"baseline_rebuild_full",
+		"baseline_maintenance",
+	] {
+		assert!(paths.get(phase).is_some_and(|&count| count > 0), "{phase}");
+	}
 	pg.stop().await
 }
 

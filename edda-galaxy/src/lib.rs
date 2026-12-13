@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, Row};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
+pub mod backfill;
 mod chunks;
 mod directory;
 pub use directory::{DirectorySystem, directory_box, directory_prefix};

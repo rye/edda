@@ -23,10 +23,10 @@ mod precedence_tests;
 const MIB: usize = 1024 * 1024;
 const MAX_DECODED: usize = 64 * MIB;
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
-struct Record {
-	system: Value,
+pub(crate) struct Record {
+	pub(crate) system: Value,
 	// Field stamps stay inside the compressed payload, never in body/index rows.
-	stamps: BTreeMap<String, Value>,
+	pub(crate) stamps: BTreeMap<String, Value>,
 }
 #[derive(Serialize, Deserialize)]
 struct StoredRecord {
@@ -205,7 +205,7 @@ fn reconcile(
 	}
 	Ok(dropped)
 }
-fn decode(payload: &[u8]) -> Result<Vec<Record>> {
+pub(crate) fn decode(payload: &[u8]) -> Result<Vec<Record>> {
 	let mut decoded = Vec::new();
 	GzDecoder::new(payload)
 		.take((MAX_DECODED + 1) as u64)

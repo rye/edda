@@ -815,6 +815,89 @@ is not a claim that capture-start coverage or every family/day is complete.
 Remote archive capture itself may have gaps. Preserve and explicitly revisit
 this unfilled range after finalization.
 
+## Backfill projections from retained chunks
+
+Migration 0051 creates an empty cursor table. On a retained store that already
+has the chunk membership index from migration 0046, install 0051 with
+`"$SYNC" --root "$ROOT" migrate`. The new table does not rewrite baseline
+storage. Older binaries that audit the schema reject the new migration on
+startup, so use an updated binary on the next importer start.
+
+The `scan` extractor validates retained records and writes only progress.
+For an operator-approved check, set `DATABASE_URL` to the writer connection
+and `DATABASE_VOLUME` to the local mount that stores PostgreSQL data. Run a
+bounded sample first.
+
+```sh
+"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" \
+  backfill --extractor scan --limit 1000 --delay-ms 25
+"$SYNC" --root "$ROOT" status
+```
+
+The command prints chunks, live systems, compressed and decoded bytes, retries,
+elapsed time, and read, decode and write rates. Read time covers the cursor
+lookup and the chunk and membership query, so it carries the storage I/O. The
+write rate for `scan` measures cursor publication only, so a `scan` run bounds
+the walk's read and decode cost, not an extractor's derived writes.
+`--dry-run` starts at the beginning of each selected range, uses read-only
+transactions and leaves stored progress intact. `--limit` counts chunks for
+this invocation. Omit it to continue through the selected ranges. A worker
+checks the PostgreSQL volume's free space before each transaction using
+`--disk-reserve-bytes` (default 10 GiB). The delay holds no transaction open.
+Send SIGTERM to checkpoint the in-flight batch and exit with status 130. Run
+the same command to resume. For a failed batch, the cursor and extractor
+writes roll back together.
+
+Each transaction sets a 5 second statement timeout, a 500 ms lock timeout and a
+15 second idle-in-transaction timeout. A lock or statement timeout, deadlock or
+serialization failure rolls back the batch, and the worker retries the same
+chunk up to five times with a backoff of 0.5 to 8 seconds before it exits. Any
+other error exits immediately. Workers that share a range serialize on its
+cursor row without repeating chunks.
+
+The walk uses the survey's hash ordering and membership index. Each transaction
+reads and decodes at most one chunk. Payload and live ordinals share one
+statement snapshot, so prior deletions disappear from the scan and stale
+ordinals in fragmented chunks are skipped. Sixteen disjoint hash ranges can
+run independently with `--shard 0` through `--shard 15`. Omitting the shard
+visits them in order. The cursor tracks extractor name, revision and range.
+Raising the revision starts that extractor over as each range is visited.
+`status` reports each visited range and whether it reached the end.
+
+Deploy a derived projection's forward writes to every baseline writer before
+backfilling it. Chunk hashes are content digests, so the chunk that receives
+an ingested or repacked system can sort behind the scan cursor. The walk then
+never visits that system, and it never revisits a finished range. Forward
+writes must therefore project the whole reconciled record of every system that
+moves, both during ingestion and during compaction repacks. Projecting only
+the incoming dump record would permanently lose retained fields that win
+reconciliation for a moved system. A chunk deleted or repacked while the walk
+is ahead of it simply has no live members left at its old hash.
+
+Extractors use the retained field stamps and compare under a derived row lock
+or an atomic conflict predicate. Preserve newer forward rows and favor forward
+rows on equal observation times. The walker does not acquire the baseline
+advisory lock, takes no locks on baseline rows, and holds one snapshot only for
+the length of one chunk's transaction.
+
+To roll back the diagnostic scan, stop the scan workers and delete its cursor
+rows. This resets resume state without changing retained records.
+
+```sql
+DELETE FROM edda_galaxy.backfill_cursor WHERE extractor = 'scan';
+```
+
+Binaries without migration 0051 refuse the schema while it is installed. To
+return to such a binary, stop every backfill worker and remove the table and its
+migration record together.
+
+```sql
+BEGIN;
+DROP TABLE edda_galaxy.backfill_cursor;
+DELETE FROM edda_galaxy.migration WHERE version = 51;
+COMMIT;
+```
+
 ## Maintenance and validation
 
 The retained galaxy store allows source observation times up to 24 hours ahead

@@ -20,6 +20,11 @@ const ADDITIVE_TABLES: &[(i32, &str, &str)] = &[
 		include_str!("../../migrations/0048_galaxy_archive_receipt.sql"),
 		"archive receipts",
 	),
+	(
+		51,
+		include_str!("../../migrations/0051_galaxy_backfill.sql"),
+		"backfill cursor",
+	),
 ];
 
 /// # Errors

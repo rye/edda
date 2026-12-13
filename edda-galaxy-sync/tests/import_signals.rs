@@ -198,3 +198,119 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 	}
 	pg.stop().await
 }
+
+#[tokio::test]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one owned database spans interruption, contended resume and status"
+)]
+async fn backfill_sigterm_checkpoints_and_resumes() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate_online(&mut db).await?;
+	for address in 1..=12 {
+		edda_galaxy::ingest_spansh_chunk(
+			&mut db,
+			&[json!({"id64":address,"name":format!("Fixture {address}"),
+				"coords":{"x":0,"y":0,"z":0},"date":"2026-01-01T00:00:00Z"})],
+			"backfill-fixture",
+		)
+		.await?;
+	}
+
+	let options = database.options();
+	let mut url = reqwest::Url::parse("postgresql:///postgres")?;
+	url.set_path(database.name());
+	url.query_pairs_mut()
+		.append_pair(
+			"host",
+			pg.socket_dir().to_str().context("fixture socket path")?,
+		)
+		.append_pair("port", &options.get_port().to_string())
+		.append_pair("user", options.get_username());
+	let temp = tempfile::tempdir()?;
+	let command = || {
+		let mut cmd = Command::new(env!("CARGO_BIN_EXE_edda-galaxy-sync"));
+		cmd.arg("--root")
+			.arg(temp.path())
+			.arg("--database-volume")
+			.arg(temp.path())
+			.args(["--database-url", url.as_str(), "--disk-reserve-bytes", "0"])
+			.kill_on_drop(true);
+		cmd
+	};
+	assert!(command().arg("init").output().await?.status.success());
+	let mut child = command()
+		.args(["backfill", "--extractor", "scan", "--delay-ms", "1000"])
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		.spawn()?;
+	timeout(Duration::from_secs(10), async {
+		loop {
+			ensure!(child.try_wait()?.is_none(), "backfill exited before signal");
+			let committed: bool = sqlx::query_scalar(
+				"SELECT EXISTS(SELECT FROM edda_galaxy.backfill_cursor WHERE chunks>0)",
+			)
+			.fetch_one(&mut db)
+			.await?;
+			if committed {
+				break Ok::<_, anyhow::Error>(());
+			}
+			sleep(Duration::from_millis(20)).await;
+		}
+	})
+	.await??;
+	let pid = libc::pid_t::try_from(child.id().context("backfill PID")?)?;
+	// SAFETY: the live child is owned by this test.
+	ensure!(
+		unsafe { libc::kill(pid, libc::SIGTERM) } == 0,
+		"send SIGTERM"
+	);
+	let output = timeout(Duration::from_secs(5), child.wait_with_output()).await??;
+	assert_eq!(
+		output.status.code(),
+		Some(130),
+		"{}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let interrupted: Value = serde_json::from_slice(&output.stdout)?;
+	let committed = interrupted["chunks"].as_u64().context("committed count")?;
+	assert_eq!(interrupted["interrupted"], true);
+	assert!((1..12).contains(&committed));
+
+	// Hold every cursor row past the walker's lock timeout. The resumed run must
+	// retry the rolled-back batch instead of exiting.
+	let mut holder = database.connect().await?;
+	let mut held = sqlx::Connection::begin(&mut holder).await?;
+	sqlx::query("SELECT FROM edda_galaxy.backfill_cursor FOR UPDATE")
+		.execute(&mut *held)
+		.await?;
+	let resume = command()
+		.args(["backfill", "--extractor", "scan", "--delay-ms", "0"])
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		.spawn()?;
+	sleep(Duration::from_millis(1500)).await;
+	held.commit().await?;
+	let output = timeout(Duration::from_secs(30), resume.wait_with_output()).await??;
+	assert!(
+		output.status.success(),
+		"{}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let resumed: Value = serde_json::from_slice(&output.stdout)?;
+	assert_eq!(resumed["chunks"], 12 - committed);
+	assert!(resumed["retries"].as_u64().context("retry count")? >= 1);
+	assert!(resumed["decoded_bytes"].as_u64().context("decoded bytes")? > 0);
+	let output = command().arg("status").output().await?;
+	assert!(
+		output.status.success(),
+		"{}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let status = String::from_utf8(output.stdout)?;
+	assert!(status.contains("\"backfill\":"));
+	pg.stop().await
+}

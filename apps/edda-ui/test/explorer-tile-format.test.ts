@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	alignedAggregateOffset, cellBounds, childId, childIds, childIndex, childQuadrant, decodeTile, parentId, parseExplorerFeed,
 	parseManifest, parseTileKey, quadrantOfCell, tileAt, tileBounds, tileKey, TileFormatError, unknownDay,
 } from "../src/next/explorer/tile-format";
-import { encodeAggregate, encodeLeaf, manifestJson, monthsBefore, type SyntheticSystem } from "./explorer-fixtures";
+import { encodeAggregate, encodeLeaf, fixtureMidnight, manifestJson, monthsBefore, type SyntheticSystem } from "./explorer-fixtures";
 
 const manifest = parseManifest(manifestJson());
 const big = (1n << 64n) - 3n;
@@ -187,14 +187,60 @@ describe("manifest feed", () => {
 	});
 });
 
-// Golden files written by the Rust encoder (docs/design/GALAXY-EXPLORER.md, slice 2).
+// Golden files written by the Rust encoder (edda-galaxy/src/explorer_tests.rs).
+// Regenerate them only for a deliberate format change.
+interface GoldenRecord { address: string; x: number; y: number; z: number; day: number; flags: number }
+interface GoldenCell { index: number; mean_y: number; std_y: number; systems: number; populated: number; ages: number[] }
+interface GoldenTile {
+	file: string; kind: "leaf" | "aggregate"; level: number; x: number; z: number; systems: string; truncated: boolean;
+	child_mask: number; records?: GoldenRecord[]; cells?: GoldenCell[];
+}
 const golden = join(import.meta.dir, "../../../fixtures/explorer");
-const goldenPresent = existsSync(join(golden, "leaf-v1.bin")) && existsSync(join(golden, "aggregate-v1.bin"));
-test.skipIf(!goldenPresent)("decodes the Rust encoder's golden tiles", () => {
-	for (const name of ["leaf-v1.bin", "aggregate-v1.bin"]) {
-		const bytes = readFileSync(join(golden, name));
-		const tile = decodeTile(bytes);
-		expect(tile.kind).toBe(name.startsWith("leaf") ? "leaf" : "aggregate");
-		expect(tile.count).toBeGreaterThan(0);
-	}
+const expected = JSON.parse(readFileSync(join(golden, "golden-v1.json"), "utf8")) as {
+	format: number; tiles: GoldenTile[]; manifest: Record<string, unknown>;
+};
+
+describe("Rust encoder conformance", () => {
+	test("decodes every golden tile to the values the encoder wrote", () => {
+		expect(expected.format).toBe(1);
+		expect(expected.tiles.map(tile => tile.file).sort()).toEqual(["aggregate-v1.bin", "leaf-truncated-v1.bin", "leaf-v1.bin"]);
+		for (const want of expected.tiles) {
+			const bytes = readFileSync(join(golden, want.file));
+			const tile = decodeTile(bytes, { level: want.level, x: want.x, z: want.z });
+			expect(tile.kind).toBe(want.kind);
+			expect(tile.systems).toBe(BigInt(want.systems));
+			expect(tile.truncated).toBe(want.truncated);
+			expect(tile.childMask).toBe(want.child_mask);
+			if (tile.kind === "leaf") {
+				const records = want.records!;
+				expect(tile.count).toBe(records.length);
+				expect([...tile.addresses].map(String)).toEqual(records.map(r => r.address));
+				expect([...tile.positions]).toEqual(records.flatMap(r => [r.x, r.y, r.z]));
+				expect([...tile.seenDays]).toEqual(records.map(r => r.day));
+				expect([...tile.systemFlags]).toEqual(records.map(r => r.flags));
+				// The test encoder produces the same bytes.
+				const synthetic = records.map(r => ({ address: BigInt(r.address), x: r.x, y: r.y, z: r.z, seenDay: r.day, flags: r.flags }));
+				expect(new Uint8Array(encodeLeaf(tile, synthetic, { systems: tile.systems }))).toEqual(new Uint8Array(bytes));
+			} else {
+				const cells = want.cells!;
+				expect(tile.count).toBe(cells.length);
+				expect([...tile.cells]).toEqual(cells.map(c => c.index));
+				expect([...tile.meanY]).toEqual(cells.map(c => c.mean_y));
+				expect([...tile.stdY]).toEqual(cells.map(c => c.std_y));
+				expect([...tile.counts]).toEqual(cells.map(c => c.systems));
+				expect([...tile.populated]).toEqual(cells.map(c => c.populated));
+				for (let b = 0; b < 13; b++)
+					expect([...tile.ages.subarray(b * tile.count, (b + 1) * tile.count)]).toEqual(cells.map(c => c.ages[b]));
+				const synthetic = cells.map(c => ({ index: c.index, meanY: c.mean_y, stdY: c.std_y, systems: c.systems, populated: c.populated, ages: c.ages }));
+				expect(new Uint8Array(encodeAggregate(tile, tile.childMask, synthetic))).toEqual(new Uint8Array(bytes));
+			}
+		}
+	});
+
+	test("parses the Rust manifest and agrees on the month edges", () => {
+		const parsed = parseManifest(expected.manifest);
+		expect(parsed.ageEdges).toEqual(parsed.ageMonths.map(m => monthsBefore(fixtureMidnight, m)));
+		expect(parsed).toMatchObject({ grid: 64, maxLevel: 13, leafCap: 4096, dayEpoch: "2014-01-01T00:00:00Z", systems: "0" });
+		expect(parsed.root).toEqual({ x0: -65536, z0: -32768, edgeLy: 131072 });
+	});
 });

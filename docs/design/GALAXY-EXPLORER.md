@@ -499,16 +499,21 @@ illustrative.
    partitioned by level-6 tile (2,048 ly squares). The next block number is
    the cursor.
 2. **Build.** Process one partition at a time in memory: deduplicate by
-   address keeping the newest `seen_at`, subdivide, encode tiles and keep each
-   node's 64 × 64 cell summary. Levels 0–5 are summed from the level-6
-   summaries at the end.
+   address keeping the last read, which is the newest version of the row,
+   subdivide, encode tiles and keep each partition's cell summary. Levels 0–5
+   are summed from the level-6 summaries at the end. A node above level 6 with
+   at most `leaf_cap` systems becomes a leaf from its partitions' records, and
+   the partitions below it are not built on their own.
 3. **Write and publish.** Insert tiles in batches of a few hundred per
    transaction, then mark the generation `ready` and prune older generations.
 
 State lives in the scratch directory and in the `building` generation row, so
 rerunning the command continues from the last completed range or partition.
-`--limit-ranges` bounds a sample run that reports rows per second, bytes read
-and the projected total, and writes no tiles. The command checks free space on
+`--dry-run` reads ranges spread across the heap (64, or `--limit-ranges`),
+reports rows per second, bytes read and the projected total, and writes
+nothing. Without `--dry-run`, `--limit-ranges` bounds one invocation of a
+resumable build. The [operator section](../GALAXY-SYNC.md#build-galaxy-explorer-tiles)
+documents the command, recovery and measured estimates. The command checks free space on
 the database volume before each write batch, like the backfill worker. It
 takes no baseline lock and no maintenance lease, since it reads the entity
 table and writes only its own tables.
@@ -525,10 +530,10 @@ which the delta overlay covers. Until that slice exists the manifest's
 
 | Item | 47M systems | 150M systems | Basis |
 | --- | --- | --- | --- |
-| Leaf payloads | about 0.75 GB | about 2.4 GB | 23 B raw, about 16 B after gzip in a synthetic 4,096-system leaf |
-| Aggregate payloads | up to about 0.5 GB | up to about 1.5 GB | at most 4,096 cells × 70 B, about 287 KB raw per tile; sparse tiles are far smaller. If every aggregate were full, 12,000 tiles would be 3.4 GB raw before gzip |
-| Tile rows | tens of thousands | about 200,000 | leaves fill to a fraction of the 4,096 cap |
-| Transient second generation | same again | same again | removed after publish |
+| Leaf payloads | about 0.86 GB | about 2.7 GB | 18.3 B per system after gzip in a 16M-system synthetic build with random addresses |
+| Aggregate payloads | up to about 0.3 GB | up to about 1 GB | 6.4 B per system in the same build; denser stores need fewer bytes per system |
+| Tile rows | about 26,000 | about 85,000 | the synthetic build averaged 2,400 systems per leaf and 0.33 aggregates per leaf |
+| Previous and building generations | twice the payload | twice the payload | the previous generation is kept; older ones are pruned after publish |
 | Scratch on the build host | about 1.1 GB | about 3.5 GB | 23 B per system |
 | Scan I/O | entity heap bytes ÷ sequential rate | same | The [capacity estimate](../GALAXY-SYNC.md#galaxy-wide-capacity) projects about 110 GB of system entity rows and indexes galaxy-wide. At 70 MB/s, 20–35 GB of heap is 5–9 minutes uncontended |
 | Out-of-line rows | one random read per row | same | rows whose `data` or `provenance` is stored in TOAST, such as systems with long faction lists, cost about 8 ms each on slow flash storage: 100,000 such rows add about 13 minutes |
@@ -649,7 +654,7 @@ view can show more than a few dozen.
   the sentinel and a future-dated stamp. Integration test.
 - Interrupting a build after the scan phase and rerunning completes the same
   generation without duplicate tiles. Integration test.
-- `--limit-ranges` reports rate and projected size and writes no tiles.
+- `--dry-run` reports rate and projected size and writes no tiles.
 - A second build publishes a new generation and prunes the oldest.
 - Building on a populated store is a separate operator step.
 

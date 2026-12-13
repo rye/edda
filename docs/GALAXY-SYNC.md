@@ -1215,6 +1215,125 @@ and filter every row when the region is sparse. Planet Scan ingestion takes
 the baseline write lock in shared mode, so it waits for a Spansh chunk write
 or value backfill batch already in progress.
 
+## Build galaxy explorer tiles
+
+Migration 0057 adds `edda_galaxy.explorer_generation` and
+`edda_galaxy.explorer_tile`. Install it with `"$SYNC" --root "$ROOT" migrate`.
+`explorer-tiles build` reads the live system entities, writes one tile
+generation and publishes it for the Bun dashboard's explorer feeds. The
+[design](design/GALAXY-EXPLORER.md) defines the tile format, the quadtree and
+the meaning of "seen". The builder reads the legacy layout only and refuses a
+tiered store. Building on a populated store is an operator step: a merged
+build changes nothing until someone runs it.
+Restricted writer roles need SELECT on `edda_galaxy.entity` and SELECT,
+INSERT, UPDATE and DELETE on both explorer tables.
+
+Run a bounded sample first. A dry run reads ranges spread evenly across the
+entity heap (64 unless `--limit-ranges` says otherwise), builds their tiles in
+memory and writes nothing: no scratch, no tiles, no generation.
+
+```sh
+"$SYNC" --root "$ROOT" explorer-tiles build --dry-run --limit-ranges 64
+```
+
+It prints the heap size, bytes and rows read, the measured read rate, the
+projected rows, systems, scan time and scratch bytes, and the sample's leaf
+payload per system. A sample's tile counts and aggregate sizes do not represent
+a full build, because sampled systems are sparser than the store.
+
+Set `DATABASE_URL` to the writer connection and `DATABASE_VOLUME` to the local
+mount that stores PostgreSQL data, then build:
+
+```sh
+"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" \
+  explorer-tiles build --delay-ms 25
+"$SYNC" --root "$ROOT" explorer-tiles status
+```
+
+The build runs these phases and records each in `state.json` in the scratch
+directory (`--scratch`, default `$ROOT/explorer-tiles`):
+
+| Phase | Work |
+| --- | --- |
+| `scan` | Read `edda_galaxy.entity` in block ranges (`--range-blocks`, default 1,024 blocks, 8 MiB) with a TID range scan, one short read-only transaction per range under `--statement-timeout-seconds` (default 20). Append 23-byte records to one scratch file per level-6 tile (2,048 ly square). The next block number is the cursor. |
+| `dedupe` | Sort each partition by address and keep the last read of each address, which is the newest version of its row. Write a level-5 cell summary per partition. |
+| `partitions` | Encode and insert each partition's subtree, in batches of up to 256 tiles or 16 MiB, unless an ancestor above level 6 holds at most 4,096 systems. |
+| `top` | Encode levels 0–5 from the summaries. A small node becomes a leaf from its partitions' records. |
+| `publish` | Mark the generation `ready` with its manifest in one statement. |
+| `prune` | Delete every generation except the new one and the newest older ready one, 2,000 tile rows per transaction, then delete the scratch partitions. |
+
+The end of the heap is fixed when the generation starts. A row updated during
+the scan can move to a block already passed and be missed until the next
+build, or be read twice, which `dedupe` removes. The manifest's `started_at`
+bounds freshness. The manifest counts placed systems, rows outside the root
+square, rows without numeric coordinates, keys that are not unsigned 64-bit
+addresses, and duplicates.
+
+Progress goes to standard error as JSON lines every 15 seconds: scan block,
+rows, read rate and estimated time left, then partitions written. The final
+report goes to standard output. `explorer-tiles status` prints the scratch
+checkpoint and, with a database URL, each stored generation with its status,
+times, tile rows, systems and payload bytes.
+
+### Pacing, space and interruption
+
+`--delay-ms` (default 25) pauses after each range and each write batch and
+holds no transaction open. `--limit-ranges N` stops after N ranges with the
+checkpoint saved, for a bounded first pass. The build checks free space on the
+scratch volume before each checkpoint and on `--database-volume` before each
+write batch, against `--disk-reserve-bytes` (default 10 GiB). Below the reserve
+it stops with `RESOURCE STOP` and keeps its progress.
+
+Send SIGTERM or SIGINT to finish the current range or batch, save the
+checkpoint and exit with status 130. Run the same command to resume. A
+timeout, deadlock or serialization failure on a range read is retried up to
+five times. The builder holds a PostgreSQL advisory lock for the whole run and
+a lock file in the scratch directory, so a second builder refuses to start.
+It takes no baseline lock and no maintenance lease: it reads the entity table
+and writes only the explorer tables.
+
+Readers see only `ready` generations. The Bun feed serves the newest one and
+names it in every tile URL, so a view never mixes generations. While a build
+runs, the previous generation stays in service.
+
+### Recovery
+
+| Situation | Action |
+| --- | --- |
+| Interrupted, killed, or stopped at the reserve | Free space if needed, then rerun the same command. Tile inserts are idempotent per tile key. |
+| `unfinished explorer generation(s) … exist` | Another scratch directory owns a building generation. Resume from it with `--scratch`, or pass `--restart` to delete that generation's tiles and row. |
+| `scratch data was lost` or `not a matching … generation` | The scratch no longer matches the database, for example after a system crash or a `--restart` elsewhere. Pass `--restart`. |
+| A bad generation was published | Rerun `build`. The new generation replaces it for readers; the following build prunes it. |
+| Tiles must be removed entirely | Delete from `edda_galaxy.explorer_tile` in batches by generation, then the generation rows. The explorer falls back to the coverage snapshot. |
+
+Scratch partition files are not synced one by one. The checkpoint, which is
+synced, records their lengths, and every read checks them. A process crash
+keeps them. A system crash may lose recent appends; the next run detects the
+short file and asks for `--restart`.
+
+### Size and cost
+
+These estimates are for about 47 million live systems on storage that reads
+about 70 MB/s sequentially and 8 ms per random read. Tile sizes come from the
+ignored `measure_synthetic_pyramid` test in `edda-galaxy`: 16 million synthetic
+systems with random addresses gave 18.3 bytes of leaf payload and 6.4 bytes of
+aggregate payload per system, about 2,400 systems per leaf, and 27 seconds of
+encoding on one core. Real addresses share sector bits, so real leaves should
+be no larger. The heap size is the main unknown; the dry run prints it.
+
+| Item | Estimate | Basis |
+| --- | --- | --- |
+| Entity heap read | 16–20 GB | About 350–430 bytes per live system row with its station and body rows; see [capacity](#galaxy-wide-capacity) |
+| Scan | 4–5 minutes, plus about 1 minute of default pacing | Heap bytes ÷ 70 MB/s; about 2,400 ranges × 25 ms. A row stored out of line (TOAST) adds one 8 ms random read. |
+| Scratch | 1.1 GB, 2.3 GB at peak | 23 bytes per system; the `dedupe` phase holds raw and sorted copies |
+| Tile rows | About 20,000 leaves and 6,500 aggregates | 2,400 systems per leaf; 0.33 aggregates per leaf |
+| Payload per generation | About 1.2 GB | 0.86 GB of leaves and up to 0.3 GB of aggregates |
+| Stored generations | 2.4 GB steady, 3.6 GB during a build | Current and previous, plus the one being built |
+| WAL per build | About 1.3–1.5 GB | Payload, TOAST chunk and index entries, full-page images; each pruned generation adds well under 0.1 GB |
+| Encoding | 1.5 minutes | 27 seconds per 16 million systems |
+| Tile writes | 1–2 minutes, plus under 1 minute of pacing | About 2.5 GB of heap and WAL writes; one or more batches per partition |
+| Total | 10–15 minutes without other load | Two to three times longer beside a running import |
+
 ## Maintenance and validation
 
 The retained galaxy store allows source observation times up to 24 hours ahead

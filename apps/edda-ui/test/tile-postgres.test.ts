@@ -4,8 +4,11 @@ import { randomBytes } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { explorerFeeds, explorerReader } from "../src/explorer";
+import { parseExact } from "../src/next/feeds";
+import { parseExplorerFeed } from "../src/next/explorer/tile-format";
 
 // A disposable cluster on a private Unix socket, with no TCP listener.
 const pg = (name: string) => process.env.EDDA_UI_PG_BIN ? join(process.env.EDDA_UI_PG_BIN, name) : name;
@@ -146,6 +149,43 @@ describe.skipIf(!available)("explorer feeds on an isolated PostgreSQL (needs ini
 			expect(elapsed).toBeLessThan(1900);
 		} finally {
 			await locker.close();
+		}
+	});
+	test("serves the builder's manifest and switches when a new generation is published", async () => {
+		// The statements edda-galaxy-sync explorer-tiles build issues to start, publish and prune.
+		await pool.unsafe("CREATE DATABASE edda_test_ui_explorer_swap");
+		const swap = connect("edda_test_ui_explorer_swap");
+		try {
+			await swap.unsafe("CREATE SCHEMA edda_galaxy");
+			await swap.file(migration);
+			const golden = JSON.parse(readFileSync(resolve(import.meta.dir, "../../../fixtures/explorer/golden-v1.json"), "utf8"));
+			const built = JSON.stringify({ ...golden.manifest, systems: "5043", tiles: { aggregate: 3, leaf: 9 }, payload_bytes: "4096" });
+			const start = () => swap`INSERT INTO edda_galaxy.explorer_generation (generation, started_at, format, status)
+				SELECT coalesce(max(generation), 0) + 1, transaction_timestamp(), 1, 'building' FROM edda_galaxy.explorer_generation
+				RETURNING generation::text AS generation`.then(([row]) => row.generation as string);
+			const publish = (generation: string) => swap`UPDATE edda_galaxy.explorer_generation
+				SET status = 'ready', completed_at = clock_timestamp(), manifest = ${built}::text::jsonb
+				WHERE generation = ${generation}::bigint AND status = 'building'`;
+			const feed = async () => parseExplorerFeed(parseExact(await (await explorerFeeds(explorerReader(swap)).manifest(false)).text()));
+
+			const first = await start();
+			expect(await feed()).toEqual({ status: "not_built" });
+			await publish(first);
+			const shown = await feed();
+			if (shown.status !== "available") throw new Error("not available");
+			expect(shown.generation).toBe(first);
+			expect(shown.manifest).toMatchObject({ systems: "5043", payloadBytes: "4096", tiles: { aggregate: 3, leaf: 9 }, leafCap: 4096 });
+			expect(shown.manifest.ageEdges).toEqual(golden.manifest.age_edges);
+
+			// While the next generation builds, readers keep the published one.
+			const second = await start();
+			expect(await feed()).toMatchObject({ status: "available", generation: first });
+			await publish(second);
+			expect(await feed()).toMatchObject({ status: "available", generation: second });
+			await swap`DELETE FROM edda_galaxy.explorer_generation WHERE generation = ${first}::bigint`;
+			expect(await feed()).toMatchObject({ status: "available", generation: second });
+		} finally {
+			await swap.close();
 		}
 	});
 });

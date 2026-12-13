@@ -5,7 +5,7 @@ import {
 } from "./density-map";
 import { number, type CoverageData, type CoverageFeed, type DensityGrid, type Landmark, type Snapshot } from "./feeds";
 import { FeedStatus, Metrics } from "./shared";
-import { CellSystems, SystemInspector, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
+import { CellSystems, SystemInspector, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import { useDensityView, type ViewControl } from "./use-density-view";
 
 const noLandmarks: Landmark[] = [];
@@ -309,9 +309,11 @@ export function GalaxyDirectoryView(props: CoverageProps) {
 	const { available, address, invalid, summary, revision, select } = useSystemSelection();
 	const record = useSystemRecord(available ? address : undefined);
 	const [cell, setCell] = useState<MapCell>();
-	const [x, , z] = record.data?.coords ?? [summary?.x, summary?.y, summary?.z];
-	const marker = address && typeof x === "number" && typeof z === "number" ?
-		{ address, x, z, revision, name: record.data?.name ?? summary?.name ?? address } : undefined;
+	const { x, z } = systemPosition(record.data, summary);
+	const name = record.data?.name ?? summary?.name ?? address;
+	// A stable marker keeps the map geometry memoized between renders.
+	const marker = useMemo(() => address && name && x !== undefined && z !== undefined ?
+		{ address, x, z, revision, name } : undefined, [address, x, z, revision, name]);
 	const sidebar = <>
 		{(address || invalid) && <SystemInspector address={address} summary={summary} record={record} close={() => select()} />}
 		{cell && <CellSystems cell={cell} select={select} close={() => setCell(undefined)} />}

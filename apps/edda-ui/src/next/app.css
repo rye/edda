@@ -9,6 +9,9 @@
 	--line: #30475a;
 	--muted: #a9bac9;
 	--accent: #5fddc7;
+	/* Selection marker: a warm hue outside the green density ramp. */
+	--marker: #ffc857;
+	--shadow: rgb(0 0 0 / 45%);
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
@@ -242,7 +245,7 @@ input[type=search] {
 	position: absolute; z-index: 20; inset-inline-end: 0; top: calc(100% + .45rem);
 	width: min(29rem, calc(100vw - 2rem)); background: var(--panel);
 	border: 1px solid var(--line); border-radius: .65rem; padding: .35rem;
-	box-shadow: 0 .6rem 1.8rem #0007;
+	box-shadow: 0 .6rem 1.8rem var(--shadow);
 }
 .system-search-popover > p { margin: .5rem; }
 .system-results, .system-parts { list-style: none; padding: 0; margin: 0; }
@@ -266,10 +269,15 @@ input[type=search] {
 .system-facts dd, .system-sources dd { margin: 0; }
 .system-sections > details { padding: .65rem 0; border-top: 1px solid var(--line); }
 .system-parts li { padding: .4rem .1rem; }
+/* Dark halos keep the ring legible on both ends of the ramp; the center stays see-through. */
 .system-marker {
-	position: absolute; width: .85rem; height: .85rem; border: 2px solid var(--accent);
-	border-radius: 50%; background: var(--background); box-shadow: 0 0 0 3px var(--background);
-	transform: translate(-50%, -50%); pointer-events: none;
+	position: absolute; width: 1.15rem; height: 1.15rem; border: 2px solid var(--marker);
+	border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none;
+	box-shadow: 0 0 0 2px var(--background), inset 0 0 0 2px var(--background);
+}
+.system-marker::after {
+	content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px;
+	border-radius: 50%; background: var(--marker); transform: translate(-50%, -50%);
 }
 @media (max-width: 52rem) {
 	.galaxy-exploration { grid-template-columns: minmax(0, 1fr); }

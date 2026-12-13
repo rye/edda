@@ -7,7 +7,7 @@ import { dashboardRouter } from "../src/next/shell";
 import { feedFixtures } from "./next-fixtures";
 
 const address = "18446744073709551615";
-const first = { address: "99", name: "Aster", x: -30, y: 2, z: -10, observed_at: null };
+const first = { address: "99", name: "Aster", x: -30, y: 2, z: -10, observed_at: "0001-01-01T00:00:00.000000000Z" };
 const second = { address, name: "Aster Reach", x: 10, y: 2, z: 10, observed_at: "2026-01-01T00:00:00Z" };
 const systems = "/v1/galaxy/systems";
 
@@ -85,10 +85,12 @@ async function dashboard(path: string, scenario: (fixture: {
 	}
 }
 
+// Spansh baselines and tiered reads return coordinates as an object.
 function detail() {
-	return new Response(`{"id64":${address},"name":"Aster Reach","coords":[10,2,10],
-		"date":"2026-01-01 00:00:00","population":9007199254740993,"allegiance":"Independent",
-		"stations":[{"name":"Fixture Port","provenance":"EDDN"}],"bodies":[{"name":"Fixture Star"}]}`);
+	return new Response(`{"id64":${address},"name":"Aster Reach","coords":{"x":10,"y":2,"z":10},
+		"date":"2026-01-01 00:00:00","population":9007199254740993,"allegiance":"Independent","bodyCount":4,
+		"stations":[{"id":1,"name":"Fixture Port","provenance":"EDDN"}],
+		"bodies":[{"name":"Fixture Star","stations":[{"id":2,"name":"Fixture Base"},{"id":1,"name":"Fixture Port"}]}]}`);
 }
 
 test("debounces system search, drops late replies and selects a keyboard result on the map", async () => {
@@ -108,10 +110,17 @@ test("debounces system search, drops late replies and selects a keyboard result 
 		expect(queries[0].q).toBe("Ast");
 		await type("Aster");
 		expect(get('[role="option"]')).toBeNull();
+		expect(get('[role="listbox"]')).toBeNull();
+		expect(input.getAttribute("aria-expanded")).toBe("false");
+		expect(get('.system-search-popover [role="status"]')?.textContent).toBe("Searching systems…");
 		await waitFor(() => queries.length === 2);
 		expect(queries[0].signal.aborted).toBe(true);
 		await act(async () => queries[1].reply(Response.json([first, second])));
 		await waitFor(() => get('[role="option"]'));
+		expect(input.getAttribute("aria-controls")).toBe(get('[role="listbox"]')!.id);
+		expect(input.getAttribute("aria-expanded")).toBe("true");
+		expect(get('[role="listbox"]')!.textContent).toContain("Age unknown");
+		expect(get('[role="listbox"]')!.textContent).toContain("X -30 · Y 2 · Z -10 ly");
 		await act(async () => queries[0].reply(Response.json([{ ...first, name: "Stale result" }])));
 		expect(get('[role="listbox"]')!.textContent).not.toContain("Stale result");
 		await key("Escape", input);
@@ -130,7 +139,12 @@ test("debounces system search, drops late replies and selects a keyboard result 
 		expect(marker.style.left).toBe("280px");
 		expect(marker.style.top).toBe("280px");
 		expect(get('[data-snapshot="store"] .density-stats')!.textContent).not.toStartWith("1.00×");
-		expect(get('[aria-label="System inspector"]')!.textContent).toContain("9,007,199,254,740,993");
+		const inspector = get('[aria-label="System inspector"]')!;
+		expect(inspector.textContent).toContain("9,007,199,254,740,993");
+		expect(inspector.textContent).toContain("X 10 · Y 2 · Z 10 ly");
+		expect(inspector.querySelector("time")?.getAttribute("datetime")).toBe("2026-01-01T00:00:00.000Z");
+		expect([...inspector.querySelectorAll("summary")].map(summary => summary.textContent))
+			.toEqual(["Stations · 2", "Bodies · 1 of 4 recorded"]);
 		expect(get('[aria-label="System inspector"] details')?.hasAttribute("open")).toBe(false);
 	}, (url, signal) => {
 		if (url.pathname === `/v1/galaxy/system/${address}`) return detail();
@@ -157,7 +171,7 @@ test("clicking a cell sends its exact box and keeps snapshot evidence above the 
 		await waitFor(() => get('[aria-label="Systems in cell"] li button'));
 		expect(Object.fromEntries(bounds[0])).toEqual({ x0: "-20", z0: "0", x1: "0", z1: "20", limit: "50" });
 		const cell = get('[aria-label="Systems in cell"]')!;
-		expect(cell.textContent).toContain("Snapshot");
+		expect(cell.querySelector(".system-facts")?.textContent).toContain("Snapshot");
 		expect([...cell.querySelectorAll("li strong")].map(row => row.textContent)).toEqual([second.name, first.name]);
 		await act(async () => cell.querySelector<HTMLButtonElement>("li button")!.click());
 		await waitFor(() => get('[aria-label="System inspector"]')?.textContent?.includes("Independent"));
@@ -175,7 +189,8 @@ test("a system deep link restores the full address, details and marker", async (
 	await dashboard(`/galaxy?system=${address}`, async ({ get, waitFor }) => {
 		await waitFor(() => get('[aria-label="System inspector"] h2')?.textContent === second.name);
 		expect(get('[aria-label="System inspector"]')!.textContent).toContain(address);
-		expect(get('[data-snapshot="store"] .system-marker')).not.toBeNull();
+		const marker = get<HTMLElement>('[data-snapshot="store"] .system-marker')!;
+		expect([marker.style.left, marker.style.top]).toEqual(["280px", "280px"]);
 		expect(get('[aria-label="System inspector"]')!.textContent).toContain("Fixture Star");
 		expect(get('[aria-label="System inspector"]')!.textContent).toContain("EDDN");
 	}, url => url.pathname === `/v1/galaxy/system/${address}` ? detail() : new Response(null, { status: 400 }));

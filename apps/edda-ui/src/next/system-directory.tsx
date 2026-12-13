@@ -16,18 +16,20 @@ type DirectorySystem = {
 	observed_at: string | null;
 };
 
-type NamedPart = { name?: string; type?: string; provenance?: Provenance };
+type NamedPart = { id?: number | string; name?: string; type?: string; provenance?: Provenance; stations?: NamedPart[] };
 type Provenance = string | Record<string, string | [string, string] | [string, string, string]>;
+type Coordinates = [unknown, unknown, unknown] | { x?: unknown; y?: unknown; z?: unknown };
 type SystemRecord = {
 	name?: string;
-	coords?: [number, number, number];
+	// Spansh records and tiered reads use { x, y, z }; overlaid entity data uses [x, y, z].
+	coords?: Coordinates;
 	date?: string;
 	updateTime?: string;
 	population?: number | string;
 	allegiance?: string;
 	stations?: NamedPart[];
 	bodies?: NamedPart[];
-	bodyCount?: number;
+	bodyCount?: number | string;
 	provenance?: Provenance;
 };
 
@@ -100,22 +102,48 @@ export function useSystemRecord(address?: string) {
 	return useDirectoryQuery(path, (signal, token) => readJson<SystemRecord>(path!, signal, token, systemKeys));
 }
 
-function age(observed?: string | null) {
-	if (!observed) return "Age unknown";
+type Position3 = { x?: number; y?: number; z?: number };
+
+function finite(value: unknown) {
+	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+export function systemPosition(record?: SystemRecord, summary?: DirectorySystem): Position3 {
+	const coords = record?.coords;
+	const [x, y, z] = Array.isArray(coords) ? coords :
+		coords && typeof coords === "object" ? [coords.x, coords.y, coords.z] : [summary?.x, summary?.y, summary?.z];
+	return { x: finite(x), y: finite(y), z: finite(z) };
+}
+
+function observedTime(observed?: string | null) {
+	// Edda records an unknown source time as the year-1 sentinel.
+	if (!observed || observed.startsWith("0001-")) return undefined;
 	// Spansh also emits UTC timestamps with a space separator and no offset.
-	const iso = observed.replace(" ", "T");
+	const iso = observed.replace(" ", "T").replace(/(\.\d{3})\d+/, "$1");
 	const timestamp = Date.parse(/T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`);
-	if (!Number.isFinite(timestamp)) return "Age unknown";
+	return Number.isFinite(timestamp) ? timestamp : undefined;
+}
+
+function age(observed?: string | null) {
+	const timestamp = observedTime(observed);
+	if (timestamp === undefined) return "Age unknown";
 	const days = Math.max(0, Math.floor((Date.now() - timestamp) / 86400000));
 	return days === 0 ? "Less than a day old" : `${number(days)} ${days === 1 ? "day" : "days"} old`;
 }
 
-function coordinates(...values: (number | null | undefined)[]) {
-	return values.map((value, i) => `${"XYZ"[i]} ${value == null ? "—" : value.toLocaleString("en-US", { maximumFractionDigits: 5 })}`).join(" · ") + " ly";
+function Observed({ value }: { value?: string | null }) {
+	const timestamp = observedTime(value);
+	if (timestamp === undefined) return <>Unknown</>;
+	const iso = new Date(timestamp).toISOString();
+	return <><time dateTime={iso}>{iso.slice(0, 16).replace("T", " ")} UTC</time><small>{age(value)}</small></>;
+}
+
+function coordinates({ x, y, z }: Position3) {
+	return [x, y, z].map((value, i) => `${"XYZ"[i]} ${value === undefined ? "—" : value.toLocaleString("en-US", { maximumFractionDigits: 5 })}`).join(" · ") + " ly";
 }
 
 function resultLabel(row: DirectorySystem) {
-	return <><strong>{row.name}</strong><small>{coordinates(row.x, row.y, row.z)} · {age(row.observed_at)}</small></>;
+	return <><strong>{row.name}</strong><small>{coordinates(systemPosition(undefined, row))} · {age(row.observed_at)}</small></>;
 }
 
 function failure(error: Error) {
@@ -174,7 +202,7 @@ export function SystemSearch() {
 	return <div className="system-search">
 		<div className="system-search-field">
 			<input ref={input} type="search" role="combobox" aria-label="Search systems" aria-autocomplete="list"
-				aria-expanded={expanded} aria-controls={expanded ? list : undefined}
+				aria-expanded={expanded && rows.length > 0} aria-controls={expanded && rows.length ? list : undefined}
 				aria-activedescendant={expanded && rows[active] ? `${list}-${active}` : undefined}
 				placeholder="Search systems" value={value} autoComplete="off" maxLength={256}
 				onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
@@ -195,13 +223,14 @@ export function SystemSearch() {
 			<kbd aria-hidden="true">/</kbd>
 		</div>
 		{expanded && <div className="system-search-popover">
-			<ul role="listbox" id={list} aria-label="System results" className="system-results">
+			{rows.length > 0 && <ul role="listbox" id={list} aria-label="System results" className="system-results">
 				{rows.map((row, index) => <li key={row.address} id={`${list}-${index}`} role="option"
 					aria-selected={active === index} onPointerMove={() => setActive(index)}
 					onMouseDown={event => event.preventDefault()} onClick={() => choose(row)}>{resultLabel(row)}</li>)}
-			</ul>
-			{!rows.length && <p className="caption" role="status">{!valid ? "Search text is too long." :
-				query.error ? failure(query.error) : query.isSuccess ? "No matching systems." : "Searching systems…"}</p>}
+			</ul>}
+			<p className={rows.length ? "visually-hidden" : "caption"} role="status">{!valid ? "Search text is too long." :
+				query.error ? failure(query.error) : rows.length ? `${rows.length} ${rows.length === 1 ? "system" : "systems"} found` :
+				query.isSuccess ? "No matching systems." : "Searching systems…"}</p>
 		</div>}
 	</div>;
 }
@@ -215,9 +244,25 @@ function Sources({ value }: { value?: Provenance }) {
 		<div key={field}><dt>{field}</dt><dd>{source}</dd></div>)}</dl> : null;
 }
 
-function Parts({ label, parts, count }: { label: string; parts?: NamedPart[]; count?: number }) {
+function stationsOf(data: SystemRecord) {
+	// Spansh lists body-attached stations under their bodies.
+	const lists = [data.stations, ...(data.bodies ?? []).map(body => body.stations)].filter(Array.isArray);
+	if (!lists.length) return undefined;
+	const seen = new Set<string>();
+	return lists.flat().filter(station => {
+		if (station.id == null) return true;
+		const id = String(station.id);
+		return !seen.has(id) && Boolean(seen.add(id));
+	});
+}
+
+function Parts({ label, parts, count }: { label: string; parts?: NamedPart[]; count?: number | string }) {
+	const listed = parts?.length;
+	const total = count == null ? listed : Number(count);
+	const summary = total === undefined ? "Unknown" :
+		listed !== undefined && listed !== total ? `${number(listed)} of ${number(total)} recorded` : number(total);
 	return <details>
-		<summary>{label} · {count ?? parts?.length ?? "Unknown"}</summary>
+		<summary>{label} · {summary}</summary>
 		{parts?.length ? <ul className="system-parts">{parts.map((part, index) => <li key={index}>
 			{part.name ?? "Unnamed"}{part.type && <small>{part.type}</small>}<Sources value={part.provenance} />
 		</li>)}</ul> : <p className="caption">{parts ? "No entries recorded." : "List unavailable."}</p>}
@@ -232,21 +277,23 @@ export function SystemInspector({ address, summary, record, close }: {
 }) {
 	const data = record.data;
 	const observed = summary?.observed_at ?? data?.date ?? data?.updateTime;
-	return <section className="panel system-panel" aria-label="System inspector">
+	const panel = useRef<HTMLElement>(null);
+	useEffect(() => panel.current?.scrollIntoView?.({ block: "nearest" }), [address]);
+	return <section ref={panel} className="panel system-panel" aria-label="System inspector">
 		<div className="system-panel-header"><h2>{data?.name ?? summary?.name ?? "System inspector"}</h2>
 			<button type="button" onClick={close} aria-label="Close system inspector">×</button></div>
 		{address ? <>
 			<dl className="system-facts">
 				<div><dt>Address</dt><dd>{address}</dd></div>
-				<div><dt>Coordinates</dt><dd>{coordinates(...(data?.coords ?? [summary?.x, summary?.y, summary?.z]))}</dd></div>
-				<div><dt>Observed</dt><dd>{observed ? <><time>{observed}</time><small>{age(observed)}</small></> : "Unknown"}</dd></div>
+				<div><dt>Coordinates</dt><dd>{coordinates(systemPosition(data, summary))}</dd></div>
+				<div><dt>Observed</dt><dd><Observed value={observed} /></dd></div>
 				{data?.population != null && <div><dt>Population</dt><dd>{number(data.population)}</dd></div>}
 				{data?.allegiance && <div><dt>Allegiance</dt><dd>{data.allegiance}</dd></div>}
 			</dl>
 			{record.isPending && <p role="status">Loading system details…</p>}
 			{record.error && <p role="status">{failure(record.error)} <button type="button" onClick={() => void record.refetch()}>Retry</button></p>}
 			{data && <div className="system-sections">
-				<Parts label="Stations" parts={data.stations} />
+				<Parts label="Stations" parts={stationsOf(data)} />
 				<Parts label="Bodies" parts={data.bodies} count={data.bodyCount} />
 				{data.provenance && <details><summary>Sources</summary><Sources value={data.provenance} /></details>}
 			</div>}
@@ -262,11 +309,15 @@ export function CellSystems({ cell, select, close }: {
 		x0: String(minX), z0: String(minZ), x1: String(maxX), z1: String(maxZ), limit: "50",
 	})}`;
 	const results = useDirectoryQuery(path, (signal, token) => readJson<DirectorySystem[]>(path, signal, token));
-	return <section className="panel system-panel" aria-label="Systems in cell">
+	const panel = useRef<HTMLElement>(null);
+	useEffect(() => panel.current?.scrollIntoView?.({ block: "nearest" }), [path]);
+	return <section ref={panel} className="panel system-panel" aria-label="Systems in cell">
 		<div className="system-panel-header"><h2>Systems in cell</h2>
 			<button type="button" onClick={close} aria-label="Close cell results">×</button></div>
-		<p className="caption">X {number(minX)} to {number(maxX)} ly · Z {number(minZ)} to {number(maxZ)} ly</p>
-		<p className="caption">{number(cell.systems.toString())} systems · {number(cell.populated)} populated · Snapshot · {age(cell.observed)}</p>
+		<dl className="system-facts">
+			<div><dt>Cell</dt><dd>X {number(minX)} to {number(maxX)} ly<small>Z {number(minZ)} to {number(maxZ)} ly</small></dd></div>
+			<div><dt>Snapshot</dt><dd>{number(cell.systems.toString())} systems<small>{number(cell.populated)} populated · {age(cell.observed)}</small></dd></div>
+		</dl>
 		{cell.ages && <details><summary>Snapshot observation ages</summary>
 			<dl className="system-sources">{cell.ages.map((count, index) => <div key={ageLabels[index]}>
 				<dt>{ageLabels[index]}</dt><dd>{number(count)}</dd>

@@ -26,6 +26,10 @@ fn prepared(record: &Retained) -> Result<Box<Ready>> {
 	}
 }
 #[test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 fn typed_legacy_fields_aliases_extensions_and_unknown_relationship_times() -> Result<()> {
 	let shared: Value = serde_json::from_str(include_str!(
 		"../../../edda-galaxy-contract/tests/fixtures/legacy-canonical.json"
@@ -37,7 +41,7 @@ fn typed_legacy_fields_aliases_extensions_and_unknown_relationship_times() -> Re
 	input.validate()?;
 	assert_eq!(input.directory.key, record.reference.key);
 	assert_eq!(json!(input.directory.key.address), expected["address"]);
-	assert_eq!(input.directory.position_ly.x, 200000.);
+	assert_eq!(input.directory.position_ly.x, 200_000.);
 	assert_eq!(
 		input.directory_evidence.name.observed_at.as_deref(),
 		Some("2026-11-01T00:00:00.000000000Z")
@@ -56,7 +60,7 @@ fn typed_legacy_fields_aliases_extensions_and_unknown_relationship_times() -> Re
 	);
 	assert_eq!(
 		input.details.bodies.len(),
-		expected["body_count"].as_u64().unwrap() as usize
+		usize::try_from(expected["body_count"].as_u64().unwrap()).expect("bounded fixture value")
 	);
 	let body = &input.details.bodies[0];
 	assert_eq!(
@@ -117,7 +121,8 @@ fn typed_legacy_fields_aliases_extensions_and_unknown_relationship_times() -> Re
 	);
 	assert_eq!(
 		input.details.stations.len(),
-		expected["station_count"].as_u64().unwrap() as usize
+		usize::try_from(expected["station_count"].as_u64().unwrap())
+			.expect("bounded fixture value")
 	);
 	let station = &input.details.stations[0];
 	assert_eq!(
@@ -140,7 +145,10 @@ fn typed_legacy_fields_aliases_extensions_and_unknown_relationship_times() -> Re
 	);
 	assert!(parent.support.iter().all(|s| s.original_timestamp.is_none()
 		&& s.record_digest_scope == RecordDigestScope::LegacyObservation));
-	assert!(input.commerce.is_empty());
+	assert_eq!(
+		input.commerce,
+		[] as [edda_galaxy_contract::CommerceObservation; 0]
+	);
 	assert_eq!(
 		serde_json::to_vec(&(&record.system, &record.stamps))?,
 		before
@@ -185,7 +193,7 @@ fn recognized_legacy_commerce_defers_whole_record_without_conversion() -> Result
 		match adapt(&record)? {
 			Adaptation::DeferredCommerce(reference) => assert_eq!(reference, record.reference),
 			Adaptation::Ready(_) => anyhow::bail!("commerce was silently omitted"),
-		};
+		}
 		assert_eq!(
 			serde_json::to_vec(&(&record.system, &record.stamps))?,
 			before
@@ -232,7 +240,7 @@ async fn retained_adapter_roundtrips_without_refreshing_fields_or_losing_newer_f
 	tokio::time::timeout(Duration::from_secs(180),async {
 		let mut pg=IsolatedPostgres::start().await?;
 		let monitor=footprint::Monitor::start(pg.root().into(),pg.data_dir().join("pg_wal"));
-		let result=tokio::select! {r=proof(&pg)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
+		let result=tokio::select! {r=proof(&pg)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
 		println!("{}",json!({"proof":"legacy_adapter_storage","cluster":monitor.summary()}));
 		drop(monitor);pg.stop().await?;result
 	}).await??;
@@ -289,7 +297,11 @@ async fn copy_fixture(
 		.fetch_one(&mut *tx)
 		.await?;
 		ensure!(
-			current == (retained.reference.chunk, retained.reference.ordinal as i32),
+			current
+				== (
+					retained.reference.chunk,
+					i32::from(retained.reference.ordinal)
+				),
 			"retained reference changed"
 		);
 		if fail {
@@ -306,6 +318,10 @@ async fn copy_fixture(
 	ensure!(released, "fixture old exclusion lost");
 	result
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut owner = database.connect().await?;
@@ -318,9 +334,9 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		"old-baseline",
 	)
 	.await?;
-	let update = json!({"id64":u64::MAX,"name":"Newest retained","date":"2026-11-01T00:00:00Z","coords":{"x":200000,"y":0,"z":0},"bodies":[{"bodyId":1,"id64":777,"name":"Main late","spectralClass":"K1 V","updateTime":"2026-11-01T00:00:00Z"}],"stations":[{"id":55,"name":"Newest port","updateTime":"2026-11-01T00:00:00Z"}]});
+	let update = json!({"id64":u64::MAX,"name":"Newest retained","date":"2026-11-01T00:00:00Z","coords":{"x":200_000,"y":0,"z":0},"bodies":[{"bodyId":1,"id64":777,"name":"Main late","spectralClass":"K1 V","updateTime":"2026-11-01T00:00:00Z"}],"stations":[{"id":55,"name":"Newest port","updateTime":"2026-11-01T00:00:00Z"}]});
 	crate::ingest_spansh_chunk(&mut owner, &[update], "new-baseline").await?;
-	let overlay = json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0.0"},"message":{"event":"Location","timestamp":"2026-11-02T00:00:00Z","SystemAddress":u64::MAX,"StarSystem":"Overlay winner","StarPos":[200000,0,0]}});
+	let overlay = json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0.0"},"message":{"event":"Location","timestamp":"2026-11-02T00:00:00Z","SystemAddress":u64::MAX,"StarSystem":"Overlay winner","StarPos":[200_000,0,0]}});
 	crate::ingest_eddn(&mut owner, &overlay, "newer-overlay").await?;
 	let old_reference: (String, i32) =
 		sqlx::query_as("SELECT chunk,ordinal FROM edda_galaxy.baseline_system")
@@ -475,7 +491,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 			&& !read.detail_coverage.includes_retained_legacy_islands,
 		"fixture copy invented completed conversion coverage"
 	);
-	let fresh = json!({"id64":u64::MAX,"name":"Canonical newer","coords":{"x":200000,"y":0,"z":0},"date":now,"population":99});
+	let fresh = json!({"id64":u64::MAX,"name":"Canonical newer","coords":{"x":200_000,"y":0,"z":0},"date":now,"population":99});
 	let newer = spansh_record(&fresh, World::Live, None)?;
 	ingest_details(&mut owner, &newer).await?;
 	copy_fixture(&mut owner, &charges, false).await?;

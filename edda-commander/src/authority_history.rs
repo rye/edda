@@ -37,6 +37,10 @@ fn absorb(hash: &mut Sha256, value: &Value) -> Result<()> {
 	hash.update(bytes);
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "Authority-chain proof checks each transition in order within the caller transaction"
+)]
 pub(crate) async fn audit(
 	db: &mut PgConnection,
 	authority: &ApiAuthority,
@@ -78,7 +82,7 @@ pub(crate) async fn audit(
 		let body: Value = row.get("body");
 		let edge: Edge = serde_json::from_value(body.clone())?;
 		ensure!(
-			edge.ordinal == index as u32 + 1
+			edge.ordinal == u32::try_from(index)? + 1
 				&& !edge.operation_id.is_nil()
 				&& edge.previous == tip
 				&& edge.previous_generation == edge.previous.generation_id
@@ -193,7 +197,7 @@ pub(crate) async fn audit(
 			ensure!(
 				proof.get::<i32, _>("parser_version") == i32::try_from(parser)?
 					&& proof.get::<i32, _>("reducer_version") == i32::try_from(reducer)?
-					&& (2..=1048576).contains(&proof.get::<i32, _>("state_bytes_length"))
+					&& (2..=1_048_576).contains(&proof.get::<i32, _>("state_bytes_length"))
 					&& if source {
 						proof.get::<String, _>("state") == "retired"
 							&& through == edge.through

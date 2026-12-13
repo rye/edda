@@ -30,11 +30,11 @@ fn profile() -> Result<CommanderProfile> {
 		collector_id: CollectorId::new("fixture")?,
 		stream_id: "fixture-stream".into(),
 		max_history_records: 1000,
-		max_raw_bytes: 1048576,
-		max_archive_bytes: 2097152,
+		max_raw_bytes: 1_048_576,
+		max_archive_bytes: 2_097_152,
 		max_artifacts: 100,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 512,
 			max_material_name_bytes: 128,
 			max_exploration_systems: 128,
@@ -43,7 +43,7 @@ fn profile() -> Result<CommanderProfile> {
 		},
 	})
 }
-fn record(sequence: u64, value: Value) -> StoredRecord {
+fn record(sequence: u64, value: &Value) -> StoredRecord {
 	raw(sequence, format!("{value}\n"))
 }
 fn raw(sequence: u64, raw_line: String) -> StoredRecord {
@@ -72,17 +72,17 @@ fn archive(path: &Path) -> Result<Vec<std::path::PathBuf>> {
 	let mut rows = vec![
 		record(
 			1,
-			json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[1,2,3],"timestamp":"2026-01-01T00:00:00Z"}),
+			&json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[1,2,3],"timestamp":"2026-01-01T00:00:00Z"}),
 		),
 		record(
 			2,
-			json!({"event":"Materials","Raw":[{"Name":"polonium","Count":10},{"Name":"opaque\u{0}key","Count":1}],"Manufactured":[],"Encoded":[]}),
+			&json!({"event":"Materials","Raw":[{"Name":"polonium","Count":10},{"Name":"opaque\u{0}key","Count":1}],"Manufactured":[],"Encoded":[]}),
 		),
 	];
 	for sequence in 3..=302 {
 		rows.push(record(
 			sequence,
-			json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":1}),
+			&json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":1}),
 		));
 	}
 	rows.push(raw(303, "{malformed}\n".into()));
@@ -91,7 +91,7 @@ fn archive(path: &Path) -> Result<Vec<std::path::PathBuf>> {
 		"{\"event\":\"FutureOpaque\",\"huge\":184467440737095516160,\"future\":\"\\u0000\"}\n"
 			.into(),
 	));
-	rows.push(record(305,json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[4,5,6],"timestamp":"2026-01-01T00:01:00Z"})));
+	rows.push(record(305,&json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[4,5,6],"timestamp":"2026-01-01T00:01:00Z"})));
 	let legacy = path.join("records/00000000000000000001.json");
 	write(&legacy, &serde_json::to_vec(&rows[0])?)?;
 	let mut files = vec![legacy];
@@ -120,6 +120,10 @@ async fn material(db: &mut sqlx::PgConnection, bounds: &CheckpointBounds) -> Res
 }
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL offline commander index/checkpoint/replay-generation proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof follows the same archive through bootstrap, replay and activation"
+)]
 async fn bounded_offline_replay_preserves_raw_and_activates_corrected_state_atomically()
 -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;

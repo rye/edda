@@ -9,7 +9,7 @@ use edda_domain::{GameBodyId, SystemAddress};
 use edda_test_support::TestDatabase;
 use serde_json::{Value, json};
 
-fn system(id: u64, name: &str, percent: f64, date: &str, position: Value) -> Value {
+fn system(id: u64, name: &str, percent: f64, date: &str, position: &Value) -> Value {
 	let mut b = body(
 		1,
 		&format!("{name} 1"),
@@ -34,6 +34,10 @@ fn address(id: u64) -> SystemSelector {
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL parser revision/atomic projection proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof compares the same source data across parser revisions and atomic rejection"
+)]
 async fn corrected_projection_wins_before_time_and_is_scoped_per_system() -> Result<()> {
 	let old = Extract::from_systems(
 		&[
@@ -42,21 +46,27 @@ async fn corrected_projection_wins_before_time_and_is_scoped_per_system() -> Res
 				"Bad Name",
 				99.0,
 				"2030-01-01T00:00:00Z",
-				json!({"x":0,"y":0,"z":0}),
+				&json!({"x":0,"y":0,"z":0}),
 			),
 			system(
 				43,
 				"Other",
 				1.0,
 				"2020-01-01T00:00:00Z",
-				json!({"x":1,"y":0,"z":0}),
+				&json!({"x":1,"y":0,"z":0}),
 			),
 		],
 		"same-immutable-input",
 	)?;
 	revision(&old, 1)?;
 	let new = Extract::from_system(
-		system(42, "Correct Name", 0.5, "2020-01-01T00:00:00Z", Value::Null),
+		system(
+			42,
+			"Correct Name",
+			0.5,
+			"2020-01-01T00:00:00Z",
+			&Value::Null,
+		),
 		"same-immutable-input",
 	)?;
 	revision(&new, 2)?;

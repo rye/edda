@@ -42,14 +42,14 @@ pub(crate) struct Options {
 
 #[cfg(test)]
 pub(crate) fn router(app: App, root: Option<PathBuf>, pool: Option<sqlx::PgPool>) -> Router {
-	router_with_options(app, root, pool, Options::default()).unwrap()
+	router_with_options(app, root, pool, &Options::default()).unwrap()
 }
 
 pub(crate) fn router_with_options(
 	app: App,
 	root: Option<PathBuf>,
 	pool: Option<sqlx::PgPool>,
-	options: Options,
+	options: &Options,
 ) -> anyhow::Result<Router> {
 	let legacy = Router::new()
 		.route("/v1/inspector/eddn", get(eddn))
@@ -58,13 +58,13 @@ pub(crate) fn router_with_options(
 			root: root.clone(),
 			pool: pool.clone(),
 		});
-	let mut dashboard_app = app.clone();
+	let mut dashboard_app = app;
 	let mut trusted_header = None;
 	if options.trusted_devices {
 		let mut bytes = [0u8; 32];
 		getrandom::fill(&mut bytes)
 			.map_err(|_| anyhow::anyhow!("dashboard session initialization failed"))?;
-		let secret = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+		let secret = format!("{:x}", sha2::digest::Output::<sha2::Sha256>::from(bytes));
 		dashboard_app.credentials.reader = crate::Credential::new(&secret);
 		trusted_header = Some(format!("Bearer {secret}").parse::<axum::http::HeaderValue>()?);
 	}
@@ -83,7 +83,7 @@ pub(crate) fn router_with_options(
 			get(crate::announcements::websocket),
 		)
 		.with_state(dashboard_app.clone());
-	let database_pool = database::pool(&options)?;
+	let database_pool = database::pool(options)?;
 	let mut private = Router::new()
 		.route("/v1/dashboard/eddn", get(eddn))
 		.with_state(Inspector {
@@ -361,7 +361,7 @@ fn lookup_key(event: &Value) -> Option<(String, String, Option<String>)> {
 
 pub(super) async fn resolve_positions(pool: Option<&sqlx::PgPool>, events: &[Value]) -> Resolved {
 	let mut result = Resolved {
-		positions: Default::default(),
+		positions: std::collections::HashMap::default(),
 		status: "not_needed",
 	};
 	let keys = events
@@ -387,7 +387,7 @@ pub(super) async fn resolve_positions(pool: Option<&sqlx::PgPool>, events: &[Val
 				.fetch_one(&mut *db)
 				.await?;
 		let relation = match layout.as_deref() {
-			None | Some("") | Some("legacy") => "edda_galaxy.entity",
+			None | Some("" | "legacy") => "edda_galaxy.entity",
 			Some("tiered-v1") => "edda_galaxy_v1.legacy_overlay",
 			_ => return Err(sqlx::Error::Protocol("unsupported galaxy layout".into())),
 		};
@@ -396,12 +396,9 @@ pub(super) async fn resolve_positions(pool: Option<&sqlx::PgPool>, events: &[Val
 		sqlx::query_as::<_, (i64, Value)>(&format!("SELECT q.ordinality::bigint-1,coalesce(s.data->'coords','null'::jsonb) FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS q(world,name,address,ordinality) CROSS JOIN LATERAL (SELECT data FROM {relation} WHERE world=q.world AND kind='system' AND data->>'name'=q.name AND (q.address IS NULL OR key=q.address) LIMIT 2) s"))
 			.bind(worlds).bind(names).bind(addresses).fetch_all(&mut *db).await
 	};
-	let rows = match tokio::time::timeout(std::time::Duration::from_secs(2), work).await {
-		Ok(Ok(rows)) => rows,
-		_ => {
-			result.status = "unavailable";
-			return result;
-		}
+	let Ok(Ok(rows)) = tokio::time::timeout(std::time::Duration::from_secs(2), work).await else {
+		result.status = "unavailable";
+		return result;
 	};
 	let mut candidates = std::collections::HashMap::<usize, Vec<Value>>::new();
 	for (index, position) in rows {

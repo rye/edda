@@ -21,6 +21,8 @@ pub struct Snapshot {
 	pub sha256: String,
 }
 impl Snapshot {
+	/// # Errors
+	/// Returns an error if a restored run or checkpoint violates the snapshot contract.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.version == 1
@@ -111,7 +113,9 @@ fn validate_run(run: &Run, eof: bool, source_bytes: Option<i64>) -> Result<()> {
 	ensure!(
 		match run.state.as_str() {
 			"complete" =>
-				eof && source_bytes.is_some_and(|n| n >= 0 && (n as u64) <= limits.max_input_bytes),
+				eof && source_bytes
+					.and_then(|n| u64::try_from(n).ok())
+					.is_some_and(|n| n <= limits.max_input_bytes),
 			"running" | "failed" => !eof && source_bytes.is_none(),
 			_ => false,
 		},
@@ -153,6 +157,8 @@ async fn snapshot_inner(db: &mut PgConnection) -> Result<Snapshot> {
 	result.validate()?;
 	Ok(result)
 }
+/// # Errors
+/// Returns an error if scan metadata cannot be read or fails snapshot validation.
 pub async fn snapshot(db: &mut PgConnection) -> Result<Snapshot> {
 	let mut tx = scope(db).await?;
 	let result = tokio::time::timeout(Duration::from_secs(10), snapshot_inner(&mut tx))
@@ -172,6 +178,9 @@ pub async fn snapshot(db: &mut PgConnection) -> Result<Snapshot> {
 }
 /// Restored targets stay inactive. Completed EOF history is byte-for-byte
 /// untouched; unfinished work loses its old execution identity and requires review.
+///
+/// # Errors
+/// Returns an error if the restored scan state cannot be quiesced in the database.
 pub async fn quiesce(db: &mut PgConnection) -> Result<Value> {
 	let mut tx = scope(db).await?;
 	let result=tokio::time::timeout(Duration::from_secs(10),async {
@@ -196,6 +205,10 @@ pub async fn quiesce(db: &mut PgConnection) -> Result<Value> {
 }
 /// Explicit operator acknowledgement of the target's freshly attested resource
 /// policy. Original plan/selection/limits/hash and committed prefix remain fixed.
+///
+/// # Errors
+/// Returns an error if evidence, restore review, resource policy checks, or the database
+/// update fail.
 pub async fn review_restored(
 	db: &mut PgConnection,
 	id: Uuid,

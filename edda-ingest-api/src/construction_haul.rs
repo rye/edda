@@ -138,6 +138,10 @@ pub(crate) struct Market {
 }
 
 impl Depot {
+	#[expect(
+		clippy::cast_possible_wrap,
+		reason = "the validated maximum market age is at most seven days"
+	)]
 	fn freshness(
 		&self,
 		evidence: &MarketEvidence,

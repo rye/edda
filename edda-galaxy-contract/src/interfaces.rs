@@ -16,6 +16,8 @@ pub struct CanonicalInput {
 	pub commerce: Vec<CommerceObservation>,
 }
 impl CanonicalInput {
+	/// # Errors
+	/// Returns an error if directory, detail, or commerce values or their evidence violate the canonical input contract.
 	pub fn validate(&self) -> Result<()> {
 		self.directory.validate()?;
 		self.directory_evidence.name.validate()?;
@@ -100,6 +102,9 @@ pub struct DetailCoverage {
 
 /// Only verified durable accounting can promote coverage. EOF alone, a present
 /// detail tree, or a directory lookup cannot establish selection completeness.
+///
+/// # Errors
+/// Returns an error if the import binding or accounting counters are inconsistent.
 pub fn import_coverage(
 	binding: &ImportBinding,
 	accounting: &Accounting,

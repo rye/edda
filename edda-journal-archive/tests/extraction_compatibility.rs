@@ -54,7 +54,7 @@ fn strictness_is_top_level_only_and_archive_codec_does_not_interpret_raw_game_da
 }
 
 #[test]
-fn capped_reader_consumes_only_the_limit_plus_one_byte() -> Result<()> {
+fn capped_reader_consumes_only_the_limit_plus_one_byte() {
 	struct Source {
 		consumed: usize,
 	}
@@ -70,5 +70,4 @@ fn capped_reader_consumes_only_the_limit_plus_one_byte() -> Result<()> {
 	assert_eq!(source.consumed, 33);
 	assert!(read_bytes(&mut source, 0).is_err());
 	assert_eq!(source.consumed, 33);
-	Ok(())
 }

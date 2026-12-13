@@ -30,11 +30,14 @@ pub struct RebindLimits {
 	pub max_seconds: u32,
 }
 impl RebindLimits {
+	/// # Errors
+	///
+	/// Returns an error if the rebind parameters, inventory scope, or timing budget are invalid.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			(1..=32768).contains(&self.max_files)
-				&& (1..=1000000).contains(&self.max_records)
-				&& (1..=137438953472).contains(&self.max_archive_bytes)
+				&& (1..=1_000_000).contains(&self.max_records)
+				&& (1..=137_438_953_472).contains(&self.max_archive_bytes)
 				&& (1..=60).contains(&self.max_seconds),
 			"invalid finite physical rebind limits"
 		);
@@ -117,7 +120,7 @@ impl RebindIntent {
 		);
 		if let Some(fence) = &self.policy_fence {
 			ensure!(
-				fence.revision <= i64::MAX as u64 && digest(&fence.sha256),
+				i64::try_from(fence.revision).is_ok() && digest(&fence.sha256),
 				"invalid rebind generation policy fence"
 			);
 		}
@@ -181,7 +184,7 @@ pub(crate) fn root_lock(path: &Path) -> Result<(PathBuf, File)> {
 	{
 		use std::os::unix::fs::PermissionsExt;
 		ensure!(
-			metadata.permissions().mode() & 0o077 == 0,
+			metadata.permissions().mode().trailing_zeros() >= 6,
 			"quarantined archive root must be private"
 		);
 	}
@@ -518,6 +521,11 @@ async fn audit(
 	}
 }
 /// Data-owning port; use the runtime wrapper for the required role/ACL preaudit.
+///
+/// # Errors
+///
+/// Returns an error if the rebind intent or authority evidence fails validation, or a
+/// filesystem, database, or hook operation fails.
 pub async fn perform_physical_rebind(
 	db: &mut PgConnection,
 	path: &Path,
@@ -530,6 +538,10 @@ pub async fn perform_physical_rebind(
 	})
 	.await
 }
+/// # Errors
+///
+/// Returns an error if the rebind intent or authority evidence fails validation, or a
+/// filesystem, database, or hook operation fails.
 #[allow(clippy::too_many_arguments)]
 pub async fn perform_physical_rebind_with_hook<F>(
 	db: &mut PgConnection,
@@ -551,7 +563,7 @@ where
 	// Claim exactly one session-lock level and release exactly that level,
 	// preserving any caller-owned exclusion on the same dedicated backend.
 	let acquired: bool = sqlx::query_scalar("SELECT pg_catalog.pg_try_advisory_lock($1)")
-		.bind(734781944_i64)
+		.bind(734_781_944_i64)
 		.fetch_one(&mut *db)
 		.await?;
 	ensure!(
@@ -560,7 +572,7 @@ where
 	);
 	let result = perform(db, &root, &held, expected, q, limits, started, &mut hook).await;
 	let released = sqlx::query_scalar::<_, bool>("SELECT pg_catalog.pg_advisory_unlock($1)")
-		.bind(734781944_i64)
+		.bind(734_781_944_i64)
 		.fetch_one(db)
 		.await;
 	match result {
@@ -575,6 +587,10 @@ where
 	}
 }
 #[allow(clippy::too_many_arguments)]
+#[expect(
+	clippy::too_many_lines,
+	reason = "The ordered rebind must preserve the authority and on-disk recovery fences at each stage"
+)]
 async fn perform<F>(
 	db: &mut PgConnection,
 	root: &Path,

@@ -6,7 +6,7 @@ use edda_journal_protocol::JournalRecord;
 fn value(sequence: u64) -> Slot {
 	Slot {
 		sequence,
-		event_id: [sequence as u8; 32],
+		event_id: [sequence.to_le_bytes()[0]; 32],
 		segment_start: Some(1),
 		pattern: Pattern {
 			market: Some(u64::MAX),
@@ -109,7 +109,7 @@ fn mapped_slots_preserve_existing_key_and_uncertainty_semantics() {
 		r#"{"event":"Market","MarketID":18446744073709551615,"timestamp":"2026-11-01T20:13:24+01:00"}"#,
 		r#"{"event":"Market","MarketID":18446744073709551615,"timestamp":"invalid"}"#,
 		r#"{"event":"Market","MarketID":"00","timestamp":"2026-11-01T19:13:24Z"}"#,
-		r#"{malformed}"#,
+		r"{malformed}",
 		r#"{"event":"Music","timestamp":"2026-11-01T19:13:24Z"}"#,
 	];
 	let keys = [

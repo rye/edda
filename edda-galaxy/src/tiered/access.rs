@@ -1,6 +1,15 @@
 //! Explicit operator grants. No role creation, credentials, SET ROLE or activation.
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "nested proofs share the parent storage interfaces and fixture imports"
+	)
+)]
 use super::*;
 
+/// # Errors
+/// Returns an error if the role fails the reader checks or a database command fails.
 pub async fn grant_query_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	edda_pg_session::ensure_idle_connection(db).await?;
 	let safe: bool = sqlx::query_scalar("WITH RECURSIVE reachable(oid) AS (SELECT oid FROM pg_roles WHERE rolname=$1 UNION SELECT m.roleid FROM pg_auth_members m JOIN reachable r ON m.member=r.oid) SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=$1) AND NOT EXISTS(SELECT 1 FROM reachable r JOIN pg_roles p ON p.oid=r.oid WHERE p.rolsuper OR p.rolcreatedb OR p.rolcreaterole OR p.rolreplication OR p.rolbypassrls OR p.rolname LIKE 'pg\\_%' ESCAPE '\\')")

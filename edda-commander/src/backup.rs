@@ -104,6 +104,9 @@ fn digest(text: &str) -> bool {
 			.all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
 impl BackupSnapshot {
+	/// # Errors
+	///
+	/// Returns an error if the backup policy or proof falls outside its required scope or bounds.
 	pub fn validate(&self) -> Result<()> {
 		self.profile.validate()?;
 		self.roles.validate()?;
@@ -165,8 +168,8 @@ impl BackupSnapshot {
 				&& self.raw_bytes >= self.indexed_records
 				&& self.archive_bytes >= self.raw_bytes
 				&& self.indexed_records <= self.artifacts * 256
-				&& self.raw_bytes <= self.indexed_records * 1048576
-				&& self.archive_bytes <= self.artifacts * 8388608
+				&& self.raw_bytes <= self.indexed_records * 1_048_576
+				&& self.archive_bytes <= self.artifacts * 8_388_608
 				&& (self.indexed_records > 0 || self.prefix_sha256 == "0".repeat(64))
 				&& self.receipt_through == self.highest_sequence
 				&& self.receipt_through == self.hashed_through
@@ -204,7 +207,7 @@ fn private_entry(path: &Path, directory: bool, max_bytes: u64) -> Result<fs::Met
 	{
 		use std::os::unix::fs::{MetadataExt, PermissionsExt};
 		ensure!(
-			m.permissions().mode() & 0o077 == 0 && (directory || m.nlink() == 1),
+			m.permissions().mode().trailing_zeros() >= 6 && (directory || m.nlink() == 1),
 			"commander backup requires private non-linked input"
 		);
 	}
@@ -231,6 +234,11 @@ fn absorb(hash: &mut Sha256, value: &Value) -> Result<()> {
 /// The caller retains its exact store.lock descriptor and controls the outer
 /// exported snapshot. This port adds the commander transaction fence and never
 /// changes state, migrations, files, authority, role grants or activation.
+///
+/// # Errors
+///
+/// Returns an error if the backup inventory, checksum, or replay evidence differs from the
+/// archive, or the verification budget is exhausted.
 #[allow(clippy::too_many_arguments)]
 pub async fn verify_backup_archive(
 	db: &mut PgConnection,
@@ -332,8 +340,8 @@ async fn verify_mode(
 ) -> Result<BackupSnapshot> {
 	ensure!(
 		(1..=32768).contains(&max_files)
-			&& (1..=1000000).contains(&max_records)
-			&& (1..=137438953472).contains(&max_archive_bytes)
+			&& (1..=1_000_000).contains(&max_records)
+			&& (1..=137_438_953_472).contains(&max_archive_bytes)
 			&& (1..=60).contains(&max_seconds),
 		"invalid finite commander backup limits"
 	);
@@ -353,7 +361,7 @@ async fn verify_mode(
 	crate::ArchiveIdentity::read(&root, held_lock)?;
 	let archive = OfflineArchive {
 		root,
-		_lock: held_lock.try_clone()?,
+		lock: held_lock.try_clone()?,
 	};
 	budget(started, max_seconds)?;
 	let mut tx = db.begin().await?;
@@ -374,25 +382,26 @@ async fn verify_mode(
         ensure!(!other_writer,"commander backup refuses another online writer session");
         audit(&mut tx,&archive,held_lock,max_files,max_records,max_archive_bytes,max_seconds,started,expected_restore_marker,expected_intent,expected_upgrade).await
     }.await;
-	match result {
-		Ok(snapshot) => {
-			sqlx::query("SELECT pg_catalog.set_config('search_path',$1,true),pg_catalog.set_config('statement_timeout',$2,true),pg_catalog.set_config('lock_timeout',$3,true),pg_catalog.set_config('TimeZone',$4,true),pg_catalog.set_config('bytea_output',$5,true),pg_catalog.set_config('extra_float_digits',$6,true)")
-                .bind(prior.get::<String,_>("path")).bind(prior.get::<String,_>("statement")).bind(prior.get::<String,_>("lock")).bind(prior.get::<String,_>("zone")).bind(prior.get::<String,_>("bytea")).bind(prior.get::<String,_>("digits")).execute(&mut *tx).await?;
-			tx.commit().await?;
-			Ok(snapshot)
-		}
-		Err(_) => {
-			tx.rollback().await?;
-			// Deserializers and SQL diagnostics may embed the offending private
-			// value. Never propagate those chains to operator CLI diagnostics.
-			Err(anyhow::anyhow!(
-				"commander archive consistency audit failed; input retained"
-			))
-		}
+	if let Ok(snapshot) = result {
+		sqlx::query("SELECT pg_catalog.set_config('search_path',$1,true),pg_catalog.set_config('statement_timeout',$2,true),pg_catalog.set_config('lock_timeout',$3,true),pg_catalog.set_config('TimeZone',$4,true),pg_catalog.set_config('bytea_output',$5,true),pg_catalog.set_config('extra_float_digits',$6,true)")
+                 .bind(prior.get::<String,_>("path")).bind(prior.get::<String,_>("statement")).bind(prior.get::<String,_>("lock")).bind(prior.get::<String,_>("zone")).bind(prior.get::<String,_>("bytea")).bind(prior.get::<String,_>("digits")).execute(&mut *tx).await?;
+		tx.commit().await?;
+		Ok(snapshot)
+	} else {
+		tx.rollback().await?;
+		// Deserializers and SQL diagnostics may embed the offending private
+		// value. Never propagate those chains to operator CLI diagnostics.
+		Err(anyhow::anyhow!(
+			"commander archive consistency audit failed; input retained"
+		))
 	}
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(
+	clippy::too_many_lines,
+	reason = "The ordered backup audit reconciles SQL metadata with immutable archive evidence in one snapshot"
+)]
 async fn audit(
 	db: &mut PgConnection,
 	archive: &OfflineArchive,
@@ -767,7 +776,7 @@ async fn audit(
 				valid_key(kind, &name),
 				"unexpected commander artifact or unfinished scratch"
 			);
-			let m = private_entry(&entry.path(), false, 8388608)?;
+			let m = private_entry(&entry.path(), false, 8_388_608)?;
 			files += 1;
 			fs_artifacts += 1;
 			file_bytes = file_bytes
@@ -864,7 +873,8 @@ async fn audit(
 				expected_value == stored_value,
 				"raw record differs from SQL receipt metadata"
 			);
-			if kind == &last_kind && key == &last_key && stored.record_index == slot as u32 {
+			if kind == &last_kind && key == &last_key && stored.record_index == u32::try_from(slot)?
+			{
 				canonical_records += 1;
 				canonical_bytes += record.record.raw_line.len() as u64;
 			}
@@ -989,6 +999,10 @@ async fn audit(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(
+	clippy::too_many_lines,
+	reason = "The ordered backup audit reconciles SQL metadata with immutable archive evidence in one snapshot"
+)]
 async fn generations(
 	db: &mut PgConnection,
 	profile: &CommanderProfile,
@@ -1116,7 +1130,7 @@ async fn generations(
 					.is_none_or(|s| s.len() <= 64 && !s.chars().any(char::is_control))
 				&& received
 					.as_ref()
-					.is_none_or(|s| s.parse::<u64>().ok().is_some_and(|n| s == &n.to_string()))
+					.is_none_or(|s| s.parse::<u64>().is_ok_and(|n| s == &n.to_string()))
 				&& position.is_some() == received.is_some()
 				&& (position.is_some() || observed.is_none()),
 			"invalid generation checkpoint typed metadata"

@@ -113,30 +113,15 @@ async fn verify_capability_grants(
 ) -> Result<()> {
 	verify_capability_grants_mode(db, role, capability, bound_role, true).await
 }
-async fn verify_capability_grants_mode(
-	db: &mut PgConnection,
-	role: &str,
-	capability: &str,
-	bound_role: &str,
-	require_all_functions: bool,
-) -> Result<()> {
-	if capability != "reader" {
-		let can_login: bool =
-			sqlx::query_scalar("SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1")
-				.bind(bound_role)
-				.fetch_one(&mut *db)
-				.await?;
-		ensure!(
-			!can_login,
-			"service capabilities must be NOLOGIN; enroll a distinct service login"
-		);
-	}
-	let (read_schemas, write_schemas, forbidden_usage, functions): (
-		&[&str],
-		&[&str],
-		&[&str],
-		&[&str],
-	) = match capability {
+type CapabilityRestrictions = (
+	&'static [&'static str],
+	&'static [&'static str],
+	&'static [&'static str],
+	&'static [&'static str],
+);
+
+fn capability_restrictions(capability: &str) -> Result<CapabilityRestrictions> {
+	Ok(match capability {
 		"cache" => (
 			&[
 				"edda_ingestion",
@@ -205,7 +190,29 @@ async fn verify_capability_grants_mode(
 			&[],
 		),
 		_ => anyhow::bail!("unknown service capability"),
-	};
+	})
+}
+
+async fn verify_capability_grants_mode(
+	db: &mut PgConnection,
+	role: &str,
+	capability: &str,
+	bound_role: &str,
+	require_all_functions: bool,
+) -> Result<()> {
+	if capability != "reader" {
+		let can_login: bool =
+			sqlx::query_scalar("SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1")
+				.bind(bound_role)
+				.fetch_one(&mut *db)
+				.await?;
+		ensure!(
+			!can_login,
+			"service capabilities must be NOLOGIN; enroll a distinct service login"
+		);
+	}
+	let (read_schemas, write_schemas, forbidden_usage, functions) =
+		capability_restrictions(capability)?;
 	// An old bound profile is audited before installing new migrations. Only
 	// that preflight permits not-yet-installed ports; startup and post-migrate
 	// verification require the complete current set. NULL OIDs must never
@@ -423,6 +430,8 @@ pub(crate) async fn metadata_scope(
 	Ok(tx)
 }
 
+/// # Errors
+/// Returns an error if the requested role set cannot be validated or configured.
 pub async fn configure_roles(db: &mut PgConnection, roles: &RoleSet) -> Result<Value> {
 	let mut scope = metadata_scope(db).await?;
 	let result = configure_roles_checked(&mut scope, roles).await;
@@ -441,7 +450,11 @@ pub async fn configure_roles(db: &mut PgConnection, roles: &RoleSet) -> Result<V
 /// Operator-only read audit for backup/restore. Never repairs grants, changes
 /// ownership, migrates schemas, creates roles or enrolls login identities.
 /// Source installations may retain a legacy reader LOGIN; restored targets
-/// additionally require the returned reader_login flag to be false.
+/// additionally require the returned `reader_login` flag to be false.
+///
+/// # Errors
+/// Returns an error if the stored role binding or privileges differ from the requested
+/// configuration.
 pub async fn verify_bound_configuration(db: &mut PgConnection, roles: &RoleSet) -> Result<Value> {
 	verify_bound_configuration_mode(db, roles, true).await
 }
@@ -491,6 +504,10 @@ async fn verify_bound_configuration_mode(
 	}
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "the transaction keeps capability preflight, migrations, grants, and postflight together"
+)]
 async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Result<Value> {
 	roles.validate()?;
 	let existing_binding: bool = sqlx::query_scalar(
@@ -672,6 +689,9 @@ async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Resu
 	)
 }
 
+/// # Errors
+/// Returns an error if the login, target capability, or privilege update fails
+/// authorization checks.
 pub async fn authorize_login(
 	db: &mut PgConnection,
 	login: &str,
@@ -868,9 +888,14 @@ async fn verify_service_checked(db: &mut PgConnection, capability: &str) -> Resu
 	Ok(())
 }
 
+/// # Errors
+/// Returns an error if the cache service is not authorized for its configured capabilities.
 pub async fn verify_cache_service(db: &mut PgConnection) -> Result<()> {
 	verify_service(db, "cache").await
 }
+/// # Errors
+/// Returns an error if the importer service is not authorized for its configured
+/// capabilities.
 pub async fn verify_importer_service(db: &mut PgConnection) -> Result<()> {
 	verify_service(db, "importer").await
 }

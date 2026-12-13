@@ -32,7 +32,7 @@ fn limits() -> RebindLimits {
 	RebindLimits {
 		max_files: 100,
 		max_records: 100,
-		max_archive_bytes: 2097152,
+		max_archive_bytes: 2_097_152,
 		max_seconds: 60,
 	}
 }
@@ -67,11 +67,11 @@ impl Fixture {
 			collector_id: CollectorId::new("upgrade")?,
 			stream_id: "upgrade-stream".into(),
 			max_history_records: 100,
-			max_raw_bytes: 1048576,
-			max_archive_bytes: 2097152,
+			max_raw_bytes: 1_048_576,
+			max_archive_bytes: 2_097_152,
 			max_artifacts: 100,
 			checkpoint: CheckpointBounds {
-				max_bytes: 1048576,
+				max_bytes: 1_048_576,
 				max_material_items_per_category: 32,
 				max_material_name_bytes: 128,
 				max_exploration_systems: 32,
@@ -94,7 +94,7 @@ impl Fixture {
 			fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
 		}
 		private::private_write(&archive.path.join("store.lock"), b"")?;
-		for (sequence,event) in [json!({"event":"Location","timestamp":"2000-01-01T00:00:00Z","SystemAddress":u64::MAX,"StarPos":[-1,2,3]}),json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]}),json!({"event":"Materials","Raw":false}),json!({"event":"Scan","timestamp":"2000-01-01T00:00:00Z\u{0}","BodyID":9007199254740993u64,"Landable":false}),json!({"event":"ApproachBody","timestamp":"x".repeat(129),"BodyID":9007199254740993u64}),json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2})].into_iter().enumerate(){archive.legacy(&private::record(sequence as u64+1,event))?;}
+		for (sequence,event) in [json!({"event":"Location","timestamp":"2000-01-01T00:00:00Z","SystemAddress":u64::MAX,"StarPos":[-1,2,3]}),json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]}),json!({"event":"Materials","Raw":false}),json!({"event":"Scan","timestamp":"2000-01-01T00:00:00Z\u{0}","BodyID":9_007_199_254_740_993_u64,"Landable":false}),json!({"event":"ApproachBody","timestamp":"x".repeat(129),"BodyID":9_007_199_254_740_993_u64}),json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":2})].into_iter().enumerate(){archive.legacy(&private::record(sequence as u64+1,event))?;}
 		bootstrap_archive(&mut db, &archive.path, 60).await?;
 		let active = new_generation(&mut db, 1, 1).await?;
 		replay_generation(&mut db, &archive.path, active, 60).await?;
@@ -149,6 +149,10 @@ impl Fixture {
 }
 #[tokio::test]
 #[ignore = "explicit32 installation anchors an older verified physical transition after later journal progress under non-UTC metadata"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn upgrade_setup_preserves_a_preexisting_physical_receipt_as_exact_history() -> Result<()> {
 	let mut f = Fixture::with_upgrade(false).await?;
 	let archive = private::Archive::new(
@@ -234,8 +238,17 @@ async fn upgrade_setup_preserves_a_preexisting_physical_receipt_as_exact_history
 		.write(true)
 		.open(archive.path.join("store.lock"))?;
 	held.try_lock()?;
-	let snapshot =
-		verify_backup_archive(&mut f.db, &archive.path, &held, 100, 100, 2097152, 60, None).await?;
+	let snapshot = verify_backup_archive(
+		&mut f.db,
+		&archive.path,
+		&held,
+		100,
+		100,
+		2_097_152,
+		60,
+		None,
+	)
+	.await?;
 	ensure!(
 		snapshot.authority == upgraded.authority
 			&& snapshot.authority_transition_count == Some(2)
@@ -318,7 +331,7 @@ async fn corrected_parser_rebuilds_inactive_state_and_rotates_only_reviewed_auth
 		.open(f.root.join("store.lock"))?;
 	held.try_lock()?;
 	let snapshot =
-		verify_backup_archive(&mut f.db, &f.root, &held, 100, 100, 2097152, 60, None).await?;
+		verify_backup_archive(&mut f.db, &f.root, &held, 100, 100, 2_097_152, 60, None).await?;
 	ensure!(snapshot.version == 4 && snapshot.authority_transition_count == Some(1));
 	drop(held);
 	f.cluster.assert_storage_bound()?;
@@ -403,15 +416,15 @@ async fn parser_upgrade_recovers_each_real_process_exit_with_the_same_reviewed_t
 			"worker failed before {stage:?}: {}",
 			String::from_utf8_lossy(&output.stderr)
 		);
-		if stage != ParserUpgradeStage::IntentCleared {
+		if stage == ParserUpgradeStage::IntentCleared {
+			ensure!(!f.root.join(".commander-upgrade-intent").exists());
+		} else {
 			ensure!(f.root.join(".commander-upgrade-intent").exists());
 			ensure!(
 				OnlineArchive::open(&mut f.db, &f.root, &plan.next)
 					.await
 					.is_err()
 			);
-		} else {
-			ensure!(!f.root.join(".commander-upgrade-intent").exists());
 		}
 		ensure!(f.raw_hashes()? == raw);
 	}
@@ -435,6 +448,10 @@ async fn parser_upgrade_recovers_each_real_process_exit_with_the_same_reviewed_t
 }
 #[tokio::test]
 #[ignore = "explicit stale/pending/malformed parser intents and operator/session/rawBEGIN safety"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn parser_upgrade_refuses_stale_or_untrusted_work_before_publication() -> Result<()> {
 	let mut f = Fixture::new().await?;
 	let stale = f.plan().await?;
@@ -632,6 +649,10 @@ async fn parser_upgrade_refuses_stale_or_untrusted_work_before_publication() -> 
 }
 #[tokio::test]
 #[ignore = "explicit repeated corrected rebuilds, historical payload pruning and real backup/physical rebind beyond four identities"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_restore()
 -> Result<()> {
 	use edda_domain::{CoarseInterest, PositionLy};
@@ -702,7 +723,7 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 				&mut f.db,
 				&f.root,
 				&limits(),
-				&[ids[round as usize - 1]],
+				&[ids[usize::try_from(round).unwrap() - 1]],
 			)
 			.await?;
 			edda_runtime::commander_reclaim_generation_checkpoints(

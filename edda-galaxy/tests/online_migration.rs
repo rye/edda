@@ -36,6 +36,10 @@ async fn restore_version_38_intent(db: &mut PgConnection) -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL online DDL lifecycle proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn online_keys_migration() -> Result<()> {
 	let pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -152,6 +156,10 @@ async fn online_keys_migration() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL online DDL lifecycle proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn online_address_migration() -> Result<()> {
 	let pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;

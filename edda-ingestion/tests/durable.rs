@@ -26,7 +26,7 @@ fn request(ids: &[u64], tier: DetailTier) -> Request {
 		retry_seconds: 3600,
 		max_attempts: 2,
 		max_bytes: 64 * 1024 * 1024,
-		max_bodies: 100000,
+		max_bodies: 100_000,
 	}
 }
 #[tokio::test]
@@ -276,6 +276,10 @@ async fn merge_checkpoint_and_lease_expiry_are_atomic() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL frozen admission and source replacement proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn scoped_tiers_unknown_freshness_and_replaced_sources() -> Result<()> {
 	let database = TestDatabase::create().await?;
 	let mut db = database.connect().await?;

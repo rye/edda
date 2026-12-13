@@ -153,7 +153,8 @@ async fn header_deadline_releases_slot_and_header_policy_preserves_hyper_default
 	);
 	let mut many = "GET / HTTP/1.1\r\nHost: localhost\r\n".to_string();
 	for n in 0..90 {
-		many.push_str(&format!("x-{n}: x\r\n"));
+		use std::fmt::Write as _;
+		write!(many, "x-{n}: x\r\n")?;
 	}
 	many.push_str("\r\n");
 	ensure!(

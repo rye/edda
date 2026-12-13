@@ -6,6 +6,10 @@ use sqlx::{Arguments, Column as _, Postgres, Row, Transaction, Type, ValueRef};
 type Result<T> = std::result::Result<T, &'static str>;
 pub(super) const MAX_COLUMNS: usize = 32;
 #[derive(Clone, Copy)]
+#[expect(
+	clippy::struct_field_names,
+	reason = "each independent projection bound explicitly names its unit"
+)]
 pub(super) struct Limits {
 	pub field_bytes: u64,
 	pub framed_bytes: u64,
@@ -17,12 +21,12 @@ impl Limits {
 		self.field_bytes > 0
 			&& self.field_bytes <= 65536
 			&& self.framed_bytes >= self.field_bytes
-			&& self.framed_bytes <= 1048576
+			&& self.framed_bytes <= 1_048_576
 			&& self.key_bytes > 0
 			&& self.key_bytes <= 65536
 			&& self.key_bytes as u64 <= self.framed_bytes
 			&& self.data_row_bytes >= 1024
-			&& self.data_row_bytes <= 2097152
+			&& self.data_row_bytes <= 2_097_152
 	}
 }
 pub(super) struct Projection {
@@ -66,80 +70,16 @@ impl Projection {
 		if table.columns.len() > MAX_COLUMNS {
 			return Err("projection layout refused");
 		}
-		let mut types = vec![
-			bool::type_info(),
-			i64::type_info(),
-			i64::type_info(),
-			i64::type_info(),
-		];
-		let mut offsets = [0; MAX_COLUMNS];
-		let mut projections = Vec::new();
-		let mut lengths = Vec::new();
-		let mut frames = Vec::new();
-		let mut fields = Vec::new();
+		let ColumnProjection {
+			types,
+			offsets,
+			projections,
+			lengths,
+			frames,
+			fields,
+		} = project_columns(table);
 		let mut order = Vec::new();
 		let mut cursor = Vec::new();
-		for (i, c) in table.columns.iter().enumerate() {
-			offsets[i] = types.len();
-			let col = format!("s.{}", c.name);
-			let start = types.len() - 4;
-			let expressions = match c.kind {
-				Kind::Text | Kind::World | Kind::GameId | Kind::Instant | Kind::JsonbText => {
-					vec![format!("{col}::pg_catalog.text")]
-				}
-				Kind::TimestampMicros => vec![format!(
-					"pg_catalog.timestamptz_send({col}::pg_catalog.timestamptz)"
-				)],
-				Kind::Cube3Bounds => {
-					let mut v = vec![format!(
-						"public.cube_dim({col}::public.cube)::pg_catalog.int4"
-					)];
-					for fun in ["cube_ll_coord", "cube_ur_coord"] {
-						for axis in 1..=3 {
-							v.push(format!(
-								"public.{fun}({col}::public.cube,{axis})::pg_catalog.float8"
-							));
-						}
-					}
-					v
-				}
-				_ => vec![format!("{col}::{}", c.kind.sql_type())],
-			};
-			for (j, e) in expressions.iter().enumerate() {
-				projections.push(format!("{e} AS v{}", start + j));
-				types.push(if c.kind == Kind::Cube3Bounds {
-					if j == 0 {
-						i32::type_info()
-					} else {
-						f64::type_info()
-					}
-				} else {
-					scalar(c.kind)
-				});
-			}
-			let v = format!("p.v{start}");
-			let present = if variable(c.kind) {
-				format!("pg_catalog.octet_length({v})::pg_catalog.int8")
-			} else {
-				match c.kind {
-					Kind::Bool => 1,
-					Kind::I16 => 2,
-					Kind::I32 => 4,
-					Kind::Cube3Bounds => 49,
-					_ => 8,
-				}
-				.to_string()
-			};
-			let len = format!("CASE WHEN {v} IS NULL THEN 0::pg_catalog.int8 ELSE {present} END");
-			lengths.push(if c.kind == Kind::Cube3Bounds {
-				format!("CASE WHEN {v} IS NULL THEN 0::pg_catalog.int8 ELSE 52 END")
-			} else {
-				len.clone()
-			});
-			// The frozen frame always writes tag + u64 length, including NULL.
-			frames.push(format!("9::pg_catalog.int8+({len})"));
-			fields.push(format!("({len})<=$1"));
-		}
 		let mut keys = Vec::new();
 		for (i, name) in table.key.iter().enumerate() {
 			let ci = table
@@ -164,7 +104,7 @@ impl Projection {
 			keys.push(format!("CASE WHEN {v} IS NULL THEN $3+1 ELSE {len} END"));
 			let (expr, cast) = match kind {
 				Kind::Text | Kind::World | Kind::GameId | Kind::Instant => (
-					format!("{}::pg_catalog.text COLLATE \"C\"", name),
+					format!("{name}::pg_catalog.text COLLATE \"C\""),
 					"pg_catalog.text",
 				),
 				_ => (name.to_string(), kind.sql_type()),
@@ -237,7 +177,7 @@ impl Projection {
 			limits.key_bytes as u64,
 			limits.data_row_bytes,
 		] {
-			args.add(n as i64)
+			args.add(i64::try_from(n).map_err(|_| "projection argument refused")?)
 				.map_err(|_| "projection argument refused")?;
 		}
 		args.add(after.is_none())
@@ -273,10 +213,11 @@ impl Projection {
 					if v.len() > limits.key_bytes {
 						return Err("projection cursor limit");
 					}
+					let escaped_len = v
+						.iter()
+						.fold(v.len() + 2, |n, &byte| n + usize::from(byte == 0));
 					key_bytes = key_bytes
-						.checked_add(v.len())
-						.and_then(|n| n.checked_add(v.iter().filter(|b| **b == 0).count()))
-						.and_then(|n| n.checked_add(2))
+						.checked_add(escaped_len)
 						.ok_or("projection cursor limit")?;
 					if key_bytes > limits.key_bytes {
 						return Err("projection cursor limit");
@@ -300,7 +241,7 @@ impl Projection {
 					add!(Some(v));
 				}
 				(Kind::Text | Kind::World | Kind::GameId | Kind::Instant, None) => {
-					add!(None::<&str>)
+					add!(None::<&str>);
 				}
 				(Kind::Bytes, None) => add!(None::<&[u8]>),
 				(Kind::Bool, None) => add!(None::<bool>),
@@ -318,7 +259,7 @@ impl Projection {
 			.await
 			.map_err(|_| "projection SQL refused")
 	}
-	/// Validated binary DataRow size, including a refused row's NULL projections.
+	/// Validated binary `DataRow` size, including a refused row's NULL projections.
 	pub(super) fn data_row_bytes(&self, row: &PgRow) -> Result<u64> {
 		if row.len() != self.types.len() {
 			return Err("projection result layout refused");
@@ -376,12 +317,11 @@ impl Projection {
 		let reported_wire = row
 			.try_get::<i64, _>(3)
 			.map_err(|_| "projection lengths refused")?;
-		if framed < 0
-			|| framed as u64 > limits.framed_bytes
-			|| key < 0
-			|| key as u64 > limits.key_bytes as u64
-			|| reported_wire < 0
-			|| reported_wire as u64 != wire
+		let framed = u64::try_from(framed).map_err(|_| "projection length mismatch")?;
+		let key = u64::try_from(key).map_err(|_| "projection length mismatch")?;
+		if framed > limits.framed_bytes
+			|| key > limits.key_bytes as u64
+			|| u64::try_from(reported_wire) != Ok(wire)
 		{
 			return Err("projection length mismatch");
 		}
@@ -389,80 +329,7 @@ impl Projection {
 		let mut expected = 5u64;
 		for (i, c) in self.table.columns.iter().enumerate() {
 			let at = self.offsets[i];
-			let raw = row
-				.try_get_raw(at)
-				.map_err(|_| "projection value refused")?;
-			let value = if raw.is_null() {
-				if c.kind == Kind::Cube3Bounds {
-					for j in 1..7 {
-						if !row
-							.try_get_raw(at + j)
-							.map_err(|_| "projection cube refused")?
-							.is_null()
-						{
-							return Err("projection cube NULL mismatch");
-						}
-					}
-				}
-				Cell::Null
-			} else {
-				match c.kind {
-					Kind::Bool => {
-						Cell::Bool(row.try_get(at).map_err(|_| "projection scalar refused")?)
-					}
-					Kind::I16 => {
-						Cell::I16(row.try_get(at).map_err(|_| "projection scalar refused")?)
-					}
-					Kind::I32 => {
-						Cell::I32(row.try_get(at).map_err(|_| "projection scalar refused")?)
-					}
-					Kind::I64 => {
-						Cell::I64(row.try_get(at).map_err(|_| "projection scalar refused")?)
-					}
-					Kind::F64 => {
-						Cell::F64(row.try_get(at).map_err(|_| "projection scalar refused")?)
-					}
-					Kind::Text | Kind::World | Kind::GameId | Kind::Instant => {
-						Cell::Text(row.try_get(at).map_err(|_| "projection text refused")?)
-					}
-					Kind::Bytes => {
-						Cell::Bytes(row.try_get(at).map_err(|_| "projection bytes refused")?)
-					}
-					Kind::JsonbText => Cell::JsonbText(
-						row.try_get(at)
-							.map_err(|_| "projection JSON text refused")?,
-					),
-					Kind::TimestampMicros => {
-						let b: &[u8] = row
-							.try_get(at)
-							.map_err(|_| "projection timestamp refused")?;
-						Cell::TimestampMicros(i64::from_be_bytes(
-							b.try_into()
-								.map_err(|_| "projection timestamp length refused")?,
-						))
-					}
-					Kind::Cube3Bounds => {
-						if row
-							.try_get::<i32, _>(at)
-							.map_err(|_| "projection cube dimension refused")?
-							!= 3
-						{
-							return Err("projection cube dimension refused");
-						}
-						let mut lower = [0.; 3];
-						let mut upper = [0.; 3];
-						for j in 0..3 {
-							lower[j] = row
-								.try_get(at + 1 + j)
-								.map_err(|_| "projection cube refused")?;
-							upper[j] = row
-								.try_get(at + 4 + j)
-								.map_err(|_| "projection cube refused")?;
-						}
-						Cell::Cube3Bounds { lower, upper }
-					}
-				}
-			};
+			let value = decode_cell(row, at, c.kind)?;
 			let n = payload_len(*c, value).ok_or("projection representation refused")?;
 			if n > limits.field_bytes {
 				return Err("projection field limit");
@@ -473,11 +340,169 @@ impl Projection {
 				.ok_or("projection frame overflow")?;
 			cells[i] = value;
 		}
-		if expected != framed as u64 {
+		if expected != framed {
 			return Err("projection frame mismatch");
 		}
 		Ok(cells)
 	}
+}
+
+struct ColumnProjection {
+	types: Vec<PgTypeInfo>,
+	offsets: [usize; MAX_COLUMNS],
+	projections: Vec<String>,
+	lengths: Vec<String>,
+	frames: Vec<String>,
+	fields: Vec<String>,
+}
+
+fn project_columns(table: &Table) -> ColumnProjection {
+	let mut types = vec![
+		bool::type_info(),
+		i64::type_info(),
+		i64::type_info(),
+		i64::type_info(),
+	];
+	let mut offsets = [0; MAX_COLUMNS];
+	let mut projections = Vec::new();
+	let mut lengths = Vec::new();
+	let mut frames = Vec::new();
+	let mut fields = Vec::new();
+	for (i, c) in table.columns.iter().enumerate() {
+		offsets[i] = types.len();
+		let col = format!("s.{}", c.name);
+		let start = types.len() - 4;
+		let expressions = match c.kind {
+			Kind::Text | Kind::World | Kind::GameId | Kind::Instant | Kind::JsonbText => {
+				vec![format!("{col}::pg_catalog.text")]
+			}
+			Kind::TimestampMicros => vec![format!(
+				"pg_catalog.timestamptz_send({col}::pg_catalog.timestamptz)"
+			)],
+			Kind::Cube3Bounds => {
+				let mut v = vec![format!(
+					"public.cube_dim({col}::public.cube)::pg_catalog.int4"
+				)];
+				for fun in ["cube_ll_coord", "cube_ur_coord"] {
+					for axis in 1..=3 {
+						v.push(format!(
+							"public.{fun}({col}::public.cube,{axis})::pg_catalog.float8"
+						));
+					}
+				}
+				v
+			}
+			_ => vec![format!("{col}::{}", c.kind.sql_type())],
+		};
+		for (j, e) in expressions.iter().enumerate() {
+			projections.push(format!("{e} AS v{}", start + j));
+			types.push(if c.kind == Kind::Cube3Bounds {
+				if j == 0 {
+					i32::type_info()
+				} else {
+					f64::type_info()
+				}
+			} else {
+				scalar(c.kind)
+			});
+		}
+		let v = format!("p.v{start}");
+		let present = if variable(c.kind) {
+			format!("pg_catalog.octet_length({v})::pg_catalog.int8")
+		} else {
+			match c.kind {
+				Kind::Bool => 1,
+				Kind::I16 => 2,
+				Kind::I32 => 4,
+				Kind::Cube3Bounds => 49,
+				_ => 8,
+			}
+			.to_string()
+		};
+		let len = format!("CASE WHEN {v} IS NULL THEN 0::pg_catalog.int8 ELSE {present} END");
+		lengths.push(if c.kind == Kind::Cube3Bounds {
+			format!("CASE WHEN {v} IS NULL THEN 0::pg_catalog.int8 ELSE 52 END")
+		} else {
+			len.clone()
+		});
+		// The frozen frame always writes tag + u64 length, including NULL.
+		frames.push(format!("9::pg_catalog.int8+({len})"));
+		fields.push(format!("({len})<=$1"));
+	}
+
+	ColumnProjection {
+		types,
+		offsets,
+		projections,
+		lengths,
+		frames,
+		fields,
+	}
+}
+
+fn decode_cell(row: &PgRow, at: usize, kind: Kind) -> Result<Cell<'_>> {
+	let raw = row
+		.try_get_raw(at)
+		.map_err(|_| "projection value refused")?;
+	Ok(if raw.is_null() {
+		if kind == Kind::Cube3Bounds {
+			for j in 1..7 {
+				if !row
+					.try_get_raw(at + j)
+					.map_err(|_| "projection cube refused")?
+					.is_null()
+				{
+					return Err("projection cube NULL mismatch");
+				}
+			}
+		}
+		Cell::Null
+	} else {
+		match kind {
+			Kind::Bool => Cell::Bool(row.try_get(at).map_err(|_| "projection scalar refused")?),
+			Kind::I16 => Cell::I16(row.try_get(at).map_err(|_| "projection scalar refused")?),
+			Kind::I32 => Cell::I32(row.try_get(at).map_err(|_| "projection scalar refused")?),
+			Kind::I64 => Cell::I64(row.try_get(at).map_err(|_| "projection scalar refused")?),
+			Kind::F64 => Cell::F64(row.try_get(at).map_err(|_| "projection scalar refused")?),
+			Kind::Text | Kind::World | Kind::GameId | Kind::Instant => {
+				Cell::Text(row.try_get(at).map_err(|_| "projection text refused")?)
+			}
+			Kind::Bytes => Cell::Bytes(row.try_get(at).map_err(|_| "projection bytes refused")?),
+			Kind::JsonbText => Cell::JsonbText(
+				row.try_get(at)
+					.map_err(|_| "projection JSON text refused")?,
+			),
+			Kind::TimestampMicros => {
+				let b: &[u8] = row
+					.try_get(at)
+					.map_err(|_| "projection timestamp refused")?;
+				Cell::TimestampMicros(i64::from_be_bytes(
+					b.try_into()
+						.map_err(|_| "projection timestamp length refused")?,
+				))
+			}
+			Kind::Cube3Bounds => {
+				if row
+					.try_get::<i32, _>(at)
+					.map_err(|_| "projection cube dimension refused")?
+					!= 3
+				{
+					return Err("projection cube dimension refused");
+				}
+				let mut lower = [0.; 3];
+				let mut upper = [0.; 3];
+				for j in 0..3 {
+					lower[j] = row
+						.try_get(at + 1 + j)
+						.map_err(|_| "projection cube refused")?;
+					upper[j] = row
+						.try_get(at + 4 + j)
+						.map_err(|_| "projection cube refused")?;
+				}
+				Cell::Cube3Bounds { lower, upper }
+			}
+		}
+	})
 }
 
 #[cfg(test)]

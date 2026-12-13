@@ -25,7 +25,7 @@ fn body_with(
 	b["arrival_distance_ls"] = arrival;
 	b
 }
-fn system(address: u64, x: f64, y: f64, bodies: Value) -> Value {
+fn system(address: u64, x: f64, y: f64, bodies: &Value) -> Value {
 	json!({"system_address":address.to_string(),"name":format!("Public {address}"),"position_ly":{"x":x,"y":y,"z":0},"bodies":bodies,"observed_at":null,"provider":"edsm"})
 }
 fn query() -> MaterialQuery {
@@ -57,6 +57,10 @@ fn identities(value: &Value) -> Vec<String> {
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL bounded query filters, exact sphere and generation-fenced pagination proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One SQL proof shares the loaded catalog across filters, pagination and coverage assertions"
+)]
 async fn filters_unknowns_exact_radius_and_keyset_pages_share_a_catalog_snapshot() -> Result<()> {
 	let database = TestDatabase::create().await?;
 	let mut db = database.connect().await?;
@@ -67,7 +71,7 @@ async fn filters_unknowns_exact_radius_and_keyset_pages_share_a_catalog_snapshot
 				42,
 				0.0,
 				0.0,
-				json!([
+				&json!([
 					body_with(1, Some(1.0), json!(true), json!(100), json!(1)),
 					body_with(2, Some(1.0), json!(true), json!(100), json!(2)),
 					body_with(3, Some(2.0), json!(true), json!(200), json!(1)),
@@ -81,32 +85,32 @@ async fn filters_unknowns_exact_radius_and_keyset_pages_share_a_catalog_snapshot
 				43,
 				0.0,
 				0.0,
-				json!([body_with(1, Some(1.0), json!(true), json!(100), json!(1))]),
+				&json!([body_with(1, Some(1.0), json!(true), json!(100), json!(1))]),
 			),
 			system(
 				44,
 				-3.0,
 				4.0,
-				json!([body_with(1, Some(10.0), json!(true), json!(100), json!(1))]),
+				&json!([body_with(1, Some(10.0), json!(true), json!(100), json!(1))]),
 			),
 			system(
 				u64::MAX,
 				0.0,
 				0.0,
-				json!([body_with(1, Some(1.0), json!(true), json!(100), json!(1))]),
+				&json!([body_with(1, Some(1.0), json!(true), json!(100), json!(1))]),
 			),
 			// Inside the bounding cube but outside the exact sphere.
 			system(
 				45,
 				4.0,
 				4.0,
-				json!([body_with(1, Some(99.0), json!(true), json!(100), json!(1))]),
+				&json!([body_with(1, Some(99.0), json!(true), json!(100), json!(1))]),
 			),
 			system(
 				46,
 				6.0,
 				0.0,
-				json!([body_with(1, Some(99.0), json!(true), json!(100), json!(1))]),
+				&json!([body_with(1, Some(99.0), json!(true), json!(100), json!(1))]),
 			),
 		],
 		"material-query-filter-source",
@@ -244,7 +248,7 @@ async fn filters_unknowns_exact_radius_and_keyset_pages_share_a_catalog_snapshot
 	// A public catalog change invalidates the continuation even when outside
 	// this sphere; no cross-import snapshot stability is implied.
 	let changed = Extract::from_system(
-		system(47, 100.0, 0.0, json!([])),
+		system(47, 100.0, 0.0, &json!([])),
 		"material-query-later-source",
 	)?;
 	edda_catalog::load_extract(&mut db, &changed.0).await?;

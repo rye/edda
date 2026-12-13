@@ -31,22 +31,34 @@ pub struct ManifestDocument {
 	sha256: String,
 }
 impl ManifestDocument {
+	#[must_use]
 	pub fn bytes(&self) -> &[u8] {
 		&self.bytes
 	}
+	#[must_use]
 	pub fn value(&self) -> &Value {
 		&self.value
 	}
+	#[must_use]
 	pub fn sha256(&self) -> &str {
 		&self.sha256
 	}
+	#[must_use]
 	pub fn into_value(self) -> Value {
 		self.value
 	}
 }
+/// # Errors
+///
+/// Returns an error if the manifest is unreadable, too large, or invalid JSON, or the check
+/// callback fails.
 pub fn read_manifest(directory: &Path) -> Result<ManifestDocument> {
 	read_manifest_with_check(directory, &|| Ok(()))
 }
+/// # Errors
+///
+/// Returns an error if the manifest is unreadable, too large, or invalid JSON, or the check
+/// callback fails.
 pub fn read_manifest_with_check(
 	directory: &Path,
 	check: &impl Fn() -> Result<()>,
@@ -84,6 +96,10 @@ impl<R: Read, F: Fn() -> Result<()>> Read for Checked<R, F> {
 		Ok(count)
 	}
 }
+#[expect(
+	clippy::unnecessary_wraps,
+	reason = "The no-op check shares the fallible callback type used by JsonlReader"
+)]
 fn ready() -> Result<()> {
 	Ok(())
 }
@@ -101,6 +117,9 @@ pub struct StreamDigest {
 	pub sha256: String,
 }
 impl<R: Read> JsonlReader<R, fn() -> Result<()>> {
+	/// # Errors
+	///
+	/// Returns an error if the record byte limit is invalid.
 	pub fn new(input: R, record_limit: usize, total_limit: Option<u64>) -> Result<Self> {
 		Self::with_check(
 			input,
@@ -111,6 +130,9 @@ impl<R: Read> JsonlReader<R, fn() -> Result<()>> {
 	}
 }
 impl<R: Read, F: Fn() -> Result<()>> JsonlReader<R, F> {
+	/// # Errors
+	///
+	/// Returns an error if the record byte limit is invalid.
 	pub fn with_check(
 		input: R,
 		record_limit: usize,
@@ -134,6 +156,10 @@ impl<R: Read, F: Fn() -> Result<()>> JsonlReader<R, F> {
 			failed: false,
 		})
 	}
+	/// # Errors
+	///
+	/// Returns an error if a record cannot be read, exceeds a byte budget, or is refused by the
+	/// check callback.
 	pub fn read_record(&mut self) -> Result<Option<Vec<u8>>> {
 		ensure!(!self.failed, "prepared stream previously failed");
 		self.eof = false;
@@ -169,6 +195,10 @@ impl<R: Read, F: Fn() -> Result<()>> JsonlReader<R, F> {
 	pub fn bytes(&self) -> u64 {
 		self.bytes
 	}
+	/// # Errors
+	///
+	/// Returns an error if the stream has not been fully read or its final byte count differs
+	/// from the declared count.
 	pub fn finish(self) -> Result<StreamDigest> {
 		ensure!(self.eof && !self.failed, "prepared stream EOF not verified");
 		Ok(StreamDigest {
@@ -179,11 +209,20 @@ impl<R: Read, F: Fn() -> Result<()>> JsonlReader<R, F> {
 }
 /// Exact existing producer encoding; each producer retains its own admission
 /// and output limits before committing the returned bounded record.
+///
+/// # Errors
+///
+/// Returns an error if the value cannot be serialized or exceeds the applicable encoding
+/// bounds.
 pub fn encode_record(value: &impl Serialize) -> Result<Vec<u8>> {
 	let mut bytes = serde_json::to_vec(value)?;
 	bytes.push(b'\n');
 	Ok(bytes)
 }
+/// # Errors
+///
+/// Returns an error if the value cannot be serialized or exceeds the applicable encoding
+/// bounds.
 pub fn encode_manifest(value: &Value) -> Result<Vec<u8>> {
 	let mut bytes = serde_json::to_vec_pretty(value)?;
 	bytes.push(b'\n');

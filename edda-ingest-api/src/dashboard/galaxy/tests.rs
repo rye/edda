@@ -31,6 +31,10 @@ fn test_app(fixture: &Fixture) -> App {
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one route fixture compares reader, denied, and trusted dashboard access"
+)]
 async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Result<()> {
 	let fixture = Fixture::new();
 	let app = test_app(&fixture);
@@ -40,7 +44,7 @@ async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Re
 		app.clone(),
 		None,
 		None,
-		Options {
+		&Options {
 			trusted_devices: true,
 			..Default::default()
 		},
@@ -106,7 +110,7 @@ async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Re
 	std::fs::create_dir(fixture.0.join("imports"))?;
 	fixture.write(
 		"imports/test.json",
-		json!({"ordinal":u64::MAX,"complete":true}),
+		&json!({"ordinal":u64::MAX,"complete":true}),
 	);
 	let configured = crate::dashboard::router(app, Some(fixture.0.clone()), None);
 	let response = configured
@@ -165,7 +169,7 @@ async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()
 		.await?;
 	let fixture = Fixture::new();
 	std::fs::create_dir(fixture.0.join("imports"))?;
-	fixture.write("imports/file.json", json!({"ordinal":9,"complete":false}));
+	fixture.write("imports/file.json", &json!({"ordinal":9,"complete":false}));
 	let app = test_app(&fixture);
 	let new_router = || router(app.clone(), Some(fixture.0.clone()), Some(pool.clone()));
 
@@ -238,9 +242,9 @@ async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()
 	assert_eq!(dump["latest"]["ordinal"], 7000);
 	assert_eq!(dump["latest"]["selected"], 2100);
 	assert_eq!(dump["latest"]["source_position"], 70000);
-	assert_eq!(dump["latest"]["database_bytes"], 700000);
+	assert_eq!(dump["latest"]["database_bytes"], 700_000);
 	assert_eq!(dump["latest"]["database_volume_free_bytes"], 8000);
-	assert!((dump["latest"]["items_per_second"].as_f64().unwrap() - 1.0 / 6.0).abs() < 0.000001);
+	assert!((dump["latest"]["items_per_second"].as_f64().unwrap() - 1.0 / 6.0).abs() < 0.000_001);
 	assert_eq!(dump["latest"]["eta_seconds"].as_f64(), Some(18000.0));
 	let other = imports.iter().find(|row| row["root"] == "other").unwrap();
 	assert_eq!(other["latest"]["complete"], true);
@@ -286,7 +290,7 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 	);
 
 	sqlx::raw_sql(
-		r#"
+		r"
 		WITH finish AS (SELECT date_trunc('minute', now()) AS at),
 		windows AS (
 			SELECT at - n * interval '1 minute' AS window_end, 'worker-a' AS process,
@@ -309,7 +313,7 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 			count, rows, total, maximum, maximum, maximum, errors,
 			ARRAY(SELECT CASE WHEN n = bucket THEN count::bigint ELSE 0 END FROM generate_series(1, 32) n)
 		FROM windows
-		"#,
+		",
 	)
 	.execute(&mut db)
 	.await?;

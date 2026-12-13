@@ -37,6 +37,10 @@ async fn serve(router: Router) -> Result<(String, Server)> {
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL authenticated read-only demand progress proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn status_is_principal_bound_readonly_and_available_while_admission_is_degraded() -> Result<()>
 {
 	let database = TestDatabase::create().await?;

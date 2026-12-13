@@ -23,7 +23,7 @@ struct Enrollment {
 }
 pub(crate) struct OfflineArchive {
 	pub(crate) root: PathBuf,
-	pub(crate) _lock: File,
+	pub(crate) lock: File,
 }
 impl OfflineArchive {
 	pub(crate) fn open(path: &Path, p: &CommanderProfile) -> Result<Self> {
@@ -37,7 +37,7 @@ impl OfflineArchive {
 		{
 			use std::os::unix::fs::PermissionsExt;
 			ensure!(
-				fs::metadata(&root)?.permissions().mode() & 0o077 == 0,
+				fs::metadata(&root)?.permissions().mode().trailing_zeros() >= 6,
 				"offline raw archive requires private directory permissions"
 			);
 		}
@@ -85,7 +85,7 @@ impl OfflineArchive {
 				&& enrollment.stream_id == p.stream_id,
 			"archive enrollment differs from immutable commander profile"
 		);
-		Ok(Self { root, _lock: lock })
+		Ok(Self { root, lock })
 	}
 	pub(crate) fn artifact(
 		&self,
@@ -121,7 +121,7 @@ impl OfflineArchive {
 			use std::os::unix::fs::{MetadataExt, PermissionsExt};
 			ensure!(
 				metadata.dev() == fs::symlink_metadata(&self.root)?.dev()
-					&& metadata.permissions().mode() & 0o077 == 0,
+					&& metadata.permissions().mode().trailing_zeros() >= 6,
 				"raw artifact parent must stay private on its bound filesystem"
 			);
 		}
@@ -197,7 +197,7 @@ pub(crate) fn read_file(path: &Path, max: u64) -> Result<Vec<u8>> {
 		use std::os::unix::fs::MetadataExt;
 		use std::os::unix::fs::PermissionsExt;
 		ensure!(
-			metadata.nlink() == 1 && metadata.permissions().mode() & 0o077 == 0,
+			metadata.nlink() == 1 && metadata.permissions().mode().trailing_zeros() >= 6,
 			"raw replay input must be private and not hard-linked"
 		);
 	}
@@ -225,8 +225,32 @@ pub(crate) fn read_file(path: &Path, max: u64) -> Result<Vec<u8>> {
 	);
 	Ok(bytes)
 }
+async fn replay_parser_version(db: &mut PgConnection, generation: uuid::Uuid) -> Result<u32> {
+	let metadata = sqlx::query(
+        "SELECT parser_version,reducer_version,state FROM edda_commander.generation WHERE id=$1::pg_catalog.text::pg_catalog.uuid",
+    )
+    .bind(generation.to_string())
+    .fetch_one(&mut *db)
+    .await?;
+	ensure!(
+		metadata.get::<String, _>("state") == "building",
+		"offline rebuild requires an inactive generation"
+	);
+	let parser_version = u32::try_from(metadata.get::<i32, _>("parser_version"))?;
+	ensure!(
+		u32::try_from(metadata.get::<i32, _>("reducer_version"))? == crate::REDUCER_VERSION,
+		"trusted parser callback cannot supply unknown reducer semantics"
+	);
+	Ok(parser_version)
+}
+
 /// Restart resumes idempotently from the archive's beginning. Memory is one
 /// artifact and one locator page; no history-sized map/Vec is constructed.
+///
+/// # Errors
+///
+/// Returns an error if archive inventory, file integrity, or resource bounds fail validation,
+/// or indexing fails.
 pub async fn bootstrap_archive(
 	db: &mut PgConnection,
 	path: &Path,
@@ -267,7 +291,7 @@ pub(crate) async fn bootstrap_locked(
 				.into_string()
 				.map_err(|_| anyhow::anyhow!("non-UTF8 raw artifact name"))?;
 			// Uncommitted atomic-write scratch is never replay input; do not delete it.
-			if name.starts_with('.') && name.ends_with(".tmp") {
+			if name.starts_with('.') && name.strip_suffix(".tmp").is_some() {
 				ensure!(
 					allow_legacy_scratch,
 					"unpublished legacy raw scratch must be reviewed before API authority preparation"
@@ -294,7 +318,7 @@ pub(crate) async fn bootstrap_locked(
 			let metadata = records
 				.iter()
 				.enumerate()
-				.map(|(i, r)| record_metadata(r, i as u32))
+				.map(|(i, r)| record_metadata(r, u32::try_from(i)?))
 				.collect::<Result<Vec<_>>>()?;
 			let receipt = index_artifact(db, &artifact, &metadata).await?;
 			indexed += receipt["indexed"]
@@ -339,6 +363,11 @@ struct Locator {
 }
 /// Build/restart an inactive generation. The supplied trusted parser callback
 /// enables corrected-parser tests without mutating the active state or raw facts.
+///
+/// # Errors
+///
+/// Returns an error if the requested generation or archive evidence is invalid, the replay
+/// exceeds a configured bound, or database or callback work fails.
 pub async fn replay_generation(
 	db: &mut PgConnection,
 	path: &Path,
@@ -355,6 +384,14 @@ pub async fn replay_generation(
 	})
 	.await
 }
+/// # Errors
+///
+/// Returns an error if the requested generation or archive evidence is invalid, the replay
+/// exceeds a configured bound, or database or callback work fails.
+///
+/// # Panics
+///
+/// Panics if the database returns a row that does not match the expected replay schema.
 pub async fn replay_generation_with<F>(
 	db: &mut PgConnection,
 	path: &Path,
@@ -372,28 +409,14 @@ where
 	let started = Instant::now();
 	let profile = read_profile(db).await?;
 	let archive = OfflineArchive::open(path, &profile)?;
-	let metadata = sqlx::query(
-        "SELECT parser_version,reducer_version,state FROM edda_commander.generation WHERE id=$1::pg_catalog.text::pg_catalog.uuid",
-    )
-    .bind(generation.to_string())
-    .fetch_one(&mut *db)
-    .await?;
-	ensure!(
-		metadata.get::<String, _>("state") == "building",
-		"offline rebuild requires an inactive generation"
-	);
-	let parser_version = u32::try_from(metadata.get::<i32, _>("parser_version"))?;
-	ensure!(
-		u32::try_from(metadata.get::<i32, _>("reducer_version"))? == crate::REDUCER_VERSION,
-		"trusted parser callback cannot supply unknown reducer semantics"
-	);
-	let mut projection = read_generation(db, generation)
-		.await?
-		.map(|c| c.projection)
-		.unwrap_or_else(|| Projection {
+	let parser_version = replay_parser_version(db, generation).await?;
+	let mut projection = read_generation(db, generation).await?.map_or_else(
+		|| Projection {
 			parser_version,
 			..Default::default()
-		});
+		},
+		|c| c.projection,
+	);
 	let mut cache: Option<(ArtifactDescriptor, Vec<StoredRecord>)> = None;
 	let mut replayed = 0u64;
 	loop {

@@ -147,6 +147,10 @@ async fn import_transaction_composition_and_bulk_index() -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(180), proof()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -169,7 +173,10 @@ async fn proof() -> Result<()> {
 		ingest_index_tx(&mut outer, &indexed.0, &indexed.1).await?;
 		let report = ingest_details_tx(&mut outer, &input).await?;
 		assert!(report.details_retained);
-		assert!(!report.pending_commerce.is_empty());
+		assert_ne!(
+			report.pending_commerce,
+			[] as [edda_galaxy_contract::CommerceObservation; 0]
+		);
 		assert_eq!(marker(&mut observer).await?, 0);
 		assert!(
 			directory(&mut observer, input.directory.key)
@@ -529,7 +536,13 @@ async fn proof() -> Result<()> {
 	// Diagnostics measure just these synthetic rows, not source capacity.
 	for n in [100, 1000, 1024] {
 		let entries: Vec<_> = (0..n)
-			.map(|i| pair(10_000 + i as u64, i as f64 / 1024., "2026-11-01 00:00:00"))
+			.map(|i| {
+				pair(
+					10_000 + u64::try_from(i).expect("bounded fixture value"),
+					f64::from(i) / 1024.,
+					"2026-11-01 00:00:00",
+				)
+			})
 			.collect::<Result<_>>()?;
 		let mut tx = db.begin().await?;
 		let start = Instant::now();

@@ -3,6 +3,10 @@ use std::{fs, io, path::Path};
 
 /// Checks directory entries rather than following symlinks. This is only an
 /// early diagnostic; `publish_new` enforces exclusivity atomically.
+///
+/// # Errors
+///
+/// Returns an error if the filesystem cannot determine whether the entry exists.
 pub fn entry_absent(path: &Path) -> io::Result<bool> {
 	match fs::symlink_metadata(path) {
 		Ok(_) => Ok(false),
@@ -16,6 +20,11 @@ pub fn entry_absent(path: &Path) -> io::Result<bool> {
 /// owns durability sync of the parent directory and source/target validation.
 /// Unsupported platforms fail closed; callers must not substitute overwriting
 /// rename/copy. Windows support needs a separate native implementation/proof.
+///
+/// # Errors
+///
+/// Returns an error if the destination already exists or the filesystem cannot publish the
+/// file.
 pub fn publish_new(source: &Path, target: &Path) -> io::Result<()> {
 	#[cfg(any(target_os = "macos", target_os = "linux"))]
 	{

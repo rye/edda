@@ -38,16 +38,17 @@ pub struct Location {
 }
 
 impl Projection {
+	#[must_use]
 	pub fn current_system_address(&self) -> Option<&str> {
 		self.confirmed_location
 			.as_ref()
 			.and_then(|location| location.system_address.as_deref())
 	}
 
+	#[must_use]
 	pub fn opportunities(&self) -> Vec<Opportunity> {
 		self.current_system_address()
-			.map(|system| self.exploration.opportunities_for(system))
-			.unwrap_or_default()
+			.map_or_default(|system| self.exploration.opportunities_for(system))
 	}
 
 	pub(crate) fn warn(&mut self, code: &str) {
@@ -128,38 +129,7 @@ impl Projection {
 					"invalid_location"
 				}
 			}
-			"Materials" => {
-				for category in ["Raw", "Manufactured", "Encoded"] {
-					if let Some(items) = v.get(category).and_then(Value::as_array) {
-						let mut counts = BTreeMap::new();
-						let mut complete = true;
-						for item in items {
-							match (
-								item.get("Name").and_then(Value::as_str),
-								item.get("Count").and_then(Value::as_u64),
-							) {
-								(Some(name), Some(count)) => {
-									if counts.insert(name.to_ascii_lowercase(), count).is_some() {
-										complete = false;
-									}
-								}
-								_ => complete = false,
-							}
-						}
-						self.material_inventory.insert(category.into(), counts);
-						self.inventory_complete.insert(category.into(), complete);
-						self.inventory_event(category, InventoryEventKind::Materials, v, stored);
-					} else if self.parser_version >= crate::CORRECTED_PARSER_VERSION
-						&& v.get(category).is_some()
-					{
-						self.inventory_complete.insert(category.into(), false);
-						self.warn("INVALID_MATERIAL_SNAPSHOT");
-						self.inventory_event(category, InventoryEventKind::Materials, v, stored);
-					}
-				}
-				self.inventory_observed_at = timestamp(v);
-				"inventory_snapshot"
-			}
+			"Materials" => self.apply_material_snapshot(v, stored),
 			"MaterialCollected" | "MaterialDiscarded" => {
 				let category = v
 					.get("Category")
@@ -221,6 +191,39 @@ impl Projection {
 			}
 		}
 	}
+	fn apply_material_snapshot(&mut self, v: &Value, stored: &StoredRecord) -> &'static str {
+		for category in ["Raw", "Manufactured", "Encoded"] {
+			if let Some(items) = v.get(category).and_then(Value::as_array) {
+				let mut counts = BTreeMap::new();
+				let mut complete = true;
+				for item in items {
+					match (
+						item.get("Name").and_then(Value::as_str),
+						item.get("Count").and_then(Value::as_u64),
+					) {
+						(Some(name), Some(count)) => {
+							if counts.insert(name.to_ascii_lowercase(), count).is_some() {
+								complete = false;
+							}
+						}
+						_ => complete = false,
+					}
+				}
+				self.material_inventory.insert(category.into(), counts);
+				self.inventory_complete.insert(category.into(), complete);
+				self.inventory_event(category, InventoryEventKind::Materials, v, stored);
+			} else if self.parser_version >= crate::CORRECTED_PARSER_VERSION
+				&& v.get(category).is_some()
+			{
+				self.inventory_complete.insert(category.into(), false);
+				self.warn("INVALID_MATERIAL_SNAPSHOT");
+				self.inventory_event(category, InventoryEventKind::Materials, v, stored);
+			}
+		}
+		self.inventory_observed_at = timestamp(v);
+		"inventory_snapshot"
+	}
+
 	pub(crate) fn inventory_event(
 		&mut self,
 		category: &str,

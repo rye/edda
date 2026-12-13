@@ -9,6 +9,7 @@ use crate::{
 	},
 };
 use axum::{
+	body::Bytes,
 	extract::{
 		State, WebSocketUpgrade,
 		ws::{CloseFrame, Message, WebSocket, close_code, rejection::WebSocketUpgradeRejection},
@@ -92,7 +93,7 @@ pub(crate) async fn sse(
 			tokio::select! {
 				biased;
 				_ = stop.wait_for(|stopping| *stopping) => None,
-				_ = wait_for_reader_expiry(authorization) => None,
+				() = wait_for_reader_expiry(authorization) => None,
 				result = async {
 					loop {
 						if !authorization.valid() || *shutdown.borrow() {
@@ -149,7 +150,7 @@ async fn serve(
 		_ = shutdown.wait_for(|stopping| *stopping) => {
 			Some(close_frame(close_code::AWAY, "server shutting down"))
 		}
-		_ = wait_for_reader_expiry(authorization) => {
+		() = wait_for_reader_expiry(authorization) => {
 			Some(close_frame(close_code::POLICY, "reader credential expired"))
 		}
 		close = forward(&mut socket, &mut subscription, &mut feed) => close,
@@ -191,7 +192,7 @@ async fn forward(
 				}
 				_ => return Some(close_frame(close_code::POLICY, "only WebSocket control frames are accepted")),
 			},
-			_ = ping.tick() => socket.send(Message::Ping(Default::default())).await.ok()?,
+			_ = ping.tick() => socket.send(Message::Ping(Bytes::new())).await.ok()?,
 			frame = subscription.recv() => {
 				let Some(frame) = frame else {
 					return Some(close_frame(close_code::ERROR, "event hub unavailable"));

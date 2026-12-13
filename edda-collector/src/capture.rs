@@ -1,9 +1,19 @@
 //! Opaque journal tailing and bounded capture.
-use super::*;
+use super::{
+	BufRead, BufReader, Checkpoint, Context, Digest, File, HashSet, JournalRecord,
+	MAX_BATCH_RECORDS, MAX_DIRECTORY_ENTRIES, MAX_RECORD_BYTES, MAX_SPOOL_BYTES, OpenOptions, Path,
+	Read, Result, Seek, SeekFrom, Sha256, Store, Uuid, bail, digest, ensure, event_id, fs,
+	state_fits,
+};
 impl Store {
 	/// Capture a bounded burst, stopping earlier if the spool is full or no complete lines remain.
 	/// Returns the number of newly captured lines. Every cursor advance is committed
 	/// in the same snapshot as its raw pending record.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the source files, spool state, or capture budgets fail validation, or
+	/// capture cannot be persisted.
 	pub fn capture(&mut self, journal_directory: &Path, max_spool_bytes: usize) -> Result<usize> {
 		self.ensure_unblocked()?;
 		let before = self.state.clone();
@@ -38,7 +48,7 @@ impl Store {
 			if path
 				.file_name()
 				.and_then(|v| v.to_str())
-				.is_some_and(|v| v.starts_with("Journal.") && v.ends_with(".log"))
+				.is_some_and(|v| v.starts_with("Journal.") && v.strip_suffix(".log").is_some())
 			{
 				paths.push(path);
 			}
@@ -74,73 +84,9 @@ impl Store {
 				.context("journal filename is not UTF-8")?
 				.to_owned();
 			let mut file = open_journal(&path)?;
-			let length = file.metadata()?.len();
-			if let Some(cp) = self.state.files.get_mut(&name)
-				&& length < cp.offset
-			{
-				// A temporarily empty/partial rewrite must not erase evidence
-				// of truncation if it regrows before the next scan or restart.
-				cp.observe_replacement();
-			}
-			let first = read_line(&mut file)?;
-			if first.is_empty() || !first.ends_with(b"\n") {
-				if let Some(cp) = self.state.files.get_mut(&name) {
-					cp.observe_replacement();
-				}
+			let Some(mut cp) = self.checkpoint_for(&name, &mut file)? else {
 				continue;
-			}
-			let first_digest = digest(&first);
-			let mut checkpoint = self.state.files.get(&name).cloned();
-			let source_unavailability_observed = checkpoint
-				.as_ref()
-				.is_some_and(|cp| cp.source_unavailability_observed);
-			if let Some(cp) = &checkpoint {
-				let changed = if cp.replacement_pending
-					|| cp.offset > length
-					|| cp.first_line_digest != first_digest
-				{
-					true
-				} else if cp.offset > 0 {
-					file.seek(SeekFrom::Start(cp.last_start))?;
-					digest(&read_line(&mut file)?) != cp.last_digest
-				} else {
-					false
-				};
-				if changed {
-					self.state
-						.files
-						.get_mut(&name)
-						.expect("checkpoint was just read")
-						.observe_replacement();
-					eprintln!(
-						"journal replacement/truncation detected; preserving pending records and starting a new file generation"
-					);
-					checkpoint = None;
-				}
-			}
-			let replacement_observed = self
-				.state
-				.files
-				.get(&name)
-				.is_some_and(|cp| cp.replacement_observed);
-			let mut cp = checkpoint.unwrap_or_else(|| {
-				let mut hash = Sha256::new();
-				hash.update(name.as_bytes());
-				hash.update(first_digest.as_bytes());
-				// New generation is persisted together with the first captured record.
-				hash.update(Uuid::new_v4().as_bytes());
-				Checkpoint {
-					file_id: format!("{:x}", hash.finalize()),
-					first_line_digest: first_digest,
-					offset: 0,
-					last_start: 0,
-					last_digest: String::new(),
-					source_unavailable: false,
-					source_unavailability_observed,
-					replacement_pending: false,
-					replacement_observed,
-				}
-			});
+			};
 			file.seek(SeekFrom::Start(cp.offset))?;
 			loop {
 				let bytes = read_line(&mut file)?;
@@ -193,6 +139,76 @@ impl Store {
 		}
 		Ok(captured)
 	}
+
+	fn checkpoint_for(&mut self, name: &str, file: &mut File) -> Result<Option<Checkpoint>> {
+		let length = file.metadata()?.len();
+		if let Some(cp) = self.state.files.get_mut(name)
+			&& length < cp.offset
+		{
+			// A temporarily empty/partial rewrite must not erase evidence
+			// of truncation if it regrows before the next scan or restart.
+			cp.observe_replacement();
+		}
+		let first = read_line(file)?;
+		if first.is_empty() || !first.ends_with(b"\n") {
+			if let Some(cp) = self.state.files.get_mut(name) {
+				cp.observe_replacement();
+			}
+			return Ok(None);
+		}
+		let first_digest = digest(&first);
+		let mut checkpoint = self.state.files.get(name).cloned();
+		let source_unavailability_observed = checkpoint
+			.as_ref()
+			.is_some_and(|cp| cp.source_unavailability_observed);
+		if let Some(cp) = &checkpoint {
+			let changed = if cp.replacement_pending
+				|| cp.offset > length
+				|| cp.first_line_digest != first_digest
+			{
+				true
+			} else if cp.offset > 0 {
+				file.seek(SeekFrom::Start(cp.last_start))?;
+				digest(&read_line(file)?) != cp.last_digest
+			} else {
+				false
+			};
+			if changed {
+				self.state
+					.files
+					.get_mut(name)
+					.expect("checkpoint was just read")
+					.observe_replacement();
+				eprintln!(
+					"journal replacement/truncation detected; preserving pending records and starting a new file generation"
+				);
+				checkpoint = None;
+			}
+		}
+		let replacement_observed = self
+			.state
+			.files
+			.get(name)
+			.is_some_and(|cp| cp.replacement_observed);
+		Ok(Some(checkpoint.unwrap_or_else(|| {
+			let mut hash = Sha256::new();
+			hash.update(name.as_bytes());
+			hash.update(first_digest.as_bytes());
+			// New generation is persisted together with the first captured record.
+			hash.update(Uuid::new_v4().as_bytes());
+			Checkpoint {
+				file_id: format!("{:x}", hash.finalize()),
+				first_line_digest: first_digest,
+				offset: 0,
+				last_start: 0,
+				last_digest: String::new(),
+				source_unavailable: false,
+				source_unavailability_observed,
+				replacement_pending: false,
+				replacement_observed,
+			}
+		})))
+	}
 }
 pub(super) fn open_journal(path: &Path) -> Result<File> {
 	ensure!(
@@ -221,13 +237,12 @@ pub(super) fn read_line(file: &mut File) -> Result<Vec<u8>> {
 	let mut reader = BufReader::new(file.take((MAX_RECORD_BYTES + 1) as u64));
 	reader.read_until(b'\n', &mut bytes)?;
 	// BufReader may have read ahead; restore to immediately after the returned line.
-	let buffered = reader.buffer().len() as i64;
+	let buffered = i64::try_from(reader.buffer().len())?;
 	let file = reader.into_inner().into_inner();
 	file.seek(SeekFrom::Current(-buffered))?;
 	ensure!(
 		bytes.len() <= MAX_RECORD_BYTES,
-		"journal line exceeds {} bytes; cursor preserved",
-		MAX_RECORD_BYTES
+		"journal line exceeds {MAX_RECORD_BYTES} bytes; cursor preserved"
 	);
 	Ok(bytes)
 }

@@ -158,9 +158,11 @@ fn validate_args(args: &Args) -> Result<()> {
 	Ok(())
 }
 #[cfg(test)]
-fn run(args: Args) -> Result<()> {
+fn run(args: &Args) -> Result<()> {
 	prepare_extract(args, None, None, 0, None)?.publish(None)
 }
+/// # Errors
+/// Returns an error if the requested import operation or its prerequisites fail.
 pub async fn run_cli() -> Result<()> {
 	let Cli {
 		database,
@@ -175,7 +177,7 @@ pub async fn run_cli() -> Result<()> {
 		ensure!(
 			matches!(extract.source, Source::Spansh)
 				&& (1..=1024).contains(&max_quarantined_records)
-				&& (1..=1048576).contains(&max_quarantine_bytes),
+				&& (1..=1_048_576).contains(&max_quarantine_bytes),
 			"complete-record quarantine requires Spansh and finite diagnostic limits; EDSM pairs remain strict"
 		);
 		Some(QuarantineLimits {
@@ -187,14 +189,14 @@ pub async fn run_cli() -> Result<()> {
 	};
 	if resources.allow_unmeasured_resources_for_development {
 		eprintln!("resource_acquisition development=true measured=false");
-		return prepare_extract(extract, None, None, 0, quarantine)?.publish(None);
+		return prepare_extract(&extract, None, None, 0, quarantine)?.publish(None);
 	}
 	let mut db = acquisition::connect(&database).await?;
 	let guard = acquisition::begin(&mut db, &resources, &extract.output_dir).await?;
 	extract.output_dir = guard.source_target().into();
 	extract.max_output_bytes = extract.max_output_bytes.min(resources.resource_bytes);
 	let prepared = prepare_extract(
-		extract,
+		&extract,
 		Some(&guard),
 		Some(guard.staging_target().into()),
 		0,
@@ -207,6 +209,10 @@ pub async fn run_cli() -> Result<()> {
 }
 
 /// Reuse the bounded parser and atomic extract writer for acquired public pairs.
+///
+/// # Errors
+/// Returns an error if the source records, extraction parameters, or output publication are
+/// invalid.
 pub fn extract_edsm(
 	input: PathBuf,
 	public_system: PathBuf,
@@ -236,7 +242,7 @@ fn extract_edsm_controlled(
 ) -> Result<()> {
 	let guard = control.map(|(guard, _)| guard);
 	prepare_extract(
-		Args {
+		&Args {
 			source: Source::Edsm,
 			input,
 			public_system: Some(public_system),
@@ -291,7 +297,7 @@ mod tests {
 	fn fixture() -> Vec<u8> {
 		serde_json::to_vec(&json!([
             {"id64":3,"name":"outside","coords":{"x":-25,"y":-50,"z":75.001}},
-            {"id64":18446744073709551615u64,"name":"boundary","coords":{"x":-25,"y":-50,"z":75},"bodies":[{"name":"planet","bodyId":1,"materials":{"Polonium":1.1}}]},
+            {"id64":18_446_744_073_709_551_615_u64,"name":"boundary","coords":{"x":-25,"y":-50,"z":75},"bodies":[{"name":"planet","bodyId":1,"materials":{"Polonium":1.1}}]},
             {"id64":4,"name":"unlocated"},
             {"id64":1,"name":"center","coords":{"x":-25,"y":-50,"z":-75},"bodies":[]}
         ])).unwrap()
@@ -306,7 +312,7 @@ mod tests {
 		let t = Temp::new();
 		let args = args(&t);
 		gzip_file(&args.input, &fixture());
-		run(args).unwrap();
+		run(&args).unwrap();
 		#[cfg(unix)]
 		{
 			use std::os::unix::fs::PermissionsExt;
@@ -357,7 +363,7 @@ mod tests {
 		let mut bytes = fs::read(&a.input).unwrap();
 		bytes.truncate(bytes.len() - 8);
 		fs::write(&a.input, bytes).unwrap();
-		let error = run(a).unwrap_err();
+		let error = run(&a).unwrap_err();
 		assert_eq!(
 			error
 				.downcast_ref::<edda_sources::SourceFailure>()
@@ -369,7 +375,7 @@ mod tests {
 		let mut a = args(&t);
 		gzip_file(&a.input, &fixture());
 		a.max_output_bytes = 1;
-		assert!(run(a).is_err());
+		assert!(run(&a).is_err());
 		assert!(!t.0.join("extract").exists());
 		assert!(!fs::read_dir(&t.0).unwrap().any(|p| {
 			p.unwrap()
@@ -394,7 +400,7 @@ mod tests {
 			br#"{"id64":5,"name":"s","bodies":[{"name":"s 1","distanceToArrival":42.5}]}"#,
 		)
 		.unwrap();
-		run(a).unwrap();
+		run(&a).unwrap();
 		let text = fs::read_to_string(t.0.join("extract/systems.jsonl")).unwrap();
 		let row: Value = serde_json::from_str(text.trim()).unwrap();
 		assert_eq!(row["distance_ly"].as_f64(), Some(0.0));
@@ -419,7 +425,7 @@ mod tests {
         ] {
             let t=Temp::new();let mut a=args(&t);a.source=source;fs::write(&a.input,raw).unwrap();
             if let Some(public)=public {let path=t.0.join("public.json");fs::write(&path,public).unwrap();a.public_system=Some(path);}
-            let error=run(a).unwrap_err();
+            let error=run(&a).unwrap_err();
             assert_eq!(error.downcast_ref::<edda_sources::SourceFailure>().unwrap().reason,edda_sources::FailureReason::DuplicateObjectKey);
             assert!(!t.0.join("extract").exists());
             assert!(!fs::read_dir(&t.0).unwrap().any(|entry|entry.unwrap().file_name().to_string_lossy().starts_with(".edda-extract-")));
@@ -427,6 +433,10 @@ mod tests {
         }
 	}
 	#[test]
+	#[expect(
+		clippy::too_many_lines,
+		reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+	)]
 	fn quarantine_publication_requires_verified_eof_and_never_hides_budget_failure() {
 		let first = r#"{"id64":1,"name":"first","coords":{"x":-25,"y":-50,"z":-75},"bodies":[]}"#;
 		let last = r#"{"id64":3,"name":"last","coords":{"x":-25,"y":-50,"z":-75},"bodies":[]}"#;
@@ -442,7 +452,7 @@ mod tests {
 			let a = args(&t);
 			fs::write(&a.input, raw).unwrap();
 			let result = prepare_extract(
-				a,
+				&a,
 				None,
 				None,
 				0,
@@ -487,7 +497,7 @@ mod tests {
 		fs::write(&a.input, &mixed).unwrap();
 		assert!(
 			prepare_extract(
-				a,
+				&a,
 				None,
 				None,
 				0,
@@ -507,7 +517,7 @@ mod tests {
 		fs::write(&a.input, compressed).unwrap();
 		assert!(
 			prepare_extract(
-				a,
+				&a,
 				None,
 				None,
 				0,
@@ -523,7 +533,7 @@ mod tests {
 		let a = args(&t);
 		fs::write(&a.input, format!("[{first},{last}]")).unwrap();
 		prepare_extract(
-			a,
+			&a,
 			None,
 			None,
 			0,

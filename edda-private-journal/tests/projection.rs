@@ -50,6 +50,10 @@ async fn check_cursor(
 	Ok(())
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof follows archive receipt, projection, restart and refusal in one stream"
+)]
 async fn exercise(database: &TestDatabase) -> Result<()> {
 	let temp = Temp::new("private-projection-rust")?;
 	let binary = support::binary("edda-journal-projector").await?;

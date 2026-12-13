@@ -281,19 +281,18 @@ impl Client {
 			.await
 			.context("MCP input shutdown failed")?;
 		drop(self.input);
-		match tokio::time::timeout(Duration::from_secs(3), self.child.wait()).await {
-			Ok(status) => ensure!(
+		if let Ok(status) = tokio::time::timeout(Duration::from_secs(3), self.child.wait()).await {
+			ensure!(
 				status.context("MCP child reap failed")?.success(),
 				"MCP child exited unsuccessfully; details withheld"
-			),
-			Err(_) => {
-				self.child
-					.kill()
-					.await
-					.context("MCP child termination failed")?;
-				self.child.wait().await.context("MCP child reap failed")?;
-				anyhow::bail!("MCP child shutdown deadline exceeded");
-			}
+			);
+		} else {
+			self.child
+				.kill()
+				.await
+				.context("MCP child termination failed")?;
+			self.child.wait().await.context("MCP child reap failed")?;
+			anyhow::bail!("MCP child shutdown deadline exceeded");
 		}
 		Ok(())
 	}
@@ -329,18 +328,15 @@ pub fn validate_discovery(value: &Value) -> Result<()> {
 }
 
 fn text(value: &Value, max: usize) -> Value {
-	value
-		.as_str()
-		.map(|value| {
-			Value::String(
-				value
-					.chars()
-					.filter(|c| !c.is_control())
-					.take(max)
-					.collect(),
-			)
-		})
-		.unwrap_or(Value::Null)
+	value.as_str().map_or(Value::Null, |value| {
+		Value::String(
+			value
+				.chars()
+				.filter(|c| !c.is_control())
+				.take(max)
+				.collect(),
+		)
+	})
 }
 fn timestamp(value: &Value) -> Value {
 	match value.as_str() {

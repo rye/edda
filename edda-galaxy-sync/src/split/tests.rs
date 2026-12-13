@@ -18,7 +18,7 @@ fn records(padding: usize) -> Vec<String> {
 			seed ^= seed << 13;
 			seed ^= seed >> 17;
 			seed ^= seed << 5;
-			char::from(b'a' + (seed % 26) as u8)
+			char::from(b'a' + u8::try_from(seed % 26).expect("alphabet index fits in u8"))
 		}).collect();
 		format!(r#"{{ "nest": [{{"date":"wrong","id64":0,"s":"brackets ]{{ and quote \" and slash \\"}}], "id64": {id}, "date": "2026-01-0{}T00:00:00Z", "noise":"{noise}" }}"#, i + 1)
 	}).collect()
@@ -47,7 +47,7 @@ fn verify_shards(dir: &Path, manifest: &Manifest, expected: &[String]) -> Result
 		assert_eq!(entry.compressed_bytes, compressed.len() as u64);
 		let raw = zstd::stream::decode_all(compressed.as_slice())?;
 		assert_eq!(entry.raw_bytes, raw.len() as u64);
-		let end = ordinal + entry.system_count as usize;
+		let end = ordinal + usize::try_from(entry.system_count)?;
 		assert_eq!(entry.first_ordinal, Some(ordinal as u64 + 1));
 		assert_eq!(entry.last_ordinal, Some(end as u64));
 		assert_eq!(
@@ -106,12 +106,11 @@ fn round_trip_and_whole() -> Result<()> {
 			0,
 		)?;
 		assert!(split.complete);
-		assert_eq!(
-			split.shards.len(),
-			records
-				.len()
-				.div_ceil(count.unwrap_or(records.len() as u64) as usize)
-		);
+		let shard_size = count
+			.map(usize::try_from)
+			.transpose()?
+			.unwrap_or(records.len());
+		assert_eq!(split.shards.len(), records.len().div_ceil(shard_size));
 		verify_shards(&out, &split, &records)?;
 	}
 	Ok(())
@@ -162,6 +161,10 @@ fn checkpoint_offset(out: &Path) -> Result<u64> {
 }
 
 #[test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one HTTPS fixture checks the ordered HEAD and range requests across repeated attempts"
+)]
 fn https_resume_uses_range_and_changed_etag_aborts() -> Result<()> {
 	use rustls::{ServerConfig, ServerConnection, StreamOwned, pki_types::PrivatePkcs8KeyDer};
 	let cert = include_bytes!("testdata/localhost.der");
@@ -357,7 +360,7 @@ fn validates_framing_without_decoding_payload() -> Result<()> {
 	let out = tmp.path().join("unframed");
 	let error = split(&input, &out, "full", policy(None), 1, 0).unwrap_err();
 	assert!(format!("{error:#}").contains("mismatched record delimiter"));
-	assert!(manifest(&out)?.shards.is_empty());
+	assert_eq!(manifest(&out)?.shards, [] as [Shard; 0]);
 	Ok(())
 }
 
@@ -391,7 +394,7 @@ fn reserve_cleans_up_unpublished_shard_and_retry_discards_crash_debris() -> Resu
 	.unwrap_err();
 	assert!(format!("{error:#}").contains("while writing shard"));
 	assert!(!output.join("shard.part").exists());
-	assert!(manifest(&output)?.shards.is_empty());
+	assert_eq!(manifest(&output)?.shards, [] as [Shard; 0]);
 	fs::write(output.join("shard.part"), b"unfinished compressed bytes")?;
 	let result = invoke(&|_| Ok(u64::MAX))?;
 	verify_shards(&output, &result, &records(0))
@@ -476,7 +479,7 @@ fn process_death_before_publish_resumes_cleanly() -> Result<()> {
 	ensure!(ready, "crash fixture did not reach its write boundary");
 	let output = tmp.path().join("queue");
 	assert!(output.join("shard.part").exists());
-	assert!(manifest(&output)?.shards.is_empty());
+	assert_eq!(manifest(&output)?.shards, [] as [Shard; 0]);
 	let result = invoke(tmp.path(), &|_| Ok(u64::MAX))?;
 	assert!(!output.join("shard.part").exists());
 	verify_shards(&output, &result, &records)

@@ -444,11 +444,15 @@ async fn ledger_owned_postgres() -> Result<()> {
 async fn pg_proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
-	let result = tokio::select! {r=pg_body(&pg,&monitor)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("owned cluster allocation bound"))};
+	let result = tokio::select! {r=pg_body(&pg,&monitor)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("owned cluster allocation bound"))};
 	drop(monitor);
 	pg.stop().await?;
 	result
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn pg_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
@@ -467,9 +471,13 @@ async fn pg_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Result<
 	let now = Utc::now().to_rfc3339_opts(SecondsFormat::Nanos, true);
 	// A backend operation proves the exact published strict type is consumable.
 	markets::ingest(&mut db, &[], &now, &charges).await?;
-	let noise = (0..1024u64)
-		.map(|n| format!("{:x}", sha2::Sha256::digest(n.to_be_bytes())))
-		.collect::<String>();
+	let mut noise = String::with_capacity(1024 * 64);
+	for n in 0..1024_u64 {
+		std::fmt::Write::write_fmt(
+			&mut noise,
+			format_args!("{:x}", sha2::Sha256::digest(n.to_be_bytes())),
+		)?;
+	}
 	let source = json!({"id64":1,"name":"Synthetic","coords":{"x":0,"y":0,"z":0},"stations":[{"id":1,"name":"Synthetic","market":{"updateTime":now,"commodities":[{"name":"gold","supply":1,"syntheticValue":noise}]}}]});
 	let input =
 		edda_galaxy::tiered::spansh_record(&source, edda_galaxy_contract::World::Live, None)?;

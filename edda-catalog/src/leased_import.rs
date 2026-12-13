@@ -17,6 +17,11 @@ pub struct ImportLease {
 
 /// Requires ingestion's outer checkpoint transaction. The nested savepoint can
 /// never publish independently: SQL also checks completion at outer commit.
+///
+/// # Errors
+///
+/// Returns an error if the prepared source or lease evidence is invalid, or the catalog
+/// import fails.
 pub async fn load_leased_extract(
 	outer: &mut Transaction<'_, Postgres>,
 	directory: &Path,
@@ -64,7 +69,10 @@ pub async fn load_leased_extract(
 	while let Some(line) = reader.read_record()? {
 		let row: RegionalSystem = serde_json::from_slice(&line)?;
 		let mut system = row.system;
-		system.position_ly = system.position_ly.map(|p| p.validate()).transpose()?;
+		system.position_ly = system
+			.position_ly
+			.map(edda_domain::PositionLy::validate)
+			.transpose()?;
 		systems += 1;
 		bodies += system.bodies.as_ref().map_or(0, Vec::len) as u64;
 		ensure!(

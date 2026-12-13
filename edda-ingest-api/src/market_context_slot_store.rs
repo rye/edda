@@ -1,4 +1,4 @@
-//! Compiled storage adapter contract only. ContextIndex still owns its Vec.
+//! Compiled storage adapter contract only. `ContextIndex` still owns its Vec.
 use super::Slot;
 use std::mem::{MaybeUninit, size_of};
 
@@ -61,6 +61,10 @@ pub(crate) struct PreparedSlots {
 	initialized: usize,
 }
 impl PreparedSlots {
+	#[expect(
+		clippy::large_stack_arrays,
+		reason = "a fixed stack page keeps staging independent of the heap allocation budget"
+	)]
 	pub(crate) fn new() -> Self {
 		Self {
 			values: [MaybeUninit::uninit(); PAGE_SLOTS],

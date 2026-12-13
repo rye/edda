@@ -52,7 +52,7 @@ fn record(sequence: u64, mut event: Value) -> JournalRecord {
 		.unwrap()
 		.entry("timestamp")
 		.or_insert(json!("2000-01-01T00:00:00Z"));
-	let raw_line = format!("{}\n", event);
+	let raw_line = format!("{event}\n");
 	let file_id = "synthetic-sql-file\0opaque".to_owned();
 	let byte_offset = sequence * 4096;
 	JournalRecord {
@@ -92,7 +92,7 @@ impl LoggedChild {
 	}
 	fn log(&self) -> Result<String> {
 		ensure!(
-			fs::metadata(&self.log)?.len() <= 1048576,
+			fs::metadata(&self.log)?.len() <= 1_048_576,
 			"owned API diagnostics exceeded cap"
 		);
 		let value = fs::read_to_string(&self.log)?;
@@ -194,11 +194,11 @@ impl Fixture {
 			collector_id: CollectorId::new(COLLECTOR)?,
 			stream_id: stream.clone(),
 			max_history_records: records,
-			max_raw_bytes: 67108864,
-			max_archive_bytes: 100663296,
+			max_raw_bytes: 67_108_864,
+			max_archive_bytes: 100_663_296,
 			max_artifacts: artifacts,
 			checkpoint: CheckpointBounds {
-				max_bytes: 1048576,
+				max_bytes: 1_048_576,
 				max_material_items_per_category: 512,
 				max_material_name_bytes: 128,
 				max_exploration_systems: systems,
@@ -370,7 +370,7 @@ impl Fixture {
 			.await?
 			.error_for_status()?;
 		let raw = response.bytes().await?;
-		ensure!(raw.len() <= 2097152);
+		ensure!(raw.len() <= 2_097_152);
 		Ok(serde_json::from_slice(&raw)?)
 	}
 	async fn post(&self, input: &JournalBatch) -> Result<Value> {
@@ -470,7 +470,7 @@ impl Sse {
 					}
 				} else {
 					let bytes = self.response.chunk().await?.context("private SSE closed")?;
-					ensure!(self.buffer.len() + bytes.len() <= 2097152);
+					ensure!(self.buffer.len() + bytes.len() <= 2_097_152);
 					self.buffer.extend_from_slice(&bytes);
 				}
 			}
@@ -498,6 +498,10 @@ async fn sql_http_receipts_audiences_and_restart_keep_raw_and_live_boundaries() 
 	tokio::time::timeout(Duration::from_secs(60), http_contract()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn http_contract() -> Result<()> {
 	let mut f = Fixture::new().await?;
 	f.start().await?;
@@ -626,7 +630,7 @@ async fn http_contract() -> Result<()> {
 			&& minimal["observed_at"] == "2000-01-01T00:00:00Z"
 			&& minimal["received_at_unix"]
 				.as_u64()
-				.is_some_and(|t| t > 946684800)
+				.is_some_and(|t| t > 946_684_800)
 	);
 	drop(stream);
 	f.stop(true).await?;
@@ -686,8 +690,8 @@ async fn sql_private_reads_normalize_time_and_identity_without_rewriting_checkpo
 	f.start().await?;
 	let received=f.post(&batch(vec![
         record(1,json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[-1,2,3],"timestamp":"invalid-source-time"})),
-        record(2,json!({"event":"Scan","SystemAddress":u64::MAX,"BodyID":9007199254740993u64,"Landable":false,"timestamp":"invalid-source-time"})),
-        record(3,json!({"event":"ApproachBody","SystemAddress":u64::MAX,"BodyID":9007199254740993u64,"timestamp":"invalid-source-time"})),
+        record(2,json!({"event":"Scan","SystemAddress":u64::MAX,"BodyID":9_007_199_254_740_993_u64,"Landable":false,"timestamp":"invalid-source-time"})),
+        record(3,json!({"event":"ApproachBody","SystemAddress":u64::MAX,"BodyID":9_007_199_254_740_993_u64,"timestamp":"invalid-source-time"})),
     ])).await?;
 	ensure!(received["received_through"] == 3);
 	f.wait_through(3).await?;
@@ -748,6 +752,10 @@ async fn sql_private_reads_normalize_time_and_identity_without_rewriting_checkpo
 	f.cluster.assert_storage_bound()?;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn cancelled_contract() -> Result<()> {
 	let mut f = Fixture::new().await?;
 	f.start().await?;

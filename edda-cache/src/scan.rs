@@ -25,6 +25,8 @@ pub struct FrozenScanSelection {
 	pub demands: Vec<ScanSphere>,
 }
 impl FrozenScanSelection {
+	/// # Errors
+	/// Returns an error if the frozen selection has unsupported or out-of-bounds values.
 	pub fn validate(&self) -> Result<()> {
 		self.interest.validate()?;
 		ensure!(
@@ -58,11 +60,12 @@ impl FrozenScanSelection {
 			);
 		}
 		ensure!(
-			serde_json::to_vec(self)?.len() <= 262144,
+			serde_json::to_vec(self)?.len() <= 262_144,
 			"frozen scan selection exceeds private snapshot bound"
 		);
 		Ok(())
 	}
+	#[must_use]
 	pub fn admits(&self, system: &SystemObservation) -> bool {
 		if system
 			.system_address
@@ -82,6 +85,8 @@ impl FrozenScanSelection {
 				.any(|sphere| point.distance_ly(sphere.center) <= sphere.radius_ly)
 	}
 }
+/// # Errors
+/// Returns an error if policy, interests, or pins cannot be read or validated.
 pub async fn freeze_scan_selection(db: &mut PgConnection) -> Result<FrozenScanSelection> {
 	edda_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;

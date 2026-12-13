@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 
-fn idle_samples(first: (i32, String), second: (i32, String)) -> Result<()> {
+fn idle_samples(first: (i32, &str), second: (i32, &str)) -> Result<()> {
 	ensure!(
 		first.0 == second.0 && !first.1.is_empty() && !second.1.is_empty() && first.1 != second.1,
 		"operation requires one stable idle PostgreSQL backend, without an outer transaction"
@@ -13,10 +13,13 @@ fn idle_samples(first: (i32, String), second: (i32, String)) -> Result<()> {
 
 /// Require an idle backend before opening an operation's own transaction.
 /// Two independent autocommit statements have different virtual transaction
-/// IDs; SQLx or literal BEGIN retains one. Missing/ambiguous metadata and a
+/// IDs; `SQLx` or literal BEGIN retains one. Missing/ambiguous metadata and a
 /// changed backend PID fail closed. Qualified metadata operators do not depend
 /// on the caller's search path. No global XID is assigned and none of the
 /// caller's work is committed or rolled back.
+///
+/// # Errors
+/// Returns an error if the connection already has a transaction or the backend probe fails.
 pub async fn ensure_idle_connection(db: &mut PgConnection) -> Result<()> {
 	ensure!(
 		!db.is_in_transaction(),
@@ -24,7 +27,7 @@ pub async fn ensure_idle_connection(db: &mut PgConnection) -> Result<()> {
 	);
 	let first = sample(db).await?;
 	let second = sample(db).await?;
-	idle_samples(first, second)
+	idle_samples((first.0, &first.1), (second.0, &second.1))
 }
 
 async fn sample(db: &mut PgConnection) -> Result<(i32, String)> {
@@ -52,7 +55,7 @@ async fn sample(db: &mut PgConnection) -> Result<(i32, String)> {
 	))
 }
 
-fn active_samples(first: (i32, String), second: (i32, String)) -> Result<()> {
+fn active_samples(first: (i32, &str), second: (i32, &str)) -> Result<()> {
 	ensure!(
 		first.0 == second.0 && !first.1.is_empty() && first.1 == second.1,
 		"operation requires one stable active PostgreSQL transaction"
@@ -65,16 +68,23 @@ fn active_samples(first: (i32, String), second: (i32, String)) -> Result<()> {
 /// This performs two bounded SELECT result reads; it opens/closes no transaction,
 /// changes no GUC and assigns no global XID. It does not attest top-level ownership,
 /// isolation, read-only mode, snapshot import/export, role, quiescence or deadlines.
+///
+/// # Errors
+/// Returns an error if the `SQLx` transaction cannot be confirmed on the PostgreSQL backend.
 pub async fn ensure_active_transaction(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 	let first = sample(tx).await?;
 	let second = sample(tx).await?;
-	active_samples(first, second)
+	active_samples((first.0, &first.1), (second.0, &second.1))
 }
 
 /// Component workflows may join an explicitly SQLx-owned transaction.
 /// An untracked literal BEGIN must still be refused before begin/commit could
 /// accidentally commit the caller's work. The component chooses whether this
 /// composition is appropriate; this helper does not open a transaction.
+///
+/// # Errors
+/// Returns an error if the session is in an unmanaged transaction or the backend probe
+/// fails.
 pub async fn ensure_typed_or_idle_connection(db: &mut PgConnection) -> Result<()> {
 	if !db.is_in_transaction() {
 		ensure_idle_connection(db).await?;
@@ -87,17 +97,17 @@ mod tests {
 	use super::{active_samples, idle_samples};
 	#[test]
 	fn transaction_probe_refuses_outer_transaction_or_backend_switch() {
-		assert!(idle_samples((1, "3/1".into()), (1, "3/2".into())).is_ok());
-		assert!(idle_samples((1, "3/1".into()), (1, "3/1".into())).is_err());
-		assert!(idle_samples((1, "3/1".into()), (2, "4/2".into())).is_err());
-		assert!(idle_samples((1, String::new()), (1, "3/2".into())).is_err());
+		assert!(idle_samples((1, "3/1"), (1, "3/2")).is_ok());
+		assert!(idle_samples((1, "3/1"), (1, "3/1")).is_err());
+		assert!(idle_samples((1, "3/1"), (2, "4/2")).is_err());
+		assert!(idle_samples((1, ""), (1, "3/2")).is_err());
 	}
 	#[test]
 	fn active_probe_requires_matching_nonempty_backend_transaction_samples() {
-		assert!(active_samples((1, "3/1".into()), (1, "3/1".into())).is_ok());
-		assert!(active_samples((1, "3/1".into()), (1, "3/2".into())).is_err());
-		assert!(active_samples((1, "3/1".into()), (2, "3/1".into())).is_err());
-		assert!(active_samples((1, String::new()), (1, String::new())).is_err());
-		assert!(active_samples((1, "3/1".into()), (1, String::new())).is_err());
+		assert!(active_samples((1, "3/1"), (1, "3/1")).is_ok());
+		assert!(active_samples((1, "3/1"), (1, "3/2")).is_err());
+		assert!(active_samples((1, "3/1"), (2, "3/1")).is_err());
+		assert!(active_samples((1, ""), (1, "")).is_err());
+		assert!(active_samples((1, "3/1"), (1, "")).is_err());
 	}
 }

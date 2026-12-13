@@ -1,5 +1,10 @@
 //! Bounded acquisition and renewal, preserving owner-specific deadlines.
-use super::*;
+use super::{
+	AtomicBool, Connection, Context, Duration, Instant, Mutex, Ordering, Path, PathBuf,
+	PgConnection, ResourcePolicy, Result, Row, Value, device, ensure, json,
+	local_resource_identity, observe_resources, release_resources, reserve_resources,
+	resource_admission, tree_bytes,
+};
 /// Acquisition commitment. Dropping/cancellation deliberately keeps the SQL
 /// reservation: partially written bytes must not silently regain free headroom.
 pub struct AcquisitionReservation {
@@ -23,6 +28,11 @@ impl AcquisitionReservation {
 	pub fn cancel(&self) {
 		self.terminal.store(true, Ordering::Release);
 	}
+	/// # Errors
+	/// Returns an error if the reservation has been cancelled or expired.
+	///
+	/// # Panics
+	/// Panics if the renewal midpoint falls outside the platform's representable instant range.
 	pub fn next_lease_check(&self) -> Result<Instant> {
 		self.check_live()?;
 		let lease = self
@@ -30,12 +40,15 @@ impl AcquisitionReservation {
 			.lock()
 			.map_err(|_| anyhow::anyhow!("acquisition lease lock failed"))?;
 		Ok(match self.renewal_seconds {
-			Some(seconds) if lease.deadline < self.overall_deadline => {
-				lease.deadline - Duration::from_secs(u64::from(seconds)) / 2
-			}
+			Some(seconds) if lease.deadline < self.overall_deadline => lease
+				.deadline
+				.checked_sub(Duration::from_secs(u64::from(seconds)) / 2)
+				.unwrap(),
 			_ => lease.deadline,
 		})
 	}
+	/// # Errors
+	/// Returns an error if the reservation is no longer live.
 	pub fn renewal_due(&self) -> Result<bool> {
 		self.check_live()?;
 		Ok(self.renewal_seconds.is_some() && Instant::now() >= self.next_lease_check()?)
@@ -54,6 +67,10 @@ impl AcquisitionReservation {
 	}
 	/// Cooperative check before each bounded read/record and immediately before
 	/// publication. This cannot interrupt an already-blocked OS read/write.
+	///
+	/// # Errors
+	/// Returns an error if the reservation is cancelled, expired, or past its application
+	/// deadline.
 	pub fn check_live(&self) -> Result<()> {
 		let deadline = self
 			.lease
@@ -69,6 +86,8 @@ impl AcquisitionReservation {
 		);
 		Ok(())
 	}
+	/// # Errors
+	/// Returns an error if the reservation is no longer live or a byte budget is exceeded.
 	pub fn check_progress(&self, source_bytes: u64, staging_bytes: u64) -> Result<()> {
 		self.check_live()?;
 		ensure!(
@@ -155,6 +174,10 @@ pub(super) async fn checked_policy_host(db: &mut PgConnection) -> Result<(i64, R
 }
 /// Operator CLI acquisition boundary; request handlers never need policy/path
 /// table reads or an operator connection. No files/directories are created.
+///
+/// # Errors
+/// Returns an error if a measured reservation cannot be created for the requested paths and
+/// limits.
 pub async fn begin_acquisition(
 	db: &mut PgConnection,
 	source_target: &Path,
@@ -166,6 +189,10 @@ pub async fn begin_acquisition(
 }
 /// Explicit operator-only opt-in. The absolute budget is frozen for this one
 /// execution; resuming later requires the existing explicit release/new fence.
+///
+/// # Errors
+/// Returns an error for invalid paths, limits, or lease timing, or if measured admission
+/// fails.
 pub async fn begin_renewable_acquisition(
 	db: &mut PgConnection,
 	source_target: &Path,
@@ -258,6 +285,9 @@ pub(super) async fn begin_acquisition_mode(
 }
 /// The single async operator calls this between filesystem/SQL phases, never
 /// inside a merge transaction. Observation invalidation commits independently.
+///
+/// # Errors
+/// Returns an error if the lease, resource observation, policy, or database renewal fails.
 pub async fn renew_acquisition(
 	db: &mut PgConnection,
 	guard: &AcquisitionReservation,
@@ -370,6 +400,9 @@ pub(super) async fn ensure_renewal_operator(db: &mut PgConnection) -> Result<()>
 	);
 	Ok(())
 }
+/// # Errors
+/// Returns an error if the reservation cannot authorize publication or its database checks
+/// fail.
 pub async fn validate_acquisition(
 	db: &mut PgConnection,
 	guard: &AcquisitionReservation,
@@ -417,6 +450,8 @@ pub async fn validate_acquisition(
 	guard.check_live()?;
 	Ok(receipt)
 }
+/// # Errors
+/// Returns an error if the reservation cannot be released.
 pub async fn finish_acquisition(
 	db: &mut PgConnection,
 	guard: AcquisitionReservation,
@@ -425,6 +460,10 @@ pub async fn finish_acquisition(
 }
 /// New measured registration must live under the attested source root. External
 /// historical files need deliberate operator legacy handling outside this API.
+///
+/// # Errors
+/// Returns an error if the source path is invalid or a measured resource policy is missing
+/// or incompatible.
 pub async fn require_measured_source(db: &mut PgConnection, directory: &Path) -> Result<()> {
 	let (_, policy) = checked_policy_host(db).await?;
 	let canonical = std::fs::canonicalize(directory)?;
@@ -441,6 +480,9 @@ pub async fn require_measured_source(db: &mut PgConnection, directory: &Path) ->
 	Ok(())
 }
 /// Operator-only existing artifact placement; no copy, download or registration.
+///
+/// # Errors
+/// Returns an error if the source file or its measured resource policy cannot be verified.
 pub async fn require_measured_source_file(db: &mut PgConnection, path: &Path) -> Result<PathBuf> {
 	let (_, policy) = checked_policy_host(db).await?;
 	ensure!(
@@ -460,6 +502,8 @@ pub async fn require_measured_source_file(db: &mut PgConnection, path: &Path) ->
 	);
 	Ok(path)
 }
+/// # Errors
+/// Returns an error if the database cannot report registered source usage.
 pub async fn registered_resource_summary(db: &mut PgConnection) -> Result<Value> {
 	let row=sqlx::query("SELECT count(*) AS references,coalesce(sum(bytes),0)::bigint AS stream_bytes,coalesce(sum(cardinality(systems)),0)::bigint AS source_system_entries,coalesce(sum(bodies),0)::bigint AS source_body_entries FROM edda_ingestion.source_reference").fetch_one(db).await?;
 	Ok(

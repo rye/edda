@@ -3,7 +3,7 @@ use edda_commander_state::*;
 use sha2::{Digest, Sha256};
 fn bounds() -> CheckpointBounds {
 	CheckpointBounds {
-		max_bytes: 1048576,
+		max_bytes: 1_048_576,
 		max_material_items_per_category: 512,
 		max_material_name_bytes: 128,
 		max_exploration_systems: 128,

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 pub(crate) struct Args {
 	/// Game JSON basename, for example Market.json, Status.json or Cargo.json.
 	pub name: String,
-	/// Optional immutable market snapshot ID from list_market_snapshots. Requires Market.json.
+	/// Optional immutable market snapshot ID from `list_market_snapshots`. Requires Market.json.
 	pub snapshot_id: Option<String>,
 	/// Optional top-level field to read (e.g. Items for market rows).
 	pub field: Option<String>,
@@ -18,20 +18,7 @@ pub(crate) struct Args {
 	pub limit: Option<usize>,
 }
 
-pub(crate) fn view(source: Value, args: &Args) -> Result<Value> {
-	let snapshot = &source["snapshot"];
-	let content = snapshot["content"]
-		.as_str()
-		.context("missing snapshot content")?;
-	let mut data: Value = serde_json::from_str(content).context("invalid snapshot content")?;
-	if let Some(field) = &args.field {
-		ensure!(field.len() <= 100, "invalid field");
-		data = data.get(field).cloned().context("field not reported")?;
-	}
-	let offset = args.offset.unwrap_or(0);
-	let limit = args.limit.unwrap_or(25);
-	ensure!((1..=100).contains(&limit), "limit must be 1..100");
-	let mut pages = serde_json::Map::new();
+pub(crate) fn view(source: &Value, args: &Args) -> Result<Value> {
 	fn page(
 		data: &mut Value,
 		name: &str,
@@ -45,6 +32,19 @@ pub(crate) fn view(source: Value, args: &Args) -> Result<Value> {
 			pages.insert(name.into(), json!({"total":total,"offset":offset,"returned":values.len(),"has_more":offset.saturating_add(values.len()) < total}));
 		}
 	}
+	let snapshot = &source["snapshot"];
+	let content = snapshot["content"]
+		.as_str()
+		.context("missing snapshot content")?;
+	let mut data: Value = serde_json::from_str(content).context("invalid snapshot content")?;
+	if let Some(field) = &args.field {
+		ensure!(field.len() <= 100, "invalid field");
+		data = data.get(field).cloned().context("field not reported")?;
+	}
+	let offset = args.offset.unwrap_or(0);
+	let limit = args.limit.unwrap_or(25);
+	ensure!((1..=100).contains(&limit), "limit must be 1..100");
+	let mut pages = serde_json::Map::new();
 	if let Some(fields) = data.as_object_mut() {
 		for (name, value) in fields {
 			page(value, name, offset, limit, &mut pages);
@@ -76,12 +76,12 @@ mod tests {
 			offset: Some(1),
 			limit: Some(1),
 		};
-		let output = view(source.clone(), &args).unwrap();
+		let output = view(&source, &args).unwrap();
 		assert_eq!(output["data"]["MarketID"].as_u64(), Some(u64::MAX));
 		assert_eq!(output["data"]["Items"], json!([2]));
 		assert_eq!(output["pages"]["Items"]["has_more"], true);
 		args.field = Some("Items".into());
-		assert_eq!(view(source, &args).unwrap()["data"], json!([2]));
+		assert_eq!(view(&source, &args).unwrap()["data"], json!([2]));
 	}
 }
 

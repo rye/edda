@@ -33,11 +33,11 @@ fn profile() -> Result<CommanderProfile> {
 		collector_id: CollectorId::new("synthetic-collector")?,
 		stream_id: "synthetic-stream".into(),
 		max_history_records: 1000,
-		max_raw_bytes: 1048576,
-		max_archive_bytes: 2097152,
+		max_raw_bytes: 1_048_576,
+		max_archive_bytes: 2_097_152,
 		max_artifacts: 100,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 512,
 			max_material_name_bytes: 128,
 			max_exploration_systems: 128,
@@ -121,6 +121,10 @@ async fn refused(
 
 #[tokio::test]
 #[ignore = "explicit isolated prepared SQL authority backup, raw/checkpoint equality and inert quarantine restore"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn prepared_commander_restores_exact_private_state_without_activating_authority() -> Result<()>
 {
 	for mirror in [false, true] {

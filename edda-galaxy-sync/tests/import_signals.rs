@@ -13,6 +13,10 @@ const WAIT: Duration = Duration::from_secs(90);
 
 #[tokio::test]
 #[ignore = "explicit owned PostgreSQL fixture proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture verifies interruption and resume against the same committed prefix"
+)]
 async fn import_signals_checkpoint_and_resume() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	for signal in [libc::SIGTERM, libc::SIGINT] {

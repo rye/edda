@@ -2,18 +2,6 @@ use super::*;
 
 #[test]
 fn full_raw_witness_matches_directory_and_all_supported_fact_scopes() -> Result<()> {
-	let fixture: Value = serde_json::from_str(include_str!(
-		"../../../edda-galaxy-contract/tests/fixtures/semantic-roundtrip.json"
-	))?;
-	let raw = &fixture["inputs"][0];
-	let sha = "a".repeat(64);
-	let artifact = "b".repeat(64);
-	let full = spansh_record_with_raw_digest(raw, World::Live, Some(&artifact), &sha)?;
-	let narrow = spansh_directory_with_raw_digest(raw, World::Live, Some(&artifact), &sha)?;
-	assert_eq!(
-		serde_json::to_value((&full.directory, &full.directory_evidence))?,
-		serde_json::to_value(narrow)?
-	);
 	fn check(value: &Value, sha: &str, artifact: &str) -> usize {
 		match value {
 			Value::Object(object) => {
@@ -34,14 +22,29 @@ fn full_raw_witness_matches_directory_and_all_supported_fact_scopes() -> Result<
 			_ => 0,
 		}
 	}
+	let fixture: Value = serde_json::from_str(include_str!(
+		"../../../edda-galaxy-contract/tests/fixtures/semantic-roundtrip.json"
+	))?;
+	let raw = &fixture["inputs"][0];
+	let sha = "a".repeat(64);
+	let artifact = "b".repeat(64);
+	let full = spansh_record_with_raw_digest(raw, World::Live, Some(&artifact), &sha)?;
+	let narrow = spansh_directory_with_raw_digest(raw, World::Live, Some(&artifact), &sha)?;
+	assert_eq!(
+		serde_json::to_value((&full.directory, &full.directory_evidence))?,
+		serde_json::to_value(narrow)?
+	);
 	assert!(check(&serde_json::to_value(&full)?, &sha, &artifact) > 20);
-	assert!(!full.commerce.is_empty());
+	assert_ne!(
+		full.commerce,
+		[] as [edda_galaxy_contract::CommerceObservation; 0]
+	);
 	assert!(spansh_record_with_raw_digest(raw, World::Live, None, "not-a-digest").is_err());
 	Ok(())
 }
 #[test]
 fn directory_matches_full_adapter_without_requiring_details() -> Result<()> {
-	let mut raw = json!({"id64":18446744073709551615u64,"name":"Synthetic","coords":{"x":0,"y":0,"z":0},"date":"2026-11-01 00:00:00","bodies":[]});
+	let mut raw = json!({"id64":18_446_744_073_709_551_615_u64,"name":"Synthetic","coords":{"x":0,"y":0,"z":0},"date":"2026-11-01 00:00:00","bodies":[]});
 	let full = spansh_record(&raw, World::Live, Some(&"a".repeat(64)))?;
 	let narrow = spansh_directory(&raw, World::Live, Some(&"a".repeat(64)))?;
 	assert_eq!(

@@ -48,30 +48,30 @@ pub(crate) fn body_view(value: &Value, system_address: Option<&str>) -> Value {
 				evidence(source)
 			};
 		}
-		detail["scan"] = dossier
-			.get("scan")
-			.filter(|scan| !scan.is_null())
-			.map(|scan| {
-				let mut scan_out = subset(
-					scan,
-					&[
-						"planet_class",
-						"star_type",
-						"landable",
-						"atmosphere_type",
-						"temperature_k",
-						"distance_from_arrival_ls",
-						"was_discovered",
-						"was_mapped",
-						"was_footfalled",
-					],
-				);
-				if let Some(source) = scan.get("evidence") {
-					scan_out["evidence"] = evidence(source);
-				}
-				scan_out
-			})
-			.unwrap_or(Value::Null);
+		detail["scan"] =
+			dossier
+				.get("scan")
+				.filter(|scan| !scan.is_null())
+				.map_or(Value::Null, |scan| {
+					let mut scan_out = subset(
+						scan,
+						&[
+							"planet_class",
+							"star_type",
+							"landable",
+							"atmosphere_type",
+							"temperature_k",
+							"distance_from_arrival_ls",
+							"was_discovered",
+							"was_mapped",
+							"was_footfalled",
+						],
+					);
+					if let Some(source) = scan.get("evidence") {
+						scan_out["evidence"] = evidence(source);
+					}
+					scan_out
+				});
 		detail["signal_reports"] = json!(
 			dossier
 				.get("signal_reports")
@@ -129,21 +129,19 @@ pub(crate) fn body_context_view(value: &Value) -> Value {
 	out["system"] = value
 		.get("system")
 		.filter(|system| !system.is_null())
-		.map(|system| {
+		.map_or(Value::Null, |system| {
 			let mut out = subset(system, &["system_address", "system_name"]);
 			if let Some(source) = system.get("evidence") {
 				out["evidence"] = evidence(source);
 			}
 			out
-		})
-		.unwrap_or(Value::Null);
+		});
 	let system_address =
 		private_views::decimal(value.get("system").and_then(|s| s.get("system_address")));
 	for key in ["current_body", "last_scanned_body"] {
-		out[key] = value
-			.get(key)
-			.map(|body| body_view(body, system_address.as_deref()))
-			.unwrap_or(Value::Null);
+		out[key] = value.get(key).map_or(Value::Null, |body| {
+			body_view(body, system_address.as_deref())
+		});
 	}
 	out["selected_target"] = json!({"status":"unsupported", "reason":"journal body context does not establish current navigation selection"});
 	if let Some(coverage) = value.get("journal_coverage") {
@@ -188,32 +186,29 @@ pub(crate) fn commander_context_view(v: &Value) -> Value {
 			"freshness_policy",
 		],
 	);
-	out["confirmed_location"] = v
-		.get("confirmed_location")
-		.map(|l| {
-			if l.is_null() {
-				Value::Null
-			} else {
-				let mut location = subset(
-					l,
-					&[
-						"system_name",
-						"system_address",
-						"star_pos_ly",
-						"observed_at",
-						"received_at_unix",
-						"sequence",
-						"source_time_status",
-					],
-				);
-				if let Some(observation) = l.get("observation") {
-					location["observation"] = private_views::observation(observation);
-				}
-				private_views::normalize_time(&mut location);
-				location
+	out["confirmed_location"] = v.get("confirmed_location").map_or(Value::Null, |l| {
+		if l.is_null() {
+			Value::Null
+		} else {
+			let mut location = subset(
+				l,
+				&[
+					"system_name",
+					"system_address",
+					"star_pos_ly",
+					"observed_at",
+					"received_at_unix",
+					"sequence",
+					"source_time_status",
+				],
+			);
+			if let Some(observation) = l.get("observation") {
+				location["observation"] = private_views::observation(observation);
 			}
-		})
-		.unwrap_or(Value::Null);
+			private_views::normalize_time(&mut location);
+			location
+		}
+	});
 	if out.get("stale").is_some() {
 		out["stale"] = out["confirmed_location"]
 			.get("observation")

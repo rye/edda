@@ -3,6 +3,10 @@ use crate::{CheckpointBounds, Projection, decode_checkpoint, encode_checkpoint, 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
+/// # Errors
+///
+/// Returns an error if the checkpoint cannot be encoded or stored, or the database rejects
+/// its generation or prefix.
 pub async fn save_runtime_projection(
 	db: &mut PgConnection,
 	generation: uuid::Uuid,
@@ -19,6 +23,10 @@ pub struct RuntimeContext {
 	pub received_through: u64,
 	pub transport_gap: bool,
 }
+/// # Errors
+///
+/// Returns an error if the checkpoint is unavailable, violates its bounds, or cannot be read
+/// or decoded.
 pub async fn read_runtime_context(
 	db: &mut PgConnection,
 	bounds: &CheckpointBounds,
@@ -45,6 +53,9 @@ pub async fn read_runtime_context(
 	}))
 }
 
+/// # Errors
+///
+/// Returns an error if the database rejects or cannot create the requested generation.
 pub async fn new_generation(
 	db: &mut PgConnection,
 	parser: u32,
@@ -74,6 +85,10 @@ pub async fn new_generation(
 		}
 	}
 }
+/// # Errors
+///
+/// Returns an error if the checkpoint cannot be encoded or stored, or the database rejects
+/// its generation or prefix.
 pub async fn save_projection(
 	db: &mut PgConnection,
 	generation: uuid::Uuid,
@@ -114,6 +129,11 @@ pub struct GenerationCheckpoint {
 	pub projection: Projection,
 }
 /// Offline operator/rebuild port; service readers receive only the active view.
+///
+/// # Errors
+///
+/// Returns an error if the checkpoint is unavailable, violates its bounds, or cannot be read
+/// or decoded.
 pub async fn read_generation(
 	db: &mut PgConnection,
 	generation: uuid::Uuid,
@@ -195,6 +215,10 @@ async fn activate_inner(
 	}
 }
 
+/// # Errors
+///
+/// Returns an error if the requested generation cannot be activated with the current
+/// checkpoint or database state.
 pub async fn activate_generation(
 	db: &mut PgConnection,
 	generation: uuid::Uuid,
@@ -202,6 +226,10 @@ pub async fn activate_generation(
 ) -> Result<Value> {
 	activate_inner(db, generation, expected, false).await
 }
+/// # Errors
+///
+/// Returns an error if the requested generation cannot be activated with the current
+/// checkpoint or database state.
 pub async fn activate_runtime_generation(
 	db: &mut PgConnection,
 	generation: uuid::Uuid,

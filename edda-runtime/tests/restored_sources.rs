@@ -23,19 +23,15 @@ fn request(address: u64) -> Request {
 		required_observed_after: None,
 		retry_seconds: 3600,
 		max_attempts: 3,
-		max_bytes: 1048576,
+		max_bytes: 1_048_576,
 		max_bodies: 100,
 	}
 }
-fn fixture(address: u64) -> Result<common::Extract> {
+fn fixture(address: u64, x: f64) -> Result<common::Extract> {
 	common::Extract::for_system(
 		address,
 		&format!("Public {address}"),
-		PositionLy {
-			x: address as f64,
-			y: 0.,
-			z: 0.,
-		},
+		PositionLy { x, y: 0., z: 0. },
 		json!([common::body(
 			1,
 			"Public body",
@@ -47,6 +43,10 @@ fn fixture(address: u64) -> Result<common::Extract> {
 }
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL restored-source ownership/quiescence/fence proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn restored_paths_and_physical_observations_are_invalidated_without_identity_loss()
 -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
@@ -65,7 +65,7 @@ async fn restored_paths_and_physical_observations_are_invalidated_without_identi
 			.is_err(),
 		"service login invoked operator restore mutation"
 	);
-	let complete = fixture(42)?;
+	let complete = fixture(42, 42.0)?;
 	let complete_source = PreparedSource::inspect(&complete.0)?;
 	edda_ingestion::register_prepared_source(&mut runtime, &complete_source).await?;
 	edda_ingestion::enqueue(&mut runtime, &request(42)).await?;
@@ -74,7 +74,7 @@ async fn restored_paths_and_physical_observations_are_invalidated_without_identi
 		.context("complete lease missing")?;
 	edda_ingestion::finish(&mut runtime, &lease).await?;
 	let durable:Value=sqlx::query_scalar("SELECT jsonb_build_object('system',(SELECT jsonb_agg(to_jsonb(s)) FROM edda_catalog.system_catalog s),'body',(SELECT jsonb_agg(to_jsonb(b)) FROM edda_catalog.body_catalog b),'receipt',(SELECT receipt FROM edda_ingestion.work WHERE id=$1),'generation',(SELECT generation FROM edda_catalog.catalog_state WHERE singleton))").bind(&lease.job_id).fetch_one(&mut admin).await?;
-	let pending = fixture(43)?;
+	let pending = fixture(43, 43.0)?;
 	edda_ingestion::register_prepared_source(&mut runtime, &PreparedSource::inspect(&pending.0)?)
 		.await?;
 	edda_ingestion::enqueue(&mut runtime, &request(43)).await?;

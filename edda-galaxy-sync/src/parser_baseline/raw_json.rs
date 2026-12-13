@@ -1,6 +1,6 @@
 //! Reject ambiguous raw object fields before Value can discard earlier values.
-//! This preflight recognizes key tokens; serde_json remains the grammar and
-//! number parser. No key, raw value or serde exception escapes in diagnostics.
+//! This preflight recognizes key tokens. `serde_json` parses the grammar and
+//! numbers. No key, raw value or serde exception escapes in diagnostics.
 use edda_sources::{FailureReason, SourceFailureCode};
 use serde_json::Value;
 use std::collections::BTreeSet;

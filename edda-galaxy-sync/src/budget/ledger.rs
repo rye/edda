@@ -1,5 +1,12 @@
 //! Explicit operator binding, separate from manifests so updates cannot silently
 //! revert a measured root to the older, narrower filesystem inventory.
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use super::*;
 use edda_galaxy::tiered::{load_market_ledger, markets};
 use std::{io::Read, os::unix::fs::MetadataExt};
@@ -98,7 +105,7 @@ pub(super) async fn report(root: &Path, db: &mut PgConnection) -> Result<Value> 
 		"ledger expired before admission completed"
 	);
 	Ok(
-		json!({"admitted":true,"mode":"measured-ledger-v1","budget_mode":limit.mode(),"hard_budget_bytes":limit.ceiling_bytes,"accounted_total_bytes":total,"headroom_bytes":limit.ceiling_bytes.map(|ceiling| ceiling.saturating_sub(total)),"market_relation_bytes":allocation.relation_bytes,"market_external_bytes":allocation.external_bytes,"market_total_bytes":allocation.total_bytes,"market_reserve_bytes":edda_galaxy_contract::MARKET_IN_FLIGHT_BYTES,"overall_other_bytes":other,"extra_operator_margin_bytes":extra_margin,"ledger_remaining_ms":remaining.as_millis() as u64,"filesystem_sample_age_ms":0,"measurement_ms":started.elapsed().as_millis(),"measurement":"Fresh explicit F-D-E ledger plus current SQL market allocation. No second filesystem/SQL sum. Cooperative periodic admission, not an absolute quota; external/in-flight growth and blocked filesystem calls remain risks."}),
+		json!({"admitted":true,"mode":"measured-ledger-v1","budget_mode":limit.mode(),"hard_budget_bytes":limit.ceiling_bytes,"accounted_total_bytes":total,"headroom_bytes":limit.ceiling_bytes.map(|ceiling| ceiling.saturating_sub(total)),"market_relation_bytes":allocation.relation_bytes,"market_external_bytes":allocation.external_bytes,"market_total_bytes":allocation.total_bytes,"market_reserve_bytes":edda_galaxy_contract::MARKET_IN_FLIGHT_BYTES,"overall_other_bytes":other,"extra_operator_margin_bytes":extra_margin,"ledger_remaining_ms":u64::try_from(remaining.as_millis())?,"filesystem_sample_age_ms":0,"measurement_ms":started.elapsed().as_millis(),"measurement":"Fresh explicit F-D-E ledger plus current SQL market allocation. No second filesystem/SQL sum. Cooperative periodic admission, not an absolute quota; external/in-flight growth and blocked filesystem calls remain risks."}),
 	)
 }
 

@@ -3,10 +3,13 @@
 use anyhow::{Result, ensure};
 use edda_galaxy_contract::Accounting;
 
+/// # Errors
+/// Returns an error if the committed counters violate invariants or exceed the supported ordinal
+/// range.
 pub fn validate_committed(a: &Accounting) -> Result<()> {
 	a.validate()?;
 	ensure!(
-		a.scanned_records <= i64::MAX as u64,
+		i64::try_from(a.scanned_records).is_ok(),
 		"source ordinal exceeds its SQL domain"
 	);
 	ensure!(

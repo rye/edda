@@ -12,7 +12,7 @@ use std::{
 	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const APPLICATION_ID: i64 = 1162105138;
+const APPLICATION_ID: i64 = 1_162_105_138;
 const SCHEMA: &str = include_str!("spool.sql");
 const FENCE: &[u8] = b"EDDN queue format 2: messages are in queue.sqlite. This file prevents legacy binaries from recreating the flat-file queue.\n";
 
@@ -171,11 +171,13 @@ impl Queue {
 			|r| Ok((r.get(0)?, r.get(1)?)),
 		)?;
 		ensure!(
-			(bytes as u64)
-				.checked_add(batch_bytes)
+			u64::try_from(bytes)
+				.ok()
+				.and_then(|bytes| bytes.checked_add(batch_bytes))
 				.is_some_and(|n| n <= self.max),
 			"LOSS RISK: queue quota reached; capture stopped"
 		);
+		let sequence = u64::try_from(seq)?;
 		let next = seq
 			.checked_add(i64::try_from(records.len())?)
 			.context("queue sequence overflow")?;
@@ -192,7 +194,7 @@ impl Queue {
 		}
 		tx.execute("UPDATE queue_meta SET next_sequence=?1 WHERE id=1", [next])?;
 		tx.commit()?;
-		Ok(seq as u64)
+		Ok(sequence)
 	}
 }
 
@@ -248,11 +250,11 @@ impl Reader {
 	}
 	pub fn latest(&self) -> Result<u64> {
 		match self {
-			Self::Sqlite(db) => Ok(db.query_row(
+			Self::Sqlite(db) => Ok(u64::try_from(db.query_row(
 				"SELECT coalesce(max(sequence),0) FROM messages",
 				[],
 				|r| r.get::<_, i64>(0),
-			)? as u64),
+			)?)?),
 			Self::Legacy(root) => Ok(storage::records(root)?.last().map_or(0, |r| r.0)),
 		}
 	}

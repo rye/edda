@@ -16,11 +16,11 @@ use sqlx::PgConnection;
 const AGREEMENT_FINGERPRINT: &str =
 	"1ca6d6db57d0a48737e460509a45cbb201fb33f1ca71f4b0b4fb217c78814e8f";
 
-pub(super) fn fingerprint() -> Result<String> {
-	Ok(AGREEMENT_FINGERPRINT.to_owned())
+pub(super) fn fingerprint() -> &'static str {
+	AGREEMENT_FINGERPRINT
 }
 
-/// Caller-supplied immutable server fence, not derived from captured_through.
+/// Caller-supplied immutable server fence, not derived from `captured_through`.
 /// Borrowing prevents mutation during this invocation; it proves no durable
 /// first-attempt publication or cross-process receipt lifecycle.
 pub(super) struct Attempt<'a> {
@@ -140,9 +140,6 @@ impl Consensus {
 		})
 	}
 }
-fn deferred(reason: Deferred) -> Result<Decision> {
-	Ok(Decision::Deferred(reason))
-}
 fn reference_id(reference: &index::CandidateReference) -> String {
 	use std::fmt::Write;
 	let mut text = String::with_capacity(64);
@@ -176,13 +173,13 @@ pub(super) async fn resolve_controlled(
 ) -> Result<Decision> {
 	checkpoint()?;
 	if !attempt.attachment.mapping_supported() {
-		return deferred(Deferred::UnsupportedMapping);
+		return Ok(Decision::Deferred(Deferred::UnsupportedMapping));
 	}
 	let Ok(key) = LookupKey::new(
 		attempt.attachment.market_id.parse()?,
 		&attempt.attachment.original_timestamp,
 	) else {
-		return deferred(Deferred::OriginalInstant);
+		return Ok(Decision::Deferred(Deferred::OriginalInstant));
 	};
 	let enumeration = match index
 		.select(
@@ -196,7 +193,7 @@ pub(super) async fn resolve_controlled(
 		.await
 	{
 		Ok(value) => value,
-		Err(reason) => return deferred(Deferred::Enumeration(reason)),
+		Err(reason) => return Ok(Decision::Deferred(Deferred::Enumeration(reason))),
 	};
 	checkpoint()?;
 	ensure!(
@@ -204,7 +201,7 @@ pub(super) async fn resolve_controlled(
 		"enumeration fence differs"
 	);
 	if enumeration.candidates().next().is_none() {
-		return deferred(Deferred::NoCandidates);
+		return Ok(Decision::Deferred(Deferred::NoCandidates));
 	}
 	ensure!(
 		enumeration
@@ -213,8 +210,48 @@ pub(super) async fn resolve_controlled(
 				&& reference_id(&r) == attempt.attachment.market_event.event_id),
 		"original observation reference is not enumerated"
 	);
+	let consensus = match prove_candidates(
+		archive,
+		db,
+		attempt,
+		limits,
+		work,
+		&mut checkpoint,
+		enumeration.candidates(),
+	)
+	.await?
+	{
+		Ok(consensus) => consensus,
+		Err(reason) => return Ok(Decision::Deferred(reason)),
+	};
+	checkpoint()?;
+	let Ok(current) = archive.capture_processed_read_fence(db).await else {
+		return Ok(Decision::Deferred(Deferred::AuthorityUnavailable));
+	};
+	checkpoint()?;
+	if !attempt.fence.same_authority(&current)
+		|| attempt.fence.processed_through() > current.processed_through()
+	{
+		return Ok(Decision::Deferred(Deferred::AuthorityChanged));
+	}
+	Ok(Decision::Agreed(
+		consensus
+			.finish(&attempt.snapshot.sha256)
+			.context("no proved candidates")?,
+	))
+}
+
+async fn prove_candidates(
+	archive: &OnlineArchive,
+	db: &mut PgConnection,
+	attempt: &Attempt<'_>,
+	limits: &Limits,
+	work: &mut ProcessedReadBudget,
+	checkpoint: &mut impl FnMut() -> Result<()>,
+	candidates: impl Iterator<Item = index::CandidateReference>,
+) -> Result<std::result::Result<Consensus, Deferred>> {
 	let mut consensus = Consensus::default();
-	for reference in enumeration.candidates() {
+	for reference in candidates {
 		checkpoint()?;
 		let mut records = Vec::<JournalRecord>::new();
 		let mut cursor = reference
@@ -230,7 +267,7 @@ pub(super) async fn resolve_controlled(
 			{
 				Ok(value) => value,
 				Err(error) if error.downcast_ref::<ProcessedReadLimit>().is_some() => {
-					return deferred(Deferred::ReadWork);
+					return Ok(Err(Deferred::ReadWork));
 				}
 				Err(error) => return Err(error.context("private context raw proof unavailable")),
 			};
@@ -250,7 +287,7 @@ pub(super) async fn resolve_controlled(
 					.checked_add(raw.raw_line.len())
 					.context("candidate segment byte overflow")?;
 				if records.len() >= limits.segment_records || bytes > limits.segment_bytes {
-					return deferred(Deferred::SegmentLimit);
+					return Ok(Err(Deferred::SegmentLimit));
 				}
 				records.try_reserve(1)?;
 				records.push(raw.clone());
@@ -270,7 +307,9 @@ pub(super) async fn resolve_controlled(
 			);
 		}
 		if first.sequence >= last.sequence {
-			return deferred(Deferred::Semantic(candidate::Deferral::IncompleteSegment));
+			return Ok(Err(Deferred::Semantic(
+				candidate::Deferral::IncompleteSegment,
+			)));
 		}
 		// Only private candidate references vary. Original snapshot, digest,
 		// timestamp spelling, capture clock, revision and fence stay immutable.
@@ -287,30 +326,15 @@ pub(super) async fn resolve_controlled(
 		let verdict = candidate::evaluate(attempt.snapshot, &evidence, &records)?;
 		checkpoint()?;
 		match verdict {
-			candidate::Verdict::Deferred(reason) => return deferred(Deferred::Semantic(reason)),
+			candidate::Verdict::Deferred(reason) => return Ok(Err(Deferred::Semantic(reason))),
 			candidate::Verdict::Candidate(value) => {
 				if !consensus.observe(&value, &attempt.snapshot.sha256) {
-					return deferred(Deferred::Disagreement);
+					return Ok(Err(Deferred::Disagreement));
 				}
 			}
 		}
 	}
-	checkpoint()?;
-	let current = match archive.capture_processed_read_fence(db).await {
-		Ok(value) => value,
-		Err(_) => return deferred(Deferred::AuthorityUnavailable),
-	};
-	checkpoint()?;
-	if !attempt.fence.same_authority(&current)
-		|| attempt.fence.processed_through() > current.processed_through()
-	{
-		return deferred(Deferred::AuthorityChanged);
-	}
-	Ok(Decision::Agreed(
-		consensus
-			.finish(&attempt.snapshot.sha256)
-			.context("no proved candidates")?,
-	))
+	Ok(Ok(consensus))
 }
 
 #[path = "market_context_agreement_tests.rs"]

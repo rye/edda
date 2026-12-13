@@ -1,5 +1,12 @@
 //! Focused extension codec. JSONB keeps unknown source JSON as an encoded string
 //! so PostgreSQL numeric normalization cannot alter its value/hash on a round trip.
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use super::*;
 use serde::de::DeserializeOwned;
 
@@ -135,6 +142,7 @@ pub(super) fn system_bytes(details: &SystemDetails) -> Result<usize> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use edda_galaxy_contract::semantic_hash;
 	#[test]
 	fn ordinary_decimal_extension_retains_its_canonical_hash() -> Result<()> {
 		for token in ["0.000007", "0.0000001", "7e-6", "1.234567890123456789e-20"] {

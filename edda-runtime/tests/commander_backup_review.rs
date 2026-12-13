@@ -65,11 +65,11 @@ impl Fixture {
 			collector_id: CollectorId::new("backup-review")?,
 			stream_id: "backup-review-stream".into(),
 			max_history_records: 1000,
-			max_raw_bytes: 8388608,
-			max_archive_bytes: 16777216,
+			max_raw_bytes: 8_388_608,
+			max_archive_bytes: 16_777_216,
 			max_artifacts: 100,
 			checkpoint: CheckpointBounds {
-				max_bytes: 1048576,
+				max_bytes: 1_048_576,
 				max_material_items_per_category: 8,
 				max_material_name_bytes: 128,
 				max_exploration_systems: 8,
@@ -138,7 +138,7 @@ impl Fixture {
 			&self.lock,
 			100,
 			1000,
-			16777216,
+			16_777_216,
 			60,
 			None,
 		)
@@ -233,7 +233,7 @@ async fn duplicate_records_need_one_exact_canonical_locator_without_mutating_sql
 		.execute(&mut *tx)
 		.await?;
 	ensure!(
-		verify_backup_archive(&mut tx, &f.root, &f.lock, 100, 1000, 16777216, 60, None).await?
+		verify_backup_archive(&mut tx, &f.root, &f.lock, 100, 1000, 16_777_216, 60, None).await?
 			== original
 	);
 	tx.rollback().await?;
@@ -277,7 +277,7 @@ async fn corrupted_checkpoint_and_capacity_refusals_preserve_exact_input() -> Re
 	sqlx::query("UPDATE edda_commander.checkpoint SET state_bytes=$2,state_sha256=$3 WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid").bind(f.generation.to_string()).bind(bytes).bind(hash).execute(&mut f.db).await?;
 	ensure!(f.audit().await? == original);
 	let before = f.body().await?;
-	for (files, records, bytes) in [(1, 1000, 16777216), (100, 2, 16777216), (100, 1000, 1)] {
+	for (files, records, bytes) in [(1, 1000, 16_777_216), (100, 2, 16_777_216), (100, 1000, 1)] {
 		ensure!(
 			verify_backup_archive(&mut f.db, &f.root, &f.lock, files, records, bytes, 60, None)
 				.await
@@ -289,7 +289,7 @@ async fn corrupted_checkpoint_and_capacity_refusals_preserve_exact_input() -> Re
 	// Three unique records inhabit five physical record visits. A finite
 	// traversal budget is conservative even when the public receipt count fits.
 	ensure!(
-		verify_backup_archive(&mut f.db, &f.root, &f.lock, 100, 3, 16777216, 60, None)
+		verify_backup_archive(&mut f.db, &f.root, &f.lock, 100, 3, 16_777_216, 60, None)
 			.await
 			.is_err()
 	);
@@ -406,7 +406,7 @@ async fn one_second_backup_budget_does_not_wait_two_seconds_for_writer_fence() -
 	let started = Instant::now();
 	let outcome = tokio::time::timeout(
 		Duration::from_secs(3),
-		verify_backup_archive(&mut f.db, &f.root, &f.lock, 100, 1000, 16777216, 1, None),
+		verify_backup_archive(&mut f.db, &f.root, &f.lock, 100, 1000, 16_777_216, 1, None),
 	)
 	.await?;
 	let elapsed = started.elapsed();
@@ -482,10 +482,10 @@ async fn backup_fingerprints_are_independent_of_caller_float_formatting() -> Res
 #[ignore = "owned isolated commander backup decoder failures do not expose private normalized values"]
 async fn checkpoint_decode_failure_does_not_expose_private_values_in_operator_error() -> Result<()>
 {
+	const PRIVATE: &str = "PRIVATE_BACKUP_CHECKPOINT_VALUE_MUST_NOT_APPEAR_IN_ERROR";
 	let mut f = Fixture::new().await?;
 	let bytes:Vec<u8>=sqlx::query_scalar("SELECT state_bytes FROM edda_commander.checkpoint WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid").bind(f.generation.to_string()).fetch_one(&mut f.db).await?;
 	let mut body: Value = serde_json::from_slice(&bytes)?;
-	const PRIVATE: &str = "PRIVATE_BACKUP_CHECKPOINT_VALUE_MUST_NOT_APPEAR_IN_ERROR";
 	body["parser_version"] = json!(PRIVATE);
 	let invalid = serde_json::to_vec(&body)?;
 	sqlx::query("UPDATE edda_commander.checkpoint SET state_bytes=$2,state_sha256=pg_catalog.encode(pg_catalog.sha256($2),'hex') WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid").bind(f.generation.to_string()).bind(invalid).execute(&mut f.db).await?;

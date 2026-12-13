@@ -104,6 +104,10 @@ fn stamp(date: Option<&[u8]>) -> Result<Option<String>> {
 /// Split or resume in an output directory owned by this run. Each invocation
 /// holds an exclusive writer lock. The manifest is the consumer's publication
 /// boundary and SQLite may lead it by one durable shard after an interruption.
+///
+/// # Errors
+/// Returns an error for invalid settings, an inconsistent checkpoint, or a
+/// failure to open the source, compress data, or publish the queue.
 pub fn split(
 	input: &Input,
 	output: &Path,
@@ -134,6 +138,10 @@ pub fn split(
 
 type RunHooks<'a, F> = (u64, &'a dyn Fn(&Path) -> io::Result<u64>, F);
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "the writer lock spans resume validation, shard commits, and manifest publication"
+)]
 fn run(
 	input: &Input,
 	output: &Path,
@@ -153,7 +161,7 @@ fn run(
 		version: 2,
 		source,
 		tier: tier.to_owned(),
-		shard_systems: policy.systems.map(|value| value.get()),
+		shard_systems: policy.systems.map(std::num::NonZeroU64::get),
 		index_systems: policy.index_systems,
 		zstd_level: policy.zstd_level,
 		complete: false,

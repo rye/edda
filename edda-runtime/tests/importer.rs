@@ -23,8 +23,8 @@ fn request(address: u64, tier: DetailTier) -> Request {
 		required_observed_after: None,
 		retry_seconds: 3600,
 		max_attempts: 5,
-		max_bytes: 67108864,
-		max_bodies: 100000,
+		max_bytes: 67_108_864,
+		max_bodies: 100_000,
 	}
 }
 fn normalized(line: &str, tier: DetailTier) -> Result<String> {
@@ -115,7 +115,7 @@ async fn run_registered(
 	);
 	edda_ingestion::finish(db, &lease).await
 }
-fn projection_source(position: Value, percent: f64, time: &str) -> Value {
+fn projection_source(position: &Value, percent: f64, time: &str) -> Value {
 	let mut body = common::body(1, "Projection body", json!([]), json!({"polonium":percent}));
 	body["observed_at"] = json!(time);
 	json!({"system_address":"42","name":"Projection public","position_ly":position,"bodies":[body],"provider":"edsm","observed_at":time})
@@ -130,18 +130,22 @@ fn update_manifest(fixture: &common::Extract, change: impl FnOnce(&mut Value)) -
 
 #[tokio::test]
 #[ignore = "explicit restricted importer multi-chunk privacy, eviction/rehydration and parser-revision parity proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn restricted_stream_preserves_public_privacy_stable_identity_and_corrected_projection()
 -> Result<()> {
 	let (_database, mut admin, mut importer, _resources) = profile().await?;
 	let base = common::Extract::from_system(
-		projection_source(json!({"x":42,"y":0,"z":0}), 1.5, "2030-01-01T00:00:00Z"),
+		projection_source(&json!({"x":42,"y":0,"z":0}), 1.5, "2030-01-01T00:00:00Z"),
 		"projection-snapshot",
 	)?;
 	// Unknown prepared fields and private acquisition geometry may cross chunk
 	// boundaries, but must never become public observation/manifest metadata.
 	let path = base.0.join("systems.jsonl");
 	let mut row: Value = serde_json::from_str(std::fs::read_to_string(&path)?.trim())?;
-	row["system"]["private_preparation_padding"] = json!("é".repeat(600000));
+	row["system"]["private_preparation_padding"] = json!("é".repeat(600_000));
 	let mut bytes = serde_json::to_vec(&row)?;
 	bytes.push(b'\n');
 	std::fs::write(&path, &bytes)?;
@@ -236,7 +240,7 @@ async fn restricted_stream_preserves_public_privacy_stable_identity_and_correcte
 	)
 	.await?;
 	let corrected = common::Extract::from_system(
-		projection_source(Value::Null, 0.25, "2000-01-01T00:00:00Z"),
+		projection_source(&Value::Null, 0.25, "2000-01-01T00:00:00Z"),
 		"projection-reparse",
 	)?;
 	update_manifest(&corrected, |v| {
@@ -292,9 +296,9 @@ fn cache_policy() -> edda_cache::Policy {
 		max_active_per_principal: 4,
 		max_active_global: 8,
 		max_scope_systems: 2,
-		max_job_bytes: 1048576,
+		max_job_bytes: 1_048_576,
 		max_job_bodies: 1000,
-		max_reserved_bytes: 3145728,
+		max_reserved_bytes: 3_145_728,
 		demand_ttl_seconds: 60,
 		cooldown_seconds: 30,
 		background_job_slots: 0,
@@ -467,12 +471,12 @@ async fn an_older_available_parser_cannot_reactivate_superseded_coordinates_or_m
 -> Result<()> {
 	let (_database, mut admin, mut importer, _resources) = profile().await?;
 	let old = common::Extract::from_system(
-		projection_source(json!({"x":42,"y":0,"z":0}), 1.5, "2030-01-01T00:00:00Z"),
+		projection_source(&json!({"x":42,"y":0,"z":0}), 1.5, "2030-01-01T00:00:00Z"),
 		"reverse-projection-snapshot",
 	)?;
 	let manifest: Value = serde_json::from_slice(&std::fs::read(old.0.join("manifest.json"))?)?;
 	let corrected = common::Extract::from_system(
-		projection_source(Value::Null, 0.25, "2000-01-01T00:00:00Z"),
+		projection_source(&Value::Null, 0.25, "2000-01-01T00:00:00Z"),
 		"reverse-reparse",
 	)?;
 	update_manifest(&corrected, |m| {
@@ -516,6 +520,10 @@ async fn an_older_available_parser_cannot_reactivate_superseded_coordinates_or_m
 
 #[tokio::test]
 #[ignore = "explicit real restricted importer SQL scope, checksum, deferred commit and projection proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn restricted_importer_publishes_only_verified_scoped_complete_transactions() -> Result<()> {
 	let mut database = TestDatabase::create().await?;
 	let roles = RoleSet::with_prefix(database.name());
@@ -764,11 +772,11 @@ async fn restricted_importer_publishes_only_verified_scoped_complete_transaction
 async fn repeated_projection_family_entries_do_not_duplicate_immutable_artifacts() -> Result<()> {
 	let (_database, mut admin, mut importer, _resources) = profile().await?;
 	let fixture = common::Extract::from_system(
-		projection_source(json!({"x":42,"y":0,"z":0}), 1.5, "2026-01-01T00:00:00Z"),
+		projection_source(&json!({"x":42,"y":0,"z":0}), 1.5, "2026-01-01T00:00:00Z"),
 		"family-set-source",
 	)?;
 	update_manifest(&fixture, |m| {
-		m["projection_families"] = json!(["system", "system"])
+		m["projection_families"] = json!(["system", "system"]);
 	})?;
 	let first = run_registered(
 		&mut importer,

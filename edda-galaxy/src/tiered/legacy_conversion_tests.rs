@@ -96,7 +96,7 @@ async fn old_exclusion_must_precede_repeatable_snapshot() -> Result<()> {
 			let database=pg.create_database().await?;
 			let mut writer=database.connect().await?;
 			migrate_tiered(&mut writer).await?;
-			let system=json!({"id64":1,"name":"Old retained","coords":{"x":200000,"y":0,"z":0},"date":"2026-10-18T00:00:00Z"});
+			let system=json!({"id64":1,"name":"Old retained","coords":{"x":200_000,"y":0,"z":0},"date":"2026-10-18T00:00:00Z"});
 			crate::ingest_spansh_chunk(&mut writer,&[system],"old").await?;
 			let old:String=sqlx::query_scalar("SELECT chunk FROM edda_galaxy.baseline_system WHERE address='1'").fetch_one(&mut writer).await?;
 			sqlx::query("SELECT pg_advisory_lock(3671360037)").execute(&mut writer).await?;
@@ -122,7 +122,7 @@ async fn old_exclusion_must_precede_repeatable_snapshot() -> Result<()> {
 						tokio::time::sleep(Duration::from_millis(10)).await;
 					}
 				}).await??;
-				let changed=json!({"id64":1,"name":"New retained","coords":{"x":200000,"y":0,"z":0},"date":"2026-11-01T00:00:00Z"});
+				let changed=json!({"id64":1,"name":"New retained","coords":{"x":200_000,"y":0,"z":0},"date":"2026-11-01T00:00:00Z"});
 				// Reentrant old exclusion belongs to this fixture writer only.
 				crate::ingest_spansh_chunk(&mut writer,&[changed],"new").await?;
 				let new:String=sqlx::query_scalar("SELECT chunk FROM edda_galaxy.baseline_system WHERE address='1'").fetch_one(&mut writer).await?;
@@ -142,7 +142,7 @@ async fn old_exclusion_must_precede_repeatable_snapshot() -> Result<()> {
 				fresh.close().await?;Ok::<_,anyhow::Error>(())
 			}).await?;
 			writer.close().await?;Ok::<_,anyhow::Error>(())
-		}=>r,_=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
+		}=>r,()=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
 		println!("{}",json!({"proof":"old_exclusion_before_snapshot","cluster":monitor.summary(),"stale_after_wait_control":result.is_ok()}));
 		drop(monitor);pg.stop().await?;result
 	}).await??;

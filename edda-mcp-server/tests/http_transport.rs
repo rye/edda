@@ -101,7 +101,7 @@ fn hostile_proxy_environment(command: &mut Command, proxy: &str) {
 	}
 	command.env("NO_PROXY", "").env("no_proxy", "");
 }
-fn request(client: &reqwest::Client, url: &str, body: Value) -> reqwest::RequestBuilder {
+fn request(client: &reqwest::Client, url: &str, body: &Value) -> reqwest::RequestBuilder {
 	client
 		.post(url)
 		.bearer_auth(INBOUND)
@@ -132,6 +132,10 @@ async fn ready(client: &reqwest::Client, url: &str, child: &mut Child) -> Result
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof shares a process and verifies transport behavior across connection phases"
+)]
 async fn direct_https_keeps_static_bearer_host_origin_and_upstream_scope() -> Result<()> {
 	let certs = certificates::Certificates::new()?;
 	let upstream = Router::new()
@@ -206,7 +210,7 @@ async fn direct_https_keeps_static_bearer_host_origin_and_upstream_scope() -> Re
 	let client = certs.client()?;
 	ready(&client, &base, &mut child).await?;
 	let list = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
-	let response = request(&client, &url, list.clone())
+	let response = request(&client, &url, &list.clone())
 		.header("Origin", "https://client.example.invalid")
 		.send()
 		.await?;
@@ -217,7 +221,7 @@ async fn direct_https_keeps_static_bearer_host_origin_and_upstream_scope() -> Re
 		("Origin", "https://untrusted.example.invalid"),
 	] {
 		ensure!(
-			request(&client, &url, list.clone())
+			request(&client, &url, &list.clone())
 				.header(header, value)
 				.send()
 				.await?
@@ -225,7 +229,7 @@ async fn direct_https_keeps_static_bearer_host_origin_and_upstream_scope() -> Re
 				== 403
 		);
 	}
-	let result:Value=request(&client,&url,json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_commander_context","arguments":{}}}))
+	let result:Value=request(&client,&url,&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_commander_context","arguments":{}}}))
         .send().await?.error_for_status()?.json().await?;
 	ensure!(!result.to_string().contains(PRIVATE) && result["result"]["isError"] != true);
 	let untrusted = reqwest::Client::builder()
@@ -257,6 +261,10 @@ async fn direct_https_keeps_static_bearer_host_origin_and_upstream_scope() -> Re
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof shares a process and verifies transport behavior across connection phases"
+)]
 async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_input() -> Result<()>
 {
 	let calls = Arc::new(AtomicUsize::new(0));
@@ -324,7 +332,7 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 		.build()?;
 	ready(&client, &origin, &mut child).await?;
 	let list = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
-	let response = request(&client, &url, list.clone())
+	let response = request(&client, &url, &list.clone())
 		.header("Origin", &origin)
 		.send()
 		.await?;
@@ -361,7 +369,7 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 			.as_array()
 			.is_some_and(|rows| rows.len() == 16)
 	);
-	let result: Value = request(&client, &url, json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_commander_context","arguments":{}}})).send().await?.error_for_status()?.json().await?;
+	let result: Value = request(&client, &url, &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_commander_context","arguments":{}}})).send().await?.error_for_status()?.json().await?;
 	let context: Value = serde_json::from_str(
 		result["result"]["content"][0]["text"]
 			.as_str()
@@ -382,7 +390,7 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 		("x-forwarded-authorization", "Bearer other", 400),
 	] {
 		ensure!(
-			request(&client, &url, list.clone())
+			request(&client, &url, &list.clone())
 				.header(name, value)
 				.send()
 				.await?
@@ -392,7 +400,7 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 		);
 	}
 	ensure!(
-		request(&client, &format!("{url}?namespace=other"), list.clone())
+		request(&client, &format!("{url}?namespace=other"), &list.clone())
 			.send()
 			.await?
 			.status()
@@ -413,7 +421,7 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 	);
 	// Forwarded routing hints never replace the exact Host or configured credential.
 	ensure!(
-		request(&client, &url, list)
+		request(&client, &url, &list)
 			.header("x-forwarded-host", "other.example")
 			.header("x-forwarded-proto", "https")
 			.send()
@@ -511,6 +519,10 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 
 #[tokio::test]
 #[ignore = "explicit owned PostgreSQL HTTP readiness and dependency recovery proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof shares a process and verifies transport behavior across connection phases"
+)]
 async fn public_query_readiness_survives_private_outage_and_recovers_after_database_restart()
 -> Result<()> {
 	let mut cluster = edda_test_support::IsolatedPostgres::start().await?;
@@ -573,7 +585,7 @@ async fn public_query_readiness_survives_private_outage_and_recovers_after_datab
 		.build()?;
 	ready(&client, &origin, &mut child).await?;
 	let query = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_system","arguments":{"system_address":"42"}}});
-	let response: Value = request(&client, &format!("{origin}/mcp"), query.clone())
+	let response: Value = request(&client, &format!("{origin}/mcp"), &query.clone())
 		.send()
 		.await?
 		.json()
@@ -609,7 +621,7 @@ async fn public_query_readiness_survives_private_outage_and_recovers_after_datab
 	);
 	cluster.start_stopped().await?;
 	ready(&client, &origin, &mut child).await?;
-	let response: Value = request(&client, &format!("{origin}/mcp"), query)
+	let response: Value = request(&client, &format!("{origin}/mcp"), &query)
 		.send()
 		.await?
 		.json()

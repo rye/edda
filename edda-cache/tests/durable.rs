@@ -14,7 +14,7 @@ use edda_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sqlx::Connection;
 
-fn system(id: u64, x: f64, y: f64, bodies: Value) -> Value {
+fn system(id: u64, x: f64, y: f64, bodies: &Value) -> Value {
 	json!({"system_address":id.to_string(),"name":format!("Synthetic {id}"),"position_ly":{"x":x,"y":y,"z":0},"bodies":bodies,"observed_at":"2026-01-01T00:00:00Z","provider":"edsm"})
 }
 fn interest(x: f64, revision: u64) -> CoarseInterest {
@@ -25,7 +25,7 @@ fn interest(x: f64, revision: u64) -> CoarseInterest {
 		source_revision: revision,
 		confirmed_position: Some(PositionLy { x, y: 0.0, z: 0.0 }),
 		observed_at: Some("2000-01-01T00:00:00Z".into()),
-		received_at_unix: Some(1792950000),
+		received_at_unix: Some(1_792_950_000),
 		transport_gap: false,
 	}
 }
@@ -38,6 +38,10 @@ async fn count(db: &mut sqlx::PgConnection, sql: &str) -> Result<i64> {
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL demand admission, expiry and bounded-source proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Result<()> {
 	let database = TestDatabase::create().await?;
 	let mut db = database.connect().await?;
@@ -49,9 +53,9 @@ async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Resul
 	configure(&mut db, &p, None).await?;
 	let fixture = Extract::from_systems(
 		&[
-			system(42, 0.0, 0.0, Value::Null),
-			system(43, 3.0, 0.0, Value::Null),
-			system(44, 100.0, 0.0, Value::Null),
+			system(42, 0.0, 0.0, &Value::Null),
+			system(43, 3.0, 0.0, &Value::Null),
+			system(44, 100.0, 0.0, &Value::Null),
 		],
 		"public-coordinates",
 	)?;
@@ -169,6 +173,10 @@ async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Resul
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL stale-plan, geographic guard and interest atomicity proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Result<()> {
 	let database = TestDatabase::create().await?;
 	let mut db = database.connect().await?;
@@ -180,10 +188,10 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 	let material = json!([body(1, "Synthetic 1", json!([]), json!({"polonium":1}))]);
 	let fixture = Extract::from_systems(
 		&[
-			system(42, 0.0, 0.0, material.clone()),
-			system(43, 150.0, 0.0, material.clone()),
-			system(44, 150.001, 0.0, material.clone()),
-			system(45, 100.0, 120.0, material),
+			system(42, 0.0, 0.0, &material),
+			system(43, 150.0, 0.0, &material),
+			system(44, 150.001, 0.0, &material),
+			system(45, 100.0, 120.0, &material),
 		],
 		"guard-source",
 	)?;
@@ -228,8 +236,8 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 		.is_err(),
 		"old plan evicted newly pinned data"
 	);
-	let projection = refresh_protection(&mut db).await?;
-	ensure!(projection["pinned_systems"] == 1 && projection["guarded_systems"] == 3);
+	let protected = refresh_protection(&mut db).await?;
+	ensure!(protected["pinned_systems"] == 1 && protected["guarded_systems"] == 3);
 	let source = edda_ingestion::PreparedSource::inspect(&fixture.0)?;
 	edda_ingestion::register_prepared_source(&mut db, &source).await?;
 	let request = edda_ingestion::Request {
@@ -243,7 +251,7 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 		required_observed_after: None,
 		retry_seconds: 3600,
 		max_attempts: 2,
-		max_bytes: 1048576,
+		max_bytes: 1_048_576,
 		max_bodies: 100,
 	};
 	edda_ingestion::enqueue(&mut db, &request).await?;
@@ -350,8 +358,8 @@ async fn independently_prepared_systems_progress_without_full_region_source() ->
 	update_interest(&mut db, &interest(1000.0, 1)).await?;
 	let empty = Extract::from_systems(
 		&[
-			system(42, 0.0, 0.0, Value::Null),
-			system(43, 1.0, 0.0, Value::Null),
+			system(42, 0.0, 0.0, &Value::Null),
+			system(43, 1.0, 0.0, &Value::Null),
 		],
 		"initial-public-points",
 	)?;
@@ -363,13 +371,13 @@ async fn independently_prepared_systems_progress_without_full_region_source() ->
 	)
 	.await?;
 	ensure!(receipt.phase.as_deref() == Some("waiting_for_source"));
-	for id in [42, 43] {
+	for (id, x) in [(42, 0.0), (43, 1.0)] {
 		let full = Extract::from_system(
 			system(
 				id,
-				(id - 42) as f64,
+				x,
 				0.0,
-				json!([body(1, "Synthetic 1", json!([]), json!({"polonium":1}))]),
+				&json!([body(1, "Synthetic 1", json!([]), json!({"polonium":1}))]),
 			),
 			&format!("prepared-{id}"),
 		)?;
@@ -410,7 +418,7 @@ async fn independently_prepared_systems_progress_without_full_region_source() ->
 		42,
 		0.0,
 		0.0,
-		json!([body(1, "Updated 1", json!([]), json!({"polonium":2}))]),
+		&json!([body(1, "Updated 1", json!([]), json!({"polonium":2}))]),
 	);
 	newer["bodies"][0]["observed_at"] = json!("2026-02-01T00:00:00Z");
 	let updated = Extract::from_system(newer, "updated-source-42")?;
@@ -455,15 +463,15 @@ async fn movement_staleness_and_pins_update_bounded_background_priority() -> Res
 	configure(&mut db, &p, None).await?;
 	let points = Extract::from_systems(
 		&[
-			system(42, 0.0, 0.0, Value::Null),
-			system(43, 20.0, 0.0, Value::Null),
-			system(44, 1000.0, 0.0, Value::Null),
+			system(42, 0.0, 0.0, &Value::Null),
+			system(43, 20.0, 0.0, &Value::Null),
+			system(44, 1000.0, 0.0, &Value::Null),
 		],
 		"background-points",
 	)?;
 	edda_catalog::load_extract(&mut db, &points.0).await?;
 	let mut value = interest(0.0, 1);
-	value.received_at_unix = Some(chrono::Utc::now().timestamp() as u64);
+	value.received_at_unix = Some(u64::try_from(chrono::Utc::now().timestamp()).unwrap());
 	update_interest(&mut db, &value).await?;
 	let pinned: i64 =
 		sqlx::query_scalar("SELECT id FROM edda_catalog.system_catalog WHERE system_address=44")
@@ -503,7 +511,7 @@ async fn movement_staleness_and_pins_update_bounded_background_priority() -> Res
 			43,
 			20.0,
 			0.0,
-			json!([body(1, "Synthetic 1", json!([]), json!({"polonium":1}))]),
+			&json!([body(1, "Synthetic 1", json!([]), json!({"polonium":1}))]),
 		),
 		"hydrated-nearest",
 	)?;

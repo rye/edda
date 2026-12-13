@@ -6,6 +6,10 @@ use sqlx::Connection;
 
 #[tokio::test]
 #[ignore = "explicit owned PostgreSQL read-only idle/outer-transaction VXID proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn idle_and_typed_guards_preserve_transaction_ownership_without_global_xid() -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
 	let database = cluster.create_database().await?;

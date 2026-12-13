@@ -37,7 +37,7 @@ where
 	offload(app, move || {
 		let store = store
 			.lock()
-			.map_err(|_| fail(unavailable, "store_unavailable"))?;
+			.map_err(|()| fail(unavailable, "store_unavailable"))?;
 		if store.failed {
 			return Err(fail(FailureKind::Unavailable, "store_restart_required"));
 		}

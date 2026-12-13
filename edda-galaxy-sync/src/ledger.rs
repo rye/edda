@@ -59,6 +59,10 @@ fn add(total: &mut u64, n: u64) -> Result<()> {
 }
 #[derive(Parser)]
 #[command(about = "Explicit metadata-only external allocation ledger; never starts services")]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "independent CLI flags retain their established names and combinations"
+)]
 pub struct Args {
 	#[arg(long, hide_env_values = true)]
 	pub database_url: String,
@@ -425,7 +429,7 @@ pub async fn measure(
 	let began = Instant::now();
 	let start = db_clock(db).await?;
 	let start_time = DateTime::parse_from_rfc3339(&start)?;
-	let until = (start_time + TimeDelta::seconds(args.freshness_seconds as i64))
+	let until = (start_time + TimeDelta::seconds(i64::try_from(args.freshness_seconds)?))
 		.to_rfc3339_opts(SecondsFormat::Nanos, true);
 	let guard = Guard {
 		cancel,
@@ -484,7 +488,7 @@ pub async fn measure(
 	}
 	result.audit["version"] = json!("galaxy-external-ledger-v1");
 	result.audit["entries_visited"] = json!(inventory.visited);
-	result.audit["elapsed_ms"] = json!(began.elapsed().as_millis() as u64);
+	result.audit["elapsed_ms"] = json!(u64::try_from(began.elapsed().as_millis())?);
 	result.audit["free_before"] = json!(free_before);
 	result.audit["free_after"] = json!(free_after);
 	result.audit["scan_free_min"] = json!(inventory.free);
@@ -520,7 +524,7 @@ fn encode(v: &impl Serialize, max: usize) -> Result<Vec<u8>> {
 }
 use std::os::unix::fs::MetadataExt;
 pub struct Publisher {
-	_lock: File,
+	lock: File,
 	parent: PathBuf,
 	parent_id: (u64, u64),
 	lock_path: PathBuf,
@@ -582,7 +586,7 @@ impl Publisher {
 		let parent_meta = fs::metadata(&parent)?;
 		let pending = parent.join(format!(".{name}.{}.pending", std::process::id()));
 		Ok(Self {
-			_lock: lock,
+			lock,
 			parent_id: (parent_meta.dev(), parent_meta.ino()),
 			lock_path,
 			parent,
@@ -593,7 +597,7 @@ impl Publisher {
 	fn check_identity(&self) -> Result<()> {
 		let parent = fs::symlink_metadata(&self.parent)?;
 		let lock = fs::symlink_metadata(&self.lock_path)?;
-		let held = self._lock.metadata()?;
+		let held = self.lock.metadata()?;
 		ensure!(
 			parent.is_dir()
 				&& parent.mode() & 0o022 == 0
@@ -749,7 +753,7 @@ async fn refresh(
 		}
 		let sample = tokio::select! {
 			r=measure(db,args,cancel.clone())=>r,
-			_=cancelled(cancel)=>break,
+			()=cancelled(cancel)=>break,
 		};
 		let (result, guard) = match sample {
 			Ok(sample) => sample,
@@ -772,7 +776,7 @@ async fn refresh(
 		std::io::stdout().write_all(&audit)?;
 		std::io::stdout().write_all(b"\n")?;
 		if pass + 1 < args.runs {
-			tokio::select! {_=tokio::time::sleep(Duration::from_secs(args.interval_seconds))=>{},_=cancelled(cancel)=>break}
+			tokio::select! {()=tokio::time::sleep(Duration::from_secs(args.interval_seconds))=>{},()=cancelled(cancel)=>break}
 		}
 	}
 	Ok(())

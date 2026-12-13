@@ -34,7 +34,7 @@ fn interest(x: f64, revision: u64) -> Result<CoarseInterest> {
 		source_revision: revision,
 		confirmed_position: Some(PositionLy { x, y: 0.0, z: 0.0 }),
 		observed_at: Some("2000-01-01T00:00:00Z".into()),
-		received_at_unix: Some(946684800),
+		received_at_unix: Some(946_684_800),
 		transport_gap: false,
 	})
 }
@@ -129,12 +129,16 @@ async fn body_addresses(db: &mut PgConnection) -> Result<Vec<String>> {
 
 #[tokio::test]
 #[ignore = "actual bounded BroadScan process, shuffled source, frozen cache selection and partial public coverage on disposable SQL"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn source_order_does_not_control_geographic_admission_and_interest_is_frozen() -> Result<()> {
 	for reverse in [false, true] {
 		let mut database = TestDatabase::create().await?;
 		let mut db = database.connect().await?;
 		let resource = setup(&mut db).await?;
-		edda_cache::update_interest(&mut db, &interest(0.000001, 2)?).await?;
+		edda_cache::update_interest(&mut db, &interest(0.000_001, 2)?).await?;
 		let pinned = common::Extract::for_system(
 			900,
 			"Pinned",
@@ -203,7 +207,7 @@ async fn source_order_does_not_control_geographic_admission_and_interest_is_froz
 		);
 		let current = latest(&mut db).await?;
 		ensure!(
-			current.plan.selection["interest"]["confirmed_position"]["x"] == 0.000001
+			current.plan.selection["interest"]["confirmed_position"]["x"] == 0.000_001
 				&& current.plan.selection["demands"].as_array().unwrap().len() == 1
 		);
 		let complete:i64=sqlx::query_scalar("SELECT count(*) FROM edda_catalog.source_system_coverage c JOIN edda_catalog.source_artifact a USING(artifact_key) WHERE a.source_sha256=$1 AND (c.status='complete' OR a.manifest->'source_scan_complete'='true'::jsonb)").bind(&sha).fetch_one(&mut db).await?;
@@ -262,6 +266,10 @@ async fn source_order_does_not_control_geographic_admission_and_interest_is_froz
 
 #[tokio::test]
 #[ignore = "actual BroadScan rollback-after-merge, zero replay/prefix fencing, wrong artifact and bounded detail continuation"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn failed_chunk_rolls_back_then_resume_replays_from_zero_without_duplicate_publication()
 -> Result<()> {
 	let database = TestDatabase::create().await?;
@@ -386,7 +394,7 @@ async fn source_bytes_are_authenticated_before_the_parser_can_observe_a_changed_
 	let stage = resource.policy.staging_root.join("witness");
 	fs::create_dir(&stage)?;
 	let guard =
-		Arc::new(edda_ingestion::begin_acquisition(&mut db, &output, &stage, 1048576, 30).await?);
+		Arc::new(edda_ingestion::begin_acquisition(&mut db, &output, &stage, 1_048_576, 30).await?);
 	let witness_file = stage.join("integrity.bin");
 	let witness = witness::build(
 		&input,

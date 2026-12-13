@@ -5,6 +5,10 @@ use std::{net::SocketAddr, path::PathBuf};
 #[command(
 	about = "Edda private journal ingestion prototype; optional direct HTTPS or separately managed TLS proxy"
 )]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "independent switches preserve the established CLI flags"
+)]
 pub(crate) struct Args {
 	/// Local dashboard access without a reader token. Only enable on a trusted network.
 	#[arg(long)]

@@ -32,7 +32,7 @@ fn limits() -> RebindLimits {
 	RebindLimits {
 		max_files: 100,
 		max_records: 100,
-		max_archive_bytes: 2097152,
+		max_archive_bytes: 2_097_152,
 		max_seconds: 60,
 	}
 }
@@ -50,11 +50,11 @@ async fn fixture(extra_generations: u32) -> Result<Fixture> {
 		collector_id: CollectorId::new("review-collector")?,
 		stream_id: "review-stream".into(),
 		max_history_records: 100,
-		max_raw_bytes: 1048576,
-		max_archive_bytes: 2097152,
+		max_raw_bytes: 1_048_576,
+		max_archive_bytes: 2_097_152,
 		max_artifacts: 100,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 32,
 			max_material_name_bytes: 128,
 			max_exploration_systems: 32,
@@ -87,7 +87,7 @@ async fn fixture(extra_generations: u32) -> Result<Fixture> {
 			byte_offset: 0,
 			raw_line,
 		},
-		received_at_unix: 1792908010,
+		received_at_unix: 1_792_908_010,
 	};
 	private::private_write(&archive.legacy_path(1), &serde_json::to_vec(&record)?)?;
 	edda_commander::bootstrap_archive(&mut db, &archive.path, 60).await?;
@@ -164,6 +164,10 @@ async fn coarse(db: &mut PgConnection) -> Result<CoarseInterest> {
 
 #[tokio::test]
 #[ignore = "explicit isolated rebind wrong-CAS, seven phase retries and cache epoch review"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn rebind_retries_one_frozen_operation_and_forces_new_cache_generation() -> Result<()> {
 	let mut f = fixture(0).await?;
 	let before = inventory(&mut f.db).await?;
@@ -224,15 +228,15 @@ async fn rebind_retries_one_frozen_operation_and_forces_new_cache_generation() -
 			"requested phase was not observed: {stage:?}: {result:?}"
 		);
 		ensure!(fs::read(f.target.join("records/00000000000000000001.json"))? == raw);
-		if stage != RebindStage::QuarantineCleared {
+		if stage == RebindStage::QuarantineCleared {
+			ensure!(!f.target.join(".restore-incomplete").exists());
+		} else {
 			ensure!(fs::read(f.target.join(".restore-incomplete"))? == f.quarantine);
 			ensure!(
 				OnlineArchive::open(&mut f.db, &f.target, &f.authority)
 					.await
 					.is_err()
 			);
-		} else {
-			ensure!(!f.target.join(".restore-incomplete").exists());
 		}
 		if stage == RebindStage::Prepared {
 			let intent: Value = sqlx::query_scalar(
@@ -401,6 +405,10 @@ async fn refusal_preserves_pre28_public_acl_and_full_history_before_any_migratio
 
 #[tokio::test]
 #[ignore = "explicit isolated actual service and definer-current/operator-session boundary review"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn service_and_untrusted_session_cannot_rebind_or_gain_connect() -> Result<()> {
 	let mut f = fixture(0).await?;
 	let login = format!("{}_review_reader", f.database.name());

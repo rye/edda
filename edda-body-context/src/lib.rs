@@ -31,6 +31,10 @@ impl Evidence {
 	}
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[expect(
+	clippy::struct_field_names,
+	reason = "Checkpoint and context JSON retain their system_address and system_name fields"
+)]
 struct System {
 	system_address: String,
 	system_name: Option<String>,
@@ -113,7 +117,72 @@ fn finite(v: &Value, key: &str) -> Option<f64> {
 	v.get(key)?.as_f64().filter(|n| n.is_finite() && *n >= 0.0)
 }
 
+fn current_body_basis(kind: &str, v: &Value) -> Option<&'static str> {
+	Some(match kind {
+		"ApproachBody" => "approach",
+		"SupercruiseExit" => "arrived",
+		"Location" => "reported_location",
+		"Touchdown"
+			if v.get("OnPlanet").and_then(Value::as_bool) != Some(false)
+				&& v.get("OnStation").and_then(Value::as_bool) != Some(true) =>
+		{
+			"landed"
+		}
+		_ => return None,
+	})
+}
+
+fn scan(v: &Value, ev: Evidence) -> Scan {
+	Scan {
+		evidence: ev,
+		planet_class: text(v, "PlanetClass"),
+		star_type: text(v, "StarType"),
+		landable: v.get("Landable").and_then(Value::as_bool),
+		atmosphere_type: text(v, "AtmosphereType"),
+		temperature_k: finite(v, "SurfaceTemperature"),
+		distance_from_arrival_ls: finite(v, "DistanceFromArrivalLS"),
+		was_discovered: v.get("WasDiscovered").and_then(Value::as_bool),
+		was_mapped: v.get("WasMapped").and_then(Value::as_bool),
+		was_footfalled: v.get("WasFootfalled").and_then(Value::as_bool),
+	}
+}
+
+fn apply_signals(body: &mut Dossier, v: &Value, kind: &str, ev: Evidence) {
+	let items = v.get("Signals").and_then(Value::as_array);
+	let signals = items.map(|items| {
+		items
+			.iter()
+			.take(MAX_SIGNALS)
+			.map(|s| {
+				let canonical_type = text(s, "Type");
+				let category = match canonical_type.as_deref() {
+					Some("$SAA_SignalType_Biological;") => "biological",
+					Some("$SAA_SignalType_Geological;") => "geological",
+					Some("$PlanetaryMiningLocation_Name;") => "planetary_mining",
+					Some("$SAA_SignalType_Human;") => "human",
+					Some(_) => "other",
+					None => "unknown",
+				};
+				Signal {
+					canonical_type,
+					display_name: text(s, "Type_Localised"),
+					category: category.into(),
+					count: s.get("Count").and_then(Value::as_u64),
+				}
+			})
+			.collect()
+	});
+	body.signal_reports
+		.retain(|r| r.evidence.event_kind != kind);
+	body.signal_reports.push(SignalReport {
+		evidence: ev,
+		signals,
+		truncated: items.is_some_and(|a| a.len() > MAX_SIGNALS),
+	});
+}
+
 impl BodyContextState {
+	#[must_use]
 	pub fn checkpoint_within_bounds(&self) -> bool {
 		self.bodies.len() <= MAX_BODIES
 			&& self
@@ -148,33 +217,16 @@ impl BodyContextState {
 	}
 	/// Original durable receipt belongs to this event only. Existing callers
 	/// without receipt metadata retain the legacy unknown-receipt encoding.
+	///
+	/// # Panics
+	///
+	/// Panics if the body inserted for the incoming event is missing from the context map.
 	pub fn apply_with_receipt(&mut self, v: &Value, sequence: u64, received_at_unix: Option<u64>) {
 		let kind = v.get("event").and_then(Value::as_str).unwrap_or_default();
-		if matches!(kind, "Location" | "FSDJump" | "CarrierJump") {
-			let valid_pos = v.get("StarPos").and_then(Value::as_array).is_some_and(|p| {
-				p.len() == 3 && p.iter().all(|n| n.as_f64().is_some_and(f64::is_finite))
-			});
-			if !valid_pos {
-				return;
-			}
-			let Some(system_address) = address(v) else {
-				return;
-			};
-			if self
-				.system
-				.as_ref()
-				.is_none_or(|s| s.system_address != system_address)
-			{
-				*self = Self::default();
-			}
-			self.system = Some(System {
-				system_address,
-				system_name: text(v, "StarSystem"),
-				evidence: evidence(v, sequence, received_at_unix),
-			});
-			if kind == "Location" {
-				self.current_body = None;
-			}
+		if matches!(kind, "Location" | "FSDJump" | "CarrierJump")
+			&& !self.update_system(v, sequence, received_at_unix, kind)
+		{
+			return;
 		}
 		// A departure is evidence that the previous body's context is no longer current.
 		if matches!(kind, "StartJump" | "Liftoff") {
@@ -240,22 +292,11 @@ impl BodyContextState {
 		}
 		let body = self.bodies.get_mut(&id).unwrap();
 		if name.is_some() {
-			body.body_name = name.clone();
+			body.body_name.clone_from(&name);
 			body.name_evidence = Some(ev.clone());
 		}
 		if kind == "Scan" {
-			body.scan = Some(Scan {
-				evidence: ev.clone(),
-				planet_class: text(v, "PlanetClass"),
-				star_type: text(v, "StarType"),
-				landable: v.get("Landable").and_then(Value::as_bool),
-				atmosphere_type: text(v, "AtmosphereType"),
-				temperature_k: finite(v, "SurfaceTemperature"),
-				distance_from_arrival_ls: finite(v, "DistanceFromArrivalLS"),
-				was_discovered: v.get("WasDiscovered").and_then(Value::as_bool),
-				was_mapped: v.get("WasMapped").and_then(Value::as_bool),
-				was_footfalled: v.get("WasFootfalled").and_then(Value::as_bool),
-			});
+			body.scan = Some(scan(v, ev.clone()));
 			self.last_scanned_body = Some(Reference {
 				body_id: id,
 				body_name: body.body_name.clone(),
@@ -263,49 +304,10 @@ impl BodyContextState {
 				evidence: ev,
 			});
 		} else if matches!(kind, "SAASignalsFound" | "FSSBodySignals") {
-			let items = v.get("Signals").and_then(Value::as_array);
-			let signals = items.map(|items| {
-				items
-					.iter()
-					.take(MAX_SIGNALS)
-					.map(|s| {
-						let canonical_type = text(s, "Type");
-						let category = match canonical_type.as_deref() {
-							Some("$SAA_SignalType_Biological;") => "biological",
-							Some("$SAA_SignalType_Geological;") => "geological",
-							Some("$PlanetaryMiningLocation_Name;") => "planetary_mining",
-							Some("$SAA_SignalType_Human;") => "human",
-							Some(_) => "other",
-							None => "unknown",
-						};
-						Signal {
-							canonical_type,
-							display_name: text(s, "Type_Localised"),
-							category: category.into(),
-							count: s.get("Count").and_then(Value::as_u64),
-						}
-					})
-					.collect()
-			});
-			body.signal_reports
-				.retain(|r| r.evidence.event_kind != kind);
-			body.signal_reports.push(SignalReport {
-				evidence: ev,
-				signals,
-				truncated: items.is_some_and(|a| a.len() > MAX_SIGNALS),
-			});
+			apply_signals(body, v, kind, ev);
 		} else {
-			let basis = match kind {
-				"ApproachBody" => "approach",
-				"SupercruiseExit" => "arrived",
-				"Location" => "reported_location",
-				"Touchdown"
-					if v.get("OnPlanet").and_then(Value::as_bool) != Some(false)
-						&& v.get("OnStation").and_then(Value::as_bool) != Some(true) =>
-				{
-					"landed"
-				}
-				_ => return,
+			let Some(basis) = current_body_basis(kind, v) else {
+				return;
 			};
 			self.current_body = Some(Reference {
 				body_id: id,
@@ -315,7 +317,41 @@ impl BodyContextState {
 			});
 		}
 	}
-	fn reference(&self, r: &Option<Reference>) -> Value {
+	fn update_system(
+		&mut self,
+		v: &Value,
+		sequence: u64,
+		received_at_unix: Option<u64>,
+		kind: &str,
+	) -> bool {
+		let valid_pos = v.get("StarPos").and_then(Value::as_array).is_some_and(|p| {
+			p.len() == 3 && p.iter().all(|n| n.as_f64().is_some_and(f64::is_finite))
+		});
+		if !valid_pos {
+			return false;
+		}
+		let Some(system_address) = address(v) else {
+			return false;
+		};
+		if self
+			.system
+			.as_ref()
+			.is_none_or(|s| s.system_address != system_address)
+		{
+			*self = Self::default();
+		}
+		self.system = Some(System {
+			system_address,
+			system_name: text(v, "StarSystem"),
+			evidence: evidence(v, sequence, received_at_unix),
+		});
+		if kind == "Location" {
+			self.current_body = None;
+		}
+		true
+	}
+
+	fn reference(&self, r: Option<&Reference>) -> Value {
 		match r {
 			None => Value::Null,
 			Some(r) => {
@@ -325,8 +361,9 @@ impl BodyContextState {
 			}
 		}
 	}
+	#[must_use]
 	pub fn snapshot(&self) -> Value {
-		json!({"schema_version":1,"system":self.system,"current_body":self.reference(&self.current_body),"last_scanned_body":self.reference(&self.last_scanned_body),"selected_target":{"status":"unsupported","reason":"UI selection is not observed by supported journal events"},"journal_coverage":{"scope":"current_confirmed_system","bodies_retained":self.bodies.len(),"max_bodies":MAX_BODIES,"truncated":self.truncated,"complete":false},"public_catalog":{"status":"unavailable","reason":"not implemented in this endpoint"},"caveats":["Signal counts are not named POIs or surface coordinates; contents and legality are unknown.","Footfall flags are observations, not guarantees of an unvisited body."]})
+		json!({"schema_version":1,"system":self.system,"current_body":self.reference(self.current_body.as_ref()),"last_scanned_body":self.reference(self.last_scanned_body.as_ref()),"selected_target":{"status":"unsupported","reason":"UI selection is not observed by supported journal events"},"journal_coverage":{"scope":"current_confirmed_system","bodies_retained":self.bodies.len(),"max_bodies":MAX_BODIES,"truncated":self.truncated,"complete":false},"public_catalog":{"status":"unavailable","reason":"not implemented in this endpoint"},"caveats":["Signal counts are not named POIs or surface coordinates; contents and legality are unknown.","Footfall flags are observations, not guarantees of an unvisited body."]})
 	}
 }
 

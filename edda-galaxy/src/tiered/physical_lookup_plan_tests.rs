@@ -178,7 +178,7 @@ async fn decoded_key_lookup_requires_charged_expression_indexes() -> Result<()> 
 		let mut pg=IsolatedPostgres::start().await?;
 		let root=pg.root().to_path_buf();
 		let monitor=footprint::Monitor::start(root.clone(),pg.data_dir().join("pg_wal"));
-		let result=tokio::select! {r=body(&pg)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("fixture bound refused"))};
+		let result=tokio::select! {r=body(&pg)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("fixture bound refused"))};
 		let bounded=monitor.check();let sampled=monitor.summary();drop(monitor);
 		let stopped=pg.stop().await;drop(pg);ensure!(!root.exists(),"owned cleanup incomplete");stopped?;bounded?;
 		let output=serde_json::to_vec(&json!({"result":result?,"sampled":sampled,"owned_cleanup_confirmed":true}))?;

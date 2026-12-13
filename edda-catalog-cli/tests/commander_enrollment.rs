@@ -47,6 +47,10 @@ async fn login_operation(
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL Rust commander enrollment CLI acceptance"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One acceptance proof follows sequential CLI operations against the same disposable authority"
+)]
 async fn rust_cli_enrolls_only_the_requested_private_scope_and_rejects_a_stale_profile()
 -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
@@ -57,7 +61,7 @@ async fn rust_cli_enrolls_only_the_requested_private_scope_and_rejects_a_stale_p
 	fs::write(
 		&file,
 		serde_json::to_vec(
-			&json!({"profile_id":profile_id,"commander_id":"synthetic-cli","collector_id":"synthetic-cli","stream_id":"synthetic-cli-stream","max_history_records":100,"max_raw_bytes":1048576,"max_archive_bytes":2097152,"max_artifacts":100,"checkpoint":{"max_bytes":1048576,"max_material_items_per_category":32,"max_material_name_bytes":128,"max_exploration_systems":32,"max_exploration_bodies_per_system":32,"max_warning_codes":64}}),
+			&json!({"profile_id":profile_id,"commander_id":"synthetic-cli","collector_id":"synthetic-cli","stream_id":"synthetic-cli-stream","max_history_records":100,"max_raw_bytes":1_048_576,"max_archive_bytes":2_097_152,"max_artifacts":100,"checkpoint":{"max_bytes":1_048_576,"max_material_items_per_category":32,"max_material_name_bytes":128,"max_exploration_systems":32,"max_exploration_bodies_per_system":32,"max_warning_codes":64}}),
 		)?,
 	)?;
 	edda_runtime::commander_operator::execute(
@@ -266,6 +270,10 @@ async fn operator_command(
 }
 #[tokio::test]
 #[ignore = "explicit owned actual CLI prepared authority and31 setup/plan/abort/retry acceptance"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One acceptance proof follows sequential CLI operations against the same disposable authority"
+)]
 async fn rust_cli_aborts_an_empty_build_only_after_explicit_setup_and_reviewed_plan() -> Result<()>
 {
 	use std::{
@@ -279,7 +287,7 @@ async fn rust_cli_aborts_an_empty_build_only_after_explicit_setup_and_reviewed_p
 	fs::write(
 		&profile,
 		serde_json::to_vec(
-			&json!({"profile_id":uuid::Uuid::new_v4(),"commander_id":"cli-abort","collector_id":"cli-abort","stream_id":"cli-abort-stream","max_history_records":100,"max_raw_bytes":1048576,"max_archive_bytes":2097152,"max_artifacts":100,"checkpoint":{"max_bytes":1048576,"max_material_items_per_category":32,"max_material_name_bytes":128,"max_exploration_systems":32,"max_exploration_bodies_per_system":32,"max_warning_codes":64}}),
+			&json!({"profile_id":uuid::Uuid::new_v4(),"commander_id":"cli-abort","collector_id":"cli-abort","stream_id":"cli-abort-stream","max_history_records":100,"max_raw_bytes":1_048_576,"max_archive_bytes":2_097_152,"max_artifacts":100,"checkpoint":{"max_bytes":1_048_576,"max_material_items_per_category":32,"max_material_name_bytes":128,"max_exploration_systems":32,"max_exploration_bodies_per_system":32,"max_warning_codes":64}}),
 		)?,
 	)?;
 	edda_runtime::commander_operator::execute(

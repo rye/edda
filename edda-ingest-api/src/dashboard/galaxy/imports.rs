@@ -42,6 +42,10 @@ struct Sample {
 	modified_at_unix: Option<u64>,
 }
 
+#[expect(
+	clippy::cast_precision_loss,
+	reason = "the displayed rate is an approximate floating-point estimate"
+)]
 fn rate(
 	previous: Option<(&Sample, Instant)>,
 	current: Option<&Sample>,

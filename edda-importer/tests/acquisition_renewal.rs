@@ -54,7 +54,7 @@ impl Fixture {
 				.policy
 				.staging_root
 				.join(uuid::Uuid::new_v4().to_string()),
-			1048576,
+			1_048_576,
 			ttl,
 			overall,
 		)
@@ -132,7 +132,7 @@ async fn renewable_commitment_requires_fresh_same_policy_measured_headroom() -> 
 		&mut f.db,
 		&f.resource.policy.source_root.join("legacy"),
 		&f.resource.policy.staging_root.join("legacy"),
-		1048576,
+		1_048_576,
 		5,
 	)
 	.await?;
@@ -163,12 +163,12 @@ async fn renewable_commitment_requires_fresh_same_policy_measured_headroom() -> 
 	fs::remove_file(f.resource.policy.staging_root.join("unmeasured-link"))?;
 	f.release_all().await?;
 	let mut policy = f.resource.policy.clone();
-	policy.max_staging_bytes = 4 * 1048576;
+	policy.max_staging_bytes = 4 * 1_048_576;
 	configure_resource_policy(&mut f.db, &policy).await?;
 	let guard = f.guard(5, 20).await?;
 	fs::write(
 		policy.staging_root.join("pressure.bin"),
-		vec![0u8; 4 * 1048576],
+		vec![0u8; 4 * 1_048_576],
 	)?;
 	let before = f.row(guard.id()).await?;
 	ensure!(renew_acquisition(&mut f.db, &guard).await.is_err() && guard.check_live().is_err());
@@ -234,7 +234,7 @@ async fn renewal_requires_idle_operator_and_cannot_broaden_its_capability_or_bou
 		&mut f.db,
 		&f.resource.policy.source_root.join("nested-new"),
 		&f.resource.policy.staging_root.join("nested-new"),
-		1048576,
+		1_048_576,
 		5,
 		20,
 	)
@@ -325,7 +325,7 @@ async fn source(f: &mut Fixture) -> Result<(PathBuf, String)> {
 				z: 0.0,
 			}),
 			observed_at: Some("2000-01-01T00:00:00Z".into()),
-			received_at_unix: Some(946684800),
+			received_at_unix: Some(946_684_800),
 			transport_gap: false,
 		},
 	)
@@ -368,7 +368,7 @@ async fn broad_process_pressure_after_renewal_retains_partial_progress_and_resum
 -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(25),async {
         let mut f=Fixture::new().await?;
-        let mut policy=f.resource.policy.clone();policy.max_staging_bytes=8*1048576;configure_resource_policy(&mut f.db,&policy).await?;
+        let mut policy=f.resource.policy.clone();policy.max_staging_bytes=8*1_048_576;configure_resource_policy(&mut f.db,&policy).await?;
         let (input,sha)=source(&mut f).await?;let output=policy.source_root.join("report");let stage=policy.staging_root.join("stage");
         let mut child=scan(&f,&input,&sha,&output,&stage,Some(10)).spawn()?;
         let (run,plan,before)=tokio::time::timeout(Duration::from_secs(6),async {
@@ -380,11 +380,11 @@ async fn broad_process_pressure_after_renewal_retains_partial_progress_and_resum
         }).await??;
         // This is an owned real file, not a forged SQL observation. A current
         // bounded transaction may finish; the next measured phase must refuse.
-        fs::write(policy.staging_root.join("pressure.bin"),vec![0u8;9*1048576])?;
+        fs::write(policy.staging_root.join("pressure.bin"),vec![0u8;9*1_048_576])?;
         let failed=child.wait_with_output().await?;ensure!(!failed.status.success());ensure!(failed.stdout.len()<65536&&failed.stderr.len()<65536);
-        let state=broad::read(&mut f.db,run.parse()?).await?;
-        ensure!(state.state=="failed"&&state.progress.committed_records>=before as u64&&state.progress.committed_records<=before as u64+1&&state.progress.committed_records<12);
-        ensure!(state.plan_sha256==plan&&!output.exists()&&!stage.exists());
+        let run_state=broad::read(&mut f.db,run.parse()?).await?;
+        ensure!(run_state.state=="failed"&&run_state.progress.committed_records>=u64::try_from(before).expect("bounded fixture value")&&run_state.progress.committed_records<=u64::try_from(before).expect("bounded fixture value")+1&&run_state.progress.committed_records<12);
+        ensure!(run_state.plan_sha256==plan&&!output.exists()&&!stage.exists());
         ensure!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM edda_ingestion.resource_reservation").fetch_one(&mut f.db).await?==1);
         fs::remove_file(policy.staging_root.join("pressure.bin"))?;f.release_all().await?;
         // Change live private interest only after the failed execution. Resume
@@ -393,7 +393,7 @@ async fn broad_process_pressure_after_renewal_retains_partial_progress_and_resum
         let mut resumed=scan(&f,&input,&sha,&output,&stage,Some(10));resumed.arg("--resume-run").arg(&run);
         let done=resumed.output().await?;ensure!(done.status.success(),"owned scan failed explicit same-plan resume: {}",String::from_utf8_lossy(&done.stderr));
         let done=broad::read(&mut f.db,run.parse()?).await?;
-        ensure!(done.state=="complete"&&done.progress.committed_records==12&&done.plan_sha256==plan&&serde_json::to_value(&done.plan)?==serde_json::to_value(&state.plan)?);
+        ensure!(done.state=="complete"&&done.progress.committed_records==12&&done.plan_sha256==plan&&serde_json::to_value(&done.plan)?==serde_json::to_value(&run_state.plan)?);
         ensure!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM edda_catalog.system_catalog").fetch_one(&mut f.db).await?==12,"zero replay duplicated public identities");
         ensure!(format!("{:x}",Sha256::digest(fs::read(&input)?))==sha&&output.is_dir()&&!stage.exists());
         f.cluster.assert_storage_bound()?;Ok::<_,anyhow::Error>(())

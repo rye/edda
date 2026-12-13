@@ -11,7 +11,7 @@ use std::{
 	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-const MAX_GRACE: Duration = Duration::from_secs(86400);
+const MAX_GRACE: Duration = Duration::from_hours(24);
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
@@ -36,7 +36,7 @@ fn private_file(path: &Path, maximum: u64) -> Result<Vec<u8>> {
 	{
 		use std::os::unix::fs::{MetadataExt, PermissionsExt};
 		ensure!(
-			metadata.nlink() == 1 && metadata.permissions().mode() & 0o077 == 0,
+			metadata.nlink() == 1 && metadata.permissions().mode().trailing_zeros() >= 6,
 			"credential overlap input must be private and not hard-linked"
 		);
 	}

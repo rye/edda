@@ -43,6 +43,10 @@ async fn old_view_fixture(db: &mut PgConnection) -> Result<()> {
 
 #[tokio::test]
 #[ignore = "disposable legacy read marker compatibility, conservative null proofs and one-time projection migration fencing"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof verifies legacy compatibility and migration fencing in sequence"
+)]
 async fn upgrade_fences_old_queries_and_guards_without_guessing_legacy_equivalence() -> Result<()> {
 	let database = TestDatabase::create().await?;
 	let mut db = database.connect().await?;

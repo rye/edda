@@ -17,20 +17,24 @@ pub struct WatermarkSelection {
 	pub minimum_source_age_seconds: u32,
 }
 impl WatermarkSelection {
+	/// # Errors
+	/// Returns an error if cursor, row, byte, or age bounds are invalid.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.after_system_id >= 0
 				&& (1..=1000).contains(&self.max_examined_systems)
 				&& (1..=100).contains(&self.max_selected_systems)
-				&& (1..=250000).contains(&self.max_selected_rows)
-				&& (self.max_selected_rows..=1000000).contains(&self.max_probe_rows)
-				&& (1..=4294967296).contains(&self.max_logical_tuple_bytes)
-				&& self.minimum_source_age_seconds <= 315360000,
+				&& (1..=250_000).contains(&self.max_selected_rows)
+				&& (self.max_selected_rows..=1_000_000).contains(&self.max_probe_rows)
+				&& (1..=4_294_967_296).contains(&self.max_logical_tuple_bytes)
+				&& self.minimum_source_age_seconds <= 315_360_000,
 			"invalid bounded watermark selection"
 		);
 		Ok(())
 	}
 }
+/// # Errors
+/// Returns an error if selection bounds are invalid or the database cannot save the plan.
 pub async fn select_watermark_plan(
 	db: &mut PgConnection,
 	tier: EvictionTier,
@@ -48,12 +52,12 @@ pub async fn select_watermark_plan(
 		sqlx::query_scalar("SELECT edda_cache.select_watermark_plan($1,$2,$3,$4,$5,$6,$7,$8)")
 			.bind(tier)
 			.bind(selection.after_system_id)
-			.bind(selection.max_examined_systems as i32)
-			.bind(selection.max_selected_systems as i32)
-			.bind(selection.max_selected_rows as i32)
-			.bind(selection.max_probe_rows as i32)
-			.bind(selection.max_logical_tuple_bytes as i64)
-			.bind(selection.minimum_source_age_seconds as i32)
+			.bind(i32::try_from(selection.max_examined_systems)?)
+			.bind(i32::try_from(selection.max_selected_systems)?)
+			.bind(i32::try_from(selection.max_selected_rows)?)
+			.bind(i32::try_from(selection.max_probe_rows)?)
+			.bind(i64::try_from(selection.max_logical_tuple_bytes)?)
+			.bind(i32::try_from(selection.minimum_source_age_seconds)?)
 			.fetch_one(&mut *tx)
 			.await?;
 	tx.commit().await?;

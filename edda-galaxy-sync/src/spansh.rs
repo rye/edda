@@ -37,7 +37,7 @@ const PREPARE_ACQUIRE_TIMEOUT: Duration = Duration::from_millis(1500);
 
 pub fn prefetch_pool(options: sqlx::postgres::PgConnectOptions) -> PgPool {
 	sqlx::postgres::PgPoolOptions::new()
-		.max_connections(PREPARE_WORKERS as u32)
+		.max_connections(u32::try_from(PREPARE_WORKERS).expect("worker count fits in u32"))
 		.acquire_timeout(PREPARE_ACQUIRE_TIMEOUT)
 		.after_connect(|db, _| {
 			Box::pin(async move {
@@ -221,7 +221,8 @@ async fn prepare_queue(
 	drop(parsed);
 	// On stop or error, let the bounded number of outstanding workers finish
 	// before returning to the caller. They can only read the database.
-	let _drained = workers.acquire_many(PREPARE_WORKERS as u32).await;
+	let permits = u32::try_from(PREPARE_WORKERS).expect("worker count fits in u32");
+	let _drained = workers.acquire_many(permits).await;
 }
 
 #[derive(Clone, Copy)]
@@ -275,9 +276,9 @@ impl Import<'_> {
 			let (db, pool) = connections;
 			let initial = progress.clone();
 			let parser =
-				scope.spawn(move || observe_blocking(observer, || self.parse(initial, send)));
+				scope.spawn(move || observe_blocking(observer, || self.parse(initial, &send)));
 			let mut checkpoint = Checkpoint::new(progress, self.timing.checkpoint);
-			let (_, written) = handle.block_on(async {
+			let ((), written) = handle.block_on(async {
 				tokio::join!(
 					prepare_queue(parsed_batches, ordered, pool, self.artifact),
 					async {
@@ -327,7 +328,7 @@ impl Import<'_> {
 		})
 	}
 
-	fn parse(&self, progress: Progress, send: mpsc::Sender<Batch>) -> Result<u64> {
+	fn parse(&self, progress: Progress, send: &mpsc::Sender<Batch>) -> Result<u64> {
 		let bytes = Cell::new(0);
 		let mut artifact_reader = self.source.reader()?;
 		let source = BufReader::new(CountedInput {
@@ -482,11 +483,9 @@ impl Import<'_> {
 					}
 				}
 				let remaining = self.timing.group.saturating_sub(started.elapsed());
-				let next = match timeout(remaining, recv.recv()).await {
-					Ok(next) => next,
-					Err(_) => break,
+				let Ok(Some(next)) = timeout(remaining, recv.recv()).await else {
+					break;
 				};
-				let Some(next) = next else { break };
 				match self.can_extend(budget) {
 					Ok(true) if started.elapsed() < self.timing.group => batches.push(next),
 					Ok(_) => {
@@ -617,7 +616,7 @@ impl ChunkTimings {
 		written: Result<RejectionCounts>,
 	) -> Result<Result<RejectionCounts>> {
 		let result = match written {
-			Ok(counts) => measure(Phase::Commit, tx.commit(), |_| 0)
+			Ok(counts) => measure(Phase::Commit, tx.commit(), |()| 0)
 				.await
 				.map(|()| counts)
 				.map_err(Into::into),

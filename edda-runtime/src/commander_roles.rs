@@ -172,6 +172,10 @@ async fn owners(db: &mut PgConnection, roles: &CommanderRoles) -> Result<()> {
 }
 /// Explicit optional setup. Creates only inert NOLOGIN identities and never
 /// repairs unrelated grants on an existing bound profile.
+///
+/// # Errors
+/// Returns an error if profile, role, or privilege checks fail or role setup cannot
+/// complete.
 pub async fn configure_commander_profile(
 	db: &mut PgConnection,
 	profile: &CommanderProfile,
@@ -218,6 +222,8 @@ pub async fn configure_commander_profile(
 		}
 	}
 }
+/// # Errors
+/// Returns an error if the binding, role graph, or required privileges cannot be verified.
 pub async fn audit_commander_profile(db: &mut PgConnection) -> Result<Value> {
 	let mut tx = metadata_scope(db).await?;
 	let result = async {
@@ -370,6 +376,9 @@ async fn login_defaults(db: &mut PgConnection, login: &str) -> Result<()> {
 
 /// Read-only operator audit of an existing enrolled login. No role, membership,
 /// password, CONNECT grant or stored role default is created or repaired.
+///
+/// # Errors
+/// Returns an error if the login identity or privilege audit fails.
 pub async fn audit_commander_login(
 	db: &mut PgConnection,
 	login: &str,
@@ -405,6 +414,9 @@ pub async fn audit_commander_login(
 /// Enroll one distinct SQL login into exactly one bound private capability.
 /// PostgreSQL authentication remains externally managed; this never handles a
 /// password, grants CONNECT, changes authority, or activates a service.
+///
+/// # Errors
+/// Returns an error if authorization preflight or the database role update fails.
 pub async fn authorize_commander_login(
 	db: &mut PgConnection,
 	login: &str,
@@ -443,6 +455,9 @@ pub async fn authorize_commander_login(
 		}
 	}
 }
+/// # Errors
+/// Returns an error if the configured service identity, scope, or privileges cannot be
+/// verified.
 pub async fn verify_commander_service(
 	db: &mut PgConnection,
 	cap: CommanderCapability,

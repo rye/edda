@@ -16,6 +16,10 @@ async fn sql(admin: &mut PgConnection, statement: String) -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL effective direct/inherited/column grant proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() -> Result<()> {
 	let mut database = TestDatabase::create().await?;
 	let roles = RoleSet::with_prefix(database.name());

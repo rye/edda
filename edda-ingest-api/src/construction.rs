@@ -36,7 +36,7 @@ pub(crate) fn key(value: &str) -> String {
 		.trim_end_matches(';')
 		.trim_end_matches("_name")
 		.chars()
-		.filter(|c| c.is_ascii_alphanumeric())
+		.filter(char::is_ascii_alphanumeric)
 		.collect()
 }
 fn clock(value: &str) -> Option<i64> {
@@ -257,8 +257,7 @@ impl Index {
 				.min_by_key(|(_, site)| {
 					site.latest
 						.as_ref()
-						.map(|v| v.evidence.sequence.parse::<u64>().unwrap_or(0))
-						.unwrap_or(0)
+						.map_or(0, |v| v.evidence.sequence.parse::<u64>().unwrap_or(0))
 				})
 				.map(|(id, _)| *id)
 				.unwrap();
@@ -277,7 +276,7 @@ impl Index {
 			.as_ref()
 			.is_some_and(|identity| identity.market_id == id.to_string())
 		{
-			site.identity = self.docked.clone();
+			site.identity.clone_from(&self.docked);
 		}
 		let previous = site.latest.as_ref();
 		let changed = previous.is_none_or(|v| *v.status != status);
@@ -321,39 +320,7 @@ impl Index {
 	}
 
 	pub(crate) fn query(&self, query: &Query, received: u64, gap: bool) -> Result<Value> {
-		let view = query.view.as_deref().unwrap_or("latest");
-		ensure!(
-			matches!(view, "latest" | "history" | "sites"),
-			"view must be latest, history or sites"
-		);
-		let limit = query.limit.unwrap_or(25);
-		ensure!((1..=100).contains(&limit), "limit must be 1..100");
-		ensure!(
-			query.market_id.is_none() || query.station_name.is_none(),
-			"choose market_id or station_name"
-		);
-		ensure!(
-			query.at_sequence.is_none() || query.at_time.is_none(),
-			"choose at_sequence or at_time"
-		);
-		ensure!(
-			query
-				.commodity
-				.as_ref()
-				.is_none_or(|v| !v.is_empty() && v.len() <= 512),
-			"invalid commodity filter"
-		);
-		ensure!(
-			view == "latest"
-				|| (query.at_sequence.is_none()
-					&& query.at_time.is_none()
-					&& !query.remaining_only),
-			"as-of/resource filters require latest view"
-		);
-		ensure!(
-			view == "history" || (query.before_sequence.is_none() && !query.changes_only),
-			"history filters require history view"
-		);
+		let (view, limit) = validate_query(query)?;
 		let at_sequence = sequence(query.at_sequence.as_deref())?;
 		let before = sequence(query.before_sequence.as_deref())?;
 		let at_time = query
@@ -418,65 +385,111 @@ impl Index {
 		};
 		out["site"] = site_summary(id, site);
 		if view == "history" {
-			let upper = before
-				.map(std::ops::Bound::Excluded)
-				.unwrap_or(std::ops::Bound::Unbounded);
-			let mut rows = site
-				.observations
-				.range((std::ops::Bound::Unbounded, upper))
-				.rev()
-				.filter(|(_, v)| !query.changes_only || v.changed);
-			let mut page = Vec::new();
-			for (_, observation) in rows.by_ref().take(limit) {
-				page.push(render(observation, query, false));
-			}
-			let has_more = rows.next().is_some();
-			out["next_before_sequence"] = if has_more {
-				page.last()
-					.map(|v| v["evidence"]["sequence"].clone())
-					.unwrap_or(Value::Null)
-			} else {
-				Value::Null
-			};
-			out["observations"] = json!(page);
-			out["has_more"] = json!(has_more);
-			out["status"] = json!("ok");
+			render_history(&mut out, site, query, before, limit);
 		} else {
-			let selected = if let Some(seq) = at_sequence {
-				site.latest
-					.as_ref()
-					.filter(|v| v.evidence.sequence.parse::<u64>().is_ok_and(|s| s <= seq))
-					.or_else(|| site.observations.range(..=seq).next_back().map(|(_, v)| v))
-			} else if let Some(time) = at_time {
-				site.times
-					.range(..=(time, u64::MAX))
-					.next_back()
-					.and_then(|(_, seq)| site.observations.get(seq))
-					.into_iter()
-					.chain(site.latest.iter().filter(|v| {
-						v.evidence
-							.observed_at
-							.as_deref()
-							.and_then(clock)
-							.is_some_and(|t| t <= time)
-					}))
-					.max_by_key(|v| {
-						(
-							v.evidence.observed_at.as_deref().and_then(clock),
-							v.evidence.sequence.parse::<u64>().ok(),
-						)
-					})
-			} else {
-				site.latest.as_ref()
-			};
-			if let Some(observation) = selected {
-				out["snapshot"] = render(observation, query, true);
-				out["status"] = json!("ok");
-			} else {
-				out["status"] = json!("no_retained_observation_at_boundary");
-			}
+			render_latest(&mut out, site, query, at_sequence, at_time);
 		}
 		Ok(out)
+	}
+}
+
+fn validate_query(query: &Query) -> Result<(&str, usize)> {
+	let view = query.view.as_deref().unwrap_or("latest");
+	ensure!(
+		matches!(view, "latest" | "history" | "sites"),
+		"view must be latest, history or sites"
+	);
+	let limit = query.limit.unwrap_or(25);
+	ensure!((1..=100).contains(&limit), "limit must be 1..100");
+	ensure!(
+		query.market_id.is_none() || query.station_name.is_none(),
+		"choose market_id or station_name"
+	);
+	ensure!(
+		query.at_sequence.is_none() || query.at_time.is_none(),
+		"choose at_sequence or at_time"
+	);
+	ensure!(
+		query
+			.commodity
+			.as_ref()
+			.is_none_or(|v| !v.is_empty() && v.len() <= 512),
+		"invalid commodity filter"
+	);
+	ensure!(
+		view == "latest"
+			|| (query.at_sequence.is_none() && query.at_time.is_none() && !query.remaining_only),
+		"as-of/resource filters require latest view"
+	);
+	ensure!(
+		view == "history" || (query.before_sequence.is_none() && !query.changes_only),
+		"history filters require history view"
+	);
+	Ok((view, limit))
+}
+
+fn render_history(out: &mut Value, site: &Site, query: &Query, before: Option<u64>, limit: usize) {
+	let upper = before.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded);
+	let mut rows = site
+		.observations
+		.range((std::ops::Bound::Unbounded, upper))
+		.rev()
+		.filter(|(_, v)| !query.changes_only || v.changed);
+	let mut page = Vec::new();
+	for (_, observation) in rows.by_ref().take(limit) {
+		page.push(render(observation, query, false));
+	}
+	let has_more = rows.next().is_some();
+	out["next_before_sequence"] = if has_more {
+		page.last()
+			.map_or(Value::Null, |v| v["evidence"]["sequence"].clone())
+	} else {
+		Value::Null
+	};
+	out["observations"] = json!(page);
+	out["has_more"] = json!(has_more);
+	out["status"] = json!("ok");
+}
+
+fn render_latest(
+	out: &mut Value,
+	site: &Site,
+	query: &Query,
+	at_sequence: Option<u64>,
+	at_time: Option<i64>,
+) {
+	let selected = if let Some(seq) = at_sequence {
+		site.latest
+			.as_ref()
+			.filter(|v| v.evidence.sequence.parse::<u64>().is_ok_and(|s| s <= seq))
+			.or_else(|| site.observations.range(..=seq).next_back().map(|(_, v)| v))
+	} else if let Some(time) = at_time {
+		site.times
+			.range(..=(time, u64::MAX))
+			.next_back()
+			.and_then(|(_, seq)| site.observations.get(seq))
+			.into_iter()
+			.chain(site.latest.iter().filter(|v| {
+				v.evidence
+					.observed_at
+					.as_deref()
+					.and_then(clock)
+					.is_some_and(|t| t <= time)
+			}))
+			.max_by_key(|v| {
+				(
+					v.evidence.observed_at.as_deref().and_then(clock),
+					v.evidence.sequence.parse::<u64>().ok(),
+				)
+			})
+	} else {
+		site.latest.as_ref()
+	};
+	if let Some(observation) = selected {
+		out["snapshot"] = render(observation, query, true);
+		out["status"] = json!("ok");
+	} else {
+		out["status"] = json!("no_retained_observation_at_boundary");
 	}
 }
 
@@ -533,7 +546,7 @@ mod tests {
 		}
 	}
 	use edda_journal_protocol::{JournalBatch, JournalRecord, event_id};
-	fn stored(seq: u64, value: Value) -> StoredRecord {
+	fn stored(seq: u64, value: &Value) -> StoredRecord {
 		let raw_line = format!("{value}\n");
 		let record = JournalRecord {
 			sequence: seq,
@@ -548,7 +561,7 @@ mod tests {
 		}
 	}
 	fn report(time: &str, provided: u64) -> Value {
-		json!({"event":"ColonisationConstructionDepot","timestamp":time,"MarketID":4397861635_u64,"ConstructionProgress":0.034348,"ConstructionComplete":false,"ConstructionFailed":false,"ResourcesRequired":[{"Name":"$structuralregulators_name;","Name_Localised":"Structural Regulators","RequiredAmount":678,"ProvidedAmount":provided,"Payment":2503}]})
+		json!({"event":"ColonisationConstructionDepot","timestamp":time,"MarketID":4_397_861_635_u64,"ConstructionProgress":0.034_348,"ConstructionComplete":false,"ConstructionFailed":false,"ResourcesRequired":[{"Name":"$structuralregulators_name;","Name_Localised":"Structural Regulators","RequiredAmount":678,"ProvidedAmount":provided,"Payment":2503}]})
 	}
 	fn query() -> Query {
 		Query {
@@ -557,33 +570,33 @@ mod tests {
 			..Default::default()
 		}
 	}
-	fn apply(index: &mut Index, value: Value) {
-		let stored = stored(index.through + 1, value.clone());
-		index.apply(Some(&value), &stored).unwrap();
+	fn apply(index: &mut Index, value: &Value) {
+		let stored = stored(index.through + 1, value);
+		index.apply(Some(value), &stored).unwrap();
 	}
 	#[test]
 	fn periodic_reports_and_delivery_have_exact_latest_asof_and_paged_history() {
 		let mut index = Index::default();
 		apply(
 			&mut index,
-			json!({"event":"Docked","MarketID":4397861635_u64,"StationName":"Planetary Construction Site: Crumbling Castle","StarSystem":"HIP 76875"}),
+			&json!({"event":"Docked","MarketID":4_397_861_635_u64,"StationName":"Planetary Construction Site: Crumbling Castle","StarSystem":"HIP 76875"}),
 		);
-		apply(&mut index, report("2026-10-31T22:46:15Z", 143));
-		apply(&mut index, report("2026-10-31T22:46:30Z", 143));
-		let site = &index.sites[&4397861635];
+		apply(&mut index, &report("2026-10-31T22:46:15Z", 143));
+		apply(&mut index, &report("2026-10-31T22:46:30Z", 143));
+		let site = &index.sites[&4_397_861_635];
 		assert!(Arc::ptr_eq(
 			&site.observations[&2].status,
 			&site.observations[&3].status
 		));
 		apply(
 			&mut index,
-			json!({"event":"ColonisationContribution","MarketID":4397861635_u64,"Contributions":[{"Name":"$StructuralRegulators_name;","Amount":535}]}),
+			&json!({"event":"ColonisationContribution","MarketID":4_397_861_635_u64,"Contributions":[{"Name":"$StructuralRegulators_name;","Amount":535}]}),
 		);
 		assert_eq!(
 			index.query(&query(), 4, false).unwrap()["snapshot"]["resources"][0]["remaining"],
 			535
 		);
-		apply(&mut index, report("2026-10-31T23:01:15Z", 678));
+		apply(&mut index, &report("2026-10-31T23:01:15Z", 678));
 		let latest = index.query(&query(), 5, false).unwrap();
 		assert_eq!(latest["snapshot"]["resources"][0]["remaining"], 0);
 		assert_eq!(latest["snapshot"]["resources"][0]["provided"], 678);
@@ -617,7 +630,7 @@ mod tests {
 		);
 		let current = index.query(&Query::default(), 5, false).unwrap();
 		assert_eq!(current["status"], "ok");
-		apply(&mut index, json!({"event":"Undocked"}));
+		apply(&mut index, &json!({"event":"Undocked"}));
 		assert_eq!(
 			index.query(&Query::default(), 6, false).unwrap()["status"],
 			"no_observed_depot"
@@ -626,17 +639,17 @@ mod tests {
 	#[test]
 	fn invalid_reports_unknown_times_ambiguous_sites_and_limits_are_explicit() {
 		let mut index = Index::default();
-		apply(&mut index, report("2026-10-31T22:46:30Z", 143));
+		apply(&mut index, &report("2026-10-31T22:46:30Z", 143));
 		let mut bad = report("2026-10-31T22:46:45Z", 143);
 		bad["ResourcesRequired"][0]["ProvidedAmount"] = json!(-1);
-		apply(&mut index, bad);
+		apply(&mut index, &bad);
 		let output = index.query(&query(), 2, false).unwrap();
 		assert_eq!(output["invalid_reports"], 1);
 		assert_eq!(output["site"]["newer_invalid_report"]["sequence"], "2");
 		for _ in 0..MAX_OBSERVATIONS {
-			apply(&mut index, report("unknown", 143));
+			apply(&mut index, &report("unknown", 143));
 		}
-		assert!(index.sites[&4397861635].observations.len() <= MAX_OBSERVATIONS);
+		assert!(index.sites[&4_397_861_635].observations.len() <= MAX_OBSERVATIONS);
 		let output = index.query(&query(), index.through, false).unwrap();
 		assert_eq!(output["history_truncated"], true);
 		assert!(output["snapshot"]["evidence"]["observed_at"].is_null());
@@ -653,16 +666,16 @@ mod tests {
 				)
 				.is_err()
 		);
-		let duplicate = stored(index.through, report("unknown", 143));
+		let duplicate = stored(index.through, &report("unknown", 143));
 		assert!(index.apply(None, &duplicate).is_err());
 		for id in [1_u64, 2] {
 			apply(
 				&mut index,
-				json!({"event":"Docked","MarketID":id,"StationName":"Shared Depot Label"}),
+				&json!({"event":"Docked","MarketID":id,"StationName":"Shared Depot Label"}),
 			);
 			let mut value = report("2026-10-31T23:01:30Z", 143);
 			value["MarketID"] = json!(id);
-			apply(&mut index, value);
+			apply(&mut index, &value);
 		}
 		let ambiguous = index
 			.query(
@@ -678,7 +691,7 @@ mod tests {
 		assert_eq!(ambiguous["market_ids"], json!(["1", "2"]));
 		let mut localized = report("2026-10-31T23:02:00Z", 143);
 		localized["ResourcesRequired"][0]["Name_Localised"] = json!("Регуляторы");
-		apply(&mut index, localized);
+		apply(&mut index, &localized);
 		assert_eq!(
 			index
 				.query(
@@ -709,12 +722,12 @@ mod tests {
 	#[test]
 	fn canonical_gap_replay_and_restart_rebuild_the_same_index_without_query_io() {
 		let root = std::env::temp_dir().join(format!("edda-construction-{}", uuid::Uuid::new_v4()));
-		let one = stored(1, report("2026-10-31T22:46:30Z", 143));
+		let one = stored(1, &report("2026-10-31T22:46:30Z", 143));
 		let two = stored(
 			2,
-			json!({"event":"ColonisationContribution","MarketID":4397861635_u64}),
+			&json!({"event":"ColonisationContribution","MarketID":4_397_861_635_u64}),
 		);
-		let three = stored(3, report("2026-10-31T23:01:15Z", 678));
+		let three = stored(3, &report("2026-10-31T23:01:15Z", 678));
 		let batch = |records: Vec<JournalRecord>| JournalBatch {
 			schema_version: 1,
 			collector_id: "fixture".into(),

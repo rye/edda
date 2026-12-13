@@ -153,11 +153,16 @@ struct Job {
 	section: Section,
 }
 /// Input assertions from a future executor, not verified capabilities.
+#[derive(Clone, Copy)]
 struct Completion {
 	producer_exit_success: bool,
 	transaction_sink_acknowledged: bool,
 }
 /// Order guard only. It performs no I/O and cannot authorize a restore.
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "separate acknowledgements and terminal failure are independently checked by the restore protocol"
+)]
 struct RestoreOrder {
 	jobs: [Job; 6],
 	next: usize,
@@ -343,7 +348,7 @@ mod tests {
 						|| a == "--create"
 						|| a == "--clean"));
 				}
-				assert!(component.path().ends_with(".dump"));
+				assert!(component.path().strip_suffix(".dump").is_some());
 				assert_eq!(
 					component.charge(),
 					if component == Component::Market {

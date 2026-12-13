@@ -4,6 +4,9 @@ use edda_prepared_source::PreparedSource;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
 
+/// # Errors
+/// Returns an error for invalid quarantine or source metadata, exhausted registry capacity,
+/// or database failure.
 pub async fn register_prepared_source(
 	db: &mut PgConnection,
 	source: &PreparedSource,
@@ -12,6 +15,10 @@ pub async fn register_prepared_source(
 }
 /// Acquisition CLI publication boundary. Legacy prepared-source maintenance
 /// remains compatible; measured application registration validates at commit.
+///
+/// # Errors
+/// Returns an error if the measured reservation or prepared source is invalid, or
+/// registration fails.
 pub async fn register_prepared_source_guarded(
 	db: &mut PgConnection,
 	source: &PreparedSource,
@@ -54,13 +61,15 @@ async fn register_source(
 		exists || count < 4096,
 		"source registry capacity reached; operator cleanup required"
 	);
+	let bytes = i64::try_from(source.bytes())
+		.context("prepared source registry exceeds 4 GiB byte budget")?;
 	let registered_bytes: i64 = sqlx::query_scalar(
 		"SELECT coalesce(sum(bytes),0)::bigint FROM edda_ingestion.source_reference",
 	)
 	.fetch_one(&mut *tx)
 	.await?;
 	ensure!(
-		exists || registered_bytes + source.bytes() as i64 <= 4 * 1024 * 1024 * 1024,
+		exists || registered_bytes + bytes <= 4 * 1024 * 1024 * 1024,
 		"prepared source registry exceeds 4 GiB byte budget"
 	);
 	let systems = source
@@ -69,7 +78,7 @@ async fn register_source(
 		.map(ToString::to_string)
 		.collect::<Vec<_>>();
 	sqlx::query("INSERT INTO edda_ingestion.source_reference(id,provider,manifest_sha256,output_sha256,upstream_sha256,normalizer_revision,manifest,bytes,systems,bodies) VALUES($1,$2,$3,$4,$5,$6,$7,$8,($9::text[])::numeric[],$10) ON CONFLICT DO NOTHING")
-        .bind(source.id()).bind(source.manifest()["source"].as_str().unwrap()).bind(source.manifest_hash()).bind(source.manifest()["output_sha256"].as_str().unwrap()).bind(source.manifest()["source_sha256"].as_str().unwrap()).bind(source.normalizer_revision()).bind(source.manifest()).bind(source.bytes() as i64).bind(systems).bind(source.bodies() as i64).execute(&mut *tx).await?;
+        .bind(source.id()).bind(source.manifest()["source"].as_str().unwrap()).bind(source.manifest_hash()).bind(source.manifest()["output_sha256"].as_str().unwrap()).bind(source.manifest()["source_sha256"].as_str().unwrap()).bind(source.normalizer_revision()).bind(source.manifest()).bind(bytes).bind(systems).bind(i64::try_from(source.bodies())?).execute(&mut *tx).await?;
 	for (address, tier, time, unknown) in source.scopes() {
 		sqlx::query("INSERT INTO edda_ingestion.source_scope VALUES($1,($2::text)::numeric,$3,($4::text)::timestamptz,$5) ON CONFLICT DO NOTHING")
             .bind(source.id()).bind(address.to_string()).bind(tier).bind(time).bind(unknown).execute(&mut *tx).await?;
@@ -94,6 +103,10 @@ async fn register_source(
 }
 /// Never remove referenced source bytes here. Mark waiting before an operator
 /// removes them; an active lease refuses retirement and must finish or expire.
+///
+/// # Errors
+/// Returns an error if the source is unknown, referenced by an active lease, or the
+/// database update fails.
 pub async fn mark_source_missing(db: &mut PgConnection, id: &str) -> Result<Value> {
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;

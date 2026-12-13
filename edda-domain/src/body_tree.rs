@@ -19,6 +19,14 @@ pub struct BodyTreeValidation {
 	pub unknown_parent_lists: usize,
 }
 
+/// # Errors
+///
+/// Returns an error if the tree contains duplicate body identities, conflicting parent
+/// evidence, or a cycle.
+///
+/// # Panics
+///
+/// Panics if the checked singleton parent map unexpectedly has no entry.
 pub fn validate_body_tree(bodies: &[BodyObservation]) -> Result<BodyTreeValidation> {
 	let mut by_id = BTreeMap::new();
 	for body in bodies {

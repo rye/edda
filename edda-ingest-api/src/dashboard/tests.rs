@@ -17,11 +17,11 @@ impl Fixture {
 		fs::create_dir_all(root.join("queue")).unwrap();
 		Self(root)
 	}
-	pub(super) fn write(&self, name: &str, value: Value) {
-		fs::write(self.0.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
+	pub(super) fn write(&self, name: &str, value: &Value) {
+		fs::write(self.0.join(name), serde_json::to_vec(value).unwrap()).unwrap();
 	}
 	fn event(&self, sequence: u64) {
-		self.write(&format!("queue/{sequence:020}.json"), json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1", "message":{"event":"Docked", "StationName":"<script>fixture</script>", "SystemAddress":18446744073709551615u64}}));
+		self.write(&format!("queue/{sequence:020}.json"), &json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1", "message":{"event":"Docked", "StationName":"<script>fixture</script>", "SystemAddress":18_446_744_073_709_551_615_u64}}));
 	}
 }
 impl Drop for Fixture {
@@ -33,13 +33,13 @@ impl Drop for Fixture {
 #[test]
 fn live_cursor_bounds_missing_records_and_backward_reset() {
 	let fixture = Fixture::new();
-	fixture.write("ack.json", json!(100));
+	fixture.write("ack.json", &json!(100));
 	for n in 1..=100 {
 		fixture.event(n);
 	}
 	fixture.write(
 		"worker-state.json",
-		json!({"processed_through":100,"last_outcome":{"classification":"deferred"}}),
+		&json!({"processed_through":100,"last_outcome":{"classification":"deferred"}}),
 	);
 	let initial = read_batch(&fixture.0, None).unwrap();
 	assert_eq!(initial["events"], json!([]));
@@ -70,10 +70,10 @@ fn live_cursor_bounds_missing_records_and_backward_reset() {
 #[test]
 fn oversized_and_malformed_files_are_explicitly_skipped() {
 	let fixture = Fixture::new();
-	fixture.write("ack.json", json!(3));
+	fixture.write("ack.json", &json!(3));
 	fixture.write(
 		"queue/00000000000000000001.json",
-		json!({"message":"x".repeat(300_000)}),
+		&json!({"message":"x".repeat(300_000)}),
 	);
 	fs::write(
 		fixture.0.join("queue/00000000000000000002.json"),
@@ -104,6 +104,10 @@ fn event_budget_charges_whitespace_and_invalid_input() {
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn inspector_auth_assets_and_unconfigured_state() {
 	let fixture = Fixture::new();
 	let store = crate::Store::open(fixture.0.join("private"), "collector".into()).unwrap();
@@ -190,7 +194,7 @@ async fn inspector_auth_assets_and_unconfigured_state() {
 				.contains("frame-ancestors 'none'")
 		);
 	}
-	fixture.write("ack.json", json!(1));
+	fixture.write("ack.json", &json!(1));
 	fixture.event(1);
 	let configured = router(app.clone(), Some(fixture.0.clone()), None);
 	let response = configured
@@ -210,7 +214,7 @@ async fn inspector_auth_assets_and_unconfigured_state() {
 	assert_eq!(value["events"][0]["source"], "eddn");
 	fixture.write(
 		"queue/00000000000000000001.json",
-		json!({"message":{"event":"Scan","StarPos":[10,0,0]}}),
+		&json!({"message":{"event":"Scan","StarPos":[10,0,0]}}),
 	);
 	for (center, expected_events, expected_status) in [
 		(None, 0, "center_unavailable"),
@@ -252,7 +256,7 @@ async fn inspector_auth_assets_and_unconfigured_state() {
 #[test]
 fn catchup_reads_every_sequence_without_tail_skips() {
 	let fixture = Fixture::new();
-	fixture.write("ack.json", json!(350));
+	fixture.write("ack.json", &json!(350));
 	for n in 1..=350 {
 		fixture.event(n);
 	}
@@ -281,11 +285,11 @@ fn catchup_reads_every_sequence_without_tail_skips() {
 #[test]
 fn byte_budget_defers_records_to_next_page() {
 	let fixture = Fixture::new();
-	fixture.write("ack.json", json!(8));
+	fixture.write("ack.json", &json!(8));
 	for n in 1..=8 {
 		fixture.write(
 			&format!("queue/{n:020}.json"),
-			json!({"message":{"event":"Scan","padding":"x".repeat(220_000)}}),
+			&json!({"message":{"event":"Scan","padding":"x".repeat(220_000)}}),
 		);
 	}
 	let first = read_batch(&fixture.0, Some(0)).unwrap();
@@ -299,16 +303,16 @@ fn byte_budget_defers_records_to_next_page() {
 	assert_eq!(second["skipped"], 0);
 }
 
-fn positioned(position: Value) -> Value {
+fn positioned(position: &Value) -> Value {
 	json!({"payload":{"StarPos":position}})
 }
 #[test]
 fn nearby_is_a_sphere_that_follows_the_center_and_excludes_unknowns() {
 	let events = vec![
-		positioned(json!([30, 40, 0])),
-		positioned(json!([50.001, 0, 0])),
-		positioned(json!([40, 40, 0])),
-		positioned(json!([0, 0])),
+		positioned(&json!([30, 40, 0])),
+		positioned(&json!([50.001, 0, 0])),
+		positioned(&json!([40, 40, 0])),
+		positioned(&json!([0, 0])),
 		json!({"payload":{}}),
 	];
 	let (mut outside, mut unknown) = (0, 0);
@@ -316,7 +320,7 @@ fn nearby_is_a_sphere_that_follows_the_center_and_excludes_unknowns() {
 		events.clone(),
 		[0., 0., 0.],
 		50.,
-		&Default::default(),
+		&std::collections::HashMap::default(),
 		&mut outside,
 		&mut unknown,
 	);
@@ -327,7 +331,7 @@ fn nearby_is_a_sphere_that_follows_the_center_and_excludes_unknowns() {
 		events,
 		[100., 0., 0.],
 		50.,
-		&Default::default(),
+		&std::collections::HashMap::default(),
 		&mut 0,
 		&mut 0,
 	);
@@ -445,7 +449,7 @@ async fn trusted_dashboard_is_scoped_to_dashboard_routes_and_rejects_cross_origi
 		app.clone(),
 		None,
 		None,
-		Options {
+		&Options {
 			trusted_devices: true,
 			..Default::default()
 		},

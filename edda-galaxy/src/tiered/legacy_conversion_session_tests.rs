@@ -2,6 +2,7 @@ use super::*;
 use crate::test_footprint as footprint;
 use chrono::{SecondsFormat, TimeDelta, Utc};
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
+use std::io::Write;
 fn key(id: u64) -> SystemKey {
 	SystemKey {
 		world: World::Live,
@@ -9,13 +10,12 @@ fn key(id: u64) -> SystemKey {
 	}
 }
 fn raw(id: u64) -> Value {
-	json!({"id64":id,"name":"Synthetic retained","coords":{"x":200000,"y":0,"z":0},"date":"2026-10-18T00:00:00Z","population":0,"bodies":[{"bodyId":1,"id64":777,"name":"Body","updateTime":"2026-10-18T00:00:00Z","materials":{"Iron":0.000007}}]})
+	json!({"id64":id,"name":"Synthetic retained","coords":{"x":200_000,"y":0,"z":0},"date":"2026-10-18T00:00:00Z","population":0,"bodies":[{"bodyId":1,"id64":777,"name":"Body","updateTime":"2026-10-18T00:00:00Z","materials":{"Iron":0.000_007}}]})
 }
 async fn source(db: &mut PgConnection, records: &[Value]) -> Result<()> {
 	ensure!(records.len() <= 64, "fixture record bound");
 	let bytes = serde_json::to_vec(records)?;
 	ensure!(bytes.len() <= 2 * 1024 * 1024, "fixture decoded bound");
-	use std::io::Write;
 	let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
 	gz.write_all(&bytes)?;
 	ensure!(
@@ -44,7 +44,7 @@ fn free_bytes(path: &Path) -> Result<u64> {
 		.parse::<u64>()?;
 	free.checked_mul(1024).context("df free overflow")
 }
-async fn ledger(pg: &IsolatedPostgres, path: &Path) -> Result<()> {
+fn ledger(pg: &IsolatedPostgres, path: &Path) -> Result<()> {
 	let now: chrono::DateTime<Utc> = std::time::SystemTime::now().into();
 	// Zero external charges are explicit ONLY for these owned synthetic fixtures.
 	let charges = markets::VerifiedCharges {
@@ -114,7 +114,7 @@ async fn retained_session_binding_revalidation_and_admission() -> Result<()> {
 async fn binding_proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
-	let result = tokio::select! {r=binding_body(&pg)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
+	let result = tokio::select! {r=binding_body(&pg)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
 	println!(
 		"{}",
 		json!({"proof":"P8_binding_admission","cluster":monitor.summary(),"passed":result.is_ok()})
@@ -123,11 +123,15 @@ async fn binding_proof() -> Result<()> {
 	pg.stop().await?;
 	result
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn binding_body(pg: &IsolatedPostgres) -> Result<()> {
 	let (database, mut db) = fresh(pg).await?;
 	let temp = tempfile::tempdir()?;
 	let path = temp.path().join("ledger.json");
-	ledger(pg, &path).await?;
+	ledger(pg, &path)?;
 	source(&mut db, &[raw(1), raw(2)]).await?;
 	let first = converted(invoke(&database, 1, &path).await?)?;
 	let before = state(&mut db).await?;
@@ -238,12 +242,12 @@ async fn binding_body(pg: &IsolatedPostgres) -> Result<()> {
 		"compaction refreshed field witnesses"
 	);
 	let newer = spansh_record(
-		&json!({"id64":1,"name":"New canonical","coords":{"x":200000,"y":0,"z":0},"population":99,"date":"2026-11-03T00:00:00Z"}),
+		&json!({"id64":1,"name":"New canonical","coords":{"x":200_000,"y":0,"z":0},"population":99,"date":"2026-11-03T00:00:00Z"}),
 		World::Live,
 		None,
 	)?;
 	ingest_details(&mut db, &newer).await?;
-	let overlay = json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0.0"},"message":{"event":"Location","timestamp":"2026-11-04T00:00:00Z","SystemAddress":1,"StarSystem":"Overlay winner","StarPos":[200000,0,0]}});
+	let overlay = json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0.0"},"message":{"event":"Location","timestamp":"2026-11-04T00:00:00Z","SystemAddress":1,"StarSystem":"Overlay winner","StarPos":[200_000,0,0]}});
 	let report = crate::ingest_eddn(&mut db, &overlay, "fixture overlay").await?;
 	ensure!(report.applied > 0, "fixture overlay was not admitted");
 	let mut updated = raw(1);
@@ -292,7 +296,7 @@ async fn binding_body(pg: &IsolatedPostgres) -> Result<()> {
 	let prior = state(&mut db).await?;
 	match invoke(&database, 1, &path).await? {
 		ConversionReport::DeferredCommerce { reference } => {
-			ensure!(reference.key == key(1), "wrong deferred key")
+			ensure!(reference.key == key(1), "wrong deferred key");
 		}
 		_ => anyhow::bail!("commerce did not defer"),
 	}
@@ -314,7 +318,7 @@ async fn binding_body(pg: &IsolatedPostgres) -> Result<()> {
 		"new deferred record created marker"
 	);
 	for case in 0..5 {
-		ledger(pg, &path).await?;
+		ledger(pg, &path)?;
 		let mut charges: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
 		match case {
 			0 => charges["backup_bytes"] = Value::Null,
@@ -323,8 +327,8 @@ async fn binding_body(pg: &IsolatedPostgres) -> Result<()> {
 				charges["valid_until"] = json!("2020-01-01T00:00:01Z");
 			}
 			2 => charges["free_bytes"] = json!(0),
-			3 => charges["latest_history_bytes"] = json!(1073741824u64),
-			_ => charges["overall_other_bytes"] = json!(236990713146u64),
+			3 => charges["latest_history_bytes"] = json!(1_073_741_824_u64),
+			_ => charges["overall_other_bytes"] = json!(236_990_713_146_u64),
 		}
 		std::fs::write(&path, serde_json::to_vec(&charges)?)?;
 		ensure!(
@@ -334,7 +338,7 @@ async fn binding_body(pg: &IsolatedPostgres) -> Result<()> {
 		ensure!(state(&mut db).await? == prior, "ledger refusal wrote state");
 		cleanup(&mut db).await?;
 	}
-	ledger(pg, &path).await?;
+	ledger(pg, &path)?;
 	// Refuse input sessions with existing transactions/locks and non-Live keys.
 	let mut caller = database.connect().await?;
 	sqlx::query("BEGIN").execute(&mut caller).await?;
@@ -429,7 +433,7 @@ async fn retained_session_atomic_token_abort_and_commit_race() -> Result<()> {
 async fn atomic_proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
-	let result = tokio::select! {r=atomic_body(&pg)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
+	let result = tokio::select! {r=atomic_body(&pg)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
 	println!(
 		"{}",
 		json!({"proof":"P8_atomic_cancellation","cluster":monitor.summary(),"passed":result.is_ok()})
@@ -438,11 +442,15 @@ async fn atomic_proof() -> Result<()> {
 	pg.stop().await?;
 	result
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn atomic_body(pg: &IsolatedPostgres) -> Result<()> {
 	let (database, mut db) = fresh(pg).await?;
 	let temp = tempfile::tempdir()?;
 	let path = temp.path().join("ledger.json");
-	ledger(pg, &path).await?;
+	ledger(pg, &path)?;
 	source(&mut db, &[raw(1)]).await?;
 	let before = state(&mut db).await?;
 	ensure!(
@@ -580,12 +588,13 @@ async fn atomic_body(pg: &IsolatedPostgres) -> Result<()> {
 			});
 			tokio::time::timeout(Duration::from_secs(10), async {
 				loop {
-					let blocked: bool = sqlx::query_scalar("SELECT $2=ANY(pg_blocking_pids($1))")
-						.bind(pid)
-						.bind(blocker_pid)
-						.fetch_one(&mut db)
-						.await?;
-					if blocked {
+					let waiting_for_lock: bool =
+						sqlx::query_scalar("SELECT $2=ANY(pg_blocking_pids($1))")
+							.bind(pid)
+							.bind(blocker_pid)
+							.fetch_one(&mut db)
+							.await?;
+					if waiting_for_lock {
 						break;
 					}
 					tokio::time::sleep(Duration::from_millis(10)).await;

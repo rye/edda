@@ -28,6 +28,124 @@ pub struct Observation {
 	pub eligibility_key: String,
 }
 
+fn update_scan(e: &mut BodyEvidence, event: &Value) {
+	macro_rules! update {
+		($field:ident, $key:literal, $value:expr) => {
+			e.$field = $value;
+		};
+	}
+	update!(planet_class, "PlanetClass", label(event, "PlanetClass"));
+	update!(star_type, "StarType", label(event, "StarType"));
+	update!(
+		terraform_state,
+		"TerraformState",
+		label(event, "TerraformState")
+	);
+	update!(landable, "Landable", event["Landable"].as_bool());
+	update!(was_mapped, "WasMapped", event["WasMapped"].as_bool());
+	update!(
+		was_discovered,
+		"WasDiscovered",
+		event["WasDiscovered"].as_bool()
+	);
+	update!(
+		was_footfalled,
+		"WasFootfalled",
+		event["WasFootfalled"].as_bool()
+	);
+	update!(mass_earth, "MassEM", number(event, "MassEM"));
+	update!(
+		atmosphere_type,
+		"AtmosphereType",
+		label(event, "AtmosphereType")
+	);
+	update!(
+		temperature_k,
+		"SurfaceTemperature",
+		number(event, "SurfaceTemperature")
+	);
+	update!(
+		gravity_ms2,
+		"SurfaceGravity",
+		number(event, "SurfaceGravity")
+	);
+	update!(materials, "Materials", percentages(event, "Materials"));
+	if let Some(composition) = event.get("Composition") {
+		e.composition = ["Ice", "Rock", "Metal"]
+			.into_iter()
+			.map(|key| {
+				Some((
+					key.to_owned(),
+					number(composition, key).filter(|n| *n <= 1.0)?,
+				))
+			})
+			.collect();
+	} else {
+		e.composition = None;
+	}
+}
+
+fn update_body(body: &mut Body, kind: &str, event: &Value) {
+	let e = &mut body.evidence;
+	let time = label(event, "timestamp");
+	if let Some(name) = label(event, "BodyName") {
+		e.name = Some(name);
+	}
+	match kind {
+		"Scan" => {
+			update_scan(e, event);
+			body.scan_time = time;
+		}
+		"FSSBodySignals" | "SAASignalsFound" => {
+			if let Some(rows) = event
+				.get("Signals")
+				.and_then(Value::as_array)
+				.filter(|rows| rows.len() <= 128)
+			{
+				for (token, target) in [
+					("$SAA_SignalType_Biological;", &mut e.biological_signals),
+					("$PlanetaryMiningLocation_Name;", &mut e.mining_locations),
+				] {
+					let matches: Vec<_> = rows
+						.iter()
+						.filter(|row| row["Type"].as_str() == Some(token))
+						.collect();
+					if !matches.is_empty() {
+						if token == "$SAA_SignalType_Biological;" {
+							body.biology_time = time.clone();
+						}
+						*target = if matches.len() == 1 {
+							matches[0]["Count"].as_u64()
+						} else {
+							None
+						};
+					}
+				}
+			}
+			if let Some(rows) = event
+				.get("Genuses")
+				.and_then(Value::as_array)
+				.filter(|rows| rows.len() <= 128)
+			{
+				e.genera = rows.iter().filter_map(|row| label(row, "Genus")).collect();
+				e.genera.sort();
+				e.genera.dedup();
+			}
+		}
+		"SAAScanComplete" => e.mapped_by_commander = true,
+		"ScanOrganic" => {
+			if let Some(species) = label(event, "Species")
+				&& (e.species.len() < 128 || e.species.contains_key(&species))
+			{
+				let complete = e.species.entry(species).or_default();
+				*complete |= event["ScanType"].as_str() == Some("Analyse");
+				body.species_time = time;
+			}
+		}
+		_ => (),
+	}
+}
+
 fn label(event: &Value, key: &str) -> Option<String> {
 	event
 		.get(key)?
@@ -68,6 +186,7 @@ impl ScoringState {
 		}
 	}
 
+	#[must_use]
 	pub fn eligible_keys(&self) -> Vec<String> {
 		self.bodies
 			.iter()
@@ -94,6 +213,7 @@ impl ScoringState {
 		self.bodies.clear();
 	}
 
+	#[must_use]
 	pub fn has_biology(&self, system: &str, body_id: u64) -> bool {
 		self.system.as_deref() == Some(system)
 			&& self
@@ -102,11 +222,16 @@ impl ScoringState {
 				.is_some_and(|b| b.evidence.biological_signals.is_some())
 	}
 
+	#[must_use]
 	pub fn evidence(&self, body_id: u64) -> Option<&BodyEvidence> {
 		self.bodies.get(&body_id).map(|b| &b.evidence)
 	}
 
 	/// Observing does not acknowledge alerts. Only acknowledge after delivery.
+	///
+	/// # Panics
+	///
+	/// Panics if the body evidence inserted for the observation is missing before assessment.
 	pub fn observe(&mut self, event: &Value) -> Option<Observation> {
 		let kind = event.get("event")?.as_str()?;
 		if !matches!(
@@ -142,117 +267,8 @@ impl ScoringState {
 			return None;
 		}
 		let body = self.bodies.entry(body_id).or_default();
-		let e = &mut body.evidence;
-		let time = label(event, "timestamp");
-		if let Some(name) = label(event, "BodyName") {
-			e.name = Some(name);
-		}
-		match kind {
-			"Scan" => {
-				macro_rules! update {
-					($field:ident, $key:literal, $value:expr) => {
-						e.$field = $value;
-					};
-				}
-				update!(planet_class, "PlanetClass", label(event, "PlanetClass"));
-				update!(star_type, "StarType", label(event, "StarType"));
-				update!(
-					terraform_state,
-					"TerraformState",
-					label(event, "TerraformState")
-				);
-				update!(landable, "Landable", event["Landable"].as_bool());
-				update!(was_mapped, "WasMapped", event["WasMapped"].as_bool());
-				update!(
-					was_discovered,
-					"WasDiscovered",
-					event["WasDiscovered"].as_bool()
-				);
-				update!(
-					was_footfalled,
-					"WasFootfalled",
-					event["WasFootfalled"].as_bool()
-				);
-				update!(mass_earth, "MassEM", number(event, "MassEM"));
-				update!(
-					atmosphere_type,
-					"AtmosphereType",
-					label(event, "AtmosphereType")
-				);
-				update!(
-					temperature_k,
-					"SurfaceTemperature",
-					number(event, "SurfaceTemperature")
-				);
-				update!(
-					gravity_ms2,
-					"SurfaceGravity",
-					number(event, "SurfaceGravity")
-				);
-				update!(materials, "Materials", percentages(event, "Materials"));
-				if let Some(composition) = event.get("Composition") {
-					e.composition = ["Ice", "Rock", "Metal"]
-						.into_iter()
-						.map(|key| {
-							Some((
-								key.to_owned(),
-								number(composition, key).filter(|n| *n <= 1.0)?,
-							))
-						})
-						.collect();
-				} else {
-					e.composition = None;
-				}
-				body.scan_time = time;
-			}
-			"FSSBodySignals" | "SAASignalsFound" => {
-				if let Some(rows) = event
-					.get("Signals")
-					.and_then(Value::as_array)
-					.filter(|rows| rows.len() <= 128)
-				{
-					for (token, target) in [
-						("$SAA_SignalType_Biological;", &mut e.biological_signals),
-						("$PlanetaryMiningLocation_Name;", &mut e.mining_locations),
-					] {
-						let matches: Vec<_> = rows
-							.iter()
-							.filter(|row| row["Type"].as_str() == Some(token))
-							.collect();
-						if !matches.is_empty() {
-							if token == "$SAA_SignalType_Biological;" {
-								body.biology_time = time.clone();
-							}
-							*target = if matches.len() == 1 {
-								matches[0]["Count"].as_u64()
-							} else {
-								None
-							};
-						}
-					}
-				}
-				if let Some(rows) = event
-					.get("Genuses")
-					.and_then(Value::as_array)
-					.filter(|rows| rows.len() <= 128)
-				{
-					e.genera = rows.iter().filter_map(|row| label(row, "Genus")).collect();
-					e.genera.sort();
-					e.genera.dedup();
-				}
-			}
-			"SAAScanComplete" => e.mapped_by_commander = true,
-			"ScanOrganic" => {
-				if let Some(species) = label(event, "Species")
-					&& (e.species.len() < 128 || e.species.contains_key(&species))
-				{
-					let complete = e.species.entry(species).or_default();
-					*complete |= event["ScanType"].as_str() == Some("Analyse");
-					body.species_time = time;
-				}
-			}
-			_ => (),
-		}
+		update_body(body, kind, event);
+		let e = &body.evidence;
 		let assessment = assess_with_target(e, self.material_target.as_deref());
 		let alerts: Vec<_> = assessment
 			.alerts(e)

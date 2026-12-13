@@ -1,18 +1,19 @@
 use super::*;
+use edda_galaxy_contract::{CommodityQuery, semantic_hash};
 use serde_json::json;
 use sqlx::Connection;
 
 fn location() -> SystemKey {
 	SystemKey {
 		world: World::Live,
-		address: SystemAddress::new(903847364995),
+		address: SystemAddress::new(903_847_364_995),
 	}
 }
-fn companion(at: &str, stock: Value) -> Value {
-	json!({"event":"Market","timestamp":at,"MarketID":4374738435u64,"StarSystem":"Synthetic Original","StationName":"Synthetic Port","StationType":"Coriolis","Items":[{"Name":"$Gold_name;","Stock":stock,"Demand":2,"BuyPrice":100,"SellPrice":90}]})
+fn companion(at: &str, stock: &Value) -> Value {
+	json!({"event":"Market","timestamp":at,"MarketID":4_374_738_435_u64,"StarSystem":"Synthetic Original","StationName":"Synthetic Port","StationType":"Coriolis","Items":[{"Name":"$Gold_name;","Stock":stock,"Demand":2,"BuyPrice":100,"SellPrice":90}]})
 }
-fn eddn(at: &str, stock: Value) -> Value {
-	json!({"$schemaRef":COMMODITY_SCHEMA,"header":{"gameversion":"4.0.0","uploaderID":"PRIVATE UPLOADER","softwareName":"PRIVATE SOFTWARE","gatewayTimestamp":"9999-01-01T00:00:00Z","Authorization":"PRIVATE HEADER"},"message":{"marketId":4374738435u64,"systemName":"Synthetic Original","stationName":"Synthetic Port","stationType":"Coriolis","timestamp":at,"commodities":[{"name":"Gold","stock":stock,"demand":2,"buyPrice":100,"sellPrice":90}]}})
+fn eddn(at: &str, stock: &Value) -> Value {
+	json!({"$schemaRef":COMMODITY_SCHEMA,"header":{"gameversion":"4.0.0","uploaderID":"PRIVATE UPLOADER","softwareName":"PRIVATE SOFTWARE","gatewayTimestamp":"9999-01-01T00:00:00Z","Authorization":"PRIVATE HEADER"},"message":{"marketId":4_374_738_435_u64,"systemName":"Synthetic Original","stationName":"Synthetic Port","stationType":"Coriolis","timestamp":at,"commodities":[{"name":"Gold","stock":stock,"demand":2,"buyPrice":100,"sellPrice":90}]}})
 }
 fn inventory(observations: &[CommerceObservation]) -> &MarketObservation {
 	observations
@@ -26,6 +27,10 @@ fn inventory(observations: &[CommerceObservation]) -> &MarketObservation {
 const RAW_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 #[test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 fn source_shapes_nulls_empty_aliases_unsigned_symbols_and_clocks() -> Result<()> {
 	for is_eddn in [false, true] {
 		let adapt = |raw: &Value| {
@@ -36,9 +41,9 @@ fn source_shapes_nulls_empty_aliases_unsigned_symbols_and_clocks() -> Result<()>
 			}
 		};
 		let mut raw = if is_eddn {
-			eddn("2026-11-01T19:13:24+00:00", json!(0))
+			eddn("2026-11-01T19:13:24+00:00", &json!(0))
 		} else {
-			companion("2026-11-01T19:13:24+00:00", json!(0))
+			companion("2026-11-01T19:13:24+00:00", &json!(0))
 		};
 		let root = if is_eddn { "message" } else { "" };
 		let (list, name, stock, market) = if is_eddn {
@@ -143,8 +148,12 @@ fn source_shapes_nulls_empty_aliases_unsigned_symbols_and_clocks() -> Result<()>
 }
 
 #[test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 fn world_location_privacy_and_numeric_extensions() -> Result<()> {
-	let mut e = eddn("2026-11-01T00:00:00Z", json!(1));
+	let mut e = eddn("2026-11-01T00:00:00Z", &json!(1));
 	for (version, world) in [
 		("CAPI-Live-4", World::Live),
 		("3.8", World::Legacy),
@@ -197,9 +206,12 @@ fn world_location_privacy_and_numeric_extensions() -> Result<()> {
 		"",
 	] {
 		e["$schemaRef"] = json!(schema);
-		assert!(eddn_market(&e, location(), RAW_DIGEST)?.is_empty());
+		assert_eq!(
+			eddn_market(&e, location(), RAW_DIGEST)?,
+			[] as [edda_galaxy_contract::CommerceObservation; 0]
+		);
 	}
-	e = eddn("2026-11-01T00:00:00Z", json!(1));
+	e = eddn("2026-11-01T00:00:00Z", &json!(1));
 	e["$schemaRef"] = json!(format!("{COMMODITY_SCHEMA}#"));
 	assert!(eddn_market(&e, location(), RAW_DIGEST).is_ok());
 	e["message"] = Value::Null;
@@ -209,9 +221,9 @@ fn world_location_privacy_and_numeric_extensions() -> Result<()> {
 	)?;
 	for is_eddn in [false, true] {
 		let mut raw = if is_eddn {
-			eddn("2026-11-01T00:00:00Z", json!(1))
+			eddn("2026-11-01T00:00:00Z", &json!(1))
 		} else {
-			companion("2026-11-01T00:00:00Z", json!(1))
+			companion("2026-11-01T00:00:00Z", &json!(1))
 		};
 		let object = if is_eddn {
 			&mut raw["message"]
@@ -319,7 +331,7 @@ fn malformed_supported_inputs_and_alias_uncertainty_fail_closed() -> Result<()> 
 	] {
 		assert!(companion_market(&raw, location(), RAW_DIGEST).is_err());
 	}
-	let valid = companion("2026-11-01T00:00:00Z", json!(1));
+	let valid = companion("2026-11-01T00:00:00Z", &json!(1));
 	assert!(
 		companion_market(&valid, location(), "bad")
 			.unwrap_err()
@@ -368,6 +380,10 @@ fn shifted(now: &str, delta: i64) -> String {
 	(chrono::DateTime::parse_from_rfc3339(now).unwrap() + chrono::TimeDelta::seconds(delta))
 		.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -432,7 +448,7 @@ async fn proof() -> Result<()> {
 	for case in fixture["cases"].as_array().unwrap() {
 		let old_time = shift(case["older"]["at"].as_str().unwrap())?;
 		let new_time = shift(case["newer"]["at"].as_str().unwrap())?;
-		let spansh = json!({"id64":location().address.to_string(),"name":"Synthetic Original","coords":{"x":0,"y":0,"z":0},"date":old_time,"stations":[{"id":4374738435u64,"name":"Dump Port","updateTime":old_time,"market":{"updateTime":old_time,"commodities":[{"name":"Gold","supply":5,"demand":2,"buyPrice":100,"sellPrice":90}]}}]});
+		let spansh = json!({"id64":location().address.to_string(),"name":"Synthetic Original","coords":{"x":0,"y":0,"z":0},"date":old_time,"stations":[{"id":4_374_738_435_u64,"name":"Dump Port","updateTime":old_time,"market":{"updateTime":old_time,"commodities":[{"name":"Gold","supply":5,"demand":2,"buyPrice":100,"sellPrice":90}]}}]});
 		let dump = crate::tiered::spansh_record(&spansh, World::Live, None)?;
 		crate::tiered::ingest_index(&mut db, &dump.directory, &dump.directory_evidence).await?;
 		for newest_source in ["companion", "eddn", "spansh"] {
@@ -441,8 +457,8 @@ async fn proof() -> Result<()> {
 			)
 			.execute(&mut db)
 			.await?;
-			let mut c = companion(&new_time, case["newer"]["stock"].clone());
-			let mut e = eddn(&new_time, case["newer"]["stock"].clone());
+			let mut c = companion(&new_time, &case["newer"]["stock"]);
+			let mut e = eddn(&new_time, &case["newer"]["stock"]);
 			c["unknownNumeric"] = numeric.clone();
 			c["Items"][0]["unknownNumeric"] = numeric.clone();
 			e["message"]["unknownNumeric"] = numeric.clone();
@@ -465,15 +481,15 @@ async fn proof() -> Result<()> {
 				"eddn" => eddn_market(&e, location(), RAW_DIGEST)?,
 				_ => crate::tiered::spansh_record(&newer_dump, World::Live, None)?.commerce,
 			};
-			let old_c = companion(&old_time, json!(5));
-			let old_e = eddn(&old_time, json!(5));
+			let old_c = companion(&old_time, &json!(5));
+			let old_e = eddn(&old_time, &json!(5));
 			let mut old = dump.commerce.clone();
 			old.extend(companion_market(&old_c, location(), &"b".repeat(64))?);
 			old.extend(eddn_market(&old_e, location(), &"c".repeat(64))?);
 			crate::tiered::markets::ingest(&mut db, &old, &now, &charges).await?;
 			let key = MarketKey {
 				world: World::Live,
-				market_id: SystemAddress::new(4374738435),
+				market_id: SystemAddress::new(4_374_738_435),
 			};
 			let deduped = crate::tiered::markets::history(&mut db, key, 256).await?;
 			assert_eq!(deduped.observations.len(), 1);
@@ -526,7 +542,7 @@ async fn proof() -> Result<()> {
 				&mut db,
 				MarketKey {
 					world: World::Live,
-					market_id: SystemAddress::new(4374738435),
+					market_id: SystemAddress::new(4_374_738_435),
 				},
 				256,
 			)
@@ -551,11 +567,12 @@ async fn proof() -> Result<()> {
 			assert_eq!(eviction.evicted_markets, 1);
 			crate::tiered::markets::ingest(&mut db, &newer, &now, &charges).await?;
 			crate::tiered::markets::ingest(&mut db, &old, &now, &charges).await?;
-			assert!(
+			assert_eq!(
 				crate::find_commodity(&mut db, &q).await?["results"]
 					.as_array()
 					.unwrap()
-					.is_empty()
+					.as_slice(),
+				[] as [Value; 0]
 			);
 			pg.assert_storage_bound()?;
 		}

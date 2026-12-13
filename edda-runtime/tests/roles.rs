@@ -30,7 +30,7 @@ fn interest(x: f64, revision: u64) -> CoarseInterest {
 		source_revision: revision,
 		confirmed_position: Some(PositionLy { x, y: 0.0, z: 0.0 }),
 		observed_at: Some("2000-01-01T00:00:00Z".into()),
-		received_at_unix: Some(1792950000),
+		received_at_unix: Some(1_792_950_000),
 		transport_gap: false,
 	}
 }
@@ -53,6 +53,10 @@ fn role_identifiers_cannot_alias_or_escape_ownership_boundaries() {
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL real-login capability, definer and private-data proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owners() -> Result<()> {
 	let mut database = TestDatabase::create().await?;
 	let roles = RoleSet::with_prefix(database.name());
@@ -70,7 +74,7 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 	let mut policy = cache_fixture::policy();
 	policy.requests_per_minute = 100;
 	policy.background_job_slots = 1;
-	policy.max_reserved_bytes = 8 * 1048576;
+	policy.max_reserved_bytes = 8 * 1_048_576;
 	edda_cache::configure(&mut admin, &policy, None).await?;
 	let fixture =
 		Extract::from_systems(&[system(42, 0.0), system(43, 300.0)], "role-public-fixture")?;

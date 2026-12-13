@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
 pub(crate) type CoverageDraft = (&'static str, &'static str, Value, Value);
 
+/// # Errors
+///
+/// Returns an error if the catalog state row cannot be read.
 pub async fn catalog_generation(db: &mut PgConnection) -> Result<i64> {
 	Ok(
 		sqlx::query_scalar("SELECT generation FROM edda_catalog.catalog_state WHERE singleton")
@@ -34,7 +37,7 @@ pub(crate) fn classify(system: &SystemObservation) -> Result<Vec<CoverageDraft>>
 				"unhydrated",
 				json!([]),
 				json!(["source_body_list_unknown"]),
-			))
+			));
 		}
 		return Ok(drafts);
 	};
@@ -42,10 +45,10 @@ pub(crate) fn classify(system: &SystemObservation) -> Result<Vec<CoverageDraft>>
 	let mut details = vec![];
 	let mut materials = vec![];
 	if tree.unresolved_parents > 0 {
-		details.push("unresolved_parent_identity")
+		details.push("unresolved_parent_identity");
 	}
 	if tree.unknown_parent_lists > 0 {
-		details.push("source_parent_chain_unknown")
+		details.push("source_parent_chain_unknown");
 	}
 	if bodies.iter().any(|b| {
 		b.body_type.is_none()
@@ -54,10 +57,10 @@ pub(crate) fn classify(system: &SystemObservation) -> Result<Vec<CoverageDraft>>
 			|| b.arrival_distance_ls.is_none()
 			|| b.surface_temperature_k.is_none()
 	}) {
-		details.push("source_attributes_unknown")
+		details.push("source_attributes_unknown");
 	}
 	if bodies.iter().any(|b| b.material_percent.is_none()) {
-		materials.push("source_material_fields_unknown")
+		materials.push("source_material_fields_unknown");
 	}
 	if bodies
 		.iter()
@@ -65,7 +68,7 @@ pub(crate) fn classify(system: &SystemObservation) -> Result<Vec<CoverageDraft>>
 		.flat_map(|m| m.keys())
 		.any(|key| edda_domain::MaterialKey::new(key).is_ok_and(|k| k.raw_grade().is_none()))
 	{
-		materials.push("unresolved_material_keys")
+		materials.push("unresolved_material_keys");
 	}
 	drafts.push((
 		"body_details",
@@ -119,6 +122,10 @@ pub(crate) async fn record(
 }
 
 /// Source-relative point scopes only. Complete rows cannot certify a region.
+///
+/// # Errors
+///
+/// Returns an error if the requested coverage limit is invalid or the database read fails.
 pub async fn coverage_for_system(
 	db: &mut PgConnection,
 	address: SystemAddress,

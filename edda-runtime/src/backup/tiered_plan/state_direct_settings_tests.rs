@@ -61,8 +61,8 @@ async fn fixed_settings_read_without_catalog_spill_at_unchanged_limits() -> anyh
 			}
 			println!("{}",serde_json::json!({"direct_settings":true,"setting_count":18,"work_mem_kib":64,"temp_file_limit_kib":0,"application_rows":0,"unit_cases":7,"original_S13_cause":"historical message absent; matching metadata-only reproduction establishes this configuration/query failure only"}));db.close().await?;Ok::<(),anyhow::Error>(())
 		};
-		let result={let watch=async {loop {let a=pg.allocated_footprint_bytes()?;let l=pg.footprint_bytes()?;allocated=allocated.max(a);logical=logical.max(l);samples+=1;anyhow::ensure!(a<=268435456 && l<=268435456,"owned metadata diagnosis resource bound");tokio::time::sleep(Duration::from_millis(20)).await;}};tokio::select!{r=proof=>r,r=watch=>r}};
-		let stopped=pg.stop().await;drop(pg);let cleanup=!root.exists();println!("{}",serde_json::json!({"proof":"fixed_settings_metadata_only","allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268435456,"cleanup_confirmed":cleanup,"limits":"0 app rows;startup/synchronous pauses unsampled;not absolute peak/RSS/quota;no S13 retry"}));stopped?;anyhow::ensure!(cleanup&&samples>0,"owned diagnosis cleanup/sampling");result
+		let result={let watch=async {loop {let a=pg.allocated_footprint_bytes()?;let l=pg.footprint_bytes()?;allocated=allocated.max(a);logical=logical.max(l);samples+=1;anyhow::ensure!(a<=268_435_456 && l<=268_435_456,"owned metadata diagnosis resource bound");tokio::time::sleep(Duration::from_millis(20)).await;}};tokio::select!{r=proof=>r,r=watch=>r}};
+		let stopped=pg.stop().await;drop(pg);let cleanup=!root.exists();println!("{}",serde_json::json!({"proof":"fixed_settings_metadata_only","allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268_435_456,"cleanup_confirmed":cleanup,"limits":"0 app rows;startup/synchronous pauses unsampled;not absolute peak/RSS/quota;no S13 retry"}));stopped?;anyhow::ensure!(cleanup&&samples>0,"owned diagnosis cleanup/sampling");result
 	}).await??;
 	Ok(())
 }
@@ -76,7 +76,7 @@ async fn direct_timeout_audit_low_resource_metadata_diagnosis() -> anyhow::Resul
 			let database=pg.create_database().await?;let mut db=database.connect().await?;
 			sqlx::raw_sql("SET log_min_messages='panic';SET log_min_error_statement='panic';SET log_error_verbosity='terse'").execute(&mut db).await?;
 			edda_galaxy::tiered::migrate_tiered(&mut db).await?;
-			let (rows,bytes):(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy.migration)+(SELECT count(*) FROM edda_galaxy_v1.migration)+(SELECT count(*) FROM edda_market.control),(SELECT sum(octet_length(shape::text)) FROM edda_galaxy_v1.migration)::int8").fetch_one(&mut db).await?;anyhow::ensure!(rows<=64&&bytes<=2097152,"owned generated metadata bound");
+			let (rows,bytes):(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy.migration)+(SELECT count(*) FROM edda_galaxy_v1.migration)+(SELECT count(*) FROM edda_market.control),(SELECT sum(octet_length(shape::text)) FROM edda_galaxy_v1.migration)::int8").fetch_one(&mut db).await?;anyhow::ensure!(rows<=64&&bytes<=2_097_152,"owned generated metadata bound");
 			sqlx::raw_sql("SET work_mem='64kB';SET temp_file_limit=0;SET hash_mem_multiplier=1;SET max_parallel_workers_per_gather=0;SET jit=off;SET statement_timeout='5s';SET lock_timeout='500ms'").execute(&mut db).await?;
 			let mut tx=begin(&mut db).await?;
 			let before=read_direct_settings(&mut tx).await.map_err(anyhow::Error::msg)?;
@@ -88,8 +88,8 @@ async fn direct_timeout_audit_low_resource_metadata_diagnosis() -> anyhow::Resul
 			}
 			tx.rollback().await?;db.close().await?;Ok::<(),anyhow::Error>(())
 		};
-		let result={let watch=async {loop {let a=pg.allocated_footprint_bytes()?;let l=pg.footprint_bytes()?;allocated=allocated.max(a);logical=logical.max(l);samples+=1;anyhow::ensure!(a<=268435456&&l<=268435456,"owned metadata audit resource bound");tokio::time::sleep(Duration::from_millis(20)).await;}};tokio::select!{r=proof=>r,r=watch=>r}};
-		let stopped=pg.stop().await;drop(pg);let cleanup=!root.exists();println!("{}",serde_json::json!({"proof":"direct_timeout_audit_metadata_only","allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268435456,"cleanup_confirmed":cleanup,"limits":"metadata only; startup/synchronous pauses unsampled; no S13 retry or physical quota"}));stopped?;anyhow::ensure!(cleanup&&samples>0,"owned metadata audit cleanup/sampling");result
+		let result={let watch=async {loop {let a=pg.allocated_footprint_bytes()?;let l=pg.footprint_bytes()?;allocated=allocated.max(a);logical=logical.max(l);samples+=1;anyhow::ensure!(a<=268_435_456&&l<=268_435_456,"owned metadata audit resource bound");tokio::time::sleep(Duration::from_millis(20)).await;}};tokio::select!{r=proof=>r,r=watch=>r}};
+		let stopped=pg.stop().await;drop(pg);let cleanup=!root.exists();println!("{}",serde_json::json!({"proof":"direct_timeout_audit_metadata_only","allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268_435_456,"cleanup_confirmed":cleanup,"limits":"metadata only; startup/synchronous pauses unsampled; no S13 retry or physical quota"}));stopped?;anyhow::ensure!(cleanup&&samples>0,"owned metadata audit cleanup/sampling");result
 	}).await??;
 	Ok(())
 }

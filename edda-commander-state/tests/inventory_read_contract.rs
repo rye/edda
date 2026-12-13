@@ -6,14 +6,14 @@ use edda_commander_state::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-fn apply(p: &mut Projection, sequence: u64, received: u64, value: Value) -> Result<()> {
+fn apply(p: &mut Projection, sequence: u64, received: u64, value: &Value) -> Result<()> {
 	let stored: StoredRecord = serde_json::from_value(json!({
 		"record": {"sequence":sequence,"file_id":"synthetic-private-inventory",
 			"byte_offset":sequence * 100,"event_id":"0".repeat(64),
 			"raw_line":format!("{value}\n")},
 		"received_at_unix":received,
 	}))?;
-	p.apply_parsed(&value, &stored);
+	p.apply_parsed(value, &stored);
 	p.processed_through = sequence;
 	Ok(())
 }
@@ -28,14 +28,14 @@ fn category_times_do_not_let_a_fresh_encoded_delta_redate_an_old_raw_snapshot() 
 		&mut p,
 		1,
 		200,
-		json!({"event":"Materials","timestamp":"2000-01-01T00:00:00Z",
+		&json!({"event":"Materials","timestamp":"2000-01-01T00:00:00Z",
         "Raw":[{"Name":"polonium","Count":7}],"Encoded":[]}),
 	)?;
 	apply(
 		&mut p,
 		2,
 		300,
-		json!({"event":"MaterialCollected","timestamp":"2026-10-25T00:00:00Z",
+		&json!({"event":"MaterialCollected","timestamp":"2026-10-25T00:00:00Z",
         "Category":"Encoded","Name":"dataminedwake","Count":1}),
 	)?;
 	assert_eq!(p.material_inventory["Raw"]["polonium"], 7);
@@ -68,19 +68,19 @@ fn missing_invalid_and_regressing_source_times_never_become_receipt_time() -> Re
 		parser_version: 1,
 		..Projection::default()
 	};
-	apply(&mut p, 1, 100, json!({"event":"Materials","Raw":[]}))?;
+	apply(&mut p, 1, 100, &json!({"event":"Materials","Raw":[]}))?;
 	apply(
 		&mut p,
 		2,
 		200,
-		json!({"event":"MaterialCollected","Category":"Raw","Name":"iron","Count":2,
+		&json!({"event":"MaterialCollected","Category":"Raw","Name":"iron","Count":2,
         "timestamp":"2026-10-25T00:00:00Z"}),
 	)?;
 	apply(
 		&mut p,
 		3,
 		300,
-		json!({"event":"MaterialCollected","Category":"Raw","Name":"iron","Count":1,
+		&json!({"event":"MaterialCollected","Category":"Raw","Name":"iron","Count":1,
         "timestamp":"1990-01-01T00:00:00Z"}),
 	)?;
 	let raw = &p.inventory_evidence.as_ref().unwrap().categories["Raw"];
@@ -92,12 +92,12 @@ fn missing_invalid_and_regressing_source_times_never_become_receipt_time() -> Re
 		&mut p,
 		4,
 		400,
-		json!({"event":"Materials","Encoded":[],"timestamp":"not a source time"}),
+		&json!({"event":"Materials","Encoded":[],"timestamp":"not a source time"}),
 	)?;
 	let encoded = &p.inventory_evidence.as_ref().unwrap().categories["Encoded"];
 	assert!(encoded.observed_at.is_none());
 	assert_eq!(encoded.received_at_unix, 400);
-	apply(&mut p, 5, 500, json!({"event":"Materials","Encoded":[]}))?;
+	apply(&mut p, 5, 500, &json!({"event":"Materials","Encoded":[]}))?;
 	assert!(
 		p.inventory_evidence.as_ref().unwrap().categories["Encoded"]
 			.observed_at
@@ -116,13 +116,13 @@ fn partial_snapshot_trade_and_unknown_events_preserve_category_scope() -> Result
 		&mut p,
 		1,
 		100,
-		json!({"event":"Materials","Raw":[{"Name":"iron","Count":7}],"Encoded":[]}),
+		&json!({"event":"Materials","Raw":[{"Name":"iron","Count":7}],"Encoded":[]}),
 	)?;
 	apply(
 		&mut p,
 		2,
 		200,
-		json!({"event":"Materials","Raw":null,"Manufactured":[]}),
+		&json!({"event":"Materials","Raw":null,"Manufactured":[]}),
 	)?;
 	assert_eq!(
 		p.inventory_evidence.as_ref().unwrap().categories["Raw"].sequence,
@@ -133,7 +133,7 @@ fn partial_snapshot_trade_and_unknown_events_preserve_category_scope() -> Result
 		&mut p,
 		3,
 		300,
-		json!({"event":"MaterialTrade",
+		&json!({"event":"MaterialTrade",
         "Paid":{"Category":"Raw","Material":"iron","Quantity":2},
         "Received":{"Category":"Encoded","Material":"dataminedwake","Quantity":1}}),
 	)?;
@@ -152,7 +152,7 @@ fn partial_snapshot_trade_and_unknown_events_preserve_category_scope() -> Result
 		&mut p,
 		4,
 		400,
-		json!({"event":"UnknownInventoryAffectingKind"}),
+		&json!({"event":"UnknownInventoryAffectingKind"}),
 	)?;
 	assert!(p.inventory_complete.values().all(|complete| !complete));
 	assert_eq!(serde_json::to_value(&p.inventory_evidence)?, before);
@@ -177,7 +177,7 @@ fn checkpoint_evidence_is_versioned_bounded_and_tied_to_its_applied_prefix() -> 
 		&mut p,
 		1,
 		u64::MAX,
-		json!({"event":"Materials","Raw":[],"timestamp":"2000-01-01T00:00:00Z"}),
+		&json!({"event":"Materials","Raw":[],"timestamp":"2000-01-01T00:00:00Z"}),
 	)?;
 	let bytes = encode_checkpoint(&p, &bounds)?;
 	let restored = decode_checkpoint(&bytes, &format!("{:x}", Sha256::digest(&bytes)), &bounds)?;

@@ -20,6 +20,8 @@ fn identity(m: &Metadata) -> (u64, u64, u64, i64, i64, i64, i64) {
 		m.ctime_nsec(),
 	)
 }
+/// # Errors
+/// Returns an error if the report or its provenance fails validation.
 pub fn authenticated_headers(path: &Path) -> Result<report::Samples> {
 	Ok(authenticated_headers_timed(path)?.0)
 }
@@ -27,6 +29,9 @@ pub fn authenticated_headers(path: &Path) -> Result<report::Samples> {
 /// validation includes all shared report checks and header projection work.
 /// Returns (samples, authentication duration, validation duration). The legacy
 /// samples-only port discards both optional timing values without changing data.
+///
+/// # Errors
+/// Returns an error if the report or its provenance fails validation.
 pub fn authenticated_headers_timed(path: &Path) -> Result<(report::Samples, Duration, Duration)> {
 	let start = Instant::now();
 	ensure!(

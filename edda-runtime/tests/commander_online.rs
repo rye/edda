@@ -10,6 +10,8 @@ use sqlx::{
 	Connection, PgConnection,
 	postgres::{PgConnectOptions, PgSslMode},
 };
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{fs, io::Write, path::Path, time::Duration};
 fn directory(path: &Path) -> Result<()> {
 	use std::os::unix::fs::DirBuilderExt;
@@ -34,11 +36,11 @@ fn profile() -> Result<CommanderProfile> {
 		collector_id: CollectorId::new("fixture")?,
 		stream_id: "fixture-stream".into(),
 		max_history_records: 2000,
-		max_raw_bytes: 8388608,
-		max_archive_bytes: 16777216,
+		max_raw_bytes: 8_388_608,
+		max_archive_bytes: 16_777_216,
 		max_artifacts: 100,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 512,
 			max_material_name_bytes: 128,
 			max_exploration_systems: 128,
@@ -106,6 +108,10 @@ async fn receipt_crash_worker() -> Result<()> {
 }
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL actual-login receipt-intent/owned-child crash recovery proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn receipt_intents_recover_without_history_scan_and_exact_extents_do_not_wait_for_reduction()
 -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
@@ -471,9 +477,8 @@ async fn failed_authority_binding_leaves_an_immutable_legacy_refusal_marker() ->
 		receipt_status(&mut admin).await?["authority_id"].is_null(),
 		"failed binding committed SQL authority"
 	);
-	use std::os::unix::fs::PermissionsExt;
 	ensure!(
-		fs::metadata(&path)?.permissions().mode() & 0o077 == 0,
+		fs::metadata(&path)?.permissions().mode().trailing_zeros() >= 6,
 		"authority marker is not private"
 	);
 	sqlx::query("DROP TRIGGER refuse_authority ON edda_commander.api_authority")

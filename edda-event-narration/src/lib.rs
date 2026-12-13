@@ -1,6 +1,7 @@
 //! Pure, bounded journal-event confirmations. Subscription and delivery are caller-owned.
 //! No raw payload forwarding, state totals, audio, network, or shell execution.
 use serde_json::Value;
+use std::fmt::Write as _;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Narration {
@@ -10,16 +11,19 @@ pub struct Narration {
 
 /// Format an explicitly subscribed event; this function does not authorize a subscription.
 /// Unknown kinds expose only their validated kind, never arbitrary payload content.
+#[must_use]
 pub fn narrate(event: &Value) -> Option<Narration> {
 	narrate_inner(event, None, false)
 }
 
 /// Estimate full cargo loads from a configured, positive capacity in tonnes.
+#[must_use]
 pub fn narrate_with_load_size(event: &Value, load_tonnes: u64) -> Option<Narration> {
 	narrate_inner(event, Some(load_tonnes).filter(|size| *size > 0), false)
 }
 
 /// Include planetary mining counts only during an explicit material search.
+#[must_use]
 pub fn narrate_with_options(
 	event: &Value,
 	load_tonnes: u64,
@@ -157,13 +161,16 @@ fn construction_text(event: &Value, load_tonnes: Option<u64>) -> String {
 		});
 	match remaining {
 		Some(remaining) => {
-			text.push_str(&format!(" {remaining} tonnes remaining."));
+			write!(text, " {remaining} tonnes remaining.")
+				.expect("writing to a String cannot fail");
 			if let Some(size) = load_tonnes {
 				let loads = remaining.div_ceil(size);
-				text.push_str(&format!(
+				write!(
+					text,
 					" {loads} {} remaining at {size} tonnes per load, rounded up.",
 					if loads == 1 { "load" } else { "loads" }
-				));
+				)
+				.expect("writing to a String cannot fail");
 			} else {
 				text.push_str(" Load count unavailable; load size not configured.");
 			}
@@ -266,8 +273,10 @@ fn crime_text(event: &Value) -> String {
 		if let Some(value) = event.get(key) {
 			has_penalty_field = true;
 			match value.as_u64() {
-				Some(amount) => text.push_str(&format!(" {description}: {amount} credits.")),
-				None => text.push_str(&format!(" {description}; amount unavailable.")),
+				Some(amount) => write!(text, " {description}: {amount} credits.")
+					.expect("writing to a String cannot fail"),
+				None => write!(text, " {description}; amount unavailable.")
+					.expect("writing to a String cannot fail"),
 			}
 		}
 	}
@@ -325,6 +334,7 @@ fn grouped_credits(amount: u64) -> String {
 }
 
 /// Bounded body label, shortened when the event supplies its system name.
+#[must_use]
 pub fn scan_body_label(event: &Value) -> Option<String> {
 	let body = field(event, "BodyName")?;
 	let Some(system) = field(event, "StarSystem") else {
@@ -372,14 +382,12 @@ fn scan_text(event: &Value) -> String {
 		None => "Scanned.".into(),
 	};
 	if let Some(class) = field(event, "PlanetClass") {
-		text.push_str(&format!(
-			" {}.",
-			class.strip_suffix(" body").unwrap_or(&class)
-		));
+		write!(text, " {}.", class.strip_suffix(" body").unwrap_or(&class))
+			.expect("writing to a String cannot fail");
 	} else if let Some(star_type) = field(event, "StarType") {
-		text.push_str(&format!(" Type {star_type}."));
+		write!(text, " Type {star_type}.").expect("writing to a String cannot fail");
 	} else if let Some(body_type) = field(event, "BodyType") {
-		text.push_str(&format!(" Body type: {body_type}."));
+		write!(text, " Body type: {body_type}.").expect("writing to a String cannot fail");
 	}
 	if !is_ring(event) {
 		text.push_str(match event.get("Landable").and_then(Value::as_bool) {
@@ -402,17 +410,18 @@ fn is_ring(event: &Value) -> bool {
 }
 
 /// Speak identifier digits individually and quote isolated letters for speech.
+#[must_use]
 pub fn spoken_label(label: &str) -> String {
 	const DIGITS: [&str; 10] = [
 		"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
 	];
 	let mut output = String::new();
 	for c in label.chars() {
-		if c.is_ascii_digit() {
+		if let Some(digit) = c.to_digit(10) {
 			if !output.is_empty() && !output.ends_with(' ') {
 				output.push(' ');
 			}
-			output.push_str(DIGITS[(c as u8 - b'0') as usize]);
+			output.push_str(DIGITS[digit as usize]);
 			output.push(' ');
 		} else {
 			if c.is_whitespace() && output.ends_with(' ') {
@@ -510,8 +519,10 @@ fn signal_text(event: &Value, include_mining_locations: bool) -> String {
 			&& let Some(name) = hotspot_name(signal.get("Type").and_then(Value::as_str))
 		{
 			match signal.get("Count").and_then(Value::as_u64) {
-				Some(count) => text.push_str(&format!(" {name} hotspots: {count}.")),
-				None => text.push_str(&format!(" {name} hotspots: count unavailable.")),
+				Some(count) => write!(text, " {name} hotspots: {count}.")
+					.expect("writing to a String cannot fail"),
+				None => write!(text, " {name} hotspots: count unavailable.")
+					.expect("writing to a String cannot fail"),
 			}
 			continue;
 		}
@@ -543,8 +554,11 @@ fn signal_text(event: &Value, include_mining_locations: bool) -> String {
 			continue;
 		}
 		match count.value {
-			Some(value) => text.push_str(&format!(" {description}: {value}.")),
-			None => text.push_str(&format!(" {description}: count unavailable.")),
+			Some(value) => {
+				write!(text, " {description}: {value}.").expect("writing to a String cannot fail");
+			}
+			None => write!(text, " {description}: count unavailable.")
+				.expect("writing to a String cannot fail"),
 		}
 	}
 	text
@@ -612,8 +626,8 @@ mod tests {
 	use super::*;
 	use serde_json::json;
 
-	fn text(event: Value) -> String {
-		narrate(&event).unwrap().text
+	fn text(event: &Value) -> String {
+		narrate(event).unwrap().text
 	}
 
 	#[test]
@@ -667,11 +681,11 @@ mod tests {
 			);
 		}
 		assert_eq!(
-			text(json!({"event":"ColonisationConstructionDepot", "ConstructionComplete":true})),
+			text(&json!({"event":"ColonisationConstructionDepot", "ConstructionComplete":true})),
 			"Construction complete. 0 loads remaining."
 		);
 		assert_eq!(
-			text(json!({"event":"ColonisationConstructionDepot", "ConstructionFailed":true})),
+			text(&json!({"event":"ColonisationConstructionDepot", "ConstructionFailed":true})),
 			"Construction depot reports construction failed."
 		);
 		let zero = json!({"event":"ColonisationConstructionDepot", "ResourcesRequired":[
@@ -686,10 +700,10 @@ mod tests {
 
 	#[test]
 	fn earned_vouchers_and_incurred_penalties_are_distinct() {
-		let earned = text(json!({"event":"Bounty", "TotalReward":1234}));
+		let earned = text(&json!({"event":"Bounty", "TotalReward":1234}));
 		assert_eq!(earned, "Bounty voucher awarded: 1234 credits.");
 		assert!(!earned.contains("balance") && !earned.contains("cash"));
-		let incurred = text(json!({"event":"CommitCrime", "Bounty":200, "Fine":100}));
+		let incurred = text(&json!({"event":"CommitCrime", "Bounty":200, "Fine":100}));
 		assert_eq!(
 			incurred,
 			"Crime recorded. Bounty incurred: 200 credits. Fine incurred: 100 credits."
@@ -700,16 +714,16 @@ mod tests {
 	#[test]
 	fn skimmer_and_checked_reward_sum_are_supported_without_double_counting() {
 		assert_eq!(
-			text(json!({"event":"Bounty", "Target":"Skimmer", "Reward":1000})),
+			text(&json!({"event":"Bounty", "Target":"Skimmer", "Reward":1000})),
 			"Bounty voucher awarded: 1000 credits."
 		);
 		assert_eq!(
-			text(json!({"event":"Bounty", "Rewards":[{"Reward":12}, {"Reward":30}]})),
+			text(&json!({"event":"Bounty", "Rewards":[{"Reward":12}, {"Reward":30}]})),
 			"Bounty voucher awarded: 42 credits."
 		);
 		assert_eq!(
 			text(
-				json!({"event":"Bounty", "TotalReward":42, "Reward":42, "Rewards":[{"Reward":42}]})
+				&json!({"event":"Bounty", "TotalReward":42, "Reward":42, "Rewards":[{"Reward":42}]})
 			),
 			"Bounty voucher awarded: 42 credits."
 		);
@@ -727,18 +741,18 @@ mod tests {
 			json!({"event":"Bounty", "Rewards":[{"Reward":10}, {}]}),
 			json!({"event":"Bounty", "Rewards":[{"Reward":u64::MAX}, {"Reward":1}]}),
 		] {
-			assert_eq!(text(event), "Bounty voucher awarded; amount unavailable.");
+			assert_eq!(text(&event), "Bounty voucher awarded; amount unavailable.");
 		}
 		assert_eq!(
-			text(json!({"event":"Bounty", "TotalReward":0})),
+			text(&json!({"event":"Bounty", "TotalReward":0})),
 			"Bounty voucher awarded: 0 credits."
 		);
 		assert_eq!(
-			text(json!({"event":"CommitCrime", "Fine":-1})),
+			text(&json!({"event":"CommitCrime", "Fine":-1})),
 			"Crime recorded. Fine incurred; amount unavailable."
 		);
 		assert_eq!(
-			text(json!({"event":"CommitCrime"})),
+			text(&json!({"event":"CommitCrime"})),
 			"Crime recorded. Penalty amount unavailable."
 		);
 	}
@@ -746,7 +760,7 @@ mod tests {
 	#[test]
 	fn payoff_announces_a_single_fine_and_highest_tier() {
 		assert_eq!(
-			text(json!({
+			text(&json!({
 				"event": "CrimeBountyPayoff", "WasGlobalPayoff": 0, "MaxTierPaidOff": 1,
 				"Jurisdictions": [
 					{"Type": "Faction", "Name": "Example Faction", "FactionID": 123,
@@ -760,7 +774,7 @@ mod tests {
 	#[test]
 	fn payoff_sums_each_kind_across_jurisdictions() {
 		assert_eq!(
-			text(json!({
+			text(&json!({
 				"event": "CrimeBountyPayoff", "WasGlobalPayoff": 0, "MaxTierPaidOff": 3,
 				"Jurisdictions": [
 					{"CrimeTier": 3, "Bounty": 3200, "Fine": 400},
@@ -774,9 +788,9 @@ mod tests {
 	#[test]
 	fn global_payoff_is_identified() {
 		assert_eq!(
-			text(json!({
+			text(&json!({
 				"event": "CrimeBountyPayoff", "WasGlobalPayoff": 1, "MaxTierPaidOff": 2,
-				"Jurisdictions": [{"Bounty": 1000000, "Fine": 0}]
+				"Jurisdictions": [{"Bounty": 1_000_000, "Fine": 0}]
 			})),
 			"Global payoff. Bounties paid: 1,000,000 credits. Tier 2."
 		);
@@ -785,7 +799,7 @@ mod tests {
 	#[test]
 	fn invalid_payoff_jurisdictions_receive_only_a_confirmation() {
 		assert_eq!(
-			text(json!({"event": "CrimeBountyPayoff", "MaxTierPaidOff": 1})),
+			text(&json!({"event": "CrimeBountyPayoff", "MaxTierPaidOff": 1})),
 			"Crime payoff recorded."
 		);
 		for jurisdictions in [
@@ -801,7 +815,7 @@ mod tests {
 			json!([{"Bounty": 20, "Fine": u64::MAX}, {"Bounty": 0, "Fine": 1}]),
 		] {
 			assert_eq!(
-				text(json!({
+				text(&json!({
 					"event": "CrimeBountyPayoff", "WasGlobalPayoff": 1, "MaxTierPaidOff": 3,
 					"Jurisdictions": jurisdictions
 				})),
@@ -816,35 +830,35 @@ mod tests {
 		let mut event = json!({
 			"event": "CrimeBountyPayoff", "Jurisdictions": [{"Bounty": 0, "Fine": 10}]
 		});
-		assert_eq!(text(event.clone()), "Fines paid: 10 credits.");
+		assert_eq!(text(&event), "Fines paid: 10 credits.");
 		event["MaxTierPaidOff"] = json!(-1);
-		assert_eq!(text(event.clone()), "Crime payoff recorded.");
+		assert_eq!(text(&event), "Crime payoff recorded.");
 		event["MaxTierPaidOff"] = json!(1);
 		event["WasGlobalPayoff"] = json!(2);
-		assert_eq!(text(event), "Crime payoff recorded.");
+		assert_eq!(text(&event), "Crime payoff recorded.");
 	}
 
 	#[test]
 	fn landing_docking_and_arrival_do_not_assert_footfall_or_planned_travel() {
 		assert_eq!(
-			text(json!({"event":"Touchdown", "Body":"Example 2", "PlayerControlled":false})),
+			text(&json!({"event":"Touchdown", "Body":"Example 2", "PlayerControlled":false})),
 			"Ship surface landing recorded on Example 2."
 		);
 		assert_eq!(
-			text(json!({"event":"Touchdown", "OnPlanet":false})),
+			text(&json!({"event":"Touchdown", "OnPlanet":false})),
 			"Touchdown recorded."
 		);
 		assert_eq!(
-			text(json!({"event":"Docked", "StationName":"Example Station"})),
+			text(&json!({"event":"Docked", "StationName":"Example Station"})),
 			"Docking confirmed at Example Station."
 		);
-		assert_eq!(text(json!({"event":"Docked"})), "Docking confirmed.");
+		assert_eq!(text(&json!({"event":"Docked"})), "Docking confirmed.");
 		assert_eq!(
-			text(json!({"event":"FSDJump", "StarSystem":"Example"})),
+			text(&json!({"event":"FSDJump", "StarSystem":"Example"})),
 			"Arrival confirmed in Example."
 		);
 		assert_eq!(
-			text(json!({"event":"StartJump", "StarSystem":"Example"})),
+			text(&json!({"event":"StartJump", "StarSystem":"Example"})),
 			"Journal event StartJump received."
 		);
 	}
@@ -852,37 +866,37 @@ mod tests {
 	#[test]
 	fn embarking_and_disembarking_distinguish_supported_vehicle_and_location_facts() {
 		assert_eq!(
-			text(json!({"event":"Disembark","SRV":false,"Taxi":false,
+			text(&json!({"event":"Disembark","SRV":false,"Taxi":false,
             "Multicrew":false,"OnPlanet":true,"Body":"Example 2"})),
 			"Disembarked from the ship. Now on foot on Example 2."
 		);
 		assert_eq!(
-			text(json!({"event":"Embark","SRV":true,"OnPlanet":true,"Body":"Example 2"})),
+			text(&json!({"event":"Embark","SRV":true,"OnPlanet":true,"Body":"Example 2"})),
 			"Boarded the SRV on Example 2."
 		);
 		assert_eq!(
-			text(json!({"event":"Disembark","SRV":true})),
+			text(&json!({"event":"Disembark","SRV":true})),
 			"Disembarked from the SRV. Now on foot."
 		);
 		assert_eq!(
-			text(json!({"event":"Disembark","Taxi":true,"OnStation":true,
+			text(&json!({"event":"Disembark","Taxi":true,"OnStation":true,
             "StationName":" Example\nStation "})),
 			"Disembarked from a taxi. Now on foot at Example Station."
 		);
 		assert_eq!(
-			text(json!({"event":"Embark","SRV":false,"Multicrew":true})),
+			text(&json!({"event":"Embark","SRV":false,"Multicrew":true})),
 			"Boarded another player's ship."
 		);
 		assert_eq!(
-			text(json!({"event":"Disembark","Body":"Example 2"})),
+			text(&json!({"event":"Disembark","Body":"Example 2"})),
 			"Disembarked. Now on foot. Body: Example 2."
 		);
 		assert_eq!(
-			text(json!({"event":"Embark","SRV":"false"})),
+			text(&json!({"event":"Embark","SRV":"false"})),
 			"Boarding recorded."
 		);
 		assert_eq!(
-			text(json!({"event":"Disembark","SRV":true,"Taxi":true})),
+			text(&json!({"event":"Disembark","SRV":true,"Taxi":true})),
 			"Disembarked. Now on foot."
 		);
 	}
@@ -890,14 +904,14 @@ mod tests {
 	#[test]
 	fn srv_launch_and_docking_do_not_invent_on_foot_or_site_claims() {
 		assert_eq!(
-			text(json!({"event":"LaunchSRV","PlayerControlled":true})),
+			text(&json!({"event":"LaunchSRV","PlayerControlled":true})),
 			"SRV deployed from the ship."
 		);
 		assert_eq!(
-			text(json!({"event":"DockSRV"})),
+			text(&json!({"event":"DockSRV"})),
 			"SRV docked with the ship."
 		);
-		let output = text(json!({"event":"LaunchSRV","PlayerControlled":false,
+		let output = text(&json!({"event":"LaunchSRV","PlayerControlled":false,
             "Poi":"salvage impact site","Suit":"Maverick","ThreatLevel":5}));
 		for unsupported in [
 			"on foot", "salvage", "impact", "Maverick", "danger", "Human",
@@ -909,7 +923,7 @@ mod tests {
 	#[test]
 	fn human_signal_aggregate_does_not_identify_sites_or_contents() {
 		for kind in ["FSSBodySignals", "SAASignalsFound"] {
-			let summary = text(json!({"event":kind,"BodyName":"Example 2","Signals":[
+			let summary = text(&json!({"event":kind,"BodyName":"Example 2","Signals":[
                 {"Type":"$SAA_SignalType_Human;","Count":1}
             ],"Poi":"salvage impact site","Contents":"cargo"}));
 			assert_eq!(summary, "Example 2. Human signals: 1.");
@@ -918,7 +932,7 @@ mod tests {
 			}
 		}
 		assert_eq!(
-			text(json!({"event":"SAASignalsFound","Signals":[
+			text(&json!({"event":"SAASignalsFound","Signals":[
 				{"Type":"$SAA_SignalType_Human;","Count":-1}
 			]})),
 			"Body signals. Human signals: count unavailable."
@@ -928,16 +942,16 @@ mod tests {
 	#[test]
 	fn material_counts_are_collection_deltas_and_organic_stages_are_literal() {
 		assert_eq!(
-			text(json!({"event":"MaterialCollected", "Count":3, "Name":"polonium"})),
+			text(&json!({"event":"MaterialCollected", "Count":3, "Name":"polonium"})),
 			"Material collection recorded: 3 units of polonium collected."
 		);
 		assert_eq!(
-			text(json!({"event":"MaterialCollected", "Count":-3})),
+			text(&json!({"event":"MaterialCollected", "Count":-3})),
 			"Material collection recorded; quantity unavailable."
 		);
 		assert_eq!(
 			text(
-				json!({"event":"MaterialTrade", "Paid":{"Quantity":1}, "Received":{"Quantity":6}})
+				&json!({"event":"MaterialTrade", "Paid":{"Quantity":1}, "Received":{"Quantity":6}})
 			),
 			"Material trade recorded."
 		);
@@ -948,16 +962,16 @@ mod tests {
 			("Unknown", "Organic scan recorded."),
 		] {
 			assert_eq!(
-				text(json!({"event":"ScanOrganic", "ScanType":stage})),
+				text(&json!({"event":"ScanOrganic", "ScanType":stage})),
 				expected
 			);
 		}
 		assert_eq!(
-			text(json!({"event":"SAAScanComplete", "BodyName":"Example 2"})),
+			text(&json!({"event":"SAAScanComplete", "BodyName":"Example 2"})),
 			"Detailed surface scan complete for Example 2."
 		);
 		assert_eq!(
-			text(json!({"event":"FSSAllBodiesFound"})),
+			text(&json!({"event":"FSSAllBodiesFound"})),
 			"Full spectrum scan reports all bodies found in this system."
 		);
 	}
@@ -965,20 +979,20 @@ mod tests {
 	#[test]
 	fn scan_describes_observed_type_and_landability_without_footfall_claims() {
 		let summary = text(
-			json!({"event":"Scan", "BodyName":"Example 4", "PlanetClass":"Rocky body", "Landable":true, "WasFootfalled":false}),
+			&json!({"event":"Scan", "BodyName":"Example 4", "PlanetClass":"Rocky body", "Landable":true, "WasFootfalled":false}),
 		);
 		assert_eq!(summary, "Scanned Example 4. Rocky. Landable.");
 		assert!(!summary.contains("footfall"));
 		assert_eq!(
-			text(json!({"event":"Scan", "BodyName":"Example 5", "Landable":false})),
+			text(&json!({"event":"Scan", "BodyName":"Example 5", "Landable":false})),
 			"Scanned Example 5. Not landable."
 		);
 		assert_eq!(
-			text(json!({"event":"Scan", "StarType":"G"})),
+			text(&json!({"event":"Scan", "StarType":"G"})),
 			"Scanned. Type G."
 		);
 		assert_eq!(
-			text(json!({"event":"Scan", "Landable":"false"})),
+			text(&json!({"event":"Scan", "Landable":"false"})),
 			"Scanned."
 		);
 	}
@@ -1000,16 +1014,18 @@ mod tests {
 		] {
 			let event = json!({"event":"Scan", "BodyName":body, "StarSystem":system});
 			assert_eq!(scan_body_label(&event).as_deref(), Some(expected));
-			assert!(text(event).starts_with(&format!("Scanned {expected}.")));
+			assert!(text(&event).starts_with(&format!("Scanned {expected}.")));
 		}
 		assert_eq!(
 			text(
-				json!({"event":"Scan", "BodyName":"Example B", "StarSystem":"Example", "StarType":"M"})
+				&json!({"event":"Scan", "BodyName":"Example B", "StarSystem":"Example", "StarType":"M"})
 			),
 			"Scanned Star B. Type M."
 		);
 		assert_eq!(
-			text(json!({"event":"Scan", "BodyName":"Example AB 3 A Ring", "StarSystem":"Example"})),
+			text(
+				&json!({"event":"Scan", "BodyName":"Example AB 3 A Ring", "StarSystem":"Example"})
+			),
 			"Scanned AB 3 A Ring."
 		);
 	}
@@ -1033,7 +1049,7 @@ mod tests {
 				.unwrap()
 				.extend(details.as_object().unwrap().clone());
 			assert_eq!(scan_body_label(&event).as_deref(), Some(expected));
-			assert!(text(event).starts_with(&format!("Scanned {expected}.")));
+			assert!(text(&event).starts_with(&format!("Scanned {expected}.")));
 		}
 	}
 
@@ -1095,15 +1111,15 @@ mod tests {
 
 	#[test]
 	fn ring_scans_omit_landability_and_hotspots_keep_names_and_counts() {
-		let scan = text(json!({"event":"Scan", "BodyName":"HIP 76875 AB 3 A Ring"}));
+		let scan = text(&json!({"event":"Scan", "BodyName":"HIP 76875 AB 3 A Ring"}));
 		assert_eq!(scan, "Scanned HIP 76875 AB 3 A Ring.");
 		assert_eq!(
-			text(json!({"event":"Scan", "BodyType":"Ring", "Landable":false})),
+			text(&json!({"event":"Scan", "BodyType":"Ring", "Landable":false})),
 			"Scanned. Body type: Ring."
 		);
 		assert_eq!(
 			text(
-				json!({"event":"SAASignalsFound", "BodyName":"HIP 76875 AB 3 A Ring", "Signals":[
+				&json!({"event":"SAASignalsFound", "BodyName":"HIP 76875 AB 3 A Ring", "Signals":[
 					{"Type":"Benitoite", "Count":2}, {"Type":"Musgravite", "Count":4},
 					{"Type":"Monazite", "Count":1}, {"Type":"Future", "Count":3}
 				]})
@@ -1112,7 +1128,7 @@ mod tests {
 		);
 		assert_eq!(
 			text(
-				json!({"event":"SAASignalsFound", "BodyName":"Example A Ring", "Signals":[
+				&json!({"event":"SAASignalsFound", "BodyName":"Example A Ring", "Signals":[
 					{"Type":"Opal", "Count":-1}
 				]})
 			),
@@ -1145,7 +1161,7 @@ mod tests {
 	#[test]
 	fn fss_and_surface_signal_reports_do_not_require_or_invent_biology() {
 		for kind in ["FSSBodySignals", "SAASignalsFound"] {
-			let summary = text(json!({"event":kind,"BodyName":"Example 4","Signals":[
+			let summary = text(&json!({"event":kind,"BodyName":"Example 4","Signals":[
 				{"Type":"$PlanetaryMiningLocation_Name;","Type_Localised":"PlanetaryMiningLocation","Count":17},
 				{"Type":"$SAA_SignalType_Geological;","Count":2}
 			]}));
@@ -1154,13 +1170,13 @@ mod tests {
 		}
 		assert_eq!(
 			text(
-				json!({"event":"FSSBodySignals","Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]})
+				&json!({"event":"FSSBodySignals","Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]})
 			),
 			"Body signals. Biological signals: 3."
 		);
 		assert_eq!(
 			text(
-				json!({"event":"FSSBodySignals","Signals":[{"Type":"$FutureSignal;","Type_Localised":"Biological","Count":8}]})
+				&json!({"event":"FSSBodySignals","Signals":[{"Type":"$FutureSignal;","Type_Localised":"Biological","Count":8}]})
 			),
 			"Body signals. Other reported signals: 8."
 		);
@@ -1169,23 +1185,23 @@ mod tests {
 	#[test]
 	fn missing_malformed_duplicate_signal_counts_stay_unavailable() {
 		assert_eq!(
-			text(json!({"event":"FSSBodySignals"})),
+			text(&json!({"event":"FSSBodySignals"})),
 			"Body signals. Signal counts unavailable."
 		);
 		assert_eq!(
-			text(json!({"event":"FSSBodySignals","Signals":[]})),
+			text(&json!({"event":"FSSBodySignals","Signals":[]})),
 			"Body signals. No signal counts reported."
 		);
 		for count in [json!(-1), json!("4"), json!(1.5), Value::Null] {
 			assert_eq!(
 				text(
-					json!({"event":"FSSBodySignals","Signals":[{"Type":"$SAA_SignalType_Biological;","Count":count}]})
+					&json!({"event":"FSSBodySignals","Signals":[{"Type":"$SAA_SignalType_Biological;","Count":count}]})
 				),
 				"Body signals. Biological signals: count unavailable."
 			);
 		}
 		assert_eq!(
-			text(json!({"event":"FSSBodySignals","Signals":[
+			text(&json!({"event":"FSSBodySignals","Signals":[
 				{"Type":"$SAA_SignalType_Biological;","Count":u64::MAX},
 				{"Type":"$SAA_SignalType_Biological;","Count":1}
 			]})),
@@ -1193,7 +1209,7 @@ mod tests {
 		);
 		assert_eq!(
 			text(
-				json!({"event":"FSSBodySignals","Signals":[{"Type":"$SAA_SignalType_Biological;","Count":0}]})
+				&json!({"event":"FSSBodySignals","Signals":[{"Type":"$SAA_SignalType_Biological;","Count":0}]})
 			),
 			"Body signals. Biological signals: 0."
 		);
@@ -1202,15 +1218,15 @@ mod tests {
 	#[test]
 	fn discovery_scan_counts_system_bodies_without_claiming_complete_identification() {
 		assert_eq!(
-			text(json!({"event":"FSSDiscoveryScan","BodyCount":35,"Progress":0.2})),
+			text(&json!({"event":"FSSDiscoveryScan","BodyCount":35,"Progress":0.2})),
 			"Discovery scan recorded. Reported bodies in system: 35."
 		);
 		assert_eq!(
-			text(json!({"event":"FSSDiscoveryScan"})),
+			text(&json!({"event":"FSSDiscoveryScan"})),
 			"Discovery scan recorded; body count unavailable."
 		);
 		assert_eq!(
-			text(json!({"event":"FSSDiscoveryScan","BodyCount":-1})),
+			text(&json!({"event":"FSSDiscoveryScan","BodyCount":-1})),
 			"Discovery scan recorded; body count unavailable."
 		);
 	}
@@ -1218,16 +1234,18 @@ mod tests {
 	#[test]
 	fn text_fragments_are_bounded_and_control_characters_removed() {
 		assert_eq!(
-			text(json!({"event":"Docked", "StationName":"  Alpha\n\tBeta\u{0000}\u{202e}Gamma  "})),
+			text(
+				&json!({"event":"Docked", "StationName":"  Alpha\n\tBeta\u{0000}\u{202e}Gamma  "})
+			),
 			"Docking confirmed at Alpha Beta Gamma."
 		);
 		let name = "界".repeat(500);
-		let output = text(json!({"event":"Docked", "StationName":name}));
+		let output = text(&json!({"event":"Docked", "StationName":name}));
 		assert_eq!(output.matches('界').count(), 100);
 		assert!(!output.chars().any(char::is_control));
 		let almost_full = format!("{} next", "a".repeat(99));
 		assert_eq!(
-			text(json!({"event":"Docked", "StationName":almost_full})),
+			text(&json!({"event":"Docked", "StationName":almost_full})),
 			format!("Docking confirmed at {}.", "a".repeat(99))
 		);
 	}
@@ -1236,12 +1254,12 @@ mod tests {
 	fn unknown_kind_exposes_no_chat_friends_or_arbitrary_payload() {
 		assert_eq!(
 			text(
-				json!({"event":"FutureEvent_42", "Message":"private chat", "Name":"private friend"})
+				&json!({"event":"FutureEvent_42", "Message":"private chat", "Name":"private friend"})
 			),
 			"Journal event FutureEvent_42 received."
 		);
 		assert_eq!(
-			text(json!({"event":"ReceiveText", "Message":"private chat"})),
+			text(&json!({"event":"ReceiveText", "Message":"private chat"})),
 			"Journal event ReceiveText received."
 		);
 		for kind in ["", "Bad Kind", "bad\nkind", "èvent", &"a".repeat(65)] {

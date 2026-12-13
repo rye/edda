@@ -36,6 +36,7 @@ impl Moment for u64 {
 }
 
 impl<T: Moment> Continuation<T> {
+	#[must_use]
 	pub fn text<'a>(&self, full: &'a str, body: Option<&'a BodyMessage>, at: T) -> &'a str {
 		if let (Some((system, name, last)), Some(body)) = (&self.last, body)
 			&& system == &body.system

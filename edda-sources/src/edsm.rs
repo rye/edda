@@ -24,6 +24,10 @@ fn failure(
 /// Compatibility for already allocated Values. A caller that discarded raw
 /// duplicate keys cannot recover that evidence here; use `read_edsm_pair` for
 /// raw duplicate-key validation and its bounded response/digest evidence.
+///
+/// # Errors
+///
+/// Returns an error if the source system or body record is invalid or cannot be normalized.
 pub fn edsm_system_checked(
 	system: &Value,
 	bodies: &Value,
@@ -192,6 +196,11 @@ fn read_json(
 	Ok((value, bytes))
 }
 /// Both wrapper readers are finite and fully consumed; no network or hidden IO.
+///
+/// # Errors
+///
+/// Returns an error if either input cannot be read or parsed within its limits, or their
+/// identities conflict.
 pub fn read_edsm_pair(
 	public_system: &mut impl Read,
 	bodies: &mut impl Read,

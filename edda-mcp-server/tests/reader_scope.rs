@@ -100,6 +100,10 @@ async fn mcp_refuses_dormant_mutation_reachable_through_noinherit() -> Result<()
 
 #[tokio::test]
 #[ignore = "actual PostgreSQL dormant ancestor attributes, private/DDL/delegation/parameter grants and pinned metadata scope"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof exercises capability refusal and recovery against the same prepared roles"
+)]
 async fn reader_audits_each_dormant_ancestor_without_changing_session_scope() -> Result<()> {
 	let mut database = TestDatabase::create().await?;
 	let roles = edda_runtime::RoleSet::with_prefix(database.name());

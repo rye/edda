@@ -36,11 +36,13 @@ pub const MAX_CHUNK_BYTES: usize = 64 * 1024 * 1024;
 pub const MARKET_ADVISORY_LOCK: i64 = 6_731_800_000;
 pub const DIRECTORY_ADVISORY_LOCK: i64 = 6_731_800_001;
 
-/// Rebuildable import_seen stores unsigned address bits in signed bigint.
+/// Rebuildable `import_seen` stores unsigned address bits in signed bigint.
 /// Canonical authority continues to use decimal text, never this encoding.
+#[must_use]
 pub const fn address_bits(value: SystemAddress) -> i64 {
 	i64::from_be_bytes(value.get().to_be_bytes())
 }
+#[must_use]
 pub const fn address_from_bits(value: i64) -> SystemAddress {
 	SystemAddress::new(u64::from_be_bytes(value.to_be_bytes()))
 }
@@ -51,9 +53,11 @@ pub const fn address_from_bits(value: i64) -> SystemAddress {
 #[serde(try_from = "String", into = "String")]
 pub struct SystemAddress(edda_domain::SystemAddress);
 impl SystemAddress {
+	#[must_use]
 	pub const fn new(value: u64) -> Self {
 		Self(edda_domain::SystemAddress::new(value))
 	}
+	#[must_use]
 	pub const fn get(self) -> u64 {
 		self.0.get()
 	}
@@ -141,6 +145,8 @@ pub struct DirectoryEvidence {
 	pub source_coordinates: Option<Fact<serde_json::Value>>,
 }
 impl DirectoryEntry {
+	/// # Errors
+	/// Returns an error for an empty system name or invalid coordinates.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(!self.name.is_empty(), "empty system name");
 		ticks(self.position_ly)?;
@@ -150,6 +156,13 @@ impl DirectoryEntry {
 
 /// Addressing alone uses ticks. Retained positions are not rounded to ticks.
 /// Binary scaling is exact for finite f64s in the accepted coordinate range.
+///
+/// # Errors
+/// Returns an error for non-finite coordinates or values outside ±10,000,000 Ly.
+#[expect(
+	clippy::cast_possible_truncation,
+	reason = "floored coordinates are bounded to ±10,240,000,000 ticks"
+)]
 pub fn ticks(position: PositionLy) -> Result<[i64; 3]> {
 	let values = [position.x, position.y, position.z];
 	ensure!(
@@ -158,7 +171,8 @@ pub fn ticks(position: PositionLy) -> Result<[i64; 3]> {
 			.all(|v| v.is_finite() && v.abs() <= 10_000_000.),
 		"coordinates must be finite and within ±10000000 Ly"
 	);
-	Ok(values.map(|v| (v * TICKS_PER_LY as f64).floor() as i64))
+	let scale = f64::from(i32::try_from(TICKS_PER_LY)?);
+	Ok(values.map(|v| (v * scale).floor() as i64))
 }
 
 /// Root coordinates plus a sentinel-prefixed octree path. World scopes chunk
@@ -179,7 +193,7 @@ impl TryFrom<CellWire> for Cell {
 	type Error = anyhow::Error;
 	fn try_from(value: CellWire) -> Result<Self> {
 		ensure!(value.path > 0, "missing root sentinel");
-		let bits = 63 - value.path.leading_zeros();
+		let bits = value.path.ilog2();
 		ensure!(
 			bits.is_multiple_of(3) && bits / 3 <= u32::from(MAX_DEPTH),
 			"invalid octree path"
@@ -199,9 +213,12 @@ impl From<Cell> for CellWire {
 	}
 }
 impl Cell {
+	#[must_use]
 	pub fn root_coordinates(self) -> [i32; 3] {
 		self.root
 	}
+	/// # Errors
+	/// Returns an error if a root axis falls outside the lock key's address space.
 	pub fn root_lock(self, world: World) -> Result<i64> {
 		// Accepted XYZ implies roots within ±9766. Fifteen biased bits per axis
 		// leave space for world and a disjoint prefix without lossy hashing.
@@ -220,13 +237,23 @@ impl Cell {
 		}
 		Ok(key)
 	}
+	/// # Errors
+	/// Returns an error if the position is non-finite or outside the supported coordinate range.
 	pub fn root_for(position: PositionLy) -> Result<Self> {
-		let root = ticks(position)?.map(|v| (v.div_euclid(ROOT_TICKS)) as i32);
+		let [x, y, z] = ticks(position)?.map(|v| i32::try_from(v.div_euclid(ROOT_TICKS)));
+		let root = [x?, y?, z?];
 		Ok(Self { root, path: 1 })
 	}
+	#[expect(
+		clippy::cast_possible_truncation,
+		reason = "a 64-bit path encodes at most 21 levels"
+	)]
+	#[must_use]
 	pub fn depth(self) -> u8 {
-		((63 - self.path.leading_zeros()) / 3) as u8
+		(self.path.ilog2() / 3) as u8
 	}
+	/// # Errors
+	/// Returns an error if `number` exceeds seven or the cell is already at maximum depth.
 	pub fn child(self, number: u8) -> Result<Self> {
 		ensure!(
 			number < 8 && self.depth() < MAX_DEPTH,
@@ -237,6 +264,7 @@ impl Cell {
 			path: (self.path << 3) | u64::from(number),
 		})
 	}
+	#[must_use]
 	pub fn bounds_ticks(self) -> ([i64; 3], [i64; 3]) {
 		let mut low = self.root.map(|v| i64::from(v) * ROOT_TICKS);
 		let mut width = ROOT_TICKS;
@@ -251,11 +279,14 @@ impl Cell {
 		}
 		(low, low.map(|v| v + width))
 	}
+	/// # Errors
+	/// Returns an error if the position is non-finite or outside the supported coordinate range.
 	pub fn contains(self, position: PositionLy) -> Result<bool> {
 		let p = ticks(position)?;
 		let (low, high) = self.bounds_ticks();
 		Ok((0..3).all(|i| low[i] <= p[i] && p[i] < high[i]))
 	}
+	#[must_use]
 	pub fn compact(self) -> [u8; 20] {
 		let mut out = [0; 20];
 		for (i, value) in self.root.iter().enumerate() {
@@ -264,6 +295,7 @@ impl Cell {
 		out[12..].copy_from_slice(&self.path.to_be_bytes());
 		out
 	}
+	#[must_use]
 	pub fn readable(self) -> String {
 		let mut out = format!("v1/{}/{}/{}/", self.root[0], self.root[1], self.root[2]);
 		for level in (0..self.depth()).rev() {
@@ -303,6 +335,9 @@ pub struct ImportBinding {
 	pub detail_scope: Scope,
 }
 impl ImportBinding {
+	/// # Errors
+	/// Returns an error if the source digest, version, world, or scope violates the import binding
+	/// contract.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.artifact_sha256.len() == 64
@@ -330,6 +365,8 @@ impl ImportBinding {
 		);
 		Ok(())
 	}
+	/// # Errors
+	/// Returns an error if either binding is invalid or the bindings differ.
 	pub fn can_resume(&self, requested: &Self) -> Result<()> {
 		self.validate()?;
 		requested.validate()?;
@@ -342,6 +379,11 @@ impl ImportBinding {
 const CONTRACT_FINGERPRINT: &str =
 	"dbbae1aca0254da56cdb7225e8abff48776e4158304cd8fa140a73bf85967a31";
 
+/// Returns the pinned galaxy contract fingerprint.
+///
+/// # Errors
+/// The current implementation always returns the pinned value.
+/// The result type preserves the existing API.
 pub fn contract_fingerprint() -> Result<String> {
 	Ok(CONTRACT_FINGERPRINT.to_owned())
 }
@@ -367,6 +409,8 @@ pub struct Accounting {
 	pub decompressor_eof: bool,
 }
 impl Accounting {
+	/// # Errors
+	/// Returns an error if counters violate the import accounting constraints.
 	pub fn validate(&self) -> Result<()> {
 		let classified = self
 			.selected_records
@@ -431,9 +475,13 @@ impl Accounting {
 		}
 		Ok(())
 	}
+	/// # Errors
+	/// Returns an error if the import counters are inconsistent.
 	pub fn completed(&self) -> Result<bool> {
 		Ok(self.index_completed()? && self.details_completed()?)
 	}
+	/// # Errors
+	/// Returns an error if the import counters are inconsistent.
 	pub fn index_completed(&self) -> Result<bool> {
 		self.validate()?;
 		Ok(self.parser_eof
@@ -442,6 +490,8 @@ impl Accounting {
 			&& self.index_failed_deferred_records == 0
 			&& self.index_committed_records == self.selected_records + self.outside_records)
 	}
+	/// # Errors
+	/// Returns an error if the import counters are inconsistent.
 	pub fn details_completed(&self) -> Result<bool> {
 		self.validate()?;
 		Ok(self.parser_eof
@@ -468,6 +518,8 @@ pub struct MarketAllocation {
 	pub retained_market_backups: u64,
 }
 impl MarketAllocation {
+	/// # Errors
+	/// Returns an error if the allocation sum exceeds `u64::MAX`.
 	pub fn bytes(&self) -> Result<u64> {
 		[
 			self.payloads,
@@ -486,6 +538,8 @@ impl MarketAllocation {
 				.ok_or_else(|| anyhow::anyhow!("market accounting overflow"))
 		})
 	}
+	/// # Errors
+	/// Returns an error if the allocation sum exceeds `u64::MAX`.
 	pub fn fits(&self, approved_bytes: u64) -> Result<bool> {
 		ensure!(
 			approved_bytes > 0 && approved_bytes <= MARKET_BUDGET_BYTES,

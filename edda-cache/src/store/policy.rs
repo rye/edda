@@ -1,5 +1,10 @@
 //! Policy replacement and frozen-interest invalidation.
-use super::*;
+use super::{
+	Connection, Context, PgConnection, Policy, Result, Row, Value, digest, ensure, json, lock,
+	retention,
+};
+/// # Errors
+/// Returns an error if the policy is absent, invalid, or unreadable.
 pub async fn read_policy(db: &mut PgConnection) -> Result<(Policy, i64)> {
 	let row = sqlx::query("SELECT revision,config FROM edda_cache.policy WHERE singleton")
 		.fetch_optional(db)
@@ -9,6 +14,9 @@ pub async fn read_policy(db: &mut PgConnection) -> Result<(Policy, i64)> {
 	policy.validate()?;
 	Ok((policy, row.get("revision")))
 }
+/// # Errors
+/// Returns an error if the policy is invalid, its revision check fails, or the database
+/// refuses the update.
 pub async fn configure(
 	db: &mut PgConnection,
 	policy: &Policy,

@@ -209,7 +209,7 @@ pub(crate) async fn events(
 			let message = if let Some(deadline) = authorization.deadline() {
 				tokio::select! {
 					biased;
-					_=tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => return None,
+					()=tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => return None,
 					message=receive_event(&mut subscription,&mut shutdown) => message?,
 				}
 			} else {

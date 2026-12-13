@@ -23,9 +23,9 @@ impl ReadLimits {
 			&& self.bounds.row_bytes == self.projection.framed_bytes
 			&& self.bounds.key_bytes == self.projection.key_bytes
 			&& self.bounds.total_bytes <= self.total_framed_bytes
-			&& self.total_framed_bytes <= 2097152
+			&& self.total_framed_bytes <= 2_097_152
 			&& self.projection.data_row_bytes <= self.total_data_row_bytes
-			&& self.total_data_row_bytes <= 4194304
+			&& self.total_data_row_bytes <= 4_194_304
 			&& (26..=128).contains(&self.projection_queries)
 			&& (1..=30000).contains(&self.deadline_ms)
 			&& (15..=18).contains(&self.expected_pg_major)
@@ -50,6 +50,10 @@ pub(super) enum Failure {
 	Limit,
 }
 type Result<T> = std::result::Result<T, Failure>;
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "independent EOF, active table, row admission and terminal failure are tracked by the read protocol"
+)]
 pub(super) struct Budget {
 	limits: ReadLimits,
 	deadline: Instant,
@@ -130,7 +134,7 @@ impl Budget {
 			Ok(())
 		})
 	}
-	/// Debit an attempt before SQL and bound its possible DataRow by remaining work.
+	/// Debit an attempt before SQL and bound its possible `DataRow` by remaining work.
 	pub(super) fn begin_query(&mut self) -> Result<ProjectionLimits> {
 		self.act(|s| {
 			if !s.active || s.eof || s.pending_row {
@@ -161,7 +165,7 @@ impl Budget {
 			})
 		})
 	}
-	/// None means actual EOF; Some is the validated actual binary DataRow size.
+	/// None means actual EOF; Some is the validated actual binary `DataRow` size.
 	pub(super) fn finish_query(&mut self, actual: Option<u64>) -> Result<()> {
 		self.act(|s| {
 			let cap = s.inflight.ok_or(Failure::Protocol)?;

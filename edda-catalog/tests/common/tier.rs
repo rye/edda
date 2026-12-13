@@ -50,7 +50,7 @@ pub async fn load_tier(db: &mut PgConnection, directory: &Path, tier: DetailTier
 				"{:x}",
 				Sha256::digest(fs::read(directory.join("manifest.json"))?)
 			),
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_bodies: 100,
 		},
 	)

@@ -27,6 +27,10 @@ const CONNECTION: edda_config::Bindings<'static> = edda_config::Bindings {
 
 #[derive(Parser)]
 #[command(about = "Private live Edda journal confirmations and exploration suggestions")]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "The established CLI exposes independent feature switches"
+)]
 struct Args {
 	#[arg(long)]
 	server: String,
@@ -38,7 +42,7 @@ struct Args {
 		value_delimiter = ','
 	)]
 	events: Vec<String>,
-	/// Starting cargo capacity until a live Loadout reports CargoCapacity (tonnes).
+	/// Starting cargo capacity until a live `Loadout` reports `CargoCapacity` (tonnes).
 	#[arg(long, default_value_t = edda_announcements::DEFAULT_CONSTRUCTION_LOAD_TONNES, value_parser = clap::value_parser!(u64).range(1..))]
 	construction_load_tonnes: u64,
 	/// Opt in to macOS speech. Without this flag, only terminal summaries are printed.
@@ -90,7 +94,7 @@ struct Session {
 	activation: u64,
 	greeting_sent: bool,
 	#[cfg(any(test, target_os = "macos"))]
-	session_id: String,
+	id: String,
 	received_count: u64,
 	last_kind: Option<String>,
 	console: Continuation<Instant>,
@@ -112,7 +116,7 @@ impl Session {
 			activation: now(),
 			greeting_sent: false,
 			#[cfg(any(test, target_os = "macos"))]
-			session_id: uuid::Uuid::new_v4().to_string(),
+			id: uuid::Uuid::new_v4().to_string(),
 			received_count: 0,
 			last_kind: None,
 			console: Continuation::default(),
@@ -125,7 +129,7 @@ impl Session {
 		self.greeting_sent = true;
 		Some(Utterance {
 			#[cfg(any(test, target_os = "macos"))]
-			id: format!("connection:{}", self.session_id),
+			id: format!("connection:{}", self.id),
 			#[cfg(any(test, target_os = "macos"))]
 			text: "Edda event client connected. Speech enabled.".into(),
 			#[cfg(any(test, target_os = "macos"))]
@@ -146,11 +150,11 @@ impl Session {
 
 	fn message(
 		&mut self,
-		message: StreamMessage,
+		message: &StreamMessage,
 		args: &Args,
 		audio: Option<&Audio>,
 	) -> Result<()> {
-		if let StreamMessage::Event { event } = &message {
+		if let StreamMessage::Event { event } = message {
 			self.received_count = self.received_count.saturating_add(1);
 			self.last_kind = Some(safe_text(&event.kind));
 		}
@@ -159,7 +163,7 @@ impl Session {
 			.get_or_insert_with(|| {
 				Policy::with_seen(args.policy_config(), self.activation, RecentIds::default())
 			})
-			.update(&message, now())?;
+			.update(message, now())?;
 		if update.reset_continuation {
 			self.console = Continuation::default();
 			if let Some(audio) = audio {
@@ -287,7 +291,7 @@ async fn connection(
 				ready = true;
 			}
 			ensure!(ready, "event stream omitted ready message");
-			session.message(message, args, audio)?;
+			session.message(&message, args, audio)?;
 		}
 	}
 }
@@ -409,7 +413,7 @@ mod tests {
 		let mut session = Session::new();
 		session
 			.message(
-				StreamMessage::Ready {
+				&StreamMessage::Ready {
 					schema_version: STREAM_SCHEMA_VERSION,
 					live_only: true,
 					latest_sequence: 10,
@@ -430,7 +434,7 @@ mod tests {
 		};
 		session
 			.message(
-				StreamMessage::Event {
+				&StreamMessage::Event {
 					event: loadout.clone(),
 				},
 				&args,
@@ -441,7 +445,7 @@ mod tests {
 		loadout.replay = false;
 		session
 			.message(
-				StreamMessage::Event {
+				&StreamMessage::Event {
 					event: loadout.clone(),
 				},
 				&args,
@@ -451,7 +455,7 @@ mod tests {
 		assert_eq!(session.cargo_capacity, Some(784));
 		loadout.payload["CargoCapacity"] = serde_json::json!(64);
 		session
-			.message(StreamMessage::Event { event: loadout }, &args, None)
+			.message(&StreamMessage::Event { event: loadout }, &args, None)
 			.unwrap();
 		assert_eq!(session.cargo_capacity, Some(784)); // duplicate IDs cannot replace capacity
 	}

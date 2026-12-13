@@ -10,6 +10,8 @@ async fn authorize(db: &mut PgConnection) -> Result<()> {
 	crate::audit_commander_profile(db).await?;
 	Ok(())
 }
+/// # Errors
+/// Returns an error if session checks or parser upgrade setup fail.
 pub async fn commander_setup_parser_upgrade(
 	db: &mut PgConnection,
 	path: &Path,
@@ -18,6 +20,8 @@ pub async fn commander_setup_parser_upgrade(
 	authorize(db).await?;
 	edda_commander::setup_parser_upgrade(db, path, limits).await
 }
+/// # Errors
+/// Returns an error if session checks or parser upgrade planning fail.
 pub async fn commander_plan_parser_upgrade(
 	db: &mut PgConnection,
 	path: &Path,
@@ -27,6 +31,8 @@ pub async fn commander_plan_parser_upgrade(
 	authorize(db).await?;
 	edda_commander::plan_parser_upgrade(db, path, limits, generation).await
 }
+/// # Errors
+/// Returns an error if preflight, replay, or publication of the parser generation fails.
 pub async fn commander_upgrade_parser(
 	db: &mut PgConnection,
 	path: &Path,
@@ -36,6 +42,9 @@ pub async fn commander_upgrade_parser(
 	authorize(db).await?;
 	edda_commander::perform_parser_upgrade(db, path, limits, plan).await
 }
+/// # Errors
+/// Returns an error if preflight, replay, a hook, or publication of the parser generation
+/// fails.
 pub async fn commander_upgrade_parser_with_hook<F>(
 	db: &mut PgConnection,
 	path: &Path,

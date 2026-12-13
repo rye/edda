@@ -9,6 +9,8 @@ use std::{
 	sync::{Arc, Mutex},
 	time::Duration,
 };
+/// # Errors
+/// Returns an error if configuration, credentials, storage, or HTTP serving fail.
 pub async fn run() -> Result<()> {
 	let args: Args = edda_config::parse("edda-ingest-api")?;
 	if args.speak_exploration {
@@ -26,15 +28,7 @@ pub async fn run() -> Result<()> {
 		ledger: args.galaxy_market_ledger,
 	})?;
 	let companion_root = args.data_dir.join("companion");
-	let tls = match (&args.tls_cert_file, &args.tls_key_file) {
-		(Some(cert), Some(key)) => Some(edda_http::TlsConfig::load(
-			cert,
-			key,
-			Duration::from_secs(3),
-		)?),
-		(None, None) => None,
-		_ => bail!("both TLS certificate and private key files are required"),
-	};
+	let tls = tls_config(args.tls_cert_file.as_deref(), args.tls_key_file.as_deref())?;
 	let commander_id = CommanderId::new(args.commander_id)?;
 	if args.collector_id.is_empty() || args.collector_id.len() > 128 {
 		bail!("collector ID must contain 1–128 characters");
@@ -79,22 +73,7 @@ pub async fn run() -> Result<()> {
 		shutdown,
 	};
 	let galaxy = crate::galaxy::router_with_pool(app.clone(), galaxy_pool.clone());
-	let listener = edda_http::bind(
-		args.bind,
-		edda_http::BindOptions {
-			backlog: 16,
-			reuse_address_on_unix: true,
-		},
-	)?;
-	eprintln!(
-		"Edda journal prototype listening on {} ({})",
-		listener.local_addr()?,
-		if tls.is_some() {
-			"HTTPS"
-		} else {
-			"HTTP; use TLS for protected transport"
-		}
-	);
+	let listener = bind_listener(args.bind, tls.is_some())?;
 	tokio::spawn(async move {
 		let _ = tokio::signal::ctrl_c().await;
 		// Close active SSE bodies instead of waiting forever for live streams.
@@ -104,7 +83,7 @@ pub async fn run() -> Result<()> {
 		app.clone(),
 		args.dashboard_sync_dir,
 		galaxy_pool,
-		crate::dashboard::Options {
+		&crate::dashboard::Options {
 			trusted_devices: args.dashboard_trusted_devices,
 			database: args.dashboard_database,
 			database_host: args.dashboard_database_host,
@@ -118,4 +97,39 @@ pub async fn run() -> Result<()> {
 		.merge(crate::companion::router(companion_root, app)?);
 	http_boundary::serve(listener, routes, network_shutdown, tls).await?;
 	Ok(())
+}
+
+fn tls_config(
+	cert: Option<&std::path::Path>,
+	key: Option<&std::path::Path>,
+) -> Result<Option<edda_http::TlsConfig>> {
+	match (cert, key) {
+		(Some(cert), Some(key)) => Ok(Some(edda_http::TlsConfig::load(
+			cert,
+			key,
+			Duration::from_secs(3),
+		)?)),
+		(None, None) => Ok(None),
+		_ => bail!("both TLS certificate and private key files are required"),
+	}
+}
+
+fn bind_listener(address: std::net::SocketAddr, https: bool) -> Result<tokio::net::TcpListener> {
+	let listener = edda_http::bind(
+		address,
+		edda_http::BindOptions {
+			backlog: 16,
+			reuse_address_on_unix: true,
+		},
+	)?;
+	eprintln!(
+		"Edda journal prototype listening on {} ({})",
+		listener.local_addr()?,
+		if https {
+			"HTTPS"
+		} else {
+			"HTTP; use TLS for protected transport"
+		}
+	);
+	Ok(listener)
 }

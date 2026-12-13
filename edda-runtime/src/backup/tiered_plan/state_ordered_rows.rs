@@ -101,17 +101,17 @@ impl Framer {
 				Cell::I16(n) => append(
 					&mut self.pending,
 					&mut used,
-					&((n as u16) ^ (1 << 15)).to_be_bytes(),
+					&(n.cast_unsigned() ^ (1 << 15)).to_be_bytes(),
 				)?,
 				Cell::I32(n) => append(
 					&mut self.pending,
 					&mut used,
-					&((n as u32) ^ (1 << 31)).to_be_bytes(),
+					&(n.cast_unsigned() ^ (1 << 31)).to_be_bytes(),
 				)?,
 				Cell::I64(n) => append(
 					&mut self.pending,
 					&mut used,
-					&((n as u64) ^ (1 << 63)).to_be_bytes(),
+					&(n.cast_unsigned() ^ (1 << 63)).to_be_bytes(),
 				)?,
 				_ => return Err(Failure::Key),
 			}
@@ -198,7 +198,7 @@ mod tests {
 		}
 	}
 	fn hex(b: [u8; 32]) -> String {
-		b.iter().map(|v| format!("{v:02x}")).collect()
+		format!("{:x}", sha2::digest::Output::<sha2::Sha256>::from(b))
 	}
 	#[test]
 	fn ordered_framer_reconstructs_six_independent_goldens() {
@@ -394,7 +394,17 @@ mod tests {
 		}
 	}
 	#[test]
+	#[expect(
+		clippy::too_many_lines,
+		reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+	)]
 	fn ordered_framer_fixed_buffers_and_all_bounds_refuse_whole_rows() {
+		static FAKE: Table = Table {
+			name: "edda_galaxy.migration",
+			persistence: Persistence::Durable,
+			columns: &[],
+			key: &["version"],
+		};
 		let b = bounds();
 		for invalid in [
 			Bounds { rows: 0, ..b },
@@ -432,12 +442,6 @@ mod tests {
 			));
 		}
 		assert!(matches!(Framer::new(&TABLES[26], b), Err(Failure::Table)));
-		static FAKE: Table = Table {
-			name: "edda_galaxy.migration",
-			persistence: Persistence::Durable,
-			columns: &[],
-			key: &["version"],
-		};
 		assert!(matches!(Framer::new(&FAKE, b), Err(Failure::Table)));
 		let r = sample(&TABLES[0]);
 		let mut h = table_hasher(&TABLES[0]);

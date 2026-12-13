@@ -16,7 +16,7 @@ fn limits() -> ReadLimits {
 			data_row_bytes: 2048,
 		},
 		total_rows: 64,
-		total_framed_bytes: 2097152,
+		total_framed_bytes: 2_097_152,
 		total_data_row_bytes: 16384,
 		projection_queries: 128,
 		deadline_ms: 30000,
@@ -76,8 +76,8 @@ fn read_limits_couple_framer_projection_and_finite_work_without_reservation() {
 			2 => l.bounds.rows = 65,
 			3 => l.bounds.row_bytes = 4095,
 			4 => l.bounds.key_bytes = 255,
-			5 => l.total_framed_bytes = 2097153,
-			6 => l.total_data_row_bytes = 4194305,
+			5 => l.total_framed_bytes = 2_097_153,
+			6 => l.total_data_row_bytes = 4_194_305,
 			7 => l.projection_queries = 25,
 			8 => l.projection_queries = 129,
 			9 => l.deadline_ms = 0,
@@ -296,12 +296,12 @@ async fn fresh_metadata_fits_frozen_read_limits_and_settings() -> anyhow::Result
 			let settings: (i32, i64, i64, String, String, String, String, String) = sqlx::query_as("SELECT current_setting('server_version_num')::int4/10000,(SELECT setting::int8 FROM pg_catalog.pg_settings WHERE name='work_mem'),(SELECT setting::int8 FROM pg_catalog.pg_settings WHERE name='temp_file_limit'),current_setting('hash_mem_multiplier'),current_setting('max_parallel_workers_per_gather'),current_setting('jit'),current_setting('client_encoding'),current_setting('server_encoding')").fetch_one(&mut *tx).await?;
 			anyhow::ensure!((15..=18).contains(&settings.0) && settings.1 == 1024 && settings.2 == 8192 && settings.3 == "1" && settings.4 == "0" && settings.5 == "off" && settings.6 == "UTF8" && settings.7 == "UTF8", "owned reader settings gate");
 			let (rows, largest, total): (i64, i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy.migration)+(SELECT count(*) FROM edda_galaxy_v1.migration)+(SELECT count(*) FROM edda_market.control),max(n),sum(n)::int8 FROM (SELECT octet_length(shape::text)::int8 n FROM edda_galaxy.migration UNION ALL SELECT octet_length(shape::text)::int8 FROM edda_galaxy_v1.migration) s").fetch_one(&mut *tx).await?;
-			anyhow::ensure!(rows<=64 && largest<=65536 && total<=2097152,"generated metadata projection bound");
+			anyhow::ensure!(rows<=64 && largest<=65536 && total<=2_097_152,"generated metadata projection bound");
 			println!("{}",serde_json::json!({"metadata_gate":{"pg_major":settings.0,"rows":rows,"largest_shape_text_bytes":largest,"total_shape_text_bytes":total}}));
 			tx.rollback().await?;db.close().await?;Ok::<(),anyhow::Error>(())
 		};
-		let result = {let watch = async {loop {let a=pg.allocated_footprint_bytes()?;let l=pg.footprint_bytes()?;allocated=allocated.max(a);logical=logical.max(l);samples+=1;anyhow::ensure!(a<=268435456 && l<=268435456,"owned read gate allocation bound");tokio::time::sleep(Duration::from_millis(20)).await;}};tokio::select!{r=proof=>r,r=watch=>r}};
-		let stopped = pg.stop().await;drop(pg);let cleanup=!root.exists();println!("{}",serde_json::json!({"proof":"reader_metadata_gate","allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268435456,"cleanup_confirmed":cleanup,"limits":"generated metadata/settings only; startup/synchronous pauses unsampled; no physical quota/capture"}));stopped?;anyhow::ensure!(cleanup && samples>0,"owned gate cleanup/sampling");result
+		let result = {let watch = async {loop {let a=pg.allocated_footprint_bytes()?;let l=pg.footprint_bytes()?;allocated=allocated.max(a);logical=logical.max(l);samples+=1;anyhow::ensure!(a<=268_435_456 && l<=268_435_456,"owned read gate allocation bound");tokio::time::sleep(Duration::from_millis(20)).await;}};tokio::select!{r=proof=>r,r=watch=>r}};
+		let stopped = pg.stop().await;drop(pg);let cleanup=!root.exists();println!("{}",serde_json::json!({"proof":"reader_metadata_gate","allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268_435_456,"cleanup_confirmed":cleanup,"limits":"generated metadata/settings only; startup/synchronous pauses unsampled; no physical quota/capture"}));stopped?;anyhow::ensure!(cleanup && samples>0,"owned gate cleanup/sampling");result
 	}).await??;
 	Ok(())
 }

@@ -60,7 +60,7 @@ fn private_file(path: &Path, max: u64) -> Result<Vec<u8>> {
 	{
 		use std::os::unix::fs::{MetadataExt, PermissionsExt};
 		ensure!(
-			metadata.nlink() == 1 && metadata.permissions().mode() & 0o077 == 0,
+			metadata.nlink() == 1 && metadata.permissions().mode().trailing_zeros() >= 6,
 			"SQL configuration/credential must be private and not hard-linked"
 		);
 	}
@@ -174,7 +174,7 @@ async fn pool(
 }
 struct Job {
 	batch: JournalBatch,
-	_permit: Arc<crate::work::UploadPermit>,
+	permit: Arc<crate::work::UploadPermit>,
 	reply: oneshot::Sender<Result<BatchReceipt>>,
 }
 pub(super) struct Backend {
@@ -349,7 +349,7 @@ impl Backend {
 					journal_indexes: worker_indexes,
 				},
 				started,
-			))
+			));
 		});
 		let hub = tokio::time::timeout(Duration::from_secs(10), ready)
 			.await
@@ -384,7 +384,7 @@ impl Backend {
 		self.jobs
 			.try_send(Job {
 				batch,
-				_permit: permit,
+				permit,
 				reply,
 			})
 			.map_err(|_| fail(FailureKind::Busy, "commander_writer_busy"))?;
@@ -529,7 +529,7 @@ async fn worker(
 		if *shutdown.borrow() {
 			break;
 		}
-		let job = tokio::select! {biased;changed=shutdown.changed()=>{if changed.is_err()||*shutdown.borrow(){break}continue},job=jobs.recv()=>{let Some(job)=job else{break};Some(job)},_=tokio::time::sleep(delay)=>None};
+		let job = tokio::select! {biased;changed=shutdown.changed()=>{if changed.is_err()||*shutdown.borrow(){break}continue},job=jobs.recv()=>{let Some(job)=job else{break};Some(job)},()=tokio::time::sleep(delay)=>None};
 		let result = async {
 			let mut db = pool.acquire().await?;
 			archive.recover(&mut db).await?;
@@ -537,7 +537,7 @@ async fn worker(
 				let response = receive(&archive, &mut db, job.batch).await;
 				let success = response.is_ok();
 				let _ = job.reply.send(response);
-				drop(job._permit);
+				drop(job.permit);
 				ensure!(
 					success,
 					"receipt refused; retained uncertainty will reconcile"
@@ -581,6 +581,10 @@ async fn worker(
 		}
 	}
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "receipt preparation, commit, and acknowledgement share one ordered SQL protocol"
+)]
 async fn receive(
 	archive: &OnlineArchive,
 	db: &mut PgConnection,
@@ -633,9 +637,7 @@ async fn receive(
 		let reason = if let Some(reason) = Store::validate_record(&record) {
 			Some(reason)
 		} else if let Some(old) = prior.get(&record.sequence) {
-			if old.event_id != record.event_id {
-				Some("sequence_conflict")
-			} else {
+			if old.event_id == record.event_id {
 				let stored = StoredRecord {
 					record: record.clone(),
 					received_at_unix: old.received_at_unix.parse()?,
@@ -647,6 +649,8 @@ async fn receive(
 					continue;
 				}
 				Some("sequence_content_conflict")
+			} else {
+				Some("sequence_conflict")
 			}
 		} else if let Some(index) = sequences.get(&record.sequence) {
 			if pending[*index].record == record {
@@ -657,7 +661,7 @@ async fn receive(
 		} else if events.get(&record.event_id).is_some() || event_ids.contains_key(&record.event_id)
 		{
 			Some("event_sequence_conflict")
-		} else if record.sequence > through.saturating_add(100000) {
+		} else if record.sequence > through.saturating_add(100_000) {
 			Some("sequence_gap_too_large")
 		} else {
 			None

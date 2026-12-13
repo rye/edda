@@ -96,6 +96,8 @@ fn read<T: DeserializeOwned>(path: PathBuf) -> Result<T> {
 	);
 	Ok(serde_json::from_slice(&bytes)?)
 }
+/// # Errors
+/// Returns an error if the selected commander operation rejects its arguments or fails.
 pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 	match command {
 		Command::Parser { command } => crate::commander_parser::execute(db, command).await,
@@ -194,6 +196,8 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 		}
 	}
 }
+/// # Errors
+/// Returns an error if rebind evidence, authority checks, or the database transaction fail.
 pub async fn rebind_commander_physical(
 	db: &mut PgConnection,
 	path: &std::path::Path,
@@ -203,6 +207,9 @@ pub async fn rebind_commander_physical(
 ) -> Result<edda_commander::RebindOutcome> {
 	rebind_commander_physical_with_hook(db, path, expected, marker, limits, |_| Ok(())).await
 }
+/// # Errors
+/// Returns an error if rebind evidence, authority checks, the hook, or the database
+/// transaction fail.
 pub async fn rebind_commander_physical_with_hook<F>(
 	db: &mut PgConnection,
 	path: &std::path::Path,

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
-pub(crate) const LOCK: i64 = 734781943;
+pub(crate) const LOCK: i64 = 734_781_943;
 const MIGRATION: &str = include_str!("../../migrations/0023_commander_metadata.sql");
 const PROFILE_MIGRATION: &str = include_str!("../../migrations/0024_commander_service_profile.sql");
 const RECEIPT_MIGRATION: &str =
@@ -25,6 +25,9 @@ pub(crate) async fn lock(db: &mut PgConnection) -> Result<()> {
 		.await?;
 	Ok(())
 }
+/// # Errors
+///
+/// Returns an error if a schema migration or database operation fails.
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
@@ -59,6 +62,11 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	Ok(())
 }
 /// Explicit operator bootstrap configuration. Never called by default Store.
+///
+/// # Errors
+///
+/// Returns an error if the profile is invalid, conflicts with the immutable authority, or
+/// cannot be written.
 pub async fn configure_profile(db: &mut PgConnection, profile: &CommanderProfile) -> Result<Value> {
 	profile.validate()?;
 	let raw = serde_json::to_value(profile)?;
@@ -86,6 +94,9 @@ pub async fn configure_profile(db: &mut PgConnection, profile: &CommanderProfile
 	tx.commit().await?;
 	Ok(json!({"configured":true,"default_api_activated":false,"raw_content_copied":false}))
 }
+/// # Errors
+///
+/// Returns an error if the profile is missing, malformed, or cannot be queried.
 pub async fn read_profile(db: &mut PgConnection) -> Result<CommanderProfile> {
 	let raw: Value =
 		sqlx::query_scalar("SELECT configuration FROM edda_commander.profile WHERE singleton")
@@ -121,8 +132,17 @@ pub(crate) fn sha(bytes: impl AsRef<[u8]>) -> String {
 	format!("{:x}", Sha256::digest(bytes.as_ref()))
 }
 pub(crate) fn hex(bytes: &[u8]) -> String {
-	bytes.iter().map(|v| format!("{v:02x}")).collect()
+	use std::fmt::Write as _;
+	let mut output = String::with_capacity(bytes.len() * 2);
+	for byte in bytes {
+		write!(output, "{byte:02x}").expect("writing to a String cannot fail");
+	}
+	output
 }
+/// # Errors
+///
+/// Returns an error if the stored record identity, sequence, offset, or raw bytes are
+/// invalid.
 pub fn record_metadata(record: &StoredRecord, index: u32) -> Result<RecordMetadata> {
 	let r = &record.record;
 	ensure!(
@@ -148,6 +168,10 @@ pub fn record_metadata(record: &StoredRecord, index: u32) -> Result<RecordMetada
 		record_index: index,
 	})
 }
+/// # Errors
+///
+/// Returns an error if the artifact or metadata is invalid, or the database rejects the index
+/// operation.
 pub async fn index_artifact(
 	db: &mut PgConnection,
 	artifact: &ArtifactDescriptor,
@@ -159,7 +183,7 @@ pub async fn index_artifact(
 	);
 	let raw = serde_json::to_value(records)?;
 	ensure!(
-		serde_json::to_vec(&raw)?.len() <= 262144,
+		serde_json::to_vec(&raw)?.len() <= 262_144,
 		"receipt locator metadata exceeds byte bound"
 	);
 	let mut tx = db.begin().await?;
@@ -180,6 +204,9 @@ pub async fn index_artifact(
 		}
 	}
 }
+/// # Errors
+///
+/// Returns an error if the requested bound is invalid or the database operation fails.
 pub async fn advance_receipt(db: &mut PgConnection, max_records: u32) -> Result<Value> {
 	ensure!(
 		(1..=256).contains(&max_records),
@@ -202,6 +229,9 @@ pub async fn advance_receipt(db: &mut PgConnection, max_records: u32) -> Result<
 		}
 	}
 }
+/// # Errors
+///
+/// Returns an error if the requested bound is invalid or the database operation fails.
 pub async fn raw_page(db: &mut PgConnection, after: u64, max_records: u32) -> Result<Value> {
 	ensure!(
 		(1..=256).contains(&max_records),

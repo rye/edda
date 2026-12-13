@@ -16,9 +16,12 @@ pub struct CheckpointBounds {
 	pub max_warning_codes: u32,
 }
 impl CheckpointBounds {
+	/// # Errors
+	///
+	/// Returns an error if a checkpoint policy limit is zero or outside its supported range.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
-			(1024..=1048576).contains(&self.max_bytes)
+			(1024..=1_048_576).contains(&self.max_bytes)
 				&& (1..=1024).contains(&self.max_material_items_per_category)
 				&& (1..=256).contains(&self.max_material_name_bytes)
 				&& (1..=4096).contains(&self.max_exploration_systems)
@@ -29,6 +32,9 @@ impl CheckpointBounds {
 		Ok(())
 	}
 }
+/// # Errors
+///
+/// Returns an error if checkpoint bounds or state are invalid, or the codec fails.
 pub fn encode_checkpoint(projection: &Projection, bounds: &CheckpointBounds) -> Result<Vec<u8>> {
 	validate_projection(projection, bounds)?;
 	let mut output = CappedCheckpoint {
@@ -60,6 +66,9 @@ impl std::io::Write for CappedCheckpoint {
 		Ok(())
 	}
 }
+/// # Errors
+///
+/// Returns an error if checkpoint bounds or state are invalid, or the codec fails.
 pub fn decode_checkpoint(
 	bytes: &[u8],
 	expected_sha256: &str,

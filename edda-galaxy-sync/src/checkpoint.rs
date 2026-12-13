@@ -112,7 +112,7 @@ impl Worker {
 					}),
 				)
 			})();
-			record(Phase::Checkpoint, start, &publication, |_| 0);
+			record(Phase::Checkpoint, start, &publication, |()| 0);
 			publication?;
 			self.durable = *sequence;
 			self.latest = None;
@@ -134,7 +134,11 @@ mod tests {
 			for _ in 0..320 {
 				cadence.completed();
 				assert_eq!(
-					cadence.remaining_at(started + INTERVAL - Duration::from_millis(1)),
+					cadence.remaining_at(
+						(started + INTERVAL)
+							.checked_sub(Duration::from_millis(1))
+							.unwrap()
+					),
 					Some(Duration::from_millis(1))
 				);
 			}
@@ -204,7 +208,9 @@ mod tests {
 		let mut writer = Worker::new(d.path(), "scope".into(), 0);
 		writer.completed(1, json!({"sequence":1}))?;
 		assert_eq!(storage::ack(d.path())?, 0);
-		writer.cadence.published_at = Instant::now() - INTERVAL;
+		writer.cadence.published_at = Instant::now()
+			.checked_sub(INTERVAL)
+			.expect("fixture interval");
 		writer.flush_if_due()?;
 		assert_eq!(storage::ack(d.path())?, 1);
 		writer.completed(2, json!({"sequence":2}))?;

@@ -1,6 +1,13 @@
 //! Batch construction and receipt reconciliation.
-use super::*;
+use super::{
+	BatchReceipt, Context, HashSet, JournalBatch, MAX_BATCH_BYTES, MAX_BATCH_RECORDS,
+	NoProgressReceipt, RejectedRecord, RejectionReason, RejectionReport, Result, SCHEMA_VERSION,
+	Store, Uuid, ensure,
+};
 impl Store {
+	/// # Errors
+	///
+	/// Returns an error if the pending records cannot be represented as a valid delivery batch.
 	pub fn next_batch(&self) -> Result<Option<JournalBatch>> {
 		self.ensure_unblocked()?;
 		if self.state.pending.is_empty() {
@@ -27,6 +34,10 @@ impl Store {
 		Ok(Some(batch))
 	}
 
+	/// # Errors
+	///
+	/// Returns an error if receipt evidence differs from pending input or the updated spool
+	/// cannot be persisted.
 	pub fn acknowledge(&mut self, batch: &JournalBatch, receipt: &BatchReceipt) -> Result<()> {
 		self.ensure_unblocked()?;
 		ensure!(

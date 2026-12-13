@@ -27,6 +27,8 @@ pub use chunks::{
 };
 use write_timing::{Phase, measure};
 
+/// # Errors
+/// Returns an error if the baseline record, retained overlay, or database read is invalid.
 pub async fn read_system(db: &mut PgConnection, address: u64) -> Result<Option<Value>> {
 	if tiered::enabled(db).await? {
 		tiered::read(
@@ -44,6 +46,8 @@ pub async fn read_system(db: &mut PgConnection, address: u64) -> Result<Option<V
 		chunks::read_system(db, address).await
 	}
 }
+/// # Errors
+/// Returns an error if the baseline, retained overlay, or database read is invalid.
 pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Result<Option<Value>> {
 	if tiered::enabled(db).await? {
 		let read = tiered::read(
@@ -87,10 +91,35 @@ pub struct IngestReport {
 	pub ignored: bool,
 }
 pub use edda_galaxy_contract::CommodityQuery;
+
+use edda_domain::query::MAX_COMMODITY_AGE_SECONDS;
+
+fn legacy_commodity_age(age: Option<u64>) -> Result<Option<i64>> {
+	ensure!(
+		age.is_none_or(|seconds| seconds <= MAX_COMMODITY_AGE_SECONDS),
+		"max_age_seconds exceeds the supported commodity age"
+	);
+	Ok(age.map(i64::try_from).transpose()?)
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_commodity_age_checks_supported_range() {
+	assert_eq!(legacy_commodity_age(None).unwrap(), None);
+	assert_eq!(
+		legacy_commodity_age(Some(MAX_COMMODITY_AGE_SECONDS)).unwrap(),
+		Some(3_153_600_000)
+	);
+	assert!(legacy_commodity_age(Some(MAX_COMMODITY_AGE_SECONDS + 1)).is_err());
+}
+
 mod migration;
 pub use migration::{migrate, migrate_online};
 /// Explicit operator setup for standalone deployments. No credentials, role
 /// creation, membership changes, write grants, or SECURITY DEFINER functions.
+///
+/// # Errors
+/// Returns an error if the role has unsafe privileges or a database command fails.
 pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	let safe: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=$1 AND NOT(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls))").bind(role).fetch_one(&mut *db).await?;
 	ensure!(
@@ -166,7 +195,10 @@ fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
 }
 /// Resolve the system identity field defined by the EDDN message contract.
 /// Scope admission and projection must agree; dedicated discovery schemas use
-/// SystemName, while journal/body schemas use StarSystem and Codex uses System.
+/// `SystemName`, while journal/body schemas use `StarSystem` and Codex uses System.
+///
+/// # Errors
+/// Returns an error if the envelope does not carry a supported, non-empty system name.
 pub fn eddn_system_name(envelope: &Value) -> Result<&str> {
 	let schema = envelope["$schemaRef"]
 		.as_str()
@@ -197,7 +229,7 @@ fn symbol(s: &str) -> String {
 		.trim_end_matches(';')
 		.trim_end_matches("_name")
 		.chars()
-		.filter(|c| c.is_ascii_alphanumeric())
+		.filter(char::is_ascii_alphanumeric)
 		.flat_map(char::to_lowercase)
 		.collect()
 }
@@ -309,6 +341,9 @@ fn world(envelope: &Value) -> &'static str {
 		"unknown"
 	}
 }
+/// # Errors
+/// Returns an error if schema, identity, or observation fields are invalid, or the database
+/// write fails.
 pub async fn ingest_eddn(
 	db: &mut PgConnection,
 	envelope: &Value,
@@ -415,21 +450,7 @@ fn eddn_patches(envelope: &Value) -> Result<Vec<Patch>> {
 	let time = timestamp(&m["timestamp"])?;
 	let mut patches = vec![];
 	if expected_event.is_none() {
-		let system = eddn_system_name(envelope)?;
-		let mut data = fields(
-			m,
-			&[
-				("stationName", "name"),
-				("stationType", "type"),
-				("carrierDockingAccess", "carrierDockingAccess"),
-			],
-		);
-		data["position"] = json!({"system":system});
-		// Missing/null list is unknown: never synthesize an empty market.
-		if let Some(list) = m.get("commodities").filter(|v| !v.is_null()) {
-			data["market"] = market(system, list)?;
-		}
-		patches.push(patch("station", id(&m["marketId"])?, &time, data));
+		patches.push(eddn_commodity_patch(envelope, m, &time)?);
 	} else {
 		let event = text(m, "event")?;
 		if !PROJECTED_EDDN
@@ -472,99 +493,130 @@ fn eddn_patches(envelope: &Value) -> Result<Vec<Patch>> {
 		}
 		data["coords"] = coords(&m["StarPos"])?;
 		patches.push(patch("system", address.clone(), &time, data));
-		if m.get("BodyID").is_some()
-			&& [
-				"Scan",
-				"SAASignalsFound",
-				"FSSBodySignals",
-				"ScanBaryCentre",
-				"CodexEntry",
-				"ApproachSettlement",
-			]
-			.contains(&event)
-		{
-			let mut data = fields(
-				m,
-				&[
-					("BodyName", "name"),
-					("BodyID", "bodyId"),
-					("PlanetClass", "subType"),
-					("StarType", "starType"),
-					("Landable", "isLandable"),
-					("SurfaceTemperature", "surfaceTemperature"),
-					("DistanceFromArrivalLS", "distanceToArrivalLs"),
-					("Parents", "parents"),
-					("Signals", "signals"),
-					("Atmosphere", "atmosphere"),
-					("AtmosphereComposition", "atmosphereComposition"),
-					("Volcanism", "volcanism"),
-					("MassEM", "earthMasses"),
-					("Radius", "radiusMetres"),
-					("SurfaceGravity", "surfaceGravity"),
-					("Rings", "rings"),
-				],
-			);
-			for field in [
-				"SemiMajorAxis",
-				"Eccentricity",
-				"OrbitalInclination",
-				"Periapsis",
-				"OrbitalPeriod",
-				"AscendingNode",
-				"MeanAnomaly",
-			] {
-				if let Some(v) = m.get(field).filter(|v| !v.is_null()) {
-					data[field] = v.clone();
-				}
-			}
-			if event == "CodexEntry" {
-				data["codexEntry"] = fields(
-					m,
-					&[
-						("EntryID", "entryId"),
-						("Name", "name"),
-						("Category", "category"),
-						("SubCategory", "subCategory"),
-						("Traits", "traits"),
-					],
-				);
-			}
-			if let Some(a) = m["Materials"].as_array() {
-				let mut materials = Map::new();
-				for x in a {
-					materials.insert(text(x, "Name")?.to_ascii_lowercase(), x["Percent"].clone());
-				}
-				data["materials"] = materials.into();
-			}
-			data["systemAddress"] = json!(address);
-			patches.push(patch(
-				"body",
-				format!("{address}:{}", id(&m["BodyID"])?),
-				&time,
-				data,
-			));
-		}
-		if let Some(mid) = m.get("MarketID").filter(|v| !v.is_null()) {
-			let mut data = fields(
-				m,
-				&[
-					("StationName", "name"),
-					("StationType", "type"),
-					("StationServices", "services"),
-					("StationEconomies", "economies"),
-					("StationGovernment", "government"),
-					("StationAllegiance", "allegiance"),
-					("CarrierDockingAccess", "carrierDockingAccess"),
-				],
-			);
-			if event == "ApproachSettlement" {
-				data["name"] = json!(text(m, "Name")?);
-			}
-			data["position"] = json!({"system":system,"systemAddress":address});
-			patches.push(patch("station", id(mid)?, &time, data));
-		}
+		patches.extend(eddn_body_patch(m, event, &address, &time)?);
+		patches.extend(eddn_station_patch(m, event, system, &address, &time)?);
 	}
 	Ok(patches)
+}
+fn eddn_commodity_patch(envelope: &Value, m: &Value, time: &str) -> Result<Patch> {
+	let system = eddn_system_name(envelope)?;
+	let mut data = fields(
+		m,
+		&[
+			("stationName", "name"),
+			("stationType", "type"),
+			("carrierDockingAccess", "carrierDockingAccess"),
+		],
+	);
+	data["position"] = json!({"system":system});
+	// Missing/null list is unknown: never synthesize an empty market.
+	if let Some(list) = m.get("commodities").filter(|v| !v.is_null()) {
+		data["market"] = market(system, list)?;
+	}
+	Ok(patch("station", id(&m["marketId"])?, time, data))
+}
+fn eddn_body_patch(m: &Value, event: &str, address: &str, time: &str) -> Result<Option<Patch>> {
+	if m.get("BodyID").is_some()
+		&& [
+			"Scan",
+			"SAASignalsFound",
+			"FSSBodySignals",
+			"ScanBaryCentre",
+			"CodexEntry",
+			"ApproachSettlement",
+		]
+		.contains(&event)
+	{
+		let mut data = fields(
+			m,
+			&[
+				("BodyName", "name"),
+				("BodyID", "bodyId"),
+				("PlanetClass", "subType"),
+				("StarType", "starType"),
+				("Landable", "isLandable"),
+				("SurfaceTemperature", "surfaceTemperature"),
+				("DistanceFromArrivalLS", "distanceToArrivalLs"),
+				("Parents", "parents"),
+				("Signals", "signals"),
+				("Atmosphere", "atmosphere"),
+				("AtmosphereComposition", "atmosphereComposition"),
+				("Volcanism", "volcanism"),
+				("MassEM", "earthMasses"),
+				("Radius", "radiusMetres"),
+				("SurfaceGravity", "surfaceGravity"),
+				("Rings", "rings"),
+			],
+		);
+		for field in [
+			"SemiMajorAxis",
+			"Eccentricity",
+			"OrbitalInclination",
+			"Periapsis",
+			"OrbitalPeriod",
+			"AscendingNode",
+			"MeanAnomaly",
+		] {
+			if let Some(v) = m.get(field).filter(|v| !v.is_null()) {
+				data[field] = v.clone();
+			}
+		}
+		if event == "CodexEntry" {
+			data["codexEntry"] = fields(
+				m,
+				&[
+					("EntryID", "entryId"),
+					("Name", "name"),
+					("Category", "category"),
+					("SubCategory", "subCategory"),
+					("Traits", "traits"),
+				],
+			);
+		}
+		if let Some(a) = m["Materials"].as_array() {
+			let mut materials = Map::new();
+			for x in a {
+				materials.insert(text(x, "Name")?.to_ascii_lowercase(), x["Percent"].clone());
+			}
+			data["materials"] = materials.into();
+		}
+		data["systemAddress"] = json!(address);
+		return Ok(Some(patch(
+			"body",
+			format!("{address}:{}", id(&m["BodyID"])?),
+			time,
+			data,
+		)));
+	}
+	Ok(None)
+}
+fn eddn_station_patch(
+	m: &Value,
+	event: &str,
+	system: &str,
+	address: &str,
+	time: &str,
+) -> Result<Option<Patch>> {
+	if let Some(mid) = m.get("MarketID").filter(|v| !v.is_null()) {
+		let mut data = fields(
+			m,
+			&[
+				("StationName", "name"),
+				("StationType", "type"),
+				("StationServices", "services"),
+				("StationEconomies", "economies"),
+				("StationGovernment", "government"),
+				("StationAllegiance", "allegiance"),
+				("CarrierDockingAccess", "carrierDockingAccess"),
+			],
+		);
+		if event == "ApproachSettlement" {
+			data["name"] = json!(text(m, "Name")?);
+		}
+		data["position"] = json!({"system":system,"systemAddress":address});
+		return Ok(Some(patch("station", id(mid)?, time, data)));
+	}
+	Ok(None)
 }
 #[cfg(test)]
 #[test]
@@ -607,6 +659,8 @@ fn ignored() -> IngestReport {
 		ignored: true,
 	}
 }
+/// # Errors
+/// Returns an error if the system record is not admissible or the database write fails.
 pub async fn ingest_spansh_system(
 	db: &mut PgConnection,
 	system: &Value,
@@ -677,6 +731,9 @@ fn spansh_patches(system: &Value) -> Result<Vec<Patch>> {
 
 /// Expand stored provenance using entity field names. The dominant revision
 /// applies to every field except explicitly indexed exceptions.
+///
+/// # Errors
+/// Returns an error if compacted provenance cannot be expanded against the stored data.
 pub fn expand_provenance(p: &Value, data: &Value) -> Result<Value> {
 	let versions = p["v"]
 		.as_array()
@@ -825,31 +882,41 @@ fn normalize_jsonb(value: &mut Value) -> Result<()> {
 			};
 			let unsigned = mantissa.trim_start_matches('-');
 			let (integer, fractional) = unsigned.split_once('.').unwrap_or((unsigned, ""));
-			let point = integer.len() as i64 + exponent;
-			let scale = (fractional.len() as i64 - exponent).max(0);
+			let point = i64::try_from(integer.len())? + exponent;
+			let scale = (i64::try_from(fractional.len())? - exponent).max(0);
 			let first_nonzero = integer
 				.bytes()
 				.chain(fractional.bytes())
-				.position(|b| b != b'0');
+				.position(|b| b != b'0')
+				.map(i64::try_from)
+				.transpose()?;
 			ensure!(
-				scale <= 16_383 && first_nonzero.is_none_or(|i| point - i as i64 <= 131_072),
+				scale <= 16_383 && first_nonzero.is_none_or(|i| point - i <= 131_072),
 				"entity number exceeds PostgreSQL numeric bounds"
 			);
 			if first_nonzero.is_none() {
 				if scale == 0 {
 					*number = 0.into();
 				} else if exponent != 0 || mantissa.starts_with('-') {
-					*number = format!("0.{:0<width$}", "", width = scale as usize).parse()?;
+					*number =
+						format!("0.{:0<width$}", "", width = usize::try_from(scale)?).parse()?;
 				}
 			} else if exponent != 0 || raw != mantissa {
 				let digits = format!("{integer}{fractional}");
 				let mut decimal = if point <= 0 {
-					format!("0.{:0<width$}{digits}", "", width = (-point) as usize)
-				} else if point as usize >= digits.len() {
-					format!("{digits:0<width$}", width = point as usize)
+					format!(
+						"0.{:0<width$}{digits}",
+						"",
+						width = usize::try_from(-point)?
+					)
 				} else {
-					let (whole, fraction) = digits.split_at(point as usize);
-					format!("{whole}.{fraction}")
+					let point = usize::try_from(point)?;
+					if point >= digits.len() {
+						format!("{digits:0<point$}")
+					} else {
+						let (whole, fraction) = digits.split_at(point);
+						format!("{whole}.{fraction}")
+					}
 				};
 				let trimmed = decimal.trim_start_matches('0');
 				let zeros = decimal.len() - trimmed.len() - usize::from(trimmed.starts_with('.'));
@@ -864,6 +931,10 @@ fn normalize_jsonb(value: &mut Value) -> Result<()> {
 		Value::Null | Value::Bool(_) => Ok(()),
 	}
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "ordered entity winners and evidence references share one batch transaction"
+)]
 async fn apply(
 	db: &mut PgConnection,
 	world: &str,
@@ -900,7 +971,7 @@ async fn apply(
 		sqlx::postgres::PgQueryResult::rows_affected,
 	).await?.rows_affected();
 	if inserted == 0 {
-		measure(Phase::Commit, tx.commit(), |_| 0).await?;
+		measure(Phase::Commit, tx.commit(), |()| 0).await?;
 		return Ok(IngestReport {
 			classification: "duplicate",
 			applied: 0,
@@ -1052,7 +1123,7 @@ async fn apply(
 	// Keep superseded evidence bounded in age with bounded work per ingestion.
 	// SKIP LOCKED cannot remove evidence another writer is about to reference.
 	measure(Phase::EvidencePrune, sqlx::query("DELETE FROM edda_galaxy.evidence WHERE hash IN (SELECT hash FROM edda_galaxy.evidence WHERE refs=0 AND received_at < now()-interval '30 days' ORDER BY received_at,hash LIMIT 100 FOR UPDATE SKIP LOCKED)").execute(&mut *tx), sqlx::postgres::PgQueryResult::rows_affected).await?;
-	measure(Phase::Commit, tx.commit(), |_| 0).await?;
+	measure(Phase::Commit, tx.commit(), |()| 0).await?;
 	Ok(IngestReport {
 		classification: if applied > 0 { "applied" } else { "ignored" },
 		applied,
@@ -1065,6 +1136,8 @@ async fn apply(
 	})
 }
 
+/// # Errors
+/// Returns an error if the query is invalid or the database read fails.
 pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result<Value> {
 	if tiered::enabled(db).await? {
 		let ledger: Option<String> =
@@ -1087,7 +1160,7 @@ pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result
 	ensure!((1..=1000).contains(&q.limit), "limit must be 1..1000");
 	let commodity = symbol(&q.commodity);
 	ensure!(!commodity.is_empty(), "empty commodity");
-	let age = q.max_age_seconds.map(i64::try_from).transpose()?;
+	let age = legacy_commodity_age(q.max_age_seconds)?;
 	// A bounded indexed probe identifies genuinely sparse commodities. The cap
 	// only chooses a complete search strategy; it never truncates the result set.
 	let sparse_keys: Vec<String> = sqlx::query_scalar(
@@ -1129,6 +1202,8 @@ pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result
 		json!({"results":results,"world":"live","coverage":"partial","limitations":["Observed public markets only; missing or omitted commodities do not establish availability or illegality.","Unknown/Legacy clients and unresolved or ambiguous exact system names are excluded.","Carrier markets require position confirmation no newer than the market snapshot.","Retained baseline remains queryable regardless of baseline age; timestamps describe observations, not guarantees."],"query":q}),
 	)
 }
+/// # Errors
+/// Returns an error if the database cannot report galaxy storage status.
 pub async fn status(db: &mut PgConnection) -> Result<Value> {
 	let rows = sqlx::query("SELECT world,kind,count(*) AS count FROM edda_galaxy.entity GROUP BY world,kind ORDER BY world,kind").fetch_all(&mut *db).await?;
 	let counts: Vec<Value> = rows
@@ -1141,6 +1216,8 @@ pub async fn status(db: &mut PgConnection) -> Result<Value> {
 		json!({"entities":counts,"coverage":"partial","retention":"Permanent entity winners; superseded evidence eligible after 30 days; bounded automatic cleanup and explicit maintenance.","baseline_storage":sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('chunks',count(*),'gzip_payload_bytes',coalesce(sum(octet_length(payload)),0),'decoded_with_stamps_bytes',coalesce(sum(raw_bytes),0),'raw_system_bytes',coalesce(sum(raw_system_bytes),0),'system_index_rows',(SELECT count(*) FROM edda_galaxy.baseline_system),'system_index_bytes',pg_total_relation_size('edda_galaxy.baseline_system'),'all_index_bytes',(SELECT coalesce(sum(pg_relation_size(indexrelid)),0) FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy')) FROM edda_galaxy.baseline_chunk").fetch_one(&mut *db).await?,"storage_bytes":sqlx::query_scalar::<_,i64>("SELECT coalesce(sum(pg_total_relation_size(c.oid)),0)::bigint FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid WHERE n.nspname='edda_galaxy' AND c.relkind='r'").fetch_one(&mut *db).await?}),
 	)
 }
+/// # Errors
+/// Returns an error if the retention cutoff or limit is invalid or a database operation fails.
 pub async fn purge_superseded(
 	db: &mut PgConnection,
 	before: &str,
@@ -1160,6 +1237,9 @@ pub async fn purge_superseded(
 
 /// Bounded removal of unreferenced evidence only; current entity winners survive.
 /// Kept separate from chunk compaction so operator previews match their action.
+///
+/// # Errors
+/// Returns an error if the retention cutoff or limit is invalid or a database operation fails.
 pub async fn purge_evidence(
 	db: &mut PgConnection,
 	before: &str,

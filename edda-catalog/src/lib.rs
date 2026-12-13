@@ -45,12 +45,19 @@ const SOURCE_SPHERE_MIGRATION: &str =
 	include_str!("../../migrations/0042_catalog_source_sphere.sql");
 
 /// Operator-only role setup; never called by request handlers.
+///
+/// # Errors
+///
+/// Returns an error if the database rejects the reader capability configuration.
 pub async fn configure_material_reader(db: &mut PgConnection) -> Result<()> {
 	sqlx::raw_sql(include_str!("configure_reader.sql"))
 		.execute(db)
 		.await?;
 	Ok(())
 }
+/// # Errors
+///
+/// Returns an error if a schema migration or database operation fails.
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	edda_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
@@ -103,6 +110,10 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 
 /// Bounded operator inventory, including previously installed component versions.
 /// A schema version being present is not full-spec acceptance or deployment.
+///
+/// # Errors
+///
+/// Returns an error if the database migration history cannot be read.
 pub async fn migration_versions(db: &mut PgConnection) -> Result<Vec<i32>> {
 	let versions: Vec<i32> = sqlx::query_scalar(
 		"SELECT version FROM edda_catalog.schema_migration ORDER BY version LIMIT 65",
@@ -116,12 +127,24 @@ pub async fn migration_versions(db: &mut PgConnection) -> Result<Vec<i32>> {
 	Ok(versions)
 }
 
+/// # Errors
+///
+/// Returns an error if the prepared source, scope, or manifest is invalid, the catalog
+/// generation is exhausted, or the import transaction fails.
 pub async fn load_extract(db: &mut PgConnection, directory: &Path) -> Result<Value> {
 	load_extract_inner(db, directory, false, None, None).await
 }
+/// # Errors
+///
+/// Returns an error if the prepared source, scope, or manifest is invalid, the catalog
+/// generation is exhausted, or the import transaction fails.
 pub async fn reconcile_extract(db: &mut PgConnection, directory: &Path) -> Result<Value> {
 	load_extract_inner(db, directory, true, None, None).await
 }
+/// # Errors
+///
+/// Returns an error if the prepared source, scope, or manifest is invalid, the catalog
+/// generation is exhausted, or the import transaction fails.
 pub async fn load_scoped_extract(
 	db: &mut PgConnection,
 	directory: &Path,
@@ -138,6 +161,11 @@ pub enum BroadChunkKind {
 /// Explicit operator broad-scan port. A bounded derived prefix is never passed
 /// off as a completed upstream source, and identity-only merges cannot replace
 /// an existing body projection. Runtime leased-worker semantics are unchanged.
+///
+/// # Errors
+///
+/// Returns an error if the prepared source, scope, or manifest is invalid, the catalog
+/// generation is exhausted, or the import transaction fails.
 pub async fn load_broad_chunk(
 	db: &mut PgConnection,
 	directory: &Path,
@@ -151,7 +179,7 @@ pub async fn load_broad_chunk(
 	);
 	let meta = directory.join("manifest.json");
 	ensure!(
-		meta.symlink_metadata()?.is_file() && meta.metadata()?.len() <= 1048576,
+		meta.symlink_metadata()?.is_file() && meta.metadata()?.len() <= 1_048_576,
 		"broad chunk requires bounded regular metadata"
 	);
 	let manifest = read_manifest(directory)?.into_value();
@@ -169,6 +197,10 @@ pub async fn load_broad_chunk(
 	);
 	load_extract_inner(db, directory, false, None, Some(kind)).await
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "Import validation, catalog mutation, reconciliation and generation publication form one ordered transaction"
+)]
 async fn load_extract_inner(
 	db: &mut PgConnection,
 	directory: &Path,
@@ -260,7 +292,7 @@ async fn load_extract_inner(
 			))
 		)
 	});
-	let next_generation = catalog_generation(&mut tx).await? + 1;
+	let next_generation = increment_catalog_generation(catalog_generation(&mut tx).await?)?;
 	if !existing {
 		sqlx::query("INSERT INTO edda_catalog.source_artifact(artifact_key,provider,source_sha256,output_sha256,manifest,coverage_status,normalizer_revision,source_snapshot_key) VALUES($1,$2,$3,$4,edda_catalog.public_source_manifest($5),'partial',$6,$7)").bind(&key).bind(provider).bind(source).bind(output).bind(sqlx::types::Json(m.clone())).bind(revision).bind(&snapshot).execute(&mut *tx).await?;
 	}
@@ -306,7 +338,10 @@ async fn load_extract_inner(
 			s.provider == provider,
 			"record provider differs from artifact"
 		);
-		s.position_ly = s.position_ly.map(|p| p.validate()).transpose()?;
+		s.position_ly = s
+			.position_ly
+			.map(edda_domain::PositionLy::validate)
+			.transpose()?;
 		systems += 1;
 		bodies += s.bodies.as_ref().map_or(0, Vec::len) as u64;
 		if broad.is_some() {
@@ -359,9 +394,9 @@ async fn load_extract_inner(
 				continue;
 			}
 			if evicted {
-				rehydrated_systems += 1
+				rehydrated_systems += 1;
 			} else {
-				audited_systems += 1
+				audited_systems += 1;
 			}
 		}
 		changed_systems += 1;
@@ -514,7 +549,7 @@ async fn load_extract_inner(
 				.map(serde_json::to_value)
 				.transpose()?
 				.map(sqlx::types::Json);
-			sqlx::query("INSERT INTO edda_catalog.body_observation(artifact_key,body_id,observed_name,landable,arrival_distance_ls,temperature_k,observed_at,source_parent_chain,materials_supplied,body_type,sub_type,materials_retained,normalized_body_sha256) VALUES($1,$2,$3,$4,$5,$6,($7::text)::timestamptz,$8,$9,$10,$11,$12,encode(sha256(convert_to('normalized-body-v1:'||edda_retention.import_body_shape($13::jsonb,'body_materials')::text,'UTF8')),'hex')) ON CONFLICT(artifact_key,body_id) DO UPDATE SET normalized_body_sha256=COALESCE(edda_catalog.body_observation.normalized_body_sha256,EXCLUDED.normalized_body_sha256),materials_retained=edda_catalog.body_observation.materials_retained OR EXCLUDED.materials_retained,materials_supplied=CASE WHEN EXCLUDED.materials_retained THEN EXCLUDED.materials_supplied ELSE edda_catalog.body_observation.materials_supplied END,body_type=COALESCE(edda_catalog.body_observation.body_type,EXCLUDED.body_type),sub_type=COALESCE(edda_catalog.body_observation.sub_type,EXCLUDED.sub_type) WHERE edda_catalog.body_observation.normalized_body_sha256 IS NULL OR NOT edda_catalog.body_observation.materials_retained OR edda_catalog.body_observation.body_type IS NULL OR edda_catalog.body_observation.sub_type IS NULL").bind(&key).bind(body_id).bind(&b.name).bind(b.landable).bind(b.arrival_distance_ls.map(|v|v.get())).bind(b.surface_temperature_k.map(|v|v.get())).bind(&b.observed_at).bind(parents).bind(b.material_percent.is_some()).bind(&b.body_type).bind(&b.sub_type).bind(tier==DetailTier::BodyMaterials).bind(complete_body_records.get(&b.game_body_id.unwrap()).unwrap()).execute(&mut *tx).await?;
+			sqlx::query("INSERT INTO edda_catalog.body_observation(artifact_key,body_id,observed_name,landable,arrival_distance_ls,temperature_k,observed_at,source_parent_chain,materials_supplied,body_type,sub_type,materials_retained,normalized_body_sha256) VALUES($1,$2,$3,$4,$5,$6,($7::text)::timestamptz,$8,$9,$10,$11,$12,encode(sha256(convert_to('normalized-body-v1:'||edda_retention.import_body_shape($13::jsonb,'body_materials')::text,'UTF8')),'hex')) ON CONFLICT(artifact_key,body_id) DO UPDATE SET normalized_body_sha256=COALESCE(edda_catalog.body_observation.normalized_body_sha256,EXCLUDED.normalized_body_sha256),materials_retained=edda_catalog.body_observation.materials_retained OR EXCLUDED.materials_retained,materials_supplied=CASE WHEN EXCLUDED.materials_retained THEN EXCLUDED.materials_supplied ELSE edda_catalog.body_observation.materials_supplied END,body_type=COALESCE(edda_catalog.body_observation.body_type,EXCLUDED.body_type),sub_type=COALESCE(edda_catalog.body_observation.sub_type,EXCLUDED.sub_type) WHERE edda_catalog.body_observation.normalized_body_sha256 IS NULL OR NOT edda_catalog.body_observation.materials_retained OR edda_catalog.body_observation.body_type IS NULL OR edda_catalog.body_observation.sub_type IS NULL").bind(&key).bind(body_id).bind(&b.name).bind(b.landable).bind(b.arrival_distance_ls.map(edda_domain::ArrivalDistanceLs::get)).bind(b.surface_temperature_k.map(edda_domain::TemperatureK::get)).bind(&b.observed_at).bind(parents).bind(b.material_percent.is_some()).bind(&b.body_type).bind(&b.sub_type).bind(tier==DetailTier::BodyMaterials).bind(complete_body_records.get(&b.game_body_id.unwrap()).unwrap()).execute(&mut *tx).await?;
 			for (material, percent) in b.material_percent.unwrap_or_default() {
 				let canonical = edda_domain::MaterialKey::new(&material)?;
 				if canonical.raw_grade().is_none() {
@@ -597,4 +632,29 @@ async fn load_extract_inner(
 	Ok(
 		json!({"artifact_key":key,"already_loaded":existing,"rehydrated_systems":rehydrated_systems,"audited_systems":audited_systems,"systems":systems,"bodies":bodies,"scanned_bytes":scanned_bytes,"discarded_systems":discarded_systems,"merged_systems":changed_systems,"coverage":"partial","unresolved_systems":unresolved_systems,"unresolved_bodies":unresolved_bodies}),
 	)
+}
+
+fn increment_catalog_generation(generation: i64) -> Result<i64> {
+	generation
+		.checked_add(1)
+		.context("catalog generation exhausted")
+}
+
+#[cfg(test)]
+mod tests {
+	use super::increment_catalog_generation;
+
+	#[test]
+	fn catalog_generation_stops_at_signed_maximum() {
+		assert_eq!(
+			increment_catalog_generation(i64::MAX - 1).unwrap(),
+			i64::MAX
+		);
+		assert_eq!(
+			increment_catalog_generation(i64::MAX)
+				.unwrap_err()
+				.to_string(),
+			"catalog generation exhausted"
+		);
+	}
 }

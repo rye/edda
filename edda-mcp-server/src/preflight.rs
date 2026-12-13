@@ -17,7 +17,7 @@ pub(super) async fn run(bridge: &Bridge) -> Result<()> {
 		.await;
 	let message = assess(
 		response.ok().map(|r| r.status()),
-		bridge.catalog.as_ref().map(|c| c.ready()),
+		bridge.catalog.as_ref().map(super::catalog::Catalog::ready),
 	)
 	.await?;
 	eprintln!("{message}");

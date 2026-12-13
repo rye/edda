@@ -165,7 +165,9 @@ async fn reader_cannot_select_source_geometry_even_with_default_grants() -> Resu
 		.await
 		.expect_err("restricted reader selected private geometry");
 	assert_eq!(
-		err.as_database_error().and_then(|e| e.code()).as_deref(),
+		err.as_database_error()
+			.and_then(sqlx::error::DatabaseError::code)
+			.as_deref(),
 		Some("42501")
 	);
 	tx.rollback().await?;

@@ -1,5 +1,8 @@
 //! Separate latest-file authority; never part of journal replay or SQL reduction.
-use super::*;
+use super::{
+	BackupLimits, Context, Deserialize, Path, Read, Result, Serialize, Value, digest, ensure,
+	files, fs,
+};
 use edda_journal_protocol::{CompanionSnapshot, MAX_BATCH_BYTES, valid_companion_name};
 use sha2::{Digest, Sha256};
 
@@ -53,6 +56,11 @@ impl Snapshot {
 #[serde(deny_unknown_fields)]
 struct Stored {
 	snapshot: CompanionSnapshot,
+	// Validate the unsigned receipt clock while hashing the original archive bytes.
+	#[expect(
+		dead_code,
+		reason = "deserialization validates the retained receipt clock"
+	)]
 	received_at_unix: u64,
 	retention: String,
 }
@@ -103,8 +111,6 @@ fn stored_bytes(
 			"invalid latest companion identity"
 		);
 	}
-	// Receipt/capture clocks are validated as u64, then retained in exact bytes.
-	let _receipt = stored.received_at_unix;
 	Ok(bytes)
 }
 fn absorb(hash: &mut Sha256, name: &str, bytes: &[u8]) {
@@ -156,7 +162,7 @@ fn market_history(
 		absorb(&mut hash, name, &bytes);
 	}
 	Ok(Some(MarketHistory {
-		files: names.len() as u32,
+		files: u32::try_from(names.len())?,
 		bytes: total,
 		sha256: format!("{:x}", hash.finalize()),
 	}))
@@ -267,7 +273,7 @@ pub(super) fn snapshot(
 	let snapshot = Snapshot {
 		version: 1,
 		collector_id: enrollment.collector_id,
-		files: names.len() as u32,
+		files: u32::try_from(names.len())?,
 		bytes: total,
 		sha256: format!("{:x}", hash.finalize()),
 		market_history,

@@ -1,6 +1,7 @@
 //! S11 retained-report comparison. No production layout or capacity claim.
 use super::physical_header_support::{report, report_auth};
 use super::*;
+use std::io::Write;
 const MAX_TYPED: usize = 16 * 1024 * 1024;
 const PROBES: [usize; 4] = [0, 99, 999, 9999];
 const RADII: [f64; 3] = [0., 1., 1024.];
@@ -31,7 +32,7 @@ fn prepare(actual: bool) -> Result<Prepared> {
 		let mut headers = Vec::new();
 		let mut bytes = 0;
 		for id in 0..100u64 {
-			let raw = json!({"id64":1000+id,"name":format!("Generated S11 {} {}",id%11,"q".repeat((id%37) as usize)),"coords":{"x":id as f64-50.,"y":id as f64*-0.125,"z":(id%17) as f64*1024.},"date":"2026-10-18T00:00:00Z"});
+			let raw = json!({"id64":1000+id,"name":format!("Generated S11 {} {}",id%11,"q".repeat((id%37) as usize)),"coords":{"x":f64::from(u32::try_from(id).expect("bounded fixture value"))-50.,"y":f64::from(u32::try_from(id).expect("bounded fixture value"))*-0.125,"z":f64::from(u32::try_from(id%17).expect("bounded fixture value"))*1024.},"date":"2026-10-18T00:00:00Z"});
 			let encoded = serde_json::to_vec(&raw)?;
 			bytes += encoded.len();
 			headers.push(report::Witnessed {
@@ -313,7 +314,7 @@ async fn proof(actual: bool) -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let root = pg.root().to_path_buf();
 	let monitor = footprint::Monitor::start(root.clone(), pg.data_dir().join("pg_wal"));
-	let result = tokio::select! {r=compare(&pg,&monitor,input,actual)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("S11 periodic bound refused"))};
+	let result = tokio::select! {r=compare(&pg,&monitor,input,actual)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("S11 periodic bound refused"))};
 	let bounded = monitor.check();
 	let sampled = monitor.summary();
 	drop(monitor);
@@ -332,11 +333,13 @@ async fn proof(actual: bool) -> Result<()> {
 	// Lossless aggregate-only DEFLATE dictionary compression keeps both raw logs
 	// plus provenance inside the frozen worker evidence allowance. No source or
 	// canonical payload is copied or re-encoded by this diagnostic wrapper.
-	use std::io::Write;
 	let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
 	gzip.write_all(&bytes)?;
 	let compressed = gzip.finish()?;
-	let hex: String = compressed.iter().map(|b| format!("{b:02x}")).collect();
+	let mut hex = String::with_capacity(compressed.len() * 2);
+	for byte in compressed {
+		std::fmt::Write::write_fmt(&mut hex, format_args!("{byte:02x}"))?;
+	}
 	let wire = json!({"encoding":"gzip-hex aggregate JSON; all original bytes preserved","decoded_json_bytes":bytes.len(),"decoded_json_sha256":format!("{:x}",Sha256::digest(&bytes)),"aggregate_gzip_hex":hex});
 	let wire = serde_json::to_vec(&wire)?;
 	ensure!(wire.len() <= 15 * 1024, "S11 lossless log budget refused");

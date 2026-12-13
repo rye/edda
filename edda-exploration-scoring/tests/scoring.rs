@@ -2,7 +2,7 @@ use edda_exploration_scoring::{Action, BodyEvidence, Category, ScoringState, Tie
 use serde_json::{Value, json};
 
 fn scan() -> Value {
-	json!({"event":"Scan", "SystemAddress":42, "BodyID":15, "BodyName":"Synthetic A 5 a", "timestamp":"2026-10-31T01:00:00Z", "PlanetClass":"Rocky body", "TerraformState":"", "Landable":true, "WasMapped":true, "WasDiscovered":true, "WasFootfalled":false, "MassEM":0.009926, "AtmosphereType":"Ammonia", "SurfaceTemperature":169.944046, "SurfaceGravity":1.803567, "Composition":{"Ice":0,"Rock":0.860616,"Metal":0.139384}, "Materials":[{"Name":"yttrium","Percent":1.149013}]})
+	json!({"event":"Scan", "SystemAddress":42, "BodyID":15, "BodyName":"Synthetic A 5 a", "timestamp":"2026-10-31T01:00:00Z", "PlanetClass":"Rocky body", "TerraformState":"", "Landable":true, "WasMapped":true, "WasDiscovered":true, "WasFootfalled":false, "MassEM":0.009_926, "AtmosphereType":"Ammonia", "SurfaceTemperature":169.944_046, "SurfaceGravity":1.803_567, "Composition":{"Ice":0,"Rock":0.860_616,"Metal":0.139_384}, "Materials":[{"Name":"yttrium","Percent":1.149_013}]})
 }
 fn signals(count: u64) -> Value {
 	json!({"event":"FSSBodySignals", "SystemAddress":42, "BodyID":15, "timestamp":"2026-10-31T01:00:01Z", "Signals":[{"Type":"$SAA_SignalType_Biological;","Count":count},{"Type":"$PlanetaryMiningLocation_Name;","Count":9}]})
@@ -125,7 +125,7 @@ fn acknowledgements_deduplicate_and_mapping_changes_the_action_then_retracts_old
 	assert!(repeat.alerts.is_empty());
 	assert_eq!(repeat.assessment.cartography.action, Action::None);
 	state.observe(&json!({"event":"FSDJump","SystemAddress":43}));
-	assert!(state.eligible_keys().is_empty());
+	assert_eq!(state.eligible_keys(), [] as [std::string::String; 0]);
 	assert!(state.evidence(15).is_none());
 }
 

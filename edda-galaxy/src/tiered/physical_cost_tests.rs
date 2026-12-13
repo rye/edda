@@ -93,11 +93,12 @@ fn inputs() -> Result<Inputs> {
 	}
 	for i in 0..885u64 {
 		let raw = serde_json::to_string(
-			&json!({"id64":1000+i,"name":format!("Generated {} {}",i%23,"q".repeat((i%47) as usize)),"coords":{"x":(i as f64-442.)*32.,"y":(i%19) as f64*-0.125,"z":(i%41) as f64*1024.},"date":"2026-10-18T00:00:00Z"}),
+			&json!({"id64":1000+i,"name":format!("Generated {} {}",i%23,"q".repeat((i%47) as usize)),"coords":{"x":(f64::from(u32::try_from(i).expect("bounded fixture value"))-442.)*32.,"y":f64::from(u32::try_from(i%19).expect("bounded fixture value"))*-0.125,"z":f64::from(u32::try_from(i%41).expect("bounded fixture value"))*1024.},"date":"2026-10-18T00:00:00Z"}),
 		)?;
 		pairs.push(pair(
 			&raw,
-			[World::Live, World::Legacy, World::Unknown][i as usize % 3],
+			[World::Live, World::Legacy, World::Unknown]
+				[usize::try_from(i).expect("bounded fixture value") % 3],
 		)?);
 		raw_bytes += raw.len();
 		raw_lengths.push(raw.len());
@@ -170,6 +171,7 @@ fn fold(expected: &mut BTreeMap<SystemKey, Pair>, pairs: &[Pair]) -> Result<()> 
 	Ok(())
 }
 async fn install(db: &mut PgConnection, model: Model) -> Result<()> {
+	use std::fmt::Write as _;
 	if model == Model::Reference {
 		return Ok(());
 	}
@@ -184,33 +186,37 @@ async fn install(db: &mut PgConnection, model: Model) -> Result<()> {
 	let evidence = "base_source integer NOT NULL REFERENCES edda_galaxy_v1.source_descriptor,base_record_sha256 bytea NOT NULL CHECK(octet_length(base_record_sha256)=32),base_observed_seconds bigint,base_observed_nanos integer CHECK(base_observed_nanos BETWEEN 0 AND 999999999),base_original_timestamp text,exceptions jsonb NOT NULL DEFAULT '{}',source_coordinates jsonb,CHECK((base_observed_seconds IS NULL)=(base_observed_nanos IS NULL))";
 	let mut ddl="ALTER TABLE edda_galaxy_v1.system_index RENAME TO empty_system_index; ALTER TABLE edda_galaxy_v1.directory_evidence RENAME TO empty_directory_evidence; CREATE SCHEMA edda_cost; REVOKE ALL ON SCHEMA edda_cost FROM PUBLIC;".to_owned();
 	if model == Model::Compact {
-		ddl += &format!(
+		write!(
+			ddl,
 			"CREATE TABLE {}({basic},PRIMARY KEY(world,address));CREATE TABLE {}(world {w} NOT NULL,address {a} NOT NULL,{evidence},PRIMARY KEY(world,address),FOREIGN KEY(world,address) REFERENCES {});",
 			model.table(),
 			model.evidence(),
 			model.table()
-		);
+		)?;
 	} else {
-		ddl += &format!(
+		write!(
+			ddl,
 			"CREATE TABLE {}({basic},{evidence},PRIMARY KEY(world,address));",
 			model.table()
-		);
+		)?;
 	}
-	ddl += &format!(
+	write!(
+		ddl,
 		"CREATE INDEX directory_name ON {}(world,lower(name));CREATE INDEX directory_xyz ON {} USING gist(public.cube_enlarge(public.cube(ARRAY[x,y,z]),0.0009765625,3));",
 		model.table(),
 		model.table()
-	);
+	)?;
 	let keys = if model == Model::Compact {
 		"(CASE world WHEN 0 THEN 'live' WHEN 1 THEN 'legacy' WHEN 2 THEN 'unknown' END)::edda_galaxy_v1.world AS world,(CASE WHEN address<0 THEN address::numeric+18446744073709551616::numeric ELSE address::numeric END)::text::edda_galaxy_v1.game_id AS address"
 	} else {
 		"world,address"
 	};
-	ddl += &format!(
+	write!(
+		ddl,
 		"CREATE VIEW edda_galaxy_v1.system_index AS SELECT {keys},name,x,y,z FROM {};CREATE VIEW edda_galaxy_v1.directory_evidence AS SELECT {keys},base_source,base_record_sha256,base_observed_seconds,base_observed_nanos,base_original_timestamp,exceptions,source_coordinates FROM {};REVOKE ALL ON ALL TABLES IN SCHEMA edda_cost FROM PUBLIC;REVOKE ALL ON edda_galaxy_v1.system_index,edda_galaxy_v1.directory_evidence FROM PUBLIC;",
 		model.table(),
 		model.evidence()
-	);
+	)?;
 	sqlx::raw_sql(&ddl).execute(&mut *db).await?;
 	ensure!(
 		audit_tiered(db).await.is_err(),
@@ -218,7 +224,7 @@ async fn install(db: &mut PgConnection, model: Model) -> Result<()> {
 	);
 	Ok(())
 }
-fn keys<'a>(q: &mut sqlx::QueryBuilder<'a, Postgres>, model: Model, e: &DirectoryEntry) {
+fn keys(q: &mut sqlx::QueryBuilder<'_, Postgres>, model: Model, e: &DirectoryEntry) {
 	if model == Model::Compact {
 		q.push_bind(code(e.key.world))
 			.push(",")
@@ -308,7 +314,7 @@ async fn check(db: &mut PgConnection, expected: &BTreeMap<SystemKey, Pair>) -> R
 	}
 	let (n,e,m):(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy_v1.system_index),(SELECT count(*) FROM edda_galaxy_v1.directory_evidence),(SELECT count(*) FROM edda_galaxy_v1.membership)").fetch_one(db).await?;
 	ensure!(
-		n == expected.len() as i64 && e == n && m == 0,
+		n == i64::try_from(expected.len()).expect("bounded fixture value") && e == n && m == 0,
 		"cardinality/membership mismatch"
 	);
 	Ok(())
@@ -328,7 +334,7 @@ async fn query_sets(db: &mut PgConnection) -> Result<Vec<BTreeSet<SystemKey>>> {
 				.collect::<Result<_>>()?,
 		);
 	}
-	for radius in [0., 0.0009765625, 1024., 16384., 100000.] {
+	for radius in [0., 0.000_976_562_5, 1024., 16384., 100_000.] {
 		for exact in [false, true] {
 			let sql = format!(
 				"SELECT world::text,address::text FROM edda_galaxy_v1.system_index WHERE public.cube_enlarge(public.cube(ARRAY[x,y,z]),0.0009765625,3) && public.cube(ARRAY[-$1::float8,-$1::float8,-$1::float8],ARRAY[$1::float8,$1::float8,$1::float8]) {}",
@@ -394,6 +400,10 @@ impl Recorder {
 			i
 		}
 	}
+	#[expect(
+		clippy::too_many_lines,
+		reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+	)]
 	async fn record(
 		&mut self,
 		db: &mut PgConnection,
@@ -617,7 +627,11 @@ async fn constraints(db: &mut PgConnection, model: Model) -> Result<()> {
 			.await
 			.expect_err("invalid physical row accepted");
 		ensure!(
-			error.as_database_error().and_then(|e| e.code()).as_deref() == Some(code),
+			error
+				.as_database_error()
+				.and_then(sqlx::error::DatabaseError::code)
+				.as_deref()
+				== Some(code),
 			"unexpected physical constraint"
 		);
 		tx.rollback().await?;
@@ -637,7 +651,11 @@ async fn constraints(db: &mut PgConnection, model: Model) -> Result<()> {
 		.await
 		.expect_err("orphan evidence accepted");
 		ensure!(
-			error.as_database_error().and_then(|e| e.code()).as_deref() == Some("23503"),
+			error
+				.as_database_error()
+				.and_then(sqlx::error::DatabaseError::code)
+				.as_deref()
+				== Some("23503"),
 			"evidence FK mismatch"
 		);
 		tx.rollback().await?;
@@ -709,6 +727,10 @@ fn logical_columns(value: &Value, prefix: &str, result: &mut BTreeMap<String, Va
 		result.insert(prefix.into(), value.clone());
 	}
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn layout_proof(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Result<Value> {
 	let input = inputs()?;
 	let mut recorder = Recorder::default();
@@ -859,7 +881,7 @@ async fn seen_proof(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Resu
 		.await?;
 		ensure!(rows.len() == 1000, "scratch rows");
 		for (i, row) in rows.iter().enumerate() {
-			let n = i as i64 + 1;
+			let n = i64::try_from(i).expect("bounded fixture value") + 1;
 			ensure!(
 				row.0 == ids[i]
 					&& row.1 == n
@@ -903,7 +925,7 @@ async fn bounded(layouts: bool) -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(240),async {
 		let mut pg=IsolatedPostgres::start().await?;let root=pg.root().to_path_buf();
 		let monitor=footprint::Monitor::start(root.clone(),pg.data_dir().join("pg_wal"));
-		let result=tokio::select!{r=async {if layouts {layout_proof(&pg,&monitor).await} else {seen_proof(&pg,&monitor).await}}=>r,_=monitor.violation()=>Err(anyhow::anyhow!("owned physical proof bound"))};
+		let result=tokio::select!{r=async {if layouts {layout_proof(&pg,&monitor).await} else {seen_proof(&pg,&monitor).await}}=>r,()=monitor.violation()=>Err(anyhow::anyhow!("owned physical proof bound"))};
 		let check=monitor.check();let sampled=monitor.summary();drop(monitor);let stopped=pg.stop().await;drop(pg);
 		ensure!(!root.exists(),"owned fixture cleanup incomplete");stopped?;check?;
 		let value=json!({"result":result?,"sampled":sampled,"owned_cleanup_confirmed":true});

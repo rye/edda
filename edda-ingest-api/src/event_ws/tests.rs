@@ -77,7 +77,7 @@ impl Fixture {
 				app,
 				None,
 				None,
-				dashboard::Options {
+				&dashboard::Options {
 					trusted_devices,
 					..Default::default()
 				},

@@ -345,19 +345,18 @@ impl Audio {
 					if text.is_empty() {
 						continue;
 					}
-					match sink.start(text) {
-						Ok(mut job) => match drive(job.as_mut(), &worker, &item, AUDIO_TIMEOUT) {
+					if let Ok(mut job) = sink.start(text) {
+						match drive(job.as_mut(), &worker, &item, AUDIO_TIMEOUT) {
 							Ok(true) => continuation.record(item.body.as_ref(), Instant::now()),
 							Ok(false) => continuation = Continuation::default(),
 							Err(_) => {
 								continuation = Continuation::default();
 								eprintln!("event audio unavailable");
 							}
-						},
-						Err(_) => {
-							continuation = Continuation::default();
-							eprintln!("event audio unavailable");
 						}
+					} else {
+						continuation = Continuation::default();
+						eprintln!("event audio unavailable");
 					}
 				}
 				if let Ok(mut state) = worker.pending.lock() {

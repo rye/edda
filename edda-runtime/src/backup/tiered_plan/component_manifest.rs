@@ -33,6 +33,10 @@ struct Entry {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+	clippy::struct_field_names,
+	reason = "the component manifest field names are fixed by the serialized format"
+)]
 struct ComponentManifest {
 	component_manifest_version: u32,
 	profile: Profile,

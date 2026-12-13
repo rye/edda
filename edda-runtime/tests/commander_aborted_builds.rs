@@ -53,11 +53,11 @@ impl Fixture {
 			collector_id: CollectorId::new("abort")?,
 			stream_id: "abort-stream".into(),
 			max_history_records: 100,
-			max_raw_bytes: 1048576,
-			max_archive_bytes: 2097152,
+			max_raw_bytes: 1_048_576,
+			max_archive_bytes: 2_097_152,
 			max_artifacts: 100,
 			checkpoint: CheckpointBounds {
-				max_bytes: 1048576,
+				max_bytes: 1_048_576,
 				max_material_items_per_category: 32,
 				max_material_name_bytes: 128,
 				max_exploration_systems: 32,
@@ -89,7 +89,7 @@ impl Fixture {
 		let limits = RebindLimits {
 			max_files: 100,
 			max_records: 100,
-			max_archive_bytes: 2097152,
+			max_archive_bytes: 2_097_152,
 			max_seconds: 60,
 		};
 		commander_setup_generation_lifecycle(&mut db, &archive.path, &limits).await?;
@@ -205,6 +205,10 @@ async fn abort_never_expands_the_default_metadata_budget() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit optional31 omission, setup transaction/corruption and pending-receipt/session-identity refusal"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn optional_setup_and_abort_refuse_unverified_builds_and_pending_or_untrusted_work()
 -> Result<()> {
 	let mut f = Fixture::with_abort(false).await?;
@@ -214,7 +218,7 @@ async fn optional_setup_and_abort_refuse_unverified_builds_and_pending_or_untrus
 		.open(f.root.join("store.lock"))?;
 	held.try_lock()?;
 	let snap =
-		verify_backup_archive(&mut f.db, &f.root, &held, 100, 100, 2097152, 60, None).await?;
+		verify_backup_archive(&mut f.db, &f.root, &held, 100, 100, 2_097_152, 60, None).await?;
 	drop(held);
 	ensure!(
 		snap.version == 2
@@ -350,6 +354,10 @@ async fn optional_setup_and_abort_refuse_unverified_builds_and_pending_or_untrus
 }
 #[tokio::test]
 #[ignore = "explicit owned empty/partial abandoned builds, CAS, capacity, roles and caller-transaction proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn abort_preserves_identity_checkpoint_proofs_and_raw_while_releasing_only_resident_slots()
 -> Result<()> {
 	let mut f = Fixture::new().await?;

@@ -1,4 +1,11 @@
 //! Lead-owned additive registration. No backfill, activation or live role grant.
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use super::*;
 use sha2::{Digest, Sha256};
 
@@ -95,12 +102,12 @@ async fn check(db: &mut PgConnection) -> Result<()> {
 	.fetch_all(&mut *db)
 	.await?;
 	ensure!(
-		!rows.is_empty() && rows.len() <= (LATEST_VERSION - FIRST_VERSION + 1) as usize,
+		!rows.is_empty() && rows.len() <= usize::try_from(LATEST_VERSION - FIRST_VERSION + 1)?,
 		"unknown/untracked tiered migration history"
 	);
 	for (index, (version, stored_checksum, _)) in rows.iter().enumerate() {
 		ensure!(
-			*version == FIRST_VERSION + index as i32,
+			*version == FIRST_VERSION + i32::try_from(index)?,
 			"unknown/untracked tiered migration history"
 		);
 		ensure!(
@@ -134,6 +141,13 @@ async fn check(db: &mut PgConnection) -> Result<()> {
 /// Dedicated idle connection only. The complete DDL/ledger transaction rolls
 /// back on failure/cancellation; pre-existing unregistered objects are refused.
 /// Historical galaxy migrations are installed/audited without rewriting them.
+///
+/// # Errors
+/// Returns an error if the migration history, installed shape, or database operation is invalid.
+#[expect(
+	clippy::too_many_lines,
+	reason = "schema transitions and checks follow one ordered migration transaction"
+)]
 pub async fn migrate_tiered(db: &mut PgConnection) -> Result<()> {
 	edda_pg_session::ensure_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
@@ -157,7 +171,7 @@ pub async fn migrate_tiered(db: &mut PgConnection) -> Result<()> {
 		.fetch_one(&mut *tx)
 		.await?;
 	ensure!(
-		server >= 140000,
+		server >= 140_000,
 		"tiered storage requires PostgreSQL 14+ with LZ4 support"
 	);
 	let schemas: i64 = sqlx::query_scalar(
@@ -248,6 +262,9 @@ pub async fn migrate_tiered(db: &mut PgConnection) -> Result<()> {
 /// Read-only structural audit with pinned metadata lookup and a stable snapshot.
 /// Provision application grants separately; ACLs to named roles are not a
 /// structural shape, while any PUBLIC capability is always refused.
+///
+/// # Errors
+/// Returns an error if the installed schema fails its audit or the database cannot be queried.
 pub async fn audit_tiered(db: &mut PgConnection) -> Result<()> {
 	edda_pg_session::ensure_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
@@ -309,6 +326,10 @@ mod tests {
 		tokio::time::timeout(std::time::Duration::from_secs(120), proof()).await??;
 		Ok(())
 	}
+	#[expect(
+		clippy::too_many_lines,
+		reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+	)]
 	async fn proof() -> Result<()> {
 		let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 		let database = pg.create_database().await?;
@@ -379,7 +400,10 @@ mod tests {
 			sqlx::query_scalar("SELECT budget_bytes FROM edda_market.control WHERE singleton")
 				.fetch_one(&mut db)
 				.await?;
-		assert_eq!(budget, MARKET_BUDGET_BYTES as i64);
+		assert_eq!(
+			budget,
+			i64::try_from(MARKET_BUDGET_BYTES).expect("bounded fixture value")
+		);
 		// Committed drift is refused, not repaired or blessed by migration retry.
 		for (alter, undo) in [
 			(
@@ -488,7 +512,7 @@ mod tests {
 		let fault_database = pg.create_database().await?;
 		let mut fault = fault_database.connect().await?;
 		crate::migrate(&mut fault).await?;
-		sqlx::raw_sql(r#"
+		sqlx::raw_sql(r"
 			CREATE FUNCTION public.fixture_ddl_fault() RETURNS event_trigger LANGUAGE plpgsql AS $$
 			BEGIN
 				IF to_regclass('edda_market.position') IS NOT NULL THEN
@@ -496,7 +520,7 @@ mod tests {
 				END IF;
 			END $$;
 			CREATE EVENT TRIGGER fixture_ddl_fault ON ddl_command_end EXECUTE FUNCTION public.fixture_ddl_fault();
-		"#).execute(&mut fault).await?;
+		").execute(&mut fault).await?;
 		assert!(migrate_tiered(&mut fault).await.is_err());
 		let partial: i64 = sqlx::query_scalar(
 			"SELECT count(*) FROM pg_namespace WHERE nspname IN ('edda_galaxy_v1','edda_market')",

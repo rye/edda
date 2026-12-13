@@ -115,7 +115,7 @@ impl Children {
 			loop {
 				self.check()?;
 				let log = fs::read_to_string(&self.children[0].log)?;
-				ensure!(log.len() <= 1048576);
+				ensure!(log.len() <= 1_048_576);
 				if let Some(address) = log
 					.split_inclusive('\n')
 					.filter(|line| line.ends_with('\n'))
@@ -201,7 +201,7 @@ impl Children {
 	pub fn check(&mut self) -> Result<()> {
 		for child in &mut self.children {
 			ensure!(
-				fs::metadata(&child.log)?.len() <= 1048576,
+				fs::metadata(&child.log)?.len() <= 1_048_576,
 				"owned child diagnostics exceeded cap"
 			);
 			if let Some(status) = child.child.try_wait()? {
@@ -235,7 +235,7 @@ impl Children {
 		for child in &self.children {
 			let log = fs::read_to_string(&child.log)?;
 			ensure!(
-				log.len() <= 1048576 && !log.contains(collector) && !log.contains(reader),
+				log.len() <= 1_048_576 && !log.contains(collector) && !log.contains(reader),
 				"owned child diagnostic leaked credential"
 			);
 		}
@@ -446,7 +446,7 @@ impl CpuSamples {
 fn cpu_time_formats_are_numeric_and_bounded() {
 	assert_eq!(cpu_seconds("0:01.25").unwrap(), 1.25);
 	assert_eq!(cpu_seconds("01:02:03").unwrap(), 3723.0);
-	assert_eq!(cpu_seconds("2-01:02:03").unwrap(), 176523.0);
+	assert_eq!(cpu_seconds("2-01:02:03").unwrap(), 176_523.0);
 	assert!(cpu_seconds("NaN:00").is_err());
 	assert!(cpu_seconds("00").is_err());
 }

@@ -23,7 +23,7 @@ impl ExtractSelection {
 			"import byte budget must be 1..64 MiB"
 		);
 		ensure!(
-			(1..=100000).contains(&self.max_bodies),
+			(1..=100_000).contains(&self.max_bodies),
 			"import body budget must be 1..100000"
 		);
 		ensure!(

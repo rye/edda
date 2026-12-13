@@ -113,7 +113,7 @@ fn credential(path: &Path) -> Result<String> {
 	{
 		use std::os::unix::fs::PermissionsExt;
 		ensure!(
-			file.metadata()?.permissions().mode() & 0o077 == 0,
+			file.metadata()?.permissions().mode().trailing_zeros() >= 6,
 			"reader credential must not be accessible by group or other users"
 		);
 	}
@@ -145,6 +145,8 @@ async fn read_commander(
 	};
 	read_private(server, token_file, allow_http, endpoint, None).await
 }
+const LIMIT: usize = 1024 * 1024;
+
 async fn read_private(
 	server: &str,
 	token_file: &Path,
@@ -184,7 +186,6 @@ async fn read_private(
 		"private read returned HTTP {}; response body withheld",
 		response.status()
 	);
-	const LIMIT: usize = 1024 * 1024;
 	ensure!(
 		response.content_length().is_none_or(|n| n <= LIMIT as u64),
 		"private response exceeds bound"

@@ -18,6 +18,10 @@ const BUCKETS: usize = 32;
 const QUEUED_WINDOWS: usize = 12;
 
 #[derive(Clone, Copy, Default, Serialize)]
+#[expect(
+	clippy::struct_field_names,
+	reason = "the serialized key matches the write timing SQL column"
+)]
 struct Histogram {
 	count: i64,
 	rows: i64,
@@ -31,8 +35,10 @@ struct Histogram {
 impl Histogram {
 	fn add(&mut self, elapsed: Duration, rows: u64, error: bool) {
 		let micros = i64::try_from(elapsed.as_micros()).unwrap_or(i64::MAX);
-		let bucket =
-			(u64::BITS - (micros as u64).leading_zeros()).min((BUCKETS - 1) as u32) as usize;
+		let bits = micros.cast_unsigned().bit_width();
+		let bucket = usize::try_from(bits)
+			.expect("bit width is at most 64")
+			.min(BUCKETS - 1);
 		self.histogram[bucket] = self.histogram[bucket].saturating_add(1);
 		self.count = self.count.saturating_add(1);
 		self.rows = self
@@ -85,6 +91,10 @@ impl Recorder {
 		}
 	}
 
+	#[expect(
+		clippy::cast_possible_wrap,
+		reason = "elapsed seconds fit in i64 on supported monotonic clocks"
+	)]
 	fn advance(&mut self, now: Instant) -> Option<Window> {
 		let unix = self.unix + now.duration_since(self.anchor).as_secs() as i64;
 		let start = unix.div_euclid(SECONDS) * SECONDS;
@@ -133,6 +143,10 @@ pub fn share(observer: Observer) -> (Observer, Observer) {
 	)
 }
 
+#[expect(
+	clippy::unchecked_time_subtraction,
+	reason = "the subsecond wall-clock offset aligns the current monotonic instant to a second boundary"
+)]
 pub fn start(root: &Path, url: Option<&str>, source_kind: &'static str) -> (Observer, Publisher) {
 	let Some((root, options)) = root
 		.canonicalize()
@@ -338,7 +352,7 @@ mod tests {
 		for seconds in [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 600, 600] {
 			let due = retry.failed(now);
 			assert_eq!(due, now + Duration::from_secs(seconds));
-			assert!(!retry.ready(due - Duration::from_millis(1)));
+			assert!(!retry.ready(due.checked_sub(Duration::from_millis(1)).unwrap()));
 			assert!(retry.ready(due));
 			now = due;
 		}

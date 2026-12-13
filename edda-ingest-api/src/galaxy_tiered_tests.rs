@@ -37,6 +37,10 @@ async fn tiered_route_uses_one_commander_query_and_fresh_ledger() -> anyhow::Res
 	tokio::time::timeout(Duration::from_secs(120), proof()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn proof() -> anyhow::Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
@@ -310,7 +314,7 @@ async fn install_index_complete_detail_refused_receipt(
 	.await?;
 	for (ordinal, address) in [(1, 42), (2, 43)] {
 		sqlx::query("INSERT INTO edda_galaxy_v1.import_deferred VALUES(decode($1,'hex'),$2,$3,decode(repeat('11',32),'hex'),NULL,'detail_rejected')")
-			.bind(&key).bind(ordinal as i64).bind(address.to_string()).execute(&mut *tx).await?;
+			.bind(&key).bind(i64::from(ordinal)).bind(address.to_string()).execute(&mut *tx).await?;
 	}
 	tx.commit().await?;
 	Ok(())

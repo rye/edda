@@ -15,7 +15,7 @@ fn legacy_registration_refuses_before_database_or_source_access() {
 		.output()
 		.expect("run catalog CLI");
 	assert!(!output.status.success());
-	assert!(output.stdout.is_empty());
+	assert_eq!(output.stdout, [] as [u8; 0]);
 	let error = String::from_utf8(output.stderr).unwrap();
 	assert!(error.contains("measured registration requires edda-import-work register"));
 	assert!(!error.contains("connect to dedicated Edda database"));

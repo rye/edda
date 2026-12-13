@@ -6,6 +6,7 @@ use crate::{
 	routes::{EVENT_KEEPALIVE, EventQuery, encode_event, subscribe_events},
 };
 use axum::{
+	body::Bytes,
 	extract::{
 		Query, State, WebSocketUpgrade,
 		ws::{CloseFrame, Message, WebSocket, close_code, rejection::WebSocketUpgradeRejection},
@@ -87,7 +88,7 @@ async fn serve(
 		_ = shutdown.wait_for(|stopping| *stopping) => {
 			Some(close_frame(close_code::AWAY, "server shutting down"))
 		}
-		_ = wait_for_reader_expiry(authorization) => Some(expired()),
+		() = wait_for_reader_expiry(authorization) => Some(expired()),
 		close = forward(&mut socket, &app.hub, &mut subscription, authorization) => close,
 	};
 	drop(subscription);
@@ -156,7 +157,7 @@ async fn forward(
 				}
 			},
 			message = subscription.recv() => Message::Text(encode_event(&message?)?.into()),
-			_ = ping.tick() => Message::Ping(Default::default()),
+			_ = ping.tick() => Message::Ping(Bytes::new()),
 		};
 		if !authorization.valid() {
 			return Some(expired());

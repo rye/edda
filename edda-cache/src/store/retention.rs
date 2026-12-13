@@ -1,5 +1,10 @@
 //! Pins, protection and guarded eviction.
-use super::*;
+use super::{
+	Connection, EvictionTier, PgConnection, Result, SystemId, Value, ensure, json, lock,
+	read_policy, retention,
+};
+/// # Errors
+/// Returns an error if the pin cannot be updated, including when the pin limit is reached.
 pub async fn set_pin(db: &mut PgConnection, system: SystemId, pinned: bool) -> Result<Value> {
 	edda_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
@@ -38,11 +43,15 @@ pub async fn set_pin(db: &mut PgConnection, system: SystemId, pinned: bool) -> R
 	tx.commit().await?;
 	Ok(json!({"system_id":system,"pinned":pinned,"changed":changed}))
 }
+/// # Errors
+/// Returns an error if the database cannot refresh the protection set.
 pub async fn refresh_protection(db: &mut PgConnection) -> Result<Value> {
 	Ok(sqlx::query_scalar("SELECT edda_cache.refresh_protection()")
 		.fetch_one(db)
 		.await?)
 }
+/// # Errors
+/// Returns an error if protection cannot be refreshed or the database refuses the plan.
 pub async fn plan_eviction(
 	db: &mut PgConnection,
 	systems: &[SystemId],
@@ -52,6 +61,9 @@ pub async fn plan_eviction(
 	refresh_protection(db).await?;
 	retention::plan_eviction(db, systems, tier, max_rows, 60).await
 }
+/// # Errors
+/// Returns an error if protection cannot be refreshed or the plan fails its execution
+/// checks.
 pub async fn execute_eviction(db: &mut PgConnection, plan: &str, generation: i64) -> Result<Value> {
 	let (policy, _) = read_policy(db).await?;
 	ensure!(

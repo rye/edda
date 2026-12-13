@@ -61,7 +61,7 @@ fn mcp_keeps_stdout_clean_defaults_scoped_and_arguments_literal() {
 		.output()
 		.unwrap();
 	assert_eq!(out.status.code(), Some(23));
-	assert!(out.stderr.is_empty());
+	assert_eq!(out.stderr, [] as [u8; 0]);
 	let text = String::from_utf8(out.stdout).unwrap();
 	let mut lines = text.lines();
 	assert_eq!(lines.next(), workspace.to_str());
@@ -96,7 +96,7 @@ fn events_uses_only_reader_override_and_does_not_enable_audio() {
 		.output()
 		.unwrap();
 	assert_eq!(out.status.code(), Some(23));
-	assert!(out.stderr.is_empty());
+	assert_eq!(out.stderr, [] as [u8; 0]);
 	let text = String::from_utf8(out.stdout).unwrap();
 	assert_eq!(
 		text.lines().skip(1).collect::<Vec<_>>(),
@@ -120,7 +120,7 @@ fn missing_workspace_or_companion_fails_before_launch() {
 	fs::remove_file(f.0.join("bin/edda-mcp-server")).unwrap();
 	let out = f.launch().arg("mcp").output().unwrap();
 	assert!(!out.status.success());
-	assert!(out.stdout.is_empty());
+	assert_eq!(out.stdout, [] as [u8; 0]);
 	assert!(
 		String::from_utf8(out.stderr)
 			.unwrap()
@@ -129,7 +129,7 @@ fn missing_workspace_or_companion_fails_before_launch() {
 	fs::remove_file(f.0.join("edda-events-client/Cargo.toml")).unwrap();
 	let out = f.launch().arg("events").output().unwrap();
 	assert!(!out.status.success());
-	assert!(out.stdout.is_empty());
+	assert_eq!(out.stdout, [] as [u8; 0]);
 	assert!(
 		String::from_utf8(out.stderr)
 			.unwrap()

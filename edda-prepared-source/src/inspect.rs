@@ -45,56 +45,151 @@ fn source_time(
 		})
 		.transpose()
 }
+fn validate_inputs(directory: &Path) -> Result<()> {
+	ensure!(
+		directory
+			.join("manifest.json")
+			.symlink_metadata()?
+			.is_file()
+			&& directory
+				.join("systems.jsonl")
+				.symlink_metadata()?
+				.is_file(),
+		"prepared source requires regular files"
+	);
+	Ok(())
+}
+
+fn prepared_capabilities(manifest: &Value) -> Result<(i32, Value)> {
+	ensure!(
+		manifest["coverage"]["status"] == "partial",
+		"prepared source must declare partial public coverage"
+	);
+	for name in ["source_sha256", "output_sha256"] {
+		let s = manifest[name].as_str().context("source digest missing")?;
+		ensure!(
+			s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()),
+			"invalid source digest"
+		);
+	}
+	let revision = manifest
+		.get("normalizer_revision")
+		.unwrap_or(&manifest["format_version"])
+		.as_i64()
+		.context("normalizer revision missing")?;
+	ensure!(
+		(1..=65535).contains(&revision),
+		"invalid normalizer revision"
+	);
+	let capability_value = manifest
+		.get("projection_families")
+		.cloned()
+		.unwrap_or_else(|| json!(["system", "body"]));
+	let families = capability_value
+		.as_array()
+		.context("invalid source capabilities")?;
+	ensure!(
+		!families.is_empty()
+			&& families.len() <= 2
+			&& families.iter().all(|v| v == "system" || v == "body"),
+		"unsupported source capability"
+	);
+	Ok((i32::try_from(revision)?, capability_value))
+}
+
+type Scope = (SystemAddress, &'static str, Option<String>, i64);
+
+fn append_body_scopes(
+	s: &edda_domain::SystemObservation,
+	address: SystemAddress,
+	count: usize,
+	include_bodies: bool,
+	scopes: &mut Vec<Scope>,
+	check: &impl Fn() -> Result<()>,
+) -> Result<()> {
+	let mut earliest = None;
+	let mut unknown = i64::from(count == 0);
+	for b in s.bodies.iter().flatten() {
+		check()?;
+		let time = source_time(b.observed_at.as_deref(), &s.provider)?;
+		if let Some(time) = time {
+			earliest =
+				Some(earliest.map_or(time, |old: chrono::DateTime<chrono::Utc>| old.min(time)));
+		} else {
+			unknown += 1;
+		}
+	}
+	if include_bodies {
+		for tier in ["body_details", "body_materials"] {
+			scopes.push((address, tier, earliest.map(|t| t.to_rfc3339()), unknown));
+		}
+	}
+	Ok(())
+}
+
 impl PreparedSource {
+	#[must_use]
 	pub fn id(&self) -> &str {
 		&self.id
 	}
+	#[must_use]
 	pub fn directory(&self) -> &Path {
 		&self.directory
 	}
+	#[must_use]
 	pub fn bytes(&self) -> u64 {
 		self.bytes
 	}
+	#[must_use]
 	pub fn systems(&self) -> &[SystemAddress] {
 		&self.systems
 	}
+	#[must_use]
 	pub fn bodies(&self) -> u64 {
 		self.bodies
 	}
+	#[must_use]
 	pub fn normalizer_revision(&self) -> i32 {
 		self.revision
 	}
 	/// Private operational metadata; public projection filtering belongs to the catalog.
+	#[must_use]
 	pub fn manifest(&self) -> &Value {
 		&self.manifest
 	}
+	#[must_use]
 	pub fn manifest_hash(&self) -> &str {
 		&self.manifest_hash
 	}
+	#[must_use]
 	pub fn scopes(&self) -> &[(SystemAddress, &'static str, Option<String>, i64)] {
 		&self.scopes
 	}
 	/// Verify EOF, checksums, counts and finite budgets before registering bytes.
 	/// No downloads, gzip seeking, directory writes or unbounded source traversal.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the prepared source is unreadable, fails manifest, scope, or checksum
+	/// validation, exceeds a budget, or the check callback fails.
 	pub fn inspect(directory: &Path) -> Result<Self> {
 		Self::inspect_with_check(directory, || Ok(()))
 	}
 	/// Cooperative application deadline/cancellation check around bounded IO and
 	/// row/body processing. An already blocked OS read cannot be preempted.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the prepared source is unreadable, fails manifest, scope, or checksum
+	/// validation, exceeds a budget, or the check callback fails.
+	///
+	/// # Panics
+	///
+	/// Panics if the validated manifest unexpectedly lacks its string output checksum.
 	pub fn inspect_with_check(directory: &Path, check: impl Fn() -> Result<()>) -> Result<Self> {
 		check()?;
 		let directory = directory.canonicalize()?;
-		ensure!(
-			directory
-				.join("manifest.json")
-				.symlink_metadata()?
-				.is_file()
-				&& directory
-					.join("systems.jsonl")
-					.symlink_metadata()?
-					.is_file(),
-			"prepared source requires regular files"
-		);
+		validate_inputs(&directory)?;
 		let metadata = read_manifest_with_check(&directory, &check)?;
 		let manifest = metadata.value().clone();
 		ensure!(
@@ -105,37 +200,8 @@ impl PreparedSource {
 		if let Some(summary) = &quarantine {
 			crate::verify_quarantine(&directory, summary, &check)?;
 		}
-		ensure!(
-			manifest["coverage"]["status"] == "partial",
-			"prepared source must declare partial public coverage"
-		);
-		for name in ["source_sha256", "output_sha256"] {
-			let s = manifest[name].as_str().context("source digest missing")?;
-			ensure!(
-				s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()),
-				"invalid source digest"
-			);
-		}
-		let revision = manifest
-			.get("normalizer_revision")
-			.unwrap_or(&manifest["format_version"])
-			.as_i64()
-			.context("normalizer revision missing")?;
-		ensure!(
-			(1..=65535).contains(&revision),
-			"invalid normalizer revision"
-		);
-		let families = manifest
-			.get("projection_families")
-			.cloned()
-			.unwrap_or_else(|| json!(["system", "body"]));
+		let (revision, families) = prepared_capabilities(&manifest)?;
 		let families = families.as_array().context("invalid source capabilities")?;
-		ensure!(
-			!families.is_empty()
-				&& families.len() <= 2
-				&& families.iter().all(|v| v == "system" || v == "body"),
-			"unsupported source capability"
-		);
 		let mut reader = JsonlReader::with_check(
 			File::open(directory.join("systems.jsonl"))?,
 			MAX_RECORD_BYTES,
@@ -176,25 +242,15 @@ impl PreparedSource {
 			}
 			let count = s.bodies.as_ref().map_or(0, Vec::len);
 			bodies += count as u64;
-			ensure!(bodies <= 100000, "prepared source exceeds body budget");
-			let mut earliest = None;
-			let mut unknown = if count == 0 { 1 } else { 0 };
-			for b in s.bodies.iter().flatten() {
-				check()?;
-				let time = source_time(b.observed_at.as_deref(), &s.provider)?;
-				if let Some(time) = time {
-					earliest = Some(
-						earliest.map_or(time, |old: chrono::DateTime<chrono::Utc>| old.min(time)),
-					);
-				} else {
-					unknown += 1;
-				}
-			}
-			if families.iter().any(|f| f == "body") {
-				for tier in ["body_details", "body_materials"] {
-					scopes.push((address, tier, earliest.map(|t| t.to_rfc3339()), unknown));
-				}
-			}
+			ensure!(bodies <= 100_000, "prepared source exceeds body budget");
+			append_body_scopes(
+				&s,
+				address,
+				count,
+				families.iter().any(|f| f == "body"),
+				&mut scopes,
+				&check,
+			)?;
 		}
 		ensure!(
 			!systems.is_empty()
@@ -221,7 +277,7 @@ impl PreparedSource {
 			bytes: stream.bytes,
 			systems: systems.into_iter().collect(),
 			bodies,
-			revision: revision as i32,
+			revision,
 			manifest,
 			manifest_hash,
 			scopes,

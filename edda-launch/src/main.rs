@@ -223,7 +223,7 @@ mod tests {
 		let args = workspace
 			.command_args(&["events"], &[("EDDA_CONFIG", "shared.toml")])
 			.unwrap();
-		assert!(args.is_empty());
+		assert_eq!(args, [] as [std::ffi::OsString; 0]);
 	}
 
 	#[test]

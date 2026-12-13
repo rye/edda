@@ -22,7 +22,7 @@ fn projection(generation: char, revision: u64, x: f64) -> Result<CoarseInterest>
 		source_revision: revision,
 		confirmed_position: Some(PositionLy { x, y: 0.0, z: 0.0 }),
 		observed_at: Some("2000-01-01T00:00:00Z".into()),
-		received_at_unix: Some(946684810),
+		received_at_unix: Some(946_684_810),
 		transport_gap: false,
 	})
 }
@@ -55,6 +55,10 @@ fn request(old: &CoarseInterest, new: &CoarseInterest, revision: i64) -> Interes
 
 #[tokio::test]
 #[ignore = "isolated PostgreSQL actual cache role, pending-generation fencing and audited recovery"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn pending_generation_persists_until_matching_atomic_operator_adoption() -> Result<()> {
 	let mut database = TestDatabase::create().await?;
 	let roles = RoleSet::with_prefix(database.name());

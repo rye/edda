@@ -59,6 +59,7 @@ impl Default for Config {
 }
 
 impl Config {
+	#[must_use]
 	pub fn subscriptions(&self) -> BTreeSet<&str> {
 		let mut types: BTreeSet<_> = self.events.iter().map(String::as_str).collect();
 		types.extend(CARGO_CONTEXT_EVENTS.iter().copied());
@@ -137,10 +138,12 @@ fn timestamp(value: Option<&str>) -> Option<u64> {
 	u64::try_from(date.timestamp()).ok()
 }
 
+#[must_use]
 pub fn component_fresh(observed: u64, time: u64, max_age: u64) -> bool {
 	observed <= time.saturating_add(5) && time.saturating_sub(observed) <= max_age
 }
 
+#[must_use]
 pub fn safe_text(text: &str) -> String {
 	text.chars().filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')).take(400).collect()
 }
@@ -180,8 +183,7 @@ fn decorate_score_alerts(
 	let label = edda_event_narration::scan_body_label(event).unwrap_or_else(|| "Body".into());
 	let mut details = body
 		.as_ref()
-		.map(|body| body.followup.clone())
-		.unwrap_or_else(|| narration.text.clone());
+		.map_or_else(|| narration.text.clone(), |body| body.followup.clone());
 	if alerts
 		.iter()
 		.any(|alert| alert.category == Category::Biology)
@@ -293,6 +295,7 @@ pub struct Policy {
 }
 
 impl Policy {
+	#[must_use]
 	pub fn with_seen(args: Config, activation: u64, seen: impl Seen + 'static) -> Self {
 		Self {
 			args,
@@ -312,7 +315,10 @@ impl Policy {
 	}
 
 	/// Stateless sinks consume final text in emission order. Sinks with a
-	/// playback callback can use update() and apply Continuation at playback.
+	/// playback callback can use [`Self::update`] and apply [`Continuation`] at playback.
+	///
+	/// # Errors
+	/// Returns an error if the stream contract is violated or scoring output cannot be serialized.
 	pub fn commands(&mut self, message: &StreamMessage, now: u64) -> Result<Vec<Command>> {
 		let update = self.update(message, now)?;
 		if update.reset_continuation {
@@ -417,6 +423,12 @@ impl Policy {
 			self.cargo_capacity = None;
 		}
 	}
+	/// # Errors
+	/// Returns an error if the stream contract is violated or scoring output cannot be serialized.
+	#[expect(
+		clippy::too_many_lines,
+		reason = "each frame applies one ordered policy transition"
+	)]
 	pub fn update(&mut self, message: &StreamMessage, now: u64) -> Result<Update> {
 		let mut update = Update::default();
 		match message {
@@ -840,6 +852,10 @@ mod tests {
 	}
 
 	#[test]
+	#[expect(
+		clippy::too_many_lines,
+		reason = "the fixture checks continuation and retraction across one ordered event stream"
+	)]
 	fn live_frames_produce_ordered_commands_with_age_continuation_and_retraction() {
 		let mut policy = Policy::with_seen(
 			Config {

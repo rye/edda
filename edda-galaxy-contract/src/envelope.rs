@@ -27,6 +27,7 @@ pub struct PackedDetails {
 }
 
 impl SystemDetails {
+	#[must_use]
 	pub fn into_parts(self) -> (SystemMetadata, DetailTree) {
 		(
 			self.metadata,
@@ -37,6 +38,8 @@ impl SystemDetails {
 			},
 		)
 	}
+	/// # Errors
+	/// Returns an error if the assembled metadata or detail tree violates the system contract.
 	pub fn from_parts(metadata: SystemMetadata, tree: DetailTree) -> Result<Self> {
 		let aggregate = Self {
 			key: tree.key,
@@ -49,6 +52,9 @@ impl SystemDetails {
 	}
 }
 impl PackedDetails {
+	/// # Errors
+	/// Returns an error if the envelope version, world, members, trees, or encoded size violate the
+	/// packed format.
 	pub fn validate(&self, world: World, members: &BTreeSet<SystemKey>) -> Result<usize> {
 		ensure!(
 			self.contract == VERSION,
@@ -77,6 +83,9 @@ impl PackedDetails {
 }
 
 /// Counts encoded bytes with backpressure, without allocating a second payload.
+///
+/// # Errors
+/// Returns an error if serialization fails or the encoded byte count exceeds `ceiling`.
 pub fn encoded_bytes(value: &impl Serialize, ceiling: usize) -> Result<usize> {
 	struct Counter {
 		bytes: usize,

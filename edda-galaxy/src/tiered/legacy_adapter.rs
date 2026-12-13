@@ -206,15 +206,15 @@ impl Source<'_> {
 			.filter(|v| !v.is_null())
 			.map(identity)
 			.transpose()?;
-		let (identity_field, body_identity) = if !raw["bodyId"].is_null() {
-			(
-				"bodyId",
-				BodyIdentity::GameBodyId(identity(&raw["bodyId"])?),
-			)
-		} else {
+		let (identity_field, body_identity) = if raw["bodyId"].is_null() {
 			(
 				"id64",
 				BodyIdentity::BodyAddress(body_address.context("legacy body identity missing")?),
+			)
+		} else {
+			(
+				"bodyId",
+				BodyIdentity::GameBodyId(identity(&raw["bodyId"])?),
 			)
 		};
 		let parents = if raw["parents"].is_null() {
@@ -315,6 +315,10 @@ fn empty(key: SystemKey) -> SystemDetails {
 		stations: Vec::new(),
 	}
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the complete retained record is admitted as a unit with evidence and unsupported-field checks"
+)]
 pub(crate) fn adapt(record: &Retained) -> Result<Adaptation> {
 	ensure!(
 		record.reference.key.world == World::Live
@@ -345,19 +349,19 @@ pub(crate) fn adapt(record: &Retained) -> Result<Adaptation> {
 	let directory_evidence = DirectoryEvidence {
 		name: source.fact("", "", "name", ())?,
 		position: source.fact("", "", "coords", ())?,
-		source_coordinates: if raw["coords"] != serde_json::to_value(directory.position_ly)? {
-			Some(source.fact("", "", "coords", raw["coords"].clone())?)
-		} else {
+		source_coordinates: if raw["coords"] == serde_json::to_value(directory.position_ly)? {
 			None
+		} else {
+			Some(source.fact("", "", "coords", raw["coords"].clone())?)
 		},
 	};
 	let mut details = empty(key);
 	for (index, body) in members(raw, "bodies")?.iter().enumerate() {
 		let pointer = format!("/bodies/{index}");
-		let body_key = if !body["bodyId"].is_null() {
-			format!("body:{}", identity(&body["bodyId"])?)
-		} else {
+		let body_key = if body["bodyId"].is_null() {
 			format!("id64:{}", identity(&body["id64"])?)
+		} else {
+			format!("body:{}", identity(&body["bodyId"])?)
 		};
 		let prefix = path("/bodies", &body_key);
 		let body_detail = source.body(body, &prefix, &pointer)?;

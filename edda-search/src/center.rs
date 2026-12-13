@@ -12,6 +12,9 @@ pub enum PublicCenterSelector {
 	SystemName { name: String },
 }
 impl PublicCenterSelector {
+	/// # Errors
+	///
+	/// Returns an error if the center name falls outside its allowed text bounds.
 	pub fn validate(&self) -> Result<()> {
 		if let Self::SystemName { name } = self {
 			ensure!(
@@ -94,6 +97,10 @@ impl TryFrom<&Value> for PublicCenterLookup {
 		})
 	}
 }
+/// # Errors
+///
+/// Returns an error if the selector is invalid, or the database read or center evidence
+/// validation fails.
 pub fn resolve_public_center(
 	selector: &PublicCenterSelector,
 	lookup: &Value,
@@ -101,6 +108,10 @@ pub fn resolve_public_center(
 	selector.validate()?;
 	resolve_center_evidence(selector, PublicCenterLookup::try_from(lookup)?)
 }
+/// # Errors
+///
+/// Returns an error if the selector is invalid, or the database read or center evidence
+/// validation fails.
 pub fn resolve_center_evidence(
 	selector: &PublicCenterSelector,
 	lookup: PublicCenterLookup,

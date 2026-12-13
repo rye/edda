@@ -41,6 +41,8 @@ const BROAD_RESTORE_MIGRATION: &str =
 const RENEWAL_MIGRATION: &str = include_str!("../../migrations/0029_acquisition_renewal.sql");
 const QUARANTINE_MIGRATION: &str =
 	include_str!("../../migrations/0034_source_record_quarantine.sql");
+/// # Errors
+/// Returns an error if the ingestion schema migrations cannot be applied.
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	edda_catalog::migrate(db).await?;
 	let mut tx = db.begin().await?;

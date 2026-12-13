@@ -8,6 +8,10 @@ use sqlx::{Connection, PgConnection};
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL resource-policy/actual-filesystem proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive() -> Result<()> {
 	let mut database = TestDatabase::create().await?;
 	let mut admin = database.connect().await?;
@@ -262,7 +266,7 @@ async fn pressure_is_committed_by_observation_and_hard_runtime_gates_cannot_be_b
 	let size: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
 		.fetch_one(&mut admin)
 		.await?;
-	fixture.policy.max_database_bytes = (size as u64) * 100 / 80;
+	fixture.policy.max_database_bytes = (u64::try_from(size)?) * 100 / 80;
 	fixture.policy.high_percent = 75;
 	fixture.policy.low_percent = 65;
 	edda_ingestion::configure_resource_policy(&mut admin, &fixture.policy).await?;
@@ -273,7 +277,7 @@ async fn pressure_is_committed_by_observation_and_hard_runtime_gates_cannot_be_b
 			&& high["target_to_low_bytes"].as_i64().unwrap() > 0
 	);
 	// Moving usage into the middle through fixture operator tuning does not clear.
-	fixture.policy.max_database_bytes = (size as u64) * 100 / 70;
+	fixture.policy.max_database_bytes = (u64::try_from(size)?) * 100 / 70;
 	edda_ingestion::configure_resource_policy(&mut admin, &fixture.policy).await?;
 	let middle = edda_ingestion::observe_resources(&mut admin).await?;
 	ensure!(middle["reason"] == "resource_pressure_latched");
@@ -298,7 +302,7 @@ async fn pressure_is_committed_by_observation_and_hard_runtime_gates_cannot_be_b
 		before == after,
 		"rejected transaction claimed a persisted pressure update"
 	);
-	fixture.policy.max_database_bytes = (size as u64) * 100 / 50;
+	fixture.policy.max_database_bytes = (u64::try_from(size)?) * 100 / 50;
 	edda_ingestion::configure_resource_policy(&mut admin, &fixture.policy).await?;
 	ensure!(edda_ingestion::observe_resources(&mut admin).await?["allowed"] == true);
 	// Logical source/staging limits and real disk headroom each independently stop.
@@ -307,13 +311,13 @@ async fn pressure_is_committed_by_observation_and_hard_runtime_gates_cannot_be_b
 	edda_ingestion::configure_resource_policy(&mut admin, &fixture.policy).await?;
 	let source = edda_ingestion::observe_resources(&mut admin).await?;
 	ensure!(source["allowed"] == false);
-	fixture.policy.max_source_bytes = 1048576;
-	fixture.policy.min_free_bytes = 1099511627776;
+	fixture.policy.max_source_bytes = 1_048_576;
+	fixture.policy.min_free_bytes = 1_099_511_627_776;
 	edda_ingestion::configure_resource_policy(&mut admin, &fixture.policy).await?;
 	let disk = edda_ingestion::observe_resources(&mut admin).await?;
 	ensure!(
 		disk["allowed"] == false
-			&& disk["filesystem_available_bytes"].as_i64().unwrap() < 1099511627776
+			&& disk["filesystem_available_bytes"].as_i64().unwrap() < 1_099_511_627_776
 	);
 	ensure!(edda_catalog::catalog_generation(&mut admin).await? == 0);
 	Ok(())

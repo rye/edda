@@ -7,16 +7,16 @@ use std::time::Duration;
 fn limits() -> Limits {
 	Limits {
 		field_bytes: 65536,
-		framed_bytes: 1048576,
+		framed_bytes: 1_048_576,
 		key_bytes: 65536,
-		data_row_bytes: 2097152,
+		data_row_bytes: 2_097_152,
 	}
 }
 fn bounds() -> Bounds {
 	Bounds {
 		rows: 64,
-		row_bytes: 1048576,
-		total_bytes: 2097152,
+		row_bytes: 1_048_576,
+		total_bytes: 2_097_152,
 		key_bytes: 65536,
 	}
 }
@@ -163,7 +163,7 @@ async fn fixture(pg: &IsolatedPostgres) -> anyhow::Result<IsolatedDatabase> {
 		.await?;
 	}
 	anyhow::ensure!(
-		bytes + 70000 <= 2097152
+		bytes + 70000 <= 2_097_152
 			&& TABLES
 				.iter()
 				.filter(|t| t.persistence == Persistence::Durable)
@@ -179,11 +179,15 @@ async fn fixture(pg: &IsolatedPostgres) -> anyhow::Result<IsolatedDatabase> {
 async fn guarded_binary_rows_preserve_types_values_and_refuse_transfer() -> anyhow::Result<()> {
 	tokio::time::timeout(Duration::from_secs(120),async {
 		let mut pg=IsolatedPostgres::start().await?;let root=pg.root().to_path_buf();let(mut allocated,mut logical,mut samples)=(0u64,0u64,0u64);
-		let result={let watch=async {loop {let a=pg.allocated_footprint_bytes()?;let l=pg.footprint_bytes()?;allocated=allocated.max(a);logical=logical.max(l);samples+=1;anyhow::ensure!(a<=268435456&&l<=268435456,"owned projection allocation bound");tokio::time::sleep(Duration::from_millis(20)).await;}};tokio::select!{r=proof(&pg)=>r,r=watch=>r}};
-		let stopped=pg.stop().await;drop(pg);let cleanup=!root.exists();println!("{}",serde_json::json!({"proof":"guarded_typed_projection","allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268435456,"cleanup_confirmed":cleanup,"limits":"SQL-type-only; cooperative samples not quota/absolute peak; startup/synchronous pauses unsampled; no capture or physical authority"}));stopped?;anyhow::ensure!(cleanup&&samples>0,"owned projection cleanup/sampling");result
+		let result={let watch=async {loop {let a=pg.allocated_footprint_bytes()?;let l=pg.footprint_bytes()?;allocated=allocated.max(a);logical=logical.max(l);samples+=1;anyhow::ensure!(a<=268_435_456&&l<=268_435_456,"owned projection allocation bound");tokio::time::sleep(Duration::from_millis(20)).await;}};tokio::select!{r=proof(&pg)=>r,r=watch=>r}};
+		let stopped=pg.stop().await;drop(pg);let cleanup=!root.exists();println!("{}",serde_json::json!({"proof":"guarded_typed_projection","allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268_435_456,"cleanup_confirmed":cleanup,"limits":"SQL-type-only; cooperative samples not quota/absolute peak; startup/synchronous pauses unsampled; no capture or physical authority"}));stopped?;anyhow::ensure!(cleanup&&samples>0,"owned projection cleanup/sampling");result
 	}).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 	let database = fixture(pg).await?;
 	let mut db = database.connect().await?;
@@ -268,7 +272,10 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 		expected.push(&sample(table)).unwrap();
 		let actual = actual.finish().unwrap();
 		let expected = expected.finish().unwrap();
-		assert_eq!(row.try_get::<i64, _>(1)? as u64, expected.framed_bytes);
+		assert_eq!(
+			u64::try_from(row.try_get::<i64, _>(1)?).unwrap(),
+			expected.framed_bytes
+		);
 		assert_eq!(actual, expected);
 		let cursor = table
 			.key
@@ -375,7 +382,9 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 			.unwrap();
 		let cells = p.decode(&row, limits()).map_err(anyhow::Error::msg)?;
 		assert!(matches!(cells[3],Cell::F64(v) if v.to_bits()==(-0f64).to_bits()));
-		assert!(matches!(cells[4],Cell::F64(v) if v.to_bits()==1.0000000000000002f64.to_bits()));
+		assert!(
+			matches!(cells[4],Cell::F64(v) if v.to_bits()==1.000_000_000_000_000_2_f64.to_bits())
+		);
 		tx.rollback().await?;
 	}
 	// Every SQL guard refuses with metadata only; all raw projections are NULL.
@@ -503,7 +512,7 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 		let cells = p.decode(&row, limits()).map_err(anyhow::Error::msg)?;
 		assert!(matches!(
 			cells[1],
-			Cell::TimestampMicros(-63082281600000000)
+			Cell::TimestampMicros(-63_082_281_600_000_000)
 		));
 		tx.rollback().await?;
 	}

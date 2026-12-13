@@ -48,7 +48,7 @@ fn raw_hashes(root: &Path) -> Result<BTreeMap<String, String>> {
 	}
 	.hashes()
 }
-fn record(sequence: u64, event: Value) -> StoredRecord {
+fn record(sequence: u64, event: &Value) -> StoredRecord {
 	let raw_line = format!("{}\r\n", serde_json::to_string(&event).unwrap());
 	let file_id = "private\0lifecycle-backup".to_owned();
 	let byte_offset = sequence * 4096;
@@ -60,7 +60,7 @@ fn record(sequence: u64, event: Value) -> StoredRecord {
 			byte_offset,
 			raw_line,
 		},
-		received_at_unix: 946684800 + sequence,
+		received_at_unix: 946_684_800 + sequence,
 	}
 }
 async fn raw_state(db: &mut PgConnection) -> Result<Value> {
@@ -78,6 +78,10 @@ async fn source_generation(db: &mut PgConnection) -> Result<String> {
 }
 #[tokio::test]
 #[ignore = "explicit isolated five pg_dump/restore cycles retain pruned lifecycle30 lineage and exact later reduction"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyond_four_rows()
 -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
@@ -94,11 +98,11 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 		collector_id: CollectorId::new("lifecycle-backup")?,
 		stream_id: "lifecycle-backup-stream".into(),
 		max_history_records: 100,
-		max_raw_bytes: 1048576,
-		max_archive_bytes: 2097152,
+		max_raw_bytes: 1_048_576,
+		max_archive_bytes: 2_097_152,
 		max_artifacts: 100,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 32,
 			max_material_name_bytes: 128,
 			max_exploration_systems: 32,
@@ -124,11 +128,11 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 	for stored in [
 		record(
 			1,
-			json!({"timestamp":"2000-01-01T00:00:00Z","event":"Location","SystemAddress":u64::MAX,"StarSystem":"PRIVATE lifecycle origin","StarPos":[1,2,3]}),
+			&json!({"timestamp":"2000-01-01T00:00:00Z","event":"Location","SystemAddress":u64::MAX,"StarSystem":"PRIVATE lifecycle origin","StarPos":[1,2,3]}),
 		),
 		record(
 			2,
-			json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]}),
+			&json!({"event":"Materials","Raw":[{"Name":"polonium","Count":13}],"Manufactured":[],"Encoded":[]}),
 		),
 	] {
 		private::private_write(
@@ -152,14 +156,14 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 			z: 3.0,
 		}),
 		observed_at: Some("2000-01-01T00:00:00Z".into()),
-		received_at_unix: Some(946684801),
+		received_at_unix: Some(946_684_801),
 		transport_gap: false,
 	};
 	edda_cache::update_interest(&mut db, &old_interest).await?;
 	let limits = RebindLimits {
 		max_files: 100,
 		max_records: 100,
-		max_archive_bytes: 2097152,
+		max_archive_bytes: 2_097_152,
 		max_seconds: 60,
 	};
 	let policy = commander_setup_generation_lifecycle(&mut db, &archive.path, &limits).await?;
@@ -216,7 +220,7 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 		let status =
 			commander_generation_lifecycle_status(&mut current.db, &current.root, &limits).await?;
 		ensure!(
-			status.usage.total_metadata == ids.len() as u32
+			status.usage.total_metadata == u32::try_from(ids.len())?
 				&& status.usage.resident_generations <= 4
 		);
 		let raw = raw_state(&mut current.db).await?;
@@ -238,7 +242,7 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 		ensure!(
 			manifest["format_version"] == 3
 				&& snapshot.version == 2
-				&& snapshot.generation_count == ids.len() as u32
+				&& snapshot.generation_count == u32::try_from(ids.len())?
 				&& snapshot.resident_generation_count == Some(status.usage.resident_generations)
 				&& snapshot.pruned_checkpoint_count == Some(if round >= 3 { 2 } else { 0 })
 		);
@@ -331,7 +335,7 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 		if round >= 3 {
 			let delta = record(
 				if round == 3 { 3 } else { 4 },
-				json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":if round==3 {2}else{3}}),
+				&json!({"event":"MaterialCollected","Category":"Raw","Name":"polonium","Count":if round==3 {2}else{3}}),
 			);
 			online
 				.append(&mut restored, std::slice::from_ref(&delta))
@@ -351,17 +355,15 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 			.context("active context missing")?;
 		ensure!(
 			context.projection.material_inventory["Raw"]["polonium"]
-				== if round < 3 {
-					13
-				} else if round == 3 {
-					15
-				} else {
-					18
+				== match round.cmp(&3) {
+					std::cmp::Ordering::Less => 13,
+					std::cmp::Ordering::Equal => 15,
+					std::cmp::Ordering::Greater => 18,
 				}
 		);
 		let usage = edda_commander::generation_usage(&mut restored).await?;
 		ensure!(
-			usage.total_metadata == ids.len() as u32
+			usage.total_metadata == u32::try_from(ids.len())?
 				&& usage.resident_generations <= 4
 				&& usage.pruned_checkpoints == if round >= 3 { 2 } else { 0 }
 		);

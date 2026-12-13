@@ -1,6 +1,13 @@
 //! Headless source engine. No schema installation, transport capture or activation.
 use anyhow::{Context, Result, ensure};
 use edda_galaxy::tiered::{self, import_protocol as ip, markets};
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use edda_galaxy_contract::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -54,6 +61,10 @@ impl Config {
 	}
 }
 #[derive(Default)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "the flags independently target distinct synthetic interruption boundaries"
+)]
 pub struct Hooks {
 	/// Synthetic proof injection only; not exposed by the command.
 	pub stop_after: Option<u64>,
@@ -114,7 +125,7 @@ impl WriteInput {
 		}
 	}
 }
-fn prepare(record: SourceRecord, config: &Config, report: &Preflight) -> Result<Prepared> {
+fn prepare(record: &SourceRecord, config: &Config, report: &Preflight) -> Result<Prepared> {
 	let classification = source::classify(&record.raw);
 	let selected = classification == ip::Classification::Selected;
 	let address = tiered::spansh_system_key(&record.raw, config.world)
@@ -139,17 +150,16 @@ fn prepare(record: SourceRecord, config: &Config, report: &Preflight) -> Result<
 		WriteInput::None
 	} else if let Ok((directory, evidence)) = directory {
 		if selected {
-			match tiered::spansh_record_with_raw_digest(
+			if let Ok(input) = tiered::spansh_record_with_raw_digest(
 				&record.raw,
 				config.world,
 				Some(&report.sha),
 				&record.meta.original_object_sha256,
 			) {
-				Ok(input) => WriteInput::Details(Box::new(input)),
-				Err(_) => {
-					outcome.detail_reason = Some(ip::DeferralReason::DetailRejected);
-					WriteInput::Index(Box::new((directory, evidence)))
-				}
+				WriteInput::Details(Box::new(input))
+			} else {
+				outcome.detail_reason = Some(ip::DeferralReason::DetailRejected);
+				WriteInput::Index(Box::new((directory, evidence)))
 			}
 		} else {
 			WriteInput::Index(Box::new((directory, evidence)))
@@ -179,7 +189,7 @@ fn prepare(record: SourceRecord, config: &Config, report: &Preflight) -> Result<
 		size,
 	})
 }
-async fn charges(path: &Path) -> Result<markets::VerifiedCharges> {
+fn charges(path: &Path) -> Result<markets::VerifiedCharges> {
 	tiered::load_market_ledger(path)
 }
 async fn now(db: &mut PgConnection) -> Result<String> {
@@ -190,7 +200,7 @@ async fn now(db: &mut PgConnection) -> Result<String> {
 	.await?)
 }
 async fn admission_probe(db: &mut PgConnection, path: &Path) -> Result<()> {
-	markets::audit_allocation(db, &charges(path).await?).await?;
+	markets::audit_allocation(db, &charges(path)?).await?;
 	Ok(())
 }
 #[derive(Clone, Copy)]
@@ -220,7 +230,7 @@ async fn apply_batch(
 		..
 	} = *run;
 	let mut next = progress.clone();
-	let ledger = charges(&config.ledger).await?;
+	let ledger = charges(&config.ledger)?;
 	let clock = now(db).await?;
 	let mut tx = db.begin().await?;
 	recovery::tripwire(&mut tx).await?;
@@ -262,7 +272,7 @@ async fn apply_batch(
 	}
 	recovery::save(&mut tx, hash, &next).await?;
 	recovery::tripwire(&mut tx).await?;
-	let ledger = charges(&config.ledger).await?;
+	let ledger = charges(&config.ledger)?;
 	let clock = now(&mut tx).await?;
 	markets::ingest_tx(&mut tx, &[], &clock, &ledger, None).await?;
 	report.check(source_file, &config.source)?;
@@ -348,7 +358,7 @@ async fn body(db: &mut PgConnection, run: &Run<'_>, cancel: Cancel) -> Result<Re
 				"reader/progress ordinal mismatch"
 			);
 			report.check(file, &config.source)?;
-			let ledger = charges(&config.ledger).await?;
+			let ledger = charges(&config.ledger)?;
 			let clock = now(db).await?;
 			let mut tx = db.begin().await?;
 			recovery::tripwire(&mut tx).await?;
@@ -386,6 +396,10 @@ async fn body(db: &mut PgConnection, run: &Run<'_>, cancel: Cancel) -> Result<Re
 		}
 	}
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "recovery accounting must precede new batches and EOF verification must precede the terminal write"
+)]
 async fn consume(
 	db: &mut PgConnection,
 	run: &Run<'_>,
@@ -420,7 +434,7 @@ async fn consume(
 		return Ok(false);
 	}
 	loop {
-		let record = tokio::select! {r=reader.receiver.recv()=>r,_=wait_cancel(&cancel)=>anyhow::bail!("source engine cancelled")};
+		let record = tokio::select! {r=reader.receiver.recv()=>r,()=wait_cancel(&cancel)=>anyhow::bail!("source engine cancelled")};
 		let Some(record) = record else { break };
 		cancel.check()?;
 		if record.meta.ordinal <= prefix {
@@ -463,7 +477,7 @@ async fn consume(
 			continue;
 		}
 		ensure!(gated, "source prefix ended before mandatory recovery gate");
-		let row = prepare(record, config, report)?;
+		let row = prepare(&record, config, report)?;
 		if !batch.is_empty()
 			&& (batch.len() == config.batch_records
 				|| bytes.checked_add(row.size + 1).context("batch overflow")? > config.batch_bytes)
@@ -598,7 +612,7 @@ async fn execute_owned(
 ) -> Result<Receipt> {
 	let result = tokio::select! {
 		biased;
-		_ = wait_cancel(&cancel) => Err(anyhow::anyhow!("source engine cancelled")),
+		() = wait_cancel(&cancel) => Err(anyhow::anyhow!("source engine cancelled")),
 		r = async {
 			cancel.check()?;
 			sqlx::raw_sql("SET log_min_messages='panic'; SET log_min_error_statement='panic'; SET log_error_verbosity='terse'")
@@ -622,7 +636,7 @@ async fn execute_owned(
 pub async fn run(config: Config, cancel: Cancel) -> Result<Receipt> {
 	let db = tokio::select! {
 		biased;
-		_ = wait_cancel(&cancel) => anyhow::bail!("source engine cancelled"),
+		() = wait_cancel(&cancel) => anyhow::bail!("source engine cancelled"),
 		r = PgConnection::connect(&config.database_url) => r?,
 	};
 	execute_owned(db, &config, cancel, &Hooks::default()).await

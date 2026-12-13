@@ -14,6 +14,7 @@ pub const DEFAULT_MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
 pub const NORMALIZER_REVISION: u32 = 2;
 pub const SPANSH_NORMALIZER_REVISION: u32 = 4;
 pub const EDSM_NORMALIZER_REVISION: u32 = 5;
+#[must_use]
 pub fn normalizer_revision(adapter: AdapterKind) -> Option<u32> {
 	match adapter {
 		AdapterKind::SpanshSystemArray => Some(SPANSH_NORMALIZER_REVISION),
@@ -36,6 +37,11 @@ pub use framing::{
 /// Decode a bounded raw public record without discarding duplicate object keys.
 /// Chunk retention needs the complete provider object, including unknown fields,
 /// while sharing the strict ambiguity checks used by normalized adapters.
+///
+/// # Errors
+///
+/// Returns an error if the record violates JSON, duplicate-key, or configured resource
+/// limits.
 pub fn parse_public_json_record(raw: &[u8], max_bytes: usize) -> Result<Value> {
 	ensure!(
 		max_bytes > 0 && max_bytes <= MAX_RECORD_BYTES && raw.len() <= max_bytes,
@@ -53,7 +59,12 @@ mod edsm;
 pub use edsm::{EdsmPair, EdsmPairContext, edsm_system_checked, read_edsm_pair};
 
 /// Compatibility wrapper; typed callers can distinguish source and consumer
-/// failures with stream_spansh_checked without losing the original callback value.
+/// failures with `stream_spansh_checked` without losing the original callback value.
+///
+/// # Errors
+///
+/// Returns an error if the stream cannot be read within its bounds, a record is rejected by
+/// the selected policy, or a callback fails.
 pub fn stream_spansh(
 	input: &mut impl Read,
 	max_record_bytes: usize,
@@ -69,6 +80,10 @@ pub fn stream_spansh(
 /// EDSM body response is a single bounded system wrapper. Coordinates come
 /// from the separate public EDSM system response, never a private journal row.
 /// This Value compatibility API cannot attest raw duplicate-key validation.
+///
+/// # Errors
+///
+/// Returns an error if the source system or body record is invalid or cannot be normalized.
 pub fn edsm_system(system_json: &Value, bodies_json: &Value) -> Result<SystemObservation> {
 	Ok(edsm_system_checked(
 		system_json,

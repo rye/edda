@@ -53,10 +53,14 @@ async fn catalog_agreement_and_complete_privileges_refuse_drift() -> anyhow::Res
 			if a>268_435_456||l>268_435_456 {return Err::<(),anyhow::Error>(anyhow::anyhow!("owned catalog allocation bound"));}
 			tokio::time::sleep(Duration::from_millis(20)).await;
 		}};tokio::select!{r=proof(&pg)=>r,r=watch=>r}};
-		let stopped=pg.stop().await;drop(pg);let cleanup=!root.exists();println!("{}",serde_json::json!({"proof":"closed_catalog_preflight","allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268435456,"cleanup_confirmed":cleanup,"limits":"cooperative periodic scans via existing owned-fixture counters; startup and synchronous pauses unsampled; no quota/absolute peak, extraction or capture"}));stopped?;anyhow::ensure!(cleanup&&samples>0,"owned cleanup/sampling incomplete");result
+		let stopped=pg.stop().await;drop(pg);let cleanup=!root.exists();println!("{}",serde_json::json!({"proof":"closed_catalog_preflight","allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268_435_456,"cleanup_confirmed":cleanup,"limits":"cooperative periodic scans via existing owned-fixture counters; startup and synchronous pauses unsampled; no quota/absolute peak, extraction or capture"}));stopped?;anyhow::ensure!(cleanup&&samples>0,"owned cleanup/sampling incomplete");result
 	}).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;

@@ -32,6 +32,8 @@ pub struct BindOptions {
 	/// their default: Windows REUSEADDR has different exclusivity semantics.
 	pub reuse_address_on_unix: bool,
 }
+/// # Errors
+/// Returns an error for an invalid backlog or if socket setup, binding, or listening fails.
 pub fn bind(address: SocketAddr, options: BindOptions) -> Result<TcpListener> {
 	ensure!(
 		(1..=65535).contains(&options.backlog),
@@ -69,16 +71,18 @@ pub struct Limits {
 	pub shutdown: Shutdown,
 }
 impl Limits {
+	/// # Errors
+	/// Returns an error if connection, header, lifetime, or shutdown limits are invalid.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			(1..=1024).contains(&self.connections)
-				&& (8192..=1048576).contains(&self.header_buffer_bytes)
+				&& (8192..=1_048_576).contains(&self.header_buffer_bytes)
 				&& self.max_headers.is_none_or(|n| (1..=1024).contains(&n))
 				&& !self.header_timeout.is_zero()
 				&& self.header_timeout <= Duration::from_secs(60)
 				&& self
 					.connection_lifetime
-					.is_none_or(|t| !t.is_zero() && t <= Duration::from_secs(86400))
+					.is_none_or(|t| !t.is_zero() && t <= Duration::from_hours(24))
 				&& self.overload_backoff <= Duration::from_secs(1)
 				&& match self.shutdown {
 					Shutdown::Abort => true,
@@ -99,6 +103,9 @@ async fn stopping(shutdown: &mut watch::Receiver<bool>) {
 /// One owner accepts sockets and reaps completed tasks before each next accept.
 /// Saturation closes the newly accepted socket. The supplied router retains
 /// responsibility for request limits and workers surviving HTTP cancellation.
+///
+/// # Errors
+/// Returns an error for invalid limits or if the listener cannot accept a connection.
 pub async fn serve(
 	listener: TcpListener,
 	app: Router,
@@ -109,6 +116,9 @@ pub async fn serve(
 }
 /// Optional TLS shares physical slots with HTTP, including incomplete handshakes.
 /// Application authentication and durable worker ownership stay in the router.
+///
+/// # Errors
+/// Returns an error for invalid limits or if the listener cannot accept a connection.
 pub async fn serve_transport(
 	listener: TcpListener,
 	app: Router,
@@ -154,7 +164,7 @@ pub async fn serve_transport(
 						let until=deadline.map_or(until,|deadline|deadline.min(until));
 						let handshake=tokio::select! {
 							result=tokio::time::timeout_at(until,tls.acceptor.accept(stream))=>result,
-							_=stopping(&mut shutdown)=>return,
+							()=stopping(&mut shutdown)=>return,
 						};
 						if let Ok(Ok(stream))=handshake {connection(stream,permit,app,limits,shutdown,deadline).await;}
 					} else {
@@ -191,7 +201,7 @@ async fn connection<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 	if let Shutdown::Graceful(drain) = limits.shutdown {
 		tokio::select! {
 			_ = &mut transport_closed => {}
-			_ = stopping(&mut shutdown) => {
+			() = stopping(&mut shutdown) => {
 				let until = tokio::time::Instant::now() + drain;
 				let _ = tokio::time::timeout_at(deadline.map_or(until, |d| d.min(until)), transport_closed).await;
 			}
@@ -227,8 +237,8 @@ async fn drive_http<I: Read + Write + Unpin + Send + 'static>(
 		}
 		Shutdown::Graceful(drain) => {
 			tokio::select! {
-				_=async {if let Some(deadline)=deadline{let _=tokio::time::timeout_at(deadline,&mut connection).await;}else{let _=(&mut connection).await;}}=>{}
-				_=stopping(&mut shutdown)=>{
+				()=async {if let Some(deadline)=deadline{let _=tokio::time::timeout_at(deadline,&mut connection).await;}else{let _=(&mut connection).await;}}=>{}
+				()=stopping(&mut shutdown)=>{
 					connection.as_mut().graceful_shutdown();
 					let until=tokio::time::Instant::now()+drain;
 					let _=tokio::time::timeout_at(deadline.map_or(until,|deadline|deadline.min(until)),&mut connection).await;

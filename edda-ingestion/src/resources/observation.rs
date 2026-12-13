@@ -1,5 +1,8 @@
 //! Resource policy, host measurements and reservation admission.
-use super::*;
+use super::{
+	Connection, Context, Deserialize, Path, PathBuf, PgConnection, Result, Row, Serialize, Value,
+	ensure, json,
+};
 /// Explicit operator policy. No production defaults or inferred host locality.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,20 +28,22 @@ pub struct ResourcePolicy {
 	pub same_host_untunneled_unix_socket: bool,
 }
 impl ResourcePolicy {
+	/// # Errors
+	/// Returns an error if resource thresholds or measurement limits are invalid.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
-			(1048576..=1099511627776).contains(&self.max_database_bytes)
+			(1_048_576..=1_099_511_627_776).contains(&self.max_database_bytes)
 				&& (2..=99).contains(&self.high_percent)
 				&& (1..self.high_percent).contains(&self.low_percent)
-				&& (1..=1099511627776).contains(&self.max_source_bytes)
-				&& (1..=68719476736).contains(&self.max_staging_bytes)
-				&& (1..=1099511627776).contains(&self.min_free_bytes)
-				&& self.wal_temp_backup_reserve_bytes <= 1099511627776
+				&& (1..=1_099_511_627_776).contains(&self.max_source_bytes)
+				&& (1..=68_719_476_736).contains(&self.max_staging_bytes)
+				&& (1..=1_099_511_627_776).contains(&self.min_free_bytes)
+				&& self.wal_temp_backup_reserve_bytes <= 1_099_511_627_776
 				&& (1..=128).contains(&self.database_growth_factor)
-				&& (1..=67108864).contains(&self.max_acquisition_bytes)
+				&& (1..=67_108_864).contains(&self.max_acquisition_bytes)
 				&& (1..=2).contains(&self.max_reservations)
 				&& (1..=300).contains(&self.observation_max_age_seconds)
-				&& (1..=100000).contains(&self.max_tree_entries),
+				&& (1..=100_000).contains(&self.max_tree_entries),
 			"resource policy requires explicit finite budgets and ordered watermarks"
 		);
 		ensure!(
@@ -67,6 +72,10 @@ impl ResourcePolicy {
 }
 
 /// Operator-only host metadata. A local path alone never proves server locality.
+///
+/// # Errors
+/// Returns an error if the connection cannot establish the required local database
+/// identity.
 pub async fn local_resource_identity(db: &mut PgConnection) -> Result<Value> {
 	let row=sqlx::query("SELECT inet_server_addr() IS NULL AS unix_socket,current_setting('data_directory') AS data_directory,(SELECT system_identifier::text FROM pg_catalog.pg_control_system()) AS system_identifier").fetch_one(&mut *db).await?;
 	ensure!(
@@ -87,6 +96,8 @@ pub async fn local_resource_identity(db: &mut PgConnection) -> Result<Value> {
 	)
 }
 
+/// # Errors
+/// Returns an error if policy validation, local identity, or the database update fails.
 pub async fn configure_resource_policy(
 	db: &mut PgConnection,
 	policy: &ResourcePolicy,
@@ -124,6 +135,10 @@ pub async fn configure_resource_policy(
 
 /// Measure actual local filesystem availability and bounded source/staging trees.
 /// Invalidate before attempting IO: a failed scan cannot leave a usable old sample.
+///
+/// # Errors
+/// Returns an error if the measurement workflow fails; resource refusal can be returned in
+/// the receipt.
 pub async fn observe_resources(db: &mut PgConnection) -> Result<Value> {
 	let mut tx = db.begin().await?;
 	crate::lock(&mut tx).await?;
@@ -255,6 +270,8 @@ pub(super) fn tree_bytes(root: &Path, max_entries: u32) -> Result<u64> {
 	}
 	Ok(bytes)
 }
+/// # Errors
+/// Returns an error if input resource values or the database admission query fail.
 pub async fn resource_admission(
 	db: &mut PgConnection,
 	database_growth: u64,
@@ -272,6 +289,9 @@ pub async fn resource_admission(
 	tx.commit().await?;
 	Ok(value)
 }
+/// # Errors
+/// Returns an error if the requested reservation exceeds bounds or the database cannot
+/// evaluate it.
 pub async fn reserve_resources(
 	db: &mut PgConnection,
 	max_bytes: u64,
@@ -287,6 +307,8 @@ pub async fn reserve_resources(
 	tx.commit().await?;
 	Ok(value)
 }
+/// # Errors
+/// Returns an error if the database cannot release the reservation.
 pub async fn release_resources(db: &mut PgConnection, id: uuid::Uuid) -> Result<Value> {
 	let mut tx = db.begin().await?;
 	crate::lock(&mut tx).await?;
@@ -299,6 +321,9 @@ pub async fn release_resources(db: &mut PgConnection, id: uuid::Uuid) -> Result<
 }
 
 /// Bounded operator recovery inventory; no source paths or manifests.
+///
+/// # Errors
+/// Returns an error if the reservations query fails.
 pub async fn resource_reservations(db: &mut PgConnection) -> Result<Value> {
 	let rows=sqlx::query("SELECT id::text,source_bytes,created_at::text,expires_at::text,expires_at<=clock_timestamp() AS expired,pg_catalog.to_jsonb(r)->>'overall_deadline' AS overall_deadline,coalesce((pg_catalog.to_jsonb(r)->>'renewal_fence')::pg_catalog.int8,0) AS renewal_fence,coalesce(pg_catalog.to_jsonb(r)->>'renewal_policy_revision','')<>'' AS renewable FROM edda_ingestion.resource_reservation r ORDER BY created_at LIMIT 3").fetch_all(db).await?;
 	ensure!(

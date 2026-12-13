@@ -13,6 +13,10 @@ fn args() -> Value {
 }
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL and actual MCP filter/schema/pagination proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One protocol proof checks filters and continuation over a shared catalog fixture"
+)]
 async fn material_query_schema_defaults_filters_and_stale_cursor_are_honest() -> Result<()> {
 	let mut database = TestDatabase::create().await?;
 	let roles = edda_runtime::RoleSet::with_prefix(database.name());

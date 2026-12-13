@@ -93,7 +93,7 @@ pub fn expected(
 			.as_array()
 			.context("public sample body list missing")?;
 		body_count += rows.len();
-		ensure!(body_count <= 100000, "public sample exceeds body bound");
+		ensure!(body_count <= 100_000, "public sample exceeds body bound");
 		for body in rows {
 			if distance > radius || body["landable"] != true {
 				continue;
@@ -181,7 +181,9 @@ pub fn compare(expected: &Expected, result: &Value) -> Result<()> {
 			.get(key)
 			.context("retained public body missing from frozen source comparison")?;
 		ensure!(
-			&actual.0 == name && actual.1 == *percent && (actual.2 - distance).abs() <= 1e-9,
+			&actual.0 == name
+				&& actual.1.partial_cmp(percent) == Some(std::cmp::Ordering::Equal)
+				&& (actual.2 - distance).abs() <= 1e-9,
 			"retained body/percentage/distance differs from frozen public source"
 		);
 	}

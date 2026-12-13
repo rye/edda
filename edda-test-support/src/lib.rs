@@ -12,6 +12,9 @@ pub struct TestDatabase {
 	roles: Vec<String>,
 }
 impl TestDatabase {
+	/// # Errors
+	///
+	/// Returns an error if the disposable database cannot be created.
 	pub async fn create() -> Result<Self> {
 		let name = format!("edda_test_{}", uuid::Uuid::new_v4().simple());
 		let mut admin = PgConnection::connect_with(&PgConnectOptions::new().database("postgres"))
@@ -25,17 +28,26 @@ impl TestDatabase {
 			roles: vec![],
 		})
 	}
+	#[must_use]
 	pub fn name(&self) -> &str {
 		&self.name
 	}
+	#[must_use]
 	pub fn options(&self) -> PgConnectOptions {
 		PgConnectOptions::new().database(&self.name)
 	}
+	/// # Errors
+	///
+	/// Returns an error if the database connection fails or times out.
 	pub async fn connect(&self) -> Result<PgConnection> {
 		Ok(PgConnection::connect_with(&self.options()).await?)
 	}
 	/// Only roles derived from this program-generated disposable DB may be
 	/// registered. Cleanup never targets caller-selected live role names.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the role does not satisfy the disposable cleanup naming policy.
 	pub fn register_role_cleanup(&mut self, names: Vec<String>) -> Result<()> {
 		ensure!(
 			names.len() <= 16

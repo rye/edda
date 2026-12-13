@@ -1,5 +1,10 @@
 //! Private coarse-interest reconciliation.
-use super::*;
+use super::{
+	CoarseInterest, Connection, Deserialize, PgConnection, Policy, Result, Row, Serialize, Value,
+	ensure, json, lock,
+};
+/// # Errors
+/// Returns an error if interest validation or the database update fails.
 pub async fn update_interest(db: &mut PgConnection, interest: &CoarseInterest) -> Result<Value> {
 	interest.validate()?;
 	Ok(sqlx::query_scalar("SELECT edda_cache.accept_interest($1)")
@@ -21,6 +26,8 @@ pub struct InterestReconciliation {
 	pub reason: String,
 }
 impl InterestReconciliation {
+	/// # Errors
+	/// Returns an error if the projection, revisions, generation witnesses, actor, or reason are invalid.
 	pub fn validate(&self) -> Result<()> {
 		self.projection.validate()?;
 		let digest = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
@@ -48,6 +55,9 @@ impl InterestReconciliation {
 		Ok(())
 	}
 }
+/// # Errors
+/// Returns an error for an invalid reconciliation request or if the database refuses the
+/// update.
 pub async fn reconcile_interest(
 	db: &mut PgConnection,
 	request: &InterestReconciliation,
@@ -70,6 +80,9 @@ pub async fn reconcile_interest(
 	Ok(result)
 }
 /// Operator-only audit metadata, excluding the privately retained projections.
+///
+/// # Errors
+/// Returns an error if the history limit is invalid or the history query fails.
 pub async fn interest_reconciliations(db: &mut PgConnection, limit: u32) -> Result<Value> {
 	ensure!((1..=100).contains(&limit), "audit limit must be 1..100");
 	edda_pg_session::ensure_typed_or_idle_connection(db).await?;

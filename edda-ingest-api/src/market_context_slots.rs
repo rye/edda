@@ -1,5 +1,5 @@
 //! Test-only slot-storage component, not context allocation admission.
-//! The existing ContextIndex still uses its reviewed Vec backing store.
+//! The existing `ContextIndex` still uses its reviewed Vec backing store.
 use super::storage_contract::{AppendFailure, Extent, SlotStore, sealed};
 use super::{MAX_ENTRIES, Slot};
 use std::{
@@ -115,7 +115,7 @@ impl MappedSlots {
 				self.base
 					.as_ptr()
 					.add(self.initialized + offset)
-					.write(*slot)
+					.write(*slot);
 			};
 		}
 		// No await or fallible operation occurs between first write and publish.

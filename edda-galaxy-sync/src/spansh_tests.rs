@@ -49,7 +49,7 @@ impl Fixture {
 		let config = reporting::Config::default();
 		let mut reporting = reporting::Import::open(
 			&self.root,
-			&None,
+			None,
 			config.clone(),
 			"fixture".into(),
 			0,
@@ -215,7 +215,8 @@ fn galaxy_wide_parser_admits_distant_systems_and_defers_unlocated_ones() -> Resu
 		guard: &guard,
 		limit: &StorageLimit::default(),
 	}
-	.parse(Progress::default(), send)?;
+	.parse(Progress::default(), &send)?;
+	drop(send);
 	let batch = recv.try_recv()?;
 	assert_eq!(batch.values.len(), 1);
 	assert_eq!(batch.values[0]["id64"], 2);
@@ -290,6 +291,10 @@ async fn group_recovery_on_disposable_local_database() -> Result<()> {
 	prove_group_recovery(database.connect().await?, database.options()).await
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "one disposable database proves rollback, retry, interruption, and replay in order"
+)]
 async fn prove_group_recovery(mut db: PgConnection, options: PgConnectOptions) -> Result<()> {
 	edda_galaxy::migrate(&mut db).await?;
 	let root = tempfile::tempdir()?;
@@ -402,7 +407,10 @@ async fn prove_group_recovery(mut db: PgConnection, options: PgConnectOptions) -
 		.run(move |phase, rows, error, _| {
 			if matches!(phase, Phase::ChunkWrite) && !error {
 				seen.fetch_add(1, Ordering::Relaxed);
-				rows_seen.fetch_add(rows as usize, Ordering::Relaxed);
+				rows_seen.fetch_add(
+					usize::try_from(rows).expect("bounded fixture row count"),
+					Ordering::Relaxed,
+				);
 			}
 		})
 		.await
@@ -630,7 +638,7 @@ async fn busy_preparation_pool_falls_back_to_inline() -> Result<()> {
 	assert!(batch.prepared.is_none());
 	assert_eq!(*counts.lock().unwrap(), (1, 1));
 	ChunkTimings::default()
-		.ingest(&mut db, &batch, "fixture", &mut Default::default())
+		.ingest(&mut db, &batch, "fixture", &mut RejectionCounts::default())
 		.await?;
 	assert!(edda_galaxy::read_system(&mut db, 1).await?.is_some());
 	Ok(())

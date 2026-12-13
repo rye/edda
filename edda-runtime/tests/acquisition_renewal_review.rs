@@ -393,7 +393,7 @@ async fn delayed_commit_ack_keeps_successful_sql_extension_but_local_expiry_is_t
         let before=f.row(id).await?;observe_resources(&mut f.db).await?;
         let stale:Value=sqlx::query_scalar("SELECT edda_ingestion.renew_resources($1::pg_catalog.text::pg_catalog.uuid,0,$2)").bind(id.to_string()).bind(guard.policy_revision()).fetch_one(&mut f.db).await?;
         ensure!(stale["reason"]=="resource_renewal_fence_changed"&&f.row(id).await?==before);
-        let state=f.state().await?;ensure!(renew_acquisition(&mut f.db,&guard).await.is_err()&&f.state().await?==state);
+        let before_retry=f.state().await?;ensure!(renew_acquisition(&mut f.db,&guard).await.is_err()&&f.state().await?==before_retry);
         f.cluster.assert_storage_bound()?;Ok::<_,anyhow::Error>(())
     }).await??;
 	Ok(())

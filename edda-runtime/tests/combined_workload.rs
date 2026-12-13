@@ -60,8 +60,8 @@ fn request(group: usize) -> Request {
 fn latency(values: &[f64]) -> Value {
 	let mut values = values.to_vec();
 	values.sort_by(f64::total_cmp);
-	let percentile = |fraction: f64| values[((values.len() - 1) as f64 * fraction).ceil() as usize];
-	json!({"samples":values.len(),"min_ms":values[0],"median_ms":percentile(0.5),"p95_ms":percentile(0.95),"max_ms":values[values.len()-1]})
+	let percentile = |percent: usize| values[((values.len() - 1) * percent).div_ceil(100)];
+	json!({"samples":values.len(),"min_ms":values[0],"median_ms":percentile(50),"p95_ms":percentile(95),"max_ms":values[values.len()-1]})
 }
 fn secret_file(path: &Path, bytes: &[u8]) -> Result<()> {
 	OpenOptions::new()
@@ -103,11 +103,11 @@ async fn prepare_sql(
 		collector_id: CollectorId::new("combined")?,
 		stream_id: stream.clone(),
 		max_history_records: 5000,
-		max_raw_bytes: 67108864,
-		max_archive_bytes: 100663296,
+		max_raw_bytes: 67_108_864,
+		max_archive_bytes: 100_663_296,
 		max_artifacts: 1000,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 512,
 			max_material_name_bytes: 128,
 			max_exploration_systems: 128,
@@ -155,6 +155,10 @@ async fn prepare_sql(
 	secret_file(&root.join("interest.token"), INTEREST.as_bytes())?;
 	Ok(config)
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn sample(sql_authority: bool) -> Result<()> {
 	let bins = binaries().await?;
 	let mut cluster = IsolatedPostgres::start().await?;
@@ -171,7 +175,7 @@ async fn sample(sql_authority: bool) -> Result<()> {
 	let initial_journal_bytes = fs::metadata(&journal)?.len();
 	secret_file(&root.join("collector.token"), COLLECTOR.as_bytes())?;
 	secret_file(&root.join("reader.token"), READER.as_bytes())?;
-	let systems:Vec<Value>=(0..SYSTEMS).map(|number|json!({"system_address":(100+number).to_string(),"name":format!("Synthetic Public {number}"),"provider":"edsm","position_ly":{"x":number as f64,"y":0,"z":0},"bodies":(0..BODIES).map(|body|common::body(body as u64,&format!("Synthetic Public {number} {body}"),json!([]),json!({"polonium":0.5}))).collect::<Vec<_>>()})).collect();
+	let systems:Vec<Value>=(0..SYSTEMS).map(|number|json!({"system_address":(100+number).to_string(),"name":format!("Synthetic Public {number}"),"provider":"edsm","position_ly":{"x":f64::from(u32::try_from(number).expect("bounded synthetic system count")),"y":0,"z":0},"bodies":(0..BODIES).map(|body|common::body(body as u64,&format!("Synthetic Public {number} {body}"),json!([]),json!({"polonium":0.5}))).collect::<Vec<_>>()})).collect();
 	let mut source = common::Extract::from_systems(&systems, "combined-workload-synthetic")?;
 	let prepared = root.join("sources/prepared");
 	fs::rename(&source.0, &prepared)?;
@@ -206,7 +210,7 @@ async fn sample(sql_authority: bool) -> Result<()> {
 			.is_err(),
 		"reader unexpectedly reached private work"
 	);
-	let mut children = Children::new(root.to_path_buf());
+	let mut children = Children::new(root.clone());
 	let base = children.start_api(&bins.api, sql_config.as_deref()).await?;
 	let http = reqwest::Client::builder()
 		.timeout(Duration::from_secs(2))
@@ -306,10 +310,13 @@ async fn sample(sql_authority: bool) -> Result<()> {
             .await?;
 			let complete: i64 = work.get("complete");
 			let leased: i64 = work.get("leased");
-			for completion in completed_at.iter_mut().take(complete as usize) {
+			for completion in completed_at
+				.iter_mut()
+				.take(usize::try_from(complete).unwrap())
+			{
 				completion.get_or_insert(started.elapsed().as_secs_f64() * 1000.0);
 			}
-			if complete < JOBS as i64 {
+			if complete < i64::try_from(JOBS).unwrap() {
 				search_during_import += 1;
 			}
 			if leased > 0 {
@@ -377,7 +384,7 @@ async fn sample(sql_authority: bool) -> Result<()> {
 					.await?;
 				next_sample = Instant::now() + Duration::from_millis(75);
 			}
-			if complete == JOBS as i64
+			if complete == i64::try_from(JOBS).unwrap()
 				&& through == (2 + BATCHES * EVENTS_PER_BATCH) as u64
 				&& context["transport_gap"] == false
 				&& query_ms.len() >= 120
@@ -406,7 +413,7 @@ async fn sample(sql_authority: bool) -> Result<()> {
 		))
 	};
 	let (
-		_,
+		(),
 		(
 			query_ms,
 			context_ms,
@@ -432,7 +439,7 @@ async fn sample(sql_authority: bool) -> Result<()> {
 			.fetch_one(&mut admin)
 			.await?;
 		ensure!(
-			indexed == (2 + BATCHES * EVENTS_PER_BATCH) as i64,
+			indexed == i64::try_from(2 + BATCHES * EVENTS_PER_BATCH).unwrap(),
 			"SQL receipt inventory differs from processed raw"
 		);
 	}
@@ -470,14 +477,14 @@ async fn sample(sql_authority: bool) -> Result<()> {
 	ensure!(tree_bytes(&root.join("staging"))? == 0);
 	let mut artifact = json!({
 		"schema_version":2,"scope":"owned_isolated_synthetic_warm_sample","commander_authority":if sql_authority{"optional_sql_receipt"}else{"legacy_filesystem"},"recorded_unix_seconds":SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
-		"fixture":{"systems":SYSTEMS,"bodies":SYSTEMS*BODIES,"prepared_jobs":JOBS,"journal_records":2+BATCHES*EVENTS_PER_BATCH,"appended_journal_events":BATCHES*EVENTS_PER_BATCH,"journal_batches":BATCHES,"injected_delays":false,"fsync":true,"synchronous_commit":true,"postgres_max_connections":12,"postgres_shared_buffers_bytes":8388608,"postgres_autovacuum":false},
+		"fixture":{"systems":SYSTEMS,"bodies":SYSTEMS*BODIES,"prepared_jobs":JOBS,"journal_records":2+BATCHES*EVENTS_PER_BATCH,"appended_journal_events":BATCHES*EVENTS_PER_BATCH,"journal_batches":BATCHES,"injected_delays":false,"fsync":true,"synchronous_commit":true,"postgres_max_connections":12,"postgres_shared_buffers_bytes":8_388_608,"postgres_autovacuum":false},
 		"elapsed_seconds":elapsed,
 		"latency":{"bounded_material_search":latency(&query_ms),"private_context_lookup":latency(&context_ms),"journal_append_to_observed_processed_prefix":latency(&receipt_ms),"job_completion_since_workload_start_ms":job_completion_ms},
-		"throughput":{"searches_per_second":query_ms.len() as f64/elapsed,"journal_events_per_second":(BATCHES*EVENTS_PER_BATCH) as f64/elapsed,"systems_per_second":SYSTEMS as f64/elapsed,"body_observations_per_second":(SYSTEMS*BODIES) as f64/elapsed},
+		"throughput":{"searches_per_second":f64::from(u32::try_from(query_ms.len())?)/elapsed,"journal_events_per_second":f64::from(u32::try_from(BATCHES*EVENTS_PER_BATCH)?)/elapsed,"systems_per_second":f64::from(u32::try_from(SYSTEMS)?)/elapsed,"body_observations_per_second":f64::from(u32::try_from(SYSTEMS*BODIES)?)/elapsed},
 		"overlap":{"receipt_progress_while_import_leased":true,"searches_while_import_incomplete":overlap_searches,"searches_while_import_leased":leased_searches,"max_observed_received_minus_processed":max_pipeline_lag},
 		"owned_process_samples":samples.report(elapsed),
 		"storage":{"before":before.report(),"after":after.report(),"delta":{"managed_table_bytes_including_toast_and_forks":after.heap_bytes-before.heap_bytes,"managed_index_bytes":after.index_bytes-before.index_bytes,"database_bytes":after.database_bytes-before.database_bytes,"wal_insert_lsn_bytes":wal_bytes,"journal_input_bytes":fs::metadata(&journal)?.len()-initial_journal_bytes}},
-		"limits":{"outer_deadline_seconds":75,"workload_deadline_seconds":25,"query_count_max":700,"owned_cluster_byte_cap":268435456,"ps_output_byte_cap":8192,"ps_deadline_seconds":1,"pid_count_max":64},
+		"limits":{"outer_deadline_seconds":75,"workload_deadline_seconds":25,"query_count_max":700,"owned_cluster_byte_cap":268_435_456,"ps_output_byte_cap":8192,"ps_deadline_seconds":1,"pid_count_max":64},
 		"caveats":["Warm modest synthetic sample, not a quota, SLA, galaxy-scale fit or platform acceptance.","RSS sums sampled resident sets; shared PostgreSQL pages are double counted and short peaks may be missed.","CPU is cumulative owned-process time sampled by ps; exited descendants and setup between samples can be missed; ps subprocess overhead is not included.","Includes the test runner, API, collector, importer, owned PostgreSQL postmaster and pg_stat_activity PIDs only; no global process inspection or command lines.","Raw content remains filesystem-authoritative in both modes; optional SQL receipt mode uses separate private writer/reader/interest sessions, not the nonauthoritative raw SQL mirror.","Receipt latency is append-to-polled-prefix latency including collector polling and measurement delay, not HTTP acknowledgement latency.","Import throughput uses the whole concurrent workload interval; job completion times are polling observations, not service-only timings.","WAL delta includes all writes in this isolated cluster during the interval. Filesystem available space is volume-wide and can change for unrelated activity.","No cold-cache, pressure, backup/temp spill, full-spool, power-loss or Windows acceptance; no comparison baseline or regression threshold."]
 	});
 	children.stop_all().await?;
@@ -486,7 +493,7 @@ async fn sample(sql_authority: bool) -> Result<()> {
 	drop(reader);
 	drop(admin);
 	cluster.stop().await?;
-	let root_path = root.to_path_buf();
+	let root_path = root.clone();
 	let cluster_path = cluster.root().to_path_buf();
 	drop(source);
 	drop(resource);

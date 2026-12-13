@@ -7,6 +7,7 @@ use edda_ingestion::{DetailTier, PreparedSource, Request};
 use edda_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
+use std::os::unix::fs::PermissionsExt;
 use std::{
 	fs,
 	path::Path,
@@ -79,12 +80,16 @@ fn request(tier: DetailTier, fresh: bool) -> Request {
 		required_observed_after: fresh.then(|| "2026-10-20T00:00:00Z".into()),
 		retry_seconds: 3600,
 		max_attempts: 3,
-		max_bytes: 1048576,
+		max_bytes: 1_048_576,
 		max_bodies: 100,
 	}
 }
 #[tokio::test]
 #[ignore = "owned measured extraction/quarantine integrity, restricted registration/merge, SQL freshness/coverage/privacy and clean-source recovery"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn partial_semantic_quarantine_survives_the_real_pipeline_without_certifying_skipped_input()
 -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
@@ -137,7 +142,6 @@ async fn partial_semantic_quarantine_survives_the_real_pipeline_without_certifyi
 			&& diagnostic["reason"] == "invalid_values"
 			&& !String::from_utf8_lossy(&diagnostics).contains("PRIVATE")
 	);
-	use std::os::unix::fs::PermissionsExt;
 	ensure!(
 		fs::metadata(output.join("quarantine.jsonl"))?
 			.permissions()
@@ -192,11 +196,12 @@ async fn partial_semantic_quarantine_survives_the_real_pipeline_without_certifyi
 			.await?
 			.is_none()
 	);
-	let state: String = sqlx::query_scalar("SELECT state FROM edda_ingestion.work WHERE id=$1")
-		.bind(fresh["job_id"].as_str().unwrap())
-		.fetch_one(&mut admin)
-		.await?;
-	ensure!(state == "waiting_for_source");
+	let work_status: String =
+		sqlx::query_scalar("SELECT state FROM edda_ingestion.work WHERE id=$1")
+			.bind(fresh["job_id"].as_str().unwrap())
+			.fetch_one(&mut admin)
+			.await?;
+	ensure!(work_status == "waiting_for_source");
 	edda_ingestion::enqueue(&mut importer, &request(DetailTier::BodyMaterials, false)).await?;
 	let lease = edda_ingestion::claim(&mut importer, "quarantine-partial", 30)
 		.await?

@@ -49,13 +49,12 @@ impl Sampler {
 			return;
 		}
 		let value = make();
-		let bytes = match encoded(&value, self.stats.encoded_slot_bytes) {
-			Ok(bytes) => bytes.len(),
-			Err(_) => {
-				self.stats.excluded_size_or_zero_allowance += 1;
-				self.stats.excluded_size_original_record_bytes += meta.original_object_bytes;
-				return;
-			}
+		let bytes = if let Ok(bytes) = encoded(&value, self.stats.encoded_slot_bytes) {
+			bytes.len()
+		} else {
+			self.stats.excluded_size_or_zero_allowance += 1;
+			self.stats.excluded_size_original_record_bytes += meta.original_object_bytes;
+			return;
 		};
 		let rank = match self.policy {
 			SamplePolicy::FirstSelected => (String::new(), meta.ordinal),

@@ -70,11 +70,9 @@ mod tests {
 			frames.extend(decoder.feed(&[*byte]).unwrap());
 		}
 		assert_eq!(frames, vec!["{\"name\":\"界\",\n\"ok\":true}".to_owned()]);
-		assert!(
-			decoder
-				.feed(b"event: edda\ndata: partial\n")
-				.unwrap()
-				.is_empty()
+		assert_eq!(
+			decoder.feed(b"event: edda\ndata: partial\n").unwrap(),
+			[] as [std::string::String; 0]
 		);
 		assert!(
 			Decoder::default()

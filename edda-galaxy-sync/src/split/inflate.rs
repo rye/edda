@@ -23,7 +23,7 @@ struct Stream(Box<z_stream>);
 impl Drop for Stream {
 	fn drop(&mut self) {
 		// The stream stays at its initialized address and owns the inflate state.
-		if let Some(state) = unsafe { inflate::InflateStream::from_stream_mut(&mut *self.0) } {
+		if let Some(state) = unsafe { inflate::InflateStream::from_stream_mut(&raw mut *self.0) } {
 			inflate::end(state);
 		}
 	}
@@ -53,7 +53,7 @@ fn invalid(message: &str) -> io::Error {
 impl<R: BufRead> Reader<R> {
 	pub fn new(mut input: R, point: Point) -> io::Result<Self> {
 		if point.bits > 7
-			|| point.dictionary.len() > 32768
+			|| point.dictionary.len() > 32_768
 			|| (point.compressed == 0 && point.bits != 0)
 		{
 			return Err(invalid("invalid inflate checkpoint"));
@@ -68,7 +68,8 @@ impl<R: BufRead> Reader<R> {
 		}
 		if resumed {
 			// The initialized stream is exclusively borrowed and its dictionary is copied.
-			let state = unsafe { inflate::InflateStream::from_stream_mut(&mut *stream.0) }.unwrap();
+			let state =
+				unsafe { inflate::InflateStream::from_stream_mut(&raw mut *stream.0) }.unwrap();
 			if point.bits != 0 {
 				let mut byte = [0];
 				input.read_exact(&mut byte)?;
@@ -118,12 +119,18 @@ impl<R: BufRead> Reader<R> {
 				.try_into()
 				.map_err(|_| invalid("inflate input too large"))?;
 			stream.next_out = self.buffer.as_mut_ptr();
-			stream.avail_out = self.buffer.len() as u32;
+			stream.avail_out = u32::try_from(self.buffer.len())
+				.map_err(|_| invalid("inflate output too large"))?;
 			// The buffers remain valid and disjoint throughout the call.
 			let state = unsafe { inflate::InflateStream::from_stream_mut(stream) }.unwrap();
 			let status = unsafe { inflate::inflate(state, InflateFlush::Block) };
-			let used = input.len() - stream.avail_in as usize;
-			let produced = self.buffer.len() - stream.avail_out as usize;
+			let used = input.len()
+				- usize::try_from(stream.avail_in)
+					.map_err(|_| invalid("invalid inflate input size"))?;
+			let produced = self.buffer.len()
+				- usize::try_from(stream.avail_out)
+					.map_err(|_| invalid("invalid inflate output size"))?;
+			let unused = u8::try_from(stream.data_type & 0x3f).expect("six-bit count fits in u8");
 			if self.resumed {
 				let tail = used.min(self.input_tail.len());
 				self.input_tail.rotate_left(tail);
@@ -139,7 +146,7 @@ impl<R: BufRead> Reader<R> {
 				ReturnCode::StreamEnd => {
 					if self.resumed {
 						let mut trailer = [0; 8];
-						let bits = (stream.data_type & 63) as usize;
+						let bits = usize::from(unused);
 						if !bits.is_multiple_of(8) {
 							return Err(invalid("gzip trailer is not byte aligned"));
 						}
@@ -148,7 +155,10 @@ impl<R: BufRead> Reader<R> {
 						self.input.read_exact(&mut trailer[buffered..])?;
 						let crc = u32::from_le_bytes(trailer[..4].try_into().unwrap());
 						let size = u32::from_le_bytes(trailer[4..].try_into().unwrap());
-						if crc != self.crc.clone().finalize() || size != self.raw as u32 {
+						// The gzip trailer stores the uncompressed size modulo 2^32.
+						if crc != self.crc.clone().finalize()
+							|| u64::from(size) != self.raw % (1_u64 << 32)
+						{
 							return Err(invalid("gzip trailer does not match resumed stream"));
 						}
 					}
@@ -158,14 +168,13 @@ impl<R: BufRead> Reader<R> {
 					self.done = true;
 				}
 				ReturnCode::Ok if used != 0 || produced != 0 => {}
-				ReturnCode::Ok | ReturnCode::BufError if stream.data_type & 128 != 0 => {}
+				ReturnCode::Ok | ReturnCode::BufError if stream.data_type & 0x80 != 0 => {}
 				_ => return Err(invalid("invalid or truncated gzip stream")),
 			}
 			// Keep a sparse access point. Its dictionary is materialized only when
 			// crossing a block boundary at least 1 MiB beyond the last point.
-			if stream.data_type & 192 == 128 && self.raw - self.point.raw >= 1024 * 1024 {
-				let unused = (stream.data_type & 63) as u8;
-				let mut dictionary = vec![0; 32768];
+			if stream.data_type & 0xc0 == 0x80 && self.raw - self.point.raw >= 1024 * 1024 {
+				let mut dictionary = vec![0; 32_768];
 				// zlib's maximum window is 32 KiB and the destination is writable.
 				let state = unsafe { inflate::InflateStream::from_stream_mut(stream) }.unwrap();
 				let len = unsafe { inflate::get_dictionary(state, dictionary.as_mut_ptr()) };

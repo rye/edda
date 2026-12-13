@@ -11,19 +11,19 @@ fn limits() -> ReadLimits {
 	ReadLimits {
 		bounds: Bounds {
 			rows: 64,
-			row_bytes: 131072,
-			total_bytes: 2097152,
+			row_bytes: 131_072,
+			total_bytes: 2_097_152,
 			key_bytes: 65536,
 		},
 		projection: super::super::state_projection::Limits {
 			field_bytes: 65536,
-			framed_bytes: 131072,
+			framed_bytes: 131_072,
 			key_bytes: 65536,
-			data_row_bytes: 262144,
+			data_row_bytes: 262_144,
 		},
 		total_rows: 64,
-		total_framed_bytes: 2097152,
-		total_data_row_bytes: 4194304,
+		total_framed_bytes: 2_097_152,
+		total_data_row_bytes: 4_194_304,
 		projection_queries: 128,
 		deadline_ms: 30000,
 		expected_pg_major: 18,
@@ -52,11 +52,11 @@ async fn assert_bounds(db: &mut PgConnection) -> TestResult<(u64, u64)> {
 	let (mut rows, mut bytes) = (0u64, 0u64);
 	for t in TABLES {
 		let (n,b):(i64,i64)=sqlx::query_as(&format!("SELECT count(*),coalesce(sum(pg_catalog.octet_length(pg_catalog.to_jsonb(t)::text)),0)::bigint FROM {} t",t.name)).fetch_one(&mut *db).await?;
-		rows += n as u64;
-		bytes += b as u64;
+		rows += u64::try_from(n).unwrap();
+		bytes += u64::try_from(b).unwrap();
 	}
 	anyhow::ensure!(
-		rows <= 64 && bytes <= 2097152,
+		rows <= 64 && bytes <= 2_097_152,
 		"generated fixture bounds refused"
 	);
 	Ok((rows, bytes))
@@ -83,6 +83,10 @@ fn binding() -> TestResult<ip::SourceRunBinding> {
 	value.validate()?;
 	Ok(value)
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn publish(db: &mut PgConnection, pg: &IsolatedPostgres, n: u64) -> TestResult {
 	let (now,until,time):(String,String,String)=sqlx::query_as("SELECT edda_market.effective_now(),to_char(statement_timestamp() AT TIME ZONE 'UTC'+interval '60 seconds','YYYY-MM-DD\"T\"HH24:MI:SS.US')||'000Z',to_char(statement_timestamp() AT TIME ZONE 'UTC'-interval '2 seconds','YYYY-MM-DD\"T\"HH24:MI:SS.US')||'000Z'").fetch_one(&mut *db).await?;
 	let charges = markets::VerifiedCharges {
@@ -97,9 +101,9 @@ async fn publish(db: &mut PgConnection, pg: &IsolatedPostgres, n: u64) -> TestRe
 	let raw: serde_json::Value = serde_json::from_str(&format!(
 		r#"{{"id64":1,"name":"Generated","date":"{time}","coords":{{"x":0,"y":0,"z":0}},"population":{n},"bodies":[{{"bodyId":0,"name":"GeneratedStar","type":"Star","customDecimal":0.000007,"customObject":{{"nil":null,"precise":0.000007}}}}],"stations":[{{"id":101,"name":"GeneratedPort","market":{{"updateTime":"{time}","commodities":[{{"name":"gold","supply":{n}}}]}}}}]}}"#
 	))?;
-	assert!(serde_json::to_vec(&raw)?.len() < 2097152);
+	assert!(serde_json::to_vec(&raw)?.len() < 2_097_152);
 	let input = tiered::spansh_record(&raw, contract::World::Live, None)?;
-	let extra: serde_json::Value = serde_json::json!({"id64":18446744073709551615u64,"name":"GeneratedUnknownClock","coords":{"x":-10000.000007,"y":-10000,"z":-10000}});
+	let extra: serde_json::Value = serde_json::json!({"id64":18_446_744_073_709_551_615_u64,"name":"GeneratedUnknownClock","coords":{"x":-10_000.000_007,"y":-10000,"z":-10000}});
 	let (entry, evidence) = tiered::spansh_directory(&extra, contract::World::Live, None)?;
 	let mut tx = db.begin().await?;
 	markets::ingest_tx(&mut tx, &[], &now, &charges, None).await?;
@@ -185,15 +189,15 @@ async fn publish(db: &mut PgConnection, pg: &IsolatedPostgres, n: u64) -> TestRe
 	};
 	// This is an atomic typed-storage/progress fixture, not the private importer
 	// engine. Every deferred witness is attributed and inside the checkpoint.
-	sqlx::query("INSERT INTO edda_galaxy_v1.import_deferred VALUES(decode($1,'hex'),$2,NULL,decode($3,'hex'),'unlocated',NULL)").bind(contract::semantic_hash(&b)?).bind(witness.ordinal as i64).bind(&witness.raw_record_sha256).execute(&mut *tx).await?;
+	sqlx::query("INSERT INTO edda_galaxy_v1.import_deferred VALUES(decode($1,'hex'),$2,NULL,decode($3,'hex'),'unlocated',NULL)").bind(contract::semantic_hash(&b)?).bind(i64::try_from(witness.ordinal).unwrap()).bind(&witness.raw_record_sha256).execute(&mut *tx).await?;
 	let (witness_count,last_witness):(i64,i64)=sqlx::query_as("SELECT count(*),max(ordinal) FROM edda_galaxy_v1.import_deferred WHERE binding_hash=decode($1,'hex')").bind(contract::semantic_hash(&b)?).fetch_one(&mut *tx).await?;
 	ip::verify_rebuilt_accounting(
 		&progress.accounting,
 		&progress.accounting,
-		witness_count as u64,
+		u64::try_from(witness_count).unwrap(),
 	)?;
-	assert!(last_witness as u64 <= progress.accounting.scanned_records);
-	sqlx::query("INSERT INTO edda_galaxy_v1.import_run VALUES(decode($1,'hex'),$2,$3,$4,false,false,false) ON CONFLICT(binding_hash) DO UPDATE SET progress=EXCLUDED.progress,last_ordinal=EXCLUDED.last_ordinal").bind(contract::semantic_hash(&b)?).bind(serde_json::to_value(&b)?).bind(serde_json::to_value(&progress)?).bind(progress.accounting.scanned_records as i64).execute(&mut *tx).await?;
+	assert!(u64::try_from(last_witness).unwrap() <= progress.accounting.scanned_records);
+	sqlx::query("INSERT INTO edda_galaxy_v1.import_run VALUES(decode($1,'hex'),$2,$3,$4,false,false,false) ON CONFLICT(binding_hash) DO UPDATE SET progress=EXCLUDED.progress,last_ordinal=EXCLUDED.last_ordinal").bind(contract::semantic_hash(&b)?).bind(serde_json::to_value(&b)?).bind(serde_json::to_value(&progress)?).bind(i64::try_from(progress.accounting.scanned_records).unwrap()).execute(&mut *tx).await?;
 	tx.commit().await?;
 	assert_bounds(db).await?;
 	Ok(())
@@ -257,6 +261,10 @@ async fn invariant(db: &mut PgConnection) -> TestResult<String> {
 	let value:serde_json::Value=sqlx::query_scalar("SELECT jsonb_build_array((SELECT jsonb_agg(to_jsonb(c)) FROM edda_market.control c),(SELECT jsonb_agg(to_jsonb(a)) FROM edda_market.access a),(SELECT jsonb_agg(to_jsonb(r)) FROM edda_galaxy_v1.import_run r),(SELECT jsonb_agg(to_jsonb(s)) FROM edda_galaxy_v1.import_seen s),(SELECT jsonb_agg(to_jsonb(s)) FROM edda_galaxy_v1.import_seen_lease s),(SELECT last_value FROM edda_galaxy_v1.source_descriptor_id_seq),(SELECT is_called FROM edda_galaxy_v1.source_descriptor_id_seq))").fetch_one(db).await?;
 	Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&value)?)))
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn snapshot_proof(pg: &IsolatedPostgres) -> TestResult {
 	println!("stage: setup");
 	let (database, mut owner) = setup(pg).await?;
@@ -477,6 +485,10 @@ async fn blocked_cleanup(database: &IsolatedDatabase, owner: &mut PgConnection) 
 	Ok(())
 	}).await
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn limits_proof(pg: &IsolatedPostgres) -> TestResult {
 	println!("stage: setup");
 	let (database, mut owner) = setup(pg).await?;
@@ -493,8 +505,8 @@ async fn limits_proof(pg: &IsolatedPostgres) -> TestResult {
 	let frames = reports.iter().map(|r| r.framed_bytes).sum::<u64>();
 	let table_rows = reports.iter().map(|r| r.rows).max().unwrap();
 	let table_frames = reports.iter().map(|r| r.framed_bytes).max().unwrap();
-	assert_eq!(trace.queries, 26 + rows as u32);
-	assert!(trace.wire < 4194304);
+	assert_eq!(trace.queries, 26 + u32::try_from(rows).unwrap());
+	assert!(trace.wire < 4_194_304);
 	let mut exact = limits();
 	exact.total_rows = rows;
 	exact.bounds.rows = table_rows;
@@ -525,7 +537,7 @@ async fn limits_proof(pg: &IsolatedPostgres) -> TestResult {
 	refused(&mut owner, less).await?;
 	let mut wire = limits();
 	wire.total_data_row_bytes = trace.wire + 1024;
-	wire.projection.data_row_bytes = 262144.min(wire.total_data_row_bytes);
+	wire.projection.data_row_bytes = 262_144.min(wire.total_data_row_bytes);
 	assert!(wire.valid());
 	assert_eq!(reports, fetch(&mut owner, wire).await?);
 	wire.total_data_row_bytes -= 1;
@@ -552,8 +564,8 @@ async fn limits_proof(pg: &IsolatedPostgres) -> TestResult {
 	assert!(per.valid());
 	refused(&mut owner, per).await?;
 	let mut per = limits();
-	per.projection.key_bytes = trace.max_key as usize;
-	per.bounds.key_bytes = trace.max_key as usize;
+	per.projection.key_bytes = usize::try_from(trace.max_key).unwrap();
+	per.bounds.key_bytes = usize::try_from(trace.max_key).unwrap();
 	assert!(per.valid());
 	assert_eq!(reports, fetch(&mut owner, per).await?);
 	per.projection.key_bytes -= 1;
@@ -562,7 +574,7 @@ async fn limits_proof(pg: &IsolatedPostgres) -> TestResult {
 	refused(&mut owner, per).await?;
 	let max_field:i64=sqlx::query_scalar("SELECT greatest((SELECT max(octet_length(shape::text)) FROM edda_galaxy.migration),(SELECT max(octet_length(shape::text)) FROM edda_galaxy_v1.migration))::bigint").fetch_one(&mut owner).await?;
 	let mut per = limits();
-	per.projection.field_bytes = max_field as u64;
+	per.projection.field_bytes = u64::try_from(max_field).unwrap();
 	assert!(per.valid());
 	assert_eq!(reports, fetch(&mut owner, per).await?);
 	per.projection.field_bytes -= 1;
@@ -681,10 +693,10 @@ async fn limits_proof(pg: &IsolatedPostgres) -> TestResult {
 async fn monitored(snapshot: bool) -> TestResult {
 	tokio::time::timeout(Duration::from_secs(240),async {
 		let mut pg=IsolatedPostgres::start().await?;let root=pg.root().to_path_buf();let (mut allocated,mut logical,mut samples)=(0u64,0u64,0u64);
-		let result={let watch=async {loop {let a=pg.allocated_footprint_bytes()?;let l=pg.footprint_bytes()?;allocated=allocated.max(a);logical=logical.max(l);samples+=1;anyhow::ensure!(a<=268435456&&l<=268435456,"S13 resource bound failed");tokio::time::sleep(Duration::from_millis(20)).await;}};
+		let result={let watch=async {loop {let a=pg.allocated_footprint_bytes()?;let l=pg.footprint_bytes()?;allocated=allocated.max(a);logical=logical.max(l);samples+=1;anyhow::ensure!(a<=268_435_456&&l<=268_435_456,"S13 resource bound failed");tokio::time::sleep(Duration::from_millis(20)).await;}};
 		let proof=async {if snapshot {snapshot_proof(&pg).await}else{limits_proof(&pg).await}};
 		tokio::select!{r=proof=>r.map_err(|_|anyhow::anyhow!("S13 generated proof diagnostic; see last fixed stage")),r=watch=>r}};
-		let stopped=pg.stop().await;drop(pg);let cleaned=!root.exists();println!("{}",serde_json::json!({"resource":"S13","allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268435456,"cleanup_confirmed":cleaned,"limitations":"inode-deduplicated fixture scans; startup/synchronous transients unsampled; not absolute peak, RSS or quota"}));stopped?;anyhow::ensure!(cleaned&&samples>0,"S13 owned cleanup incomplete");result
+		let stopped=pg.stop().await;drop(pg);let cleaned=!root.exists();println!("{}",serde_json::json!({"resource":"S13","allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268_435_456,"cleanup_confirmed":cleaned,"limitations":"inode-deduplicated fixture scans; startup/synchronous transients unsampled; not absolute peak, RSS or quota"}));stopped?;anyhow::ensure!(cleaned&&samples>0,"S13 owned cleanup incomplete");result
 	}).await.map_err(|_|anyhow::anyhow!("S13 whole proof 240s timeout; stop, no resource retry"))?
 }
 #[tokio::test]

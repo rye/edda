@@ -171,6 +171,10 @@ struct Fixture {
 	roles: RoleSet,
 }
 impl Fixture {
+	#[expect(
+		clippy::too_many_lines,
+		reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+	)]
 	async fn old(version: i32) -> Result<Self> {
 		ensure!(matches!(version, 15 | 19));
 		let cluster = IsolatedPostgres::start().await?;

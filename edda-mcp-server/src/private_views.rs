@@ -140,23 +140,23 @@ pub(super) fn inventory(value: &Value) -> Value {
 						"stale",
 					],
 				);
-				safe["evidence"] = status
-					.get("evidence")
-					.filter(|e| !e.is_null())
-					.map(|e| {
-						subset(
-							e,
-							&[
-								"version",
-								"source",
-								"event_kind",
-								"sequence",
-								"observed_at",
-								"received_at_unix",
-							],
-						)
-					})
-					.unwrap_or(Value::Null);
+				safe["evidence"] =
+					status
+						.get("evidence")
+						.filter(|e| !e.is_null())
+						.map_or(Value::Null, |e| {
+							subset(
+								e,
+								&[
+									"version",
+									"source",
+									"event_kind",
+									"sequence",
+									"observed_at",
+									"received_at_unix",
+								],
+							)
+						});
 				categories.insert(category.into(), safe);
 			}
 		}

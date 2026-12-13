@@ -71,6 +71,9 @@ pub struct ParserUpgradeOutcome {
 	pub coalesced: bool,
 }
 impl ParserUpgradePlan {
+	/// # Errors
+	///
+	/// Returns an error if the requested parser upgrade is outside the supported scope or bounds.
 	pub fn validate(&self) -> Result<()> {
 		crate::require_supported_versions(self.previous_parser, self.previous_reducer)?;
 		ensure!(
@@ -221,7 +224,9 @@ fn remaining(start: Instant, limits: &RebindLimits) -> Result<u32> {
 		"parser upgrade audit budget exhausted"
 	);
 	Ok(u32::try_from(
-		(Duration::from_secs(u64::from(limits.max_seconds)) - elapsed)
+		Duration::from_secs(u64::from(limits.max_seconds))
+			.checked_sub(elapsed)
+			.unwrap()
 			.as_secs()
 			.max(1),
 	)?)
@@ -261,6 +266,10 @@ async fn audit(
 		.await
 	}
 }
+/// # Errors
+///
+/// Returns an error if the database rejects or cannot install the corresponding operator
+/// capability.
 pub async fn setup_parser_upgrade(
 	db: &mut PgConnection,
 	path: &Path,
@@ -284,6 +293,10 @@ pub async fn setup_parser_upgrade(
  }.await;
 	release(db, result).await
 }
+/// # Errors
+///
+/// Returns an error if the supplied generation or expected state is invalid, or the database
+/// cannot create the plan.
 pub async fn plan_parser_upgrade(
 	db: &mut PgConnection,
 	path: &Path,
@@ -314,6 +327,10 @@ pub async fn plan_parser_upgrade(
 	.await;
 	release(db, result).await
 }
+/// # Errors
+///
+/// Returns an error if the upgrade plan, replay, or activation evidence fails validation, or
+/// an I/O, database, or hook operation fails.
 pub async fn perform_parser_upgrade(
 	db: &mut PgConnection,
 	path: &Path,
@@ -322,6 +339,14 @@ pub async fn perform_parser_upgrade(
 ) -> Result<ParserUpgradeOutcome> {
 	perform_parser_upgrade_with_hook(db, path, limits, plan, |_| Ok(())).await
 }
+/// # Errors
+///
+/// Returns an error if the upgrade plan, replay, or activation evidence fails validation, or
+/// an I/O, database, or hook operation fails.
+#[expect(
+	clippy::too_many_lines,
+	reason = "The upgrade fence, inactive replay and activation have an explicit recovery order"
+)]
 pub async fn perform_parser_upgrade_with_hook<F>(
 	db: &mut PgConnection,
 	path: &Path,
@@ -348,7 +373,12 @@ where
 		.fetch_optional(&mut *db)
 		.await?;
 		let exists = !edda_files::entry_absent(&root.join(INTENT))?;
-		if !exists {
+		if exists {
+			ensure!(
+				read_file(&root.join(INTENT), 16384)? == bytes,
+				"parser upgrade filesystem intent differs from reviewed plan"
+			);
+		} else {
 			if let Some(saved) = &saved
 				&& saved["intent"] == serde_json::to_value(plan)?
 			{
@@ -379,11 +409,6 @@ where
 			)
 			.await?;
 			publish(&root.join(INTENT), &bytes)?;
-		} else {
-			ensure!(
-				read_file(&root.join(INTENT), 16384)? == bytes,
-				"parser upgrade filesystem intent differs from reviewed plan"
-			);
 		}
 		hook(ParserUpgradeStage::IntentSynced)?;
 		let state = saved

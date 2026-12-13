@@ -27,7 +27,7 @@ const PERMUTATIONS: [[usize; 3]; 6] = [
 fn assert_late_alias(details: &SystemDetails, expected: &Value) -> Result<()> {
 	assert_eq!(
 		details.bodies.len(),
-		expected["body_count"].as_u64().unwrap() as usize
+		usize::try_from(expected["body_count"].as_u64().unwrap()).expect("bounded fixture value")
 	);
 	let body = &details.bodies[0];
 	assert_eq!(
@@ -54,22 +54,27 @@ fn assert_late_alias(details: &SystemDetails, expected: &Value) -> Result<()> {
 	);
 	assert_eq!(
 		body.identity_support.len(),
-		expected["identity_support_count"].as_u64().unwrap() as usize
+		usize::try_from(expected["identity_support_count"].as_u64().unwrap())
+			.expect("bounded fixture value")
 	);
 	assert_eq!(details.stations.len(), 1);
 	let station = &details.stations[0];
 	assert_eq!(station.parent_body.as_ref().unwrap().value, body.identity);
 	assert_eq!(
 		station.parent_body.as_ref().unwrap().support.len(),
-		expected["station_parent_support_count"].as_u64().unwrap() as usize
+		usize::try_from(expected["station_parent_support_count"].as_u64().unwrap())
+			.expect("bounded fixture value")
 	);
 	assert_eq!(
 		station.extensions["edda.v1"]["parentBodyEvidence"]
 			.observations
 			.len(),
-		expected["station_parent_original_observations"]
-			.as_u64()
-			.unwrap() as usize
+		usize::try_from(
+			expected["station_parent_original_observations"]
+				.as_u64()
+				.unwrap()
+		)
+		.expect("bounded fixture value")
 	);
 	Ok(())
 }
@@ -118,7 +123,7 @@ fn adapter_preserves_the_shared_semantic_fixture() -> Result<()> {
 				.iter()
 				.map(|b| match b.identity {
 					BodyIdentity::GameBodyId(id) => id.to_string(),
-					_ => panic!("expected game ID"),
+					BodyIdentity::BodyAddress(_) => panic!("expected game ID"),
 				})
 				.collect::<Vec<_>>()
 		),
@@ -337,6 +342,10 @@ async fn adapter_index_pack_unpack_existing_query() -> Result<()> {
 	Ok(())
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;

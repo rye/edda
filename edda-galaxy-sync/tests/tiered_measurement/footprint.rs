@@ -58,6 +58,7 @@ pub struct Monitor {
 	thread: Option<thread::JoinHandle<()>>,
 }
 impl Monitor {
+	#[must_use]
 	pub fn start(root: PathBuf, wal: PathBuf) -> Self {
 		let state = Arc::new(State::default());
 		let worker = state.clone();
@@ -93,6 +94,8 @@ impl Monitor {
 			thread: Some(thread),
 		}
 	}
+	/// # Errors
+	/// Returns an error if allocation exceeds the fixture bound or inventory sampling fails.
 	pub fn check(&self) -> Result<()> {
 		ensure!(
 			!self.state.failed.load(Ordering::Relaxed),
@@ -108,9 +111,11 @@ impl Monitor {
 	pub fn reset_phase(&self) {
 		self.state.phase_peak.store(0, Ordering::Relaxed);
 	}
+	#[must_use]
 	pub fn phase_peak(&self) -> u64 {
 		self.state.phase_peak.load(Ordering::Relaxed)
 	}
+	#[must_use]
 	pub fn summary(&self) -> Value {
 		json!({"sample_interval_ms":20,"samples":self.state.samples.load(Ordering::Relaxed),"cluster_allocated_peak":self.state.peak.load(Ordering::Relaxed),"cluster_logical_peak":self.state.logical_peak.load(Ordering::Relaxed),"wal_allocated_files_peak":self.state.wal_peak.load(Ordering::Relaxed),"cap_bytes":CAP,"enforcement":"periodic admission and cancellation; not an absolute quota or transient peak bound"})
 	}
@@ -123,6 +128,8 @@ impl Drop for Monitor {
 		}
 	}
 }
+/// # Errors
+/// Returns an error if SQL or filesystem allocation measurements fail.
 pub async fn snapshot(db: &mut sqlx::PgConnection, pg: &IsolatedPostgres) -> Result<Value> {
 	snapshot_inner(db, pg, &["edda_galaxy_v1", "edda_market"], false).await
 }
@@ -140,6 +147,9 @@ fn schema_scope(schemas: &[&str]) -> Result<()> {
 }
 /// Owned diagnostic fixtures only. The legacy snapshot's output remains unchanged;
 /// this opt-in mode additionally attributes every file object, including indexes.
+///
+/// # Errors
+/// Returns an error if the requested SQL or filesystem allocation measurements fail.
 #[allow(dead_code)] // Optional diagnostics; legacy default-only harnesses share this module.
 pub async fn snapshot_scoped(
 	db: &mut sqlx::PgConnection,

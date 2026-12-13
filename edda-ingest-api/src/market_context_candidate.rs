@@ -50,6 +50,10 @@ impl SourceId {
 	}
 }
 #[derive(Deserialize)]
+#[expect(
+	clippy::struct_field_names,
+	reason = "the event field matches the deserialized journal format"
+)]
 struct Event {
 	event: String,
 	timestamp: String,
@@ -178,9 +182,6 @@ pub(super) fn known_non_market(event: &str) -> bool {
 			|| clears_station(event)
 			|| matches!(event, "LoadGame" | "Docked" | "Location"))
 }
-fn deferred(reason: Deferral) -> Result<Verdict> {
-	Ok(Verdict::Deferred(reason))
-}
 /// A single same-file header-to-Market segment, inclusive. This intentionally
 /// cannot decide whether other matching observations exist before/after it.
 /// Caller MUST NOT turn Candidate into verified context or normalize directly.
@@ -204,47 +205,10 @@ fn evaluate_limited(
 	record_cap: usize,
 	byte_cap: usize,
 ) -> Result<Verdict> {
-	ensure!(
-		record_cap > 0
-			&& record_cap <= MAX_SEGMENT_RECORDS
-			&& byte_cap > 0
-			&& byte_cap <= MAX_SEGMENT_BYTES,
-		"invalid private segment budget"
-	);
-	ensure!(
-		attachment.valid_for(snapshot),
-		"companion wire/attachment binding mismatch"
-	);
-	if !attachment.mapping_supported() {
-		return deferred(Deferral::UnsupportedMapping);
+	if let Some(reason) = validate_segment(snapshot, attachment, records, record_cap, byte_cap)? {
+		return Ok(Verdict::Deferred(reason));
 	}
-	if records.len() > record_cap {
-		return deferred(Deferral::LimitReached);
-	}
-	let bytes = records
-		.iter()
-		.try_fold(0usize, |sum, r| sum.checked_add(r.raw_line.len()))
-		.context("segment byte overflow")?;
-	if bytes > byte_cap {
-		return deferred(Deferral::LimitReached);
-	}
-	if records.iter().any(|r| {
-		r.raw_line.len() > edda_journal_protocol::MAX_RECORD_BYTES
-			|| r.file_id.is_empty()
-			|| r.file_id.len() > 256
-	}) {
-		return deferred(Deferral::LimitReached);
-	}
-	let (Some(first), Some(last)) = (records.first(), records.last()) else {
-		return deferred(Deferral::IncompleteSegment);
-	};
-	ensure!(
-		attachment.fileheader.matches(first) && attachment.market_event.matches(last),
-		"referenced segment identity mismatch"
-	);
-	if first.byte_offset != 0 || first.file_id.is_empty() || first.file_id.len() > 256 {
-		return deferred(Deferral::IncompleteSegment);
-	}
+	let first = records.first().context("validated segment has no header")?;
 	let mut offset = 0u64;
 	let mut sequence = first.sequence;
 	let mut previous = None::<String>;
@@ -263,39 +227,39 @@ fn evaluate_limited(
 			|| !record.raw_line.ends_with('\n')
 			|| record.raw_line[..record.raw_line.len() - 1].contains('\n')
 		{
-			return deferred(Deferral::IncompleteSegment);
+			return Ok(Verdict::Deferred(Deferral::IncompleteSegment));
 		}
 		offset = offset
 			.checked_add(record.raw_line.len() as u64)
 			.context("source offset overflow")?;
 		let Ok(event) = serde_json::from_str::<Event>(&record.raw_line) else {
-			return deferred(Deferral::MalformedEvent);
+			return Ok(Verdict::Deferred(Deferral::MalformedEvent));
 		};
 		if event.event.len() > 128 || event.timestamp.len() > 64 {
-			return deferred(Deferral::MalformedEvent);
+			return Ok(Verdict::Deferred(Deferral::MalformedEvent));
 		}
 		let Ok(Some(time)) = normalized_time(Some(&event.timestamp)) else {
-			return deferred(Deferral::InvalidClockOrder);
+			return Ok(Verdict::Deferred(Deferral::InvalidClockOrder));
 		};
 		if previous.as_ref().is_some_and(|p| p > &time) {
-			return deferred(Deferral::InvalidClockOrder);
+			return Ok(Verdict::Deferred(Deferral::InvalidClockOrder));
 		}
 		previous = Some(time.clone());
 		if index == 0 {
 			if !header(&event.event) {
-				return deferred(Deferral::IncompleteSegment);
+				return Ok(Verdict::Deferred(Deferral::IncompleteSegment));
 			}
 			selected_world = world(event.gameversion.as_deref(), &time);
 			header_world = selected_world;
 			if selected_world.is_none() {
-				return deferred(Deferral::UnknownWorld);
+				return Ok(Verdict::Deferred(Deferral::UnknownWorld));
 			}
 		} else if header(&event.event) {
-			return deferred(Deferral::IncompleteSegment);
+			return Ok(Verdict::Deferred(Deferral::IncompleteSegment));
 		} else if event.event == "LoadGame" {
 			let loaded = world(event.gameversion.as_deref(), &time);
 			if loaded.is_none() || loaded != header_world {
-				return deferred(Deferral::UnknownWorld);
+				return Ok(Verdict::Deferred(Deferral::UnknownWorld));
 			}
 			anchor = None;
 			selected_world = loaded;
@@ -308,7 +272,7 @@ fn evaluate_limited(
 					.map(|(m, s)| Ok::<_, anyhow::Error>((m.get()?, s.get()?)))
 					.transpose()
 				else {
-					return deferred(Deferral::MalformedEvent);
+					return Ok(Verdict::Deferred(Deferral::MalformedEvent));
 				};
 				anchor
 			} else {
@@ -320,68 +284,131 @@ fn evaluate_limited(
 				selected_world = None;
 			}
 		} else if !neutral(&event.event) {
-			return deferred(Deferral::UnknownEvent);
+			return Ok(Verdict::Deferred(Deferral::UnknownEvent));
 		}
 		if index + 1 == records.len() {
-			ensure!(
-				event.event == "Market",
-				"reference does not identify a Market event"
-			);
-			let expected: SystemAddress = attachment.market_id.parse()?;
-			let Ok(market) = event.market_id.as_ref().map(SourceId::get).transpose() else {
-				return deferred(Deferral::MalformedEvent);
-			};
-			ensure!(
-				market == Some(expected),
-				"Market observation identity mismatch"
-			);
-			let Ok(Some(original)) = normalized_time(Some(&attachment.original_timestamp)) else {
-				return deferred(Deferral::InvalidClockOrder);
-			};
-			if time != original {
-				return deferred(Deferral::InvalidClockOrder);
-			}
-			let Some((_, address)) = anchor.filter(|(m, _)| *m == expected) else {
-				return deferred(Deferral::NoStationAnchor);
-			};
-			#[derive(Deserialize)]
-			struct SnapshotAddress {
-				#[serde(rename = "SystemAddress")]
-				address: Option<SourceId>,
-				#[serde(rename = "systemAddress")]
-				lower: Option<SourceId>,
-			}
-			let Ok(raw) = serde_json::from_str::<SnapshotAddress>(&snapshot.content) else {
-				return deferred(Deferral::MalformedEvent);
-			};
-			for claimed in [
-				event.system_address.as_ref(),
-				raw.address.as_ref(),
-				raw.lower.as_ref(),
-			]
-			.into_iter()
-			.flatten()
-			{
-				let Ok(claimed) = claimed.get() else {
-					return deferred(Deferral::MalformedEvent);
-				};
-				if claimed != address {
-					return deferred(Deferral::ConflictingAddress);
-				}
-			}
-			let Some(world) = selected_world else {
-				return deferred(Deferral::UnknownWorld);
-			};
-			return Ok(Verdict::Candidate(Candidate {
-				key: SystemKey { world, address },
-				snapshot_sha256: snapshot.sha256.clone(),
-			}));
+			return finish_candidate(snapshot, attachment, &event, &time, anchor, selected_world);
 		}
 		sequence = sequence
 			.checked_add(1)
 			.context("source sequence overflow")?;
 	}
-	deferred(Deferral::IncompleteSegment)
+	Ok(Verdict::Deferred(Deferral::IncompleteSegment))
+}
+
+fn validate_segment(
+	snapshot: &CompanionSnapshot,
+	attachment: &MarketContextAttachmentV2,
+	records: &[JournalRecord],
+	record_cap: usize,
+	byte_cap: usize,
+) -> Result<Option<Deferral>> {
+	ensure!(
+		record_cap > 0
+			&& record_cap <= MAX_SEGMENT_RECORDS
+			&& byte_cap > 0
+			&& byte_cap <= MAX_SEGMENT_BYTES,
+		"invalid private segment budget"
+	);
+	ensure!(
+		attachment.valid_for(snapshot),
+		"companion wire/attachment binding mismatch"
+	);
+	if !attachment.mapping_supported() {
+		return Ok(Some(Deferral::UnsupportedMapping));
+	}
+	if records.len() > record_cap {
+		return Ok(Some(Deferral::LimitReached));
+	}
+	let bytes = records
+		.iter()
+		.try_fold(0usize, |sum, r| sum.checked_add(r.raw_line.len()))
+		.context("segment byte overflow")?;
+	if bytes > byte_cap {
+		return Ok(Some(Deferral::LimitReached));
+	}
+	if records.iter().any(|r| {
+		r.raw_line.len() > edda_journal_protocol::MAX_RECORD_BYTES
+			|| r.file_id.is_empty()
+			|| r.file_id.len() > 256
+	}) {
+		return Ok(Some(Deferral::LimitReached));
+	}
+	let (Some(first), Some(last)) = (records.first(), records.last()) else {
+		return Ok(Some(Deferral::IncompleteSegment));
+	};
+	ensure!(
+		attachment.fileheader.matches(first) && attachment.market_event.matches(last),
+		"referenced segment identity mismatch"
+	);
+	if first.byte_offset != 0 || first.file_id.is_empty() || first.file_id.len() > 256 {
+		return Ok(Some(Deferral::IncompleteSegment));
+	}
+	Ok(None)
+}
+
+#[derive(Deserialize)]
+struct SnapshotAddress {
+	#[serde(rename = "SystemAddress")]
+	address: Option<SourceId>,
+	#[serde(rename = "systemAddress")]
+	lower: Option<SourceId>,
+}
+
+fn finish_candidate(
+	snapshot: &CompanionSnapshot,
+	attachment: &MarketContextAttachmentV2,
+	event: &Event,
+	time: &str,
+	anchor: Option<(SystemAddress, SystemAddress)>,
+	selected_world: Option<World>,
+) -> Result<Verdict> {
+	ensure!(
+		event.event == "Market",
+		"reference does not identify a Market event"
+	);
+	let expected: SystemAddress = attachment.market_id.parse()?;
+	let Ok(market) = event.market_id.as_ref().map(SourceId::get).transpose() else {
+		return Ok(Verdict::Deferred(Deferral::MalformedEvent));
+	};
+	ensure!(
+		market == Some(expected),
+		"Market observation identity mismatch"
+	);
+	let Ok(Some(original)) = normalized_time(Some(&attachment.original_timestamp)) else {
+		return Ok(Verdict::Deferred(Deferral::InvalidClockOrder));
+	};
+	if time != original {
+		return Ok(Verdict::Deferred(Deferral::InvalidClockOrder));
+	}
+	let Some((_, address)) = anchor.filter(|(m, _)| *m == expected) else {
+		return Ok(Verdict::Deferred(Deferral::NoStationAnchor));
+	};
+	let Ok(raw) = serde_json::from_str::<SnapshotAddress>(&snapshot.content) else {
+		return Ok(Verdict::Deferred(Deferral::MalformedEvent));
+	};
+	for claimed in [
+		event.system_address.as_ref(),
+		raw.address.as_ref(),
+		raw.lower.as_ref(),
+	]
+	.into_iter()
+	.flatten()
+	{
+		let Ok(claimed) = claimed.get() else {
+			return Ok(Verdict::Deferred(Deferral::MalformedEvent));
+		};
+		if claimed != address {
+			return Ok(Verdict::Deferred(Deferral::ConflictingAddress));
+		}
+	}
+	let Some(world) = selected_world else {
+		return Ok(Verdict::Deferred(Deferral::UnknownWorld));
+	};
+	Ok(Verdict::Candidate(Candidate {
+		key: SystemKey { world, address },
+		snapshot_sha256: snapshot.sha256.clone(),
+	}))
 }
 
 #[cfg(test)]

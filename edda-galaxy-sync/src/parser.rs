@@ -6,6 +6,9 @@ use std::io::{BufRead, Read};
 use std::time::Instant;
 
 /// Skip the verified, checkpointed prefix and deliver the remaining systems.
+///
+/// # Errors
+/// Returns an error for malformed or oversized input, a read failure, or a callback failure.
 pub fn array(
 	r: &mut impl BufRead,
 	max: usize,
@@ -188,6 +191,8 @@ pub struct RecordMetadata {
 }
 
 #[allow(dead_code)] // Used by the tiered import and size estimation binaries.
+/// # Errors
+/// Returns an error for malformed or oversized input, a read failure, or a callback failure.
 pub fn array_with_metadata(
 	r: &mut impl BufRead,
 	max: usize,
@@ -197,6 +202,9 @@ pub fn array_with_metadata(
 }
 
 /// Raw bytes are borrowed only for the callback and cover the complete object.
+///
+/// # Errors
+/// Returns an error for malformed or oversized input, a read failure, or a callback failure.
 #[allow(dead_code)] // Used by the preflight binary.
 pub fn array_with_raw_record(
 	r: &mut impl BufRead,
@@ -318,6 +326,8 @@ fn read_object(r: &mut impl BufRead, max: usize, buf: &mut Vec<u8>) -> Result<()
 	Ok(())
 }
 
+/// # Errors
+/// Returns an error for malformed or oversized JSON lines, a read failure, or a callback failure.
 pub fn lines(
 	r: &mut impl BufRead,
 	max: usize,
@@ -349,6 +359,8 @@ fn decode_record(bytes: &[u8], max: usize) -> Result<Value> {
 	result
 }
 
+/// # Errors
+/// Returns an error if the compressed data, decoded size, or decoded JSON is invalid.
 pub fn decompress(data: &[u8], max: usize) -> Result<Value> {
 	use flate2::{Decompress, FlushDecompress, Status};
 	let mut d = Decompress::new(true);
@@ -358,11 +370,11 @@ pub fn decompress(data: &[u8], max: usize) -> Result<Value> {
 		let before_in = d.total_in();
 		let before_out = d.total_out();
 		let status = d.decompress(
-			&data[before_in as usize..],
+			&data[usize::try_from(before_in)?..],
 			&mut chunk,
 			FlushDecompress::None,
 		)?;
-		let n = (d.total_out() - before_out) as usize;
+		let n = usize::try_from(d.total_out() - before_out)?;
 		ensure!(
 			out.len() + n <= max,
 			"decompressed EDDN record exceeds bound"
@@ -433,6 +445,10 @@ mod tests {
 	}
 
 	#[test]
+	#[expect(
+		clippy::cast_precision_loss,
+		reason = "generated floating-point values exercise both parser paths with identical input"
+	)]
 	fn generated_json_resumes_at_each_checkpoint() -> Result<()> {
 		let mut state = 0x75f9_2026_94f3_1771;
 		let records = (0..48)
@@ -441,7 +457,10 @@ mod tests {
 				let mut value = json!([
 					n,
 					bits as f64 / 7.0,
-					format!("{}\")[]{{}}😀,", "\\".repeat((bits % 12) as usize)),
+					format!(
+						"{}\")[]{{}}😀,",
+						"\\".repeat(usize::try_from(bits % 12).expect("at most eleven"))
+					),
 				]);
 				for depth in 0..bits % 14 {
 					value = match (bits >> depth) & 1 {
@@ -449,7 +468,8 @@ mod tests {
 						_ => json!({format!("key : {{ {depth}"): value}),
 					};
 				}
-				let whitespace = ["", " ", "\r\n", "\t"][bits as usize % 4];
+				let whitespace =
+					["", " ", "\r\n", "\t"][usize::try_from(bits % 4).expect("at most three")];
 				format!(
 					r#"{{{whitespace}"ordinal":{n}, "nested":{value}, "escaped":"\uD83D\uDE00"}}"#
 				)
@@ -541,6 +561,10 @@ mod tests {
 
 	#[test]
 	#[ignore = "synthetic gzip resume benchmark"]
+	#[expect(
+		clippy::cast_precision_loss,
+		reason = "the synthetic compression benchmark reports approximate sizes and rates"
+	)]
 	fn benchmark_gzip_resume() -> Result<()> {
 		use flate2::{Compression, read::MultiGzDecoder, write::GzEncoder};
 		use std::io::{Seek, Write};
@@ -557,20 +581,20 @@ mod tests {
 			let bodies = (0..16 + bits % 5)
 				.map(|id| {
 					let subtype = ["High metal content world", "Rocky body", "Icy body"]
-						[((bits >> id) % 3) as usize];
+						[usize::try_from((bits >> id) % 3).expect("at most two")];
 					json!({
 						"bodyId": id, "name": format!("Sector {} A {}", ordinal % 2048, id),
 						"subType": subtype,
 						"isLandable": (bits >> id) & 1 != 0,
 						"gravity": (100 + id * 17 + ((bits >> (id * 3)) & 15)) as f64 / 1000.0,
-						"distanceToArrival": (86535 + id * 977) as f64 / 100.0,
+						"distanceToArrival": (86_535 + id * 977) as f64 / 100.0,
 						"materials": {"Iron": 21.48, "Nickel": 6.72, "Carbon": 15.21},
 					})
 				})
 				.collect::<Vec<_>>();
 			let system = json!({
 				"id64": 3_000_000 + ordinal, "name": format!("Sector {} A", ordinal % 2048),
-				"coords": {"x": bits % 16384, "y": (bits >> 16) % 4096, "z": (bits >> 30) % 16384},
+				"coords": {"x": bits % 16_384, "y": (bits >> 16) % 4096, "z": (bits >> 30) % 16_384},
 				"bodies": bodies,
 			});
 			record.clear();
@@ -641,14 +665,14 @@ mod tests {
 	#[test]
 	fn large_valid_message_and_missing_checksum() -> Result<()> {
 		use std::io::Write;
-		let v = serde_json::json!({"$schemaRef":"commodity/3","message":{"commodities":[{"name":"x","padding":"z".repeat(100000)}]}});
+		let v = serde_json::json!({"$schemaRef":"commodity/3","message":{"commodities":[{"name":"x","padding":"z".repeat(100_000)}]}});
 		let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
 		e.write_all(&serde_json::to_vec(&v)?)?;
 		let b = e.finish()?;
-		assert_eq!(decompress(&b, 200000)?, v);
+		assert_eq!(decompress(&b, 200_000)?, v);
 		assert!(decompress(&b, 8192).is_err());
 		for missing in 1..=5 {
-			assert!(decompress(&b[..b.len() - missing], 200000).is_err());
+			assert!(decompress(&b[..b.len() - missing], 200_000).is_err());
 		}
 		Ok(())
 	}

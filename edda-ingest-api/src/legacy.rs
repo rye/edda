@@ -198,26 +198,31 @@ impl Store {
 			event_hub: None,
 			event_startup_sequence: 0,
 		};
-		for entry in fs::read_dir(store.dir.join("records"))? {
+		store.replay_archive()?;
+		Ok(store)
+	}
+
+	fn replay_archive(&mut self) -> Result<()> {
+		for entry in fs::read_dir(self.dir.join("records"))? {
 			let path = entry?.path();
 			if path.extension().and_then(|x| x.to_str()) != Some("json") {
 				continue;
 			}
 			let stored: StoredRecord =
 				Self::read_archive(&path).context("corrupt durable journal record")?;
-			if path != store.record_path(stored.record.sequence) {
+			if path != self.record_path(stored.record.sequence) {
 				bail!("durable record filename/sequence mismatch");
 			}
-			store.index_record(&stored, RawLocation::Legacy(path))?;
+			self.index_record(&stored, RawLocation::Legacy(path))?;
 		}
-		for entry in fs::read_dir(store.dir.join("batches"))? {
+		for entry in fs::read_dir(self.dir.join("batches"))? {
 			let path = entry?.path();
 			if path.extension().and_then(|x| x.to_str()) != Some("json") {
 				continue;
 			}
 			let batch = Self::read_batch(&path)?;
 			for (index, stored) in batch.records.iter().enumerate() {
-				store.index_record(
+				self.index_record(
 					stored,
 					RawLocation::Batch {
 						path: path.clone(),
@@ -226,15 +231,15 @@ impl Store {
 				)?;
 			}
 		}
-		if !store.sequences.is_empty() && store.stream_id.is_none() {
+		if !self.sequences.is_empty() && self.stream_id.is_none() {
 			bail!("records exist without enrollment");
 		}
-		store.event_startup_sequence = store.highest_stored_sequence();
-		store.advance_received();
+		self.event_startup_sequence = self.highest_stored_sequence();
+		self.advance_received();
 		// Derived state is disposable. Rebuild from immutable legacy and batch records.
-		atomic_write(&store.dir.join("processing.jsonl"), b"")?;
-		store.process_contiguous()?;
-		Ok(store)
+		atomic_write(&self.dir.join("processing.jsonl"), b"")?;
+		self.process_contiguous()?;
+		Ok(())
 	}
 	pub(crate) fn read_archive<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
 		// Source wire batches are capped at 4 MiB; allow bounded storage metadata overhead.
@@ -292,10 +297,10 @@ impl Store {
 		match location {
 			RawLocation::Legacy(path) => Self::read_archive(&path),
 			RawLocation::Batch { path, index } => {
-				if !self
+				if self
 					.cached_batch
 					.as_ref()
-					.is_some_and(|(cached, _)| cached == &path)
+					.is_none_or(|(cached, _)| cached != &path)
 				{
 					self.cached_batch = Some((path.clone(), Self::read_batch(&path)?.records));
 				}
@@ -355,6 +360,10 @@ impl Store {
 		}
 		result
 	}
+	#[expect(
+		clippy::too_many_lines,
+		reason = "the receipt transaction keeps durable validation, commit, and replay in publication order"
+	)]
 	pub(crate) fn ingest_inner(&mut self, batch: JournalBatch) -> Result<BatchReceipt> {
 		let started = Instant::now();
 		if self.stream_id.is_none() {

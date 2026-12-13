@@ -15,6 +15,9 @@ pub enum ServerUrlError {
 	Scheme,
 }
 
+/// # Errors
+/// Returns an error for an invalid URL, prohibited private components, or a
+/// scheme disallowed by the selected transport policy.
 pub fn server_url(server: &str, allow_insecure_http: bool) -> Result<Url, ServerUrlError> {
 	let url = Url::parse(server).map_err(ServerUrlError::Parse)?;
 	if !url.username().is_empty()
@@ -45,6 +48,7 @@ pub enum TokenFileError {
 pub struct ReaderToken(String);
 
 impl ReaderToken {
+	#[must_use]
 	pub fn expose_secret(&self) -> &str {
 		&self.0
 	}
@@ -62,6 +66,9 @@ impl fmt::Display for ReaderToken {
 	}
 }
 
+/// # Errors
+/// Returns an error if the file cannot be opened or read, exceeds the byte
+/// limit, contains invalid UTF-8, or has no token after trimming.
 pub fn read_token_file(path: &Path) -> Result<ReaderToken, TokenFileError> {
 	let mut bytes = Vec::new();
 	File::open(path)
@@ -138,6 +145,10 @@ mod tests {
 	}
 
 	#[test]
+	#[expect(
+		clippy::manual_assert_eq,
+		reason = "assertion failures must not display token contents"
+	)]
 	fn token_file_enforces_raw_byte_limit_and_trims() -> anyhow::Result<()> {
 		let dir = tempfile::tempdir()?;
 		let path = dir.path().join("reader-token");

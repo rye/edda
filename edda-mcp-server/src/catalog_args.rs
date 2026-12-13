@@ -47,7 +47,7 @@ pub struct SearchArgs {
 	pub min_arrival_distance_ls: Option<f64>,
 	#[schemars(range(min = 0))]
 	pub max_arrival_distance_ls: Option<f64>,
-	/// Opaque next_cursor from the previous page. Keep filters, resolved center and page size unchanged; catalog changes invalidate it.
+	/// Opaque `next_cursor` from the previous page. Keep filters, resolved center and page size unchanged; catalog changes invalidate it.
 	#[schemars(length(max = 2048))]
 	pub cursor: Option<String>,
 	/// Submit a bounded background hydration suggestion when the operator configured a controller. Defaults to true; does not wait for data.
@@ -57,6 +57,10 @@ pub struct SearchArgs {
 fn default_hydrate() -> bool {
 	true
 }
+#[expect(
+	clippy::unnecessary_wraps,
+	reason = "Serde requires a default of the field type and explicit null has distinct meaning"
+)]
 fn default_landable() -> Option<bool> {
 	Some(true)
 }

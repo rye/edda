@@ -411,6 +411,10 @@ impl Harness {
 
 #[tokio::test]
 #[ignore = "explicit real collector/server/event-client process proof; build sibling binaries first"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn journal_raw_fidelity_offline_spool_restart_and_live_event_privacy() -> Result<()> {
 	let mut test = Harness::new().await?;
 	test.start().await?;

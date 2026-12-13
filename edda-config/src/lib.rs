@@ -11,10 +11,17 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+/// # Errors
+///
+/// Returns an error if the input is unsupported or cannot be decoded.
 pub fn parse<T: Parser>(application: &str) -> Result<T> {
 	parse_or_exit(try_parse_from(application, std::env::args_os()))
 }
 
+/// # Errors
+///
+/// Returns an error if command-line or TOML configuration is invalid, or the configuration
+/// file cannot be read.
 pub fn parse_from<T: Parser>(
 	application: &str,
 	input: impl IntoIterator<Item = OsString>,
@@ -22,6 +29,8 @@ pub fn parse_from<T: Parser>(
 	parse_or_exit(try_parse_from(application, input))
 }
 
+/// # Errors
+/// Returns errors other than command-line parser errors, which exit the process.
 pub fn parse_or_exit<T>(parsed: Result<T>) -> Result<T> {
 	parsed.map_err(|error| match error.downcast::<clap::Error>() {
 		Ok(clap) => clap.exit(),
@@ -30,6 +39,11 @@ pub fn parse_or_exit<T>(parsed: Result<T>) -> Result<T> {
 }
 
 /// Resolve the same configuration while letting callers redact parser errors.
+///
+/// # Errors
+///
+/// Returns an error if command-line or TOML configuration is invalid, or the configuration
+/// file cannot be read.
 pub fn try_parse_from<T: Parser>(
 	application: &str,
 	input: impl IntoIterator<Item = OsString>,
@@ -52,6 +66,8 @@ pub struct Bindings<'a> {
 	pub subcommand: Option<SubcommandBindings<'a>>,
 }
 
+/// # Errors
+/// Returns an error for invalid command-line arguments, configuration, or profile settings.
 pub fn try_parse_profile<T: Parser>(application: &str, bindings: Bindings<'_>) -> Result<T> {
 	try_parse_profile_from(
 		application,
@@ -62,6 +78,8 @@ pub fn try_parse_profile<T: Parser>(application: &str, bindings: Bindings<'_>) -
 	)
 }
 
+/// # Errors
+/// Returns an error for invalid arguments, configuration, or profile settings.
 pub fn try_parse_profile_from<T: Parser>(
 	application: &str,
 	directory: &Path,
@@ -72,6 +90,7 @@ pub fn try_parse_profile_from<T: Parser>(
 	parse_settings(application, directory, input, Some(bindings), env)
 }
 
+#[must_use]
 pub fn help_requested(args: &[OsString]) -> bool {
 	args.iter()
 		.take_while(|arg| *arg != "--")
@@ -375,6 +394,11 @@ pub struct GalaxyShardPolicy {
 	pub zstd_level: i32,
 }
 
+/// Load the configured dump splitting policy for a Spansh tier.
+///
+/// # Errors
+/// Returns an error if the configuration cannot be read, the tier is unknown,
+/// or the policy settings are invalid.
 pub fn galaxy_shard_policy(directory: &Path, tier: &str) -> Result<GalaxyShardPolicy> {
 	let path = std::env::var_os("EDDA_CONFIG").map(PathBuf::from);
 	let path = match path {
@@ -423,11 +447,11 @@ fn shard_policy(config: Option<&toml::Table>, tier: &str) -> Result<GalaxyShardP
 				.context("zstd_level must be an integer between 1 and 22")
 		})
 		.transpose()?
-		.unwrap_or(3) as i32;
+		.unwrap_or(3);
 	Ok(GalaxyShardPolicy {
 		systems,
 		index_systems,
-		zstd_level,
+		zstd_level: i32::try_from(zstd_level)?,
 	})
 }
 
@@ -449,15 +473,18 @@ mod tests {
 	}
 	#[test]
 	fn shared_config_selects_each_app_and_resolves_paths_from_its_file() {
+		use std::fmt::Write as _;
 		let directory = tempfile::tempdir().unwrap();
 		let root = directory.path();
 		let child = root.join("nested/work");
 		std::fs::create_dir_all(&child).unwrap();
 		let mut shared = String::from("[reader]\ntoken_file='profile.token'\n");
 		for application in APPLICATIONS {
-			shared.push_str(&format!(
-				"[{application}]\nserver='{application}'\ntoken_file='{application}.token'\n"
-			));
+			writeln!(
+				shared,
+				"[{application}]\nserver='{application}'\ntoken_file='{application}.token'"
+			)
+			.unwrap();
 		}
 		std::fs::write(root.join("edda.toml"), shared).unwrap();
 		std::fs::write(
@@ -719,10 +746,13 @@ shard_systems = 1
 			("1day", None, Some(1), true),
 		] {
 			let defaults = shard_policy(None, tier)?;
-			assert_eq!(defaults.systems.map(|n| n.get()), default);
+			assert_eq!(defaults.systems.map(std::num::NonZeroU64::get), default);
 			assert_eq!(defaults.index_systems, tier != "full");
 			let configured = shard_policy(Some(&config), tier)?;
-			assert_eq!(configured.systems.map(|n| n.get()), override_count);
+			assert_eq!(
+				configured.systems.map(std::num::NonZeroU64::get),
+				override_count
+			);
 			assert_eq!(configured.index_systems, index);
 			assert_eq!(configured.zstd_level, if tier == "full" { 9 } else { 3 });
 		}

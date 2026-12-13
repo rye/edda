@@ -1,6 +1,7 @@
 //! Explicit read-only proof against prepared public data, independent of live journals.
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
+use std::io::Write;
 use std::{collections::BTreeMap, fs, path::PathBuf};
 mod support;
 use support::{Client, TemporaryToken};
@@ -42,7 +43,6 @@ async fn real_public_catalog_material_protocol() -> Result<()> {
 		use std::os::unix::fs::OpenOptionsExt;
 		options.mode(0o600);
 	}
-	use std::io::Write;
 	options
 		.open(&token.0)?
 		.write_all(b"synthetic-unused-public-proof-token")?;

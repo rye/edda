@@ -61,6 +61,10 @@ async fn strict_raw_revision_four_cannot_be_satisfied_by_old_prepared_revisions(
 async fn coordinate_time_unknown_does_not_borrow_fresh_wrapper_or_body_times() -> Result<()> {
 	prove_revision(5).await
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn prove_revision(required_revision: u32) -> Result<()> {
 	let cluster = IsolatedPostgres::start().await?;
 	let database = cluster.create_database().await?;
@@ -212,7 +216,7 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 		required_observed_after: (required_revision == 5).then(|| "2026-10-25T05:00:00Z".into()),
 		retry_seconds: 3600,
 		max_attempts: 3,
-		max_bytes: 1048576,
+		max_bytes: 1_048_576,
 		max_bodies: 100,
 	};
 	let queued = edda_ingestion::enqueue(&mut importer, &request).await?;
@@ -229,7 +233,11 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 		.await?;
 	ensure!(waiting == "waiting_for_source");
 	let available:Vec<i32>=sqlx::query_scalar("SELECT s.normalizer_revision FROM edda_ingestion.source_reference s JOIN edda_ingestion.source_access a ON a.source_id=s.id WHERE a.state='available' ORDER BY s.normalizer_revision").fetch_all(&mut admin).await?;
-	ensure!(available == (1..required_revision as i32).collect::<Vec<_>>());
+	ensure!(
+		available
+			== (1..i32::try_from(required_revision).expect("bounded fixture value"))
+				.collect::<Vec<_>>()
+	);
 	edda_ingestion::register_prepared_source(&mut importer, &prepared[modern_index]).await?;
 	let lease = edda_ingestion::claim(&mut importer, "edsm5-review", 30)
 		.await?
@@ -242,7 +250,9 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 		"revision activation changed permanent identities"
 	);
 	let revisions:Vec<i32>=sqlx::query_scalar("SELECT normalizer_revision FROM edda_catalog.source_artifact WHERE provider='edsm' ORDER BY normalizer_revision").fetch_all(&mut admin).await?;
-	let expected = (1..required_revision as i32).chain([5]).collect::<Vec<_>>();
+	let expected = (1..i32::try_from(required_revision).expect("bounded fixture value"))
+		.chain([5])
+		.collect::<Vec<_>>();
 	ensure!(revisions == expected);
 	let selected: i32 = sqlx::query_scalar(
 		"SELECT o.normalizer_revision FROM edda_read.latest_body_observation o WHERE o.body_id=$1",

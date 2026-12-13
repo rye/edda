@@ -2,6 +2,10 @@
 use super::*;
 use std::sync::{Arc, Mutex};
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "the rowwise reference keeps the same transaction and report for the equivalence fixture"
+)]
 async fn ingest_spansh_chunk_rowwise(
 	db: &mut PgConnection,
 	systems: &[Value],
@@ -71,7 +75,7 @@ async fn ingest_spansh_chunk_rowwise(
 	let mut report = apply_rowwise(&mut tx, "live", patches, artifact, &latest).await?;
 	report.dropped_older_fields += dropped_older_fields;
 	if !changed {
-		measure(Phase::Commit, tx.commit(), |_| 0).await?;
+		measure(Phase::Commit, tx.commit(), |()| 0).await?;
 		return Ok(report);
 	}
 	// A replay has no raw storage churn. Field times can change without data
@@ -85,9 +89,9 @@ async fn ingest_spansh_chunk_rowwise(
 	.0;
 	for (ordinal, address) in addresses.iter().enumerate() {
 		measure(Phase::BaselineSystem, sqlx::query("INSERT INTO edda_galaxy.baseline_system(address,chunk,ordinal) VALUES($1,$2,$3) ON CONFLICT(address) DO UPDATE SET chunk=excluded.chunk,ordinal=excluded.ordinal")
-			.bind(address).bind(&digest).bind(ordinal as i32).execute(&mut *tx), sqlx::postgres::PgQueryResult::rows_affected).await?;
+			.bind(address).bind(&digest).bind(i32::try_from(ordinal)?).execute(&mut *tx), sqlx::postgres::PgQueryResult::rows_affected).await?;
 	}
-	*old_chunks.entry(digest).or_default() -= addresses.len() as i32;
+	*old_chunks.entry(digest).or_default() -= i32::try_from(addresses.len())?;
 	for (chunk, decrement) in old_chunks {
 		if decrement != 0 {
 			sqlx::query("UPDATE edda_galaxy.baseline_chunk SET refs=refs-$2 WHERE hash=$1")
@@ -110,7 +114,7 @@ async fn ingest_spansh_chunk_rowwise(
 		report.ignored = false;
 		report.duplicate = false;
 	}
-	measure(Phase::Commit, tx.commit(), |_| 0).await?;
+	measure(Phase::Commit, tx.commit(), |()| 0).await?;
 	Ok(report)
 }
 async fn compact_fragments_rowwise(db: &mut PgConnection, limit: i64) -> Result<usize> {
@@ -134,7 +138,7 @@ async fn compact_fragments_rowwise(db: &mut PgConnection, limit: i64) -> Result<
 		for (_, ordinal) in &live {
 			retained.push(
 				decoded
-					.get_mut(*ordinal as usize)
+					.get_mut(usize::try_from(*ordinal).context("invalid live baseline ordinal")?)
 					.and_then(Option::take)
 					.context("invalid live baseline ordinal")?,
 			);
@@ -146,13 +150,13 @@ async fn compact_fragments_rowwise(db: &mut PgConnection, limit: i64) -> Result<
 			)
 			.bind(address)
 			.bind(&new)
-			.bind(i as i32)
+			.bind(i32::try_from(i)?)
 			.execute(&mut *db)
 			.await?;
 		}
 		sqlx::query("UPDATE edda_galaxy.baseline_chunk SET refs=refs+$2 WHERE hash=$1")
 			.bind(new)
-			.bind(live.len() as i32)
+			.bind(i32::try_from(live.len())?)
 			.execute(&mut *db)
 			.await?;
 		sqlx::query("DELETE FROM edda_galaxy.baseline_chunk WHERE hash=$1")
@@ -162,6 +166,10 @@ async fn compact_fragments_rowwise(db: &mut PgConnection, limit: i64) -> Result<
 	}
 	Ok(count)
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the isolated comparison preserves the previous row-wise SQL transaction"
+)]
 async fn apply_rowwise(
 	db: &mut PgConnection,
 	world: &str,
@@ -194,7 +202,7 @@ async fn apply_rowwise(
 		sqlx::postgres::PgQueryResult::rows_affected,
 	).await?.rows_affected();
 	if inserted == 0 {
-		measure(Phase::Commit, tx.commit(), |_| 0).await?;
+		measure(Phase::Commit, tx.commit(), |()| 0).await?;
 		return Ok(IngestReport {
 			classification: "duplicate",
 			applied: 0,
@@ -278,7 +286,7 @@ async fn apply_rowwise(
 	// Keep superseded evidence bounded in age with bounded work per ingestion.
 	// SKIP LOCKED cannot remove evidence another writer is about to reference.
 	measure(Phase::EvidencePrune, sqlx::query("DELETE FROM edda_galaxy.evidence WHERE hash IN (SELECT hash FROM edda_galaxy.evidence WHERE refs=0 AND received_at < now()-interval '30 days' ORDER BY received_at,hash LIMIT 100 FOR UPDATE SKIP LOCKED)").execute(&mut *tx), sqlx::postgres::PgQueryResult::rows_affected).await?;
-	measure(Phase::Commit, tx.commit(), |_| 0).await?;
+	measure(Phase::Commit, tx.commit(), |()| 0).await?;
 	Ok(IngestReport {
 		classification: if applied > 0 { "applied" } else { "ignored" },
 		applied,
@@ -364,7 +372,7 @@ async fn count_statements<T>(
 	sqlx::raw_sql("SET log_parameter_max_length=0; SET log_statement='all'")
 		.execute(&mut *db)
 		.await?;
-	let offset = std::fs::metadata(&path)?.len() as usize;
+	let offset = usize::try_from(std::fs::metadata(&path)?.len())?;
 	let result = run(db).await?;
 	let log = std::fs::read_to_string(path)?;
 	sqlx::query("SET log_statement='none'").execute(db).await?;
@@ -378,6 +386,10 @@ async fn count_statements<T>(
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL equivalence and SQL statement proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one isolated database fixture compares writes, replay, compaction, and statement counts"
+)]
 async fn batched_ingestion_equivalence() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let mut batched_counts = Vec::new();
@@ -586,9 +598,9 @@ fn lazy_baseline_hashing_matches_eager_ordering() -> Result<()> {
 		.map(|n| serde_json::from_str::<Value>(n).unwrap());
 	let mut seed = 122_u64;
 	for n in 0..1024 {
-		seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-		let prior = &numbers[(seed >> 32) as usize % numbers.len()];
-		let new = &numbers[(seed >> 48) as usize % numbers.len()];
+		seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+		let prior = &numbers[usize::try_from(seed >> 32)? % numbers.len()];
+		let new = &numbers[usize::try_from(seed >> 48)? % numbers.len()];
 		let prior_time = times[n % times.len()];
 		let time = times[(n / times.len()) % times.len()];
 		let mut actual = Record {
@@ -607,7 +619,7 @@ fn lazy_baseline_hashing_matches_eager_ordering() -> Result<()> {
 			.and_then(|stamp| stamp[0].as_str())
 			.unwrap_or("");
 		if (time, hash(new)) > (previous_time, hash(prior)) {
-			expected.system["number"] = new.clone();
+			expected.system["number"].clone_from(new);
 			expected
 				.stamps
 				.insert("/number".into(), json!([time, "new"]));
@@ -628,6 +640,10 @@ fn lazy_baseline_hashing_matches_eager_ordering() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit disposable local PostgreSQL equivalence and writer timing"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture compares the write paths and then exercises stale preparation"
+)]
 async fn prepared_baseline_equivalence_and_writer_timing() -> Result<()> {
 	use std::time::{Duration, Instant};
 
@@ -723,10 +739,11 @@ async fn prepared_baseline_equivalence_and_writer_timing() -> Result<()> {
 			snapshot(&mut writer).await?,
 			"{phase}"
 		);
+		let batch_count = f64::from(u32::try_from(batches.len())?);
 		eprintln!(
 			"{phase}: {:.3} → {:.3} ms/chunk ({} chunks)",
-			inline_time.as_secs_f64() * 1000. / batches.len() as f64,
-			prepared_time.as_secs_f64() * 1000. / batches.len() as f64,
+			inline_time.as_secs_f64() * 1000. / batch_count,
+			prepared_time.as_secs_f64() * 1000. / batch_count,
 			batches.len()
 		);
 	}

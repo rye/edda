@@ -20,7 +20,7 @@ fn records() -> Vec<Value> {
 	first["population"] = json!(1);
 	first["stations"] = json!([{"id":100,"name":"Synthetic","market":{"updateTime":now,"commodities":[{"name":"gold","supply":5}]}}]);
 	let mut outside = make(0);
-	outside["coords"]["x"] = json!(200000);
+	outside["coords"]["x"] = json!(200_000);
 	outside["bodies"] = json!("must never canonicalize outside");
 	let mut repeated = make(u64::MAX);
 	repeated["population"] = json!(2);
@@ -60,7 +60,7 @@ fn fixture(records: &[Value]) -> Result<(tempfile::TempDir, Config)> {
 		"synthetic gzip fixture cap"
 	);
 	std::fs::write(&source, &compressed)?;
-	preflight::run(preflight::Args {
+	preflight::run(&preflight::Args {
 		source: source.clone(),
 		expected_length: compressed.len() as u64,
 		expected_sha256: format!("{:x}", Sha256::digest(&compressed)),
@@ -90,7 +90,7 @@ fn fixture(records: &[Value]) -> Result<(tempfile::TempDir, Config)> {
 	};
 	Ok((root, config))
 }
-async fn ledger(pg: &IsolatedPostgres, config: &Config) -> Result<()> {
+fn ledger(pg: &IsolatedPostgres, config: &Config) -> Result<()> {
 	let now = Utc::now();
 	// Explicit synthetic-only fixture charges. No production zero-cost fallback.
 	let charges = markets::VerifiedCharges {
@@ -270,17 +270,21 @@ async fn source_engine_resume_and_witness_gate() -> Result<()> {
 async fn resume_proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
-	let result = tokio::select! {r=resume_body(&pg,&monitor)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("owned fixture allocation bound"))};
+	let result = tokio::select! {r=resume_body(&pg,&monitor)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("owned fixture allocation bound"))};
 	drop(monitor);
 	pg.stop().await?;
 	result
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn resume_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Result<()> {
 	let raw = records();
 	for split in [0u64, 1, 3, 4, 5, 7, 8] {
 		let (_database, mut db) = fresh_db(pg).await?;
 		let (_root, config) = fixture(&raw)?;
-		ledger(pg, &config).await?;
+		ledger(pg, &config)?;
 		let partial = execute(
 			&mut db,
 			&config,
@@ -318,7 +322,7 @@ async fn resume_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Res
 	// Missing, extra and changed witnesses must refuse before any new writes.
 	let (_database, mut db) = fresh_db(pg).await?;
 	let (_root, config) = fixture(&raw)?;
-	ledger(pg, &config).await?;
+	ledger(pg, &config)?;
 	let partial = execute(
 		&mut db,
 		&config,
@@ -402,7 +406,7 @@ async fn resume_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Res
 				),
 			};
 			let outcome = prepare(
-				SourceRecord {
+				&SourceRecord {
 					meta,
 					raw: raw[3].clone(),
 				},
@@ -445,17 +449,21 @@ async fn source_engine_atomic_cancel_integrity_and_refusals() -> Result<()> {
 async fn atomic_proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
-	let result = tokio::select! {r=atomic_body(&pg,&monitor)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("owned fixture allocation cap"))};
+	let result = tokio::select! {r=atomic_body(&pg,&monitor)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("owned fixture allocation cap"))};
 	drop(monitor);
 	pg.stop().await?;
 	result
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn atomic_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Result<()> {
 	let raw = records();
 	let (database, mut db) = fresh_db(pg).await?;
 	let (_root, mut config) = fixture(&raw)?;
 	config.batch_records = 64;
-	ledger(pg, &config).await?;
+	ledger(pg, &config)?;
 	ensure!(
 		execute(
 			&mut db,
@@ -537,7 +545,7 @@ async fn atomic_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Res
 	// A DB commit interrupted before file publication resumes from DB, not file.
 	let (_database, mut db) = fresh_db(pg).await?;
 	let (_root, config) = fixture(&raw)?;
-	ledger(pg, &config).await?;
+	ledger(pg, &config)?;
 	ensure!(
 		execute(
 			&mut db,
@@ -564,7 +572,7 @@ async fn atomic_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Res
 	let (_database, mut db) = fresh_db(pg).await?;
 	let (_root, config) = fixture(&raw)?;
 	for rejected in 0..3 {
-		ledger(pg, &config).await?;
+		ledger(pg, &config)?;
 		let mut charge = source::bounded_json(&config.ledger, 65536)?;
 		if rejected == 0 {
 			charge["latest_history_bytes"] = Value::Null;
@@ -602,7 +610,7 @@ async fn atomic_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Res
 	];
 	let (_root, mut config) = fixture(&refused)?;
 	config.batch_records = 64;
-	ledger(pg, &config).await?;
+	ledger(pg, &config)?;
 	let done = execute(&mut db, &config, Cancel::default(), &Hooks::default()).await?;
 	ensure!(
 		done.source_integrity_verified
@@ -619,12 +627,12 @@ async fn atomic_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Res
 			[1,2].iter().map(|body|json!({"id64":42,"name":"Synthetic","coords":{"x":0,"y":0,"z":0},"bodies":[{"bodyId":body,"id64":100}]})).collect::<Vec<_>>()
 		} else {
 			vec![
-				json!({"id64":42,"name":"Synthetic","coords":{"x":0,"y":0,"z":0},"stations":[{"id":101,"market":{"updateTime":Utc::now().to_rfc3339_opts(SecondsFormat::Nanos,true),"commodities":[{"name":"gold","supply":1,"syntheticQuotes":char::from(34).to_string().repeat(900000)}]}}]}),
+				json!({"id64":42,"name":"Synthetic","coords":{"x":0,"y":0,"z":0},"stations":[{"id":101,"market":{"updateTime":Utc::now().to_rfc3339_opts(SecondsFormat::Nanos,true),"commodities":[{"name":"gold","supply":1,"syntheticQuotes":char::from(34).to_string().repeat(900_000)}]}}]}),
 			]
 		};
 		let (_root, mut config) = fixture(&candidate)?;
 		config.batch_records = 64;
-		ledger(pg, &config).await?;
+		ledger(pg, &config)?;
 		let failure = execute(&mut db, &config, Cancel::default(), &Hooks::default())
 			.await
 			.err()
@@ -673,7 +681,7 @@ async fn atomic_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Res
 		}
 		std::fs::write(&config.source, &bytes)?;
 		forge_descriptor_claims(&config, &bytes)?;
-		ledger(pg, &config).await?;
+		ledger(pg, &config)?;
 		ensure!(
 			execute(&mut db, &config, Cancel::default(), &Hooks::default())
 				.await
@@ -747,15 +755,19 @@ async fn source_engine_terminal_repair_without_source_reads() -> Result<()> {
 async fn terminal_proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
-	let result = tokio::select! {r=terminal_body(&pg,&monitor)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("owned fixture allocation cap"))};
+	let result = tokio::select! {r=terminal_body(&pg,&monitor)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("owned fixture allocation cap"))};
 	drop(monitor);
 	pg.stop().await?;
 	result
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn terminal_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Result<()> {
 	let (_database, mut db) = fresh_db(pg).await?;
 	let (root, mut config) = fixture(&records())?;
-	ledger(pg, &config).await?;
+	ledger(pg, &config)?;
 	ensure!(
 		execute(
 			&mut db,
@@ -800,7 +812,7 @@ async fn terminal_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> R
 	config.source = root.path().join("payload-must-not-open");
 	std::fs::create_dir(&config.source)?;
 	for rejected in 0..5 {
-		ledger(pg, &config).await?;
+		ledger(pg, &config)?;
 		let mut charge = source::bounded_json(&config.ledger, 65536)?;
 		match rejected {
 			0 => charge["latest_history_bytes"] = Value::Null,
@@ -830,7 +842,7 @@ async fn terminal_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> R
 			"resource refusal changed terminal checkpoint"
 		);
 	}
-	ledger(pg, &config).await?;
+	ledger(pg, &config)?;
 	// Consistency failures must refuse, even though no reader would be required.
 	let original_report = std::fs::read(&config.report)?;
 	let mut bad_report = source::bounded_json(&config.report, 16 * 1024 * 1024)?;
@@ -971,7 +983,7 @@ async fn source_engine_token_cancellation() -> Result<()> {
 async fn token_proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
-	let result = tokio::select! {r=token_body(&pg,&monitor)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
+	let result = tokio::select! {r=token_body(&pg,&monitor)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
 	println!(
 		"{}",
 		json!({"proof":"P6_token","cluster":monitor.summary()})
@@ -980,11 +992,15 @@ async fn token_proof() -> Result<()> {
 	pg.stop().await?;
 	result
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn token_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Result<()> {
 	let (database, mut db) = fresh_db(pg).await?;
 	let raw = records();
 	let (_root, mut config) = fixture(&raw)?;
-	ledger(pg, &config).await?;
+	ledger(pg, &config)?;
 	execute(
 		&mut db,
 		&config,
@@ -1050,12 +1066,13 @@ async fn token_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Resu
 			});
 			tokio::time::timeout(Duration::from_secs(10), async {
 				loop {
-					let blocked: bool = sqlx::query_scalar("SELECT $2=ANY(pg_blocking_pids($1))")
-						.bind(pid)
-						.bind(blocker_pid)
-						.fetch_one(&mut db)
-						.await?;
-					if blocked {
+					let waiting_for_lock: bool =
+						sqlx::query_scalar("SELECT $2=ANY(pg_blocking_pids($1))")
+							.bind(pid)
+							.bind(blocker_pid)
+							.fetch_one(&mut db)
+							.await?;
+					if waiting_for_lock {
 						break;
 					}
 					tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1122,7 +1139,7 @@ async fn token_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Resu
 		let (database, mut db) = fresh_db(pg).await?;
 		let raw = records();
 		let (root, mut config) = fixture(&raw)?;
-		ledger(pg, &config).await?;
+		ledger(pg, &config)?;
 		let token = Cancel::default();
 		let hooks = Hooks {
 			cancel_before_eof_commit: !after_commit,
@@ -1208,7 +1225,7 @@ async fn source_engine_restricted_role_resume_and_terminal() -> Result<()> {
 		let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
 		let result = tokio::select! {
 			r = restricted_body(&pg,&monitor) => r,
-			_ = monitor.violation() => Err(anyhow::anyhow!("fixture allocation bound")),
+			() = monitor.violation() => Err(anyhow::anyhow!("fixture allocation bound")),
 		};
 		println!(
 			"{}",
@@ -1241,7 +1258,7 @@ async fn restricted_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) ->
 	tiered::grant_import_writer(&mut owner, "fixture_engine_writer").await?;
 	let raw = records();
 	let (_root, config) = fixture(&raw)?;
-	ledger(pg, &config).await?;
+	ledger(pg, &config)?;
 	let options = database.options().username("fixture_engine_writer");
 	let partial = execute_owned(
 		PgConnection::connect_with(&options).await?,
@@ -1260,7 +1277,7 @@ async fn restricted_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) ->
 	sqlx::raw_sql("TRUNCATE edda_galaxy_v1.import_seen,edda_galaxy_v1.import_seen_lease")
 		.execute(&mut owner)
 		.await?;
-	ledger(pg, &config).await?;
+	ledger(pg, &config)?;
 	let done = execute_owned(
 		PgConnection::connect_with(&options).await?,
 		&config,
@@ -1295,7 +1312,7 @@ async fn source_engine_terminal_refuses_infeasible_outcomes() -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(240),async {
 		let mut pg=IsolatedPostgres::start().await?;
 		let monitor=footprint::Monitor::start(pg.root().into(),pg.data_dir().join("pg_wal"));
-		let result=tokio::select! {r=terminal_outcomes_body(&pg)=>r,_=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
+		let result=tokio::select! {r=terminal_outcomes_body(&pg)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
 		println!("{}",json!({"proof":"terminal_outcome_conservation","cluster":monitor.summary()}));
 		drop(monitor);pg.stop().await?;result
 	}).await??;
@@ -1305,7 +1322,7 @@ async fn terminal_outcomes_body(pg: &IsolatedPostgres) -> Result<()> {
 	let (_database, mut db) = fresh_db(pg).await?;
 	let raw = records();
 	let (_root, mut config) = fixture(&raw[..2])?;
-	ledger(pg, &config).await?;
+	ledger(pg, &config)?;
 	let interrupted = execute(
 		&mut db,
 		&config,
@@ -1381,7 +1398,7 @@ async fn source_engine_query_facades_report_durable_coverage() -> Result<()> {
 		let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
 		let result = tokio::select! {
 			r = query_coverage_body(&pg) => r,
-			_ = monitor.violation() => Err(anyhow::anyhow!("fixture allocation bound")),
+			() = monitor.violation() => Err(anyhow::anyhow!("fixture allocation bound")),
 		};
 		println!(
 			"{}",
@@ -1394,11 +1411,15 @@ async fn source_engine_query_facades_report_durable_coverage() -> Result<()> {
 	.await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn query_coverage_body(pg: &IsolatedPostgres) -> Result<()> {
 	let (database, mut owner) = fresh_db(pg).await?;
 	let raw = records();
 	let (_root, config) = fixture(&raw[..2])?;
-	ledger(pg, &config).await?;
+	ledger(pg, &config)?;
 	let prefix = execute(
 		&mut owner,
 		&config,
@@ -1422,7 +1443,7 @@ async fn query_coverage_body(pg: &IsolatedPostgres) -> Result<()> {
 	let source_hash = Preflight::load(&config.report)?.sha;
 	for (scanned, status) in [(1, "partial"), (2, "complete_for_artifact")] {
 		if scanned == 2 {
-			ledger(pg, &config).await?;
+			ledger(pg, &config)?;
 			let done = execute(&mut owner, &config, Cancel::default(), &Hooks::default()).await?;
 			ensure!(
 				done.progress.accounting.completed()?,

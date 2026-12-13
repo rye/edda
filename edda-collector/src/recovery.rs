@@ -1,12 +1,17 @@
 //! Explicit rejected-record recovery.
-use super::*;
+use super::{Context, HashSet, MAX_BATCH_RECORDS, Result, Store, Uuid, ensure};
 impl Store {
+	#[must_use]
 	pub fn is_paused(&self) -> bool {
 		self.state.paused
 	}
 
 	/// Explicit offline control under the existing exclusive state lock.
 	/// Retains enrollment, raw records, cursors and rejection diagnostics.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the pause state cannot be persisted.
 	pub fn set_paused(&mut self, paused: bool) -> Result<serde_json::Value> {
 		let changed = self.state.paused != paused;
 		if changed {
@@ -49,6 +54,7 @@ impl Store {
 	}
 
 	/// Transport diagnostics deliberately omit raw lines, file paths and server text.
+	#[must_use]
 	pub fn status(&self) -> serde_json::Value {
 		serde_json::json!({
 			"collector_id":self.state.collector_id,"stream_id":self.state.stream_id,
@@ -69,6 +75,11 @@ impl Store {
 	}
 
 	/// Clear only a matching diagnostic block; no raw record/cursor is removed or changed.
+	///
+	/// # Errors
+	///
+	/// Returns an error if rejection evidence does not match the pending blocked delivery, or the
+	/// recovery state cannot be persisted.
 	pub fn retry_rejections(&mut self, expected: Uuid) -> Result<serde_json::Value> {
 		let report = self
 			.state

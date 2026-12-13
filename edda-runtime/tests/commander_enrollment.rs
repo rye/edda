@@ -32,11 +32,11 @@ async fn fixture() -> Result<Fixture> {
 		collector_id: CollectorId::new("synthetic-enrollment")?,
 		stream_id: "synthetic-stream".into(),
 		max_history_records: 100,
-		max_raw_bytes: 1048576,
-		max_archive_bytes: 2097152,
+		max_raw_bytes: 1_048_576,
+		max_archive_bytes: 2_097_152,
 		max_artifacts: 100,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 32,
 			max_material_name_bytes: 128,
 			max_exploration_systems: 32,
@@ -310,6 +310,10 @@ async fn login_audit_never_commits_caller_work_or_grants_operator_authority() ->
 
 #[tokio::test]
 #[ignore = "explicit owned PostgreSQL unsafe private SQL enrollment refusal"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn unsafe_candidates_and_bound_grants_are_refused_atomically_without_repairs() -> Result<()> {
 	let mut f = fixture().await?;
 	let candidate = format!("{}_candidate", f.database.name());

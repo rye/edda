@@ -8,6 +8,12 @@ mod common;
 mod resources;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
+
+#[derive(Parser)]
+struct CacheCli {
+	#[command(subcommand)]
+	command: edda_cache::operator::Command,
+}
 use edda_cache::{WatermarkSelection, select_watermark_plan};
 use edda_catalog::retention::EvictionTier;
 use edda_domain::{CoarseInterest, CommanderId, PositionLy, SystemAddress, SystemId};
@@ -22,7 +28,7 @@ struct Fixture {
 	ids: BTreeMap<u64, SystemId>,
 	policy: edda_cache::Policy,
 	resource: resources::ResourceFixture,
-	_cluster: IsolatedPostgres,
+	cluster: IsolatedPostgres,
 }
 fn limits() -> WatermarkSelection {
 	WatermarkSelection {
@@ -115,7 +121,7 @@ impl Fixture {
 			required_observed_after: None,
 			retry_seconds: 3600,
 			max_attempts: 2,
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_bodies: 100,
 		};
 		edda_ingestion::enqueue(&mut admin, &request).await?;
@@ -132,12 +138,12 @@ impl Fixture {
 			ids,
 			policy,
 			resource,
-			_cluster: cluster,
+			cluster,
 		})
 	}
 	async fn pressure(&mut self) -> Result<()> {
 		let mut p = self.resource.policy.clone();
-		p.max_database_bytes = 1048576;
+		p.max_database_bytes = 1_048_576;
 		edda_ingestion::configure_resource_policy(&mut self.admin, &p).await?;
 		ensure!(
 			edda_ingestion::observe_resources(&mut self.admin).await?["pressure_latched"] == true
@@ -162,6 +168,10 @@ impl Fixture {
 
 #[tokio::test]
 #[ignore = "owned isolated restricted cache bounded watermark selection, ranking/cost/protection and dry-run proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn restricted_selector_ranks_only_eligible_bounded_detail_without_deletion() -> Result<()> {
 	let mut f = Fixture::new(false).await?;
 	ensure!(f.plan().await?["status"] == "no_database_reclaim_target");
@@ -195,12 +205,7 @@ async fn restricted_selector_ranks_only_eligible_bounded_detail_without_deletion
 		f.execute(&plan).await.is_err(),
 		"disabled policy executed selector plan"
 	);
-	#[derive(Parser)]
-	struct CacheCli {
-		#[command(subcommand)]
-		command: edda_cache::operator::Command,
-	}
-	let limits_path = f._cluster.root().join("watermark-limits.json");
+	let limits_path = f.cluster.root().join("watermark-limits.json");
 	std::fs::write(&limits_path, serde_json::to_vec(&limits())?)?;
 	let command = CacheCli::try_parse_from([
 		"cache",
@@ -393,6 +398,10 @@ async fn standalone_bound_upgrade_preserves_old_permissions_and_new_role_isolati
 
 #[tokio::test]
 #[ignore = "owned actual pg_dump/restore frozen watermark metadata, closed CONNECT and post-restore resource fence refusal"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn offline_backup_retains_frozen_metadata_but_never_activates_restored_plan() -> Result<()> {
 	use edda_runtime::backup::{self, BackupLimits, BackupOptions, LocalTools, RestoreOptions};
 	use std::{
@@ -415,7 +424,7 @@ async fn offline_backup_retains_frozen_metadata_but_never_activates_restored_pla
 			.fetch_one(&mut f.admin)
 			.await?;
 	f.cache.close().await?;
-	let archive = f._cluster.root().join("watermark-archive");
+	let archive = f.cluster.root().join("watermark-archive");
 	fs::DirBuilder::new().mode(0o700).create(&archive)?;
 	for name in ["records", "batches"] {
 		fs::DirBuilder::new()
@@ -438,7 +447,7 @@ async fn offline_backup_retains_frozen_metadata_but_never_activates_restored_pla
 		file.write_all(bytes)?;
 		file.sync_all()?;
 	}
-	let bundle = f._cluster.root().join("watermark-bundle");
+	let bundle = f.cluster.root().join("watermark-bundle");
 	let local = |cluster: &IsolatedPostgres| LocalTools {
 		bin_dir: cluster.bin_dir().into(),
 		socket_dir: cluster.socket_dir(),
@@ -448,7 +457,7 @@ async fn offline_backup_retains_frozen_metadata_but_never_activates_restored_pla
 		backup::backup(
 			&mut f.admin,
 			&BackupOptions {
-				local: local(&f._cluster),
+				local: local(&f.cluster),
 				archive_dir: archive,
 				output_dir: bundle.clone(),
 				limits: BackupLimits::default()
@@ -506,6 +515,6 @@ async fn offline_backup_retains_frozen_metadata_but_never_activates_restored_pla
 		ensure!(closed, "restored role activated");
 	}
 	target.assert_storage_bound()?;
-	f._cluster.assert_storage_bound()?;
+	f.cluster.assert_storage_bound()?;
 	Ok(())
 }

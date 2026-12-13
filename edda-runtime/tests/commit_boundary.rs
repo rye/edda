@@ -84,7 +84,7 @@ impl Fixture {
 			required_observed_after: None,
 			retry_seconds: 3600,
 			max_attempts: 3,
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_bodies: 100,
 		};
 		edda_ingestion::enqueue(&mut importer, &request).await?;

@@ -5,17 +5,11 @@ use edda_events::{JournalEvent, RecentPage, STREAM_SCHEMA_VERSION, StreamMessage
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Duration};
 impl Bridge {
-	pub(crate) async fn wait(&self, args: WaitArgs) -> Result<Value> {
-		let _permit = self
-			.slots
-			.clone()
-			.try_acquire_owned()
-			.context("too many concurrent bridge calls")?;
-		let mut url = self.base.join("/v1/commander/events")?;
-		url.query_pairs_mut()
-			.append_pair("types", &args.types.join(","));
-		let types = args.types.into_iter().collect::<BTreeSet<_>>();
-		let deadline = tokio::time::Instant::now() + Duration::from_secs(args.timeout_seconds);
+	async fn connect_events(
+		&self,
+		url: reqwest::Url,
+		deadline: tokio::time::Instant,
+	) -> Result<reqwest::Response> {
 		let response = tokio::time::timeout_at(
 			deadline,
 			self.http
@@ -40,7 +34,21 @@ impl Bridge {
 				.is_some_and(|v| v.split(';').next() == Some("text/event-stream")),
 			"server response is not an event stream"
 		);
-		let mut response = response;
+		Ok(response)
+	}
+
+	pub(crate) async fn wait(&self, args: WaitArgs) -> Result<Value> {
+		let _permit = self
+			.slots
+			.clone()
+			.try_acquire_owned()
+			.context("too many concurrent bridge calls")?;
+		let mut url = self.base.join("/v1/commander/events")?;
+		url.query_pairs_mut()
+			.append_pair("types", &args.types.join(","));
+		let types = args.types.into_iter().collect::<BTreeSet<_>>();
+		let deadline = tokio::time::Instant::now() + Duration::from_secs(args.timeout_seconds);
+		let mut response = self.connect_events(url, deadline).await?;
 		let mut decoder = sse::Decoder::default();
 		let mut cutoff = None;
 		let mut summaries = Vec::new();
@@ -51,11 +59,7 @@ impl Bridge {
 		'read: loop {
 			let chunk = match tokio::time::timeout_at(deadline, response.chunk()).await {
 				Err(_) => break,
-				Ok(Err(_)) => {
-					reason = "disconnected";
-					break;
-				}
-				Ok(Ok(None)) => {
+				Ok(Err(_) | Ok(None)) => {
 					reason = "disconnected";
 					break;
 				}

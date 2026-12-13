@@ -2,10 +2,12 @@
 use super::super::mapped_slots::MappedSlots;
 use super::*;
 
+fn assert_send_sync<T: Send + Sync>() {}
+
 fn value(n: u64) -> Slot {
 	Slot {
 		sequence: n,
-		event_id: [n as u8; 32],
+		event_id: [n.to_le_bytes()[0]; 32],
 		segment_start: Some(1),
 		pattern: super::super::Pattern {
 			market: Some(u64::MAX),
@@ -65,7 +67,6 @@ fn both_sealed_stores_share_atomic_append_without_conflating_extents() {
 		}
 	);
 	assert!(expected_mapped >= expected_heap);
-	fn assert_send_sync<T: Send + Sync>() {}
 	// A future adapter must preserve this property of the existing default mode;
 	// introducing a non-Send enum variant must not infect all legacy heap users.
 	assert_send_sync::<super::super::ContextIndex<'static>>();
@@ -118,6 +119,5 @@ fn heap_and_prepared_stage_do_not_require_the_mapping_module() {
 		vec![(1, false), (2, true)]
 	);
 	assert!(matches!(destination.extent(), Extent::HeapValues { .. }));
-	fn assert_send_sync<T: Send + Sync>() {}
 	assert_send_sync::<super::super::ContextIndex<'static>>();
 }

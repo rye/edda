@@ -1,5 +1,5 @@
 //! Metadata only. Inventory paths never become payload reads.
-use super::*;
+use super::{Context, Guard, Result, Serialize, add, ensure};
 use std::{
 	collections::{BTreeMap, BTreeSet},
 	fs,

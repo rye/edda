@@ -33,6 +33,9 @@ cargo fmt --all -- --check
 python3 scripts/verify.py fast
 ```
 
+All workspace packages inherit Clippy's pedantic lints, and the fast lane
+treats those warnings as errors.
+
 The fast lane uses nextest for ordinary workspace tests and Cargo for workspace
 doctests. Both use their default ignored-test selection. To list ordinary
 tests without executing them, run `cargo nextest list --workspace --locked --offline`.

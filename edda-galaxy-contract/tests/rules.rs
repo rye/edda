@@ -29,7 +29,7 @@ fn shared_identity_and_world_vectors() -> Result<()> {
 		assert_ne!(live, legacy);
 	}
 	for bad in [
-		json!(18446744073709551615u64),
+		json!(18_446_744_073_709_551_615_u64),
 		json!("-1"),
 		json!("18446744073709551616"),
 		json!("00"),
@@ -48,7 +48,7 @@ fn directory_is_narrow_and_positions_are_validated() -> Result<()> {
 	row["star_class"] = json!("G");
 	assert!(serde_json::from_value::<DirectoryEntry>(row.clone()).is_err());
 	row.as_object_mut().unwrap().remove("star_class");
-	row["position_ly"]["x"] = json!(10000001);
+	row["position_ly"]["x"] = json!(10_000_001);
 	assert!(serde_json::from_value::<DirectoryEntry>(row.clone()).is_err());
 	row["position_ly"]["x"] = json!(0);
 	row["position_ly"]["extra"] = json!(42);
@@ -74,10 +74,13 @@ fn ticks_half_open_edges_and_negative_roots() -> Result<()> {
 		y: 0.,
 		z: 0.,
 	})?;
-	assert_eq!(root.child(7)?.bounds_ticks(), ([524288; 3], [1048576; 3]));
+	assert_eq!(
+		root.child(7)?.bounds_ticks(),
+		([524_288; 3], [1_048_576; 3])
+	);
 	assert_eq!(
 		root.child(1)?.bounds_ticks(),
-		([524288, 0, 0], [1048576, 524288, 524288])
+		([524_288, 0, 0], [1_048_576, 524_288, 524_288])
 	);
 	let mut cell = root;
 	for _ in 0..MAX_DEPTH {
@@ -98,7 +101,10 @@ fn ticks_half_open_edges_and_negative_roots() -> Result<()> {
 	assert_eq!(multilevel.readable(), "v1/-1/1/0/16");
 	assert_eq!(
 		multilevel.bounds_ticks(),
-		([-524288, 1310720, 262144], [-262144, 1572864, 524288])
+		(
+			[-524_288, 1_310_720, 262_144],
+			[-262_144, 1_572_864, 524_288]
+		)
 	);
 	assert_eq!(
 		multilevel.compact(),
@@ -114,7 +120,7 @@ fn ticks_half_open_edges_and_negative_roots() -> Result<()> {
 	assert!(root.child(1)?.contains(boundary)?);
 	assert!(!root.child(0)?.contains(boundary)?);
 	assert!(root.child(0)?.contains(PositionLy {
-		x: 511.9990234375,
+		x: 511.999_023_437_5,
 		..boundary
 	})?);
 	assert!(!root.child(1)?.contains(PositionLy {
@@ -185,16 +191,22 @@ fn region_vectors_and_pinned_run_boundaries() {
 	for (z, row) in map["regionmap"].as_array().unwrap().iter().enumerate() {
 		let mut x = 0;
 		for run in row.as_array().unwrap() {
-			let width = run[0].as_u64().unwrap() as usize;
+			let width = usize::try_from(run[0].as_u64().unwrap()).expect("bounded fixture value");
 			let id = run[1].as_u64().unwrap();
 			if id == 18 {
 				region_cells += width;
 				runs += 1;
 				for px in [x, x + width - 1] {
 					let p = PositionLy {
-						x: -49985. + (px as f64 + 0.5) * 4096. / 83.,
+						x: -49985.
+							+ (f64::from(u32::try_from(px).expect("bounded fixture value")) + 0.5)
+								* 4096.
+								/ 83.,
 						y: 0.,
-						z: -24105. + (z as f64 + 0.5) * 4096. / 83.,
+						z: -24105.
+							+ (f64::from(u32::try_from(z).expect("bounded fixture value")) + 0.5)
+								* 4096.
+								/ 83.,
 					};
 					assert_eq!(region(p), Some(18));
 				}

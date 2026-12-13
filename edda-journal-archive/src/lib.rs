@@ -24,6 +24,10 @@ pub struct ArchiveBatch {
 	pub records: Vec<StoredRecord>,
 }
 impl ArchiveBatch {
+	/// # Errors
+	///
+	/// Returns an error if the record sequence or raw journal content violates archive
+	/// constraints.
 	pub fn new(records: Vec<StoredRecord>) -> Result<Self> {
 		ensure!(
 			!records.is_empty() && records.len() <= MAX_BATCH_RECORDS,
@@ -38,6 +42,11 @@ impl ArchiveBatch {
 
 /// The online writer historically encoded through JSON Value. Preserve its
 /// canonical object ordering as well as the older direct-struct encoding.
+///
+/// # Errors
+///
+/// Returns an error if the value cannot be serialized or exceeds the applicable encoding
+/// bounds.
 pub fn batch_value(records: &[StoredRecord]) -> Result<serde_json::Value> {
 	ensure!(
 		!records.is_empty() && records.len() <= MAX_BATCH_RECORDS,
@@ -99,6 +108,9 @@ struct StrictBatch {
 	records: Vec<StoredRecord>,
 }
 
+/// # Errors
+///
+/// Returns an error if the input is malformed or violates the archive format or size limits.
 pub fn decode_batch(bytes: &[u8], mode: DecodeMode) -> Result<ArchiveBatch> {
 	ensure!(
 		bytes.len() as u64 <= MAX_ARTIFACT_BYTES,
@@ -116,6 +128,9 @@ pub fn decode_batch(bytes: &[u8], mode: DecodeMode) -> Result<ArchiveBatch> {
 	})
 }
 
+/// # Errors
+///
+/// Returns an error if the input is malformed or violates the archive format or size limits.
 pub fn decode_record(bytes: &[u8]) -> Result<StoredRecord> {
 	ensure!(
 		bytes.len() as u64 <= MAX_ARTIFACT_BYTES,
@@ -125,6 +140,10 @@ pub fn decode_record(bytes: &[u8]) -> Result<StoredRecord> {
 }
 
 /// Callers retain control of file opening, permissions, locks and authority.
+///
+/// # Errors
+///
+/// Returns an error if the reader fails or returns more bytes than the configured limit.
 pub fn read_bytes(reader: &mut impl Read, max_bytes: u64) -> Result<Vec<u8>> {
 	ensure!(
 		(1..=MAX_ARTIFACT_BYTES).contains(&max_bytes),
@@ -140,6 +159,7 @@ pub fn read_bytes(reader: &mut impl Read, max_bytes: u64) -> Result<Vec<u8>> {
 }
 
 /// Archive locators are filenames, never paths or caller-selected directories.
+#[must_use]
 pub fn valid_artifact_key(kind: &str, key: &str) -> bool {
 	let Some(stem) = key.strip_suffix(".json") else {
 		return false;

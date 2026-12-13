@@ -1,9 +1,13 @@
-use super::*;
+use super::{
+	BTreeMap, BTreeSet, BodyDetail, BodyIdentity, DirectoryEntry, DirectoryEvidence, Extension,
+	Extensions, Fact, Result, StationDetail, SystemAddress, SystemDetails, SystemMetadata, ensure,
+	normalized_time,
+};
 use serde::Serialize;
 
 pub(super) fn optional<T: Serialize + Clone>(
 	current: &mut Option<Fact<T>>,
-	incoming: &Option<Fact<T>>,
+	incoming: Option<&Fact<T>>,
 ) -> Result<()> {
 	if let Some(incoming) = incoming {
 		if let Some(current) = current {
@@ -68,13 +72,13 @@ pub(super) fn directory(
 		incoming.position_ly,
 		&incoming_evidence.position,
 	))?;
-	current.name = name.value.clone();
+	current.name.clone_from(&name.value);
 	current.position_ly = position.value;
 	evidence.name = stamp(&name);
 	evidence.position = stamp(&position);
 	optional(
 		&mut evidence.source_coordinates,
-		&incoming_evidence.source_coordinates,
+		incoming_evidence.source_coordinates.as_ref(),
 	)?;
 	current.validate()
 }
@@ -85,9 +89,8 @@ fn canonical_identity(
 	match identity {
 		BodyIdentity::BodyAddress(address) => aliases
 			.get(address)
-			.map(|id| BodyIdentity::GameBodyId(*id))
-			.unwrap_or_else(|| identity.clone()),
-		_ => identity.clone(),
+			.map_or_else(|| identity.clone(), |id| BodyIdentity::GameBodyId(*id)),
+		BodyIdentity::GameBodyId(_) => identity.clone(),
 	}
 }
 const PARENT_NAMESPACE: &str = "edda.v1";
@@ -145,7 +148,7 @@ fn resolve_parent(
 			let identity: BodyIdentity = serde_json::from_value(observation.value.clone())?;
 			optional(
 				&mut parent,
-				&Some(Fact {
+				Some(&Fact {
 					value: canonical_identity(&identity, aliases),
 					observed_at: observation.observed_at.clone(),
 					support: observation.support.clone(),
@@ -165,22 +168,25 @@ pub(super) fn merge_body(target: &mut BodyDetail, body: &BodyDetail) -> Result<(
 	target
 		.identity_support
 		.extend(body.identity_support.clone());
-	optional(&mut target.name, &body.name)?;
-	optional(&mut target.body_type, &body.body_type)?;
-	optional(&mut target.sub_type, &body.sub_type)?;
-	optional(&mut target.main_star, &body.main_star)?;
-	optional(&mut target.spectral_class, &body.spectral_class)?;
-	optional(&mut target.landable, &body.landable)?;
-	optional(&mut target.temperature_k, &body.temperature_k)?;
-	optional(&mut target.materials_percent, &body.materials_percent)?;
-	optional(&mut target.parents, &body.parents)?;
+	optional(&mut target.name, body.name.as_ref())?;
+	optional(&mut target.body_type, body.body_type.as_ref())?;
+	optional(&mut target.sub_type, body.sub_type.as_ref())?;
+	optional(&mut target.main_star, body.main_star.as_ref())?;
+	optional(&mut target.spectral_class, body.spectral_class.as_ref())?;
+	optional(&mut target.landable, body.landable.as_ref())?;
+	optional(&mut target.temperature_k, body.temperature_k.as_ref())?;
+	optional(
+		&mut target.materials_percent,
+		body.materials_percent.as_ref(),
+	)?;
+	optional(&mut target.parents, body.parents.as_ref())?;
 	extensions(&mut target.extensions, &body.extensions)
 }
 
 pub(super) fn merge_metadata(target: &mut SystemMetadata, metadata: &SystemMetadata) -> Result<()> {
-	optional(&mut target.population, &metadata.population)?;
-	optional(&mut target.allegiance, &metadata.allegiance)?;
-	optional(&mut target.government, &metadata.government)?;
+	optional(&mut target.population, metadata.population.as_ref())?;
+	optional(&mut target.allegiance, metadata.allegiance.as_ref())?;
+	optional(&mut target.government, metadata.government.as_ref())?;
 	extensions(&mut target.extensions, &metadata.extensions)
 }
 
@@ -192,14 +198,14 @@ pub(super) fn merge_station(target: &mut StationDetail, station: &StationDetail)
 	target
 		.identity_support
 		.extend(station.identity_support.clone());
-	optional(&mut target.parent_body, &station.parent_body)?;
-	optional(&mut target.name, &station.name)?;
-	optional(&mut target.station_type, &station.station_type)?;
+	optional(&mut target.parent_body, station.parent_body.as_ref())?;
+	optional(&mut target.name, station.name.as_ref())?;
+	optional(&mut target.station_type, station.station_type.as_ref())?;
 	optional(
 		&mut target.carrier_docking_access,
-		&station.carrier_docking_access,
+		station.carrier_docking_access.as_ref(),
 	)?;
-	optional(&mut target.services, &station.services)?;
+	optional(&mut target.services, station.services.as_ref())?;
 	extensions(&mut target.extensions, &station.extensions)
 }
 
@@ -210,6 +216,9 @@ pub(super) fn merge_station(target: &mut StationDetail, station: &StationDetail)
 /// and the caller defers the source record. Success at the cap can depend on
 /// grouping: merging A with B can overflow, while merging B with a newer C
 /// first can replace B's witnesses before merging with A.
+///
+/// # Errors
+/// Returns an error when identities, provenance, or the merged details are invalid.
 pub fn reconcile_details(
 	current: &SystemDetails,
 	incoming: &SystemDetails,

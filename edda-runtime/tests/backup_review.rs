@@ -50,6 +50,10 @@ fn duplicate_bundle(source: &Path, target: &Path) -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit isolated backup TOC/database-ACL and failed-postflight quarantine review"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn restore_excludes_database_access_and_durably_marks_failed_postflight() -> Result<()> {
 	let source = IsolatedPostgres::start().await?;
 	let source_db = source.create_database().await?;

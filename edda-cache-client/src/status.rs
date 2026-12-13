@@ -9,7 +9,7 @@ pub struct DemandStatus {
 	pub status: String,
 	pub demand_id: Option<String>,
 	pub state: Option<String>,
-	/// Last controller-computed phase, as of checked_at; not a coverage claim.
+	/// Last controller-computed phase, as of `checked_at`; not a coverage claim.
 	pub phase: Option<String>,
 	pub expires_at: Option<String>,
 	pub checked_at: Option<String>,
@@ -20,6 +20,8 @@ pub struct DemandStatus {
 	pub reason: String,
 }
 impl DemandStatus {
+	/// # Errors
+	/// Returns an error if the status, receipts, or metadata exceed bounds or disagree.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			["available", "not_found", "unavailable"].contains(&self.status.as_str()),
@@ -107,9 +109,11 @@ impl DemandStatus {
 		}
 		Ok(())
 	}
+	#[must_use]
 	pub fn unavailable(reason: &str) -> Self {
 		Self::absent("unavailable", reason)
 	}
+	#[must_use]
 	pub fn not_found() -> Self {
 		Self::absent("not_found", "demand_not_found")
 	}

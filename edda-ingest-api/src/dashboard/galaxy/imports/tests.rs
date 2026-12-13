@@ -67,17 +67,17 @@ fn reports_missing_and_unreadable_checkpoints_and_bounds_the_listing() {
 	let mut tracker = Tracker::default();
 	assert_eq!(tracker.record(scan(root), now)["status"], "missing");
 	fs::create_dir(root.join("imports")).unwrap();
-	fixture.write("imports/ok.json", json!({"ordinal":10,"complete":false}));
+	fixture.write("imports/ok.json", &json!({"ordinal":10,"complete":false}));
 	fs::write(root.join("imports/bad.json"), b"not json").unwrap();
 	fs::write(
 		root.join("imports/large.json"),
-		vec![b' '; MAX_BYTES as usize + 1],
+		vec![b' '; usize::try_from(MAX_BYTES).expect("bounded fixture size") + 1],
 	)
 	.unwrap();
 	#[cfg(unix)]
 	std::os::unix::fs::symlink("ok.json", root.join("imports/link.json")).unwrap();
 	fs::create_dir(root.join("imports/nested")).unwrap();
-	fixture.write("imports/nested/ignored.json", json!({"ordinal":20}));
+	fixture.write("imports/nested/ignored.json", &json!({"ordinal":20}));
 	let first = tracker.record(scan(root), now);
 	let files = first["imports"].as_array().unwrap();
 	let ok = files.iter().find(|item| item["name"] == "ok.json").unwrap();
@@ -96,7 +96,7 @@ fn reports_missing_and_unreadable_checkpoints_and_bounds_the_listing() {
 	let missing = second["imports"].as_array().unwrap().last().unwrap();
 	assert_eq!(missing, &json!({"name":"ok.json","status":"missing"}));
 	for n in 0..MAX_ENTRIES {
-		fixture.write(&format!("imports/{n:03}.json"), json!({"ordinal":0}));
+		fixture.write(&format!("imports/{n:03}.json"), &json!({"ordinal":0}));
 	}
 	let limited = tracker.record(scan(root), now + Duration::from_secs(10));
 	assert_eq!(limited["imports"].as_array().unwrap().len(), MAX_FILES);

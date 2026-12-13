@@ -4,7 +4,7 @@ use edda_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::Connection;
 fn baseline() -> Value {
-	json!({"id64":18446744073709551615u64,"name":"Sol","coords":{"x":0,"y":0,"z":0},"date":"2026-01-01T00:00:00Z","bodies":[{"bodyId":1,"name":"Earth","isLandable":false,"materials":{"iron":10},"updateTime":"2026-01-01T00:00:00Z"}],"stations":[{"id":42,"name":"Port","type":"Coriolis Starport","updateTime":"2026-01-01T00:00:00Z","market":{"updateTime":"2026-01-02T00:00:00Z","commodities":[{"name":"Gold","symbol":"gold","supply":100,"buyPrice":5,"sellPrice":4}],"prohibitedCommodities":[]}}]})
+	json!({"id64":18_446_744_073_709_551_615_u64,"name":"Sol","coords":{"x":0,"y":0,"z":0},"date":"2026-01-01T00:00:00Z","bodies":[{"bodyId":1,"name":"Earth","isLandable":false,"materials":{"iron":10},"updateTime":"2026-01-01T00:00:00Z"}],"stations":[{"id":42,"name":"Port","type":"Coriolis Starport","updateTime":"2026-01-01T00:00:00Z","market":{"updateTime":"2026-01-02T00:00:00Z","commodities":[{"name":"Gold","symbol":"gold","supply":100,"buyPrice":5,"sellPrice":4}],"prohibitedCommodities":[]}}]})
 }
 fn commodity(time: &str, system: &str, list: Option<Value>) -> Value {
 	let mut m = json!({"systemName":system,"stationName":"Port","marketId":42,"timestamp":time});
@@ -123,6 +123,10 @@ async fn dedicated_eddn_schema_contracts() -> Result<()> {
 }
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL lifecycle proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn retained_pipeline_postgres() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let a = pg.create_database().await?;
@@ -328,7 +332,7 @@ async fn retained_pipeline_postgres() -> Result<()> {
 	let reference_mismatches:i64=sqlx::query_scalar("WITH actual AS (SELECT h,count(*) n FROM (SELECT DISTINCT e.world,e.kind,e.key,p.value->>1 h FROM edda_galaxy.entity e CROSS JOIN LATERAL jsonb_array_elements(e.provenance->'v') p(value)) refs GROUP BY h) SELECT count(*) FROM edda_galaxy.evidence e LEFT JOIN actual a ON a.h=e.hash WHERE e.refs<>coalesce(a.n,0)").fetch_one(&mut db).await?;
 	assert_eq!(reference_mismatches, 0);
 	// The dedicated body schema projects signals without erasing known materials.
-	let signals = json!({"$schemaRef":"https://eddn.edcd.io/schemas/fssbodysignals/1","header":{"gameversion":"4.0"},"message":{"event":"FSSBodySignals","timestamp":"2026-10-01T00:00:00Z","SystemAddress":18446744073709551615u64,"StarSystem":"Sol","StarPos":[0,0,0],"BodyID":1,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":2}]}});
+	let signals = json!({"$schemaRef":"https://eddn.edcd.io/schemas/fssbodysignals/1","header":{"gameversion":"4.0"},"message":{"event":"FSSBodySignals","timestamp":"2026-10-01T00:00:00Z","SystemAddress":18_446_744_073_709_551_615_u64,"StarSystem":"Sol","StarPos":[0,0,0],"BodyID":1,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":2}]}});
 	ingest_eddn(&mut db, &signals, "dedicated").await?;
 	let body = read_body(&mut db, u64::MAX, 1).await?.unwrap();
 	assert_eq!(body["signals"][0]["Count"], 2);
@@ -417,7 +421,7 @@ async fn nested_times_exact_identity_and_compact_winners() -> Result<()> {
 	base["bodies"][0]["signals"] =
 		json!({"updateTime":"2026-01-01T00:00:00Z","signals":{"Biological":1}});
 	ingest_spansh_system(&mut db, &base, "base").await?;
-	let signals = json!({"$schemaRef":"https://eddn.edcd.io/schemas/fssbodysignals/1","header":{"gameversion":"4.0"},"message":{"event":"FSSBodySignals","timestamp":"2026-03-01T00:00:00Z","SystemAddress":18446744073709551615u64,"StarSystem":"Sol","StarPos":[0,0,0],"BodyID":1,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":5}]}});
+	let signals = json!({"$schemaRef":"https://eddn.edcd.io/schemas/fssbodysignals/1","header":{"gameversion":"4.0"},"message":{"event":"FSSBodySignals","timestamp":"2026-03-01T00:00:00Z","SystemAddress":18_446_744_073_709_551_615_u64,"StarSystem":"Sol","StarPos":[0,0,0],"BodyID":1,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":5}]}});
 	ingest_eddn(&mut db, &signals, "fresh-signals").await?;
 	base["date"] = json!("2026-06-01T00:00:00Z");
 	base["bodies"][0]["updateTime"] = json!("2026-06-01T00:00:00Z");

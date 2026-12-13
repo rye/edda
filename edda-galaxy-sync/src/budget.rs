@@ -88,7 +88,7 @@ pub fn configure(
 	);
 	totals(&limit, a.bytes, [0; 5])?;
 	let paths = paths
-		.iter()
+		.into_iter()
 		.map(fs::canonicalize)
 		.collect::<std::io::Result<Vec<_>>>()?;
 	let source = source
@@ -144,7 +144,7 @@ pub fn ensure_import(root: &Path, a: &Artifact) -> Result<()> {
 	}
 	let limit = StorageLimit::default();
 	if !matches!(a.kind.as_str(), "day" | "week" | "month") {
-		return configure(root, a, vec![], 21474836480, None, limit);
+		return configure(root, a, vec![], 21_474_836_480, None, limit);
 	}
 	// A rolling-only root tracks files it actually retains. There is no full
 	// artifact or future full-download reservation in this root.
@@ -154,7 +154,7 @@ pub fn ensure_import(root: &Path, a: &Artifact) -> Result<()> {
 		&Config {
 			full_manifest: a.clone(),
 			include_paths: Vec::new(),
-			margin_bytes: 21474836480,
+			margin_bytes: 21_474_836_480,
 			source: None,
 			limit,
 		},
@@ -378,11 +378,7 @@ fn disk_only_report(root: &Path, limit: &StorageLimit) -> Result<Value> {
 	)
 }
 
-async fn open_report(
-	root: &Path,
-	url: &Option<String>,
-	deadline: Option<Instant>,
-) -> Result<Value> {
+async fn open_report(root: &Path, url: Option<&str>, deadline: Option<Instant>) -> Result<Value> {
 	let limit = StorageLimit::load(root)?;
 	if limit.disk_floor.is_some() && !ledger_configured(root)? {
 		return disk_only_report(root, &limit);
@@ -397,9 +393,9 @@ async fn open_report(
 }
 
 // The filesystem walk and PostgreSQL query run off the capture reader's executor.
-pub async fn background_check(root: &Path, url: &Option<String>) -> Result<Value> {
+pub async fn background_check(root: &Path, url: Option<&str>) -> Result<Value> {
 	let root = root.to_path_buf();
-	let url = url.clone();
+	let url = url.map(str::to_owned);
 	let handle = tokio::runtime::Handle::current();
 	let deadline = Instant::now() + AUDIT_TIMEOUT;
 	let r = tokio::time::timeout(
@@ -411,7 +407,7 @@ pub async fn background_check(root: &Path, url: &Option<String>) -> Result<Value
 		tokio::task::spawn_blocking(move || {
 			handle.block_on(async {
 				tokio::time::timeout(AUDIT_TIMEOUT, async {
-					open_report(&root, &url, Some(deadline)).await
+					open_report(&root, url.as_deref(), Some(deadline)).await
 				})
 				.await
 				.context("combined budget operation timed out")?
@@ -426,7 +422,7 @@ pub async fn background_check(root: &Path, url: &Option<String>) -> Result<Value
 	);
 	Ok(r)
 }
-pub async fn report(root: &Path, url: &Option<String>) -> Result<Value> {
+pub async fn report(root: &Path, url: Option<&str>) -> Result<Value> {
 	open_report(root, url, None).await
 }
 async fn admission_report(root: &Path, db: &mut PgConnection) -> Result<Value> {
@@ -466,7 +462,7 @@ async fn report_inner(
 				sample.remaining_reserved_bytes,
 				sample.paths,
 				Some(sample.completed_at),
-				sample.measurement_ms as u128,
+				u128::from(sample.measurement_ms),
 			)
 		} else {
 			let (bytes, remaining, paths) = filesystem_report(root, &config)?;
@@ -501,9 +497,9 @@ async fn report_inner(
 		let mut tables = 0u64;
 		let mut indexes = 0u64;
 		for row in rows {
-			let m = row.get::<i64, _>("main") as u64;
-			let t = row.get::<i64, _>("table_bytes") as u64;
-			let i = row.get::<i64, _>("indexes") as u64;
+			let m = u64::try_from(row.get::<i64, _>("main"))?;
+			let t = u64::try_from(row.get::<i64, _>("table_bytes"))?;
+			let i = u64::try_from(row.get::<i64, _>("indexes"))?;
 			main += m;
 			tables += t;
 			indexes += i;
@@ -594,6 +590,7 @@ impl Monitor {
 #[cfg(test)]
 pub(crate) mod tests {
 	use super::*;
+	use sqlx::Connection;
 	#[test]
 	fn default_budget_preserves_legacy_configs_and_ceiling() -> Result<()> {
 		let root = tempfile::tempdir()?;
@@ -667,8 +664,7 @@ pub(crate) mod tests {
 			configure(&root,&anchor(118_495_356_573),vec![],OVERALL_CEILING_BYTES,Some(source), StorageLimit::default())?;
 			assert_eq!(report_inner(&root,&mut db,false,None).await?["admitted"],false);
 			pg.assert_storage_bound()?;
-			println!("{}",json!({"proof":"fixed_legacy_budget","ceiling_independent_of_source_anchor":true,"legacy_v1_market_relations_charged":true,"over_ceiling_refused":true,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?}));
-			use sqlx::Connection; db.close().await?; pg.stop().await?;
+			println!("{}",json!({"proof":"fixed_legacy_budget","ceiling_independent_of_source_anchor":true,"legacy_v1_market_relations_charged":true,"over_ceiling_refused":true,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})); db.close().await?; pg.stop().await?;
 			Ok::<_,anyhow::Error>(())
 		}).await??;
 		Ok(())

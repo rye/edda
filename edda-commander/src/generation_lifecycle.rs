@@ -25,10 +25,14 @@ pub struct GenerationPolicyFence {
 	pub sha256: String,
 }
 impl GenerationPolicy {
+	/// # Errors
+	///
+	/// Returns an error if the policy, fence, or operation parameters fall outside the configured
+	/// limits.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.version == 1
-				&& self.revision <= i64::MAX as u64
+				&& i64::try_from(self.revision).is_ok()
 				&& (1..=4).contains(&self.resident_limit)
 				&& (1..=128).contains(&self.metadata_limit)
 				&& self.sha256.len() == 64
@@ -45,6 +49,7 @@ impl GenerationPolicy {
 		);
 		Ok(())
 	}
+	#[must_use]
 	pub fn fence(&self) -> GenerationPolicyFence {
 		GenerationPolicyFence {
 			revision: self.revision,
@@ -111,6 +116,10 @@ pub(crate) fn digest(value: &str) -> bool {
 			.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 impl GenerationFence {
+	/// # Errors
+	///
+	/// Returns an error if the policy, fence, or operation parameters fall outside the configured
+	/// limits.
 	pub fn validate(&self) -> Result<()> {
 		self.policy.validate()?;
 		ensure!(
@@ -127,6 +136,10 @@ impl GenerationFence {
 	}
 }
 impl GenerationReclaimPlan {
+	/// # Errors
+	///
+	/// Returns an error if the policy, fence, or operation parameters fall outside the configured
+	/// limits.
 	pub fn validate(&self) -> Result<()> {
 		self.fence.validate()?;
 		let ids = self
@@ -146,7 +159,7 @@ impl GenerationReclaimPlan {
 						.is_ok_and(|n| n.to_string() == c.processed_through)
 					&& digest(&c.prefix_sha256)
 					&& digest(&c.state_sha256)
-					&& (2..=1048576).contains(&c.payload_bytes)),
+					&& (2..=1_048_576).contains(&c.payload_bytes)),
 			"invalid bounded generation reclamation plan"
 		);
 		crate::online::bounded_json(self, 16384)?;
@@ -170,6 +183,10 @@ pub(crate) async fn installed(db: &mut PgConnection) -> Result<bool> {
 	.fetch_one(db)
 	.await?)
 }
+/// # Errors
+///
+/// Returns an error if the database cannot supply valid generation policy or inventory
+/// evidence.
 pub async fn generation_policy(db: &mut PgConnection) -> Result<GenerationPolicy> {
 	edda_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
@@ -190,6 +207,10 @@ pub async fn generation_policy(db: &mut PgConnection) -> Result<GenerationPolicy
 		}
 	}
 }
+/// # Errors
+///
+/// Returns an error if the database cannot supply valid generation policy or inventory
+/// evidence.
 pub async fn generation_usage(db: &mut PgConnection) -> Result<GenerationUsage> {
 	edda_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
@@ -197,7 +218,7 @@ pub async fn generation_usage(db: &mut PgConnection) -> Result<GenerationUsage> 
         crate::repository::lock(&mut tx).await?;
         let value:Value=if installed(&mut tx).await?{sqlx::query_scalar("SELECT edda_commander.generation_usage()").fetch_one(&mut *tx).await?}
         else{sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('total_metadata',count(*),'resident_generations',count(*),'pruned_checkpoints',0,'resident_payload_bytes',coalesce(sum(pg_catalog.octet_length(c.state_bytes)),0)) FROM edda_commander.generation g LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id").fetch_one(&mut *tx).await?};
-        let usage:GenerationUsage=serde_json::from_value(value)?;ensure!(usage.total_metadata<=128&&usage.resident_generations<=4&&usage.pruned_checkpoints<=128&&usage.aborted_generations.unwrap_or(0)<=128&&usage.total_metadata==usage.resident_generations+usage.pruned_checkpoints+usage.aborted_generations.unwrap_or(0)&&usage.resident_payload_bytes<=4194304,"generation inventory exceeds finite lifecycle bounds");Ok::<_,anyhow::Error>(usage)
+        let usage:GenerationUsage=serde_json::from_value(value)?;ensure!(usage.total_metadata<=128&&usage.resident_generations<=4&&usage.pruned_checkpoints<=128&&usage.aborted_generations.unwrap_or(0)<=128&&usage.total_metadata==usage.resident_generations+usage.pruned_checkpoints+usage.aborted_generations.unwrap_or(0)&&usage.resident_payload_bytes<=4_194_304,"generation inventory exceeds finite lifecycle bounds");Ok::<_,anyhow::Error>(usage)
     }.await;
 	match result {
 		Ok(value) => {
@@ -296,7 +317,7 @@ pub(crate) async fn lifecycle(
 	crate::rebind::operator(db).await?;
 	let (root, held) = crate::rebind::root_lock(path)?;
 	let acquired: bool = sqlx::query_scalar("SELECT pg_catalog.pg_try_advisory_lock($1)")
-		.bind(734781944_i64)
+		.bind(734_781_944_i64)
 		.fetch_one(&mut *db)
 		.await?;
 	ensure!(
@@ -321,7 +342,7 @@ pub(crate) async fn lifecycle(
         }
     }.await;
 	let released = sqlx::query_scalar::<_, bool>("SELECT pg_catalog.pg_advisory_unlock($1)")
-		.bind(734781944_i64)
+		.bind(734_781_944_i64)
 		.fetch_one(db)
 		.await;
 	match result {
@@ -336,6 +357,11 @@ pub(crate) async fn lifecycle(
 	}
 }
 /// Data-owning ports. Runtime wrappers perform the required role/ACL preaudit.
+///
+/// # Errors
+///
+/// Returns an error if the database rejects or cannot install the corresponding operator
+/// capability.
 pub async fn setup_generation_lifecycle(
 	db: &mut PgConnection,
 	path: &Path,
@@ -346,6 +372,10 @@ pub async fn setup_generation_lifecycle(
 	policy.validate()?;
 	Ok(policy)
 }
+/// # Errors
+///
+/// Returns an error if the database cannot supply valid generation policy or inventory
+/// evidence.
 pub async fn generation_lifecycle_status(
 	db: &mut PgConnection,
 	path: &Path,
@@ -356,6 +386,10 @@ pub async fn generation_lifecycle_status(
 	status.fence.validate()?;
 	Ok(status)
 }
+/// # Errors
+///
+/// Returns an error if the policy is invalid or the database rejects its revision or
+/// configuration.
 pub async fn configure_generation_policy(
 	db: &mut PgConnection,
 	path: &Path,
@@ -375,6 +409,10 @@ pub async fn configure_generation_policy(
 	policy.validate()?;
 	Ok(policy)
 }
+/// # Errors
+///
+/// Returns an error if the supplied generation or expected state is invalid, or the database
+/// cannot create the plan.
 pub async fn plan_generation_reclaim(
 	db: &mut PgConnection,
 	path: &Path,
@@ -387,6 +425,10 @@ pub async fn plan_generation_reclaim(
 	plan.validate()?;
 	Ok(plan)
 }
+/// # Errors
+///
+/// Returns an error if the operation or its fence is invalid, or the database refuses the
+/// requested generation change.
 pub async fn reclaim_generation_checkpoints(
 	db: &mut PgConnection,
 	path: &Path,

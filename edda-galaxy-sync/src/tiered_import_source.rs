@@ -1,5 +1,12 @@
 //! Read-only source traversal reuses the existing preflight's exact identity and
 //! compressed-byte meter without changing the active preflight implementation.
+#[cfg_attr(
+	not(test),
+	expect(
+		clippy::wildcard_imports,
+		reason = "the parent imports are shared with nested fixture or storage modules"
+	)
+)]
 use super::*;
 use crate::parser;
 use std::io::Read;
@@ -12,9 +19,9 @@ pub(super) mod preflight_reuse {
 	pub(super) fn traverse(
 		file: File,
 		spec: SourceSpec,
-		cancel: Cancel,
+		cancel: &Cancel,
 		stop: Cancel,
-		sender: tokio::sync::mpsc::Sender<SourceRecord>,
+		sender: &tokio::sync::mpsc::Sender<SourceRecord>,
 	) -> Result<StreamProof> {
 		let SourceSpec {
 			path,
@@ -30,10 +37,10 @@ pub(super) mod preflight_reuse {
 		let mut compressed = Meter::new(file);
 		let mut buffered = BufReader::new(&mut compressed);
 		let mut decoder = flate2::bufread::MultiGzDecoder::new(&mut buffered);
-		let mut decoded = Meter::new(&mut decoder);
-		decoded.hash_enabled = false;
+		let mut decompressed = Meter::new(&mut decoder);
+		decompressed.hash_enabled = false;
 		let mut checked = CancelRead {
-			inner: &mut decoded,
+			inner: &mut decompressed,
 			cancel: cancel.clone(),
 			stop,
 		};
@@ -50,7 +57,7 @@ pub(super) mod preflight_reuse {
 				Ok(())
 			},
 		)?;
-		let decompressed = decoded.bytes;
+		let decompressed = decompressed.bytes;
 		drop(decoder);
 		drop(buffered);
 		ensure!(
@@ -150,7 +157,7 @@ impl Reader {
 		let stop = Cancel::default();
 		let worker_stop = stop.clone();
 		let task = tokio::task::spawn_blocking(move || {
-			preflight_reuse::traverse(file, spec, worker_cancel, worker_stop, sender)
+			preflight_reuse::traverse(file, spec, &worker_cancel, worker_stop, &sender)
 		});
 		Self {
 			receiver,
@@ -204,6 +211,24 @@ fn integer(v: &Value, key: &str) -> Result<u64> {
 	v[key]
 		.as_u64()
 		.context("preflight aggregate integer missing")
+}
+fn checked_record_bound(bound: u64) -> Result<usize> {
+	let bound = usize::try_from(bound).context("record cap unsupported")?;
+	ensure!(
+		(1..=MAX_SYSTEM_BYTES).contains(&bound),
+		"record cap unsupported"
+	);
+	Ok(bound)
+}
+
+#[test]
+fn preflight_record_bound_cannot_wrap_to_supported_size() -> Result<()> {
+	assert_eq!(checked_record_bound(1)?, 1);
+	assert_eq!(
+		checked_record_bound((1 << 32) + 1).unwrap_err().to_string(),
+		"record cap unsupported"
+	);
+	Ok(())
 }
 fn sha_valid(s: &str) -> bool {
 	s.len() == 64
@@ -262,30 +287,7 @@ impl Preflight {
 				&& length > 0,
 			"preflight artifact aggregate mismatch"
 		);
-		let identity = v["initial_identity"].clone();
-		for key in [
-			"device",
-			"inode",
-			"links",
-			"logical_bytes",
-			"allocated_bytes",
-		] {
-			integer(&identity, key)?;
-		}
-		for key in ["mtime", "ctime"] {
-			ensure!(
-				identity[key]
-					.as_array()
-					.is_some_and(|a| a.len() == 2 && a.iter().all(Value::is_i64)),
-				"preflight descriptor timestamp malformed"
-			);
-		}
-		ensure!(
-			identity == v["final_descriptor_identity"]
-				&& identity == v["final_path_identity"]
-				&& integer(&identity, "logical_bytes")? == length,
-			"preflight descriptor evidence mismatch"
-		);
+		let identity = checked_identity(&v, length)?;
 		let c = &v["counts"];
 		let scanned = integer(c, "scanned")?;
 		ensure!(
@@ -301,11 +303,7 @@ impl Preflight {
 				== Some(scanned),
 			"preflight projection partition mismatch"
 		);
-		let record_bound = integer(&v, "record_bound")? as usize;
-		ensure!(
-			(1..=MAX_SYSTEM_BYTES).contains(&record_bound),
-			"record cap unsupported"
-		);
+		let record_bound = checked_record_bound(integer(&v, "record_bound")?)?;
 		let report_bound = integer(&v, "report_bound")?;
 		ensure!(
 			(65536..=16 * 1024 * 1024).contains(&report_bound)
@@ -324,11 +322,12 @@ impl Preflight {
 		ensure!(
 			expected_totals.selected_bytes <= expected_totals.object_bytes
 				&& expected_totals.object_bytes <= expected_decoded
-				&& scanned <= i64::MAX as u64,
+				&& i64::try_from(scanned).is_ok(),
 			"preflight byte/ordinal aggregate invalid"
 		);
 		ensure!(
-			(expected_totals.object_bytes as u128) <= (scanned as u128) * (record_bound as u128),
+			u128::from(expected_totals.object_bytes)
+				<= u128::from(scanned) * (record_bound as u128),
 			"preflight object byte bound mismatch"
 		);
 		Ok(Self {
@@ -388,4 +387,32 @@ pub fn classify(raw: &Value) -> ip::Classification {
 		Some(p) if region(p) == Some(18) => ip::Classification::Selected,
 		Some(_) => ip::Classification::Outside,
 	}
+}
+
+fn checked_identity(v: &Value, length: u64) -> Result<Value> {
+	let identity = v["initial_identity"].clone();
+	for key in [
+		"device",
+		"inode",
+		"links",
+		"logical_bytes",
+		"allocated_bytes",
+	] {
+		integer(&identity, key)?;
+	}
+	for key in ["mtime", "ctime"] {
+		ensure!(
+			identity[key]
+				.as_array()
+				.is_some_and(|a| a.len() == 2 && a.iter().all(Value::is_i64)),
+			"preflight descriptor timestamp malformed"
+		);
+	}
+	ensure!(
+		identity == v["final_descriptor_identity"]
+			&& identity == v["final_path_identity"]
+			&& integer(&identity, "logical_bytes")? == length,
+		"preflight descriptor evidence mismatch"
+	);
+	Ok(identity)
 }

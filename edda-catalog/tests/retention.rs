@@ -12,18 +12,22 @@ use sqlx::{Connection, Row};
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL coverage/retention proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof tracks catalog coverage and retention through the same eviction lifecycle"
+)]
 async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	let database = TestDatabase::create().await?;
 	let mut db = database.connect().await?;
 	migrate(&mut db).await?;
 	let mut extracts = vec![];
 	let mut ids = vec![];
-	for address in 1..=4u64 {
+	for address in 1..=4u32 {
 		let extract = Extract::for_system(
-			address,
+			u64::from(address),
 			&format!("System {address}"),
 			PositionLy {
-				x: address as f64,
+				x: f64::from(address),
 				y: 0.0,
 				z: 0.0,
 			},

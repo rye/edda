@@ -213,13 +213,17 @@ async fn receive(endpoint: &str, inbox: &mut Inbox) -> Result<()> {
 	}
 }
 
+#[expect(
+	clippy::option_option,
+	reason = "capture can run without budget checks, with a disk-only budget, or with a database budget"
+)]
 pub async fn listen(
 	root: &Path,
 	endpoint: &str,
 	max: u64,
 	reserve: u64,
 	bound: usize,
-	budget_url: Option<&Option<String>>,
+	budget_url: Option<Option<&str>>,
 ) -> Result<()> {
 	ensure!(
 		(1..=256 * 1024 * 1024).contains(&bound),
@@ -331,7 +335,7 @@ where
 			result = shutdown() => {
 				result.map_err(anyhow::Error::from).and_then(|()| Err(anyhow::anyhow!("second operator interrupt")))
 			}
-			_ = tokio::time::sleep(DRAIN_LIMIT) => Err(anyhow::anyhow!("capture drain deadline exceeded")),
+			() = tokio::time::sleep(DRAIN_LIMIT) => Err(anyhow::anyhow!("capture drain deadline exceeded")),
 		};
 		if let Err(error) = forced {
 			shared.close(Some(format!("{error:#}")));
@@ -424,7 +428,7 @@ impl Processor {
 		)
 	}
 
-	fn decode(&self, frame: Frame) -> Result<Option<spool::Record>> {
+	fn decode(&self, frame: &Frame) -> Result<Option<spool::Record>> {
 		let first = frame.message.get(0);
 		if frame.oversized
 			|| frame.message.len() != 1
@@ -477,6 +481,10 @@ impl Processor {
 		Ok(())
 	}
 
+	#[expect(
+		clippy::needless_pass_by_value,
+		reason = "the processor owns and drops its receiver on exit"
+	)]
 	fn run(
 		mut self,
 		mut queue: Queue,
@@ -579,7 +587,9 @@ impl Processor {
 					let charge = frame.charge;
 					let received = frame.received;
 					let processing_started = Instant::now();
-					match self.decode(frame) {
+					let record = self.decode(&frame);
+					drop(frame);
+					match record {
 						Ok(Some(record)) => {
 							oldest.get_or_insert(received);
 							flush_at.get_or_insert(processing_started + BATCH_WAIT);
@@ -690,6 +700,10 @@ mod tests {
 		Panic,
 	}
 
+	#[expect(
+		clippy::too_many_lines,
+		reason = "one capture fixture owns the sender, SQLite lock, interrupts, and shutdown assertions"
+	)]
 	async fn shutdown_fixture(exit: Exit) -> Result<()> {
 		let dir = tempfile::tempdir()?;
 		let root = dir.path();
@@ -744,7 +758,7 @@ mod tests {
 			assert!(shared.stats.queued_bytes.load(Relaxed) > 0);
 			match exit {
 				Exit::Interrupt | Exit::SecondInterrupt | Exit::BudgetDuringDrain => {
-					interrupt.send(()).unwrap()
+					interrupt.send(()).unwrap();
 				}
 				Exit::Budget => refuse.lock().unwrap().take().unwrap().send(()).unwrap(),
 				Exit::Processor | Exit::Panic => {}
@@ -778,45 +792,42 @@ mod tests {
 		fixture_result?;
 		let latest = spool::Reader::open(root)?.latest()?;
 		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
-		match exit {
-			Exit::Interrupt => {
-				result?;
-				assert_eq!(latest, 300);
-				assert!(events.contains("capture_stop"));
-				assert!(!events.contains("abandoned at shutdown"));
-			}
-			_ => {
-				let error = format!("{:#}", result.unwrap_err());
-				assert!(
-					error.contains(match exit {
-						Exit::Budget | Exit::BudgetDuringDrain => "fixture budget refusal",
-						Exit::SecondInterrupt => "second operator interrupt",
-						Exit::Panic => "fixture receive panic",
-						_ => "queue quota reached",
-					}),
-					"{error}"
-				);
-				let loss = events.find("abandoned at shutdown: queued=").unwrap();
-				assert!(loss < events.find("capture_failed").unwrap());
-				let counts: Vec<u64> = events[loss..]
-					.split('"')
-					.next()
-					.unwrap()
-					.split_whitespace()
-					.skip(3)
-					.take(3)
-					.map(|field| {
-						field
-							.trim_end_matches('"')
-							.split_once('=')
-							.unwrap()
-							.1
-							.parse()
-					})
-					.collect::<std::result::Result<_, _>>()?;
-				assert_eq!(latest + counts[0] + counts[2], 300);
-				assert!(counts[1] > 0);
-			}
+		if let Exit::Interrupt = exit {
+			result?;
+			assert_eq!(latest, 300);
+			assert!(events.contains("capture_stop"));
+			assert!(!events.contains("abandoned at shutdown"));
+		} else {
+			let error = format!("{:#}", result.unwrap_err());
+			assert!(
+				error.contains(match exit {
+					Exit::Budget | Exit::BudgetDuringDrain => "fixture budget refusal",
+					Exit::SecondInterrupt => "second operator interrupt",
+					Exit::Panic => "fixture receive panic",
+					_ => "queue quota reached",
+				}),
+				"{error}"
+			);
+			let loss = events.find("abandoned at shutdown: queued=").unwrap();
+			assert!(loss < events.find("capture_failed").unwrap());
+			let counts: Vec<u64> = events[loss..]
+				.split('"')
+				.next()
+				.unwrap()
+				.split_whitespace()
+				.skip(3)
+				.take(3)
+				.map(|field| {
+					field
+						.trim_end_matches('"')
+						.split_once('=')
+						.unwrap()
+						.1
+						.parse()
+				})
+				.collect::<std::result::Result<_, _>>()?;
+			assert_eq!(latest + counts[0] + counts[2], 300);
+			assert!(counts[1] > 0);
 		}
 		Ok(())
 	}
@@ -1092,9 +1103,9 @@ mod tests {
 			|row| row.get(0),
 		)?;
 		assert_eq!(captured_at, 123);
-		let status: serde_json::Value = crate::storage::load(&root.join("listener.json"))?;
-		assert_eq!(status["channel_dropped_messages"], losses);
-		assert_eq!(status["channel_depth_bytes"], 0);
+		let snapshot: serde_json::Value = crate::storage::load(&root.join("listener.json"))?;
+		assert_eq!(snapshot["channel_dropped_messages"], losses);
+		assert_eq!(snapshot["channel_depth_bytes"], 0);
 		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
 		assert!(
 			events

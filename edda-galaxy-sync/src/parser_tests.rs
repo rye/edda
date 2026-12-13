@@ -14,7 +14,7 @@ fn outcome(result: Result<u64>) -> Result<u64, String> {
 	result.map_err(|error| format!("{error:#}"))
 }
 
-fn compare_array(input: &[u8], max: usize, capacity: usize) -> Result<()> {
+fn compare_array(input: &[u8], max: usize, capacity: usize) {
 	let reader = || BufReader::with_capacity(capacity, input);
 	let mut expected = Vec::new();
 	let old = outcome(baseline::array(&mut reader(), max, |meta, value, raw| {
@@ -57,7 +57,6 @@ fn compare_array(input: &[u8], max: usize, capacity: usize) -> Result<()> {
 			.map(|(ordinal, _, _, _, bytes)| (ordinal, bytes))
 			.collect::<Vec<_>>()
 	);
-	Ok(())
 }
 
 fn compare_lines(input: &[u8], max: usize) {
@@ -78,7 +77,7 @@ fn compare_lines(input: &[u8], max: usize) {
 }
 
 #[test]
-fn agrees_with_legacy_parser_on_records_and_errors() -> Result<()> {
+fn agrees_with_legacy_parser_on_records_and_errors() {
 	let mut records = [
 		br#"{"id64":18446744073709551615,"huge":18446744073709551616,"negative":-123456789012345678901234567890,"exponent":1e9999,"decimal":1.0000,"zero":-0}"#.as_slice(),
 		r#"{"\uD83D\uDE00":{"😀":1},"é":1,"a\"b":2,"a\\b":3,"\u0000":4,"x":[{"same":0},{"same":1}]}"#.as_bytes(),
@@ -108,7 +107,7 @@ fn agrees_with_legacy_parser_on_records_and_errors() -> Result<()> {
 		let lines = [b" \r\n{}\n\t\n".as_slice(), raw].concat();
 		compare_lines(&lines, 4096);
 		for capacity in [1, 2, 7, 31, 8192] {
-			compare_array(&array, 4096, capacity)?;
+			compare_array(&array, 4096, capacity);
 		}
 	}
 	let large = (0..=edda_sources::MAX_KEYS_PER_OBJECT)
@@ -116,13 +115,12 @@ fn agrees_with_legacy_parser_on_records_and_errors() -> Result<()> {
 		.collect::<Vec<_>>()
 		.join(",");
 	let oversized = format!("{{\"dup\":0,\"dup\":1,{large}}}");
-	compare_array(format!("[{oversized}]").as_bytes(), oversized.len(), 8192)?;
+	compare_array(format!("[{oversized}]").as_bytes(), oversized.len(), 8192);
 	compare_lines(oversized.as_bytes(), oversized.len());
-	Ok(())
 }
 
 #[test]
-fn agrees_with_legacy_parser_on_framing_and_byte_bounds() -> Result<()> {
+fn agrees_with_legacy_parser_on_framing_and_byte_bounds() {
 	for input in [
 		br#" [{"x":[{"y":"\uD83D\uDE00 \\\" }"}]}, {}]"#.as_slice(),
 		b"[{},]",
@@ -134,12 +132,11 @@ fn agrees_with_legacy_parser_on_framing_and_byte_bounds() -> Result<()> {
 		for truncated in 0..=input.len() {
 			for max in [0, 1, 2, 17, 4096] {
 				for capacity in [1, 7, 8192] {
-					compare_array(&input[..truncated], max, capacity)?;
+					compare_array(&input[..truncated], max, capacity);
 				}
 			}
 		}
 	}
-	Ok(())
 }
 
 #[test]
@@ -149,7 +146,7 @@ fn framed_and_serialized_sizes_account_for_json_spelling() -> Result<()> {
 	parser::array_with_raw_record(&mut input.as_slice(), 4096, |meta, value, raw| {
 		let serialized = serde_json::to_vec(&value)?.len();
 		assert_eq!(serialized_size(&value)?, serialized);
-		assert_eq!(meta.original_object_bytes as usize, raw.len());
+		assert_eq!(usize::try_from(meta.original_object_bytes)?, raw.len());
 		sizes.push((raw.len(), serialized));
 		Ok(())
 	})?;
@@ -161,11 +158,15 @@ fn framed_and_serialized_sizes_account_for_json_spelling() -> Result<()> {
 
 #[test]
 #[ignore = "release-mode synthetic gzip parser throughput benchmark"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the benchmark compares both parsers on one fixture before measuring throughput"
+)]
 fn benchmark_gzip_parser() -> Result<()> {
 	use flate2::{Compression, read::MultiGzDecoder, write::GzEncoder};
 	use std::{hint::black_box, io::Write, time::Instant};
 
-	const RECORDS: u64 = 10_000;
+	const RECORDS: u32 = 10_000;
 	const MAX: usize = 64 * 1024;
 	let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
 	gzip.write_all(b"[")?;
@@ -174,14 +175,14 @@ fn benchmark_gzip_parser() -> Result<()> {
 	for ordinal in 1..=RECORDS {
 		let bodies = (0..12 + ordinal % 17)
 			.map(|id| {
-				let subtype =
-					["High metal content world", "Rocky body", "Icy body"][(id % 3) as usize];
+				let index = usize::try_from(id % 3).expect("body type index is less than three");
+				let subtype = ["High metal content world", "Rocky body", "Icy body"][index];
 				json!({
 					"bodyId": id, "name": format!("Sector {} A {id}", ordinal % 4096),
 					"subType": subtype,
 					"isLandable": id % 2 == 0,
-					"gravity": (100 + id * 17 + ordinal % 15) as f64 / 1000.0,
-					"distanceToArrival": (86535 + id * 977) as f64 / 100.0,
+					"gravity": f64::from(100 + id * 17 + ordinal % 15) / 1000.0,
+					"distanceToArrival": f64::from(86_535 + id * 977) / 100.0,
 					"materials": {"Iron": 21.48, "Nickel": 6.72, "Carbon": 15.21},
 				})
 			})
@@ -250,7 +251,7 @@ fn benchmark_gzip_parser() -> Result<()> {
 		proof
 	);
 	assert!(expected.next().is_none());
-	assert_eq!(proof.0, RECORDS);
+	assert_eq!(proof.0, u64::from(RECORDS));
 	assert!((1..RECORDS).contains(&proof.1));
 
 	let mut rates = [Vec::new(), Vec::new()];
@@ -260,14 +261,14 @@ fn benchmark_gzip_parser() -> Result<()> {
 			let result = run(old, &mut |_, _| Ok(()))?;
 			let elapsed = start.elapsed();
 			assert_eq!(result, proof);
-			rates[usize::from(!old)].push(RECORDS as f64 / elapsed.as_secs_f64());
+			rates[usize::from(!old)].push(f64::from(RECORDS) / elapsed.as_secs_f64());
 		}
 	}
 	for rate in &mut rates {
 		rate.sort_by(f64::total_cmp);
 	}
 	let (old, new) = (rates[0][2], rates[1][2]);
-	let average_bytes = object_bytes as f64 / RECORDS as f64;
+	let average_bytes = f64::from(u32::try_from(object_bytes)?) / f64::from(RECORDS);
 	eprintln!(
 		"{RECORDS} records, {} selected, {average_bytes:.0} bytes/record, {} gzip bytes",
 		proof.1,

@@ -17,7 +17,7 @@ use std::{
 };
 
 struct Fixture {
-	_cluster: IsolatedPostgres,
+	cluster: IsolatedPostgres,
 	db: PgConnection,
 	roles: RoleSet,
 	root: PathBuf,
@@ -36,11 +36,11 @@ async fn fixture() -> Result<Fixture> {
 		collector_id: CollectorId::new("operator-review")?,
 		stream_id: "operator-stream".into(),
 		max_history_records: 100,
-		max_raw_bytes: 1048576,
-		max_archive_bytes: 2097152,
+		max_raw_bytes: 1_048_576,
+		max_archive_bytes: 2_097_152,
 		max_artifacts: 100,
 		checkpoint: CheckpointBounds {
-			max_bytes: 1048576,
+			max_bytes: 1_048_576,
 			max_material_items_per_category: 32,
 			max_material_name_bytes: 128,
 			max_exploration_systems: 32,
@@ -90,7 +90,7 @@ async fn fixture() -> Result<Fixture> {
 		.execute(&mut db)
 		.await?;
 	Ok(Fixture {
-		_cluster: cluster,
+		cluster,
 		db,
 		roles,
 		root: archive.path,
@@ -113,7 +113,7 @@ async fn action(
 ) -> Result<()> {
 	match action {
 		Action::CommanderBackupAudit => {
-			edda_commander::verify_backup_archive(db, root, lock, 100, 100, 2097152, 60, None)
+			edda_commander::verify_backup_archive(db, root, lock, 100, 100, 2_097_152, 60, None)
 				.await?;
 		}
 		Action::RuntimeRoleAudit => {
@@ -188,7 +188,7 @@ async fn raw_begin_is_refused_without_implicit_caller_commit_or_owned_state_chan
 			));
 		}
 	}
-	f._cluster.assert_storage_bound()?;
+	f.cluster.assert_storage_bound()?;
 	ensure!(
 		failures.is_empty(),
 		"raw caller transaction boundary failed: {failures:?}"
@@ -228,7 +228,7 @@ async fn idle_and_typed_sqlx_outer_transactions_keep_supported_composition_and_r
 			"{kind:?} failed typed caller rollback"
 		);
 	}
-	f._cluster.assert_storage_bound()?;
+	f.cluster.assert_storage_bound()?;
 	Ok(())
 }
 
@@ -271,7 +271,7 @@ async fn workflow(db: &mut PgConnection, root: &Path, restoring: bool) -> Result
 #[ignore = "explicit isolated top-level filesystem workflow refuses tracked and raw outer transactions before IO"]
 async fn filesystem_workflows_require_idle_before_tools_paths_or_caller_commit() -> Result<()> {
 	let mut f = fixture().await?;
-	let output = f._cluster.root().join("nonexistent-workflow-inputs");
+	let output = f.cluster.root().join("nonexistent-workflow-inputs");
 	let before = inventory(&mut f.db).await?;
 	for restoring in [false, true] {
 		let expected = if restoring {
@@ -313,7 +313,7 @@ async fn filesystem_workflows_require_idle_before_tools_paths_or_caller_commit()
 		ensure!(retained == transaction && rows(&mut f.db).await? == 0);
 		ensure!(inventory(&mut f.db).await? == before && !output.exists());
 	}
-	f._cluster.assert_storage_bound()?;
+	f.cluster.assert_storage_bound()?;
 	Ok(())
 }
 
@@ -337,6 +337,6 @@ async fn storage_snapshot_requires_idle_and_never_ends_a_caller_transaction() ->
 	sqlx::query("ROLLBACK").execute(&mut f.db).await?;
 	let report = edda_runtime::storage(&mut f.db, false).await?;
 	ensure!(report["scope"] == "operator_only" && inventory(&mut f.db).await? == before);
-	f._cluster.assert_storage_bound()?;
+	f.cluster.assert_storage_bound()?;
 	Ok(())
 }

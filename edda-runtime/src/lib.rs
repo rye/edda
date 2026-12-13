@@ -57,6 +57,7 @@ impl Default for RoleSet {
 	}
 }
 impl RoleSet {
+	#[must_use]
 	pub fn with_prefix(prefix: &str) -> Self {
 		Self {
 			catalog_owner: format!("{prefix}_cat_owner"),
@@ -67,6 +68,7 @@ impl RoleSet {
 			public_reader: format!("{prefix}_reader"),
 		}
 	}
+	#[must_use]
 	pub fn names(&self) -> Vec<String> {
 		vec![
 			self.catalog_owner.clone(),
@@ -77,6 +79,8 @@ impl RoleSet {
 			self.public_reader.clone(),
 		]
 	}
+	/// # Errors
+	/// Returns an error if role identifiers are invalid or alias one another.
 	pub fn validate(&self) -> Result<()> {
 		let names = self.names();
 		for name in &names {
@@ -108,6 +112,8 @@ fn quote(name: &str) -> Result<String> {
 	identifier(name)?;
 	Ok(format!("\"{name}\""))
 }
+/// # Errors
+/// Returns an error if schema migration or migration preflight fails.
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	edda_pg_session::ensure_typed_or_idle_connection(db)
 		.await
@@ -141,9 +147,11 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	tx.commit().await?;
 	Ok(())
 }
+/// # Errors
+/// Returns an error if the database cannot report the current role configuration.
 pub async fn role_status(db: &mut PgConnection) -> Result<Value> {
 	let row = sqlx::query("SELECT version,roles FROM edda_runtime.role_binding WHERE singleton")
 		.fetch_optional(db)
 		.await?;
-	Ok(row.map(|r|json!({"configured":true,"version":r.get::<i32,_>("version"),"roles":r.get::<Value,_>("roles")})).unwrap_or_else(||json!({"configured":false})))
+	Ok(row.map_or_else(||json!({"configured":false}), |r|json!({"configured":true,"version":r.get::<i32,_>("version"),"roles":r.get::<Value,_>("roles")})))
 }

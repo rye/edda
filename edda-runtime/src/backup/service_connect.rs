@@ -1,6 +1,9 @@
 //! Explicit source-only CONNECT exclusions. These principals never join the
 //! ownership/object-ACL allowlist or restored role manifest.
-use super::{tools::Endpoint, *};
+use super::{
+	BackupSnapshot, Deserialize, OpenOptions, Path, PgConnection, Read, Result, RoleSet, Serialize,
+	ensure, fs, roles, tools::Endpoint,
+};
 use crate::CommanderCapability;
 use std::collections::BTreeSet;
 
@@ -18,6 +21,8 @@ pub struct ServiceConnectLogin {
 	pub capability: CommanderCapability,
 }
 impl CommanderServiceConnect {
+	/// # Errors
+	/// Returns an error if the restore service connection metadata is invalid.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			self.version == 1 && !self.profile_id.is_nil() && (1..=16).contains(&self.logins.len()),
@@ -64,7 +69,7 @@ pub(super) fn read(path: &Path) -> Result<CommanderServiceConnect> {
 	{
 		use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 		ensure!(
-			before.nlink() == 1 && before.permissions().mode() & 0o077 == 0,
+			before.nlink() == 1 && before.permissions().mode().trailing_zeros() >= 6,
 			"service-CONNECT authorization must be private and not hard-linked"
 		);
 		options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
@@ -126,21 +131,22 @@ pub(super) async fn audit(
 	Ok(names)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
+	use std::io::Write;
+
 	use super::*;
-	#[cfg(unix)]
 	#[test]
 	fn authorization_file_requires_private_bounded_unlinked_regular_input() -> Result<()> {
 		use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
-		let root = std::env::temp_dir().join(format!("edda-connect-auth-{}", uuid::Uuid::new_v4()));
-		fs::create_dir(&root)?;
 		struct Cleanup(std::path::PathBuf);
 		impl Drop for Cleanup {
 			fn drop(&mut self) {
 				let _ = fs::remove_dir_all(&self.0);
 			}
 		}
+		let root = std::env::temp_dir().join(format!("edda-connect-auth-{}", uuid::Uuid::new_v4()));
+		fs::create_dir(&root)?;
 		let _cleanup = Cleanup(root.clone());
 		let path = root.join("authorization.json");
 		let valid = CommanderServiceConnect {

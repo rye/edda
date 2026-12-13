@@ -1,4 +1,4 @@
-use super::*;
+use super::{Connection, Context, Digest, PgConnection, Result, Row, Sha256, Value, ensure, json};
 const ADDITIVE_TABLES: &[(i32, &str, &str)] = &[
 	(
 		44,
@@ -17,6 +17,8 @@ const ADDITIVE_TABLES: &[(i32, &str, &str)] = &[
 	),
 ];
 
+/// # Errors
+/// Returns an error if the migration lock, schema verification, or database operation fails.
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	let mut tx = db.begin().await?;
 	// Serializes concurrent first-time schema installation without global locks.
@@ -213,6 +215,9 @@ pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 /// transaction). Uses a session lock and restores session settings on errors.
 /// Cancellation requires discarding the connection; persisted pending intent
 /// allows a subsequent invocation to recover its own incomplete index.
+///
+/// # Errors
+/// Returns an error if migration state is invalid or a database operation fails.
 pub async fn migrate_online(db: &mut PgConnection) -> Result<()> {
 	edda_pg_session::ensure_idle_connection(db).await?;
 	let settings: (String,String,String) = sqlx::query_as("SELECT current_setting('lock_timeout'),current_setting('statement_timeout'),current_setting('search_path')").fetch_one(&mut *db).await?;

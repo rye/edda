@@ -24,7 +24,7 @@ fn request(tier: DetailTier) -> Request {
 		required_observed_after: None,
 		retry_seconds: 60,
 		max_attempts: 2,
-		max_bytes: 1048576,
+		max_bytes: 1_048_576,
 		max_bodies: 100,
 	}
 }
@@ -33,15 +33,19 @@ async fn proofs(db: &mut PgConnection) -> Result<Value> {
 }
 #[tokio::test]
 #[ignore = "actual restricted importer/reader SQL pre-tier proof parity and wrapper tier selection, both orders"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn restricted_importer_and_owner_compute_the_same_pre_tier_proofs() -> Result<()> {
 	for composition in [Value::Null, json!({}), json!({"polonium":0.5})] {
 		let first = tier::extract(0)?;
 		let second = tier::extract(7)?;
 		tier::edit_body(&first, |body| {
-			body["material_percent"] = composition.clone()
+			body["material_percent"] = composition.clone();
 		})?;
 		tier::edit_body(&second, |body| {
-			body["material_percent"] = composition.clone()
+			body["material_percent"] = composition.clone();
 		})?;
 		for reverse in [false, true] {
 			let mut database = TestDatabase::create().await?;

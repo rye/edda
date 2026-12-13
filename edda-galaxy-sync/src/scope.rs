@@ -283,7 +283,7 @@ mod tests {
 		assert_ne!(boxed.id(), all.id());
 
 		for invalid in [
-			r#"{}"#,
+			r"{}",
 			r#"{"all":false}"#,
 			r#"{"all":"true"}"#,
 			r#"{"all":true,"center_ly":[0,0,0],"half_extent_ly":500}"#,

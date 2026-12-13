@@ -38,6 +38,10 @@ fn address(id: u64) -> SystemSelector {
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL identity/coordinate/read-port proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof shares the same identities through aliasing, reconciliation and lookup"
+)]
 async fn exact_alias_quarantine_resolution_ambiguity_and_coordinate_audit() -> Result<()> {
 	let database = TestDatabase::create().await?;
 	let mut db = database.connect().await?;

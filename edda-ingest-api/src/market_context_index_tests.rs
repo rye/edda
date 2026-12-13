@@ -65,7 +65,7 @@ fn context_segment_bounds_and_discontinuities_never_restore_missing_proof() -> R
 		state.advance(&raw(7, "a", u64::MAX, "{}\n".into())),
 		Err(Incomplete::MalformedPage)
 	);
-	ensure!(fingerprint()?.len() == 64);
+	ensure!(fingerprint().len() == 64);
 	Ok(())
 }
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -86,7 +86,10 @@ fn source() -> Result<(CompanionSnapshot, Vec<StoredRecord>)> {
 	let snapshot: CompanionSnapshot = serde_json::from_value(fixture["snapshot"].clone())?;
 	let base: Vec<JournalRecord> = serde_json::from_value(fixture["records"].clone())?;
 	let mut rows = Vec::new();
-	for (file, version, system) in [("a", "4.0.0.1901", 903847364995u64), ("b", "3.8.0.1", 222)] {
+	for (file, version, system) in [
+		("a", "4.0.0.1901", 903_847_364_995_u64),
+		("b", "3.8.0.1", 222),
+	] {
 		let mut offset = 0;
 		for original in &base {
 			let mut v: Value = serde_json::from_str(&original.raw_line)?;
@@ -116,7 +119,7 @@ fn source() -> Result<(CompanionSnapshot, Vec<StoredRecord>)> {
 		),
 		format!(
 			"{}\n",
-			json!({"event":"Market","MarketID":4374738435u64,"timestamp":"invalid"})
+			json!({"event":"Market","MarketID":4_374_738_435_u64,"timestamp":"invalid"})
 		),
 		format!(
 			"{}\n",
@@ -144,6 +147,10 @@ async fn append(
 	archive.tick_with_records(db).await?;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	use std::os::unix::fs::DirBuilderExt;
 	let database = pg.create_database().await?;
@@ -189,17 +196,25 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	let archive = OnlineArchive::open(&mut db, &root, &authority).await?;
 	let scope = archive.capture_processed_read_fence(&mut db).await?;
 	let (snapshot, rows) = source()?;
-	let key = LookupKey::new(SystemAddress::new(4374738435), "2026-11-01T19:13:24Z")?;
+	let key = LookupKey::new(SystemAddress::new(4_374_738_435), "2026-11-01T19:13:24Z")?;
 	let other = LookupKey::new(SystemAddress::new(2), "2026-11-01T19:13:24Z")?;
 	let later = LookupKey::new(SystemAddress::new(2), "2026-11-02T19:13:24Z")?;
-	let same_market_later = LookupKey::new(SystemAddress::new(4374738435), "2026-11-02T19:13:24Z")?;
+	let same_market_later =
+		LookupKey::new(SystemAddress::new(4_374_738_435), "2026-11-02T19:13:24Z")?;
 	let mut index =
 		ContextIndex::new(&scope, 16, 8192).map_err(|e| anyhow::anyhow!("new: {e:?}"))?;
 	let bytes = index.logical_retained_bytes();
 	ensure!(ContextIndex::new(&scope, 16, bytes).is_ok());
 	ensure!(ContextIndex::new(&scope, 16, bytes - 1).is_err());
 	ensure!(ContextIndex::new(&scope, MAX_ENTRIES + 1, 8192).is_err());
-	ensure!(ContextIndex::new(&scope, 16, MARKET_BUDGET_BYTES as usize + 1).is_err());
+	ensure!(
+		ContextIndex::new(
+			&scope,
+			16,
+			usize::try_from(MARKET_BUDGET_BYTES).unwrap() + 1
+		)
+		.is_err()
+	);
 	append(&archive, &mut db, &rows[..5]).await?;
 	let first = archive.capture_processed_read_fence(&mut db).await?;
 	assert!(matches!(
@@ -345,7 +360,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		};
 		outcomes.push((candidate.key.world, candidate.key.address.get()));
 	}
-	ensure!(outcomes == [(World::Live, 903847364995), (World::Legacy, 222)]);
+	ensure!(outcomes == [(World::Live, 903_847_364_995), (World::Legacy, 222)]);
 	for (end, want_other, want_later) in [
 		(11, None, None),
 		(12, None, None),
@@ -356,7 +371,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 			Some(Incomplete::UncertainMatch),
 		),
 	] {
-		let start = index.through() as usize;
+		let start = usize::try_from(index.through()).unwrap();
 		append(&archive, &mut db, &rows[start..end]).await?;
 		let fence = archive.capture_processed_read_fence(&mut db).await?;
 		ensure!(
@@ -462,7 +477,7 @@ async fn checked_pages_enumerate_all_candidates_and_uncertainty_atomically() -> 
 	let result = loop {
 		tokio::select! {
 			r=&mut work => break r,
-			_=&mut deadline => break Err(anyhow::anyhow!("owned index proof timeout")),
+			()=&mut deadline => break Err(anyhow::anyhow!("owned index proof timeout")),
 			_=interval.tick() => {
 				allocated=allocated.max(pg.allocated_footprint_bytes()?);logical=logical.max(pg.footprint_bytes()?);samples+=1;
 				if let Err(e)=pg.assert_storage_bound(){break Err(e);}
@@ -476,7 +491,7 @@ async fn checked_pages_enumerate_all_candidates_and_uncertainty_atomically() -> 
 	ensure!(!root.exists());
 	println!(
 		"{}",
-		json!({"records":14,"allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268435456,"deadline_seconds":120,"cleanup_confirmed":true,"limits":"periodic cooperative checks, not quota/absolute peak; startup not continuously sampled; no production reservation/normalization"})
+		json!({"records":14,"allocated_sample_peak":allocated,"logical_sample_peak":logical,"samples":samples,"period_ms":20,"cap_bytes":268_435_456,"deadline_seconds":120,"cleanup_confirmed":true,"limits":"periodic cooperative checks, not quota/absolute peak; startup not continuously sampled; no production reservation/normalization"})
 	);
 	result
 }
@@ -485,10 +500,9 @@ async fn checked_pages_enumerate_all_candidates_and_uncertainty_atomically() -> 
 mod store_modes;
 
 #[test]
-fn index_fingerprint_matches_pinned_revision() -> anyhow::Result<()> {
+fn index_fingerprint_matches_pinned_revision() {
 	assert_eq!(
-		super::fingerprint()?,
+		super::fingerprint(),
 		"71afbbd09f5037f31284891969662b010e1dd940de5eba02eba597fe1e60f168"
 	);
-	Ok(())
 }

@@ -175,7 +175,10 @@ fn valid_missing_and_null_identity_fallbacks_preserve_projection_and_unknowns() 
 				}
 			}
 			let output = edsm_system_checked(&public, &body, &ArtifactContext::default()).unwrap();
-			assert_eq!(output.system_address.map(|v| v.get()), address);
+			assert_eq!(
+				output.system_address.map(edda_domain::SystemAddress::get),
+				address
+			);
 			assert_eq!(output.provider_id.as_deref(), provider);
 			assert_eq!(output.position_ly.unwrap().x, -1.0);
 			assert_eq!(output.bodies.unwrap().len(), 0);

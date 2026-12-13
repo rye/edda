@@ -62,6 +62,10 @@ async fn mcp(
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL, restricted controller and MCP protocol hydration proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof follows the same bounded hydration demand and public coverage across phases"
+)]
 async fn query_results_survive_admission_retries_rejection_timeout_auth_failure_and_cancellation()
 -> Result<()> {
 	let mut database = TestDatabase::create().await?;

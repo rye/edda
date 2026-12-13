@@ -80,9 +80,13 @@ async fn frame(socket: &mut TcpStream, value: Value) -> Result<()> {
 	}
 	Ok(())
 }
-fn event(sequence: u64, kind: &str, payload: Value, replay: bool) -> Value {
+fn event(sequence: u64, kind: &str, payload: &Value, replay: bool) -> Value {
 	json!({"type":"event","event":{"id":format!("synthetic:{sequence}"),"sequence":sequence,"kind":kind,"observed_at":"2026-10-25T00:00:00Z","received_at_unix":100,"system_address":"42","payload":payload,"replay":replay}})
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "Fixture keeps the complete protocol trace and its routes together"
+)]
 async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) -> Result<()> {
 	let mut bytes = Vec::new();
 	tokio::time::timeout(Duration::from_secs(2), async {
@@ -118,8 +122,7 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 		let types = url
 			.query_pairs()
 			.find(|(key, _)| key == "types")
-			.map(|(_, v)| v.into_owned())
-			.unwrap_or_default();
+			.map_or_default(|(_, v)| v.into_owned());
 		socket
 			.write_all(
 				b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
@@ -128,7 +131,7 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 		if types == "NoReadyTest" {
 			frame(
 				&mut socket,
-				event(41, "NoReadyTest", json!({"event":"NoReadyTest"}), false),
+				event(41, "NoReadyTest", &json!({"event":"NoReadyTest"}), false),
 			)
 			.await?;
 			return Ok(());
@@ -146,37 +149,37 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 					event(
 						40,
 						"Bounty",
-						json!({"event":"Bounty","TotalReward":999999}),
+						&json!({"event":"Bounty","TotalReward":999_999}),
 						false,
 					),
 					event(
 						41,
 						"Bounty",
-						json!({"event":"Bounty","TotalReward":777777}),
+						&json!({"event":"Bounty","TotalReward":777_777}),
 						true,
 					),
 					event(
 						41,
 						"Bounty",
-						json!({"event":"Bounty","TotalReward":42,"Message":PRIVATE}),
+						&json!({"event":"Bounty","TotalReward":42,"Message":PRIVATE}),
 						false,
 					),
 					event(
 						41,
 						"Bounty",
-						json!({"event":"Bounty","TotalReward":42}),
+						&json!({"event":"Bounty","TotalReward":42}),
 						false,
 					),
 					event(
 						42,
 						"ReceiveText",
-						json!({"event":"ReceiveText","Message":PRIVATE,"From":PRIVATE}),
+						&json!({"event":"ReceiveText","Message":PRIVATE,"From":PRIVATE}),
 						false,
 					),
 					event(
 						43,
 						"Touchdown",
-						json!({"event":"Touchdown","Body":"Synthetic 7"}),
+						&json!({"event":"Touchdown","Body":"Synthetic 7"}),
 						false,
 					),
 				] {
@@ -264,8 +267,8 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
                 "received_at_unix":100,"receipt_age_seconds":1,"receipt_age_status":"known","stale":false,"private_chat":PRIVATE});
 		}
 		if url.path() == "/v1/commander/body-context" {
-			value["current_body"]["body_id"] = json!(9007199254740993u64);
-			value["current_body"]["dossier"]["body_id"] = json!(9007199254740993u64);
+			value["current_body"]["body_id"] = json!(9_007_199_254_740_993u64);
+			value["current_body"]["dossier"]["body_id"] = json!(9_007_199_254_740_993u64);
 			value["current_body"]["identity"] = json!({"version":1,"system_address":"wrong-private-system","body_id":"wrong-private-body","private_chat":PRIVATE});
 			value["current_body"]["evidence"]["observed_at"] = json!("invalid-source-time");
 			value["current_body"]["evidence"]["observation"] = json!({"version":1,"source":"private_journal",
@@ -335,6 +338,10 @@ async fn malformed_private_source_times_and_large_body_ids_are_normalized_by_the
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture owns the complete protocol trace and its routes"
+)]
 async fn actual_stdio_handshake_sixteen_tools_views_events_and_failures() -> Result<()> {
 	let server = Server::start(Mode::Normal).await?;
 	let token = support::TemporaryToken::new(SECRET)?;

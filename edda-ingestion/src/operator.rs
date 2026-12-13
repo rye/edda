@@ -41,6 +41,8 @@ pub enum Command {
 		lease_seconds: u32,
 	},
 }
+/// # Errors
+/// Returns an error if the selected ingestion operation rejects its arguments or fails.
 pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 	match command {
 		Command::Migrate => {
@@ -84,7 +86,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			for _ in 0..max_jobs {
 				let result = tokio::select! {
 					_=tokio::signal::ctrl_c()=>{stopped="shutdown";break;},
-					_=tokio::time::sleep_until(deadline)=>{stopped="time_budget";break;},
+					()=tokio::time::sleep_until(deadline)=>{stopped="time_budget";break;},
 					result=crate::run_one_with_lease(db,&worker_id,lease_seconds)=>result?,
 				};
 				if result["state"] == "complete" {
@@ -99,8 +101,8 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 					}
 					tokio::select! {
 						_=tokio::signal::ctrl_c()=>{stopped="shutdown";break;},
-						_=tokio::time::sleep_until(deadline)=>{stopped="time_budget";break;},
-						_=tokio::time::sleep(Duration::from_secs(u64::from(idle_seconds)))=>{},
+						()=tokio::time::sleep_until(deadline)=>{stopped="time_budget";break;},
+						()=tokio::time::sleep(Duration::from_secs(u64::from(idle_seconds)))=>{},
 					}
 				}
 			}

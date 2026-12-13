@@ -8,14 +8,17 @@ use edda_reader_client::{ReaderToken, ServerUrlError, TokenFileError};
 use rmcp::{ServiceExt, transport::stdio};
 use std::{fs::File, io::Read, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
+/// # Errors
+///
+/// Returns an error if startup, configuration, or serving fails.
 pub async fn run() -> Result<()> {
-	let mut argv = std::env::args_os().skip(1);
-	let preflight = argv.next().as_deref() == Some(std::ffi::OsStr::new("preflight"));
+	let mut command_line = std::env::args_os().skip(1);
+	let preflight = command_line.next().as_deref() == Some(std::ffi::OsStr::new("preflight"));
 	let args: Args = if preflight {
 		edda_config::try_parse_profile_from(
 			"edda-mcp-server",
 			std::path::Path::new(""),
-			std::iter::once("edda-mcp-server".into()).chain(argv),
+			std::iter::once("edda-mcp-server".into()).chain(command_line),
 			CONNECTION,
 			|key| std::env::var_os(key),
 		)
@@ -54,7 +57,7 @@ pub async fn run() -> Result<()> {
 			error
 		}
 	})?;
-	let (bridge, inbound) = configure(args, base, token).map_err(config_error)?;
+	let (bridge, inbound) = configure(args, base, &token).map_err(config_error)?;
 	if preflight {
 		return crate::preflight::run(&bridge).await;
 	}
@@ -98,11 +101,11 @@ fn server_url(args: &Args) -> Result<reqwest::Url> {
 fn configure(
 	args: Args,
 	base: reqwest::Url,
-	token: ReaderToken,
+	token: &ReaderToken,
 ) -> Result<(Bridge, Option<http::Config>)> {
 	let inbound = http::Config::load(&args.http_transport, token.expose_secret())?;
-	if let Some(config) = &inbound {
-		config.upstream(&base)?;
+	if inbound.is_some() {
+		http::Config::validate_upstream(&base)?;
 	}
 	let hydration = if let Some(server) = &args.demand_server {
 		if inbound.is_some() {

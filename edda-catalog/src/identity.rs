@@ -1,5 +1,5 @@
 //! Exact public identity binding and versioned coordinate/name reconciliation.
-use crate::catalog_generation;
+use crate::{catalog_generation, increment_catalog_generation};
 use anyhow::{Context, Result, ensure};
 use edda_domain::{BodyObservation, GameBodyId, PositionLy, SystemAddress, SystemObservation};
 use serde_json::{Value, json};
@@ -61,6 +61,12 @@ pub(crate) async fn address(
         .bind(&system.provider).bind(provider_key(key)?).fetch_optional(db).await?;
 	found.map(|s| s.parse()).transpose()
 }
+fn decode_game_body_id(id: i64) -> Result<GameBodyId> {
+	Ok(GameBodyId(
+		u64::try_from(id).context("catalog game body ID must be non-negative")?,
+	))
+}
+
 pub(crate) async fn game_body_id(
 	db: &mut PgConnection,
 	provider: &str,
@@ -73,7 +79,7 @@ pub(crate) async fn game_body_id(
 	if let Some(address) = body.body_address {
 		let found:Option<i64>=sqlx::query_scalar("SELECT game_body_id FROM edda_catalog.body_catalog WHERE system_id=$1 AND body_address=($2::text)::numeric").bind(system).bind(address.to_string()).fetch_optional(&mut *db).await?;
 		if let Some(id) = found {
-			return Ok(Some(GameBodyId(id as u64)));
+			return Ok(Some(decode_game_body_id(id)?));
 		}
 	}
 	let key = if let Some(id) = body.provider_id.as_deref() {
@@ -85,7 +91,7 @@ pub(crate) async fn game_body_id(
 	};
 	let found:Option<i64>=sqlx::query_scalar("SELECT b.game_body_id FROM edda_catalog.body_provider_alias a JOIN edda_catalog.body_catalog b ON b.id=a.body_id WHERE a.provider=$1 AND a.system_id=$2 AND a.external_key=$3")
         .bind(provider).bind(system).bind(key).fetch_optional(db).await?;
-	Ok(found.map(|id| GameBodyId(id as u64)))
+	found.map(decode_game_body_id).transpose()
 }
 pub(crate) async fn record_system(
 	db: &mut PgConnection,
@@ -95,10 +101,10 @@ pub(crate) async fn record_system(
 ) -> Result<()> {
 	let mut keys = vec![];
 	if let Some(id) = s.system_address {
-		keys.push(format!("id64:{id}"))
+		keys.push(format!("id64:{id}"));
 	}
 	if let Some(id) = s.provider_id.as_deref() {
-		keys.push(provider_key(id)?)
+		keys.push(provider_key(id)?);
 	}
 	for key in keys {
 		let bound:Option<i64>=sqlx::query_scalar("INSERT INTO edda_catalog.system_provider_alias(provider,external_key,system_id,first_artifact_key) VALUES($1,$2,$3,$4) ON CONFLICT(provider,external_key) DO UPDATE SET system_id=EXCLUDED.system_id WHERE edda_catalog.system_provider_alias.system_id=EXCLUDED.system_id RETURNING system_id")
@@ -123,10 +129,10 @@ pub(crate) async fn record_body(
 ) -> Result<()> {
 	let mut keys = vec![];
 	if let Some(id) = b.provider_id.as_deref() {
-		keys.push(provider_key(id)?)
+		keys.push(provider_key(id)?);
 	}
 	if let Some(id) = b.body_address {
-		keys.push(format!("id64:{id}"))
+		keys.push(format!("id64:{id}"));
 	}
 	for key in keys {
 		let bound:Option<i64>=sqlx::query_scalar("INSERT INTO edda_catalog.body_provider_alias(provider,system_id,external_key,body_id,first_artifact_key) VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider,system_id,external_key) DO UPDATE SET body_id=EXCLUDED.body_id WHERE edda_catalog.body_provider_alias.body_id=EXCLUDED.body_id RETURNING body_id")
@@ -159,7 +165,7 @@ pub(crate) async fn validate_selected_tree(db: &mut PgConnection, system: i64) -
 	);
 	let rows=sqlx::query("SELECT b.game_body_id,o.source_parent_chain FROM edda_catalog.body_catalog b JOIN edda_read.latest_body_observation o ON o.body_id=b.id WHERE b.system_id=$1 LIMIT 100001").bind(system).fetch_all(db).await?;
 	ensure!(
-		rows.len() <= 100000,
+		rows.len() <= 100_000,
 		"system tree exceeds configured validation bound"
 	);
 	let bodies = rows
@@ -167,7 +173,7 @@ pub(crate) async fn validate_selected_tree(db: &mut PgConnection, system: i64) -
 		.map(|r| {
 			Ok(BodyObservation {
 				provider_id: None,
-				game_body_id: Some(GameBodyId(r.get::<i64, _>("game_body_id") as u64)),
+				game_body_id: Some(decode_game_body_id(r.get("game_body_id"))?),
 				body_address: None,
 				name: String::new(),
 				body_type: None,
@@ -260,6 +266,11 @@ async fn reconcile_position(db: &mut PgConnection, system: i64, generation: i64)
 }
 /// Operator mutation: select only an existing public observation. No coordinates
 /// can be supplied here, so private locations cannot become public corrections.
+///
+/// # Errors
+///
+/// Returns an error if the catalog generation has changed or is exhausted, the selection
+/// cannot be applied, or a database operation fails.
 pub async fn select_position(
 	db: &mut PgConnection,
 	address: SystemAddress,
@@ -290,6 +301,7 @@ pub async fn select_position(
 		catalog_generation(&mut tx).await? == expected_generation,
 		"catalog changed; re-read before coordinate correction"
 	);
+	let next_generation = increment_catalog_generation(expected_generation)?;
 	let system: i64 = sqlx::query_scalar(
 		"SELECT id FROM edda_catalog.system_catalog WHERE system_address=($1::text)::numeric",
 	)
@@ -302,7 +314,7 @@ pub async fn select_position(
 		artifact,
 		"operator-position-v1",
 		true,
-		expected_generation + 1,
+		next_generation,
 		reason,
 	)
 	.await?;
@@ -311,10 +323,14 @@ pub async fn select_position(
 		.await?;
 	tx.commit().await?;
 	Ok(
-		json!({"system_address":address,"selected_artifact_key":artifact,"catalog_generation":expected_generation+1,"policy_version":"operator-position-v1","forced":true}),
+		json!({"system_address":address,"selected_artifact_key":artifact,"catalog_generation":next_generation,"policy_version":"operator-position-v1","forced":true}),
 	)
 }
 
+/// # Errors
+///
+/// Returns an error if the catalog generation has changed or is exhausted, the selection
+/// cannot be applied, or a database operation fails.
 pub async fn resume_position_selection(
 	db: &mut PgConnection,
 	address: SystemAddress,
@@ -335,6 +351,7 @@ pub async fn resume_position_selection(
 		catalog_generation(&mut tx).await? == expected_generation,
 		"catalog changed; re-read before resuming coordinate policy"
 	);
+	let next_generation = increment_catalog_generation(expected_generation)?;
 	let system: i64 = sqlx::query_scalar(
 		"SELECT id FROM edda_catalog.system_catalog WHERE system_address=($1::text)::numeric",
 	)
@@ -345,12 +362,31 @@ pub async fn resume_position_selection(
 		.bind(system)
 		.execute(&mut *tx)
 		.await?;
-	reconcile_position(&mut tx, system, expected_generation + 1).await?;
+	reconcile_position(&mut tx, system, next_generation).await?;
 	sqlx::query("UPDATE edda_catalog.catalog_state SET generation=generation+1 WHERE singleton")
 		.execute(&mut *tx)
 		.await?;
 	tx.commit().await?;
 	Ok(
-		json!({"system_address":address,"catalog_generation":expected_generation+1,"policy_version":"source-coordinate-v2","forced":false}),
+		json!({"system_address":address,"catalog_generation":next_generation,"policy_version":"source-coordinate-v2","forced":false}),
 	)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::decode_game_body_id;
+	use edda_domain::GameBodyId;
+
+	#[test]
+	fn catalog_game_body_id_preserves_nonnegative_values_and_rejects_negative_values() {
+		assert_eq!(decode_game_body_id(0).unwrap(), GameBodyId(0));
+		assert_eq!(
+			decode_game_body_id(i64::MAX).unwrap(),
+			GameBodyId(9_223_372_036_854_775_807)
+		);
+		assert_eq!(
+			decode_game_body_id(-1).unwrap_err().to_string(),
+			"catalog game body ID must be non-negative"
+		);
+	}
 }

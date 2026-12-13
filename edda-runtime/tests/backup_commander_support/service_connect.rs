@@ -314,11 +314,11 @@ async fn format4_capture_authorization_is_required_and_bound_to_the_snapshot() -
 			}
 			2 => {
 				changed["source_service_connect"]["profile_id"] =
-					serde_json::json!(uuid::Uuid::new_v4())
+					serde_json::json!(uuid::Uuid::new_v4());
 			}
 			3 => {
 				changed["source_service_connect"]["logins"][0]["login"] =
-					serde_json::json!(f.public.public_reader)
+					serde_json::json!(f.public.public_reader);
 			}
 			4 => changed["source_service_connect"]["logins"] = serde_json::json!([]),
 			_ => unreachable!(),

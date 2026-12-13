@@ -94,7 +94,7 @@ async fn bounded_source(
 	loop {
 		tokio::select! {
 			result=&mut call => return result,
-			_=tokio::time::sleep(Duration::from_millis(200)) => pg.assert_storage_bound()?,
+			()=tokio::time::sleep(Duration::from_millis(200)) => pg.assert_storage_bound()?,
 		}
 	}
 }
@@ -105,11 +105,11 @@ async fn stage(
 	ordinal: i32,
 ) -> Result<()> {
 	let (now, charges) = admission(pg, tx).await?;
-	assert!(
+	assert_eq!(
 		markets::ingest_tx(tx, &[], &now, &charges, None)
 			.await?
-			.dispositions
-			.is_empty()
+			.dispositions,
+		[] as [edda_galaxy_contract::MarketDisposition; 0]
 	);
 	let reports = bounded_source(pg, tx, inputs).await?;
 	assert_eq!(reports.len(), inputs.len());
@@ -124,12 +124,7 @@ async fn stage(
 		);
 		assert_eq!(
 			serde_json::to_value(&report.pending_commerce)?,
-			serde_json::to_value(
-				input
-					.details()
-					.map(|v| v.commerce.as_slice())
-					.unwrap_or_default()
-			)?
+			serde_json::to_value(input.details().map_or_default(|v| v.commerce.as_slice()))?
 		);
 	}
 	if !commerce.is_empty() {
@@ -210,11 +205,13 @@ async fn all_authority(
 		assert_eq!(i16::from(cell.depth()), row.try_get::<i16, _>("depth")?);
 		let (low, high) = cell.bounds_ticks();
 		assert_eq!(
-			low.map(|v| v as f64 / 1024.).to_vec(),
+			low.map(|v| f64::from(i32::try_from(v).expect("bounded fixture value")) / 1024.)
+				.to_vec(),
 			row.try_get::<Vec<f64>, _>("low")?
 		);
 		assert_eq!(
-			high.map(|v| v as f64 / 1024.).to_vec(),
+			high.map(|v| f64::from(i32::try_from(v).expect("bounded fixture value")) / 1024.)
+				.to_vec(),
 			row.try_get::<Vec<f64>, _>("high")?
 		);
 		let trees = trees(db, World::Live, cell).await?;
@@ -231,7 +228,7 @@ async fn all_authority(
 		assert_eq!(
 			row.try_get::<i32, _>("canonical_bytes")?,
 			if state == "packed" {
-				physical as i32
+				i32::try_from(physical).expect("bounded fixture value")
 			} else {
 				0
 			}
@@ -255,7 +252,10 @@ async fn all_authority(
 	let members: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy_v1.membership")
 		.fetch_one(&mut *db)
 		.await?;
-	assert_eq!(members, expected.len() as i64);
+	assert_eq!(
+		members,
+		i64::try_from(expected.len()).expect("bounded fixture value")
+	);
 	// Parent body FK must point at a complete unpacked body, never an orphan.
 	let orphan:i64=sqlx::query_scalar("SELECT count(*) FROM edda_galaxy_v1.station_detail s LEFT JOIN edda_galaxy_v1.body_detail b ON (s.world,s.system_address,s.parent_kind,s.parent_id)=(b.world,b.system_address,b.identity_kind,b.identity_id) WHERE s.parent_kind IS NOT NULL AND b.identity_id IS NULL").fetch_one(&mut *db).await?;
 	assert_eq!(orphan, 0);
@@ -273,23 +273,27 @@ async fn source_batches_split_reconcile_and_publish_atomically() -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(240), proof()).await??;
 	Ok(())
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture keeps the ordered setup, transitions and postconditions visible together"
+)]
 async fn proof() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
-	let mut writer = database.connect().await?;
+	let mut writer_connection = database.connect().await?;
 	let mut observer = database.connect().await?;
 	let mut reader = database.connect().await?;
 	let mut locker = database.connect().await?;
-	migrate_tiered(&mut writer).await?;
-	sqlx::raw_sql("CREATE TABLE public.s4_checkpoint(ordinal integer NOT NULL); INSERT INTO public.s4_checkpoint VALUES(0)").execute(&mut writer).await?;
-	let (now, _) = admission(&pg, &mut writer).await?;
+	migrate_tiered(&mut writer_connection).await?;
+	sqlx::raw_sql("CREATE TABLE public.s4_checkpoint(ordinal integer NOT NULL); INSERT INTO public.s4_checkpoint VALUES(0)").execute(&mut writer_connection).await?;
+	let (now, _) = admission(&pg, &mut writer_connection).await?;
 	let mut inputs = Vec::new();
 	for index in 0..1024 {
 		let id = if index == 1023 { u64::MAX } else { index + 1 };
 		let y = if index % 2 == 0 {
-			index as f64 / 4096.
+			f64::from(u32::try_from(index).expect("bounded fixture value")) / 4096.
 		} else {
-			512. + index as f64 / 4096.
+			512. + f64::from(u32::try_from(index).expect("bounded fixture value")) / 4096.
 		};
 		inputs.push(if index < 2 || index == 1023 {
 			witness(id, y, index, &now)?
@@ -310,8 +314,17 @@ async fn proof() -> Result<()> {
 				&index_only.directory_evidence,
 			));
 		}
-		commit(&pg, &mut writer, &writes, (batch + 1) as i32).await?;
-		assert_eq!(checkpoint(&mut observer).await?, (batch + 1) as i32);
+		commit(
+			&pg,
+			&mut writer_connection,
+			&writes,
+			i32::try_from(batch + 1).expect("bounded fixture value"),
+		)
+		.await?;
+		assert_eq!(
+			checkpoint(&mut observer).await?,
+			i32::try_from(batch + 1).expect("bounded fixture value")
+		);
 		println!(
 			"{}",
 			json!({"phase":"seed_source_batches","committed_details":(batch+1)*128,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})
@@ -334,7 +347,7 @@ async fn proof() -> Result<()> {
 	let original = exact_read(&mut reader, first.directory.key, &first.details).await?;
 	// A real RR request spans a packed -> complete domain-row transition.
 	let old = read::read_boundary(&mut reader, first.directory.key, async {
-		set_packed(&mut writer, World::Live, root, false).await?;
+		set_packed(&mut writer_connection, World::Live, root, false).await?;
 		Ok(())
 	})
 	.await?
@@ -344,24 +357,24 @@ async fn proof() -> Result<()> {
 		exact_read(&mut observer, first.directory.key, &first.details).await?,
 		original
 	);
-	let domain:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy_v1.body_detail),(SELECT count(*) FROM edda_galaxy_v1.station_detail)").fetch_one(&mut writer).await?;
+	let domain:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy_v1.body_detail),(SELECT count(*) FROM edda_galaxy_v1.station_detail)").fetch_one(&mut writer_connection).await?;
 	assert_eq!(domain, (6, 3));
 
 	// Cancel after old unpacked parent authority has actually been removed, at
 	// the INSERT of its internal replacement. Another connection gates it.
 	let extra = witness(2000, 768., 2000, &now)?;
 	sqlx::raw_sql("CREATE FUNCTION public.s4_wait() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.state='internal' THEN PERFORM pg_advisory_xact_lock(6731899996); END IF; RETURN NEW; END $$; CREATE TRIGGER s4_wait BEFORE INSERT ON edda_galaxy_v1.chunk FOR EACH ROW EXECUTE FUNCTION public.s4_wait()")
-		.execute(&mut writer).await?;
+		.execute(&mut writer_connection).await?;
 	sqlx::query("SELECT pg_advisory_lock(6731899996)")
 		.execute(&mut locker)
 		.await?;
 	let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-		.fetch_one(&mut writer)
+		.fetch_one(&mut writer_connection)
 		.await?;
 	let locker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
 		.fetch_one(&mut locker)
 		.await?;
-	let mut tx = writer.begin().await?;
+	let mut tx = writer_connection.begin().await?;
 	let (clock, charges) = admission(&pg, &mut tx).await?;
 	markets::ingest_tx(&mut tx, &[], &clock, &charges, None).await?;
 	let writes = [SourceWrite::Details(&extra)];
@@ -404,13 +417,19 @@ async fn proof() -> Result<()> {
 	);
 	all_authority(&mut observer, &expected).await?;
 	sqlx::raw_sql("DROP TRIGGER s4_wait ON edda_galaxy_v1.chunk; DROP FUNCTION public.s4_wait()")
-		.execute(&mut writer)
+		.execute(&mut writer_connection)
 		.await?;
 	pg.assert_storage_bound()?;
 
 	// Complete that count split under a reader paused after membership lookup.
 	let old = read::read_boundary(&mut reader, first.directory.key, async {
-		commit(&pg, &mut writer, &[SourceWrite::Details(&extra)], 9).await
+		commit(
+			&pg,
+			&mut writer_connection,
+			&[SourceWrite::Details(&extra)],
+			9,
+		)
+		.await
 	})
 	.await?
 	.unwrap();
@@ -419,7 +438,7 @@ async fn proof() -> Result<()> {
 	let state: String =
 		sqlx::query_scalar("SELECT state FROM edda_galaxy_v1.chunk WHERE world='live' AND cell=$1")
 			.bind(root.compact().to_vec())
-			.fetch_one(&mut writer)
+			.fetch_one(&mut writer_connection)
 			.await?;
 	assert_eq!(state, "internal");
 	assert_eq!(
@@ -436,10 +455,10 @@ async fn proof() -> Result<()> {
 
 	// Stale detail coordinates lose across source batches. Partial bodies do
 	// not delete station/parent or unsupported facts; old temperature wins.
-	let stale = adapted(
-		&json!({"id64":first.directory.key.address.get(),"name":"Stale name","coords":{"x":0,"y":-4096,"z":0},"date":"2026-10-01 00:00:00","bodies":[{"bodyId":1,"id64":18446744073709551614u64,"updateTime":"2026-10-01 00:00:00","surfaceTemperature":120.5,"futureBodyObject":{"fromStale":true}}]}),
+	let older_observation = adapted(
+		&json!({"id64":first.directory.key.address.get(),"name":"Stale name","coords":{"x":0,"y":-4096,"z":0},"date":"2026-10-01 00:00:00","bodies":[{"bodyId":1,"id64":18_446_744_073_709_551_614_u64,"updateTime":"2026-10-01 00:00:00","surfaceTemperature":120.5,"futureBodyObject":{"fromStale":true}}]}),
 	)?;
-	let updated = reconcile_details(&first.details, &stale.details)?;
+	let updated = reconcile_details(&first.details, &older_observation.details)?;
 	assert_eq!(updated.bodies.len(), 2);
 	assert_eq!(updated.stations.len(), 1);
 	assert_eq!(
@@ -487,21 +506,27 @@ async fn proof() -> Result<()> {
 		(intermediate.directory, intermediate.directory_evidence);
 	let (final_entry, final_stamp) = (final_input.directory, final_input.directory_evidence);
 	// A fully staged source/commerce/checkpoint update also rolls back together.
-	let changes = [
+	let update_batch = [
 		SourceWrite::Index(&intermediate_entry, &intermediate_stamp),
-		SourceWrite::Details(&stale),
+		SourceWrite::Details(&older_observation),
 		SourceWrite::Index(&final_entry, &final_stamp),
-		SourceWrite::Index(&stale.directory, &stale.directory_evidence),
+		SourceWrite::Index(
+			&older_observation.directory,
+			&older_observation.directory_evidence,
+		),
 	];
 	let rolled_back = witness(3000, 800., 3000, &now)?;
 	let rollback_changes = [
 		SourceWrite::Index(&intermediate_entry, &intermediate_stamp),
-		SourceWrite::Details(&stale),
+		SourceWrite::Details(&older_observation),
 		SourceWrite::Index(&final_entry, &final_stamp),
-		SourceWrite::Index(&stale.directory, &stale.directory_evidence),
+		SourceWrite::Index(
+			&older_observation.directory,
+			&older_observation.directory_evidence,
+		),
 		SourceWrite::Details(&rolled_back),
 	];
-	let mut tx = writer.begin().await?;
+	let mut tx = writer_connection.begin().await?;
 	stage(&pg, &mut tx, &rollback_changes, 10).await?;
 	let pending_heads: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_market.head")
 		.fetch_one(&mut *tx)
@@ -532,9 +557,11 @@ async fn proof() -> Result<()> {
 		original
 	);
 	let old = read::read_boundary(&mut reader, first.directory.key, async {
-		commit(&pg, &mut writer, &changes, 10).await?;
-		let cell = membership(&mut writer, first.directory.key).await?.unwrap();
-		set_packed(&mut writer, World::Live, cell, false).await?;
+		commit(&pg, &mut writer_connection, &update_batch, 10).await?;
+		let cell = membership(&mut writer_connection, first.directory.key)
+			.await?
+			.unwrap();
+		set_packed(&mut writer_connection, World::Live, cell, false).await?;
 		Ok(())
 	})
 	.await?
@@ -552,10 +579,12 @@ async fn proof() -> Result<()> {
 		4096.
 	);
 	let moved = exact_read(&mut observer, first.directory.key, &updated).await?;
-	let cell = membership(&mut writer, first.directory.key).await?.unwrap();
+	let cell = membership(&mut writer_connection, first.directory.key)
+		.await?
+		.unwrap();
 	assert!(cell.contains(final_entry.position_ly)?);
 	let old = read::read_boundary(&mut reader, first.directory.key, async {
-		set_packed(&mut writer, World::Live, cell, true).await
+		set_packed(&mut writer_connection, World::Live, cell, true).await
 	})
 	.await?
 	.unwrap();
@@ -565,17 +594,23 @@ async fn proof() -> Result<()> {
 		moved
 	);
 	// Replay stale input in a new outer batch leaves winning geometry unchanged.
-	commit(&pg, &mut writer, &[SourceWrite::Details(&stale)], 11).await?;
+	commit(
+		&pg,
+		&mut writer_connection,
+		&[SourceWrite::Details(&older_observation)],
+		11,
+	)
+	.await?;
 	assert_eq!(
 		exact_read(&mut observer, first.directory.key, &updated).await?,
 		moved
 	);
 	all_authority(&mut observer, &expected).await?;
 	assert_eq!(checkpoint(&mut observer).await?, 11);
-	let counts:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy_v1.system_index),(SELECT count(*) FROM edda_market.head),(SELECT count(*) FROM edda_galaxy.entity WHERE kind='system')").fetch_one(&mut writer).await?;
+	let counts:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy_v1.system_index),(SELECT count(*) FROM edda_market.head),(SELECT count(*) FROM edda_galaxy.entity WHERE kind='system')").fetch_one(&mut writer_connection).await?;
 	assert_eq!(counts, (1026, 4, 0));
 	for input in [&inputs[0], &inputs[1], &inputs[1023], &extra] {
-		let observed = input
+		let market_observation = input
 			.commerce
 			.iter()
 			.find_map(|o| {
@@ -586,12 +621,15 @@ async fn proof() -> Result<()> {
 				}
 			})
 			.unwrap();
-		assert_eq!(observed.snapshot.value.commodities["gold"].stock, Some(5));
-		let history = markets::history(&mut observer, observed.key, 8).await?;
+		assert_eq!(
+			market_observation.snapshot.value.commodities["gold"].stock,
+			Some(5)
+		);
+		let history = markets::history(&mut observer, market_observation.key, 8).await?;
 		assert_eq!(history.observations.len(), 1);
 		assert_eq!(
 			semantic_hash(&history.observations[0])?,
-			semantic_hash(observed)?
+			semantic_hash(market_observation)?
 		);
 	}
 
@@ -600,7 +638,7 @@ async fn proof() -> Result<()> {
 		"{}",
 		json!({"proof":"source_batches_split_reconcile_and_publish_atomically","retained_systems":expected.len(),"source_call_max_records":129,"source_call_logical_byte_limit":8*1024*1024,"witness_systems":4,"real_count_split":true,"split_from_unpacked":true,"first_read_exact":true,"reader_barriers":["unpack","split","cross_root_move_and_unpack","pack"],"split_cancellation":true,"stale_and_repeated_coordinates":true,"market_then_storage_then_commerce_then_checkpoint":true,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?,"not_a_capacity_forecast":true})
 	);
-	writer.close().await?;
+	writer_connection.close().await?;
 	reader.close().await?;
 	observer.close().await?;
 	locker.close().await?;

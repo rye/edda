@@ -231,7 +231,7 @@ mod tests {
 			1,
 		);
 		p.body_context.apply(
-			&json!({"event":"Scan","SystemAddress":u64::MAX,"BodyID":9007199254740993u64,"Landable":false}),
+			&json!({"event":"Scan","SystemAddress":u64::MAX,"BodyID":9_007_199_254_740_993_u64,"Landable":false}),
 			2,
 		);
 		let result = body_context(&p, 2, false, 100);

@@ -76,7 +76,7 @@ async fn command(pg: &IsolatedPostgres, db: &IsolatedDatabase) -> Result<Command
 async fn run(mut command: Command, success: bool) -> Result<Output> {
 	let output = tokio::time::timeout(Duration::from_secs(20), command.output()).await??;
 	ensure!(
-		output.stdout.len() + output.stderr.len() <= 131072,
+		output.stdout.len() + output.stderr.len() <= 131_072,
 		"owned Broad diagnostic bound exceeded"
 	);
 	ensure!(
@@ -149,6 +149,10 @@ async fn projection(db: &mut PgConnection) -> Result<Value> {
 
 #[tokio::test]
 #[ignore = "owned PG Broad interrupted/complete backup, target review CAS and actual resume proof; build edda-broad-scan first"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or_sources()
 -> Result<()> {
 	let source = IsolatedPostgres::start().await?;
@@ -223,7 +227,7 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	excess.rollback().await?;
 	sqlx::raw_sql("CREATE TEMP TABLE oversized_plan(v jsonb);INSERT INTO oversized_plan SELECT jsonb_build_object('schema_version',1,'selection',jsonb_build_object('schema_version',1,'opaque',repeat('x',600000)),'limits','{}'::jsonb,'resource_policy_revision',1)").execute(&mut db).await?;
 	let size=sqlx::query("SELECT pg_catalog.pg_column_size(v) AS physical,pg_catalog.octet_length(v::pg_catalog.text) AS logical FROM pg_temp.oversized_plan").fetch_one(&mut db).await?;
-	ensure!(size.get::<i32, _>("physical") < 524288 && size.get::<i32, _>("logical") > 524288);
+	ensure!(size.get::<i32, _>("physical") < 524_288 && size.get::<i32, _>("logical") > 524_288);
 	let oversized=sqlx::query("INSERT INTO edda_ingestion.broad_scan_run SELECT (pg_catalog.jsonb_populate_record(NULL::edda_ingestion.broad_scan_run,pg_catalog.to_jsonb(r)||pg_catalog.jsonb_build_object('id',pg_catalog.gen_random_uuid(),'frozen_plan',p.v))).* FROM edda_ingestion.broad_scan_run r CROSS JOIN pg_temp.oversized_plan p WHERE r.id=$1::pg_catalog.text::pg_catalog.uuid").bind(partial.id.to_string()).execute(&mut db).await.unwrap_err();
 	ensure!(
 		oversized
@@ -401,7 +405,7 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 		&mut restored,
 		&target_resources.policy.source_root.join("pre-review"),
 		&target_resources.policy.staging_root.join("pre-review"),
-		67108864,
+		67_108_864,
 		60,
 	)
 	.await?;

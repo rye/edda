@@ -56,7 +56,7 @@ fn partial_dispositions_verify_exact_bytes_and_taint_all_source_scopes() -> Resu
 	m["quarantine"]["sha256"] = json!(sha256_hex(&bytes));
 	fs::write(t.0.join("manifest.json"), serde_json::to_vec(&m)?)?;
 	assert!(PreparedSource::inspect(&t.0).is_err());
-	assert!(!before.is_empty());
+	assert_ne!(before, "");
 	Ok(())
 }
 #[test]

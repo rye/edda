@@ -88,6 +88,10 @@ fn sample_bodies() -> Value {
 
 #[tokio::test]
 #[ignore = "isolated PostgreSQL actual CLI migrations/loading/source match/atomic failure proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "One proof uses the actual CLI through schema setup, loading, querying and failure recovery"
+)]
 async fn actual_cli_sample_retry_failures_and_readonly_public_workflow() -> Result<()> {
 	let mut database = TestDatabase::create().await?;
 	let temp = Temp::new()?;

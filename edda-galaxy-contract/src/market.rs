@@ -3,7 +3,7 @@ use crate::{
 	Fact, MARKET_MAX_AGE_SECONDS, SystemAddress, SystemKey, World, compare_observation_rank,
 	normalized_time, semantic_hash,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, TimeDelta};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -60,7 +60,10 @@ pub struct MarketObservation {
 
 impl MarketObservation {
 	/// The head key already scopes world/market/kind/time. Names belong only to
-	/// independently reconciled MarketContext and cannot alter snapshot identity.
+	/// independently reconciled `MarketContext` and cannot alter snapshot identity.
+	///
+	/// # Errors
+	/// Returns an error if the snapshot cannot be serialized for hashing.
 	pub fn payload_digest(&self) -> Result<String> {
 		semantic_hash(&(self.location, &self.snapshot.value))
 	}
@@ -109,6 +112,8 @@ pub struct MarketContext {
 }
 
 impl MarketContext {
+	/// # Errors
+	/// Returns an error if context facts or supporting records violate the market context contract.
 	pub fn validate(&self) -> Result<()> {
 		for value in [&self.name, &self.station_type, &self.carrier_docking_access]
 			.into_iter()
@@ -127,10 +132,13 @@ impl MarketContext {
 	}
 	/// Display and position observations reconcile independently of inventory.
 	/// A missing name preserves a known name, without touching the head/marker.
+	///
+	/// # Errors
+	/// Returns an error if context facts cannot be validated or reconciled.
 	pub fn reconcile(&mut self, incoming: &Self) -> Result<()> {
 		fn merge<T: Serialize + Clone>(
 			current: &mut Option<Fact<T>>,
-			incoming: &Option<Fact<T>>,
+			incoming: Option<&Fact<T>>,
 		) -> Result<()> {
 			if let Some(incoming) = incoming {
 				if let Some(current) = current {
@@ -145,13 +153,13 @@ impl MarketContext {
 		incoming.validate()?;
 		ensure!(self.key == incoming.key, "market context identity mismatch");
 		let mut next = self.clone();
-		merge(&mut next.name, &incoming.name)?;
-		merge(&mut next.station_type, &incoming.station_type)?;
+		merge(&mut next.name, incoming.name.as_ref())?;
+		merge(&mut next.station_type, incoming.station_type.as_ref())?;
 		merge(
 			&mut next.carrier_docking_access,
-			&incoming.carrier_docking_access,
+			incoming.carrier_docking_access.as_ref(),
 		)?;
-		merge(&mut next.location, &incoming.location)?;
+		merge(&mut next.location, incoming.location.as_ref())?;
 		next.validate()?;
 		*self = next;
 		Ok(())
@@ -195,6 +203,9 @@ pub struct MarketClock {
 impl MarketClock {
 	/// All snapshot kinds share this observation-age policy. Receipt clocks do
 	/// not establish inventory freshness; a missing clock remains unknown.
+	///
+	/// # Errors
+	/// Returns an error if the observed time or the clock's high-water timestamp is invalid.
 	pub fn classify_observation(&self, observed_at: Option<&str>) -> Result<MarketDisposition> {
 		self.validate()?;
 		match normalized_time(observed_at)? {
@@ -202,6 +213,8 @@ impl MarketClock {
 			Some(time) => self.eligible(&time),
 		}
 	}
+	/// # Errors
+	/// Returns an error if the clock high-water timestamp is invalid.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			normalized_time(Some(&self.high_water))?.as_deref() == Some(self.high_water.as_str()),
@@ -209,14 +222,18 @@ impl MarketClock {
 		);
 		Ok(())
 	}
+	/// # Errors
+	/// Returns an error if `now` cannot be parsed as a timestamp.
 	pub fn new(now: &str) -> Result<Self> {
 		Ok(Self {
-			high_water: normalized_time(Some(now))?.unwrap(),
+			high_water: normalized_time(Some(now))?.context("missing market clock timestamp")?,
 		})
 	}
+	/// # Errors
+	/// Returns an error if `now` cannot be parsed as a timestamp.
 	pub fn advance(&mut self, now: &str) -> Result<()> {
 		self.validate()?;
-		let now = normalized_time(Some(now))?.unwrap();
+		let now = normalized_time(Some(now))?.context("missing market clock timestamp")?;
 		self.high_water = self.high_water.clone().max(now);
 		Ok(())
 	}
@@ -235,6 +252,8 @@ impl MarketClock {
 }
 
 impl MarketHead {
+	/// # Errors
+	/// Returns an error if the snapshot, context, location, or retention marker is inconsistent.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			normalized_time(Some(&self.observed_at))?.as_deref() == Some(self.observed_at.as_str()),
@@ -265,6 +284,10 @@ impl MarketHead {
 	}
 	/// Historical payload insertion/deduplication is separate from this current
 	/// head reducer. The database backend must apply this before stock/limit tests.
+	///
+	/// # Errors
+	/// Returns an error if the incoming observation or recorded state is invalid or cannot be
+	/// ranked.
 	pub fn reconcile(
 		current: Option<Self>,
 		mut incoming: MarketObservation,
@@ -317,6 +340,8 @@ impl MarketHead {
 			MarketDisposition::Applied,
 		))
 	}
+	/// # Errors
+	/// Returns an error if the market state or observation clock is invalid.
 	pub fn current(&self, clock: &MarketClock) -> Result<Option<&MarketObservation>> {
 		self.validate()?;
 		if clock.eligible(&self.observed_at)? != MarketDisposition::Applied {
@@ -324,6 +349,8 @@ impl MarketHead {
 		}
 		Ok(self.payload.as_ref())
 	}
+	/// # Errors
+	/// Returns an error if the market, position, or clock evidence cannot be validated or compared.
 	pub fn current_at_position(
 		&self,
 		clock: &MarketClock,
@@ -350,6 +377,8 @@ impl MarketHead {
 	pub fn evict_payload(&mut self) {
 		self.payload = None;
 	}
+	/// # Errors
+	/// Returns an error if the retained marker or clock has an invalid timestamp.
 	pub fn marker_can_expire(&self, clock: &MarketClock) -> Result<bool> {
 		self.validate()?;
 		Ok(clock.eligible(&self.observed_at)? == MarketDisposition::Expired)

@@ -75,10 +75,14 @@ fn request(policy: &str) -> Request {
 		required_observed_after: None,
 		retry_seconds: 3600,
 		max_attempts: 3,
-		max_bytes: 1048576,
+		max_bytes: 1_048_576,
 		max_bodies: 1000,
 	}
 }
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn api_replay(root: &Path, archive: &private::Archive) -> Result<()> {
 	let binary = private::binary("edda-ingest-api").await?;
 	let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -212,6 +216,10 @@ async fn api_replay(root: &Path, archive: &private::Archive) -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit self-owned PG18 quiesced backup/restore, ACL, private raw and replay proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
 async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_offline_state()
 -> Result<()> {
 	let source = IsolatedPostgres::start().await?;
@@ -309,7 +317,7 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 		"raw byte bound published a partial backup"
 	);
 	let available = fs2::available_space(source.root())?;
-	if available < 1099511627776 {
+	if available < 1_099_511_627_776 {
 		let mut limits = options.limits.clone();
 		limits.min_free_bytes = available + 1;
 		let low = BackupOptions {

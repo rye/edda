@@ -178,7 +178,12 @@ async fn upload(
 		let _permit = permit;
 		let _lock = files.lock.lock().map_err(internal)?;
 		let path = files.root.join(&snapshot.name);
-		if !path.exists() {
+		if path.exists() {
+			let old = load(&path).map_err(internal)?;
+			if old["snapshot"]["sha256"].as_str() == Some(&snapshot.sha256) {
+				return Ok(Json(json!({"name":snapshot.name,"sha256":snapshot.sha256})));
+			}
+		} else {
 			let count = fs::read_dir(&*files.root)
 				.map_err(internal)?
 				.filter(|entry| {
@@ -193,11 +198,6 @@ async fn upload(
 					StatusCode::INSUFFICIENT_STORAGE,
 					"companion file capacity reached",
 				));
-			}
-		} else {
-			let old = load(&path).map_err(internal)?;
-			if old["snapshot"]["sha256"].as_str() == Some(&snapshot.sha256) {
-				return Ok(Json(json!({"name":snapshot.name,"sha256":snapshot.sha256})));
 			}
 		}
 		let value = json!({

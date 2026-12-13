@@ -1,0 +1,215 @@
+//! Bounded, resumable traversal of retained Spansh records.
+use crate::{PgConnection, Precedence, chunks, id, observation_precedence};
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+use sqlx::Connection;
+use std::{
+	collections::BTreeMap,
+	future::Future,
+	time::{Duration, Instant},
+};
+
+/// A live system and the winning stamps for its retained fields.
+pub struct System<'a> {
+	pub address: &'a str,
+	pub record: &'a Value,
+	/// Escaped field paths as used by the chunk codec, mapped to
+	/// `[normalized observation time, source hash]`.
+	pub stamps: &'a BTreeMap<String, Value>,
+}
+
+/// One projection over retained systems.
+///
+/// Deploy the forward path before backfilling. It must also cover records moved
+/// by compaction, including records copied without an updated observation.
+/// Hash cursors describe a moving store, so new or moved chunks can land behind
+/// the cursor. Writes must use guarded upserts, including tombstones where
+/// needed. Use a row lock or atomic conflict predicate to compare with forward
+/// writes, and acquire derived row locks in the same order in both paths.
+pub trait Extractor {
+	const NAME: &'static str;
+	const REVISION: i32;
+
+	/// Project one chunk's live systems within the cursor transaction. The slice
+	/// is sorted by decimal address, using byte order. Do not commit or modify
+	/// baseline storage. Dry runs never invoke this method.
+	fn write(
+		&self,
+		db: &mut PgConnection,
+		systems: &[System<'_>],
+	) -> impl Future<Output = Result<()>> + Send;
+}
+
+/// Shared field precedence for a backfill with a locked current row.
+/// At equal observation times a forward row wins. For two backfilled rows,
+/// use the baseline's canonical hash tie-breaker. Times must use the chunk
+/// codec's normalized representation.
+#[must_use]
+pub fn backfill_wins(
+	time: &str,
+	value: &Value,
+	stored_time: &str,
+	stored_value: &Value,
+	stored_forward: bool,
+) -> bool {
+	!(stored_forward && time == stored_time)
+		&& observation_precedence(time, value, stored_time, stored_value) == Precedence::Incoming
+}
+
+#[derive(Default)]
+pub struct DryCursor(Option<String>);
+
+type ChunkRow = (String, Vec<u8>, Vec<i32>, Vec<String>);
+
+pub struct Batch {
+	pub systems: u32,
+	pub compressed_bytes: usize,
+	pub decode: Duration,
+	pub write: Duration,
+}
+
+/// Process at most one chunk. Sixteen disjoint ranges allow parallel workers
+/// without sharing cursor locks. A dry run keeps its cursor in memory.
+/// # Errors
+/// Returns an error on schema, database, decode, or extractor failure.
+pub async fn batch<E: Extractor>(
+	db: &mut PgConnection,
+	extractor: &E,
+	shard: u8,
+	mut dry: Option<&mut DryCursor>,
+) -> Result<Option<Batch>> {
+	let hex = b"0123456789abcdefg";
+	ensure!(shard < 16, "invalid backfill shard");
+	ensure!(E::REVISION > 0, "invalid backfill revision");
+	let floor = char::from(hex[usize::from(shard)]).to_string();
+	let ceiling = char::from(hex[usize::from(shard) + 1]).to_string();
+	let mut tx = db.begin().await?;
+	if dry.is_some() {
+		sqlx::query("SET TRANSACTION READ ONLY")
+			.execute(&mut *tx)
+			.await?;
+	}
+	sqlx::raw_sql("SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='500ms'; SET LOCAL idle_in_transaction_session_timeout='15s'")
+		.execute(&mut *tx).await?;
+	let shard = i16::from(shard);
+	let last = if let Some(cursor) = &dry {
+		cursor.0.clone()
+	} else {
+		let (last, complete) = resume::<E>(&mut tx, shard).await?;
+		if complete {
+			tx.commit().await?;
+			return Ok(None);
+		}
+		last
+	};
+	// Payload and membership use the same statement snapshot. A deletion before
+	// that snapshot simply leaves no candidate at the old hash.
+	let row: Option<ChunkRow> = sqlx::query_as(
+		"SELECT c.hash,c.payload,coalesce(m.ordinals,'{}'),coalesce(m.addresses,'{}')
+		 FROM (SELECT hash,payload FROM edda_galaxy.baseline_chunk
+		       WHERE hash > $1 AND hash < $2 AND refs > 0 ORDER BY hash LIMIT 1) c
+		 CROSS JOIN LATERAL (
+			SELECT array_agg(ordinal ORDER BY address COLLATE \"C\") AS ordinals,
+			       array_agg(address ORDER BY address COLLATE \"C\") AS addresses
+			FROM edda_galaxy.baseline_system WHERE chunk=c.hash
+		 ) m",
+	)
+	.bind(last.as_deref().unwrap_or(&floor))
+	.bind(&ceiling)
+	.fetch_optional(&mut *tx)
+	.await?;
+	let Some((hash, payload, ordinals, addresses)) = row else {
+		if dry.is_none() {
+			sqlx::query(
+				"UPDATE edda_galaxy.backfill_cursor SET complete=true WHERE extractor=$1 AND shard=$2",
+			)
+			.bind(E::NAME)
+			.bind(shard)
+			.execute(&mut *tx)
+			.await?;
+		}
+		tx.commit().await?;
+		return Ok(None);
+	};
+	let compressed_bytes = payload.len();
+	let start = Instant::now();
+	let records = tokio::task::spawn_blocking(move || chunks::decode(&payload)).await??;
+	let mut systems = Vec::with_capacity(addresses.len());
+	for (ordinal, address) in ordinals.into_iter().zip(&addresses) {
+		let record = records
+			.get(usize::try_from(ordinal)?)
+			.context("invalid live baseline ordinal")?;
+		ensure!(
+			id(&record.system["id64"])? == *address,
+			"baseline membership address mismatch"
+		);
+		systems.push(System {
+			address,
+			record: &record.system,
+			stamps: &record.stamps,
+		});
+	}
+	let count = u32::try_from(systems.len())?;
+	let decode = start.elapsed();
+	let start = Instant::now();
+	if dry.is_none() {
+		extractor.write(&mut tx, &systems).await?;
+		sqlx::query("UPDATE edda_galaxy.backfill_cursor SET last_hash=$3,chunks=chunks+1,systems=systems+$4 WHERE extractor=$1 AND shard=$2")
+			.bind(E::NAME).bind(shard).bind(&hash).bind(i64::from(count)).execute(&mut *tx).await?;
+	}
+	tx.commit().await?;
+	if let Some(cursor) = dry.as_mut() {
+		cursor.0 = Some(hash);
+	}
+	Ok(Some(Batch {
+		systems: count,
+		compressed_bytes,
+		decode,
+		write: if dry.is_none() {
+			start.elapsed()
+		} else {
+			Duration::ZERO
+		},
+	}))
+}
+
+async fn resume<E: Extractor>(db: &mut PgConnection, shard: i16) -> Result<(Option<String>, bool)> {
+	sqlx::query(
+		"INSERT INTO edda_galaxy.backfill_cursor AS c(extractor,shard,revision) VALUES ($1,$2,$3)
+		 ON CONFLICT (extractor,shard) DO UPDATE
+		 SET revision=excluded.revision,last_hash=NULL,chunks=0,systems=0,complete=false
+		 WHERE c.revision < excluded.revision",
+	)
+	.bind(E::NAME)
+	.bind(shard)
+	.bind(E::REVISION)
+	.execute(&mut *db)
+	.await?;
+	let (revision, last, complete): (i32, Option<String>, bool) = sqlx::query_as(
+		"SELECT revision,last_hash,complete FROM edda_galaxy.backfill_cursor WHERE extractor=$1 AND shard=$2 FOR UPDATE")
+		.bind(E::NAME).bind(shard).fetch_one(db).await?;
+	ensure!(
+		revision == E::REVISION,
+		"backfill binary has an older extractor revision"
+	);
+	Ok((last, complete))
+}
+
+/// # Errors
+/// Returns an error if the database cannot report backfill progress.
+pub async fn progress(db: &mut PgConnection) -> Result<Value> {
+	let readable: bool = sqlx::query_scalar(
+		"SELECT coalesce(has_table_privilege(to_regclass('edda_galaxy.backfill_cursor'),'SELECT'),false)",
+	)
+	.fetch_one(&mut *db)
+	.await?;
+	if !readable {
+		return Ok(Value::Array(Vec::new()));
+	}
+	Ok(sqlx::query_scalar(
+		"SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY extractor, shard),'[]') FROM edda_galaxy.backfill_cursor c",
+	).fetch_one(db).await?)
+}
+
+#[cfg(test)]
+mod tests;

@@ -36,6 +36,7 @@ use std::{
 };
 use storage::{atomic, load, lock};
 
+mod backfill;
 mod write_timing;
 #[derive(Parser)]
 #[command(about = "Durable EDDN capture and independent complete-galaxy projection")]
@@ -84,6 +85,8 @@ enum Command {
 	},
 	Init,
 	Migrate,
+	/// Walk retained galaxy chunks and checkpoint an extractor.
+	Backfill(backfill::Options),
 	/// Aggregate the retained galaxy store and publish one coverage snapshot.
 	CoverageSnapshot {
 		#[arg(long, default_value_t = 3600)]
@@ -621,7 +624,7 @@ async fn import_with_shutdown(
 		mode,
 		Arc::clone(&stop),
 	));
-	finish_import(work, &stop, shutdown).await
+	finish_import("Import", work, &stop, shutdown).await
 }
 
 async fn finish_import<T>(
@@ -636,11 +639,11 @@ async fn finish_import<T>(
 		signal = shutdown => {
 			signal?;
 			stop.store(true, Ordering::Relaxed);
-			eprintln!("Import shutdown requested; publishing committed progress");
+			eprintln!("{operation} shutdown requested; publishing committed progress");
 			if let Ok(result) = tokio::time::timeout(SHUTDOWN_DEADLINE, work).await {
 				result.map(|outcome| (true, outcome))
 			} else {
-				eprintln!("Import shutdown timed out after 30 seconds; resume from the last published checkpoint");
+				eprintln!("{operation} shutdown timed out after 30 seconds; resume from the last published checkpoint");
 				// Dropping the runtime would wait for the blocking importer.
 				std::process::exit(124);
 			}
@@ -1291,6 +1294,9 @@ async fn run() -> Result<()> {
 			let a: Artifact = load(&manifest)?;
 			println!("{}", download::adopt(&c.root, &a, &input)?.display());
 		}
+		Command::Backfill(options) => {
+			backfill::run(&options, c.database_url.as_deref(), &guard).await?
+		}
 		Command::Migrate => edda_galaxy::migrate(&mut db(c.database_url.as_deref()).await?).await?,
 		Command::Status {
 			spansh_coverage: true,
@@ -1322,6 +1328,10 @@ async fn run() -> Result<()> {
 			}
 			if let Some(connection) = connection.as_mut() {
 				println!("{}", edda_galaxy::status(connection).await?);
+				println!(
+					"{}",
+					json!({"backfill": edda_galaxy::backfill::progress(connection).await?})
+				);
 			}
 		}
 		Command::Preflight {

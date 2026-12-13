@@ -815,6 +815,59 @@ is not a claim that capture-start coverage or every family/day is complete.
 Remote archive capture itself may have gaps. Preserve and explicitly revisit
 this unfilled range after finalization.
 
+## Backfill projections from retained chunks
+
+Migration 0051 creates an empty cursor table. On a retained store that already
+has the chunk membership index from migration 0046, install 0051 with
+`"$SYNC" --root "$ROOT" migrate`. The new table does not rewrite baseline
+storage. Older binaries that audit the schema reject the new migration on
+startup, so use an updated binary on the next importer start.
+
+The `scan` extractor validates retained records and writes only progress.
+For an operator-approved check, set `DATABASE_URL` to the writer connection
+and `DATABASE_VOLUME` to the local mount that stores PostgreSQL data. Run a
+bounded sample first.
+
+```sh
+"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" \
+  backfill --extractor scan --limit 1000 --delay-ms 25
+"$SYNC" --root "$ROOT" status
+```
+
+The command prints chunks, live systems, compressed bytes, elapsed time and
+decode and write rates. The write rate for `scan` measures cursor publication.
+`--dry-run` starts at the beginning of each selected range, uses read-only
+transactions and leaves stored progress intact. `--limit` counts chunks for
+this invocation. Omit it to continue through the selected ranges. A worker
+checks the PostgreSQL volume's free space before each transaction using
+`--disk-reserve-bytes` (default 10 GiB). The delay holds no transaction open.
+Send SIGTERM to checkpoint the in-flight batch and exit with status 130. Run
+the same command to resume. For a failed batch, the cursor and extractor
+writes roll back together.
+
+The walk uses the survey's hash ordering and membership index. Each transaction
+reads and decodes at most one chunk. Payload and live ordinals share one
+statement snapshot, so prior deletions disappear from the scan and stale
+ordinals in fragmented chunks are skipped. Sixteen disjoint hash ranges can
+run independently with `--shard 0` through `--shard 15`. Omitting the shard
+visits them in order. The cursor tracks extractor name, revision and range.
+Raising the revision starts that extractor over as each range is visited.
+`status` reports each visited range and whether it reached the end.
+
+Deploy a derived projection's forward writes before backfilling it. Forward
+writes must cover both ingested records and records copied during repacks.
+Either operation can move a record behind the scan cursor. Extractors use the
+retained field stamps and compare under a derived row lock or an atomic
+conflict predicate. Preserve newer forward rows and favor forward rows on
+equal observation times. The walker does not acquire the baseline advisory lock.
+
+To roll back the diagnostic scan, stop the scan workers and delete its cursor
+rows. This resets resume state without changing retained records.
+
+```sql
+DELETE FROM edda_galaxy.backfill_cursor WHERE extractor = 'scan';
+```
+
 ## Maintenance and validation
 
 The retained galaxy store allows source observation times up to 24 hours ahead

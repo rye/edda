@@ -173,6 +173,7 @@ export function cellAt(map: DensityGrid, g: ReturnType<typeof geometry>, rows: R
 			}
 		}
 	}
+	hit ??= exact?.cell;
 	const cellSize = Number(map.cell_ly);
 	const minX = Number(map.origin_x) + Number(hit?.[0] ?? x) * cellSize;
 	const minZ = Number(map.origin_z) + Number(hit?.[1] ?? g.height - 1 - y) * cellSize;

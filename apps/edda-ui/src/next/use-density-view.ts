@@ -1,14 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type DOMAttributes, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DOMAttributes, type PointerEvent } from "react";
 import { boxZoom, fullView, geometry, keyboardView, pan, zoomAt, type Point, type View } from "./density-map";
 import type { DensityGrid } from "./feeds";
 
 type Box = { start: Point; end: Point };
 
-export function useDensityView(map: DensityGrid) {
+type ViewControl = { view: View; onViewChange: (view: View) => void };
+
+export function useDensityView(map: DensityGrid, control?: ViewControl) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const [size, setSize] = useState(560);
 	const [ratio, setRatio] = useState(1);
-	const [view, setView] = useState(() => fullView(map));
+	const [internalView, setView] = useState(() => fullView(map));
+	const view = control?.view ?? internalView;
+	const onViewChange = control?.onViewChange ?? setView;
 	const latestView = useRef(view);
 	const [hover, setHover] = useState<Point>();
 	const [focused, setFocused] = useState(false);
@@ -18,9 +22,11 @@ export function useDensityView(map: DensityGrid) {
 	const pendingPan = useRef<{ frame: number; dx: number; dy: number }>(null);
 	const g = useMemo(() => geometry(map, size, view), [map, size, view]);
 
+	useLayoutEffect(() => { latestView.current = view; }, [view]);
+
 	function update(next: View) {
 		latestView.current = next;
-		setView(next);
+		onViewChange(next);
 	}
 
 	function flushPan() {
@@ -70,6 +76,7 @@ export function useDensityView(map: DensityGrid) {
 	useEffect(() => {
 		const element = canvas.current!;
 		const wheel = (event: WheelEvent) => {
+			if (event.ctrlKey) event.preventDefault();
 			if (event.metaKey || event.altKey || !event.deltaY) return;
 			const current = geometry(map, size, latestView.current);
 			if (event.deltaY > 0 ? current.view.zoom <= 1 : current.view.zoom >= current.maxZoom) return;
@@ -81,7 +88,7 @@ export function useDensityView(map: DensityGrid) {
 		};
 		element.addEventListener("wheel", wheel, { passive: false });
 		return () => element.removeEventListener("wheel", wheel);
-	}, [map, size]);
+	}, [map, size, onViewChange]);
 
 	const position = (event: PointerEvent<HTMLCanvasElement>) => pointerPosition(event.currentTarget, size, event);
 	const cancelBox = () => {

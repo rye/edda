@@ -73,7 +73,8 @@ which is part of the GPL-3.0 EDDI project.
 - Stars use `k + mass × k / 66.25` in solar masses. The baseline is 1,200,
   white dwarfs use 14,057, and neutron stars and black holes use 22,628.
   The supermassive black hole coefficient of 33.5678 is an unconfirmed EDDI
-  extrapolation. Stars have a scan estimate only.
+  extrapolation. Stars have a scan estimate only, and, as in EDDI, it omits
+  the first-discovery multiplier, so an undiscovered star is underestimated.
 - Planets use `k + k × 0.56591828 × mass^0.2` in Earth masses. The base
   coefficient is 300 by default, 96,932 for ammonia, 64,831 for Earth-like
   and water, 21,790 for metal-rich, 9,654 for high metal content and class

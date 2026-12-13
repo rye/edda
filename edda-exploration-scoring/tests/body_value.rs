@@ -6,6 +6,9 @@ fn stars_use_solar_mass_and_have_no_mapping_estimates() {
 	for (journal, spansh, expected) in [
 		("G", "G (White-Yellow) Star", 1_218),
 		("M_RedSuperGiant", "M (Red super giant) Star", 1_218),
+		("AeBe", "Herbig Ae/Be Star", 1_218),
+		("CHd", "CHd Star", 1_218),
+		("DA", "White Dwarf (DA) Star", 14_269),
 		("DCV", "White Dwarf (DCV) Star", 14_269),
 		("N", "Neutron Star", 22_970),
 		("H", "Black Hole", 22_970),

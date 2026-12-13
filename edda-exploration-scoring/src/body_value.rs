@@ -294,7 +294,7 @@ fn star_class(code: &str) -> Option<StarClass> {
 		| "L"
 		| "T"
 		| "Y"
-		| "AEBE"
+		| "AeBe"
 		| "TTS"
 		| "W"
 		| "WN"

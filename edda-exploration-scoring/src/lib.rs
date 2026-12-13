@@ -1,5 +1,6 @@
 //! Deterministic investigation priorities from journal evidence, without I/O.
 //! Scores are product heuristics, not credit estimates or probabilities.
+//! The separate [`body_value`] module provides community-formula credit estimates.
 pub mod body_value;
 mod state;
 use serde::{Deserialize, Serialize};

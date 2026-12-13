@@ -710,13 +710,17 @@ to `https://downloads.spansh.co.uk/galaxy.json.gz`. A full baseline/fallback is
 refused unless `--allow-full` is explicitly supplied. Failed cycles record
 partial coverage and retry on the next interval (minimum one hour); previous
 coverage is retained. `maintenance.json` records outcome. No scheduler is
-installed. SIGINT or SIGTERM during sleep exits with status 0. During an
-import, either signal stops admission, settles the open transaction group, and
-publishes committed progress. The command exits with status 130 for an
-interrupted import, 0 if the import completed, or 124 after the 30-second
-shutdown deadline. These statuses also apply to direct imports and the import
-phase of reconcile. SIGTERM during reconcile discovery or download exits with
-status 143. Archive catch-up exits with status 130 when a signal leaves an
+installed. SIGINT or SIGTERM during sleep exits with status 0. During
+discovery or an HTTP download, either signal stops maintenance with status 130.
+During artifact verification, either signal stops hashing between reads and
+exits 130. The downloaded bytes stay on disk and a later run verifies them from
+the beginning before publishing a receipt. During import, either signal stops
+admission, settles the open transaction group, and publishes committed progress.
+An interrupted import exits 130, or 0 if the import completed. The 30-second
+shutdown deadline applies when draining verification or import work. An expired
+deadline exits 124. Direct imports and the download and import phases of
+reconcile use the same behavior. Reconcile discovery retains the default
+signal behavior. Archive catch-up exits with status 130 when a signal leaves an
 archive pending. A completed list publishes its final state before exiting
 with status 0. Capture remains independent.
 

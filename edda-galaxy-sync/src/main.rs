@@ -632,6 +632,29 @@ async fn finish_import<T>(
 	stop: &AtomicBool,
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<(bool, T)> {
+	finish_work(work, stop, shutdown, "Import").await
+}
+
+async fn interruptible_blocking<T: Send + 'static>(
+	shutdown: impl Future<Output = std::io::Result<()>>,
+	task: impl FnOnce(&AtomicBool) -> Result<T> + Send + 'static,
+) -> Result<T> {
+	let stop = Arc::new(AtomicBool::new(false));
+	let worker_stop = Arc::clone(&stop);
+	let work = async { tokio::task::spawn_blocking(move || task(&worker_stop)).await? };
+	let (stopped, value) = finish_work(work, &stop, shutdown, "Artifact operation").await?;
+	if stopped {
+		return Err(ImportInterrupted.into());
+	}
+	Ok(value)
+}
+
+async fn finish_work<T>(
+	work: impl Future<Output = Result<T>>,
+	stop: &AtomicBool,
+	shutdown: impl Future<Output = std::io::Result<()>>,
+	operation: &str,
+) -> Result<(bool, T)> {
 	const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 	tokio::pin!(work);
 	tokio::select! {
@@ -639,12 +662,12 @@ async fn finish_import<T>(
 		signal = shutdown => {
 			signal?;
 			stop.store(true, Ordering::Relaxed);
-			eprintln!("Import shutdown requested; publishing committed progress");
+			eprintln!("{operation} shutdown requested; waiting for active work");
 			if let Ok(result) = tokio::time::timeout(SHUTDOWN_DEADLINE, work).await {
 				result.map(|outcome| (true, outcome))
 			} else {
-				eprintln!("Import shutdown timed out after 30 seconds; resume from the last published checkpoint");
-				// Dropping the runtime would wait for the blocking importer.
+				eprintln!("{operation} shutdown timed out after 30 seconds; resume from the last published checkpoint");
+				// Dropping the runtime would wait for the blocking worker.
 				std::process::exit(124);
 			}
 		}
@@ -883,8 +906,8 @@ async fn import_verified(
 			duplicates,
 			deferred: progress.deferred,
 		};
+		let result = result.and_then(|_| artifact_reader.finish(&stop));
 		if result.is_ok() {
-			artifact_reader.finish()?;
 			progress.complete = true;
 			publish(&progress)?;
 			return Ok(outcome);
@@ -904,7 +927,7 @@ async fn import_verified(
 					.publish(&durable, durable_position, true),
 			);
 		}
-		result.map(|_| outcome)
+		result.map(|()| outcome)
 	};
 	let result = tokio::task::spawn_blocking(move || observe_blocking(observer, work)).await;
 	publisher.finish().await;
@@ -987,7 +1010,7 @@ async fn run() -> Result<()> {
 		reserve_bytes,
 	} = c.command
 	{
-		use edda_galaxy_sync::split::{Input, split};
+		use edda_galaxy_sync::split::{Input, split_with_check};
 		let policy = edda_config::galaxy_shard_policy(Path::new("."), &tier)?;
 		let input = if input.contains("://") {
 			Input::Https {
@@ -998,17 +1021,23 @@ async fn run() -> Result<()> {
 			ensure!(etag.is_none(), "--etag requires an HTTPS URL");
 			Input::Local(input.into())
 		};
-		let manifest = tokio::task::spawn_blocking(move || {
-			split(
+		let manifest = interruptible_blocking(import_signals()?, move |stop| {
+			split_with_check(
 				&input,
 				&output,
 				&tier,
 				policy,
 				compression_threads,
 				reserve_bytes,
+				|| {
+					if stop.load(Ordering::Relaxed) {
+						return Err(std::io::Error::other(ImportInterrupted));
+					}
+					Ok(())
+				},
 			)
 		})
-		.await??;
+		.await?;
 		println!("published {} shards", manifest.shards.len());
 		return Ok(());
 	}
@@ -1287,12 +1316,20 @@ async fn run() -> Result<()> {
 		}
 		Command::Verify { manifest } => {
 			let a: Artifact = load(&manifest)?;
-			download::verified(&c.root, &a, true)?;
-			println!("verified {}", a.id());
+			let id = a.id();
+			interruptible_blocking(import_signals()?, move |stop| {
+				download::verified_with_check(&c.root, &a, true, || check_import_interrupt(stop))
+			})
+			.await?;
+			println!("verified {id}");
 		}
 		Command::Adopt { manifest, input } => {
 			let a: Artifact = load(&manifest)?;
-			println!("{}", download::adopt(&c.root, &a, &input)?.display());
+			let path = interruptible_blocking(import_signals()?, move |stop| {
+				download::adopt_with_check(&c.root, &a, &input, || check_import_interrupt(stop))
+			})
+			.await?;
+			println!("{}", path.display());
 		}
 		Command::Backfill(options) => {
 			backfill::run(&options, c.database_url.as_deref(), &guard).await?;
@@ -1395,7 +1432,7 @@ async fn run() -> Result<()> {
 			let a = load(&manifest)?;
 			println!(
 				"{}",
-				download::fetch(&c.root, &a, reserve_bytes, false)
+				download::fetch(&c.root, &a, reserve_bytes, false, import_signals()?)
 					.await?
 					.display()
 			);
@@ -1439,13 +1476,19 @@ async fn run() -> Result<()> {
 			if let Some(a) =
 				spansh_chain::select(&list, &state.generations, false, MonthMode::Normal)?
 			{
-				download::fetch(&c.root, a, reserve_bytes, false).await?;
-				import(
+				let shutdown = import_signals()?;
+				tokio::pin!(shutdown);
+				download::fetch(&c.root, a, reserve_bytes, false, &mut shutdown).await?;
+				import_with_shutdown(
 					&c.root,
 					c.database_url.as_deref(),
 					a,
 					max_record_bytes,
 					&guard,
+					ImportMode::Local {
+						month_mode: MonthMode::Normal,
+					},
+					&mut shutdown,
 				)
 				.await?;
 			} else {
@@ -1498,14 +1541,7 @@ async fn run() -> Result<()> {
 			let shutdown = import_signals()?;
 			tokio::pin!(shutdown);
 			catch_up_artifacts(&list, async |a| {
-				tokio::select! {
-					biased;
-					signal = &mut shutdown => {
-						signal?;
-						return Err(ImportInterrupted.into());
-					}
-					result = download::fetch(&c.root, a, reserve_bytes, false) => { result?; }
-				}
+				download::fetch(&c.root, a, reserve_bytes, false, &mut shutdown).await?;
 				import_with_shutdown(
 					&c.root,
 					c.database_url.as_deref(),
@@ -1734,6 +1770,7 @@ enum MaintenanceSnapshot {
 	Ready {
 		artifact: Artifact,
 		policy: MaintenancePolicy,
+		reserve: u64,
 	},
 	Current(Value),
 }
@@ -1756,11 +1793,24 @@ async fn maintain_snapshot(
 		}
 		result = prepare(retirements) => result?,
 	};
-	let (a, policy) = match prepared {
-		MaintenanceSnapshot::Ready { artifact, policy } => (artifact, policy),
+	let (a, policy, reserve) = match prepared {
+		MaintenanceSnapshot::Ready {
+			artifact,
+			policy,
+			reserve,
+		} => (artifact, policy, reserve),
 		MaintenanceSnapshot::Current(state) => return Ok((state, false)),
 	};
 	let month_mode = policy.month_mode;
+	// Fetch here, not in prepare, so a signal during verification reaches the
+	// hash worker instead of waiting for the hash to finish.
+	download::fetch(root, &a, reserve, policy.loopback, &mut shutdown).await?;
+	let pin = root.join(REBOOTSTRAP_PIN);
+	if matches!(month_mode, MonthMode::Rebootstrap) && !pin.try_exists()? {
+		// Pin only a verified download, as before.
+		atomic(&pin, &a)?;
+		eprintln!("Pinned month re-bootstrap artifact {}", a.id());
+	}
 	let (stopped, _) = import_with_shutdown(
 		root,
 		url,
@@ -1813,7 +1863,11 @@ async fn prepare_snapshot(
 			"Resuming month re-bootstrap from pinned artifact {}",
 			artifact.id()
 		);
-		return Ok(MaintenanceSnapshot::Ready { artifact, policy });
+		return Ok(MaintenanceSnapshot::Ready {
+			artifact,
+			policy,
+			reserve,
+		});
 	}
 	let mut list = Vec::new();
 	for (url, kind) in urls.into_iter().zip(["full", "day", "week", "month"]) {
@@ -1860,14 +1914,10 @@ async fn prepare_snapshot(
 			json!({"at":chrono::Utc::now(),"result":"no newer snapshot","spansh_coverage":state.status()}),
 		));
 	};
-	download::fetch(root, a, reserve, policy.loopback).await?;
-	if matches!(policy.month_mode, MonthMode::Rebootstrap) {
-		atomic(&pin, a)?;
-		eprintln!("Pinned month re-bootstrap artifact {}", a.id());
-	}
 	Ok(MaintenanceSnapshot::Ready {
 		artifact: a.clone(),
 		policy,
+		reserve,
 	})
 }
 
@@ -2014,9 +2064,10 @@ fn check_import_interrupt(stop: &AtomicBool) -> Result<()> {
 fn import_interrupted(err: &anyhow::Error) -> bool {
 	err.is::<ImportInterrupted>()
 		|| err
-			.downcast_ref::<std::io::Error>()
-			.and_then(std::io::Error::get_ref)
-			.is_some_and(<dyn std::error::Error + Send + Sync>::is::<ImportInterrupted>)
+			.chain()
+			.filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+			.filter_map(std::io::Error::get_ref)
+			.any(<dyn std::error::Error + Send + Sync>::is::<ImportInterrupted>)
 }
 
 fn is_clean_import_stop(err: &anyhow::Error) -> bool {
@@ -2315,6 +2366,7 @@ mod postgres_tests {
 						loopback: true,
 						retain_completed_per_tier: 1,
 					},
+					reserve: 0,
 				})
 			},
 		);

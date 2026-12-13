@@ -459,7 +459,7 @@ mod postgres {
 				options(),
 				now,
 				async |date, family| Ok(fixture.probe(date, family)),
-				async |cache, artifact, _| fixture.fetch(cache, artifact),
+				async |cache, artifact, _, _| fixture.fetch(cache, artifact),
 			)
 		};
 		let report = run().await?;

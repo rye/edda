@@ -294,8 +294,8 @@ pub async fn fill(guard: &ResourceGuard, url: Option<&str>, options: FillOptions
 		async |day, family| {
 			download::discover_if_present(archive_probe(day, archive_url(day, family)), false).await
 		},
-		async |cache, artifact, reserve| {
-			download::fetch(cache, artifact, reserve, false)
+		async |cache, artifact, reserve, shutdown| {
+			download::fetch(cache, artifact, reserve, false, shutdown)
 				.await
 				.map(|_| ())
 		},
@@ -305,13 +305,15 @@ pub async fn fill(guard: &ResourceGuard, url: Option<&str>, options: FillOptions
 	Ok(())
 }
 
+type Shutdown<'a> = std::pin::Pin<&'a mut dyn Future<Output = std::io::Result<()>>>;
+
 async fn fill_at(
 	guard: &ResourceGuard,
 	url: Option<&str>,
 	options: FillOptions,
 	now: DateTime<Utc>,
 	probe: impl AsyncFnMut(NaiveDate, &'static str) -> Result<Option<download::Artifact>>,
-	mut fetch: impl AsyncFnMut(&Path, &download::Artifact, u64) -> Result<()>,
+	mut fetch: impl AsyncFnMut(&Path, &download::Artifact, u64, Shutdown<'_>) -> Result<()>,
 ) -> Result<Value> {
 	let root = &guard.root;
 	let _local_lock = lock(root, "gap-fill.lock")?;
@@ -350,16 +352,9 @@ async fn fill_at(
 			.await?;
 		let slot = cache.join(&id);
 		fs::create_dir_all(slot.join("artifacts"))?;
-		tokio::select! {
-			biased;
-			signal = &mut shutdown => {
-				signal?;
-				return Err(ImportInterrupted.into());
-			}
-			result = fetch(&slot, &artifact, options.reserve_bytes) => {
-				result.with_context(|| format!("download {day} {family} archive"))?;
-			}
-		}
+		fetch(&slot, &artifact, options.reserve_bytes, shutdown.as_mut())
+			.await
+			.with_context(|| format!("download {day} {family} archive"))?;
 		let (interrupted, outcome) = import_with_shutdown(
 			root,
 			url,

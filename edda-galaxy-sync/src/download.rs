@@ -7,6 +7,7 @@ use std::{
 	fs::{self, File, Metadata, OpenOptions},
 	io::{self, Read, Seek, Write},
 	path::{Path, PathBuf},
+	sync::atomic::AtomicBool,
 	time::{Duration, SystemTime},
 };
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -73,8 +74,22 @@ fn client(loopback: bool) -> Result<Client> {
 }
 const SYNC_BYTES: u64 = 64 * 1024 * 1024;
 
-pub async fn fetch(root: &Path, a: &Artifact, reserve: u64, loopback: bool) -> Result<PathBuf> {
-	fetch_with_sync(root, a, reserve, loopback, SYNC_BYTES, fs::File::sync_all).await
+pub async fn fetch(
+	root: &Path,
+	a: &Artifact,
+	reserve: u64,
+	loopback: bool,
+	shutdown: impl Future<Output = io::Result<()>>,
+) -> Result<PathBuf> {
+	fetch_with_sync(
+		root,
+		a,
+		reserve,
+		loopback,
+		shutdown,
+		(SYNC_BYTES, fs::File::sync_all),
+	)
+	.await
 }
 
 async fn fetch_with_sync(
@@ -82,40 +97,60 @@ async fn fetch_with_sync(
 	a: &Artifact,
 	reserve: u64,
 	loopback: bool,
-	sync_bytes: u64,
-	mut sync: impl FnMut(&fs::File) -> std::io::Result<()>,
+	shutdown: impl Future<Output = io::Result<()>>,
+	sync: (u64, impl FnMut(&File) -> io::Result<()>),
 ) -> Result<PathBuf> {
 	a.validate(loopback)?;
-	let _guard = lock(root, "download.lock")?;
+	let guard = lock(root, "download.lock")?;
 	let dir = root.join("artifacts");
-	let id = a.id();
-	let final_path = dir.join(format!("{id}.artifact"));
-	let receipt = dir.join(format!("{id}.complete.json"));
-	if receipt.exists() {
-		check_receipt(&final_path, a, false, || Ok(()))?;
-		return Ok(final_path);
-	}
-	if final_path.exists() {
-		let (digest, stamp) = hash_file(&mut open_artifact(&final_path)?, a.bytes)?;
-		check_digest(a, &digest)?;
-		publish_receipt(&final_path, digest, stamp)?;
-		return Ok(final_path);
-	}
-	let pin = dir.join(format!("{id}.manifest.json"));
-	if !pin.exists() {
-		atomic(&pin, a)?;
-	}
-	let part = dir.join(format!("{id}.part"));
+	let final_path = dir.join(format!("{}.artifact", a.id()));
+	let part = final_path.with_extension("part");
 	let synced = part.with_extension("part.synced");
-	let mut offset = partial_offset(&dir, &part, &synced, a.bytes)?;
+	tokio::pin!(shutdown);
+	if !final_path.with_extension("complete.json").exists() && !final_path.exists() {
+		let pin = final_path.with_extension("manifest.json");
+		if !pin.exists() {
+			atomic(&pin, a)?;
+		}
+		tokio::select! {
+			biased;
+			signal = &mut shutdown => {
+				signal?;
+				return Err(crate::ImportInterrupted.into());
+			}
+			result = download_part(&dir, &part, &synced, a, reserve, loopback, sync) => result?,
+		}
+	}
+	let a = a.clone();
+	crate::interruptible_blocking(shutdown, move |stop| {
+		let _guard = guard;
+		finish_download(&a, &dir, &final_path, &part, &synced, stop)?;
+		Ok(final_path)
+	})
+	.await
+}
+
+async fn download_part(
+	dir: &Path,
+	part: &Path,
+	synced: &Path,
+	a: &Artifact,
+	reserve: u64,
+	loopback: bool,
+	(sync_bytes, mut sync): (u64, impl FnMut(&File) -> io::Result<()>),
+) -> Result<()> {
+	let mut offset = partial_offset(dir, part, synced, a.bytes)?;
 	ensure!(
-		fs2::available_space(&dir)? >= (a.bytes - offset).saturating_add(reserve),
+		fs2::available_space(dir)? >= (a.bytes - offset).saturating_add(reserve),
 		"insufficient measured free space for artifact + reserve"
 	);
+	if offset == a.bytes {
+		return Ok(());
+	}
 	let c = client(loopback)?;
 	while offset < a.bytes {
 		let mut response = request_range(&c, a, offset).await?;
-		let mut f = OpenOptions::new().create(true).append(true).open(&part)?;
+		let mut f = OpenOptions::new().create(true).append(true).open(part)?;
 		let mut durable = offset;
 		while let Some(chunk) = response
 			.chunk()
@@ -127,37 +162,67 @@ async fn fetch_with_sync(
 				"response exceeds pinned size"
 			);
 			ensure!(
-				fs2::available_space(&dir)? >= reserve.saturating_add(chunk.len() as u64),
+				fs2::available_space(dir)? >= reserve.saturating_add(chunk.len() as u64),
 				"disk reserve reached"
 			);
 			f.write_all(&chunk)?;
 			offset += chunk.len() as u64;
 			if offset - durable >= sync_bytes {
 				sync(&f)?;
-				atomic(&synced, &offset)?;
+				atomic(synced, &offset)?;
 				durable = offset;
 			}
 		}
 		ensure!(offset == a.bytes, "truncated response; rerun to resume");
 		if offset != durable {
 			sync(&f)?;
-			atomic(&synced, &offset)?;
+			atomic(synced, &offset)?;
 		}
 	}
-	let mut file = open_artifact(&part)?;
-	let (digest, stamp) = hash_file(&mut file, a.bytes)?;
+	Ok(())
+}
+
+fn hash_download(file: &mut File, size: u64, stop: &AtomicBool) -> Result<(String, FileStamp)> {
+	eprintln!("Verifying downloaded artifact SHA256");
+	hash_file_with_check(file, size, || crate::check_import_interrupt(stop))
+}
+
+fn finish_download(
+	a: &Artifact,
+	dir: &Path,
+	final_path: &Path,
+	part: &Path,
+	synced: &Path,
+	stop: &AtomicBool,
+) -> Result<()> {
+	let check = || crate::check_import_interrupt(stop);
+	check()?;
+	if final_path.with_extension("complete.json").exists() {
+		check_receipt(final_path, a, false, check)?;
+		return Ok(());
+	}
+	if final_path.exists() {
+		let (digest, stamp) = hash_download(&mut open_artifact(final_path)?, a.bytes, stop)?;
+		check()?;
+		check_digest(a, &digest)?;
+		publish_receipt(final_path, digest, stamp)?;
+		return Ok(());
+	}
+	let mut file = open_artifact(part)?;
+	let (digest, stamp) = hash_download(&mut file, a.bytes, stop)?;
+	check()?;
 	check_digest(a, &digest)?;
 	// Crash between publication and receipt is recoverable by validating the published file.
-	fs::rename(&part, &final_path)?;
-	fs::remove_file(&synced)?;
-	sync_dir(&dir)?;
+	fs::rename(part, final_path)?;
+	fs::remove_file(synced)?;
+	sync_dir(dir)?;
 	let published = FileStamp::read(&file.metadata()?, a.bytes)?;
 	ensure!(
 		stamp.same_after_link(&published),
 		"artifact changed during publication"
 	);
-	publish_receipt(&final_path, digest, published)?;
-	Ok(final_path)
+	publish_receipt(final_path, digest, published)?;
+	Ok(())
 }
 
 fn partial_offset(dir: &Path, part: &Path, synced: &Path, size: u64) -> Result<u64> {
@@ -346,6 +411,7 @@ fn open_artifact(path: &Path) -> Result<File> {
 	Ok(File::open(path)?)
 }
 
+#[cfg(test)]
 fn hash_file(file: &mut File, size: u64) -> Result<(String, FileStamp)> {
 	hash_file_with_check(file, size, || Ok(()))
 }
@@ -357,6 +423,18 @@ fn hash_file_with_check(
 ) -> Result<(String, FileStamp)> {
 	let before = FileStamp::read(&file.metadata()?, size)?;
 	let mut digest = Sha256::new();
+	let count = hash_tail(file, &mut digest, &check)?;
+	let after = FileStamp::read(&file.metadata()?, size)?;
+	ensure!(
+		count == size && before == after,
+		"artifact changed during verification"
+	);
+	file.rewind()?;
+	check()?;
+	Ok((format!("{:x}", digest.finalize()), after))
+}
+
+fn hash_tail(file: &mut File, digest: &mut Sha256, check: impl Fn() -> Result<()>) -> Result<u64> {
 	let mut buf = vec![0; 64 * 1024];
 	let mut count = 0;
 	loop {
@@ -371,13 +449,8 @@ fn hash_file_with_check(
 		digest.update(&buf[..read]);
 		count += read as u64;
 	}
-	let after = FileStamp::read(&file.metadata()?, size)?;
-	ensure!(
-		count == size && before == after,
-		"artifact changed during verification"
-	);
-	file.rewind()?;
-	Ok((format!("{:x}", digest.finalize()), after))
+	check()?;
+	Ok(count)
 }
 
 fn check_receipt(
@@ -404,11 +477,12 @@ fn check_receipt(
 		}
 	}
 	// Old receipts and metadata changes require a full check against the original digest.
-	let (actual, stamp) = hash_file_with_check(&mut file, a.bytes, check)?;
+	let (actual, stamp) = hash_file_with_check(&mut file, a.bytes, &check)?;
 	ensure!(
 		actual == expected,
 		"artifact integrity failure: SHA256 mismatch"
 	);
+	check()?;
 	atomic(
 		&verified,
 		&Receipt {
@@ -424,7 +498,8 @@ fn check_receipt(
 	})
 }
 
-pub fn verified(root: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtifact> {
+#[cfg(test)]
+fn verified(root: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtifact> {
 	verified_with_check(root, a, force, || Ok(()))
 }
 
@@ -505,9 +580,13 @@ pub struct ArtifactReader {
 }
 
 impl ArtifactReader {
-	pub fn finish(mut self) -> Result<()> {
+	pub fn finish(self, stop: &AtomicBool) -> Result<()> {
+		self.finish_with_check(|| crate::check_import_interrupt(stop))
+	}
+
+	fn finish_with_check(mut self, check: impl Fn() -> Result<()>) -> Result<()> {
 		// A decoder can finish without asking its reader for physical EOF.
-		io::copy(&mut self.file, &mut self.digest)?;
+		hash_tail(&mut self.file, &mut self.digest, check)?;
 		let actual = format!("{:x}", self.digest.finalize());
 		if actual == self.expected {
 			return Ok(());
@@ -670,6 +749,32 @@ mod tests {
 	}
 
 	#[test]
+	fn receipt_rehash_checks_stop_between_reads() -> Result<()> {
+		use std::{cell::Cell, sync::atomic::Ordering, time::Instant};
+
+		let (_root, mut a, path) = legacy_fixture()?;
+		a.bytes = 1024 * 1024 * 1024;
+		OpenOptions::new()
+			.write(true)
+			.open(&path)?
+			.set_len(a.bytes)?;
+		let stop = AtomicBool::new(false);
+		let checks = Cell::new(0);
+		let start = Instant::now();
+		let result = check_receipt(&path, &a, false, || {
+			checks.set(checks.get() + 1);
+			if checks.get() == 4 {
+				stop.store(true, Ordering::Relaxed);
+			}
+			crate::check_import_interrupt(&stop)
+		});
+		assert!(result.as_ref().is_err_and(crate::import_interrupted));
+		assert!(start.elapsed() < Duration::from_secs(2));
+		assert!(!path.with_extension("verified.json").exists());
+		Ok(())
+	}
+
+	#[test]
 	fn interrupted_rehash_does_not_publish_receipt() -> Result<()> {
 		let (root, a, path) = legacy_fixture()?;
 		let result = verified_with_check(root.path(), &a, false, || {
@@ -714,7 +819,7 @@ mod tests {
 		)?;
 		let mut reader = verified(root.path(), &a, false)?.reader()?;
 		io::copy(&mut reader, &mut io::sink())?;
-		assert!(reader.finish().is_err());
+		assert!(reader.finish_with_check(|| Ok(())).is_err());
 		assert!(!path.with_extension("verified.json").exists());
 		assert!(verified(root.path(), &a, false).is_err());
 		Ok(())
@@ -764,12 +869,12 @@ mod tests {
 		let (root, a, path) = legacy_fixture()?;
 		let mut good = verified(root.path(), &a, true)?.reader()?;
 		good.read_exact(&mut [0; 2])?;
-		good.finish()?;
+		good.finish_with_check(|| Ok(()))?;
 		let opened = verified(root.path(), &a, false)?;
 		fs::write(path, b"abcdeg")?;
 		let mut reader = opened.reader()?;
 		reader.read_exact(&mut [0; 2])?;
-		assert!(reader.finish().is_err());
+		assert!(reader.finish_with_check(|| Ok(())).is_err());
 		Ok(())
 	}
 
@@ -791,6 +896,10 @@ mod tests {
 		Ok(())
 	}
 
+	async fn fetch_fixture(root: &Path, artifact: &Artifact) -> Result<PathBuf> {
+		fetch(root, artifact, 0, true, std::future::pending()).await
+	}
+
 	#[tokio::test]
 	async fn resume_and_integrity() -> Result<()> {
 		let (url, t) = fixture(
@@ -808,16 +917,16 @@ mod tests {
 		let part = d.path().join("artifacts").join(format!("{}.part", a.id()));
 		fs::write(&part, b"abcBAD")?;
 		atomic(&part.with_extension("part.synced"), &3u64)?;
-		let p = fetch(d.path(), &a, 0, true).await?;
+		let p = fetch_fixture(d.path(), &a).await?;
 		let request = t.join().unwrap().to_lowercase();
 		assert!(request.contains("range: bytes=3-"));
 		assert!(request.contains("if-match: \"v1\""));
 		assert!(request.contains("if-range: \"v1\""));
 		assert_eq!(fs::read(&p)?, b"abcdef");
 		// Receipt avoids a second request, and catches corruption.
-		assert_eq!(fetch(d.path(), &a, 0, true).await?, p);
+		assert_eq!(fetch_fixture(d.path(), &a).await?, p);
 		fs::write(&p, b"abcdeg")?;
-		assert!(fetch(d.path(), &a, 0, true).await.is_err());
+		assert!(fetch_fixture(d.path(), &a).await.is_err());
 		Ok(())
 	}
 	#[tokio::test]
@@ -831,10 +940,17 @@ mod tests {
 		let root = tempfile::tempdir()?;
 		fs::create_dir(root.path().join("artifacts"))?;
 		let mut syncs = 0;
-		let path = fetch_with_sync(root.path(), &a, 0, true, cadence as u64, |file| {
-			syncs += 1;
-			file.sync_all()
-		})
+		let path = fetch_with_sync(
+			root.path(),
+			&a,
+			0,
+			true,
+			std::future::pending(),
+			(cadence as u64, |file: &File| {
+				syncs += 1;
+				file.sync_all()
+			}),
+		)
 		.await?;
 		task.join().unwrap();
 		assert!(
@@ -858,7 +974,7 @@ mod tests {
 		let p = d.path().join("artifacts").join(format!("{}.part", a.id()));
 		fs::write(&p, b"abc")?;
 		atomic(&p.with_extension("part.synced"), &3u64)?;
-		assert!(fetch(d.path(), &a, 0, true).await.is_err());
+		assert!(fetch_fixture(d.path(), &a).await.is_err());
 		t.join().unwrap();
 		assert_eq!(fs::read(p)?, b"abc");
 		Ok(())
@@ -869,7 +985,7 @@ mod tests {
 		let a = artifact(url);
 		let d = tempfile::tempdir()?;
 		fs::create_dir(d.path().join("artifacts"))?;
-		assert!(fetch(d.path(), &a, 0, true).await.is_err());
+		assert!(fetch_fixture(d.path(), &a).await.is_err());
 		t.join().unwrap();
 		assert!(
 			!d.path()
@@ -889,22 +1005,32 @@ mod tests {
 			.join("artifacts")
 			.join(format!("{}.artifact", a.id()));
 		fs::write(&p, b"abcdef")?;
-		assert_eq!(fetch(d.path(), &a, 0, true).await?, p);
+		assert_eq!(fetch_fixture(d.path(), &a).await?, p);
 		assert!(verified(d.path(), &a, false).is_ok());
 		Ok(())
 	}
 }
 
+#[cfg(test)]
 pub fn adopt(root: &Path, a: &Artifact, input: &Path) -> Result<PathBuf> {
+	adopt_with_check(root, a, input, || Ok(()))
+}
+
+pub fn adopt_with_check(
+	root: &Path,
+	a: &Artifact,
+	input: &Path,
+	check: impl Fn() -> Result<()>,
+) -> Result<PathBuf> {
 	a.validate(false)?;
 	let _guard = lock(root, "download.lock")?;
 	let mut source = open_artifact(input)?;
-	let (digest, stamp) = hash_file(&mut source, a.bytes)?;
+	let (digest, stamp) = hash_file_with_check(&mut source, a.bytes, &check)?;
 	check_digest(a, &digest)?;
 	let dir = root.join("artifacts");
 	let p = dir.join(format!("{}.artifact", a.id()));
 	let stamp = if p.exists() {
-		let (existing, stamp) = hash_file(&mut open_artifact(&p)?, a.bytes)?;
+		let (existing, stamp) = hash_file_with_check(&mut open_artifact(&p)?, a.bytes, &check)?;
 		ensure!(existing == digest, "existing artifact differs");
 		stamp
 	} else {

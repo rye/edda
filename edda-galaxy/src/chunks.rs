@@ -857,31 +857,45 @@ mod tests {
 			"factions":[{"name":"Spansh"}],"controllingFaction":{"name":"Spansh"},
 			"timestamps":{"factions":"2026-10-31 23:40:00"}
 		});
-		let eddn = json!({
-			"$schemaRef":"https://eddn.edcd.io/schemas/journal/1",
-			"header":{"gameversion":"4.0.0"},
-			"message":{
-				"event":"FSDJump","SystemAddress":7,"StarSystem":"System","StarPos":[1,2,3],
-				"timestamp":"2026-10-31T23:50:00Z",
-				"Factions":[{"Name":"EDDN"}],"SystemFaction":{"Name":"EDDN"}
-			}
-		});
-		for dump_first in [true, false] {
-			let mut db = pg.create_database().await?.connect().await?;
-			migrate(&mut db).await?;
-			if dump_first {
-				ingest_spansh_chunk(&mut db, std::slice::from_ref(&dump), "dump").await?;
-				ingest_eddn(&mut db, &eddn, "eddn").await?;
+		// T1 < Te < T2 must favor EDDN; an EDDN observation before T1 is the control.
+		for (observed_at, eddn_wins) in [
+			("2026-10-31T23:50:00Z", true),
+			("2026-10-31T23:30:00Z", false),
+		] {
+			let eddn = json!({
+				"$schemaRef":"https://eddn.edcd.io/schemas/journal/1",
+				"header":{"gameversion":"4.0.0"},
+				"message":{
+					"event":"FSDJump","SystemAddress":7,"StarSystem":"System","StarPos":[1,2,3],
+					"timestamp":observed_at,
+					"Factions":[{"Name":"EDDN"}],"SystemFaction":{"Name":"EDDN"}
+				}
+			});
+			let (factions, controlling) = if eddn_wins {
+				(
+					&eddn["message"]["Factions"],
+					&eddn["message"]["SystemFaction"],
+				)
 			} else {
-				ingest_eddn(&mut db, &eddn, "eddn").await?;
-				ingest_spansh_chunk(&mut db, std::slice::from_ref(&dump), "dump").await?;
+				(&dump["factions"], &dump["controllingFaction"])
+			};
+			for dump_first in [true, false] {
+				let mut db = pg.create_database().await?.connect().await?;
+				migrate(&mut db).await?;
+				if dump_first {
+					ingest_spansh_chunk(&mut db, std::slice::from_ref(&dump), "dump").await?;
+					ingest_eddn(&mut db, &eddn, "eddn").await?;
+				} else {
+					ingest_eddn(&mut db, &eddn, "eddn").await?;
+					ingest_spansh_chunk(&mut db, std::slice::from_ref(&dump), "dump").await?;
+				}
+				let result = read_system(&mut db, 7).await?.context("system")?;
+				assert_eq!(&result["factions"], factions, "{observed_at} {dump_first}");
+				assert_eq!(
+					&result["controllingFaction"], controlling,
+					"{observed_at} {dump_first}"
+				);
 			}
-			let result = read_system(&mut db, 7).await?.context("system")?;
-			assert_eq!(result["factions"], eddn["message"]["Factions"]);
-			assert_eq!(
-				result["controllingFaction"],
-				eddn["message"]["SystemFaction"]
-			);
 		}
 		pg.stop().await?;
 		Ok(())

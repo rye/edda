@@ -114,9 +114,48 @@ fn stored_stamp_index_cannot_wrap_to_existing_entry() -> Result<()> {
 	assert_eq!(error.to_string(), "missing stored stamp");
 	Ok(())
 }
-fn path(parent: &str, field: &str) -> String {
+pub(crate) fn path(parent: &str, field: &str) -> String {
 	format!("{parent}/{}", field.replace('~', "~0").replace('/', "~1"))
 }
+pub(crate) fn stations(system: &Value) -> Result<Vec<(String, &Value)>> {
+	fn add<'a>(
+		stations: &mut Vec<(String, &'a Value)>,
+		prefix: &str,
+		member: &'a Value,
+	) -> Result<()> {
+		for station in member["stations"].as_array().into_iter().flatten() {
+			stations.push((path(prefix, &member_key(station, false)?), station));
+		}
+		Ok(())
+	}
+	let mut stations = Vec::new();
+	if let Some(bodies) = system.get("bodies").filter(|v| !v.is_null()) {
+		for body in bodies.as_array().context("bodies must be an array")? {
+			if body["stations"].as_array().is_some_and(|s| !s.is_empty()) {
+				add(
+					&mut stations,
+					&path(&path("/bodies", &member_key(body, true)?), "stations"),
+					body,
+				)?;
+			}
+		}
+	}
+	add(&mut stations, "/stations", system)?;
+	Ok(stations)
+}
+
+fn retained_station_patches(records: &[Record]) -> Result<Vec<Patch>> {
+	let mut patches = Vec::new();
+	for record in records {
+		patches.extend(crate::stations::retained_patches(
+			&record.system,
+			&record.stamps,
+			false,
+		)?);
+	}
+	Ok(patches)
+}
+
 fn source_time(value: &Value) -> Result<String> {
 	value
 		.get("updateTime")
@@ -457,7 +496,9 @@ fn reconcile_chunk(
 		records.push(merged);
 	}
 	let encoded = if changed {
-		Some(encode(&records)?)
+		let mut encoded = encode(&records)?;
+		encoded.station_patches = retained_station_patches(&records)?;
+		Some(encoded)
 	} else {
 		None
 	};
@@ -605,6 +646,37 @@ pub async fn ingest_prepared_spansh_chunk(
 	.await
 }
 
+// Retained fields identical to the incoming observation need only one patch.
+// This also keeps ordinary input replay on the same evidence identity.
+fn with_retained_patches(incoming: &[Patch], retained: Vec<Patch>, artifact: &str) -> Vec<Patch> {
+	let mut stations = BTreeMap::<_, Vec<_>>::new();
+	for patch in incoming.iter().filter(|p| p.kind == "station") {
+		stations.entry(patch.key.as_str()).or_default().push(patch);
+	}
+	let mut patches = incoming.to_vec();
+	patches.extend(retained.into_iter().filter(|patch| {
+		patch.source.as_deref() != Some(artifact)
+			|| !stations
+				.get(patch.key.as_str())
+				.is_some_and(|observations| {
+					observations.iter().any(|observation| {
+						observation.time == patch.time
+							&& patch
+								.data
+								.as_object()
+								.expect("station patch object")
+								.iter()
+								.all(|(field, value)| observation.data.get(field) == Some(value))
+					})
+				})
+	}));
+	patches
+}
+
+#[expect(
+	clippy::too_many_lines,
+	reason = "baseline membership and its projections share one transaction"
+)]
 async fn write_chunk(
 	db: &mut PgConnection,
 	systems: &[Value],
@@ -659,11 +731,19 @@ async fn write_chunk(
 		};
 		(&fallback.0, fallback.1.as_ref(), fallback.2)
 	};
-	let mut report = apply(&mut tx, "live", &input.patches, artifact, &input.latest).await?;
-	report.dropped_older_fields += dropped;
-	report.invalid_spansh_system_clocks = input.invalid_clocks;
-	report.stale_spansh_system_clocks = input.stale_clocks;
 	let Some(encoded) = encoded else {
+		let mut report = apply(
+			&mut tx,
+			"live",
+			&input.patches,
+			artifact,
+			&input.latest,
+			ApplyMode::Ingest,
+		)
+		.await?;
+		report.dropped_older_fields += dropped;
+		report.invalid_spansh_system_clocks = input.invalid_clocks;
+		report.stale_spansh_system_clocks = input.stale_clocks;
 		measure(Phase::Commit, tx.commit(), |()| 0).await?;
 		return Ok(report);
 	};
@@ -700,12 +780,29 @@ async fn write_chunk(
 		.await?;
 	}
 	sqlx::query("DELETE FROM edda_galaxy.baseline_chunk WHERE hash IN (SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs=0 ORDER BY hash LIMIT 100)").execute(&mut *tx).await?;
+	let mut retained = encoded.station_patches.clone();
 	measure(
 		Phase::BaselineMaintenance,
-		compact_fragments(&mut tx, 2),
+		compact_fragments(&mut tx, 2, &mut retained),
 		|rows| *rows as u64,
 	)
 	.await?;
+	// Lock all station rows once, in the same order as the backfill.
+	let combined =
+		(!retained.is_empty()).then(|| with_retained_patches(&input.patches, retained, artifact));
+	let patches = combined.as_deref().unwrap_or(&input.patches);
+	let mut report = apply(
+		&mut tx,
+		"live",
+		patches,
+		artifact,
+		&input.latest,
+		ApplyMode::Ingest,
+	)
+	.await?;
+	report.dropped_older_fields += dropped;
+	report.invalid_spansh_system_clocks = input.invalid_clocks;
+	report.stale_spansh_system_clocks = input.stale_clocks;
 	report.classification = "applied";
 	report.applied += addresses.len() as u64;
 	report.ignored = false;
@@ -719,6 +816,7 @@ struct EncodedChunk {
 	raw_bytes: i32,
 	raw_system_bytes: i32,
 	entries: i32,
+	station_patches: Vec<Patch>,
 }
 
 fn encode(records: &[Record]) -> Result<EncodedChunk> {
@@ -743,6 +841,7 @@ fn encode(records: &[Record]) -> Result<EncodedChunk> {
 		raw_bytes: i32::try_from(raw.len())?,
 		raw_system_bytes: i32::try_from(raw_system_bytes)?,
 		entries: i32::try_from(records.len())?,
+		station_patches: Vec::new(),
 	})
 }
 
@@ -760,7 +859,11 @@ async fn store(db: &mut PgConnection, records: &[Record]) -> Result<(String, u64
 // Repack at most two partially superseded chunks per input. This also drains
 // fragmentation from earlier inputs; cold winners cannot pin stale raw systems
 // indefinitely. The baseline advisory lock covers these index/ref mutations.
-async fn compact_fragments(db: &mut PgConnection, limit: i64) -> Result<usize> {
+async fn compact_fragments(
+	db: &mut PgConnection,
+	limit: i64,
+	patches: &mut Vec<Patch>,
+) -> Result<usize> {
 	let chunks:Vec<String>=sqlx::query_scalar("SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs>0 AND refs<entries ORDER BY hash LIMIT $1").bind(limit).fetch_all(&mut *db).await?;
 	let count = chunks.len();
 	for old in chunks {
@@ -786,6 +889,7 @@ async fn compact_fragments(db: &mut PgConnection, limit: i64) -> Result<usize> {
 					.context("invalid live baseline ordinal")?,
 			);
 		}
+		patches.extend(retained_station_patches(&retained)?);
 		let new = store(db, &retained).await?.0;
 		let addresses: Vec<_> = live.iter().map(|(address, _)| address.as_str()).collect();
 		// Standalone maintenance only requires UPDATE on existing membership.
@@ -832,7 +936,19 @@ pub async fn compact_baseline(db: &mut PgConnection, limit: i64, dry_run: bool) 
 	let repacked = if dry_run {
 		0
 	} else {
-		compact_fragments(&mut tx, limit).await?
+		let mut patches = Vec::new();
+		let count = compact_fragments(&mut tx, limit, &mut patches).await?;
+		let latest = latest_observation_time(SystemTime::now().into());
+		apply(
+			&mut tx,
+			"live",
+			&patches,
+			"baseline-compaction",
+			&latest,
+			ApplyMode::Repack,
+		)
+		.await?;
+		count
 	};
 	let deleted = if dry_run {
 		0

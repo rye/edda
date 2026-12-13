@@ -999,6 +999,46 @@ rows on equal observation times. The walker does not acquire the baseline
 advisory lock, takes no locks on baseline rows, and holds one snapshot only for
 the length of one chunk's transaction.
 
+### Station capabilities
+
+Run a bounded sample after upgrading every baseline writer, including writers
+that run standalone compaction. Apply-mode compaction roles also need
+`SELECT, INSERT, UPDATE` on `edda_galaxy.entity` and
+`SELECT, INSERT, UPDATE` on `edda_galaxy.evidence` to project moved
+stations and maintain their evidence references.
+
+```sh
+"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" \
+  backfill --extractor stations --limit 1000 --delay-ms 25
+```
+
+This uses the existing 0051 cursor, with a separate `stations` revision. Like
+`scan`, it reads and decodes each selected live chunk once. Chunks with
+station fields also run a batched entity and provenance write. Measure the
+reported read, decode and write times before extending the run. At the
+default delay, 1,000 chunks add about 25 seconds of pacing plus processing
+time. The same command resumes an interrupted or bounded run.
+
+Each field carries its own observation stamp. Arrival distance is in
+light-seconds. Pad counts use `small`, `medium` and `large`, including observed
+zeroes. All three counts must be present to record a pad observation. The
+separate `padInferredFromType` field gives a size hint when the winning station
+type implies a size and observed counts are absent. Services are a sorted,
+deduplicated list of display names. The alias list in
+[the station projection](../edda-galaxy/src/stations.rs) maps known journal
+symbols and dump names to the same spelling and retains unknown strings
+verbatim. An explicit empty list remains an observation.
+
+For a real-data check, use a known station's market ID after its chunk has been
+processed. Compare counts and arrival distance with the retained record or
+a newer Docked observation.
+
+```sql
+SELECT data->'landingPads', data->'distanceToArrival'
+FROM edda_galaxy.entity
+WHERE world = 'live' AND kind = 'station' AND key = '<market-id>';
+```
+
 To roll back the diagnostic scan, stop the scan workers and delete its cursor
 rows. This resets resume state without changing retained records.
 

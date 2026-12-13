@@ -254,3 +254,114 @@ async fn release_throughput() -> Result<()> {
 	);
 	pg.stop().await
 }
+
+fn station_system(address: u64) -> Value {
+	let mut record = system(address);
+	record["stations"] = json!([{
+		"id":address,"name":"Synthetic Port","type":"Coriolis Starport",
+		"updateTime":"2026-01-01T00:00:00Z","landingPads":{"small":2,"medium":1,"large":4},
+		"services":["Universal Cartographics"],"distanceToArrival":32,
+	}]);
+	record
+}
+
+async fn forget_station_fields(db: &mut PgConnection) -> Result<()> {
+	sqlx::query(
+		"UPDATE edda_galaxy.entity
+		 SET data=data-ARRAY['landingPads','services','distanceToArrival'],
+		     provenance=jsonb_set(provenance,'{x}',(provenance->'x')-ARRAY['landingPads','services','distanceToArrival'])
+		 WHERE kind='station'",
+	)
+	.execute(db)
+	.await?;
+	Ok(())
+}
+
+async fn station_entity(db: &mut PgConnection, key: &str) -> Result<(Value, Value)> {
+	let (data, provenance): (Value, Value) = sqlx::query_as(
+		"SELECT data,provenance FROM edda_galaxy.entity WHERE world='live' AND kind='station' AND key=$1",
+	)
+	.bind(key)
+	.fetch_one(db)
+	.await?;
+	let stamps = edda_galaxy::expand_provenance(&provenance, &data)?;
+	Ok((data, stamps))
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL station backfill proof"]
+async fn stations_backfill_is_idempotent_and_preserves_forward_fields() -> Result<()> {
+	use edda_galaxy::backfill::Stations;
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = fixture(&pg).await?;
+	let mut db = database.connect().await?;
+	ingest(&mut db, &[station_system(42)]).await?;
+	forget_station_fields(&mut db).await?;
+	let docked = json!({
+		"$schemaRef":"https://eddn.edcd.io/schemas/journal/1",
+		"header":{"gameversion":"4.0"},
+		"message":{"event":"Docked","timestamp":"2026-02-01T00:00:00Z","StarSystem":"Synthetic 42",
+			"SystemAddress":42,"StarPos":[1,2,3],"MarketID":42,"StationName":"Synthetic Port",
+			"LandingPads":{"Small":2,"Medium":1,"Large":0}},
+	});
+	edda_galaxy::ingest_eddn(&mut db, &docked, "eddn-fixture").await?;
+	assert_eq!(walk(&mut db, &Stations).await?.systems, 1);
+	let first = station_entity(&mut db, "42").await?;
+	assert_eq!(first.0["landingPads"]["large"], 0);
+	assert_eq!(first.0["distanceToArrival"], 32);
+	assert_eq!(first.0["services"], json!(["Universal Cartographics"]));
+	assert_eq!(first.1["landingPads"][2], "eddn-fixture");
+	assert_eq!(
+		first.1["distanceToArrival"][0],
+		"2026-01-01T00:00:00.000000000Z"
+	);
+	assert_eq!(
+		first.1["distanceToArrival"][2],
+		"backfill:stations:synthetic-backfill"
+	);
+	assert_eq!(walk(&mut db, &Stations).await?.chunks, 0);
+	sqlx::query("DELETE FROM edda_galaxy.backfill_cursor WHERE extractor='stations'")
+		.execute(&mut db)
+		.await?;
+	assert_eq!(walk(&mut db, &Stations).await?.systems, 1);
+	assert_eq!(station_entity(&mut db, "42").await?, first);
+	db.close().await?;
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL station forward-path proof"]
+async fn stations_follow_reconciled_systems_through_ingestion_and_repack() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = fixture(&pg).await?;
+	let mut db = database.connect().await?;
+	ingest(&mut db, &[station_system(42), station_system(43)]).await?;
+	forget_station_fields(&mut db).await?;
+	// The moved member supplies only a newer distance. It inherits pads and
+	// services, while the sibling moves solely because its chunk is repacked.
+	let mut update = system(42);
+	update["date"] = json!("2026-02-01T00:00:00Z");
+	update["stations"] =
+		json!([{"id":42,"updateTime":"2026-02-01T00:00:00Z","distanceToArrival":128}]);
+	edda_galaxy::ingest_spansh_chunk(&mut db, &[update], "synthetic-update").await?;
+	for (key, distance) in [("42", 128), ("43", 32)] {
+		let (data, stamps) = station_entity(&mut db, key).await?;
+		assert_eq!(data["landingPads"]["large"], 4);
+		assert_eq!(data["services"], json!(["Universal Cartographics"]));
+		assert_eq!(data["distanceToArrival"], distance);
+		assert_eq!(stamps["landingPads"][0], "2026-01-01T00:00:00.000000000Z");
+		assert_eq!(stamps["landingPads"][2], "synthetic-backfill");
+		assert_eq!(
+			stamps["distanceToArrival"][2],
+			if key == "42" {
+				"synthetic-update"
+			} else {
+				"synthetic-backfill"
+			}
+		);
+	}
+	db.close().await?;
+	pg.stop().await?;
+	Ok(())
+}

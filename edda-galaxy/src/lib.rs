@@ -18,6 +18,7 @@ extern crate self as edda_galaxy;
 use edda_test_support::IsolatedPostgres;
 #[cfg(test)]
 use std::time::Duration;
+mod stations;
 pub mod storage_limit;
 #[cfg(test)]
 #[allow(dead_code)]
@@ -297,12 +298,13 @@ fn coords(v: &Value) -> Result<Value> {
 	);
 	Ok(a)
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Patch {
 	kind: &'static str,
 	key: String,
 	time: String,
 	data: Value,
+	source: Option<String>,
 }
 fn patch(kind: &'static str, key: String, time: &str, data: Value) -> Patch {
 	Patch {
@@ -310,6 +312,7 @@ fn patch(kind: &'static str, key: String, time: &str, data: Value) -> Patch {
 		key,
 		time: time.into(),
 		data,
+		source: None,
 	}
 }
 fn fields(v: &Value, mappings: &[(&str, &str)]) -> Value {
@@ -400,6 +403,7 @@ async fn ingest_eddn_inner(
 		&eddn_patches(envelope)?,
 		source,
 		&latest,
+		ApplyMode::Ingest,
 	)
 	.await
 }
@@ -633,13 +637,21 @@ fn eddn_station_patch(
 			&[
 				("StationName", "name"),
 				("StationType", "type"),
-				("StationServices", "services"),
 				("StationEconomies", "economies"),
 				("StationGovernment", "government"),
 				("StationAllegiance", "allegiance"),
 				("CarrierDockingAccess", "carrierDockingAccess"),
 			],
 		);
+		for (from, to) in [
+			("StationServices", "services"),
+			("LandingPads", "landingPads"),
+			("DistFromStarLS", "distanceToArrival"),
+		] {
+			if let Some(value) = stations::capability(to, &m[from]) {
+				data[to] = value;
+			}
+		}
 		if event == "ApproachSettlement" {
 			data["name"] = json!(text(m, "Name")?);
 		}
@@ -721,18 +733,7 @@ fn spansh_patches(system: &Value) -> Result<Vec<Patch>> {
 		data["coords"] = coords(c)?;
 	}
 	let mut patches = vec![patch("system", address.clone(), &time, data)];
-	let mut stations = vec![];
-	if let Some(bodies) = system.get("bodies").filter(|v| !v.is_null()) {
-		for body in bodies.as_array().context("bodies must be an array")? {
-			if let Some(s) = body["stations"].as_array() {
-				stations.extend(s.iter());
-			}
-		}
-	}
-	if let Some(s) = system["stations"].as_array() {
-		stations.extend(s.iter());
-	}
-	for station in stations {
+	for (_, station) in chunks::stations(system)? {
 		let key = id(&station["id"])?;
 		let st = station
 			.get("updateTime")
@@ -748,6 +749,11 @@ fn spansh_patches(system: &Value) -> Result<Vec<Patch>> {
 				("carrierDockingAccess", "carrierDockingAccess"),
 			],
 		);
+		for field in ["landingPads", "services", "distanceToArrival"] {
+			if let Some(value) = stations::capability(field, &station[field]) {
+				data[field] = value;
+			}
+		}
 		data["position"] = json!({"system":name,"systemAddress":address});
 		patches.push(patch("station", key.clone(), &st, data));
 		if let Some(list) = station["market"]
@@ -874,12 +880,25 @@ fn merge(
 ) -> (u64, u64) {
 	let mut changed = 0;
 	let mut dropped = 0;
+	let backfilled = source.starts_with(backfill::SOURCE_PREFIX);
 	for (field, value) in incoming.as_object().expect("patch object") {
 		if value.is_null() {
 			continue;
 		}
 		let previous_time = provenance[field][0].as_str().unwrap_or("");
-		match observation_precedence(time, value, previous_time, &data[field]) {
+		let stored_backfilled = provenance[field][2]
+			.as_str()
+			.is_some_and(|s| s.starts_with(backfill::SOURCE_PREFIX));
+		let precedence = if time == previous_time && backfilled != stored_backfilled {
+			if backfilled {
+				Precedence::Keep
+			} else {
+				Precedence::Incoming
+			}
+		} else {
+			observation_precedence(time, value, previous_time, &data[field])
+		};
+		match precedence {
 			Precedence::Incoming => {
 				data[field] = value.clone();
 				provenance[field] = json!([time, evidence, source]);
@@ -968,6 +987,13 @@ fn normalize_jsonb(value: &mut Value) -> Result<()> {
 		Value::Null | Value::Bool(_) => Ok(()),
 	}
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ApplyMode {
+	Ingest,
+	Backfill,
+	Repack,
+}
+
 #[expect(
 	clippy::too_many_lines,
 	reason = "ordered entity winners and evidence references share one batch transaction"
@@ -978,6 +1004,7 @@ async fn apply(
 	patches: &[Patch],
 	source: &str,
 	latest: &str,
+	mode: ApplyMode,
 ) -> Result<IngestReport> {
 	let mut patches: Vec<_> = patches.iter().collect();
 	let skipped_future_patches = skip_future_patches(&mut patches, latest);
@@ -993,7 +1020,10 @@ async fn apply(
 	// Stable ordering preserves time order for repeated station entries in
 	// nested provider exports.
 	patches.sort_by(|a, b| (a.kind, &a.key, &a.time).cmp(&(b.kind, &b.key, &b.time)));
-	let identity = json!({"world":world,"patches":patches.iter().map(|p| json!([p.kind,p.key,p.time,p.data])).collect::<Vec<_>>()});
+	let mut identity = json!({"world":world,"patches":patches.iter().map(|p| json!([p.kind,p.key,p.time,p.data])).collect::<Vec<_>>()});
+	if mode == ApplyMode::Backfill {
+		identity["extractor"] = json!(source);
+	}
 	let digest = hash(&identity);
 	let time = patches
 		.iter()
@@ -1081,7 +1111,11 @@ async fn apply(
 		);
 		let mut provenance = expand_provenance(&provenance, &data)?;
 		let old_refs = refs(&provenance);
-		let mut changed = 0;
+		let mut changed = if kind == "station" {
+			stations::normalize_services(&mut data)
+		} else {
+			0
+		};
 		for (i, p) in group.iter().enumerate() {
 			let (fields, dropped) = merge(
 				&mut data,
@@ -1089,13 +1123,16 @@ async fn apply(
 				&p.data,
 				&p.time,
 				&digest,
-				source,
+				p.source.as_deref().unwrap_or(source),
 			);
 			if fields > 0 && i + 1 < group.len() {
 				normalize_jsonb(&mut data)?;
 			}
 			changed += fields;
 			dropped_older_fields += dropped;
+		}
+		if kind == "station" {
+			changed += stations::refresh_inference(&mut data, &mut provenance);
 		}
 		if changed > 0 {
 			let new_refs = refs(&provenance);
@@ -1157,9 +1194,11 @@ async fn apply(
 		)
 		.await?;
 	}
-	// Keep superseded evidence bounded in age with bounded work per ingestion.
-	// SKIP LOCKED cannot remove evidence another writer is about to reference.
-	measure(Phase::EvidencePrune, sqlx::query("DELETE FROM edda_galaxy.evidence WHERE hash IN (SELECT hash FROM edda_galaxy.evidence WHERE refs=0 AND received_at < now()-interval '30 days' ORDER BY received_at,hash LIMIT 100 FOR UPDATE SKIP LOCKED)").execute(&mut *tx), sqlx::postgres::PgQueryResult::rows_affected).await?;
+	if mode == ApplyMode::Ingest {
+		// Keep superseded evidence bounded in age with bounded work per ingestion.
+		// SKIP LOCKED cannot remove evidence another writer is about to reference.
+		measure(Phase::EvidencePrune, sqlx::query("DELETE FROM edda_galaxy.evidence WHERE hash IN (SELECT hash FROM edda_galaxy.evidence WHERE refs=0 AND received_at < now()-interval '30 days' ORDER BY received_at,hash LIMIT 100 FOR UPDATE SKIP LOCKED)").execute(&mut *tx), sqlx::postgres::PgQueryResult::rows_affected).await?;
+	}
 	measure(Phase::Commit, tx.commit(), |()| 0).await?;
 	Ok(IngestReport {
 		classification: if applied > 0 { "applied" } else { "ignored" },

@@ -72,9 +72,9 @@ async fn ingest_spansh_chunk_rowwise(
 		addresses.push(address);
 		records.push(merged);
 	}
-	let mut report = apply_rowwise(&mut tx, "live", patches, artifact, &latest).await?;
-	report.dropped_older_fields += dropped_older_fields;
 	if !changed {
+		let mut report = apply_rowwise(&mut tx, "live", patches, artifact, &latest).await?;
+		report.dropped_older_fields += dropped_older_fields;
 		measure(Phase::Commit, tx.commit(), |()| 0).await?;
 		return Ok(report);
 	}
@@ -102,22 +102,28 @@ async fn ingest_spansh_chunk_rowwise(
 		}
 	}
 	sqlx::query("DELETE FROM edda_galaxy.baseline_chunk WHERE hash IN (SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs=0 ORDER BY hash LIMIT 100)").execute(&mut *tx).await?;
+	let mut retained = retained_station_patches(&records)?;
 	measure(
 		Phase::BaselineMaintenance,
-		compact_fragments_rowwise(&mut tx, 2),
+		compact_fragments_rowwise(&mut tx, 2, &mut retained),
 		|rows| *rows as u64,
 	)
 	.await?;
-	if changed {
-		report.classification = "applied";
-		report.applied += addresses.len() as u64;
-		report.ignored = false;
-		report.duplicate = false;
-	}
+	let patches = with_retained_patches(&patches, retained, artifact);
+	let mut report = apply_rowwise(&mut tx, "live", patches, artifact, &latest).await?;
+	report.dropped_older_fields += dropped_older_fields;
+	report.classification = "applied";
+	report.applied += addresses.len() as u64;
+	report.ignored = false;
+	report.duplicate = false;
 	measure(Phase::Commit, tx.commit(), |()| 0).await?;
 	Ok(report)
 }
-async fn compact_fragments_rowwise(db: &mut PgConnection, limit: i64) -> Result<usize> {
+async fn compact_fragments_rowwise(
+	db: &mut PgConnection,
+	limit: i64,
+	patches: &mut Vec<Patch>,
+) -> Result<usize> {
 	let chunks:Vec<String>=sqlx::query_scalar("SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs>0 AND refs<entries ORDER BY hash LIMIT $1").bind(limit).fetch_all(&mut *db).await?;
 	let count = chunks.len();
 	for old in chunks {
@@ -143,6 +149,7 @@ async fn compact_fragments_rowwise(db: &mut PgConnection, limit: i64) -> Result<
 					.context("invalid live baseline ordinal")?,
 			);
 		}
+		patches.extend(retained_station_patches(&retained)?);
 		let new = store(db, &retained).await?.0;
 		for (i, (address, _)) in live.iter().enumerate() {
 			sqlx::query(
@@ -234,14 +241,17 @@ async fn apply_rowwise(
 		let mut data: Value = row.get(0);
 		let mut provenance = expand_provenance(&row.get::<Value, _>(1), &data)?;
 		let old_refs = refs(&provenance);
-		let (changed, dropped) = merge(
+		let (mut changed, dropped) = merge(
 			&mut data,
 			&mut provenance,
 			&p.data,
 			&p.time,
 			&digest,
-			source,
+			p.source.as_deref().unwrap_or(source),
 		);
+		if p.kind == "station" {
+			changed += crate::stations::refresh_inference(&mut data, &mut provenance);
+		}
 		dropped_older_fields += dropped;
 		if changed > 0 {
 			let new_refs = refs(&provenance);
@@ -434,6 +444,9 @@ async fn batched_ingestion_equivalence() -> Result<()> {
 				assert_eq!(
 					*phase_rows.lock().unwrap(),
 					[
+						("baseline_chunk", 1),
+						("baseline_system", size),
+						("baseline_maintenance", 0),
 						("evidence_insert", 1),
 						("entity_upsert", 2 * size),
 						("entity_lock", 2 * size),
@@ -441,9 +454,6 @@ async fn batched_ingestion_equivalence() -> Result<()> {
 						("evidence_refs", 1),
 						("evidence_prune", 0),
 						("commit", 0),
-						("baseline_chunk", 1),
-						("baseline_system", size),
-						("baseline_maintenance", 0),
 						("commit", 0),
 					],
 				);
@@ -520,10 +530,16 @@ async fn compact_baseline_with_membership_update_grant() -> Result<()> {
 	sqlx::raw_sql(
 		"DELETE FROM edda_galaxy.baseline_system WHERE address='1';
 		 UPDATE edda_galaxy.baseline_chunk SET refs=1;
+		 UPDATE edda_galaxy.entity
+		 SET data=data-'padInferredFromType',
+		     provenance=jsonb_set(provenance,'{x}',(provenance->'x')-'padInferredFromType')
+		 WHERE kind='station' AND key='2';
 		 CREATE ROLE compact_fixture;
 		 GRANT USAGE ON SCHEMA edda_galaxy TO compact_fixture;
 		 GRANT SELECT, INSERT, UPDATE, DELETE ON edda_galaxy.baseline_chunk TO compact_fixture;
-		 GRANT SELECT, UPDATE ON edda_galaxy.baseline_system TO compact_fixture;",
+		 GRANT SELECT, UPDATE ON edda_galaxy.baseline_system TO compact_fixture;
+		 GRANT SELECT, INSERT, UPDATE ON edda_galaxy.entity TO compact_fixture;
+		 GRANT SELECT, INSERT, UPDATE ON edda_galaxy.evidence TO compact_fixture;",
 	)
 	.execute(&mut db)
 	.await?;
@@ -546,6 +562,13 @@ async fn compact_baseline_with_membership_update_grant() -> Result<()> {
 	.await?;
 	assert_eq!(membership, [("2".into(), 0, 1, 1)]);
 	assert_eq!(record(&mut db, "2").await?.unwrap().system["id64"], 2);
+	let inferred: String = sqlx::query_scalar(
+		"SELECT data->>'padInferredFromType' FROM edda_galaxy.entity
+		 WHERE world='live' AND kind='station' AND key='2'",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	assert_eq!(inferred, "large");
 	pg.stop().await?;
 	Ok(())
 }

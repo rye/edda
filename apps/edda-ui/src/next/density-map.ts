@@ -55,11 +55,13 @@ export function fullView(map: DensityGrid): View {
 	return { center: { x: (west + east) / 2, z: (south + north) / 2 }, zoom: 1 };
 }
 
-export function geometry(map: DensityGrid, size: number, view: View, referenceSize = size, anchor?: Position) {
+export function geometry(map: DensityGrid, size: number, view: View, referenceSize = size, anchor?: Position, minSpanLy?: number) {
 	const { width, height, cell, west, south, east, north } = gridExtent(map);
 	const referenceStep = (referenceSize - 2 * Math.min(20, referenceSize / 10)) / Math.max(width, height);
 	const base = referenceStep * size / referenceSize;
-	const maxZoom = Math.max(1, 64 / referenceStep);
+	// The live grid can resolve smaller regions than the snapshot cell limit.
+	const maxStep = minSpanLy ? Math.max(64, referenceSize * cell / minSpanLy) : 64;
+	const maxZoom = Math.max(1, maxStep / referenceStep);
 	const clampView = ({ center, zoom }: View): View => ({
 		center: {
 			x: clamp(center.x, Math.min(west + cell / 2, anchor?.x ?? Infinity), Math.max(east - cell / 2, anchor?.x ?? -Infinity)),
@@ -79,7 +81,16 @@ export function geometry(map: DensityGrid, size: number, view: View, referenceSi
 		x: current.center.x + (x - middle) / pixelsPerLy,
 		z: current.center.z - (y - middle) / pixelsPerLy,
 	});
-	const { x: left, y: top } = toPixel({ x: west, z: north });
+	return { maxZoom, view: current, clampView, toLy,
+		...projectGrid(map, { size, pixelsPerLy, toPixel }) };
+}
+
+type Projection = { size: number; pixelsPerLy: number; toPixel: (position: Position) => Point };
+
+export function projectGrid<T extends Projection>(map: DensityGrid, projection: T) {
+	const { width, height, cell, west, north } = gridExtent(map);
+	const step = cell * projection.pixelsPerLy;
+	const { x: left, y: top } = projection.toPixel({ x: west, z: north });
 	const toGrid = ({ x, y }: Point) => ({ x: (x - left) / step, y: (y - top) / step });
 	const range = (a: Point, b: Point) => {
 		const start = toGrid({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) });
@@ -89,7 +100,7 @@ export function geometry(map: DensityGrid, size: number, view: View, referenceSi
 			top: clamp(Math.floor(start.y), 0, height), bottom: clamp(Math.ceil(end.y), 0, height),
 		};
 	};
-	return { size, left, top, width, height, step, maxZoom, pixelsPerLy, view: current, clampView, toLy, toPixel, toGrid, range };
+	return { ...projection, left, top, width, height, step, toGrid, range };
 }
 
 type Geometry = ReturnType<typeof geometry>;

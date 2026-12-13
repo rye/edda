@@ -5,9 +5,12 @@ import {
 	boxZoom, cellAt, colorScale, defaultColors, fullView, geometry, indexGrid, keyboardView, pan, ramp, readColors, zoomAt,
 } from "../src/next/density-map";
 import { expandCoverageGrids, type CoverageFeed, type DensityGrid } from "../src/next/feeds";
+import { densityParameters } from "../src/density";
+import { maxDensityCells, maxDensitySpanLy, minDensityCellLy } from "../src/density-limits";
 import { GalaxyView } from "../src/next/galaxy-view";
 
 import { useDensityView } from "../src/next/use-density-view";
+import { fineRequest } from "../src/next/use-fine-density";
 
 const galaxy: DensityGrid = {
 	width: 256, height: 256, cell_ly: 10, origin_x: -1_280, origin_z: -1_280,
@@ -54,6 +57,53 @@ test("a smaller comparison map keeps the main map's geographic extent at maximum
 	expect(smaller.maxZoom).toBe(primary.maxZoom);
 	expect(smaller.toLy({ x: 0, y: 0 }).x).toBeCloseTo(primary.toLy({ x: 0, y: 0 }).x);
 	expect(smaller.toLy({ x: 0, y: 0 }).z).toBeCloseTo(primary.toLy({ x: 0, y: 0 }).z);
+});
+
+test("the live galaxy view can zoom into a 2,000 ly region on a wide canvas", () => {
+	const map = { ...galaxy, cell_ly: 95_000 / 256 };
+	const view = fullView(map);
+	const full = geometry(map, 800, view, undefined, undefined, 256);
+	const zoomed = zoomAt(full, { x: 400, y: 400 }, 800 / full.pixelsPerLy / 2000);
+	const primary = geometry(map, 800, zoomed, undefined, undefined, 256);
+	const comparison = geometry(map, 400, zoomed, 800, undefined, 256);
+	expect(primary.size / primary.pixelsPerLy).toBeCloseTo(2000);
+	expect(comparison.size / comparison.pixelsPerLy).toBeCloseTo(2000);
+});
+
+test("live requests nest in snapshot cells and the feed serves the same lattice", () => {
+	const map = { ...galaxy, cell_ly: 95_000 / 256, origin_x: -42_000, origin_z: -20_000 };
+	const full = geometry(map, 800, fullView(map), undefined, undefined, 256);
+	expect(fineRequest(full, map)).toBeUndefined();
+	let finest = Infinity;
+	for (const span of [12_000, 8_000, 2_000, 500, 256]) {
+		const view = zoomAt(full, full.toPixel({ x: 25, z: 25_000 }), 800 / full.pixelsPerLy / span, { x: 400, y: 400 });
+		const g = geometry(map, 800, view, undefined, undefined, 256);
+		const query = new URLSearchParams(fineRequest(g, map));
+		const [x0, z0, x1, z1, cells] = ["x0", "z0", "x1", "z1", "cells"].map(name => Number(query.get(name)));
+		const [, , , , cell, width, height] = densityParameters(query);
+		const ratio = Number(map.cell_ly) / cell;
+		expect(Math.log2(ratio)).toBe(Math.round(Math.log2(ratio)));
+		expect(ratio).toBeGreaterThan(1);
+		expect(cell).toBeGreaterThanOrEqual(minDensityCellLy);
+		expect(cell).toBeLessThan(finest);
+		finest = cell;
+		const lattice = (value: number, origin: number) => (value - origin) / cell;
+		expect(lattice(x0, Number(map.origin_x))).toBeCloseTo(Math.round(lattice(x0, Number(map.origin_x))), 6);
+		expect(lattice(z0, Number(map.origin_z))).toBeCloseTo(Math.round(lattice(z0, Number(map.origin_z))), 6);
+		expect(Math.max(width, height)).toBe(cells);
+		expect(width * cell).toBeCloseTo(x1 - x0, 6);
+		expect(height * cell).toBeCloseTo(z1 - z0, 6);
+		expect(cells).toBeLessThanOrEqual(maxDensityCells);
+		expect(Math.max(x1 - x0, z1 - z0)).toBeLessThanOrEqual(maxDensitySpanLy);
+		const southwest = g.toLy({ x: 0, y: 800 });
+		const northeast = g.toLy({ x: 800, y: 0 });
+		expect(x0).toBeLessThanOrEqual(southwest.x);
+		expect(z0).toBeLessThanOrEqual(southwest.z);
+		expect(x1).toBeGreaterThanOrEqual(northeast.x);
+		expect(z1).toBeGreaterThanOrEqual(northeast.z);
+	}
+	expect(() => densityParameters(new URLSearchParams({ x0: "0", z0: "0", x1: "16385", z1: "1", cells: "256" })))
+		.toThrow("at most 16,384 ly");
 });
 
 test("box zoom fits the selected cells and full view covers the grid", () => {
@@ -120,7 +170,7 @@ test("scale and clipping change colors and use the same count axis as the color 
 	expect(clip.color(99)).not.toBe(linear.color(99));
 });
 
-async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" | "age") {
+async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" | "age" | "fine") {
 	const window = new Window({ url: "http://fixture.test" });
 	let ratioQuery: ReturnType<typeof window.matchMedia>;
 	const matchMedia = window.matchMedia.bind(window);
@@ -149,7 +199,7 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 		const data: CoverageFeed = { status: "ok", snapshots: { store: {
 			complete: true, observed_at: "", data: { schema: 1, galaxy_grid: galaxy, detail_grid: galaxy },
 		} } };
-		if (scenario === "age") {
+		if (scenario === "age" || scenario === "fine") {
 			data.snapshots!.store!.data = {
 				schema: 2,
 				age_reference: "2026-11-01T12:00:00.000000Z",
@@ -247,7 +297,7 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 				pointer("pointermove", point(124.4, 124.4), { shiftKey: true });
 				expect(get(".density-selection")).toBeTruthy();
 				pointer("pointerup", point(124.4, 124.4), { shiftKey: true });
-				expect(caption()).toBe("11.03× · 118 systems in view · peak 99 per 10 ly cell");
+				expect(caption()).toBe("11.03× · 118 systems in view · peak 99 per 10 ly cell · Loading live grid…");
 				key("0");
 				expect(wheel(250, p)).toBe(false);
 				expect(wheel(-250, p)).toBe(true);
@@ -358,6 +408,78 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 				expect(after[0]).toEqual(after[1]);
 			}
 
+			if (scenario === "fine") {
+				const originalFetch = globalThis.fetch;
+				const paths: URL[] = [];
+				const requested = Promise.withResolvers<void>();
+				const second = Promise.withResolvers<void>();
+				const fallback = Promise.withResolvers<Response>();
+				const response = Promise.withResolvers<Response>();
+				globalThis.fetch = Object.assign(async (input: URL | string | Request) => {
+					const path = new URL(String(input), "http://fixture.test");
+					paths.push(path);
+					if (paths.length > 1) {
+						second.resolve();
+						return fallback.promise;
+					}
+					requested.resolve();
+					return response.promise;
+				}, { preconnect: originalFetch.preconnect });
+				try {
+					render();
+					key("+");
+					// At 1.25× no nested grid fits within the feed's cell limit.
+					expect(caption()).not.toContain("live grid");
+					for (let i = 0; i < 4; i++) key("+");
+					change("label:has(option[value='2']) select", "2");
+					expect(caption()).toContain("per 10 ly cell · Loading live grid…");
+					await act(async () => { await requested.promise; });
+					expect(paths).toHaveLength(1);
+					const path = paths[0];
+					expect(path.pathname).toBe("/v1/dashboard/galaxy/density");
+					const [x0, z0, x1, z1, cells] = ["x0", "z0", "x1", "z1", "cells"].map(name => Number(path.searchParams.get(name)));
+					const cell = Math.max(x1 - x0, z1 - z0) / cells;
+					// Live cells halve the snapshot cell and start on its lattice, so they nest exactly.
+					expect(cell).toBe(5);
+					expect((x0 - Number(galaxy.origin_x)) % (16 * cell)).toBe(0);
+					expect((z0 - Number(galaxy.origin_z)) % (16 * cell)).toBe(0);
+					expect(cells).toBeLessThanOrEqual(256);
+					const view = geometry(galaxy, size, { ...fullView(galaxy), zoom: 1.25 ** 5 });
+					const sw = view.toLy({ x: 0, y: size });
+					const ne = view.toLy({ x: size, y: 0 });
+					expect(x0).toBeLessThanOrEqual(sw.x);
+					expect(z0).toBeLessThanOrEqual(sw.z);
+					expect(x1).toBeGreaterThanOrEqual(ne.x);
+					expect(z1).toBeGreaterThanOrEqual(ne.z);
+					const [, , , , served, width, height] = densityParameters(path.searchParams);
+					expect([served, width, height]).toEqual([cell, (x1 - x0) / cell, (z1 - z0) / cell]);
+					await act(async () => {
+						response.resolve(Response.json({ status: "available", age_reference: "2026-11-02T12:00:00.000000Z", grid: {
+							width, height, cell_ly: cell, origin_x: x0, origin_z: z0,
+							cells: [[-x0 / cell, -z0 / cell, 12, 3, [2, 0, 10, 0, 0, 0, 0, 0]]],
+						} }));
+					});
+					expect(caption()).toContain("12 systems in view · peak 12 per 5 ly cell · Live grid");
+					expect(get(".density-filtered .density-stats").textContent).toContain("10 systems in view");
+					act(() => { panFrame?.(performance.now() + 200); });
+					// Snapshot cells stay beneath a veil over the live box, and the live cell
+					// at the origin starts exactly at the canvas center.
+					const veil = rectangles.findIndex(([left, top, w, h]) => left <= 0 && top <= 0 && left + w >= size && top + h >= size);
+					expect(veil).toBeGreaterThan(0);
+					expect(rectangles.slice(veil + 1)).toEqual([[size / 2, size / 2 - 3, 3, 3]]);
+					pointer("pointermove", { x: size / 2 + 1, y: size / 2 - 1 });
+					expect(readout()).toContain("X 0 to 5 ly · Z 0 to 5 ly · 12 systems · 3 populated");
+					for (let i = 0; i < 3; i++) key("ArrowLeft");
+					// The previous live grid stays in place while the new box loads.
+					expect(caption()).toContain("per 5 ly cell · Updating live grid…");
+					await act(async () => { await second.promise; });
+					await act(async () => { fallback.resolve(new Response(null, { status: 404 })); });
+					expect(caption()).toContain("per 10 ly cell · Live grid unavailable · snapshot cells");
+				} finally {
+					globalThis.fetch = originalFetch;
+				}
+			}
+
 			if (scenario === "shared") {
 				function SharedMap({ control }: { control: NonNullable<Parameters<typeof useDensityView>[1]> }) {
 					const { canvas, g, handlers } = useDensityView(galaxy, control);
@@ -400,6 +522,8 @@ test("pointer controls pan, zoom, and read density cells", () => verifyMap("poin
 test("density scale and clips persist across reloads", () => verifyMap("colors"));
 test("two controlled maps follow zoom and pan from either map", () => verifyMap("shared"));
 test("age controls filter plotted cells and both maps share the viewport used by the histogram", () => verifyMap("age"));
+
+test("zoom requests nested live cells for both maps, keeps them while panning, and falls back to snapshot cells", () => verifyMap("fine"));
 
 test("compressed grids retain exact age counts", async () => {
 	const cells = "[[0,0,9007199254740993,0,[0,0,0,0,0,0,9007199254740993,0]]]";

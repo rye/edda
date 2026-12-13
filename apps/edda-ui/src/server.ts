@@ -102,8 +102,8 @@ export async function start(config: Config) {
 			if (feed) {
 				if (!read) return secured(null, 405, { allow: "GET, HEAD" });
 				if (!authorizes(request.headers, reader, config.trustedDevices)) return secured(null, 401);
-				const body = await feed();
-				return json(head ? "" : body);
+				const { body, status } = await feed(incoming.searchParams);
+				return json(head ? "" : body, status);
 			}
 			if (path.startsWith("/v1/") || path === "/health" || path.startsWith("/health/")) {
 				// Keep an upstream in trusted mode from expanding the token-mode edge.

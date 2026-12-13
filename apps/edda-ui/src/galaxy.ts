@@ -4,6 +4,7 @@ import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { dashboardSource, portNumber, type DatabaseConfig } from "./config";
+import { densityFeed, densityPath } from "./density";
 import { checkpointFeed } from "./imports";
 
 export function findPassword(source: string, target: readonly string[]): string | undefined {
@@ -95,7 +96,8 @@ const now = () => Math.floor(Date.now() / 1000);
 export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTimeoutMs?: number) {
 	const pool = database && await connect(database);
 	const local = syncDir && checkpointFeed(syncDir, undefined, scanTimeoutMs);
-	const native = new Map<string, () => Promise<string>>();
+	const native = new Map<string, (query: URLSearchParams) => Promise<{ body: string; status?: number }>>();
+	native.set(densityPath, densityFeed(pool || undefined));
 	for (const [path, feed] of Object.entries(feeds)) {
 		const sql = (await Bun.file(join(dashboardSource, "galaxy", feed.file)).text()).trim();
 		// Cast at the wire boundary so Bun never decodes JSONB numbers as doubles.
@@ -155,8 +157,8 @@ export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTi
 		};
 		native.set(path, async () => {
 			const { body, fallback } = await snapshot();
-			if (progress && local && fallback) return `${body.slice(0, -1)},"local":${await local()}}`;
-			return body;
+			if (progress && local && fallback) return { body: `${body.slice(0, -1)},"local":${await local()}}` };
+			return { body };
 		});
 	}
 	return { native, close: () => pool?.close() };

@@ -33,7 +33,7 @@ type SystemRecord = {
 	provenance?: Provenance;
 };
 
-export type MapCell = NonNullable<ReturnType<typeof cellAt>> & { observed?: string };
+export type MapCell = NonNullable<ReturnType<typeof cellAt>> & { observed?: string; live?: boolean };
 const systemsPath = "/v1/galaxy/systems";
 const systemKeys = new Set(["id64", "systemAddress", "population"]);
 const DirectoryContext = createContext<{
@@ -316,9 +316,9 @@ export function CellSystems({ cell, select, close }: {
 			<button type="button" onClick={close} aria-label="Close cell results">×</button></div>
 		<dl className="system-facts">
 			<div><dt>Cell</dt><dd>X {number(minX)} to {number(maxX)} ly<small>Z {number(minZ)} to {number(maxZ)} ly</small></dd></div>
-			<div><dt>Snapshot</dt><dd>{number(cell.systems.toString())} systems<small>{number(cell.populated)} populated · {age(cell.observed)}</small></dd></div>
+			<div><dt>{cell.live ? "Live grid" : "Snapshot"}</dt><dd>{number(cell.systems.toString())} systems<small>{number(cell.populated)} populated · {age(cell.observed)}</small></dd></div>
 		</dl>
-		{cell.ages && <details><summary>Snapshot observation ages</summary>
+		{cell.ages && <details><summary>{cell.live ? "Live observation ages" : "Snapshot observation ages"}</summary>
 			<dl className="system-sources">{cell.ages.map((count, index) => <div key={ageLabels[index]}>
 				<dt>{ageLabels[index]}</dt><dd>{number(count)}</dd>
 			</div>)}</dl></details>}

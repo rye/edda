@@ -165,8 +165,14 @@ export function chainOf(imports?: ImportFeed, coverage?: CoverageFeed): [SpanshC
 
 export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed, now = Date.now()): Timeline {
 	const [spansh, chainSource] = chainOf(imports, coverage);
-	const progress = new Map((imports?.imports ?? []).map(item => [item.source, item]));
-	const generations = spansh?.generations ?? spansh?.latest_generations ?? [];
+	// Import progress for the chain's own scope; another scope may import the same artifact.
+	const scope = spansh?.scope_hash;
+	const progress = new Map((imports?.imports ?? []).filter(item => !scope || item.scope_hash === scope)
+		.map(item => [item.source, item]));
+	// The newest of each kind joins the recent list, which may omit an old full dump or bootstrap.
+	const generations = [...new Map([...spansh?.generations ?? [], ...spansh?.latest_generations ?? []]
+		.map(generation => [`${generation.kind}:${generation.artifact}`, generation])).values()]
+		.sort((a, b) => (parse(a.nominal_cutoff) ?? 0) - (parse(b.nominal_cutoff) ?? 0));
 	const segments = generations.flatMap(generation => generationSegment(generation, progress.get(generation.artifact)) ?? []);
 	segments.push(...eddnSegments(coverage));
 	const accepted = (spansh?.accepted_gaps ?? []).flatMap(gap => {
@@ -227,6 +233,30 @@ export function viewRange(extent: [number, number], zoom: ZoomId): [number, numb
 	const end = last + pad;
 	const start = Number.isFinite(days) ? Math.max(first - pad, end - days * day) : first - Math.max(day, pad);
 	return [Math.min(start, end - hour), end];
+}
+
+/** Approximate width of the chart's 11px system-ui text, for collision checks. */
+export const textWidth = (text: string) => text.length * 6.8;
+
+export interface Label { id: string; text: string; x: number; priority: number }
+
+/**
+ * Places one row of centered labels without overlap: lower `priority` first, then
+ * left to right. Each label is shifted to fit within [min, max] and dropped when it
+ * would overlap one already placed; its item stays focusable and in the data table.
+ */
+export function placeLabels(labels: Label[], min: number, max: number, space = 6) {
+	const placed: [number, number][] = [];
+	const positions = new Map<string, number>();
+	for (const label of [...labels].sort((a, b) => a.priority - b.priority || a.x - b.x)) {
+		const half = textWidth(label.text) / 2;
+		if (2 * half > max - min) continue;
+		const x = Math.min(max - half, Math.max(min + half, label.x));
+		if (placed.some(([left, right]) => x - half < right + space && x + half > left - space)) continue;
+		placed.push([x - half, x + half]);
+		positions.set(label.id, x);
+	}
+	return positions;
 }
 
 const tickSteps = [hour, 3 * hour, 6 * hour, 12 * hour, day, 2 * day, 7 * day, 14 * day, 30 * day, 91 * day, 365 * day];

@@ -76,18 +76,22 @@ UTC time axis and these lanes:
   report the source progress.
 - **1-month**, **7-day** and **1-day**: each generation's window, from
   `window_start` (or its nominal window) to its effective cutoff. Complete
-  generations are solid. Active, stopped or incomplete generations are dashed,
-  and superseded ones are hatched.
+  generations are solid. Generations that add no coverage sit on a thinner
+  track: active ones are outlined, stopped or incomplete ones are dashed, and
+  superseded ones are hatched.
 - **EDDN live**: runs of consecutive UTC days with live observations. Its
   hover details include the capture start.
 - **EDDN archives**: the first to last archive observation.
 
 The EDDN lanes appear only when a store snapshot reports them. Behind the lanes,
 a tinted band marks the chain's `continuous_since` to `covered_until`. Each
-gap in the chain is shaded across all lanes and labeled. An accepted gap uses a
-gray hatch. An unaccepted gap uses a red fill and the label **Unaccepted gap**.
-A dashed marker shows the next expected cutoff, the first 22:00 UTC after the
-covered end plus the 15-minute join tolerance.
+gap in the chain is shaded across the Spansh lanes and labeled beneath the
+plot. An accepted gap uses a gray hatch. An unaccepted gap uses a red fill and
+the label **Unaccepted gap**. A dashed marker labeled **Next** shows the next
+expected cutoff, the first 22:00 UTC after the covered end plus the 15-minute
+join tolerance. When labels beneath the plot would overlap, unaccepted gaps
+keep theirs first, then the next marker, then accepted gaps. A gap without a
+label is still shaded, focusable and listed in **Timeline data**.
 
 Hover over or focus a segment, gap or marker to see its artifact, cutoffs,
 window, ordinal, source progress and status in the details region below the

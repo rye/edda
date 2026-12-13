@@ -630,19 +630,32 @@ rules apply in this order:
 | Classification | Rule |
 | --- | --- |
 | `complete` | The newest sample is complete. |
-| `active` | The newest sample is less than 15 minutes old, or maintenance is downloading or importing this artifact (`tier` and `etag` match a listed generation). |
+| `active` | The newest sample is less than 30 minutes old, or maintenance is downloading or importing this artifact (`tier` and `etag` match a listed generation). |
 | `superseded` | The chain lists the artifact in `superseded_bootstraps`, or it is an incomplete day, week or month generation whose nominal cutoff is at or before `chain.covered_until`. |
 | `stopped` | Anything else, for example a full dump stopped on purpose. A stopped import can resume. |
+
+A running import records a sample about once a minute while its batches
+commit. Telemetry write retries back off to at most 10 minutes, so the
+30-minute window keeps a slow or briefly unreachable import `active`. A
+stopped import is reported as `active` for up to 30 minutes after its last
+sample. Maintenance writes `chain_state` when a cycle starts and when it ends,
+so an artifact first imported in the current cycle is usually not listed yet
+and relies on the recency rule. The maintenance rules (`active` through
+maintenance, and `superseded`) apply only to imports whose `scope_hash`
+matches `chain_state.scope_hash`. An import of the same artifact under another
+scope is classified by completion and recency alone.
 
 The maintenance `chain_state` lists up to 256 generations with the newest
 nominal cutoffs as `generations`, oldest first. It sets `generations_truncated`
 when older entries were omitted, and lists `superseded_bootstraps`. Each
 generation reports `artifact`, `kind`, `etag`, `complete`, `nominal_cutoff`,
 `observed_data_cutoff`, `window_start`, `effective_cutoff` and
-`shortfall_seconds`. A status row written by an earlier release has only
-`latest_generations`. Classification then falls back to those entries, and the
-first maintenance cycle after the upgrade writes the full list. A missing or
-unreadable status row leaves only the completion and recency rules.
+`shortfall_seconds`. `latest_generations` still names the newest generation
+of each kind. Classification and the coverage timeline read both lists, so a
+truncated `generations` list keeps the current full dump and month bootstrap.
+A status row written by an earlier release has only `latest_generations`, and
+the first maintenance cycle after the upgrade writes the full list. A missing
+or unreadable status row leaves only the completion and recency rules.
 
 ### Prune finished import progress
 

@@ -5,32 +5,35 @@ maintenance AS (
 	SELECT $1::text::jsonb AS status
 ), chain_state AS (
 	SELECT status->>'phase' AS phase, status->>'tier' AS tier, status->>'etag' AS etag,
-		status->'chain_state' AS state
+		status->'chain_state' AS state, status->'chain_state'->>'scope_hash' AS scope_hash
 	FROM maintenance
 	WHERE jsonb_typeof(status) = 'object'
 ), generation AS (
 	SELECT DISTINCT g->>'artifact' AS artifact, g->>'kind' AS kind, g->>'etag' AS etag,
 		(g->>'complete')::boolean AS complete, (g->>'nominal_cutoff')::timestamptz AS cutoff
+	-- The newest generations, plus the newest of each kind: a truncated list or a status
+	-- row from an earlier release still names the current full dump and bootstrap.
 	FROM chain_state, jsonb_array_elements(CASE
-		WHEN jsonb_typeof(state->'generations') = 'array' THEN state->'generations'
-		WHEN jsonb_typeof(state->'latest_generations') = 'array' THEN state->'latest_generations'
-		ELSE '[]'::jsonb
+		WHEN jsonb_typeof(state->'generations') = 'array' THEN state->'generations' ELSE '[]'::jsonb
+	END || CASE
+		WHEN jsonb_typeof(state->'latest_generations') = 'array' THEN state->'latest_generations' ELSE '[]'::jsonb
 	END) AS g
 ), current_artifact AS (
-	-- The artifact maintenance is downloading or importing now.
-	SELECT g.artifact
+	-- The artifact maintenance is downloading or importing now, if the chain already lists it.
+	SELECT c.scope_hash, g.artifact
 	FROM chain_state c
 	JOIN generation g ON g.kind = c.tier AND g.etag = c.etag
 	WHERE c.phase IN ('downloading', 'importing')
 ), superseded AS (
 	-- Abandoned bootstraps, and incomplete rolling generations the chain already covers.
-	SELECT jsonb_array_elements_text(CASE
+	-- Like current_artifact, these apply only to imports in the chain's own scope.
+	SELECT scope_hash, jsonb_array_elements_text(CASE
 		WHEN jsonb_typeof(state->'superseded_bootstraps') = 'array' THEN state->'superseded_bootstraps'
 		ELSE '[]'::jsonb
 	END) AS artifact
 	FROM chain_state
 	UNION
-	SELECT g.artifact
+	SELECT c.scope_hash, g.artifact
 	FROM chain_state c
 	JOIN generation g ON g.kind IN ('day', 'week', 'month') AND NOT g.complete
 		AND (c.state->'chain'->>'covered_until')::timestamptz >= g.cutoff
@@ -64,9 +67,10 @@ SELECT jsonb_build_object(
 		-- import-classification-case:begin
 		CASE
 			WHEN p.complete THEN 'complete'
-			WHEN p.observed_at >= now() - interval '15 minutes'
-				OR p.source IN (SELECT artifact FROM current_artifact) THEN 'active'
-			WHEN p.source IN (SELECT artifact FROM superseded) THEN 'superseded'
+			-- Samples arrive each minute while batches commit; telemetry retries back off to 10 minutes.
+			WHEN p.observed_at >= now() - interval '30 minutes'
+				OR (p.scope_hash, p.source) IN (SELECT scope_hash, artifact FROM current_artifact) THEN 'active'
+			WHEN (p.scope_hash, p.source) IN (SELECT scope_hash, artifact FROM superseded) THEN 'superseded'
 			ELSE 'stopped'
 		END,
 		-- import-classification-case:end

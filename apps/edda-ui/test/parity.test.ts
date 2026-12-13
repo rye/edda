@@ -196,7 +196,7 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 				('fixture', 'scope', now() - interval '1 day', 'halted', 5, 1, 0, 0, false);
 			INSERT INTO edda_galaxy.maintenance_status (phase, tier, etag, ordinal, chain_state)
 			VALUES ('idle', 'month', '"fixture"', 9007199254740993, jsonb_build_object(
-				'chain', jsonb_build_object('covered_until', now() - interval '12 hours'),
+				'scope_hash', 'scope', 'chain', jsonb_build_object('covered_until', now() - interval '12 hours'),
 				'generations', jsonb_build_array(jsonb_build_object('artifact', 'abandoned', 'kind', 'month',
 					'complete', false, 'nominal_cutoff', now() - interval '2 days'))));
 			INSERT INTO edda_galaxy.write_timing

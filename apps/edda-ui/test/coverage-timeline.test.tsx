@@ -5,7 +5,7 @@ import type { Root } from "react-dom/client";
 import { BackfillView } from "../src/next/backfill-view";
 import { CoverageTimeline } from "../src/next/coverage-timeline";
 import type { CoverageFeed, ImportFeed, ImportProgress } from "../src/next/feeds";
-import { buildTimeline, iso, nextCutoff, viewRange } from "../src/next/timeline-data";
+import { buildTimeline, iso, nextCutoff, placeLabels, textWidth, viewRange } from "../src/next/timeline-data";
 
 const now = Date.parse("2026-12-13T12:00:00Z");
 const progress = (source: string, classification: ImportProgress["classification"], observed_at: string,
@@ -30,6 +30,7 @@ const imports: ImportFeed = {
 		phase: "idle", tier: "day", etag: '"day-2"', last_modified: null, bytes: 1, ordinal: 1, next_poll: null,
 		last_error: null, lease_holder: null,
 		chain_state: {
+			scope_hash: "scope",
 			chain: {
 				baseline_status: "baseline incomplete",
 				continuous_since: "2026-12-11T21:59:00Z", covered_until: "2026-12-12T21:59:00Z",
@@ -67,7 +68,9 @@ const coverage: CoverageFeed = {
 };
 
 test("builds lanes, gaps, the covered band and the next cutoff from a synthetic feed", () => {
-	const timeline = buildTimeline(imports, coverage, now);
+	// Another scope's import of the chain's month artifact never colors the chain.
+	const other = { ...progress("month-b", "active", "2026-12-13T11:59:00+00:00"), scope_hash: "other" };
+	const timeline = buildTimeline({ ...imports, imports: [...imports.imports!, other] }, coverage, now);
 	expect(timeline.chainSource).toBe("maintenance");
 	const bounds = Object.fromEntries(timeline.segments.map(segment =>
 		[segment.id, [segment.start === undefined ? null : iso(segment.start), iso(segment.end), segment.status]]));
@@ -109,12 +112,43 @@ test("falls back to the store snapshot chain and to the latest generations", () 
 	// Without accepted gaps every chain gap is unaccepted.
 	expect(timeline.gaps.every(gap => !gap.accepted)).toBe(true);
 	expect(buildTimeline(undefined, undefined, now)).toMatchObject({ segments: [], gaps: [], extent: undefined });
+	// A truncated recent list still shows the newest full dump and month through latest_generations.
+	const truncated: ImportFeed = { ...imports, maintenance: { ...imports.maintenance!, chain_state: {
+		...chain_state!, generations: chain_state!.generations!.slice(-2), generations_truncated: true,
+		latest_generations: [chain_state!.generations![0], chain_state!.generations![2], chain_state!.generations![4]],
+	} } };
+	const recent = buildTimeline(truncated, coverage, now);
+	expect(recent.truncated).toBe(true);
+	expect(recent.segments.filter(segment => !segment.lane.startsWith("eddn")).map(segment => segment.id))
+		.toEqual(["full:full-a", "month:month-b", "day:day-1", "day:day-2"]);
 });
 
 test("the next cutoff is the first 22:00 UTC beyond the join tolerance", () => {
 	expect(iso(nextCutoff(Date.parse("2026-12-12T21:59:00Z")))).toBe("2026-12-13T22:00:00Z");
 	expect(iso(nextCutoff(Date.parse("2026-12-12T21:30:00Z")))).toBe("2026-12-12T22:00:00Z");
 	expect(iso(nextCutoff(Date.parse("2026-12-12T03:00:00Z")))).toBe("2026-12-12T22:00:00Z");
+});
+
+test("labels beneath the plot never overlap and stay inside the chart", () => {
+	const labels = [
+		{ id: "accepted", text: "Accepted gap", x: 600, priority: 2 },
+		{ id: "unaccepted-a", text: "Unaccepted gap", x: 540, priority: 0 },
+		{ id: "unaccepted-b", text: "Unaccepted gap", x: 565, priority: 0 },
+		{ id: "next", text: "Next", x: 636, priority: 1 },
+		{ id: "left", text: "Accepted gap", x: 0, priority: 2 },
+	];
+	const placed = placeLabels(labels, 2, 638);
+	// The first unaccepted gap wins its spot; the crowded labels after it are dropped.
+	expect([...placed.keys()].sort()).toEqual(["left", "next", "unaccepted-a"]);
+	const spans = [...placed].map(([id, x]) => {
+		const half = textWidth(labels.find(label => label.id === id)!.text) / 2;
+		return [x - half, x + half];
+	}).sort((a, b) => a[0] - b[0]);
+	expect(spans[0][0]).toBeGreaterThanOrEqual(2);
+	expect(spans.at(-1)![1]).toBeLessThanOrEqual(638);
+	for (let index = 1; index < spans.length; index++) expect(spans[index][0]).toBeGreaterThan(spans[index - 1][1]);
+	// A label wider than the chart is left out rather than clipped.
+	expect(placeLabels([{ id: "wide", text: "Unaccepted gap", x: 10, priority: 0 }], 0, 40).size).toBe(0);
 });
 
 let window: Window;
@@ -150,7 +184,12 @@ const click = (element: HTMLElement) => act(async () => element.click());
 
 test("renders one chart with lanes, labeled gaps, hover details, legend toggles and zoom", async () => {
 	await act(async () => root.render(<CoverageTimeline imports={imports} coverage={coverage} />));
-	expect(all("svg[aria-label='Coverage timeline']")).toHaveLength(1);
+	expect(all("svg[aria-label='Coverage timeline']").map(svg => svg.getAttribute("role"))).toEqual(["group"]);
+	// Items stay exposed to assistive technology: each is a named, focusable graphic.
+	for (const item of all("g.timeline-segment, g.timeline-gap, g.timeline-covered, g.timeline-next")) {
+		expect([item.getAttribute("role"), item.getAttribute("tabindex")]).toEqual(["img", "0"]);
+		expect(item.getAttribute("aria-label")).toBeTruthy();
+	}
 	expect(all("g.timeline-lane").map(lane => lane.getAttribute("data-lane")))
 		.toEqual(["full", "month", "week", "day", "eddn-live", "eddn-archive"]);
 	const segment = (lane: string) => all(`g.timeline-segment[data-lane="${lane}"]`)

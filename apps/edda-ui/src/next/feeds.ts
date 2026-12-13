@@ -42,6 +42,7 @@ export interface GenerationBounds {
 }
 export interface AcceptedGap { start: string; end: string; accepted_by_operator?: boolean }
 export interface SpanshCoverage {
+	scope_hash?: string;
 	chain?: SpanshChain;
 	nominal_covered_until?: string | null;
 	accepted_gaps?: AcceptedGap[];

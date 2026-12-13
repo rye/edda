@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use edda_test_support::IsolatedPostgres;
+use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::Value;
 use sqlx::PgConnection;
 use std::{collections::BTreeMap, process::Stdio, time::Duration};
@@ -88,6 +88,7 @@ async fn import_progress_prune_thins_finished_sources_idempotently() -> Result<(
 		CROSS JOIN generate_series(1, 600) AS n;
 		INSERT INTO edda_galaxy.maintenance_status (phase, chain_state)
 		VALUES ('idle', jsonb_build_object(
+			'scope_hash', 'scope',
 			'chain', jsonb_build_object('covered_until', now() - interval '1 day'),
 			'generations', jsonb_build_array(
 				jsonb_build_object('artifact', 'covered-day', 'kind', 'day', 'complete', false,
@@ -140,5 +141,65 @@ async fn import_progress_prune_thins_finished_sources_idempotently() -> Result<(
 	assert_eq!(samples(&mut db).await?, after, "a second run is a no-op");
 	let dry_again = prune(url, &["--samples", "10"]).await?;
 	assert_eq!(dry_again["eligible"], 0);
+
+	append_during_prune(&database, &mut db, url, after["complete-month"].0).await
+}
+
+/// A reporter appending a sample holds the source's advisory lock. Prune
+/// classifies without the uncommitted sample, waits for the lock, then skips
+/// the source instead of thinning it against stale bounds.
+async fn append_during_prune(
+	database: &IsolatedDatabase,
+	db: &mut PgConnection,
+	url: &str,
+	retained: i64,
+) -> Result<()> {
+	let mut writer = database.connect().await?;
+	let mut appending = sqlx::Connection::begin(&mut writer).await?;
+	sqlx::raw_sql(
+		r"
+		SELECT pg_advisory_xact_lock(hashtextextended(
+			jsonb_build_array('root'::text, 'scope'::text, 'complete-month'::text)::text, 42));
+		INSERT INTO edda_galaxy.import_progress
+			(root, scope_hash, source, observed_at, ordinal, selected, outside, deferred, complete)
+		VALUES ('root', 'scope', 'complete-month', now(), 7000, 700, 0, 0, true);
+		",
+	)
+	.execute(&mut *appending)
+	.await?;
+	let pruning = tokio::spawn({
+		let url = url.to_owned();
+		async move { prune(&url, &["--samples", "10", "--apply"]).await }
+	});
+	tokio::time::timeout(Duration::from_secs(20), async {
+		loop {
+			let waiting: i64 = sqlx::query_scalar(
+				"SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
+			)
+			.fetch_one(&mut *db)
+			.await?;
+			if waiting > 0 {
+				return anyhow::Ok(());
+			}
+			tokio::time::sleep(Duration::from_millis(50)).await;
+		}
+	})
+	.await
+	.context("prune never waited for the reporter's lock")??;
+	appending.commit().await?;
+	let raced = pruning.await??;
+	let entry = raced["sources"]
+		.as_array()
+		.context("sources")?
+		.iter()
+		.find(|entry| entry["source"] == "complete-month")
+		.context("complete-month entry")?;
+	assert_eq!(entry["skipped"], "changed", "{raced}");
+	assert_eq!(entry["delete"], 0, "{raced}");
+	assert_eq!(
+		samples(db).await?["complete-month"].0,
+		retained + 1,
+		"the appended sample and every retained sample survive"
+	);
 	Ok(())
 }

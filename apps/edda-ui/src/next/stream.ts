@@ -8,7 +8,10 @@ export async function readStream<T>(path: string, signal: AbortSignal, token: st
 		signal, cache: "no-store", credentials: "omit", redirect: "error",
 		headers: token ? { authorization: `Bearer ${token}` } : undefined,
 	});
-	if (response.status === 401 || response.status === 403) throw new ReaderRefused();
+	if (response.status === 401 || response.status === 403) {
+		await response.body?.cancel();
+		throw new ReaderRefused();
+	}
 	if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
 		await response.body?.cancel();
 		throw new Error("Event stream unavailable");

@@ -27,6 +27,8 @@ const empty = { rows: [] as Row[], total: 0, gaps: 0, evicted: 0, bytes: 0, last
 const eventsContext = createContext<{
 	buffer: typeof empty;
 	status: string;
+	reconnected: boolean;
+	lagged: boolean;
 	clear: () => void;
 	voice: ReturnType<typeof useVoice>;
 } | null>(null);
@@ -35,19 +37,27 @@ export function EventsSession({ children }: { children: ReactNode }) {
 	const { token, revision, onRefused } = useContext(sessionContext);
 	const [buffer, setBuffer] = useState(empty);
 	const [status, setStatus] = useState("Connecting");
+	const [reconnected, setReconnected] = useState(false);
+	const [lagged, setLagged] = useState(false);
 	const voice = useVoice({ token, revision, onRefused });
 
 	useEffect(() => {
 		const controller = new AbortController();
 		const { signal } = controller;
+		let connected = false;
 		setStatus("Connecting");
+		setReconnected(false);
+		setLagged(false);
 		void reconnect(signal, ready => readStream<Message>("/v1/dashboard/events", signal, token, message => {
 			ready();
 			if (message.type === "ready") {
+				if (connected) setReconnected(true);
+				connected = true;
 				setStatus(`Connected · live watermark ${message.latest_sequence}`);
 				return;
 			}
 			if (message.type === "lagged") {
+				setLagged(true);
 				setBuffer(previous => ({ ...previous, gaps: previous.gaps + (Number(message.dropped) || 0) }));
 				return;
 			}
@@ -79,7 +89,7 @@ export function EventsSession({ children }: { children: ReactNode }) {
 	}, [token, revision, onRefused]);
 
 	return <eventsContext.Provider value={{
-		buffer, status, voice, clear: () => setBuffer(previous => ({ ...previous, rows: [], bytes: 0 })),
+		buffer, status, reconnected, lagged, voice, clear: () => setBuffer(previous => ({ ...previous, rows: [], bytes: 0 })),
 	}}>{children}</eventsContext.Provider>;
 }
 
@@ -135,7 +145,7 @@ function Detail({ row }: { row: Row | null }) {
 }
 
 export function EventsView() {
-	const { buffer, status, clear, voice } = useContext(eventsContext)!;
+	const { buffer, status, reconnected, lagged, clear, voice } = useContext(eventsContext)!;
 	const [frozen, freeze] = useState<Row[] | null>(null);
 	const [selected, select] = useState<Row | null>(null);
 	const [search, setSearch] = useState("");
@@ -149,6 +159,8 @@ export function EventsView() {
 	return <>
 		<h1>Live events</h1>
 		<p role="status">{status}</p>
+		{reconnected && <p role="status">Collector stream reconnected at a new live watermark. Offline activity is not replayed.</p>}
+		{lagged && <p role="status">Collector feed lagged. Some live events were dropped.</p>}
 		<dl className="metrics">
 			<div><dt>Received</dt><dd>{buffer.total.toLocaleString()}</dd></div>
 			<div><dt>Dropped</dt><dd>{buffer.gaps.toLocaleString()}</dd></div>

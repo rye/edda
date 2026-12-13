@@ -5,7 +5,8 @@ Open `/` or `/backfill` for import progress, write latency, and throughput,
 These routes share one React shell, theme, and authenticated collector
 connection. The collector feeds a bounded in-memory list across React route
 changes. Freeze holds the displayed rows while intake continues. Clear
-removes the retained rows. The collector stream starts at a live watermark
+removes the retained rows. Leaving Live events resets its filters, freeze,
+and selection. The collector stream starts at a live watermark
 and does not replay activity missed during a disconnect.
 
 The Live events inspector filters by text, source, and event type and shows
@@ -21,7 +22,7 @@ Commander, Ingest, and Storage & maintenance still link to the legacy shell.
 
 The Bun server must be restarted to serve the new routes and bundle. Open a
 React route online to register the service worker under the root scope.
-The manifest retains the app identity and starts at `/events`. The React
+The React manifest has a separate app identity and starts at `/events`. The React
 worker caches public shell assets and leaves private API requests on the
 network. The legacy worker retains its own scope and cache, so a previously
 installed app can still open a cached legacy shell while offline.

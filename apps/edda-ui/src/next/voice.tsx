@@ -31,7 +31,7 @@ type Command = { type: "ready" | "speak" | "retract"; id: string; text: string; 
 type Item = { text: string; id?: string; expires_at?: number; priority?: number; test?: boolean; started?: boolean; timeout?: ReturnType<typeof setTimeout> };
 type Backend = { speak: (text: string, rate: number, done: () => void) => void; cancel: () => void };
 
-function createPlayer(backend: Backend, { clock = now, claim = claimSpoken,
+export function createPlayer(backend: Backend, { clock = now, claim = claimSpoken,
 	lock = (task: () => void) => navigator.locks ? navigator.locks.request(ledgerKey, task) : task(),
 	rate }: { clock?: () => number; claim?: typeof claimSpoken; lock?: (task: () => void) => void | Promise<void>; rate: () => number }) {
 	const queue: Item[] = [];
@@ -144,7 +144,7 @@ function readSocket(signal: AbortSignal, onMessage: (message: Command) => void) 
 	});
 }
 
-function normalizeRate(value: string | null) {
+export function normalizeRate(value: string | null) {
 	const rate = Number(value);
 	return Number.isFinite(rate) && rate >= 0.5 && rate <= 2 ? rate : 1;
 }

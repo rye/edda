@@ -5,9 +5,13 @@ import { proxyHttp, proxyWebSocket, upstreamUnavailable, websocket, type Bridge 
 
 const theme = "#0c1622";
 const manifest = {
-	id: "/dashboard", name: "Edda Observatory", short_name: "Observatory",
+	id: "/events", name: "Edda Observatory", short_name: "Observatory",
 	start_url: "/events", scope: "/", display: "standalone", theme_color: theme, background_color: theme,
-	icons: [192, 512].map(size => ({ src: `/dashboard/icons/icon-${size}.png`, sizes: `${size}x${size}`, type: "image/png" })),
+	icons: [
+		{ src: "/dashboard/icons/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
+		{ src: "/dashboard/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+		{ src: "/dashboard/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any maskable" },
+	],
 };
 
 const nextPage = `<!doctype html>

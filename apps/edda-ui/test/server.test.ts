@@ -5,6 +5,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { start } from "../src/server";
+import { readStream, reconnect } from "../src/next/stream";
 
 const token = "synthetic-reader-credential-only";
 const feed = "/v1/dashboard/galaxy/coverage";
@@ -20,6 +21,7 @@ let tokenUi: Awaited<ReturnType<typeof start>>;
 let trustedUi: Awaited<ReturnType<typeof start>>;
 let finishStream: () => void;
 let upstreamFinished = false;
+const refusedStreams = new Set<number>();
 
 beforeAll(async () => {
 	directory = await mkdtemp(join(tmpdir(), "edda-ui-http-"));
@@ -56,6 +58,14 @@ beforeAll(async () => {
 				});
 				return new Response(stream, { headers: { "content-type": "text/event-stream" } });
 			}
+			const refusal = Number(url.searchParams.get("refuse"));
+			if (url.pathname === events && (refusal === 401 || refusal === 403)) {
+				server.timeout(request, 0);
+				return new Response(new ReadableStream({
+					start(controller) { controller.enqueue(new Uint8Array([32])); },
+					cancel() { refusedStreams.add(refusal); },
+				}), { status: refusal });
+			}
 			if (url.pathname === events && request.headers.get("origin") !== server.url.origin) {
 				return new Response(null, { status: 403 });
 			}
@@ -91,6 +101,20 @@ function rawGet(url: URL, path: string, extra: string[] = [], host = url.host) {
 		socket.on("data", chunk => chunks.push(Buffer.from(chunk)));
 		socket.on("end", () => resolve(Buffer.concat(chunks).toString()));
 		socket.on("error", reject);
+	});
+}
+
+for (const status of [401, 403]) {
+	test(`proxied ${status} aborts the upstream body and invokes onRefused`, async () => {
+		const signal = AbortSignal.timeout(2000);
+		const path = new URL(`${events}?refuse=${status}`, tokenUi.server.url).href;
+		let refused = false;
+		await reconnect(signal, () => readStream(path, signal, token, () => {}),
+			() => { throw new Error("Unexpected retry"); },
+			() => { refused = true; });
+		expect(refused).toBe(true);
+		for (let attempt = 0; attempt < 100 && !refusedStreams.has(status); attempt++) await Bun.sleep(10);
+		expect(refusedStreams.has(status)).toBe(true);
 	});
 }
 
@@ -137,15 +161,33 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 	const manifest = await (await fetch(new URL("/manifest.webmanifest", url))).json();
 	const css = await (await fetch(new URL("/next/app.css", url))).text();
 	expect(manifest.scope).toBe("/");
+	expect(manifest.id).toBe("/events");
+	expect(manifest.icons).toContainEqual(expect.objectContaining({ type: "image/svg+xml" }));
+	expect(manifest.icons).toContainEqual(expect.objectContaining({ sizes: "512x512", purpose: "any maskable" }));
 	expect(manifest.start_url).toBe("/events");
-	expect(css.match(/:root\s*\{[^}]*background:\s*(#[\da-f]+);/)?.[1]).toBe(manifest.theme_color);
+	expect(css.match(/:root\s*\{[^}]*--background:\s*(#[\da-f]+);/)?.[1]).toBe(manifest.theme_color);
 	for (const route of ["/", "/backfill", "/galaxy", "/events"]) {
 		const html = await (await fetch(new URL(route, url))).text();
 		expect(html).toContain(`<meta name="theme-color" content="${manifest.theme_color}">`);
 		expect(html).toContain('href="/manifest.webmanifest"');
 		expect(html).toContain('href="/next/app.css"');
 	}
-	expect((await fetch(new URL("/sw.js", url))).headers.get("content-type")).toStartWith("text/javascript");
+	for (const [path, type] of [["/manifest.webmanifest", "application/manifest+json"], ["/sw.js", "text/javascript"]]) {
+		const head = await fetch(new URL(path, url), { method: "HEAD" });
+		expect(head.status).toBe(200);
+		expect(head.headers.get("content-type")).toStartWith(type!);
+		expect(await head.text()).toBe("");
+	}
+	const listeners = new Map<string, (event: unknown) => void>();
+	runInNewContext(await (await fetch(new URL("/sw.js", url))).text(), {
+		URL, self: { location: url, addEventListener: (name: string, listener: (event: unknown) => void) => listeners.set(name, listener) },
+	});
+	for (const path of ["/v1/dashboard/events", "/health", "/health/ready"]) {
+		listeners.get("fetch")!({
+			request: new Request(new URL(path, url)),
+			respondWith() { throw new Error(`Worker intercepted ${path}`); },
+		});
+	}
 });
 
 test("the injected bridge opens /events from a legacy hash or Live events click", async () => {

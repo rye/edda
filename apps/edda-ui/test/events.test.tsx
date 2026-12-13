@@ -1,6 +1,9 @@
 import { environmentManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { start } from "../src/server";
@@ -9,6 +12,9 @@ import { dashboardRouter } from "../src/next/shell";
 for (const trusted of [true, false]) {
 	test(`live events survive React navigation in ${trusted ? "trusted" : "token"} mode`, async () => {
 		let connections = 0;
+		let cancellations = 0;
+		let copied = "";
+		let interrupt: (() => void) | undefined;
 		const authorizations: (string | null)[] = [];
 		const upstream = Bun.serve({
 			hostname: "127.0.0.1", port: 0,
@@ -20,21 +26,27 @@ for (const trusted of [true, false]) {
 				return new Response(new ReadableStream({
 					start(controller) {
 						const frame = 'data: {"type":"ready","latest_sequence":9007199254740993}\r\n\r\n'
-							+ 'data: {"type":"event","event":{"kind":"FixtureJump","payload":{"StarSystem":"Fixture system"}}}\r\n\r\n';
-						controller.enqueue(new TextEncoder().encode(frame));
+							+ 'data: {"type":"event","event":{"kind":"FixtureJump","payload":{"StarSystem":"Fixture system","Count":3,"ID":9007199254740993}}}\r\n\r\n';
+						controller.enqueue(new TextEncoder().encode(frame + (connections > 1 ? 'data: {"type":"lagged","dropped":2}\n\n' : "")));
+						interrupt = () => controller.close();
 					},
+					cancel() { cancellations++; },
 				}), { headers: { "content-type": "text/event-stream" } });
 			},
 		});
+		const directory = await mkdtemp(join(tmpdir(), "edda-ui-events-"));
+		const readerTokenFile = join(directory, "reader.token");
+		await Bun.write(readerTokenFile, "synthetic-events-reader-token");
 		const ui = await start({
-			hostname: "127.0.0.1", port: 0, dashboardDir: import.meta.dir, upstream: upstream.url, trustedDevices: trusted,
+			hostname: "127.0.0.1", port: 0, dashboardDir: import.meta.dir, upstream: upstream.url, trustedDevices: trusted, readerTokenFile,
 		});
 		const window = new Window({ url: new URL("/events", ui.server.url).href });
-		if (!trusted) window.localStorage.setItem("edda.readerToken", "fixture");
+		if (!trusted) window.localStorage.setItem("edda.readerToken", "synthetic-events-reader-token");
 		const httpFetch = fetch;
 		const globals = {
 			window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true,
 			scrollTo: () => {},
+			navigator: { userAgent: "headless fixture", clipboard: { async writeText(value: string) { copied = value; } } },
 			fetch: (path: string, init: RequestInit) => httpFetch(new URL(path, ui.server.url), init),
 		};
 		const previous = Object.fromEntries(Object.keys(globals).map(key =>
@@ -58,16 +70,46 @@ for (const trusted of [true, false]) {
 			}
 			expect(mount.textContent).toContain("FixtureJump");
 			expect(mount.textContent).toContain("9007199254740993");
+			expect(mount.textContent).toContain("Speech unavailable in this browser");
+			expect([...mount.querySelectorAll("button")].find(button => button.textContent === "Test voice")?.disabled).toBe(true);
+			await act(async () => mount.querySelector<HTMLButtonElement>(".event-list button")!.click());
+			await act(async () => [...mount.querySelectorAll("button")].find(button => button.textContent === "Copy JSON")!.click());
+			expect(JSON.parse(copied)).toMatchObject({ Count: 3, ID: "9007199254740993" });
 			const header = mount.querySelector("header");
 			expect(header?.querySelector('[aria-current="page"]')?.textContent).toBe("Live events");
-			await act(async () => { await router.navigate({ to: "/backfill" }); });
-			expect(mount.textContent).not.toContain("FixtureJump");
-			await act(async () => { await router.navigate({ to: "/galaxy" }); });
-			await act(async () => { await router.navigate({ to: "/events" }); });
+			for (const to of ["/backfill", "/galaxy", "/events", "/backfill", "/events"]) {
+				await act(async () => {
+					await router.navigate({ to });
+					await Bun.sleep(100);
+				});
+				expect(mount.textContent?.includes("FixtureJump")).toBe(to === "/events");
+			}
 			expect(mount.textContent).toContain("FixtureJump");
 			expect(mount.querySelector("header")).toBe(header);
 			expect(connections).toBe(1);
-			expect(authorizations).toEqual([trusted ? null : "Bearer fixture"]);
+			expect(cancellations).toBe(0);
+			expect(authorizations).toEqual([trusted ? null : "Bearer synthetic-events-reader-token"]);
+			if (!trusted) {
+				await act(async () => [...mount.querySelectorAll("button")].find(button => button.textContent === "Forget token")!.click());
+				for (let attempt = 0; attempt < 100 && cancellations === 0; attempt++) await Bun.sleep(10);
+				expect(cancellations).toBe(1);
+				expect(connections).toBe(1);
+			} else {
+				await act(async () => {
+					interrupt!();
+					for (let attempt = 0; attempt < 50 && connections === 1; attempt++) {
+						await Bun.sleep(10);
+						if (connections > 1) throw new Error("Collector retried without backoff");
+					}
+				});
+				expect(mount.textContent).toContain("Reconnecting in 1s · live events are not replayed");
+				for (let attempt = 0; attempt < 200 && !mount.textContent?.includes("Collector feed lagged"); attempt++) {
+					await act(async () => { await Bun.sleep(10); });
+				}
+				expect(connections).toBe(2);
+				expect(mount.textContent).toContain("Collector stream reconnected at a new live watermark. Offline activity is not replayed.");
+				expect(mount.textContent).toContain("Collector feed lagged.");
+			}
 		} finally {
 			await act(async () => root.unmount());
 			client.clear();
@@ -80,6 +122,7 @@ for (const trusted of [true, false]) {
 			await window.happyDOM.close();
 			await ui.close();
 			await upstream.stop(true);
+			await rm(directory, { recursive: true, force: true });
 		}
 	}, 15000);
 }

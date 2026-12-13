@@ -107,7 +107,8 @@ export async function readJson<T>(path: string, signal: AbortSignal, token?: str
 
 export function parseExact<T>(text: string): T {
 	return JSON.parse(text, (_key: string, value: unknown, context?: { source?: string }) =>
-		typeof value === "number" && context?.source !== undefined ? context.source : value);
+		typeof value === "number" && context?.source !== undefined
+			&& /^-?\d+$/.test(context.source) && !Number.isSafeInteger(value) ? context.source : value);
 }
 
 export interface Credentials { token?: string; revision: number; onRefused?: () => void }

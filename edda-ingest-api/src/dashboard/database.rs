@@ -135,7 +135,26 @@ async fn read_snapshot(pool: &PgPool) -> anyhow::Result<Value> {
 	let tables:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',s.relname,'table_bytes',pg_table_size(s.relid),'index_bytes',pg_indexes_size(s.relid),'total_bytes',pg_total_relation_size(s.relid),'live_rows_estimate',s.n_live_tup,'dead_rows_estimate',s.n_dead_tup,'last_vacuum',s.last_vacuum,'last_autovacuum',s.last_autovacuum,'last_analyze',s.last_analyze,'last_autoanalyze',s.last_autoanalyze,'inserts_since_stats_reset',s.n_tup_ins,'updates_since_stats_reset',s.n_tup_upd,'deletes_since_stats_reset',s.n_tup_del,'can_maintain',pg_has_role(c.relowner,'USAGE') OR EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname=current_user AND r.rolsuper)) FROM pg_stat_user_tables s JOIN pg_class c ON c.oid=s.relid WHERE s.schemaname='edda_galaxy' ORDER BY pg_total_relation_size(s.relid) DESC LIMIT 32").fetch_all(&mut *tx).await?;
 	let indexes:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',indexrelname,'table',relname,'bytes',pg_relation_size(indexrelid),'scans',idx_scan) FROM pg_stat_user_indexes WHERE schemaname='edda_galaxy' ORDER BY pg_relation_size(indexrelid) DESC LIMIT 32").fetch_all(&mut *tx).await?;
 	let activity:Value=sqlx::query_scalar("SELECT jsonb_build_object('active',count(*) FILTER(WHERE state='active'),'idle_in_transaction',count(*) FILTER(WHERE state LIKE 'idle in transaction%'),'waiting',count(*) FILTER(WHERE wait_event_type='Lock'),'autovacuum',count(*) FILTER(WHERE backend_type='autovacuum worker'),'longest_transaction_seconds',max(extract(epoch from clock_timestamp()-xact_start))) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()").fetch_one(&mut *tx).await?;
-	let capabilities:Value=sqlx::query_scalar("SELECT jsonb_build_object('purge_evidence',has_table_privilege('edda_galaxy.evidence','DELETE') AND has_table_privilege('edda_galaxy.evidence','SELECT') AND has_table_privilege('edda_galaxy.evidence','UPDATE'),'compact_baseline',has_table_privilege('edda_galaxy.baseline_chunk','DELETE') AND has_table_privilege('edda_galaxy.baseline_chunk','INSERT') AND has_table_privilege('edda_galaxy.baseline_chunk','UPDATE') AND has_table_privilege('edda_galaxy.baseline_system','UPDATE'))").fetch_one(&mut *tx).await?;
+	let capabilities: Value = sqlx::query_scalar(
+		"SELECT jsonb_build_object(
+			'purge_evidence', (
+				SELECT bool_and(has_table_privilege('edda_galaxy.evidence', p.privilege))
+				FROM unnest(ARRAY['DELETE','SELECT','UPDATE']) AS p(privilege)
+			),
+			'compact_baseline', (
+				SELECT bool_and(has_table_privilege(relation, p.privilege))
+				FROM (VALUES
+					('edda_galaxy.baseline_chunk', ARRAY['SELECT','INSERT','UPDATE','DELETE']),
+					('edda_galaxy.baseline_system', ARRAY['SELECT','UPDATE']),
+					('edda_galaxy.entity', ARRAY['SELECT','INSERT','UPDATE']),
+					('edda_galaxy.evidence', ARRAY['SELECT','INSERT','UPDATE'])
+				) AS required(relation, privileges)
+				CROSS JOIN LATERAL unnest(privileges) AS p(privilege)
+			)
+		)",
+	)
+	.fetch_one(&mut *tx)
+	.await?;
 	tx.commit().await?;
 	Ok(
 		json!({"status":"available","sampled_at_unix":crate::now(),"database":database,"tables":tables,"indexes":indexes,"activity":activity,"capabilities":capabilities,

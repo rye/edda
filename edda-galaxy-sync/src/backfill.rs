@@ -3,7 +3,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
-use edda_galaxy::backfill::{Batch, DryCursor, Extractor, System, batch};
+use edda_galaxy::backfill::{Batch, DryCursor, Extractor, Stations, System, batch};
 use serde_json::json;
 use sqlx::PgConnection;
 use std::{
@@ -34,6 +34,7 @@ pub(crate) struct Options {
 #[derive(Clone, Copy, ValueEnum)]
 enum Choice {
 	Scan,
+	Stations,
 }
 
 struct Scan;
@@ -93,6 +94,7 @@ impl Totals {
 pub(crate) async fn run(options: &Options, url: Option<&str>, guard: &ResourceGuard) -> Result<()> {
 	match options.extractor {
 		Choice::Scan => run_extractor(&Scan, options, url, guard).await,
+		Choice::Stations => run_extractor(&Stations, options, url, guard).await,
 	}
 }
 

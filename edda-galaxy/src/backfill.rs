@@ -1,4 +1,5 @@
 //! Bounded, resumable traversal of retained Spansh records.
+pub use crate::stations::Stations;
 use crate::{PgConnection, Precedence, chunks, id, observation_precedence};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -8,6 +9,9 @@ use std::{
 	future::Future,
 	time::{Duration, Instant},
 };
+
+/// Reserved prefix for field provenance written by an extractor.
+pub(crate) const SOURCE_PREFIX: &str = "backfill:";
 
 /// A live system and the winning stamps for its retained fields.
 pub struct System<'a> {

@@ -2237,7 +2237,7 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 	let detail = edda_galaxy::read_system(&mut db, u64::MAX).await?.unwrap();
 	let pool = sqlx::PgPool::connect_lazy_with(database.options().username("directory_reader"));
 	let temp = Temp::new();
-	let router = crate::galaxy::router_with_pool(query_test_app(&temp), Some(pool));
+	let router = crate::galaxy::directory_router(query_test_app(&temp), Some(pool.clone()));
 	for (path, status, count) in [
 		("/v1/galaxy/systems?q=fIXTure&limit=3", 200, Some(3)),
 		("/v1/galaxy/systems?q=Fixture&limit=1000", 200, Some(50)),
@@ -2251,6 +2251,17 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 			Some(2),
 		),
 		("/v1/galaxy/systems?x0=12&z0=0&x1=8&z1=2", 400, None),
+		("/v1/galaxy/systems?x0=8&z0=0&x1=8&z1=2", 400, None),
+		("/v1/galaxy/systems?x0=NaN&z0=0&x1=8&z1=2", 400, None),
+		("/v1/galaxy/systems?x0=8&z0=0&x1=inf&z1=2", 400, None),
+		("/v1/galaxy/systems?x0=8&z0=0&x1=12", 400, None),
+		(
+			"/v1/galaxy/systems?q=Fixture&x0=8&z0=0&x1=12&z1=2",
+			400,
+			None,
+		),
+		("/v1/galaxy/systems?q=Fixture&limit=-1", 400, None),
+		("/v1/galaxy/system/-1", 400, None),
 		("/v1/galaxy/system/18446744073709551615", 200, None),
 		("/v1/galaxy/system/1", 404, None),
 		("/v1/galaxy/system/18446744073709551616", 400, None),
@@ -2281,6 +2292,44 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 		.oneshot(Request::get("/v1/galaxy/systems?q=Fixture").body(Body::empty())?)
 		.await?;
 	assert_eq!(response.status().as_u16(), 401);
+
+	galaxy_directory_trusted_access(&temp, pool).await?;
 	pg.stop().await?;
+	Ok(())
+}
+
+/// Trusted-device dashboards reach the directory like their other feeds.
+async fn galaxy_directory_trusted_access(temp: &Temp, pool: sqlx::PgPool) -> anyhow::Result<()> {
+	use axum::{body::Body, http::Request};
+	use tower::ServiceExt;
+
+	let trusted = crate::dashboard::router_with_options(
+		query_test_app(temp),
+		None,
+		Some(pool),
+		&crate::dashboard::Options {
+			trusted_devices: true,
+			..Default::default()
+		},
+	)?;
+	for (auth, origin, status) in [
+		(None, None, 200),
+		(Some("Bearer synthetic-reader-audience-token"), None, 401),
+		(None, Some("http://other.local"), 403),
+	] {
+		let mut request =
+			Request::get("/v1/galaxy/systems?q=Fixture&limit=1").header("host", "edda.local");
+		if let Some(auth) = auth {
+			request = request.header("authorization", auth);
+		}
+		if let Some(origin) = origin {
+			request = request.header("origin", origin);
+		}
+		let response = trusted
+			.clone()
+			.oneshot(request.body(Body::empty())?)
+			.await?;
+		assert_eq!(response.status().as_u16(), status, "{auth:?} {origin:?}");
+	}
 	Ok(())
 }

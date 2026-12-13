@@ -13,6 +13,10 @@ async fn fixture(db: &mut PgConnection) -> Result<()> {
 		json!({"id64":3,"name":"Alpha Three","coords":[0,0,8],"date":"2025-01-02T00:00:00Z"}),
 		json!({"id64":4,"name":"Alpha%literal","coords":[-3,0,5],"date":"2025-01-02T00:00:00Z"}),
 		json!({"id64":5,"name":"Nearby outside","coords":[0,0,-1],"date":"2025-01-02T00:00:00Z"}),
+		json!({"id64":8,"name":"Corner on edge","coords":[4,0,9],"date":"2025-01-02T00:00:00Z"}),
+		json!({"id64":9,"name":"Under_score","coords":[100,0,100],"date":"2025-01-02T00:00:00Z"}),
+		json!({"id64":10,"name":"UnderXscore","coords":[100,0,100],"date":"2025-01-02T00:00:00Z"}),
+		json!({"id64":11,"name":"Back\\slash","coords":[100,0,100],"date":"2025-01-02T00:00:00Z"}),
 	];
 	ingest_spansh_chunk(db, &systems, "fixture").await?;
 	sqlx::query(
@@ -23,6 +27,14 @@ async fn fixture(db: &mut PgConnection) -> Result<()> {
 	.execute(db)
 	.await?;
 	Ok(())
+}
+
+async fn names(db: &mut PgConnection, prefix: &str) -> Result<Vec<String>> {
+	Ok(directory_prefix(db, prefix, 50)
+		.await?
+		.into_iter()
+		.map(|r| r.name)
+		.collect())
 }
 
 #[tokio::test]
@@ -40,11 +52,26 @@ async fn directory_queries_use_prefix_and_xz_indexes() -> Result<()> {
 		prefix[0].observed_at.as_deref(),
 		Some("2025-01-02T00:00:00.000000000Z")
 	);
-	assert_eq!(directory_prefix(&mut db, "Alpha%", 50).await?.len(), 1);
+	assert_eq!(names(&mut db, "Alpha%").await?, ["Alpha%literal"]);
+	assert_eq!(names(&mut db, "under_").await?, ["Under_score"]);
+	assert_eq!(names(&mut db, "BACK\\").await?, ["Back\\slash"]);
+	assert_eq!(names(&mut db, "Back\\s%").await?, Vec::<String>::new());
+	assert!(directory_prefix(&mut db, "", 50).await.is_err());
 	let rows = directory_box(&mut db, [-4.0, 0.0, 4.0, 9.0], 50).await?;
+	// Inclusive edges; Y is ignored; nearest the box center first.
 	assert_eq!(
 		rows.iter().map(|r| r.address.as_str()).collect::<Vec<_>>(),
-		["4", "3", "1", "2"]
+		["4", "3", "1", "2", "8"]
+	);
+	assert!(
+		directory_box(&mut db, [4.0, 0.0, -4.0, 9.0], 50)
+			.await
+			.is_err()
+	);
+	assert!(
+		directory_box(&mut db, [0.0, 0.0, 0.0, 9.0], 50)
+			.await
+			.is_err()
 	);
 
 	// The tiny fixture would otherwise favor a sequential scan.
@@ -151,6 +178,70 @@ async fn directory_index_migration_resumes_partial_build() -> Result<()> {
 		"untracked indexes must be refused"
 	);
 	tx.rollback().await?;
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL recovery after a canceled concurrent build"]
+async fn directory_index_build_canceled_by_old_snapshot_resumes() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	migrate_online(&mut db).await?;
+	fixture(&mut db).await?;
+	// Model an upgraded store before 0050.
+	sqlx::raw_sql(
+		"DROP INDEX edda_galaxy.galaxy_system_prefix,edda_galaxy.galaxy_system_xz;
+		 DELETE FROM edda_galaxy.migration WHERE version=50",
+	)
+	.execute(&mut db)
+	.await?;
+
+	// An open snapshot stalls the final concurrent-build wait past the lock timeout.
+	let mut old = database.connect().await?;
+	let mut snapshot = old.begin().await?;
+	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+		.execute(&mut *snapshot)
+		.await?;
+	sqlx::query("SELECT count(*) FROM edda_galaxy.entity")
+		.execute(&mut *snapshot)
+		.await?;
+	let error = migrate_online(&mut db)
+		.await
+		.expect_err("an old snapshot must cancel the build");
+	assert!(format!("{error:#}").contains("lock timeout"), "{error:#}");
+	snapshot.rollback().await?;
+
+	let pending: serde_json::Value =
+		sqlx::query_scalar("SELECT shape FROM edda_galaxy.migration WHERE version=50")
+			.fetch_one(&mut db)
+			.await?;
+	assert!(pending.get("pending").is_some());
+	let invalid: bool = sqlx::query_scalar(
+		"SELECT NOT indisvalid FROM pg_index WHERE indexrelid='edda_galaxy.galaxy_system_prefix'::regclass",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	assert!(invalid);
+	// The current binary still starts against the recorded intent.
+	migrate(&mut db).await?;
+
+	migrate_online(&mut db).await?;
+	let valid: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM pg_index WHERE indisvalid AND indisready AND indislive
+		 AND indexrelid IN ('edda_galaxy.galaxy_system_prefix'::regclass,'edda_galaxy.galaxy_system_xz'::regclass)",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	assert_eq!(valid, 2);
+	let recorded: serde_json::Value =
+		sqlx::query_scalar("SELECT shape FROM edda_galaxy.migration WHERE version=50")
+			.fetch_one(&mut db)
+			.await?;
+	assert!(recorded.get("pending").is_none());
+	assert_eq!(names(&mut db, "alpha one").await?, ["Alpha One"]);
+	drop(old);
 	pg.stop().await?;
 	Ok(())
 }

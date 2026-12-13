@@ -258,6 +258,11 @@ test("native token auth accepts one correct bearer and rejects repeated Authoriz
 	const imports = new URL("/v1/dashboard/galaxy/imports", server.url);
 	expect((await fetch(imports)).status).toBe(401);
 	expect(await (await fetch(imports, { headers: auth })).json()).toEqual({ status: "not_configured" });
+	for (const path of ["/v1/galaxy/systems?q=sol", "/v1/galaxy/system/1"]) {
+		expect((await fetch(new URL(path, server.url))).status).toBe(401);
+		const proxied = await (await fetch(new URL(path, server.url), { headers: auth })).json();
+		expect(proxied.authForwarded).toBe(true);
+	}
 	for (const duplicate of [auth.authorization, "Bearer synthetic-second-credential", ""]) {
 		const raw = await rawGet(url, feed, [`Authorization: ${auth.authorization}`, `Authorization: ${duplicate}`]);
 		expect(raw).toMatch(/^HTTP\/1\.1 (401|400) /);
@@ -269,7 +274,7 @@ test("trusted mode checks origin at the edge and leaves credential injection to 
 	const headers = { origin: url.origin };
 	expect((await fetch(new URL(feed, url), { headers })).status).toBe(200);
 	expect((await fetch(new URL(feed, url), { headers: auth })).status).toBe(401);
-	for (const path of [feed, events, wsPath]) {
+	for (const path of [feed, events, wsPath, "/v1/galaxy/systems?q=sol", "/v1/galaxy/system/1"]) {
 		for (const headers of [new Headers({ origin: "http://other.test" }), new Headers({ "sec-fetch-site": "cross-site" })]) {
 			const response = await fetch(new URL(path, url), { headers });
 			expect(response.status).toBe(403);

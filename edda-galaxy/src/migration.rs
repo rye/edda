@@ -336,6 +336,16 @@ async fn upgrade_step(db: &mut PgConnection, migration: &OnlineMigration) -> Res
 	check(db).await?;
 	let shape = schema_shape(db, 36).await?;
 	without_online_indexes(shape.clone(), migration, true)?;
+	// check() tolerates INVALID indexes while intent is pending; never record one.
+	let names: Vec<_> = migration.indexes.iter().map(|&(name, _)| name).collect();
+	let usable: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relname::text = ANY($1::text[]) AND i.indisvalid AND i.indisready AND i.indislive")
+		.bind(&names)
+		.fetch_one(&mut *db)
+		.await?;
+	ensure!(
+		usize::try_from(usable)? == names.len(),
+		"online index is not valid"
+	);
 	sqlx::query("UPDATE edda_galaxy.migration SET shape=$1 WHERE version=$2")
 		.bind(shape)
 		.bind(migration.version)

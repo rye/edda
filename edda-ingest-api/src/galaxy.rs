@@ -198,6 +198,18 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/galaxy/find-commodity", post(find))
+			.layer(DefaultBodyLimit::max(4096)),
+		app.credentials.reader,
+		4096,
+	)
+	.with_state(Galaxy { app, pool })
+}
+
+/// System directory reads. The dashboard mounts these with its own reader
+/// credential, so trusted-device sessions authorize them like other feeds.
+pub(crate) fn directory_router(app: App, pool: Option<PgPool>) -> Router {
+	crate::http_boundary::protect_with_body_limit(
+		Router::new()
 			.route("/v1/galaxy/systems", get(systems))
 			.route("/v1/galaxy/system/{address}", get(system))
 			.layer(DefaultBodyLimit::max(4096)),

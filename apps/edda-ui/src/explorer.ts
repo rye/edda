@@ -82,7 +82,8 @@ export function explorerTile(path: string): ExplorerTile | string {
 	return { generation, level, x, z };
 }
 
-function deadline<T>(work: Promise<T>, fallback: T) {
+/** Resolves to `fallback` when the work fails or outlasts the response deadline. */
+export function deadline<T>(work: Promise<T>, fallback: T) {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	return Promise.race([work.catch(() => fallback), new Promise<T>(resolve => {
 		timer = setTimeout(() => resolve(fallback), responseTimeoutMs);

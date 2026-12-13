@@ -14,7 +14,7 @@ shows a message with the section links.
 
 | Section | Path | Shows |
 | --- | --- | --- |
-| EDDN ingest | `/backend/ingest` | Capture health, queue health and public events near the commander |
+| EDDN ingest | `/backend/ingest` | [Whether capture is healthy](#eddn-health), and public events near the commander |
 | Live events | `/backend/events` | The collector's live event list and inspector, and voice controls |
 | Backfill | `/backend/backfill` | Import progress and Spansh maintenance |
 | Write timing | `/backend/timing` | Write latency and throughput by phase for imports and EDDN |
@@ -43,9 +43,7 @@ current shell session. Trusted-device mode uses the announcement WebSocket,
 and token mode uses authenticated announcement SSE.
 
 Bun injects an external bridge into the legacy HTML so its tabs and old
-hashes open their React routes. EDDN ingest shows capture health
-and retry state when the Rust API hosts EDDN capture. Status requests back
-off on errors and stop if the API returns 404.
+hashes open their React routes.
 
 ### Add a Backend section
 
@@ -69,7 +67,9 @@ including `/backend`, `/explorer` and the explorer feeds. The dashboard database
 needs `SELECT` on `edda_galaxy.explorer_generation` and
 `edda_galaxy.explorer_tile` from migration 0057. The migration grants it only
 to the bound public reader; grant it to a separate dashboard login, as was
-done for `edda_galaxy.entity`.
+done for `edda_galaxy.entity`. The EDDN health card also needs `SELECT` on
+`edda_galaxy.eddn_worker_status` from migration 0058, which grants it to
+nobody.
 
 After the restart, open a React route online to register or update the service
 worker under the root scope. An updated worker takes over once every open
@@ -81,6 +81,73 @@ The React manifest keeps its app identity, `/events`, and starts at
 `/backend/events`. An installed app that still starts at `/events` is
 redirected, online and offline. The legacy worker retains its own scope and cache, so a previously
 installed app can still open a cached legacy shell while offline.
+
+### EDDN health
+
+`/backend/ingest` opens with one verdict on EDDN capture, the reason for it, and
+the numbers behind it. It reads the status that the projection worker publishes
+to the database at each checkpoint and at least every 15 seconds. The most
+recently updated worker is judged, and any others are listed under **Details**.
+
+| Verdict | Means | Check |
+| --- | --- | --- |
+| Healthy | Messages are being saved, and the worker is keeping up or catching up | Nothing |
+| Falling behind | Messages are being lost, or will be if this continues | The worker's log and database load for a growing backlog, the host's load for lost messages, disk space and the queue quota for the spool |
+| Not capturing | New messages are not being saved | The listener process and its network, and whether the game servers are down for maintenance |
+| Unknown | There is no current evidence either way | What the reason names: the worker, the listener, the dashboard database or its grants |
+
+The first rule that matches decides the verdict. The thresholds are constants in
+`src/next/eddn-health.ts`.
+
+| Evidence | Threshold | Verdict |
+| --- | --- | --- |
+| Capture hosted by the Rust API | Failed | Not capturing |
+| Worker status | Feed not configured, migration missing, no worker, or no listener report | Unknown |
+| This page's last status response | More than 30 seconds ago | Unknown |
+| Worker's last report | More than 90 seconds ago | Unknown |
+| Spool usage | At least 100% of its quota | Not capturing |
+| Last saved message | More than 120 seconds ago, or none in the listener's first 120 seconds | Not capturing |
+| Messages lost on receive | Any increase in the last 2 minutes | Falling behind |
+| Backlog of 60 seconds or more | Growing, steady, or more than 30 minutes from clearing | Falling behind |
+| Spool usage | At least 90% of its quota | Falling behind |
+| Backlog of 60 seconds or more | Less than 20 seconds of reports to compare | Unknown, until the direction is known |
+| Anything else | Includes a backlog that clears within 30 minutes | Healthy |
+
+The backlog is judged by age, not by count: the messages waiting divided by the
+arrival rate. The rate comes from the reports this browser has seen over the last
+2 minutes. Until there are 20 seconds of them, or when the rate is below 5
+messages per second, the normal live rate of 25 per second is used. A backlog
+that changes by less than 2% of the arrival rate is steady. The trend survives a
+change of section and starts over when the worker or listener restarts or a
+sequence moves backward.
+
+From 70% spool usage the card adds a warning without changing the verdict;
+40–50% is normal. Usage is the saved bytes over the quota. The spool's file size
+stays at its peak and is shown only under **Details**. Workers that do not
+report their spool show no usage.
+
+**Lost on receive** counts messages that arrived but were not saved since the
+listener started. An old count that no longer increases does not change the
+verdict. When the Rust API hosts capture, **Capture on this server** shows its
+connection, restarts, next retry and last error. Those requests back off on
+errors and stop if the API returns 404.
+
+The captions under **EDDN events** describe only that list. The list can skip
+messages that are no longer kept for viewing or cannot be read by the API. The
+worker had already acknowledged each of them, so they do not mean data was lost.
+
+`GET /v1/dashboard/galaxy/eddn-status` is the feed behind the card. It reports
+`not_configured`, `migration_required`, `no_worker_status`, `unavailable`, or
+`available` with up to 8 `workers`, most recently updated first. Each worker is
+its `edda_galaxy.eddn_worker_status` row, with `ack`, `captured_through` and
+`pending` as decimal strings; columns and listener keys added later pass
+through. `sample_age_seconds` and `last_durable_age_seconds` are measured with
+the database clock, and the second is null when the listener reports no valid
+time. The read runs in a read-only transaction under a 750 ms statement timeout
+and a 2 s response deadline. Concurrent requests share one read, and Bun reuses
+the result for 2 s with its ages advanced. The dashboard database login needs
+`USAGE` on the `edda_galaxy` schema and `SELECT` on
+`edda_galaxy.eddn_worker_status`; without them the feed is `unavailable`.
 
 ### Write timing
 
@@ -191,9 +258,10 @@ Rust can serialize an integral rate as `0.0` and Bun as `0`.
 EDDA_UI_PARITY=1 bun test test/parity.test.ts
 ```
 
-`test/tile-postgres.test.ts` runs the explorer feeds against a disposable
-cluster on a private Unix socket whenever `initdb` and `postgres` are on `PATH`
-or in `EDDA_UI_PG_BIN`, and is skipped otherwise.
+`test/tile-postgres.test.ts` and `test/eddn-status-postgres.test.ts` run the
+explorer and EDDN status feeds against a disposable cluster on a private Unix
+socket whenever `initdb` and `postgres` are on `PATH` or in `EDDA_UI_PG_BIN`,
+and are skipped otherwise.
 
 CI installs Bun with `mise install`, which checks the download against the
 SHA-256 in `mise.lock`, then runs `mise run ui`. The isolated PostgreSQL parity test is local and opt-in.
@@ -269,8 +337,8 @@ boundary. For access beyond loopback, put TLS in front of the UI when carrying
 reader credentials.
 
 Bun serves the legacy shell, assets and session endpoint, the React shell and
-bundle, and six native feeds under `/v1/dashboard/galaxy/`:
-`write-timing`, `coverage`, `imports`, `density`, `explorer` and
+bundle, and seven native feeds under `/v1/dashboard/galaxy/`:
+`write-timing`, `coverage`, `imports`, `density`, `eddn-status`, `explorer` and
 `explorer/tiles/{generation}/{level}/{x}/{z}`. The snapshot feeds share the
 Rust SQL. Native reads preserve the original JSON numeric tokens on the wire. Bun streams other `/v1/*` and
 `/health` routes to Rust, including SSE and both dashboard WebSocket streams.

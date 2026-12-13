@@ -232,6 +232,30 @@ input[type=search] {
 .commander-grid .feed-status { flex-wrap: wrap; }
 .commander-grid .feed-status span { white-space: normal; }
 .ingest > * + * { margin-top: 1rem; }
+.health { border-inline-start: 4px solid var(--verdict); overflow-wrap: anywhere; }
+.verdict-healthy { --verdict: #0aac23; }
+.verdict-behind { --verdict: #f18a59; }
+.verdict-not-capturing { --verdict: #dc3c3d; }
+.verdict-unknown { --verdict: var(--muted); }
+.verdict { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: .8rem; align-items: start; margin-top: .6rem; }
+.verdict svg { width: 2.5rem; height: 2.5rem; fill: var(--verdict); }
+.verdict svg path:not(.shape) { fill: none; stroke: var(--panel); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.verdict svg .shape { stroke: var(--verdict); stroke-linejoin: round; }
+.verdict svg .open { fill: none; stroke: var(--verdict); stroke-width: 2; stroke-dasharray: 4 2.6; }
+.verdict-unknown .verdict svg path { stroke: var(--verdict); stroke-width: 2; }
+.verdict-label { font-size: 1.45rem; font-weight: 680; line-height: 1.2; }
+.verdict-label ~ p { margin-top: .25rem; }
+.verdict .verdict-note { margin-top: .4rem; padding-inline-start: .6rem; border-inline-start: 3px solid #f18a59; }
+.health-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .8rem 1.2rem; margin: 1rem 0 .8rem; }
+.health-figures dt, .figure-note { color: var(--muted); font-size: 12px; }
+.health-figures dd { margin: 0; font-variant-numeric: tabular-nums; }
+.figure-value { font-size: 1.15rem; font-weight: 620; }
+.health details { margin-top: .5rem; font-size: .82rem; }
+.health .metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.health .metrics :is(dt, dd) { white-space: normal; }
+.health details h3 { font-size: 12px; color: var(--muted); }
+.health details ul { margin: .2rem 0 0; padding-inline-start: 1.1rem; }
+.list-notes { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .ingest input[name="radius"] {
 	width: 5rem; border: 1px solid var(--line); border-radius: .35rem; padding: .3rem .5rem;
 	background: var(--background); color: inherit;

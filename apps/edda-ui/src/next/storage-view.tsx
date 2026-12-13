@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useContext, useEffect, useRef, useState } from "react";
 import { sessionContext } from "./access";
-import { number, parseExact, ReaderRefused, readJson, statusLabel, time, type Credentials, type Feed, type Numeric } from "./feeds";
+import { bytes, number, parseExact, ReaderRefused, readJson, statusLabel, time, type Credentials, type Feed, type Numeric } from "./feeds";
 import { Metrics } from "./shared";
 
 const endpoint = "/v1/dashboard/database";
@@ -35,17 +35,6 @@ interface Snapshot extends Feed {
 	indexes?: { name: string; table: string; bytes: Numeric; scans: Numeric }[];
 	activity?: { active: Numeric; waiting: Numeric; idle_in_transaction: Numeric; autovacuum: Numeric };
 	accounting?: string;
-}
-
-function bytes(value: Numeric) {
-	let size = Number(value);
-	const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-	let unit = 0;
-	while (size >= 1024 && unit < units.length - 1) {
-		size /= 1024;
-		unit++;
-	}
-	return `${number(size, 1)} ${units[unit]}`;
 }
 
 function total(tables: StorageTable[], field: Size) {

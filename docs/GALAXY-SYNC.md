@@ -229,9 +229,10 @@ is enabled, its unauthenticated snapshot includes `failed`, `restarts`, and
 and also includes `last_error`, which can name local paths. The status keeps
 the last error across restarts.
 
-The EDDN ingest section of the Bun dashboard's Backend page shows the embedded
-capture's connection, most recent frame, buffered bytes, loss indicators, and
-retry state. Both dashboards use the capture spool for the worker inspector when
+The EDDN ingest section of the Bun dashboard's Backend page
+[judges whether capture is healthy](../apps/edda-ui/README.md#eddn-health) and,
+under **Capture on this server**, shows the embedded capture's connection, most
+recent frame, buffered bytes, loss indicators, and retry state. Both dashboards use the capture spool for the worker inspector when
 `dashboard_sync_dir` is unset. The worker inspector reports acknowledged
 observations from the spool.
 

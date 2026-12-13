@@ -12,7 +12,7 @@ import { feedFixtures } from "./next-fixtures";
 // Every page opens these: the session, the directory probe and the collector stream.
 const shared = ["/dashboard/session", "/v1/dashboard/events", "/v1/galaxy/systems"];
 const feeds: Record<string, string[]> = {
-	ingest: ["/v1/dashboard/eddn", "/v1/dashboard/eddn/capture"],
+	ingest: ["/v1/dashboard/eddn", "/v1/dashboard/eddn/capture", "/v1/dashboard/galaxy/eddn-status"],
 	events: [],
 	backfill: ["/v1/dashboard/galaxy/imports"],
 	timing: ["/v1/dashboard/galaxy/write-timing"],

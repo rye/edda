@@ -109,7 +109,7 @@ async fn latest_and_immutable_companions_roundtrip_exactly_without_becoming_jour
 	let mut f = Fixture::new().await?;
 	let mut expected = populated(&f)?;
 	let route = envelope(
-		f,
+		&f,
 		"NavRoute.json",
 		r#"{"timestamp":"2026-01-01T00:00:00Z","Route":[]}"#,
 		false,

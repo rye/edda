@@ -387,11 +387,11 @@ async fn actual_stdio_handshake_sixteen_tools_views_events_and_failures() -> Res
 			&& market["pages"]["Items"]["has_more"] == true
 	);
 	let current = call(&mut client, "get_current_route", json!({"limit":1})).await?;
-	ensure!(current["route"]["waypoints"][0]["system_address"] == u64::MAX.to_string());
+	ensure!(current["route"]["waypoints"][0]["system_address"] == "18446744073709551615");
 	let neutron = call(&mut client, "find_route_neutron_stars", json!({"limit":1})).await?;
 	ensure!(
 		neutron["route"]["status"] == "active"
-			&& neutron["systems"][0]["system_address"] == u64::MAX.to_string()
+			&& neutron["systems"][0]["system_address"] == "18446744073709551615"
 	);
 	let unavailable = client
 		.request(

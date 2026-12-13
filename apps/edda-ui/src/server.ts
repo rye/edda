@@ -3,12 +3,21 @@ import { galaxy } from "./galaxy";
 import { authorizes, dashboardAsset, json, originRefused, secured, tokenDigest } from "./http";
 import { proxyHttp, proxyWebSocket, upstreamUnavailable, websocket, type Bridge } from "./proxy";
 
+const theme = "#0c1622";
+const manifest = {
+	id: "/dashboard", name: "Edda Observatory", short_name: "Observatory",
+	start_url: "/events", scope: "/", display: "standalone", theme_color: theme, background_color: theme,
+	icons: [192, 512].map(size => ({ src: `/dashboard/icons/icon-${size}.png`, sizes: `${size}x${size}`, type: "image/png" })),
+};
+
 const nextPage = `<!doctype html>
 <html lang="en">
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>Edda galaxy dashboard</title>
+	<meta name="theme-color" content="${theme}">
+	<title>Edda Observatory</title>
+	<link rel="manifest" href="/manifest.webmanifest">
 	<link rel="stylesheet" href="/next/app.css">
 	<link rel="icon" href="/dashboard/icons/icon.svg">
 	<script type="module" src="/next/app.js"></script>
@@ -18,7 +27,7 @@ const nextPage = `<!doctype html>
 </body>
 </html>`;
 
-const reactRoutes = new Set(["/", "/backfill", "/galaxy"]);
+const reactRoutes = new Set(["/", "/backfill", "/galaxy", "/events"]);
 const aliases = new Map([["/next", "/"], ["/next/", "/"], ["/next/backfill", "/backfill"], ["/next/galaxy", "/galaxy"]]);
 
 export async function start(config: Config) {
@@ -48,6 +57,13 @@ export async function start(config: Config) {
 			const path = incoming.pathname;
 			const head = request.method === "HEAD";
 			const read = head || request.method === "GET";
+			if (read && path === "/manifest.webmanifest") {
+				return secured(head ? null : JSON.stringify(manifest), 200, { "content-type": "application/manifest+json" });
+			}
+			if (read && path === "/sw.js") {
+				return secured(head ? null : Bun.file(`${import.meta.dir}/next/sw.js`), 200,
+					{ "content-type": "text/javascript; charset=utf-8" });
+			}
 			if (read && path === "/dashboard/session") {
 				return json(head ? "" : JSON.stringify({ trusted_devices: config.trustedDevices }));
 			}

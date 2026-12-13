@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -114,7 +115,7 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 	expect(await (await fetch(new URL("/dashboard/app.js", url))).text()).toBe("// second revision");
 	expect(await (await fetch(new URL("/dashboard/session", url))).json()).toEqual({ trusted_devices: false });
 	expect(await (await fetch(new URL("/dashboard/session", trustedUi.server.url))).json()).toEqual({ trusted_devices: true });
-	for (const path of ["/", "/backfill", "/galaxy"]) {
+	for (const path of ["/", "/backfill", "/galaxy", "/events"]) {
 		const page = await fetch(new URL(path, url), { redirect: "manual" });
 		expect(page.status).toBe(200);
 		expect(page.headers.get("content-security-policy")).toBe(shell.headers.get("content-security-policy"));
@@ -128,6 +129,48 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 		const response = await fetch(new URL(alias, url));
 		expect(new URL(response.url).pathname).toBe(path);
 		expect(await response.text()).toContain('src="/next/app.js"');
+	}
+});
+
+test("React PWA scope and theme match the dashboard shell", async () => {
+	const url = tokenUi.server.url;
+	const manifest = await (await fetch(new URL("/manifest.webmanifest", url))).json();
+	const css = await (await fetch(new URL("/next/app.css", url))).text();
+	expect(manifest.scope).toBe("/");
+	expect(manifest.start_url).toBe("/events");
+	expect(css.match(/:root\s*\{[^}]*background:\s*(#[\da-f]+);/)?.[1]).toBe(manifest.theme_color);
+	for (const route of ["/", "/backfill", "/galaxy", "/events"]) {
+		const html = await (await fetch(new URL(route, url))).text();
+		expect(html).toContain(`<meta name="theme-color" content="${manifest.theme_color}">`);
+		expect(html).toContain('href="/manifest.webmanifest"');
+		expect(html).toContain('href="/next/app.css"');
+	}
+	expect((await fetch(new URL("/sw.js", url))).headers.get("content-type")).toStartWith("text/javascript");
+});
+
+test("the injected bridge opens /events from a legacy hash or Live events click", async () => {
+	const url = tokenUi.server.url;
+	const html = await (await fetch(new URL("/dashboard#events", url))).text();
+	expect(html).toContain(bridgeTag);
+	const script = await (await fetch(new URL("/next/legacy-bridge.js", url))).text();
+	for (const direct of [true, false]) {
+		const destinations: string[] = [];
+		let click: (() => void) | undefined;
+		runInNewContext(script, {
+			location: {
+				hash: direct ? "#events" : "#commander",
+				replace: (path: string) => destinations.push(path),
+				assign: (path: string) => destinations.push(path),
+			},
+			document: { getElementById: (id: string) => id === "view-events" ? {
+				addEventListener: (_name: string, listener: (event: Event) => void) => {
+					click = () => listener(new Event("click"));
+				},
+			} : null },
+			window: { addEventListener() {} },
+		});
+		if (!direct) click!();
+		expect(destinations).toEqual(["/events"]);
 	}
 });
 

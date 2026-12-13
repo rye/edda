@@ -102,7 +102,11 @@ export async function readJson<T>(path: string, signal: AbortSignal, token?: str
 	});
 	if (response.status === 401 || response.status === 403) throw new ReaderRefused();
 	if (!response.ok) throw new Error("Feed unavailable.");
-	return JSON.parse(await response.text(), (_key: string, value: unknown, context?: { source?: string }) =>
+	return parseExact<T>(await response.text());
+}
+
+export function parseExact<T>(text: string): T {
+	return JSON.parse(text, (_key: string, value: unknown, context?: { source?: string }) =>
 		typeof value === "number" && context?.source !== undefined ? context.source : value);
 }
 

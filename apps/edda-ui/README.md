@@ -1,16 +1,30 @@
 # Edda UI
 
-Open `http://127.0.0.1:8740/` for Backfill. The React navigation links to
-`/backfill` for import progress, write latency and throughput, and to `/galaxy`
-for coverage and system density. `/next`, `/next/backfill` and `/next/galaxy`
-redirect to those views. Live events, Commander, Ingest, and Storage &
-maintenance stay at `/dashboard#events`, `#commander`, `#ingest`, and `#storage`.
+Open `/` or `/backfill` for import progress, write latency, and throughput,
+`/galaxy` for coverage and system density, or `/events` for Live events.
+These routes share one React shell, theme, and authenticated collector
+connection. The collector feeds a bounded in-memory list across React route
+changes. Freeze holds the displayed rows while intake continues. Clear
+removes the retained rows. The collector stream starts at a live watermark
+and does not replay activity missed during a disconnect.
 
-On Bun, the legacy Backfill and Galaxy tabs and their old hash links open the
-React views. Bun inserts one external bridge script into the legacy HTML.
-The legacy service worker fetches the shell network-first, so an online
-installed PWA receives the bridge even when an older shell is cached. An
-offline launch can still fall back to its existing cached legacy shell.
+The Live events inspector filters by text, source, and event type and shows
+parsed payload fields, payload JSON, or the envelope. Voice is opt-in for the
+current shell session. Trusted-device mode uses the announcement WebSocket,
+and token mode uses authenticated announcement SSE.
+
+Bun injects an external bridge into the legacy HTML. The Live events,
+Backfill, and Galaxy tabs and their old hashes open their React routes.
+Commander, Ingest, and Storage & maintenance still link to the legacy shell.
+
+## Upgrade notes
+
+The Bun server must be restarted to serve the new routes and bundle. Open a
+React route online to register the service worker under the root scope.
+The manifest retains the app identity and starts at `/events`. The React
+worker caches public shell assets and leaves private API requests on the
+network. The legacy worker retains its own scope and cache, so a previously
+installed app can still open a cached legacy shell while offline.
 
 Backfill polls one timing feed. The latency legend toggles individual series,
 whole rows or percentile columns, and remembers the selection in browser
@@ -25,9 +39,6 @@ sources keeps its color, and its `eddn` series draws at reduced opacity. Legend
 rows and readout labels name the source, for example `import · commit` and
 `eddn · commit`. Their series can be toggled independently. Percentile lines
 are steps that hold each window's value back to the previous window end. Use the plot's arrow keys to inspect a time window.
-
-After updating this app, run `git pull` and restart your Bun server on port
-8740 to pick up the new routes and bundle. The Rust API can keep running.
 
 ## Install and verify
 

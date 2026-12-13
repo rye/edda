@@ -673,19 +673,25 @@ Older checkpoints resume the counter at zero.
 
 All system-scoped fields from one Spansh record share one observation time:
 the oldest of the system `date` and all non-null entries in the system-level
-`timestamps` object, normalized to UTC. Projected system name and coordinates
+`timestamps` object, normalized to UTC. Every non-null key at this level participates,
+including `factions`, `powers`, `controllingFaction`, `controllingPower`,
+and `powerState` when present. Projected system name and coordinates
 use that same time. An invalid clock or a minimum more than one hour older
 than the system date causes the record to use its date. The ingest report
 counts invalid clock entries and systems that exceeded the lag bound.
-A future system date still excludes the system observation. Nested observations (bodies, stations, markets, signals,
-shipyards and outfitting) keep their own `updateTime`. Body attribute clocks
-can be years older than their body update and are retained as source data.
+A system date beyond the future tolerance still excludes the system observation.
+Nested observations (bodies, stations, markets, signals, shipyards and
+outfitting) keep their own `updateTime`. Body attribute clocks are retained as
+source data and excluded from the system clock. In the measured sample,
+body attribute clocks older than their body’s `updateTime` lagged it by
+about one day at the median and up to 4.2 years.
 EDDN fields use their message timestamp. The newest observation time wins
-for each stored field.
+for each stored field, so an EDDN faction update between the selected Spansh
+clock and the system date wins in either ingest order.
 
-Existing chunks can still be decoded. A replay preserves winning stamps, so
-an existing parent stamp that is too new will survive a replay with an older
-attribute stamp. For a bounded maintenance check, fetch the chunk containing a
+System stamps written before the oldest-clock rule can survive replay because
+reconciliation keeps the newer stamp. Repairing those records is out of scope.
+For a bounded maintenance check, fetch the chunk containing a
 specific system with this read-only query (bind the decimal address as `$1`):
 
 ```sql
@@ -696,17 +702,26 @@ WHERE s.address = $1;
 ```
 
 Base64-decode and gunzip the payload, then select the zero-based ordinal.
-For example, this jq query emits the source clocks and the stored factions
-clock. Normalize the source clocks to UTC before selecting the minimum.
-Only compare a stored field against raw clocks from the same source
-observation, since a reconciled system can combine multiple observations.
+Compute the expected instant from the original Spansh observation using the
+rule above, including the invalid-clock and one-hour fallbacks. Pass it to jq
+as `--arg expected` in the stored UTC format
+(`YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ`). Pass the original import source label
+with `--arg source` and the zero-based ordinal with `--argjson ordinal`. A reconciled system can combine multiple observations.
+Verify that each reported field came from the input observation before
+treating the result as a historical overstamp.
 
 ```jq
 .[$ordinal] |
-select(.system.factions != null and .system.timestamps != null) |
 .stamps[""] as $stamps |
-{date: .system.date, attributes: .system.timestamps,
- stored: $stamps.v[($stamps.x.factions // 0)][0]}
+.system | to_entries[] |
+select(.key != "bodies" and .key != "stations") |
+select((.key | IN("signals", "market", "shipyard", "outfitting"))
+       and (.value | type == "object") | not) |
+.key as $field |
+($field | gsub("~"; "~0") | gsub("/"; "~1")) as $encoded |
+$stamps.v[($stamps.x[$encoded] // 0)] as $stamp |
+select($stamp[1] == $source and $stamp[0] > $expected) |
+{field: $field, stored: $stamp[0], expected: $expected}
 ```
 
 To find projected fields already carrying future-dated provenance, run this

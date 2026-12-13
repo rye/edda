@@ -786,10 +786,10 @@ mod tests {
 			"id64":7,"name":"System","date":"2026-11-01 00:00:00",
 			"factions":[],"controllingFaction":{"name":"Faction"},
 			"timestamps":{
-				"factions":"2026-10-31 23:55:00","powers":"2026-11-01T01:50:00+02:00"
+				"factions":"2026-10-31 23:50:00","powers":"2026-11-01T01:55:00+02:00"
 			},
 			"bodies":[{
-				"bodyId":1,"meanAnomaly":10,"updateTime":"2026-11-01 00:00:00",
+				"bodyId":1,"meanAnomaly":10,"updateTime":"2026-10-30 00:00:00",
 				"timestamps":{"meanAnomaly":"2021-10-31T00:00:00Z"}
 			}]
 		});
@@ -817,7 +817,7 @@ mod tests {
 			assert_eq!(record.stamps[field][0], "2026-10-31T23:50:00.000000000Z");
 		}
 		for field in ["/bodies/body:1/meanAnomaly", "/bodies/body:1/updateTime"] {
-			assert_eq!(record.stamps[field][0], "2026-11-01T00:00:00.000000000Z");
+			assert_eq!(record.stamps[field][0], "2026-10-30T00:00:00.000000000Z");
 		}
 		assert_eq!(&chunk.patches[0].time, time);
 		assert_eq!(record.system["timestamps"], input["timestamps"]);

@@ -70,6 +70,51 @@ cargo run --release -p edda-galaxy --example migrate-online
 Restart the importer from the new build. It resumes from its checkpoint.
 Older importer binaries refuse to start once version 46 is recorded.
 
+## Index system prefixes and galaxy-plane boxes
+
+Migration 0050 builds two partial indexes on existing live system entities.
+`galaxy_system_prefix` indexes lowercase names and `galaxy_system_xz` indexes
+points on the galaxy plane. The indexes use the established system observations
+from Spansh and EDDN.
+
+Set `DATABASE_URL` to the writer database and use a dedicated connection.
+
+```sh
+cargo run --release -p edda-galaxy --example migrate-online
+```
+
+The migration builds each index concurrently. Rerun the same command after
+an interrupted build. A completed index is retained and an invalid index from
+the recorded attempt is rebuilt. Older binaries refuse the version 0050 record.
+
+Estimate index space as system count times the measured combined bytes per
+indexed row. Estimate build time from the same row-count ratio. Allow separate
+headroom for temporary build files and WAL. Relation size, concurrent updates,
+and storage and cache performance affect build time. The isolated fixture
+prints elapsed migration time and both relation sizes.
+
+```sh
+cargo test --release -p edda-galaxy --lib directory_index_cost -- --ignored --test-threads=1 --nocapture
+```
+
+Use the reader credential for `GET /v1/galaxy/systems?q=<prefix>&limit=<n>`
+or `GET /v1/galaxy/systems?x0=&z0=&x1=&z1=&limit=`. The box includes its
+edges and sorts systems by distance from its center. Both list queries return
+up to 50 rows and report the oldest available observation time for the name
+and position. Use `GET /v1/galaxy/system/{address}` for one merged system.
+All three reads use a 750 ms PostgreSQL statement timeout.
+
+To roll back, stop the online migrator and remove the indexes and migration
+record atomically during a maintenance window. These transactional index
+drops can block access to the entity table.
+
+```sql
+BEGIN;
+DROP INDEX IF EXISTS edda_galaxy.galaxy_system_prefix, edda_galaxy.galaxy_system_xz;
+DELETE FROM edda_galaxy.migration WHERE version = 50;
+COMMIT;
+```
+
 ## Capture and project independently
 
 Run these as separate operator-managed processes. Start capture before baseline

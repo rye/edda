@@ -2205,3 +2205,82 @@ async fn construction_haul_reader_route_uses_captured_stock_without_changing_rep
 	assert_eq!(body["status"], "no_report");
 	assert_eq!(body["load"], json!([]));
 }
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL directory HTTP fixture"]
+async fn galaxy_directory_routes() -> anyhow::Result<()> {
+	use axum::{
+		body::{Body, to_bytes},
+		http::Request,
+	};
+	use tower::ServiceExt;
+
+	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate_online(&mut db).await?;
+	sqlx::query("CREATE ROLE directory_reader LOGIN")
+		.execute(&mut db)
+		.await?;
+	edda_galaxy::grant_reader(&mut db, "directory_reader").await?;
+	let systems: Vec<_> = (0..64)
+		.map(|n| {
+			json!({
+				"id64": u64::MAX - n,
+				"name": format!("Fixture {n:02}"),
+				"coords": [n, 0, 1],
+				"date": "2025-01-01T00:00:00Z"
+			})
+		})
+		.collect();
+	edda_galaxy::ingest_spansh_chunk(&mut db, &systems, "fixture").await?;
+	let detail = edda_galaxy::read_system(&mut db, u64::MAX).await?.unwrap();
+	let pool = sqlx::PgPool::connect_lazy_with(database.options().username("directory_reader"));
+	let temp = Temp::new();
+	let router = crate::galaxy::router_with_pool(query_test_app(&temp), Some(pool));
+	for (path, status, count) in [
+		("/v1/galaxy/systems?q=fIXTure&limit=3", 200, Some(3)),
+		("/v1/galaxy/systems?q=Fixture&limit=1000", 200, Some(50)),
+		("/v1/galaxy/systems?q=missing", 200, Some(0)),
+		("/v1/galaxy/systems?q=", 400, None),
+		("/v1/galaxy/systems", 400, None),
+		("/v1/galaxy/systems?q=Fixture&limit=0", 400, None),
+		(
+			"/v1/galaxy/systems?x0=8&z0=0&x1=12&z1=2&limit=2",
+			200,
+			Some(2),
+		),
+		("/v1/galaxy/systems?x0=12&z0=0&x1=8&z1=2", 400, None),
+		("/v1/galaxy/system/18446744073709551615", 200, None),
+		("/v1/galaxy/system/1", 404, None),
+		("/v1/galaxy/system/18446744073709551616", 400, None),
+	] {
+		let response = router
+			.clone()
+			.oneshot(
+				Request::get(path)
+					.header("authorization", "Bearer synthetic-reader-audience-token")
+					.body(Body::empty())?,
+			)
+			.await?;
+		assert_eq!(response.status().as_u16(), status, "{path}");
+		if status == 200 {
+			let value: Value =
+				serde_json::from_slice(&to_bytes(response.into_body(), 16384).await?)?;
+			if let Some(count) = count {
+				assert_eq!(value.as_array().unwrap().len(), count);
+				if path.contains("x0=") {
+					assert_eq!(value[0]["x"], 10.0);
+				}
+			} else {
+				assert_eq!(value, detail);
+			}
+		}
+	}
+	let response = router
+		.oneshot(Request::get("/v1/galaxy/systems?q=Fixture").body(Body::empty())?)
+		.await?;
+	assert_eq!(response.status().as_u16(), 401);
+	pg.stop().await?;
+	Ok(())
+}

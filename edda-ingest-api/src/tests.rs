@@ -1564,6 +1564,44 @@ fn expanded_parser_replays_raw_history_with_versioned_dispositions_and_no_double
 	assert_eq!(legacy.projection.unknown_events, 2);
 }
 
+#[test]
+fn material_neutral_parser_replays_data_sales_without_invalidating_inventory() {
+	let temp = Temp::new();
+	let records = vec![
+		rec(
+			1,
+			r#"{"event":"Materials","Raw":[{"Name":"iron","Count":20}],"Manufactured":[],"Encoded":[]}"#,
+		),
+		rec(2, r#"{"event":"SellExplorationData","TotalEarnings":100}"#),
+		rec(
+			3,
+			r#"{"event":"SellOrganicData","MarketID":1,"BioData":[]}"#,
+		),
+	];
+	let mut store = Store::open_with_parser(
+		temp.0.clone(),
+		"collector".into(),
+		edda_commander::MATERIAL_NEUTRAL_PARSER_VERSION,
+	)
+	.unwrap();
+	store.ingest(batch(records)).unwrap();
+	assert_eq!(store.projection.unknown_events, 0);
+	assert!(store.projection.inventory_complete["Raw"]);
+	drop(store);
+	for line in fs::read_to_string(temp.0.join("processing.jsonl"))
+		.unwrap()
+		.lines()
+	{
+		let disposition: serde_json::Value = serde_json::from_str(line).unwrap();
+		assert_eq!(disposition["parser_version"], 4);
+	}
+	let expanded = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
+	assert_eq!(expanded.projection.unknown_events, 2);
+	assert!(!expanded.projection.inventory_complete["Raw"]);
+	drop(expanded);
+	assert!(Store::open_with_parser(temp.0.clone(), "collector".into(), 5).is_err());
+}
+
 pub(super) fn query_test_app(temp: &Temp) -> App {
 	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);

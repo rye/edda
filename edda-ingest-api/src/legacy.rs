@@ -106,7 +106,10 @@ impl Store {
 		parser: u32,
 	) -> Result<Self> {
 		anyhow::ensure!(
-			matches!(parser, 1..=3),
+			matches!(
+				parser,
+				edda_commander::PARSER_VERSION..=edda_commander::MATERIAL_NEUTRAL_PARSER_VERSION
+			),
 			"unsupported filesystem replay parser"
 		);
 		Self::open_versioned(dir, collector_id, parser, || Ok(()))

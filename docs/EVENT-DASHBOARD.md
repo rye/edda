@@ -125,7 +125,12 @@ When the request named a different source, the cursor is not applied and
 it does on `reset`. Database responses also carry `source_host`,
 `source_root`, `sample_age_seconds` and `liveness`, which becomes `stale`
 after 90 seconds without an update. An idle worker refreshes its row every 15
-seconds and retries a failed write after 15 seconds. Database events keep
+seconds and retries a failed write after 15 seconds. `worker.listener.capture`
+in a database response lists [recorded capture gaps](GALAXY-SYNC.md) and the
+time from which that list is complete; it is absent when that is unknown, which
+does not mean capture had no gaps. A listener that exits uncleanly is recorded
+only at its next start, so compare `worker.listener.last_durable_at` for the
+current state. Database events keep
 bounded scalar message fields and the outcome report, not the raw envelope.
 The restricted galaxy reader has no access to these tables, and the legacy
 `/v1/inspector/eddn` route reads only the local spool.

@@ -76,7 +76,7 @@ struct Outcome {
 pub(crate) struct Publisher {
 	host: String,
 	root: Option<String>,
-	listener: std::path::PathBuf,
+	listener: crate::capture_history::ListenerReader,
 	scope_hash: String,
 	started_at: DateTime<Utc>,
 	recent: VecDeque<Outcome>,
@@ -99,7 +99,7 @@ impl Publisher {
 		Self {
 			host: worker_host(),
 			root: canonical,
-			listener: root.join("listener.json"),
+			listener: crate::capture_history::ListenerReader::new(root),
 			scope_hash,
 			started_at: Utc::now(),
 			recent: VecDeque::new(),
@@ -163,7 +163,7 @@ impl Publisher {
 		if !due {
 			return;
 		}
-		let listener = read_listener(&self.listener);
+		let listener = self.listener.read();
 		let status = Status {
 			host: &self.host,
 			root,
@@ -328,7 +328,7 @@ fn rejected_row(error: &sqlx::Error) -> bool {
 		|| sqlstate(error).is_some_and(|code| code.starts_with("22") || code.starts_with("23"))
 }
 
-fn read_listener(path: &Path) -> Option<Value> {
+pub(crate) fn read_listener(path: &Path) -> Option<Value> {
 	let mut bytes = Vec::new();
 	std::fs::File::open(path)
 		.ok()?

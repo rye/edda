@@ -306,7 +306,23 @@ published first; the next record waits for the status transaction, whose
 statements are bounded by `statement_timeout`. A failed status write is logged
 and retried after 15 seconds, and never stops projection. Outcomes from a
 failed write are not retried, and a value the database refuses is dropped so
-the status row is still written. An interrupted finite `--once` drain exits nonzero unless its watermark
+the status row is still written.
+
+The published `listener` value is `listener.json` plus `capture`, a summary of
+`capture-events.jsonl`: `gaps` lists up to 32 of the newest interruptions,
+oldest first, each with `from`, `until` (null while open) and `cause`, the kind
+of the event that opened it. `since` is the time from which that list is
+complete: the first `capture_receipt`, or the end of the newest gap left out
+when `truncated` is true. Older gaps are left out so the value fits its column.
+Only the last 4 MiB of the log are read; when that cuts off older events,
+`since` is the first receipt read and `truncated` is true. `capture` is absent
+when the part read has no receipt or the log cannot be read. A listener that
+exits uncleanly is recorded only at its next start, so `last_durable_at` shows
+whether capture is current. The log is read
+again only when its length or modification time changes. Intervals follow the
+same rules as `fill-gaps` and `status`, which still read the whole log.
+
+An interrupted finite `--once` drain exits nonzero unless its watermark
 has completed, so supervisors cannot mistake interruption for completion.
 `status` reports queue/pending counts, bytes, first 1,000 pending schemas, scope,
 wire rejections and projector quarantine counts. Schema counts are a sample.

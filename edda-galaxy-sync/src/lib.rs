@@ -6,6 +6,7 @@ pub mod split;
 pub use cli::run as run_cli;
 
 mod budget;
+mod capture_history;
 mod checkpoint;
 mod chunks;
 mod coverage;

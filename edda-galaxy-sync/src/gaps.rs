@@ -15,7 +15,7 @@ use std::{
 };
 
 #[derive(Deserialize)]
-struct CaptureEvent {
+pub(crate) struct CaptureEvent {
 	at: DateTime<Utc>,
 	kind: String,
 	last_durable_at: Option<DateTime<Utc>>,
@@ -27,11 +27,97 @@ struct Gap {
 	until: Option<DateTime<Utc>>,
 }
 
+/// One capture gap and the event kind that opened it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Interruption {
+	pub(crate) from: DateTime<Utc>,
+	pub(crate) until: Option<DateTime<Utc>>,
+	pub(crate) cause: &'static str,
+}
+
 #[derive(Default)]
 struct CaptureHistory {
 	gaps: Vec<Gap>,
 	invalid_lines: u64,
 	has_receipt_history: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct CaptureLog {
+	pub(crate) events: Vec<CaptureEvent>,
+	invalid_lines: u64,
+	/// Events after `now` were left out, so a later read can differ.
+	pub(crate) has_future_events: bool,
+}
+
+pub(crate) fn read_log(mut reader: impl BufRead, now: DateTime<Utc>) -> Result<CaptureLog> {
+	let mut line = Vec::new();
+	let mut log = CaptureLog::default();
+	while reader.read_until(b'\n', &mut line)? != 0 {
+		// A concurrent writer may still be appending the final record.
+		if line.last() != Some(&b'\n') {
+			break;
+		}
+		match serde_json::from_slice::<CaptureEvent>(&line) {
+			Ok(event) if event.at <= now => log.events.push(event),
+			Ok(_) => log.has_future_events = true,
+			Err(_) => log.invalid_lines += 1,
+		}
+		line.clear();
+	}
+	Ok(log)
+}
+
+/// The first receipt, and every interruption after it in time order.
+pub(crate) fn interruptions(
+	mut events: Vec<CaptureEvent>,
+) -> (Option<DateTime<Utc>>, Vec<Interruption>) {
+	// The blocking writer can record receive-side events after processor events.
+	events.sort_by_key(|event| event.at);
+	let mut gaps = Vec::new();
+	let mut open = None;
+	let mut first_receipt = None;
+	let mut last_receipt = None;
+	for event in events {
+		if event.kind == "capture_receipt" {
+			if let Some((from, cause)) = open.take() {
+				gaps.push(Interruption {
+					from,
+					until: Some(event.at),
+					cause,
+				});
+			}
+			first_receipt.get_or_insert(event.at);
+			last_receipt = Some(event.at);
+			continue;
+		}
+		// Legacy log entries have no durable markers to close their gaps.
+		let Some(receipt) = last_receipt else {
+			continue;
+		};
+		let cause = match event.kind.as_str() {
+			"capture_start" => {
+				let spool_time = event.last_durable_at.filter(|&at| at < event.at);
+				let from = spool_time.map_or(receipt, |at| at.max(receipt));
+				open.get_or_insert((from, "capture_start"));
+				continue;
+			}
+			"capture_stop" => "capture_stop",
+			"capture_failed" => "capture_failed",
+			"reconnect" => "reconnect",
+			"capture_loss" => "capture_loss",
+			_ => continue,
+		};
+		open.get_or_insert((event.at, cause));
+	}
+	if let Some((from, cause)) = open {
+		gaps.push(Interruption {
+			from,
+			until: None,
+			cause,
+		});
+	}
+	(first_receipt, gaps)
 }
 
 fn read_gaps(root: &Path, now: DateTime<Utc>) -> Result<Option<CaptureHistory>> {
@@ -40,57 +126,16 @@ fn read_gaps(root: &Path, now: DateTime<Utc>) -> Result<Option<CaptureHistory>> 
 		Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
 		Err(error) => return Err(error.into()),
 	};
-	let mut reader = BufReader::new(file);
-	let mut line = Vec::new();
-	let mut events = Vec::new();
-	let mut history = CaptureHistory::default();
-	while reader.read_until(b'\n', &mut line)? != 0 {
-		// A concurrent writer may still be appending the final record.
-		if line.last() != Some(&b'\n') {
-			break;
-		}
-		match serde_json::from_slice::<CaptureEvent>(&line) {
-			Ok(event) if event.at <= now => events.push(event),
-			Ok(_) => {}
-			Err(_) => history.invalid_lines += 1,
-		}
-		line.clear();
-	}
-	// The blocking writer can record receive-side events after processor events.
-	events.sort_by_key(|event| event.at);
-	let mut start = None;
-	let mut last_receipt = None;
-	for event in events {
-		if event.kind == "capture_receipt" {
-			if let Some(from) = start.take() {
-				history.gaps.push(Gap {
-					from,
-					until: Some(event.at),
-				});
-			}
-			last_receipt = Some(event.at);
-			continue;
-		}
-		// Legacy log entries have no durable markers to close their gaps.
-		let Some(receipt) = last_receipt else {
-			continue;
-		};
-		match event.kind.as_str() {
-			"capture_start" => {
-				let spool_time = event.last_durable_at.filter(|&at| at < event.at);
-				start.get_or_insert(spool_time.map_or(receipt, |at| at.max(receipt)));
-			}
-			"capture_stop" | "capture_failed" | "reconnect" | "capture_loss" => {
-				start.get_or_insert(event.at);
-			}
-			_ => {}
-		}
-	}
-	if let Some(from) = start {
-		history.gaps.push(Gap { from, until: None });
-	}
-	history.has_receipt_history = last_receipt.is_some();
-	Ok(Some(history))
+	let log = read_log(BufReader::new(file), now)?;
+	let (first_receipt, gaps) = interruptions(log.events);
+	Ok(Some(CaptureHistory {
+		gaps: gaps
+			.into_iter()
+			.map(|Interruption { from, until, .. }| Gap { from, until })
+			.collect(),
+		invalid_lines: log.invalid_lines,
+		has_receipt_history: first_receipt.is_some(),
+	}))
 }
 
 const TIMESTAMP_MARGIN: Duration = Duration::minutes(3);

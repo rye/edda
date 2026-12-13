@@ -504,12 +504,9 @@ mod tests {
 			"SELECT version,checksum,shape FROM edda_galaxy.migration ORDER BY version";
 		let legacy_before: Vec<(i32, String, Value)> =
 			sqlx::query_as(legacy_ledger).fetch_all(&mut db).await?;
-		assert!(
-			legacy_before
-				.iter()
-				.map(|row| row.0)
-				.eq([36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56])
-		);
+		assert!(legacy_before.iter().map(|row| row.0).eq([
+			36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57
+		]));
 		assert!(
 			audit_tiered(&mut db)
 				.await

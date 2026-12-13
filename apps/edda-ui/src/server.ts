@@ -1,4 +1,5 @@
 import type { Config } from "./config";
+import { explorerPath, explorerTilesPrefix, type ExplorerReader } from "./explorer";
 import { galaxy } from "./galaxy";
 import { authorizes, dashboardAsset, json, originRefused, secured, tokenDigest } from "./http";
 import { proxyHttp, proxyWebSocket, upstreamUnavailable, websocket, type Bridge } from "./proxy";
@@ -31,10 +32,11 @@ const nextPage = `<!doctype html>
 </body>
 </html>`;
 
-const reactRoutes = new Set(["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest", "/storage"]);
+const reactRoutes = new Set(["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest", "/storage", "/explorer"]);
 const aliases = new Map([["/next", "/"], ["/next/", "/"], ["/next/backfill", "/backfill"], ["/next/galaxy", "/galaxy"]]);
 
-export async function start(config: Config) {
+// Tests may substitute the explorer's database reader.
+export async function start(config: Config, explorer?: ExplorerReader) {
 	const reader = await tokenDigest(config.trustedDevices ? undefined : config.readerTokenFile);
 	const bundle = await Bun.build({
 		entrypoints: [`${import.meta.dir}/next.tsx`],
@@ -44,7 +46,7 @@ export async function start(config: Config) {
 	});
 	if (!bundle.success || bundle.outputs.length !== 1) throw new Error("cannot build the /next bundle");
 	const [app] = bundle.outputs;
-	const galaxyFeeds = await galaxy(config.database, config.dashboardSyncDir, config.scanTimeoutMs);
+	const galaxyFeeds = await galaxy(config.database, config.dashboardSyncDir, config.scanTimeoutMs, explorer);
 	const server = Bun.serve<Bridge>({
 		hostname: config.hostname,
 		port: config.port,
@@ -99,9 +101,12 @@ export async function start(config: Config) {
 				return json('{"error":"dashboard_origin_refused"}', 403);
 			}
 			const feed = galaxyFeeds.native.get(path);
-			if (feed) {
+			const tile = path.startsWith(explorerTilesPrefix);
+			if (feed || tile || path === explorerPath) {
 				if (!read) return secured(null, 405, { allow: "GET, HEAD" });
 				if (!authorizes(request.headers, reader, config.trustedDevices)) return secured(null, 401);
+				if (tile) return galaxyFeeds.explorer.tile(path.slice(explorerTilesPrefix.length), head);
+				if (!feed) return galaxyFeeds.explorer.manifest(head);
 				const { body, status } = await feed(incoming.searchParams);
 				return json(head ? "" : body, status);
 			}

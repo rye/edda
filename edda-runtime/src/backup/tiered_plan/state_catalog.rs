@@ -26,6 +26,8 @@ const ADDITIVE_RELATIONS: &[(i32, &str, &str)] = &[
 	(53, "edda_galaxy.body_signal", "r"),
 	(54, "edda_galaxy.body_value", "r"),
 	(56, "edda_galaxy.backfill_toast_cursor", "r"),
+	(57, "edda_galaxy.explorer_generation", "r"),
+	(57, "edda_galaxy.explorer_tile", "r"),
 ];
 const FUNCTIONS: &[&str] = &[
 	"pg_catalog.timestamptz_send(pg_catalog.timestamptz)",

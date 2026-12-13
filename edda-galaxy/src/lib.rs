@@ -140,7 +140,7 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	let quoted = format!("\"{}\"", role.replace('"', "\"\""));
 	let mut tx = db.begin().await?;
 	sqlx::raw_sql(&format!(
-		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.baseline_chunk,edda_galaxy.baseline_system,edda_galaxy.body_signal,edda_galaxy.body_value TO {quoted};"
+		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.baseline_chunk,edda_galaxy.baseline_system,edda_galaxy.body_signal,edda_galaxy.body_value,edda_galaxy.explorer_generation,edda_galaxy.explorer_tile TO {quoted};"
 	))
 	.execute(&mut *tx)
 	.await?;

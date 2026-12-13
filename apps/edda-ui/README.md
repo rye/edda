@@ -21,7 +21,12 @@ off on errors and stop if the API returns 404.
 
 ## Upgrade notes
 
-The Bun server must be restarted to serve the new routes and bundle. Open a
+The Bun server must be restarted to serve the new routes and bundle,
+including `/explorer` and the explorer feeds. The dashboard database login
+needs `SELECT` on `edda_galaxy.explorer_generation` and
+`edda_galaxy.explorer_tile` from migration 0057. The migration grants it only
+to the bound public reader; grant it to a separate dashboard login, as was
+done for `edda_galaxy.entity`. Open a
 React route online to register the service worker under the root scope.
 The React manifest has a separate app identity and starts at `/events`. The React
 worker caches public shell assets and leaves private API requests on the
@@ -85,6 +90,10 @@ Rust can serialize an integral rate as `0.0` and Bun as `0`.
 ```sh
 EDDA_UI_PARITY=1 bun test test/parity.test.ts
 ```
+
+`test/tile-postgres.test.ts` runs the explorer feeds against a disposable
+cluster on a private Unix socket whenever `initdb` and `postgres` are on `PATH`
+or in `EDDA_UI_PG_BIN`, and is skipped otherwise.
 
 CI installs Bun with `mise install`, which checks the download against the
 SHA-256 in `mise.lock`, then runs `mise run ui`. The isolated PostgreSQL parity test is local and opt-in.
@@ -160,8 +169,9 @@ boundary. For access beyond loopback, put TLS in front of the UI when carrying
 reader credentials.
 
 Bun serves the legacy shell, assets and session endpoint, the React shell and
-bundle, and four native feeds under `/v1/dashboard/galaxy/`:
-`write-timing`, `coverage`, `imports`, and `density`. The snapshot feeds share the
+bundle, and six native feeds under `/v1/dashboard/galaxy/`:
+`write-timing`, `coverage`, `imports`, `density`, `explorer` and
+`explorer/tiles/{generation}/{level}/{x}/{z}`. The snapshot feeds share the
 Rust SQL. Native reads preserve the original JSON numeric tokens on the wire. Bun streams other `/v1/*` and
 `/health` routes to Rust, including SSE and both dashboard WebSocket streams.
 Maintenance and private write routes also stay with Rust.
@@ -174,6 +184,31 @@ with cells of at least 1 ly. The feed runs one read-only aggregate at a time
 under a 750 ms statement timeout, shares the result with identical requests,
 and reports `busy` for others. The map falls back to the snapshot when the feed
 is unavailable. The import map continues to show historical import coverage.
+
+### Galaxy explorer tiles
+
+`GET /v1/dashboard/galaxy/explorer` reports `not_configured`,
+`migration_required`, `not_built`, `available` or `unavailable`. When
+available it returns the newest `ready` generation from
+`edda_galaxy.explorer_generation`: the generation as a decimal string,
+`format`, `started_at`, `completed_at` (RFC 3339 UTC) and the stored manifest
+with its numbers unchanged. The read runs in a read-only transaction under a
+750 ms statement timeout and a 2 s response deadline, and Bun reuses the result
+for 5 s.
+
+`GET /v1/dashboard/galaxy/explorer/tiles/{generation}/{level}/{x}/{z}` returns
+one stored gzip payload from `edda_galaxy.explorer_tile` unchanged, with
+`Content-Encoding: gzip`. Path parts are canonical decimal integers: the
+generation from 1 to 2^63−1, the level from 0 to 13, and `x` and `z` from 0
+to 2^level−1. Other paths return 400. Each request is one primary-key read in
+a read-only transaction under a 750 ms statement timeout. Only tiles of a
+`ready` generation are served; a missing tile, a generation that is absent or
+still building, or a missing table returns 404. With 16 reads outstanding, further requests
+return 503 with `Retry-After: 1`, as do reads that fail or exceed the 2 s
+deadline. `HEAD` checks that the row exists without reading the payload. A
+tile never changes within its generation, so a 200 response carries
+`Cache-Control: private, max-age=31536000, immutable`. Every other response
+is `no-store`.
 
 Bun enumerates the checkpoint directory eagerly, while Rust reads a bounded
 number of entries. Bun examines at most 256 entries and reads at most 64

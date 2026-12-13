@@ -11,6 +11,7 @@ const preferredPhases = ["chunk_write", "commit", "checkpoint"];
 // Stored keys keep their earlier names so saved choices survive.
 const layoutKey = "edda-backfill-latency-layout";
 const seriesKey = "edda-ingest-latency-series";
+const earlierSeriesKey = "edda-backfill-latency-series";
 type LatencyLayout = "combined" | "family";
 
 function savedLayout(): LatencyLayout {
@@ -86,7 +87,8 @@ export function defaultSeries(phases: TimingPhase[]) {
 
 function savedSeries() {
 	try {
-		const stored: unknown = JSON.parse(window.localStorage.getItem(seriesKey) ?? "null");
+		const stored: unknown = JSON.parse(window.localStorage.getItem(seriesKey)
+			?? window.localStorage.getItem(earlierSeriesKey) ?? "null");
 		if (Array.isArray(stored) && stored.every(id => typeof id === "string")) return new Set<string>(stored);
 	} catch {
 		// Storage can be unavailable or contain an older format.

@@ -245,6 +245,7 @@ for (const [hash, route] of [["events", "/backend/events"], ["commander", "/comm
 			runInNewContext(script, {
 				location: {
 					hash: direct ? `#${hash}` : "",
+					search: "?system=1",
 					replace: (path: string) => destinations.push(path),
 					assign: (path: string) => destinations.push(path),
 				},
@@ -256,7 +257,7 @@ for (const [hash, route] of [["events", "/backend/events"], ["commander", "/comm
 				window: { addEventListener() {} },
 			});
 			if (!direct) click!();
-			expect(destinations).toEqual([route]);
+			expect(destinations).toEqual([`${route}?system=1`]);
 		}
 	});
 }
@@ -272,7 +273,7 @@ test("Bun injects exactly one external bridge into the legacy shell and serves a
 	}
 	const bridge = await fetch(new URL("/next/legacy-bridge.js", url));
 	expect(bridge.headers.get("content-type")).toStartWith("text/javascript");
-	expect(await bridge.text()).toContain("location.replace(path)");
+	expect(await bridge.text()).toContain("location.replace(path + location.search)");
 	for (const asset of ["app.js", "sw.js", "icons/icon.svg"]) {
 		const response = await fetch(new URL(`/dashboard/${asset}`, url));
 		expect(Buffer.from(await response.arrayBuffer())).toEqual(await readFile(join(directory, asset)));

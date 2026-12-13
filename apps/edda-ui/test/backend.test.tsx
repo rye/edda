@@ -121,6 +121,18 @@ test("switching sections unmounts the previous one and keeps the shell", async (
 	expect(mount.querySelector('[aria-label="eddn · write p99"]')?.getAttribute("aria-pressed")).toBe("true");
 });
 
+test("following Backend from its first section adds no history entry", async () => {
+	const router = await open("/backend/ingest");
+	for (let i = 0; i < 2; i++) {
+		await act(async () => {
+			mount.querySelector<HTMLAnchorElement>('nav[aria-label="Dashboard"] a[href="/backend"]')!.click();
+		});
+		await settle();
+	}
+	expect(heading()).toBe("EDDN ingest");
+	expect(router.history.length).toBe(2);
+});
+
 test("an unknown section names the problem and keeps both navigations", async () => {
 	await open("/backend/not-a-section");
 	expect(heading()).toBe("No such section");

@@ -23,13 +23,17 @@ const pages = [
 function Dashboard() {
 	const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null);
 	// The explorer fills the viewport below the header and carries its own search box.
-	const explorer = useRouterState({ select: state => state.location.pathname === "/explorer" });
+	const path = useRouterState({ select: state => state.location.pathname });
+	const explorer = path === "/explorer";
+	// "/backend" redirects here, so following it from here must not add a history entry.
+	const backendHome = path === `/backend/${sections[0].id}`;
 	return <>
 		<header className="site-header">
 			<div className="header-content">
 				<span className="brand">Edda</span>
 				<nav aria-label="Dashboard">
-					{pages.map(({ to, label }) => <Link key={to} to={to} activeOptions={{ includeSearch: false }}>{label}</Link>)}
+					{pages.map(({ to, label }) => <Link key={to} to={to} replace={to === "/backend" && backendHome}
+						activeOptions={{ includeSearch: false }}>{label}</Link>)}
 				</nav>
 				<div className="system-search-slot" ref={setSearchSlot} />
 			</div>

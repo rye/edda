@@ -28,7 +28,7 @@ on every page because voice and Commander depend on it.
 
 `/backfill`, `/events`, `/ingest` and `/storage` redirect to the section of the
 same name, and `/next/backfill` redirects to `/backend/backfill`. Both the
-server and the client router redirect, and both keep the query string.
+server and the client router redirect and keep query parameters.
 
 The pages share one React shell, theme, and authenticated collector
 connection. The collector feeds a bounded in-memory list across React route

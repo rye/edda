@@ -399,6 +399,8 @@ main.explorer-main > :not(.explorer) { margin: .75rem 1rem 0; }
 .explorer-scale { display: inline-flex; align-items: center; gap: .4rem; flex: none; }
 .explorer-scale span { display: inline-block; height: .45rem; border: 1px solid var(--muted); border-top: 0; }
 .explorer-link { margin-top: .35rem; }
+/* Captions clip overflow, so their links keep the focus ring inside. */
+.caption a:focus-visible { outline-offset: -2px; }
 @media (max-width: 52rem) {
 	.explorer-panels { top: auto; left: .5rem; right: .5rem; width: auto; bottom: 2.75rem; max-height: 48%; }
 	.explorer-notices { left: .5rem; max-width: calc(100% - 1rem); }

@@ -1,26 +1,27 @@
 -- One projection row per observed body or ring. Empty snapshots keep clocks
 -- in the same row to prevent older observations from resurrecting signals.
 CREATE TABLE edda_galaxy.body_signal (
-	system_address text NOT NULL,
-	body_id numeric(20,0) NOT NULL,
-	ring_name text,
+	-- Fixed-width columns come first so rows carry no alignment padding.
 	x double precision NOT NULL,
 	y double precision NOT NULL,
 	z double precision NOT NULL,
-	body_type text,
-	sub_type text,
-	landable boolean,
 	gravity_g double precision,
-	atmosphere_type text,
 	surface_temperature_k double precision,
 	distance_to_arrival_ls double precision,
+	counts_at timestamptz,
+	genuses_at timestamptz,
+	counts_source smallint,
+	genuses_source smallint,
+	landable boolean,
+	system_address text NOT NULL,
+	body_id numeric(20,0) NOT NULL,
+	ring_name text,
+	body_type text,
+	sub_type text,
+	atmosphere_type text,
 	reserve_level text,
 	signal_counts jsonb,
 	genuses text[],
-	counts_at text COLLATE "C",
-	genuses_at text COLLATE "C",
-	counts_source smallint,
-	genuses_source smallint,
 	PRIMARY KEY (system_address, body_id)
 );
 

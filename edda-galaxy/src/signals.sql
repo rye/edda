@@ -5,19 +5,19 @@ WITH input AS (
 	)
 ), counts AS (
 	SELECT DISTINCT ON (system_address, body_id) * FROM input WHERE counts IS NOT NULL
-	ORDER BY system_address, body_id, (counts->>'at') COLLATE "C" DESC,
+	ORDER BY system_address, body_id, (counts->>'at')::timestamptz DESC,
 		(counts->>'source')::smallint DESC, counts->'value' DESC
 ), genera AS (
 	SELECT DISTINCT ON (system_address, body_id) * FROM input WHERE genuses IS NOT NULL
-	ORDER BY system_address, body_id, (genuses->>'at') COLLATE "C" DESC,
+	ORDER BY system_address, body_id, (genuses->>'at')::timestamptz DESC,
 		(genuses->>'source')::smallint DESC, genuses->'value' DESC
 ), snapshots AS (
 	SELECT system_address, body_id, c.ring_name,
 		coalesce(c.position, g.position) AS position,
 		coalesce(c.facts, '{}') || coalesce(g.facts, '{}') AS facts,
-		c.counts->'value' AS counts, c.counts->>'at' AS counts_at,
+		c.counts->'value' AS counts, (c.counts->>'at')::timestamptz AS counts_at,
 		(c.counts->>'source')::smallint AS counts_source,
-		g.genuses->>'at' AS genuses_at, (g.genuses->>'source')::smallint AS genuses_source,
+		(g.genuses->>'at')::timestamptz AS genuses_at, (g.genuses->>'source')::smallint AS genuses_source,
 		CASE WHEN g.genuses IS NOT NULL THEN ARRAY(SELECT jsonb_array_elements_text(g.genuses->'value')) END AS genuses
 	FROM counts c FULL JOIN genera g USING (system_address, body_id)
 )
@@ -78,3 +78,12 @@ WHERE (excluded.counts_at IS NOT NULL AND (b.counts_at IS NULL OR
 		(b.genuses_at,b.genuses_source,to_jsonb(b.genuses)) OR
 		(excluded.genuses_at=b.genuses_at AND excluded.genuses_source=2 AND b.genuses_source=2
 			AND excluded.genuses IS DISTINCT FROM b.genuses)))
+	-- Facts can arrive after the signals, such as a later scan in the same record.
+	OR (coalesce(excluded.ring_name,b.ring_name), coalesce(excluded.body_type,b.body_type),
+		coalesce(excluded.sub_type,b.sub_type), coalesce(excluded.landable,b.landable),
+		coalesce(excluded.gravity_g,b.gravity_g), coalesce(excluded.atmosphere_type,b.atmosphere_type),
+		coalesce(excluded.surface_temperature_k,b.surface_temperature_k),
+		coalesce(excluded.distance_to_arrival_ls,b.distance_to_arrival_ls),
+		coalesce(excluded.reserve_level,b.reserve_level))
+	IS DISTINCT FROM (b.ring_name, b.body_type, b.sub_type, b.landable, b.gravity_g,
+		b.atmosphere_type, b.surface_temperature_k, b.distance_to_arrival_ls, b.reserve_level)

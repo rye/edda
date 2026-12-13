@@ -83,6 +83,18 @@ fn spansh_and_eddn_yield_the_same_body_snapshots() -> Result<()> {
 	Ok(())
 }
 
+#[test]
+fn signal_keys_drop_journal_symbol_wrappers() {
+	for (symbol, key) in [
+		("$SAA_SignalType_Biological;", "biological"),
+		("$PlanetaryMiningLocation_Name;", "planetarymininglocation"),
+		("LowTemperatureDiamond", "lowtemperaturediamond"),
+		("tritium", "tritium"),
+	] {
+		assert_eq!(signal_key(symbol), key);
+	}
+}
+
 async fn traverse(db: &mut PgConnection) -> Result<()> {
 	for shard in 0..16 {
 		while backfill::batch(db, &BodySignals, shard, None)
@@ -190,18 +202,99 @@ async fn body_signals_backfill_precedence_and_spatial_index() -> Result<()> {
 	.await?;
 	assert_eq!(hotspots, [("4".into(), json!({"platinum":3}))]);
 
+	assert_late_facts(&mut db).await?;
 	pg.stop().await?;
 	Ok(())
 }
 
+fn scan(address: u64, body_id: u64) -> Result<Value> {
+	let mut scan = eddn(address, NEW, Some(STRATUM));
+	let message = scan["message"].as_object_mut().context("scan message")?;
+	message.remove("Genuses");
+	message.remove("Signals");
+	for (field, value) in [
+		("event", json!("Scan")),
+		("BodyID", json!(body_id)),
+		("PlanetClass", json!("Icy body")),
+		("Landable", json!(true)),
+		("SurfaceGravity", json!(4.903_325)),
+		("Atmosphere", json!("thin ammonia atmosphere")),
+		("DistanceFromArrivalLS", json!(10.0)),
+	] {
+		message.insert(field.into(), value);
+	}
+	Ok(scan)
+}
+
+/// A scan that arrives after the signals fills the row's facts without
+/// creating rows for scanned bodies that have no signals.
+async fn assert_late_facts(db: &mut PgConnection) -> Result<()> {
+	type Facts = (
+		Option<String>,
+		Option<bool>,
+		Option<f64>,
+		Option<String>,
+		Value,
+	);
+	let facts = "SELECT sub_type,landable,gravity_g,atmosphere_type,signal_counts
+		FROM edda_galaxy.body_signal WHERE system_address=$1 AND body_id=3";
+	ingest_eddn(db, &eddn(7, OLD, None), "fss").await?;
+	let before: Facts = sqlx::query_as(facts).bind("7").fetch_one(&mut *db).await?;
+	assert_eq!(before.0, None);
+	ingest_eddn(db, &scan(7, 3)?, "scan").await?;
+	ingest_eddn(db, &scan(7, 5)?, "scan without signals").await?;
+	let after: Facts = sqlx::query_as(facts).bind("7").fetch_one(&mut *db).await?;
+	assert_eq!(
+		after,
+		(
+			Some("Icy body".into()),
+			Some(true),
+			Some(0.5),
+			Some("thin ammonia".into()),
+			json!({"biological":2})
+		)
+	);
+	let rows: i64 =
+		sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.body_signal WHERE system_address='7'")
+			.fetch_one(&mut *db)
+			.await?;
+	assert_eq!(rows, 1);
+
+	let mut bare = spansh(8, 6.0, &[]);
+	let body = bare["bodies"][0].as_object_mut().context("fixture body")?;
+	body.remove("isLandable");
+	body.remove("gravity");
+	ingest_spansh_chunk(db, &[bare], "fixture").await?;
+	let before: Facts = sqlx::query_as(facts).bind("8").fetch_one(&mut *db).await?;
+	assert_eq!((before.1, before.2), (None, None));
+	let mut scanned = spansh(8, 6.0, &[]);
+	scanned["date"] = json!(NEW);
+	scanned["bodies"][0]["updateTime"] = json!(NEW);
+	ingest_spansh_chunk(db, &[scanned], "later scan").await?;
+	let after: Facts = sqlx::query_as(facts).bind("8").fetch_one(&mut *db).await?;
+	assert_eq!(
+		(after.1, after.2, after.4),
+		(Some(true), Some(0.5), json!({"biological":2}))
+	);
+	Ok(())
+}
+
 async fn assert_spatial_index(db: &mut PgConnection) -> Result<()> {
-	let radius_query = "SELECT system_address FROM edda_galaxy.body_signal
+	let genus_query = "SELECT system_address FROM edda_galaxy.body_signal
 		WHERE $1=ANY(genuses) AND point(x,z) <@ box(point(-10,-10),point(10,10))
+		AND x*x+y*y+z*z <= 100 ORDER BY x*x+y*y+z*z,system_address";
+	// Zero counts are dropped from the map, so key presence means a hotspot.
+	let hotspot_query = "SELECT system_address FROM edda_galaxy.body_signal
+		WHERE ring_name IS NOT NULL AND signal_counts ? $1
+		AND point(x,z) <@ box(point(-10,-10),point(10,10))
 		AND x*x+y*y+z*z <= 100 ORDER BY x*x+y*y+z*z,system_address";
 	let mut plan_fixture = db.begin().await?;
 	sqlx::query(
-		"INSERT INTO edda_galaxy.body_signal (system_address,body_id,genuses,x,y,z)
-		SELECT n::text,3,ARRAY[$1::text],1000+n,0,n
+		"INSERT INTO edda_galaxy.body_signal (system_address,body_id,ring_name,genuses,signal_counts,x,y,z)
+		SELECT n::text,3,NULL,ARRAY[$1::text],'{\"biological\":1}'::jsonb,1000+n,0,n
+		FROM generate_series(1000,10000) n
+		UNION ALL
+		SELECT n::text,4,'Decoy A Ring',NULL,'{\"platinum\":1}',1000+n,0,n
 		FROM generate_series(1000,10000) n",
 	)
 	.bind(STRATUM)
@@ -210,20 +303,22 @@ async fn assert_spatial_index(db: &mut PgConnection) -> Result<()> {
 	sqlx::query("ANALYZE edda_galaxy.body_signal")
 		.execute(&mut *plan_fixture)
 		.await?;
-	let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {radius_query}"))
-		.bind(STRATUM)
-		.fetch_all(&mut *plan_fixture)
-		.await?;
-	assert!(
-		plan.iter()
-			.any(|line| line.contains("Index") && line.contains("galaxy_body_signal_xz")),
-		"{plan:?}"
-	);
-	let addresses: Vec<String> = sqlx::query_scalar(radius_query)
-		.bind(STRATUM)
-		.fetch_all(&mut *plan_fixture)
-		.await?;
-	assert_eq!(addresses, [u64::MAX.to_string(), "2".into()]);
+	for (query, value) in [(genus_query, STRATUM), (hotspot_query, "platinum")] {
+		let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {query}"))
+			.bind(value)
+			.fetch_all(&mut *plan_fixture)
+			.await?;
+		assert!(
+			plan.iter()
+				.any(|line| line.contains("Index") && line.contains("galaxy_body_signal_xz")),
+			"{plan:?}"
+		);
+		let addresses: Vec<String> = sqlx::query_scalar(query)
+			.bind(value)
+			.fetch_all(&mut *plan_fixture)
+			.await?;
+		assert_eq!(addresses, [u64::MAX.to_string(), "2".into()]);
+	}
 	plan_fixture.rollback().await?;
 
 	Ok(())

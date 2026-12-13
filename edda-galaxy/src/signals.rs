@@ -66,19 +66,25 @@ fn count_map<'a>(entries: impl Iterator<Item = (&'a str, u64)>, ring: bool) -> V
 			if count == 0 || name.is_empty() || (ring && name.starts_with("$SAA_")) {
 				return None;
 			}
-			let name = if ring {
-				name.strip_prefix('$')
-					.and_then(|name| name.strip_suffix("_Name;"))
-					.unwrap_or(name)
-			} else {
-				name.strip_prefix("$SAA_SignalType_")
-					.and_then(|kind| kind.strip_suffix(';'))
-					.unwrap_or(name)
-			};
-			Some((name.to_ascii_lowercase(), json!(count)))
+			Some((signal_key(name), json!(count)))
 		})
 		.collect();
 	Value::Object(counts)
+}
+
+/// Reduce journal symbols to plain lowercase keys, so `$SAA_SignalType_Biological;`
+/// becomes `biological` and `$PlanetaryMiningLocation_Name;` becomes
+/// `planetarymininglocation`. Ring commodity names such as `tritium` keep their name.
+fn signal_key(name: &str) -> String {
+	let symbol = name
+		.strip_prefix('$')
+		.and_then(|name| name.strip_suffix(';'))
+		.unwrap_or(name);
+	let symbol = symbol.strip_suffix("_Name").unwrap_or(symbol);
+	symbol
+		.strip_prefix("SAA_SignalType_")
+		.unwrap_or(symbol)
+		.to_ascii_lowercase()
 }
 
 fn set_genuses(counts: Option<&Snapshot>, candidate: Option<Snapshot>) -> Option<Snapshot> {
@@ -320,6 +326,21 @@ pub(crate) async fn project_eddn(
 	if body.kind != "body" || crate::beyond_tolerance(&body.time, latest) {
 		return Ok(());
 	}
+	let observed = body.data.get("signals").is_some() || body.data.get("genuses").is_some();
+	let body_id = id(&body.data["bodyId"])?;
+	// Most scanned bodies have no signal row, and a scan creates none.
+	if !observed
+		&& !sqlx::query_scalar::<_, bool>(
+			"SELECT EXISTS (SELECT 1 FROM edda_galaxy.body_signal
+			WHERE system_address=$1 AND body_id=$2::numeric)",
+		)
+		.bind(&system.key)
+		.bind(&body_id)
+		.fetch_one(&mut *db)
+		.await?
+	{
+		return Ok(());
+	}
 	let merged: Value = sqlx::query_scalar(
 		"SELECT data FROM edda_galaxy.entity WHERE world='live' AND kind='body' AND key=$1",
 	)
@@ -327,6 +348,9 @@ pub(crate) async fn project_eddn(
 	.fetch_optional(&mut *db)
 	.await?
 	.unwrap_or_else(|| body.data.clone());
+	if !observed {
+		return refresh_facts(db, &system.key, &body_id, &facts(&merged, true)).await;
+	}
 	write(
 		db,
 		eddn_observation(body, system, &merged)?
@@ -334,6 +358,48 @@ pub(crate) async fn project_eddn(
 			.collect(),
 	)
 	.await
+}
+
+/// Fill or correct the facts of an existing row from a scan that arrived after
+/// its signals. Counts, genera and their clocks are left unchanged.
+async fn refresh_facts(
+	db: &mut PgConnection,
+	system_address: &str,
+	body_id: &str,
+	facts: &Value,
+) -> Result<()> {
+	sqlx::query(
+		"UPDATE edda_galaxy.body_signal AS b SET
+			body_type=coalesce(f.body_type,b.body_type),
+			sub_type=coalesce(f.sub_type,b.sub_type),
+			landable=coalesce(f.landable,b.landable),
+			gravity_g=coalesce(f.gravity_g,b.gravity_g),
+			atmosphere_type=coalesce(f.atmosphere_type,b.atmosphere_type),
+			surface_temperature_k=coalesce(f.surface_temperature_k,b.surface_temperature_k),
+			distance_to_arrival_ls=coalesce(f.distance_to_arrival_ls,b.distance_to_arrival_ls),
+			reserve_level=coalesce(f.reserve_level,b.reserve_level)
+		FROM jsonb_to_record($3) AS f(
+			body_type text, sub_type text, landable boolean, gravity_g float8,
+			atmosphere_type text, surface_temperature_k float8,
+			distance_to_arrival_ls float8, reserve_level text
+		)
+		WHERE b.system_address=$1 AND b.body_id=$2::numeric
+			AND (coalesce(f.body_type,b.body_type), coalesce(f.sub_type,b.sub_type),
+				coalesce(f.landable,b.landable), coalesce(f.gravity_g,b.gravity_g),
+				coalesce(f.atmosphere_type,b.atmosphere_type),
+				coalesce(f.surface_temperature_k,b.surface_temperature_k),
+				coalesce(f.distance_to_arrival_ls,b.distance_to_arrival_ls),
+				coalesce(f.reserve_level,b.reserve_level))
+			IS DISTINCT FROM (b.body_type, b.sub_type, b.landable, b.gravity_g,
+				b.atmosphere_type, b.surface_temperature_k, b.distance_to_arrival_ls,
+				b.reserve_level)",
+	)
+	.bind(system_address)
+	.bind(body_id)
+	.bind(facts)
+	.execute(db)
+	.await?;
+	Ok(())
 }
 
 pub(crate) async fn write(db: &mut PgConnection, observations: Vec<Observation>) -> Result<()> {

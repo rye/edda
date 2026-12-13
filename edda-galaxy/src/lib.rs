@@ -403,12 +403,13 @@ async fn ingest_eddn_inner(
 	let patches = eddn_patches(envelope)?;
 	let world = world(envelope);
 	let event = envelope["message"]["event"].as_str();
-	if world != "live" || !matches!(event, Some("FSSBodySignals" | "SAASignalsFound")) {
+	if world != "live" || !matches!(event, Some("FSSBodySignals" | "SAASignalsFound" | "Scan")) {
 		return apply(db, world, &patches, source, &latest, ApplyMode::Ingest).await;
 	}
 	let mut tx = db.begin().await?;
 	let report = apply(&mut tx, world, &patches, source, &latest, ApplyMode::Ingest).await?;
 	// Archive replays may already have an entity receipt from a pre-facet build.
+	// A scan refreshes the facts of a body whose signals arrived first.
 	signals::project_eddn(&mut tx, &patches, &latest).await?;
 	tx.commit().await?;
 	Ok(report)

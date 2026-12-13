@@ -1102,14 +1102,17 @@ Use verified finalized manifests with the regular `download` and `import`
 commands. Existing entity receipts deduplicate the entity write while the
 signal projection independently accepts missing or newer observations.
 
-Signal counts use lowercase keys and replace the full previously observed
-map. An omitted kind in a supplied map counts as zero. A missing count map
-leaves counts unchanged. A positive biological count with an empty genus list
+Signal counts use lowercase keys without the journal's symbol wrapper, such as
+`biological`, `planetarymininglocation` or `platinum`, and replace the full
+previously observed map. An omitted kind in a supplied map counts as zero. A
+missing count map leaves counts unchanged. A positive biological count with an empty genus list
 gives FSS evidence and preserves previously observed genera. A zero biological
 count clears genera at or before that observation. A genus observation does
-not establish a species or farm. Count and genus clocks store
-canonical UTC timestamps and source codes (1 for Spansh backfill, 2 for forward
-Spansh, and 3 for EDDN). Empty snapshots retain their clocks in the row.
+not establish a species or farm. Count and genus clocks are `timestamptz`
+values with source codes (1 for Spansh backfill, 2 for forward Spansh, and 3
+for EDDN). Empty snapshots retain their clocks in the row. Body facts fill in
+when a scan arrives after the signals: a changed Spansh record updates them,
+and an EDDN `Scan` updates an existing row without creating one.
 
 Ring rows use the ring's own local body ID, decoded from the Spansh ring ID64
 or taken from the journal's BodyID. A ring without a usable ID is skipped.

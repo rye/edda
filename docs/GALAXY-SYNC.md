@@ -186,6 +186,9 @@ Choose either standalone capture or capture hosted by the ingest API.
 # One finite drain, or replay retained records after baseline has located systems:
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" worker --once
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" worker --once --replay-from 1
+# Publish the ACK more or less often (defaults: 2,000 records or 10 seconds):
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" worker \
+  --checkpoint-records 500 --checkpoint-seconds 5
 ```
 
 ### Upgrade notes
@@ -262,13 +265,23 @@ commit together. A single capture lock prevents concurrent producers. SQLite
 recovery discards incomplete transactions after a crash. The regular `queue`
 format-fence file prevents older binaries from recreating the flat directory.
 The worker publishes the completed contiguous ACK and diagnostic
-state after 100 records or one second of processing, and always publishes the
-remaining tail when a finite drain completes or a graceful interrupt is handled.
-Every acknowledged selected observation has already committed in the galaxy
-crate; a crash can replay up to 100 completed records, including the threshold
-record if its checkpoint publication was interrupted, through canonical ingest
-deduplication. The worker stops on sequence gaps, payload checksum failures and
-database failures.
+state after 2,000 records or 10 seconds of processing, whichever comes first,
+and always publishes the remaining tail when a finite drain completes or a
+graceful interrupt is handled. `worker --checkpoint-records N` and
+`--checkpoint-seconds S` override the thresholds; both must be at least 1.
+Projection commits on the worker's connection run with
+`synchronous_commit = off`, so a message does not wait for its own WAL flush.
+Before each ACK publication the worker commits one transaction on the same
+connection with `synchronous_commit = on` that emits a transactional logical
+WAL message (`pg_logical_emit_message`, executable without superuser or
+replication privilege). Its commit waits until WAL is flushed through that
+record, which covers every earlier projection commit, so every acknowledged
+selected observation is durable in the galaxy crate. `worker-state.json`
+records the flushed position as `wal_flushed_lsn`. A worker or database crash
+can lose or replay up to one window of completed records, including the
+threshold record if its checkpoint publication was interrupted; restart replays
+from the last ACK through canonical ingest deduplication. The worker stops on
+sequence gaps, payload checksum failures and database failures.
 Application data errors are copied durably into SQLite's `quarantine` table before
 advancing, so one malformed record cannot permanently block later messages.
 
@@ -1982,7 +1995,7 @@ recompute percentiles from their sum.
 | `baseline_maintenance` | Repack fragmented baseline chunks. Row units are chunks repacked. |
 | `baseline_rebuild_partial` | Reconcile addresses whose membership changed, then rebuild the encoded batch using the prepared results for the other addresses. Runs under the baseline write lock. Row units are addresses refreshed. |
 | `baseline_rebuild_full` | Reconcile and rebuild a prepared batch under the baseline write lock when every admitted address changed membership. Row units are addresses refreshed. |
-| `commit` | Transaction commit or nested savepoint release. No rows counted. |
+| `commit` | Transaction commit or nested savepoint release, and the EDDN worker's synchronous WAL flush before each ACK publication. No rows counted. |
 | `checkpoint` | Durable import checkpoint or worker ACK and diagnostic-state writes. No rows counted. |
 
 Hits and rebuild samples count batches per write attempt, including retries.

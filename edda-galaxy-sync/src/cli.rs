@@ -1,8 +1,8 @@
 use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, REBOOTSTRAP_PIN,
 	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
-	check_import_interrupt, configure_scope, coverage, db, download, explorer_tiles, gaps,
-	guarded_listen, import, import_interrupted, import_signals, import_with_shutdown, init,
+	check_import_interrupt, checkpoint, configure_scope, coverage, db, download, explorer_tiles,
+	gaps, guarded_listen, import, import_interrupted, import_signals, import_with_shutdown, init,
 	interruptible_blocking, load, lock, maintenance, maintenance_coverage_status, order_archives,
 	parser, reporting, retry_rejected, scope, shard_queue, spansh_chain, spool, status, storage,
 	worker, write_timing,
@@ -17,6 +17,7 @@ use std::{
 	io::BufReader,
 	path::{Path, PathBuf},
 	sync::atomic::Ordering,
+	time::Duration,
 };
 
 #[derive(Parser)]
@@ -243,6 +244,20 @@ pub(super) enum Command {
 		once: bool,
 		#[arg(long)]
 		replay_from: Option<u64>,
+		/// Publish the ACK after this many completed records.
+		#[arg(
+			long,
+			default_value_t = checkpoint::Policy::DEFAULT_RECORDS,
+			value_parser = clap::value_parser!(u64).range(1..)
+		)]
+		checkpoint_records: u64,
+		/// Publish the ACK after this many seconds of processing.
+		#[arg(
+			long,
+			default_value_t = checkpoint::Policy::DEFAULT_INTERVAL_SECONDS,
+			value_parser = clap::value_parser!(u64).range(1..)
+		)]
+		checkpoint_seconds: u64,
 	},
 	Download {
 		#[arg(long)]
@@ -800,7 +815,12 @@ async fn dispatch() -> Result<()> {
 				"resource admission failed"
 			);
 		}
-		Command::Worker { once, replay_from } => {
+		Command::Worker {
+			once,
+			replay_from,
+			checkpoint_records,
+			checkpoint_seconds,
+		} => {
 			let (observer, publisher) =
 				write_timing::start(&c.root, c.database_url.as_deref(), "eddn", None);
 			let result = observe(
@@ -810,6 +830,10 @@ async fn dispatch() -> Result<()> {
 					c.database_url.as_deref(),
 					once,
 					replay_from,
+					checkpoint::Policy {
+						records: checkpoint_records,
+						interval: Duration::from_secs(checkpoint_seconds),
+					},
 					&guard,
 				),
 			)

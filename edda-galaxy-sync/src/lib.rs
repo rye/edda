@@ -121,6 +121,15 @@ async fn db(url: Option<&str>) -> Result<sqlx::PgConnection> {
 	let options = edda_pg_session::connect_options(Some(url))?;
 	Ok(sqlx::PgConnection::connect_with(&options).await?)
 }
+/// The EDDN worker's connection commits asynchronously; `checkpoint::Worker`
+/// flushes WAL with one synchronous commit before each ACK publication.
+async fn projection_db(url: Option<&str>) -> Result<sqlx::PgConnection> {
+	let mut connection = db(url).await?;
+	sqlx::query("SELECT pg_catalog.set_config('synchronous_commit', 'off', false)")
+		.execute(&mut connection)
+		.await?;
+	Ok(connection)
+}
 async fn guarded_listen(url: Option<String>, config: edda_eddn::Config) -> Result<()> {
 	let mut signals = edda_eddn::ShutdownSignals::new()?;
 	let root = config.spool_root.clone();
@@ -197,6 +206,7 @@ async fn worker(
 	url: Option<&str>,
 	once: bool,
 	replay: Option<u64>,
+	policy: checkpoint::Policy,
 	guard: &ResourceGuard,
 ) -> Result<()> {
 	let limit = StorageLimit::load(root)?;
@@ -204,7 +214,7 @@ async fn worker(
 	let scope = scope::Scope::load(root).context("configure-scope required before projection")?;
 	let _guard = lock(root, "worker.lock")?;
 	let queue = spool::Reader::open(root)?;
-	let mut connection = db(url).await?;
+	let mut connection = projection_db(url).await?;
 	let mut budget = budget::Monitor::load(root)?;
 	budget.check(&mut connection).await?;
 	let mut ack = storage::ack(root)?;
@@ -217,7 +227,7 @@ async fn worker(
 		ack = n - 1;
 		atomic(&root.join("ack.json"), &ack)?;
 	}
-	let mut checkpoint = checkpoint::Worker::new(root, scope.id(), ack);
+	let mut checkpoint = checkpoint::Worker::new(root, scope.id(), ack, policy);
 	let interrupted = tokio::signal::ctrl_c();
 	tokio::pin!(interrupted);
 	loop {
@@ -227,13 +237,12 @@ async fn worker(
 			tokio::select! {
 				biased;
 				_ = &mut interrupted => {
-					checkpoint.flush()?;
+					checkpoint.publish(&mut connection).await?;
 					ensure!(!once, "finite replay interrupted before its watermark; durable checkpoint retained");
 					return Ok(());
 				},
 				() = std::future::ready(()) => {}
 			}
-			checkpoint.flush_if_due()?;
 			let n = ack.checked_add(1).context("queue sequence overflow")?;
 			let raw = queue.raw(n)?;
 			guard.check(&limit)?;
@@ -258,19 +267,24 @@ async fn worker(
 				}
 			};
 			println!("{}", serde_json::to_string(&report)?);
-			// Commits/quarantine precede publication. A crash replays at most the
-			// unpublished batch through canonical deduplication; raw capture is
-			// unchanged. No ACK can cover an unprocessed or failed record.
+			// Commits (asynchronous) and quarantine precede publication, which
+			// flushes WAL synchronously before the ACK rename. A crash replays at
+			// most the unpublished batch through canonical deduplication; raw
+			// capture is unchanged. No ACK can cover an unprocessed, failed or
+			// not-yet-durable record.
 			checkpoint.completed(n, report)?;
 			ack = n;
+			checkpoint.publish_if_due(&mut connection).await?;
 		}
 		tick();
-		checkpoint.flush()?;
 		if once {
 			break;
 		}
+		checkpoint.publish_if_due(&mut connection).await?;
 		tokio::select! { _=&mut interrupted=>break, ()=tokio::time::sleep(Duration::from_secs(1))=>{} }
 	}
+	// A finite drain and a graceful interrupt both publish the completed tail.
+	checkpoint.publish(&mut connection).await?;
 	Ok(())
 }
 
@@ -1337,6 +1351,189 @@ mod postgres_tests {
 		Ok(())
 	}
 
+	/// Projection commits run asynchronously, one synchronous commit precedes
+	/// each ACK, and a crash between commits and publication replays from the
+	/// last ACK through canonical deduplication.
+	#[tokio::test(flavor = "multi_thread")]
+	#[ignore = "explicit owned PostgreSQL fixture proof"]
+	#[expect(
+		clippy::too_many_lines,
+		reason = "one owned database walks the crash, replay and WAL-ordering sequence"
+	)]
+	async fn worker_flushes_wal_before_each_ack_and_replays_after_a_crash() -> Result<()> {
+		const FAILING: &str = "2026-10-31T00:00:06Z";
+		let pg =
+			edda_test_support::IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+		let database = pg.create_database().await?;
+		let mut conn = database.connect().await?;
+		let mut socket_url = reqwest::Url::parse("postgresql:///postgres")?;
+		socket_url.set_path(database.name());
+		socket_url
+			.query_pairs_mut()
+			.append_pair(
+				"host",
+				pg.socket_dir().to_str().context("fixture socket path")?,
+			)
+			.append_pair("port", &database.options().get_port().to_string())
+			.append_pair("user", database.options().get_username());
+		let url = Some(socket_url.to_string());
+		edda_galaxy::migrate(&mut conn).await?;
+		let setting: String = sqlx::query_scalar("SHOW synchronous_commit")
+			.fetch_one(&mut projection_db(url.as_deref()).await?)
+			.await?;
+		assert_eq!(setting, "off");
+		// The WAL flush needs no superuser or replication privilege.
+		let public: bool = sqlx::query_scalar(
+			"SELECT bool_and(pg_catalog.has_function_privilege('public', oid, 'EXECUTE')) \
+			 FROM pg_catalog.pg_proc WHERE proname = 'pg_logical_emit_message'",
+		)
+		.fetch_one(&mut conn)
+		.await?;
+		assert!(public);
+		// Each evidence insert records the WAL insert position and the commit
+		// mode of the projecting transaction; one message can be made to fail
+		// with a non-retryable error after earlier messages committed.
+		sqlx::raw_sql(&format!(
+			"
+			CREATE TABLE public.commit_mark(
+				observed_at timestamptz NOT NULL,
+				lsn pg_lsn NOT NULL,
+				synchronous_commit text NOT NULL
+			);
+			CREATE TABLE public.fail_message(observed_at timestamptz PRIMARY KEY);
+			INSERT INTO public.fail_message VALUES ('{FAILING}');
+			CREATE FUNCTION public.mark_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				IF EXISTS (SELECT 1 FROM public.fail_message f WHERE f.observed_at = NEW.observed_at) THEN
+					RAISE EXCEPTION 'fixture crash before ACK' USING ERRCODE = 'P0001';
+				END IF;
+				INSERT INTO public.commit_mark VALUES (
+					NEW.observed_at,
+					pg_catalog.pg_current_wal_insert_lsn(),
+					pg_catalog.current_setting('synchronous_commit')
+				);
+				RETURN NEW;
+			END $$;
+			CREATE TRIGGER mark_commit BEFORE INSERT ON edda_galaxy.evidence
+				FOR EACH ROW EXECUTE FUNCTION public.mark_commit();
+			"
+		))
+		.execute(&mut conn)
+		.await?;
+		let d = tempfile::tempdir()?;
+		let root = d.path();
+		init(root)?;
+		configure_scope(root, scope::Scope::All { all: true })?;
+		let baseline = root.join("baseline.part");
+		fs::write(&baseline, [])?;
+		budget::configure(
+			root,
+			&budget::tests::anchor(1),
+			vec![],
+			0,
+			Some(baseline),
+			StorageLimit::default(),
+		)?;
+		{
+			let mut queue = spool::Queue::open(root, u64::MAX, 0)?;
+			for n in 1..=6 {
+				queue.push_batch(&[spool::Record::encode(
+					&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0"},"message":{"event":"FSDJump","timestamp":format!("2026-10-31T00:00:0{n}Z"),"StarSystem":format!("Fixture {n}"),"SystemAddress":n,"StarPos":[n,0,0]}}),
+					std::time::SystemTime::now(),
+				)?])?;
+			}
+		}
+		let guard = ResourceGuard {
+			no_skip_replays: false,
+			root: root.into(),
+			database_volume: None,
+			reserve: 0,
+			reporting: reporting::Config::new(None, None),
+			fence: None,
+			hosted: false,
+		};
+		let policy = checkpoint::Policy {
+			records: 3,
+			interval: Duration::from_secs(3_600),
+		};
+		// Messages 1-5 commit, the ACK publishes after 3, and message 6 fails
+		// before the next publication: the worker stops without an ACK for 4-5.
+		assert!(
+			worker(root, url.as_deref(), true, None, policy, &guard)
+				.await
+				.is_err()
+		);
+		assert_eq!(storage::ack(root)?, 3);
+		let state: Value = load(&root.join("worker-state.json"))?;
+		assert_eq!(state["processed_through"], 3);
+		let flushed = state["wal_flushed_lsn"]
+			.as_str()
+			.context("WAL flush position")?
+			.to_owned();
+		let marks = || {
+			sqlx::query_as::<_, (String, bool, String)>(
+				"SELECT to_char(observed_at AT TIME ZONE 'UTC', 'SS'), lsn < $1::pg_lsn, synchronous_commit \
+				 FROM public.commit_mark ORDER BY observed_at",
+			)
+		};
+		let before = marks().bind(&flushed).fetch_all(&mut conn).await?;
+		assert_eq!(
+			before,
+			[
+				("01".into(), true, "off".into()),
+				("02".into(), true, "off".into()),
+				("03".into(), true, "off".into()),
+				("04".into(), false, "off".into()),
+				("05".into(), false, "off".into()),
+			]
+		);
+		let evidence = || {
+			sqlx::query_as::<_, (String, i64)>(
+				"SELECT to_char(observed_at AT TIME ZONE 'UTC', 'SS'), refs \
+				 FROM edda_galaxy.evidence ORDER BY observed_at",
+			)
+		};
+		let committed = evidence().fetch_all(&mut conn).await?;
+		assert_eq!(
+			committed
+				.iter()
+				.map(|(t, _)| t.as_str())
+				.collect::<Vec<_>>(),
+			["01", "02", "03", "04", "05"]
+		);
+		// Restart: replay resumes at sequence 4. Messages 4-5 deduplicate
+		// (no new evidence insert or reference), and 6 now commits.
+		sqlx::query("DELETE FROM public.fail_message")
+			.execute(&mut conn)
+			.await?;
+		worker(root, url.as_deref(), true, None, policy, &guard).await?;
+		assert_eq!(storage::ack(root)?, 6);
+		let replayed = evidence().fetch_all(&mut conn).await?;
+		assert_eq!(replayed[..5], committed[..]);
+		assert_eq!(replayed.len(), 6);
+		let state: Value = load(&root.join("worker-state.json"))?;
+		let flushed = state["wal_flushed_lsn"]
+			.as_str()
+			.context("WAL flush position")?;
+		let after = marks().bind(flushed).fetch_all(&mut conn).await?;
+		// The BEFORE trigger also fires for the conflicting replayed inserts.
+		let mut seen: Vec<_> = after.iter().map(|(t, ..)| t.as_str()).collect();
+		seen.dedup();
+		assert_eq!(seen, ["01", "02", "03", "04", "05", "06"]);
+		assert!(
+			after
+				.iter()
+				.all(|(_, covered, mode)| *covered && mode == "off")
+		);
+		let durable: bool =
+			sqlx::query_scalar("SELECT pg_catalog.pg_current_wal_flush_lsn() >= $1::pg_lsn")
+				.bind(flushed)
+				.fetch_one(&mut conn)
+				.await?;
+		assert!(durable);
+		Ok(())
+	}
+
 	/// Owns its disposable database lifecycle; never reads `DATABASE_URL`.
 	#[tokio::test(flavor = "multi_thread")]
 	#[ignore = "explicit owned PostgreSQL fixture proof"]
@@ -1477,7 +1674,15 @@ mod postgres_tests {
 		.execute(&mut conn)
 		.await?;
 
-		worker(root, url.as_deref(), true, None, &guard).await?;
+		worker(
+			root,
+			url.as_deref(),
+			true,
+			None,
+			checkpoint::Policy::default(),
+			&guard,
+		)
+		.await?;
 		let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM public.eddn_retry")
 			.fetch_one(&mut conn)
 			.await?;
@@ -1490,7 +1695,15 @@ mod postgres_tests {
 				..
 			}
 		));
-		worker(root, url.as_deref(), true, Some(1), &guard).await?;
+		worker(
+			root,
+			url.as_deref(),
+			true,
+			Some(1),
+			checkpoint::Policy::default(),
+			&guard,
+		)
+		.await?;
 		let r = budget::report(root, url.as_deref()).await?;
 		let actual: i64 = sqlx::query_scalar("SELECT COALESCE(sum(pg_total_relation_size(c.oid)),0)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relkind IN ('r','m')").fetch_one(&mut conn).await?;
 		assert_eq!(r["schema_total_bytes"], actual);
@@ -1536,9 +1749,16 @@ mod postgres_tests {
 		);
 		assert!(lock(root, "capture.lock").is_ok());
 		assert!(
-			worker(root, url.as_deref(), true, None, &guard)
-				.await
-				.is_err()
+			worker(
+				root,
+				url.as_deref(),
+				true,
+				None,
+				checkpoint::Policy::default(),
+				&guard
+			)
+			.await
+			.is_err()
 		);
 		assert_eq!(storage::ack(root)?, before);
 		// Exercise the periodic controller after admission, with an idle owned reader.
@@ -1593,14 +1813,30 @@ mod postgres_tests {
 			Ok(())
 		});
 		for _ in 0..8 {
-			worker(root, url.as_deref(), true, None, &guard).await?;
+			worker(
+				root,
+				url.as_deref(),
+				true,
+				None,
+				checkpoint::Policy::default(),
+				&guard,
+			)
+			.await?;
 			if publisher.is_finished() {
 				break;
 			}
 			tokio::task::yield_now().await;
 		}
 		publisher.await??;
-		worker(root, url.as_deref(), true, None, &guard).await?;
+		worker(
+			root,
+			url.as_deref(),
+			true,
+			None,
+			checkpoint::Policy::default(),
+			&guard,
+		)
+		.await?;
 		assert_eq!(storage::ack(root)?, 752);
 		// A finalized dedicated-schema archive must accept SystemName (not
 		// StarSystem), preserve an outside prefix, and checkpoint only after EOF.
@@ -1778,4 +2014,33 @@ fn archive_family_defaults_match_projector() {
 	] {
 		assert!(families.contains(&format!("Journal.{family}")));
 	}
+}
+
+#[cfg(test)]
+#[test]
+fn worker_checkpoint_flags_default_to_the_policy_and_override_it() {
+	let parse = |extra: &[&str]| {
+		let cli = Cli::try_parse_from(["edda-galaxy-sync", "worker"].iter().chain(extra))?;
+		let Command::Worker {
+			checkpoint_records,
+			checkpoint_seconds,
+			..
+		} = cli.command
+		else {
+			panic!("expected worker");
+		};
+		Ok::<_, clap::Error>((checkpoint_records, checkpoint_seconds))
+	};
+	let defaults = checkpoint::Policy::default();
+	assert_eq!(
+		parse(&[]).unwrap(),
+		(defaults.records, defaults.interval.as_secs())
+	);
+	assert_eq!(parse(&[]).unwrap(), (2_000, 10));
+	assert_eq!(
+		parse(&["--checkpoint-records", "50", "--checkpoint-seconds", "3"]).unwrap(),
+		(50, 3)
+	);
+	assert!(parse(&["--checkpoint-records", "0"]).is_err());
+	assert!(parse(&["--checkpoint-seconds", "0"]).is_err());
 }

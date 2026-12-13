@@ -1,4 +1,4 @@
-# Nearest commodity queries
+# Nearest commodity and station queries
 
 See the [galaxy batch read](GALAXY-SYNC.md#read-a-batch-of-projected-systems)
 for projected system and station facts by address.
@@ -22,6 +22,45 @@ With no center, the API reads the authorized commander's last confirmed journal 
 The query asks where the commander can **buy** the commodity: markets selling positive stock, ordered by spatial distance. Use an actual market commodity name or symbol. Raw/encoded/manufactured engineering materials are not interchangeable with market commodities; no fuzzy substitution or invented commodity match is performed. Unknown symbols and empty results must be interpreted using the galaxy store's returned status and coverage, rather than as proof that no market exists.
 
 The galaxy crate's result is preserved, including distance, stock, market prices, observation timestamps, provenance, and partial coverage limitations. The API adds `commodity_symbol` to matched rows, derives nullable `observation_age_seconds` from each source timestamp, and adds `center_context`. Observations are evidence, not a reservation or a live availability guarantee. Carrier locations can change. No EDDN, Spansh or other upstream source is contacted during a query; acquisition runs independently. The permanent `edda_galaxy` store is independent of the regional catalog's eviction policy.
+
+## Nearest station queries
+
+`POST /v1/galaxy/find-station` and the read-only MCP tool `find_station`
+search the local live station capability projection. The HTTP route uses the
+same private-reader credential, 4 KiB body cap, deadlines, and coordinate,
+radius and limit bounds as the commodity route. MCP forwards the request
+through the authenticated HTTP bridge.
+
+```json
+{"services":["Vista Genomics"],"min_pad":"large","max_arrival_ls":1000,"center":[0,0,0]}
+```
+
+Supply at least one exact canonical service name. Every requested service must
+appear in the station's observed service list. Examples include `Vista Genomics`,
+`Universal Cartographics`, `Material Trader`, `Technology Broker`, `Outfitting`,
+`Shipyard`, `Repair` and `Refuel`. The source adapter and request validator share
+the [station service mapping](../edda-domain/src/query.rs). Unknown names, unknown
+request fields and invalid filter values yield HTTP 400 `invalid_station_query`.
+
+- Design decision: A minimum pad requires a positive observed pad count of that size
+  or larger. Set `allow_inferred_pads` to accept a qualifying type-based inference
+  where observed counts are missing.
+- Design decision: Known fleet and squadron carriers are excluded by default.
+  Set `include_carriers` to include them.
+- `max_arrival_ls` is an inclusive, finite, nonnegative light-second bound.
+  Stations without an observed arrival distance are excluded when it is supplied.
+- `center` is optional and defaults to the last confirmed commander location.
+  `radius_ly` defaults to 100 and `limit` to 20.
+
+Rows are ordered by straight-line system distance, then system address and market
+ID for ties. Each row includes decimal-string identity, names, station type,
+observed pad counts, any separately inferred size, arrival distance, matching
+services and source times in `observed_at`. Unknown fields and their clocks are
+null. Coverage is `partial` even when the results are empty. The search joins
+stations by observed system address and uses only retained station capability
+observations. The route can use the XY system index when the XZ index is absent.
+The reader requires access to the `edda_galaxy.entity` projection. Restart the
+API and MCP bridge after upgrading to expose the route and tool.
 
 ## Activation owned by the operator
 

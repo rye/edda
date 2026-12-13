@@ -18,7 +18,9 @@ extern crate self as edda_galaxy;
 use edda_test_support::IsolatedPostgres;
 #[cfg(test)]
 use std::time::Duration;
+mod station_search;
 mod stations;
+pub use station_search::find_station;
 pub mod storage_limit;
 #[cfg(test)]
 #[allow(dead_code)]

@@ -76,6 +76,8 @@ unverified/different units remain separately named.
 
 Entity provenance stores a revision dictionary and base/exception field map.
 `expand_provenance` and `find_commodity` return expanded public provenance.
+`find_station` returns field observation times for the projected capabilities.
+See the [station query contract](../docs/GALAXY-QUERY.md#nearest-station-queries).
 Winner evidence refs update after entity locks in hash order; cleanup only removes
 zero-reference evidence. Retained winners keep their source/time/hash permanently.
 

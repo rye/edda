@@ -1,6 +1,7 @@
 //! Shared normalization and retained station projection.
 use crate::{Patch, backfill, chunks, id, patch};
 use anyhow::{Context, Result};
+use edda_domain::query::{station_service, station_symbol};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use std::collections::BTreeMap;
@@ -28,7 +29,7 @@ pub(crate) fn capability(field: &str, value: &Value) -> Option<Value> {
 			let mut values = value
 				.as_array()?
 				.iter()
-				.map(|v| v.as_str().map(service))
+				.map(|v| v.as_str().map(|name| station_service(name).unwrap_or(name)))
 				.collect::<Option<Vec<_>>>()?;
 			values.sort_unstable();
 			values.dedup();
@@ -43,62 +44,10 @@ pub(crate) fn capability(field: &str, value: &Value) -> Option<Value> {
 	}
 }
 
-fn service(value: &str) -> &str {
-	match symbol(value).as_str() {
-		"apexinterstellar" | "apexinterstellartransport" => "Apex Interstellar",
-		"autodock" => "Auto Dock",
-		"bartender" | "bar" => "Bartender",
-		"blackmarket" => "Black Market",
-		"carrierfuel" | "fleetcarrierfuel" => "Fleet Carrier Fuel",
-		"carriermanagement" | "fleetcarriermanagement" => "Fleet Carrier Management",
-		"carriervendor" | "fleetcarriervendor" => "Fleet Carrier Vendor",
-		"commodities" | "commoditymarket" | "market" => "Commodities",
-		"contacts" => "Contacts",
-		"crewlounge" => "Crew Lounge",
-		"dock" | "docking" => "Docking",
-		"engineer" | "engineering" => "Engineering",
-		"flightcontroller" | "flightcontrol" => "Flight Control",
-		"frontline" | "frontlinesolutions" => "Frontline Solutions",
-		"facilitator" | "interstellarfactors" | "interstellarfactorscontact" => {
-			"Interstellar Factors"
-		}
-		"materialtrader" => "Material Trader",
-		"missions" | "missionboard" => "Mission Board",
-		"outfitting" => "Outfitting",
-		"pioneersupplies" => "Pioneer Supplies",
-		"powerplay" => "Powerplay",
-		"refuel" | "refuelservice" => "Refuel",
-		"repair" => "Repair",
-		"rearm" | "restock" => "Restock",
-		"redemptionoffice" | "voucherredemption" => "Redemption Office",
-		"searchandrescue" | "searchrescue" => "Search and Rescue",
-		"shipyard" => "Shipyard",
-		"socialspace" => "Social Space",
-		"stationmenu" => "Station Menu",
-		"squadronbank" => "Squadron Bank",
-		"stationoperations" => "Station Operations",
-		"technologybroker" | "techbroker" => "Technology Broker",
-		"exploration" | "universalcartographics" => "Universal Cartographics",
-		"vistagenomics" => "Vista Genomics",
-		_ => value,
-	}
-}
-
-fn symbol(value: &str) -> String {
-	value
-		.trim()
-		.trim_start_matches('$')
-		.trim_end_matches(';')
-		.chars()
-		.filter(|c| !c.is_ascii_whitespace() && !matches!(c, '-' | '_'))
-		.map(|c| c.to_ascii_lowercase())
-		.collect()
-}
-
 /// Size implied by a journal or dump station type. Settlements, megaships,
 /// planetary outposts and construction depots stay unknown.
 fn pad_from_type(kind: &str) -> Option<&'static str> {
-	match symbol(kind).as_str() {
+	match station_symbol(kind).as_str() {
 		"coriolis" | "coriolisstarport" | "orbis" | "orbisstarport" | "ocellus"
 		| "ocellusstarport" | "bernal" | "asteroidbase" | "planetaryport" | "craterport"
 		| "fleetcarrier" | "drakeclasscarrier" | "squadroncarrier" => Some("large"),
@@ -332,10 +281,11 @@ mod tests {
 			("rearm", "Restock"),
 			("commodities", "Market"),
 		] {
-			assert_eq!(service(journal), service(dump), "{journal}");
+			let canonical = station_service(dump).unwrap();
+			assert_eq!(station_service(journal), Some(canonical), "{journal}");
 		}
-		assert_eq!(service("Future Service"), "Future Service");
-		assert_eq!(service("futureservice"), "futureservice");
+		assert_eq!(station_service("Future Service"), None);
+		assert_eq!(station_service("futureservice"), None);
 	}
 
 	#[test]

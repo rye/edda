@@ -67,6 +67,7 @@ new default startup refuses shared collector/reader credentials.
 
 | Tool | Inputs | Behavior |
 |---|---|---|
+| `find_station` | `services`, optional `center`, `radius_ly`, `limit`, `min_pad`, `allow_inferred_pads`, `max_arrival_ls`, `include_carriers` | Nearest observed stations matching every service, with field observation times and partial coverage ([query guide](GALAXY-QUERY.md#nearest-station-queries)) |
 | `find_commodity` | `commodity`, optional `center`, `radius_ly`, `limit`, `min_stock`, `max_age_seconds`, `include_carriers` | Nearest local observed markets selling stock, through the authenticated API; source age/provenance and partial coverage ([query guide](GALAXY-QUERY.md)) |
 | `get_construction_depot` | site selector, optional view/commodity/as-of/history filters | Indexed private depot requirements and original evidence; no raw-file scan ([query guide](CONSTRUCTION-QUERIES.md)) |
 | `suggest_construction_haul` | `cargo_capacity`, optional `market_id` or `station_name`, optional `max_market_age_seconds` | One pickup suggestion based on a private depot report and captured market evidence. Returns per-line bounds and excluded markets ([haul guide](CONSTRUCTION-QUERIES.md#suggest-a-construction-haul)) |

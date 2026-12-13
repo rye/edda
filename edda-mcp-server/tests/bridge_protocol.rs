@@ -347,7 +347,7 @@ async fn malformed_private_source_times_and_large_body_ids_are_normalized_by_the
 	clippy::too_many_lines,
 	reason = "one fixture owns the complete protocol trace and its routes"
 )]
-async fn actual_stdio_handshake_sixteen_tools_views_events_and_failures() -> Result<()> {
+async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Result<()> {
 	let server = Server::start(Mode::Normal).await?;
 	let token = support::TemporaryToken::new(SECRET)?;
 	let mut client = Client::start(binary(), &server.url, &token.0, true).await?;

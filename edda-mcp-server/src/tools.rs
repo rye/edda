@@ -6,7 +6,7 @@ use crate::{
 	views::{body_context_view, commander_context_view, opportunities_view},
 };
 use anyhow::{Context, Result, ensure};
-use edda_domain::query::{CommodityQuery, ConstructionHaulQuery, ConstructionQuery};
+use edda_domain::query::{CommodityQuery, ConstructionHaulQuery, ConstructionQuery, StationQuery};
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
 	handler::server::wrapper::Parameters,
@@ -59,6 +59,31 @@ impl Bridge {
 		json_result(
 			tokio::select! { () = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = operation => result },
 		)
+	}
+
+	#[tool(
+		description = "Find the nearest stations in the local galaxy projection that have all requested canonical services, such as Vista Genomics or Universal Cartographics. Optional min_pad is small, medium or large. Pads inferred from type qualify only with allow_inferred_pads. Optional max_arrival_ls requires an observed arrival distance. Known carriers are excluded by default. Supply center [x,y,z] in light years or use the last confirmed commander location. Defaults: radius_ly 100, limit 20. Rows include straight-line distance, field observation times and partial coverage.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn find_station(
+		&self,
+		Parameters(args): Parameters<StationQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		let operation = async {
+			ensure!(args.is_valid(), "invalid_station_query");
+			self.post("/v1/galaxy/find-station", &serde_json::to_value(args)?)
+				.await
+		};
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = operation => result,
+		})
 	}
 
 	#[tool(

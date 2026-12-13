@@ -17,7 +17,13 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 		if query["commodity"] == "require-context" { return Err(StatusCode::CONFLICT); }
 			log.lock().unwrap().push(query.clone());
 		Ok(Json(json!({"status":"ok","query":query,"results":[{"commodity":"gold","distance_ly":2,"stock":40,"buy_price":100,"sell_price":90,"age_seconds":60,"observed_at":"2026-10-31T00:00:00Z","provenance":{"source":"fixture"}}],"coverage":{"complete":false}})))
-	})).with_state(requests.clone());
+	}))
+	.route("/v1/galaxy/find-station", post(|State(log):State<Arc<Mutex<Vec<Value>>>>, headers:HeaderMap, Json(query):Json<Value>| async move {
+		if headers.get("authorization").and_then(|h|h.to_str().ok()) != Some("Bearer synthetic-galaxy-reader-credential") { return Err(StatusCode::UNAUTHORIZED); }
+		log.lock().unwrap().push(query);
+		Ok(Json(json!({"results":[{"market_id":"18446744073709551615","matching_services":["Vista Genomics"],"observed_at":{"matching_services":"2026-01-02T00:00:00Z"},"coverage":"partial"}]})))
+	}))
+	.with_state(requests.clone());
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
 	let url = format!("http://{}", listener.local_addr()?);
 	let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -77,6 +83,7 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 		missing_center["isError"] == true
 			&& missing_center.to_string().contains("center_unavailable")
 	);
+	verify_station_tool(&mut client, &tools, &requests).await?;
 	client.close().await?;
 	let wrong = support::TemporaryToken::new("synthetic-wrong-reader-credential")?;
 	let mut client = support::Client::start_at(&wrong.0, &url, None, &[]).await?;
@@ -89,5 +96,42 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 	ensure!(result["isError"] == true && result.to_string().contains("401"));
 	client.close().await?;
 	task.abort();
+	Ok(())
+}
+
+async fn verify_station_tool(
+	client: &mut support::Client,
+	tools: &Value,
+	requests: &Mutex<Vec<Value>>,
+) -> Result<()> {
+	let station_tool = tools["tools"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|t| t["name"] == "find_station")
+		.unwrap();
+	ensure!(station_tool["annotations"]["readOnlyHint"] == true);
+	ensure!(station_tool["inputSchema"]["additionalProperties"] == false);
+	let result = client
+		.call(
+			"find_station",
+			json!({"services":["Vista Genomics"],"min_pad":"large"}),
+		)
+		.await?;
+	ensure!(result["results"][0]["market_id"] == "18446744073709551615");
+	ensure!(result["results"][0]["observed_at"]["matching_services"] == "2026-01-02T00:00:00Z");
+	let request = requests.lock().unwrap()[2].clone();
+	ensure!(request["services"] == json!(["Vista Genomics"]) && request["min_pad"] == "large");
+	ensure!(request["include_carriers"] == false && request["allow_inferred_pads"] == false);
+	ensure!(request["radius_ly"].as_f64() == Some(100.0) && request["limit"] == 20);
+	ensure!(request.get("center").is_none());
+	let refused = client
+		.request(
+			"tools/call",
+			json!({"name":"find_station","arguments":{"services":["Unknown Service"]}}),
+		)
+		.await?;
+	ensure!(refused["isError"] == true && refused.to_string().contains("invalid_station_query"));
+	ensure!(requests.lock().unwrap().len() == 3);
 	Ok(())
 }

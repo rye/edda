@@ -55,7 +55,44 @@ suppression with speech disabled, and replaces the former Python integration
 harness. Its process-signal checks run on Unix. Audible delivery requires a live
 opt-in run.
 
-The prototype does not infer species, estimate earnings, plan routes, search every surrounding body on arrival, guarantee first bonuses, or rank valuable terraformable worlds. It uses observations already in the commander's journals. Broader rules and catalog enrichment remain separate work.
+The prototype does not infer species, plan routes, search every surrounding body on arrival, guarantee first bonuses, or rank valuable terraformable worlds. It uses observations already in the commander's journals. Broader rules and catalog enrichment remain separate work.
+
+## Cartography value estimates
+
+The [body value module](../edda-exploration-scoring/src/body_value.rs) provides
+community-formula credit estimates for a body scan, a mapped planet, and an
+efficiently mapped planet. These estimates are planning figures rather than
+guaranteed payouts. The module accepts Spansh body fields or journal Scan
+fields. The alert rule above still uses the commander's journal observations.
+
+Edda independently implements the formula and constants from
+[MattG's exploration value research](https://forums.frontier.co.uk/threads/exploration-value-formulae.232000/)
+as documented in [EDDI's Body.cs](https://github.com/EDCD/EDDI/blob/develop/DataDefinitions/Body.cs),
+which is part of the GPL-3.0 EDDI project.
+
+- Stars use `k + mass × k / 66.25` in solar masses. The baseline is 1,200,
+  white dwarfs use 14,057, and neutron stars and black holes use 22,628.
+  The supermassive black hole coefficient of 33.5678 is an unconfirmed EDDI
+  extrapolation. Stars have a scan estimate only, and, as in EDDI, it omits
+  the first-discovery multiplier, so an undiscovered star is underestimated.
+- Planets use `k + k × 0.56591828 × mass^0.2` in Earth masses. The base
+  coefficient is 300 by default, 96,932 for ammonia, 64,831 for Earth-like
+  and water, 21,790 for metal-rich, 9,654 for high metal content and class
+  II gas giants, and 1,656 for class I gas giants. Terraformable or
+  terraformed planets use the full addend of 93,328 by default, 116,295 for
+  Earth-like and water, or 100,677 for high metal content.
+- The mapping multiplier is 3.3333333333 for a previously mapped planet,
+  8.0956 for first mapping alone, and 3.699622554 for first discovery and
+  first mapping together. The 500-credit floor applies after this multiplier.
+  Mapping then adds the greater of 30% or 555 credits, with an additional
+  ×1.25 for efficiency and ×2.6 for first discovery where applicable.
+- Unknown discovery and mapping flags are treated as already claimed. The
+  EDDI pre-Odyssey Bubble heuristic also suppresses the Odyssey mapping and
+  first-discovery bonuses when the body is reported undiscovered but the
+  estimate does not qualify for first mapping. The estimate reports which
+  assumptions were applied. Missing class or mass yields an unknown estimate.
+- Full-system FSS and mapping bonuses are excluded. Scan estimates are checked
+  against [published EDSM examples](https://www.edsm.net/en/system/bodies/id/206334/name/HIP%2B111442).
 
 ## User-directed next design
 

@@ -608,6 +608,7 @@ where
 		};
 		if let Err(error) = forced {
 			shared.close(Some(format!("{error:#}")));
+			eprintln!("EDDN capture drain cancelled: {error:#}");
 			worker.await??;
 			return Err(error);
 		}

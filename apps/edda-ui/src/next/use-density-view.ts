@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DOMAttributes, type PointerEvent } from "react";
-import { boxZoom, fullView, geometry, keyboardView, pan, zoomAt, type Point, type View } from "./density-map";
+import { boxZoom, fullView, geometry, keyboardView, pan, zoomAt, type Point, type Position, type View } from "./density-map";
 import type { DensityGrid } from "./feeds";
 
 type Box = { start: Point; end: Point };
 
 export type ViewControl = { view: View; onViewChange: (view: View) => void };
 
-export function useDensityView(map: DensityGrid, control?: ViewControl, referenceSize?: number) {
+export function useDensityView(map: DensityGrid, control?: ViewControl, referenceSize?: number, onActivate?: (point: Point) => void, anchor?: Position) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const [size, setSize] = useState(560);
 	const [ratio, setRatio] = useState(1);
@@ -18,9 +18,10 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 	const [focused, setFocused] = useState(false);
 	const [box, setBox] = useState<Box>();
 	const boxStart = useRef<Point>(null);
+	const clickStart = useRef<Point>(null);
 	const pointers = useRef(new Map<number, Point>());
 	const pendingPan = useRef<{ frame: number; dx: number; dy: number }>(null);
-	const g = useMemo(() => geometry(map, size, view, referenceSize), [map, size, view, referenceSize]);
+	const g = useMemo(() => geometry(map, size, view, referenceSize, anchor), [map, size, view, referenceSize, anchor]);
 
 	useLayoutEffect(() => { latestView.current = view; }, [view]);
 
@@ -34,7 +35,7 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 		if (!pending) return;
 		window.cancelAnimationFrame(pending.frame);
 		pendingPan.current = null;
-		update(pan(geometry(map, size, latestView.current, referenceSize), pending.dx, pending.dy));
+		update(pan(geometry(map, size, latestView.current, referenceSize, anchor), pending.dx, pending.dy));
 	}
 
 	function queuePan(dx: number, dy: number) {
@@ -78,7 +79,7 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 		const wheel = (event: WheelEvent) => {
 			if (event.ctrlKey) event.preventDefault();
 			if (event.metaKey || event.altKey || !event.deltaY) return;
-			const current = geometry(map, size, latestView.current, referenceSize);
+			const current = geometry(map, size, latestView.current, referenceSize, anchor);
 			if (event.deltaY > 0 ? current.view.zoom <= 1 : current.view.zoom >= current.maxZoom) return;
 			event.preventDefault();
 			const point = pointerPosition(element, size, event);
@@ -94,6 +95,7 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 	const cancelBox = () => {
 		// Ignore the rest of this gesture after canceling the box.
 		pointers.current.clear();
+		clickStart.current = null;
 		boxStart.current = null;
 		setBox(undefined);
 	};
@@ -106,8 +108,12 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 	const finish = (event: PointerEvent<HTMLCanvasElement>, canceled = false) => {
 		if (!pointers.current.delete(event.pointerId)) return;
 		flushPan();
+		const point = position(event);
+		const start = clickStart.current;
+		clickStart.current = null;
+		if (start && !canceled && Math.hypot(point.x - start.x, point.y - start.y) < 4) onActivate?.(point);
 		if (boxStart.current && !canceled) {
-			update(boxZoom(geometry(map, size, latestView.current, referenceSize), boxStart.current, position(event)));
+			update(boxZoom(geometry(map, size, latestView.current, referenceSize, anchor), boxStart.current, position(event)));
 		}
 		boxStart.current = null;
 		setBox(undefined);
@@ -123,8 +129,13 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 				cancelBox();
 				return;
 			}
+			if (event.key === "Enter" && onActivate) {
+				event.preventDefault();
+				onActivate({ x: size / 2, y: size / 2 });
+				return;
+			}
 			flushPan();
-			const next = keyboardView(map, geometry(map, size, latestView.current, referenceSize), event.key);
+			const next = keyboardView(map, geometry(map, size, latestView.current, referenceSize, anchor), event.key);
 			if (!next) return;
 			event.preventDefault();
 			setHover(undefined);
@@ -137,6 +148,7 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 			event.currentTarget.setPointerCapture(event.pointerId);
 			const point = position(event);
 			pointers.current.set(event.pointerId, point);
+			clickStart.current = pointers.current.size === 1 && !event.shiftKey && onActivate ? point : null;
 			setHover(undefined);
 			boxStart.current = pointers.current.size === 1 && event.shiftKey ? point : null;
 			setBox(boxStart.current ? { start: point, end: point } : undefined);
@@ -145,6 +157,10 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 			const point = position(event);
 			const previous = pointers.current.get(event.pointerId);
 			if (!previous) { if (!pointers.current.size && event.pointerType !== "touch") setHover(point); return; }
+			if (clickStart.current) {
+				if (Math.hypot(point.x - clickStart.current.x, point.y - clickStart.current.y) < 4) return;
+				clickStart.current = null;
+			}
 			pointers.current.set(event.pointerId, point);
 			if (boxStart.current) { setBox({ start: boxStart.current, end: point }); return; }
 			const other = [...pointers.current].find(([id]) => id !== event.pointerId)?.[1];
@@ -154,7 +170,7 @@ export function useDensityView(map: DensityGrid, control?: ViewControl, referenc
 			}
 			const oldDistance = Math.hypot(previous.x - other.x, previous.y - other.y);
 			const newDistance = Math.hypot(point.x - other.x, point.y - other.y);
-			update(zoomAt(geometry(map, size, latestView.current, referenceSize), midpoint(previous, other),
+			update(zoomAt(geometry(map, size, latestView.current, referenceSize, anchor), midpoint(previous, other),
 				oldDistance > 0 ? newDistance / oldDistance : 1, midpoint(point, other)));
 		},
 		onPointerUp: event => finish(event),

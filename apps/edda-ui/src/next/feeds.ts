@@ -95,6 +95,12 @@ export class ReaderRefused extends Error {
 	}
 }
 
+export class FeedHttpError extends Error {
+	constructor(readonly status: number, readonly code?: string) {
+		super("Feed unavailable.");
+	}
+}
+
 export async function readJson<T>(path: string, signal: AbortSignal, token?: string, stringKeys?: ReadonlySet<string>): Promise<T> {
 	const response = await fetch(path, {
 		signal,
@@ -104,7 +110,8 @@ export async function readJson<T>(path: string, signal: AbortSignal, token?: str
 		headers: token ? { authorization: `Bearer ${token}` } : undefined,
 	});
 	if (response.status === 401 || response.status === 403) throw new ReaderRefused();
-	if (!response.ok) throw new Error("Feed unavailable.");
+	if (!response.ok) throw new FeedHttpError(response.status,
+		await response.json().then(body => body?.error, () => undefined));
 	return parseExact<T>(await response.text(), stringKeys);
 }
 

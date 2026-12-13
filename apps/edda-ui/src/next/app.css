@@ -9,6 +9,9 @@
 	--line: #30475a;
 	--muted: #a9bac9;
 	--accent: #5fddc7;
+	/* Selection marker: a warm hue outside the green density ramp. */
+	--marker: #ffc857;
+	--shadow: rgb(0 0 0 / 45%);
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
@@ -224,4 +227,61 @@ input[type=search] {
 @media (max-width: 64rem) {
 	.density-pair { grid-template-columns: minmax(0, 1fr); }
 	.density-filtered { width: 70%; }
+}
+
+.system-search-slot { flex: 1 1 14rem; max-width: 24rem; margin-inline-start: auto; }
+.system-search-slot:empty { display: none; }
+.system-search { position: relative; }
+.system-search-field { position: relative; }
+.system-search-field input {
+	width: 100%; padding: .55rem 2.35rem .55rem .85rem; border-radius: .6rem;
+	background: var(--panel); border-color: var(--line); color: inherit;
+}
+.system-search-field kbd {
+	position: absolute; inset-inline-end: .55rem; top: 50%; transform: translateY(-50%);
+	padding: .08rem .35rem; border: 1px solid var(--line); border-radius: .25rem; pointer-events: none;
+}
+.system-search-popover {
+	position: absolute; z-index: 20; inset-inline-end: 0; top: calc(100% + .45rem);
+	width: min(29rem, calc(100vw - 2rem)); background: var(--panel);
+	border: 1px solid var(--line); border-radius: .65rem; padding: .35rem;
+	box-shadow: 0 .6rem 1.8rem var(--shadow);
+}
+.system-search-popover > p { margin: .5rem; }
+.system-results, .system-parts { list-style: none; padding: 0; margin: 0; }
+.system-results { overflow: auto; max-height: min(24rem, 52vh); }
+.system-results [role=option], .system-results button {
+	padding: .55rem .65rem; text-align: start; border-radius: .35rem; cursor: pointer;
+}
+.system-results [aria-selected=true], .system-results button:hover { background: var(--background); color: var(--accent); }
+.system-results button { width: 100%; border: 0; background: transparent; }
+.system-results small, .system-facts small, .system-parts small { display: block; color: var(--muted); margin-top: .18rem; }
+.galaxy-exploration { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) minmax(17rem, 22rem); }
+.galaxy-sidebar { display: grid; align-content: start; gap: .75rem; min-width: 0; }
+.galaxy-exploration .snapshots { grid-template-columns: minmax(0, 1fr); }
+.system-panel { overflow-wrap: anywhere; }
+.system-panel-header { display: flex; justify-content: space-between; align-items: start; gap: .5rem; }
+.system-panel-header h2 { margin: .15rem 0 .5rem; }
+.system-panel-header button { line-height: 1; }
+.system-facts, .system-sources { margin: .65rem 0; display: grid; gap: .45rem; }
+.system-facts > div, .system-sources > div { display: grid; grid-template-columns: minmax(5rem, 1fr) 2fr; gap: .55rem; }
+.system-facts dt, .system-sources dt { color: var(--muted); }
+.system-facts dd, .system-sources dd { margin: 0; }
+.system-sections > details { padding: .65rem 0; border-top: 1px solid var(--line); }
+.system-parts li { padding: .4rem .1rem; }
+/* Dark halos keep the ring legible on both ends of the ramp; the center stays see-through. */
+.system-marker {
+	position: absolute; width: 1.15rem; height: 1.15rem; border: 2px solid var(--marker);
+	border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none;
+	box-shadow: 0 0 0 2px var(--background), inset 0 0 0 2px var(--background);
+}
+.system-marker::after {
+	content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px;
+	border-radius: 50%; background: var(--marker); transform: translate(-50%, -50%);
+}
+@media (max-width: 52rem) {
+	.galaxy-exploration { grid-template-columns: minmax(0, 1fr); }
+	.galaxy-sidebar { grid-row: 1; }
+	.system-search-slot { flex-basis: 100%; margin-inline-start: 0; }
+	.system-search-popover { inset-inline: 0 auto; }
 }

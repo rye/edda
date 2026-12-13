@@ -79,6 +79,8 @@ async fn seed(db: &mut sqlx::PgConnection) -> anyhow::Result<()> {
 				{"id":13,"name":"Inferred","type":"Orbis","services":["Vista Genomics","Repair"],"distanceToArrival":0},
 				{"id":14,"name":"Medium","type":"Outpost","services":["Vista Genomics","Repair"],"landingPads":{"small":0,"medium":1,"large":0},"distanceToArrival":0},
 				{"id":15,"name":"Missing arrival","type":"Orbis","services":["Vista Genomics","Repair"],"landingPads":{"small":0,"medium":0,"large":1}},
+				{"id":16,"name":"Untyped carrier","carrierDockingAccess":"all","services":["Vista Genomics","Repair"],"landingPads":{"small":4,"medium":4,"large":8},"distanceToArrival":0},
+				{"id":17,"name":"Journal carrier","type":"FleetCarrier","services":["Vista Genomics","Repair"],"landingPads":{"small":4,"medium":4,"large":8},"distanceToArrival":0},
 			]),
 		),
 		(
@@ -179,6 +181,7 @@ async fn station_search_intersects_filters_and_preserves_observation_clocks() ->
 	);
 	assert_eq!(row["landing_pads"]["large"], 1);
 	assert!(row["pad_inferred_from_type"].is_null());
+	assert_eq!(row["pad_basis"], "observed");
 	assert_eq!(row["coverage"], "partial");
 	for field in ["station_type", "landing_pads", "matching_services"] {
 		assert_eq!(
@@ -201,6 +204,8 @@ async fn station_search_intersects_filters_and_preserves_observation_clocks() ->
 	assert_eq!(ids(&inferred), ["13", "23"]);
 	assert!(inferred["results"][0]["landing_pads"].is_null());
 	assert_eq!(inferred["results"][0]["pad_inferred_from_type"], "large");
+	assert_eq!(inferred["results"][0]["pad_basis"], "inferred_from_type");
+	assert_eq!(inferred["results"][1]["pad_basis"], "observed");
 	assert_eq!(
 		inferred["results"][0]["observed_at"]["pad_inferred_from_type"],
 		edda_galaxy::timestamp(&json!(OBSERVED))?
@@ -210,6 +215,10 @@ async fn station_search_intersects_filters_and_preserves_observation_clocks() ->
 		.await?;
 	let mut carriers = filters;
 	carriers["include_carriers"] = json!(true);
+	assert_eq!(
+		ids(&search(&router, carriers.clone()).await?),
+		["12", "16", "17", "23"]
+	);
 	carriers["limit"] = json!(1);
 	assert_eq!(ids(&search(&router, carriers).await?), ["12"]);
 	pg.stop().await?;

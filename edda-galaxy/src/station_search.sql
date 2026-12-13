@@ -21,8 +21,11 @@ WITH nearby AS MATERIALIZED (
 			AND st.data->'position'->>'systemAddress'=s.key
 			AND jsonb_typeof(st.data->'services')='array'
 			AND st.data->'services' ?& $1::text[]
-			AND ($10 OR regexp_replace(lower(coalesce(st.data->>'type','')),
-				'[[:space:]_-]','','g') NOT IN ('fleetcarrier','drakeclasscarrier','squadroncarrier'))
+			-- Journal and Spansh spell carrier types differently; only carriers
+			-- report docking access, which also covers an unobserved type.
+			AND ($10 OR NOT (coalesce(st.data->>'carrierDockingAccess','')<>''
+				OR regexp_replace(lower(coalesce(st.data->>'type','')),'[[:space:]_-]','','g')
+					IN ('fleetcarrier','drakeclasscarrier','squadroncarrier')))
 			AND ($9::float8 IS NULL OR
 				CASE WHEN jsonb_typeof(st.data->'distanceToArrival')='number'
 					THEN (st.data->>'distanceToArrival')::float8 <= $9 END)
@@ -43,6 +46,9 @@ SELECT jsonb_build_object(
 	'system_address',system_address,'system_name',system->>'name','distance_ly',distance,
 	'market_id',market_id,'station_name',data->>'name','station_type',data->>'type',
 	'landing_pads',data->'landingPads','pad_inferred_from_type',data->'padInferredFromType',
+	-- Inference is stored only while observed counts are missing.
+	'pad_basis',CASE WHEN data ? 'landingPads' THEN 'observed'
+		WHEN data ? 'padInferredFromType' THEN 'inferred_from_type' END,
 	'distance_to_arrival_ls',data->'distanceToArrival','matching_services',to_jsonb($1::text[]),
 	'observed_at',(SELECT jsonb_object_agg(label,CASE WHEN data ? field THEN
 		provenance->'v'->coalesce((provenance->'x'->>field)::integer,0)->>0 END)

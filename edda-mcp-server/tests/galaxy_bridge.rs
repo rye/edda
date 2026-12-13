@@ -112,6 +112,14 @@ async fn verify_station_tool(
 		.unwrap();
 	ensure!(station_tool["annotations"]["readOnlyHint"] == true);
 	ensure!(station_tool["inputSchema"]["additionalProperties"] == false);
+	let services = &station_tool["inputSchema"]["properties"]["services"]["items"]["enum"];
+	ensure!(
+		services
+			.as_array()
+			.is_some_and(|names| names.len() == edda_domain::query::STATION_SERVICES.len()),
+		"{services}"
+	);
+	ensure!(services.to_string().contains("\"Vista Genomics\""));
 	let result = client
 		.call(
 			"find_station",

@@ -62,7 +62,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Find the nearest stations in the local galaxy projection that have all requested canonical services, such as Vista Genomics or Universal Cartographics. Optional min_pad is small, medium or large. Pads inferred from type qualify only with allow_inferred_pads. Optional max_arrival_ls requires an observed arrival distance. Known carriers are excluded by default. Supply center [x,y,z] in light years or use the last confirmed commander location. Defaults: radius_ly 100, limit 20. Rows include straight-line distance, field observation times and partial coverage.",
+		description = "Find the nearest stations in the local galaxy projection that offer every requested service. Use exact names from the services enum, such as Vista Genomics or Universal Cartographics; other names are refused. Optional min_pad is small, medium or large and needs observed pad counts unless allow_inferred_pads accepts a size inferred from station type. Optional max_arrival_ls excludes stations without an observed arrival distance. Known fleet and squadron carriers are excluded unless include_carriers is true. Supply center [x,y,z] in light years or use the last confirmed commander location. Defaults: radius_ly 100, limit 20. Rows are nearest first, with straight-line distance, pad_basis (observed or inferred_from_type), per-field observation times and partial coverage.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,

@@ -124,6 +124,44 @@ impl CommodityQuery {
 	}
 }
 
+/// Canonical station service names accepted by `find_station`. Every name the
+/// source mapping in [`station_service`] produces appears here exactly once.
+pub const STATION_SERVICES: &[&str] = &[
+	"Apex Interstellar",
+	"Auto Dock",
+	"Bartender",
+	"Black Market",
+	"Commodities",
+	"Contacts",
+	"Crew Lounge",
+	"Docking",
+	"Engineering",
+	"Fleet Carrier Fuel",
+	"Fleet Carrier Management",
+	"Fleet Carrier Vendor",
+	"Flight Control",
+	"Frontline Solutions",
+	"Interstellar Factors",
+	"Material Trader",
+	"Mission Board",
+	"Outfitting",
+	"Pioneer Supplies",
+	"Powerplay",
+	"Redemption Office",
+	"Refuel",
+	"Repair",
+	"Restock",
+	"Search and Rescue",
+	"Shipyard",
+	"Social Space",
+	"Squadron Bank",
+	"Station Menu",
+	"Station Operations",
+	"Technology Broker",
+	"Universal Cartographics",
+	"Vista Genomics",
+];
+
 /// Resolve a known station service spelling or source alias.
 #[must_use]
 pub fn station_service(value: &str) -> Option<&'static str> {
@@ -204,24 +242,34 @@ impl PadSize {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StationQuery {
-	/// Canonical service names, all required.
-	#[cfg_attr(feature = "schemars", schemars(length(min = 1)))]
+	/// Exact canonical service names; a station must offer every one.
+	#[cfg_attr(
+		feature = "schemars",
+		schemars(
+			length(min = 1),
+			extend("items" = {"type": "string", "enum": STATION_SERVICES})
+		)
+	)]
 	pub services: Vec<String>,
 	/// Minimum landing pad size.
 	pub min_pad: Option<PadSize>,
-	/// Allow pads inferred from station type to satisfy the minimum.
+	/// Allow a pad size inferred from station type to satisfy `min_pad` when the
+	/// station has no observed pad counts.
 	#[serde(default)]
 	pub allow_inferred_pads: bool,
-	/// Maximum distance in light seconds from the arrival star.
+	/// Maximum distance in light seconds from the arrival star. Stations without
+	/// an observed arrival distance are excluded when this is set.
 	pub max_arrival_ls: Option<f64>,
-	/// Include known fleet and squadron carriers.
+	/// Include known fleet and squadron carriers (excluded by default).
 	#[serde(default)]
 	pub include_carriers: bool,
 	/// Explicit [x,y,z] light-year coordinates; omission uses last confirmed commander location.
 	#[serde(default, alias = "center_ly", skip_serializing_if = "Option::is_none")]
 	pub center: Option<[f64; 3]>,
+	/// Search radius in light years, 0 to 100000 (default 100).
 	#[serde(default = "radius")]
 	pub radius_ly: f64,
+	/// Maximum rows, 1 to 100 (default 20).
 	#[serde(default = "limit")]
 	pub limit: u32,
 }
@@ -234,7 +282,7 @@ impl StationQuery {
 			&& self
 				.services
 				.iter()
-				.all(|s| station_service(s) == Some(s.as_str()))
+				.all(|s| STATION_SERVICES.contains(&s.as_str()))
 			&& self
 				.max_arrival_ls
 				.is_none_or(|n| n.is_finite() && n >= 0.0)
@@ -265,6 +313,29 @@ fn carriers() -> bool {
 mod tests {
 	use super::*;
 	use serde_json::{Value, from_value, json, to_value};
+
+	#[test]
+	fn canonical_station_services_match_the_source_mapping() {
+		assert!(
+			STATION_SERVICES.is_sorted_by(|a, b| a < b),
+			"sorted and unique"
+		);
+		for &name in STATION_SERVICES {
+			assert_eq!(station_service(name), Some(name), "{name}");
+		}
+		for alias in ["exploration", "techbroker", "$facilitator;", "rearm", "bar"] {
+			assert!(STATION_SERVICES.contains(&station_service(alias).unwrap()));
+		}
+		let query = |services: Value| {
+			from_value::<StationQuery>(json!({"services": services}))
+				.unwrap()
+				.is_valid()
+		};
+		assert!(query(json!(["Vista Genomics", "Repair"])));
+		assert!(!query(json!(["vistagenomics"])));
+		assert!(!query(json!(["Future Service"])));
+		assert!(!query(json!([])));
+	}
 
 	#[test]
 	fn construction_wire_defaults_explicit_fields_and_decimal_ids() {

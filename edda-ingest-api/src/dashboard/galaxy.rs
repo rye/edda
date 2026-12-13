@@ -177,11 +177,32 @@ async fn read_progress(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<Value
 	.await?;
 	let mut value = json!({"status":"migration_required","database_bytes":size});
 	if exists {
+		// The status row classifies imports; the dashboard reader may lack access to it.
+		let readable: Option<bool> = sqlx::query_scalar(
+			"SELECT has_table_privilege(to_regclass('edda_galaxy.maintenance_status'), 'SELECT')",
+		)
+		.fetch_one(&mut **tx)
+		.await?;
+		let maintenance: Option<String> = if readable == Some(true) {
+			sqlx::query_scalar(
+				"SELECT (to_jsonb(s) - 'singleton')::text
+				FROM edda_galaxy.maintenance_status s WHERE singleton",
+			)
+			.fetch_optional(&mut **tx)
+			.await?
+		} else {
+			None
+		};
 		let imports: Vec<Value> = sqlx::query_scalar(include_str!("galaxy/progress.sql"))
+			.bind(maintenance.as_deref())
 			.fetch_all(&mut **tx)
 			.await?;
 		value["status"] = json!("available");
 		value["imports"] = json!(imports);
+		if let Some(maintenance) = maintenance {
+			value["maintenance"] = serde_json::from_str(&maintenance)
+				.map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+		}
 	}
 	Ok(value)
 }

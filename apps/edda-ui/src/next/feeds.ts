@@ -28,8 +28,41 @@ export interface SpanshChain {
 	covered_until?: string | null;
 	gaps: { from: string; until: string }[];
 }
+/** One Spansh generation's bounds, as `spansh_chain::Generation::bounds` reports them. */
+export interface GenerationBounds {
+	artifact: string;
+	kind: string;
+	etag?: string;
+	complete: boolean;
+	nominal_cutoff: string;
+	observed_data_cutoff?: string | null;
+	window_start?: string | null;
+	effective_cutoff?: string | null;
+	shortfall_seconds?: Numeric | null;
+}
+export interface AcceptedGap { start: string; end: string; accepted_by_operator?: boolean }
+export interface SpanshCoverage {
+	scope_hash?: string;
+	chain?: SpanshChain;
+	nominal_covered_until?: string | null;
+	accepted_gaps?: AcceptedGap[];
+	latest_generations?: GenerationBounds[];
+	/** Newest generations, oldest first; absent from status written by older releases. */
+	generations?: GenerationBounds[];
+	generations_truncated?: boolean;
+	superseded_bootstraps?: string[];
+	broken_chain?: { recovery_command?: string } | null;
+}
+export interface EvidenceSource {
+	label: string;
+	observations: Numeric;
+	first_seen?: string | null;
+	last_seen?: string | null;
+}
 export interface CoverageData {
-	spansh_coverage?: { chain: SpanshChain; nominal_covered_until?: string | null };
+	spansh_coverage?: SpanshCoverage & { chain: SpanshChain };
+	/** Retained evidence by source, and EDDN live observations per UTC day. */
+	evidence?: { sources?: EvidenceSource[]; eddn_days?: [string, Numeric][] };
 	schema: Numeric;
 	age_reference?: string;
 	systems?: Numeric;
@@ -67,10 +100,14 @@ export interface LocalCheckpoint extends Checkpoint {
 	restarted?: boolean;
 	modified_at_unix?: Numeric | null;
 }
+/** `active` imports are running; the rest are finished or idle. */
+export type ImportClassification = "active" | "complete" | "superseded" | "stopped";
 export interface ImportProgress {
 	root: string;
 	scope_hash: string;
 	source: string;
+	classification?: ImportClassification;
+	first_observed_at?: string;
 	latest: Checkpoint & {
 		observed_at: string;
 		source_position?: Numeric | null;
@@ -88,10 +125,7 @@ export interface MaintenanceStatus {
 	next_poll: string | null;
 	last_error: string | null;
 	lease_holder: string | null;
-	chain_state: {
-		chain?: { baseline_status?: string; covered_until?: string | null };
-		broken_chain?: { recovery_command?: string } | null;
-	} | null;
+	chain_state: SpanshCoverage | null;
 }
 export interface ImportFeed extends Feed {
 	database_bytes?: Numeric;

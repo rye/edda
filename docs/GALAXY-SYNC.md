@@ -575,10 +575,8 @@ idempotent and independent of the optional online galaxy indexes.
   plus a sample on completion, SIGINT, SIGTERM or a storage reserve/budget stop. A stop
   reports the last durable prefix and exits nonzero. Progress history is
   retained without automatic pruning, at about 1,440 rows per day for each
-  active import. To prune it manually, the operator can run a date-bounded
-  `DELETE` on the writer database, for example
-  `DELETE FROM edda_galaxy.import_progress WHERE observed_at < now() - interval '30 days';`.
-  Choose a cutoff that preserves any history the dashboard needs.
+  active import. Use `import-progress prune`, described below, to thin
+  finished imports.
 - Disk fields report available and total bytes for the sync root and optionally
   `database_volume_path` (`--database-volume-path` or
   `EDDA_GALAXY_DATABASE_VOLUME_PATH`). The existing `--database-volume` also
@@ -615,6 +613,72 @@ idempotent and independent of the optional online galaxy indexes.
   continue accumulating during outages. The durable import checkpoint remains
   authoritative. Missing tables produce a warning and disable further reporting
   for the command.
+
+### Import classification
+
+The dashboard imports feed (`/v1/dashboard/galaxy/imports`) returns one entry
+per root, scope and source. Each entry carries `classification`,
+`first_observed_at` (the source's oldest retained sample), `latest` and up to
+500 downsampled `history` samples from the last seven days. When the dashboard
+database login can read `edda_galaxy.maintenance_status`, the feed also
+returns that row as `maintenance`. Both the Rust API and the Bun dashboard run
+the same query, so the two feeds agree.
+
+Classification uses the newest sample and the maintenance status row. The
+rules apply in this order:
+
+| Classification | Rule |
+| --- | --- |
+| `complete` | The newest sample is complete. |
+| `active` | The newest sample is less than 30 minutes old, or maintenance is downloading or importing this artifact (`tier` and `etag` match a listed generation). |
+| `superseded` | The chain lists the artifact in `superseded_bootstraps`, or it is an incomplete day, week or month generation whose nominal cutoff is at or before `chain.covered_until`. |
+| `stopped` | Anything else, for example a full dump stopped on purpose. A stopped import can resume. |
+
+A running import records a sample about once a minute while its batches
+commit. Telemetry write retries back off to at most 10 minutes, so the
+30-minute window keeps a slow or briefly unreachable import `active`. A
+stopped import is reported as `active` for up to 30 minutes after its last
+sample. Maintenance writes `chain_state` when a cycle starts and when it ends,
+so an artifact first imported in the current cycle is usually not listed yet
+and relies on the recency rule. The maintenance rules (`active` through
+maintenance, and `superseded`) apply only to imports whose `scope_hash`
+matches `chain_state.scope_hash`. An import of the same artifact under another
+scope is classified by completion and recency alone.
+
+The maintenance `chain_state` lists up to 256 generations with the newest
+nominal cutoffs as `generations`, oldest first. It sets `generations_truncated`
+when older entries were omitted, and lists `superseded_bootstraps`. Each
+generation reports `artifact`, `kind`, `etag`, `complete`, `nominal_cutoff`,
+`observed_data_cutoff`, `window_start`, `effective_cutoff` and
+`shortfall_seconds`. `latest_generations` still names the newest generation
+of each kind. Classification and the coverage timeline read both lists, so a
+truncated `generations` list keeps the current full dump and month bootstrap.
+A status row written by an earlier release has only `latest_generations`, and
+the first maintenance cycle after the upgrade writes the full list. A missing
+or unreadable status row leaves only the completion and recency rules.
+
+### Prune finished import progress
+
+`import-progress prune` thins the samples of `complete` and `superseded`
+sources, classified by the same rules. It leaves `active` and `stopped`
+sources untouched. A pruned source keeps its first and last samples plus the
+newest sample in each of `--samples` (default 120) equal time buckets between
+them. The buckets depend only on the first and last samples, which are always
+kept, so a repeated run deletes nothing.
+
+The command is a dry run unless `--apply` is given. A dry run reports each
+source's classification, sample count, time range and the number of samples
+it would delete. `--limit` (default 100,000) caps the samples deleted in one
+run; run the command again to continue. Each source is pruned in its own
+transaction under the reporter's advisory lock. A source that gained a sample
+since classification is reported as `changed` and skipped. The command needs
+only `--database-url` (or `DATABASE_URL`) for the writer database. It does not
+need an initialized sync root.
+
+```sh
+"$SYNC" import-progress prune
+"$SYNC" import-progress prune --apply
+```
 
 Coverage counts use JSON numbers. Population sums use decimal strings. The
 sparse 256 × 256 galaxy grid covers X −45,000 to +45,000 and Z −25,000 to

@@ -40,8 +40,11 @@ function Dashboard() {
 }
 
 function GalaxyRoute() {
-	const coverage = useFeed<CoverageFeed>("coverage", useContext(sessionContext));
-	return <GalaxyDirectoryView {...coverage} />;
+	const credentials = useContext(sessionContext);
+	const coverage = useFeed<CoverageFeed>("coverage", credentials);
+	// The timeline reads the live Spansh chain and import states from the imports feed.
+	const imports = useFeed<ImportFeed>("imports", credentials);
+	return <GalaxyDirectoryView {...coverage} imports={imports.data} />;
 }
 
 function BackfillRoute() {

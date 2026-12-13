@@ -166,7 +166,7 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 			const cursor = chart.querySelector(".cursor")?.getAttribute("d");
 			expect(cursor).toBeDefined();
 			expect(spoken).toContain("store p50 243 µs");
-			expect(get('.table-frame').textContent).toContain("Unavailable");
+			expect(get('.backfill .table-frame').textContent).toContain("Unavailable");
 			expect(chart.querySelector(".p50_micros path")?.getAttribute("d")).toMatch(/^M \S+ \S+ V \S+ H /);
 			expect(chart.querySelector(".max_micros path")?.getAttribute("d")).toMatch(/L /);
 			expect(chart.querySelectorAll(".p50_micros path")).toHaveLength(2);

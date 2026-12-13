@@ -5,7 +5,8 @@ import {
 	ageLabels, cellAt, colorScale, colorStorageKey, defaultColors, fullView, gridExtent, indexGrid, projectGrid, rampStops, readColors,
 	type AgeFilter, type ColorSettings, type Point, type Position, type Scale, type View,
 } from "./density-map";
-import { number, type CoverageData, type CoverageFeed, type DensityGrid, type Landmark, type Snapshot } from "./feeds";
+import { CoverageTimeline } from "./coverage-timeline";
+import { number, type CoverageData, type CoverageFeed, type DensityGrid, type ImportFeed, type Landmark, type Snapshot } from "./feeds";
 import { FeedStatus, Metrics } from "./shared";
 import { CellSystems, SystemInspector, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import { useDensityView, type ViewControl } from "./use-density-view";
@@ -411,7 +412,7 @@ function SnapshotCard({ kind, snapshot, colors, setColors, marker, inspectCell }
 	</section>;
 }
 
-type CoverageProps = { data?: CoverageFeed; status?: string };
+type CoverageProps = { data?: CoverageFeed; status?: string; imports?: ImportFeed };
 
 export function GalaxyDirectoryView(props: CoverageProps) {
 	const { available, address, invalid, summary, revision, select } = useSystemSelection();
@@ -432,7 +433,7 @@ export function GalaxyDirectoryView(props: CoverageProps) {
 		sidebar={available && (address || invalid || cell) ? sidebar : undefined} />;
 }
 
-export function GalaxyView({ data, status, marker, inspectCell, sidebar, explore }:
+export function GalaxyView({ data, status, imports, marker, inspectCell, sidebar, explore }:
 	CoverageProps & DirectoryMap & { sidebar?: ReactNode; explore?: ReactNode }) {
 	const [colors, setColors] = useState(() => {
 		try { return readColors(window.localStorage); }
@@ -446,6 +447,7 @@ export function GalaxyView({ data, status, marker, inspectCell, sidebar, explore
 		<h1 id="galaxy-heading">Galaxy coverage</h1>
 		{explore}
 		<FeedStatus data={data} status={status} />
+		<CoverageTimeline imports={imports} coverage={data} />
 		<div className={sidebar ? "galaxy-exploration" : undefined}>
 			<div className="snapshots">
 				<SnapshotCard kind="store" snapshot={data?.snapshots?.store} colors={colors} setColors={setColors}

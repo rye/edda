@@ -371,3 +371,114 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 	assert_eq!(phases[1]["trend"], json!([]));
 	Ok(())
 }
+
+/// Classification by source; imports outside the chain's scope are keyed `scope/source`.
+fn classifications(value: &Value) -> std::collections::BTreeMap<String, String> {
+	value["imports"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|row| {
+			let source = row["source"].as_str().unwrap();
+			let key = match row["scope_hash"].as_str().unwrap() {
+				"scope" => source.to_owned(),
+				scope => format!("{scope}/{source}"),
+			};
+			(key, row["classification"].as_str().unwrap().to_owned())
+		})
+		.collect()
+}
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL import classification fixture"]
+async fn galaxy_imports_classify_sources_from_maintenance_status() -> anyhow::Result<()> {
+	let pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate(&mut db).await?;
+	let pool = PgPoolOptions::new()
+		.connect_with(database.options())
+		.await?;
+	let fixture = Fixture::new();
+	let app = test_app(&fixture);
+	let new_router = || router(app.clone(), None, Some(pool.clone()));
+	sqlx::raw_sql(
+		r"
+		INSERT INTO edda_galaxy.import_progress
+			(root, scope_hash, source, observed_at, ordinal, selected, outside, deferred, complete)
+		VALUES
+			('root', 'scope', 'complete-month', now() - interval '2 days', 10, 1, 0, 0, false),
+			('root', 'scope', 'complete-month', now() - interval '1 day', 20, 2, 0, 0, true),
+			('root', 'scope', 'abandoned-month', now() - interval '1 day', 5, 1, 0, 0, false),
+			('root', 'scope', 'covered-day', now() - interval '1 day', 5, 1, 0, 0, false),
+			('root', 'scope', 'importing-day', now() - interval '1 hour', 5, 1, 0, 0, false),
+			('root', 'scope', 'recent-full', now() - interval '1 minute', 5, 1, 0, 0, false),
+			('root', 'scope', 'slow-full', now() - interval '20 minutes', 5, 1, 0, 0, false),
+			('root', 'scope', 'stopped-full', now() - interval '1 day', 5, 1, 0, 0, false),
+			('root', 'other', 'abandoned-month', now() - interval '1 day', 5, 1, 0, 0, false),
+			('root', 'other', 'importing-day', now() - interval '1 hour', 5, 1, 0, 0, false);
+		",
+	)
+	.execute(&mut db)
+	.await?;
+	// Without a status row, only completion and recency classify imports.
+	let progress = read_feed(&new_router(), "imports").await?;
+	assert!(progress.get("maintenance").is_none());
+	let bare = classifications(&progress);
+	assert_eq!(bare["complete-month"], "complete");
+	assert_eq!(bare["recent-full"], "active");
+	assert_eq!(bare["slow-full"], "active");
+	assert_eq!(bare["abandoned-month"], "stopped");
+	let month = progress["imports"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|row| row["source"] == "complete-month")
+		.unwrap();
+	assert!(
+		month["first_observed_at"].as_str().unwrap()
+			< month["latest"]["observed_at"].as_str().unwrap()
+	);
+
+	sqlx::raw_sql(
+		r#"
+		INSERT INTO edda_galaxy.maintenance_status (phase, tier, etag, ordinal, chain_state)
+		VALUES ('importing', 'day', '"current"', 18446744073709551, jsonb_build_object(
+			'scope_hash', 'scope',
+			'chain', jsonb_build_object('covered_until', now() - interval '12 hours'),
+			'generations', jsonb_build_array(
+				jsonb_build_object('artifact', 'covered-day', 'kind', 'day', 'etag', '"old"',
+					'complete', false, 'nominal_cutoff', now() - interval '2 days'),
+				jsonb_build_object('artifact', 'importing-day', 'kind', 'day', 'etag', '"current"',
+					'complete', false, 'nominal_cutoff', now()),
+				jsonb_build_object('artifact', 'stopped-full', 'kind', 'full', 'etag', '"full"',
+					'complete', false, 'nominal_cutoff', now() - interval '3 days')),
+			'superseded_bootstraps', jsonb_build_array('abandoned-month')));
+		"#,
+	)
+	.execute(&mut db)
+	.await?;
+	let progress = read_feed(&new_router(), "imports").await?;
+	assert_eq!(progress["maintenance"]["phase"], "importing");
+	assert_eq!(
+		progress["maintenance"]["ordinal"],
+		18_446_744_073_709_551_i64
+	);
+	assert!(progress["maintenance"].get("singleton").is_none());
+	let classified = classifications(&progress);
+	for (source, expected) in [
+		("complete-month", "complete"),
+		("abandoned-month", "superseded"),
+		("covered-day", "superseded"),
+		("importing-day", "active"),
+		("recent-full", "active"),
+		("slow-full", "active"),
+		("stopped-full", "stopped"),
+		// The same artifacts imported under another scope ignore the chain.
+		("other/abandoned-month", "stopped"),
+		("other/importing-day", "stopped"),
+	] {
+		assert_eq!(classified[source], expected, "{source}");
+	}
+	Ok(())
+}

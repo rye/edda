@@ -56,6 +56,50 @@ the stack. The same legend controls both layouts. A family collapses to its
 title when all of its series are hidden. The latency data table lists each
 phase's family.
 
+Backfill lists `active` imports first. Complete, superseded and stopped
+imports sit behind **Show finished imports (N)**, where N counts them, and the
+browser remembers the toggle. Each card shows its classification and the time
+range from its first retained sample to its latest. Imports from a feed without
+a classification stay visible. See
+[import classification](../../docs/GALAXY-SYNC.md#import-classification).
+
+### Coverage timeline
+
+The Galaxy page opens with one coverage timeline. It reads the imports feed for
+the live Spansh chain from the maintenance status. When that is unavailable, it
+uses the `spansh_coverage` recorded in the latest coverage snapshot. EDDN spans
+come from the store snapshot's evidence section. The chart has one horizontal
+UTC time axis and these lanes:
+
+- **Full dump**: from the start of the axis to the dump's cutoff, which is
+  marked with a tick. An incomplete dump is drawn dashed, and its details
+  report the source progress.
+- **1-month**, **7-day** and **1-day**: each generation's window, from
+  `window_start` (or its nominal window) to its effective cutoff. Complete
+  generations are solid. Generations that add no coverage sit on a thinner
+  track: active ones are outlined, stopped or incomplete ones are dashed, and
+  superseded ones are hatched.
+- **EDDN live**: runs of consecutive UTC days with live observations. Its
+  hover details include the capture start.
+- **EDDN archives**: the first to last archive observation.
+
+The EDDN lanes appear only when a store snapshot reports them. Behind the lanes,
+a tinted band marks the chain's `continuous_since` to `covered_until`. Each
+gap in the chain is shaded across the Spansh lanes and labeled beneath the
+plot. An accepted gap uses a gray hatch. An unaccepted gap uses a red fill and
+the label **Unaccepted gap**. A dashed marker labeled **Next** shows the next
+expected cutoff, the first 22:00 UTC after the covered end plus the 15-minute
+join tolerance. When labels beneath the plot would overlap, unaccepted gaps
+keep theirs first, then the next marker, then accepted gaps. A gap without a
+label is still shaded, focusable and listed in **Timeline data**.
+
+Hover over or focus a segment, gap or marker to see its artifact, cutoffs,
+window, ordinal, source progress and status in the details region below the
+chart. Zoom buttons switch between all history and the last 90, 30 or 7 days.
+Layer toggles hide or show each lane, the covered band, gaps and the next
+marker. The browser remembers both the zoom and the layers. **Timeline data**
+lists every segment and gap as a table.
+
 ## Install and verify
 
 Use **Bun 1.4.5**, pinned in `package.json` and the repository's `mise.toml`;

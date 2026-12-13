@@ -10,6 +10,9 @@ use std::path::Path;
 
 type Instant = DateTime<Utc>;
 const TOLERANCE: TimeDelta = TimeDelta::minutes(15);
+/// Status lists at most this many generations, newest cutoffs first, so the
+/// maintenance status row and dashboard feeds stay bounded.
+pub const STATUS_GENERATIONS: usize = 256;
 
 /// The latest scheduled 22:00 UTC cutoff at or before publication.
 pub fn cutoff(published: Instant) -> Instant {
@@ -93,6 +96,7 @@ impl Generation {
 		json!({
 			"artifact": self.artifact,
 			"kind": self.kind,
+			"etag": self.etag,
 			"complete": self.complete,
 			"nominal_cutoff": self.cutoff,
 			"observed_data_cutoff": self.observed_data_cutoff,
@@ -282,11 +286,21 @@ impl State {
 			.filter(|g| g.complete && window_start(&g.kind, g.cutoff).is_some())
 			.map(|g| g.cutoff)
 			.max();
+		let mut recent: Vec<_> = self.generations.iter().collect();
+		recent.sort_unstable_by_key(|g| {
+			std::cmp::Reverse((g.cutoff, g.kind.as_str(), g.artifact.as_str()))
+		});
+		let generations_truncated = recent.len() > STATUS_GENERATIONS;
+		recent.truncate(STATUS_GENERATIONS);
+		recent.reverse();
+		let generations: Vec<_> = recent.into_iter().map(Generation::bounds).collect();
 		json!({"scope_hash":self.scope_hash,
 			"chain":Chain::from_generations(&self.generations),
 			"nominal_covered_until":nominal_covered_until,
 			"accepted_gap":self.accepted_gaps.first(),"accepted_gaps":self.accepted_gaps,
-			"latest_generations":latest})
+			"latest_generations":latest,
+			"generations":generations,"generations_truncated":generations_truncated,
+			"superseded_bootstraps":self.superseded_bootstraps})
 	}
 
 	pub fn local_status(&self, root: &Path) -> Result<Value> {
@@ -797,6 +811,41 @@ mod tests {
 		let raw: Value = load(&root.path().join(FILE))?;
 		assert_eq!(raw["accepted_gap"], gap);
 		Ok(())
+	}
+
+	#[test]
+	fn status_lists_recent_generations_and_superseded_bootstraps() {
+		let mut state = State {
+			scope_hash: "scope".into(),
+			..State::default()
+		};
+		for day in 0..300 {
+			state
+				.generations
+				.push(generation(&artifact("day", day), true));
+		}
+		let abandoned = generation(&artifact("month", 2), false);
+		state
+			.superseded_bootstraps
+			.insert(abandoned.artifact.clone());
+		state.generations.push(abandoned);
+		let status = state.status();
+		let listed = status["generations"].as_array().unwrap();
+		assert_eq!(listed.len(), STATUS_GENERATIONS);
+		assert_eq!(status["generations_truncated"], true);
+		// The newest cutoffs survive, listed oldest first.
+		assert_eq!(
+			listed.last().unwrap()["nominal_cutoff"],
+			json!(cutoff(publication(299)))
+		);
+		assert!(listed.windows(2).all(|pair| {
+			pair[0]["nominal_cutoff"].as_str() <= pair[1]["nominal_cutoff"].as_str()
+		}));
+		assert_eq!(listed[0]["etag"], "\"44\"");
+		assert_eq!(
+			status["superseded_bootstraps"],
+			json!([artifact("month", 2).id()])
+		);
 	}
 
 	#[test]

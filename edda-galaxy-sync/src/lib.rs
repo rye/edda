@@ -13,6 +13,7 @@ mod db_retry;
 mod download;
 mod explorer_tiles;
 mod gaps;
+mod import_progress;
 mod parser;
 #[cfg(test)]
 mod parser_tests;

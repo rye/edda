@@ -177,7 +177,8 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 		}
 		const apply = (...args: string[]) => psql("-d", database.name, ...args);
 		await apply("-c", "CREATE SCHEMA edda_galaxy", "-f", join(repo, "migrations/0044_galaxy_import_progress.sql"),
-			"-f", join(repo, "migrations/0045_galaxy_write_timing.sql"));
+			"-f", join(repo, "migrations/0045_galaxy_write_timing.sql"),
+			"-f", join(repo, "migrations/0052_galaxy_maintenance.sql"));
 		await apply("-c", `
 			INSERT INTO edda_galaxy.import_progress
 				(root, scope_hash, observed_at, source, ordinal, selected, outside, deferred,
@@ -186,6 +187,18 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 					'synthetic', 9007199254740993, 2, 3, 0, false, 100, 1000, 4567),
 				('fixture', 'scope', date_trunc('minute', now()) - interval '1 minute',
 					'synthetic', 9007199254741593, 202, 403, 0, false, 400, 1000, 5678);
+			-- One older source per remaining classification.
+			INSERT INTO edda_galaxy.import_progress
+				(root, scope_hash, observed_at, source, ordinal, selected, outside, deferred, complete)
+			VALUES ('fixture', 'scope', now() - interval '2 days', 'finished', 10, 1, 0, 0, false),
+				('fixture', 'scope', now() - interval '1 day', 'finished', 20, 2, 0, 0, true),
+				('fixture', 'scope', now() - interval '1 day', 'abandoned', 5, 1, 0, 0, false),
+				('fixture', 'scope', now() - interval '1 day', 'halted', 5, 1, 0, 0, false);
+			INSERT INTO edda_galaxy.maintenance_status (phase, tier, etag, ordinal, chain_state)
+			VALUES ('idle', 'month', '"fixture"', 9007199254740993, jsonb_build_object(
+				'scope_hash', 'scope', 'chain', jsonb_build_object('covered_until', now() - interval '12 hours'),
+				'generations', jsonb_build_array(jsonb_build_object('artifact', 'abandoned', 'kind', 'month',
+					'complete', false, 'nominal_cutoff', now() - interval '2 days'))));
 			INSERT INTO edda_galaxy.write_timing
 			SELECT finish - interval '1 minute', finish, 'fixture', 'source', 'import', 'stage',
 				100, 17, 9007199254740993, 9007199254740993, 3, 15, 0,
@@ -238,6 +251,11 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 				expect(payload.status).toBe("available");
 				expect(payload.database_bytes).toBeGreaterThan(0);
 				expect(payload.imports[0].latest.items_per_second).toBe(10);
+				expect(Object.fromEntries(payload.imports.map((row: { source: string; classification: string }) =>
+					[row.source, row.classification]))).toEqual({
+					synthetic: "active", finished: "complete", abandoned: "superseded", halted: "stopped",
+				});
+				expect(payload.maintenance.phase).toBe("idle");
 				expect(payload.local).toBeUndefined();
 			}
 			if (path.endsWith("/write-timing")) {

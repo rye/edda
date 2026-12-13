@@ -23,6 +23,7 @@ struct Fixture {
 	options: PgConnectOptions,
 	scope: Scope,
 	sample_interval: Duration,
+	preparation: Preparation,
 }
 
 impl Fixture {
@@ -42,8 +43,14 @@ impl Fixture {
 				..Progress::default()
 			}
 		};
-		let mut db = PgConnection::connect_with(&self.options).await?;
-		let pool = prefetch_pool(self.options.clone());
+		let mut db = PgConnection::connect_with(
+			&self
+				.options
+				.clone()
+				.application_name("spansh-fixture-writer"),
+		)
+		.await?;
+		let pool = prefetch_pool(self.options.clone(), self.preparation);
 		let mut budget = budget::Monitor::load(&self.root)?;
 		budget.sample_interval = self.sample_interval;
 		let config = reporting::Config::default();
@@ -61,6 +68,7 @@ impl Fixture {
 		let root = self.root.clone();
 		let scope = self.scope.clone();
 		let mut observer = observer;
+		let preparation = self.preparation;
 		tokio::task::spawn_blocking(move || {
 			let stop = Arc::new(AtomicBool::new(false));
 			let signal = Arc::clone(&stop);
@@ -72,7 +80,9 @@ impl Fixture {
 				}),
 				|| {
 					let source = VerifiedArtifact::fixture(&root.join("source.json"))?;
+					let limit = StorageLimit::load(&root)?;
 					Import {
+						preparation,
 						timing: Timing {
 							group: FAULT_WINDOW,
 							checkpoint: FAULT_WINDOW,
@@ -85,7 +95,7 @@ impl Fixture {
 						artifact: "fixture",
 						coverage_artifact: None,
 						checkpoint: CheckpointTarget::File(&root.join("progress.json")),
-						limit: &StorageLimit::default(),
+						limit: &limit,
 						guard: &ResourceGuard {
 							root: root.clone(),
 							database_volume: None,
@@ -204,6 +214,7 @@ fn galaxy_wide_parser_admits_distant_systems_and_defers_unlocated_ones() -> Resu
 	let (send, mut recv) = mpsc::channel(2);
 	Import {
 		timing: Timing::default(),
+		preparation: Preparation::default(),
 		source: &source,
 		encoding: "raw",
 		bound: 1024,
@@ -251,6 +262,7 @@ async fn checkpoint_counts_rejected_older_dump_fields() -> Result<()> {
 		root: root.path().to_path_buf(),
 		options: database.options(),
 		sample_interval: FAULT_WINDOW,
+		preparation: Preparation::default(),
 		scope: Scope::Box {
 			center_ly: [0.; 3],
 			half_extent_ly: 500.,
@@ -302,6 +314,7 @@ async fn prove_group_recovery(mut db: PgConnection, options: PgConnectOptions) -
 		root: root.path().to_path_buf(),
 		options,
 		sample_interval: FAULT_WINDOW,
+		preparation: Preparation::default(),
 		scope: Scope::Box {
 			center_ly: [0.; 3],
 			half_extent_ly: 500.,
@@ -572,14 +585,20 @@ async fn checkpoint_waits_for_the_first_preparation_and_commit() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "explicit throwaway database on a running local PostgreSQL instance"]
-async fn busy_preparation_pool_falls_back_to_inline() -> Result<()> {
-	let database = edda_test_support::TestDatabase::create().await?;
+#[ignore = "explicit owned PostgreSQL busy preparation pool proof"]
+async fn busy_preparation_pool_preserves_unprepared_batches() -> Result<()> {
+	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	edda_galaxy::migrate(&mut db).await?;
-	let pool = prefetch_pool(database.options());
-	let _first = pool.acquire().await?;
-	let _second = pool.acquire().await?;
+	let settings = Preparation {
+		workers: 2,
+		deadline: Duration::from_millis(1500),
+		..Preparation::default()
+	};
+	let pool = prefetch_pool(database.options(), settings);
+	let first_reader = pool.acquire().await?;
+	let second_reader = pool.acquire().await?;
 	let (send, parsed) = mpsc::channel(1);
 	send.send(Batch {
 		progress: Progress {
@@ -600,7 +619,7 @@ async fn busy_preparation_pool_falls_back_to_inline() -> Result<()> {
 	let counts = Arc::new(std::sync::Mutex::new((0, 0)));
 	let observed = Arc::clone(&counts);
 	let ((), batch) = tokio::join!(
-		prepare_queue(parsed, ordered, pool, "fixture"),
+		prepare_queue(parsed, ordered, pool, "fixture", settings, Box::new(|_| {})),
 		edda_galaxy::write_timing::observe(
 			Box::new(move |sample| {
 				if let Some((phase, _, _, error)) = sample {
@@ -637,9 +656,123 @@ async fn busy_preparation_pool_falls_back_to_inline() -> Result<()> {
 	let batch = batch?;
 	assert!(batch.prepared.is_none());
 	assert_eq!(*counts.lock().unwrap(), (1, 1));
-	ChunkTimings::default()
-		.ingest(&mut db, &batch, "fixture", &mut RejectionCounts::default())
-		.await?;
-	assert!(edda_galaxy::read_system(&mut db, 1).await?.is_some());
+	assert_eq!(batch.batch.progress.ordinal, 1);
+	drop((first_reader, second_reader, db));
+	pg.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL Spansh preparation deadline proof"]
+async fn slow_preparation_and_unlocked_fallback() -> Result<()> {
+	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut blocker = database.connect().await?;
+	let mut probe = database.connect().await?;
+	edda_galaxy::migrate(&mut blocker).await?;
+
+	assert_shared_payload_read(&mut blocker).await?;
+
+	for expires in [false, true] {
+		let scratch = tempfile::tempdir()?;
+		fs::write(
+			scratch.path().join("source.json"),
+			serde_json::to_vec(&[system(7)])?,
+		)?;
+		configure_budget(scratch.path(), 0)?;
+		// Admission must only inspect the filesystem while the table is locked.
+		let budget_path = scratch.path().join(crate::storage_limit::CONFIG_FILE);
+		let mut config: Value = load(&budget_path)?;
+		config["ceiling_bytes"] = Value::Null;
+		config["disk_floor"] = json!({"database_volume": scratch.path(), "reserve_bytes": 1});
+		crate::storage::atomic(&budget_path, &config)?;
+		let mut fixture = Fixture {
+			root: scratch.path().to_path_buf(),
+			// The cluster's short lock timeout would mask the reader deadline.
+			options: database.options().options([("lock_timeout", "0")]),
+			sample_interval: FAULT_WINDOW,
+			preparation: Preparation::default(),
+			scope: Scope::Box {
+				center_ly: [0.; 3],
+				half_extent_ly: 500.,
+			},
+		};
+		if expires {
+			fixture.preparation.deadline = Duration::from_secs(3);
+		}
+		let mut lock = blocker.begin().await?;
+		sqlx::query("LOCK TABLE edda_galaxy.baseline_system IN ACCESS EXCLUSIVE MODE")
+			.execute(&mut *lock)
+			.await?;
+		let (failures, fallbacks) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+		let (failed, retried) = (Arc::clone(&failures), Arc::clone(&fallbacks));
+		let import = fixture.run(move |phase, _, error, _| match phase {
+			Phase::Prepare if error => {
+				failed.fetch_add(1, Ordering::Relaxed);
+			}
+			Phase::PrepareFallback => {
+				retried.fetch_add(1, Ordering::Relaxed);
+			}
+			_ => {}
+		});
+		let release = async {
+			timeout(Duration::from_secs(12), async {
+				loop {
+					let waiting: bool = sqlx::query_scalar(
+						"SELECT EXISTS (SELECT FROM pg_stat_activity
+						 WHERE datname=current_database() AND wait_event_type='Lock'
+						 AND query LIKE 'SELECT address, chunk, ordinal FROM edda_galaxy.baseline_system%'
+						 AND (NOT $1 OR application_name='spansh-fixture-writer'))",
+					)
+					.bind(expires)
+					.fetch_one(&mut probe)
+					.await?;
+					if waiting && (!expires || failures.load(Ordering::Relaxed) == 1) {
+						break;
+					}
+					tokio::time::sleep(Duration::from_millis(20)).await;
+				}
+				Ok::<_, anyhow::Error>(())
+			})
+			.await??;
+			if expires {
+				let free: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(3671360037)")
+					.fetch_one(&mut probe)
+					.await?;
+				assert!(free, "fallback lookup held the baseline write lock");
+			} else {
+				tokio::time::sleep(Duration::from_millis(5200)).await;
+			}
+			lock.commit().await?;
+			Ok::<_, anyhow::Error>(())
+		};
+		let (imported, released) = tokio::join!(import, release);
+		released?;
+		imported?;
+		assert_eq!(fallbacks.load(Ordering::Relaxed), usize::from(expires));
+		assert!(load::<Progress>(&fixture.checkpoint())?.complete);
+	}
+	pg.stop().await
+}
+
+async fn assert_shared_payload_read(db: &mut PgConnection) -> Result<()> {
+	// Both batches touch the same stored chunk. Each batch reports one
+	// distinct chunk, but the shared payload is fetched and decoded once.
+	edda_galaxy::ingest_spansh_chunk(db, &[system(7), system(8)], "seed").await?;
+	let samples = Arc::new(Mutex::new(Vec::new()));
+	let observed = Arc::clone(&samples);
+	edda_galaxy::write_timing::observe(
+		Box::new(move |sample| {
+			if let Some((Phase::PreparePayload | Phase::PrepareChunks, _, rows, false)) = sample {
+				observed.lock().unwrap().push(rows);
+			}
+		}),
+		edda_galaxy::prepare_spansh_group(
+			db,
+			vec![vec![system(7)].into(), vec![system(8)].into()],
+			"fixture",
+		),
+	)
+	.await?;
+	assert_eq!(*samples.lock().unwrap(), [1, 1, 1]);
 	Ok(())
 }

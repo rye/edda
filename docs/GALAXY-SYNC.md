@@ -1290,7 +1290,11 @@ recompute percentiles from their sum.
 | `prepare` | Speculative baseline preparation, including reader acquisition, fetch, reconciliation, and encoding. Row units are system inputs on success. |
 | `prepare_wait` | Writer time waiting on an ordered preparation job. Checkpoint and group deadlines can split one job into several wait samples. No rows counted. |
 | `prepare_hit` | Prepared membership validated under the writer lock. One row unit per chunk. |
-| `prepare_fallback` | Fetch and reconcile after prepared membership failed validation. One row unit per successfully recomputed chunk. |
+| `prepare_lookup` | Read admitted baseline membership for admitted addresses. Row units are matched addresses. |
+| `prepare_payload` | Fetch and decode the payloads shared by a preparation group. Row units are distinct chunks fetched. |
+| `prepare_chunks` | Count the distinct stored chunks referenced by each prepared batch. |
+| `prepare_reconcile` | Reconcile and encode one batch. Row units are admitted addresses. |
+| `prepare_fallback` | Retry a failed prefetch before the write group or rebuild after membership validation fails. Sample count gives fallback attempts. |
 | `entity_upsert` | Entity insert or update statement. |
 | `entity_lock` | Read of the current entity with a row lock. One row per successful read. |
 | `evidence_insert`, `evidence_refs`, `evidence_prune` | Evidence insert, reference update and bounded cleanup statements. |
@@ -1341,3 +1345,32 @@ for the selected role and database before opening fresh connections. Keep
 `log_analyze` off initially and review overhead and log exposure before
 collecting plans. Remove the diagnostic settings when finished.
 [PostgreSQL auto_explain documentation](https://www.postgresql.org/docs/current/auto-explain.html)
+
+### Spansh preparation settings
+
+Set these environment variables for retained-store Spansh runs through
+`import`, `maintain`, or `import-shards`.
+
+| Variable | Default | Range |
+| --- | ---: | ---: |
+| `EDDA_SPANSH_PREPARE_WORKERS` | 4 | 1–16 |
+| `EDDA_SPANSH_PREPARE_QUEUE` | 4 | 1–32 |
+| `EDDA_SPANSH_PREPARE_STATEMENT_TIMEOUT_MS` | 30000 | 1–30000 |
+| `EDDA_SPANSH_PREPARE_DEADLINE_MS` | 30000 | 1–30000 |
+
+Queue depth applies independently to the parsed and ordered queues. Increasing
+either concurrency setting can increase memory and database I/O. The deadline
+includes reader connection acquisition. The writer waits for the first batch
+in order. If its prefetch fails, the writer retries preparation once before
+opening the write group, with the configured statement timeout and deadline.
+If that retry fails, the import exits with its committed checkpoint. A
+membership change detected during validation can still require reconciliation
+under the advisory lock.
+
+The timing feed reports membership lookup, payload fetch and decode, and
+reconciliation as `prepare_lookup`, `prepare_payload`, and
+`prepare_reconcile`. A reader combines up to four batches already queued and
+fetches each distinct chunk once for that group. Payload rows count distinct
+chunks in each fetch.
+`prepare_chunks` reports the number of distinct chunks per batch.
+`prepare_fallback` counts preparation retries and stale snapshot rebuilds.

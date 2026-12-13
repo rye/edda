@@ -14,6 +14,7 @@ use crate::{
 use anyhow::{Context, Result};
 use edda_galaxy::PreparedSpanshChunk;
 use edda_galaxy::write_timing::{Observer, Phase, measure, observe_blocking, record_elapsed};
+use serde_json::Value;
 use sqlx::{Connection, PgConnection, PgPool};
 use std::{
 	cell::Cell,
@@ -25,30 +26,89 @@ use std::{
 };
 use tokio::{
 	runtime::Handle,
-	sync::{Semaphore, mpsc},
+	sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
 	task::JoinHandle,
 	time::timeout,
 };
 
-const QUEUED_CHUNKS: usize = 2;
 const GROUP_CHUNKS: usize = 4;
-const PREPARE_WORKERS: usize = 2;
-const PREPARE_ACQUIRE_TIMEOUT: Duration = Duration::from_millis(1500);
 
-pub fn prefetch_pool(options: sqlx::postgres::PgConnectOptions) -> PgPool {
-	sqlx::postgres::PgPoolOptions::new()
-		.max_connections(u32::try_from(PREPARE_WORKERS).expect("worker count fits in u32"))
-		.acquire_timeout(PREPARE_ACQUIRE_TIMEOUT)
-		.after_connect(|db, _| {
-			Box::pin(async move {
-				for setting in [
-					"SET default_transaction_read_only = on",
-					"SET statement_timeout = '5s'",
-					"SET idle_in_transaction_session_timeout = '5s'",
-				] {
-					sqlx::query(setting).execute(&mut *db).await?;
+#[derive(Clone, Copy)]
+pub struct Preparation {
+	workers: u32,
+	queue: u32,
+	statement_timeout: Duration,
+	deadline: Duration,
+}
+
+impl Default for Preparation {
+	fn default() -> Self {
+		Self {
+			workers: 4,
+			queue: 4,
+			statement_timeout: Duration::from_secs(30),
+			deadline: Duration::from_secs(30),
+		}
+	}
+}
+
+impl Preparation {
+	pub fn from_env() -> Result<Self> {
+		fn setting(key: &str, default: u32, max: u32) -> Result<u32> {
+			match std::env::var(key) {
+				Ok(value) => {
+					let value = value
+						.parse::<u32>()
+						.with_context(|| format!("invalid {key}"))?;
+					anyhow::ensure!((1..=max).contains(&value), "{key} must be in 1..={max}");
+					Ok(value)
 				}
-				Ok(())
+				Err(std::env::VarError::NotPresent) => Ok(default),
+				Err(error) => Err(error).with_context(|| format!("invalid {key}")),
+			}
+		}
+
+		let defaults = Self::default();
+		Ok(Self {
+			workers: setting("EDDA_SPANSH_PREPARE_WORKERS", defaults.workers, 16)?,
+			queue: setting("EDDA_SPANSH_PREPARE_QUEUE", defaults.queue, 32)?,
+			statement_timeout: Duration::from_millis(u64::from(setting(
+				"EDDA_SPANSH_PREPARE_STATEMENT_TIMEOUT_MS",
+				30_000,
+				30_000,
+			)?)),
+			deadline: Duration::from_millis(u64::from(setting(
+				"EDDA_SPANSH_PREPARE_DEADLINE_MS",
+				30_000,
+				30_000,
+			)?)),
+		})
+	}
+
+	async fn statement_timeout(
+		self,
+		db: &mut PgConnection,
+		local: bool,
+	) -> Result<(), sqlx::Error> {
+		sqlx::query("SELECT set_config('statement_timeout', $1, $2)")
+			.bind(format!("{}ms", self.statement_timeout.as_millis()))
+			.bind(local)
+			.execute(db)
+			.await?;
+		Ok(())
+	}
+}
+
+pub fn prefetch_pool(options: sqlx::postgres::PgConnectOptions, settings: Preparation) -> PgPool {
+	sqlx::postgres::PgPoolOptions::new()
+		.max_connections(settings.workers)
+		.acquire_timeout(settings.deadline)
+		.after_connect(move |db, _| {
+			Box::pin(async move {
+				sqlx::query("SET default_transaction_read_only = on")
+					.execute(&mut *db)
+					.await?;
+				settings.statement_timeout(db, false).await
 			})
 		})
 		.connect_lazy_with(options)
@@ -59,7 +119,9 @@ struct ReadyBatch {
 	prepared: Option<PreparedSpanshChunk>,
 }
 
-type PrepareJob = JoinHandle<(Duration, Result<PreparedSpanshChunk>)>;
+type PrepareResult = (Duration, Result<PreparedSpanshChunk>);
+type PrepareJob = JoinHandle<PrepareResult>;
+type PrepareRequest = (Arc<[Value]>, oneshot::Sender<PrepareResult>);
 
 struct PreparingBatch {
 	// Keep the input outside the job so a failed worker cannot lose a batch.
@@ -108,7 +170,7 @@ impl OrderedPreparation {
 					record_elapsed(Phase::Prepare, elapsed, 0, true);
 					if !self.warned {
 						eprintln!(
-							"warning: Spansh preparation failed, using inline ingestion: {error:#}"
+							"warning: Spansh preparation failed, retrying on the writer connection: {error:#}"
 						);
 						self.warned = true;
 					}
@@ -151,8 +213,11 @@ async fn prepare_queue(
 	ordered: mpsc::Sender<PreparingBatch>,
 	pool: PgPool,
 	artifact: &str,
+	settings: Preparation,
+	observer: Observer,
 ) {
-	let workers = Arc::new(Semaphore::new(PREPARE_WORKERS));
+	let observer = Arc::new(Mutex::new(observer));
+	let workers = Arc::new(Semaphore::new(settings.workers as usize));
 	let cooldown = Arc::new(Mutex::new(PrepareCooldown::default()));
 	while let Ok(slot) = ordered.reserve().await {
 		let batch = tokio::select! {
@@ -182,47 +247,115 @@ async fn prepare_queue(
 		}
 		let cooldown = Arc::clone(&cooldown);
 		let pool = pool.clone();
-		let systems = Arc::clone(&batch.values);
-		let artifact = artifact.to_owned();
-		let handle = Handle::current();
-		let job = tokio::task::spawn_blocking(move || {
-			let _permit = permit;
-			let start = Instant::now();
-			let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-				handle.block_on(async {
-					let mut db = pool.acquire().await?;
-					match timeout(
-						Duration::from_secs(6),
-						edda_galaxy::prepare_spansh_chunk(&mut db, systems, artifact),
-					)
-					.await
-					{
-						Ok(result) => result,
-						Err(error) => {
-							db.close_on_drop();
-							Err(error).context("Spansh preparation reader deadline")
-						}
-					}
-				})
-			}))
-			.unwrap_or_else(|_| Err(anyhow::anyhow!("Spansh preparation worker panicked")));
-			cooldown
-				.lock()
-				.unwrap()
-				.record(start, Instant::now(), result.is_ok());
-			(start.elapsed(), result)
-		});
-		slot.send(PreparingBatch {
-			batch,
-			job: Some(job),
-		});
+		// Share payload reads among batches already available without waiting
+		// for the parser or borrowing capacity from the ordered queue.
+		let mut group = vec![(slot, batch)];
+		while group.len() < GROUP_CHUNKS {
+			let Ok(slot) = ordered.try_reserve() else {
+				break;
+			};
+			let Ok(batch) = parsed.try_recv() else { break };
+			group.push((slot, batch));
+		}
+		let mut requests = Vec::new();
+		for (slot, batch) in group {
+			let job = if batch.values.is_empty() {
+				None
+			} else {
+				let (send, receive) = oneshot::channel();
+				requests.push((Arc::clone(&batch.values), send));
+				Some(tokio::spawn(async move {
+					receive
+						.await
+						.unwrap_or_else(|error| (Duration::ZERO, Err(error.into())))
+				}))
+			};
+			slot.send(PreparingBatch { batch, job });
+		}
+		spawn_preparation(
+			requests,
+			pool.clone(),
+			settings.deadline,
+			artifact.to_owned(),
+			permit,
+			Arc::clone(&cooldown),
+			Arc::clone(&observer),
+		);
 	}
 	drop(ordered);
 	drop(parsed);
 	// On stop or error, let the bounded number of outstanding workers finish
 	// before returning to the caller. They can only read the database.
-	let permits = u32::try_from(PREPARE_WORKERS).expect("worker count fits in u32");
-	let _drained = workers.acquire_many(permits).await;
+	let _drained = workers.acquire_many(settings.workers).await;
+}
+
+fn spawn_preparation(
+	requests: Vec<PrepareRequest>,
+	pool: PgPool,
+	deadline: Duration,
+	artifact: String,
+	permit: OwnedSemaphorePermit,
+	cooldown: Arc<Mutex<PrepareCooldown>>,
+	observer: Arc<Mutex<Observer>>,
+) {
+	let handle = Handle::current();
+	tokio::task::spawn_blocking(move || {
+		let _permit = permit;
+		let start = Instant::now();
+		let (systems, replies): (Vec<_>, Vec<_>) = requests.into_iter().unzip();
+		let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+			observe_blocking(
+				Box::new(move |sample| observer.lock().unwrap()(sample)),
+				|| handle.block_on(read_preparation_group(&pool, deadline, systems, &artifact)),
+			)
+		}))
+		.unwrap_or_else(|_| Err(anyhow::anyhow!("Spansh preparation worker panicked")));
+		let elapsed = start.elapsed();
+		let result = result.and_then(|prepared| {
+			// A decode or encode can finish without yielding to the timer.
+			anyhow::ensure!(elapsed < deadline, "Spansh preparation reader deadline");
+			Ok(prepared)
+		});
+		cooldown
+			.lock()
+			.unwrap()
+			.record(start, Instant::now(), result.is_ok());
+		match result {
+			Ok(prepared) => {
+				for (reply, chunk) in replies.into_iter().zip(prepared) {
+					let _ = reply.send((elapsed, Ok(chunk)));
+				}
+			}
+			Err(error) => {
+				for reply in replies {
+					let _ = reply.send((elapsed, Err(anyhow::anyhow!("{error:#}"))));
+				}
+			}
+		}
+	});
+}
+
+async fn read_preparation_group(
+	pool: &PgPool,
+	deadline: Duration,
+	systems: Vec<Arc<[Value]>>,
+	artifact: &str,
+) -> Result<Vec<PreparedSpanshChunk>> {
+	let mut connection = None;
+	let result = timeout(deadline, async {
+		let db = connection.insert(pool.acquire().await?);
+		edda_galaxy::prepare_spansh_group(db, systems, artifact).await
+	})
+	.await;
+	match result {
+		Ok(result) => result,
+		Err(error) => {
+			if let Some(mut db) = connection {
+				db.close_on_drop();
+			}
+			Err(error).context("Spansh preparation reader deadline")
+		}
+	}
 }
 
 #[derive(Clone, Copy)]
@@ -245,6 +378,7 @@ pub struct Import<'a> {
 	pub encoding: &'a str,
 	pub bound: usize,
 	pub timing: Timing,
+	pub preparation: Preparation,
 	pub scope: &'a Scope,
 	pub stop: &'a AtomicBool,
 	pub artifact: &'a str,
@@ -271,16 +405,24 @@ impl Import<'_> {
 		observer: Observer,
 	) -> Result<()> {
 		thread::scope(|scope| {
-			let (send, parsed_batches) = mpsc::channel(QUEUED_CHUNKS);
-			let (ordered, queue) = mpsc::channel(PREPARE_WORKERS);
+			let (send, parsed_batches) = mpsc::channel(self.preparation.queue as usize);
+			let (ordered, queue) = mpsc::channel(self.preparation.queue as usize);
 			let (db, pool) = connections;
 			let initial = progress.clone();
+			let (observer, worker_observer) = crate::write_timing::share(observer);
 			let parser =
 				scope.spawn(move || observe_blocking(observer, || self.parse(initial, &send)));
 			let mut checkpoint = Checkpoint::new(progress, self.timing.checkpoint);
 			let ((), written) = handle.block_on(async {
 				tokio::join!(
-					prepare_queue(parsed_batches, ordered, pool, self.artifact),
+					prepare_queue(
+						parsed_batches,
+						ordered,
+						pool,
+						self.artifact,
+						self.preparation,
+						worker_observer
+					),
 					async {
 						let mut recv = OrderedPreparation {
 							queue,
@@ -454,12 +596,38 @@ impl Import<'_> {
 
 	async fn group(
 		&self,
-		first: ReadyBatch,
+		mut first: ReadyBatch,
 		recv: &mut OrderedPreparation,
 		pending: &mut Option<ReadyBatch>,
 		(db, budget): (&mut PgConnection, &mut budget::Monitor),
 		previous: &Progress,
 	) -> Result<(Vec<ReadyBatch>, RejectionCounts, Result<()>)> {
+		if first.prepared.is_none() {
+			let started = Instant::now();
+			let result = timeout(self.preparation.deadline, async {
+				let mut read = db.begin().await?;
+				self.preparation.statement_timeout(&mut read, true).await?;
+				let prepared = edda_galaxy::prepare_spansh_chunk(
+					&mut read,
+					Arc::clone(&first.batch.values),
+					self.artifact.to_owned(),
+				)
+				.await?;
+				read.commit().await?;
+				Ok::<_, anyhow::Error>(prepared)
+			})
+			.await
+			.context("Spansh fallback reader deadline")
+			.and_then(std::convert::identity);
+			record_elapsed(
+				Phase::PrepareFallback,
+				started.elapsed(),
+				1,
+				result.is_err(),
+			);
+			check_import_interrupt(self.stop)?;
+			first.prepared = Some(result?);
+		}
 		let mut batches = vec![first];
 		let mut tx = db.begin().await?;
 		let started = Instant::now();
@@ -469,7 +637,7 @@ impl Import<'_> {
 			let mut counts = RejectionCounts::default();
 			loop {
 				timings
-					.ingest(&mut tx, batches.last().unwrap(), self.artifact, &mut counts)
+					.ingest(&mut tx, batches.last().unwrap(), &mut counts)
 					.await?;
 				if batches.len() == GROUP_CHUNKS || started.elapsed() >= self.timing.group {
 					break;
@@ -487,7 +655,12 @@ impl Import<'_> {
 					break;
 				};
 				match self.can_extend(budget) {
-					Ok(true) if started.elapsed() < self.timing.group => batches.push(next),
+					Ok(true)
+						if started.elapsed() < self.timing.group
+							&& (next.prepared.is_some() || next.batch.values.is_empty()) =>
+					{
+						batches.push(next);
+					}
 					Ok(_) => {
 						*pending = Some(next);
 						break;
@@ -545,9 +718,7 @@ impl Import<'_> {
 					if !batch.batch.values.is_empty() {
 						check_import_interrupt(self.stop)?;
 						self.check_space()?;
-						timings
-							.ingest(&mut tx, batch, self.artifact, &mut counts)
-							.await?;
+						timings.ingest(&mut tx, batch, &mut counts).await?;
 					}
 				}
 				self.save_group(&mut tx, batches.last().unwrap(), previous, &counts)
@@ -587,18 +758,17 @@ impl ChunkTimings {
 		&mut self,
 		db: &mut PgConnection,
 		batch: &ReadyBatch,
-		artifact: &str,
 		counts: &mut RejectionCounts,
 	) -> Result<()> {
 		if batch.batch.values.is_empty() {
 			return Ok(());
 		}
 		let start = Instant::now();
-		let report = if let Some(prepared) = &batch.prepared {
-			edda_galaxy::ingest_prepared_spansh_chunk(db, prepared).await
-		} else {
-			edda_galaxy::ingest_spansh_chunk(db, &batch.batch.values, artifact).await
-		};
+		let prepared = batch
+			.prepared
+			.as_ref()
+			.context("Spansh batch reached writer without preparation")?;
+		let report = edda_galaxy::ingest_prepared_spansh_chunk(db, prepared).await;
 		self.0.push((
 			start.elapsed(),
 			batch.batch.values.len() as u64,

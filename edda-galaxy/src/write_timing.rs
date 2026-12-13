@@ -20,6 +20,11 @@ pub enum Phase {
 	ChunkWrite,
 	Prepare,
 	PrepareWait,
+	PrepareChunks,
+	PrepareLookup,
+	PreparePayload,
+	PrepareReconcile,
+
 	PrepareHit,
 	PrepareFallback,
 	EntityUpsert,
@@ -35,12 +40,16 @@ pub enum Phase {
 }
 
 impl Phase {
-	pub const ALL: [Self; 17] = [
+	pub const ALL: [Self; 21] = [
 		Self::Decode,
 		Self::Apply,
 		Self::ChunkWrite,
 		Self::Prepare,
 		Self::PrepareWait,
+		Self::PrepareChunks,
+		Self::PrepareLookup,
+		Self::PreparePayload,
+		Self::PrepareReconcile,
 		Self::PrepareHit,
 		Self::PrepareFallback,
 		Self::EntityUpsert,
@@ -63,6 +72,11 @@ impl Phase {
 			Self::ChunkWrite => "chunk_write",
 			Self::Prepare => "prepare",
 			Self::PrepareWait => "prepare_wait",
+			Self::PrepareChunks => "prepare_chunks",
+			Self::PrepareLookup => "prepare_lookup",
+			Self::PreparePayload => "prepare_payload",
+			Self::PrepareReconcile => "prepare_reconcile",
+
 			Self::PrepareHit => "prepare_hit",
 			Self::PrepareFallback => "prepare_fallback",
 			Self::EntityUpsert => "entity_upsert",

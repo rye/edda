@@ -46,6 +46,16 @@ test("clamps the center during repeated pans and preserves its light-year positi
 	expect(pan(geometry(galaxy, size, view), 50_000, 50_000).center).toEqual({ x: -1275, z: 1275 });
 });
 
+test("a smaller comparison map keeps the main map's geographic extent at maximum zoom", () => {
+	const view = zoomAt(initial, point(100.5, 130.5), 100, { x: size / 2, y: size / 2 });
+	const primary = geometry(galaxy, size, view);
+	const smaller = geometry(galaxy, 310, view, size);
+	expect(smaller.view).toEqual(primary.view);
+	expect(smaller.maxZoom).toBe(primary.maxZoom);
+	expect(smaller.toLy({ x: 0, y: 0 }).x).toBeCloseTo(primary.toLy({ x: 0, y: 0 }).x);
+	expect(smaller.toLy({ x: 0, y: 0 }).z).toBeCloseTo(primary.toLy({ x: 0, y: 0 }).z);
+});
+
 test("box zoom fits the selected cells and full view covers the grid", () => {
 	const selection = boxZoom(initial, point(100.6, 100.6), point(124.4, 124.4));
 	const result = geometry(galaxy, size, selection);

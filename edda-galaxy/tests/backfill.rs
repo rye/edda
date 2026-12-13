@@ -466,6 +466,75 @@ async fn toast_order_survives_refs_change_and_resume() -> Result<()> {
 	pg.stop().await
 }
 
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL backfill proof"]
+async fn toast_order_handles_high_and_wrapped_value_ids() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = fixture(&pg).await?;
+	let mut db = database.connect().await?;
+	sqlx::query(
+		"CREATE TABLE public.visits(visit bigint GENERATED ALWAYS AS IDENTITY, address text UNIQUE)",
+	)
+	.execute(&mut db)
+	.await?;
+	db.close().await?;
+	// Move the OID counter near its end so new TOAST values use IDs above
+	// 2^31, then wrap to the first normal OID.
+	pg.stop().await?;
+	let status = std::process::Command::new(pg.bin_dir().join("pg_resetwal"))
+		.env_clear()
+		.arg("-o")
+		.arg("4294967292")
+		.arg("-D")
+		.arg(pg.data_dir())
+		.status()?;
+	assert!(status.success());
+	pg.start_stopped().await?;
+	let mut db = database.connect().await?;
+	for address in 1..=8 {
+		let mut record = system(address);
+		record["sample"] = json!(sample(address));
+		ingest(&mut db, &[record]).await?;
+	}
+	let ids: Vec<i64> = sqlx::query_scalar(
+		"SELECT pg_column_toast_chunk_id(payload)::bigint FROM edda_galaxy.baseline_chunk ORDER BY 1",
+	)
+	.fetch_all(&mut db)
+	.await?;
+	assert_eq!(ids.len(), 8);
+	assert!(ids.iter().any(|&id| id < 1 << 28), "{ids:?}");
+	assert!(ids.iter().any(|&id| id >= 15 << 28), "{ids:?}");
+	assert!(ids.iter().all(|&id| id > 0 && id < 1 << 32), "{ids:?}");
+
+	// A single high shard sees only values above 15 * 2^28.
+	prepare::<Visit>(&mut db, Some(15), false).await?;
+	let mut high = 0;
+	while let Some(result) = batch(&mut db, &Visit, 15, 16, None).await? {
+		high += result.chunks;
+	}
+	let expected_high = ids.iter().filter(|&&id| id >= 15 << 28).count();
+	assert_eq!(usize::try_from(high)?, expected_high);
+	// The unsharded walk visits the rest once, in unsigned value-ID order.
+	assert_eq!(
+		usize::try_from(walk(&mut db, &Visit).await?.chunks)?,
+		8 - expected_high
+	);
+	let visited: i64 = sqlx::query_scalar("SELECT count(DISTINCT address) FROM public.visits")
+		.fetch_one(&mut db)
+		.await?;
+	assert_eq!(visited, 8);
+	let order: Vec<i64> = sqlx::query_scalar(
+		"SELECT pg_column_toast_chunk_id(c.payload)::bigint FROM public.visits v
+		 JOIN edda_galaxy.baseline_system s ON s.address=v.address
+		 JOIN edda_galaxy.baseline_chunk c ON c.hash=s.chunk
+		 WHERE pg_column_toast_chunk_id(c.payload)::bigint < 15::bigint << 28 ORDER BY v.visit",
+	)
+	.fetch_all(&mut db)
+	.await?;
+	assert!(order.is_sorted());
+	pg.stop().await
+}
+
 fn sample(address: u64) -> Vec<String> {
 	(0..200)
 		.map(|part| {

@@ -25,10 +25,14 @@ impl Extractor for Scan {
 const COUNT: u32 = 512;
 
 async fn seed(db: &mut PgConnection) -> Result<()> {
+	seed_range(db, 1..=COUNT).await
+}
+
+async fn seed_range(db: &mut PgConnection, addresses: impl IntoIterator<Item = u32>) -> Result<()> {
 	let sample: Vec<_> = (0_u32..1250)
 		.map(|part| format!("{:x}", Sha256::digest(part.to_be_bytes())))
 		.collect();
-	for address in 1..=COUNT {
+	for address in addresses {
 		let raw = serde_json::to_vec(&json!([{
 			"system":{"id64":address,"sample":sample},
 			"stamps":{"":{"v":[["2026-01-01T00:00:00.000000000Z","fixture"]]}}
@@ -198,4 +202,146 @@ async fn compare_hash_and_toast_walk() -> Result<()> {
 		);
 	}
 	pg.stop().await
+}
+
+/// TOAST heap blocks visited in one walk order, as a deterministic proxy for
+/// device seeks that does not depend on the page cache. Transitions are
+/// counted between consecutive values: from the last block of one value to
+/// the first block of the next.
+#[derive(Debug)]
+struct Locality {
+	transitions: i64,
+	contiguous: i64,
+	forward: i64,
+	backward: i64,
+	distance: i64,
+}
+
+async fn locality(db: &mut PgConnection, toast: &str, order: &str) -> Result<Locality> {
+	let (transitions, contiguous, forward, backward, distance): (i64, i64, i64, i64, i64) =
+		sqlx::query_as(&format!(
+			"WITH walk AS (
+				SELECT value_id, row_number() OVER (ORDER BY {order}) AS n
+				FROM pg_temp.edda_backfill_work w WHERE value_id > 0
+			 ), blocks AS (
+				SELECT w.n, t.chunk_seq, (t.ctid::text::point)[0]::bigint AS block
+				FROM walk w JOIN {toast} t ON t.chunk_id = w.value_id::oid
+			 ), steps AS (
+				SELECT block - lag(block) OVER (ORDER BY n, chunk_seq) AS d,
+				       n <> lag(n) OVER (ORDER BY n, chunk_seq) AS boundary
+				FROM blocks
+			 )
+			 SELECT count(*) FILTER (WHERE boundary),
+			        count(*) FILTER (WHERE boundary AND d BETWEEN 0 AND 1),
+			        count(*) FILTER (WHERE boundary AND d > 1),
+			        count(*) FILTER (WHERE boundary AND d < 0),
+			        coalesce(sum(abs(d)), 0)::bigint
+			 FROM steps"
+		))
+		.fetch_one(&mut *db)
+		.await?;
+	Ok(Locality {
+		transitions,
+		contiguous,
+		forward,
+		backward,
+		distance,
+	})
+}
+
+#[tokio::test]
+#[ignore = "explicit synthetic TOAST locality measurement"]
+async fn toast_walk_locality() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	for rounds in [0, 1, 3] {
+		let database = pg.create_database().await?;
+		let mut db = database.connect().await?;
+		migrate_online(&mut db).await?;
+		seed(&mut db).await?;
+		println!("Churn rounds: {rounds}");
+		churned_locality(&mut db, rounds).await?;
+		db.close().await?;
+	}
+	pg.stop().await
+}
+
+async fn churned_locality(db: &mut PgConnection, rounds: u32) -> Result<()> {
+	// Rounds of repack-like churn: retire a fifth of the chunks spread across
+	// the TOAST heap, vacuum so their space is reusable, then write new chunks.
+	// New values get higher value IDs but land in reused low blocks.
+	let mut next = COUNT + 1;
+	for round in 0..rounds {
+		sqlx::raw_sql(&format!(
+			"DELETE FROM edda_galaxy.baseline_system WHERE address::bigint % 5 = {round};
+			 DELETE FROM edda_galaxy.baseline_chunk c
+			 WHERE NOT EXISTS (SELECT FROM edda_galaxy.baseline_system s WHERE s.chunk = c.hash)"
+		))
+		.execute(&mut *db)
+		.await?;
+		sqlx::query("VACUUM edda_galaxy.baseline_chunk")
+			.execute(&mut *db)
+			.await?;
+		seed_range(&mut *db, next..next + COUNT / 5).await?;
+		next += COUNT / 5;
+	}
+	// A refs update rewrites heap tuples without moving TOAST values.
+	sqlx::query("UPDATE edda_galaxy.baseline_chunk SET refs = refs WHERE hash < '8'")
+		.execute(&mut *db)
+		.await?;
+	let toast: String = sqlx::query_scalar(
+		"SELECT reltoastrelid::regclass::text FROM pg_class WHERE oid = 'edda_galaxy.baseline_chunk'::regclass",
+	)
+	.fetch_one(&mut *db)
+	.await?;
+	let pages: i64 = sqlx::query_scalar(&format!(
+		"SELECT pg_relation_size('{toast}') / current_setting('block_size')::bigint"
+	))
+	.fetch_one(&mut *db)
+	.await?;
+
+	// The work-list scan reads only heap and index pages, never TOAST.
+	let heap: i64 = sqlx::query_scalar(
+		"SELECT pg_relation_size('edda_galaxy.baseline_chunk') / current_setting('block_size')::bigint",
+	)
+	.fetch_one(&mut *db)
+	.await?;
+	let plan: serde_json::Value = sqlx::query_scalar(
+		"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+		 SELECT coalesce(pg_column_toast_chunk_id(payload)::bigint, 0), hash, raw_bytes
+		 FROM edda_galaxy.baseline_chunk WHERE refs > 0",
+	)
+	.fetch_one(&mut *db)
+	.await?;
+	let plan = &plan[0]["Plan"];
+	let buffers = plan["Shared Hit Blocks"].as_i64().unwrap_or_default()
+		+ plan["Shared Read Blocks"].as_i64().unwrap_or_default();
+	println!(
+		"Work-list scan: {buffers} buffers, heap {heap} pages, TOAST {pages} pages, node {}",
+		plan["Node Type"]
+	);
+	ensure!(buffers <= heap, "work-list scan touched TOAST pages");
+
+	prepare::<Scan>(db, None, true).await?;
+	println!("TOAST relation: {pages} pages");
+	for (name, order) in [
+		("hash", "hash COLLATE \"C\""),
+		("value ID", "value_id, hash COLLATE \"C\""),
+		(
+			"TOAST ctid",
+			&format!("(SELECT min(ctid) FROM {toast} t WHERE t.chunk_id = w.value_id::oid)"),
+		),
+	] {
+		let result = locality(&mut *db, &toast, order).await?;
+		#[expect(clippy::cast_precision_loss, reason = "approximate locality ratios")]
+		let ratio = |count: i64, total: i64| count as f64 / total as f64;
+		println!(
+			"{name}: {} value transitions, {:.3} contiguous, {} forward skips, {} backward, seek distance {:.2}x relation",
+			result.transitions,
+			ratio(result.contiguous, result.transitions),
+			result.forward,
+			result.backward,
+			ratio(result.distance, pages),
+		);
+	}
+	Ok(())
 }

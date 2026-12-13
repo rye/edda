@@ -991,10 +991,22 @@ cannot index the expression directly. Value IDs approximate insertion order.
 Inline payloads sort first at ID zero and use the hash to break ties.
 A `refs` update preserves the payload pointer even when the heap row moves.
 
+Value-ID order reads chunks written in one pass as one forward sweep of the
+TOAST relation. When later chunks reuse space freed by vacuum, each generation
+of reuse adds one more forward sweep that skips other generations' pages. A
+synthetic fixture with three rounds of 20% churn needed three backward jumps
+and 6.3 times the relation's length in total seek distance. Hash order needed
+222 backward jumps and 143 times the relation's length. Reproduce with
+`cargo test -p edda-galaxy --lib toast_walk_locality -- --ignored --nocapture`.
+
 Sixteen disjoint ranges partition the unsigned 32-bit value ID by its high four
 bits. Use `--shard 0` through `--shard 15` to assign separate ranges to workers,
-or omit the option to visit them in ascending order. Value IDs can cluster in
-one range, so shard sizes depend on the store's OID history.
+or omit the option to visit them in ascending order. PostgreSQL assigns value
+IDs from one cluster-wide OID counter that starts at 16,384. Until a cluster
+has assigned about 268 million OIDs, every value ID falls in shard 0 and shards
+1–15 complete immediately. Separate shard workers then do not divide the walk,
+so run one unsharded worker per extractor. After the counter wraps, new values
+restart in shard 0.
 
 `--batch-size` sets the maximum chunks per statement and transaction (default
 16, range 1–64). Each batch also limits the sum of decoded chunk sizes to
@@ -1089,16 +1101,21 @@ rows. This resets resume state without changing retained records.
 DELETE FROM edda_galaxy.backfill_toast_cursor WHERE extractor = 'scan';
 ```
 
-Binaries without migration 0051 refuse the schema while it is installed. To
-return to such a binary, stop every backfill worker and remove the table and its
-migration record together.
+Binaries without a migration refuse the schema while it is installed. To
+return to a binary without migration 0056, stop every backfill worker and
+remove the TOAST cursor table and its migration record together. That binary
+resumes hash-order progress from any legacy cursor rows that remain.
 
 ```sql
 BEGIN;
-DROP TABLE edda_galaxy.backfill_toast_cursor, edda_galaxy.backfill_cursor;
-DELETE FROM edda_galaxy.migration WHERE version IN (51, 56);
+DROP TABLE edda_galaxy.backfill_toast_cursor;
+DELETE FROM edda_galaxy.migration WHERE version = 56;
 COMMIT;
 ```
+
+To return to a binary without migration 0051, also drop
+`edda_galaxy.backfill_cursor` and delete migration version 51 in the same
+transaction.
 
 ### Body and ring signals
 
@@ -1171,7 +1188,10 @@ Body-value backfills can run during Spansh maintenance imports and baseline
 compaction. After decoding a batch, a worker queues for the baseline write lock
 for up to 15 seconds. PostgreSQL grants the lock in request order, so the
 worker runs between import write groups, each of up to four chunks. The
-membership recheck and writes then use the usual short timeouts. If the lock
+membership recheck and writes then use the usual short timeouts. The worker
+holds the lock until it has rechecked and written every chunk in its batch, so
+a default batch of 16 chunks holds it longer than one import write group. Use
+`--batch-size 4` to keep each hold comparable to an import write group. If the lock
 stays busy for the whole wait, the batch rolls back and the worker queues
 again. These waits have no retry limit, so a worker waits out a long import
 or compaction instead of exiting, and each one counts as a retry in the

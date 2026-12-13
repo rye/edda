@@ -240,7 +240,7 @@ async fn worker(
 				biased;
 				_ = &mut interrupted => {
 					checkpoint.publish(&mut connection).await?;
-					status.publish(&mut connection, checkpoint.durable(), || queue.latest()).await;
+					status.publish_final(&mut connection, checkpoint.durable(), || queue.latest()).await;
 					ensure!(!once, "finite replay interrupted before its watermark; durable checkpoint retained");
 					return Ok(());
 				},
@@ -298,7 +298,7 @@ async fn worker(
 	// A finite drain and a graceful interrupt both publish the completed tail.
 	checkpoint.publish(&mut connection).await?;
 	status
-		.publish(&mut connection, checkpoint.durable(), || queue.latest())
+		.publish_final(&mut connection, checkpoint.durable(), || queue.latest())
 		.await;
 	Ok(())
 }

@@ -37,11 +37,19 @@ const REPORT_BYTES: usize = 4 * 1024;
 const LISTENER_BYTES: usize = 4 * 1024;
 
 /// This host's name, which identifies a worker together with its spool root:
-/// two hosts may use the same spool path.
+/// two hosts may use the same spool path. Only the first DNS label is kept,
+/// lowercased: on some systems the full name follows the current network
+/// (`.local`, `.lan`, a VPN domain), which would split one worker's history
+/// across rows.
 #[must_use]
 pub fn worker_host() -> String {
 	let name = whoami::fallible::hostname().unwrap_or_default();
-	let name = truncate(&strip_nul(&name), HOST_BYTES).to_owned();
+	host_label(&name)
+}
+
+fn host_label(name: &str) -> String {
+	let label = name.split('.').next().unwrap_or_default().to_lowercase();
+	let name = truncate(&strip_nul(&label), HOST_BYTES).to_owned();
 	if name.is_empty() {
 		"unknown-host".into()
 	} else {
@@ -118,6 +126,19 @@ impl Publisher {
 		while self.recent.len() as u64 > RECENT_OUTCOMES {
 			self.recent.pop_front();
 		}
+	}
+
+	/// Publishes the final status of a drain or interrupt, ignoring the retry
+	/// backoff so a recent failure cannot leave the database row behind the
+	/// file ACK when the worker exits.
+	pub(crate) async fn publish_final(
+		&mut self,
+		db: &mut PgConnection,
+		ack: u64,
+		captured: impl FnOnce() -> anyhow::Result<u64>,
+	) {
+		self.retry_at = None;
+		self.publish(db, ack, captured).await;
 	}
 
 	/// Publishes the status when the published ACK advanced or the heartbeat
@@ -499,6 +520,15 @@ fn bounded_report(report: &Value) -> Value {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn host_keeps_only_the_first_lowercased_label() {
+		assert_eq!(host_label("Pasiphae.example.ts.net"), "pasiphae");
+		assert_eq!(host_label("pasiphae.local"), "pasiphae");
+		assert_eq!(host_label("db-host"), "db-host");
+		assert_eq!(host_label(""), "unknown-host");
+		assert_eq!(host_label(".local"), "unknown-host");
+	}
 
 	#[test]
 	fn excerpts_keep_bounded_scalars_and_identity() {

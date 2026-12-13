@@ -283,7 +283,7 @@ async fn status(
 	Ok(())
 }
 
-pub async fn run(url: &Option<String>, guard: &ResourceGuard, args: Args) -> Result<()> {
+pub async fn run(url: Option<&str>, guard: &ResourceGuard, args: Args) -> Result<()> {
 	let stop = Arc::new(AtomicBool::new(false));
 	if args.status {
 		return run_queue(url, guard, args, stop).await;
@@ -296,7 +296,7 @@ pub async fn run(url: &Option<String>, guard: &ResourceGuard, args: Args) -> Res
 }
 
 async fn run_queue(
-	url: &Option<String>,
+	url: Option<&str>,
 	guard: &ResourceGuard,
 	args: Args,
 	stop: Arc<AtomicBool>,
@@ -344,11 +344,11 @@ async fn run_queue(
 		.await?;
 
 	let budget = budget::Monitor::load(&guard.root)?;
-	let prefetch = spansh::prefetch_pool(url.as_deref().context("database URL required")?.parse()?);
-	let (observer, publisher) = write_timing::start(&guard.root, url.as_deref(), "import");
+	let prefetch = spansh::prefetch_pool(url.context("database URL required")?.parse()?);
+	let (observer, publisher) = write_timing::start(&guard.root, url, "import");
 	let (writer, parser) = write_timing::share(observer);
 	let guard = guard.clone();
-	let url = url.clone();
+	let url = url.map(str::to_owned);
 	let detail = coverage::detail(
 		&serde_json::to_value(&scope)?,
 		guard.reporting.coverage_detail,
@@ -479,7 +479,7 @@ impl Consumer<'_> {
 				remaining -= shard.entry.compressed_bytes;
 				let mut reporting = self.handle.block_on(reporting::Import::open(
 					&self.guard.root,
-					self.url,
+					self.url.as_deref(),
 					self.guard.reporting.clone(),
 					format!("{identity}-{}", shard.number),
 					shard.entry.compressed_bytes,

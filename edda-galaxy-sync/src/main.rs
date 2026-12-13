@@ -600,7 +600,8 @@ async fn import_with_shutdown(
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<bool> {
 	let stop = Arc::new(AtomicBool::new(false));
-	let work = import_artifact(
+	// Boxed so callers' futures stay small (clippy::large_futures).
+	let work = Box::pin(import_artifact(
 		root,
 		url,
 		a,
@@ -608,7 +609,7 @@ async fn import_with_shutdown(
 		guard,
 		bootstrap_month,
 		Arc::clone(&stop),
-	);
+	));
 	finish_import(work, &stop, shutdown).await
 }
 
@@ -1308,7 +1309,9 @@ async fn run() -> Result<()> {
 			)
 			.await?;
 		}
-		Command::ImportShards(args) => shard_queue::run(&c.database_url, &guard, args).await?,
+		Command::ImportShards(args) => {
+			shard_queue::run(c.database_url.as_deref(), &guard, args).await?;
+		}
 		Command::Reconcile {
 			manifests,
 			reserve_bytes,

@@ -144,9 +144,9 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared")
 		let root = createRoot(mount);
 		const render = () => act(() => root.render(<GalaxyView data={data} />));
 		const get = <T extends Element>(selector: string) => mount.querySelector<T>(selector)!;
-		const key = async (value: string, modifiers = {}) => {
+		const key = (value: string, modifiers = {}) => {
 			const event = new window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: value, ...modifiers });
-			await act(() => { get("canvas").dispatchEvent(event as unknown as Event); });
+			act(() => { get("canvas").dispatchEvent(event as unknown as Event); });
 			return event.defaultPrevented;
 		};
 		const change = (selector: string, value: string) => act(() => {
@@ -162,17 +162,17 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared")
 			});
 		const caption = () => get(".density-stats").textContent;
 		const readout = () => get(".density-cell").textContent;
-		const wheel = async (deltaY: number, { x, y }: { x: number; y: number }, ctrlKey = false) => {
+		const wheel = (deltaY: number, { x, y }: { x: number; y: number }, ctrlKey = false) => {
 			const event = new window.WheelEvent("wheel", { cancelable: true, deltaY });
 			// Happy DOM's WheelEvent omits the inherited mouse coordinates and modifiers.
 			Object.defineProperties(event, { clientX: { value: x }, clientY: { value: y }, ctrlKey: { value: ctrlKey } });
-			await act(() => { get("canvas").dispatchEvent(event as unknown as Event); });
+			act(() => { get("canvas").dispatchEvent(event as unknown as Event); });
 			return event.defaultPrevented;
 		};
 		const full = "1.00× · 10,117 systems in view · peak 9,999 per 10 ly cell";
 		try {
 			if (scenario === "keyboard") {
-				await render();
+				render();
 				expect(caption()).toBe(full);
 				const canvas = get<HTMLCanvasElement>("canvas");
 				expect(canvas.getAttribute("role")).toBe("application");
@@ -181,65 +181,65 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared")
 				expect(rectangles).toHaveLength(3);
 				expect(canvas.width).toBe(1120);
 				expect(transforms.at(-1)).toEqual([2, 0, 0, 2, 0, 0]);
-				await act(() => {
+				act(() => {
 					window.devicePixelRatio = 1.5;
 					ratioQuery.dispatchEvent(new window.Event("change"));
 				});
 				expect(canvas.width).toBe(840);
 				expect(transforms.at(-1)).toEqual([1.5, 0, 0, 1.5, 0, 0]);
-				await act(() => canvas.focus());
+				act(() => canvas.focus());
 				expect(readout()).toContain("X 0 to 10 ly");
 				for (const modifier of ["ctrlKey", "metaKey", "altKey"]) {
-					expect(await key("+", { [modifier]: true })).toBe(false);
+					expect(key("+", { [modifier]: true })).toBe(false);
 					expect(caption()).toBe(full);
 				}
-				for (let i = 0; i < 3; i++) await key("+");
+				for (let i = 0; i < 3; i++) key("+");
 				expect(caption()).toBe("1.95× · 118 systems in view · peak 99 per 10 ly cell");
-				await key("-");
+				key("-");
 				expect(caption()).toContain("1.56×");
 				const center = readout();
-				expect(await key("ArrowLeft")).toBe(true);
+				expect(key("ArrowLeft")).toBe(true);
 				expect(readout()).toContain("X -110 to -100 ly");
-				expect(await key("ArrowRight")).toBe(true);
+				expect(key("ArrowRight")).toBe(true);
 				expect(readout()).toBe(center);
-				expect(await key("ArrowUp")).toBe(true);
+				expect(key("ArrowUp")).toBe(true);
 				expect(readout()).toContain("Z 100 to 110 ly");
-				expect(await key("ArrowDown")).toBe(true);
+				expect(key("ArrowDown")).toBe(true);
 				expect(readout()).toBe(center);
-				await key("0");
+				key("0");
 				expect(caption()).toBe(full);
-				await key("+");
-				await act(() => get<HTMLButtonElement>(".density button").click());
+				key("+");
+				act(() => get<HTMLButtonElement>(".density button").click());
 				expect(caption()).toBe(full);
-				await key("+");
-				await change(".density select", "galaxy");
+				key("+");
+				change(".density select", "galaxy");
 				expect(caption()).toBe(full);
 			}
 			if (scenario === "pointer") {
-				await render();
+				render();
 				const p = point(100.5, 100.5);
-				await pointer("pointerdown", point(100.6, 100.6), { shiftKey: true });
-				await pointer("pointermove", point(124.4, 124.4), { shiftKey: true });
+				pointer("pointerdown", point(100.6, 100.6), { shiftKey: true });
+				pointer("pointermove", point(124.4, 124.4), { shiftKey: true });
 				expect(get(".density-selection")).toBeTruthy();
-				await pointer("pointerup", point(124.4, 124.4), { shiftKey: true });
+				pointer("pointerup", point(124.4, 124.4), { shiftKey: true });
 				expect(caption()).toBe("11.03× · 118 systems in view · peak 99 per 10 ly cell");
-				await key("0");
-				expect(await wheel(250, p)).toBe(false);
-				expect(await wheel(-250, p)).toBe(true);
+				key("0");
+				expect(wheel(250, p)).toBe(false);
+				expect(wheel(-250, p)).toBe(true);
 				expect(caption()).toContain("1.65×");
 				expect(readout()).toContain("19 systems · 4 populated");
-				await key("0");
-				expect(await wheel(-250, p, true)).toBe(true);
+				key("0");
+				expect(wheel(-250, p, true)).toBe(true);
 				expect(caption()).toContain("12.18×");
-				expect(await wheel(-500, p, true)).toBe(true);
-				expect(await wheel(-500, p, true)).toBe(true);
-				expect(await wheel(-500, p)).toBe(false);
-				await key("0");
-				await pointer("pointerdown", point(100.6, 100.6), { shiftKey: true });
-				await pointer("pointermove", point(124.4, 124.4), { shiftKey: true });
-				expect(await key("Escape")).toBe(true);
+				expect(wheel(-500, p, true)).toBe(true);
+				expect(wheel(-500, p, true)).toBe(true);
+				expect(wheel(-500, p)).toBe(false);
+				key("0");
+				pointer("pointerdown", point(100.6, 100.6), { shiftKey: true });
+				pointer("pointermove", point(124.4, 124.4), { shiftKey: true });
+				expect(key("Escape")).toBe(true);
 				expect(get(".density-selection")).toBeNull();
-				await pointer("pointerup", point(124.4, 124.4));
+				pointer("pointerup", point(124.4, 124.4));
 				expect(caption()).toBe(full);
 
 				// The low-count cell begins at the first pinch midpoint. Moving the
@@ -247,43 +247,43 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared")
 				const first = { x: p.x - 20, y: p.y };
 				const second = { x: p.x + 20, y: p.y };
 				const moved = { x: p.x + 60, y: p.y };
-				await pointer("pointerdown", first, { pointerType: "touch" });
-				await pointer("pointerdown", second, { pointerType: "touch", pointerId: 2 });
-				await pointer("pointermove", moved, { pointerType: "touch", pointerId: 2 });
+				pointer("pointerdown", first, { pointerType: "touch" });
+				pointer("pointerdown", second, { pointerType: "touch", pointerId: 2 });
+				pointer("pointermove", moved, { pointerType: "touch", pointerId: 2 });
 				expect(caption()).toContain("2.00×");
 				const [x, y, width, height] = rectangles[0];
 				expect(Math.abs(x + width / 2 - (p.x + 20))).toBeLessThan(.5);
 				expect(Math.abs(y + height / 2 - p.y)).toBeLessThan(.5);
-				await pointer("pointerup", moved, { pointerType: "touch", pointerId: 2 });
-				await pointer("pointerup", first, { pointerType: "touch" });
-				await key("0");
-				await pointer("pointerdown", p);
+				pointer("pointerup", moved, { pointerType: "touch", pointerId: 2 });
+				pointer("pointerup", first, { pointerType: "touch" });
+				key("0");
+				pointer("pointerdown", p);
 				const centered = readout();
-				await pointer("pointermove", { x: p.x + 10, y: p.y });
-				await pointer("pointermove", { x: p.x + 30, y: p.y });
+				pointer("pointermove", { x: p.x + 10, y: p.y });
+				pointer("pointermove", { x: p.x + 30, y: p.y });
 				expect(readout()).toBe(centered);
 				expect(panFrame).toBeDefined();
-				await act(() => { panFrame?.(0); });
+				act(() => { panFrame?.(0); });
 				expect(readout()).toContain("X -150 to -140 ly");
-				await pointer("pointerup", { x: p.x + 30, y: p.y });
-				await key("0");
-				await pointer("pointermove", p);
+				pointer("pointerup", { x: p.x + 30, y: p.y });
+				key("0");
+				pointer("pointermove", p);
 				expect(get(".density-cell").textContent).toBe("X -280 to -270 ly · Z 270 to 280 ly · 19 systems · 4 populated");
 			}
 			if (scenario === "colors") {
-				await render();
+				render();
 				const scale = ".density select:has(option[value=linear])";
-				await change(scale, "linear");
+				change(scale, "linear");
 				get<HTMLInputElement>("[name=low]").value = "20";
 				get<HTMLInputElement>("[name=high]").value = "100";
-				await act(() => {
+				act(() => {
 					get("form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
 				});
 				const ticks = () => [...mount.querySelectorAll(".density-ticks span")].map(tick => tick.textContent);
 				expect(ticks()).toEqual(["20", "60", "100"]);
-				await act(() => root.unmount());
+				act(() => root.unmount());
 				root = createRoot(mount);
-				await render();
+				render();
 				expect(get<HTMLSelectElement>(scale).value).toBe("linear");
 				expect(get<HTMLInputElement>("[name=low]").value).toBe("20");
 				expect(get<HTMLInputElement>("[name=high]").value).toBe("100");
@@ -300,12 +300,12 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared")
 					const control = { view, onViewChange };
 					return <><SharedMap control={control} /><SharedMap control={control} /></>;
 				}
-				await act(() => root.render(<SharedMaps />));
+				act(() => root.render(<SharedMaps />));
 				const maps = [...mount.querySelectorAll("canvas")];
 				const views = () => maps.map(map => JSON.parse(map.dataset.view!));
 				for (const [map, key] of [[maps[0], "+"], [maps[1], "ArrowLeft"], [maps[1], "+"], [maps[0], "ArrowDown"]] as const) {
 					const before = views()[0];
-					await act(() => {
+					act(() => {
 						map.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true }) as unknown as Event);
 					});
 					const [first, second] = views();
@@ -316,7 +316,7 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared")
 			}
 
 		} finally {
-			await act(() => root.unmount());
+			act(() => root.unmount());
 		}
 	} finally {
 		Object.defineProperty(canvasPrototype, "getContext", originalContext);

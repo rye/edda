@@ -128,7 +128,7 @@ async fn run_extractor<E: Extractor>(
 		}
 		Ok(())
 	};
-	let interrupted = finish_import("Backfill", Box::pin(work), &stop, shutdown).await?;
+	let (interrupted, ()) = finish_import(Box::pin(work), &stop, shutdown).await?;
 	#[expect(
 		clippy::cast_precision_loss,
 		reason = "throughput is approximate telemetry"

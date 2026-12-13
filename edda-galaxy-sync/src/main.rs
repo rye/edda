@@ -624,7 +624,7 @@ async fn import_with_shutdown(
 		mode,
 		Arc::clone(&stop),
 	));
-	finish_import("Import", work, &stop, shutdown).await
+	finish_import(work, &stop, shutdown).await
 }
 
 async fn finish_import<T>(
@@ -639,11 +639,11 @@ async fn finish_import<T>(
 		signal = shutdown => {
 			signal?;
 			stop.store(true, Ordering::Relaxed);
-			eprintln!("{operation} shutdown requested; publishing committed progress");
+			eprintln!("Import shutdown requested; publishing committed progress");
 			if let Ok(result) = tokio::time::timeout(SHUTDOWN_DEADLINE, work).await {
 				result.map(|outcome| (true, outcome))
 			} else {
-				eprintln!("{operation} shutdown timed out after 30 seconds; resume from the last published checkpoint");
+				eprintln!("Import shutdown timed out after 30 seconds; resume from the last published checkpoint");
 				// Dropping the runtime would wait for the blocking importer.
 				std::process::exit(124);
 			}

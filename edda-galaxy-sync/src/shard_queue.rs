@@ -1,13 +1,17 @@
 //! Consume an immutable split manifest using PostgreSQL as the resume authority.
 use crate::{
 	ImportInterrupted, Progress, ResourceGuard, budget, check_import_interrupt, check_space,
-	coverage, db, decode, download::VerifiedArtifact, finish_import, import_signals,
-	is_clean_import_stop, lock, parser, reporting, scope::Scope, spansh,
-	storage_limit::StorageLimit, write_timing,
+	coverage, db, decode,
+	download::VerifiedArtifact,
+	finish_import, import_signals, is_clean_import_stop, lock, parser, reporting,
+	scope::Scope,
+	spansh,
+	split::{Manifest, Shard},
+	storage_limit::StorageLimit,
+	write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use edda_galaxy::write_timing::observe_blocking;
-use edda_galaxy_sync::split::{Manifest, Shard};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 use std::{

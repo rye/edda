@@ -62,7 +62,13 @@ function useExplorerFeed({ token, revision, onRefused }: Credentials) {
 	useEffect(() => {
 		if (refused) onRefused?.();
 	}, [refused, onRefused]);
-	return { feed: query.data, failed: query.isError };
+	// A transient "unavailable" keeps the published generation and its tile cache;
+	// a definite state (not built, migration required, a newer generation) replaces it.
+	const last = useRef<{ revision: number; feed: Available }>(undefined);
+	const data = query.data;
+	if (data?.status === "available") last.current = { revision, feed: data };
+	const kept = last.current?.revision === revision ? last.current.feed : undefined;
+	return { feed: data?.status === "unavailable" && kept ? kept : data, failed: query.isError };
 }
 
 function tileFetcher(token: string | undefined, onRefused: () => void): TileFetch {
@@ -298,20 +304,30 @@ function Explorer({ coverage, explorer, credentials }: {
 	const [cell, setCell] = useState<MapCell>();
 	const recordPosition = complete(systemPosition(record.data, summary));
 	const selectedPosition = recordPosition ?? (picked && picked.address === address ? picked.position : undefined);
+	// Flying to a newly selected system rewrites the entry that selected it
+	// rather than pushing a second one, so one Back undoes both.
+	const flyAfterSelection = useCallback((to: Camera) => {
+		const state = sync.current;
+		state.first = false;
+		state.open = true;
+		window.clearTimeout(state.settle);
+		state.settle = window.setTimeout(() => { state.open = false; }, flyDurationMs + 600);
+		fly(to);
+	}, [fly]);
 	// A shared link that names both a view and a system keeps the view.
 	const flown = useRef<string | null>((location.search as Record<string, unknown>).t !== undefined ? initial.system : null);
 	useEffect(() => {
 		if (!address || flown.current === address || !selectedPosition) return;
 		flown.current = address;
-		fly(cameraAt(cameraRef.current, selectedPosition));
-	}, [address, selectedPosition?.x, selectedPosition?.y, selectedPosition?.z, fly]);
+		flyAfterSelection(cameraAt(cameraRef.current, selectedPosition));
+	}, [address, selectedPosition?.x, selectedPosition?.y, selectedPosition?.z, flyAfterSelection]);
 	const selectAddress = useCallback((next: string, position: Vec3, travel: boolean) => {
 		setPicked({ address: next, position });
 		flown.current = next;
-		if (travel) fly(cameraAt(cameraRef.current, position));
 		const search = locationRef.current.search as Record<string, unknown>;
 		void router.navigate({ to: "/explorer", search: { ...search, system: next } });
-	}, [fly, router]);
+		if (travel) flyAfterSelection(cameraAt(cameraRef.current, position));
+	}, [flyAfterSelection, router]);
 	const openCell = useCallback((layerOf: CellLayer, index: number, cellSource: string, observed?: string) => {
 		const minX = layerOf.originX + layerOf.cellX[index] * layerOf.cellLy;
 		const minZ = layerOf.originZ + layerOf.cellZ[index] * layerOf.cellLy;

@@ -37,7 +37,7 @@ const fixtureSystems = [
 	{ address: 1004n, x: 400, y: 20, z: 600, seenDay: today - 500, flags: 0 },
 ];
 
-type Explorer = { status: "not_built" | "migration_required" } | { status: "available"; pyramid: Pyramid };
+type Explorer = { status: "not_built" | "migration_required" | "unavailable" } | { status: "available"; pyramid: Pyramid };
 type Fetched = { path: string; signal: AbortSignal };
 type TileTraffic = { inflight: number; max: number };
 
@@ -56,6 +56,7 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 		fetched: Fetched[];
 		tiles: TileTraffic;
 		router: ReturnType<typeof dashboardRouter>;
+		client: QueryClient;
 		window: Window;
 	}) => Promise<void>) {
 	const window = new Window({ url: `http://fixture.test${path}` });
@@ -108,7 +109,7 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 	try {
 		await act(async () => root.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>));
 		await scenario({
-			get, router, window, fetched, tiles,
+			get, router, client, window, fetched, tiles,
 			all: selector => [...mount.querySelectorAll(selector)],
 			text: () => mount.textContent ?? "",
 			search: () => router.state.location.search as Record<string, unknown>,
@@ -300,8 +301,8 @@ test("the age threshold recolors without a request and lists matching snapshot c
 			await waitFor(() => search().age === 36);
 			expect(all(".explorer-stale-list button").map(button => button.querySelector("strong")!.textContent)).toEqual(["20 of 50 systems", "3 of 10 systems"]);
 			await key("[");
-				await key("[");
-				await waitFor(() => search().age === 3);
+			await key("[");
+			await waitFor(() => search().age === 3);
 			// Changing the threshold reads nothing from the network.
 			expect(fetched.slice(before).map(entry => entry.path).filter(path => path.includes("/explorer") || path.startsWith("/v1/galaxy/"))).toEqual([]);
 			// A drawn box restricts the region to the origin cell, X and Z −2,000 to −1,000.
@@ -323,9 +324,14 @@ test("the age threshold recolors without a request and lists matching snapshot c
 test("the tile staleness search lists the nearest stale systems and a row flies to its system", async () => {
 	const pyramid = buildPyramid(fixtureSystems);
 	await explorer("/explorer?m=2d&t=100,10,200&d=2000&yaw=0&pitch=45&age=12", { explorer: { status: "available", pyramid } },
-		async ({ get, all, waitFor, click, search, fetched }) => {
+		async ({ get, all, waitFor, click, key, search, fetched, router }) => {
 			await waitFor(() => get(".explorer-status")!.textContent!.includes("Tiles · generation 7"));
 			await waitFor(() => get(".explorer-age output")?.textContent === "12 months");
+			// A settled camera move first, so later writes are not the initial canonical replace.
+			await key("-");
+			await waitFor(() => search().d === 2500);
+			await act(async () => { await Bun.sleep(700); });
+			const entries = router.history.length;
 			expect(get<HTMLInputElement>(".explorer-age input")!.max).toBe("11");
 			const find = all(".explorer-stale button").find(button => button.textContent === "Find systems")!;
 			await click(find);
@@ -336,7 +342,33 @@ test("the tile staleness search lists the nearest stale systems and a row flies 
 			await waitFor(() => search().system === "1004");
 			await waitFor(() => search().t === "400,20,600" && search().d === 60);
 			expect(fetched.some(entry => entry.path === "/v1/galaxy/system/1004")).toBe(true);
+			// Selecting and flying make one history entry; Back returns to the earlier view.
+			await act(async () => { await Bun.sleep(1400); });
+			expect(router.history.length).toBe(entries + 1);
+			await act(async () => router.history.back());
+			await waitFor(() => search().system === undefined && search().t === "100,10,200" && search().d === 2500);
+			await waitFor(() => get(".explorer-hover")!.textContent === "2D · 2,500 ly from X 100 · Z 200");
 		});
+});
+
+test("a transient unavailable manifest keeps the drawn generation, and a definite state replaces it", async () => {
+	const options: { explorer: Explorer } = { explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) } };
+	await explorer("/explorer?m=2d&t=100,10,200&d=100&yaw=0&pitch=45", options, async ({ get, waitFor, client, fetched }) => {
+		const manifests = () => fetched.filter(entry => entry.path === "/v1/dashboard/galaxy/explorer").length;
+		const refetch = () => act(async () => { await client.invalidateQueries({ queryKey: ["explorer-manifest"] }); });
+		await waitFor(() => get(".explorer-status")!.textContent!.includes("1 tile · 4 points"));
+		const requests = tileRequests(fetched).length;
+		const before = manifests();
+		options.explorer = { status: "unavailable" };
+		await refetch();
+		await waitFor(() => manifests() > before);
+		expect(get(".explorer-status")!.textContent).toContain("Tiles · generation 7");
+		expect(get(".explorer-notice")).toBeNull();
+		options.explorer = { status: "not_built" };
+		await refetch();
+		await waitFor(() => get(".explorer-notice")?.textContent?.startsWith("Tiles not built."));
+		expect(tileRequests(fetched).length).toBe(requests);
+	});
 });
 
 test("an absent or unmigrated tile store keeps the snapshot fallback and says why", async () => {

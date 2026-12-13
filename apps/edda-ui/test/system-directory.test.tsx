@@ -157,7 +157,7 @@ test("debounces system search, drops late replies and selects a keyboard result 
 
 test("clicking a cell sends its exact box and keeps snapshot evidence above the ordered list", async () => {
 	const bounds: URLSearchParams[] = [];
-	await dashboard("/galaxy", async ({ get, waitFor, pointer }) => {
+	await dashboard("/galaxy", async ({ get, waitFor, pointer, router }) => {
 		const selector = '[data-snapshot="store"] canvas';
 		await waitFor(() => get(selector)?.getAttribute("aria-describedby") && get('[role="combobox"]'));
 		const canvas = get(selector)!;
@@ -175,6 +175,11 @@ test("clicking a cell sends its exact box and keeps snapshot evidence above the 
 		expect([...cell.querySelectorAll("li strong")].map(row => row.textContent)).toEqual([second.name, first.name]);
 		await act(async () => cell.querySelector<HTMLButtonElement>("li button")!.click());
 		await waitFor(() => get('[aria-label="System inspector"]')?.textContent?.includes("Independent"));
+		// The galaxy page keeps its header search, selects in place and links to the explorer at the selection.
+		expect(router.history.location.pathname).toBe("/galaxy");
+		expect(get("main")!.className).toBe("");
+		expect(get('.site-header [role="combobox"]')).not.toBeNull();
+		expect(get(".explorer-link a")!.getAttribute("href")).toBe(`/explorer?system=${address}`);
 	}, url => {
 		if (url.pathname === `/v1/galaxy/system/${address}`) return detail();
 		if (url.searchParams.has("x0")) {

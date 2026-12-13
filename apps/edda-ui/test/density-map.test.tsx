@@ -112,8 +112,8 @@ test("map controls update visible counts, reset the view, and restore the scale 
 	window.matchMedia = query => ratioQuery = matchMedia(query);
 	window.devicePixelRatio = 2;
 	let panFrame: FrameRequestCallback | undefined;
-	window.requestAnimationFrame = callback => { panFrame = callback; return 1; };
-	window.cancelAnimationFrame = () => { panFrame = undefined; };
+	window.requestAnimationFrame = callback => { panFrame = callback; return setImmediate(() => {}); };
+	window.cancelAnimationFrame = frame => { clearImmediate(frame); panFrame = undefined; };
 	const rectangles: number[][] = [];
 	const transforms: number[][] = [];
 	const canvasPrototype = window.HTMLCanvasElement.prototype;
@@ -158,7 +158,7 @@ test("map controls update visible counts, reset the view, and restore the scale 
 		const caption = () => get(".density-stats").textContent;
 		const readout = () => get(".density-cell").textContent;
 		const wheel = async (deltaY: number, { x, y }: { x: number; y: number }, ctrlKey = false) => {
-			const event = new window.WheelEvent("wheel", { cancelable: true, deltaY, ctrlKey });
+			const event = new window.WheelEvent("wheel", { cancelable: true, deltaY });
 			// Happy DOM's WheelEvent omits the inherited mouse coordinates and modifiers.
 			Object.defineProperties(event, { clientX: { value: x }, clientY: { value: y }, ctrlKey: { value: ctrlKey } });
 			await act(async () => { get("canvas").dispatchEvent(event as unknown as Event); });

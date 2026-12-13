@@ -23,6 +23,7 @@ export interface DensityGrid {
 }
 export interface CoverageData {
 	schema: Numeric;
+	age_reference?: string;
 	systems?: Numeric;
 	populated?: Numeric;
 	population_unknown?: Numeric;

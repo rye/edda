@@ -219,6 +219,8 @@ input[type=search] {
 .density-ages li { display: grid; grid-template-columns: 8rem minmax(0, 1fr) max-content; align-items: center; gap: .4rem; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .age-track { background: var(--background); }
 .age-track span { display: block; height: .5rem; }
+.density-ages .readout { margin-bottom: .35rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 64rem) {
 	.density-pair { grid-template-columns: minmax(0, 1fr); }
 	.density-filtered { width: 70%; }

@@ -8,6 +8,17 @@ import { FeedStatus, Metrics } from "./shared";
 import { useDensityView, type ViewControl } from "./use-density-view";
 
 const noLandmarks: Landmark[] = [];
+const ageEdges: Record<number, string> = { 2: "7 days", 3: "30 days", 4: "90 days", 5: "1 year", 6: "3 years" };
+
+function describeAgeFilter({ edge, direction }: AgeFilter) {
+	if (!ageEdges[edge]) return "Systems of any age";
+	return direction === "older" ? `Not observed in the last ${ageEdges[edge]}` : `Observed in the last ${ageEdges[edge]}`;
+}
+
+function matchesAgeFilter({ edge, direction }: AgeFilter, bucket: number) {
+	if (edge === 0) return true;
+	return direction === "older" ? bucket >= edge && bucket < 7 : bucket < edge;
+}
 type ColorProps = { colors: ColorSettings; setColors: (settings: ColorSettings) => void };
 
 function Density({ data, colors, setColors }: { data?: CoverageData } & ColorProps) {
@@ -33,8 +44,8 @@ function Density({ data, colors, setColors }: { data?: CoverageData } & ColorPro
 		{data && <>
 			<div className="controls">
 				<label>Last observed <select value={edge} disabled={!ageAvailable} onChange={event => setEdge(Number(event.target.value))}>
-					<option value={0}>Any</option><option value={2}>7 days</option><option value={3}>30 days</option>
-					<option value={4}>90 days</option><option value={5}>1 year</option><option value={6}>3 years</option>
+					<option value={0}>Any</option>
+					{Object.entries(ageEdges).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
 				</select></label>
 				<label>Age direction <select value={direction} disabled={!ageAvailable || edge === 0}
 					onChange={event => setDirection(event.target.value === "newer" ? "newer" : "older")}>
@@ -43,7 +54,7 @@ function Density({ data, colors, setColors }: { data?: CoverageData } & ColorPro
 			</div>
 			{!ageAvailable && <p className="caption">Age data unavailable</p>}
 		</>}
-		{map ? <DensityMaps key={grid} map={map} landmarks={data?.landmarks ?? noLandmarks}
+		{map ? <DensityMaps key={grid} map={map} landmarks={data?.landmarks ?? noLandmarks} ageReference={data?.age_reference}
 			filter={ageAvailable ? filter : undefined} populated={populated} colors={colors} setColors={setColors} /> :
 			<div className="map-frame"><p className="empty">No density grid</p></div>}
 	</figure>;
@@ -51,7 +62,7 @@ function Density({ data, colors, setColors }: { data?: CoverageData } & ColorPro
 
 type MapProps = { map: DensityGrid; landmarks: Landmark[]; populated: boolean } & ColorProps;
 
-function DensityMaps({ filter, ...props }: MapProps & { filter?: AgeFilter }) {
+function DensityMaps({ filter, ageReference, ...props }: MapProps & { filter?: AgeFilter; ageReference?: string }) {
 	const { map, colors, setColors, populated } = props;
 	const [view, onViewChange] = useState(() => fullView(map));
 	const control = { view, onViewChange };
@@ -65,11 +76,11 @@ function DensityMaps({ filter, ...props }: MapProps & { filter?: AgeFilter }) {
 			<div className="density-primary">
 				{filter && <h3>{populated ? "Populated systems" : "All systems"}</h3>}
 				<DensityMap map={map} landmarks={props.landmarks} populated={populated} interaction={mainView}
-					showAges={Boolean(filter)} rows={main.rows} scale={scale} />
+					ages={filter && { filter, reference: ageReference }} rows={main.rows} scale={scale} />
 			</div>
-			{filtered && <div className="density-filtered">
-				<h3>Filtered systems</h3>
-				<FilteredDensityMap map={map} landmarks={props.landmarks} control={control}
+			{filter && filtered && <div className="density-filtered">
+				<h3>{describeAgeFilter(filter)}</h3>
+				<FilteredDensityMap map={map} landmarks={props.landmarks} control={control} label={describeAgeFilter(filter)}
 					referenceSize={mainView.g.size} rows={filtered.rows} scale={scale} />
 			</div>}
 		</div>
@@ -82,13 +93,17 @@ type PlotProps = {
 	map: DensityGrid; landmarks: Landmark[]; rows: ReturnType<typeof indexGrid>["rows"]; scale: DensityScale;
 };
 
-function FilteredDensityMap({ control, referenceSize, ...props }: PlotProps & { control: ViewControl; referenceSize: number }) {
+function FilteredDensityMap({ control, referenceSize, label, ...props }:
+	PlotProps & { control: ViewControl; referenceSize: number; label: string }) {
 	const interaction = useDensityView(props.map, control, referenceSize);
-	return <DensityMap {...props} populated={false} filtered interaction={interaction} />;
+	return <DensityMap {...props} populated={false} filtered={label} interaction={interaction} />;
 }
 
-function DensityMap({ map, landmarks, populated, interaction, filtered, showAges, rows, scale }:
-	PlotProps & { populated: boolean; interaction: ReturnType<typeof useDensityView>; filtered?: boolean; showAges?: boolean }) {
+type AgeSummary = { filter: AgeFilter; reference?: string };
+
+function DensityMap({ map, landmarks, populated, interaction, filtered, ages: ageSummary, rows, scale }:
+	PlotProps & { populated: boolean; interaction: ReturnType<typeof useDensityView>; filtered?: string; ages?: AgeSummary }) {
+	const showAges = Boolean(ageSummary);
 	const { canvas, g, ratio, hover, focused, box, handlers } = interaction;
 	const { size } = g;
 	const help = useId();
@@ -161,7 +176,7 @@ function DensityMap({ map, landmarks, populated, interaction, filtered, showAges
 	return <>
 		<div className="map-frame">
 			<canvas ref={canvas} tabIndex={0} role="application" aria-roledescription="map" aria-describedby={help}
-				aria-label={`${filtered ? "Filtered" : populated ? "Populated" : "All"} systems per cell. X increases to the right and Z increases upward.`}
+				aria-label={`${filtered ?? (populated ? "Populated systems" : "All systems")} per cell. X increases to the right and Z increases upward.`}
 				{...handlers} />
 			{box && <div className="density-selection" aria-hidden="true" style={{
 				left: Math.min(box.start.x, box.end.x), top: Math.min(box.start.y, box.end.y),
@@ -175,7 +190,7 @@ function DensityMap({ map, landmarks, populated, interaction, filtered, showAges
 				: "Point to a cell or focus the map for counts."}</p>
 			<p className="readout density-stats">{g.view.zoom.toFixed(2)}× · {visible.total.toLocaleString()} {populated ? "populated systems" : "systems"} in view · peak {visible.peak.toLocaleString()} per {number(map.cell_ly)} ly cell</p>
 		</div>
-		{showAges && <AgeDistribution counts={visible.ages} />}
+		{ageSummary && <AgeDistribution counts={visible.ages} {...ageSummary} />}
 		{!filtered && marks.length > 0 && <p className="caption" title={marks.map(mark => mark.name).join(", ")}>
 			Landmarks · {marks.map(mark => mark.name).join(", ")}
 		</p>}
@@ -215,17 +230,22 @@ function DensityOptions({ colors, setColors, reset, scale }: ColorProps & { rese
 	</>;
 }
 
-function AgeDistribution({ counts }: { counts: bigint[] }) {
+function AgeDistribution({ counts, filter, reference }: { counts: bigint[] } & AgeSummary) {
 	const peak = Math.max(1, ...counts.map(Number));
-	return <section className="density-ages" aria-label="Age distribution of all systems in view">
-		<h3>Age distribution of all systems in view</h3>
-		<ul>{counts.map((count, i) => <li key={ageLabels[i]}>
-			<span>{ageLabels[i]}</span>
-			<span className="age-track" aria-hidden="true">
-				<span style={{ width: `${100 * Number(count) / peak}%`, background: rampStops[i === 7 ? 0 : 3] }} />
-			</span>
-			<span>{number(count.toString())}</span>
-		</li>)}</ul>
+	const heading = useId();
+	return <section className="density-ages" aria-labelledby={heading}>
+		<h3 id={heading}>Age distribution of all systems in view</h3>
+		<p className="readout">Since last observed{reference ? ` · measured from ${reference}` : ""} · highlighted bars match the filter</p>
+		<ul>{counts.map((count, i) => {
+			const matched = matchesAgeFilter(filter, i);
+			return <li key={ageLabels[i]} data-matched={matched}>
+				<span>{ageLabels[i]}{matched && filter.edge !== 0 && <span className="visually-hidden">, matches filter</span>}</span>
+				<span className="age-track" aria-hidden="true">
+					<span style={{ width: `${100 * Number(count) / peak}%`, background: matched ? rampStops[3] : "var(--line)" }} />
+				</span>
+				<span>{number(count.toString())}</span>
+			</li>;
+		})}</ul>
 	</section>;
 }
 

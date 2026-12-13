@@ -167,7 +167,7 @@ age_edges AS (
 		OR (SELECT count(*)>4096 FROM days) AS truncated
 )
 SELECT transaction_timestamp()::text, jsonb_build_object(
-	'schema',2,'systems',summary.n,'populated',summary.populated,'population_unknown',summary.unknown,
+	'schema',2,'age_reference',to_char(transaction_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),'systems',summary.n,'populated',summary.populated,'population_unknown',summary.unknown,
 	'people',summary.people,
 	'bounds',CASE WHEN min_x IS NOT NULL THEN jsonb_build_object(
 		'min',jsonb_build_array(min_x,min_y,min_z),'max',jsonb_build_array(max_x,max_y,max_z)) END,

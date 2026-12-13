@@ -477,12 +477,14 @@ include their lower bound and exclude their upper bound.
 | 3+ years | 1,095 days or more |
 | Unknown | Missing, unparseable or future-dated observation |
 
-Age is relative to the snapshot's `observed_at`. Import tallies use the Spansh
-system clock selected for ingestion (including its fallback rules) or the EDDN
-archive message timestamp. The importer sets `observed_at` when the tally starts
-and keeps it across periodic publications and schema 2 resume. Use the checkpoint
-ordinal and import progress to track publication progress. Store rescans use the
-newest system entity provenance time and the read transaction's start time.
+Age is relative to the snapshot's `age_reference`, a UTC timestamp with
+microsecond precision. Import tallies use the Spansh system clock selected for
+ingestion (the oldest system-scoped clock, including its fallback rules) or the
+EDDN archive message timestamp. The importer fixes `age_reference` when the tally
+starts and keeps it across periodic publications and resume. The row's
+`observed_at` still records each publication. Store rescans use the newest
+provenance stamp on the system entity and the read transaction's start time,
+which is also the row's `observed_at`.
 The missing Spansh clock sentinel counts as unknown for both paths.
 
 Schema 1 snapshots have four values per cell and still render in the Bun

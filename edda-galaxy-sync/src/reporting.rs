@@ -202,9 +202,9 @@ impl Import {
 		.fetch_optional(&mut *tx)
 		.await?;
 		tx.commit().await?;
-		if let Some((saved, data, categories, observed_at)) = saved {
+		if let Some((saved, data, categories, published_at)) = saved {
 			let mut tallies =
-				Tallies::restore(&data, categories.0, observed_at.parse::<DateTime<Utc>>()?)?;
+				Tallies::restore(&data, categories.0, published_at.parse::<DateTime<Utc>>()?)?;
 			tallies.resumed_gap_ordinals += ordinal - u64::try_from(saved)?;
 			Ok(Some(tallies))
 		} else {
@@ -375,7 +375,7 @@ impl Import {
 		let id: i64 = sqlx::query_scalar(
 			"INSERT INTO edda_galaxy.coverage_snapshot
 				(kind,root,scope_hash,source,ordinal,observed_at,complete,data)
-			VALUES ('import',$1,$2,$3,$4,$7::text::timestamptz,$5,$6)
+			VALUES ('import',$1,$2,$3,$4,clock_timestamp(),$5,$6)
 			RETURNING id",
 		)
 		.bind(&self.key.root)
@@ -384,7 +384,6 @@ impl Import {
 		.bind(i64::try_from(p.ordinal)?)
 		.bind(p.complete)
 		.bind(data)
-		.bind(tallies.observed_at.to_rfc3339())
 		.fetch_one(&mut *tx)
 		.await?;
 		sqlx::query("INSERT INTO edda_galaxy.coverage_import_categories VALUES ($1,$2)")
@@ -948,6 +947,7 @@ mod tests {
 			.await?;
 		let (imported, _) = tallies.snapshot();
 		assert_eq!(stored["schema"], 2);
+		assert_eq!(stored["age_reference"], imported["age_reference"]);
 		for grid in ["galaxy_grid", "detail_grid"] {
 			assert_eq!(stored[grid]["cells"][0][4], json!([1, 1, 1, 1, 1, 1, 1, 2]));
 			assert_eq!(stored[grid]["cells"], imported[grid]["cells"]);

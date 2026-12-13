@@ -152,6 +152,7 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 		if (scenario === "age") {
 			data.snapshots!.store!.data = {
 				schema: 2,
+				age_reference: "2026-11-01T12:00:00.000000Z",
 				galaxy_grid: { ...galaxy, cells: [
 					[100, 155, 19, 4, [3, 2, 7, 0, 0, 0, 0, 7]],
 					[120, 135, 99, 9, [40, 5, 4, 0, 0, 0, 0, 50]],
@@ -319,12 +320,23 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 				const filtered = () => get(".density-filtered .density-stats").textContent;
 				const sumAges = () => [...mount.querySelectorAll(".density-ages li > :last-child")]
 					.reduce((sum, count) => sum + Number(count.textContent?.replaceAll(",", "")), 0);
+				const heading = () => get(".density-filtered h3").textContent;
+				const matched = () => [...mount.querySelectorAll(".density-ages li[data-matched=true] > :first-child")]
+					.map(label => label.textContent);
 				expect(filtered()).toBe(full);
+				expect(heading()).toBe("Systems of any age");
 				expect(sumAges()).toBe(10117);
+				expect(mount.textContent).toContain("measured from 2026-11-01T12:00:00.000000Z");
 				change("label:has(option[value='2']) select", "2");
 				expect(filtered()).toContain("10,010 systems in view");
+				expect(heading()).toBe("Not observed in the last 7 days");
+				expect(get(".density-filtered canvas").getAttribute("aria-label")).toStartWith("Not observed in the last 7 days per cell.");
+				expect(matched()).toEqual(["7–30 days, matches filter", "30–90 days, matches filter", "90 days–1 year, matches filter",
+					"1–3 years, matches filter", "3+ years, matches filter"]);
 				change("label:has(option[value=newer]) select", "newer");
 				expect(filtered()).toContain("50 systems in view");
+				expect(heading()).toBe("Observed in the last 7 days");
+				expect(matched()).toEqual(["<1 day, matches filter", "1–7 days, matches filter"]);
 				expect(rectangles).toHaveLength(2);
 				for (let i = 0; i < 3; i++) key("+");
 				expect(caption()).toContain("1.95× · 118 systems in view");

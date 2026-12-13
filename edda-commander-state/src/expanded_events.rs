@@ -242,11 +242,53 @@ const MATERIAL_NEUTRAL_EVENTS: &[&str] = &[
 	"VehicleSwitch",
 ];
 
-// Preserve the v3 table above for replay of existing generations.
+/// Parser v4 additions. The v3 table above stays fixed so existing generations
+/// replay unchanged. Each kind's documented fields name no engineering material.
+/// Microresource trades stay unsupported: `BuyMicroResources` documents Raw,
+/// Manufactured and Encoded categories.
 const V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS: &[&str] = &[
+	"CarrierJumpCancelled",
+	"CarrierJumpRequest",
 	"ClearImpound",
+	"Continued",
+	"CrewFire",
+	"CrewHire",
+	"DockingCancelled",
+	"DockingTimeout",
+	"Interdicted",
+	"MassModuleStore",
+	"ModuleSellRemote",
 	"RefuelPartial",
+	"RepairDrone",
+	"SRVDestroyed",
 	"Screenshot",
 	"SellExplorationData",
 	"SellOrganicData",
+	"SellShipOnRebuy",
+	"ShipyardBuy",
+	"ShipyardNew",
+	"WingAdd",
+	"WingInvite",
+	"WingJoin",
+	"WingLeave",
 ];
+
+#[cfg(test)]
+mod tests {
+	use super::{MATERIAL_NEUTRAL_EVENTS, V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS};
+
+	#[test]
+	fn neutral_tables_are_strictly_sorted_and_disjoint() {
+		for table in [
+			MATERIAL_NEUTRAL_EVENTS,
+			V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS,
+		] {
+			assert!(table.windows(2).all(|pair| pair[0] < pair[1]));
+		}
+		assert!(
+			V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS
+				.iter()
+				.all(|event| MATERIAL_NEUTRAL_EVENTS.binary_search(event).is_err())
+		);
+	}
+}

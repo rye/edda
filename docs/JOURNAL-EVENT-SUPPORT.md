@@ -33,12 +33,20 @@ Unknown event kinds still increment `unknown_events` and invalidate all three
 material categories. This list is deliberately exact; future kinds are not
 silently treated as harmless.
 
-Parser 4 also recognizes `ClearImpound`, `RefuelPartial`, `Screenshot`,
-`SellExplorationData` and `SellOrganicData` as material-neutral.
-The Odyssey journal describes a separate ShipLocker inventory and lists Raw,
-Manufactured and Encoded among the categories accepted by `BuyMicroResources`.
-Microresource trade events retain conservative handling.
-[Odyssey journal events](https://elite-journal.readthedocs.io/en/latest/New%20in%20Odyssey.html#buymicroresources)
+Parser 4 also recognizes 24 routine kinds as material-neutral, including
+`SellExplorationData`, `SellOrganicData`, `Screenshot`, `RefuelPartial`,
+`ClearImpound`, docking timeouts and cancellations, interdictions, ship and
+remote-module purchases and sales, crew hiring, wing changes, carrier jump
+requests and journal continuation. Their documented fields in the
+[EDCD journal documentation](https://elite-journal.readthedocs.io/en/latest/)
+name no engineering material. Parser 3 keeps treating them as unsupported, so
+existing generations replay unchanged.
+
+Microresource trades keep conservative handling. The
+[Odyssey journal](https://elite-journal.readthedocs.io/en/latest/New%20in%20Odyssey.html#buymicroresources)
+lists Encoded, Raw and Manufactured among the categories `BuyMicroResources` can
+carry. `TechnologyBroker`, `EngineerContribution` and `ScientificResearch`
+consume materials and also stay unsupported.
 
 ## Run it
 

@@ -44,15 +44,7 @@ pub(crate) fn capability(field: &str, value: &Value) -> Option<Value> {
 }
 
 fn service(value: &str) -> &str {
-	let symbol: String = value
-		.trim()
-		.trim_start_matches('$')
-		.trim_end_matches(';')
-		.chars()
-		.filter(|c| !c.is_ascii_whitespace() && !matches!(c, '-' | '_'))
-		.map(|c| c.to_ascii_lowercase())
-		.collect();
-	match symbol.as_str() {
+	match symbol(value).as_str() {
 		"apexinterstellar" | "apexinterstellartransport" => "Apex Interstellar",
 		"autodock" => "Auto Dock",
 		"bartender" | "bar" => "Bartender",
@@ -67,7 +59,9 @@ fn service(value: &str) -> &str {
 		"engineer" | "engineering" => "Engineering",
 		"flightcontroller" | "flightcontrol" => "Flight Control",
 		"frontline" | "frontlinesolutions" => "Frontline Solutions",
-		"interstellarfactors" | "interstellarfactorscontact" => "Interstellar Factors",
+		"facilitator" | "interstellarfactors" | "interstellarfactorscontact" => {
+			"Interstellar Factors"
+		}
 		"materialtrader" => "Material Trader",
 		"missions" | "missionboard" => "Mission Board",
 		"outfitting" => "Outfitting",
@@ -76,6 +70,7 @@ fn service(value: &str) -> &str {
 		"refuel" | "refuelservice" => "Refuel",
 		"repair" => "Repair",
 		"rearm" | "restock" => "Restock",
+		"redemptionoffice" | "voucherredemption" => "Redemption Office",
 		"searchandrescue" | "searchrescue" => "Search and Rescue",
 		"shipyard" => "Shipyard",
 		"socialspace" => "Social Space",
@@ -89,32 +84,34 @@ fn service(value: &str) -> &str {
 	}
 }
 
+fn symbol(value: &str) -> String {
+	value
+		.trim()
+		.trim_start_matches('$')
+		.trim_end_matches(';')
+		.chars()
+		.filter(|c| !c.is_ascii_whitespace() && !matches!(c, '-' | '_'))
+		.map(|c| c.to_ascii_lowercase())
+		.collect()
+}
+
+/// Size implied by a journal or dump station type. Settlements, megaships,
+/// planetary outposts and construction depots stay unknown.
+fn pad_from_type(kind: &str) -> Option<&'static str> {
+	match symbol(kind).as_str() {
+		"coriolis" | "coriolisstarport" | "orbis" | "orbisstarport" | "ocellus"
+		| "ocellusstarport" | "bernal" | "asteroidbase" | "planetaryport" | "craterport"
+		| "fleetcarrier" | "drakeclasscarrier" | "squadroncarrier" => Some("large"),
+		"outpost" => Some("medium"),
+		_ => None,
+	}
+}
+
 pub(crate) fn refresh_inference(data: &mut Value, provenance: &mut Value) -> u64 {
 	let inferred = if data.get("landingPads").is_some() {
 		None
 	} else {
-		match data["type"].as_str() {
-			Some(
-				"Coriolis"
-				| "Coriolis Starport"
-				| "Orbis"
-				| "Orbis Starport"
-				| "Ocellus"
-				| "Ocellus Starport"
-				| "AsteroidBase"
-				| "Asteroid Base"
-				| "PlanetaryPort"
-				| "Planetary Port"
-				| "CraterPort"
-				| "FleetCarrier"
-				| "Drake-Class Carrier"
-				| "Fleet Carrier"
-				| "SquadronCarrier"
-				| "Squadron Carrier",
-			) => Some("large"),
-			Some("Outpost") => Some("medium"),
-			_ => None,
-		}
+		data["type"].as_str().and_then(pad_from_type)
 	};
 	let field = "padInferredFromType";
 	if let Some(size) = inferred {
@@ -292,6 +289,53 @@ mod tests {
 				assert_eq!(stamps["distanceToArrival"][0], early);
 			}
 		}
+	}
+
+	#[test]
+	fn journal_and_dump_type_spellings_imply_the_same_pad_size() {
+		for kind in [
+			"Coriolis",
+			"Coriolis Starport",
+			"Orbis Starport",
+			"Bernal",
+			"Ocellus Starport",
+			"AsteroidBase",
+			"Asteroid base",
+			"CraterPort",
+			"Planetary Port",
+			"FleetCarrier",
+			"Drake-Class Carrier",
+		] {
+			assert_eq!(pad_from_type(kind), Some("large"), "{kind}");
+		}
+		assert_eq!(pad_from_type("Outpost"), Some("medium"));
+		for kind in [
+			"CraterOutpost",
+			"Planetary Outpost",
+			"OnFootSettlement",
+			"Settlement",
+			"MegaShip",
+			"",
+		] {
+			assert_eq!(pad_from_type(kind), None, "{kind}");
+		}
+	}
+
+	#[test]
+	fn journal_symbols_and_dump_names_share_service_spellings() {
+		for (journal, dump) in [
+			("facilitator", "Interstellar Factors Contact"),
+			("exploration", "Universal Cartographics"),
+			("techBroker", "Technology Broker"),
+			("materialtrader", "Material Trader"),
+			("voucherredemption", "Redemption Office"),
+			("rearm", "Restock"),
+			("commodities", "Market"),
+		] {
+			assert_eq!(service(journal), service(dump), "{journal}");
+		}
+		assert_eq!(service("Future Service"), "Future Service");
+		assert_eq!(service("futureservice"), "futureservice");
 	}
 
 	#[test]

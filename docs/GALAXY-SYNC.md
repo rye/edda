@@ -1019,11 +1019,24 @@ reported read, decode and write times before extending the run. At the
 default delay, 1,000 chunks add about 25 seconds of pacing plus processing
 time. The same command resumes an interrupted or bounded run.
 
+Forward station writes run inside the Spansh writer transaction. Under leased
+maintenance, that transaction passes the maintenance fencing check before it
+writes. The station backfill and standalone `compact-baseline` hold no lease
+and are not fenced. They do not write import checkpoints or maintenance status.
+Their entity writes change only station fields, through per-field observation
+precedence under entity row locks. Compaction also takes the baseline advisory
+lock for its membership changes. A
+concurrent or stale maintenance holder therefore cannot make either of them
+replace a newer observation.
+
 Each field carries its own observation stamp. Arrival distance is in
 light-seconds. Pad counts use `small`, `medium` and `large`, including observed
 zeroes. All three counts must be present to record a pad observation. The
 separate `padInferredFromType` field gives a size hint when the winning station
-type implies a size and observed counts are absent. Services are a sorted,
+type implies a size and observed counts are absent: `large` for Coriolis, Orbis,
+Ocellus, asteroid bases, planetary ports and carriers, and `medium` for
+outposts. Type matching ignores case, spaces, hyphens and underscores, so
+journal and dump spellings agree. Settlements and other types have no hint. Services are a sorted,
 deduplicated list of display names. The alias list in
 [the station projection](../edda-galaxy/src/stations.rs) maps known journal
 symbols and dump names to the same spelling and retains unknown strings
@@ -1455,7 +1468,9 @@ Baseline fragment maintenance is also exposed as `compact-baseline --limit 2`.
 It defaults to a dry run; add `--apply` to repack surviving members of partially
 shadowed chunks and remove bounded unreferenced chunks. It preserves every
 current system mapping, checks disk/budget admission, and uses the same baseline
-transaction lock as import. PostgreSQL may retain freed relation pages for reuse;
+transaction lock as import. Repacked systems project their retained
+[station capabilities](#station-capabilities), so an applying role also needs
+`SELECT, INSERT, UPDATE` on `edda_galaxy.entity` and `edda_galaxy.evidence`. PostgreSQL may retain freed relation pages for reuse;
 this is not an automatic `VACUUM FULL` or a promise of immediate file shrinkage.
 
 ## Resumable owned bootstrap supervisor

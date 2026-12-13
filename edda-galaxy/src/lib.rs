@@ -1040,14 +1040,23 @@ fn receipts(
 	source: &str,
 	mode: ApplyMode,
 ) -> Result<(Receipt, Option<Receipt>)> {
-	let has_retained = mode == ApplyMode::Ingest && patches.iter().any(|p| p.source.is_some());
+	let observed = patches.iter().any(|p| p.source.is_none());
+	let has_retained =
+		mode == ApplyMode::Ingest && observed && patches.iter().any(|p| p.source.is_some());
+	// Backfill and repack receipts never share an identity with an input batch.
+	// Neither does an ingestion whose own patches were all beyond tolerance.
+	let namespace = match mode {
+		ApplyMode::Backfill | ApplyMode::Repack => Some(source),
+		ApplyMode::Ingest if !observed => Some(RETAINED_STATION_EVIDENCE),
+		ApplyMode::Ingest => None,
+	};
 	let raw = Receipt::new(
 		world,
 		patches
 			.iter()
 			.copied()
 			.filter(|patch| !has_retained || patch.source.is_none()),
-		(mode == ApplyMode::Backfill).then_some(source),
+		namespace,
 	)?;
 	let retained = has_retained
 		.then(|| {

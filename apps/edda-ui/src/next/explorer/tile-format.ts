@@ -134,9 +134,11 @@ export function decodeTile(input: ArrayBuffer | ArrayBufferView, expected?: Tile
 			fail(`Leaf tile counts ${systems} systems for ${count} records${header.truncated ? " but is truncated" : ""}.`);
 		const addresses = new BigUint64Array(buffer, base, count);
 		for (let i = 1; i < count; i++) if (addresses[i] <= addresses[i - 1]) fail(`Leaf addresses are not ascending at record ${i}.`);
+		const positions = new Float32Array(buffer, base + 8 * count, 3 * count);
+		// NaN would pass every screen bound and distance test downstream.
+		for (let i = 0; i < positions.length; i++) if (!Number.isFinite(positions[i])) fail(`Leaf record ${Math.floor(i / 3)} has a non-finite coordinate.`);
 		return {
-			...header, kind: "leaf", addresses,
-			positions: new Float32Array(buffer, base + 8 * count, 3 * count),
+			...header, kind: "leaf", addresses, positions,
 			seenDays: new Uint16Array(buffer, base + 20 * count, count),
 			systemFlags: new Uint8Array(buffer, base + 22 * count, count),
 		};
@@ -168,6 +170,8 @@ export function decodeTile(input: ArrayBuffer | ArrayBufferView, expected?: Tile
 		const systemsInCell = tile.counts[i];
 		if (systemsInCell === 0) fail(`Aggregate cell ${cell} is empty.`);
 		if (tile.populated[i] > systemsInCell) fail(`Aggregate cell ${cell} has more populated systems than systems.`);
+		if (!Number.isFinite(tile.meanY[i]) || !(tile.stdY[i] >= 0) || !Number.isFinite(tile.stdY[i]))
+			fail(`Aggregate cell ${cell} has a non-finite height summary.`);
 		if (!(1 << quadrantOfCell(cell) & childMask)) fail(`Aggregate cell ${cell} lies in a quadrant without a child.`);
 		let aged = 0;
 		for (let b = 0; b < buckets; b++) aged += tile.ages[b * count + i];
@@ -281,6 +285,7 @@ export function parseManifest(value: unknown): Manifest {
 	const leafCap = integer(value.leaf_cap, "leaf_cap", 1, maxLeafRecords);
 	const dayEpoch = typeof value.day_epoch === "string" ? value.day_epoch : "";
 	const dayEpochMs = instant(dayEpoch, "day_epoch");
+	if (dayEpochMs % dayMs) throw new TileFormatError("Manifest day_epoch is not a UTC midnight.");
 	const months = value.age_months;
 	const edges = value.age_edges;
 	if (!Array.isArray(months) || !Array.isArray(edges) || months.length !== aggregateBuckets - 2 || edges.length !== months.length)
@@ -291,6 +296,8 @@ export function parseManifest(value: unknown): Manifest {
 		if (ageMonths[i] <= ageMonths[i - 1]) throw new TileFormatError("Manifest age_months are not ascending.");
 		if (ageEdgesMs[i] >= ageEdgesMs[i - 1]) throw new TileFormatError("Manifest age_edges are not descending.");
 	}
+	// Leaf days classify against the edges only when each edge is a UTC midnight.
+	if (ageEdgesMs.some(ms => (ms - dayEpochMs) % dayMs)) throw new TileFormatError("Manifest age_edges are not UTC midnights.");
 	const ageEdgeDays = ageEdgesMs.map(ms => Math.ceil((ms - dayEpochMs) / dayMs));
 	const y = { min: finite(value.y.min, "y.min"), max: finite(value.y.max, "y.max") };
 	if (y.min > y.max) throw new TileFormatError("Manifest y.min exceeds y.max.");

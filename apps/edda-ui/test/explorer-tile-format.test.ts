@@ -126,6 +126,10 @@ describe("aggregate codec", () => {
 			["leaf systems", mutate(leaf, (_, view) => view.setBigUint64(16, 4n, true))],
 			["leaf order", mutate(leaf, (_, view) => view.setBigUint64(32, big, true))],
 			["leaf mask", mutate(leaf, bytes => { bytes[7] = 1; })],
+			["leaf NaN", mutate(leaf, (_, view) => view.setFloat32(32 + 8 * systems.length + 4, NaN, true))],
+			["leaf infinity", mutate(leaf, (_, view) => view.setFloat32(32 + 8 * systems.length, Infinity, true))],
+			["mean NaN", mutate(good, (_, view) => view.setFloat32(alignedAggregateOffset(cells.length), NaN, true))],
+			["negative deviation", mutate(good, (_, view) => view.setFloat32(alignedAggregateOffset(cells.length) + 4 * cells.length, -1, true))],
 		];
 		for (const [name, bytes] of cases) expect(() => decodeTile(bytes), name).toThrow(TileFormatError);
 		expect(() => decodeTile(good.buffer, { level: 2, x: 1, z: 2 })).toThrow("does not match");
@@ -171,6 +175,10 @@ describe("manifest feed", () => {
 		expect(() => parseManifest({ ...manifestJson(), age_months: [1, 2] })).toThrow();
 		expect(() => parseManifest({ ...manifestJson(), age_edges: [...manifestJson().age_edges].reverse() })).toThrow();
 		expect(() => parseManifest({ ...manifestJson(), y: { min: 1, max: 0 } })).toThrow();
+		const edges = [...manifestJson().age_edges];
+		edges[3] = edges[3].replace("T00:", "T06:");
+		expect(() => parseManifest({ ...manifestJson(), age_edges: edges })).toThrow("UTC midnights");
+		expect(() => parseManifest({ ...manifestJson(), day_epoch: "2014-01-01T12:00:00Z" })).toThrow("UTC midnight");
 	});
 
 	test("month edges clamp to the end of shorter months", () => {

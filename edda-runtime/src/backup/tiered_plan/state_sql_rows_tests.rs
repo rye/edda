@@ -107,17 +107,31 @@ async fn publish(db: &mut PgConnection, pg: &IsolatedPostgres, n: u64) -> TestRe
 	let (entry, evidence) = tiered::spansh_directory(&extra, contract::World::Live, None)?;
 	let mut tx = db.begin().await?;
 	markets::ingest_tx(&mut tx, &[], &now, &charges, None).await?;
-	let reports = tiered::ingest_source_batch_tx(
-		&mut tx,
-		&[
-			tiered::SourceWrite::Details(&input),
-			tiered::SourceWrite::Index(&entry, &evidence),
-		],
-	)
-	.await?;
-	anyhow::ensure!(reports[0].detail_written, "generated details not retained");
-	let commerce =
-		markets::ingest_tx(&mut tx, &reports[0].pending_commerce, &now, &charges, None).await?;
+	if n == 1 {
+		tiered::ingest_index_batch_tx(
+			&mut tx,
+			&[
+				(input.directory.clone(), input.directory_evidence.clone()),
+				(entry.clone(), evidence),
+			],
+		)
+		.await?;
+	}
+	let population = input
+		.details
+		.metadata
+		.population
+		.as_ref()
+		.map(serde_json::to_value)
+		.transpose()?;
+	sqlx::query("INSERT INTO edda_galaxy_v1.system_metadata (world,address,primary_star_class_ambiguous,population,extensions) VALUES ('live','1',false,$1,'{}') ON CONFLICT (world,address) DO UPDATE SET population=excluded.population")
+		.bind(population)
+		.execute(&mut *tx)
+		.await?;
+	if n == 1 {
+		seed_snapshot_chunk(&mut tx, input.directory.position_ly).await?;
+	}
+	let commerce = markets::ingest_tx(&mut tx, &input.commerce, &now, &charges, None).await?;
 	let b = binding()?;
 	let previous: Option<serde_json::Value> = sqlx::query_scalar(
 		"SELECT progress FROM edda_galaxy_v1.import_run WHERE binding_hash=decode($1,'hex')",
@@ -200,6 +214,39 @@ async fn publish(db: &mut PgConnection, pg: &IsolatedPostgres, n: u64) -> TestRe
 	sqlx::query("INSERT INTO edda_galaxy_v1.import_run VALUES(decode($1,'hex'),$2,$3,$4,false,false,false) ON CONFLICT(binding_hash) DO UPDATE SET progress=EXCLUDED.progress,last_ordinal=EXCLUDED.last_ordinal").bind(contract::semantic_hash(&b)?).bind(serde_json::to_value(&b)?).bind(serde_json::to_value(&progress)?).bind(i64::try_from(progress.accounting.scanned_records).unwrap()).execute(&mut *tx).await?;
 	tx.commit().await?;
 	assert_bounds(db).await?;
+	Ok(())
+}
+// Seed the historical SQL representation directly. The current detail writer
+// requires per-system residency, which the schema-41 snapshot does not have.
+async fn seed_snapshot_chunk(
+	tx: &mut Transaction<'_, Postgres>,
+	position: contract::PositionLy,
+) -> TestResult {
+	let cell = contract::Cell::root_for(position)?;
+	let payload = serde_json::json!({
+		"contract": contract::VERSION,
+		"systems": [{
+			"key": {"world": "live", "address": "1"},
+			"bodies": [{
+				"extensions": {"fixture": {"customObject": {
+					"encoding": "source-json-v1",
+					"observations": [{"value": r#"{"nil":null,"precise":0.000007}"#}]
+				}}}
+			}],
+			"stations": []
+		}]
+	});
+	sqlx::query("INSERT INTO edda_galaxy_v1.chunk VALUES ('live',$1,$2,0,public.cube(ARRAY[0,0,0]::float8[],ARRAY[1024,1024,1024]::float8[]),'packed',1,$3,$4)")
+		.bind(cell.compact().to_vec())
+		.bind(cell.readable())
+		.bind(&payload)
+		.bind(i32::try_from(serde_json::to_vec(&payload)?.len())?)
+		.execute(&mut **tx)
+		.await?;
+	sqlx::query("INSERT INTO edda_galaxy_v1.membership VALUES ('live','1',$1)")
+		.bind(cell.compact().to_vec())
+		.execute(&mut **tx)
+		.await?;
 	Ok(())
 }
 async fn fetch(db: &mut PgConnection, l: ReadLimits) -> TestResult<Vec<RowReport>> {

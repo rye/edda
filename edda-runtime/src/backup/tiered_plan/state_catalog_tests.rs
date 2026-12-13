@@ -11,6 +11,7 @@ fn catalog_preflight_names_and_bounds_are_closed() {
 		.map(|t| t.name)
 		.chain(VIEWS.iter().copied())
 		.chain([SEQUENCE])
+		.chain(ADDITIVE_RELATIONS.iter().map(|&(_, name, _)| name))
 	{
 		assert!(names.insert(name));
 		assert!(name.len() < 128);
@@ -19,7 +20,7 @@ fn catalog_preflight_names_and_bounds_are_closed() {
 				.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
 		);
 	}
-	assert_eq!(names.len(), 32);
+	assert_eq!(names.len(), 39);
 	assert_eq!(FUNCTIONS.len(), 4);
 	assert_eq!(TABLES.iter().map(|t| t.columns.len()).sum::<usize>(), 171);
 }
@@ -80,6 +81,10 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 	sqlx::raw_sql("ALTER TABLE edda_galaxy.entity ADD COLUMN owned_dropped text;ALTER TABLE edda_galaxy.entity DROP COLUMN owned_dropped").execute(&mut db).await?;
 	assert!(check(&mut db, true).await?);
 	for (change, undo) in [
+		(
+			"ALTER TABLE edda_galaxy.write_timing SET UNLOGGED",
+			"ALTER TABLE edda_galaxy.write_timing SET LOGGED",
+		),
 		(
 			"CREATE VIEW edda_galaxy.unregistered AS SELECT 1 AS v",
 			"DROP VIEW edda_galaxy.unregistered",

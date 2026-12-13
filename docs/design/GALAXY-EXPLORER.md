@@ -542,7 +542,7 @@ Native Bun feeds, authorized like the existing `/v1/dashboard/galaxy/*` feeds
 | Route | Response | Bounds |
 | --- | --- | --- |
 | `GET /v1/dashboard/galaxy/explorer` | JSON: `status` (`available`, `not_built`, `migration_required`, `not_configured`, `unavailable`), and for `available` the generation as a decimal string, `format`, `started_at`, `completed_at` and the manifest | One indexed read of the newest `ready` generation; 750 ms statement timeout; 2 s response deadline; result cached in the server for 5 s; `Cache-Control: no-store` |
-| `GET /v1/dashboard/galaxy/explorer/tiles/{generation}/{level}/{x}/{z}` | The stored gzip payload, `Content-Type: application/octet-stream`, `Content-Encoding: gzip` | Level 0–13 and indices within the level, else 400. One primary-key read under a 750 ms timeout. 404 when the tile or generation is absent. At most 16 reads queued; beyond that 503 with `Retry-After: 1`. |
+| `GET /v1/dashboard/galaxy/explorer/tiles/{generation}/{level}/{x}/{z}` | The stored gzip payload, `Content-Type: application/octet-stream`, `Content-Encoding: gzip` | Level 0–13 and indices within the level, else 400. One primary-key read under a 750 ms timeout and a 2 s response deadline. 404 when the tile or generation is absent. At most 16 reads outstanding; beyond that, and on a timeout, 503 with `Retry-After: 1`. |
 
 A tile never changes within its generation, so tile responses carry
 `Cache-Control: private, max-age=31536000, immutable`. 404 and error responses

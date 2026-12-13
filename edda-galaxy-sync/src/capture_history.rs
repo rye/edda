@@ -21,7 +21,9 @@ use std::{
 /// Newest gaps published per worker.
 const GAPS: usize = 32;
 /// Newest part of the event log considered. A reconnect loop appends a few
-/// hundred bytes a minute, so this covers an outage of more than a week.
+/// hundred bytes a minute, so this covers an outage of more than a week; a
+/// listener restarted every few seconds fills it in about a day. Past that no
+/// receipt is read and the history is reported as unknown.
 const LOG_BYTES: u64 = 4 * 1024 * 1024;
 /// Largest listener value as jsonb text. The status column allows 8192 bytes.
 const TEXT_BYTES: usize = 8000;

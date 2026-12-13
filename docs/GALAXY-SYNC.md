@@ -316,7 +316,9 @@ complete: the first `capture_receipt`, or the end of the newest gap left out
 when `truncated` is true. Older gaps are left out so the value fits its column.
 Only the last 4 MiB of the log are read; when that cuts off older events,
 `since` is the first receipt read and `truncated` is true. `capture` is absent
-when the part read has no receipt or the log cannot be read. The log is read
+when the part read has no receipt or the log cannot be read. A listener that
+exits uncleanly is recorded only at its next start, so `last_durable_at` shows
+whether capture is current. The log is read
 again only when its length or modification time changes. Intervals follow the
 same rules as `fill-gaps` and `status`, which still read the whole log.
 

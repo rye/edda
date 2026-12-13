@@ -942,11 +942,29 @@ this unfilled range after finalization.
 
 ## Backfill projections from retained chunks
 
-Migration 0051 creates an empty cursor table. On a retained store that already
-has the chunk membership index from migration 0046, install 0051 with
-`"$SYNC" --root "$ROOT" migrate`. The new table does not rewrite baseline
-storage. Older binaries that audit the schema reject the new migration on
-startup, so use an updated binary on the next importer start.
+TOAST-order backfills require PostgreSQL 17 or later, the chunk membership
+index from migration 0046, and migration 0056. Stop existing backfill workers
+and install the schema with `"$SYNC" --root "$ROOT" migrate`. Migration 0056
+adds a cursor table without rewriting baseline storage. Upgrade binaries that
+audit the galaxy schema and restart those services with the new binaries after
+migration. If the backfill uses a separate database role, it needs `SELECT`
+on `edda_galaxy.backfill_cursor` and `SELECT, INSERT, UPDATE` on
+`edda_galaxy.backfill_toast_cursor`.
+
+An apply run refuses a legacy hash-order cursor for its extractor, including
+completed legacy ranges. A hash checkpoint cannot identify the equivalent
+prefix in TOAST order. Stop that extractor's workers and reset its old progress
+before restarting with the new binary. For example, to reset all three
+projection extractors together:
+
+```sql
+DELETE FROM edda_galaxy.backfill_cursor
+WHERE extractor IN ('stations', 'body-signals', 'body-values');
+```
+
+Use `extractor = 'scan'` to reset a legacy diagnostic scan. The reset leaves
+projections in place. Guarded upserts preserve newer forward observations when
+the new walk revisits records.
 
 The `scan` extractor validates retained records and writes only progress.
 For an operator-approved check, set `DATABASE_URL` to the writer connection
@@ -955,7 +973,7 @@ bounded sample first.
 
 ```sh
 "$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" \
-  backfill --extractor scan --limit 1000 --delay-ms 25
+  backfill --extractor scan --limit 1000 --batch-size 16 --delay-ms 25
 "$SYNC" --root "$ROOT" status
 ```
 
@@ -964,47 +982,66 @@ elapsed time, and read, decode and write rates. Read time covers the cursor
 lookup and the chunk and membership query, so it carries the storage I/O. The
 write rate for `scan` measures cursor publication only, so a `scan` run bounds
 the walk's read and decode cost, not an extractor's derived writes.
-`--dry-run` starts at the beginning of each selected range, uses read-only
-transactions and leaves stored progress intact. `--limit` counts chunks for
-this invocation. Omit it to continue through the selected ranges. A worker
-checks the PostgreSQL volume's free space before each transaction using
-`--disk-reserve-bytes` (default 10 GiB). The delay holds no transaction open.
+Each invocation snapshots live chunk keys into a connection-local temporary
+table, which requires the database `TEMP` privilege. Setup scans the baseline
+heap without reading TOAST payloads and takes up to 60 seconds per statement.
+The table's index lets batches seek by ascending TOAST value ID without scanning
+the heap again. PostgreSQL marks `pg_column_toast_chunk_id` as `STABLE`, so it
+cannot index the expression directly. Value IDs approximate insertion order.
+Inline payloads sort first at ID zero and use the hash to break ties.
+A `refs` update preserves the payload pointer even when the heap row moves.
+
+Value-ID order reads chunks written in one pass as one forward sweep of the
+TOAST relation. When later chunks reuse space freed by vacuum, each generation
+of reuse adds one more forward sweep that skips other generations' pages. A
+synthetic fixture with three rounds of 20% churn needed three backward jumps
+and 6.3 times the relation's length in total seek distance. Hash order needed
+222 backward jumps and 143 times the relation's length. Reproduce with
+`cargo test -p edda-galaxy --lib toast_walk_locality -- --ignored --nocapture`.
+
+Sixteen disjoint ranges partition the unsigned 32-bit value ID by its high four
+bits. Use `--shard 0` through `--shard 15` to assign separate ranges to workers,
+or omit the option to visit them in ascending order. PostgreSQL assigns value
+IDs from one cluster-wide OID counter that starts at 16,384. Until a cluster
+has assigned about 268 million OIDs, every value ID falls in shard 0 and shards
+1–15 complete immediately. Separate shard workers then do not divide the walk,
+so run one unsharded worker per extractor. After the counter wraps, new values
+restart in shard 0.
+
+`--batch-size` sets the maximum chunks per statement and transaction (default
+16, range 1–64). Each batch also limits the sum of decoded chunk sizes to
+64 MiB. Payload and live ordinals share one statement snapshot. The walker
+skips retired or missing chunks and stale ordinals. `--dry-run` starts from the
+beginning and uses read-only batch transactions. `--limit` counts live chunks
+for this invocation and caps the last batch. A worker checks the PostgreSQL
+volume's free space before setup and each batch using `--disk-reserve-bytes`
+(default 10 GiB). The delay applies after each batch with no transaction open.
+
 Send SIGTERM to checkpoint the in-flight batch and exit with status 130. Run
-the same command to resume. For a failed batch, the cursor and extractor
-writes roll back together.
+the same command to resume from the last committed value ID and hash. The
+cursor and derived writes commit together with the connection's normal
+durability settings. A worker sharing a range takes the same cursor row lock.
+`status` reports visited ranges and completion. Changing an extractor's
+revision starts a new walk according to that extractor's revision rules.
+After a logical restore or baseline rewrite that changes physical TOAST IDs,
+delete the affected rows from `edda_galaxy.backfill_toast_cursor` before
+resuming.
 
-Each transaction sets a 5 second statement timeout, a 500 ms lock timeout and a
-15 second idle-in-transaction timeout. A lock or statement timeout, deadlock or
-serialization failure rolls back the batch, and the worker retries the same
-chunk up to five times with a backoff of 0.5 to 8 seconds before it exits.
-A body-value wait for the baseline write lock has its own limit, described
-under body values. Any other error exits immediately. Workers that share a range serialize on its
-cursor row without repeating chunks.
+Batch statements use a 5-second timeout, a 500 ms lock timeout and a 15-second
+idle-in-transaction timeout. A lock or statement timeout, deadlock or
+serialization failure rolls back the batch and retries from the last committed
+cursor up to five times with a backoff of 0.5 to 8 seconds.
+The body-value baseline write lock uses a separate wait and retry policy.
 
-The walk uses the survey's hash ordering and membership index. Each transaction
-reads and decodes at most one chunk. Payload and live ordinals share one
-statement snapshot, so prior deletions disappear from the scan and stale
-ordinals in fragmented chunks are skipped. Sixteen disjoint hash ranges can
-run independently with `--shard 0` through `--shard 15`. Omitting the shard
-visits them in order. The cursor tracks extractor name, revision and range.
-Raising the revision starts that extractor over as each range is visited.
-`status` reports each visited range and whether it reached the end.
-
-Deploy a derived projection's forward writes to every baseline writer before
-backfilling it. Chunk hashes are content digests, so the chunk that receives
-an ingested or repacked system can sort behind the scan cursor. The walk then
-never visits that system, and it never revisits a finished range. Forward
-writes must therefore project the whole reconciled record of every system that
-moves, both during ingestion and during compaction repacks. Projecting only
-the incoming dump record would permanently lose retained fields that win
-reconciliation for a moved system. A chunk deleted or repacked while the walk
-is ahead of it simply has no live members left at its old hash.
-
-Extractors use the retained field stamps and compare under a derived row lock
-or an atomic conflict predicate. Preserve newer forward rows and favor forward
-rows on equal observation times. The walker does not acquire the baseline
-advisory lock, takes no locks on baseline rows, and holds one snapshot only for
-the length of one chunk's transaction.
+Deploy the derived projection's forward writes to every baseline writer before
+backfilling. New chunks can fall outside the invocation's work list, in a
+completed range, or behind the saved cursor when PostgreSQL wraps and reuses
+OIDs. Forward writes must project the whole reconciled record of each system
+that moves, during both ingestion and compaction repacks. Extractors compare
+retained field stamps under a derived row lock or with an atomic conflict
+predicate. Newer forward rows win, including forward rows at equal observation
+times. Extractors that need stable membership acquire the baseline advisory
+lock after decoding and recheck each chunk's membership before writing.
 
 ### Station capabilities
 
@@ -1019,12 +1056,10 @@ stations and maintain their evidence references.
   backfill --extractor stations --limit 1000 --delay-ms 25
 ```
 
-This uses the existing 0051 cursor, with a separate `stations` revision. Like
-`scan`, it reads and decodes each selected live chunk once. Chunks with
-station fields also run a batched entity and provenance write. Measure the
-reported read, decode and write times before extending the run. At the
-default delay, 1,000 chunks add about 25 seconds of pacing plus processing
-time. The same command resumes an interrupted or bounded run.
+The walk tracks a separate `stations` revision. Chunks with station fields
+also run a batched entity and provenance write. Measure the reported read,
+decode and write times before extending the run. The same command resumes an
+interrupted or bounded run.
 
 Forward station writes run inside the Spansh writer transaction. Under leased
 maintenance, that transaction passes the maintenance fencing check before it
@@ -1063,19 +1098,24 @@ To roll back the diagnostic scan, stop the scan workers and delete its cursor
 rows. This resets resume state without changing retained records.
 
 ```sql
-DELETE FROM edda_galaxy.backfill_cursor WHERE extractor = 'scan';
+DELETE FROM edda_galaxy.backfill_toast_cursor WHERE extractor = 'scan';
 ```
 
-Binaries without migration 0051 refuse the schema while it is installed. To
-return to such a binary, stop every backfill worker and remove the table and its
-migration record together.
+Binaries without a migration refuse the schema while it is installed. To
+return to a binary without migration 0056, stop every backfill worker and
+remove the TOAST cursor table and its migration record together. That binary
+resumes hash-order progress from any legacy cursor rows that remain.
 
 ```sql
 BEGIN;
-DROP TABLE edda_galaxy.backfill_cursor;
-DELETE FROM edda_galaxy.migration WHERE version = 51;
+DROP TABLE edda_galaxy.backfill_toast_cursor;
+DELETE FROM edda_galaxy.migration WHERE version = 56;
 COMMIT;
 ```
+
+To return to a binary without migration 0051, also drop
+`edda_galaxy.backfill_cursor` and delete migration version 51 in the same
+transaction.
 
 ### Body and ring signals
 
@@ -1090,13 +1130,11 @@ after migration. Restricted writers need SELECT, INSERT and UPDATE on
   backfill --extractor body-signals --limit 1000 --delay-ms 25
 ```
 
-The extractor uses its own revision and checkpoints in the 0051 cursor. It
-decodes each visited live chunk and projects counts, genera and ring hotspots.
-The command resumes from committed progress. At the default delay, 1,000
-chunks add about 25 seconds of pacing plus read, decode and write time.
-Measure the sample before extending the run. Leased forward writes execute in
-the fenced writer transaction. The backfill and standalone compaction are
-lease-exempt and compare observation clocks before replacing snapshots.
+The extractor uses its own revision and projects counts, genera and ring
+hotspots. Measure the sample before extending the run. Leased forward writes
+execute in the fenced writer transaction. The backfill and standalone
+compaction are lease-exempt and compare observation clocks before replacing
+snapshots.
 
 Replay finalized `Journal.SAASignalsFound` and `Journal.FSSBodySignals` archives
 for pre-upgrade EDDN observations. For previously completed archives, use a
@@ -1143,15 +1181,17 @@ writers with the new setting before backfilling. A changed floor or formula
 revision resets the body's chunk-walk cursors. Use one configuration across
 concurrent workers. The bounded command reports read, decode and write
 durations and the number of retained planets skipped for missing mass.
-At the default delay, 1,000 chunks add about 25 seconds of pacing. The full
-walk reads and decodes every live chunk. Measure a bounded pass to estimate
-the remaining time on the target database.
+The full walk reads and decodes every live chunk. Measure a bounded pass to
+estimate the remaining time on the target database.
 
 Body-value backfills can run during Spansh maintenance imports and baseline
-compaction. After decoding a chunk, a worker queues for the baseline write lock
+compaction. After decoding a batch, a worker queues for the baseline write lock
 for up to 15 seconds. PostgreSQL grants the lock in request order, so the
 worker runs between import write groups, each of up to four chunks. The
-membership recheck and writes then use the usual short timeouts. If the lock
+membership recheck and writes then use the usual short timeouts. The worker
+holds the lock until it has rechecked and written every chunk in its batch, so
+a default batch of 16 chunks holds it longer than one import write group. Use
+`--batch-size 4` to keep each hold comparable to an import write group. If the lock
 stays busy for the whole wait, the batch rolls back and the worker queues
 again. These waits have no retry limit, so a worker waits out a long import
 or compaction instead of exiting, and each one counts as a retry in the

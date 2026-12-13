@@ -47,6 +47,11 @@ const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 		include_str!("../../migrations/0054_galaxy_body_value.sql"),
 		"body values",
 	),
+	(
+		56,
+		include_str!("../../migrations/0056_galaxy_backfill_toast.sql"),
+		"TOAST backfill cursor",
+	),
 ];
 
 /// Versions of the registered legacy migrations that add relations. Catalogs

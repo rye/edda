@@ -74,11 +74,20 @@ fn floors_and_missing_mass() -> Result<()> {
 }
 
 async fn walk(db: &mut PgConnection, floor: u32) -> Result<(u64, u64)> {
+	backfill::prepare::<BodyValues>(db, None, false).await?;
 	let mut batches = 0;
 	let mut missing = 0;
 	for shard in 0..16 {
-		while let Some(batch) = backfill::batch(db, &BodyValues { floor }, shard, None).await? {
-			batches += 1;
+		while let Some(batch) = backfill::batch(
+			db,
+			&BodyValues { floor },
+			shard,
+			backfill::DEFAULT_BATCH_SIZE,
+			None,
+		)
+		.await?
+		{
+			batches += u64::from(batch.chunks);
 			missing += batch.missing_mass;
 		}
 	}
@@ -142,13 +151,13 @@ async fn body_values_backfill_precedence_and_spatial_index() -> Result<()> {
 	assert_eq!(indexed(&mut db).await?, []);
 	assert_eq!(walk(&mut db, DEFAULT_FLOOR).await?, (1, 1));
 	assert_eq!(indexed(&mut db).await?.len(), 1);
-	sqlx::query("UPDATE edda_galaxy.backfill_cursor SET revision=$1")
+	sqlx::query("UPDATE edda_galaxy.backfill_toast_cursor SET revision=$1")
 		.bind(revision(FORMULA_REVISION - 1, DEFAULT_FLOOR))
 		.execute(&mut db)
 		.await?;
 	assert_eq!(walk(&mut db, DEFAULT_FLOOR).await?, (1, 1));
 	// A newer formula's cursor refuses this binary at any configured floor.
-	sqlx::query("UPDATE edda_galaxy.backfill_cursor SET revision=$1")
+	sqlx::query("UPDATE edda_galaxy.backfill_toast_cursor SET revision=$1")
 		.bind(revision(FORMULA_REVISION + 1, 0))
 		.execute(&mut db)
 		.await?;
@@ -156,7 +165,7 @@ async fn body_values_backfill_precedence_and_spatial_index() -> Result<()> {
 		let error = walk(&mut db, floor).await.err().context("older formula")?;
 		assert!(error.to_string().contains("older extractor revision"));
 	}
-	sqlx::query("UPDATE edda_galaxy.backfill_cursor SET revision=$1")
+	sqlx::query("UPDATE edda_galaxy.backfill_toast_cursor SET revision=$1")
 		.bind(revision(FORMULA_REVISION, DEFAULT_FLOOR))
 		.execute(&mut db)
 		.await?;
@@ -193,7 +202,7 @@ async fn assert_scan_and_dump_precedence(
 	assert_eq!(indexed(db).await?, []);
 
 	// Revisit the old retained value without resurrecting it.
-	sqlx::query("TRUNCATE edda_galaxy.backfill_cursor")
+	sqlx::query("TRUNCATE edda_galaxy.backfill_toast_cursor")
 		.execute(&mut *db)
 		.await?;
 	walk(db, DEFAULT_FLOOR).await?;

@@ -253,7 +253,8 @@ impl ConnectionSources {
 	}
 
 	/// Inspect the same configuration files as the child, without parsing or
-	/// consuming the arguments that will be forwarded to it.
+	/// consuming the arguments that will be forwarded to it. Only the child
+	/// migrates legacy configuration or emits migration messages.
 	///
 	/// # Errors
 	/// Returns an error if configuration arguments or files are invalid.
@@ -264,7 +265,8 @@ impl ConnectionSources {
 		env: &impl Fn(&str) -> Option<OsString>,
 	) -> Result<Self> {
 		let mut options = args.to_vec();
-		let files = ConfigFiles::extract(&mut options, true)?;
+		let mut files = ConfigFiles::extract(&mut options, true)?;
+		files.inspect_only = true;
 		Self::new(application, directory, &files, true, env)
 	}
 

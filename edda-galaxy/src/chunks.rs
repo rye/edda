@@ -647,7 +647,6 @@ pub async fn ingest_prepared_spansh_chunk(
 }
 
 // Retained fields identical to the incoming observation need only one patch.
-// This also keeps ordinary input replay on the same evidence identity.
 fn with_retained_patches(incoming: &[Patch], retained: Vec<Patch>, artifact: &str) -> Vec<Patch> {
 	let mut stations = BTreeMap::<_, Vec<_>>::new();
 	for patch in incoming.iter().filter(|p| p.kind == "station") {

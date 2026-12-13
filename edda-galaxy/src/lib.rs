@@ -994,6 +994,76 @@ enum ApplyMode {
 	Repack,
 }
 
+struct Receipt {
+	digest: String,
+	time: String,
+}
+
+impl Receipt {
+	fn new<'a>(
+		world: &str,
+		patches: impl Iterator<Item = &'a Patch>,
+		namespace: Option<&str>,
+	) -> Result<Self> {
+		let mut time = None;
+		let fields: Vec<_> = patches
+			.map(|p| {
+				time = time.max(Some(p.time.as_str()));
+				json!([p.kind, p.key, p.time, p.data])
+			})
+			.collect();
+		let mut identity = json!({"world":world,"patches":fields});
+		if let Some(namespace) = namespace {
+			identity["extractor"] = json!(namespace);
+		}
+		Ok(Self {
+			digest: hash(&identity),
+			time: time.context("empty observation")?.to_owned(),
+		})
+	}
+
+	async fn insert(&self, db: &mut PgConnection, source: &str) -> Result<u64> {
+		Ok(measure(
+			Phase::EvidenceInsert,
+			sqlx::query("INSERT INTO edda_galaxy.evidence(hash,observed_at,source) VALUES($1,$2::text::timestamptz,$3) ON CONFLICT DO NOTHING")
+				.bind(&self.digest).bind(&self.time).bind(source).execute(db),
+			sqlx::postgres::PgQueryResult::rows_affected,
+		).await?.rows_affected())
+	}
+}
+
+const RETAINED_STATION_EVIDENCE: &str = "retained-stations";
+
+fn receipts(
+	world: &str,
+	patches: &[&Patch],
+	source: &str,
+	mode: ApplyMode,
+) -> Result<(Receipt, Option<Receipt>)> {
+	let has_retained = mode == ApplyMode::Ingest && patches.iter().any(|p| p.source.is_some());
+	let raw = Receipt::new(
+		world,
+		patches
+			.iter()
+			.copied()
+			.filter(|patch| !has_retained || patch.source.is_none()),
+		(mode == ApplyMode::Backfill).then_some(source),
+	)?;
+	let retained = has_retained
+		.then(|| {
+			Receipt::new(
+				world,
+				patches
+					.iter()
+					.copied()
+					.filter(|patch| patch.source.is_some()),
+				Some(RETAINED_STATION_EVIDENCE),
+			)
+		})
+		.transpose()?;
+	Ok((raw, retained))
+}
+
 #[expect(
 	clippy::too_many_lines,
 	reason = "ordered entity winners and evidence references share one batch transaction"
@@ -1020,24 +1090,13 @@ async fn apply(
 	// Stable ordering preserves time order for repeated station entries in
 	// nested provider exports.
 	patches.sort_by(|a, b| (a.kind, &a.key, &a.time).cmp(&(b.kind, &b.key, &b.time)));
-	let mut identity = json!({"world":world,"patches":patches.iter().map(|p| json!([p.kind,p.key,p.time,p.data])).collect::<Vec<_>>()});
-	if mode == ApplyMode::Backfill {
-		identity["extractor"] = json!(source);
-	}
-	let digest = hash(&identity);
-	let time = patches
-		.iter()
-		.map(|p| p.time.as_str())
-		.max()
-		.context("empty observation")?;
+	let (receipt, retained) = receipts(world, &patches, source, mode)?;
 	let mut tx = db.begin().await?;
-	let inserted = measure(
-		Phase::EvidenceInsert,
-		sqlx::query("INSERT INTO edda_galaxy.evidence(hash,observed_at,source) VALUES($1,$2::text::timestamptz,$3) ON CONFLICT DO NOTHING")
-			.bind(&digest).bind(time).bind(source).execute(&mut *tx),
-		sqlx::postgres::PgQueryResult::rows_affected,
-	).await?.rows_affected();
-	if inserted == 0 {
+	let duplicate = receipt.insert(&mut tx, source).await? == 0;
+	if duplicate && retained.is_some() {
+		patches.retain(|patch| patch.source.is_some());
+	}
+	if duplicate && retained.is_none() {
 		measure(Phase::Commit, tx.commit(), |()| 0).await?;
 		return Ok(IngestReport {
 			classification: "duplicate",
@@ -1117,12 +1176,16 @@ async fn apply(
 			0
 		};
 		for (i, p) in group.iter().enumerate() {
+			let evidence = retained
+				.as_ref()
+				.filter(|_| p.source.is_some())
+				.unwrap_or(&receipt);
 			let (fields, dropped) = merge(
 				&mut data,
 				&mut provenance,
 				&p.data,
 				&p.time,
-				&digest,
+				&evidence.digest,
 				p.source.as_deref().unwrap_or(source),
 			);
 			if fields > 0 && i + 1 < group.len() {
@@ -1166,6 +1229,16 @@ async fn apply(
 			sqlx::postgres::PgQueryResult::rows_affected,
 		)
 		.await?;
+	}
+
+	// Retained fields have their own evidence. Only publish it when a winning
+	// field references it, so repacking alone does not change input receipts.
+	if let Some(retained) = retained
+		&& ref_deltas
+			.get(&retained.digest)
+			.is_some_and(|delta| *delta > 0)
+	{
+		retained.insert(&mut tx, RETAINED_STATION_EVIDENCE).await?;
 	}
 
 	// An UPDATE's join plan does not guarantee row lock order. Lock shared

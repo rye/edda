@@ -194,21 +194,14 @@ async fn apply_rowwise(
 	// All writers lock entities in the same order. Stable ordering also covers
 	// repeated station entries in nested provider exports.
 	patches.sort_by(|a, b| (a.kind, &a.key, &a.time).cmp(&(b.kind, &b.key, &b.time)));
-	let identity = json!({"world":world,"patches":patches.iter().map(|p| json!([p.kind,p.key,p.time,p.data])).collect::<Vec<_>>()});
-	let digest = hash(&identity);
-	let time = patches
-		.iter()
-		.map(|p| p.time.as_str())
-		.max()
-		.context("empty observation")?;
+	let ordered: Vec<_> = patches.iter().collect();
+	let (receipt, retained) = receipts(world, &ordered, source, ApplyMode::Ingest)?;
 	let mut tx = db.begin().await?;
-	let inserted = measure(
-		Phase::EvidenceInsert,
-		sqlx::query("INSERT INTO edda_galaxy.evidence(hash,observed_at,source) VALUES($1,$2::text::timestamptz,$3) ON CONFLICT DO NOTHING")
-			.bind(&digest).bind(time).bind(source).execute(&mut *tx),
-		sqlx::postgres::PgQueryResult::rows_affected,
-	).await?.rows_affected();
-	if inserted == 0 {
+	let duplicate = receipt.insert(&mut tx, source).await? == 0;
+	if duplicate && retained.is_some() {
+		patches.retain(|patch| patch.source.is_some());
+	}
+	if duplicate && retained.is_none() {
 		measure(Phase::Commit, tx.commit(), |()| 0).await?;
 		return Ok(IngestReport {
 			classification: "duplicate",
@@ -241,12 +234,16 @@ async fn apply_rowwise(
 		let mut data: Value = row.get(0);
 		let mut provenance = expand_provenance(&row.get::<Value, _>(1), &data)?;
 		let old_refs = refs(&provenance);
+		let evidence = retained
+			.as_ref()
+			.filter(|_| p.source.is_some())
+			.unwrap_or(&receipt);
 		let (mut changed, dropped) = merge(
 			&mut data,
 			&mut provenance,
 			&p.data,
 			&p.time,
-			&digest,
+			&evidence.digest,
 			p.source.as_deref().unwrap_or(source),
 		);
 		if p.kind == "station" {
@@ -277,6 +274,13 @@ async fn apply_rowwise(
 			.await?;
 			applied += changed;
 		}
+	}
+	if let Some(retained) = retained
+		&& ref_deltas
+			.get(&retained.digest)
+			.is_some_and(|delta| *delta > 0)
+	{
+		retained.insert(&mut tx, RETAINED_STATION_EVIDENCE).await?;
 	}
 	// Acquire shared evidence locks only after all entity locks, in hash order.
 	// This prevents overlapping multi-entity inputs from reversing lock order.

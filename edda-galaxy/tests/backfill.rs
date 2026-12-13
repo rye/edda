@@ -344,7 +344,13 @@ async fn stations_follow_reconciled_systems_through_ingestion_and_repack() -> Re
 	update["date"] = json!("2026-02-01T00:00:00Z");
 	update["stations"] =
 		json!([{"id":42,"updateTime":"2026-02-01T00:00:00Z","distanceToArrival":128}]);
-	edda_galaxy::ingest_spansh_chunk(&mut db, &[update], "synthetic-update").await?;
+	edda_galaxy::ingest_spansh_chunk(&mut db, std::slice::from_ref(&update), "synthetic-update")
+		.await?;
+	assert!(
+		edda_galaxy::ingest_spansh_chunk(&mut db, &[update], "synthetic-replay")
+			.await?
+			.duplicate
+	);
 	for (key, distance) in [("42", 128), ("43", 32)] {
 		let (data, stamps) = station_entity(&mut db, key).await?;
 		assert_eq!(data["landingPads"]["large"], 4);

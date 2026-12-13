@@ -227,9 +227,9 @@ async fn directory_transaction(
 	let pool = state.pool.as_ref().ok_or_else(directory_unavailable)?;
 	let mut tx = pool.begin().await.map_err(|_| directory_unavailable())?;
 	// A generic LIKE plan cannot derive an index range from the bound prefix.
-	sqlx::raw_sql(
-		"SET LOCAL statement_timeout = '750ms';
-		 SET LOCAL plan_cache_mode = force_custom_plan;",
+	sqlx::query(
+		"SELECT set_config('statement_timeout','750ms',true),
+			set_config('plan_cache_mode','force_custom_plan',true)",
 	)
 	.execute(&mut *tx)
 	.await

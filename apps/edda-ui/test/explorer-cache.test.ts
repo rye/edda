@@ -16,7 +16,8 @@ function deferredFetch() {
 	return { calls, fetchTile };
 }
 
-const leaf = (level: number, x: number, z: number) => encodeLeaf({ level, x, z }, []);
+// Only the root may be an empty leaf, so each stand-in holds one system.
+const leaf = (level: number, x: number, z: number) => encodeLeaf({ level, x, z }, [{ address: 1n, x: 0, y: 0, z: 0, seenDay: 0, flags: 0 }]);
 const keys = (count: number) => Array.from({ length: count }, (_, i) => `5/${i}/0`);
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 

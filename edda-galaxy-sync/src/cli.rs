@@ -1,10 +1,11 @@
 use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, REBOOTSTRAP_PIN,
 	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
-	check_import_interrupt, configure_scope, coverage, db, download, gaps, guarded_listen, import,
-	import_interrupted, import_signals, import_with_shutdown, init, interruptible_blocking, load,
-	lock, maintenance, maintenance_coverage_status, order_archives, parser, reporting,
-	retry_rejected, scope, shard_queue, spansh_chain, spool, status, storage, worker, write_timing,
+	check_import_interrupt, configure_scope, coverage, db, download, explorer_tiles, gaps,
+	guarded_listen, import, import_interrupted, import_signals, import_with_shutdown, init,
+	interruptible_blocking, load, lock, maintenance, maintenance_coverage_status, order_archives,
+	parser, reporting, retry_rejected, scope, shard_queue, spansh_chain, spool, status, storage,
+	worker, write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
@@ -70,6 +71,8 @@ pub(super) enum Command {
 	Migrate,
 	/// Walk retained galaxy chunks and checkpoint an extractor.
 	Backfill(backfill::Options),
+	/// Build and publish galaxy explorer tile generations.
+	ExplorerTiles(explorer_tiles::Args),
 	/// Aggregate the retained galaxy store and publish one coverage snapshot.
 	CoverageSnapshot {
 		#[arg(long, default_value_t = 3600)]
@@ -682,6 +685,9 @@ async fn dispatch() -> Result<()> {
 		}
 		Command::Backfill(options) => {
 			backfill::run(&options, c.database_url.as_deref(), &guard).await?;
+		}
+		Command::ExplorerTiles(args) => {
+			explorer_tiles::run(&args, &c.root, c.database_url.as_deref(), &guard).await?;
 		}
 		Command::Migrate => edda_galaxy::migrate(&mut db(c.database_url.as_deref()).await?).await?,
 		Command::Status {

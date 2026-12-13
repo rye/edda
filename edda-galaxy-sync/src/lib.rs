@@ -11,6 +11,7 @@ mod chunks;
 mod coverage;
 mod db_retry;
 mod download;
+mod explorer_tiles;
 mod gaps;
 mod parser;
 #[cfg(test)]

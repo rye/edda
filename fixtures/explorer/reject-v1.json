@@ -1,0 +1,760 @@
+{
+  "cases": [
+    {
+      "base": "leaf-v1.bin",
+      "length": 31,
+      "name": "header shorter than 32 bytes",
+      "set": []
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "magic",
+      "set": [
+        [
+          3,
+          [
+            50
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "kind 0",
+      "set": [
+        [
+          4,
+          [
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "kind 3",
+      "set": [
+        [
+          4,
+          [
+            3
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "level above 13",
+      "set": [
+        [
+          5,
+          [
+            14
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "x outside the level",
+      "set": [
+        [
+          8,
+          [
+            0,
+            2,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "z outside the level",
+      "set": [
+        [
+          12,
+          [
+            4,
+            0,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "reserved header flag",
+      "set": [
+        [
+          6,
+          [
+            2
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "reserved header flag on an aggregate",
+      "set": [
+        [
+          6,
+          [
+            128
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "reserved byte 29",
+      "set": [
+        [
+          29,
+          [
+            1
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "reserved byte 30",
+      "set": [
+        [
+          30,
+          [
+            1
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "reserved byte 31",
+      "set": [
+        [
+          31,
+          [
+            128
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "leaf child mask",
+      "set": [
+        [
+          7,
+          [
+            1
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "leaf age buckets",
+      "set": [
+        [
+          28,
+          [
+            13
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "leaf above the record limit",
+      "set": [
+        [
+          24,
+          [
+            1,
+            0,
+            4,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": 125,
+      "name": "leaf trailing byte",
+      "set": []
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": 123,
+      "name": "leaf missing byte",
+      "set": []
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "leaf truncated without excess systems",
+      "set": [
+        [
+          6,
+          [
+            1
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "leaf system count differs from records",
+      "set": [
+        [
+          16,
+          [
+            5,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "leaf addresses repeat",
+      "set": [
+        [
+          40,
+          [
+            5,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "leaf addresses descend",
+      "set": [
+        [
+          32,
+          [
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255,
+            255
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "leaf x is NaN",
+      "set": [
+        [
+          64,
+          [
+            0,
+            0,
+            192,
+            127
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "leaf y is infinite",
+      "set": [
+        [
+          68,
+          [
+            0,
+            0,
+            128,
+            127
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "leaf z is negative infinity",
+      "set": [
+        [
+          84,
+          [
+            0,
+            0,
+            128,
+            255
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "leaf flag bit 2",
+      "set": [
+        [
+          120,
+          [
+            4
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-v1.bin",
+      "length": null,
+      "name": "leaf flag bit 7",
+      "set": [
+        [
+          123,
+          [
+            129
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-empty-root-v1.bin",
+      "length": null,
+      "name": "empty leaf below the root",
+      "set": [
+        [
+          5,
+          [
+            1
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-empty-root-v1.bin",
+      "length": null,
+      "name": "empty root counts systems",
+      "set": [
+        [
+          6,
+          [
+            1
+          ]
+        ],
+        [
+          16,
+          [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "aggregate truncated",
+      "set": [
+        [
+          6,
+          [
+            1
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "aggregate child mask 0",
+      "set": [
+        [
+          7,
+          [
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "aggregate child mask above 15",
+      "set": [
+        [
+          7,
+          [
+            27
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "aggregate at the maximum level",
+      "set": [
+        [
+          5,
+          [
+            13
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "aggregate age buckets 12",
+      "set": [
+        [
+          28,
+          [
+            12
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "aggregate age buckets 0",
+      "set": [
+        [
+          28,
+          [
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "aggregate without records",
+      "set": [
+        [
+          24,
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "aggregate above 4,096 records",
+      "set": [
+        [
+          24,
+          [
+            1,
+            16,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": 388,
+      "name": "aggregate trailing bytes",
+      "set": []
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": 383,
+      "name": "aggregate missing byte",
+      "set": []
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "aggregate padding",
+      "set": [
+        [
+          42,
+          [
+            1
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "cell index above 4,095",
+      "set": [
+        [
+          40,
+          [
+            0,
+            16
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "cell indices repeat",
+      "set": [
+        [
+          34,
+          [
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "cell indices descend",
+      "set": [
+        [
+          32,
+          [
+            100,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "empty cell",
+      "set": [
+        [
+          88,
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        [
+          348,
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        [
+          16,
+          [
+            144,
+            17,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "populated above systems",
+      "set": [
+        [
+          108,
+          [
+            2,
+            0,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "mean Y is NaN",
+      "set": [
+        [
+          44,
+          [
+            0,
+            0,
+            192,
+            127
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "mean Y is infinite",
+      "set": [
+        [
+          48,
+          [
+            0,
+            0,
+            128,
+            127
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "Y deviation is negative",
+      "set": [
+        [
+          64,
+          [
+            0,
+            0,
+            0,
+            191
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "Y deviation is NaN",
+      "set": [
+        [
+          68,
+          [
+            0,
+            0,
+            192,
+            127
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "Y deviation is infinite",
+      "set": [
+        [
+          72,
+          [
+            0,
+            0,
+            128,
+            127
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "cell in a quadrant without a child",
+      "set": [
+        [
+          7,
+          [
+            3
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "age buckets do not sum to systems",
+      "set": [
+        [
+          124,
+          [
+            2,
+            0,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-v1.bin",
+      "length": null,
+      "name": "cells do not sum to the header",
+      "set": [
+        [
+          16,
+          [
+            146,
+            17,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      ]
+    }
+  ],
+  "format": 1
+}

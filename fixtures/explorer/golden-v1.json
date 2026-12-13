@@ -1,0 +1,397 @@
+{
+  "format": 1,
+  "manifest": {
+    "age_edges": [
+      "2026-11-13T00:00:00Z",
+      "2026-10-13T00:00:00Z",
+      "2026-09-13T00:00:00Z",
+      "2026-08-13T00:00:00Z",
+      "2026-06-13T00:00:00Z",
+      "2026-03-13T00:00:00Z",
+      "2025-12-13T00:00:00Z",
+      "2025-06-13T00:00:00Z",
+      "2024-12-13T00:00:00Z",
+      "2023-12-13T00:00:00Z",
+      "2021-12-13T00:00:00Z"
+    ],
+    "age_months": [
+      1,
+      2,
+      3,
+      4,
+      6,
+      9,
+      12,
+      18,
+      24,
+      36,
+      60
+    ],
+    "day_epoch": "2014-01-01T00:00:00Z",
+    "grid": 64,
+    "leaf_cap": 4096,
+    "max_level": 13,
+    "outside": "0",
+    "payload_bytes": "0",
+    "root": {
+      "edge_ly": 131072,
+      "x0": -65536,
+      "z0": -32768
+    },
+    "scan": {
+      "blocks": "",
+      "duplicates": "",
+      "invalid_keys": "",
+      "rows": ""
+    },
+    "systems": "0",
+    "tiles": {
+      "aggregate": 0,
+      "leaf": 0
+    },
+    "without_coordinates": "0",
+    "y": {
+      "max": 0.0,
+      "min": 0.0
+    }
+  },
+  "tiles": [
+    {
+      "child_mask": 0,
+      "count": 4,
+      "file": "leaf-v1.bin",
+      "kind": "leaf",
+      "level": 9,
+      "records": [
+        {
+          "address": "5",
+          "day": 4000,
+          "flags": 3,
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        {
+          "address": "10477373803",
+          "day": 0,
+          "flags": 1,
+          "x": 3.03125,
+          "y": -0.09375,
+          "z": 3.15625
+        },
+        {
+          "address": "9223372036854775808",
+          "day": 65535,
+          "flags": 0,
+          "x": 255.96875,
+          "y": -1000.5,
+          "z": 0.03125
+        },
+        {
+          "address": "18446744073709551613",
+          "day": 4729,
+          "flags": 1,
+          "x": 128.0,
+          "y": 4000.25,
+          "z": 200.5
+        }
+      ],
+      "systems": "4",
+      "truncated": false,
+      "x": 256,
+      "z": 128
+    },
+    {
+      "child_mask": 0,
+      "count": 2,
+      "file": "leaf-truncated-v1.bin",
+      "kind": "leaf",
+      "level": 13,
+      "records": [
+        {
+          "address": "17",
+          "day": 3000,
+          "flags": 1,
+          "x": 0.25,
+          "y": 1.5,
+          "z": 0.75
+        },
+        {
+          "address": "18364758544493064720",
+          "day": 65534,
+          "flags": 3,
+          "x": 3.5,
+          "y": -2.25,
+          "z": 15.75
+        }
+      ],
+      "systems": "300000",
+      "truncated": true,
+      "x": 4096,
+      "z": 2048
+    },
+    {
+      "child_mask": 0,
+      "count": 4,
+      "file": "leaf-corner-v1.bin",
+      "kind": "leaf",
+      "level": 13,
+      "records": [
+        {
+          "address": "0",
+          "day": 0,
+          "flags": 0,
+          "x": 65520.0,
+          "y": -1000000000.0,
+          "z": 98288.0
+        },
+        {
+          "address": "1",
+          "day": 65535,
+          "flags": 2,
+          "x": 65535.96875,
+          "y": 1000000000.0,
+          "z": 98303.96875
+        },
+        {
+          "address": "4294967296",
+          "day": 65534,
+          "flags": 1,
+          "x": 65527.5,
+          "y": -0.03125,
+          "z": 98295.25
+        },
+        {
+          "address": "18446744073709551615",
+          "day": 1,
+          "flags": 3,
+          "x": 65535.96875,
+          "y": 0.0,
+          "z": 98288.0
+        }
+      ],
+      "systems": "4",
+      "truncated": false,
+      "x": 8191,
+      "z": 8191
+    },
+    {
+      "child_mask": 0,
+      "count": 0,
+      "file": "leaf-empty-root-v1.bin",
+      "kind": "leaf",
+      "level": 0,
+      "records": [],
+      "systems": "0",
+      "truncated": false,
+      "x": 0,
+      "z": 0
+    },
+    {
+      "child_mask": 0,
+      "count": 262144,
+      "file": "leaf-max-v1",
+      "first": {
+        "address": "7",
+        "day": 0,
+        "flags": 0,
+        "x": -65536.0,
+        "y": -500.5,
+        "z": -32768.0
+      },
+      "kind": "leaf",
+      "last": {
+        "address": "786436",
+        "day": 65535,
+        "flags": 3,
+        "x": -65520.03125,
+        "y": 381.5,
+        "z": -32752.03125
+      },
+      "level": 13,
+      "sha256": "01903a4c8be609065b7fb350863ee1d6fdafccfc805c167058334b31a9f7c8b8",
+      "systems": "1099511627776",
+      "truncated": true,
+      "x": 0,
+      "z": 0
+    },
+    {
+      "child_mask": 15,
+      "count": 4096,
+      "file": "aggregate-max-v1.bin.gz",
+      "first": {
+        "ages": [
+          1,
+          1,
+          2,
+          0,
+          1,
+          2,
+          0,
+          1,
+          2,
+          0,
+          1,
+          2,
+          0
+        ],
+        "index": 0,
+        "mean_y": -256.0,
+        "populated": 0,
+        "std_y": 0.0,
+        "systems": 13
+      },
+      "kind": "aggregate",
+      "last": {
+        "ages": [
+          4294967283,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "index": 4095,
+        "mean_y": 255.875,
+        "populated": 1,
+        "std_y": 3.75,
+        "systems": 4294967295
+      },
+      "level": 12,
+      "systems": "4295024625",
+      "truncated": false,
+      "x": 4095,
+      "z": 4095
+    },
+    {
+      "cells": [
+        {
+          "ages": [
+            1,
+            2,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            3,
+            4
+          ],
+          "index": 0,
+          "mean_y": 1.5,
+          "populated": 2,
+          "std_y": 0.5,
+          "systems": 10
+        },
+        {
+          "ages": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          "index": 65,
+          "mean_y": -7.0,
+          "populated": 0,
+          "std_y": 0.0,
+          "systems": 1
+        },
+        {
+          "ages": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            5,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "index": 1000,
+          "mean_y": 12.25,
+          "populated": 1,
+          "std_y": 3.75,
+          "systems": 6
+        },
+        {
+          "ages": [
+            0,
+            0,
+            1,
+            1,
+            1,
+            1,
+            0,
+            0,
+            2,
+            0,
+            0,
+            0,
+            0
+          ],
+          "index": 2080,
+          "mean_y": -0.125,
+          "populated": 0,
+          "std_y": 1.0,
+          "systems": 6
+        },
+        {
+          "ages": [
+            70000,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            9,
+            1,
+            0,
+            0
+          ],
+          "index": 4095,
+          "mean_y": 100.0,
+          "populated": 7,
+          "std_y": 25.0,
+          "systems": 70010
+        }
+      ],
+      "child_mask": 11,
+      "count": 5,
+      "file": "aggregate-v1.bin",
+      "kind": "aggregate",
+      "level": 2,
+      "systems": "70033",
+      "truncated": false,
+      "x": 1,
+      "z": 3
+    }
+  ]
+}

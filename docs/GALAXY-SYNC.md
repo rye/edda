@@ -682,7 +682,7 @@ An older `coverage.json` watermark is retained as an unanchored label.
 Run `maintain --bootstrap month` in a separate, initialized maintenance root
 with its own configured scope to seed the chain explicitly. The recorded
 accepted gap begins at the tracking epoch (1970-01-01 UTC) and ends at the
-start of the month window. `--bootstrap` applies only while the chain is empty,
+measured start of the month window. `--bootstrap` applies only while the chain is empty,
 so it can stay set on later runs; `ops/galaxy-import/run-maintain.sh` passes it
 from `MAINTAIN_BOOTSTRAP`.
 
@@ -698,8 +698,8 @@ on the next cycle.
 `maintain --bootstrap month` pins the available local month with the highest
 checkpoint ordinal, breaking ties by the latest cutoff. The normal import
 verifies the local bytes before resuming. Once that bootstrap completes and
-rolling coverage reaches the cutoff of an abandoned month from the same source,
-maintenance can retire its bytes while preserving the checkpoint and receipt.
+rolling coverage reaches the nominal cutoff of an abandoned month from the
+same source, maintenance can retire its bytes while preserving the checkpoint and receipt.
 
 Maintenance never switches away from a pinned month on its own. If the
 pinned bytes are missing or fail verification, each cycle fails, and

@@ -1344,7 +1344,7 @@ async fn run() -> Result<()> {
 			atomic(&ledger, &plan)?;
 			let shutdown = import_signals()?;
 			tokio::pin!(shutdown);
-			for a in &list {
+			catch_up_artifacts(&list, async |a| {
 				tokio::select! {
 					biased;
 					signal = &mut shutdown => {
@@ -1353,7 +1353,7 @@ async fn run() -> Result<()> {
 					}
 					result = download::fetch(&c.root, a, reserve_bytes, false) => { result?; }
 				}
-				if import_with_shutdown(
+				import_with_shutdown(
 					&c.root,
 					&c.database_url,
 					a,
@@ -1361,11 +1361,9 @@ async fn run() -> Result<()> {
 					&guard,
 					&mut shutdown,
 				)
-				.await?
-				{
-					return Ok(());
-				}
-			}
+				.await
+			})
+			.await?;
 			let available_until = list.iter().map(|a| a.coverage_end).max();
 			let listener: Value = load(&c.root.join("listener.json"))?;
 			let state = json!({"requested_from":from,"requested_until":until,"processed_artifacts":list.len(),"available_until":available_until,"listener":listener,"coverage":"partial selected finalized archives; unfilled range after available_until to listener start/current day; source delivery and family completeness not guaranteed"});
@@ -2436,9 +2434,51 @@ mod postgres_tests {
 	}
 }
 
+async fn catch_up_artifacts(
+	artifacts: &[Artifact],
+	mut import: impl AsyncFnMut(&Artifact) -> Result<bool>,
+) -> Result<()> {
+	for (index, artifact) in artifacts.iter().enumerate() {
+		let stopped_after_completion = import(artifact).await?;
+		if stopped_after_completion && index + 1 < artifacts.len() {
+			return Err(ImportInterrupted.into());
+		}
+	}
+	Ok(())
+}
+
 #[cfg(test)]
 mod archive_order_tests {
 	use super::*;
+	#[tokio::test]
+	async fn catch_up_requires_the_full_list_after_a_signal() {
+		let artifact = Artifact {
+			url: "https://example.invalid/archive.bz2".into(),
+			bytes: 1,
+			sha256: None,
+			etag: "\"test\"".into(),
+			encoding: "bzip2".into(),
+			kind: "archive".into(),
+			coverage_start: chrono::DateTime::UNIX_EPOCH,
+			coverage_end: chrono::DateTime::UNIX_EPOCH + chrono::Duration::days(1),
+		};
+		let artifacts = [artifact.clone(), artifact.clone(), artifact];
+		for signal_after in [Some(1), Some(2), Some(3), None] {
+			let mut completed = 0;
+			let result = catch_up_artifacts(&artifacts, async |_| {
+				completed += 1;
+				Ok(signal_after == Some(completed))
+			})
+			.await;
+			assert_eq!(completed, signal_after.unwrap_or(3));
+			if completed < artifacts.len() {
+				assert!(result.as_ref().is_err_and(import_interrupted));
+			} else {
+				assert!(result.is_ok());
+			}
+		}
+	}
+
 	#[test]
 	fn journals_across_all_dates_precede_supplied_commodity_files() -> Result<()> {
 		let make = |family: &str, day: &str| -> Result<Artifact> {

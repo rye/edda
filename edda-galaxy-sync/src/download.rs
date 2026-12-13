@@ -608,7 +608,6 @@ mod tests {
 		Ok((root, a, path))
 	}
 
-	#[cfg(unix)]
 	#[test]
 	fn interrupted_rehash_does_not_publish_receipt() -> Result<()> {
 		let (root, a, path) = legacy_fixture()?;
@@ -622,6 +621,7 @@ mod tests {
 		Ok(())
 	}
 
+	#[cfg(unix)]
 	#[test]
 	fn unchanged_sparse_fixture_takes_metadata_only_path() -> Result<()> {
 		let (root, mut a, old_path) = legacy_fixture()?;

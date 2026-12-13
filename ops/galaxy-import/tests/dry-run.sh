@@ -59,7 +59,11 @@ case " $* " in
 		;;
 	*' import '*)
 		if [ -n "${HOLD_IMPORT:-}" ]; then
-			trap 'exit 130' TERM
+			trap 'if [ -n "${COMPLETE_ON_TERM:-}" ]; then
+				printf "%s\n" "{\"complete\": true}" > "$RUN_ROOT/root/imports/fixture-scope.json"
+				exit 0
+			fi
+			exit 130' TERM
 			printf 'ready\n' > "$RUN_ROOT/child-ready-$$"
 			while :; do sleep 1; done
 		fi
@@ -347,6 +351,27 @@ if [ "$rc" -ne 130 ]; then
 	echo "Hung probe blocked the disk floor (importer exit $rc)" >&2
 	exit 1
 fi
+
+# A successful import exit after the watchdog signals must not start index work.
+: > "$CALLS"
+HOLD_IMPORT=1 COMPLETE_ON_TERM=1 WATCHDOG_INTERVAL_SECONDS=1 "$SCRIPTS/run-import.sh" &
+runner=$!
+children=$runner
+await_file "$RUN_ROOT/import.pid"
+IFS= read -r importer < "$RUN_ROOT/import.pid"
+await_file "$RUN_ROOT/child-ready-$importer"
+printf '%s\n' 1 > "$RUN_ROOT/available"
+rc=0
+wait "$runner" || rc=$?
+children=
+[ "$rc" -eq 1 ]
+grep -q "SIGTERM $importer$" "$RUN_ROOT/watchdog.log"
+tail -n 1 "$RUN_ROOT/run.log" | grep -q ' import exit=0$'
+if grep -q '^migrate-online$' "$CALLS"; then
+	echo 'Post-import index build ran below the disk floor' >&2
+	exit 1
+fi
+rm "$RUN_ROOT/available"
 
 # Maintenance uses a separate state directory and a metadata-only budget anchor.
 import_env=$EDDA_IMPORT_ENV

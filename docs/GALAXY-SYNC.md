@@ -471,8 +471,11 @@ installed. SIGINT or SIGTERM during sleep exits with status 0. During an
 import, either signal stops admission, settles the open transaction group, and
 publishes committed progress. The command exits with status 130 for an
 interrupted import, 0 if the import completed, or 124 after the 30-second
-shutdown deadline. These import exit statuses also apply to direct imports,
-reconcile, and archive catch-up. Capture remains independent.
+shutdown deadline. These statuses also apply to direct imports and the import
+phase of reconcile. SIGTERM during reconcile discovery or download exits with
+status 143. Archive catch-up exits with status 130 when a signal leaves an
+archive pending. A completed list publishes its final state before exiting
+with status 0. Capture remains independent.
 
 ## One-time finalized archive catch-up
 

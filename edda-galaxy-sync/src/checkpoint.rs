@@ -1,10 +1,16 @@
 //! Projection checkpoints may lag committed records: raw input remains durable
 //! and canonical database deduplication makes replay safe. Capture does NOT use
 //! this batching; every captured frame keeps its original durable publication.
+//!
+//! The EDDN worker commits each message asynchronously (`synchronous_commit =
+//! off`) and defers the WAL flush to ACK publication: [`Worker::publish`] first
+//! runs one synchronous commit on the projection connection, whose flush covers
+//! every earlier commit on that server, and only then renames the ACK.
 use crate::storage;
 use anyhow::{Result, ensure};
 use edda_galaxy::write_timing::{Phase, record};
 use serde_json::{Value, json};
+use sqlx::{Connection, PgConnection};
 use std::{
 	path::{Path, PathBuf},
 	time::{Duration, Instant},
@@ -12,6 +18,67 @@ use std::{
 
 const RECORDS: u64 = 100;
 pub(crate) const INTERVAL: Duration = Duration::from_secs(1);
+
+/// EDDN worker ACK publication thresholds: whichever is reached first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Policy {
+	pub records: u64,
+	pub interval: Duration,
+}
+impl Policy {
+	pub const DEFAULT_RECORDS: u64 = 2_000;
+	pub const DEFAULT_INTERVAL_SECONDS: u64 = 10;
+	fn describe(self) -> String {
+		format!(
+			"after {} completed records or {} seconds of processing; projection commits are asynchronous and one synchronous commit flushes WAL before each ACK; uncheckpointed commits replay safely",
+			self.records,
+			self.interval.as_secs_f64()
+		)
+	}
+}
+impl Default for Policy {
+	fn default() -> Self {
+		Self {
+			records: Self::DEFAULT_RECORDS,
+			interval: Duration::from_secs(Self::DEFAULT_INTERVAL_SECONDS),
+		}
+	}
+}
+
+/// Evidence that one synchronous commit flushed WAL through `lsn`, a position
+/// after every commit issued earlier on the same connection. Only
+/// [`flush_wal`] constructs it, so an ACK cannot be published without it.
+#[must_use]
+pub struct WalFlushed {
+	lsn: String,
+}
+
+/// Commit one transaction with `synchronous_commit = on`. PostgreSQL commits
+/// a transaction that wrote no WAL asynchronously regardless of the setting,
+/// so the transaction emits one transactional logical message: its commit
+/// record then waits until WAL is flushed through it, which covers every
+/// earlier asynchronous commit on the server.
+pub async fn flush_wal(db: &mut PgConnection) -> Result<WalFlushed> {
+	let start = Instant::now();
+	let result = async {
+		let mut tx = db.begin().await?;
+		let (setting, lsn): (String, String) = sqlx::query_as(
+			"SELECT pg_catalog.set_config('synchronous_commit', 'on', true), \
+			 pg_catalog.pg_logical_emit_message(true, 'edda-galaxy-sync', 'ack')::text",
+		)
+		.fetch_one(&mut *tx)
+		.await?;
+		ensure!(
+			setting == "on",
+			"WAL flush requires synchronous_commit = on"
+		);
+		tx.commit().await?;
+		Ok(WalFlushed { lsn })
+	}
+	.await;
+	record(Phase::Commit, start, &result, |_| 0);
+	result
+}
 
 pub struct Cadence {
 	pending: u64,
@@ -22,6 +89,9 @@ pub struct Cadence {
 impl Cadence {
 	pub fn new() -> Self {
 		Self::with_limit(Some(RECORDS), INTERVAL)
+	}
+	fn policy(policy: Policy) -> Self {
+		Self::with_limit(Some(policy.records), policy.interval)
 	}
 	pub fn time_only(interval: Duration) -> Self {
 		Self::with_limit(None, interval)
@@ -66,19 +136,22 @@ pub struct Worker {
 	durable: u64,
 	latest: Option<(u64, Value)>,
 	cadence: Cadence,
+	policy: Policy,
 }
 impl Worker {
-	pub fn new(root: &Path, scope_hash: String, durable: u64) -> Self {
+	pub fn new(root: &Path, scope_hash: String, durable: u64, policy: Policy) -> Self {
 		Self {
 			root: root.into(),
 			scope_hash,
 			durable,
 			latest: None,
-			cadence: Cadence::new(),
+			cadence: Cadence::policy(policy),
+			policy,
 		}
 	}
 	/// Call only after a database commit, a durable quarantine publication, or
-	/// completion of an outside/deferred/unsupported classification.
+	/// completion of an outside/deferred/unsupported classification. The commit
+	/// may be asynchronous: publication flushes WAL first.
 	pub fn completed(&mut self, sequence: u64, report: Value) -> Result<()> {
 		let previous = self.latest.as_ref().map_or(self.durable, |(n, _)| *n);
 		ensure!(
@@ -87,15 +160,23 @@ impl Worker {
 		);
 		self.latest = Some((sequence, report));
 		self.cadence.completed();
-		self.flush_if_due()
+		Ok(())
 	}
-	pub fn flush_if_due(&mut self) -> Result<()> {
+	pub async fn publish_if_due(&mut self, db: &mut PgConnection) -> Result<()> {
 		if self.cadence.due() {
-			self.flush()?;
+			self.publish(db).await?;
 		}
 		Ok(())
 	}
-	pub fn flush(&mut self) -> Result<()> {
+	/// Flush WAL on the projection connection, then publish any completed tail.
+	pub async fn publish(&mut self, db: &mut PgConnection) -> Result<()> {
+		if self.latest.is_some() {
+			let wal = flush_wal(db).await?;
+			self.flush(&wal)?;
+		}
+		Ok(())
+	}
+	fn flush(&mut self, wal: &WalFlushed) -> Result<()> {
 		if let Some((sequence, report)) = &self.latest {
 			// ACK is authoritative; diagnostic state may lag it if its publication
 			// fails. Both files retain atomic rename + file/directory fsync.
@@ -107,7 +188,8 @@ impl Worker {
 					&json!({
 						"processed_through": sequence, "scope_hash": self.scope_hash,
 						"last_outcome": report,
-						"checkpoint_policy": "after 100 completed records or 1 second of processing; uncheckpointed commits replay safely",
+						"checkpoint_policy": self.policy.describe(),
+						"wal_flushed_lsn": wal.lsn,
 						"retention": "deferred/outside messages remain replayable only until explicit queue cleanup"
 					}),
 				)
@@ -125,6 +207,26 @@ impl Worker {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	const LEGACY: Policy = Policy {
+		records: RECORDS,
+		interval: INTERVAL,
+	};
+
+	impl Worker {
+		/// Database-free stand-in for the worker loop: record completion, then
+		/// publish when due as if the synchronous WAL flush had succeeded.
+		fn complete(&mut self, sequence: u64, report: Value) -> Result<()> {
+			self.completed(sequence, report)?;
+			if self.cadence.due() {
+				self.flush_tail()?;
+			}
+			Ok(())
+		}
+		fn flush_tail(&mut self) -> Result<()> {
+			self.flush(&WalFlushed { lsn: "0/0".into() })
+		}
+	}
 
 	#[test]
 	fn time_only_cadence_waits_a_full_interval_after_each_publication() {
@@ -152,29 +254,113 @@ mod tests {
 	}
 
 	#[test]
+	fn worker_policy_defaults_to_two_thousand_records_or_ten_seconds() {
+		let policy = Policy::default();
+		assert_eq!(
+			(policy.records, policy.interval),
+			(2_000, Duration::from_secs(10))
+		);
+		let mut cadence = Cadence::policy(policy);
+		let started = cadence.published_at;
+		for _ in 0..1_999 {
+			cadence.completed();
+		}
+		assert_eq!(
+			cadence.remaining_at(started + Duration::from_secs(9)),
+			Some(Duration::from_secs(1))
+		);
+		assert_eq!(
+			cadence.remaining_at(started + Duration::from_secs(10)),
+			Some(Duration::ZERO)
+		);
+		cadence.completed();
+		assert_eq!(cadence.remaining_at(started), Some(Duration::ZERO));
+		assert!(policy.describe().starts_with(
+			"after 2000 completed records or 10 seconds of processing; projection commits are asynchronous"
+		));
+	}
+
+	#[test]
+	fn custom_policy_thresholds_publish_and_are_recorded() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let policy = Policy {
+			records: 3,
+			interval: Duration::from_secs(3_600),
+		};
+		let mut writer = Worker::new(d.path(), "scope".into(), 0, policy);
+		let publications = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+		let counted = publications.clone();
+		edda_galaxy::write_timing::observe_blocking(
+			Box::new(move |sample| {
+				if let Some((Phase::Checkpoint, ..)) = sample {
+					counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+				}
+			}),
+			|| -> Result<()> {
+				for n in 1..=7 {
+					writer.complete(n, json!({"sequence":n}))?;
+				}
+				Ok(())
+			},
+		)?;
+		assert_eq!(publications.load(std::sync::atomic::Ordering::Relaxed), 2);
+		assert_eq!(storage::ack(d.path())?, 6);
+		let state: Value = storage::load(&d.path().join("worker-state.json"))?;
+		assert_eq!(state["checkpoint_policy"], json!(policy.describe()));
+		assert!(
+			state["checkpoint_policy"]
+				.as_str()
+				.unwrap()
+				.starts_with("after 3 completed records or 3600 seconds")
+		);
+		assert_eq!(state["wal_flushed_lsn"], "0/0");
+		// Time alone publishes a short tail once the interval elapses.
+		writer.cadence.published_at = Instant::now()
+			.checked_sub(policy.interval)
+			.expect("fixture interval");
+		assert!(writer.cadence.due());
+		writer.flush_tail()?;
+		assert_eq!(storage::ack(d.path())?, 7);
+		Ok(())
+	}
+
+	#[test]
+	fn default_policy_publishes_once_per_two_thousand_records() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let mut writer = Worker::new(d.path(), "scope".into(), 0, Policy::default());
+		for n in 1..2_000 {
+			writer.complete(n, json!({"sequence":n}))?;
+		}
+		assert_eq!(storage::ack(d.path())?, 0);
+		writer.complete(2_000, json!({"sequence":2_000}))?;
+		assert_eq!(storage::ack(d.path())?, 2_000);
+		Ok(())
+	}
+
+	#[test]
 	fn crash_replays_only_the_unpublished_contiguous_suffix() -> Result<()> {
 		let d = tempfile::tempdir()?;
 		storage::atomic(&d.path().join("ack.json"), &10u64)?;
-		let mut writer = Worker::new(d.path(), "scope".into(), 10);
+		let mut writer = Worker::new(d.path(), "scope".into(), 10, LEGACY);
 		for n in 11..110 {
-			writer.completed(n, json!({"sequence":n}))?;
+			writer.complete(n, json!({"sequence":n}))?;
 		}
 		assert_eq!(storage::ack(d.path())?, 10);
-		assert!(writer.completed(111, json!({})).is_err());
+		assert!(writer.complete(111, json!({})).is_err());
 		// The 100th record has committed when publication starts. A publication
 		// failure/crash before ACK rename can therefore replay all 100 records.
 		std::fs::create_dir(d.path().join("ack.tmp"))?;
-		assert!(writer.completed(110, json!({"sequence":110})).is_err());
+		assert!(writer.complete(110, json!({"sequence":110})).is_err());
 		assert_eq!(storage::ack(d.path())?, 10);
 		drop(writer);
 		std::fs::remove_dir(d.path().join("ack.tmp"))?;
-		let mut resumed = Worker::new(d.path(), "scope".into(), storage::ack(d.path())?);
+		let mut resumed = Worker::new(d.path(), "scope".into(), storage::ack(d.path())?, LEGACY);
 		for n in 11..=110 {
-			resumed.completed(n, json!({"sequence":n}))?;
+			resumed.complete(n, json!({"sequence":n}))?;
 		}
 		assert_eq!(storage::ack(d.path())?, 110);
-		resumed.completed(111, json!({"sequence":111}))?;
-		resumed.flush()?; // Finite drain / graceful shutdown must publish the tail.
+		resumed.complete(111, json!({"sequence":111}))?;
+		resumed.flush_tail()?; // Finite drain / graceful shutdown must publish the tail.
 		assert_eq!(storage::ack(d.path())?, 111);
 		let state: Value = storage::load(&d.path().join("worker-state.json"))?;
 		assert_eq!(state["processed_through"], 111);
@@ -185,17 +371,17 @@ mod tests {
 	#[test]
 	fn diagnostic_failure_can_lag_but_never_invalidates_a_completed_ack() -> Result<()> {
 		let d = tempfile::tempdir()?;
-		let mut writer = Worker::new(d.path(), "scope".into(), 0);
-		writer.completed(1, json!({"sequence":1}))?;
+		let mut writer = Worker::new(d.path(), "scope".into(), 0, LEGACY);
+		writer.complete(1, json!({"sequence":1}))?;
 		std::fs::create_dir(d.path().join("worker-state.tmp"))?;
-		assert!(writer.flush().is_err());
+		assert!(writer.flush_tail().is_err());
 		assert_eq!(storage::ack(d.path())?, 1);
 		assert!(!d.path().join("worker-state.json").exists());
 		drop(writer);
 		std::fs::remove_dir(d.path().join("worker-state.tmp"))?;
-		let mut resumed = Worker::new(d.path(), "scope".into(), storage::ack(d.path())?);
-		resumed.completed(2, json!({"sequence":2}))?;
-		resumed.flush()?;
+		let mut resumed = Worker::new(d.path(), "scope".into(), storage::ack(d.path())?, LEGACY);
+		resumed.complete(2, json!({"sequence":2}))?;
+		resumed.flush_tail()?;
 		let state: Value = storage::load(&d.path().join("worker-state.json"))?;
 		assert_eq!(state["processed_through"], 2);
 		assert_eq!(storage::ack(d.path())?, 2);
@@ -205,20 +391,21 @@ mod tests {
 	#[test]
 	fn elapsed_processing_publishes_a_short_batch_and_write_errors_do_not_skip() -> Result<()> {
 		let d = tempfile::tempdir()?;
-		let mut writer = Worker::new(d.path(), "scope".into(), 0);
-		writer.completed(1, json!({"sequence":1}))?;
+		let mut writer = Worker::new(d.path(), "scope".into(), 0, LEGACY);
+		writer.complete(1, json!({"sequence":1}))?;
 		assert_eq!(storage::ack(d.path())?, 0);
 		writer.cadence.published_at = Instant::now()
 			.checked_sub(INTERVAL)
 			.expect("fixture interval");
-		writer.flush_if_due()?;
+		assert!(writer.cadence.due());
+		writer.flush_tail()?;
 		assert_eq!(storage::ack(d.path())?, 1);
-		writer.completed(2, json!({"sequence":2}))?;
+		writer.complete(2, json!({"sequence":2}))?;
 		std::fs::create_dir(d.path().join("ack.tmp"))?;
-		assert!(writer.flush().is_err());
+		assert!(writer.flush_tail().is_err());
 		assert_eq!(storage::ack(d.path())?, 1);
 		std::fs::remove_dir(d.path().join("ack.tmp"))?;
-		writer.flush()?;
+		writer.flush_tail()?;
 		assert_eq!(storage::ack(d.path())?, 2);
 		Ok(())
 	}

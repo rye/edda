@@ -429,7 +429,15 @@ mod postgres {
 			fence: None,
 			hosted: false,
 		};
-		crate::worker(root, url.as_deref(), true, None, &guard).await?;
+		crate::worker(
+			root,
+			url.as_deref(),
+			true,
+			None,
+			crate::checkpoint::Policy::default(),
+			&guard,
+		)
+		.await?;
 		let mut archived_live = live;
 		archived_live["header"]["gatewayTimestamp"] = json!("2024-05-01T07:01:00Z");
 		let earlier = observation("FSDJump", "2024-05-01T06:00:00Z", 60);

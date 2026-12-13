@@ -104,7 +104,7 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 			const canvas = get('[data-snapshot="store"] canvas');
 			const checkpoint = get("[data-checkpoint]");
 			const card = get("[data-import]");
-			const scale = get<HTMLSelectElement>('.backfill .panel:nth-child(2) .controls select');
+			const scale = get<HTMLSelectElement>('.backfill .panel:nth-child(2) .controls label:nth-child(2) select');
 			const plot = '[data-metric="latency"]';
 			const chart = get<SVGSVGElement>(`${plot} .plot-frame svg`);
 			const throughput = get('[data-metric="throughput"] .plot-frame svg');

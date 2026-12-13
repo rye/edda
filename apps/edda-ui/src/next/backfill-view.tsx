@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { bucketResolution, latency, latencyFields, seriesNames, tableFields, windows } from "./chart-data";
+import { bucketResolution, latency, latencyFields, phaseFamily, seriesNames, tableFields, windows } from "./chart-data";
 import { number, statusLabel, time, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint,
 	type Phase, type TimingFeed, type TimingPoint } from "./feeds";
 import { FeedStatus, Metrics } from "./shared";
@@ -8,6 +8,17 @@ import { seriesClass, TimingChart, type TimingSeries } from "./timing-chart";
 const noPoints: TimingPoint[] = [];
 const preferredPhases = ["chunk_write", "commit", "checkpoint"];
 const selectionKey = "edda-backfill-latency-series";
+const layoutKey = "edda-backfill-latency-layout";
+type LatencyLayout = "combined" | "family";
+
+function savedLayout(): LatencyLayout {
+	try {
+		return window.localStorage.getItem(layoutKey) === "family" ? "family" : "combined";
+	} catch {
+		return "combined";
+	}
+}
+
 type LatencyField = typeof latencyFields[number];
 const byName = (a: string, b: string) => a.localeCompare(b);
 
@@ -109,6 +120,7 @@ export function timingPhases(phases: Phase[]) {
 		id: JSON.stringify([phase.source_kind, phase.phase]),
 		label: counts.get(phase.phase) === 1 ? phase.phase : `${phase.source_kind} · ${phase.phase}`,
 		tone: phaseTone(phase.phase, phase.source_kind),
+		family: phaseFamily(phase.phase),
 		points: phasePoints(phase),
 	}));
 }
@@ -138,13 +150,13 @@ function TimingTable({ phases }: { phases: TimingPhase[] }) {
 		<summary>Latency data</summary>
 		<div className="table-frame" tabIndex={0} role="region" aria-label="Latency data table">
 			<table>
-				<thead><tr><th scope="col">Phase</th><th scope="col">Window</th><th scope="col">Ended (UTC)</th>{tableFields.map(field =>
+				<thead><tr><th scope="col">Phase</th><th scope="col">Family</th><th scope="col">Window</th><th scope="col">Ended (UTC)</th>{tableFields.map(field =>
 					<th key={field} scope="col">{seriesNames[field]}</th>)}</tr></thead>
 				<tbody>{phases.flatMap(phase => [
 					{ kind: "Latest", point: phase.latest },
 					...[...phase.trend].reverse().map(point => ({ kind: "Trend", point })),
 				].map(({ kind, point }) => <tr key={`${phase.id}-${kind}-${point?.window_end}`}>
-					<th scope="row">{phase.label}</th><td>{kind}</td><td>{time(point?.window_end)}</td>
+					<th scope="row">{phase.label}</th><td>{phase.family}</td><td>{kind}</td><td>{time(point?.window_end)}</td>
 					{tableFields.map(field => <td key={field}>{point?.[field] == null ? "Unavailable" : latency(Number(point[field]))}</td>)}
 				</tr>))}</tbody>
 			</table>
@@ -200,6 +212,16 @@ function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
 	const phases = useMemo(() => timingPhases(data?.phases ?? []), [data?.phases]);
 	const defaults = useMemo(() => defaultSeries(phases), [phases]);
 	const [selection, setSelection] = useState(savedSeries);
+	const [layout, setLayout] = useState(savedLayout);
+	const families = useMemo(() => [...new Set(phases.map(phase => phase.family))].sort(byName), [phases]);
+	function updateLayout(next: LatencyLayout) {
+		setLayout(next);
+		try {
+			window.localStorage.setItem(layoutKey, next);
+		} catch {
+			// The current view keeps its layout when storage is blocked.
+		}
+	}
 	const [logarithmic, setLogarithmic] = useState(true);
 	// Capture defaults from the first populated feed. Polls only update the chart data.
 	useEffect(() => {
@@ -224,7 +246,7 @@ function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
 			const { label, points, tone } = phase;
 			throughput.push({ id: phase.id, label, points, tone, field: "rows_per_second" });
 			for (const field of fields) latency.push({
-				id: seriesId(phase, field), label: `${label} ${seriesNames[field]}`, points, tone, field,
+				id: seriesId(phase, field), label: `${label} ${seriesNames[field]}`, points, tone, field, family: phase.family,
 			});
 		}
 		return { latency, throughput };
@@ -234,6 +256,9 @@ function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
 		<h2>Write timing</h2>
 		<FeedStatus data={data} status={status} />
 		<div className="controls">
+			<label>Layout <select value={layout} onChange={event => updateLayout(event.target.value === "family" ? "family" : "combined")}>
+				<option value="combined">Combined</option><option value="family">By family</option>
+			</select></label>
 			<label>Latency scale <select value={logarithmic ? "log" : "linear"}
 				onChange={event => setLogarithmic(event.target.value === "log")}>
 				<option value="log">Logarithmic</option><option value="linear">Linear</option>
@@ -241,7 +266,7 @@ function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
 		</div>
 		<p className="resolution">{bucketResolution}</p>
 		<TimingChart title="Write latency" series={visible.latency} times={times} metric="latency" logarithmic={logarithmic}
-			hasPhases={phases.length > 0} />
+			hasPhases={phases.length > 0} families={layout === "family" ? families : undefined} />
 		<TimingLegend phases={phases} selected={selected} update={update} defaults={defaults} />
 		<TimingTable phases={phases} />
 		<details className="throughput">

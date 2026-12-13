@@ -13,17 +13,38 @@ export interface TimingSeries {
 	field: SeriesField;
 	/** Color classes: `hue-N`, plus `marked` and `source-*` secondary encodings. */
 	tone: string;
+	family?: string;
 }
 
 export function seriesClass(tone: string, field: SeriesField) {
 	return `series ${tone} ${field}`;
 }
 
-export function TimingChart({ title, series: visible, times, metric, logarithmic = false, hasPhases = true }: {
+export function TimingChart({ title, series: visible, times, metric, logarithmic = false, hasPhases = true, families }: {
 	title: string; series: TimingSeries[]; times: number[]; metric: "latency" | "throughput"; logarithmic?: boolean;
 	hasPhases?: boolean;
+	families?: string[];
 }) {
 	const [cursor, setCursor] = useState<number>();
+	const props = { times, metric, logarithmic, hasPhases, cursor, setCursor };
+	const plots = useMemo(() => (families ?? []).map(family => ({
+		family, lines: visible.filter(line => line.family === family),
+	})), [families, visible]);
+	if (!plots.length) return <TimingPlot {...props} title={title} visible={visible} showTime />;
+
+	const bottomPlot = plots.findLastIndex(plot => plot.lines.length > 0);
+	return <section aria-label={title}>
+		{plots.map(({ family, lines }, index) => lines.length
+			? <TimingPlot key={family} {...props} title={family} label={`${title}: ${family}`} visible={lines} showTime={index === bottomPlot} />
+			: <figure key={family} className="timing-chart" data-metric={metric}><figcaption>{family}</figcaption></figure>)}
+		{!visible.length && <p className="caption">No series selected</p>}
+	</section>;
+}
+
+function TimingPlot({ title, label = title, visible, times, metric, logarithmic, hasPhases, cursor, setCursor, showTime }: {
+	title: string; label?: string; visible: TimingSeries[]; times: number[]; metric: "latency" | "throughput";
+	logarithmic: boolean; hasPhases: boolean; cursor?: number; setCursor: (at?: number) => void; showTime: boolean;
+}) {
 	const [announcement, setAnnouncement] = useState("");
 	const frame = useRef<HTMLDivElement>(null);
 	const [width, setWidth] = useState(320);
@@ -55,7 +76,7 @@ export function TimingChart({ title, series: visible, times, metric, logarithmic
 	return <figure className="timing-chart" data-metric={metric}>
 		<figcaption>{title}</figcaption>
 		<div className="plot-frame" ref={frame}>
-			<svg role="img" aria-label={title}
+			<svg role="img" aria-label={label}
 				tabIndex={0} aria-description="Use the arrow keys to inspect time windows."
 				onKeyDown={event => {
 					if (!times.length) return;
@@ -81,7 +102,7 @@ export function TimingChart({ title, series: visible, times, metric, logarithmic
 					<path className="guide" d={`M ${left} ${y(tick)} H ${right}`} />
 					<text x={left - 9} y={y(tick)} textAnchor="end" dominantBaseline="middle">{format(tick)}</text>
 				</g>)}
-				{(times.length <= 1 ? times : [first, last]).map(tick =>
+				{showTime && (times.length <= 1 ? times : [first, last]).map(tick =>
 					<text key={tick} x={x(tick)} y={height - 8} textAnchor={first === last ? "middle" : tick === first ? "start" : "end"}>
 						{shortTime(tick)} UTC
 					</text>)}
@@ -100,7 +121,7 @@ export function TimingChart({ title, series: visible, times, metric, logarithmic
 			</svg>
 			{!quantities.length && <p className="empty">{lines.length || !hasPhases ? "No samples" : "No series selected"}</p>}
 		</div>
-		<div className="readout" role="region" aria-label={`${title} values`} tabIndex={0}>
+		<div className="readout" role="region" aria-label={`${label} values`} tabIndex={0}>
 			<p>{index < 0 ? "No samples" : time(at)}</p>
 			<ul>{readout.map(line => <li key={line.id}>{line.label} {valueLabel(line.value)}</li>)}</ul>
 		</div>

@@ -78,3 +78,14 @@ export function latency(value: number) {
 	if (value >= 1000) return `${number(value / 1000, 3)} ms`;
 	return `${number(value, 3)} µs`;
 }
+
+const phaseFamilies = new Map([
+	["baseline", "baseline"],
+	["entity", "entity"],
+	["evidence", "evidence"],
+	["prepare", "prepare"],
+]);
+
+export function phaseFamily(phase: string) {
+	return phaseFamilies.get(phase.split("_")[0]) ?? "transaction";
+}

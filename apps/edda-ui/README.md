@@ -41,6 +41,14 @@ rows and readout labels name the source, for example `import · commit` and
 `eddn · commit`. Their series can be toggled independently. Percentile lines
 are steps that hold each window's value back to the previous window end. Use the plot's arrow keys to inspect a time window.
 
+Use **Layout** to switch from the default **Combined** latency chart to **By
+family**. The browser remembers the layout. Family plots share the time axis
+and inspection window, and each uses its own y-range on the selected latency
+scale. Hover or use the arrow keys in any plot to inspect that window across
+the stack. The same legend controls both layouts. A family collapses to its
+title when all of its series are hidden. The latency data table lists each
+phase's family.
+
 ## Install and verify
 
 Use **Bun 1.4.5**, pinned in `package.json` and the repository's `mise.toml`;

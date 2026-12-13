@@ -65,10 +65,12 @@ efficiently mapped planet. These estimates are planning figures rather than
 guaranteed payouts. The module accepts Spansh body fields or journal Scan
 fields. The alert rule above still uses the commander's journal observations.
 
-Edda independently implements the formula and constants from
-[MattG's exploration value research](https://forums.frontier.co.uk/threads/exploration-value-formulae.232000/)
-as documented in [EDDI's Body.cs](https://github.com/EDCD/EDDI/blob/develop/DataDefinitions/Body.cs),
-which is part of the GPL-3.0 EDDI project.
+Edda independently implements the formula from
+[MattG's exploration value research](https://forums.frontier.co.uk/threads/exploration-value-formulae.232000/).
+[EDDI's Body.cs](https://github.com/EDCD/EDDI/blob/develop/DataDefinitions/Body.cs)
+is the reference for the calculation, and
+[EDMC-Pioneer](https://github.com/Silarn/EDMC-Pioneer/blob/main/src/pioneer/body_calc.py)
+is the reference for the planet coefficients.
 
 - Stars use `k + mass × k / 66.25` in solar masses. The baseline is 1,200,
   white dwarfs use 14,057, and neutron stars and black holes use 22,628.
@@ -78,9 +80,10 @@ which is part of the GPL-3.0 EDDI project.
 - Planets use `k + k × 0.56591828 × mass^0.2` in Earth masses. The base
   coefficient is 300 by default, 96,932 for ammonia, 64,831 for Earth-like
   and water, 21,790 for metal-rich, 9,654 for high metal content and class
-  II gas giants, and 1,656 for class I gas giants. Terraformable or
-  terraformed planets use the full addend of 93,328 by default, 116,295 for
-  Earth-like and water, or 100,677 for high metal content.
+  II gas giants, and 1,656 for class I gas giants. Earth-like worlds always
+  add 116,295. For terraformable or terraformed planets, water worlds add
+  116,295, high metal content and class II gas giants add 100,677, and
+  classes with the default base add 93,328.
 - The mapping multiplier is 3.3333333333 for a previously mapped planet,
   8.0956 for first mapping alone, and 3.699622554 for first discovery and
   first mapping together. The 500-credit floor applies after this multiplier.

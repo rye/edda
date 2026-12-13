@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 /// Bump when formula results or source mappings change.
-pub const FORMULA_REVISION: i32 = 1;
+pub const FORMULA_REVISION: i32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StarClass {
@@ -61,6 +61,7 @@ pub enum MappingBonus {
 	reason = "Multiple formula assumptions can apply to the same estimate"
 )]
 pub struct EstimateAssumptions {
+	/// The estimate includes the full terraforming component for this class.
 	pub full_terraform_bonus: bool,
 	pub first_discovery_bonus: bool,
 	/// Applies to both mapped estimates.
@@ -84,7 +85,7 @@ pub struct BodyValueEstimate {
 /// Returns unknown for invalid mass or a result outside the credit range.
 #[must_use]
 pub fn estimate_body_value(input: BodyValueInput) -> Option<BodyValueEstimate> {
-	// Formula and constants: MattG's community research and EDDI's implementation.
+	// Formula: MattG's community research and EDDI's implementation.
 	// https://forums.frontier.co.uk/threads/exploration-value-formulae.232000/
 	// https://github.com/EDCD/EDDI/blob/develop/DataDefinitions/Body.cs
 	let mut assumptions = EstimateAssumptions {
@@ -121,16 +122,21 @@ pub fn estimate_body_value(input: BodyValueInput) -> Option<BodyValueEstimate> {
 			terraformable,
 		} => {
 			let mass = positive_mass(earth_masses)?;
+			// Planet coefficients follow MattG's table as implemented in EDMC-Pioneer.
+			// https://github.com/Silarn/EDMC-Pioneer/blob/main/src/pioneer/body_calc.py
 			let (base_k, terraform_k) = match class {
 				PlanetClass::EarthLike | PlanetClass::Water => (64_831.0, 116_295.0),
-				PlanetClass::HighMetalContent => (9_654.0, 100_677.0),
-				PlanetClass::Ammonia => (96_932.0, 93_328.0),
-				PlanetClass::MetalRich => (21_790.0, 93_328.0),
-				PlanetClass::ClassIGasGiant => (1_656.0, 93_328.0),
-				PlanetClass::ClassIIGasGiant => (9_654.0, 93_328.0),
+				PlanetClass::HighMetalContent | PlanetClass::ClassIIGasGiant => {
+					(9_654.0, 100_677.0)
+				}
+				PlanetClass::Ammonia => (96_932.0, 0.0),
+				PlanetClass::MetalRich => (21_790.0, 0.0),
+				PlanetClass::ClassIGasGiant => (1_656.0, 0.0),
 				PlanetClass::Other => (300.0, 93_328.0),
 			};
-			let k = if terraformable {
+			let full_terraform_bonus =
+				terraform_k > 0.0 && (terraformable || class == PlanetClass::EarthLike);
+			let k = if full_terraform_bonus {
 				base_k + terraform_k
 			} else {
 				base_k
@@ -156,7 +162,7 @@ pub fn estimate_body_value(input: BodyValueInput) -> Option<BodyValueEstimate> {
 			} else {
 				mapped + (0.3 * mapped).max(555.0)
 			};
-			assumptions.full_terraform_bonus = terraformable;
+			assumptions.full_terraform_bonus = full_terraform_bonus;
 			assumptions.first_discovery_bonus = first_discovered && !bubble;
 			assumptions.mapping_bonus = Some(mapping);
 			assumptions.odyssey_mapping_bonus = !bubble;

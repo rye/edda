@@ -26,7 +26,7 @@ pub mod tiered;
 pub mod write_timing;
 pub use chunks::{
 	PreparedSpanshChunk, compact_baseline, ingest_prepared_spansh_chunk, ingest_spansh_chunk,
-	prepare_spansh_chunk,
+	prepare_spansh_chunk, prepare_spansh_group,
 };
 use write_timing::{Phase, measure};
 

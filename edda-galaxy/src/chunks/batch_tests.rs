@@ -838,3 +838,68 @@ async fn prepared_group_rechecks_new_duplicate_address() -> Result<()> {
 	assert!(record(&mut reader, &address.to_string()).await?.is_some());
 	Ok(())
 }
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL shared preparation recheck proof"]
+async fn shared_group_read_rechecks_rewritten_chunk() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut reader = database.connect().await?;
+	let mut writer = database.connect().await?;
+	migrate(&mut writer).await?;
+
+	// Both systems share one stored chunk before the group is prepared.
+	let (moved, kept) = (1234, 1235);
+	let mut seed = fixture_system(moved, 1);
+	seed["onlyInSeed"] = json!("retained after both writes");
+	ingest_spansh_chunk(&mut writer, &[seed, fixture_system(kept, 1)], "seed").await?;
+
+	let samples = Arc::new(Mutex::new(Vec::new()));
+	let observed = Arc::clone(&samples);
+	write_timing::observe(
+		Box::new(move |sample| {
+			if let Some((
+				phase @ (Phase::PreparePayload | Phase::PrepareHit | Phase::PrepareFallback),
+				_,
+				rows,
+				false,
+			)) = sample
+			{
+				observed.lock().unwrap().push((phase.name(), rows));
+			}
+		}),
+		async {
+			let prepared = prepare_spansh_group(
+				&mut reader,
+				vec![
+					vec![fixture_system(moved, 2)].into(),
+					vec![fixture_system(moved, 3), fixture_system(kept, 3)].into(),
+				],
+				"group",
+			)
+			.await?;
+			// The first batch moves a shared address out of the chunk that the
+			// second batch's snapshot still names.
+			for batch in &prepared {
+				ingest_prepared_spansh_chunk(&mut writer, batch).await?;
+			}
+			Ok::<_, anyhow::Error>(())
+		},
+	)
+	.await?;
+	assert_eq!(
+		*samples.lock().unwrap(),
+		[
+			("prepare_payload", 1),
+			("prepare_hit", 1),
+			("prepare_fallback", 1)
+		]
+	);
+	let moved = record(&mut reader, &moved.to_string()).await?.unwrap();
+	assert_eq!(moved.system["onlyInSeed"], "retained after both writes");
+	assert_eq!(moved.system["date"], "2025-01-03T00:00:00Z");
+	let kept = record(&mut reader, &kept.to_string()).await?.unwrap();
+	assert_eq!(kept.system["date"], "2025-01-03T00:00:00Z");
+	drop((reader, writer));
+	pg.stop().await
+}

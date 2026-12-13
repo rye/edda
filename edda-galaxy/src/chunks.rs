@@ -12,7 +12,7 @@ use sqlx::postgres::PgQueryResult;
 use std::{
 	io::{Read, Write},
 	sync::Arc,
-	time::Duration,
+	time::{Duration, Instant},
 };
 
 #[cfg(test)]
@@ -233,6 +233,22 @@ async fn record(db: &mut PgConnection, address: &str) -> Result<Option<Record>> 
 }
 type Membership = BTreeMap<String, (String, i32)>;
 
+fn select_chunk_records(
+	payload: &[u8],
+	locations: impl IntoIterator<Item = (String, i32)>,
+) -> Result<Vec<(String, i32, Record)>> {
+	let decoded = decode(payload)?;
+	locations
+		.into_iter()
+		.map(|(address, ordinal)| {
+			let record = decoded
+				.get(usize::try_from(ordinal).context("invalid baseline ordinal")?)
+				.context("invalid baseline ordinal")?;
+			Ok((address, ordinal, record.clone()))
+		})
+		.collect()
+}
+
 // Map each SQL row to its selected records before collecting the results,
 // so unselected data from up to 64 old chunks is never retained in memory.
 async fn chunk_records(
@@ -251,24 +267,16 @@ async fn chunk_records(
 		 ) m JOIN edda_galaxy.baseline_chunk c ON c.hash=m.chunk",
 	)
 	.bind(addresses)
-	.map(|row: sqlx::postgres::PgRow| {
-		let selected = || -> Result<_> {
-			let hash: String = row.get(0);
-			let decoded = decode(row.get::<&[u8], _>(1))?;
-			let addresses: Vec<String> = row.get(2);
-			let ordinals: Vec<i32> = row.get(3);
-			addresses
-				.into_iter()
-				.zip(ordinals)
-				.map(|(address, ordinal)| {
-					let record = decoded
-						.get(usize::try_from(ordinal).context("invalid baseline ordinal")?)
-						.context("invalid baseline ordinal")?;
-					Ok((address, (hash.clone(), ordinal), record.clone()))
-				})
-				.collect::<Result<Vec<_>>>()
-		};
-		selected()
+	.map(|row: sqlx::postgres::PgRow| -> Result<_> {
+		let hash: &str = row.get(0);
+		let addresses: Vec<String> = row.get(2);
+		let ordinals: Vec<i32> = row.get(3);
+		let selected =
+			select_chunk_records(row.get::<&[u8], _>(1), addresses.into_iter().zip(ordinals))?;
+		Ok(selected
+			.into_iter()
+			.map(|(address, ordinal, record)| (address, (hash.to_owned(), ordinal), record))
+			.collect::<Vec<_>>())
 	})
 	.fetch_all(db)
 	.await?;
@@ -280,6 +288,71 @@ async fn chunk_records(
 			records.insert(address, record);
 		}
 	}
+	Ok((membership, records))
+}
+
+// Split membership and payload reads so their costs are measured separately.
+async fn prepare_records(
+	db: &mut PgConnection,
+	addresses: &[&str],
+) -> Result<(Membership, BTreeMap<String, Record>)> {
+	if addresses.is_empty() {
+		return Ok((Membership::new(), BTreeMap::new()));
+	}
+	let locations: Vec<(String, String, i32)> = measure(
+		Phase::PrepareLookup,
+		sqlx::query_as(
+			"SELECT address, chunk, ordinal FROM edda_galaxy.baseline_system WHERE address=ANY($1)",
+		)
+		.bind(addresses)
+		.fetch_all(&mut *db),
+		|rows: &Vec<_>| rows.len() as u64,
+	)
+	.await?;
+	let mut by_chunk = BTreeMap::<String, Vec<(String, i32)>>::new();
+	let mut membership = Membership::new();
+	for (address, hash, ordinal) in locations {
+		membership.insert(address.clone(), (hash.clone(), ordinal));
+		by_chunk.entry(hash).or_default().push((address, ordinal));
+	}
+	let mut records = BTreeMap::new();
+	if !by_chunk.is_empty() {
+		let distinct = by_chunk.len() as u64;
+		let hashes: Vec<_> = by_chunk.keys().cloned().collect();
+		measure(
+			Phase::PreparePayload,
+			async {
+				let rows = sqlx::query(
+					"SELECT hash, payload FROM edda_galaxy.baseline_chunk WHERE hash=ANY($1)",
+				)
+				.bind(&hashes)
+				.map(|row: sqlx::postgres::PgRow| -> Result<()> {
+					let hash: &str = row.get(0);
+					let locations = by_chunk.remove(hash).context("unexpected baseline chunk")?;
+					for (address, _, record) in
+						select_chunk_records(row.get::<&[u8], _>(1), locations)?
+					{
+						records.insert(address, record);
+					}
+					Ok(())
+				})
+				.fetch_all(&mut *db)
+				.await?;
+				for row in rows {
+					row?;
+				}
+				// Maintenance can remove an old payload between the two reads.
+				anyhow::ensure!(
+					by_chunk.is_empty(),
+					"baseline payload changed during preparation"
+				);
+				Ok::<_, anyhow::Error>(())
+			},
+			|()| distinct,
+		)
+		.await?;
+	}
+
 	Ok((membership, records))
 }
 
@@ -412,8 +485,84 @@ pub async fn prepare_spansh_chunk(
 ) -> Result<PreparedSpanshChunk> {
 	let input = chunk_input(&systems)?;
 	let addresses: Vec<_> = input.admitted.keys().map(String::as_str).collect();
-	let (membership, previous) = chunk_records(db, &addresses).await?;
-	let (encoded, dropped) = reconcile_chunk(&input, &systems, &artifact, previous)?;
+	let (membership, previous) = prepare_records(db, &addresses).await?;
+	prepare_reconciled(systems, artifact, input, membership, previous)
+}
+
+/// Read the union of admitted addresses once, then reconcile each batch independently.
+///
+/// # Errors
+/// Returns an error for malformed input, reconciliation failures, or database failures.
+pub async fn prepare_spansh_group(
+	db: &mut PgConnection,
+	batches: Vec<Arc<[Value]>>,
+	artifact: &str,
+) -> Result<Vec<PreparedSpanshChunk>> {
+	if let [systems] = batches.as_slice() {
+		return Ok(vec![
+			prepare_spansh_chunk(db, Arc::clone(systems), artifact.to_owned()).await?,
+		]);
+	}
+	let inputs = batches
+		.iter()
+		.map(|systems| chunk_input(systems))
+		.collect::<Result<Vec<_>>>()?;
+	let addresses: BTreeSet<_> = inputs
+		.iter()
+		.flat_map(|input| input.admitted.keys().map(String::as_str))
+		.collect();
+	let addresses: Vec<_> = addresses.into_iter().collect();
+	let (membership, previous) = prepare_records(db, &addresses).await?;
+	batches
+		.into_iter()
+		.zip(inputs)
+		.map(|(systems, input)| {
+			let membership = input
+				.admitted
+				.keys()
+				.filter_map(|key| {
+					membership
+						.get(key)
+						.map(|location| (key.clone(), location.clone()))
+				})
+				.collect();
+			let previous = input
+				.admitted
+				.keys()
+				.filter_map(|key| {
+					previous
+						.get(key)
+						.map(|record| (key.clone(), record.clone()))
+				})
+				.collect();
+			prepare_reconciled(systems, artifact.to_owned(), input, membership, previous)
+		})
+		.collect()
+}
+
+fn prepare_reconciled(
+	systems: Arc<[Value]>,
+	artifact: String,
+	input: ChunkInput,
+	membership: Membership,
+	previous: BTreeMap<String, Record>,
+) -> Result<PreparedSpanshChunk> {
+	let distinct = membership
+		.values()
+		.map(|(hash, _)| hash)
+		.collect::<BTreeSet<_>>();
+	write_timing::record_elapsed(
+		Phase::PrepareChunks,
+		Duration::ZERO,
+		distinct.len() as u64,
+		false,
+	);
+	let started = Instant::now();
+	let reconciled = reconcile_chunk(&input, &systems, &artifact, previous);
+	write_timing::record(Phase::PrepareReconcile, started, &reconciled, |_| {
+		input.admitted.len() as u64
+	});
+	let (encoded, dropped) = reconciled?;
 	Ok(PreparedSpanshChunk {
 		systems,
 		artifact,

@@ -344,7 +344,9 @@ async fn run_queue(
 		.await?;
 
 	let budget = budget::Monitor::load(&guard.root)?;
-	let prefetch = spansh::prefetch_pool(url.context("database URL required")?.parse()?);
+	let preparation = spansh::Preparation::from_env()?;
+	let prefetch =
+		spansh::prefetch_pool(url.context("database URL required")?.parse()?, preparation);
 	let (observer, publisher) = write_timing::start(&guard.root, url, "import");
 	let (writer, parser) = write_timing::share(observer);
 	let guard = guard.clone();
@@ -378,6 +380,7 @@ async fn run_queue(
 				db,
 				budget,
 				prefetch,
+				preparation,
 				observer: Arc::new(Mutex::new(parser)),
 			};
 			let result = consumer.consume(&manifest, &identity, &scope_hash);
@@ -410,6 +413,7 @@ struct Consumer<'a> {
 	db: PgConnection,
 	budget: budget::Monitor,
 	prefetch: PgPool,
+	preparation: spansh::Preparation,
 	observer: Arc<Mutex<edda_galaxy::write_timing::Observer>>,
 }
 
@@ -434,15 +438,14 @@ impl Consumer<'_> {
 			let progress = self.handle.block_on(shard.load(&mut self.db))?;
 			let path = self.inbox.path.join(&shard.entry.file);
 			match fs::symlink_metadata(&path) {
+				Ok(_) => {}
 				Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
 					if progress.complete {
 						continue;
 					}
 					break;
 				}
-				metadata => {
-					metadata?;
-				}
+				Err(error) => return Err(error.into()),
 			}
 			let verified = if progress.complete {
 				verify_completed(&path, shard.entry, self.stop)
@@ -493,6 +496,7 @@ impl Consumer<'_> {
 					encoding: "zstd",
 					bound: self.args.max_record_bytes,
 					timing: spansh::Timing::default(),
+					preparation: self.preparation,
 					scope: self.scope,
 					stop: self.stop,
 					artifact: identity,

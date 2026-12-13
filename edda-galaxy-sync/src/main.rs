@@ -752,17 +752,21 @@ async fn import_verified(
 	let (observer, spansh_setup) = if kind == "archive" {
 		(observer, None)
 	} else {
+		let preparation = spansh::Preparation::from_env()?;
 		let pool = spansh::prefetch_pool(
 			url.context("--database-url or DATABASE_URL required")?
 				.parse()?,
+			preparation,
 		);
 		let (writer, parser) = write_timing::share(observer);
-		(writer, Some((parser, pool)))
+		(writer, Some((parser, pool, preparation)))
 	};
+
 	let work = move || -> Result<ArchiveImport> {
-		if let Some((observer, prefetch)) = spansh_setup {
+		if let Some((observer, prefetch, preparation)) = spansh_setup {
 			return spansh::Import {
 				timing: spansh::Timing::default(),
+				preparation,
 				source: &artifact,
 				encoding: &encoding,
 				bound,

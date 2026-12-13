@@ -33,16 +33,22 @@ matches. Engineering materials require their own search tools.
   integer. Carrier buy orders count as demand under the same carrier rules.
   A price can change as cargo is sold into demand. The tiered layout refuses
   sell mode.
+- Each side refuses the other side's options: `min_demand` other than 1 and
+  `quantity` in buy mode, and `min_stock` other than 1 in sell mode.
 
 ```json
 {"commodity":"platinum","side":"sell","radius_ly":50,"quantity":300,"max_age_seconds":86400,"min_pad":"large"}
 ```
 
 Design decision: Sell mode searches the entire requested sphere in one query
-using the existing sparse or regional SQL strategy. The radius, result limit,
-and existing query deadlines bound the work and response. A full first ring
-does not rule out higher prices farther away. There is no distance-weighted
-rank in this version.
+using the existing sparse or regional SQL strategy. A full first ring does not
+rule out higher prices farther away. There is no distance-weighted rank in this
+version. For a commodity most markets list, sell mode therefore costs as much as
+a buy search that must expand to the full radius. It reads every station in the
+sphere, while a buy search usually stops at the 16 ly first ring. No index orders
+markets by price. The radius, the result limit and the existing five-second
+statement deadline bound the work. Use a smaller radius when a wide search
+times out.
 
 The galaxy crate's result is preserved, including distance, stock, market prices, observation timestamps, provenance, and partial coverage limitations. The API adds `commodity_symbol` to matched rows, derives nullable `observation_age_seconds` from each source timestamp, and adds `center_context`. Observations are evidence, not a reservation or a live availability guarantee. Carrier locations can change. No EDDN, Spansh or other upstream source is contacted during a query; acquisition runs independently. The permanent `edda_galaxy` store is independent of the regional catalog's eviction policy.
 

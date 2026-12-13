@@ -859,6 +859,25 @@ async fn commodity_sell_search_ranks_the_full_radius_after_filters() -> Result<(
 		sell.commodity = "unknown-fixture-commodity".into();
 		assert_eq!(find_commodity(&mut db, &sell).await?["results"], json!([]));
 	}
+	// Neither side silently ignores an option meant for the other.
+	for mismatched in [
+		CommodityQuery {
+			quantity: Some(300),
+			..query()
+		},
+		CommodityQuery {
+			min_demand: 5,
+			..query()
+		},
+		CommodityQuery {
+			side: CommoditySide::Sell,
+			min_stock: 5,
+			..query()
+		},
+	] {
+		let error = find_commodity(&mut db, &mismatched).await.unwrap_err();
+		assert!(error.to_string().contains("must match the requested side"));
+	}
 	sqlx::query("SET edda.galaxy_layout='tiered-v1'")
 		.execute(&mut db)
 		.await?;

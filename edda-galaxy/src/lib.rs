@@ -1338,6 +1338,10 @@ pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result
 		edda_domain::query::valid_arrival_distance(q.max_arrival_ls),
 		"invalid maximum arrival distance"
 	);
+	ensure!(
+		edda_domain::query::side_options_match(q.side, q.min_stock, q.min_demand, q.quantity),
+		"commodity stock, demand and quantity options must match the requested side"
+	);
 	let sell = !q.side.is_buy();
 	if tiered::enabled(db).await? {
 		ensure!(

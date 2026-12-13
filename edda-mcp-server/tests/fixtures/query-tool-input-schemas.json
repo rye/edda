@@ -152,7 +152,7 @@
 				]
 			},
 			"min_demand": {
-				"description": "Minimum observed demand in sell mode.",
+				"description": "Minimum observed demand in sell mode (default 1). Refused in buy mode unless 1.",
 				"format": "uint64",
 				"minimum": 0,
 				"type": "integer"
@@ -170,12 +170,13 @@
 			},
 			"min_stock": {
 				"default": 1,
+				"description": "Minimum observed stock in buy mode (default 1). Refused in sell mode unless 1.",
 				"format": "uint64",
 				"minimum": 0,
 				"type": "integer"
 			},
 			"quantity": {
-				"description": "Cargo quantity in sell mode, used to report whether observed demand covers it.",
+				"description": "Sell-mode cargo quantity that sets `demand_covers` without filtering. Refused in buy mode.",
 				"format": "uint64",
 				"minimum": 0,
 				"type": [
@@ -190,7 +191,7 @@
 			},
 			"side": {
 				"$ref": "#/$defs/CommoditySide",
-				"description": "Commander trade direction."
+				"description": "Trade direction: buy (default) finds the nearest stock; sell ranks demand by sell price, then distance."
 			}
 		},
 		"required": [

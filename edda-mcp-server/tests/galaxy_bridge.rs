@@ -113,6 +113,9 @@ async fn verify_invalid_commodity_queries(client: &mut support::Client) -> Resul
 		json!({"commodity":"gold","min_pad":"huge"}),
 		json!({"commodity":"gold","side":"trade"}),
 		json!({"commodity":"gold","side":"sell","min_demand":9_223_372_036_854_775_808_u64}),
+		json!({"commodity":"gold","quantity":300}),
+		json!({"commodity":"gold","min_demand":5}),
+		json!({"commodity":"gold","side":"sell","min_stock":5}),
 		json!({"commodity":"gold","max_arrival_ls":-1}),
 	] {
 		let result = client

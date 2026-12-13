@@ -117,18 +117,19 @@ pub struct CommodityQuery {
 	pub radius_ly: f64,
 	#[serde(default = "limit")]
 	pub limit: u32,
+	/// Minimum observed stock in buy mode (default 1). Refused in sell mode unless 1.
 	#[serde(default = "stock")]
 	pub min_stock: u64,
-	/// Commander trade direction.
+	/// Trade direction: buy (default) finds the nearest stock; sell ranks demand by sell price, then distance.
 	#[serde(default, skip_serializing_if = "CommoditySide::is_buy")]
 	pub side: CommoditySide,
-	/// Minimum observed demand in sell mode.
+	/// Minimum observed demand in sell mode (default 1). Refused in buy mode unless 1.
 	#[serde(
 		default = "default_min_demand",
 		skip_serializing_if = "is_default_min_demand"
 	)]
 	pub min_demand: u64,
-	/// Cargo quantity in sell mode, used to report whether observed demand covers it.
+	/// Sell-mode cargo quantity that sets `demand_covers` without filtering. Refused in buy mode.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub quantity: Option<u64>,
 	#[serde(default)]
@@ -158,9 +159,25 @@ impl CommodityQuery {
 			&& i64::try_from(self.min_stock).is_ok()
 			&& i64::try_from(self.min_demand).is_ok()
 			&& self.quantity.is_none_or(|n| i64::try_from(n).is_ok())
+			&& side_options_match(self.side, self.min_stock, self.min_demand, self.quantity)
 			&& self
 				.max_age_seconds
 				.is_none_or(|n| n <= MAX_COMMODITY_AGE_SECONDS)
+	}
+}
+
+/// Whether stock, demand and quantity options all apply to the requested side,
+/// so neither side silently ignores an option meant for the other.
+#[must_use]
+pub fn side_options_match(
+	side: CommoditySide,
+	min_stock: u64,
+	min_demand: u64,
+	quantity: Option<u64>,
+) -> bool {
+	match side {
+		CommoditySide::Buy => is_default_min_demand(&min_demand) && quantity.is_none(),
+		CommoditySide::Sell => min_stock == stock(),
 	}
 }
 
@@ -511,6 +528,16 @@ mod tests {
 			),
 			(json!({"max_age_seconds": u64::MAX}), false),
 			(json!({"center": [1e7 + 1.0, 0, 0]}), false),
+			(
+				json!({"side": "sell", "min_stock": 1, "min_demand": i64::MAX, "quantity": 0}),
+				true,
+			),
+			(json!({"side": "buy", "min_demand": 1}), true),
+			(json!({"side": "sell", "min_demand": u64::MAX}), false),
+			(json!({"side": "sell", "quantity": u64::MAX}), false),
+			(json!({"side": "sell", "min_stock": 5}), false),
+			(json!({"min_demand": 5}), false),
+			(json!({"quantity": 300}), false),
 		];
 		for (input, valid) in limits {
 			let mut input = input;

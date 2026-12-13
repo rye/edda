@@ -516,5 +516,117 @@ async fn backfill_sigterm_checkpoints_and_resumes() -> Result<()> {
 	);
 	let status = String::from_utf8(output.stdout)?;
 	assert!(status.contains("\"backfill\":"));
+	body_value_sigterm_during_lock_wait(command(), &mut db, &mut holder).await?;
+	body_value_outlasts_lock_wait(command(), &mut holder).await?;
 	pg.stop().await
+}
+
+// Hold the baseline write lock past the 15 second queue wait. The worker must
+// queue again rather than spend its capped transient retries.
+async fn body_value_outlasts_lock_wait(
+	mut command: Command,
+	holder: &mut sqlx::PgConnection,
+) -> Result<()> {
+	let mut held = sqlx::Connection::begin(holder).await?;
+	sqlx::query("SELECT pg_advisory_xact_lock(3671360037)")
+		.execute(&mut *held)
+		.await?;
+	let mut child = command
+		.args([
+			"backfill",
+			"--extractor",
+			"body-values",
+			"--delay-ms",
+			"0",
+			"--limit",
+			"1",
+		])
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		.spawn()?;
+	let mut stderr = BufReader::new(child.stderr.take().context("backfill stderr")?).lines();
+	timeout(Duration::from_secs(30), async {
+		while let Some(line) = stderr.next_line().await? {
+			if line.contains("Waiting for baseline writes") {
+				return Ok(());
+			}
+		}
+		anyhow::bail!("backfill exited without queueing again")
+	})
+	.await??;
+	held.commit().await?;
+	let output = timeout(Duration::from_secs(20), child.wait_with_output()).await??;
+	assert!(output.status.success());
+	let resumed: Value = serde_json::from_slice(&output.stdout)?;
+	assert_eq!(resumed["chunks"], 1);
+	assert!(resumed["retries"].as_u64().context("retry count")? >= 1);
+	drop(stderr);
+	Ok(())
+}
+
+async fn body_value_sigterm_during_lock_wait(
+	mut command: Command,
+	db: &mut sqlx::PgConnection,
+	holder: &mut sqlx::PgConnection,
+) -> Result<()> {
+	let mut held = sqlx::Connection::begin(holder).await?;
+	sqlx::query("SELECT pg_advisory_xact_lock(3671360037)")
+		.execute(&mut *held)
+		.await?;
+	let mut child = command
+		.args(["backfill", "--extractor", "body-values", "--delay-ms", "0"])
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		.spawn()?;
+	timeout(Duration::from_secs(10), async {
+		loop {
+			ensure!(
+				child.try_wait()?.is_none(),
+				"body-value backfill exited before signal"
+			);
+			let waiting: bool = sqlx::query_scalar(
+				"SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory'
+				 AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+				 AND classid=0 AND objid=3671360037 AND objsubid=1 AND NOT granted)",
+			)
+			.fetch_one(&mut *db)
+			.await?;
+			if waiting {
+				break Ok::<_, anyhow::Error>(());
+			}
+			sleep(Duration::from_millis(20)).await;
+		}
+	})
+	.await??;
+	let pid = libc::pid_t::try_from(child.id().context("backfill PID")?)?;
+	// SAFETY: the live child is owned by this test.
+	ensure!(
+		unsafe { libc::kill(pid, libc::SIGTERM) } == 0,
+		"send SIGTERM"
+	);
+	let mut stderr = BufReader::new(child.stderr.take().context("backfill stderr")?).lines();
+	timeout(Duration::from_secs(5), async {
+		while let Some(line) = stderr.next_line().await? {
+			if line.contains("shutdown requested") {
+				return Ok(());
+			}
+		}
+		anyhow::bail!("backfill exited without acknowledging SIGTERM")
+	})
+	.await??;
+	sleep(Duration::from_millis(750)).await;
+	held.commit().await?;
+	let output = timeout(Duration::from_secs(5), child.wait_with_output()).await??;
+	assert_eq!(output.status.code(), Some(130));
+	let interrupted: Value = serde_json::from_slice(&output.stdout)?;
+	assert_eq!(interrupted["interrupted"], true);
+	assert_eq!(interrupted["chunks"], 1);
+	let checkpoint: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM edda_galaxy.backfill_cursor
+		 WHERE extractor='body-values' AND chunks=1 AND last_hash IS NOT NULL",
+	)
+	.fetch_one(db)
+	.await?;
+	assert_eq!(checkpoint, 1);
+	Ok(())
 }

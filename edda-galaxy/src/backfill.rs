@@ -87,6 +87,17 @@ pub fn backfill_wins(
 		&& observation_precedence(time, value, stored_time, stored_value) == Precedence::Incoming
 }
 
+/// Error context for a batch that waited the full 15 seconds for the baseline
+/// write lock. The batch published nothing, so its chunk can be retried.
+#[derive(Debug)]
+pub struct BaselineBusy;
+
+impl std::fmt::Display for BaselineBusy {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("baseline write lock stayed busy for 15 seconds")
+	}
+}
+
 #[derive(Default)]
 pub struct DryCursor(Option<String>);
 
@@ -240,8 +251,29 @@ async fn recheck_membership(
 	addresses: &[String],
 	systems: &mut Vec<System<'_>>,
 ) -> Result<()> {
+	// The cursor row serializes workers on this shard. Baseline writers never
+	// take it, and the chunk read holds no row locks. The advisory lock wait
+	// is an active statement, so the idle-in-transaction timeout does not apply.
+	sqlx::raw_sql("SET LOCAL lock_timeout='15s'; SET LOCAL statement_timeout='16s'")
+		.execute(&mut *db)
+		.await?;
 	sqlx::query("SELECT pg_advisory_xact_lock($1)")
 		.bind(chunks::BASELINE_WRITE_LOCK)
+		.execute(&mut *db)
+		.await
+		.map_err(|error| {
+			let busy = error
+				.as_database_error()
+				.and_then(sqlx::error::DatabaseError::code)
+				.is_some_and(|code| code == "55P03");
+			let error = anyhow::Error::from(error);
+			if busy {
+				error.context(BaselineBusy)
+			} else {
+				error
+			}
+		})?;
+	sqlx::raw_sql("SET LOCAL lock_timeout='500ms'; SET LOCAL statement_timeout='5s'")
 		.execute(&mut *db)
 		.await?;
 	let live: std::collections::BTreeSet<String> = sqlx::query_scalar(

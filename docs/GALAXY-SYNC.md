@@ -976,8 +976,9 @@ writes roll back together.
 Each transaction sets a 5 second statement timeout, a 500 ms lock timeout and a
 15 second idle-in-transaction timeout. A lock or statement timeout, deadlock or
 serialization failure rolls back the batch, and the worker retries the same
-chunk up to five times with a backoff of 0.5 to 8 seconds before it exits. Any
-other error exits immediately. Workers that share a range serialize on its
+chunk up to five times with a backoff of 0.5 to 8 seconds before it exits.
+A body-value wait for the baseline write lock has its own limit, described
+under body values. Any other error exits immediately. Workers that share a range serialize on its
 cursor row without repeating chunks.
 
 The walk uses the survey's hash ordering and membership index. Each transaction
@@ -1145,6 +1146,18 @@ durations and the number of retained planets skipped for missing mass.
 At the default delay, 1,000 chunks add about 25 seconds of pacing. The full
 walk reads and decodes every live chunk. Measure a bounded pass to estimate
 the remaining time on the target database.
+
+Body-value backfills can run during Spansh maintenance imports and baseline
+compaction. After decoding a chunk, a worker queues for the baseline write lock
+for up to 15 seconds. PostgreSQL grants the lock in request order, so the
+worker runs between import write groups, each of up to four chunks. The
+membership recheck and writes then use the usual short timeouts. If the lock
+stays busy for the whole wait, the batch rolls back and the worker queues
+again. These waits have no retry limit, so a worker waits out a long import
+or compaction instead of exiting, and each one counts as a retry in the
+output. On SIGTERM during the wait, the worker publishes the batch if it gets
+the lock within the wait. Otherwise it keeps the previous checkpoint. Either
+way it exits with status 130.
 
 A newer below-floor estimate deletes the sparse row. The value projection
 compares retained body facts with public Scan evidence in the existing entity

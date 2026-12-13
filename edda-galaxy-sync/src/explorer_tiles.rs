@@ -152,6 +152,9 @@ struct State {
 	outside: u64,
 	without_coordinates: u64,
 	invalid_keys: u64,
+	/// Live system rows whose `data` or `provenance` is stored out of line.
+	#[serde(default)]
+	out_of_line: u64,
 	scan_seconds: f64,
 	partitions: BTreeMap<u16, PartitionState>,
 	#[serde(default)]
@@ -236,7 +239,7 @@ impl State {
 			"next_block": self.next_block, "end_block": self.end_block, "scan_percent": percent,
 			"heap_bytes": self.end_block * self.block_size, "rows": self.rows, "outside": self.outside,
 			"without_coordinates": self.without_coordinates, "invalid_keys": self.invalid_keys,
-			"scan_seconds": self.scan_seconds,
+			"out_of_line": self.out_of_line, "scan_seconds": self.scan_seconds,
 			"partitions": self.partitions.len(), "partitions_deduped": count(|p| p.systems.is_some()),
 			"partitions_written": count(|p| p.written), "systems": self.systems(),
 			"tiles": self.tiles(), "payload_bytes": self.payload_bytes(),
@@ -250,6 +253,11 @@ enum Read {
 	Outside,
 	WithoutCoordinates,
 	InvalidKey,
+}
+
+/// Whether a scanned row's `data` or `provenance` is stored out of line.
+fn out_of_line(row: &sqlx::postgres::PgRow) -> Result<bool> {
+	Ok(row.try_get(6)?)
 }
 
 fn classify(row: &sqlx::postgres::PgRow) -> Result<Read> {
@@ -298,15 +306,19 @@ fn dedupe(systems: &mut Vec<System>) -> usize {
 	read - systems.len()
 }
 
-/// Lock and statement timeouts, deadlocks and serialization failures.
-fn transient(error: &anyhow::Error) -> bool {
+fn sqlstate(error: &anyhow::Error, codes: &[&str]) -> bool {
 	error.chain().any(|cause| {
 		cause
 			.downcast_ref::<sqlx::Error>()
 			.and_then(sqlx::Error::as_database_error)
 			.and_then(sqlx::error::DatabaseError::code)
-			.is_some_and(|code| matches!(code.as_ref(), "55P03" | "57014" | "40P01" | "40001"))
+			.is_some_and(|code| codes.contains(&code.as_ref()))
 	})
+}
+
+/// Lock and statement timeouts, deadlocks and serialization failures.
+fn transient(error: &anyhow::Error) -> bool {
+	sqlstate(error, &["55P03", "57014", "40P01", "40001"])
 }
 
 async fn read_range_once(
@@ -332,16 +344,28 @@ async fn read_range_once(
 	Ok(rows)
 }
 
+/// Reads `start..end`, or a shorter prefix of it: a range that hits the
+/// statement timeout, for example one dense with out-of-line rows, is halved
+/// down to one block before ordinary retries. Returns the rows and the end
+/// actually read.
 async fn read_range(
 	db: &mut PgConnection,
 	start: u64,
-	end: u64,
+	mut end: u64,
 	options: &BuildOptions,
 	stop: &AtomicBool,
-) -> Result<Vec<sqlx::postgres::PgRow>> {
+) -> Result<(Vec<sqlx::postgres::PgRow>, u64)> {
 	let mut retries = 0;
 	loop {
 		match read_range_once(db, start, end, options.statement_timeout_seconds).await {
+			Err(error)
+				if end - start > 1
+					&& sqlstate(&error, &["57014"])
+					&& !stop.load(Ordering::Relaxed) =>
+			{
+				end = start + (end - start) / 2;
+				eprintln!("Explorer range read timed out; retrying blocks {start}..{end}");
+			}
 			Err(error)
 				if retries < MAX_RETRIES && transient(&error) && !stop.load(Ordering::Relaxed) =>
 			{
@@ -351,7 +375,7 @@ async fn read_range(
 				);
 				tokio::time::sleep(Duration::from_millis(250 << retries)).await;
 			}
-			result => return result,
+			result => return result.map(|rows| (rows, end)),
 		}
 	}
 }
@@ -384,6 +408,13 @@ async fn preflight(db: &mut PgConnection) -> Result<()> {
 	ensure!(
 		installed,
 		"explorer tile tables are missing; run edda-galaxy-sync migrate (migration 0057)"
+	);
+	let version: i32 = sqlx::query_scalar("SELECT current_setting('server_version_num')::int")
+		.fetch_one(&mut *db)
+		.await?;
+	ensure!(
+		version >= 170_000,
+		"explorer tiles need PostgreSQL 17 or later to find out-of-line rows (server {version})"
 	);
 	Ok(())
 }
@@ -680,6 +711,7 @@ impl Builder<'_> {
 			outside: 0,
 			without_coordinates: 0,
 			invalid_keys: 0,
+			out_of_line: 0,
 			scan_seconds: 0.,
 			partitions: BTreeMap::new(),
 			top_tiles: TileCounts::default(),
@@ -762,9 +794,10 @@ impl Builder<'_> {
 		while state.next_block < state.end_block && !self.stopped() && self.ranges < limit {
 			let start = state.next_block;
 			let end = (start + self.options.range_blocks).min(state.end_block);
-			let rows = read_range(&mut self.db, start, end, self.options, self.stop).await?;
+			let (rows, end) = read_range(&mut self.db, start, end, self.options, self.stop).await?;
 			for row in &rows {
 				state.rows += 1;
+				state.out_of_line += u64::from(out_of_line(row)?);
 				match classify(row)? {
 					Read::Placed(partition, system) => {
 						buffers[usize::from(partition)].extend_from_slice(&system.to_bytes());
@@ -797,7 +830,7 @@ impl Builder<'_> {
 					"{}",
 					json!({"event": "explorer_scan_progress", "generation": state.generation.to_string(),
 						"next_block": state.next_block, "end_block": state.end_block, "rows": state.rows,
-						"read_bytes_per_second": rate, "eta_seconds": eta})
+						"out_of_line": state.out_of_line, "read_bytes_per_second": rate, "eta_seconds": eta})
 				);
 			}
 			if state.next_block < state.end_block {
@@ -1182,6 +1215,7 @@ impl Builder<'_> {
 		let wanted = self.options.limit_ranges.unwrap_or(64).min(total_ranges);
 		let mut systems = Vec::new();
 		let (mut rows, mut outside, mut without, mut invalid, mut read_blocks) = (0u64, 0, 0, 0, 0);
+		let mut out_of_line_rows = 0u64;
 		let started = Instant::now();
 		let mut reading = Duration::ZERO;
 		for i in 0..wanted {
@@ -1191,12 +1225,14 @@ impl Builder<'_> {
 			let start = i * total_ranges / wanted * self.options.range_blocks;
 			let end = (start + self.options.range_blocks).min(blocks);
 			let read = Instant::now();
-			let batch = read_range(&mut self.db, start, end, self.options, self.stop).await?;
+			let (batch, end) =
+				read_range(&mut self.db, start, end, self.options, self.stop).await?;
 			reading += read.elapsed();
 			read_blocks += end - start;
 			self.ranges += 1;
 			for row in &batch {
 				rows += 1;
+				out_of_line_rows += u64::from(out_of_line(row)?);
 				match classify(row)? {
 					Read::Placed(_, system) => systems.push(system),
 					Read::Outside => outside += 1,
@@ -1236,6 +1272,7 @@ impl Builder<'_> {
 			let rate = (seconds > 0.).then(|| (read_blocks * block_size) as f64 / seconds);
 			let projected_rows = (fraction > 0.).then(|| rows as f64 / fraction);
 			let projected_systems = (fraction > 0.).then(|| systems.len() as f64 / fraction);
+			let projected_out_of_line = (fraction > 0.).then(|| out_of_line_rows as f64 / fraction);
 			let leaf_per_system =
 				(!systems.is_empty()).then(|| leaf_bytes as f64 / systems.len() as f64);
 			json!({
@@ -1245,8 +1282,9 @@ impl Builder<'_> {
 				"elapsed_seconds": started.elapsed().as_secs_f64(),
 				"read_bytes_per_second": rate, "rows_per_second": (seconds > 0.).then(|| rows as f64 / seconds),
 				"rows": rows, "placed": read, "duplicates": duplicates, "outside": outside,
-				"without_coordinates": without, "invalid_keys": invalid,
+				"without_coordinates": without, "invalid_keys": invalid, "out_of_line_rows": out_of_line_rows,
 				"projected_rows": projected_rows, "projected_systems": projected_systems,
+				"projected_out_of_line_rows": projected_out_of_line,
 				"projected_scan_seconds": rate.map(|rate| (blocks * block_size) as f64 / rate),
 				"projected_scratch_bytes": projected_systems.map(|n| n * LEAF_RECORD_BYTES as f64),
 				"sample_tiles": tiles, "sample_leaf_payload_bytes": leaf_bytes,

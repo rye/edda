@@ -1222,9 +1222,9 @@ Migration 0057 adds `edda_galaxy.explorer_generation` and
 `explorer-tiles build` reads the live system entities, writes one tile
 generation and publishes it for the Bun dashboard's explorer feeds. The
 [design](design/GALAXY-EXPLORER.md) defines the tile format, the quadtree and
-the meaning of "seen". The builder reads the legacy layout only and refuses a
-tiered store. Building on a populated store is an operator step: a merged
-build changes nothing until someone runs it.
+the meaning of "seen". The builder reads the legacy layout only, refuses a
+tiered store and needs PostgreSQL 17 or later. Building on a populated store
+is an operator step: a merged build changes nothing until someone runs it.
 Restricted writer roles need SELECT on `edda_galaxy.entity` and SELECT,
 INSERT, UPDATE and DELETE on both explorer tables.
 
@@ -1237,9 +1237,14 @@ memory and writes nothing: no scratch, no tiles, no generation.
 ```
 
 It prints the heap size, bytes and rows read, the measured read rate, the
-projected rows, systems, scan time and scratch bytes, and the sample's leaf
-payload per system. A sample's tile counts and aggregate sizes do not represent
-a full build, because sampled systems are sparser than the store.
+projected rows, systems, out-of-line rows, scan time and scratch bytes, and the
+sample's leaf payload per system. A sample's tile counts and aggregate sizes do
+not represent a full build, because sampled systems are sparser than the store.
+The heap size alone is also available without a sample:
+
+```sh
+psql "$DATABASE_URL" -c "SELECT pg_size_pretty(pg_relation_size('edda_galaxy.entity'))"
+```
 
 Set `DATABASE_URL` to the writer connection and `DATABASE_VOLUME` to the local
 mount that stores PostgreSQL data, then build:
@@ -1255,7 +1260,7 @@ directory (`--scratch`, default `$ROOT/explorer-tiles`):
 
 | Phase | Work |
 | --- | --- |
-| `scan` | Read `edda_galaxy.entity` in block ranges (`--range-blocks`, default 1,024 blocks, 8 MiB) with a TID range scan, one short read-only transaction per range under `--statement-timeout-seconds` (default 20). Append 23-byte records to one scratch file per level-6 tile (2,048 ly square). The next block number is the cursor. |
+| `scan` | Read `edda_galaxy.entity` in block ranges (`--range-blocks`, default 1,024 blocks, 8 MiB) with a TID range scan, one short read-only transaction per range under `--statement-timeout-seconds` (default 20). A range that reaches the timeout is halved, down to one block, before the ordinary retries. Append 23-byte records to one scratch file per level-6 tile (2,048 ly square). The next block number is the cursor. |
 | `dedupe` | Sort each partition by address and keep the last read of each address, which is the newest version of its row. Write a level-5 cell summary per partition. |
 | `partitions` | Encode and insert each partition's subtree, in batches of up to 256 tiles or 16 MiB, unless an ancestor above level 6 holds at most 4,096 systems. |
 | `top` | Encode levels 0–5 from the summaries. A small node becomes a leaf from its partitions' records. |
@@ -1294,7 +1299,10 @@ and writes only the explorer tables.
 
 Readers see only `ready` generations. The Bun feed serves the newest one and
 names it in every tile URL, so a view never mixes generations. While a build
-runs, the previous generation stays in service.
+runs, the previous generation stays in service. After a publish, the replaced
+generation is kept until the next build publishes, so a page that loaded it
+keeps finding its tiles for at least one build. The explorer rereads the
+manifest every 30 seconds while it is visible and moves to the new generation.
 
 ### Recovery
 
@@ -1319,20 +1327,46 @@ ignored `measure_synthetic_pyramid` test in `edda-galaxy`: 16 million synthetic
 systems with random addresses gave 18.3 bytes of leaf payload and 6.4 bytes of
 aggregate payload per system, about 2,400 systems per leaf, and 27 seconds of
 encoding on one core. Real addresses share sector bits, so real leaves should
-be no larger. The heap size is the main unknown; the dry run prints it.
+be no larger.
+
+The scan reads the whole main fork of `edda_galaxy.entity`: every system,
+station and body row, and the free space that updates leave behind. A live
+system row with one Spansh stamp takes about 500 bytes (two 64-character
+hashes in its provenance, its name and coordinates, the tuple header and page
+overhead), so 47 million systems are at least about 23 GB of heap. Rows
+rewritten by later dumps and EDDN, and EDDN body and station rows, add to it
+by an amount only the store can show; the [capacity](#galaxy-wide-capacity)
+projection of about 110 GB covers system rows and their indexes for the whole
+galaxy. Check the heap size and the dry run's projections before a build.
+
+A value stored out of line (TOAST) costs random reads on top of the sequential
+walk. Provenance stays inline: its SHA-256 evidence does not compress and is
+never the largest column. System `data` goes out of line for some populated
+systems with long faction lists and for systems with long signal lists; in a
+synthetic store shaped like the real one, about 7% of populated systems did.
+The scan reads each such value once from storage, about two or three random
+reads. The dry run reports `projected_out_of_line_rows`.
 
 | Item | Estimate | Basis |
 | --- | --- | --- |
-| Entity heap read | 16–20 GB | About 350–430 bytes per live system row with its station and body rows; see [capacity](#galaxy-wide-capacity) |
-| Scan | 4–5 minutes, plus about 1 minute of default pacing | Heap bytes ÷ 70 MB/s; about 2,400 ranges × 25 ms. A row stored out of line (TOAST) adds one 8 ms random read. |
+| Entity heap read | 23–100 GB | At least 500 bytes per live system row; more with rewritten rows and body and station rows. `pg_relation_size` gives the real figure |
+| Scan | 6–24 minutes, plus 1–5 minutes of default pacing | Heap bytes ÷ 70 MB/s; one 25 ms pause per 8 MiB range (3,000–12,000 ranges) |
+| Out-of-line rows | About 20 ms each | Two or three 8 ms random reads: 50,000 rows add about 17 minutes |
 | Scratch | 1.1 GB, 2.3 GB at peak | 23 bytes per system; the `dedupe` phase holds raw and sorted copies |
+| Builder memory | About 100 bytes per system in the largest partition | `dedupe` and `partitions` hold one level-6 partition (2,048 ly square) and its tiles; 5 million systems in one partition need about 0.5 GB |
 | Tile rows | About 20,000 leaves and 6,500 aggregates | 2,400 systems per leaf; 0.33 aggregates per leaf |
-| Payload per generation | About 1.2 GB | 0.86 GB of leaves and up to 0.3 GB of aggregates |
-| Stored generations | 2.4 GB steady, 3.6 GB during a build | Current and previous, plus the one being built |
-| WAL per build | About 1.3–1.5 GB | Payload, TOAST chunk and index entries, full-page images; each pruned generation adds well under 0.1 GB |
+| Payload per generation | About 1.2 GB | 0.86 GB of leaves and up to 0.3 GB of aggregates, stored out of line in the tile table's TOAST |
+| Explorer tables on disk | 2.4 GB steady, 3.6 GB during a build | Current and previous generations, plus the one being built. Pruned rows become free space that autovacuum makes reusable for the next build; the files do not shrink |
+| WAL per build | About 1.3–1.5 GB | Payload, TOAST chunk and index entries, and full-page images. Checkpoints recycle it; WAL archiving or a replication slot keeps it until it is archived or consumed |
 | Encoding | 1.5 minutes | 27 seconds per 16 million systems |
 | Tile writes | 1–2 minutes, plus under 1 minute of pacing | About 2.5 GB of heap and WAL writes; one or more batches per partition |
-| Total | 10–15 minutes without other load | Two to three times longer beside a running import |
+| Total | 15–45 minutes without other load, plus out-of-line rows | Two to three times longer beside a running import |
+
+`--disk-reserve-bytes` (a top-level option, default 10 GiB) applies to the
+scratch volume and to `--database-volume`. Set it to at least the free-space
+floor that the import's disk watchdog keeps on the same volume; the build
+needs about 4 GB above it on the database volume and 2.3 GB on the scratch
+volume.
 
 ## Maintenance and validation
 

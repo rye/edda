@@ -132,15 +132,18 @@ export function decodeTile(input: ArrayBuffer | ArrayBufferView, expected?: Tile
 		if (length !== expectedLength) fail(`Leaf tile of ${count} records needs ${expectedLength} bytes, got ${length}.`);
 		if (header.truncated ? systems <= BigInt(count) : systems !== BigInt(count))
 			fail(`Leaf tile counts ${systems} systems for ${count} records${header.truncated ? " but is truncated" : ""}.`);
+		if (count === 0 && (level !== 0 || systems !== 0n)) fail("Only an empty root leaf may hold no records.");
 		const addresses = new BigUint64Array(buffer, base, count);
 		for (let i = 1; i < count; i++) if (addresses[i] <= addresses[i - 1]) fail(`Leaf addresses are not ascending at record ${i}.`);
 		const positions = new Float32Array(buffer, base + 8 * count, 3 * count);
 		// NaN would pass every screen bound and distance test downstream.
 		for (let i = 0; i < positions.length; i++) if (!Number.isFinite(positions[i])) fail(`Leaf record ${Math.floor(i / 3)} has a non-finite coordinate.`);
+		const systemFlags = new Uint8Array(buffer, base + 22 * count, count);
+		for (let i = 0; i < count; i++) if (systemFlags[i] & ~3) fail(`Leaf record ${i} sets reserved flag bits.`);
 		return {
 			...header, kind: "leaf", addresses, positions,
 			seenDays: new Uint16Array(buffer, base + 20 * count, count),
-			systemFlags: new Uint8Array(buffer, base + 22 * count, count),
+			systemFlags,
 		};
 	}
 	if (header.truncated) fail("Aggregate tile is flagged truncated.");

@@ -54,6 +54,7 @@ fn node_counts_choose_partitions_below_large_ancestors() {
 		outside: 0,
 		without_coordinates: 0,
 		invalid_keys: 0,
+		out_of_line: 0,
 		scan_seconds: 0.,
 		partitions: BTreeMap::new(),
 		top_tiles: TileCounts::default(),
@@ -619,6 +620,52 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 	ensure!(newest_ready(&mut db).await? == Some(1));
 	let first_manifest = verify(&mut db, 1, &store).await?;
 	ensure!(first_manifest.scan.duplicates == "1");
+	// The brute-force comparison covered aggregates at every level and leaves
+	// above, at and below the partition level.
+	let levels: Vec<(i16, i16)> = sqlx::query_as(
+		"SELECT DISTINCT level, kind FROM edda_galaxy.explorer_tile WHERE generation = 1 ORDER BY level, kind",
+	)
+	.fetch_all(&mut db)
+	.await?;
+	let aggregate_levels: Vec<i16> = levels
+		.iter()
+		.filter(|(_, kind)| *kind == 1)
+		.map(|(level, _)| *level)
+		.collect();
+	ensure!(
+		aggregate_levels == (0..13).collect::<Vec<i16>>(),
+		"{levels:?}"
+	);
+	ensure!(
+		[2, 6, 9, 13]
+			.iter()
+			.all(|level| levels.contains(&(*level, 2))),
+		"{levels:?}"
+	);
+
+	// A second builder is refused while another session holds the build lock.
+	let mut holder = database.connect().await?;
+	ensure!(
+		sqlx::query_scalar::<_, bool>(LOCK_SQL)
+			.fetch_one(&mut holder)
+			.await?
+	);
+	let error = build(
+		Some(&url),
+		&options(),
+		&dir.path().join("explorer-z"),
+		Some(volume),
+		0,
+		&stop,
+	)
+	.await
+	.err()
+	.context("second builder started")?;
+	ensure!(
+		format!("{error:#}").contains("holds the database lock"),
+		"{error:#}"
+	);
+	drop(holder);
 	ensure!(!scratch.join("raw").exists() && !scratch.join("sorted").exists());
 
 	// An uninterrupted build in a fresh scratch writes identical tiles.
@@ -752,5 +799,236 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 		matches!(decode(&decompress(payload)?)?, Tile::Leaf { systems: 0, ref records, .. } if records.is_empty())
 	);
 	drop(empty_db);
+	pg.stop().await
+}
+
+/// Live systems shaped like the store's: most carry one Spansh stamp and a few
+/// small fields; EDDN-visited populated systems carry faction lists and several
+/// stamps with SHA-256 evidence, and some carry long signal lists.
+#[expect(
+	clippy::cast_precision_loss,
+	clippy::too_many_lines,
+	reason = "bounded synthetic values; one store with every row shape"
+)]
+fn toast_store(now: DateTime<Utc>, count: u64) -> Store {
+	let mut next = splitmix(23);
+	let mut out = Store {
+		rows: Vec::new(),
+		systems: Vec::new(),
+		outside: 0,
+		without_coordinates: 0,
+		invalid_keys: 0,
+	};
+	let hex = |next: &mut dyn FnMut() -> u64| {
+		let words = [next(), next(), next(), next()];
+		format!(
+			"{:016x}{:016x}{:016x}{:016x}",
+			words[0], words[1], words[2], words[3]
+		)
+	};
+	for i in 0..count {
+		let coords = [
+			((next() % 100_000) as f64 - 50_000.) / 32.,
+			((next() % 10_000) as f64 - 5_000.) / 32.,
+			((next() % 100_000) as f64) / 32.,
+		];
+		let mut data = json!({"name": format!("Synthetic {i}"), "coords": coords,
+			"bodyCount": next() % 40, "mainStar": "K (Yellow-Orange) Star"});
+		let spansh = json!([
+			stamp(now - TimeDelta::days(200)),
+			hex(&mut next),
+			hex(&mut next)
+		]);
+		let mut versions = vec![spansh];
+		let mut exceptions = serde_json::Map::new();
+		let mut flags = 0;
+		if i % 7 == 0 {
+			let factions: Vec<Value> = (0..7)
+				.map(|f| {
+					json!({"Name": format!("Faction {} of {i}", next() % 10_000), "FactionState": "None",
+						"Government": "Corporate", "Influence": (next() % 1000) as f64 / 1000.,
+						"Allegiance": "Federation", "Happiness": "$Faction_HappinessBand2;",
+						"ActiveStates": [{"State": "Boom"}], "RecoveringStates": [{"State": "Election", "Trend": 0}],
+						"PendingStates": [{"State": "Expansion", "Trend": f}]})
+				})
+				.collect();
+			for (field, value) in [
+				("population", json!(next() % 10_000_000 + 1)),
+				("allegiance", json!("Federation")),
+				("primaryEconomy", json!("$economy_Industrial;")),
+				("secondaryEconomy", json!("$economy_Refinery;")),
+				("government", json!("$government_Corporate;")),
+				("security", json!("$SYSTEM_SECURITY_medium;")),
+				("factions", json!(factions)),
+				("controllingFaction", json!({"Name": "Faction 1"})),
+			] {
+				data[field] = value;
+			}
+			flags = 3;
+			for (k, fields) in [
+				&[
+					"allegiance",
+					"primaryEconomy",
+					"government",
+					"security",
+					"population",
+					"factions",
+				][..],
+				&["secondaryEconomy", "controllingFaction"],
+				&["name", "coords"],
+			]
+			.into_iter()
+			.enumerate()
+			{
+				versions.push(json!([
+					stamp(now - TimeDelta::hours(i64::try_from(k).expect("small") + 1)),
+					hex(&mut next),
+					"eddn-live"
+				]));
+				for field in fields {
+					exceptions.insert((*field).into(), json!(k + 1));
+				}
+			}
+			if i % 91 == 0 {
+				let signals: Vec<Value> = (0..150)
+					.map(|s| {
+						json!({"SignalName": format!("CARRIER {s:03}-{:03}", next() % 1000),
+						"SignalType": "FleetCarrier", "IsStation": true, "timestamp": stamp(now)})
+					})
+					.collect();
+				data["signals"] = json!(signals);
+			}
+		}
+		let newest = if exceptions.is_empty() {
+			now - TimeDelta::days(200)
+		} else {
+			now - TimeDelta::hours(1)
+		};
+		out.rows.push(Entity {
+			world: "live",
+			kind: "system",
+			key: (1_000 + i).to_string(),
+			data,
+			provenance: json!({"x": exceptions, "v": versions}),
+		});
+		#[expect(clippy::cast_possible_truncation, reason = "synthetic coordinates")]
+		out.systems.push(System {
+			address: 1_000 + i,
+			x: coords[0] as f32,
+			y: coords[1] as f32,
+			z: coords[2] as f32,
+			day: day_number(newest.date_naive()),
+			flags,
+		});
+	}
+	out.systems.sort_by_key(|s| s.address);
+	out
+}
+
+/// Shared buffers the scan statement touches over the whole heap.
+/// Returns the buffers touched and the rows returned.
+async fn scan_buffers(db: &mut PgConnection, sql: &str, blocks: u64) -> Result<(u64, u64)> {
+	let plan: Value = sqlx::query_scalar(&format!(
+		"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {}",
+		sql.replace("$1::text::tid", "'(0,0)'::tid")
+			.replace("$2::text::tid", &format!("'({blocks},0)'::tid"))
+	))
+	.fetch_one(db)
+	.await?;
+	let top = &plan[0]["Plan"];
+	let hit = top["Shared Hit Blocks"].as_u64().context("hit blocks")?;
+	let read = top["Shared Read Blocks"].as_u64().context("read blocks")?;
+	let rows = top["Actual Rows"].as_f64().context("rows")?;
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "a row count"
+	)]
+	Ok((hit + read, rows as u64))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL explorer scan TOAST proof"]
+async fn explorer_scan_reads_out_of_line_rows_once() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let url = socket_url(&pg, database.name())?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate(&mut db).await?;
+	let store = toast_store(Utc::now(), 12_000);
+	load_store(&mut db, &store).await?;
+	sqlx::query("VACUUM ANALYZE edda_galaxy.entity")
+		.execute(&mut db)
+		.await?;
+	let (blocks, _) = heap_blocks(&mut db).await?;
+	let (data, provenance, compressed): (i64, i64, i64) = sqlx::query_as(
+		"SELECT count(*) FILTER (WHERE pg_column_toast_chunk_id(data) IS NOT NULL),
+			count(*) FILTER (WHERE pg_column_toast_chunk_id(provenance) IS NOT NULL),
+			count(*) FILTER (WHERE pg_column_compression(data) IS NOT NULL)
+		FROM edda_galaxy.entity",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	// Faction and signal lists push some `data` out of line; provenance with
+	// SHA-256 evidence neither compresses nor is the largest column.
+	ensure!(
+		data > 50 && provenance == 0 && compressed > data,
+		"{data} {provenance} {compressed}"
+	);
+	let out_of_line = u64::try_from(data)?;
+	// Each out-of-line row costs a few TOAST buffers (index and chunk) for
+	// each of its two fetches, not one fetch per expression.
+	let (buffers, _) = scan_buffers(&mut db, SCAN, blocks).await?;
+	ensure!(
+		buffers <= blocks + 8 * out_of_line,
+		"scan touched {buffers} buffers for {blocks} heap blocks and {out_of_line} out-of-line rows"
+	);
+
+	let dir = tempfile::tempdir()?;
+	let volume = dir.path();
+	let stop = AtomicBool::new(false);
+	let scratch = dir.path().join("explorer");
+	let mut dry = options();
+	dry.dry_run = true;
+	dry.limit_ranges = Some(10_000);
+	let outcome = build(Some(&url), &dry, &scratch, None, 0, &stop).await?;
+	ensure!(
+		outcome.report["out_of_line_rows"] == json!(out_of_line),
+		"{}",
+		outcome.report
+	);
+
+	// A range read that times out, here behind a held lock, is retried over
+	// a shorter range instead of failing the build.
+	let mut first = options();
+	first.limit_ranges = Some(1);
+	build(Some(&url), &first, &scratch, Some(volume), 0, &stop).await?;
+	ensure!(state(&scratch)?.next_block == 8);
+	let mut locker = database.connect().await?;
+	sqlx::query("BEGIN").execute(&mut locker).await?;
+	sqlx::query("LOCK TABLE edda_galaxy.entity IN ACCESS EXCLUSIVE MODE")
+		.execute(&mut locker)
+		.await?;
+	let release = tokio::spawn(async move {
+		tokio::time::sleep(Duration::from_millis(2500)).await;
+		sqlx::query("COMMIT").execute(&mut locker).await
+	});
+	let mut slow = options();
+	slow.limit_ranges = Some(1);
+	slow.statement_timeout_seconds = 1;
+	build(Some(&url), &slow, &scratch, Some(volume), 0, &stop).await?;
+	release.await??;
+	let split = state(&scratch)?.next_block;
+	ensure!((9..16).contains(&split), "next block {split}");
+
+	let outcome = build(Some(&url), &options(), &scratch, Some(volume), 0, &stop).await?;
+	ensure!(outcome.complete, "{}", outcome.report);
+	ensure!(
+		outcome.report["out_of_line"] == json!(out_of_line),
+		"{}",
+		outcome.report
+	);
+	verify(&mut db, 1, &store).await?;
+	drop(db);
 	pg.stop().await
 }

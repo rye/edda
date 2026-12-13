@@ -42,7 +42,33 @@ struct Golden {
 	tile: Tile,
 }
 
+/// Golden tiles too large to list in full are stored gzip-compressed (`.gz`);
+/// the contract is still their uncompressed bytes. The largest leaf is not
+/// stored at all: `golden-v1.json` gives its generator and SHA-256, and the
+/// browser test regenerates it.
+const LISTED_RECORDS: usize = 64;
+const DIGEST_ONLY: &str = "leaf-max-v1";
+
+/// The full deepest-level leaf: record `i` of 262,144. The browser test
+/// repeats this formula (`maxLeafRecord`).
+#[expect(clippy::cast_precision_loss, reason = "small synthetic values")]
+fn max_leaf_record(i: u64) -> System {
+	System {
+		address: 3 * i + 7,
+		x: -65_536. + (i % 512) as f32 / 32.,
+		y: (i % 1001) as f32 - 500.5,
+		z: -32_768. + (i / 512 % 512) as f32 / 32.,
+		day: u16::try_from(i % 65_536).expect("u16"),
+		flags: u8::try_from(i % 4).expect("u8"),
+	}
+}
+
 /// Shared conformance fixtures; the browser decoder reads the same files.
+#[expect(
+	clippy::too_many_lines,
+	clippy::excessive_precision,
+	reason = "one list of fixtures; coordinates are exact multiples of 1/32 ly"
+)]
 fn goldens() -> Vec<Golden> {
 	let leaf_records = vec![
 		system(5, 0., 0., 0., 4000, 3),
@@ -63,7 +89,7 @@ fn goldens() -> Vec<Golden> {
 			-0.125,
 			1.0,
 			0,
-			ages(&[(2, 1), (3, 1), (4, 1), (5, 1)]),
+			ages(&[(2, 1), (3, 1), (4, 1), (5, 1), (8, 2)]),
 		),
 		cell(4095, 100., 25., 7, ages(&[(0, 70_000), (9, 9), (10, 1)])),
 	];
@@ -82,6 +108,55 @@ fn goldens() -> Vec<Golden> {
 		x: 1,
 		z: 3,
 	};
+	// The far corner of the deepest level: X in [65,520, 65,536) and Z in
+	// [98,288, 98,304), with the extreme addresses, heights, days and flags.
+	let corner_id = TileId {
+		level: MAX_LEVEL,
+		x: 8191,
+		z: 8191,
+	};
+	let corner = vec![
+		system(0, 65_520., -1e9, 98_288., 0, 0),
+		system(1, 65_535.968_75, 1e9, 98_303.968_75, UNKNOWN_DAY, 2),
+		system(1 << 32, 65_527.5, -0.031_25, 98_295.25, 65_534, 1),
+		system(u64::MAX, 65_535.968_75, 0., 98_288., 1, 3),
+	];
+	// A full leaf at the deepest level, truncated far beyond its records.
+	let max_leaf_id = TileId {
+		level: MAX_LEVEL,
+		x: 0,
+		z: 0,
+	};
+	let max_leaf: Vec<System> = (0..MAX_LEAF_RECORDS as u64).map(max_leaf_record).collect();
+	// A full aggregate at the deepest aggregate level, with a cell at the
+	// 32-bit count limit and every age bucket in use.
+	let max_aggregate_id = TileId {
+		level: MAX_LEVEL - 1,
+		x: 4095,
+		z: 4095,
+	};
+	#[expect(clippy::cast_precision_loss, reason = "small synthetic values")]
+	let max_cells: Vec<Cell> = (0..u16::try_from(GRID_CELLS).expect("u16"))
+		.map(|index| {
+			let i = u32::from(index);
+			let mut counts = [0; BUCKETS];
+			for (b, count) in counts.iter_mut().enumerate() {
+				*count = (i + u32::try_from(b).expect("u32")) % 3;
+			}
+			counts[usize::from(index) % BUCKETS] += 1;
+			if index == 4095 {
+				counts = [1; BUCKETS];
+				counts[0] = u32::MAX - 12;
+			}
+			cell(
+				index,
+				i as f32 / 8. - 256.,
+				(i % 17) as f32 / 4.,
+				i % 2,
+				counts,
+			)
+		})
+		.collect();
 	vec![
 		Golden {
 			file: "leaf-v1.bin",
@@ -101,6 +176,46 @@ fn goldens() -> Vec<Golden> {
 				systems: 300_000,
 				truncated: true,
 				records: truncated,
+			},
+		},
+		Golden {
+			file: "leaf-corner-v1.bin",
+			id: corner_id,
+			tile: Tile::Leaf {
+				id: corner_id,
+				systems: 4,
+				truncated: false,
+				records: corner,
+			},
+		},
+		Golden {
+			file: "leaf-empty-root-v1.bin",
+			id: TileId::ROOT,
+			tile: Tile::Leaf {
+				id: TileId::ROOT,
+				systems: 0,
+				truncated: false,
+				records: Vec::new(),
+			},
+		},
+		Golden {
+			file: DIGEST_ONLY,
+			id: max_leaf_id,
+			tile: Tile::Leaf {
+				id: max_leaf_id,
+				systems: 1 << 40,
+				truncated: true,
+				records: max_leaf,
+			},
+		},
+		Golden {
+			file: "aggregate-max-v1.bin.gz",
+			id: max_aggregate_id,
+			tile: Tile::Aggregate {
+				id: max_aggregate_id,
+				systems: max_cells.iter().map(|c| u64::from(c.systems)).sum(),
+				child_mask: 15,
+				cells: max_cells,
 			},
 		},
 		Golden {
@@ -147,13 +262,18 @@ fn describe(golden: &Golden) -> Value {
 			out["systems"] = json!(systems.to_string());
 			out["truncated"] = json!(truncated);
 			out["child_mask"] = json!(0);
-			out["records"] = records
-				.iter()
-				.map(|r| {
-					json!({"address": r.address.to_string(), "x": r.x, "y": r.y, "z": r.z,
-						"day": r.day, "flags": r.flags})
-				})
-				.collect();
+			let record = |r: &System| {
+				// Exact f64 values: an f32's shortest decimal is a different f64.
+				json!({"address": r.address.to_string(), "x": f64::from(r.x), "y": f64::from(r.y),
+					"z": f64::from(r.z), "day": r.day, "flags": r.flags})
+			};
+			out["count"] = json!(records.len());
+			if records.len() > LISTED_RECORDS {
+				out["first"] = records.first().map(record).into();
+				out["last"] = records.last().map(record).into();
+			} else {
+				out["records"] = records.iter().map(record).collect();
+			}
 		}
 		Tile::Aggregate {
 			systems,
@@ -165,13 +285,17 @@ fn describe(golden: &Golden) -> Value {
 			out["systems"] = json!(systems.to_string());
 			out["truncated"] = json!(false);
 			out["child_mask"] = json!(child_mask);
-			out["cells"] = cells
-				.iter()
-				.map(|c| {
-					json!({"index": c.index, "mean_y": c.mean_y, "std_y": c.std_y,
-						"systems": c.systems, "populated": c.populated, "ages": c.ages})
-				})
-				.collect();
+			let described = |c: &Cell| {
+				json!({"index": c.index, "mean_y": f64::from(c.mean_y), "std_y": f64::from(c.std_y),
+					"systems": c.systems, "populated": c.populated, "ages": c.ages})
+			};
+			out["count"] = json!(cells.len());
+			if cells.len() > LISTED_RECORDS {
+				out["first"] = cells.first().map(described).into();
+				out["last"] = cells.last().map(described).into();
+			} else {
+				out["cells"] = cells.iter().map(described).collect();
+			}
 		}
 	}
 	out
@@ -191,15 +315,57 @@ fn encoder_matches_golden_files() -> Result<()> {
 	for golden in goldens() {
 		let bytes = encode(&golden.tile)?;
 		assert_eq!(decode(&bytes)?, golden.tile, "{}", golden.file);
+		let mut entry = describe(&golden);
+		if golden.file == DIGEST_ONLY {
+			use sha2::{Digest, Sha256};
+			entry["sha256"] = json!(format!("{:x}", Sha256::digest(&bytes)));
+			described.push(entry);
+			continue;
+		}
 		let path = dir.join(golden.file);
+		let gzip = std::path::Path::new(golden.file).extension() == Some("gz".as_ref());
 		if update {
 			std::fs::create_dir_all(&dir)?;
-			std::fs::write(&path, &bytes)?;
+			std::fs::write(
+				&path,
+				if gzip {
+					compress(&bytes)?
+				} else {
+					bytes.clone()
+				},
+			)?;
 		}
-		let stored = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+		let mut stored =
+			std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+		if gzip {
+			stored = decompress(&stored)?;
+		}
 		assert_eq!(bytes, stored, "{} differs from the encoder", golden.file);
-		described.push(describe(&golden));
+		described.push(entry);
 	}
+	let random = random_tiles()?;
+	let mut stream = Vec::new();
+	for tile in &random {
+		let bytes = encode(tile)?;
+		stream.extend_from_slice(&u32::try_from(bytes.len())?.to_le_bytes());
+		stream.extend_from_slice(&bytes);
+	}
+	let path = dir.join("random-v1.bin.gz");
+	if update {
+		std::fs::write(&path, compress(&stream)?)?;
+	}
+	assert_eq!(
+		decompress(&std::fs::read(&path)?)?,
+		stream,
+		"random-v1.bin.gz differs from the encoder"
+	);
+	let rejects = rejections(&dir)?;
+	let path = dir.join("reject-v1.json");
+	let text = format!("{}\n", serde_json::to_string_pretty(&rejects)?);
+	if update {
+		std::fs::write(&path, &text)?;
+	}
+	assert_eq!(std::fs::read_to_string(path)?, text);
 	let manifest = Manifest::new(&AgeEdges::new(date("2026-12-13"))?);
 	let expected = json!({"format": FORMAT, "tiles": described, "manifest": manifest});
 	let text = format!("{}\n", serde_json::to_string_pretty(&expected)?);
@@ -209,6 +375,354 @@ fn encoder_matches_golden_files() -> Result<()> {
 	}
 	assert_eq!(std::fs::read_to_string(path)?, text);
 	Ok(())
+}
+
+/// Small random tiles of every shape: leaves at every level, truncated and
+/// not, and aggregates with random cells and masks.
+#[expect(clippy::cast_precision_loss, reason = "synthetic values")]
+fn random_tiles() -> Result<Vec<Tile>> {
+	let mut next = random(0x5eed);
+	let mut tiles = Vec::new();
+	for t in 0..96u64 {
+		let level = u8::try_from(next() % u64::from(MAX_LEVEL + 1))?;
+		let side = 1u64 << level;
+		let id = TileId {
+			level,
+			x: u32::try_from(next() % side)?,
+			z: u32::try_from(next() % side)?,
+		};
+		if t % 3 != 0 || level == MAX_LEVEL {
+			let n = usize::try_from(1 + next() % 40)?;
+			let mut addresses: Vec<u64> = (0..n)
+				.map(|_| match next() % 8 {
+					0 => next() % 16,
+					1 => u64::MAX - next() % 16,
+					_ => next(),
+				})
+				.collect();
+			addresses.sort_unstable();
+			addresses.dedup();
+			let coordinate = |r: u64| match r % 6 {
+				0 => 0.,
+				1 => -0.031_25,
+				2 => 1e9,
+				3 => -1e9,
+				_ => ((r >> 8) % 8_000_000) as f32 / 32. - 125_000.,
+			};
+			let records: Vec<System> = addresses
+				.into_iter()
+				.map(|address| System {
+					address,
+					x: coordinate(next()),
+					y: coordinate(next()),
+					z: coordinate(next()),
+					day: match next() % 4 {
+						0 => 0,
+						1 => UNKNOWN_DAY,
+						_ => u16::try_from(next() % 65_536).expect("u16"),
+					},
+					flags: u8::try_from(next() % 4).expect("u8"),
+				})
+				.collect();
+			let systems = records.len() as u64 + if t % 5 == 0 { next() % 1000 + 1 } else { 0 };
+			tiles.push(Tile::Leaf {
+				id,
+				systems,
+				truncated: systems > records.len() as u64,
+				records,
+			});
+		} else {
+			let mut indices: Vec<u16> = (0..=next() % 200)
+				.map(|_| u16::try_from(next() % GRID_CELLS as u64).expect("u16"))
+				.collect();
+			indices.sort_unstable();
+			indices.dedup();
+			let mut mask = 0u8;
+			let cells: Vec<Cell> = indices
+				.into_iter()
+				.map(|index| {
+					mask |= 1 << quadrant_of_cell(index);
+					let mut counts = [0; BUCKETS];
+					for count in &mut counts {
+						*count = u32::try_from(next() % 3)?;
+					}
+					counts[usize::try_from(next() % BUCKETS as u64)?] += 1;
+					let systems: u32 = counts.iter().sum();
+					Ok(cell(
+						index,
+						(next() % 20_000) as f32 / 4. - 2500.,
+						(next() % 4000) as f32 / 8.,
+						u32::try_from(next() % (u64::from(systems) + 1))?,
+						counts,
+					))
+				})
+				.collect::<Result<_>>()?;
+			// A set bit may name a quadrant without cells; the format allows it.
+			let mask = mask | u8::try_from(next() % 16)? & mask.wrapping_neg();
+			tiles.push(Tile::Aggregate {
+				id: TileId {
+					level: id.level.min(MAX_LEVEL - 1),
+					x: id.x >> u8::from(id.level == MAX_LEVEL),
+					z: id.z >> u8::from(id.level == MAX_LEVEL),
+				},
+				systems: cells.iter().map(|c| u64::from(c.systems)).sum(),
+				child_mask: mask,
+				cells,
+			});
+		}
+	}
+	Ok(tiles)
+}
+
+/// Property: any valid tile encodes, decodes to itself and re-encodes to the
+/// same bytes.
+#[test]
+fn random_tiles_round_trip() -> Result<()> {
+	for tile in random_tiles()? {
+		let bytes = encode(&tile)?;
+		let decoded = decode(&bytes)?;
+		assert_eq!(decoded, tile);
+		assert_eq!(encode(&decoded)?, bytes);
+		assert_eq!(decode(&decompress(&compress(&bytes)?)?)?, tile);
+	}
+	Ok(())
+}
+
+/// Name, base file, byte edits and an optional new length.
+type Case = (
+	&'static str,
+	&'static str,
+	Vec<(usize, Vec<u8>)>,
+	Option<usize>,
+);
+
+/// Malformed variants of golden tiles, one per decoder rule. The browser
+/// decoder must reject the same list (`reject-v1.json`).
+#[expect(clippy::too_many_lines, reason = "one case per rule")]
+fn rejections(dir: &std::path::Path) -> Result<Value> {
+	const LEAF: &str = "leaf-v1.bin";
+	const AGGREGATE: &str = "aggregate-v1.bin";
+	const EMPTY: &str = "leaf-empty-root-v1.bin";
+	// leaf-v1.bin holds 4 records; aggregate-v1.bin holds 5 cells, mask 0b1011.
+	let (n, m) = (4, 5);
+	let a = aligned_aggregate_offset(m);
+	let aggregate_systems = {
+		let bytes = std::fs::read(dir.join(AGGREGATE))?;
+		u64::from_le_bytes(bytes[16..24].try_into()?)
+	};
+	let u16b = |v: u16| v.to_le_bytes().to_vec();
+	let u32b = |v: u32| v.to_le_bytes().to_vec();
+	let u64b = |v: u64| v.to_le_bytes().to_vec();
+	let f32b = |v: f32| v.to_le_bytes().to_vec();
+	let set = |at: usize, bytes: Vec<u8>| vec![(at, bytes)];
+	let cases: Vec<Case> = vec![
+		("header shorter than 32 bytes", LEAF, vec![], Some(31)),
+		("magic", LEAF, set(3, vec![b'2']), None),
+		("kind 0", LEAF, set(4, vec![0]), None),
+		("kind 3", AGGREGATE, set(4, vec![3]), None),
+		("level above 13", LEAF, set(5, vec![14]), None),
+		("x outside the level", LEAF, set(8, u32b(512)), None),
+		("z outside the level", AGGREGATE, set(12, u32b(4)), None),
+		("reserved header flag", LEAF, set(6, vec![2]), None),
+		(
+			"reserved header flag on an aggregate",
+			AGGREGATE,
+			set(6, vec![0x80]),
+			None,
+		),
+		("reserved byte 29", LEAF, set(29, vec![1]), None),
+		("reserved byte 30", AGGREGATE, set(30, vec![1]), None),
+		("reserved byte 31", LEAF, set(31, vec![0x80]), None),
+		("leaf child mask", LEAF, set(7, vec![1]), None),
+		("leaf age buckets", LEAF, set(28, vec![13]), None),
+		(
+			"leaf above the record limit",
+			LEAF,
+			set(24, u32b(262_145)),
+			None,
+		),
+		("leaf trailing byte", LEAF, vec![], Some(32 + 23 * n + 1)),
+		("leaf missing byte", LEAF, vec![], Some(32 + 23 * n - 1)),
+		(
+			"leaf truncated without excess systems",
+			LEAF,
+			set(6, vec![1]),
+			None,
+		),
+		(
+			"leaf system count differs from records",
+			LEAF,
+			set(16, u64b(5)),
+			None,
+		),
+		("leaf addresses repeat", LEAF, set(40, u64b(5)), None),
+		(
+			"leaf addresses descend",
+			LEAF,
+			set(32, u64b(u64::MAX)),
+			None,
+		),
+		("leaf x is NaN", LEAF, set(32 + 8 * n, f32b(f32::NAN)), None),
+		(
+			"leaf y is infinite",
+			LEAF,
+			set(32 + 8 * n + 4, f32b(f32::INFINITY)),
+			None,
+		),
+		(
+			"leaf z is negative infinity",
+			LEAF,
+			set(32 + 8 * n + 20, f32b(f32::NEG_INFINITY)),
+			None,
+		),
+		("leaf flag bit 2", LEAF, set(32 + 22 * n, vec![4]), None),
+		(
+			"leaf flag bit 7",
+			LEAF,
+			set(32 + 22 * n + 3, vec![0x81]),
+			None,
+		),
+		("empty leaf below the root", EMPTY, set(5, vec![1]), None),
+		(
+			"empty root counts systems",
+			EMPTY,
+			vec![(6, vec![1]), (16, u64b(1))],
+			None,
+		),
+		("aggregate truncated", AGGREGATE, set(6, vec![1]), None),
+		("aggregate child mask 0", AGGREGATE, set(7, vec![0]), None),
+		(
+			"aggregate child mask above 15",
+			AGGREGATE,
+			set(7, vec![0x1b]),
+			None,
+		),
+		(
+			"aggregate at the maximum level",
+			AGGREGATE,
+			set(5, vec![13]),
+			None,
+		),
+		(
+			"aggregate age buckets 12",
+			AGGREGATE,
+			set(28, vec![12]),
+			None,
+		),
+		("aggregate age buckets 0", AGGREGATE, set(28, vec![0]), None),
+		(
+			"aggregate without records",
+			AGGREGATE,
+			set(24, u32b(0)),
+			None,
+		),
+		(
+			"aggregate above 4,096 records",
+			AGGREGATE,
+			set(24, u32b(4097)),
+			None,
+		),
+		(
+			"aggregate trailing bytes",
+			AGGREGATE,
+			vec![],
+			Some(a + 68 * m + 4),
+		),
+		(
+			"aggregate missing byte",
+			AGGREGATE,
+			vec![],
+			Some(a + 68 * m - 1),
+		),
+		(
+			"aggregate padding",
+			AGGREGATE,
+			set(32 + 2 * m, vec![1]),
+			None,
+		),
+		(
+			"cell index above 4,095",
+			AGGREGATE,
+			set(32 + 2 * 4, u16b(4096)),
+			None,
+		),
+		("cell indices repeat", AGGREGATE, set(34, u16b(0)), None),
+		("cell indices descend", AGGREGATE, set(32, u16b(100)), None),
+		(
+			"empty cell",
+			AGGREGATE,
+			vec![
+				(a + 8 * m + 4, u32b(0)),
+				(a + 16 * m + 4 * (11 * m + 1), u32b(0)),
+				(16, u64b(aggregate_systems - 1)),
+			],
+			None,
+		),
+		(
+			"populated above systems",
+			AGGREGATE,
+			set(a + 12 * m + 4, u32b(2)),
+			None,
+		),
+		("mean Y is NaN", AGGREGATE, set(a, f32b(f32::NAN)), None),
+		(
+			"mean Y is infinite",
+			AGGREGATE,
+			set(a + 4, f32b(f32::INFINITY)),
+			None,
+		),
+		(
+			"Y deviation is negative",
+			AGGREGATE,
+			set(a + 4 * m, f32b(-0.5)),
+			None,
+		),
+		(
+			"Y deviation is NaN",
+			AGGREGATE,
+			set(a + 4 * m + 4, f32b(f32::NAN)),
+			None,
+		),
+		(
+			"Y deviation is infinite",
+			AGGREGATE,
+			set(a + 4 * m + 8, f32b(f32::INFINITY)),
+			None,
+		),
+		(
+			"cell in a quadrant without a child",
+			AGGREGATE,
+			set(7, vec![0b0011]),
+			None,
+		),
+		(
+			"age buckets do not sum to systems",
+			AGGREGATE,
+			set(a + 16 * m, u32b(2)),
+			None,
+		),
+		(
+			"cells do not sum to the header",
+			AGGREGATE,
+			set(16, u64b(aggregate_systems + 1)),
+			None,
+		),
+	];
+	let mut out = Vec::new();
+	for (name, base, edits, length) in cases {
+		let mut bytes = std::fs::read(dir.join(base))?;
+		decode(&bytes).with_context(|| format!("{base} decodes"))?;
+		for (at, value) in &edits {
+			bytes[*at..*at + value.len()].copy_from_slice(value);
+		}
+		if let Some(length) = length {
+			bytes.resize(length, 0);
+		}
+		assert!(decode(&bytes).is_err(), "decoder accepted {name}");
+		out.push(json!({"name": name, "base": base, "length": length,
+			"set": edits.iter().map(|(at, value)| json!([at, value])).collect::<Vec<_>>()}));
+	}
+	Ok(json!({"format": FORMAT, "cases": out}))
 }
 
 #[test]

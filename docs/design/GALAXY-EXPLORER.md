@@ -127,7 +127,11 @@ A payload is one gzip member. The uncompressed bytes are little-endian.
 The encoder in Rust and the decoder in TypeScript must agree on every byte of
 the uncompressed payload. Golden files compare uncompressed bytes; the gzip
 member carries no file name and a zero modification time, but its compressed
-bytes are not part of the contract.
+bytes are not part of the contract. The golden set in `fixtures/explorer`
+covers an empty root, the far corner of the deepest level, a full
+262,144-record leaf (by generator and SHA-256), a full 4,096-cell aggregate,
+every age bucket and seeded random tiles. `reject-v1.json` lists one malformed
+variant per rule below, and both decoders must reject every one.
 
 Header, 32 bytes:
 
@@ -535,8 +539,8 @@ which the delta overlay covers. Until that slice exists the manifest's
 | Tile rows | about 26,000 | about 85,000 | the synthetic build averaged 2,400 systems per leaf and 0.33 aggregates per leaf |
 | Previous and building generations | twice the payload | twice the payload | the previous generation is kept; older ones are pruned after publish |
 | Scratch on the build host | about 1.1 GB | about 3.5 GB | 23 B per system |
-| Scan I/O | entity heap bytes ÷ sequential rate | same | The [capacity estimate](../GALAXY-SYNC.md#galaxy-wide-capacity) projects about 110 GB of system entity rows and indexes galaxy-wide. At 70 MB/s, 20–35 GB of heap is 5–9 minutes uncontended |
-| Out-of-line rows | one random read per row | same | rows whose `data` or `provenance` is stored in TOAST, such as systems with long faction lists, cost about 8 ms each on slow flash storage: 100,000 such rows add about 13 minutes |
+| Scan I/O | entity heap bytes ÷ sequential rate | same | The walk reads every system, station and body row. A live system row with one Spansh stamp takes about 500 bytes, so 47M systems are at least 23 GB of heap; rewritten rows and EDDN body and station rows add more. The [capacity estimate](../GALAXY-SYNC.md#galaxy-wide-capacity) projects about 110 GB of system entity rows and indexes galaxy-wide. At 70 MB/s, 23–100 GB of heap is 6–24 minutes uncontended |
+| Out-of-line rows | two or three random reads per row | same | `data` stored in TOAST, such as populated systems with long faction or signal lists, costs about 20 ms per row on slow flash storage: 50,000 such rows add about 17 minutes. The scan fetches each value twice, the second time from cache. Provenance with SHA-256 evidence stays inline. The dry run counts these rows |
 | Write I/O | payload bytes plus about the same in WAL | same | |
 
 Real leaf compression, aggregate sparsity, heap size and the share of
@@ -647,7 +651,8 @@ view can show more than a few dozen.
 **Acceptance criteria.**
 
 - Encoding then decoding a leaf and an aggregate returns the same records,
-  and the encoder's bytes match checked-in golden files. Unit tests.
+  and the encoder's bytes match checked-in golden files. Random tiles round-trip,
+  and the decoder rejects every case in the shared rejection list. Unit tests.
 - On an isolated PostgreSQL fixture, a build produces tiles whose leaf
   records equal the fixture's live systems, whose aggregate cells sum to
   their children, and whose age buckets match the fixture's stamps, including

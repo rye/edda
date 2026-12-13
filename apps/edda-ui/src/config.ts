@@ -198,7 +198,8 @@ export async function loadConfig(args: string[], cwd = process.cwd(), env = proc
 	const tokenFromEnv = tokenFromCli ? undefined : env.EDDA_READER_TOKEN_FILE || undefined;
 	const tokenPath = text(tokenFromEnv ?? settings.reader_token_file ?? reader.token_file, "reader_token_file");
 	const syncFromCli = Object.hasOwn(options.overrides, "dashboard_sync_dir");
-	const syncPath = text(settings.dashboard_sync_dir ?? ingest.dashboard_sync_dir, "dashboard_sync_dir");
+	const syncPath = text(settings.dashboard_sync_dir ?? ingest.dashboard_sync_dir, "dashboard_sync_dir")
+		?? text(table(ingest.eddn).spool_root, "edda-ingest-api.eddn.spool_root");
 	return {
 		hostname,
 		port: portNumber(address[3], 0),

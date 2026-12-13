@@ -738,6 +738,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "serde",
  "tempfile",
  "toml",
  "toml_edit",
@@ -752,6 +753,24 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "edda-eddn"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "edda-sources",
+ "flate2",
+ "fs2",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "zeromq",
 ]
 
 [[package]]
@@ -821,11 +840,13 @@ dependencies = [
  "anyhow",
  "chrono",
  "edda-domain",
+ "edda-eddn",
  "edda-galaxy-contract",
  "edda-pg-session",
  "edda-sources",
  "edda-test-support",
  "flate2",
+ "fs2",
  "libc",
  "memchr",
  "serde",
@@ -862,6 +883,7 @@ dependencies = [
  "clap",
  "crc32fast",
  "edda-config",
+ "edda-eddn",
  "edda-galaxy",
  "edda-galaxy-contract",
  "edda-sources",
@@ -941,6 +963,7 @@ dependencies = [
  "edda-commander",
  "edda-config",
  "edda-domain",
+ "edda-eddn",
  "edda-events",
  "edda-exploration",
  "edda-files",
@@ -951,6 +974,7 @@ dependencies = [
  "edda-journal-protocol",
  "edda-runtime",
  "edda-test-support",
+ "flate2",
  "futures-util",
  "getrandom 0.4.3",
  "libc",
@@ -965,6 +989,7 @@ dependencies = [
  "tokio-tungstenite",
  "tower",
  "uuid",
+ "zeromq",
 ]
 
 [[package]]

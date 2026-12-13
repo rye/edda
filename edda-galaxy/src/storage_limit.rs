@@ -42,6 +42,8 @@ impl Default for StorageLimit {
 }
 
 impl StorageLimit {
+	/// # Errors
+	/// Returns an error if the storage budget cannot be read or validated.
 	pub fn load(root: &Path) -> Result<Self> {
 		let path = root.join(CONFIG_FILE);
 		let limit: Self = match fs::read(&path) {
@@ -54,6 +56,8 @@ impl StorageLimit {
 		Ok(limit)
 	}
 
+	/// # Errors
+	/// Returns an error if the configured ceiling or floor is invalid.
 	pub fn validate(&self) -> Result<()> {
 		match (self.ceiling_bytes, &self.disk_floor) {
 			(Some(ceiling), None) => ensure!(ceiling > 0, "storage ceiling must be nonzero"),
@@ -66,6 +70,7 @@ impl StorageLimit {
 		Ok(())
 	}
 
+	#[must_use]
 	pub fn mode(&self) -> &'static str {
 		if self.ceiling_bytes.is_some() {
 			"ceiling"
@@ -74,10 +79,13 @@ impl StorageLimit {
 		}
 	}
 
+	#[must_use]
 	pub fn admits(&self, total: u64) -> bool {
 		self.ceiling_bytes.is_none_or(|ceiling| total <= ceiling)
 	}
 
+	/// # Errors
+	/// Returns an error if a required volume cannot be measured or lacks free space.
 	pub fn check_floor(&self, root: &Path) -> Result<()> {
 		if let Some(floor) = &self.disk_floor {
 			for path in [root, &floor.database_volume] {
@@ -95,6 +103,8 @@ pub struct DiskFloor {
 	pub reserve_bytes: u64,
 }
 
+/// # Errors
+/// Returns an error if free space cannot be measured or is below the reserve.
 pub fn check_space(path: &Path, reserve: u64) -> Result<()> {
 	let free = fs2::available_space(path)
 		.with_context(|| format!("measure storage {}", path.display()))?;

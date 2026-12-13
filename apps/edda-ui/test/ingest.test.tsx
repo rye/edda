@@ -4,11 +4,18 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { start } from "../src/server";
+import { captureRetryDelay } from "../src/next/capture-status";
 import { dashboardRouter } from "../src/next/shell";
 
-test("Ingest advances its cursor, rejects superseded pages, and retains events across routes", async () => {
+test("capture feed retry delays double up to a minute", () => {
+	expect([0, 1, 2, 6, 10].map(captureRetryDelay)).toEqual([1000, 2000, 4000, 60_000, 60_000]);
+});
+
+test("Ingest shows capture health and retains events across routes", async () => {
 	const oldPage = Promise.withResolvers<Response>();
 	const seen: URLSearchParams[] = [];
+	let captureRequests = 0;
+	let captureUnavailable = false;
 	const row = (kind: string) => ({ source: "eddn", kind, payload: { StarSystem: "Fixture system" } });
 	const firstCursor = "9007199254740993";
 	const secondCursor = "9007199254740994";
@@ -19,6 +26,16 @@ test("Ingest advances its cursor, rejects superseded pages, and retains events a
 		hostname: "127.0.0.1", port: 0,
 		fetch(request) {
 			const { pathname, searchParams } = new URL(request.url);
+			if (pathname === "/v1/dashboard/eddn/capture") {
+				captureRequests++;
+				if (captureUnavailable) return new Response(null, { status: 404 });
+				if (captureRequests === 1) return new Response(null, { status: 503 });
+				return new Response(`{"running":false,"connected":false,"failed":true,
+					"last_frame_at":null,"channel_depth_bytes":9007199254740993,
+					"loss_events":2,"dropped_messages":1,"restarts":3,
+					"next_retry_at":"2000-01-01T01:00:00Z","last_error":"queue quota reached"}`,
+					{ headers: { "content-type": "application/json" } });
+			}
 			if (pathname === "/v1/dashboard/galaxy/write-timing") return Response.json({
 				status: "available", phases: [
 					{ source_kind: "import", phase: "commit", trend: [point], latest: point },
@@ -114,6 +131,19 @@ test("Ingest advances its cursor, rejects superseded pages, and retains events a
 			expect(mount.querySelector(`[aria-label="${name}"]`)?.getAttribute("aria-pressed")).toBe("true");
 		}
 		expect(mount.querySelectorAll("svg g.source-eddn").length).toBeGreaterThan(0);
+		const capture = () => mount.querySelector('[aria-labelledby="eddn-capture-heading"]');
+		await until(() => capture()?.textContent?.includes("Capture failed") === true);
+		expect(captureRequests).toBeGreaterThan(1);
+		expect(capture()?.textContent).toContain(BigInt("9007199254740993").toLocaleString());
+		expect(capture()?.textContent).toContain("Restarts3");
+		expect(capture()?.textContent).toContain("Next retry2000-01-01 01:00:00 UTC");
+		expect(capture()?.textContent).toContain("queue quota reached");
+		captureUnavailable = true;
+		await act(async () => client.refetchQueries({ queryKey: ["eddn-capture"] }));
+		await until(() => capture() === null);
+		const afterNotFound = captureRequests;
+		await act(async () => { await Bun.sleep(1200); });
+		expect(captureRequests).toBe(afterNotFound);
 	} finally {
 		oldPage.resolve(new Response());
 		await act(async () => root.unmount());

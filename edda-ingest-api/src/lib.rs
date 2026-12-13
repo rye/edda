@@ -8,6 +8,7 @@ pub use construction::Query as ConstructionQuery;
 mod config;
 mod credentials;
 mod dashboard;
+mod eddn_capture;
 mod event_presentation;
 mod event_ws;
 mod failure;

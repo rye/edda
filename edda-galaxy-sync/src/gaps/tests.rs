@@ -10,7 +10,11 @@ fn day(value: &str) -> NaiveDate {
 }
 
 fn capture(root: &Path, kind: &str, at: &str) -> Result<()> {
-	crate::event_at(root, kind, "fixture", instant(at))
+	capture_at(root, kind, instant(at))
+}
+
+fn capture_at(root: &Path, kind: &str, at: DateTime<Utc>) -> Result<()> {
+	crate::spool::CaptureLock::acquire(root)?.record_event(kind, "fixture", at, None)
 }
 
 fn options() -> FillOptions {
@@ -154,7 +158,13 @@ fn restart_without_stop_uses_durable_spool_tail_or_last_receipt() -> Result<()> 
 	queue.push_batch(&[crate::spool::Record::encode(&json!({}), tail.into())?])?;
 	let stamp = queue.last_capture_before(restart)?;
 	assert_eq!(stamp, Some(tail));
-	crate::write_capture_event(root, "capture_start", "fixture", restart, stamp)?;
+	drop(queue);
+	crate::spool::CaptureLock::acquire(root)?.record_event(
+		"capture_start",
+		"fixture",
+		restart,
+		stamp,
+	)?;
 	capture(root, "capture_receipt", until)?;
 	let history = read_gaps(root, now)?.unwrap();
 	assert_eq!(
@@ -188,7 +198,7 @@ async fn reports_bad_lines_and_ignores_legacy_history() -> Result<()> {
 		.open(root.join("capture-events.jsonl"))?;
 	writeln!(log, "malformed event")?;
 	let now = Utc::now();
-	crate::event_at(root, "capture_loss", "fixture", now - Duration::days(1))?;
+	capture_at(root, "capture_loss", now - Duration::days(1))?;
 	log.write_all(b"{\"kind\":\"capture_rece")?;
 	let report = super::status(root, None).await?.unwrap();
 	let gaps = &report["archive_gaps"];
@@ -201,7 +211,7 @@ async fn reports_bad_lines_and_ignores_legacy_history() -> Result<()> {
 		gaps["pending_days"].as_array().unwrap().last().unwrap()["state"],
 		"gap pending archive"
 	);
-	crate::event_at(root, "capture_receipt", "fixture", now)?;
+	capture_at(root, "capture_receipt", now)?;
 	let history = read_gaps(root, now)?.unwrap();
 	assert_eq!(history.invalid_lines, 2);
 	assert_eq!(history.gaps[0].until, Some(now));
@@ -521,7 +531,7 @@ mod postgres {
 			.and_hms_opt(0, 0, 0)
 			.unwrap()
 			.and_utc();
-		crate::event_at(root, "capture_loss", "fixture", pending_at)?;
+		capture_at(root, "capture_loss", pending_at)?;
 		let status = super::super::status(root, Some(&mut connection))
 			.await?
 			.unwrap();

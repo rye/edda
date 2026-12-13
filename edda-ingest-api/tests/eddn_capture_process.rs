@@ -1,0 +1,183 @@
+#![cfg(unix)]
+
+use anyhow::{Context, Result, ensure};
+use edda_eddn::spool::{Reader, initialize};
+use flate2::{Compression, write::ZlibEncoder};
+use serde_json::Value;
+use std::{
+	fs, io::Write, net::SocketAddr, os::unix::fs::OpenOptionsExt, path::Path, process::Stdio,
+	time::Duration,
+};
+use tokio::{
+	io::{AsyncBufRead, AsyncBufReadExt, BufReader, Lines},
+	process::{Child, Command},
+	time,
+};
+use zeromq::{PubSocket, Socket, SocketSend};
+
+#[tokio::test]
+async fn second_signal_abandons_api_capture_backlog() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	let root = dir.path().join("spool");
+	fs::create_dir(&root)?;
+	initialize(&root)?;
+	let mut publisher = PubSocket::new();
+	let endpoint = publisher.bind("tcp://127.0.0.1:0").await?;
+	let mut child = spawn_api(dir.path(), &endpoint.to_string())?;
+	let mut logs = BufReader::new(
+		child
+			.stderr
+			.take()
+			.context("fixture API stderr is unavailable")?,
+	)
+	.lines();
+	let address = listen_address(&mut logs).await?;
+	ensure!(address.ip().is_loopback());
+	let http = reqwest::Client::builder()
+		.no_proxy()
+		.timeout(Duration::from_secs(2))
+		.build()?;
+	let url = format!("http://{address}/health");
+	time::timeout(Duration::from_secs(15), async {
+		loop {
+			let health: Value = http
+				.get(&url)
+				.send()
+				.await?
+				.error_for_status()?
+				.json()
+				.await?;
+			if health["eddn_capture"]["connected"] == true {
+				return Ok::<_, anyhow::Error>(());
+			}
+			time::sleep(Duration::from_millis(10)).await;
+		}
+	})
+	.await??;
+
+	// Keep the worker in a SQLite write while input builds up behind it.
+	let Reader::Sqlite(db) = Reader::open(&root)? else {
+		anyhow::bail!("expected SQLite spool");
+	};
+	db.execute_batch("BEGIN IMMEDIATE")?;
+	let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+	write!(encoder, "{{\"padding\":\"{}\"}}", "x".repeat(512))?;
+	let frame = encoder.finish()?;
+	time::timeout(Duration::from_secs(15), async {
+		loop {
+			for _ in 0..64 {
+				publisher.send(frame.clone().into()).await?;
+			}
+			let health: Value = http
+				.get(&url)
+				.send()
+				.await?
+				.error_for_status()?
+				.json()
+				.await?;
+			if health["eddn_capture"]["channel_depth_bytes"]
+				.as_u64()
+				.unwrap_or(0)
+				> 8192
+			{
+				return Ok::<_, anyhow::Error>(());
+			}
+			time::sleep(Duration::from_millis(10)).await;
+		}
+	})
+	.await??;
+	let pid = i32::try_from(child.id().context("fixture API already exited")?)?;
+	// Signal only the child created by this test. Transport shutdown confirms
+	// that the first signal was observed while the spool writer is blocked.
+	assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+	time::timeout(Duration::from_secs(5), async {
+		while tokio::net::TcpStream::connect(address).await.is_ok() {
+			time::sleep(Duration::from_millis(10)).await;
+		}
+	})
+	.await?;
+	ensure!(
+		child.try_wait()?.is_none(),
+		"fixture API exited during the drain"
+	);
+	assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
+	time::sleep(Duration::from_millis(100)).await;
+	db.execute_batch("ROLLBACK")?;
+	assert!(
+		time::timeout(Duration::from_secs(5), child.wait())
+			.await??
+			.success()
+	);
+	let events = fs::read_to_string(root.join("capture-events.jsonl"))?;
+	assert!(
+		events
+			.lines()
+			.any(|line| line.contains("capture_failed")
+				&& line.contains("second operator interrupt")),
+		"{events}"
+	);
+	assert!(events.contains("abandoned at shutdown"), "{events}");
+	assert!(!events.contains("capture_stop"), "{events}");
+	Ok(())
+}
+
+fn spawn_api(dir: &Path, endpoint: &str) -> Result<Child> {
+	for (file, value) in [
+		(
+			"collector.token",
+			b"fixture-collector-credential".as_slice(),
+		),
+		("reader.token", b"fixture-reader-credential".as_slice()),
+	] {
+		fs::OpenOptions::new()
+			.create_new(true)
+			.write(true)
+			.mode(0o600)
+			.open(dir.join(file))?
+			.write_all(value)?;
+	}
+	let config = dir.join("edda.toml");
+	fs::write(
+		&config,
+		format!(
+			r#"[edda-ingest-api]
+bind = "127.0.0.1:0"
+data_dir = "data"
+token_file = "collector.token"
+reader_token_file = "reader.token"
+collector_id = "fixture"
+[edda-ingest-api.eddn]
+endpoint = "{endpoint}"
+spool_root = "spool"
+reserve_bytes = 0
+queue_bytes = 10485760
+max_record_bytes = 1024
+"#
+		),
+	)?;
+	Ok(Command::new(env!("CARGO_BIN_EXE_edda-ingest-api"))
+		.arg("--config")
+		.arg(config)
+		.current_dir(dir)
+		.env_remove("DATABASE_URL")
+		.env_remove("EDDA_DATABASE_URL")
+		.stdin(Stdio::null())
+		.stderr(Stdio::piped())
+		.kill_on_drop(true)
+		.spawn()?)
+}
+
+async fn listen_address(logs: &mut Lines<impl AsyncBufRead + Unpin>) -> Result<SocketAddr> {
+	time::timeout(Duration::from_secs(15), async {
+		while let Some(line) = logs.next_line().await? {
+			if let Some((addr, _)) = line
+				.strip_prefix("Edda journal prototype listening on ")
+				.and_then(|line| line.split_once(' '))
+			{
+				return Ok::<SocketAddr, anyhow::Error>(addr.parse()?);
+			}
+		}
+		anyhow::bail!("fixture API exited before binding")
+	})
+	.await?
+}

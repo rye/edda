@@ -14,9 +14,10 @@ parsed payload fields, payload JSON, or the envelope. Voice is opt-in for the
 current shell session. Trusted-device mode uses the announcement WebSocket,
 and token mode uses authenticated announcement SSE.
 
-Bun injects an external bridge into the legacy HTML. The Live events,
-Backfill, and Galaxy tabs and their old hashes open their React routes.
-Commander, Ingest, and Storage & maintenance still link to the legacy shell.
+Bun injects an external bridge into the legacy HTML so its tabs and old
+hashes open their React routes. The React Ingest view shows capture health
+and retry state when the Rust API hosts EDDN capture. Status requests back
+off on errors and stop if the API returns 404.
 
 ## Upgrade notes
 
@@ -115,7 +116,7 @@ dashboard_trusted_devices = false
 | `bind` | `127.0.0.1:8740`. Use an IPv4 or bracketed IPv6 address and port. |
 | `upstream` | `[reader].server`. Use an HTTP(S) origin. Non-loopback HTTP requires `[reader].allow_insecure_http = true`. Without an upstream, proxy routes return 502. |
 | `dashboard_dir` | The Rust dashboard source directory in the checkout. |
-| `dashboard_sync_dir` | `[edda-ingest-api].dashboard_sync_dir`. The imports feed scans this directory’s `imports/` checkpoints when the database is unconfigured, needs the migration, or returns no import rows. Override with `--dashboard-sync-dir PATH`. |
+| `dashboard_sync_dir` | `[edda-ingest-api].dashboard_sync_dir`, then `[edda-ingest-api.eddn].spool_root`. The imports feed scans this directory’s `imports/` checkpoints when the database is unconfigured, needs the migration, or returns no import rows. Override with `--dashboard-sync-dir PATH`. |
 | `reader_token_file` | `[reader].token_file`. Use the same current reader credential as the Rust API in token mode. Without it, native token-authenticated reads return 401. |
 | `dashboard_trusted_devices` | `false`. Enable only on a trusted network with trusted mode also enabled on the Rust upstream. |
 | `dashboard_database` | Database name from the selected database group. |

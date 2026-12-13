@@ -17,6 +17,7 @@ extern crate self as edda_galaxy;
 use edda_test_support::IsolatedPostgres;
 #[cfg(test)]
 use std::time::Duration;
+pub mod storage_limit;
 #[cfg(test)]
 #[allow(dead_code)]
 #[path = "../../edda-galaxy-sync/tests/tiered_measurement/footprint.rs"]

@@ -5,7 +5,6 @@ mod coverage;
 mod db_retry;
 mod download;
 mod gaps;
-mod listener;
 mod parser;
 #[cfg(test)]
 mod parser_tests;
@@ -14,13 +13,12 @@ mod scope;
 mod shard_queue;
 mod spansh;
 mod spansh_chain;
-mod spool;
 mod status;
-mod storage;
-mod storage_limit;
 use anyhow::{Context, Result, ensure};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
 use download::Artifact;
+use edda_eddn::{spool, storage};
+use edda_galaxy::storage_limit::{self, CONFIG_FILE, DiskFloor, StorageLimit, check_space};
 use edda_galaxy::write_timing::{Phase, observe, observe_blocking, record, tick};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,12 +33,17 @@ use std::{
 	time::{Duration, Instant},
 };
 use storage::{atomic, load, lock};
-use storage_limit::{CONFIG_FILE, DiskFloor, StorageLimit, check_space};
 
 mod write_timing;
 #[derive(Parser)]
 #[command(about = "Durable EDDN capture and independent complete-galaxy projection")]
 struct Cli {
+	/// Shared TOML file for `listen` (overrides `EDDA_CONFIG`).
+	#[arg(long, global = true, conflicts_with = "no_config")]
+	config: Option<PathBuf>,
+	/// Disable shared TOML settings for listen.
+	#[arg(long, global = true)]
+	no_config: bool,
 	#[arg(long, default_value = ".edda/galaxy-sync")]
 	root: PathBuf,
 	#[arg(long, env = "DATABASE_URL", hide_env_values = true)]
@@ -225,13 +228,13 @@ enum Command {
 		reserve_bytes: u64,
 	},
 	Listen {
-		#[arg(long, default_value = "tcp://eddn.edcd.io:9500")]
+		#[arg(long, default_value = edda_eddn::DEFAULT_ENDPOINT)]
 		endpoint: String,
-		#[arg(long, default_value_t = 10_737_418_240)]
+		#[arg(long, default_value_t = edda_eddn::DEFAULT_QUEUE_BYTES)]
 		queue_bytes: u64,
-		#[arg(long, default_value_t = 1_073_741_824)]
+		#[arg(long, default_value_t = edda_eddn::DEFAULT_RESERVE_BYTES)]
 		reserve_bytes: u64,
-		#[arg(long, default_value_t = 16_777_216)]
+		#[arg(long, default_value_t = edda_eddn::DEFAULT_MAX_RECORD_BYTES)]
 		max_record_bytes: usize,
 	},
 	Worker {
@@ -391,74 +394,35 @@ async fn db(url: Option<&str>) -> Result<sqlx::PgConnection> {
 		.await
 		.map_err(Into::into)
 }
-fn event(root: &Path, kind: &str, detail: &str) -> Result<()> {
-	event_at(root, kind, detail, chrono::Utc::now())
-}
-fn event_at(
-	root: &Path,
-	kind: &str,
-	detail: &str,
-	at: chrono::DateTime<chrono::Utc>,
-) -> Result<()> {
-	write_capture_event(root, kind, detail, at, None)
-}
-
-fn write_capture_event(
-	root: &Path,
-	kind: &str,
-	detail: &str,
-	at: chrono::DateTime<chrono::Utc>,
-	last_durable_at: Option<chrono::DateTime<chrono::Utc>>,
-) -> Result<()> {
-	use std::io::{Read, Seek, SeekFrom, Write};
-	let mut f = fs::OpenOptions::new()
-		.create(true)
-		.read(true)
-		.append(true)
-		.open(root.join("capture-events.jsonl"))?;
-	// Append the complete JSON line in one write.
-	let mut event = json!({"at":at,"kind":kind,"detail":detail,"coverage":"EDDN PUB/SUB has no replay or sequence guarantee; loss may be unmeasurable"});
-	if let Some(last_durable_at) = last_durable_at {
-		event["last_durable_at"] = json!(last_durable_at);
-	}
-	let mut last = *b"\n";
-	if f.metadata()?.len() > 0 {
-		f.seek(SeekFrom::End(-1))?;
-		f.read_exact(&mut last)?;
-	}
-	// Preserve the next event if a process died partway through an append.
-	let prefix = if last == *b"\n" { "" } else { "\n" };
-	let line = format!("{prefix}{event}\n");
-	f.write_all(line.as_bytes())?;
-	f.sync_all()?;
-	eprintln!("{kind}: {detail}");
-	Ok(())
-}
-async fn guarded_listen(
-	url: Option<&str>,
-	root: &Path,
-	endpoint: &str,
-	max: u64,
-	reserve: u64,
-	bound: usize,
-) -> Result<()> {
-	let measured = budget::ledger_configured(root)?;
-	let limit = StorageLimit::load(root)?;
+async fn guarded_listen(url: Option<String>, config: edda_eddn::Config) -> Result<()> {
+	let mut signals = edda_eddn::ShutdownSignals::new()?;
+	let root = config.spool_root.clone();
+	let measured = budget::ledger_configured(&root)?;
+	let limit = StorageLimit::load(&root)?;
 	ensure!(
 		!measured || url.is_some(),
 		"bound ledger requires an explicit database for capture admission"
 	);
 	let needs_budget = limit.disk_floor.is_some()
 		|| (url.is_some() && (measured || root.join(CONFIG_FILE).exists()));
-	listener::listen(
-		root,
-		endpoint,
-		max,
-		reserve,
-		bound,
-		needs_budget.then_some(url),
-	)
-	.await
+	let open = {
+		let (max, reserve) = (config.queue_bytes, config.reserve_bytes);
+		move |lock: &spool::CaptureLock| spool::Queue::open_locked(lock, max, reserve)
+	};
+	edda_eddn::Listener::new(config)?
+		.with_admission(move |admit| async move {
+			let reader = async {
+				let _ = admit.send(());
+				std::future::pending().await
+			};
+			if needs_budget {
+				budgeted_capture(&root, url.as_deref(), Duration::from_secs(30), reader).await
+			} else {
+				reader.await
+			}
+		})
+		.run(open, async move || signals.recv().await)
+		.await
 }
 async fn budgeted_capture(
 	root: &Path,
@@ -512,7 +476,7 @@ async fn worker(
 	guard.check(&limit)?;
 	let scope = scope::Scope::load(root).context("configure-scope required before projection")?;
 	let _guard = lock(root, "worker.lock")?;
-	let queue = storage::Reader::open(root)?;
+	let queue = spool::Reader::open(root)?;
 	let mut connection = db(url).await?;
 	let mut budget = budget::Monitor::load(root)?;
 	budget.check(&mut connection).await?;
@@ -936,7 +900,50 @@ async fn main() -> Result<std::process::ExitCode> {
 	reason = "the command dispatch keeps each CLI arm with its startup and exit ordering"
 )]
 async fn run() -> Result<()> {
-	let c = Cli::parse();
+	let matches = Cli::command().get_matches();
+	let c = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+	if let Command::Listen {
+		endpoint,
+		queue_bytes,
+		reserve_bytes,
+		max_record_bytes,
+	} = c.command
+	{
+		let (mut config, directory) = if c.no_config {
+			None
+		} else {
+			edda_config::shared_application_table::<edda_eddn::Config>(
+				"edda-galaxy-sync",
+				"eddn",
+				c.config.as_deref(),
+			)?
+		}
+		.unwrap_or_default();
+		config.rebase(&directory);
+		let listen = matches
+			.subcommand_matches("listen")
+			.expect("listen subcommand");
+		let explicit = |name| listen.value_source(name) == Some(ValueSource::CommandLine);
+		if matches.value_source("root") == Some(ValueSource::CommandLine)
+			|| config.spool_root.as_os_str().is_empty()
+		{
+			config.spool_root = c.root;
+		}
+		if explicit("endpoint") {
+			config.endpoint = endpoint;
+		}
+		if explicit("queue_bytes") {
+			config.queue_bytes = queue_bytes;
+		}
+		if explicit("reserve_bytes") {
+			config.reserve_bytes = reserve_bytes;
+		}
+		if explicit("max_record_bytes") {
+			config.max_record_bytes = max_record_bytes;
+		}
+		ensure!(spool::exists(&config.spool_root), "run init first");
+		return guarded_listen(c.database_url, config).await;
+	}
 	if let Command::Split {
 		input,
 		etag,
@@ -1018,7 +1025,10 @@ async fn run() -> Result<()> {
 	}
 	ensure!(spool::exists(&c.root), "run init first");
 	match c.command {
-		Command::Init | Command::CoverageSnapshot { .. } | Command::Split { .. } => {}
+		Command::Init
+		| Command::CoverageSnapshot { .. }
+		| Command::Listen { .. }
+		| Command::Split { .. } => {}
 		Command::BindLedger { ledger } => budget::bind_ledger(&c.root, &ledger)?,
 		Command::ConfigureBudget {
 			manifest,
@@ -1319,22 +1329,6 @@ async fn run() -> Result<()> {
 				"resource admission failed"
 			);
 		}
-		Command::Listen {
-			endpoint,
-			queue_bytes,
-			reserve_bytes,
-			max_record_bytes,
-		} => {
-			guarded_listen(
-				c.database_url.as_deref(),
-				&c.root,
-				&endpoint,
-				queue_bytes,
-				reserve_bytes,
-				max_record_bytes,
-			)
-			.await?;
-		}
 		Command::Worker { once, replay_from } => {
 			let (observer, publisher) =
 				write_timing::start(&c.root, c.database_url.as_deref(), "eddn");
@@ -1517,7 +1511,7 @@ async fn run() -> Result<()> {
 			ensure!((1..=100_000).contains(&limit), "limit must be 1..100000");
 			let _guard = lock(&c.root, "worker.lock")?;
 			let ack = storage::ack(&c.root)?;
-			let count = storage::Reader::open(&c.root)?.cleanup(
+			let count = spool::Reader::open(&c.root)?.cleanup(
 				&c.root,
 				ack,
 				older_than_seconds,
@@ -1558,43 +1552,6 @@ async fn run() -> Result<()> {
 	Ok(())
 }
 
-fn retain_rejected(root: &Path, data: &[u8], error: &str, reserve: u64) -> Result<()> {
-	use std::io::Write;
-	let dir = root.join("rejected");
-	fs::create_dir_all(&dir)?;
-	let bytes = fs::read_dir(&dir)?.try_fold(0u64, |n, e| {
-		Ok::<_, anyhow::Error>(n + e?.metadata()?.len())
-	})?;
-	ensure!(
-		bytes.saturating_add(data.len() as u64) < 64 * 1024 * 1024,
-		"LOSS RISK: wire rejection quarantine full; capture stopped"
-	);
-	ensure!(
-		fs2::available_space(root)?
-			>= reserve
-				.saturating_add(data.len() as u64)
-				.saturating_add(4096),
-		"LOSS RISK: rejection disk reserve reached"
-	);
-	let name = format!("{}", chrono::Utc::now().timestamp_nanos_opt().unwrap());
-	let p = dir.join(format!("{name}.zlib"));
-	let mut f = fs::OpenOptions::new()
-		.write(true)
-		.create_new(true)
-		.open(&p)?;
-	f.write_all(data)?;
-	f.sync_all()?;
-	storage::sync_dir(&dir)?;
-	atomic(
-		&p.with_extension("error.json"),
-		&json!({"at":chrono::Utc::now(),"error":error,"compressed_bytes":data.len(),"schema":"unknown (decompression/JSON rejected)","retained":p}),
-	)?;
-	event(
-		root,
-		"rejected",
-		&format!("{error}; retained {}", p.display()),
-	)
-}
 async fn retry_rejected(
 	root: &Path,
 	url: Option<&str>,
@@ -1615,7 +1572,7 @@ async fn retry_rejected(
 			continue;
 		}
 		ensure!(p.metadata()?.len() <= max as u64, "compressed record bound");
-		let v = match parser::decompress(&fs::read(&p)?, max) {
+		let v = match edda_eddn::decompress(&fs::read(&p)?, max) {
 			Ok(v) => v,
 			Err(e) => {
 				eprintln!("still rejected {}: {e:#}", p.display());
@@ -1711,16 +1668,6 @@ mod tests {
 			);
 			fs::remove_file(path)?;
 		}
-		Ok(())
-	}
-
-	#[test]
-	fn rejected_wire_is_durable_and_bounded() -> Result<()> {
-		let d = tempfile::tempdir()?;
-		init(d.path())?;
-		retain_rejected(d.path(), b"broken", "fixture", 0)?;
-		assert_eq!(fs::read_dir(d.path().join("rejected"))?.count(), 2);
-		assert!(retain_rejected(d.path(), b"x", "fixture", u64::MAX - 4096).is_err());
 		Ok(())
 	}
 }
@@ -2424,9 +2371,9 @@ mod postgres_tests {
 			.await?;
 		assert_eq!(after, chunks);
 		{
-			let mut q = storage::Queue::open(root, u64::MAX, 0)?;
-			q.push(&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0.0.0"},"message":{"event":"FSDJump","timestamp":"2026-10-31T00:00:00Z","StarSystem":"Fixture 1","SystemAddress":1,"StarPos":[0,0,0]}}))?;
-			q.push(&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0"},"message":{"event":"FSDJump","timestamp":"invalid","SystemAddress":1,"StarPos":[0,0,0]}}))?;
+			let mut q = spool::Queue::open(root, u64::MAX, 0)?;
+			q.push_batch(&[spool::Record::encode(&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0.0.0"},"message":{"event":"FSDJump","timestamp":"2026-10-31T00:00:00Z","StarSystem":"Fixture 1","SystemAddress":1,"StarPos":[0,0,0]}}), std::time::SystemTime::now())?])?;
+			q.push_batch(&[spool::Record::encode(&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0"},"message":{"event":"FSDJump","timestamp":"invalid","SystemAddress":1,"StarPos":[0,0,0]}}), std::time::SystemTime::now())?])?;
 		}
 		// PostgreSQL sequences survive rollback, so both retryable SQLSTATEs can
 		// fail the statement once before the same message succeeds.
@@ -2455,7 +2402,7 @@ mod postgres_tests {
 		assert_eq!(attempts, 3);
 		assert_eq!(storage::ack(root)?, 2);
 		assert!(matches!(
-			storage::Reader::open(root)?.summary(2)?,
+			spool::Reader::open(root)?.summary(2)?,
 			spool::QueueSummary::Sqlite {
 				quarantine_records: 1,
 				..
@@ -2492,9 +2439,18 @@ mod postgres_tests {
 				.is_err()
 		);
 		assert!(
-			guarded_listen(url.as_deref(), root, "tcp://127.0.0.1:1", 10_000, 0, 1000)
-				.await
-				.is_err()
+			guarded_listen(
+				url.clone(),
+				edda_eddn::Config {
+					spool_root: root.to_owned(),
+					endpoint: "tcp://127.0.0.1:1".into(),
+					queue_bytes: 10_000,
+					reserve_bytes: 0,
+					max_record_bytes: 1000,
+				},
+			)
+			.await
+			.is_err()
 		);
 		assert!(lock(root, "capture.lock").is_ok());
 		assert!(
@@ -2513,7 +2469,7 @@ mod postgres_tests {
 			StorageLimit::default(),
 		)?;
 		let reader = async {
-			let _owned_queue = storage::Queue::open(root, u64::MAX, 0)?;
+			let _owned_queue = spool::Queue::open(root, u64::MAX, 0)?;
 			budget::configure(
 				root,
 				&anchor,
@@ -2545,10 +2501,12 @@ mod postgres_tests {
 		)?;
 		let capture_root = root.to_path_buf();
 		let publisher = tokio::task::spawn_blocking(move || -> Result<()> {
-			let mut queue = storage::Queue::open(&capture_root, u64::MAX, 0)?;
+			let mut queue = spool::Queue::open(&capture_root, u64::MAX, 0)?;
 			for _ in 0..750 {
-				queue
-					.push(&json!({"$schemaRef":"fixture/ignored","message":{"StarPos":[0,0,0]}}))?;
+				queue.push_batch(&[spool::Record::encode(
+					&json!({"$schemaRef":"fixture/ignored","message":{"StarPos":[0,0,0]}}),
+					std::time::SystemTime::now(),
+				)?])?;
 			}
 			Ok(())
 		});

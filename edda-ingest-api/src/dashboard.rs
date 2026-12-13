@@ -38,6 +38,7 @@ pub(crate) struct Options {
 	pub database_host: Option<String>,
 	pub database_port: Option<u16>,
 	pub maintenance_user: Option<String>,
+	pub capture_status: Option<edda_eddn::CaptureStatus>,
 }
 
 #[cfg(test)]
@@ -84,6 +85,7 @@ pub(crate) fn router_with_options(
 		)
 		.with_state(dashboard_app.clone());
 	let database_pool = database::pool(options)?;
+	let reader = dashboard_app.credentials.reader;
 	let mut private = Router::new()
 		.route("/v1/dashboard/eddn", get(eddn))
 		.with_state(Inspector {
@@ -94,11 +96,28 @@ pub(crate) fn router_with_options(
 		.merge(streams)
 		.merge(crate::galaxy::directory_router(dashboard_app.clone(), pool))
 		.merge(commander::router(dashboard_app.clone()))
-		.merge(database::router(
-			dashboard_app.credentials.reader,
-			database_pool.clone(),
-		))
+		.merge(database::router(reader, database_pool.clone()))
 		.merge(galaxy::router(dashboard_app, root, database_pool));
+	let capture_status = options.capture_status.clone();
+	private = private.route(
+		"/v1/dashboard/eddn/capture",
+		get(move |headers: HeaderMap| {
+			let capture_status = capture_status.clone();
+			async move {
+				if !reader.authorizes(&headers) {
+					return secured((
+						StatusCode::UNAUTHORIZED,
+						Json(json!({"error":"unauthorized"})),
+					));
+				}
+				secured(Json(
+					capture_status
+						.as_ref()
+						.map(edda_eddn::CaptureStatus::snapshot),
+				))
+			}
+		}),
+	);
 	if let Some(header) = trusted_header {
 		private = private.layer(axum::middleware::from_fn_with_state(header, trusted_access));
 	}

@@ -96,11 +96,57 @@ pub(crate) struct Args {
 	pub(crate) speak_exploration: bool,
 }
 
+pub(crate) fn parse_from(
+	input: impl IntoIterator<Item = std::ffi::OsString>,
+) -> anyhow::Result<(Args, Option<edda_eddn::Config>)> {
+	let (args, eddn) = edda_config::try_parse_with_table_from::<Args, edda_eddn::Config>(
+		"edda-ingest-api",
+		"eddn",
+		input,
+	)?;
+	Ok((
+		args,
+		eddn.map(|(mut config, directory)| {
+			config.rebase(&directory);
+			config
+		}),
+	))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::dashboard::tests::Fixture;
 	use std::{ffi::OsString, fs, path::Path};
+
+	#[test]
+	fn eddn_table_rejects_unknown_settings() -> anyhow::Result<()> {
+		let directory = tempfile::tempdir()?;
+		let path = directory.path().join("edda.toml");
+		let settings = r#"
+[edda-ingest-api]
+data_dir = "data"
+token_file = "collector.token"
+reader_token_file = "reader.token"
+collector_id = "fixture"
+"#;
+		for table in [
+			"[edda-ingest-api.eddn]\nspool_rooot = 'spool'",
+			"[edda-ingest-api.eddnn]\nspool_root = 'spool'",
+			"[edda-ingest-api-typo]",
+		] {
+			fs::write(&path, format!("{settings}\n{table}\n"))?;
+			assert!(
+				parse_from([
+					"edda-ingest-api".into(),
+					"--config".into(),
+					path.clone().into_os_string(),
+				])
+				.is_err()
+			);
+		}
+		Ok(())
+	}
 
 	#[test]
 	fn shared_api_table_resolves_the_same_args_as_flat_config() -> anyhow::Result<()> {

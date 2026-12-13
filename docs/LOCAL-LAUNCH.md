@@ -164,3 +164,18 @@ The Unix process tests launch inert owned probes and verify literal arguments,
 reader-only defaults/overrides, working directory, clean stdout and exit status,
 no implicit speech and missing-workspace/binary refusal. They do not read a real
 credential, contact a server, emit audio or mutate live state.
+
+
+## EDDN capture
+
+Use `edda-galaxy-sync --root PATH listen` for standalone capture, or add
+`[edda-ingest-api.eddn]` to the shared `edda.toml` to host capture in
+`edda-ingest-api`. Both use the same SQLite spool and capture lock. Keep the
+projection worker pointed at the configured root. See
+[Galaxy sync](GALAXY-SYNC.md#api-hosted-capture) for the full configuration.
+
+### Upgrade notes
+
+To switch a spool to API-hosted capture, stop the standalone listener and
+wait for `capture_stop` before starting or restarting the API with the table
+configured. The existing SQLite spool and worker ACK carry over.

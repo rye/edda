@@ -95,7 +95,9 @@ impl IsolatedPostgres {
 			"isolated PostgreSQL refuses inherited PGOPTIONS; no ambient startup settings are accepted"
 		);
 		let bin = discover_bin()?;
-		let base = fs::canonicalize("/tmp")?;
+		let base = std::env::var_os("EDDA_TEST_PG_SCRATCHPAD")
+			.map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+		let base = fs::canonicalize(base)?;
 		ensure!(
 			fs2::available_space(&base)? >= 512 * 1024 * 1024,
 			"isolated PostgreSQL requires 512 MiB free headroom"

@@ -15,7 +15,7 @@ import sqlite3
 import time
 
 APP_ID = 1162105138
-SCHEMA = Path(__file__).resolve().parents[1] / 'edda-galaxy-sync/src/spool.sql'
+SCHEMA = Path(__file__).resolve().parents[1] / 'edda-eddn/src/spool.sql'
 GIB = 1024 ** 3
 FENCE = b'EDDN queue format 2: messages are in queue.sqlite. This file prevents legacy binaries from recreating the flat-file queue.\n'
 

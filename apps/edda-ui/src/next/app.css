@@ -354,6 +354,7 @@ main.explorer-main > :not(.explorer) { margin: .75rem 1rem 0; }
 .explorer-segments button { min-width: 2.6rem; }
 .explorer-segments button:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
 .explorer-segments button:last-child { border-start-start-radius: 0; border-end-start-radius: 0; border-inline-start: 0; }
+.explorer-segments button:not(:first-child, :last-child) { border-radius: 0; border-inline-start: 0; }
 .explorer-age input { width: 8rem; }
 .explorer-age output { display: inline-block; min-width: 6.2rem; font-variant-numeric: tabular-nums; }
 .explorer-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
@@ -384,11 +385,16 @@ main.explorer-main > :not(.explorer) { margin: .75rem 1rem 0; }
 .explorer-stale h2 { font-size: 1.05rem; }
 .explorer-stale .caption { white-space: normal; }
 .explorer-legend {
-	position: absolute; left: .75rem; bottom: 3.25rem; width: 11rem; padding: .45rem .6rem;
+	position: absolute; left: .75rem; bottom: 3.25rem; width: 13rem; padding: .45rem .6rem;
 	background: rgb(20 34 51 / 88%); border: 1px solid var(--line); border-radius: .4rem; pointer-events: none;
 }
-.explorer-legend .readout { font-size: 12px; margin: .15rem 0; }
-.explorer-legend-ends { display: flex; justify-content: space-between; }
+.explorer-legend .readout { font-size: 12px; margin: .15rem 0; white-space: normal; }
+.explorer-legend .explorer-legend-title { color: inherit; font-weight: 600; }
+.explorer-legend-ends { display: flex; justify-content: space-between; gap: .5rem; }
+.explorer-legend-ends span:last-child { text-align: end; }
+.explorer-legend-key { display: flex; align-items: baseline; gap: .4rem; }
+.explorer-swatch { flex: none; display: inline-block; width: .6rem; height: .6rem; border-radius: .15rem; }
+.explorer-swatch-point { width: .3rem; height: .3rem; border-radius: 50%; margin-inline: .15rem; transform: translateY(-.1rem); }
 .explorer-status {
 	position: absolute; left: 0; right: 0; bottom: 0; min-height: 2.5rem; padding: .35rem 1rem;
 	display: flex; align-items: center; gap: .3rem 1.25rem; background: rgb(16 29 43 / 90%); border-top: 1px solid var(--line);

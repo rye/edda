@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { CoverageFeed, DensityGrid } from "../src/next/feeds";
+import { commanderContextPath, commanderLocation } from "../src/next/explorer-view";
 import { dashboardRouter } from "../src/next/shell";
 import { buildPyramid, dayOf, fixtureMidnight, type Pyramid } from "./explorer-fixtures";
 
@@ -41,7 +42,7 @@ type Explorer = { status: "not_built" | "migration_required" | "unavailable" } |
 type Fetched = { path: string; signal: AbortSignal };
 type TileTraffic = { inflight: number; max: number };
 
-async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number },
+async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; commander?: () => unknown },
 	scenario: (fixture: {
 		get: <T extends Element>(selector: string) => T | null;
 		all: (selector: string) => Element[];
@@ -72,6 +73,7 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 			fetched.push({ path: url.pathname + url.search, signal: init.signal! });
 			if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: true });
 			if (url.pathname === "/v1/dashboard/galaxy/coverage") return Response.json(coverage());
+			if (url.pathname === commanderContextPath && options.commander) return Response.json(options.commander());
 			if (url.pathname === "/v1/dashboard/galaxy/explorer") {
 				const feed = options.explorer;
 				if (feed.status !== "available") return Response.json(feed);
@@ -171,7 +173,8 @@ test("loading a URL restores the view, camera keys rewrite it, and invalid value
 		async ({ get, waitFor, key, search, router }) => {
 			await waitFor(() => get(".explorer-age output")?.textContent === "1 year");
 			expect(get('[aria-label="Projection"] button[aria-pressed="true"]')!.textContent).toBe("3D");
-			expect(get<HTMLSelectElement>(".explorer-toolbar select")!.value).toBe("age");
+			// A threshold shows the stale share whatever the layer in the URL.
+			expect(get('[aria-label="Color by"] button[aria-pressed="true"]')!.textContent).toBe("Stale share");
 			expect(get(".explorer-hover")!.textContent).toBe("3D · 1,500 ly from X 100 · Z 200");
 			expect(search()).toMatchObject({ m: "3d", t: "100,5,200", d: 1500, yaw: 30, pitch: 40, age: 12, layer: "age" });
 			await key("+");
@@ -271,9 +274,9 @@ test("tiles are drawn by level of detail and stay within the request budget", as
 			await waitFor(() => /\d+ tiles ·/.test(get(".explorer-status")!.textContent!) && !get(".explorer-status")!.textContent!.includes("loading tiles"));
 			const levels = tileRequests(fetched).map(path => Number(path.split("/").at(-3)));
 			expect(tileRequests(fetched)[0]).toBe("/v1/dashboard/galaxy/explorer/tiles/7/0/0/0");
-			// At 60,000 ly a level-2 cell (512 ly) is under 8 px, so nothing finer is requested.
-			expect(levels.includes(1) && levels.includes(2)).toBe(true);
-			expect(Math.max(...levels)).toBe(2);
+			// At 60,000 ly a level-3 cell (256 ly) is under 4 px, so nothing finer is requested.
+			expect(levels.includes(1) && levels.includes(2) && levels.includes(3)).toBe(true);
+			expect(Math.max(...levels)).toBe(3);
 			expect(tiles.max).toBeLessThanOrEqual(4);
 			expect(new Set(tileRequests(fetched)).size).toBe(tileRequests(fetched).length);
 		});
@@ -290,7 +293,7 @@ test("the age threshold recolors without a request and lists matching snapshot c
 			await setRange(slider, "3");
 			await waitFor(() => search().age === 12);
 			expect(slider.getAttribute("aria-valuetext")).toBe("1 year");
-			expect(get(".explorer-legend")!.textContent).toContain("Not seen in 1 year");
+			expect(get(".explorer-legend")!.textContent).toContain("Share not seen in 1 year");
 			const panel = get(".explorer-stale")!;
 			expect(panel.querySelector("h2")!.textContent).toBe("Not seen in 1 year");
 			// Cells with systems older than a year: 40 in X 0–1,000 Z 1,000–2,000, then 5 at the origin cell.
@@ -375,6 +378,76 @@ test("an absent or unmigrated tile store keeps the snapshot fallback and says wh
 	await explorer("/explorer", { explorer: { status: "migration_required" } }, async ({ get, waitFor, fetched }) => {
 		await waitFor(() => get(".explorer-notice")?.textContent?.startsWith("Explorer tile tables are not installed."));
 		expect(tileRequests(fetched)).toEqual([]);
-		expect(get(".explorer-legend")!.textContent).toContain("Systems");
+		expect(get(".explorer-legend")!.textContent).toContain("Known systems");
 	});
+});
+
+test("the color buttons choose what the hue shows, and the legend says what it means", async () => {
+	await explorer("/explorer?m=2d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt }, async ({ get, all, click, waitFor, search }) => {
+		await waitFor(() => get(".explorer-notice"));
+		const [density, lastSeen, stale] = all('[aria-label="Color by"] button');
+		const pressed = () => get('[aria-label="Color by"] button[aria-pressed="true"]')!.textContent;
+		const legend = () => get(".explorer-legend")!.textContent!;
+		expect([density.textContent, lastSeen.textContent, stale.textContent]).toEqual(["Density", "Last seen", "Stale share"]);
+		expect(pressed()).toBe("Density");
+		// Brightness is an absolute density, so the legend can name both ends of the ramp.
+		expect(legend()).toContain("Known systems1 per 10,000 ly²2 per ly² or more");
+		expect(legend()).toContain("the same scale at every zoom");
+		expect(legend()).toContain("A point is one system");
+		await click(lastSeen);
+		await waitFor(() => search().layer === "age");
+		expect([pressed(), search().age]).toEqual(["Last seen", undefined]);
+		expect(legend()).toContain("Last seenRecently3 years ago or more");
+		expect(legend()).toContain("Never dated");
+		// The stale share needs a threshold: it starts at a year and the slider changes it.
+		await click(stale);
+		await waitFor(() => search().age === 12);
+		expect(pressed()).toBe("Stale share");
+		expect(legend()).toContain("Share not seen in 1 yearNoneAll");
+		expect(get(".explorer-age output")!.textContent).toBe("1 year");
+		// Leaving the stale share turns the threshold off and remembers it for next time.
+		await click(density);
+		await waitFor(() => search().age === undefined && search().layer === undefined);
+		expect(get(".explorer-age output")!.textContent).toBe("Off");
+		expect(pressed()).toBe("Density");
+	});
+});
+
+test("the commander button flies to the confirmed location", async () => {
+	let context: unknown = { confirmed_location: { system_name: "Fixture Reach", system_address: "1001", star_pos_ly: [120.5, -4, 310] } };
+	await explorer("/explorer?m=2d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt, commander: () => context },
+		async ({ all, click, key, waitFor, search }) => {
+			const button = () => all(".explorer-toolbar button").find(candidate => candidate.textContent === "Commander") as HTMLButtonElement;
+			await waitFor(() => button() && !button().disabled);
+			expect(button().title).toBe("Fly to the commander's position: Fixture Reach");
+			await click(button());
+			await waitFor(() => search().t === "120.5,-4,310");
+			expect(search().system).toBe("1001");
+			// The location is read again for each flight, so a jump since the last poll is followed.
+			context = { confirmed_location: { system_name: "Fixture Deep", star_pos_ly: [-900, 12, 2400] } };
+			await key("c");
+			await waitFor(() => search().t === "-900,12,2400");
+			context = { confirmed_location: null };
+			await key("c");
+			await waitFor(() => all(".explorer-notice").some(notice => notice.textContent === "Commander location unavailable."));
+			expect(search().t).toBe("-900,12,2400");
+		});
+	// Without the feed the button is off and says why.
+	await explorer("/explorer", { explorer: notBuilt }, async ({ get, all, waitFor }) => {
+		await waitFor(() => get(".explorer-notice"));
+		const button = all(".explorer-toolbar button").find(candidate => candidate.textContent === "Commander") as HTMLButtonElement;
+		expect([button.disabled, button.title]).toEqual([true, "Commander location unavailable"]);
+	});
+});
+
+test("commander locations are validated before use", () => {
+	expect(commanderLocation({ confirmed_location: { system_name: "A", system_address: "42", star_pos_ly: [1, "2.5", -3] } }))
+		.toEqual({ name: "A", address: "42", position: { x: 1, y: 2.5, z: -3 } });
+	expect(commanderLocation({ confirmed_location: { system_address: "not-a-number", star_pos_ly: [1, 2, 3] } }))
+		.toEqual({ name: undefined, address: undefined, position: { x: 1, y: 2, z: 3 } });
+	for (const coordinates of [undefined, [1, 2], [1, 2, null], [1, 2, 1e9], "1,2,3"]) {
+		expect(commanderLocation({ confirmed_location: { star_pos_ly: coordinates as unknown[] } })).toBeUndefined();
+	}
+	expect(commanderLocation(null)).toBeUndefined();
+	expect(commanderLocation({ confirmed_location: null })).toBeUndefined();
 });

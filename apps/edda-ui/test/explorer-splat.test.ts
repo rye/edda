@@ -1,34 +1,72 @@
 import { describe, expect, test } from "bun:test";
 import { project, projection, type Camera } from "../src/next/explorer/camera";
-import { ageValue, layerFromAggregate, layerFromGrid, staleCount, type CellLayer } from "../src/next/explorer/layers";
+import { ageValue, layerFromAggregate, layerFromGrid, staleCount, unknownCount, type CellLayer } from "../src/next/explorer/layers";
 import { selectTiles } from "../src/next/explorer/select";
 import {
-	ageTable, backgroundPixel, buildFrame, createFrame, createSplatState, densityTable, dimTable, frameSources, gridSource,
-	pickCell, pickSystem, renderFrame, samplesFor, staleTable, type FrameSource,
+	accumulate, ageTable, backgroundPixel, brightDensity, buildFrame, cellCrowding, cloudDim, cloudFade, cloudFloor, collapse, createFrame,
+	createSplatState, densityTable, frameMode, frameSources, gridSource, leafCrowding, leafGrid, maxCellStars, pickCell, pickSystem,
+	renderFrame, starFade, starPixel, starShare, toneOf, unknownPixel, type FrameSource, type FrameStyle, type SplatState,
 } from "../src/next/explorer/splat";
 import { staleThreshold } from "../src/next/explorer/stale";
-import { decodeTile, parseManifest, type AggregateTile, type LeafTile } from "../src/next/explorer/tile-format";
+import { decodeTile, parseManifest, unknownDay, type AggregateTile, type LeafTile, type TileId } from "../src/next/explorer/tile-format";
 import type { DensityGrid } from "../src/next/feeds";
-import { dayOf, encodeAggregate, encodeLeaf, fixtureMidnight, manifestJson, sharedPyramid, type SyntheticSystem } from "./explorer-fixtures";
+import {
+	dayOf, encodeAggregate, encodeLeaf, fixtureMidnight, manifestJson, sharedPyramid, type SyntheticCell, type SyntheticSystem,
+} from "./explorer-fixtures";
 
 const manifest = parseManifest(manifestJson());
 const today = dayOf(fixtureMidnight);
 const viewport = { width: 9, height: 7 };
 const flat: Camera = { mode: "2d", target: { x: 0, y: 0, z: 0 }, distance: 0, yaw: 0, pitch: 45 };
+const density: FrameStyle = { layer: "density", threshold: null };
+const tan25 = Math.tan(25 * Math.PI / 180);
+/** A top-down camera that shows `pxPerLy` CSS pixels per light year in a viewport of this height. */
+const flatAt = (pxPerLy: number, height: number, target = { x: 0, y: 0, z: 0 }): Camera => ({ ...flat, target, distance: height / pxPerLy / (2 * tan25) });
 
 function leaf(systems: SyntheticSystem[]) {
 	return decodeTile(encodeLeaf({ level: 13, x: 4096, z: 2048 }, systems)) as LeafTile;
 }
 
-/** A points source whose spacing is tiny, so every point is one pixel. */
-function points(tile: LeafTile): FrameSource {
-	return { kind: "points", key: tile.key, tile, edgeLy: 1e-6, centerX: 0, centerZ: 0, dayEpochMs: manifest.dayEpochMs, edgeDays: manifest.ageEdgeDays };
+/** A leaf centered on the origin with this edge; its crowding grid has cells of `edgeLy / 32`. */
+function points(tile: LeafTile, edgeLy: number): FrameSource {
+	return { kind: "points", key: tile.key, tile, edgeLy, centerX: 0, centerZ: 0, dayEpochMs: manifest.dayEpochMs, edgeDays: manifest.ageEdgeDays };
 }
 
-function lit(pixels: Uint32Array, width: number) {
-	const result: [number, number][] = [];
-	pixels.forEach((pixel, i) => { if (pixel !== backgroundPixel) result.push([i % width, Math.floor(i / width)]); });
-	return result;
+const ages = (bucket: number, n: number) => Array.from({ length: 13 }, (_, b) => b === bucket ? n : 0);
+function aggregate(tile: TileId, childMask: number, cells: SyntheticCell[]): FrameSource & { kind: "cells" } {
+	const decoded = decodeTile(encodeAggregate(tile, childMask, cells)) as AggregateTile;
+	return { kind: "cells", key: decoded.key, layer: layerFromAggregate(manifest, decoded), hidden: 0 };
+}
+
+const channelsOf = (pixel: number) => [pixel & 0xff, pixel >> 8 & 0xff, pixel >> 16 & 0xff];
+/** Greatest channel difference between two packed pixels. */
+const apart = (a: number, b: number) => Math.max(...channelsOf(a).map((value, c) => Math.abs(value - channelsOf(b)[c])));
+
+/** Sum of one cloud channel over the collapsed cloud, spare border included. */
+function cloudSum(state: SplatState, channel = 0) {
+	let sum = 0;
+	for (let o = channel; o < state.levels[0].length; o += state.channels) sum += state.levels[0][o];
+	return state.top < 0 ? 0 : sum;
+}
+
+/** Systems held by the cloud of a 2D frame: the cloud is systems per square light year, a pixel is `1 / scale²` of one. */
+const cloudSystems = (state: SplatState, camera: Camera, view: { width: number; height: number }) =>
+	cloudSum(state) / (projection(camera, view).scale * state.cloudWidth / view.width) ** 2;
+
+/** Cloud density at a cloud pixel, in systems per square light year. */
+const cloudAt = (state: SplatState, x: number, y: number) => state.levels[0][((y + 2) * state.levelWidth[0] + x + 2) * state.channels];
+
+/** Mean of a cloud channel over a square block of cloud pixels around a center. */
+function cloudMean(state: SplatState, x: number, y: number, half: number, channel = 0) {
+	let sum = 0;
+	for (let py = y - half; py < y + half; py++) for (let px = x - half; px < x + half; px++) sum += state.levels[0][((py + 2) * state.levelWidth[0] + px + 2) * state.channels + channel];
+	return sum / (4 * half * half);
+}
+
+function starOpacity(state: SplatState) {
+	let sum = 0;
+	for (let n = 0; n < state.starCount; n++) sum += state.stars[4 * n + 2];
+	return sum;
 }
 
 const systems: SyntheticSystem[] = [
@@ -36,96 +74,362 @@ const systems: SyntheticSystem[] = [
 	{ address: (1n << 64n) - 1n, x: -3, y: -1, z: -2, seenDay: today - 3, flags: 1 },
 ];
 
-describe("splat", () => {
-	test("a point lands on its pixel in 2D, at device pixel ratio 2, and in 3D", () => {
-		const tile = leaf([systems[0]]);
-		const frame = buildFrame(createFrame(), [points(tile)], { layer: "density", threshold: null });
-		// 1 px per ly: distance = height / (2 tan 25°).
-		const camera = { ...flat, distance: 7 / (2 * Math.tan(25 * Math.PI / 180)) };
+describe("stars", () => {
+	// Crowding cells of 20 ly at 1 px per ly: a lone system is far from the next, so it is drawn as a star.
+	const edgeLy = 20 * leafGrid;
+
+	test("a resolved system is a star on its pixel in 2D, at device pixel ratio 2, and in 3D", () => {
+		const frame = buildFrame(createFrame(), [points(leaf([systems[0]]), edgeLy)], density);
+		const camera = flatAt(1, 7);
 		const state = createSplatState();
 		renderFrame(state, frame, camera, viewport);
 		expect(projection(camera, viewport).scale).toBeCloseTo(1);
-		// x = 4.5 + 2 → 6; y = 3.5 − 1 → 2.
-		expect(lit(state.pixels, 9)).toEqual([[6, 2]]);
-		expect(state.pixels[2 * 9 + 6]).toBe(densityTable[255]);
+		expect([state.starCount, state.stars[2]]).toEqual([1, 1]);
+		// x = 4.5 + 2, y = 3.5 − 1: the middle of pixel (6, 2), a soft disc two pixels in radius.
+		const at = (x: number, y: number) => state.pixels[y * 9 + x];
+		expect(at(6, 2)).toBe(starPixel);
+		for (const [x, y] of [[5, 2], [7, 2], [6, 1], [6, 3]]) expect(apart(at(x, y), at(3, 2))).toBeGreaterThan(60);
+		// Away from the star only the dimmed cloud of one system shows.
+		for (const [x, y] of [[3, 2], [6, 5], [0, 6], [2, 4]]) expect(apart(at(x, y), backgroundPixel)).toBeLessThan(20);
 		renderFrame(state, frame, camera, viewport, 2);
-		expect([state.width, state.height]).toEqual([18, 14]);
-		expect(lit(state.pixels, 18)).toEqual([[13, 5]]);
+		expect([state.width, state.height, state.cloudScale]).toEqual([18, 14, 2]);
+		expect([state.stars[0], state.stars[1]]).toEqual([13, 5]);
+		expect(apart(state.pixels[4 * 18 + 12], starPixel)).toBeLessThan(40);
+		expect(apart(state.pixels[5 * 18 + 13], starPixel)).toBeLessThan(40);
 		const deep: Camera = { mode: "3d", target: { x: 0, y: 0, z: 0 }, distance: 20, yaw: 30, pitch: 40 };
-		const at = project(projection(deep, viewport), { x: 2, y: 5, z: 1 })!;
+		const projected = project(projection(deep, viewport), { x: 2, y: 5, z: 1 })!;
 		renderFrame(state, frame, deep, viewport);
-		expect(lit(state.pixels, 9)).toEqual([[Math.floor(at.x), Math.floor(at.y)]]);
+		expect(state.stars[0]).toBeCloseTo(projected.x, 4);
+		expect(state.stars[1]).toBeCloseTo(projected.y, 4);
 	});
 
-	test("close leaf points draw as a plus or a disc", () => {
-		const tile = leaf([systems[0]]);
-		const source = points(tile);
-		const camera = { ...flat, target: { x: 2, y: 0, z: 1 }, distance: 7 / (2 * Math.tan(25 * Math.PI / 180)) };
-		const state = createSplatState();
-		for (const [edgeLy, count] of [[1e-6, 1], [10, 5], [30, 13]] as const) {
-			const frame = buildFrame(createFrame(), [{ ...source, edgeLy } as FrameSource], { layer: "density", threshold: null });
-			renderFrame(state, frame, camera, viewport);
-			expect(lit(state.pixels, 9).length).toBe(count);
-		}
-	});
-
-	test("stale highlighting and the age layer recolor without moving points", () => {
-		const tile = leaf(systems);
-		const camera = { ...flat, distance: 7 / (2 * Math.tan(25 * Math.PI / 180)) };
+	test("the hue of a star follows the color mode", () => {
+		const unknown: SyntheticSystem = { address: 5n, x: 0, y: 0, z: -3, seenDay: unknownDay, flags: 0 };
+		const source = points(leaf([unknown, ...systems]), edgeLy);
+		const camera = flatAt(1, 7);
 		const state = createSplatState();
 		const year = staleThreshold(manifest, 12)!;
 		const at = (x: number, z: number) => state.pixels[Math.floor(3.5 - z) * 9 + Math.floor(4.5 + x)];
-		renderFrame(state, buildFrame(createFrame(), [points(tile)], { layer: "density", threshold: null }), camera, viewport);
-		expect([at(2, 1), at(-3, -2)]).toEqual([densityTable[255], densityTable[255]]);
-		renderFrame(state, buildFrame(createFrame(), [points(tile)], { layer: "density", threshold: year }), camera, viewport);
-		expect(at(2, 1)).toBe(staleTable[255]);
-		expect(at(-3, -2)).toBe(dimTable[255]);
-		renderFrame(state, buildFrame(createFrame(), [points(tile)], { layer: "age", threshold: null }), camera, viewport);
-		// 900 days is in the 24–36 month bucket (9 of 11); 3 days is bucket 0. Full alpha at the peak.
-		expect(at(2, 1)).toBe(ageTable[Math.round(255 * 9 / 11)]);
-		expect(at(-3, -2)).toBe(ageTable[0]);
+		const colors = () => [at(2, 1), at(-3, -2), at(0, -3)];
+		renderFrame(state, buildFrame(createFrame(), [source], density), camera, viewport);
+		expect(colors()).toEqual([starPixel, starPixel, starPixel]);
+		// 900 days is in the 24–36 month bucket (9 of 11); 3 days is bucket 0.
+		renderFrame(state, buildFrame(createFrame(), [source], { layer: "age", threshold: null }), camera, viewport);
+		expect(colors()).toEqual([ageTable[Math.round(255 * 9 / 11)], ageTable[0], unknownPixel]);
+		// A threshold shows the stale share whatever the layer: all or none for one system.
+		for (const layer of ["density", "age"] as const) {
+			const frame = buildFrame(createFrame(), [source], { layer, threshold: year });
+			expect([frame.mode, frame.channels]).toEqual(["stale", 3]);
+			renderFrame(state, frame, camera, viewport);
+			expect(colors()).toEqual([ageTable[255], ageTable[0], unknownPixel]);
+		}
+		expect(frameMode({ layer: "age", threshold: null })).toBe("age");
+		expect(frameMode(density)).toBe("density");
 	});
 
-	test("aggregate samples skip hidden quadrants and are deterministic", () => {
-		const ages = (bucket: number, n: number) => Array.from({ length: 13 }, (_, b) => b === bucket ? n : 0);
-		const cells = [0, 63, 64 * 63, 64 * 64 - 1].map((index, i) => ({ index, meanY: 10 * i, stdY: 3, systems: 100, populated: 0, ages: ages(i * 3, 100) }));
-		const tile = decodeTile(encodeAggregate({ level: 0, x: 0, z: 0 }, 15, cells)) as AggregateTile;
-		const layer = layerFromAggregate(manifest, tile);
-		const camera: Camera = { ...flat, target: { x: 0, y: 0, z: 32768 }, distance: 64 * 2048 / (2 * Math.tan(25 * Math.PI / 180)) };
-		const square = { width: 64, height: 64 };
+	test("a sparse cell draws its systems at fixed places inside the cell", () => {
+		// Root cells are 2048 ly; cell (32, 16) spans X 0–2048, Z 0–2048.
+		const cell = (count: number) => aggregate({ level: 0, x: 0, z: 0 }, 2, [{ index: 64 * 16 + 32, meanY: 0, stdY: 0, systems: count, populated: 0, ages: ages(0, count) }]);
+		const view = { width: 200, height: 200 };
+		// 100 px per cell, centered on the cell.
+		const camera = flatAt(100 / 2048, 200, { x: 1024, y: 0, z: 1024 });
 		const state = createSplatState();
-		const style = { layer: "density" as const, threshold: null, yRange: manifest.y };
-		const all = buildFrame(createFrame(), [{ kind: "cells", key: tile.key, layer, hidden: 0 }], style);
-		const again = buildFrame(createFrame(), [{ kind: "cells", key: tile.key, layer, hidden: 0 }], style);
-		expect(all.count).toBe(4 * 4);
-		expect([...all.x.subarray(0, all.count)]).toEqual([...again.x.subarray(0, again.count)]);
-		expect([...all.y.subarray(0, all.count)]).toEqual([...again.y.subarray(0, again.count)]);
+		const placed = (count: number) => {
+			renderFrame(state, buildFrame(createFrame(), [cell(count)], density), camera, view);
+			return Array.from({ length: state.starCount }, (_, n) => [state.stars[4 * n], state.stars[4 * n + 1]]);
+		};
+		const three = placed(3);
+		expect(three.length).toBe(3);
+		for (const [x, y] of three) {
+			expect(x).toBeGreaterThanOrEqual(50);
+			expect(x).toBeLessThanOrEqual(150);
+			expect(y).toBeGreaterThanOrEqual(50);
+			expect(y).toBeLessThanOrEqual(150);
+		}
+		expect(new Set(three.map(([x, y]) => `${x},${y}`)).size).toBe(3);
+		expect(placed(3)).toEqual(three);
+		expect(placed(5).slice(0, 3)).toEqual(three);
+		expect(placed(40).length).toBe(maxCellStars);
+	});
+});
+
+describe("cloud", () => {
+	const center = { x: 0, y: 0, z: 32768 };
+	const view = { width: 256, height: 256 };
+
+	test("holds every system whatever the size of a cell on screen", () => {
+		const source = aggregate({ level: 0, x: 0, z: 0 }, 2, [{ index: 64 * 16 + 32, meanY: 0, stdY: 900, systems: 1_000_000, populated: 0, ages: ages(0, 1_000_000) }]);
+		const frame = buildFrame(createFrame(), [source], density);
+		const state = createSplatState();
+		// Up to the kernel a cell is one deposit; wider cells are a lattice of 2, 4 or 8 samples a side.
+		for (const footprint of [0.3, 1, 1.7, 3, 6.5, 10, 23, 40, 90]) {
+			const camera = flatAt(footprint / 2048, 256, { x: 1024, y: 0, z: 1024 });
+			accumulate(state, frame, camera, view);
+			collapse(state);
+			expect(state.starCount).toBe(0);
+			expect(cloudSystems(state, camera, view) / 1_000_000).toBeCloseTo(1, 4);
+		}
+		// At device pixel ratio 2 the cloud stays at CSS resolution.
+		const camera = flatAt(6.5 / 2048, 256, { x: 1024, y: 0, z: 1024 });
+		accumulate(state, frame, camera, view, 2);
+		collapse(state);
+		expect([state.cloudScale, state.cloudWidth, state.width]).toEqual([2, 256, 512]);
+		expect(cloudSystems(state, camera, view) / 1_000_000).toBeCloseTo(1, 4);
+	});
+
+	// A uniform field 32 root cells wide around the root's center, as the root's cells and as the cells of
+	// its four children: 1.9 systems per square light year, the top of the brightness scale.
+	const perCell = 8_000_000, fieldDensity = perCell / 2048 ** 2;
+	const block = (level: 0 | 1) => {
+		const sources: (FrameSource & { kind: "cells" })[] = [];
+		const per = level ? perCell / 4 : perCell, half = level ? 32 : 16;
+		for (let tz = 0; tz <= level; tz++) for (let tx = 0; tx <= level; tx++) {
+			const cells: SyntheticCell[] = [];
+			for (let cz = 0; cz < 64; cz++) for (let cx = 0; cx < 64; cx++) {
+				const gx = tx * 64 + cx, gz = tz * 64 + cz, middle = level ? 64 : 32;
+				if (gx >= middle - half && gx < middle + half && gz >= middle - half && gz < middle + half) {
+					cells.push({ index: cz * 64 + cx, meanY: 0, stdY: 300, systems: per, populated: 0, ages: ages(gx < middle ? 2 : 8, per) });
+				}
+			}
+			sources.push(aggregate({ level, x: tx, z: tz }, 15, cells));
+		}
+		return sources;
+	};
+	const [root] = block(0);
+	const children = block(1);
+	/** Root cells west of the middle, child cells east of it. */
+	const mixed: FrameSource[] = [{ ...root, hidden: 0b1010 }, children[1], children[3]];
+	/** The cloud along the middle row, `reach` pixels either side of the center. */
+	const row = (state: SplatState, reach: number) => Array.from({ length: 2 * reach }, (_, i) => cloudAt(state, 128 - reach + i, 128));
+	const flatness = (values: number[]) => {
+		const mean = values.reduce((a, b) => a + b, 0) / values.length;
+		return { mean, worst: Math.max(...values.map(value => Math.abs(value / mean - 1))) };
+	};
+
+	test("a field looks the same from coarse cells, fine cells, and a mix of both", () => {
+		// 6 px per root cell, 3 px per child cell.
+		const camera = flatAt(6 / 2048, 256, center);
+		const state = createSplatState();
+		for (const sources of [[root], children, mixed]) {
+			renderFrame(state, buildFrame(createFrame(), sources, density), camera, view);
+			expect(state.starCount).toBe(0);
+			expect(cloudSystems(state, camera, view) / (perCell * 32 * 32)).toBeCloseTo(1, 4);
+			// The seam of the mix runs down the middle of the row.
+			const { mean, worst } = flatness(row(state, 70));
+			expect(Math.abs(mean / fieldDensity - 1)).toBeLessThan(0.02);
+			expect(worst).toBeLessThan(0.02);
+			expect(toneOf(mean)).toBeGreaterThan(0.97);
+			expect(densityTable.subarray(245)).toContain(state.pixels[128 * 256 + 128]);
+			expect(state.pixels[5 * 256 + 5]).toBe(backgroundPixel);
+		}
+	});
+
+	test("brightness is a density per square light year, the same at every zoom", () => {
+		const state = createSplatState();
+		const frames = [[root], children, mixed].map(sources => buildFrame(createFrame(), sources, density));
+		const pixels = new Set<number>();
+		// From cells far narrower than the kernel to cells split 8 ways.
+		for (const footprint of [0.5, 1.3, 3, 4.5, 7, 12, 20, 30]) for (const frame of frames) {
+			renderFrame(state, frame, flatAt(footprint / 2048, 256, center), view);
+			const reach = Math.min(100, Math.floor(footprint * 16 - 12));
+			if (reach > 4) {
+				const { mean, worst } = flatness(row(state, reach));
+				expect(Math.abs(mean / fieldDensity - 1)).toBeLessThan(0.02);
+				expect(worst).toBeLessThan(0.02);
+			} else expect(cloudAt(state, 128, 128)).toBeGreaterThan(0);
+			if (footprint >= 3) pixels.add(state.pixels[128 * 256 + 128]);
+		}
+		// One color at every zoom and level of detail, to within a step of the ramp.
+		for (const pixel of pixels) expect(apart(pixel, densityTable[Math.round(255 * toneOf(fieldDensity))])).toBeLessThanOrEqual(4);
+		expect([toneOf(0), toneOf(brightDensity), toneOf(brightDensity * 10)]).toEqual([0, 1, 1]);
+		expect(toneOf(brightDensity / 100)).toBeLessThan(toneOf(brightDensity / 10));
+	});
+
+	test("a tilted field has no seam, and is brighter by the longer path through it", () => {
+		const pitch = 55;
+		const camera: Camera = { mode: "3d", target: center, distance: 150_000, yaw: 0, pitch };
+		const state = createSplatState();
+		const middle = (sources: FrameSource[]) => {
+			renderFrame(state, buildFrame(createFrame(), sources, density), camera, view);
+			return row(state, 16);
+		};
+		const coarse = middle([root]);
+		const mix = middle(mixed);
+		const fine = middle(children);
+		const { mean, worst } = flatness(coarse);
+		expect(mean / (fieldDensity / Math.sin(pitch * Math.PI / 180))).toBeCloseTo(1, 1);
+		expect(worst).toBeLessThan(0.05);
+		for (let i = 0; i < coarse.length; i++) {
+			expect(Math.abs(mix[i] / coarse[i] - 1)).toBeLessThan(0.05);
+			expect(Math.abs(fine[i] / coarse[i] - 1)).toBeLessThan(0.05);
+		}
+	});
+
+	test("hue modes mix the hue from the weights under each pixel", () => {
+		const camera = flatAt(6 / 2048, 256, center);
+		const state = createSplatState();
+		const year = staleThreshold(manifest, 12)!;
+		// West of the middle every system is in bucket 2 (2–3 months), east in bucket 8 (18–24 months).
+		renderFrame(state, buildFrame(createFrame(), [root], { layer: "age", threshold: null }), camera, view);
+		expect(state.channels).toBe(4);
+		expect(apart(state.pixels[128 * 256 + 60], ageTable[Math.round(255 * 2 / 11)])).toBeLessThanOrEqual(4);
+		expect(apart(state.pixels[128 * 256 + 196], ageTable[Math.round(255 * 8 / 11)])).toBeLessThanOrEqual(4);
+		renderFrame(state, buildFrame(createFrame(), [root], { layer: "density", threshold: year }), camera, view);
+		expect(apart(state.pixels[128 * 256 + 60], ageTable[0])).toBeLessThanOrEqual(4);
+		expect(apart(state.pixels[128 * 256 + 196], ageTable[255])).toBeLessThanOrEqual(4);
+		// Brightness is density in every mode: the cloud's first channel does not depend on the mode.
+		const stale = cloudAt(state, 100, 128);
+		renderFrame(state, buildFrame(createFrame(), [root], density), camera, view);
+		expect(state.channels).toBe(2);
+		expect(cloudAt(state, 100, 128)).toBeCloseTo(stale, 5);
+	});
+
+	test("aggregate cells skip hidden quadrants and are deterministic", () => {
+		const count = 4_000_000;
+		const cells = [0, 63, 64 * 63, 64 * 64 - 1].map((index, i) => ({ index, meanY: 10 * i, stdY: 3, systems: count, populated: 0, ages: ages(i * 3, count) }));
+		const source = aggregate({ level: 0, x: 0, z: 0 }, 15, cells);
+		// One pixel per cell, with a margin of 16 pixels around the root tile.
+		const camera = flatAt(1 / 2048, 96, center);
+		const square = { width: 96, height: 96 };
+		const state = createSplatState();
+		const style = { ...density, yRange: manifest.y };
+		const all = buildFrame(createFrame(), [source], style);
+		const again = buildFrame(createFrame(), [source], style);
+		expect(all.count).toBe(4);
+		expect([...all.c0.subarray(0, 4)]).toEqual([count, count, count, count]);
+		expect([...all.y.subarray(0, 4)]).toEqual([0, 10, 20, 30]);
 		const image = [...renderFrame(state, all, camera, square).pixels];
 		expect([...renderFrame(state, again, camera, square).pixels]).toEqual(image);
-		// One pixel per cell: corner cells light the four corners of the 64 × 64 view.
-		expect(lit(state.pixels, 64).sort()).toEqual([[0, 0], [0, 63], [63, 0], [63, 63]]);
-		const hidden = buildFrame(createFrame(), [{ kind: "cells", key: tile.key, layer, hidden: 0b1001 }], style);
-		expect(hidden.count).toBe(8);
+		expect(cloudSystems(state, camera, square) / (4 * count)).toBeCloseTo(1, 4);
+		// The corner cells light the corners of the tile and nothing in the middle.
+		const lit = (x: number, y: number) => state.pixels[y * 96 + x] !== backgroundPixel;
+		expect([lit(16, 16), lit(79, 16), lit(16, 79), lit(79, 79), lit(48, 48), lit(48, 16)]).toEqual([true, true, true, true, false, false]);
+		const hidden = buildFrame(createFrame(), [{ ...source, hidden: 0b1001 }], style);
+		expect(hidden.count).toBe(2);
 		renderFrame(state, hidden, camera, square);
+		expect(cloudSystems(state, camera, square) / (2 * count)).toBeCloseTo(1, 4);
 		// Quadrant 0 is bottom left (cx < 32, cz < 32), quadrant 3 top right.
-		expect(lit(state.pixels, 64).sort()).toEqual([[0, 0], [63, 63]]);
-		// Stale weight follows the threshold: only cells older than 12 months stay accented.
+		expect([lit(16, 16), lit(79, 16), lit(16, 79), lit(79, 79)]).toEqual([true, false, false, true]);
 		const year = staleThreshold(manifest, 12)!;
-		expect([0, 1, 2, 3].map(i => staleCount(layer, i, year))).toEqual([0, 0, 0, 100]);
-		renderFrame(state, buildFrame(createFrame(), [{ kind: "cells", key: tile.key, layer, hidden: 0 }], { ...style, threshold: year }), camera, square);
-		expect(state.pixels[0 * 64 + 63]).toBe(staleTable[255]);
-		expect(state.pixels[63 * 64 + 0]).toBe(dimTable[255]);
+		expect([0, 1, 2, 3].map(i => staleCount(source.layer, i, year))).toEqual([0, 0, 0, count]);
+		const stale = buildFrame(createFrame(), [source], { ...style, threshold: year });
+		expect([...stale.c1.subarray(0, 4)]).toEqual([count, count, count, count]);
+		expect([...stale.c2.subarray(0, 4)]).toEqual([0, 0, 0, count]);
+	});
+});
+
+describe("cloud to stars", () => {
+	// One system in the middle of every cell of the leaf's crowding grid: the spacing on screen is the zoom.
+	const lattice: SyntheticSystem[] = [];
+	for (let cz = 0; cz < leafGrid; cz++) for (let cx = 0; cx < leafGrid; cx++) {
+		lattice.push({ address: BigInt(lattice.length + 1), x: cx - 15.5, y: 0, z: cz - 15.5, seenDay: today, flags: 0 });
+	}
+	const tile = leaf(lattice);
+	const frame = buildFrame(createFrame(), [points(tile, leafGrid)], density);
+	const view = { width: 512, height: 512 };
+
+	test("stars come in, and the cloud dims, smoothly with the spacing between systems", () => {
+		expect([starShare(starFade[0]), starShare((starFade[0] + starFade[1]) / 2), starShare(starFade[1])]).toEqual([0, 0.5, 1]);
+		expect([cloudDim(cloudFade[0]), cloudDim(cloudFade[1]), cloudDim(1000)]).toEqual([0, 1, 1]);
+		expect(cloudFade[0]).toBe(starFade[0]);
+		expect(cloudFade[1]).toBeGreaterThan(starFade[1]);
+		const state = createSplatState();
+		let stars = -1, dimmed = -1, pixel = -1;
+		for (const spacing of [1, 2.5, 2.9, 3.5, 5, 7, 9, 10.5, 11, 12.5]) {
+			const camera = flatAt(spacing, 512);
+			renderFrame(state, frame, camera, view);
+			// Every system stays in the cloud; resolved ones are drawn as stars over it.
+			expect(cloudSystems(state, camera, view) / lattice.length).toBeCloseTo(1, 4);
+			expect(state.starCount).toBe(spacing > starFade[0] ? lattice.length : 0);
+			const share = starOpacity(state) / lattice.length;
+			expect(share).toBeCloseTo(starShare(spacing), 5);
+			expect(share).toBeGreaterThanOrEqual(stars);
+			stars = share;
+			// The second channel is the part of the cloud that has thinned into stars.
+			const thinned = cloudSum(state, 1) / cloudSum(state, 0);
+			expect(thinned).toBeCloseTo(spacing > starFade[0] ? cloudDim(spacing) : 0, 4);
+			expect(thinned).toBeGreaterThanOrEqual(dimmed);
+			dimmed = thinned;
+			// The field's density per square light year does not change, so the cloud between the stars only dims.
+			expect(Math.abs(cloudMean(state, 256, 256, Math.min(32, Math.floor(spacing * 6))) - 1)).toBeLessThan(0.02);
+			const between = state.pixels[Math.round(256 + spacing / 2) * 512 + Math.round(256 + spacing / 2)];
+			if (spacing <= starFade[0]) pixel = between;
+			else if (spacing < 6) expect(apart(between, pixel)).toBeLessThan(40);
+		}
+		expect(stars).toBe(1);
+		expect(dimmed).toBeLessThan(1);
+		expect(cloudFloor).toBeGreaterThan(0);
 	});
 
+	test("the cloud keeps a floor of its opacity where every system is a star", () => {
+		const state = createSplatState();
+		// One system per cell of 40 px: far past both fades.
+		const camera = flatAt(40, 512);
+		renderFrame(state, frame, camera, view);
+		expect(starOpacity(state)).toBe(state.starCount);
+		const density = cloudAt(state, 256, 256);
+		expect(density).toBeCloseTo(1, 1);
+		expect(cloudSum(state, 1) / cloudSum(state, 0)).toBeCloseTo(1, 4);
+		const full = channelsOf(densityTable[Math.min(255, toneOf(density) * 255) | 0]), back = channelsOf(backgroundPixel);
+		// The pixel between four stars: the cloud's color at `cloudFloor` of its opacity over the background.
+		const pixel = channelsOf(state.pixels[256 * 512 + 256]);
+		pixel.forEach((value, c) => expect(Math.abs(value - (back[c] + (full[c] - back[c]) * cloudFloor))).toBeLessThanOrEqual(3));
+	});
+
+	test("leaf systems and aggregate cells of the same density resolve alike", () => {
+		const crowd = leafCrowding(tile, leafGrid, 0, 0);
+		expect([...new Set(crowd.count)]).toEqual([1]);
+		// The same field as cells of 4 ly holding 16 systems each: a quarter of the leaf grid's resolution.
+		const cells: SyntheticCell[] = [];
+		for (let cz = 0; cz < 8; cz++) for (let cx = 0; cx < 8; cx++) cells.push({ index: cz * 64 + cx, meanY: 0, stdY: 0, systems: 16, populated: 0, ages: ages(0, 16) });
+		const layer: CellLayer = { ...aggregate({ level: 0, x: 0, z: 0 }, 1, cells).layer, originX: -16, originZ: -16, cellLy: 4 };
+		// Cell (4, 4) is in the middle of the field; cells on its edge have empty neighbors.
+		expect(cellCrowding(layer)[4 * 8 + 4]).toBe(16);
+		const coarse = buildFrame(createFrame(), [gridSource(layer)], density);
+		const state = createSplatState();
+		for (const spacing of [2, 4, 6, 9, 12]) {
+			const camera = flatAt(spacing, 512);
+			accumulate(state, frame, camera, view);
+			collapse(state);
+			// Means over the middle of the field, clear of its edge.
+			const half = Math.min(32, Math.floor(spacing * 8));
+			const thinned = () => cloudMean(state, 256, 256, half, 1) / cloudMean(state, 256, 256, half);
+			const fine = [cloudMean(state, 256, 256, half), thinned(), cloudSystems(state, camera, view)];
+			accumulate(state, coarse, camera, view);
+			collapse(state);
+			expect(Math.abs(cloudMean(state, 256, 256, half) / fine[0] - 1)).toBeLessThan(0.03);
+			expect(thinned()).toBeCloseTo(fine[1], 2);
+			expect(cloudSystems(state, camera, view) / fine[2]).toBeCloseTo(1, 4);
+		}
+	});
+
+	test("a lone system is spread over the space around it, not drawn as a dense spot", () => {
+		const alone = buildFrame(createFrame(), [points(leaf([{ ...systems[0], x: 0, z: 0 }]), 20 * leafGrid)], density);
+		const state = createSplatState();
+		// However close the view, one system in an empty neighborhood stays at the dim end of the scale.
+		for (const scale of [0.5, 2, 8, 30]) {
+			renderFrame(state, alone, flatAt(scale, 512), view);
+			expect(state.starCount).toBe(1);
+			let peak = 0;
+			for (let x = 0; x < 512; x++) peak = Math.max(peak, cloudAt(state, x, 256));
+			expect(peak).toBeGreaterThan(0);
+			expect(peak).toBeLessThan(1 / (20 * 20));
+		}
+	});
+});
+
+describe("selections", () => {
+	const pyramid = sharedPyramid();
+
 	test("a pyramid selection renders and picks", () => {
-		const pyramid = sharedPyramid();
 		const camera: Camera = { mode: "3d", target: { x: 0, y: 0, z: 0 }, distance: 40, yaw: 20, pitch: 50 };
 		const view = { width: 320, height: 200 };
 		const selection = selectTiles(pyramid.manifest, camera, view, pyramid.lookup);
-		const frame = buildFrame(createFrame(), frameSources(pyramid.manifest, selection.draws), { layer: "density", threshold: null, yRange: pyramid.manifest.y });
+		const frame = buildFrame(createFrame(), frameSources(pyramid.manifest, selection.draws), { ...density, yRange: pyramid.manifest.y });
 		const state = renderFrame(createSplatState(), frame, camera, view, 1.5);
 		expect(state.width).toBe(480);
-		expect(lit(state.pixels, 480).length).toBeGreaterThan(1000);
+		expect(state.pixels.filter(pixel => pixel !== backgroundPixel).length).toBeGreaterThan(1000);
+		expect(state.starCount).toBeGreaterThan(10);
 		const p = projection(camera, view);
 		let target: { x: number; y: number } | undefined;
 		frame.sources.forEach((source, s) => {
@@ -138,12 +442,31 @@ describe("splat", () => {
 		expect(picked.distancePx).toBeLessThan(0.5);
 		expect(pyramid.placed.some(s => s.address.toString() === picked.address && s.x === picked.position.x && s.z === picked.position.z)).toBe(true);
 	});
+
+	test("a coarser selection of the same view carries the same systems", () => {
+		const view = { width: 480, height: 480 };
+		const state = createSplatState();
+		for (const camera of [
+			{ ...flat, target: { x: 0, y: 0, z: 25_000 }, distance: 140_000 },
+			{ ...flat, target: { x: -9530, y: 0, z: 19_808 }, distance: 6000 },
+		] satisfies Camera[]) {
+			const carried = [4, 16].map(cellPx => {
+				const selection = selectTiles(pyramid.manifest, camera, view, pyramid.lookup, { cellPx });
+				const frame = buildFrame(createFrame(), frameSources(pyramid.manifest, selection.draws), density);
+				accumulate(state, frame, camera, view);
+				collapse(state);
+				return { tiles: selection.tiles, systems: cloudSystems(state, camera, view) };
+			});
+			expect(carried[0].tiles).toBeGreaterThan(carried[1].tiles);
+			expect(carried[1].systems / carried[0].systems).toBeCloseTo(1, 1);
+		}
+	});
 });
 
 describe("picking", () => {
 	const tile = leaf(systems);
-	const frame = buildFrame(createFrame(), [points(tile)], { layer: "density", threshold: null });
-	const camera = { ...flat, distance: 70 / (2 * Math.tan(25 * Math.PI / 180)) };
+	const frame = buildFrame(createFrame(), [points(tile, 1e-6)], density);
+	const camera = flatAt(1, 70);
 	const view = { width: 90, height: 70 };
 
 	test("selects the nearest drawn system within the radius", () => {
@@ -157,15 +480,12 @@ describe("picking", () => {
 	});
 
 	test("hits aggregate cells for fly-to, finest drawn first", () => {
-		const cells = [{ index: 64 * 16 + 32, meanY: 12, stdY: 1, systems: 7, populated: 0, ages: [7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }];
-		const root = decodeTile(encodeAggregate({ level: 0, x: 0, z: 0 }, 2, cells)) as AggregateTile;
-		const layer = layerFromAggregate(manifest, root);
-		const sources: FrameSource[] = [{ kind: "cells", key: root.key, layer, hidden: 0 }];
-		const cellFrame = buildFrame(createFrame(), sources, { layer: "density", threshold: null });
+		const source = aggregate({ level: 0, x: 0, z: 0 }, 2, [{ index: 64 * 16 + 32, meanY: 12, stdY: 1, systems: 7, populated: 0, ages: ages(0, 7) }]);
+		const cellFrame = buildFrame(createFrame(), [source], density);
 		// Cell (32, 16) of the root covers X 0–2048, Z 0–2048.
 		const center: Camera = { ...flat, target: { x: 1000, y: 0, z: 1000 }, distance: 5000 };
 		expect(pickCell(cellFrame, center, view, { x: 45, y: 35 })).toEqual({ key: "0/0/0", index: 0, center: { x: 1024, y: 12, z: 1024 }, sizeLy: 2048, systems: 7 });
-		const covered = buildFrame(createFrame(), [{ ...sources[0], hidden: 2 } as FrameSource], { layer: "density", threshold: null });
+		const covered = buildFrame(createFrame(), [{ ...source, hidden: 2 }], density);
 		expect(pickCell(covered, center, view, { x: 45, y: 35 })).toBeUndefined();
 	});
 });
@@ -186,11 +506,10 @@ describe("snapshot fallback layer", () => {
 		expect(staleCount(layer, 1, layer.scheme.thresholds[4])).toBe(9);
 		expect(ageValue(layer, 1)).toBe(1);
 		const frame = buildFrame(createFrame(), [gridSource(layer)], { layer: "density", threshold: month });
-		expect(frame.channels).toBe(2);
-		// Each of the cell's samples carries an equal share: 12 stale and 7 newer systems.
-		expect(samplesFor(19)).toBe(3);
-		expect(frame.c0[0]).toBeCloseTo(12 / 3);
-		expect(frame.c1[0]).toBeCloseTo(7 / 3);
+		// One item per cell: its systems, those with a known age, and those older than the threshold.
+		expect([frame.mode, frame.channels, frame.count]).toEqual(["stale", 3, 2]);
+		expect([frame.c0[0], frame.c1[0], frame.c2[0]]).toEqual([19, 19 - unknownCount(layer, 0), 12]);
+		expect(frame.size[0]).toBe(371);
 	});
 
 	test("schema 1 grids have no thresholds", () => {
@@ -198,5 +517,8 @@ describe("snapshot fallback layer", () => {
 		expect(layer.scheme.thresholds).toEqual([]);
 		expect(layer.ages).toBeNull();
 		expect(Number.isNaN(ageValue(layer, 0))).toBe(true);
+		// Without ages every system is undated: hue modes draw the cell gray, at the same brightness.
+		const frame = buildFrame(createFrame(), [gridSource(layer)], { layer: "age", threshold: null });
+		expect([frame.c0[0], frame.c1[0], frame.c2[0]]).toEqual([19, 0, 0]);
 	});
 });

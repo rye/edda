@@ -39,7 +39,10 @@ pub struct System<'a> {
 pub trait Extractor {
 	const NAME: &'static str;
 	const REVISION: i32;
-	const CONFIGURABLE_REVISION: bool = false;
+	/// Revisions encode code changes above this radix and runtime configuration
+	/// below it. A configuration change resets cursors in either direction; an
+	/// older code revision is still refused.
+	const CONFIGURATION_RADIX: i32 = 1;
 	const STABLE_MEMBERSHIP: bool = false;
 
 	fn revision(&self) -> i32 {
@@ -263,12 +266,13 @@ async fn resume<E: Extractor>(
 		"INSERT INTO edda_galaxy.backfill_cursor AS c(extractor,shard,revision) VALUES ($1,$2,$3)
 		 ON CONFLICT (extractor,shard) DO UPDATE
 		 SET revision=excluded.revision,last_hash=NULL,chunks=0,systems=0,complete=false
-		 WHERE c.revision < excluded.revision OR ($4 AND c.revision <> excluded.revision)",
+		 WHERE c.revision / $4 < excluded.revision / $4
+			OR (c.revision / $4 = excluded.revision / $4 AND c.revision <> excluded.revision)",
 	)
 	.bind(E::NAME)
 	.bind(shard)
 	.bind(expected_revision)
-	.bind(E::CONFIGURABLE_REVISION)
+	.bind(E::CONFIGURATION_RADIX)
 	.execute(&mut *db)
 	.await?;
 	let (revision, last, complete): (i32, Option<String>, bool) = sqlx::query_as(

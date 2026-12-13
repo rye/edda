@@ -16,8 +16,9 @@ CREATE TABLE edda_galaxy.body_value (
 	PRIMARY KEY (system_address, body_id)
 );
 
+-- No estimate-ordered index: with LIMIT, the planner can prefer walking it
+-- over the spatial index and then filter every row of a sparse region.
 CREATE INDEX galaxy_body_value_xz ON edda_galaxy.body_value USING gist (point(x, z));
-CREATE INDEX galaxy_body_value_mapped ON edda_galaxy.body_value (est_value_mapped DESC);
 
 REVOKE ALL ON edda_galaxy.body_value FROM PUBLIC;
 DO $$

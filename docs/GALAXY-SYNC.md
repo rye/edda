@@ -1153,6 +1153,13 @@ The batch route's `high_value_bodies` include returns estimated scan and
 mapped credits under prior-discovery and prior-mapping assumptions, without
 a mapping efficiency bonus.
 
+Radius reads filter on `point(x, z) <@ box(...)` so the spatial index
+applies, then sort the matches by estimate. The table has no
+estimate-ordered index: with a `LIMIT`, the planner could walk such an index
+and filter every row when the region is sparse. Planet Scan ingestion takes
+the baseline write lock in shared mode, so it waits for a Spansh chunk write
+or value backfill batch already in progress.
+
 ## Maintenance and validation
 
 The retained galaxy store allows source observation times up to 24 hours ahead

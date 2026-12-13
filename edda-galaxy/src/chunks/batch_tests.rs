@@ -543,7 +543,9 @@ async fn compact_baseline_with_membership_update_grant() -> Result<()> {
 		 GRANT SELECT, INSERT, UPDATE, DELETE ON edda_galaxy.baseline_chunk TO compact_fixture;
 		 GRANT SELECT, UPDATE ON edda_galaxy.baseline_system TO compact_fixture;
 		 GRANT SELECT, INSERT, UPDATE ON edda_galaxy.entity TO compact_fixture;
-		 GRANT SELECT, INSERT, UPDATE ON edda_galaxy.evidence TO compact_fixture;",
+		 GRANT SELECT, INSERT, UPDATE ON edda_galaxy.evidence TO compact_fixture;
+		 GRANT SELECT, INSERT, UPDATE ON edda_galaxy.body_signal TO compact_fixture;
+		 GRANT SELECT, INSERT, UPDATE, DELETE ON edda_galaxy.body_value TO compact_fixture;",
 	)
 	.execute(&mut db)
 	.await?;

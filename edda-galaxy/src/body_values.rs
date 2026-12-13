@@ -222,14 +222,15 @@ impl Retained {
 /// low-valued Scan facts here prevents an older retained estimate from
 /// resurrecting a deleted row without adding a tombstone for every body.
 pub(crate) fn scan_snapshot(message: &Value, position: &Value, at: &str) -> Option<Value> {
-	if !message["PlanetClass"].is_string() && !message["StarType"].is_string() {
+	// Stars have no mapped estimate, so their scans can never hold a row.
+	if !message["PlanetClass"].is_string() {
 		return None;
 	}
 	Some(json!({
 		"at":at,
 		"position":position,
 		"body":{
-			"type":if message["StarType"].is_string() { "Star" } else { "Planet" },
+			"type":"Planet",
 			"subType":message["PlanetClass"],
 			"earthMasses":message["MassEM"],
 			"terraformingState":message["TerraformState"],
@@ -319,7 +320,7 @@ async fn write(db: &mut PgConnection, observations: Vec<Observation>) -> Result<
 impl backfill::Extractor for BodyValues {
 	const NAME: &'static str = "body-values";
 	const REVISION: i32 = FORMULA_REVISION * FLOOR_RADIX + DEFAULT_FLOOR.cast_signed();
-	const CONFIGURABLE_REVISION: bool = true;
+	const CONFIGURATION_RADIX: i32 = FLOOR_RADIX;
 	const STABLE_MEMBERSHIP: bool = true;
 
 	fn revision(&self) -> i32 {

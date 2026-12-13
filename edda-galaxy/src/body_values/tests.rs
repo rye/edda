@@ -16,6 +16,18 @@ fn system(address: u64, bodies: &[Value]) -> Value {
 }
 
 #[test]
+fn only_planet_scans_keep_value_snapshots() -> Result<()> {
+	let at = "2025-01-01T00:00:00.000000000Z";
+	let position = json!([1, 2, 3]);
+	let star = json!({"StarType":"K","StellarMass":0.8});
+	assert!(scan_snapshot(&star, &position, at).is_none());
+	let planet = json!({"PlanetClass":"Water world","MassEM":1.0,"TerraformState":""});
+	let snapshot = scan_snapshot(&planet, &position, at).context("planet snapshot")?;
+	assert_eq!(snapshot["body"]["type"], "Planet");
+	Ok(())
+}
+
+#[test]
 fn floors_and_missing_mass() -> Result<()> {
 	let position = json!([1, 2, 3]);
 	let at = "2025-01-01T00:00:00Z";
@@ -135,6 +147,19 @@ async fn body_values_backfill_precedence_and_spatial_index() -> Result<()> {
 		.execute(&mut db)
 		.await?;
 	assert_eq!(walk(&mut db, DEFAULT_FLOOR).await?, (1, 1));
+	// A newer formula's cursor refuses this binary at any configured floor.
+	sqlx::query("UPDATE edda_galaxy.backfill_cursor SET revision=$1")
+		.bind(revision(FORMULA_REVISION + 1, 0))
+		.execute(&mut db)
+		.await?;
+	for floor in [0, DEFAULT_FLOOR, FLOOR_RADIX.cast_unsigned() - 1] {
+		let error = walk(&mut db, floor).await.err().context("older formula")?;
+		assert!(error.to_string().contains("older extractor revision"));
+	}
+	sqlx::query("UPDATE edda_galaxy.backfill_cursor SET revision=$1")
+		.bind(revision(FORMULA_REVISION, DEFAULT_FLOOR))
+		.execute(&mut db)
+		.await?;
 
 	assert_scan_and_dump_precedence(&mut db, forward[0].1).await?;
 	assert_spatial_plan(&mut db).await?;
@@ -224,6 +249,15 @@ async fn assert_spatial_plan(db: &mut PgConnection) -> Result<()> {
 		"EXPLAIN SELECT system_address,body_id FROM edda_galaxy.body_value
 		 WHERE point(x,z) <@ box(point(-10,-10),point(10,10))
 			AND x*x+y*y+z*z <= 100
+		 ORDER BY est_value_mapped DESC LIMIT 20",
+	)
+	.fetch_all(&mut *db)
+	.await?;
+	assert!(plan.join("\n").contains("galaxy_body_value_xz"), "{plan:?}");
+	// An empty region must not walk every row in estimate order.
+	let plan: Vec<String> = sqlx::query_scalar(
+		"EXPLAIN SELECT system_address,body_id FROM edda_galaxy.body_value
+		 WHERE point(x,z) <@ box(point(50000,70000),point(50050,70050))
 		 ORDER BY est_value_mapped DESC LIMIT 20",
 	)
 	.fetch_all(db)

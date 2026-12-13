@@ -2,7 +2,8 @@ import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
-import { BackfillView, defaultSeries, phaseTone, timingPhases } from "../src/next/backfill-view";
+import { BackfillView } from "../src/next/backend/backfill";
+import { defaultSeries, phaseTone, timingPhases } from "../src/next/backend/timing";
 import { axis, latency, nearest, series, windows } from "../src/next/chart-data";
 import { useFeed, type CoverageFeed, type ImportFeed, type TimingFeed } from "../src/next/feeds";
 import { GalaxyView } from "../src/next/galaxy-view";

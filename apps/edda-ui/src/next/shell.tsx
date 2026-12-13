@@ -2,7 +2,7 @@ import { createPortal } from "react-dom";
 import { createRootRoute, createRoute, createRouter, defaultParseSearch, defaultStringifySearch, Link, Outlet, useRouterState, type RouterHistory } from "@tanstack/react-router";
 import { useContext, useState } from "react";
 import { DashboardAccess, sessionContext } from "./access";
-import { BackfillView } from "./backfill-view";
+import { BackfillView } from "./backend/backfill";
 import { CommanderView } from "./commander-view";
 import { EventsSession, EventsView } from "./events";
 import { ExplorerRoute } from "./explorer-view";

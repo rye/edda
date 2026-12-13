@@ -194,3 +194,20 @@ credential overlap file.
 Bun normalizes dot segments before route dispatch. The static allowlist and
 filesystem checks apply to the resulting path, so normalization can resolve to
 a public asset but cannot read files outside the allowed directories and types.
+
+### Galaxy density maps
+
+On `/galaxy`, select the detail or galaxy-wide grid and choose all systems or
+populated systems. Scroll or pinch to zoom around a point, drag to pan, and
+Shift-drag to fit a box of cells. Focus the map and press **+**, **−**, or an
+arrow key to navigate. The focused map reads the center cell. Press **Escape**
+to cancel a box selection. Press **0** or select **Reset view** to fit the full grid.
+Changing grids also resets the view. Point to a cell to see its X/Z bounds in
+light-years and both counts. The caption shows the zoom, total, and peak for
+cells visible in the current view.
+
+Choose Log, Square root, or Linear and apply lower and upper clips in systems
+per cell. Counts outside the clips use the corresponding end of the color bar.
+Leave the upper clip blank to use the grid peak (or one above the lower clip
+when the peak is lower). Scale and clip settings are shared across the two maps
+and saved in the browser. Zoom uses the existing snapshot cells.

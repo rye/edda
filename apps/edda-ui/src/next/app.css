@@ -5,6 +5,7 @@
 	--background: #0c1622;
 	background: var(--background);
 	--panel: #142233;
+	--map-selection-fill: rgb(227 237 244 / 15%);
 	--line: #30475a;
 	--muted: #a9bac9;
 	--accent: #5fddc7;
@@ -137,3 +138,26 @@ input[type=search] {
 @media (max-width: 48rem) {
 	.event-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.density .map-frame { background: var(--panel); }
+.density canvas { touch-action: none; cursor: grab; }
+.density canvas:active { cursor: grabbing; }
+.density-selection {
+	position: absolute;
+	pointer-events: none;
+	border: 1px solid currentColor;
+	background: var(--map-selection-fill);
+}
+.density-clips input {
+	width: 6.5rem;
+	min-width: 0;
+	color: inherit;
+	background: var(--background);
+	border: 1px solid var(--line);
+	border-radius: .35rem;
+	padding: .3rem .5rem;
+}
+.density-ramp { height: .65rem; border-radius: .2rem; }
+.density-ticks { position: relative; height: 1.5rem; color: var(--muted); font-size: 12px; }
+.density-ticks span { position: absolute; font-variant-numeric: tabular-nums; }
+.density-cell { min-height: 1.5rem; font-variant-numeric: tabular-nums; }

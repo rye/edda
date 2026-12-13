@@ -87,6 +87,17 @@ pub fn backfill_wins(
 		&& observation_precedence(time, value, stored_time, stored_value) == Precedence::Incoming
 }
 
+/// Error context for a batch that waited the full 15 seconds for the baseline
+/// write lock. The batch published nothing, so its chunk can be retried.
+#[derive(Debug)]
+pub struct BaselineBusy;
+
+impl std::fmt::Display for BaselineBusy {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("baseline write lock stayed busy for 15 seconds")
+	}
+}
+
 #[derive(Default)]
 pub struct DryCursor(Option<String>);
 
@@ -249,7 +260,19 @@ async fn recheck_membership(
 	sqlx::query("SELECT pg_advisory_xact_lock($1)")
 		.bind(chunks::BASELINE_WRITE_LOCK)
 		.execute(&mut *db)
-		.await?;
+		.await
+		.map_err(|error| {
+			let busy = error
+				.as_database_error()
+				.and_then(sqlx::error::DatabaseError::code)
+				.is_some_and(|code| code == "55P03");
+			let error = anyhow::Error::from(error);
+			if busy {
+				error.context(BaselineBusy)
+			} else {
+				error
+			}
+		})?;
 	sqlx::raw_sql("SET LOCAL lock_timeout='500ms'; SET LOCAL statement_timeout='5s'")
 		.execute(&mut *db)
 		.await?;

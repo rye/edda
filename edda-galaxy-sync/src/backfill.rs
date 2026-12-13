@@ -4,7 +4,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
 use edda_galaxy::backfill::{
-	Batch, BodySignals, BodyValues, DryCursor, Extractor, Stations, System, batch,
+	BaselineBusy, Batch, BodySignals, BodyValues, DryCursor, Extractor, Stations, System, batch,
 };
 use serde_json::json;
 use sqlx::PgConnection;
@@ -68,6 +68,31 @@ fn transient(error: &anyhow::Error) -> bool {
 			.and_then(sqlx::error::DatabaseError::code)
 			.is_some_and(|code| matches!(code.as_ref(), "55P03" | "57014" | "40P01" | "40001"))
 	})
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Failure {
+	Stop,
+	Busy,
+	Retry,
+	Fatal,
+}
+
+/// A baseline lock wait that timed out is retried without a cap, so a worker
+/// keeps queueing between import writes until the import finishes.
+fn failure(error: &anyhow::Error, retries: u32, stopping: bool) -> Failure {
+	let busy = error.downcast_ref::<BaselineBusy>().is_some();
+	if !busy && !transient(error) {
+		Failure::Fatal
+	} else if stopping {
+		Failure::Stop
+	} else if busy {
+		Failure::Busy
+	} else if retries < MAX_RETRIES {
+		Failure::Retry
+	} else {
+		Failure::Fatal
+	}
 }
 
 #[derive(Default)]
@@ -139,7 +164,7 @@ async fn run_extractor<E: Extractor>(
 				check_space(volume, guard.reserve)?;
 				let mut retries = 0;
 				let outcome = loop {
-					match batch(
+					let error = match batch(
 						&mut db,
 						extractor,
 						shard,
@@ -147,21 +172,23 @@ async fn run_extractor<E: Extractor>(
 					)
 					.await
 					{
+						Ok(outcome) => break outcome,
+						Err(error) => error,
+					};
+					match failure(&error, retries, stop.load(Ordering::Relaxed)) {
 						// A transient failure leaves the previous checkpoint intact.
-						Err(error) if transient(&error) && stop.load(Ordering::Relaxed) => {
-							return Ok(());
+						Failure::Stop => return Ok(()),
+						Failure::Busy => {
+							totals.retries += 1;
+							eprintln!("Waiting for baseline writes: {error:#}");
 						}
-						Err(error)
-							if retries < MAX_RETRIES
-								&& transient(&error)
-								&& !stop.load(Ordering::Relaxed) =>
-						{
+						Failure::Retry => {
 							retries += 1;
 							totals.retries += 1;
 							eprintln!("Retrying backfill batch {retries}/{MAX_RETRIES}: {error:#}");
 							tokio::time::sleep(Duration::from_millis(250 << retries)).await;
 						}
-						outcome => break outcome?,
+						Failure::Fatal => return Err(error),
 					}
 				};
 				let Some(result) = outcome else {
@@ -205,4 +232,21 @@ async fn run_extractor<E: Extractor>(
 		return Err(ImportInterrupted.into());
 	}
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn baseline_busy_retries_without_cap_until_stop() {
+		let busy =
+			|| anyhow::anyhow!("canceling statement due to lock timeout").context(BaselineBusy);
+		assert_eq!(failure(&busy(), 0, false), Failure::Busy);
+		assert_eq!(failure(&busy(), MAX_RETRIES, false), Failure::Busy);
+		assert_eq!(failure(&busy(), MAX_RETRIES, true), Failure::Stop);
+		let other = anyhow::anyhow!("decode failed");
+		assert_eq!(failure(&other, 0, false), Failure::Fatal);
+		assert_eq!(failure(&other, 0, true), Failure::Fatal);
+	}
 }

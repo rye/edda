@@ -20,6 +20,33 @@ fn query() -> CommodityQuery {
 	}
 }
 
+async fn assert_regional_search_uses_xz(db: &mut sqlx::PgConnection) -> Result<()> {
+	sqlx::query("SET enable_seqscan=off")
+		.execute(&mut *db)
+		.await?;
+	let plan: Vec<String> =
+		sqlx::query_scalar(&format!("EXPLAIN {}", include_str!("../src/search.sql")))
+			.bind("gold")
+			.bind(0_f64)
+			.bind(0_f64)
+			.bind(0_f64)
+			.bind(17_f64)
+			.bind(5_i64)
+			.bind(None::<&str>)
+			.bind(false)
+			.bind(None::<f64>)
+			.bind("1")
+			.bind(Option::<i64>::None)
+			.bind(true)
+			.bind(false)
+			.fetch_all(&mut *db)
+			.await?;
+	let plan = plan.join("\n");
+	assert!(plan.contains("galaxy_system_xz"), "{plan}");
+	sqlx::query("RESET enable_seqscan").execute(db).await?;
+	Ok(())
+}
+
 #[tokio::test]
 #[ignore = "owned PostgreSQL wide-radius TOAST regression"]
 async fn wide_radius_preserves_exact_nearest_results() -> Result<()> {
@@ -99,30 +126,7 @@ async fn wide_radius_preserves_exact_nearest_results() -> Result<()> {
 			assert!(!rows.iter().any(|r| r["market_id"] == "3"));
 		}
 	}
-	// Regional searches must find nearby systems through the X/Z index.
-	sqlx::query("SET enable_seqscan=off")
-		.execute(&mut db)
-		.await?;
-	let plan: Vec<String> =
-		sqlx::query_scalar(&format!("EXPLAIN {}", include_str!("../src/search.sql")))
-			.bind("gold")
-			.bind(0_f64)
-			.bind(0_f64)
-			.bind(0_f64)
-			.bind(17_f64)
-			.bind(5_i64)
-			.bind(None::<&str>)
-			.bind(false)
-			.bind(None::<f64>)
-			.bind("1")
-			.bind(Option::<i64>::None)
-			.bind(true)
-			.bind(false)
-			.fetch_all(&mut db)
-			.await?;
-	let plan = plan.join("\n");
-	assert!(plan.contains("galaxy_system_xz"), "{plan}");
-	sqlx::query("RESET enable_seqscan").execute(&mut db).await?;
+	assert_regional_search_uses_xz(&mut db).await?;
 	// The bounded GIN strategy probe must handle absent and sparse symbols too.
 	for symbol in ["unobserved", "rare"] {
 		if symbol == "rare" {

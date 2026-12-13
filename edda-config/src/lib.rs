@@ -1,4 +1,5 @@
 //! TOML settings mapped to the application's existing, validated CLI.
+mod legacy;
 mod profile;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -171,17 +172,17 @@ impl ConfigFiles {
 
 	fn read_legacy(&self, application: &str, directory: &Path) -> Result<(PathBuf, toml::Table)> {
 		let local = directory.join("config.toml");
-		let path = if !self.no_config && local.is_file() {
-			local
-		} else {
-			directory.join(application).join("config.toml")
-		};
-		let settings = if !self.no_config && path.try_exists()? {
-			read_table(&path, "TOML configuration")?
-		} else {
-			toml::Table::new()
-		};
-		Ok((path, settings))
+		if self.no_config {
+			return Ok((
+				directory.join(application).join("config.toml"),
+				toml::Table::new(),
+			));
+		}
+		if local.is_file() {
+			let settings = read_table(&local, "TOML configuration")?;
+			return Ok((local, settings));
+		}
+		legacy::read_app_config(application, directory, std::io::stderr())
 	}
 }
 
@@ -200,16 +201,29 @@ fn discover_shared(directory: &Path) -> Result<Option<PathBuf>> {
 	Ok(None)
 }
 
-fn read_table(path: &Path, label: &str) -> Result<toml::Table> {
+const CONFIG_SIZE_LIMIT: usize = 64 * 1024;
+
+fn read_config_text(path: &Path, label: &str) -> Result<String> {
 	let mut bytes = Vec::new();
 	std::fs::File::open(path)
 		.with_context(|| format!("cannot open {label}"))?
-		.take(65537)
+		.take(CONFIG_SIZE_LIMIT as u64 + 1)
 		.read_to_end(&mut bytes)?;
-	ensure!(bytes.len() <= 65536, "{label} exceeds 64 KiB");
-	let source = std::str::from_utf8(&bytes).with_context(|| format!("{label} must be UTF-8"))?;
+	ensure!(bytes.len() <= CONFIG_SIZE_LIMIT, "{label} exceeds 64 KiB");
+	String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("{label} must be UTF-8"))
+}
+
+fn parse_config_table(source: &str, label: &str) -> Result<toml::Table> {
 	// TOML diagnostics may include private values.
 	toml::from_str(source).map_err(|_| anyhow::anyhow!("invalid {label}"))
+}
+
+fn read_table(path: &Path, label: &str) -> Result<toml::Table> {
+	parse_config_table(&read_config_text(path, label)?, label)
+}
+
+fn is_config_path_flag(flag: &str) -> bool {
+	flag.ends_with("-file") || flag.ends_with("-dir") || flag == "commander-sql-config"
 }
 
 fn config_args(
@@ -241,15 +255,14 @@ fn config_args(
 	};
 	ensure!(!values.is_empty(), "empty configuration array for {key}");
 	let value = values.join(",");
-	let value =
-		if flag.ends_with("-file") || flag.ends_with("-dir") || flag == "commander-sql-config" {
-			path.parent()
-				.unwrap_or(Path::new(""))
-				.join(value)
-				.into_os_string()
-		} else {
-			value.into()
-		};
+	let value = if is_config_path_flag(flag) {
+		path.parent()
+			.unwrap_or(Path::new(""))
+			.join(value)
+			.into_os_string()
+	} else {
+		value.into()
+	};
 	Setting::Value(value).append(flag, output);
 	Ok(())
 }
@@ -471,6 +484,114 @@ mod tests {
 		#[arg(long, value_delimiter = ',')]
 		events: Vec<String>,
 	}
+
+	#[derive(Parser, Debug)]
+	struct LegacyPaths {
+		#[arg(long)]
+		token_file: PathBuf,
+		#[arg(long)]
+		state_dir: PathBuf,
+		#[arg(long)]
+		journal_dir: PathBuf,
+		#[arg(long)]
+		archive_file: PathBuf,
+		#[arg(long)]
+		commander_sql_config: PathBuf,
+	}
+
+	#[test]
+	fn moves_legacy_config_and_keeps_path_targets_and_comments() -> Result<()> {
+		use std::fs;
+		let directory = tempfile::tempdir()?;
+		let root = directory.path();
+		let app = "edda-collector";
+		// Keep shared discovery inside the fixture without selecting any app settings.
+		fs::write(root.join("edda.toml"), "")?;
+		let old_dir = root.join("apps").join(app);
+		let old = old_dir.join("config.toml");
+		let new = root.join(app).join("config.toml");
+		let state = Path::new("data").join("state");
+		let absolute_dir = root.join("journals");
+		let absolute_file = root.join("archive");
+		fs::create_dir_all(old_dir.join(&state))?;
+		fs::create_dir(&absolute_dir)?;
+		for file in [
+			old_dir.join("collector.token"),
+			root.join("commander.toml"),
+			absolute_file.clone(),
+		] {
+			fs::write(file, "fixture")?;
+		}
+		let absolute_lines = format!(
+			"journal-dir = '{}' # absolute directory\narchive_file  =  '{}'\n",
+			absolute_dir.display(),
+			absolute_file.display(),
+		);
+		let config = format!(
+			"# collector settings\ntoken_file = 'collector.token' # credential location\nstate_dir = '{}'\n{absolute_lines}commander_sql_config = '../../commander.toml'\n# end\n",
+			state.display(),
+		);
+		fs::write(&old, config)?;
+		let parse = |args: Vec<OsString>| {
+			parse_settings::<LegacyPaths>(
+				app,
+				root,
+				std::iter::once(app.into()).chain(args),
+				None,
+				|_| None,
+			)
+		};
+		let before = parse(vec!["--config".into(), old.as_os_str().into()])?;
+		assert!(old.is_file());
+		assert!(!new.exists());
+		let after = parse(vec![])?;
+		let again = parse(vec![])?;
+		for (before, after, again) in [
+			(before.token_file, after.token_file, again.token_file),
+			(before.state_dir, after.state_dir, again.state_dir),
+			(before.journal_dir, after.journal_dir, again.journal_dir),
+			(before.archive_file, after.archive_file, again.archive_file),
+			(
+				before.commander_sql_config,
+				after.commander_sql_config,
+				again.commander_sql_config,
+			),
+		] {
+			assert_eq!(fs::canonicalize(before)?, fs::canonicalize(&after)?);
+			assert_eq!(after, again);
+		}
+		assert!(!old.exists());
+		let moved = fs::read_to_string(&new)?;
+		assert!(moved.starts_with("# collector settings\n"));
+		assert!(moved.contains("' # credential location\n"));
+		assert!(moved.contains(&absolute_lines));
+		assert!(moved.ends_with("# end\n"));
+		Ok(())
+	}
+
+	#[test]
+	fn conflicting_legacy_configs_are_untouched() -> Result<()> {
+		use std::fs;
+		let directory = tempfile::tempdir()?;
+		let root = directory.path();
+		let app = "edda-collector";
+		fs::write(root.join("edda.toml"), "")?;
+		let old = root.join("apps").join(app).join("config.toml");
+		let new = root.join(app).join("config.toml");
+		for (path, data) in [(&old, "# old\n"), (&new, "# new\n")] {
+			fs::create_dir_all(path.parent().unwrap())?;
+			fs::write(path, data)?;
+		}
+		let error = parse_settings::<Settings>(app, root, [app.into()], None, |_| None)
+			.unwrap_err()
+			.to_string();
+		assert!(error.contains(&old.display().to_string()));
+		assert!(error.contains(&new.display().to_string()));
+		assert_eq!(fs::read_to_string(old)?, "# old\n");
+		assert_eq!(fs::read_to_string(new)?, "# new\n");
+		Ok(())
+	}
+
 	#[test]
 	fn shared_config_selects_each_app_and_resolves_paths_from_its_file() {
 		use std::fmt::Write as _;
@@ -542,6 +663,9 @@ mod tests {
 		let app = "edda-collector";
 		std::fs::create_dir(root.join(app)).unwrap();
 		let legacy = root.join(app).join("config.toml");
+		let old = root.join("apps").join(app).join("config.toml");
+		std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+		std::fs::write(&old, "server='old'\ntoken_file='old.token'").unwrap();
 		let shared = root.join("edda.toml");
 		std::fs::write(&legacy, "server='legacy'\ntoken_file='legacy.token'").unwrap();
 		std::fs::write(
@@ -586,19 +710,6 @@ mod tests {
 		assert_eq!(environment.token_file, root.join("env.token"));
 		assert!(parse(&[], Some("missing.toml")).is_err());
 		assert_eq!(parse(&[], None).unwrap().server, "shared");
-		std::fs::write(&shared, "[edda-events-client]\nspeak=true").unwrap();
-		let legacy_settings = parse(&[], None).unwrap();
-		assert_eq!(legacy_settings.server, "legacy");
-		assert_eq!(
-			legacy_settings.token_file,
-			root.join(app).join("legacy.token")
-		);
-		let selected_without_table = parse(&[], Some("edda.toml")).unwrap();
-		assert_eq!(selected_without_table.server, "legacy");
-		assert_eq!(
-			selected_without_table.token_file,
-			root.join(app).join("legacy.token")
-		);
 		assert_eq!(
 			parse(
 				&[
@@ -611,6 +722,28 @@ mod tests {
 			.unwrap()
 			.server,
 			"manual"
+		);
+		assert_eq!(
+			std::fs::read_to_string(&old).unwrap(),
+			"server='old'\ntoken_file='old.token'"
+		);
+		assert_eq!(
+			std::fs::read_to_string(&legacy).unwrap(),
+			"server='legacy'\ntoken_file='legacy.token'"
+		);
+		std::fs::remove_file(old).unwrap();
+		std::fs::write(&shared, "[edda-events-client]\nspeak=true").unwrap();
+		let legacy_settings = parse(&[], None).unwrap();
+		assert_eq!(legacy_settings.server, "legacy");
+		assert_eq!(
+			legacy_settings.token_file,
+			root.join(app).join("legacy.token")
+		);
+		let selected_without_table = parse(&[], Some("edda.toml")).unwrap();
+		assert_eq!(selected_without_table.server, "legacy");
+		assert_eq!(
+			selected_without_table.token_file,
+			root.join(app).join("legacy.token")
 		);
 	}
 

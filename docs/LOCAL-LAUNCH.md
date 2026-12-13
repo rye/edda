@@ -59,6 +59,16 @@ if you want to use discovery. Apps can migrate one at a time by leaving out
 their tables until ready. Unknown tables fail when the shared file is loaded.
 Each app checks keys in its own table against its CLI.
 
+### Upgrade notes
+
+On startup from the workspace root, if config selection reaches the per-app
+location, Edda moves `apps/<application>/config.toml` to
+`<application>/config.toml`. It preserves comments and adjusts relative file and
+directory settings to keep their existing targets. If both files exist, startup
+reports both paths so you can reconcile them. If the move fails, Edda loads the
+old file in place and prints a manual move command. Adjust relative paths for the
+new directory before using that command.
+
 ### Connection defaults
 
 The same file can contain connection defaults shared by the following apps.

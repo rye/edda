@@ -122,6 +122,15 @@ Use separate terminals for the API and event client. MCP normally runs under its
 host. Existing shell launchers still pass their explicit defaults; direct crate
 launch is the simplest way to use TOML without launcher overrides.
 
+### Upgrade notes
+
+When started from the workspace root and using per-app config discovery, the
+collector and other Rust apps move `apps/<application>/config.toml` to
+`<application>/config.toml`, keeping the existing token, state and journal path
+targets. If the move fails, the app uses the old file and prints a warning. If
+both files exist, startup reports the conflict. See the
+[local launch upgrade notes](LOCAL-LAUNCH.md#upgrade-notes) for manual moves.
+
 ## Gaspra
 
 Clone this repository once on Gaspra, with Rust and the Visual Studio C++ build

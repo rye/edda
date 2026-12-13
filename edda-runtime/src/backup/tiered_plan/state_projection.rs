@@ -144,7 +144,7 @@ impl Projection {
 		}
 		let sql = format!(
 			"WITH s AS MATERIALIZED (SELECT {select} FROM {} WHERE $5::pg_catalog.bool OR ({order})>({cursor}) ORDER BY {order} LIMIT 1),p AS MATERIALIZED (SELECT {} FROM s),l AS MATERIALIZED (SELECT p.*,5::pg_catalog.int8+{} AS framed_bytes,0::pg_catalog.int8+{} AS key_bytes,{data} AS data_row_bytes,{} AS fields_fit FROM p),a AS MATERIALIZED (SELECT l.*,fields_fit AND framed_bytes<=$2 AND key_bytes<=$3 AND data_row_bytes<=$4 AS admitted FROM l) SELECT {} FROM a",
-			table.name,
+			table.relation(),
 			projections.join(","),
 			frames.join("+"),
 			keys.join("+"),

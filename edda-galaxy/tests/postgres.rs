@@ -3,7 +3,7 @@ use edda_galaxy::*;
 use edda_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::Connection;
-fn baseline() -> Value {
+fn record() -> Value {
 	json!({"id64":18_446_744_073_709_551_615_u64,"name":"Sol","coords":{"x":0,"y":0,"z":0},"date":"2026-01-01T00:00:00Z","bodies":[{"bodyId":1,"name":"Earth","isLandable":false,"materials":{"iron":10},"updateTime":"2026-01-01T00:00:00Z"}],"stations":[{"id":42,"name":"Port","type":"Coriolis Starport","updateTime":"2026-01-01T00:00:00Z","market":{"updateTime":"2026-01-02T00:00:00Z","commodities":[{"name":"Gold","symbol":"gold","supply":100,"buyPrice":5,"sellPrice":4}],"prohibitedCommodities":[]}}]})
 }
 fn commodity(time: &str, system: &str, list: Option<Value>) -> Value {
@@ -142,7 +142,7 @@ async fn retained_pipeline_postgres() -> Result<()> {
 	migrate(&mut db).await?;
 	migrate(&mut db).await?;
 	migrate(&mut other).await?;
-	let base = baseline();
+	let base = record();
 	let newer = commodity(
 		"2026-02-01T00:00:00Z",
 		"Sol",
@@ -440,7 +440,7 @@ async fn nested_times_exact_identity_and_compact_winners() -> Result<()> {
 		tx.rollback().await?;
 	}
 	migrate(&mut db).await?;
-	let mut base = baseline();
+	let mut base = record();
 	base["bodies"][0]["materials"] = json!({"Polonium":1.1});
 	base["bodies"][0]["signals"] =
 		json!({"updateTime":"2026-01-01T00:00:00Z","signals":{"Biological":1}});
@@ -513,19 +513,19 @@ async fn nested_times_exact_identity_and_compact_winners() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "explicit isolated compressed baseline regression"]
+#[ignore = "explicit isolated compressed record regression"]
 async fn compressed_chunks_preserve_facts_partial_updates_and_reclaim_members() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	migrate(&mut db).await?;
-	let mut first = baseline();
+	let mut first = record();
 	first["stations"][0]["shipyard"] =
 		json!({"updateTime":"2026-01-02T00:00:00Z","ships":[{"name":"Python"}]});
 	first["bodies"][0]["stations"] = json!([{"id":77,"name":"Ground","updateTime":"2026-01-02T00:00:00Z","outfitting":{"updateTime":"2026-01-02T00:00:00Z","modules":[{"name":"Laser"}]}}]);
 	let second = json!({"id64":2,"name":"Alpha","date":"2026-01-01T00:00:00Z","coords":[1,0,0],"bodies":[{"bodyId":1,"name":"Alpha 1","updateTime":"2026-01-01T00:00:00Z","mass":20}]});
 	ingest_spansh_chunk(&mut db, &[first.clone(), second.clone()], "base").await?;
-	let counts:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy.baseline_chunk),(SELECT count(*) FROM edda_galaxy.baseline_system),(SELECT count(*) FROM edda_galaxy.entity WHERE kind='body')").fetch_one(&mut db).await?;
+	let counts:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_galaxy.system_record_chunk),(SELECT count(*) FROM edda_galaxy.system_record_location),(SELECT count(*) FROM edda_galaxy.entity WHERE kind='body')").fetch_one(&mut db).await?;
 	assert_eq!(counts, (1, 2, 0));
 	let r = read_system(&mut db, u64::MAX).await?.unwrap();
 	assert_eq!(r["stations"][0]["shipyard"]["ships"][0]["name"], "Python");
@@ -546,7 +546,7 @@ async fn compressed_chunks_preserve_facts_partial_updates_and_reclaim_members() 
 	assert_eq!(body["mass"], 20);
 	assert_eq!(body["name"], "Alpha renamed");
 	let refs: (i64, i64, i64) = sqlx::query_as(
-		"SELECT count(*),sum(refs)::bigint,sum(entries)::bigint FROM edda_galaxy.baseline_chunk",
+		"SELECT count(*),sum(refs)::bigint,sum(entries)::bigint FROM edda_galaxy.system_record_chunk",
 	)
 	.fetch_one(&mut db)
 	.await?;
@@ -595,17 +595,17 @@ async fn compressed_chunks_preserve_facts_partial_updates_and_reclaim_members() 
 		)
 		.collect();
 	ingest_spansh_chunk(&mut db, &updates, "fragment-updates").await?;
-	let dry = compact_baseline(&mut db, 100, true).await?;
+	let dry = compact_records(&mut db, 100, true).await?;
 	assert_eq!(dry["eligible_fragmented"], 2);
 	assert_eq!(dry["repacked"], 0);
 	let before = read_system(&mut db, 101).await?;
-	assert_eq!(compact_baseline(&mut db, 100, false).await?["repacked"], 2);
+	assert_eq!(compact_records(&mut db, 100, false).await?["repacked"], 2);
 	assert_eq!(
-		compact_baseline(&mut db, 100, true).await?["eligible_fragmented"],
+		compact_records(&mut db, 100, true).await?["eligible_fragmented"],
 		0
 	);
 	assert_eq!(before, read_system(&mut db, 101).await?);
-	let mismatches:i64=sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_chunk c WHERE refs<>(SELECT count(*) FROM edda_galaxy.baseline_system s WHERE s.chunk=c.hash)").fetch_one(&mut db).await?;
+	let mismatches:i64=sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.system_record_chunk c WHERE refs<>(SELECT count(*) FROM edda_galaxy.system_record_location s WHERE s.chunk=c.hash)").fetch_one(&mut db).await?;
 	assert_eq!(mismatches, 0);
 	println!("compressed fixture storage: {}", status(&mut db).await?);
 	pg.stop().await?;
@@ -952,7 +952,7 @@ async fn legacy_buy_response_is_byte_compatible() -> Result<()> {
 			"Observed public markets only; missing or omitted commodities do not establish availability or illegality.",
 			"Unknown/Legacy clients and unresolved or ambiguous exact system names are excluded.",
 			"Carrier markets require position confirmation no newer than the market snapshot.",
-			"Retained baseline remains queryable regardless of baseline age; timestamps describe observations, not guarantees."
+			"Retained system records remain queryable regardless of age; timestamps describe observations, not guarantees."
 		]
 	});
 	let mut explicit_buy = legacy_query.clone();

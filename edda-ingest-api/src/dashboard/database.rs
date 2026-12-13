@@ -141,11 +141,11 @@ async fn read_snapshot(pool: &PgPool) -> anyhow::Result<Value> {
 				SELECT bool_and(has_table_privilege('edda_galaxy.evidence', p.privilege))
 				FROM unnest(ARRAY['DELETE','SELECT','UPDATE']) AS p(privilege)
 			),
-			'compact_baseline', (
+			'compact_records', (
 				SELECT bool_and(has_table_privilege(relation, p.privilege))
 				FROM (VALUES
-					('edda_galaxy.baseline_chunk', ARRAY['SELECT','INSERT','UPDATE','DELETE']),
-					('edda_galaxy.baseline_system', ARRAY['SELECT','UPDATE']),
+					('edda_galaxy.system_record_chunk', ARRAY['SELECT','INSERT','UPDATE','DELETE']),
+					('edda_galaxy.system_record_location', ARRAY['SELECT','UPDATE']),
 					('edda_galaxy.entity', ARRAY['SELECT','INSERT','UPDATE']),
 					('edda_galaxy.evidence', ARRAY['SELECT','INSERT','UPDATE'])
 				) AS required(relation, privileges)
@@ -162,14 +162,21 @@ async fn read_snapshot(pool: &PgPool) -> anyhow::Result<Value> {
 	)
 }
 
-const TABLES: &[&str] = &["entity", "evidence", "baseline_chunk", "baseline_system"];
+const TABLES: &[&str] = &[
+	"entity",
+	"evidence",
+	"system_record_chunk",
+	"system_record_location",
+];
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Action {
 	Analyze,
 	Vacuum,
 	PurgeEvidence,
-	CompactBaseline,
+	// The embedded dashboard sends the old name.
+	#[serde(alias = "compact_baseline")]
+	CompactRecords,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -190,6 +197,13 @@ struct MaintenanceTable(&'static str);
 
 impl MaintenanceTable {
 	fn new(name: &str) -> Option<Self> {
+		// The embedded dashboard sends the old names. Maintenance must reach the
+		// tables: VACUUM and ANALYZE only warn when given the compatibility views.
+		let name = match name {
+			"baseline_chunk" => "system_record_chunk",
+			"baseline_system" => "system_record_location",
+			name => name,
+		};
 		TABLES
 			.iter()
 			.copied()
@@ -217,7 +231,7 @@ enum TableCommand {
 enum Operation {
 	Table(TableCommand, MaintenanceTable),
 	PurgeEvidence(BatchLimit<10_000>),
-	CompactBaseline(BatchLimit<5>),
+	CompactRecords(BatchLimit<5>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,7 +273,7 @@ fn decode_operation(body: &[u8]) -> Result<(Operation, Mode), InvalidMaintenance
 		Action::PurgeEvidence if request.table.is_none() => Operation::PurgeEvidence(
 			BatchLimit::new(request.limit).ok_or(InvalidMaintenanceOperation)?,
 		),
-		Action::CompactBaseline if request.table.is_none() => Operation::CompactBaseline(
+		Action::CompactRecords if request.table.is_none() => Operation::CompactRecords(
 			BatchLimit::new(request.limit).ok_or(InvalidMaintenanceOperation)?,
 		),
 		_ => return Err(InvalidMaintenanceOperation),
@@ -361,19 +375,18 @@ async fn run_operation(pool: &PgPool, operation: Operation, mode: Mode) -> anyho
 			);
 			Ok(result)
 		}
-		Operation::CompactBaseline(limit) => {
+		Operation::CompactRecords(limit) => {
 			let unused: i64 = sqlx::query_scalar(
-				"SELECT count(*) FROM (SELECT 1 FROM edda_galaxy.baseline_chunk WHERE refs=0 LIMIT $1) c",
+				"SELECT count(*) FROM (SELECT 1 FROM edda_galaxy.system_record_chunk WHERE refs=0 LIMIT $1) c",
 			)
 			.bind(limit.0)
 			.fetch_one(&mut *db)
 			.await?;
-			let mut result =
-				edda_galaxy::compact_baseline(&mut db, limit.0, mode.dry_run()).await?;
+			let mut result = edda_galaxy::compact_records(&mut db, limit.0, mode.dry_run()).await?;
 			result["status"] = json!(mode.status());
 			result["eligible_unreferenced"] = json!(unused);
 			result["effect"] = json!(
-				"Repack partially referenced compressed chunks and delete unreferenced chunks. Current baseline system references are preserved. Bounded to 5 chunks; may temporarily require extra memory and disk space."
+				"Repack partially referenced compressed chunks and delete unreferenced chunks. Current system record references are preserved. Bounded to 5 chunks; may temporarily require extra memory and disk space."
 			);
 			Ok(result)
 		}

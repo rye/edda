@@ -30,6 +30,9 @@ const ADDITIVE_RELATIONS: &[(i32, &str, &str)] = &[
 	(57, "edda_galaxy.explorer_tile", "r"),
 	(58, "edda_galaxy.eddn_worker_status", "r"),
 	(58, "edda_galaxy.eddn_recent_outcome", "r"),
+	// Old names of the system record tables, until migration 0064 drops them.
+	(59, "edda_galaxy.baseline_chunk", "v"),
+	(59, "edda_galaxy.baseline_system", "v"),
 ];
 const FUNCTIONS: &[&str] = &[
 	"pg_catalog.timestamptz_send(pg_catalog.timestamptz)",
@@ -99,7 +102,7 @@ async fn inspect(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 		{
 			return Err("catalog relation flags refused");
 		}
-		if let Some(table) = TABLES.iter().find(|t| t.name == name) {
+		if let Some(table) = TABLES.iter().find(|t| t.relation() == name) {
 			let expected = if table.persistence == Persistence::Durable {
 				"p"
 			} else {
@@ -144,8 +147,8 @@ async fn inspect(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 async fn columns(tx: &mut Transaction<'_, Postgres>, table: &Table) -> Result<()> {
 	// Legacy migration audit validates the two replay-proof columns. Their
 	// contents are rebuildable, so the descriptive row projection omits them.
-	// Component dumps preserve the full baseline_system table.
-	let rows=sqlx::query("SELECT a.attname::pg_catalog.text AS name,n.nspname::pg_catalog.text||'.'||t.typname::pg_catalog.text AS kind,a.attnotnull AS required,t.typtype::pg_catalog.text AS type_kind,bn.nspname::pg_catalog.text||'.'||b.typname::pg_catalog.text AS base,a.attidentity::pg_catalog.text AS identity,a.attgenerated::pg_catalog.text AS generated,a.atttypmod AS typmod,a.attislocal AS local,a.attinhcount AS inherited,cn.nspname::pg_catalog.text||'.'||co.collname::pg_catalog.text AS collation,pg_catalog.has_column_privilege(a.attrelid,a.attnum,'SELECT'::pg_catalog.text) AS readable FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_type t ON t.oid=a.atttypid JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace LEFT JOIN pg_catalog.pg_type b ON b.oid=t.typbasetype LEFT JOIN pg_catalog.pg_namespace bn ON bn.oid=b.typnamespace LEFT JOIN pg_catalog.pg_collation co ON co.oid=a.attcollation LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid=co.collnamespace WHERE a.attrelid=pg_catalog.to_regclass($1) AND a.attnum>0 AND NOT a.attisdropped AND NOT ($1='edda_galaxy.baseline_system' AND a.attname IN ('source_digest','source_batch')) ORDER BY a.attnum LIMIT $2").bind(table.name).bind(i64::try_from(table.columns.len()+1).map_err(|_| "catalog column read refused")?).fetch_all(&mut **tx).await.map_err(|_|"catalog column read refused")?;
+	// Component dumps preserve the full system_record_location table.
+	let rows=sqlx::query("SELECT a.attname::pg_catalog.text AS name,n.nspname::pg_catalog.text||'.'||t.typname::pg_catalog.text AS kind,a.attnotnull AS required,t.typtype::pg_catalog.text AS type_kind,bn.nspname::pg_catalog.text||'.'||b.typname::pg_catalog.text AS base,a.attidentity::pg_catalog.text AS identity,a.attgenerated::pg_catalog.text AS generated,a.atttypmod AS typmod,a.attislocal AS local,a.attinhcount AS inherited,cn.nspname::pg_catalog.text||'.'||co.collname::pg_catalog.text AS collation,pg_catalog.has_column_privilege(a.attrelid,a.attnum,'SELECT'::pg_catalog.text) AS readable FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_type t ON t.oid=a.atttypid JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace LEFT JOIN pg_catalog.pg_type b ON b.oid=t.typbasetype LEFT JOIN pg_catalog.pg_namespace bn ON bn.oid=b.typnamespace LEFT JOIN pg_catalog.pg_collation co ON co.oid=a.attcollation LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid=co.collnamespace WHERE a.attrelid=pg_catalog.to_regclass($1) AND a.attnum>0 AND NOT a.attisdropped AND NOT ($1='edda_galaxy.system_record_location' AND a.attname IN ('source_digest','source_batch')) ORDER BY a.attnum LIMIT $2").bind(table.relation()).bind(i64::try_from(table.columns.len()+1).map_err(|_| "catalog column read refused")?).fetch_all(&mut **tx).await.map_err(|_|"catalog column read refused")?;
 	if rows.len() != table.columns.len() {
 		return Err("catalog column count mismatch");
 	}
@@ -201,7 +204,7 @@ async fn columns(tx: &mut Transaction<'_, Postgres>, table: &Table) -> Result<()
 			return Err("catalog column layout or privilege mismatch");
 		}
 	}
-	let (count,key):(i64,Vec<String>)=sqlx::query_as("SELECT (SELECT count(*) FROM pg_catalog.pg_constraint p WHERE p.conrelid=pg_catalog.to_regclass($1) AND p.contype='p'),ARRAY(SELECT a.attname::pg_catalog.text FROM pg_catalog.pg_constraint p CROSS JOIN LATERAL pg_catalog.unnest(p.conkey) WITH ORDINALITY k(attnum,pos) JOIN pg_catalog.pg_attribute a ON a.attrelid=p.conrelid AND a.attnum=k.attnum WHERE p.conrelid=pg_catalog.to_regclass($1) AND p.contype='p' ORDER BY k.pos LIMIT $2)").bind(table.name).bind(i64::try_from(table.key.len()+1).map_err(|_| "catalog primary key read refused")?).fetch_one(&mut **tx).await.map_err(|_|"catalog primary key read refused")?;
+	let (count,key):(i64,Vec<String>)=sqlx::query_as("SELECT (SELECT count(*) FROM pg_catalog.pg_constraint p WHERE p.conrelid=pg_catalog.to_regclass($1) AND p.contype='p'),ARRAY(SELECT a.attname::pg_catalog.text FROM pg_catalog.pg_constraint p CROSS JOIN LATERAL pg_catalog.unnest(p.conkey) WITH ORDINALITY k(attnum,pos) JOIN pg_catalog.pg_attribute a ON a.attrelid=p.conrelid AND a.attnum=k.attnum WHERE p.conrelid=pg_catalog.to_regclass($1) AND p.contype='p' ORDER BY k.pos LIMIT $2)").bind(table.relation()).bind(i64::try_from(table.key.len()+1).map_err(|_| "catalog primary key read refused")?).fetch_one(&mut **tx).await.map_err(|_|"catalog primary key read refused")?;
 	if count != 1 || !key.iter().map(String::as_str).eq(table.key.iter().copied()) {
 		return Err("catalog primary key mismatch");
 	}

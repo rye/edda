@@ -102,8 +102,8 @@ async fn walk<E: Extractor>(db: &mut PgConnection, extractor: &E) -> Result<Walk
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL backfill proof"]
-async fn chunk_reads_use_the_baseline_indexes() -> Result<()> {
-	// The work list orders hashes with COLLATE "C" while the baseline
+async fn chunk_reads_use_the_record_indexes() -> Result<()> {
+	// The work list orders hashes with COLLATE "C" while the record
 	// indexes use the default collation. An implicit "C" comparison makes
 	// both lateral lookups scan their whole table once per key.
 	let mut pg = IsolatedPostgres::start().await?;
@@ -126,12 +126,15 @@ async fn chunk_reads_use_the_baseline_indexes() -> Result<()> {
 		.fetch_all(&mut db)
 		.await?;
 	let plan = plan.join("\n");
-	assert!(plan.contains("baseline_chunk_pkey"), "{plan}");
-	assert!(plan.contains("galaxy_baseline_system_chunk"), "{plan}");
+	assert!(plan.contains("system_record_chunk_pkey"), "{plan}");
+	assert!(
+		plan.contains("galaxy_system_record_location_chunk"),
+		"{plan}"
+	);
 	// The hash must be the index condition, not a filter over a full index scan.
 	assert!(plan.contains("Index Cond: (hash ="), "{plan}");
 	assert!(plan.contains("Index Cond: (chunk ="), "{plan}");
-	assert!(!plan.contains("Seq Scan on baseline_"), "{plan}");
+	assert!(!plan.contains("Seq Scan on system_record_"), "{plan}");
 	pg.stop().await
 }
 
@@ -147,7 +150,7 @@ async fn resume_revision_and_precedence() -> Result<()> {
 	sqlx::query("INSERT INTO public.fixture VALUES ('1','\"Newer forward\"','2026-12-01T00:00:00.000000000Z',true,0),
 		('2','\"Equal forward\"','2026-01-01T00:00:00.000000000Z',true,0)")
 		.execute(&mut db).await?;
-	let hash: String = sqlx::query_scalar("SELECT min(hash) FROM edda_galaxy.baseline_chunk")
+	let hash: String = sqlx::query_scalar("SELECT min(hash) FROM edda_galaxy.system_record_chunk")
 		.fetch_one(&mut db)
 		.await?;
 	let mut dry = DryCursor::default();
@@ -210,7 +213,7 @@ async fn concurrent_import_fragmentation_and_deleted_chunk() -> Result<()> {
 		ingest(&mut db, &[system(address), system(address + 1)]).await?;
 	}
 	let original: Vec<String> =
-		sqlx::query_scalar("SELECT hash FROM edda_galaxy.baseline_chunk ORDER BY hash")
+		sqlx::query_scalar("SELECT hash FROM edda_galaxy.system_record_chunk ORDER BY hash")
 			.fetch_all(&mut db)
 			.await?;
 	let mut writer = database.connect().await?;
@@ -221,7 +224,7 @@ async fn concurrent_import_fragmentation_and_deleted_chunk() -> Result<()> {
 		value
 	});
 	ingest(&mut transaction, &updates).await?;
-	// The nested importer transaction still holds the baseline advisory lock.
+	// The nested importer transaction still holds the record write lock.
 	// This run must read the old committed snapshot without waiting on it.
 	assert_eq!(
 		tokio::time::timeout(Duration::from_secs(3), walk(&mut db, &Names::<1>))
@@ -231,14 +234,14 @@ async fn concurrent_import_fragmentation_and_deleted_chunk() -> Result<()> {
 	);
 	transaction.commit().await?;
 	let remaining: Vec<String> =
-		sqlx::query_scalar("SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs<entries")
+		sqlx::query_scalar("SELECT hash FROM edda_galaxy.system_record_chunk WHERE refs<entries")
 			.fetch_all(&mut db)
 			.await?;
 	assert_eq!(remaining.len(), 1);
 	assert!(original.contains(&remaining[0]));
 	let deleted: i64 = sqlx::query_scalar(
 		"SELECT count(*) FROM unnest($1::text[]) planned(hash)
-		 WHERE NOT EXISTS (SELECT FROM edda_galaxy.baseline_chunk c WHERE c.hash=planned.hash)",
+		 WHERE NOT EXISTS (SELECT FROM edda_galaxy.system_record_chunk c WHERE c.hash=planned.hash)",
 	)
 	.bind(&original)
 	.fetch_one(&mut db)
@@ -437,7 +440,7 @@ async fn toast_order_survives_refs_change_and_resume() -> Result<()> {
 	}
 	let (hash, value_id): (String, i64) = sqlx::query_as(
 		"SELECT c.hash, pg_column_toast_chunk_id(c.payload)::bigint
-		 FROM edda_galaxy.baseline_chunk c JOIN edda_galaxy.baseline_system s ON s.chunk=c.hash
+		 FROM edda_galaxy.system_record_chunk c JOIN edda_galaxy.system_record_location s ON s.chunk=c.hash
 		 WHERE s.address='8'",
 	)
 	.fetch_one(&mut db)
@@ -460,14 +463,14 @@ async fn toast_order_survives_refs_change_and_resume() -> Result<()> {
 	// Change the heap tuple of a still-live, not-yet-visited chunk.
 	let mut writer = database.connect().await?;
 	sqlx::raw_sql(
-		"BEGIN; DELETE FROM edda_galaxy.baseline_system WHERE address='9';
-		UPDATE edda_galaxy.baseline_chunk SET refs=refs-1 WHERE hash IN
-			(SELECT chunk FROM edda_galaxy.baseline_system WHERE address='8'); COMMIT",
+		"BEGIN; DELETE FROM edda_galaxy.system_record_location WHERE address='9';
+		UPDATE edda_galaxy.system_record_chunk SET refs=refs-1 WHERE hash IN
+			(SELECT chunk FROM edda_galaxy.system_record_location WHERE address='8'); COMMIT",
 	)
 	.execute(&mut writer)
 	.await?;
 	let current_id: i64 = sqlx::query_scalar(
-		"SELECT pg_column_toast_chunk_id(payload)::bigint FROM edda_galaxy.baseline_chunk WHERE hash=$1",
+		"SELECT pg_column_toast_chunk_id(payload)::bigint FROM edda_galaxy.system_record_chunk WHERE hash=$1",
 	)
 	.bind(&hash)
 	.fetch_one(&mut writer)
@@ -482,8 +485,8 @@ async fn toast_order_survives_refs_change_and_resume() -> Result<()> {
 	.fetch_one(&mut db)
 	.await?;
 	sqlx::raw_sql(&format!(
-		"BEGIN; DELETE FROM edda_galaxy.baseline_system WHERE chunk='{retired}';
-		UPDATE edda_galaxy.baseline_chunk SET refs=0 WHERE hash='{retired}'; COMMIT"
+		"BEGIN; DELETE FROM edda_galaxy.system_record_location WHERE chunk='{retired}';
+		UPDATE edda_galaxy.system_record_chunk SET refs=0 WHERE hash='{retired}'; COMMIT"
 	))
 	.execute(&mut writer)
 	.await?;
@@ -493,8 +496,8 @@ async fn toast_order_survives_refs_change_and_resume() -> Result<()> {
 	let mut db = database.connect().await?;
 	assert_eq!(walk(&mut db, &Visit).await?.chunks, 3);
 	let expected: Vec<String> = sqlx::query_scalar(
-		"SELECT s.address FROM edda_galaxy.baseline_system s
-		 JOIN edda_galaxy.baseline_chunk c ON c.hash=s.chunk
+		"SELECT s.address FROM edda_galaxy.system_record_location s
+		 JOIN edda_galaxy.system_record_chunk c ON c.hash=s.chunk
 		 ORDER BY coalesce(pg_column_toast_chunk_id(c.payload)::bigint,0), c.hash COLLATE \"C\"",
 	)
 	.fetch_all(&mut db)
@@ -507,7 +510,7 @@ async fn toast_order_survives_refs_change_and_resume() -> Result<()> {
 	assert_eq!(visited.len(), 7);
 	assert_ne!(visited, {
 		sqlx::query_scalar::<_, String>(
-			"SELECT address FROM edda_galaxy.baseline_system ORDER BY chunk",
+			"SELECT address FROM edda_galaxy.system_record_location ORDER BY chunk",
 		)
 		.fetch_all(&mut db)
 		.await?
@@ -546,7 +549,7 @@ async fn toast_order_handles_high_and_wrapped_value_ids() -> Result<()> {
 		ingest(&mut db, &[record]).await?;
 	}
 	let ids: Vec<i64> = sqlx::query_scalar(
-		"SELECT pg_column_toast_chunk_id(payload)::bigint FROM edda_galaxy.baseline_chunk ORDER BY 1",
+		"SELECT pg_column_toast_chunk_id(payload)::bigint FROM edda_galaxy.system_record_chunk ORDER BY 1",
 	)
 	.fetch_all(&mut db)
 	.await?;
@@ -574,8 +577,8 @@ async fn toast_order_handles_high_and_wrapped_value_ids() -> Result<()> {
 	assert_eq!(visited, 8);
 	let order: Vec<i64> = sqlx::query_scalar(
 		"SELECT pg_column_toast_chunk_id(c.payload)::bigint FROM public.visits v
-		 JOIN edda_galaxy.baseline_system s ON s.address=v.address
-		 JOIN edda_galaxy.baseline_chunk c ON c.hash=s.chunk
+		 JOIN edda_galaxy.system_record_location s ON s.address=v.address
+		 JOIN edda_galaxy.system_record_chunk c ON c.hash=s.chunk
 		 WHERE pg_column_toast_chunk_id(c.payload)::bigint < 15::bigint << 28 ORDER BY v.visit",
 	)
 	.fetch_all(&mut db)
@@ -596,8 +599,8 @@ fn sample(address: u64) -> Vec<String> {
 }
 
 #[tokio::test]
-#[ignore = "explicit isolated PostgreSQL baseline lock proof"]
-async fn body_value_backfill_queues_between_baseline_writes() -> Result<()> {
+#[ignore = "explicit isolated PostgreSQL record write lock proof"]
+async fn body_value_backfill_queues_between_record_writes() -> Result<()> {
 	use edda_galaxy::backfill::BodyValues;
 
 	let mut pg = IsolatedPostgres::start().await?;

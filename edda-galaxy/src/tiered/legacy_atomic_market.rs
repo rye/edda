@@ -93,7 +93,7 @@ fn decode(key: MarketKey, data: &Value, provenance: &Value) -> Result<Option<Ato
 /// One bounded row read inside the caller's consistent snapshot. No joins to
 /// current position/name or evidence.maximum-time. No writer locks or GUC changes.
 /// Later publication must separately prove historical location and recheck this
-/// field seal; the old baseline exclusion does not exclude independent EDDN writes.
+/// field seal; the record write lock does not exclude independent EDDN writes.
 pub(super) async fn read_atomic(
 	tx: &mut Transaction<'_, Postgres>,
 	key: MarketKey,

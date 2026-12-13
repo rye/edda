@@ -201,7 +201,7 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 				END IF;
 				RETURN NEW;
 			END $$;
-			CREATE TRIGGER import_gate BEFORE INSERT ON edda_galaxy.baseline_system
+			CREATE TRIGGER import_gate BEFORE INSERT ON edda_galaxy.system_record_location
 				FOR EACH ROW EXECUTE FUNCTION import_gate();
 			SELECT pg_advisory_lock(144);
 		",
@@ -268,7 +268,7 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 		);
 
 		let (count, committed): (i64, i64) = sqlx::query_as(
-			"SELECT count(*), max(address::bigint) FROM edda_galaxy.baseline_system",
+			"SELECT count(*), max(address::bigint) FROM edda_galaxy.system_record_location",
 		)
 		.fetch_one(&mut db)
 		.await?;
@@ -283,8 +283,8 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 		assert_eq!(progress["complete"], false);
 		sqlx::raw_sql(&format!(
 			"
-			DROP TRIGGER import_gate ON edda_galaxy.baseline_system;
-			CREATE TRIGGER import_gate BEFORE INSERT ON edda_galaxy.baseline_system
+			DROP TRIGGER import_gate ON edda_galaxy.system_record_location;
+			CREATE TRIGGER import_gate BEFORE INSERT ON edda_galaxy.system_record_location
 				FOR EACH ROW EXECUTE FUNCTION import_gate('{committed}');
 		"
 		))
@@ -529,7 +529,7 @@ async fn backfill_sigterm_checkpoints_and_resumes() -> Result<()> {
 	pg.stop().await
 }
 
-// Hold the baseline write lock past the 15 second queue wait. The worker must
+// Hold the record write lock past the 15 second queue wait. The worker must
 // queue again rather than spend its capped transient retries.
 async fn body_value_outlasts_lock_wait(
 	mut command: Command,
@@ -555,7 +555,7 @@ async fn body_value_outlasts_lock_wait(
 	let mut stderr = BufReader::new(child.stderr.take().context("backfill stderr")?).lines();
 	timeout(Duration::from_secs(30), async {
 		while let Some(line) = stderr.next_line().await? {
-			if line.contains("Waiting for baseline writes") {
+			if line.contains("Waiting for system record writes") {
 				return Ok(());
 			}
 		}

@@ -120,7 +120,7 @@ test("storage refreshes and only applies the exact previewed settings in token m
 		await click("Preview");
 		await see("Another maintenance operation is running");
 		expect(button("Apply").disabled).toBe(true);
-		await select(0, "compact_baseline");
+		await select(0, "compact_records");
 		await type("6");
 		expect(button("Preview").disabled).toBe(true);
 		expect(requests).toEqual([

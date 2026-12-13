@@ -1,4 +1,4 @@
-//! Lead-owned conversion boundary prototype. Retained baseline only, no overlay.
+//! Lead-owned conversion boundary prototype. Retained system records only, no overlay.
 use super::*;
 #[cfg(test)]
 use crate::test_footprint as footprint;
@@ -273,7 +273,7 @@ pub(crate) async fn read(
 		matches!(isolation.as_str(), "repeatable read" | "serializable"),
 		"legacy conversion read requires a repeatable snapshot"
 	);
-	let row=sqlx::query("SELECT s.chunk,s.ordinal,c.raw_bytes,c.entries,octet_length(c.payload) AS encoded_bytes,CASE WHEN octet_length(c.payload)<=$2 THEN c.payload END AS payload FROM edda_galaxy.baseline_system s JOIN edda_galaxy.baseline_chunk c ON c.hash=s.chunk WHERE s.address=$1")
+	let row=sqlx::query("SELECT s.chunk,s.ordinal,c.raw_bytes,c.entries,octet_length(c.payload) AS encoded_bytes,CASE WHEN octet_length(c.payload)<=$2 THEN c.payload END AS payload FROM edda_galaxy.system_record_location s JOIN edda_galaxy.system_record_chunk c ON c.hash=s.chunk WHERE s.address=$1")
 		.bind(address.to_string()).bind(i32::try_from(MAX_ENCODED)?).fetch_optional(&mut **tx).await?;
 	row.map(|row| {
 		ensure!(
@@ -516,13 +516,13 @@ mod tests {
 	}
 
 	#[tokio::test]
-	#[ignore = "exact retained read bridge; 2 baseline/1 overlay synthetic records; owned PG <=256 MiB/180 seconds"]
+	#[ignore = "exact retained read bridge; 2 retained and 1 overlay synthetic records; owned PG <=256 MiB/180 seconds"]
 	async fn retained_reference_and_stamps_share_snapshot() -> Result<()> {
 		tokio::time::timeout(Duration::from_secs(180), async {
 			let mut pg = IsolatedPostgres::start().await?;
 			let monitor = footprint::Monitor::start(pg.root().into(), pg.data_dir().join("pg_wal"));
 			let result = tokio::select! {r=proof(&pg)=>r,()=monitor.violation()=>Err(anyhow::anyhow!("fixture allocation bound"))};
-			println!("{}",json!({"proof":"retained_baseline_read_bridge","cluster":monitor.summary()}));
+			println!("{}",json!({"proof":"retained_record_read_bridge","cluster":monitor.summary()}));
 			drop(monitor);
 			pg.stop().await?;
 			result
@@ -586,7 +586,7 @@ mod tests {
 		pg.assert_storage_bound()?;
 		println!(
 			"{}",
-			json!({"proof":"retained_baseline_read_values","synthetic_baseline_records":2,"synthetic_overlay_records":1,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?,"no_overlay_projection":true})
+			json!({"proof":"retained_record_read_values","synthetic_system_records":2,"synthetic_overlay_records":1,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?,"no_overlay_projection":true})
 		);
 		reader.close().await?;
 		writer.close().await?;

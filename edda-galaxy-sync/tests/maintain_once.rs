@@ -292,9 +292,10 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 		fixture.lock().await.gets,
 		["/month", "/day", "/day", "/week"]
 	);
-	let systems: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_system")
-		.fetch_one(&mut db)
-		.await?;
+	let systems: i64 =
+		sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.system_record_location")
+			.fetch_one(&mut db)
+			.await?;
 	assert_eq!(systems, 7);
 	let status: Value = serde_json::from_slice(
 		&success(command(&rolling_root, url.as_str()).args(["status", "--spansh-coverage"]))
@@ -373,7 +374,7 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	sqlx::raw_sql(
 		"CREATE FUNCTION public.reject_month_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'fixture rejects the first month write'; END $$;
-		CREATE TRIGGER reject_month_fixture BEFORE INSERT ON edda_galaxy.baseline_system
+		CREATE TRIGGER reject_month_fixture BEFORE INSERT ON edda_galaxy.system_record_location
 			FOR EACH ROW EXECUTE FUNCTION public.reject_month_fixture()",
 	)
 	.execute(&mut db)
@@ -381,7 +382,7 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	let failed = cycle().args(["--rebootstrap", "month"]).output().await?;
 	assert!(!failed.status.success());
 	assert!(rolling_root.join("spansh-rebootstrap.json").exists());
-	sqlx::query("DROP TRIGGER reject_month_fixture ON edda_galaxy.baseline_system")
+	sqlx::query("DROP TRIGGER reject_month_fixture ON edda_galaxy.system_record_location")
 		.execute(&mut db)
 		.await?;
 	let downloads = fixture.lock().await.gets.len();

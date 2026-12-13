@@ -84,7 +84,7 @@ async fn opt_in_api_maintains_a_spansh_chain() -> Result<()> {
 		.collect();
 	assert_eq!(gets, ["/month", "/day"]);
 	let system: bool = sqlx::query_scalar(
-		"SELECT EXISTS(SELECT FROM edda_galaxy.baseline_system WHERE address='12')",
+		"SELECT EXISTS(SELECT FROM edda_galaxy.system_record_location WHERE address='12')",
 	)
 	.fetch_one(&mut db)
 	.await?;

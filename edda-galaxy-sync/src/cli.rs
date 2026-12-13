@@ -327,8 +327,9 @@ pub(super) enum Command {
 	/// Inspect or thin the import progress samples behind the dashboard.
 	#[command(subcommand)]
 	ImportProgress(ImportProgressCommand),
-	/// Repack shadowed baseline members and retire unreferenced chunks.
-	CompactBaseline {
+	/// Repack shadowed system records and retire unreferenced chunks.
+	#[command(alias = "compact-baseline")]
+	CompactRecords {
 		#[arg(long, default_value_t = 2)]
 		limit: i64,
 		#[arg(long)]
@@ -1031,7 +1032,7 @@ async fn dispatch() -> Result<()> {
 				.await?
 			);
 		}
-		Command::CompactBaseline { limit, apply } => {
+		Command::CompactRecords { limit, apply } => {
 			guard.check(&StorageLimit::load(&c.root)?)?;
 			let mut connection = db(c.database_url.as_deref()).await?;
 			budget::Monitor::load(&c.root)?
@@ -1039,7 +1040,7 @@ async fn dispatch() -> Result<()> {
 				.await?;
 			println!(
 				"{}",
-				edda_galaxy::compact_baseline(&mut connection, limit, !apply).await?
+				edda_galaxy::compact_records(&mut connection, limit, !apply).await?
 			);
 		}
 	}

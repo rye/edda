@@ -194,7 +194,7 @@ if none are present. It adds the first EDDN phase when none of those come from
 EDDN. Colors follow the phase, never its rank or visibility.
 The eight most-used phases each own one of eight validated colors, with the
 three defaults first. The other known phases (`apply`, `evidence_prune` and the
-`baseline_*` phases) reuse a color and add point markers. Unknown phase names
+`record_*` phases) reuse a color and add point markers. Unknown phase names
 hash into the eight colors and are also marked. A phase reported by both
 sources keeps its color, and `eddn` series draw at reduced opacity. Legend
 rows and readout labels always name the `eddn` source, and name `import` when

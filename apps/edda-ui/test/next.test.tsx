@@ -62,7 +62,7 @@ test("generates common log and linear axes, latency units and nearest hover wind
 test("phase colors follow the entity, and defaults pick the preferred phases from both sources", () => {
 	const known = ["chunk_write", "commit", "checkpoint", "decode", "entity_upsert", "evidence_insert", "entity_lock", "evidence_refs"];
 	expect(known.map(name => phaseTone(name, "import"))).toEqual(known.map((_, slot) => `hue-${slot}`));
-	for (const name of ["apply", "evidence_prune", "baseline_chunk", "baseline_system", "baseline_maintenance", "unknown_phase"]) {
+	for (const name of ["apply", "evidence_prune", "record_chunk", "record_location", "record_maintenance", "unknown_phase"]) {
 		expect(phaseTone(name, "import")).toMatch(/^hue-[0-7] marked$/);
 	}
 	expect(phaseTone("commit", "eddn")).toBe("hue-1 source-eddn");

@@ -1287,7 +1287,7 @@ mod postgres_tests {
 				END IF;
 				RETURN NEW;
 			END $$;
-			CREATE TRIGGER maintenance_gate BEFORE INSERT ON edda_galaxy.baseline_system
+			CREATE TRIGGER maintenance_gate BEFORE INSERT ON edda_galaxy.system_record_location
 				FOR EACH ROW EXECUTE FUNCTION public.maintenance_gate();
 			SELECT pg_advisory_lock(144);
 		",
@@ -1353,10 +1353,11 @@ mod postgres_tests {
 		sent?;
 		let error = result.expect_err("SIGTERM must interrupt the maintenance import");
 		ensure!(import_interrupted(&error), "{error:#}");
-		let committed: i64 =
-			sqlx::query_scalar("SELECT max(address::bigint) FROM edda_galaxy.baseline_system")
-				.fetch_one(&mut db)
-				.await?;
+		let committed: i64 = sqlx::query_scalar(
+			"SELECT max(address::bigint) FROM edda_galaxy.system_record_location",
+		)
+		.fetch_one(&mut db)
+		.await?;
 		let path = root
 			.join("imports")
 			.join(format!("{}-{}.json", artifact.id(), scope.id()));
@@ -1723,18 +1724,20 @@ mod postgres_tests {
 				.await
 				.is_err()
 		);
-		let count: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_system")
-			.fetch_one(&mut conn)
-			.await?;
+		let count: i64 =
+			sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.system_record_location")
+				.fetch_one(&mut conn)
+				.await?;
 		assert_eq!(count, 3161);
-		let chunks: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_chunk")
-			.fetch_one(&mut conn)
-			.await?;
+		let chunks: i64 =
+			sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.system_record_chunk")
+				.fetch_one(&mut conn)
+				.await?;
 		assert!(chunks < 100);
 		// Simulate lost local checkpoint after database commits: all batches replay.
 		fs::remove_file(&checkpoint)?;
 		import(root, url.as_deref(), &a, 16_777_216, &guard).await?;
-		let after: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_chunk")
+		let after: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.system_record_chunk")
 			.fetch_one(&mut conn)
 			.await?;
 		assert_eq!(after, chunks);

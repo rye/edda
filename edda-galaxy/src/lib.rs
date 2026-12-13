@@ -33,7 +33,7 @@ pub(crate) mod test_footprint;
 pub mod tiered;
 pub mod write_timing;
 pub use chunks::{
-	PreparedSpanshChunk, SpanshPreparationBatch, SpanshSourceBatch, compact_baseline,
+	PreparedSpanshChunk, SpanshPreparationBatch, SpanshSourceBatch, compact_records,
 	ingest_prepared_spansh_chunk, ingest_spansh_chunk, ingest_spansh_source_chunk,
 	prepare_spansh_chunk, prepare_spansh_group, prepare_spansh_source_chunk,
 	prepare_spansh_source_group,
@@ -163,7 +163,7 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	let quoted = format!("\"{}\"", role.replace('"', "\"\""));
 	let mut tx = db.begin().await?;
 	sqlx::raw_sql(&format!(
-		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.baseline_chunk,edda_galaxy.baseline_system,edda_galaxy.body_signal,edda_galaxy.body_value,edda_galaxy.explorer_generation,edda_galaxy.explorer_tile TO {quoted};"
+		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.system_record_chunk,edda_galaxy.system_record_location,edda_galaxy.body_signal,edda_galaxy.body_value,edda_galaxy.explorer_generation,edda_galaxy.explorer_tile TO {quoted};"
 	))
 	.execute(&mut *tx)
 	.await?;
@@ -454,7 +454,7 @@ async fn ingest_eddn_inner(
 	let mut tx = db.begin().await?;
 	if project_value {
 		sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
-			.bind(chunks::BASELINE_WRITE_LOCK)
+			.bind(chunks::RECORD_WRITE_LOCK)
 			.execute(&mut *tx)
 			.await?;
 	}
@@ -790,7 +790,7 @@ pub async fn ingest_spansh_system(
 }
 // Bump this version whenever Spansh projection, reconciliation, or observation
 // precedence changes. Older replay proofs cannot certify a new projection.
-// Version 4 covers body signal and body value projections from baseline chunks.
+// Version 4 covers body signal and body value projections from record chunks.
 const SPANSH_PROJECTION_VERSION: u32 = 4;
 
 fn spansh_patches(system: &Value) -> Result<Vec<Patch>> {
@@ -1482,7 +1482,7 @@ pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result
 	};
 	let results: Vec<Value> = rows.iter().map(|r| r.get::<Value, _>(0)).collect();
 	Ok(
-		json!({"results":results,"world":"live","coverage":"partial","limitations":["Observed public markets only; missing or omitted commodities do not establish availability or illegality.","Unknown/Legacy clients and unresolved or ambiguous exact system names are excluded.","Carrier markets require position confirmation no newer than the market snapshot.","Retained baseline remains queryable regardless of baseline age; timestamps describe observations, not guarantees."],"query":q}),
+		json!({"results":results,"world":"live","coverage":"partial","limitations":["Observed public markets only; missing or omitted commodities do not establish availability or illegality.","Unknown/Legacy clients and unresolved or ambiguous exact system names are excluded.","Carrier markets require position confirmation no newer than the market snapshot.","Retained system records remain queryable regardless of age; timestamps describe observations, not guarantees."],"query":q}),
 	)
 }
 /// # Errors
@@ -1496,7 +1496,7 @@ pub async fn status(db: &mut PgConnection) -> Result<Value> {
 		)
 		.collect();
 	Ok(
-		json!({"entities":counts,"coverage":"partial","retention":"Permanent entity winners; superseded evidence eligible after 30 days; bounded automatic cleanup and explicit maintenance.","baseline_storage":sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('chunks',count(*),'gzip_payload_bytes',coalesce(sum(octet_length(payload)),0),'decoded_with_stamps_bytes',coalesce(sum(raw_bytes),0),'raw_system_bytes',coalesce(sum(raw_system_bytes),0),'system_index_rows',(SELECT count(*) FROM edda_galaxy.baseline_system),'system_index_bytes',pg_total_relation_size('edda_galaxy.baseline_system'),'all_index_bytes',(SELECT coalesce(sum(pg_relation_size(indexrelid)),0) FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy')) FROM edda_galaxy.baseline_chunk").fetch_one(&mut *db).await?,"storage_bytes":sqlx::query_scalar::<_,i64>("SELECT coalesce(sum(pg_total_relation_size(c.oid)),0)::bigint FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid WHERE n.nspname='edda_galaxy' AND c.relkind='r'").fetch_one(&mut *db).await?}),
+		json!({"entities":counts,"coverage":"partial","retention":"Permanent entity winners; superseded evidence eligible after 30 days; bounded automatic cleanup and explicit maintenance.","record_storage":sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('chunks',count(*),'gzip_payload_bytes',coalesce(sum(octet_length(payload)),0),'decoded_with_stamps_bytes',coalesce(sum(raw_bytes),0),'raw_system_bytes',coalesce(sum(raw_system_bytes),0),'system_index_rows',(SELECT count(*) FROM edda_galaxy.system_record_location),'system_index_bytes',pg_total_relation_size('edda_galaxy.system_record_location'),'all_index_bytes',(SELECT coalesce(sum(pg_relation_size(indexrelid)),0) FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy')) FROM edda_galaxy.system_record_chunk").fetch_one(&mut *db).await?,"storage_bytes":sqlx::query_scalar::<_,i64>("SELECT coalesce(sum(pg_total_relation_size(c.oid)),0)::bigint FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid WHERE n.nspname='edda_galaxy' AND c.relkind='r'").fetch_one(&mut *db).await?}),
 	)
 }
 /// # Errors
@@ -1512,9 +1512,9 @@ pub async fn purge_superseded(
 		"cleanup limit must be 1..100000"
 	);
 	let before = timestamp(&json!(before))?;
-	let baseline_cleanup = compact_baseline(db, limit.min(100), dry_run).await?;
+	let record_cleanup = compact_records(db, limit.min(100), dry_run).await?;
 	let mut result = purge_evidence(db, before.as_str(), limit, dry_run).await?;
-	result["baseline_cleanup"] = baseline_cleanup;
+	result["record_cleanup"] = record_cleanup;
 	Ok(result)
 }
 

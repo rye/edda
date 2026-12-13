@@ -80,7 +80,7 @@ walk, so it also belongs to a later summary table.
 | Aggregate per view frustum in PostgreSQL | Rejected | Every pan would aggregate entity rows through the GiST index. The density feed already shows the limit: one query at a time, 16,384 ly, `busy` responses. Individual systems still cost one random read each. |
 | Narrow relational system table, spatially ordered | Rejected for now | About 100 B per row with a name, so about 15 GB of heap at 150M systems plus two indexes. PostgreSQL has no index-organized tables, so forward inserts break the physical order that makes range reads sequential. A covering index restores it at roughly double the space. |
 | Static tile files written by a batch job | Rejected | The dashboard server and PostgreSQL can run on different machines. The database connection is the only channel both are sure to share. Files would need a second distribution path and a second retention policy. |
-| Tile rows in PostgreSQL, built by a batch job | **Recommended** | A tile is one primary-key read plus its out-of-line payload, so a view costs a bounded number of random reads. The store already keeps gzip `bytea` batches (`baseline_chunk`). Tiles are compact: about 16 B per system after gzip. |
+| Tile rows in PostgreSQL, built by a batch job | **Recommended** | A tile is one primary-key read plus its out-of-line payload, so a view costs a bounded number of random reads. The store already keeps gzip `bytea` batches (`system_record_chunk`). Tiles are compact: about 16 B per system after gzip. |
 | Octree instead of quadtree | Rejected | The known galaxy is a disc about 90,000 ly across and a few thousand thick. A quadtree on X/Z with height kept inside each tile matches the existing X/Z grid, index and box reads. It makes the 2D map an ordinary tile pyramid. The cost is that a leaf column includes systems far above and below the view. |
 
 ### Tile pyramid
@@ -516,7 +516,7 @@ ALTER TABLE edda_galaxy.explorer_tile ALTER COLUMN payload SET STORAGE EXTERNAL;
 ```
 
 The payload is already gzip, so `EXTERNAL` storage skips a second compression
-pass, as `baseline_chunk` does. The migration grants `SELECT` on both tables
+pass, as `system_record_chunk` does. The migration grants `SELECT` on both tables
 to the bound public reader, like migrations 0053 and 0054. The dashboard's
 database login needs the same grant. There is no foreign key: generations are
 removed by the builder in batches so no single statement deletes hundreds of
@@ -571,7 +571,7 @@ nothing. Without `--dry-run`, `--limit-ranges` bounds one invocation of a
 resumable build. The [operator section](../GALAXY-SYNC.md#build-galaxy-explorer-tiles)
 documents the command, recovery and measured estimates. The command checks free space on
 the database volume before each write batch, like the backfill worker. It
-takes no baseline lock and no maintenance lease, since it reads the entity
+takes no record write lock and no maintenance lease, since it reads the entity
 table and writes only its own tables.
 
 A block-range walk is sequential, which is the only access pattern slow

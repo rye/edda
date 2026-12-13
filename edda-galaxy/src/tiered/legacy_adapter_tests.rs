@@ -269,7 +269,7 @@ async fn copy_fixture(
 		.bind(3_671_360_037i64)
 		.fetch_one(&mut *db)
 		.await?;
-	ensure!(acquired, "old baseline exclusion unavailable");
+	ensure!(acquired, "record write lock unavailable");
 	let result = async {
 		let mut tx = db.begin().await?;
 		sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
@@ -291,7 +291,7 @@ async fn copy_fixture(
 			"retained copy was not admitted"
 		);
 		let current: (String, i32) = sqlx::query_as(
-			"SELECT chunk,ordinal FROM edda_galaxy.baseline_system WHERE address=$1",
+			"SELECT chunk,ordinal FROM edda_galaxy.system_record_location WHERE address=$1",
 		)
 		.bind(address.to_string())
 		.fetch_one(&mut *tx)
@@ -339,7 +339,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	let overlay = json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0.0"},"message":{"event":"Location","timestamp":"2026-11-02T00:00:00Z","SystemAddress":u64::MAX,"StarSystem":"Overlay winner","StarPos":[200_000,0,0]}});
 	crate::ingest_eddn(&mut owner, &overlay, "newer-overlay").await?;
 	let old_reference: (String, i32) =
-		sqlx::query_as("SELECT chunk,ordinal FROM edda_galaxy.baseline_system")
+		sqlx::query_as("SELECT chunk,ordinal FROM edda_galaxy.system_record_location")
 			.fetch_one(&mut owner)
 			.await?;
 	let now: String = sqlx::query_scalar("SELECT edda_market.effective_now()")
@@ -501,7 +501,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		"old conversion replaced a newer canonical fact"
 	);
 	let current: (String, i32) =
-		sqlx::query_as("SELECT chunk,ordinal FROM edda_galaxy.baseline_system")
+		sqlx::query_as("SELECT chunk,ordinal FROM edda_galaxy.system_record_location")
 			.fetch_one(&mut owner)
 			.await?;
 	let progress: i64 =

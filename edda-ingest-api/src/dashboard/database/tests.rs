@@ -43,7 +43,7 @@ async fn maintenance_request_wire_matrix() {
 		"analyze",
 		"vacuum",
 		"purge_evidence",
-		"compact_baseline",
+		"compact_records",
 		"unknown",
 	] {
 		for (table, table_accepted, no_table) in [
@@ -83,7 +83,7 @@ async fn maintenance_request_wire_matrix() {
 				let limit_accepted = match action {
 					"analyze" | "vacuum" => table_limit,
 					"purge_evidence" => purge_limit,
-					"compact_baseline" => compact_limit,
+					"compact_records" => compact_limit,
 					_ => false,
 				};
 				for (suffix, fields_accepted) in [
@@ -112,8 +112,8 @@ async fn maintenance_request_json_forms() {
 	for (body, accepted) in [
 		(r#"{"action":{"vacuum":null},"table":"entity"}"#, true),
 		(r#"["analyze","entity"]"#, true),
-		(r#"["compact_baseline",null,1,true]"#, true),
-		(r#"["compact_baseline",null]"#, false),
+		(r#"["compact_records",null,1,true]"#, true),
+		(r#"["compact_records",null]"#, false),
 		(r#"["analyze","entity",1,false,0]"#, false),
 		(
 			r#"{"action":"vacuum","table":"entity","table":"entity"}"#,
@@ -160,8 +160,8 @@ fn maintenance_decodes_typed_operations_and_modes() {
 			Mode::Apply,
 		),
 		(
-			br#"{"action":"compact_baseline","limit":5}"#,
-			Operation::CompactBaseline(BatchLimit(5)),
+			br#"{"action":"compact_records","limit":5}"#,
+			Operation::CompactRecords(BatchLimit(5)),
 			Mode::Preview,
 		),
 	] {
@@ -171,7 +171,7 @@ fn maintenance_decodes_typed_operations_and_modes() {
 		br#"{"action":"analyze","table":{"entity":null}}"#.as_slice(),
 		br#"{"action":"vacuum","table":"pg_authid"}"#,
 		br#"{"action":"purge_evidence","limit":10001}"#,
-		br#"{"action":"compact_baseline"}"#,
+		br#"{"action":"compact_records"}"#,
 	] {
 		assert!(decode_operation(body).is_err());
 	}
@@ -260,11 +260,11 @@ async fn storage_previews_and_maintenance_preserve_current_evidence() -> anyhow:
 		);
 	}
 	assert_eq!(
-		run(r#"{"action":"compact_baseline","limit":1}"#).await?["status"],
+		run(r#"{"action":"compact_records","limit":1}"#).await?["status"],
 		"preview"
 	);
 	assert_eq!(
-		run(r#"{"action":"compact_baseline","limit":1,"apply":true}"#).await?["status"],
+		run(r#"{"action":"compact_records","limit":1,"apply":true}"#).await?["status"],
 		"completed"
 	);
 	assert_eq!(

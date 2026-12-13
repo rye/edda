@@ -9,13 +9,13 @@ const actions = {
 	vacuum: "Vacuum + analyze table",
 	analyze: "Analyze table",
 	purge_evidence: "Purge unreferenced evidence older than 30 days",
-	compact_baseline: "Compact baseline chunks",
+	compact_records: "Compact system record chunks",
 } as const;
-const tables = ["entity", "evidence", "baseline_chunk", "baseline_system"] as const;
+const tables = ["entity", "evidence", "system_record_chunk", "system_record_location"] as const;
 type Action = keyof typeof actions;
 type Table = typeof tables[number];
 type Operation = { action: "vacuum" | "analyze"; table: Table } |
-	{ action: "purge_evidence" | "compact_baseline"; limit: number };
+	{ action: "purge_evidence" | "compact_records"; limit: number };
 
 const sizeColumns = [
 	["table_bytes", "Table size"], ["index_bytes", "Index size"], ["total_bytes", "Total size"],
@@ -137,7 +137,7 @@ function Maintenance({ credentials, available, onApplied }: { credentials: Crede
 	}
 
 	const needsTable = action === "vacuum" || action === "analyze";
-	const maximum = action === "compact_baseline" ? 5 : 10000;
+	const maximum = action === "compact_records" ? 5 : 10000;
 	const validLimit = Number.isInteger(Number(limit)) && Number(limit) >= 1 && Number(limit) <= maximum;
 	const operation: Operation | undefined = needsTable ? { action, table } : validLimit ? { action, limit: Number(limit) } : undefined;
 
@@ -192,7 +192,7 @@ function Maintenance({ credentials, available, onApplied }: { credentials: Crede
 			<label>Operation <select value={action} onChange={event => {
 				const next = event.target.value as Action;
 				setAction(next);
-				setLimit(next === "compact_baseline" ? "1" : "1000");
+				setLimit(next === "compact_records" ? "1" : "1000");
 				clear();
 			}}>{Object.entries(actions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
 			{needsTable ? <label>Table <select value={table} onChange={event => {

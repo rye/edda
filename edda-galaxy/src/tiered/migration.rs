@@ -334,7 +334,7 @@ pub async fn migrate_tiered_through(db: &mut PgConnection, target: i32) -> Resul
 				.await?;
 			ensure!(
 				excluded,
-				"a retained baseline operation is active; tiered upgrade refused"
+				"a system record write is active; tiered upgrade refused"
 			);
 		}
 		// Audit the installed predecessor before applying each immutable delta.
@@ -505,7 +505,7 @@ mod tests {
 		let legacy_before: Vec<(i32, String, Value)> =
 			sqlx::query_as(legacy_ledger).fetch_all(&mut db).await?;
 		assert!(legacy_before.iter().map(|row| row.0).eq([
-			36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57, 58
+			36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57, 58, 59
 		]));
 		assert!(
 			audit_tiered(&mut db)

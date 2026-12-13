@@ -118,7 +118,7 @@ fn legacy_commodity_age_checks_supported_range() {
 }
 
 mod migration;
-pub use migration::{migrate, migrate_online};
+pub use migration::{additive_migration_versions, migrate, migrate_online};
 /// Explicit operator setup for standalone deployments. No credentials, role
 /// creation, membership changes, write grants, or SECURITY DEFINER functions.
 ///

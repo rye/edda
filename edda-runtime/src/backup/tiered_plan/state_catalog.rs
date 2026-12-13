@@ -7,8 +7,11 @@ const VIEWS: &[&str] = &[
 	"edda_market.current",
 	"edda_market.retained_history",
 ];
-// Legacy migration shape checks cover these tables. Component dumps retain
-// their data and the coverage sequence; the descriptive row proof omits them.
+// Relations added by registered legacy galaxy migrations, required by name,
+// kind and persistence once their version is recorded. Legacy migration shape
+// checks cover their columns. Component dumps keep their data and the coverage
+// sequence value; the descriptive row proof omits their contents. A unit test
+// fails when edda_galaxy registers an additive migration missing from this list.
 const ADDITIVE_RELATIONS: &[(i32, &str, &str)] = &[
 	(44, "edda_galaxy.import_progress", "r"),
 	(44, "edda_galaxy.coverage_snapshot", "r"),
@@ -55,9 +58,10 @@ async fn inspect(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 		.collect();
 	let expected_count = TABLES.len() + VIEWS.len() + additive.len() + 1;
 	let rows=sqlx::query("SELECT n.nspname::pg_catalog.text||'.'||c.relname::pg_catalog.text AS name,c.relkind::pg_catalog.text AS kind,c.relpersistence::pg_catalog.text AS persistence,c.relrowsecurity AS rls,c.relforcerowsecurity AS force,c.relispartition AS partition,EXISTS(SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) AS inheritance FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind NOT IN ('i','t') ORDER BY n.nspname,c.relname LIMIT $1").bind(i64::try_from(expected_count + 1).map_err(|_| "catalog relation read refused")?).fetch_all(&mut **tx).await.map_err(|_|"catalog relation read refused")?;
-	if rows.len() != expected_count {
-		return Err("catalog relation set mismatch");
-	}
+	// The read is bounded one row past the expected set. Names are distinct, so
+	// a surplus row always includes an unregistered relation; checking names
+	// first reports it as such instead of as a count mismatch.
+	let found = rows.len();
 	let mut seen = std::collections::BTreeSet::new();
 	for row in rows {
 		let name: String = row
@@ -111,6 +115,9 @@ async fn inspect(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 		} else {
 			return Err("unregistered catalog relation");
 		}
+	}
+	if found != expected_count {
+		return Err("registered catalog relation missing");
 	}
 	for table in TABLES {
 		columns(tx, table).await?;

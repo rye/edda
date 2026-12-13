@@ -318,7 +318,8 @@ async fn snapshot_proof(pg: &IsolatedPostgres) -> TestResult {
 	println!("stage: initial publication");
 	publish(&mut owner, pg, 1).await?;
 	sqlx::raw_sql("INSERT INTO edda_galaxy_v1.import_seen VALUES(1,1,1,true,true);INSERT INTO edda_galaxy_v1.import_seen_lease VALUES(true,decode(repeat('ab',32),'hex'),'live');INSERT INTO edda_galaxy.entity(world,kind,key) VALUES('live','system','fixture'),('legacy','system','fixture'),('unknown','system','fixture')").execute(&mut owner).await?;
-	// Actual typed extension storage, observed through the shared borrowed decoder.
+	// Seeded schema-41 packed extension storage (source-json-v1), observed through
+	// the shared borrowed decoder. The production detail writer is not exercised here.
 	{
 		let mut tx = begin(&mut owner).await?;
 		let plan = Projection::new("edda_galaxy_v1.chunk").map_err(anyhow::Error::msg)?;

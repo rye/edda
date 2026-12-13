@@ -74,7 +74,7 @@ impl App {
 		})
 		.await
 	}
-	async fn read_journal_indexes(
+	pub(crate) async fn read_journal_indexes(
 		&self,
 		read: impl FnOnce(&crate::journal_indexes::Indexes, u64, bool) -> Result<Value, Failure>
 		+ Send

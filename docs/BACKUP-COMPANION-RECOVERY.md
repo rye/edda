@@ -9,12 +9,15 @@ format5 records a separate version1 companion summary bound to the enrollment's
 collector and, when present, the Commander profile. It preserves exact stored
 envelope bytes: game contents, capture clocks, original receipt clocks and
 retention labels. Latest snapshots and immutable `market-history/` observations
-have separate digests. Empty directory presence is preserved and bound
+have separate digests. If present, the bounded `.route-history` companion file
+is included in the summary digest and contributes to its byte count. Empty
+directory presence is preserved and bound
 by the manifest's structural/hash checks; hashes do not establish authenticity.
 
 Limits remain 64 latest filenames and 4,096 market observations / 256 MiB history,
 within the existing composite archive file/byte limits. Each envelope is bounded
-by the smaller of the configured file limit and 4 MiB. Capture and restore reject
+by the smaller of the configured file limit and 4 MiB. The route history file
+is additionally limited to 128 envelopes and 8 MiB total. Capture and restore reject
 invalid JSON/envelopes, collector/name/hash mismatches, invalid market identity,
 wrong retention labels, scratch/unknown entries, nested directories, symlinks and
 hardlinks. Regular-file opening uses Unix no-follow/nonblocking checks. The

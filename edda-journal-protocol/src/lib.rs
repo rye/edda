@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 mod companion_context;
+pub mod route_history;
 pub use companion_context::{
 	CompanionUpload, CompanionUploadV2, JournalReference, MARKET_CONTEXT_MAPPING_REVISION,
 	MAX_MARKET_CONTEXT_BYTES, MarketContextAttachmentV2,

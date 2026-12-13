@@ -364,11 +364,9 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 		.error_for_status()?
 		.json()
 		.await?;
-	ensure!(
-		modern["result"]["tools"]
-			.as_array()
-			.is_some_and(|rows| rows.len() == 16)
-	);
+	ensure!(modern["result"]["tools"].as_array().is_some_and(
+		|rows| rows.len() == 17 && rows.iter().any(|r| r["name"] == "get_current_route")
+	));
 	let result: Value = request(&client, &url, &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_commander_context","arguments":{}}})).send().await?.error_for_status()?.json().await?;
 	let context: Value = serde_json::from_str(
 		result["result"]["content"][0]["text"]

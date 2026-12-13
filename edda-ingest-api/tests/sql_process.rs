@@ -993,3 +993,67 @@ async fn sql_http_oversized_private_frame_reports_lag_without_losing_raw_receipt
 	.await??;
 	Ok(())
 }
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL and HTTP route archive replay"]
+async fn sql_plotted_routes_rebuild_after_restart() -> Result<()> {
+	use edda_journal_protocol::CompanionSnapshot;
+	use sha2::{Digest, Sha256};
+
+	const HISTORY: &str = "/v1/commander/routes";
+	const CURRENT: &str = "/v1/commander/routes/current";
+	let mut f = Fixture::new().await?;
+	f.start().await?;
+	let plotted = "2000-01-01T00:00:00Z";
+	let cleared = "2000-01-01T00:01:00Z";
+	let content = json!({"timestamp":plotted,"Route":[
+		{"StarSystem":"Synthetic destination","SystemAddress":u64::MAX,"StarPos":[0,0,0],"StarClass":"N"}
+	]})
+	.to_string();
+	let snapshot = CompanionSnapshot {
+		schema_version: 1,
+		collector_id: COLLECTOR.into(),
+		name: "NavRoute.json".into(),
+		captured_at_unix: 946_684_800,
+		sha256: format!("{:x}", Sha256::digest(content.as_bytes())),
+		content,
+	};
+	f.client
+		.post(format!("{}/v1/collector/files", f.base))
+		.bearer_auth(TRANSPORT)
+		.json(&snapshot)
+		.send()
+		.await?
+		.error_for_status()?;
+	f.post(&batch(vec![
+		record(1, json!({"event":"NavRoute","timestamp":plotted})),
+		record(2, json!({"event":"NavRouteClear","timestamp":cleared})),
+	]))
+	.await?;
+	f.wait_through(2).await?;
+	let history = tokio::time::timeout(Duration::from_secs(8), async {
+		loop {
+			let response = f
+				.client
+				.get(format!("{}{HISTORY}", f.base))
+				.bearer_auth(READER)
+				.send()
+				.await?;
+			if response.status() != StatusCode::SERVICE_UNAVAILABLE {
+				return Ok::<Value, anyhow::Error>(response.error_for_status()?.json().await?);
+			}
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	})
+	.await??;
+	ensure!(history["routes"][0]["plotted_at"] == plotted);
+	ensure!(history["routes"][0]["cleared_at"] == cleared);
+	let current = f.get(CURRENT, READER).await?;
+	ensure!(current["status"] == "cleared");
+	f.stop(true).await?;
+	f.start().await?;
+	ensure!(f.get(HISTORY, READER).await? == history);
+	ensure!(f.get(CURRENT, READER).await? == current);
+	f.stop(true).await?;
+	Ok(())
+}

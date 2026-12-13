@@ -21,10 +21,10 @@ type BodyKey = (SystemAddress, u64);
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Args {
-	/// Zero-based waypoint offset in the latest captured route.
-	offset: Option<usize>,
-	/// Waypoints per page, 1–8. Defaults to 8.
-	limit: Option<usize>,
+	/// Zero-based waypoint offset in the current plotted route.
+	pub(crate) offset: Option<usize>,
+	/// Waypoints per page. The tool description specifies the bound and default.
+	pub(crate) limit: Option<usize>,
 }
 
 struct Waypoint {
@@ -34,6 +34,7 @@ struct Waypoint {
 }
 
 struct RoutePage {
+	status: String,
 	timestamp: Option<String>,
 	snapshot_sha256: Option<String>,
 	waypoints: Vec<Waypoint>,
@@ -49,30 +50,43 @@ fn label(value: &Value, max: usize) -> Option<String> {
 
 impl RoutePage {
 	fn parse(source: &Value, offset: usize, limit: usize) -> Result<Self> {
-		let snapshot = &source["snapshot"];
-		let content = snapshot["content"]
-			.as_str()
-			.context("missing route content")?;
-		let data: Value = serde_json::from_str(content).context("invalid NavRoute.json content")?;
-		let route = data["Route"]
-			.as_array()
-			.context("NavRoute.json has no Route array")?;
-		let waypoints = route
-			.iter()
-			.skip(offset)
-			.take(limit)
-			.map(|waypoint| Waypoint {
-				address: waypoint["SystemAddress"].as_u64().map(SystemAddress::new),
-				name: label(&waypoint["StarSystem"], 128),
-				star_class: label(&waypoint["StarClass"], 32),
-			})
-			.collect();
+		let status = source["status"].as_str().context("missing route status")?;
+		ensure!(
+			matches!(
+				status,
+				"active" | "cleared" | "unobserved" | "never_captured"
+			),
+			"invalid route status"
+		);
+		let route = &source["route"];
+		let (waypoints, total) = if status == "active" {
+			let total = usize::try_from(
+				route["waypoint_count"]
+					.as_u64()
+					.context("missing route waypoint count")?,
+			)?;
+			let waypoints = route["waypoints"]
+				.as_array()
+				.context("missing route waypoints")?
+				.iter()
+				.take(limit.min(total.saturating_sub(offset)))
+				.map(|waypoint| Waypoint {
+					address: serde_json::from_value(waypoint["system_address"].clone()).ok(),
+					name: label(&waypoint["star_system"], 128),
+					star_class: label(&waypoint["star_class"], 32),
+				})
+				.collect();
+			(waypoints, total)
+		} else {
+			(Vec::new(), 0)
+		};
 		Ok(Self {
-			timestamp: label(&data["timestamp"], 64),
-			snapshot_sha256: label(&snapshot["sha256"], 64),
+			status: status.to_owned(),
+			timestamp: label(&route["file_timestamp"], 64),
+			snapshot_sha256: label(&route["snapshot_sha256"], 64),
 			waypoints,
 			offset,
-			total: route.len(),
+			total,
 		})
 	}
 }
@@ -244,7 +258,7 @@ fn compose(
 		.collect();
 	let next = page.offset.saturating_add(systems.len());
 	json!({
-		"route": {"timestamp": page.timestamp, "snapshot_sha256": page.snapshot_sha256},
+		"route": {"status": page.status, "timestamp": page.timestamp, "snapshot_sha256": page.snapshot_sha256},
 		"page": {"offset": page.offset, "total_waypoints": page.total, "next_offset": (next < page.total).then_some(next)},
 		"catalog_status": catalog_status,
 		"catalog_unavailable_reason": catalog_unavailable_reason,
@@ -263,6 +277,10 @@ fn compose(
 	})
 }
 
+pub(crate) fn current_route_path(offset: usize, limit: usize) -> String {
+	format!("/v1/commander/routes/current?offset={offset}&limit={limit}")
+}
+
 impl Bridge {
 	pub(crate) async fn route_neutron_stars(&self, args: Args) -> Result<Value> {
 		let _permit = self
@@ -275,16 +293,12 @@ impl Bridge {
 			(1..=MAX_ROUTE_SYSTEMS).contains(&limit),
 			"route limit must be 1..8"
 		);
-		let source = tokio::time::timeout(
-			DEPENDENCY_DEADLINE,
-			self.get_response_limit(
-				"/v1/commander/files/NavRoute.json",
-				edda_journal_protocol::MAX_BATCH_BYTES,
-			),
-		)
-		.await
-		.context("route file request deadline exceeded")??;
-		let page = RoutePage::parse(&source, args.offset.unwrap_or_default(), limit)?;
+		let offset = args.offset.unwrap_or_default();
+		let path = current_route_path(offset, limit);
+		let source = tokio::time::timeout(DEPENDENCY_DEADLINE, self.get_response(&path))
+			.await
+			.context("current route request deadline exceeded")??;
+		let page = RoutePage::parse(&source, offset, limit)?;
 		let addresses: Vec<_> = page
 			.waypoints
 			.iter()
@@ -353,15 +367,15 @@ mod tests {
 	use super::*;
 
 	fn page(offset: usize, limit: usize) -> RoutePage {
-		let route = r#"{
-			"timestamp":"2026-11-01T00:00:00Z",
-			"Route":[
-				{"SystemAddress":18446744073709551615,"StarSystem":"First","StarClass":"N"},
-				{"SystemAddress":5,"StarSystem":"Second"},
-				{"SystemAddress":2,"StarSystem":"Third","StarClass":"N"}
-			]
-		}"#;
-		let source = json!({"snapshot":{"content":route},"received_at_unix":12});
+		let route = [
+			json!({"system_address":u64::MAX.to_string(),"star_system":"First","star_class":"N"}),
+			json!({"system_address":"5","star_system":"Second"}),
+			json!({"system_address":"2","star_system":"Third","star_class":"N"}),
+		];
+		let waypoints: Vec<_> = route.iter().skip(offset).take(limit).collect();
+		let source = json!({"status":"active","route":{
+			"file_timestamp":"2026-11-01T00:00:00Z","waypoint_count":route.len(),"waypoints":waypoints
+		}});
 		RoutePage::parse(&source, offset, limit).unwrap()
 	}
 

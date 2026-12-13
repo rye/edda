@@ -2333,3 +2333,210 @@ async fn galaxy_directory_trusted_access(temp: &Temp, pool: sqlx::PgPool) -> any
 	}
 	Ok(())
 }
+
+#[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one fixture verifies route APIs through capture, journal replay and restart"
+)]
+async fn plotted_routes_follow_the_processed_archive_and_survive_restart() {
+	use axum::{
+		Router,
+		body::{Body, to_bytes},
+		http::Request,
+	};
+	use edda_journal_protocol::CompanionSnapshot;
+	use sha2::{Digest, Sha256};
+	use tower::ServiceExt;
+
+	const READER: &str = "synthetic-reader-audience-token";
+	const COLLECTOR: &str = "synthetic-collector-audience-token";
+	const HISTORY: &str = "/v1/commander/routes";
+	const CURRENT: &str = "/v1/commander/routes/current";
+
+	let temp = Temp::new();
+	let (_sender, shutdown) = tokio::sync::watch::channel(false);
+	let open = || {
+		let store = Arc::new(Mutex::new(
+			Store::open(temp.0.clone(), "collector".into()).unwrap(),
+		));
+		let app = App {
+			store: store.clone().into(),
+			read_slots: store_reads::slots(),
+			freshness: None,
+			credentials: Credentials::new(COLLECTOR, READER, None, false).unwrap(),
+			commander_id: CommanderId::new("synthetic").unwrap(),
+			collector_id: Arc::new("collector".into()),
+			hub: Hub::new(0),
+			shutdown: shutdown.clone(),
+		};
+		(
+			crate::companion::router(temp.0.join("companion"), app).unwrap(),
+			store,
+		)
+	};
+	let get = async |router: &Router, path: &str| {
+		let response = router
+			.clone()
+			.oneshot(
+				Request::get(path)
+					.header("authorization", format!("Bearer {READER}"))
+					.body(Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(response.status(), StatusCode::OK);
+		assert_eq!(response.headers()["cache-control"], "no-store");
+		serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65536).await.unwrap())
+			.unwrap()
+	};
+	let upload = async |router: &Router, timestamp: &str, targets: &[&str]| {
+		let waypoints: Vec<_> = targets
+			.iter()
+			.map(|target| {
+				json!({
+					"StarSystem":target, "SystemAddress":u64::MAX,
+					"StarPos":[1.5,2.0,3.0], "StarClass":"N",
+				})
+			})
+			.collect();
+		let content = json!({"timestamp":timestamp,"Route":waypoints}).to_string();
+		let snapshot = CompanionSnapshot {
+			schema_version: 1,
+			collector_id: "collector".into(),
+			name: "NavRoute.json".into(),
+			captured_at_unix: 200,
+			sha256: format!("{:x}", Sha256::digest(content.as_bytes())),
+			content,
+		};
+		let response = router
+			.clone()
+			.oneshot(
+				Request::post("/v1/collector/files")
+					.header("authorization", format!("Bearer {COLLECTOR}"))
+					.header("content-type", "application/json")
+					.body(Body::from(serde_json::to_vec(&snapshot).unwrap()))
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(response.status(), StatusCode::OK);
+		snapshot.sha256
+	};
+	let journal = |sequence, event, timestamp| {
+		let mut record = json!({"event":event,"timestamp":timestamp});
+		if event == "FSDJump" {
+			record["SystemAddress"] = json!(u64::MAX);
+			record["StarPos"] = json!([1.5, 2.0, 3.0]);
+		}
+		rec(sequence, &record.to_string())
+	};
+	let (router, store) = open();
+	assert_eq!(get(&router, CURRENT).await["status"], "never_captured");
+	let unauthorized = router
+		.clone()
+		.oneshot(
+			Request::get(CURRENT)
+				.header("authorization", format!("Bearer {COLLECTOR}"))
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+
+	let empty = "2025-12-31T23:59:59Z";
+	upload(&router, empty, &[]).await;
+	assert_eq!(
+		get(&router, CURRENT).await["clear"],
+		json!({"timestamp":empty,"source":"file"})
+	);
+
+	let first = "2026-01-01T00:00:00Z";
+	let second = "2026-01-01T00:01:00Z";
+	let clear = "2026-01-01T00:02:00Z";
+	store
+		.lock()
+		.unwrap()
+		.ingest(batch(vec![journal(1, "NavRoute", first)]))
+		.unwrap();
+	let missed = get(&router, CURRENT).await;
+	assert_eq!(missed["status"], "unobserved");
+	assert!(missed["route"]["waypoints"].is_null());
+	let digest = upload(
+		&router,
+		first,
+		&["Start", "Intermediate", "First destination"],
+	)
+	.await;
+	assert_eq!(
+		upload(
+			&router,
+			first,
+			&["Start", "Intermediate", "First destination"]
+		)
+		.await,
+		digest
+	);
+	let active = get(&router, &format!("{CURRENT}?offset=1&limit=1")).await;
+	assert_eq!(active["status"], "active");
+	assert_eq!(active["route"]["route_id"], format!("{first}:{digest}"));
+	assert_eq!(
+		active["route"]["waypoints"][0]["system_address"],
+		u64::MAX.to_string()
+	);
+	assert_eq!(
+		active["route"]["waypoints"][0]["star_pos"],
+		json!([1.5, 2.0, 3.0])
+	);
+	assert_eq!(active["route"]["page"]["next_offset"], 2);
+	store
+		.lock()
+		.unwrap()
+		.ingest(batch(vec![journal(2, "FSDJump", "2026-01-01T00:00:55Z")]))
+		.unwrap();
+	assert_eq!(
+		get(&router, CURRENT).await["route"]["route_id"],
+		active["route"]["route_id"]
+	);
+
+	upload(
+		&router,
+		"2026-01-01T00:01:02Z",
+		&["Intermediate", "Second destination"],
+	)
+	.await;
+	store
+		.lock()
+		.unwrap()
+		.ingest(batch(vec![
+			journal(3, "NavRoute", second),
+			journal(4, "FSDJump", "2026-01-01T00:01:59Z"),
+			journal(5, "NavRouteClear", clear),
+		]))
+		.unwrap();
+	let history = get(&router, HISTORY).await;
+	assert_eq!(history["routes"].as_array().unwrap().len(), 2);
+	assert_eq!(history["routes"][0]["plotted_at"], second);
+	assert_eq!(history["routes"][0]["cleared_at"], clear);
+	assert_eq!(
+		history["routes"][0]["last_system"]["star_system"],
+		"Second destination"
+	);
+	assert_eq!(history["routes"][1]["plotted_at"], first);
+	assert_eq!(history["routes"][1]["ended_at"], second);
+	assert_eq!(history["routes"][1]["end_reason"], "replotted");
+	assert_eq!(get(&router, CURRENT).await["status"], "cleared");
+	upload(&router, clear, &[]).await;
+	let current = get(&router, CURRENT).await;
+	assert_eq!(
+		current["clear"],
+		json!({"timestamp":clear,"source":"journal"})
+	);
+
+	drop((router, store));
+	let (reopened, _store) = open();
+	assert_eq!(get(&reopened, HISTORY).await, history);
+	assert_eq!(get(&reopened, CURRENT).await, current);
+}

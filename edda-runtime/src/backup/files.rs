@@ -214,6 +214,7 @@ pub(super) fn valid_path(value: &str) -> bool {
 	match folder {
 		"companion" => {
 			edda_journal_protocol::valid_companion_name(name)
+				|| name == edda_journal_protocol::route_history::ROUTE_HISTORY_FILE
 				|| name
 					.strip_prefix("market-history/")
 					.is_some_and(super::companion::valid_market_name)
@@ -266,7 +267,7 @@ fn paths_inner(
 			directory(&entry.path())?;
 			for (index, file) in fs::read_dir(entry.path())?.enumerate() {
 				ensure!(
-					name != "companion" || index < 65,
+					name != "companion" || index < 66,
 					"companion file count exceeds bound"
 				);
 				let file = file?;

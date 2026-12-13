@@ -153,7 +153,36 @@ impl Bridge {
 		)
 	}
 	#[tool(
-		description = "Find cataloged neutron stars along the latest imported NavRoute.json in waypoint order. Report public catalog coverage and exact private Scan evidence separately. Pages contain up to eight systems and preserve the route's original timestamp. An empty candidate list never establishes absence.",
+		description = "Read the private current plotted route and its waypoints. Distinguishes active, cleared, unobserved and never captured. Optional offset and limit page through route waypoints (1–64, default 64).",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_current_route(
+		&self,
+		Parameters(args): Parameters<crate::route_neutron_stars::Args>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		let operation = async {
+			let limit = args.limit.unwrap_or(64);
+			ensure!((1..=64).contains(&limit), "route limit must be 1..64");
+			let path = crate::route_neutron_stars::current_route_path(
+				args.offset.unwrap_or_default(),
+				limit,
+			);
+			self.get(&path).await
+		};
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = operation => result,
+		})
+	}
+
+	#[tool(
+		description = "Find cataloged neutron stars along the current observed plotted route in waypoint order. Report public catalog coverage and exact private Scan evidence separately. Pages contain up to eight systems and preserve the route's original timestamp. An empty candidate list never establishes absence.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,

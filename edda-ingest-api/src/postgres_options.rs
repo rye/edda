@@ -9,12 +9,8 @@ pub(crate) fn connect_options(
 	host: Option<&str>,
 	port: Option<u16>,
 ) -> anyhow::Result<PgConnectOptions> {
-	if host.is_none() && port.is_none() {
-		return Ok(PgConnectOptions::new().database(database).username(user));
-	}
-	// SQLx resolves pgpass after applying the URL's database, login, host and port.
-	remote_url(pool, database, user, host, port)?
-		.parse()
+	// Resolve the password file after applying the database, login, host and port.
+	edda_pg_session::connect_options(Some(&remote_url(pool, database, user, host, port)?))
 		.map_err(|_| anyhow::anyhow!("invalid {pool} database connection options"))
 }
 

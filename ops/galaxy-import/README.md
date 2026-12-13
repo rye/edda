@@ -27,14 +27,17 @@
 
 For direct runs, give the account that runs the galaxy binaries a mode-600
 `$HOME/.pgpass`. To use a different file, set `PGPASSFILE` to its absolute path
-in the process environment and give it the same permissions. Add an entry in
-`host:port:database:user:password` format. For a Unix socket, use the socket
-directory from `DATABASE_URL` or `localhost` as the host field. Use the socket
-directory when sharing the file with the runner's `psql` watchdog, so it also
-works with a custom socket directory. Match the URL's port, database, and login,
-and escape colons and backslashes with a backslash.
-The first matching line wins. A password in `DATABASE_URL` takes precedence
-over `PGPASSWORD`, which takes precedence over the password file.
+in the process environment and give it the same permissions. Files that other
+users can read are ignored with a warning. Add an entry in
+`host:port:database:user:password` format. For a Unix socket, the galaxy
+binaries accept either the socket directory from `DATABASE_URL` or `localhost`
+as the host field. `psql`, including the runner's watchdog, accepts only
+`localhost` for libpq's default socket directory, usually `/tmp`, and only the
+directory path for any other socket directory; use that form when they share
+the file. Match the URL's port, database, and login, and escape colons and
+backslashes with a backslash. The first matching line wins. A password in
+`DATABASE_URL` takes precedence over `PGPASSWORD`, which takes precedence over
+the password file; an empty value counts as unset.
 
 ## Start and monitor an import
 

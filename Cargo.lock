@@ -976,6 +976,7 @@ dependencies = [
  "edda-http",
  "edda-journal-archive",
  "edda-journal-protocol",
+ "edda-pg-session",
  "edda-runtime",
  "edda-test-support",
  "flate2",

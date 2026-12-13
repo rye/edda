@@ -118,6 +118,14 @@ async fn socket_pgpass() -> Result<()> {
 		Some("wrong"),
 		false,
 	)?;
+	for (url, password) in [(url.clone(), Some("")), (format!("{url}&password="), None)] {
+		run(
+			"empty password falls back to the passfile",
+			&url,
+			password,
+			true,
+		)?;
+	}
 	fs::set_permissions(&passfile, fs::Permissions::from_mode(0o640))?;
 	run("group-accessible file", &url, None, false)?;
 	fs::rename(&passfile, pg.root().join(".pgpass"))?;

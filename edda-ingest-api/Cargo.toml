@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 edda-galaxy-sync = { path = "../edda-galaxy-sync" }
 edda-galaxy = { path = "../edda-galaxy" }
+edda-pg-session = { path = "../edda-pg-session" }
 edda-catalog = { path = "../edda-catalog" }
 edda-config = { path = "../edda-config" }
 edda-eddn = { path = "../edda-eddn" }

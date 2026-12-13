@@ -2,7 +2,7 @@
 
 Optional migration32 supplies a reviewed authority transition from a prepared
 SQL API generation into a separately rebuilt parser2/reducer1 generation.
-Optional migrations 35 and 53 extend the same workflow to parsers 3 and 4
+Optional migrations 35 and 55 extend the same workflow to parsers 3 and 4
 with reducer 1. Running `parser setup` installs and checks these migrations
 in order. Raw files remain the source of journal content. The operation
 replays those files into the new generation.
@@ -10,7 +10,11 @@ replays those files into the new generation.
 Default authorities use parser 1 with reducer 1. The binary supports parsers 1
 through 4 with reducer 1 and uses the parser version declared by each generation
 for reproducible reads and replay. The `new-generation` command defaults to
-parser 1. Select parsers 2 through 4 explicitly.
+parser 1. Select parsers 2 through 4 explicitly. A fresh SQL commander binds its
+first API authority at parser 1, because `parser setup` needs that authority;
+upgrade it with the steps below. Filesystem stores keep no parser version, so
+`--journal-parser-version` also defaults to 1 to leave existing deployments
+unchanged.
 
 Parser3 inherits the corrections below and adds [material consumption/rewards
 and inventory-neutral event classification](JOURNAL-EVENT-SUPPORT.md).
@@ -54,6 +58,27 @@ edda-catalog-cli --database <database> runtime commander parser upgrade \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --plan-file <reviewed-parser-plan.json>
 ```
+
+`rebuild` stops at its `--max-seconds` deadline and resumes from its last
+committed checkpoint. Repeat it until its `processed_through` equals the active
+generation's; `parser plan` refuses an incomplete target.
+
+### Rollback
+
+Before `parser upgrade`, nothing active has changed. Discard the rebuilt
+generation with the [abandoned-build abort](COMMANDER-ABANDONED-BUILDS.md) and
+restart the API on its existing authority.
+
+After `parser upgrade`, the workflow refuses a lower target parser, so there is
+no in-place downgrade. The retired parser 3 checkpoint stays immutable until
+lifecycle pruning removes its payload. To return to parser 3, restore a commander
+backup taken before the upgrade, using the [commander recovery](BACKUP-COMMANDER-RECOVERY.md)
+and [physical rebind](COMMANDER-REBIND.md) procedures. Take that backup with the
+API writer stopped before running `parser setup`.
+
+Migration 55 only widens parser guards and cannot be uninstalled. Once
+`parser setup` installs it, binaries without parser 4 refuse that database's
+backups, so keep the parser 4 binary for any later restore.
 
 The required limits document contains `max_files`, `max_records`,
 `max_archive_bytes` and `max_seconds`, with the finite bounds in
@@ -110,7 +135,7 @@ identities remain. Nothing expires raw receipts, identities or transition facts.
 
 Backups with migration 32 use commander Snapshot version 4 and record the
 authority-transition count and digest. Binaries need to recognize each installed
-migration, including 35 and 53, to restore the backup. Snapshot versions1/2/3 omit these fields unchanged. Restore retains
+migration, including 35 and 55, to restore the backup. Snapshot versions1/2/3 omit these fields unchanged. Restore retains
 the complete ledger under quarantine; explicit physical rebind appends its own
 exact edge and preserves the supported parser pair. Hashes detect corruption and
 stale metadata, not arbitrary reducer semantics supplied by a trusted private
@@ -118,6 +143,7 @@ writer or administrator.
 
 ```text
 cargo test -p edda-commander-state --test parser_versions
+cargo test -p edda-commander-state --test parser_replay_golden
 cargo test -p edda-runtime --test commander_parser_upgrade -- --ignored
 cargo test -p edda-catalog-cli --test commander_enrollment -- --ignored
 cargo test -p edda-ingest-api --test sql_process corrected_parser_rebuild_is_visible -- --ignored

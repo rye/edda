@@ -170,6 +170,7 @@ fn benchmark_gzip_parser() -> Result<()> {
 	let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
 	gzip.write_all(b"[")?;
 	let mut raw = Vec::new();
+	let mut object_bytes = 0;
 	for ordinal in 1..=RECORDS {
 		let bodies = (0..12 + ordinal % 17)
 			.map(|id| {
@@ -197,6 +198,7 @@ fn benchmark_gzip_parser() -> Result<()> {
 				"bodies": bodies,
 			}),
 		)?;
+		object_bytes += raw.len();
 		gzip.write_all(&raw)?;
 	}
 	gzip.write_all(b"]")?;
@@ -249,7 +251,7 @@ fn benchmark_gzip_parser() -> Result<()> {
 	);
 	assert!(expected.next().is_none());
 	assert_eq!(proof.0, RECORDS);
-	assert!((0..RECORDS).contains(&proof.1));
+	assert!((1..RECORDS).contains(&proof.1));
 
 	let mut rates = [Vec::new(), Vec::new()];
 	for round in 0..5 {
@@ -265,10 +267,16 @@ fn benchmark_gzip_parser() -> Result<()> {
 		rate.sort_by(f64::total_cmp);
 	}
 	let (old, new) = (rates[0][2], rates[1][2]);
+	let average_bytes = object_bytes as f64 / RECORDS as f64;
 	eprintln!(
-		"{RECORDS} records, {} selected, {} gzip bytes: {old:.0} -> {new:.0} records/s ({:.2}x), median of five",
+		"{RECORDS} records, {} selected, {average_bytes:.0} bytes/record, {} gzip bytes",
 		proof.1,
 		fixture.len(),
+	);
+	eprintln!(
+		"Median of five: {old:.0} -> {new:.0} records/s, {:.1} -> {:.1} uncompressed object MB/s ({:.2}x)",
+		old * average_bytes / 1e6,
+		new * average_bytes / 1e6,
 		new / old,
 	);
 	Ok(())

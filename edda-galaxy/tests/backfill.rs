@@ -438,7 +438,21 @@ async fn toast_order_survives_refs_change_and_resume() -> Result<()> {
 	.fetch_one(&mut writer)
 	.await?;
 	assert_eq!(current_id, value_id);
-	assert_eq!(batch(&mut db, &Visit, 0, 2, None).await?.unwrap().chunks, 2);
+	// Retire the next listed chunk other than the one whose refs changed.
+	let retired: String = sqlx::query_scalar(
+		"SELECT hash FROM pg_temp.edda_backfill_work WHERE hash<>$1
+		 ORDER BY value_id, hash OFFSET 3 LIMIT 1",
+	)
+	.bind(&hash)
+	.fetch_one(&mut db)
+	.await?;
+	sqlx::raw_sql(&format!(
+		"BEGIN; DELETE FROM edda_galaxy.baseline_system WHERE chunk='{retired}';
+		UPDATE edda_galaxy.baseline_chunk SET refs=0 WHERE hash='{retired}'; COMMIT"
+	))
+	.execute(&mut writer)
+	.await?;
+	assert_eq!(batch(&mut db, &Visit, 0, 2, None).await?.unwrap().chunks, 1);
 	db.close().await?;
 
 	let mut db = database.connect().await?;
@@ -455,7 +469,7 @@ async fn toast_order_survives_refs_change_and_resume() -> Result<()> {
 			.fetch_all(&mut db)
 			.await?;
 	assert_eq!(visited, expected);
-	assert_eq!(visited.len(), 8);
+	assert_eq!(visited.len(), 7);
 	assert_ne!(visited, {
 		sqlx::query_scalar::<_, String>(
 			"SELECT address FROM edda_galaxy.baseline_system ORDER BY chunk",

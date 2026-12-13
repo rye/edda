@@ -10,6 +10,7 @@ mod parser;
 mod parser_tests;
 mod reporting;
 mod scope;
+mod shard_queue;
 mod spansh;
 mod spansh_chain;
 mod spool;
@@ -250,6 +251,8 @@ enum Command {
 		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
 	},
+	/// Import and retire verified Spansh shards from a local inbox.
+	ImportShards(shard_queue::Args),
 	/// Select the smallest newer rolling dump that extends continuous coverage.
 	Reconcile {
 		#[arg(long)]
@@ -731,7 +734,7 @@ async fn import_artifact(
 				stop: &stop,
 				artifact: &identity,
 				coverage_artifact: Some((&coverage_source, bootstrap_month)),
-				checkpoint: &progress_path,
+				checkpoint: spansh::CheckpointTarget::File(&progress_path),
 				guard: &guard,
 				limit: &limit,
 			}
@@ -1288,6 +1291,7 @@ async fn run() -> Result<()> {
 			)
 			.await?;
 		}
+		Command::ImportShards(args) => shard_queue::run(&c.database_url, &guard, args).await?,
 		Command::Reconcile {
 			manifests,
 			reserve_bytes,
@@ -1844,6 +1848,11 @@ fn decode<'a>(source: impl Read + 'a, encoding: &str) -> Result<Box<dyn Read + '
 		"gzip" => Box::new(flate2::read::MultiGzDecoder::new(source)),
 		"bzip2" => Box::new(bzip2::read::MultiBzDecoder::new(source)),
 		"raw" => Box::new(source),
+		"zstd" => {
+			let mut decoder = zstd::stream::read::Decoder::new(source)?;
+			decoder.window_log_max(27)?;
+			Box::new(decoder)
+		}
 		_ => anyhow::bail!("unknown encoding"),
 	})
 }

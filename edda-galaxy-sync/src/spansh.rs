@@ -6,6 +6,7 @@ use crate::{
 	download::Artifact,
 	is_clean_import_stop, parser, reporting,
 	scope::Scope,
+	shard_queue::ShardCheckpoint,
 	spansh_chain,
 	storage::atomic,
 	timed_checkpoint,
@@ -247,9 +248,15 @@ pub struct Import<'a> {
 	pub stop: &'a AtomicBool,
 	pub artifact: &'a str,
 	pub coverage_artifact: Option<(&'a Artifact, bool)>,
-	pub checkpoint: &'a Path,
+	pub checkpoint: CheckpointTarget<'a>,
 	pub guard: &'a ResourceGuard,
 	pub limit: &'a crate::storage_limit::StorageLimit,
+}
+
+#[derive(Clone, Copy)]
+pub enum CheckpointTarget<'a> {
+	File(&'a Path),
+	Shard(&'a ShardCheckpoint<'a>),
 }
 
 impl Import<'_> {
@@ -297,8 +304,15 @@ impl Import<'_> {
 				}
 				checkpoint.progress = complete;
 				checkpoint.input_bytes = Some(bytes);
+				if let CheckpointTarget::Shard(shard) = self.checkpoint {
+					shard.check_space()?;
+					handle.block_on(shard.finish(db, &checkpoint.progress))?;
+				}
 				Ok(())
 			});
+			if result.is_err() {
+				checkpoint.progress.complete = false;
+			}
 			let stopped = result.as_ref().is_err_and(is_clean_import_stop);
 			// On every exit, only the latest successfully committed prefix can be
 			// published. A parser error leaves an unfinished chunk for replay.
@@ -333,6 +347,9 @@ impl Import<'_> {
 			anyhow::ensure!(!send.is_closed(), "Spansh writer stopped");
 			chunks.accept(n, self.scope.spansh_decision(&v), v, bytes.get(), &mut emit)
 		})?;
+		if let CheckpointTarget::Shard(shard) = self.checkpoint {
+			shard.check_count(scanned)?;
+		}
 		check_import_interrupt(self.stop)?;
 		drop(reader);
 		artifact_reader.finish()?;
@@ -371,26 +388,56 @@ impl Import<'_> {
 			let Some(first) = first else { return Ok(()) };
 			check_import_interrupt(self.stop)?;
 			if first.batch.values.is_empty() {
+				if matches!(self.checkpoint, CheckpointTarget::Shard(_)) {
+					self.admit(db, budget).await?;
+					self.save_group(db, &first, &checkpoint.progress, &RejectionCounts::default())
+						.await?;
+				}
 				checkpoint.committed(first.batch);
 				continue;
 			}
 			self.admit(db, budget).await?;
 			check_import_interrupt(self.stop)?;
-			let (batches, counts, result) =
-				self.group(first, recv, &mut pending, db, budget).await?;
+			let (batches, counts, result) = self
+				.group(first, recv, &mut pending, (db, budget), &checkpoint.progress)
+				.await?;
 			for batch in batches {
 				reporting.spansh(&batch.batch.values);
 				checkpoint.committed(batch.batch);
 			}
-			checkpoint.progress.skipped_future_patches += counts.future;
-			checkpoint.progress.dropped_older_fields += counts.older;
+			counts.add_to(&mut checkpoint.progress);
 			result?;
 		}
 	}
 
 	async fn admit(&self, db: &mut PgConnection, budget: &mut budget::Monitor) -> Result<()> {
-		self.guard.check(self.limit)?;
+		self.check_space()?;
 		budget.check(db).await
+	}
+
+	fn check_space(&self) -> Result<()> {
+		self.guard.check(self.limit)?;
+		if let CheckpointTarget::Shard(shard) = self.checkpoint {
+			shard.check_space()?;
+		}
+		Ok(())
+	}
+
+	async fn save_group(
+		&self,
+		db: &mut PgConnection,
+		last: &ReadyBatch,
+		previous: &Progress,
+		counts: &RejectionCounts,
+	) -> Result<()> {
+		if let CheckpointTarget::Shard(shard) = self.checkpoint {
+			let mut progress = last.batch.progress.clone();
+			progress.skipped_future_patches = previous.skipped_future_patches;
+			progress.dropped_older_fields = previous.dropped_older_fields;
+			counts.add_to(&mut progress);
+			shard.save(db, &progress, false).await?;
+		}
+		Ok(())
 	}
 
 	async fn group(
@@ -398,8 +445,8 @@ impl Import<'_> {
 		first: ReadyBatch,
 		recv: &mut OrderedPreparation,
 		pending: &mut Option<ReadyBatch>,
-		db: &mut PgConnection,
-		budget: &mut budget::Monitor,
+		(db, budget): (&mut PgConnection, &mut budget::Monitor),
+		previous: &Progress,
 	) -> Result<(Vec<ReadyBatch>, RejectionCounts, Result<()>)> {
 		let mut batches = vec![first];
 		let mut tx = db.begin().await?;
@@ -441,20 +488,22 @@ impl Import<'_> {
 					}
 				}
 			}
+			self.save_group(&mut tx, batches.last().unwrap(), previous, &counts)
+				.await?;
 			Ok(counts)
 		}
 		.await;
 		let attempt = timings.finish(tx, written).await?;
 		let counts = match attempt {
 			Ok(counts) => counts,
-			Err(error) => self.retry_group(db, budget, &batches, error).await?,
+			Err(error) => self.retry_group(db, budget, &batches, previous, error).await?,
 		};
 		Ok((batches, counts, stopped))
 	}
 
 	fn can_extend(&self, budget: &budget::Monitor) -> Result<bool> {
 		check_import_interrupt(self.stop)?;
-		self.guard.check(self.limit)?;
+		self.check_space()?;
 		Ok(!budget.sample_due()?)
 	}
 
@@ -466,6 +515,7 @@ impl Import<'_> {
 		db: &mut PgConnection,
 		budget: &mut budget::Monitor,
 		batches: &[ReadyBatch],
+		previous: &Progress,
 		mut error: anyhow::Error,
 	) -> Result<RejectionCounts> {
 		let mut retries = 0;
@@ -481,12 +531,14 @@ impl Import<'_> {
 				for batch in batches {
 					if !batch.batch.values.is_empty() {
 						check_import_interrupt(self.stop)?;
-						self.guard.check(self.limit)?;
+						self.check_space()?;
 						timings
 							.ingest(&mut tx, batch, self.artifact, &mut counts)
 							.await?;
 					}
 				}
+				self.save_group(&mut tx, batches.last().unwrap(), previous, &counts)
+					.await?;
 				Ok(counts)
 			}
 			.await;
@@ -504,6 +556,13 @@ impl Import<'_> {
 struct RejectionCounts {
 	future: u64,
 	older: u64,
+}
+
+impl RejectionCounts {
+	fn add_to(&self, progress: &mut Progress) {
+		progress.skipped_future_patches += self.future;
+		progress.dropped_older_fields += self.older;
+	}
 }
 
 /// Count attempts for latency and errors, but assign rows only after outer commit.
@@ -609,11 +668,14 @@ impl Checkpoint {
 
 	async fn publish(
 		&mut self,
-		path: &Path,
+		target: CheckpointTarget<'_>,
 		reporting: &mut reporting::Import,
 		stopped: bool,
 	) -> Result<()> {
-		self.persist(path)?;
+		match target {
+			CheckpointTarget::File(path) => self.persist(path)?,
+			CheckpointTarget::Shard(_) => self.cadence.published(),
+		}
 		reporting
 			.publish(&self.progress, self.input_bytes, stopped)
 			.await;

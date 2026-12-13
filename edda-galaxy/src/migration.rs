@@ -10,6 +10,11 @@ const TELEMETRY: &[(i32, &str, &str)] = &[
 		include_str!("../../migrations/0045_galaxy_write_timing.sql"),
 		"write timing",
 	),
+	(
+		47,
+		include_str!("../../migrations/0047_galaxy_shard_import.sql"),
+		"shard import",
+	),
 ];
 
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {

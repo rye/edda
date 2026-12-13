@@ -484,3 +484,73 @@ fn process_death_before_publish_resumes_cleanly() -> Result<()> {
 	assert!(!output.join("shard.part").exists());
 	verify_shards(&output, &result, &records)
 }
+
+#[test]
+fn stop_check_interrupts_between_reads_and_writes_and_resumes() -> Result<()> {
+	#[derive(Debug)]
+	struct Stop;
+	impl std::fmt::Display for Stop {
+		fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+			f.write_str("stop requested")
+		}
+	}
+	impl std::error::Error for Stop {}
+
+	let tmp = tempdir()?;
+	let source = tmp.path().join("source.gz");
+	let records = records(620_000);
+	fs::write(&source, gzip(&records)?)?;
+	let input = Input::Local(source);
+	let fresh = split(
+		&input,
+		&tmp.path().join("fresh"),
+		"full",
+		policy(Some(2)),
+		1,
+		0,
+	)?;
+	let mut interrupted_runs = 0;
+	// Sample stop points across startup, source reads, shard writes and commits.
+	for stop_at in (0..32).map(|step| 1_u64 << step) {
+		let out = tmp.path().join(format!("stop-{stop_at}"));
+		let checks = std::cell::Cell::new(0_u64);
+		let check = || {
+			checks.set(checks.get() + 1);
+			if checks.get() == stop_at {
+				return Err(io::Error::other(Stop));
+			}
+			Ok(())
+		};
+		let result = run_with_check(
+			&input,
+			&out,
+			"full",
+			policy(Some(2)),
+			1,
+			&Client::new(),
+			(0, &|_| Ok(u64::MAX), |_| Ok(()), &check),
+		);
+		let Err(error) = result else {
+			break;
+		};
+		interrupted_runs += 1;
+		// The binary maps this marker to exit 130, so it must survive the
+		// inflate and zstd wrappers unchanged.
+		assert!(
+			error
+				.chain()
+				.filter_map(|cause| cause.downcast_ref::<io::Error>())
+				.filter_map(io::Error::get_ref)
+				.any(<dyn std::error::Error + Send + Sync>::is::<Stop>),
+			"stop {stop_at}: {error:#}"
+		);
+		assert!(!out.join("shard.part").exists(), "stop {stop_at}");
+		if out.join("manifest.json").exists() {
+			assert!(!manifest(&out)?.complete, "stop {stop_at}");
+		}
+		let resumed = split(&input, &out, "full", policy(Some(2)), 1, 0)?;
+		assert_eq!(resumed, fresh, "stop {stop_at}");
+	}
+	assert!(interrupted_runs > 3, "{interrupted_runs} interrupted runs");
+	Ok(())
+}

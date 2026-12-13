@@ -10,8 +10,12 @@ use tokio::{
 	time::timeout,
 };
 
-const BYTES: u64 = 64 * 1024 * 1024;
-const WAIT: Duration = Duration::from_secs(120);
+// A sparse part this large cannot finish hashing before the signal lands, even
+// on a fast runner. Without a stop check between reads, hashing would outlast
+// the binary's 30-second shutdown deadline and exit 124 instead of 130.
+const BYTES: u64 = 256 * 1024 * 1024 * 1024;
+// A hang guard, not a latency bound: the exit status proves the prompt stop.
+const WAIT: Duration = Duration::from_secs(300);
 
 fn command(root: &Path) -> Command {
 	let mut command = Command::new(env!("CARGO_BIN_EXE_edda-galaxy-sync"));
@@ -68,10 +72,14 @@ async fn interrupt_hash(command: &mut Command, part: &Path) -> Result<()> {
 		unsafe { libc::kill(pid, libc::SIGTERM) } == 0,
 		"send SIGTERM"
 	);
-	let status = timeout(Duration::from_secs(3), child.wait())
+	let status = timeout(WAIT, child.wait())
 		.await
-		.context("waiting for prompt exit after SIGTERM")??;
-	assert_eq!(status.code(), Some(130));
+		.context("waiting for exit after SIGTERM")??;
+	assert_eq!(
+		status.code(),
+		Some(130),
+		"124 means hashing ignored the stop"
+	);
 	assert_eq!(part.metadata()?.len(), BYTES);
 	assert!(part.with_extension("part.synced").exists());
 	assert!(!part.with_extension("artifact").exists());
@@ -81,7 +89,10 @@ async fn interrupt_hash(command: &mut Command, part: &Path) -> Result<()> {
 }
 
 #[tokio::test]
-async fn catch_up_sigterm_stops_hash_and_download_reuses_the_part() -> Result<()> {
+// Resuming the same bytes without a download is covered deterministically by
+// `download::tests::interrupted_download_hash_keeps_part_and_resumes_without_download`;
+// rehashing this sparse part here would take minutes.
+async fn catch_up_sigterm_stops_hashing_and_keeps_the_part() -> Result<()> {
 	let temp = tempfile::tempdir()?;
 	let root = temp.path().join("sync");
 	success(command(&root).arg("init")).await?;
@@ -112,22 +123,7 @@ async fn catch_up_sigterm_stops_hash_and_download_reuses_the_part() -> Result<()
 		&part,
 	)
 	.await?;
-	let single = temp.path().join("manifest.json");
-	fs::write(&single, &manifest)?;
-	success(
-		command(&root)
-			.args(["download", "--reserve-bytes", "0", "--manifest"])
-			.arg(single),
-	)
-	.await?;
-	let receipt: serde_json::Value =
-		serde_json::from_reader(fs::File::open(part.with_extension("verified.json"))?)?;
-	assert_eq!(
-		receipt["sha256"],
-		"3b6a07d0d404fab4e23b6d34bc6696a6a312dd92821332385e5af7c01c421351"
-	);
-	assert_eq!(part.with_extension("artifact").metadata()?.len(), BYTES);
-	assert!(!part.exists());
+	assert!(!root.join("catch-up-state.json").exists());
 	Ok(())
 }
 

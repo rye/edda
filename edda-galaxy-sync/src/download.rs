@@ -124,7 +124,9 @@ async fn fetch_with_sync(
 	let a = a.clone();
 	crate::interruptible_blocking(shutdown, move |stop| {
 		let _guard = guard;
-		finish_download(&a, &dir, &final_path, &part, &synced, stop)?;
+		finish_download(&a, &dir, &final_path, &part, &synced, || {
+			crate::check_import_interrupt(stop)
+		})?;
 		Ok(final_path)
 	})
 	.await
@@ -182,34 +184,39 @@ async fn download_part(
 	Ok(())
 }
 
-fn hash_download(file: &mut File, size: u64, stop: &AtomicBool) -> Result<(String, FileStamp)> {
+fn hash_download(
+	file: &mut File,
+	size: u64,
+	check: impl Fn() -> Result<()>,
+) -> Result<(String, FileStamp)> {
 	eprintln!("Verifying downloaded artifact SHA256");
-	hash_file_with_check(file, size, || crate::check_import_interrupt(stop))
+	hash_file_with_check(file, size, check)
 }
 
+/// Verify a downloaded artifact and publish its receipt. `check` runs between
+/// 64 KiB reads, so a stop leaves the `.part` or artifact for a later full rehash.
 fn finish_download(
 	a: &Artifact,
 	dir: &Path,
 	final_path: &Path,
 	part: &Path,
 	synced: &Path,
-	stop: &AtomicBool,
+	check: impl Fn() -> Result<()>,
 ) -> Result<()> {
-	let check = || crate::check_import_interrupt(stop);
 	check()?;
 	if final_path.with_extension("complete.json").exists() {
-		check_receipt(final_path, a, false, check)?;
+		check_receipt(final_path, a, false, &check)?;
 		return Ok(());
 	}
 	if final_path.exists() {
-		let (digest, stamp) = hash_download(&mut open_artifact(final_path)?, a.bytes, stop)?;
+		let (digest, stamp) = hash_download(&mut open_artifact(final_path)?, a.bytes, &check)?;
 		check()?;
 		check_digest(a, &digest)?;
 		publish_receipt(final_path, digest, stamp)?;
 		return Ok(());
 	}
 	let mut file = open_artifact(part)?;
-	let (digest, stamp) = hash_download(&mut file, a.bytes, stop)?;
+	let (digest, stamp) = hash_download(&mut file, a.bytes, &check)?;
 	check()?;
 	check_digest(a, &digest)?;
 	// Crash between publication and receipt is recoverable by validating the published file.
@@ -750,7 +757,7 @@ mod tests {
 
 	#[test]
 	fn receipt_rehash_checks_stop_between_reads() -> Result<()> {
-		use std::{cell::Cell, sync::atomic::Ordering, time::Instant};
+		use std::{cell::Cell, sync::atomic::Ordering};
 
 		let (_root, mut a, path) = legacy_fixture()?;
 		a.bytes = 1024 * 1024 * 1024;
@@ -760,7 +767,6 @@ mod tests {
 			.set_len(a.bytes)?;
 		let stop = AtomicBool::new(false);
 		let checks = Cell::new(0);
-		let start = Instant::now();
 		let result = check_receipt(&path, &a, false, || {
 			checks.set(checks.get() + 1);
 			if checks.get() == 4 {
@@ -769,8 +775,54 @@ mod tests {
 			crate::check_import_interrupt(&stop)
 		});
 		assert!(result.as_ref().is_err_and(crate::import_interrupted));
-		assert!(start.elapsed() < Duration::from_secs(2));
+		// A 1 GiB file is 16384 reads; stopping on the fourth check proves the
+		// hash stopped between reads instead of finishing the file.
+		assert_eq!(checks.get(), 4);
 		assert!(!path.with_extension("verified.json").exists());
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn interrupted_download_hash_keeps_part_and_resumes_without_download() -> Result<()> {
+		use std::cell::Cell;
+
+		// Port 1 refuses connections, so any download attempt fails the resume.
+		let mut a = artifact("http://127.0.0.1:1/dump".into());
+		let body: Vec<u8> = (0..=u8::MAX).cycle().take(4 * 64 * 1024 + 7).collect();
+		a.bytes = body.len() as u64;
+		a.sha256 = Some(format!("{:x}", Sha256::digest(&body)));
+		let root = tempfile::tempdir()?;
+		let dir = root.path().join("artifacts");
+		fs::create_dir(&dir)?;
+		let final_path = dir.join(format!("{}.artifact", a.id()));
+		let part = final_path.with_extension("part");
+		let synced = part.with_extension("part.synced");
+		fs::write(&part, &body)?;
+		atomic(&synced, &a.bytes)?;
+
+		// Five reads hash the body, so the fifth check falls between reads. Without
+		// per-read checks, verification makes only four checks and succeeds.
+		let checks = Cell::new(0);
+		let result = finish_download(&a, &dir, &final_path, &part, &synced, || {
+			checks.set(checks.get() + 1);
+			if checks.get() == 5 {
+				return Err(crate::ImportInterrupted.into());
+			}
+			Ok(())
+		});
+		assert!(result.as_ref().is_err_and(crate::import_interrupted));
+		assert_eq!(checks.get(), 5);
+		assert_eq!(fs::read(&part)?, body);
+		assert!(synced.exists());
+		assert!(!final_path.exists());
+		assert!(!final_path.with_extension("complete.json").exists());
+		assert!(!final_path.with_extension("verified.json").exists());
+
+		assert_eq!(fetch_fixture(root.path(), &a).await?, final_path);
+		assert_eq!(fs::read(&final_path)?, body);
+		assert!(!part.exists());
+		assert!(!synced.exists());
+		verified(root.path(), &a, false)?;
 		Ok(())
 	}
 

@@ -719,9 +719,11 @@ admission, settles the open transaction group, and publishes committed progress.
 An interrupted import exits 130, or 0 if the import completed. The 30-second
 shutdown deadline applies when draining verification or import work. An expired
 deadline exits 124. Direct imports and the download and import phases of
-reconcile use the same behavior. Reconcile discovery retains the default
-signal behavior. Archive catch-up exits with status 130 when a signal leaves an
-archive pending. A completed list publishes its final state before exiting
+reconcile use the same behavior. SIGTERM during reconcile discovery still
+exits with status 143. `download`, `verify`, `adopt` and `split` also stop
+between reads on either signal and exit 130 without publishing a receipt or a
+partial shard. A second signal during the shutdown deadline is ignored. Archive
+catch-up exits with status 130 when a signal leaves an archive pending. A completed list publishes its final state before exiting
 with status 0. Capture remains independent.
 
 By default, `maintain` retains one completed source artifact per rolling tier

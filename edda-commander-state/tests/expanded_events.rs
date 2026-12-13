@@ -1,5 +1,7 @@
 //! Synthetic fixtures: never commit private commander journal payloads.
-use edda_commander_state::{EXPANDED_PARSER_VERSION, Projection, StoredRecord};
+use edda_commander_state::{
+	EXPANDED_PARSER_VERSION, MATERIAL_NEUTRAL_PARSER_VERSION, Projection, StoredRecord,
+};
 use serde_json::{Value, json};
 
 fn state(version: u32) -> Projection {
@@ -103,6 +105,47 @@ fn neutral_events_preserve_counts_completeness_and_observation_times() {
 	assert_eq!(p.unknown_events, 1);
 	assert!(p.inventory_complete.values().all(|v| !*v));
 }
+#[test]
+fn parser_four_preserves_inventory_after_data_sales_and_other_neutral_events() {
+	for event in [
+		json!({"event":"ClearImpound","ShipID":7}),
+		json!({"event":"RefuelPartial","Cost":53,"Amount":1.5}),
+		json!({"event":"Screenshot","Filename":"synthetic.bmp","Width":800,"Height":600}),
+		json!({"event":"SellExplorationData","Systems":["Synthetic"],"TotalEarnings":900}),
+		json!({"event":"SellOrganicData","MarketID":1,"BioData":[{"Value":300,"Bonus":0}]}),
+	] {
+		let mut legacy = state(EXPANDED_PARSER_VERSION);
+		assert_eq!(apply(&mut legacy, event.clone()), "unsupported_event");
+		assert_eq!(legacy.unknown_events, 1);
+		assert!(legacy.inventory_complete.values().all(|v| !*v));
+
+		let mut current = state(MATERIAL_NEUTRAL_PARSER_VERSION);
+		let mut expected = current.clone();
+		expected.processed_through += 1;
+		assert_eq!(apply(&mut current, event), "ignored_known_event");
+		assert!(current.inventory_complete.values().all(|v| *v));
+		assert_eq!(
+			serde_json::to_value(&current).unwrap(),
+			serde_json::to_value(expected).unwrap()
+		);
+	}
+}
+
+#[test]
+fn parser_four_does_not_assume_microresource_trades_are_neutral() {
+	for event in ["BuyMicroResources", "SellMicroResources"] {
+		let mut p = state(MATERIAL_NEUTRAL_PARSER_VERSION);
+		assert_eq!(
+			apply(
+				&mut p,
+				json!({"event":event,"MicroResources":[{"Category":"Raw","Name":"iron","Count":2}]})
+			),
+			"unsupported_event"
+		);
+		assert!(p.inventory_complete.values().all(|v| !*v));
+	}
+}
+
 #[test]
 fn legacy_versions_keep_their_original_unsupported_semantics() {
 	for version in [1, 2] {

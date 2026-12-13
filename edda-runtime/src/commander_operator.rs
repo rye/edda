@@ -68,7 +68,7 @@ pub enum Command {
 	},
 	/// Record the current binary's supported versions in a new inactive generation.
 	NewGeneration {
-		#[arg(long,default_value_t=1,value_parser=clap::value_parser!(u32).range(1..=3))]
+		#[arg(long,default_value_t=1,value_parser=clap::value_parser!(u32).range(1..=i64::from(edda_commander::MATERIAL_NEUTRAL_PARSER_VERSION)))]
 		parser_version: u32,
 	},
 	Rebuild {

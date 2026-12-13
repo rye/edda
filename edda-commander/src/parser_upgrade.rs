@@ -14,7 +14,7 @@ use std::{
 	time::{Duration, Instant},
 };
 use uuid::Uuid;
-const MIGRATIONS: [(i32, &str); 2] = [
+const MIGRATIONS: [(i32, &str); 3] = [
 	(
 		32,
 		include_str!("../../migrations/0032_commander_parser_upgrade.sql"),
@@ -22,6 +22,10 @@ const MIGRATIONS: [(i32, &str); 2] = [
 	(
 		35,
 		include_str!("../../migrations/0035_commander_expanded_parser.sql"),
+	),
+	(
+		53,
+		include_str!("../../migrations/0053_commander_material_neutral_parser.sql"),
 	),
 ];
 const INTENT: &str = ".commander-upgrade-intent";
@@ -81,7 +85,9 @@ impl ParserUpgradePlan {
 				&& !self.operation_id.is_nil()
 				&& matches!(
 					self.target_parser,
-					crate::CORRECTED_PARSER_VERSION | crate::EXPANDED_PARSER_VERSION
+					crate::CORRECTED_PARSER_VERSION
+						| crate::EXPANDED_PARSER_VERSION
+						| crate::MATERIAL_NEUTRAL_PARSER_VERSION
 				)
 				&& self.target_parser >= self.previous_parser
 				&& self.target_reducer == crate::REDUCER_VERSION
@@ -289,7 +295,7 @@ pub async fn setup_parser_upgrade(
  Ok::<_,anyhow::Error>(())}.await;
  match result{Ok(())=>tx.commit().await?,Err(e)=>{tx.rollback().await?;return Err(e)}}
  let after=audit(db,&root,&held,limits,start,None).await?;ensure!(before.authority==after.authority&&before.prefix_sha256==after.prefix_sha256,"parser setup changed active authority");
- Ok(json!({"status":"parser_upgrade_ready","authority":after.authority,"supported_parser_versions":[1,2,3],"default_parser_version":1,"authority_transition_count":after.authority_transition_count,"services_activated":false}))
+ Ok(json!({"status":"parser_upgrade_ready","authority":after.authority,"supported_parser_versions":[1,2,3,4],"default_parser_version":1,"authority_transition_count":after.authority_transition_count,"services_activated":false}))
  }.await;
 	release(db, result).await
 }

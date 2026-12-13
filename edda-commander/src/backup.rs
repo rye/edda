@@ -16,7 +16,7 @@ use std::{
 	path::Path,
 	time::{Duration, Instant},
 };
-const MIGRATIONS: [(i32, &str); 8] = [
+const MIGRATIONS: [(i32, &str); 9] = [
 	(
 		23,
 		include_str!("../../migrations/0023_commander_metadata.sql"),
@@ -48,6 +48,10 @@ const MIGRATIONS: [(i32, &str); 8] = [
 	(
 		35,
 		include_str!("../../migrations/0035_commander_expanded_parser.sql"),
+	),
+	(
+		53,
+		include_str!("../../migrations/0053_commander_material_neutral_parser.sql"),
 	),
 ];
 fn valid_migrations(migrations: &[BackupMigration]) -> bool {
@@ -418,8 +422,9 @@ async fn audit(
 	let mut metadata = Sha256::new();
 	metadata.update(b"edda-commander-backup-v1\0");
 	let migrations: Vec<BackupMigration> = sqlx::query(
-		"SELECT version,sha256 FROM edda_commander.schema_migration ORDER BY version LIMIT 9",
+		"SELECT version,sha256 FROM edda_commander.schema_migration ORDER BY version LIMIT $1",
 	)
+	.bind(i64::try_from(MIGRATIONS.len() + 1)?)
 	.fetch_all(&mut *db)
 	.await?
 	.into_iter()

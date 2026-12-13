@@ -2,20 +2,22 @@
 
 Optional migration32 supplies a reviewed authority transition from a prepared
 SQL API generation into a separately rebuilt parser2/reducer1 generation.
-Optional migration35 extends the same workflow to parser3/reducer1. Running
-`parser setup` installs/checks both migrations in order; migration32 is unchanged. Raw
-files remain the sole content authority. The operation does not resend collector
-history or apply replayed deltas to the live checkpoint.
+Optional migrations 35 and 53 extend the same workflow to parsers 3 and 4
+with reducer 1. Running `parser setup` installs and checks these migrations
+in order. Raw files remain the source of journal content. The operation
+replays those files into the new generation.
 
-Default and legacy authorities still declare parser1/reducer1. They are **not**
-silently corrected by installing a new binary or either migration. The binary
-supports parsers1/2/3 with reducer1, dispatching reduction by the checkpoint's parser version so a legacy
-generation remains reproducible. Unknown pairs are refused by normal runtime
-reads/replay. The default `new-generation` command still chooses1;2 or3 requires the
-explicit option below.
+Default authorities use parser 1 with reducer 1. The binary supports parsers 1
+through 4 with reducer 1 and uses the parser version declared by each generation
+for reproducible reads and replay. The `new-generation` command defaults to
+parser 1. Select parsers 2 through 4 explicitly.
 
 Parser3 inherits the corrections below and adds [material consumption/rewards
 and inventory-neutral event classification](JOURNAL-EVENT-SUPPORT.md).
+
+Parser 4 adds the inventory-neutral events listed in the journal event coverage
+document. Existing SQL authorities need the setup, generation creation, rebuild,
+plan and upgrade steps below to benefit from the change.
 
 Parser2 corrects two demonstrated interpretation faults. A present non-array
 `Materials` category such as `Raw:false` retains prior counts but invalidates
@@ -39,14 +41,14 @@ edda-catalog-cli --database <database> runtime commander parser setup \
   --archive-dir <private-archive> --limits-file <audit-limits.json>
 
 edda-catalog-cli --database <database> runtime commander new-generation \
-  --parser-version 3
+  --parser-version 4
 
 edda-catalog-cli --database <database> runtime commander rebuild \
   --archive-dir <private-archive> --generation-id <returned-building-uuid>
 
 edda-catalog-cli --database <database> runtime commander parser plan \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
-  --generation-id <rebuilt-parser3-uuid>
+  --generation-id <rebuilt-parser4-uuid>
 
 edda-catalog-cli --database <database> runtime commander parser upgrade \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
@@ -60,14 +62,13 @@ chosen automatically. Rebuild reserves an ordinary finite building identity;
 resident capacity stays at most four, metadata at most128. Existing installations
 keep their configured/default budgets until a separate policy CAS.
 
-The target must be a resident, inactive parser2 or3/reducer1 checkpoint at the same
-complete ordered raw prefix as the old active generation. The bounded plan
+The target must be a resident, inactive checkpoint with parser 2, 3, or 4 and
+reducer 1 at the same complete ordered raw prefix as the old active generation. The bounded plan
 freezes both checkpoint hashes, exact old/new authority, physical root/lock
 identity, raw counters/prefix, profile/role hashes, generation count and policy
 revision. A changed receipt, target, policy, archive, parser pair or plan is
-refused. Parser downgrades (including3→2) are refused; repeated2→2 or3→3
-rebuilds remain supported. An old active projection that cannot cover the complete raw prefix is
-refused by this workflow; it is not silently skipped or relabeled.
+refused. The target parser version must be at least the active parser version.
+The active projection must cover the complete raw prefix.
 
 Every operator entry requires an idle connection and current **and** session
 operator authority before filesystem work, then holds the raw-store lock and
@@ -107,9 +108,9 @@ every payload: only pending/current operational transition references are pinned
 and lifecycle30 can prune superseded retired payloads while all ledger proofs and
 identities remain. Nothing expires raw receipts, identities or transition facts.
 
-Backups with32 (with or without35) use commander Snapshot version4 and explicit authority-transition
-count/digest. The migration inventory includes35 when installed, so older binaries
-refuse an unsupported backup rather than misinterpreting it. Snapshot versions1/2/3 omit these fields unchanged. Restore retains
+Backups with migration 32 use commander Snapshot version 4 and record the
+authority-transition count and digest. Binaries need to recognize each installed
+migration, including 35 and 53, to restore the backup. Snapshot versions1/2/3 omit these fields unchanged. Restore retains
 the complete ledger under quarantine; explicit physical rebind appends its own
 exact edge and preserves the supported parser pair. Hashes detect corruption and
 stale metadata, not arbitrary reducer semantics supplied by a trusted private

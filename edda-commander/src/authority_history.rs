@@ -160,7 +160,9 @@ pub(crate) async fn audit(
 					&& intent["target_reducer"] == edge.target_reducer
 					&& matches!(
 						edge.target_parser,
-						crate::CORRECTED_PARSER_VERSION | crate::EXPANDED_PARSER_VERSION
+						crate::CORRECTED_PARSER_VERSION
+							| crate::EXPANDED_PARSER_VERSION
+							| crate::MATERIAL_NEUTRAL_PARSER_VERSION
 					)
 					&& edge.target_parser >= edge.previous_parser
 					&& edge.target_reducer == crate::REDUCER_VERSION

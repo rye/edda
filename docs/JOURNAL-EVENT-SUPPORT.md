@@ -33,9 +33,16 @@ Unknown event kinds still increment `unknown_events` and invalidate all three
 material categories. This list is deliberately exact; future kinds are not
 silently treated as harmless.
 
+Parser 4 also recognizes `ClearImpound`, `RefuelPartial`, `Screenshot`,
+`SellExplorationData` and `SellOrganicData` as material-neutral.
+The Odyssey journal describes a separate ShipLocker inventory and lists Raw,
+Manufactured and Encoded among the categories accepted by `BuyMicroResources`.
+Microresource trade events retain conservative handling.
+[Odyssey journal events](https://elite-journal.readthedocs.io/en/latest/New%20in%20Odyssey.html#buymicroresources)
+
 ## Run it
 
-The replay harness selects parser 3 by default. Use a new output directory:
+The replay harness selects parser 4 by default. Use a new output directory:
 
 ```sh
 cargo build --offline -p edda-ingest-api -p edda-collector --bins
@@ -44,11 +51,11 @@ python3 scripts/replay-journals.py \
   --run-dir .edda/results/new-expanded-history-run
 ```
 
-Pass `--parser-version 1` or `2` to compare historical behavior. The harness
+Pass `--parser-version 1`, `2`, or `3` to compare historical behavior. The harness
 reports the selected version, unsupported count, warnings, per-disposition counts
 and category completeness, alongside transport/restart acceptance.
 
-For a filesystem API, explicitly pass `--journal-parser-version 3`. Omitting the
+For a filesystem API, explicitly pass `--journal-parser-version 4`. Omitting the
 flag retains parser 1. Each open rebuilds derived state from immutable raw history;
 keep the flag in the launch configuration to select the same interpretation after
 restart. Processing diagnostics record the actual selected version.

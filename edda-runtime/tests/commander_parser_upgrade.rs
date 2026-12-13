@@ -687,7 +687,12 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 	let mut ids = vec![f.authority.generation_id];
 	let mut authority = f.authority.clone();
 	for round in 0..4 {
-		let plan = f.plan_version(if round == 0 { 2 } else { 3 }).await?;
+		let parser = match round {
+			0 => CORRECTED_PARSER_VERSION,
+			1 | 2 => EXPANDED_PARSER_VERSION,
+			_ => MATERIAL_NEUTRAL_PARSER_VERSION,
+		};
+		let plan = f.plan_version(parser).await?;
 		let before = read_runtime_context(&mut f.db, &f.profile.checkpoint)
 			.await?
 			.unwrap()
@@ -784,7 +789,7 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 		edda_runtime::rebind_commander_physical(&mut db, &root, &authority, &q, &limits()).await?;
 	ids.push(rebound.authority.generation_id);
 	ensure!(generation_usage(&mut db).await?.total_metadata == 6);
-	let building = new_generation(&mut db, 3, 1).await?;
+	let building = new_generation(&mut db, MATERIAL_NEUTRAL_PARSER_VERSION, 1).await?;
 	replay_generation(&mut db, &root, building, 60).await?;
 	let plan = commander_plan_parser_upgrade(&mut db, &root, &limits(), building).await?;
 	let next = commander_upgrade_parser(&mut db, &root, &limits(), &plan).await?;
@@ -914,7 +919,7 @@ async fn expanded_parser_upgrades_existing32_without_rewriting_history() -> Resu
 	let before = fs::read(f.root.join(".commander-authority"))?;
 	let setup = commander_setup_parser_upgrade(&mut f.db, &f.root, &limits()).await?;
 	ensure!(
-		setup["supported_parser_versions"] == json!([1, 2, 3])
+		setup["supported_parser_versions"] == json!([1, 2, 3, 4])
 			&& fs::read(f.root.join(".commander-authority"))? == before
 	);
 	// Repeated setup is checksum-checked and leaves active state untouched.
@@ -959,6 +964,61 @@ async fn expanded_parser_upgrades_existing32_without_rewriting_history() -> Resu
 		.unwrap()
 		.projection;
 	ensure!(serde_json::to_value(after)? == serde_json::to_value(p)? && f.raw_hashes()? == raw);
+	f.cluster.assert_storage_bound()?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "owned parser 3 to 4 rebuild with unchanged raw history and frozen legacy checkpoint"]
+async fn data_sales_become_neutral_only_after_parser_four_activation() -> Result<()> {
+	let mut f = Fixture::new().await?;
+	let plan = f.plan_version(EXPANDED_PARSER_VERSION).await?;
+	let v3 = commander_upgrade_parser(&mut f.db, &f.root, &limits(), &plan).await?;
+	let online = OnlineArchive::open(&mut f.db, &f.root, &v3.authority).await?;
+	let records = [
+		private::record(
+			7,
+			json!({"event":"Materials","Raw":[{"Name":"polonium","Count":15}],"Manufactured":[],"Encoded":[]}),
+		),
+		private::record(
+			8,
+			json!({"event":"SellExplorationData","TotalEarnings":100}),
+		),
+		private::record(
+			9,
+			json!({"event":"SellOrganicData","MarketID":1,"BioData":[]}),
+		),
+	];
+	online.append(&mut f.db, &records).await?;
+	online.tick(&mut f.db).await?;
+	online.close(&mut f.db).await?;
+
+	let raw = f.raw_hashes()?;
+	let old = read_generation(&mut f.db, v3.authority.generation_id)
+		.await?
+		.context("parser 3 checkpoint absent")?;
+	ensure!(
+		old.projection.unknown_events == 2
+			&& old.projection.inventory_complete.values().all(|v| !*v)
+	);
+	let plan = f.plan_version(MATERIAL_NEUTRAL_PARSER_VERSION).await?;
+	ensure!(plan.previous_parser == EXPANDED_PARSER_VERSION);
+	ensure!(plan.target_parser == MATERIAL_NEUTRAL_PARSER_VERSION);
+	commander_upgrade_parser(&mut f.db, &f.root, &limits(), &plan).await?;
+	let active = read_runtime_context(&mut f.db, &f.profile.checkpoint)
+		.await?
+		.context("parser 4 context absent")?
+		.projection;
+	ensure!(
+		active.unknown_events == 0
+			&& active.inventory_complete.values().all(|v| *v)
+			&& active.material_inventory == old.projection.material_inventory
+	);
+	let retired = read_generation(&mut f.db, old.id)
+		.await?
+		.context("retired parser 3 checkpoint absent")?;
+	ensure!(serde_json::to_vec(&retired.projection)? == serde_json::to_vec(&old.projection)?);
+	ensure!(f.raw_hashes()? == raw);
 	f.cluster.assert_storage_bound()?;
 	Ok(())
 }

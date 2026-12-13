@@ -905,6 +905,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+ "whoami",
  "zeromq",
  "zlib-rs",
  "zstd",

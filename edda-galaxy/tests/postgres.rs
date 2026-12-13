@@ -305,6 +305,18 @@ async fn retained_pipeline_postgres() -> Result<()> {
 	sqlx::query("SELECT 1 FROM edda_galaxy.explorer_generation, edda_galaxy.explorer_tile LIMIT 1")
 		.execute(&mut db)
 		.await?;
+	// Worker status names the worker's spool root; only the dashboard role reads it.
+	for table in [
+		"edda_galaxy.eddn_worker_status",
+		"edda_galaxy.eddn_recent_outcome",
+	] {
+		assert!(
+			sqlx::query(&format!("SELECT 1 FROM {table} LIMIT 1"))
+				.execute(&mut db)
+				.await
+				.is_err()
+		);
+	}
 	assert!(
 		sqlx::query("DELETE FROM edda_galaxy.entity")
 			.execute(&mut db)

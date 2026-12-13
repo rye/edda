@@ -149,6 +149,10 @@ impl Worker {
 			policy,
 		}
 	}
+	/// The sequence covered by the last published ACK.
+	pub fn durable(&self) -> u64 {
+		self.durable
+	}
 	/// Call only after a database commit, a durable quarantine publication, or
 	/// completion of an outside/deferred/unsupported classification. The commit
 	/// may be asynchronous: publication flushes WAL first.

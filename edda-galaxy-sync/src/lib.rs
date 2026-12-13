@@ -11,6 +11,7 @@ mod chunks;
 mod coverage;
 mod db_retry;
 mod download;
+pub mod eddn_status;
 mod explorer_tiles;
 mod gaps;
 mod import_progress;
@@ -228,6 +229,7 @@ async fn worker(
 		atomic(&root.join("ack.json"), &ack)?;
 	}
 	let mut checkpoint = checkpoint::Worker::new(root, scope.id(), ack, policy);
+	let mut status = eddn_status::Publisher::new(root, scope.id());
 	let interrupted = tokio::signal::ctrl_c();
 	tokio::pin!(interrupted);
 	loop {
@@ -238,6 +240,7 @@ async fn worker(
 				biased;
 				_ = &mut interrupted => {
 					checkpoint.publish(&mut connection).await?;
+					status.publish(&mut connection, checkpoint.durable(), || queue.latest()).await;
 					ensure!(!once, "finite replay interrupted before its watermark; durable checkpoint retained");
 					return Ok(());
 				},
@@ -251,6 +254,7 @@ async fn worker(
 			let parsed = serde_json::from_slice::<Value>(&raw);
 			record(Phase::Decode, start, &parsed, |_| 0);
 			let schema = parsed.as_ref().ok().map(|v| v["$schemaRef"].clone());
+			let observed = eddn_status::observe_envelope(parsed.as_ref().ok());
 			let outcome = match parsed {
 				Ok(v) => scope::ingest(&mut connection, &scope, &v, "eddn-live").await,
 				Err(e) => Err(e.into()),
@@ -272,19 +276,30 @@ async fn worker(
 			// most the unpublished batch through canonical deduplication; raw
 			// capture is unchanged. No ACK can cover an unprocessed, failed or
 			// not-yet-durable record.
+			status.observe(n, observed, &report);
 			checkpoint.completed(n, report)?;
 			ack = n;
 			checkpoint.publish_if_due(&mut connection).await?;
+			// The database status copies the ACK file only after its publication.
+			status
+				.publish(&mut connection, checkpoint.durable(), || queue.latest())
+				.await;
 		}
 		tick();
 		if once {
 			break;
 		}
 		checkpoint.publish_if_due(&mut connection).await?;
+		status
+			.publish(&mut connection, checkpoint.durable(), || queue.latest())
+			.await;
 		tokio::select! { _=&mut interrupted=>break, ()=tokio::time::sleep(Duration::from_secs(1))=>{} }
 	}
 	// A finite drain and a graceful interrupt both publish the completed tail.
 	checkpoint.publish(&mut connection).await?;
+	status
+		.publish(&mut connection, checkpoint.durable(), || queue.latest())
+		.await;
 	Ok(())
 }
 
@@ -1747,6 +1762,10 @@ mod postgres_tests {
 		.execute(&mut conn)
 		.await?;
 
+		// A failed status write is logged and never stops projection.
+		sqlx::raw_sql("ALTER TABLE edda_galaxy.eddn_worker_status RENAME TO hidden_worker_status")
+			.execute(&mut conn)
+			.await?;
 		worker(
 			root,
 			url.as_deref(),
@@ -1756,6 +1775,9 @@ mod postgres_tests {
 			&guard,
 		)
 		.await?;
+		sqlx::raw_sql("ALTER TABLE edda_galaxy.hidden_worker_status RENAME TO eddn_worker_status")
+			.execute(&mut conn)
+			.await?;
 		let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM public.eddn_retry")
 			.fetch_one(&mut conn)
 			.await?;
@@ -1911,6 +1933,28 @@ mod postgres_tests {
 		)
 		.await?;
 		assert_eq!(storage::ack(root)?, 752);
+		// The database copy matches the published ACK and keeps a bounded tail.
+		let canonical = root.canonicalize()?.into_os_string().into_string().unwrap();
+		let (status_ack, captured): (i64, i64) = sqlx::query_as(
+			"SELECT ack, captured_through FROM edda_galaxy.eddn_worker_status
+			WHERE host = $1 AND root = $2",
+		)
+		.bind(eddn_status::worker_host())
+		.bind(&canonical)
+		.fetch_one(&mut conn)
+		.await?;
+		assert_eq!((status_ack, captured), (752, 752));
+		let (rows, first, last, classification): (i64, i64, i64, String) = sqlx::query_as(
+			"SELECT count(*), min(sequence), max(sequence), min(classification)
+			FROM edda_galaxy.eddn_recent_outcome WHERE host = $1 AND root = $2",
+		)
+		.bind(eddn_status::worker_host())
+		.bind(&canonical)
+		.fetch_one(&mut conn)
+		.await?;
+		let retained = i64::try_from(eddn_status::RECENT_OUTCOMES)?;
+		assert_eq!((rows, first, last), (retained, 753 - retained, 752));
+		assert_eq!(classification, "unsupported_schema");
 		// A finalized dedicated-schema archive must accept SystemName (not
 		// StarSystem), preserve an outside prefix, and checkpoint only after EOF.
 		let valid = json!({"$schemaRef":"https://eddn.edcd.io/schemas/fssallbodiesfound/1","header":{"gameversion":"4.0"},"message":{"event":"FSSAllBodiesFound","timestamp":"2026-10-30T12:00:00Z","SystemName":"Fixture 1","SystemAddress":1,"StarPos":[0,0,0],"Count":42}});

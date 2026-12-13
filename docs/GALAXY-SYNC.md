@@ -298,7 +298,14 @@ baseline to recover earlier deferred commodity observations. The galaxy crate
 reports unsupported schemas/events as ignored. Worker output includes sequence,
 schema and scope decision; `worker-state.json` records the latest checkpointed
 outcome. `ack.json` is authoritative and diagnostic state may lag if its write
-fails. An interrupted finite `--once` drain exits nonzero unless its watermark
+fails. After each ACK publication the worker also upserts its status and
+recent outcomes into the database (migration 0058) on its own connection, once
+per checkpoint and at least every 15 seconds while idle. The ACK file is
+published first; the next record waits for the status transaction, whose
+statements are bounded by `statement_timeout`. A failed status write is logged
+and retried after 15 seconds, and never stops projection. Outcomes from a
+failed write are not retried, and a value the database refuses is dropped so
+the status row is still written. An interrupted finite `--once` drain exits nonzero unless its watermark
 has completed, so supervisors cannot mistake interruption for completion.
 `status` reports queue/pending counts, bytes, first 1,000 pending schemas, scope,
 wire rejections and projector quarantine counts. Schema counts are a sample.

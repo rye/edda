@@ -65,7 +65,7 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 	let timingFetches = 0;
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const settings = {
-		window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true,
+		window, document: window.document, DOMPoint: window.DOMPoint, IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (path: string) => {
 			const name = path.split("/").at(-1) as keyof typeof fixture;
 			if (name === "write-timing") timingFetches++;
@@ -104,7 +104,7 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 			const canvas = get('[data-snapshot="store"] canvas');
 			const checkpoint = get("[data-checkpoint]");
 			const card = get("[data-import]");
-			const scale = get<HTMLSelectElement>('.backfill .panel:nth-child(2) .controls select');
+			const scale = get<HTMLSelectElement>('.backfill .panel:nth-child(2) .controls label:nth-child(2) select');
 			const plot = '[data-metric="latency"]';
 			const chart = get<SVGSVGElement>(`${plot} .plot-frame svg`);
 			const throughput = get('[data-metric="throughput"] .plot-frame svg');
@@ -179,6 +179,73 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 			});
 			expect(readout.textContent).not.toBe(latest);
 			expect(readout.textContent).toContain("store p99 unavailable");
+			const membership = [
+				["baseline", ["baseline_chunk", "baseline_system", "baseline_maintenance"]],
+				["entity", ["entity_upsert"]],
+				["prepare", ["prepare_fallback"]],
+				["transaction", ["chunk_write", "commit", "checkpoint"]],
+			] as const;
+			const template = fixture["write-timing"].phases![0];
+			const timing = { ...fixture["write-timing"], phases: membership.flatMap(([family, names]) =>
+				names.map(phase => ({
+					...template, phase,
+					trend: template.trend.map(point => ({
+						...point, p50_micros: Number(point.p50_micros) * (family === "baseline" ? 10000 : 1),
+					})),
+				}))) };
+			const renderTiming = async (key: string) => act(async () => root.render(<BackfillView key={key} timing={timing} />));
+			await renderTiming("family fixture");
+			const layout = () => get<HTMLSelectElement>('.backfill .panel:nth-child(2) .controls select');
+			const plots = () => [...mount.querySelectorAll<HTMLElement>(plot)];
+			const classes = (element: Element) => [...element.querySelectorAll("svg g.series")]
+				.map(line => line.getAttribute("class")).sort();
+			expect(layout().value).toBe("combined");
+			await click(press("All p50 series"));
+			const combined = classes(plots()[0]);
+			await change(layout(), "family");
+			expect(plots().map(plot => plot.querySelector("figcaption")?.textContent)).toEqual(membership.map(([name]) => name));
+			for (const [family, names] of membership) {
+				const lines = get(`[aria-label="${family} values"] ul`).textContent;
+				for (const phase of timing.phases) {
+					expect(lines.includes(phase.phase)).toBe((names as readonly string[]).includes(phase.phase));
+				}
+				const source = get(`svg[aria-label="${family}"]`);
+				expect([...source.querySelectorAll("text")].some(text => text.textContent.endsWith("UTC"))).toBe(family === "transaction");
+			}
+			expect(plots().flatMap(classes).sort()).toEqual(combined);
+			expect(get('[aria-label="Latency data table"]').textContent).toContain("baseline_chunkbaseline");
+			const charts = [...mount.querySelectorAll<SVGSVGElement>(`${plot} svg`)];
+			const inspect = (target: SVGSVGElement, key: string) => act(async () => {
+				target.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true }) as unknown as Event);
+			});
+			const windowLabels = () => plots().map(plot => plot.querySelector(".readout p")?.textContent);
+			const cursors = () => charts.map(chart => chart.querySelector(".cursor")?.getAttribute("d"));
+			const lastWindow = windowLabels()[0];
+			await inspect(charts[0], "Home");
+			const firstWindow = windowLabels()[0];
+			expect(firstWindow).not.toBe(lastWindow);
+			expect(windowLabels()).toEqual(Array(4).fill(firstWindow));
+			expect(cursors()[0]).toBeDefined();
+			expect(new Set(cursors()).size).toBe(1);
+			await inspect(charts[1], "ArrowRight");
+			expect(windowLabels()[0]).not.toBe(firstWindow);
+			expect(new Set(windowLabels()).size).toBe(1);
+			Object.defineProperty(charts[2], "getScreenCTM", { value: () => new window.DOMMatrix() });
+			await act(async () => {
+				charts[2].dispatchEvent(new window.PointerEvent("pointermove", { clientX: 306, bubbles: true }) as unknown as Event);
+			});
+			expect(windowLabels()).toEqual(Array(4).fill(lastWindow));
+			expect(new Set(cursors()).size).toBe(1);
+			await click(press("prepare_fallback p50"));
+			expect(plots()[2].textContent).toBe("prepare");
+			expect(plots()[2].querySelector("svg")).toBeNull();
+			const grouped = plots().flatMap(classes).sort();
+			await change(layout(), "combined");
+			expect(classes(plots()[0])).toEqual(grouped);
+			await change(layout(), "family");
+			await renderTiming("reloaded family fixture");
+			expect(layout().value).toBe("family");
+			expect(plots().flatMap(classes).sort()).toEqual(grouped);
 		} finally {
 			await act(async () => root.unmount());
 			client.clear();
@@ -191,4 +258,4 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 		}
 		await window.happyDOM.close();
 	}
-});
+}, 20000);

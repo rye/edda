@@ -13,17 +13,35 @@ export interface TimingSeries {
 	field: SeriesField;
 	/** Color classes: `hue-N`, plus `marked` and `source-*` secondary encodings. */
 	tone: string;
+	family?: string;
 }
 
 export function seriesClass(tone: string, field: SeriesField) {
 	return `series ${tone} ${field}`;
 }
 
-export function TimingChart({ title, series: visible, times, metric, logarithmic = false, hasPhases = true }: {
+export function TimingChart({ title, series: visible, times, metric, logarithmic = false, hasPhases = true, families }: {
 	title: string; series: TimingSeries[]; times: number[]; metric: "latency" | "throughput"; logarithmic?: boolean;
 	hasPhases?: boolean;
+	families?: string[];
 }) {
 	const [cursor, setCursor] = useState<number>();
+	const props = { times, metric, logarithmic, hasPhases, cursor, setCursor };
+	if (!families?.length) return <TimingPlot {...props} title={title} visible={visible} showTime />;
+
+	const plots = families.map(family => ({ family, lines: visible.filter(line => line.family === family) }));
+	const bottomPlot = plots.findLastIndex(plot => plot.lines.length > 0);
+	return <section aria-label={title}>
+		{plots.map(({ family, lines }, index) => lines.length
+			? <TimingPlot key={family} {...props} title={family} visible={lines} showTime={index === bottomPlot} />
+			: <figure key={family} className="timing-chart" data-metric={metric}><figcaption>{family}</figcaption></figure>)}
+	</section>;
+}
+
+function TimingPlot({ title, visible, times, metric, logarithmic, hasPhases, cursor, setCursor, showTime }: {
+	title: string; visible: TimingSeries[]; times: number[]; metric: "latency" | "throughput";
+	logarithmic: boolean; hasPhases: boolean; cursor?: number; setCursor: (at?: number) => void; showTime: boolean;
+}) {
 	const [announcement, setAnnouncement] = useState("");
 	const frame = useRef<HTMLDivElement>(null);
 	const [width, setWidth] = useState(320);
@@ -81,7 +99,7 @@ export function TimingChart({ title, series: visible, times, metric, logarithmic
 					<path className="guide" d={`M ${left} ${y(tick)} H ${right}`} />
 					<text x={left - 9} y={y(tick)} textAnchor="end" dominantBaseline="middle">{format(tick)}</text>
 				</g>)}
-				{(times.length <= 1 ? times : [first, last]).map(tick =>
+				{showTime && (times.length <= 1 ? times : [first, last]).map(tick =>
 					<text key={tick} x={x(tick)} y={height - 8} textAnchor={first === last ? "middle" : tick === first ? "start" : "end"}>
 						{shortTime(tick)} UTC
 					</text>)}

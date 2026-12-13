@@ -347,11 +347,11 @@ fn reconcile_chunk(
 ) -> Result<(Option<EncodedChunk>, u64)> {
 	let mut records = Vec::new();
 	let mut changed = false;
-	let mut dropped_older_fields_including_equal = 0;
+	let mut dropped_older_fields = 0;
 	for (address, (index, time)) in &input.admitted {
 		let old = previous.remove(address);
 		let mut merged = old.clone().unwrap_or_default();
-		dropped_older_fields_including_equal += reconcile(
+		dropped_older_fields += reconcile(
 			&mut merged.system,
 			&systems[*index],
 			&mut merged.stamps,
@@ -368,7 +368,7 @@ fn reconcile_chunk(
 	} else {
 		None
 	};
-	Ok((encoded, dropped_older_fields_including_equal))
+	Ok((encoded, dropped_older_fields))
 }
 
 /// A candidate baseline write computed against an unlocked membership snapshot.
@@ -482,7 +482,7 @@ async fn write_chunk(
 		(&fallback.0, fallback.1.as_ref(), fallback.2)
 	};
 	let mut report = apply(&mut tx, "live", &input.patches, artifact, &input.latest).await?;
-	report.dropped_older_fields_including_equal += dropped;
+	report.dropped_older_fields += dropped;
 	report.invalid_spansh_system_clocks = input.invalid_clocks;
 	report.stale_spansh_system_clocks = input.stale_clocks;
 	let Some(encoded) = encoded else {

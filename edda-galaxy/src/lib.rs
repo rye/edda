@@ -78,7 +78,7 @@ pub struct IngestReport {
 	/// Projected entity patches beyond the 24-hour receipt-time tolerance.
 	pub skipped_future_patches: u64,
 	/// Strictly older fields, including values identical to the stored value.
-	pub dropped_older_fields_including_equal: u64,
+	pub dropped_older_fields: u64,
 	/// Invalid system attribute clock entries that caused a fallback to the system date.
 	pub invalid_spansh_system_clocks: u64,
 	/// Systems that fell back to their date because the oldest clock exceeded the lag limit.
@@ -600,7 +600,7 @@ fn ignored() -> IngestReport {
 		classification: "ignored",
 		applied: 0,
 		skipped_future_patches: 0,
-		dropped_older_fields_including_equal: 0,
+		dropped_older_fields: 0,
 		invalid_spansh_system_clocks: 0,
 		stale_spansh_system_clocks: 0,
 		duplicate: false,
@@ -876,7 +876,7 @@ async fn apply(
 	if patches.is_empty() {
 		return Ok(IngestReport {
 			skipped_future_patches,
-			dropped_older_fields_including_equal: 0,
+			dropped_older_fields: 0,
 			invalid_spansh_system_clocks: 0,
 			stale_spansh_system_clocks: 0,
 			..ignored()
@@ -905,7 +905,7 @@ async fn apply(
 			classification: "duplicate",
 			applied: 0,
 			skipped_future_patches,
-			dropped_older_fields_including_equal: 0,
+			dropped_older_fields: 0,
 			invalid_spansh_system_clocks: 0,
 			stale_spansh_system_clocks: 0,
 			duplicate: true,
@@ -958,7 +958,7 @@ async fn apply(
 	);
 
 	let mut applied = 0;
-	let mut dropped_older_fields_including_equal = 0;
+	let mut dropped_older_fields = 0;
 	let mut ref_deltas = BTreeMap::<String, i64>::new();
 	let mut changed_kinds = Vec::new();
 	let mut changed_keys = Vec::new();
@@ -987,7 +987,7 @@ async fn apply(
 				normalize_jsonb(&mut data)?;
 			}
 			changed += fields;
-			dropped_older_fields_including_equal += dropped;
+			dropped_older_fields += dropped;
 		}
 		if changed > 0 {
 			let new_refs = refs(&provenance);
@@ -1057,7 +1057,7 @@ async fn apply(
 		classification: if applied > 0 { "applied" } else { "ignored" },
 		applied,
 		skipped_future_patches,
-		dropped_older_fields_including_equal,
+		dropped_older_fields,
 		invalid_spansh_system_clocks: 0,
 		stale_spansh_system_clocks: 0,
 		duplicate: false,

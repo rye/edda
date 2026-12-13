@@ -509,7 +509,7 @@ out-of-tolerance system, body, station, and independently dated fact subtrees.
 The worker's ingest report and the Spansh and archive import checkpoints expose
 `skipped_future_patches`, which counts skipped entity patches. The ingest
 report and local Spansh and archive import checkpoints also expose
-`dropped_older_fields_including_equal`. It counts rejected baseline leaves and
+`dropped_older_fields`. It counts rejected baseline leaves and
 projected entity fields whose stored time is strictly newer, including
 fields whose values are identical. The same fact
 can contribute a rejection in both representations. Equal-time hash ties,

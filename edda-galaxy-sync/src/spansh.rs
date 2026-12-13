@@ -383,7 +383,7 @@ impl Import<'_> {
 				checkpoint.committed(batch.batch);
 			}
 			checkpoint.progress.skipped_future_patches += counts.future;
-			checkpoint.progress.dropped_older_fields_including_equal += counts.older;
+			checkpoint.progress.dropped_older_fields += counts.older;
 			result?;
 		}
 	}
@@ -534,7 +534,7 @@ impl ChunkTimings {
 		));
 		let report = report?;
 		counts.future += report.skipped_future_patches;
-		counts.older += report.dropped_older_fields_including_equal;
+		counts.older += report.dropped_older_fields;
 		Ok(())
 	}
 
@@ -591,8 +591,7 @@ impl Checkpoint {
 	fn committed(&mut self, mut batch: Batch) {
 		if batch.progress.ordinal > self.progress.ordinal {
 			batch.progress.skipped_future_patches = self.progress.skipped_future_patches;
-			batch.progress.dropped_older_fields_including_equal =
-				self.progress.dropped_older_fields_including_equal;
+			batch.progress.dropped_older_fields = self.progress.dropped_older_fields;
 			self.progress = batch.progress;
 			self.input_bytes = Some(batch.input_bytes);
 			self.cadence.completed();

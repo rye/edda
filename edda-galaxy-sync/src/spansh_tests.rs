@@ -268,7 +268,7 @@ async fn checkpoint_counts_rejected_older_dump_fields() -> Result<()> {
 	fixture.run(|_, _, _, _| {}).await?;
 	let progress: Progress = load(&fixture.checkpoint())?;
 	assert!(progress.complete);
-	assert_eq!(progress.dropped_older_fields_including_equal, 7);
+	assert_eq!(progress.dropped_older_fields, 7);
 	assert_eq!(progress.skipped_future_patches, 0);
 	pg.stop().await?;
 	Ok(())

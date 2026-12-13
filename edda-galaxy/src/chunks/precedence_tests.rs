@@ -91,7 +91,7 @@ async fn older_dump_after_newer_dump_keeps_newer_facts() -> Result<()> {
 			} else {
 				0
 			};
-			assert_eq!(report.dropped_older_fields_including_equal, expected_drops);
+			assert_eq!(report.dropped_older_fields, expected_drops);
 		}
 	}
 	let (system, entities, baseline) = state(&mut forward).await?;

@@ -35,7 +35,7 @@ async fn ingest_spansh_chunk_rowwise(
 	let mut patches = Vec::new();
 	let mut old_chunks = BTreeMap::<String, i32>::new();
 	let mut changed = false;
-	let mut dropped_older_fields_including_equal = 0;
+	let mut dropped_older_fields = 0;
 	for (address, system) in sorted {
 		// Project the actual observation, never stamp inherited old fields fresh.
 		patches.extend(spansh_patches(system)?);
@@ -46,7 +46,7 @@ async fn ingest_spansh_chunk_rowwise(
 		let old = record(&mut tx, &address).await?;
 		let before = old.as_ref().map(serde_json::to_value).transpose()?;
 		let mut merged = old.unwrap_or_default();
-		dropped_older_fields_including_equal += reconcile(
+		dropped_older_fields += reconcile(
 			&mut merged.system,
 			system,
 			&mut merged.stamps,
@@ -69,7 +69,7 @@ async fn ingest_spansh_chunk_rowwise(
 		records.push(merged);
 	}
 	let mut report = apply_rowwise(&mut tx, "live", patches, artifact, &latest).await?;
-	report.dropped_older_fields_including_equal += dropped_older_fields_including_equal;
+	report.dropped_older_fields += dropped_older_fields;
 	if !changed {
 		measure(Phase::Commit, tx.commit(), |_| 0).await?;
 		return Ok(report);
@@ -199,7 +199,7 @@ async fn apply_rowwise(
 			classification: "duplicate",
 			applied: 0,
 			skipped_future_patches,
-			dropped_older_fields_including_equal: 0,
+			dropped_older_fields: 0,
 			invalid_spansh_system_clocks: 0,
 			stale_spansh_system_clocks: 0,
 			duplicate: true,
@@ -207,7 +207,7 @@ async fn apply_rowwise(
 		});
 	}
 	let mut applied = 0;
-	let mut dropped_older_fields_including_equal = 0;
+	let mut dropped_older_fields = 0;
 	let mut ref_deltas: BTreeMap<String, i64> = BTreeMap::new();
 	for p in patches {
 		measure(
@@ -234,7 +234,7 @@ async fn apply_rowwise(
 			&digest,
 			source,
 		);
-		dropped_older_fields_including_equal += dropped;
+		dropped_older_fields += dropped;
 		if changed > 0 {
 			let new_refs = refs(&provenance);
 			for h in old_refs.difference(&new_refs) {
@@ -283,7 +283,7 @@ async fn apply_rowwise(
 		classification: if applied > 0 { "applied" } else { "ignored" },
 		applied,
 		skipped_future_patches,
-		dropped_older_fields_including_equal,
+		dropped_older_fields,
 		invalid_spansh_system_clocks: 0,
 		stale_spansh_system_clocks: 0,
 		duplicate: false,

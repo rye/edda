@@ -326,7 +326,7 @@ struct Progress {
 	#[serde(default)]
 	observation_scan_start: Option<u64>,
 	#[serde(default)]
-	dropped_older_fields_including_equal: u64,
+	dropped_older_fields: u64,
 	ordinal: u64,
 	complete: bool,
 }
@@ -695,8 +695,7 @@ async fn import(
 						&format!("edgalaxydata:{identity}"),
 					))?;
 					progress.skipped_future_patches += report.skipped_future_patches;
-					progress.dropped_older_fields_including_equal +=
-						report.dropped_older_fields_including_equal;
+					progress.dropped_older_fields += report.dropped_older_fields;
 					progress.selected += 1;
 					if !report.ignored {
 						reporting.borrow_mut().archive(&v);

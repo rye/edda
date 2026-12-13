@@ -140,7 +140,7 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 	expect(await (await fetch(new URL("/dashboard/app.js", url))).text()).toBe("// second revision");
 	expect(await (await fetch(new URL("/dashboard/session", url))).json()).toEqual({ trusted_devices: false });
 	expect(await (await fetch(new URL("/dashboard/session", trustedUi.server.url))).json()).toEqual({ trusted_devices: true });
-	for (const path of ["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest"]) {
+	for (const path of ["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest", "/storage"]) {
 		const page = await fetch(new URL(path, url), { redirect: "manual" });
 		expect(page.status).toBe(200);
 		expect(page.headers.get("content-security-policy")).toBe(shell.headers.get("content-security-policy"));
@@ -167,7 +167,7 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 	expect(manifest.icons).toContainEqual(expect.objectContaining({ sizes: "512x512", purpose: "any maskable" }));
 	expect(manifest.start_url).toBe("/events");
 	expect(css.match(/:root\s*\{[^}]*--background:\s*(#[\da-f]+);/)?.[1]).toBe(manifest.theme_color);
-	for (const route of ["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest"]) {
+	for (const route of ["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest", "/storage"]) {
 		const html = await (await fetch(new URL(route, url))).text();
 		expect(html).toContain(`<meta name="theme-color" content="${manifest.theme_color}">`);
 		expect(html).toContain('href="/manifest.webmanifest"');
@@ -191,7 +191,7 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 	}
 });
 
-for (const route of ["/events", "/commander", "/ingest"]) {
+for (const route of ["/events", "/commander", "/ingest", "/storage"]) {
 	test(`the injected bridge opens ${route} from a legacy hash or tab click`, async () => {
 		const url = tokenUi.server.url;
 		const html = await (await fetch(new URL(`/dashboard#${route.slice(1)}`, url))).text();

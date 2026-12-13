@@ -192,3 +192,13 @@ input[type=search] {
 	width: 5rem; border: 1px solid var(--line); border-radius: .35rem; padding: .3rem .5rem;
 	background: var(--background); color: inherit;
 }
+.storage-scroll { overflow-x: auto; }
+.storage-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.storage-table th, .storage-table td { padding: .55rem .65rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.storage-table th:first-child { text-align: left; }
+.storage-controls { border: 0; padding: 0; margin: 0; min-width: 0; }
+.storage-controls select { max-width: 100%; }
+.storage-result { white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.storage-view, .storage-view .panel { display: grid; gap: .7rem; }
+.storage-controls input { width: 7rem; font-variant-numeric: tabular-nums; }
+.storage-confirmation { padding: .65rem; border: 1px solid var(--line); border-radius: .35rem; font-variant-numeric: tabular-nums; }

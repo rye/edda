@@ -16,7 +16,7 @@ const wsPath = "/v1/dashboard/announcements/ws";
 const auth = { authorization: `Bearer ${token}` };
 const bridgeTag = '<script src="/next/legacy-bridge.js" defer></script>';
 const fixtureShell = "<html><head><title>Legacy fixture</title></head><body></body></html>";
-const shellPaths = ["/", "/galaxy", "/explorer", "/commander", "/backend", ...sections.map(({ id }) => `/backend/${id}`)];
+const shellPaths = ["/", "/galaxy", "/explorer", "/search", "/commander", "/backend", ...sections.map(({ id }) => `/backend/${id}`)];
 let directory: string;
 let stub: ReturnType<typeof Bun.serve>;
 let tokenUi: Awaited<ReturnType<typeof start>>;
@@ -444,5 +444,28 @@ test("the galaxy directory proxy requires a reader credential in token mode", as
 		expect(await proxied.json()).toMatchObject({
 			path: url.pathname, query: url.search, authForwarded: true,
 		});
+	}
+});
+
+test("dashboard searches forward their body and only run for the dashboard's own origin", async () => {
+	const body = '{"commodity":"gold","center":[0,0,0]}';
+	const send = (ui: typeof trustedUi, path: string, headers: Record<string, string>) =>
+		fetch(new URL(path, ui.server.url), { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
+	for (const path of ["/v1/dashboard/search/commodities", "/v1/dashboard/search/stations"]) {
+		const own = { origin: trustedUi.server.url.origin, "sec-fetch-site": "same-origin" };
+		const trusted = await send(trustedUi, path, own);
+		expect(trusted.status).toBe(200);
+		expect(await trusted.json()).toMatchObject({ path, body, authForwarded: false });
+		expect((await send(tokenUi, path, {})).status).toBe(401);
+		expect(await (await send(tokenUi, path, auth)).json()).toMatchObject({ path, body, authForwarded: true });
+		// Browsers attach Origin to every cross-origin POST, including forms and text/plain requests.
+		for (const foreign of <Record<string, string>[]>[
+			{ origin: "https://foreign.example" }, { origin: "null" }, { "sec-fetch-site": "cross-site" },
+			{ ...own, origin: "https://foreign.example", "content-type": "text/plain" },
+		]) {
+			const refused = await send(trustedUi, path, foreign);
+			expect(refused.status).toBe(403);
+			expect(await refused.json()).toEqual({ error: "dashboard_origin_refused" });
+		}
 	}
 });

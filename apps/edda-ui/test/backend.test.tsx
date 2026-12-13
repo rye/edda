@@ -161,7 +161,7 @@ test("the client router replaces earlier paths and keeps their query", async () 
 test("Galaxy shows the timeline and one live density map without snapshot bookkeeping", async () => {
 	await open("/galaxy");
 	expect([...mount.querySelectorAll('nav[aria-label="Dashboard"] a')].map(link => link.textContent))
-		.toEqual(["Galaxy", "Explorer", "Commander", "Backend"]);
+		.toEqual(["Galaxy", "Explorer", "Search", "Commander", "Backend"]);
 	expect(current("Dashboard")).toEqual(["Galaxy"]);
 	expect(mount.querySelector(".coverage-timeline")).not.toBeNull();
 	expect(mount.querySelectorAll("figure.density")).toHaveLength(1);

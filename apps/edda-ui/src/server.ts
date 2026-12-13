@@ -33,7 +33,7 @@ const nextPage = `<!doctype html>
 </body>
 </html>`;
 
-const reactRoutes = new Set(["/", "/galaxy", "/explorer", "/commander", "/backend"]);
+const reactRoutes = new Set(["/", "/galaxy", "/explorer", "/search", "/commander", "/backend"]);
 const aliases = new Map([
 	["/next", "/"], ["/next/", "/"], ["/next/backfill", "/backend/backfill"], ["/next/galaxy", "/galaxy"], ["/backend/", "/backend"],
 	...movedSections.map((id): [string, string] => [`/${id}`, `/backend/${id}`]),

@@ -98,7 +98,11 @@ pub(crate) fn router_with_options(
 		database_pool.clone(),
 	)
 	.merge(streams)
-	.merge(crate::galaxy::directory_router(dashboard_app.clone(), pool))
+	.merge(crate::galaxy::directory_router(
+		dashboard_app.clone(),
+		pool.clone(),
+	))
+	.merge(crate::galaxy::search_router(dashboard_app.clone(), pool))
 	.merge(commander::router(dashboard_app.clone()))
 	.merge(database::router(reader, database_pool.clone()))
 	.merge(galaxy::router(dashboard_app, root, database_pool));

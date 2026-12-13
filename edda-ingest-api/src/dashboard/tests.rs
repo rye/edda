@@ -885,3 +885,114 @@ async fn remote_worker_status_and_outcomes_come_from_the_database() -> anyhow::R
 	);
 	Ok(())
 }
+
+const SEARCHES: [(&str, &str, &str); 2] = [
+	(
+		"/v1/dashboard/search/commodities",
+		r#"{"commodity":"gold","center":[0,0,0]}"#,
+		r#"{"commodity":"gold"}"#,
+	),
+	(
+		"/v1/dashboard/search/stations",
+		r#"{"services":["Repair"],"center":[0,0,0]}"#,
+		r#"{"services":["Repair"]}"#,
+	),
+];
+
+async fn search(
+	router: &Router,
+	path: &str,
+	headers: &[(&str, &str)],
+	body: impl Into<Body>,
+) -> (StatusCode, String) {
+	let mut request = Request::post(path).header("host", "edda.local:8733");
+	for (name, value) in headers {
+		request = request.header(*name, *value);
+	}
+	let response = router
+		.clone()
+		.oneshot(request.body(body.into()).unwrap())
+		.await
+		.unwrap();
+	assert_eq!(response.headers()["cache-control"], "no-store");
+	let status = response.status();
+	let body = to_bytes(response.into_body(), 4096).await.unwrap();
+	(status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+#[tokio::test]
+async fn dashboard_searches_use_the_dashboard_credential_and_refuse_other_origins() {
+	let fixture = Fixture::new();
+	let app = reader_app(&fixture);
+	let token = [("authorization", "Bearer synthetic-reader-audience-token")];
+	let token_mode = router(app.clone(), None, None);
+	let trusted = router_with_options(
+		app,
+		None,
+		None,
+		&Options {
+			trusted_devices: true,
+			..Default::default()
+		},
+	)
+	.unwrap();
+	let same_origin = [
+		("origin", "http://edda.local:8733"),
+		("sec-fetch-site", "same-origin"),
+	];
+	for (path, centered, uncentered) in SEARCHES {
+		for (router, headers) in [(&token_mode, &token[..]), (&trusted, &same_origin[..])] {
+			// Without a galaxy database, a valid search stops after authorization.
+			let (status, body) = search(router, path, headers, centered).await;
+			assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+			assert!(body.contains("galaxy_unavailable"), "{body}");
+			let (status, body) = search(router, path, headers, uncentered).await;
+			assert_eq!(status, StatusCode::CONFLICT, "{path}");
+			assert!(body.contains("center_unavailable"), "{body}");
+			let (status, body) = search(router, path, headers, r#"{"limit":0}"#).await;
+			assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+			assert!(body.contains("_query"), "{body}");
+			let (status, _) = search(router, path, headers, vec![b' '; 4097]).await;
+			assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+		}
+		for headers in [
+			&[][..],
+			&[("authorization", "Bearer synthetic-collector-audience-token")][..],
+		] {
+			let (status, _) = search(&token_mode, path, headers, centered).await;
+			assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+		}
+		// Trusted mode supplies a credential only when the request has none.
+		let (status, _) = search(&trusted, path, &token, centered).await;
+		assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+		for headers in [
+			&[("origin", "https://evil.example")][..],
+			&[("origin", "null")][..],
+			&[("sec-fetch-site", "cross-site")][..],
+		] {
+			let (status, body) = search(&trusted, path, headers, centered).await;
+			assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+			assert!(body.contains("dashboard_origin_refused"), "{body}");
+		}
+	}
+}
+
+#[tokio::test]
+async fn dashboard_searches_share_two_request_slots() {
+	let fixture = Fixture::new();
+	let router = router(reader_app(&fixture), None, None);
+	let token = [("authorization", "Bearer synthetic-reader-audience-token")];
+	// An unfinished body keeps its request slot until the read deadline.
+	let held = futures_util::future::join_all(SEARCHES.map(|(path, ..)| {
+		let body = Body::from_stream(futures_util::stream::pending::<
+			Result<Vec<u8>, std::io::Error>,
+		>());
+		search(&router, path, &token, body)
+	}));
+	tokio::pin!(held);
+	assert!(futures_util::FutureExt::now_or_never(&mut held).is_none());
+	for (path, centered, _) in SEARCHES {
+		let (status, _) = search(&router, path, &token, centered).await;
+		assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{path}");
+	}
+}

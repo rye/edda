@@ -215,6 +215,21 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 	.with_state(Galaxy { app, pool })
 }
 
+/// Commodity and station searches for the dashboard, with the API routes'
+/// handlers and bounds. The dashboard mounts these with its own reader
+/// credential, so trusted-device sessions authorize them like other feeds.
+pub(crate) fn search_router(app: App, pool: Option<PgPool>) -> Router {
+	crate::http_boundary::protect_with_body_limit(
+		Router::new()
+			.route("/v1/dashboard/search/commodities", post(find))
+			.route("/v1/dashboard/search/stations", post(find_station))
+			.layer(DefaultBodyLimit::max(4096)),
+		app.credentials.reader,
+		4096,
+	)
+	.with_state(Galaxy { app, pool })
+}
+
 /// System directory reads. The dashboard mounts these with its own reader
 /// credential, so trusted-device sessions authorize them like other feeds.
 pub(crate) fn directory_router(app: App, pool: Option<PgPool>) -> Router {
@@ -372,9 +387,7 @@ async fn find_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value
 		)
 		.await
 	};
-	let mut value = operation
-		.await
-		.map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_unavailable"))?;
+	let mut value = operation.await.map_err(|error| query_failure(&error))?;
 	if let Some(results) = value["results"].as_array_mut() {
 		for row in results {
 			row["commodity_symbol"] = json!(commodity_symbol);
@@ -388,6 +401,23 @@ async fn find_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value
 	}
 	value["center_context"] = context;
 	Ok(Json(value))
+}
+/// `PostgreSQL` cancels a search at the pool's statement timeout, usually before
+/// the request deadline. Report both as a timeout: a smaller search can succeed.
+fn query_failure(failure: &anyhow::Error) -> Error {
+	let canceled = failure
+		.downcast_ref::<sqlx::Error>()
+		.and_then(sqlx::Error::as_database_error)
+		.and_then(sqlx::error::DatabaseError::code)
+		.is_some_and(|code| code == "57014");
+	error(
+		StatusCode::SERVICE_UNAVAILABLE,
+		if canceled {
+			"galaxy_query_timeout"
+		} else {
+			"galaxy_query_unavailable"
+		},
+	)
 }
 async fn resolve_center(
 	state: &Galaxy,
@@ -440,11 +470,11 @@ async fn station_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Va
 		.pool
 		.as_ref()
 		.ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_unavailable"))?;
-	let unavailable = |_| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_unavailable");
-	let mut db = pool.acquire().await.map_err(unavailable)?;
-	let mut value = edda_galaxy::find_station(&mut db, &query, center)
-		.await
-		.map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_unavailable"))?;
+	let operation = async {
+		let mut db = pool.acquire().await?;
+		edda_galaxy::find_station(&mut db, &query, center).await
+	};
+	let mut value = operation.await.map_err(|error| query_failure(&error))?;
 	value["center_context"] = context;
 	Ok(Json(value))
 }

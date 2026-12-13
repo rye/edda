@@ -1,0 +1,141 @@
+// Search form fields: one declaration drives the form, the URL and validation.
+import { validAddress } from "./explorer/url-state";
+
+/** Raw form text by field key, plus the center system's decimal address under `system`. */
+export type Draft = Readonly<Record<string, string>>;
+export type Value = string | number | boolean | readonly string[];
+/** Checked values of the active fields. A blank optional field is absent. */
+export type Values = Readonly<Record<string, Value | undefined>>;
+
+export type Field = {
+	key: string;
+	label: string;
+	hint?: string;
+	initial: string;
+	required?: boolean;
+	/** Whether the field applies to the rest of the form. Inactive fields are hidden and never sent. */
+	active?: (draft: Draft) => boolean;
+} & (
+	| { kind: "text"; maxBytes: number; pattern?: RegExp }
+	| { kind: "number"; min: number; max?: number; integer?: boolean }
+	| { kind: "choice"; options: readonly (readonly [value: string, label: string])[] }
+	| { kind: "toggle" }
+	| { kind: "many"; options: readonly string[] });
+
+/** What the form and the URL need to know about a search mode. */
+export interface FieldSet {
+	id: string;
+	fields: readonly Field[];
+	/** Whether the search is measured from a center. */
+	near: boolean;
+}
+
+export const listed = (raw: string) => raw === "" ? [] : raw.split(",");
+export const isActive = (field: Field, draft: Draft) => field.active?.(draft) ?? true;
+
+function range(field: Field & { kind: "number" }) {
+	const name = field.integer ? "Enter a whole number" : "Enter a number";
+	return field.max === undefined ? `${name}, ${field.min} or more.` :
+		`${name} from ${field.min.toLocaleString("en-US")} to ${field.max.toLocaleString("en-US")}.`;
+}
+
+/** Reads one field's raw text. Neither key is set when an optional field is blank. */
+export function readField(field: Field, raw: string): { value?: Value; problem?: string; missing?: boolean } {
+	// A blank number means its default, which the URL then leaves out.
+	const text = raw.trim() || (field.kind === "number" ? field.initial : "");
+	if (text === "" && field.required) return { missing: true, problem: field.kind === "many" ? "Choose at least one." : "Enter a value." };
+	if (text === "" && field.kind !== "choice") return {};
+	switch (field.kind) {
+		case "text":
+			if (new TextEncoder().encode(text).length > field.maxBytes) return { problem: "That is too long." };
+			return /\p{Cc}/u.test(text) || field.pattern && !field.pattern.test(text) ? { problem: "Use letters or digits." } : { value: text };
+		case "number": {
+			const value = /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text) ? Number(text) : NaN;
+			const valid = value >= field.min && value <= (field.max ?? Number.MAX_SAFE_INTEGER) && (!field.integer || Number.isInteger(value));
+			return valid ? { value } : { problem: range(field) };
+		}
+		case "choice":
+			if (!field.options.some(([option]) => option === text)) return { problem: "Choose one of the options." };
+			return text === "" ? {} : { value: text };
+		case "toggle":
+			return text === "true" || text === "false" ? { value: text === "true" } : { problem: "Choose on or off." };
+		case "many": {
+			const chosen = new Set(listed(text));
+			const value = field.options.filter(option => chosen.has(option));
+			return value.length === chosen.size ? { value } : { problem: "Choose from the list." };
+		}
+	}
+}
+
+export function readDraft({ fields }: FieldSet, draft: Draft) {
+	const values: Record<string, Value | undefined> = {};
+	const problems: Record<string, string> = {};
+	let missing = false;
+	for (const field of fields) {
+		if (!isActive(field, draft)) continue;
+		const read = readField(field, draft[field.key]);
+		if (read.value !== undefined) values[field.key] = read.value;
+		if (read.missing) missing = true;
+		if (read.problem) problems[field.key] = read.problem;
+	}
+	return { values: values as Values, problems, missing };
+}
+
+export function emptyDraft({ fields }: FieldSet): Draft {
+	return { ...Object.fromEntries(fields.map(field => [field.key, field.initial])), system: "" };
+}
+
+/** Keeps the center and the fields both modes declare when switching modes. */
+export function carryDraft(from: FieldSet, to: FieldSet, draft: Draft): Draft {
+	const shared = to.fields.filter(field => from.fields.includes(field));
+	return {
+		...emptyDraft(to),
+		...Object.fromEntries(shared.map(field => [field.key, draft[field.key]])),
+		system: from.near && to.near ? draft.system : "",
+	};
+}
+
+/**
+ * Search parameters for a valid draft. Defaults and inactive fields are left
+ * out. `system` names the center because the router keeps that key a string.
+ */
+export function encodeSearch(mode: FieldSet, draft: Draft): Record<string, string | number | boolean> {
+	const { values } = readDraft(mode, draft);
+	const search: Record<string, string | number | boolean> = { mode: mode.id };
+	for (const { key, kind, initial } of mode.fields) {
+		const value = values[key];
+		if (value === undefined || String(value) === initial) continue;
+		// The router quotes text that looks like a number, which only free text needs.
+		search[key] = typeof value === "object" ? value.join(",") : kind === "choice" && /^\d+$/.test(String(value)) ? Number(value) : value;
+	}
+	if (mode.near && draft.system) search.system = draft.system;
+	return search;
+}
+
+/**
+ * Reads a draft from the router's parsed search object. `invalid` holds the
+ * problem for each unusable parameter; a blank required field is not one.
+ * Text keeps its bad value for correction, other controls show their default.
+ */
+export function decodeSearch<Mode extends FieldSet>(modes: readonly Mode[], search: Readonly<Record<string, unknown>>) {
+	// The router has already turned number-like and JSON-like parameters into values.
+	const text = (value: unknown) => typeof value === "string" ? value : JSON.stringify(value) ?? "";
+	const mode = search.mode === undefined ? modes[0] : modes.find(({ id }) => id === search.mode);
+	const invalid: Record<string, string> = mode ? {} : { mode: "This dashboard does not have that search." };
+	const chosen = mode ?? modes[0];
+	const draft: Record<string, string> = { ...emptyDraft(chosen) };
+	for (const field of chosen.fields) {
+		if (search[field.key] === undefined) continue;
+		const raw = text(search[field.key]);
+		const { problem, missing } = readField(field, raw);
+		if (problem && !missing) invalid[field.key] = problem;
+		if (!problem || field.kind === "text" || field.kind === "number") draft[field.key] = raw;
+	}
+	for (const field of chosen.fields) if (!isActive(field, draft)) delete invalid[field.key];
+	if (chosen.near && search.system !== undefined) {
+		const system = text(search.system);
+		if (validAddress(system)) draft.system = system;
+		else invalid.system = "That center system address is not valid.";
+	}
+	return { mode: chosen, draft: draft as Draft, invalid };
+}

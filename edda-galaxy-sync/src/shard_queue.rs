@@ -289,7 +289,7 @@ pub async fn run(url: Option<&str>, guard: &ResourceGuard, args: Args) -> Result
 		return run_queue(url, guard, args, stop).await;
 	}
 	let work = run_queue(url, guard, args, Arc::clone(&stop));
-	if finish_import(work, &stop, import_signals()?).await? {
+	if finish_import(work, &stop, import_signals()?).await?.0 {
 		return Err(ImportInterrupted.into());
 	}
 	Ok(())

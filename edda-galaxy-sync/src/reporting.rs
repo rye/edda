@@ -568,7 +568,8 @@ mod tests {
 		assert!(retry.ready(now + Duration::from_secs(1)));
 	}
 
-	async fn fixture(database: &TestDatabase, root: &Path) -> Result<Import> {
+	async fn fixture(options: PgConnectOptions, root: &Path) -> Result<Import> {
+		let db = PgConnection::connect_with(&options).await?;
 		Ok(Import {
 			key: ImportKey {
 				root: root
@@ -581,8 +582,8 @@ mod tests {
 			},
 			config: Config::default(),
 			total: 100,
-			options: Some(database.options()),
-			db: Some(database.connect().await?),
+			options: Some(options),
+			db: Some(db),
 			cadence: Cadence {
 				progress: None,
 				snapshot: Instant::now(),
@@ -597,6 +598,12 @@ mod tests {
 	#[tokio::test]
 	#[ignore = "requires a disposable PostgreSQL test database"]
 	async fn coverage_reporting_postgres_import_progress_and_retention() -> Result<()> {
+		#[cfg(unix)]
+		let pg =
+			edda_test_support::IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+		#[cfg(unix)]
+		let database = pg.create_database().await?;
+		#[cfg(not(unix))]
 		let database = TestDatabase::create().await?;
 		let mut db = database.connect().await?;
 		edda_galaxy::migrate(&mut db).await?;
@@ -605,23 +612,23 @@ mod tests {
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 44, 45, 47]);
+		assert_eq!(versions, [36, 44, 45, 47, 48]);
 		edda_galaxy::migrate_online(&mut db).await?;
 		// Recreate an installation with the two older online indexes.
 		sqlx::raw_sql(
-			"DROP TABLE edda_galaxy.coverage_import_categories, edda_galaxy.coverage_snapshot, edda_galaxy.import_progress;
+			"DROP TABLE edda_galaxy.coverage_import_categories, edda_galaxy.coverage_snapshot, edda_galaxy.import_progress, edda_galaxy.archive_receipt;
 			DROP INDEX edda_galaxy.galaxy_baseline_system_chunk;
-			DELETE FROM edda_galaxy.migration WHERE version IN (44,46)",
+			DELETE FROM edda_galaxy.migration WHERE version IN (44,46,48)",
 		).execute(&mut db).await?;
 		edda_galaxy::migrate(&mut db).await?;
 		let versions: Vec<i32> =
 			sqlx::query_scalar("SELECT version FROM edda_galaxy.migration ORDER BY version")
 				.fetch_all(&mut db)
 				.await?;
-		assert_eq!(versions, [36, 37, 38, 44, 45, 47]);
+		assert_eq!(versions, [36, 37, 38, 44, 45, 47, 48]);
 
 		let root = tempfile::tempdir()?;
-		let mut import = fixture(&database, root.path()).await?;
+		let mut import = fixture(database.options(), root.path()).await?;
 		let mut p = Progress {
 			ordinal: 10,
 			selected: 7,
@@ -694,7 +701,7 @@ mod tests {
 		let mut db = database.connect().await?;
 		edda_galaxy::migrate(&mut db).await?;
 		let root = tempfile::tempdir()?;
-		let mut import = fixture(&database, root.path()).await?;
+		let mut import = fixture(database.options(), root.path()).await?;
 		let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
 			.fetch_one(import.db.as_mut().context("reporting connection")?)
 			.await?;
@@ -757,7 +764,7 @@ mod tests {
 	async fn coverage_reporting_postgres_missing_tables_disable_writes() -> Result<()> {
 		let database = TestDatabase::create().await?;
 		let root = tempfile::tempdir()?;
-		let mut import = fixture(&database, root.path()).await?;
+		let mut import = fixture(database.options(), root.path()).await?;
 		import.publish(&Progress::default(), None, false).await;
 		assert!(import.db.is_none());
 		assert!(import.tallies.is_none());

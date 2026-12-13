@@ -1,6 +1,7 @@
 use crate::{
 	budgeted_capture, event, event_at, parser, retain_rejected, spool,
 	storage::{Queue, atomic},
+	write_capture_event,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
@@ -43,6 +44,7 @@ struct Lifecycle {
 struct Handoff {
 	sender: Option<mpsc::Sender<Input>>,
 	lifecycle: Lifecycle,
+	drop_times: Option<(Timestamp, Timestamp)>,
 	failure: Option<String>,
 }
 
@@ -60,6 +62,7 @@ impl Shared {
 				handoff: Mutex::new(Handoff {
 					sender: Some(sender),
 					lifecycle: Lifecycle::default(),
+					drop_times: None,
 					failure: None,
 				}),
 			}),
@@ -121,20 +124,25 @@ impl Inbox {
 			message = prefix.into();
 			bytes = charge(&message);
 		}
-		let handoff = self.shared.handoff.lock().unwrap();
-		let Some(send) = &handoff.sender else {
+		let mut handoff = self.shared.handoff.lock().unwrap();
+		if handoff.sender.is_none() {
 			self.shared.stats.closed_input_drops.fetch_add(1, Relaxed);
 			anyhow::bail!("capture input closed");
-		};
+		}
 		let stats = &self.shared.stats;
 		let depth = stats.queued_bytes.load(Relaxed);
 		if bytes > self.byte_limit - depth {
+			let at = Timestamp::from(received_at);
+			handoff.drop_times.get_or_insert((at, at)).1 = at;
 			stats.dropped_messages.fetch_add(1, Relaxed);
 			return Ok(());
 		}
 		let previous = stats.queued_bytes.fetch_add(bytes, Relaxed);
 		stats.high_water_bytes.fetch_max(previous + bytes, Relaxed);
-		if send
+		if handoff
+			.sender
+			.as_ref()
+			.unwrap()
 			.send(Input::Frame(Frame {
 				message,
 				oversized,
@@ -256,7 +264,7 @@ pub async fn listen(
 }
 
 async fn capture<R, S, B>(
-	processor: Processor,
+	mut processor: Processor,
 	max: u64,
 	receive: impl FnOnce(Inbox) -> R,
 	mut shutdown: impl FnMut() -> S,
@@ -290,11 +298,7 @@ where
 	let worker_shared = shared.clone();
 	let mut worker = tokio::task::spawn_blocking(move || {
 		let queue = Queue::open(&processor.root, max, processor.reserve)?;
-		event(
-			&processor.root,
-			"capture_start",
-			"possible gap since prior capture; reconciliation required",
-		)?;
+		processor.record_start(&queue)?;
 		let _ = ready.send(());
 		processor.run(queue, incoming, &worker_shared)
 	});
@@ -375,6 +379,8 @@ struct Processor {
 	bound: usize,
 	byte_limit: usize,
 	started_at: Option<chrono::DateTime<chrono::Utc>>,
+	recovery_after: Option<Timestamp>,
+	last_durable_at: Option<Timestamp>,
 	reported_drops: usize,
 	last_batch_size: usize,
 	max_batch_size: usize,
@@ -390,6 +396,8 @@ impl Processor {
 			bound,
 			byte_limit,
 			started_at: None,
+			recovery_after: None,
+			last_durable_at: None,
 			reported_drops: 0,
 			last_batch_size: 0,
 			max_batch_size: 0,
@@ -397,19 +405,33 @@ impl Processor {
 		}
 	}
 
-	fn report(&mut self, stats: &Stats) -> Result<()> {
-		let total = stats.dropped_messages.load(Relaxed);
-		if total > self.reported_drops {
-			event(
+	fn report_losses(&mut self, shared: &Shared) -> Result<()> {
+		if shared.stats.dropped_messages.load(Relaxed) > self.reported_drops {
+			let mut handoff = shared.handoff.lock().unwrap();
+			let total = shared.stats.dropped_messages.load(Relaxed);
+			let (first, last) = handoff
+				.drop_times
+				.take()
+				.context("missing capture loss timestamps")?;
+			drop(handoff);
+			event_at(
 				&self.root,
 				"capture_loss",
 				&format!(
 					"receive buffer overflow: dropped_messages={} total_dropped_messages={total}",
 					total - self.reported_drops,
 				),
+				first,
 			)?;
 			self.reported_drops = total;
+			self.recovery_after = Some(self.recovery_after.map_or(last, |at| at.max(last)));
 		}
+		Ok(())
+	}
+
+	fn report(&mut self, shared: &Shared) -> Result<()> {
+		self.report_losses(shared)?;
+		let stats = &shared.stats;
 		let Some(started_at) = self.started_at else {
 			return Ok(());
 		};
@@ -420,12 +442,50 @@ impl Processor {
 				"channel_byte_limit": self.byte_limit,
 				"channel_depth_bytes": stats.queued_bytes.load(Relaxed),
 				"channel_high_water_bytes": stats.high_water_bytes.load(Relaxed),
-				"channel_dropped_messages": total,
+				"channel_dropped_messages": self.reported_drops,
 				"last_batch_records": self.last_batch_size,
 				"max_batch_records": self.max_batch_size,
 				"max_receive_to_durable_ms": self.max_durable_ms,
+				"last_durable_at": self.last_durable_at,
 			}),
 		)
+	}
+
+	// Queue cleanup can remove the spool tail before an unclean restart. The
+	// status file carries the newest durable receipt time forward instead.
+	fn record_start(&mut self, queue: &Queue) -> Result<()> {
+		let at = chrono::Utc::now();
+		let reported = std::fs::read(self.root.join("listener.json"))
+			.ok()
+			.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+			.and_then(|status| serde_json::from_value(status["last_durable_at"].clone()).ok())
+			.filter(|&time: &Timestamp| time < at);
+		self.last_durable_at = queue.last_capture_before(at)?.max(reported);
+		write_capture_event(
+			&self.root,
+			"capture_start",
+			"possible gap since prior capture; reconciliation required",
+			at,
+			self.last_durable_at,
+		)?;
+		self.recovery_after = Some(at);
+		Ok(())
+	}
+
+	fn confirm_recovery(&mut self, shared: &Shared, batch: &[spool::Record]) -> Result<()> {
+		self.report_losses(shared)?;
+		if let Some(after) = self.recovery_after
+			&& let Some(record) = batch.iter().find(|record| record.captured_at >= after)
+		{
+			event_at(
+				&self.root,
+				"capture_receipt",
+				"first durable receipt after interruption",
+				record.captured_at,
+			)?;
+			self.recovery_after = None;
+		}
+		Ok(())
 	}
 
 	fn decode(&self, frame: &Frame) -> Result<Option<spool::Record>> {
@@ -473,10 +533,11 @@ impl Processor {
 				&detail,
 				lifecycle.first_reconnect.unwrap_or(last),
 			)?;
+			self.recovery_after = Some(self.recovery_after.map_or(last, |at| at.max(last)));
 		}
 		if let Some(at) = lifecycle.connected {
 			self.started_at = Some(at);
-			self.report(&shared.stats)?;
+			self.report(shared)?;
 		}
 		Ok(())
 	}
@@ -521,7 +582,7 @@ impl Processor {
 			Some(failure) => Err(anyhow::anyhow!(failure)),
 			None => Ok(()),
 		});
-		let report = self.report(&shared.stats);
+		let report = self.report(shared);
 		result.and(loss).and(report)
 	}
 
@@ -556,6 +617,10 @@ impl Processor {
 						batch.len()
 					)
 				})?;
+				self.last_durable_at = self
+					.last_durable_at
+					.max(batch.iter().map(|record| record.captured_at).max());
+				let recovery = self.confirm_recovery(shared, batch);
 				self.last_batch_size = batch.len();
 				self.max_batch_size = self.max_batch_size.max(batch.len());
 				self.max_durable_ms = self
@@ -564,12 +629,13 @@ impl Processor {
 				batch.clear();
 				bytes = 0;
 				flush_at = None;
+				recovery?;
 			}
 			if let Some(result) = finished {
 				return result;
 			}
 			if now >= report_at {
-				if let Err(error) = self.report(stats) {
+				if let Err(error) = self.report(shared) {
 					finished = Some(Err(error));
 					continue;
 				}
@@ -796,6 +862,7 @@ mod tests {
 			result?;
 			assert_eq!(latest, 300);
 			assert!(events.contains("capture_stop"));
+			assert_eq!(events.matches("\"kind\":\"capture_receipt\"").count(), 1);
 			assert!(!events.contains("abandoned at shutdown"));
 		} else {
 			let error = format!("{:#}", result.unwrap_err());
@@ -891,6 +958,38 @@ mod tests {
 	}
 
 	#[test]
+	fn restart_after_queue_cleanup_uses_reported_durable_time() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path();
+		crate::init(root)?;
+		let durable = Timestamp::from_timestamp(1_700_000_000, 0).unwrap();
+		atomic(
+			&root.join("listener.json"),
+			&json!({"last_durable_at": durable}),
+		)?;
+		let queue = Queue::open(root, 10_000, 0)?;
+		let mut processor = Processor::new(root, "synthetic", 0, 64, 1024);
+		processor.record_start(&queue)?;
+		let event: serde_json::Value = serde_json::from_str(
+			std::fs::read_to_string(root.join("capture-events.jsonl"))?
+				.lines()
+				.next()
+				.unwrap(),
+		)?;
+		assert_eq!(event["kind"], "capture_start");
+		assert_eq!(event["last_durable_at"], json!(durable));
+
+		// A restart that commits nothing carries the earlier evidence forward.
+		let (shared, _incoming) = Shared::new();
+		processor.started_at = Some(chrono::Utc::now());
+		processor.report(&shared)?;
+		let status: serde_json::Value =
+			serde_json::from_slice(&std::fs::read(root.join("listener.json"))?)?;
+		assert_eq!(status["last_durable_at"], json!(durable));
+		Ok(())
+	}
+
+	#[test]
 	fn coalesced_reconnects_preserve_gap_start_and_last_attempt() -> Result<()> {
 		let dir = tempfile::tempdir()?;
 		let (shared, incoming) = Shared::new();
@@ -973,6 +1072,7 @@ mod tests {
 		assert_eq!(status["channel_dropped_messages"], 0);
 		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
 		assert!(events.contains("multipart/oversized compressed record"));
+		assert!(!events.contains("capture_receipt"));
 		assert!(events.lines().any(|line| {
 			line.contains("\"kind\":\"reconnect\"")
 				&& line.contains(&json!(reconnect_at).to_string())

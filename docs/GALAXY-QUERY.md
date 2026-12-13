@@ -29,7 +29,9 @@ Set `allow_inferred_pads` to accept a qualifying size inferred from station type
 when observed counts are missing. `max_arrival_ls` is an inclusive, finite,
 nonnegative distance from the arrival star in light seconds. With this bound,
 stations need a known arrival distance. Both filters apply before nearest-first
-ordering and the result limit.
+ordering and the result limit. Carrier markets still need position confirmation
+no newer than the market snapshot. The tiered layout has no station capability
+projection and refuses requests that set any of these options.
 
 Requests using these options include `landing_pads`, `pad_inferred_from_type`,
 `pad_basis` (`observed`, `inferred_from_type`, or null),

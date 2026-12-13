@@ -39,8 +39,7 @@ WITH nearby AS MATERIALIZED (
 	) st
 	WHERE s.distance<=$5 AND unique_name.matches=1
 ), candidates AS MATERIALIZED (
-	SELECT *,CASE WHEN $7::text IS NOT NULL OR $8::boolean OR $9::float8 IS NOT NULL
-		THEN /* commodity capabilities */ NULL::jsonb END AS capabilities,data->>'name' AS station_name,data->>'type' AS station_type,
+	SELECT *,data->>'name' AS station_name,data->>'type' AS station_type,
 		data->'market'->'commodities'->$1 AS commodity,
 		provenance->'v'->coalesce((provenance->'x'->>'market')::integer,0) AS market_provenance,
 		provenance->'v'->coalesce((provenance->'x'->>'position')::integer,0) AS position_provenance
@@ -61,5 +60,9 @@ SELECT jsonb_build_object('system_address',system_address,'system_name',system->
 	'commodity',commodity,'stock',commodity->'stock','timestamp',observed_at,
 	'provenance',market_provenance,'position_provenance',position_provenance,
 	'system_provenance',(SELECT jsonb_object_agg(field,system_provenance->'v'->coalesce((system_provenance->'x'->>field)::integer,0)) FROM jsonb_object_keys(system) AS fields(field)),'coverage','partial')
-	|| coalesce(capabilities,'{}'::jsonb)
+	-- Station capability fields appear only when a capability option is set.
+	|| CASE WHEN $7::text IS NOT NULL OR $8::boolean OR $9::float8 IS NOT NULL
+		THEN /* station capability fields */'{}'::jsonb
+			|| jsonb_build_object('observed_at',/* station capability clocks */'{}'::jsonb)
+		ELSE '{}'::jsonb END
 FROM matches WHERE distance<=$5 ORDER BY distance,system_address,market_id LIMIT $6

@@ -1318,6 +1318,11 @@ pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result
 		"invalid maximum arrival distance"
 	);
 	if tiered::enabled(db).await? {
+		// Capabilities are projected only into the legacy entity rows.
+		ensure!(
+			q.min_pad.is_none() && q.max_arrival_ls.is_none() && !q.allow_inferred_pads,
+			"commodity station capability filters require the legacy galaxy layout"
+		);
 		let ledger: Option<String> =
 			sqlx::query_scalar("SELECT current_setting('edda.market_ledger',true)")
 				.fetch_one(&mut *db)
@@ -1358,10 +1363,7 @@ pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result
 	} else {
 		include_str!("search.sql")
 	};
-	let sql = station_search::with_capability_filter(template).replace(
-		"/* commodity capabilities */ NULL::jsonb",
-		include_str!("commodity_capabilities.sql").trim_end(),
-	);
+	let sql = station_search::with_station_capabilities(template);
 	let rows = loop {
 		let query = sqlx::query(&sql)
 			.bind(&commodity)

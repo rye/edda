@@ -5,8 +5,11 @@ WITH station_candidates AS MATERIALIZED (
 	-- Extract only the requested commodity once per station. A low spatial row
 	-- estimate must not rescan and repeatedly detoast every complete market list.
 	SELECT st.key,st.data->>'name' AS station_name,st.data->>'type' AS station_type,
+	-- Station capability fields appear only when a capability option is set.
 	CASE WHEN $7::text IS NOT NULL OR $8::boolean OR $9::float8 IS NOT NULL
-		THEN /* commodity capabilities */ NULL::jsonb END AS capabilities,
+		THEN /* station capability fields */'{}'::jsonb
+			|| jsonb_build_object('observed_at',/* station capability clocks */'{}'::jsonb)
+		END AS capabilities,
 	st.data->'position' AS position,
 	st.data->'market'->>'system' AS market_system,
 	st.data->'market'->'commodities'->$1 AS commodity,

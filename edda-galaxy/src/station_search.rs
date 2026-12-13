@@ -6,11 +6,30 @@ use sqlx::PgConnection;
 
 const SEARCH: &str = include_str!("station_search.sql");
 
-pub(crate) fn with_capability_filter(template: &str) -> String {
-	template.replace(
+/// Placeholders shared by the station and commodity search templates, so both
+/// apply the same pad and arrival-distance semantics and report the same fields.
+const CAPABILITY_FRAGMENTS: [(&str, &str); 3] = [
+	(
 		"/* station capability filter */",
-		include_str!("station_capability_filter.sql").trim_end(),
-	)
+		include_str!("station_capability_filter.sql"),
+	),
+	(
+		"/* station capability fields */'{}'::jsonb",
+		include_str!("station_capability_fields.sql"),
+	),
+	(
+		"/* station capability clocks */'{}'::jsonb",
+		include_str!("station_capability_clocks.sql"),
+	),
+];
+
+/// Expands the shared station capability filter and projection in a search template.
+pub(crate) fn with_station_capabilities(template: &str) -> String {
+	CAPABILITY_FRAGMENTS
+		.iter()
+		.fold(template.to_owned(), |sql, (marker, fragment)| {
+			sql.replace(marker, fragment.trim_end())
+		})
 }
 
 /// Find the closest stations that satisfy all requested capability filters.
@@ -36,7 +55,7 @@ pub async fn find_station(
 	services.sort_unstable();
 	services.dedup();
 	// Search complete spheres so a filled result cannot omit a nearer station.
-	let search = with_capability_filter(SEARCH);
+	let search = with_station_capabilities(SEARCH);
 	let mut radius = query.radius_ly.min(16.0);
 	let results = loop {
 		let rows: Vec<Value> = sqlx::query_scalar(&search)
@@ -72,7 +91,7 @@ mod tests {
 	async fn plan(db: &mut PgConnection) -> Result<String> {
 		let lines: Vec<String> = sqlx::query_scalar(&format!(
 			"EXPLAIN {}",
-			super::with_capability_filter(SEARCH)
+			super::with_station_capabilities(SEARCH)
 		))
 		.bind(vec!["Vista Genomics".to_owned()])
 		.bind(0.0_f64)
@@ -87,6 +106,19 @@ mod tests {
 		.fetch_all(&mut *db)
 		.await?;
 		Ok(lines.join("\n"))
+	}
+
+	#[test]
+	fn capability_placeholders_expand_in_every_search_template() {
+		for template in [
+			SEARCH,
+			include_str!("search.sql"),
+			include_str!("search_sparse.sql"),
+		] {
+			let sql = super::with_station_capabilities(template);
+			assert!(!sql.contains("/* station capability"), "{sql}");
+			assert!(sql.contains("'pad_basis'") && sql.contains("distanceToArrival"));
+		}
 	}
 
 	#[tokio::test]

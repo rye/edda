@@ -658,7 +658,18 @@ async fn commodity_filters_station_capabilities_before_limiting() -> Result<()> 
 	seed_commodity_capabilities(&mut db).await?;
 	let unfiltered = find_commodity(&mut db, &query()).await?;
 	assert_eq!(unfiltered["results"].as_array().unwrap().len(), 6);
-	assert!(unfiltered["results"][0].get("pad_basis").is_none());
+	// Without capability options, rows keep the original response shape.
+	for row in unfiltered["results"].as_array().unwrap() {
+		for key in [
+			"landing_pads",
+			"pad_inferred_from_type",
+			"pad_basis",
+			"distance_to_arrival_ls",
+			"observed_at",
+		] {
+			assert!(row.get(key).is_none(), "{key} in {row}");
+		}
+	}
 	for sparse in [true, false] {
 		if !sparse {
 			// Extra indexed markets lacking a resolvable position force the regional
@@ -708,6 +719,33 @@ async fn commodity_filters_station_capabilities_before_limiting() -> Result<()> 
 			.map(|row| row["market_id"].as_str().unwrap())
 			.collect();
 		assert_eq!(ids, ["1", "2", "4", "6"]);
+	}
+	// The tiered layout has no station capability projection, so it refuses
+	// the options instead of ignoring them.
+	sqlx::query("SET edda.galaxy_layout='tiered-v1'")
+		.execute(&mut db)
+		.await?;
+	for filtered in [
+		CommodityQuery {
+			min_pad: Some(edda_domain::query::PadSize::Small),
+			..query()
+		},
+		CommodityQuery {
+			allow_inferred_pads: true,
+			..query()
+		},
+		CommodityQuery {
+			max_arrival_ls: Some(1000.0),
+			..query()
+		},
+	] {
+		let error = find_commodity(&mut db, &filtered).await.unwrap_err();
+		assert!(
+			error
+				.to_string()
+				.contains("require the legacy galaxy layout"),
+			"{error:#}"
+		);
 	}
 	pg.stop().await?;
 	Ok(())

@@ -559,7 +559,16 @@ async fn import(
 	guard: &ResourceGuard,
 	bootstrap_month: bool,
 ) -> Result<bool> {
-	import_with_shutdown(root, url, a, bound, guard, bootstrap_month, import_signals()?).await
+	import_with_shutdown(
+		root,
+		url,
+		a,
+		bound,
+		guard,
+		bootstrap_month,
+		import_signals()?,
+	)
+	.await
 }
 
 #[cfg(unix)]
@@ -592,7 +601,15 @@ async fn import_with_shutdown(
 ) -> Result<bool> {
 	const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(30);
 	let stop = Arc::new(AtomicBool::new(false));
-	let work = import_artifact(root, url, a, bound, guard, bootstrap_month, Arc::clone(&stop));
+	let work = import_artifact(
+		root,
+		url,
+		a,
+		bound,
+		guard,
+		bootstrap_month,
+		Arc::clone(&stop),
+	);
 	tokio::pin!(work);
 	tokio::select! {
 		biased;
@@ -1022,7 +1039,6 @@ async fn run() -> Result<()> {
 						&c.database_url,
 						max_record_bytes,
 						&guard,
-						matches!(bootstrap, Some(Bootstrap::Month)),
 						cycle_shutdown,
 						prepare_snapshot(
 							&c.root,
@@ -1359,6 +1375,7 @@ async fn run() -> Result<()> {
 					a,
 					max_record_bytes,
 					&guard,
+					false,
 					&mut shutdown,
 				)
 				.await
@@ -1587,7 +1604,10 @@ mod tests {
 }
 
 enum MaintenanceSnapshot {
-	Ready(Artifact),
+	Ready {
+		artifact: Artifact,
+		bootstrap_month: bool,
+	},
 	Current(Value),
 }
 
@@ -1596,7 +1616,6 @@ async fn maintain_snapshot(
 	url: &Option<String>,
 	bound: usize,
 	guard: &ResourceGuard,
-	bootstrap_month: bool,
 	mut shutdown: impl Future<Output = std::io::Result<()>> + Unpin,
 	prepare: impl Future<Output = Result<MaintenanceSnapshot>>,
 ) -> Result<(Value, bool)> {
@@ -1609,11 +1628,15 @@ async fn maintain_snapshot(
 		}
 		result = prepare => result?,
 	};
-	let a = match prepared {
-		MaintenanceSnapshot::Ready(artifact) => artifact,
+	let (a, bootstrap_month) = match prepared {
+		MaintenanceSnapshot::Ready {
+			artifact,
+			bootstrap_month,
+		} => (artifact, bootstrap_month),
 		MaintenanceSnapshot::Current(state) => return Ok((state, false)),
 	};
-	let stopped = import_with_shutdown(root, url, &a, bound, guard, bootstrap_month, shutdown).await?;
+	let stopped =
+		import_with_shutdown(root, url, &a, bound, guard, bootstrap_month, shutdown).await?;
 	let scope = scope::Scope::load(root)?;
 	Ok((
 		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,
@@ -1671,7 +1694,10 @@ async fn prepare_snapshot(
 		));
 	};
 	download::fetch(root, a, reserve, policy.loopback).await?;
-	Ok(MaintenanceSnapshot::Ready(a.clone()))
+	Ok(MaintenanceSnapshot::Ready {
+		artifact: a.clone(),
+		bootstrap_month: policy.bootstrap_month,
+	})
 }
 
 #[derive(Clone)]
@@ -2084,9 +2110,11 @@ mod postgres_tests {
 			&url,
 			16 * 1024 * 1024,
 			&guard,
-			false,
 			shutdown,
-			std::future::ready(Ok(MaintenanceSnapshot::Ready(artifact.clone()))),
+			std::future::ready(Ok(MaintenanceSnapshot::Ready {
+				artifact: artifact.clone(),
+				bootstrap_month: false,
+			})),
 		);
 		let interrupt = async {
 			loop {

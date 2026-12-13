@@ -157,3 +157,67 @@ async fn measure_release_replay() -> Result<()> {
 	db.close().await?;
 	pg.stop().await
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit release benchmark with 32,000 scattered updates on owned PostgreSQL"]
+async fn measure_scattered_preparation() -> Result<()> {
+	const CHUNKS: usize = 2000;
+	const DUMP: usize = 32_000;
+	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+	let dump: Vec<_> = (0..DUMP)
+		.map(|i| {
+			let id = (i % CHUNKS) * 64 + (i / CHUNKS) + 1;
+			let mut v = system(id);
+			v["updateTime"] = json!("2026-11-01T00:00:00Z");
+			v["population"] = json!(i);
+			v
+		})
+		.collect();
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate(&mut db).await?;
+	let seeded = Instant::now();
+	for c in 0..CHUNKS {
+		let systems: Vec<_> = (c * 64 + 1..=c * 64 + 64).map(system).collect();
+		edda_galaxy::ingest_spansh_chunk(&mut db, &systems, "seed").await?;
+	}
+	let seeded = seeded.elapsed();
+	let scratch = tempfile::tempdir()?;
+	let mut fixture = deadline_fixture(scratch.path(), &database)?;
+	fs::write(
+		scratch.path().join("source.json"),
+		serde_json::to_vec(&dump)?,
+	)?;
+	fixture.skip_replays = true;
+	fixture.sample_interval = Duration::from_secs(600);
+	let counts = Arc::new(Mutex::new(std::collections::BTreeMap::<
+		&'static str,
+		(u64, u64),
+	>::new()));
+	let observed = Arc::clone(&counts);
+	let started = Instant::now();
+	fixture
+		.run(move |phase, rows, _, _| {
+			let mut counts = observed.lock().unwrap();
+			let entry = counts.entry(phase.name()).or_default();
+			entry.0 += 1;
+			entry.1 += rows;
+		})
+		.await?;
+	let elapsed = started.elapsed();
+	let progress: Progress = load(&fixture.checkpoint())?;
+	assert!(progress.complete);
+	assert_eq!(progress.selected, DUMP as u64);
+	let counts = counts.lock().unwrap().clone();
+	eprintln!(
+		"Scattered preparation (defaults): {DUMP} systems in {elapsed:?} = {:.0} systems/s (seed {seeded:?}); prepare {:?} fallback {:?} hit {:?} partial {:?} full {:?}",
+		f64::from(u32::try_from(DUMP)?) / elapsed.as_secs_f64(),
+		counts.get("prepare"),
+		counts.get("prepare_fallback"),
+		counts.get("prepare_hit"),
+		counts.get("baseline_rebuild_partial"),
+		counts.get("baseline_rebuild_full"),
+	);
+	drop(db);
+	pg.stop().await
+}

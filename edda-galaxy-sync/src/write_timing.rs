@@ -28,7 +28,7 @@ struct Histogram {
 	total_micros: i64,
 	max_micros: i64,
 	errors: i64,
-	// Bucket counts cover one minute. Keep the queued windows under 4 KiB each.
+	// Bucket counts cover one minute. Keep the queued windows under 4.5 KiB each.
 	histogram: [u32; BUCKETS],
 }
 
@@ -343,7 +343,7 @@ mod tests {
 		assert_eq!(recorder.active.phases[phase].count, 0);
 		assert!(recorder.advance(now + Duration::from_secs(600)).is_none());
 		assert_eq!(std::mem::size_of::<Histogram>(), 168);
-		assert!(std::mem::size_of::<Window>() <= 4096);
+		assert!(std::mem::size_of::<Window>() <= 4608);
 		let (send, _recv) = mpsc::channel(QUEUED_WINDOWS);
 		for _ in 0..QUEUED_WINDOWS {
 			send.try_send(Window::default()).ok().unwrap();

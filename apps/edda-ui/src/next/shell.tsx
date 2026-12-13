@@ -1,15 +1,18 @@
-import { createRootRoute, createRoute, createRouter, Link, Outlet, type RouterHistory } from "@tanstack/react-router";
-import { useContext } from "react";
+import { createPortal } from "react-dom";
+import { createRootRoute, createRoute, createRouter, defaultParseSearch, defaultStringifySearch, Link, Outlet, type RouterHistory } from "@tanstack/react-router";
+import { useContext, useState } from "react";
 import { DashboardAccess, sessionContext } from "./access";
 import { BackfillView } from "./backfill-view";
 import { CommanderView } from "./commander-view";
 import { EventsSession, EventsView } from "./events";
 import { useFeed, type CoverageFeed, type ImportFeed, type TimingFeed } from "./feeds";
 import { IngestSession, IngestView } from "./ingest-view";
-import { GalaxyView } from "./galaxy-view";
+import { GalaxyDirectoryView } from "./galaxy-view";
+import { SystemDirectory, SystemSearch } from "./system-directory";
 import { StorageView } from "./storage-view";
 
 function Dashboard() {
+	const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null);
 	return <>
 		<header className="site-header">
 			<div className="header-content">
@@ -22,15 +25,19 @@ function Dashboard() {
 					<Link to="/ingest" activeOptions={{ exact: true }}>Ingest</Link>
 					<Link to="/storage" activeOptions={{ exact: true }}>Storage &amp; maintenance</Link>
 				</nav>
+				<div className="system-search-slot" ref={setSearchSlot} />
 			</div>
 		</header>
-		<main><DashboardAccess><EventsSession><IngestSession><Outlet /></IngestSession></EventsSession></DashboardAccess></main>
+		<main><DashboardAccess><SystemDirectory>
+			{searchSlot && createPortal(<SystemSearch />, searchSlot)}
+			<EventsSession><IngestSession><Outlet /></IngestSession></EventsSession>
+		</SystemDirectory></DashboardAccess></main>
 	</>;
 }
 
 function GalaxyRoute() {
 	const coverage = useFeed<CoverageFeed>("coverage", useContext(sessionContext));
-	return <GalaxyView {...coverage} />;
+	return <GalaxyDirectoryView {...coverage} />;
 }
 
 function BackfillRoute() {
@@ -49,5 +56,18 @@ export function dashboardRouter(history?: RouterHistory) {
 	const commander = createRoute({ getParentRoute: () => root, path: "/commander", component: CommanderView });
 	const ingest = createRoute({ getParentRoute: () => root, path: "/ingest", component: IngestView });
 	const storage = createRoute({ getParentRoute: () => root, path: "/storage", component: StorageView });
-	return createRouter({ history, routeTree: root.addChildren([home, galaxy, backfill, events, commander, ingest, storage]) });
+	return createRouter({
+		history,
+		routeTree: root.addChildren([home, galaxy, backfill, events, commander, ingest, storage]),
+		parseSearch: value => {
+			const system = new URLSearchParams(value).get("system");
+			const parsed = defaultParseSearch(value);
+			return system === null ? parsed : { ...parsed, system };
+		},
+		stringifySearch: ({ system, ...rest }) => {
+			const search = new URLSearchParams(defaultStringifySearch(rest));
+			if (typeof system === "string") search.set("system", system);
+			return search.size ? `?${search}` : "";
+		},
+	});
 }

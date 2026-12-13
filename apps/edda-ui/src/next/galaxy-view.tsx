@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import {
-	ageLabels, cellAt, colorScale, colorStorageKey, defaultColors, fullView, indexGrid, rampStops, readColors,
-	type AgeFilter, type ColorSettings, type Scale,
+	ageLabels, cellAt, colorScale, colorStorageKey, defaultColors, fullView, gridExtent, indexGrid, rampStops, readColors,
+	type AgeFilter, type ColorSettings, type Point, type Position, type Scale, type View,
 } from "./density-map";
 import { number, type CoverageData, type CoverageFeed, type DensityGrid, type Landmark, type Snapshot } from "./feeds";
 import { FeedStatus, Metrics } from "./shared";
+import { CellSystems, SystemInspector, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import { useDensityView, type ViewControl } from "./use-density-view";
 
 const noLandmarks: Landmark[] = [];
@@ -21,19 +22,31 @@ function matchesAgeFilter({ edge, direction }: AgeFilter, bucket: number) {
 }
 type ColorProps = { colors: ColorSettings; setColors: (settings: ColorSettings) => void };
 
-function Density({ data, colors, setColors }: { data?: CoverageData } & ColorProps) {
-	const [layout, setLayout] = useState<"detail" | "galaxy">("detail");
+type Marker = Position & { address: string; name: string; revision?: number };
+type DirectoryMap = { marker?: Marker; inspectCell?: (cell: MapCell) => void };
+type Layout = "detail" | "galaxy";
+
+function contains(map: DensityGrid | null | undefined, point: Position) {
+	if (!map) return false;
+	const { west, east, south, north } = gridExtent(map);
+	return point.x >= west && point.x <= east && point.z >= south && point.z <= north;
+}
+
+function Density({ data, colors, setColors, marker, inspectCell }: { data?: CoverageData } & ColorProps & DirectoryMap) {
+	const [layout, setLayout] = useState<{ value: Layout; address?: string; revision?: number }>();
+	const preferred = marker && !contains(data?.detail_grid, marker) && data?.galaxy_grid ? "galaxy" : "detail";
+	const requested = layout && layout.address === marker?.address && layout.revision === marker?.revision ? layout.value : preferred;
 	const [populated, setPopulated] = useState(false);
 	const [edge, setEdge] = useState(0);
 	const [direction, setDirection] = useState<AgeFilter["direction"]>("older");
 	const filter = useMemo(() => ({ edge, direction }), [edge, direction]);
 	const ageAvailable = Number(data?.schema) === 2;
-	const grid = data?.[`${layout}_grid`] ? layout : data?.detail_grid ? "detail" : "galaxy";
+	const grid = data?.[`${requested}_grid`] ? requested : data?.detail_grid ? "detail" : "galaxy";
 	const map = data?.[`${grid}_grid`];
 	return <figure className="density">
 		<figcaption>System density <span>X/Z plane</span></figcaption>
 		<div className="controls">
-			<label>Grid <select value={grid} onChange={event => setLayout(event.target.value === "detail" ? "detail" : "galaxy")}>
+			<label>Grid <select value={grid} onChange={event => setLayout({ value: event.target.value === "detail" ? "detail" : "galaxy", address: marker?.address, revision: marker?.revision })}>
 				<option value="detail" disabled={!data?.detail_grid}>Detail grid</option>
 				<option value="galaxy" disabled={!data?.galaxy_grid}>Galaxy-wide grid</option>
 			</select></label>
@@ -55,19 +68,27 @@ function Density({ data, colors, setColors }: { data?: CoverageData } & ColorPro
 			{!ageAvailable && <p className="caption">Age data unavailable</p>}
 		</>}
 		{map ? <DensityMaps key={grid} map={map} landmarks={data?.landmarks ?? noLandmarks} ageReference={data?.age_reference}
-			filter={ageAvailable ? filter : undefined} populated={populated} colors={colors} setColors={setColors} /> :
+			filter={ageAvailable ? filter : undefined} marker={marker}
+			inspectCell={inspectCell} populated={populated} colors={colors} setColors={setColors} /> :
 			<div className="map-frame"><p className="empty">No density grid</p></div>}
 	</figure>;
 }
 
-type MapProps = { map: DensityGrid; landmarks: Landmark[]; populated: boolean } & ColorProps;
+type MapProps = { map: DensityGrid; landmarks: Landmark[]; populated: boolean } & ColorProps & DirectoryMap;
 
 function DensityMaps({ filter, ageReference, ...props }: MapProps & { filter?: AgeFilter; ageReference?: string }) {
-	const { map, colors, setColors, populated } = props;
-	const [view, onViewChange] = useState(() => fullView(map));
-	const control = { view, onViewChange };
-	const mainView = useDensityView(map, control);
+	const { map, colors, setColors, populated, marker, inspectCell } = props;
+	const focus = marker && `${marker.address}/${marker.x}/${marker.z}/${marker.revision ?? 0}`;
+	const [manual, setManual] = useState<{ focus?: string; view: View }>();
+	const view = manual && manual.focus === focus ? manual.view : marker ?
+		{ center: { x: marker.x, z: marker.z }, zoom: 8 } : fullView(map);
+	const control = { view, onViewChange: (next: View) => setManual({ focus, view: next }) };
 	const main = useMemo(() => indexGrid(map, populated), [map, populated]);
+	const activate = inspectCell ? (point: Point) => {
+		const cell = cellAt(map, mainView.g, main.rows, point, false);
+		if (cell) inspectCell(cell);
+	} : undefined;
+	const mainView = useDensityView(map, control, undefined, activate, marker);
 	const filtered = useMemo(() => filter ? indexGrid(map, false, filter) : undefined, [map, filter]);
 	const scale = useMemo(() => colorScale(colors, Math.max(main.peak, filtered?.peak ?? 0)), [colors, main, filtered]);
 	return <>
@@ -76,12 +97,12 @@ function DensityMaps({ filter, ageReference, ...props }: MapProps & { filter?: A
 			<div className="density-primary">
 				{filter && <h3>{populated ? "Populated systems" : "All systems"}</h3>}
 				<DensityMap map={map} landmarks={props.landmarks} populated={populated} interaction={mainView}
-					ages={filter && { filter, reference: ageReference }} rows={main.rows} scale={scale} />
+					marker={marker} interactive={Boolean(inspectCell)} ages={filter && { filter, reference: ageReference }} rows={main.rows} scale={scale} />
 			</div>
 			{filter && filtered && <div className="density-filtered">
 				<h3>{describeAgeFilter(filter)}</h3>
 				<FilteredDensityMap map={map} landmarks={props.landmarks} control={control} label={describeAgeFilter(filter)}
-					referenceSize={mainView.g.size} rows={filtered.rows} scale={scale} />
+					referenceSize={mainView.g.size} marker={marker} inspectCell={inspectCell} rows={filtered.rows} scale={scale} />
 			</div>}
 		</div>
 	</>;
@@ -90,19 +111,23 @@ function DensityMaps({ filter, ageReference, ...props }: MapProps & { filter?: A
 type DensityScale = ReturnType<typeof colorScale>;
 
 type PlotProps = {
-	map: DensityGrid; landmarks: Landmark[]; rows: ReturnType<typeof indexGrid>["rows"]; scale: DensityScale;
+	map: DensityGrid; landmarks: Landmark[]; rows: ReturnType<typeof indexGrid>["rows"]; scale: DensityScale; marker?: Marker;
 };
 
-function FilteredDensityMap({ control, referenceSize, label, ...props }:
-	PlotProps & { control: ViewControl; referenceSize: number; label: string }) {
-	const interaction = useDensityView(props.map, control, referenceSize);
-	return <DensityMap {...props} populated={false} filtered={label} interaction={interaction} />;
+function FilteredDensityMap({ control, referenceSize, label, inspectCell, ...props }:
+	PlotProps & { control: ViewControl; referenceSize: number; label: string; inspectCell?: DirectoryMap["inspectCell"] }) {
+	const activate = inspectCell ? (point: Point) => {
+		const cell = cellAt(props.map, interaction.g, props.rows, point, false);
+		if (cell) inspectCell(cell);
+	} : undefined;
+	const interaction = useDensityView(props.map, control, referenceSize, activate, props.marker);
+	return <DensityMap {...props} interactive={Boolean(inspectCell)} populated={false} filtered={label} interaction={interaction} />;
 }
 
 type AgeSummary = { filter: AgeFilter; reference?: string };
 
-function DensityMap({ map, landmarks, populated, interaction, filtered, ages: ageSummary, rows, scale }:
-	PlotProps & { populated: boolean; interaction: ReturnType<typeof useDensityView>; filtered?: string; ages?: AgeSummary }) {
+function DensityMap({ map, landmarks, populated, interaction, filtered, ages: ageSummary, rows, scale, marker, interactive }:
+	PlotProps & { populated: boolean; interaction: ReturnType<typeof useDensityView>; filtered?: string; ages?: AgeSummary; interactive?: boolean }) {
 	const showAges = Boolean(ageSummary);
 	const { canvas, g, ratio, hover, focused, box, handlers } = interaction;
 	const { size } = g;
@@ -173,17 +198,21 @@ function DensityMap({ map, landmarks, populated, interaction, filtered, ages: ag
 		}
 	}, [canvas, size, visible, g, marks, scale, ratio]);
 
+	const pin = marker && g.toPixel(marker);
 	return <>
 		<div className="map-frame">
 			<canvas ref={canvas} tabIndex={0} role="application" aria-roledescription="map" aria-describedby={help}
 				aria-label={`${filtered ?? (populated ? "Populated systems" : "All systems")} per cell. X increases to the right and Z increases upward.`}
 				{...handlers} />
+			{marker && pin && pin.x >= 0 && pin.y >= 0 && pin.x <= size && pin.y <= size &&
+				<span className="system-marker" role="img" aria-label={`Selected system: ${marker.name}`}
+					style={{ left: pin.x, top: pin.y }} />}
 			{box && <div className="density-selection" aria-hidden="true" style={{
 				left: Math.min(box.start.x, box.end.x), top: Math.min(box.start.y, box.end.y),
 				width: Math.abs(box.start.x - box.end.x), height: Math.abs(box.start.y - box.end.y),
 			}} />}
 		</div>
-		<p id={help} className="readout">Scroll or pinch to zoom. Drag to pan. Shift-drag to zoom to a box. Keys +, −, arrows and 0. Escape cancels box selection.</p>
+		<p id={help} className="readout">Scroll or pinch to zoom. Drag to pan. Shift-drag to zoom to a box. Keys +, −, arrows and 0. Escape cancels box selection.{interactive && " Click a cell or press Enter at the map center to list systems."}</p>
 		<div aria-live="polite" aria-atomic="true">
 			<p className="readout density-cell">{hit
 				? `X ${number(hit.minX)} to ${number(hit.maxX)} ly · Z ${number(hit.minZ)} to ${number(hit.maxZ)} ly · ${number(hit.systems.toString())} systems${filtered ? "" : ` · ${number(hit.populated)} populated`}`
@@ -253,7 +282,7 @@ function clearClipValidity(form: HTMLFormElement | null) {
 	(form?.elements.namedItem("high") as HTMLInputElement | null)?.setCustomValidity("");
 }
 
-function SnapshotCard({ kind, snapshot, colors, setColors }: { kind: "import" | "store"; snapshot?: Snapshot } & ColorProps) {
+function SnapshotCard({ kind, snapshot, colors, setColors, marker, inspectCell }: { kind: "import" | "store"; snapshot?: Snapshot } & ColorProps & DirectoryMap) {
 	const data = [1, 2].includes(Number(snapshot?.data?.schema)) ? snapshot?.data : undefined;
 	const gap = snapshot?.resumed_gap_ordinals;
 	return <section className="panel" data-snapshot={kind}>
@@ -269,11 +298,30 @@ function SnapshotCard({ kind, snapshot, colors, setColors }: { kind: "import" | 
 		<p className="caption">{snapshot && !data ? "Unsupported snapshot schema" :
 			[gap != null && BigInt(gap) > 0n ? `${number(gap)} earlier ordinals omitted` : "",
 				data?.truncated ? "Truncated snapshot" : ""].filter(Boolean).join(" · ") || " "}</p>
-		<Density data={data} colors={colors} setColors={setColors} />
+		<Density data={data} colors={colors} setColors={setColors} marker={marker}
+			inspectCell={inspectCell && (cell => inspectCell({ ...cell, observed: data?.age_reference ?? snapshot?.observed_at }))} />
 	</section>;
 }
 
-export function GalaxyView({ data, status }: { data?: CoverageFeed; status?: string }) {
+type CoverageProps = { data?: CoverageFeed; status?: string };
+
+export function GalaxyDirectoryView(props: CoverageProps) {
+	const { available, address, invalid, summary, revision, select } = useSystemSelection();
+	const record = useSystemRecord(available ? address : undefined);
+	const [cell, setCell] = useState<MapCell>();
+	const [x, , z] = record.data?.coords ?? [summary?.x, summary?.y, summary?.z];
+	const marker = address && typeof x === "number" && typeof z === "number" ?
+		{ address, x, z, revision, name: record.data?.name ?? summary?.name ?? address } : undefined;
+	const sidebar = <>
+		{(address || invalid) && <SystemInspector address={address} summary={summary} record={record} close={() => select()} />}
+		{cell && <CellSystems cell={cell} select={select} close={() => setCell(undefined)} />}
+	</>;
+	return <GalaxyView {...props} marker={marker} inspectCell={available ? setCell : undefined}
+		sidebar={available && (address || invalid || cell) ? sidebar : undefined} />;
+}
+
+export function GalaxyView({ data, status, marker, inspectCell, sidebar }:
+	CoverageProps & DirectoryMap & { sidebar?: React.ReactNode }) {
 	const [colors, setColors] = useState(() => {
 		try { return readColors(window.localStorage); }
 		catch { return defaultColors; }
@@ -285,9 +333,14 @@ export function GalaxyView({ data, status }: { data?: CoverageFeed; status?: str
 	return <section aria-labelledby="galaxy-heading">
 		<h1 id="galaxy-heading">Galaxy coverage</h1>
 		<FeedStatus data={data} status={status} />
-		<div className="snapshots">
-			<SnapshotCard kind="store" snapshot={data?.snapshots?.store} colors={colors} setColors={setColors} />
-			<SnapshotCard kind="import" snapshot={data?.snapshots?.import} colors={colors} setColors={setColors} />
+		<div className={sidebar ? "galaxy-exploration" : undefined}>
+			<div className="snapshots">
+				<SnapshotCard kind="store" snapshot={data?.snapshots?.store} colors={colors} setColors={setColors}
+					marker={marker} inspectCell={inspectCell} />
+				<SnapshotCard kind="import" snapshot={data?.snapshots?.import} colors={colors} setColors={setColors}
+					marker={marker} inspectCell={inspectCell} />
+			</div>
+			{sidebar && <aside className="galaxy-sidebar" aria-label="Galaxy exploration">{sidebar}</aside>}
 		</div>
 	</section>;
 }

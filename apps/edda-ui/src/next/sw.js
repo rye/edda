@@ -2,7 +2,7 @@
 
 // Bump the version when changing the shell. Leave unrelated origin caches alone.
 const CACHE_PREFIX = "edda-react-shell-";
-const CACHE_NAME = CACHE_PREFIX + "v1";
+const CACHE_NAME = CACHE_PREFIX + "v2";
 const SHELL_PATHS = [
 	"/", "/backfill", "/galaxy", "/events", "/next/app.js", "/next/app.css",
 	"/manifest.webmanifest", "/dashboard/icons/icon.svg",

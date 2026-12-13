@@ -274,7 +274,7 @@ test("trusted mode checks origin at the edge and leaves credential injection to 
 	const headers = { origin: url.origin };
 	expect((await fetch(new URL(feed, url), { headers })).status).toBe(200);
 	expect((await fetch(new URL(feed, url), { headers: auth })).status).toBe(401);
-	for (const path of [feed, events, wsPath, "/v1/galaxy/systems?q=sol", "/v1/galaxy/system/1"]) {
+	for (const path of [feed, events, wsPath, "/v1/galaxy/systems?q=Sol", "/v1/galaxy/system/18446744073709551615"]) {
 		for (const headers of [new Headers({ origin: "http://other.test" }), new Headers({ "sec-fetch-site": "cross-site" })]) {
 			const response = await fetch(new URL(path, url), { headers });
 			expect(response.status).toBe(403);
@@ -389,5 +389,17 @@ test("unavailable upstream returns a redacted 502", async () => {
 		expect(await response.json()).toEqual({ error: "upstream_unavailable" });
 	} finally {
 		await ui.close();
+	}
+});
+
+test("the galaxy directory proxy requires a reader credential in token mode", async () => {
+	for (const path of ["/v1/galaxy/systems?q=Sol&limit=20", "/v1/galaxy/system/18446744073709551615"]) {
+		const url = new URL(path, tokenUi.server.url);
+		expect((await fetch(url)).status).toBe(401);
+		const proxied = await fetch(url, { headers: auth });
+		expect(proxied.status).toBe(200);
+		expect(await proxied.json()).toMatchObject({
+			path: url.pathname, query: url.search, authForwarded: true,
+		});
 	}
 });

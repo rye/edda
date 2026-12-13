@@ -55,15 +55,15 @@ export function fullView(map: DensityGrid): View {
 	return { center: { x: (west + east) / 2, z: (south + north) / 2 }, zoom: 1 };
 }
 
-export function geometry(map: DensityGrid, size: number, view: View, referenceSize = size) {
+export function geometry(map: DensityGrid, size: number, view: View, referenceSize = size, anchor?: Position) {
 	const { width, height, cell, west, south, east, north } = gridExtent(map);
 	const referenceStep = (referenceSize - 2 * Math.min(20, referenceSize / 10)) / Math.max(width, height);
 	const base = referenceStep * size / referenceSize;
 	const maxZoom = Math.max(1, 64 / referenceStep);
 	const clampView = ({ center, zoom }: View): View => ({
 		center: {
-			x: clamp(center.x, west + cell / 2, east - cell / 2),
-			z: clamp(center.z, south + cell / 2, north - cell / 2),
+			x: clamp(center.x, Math.min(west + cell / 2, anchor?.x ?? Infinity), Math.max(east - cell / 2, anchor?.x ?? -Infinity)),
+			z: clamp(center.z, Math.min(south + cell / 2, anchor?.z ?? Infinity), Math.max(north - cell / 2, anchor?.z ?? -Infinity)),
 		},
 		zoom: clamp(zoom, 1, maxZoom),
 	});
@@ -188,5 +188,5 @@ export function cellAt(map: DensityGrid, g: ReturnType<typeof geometry>, rows: R
 	const cellSize = Number(map.cell_ly);
 	const minX = Number(map.origin_x) + Number(hit?.cell[0] ?? x) * cellSize;
 	const minZ = Number(map.origin_z) + Number(hit?.cell[1] ?? g.height - 1 - y) * cellSize;
-	return { minX, maxX: minX + cellSize, minZ, maxZ: minZ + cellSize, systems: filtered ? hit?.count ?? 0n : hit?.cell[2] ?? 0, populated: hit?.cell[3] ?? 0 };
+	return { minX, maxX: minX + cellSize, minZ, maxZ: minZ + cellSize, systems: filtered ? hit?.count ?? 0n : hit?.cell[2] ?? 0, populated: hit?.cell[3] ?? 0, ...hit?.cell[4] && { ages: hit.cell[4] } };
 }

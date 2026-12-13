@@ -774,6 +774,24 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn discovery_reports_missing_archives_without_failing() -> Result<()> {
+		let (url, request) = fixture("404 Not Found", "Content-Length: 0\r\n", "");
+		assert!(discover_if_present(artifact(url), true).await?.is_none());
+		assert!(request.join().unwrap().starts_with("HEAD /dump "));
+		let (url, _) = fixture("404 Not Found", "Content-Length: 0\r\n", "");
+		let error = discover_with_loopback(artifact(url), true)
+			.await
+			.unwrap_err();
+		assert!(format!("{error:#}").contains("404"));
+		let (url, _) = fixture("200 OK", "ETag: \"v2\"\r\nContent-Length: 6\r\n", "");
+		let found = discover_if_present(artifact(url), true)
+			.await?
+			.context("published archive")?;
+		assert_eq!((found.bytes, found.etag.as_str()), (6, "\"v2\""));
+		Ok(())
+	}
+
+	#[tokio::test]
 	async fn resume_and_integrity() -> Result<()> {
 		let (url, t) = fixture(
 			"206 Partial Content",

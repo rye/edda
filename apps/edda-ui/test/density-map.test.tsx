@@ -4,7 +4,7 @@ import { act, useState } from "react";
 import {
 	boxZoom, cellAt, colorScale, defaultColors, fullView, geometry, indexGrid, keyboardView, pan, ramp, readColors, zoomAt,
 } from "../src/next/density-map";
-import type { CoverageFeed, DensityGrid } from "../src/next/feeds";
+import { expandCoverageGrids, type CoverageFeed, type DensityGrid } from "../src/next/feeds";
 import { GalaxyView } from "../src/next/galaxy-view";
 
 import { useDensityView } from "../src/next/use-density-view";
@@ -44,6 +44,16 @@ test("clamps the center during repeated pans and preserves its light-year positi
 	expect(view.center).toEqual({ x: -1275, z: 475 });
 	expect(pan(geometry(galaxy, size, view), -50_000, -50_000).center).toEqual({ x: 1275, z: -1275 });
 	expect(pan(geometry(galaxy, size, view), 50_000, 50_000).center).toEqual({ x: -1275, z: 1275 });
+});
+
+test("a smaller comparison map keeps the main map's geographic extent at maximum zoom", () => {
+	const view = zoomAt(initial, point(100.5, 130.5), 100, { x: size / 2, y: size / 2 });
+	const primary = geometry(galaxy, size, view);
+	const smaller = geometry(galaxy, 310, view, size);
+	expect(smaller.view).toEqual(primary.view);
+	expect(smaller.maxZoom).toBe(primary.maxZoom);
+	expect(smaller.toLy({ x: 0, y: 0 }).x).toBeCloseTo(primary.toLy({ x: 0, y: 0 }).x);
+	expect(smaller.toLy({ x: 0, y: 0 }).z).toBeCloseTo(primary.toLy({ x: 0, y: 0 }).z);
 });
 
 test("box zoom fits the selected cells and full view covers the grid", () => {
@@ -110,7 +120,7 @@ test("scale and clipping change colors and use the same count axis as the color 
 	expect(clip.color(99)).not.toBe(linear.color(99));
 });
 
-async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared") {
+async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" | "age") {
 	const window = new Window({ url: "http://fixture.test" });
 	let ratioQuery: ReturnType<typeof window.matchMedia>;
 	const matchMedia = window.matchMedia.bind(window);
@@ -139,6 +149,17 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared")
 		const data: CoverageFeed = { status: "ok", snapshots: { store: {
 			complete: true, observed_at: "", data: { schema: 1, galaxy_grid: galaxy, detail_grid: galaxy },
 		} } };
+		if (scenario === "age") {
+			data.snapshots!.store!.data = {
+				schema: 2,
+				age_reference: "2026-11-01T12:00:00.000000Z",
+				galaxy_grid: { ...galaxy, cells: [
+					[100, 155, 19, 4, [3, 2, 7, 0, 0, 0, 0, 7]],
+					[120, 135, 99, 9, [40, 5, 4, 0, 0, 0, 0, 50]],
+					[200, 55, 9999, 111, [0, 0, 0, 0, 0, 0, 9999, 0]],
+				] },
+			};
+		}
 		const mount = document.createElement("div");
 		document.body.append(mount);
 		let root = createRoot(mount);
@@ -174,6 +195,10 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared")
 			if (scenario === "keyboard") {
 				render();
 				expect(caption()).toBe(full);
+				expect(mount.textContent).toContain("Age data unavailable");
+				expect(get<HTMLSelectElement>("label:has(option[value='2']) select").disabled).toBe(true);
+				expect(get<HTMLSelectElement>("label:has(option[value=newer]) select").disabled).toBe(true);
+				expect(mount.querySelectorAll("canvas")).toHaveLength(1);
 				const canvas = get<HTMLCanvasElement>("canvas");
 				expect(canvas.getAttribute("role")).toBe("application");
 				expect(canvas.getAttribute("aria-roledescription")).toBe("map");
@@ -290,6 +315,49 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared")
 				expect(ticks()).toEqual(["20", "60", "100"]);
 				expect(caption()).toBe(full);
 			}
+			if (scenario === "age") {
+				render();
+				const filtered = () => get(".density-filtered .density-stats").textContent;
+				const sumAges = () => [...mount.querySelectorAll(".density-ages li > :last-child")]
+					.reduce((sum, count) => sum + Number(count.textContent?.replaceAll(",", "")), 0);
+				const heading = () => get(".density-filtered h3").textContent;
+				const matched = () => [...mount.querySelectorAll(".density-ages li[data-matched=true] > :first-child")]
+					.map(label => label.textContent);
+				expect(filtered()).toBe(full);
+				expect(heading()).toBe("Systems of any age");
+				expect(sumAges()).toBe(10117);
+				expect(mount.textContent).toContain("measured from 2026-11-01T12:00:00.000000Z");
+				change("label:has(option[value='2']) select", "2");
+				expect(filtered()).toContain("10,010 systems in view");
+				expect(heading()).toBe("Not observed in the last 7 days");
+				expect(get(".density-filtered canvas").getAttribute("aria-label")).toStartWith("Not observed in the last 7 days per cell.");
+				expect(matched()).toEqual(["7–30 days, matches filter", "30–90 days, matches filter", "90 days–1 year, matches filter",
+					"1–3 years, matches filter", "3+ years, matches filter"]);
+				change("label:has(option[value=newer]) select", "newer");
+				expect(filtered()).toContain("50 systems in view");
+				expect(heading()).toBe("Observed in the last 7 days");
+				expect(matched()).toEqual(["<1 day, matches filter", "1–7 days, matches filter"]);
+				expect(rectangles).toHaveLength(2);
+				for (let i = 0; i < 3; i++) key("+");
+				expect(caption()).toContain("1.95× · 118 systems in view");
+				expect(filtered()).toContain("1.95× · 50 systems in view");
+				expect(sumAges()).toBe(118);
+				const primary = get<HTMLCanvasElement>(".density-primary canvas");
+				const secondary = get<HTMLCanvasElement>(".density-filtered canvas");
+				const coordinates = () => [".density-primary", ".density-filtered"].map(map =>
+					get(map + " .density-cell").textContent?.split(" · ").slice(0, 2));
+				act(() => primary.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }) as unknown as Event));
+				act(() => secondary.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }) as unknown as Event));
+				const before = coordinates();
+				expect(before[0]).toEqual(before[1]);
+				act(() => secondary.dispatchEvent(new window.KeyboardEvent("keydown", {
+					key: "ArrowLeft", bubbles: true,
+				}) as unknown as Event));
+				const after = coordinates();
+				expect(after[0]).not.toEqual(before[0]);
+				expect(after[0]).toEqual(after[1]);
+			}
+
 			if (scenario === "shared") {
 				function SharedMap({ control }: { control: NonNullable<Parameters<typeof useDensityView>[1]> }) {
 					const { canvas, g, handlers } = useDensityView(galaxy, control);
@@ -331,3 +399,16 @@ test("keyboard controls update density readouts and reset the view", () => verif
 test("pointer controls pan, zoom, and read density cells", () => verifyMap("pointer"));
 test("density scale and clips persist across reloads", () => verifyMap("colors"));
 test("two controlled maps follow zoom and pan from either map", () => verifyMap("shared"));
+test("age controls filter plotted cells and both maps share the viewport used by the histogram", () => verifyMap("age"));
+
+test("compressed grids retain exact age counts", async () => {
+	const cells = "[[0,0,9007199254740993,0,[0,0,0,0,0,0,9007199254740993,0]]]";
+	const encoded = Buffer.from(Bun.gzipSync(cells)).toString("base64");
+	const grid: DensityGrid = { ...galaxy, cells: [], cells_gzip: encoded };
+	const feed: CoverageFeed = { status: "ok", snapshots: { store: {
+		complete: true, observed_at: "", data: { schema: 2, galaxy_grid: grid },
+	} } };
+	await expandCoverageGrids(feed);
+	expect(grid.cells).toEqual([[0, 0, "9007199254740993", 0, [0, 0, 0, 0, 0, 0, "9007199254740993", 0]]]);
+	expect(grid.cells_gzip).toBeUndefined();
+});

@@ -211,3 +211,13 @@ per cell. Counts outside the clips use the corresponding end of the color bar.
 Leave the upper clip blank to use the grid peak (or one above the lower clip
 when the peak is lower). Scale and clip settings are shared across the two maps
 and saved in the browser. Zoom uses the existing snapshot cells.
+
+Schema 2 snapshots add a smaller comparison map alongside the density map.
+Both maps share zoom, pan and a color scale. Use **Last observed** to show any
+age or select a threshold of 7, 30 or 90 days, 1 year or 3 years. **Older than**
+includes the threshold and **Newer than** excludes it. Unknown ages only match
+**Any**. The comparison and age distribution count all systems in the viewport;
+highlighted distribution bars are the buckets the filter includes. Ages are
+measured from the snapshot's age reference, shown above the distribution.
+Schema 1 snapshots still display their density map with **Age data unavailable**
+and disabled age controls.

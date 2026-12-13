@@ -1,17 +1,33 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import {
-	cellAt, colorScale, colorStorageKey, defaultColors, indexGrid, rampStops, readColors, type ColorSettings, type Scale,
+	ageLabels, cellAt, colorScale, colorStorageKey, defaultColors, fullView, indexGrid, rampStops, readColors,
+	type AgeFilter, type ColorSettings, type Scale,
 } from "./density-map";
 import { number, type CoverageData, type CoverageFeed, type DensityGrid, type Landmark, type Snapshot } from "./feeds";
 import { FeedStatus, Metrics } from "./shared";
-import { useDensityView } from "./use-density-view";
+import { useDensityView, type ViewControl } from "./use-density-view";
 
 const noLandmarks: Landmark[] = [];
+const ageEdges: Record<number, string> = { 2: "7 days", 3: "30 days", 4: "90 days", 5: "1 year", 6: "3 years" };
+
+function describeAgeFilter({ edge, direction }: AgeFilter) {
+	if (!ageEdges[edge]) return "Systems of any age";
+	return direction === "older" ? `Not observed in the last ${ageEdges[edge]}` : `Observed in the last ${ageEdges[edge]}`;
+}
+
+function matchesAgeFilter({ edge, direction }: AgeFilter, bucket: number) {
+	if (edge === 0) return true;
+	return direction === "older" ? bucket >= edge && bucket < 7 : bucket < edge;
+}
 type ColorProps = { colors: ColorSettings; setColors: (settings: ColorSettings) => void };
 
 function Density({ data, colors, setColors }: { data?: CoverageData } & ColorProps) {
 	const [layout, setLayout] = useState<"detail" | "galaxy">("detail");
 	const [populated, setPopulated] = useState(false);
+	const [edge, setEdge] = useState(0);
+	const [direction, setDirection] = useState<AgeFilter["direction"]>("older");
+	const filter = useMemo(() => ({ edge, direction }), [edge, direction]);
+	const ageAvailable = Number(data?.schema) === 2;
 	const grid = data?.[`${layout}_grid`] ? layout : data?.detail_grid ? "detail" : "galaxy";
 	const map = data?.[`${grid}_grid`];
 	return <figure className="density">
@@ -25,30 +41,84 @@ function Density({ data, colors, setColors }: { data?: CoverageData } & ColorPro
 				<option value="all">All systems</option><option value="populated">Populated</option>
 			</select></label>
 		</div>
-		{map ? <DensityMap key={grid} map={map} landmarks={data?.landmarks ?? noLandmarks}
-			populated={populated} colors={colors} setColors={setColors} /> :
+		{data && <>
+			<div className="controls">
+				<label>Last observed <select value={edge} disabled={!ageAvailable} onChange={event => setEdge(Number(event.target.value))}>
+					<option value={0}>Any</option>
+					{Object.entries(ageEdges).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+				</select></label>
+				<label>Age direction <select value={direction} disabled={!ageAvailable || edge === 0}
+					onChange={event => setDirection(event.target.value === "newer" ? "newer" : "older")}>
+					<option value="older">Older than</option><option value="newer">Newer than</option>
+				</select></label>
+			</div>
+			{!ageAvailable && <p className="caption">Age data unavailable</p>}
+		</>}
+		{map ? <DensityMaps key={grid} map={map} landmarks={data?.landmarks ?? noLandmarks} ageReference={data?.age_reference}
+			filter={ageAvailable ? filter : undefined} populated={populated} colors={colors} setColors={setColors} /> :
 			<div className="map-frame"><p className="empty">No density grid</p></div>}
 	</figure>;
 }
 
-function DensityMap({ map, landmarks, populated, colors, setColors }:
-	{ map: DensityGrid; landmarks: Landmark[]; populated: boolean } & ColorProps) {
-	const { canvas, g, ratio, hover, focused, box, reset, handlers } = useDensityView(map);
+type MapProps = { map: DensityGrid; landmarks: Landmark[]; populated: boolean } & ColorProps;
+
+function DensityMaps({ filter, ageReference, ...props }: MapProps & { filter?: AgeFilter; ageReference?: string }) {
+	const { map, colors, setColors, populated } = props;
+	const [view, onViewChange] = useState(() => fullView(map));
+	const control = { view, onViewChange };
+	const mainView = useDensityView(map, control);
+	const main = useMemo(() => indexGrid(map, populated), [map, populated]);
+	const filtered = useMemo(() => filter ? indexGrid(map, false, filter) : undefined, [map, filter]);
+	const scale = useMemo(() => colorScale(colors, Math.max(main.peak, filtered?.peak ?? 0)), [colors, main, filtered]);
+	return <>
+		<DensityOptions colors={colors} setColors={setColors} reset={mainView.reset} scale={scale} />
+		<div className={filter ? "density-pair" : undefined}>
+			<div className="density-primary">
+				{filter && <h3>{populated ? "Populated systems" : "All systems"}</h3>}
+				<DensityMap map={map} landmarks={props.landmarks} populated={populated} interaction={mainView}
+					ages={filter && { filter, reference: ageReference }} rows={main.rows} scale={scale} />
+			</div>
+			{filter && filtered && <div className="density-filtered">
+				<h3>{describeAgeFilter(filter)}</h3>
+				<FilteredDensityMap map={map} landmarks={props.landmarks} control={control} label={describeAgeFilter(filter)}
+					referenceSize={mainView.g.size} rows={filtered.rows} scale={scale} />
+			</div>}
+		</div>
+	</>;
+}
+
+type DensityScale = ReturnType<typeof colorScale>;
+
+type PlotProps = {
+	map: DensityGrid; landmarks: Landmark[]; rows: ReturnType<typeof indexGrid>["rows"]; scale: DensityScale;
+};
+
+function FilteredDensityMap({ control, referenceSize, label, ...props }:
+	PlotProps & { control: ViewControl; referenceSize: number; label: string }) {
+	const interaction = useDensityView(props.map, control, referenceSize);
+	return <DensityMap {...props} populated={false} filtered={label} interaction={interaction} />;
+}
+
+type AgeSummary = { filter: AgeFilter; reference?: string };
+
+function DensityMap({ map, landmarks, populated, interaction, filtered, ages: ageSummary, rows, scale }:
+	PlotProps & { populated: boolean; interaction: ReturnType<typeof useDensityView>; filtered?: string; ages?: AgeSummary }) {
+	const showAges = Boolean(ageSummary);
+	const { canvas, g, ratio, hover, focused, box, handlers } = interaction;
 	const { size } = g;
 	const help = useId();
-	const { rows, peak } = useMemo(() => indexGrid(map, populated), [map, populated]);
-	const scale = useMemo(() => colorScale(colors, peak), [colors, peak]);
 	const marks = useMemo(() => landmarks.flatMap(mark => {
 		const x = (Number(mark.x) - Number(map.origin_x)) / Number(map.cell_ly);
 		const z = (Number(mark.z) - Number(map.origin_z)) / Number(map.cell_ly);
 		return x >= 0 && x < Number(map.width) && z >= 0 && z < Number(map.height) ?
 			[{ name: mark.name, x: Number(mark.x), z: Number(mark.z) }] : [];
 	}), [landmarks, map]);
-	const hit = hover ? cellAt(map, g, rows, hover) :
-		focused ? cellAt(map, g, rows, { x: size / 2, y: size / 2 }, false) : undefined;
+	const hit = hover ? cellAt(map, g, rows, hover, true, Boolean(filtered)) :
+		focused ? cellAt(map, g, rows, { x: size / 2, y: size / 2 }, false, Boolean(filtered)) : undefined;
 	const visible = useMemo(() => {
 		const bounds = g.range({ x: 0, y: 0 }, { x: size, y: size });
 		const cells = [];
+		const ages = ageLabels.map(() => 0n);
 		let total = 0n;
 		let peak = 0n;
 		for (let y = bounds.top; y < bounds.bottom; y++) {
@@ -56,15 +126,17 @@ function DensityMap({ map, landmarks, populated, colors, setColors }:
 			if (!row) continue;
 			for (let x = bounds.left; x < bounds.right; x++) {
 				const entry = row.get(x);
-				if (!entry || entry.count <= 0n) continue;
+				if (!entry) continue;
+				if (showAges) entry.cell[4]?.forEach((count, i) => { ages[i] += BigInt(count); });
+				if (entry.count <= 0n) continue;
 				const { count } = entry;
 				total += count;
 				if (count > peak) peak = count;
 				cells.push({ x, y, count: Number(count) });
 			}
 		}
-		return { cells, total, peak };
-	}, [g, size, rows]);
+		return { cells, total, peak, ages };
+	}, [g, size, rows, showAges]);
 
 	useEffect(() => {
 		const element = canvas.current!;
@@ -102,6 +174,31 @@ function DensityMap({ map, landmarks, populated, colors, setColors }:
 	}, [canvas, size, visible, g, marks, scale, ratio]);
 
 	return <>
+		<div className="map-frame">
+			<canvas ref={canvas} tabIndex={0} role="application" aria-roledescription="map" aria-describedby={help}
+				aria-label={`${filtered ?? (populated ? "Populated systems" : "All systems")} per cell. X increases to the right and Z increases upward.`}
+				{...handlers} />
+			{box && <div className="density-selection" aria-hidden="true" style={{
+				left: Math.min(box.start.x, box.end.x), top: Math.min(box.start.y, box.end.y),
+				width: Math.abs(box.start.x - box.end.x), height: Math.abs(box.start.y - box.end.y),
+			}} />}
+		</div>
+		<p id={help} className="readout">Scroll or pinch to zoom. Drag to pan. Shift-drag to zoom to a box. Keys +, −, arrows and 0. Escape cancels box selection.</p>
+		<div aria-live="polite" aria-atomic="true">
+			<p className="readout density-cell">{hit
+				? `X ${number(hit.minX)} to ${number(hit.maxX)} ly · Z ${number(hit.minZ)} to ${number(hit.maxZ)} ly · ${number(hit.systems.toString())} systems${filtered ? "" : ` · ${number(hit.populated)} populated`}`
+				: "Point to a cell or focus the map for counts."}</p>
+			<p className="readout density-stats">{g.view.zoom.toFixed(2)}× · {visible.total.toLocaleString()} {populated ? "populated systems" : "systems"} in view · peak {visible.peak.toLocaleString()} per {number(map.cell_ly)} ly cell</p>
+		</div>
+		{ageSummary && <AgeDistribution counts={visible.ages} {...ageSummary} />}
+		{!filtered && marks.length > 0 && <p className="caption" title={marks.map(mark => mark.name).join(", ")}>
+			Landmarks · {marks.map(mark => mark.name).join(", ")}
+		</p>}
+	</>;
+}
+
+function DensityOptions({ colors, setColors, reset, scale }: ColorProps & { reset: () => void; scale: DensityScale }) {
+	return <>
 		<div className="controls">
 			<label>Scale <select value={colors.scale} onChange={event => setColors({ ...colors, scale: event.target.value as Scale })}>
 				<option value="log">Log</option><option value="sqrt">Square root</option><option value="linear">Linear</option>
@@ -130,26 +227,26 @@ function DensityMap({ map, landmarks, populated, colors, setColors }:
 				style={{ left: `${100 * scale.position(tick)}%`, transform: index === 0 ? undefined :
 					index === scale.ticks.length - 1 ? "translateX(-100%)" : "translateX(-50%)" }}>{number(tick)}</span>)}</div>
 		</div>
-		<div className="map-frame">
-			<canvas ref={canvas} tabIndex={0} role="application" aria-roledescription="map" aria-describedby={help}
-				aria-label={`${populated ? "Populated" : "All"} systems per cell. X increases to the right and Z increases upward.`}
-				{...handlers} />
-			{box && <div className="density-selection" aria-hidden="true" style={{
-				left: Math.min(box.start.x, box.end.x), top: Math.min(box.start.y, box.end.y),
-				width: Math.abs(box.start.x - box.end.x), height: Math.abs(box.start.y - box.end.y),
-			}} />}
-		</div>
-		<p id={help} className="readout">Scroll or pinch to zoom. Drag to pan. Shift-drag to zoom to a box. Keys +, −, arrows and 0. Escape cancels box selection.</p>
-		<div aria-live="polite" aria-atomic="true">
-			<p className="readout density-cell">{hit
-				? `X ${number(hit.minX)} to ${number(hit.maxX)} ly · Z ${number(hit.minZ)} to ${number(hit.maxZ)} ly · ${number(hit.systems)} systems · ${number(hit.populated)} populated`
-				: "Point to a cell or focus the map for counts."}</p>
-			<p className="readout density-stats">{g.view.zoom.toFixed(2)}× · {visible.total.toLocaleString()} {populated ? "populated systems" : "systems"} in view · peak {visible.peak.toLocaleString()} per {number(map.cell_ly)} ly cell</p>
-		</div>
-		{marks.length > 0 && <p className="caption" title={marks.map(mark => mark.name).join(", ")}>
-			Landmarks · {marks.map(mark => mark.name).join(", ")}
-		</p>}
 	</>;
+}
+
+function AgeDistribution({ counts, filter, reference }: { counts: bigint[] } & AgeSummary) {
+	const peak = Math.max(1, ...counts.map(Number));
+	const heading = useId();
+	return <section className="density-ages" aria-labelledby={heading}>
+		<h3 id={heading}>Age distribution of all systems in view</h3>
+		<p className="readout">Since last observed{reference ? ` · measured from ${reference}` : ""} · highlighted bars match the filter</p>
+		<ul>{counts.map((count, i) => {
+			const matched = matchesAgeFilter(filter, i);
+			return <li key={ageLabels[i]} data-matched={matched}>
+				<span>{ageLabels[i]}{matched && filter.edge !== 0 && <span className="visually-hidden">, matches filter</span>}</span>
+				<span className="age-track" aria-hidden="true">
+					<span style={{ width: `${100 * Number(count) / peak}%`, background: matched ? rampStops[3] : "var(--line)" }} />
+				</span>
+				<span>{number(count.toString())}</span>
+			</li>;
+		})}</ul>
+	</section>;
 }
 
 function clearClipValidity(form: HTMLFormElement | null) {
@@ -157,7 +254,7 @@ function clearClipValidity(form: HTMLFormElement | null) {
 }
 
 function SnapshotCard({ kind, snapshot, colors, setColors }: { kind: "import" | "store"; snapshot?: Snapshot } & ColorProps) {
-	const data = Number(snapshot?.data?.schema) === 1 ? snapshot?.data : undefined;
+	const data = [1, 2].includes(Number(snapshot?.data?.schema)) ? snapshot?.data : undefined;
 	const gap = snapshot?.resumed_gap_ordinals;
 	return <section className="panel" data-snapshot={kind}>
 		<h2>{kind === "store" ? "Store snapshot" : "Import snapshot"}</h2>

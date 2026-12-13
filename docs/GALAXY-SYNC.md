@@ -451,7 +451,7 @@ idempotent and independent of the optional online galaxy indexes.
   authoritative. Missing tables produce a warning and disable further reporting
   for the command.
 
-Schema 1 counts use JSON numbers. Population sums use decimal strings. The
+Coverage counts use JSON numbers. Population sums use decimal strings. The
 sparse 256 × 256 galaxy grid covers X −45,000 to +45,000 and Z −25,000 to
 +70,000 ly with a square cell size of exactly 95,000 ÷ 256 = 371.09375 ly.
 Outlying coordinates are clamped to the nearest bin along each axis. Height
@@ -460,6 +460,40 @@ bins. A box scope uses 10 ly detail cells over its X/Z extent. With a
 galaxy-wide scope, optional `coverage_detail` (`--coverage-detail X Z HALF_EXTENT_LY`)
 selects a 10 ly detail grid with a positive half extent up to 500 ly. Without
 either setting the detail grid is NULL.
+
+Schema 2 appends an array of eight age counts to every sparse galaxy and detail
+cell. The cell shape is `[x, z, systems, populated, age_counts]`. Counts are for
+all systems represented in the cell. The buckets use elapsed UTC time and
+include their lower bound and exclude their upper bound.
+
+| Bucket | Elapsed time |
+| --- | --- |
+| Under 1 day | [0, 1 day) |
+| 1–7 days | [1, 7 days) |
+| 7–30 days | [7, 30 days) |
+| 30–90 days | [30, 90 days) |
+| 90 days–1 year | [90, 365 days) |
+| 1–3 years | [365, 1,095 days) |
+| 3+ years | 1,095 days or more |
+| Unknown | Missing, unparseable or future-dated observation |
+
+Age is relative to the snapshot's `age_reference`, a UTC timestamp with
+microsecond precision. Import tallies use the Spansh system clock selected for
+ingestion (the oldest system-scoped clock, including its fallback rules) or the
+EDDN archive message timestamp. The importer fixes `age_reference` when the tally
+starts and keeps it across periodic publications and resume. The row's
+`observed_at` still records each publication. Store rescans use the newest
+provenance stamp on the system entity and the read transaction's start time,
+which is also the row's `observed_at`.
+The missing Spansh clock sentinel counts as unknown for both paths.
+
+Schema 1 snapshots have four values per cell and still render in the Bun
+dashboard. When resuming schema 1 tallies, prior counts go in the unknown
+bucket and the importer starts a new age reference for subsequent observations.
+The change requires no database migration. If a snapshot would exceed the
+existing 4 MiB JSONB limit, the writer stores each grid's cell array as
+gzip-compressed JSON in the base64 `cells_gzip` field instead of `cells`.
+Importer resume and the Bun dashboard decode either form.
 
 Allegiance and economy count populated systems. Station types count selected
 station records. Category lists show the top 32 and put the remainder in

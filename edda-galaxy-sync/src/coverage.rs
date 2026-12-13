@@ -1,7 +1,10 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use chrono::{DateTime, SecondsFormat, Utc};
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, io::Read};
 
 const LANDMARKS: [&str; 8] = [
 	"Sol",
@@ -98,36 +101,111 @@ fn bin(p: f64, origin: f64, cell: f64, size: u16) -> u16 {
 	((p - origin) / cell).floor().clamp(0., f64::from(size - 1)) as u16
 }
 
+const AGE_EDGES_DAYS: [i64; 6] = [1, 7, 30, 90, 365, 1095];
+const UNKNOWN_AGE: usize = 7;
+type AgeCounts = [u64; 8];
+
+fn age_bucket(clock: Option<&str>, reference: DateTime<Utc>) -> usize {
+	let Some(clock) = clock
+		.filter(|clock| *clock != edda_galaxy::UNKNOWN_SPANSH_TIME)
+		.and_then(|clock| clock.parse::<DateTime<Utc>>().ok())
+		.filter(|clock| *clock <= reference)
+	else {
+		return UNKNOWN_AGE;
+	};
+	let days = (reference - clock).num_days();
+	AGE_EDGES_DAYS.partition_point(|&edge| days >= edge)
+}
+
+// Matches the JSONB text ceiling in migration 0044.
+const SNAPSHOT_LIMIT: usize = 4 * 1024 * 1024;
+const DENSITY_LIMIT: usize = 24 * 1024 * 1024;
+
+fn jsonb_size_upper_bound(data: &Value) -> Result<usize> {
+	let wire = serde_json::to_vec(data)?;
+	// PostgreSQL inserts spaces after separators. Counting punctuation inside
+	// strings as well gives a conservative estimate.
+	Ok(wire.len() + wire.iter().filter(|&&c| matches!(c, b',' | b':')).count())
+}
+
+pub fn fit_snapshot(data: &mut Value) -> Result<()> {
+	if jsonb_size_upper_bound(data)? <= SNAPSHOT_LIMIT {
+		return Ok(());
+	}
+	for key in ["galaxy_grid", "detail_grid"] {
+		if let Some(grid) = data[key].as_object_mut()
+			&& let Some(cells) = grid.remove("cells")
+		{
+			let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+			serde_json::to_writer(&mut gzip, &cells)?;
+			grid.insert(
+				"cells_gzip".to_owned(),
+				json!(STANDARD.encode(gzip.finish()?)),
+			);
+		}
+	}
+	ensure!(
+		jsonb_size_upper_bound(data)? <= SNAPSHOT_LIMIT,
+		"coverage snapshot exceeds JSONB storage limit"
+	);
+	Ok(())
+}
+
+fn read_cells(grid: &Value) -> Result<Vec<SavedCell>> {
+	if let Some(encoded) = grid["cells_gzip"].as_str() {
+		let bytes = STANDARD.decode(encoded)?;
+		let mut json = Vec::new();
+		GzDecoder::new(bytes.as_slice())
+			.take((DENSITY_LIMIT + 1) as u64)
+			.read_to_end(&mut json)?;
+		ensure!(
+			json.len() <= DENSITY_LIMIT,
+			"coverage grid exceeds decoded size limit"
+		);
+		serde_json::from_slice(&json).context("invalid compressed coverage cells")
+	} else {
+		serde_json::from_value(grid["cells"].clone()).context("invalid coverage cells")
+	}
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SavedCell {
+	Age(u16, u16, u64, u64, AgeCounts),
+	Legacy(u16, u16, u64, u64),
+}
+
 struct Grid {
 	spec: GridSpec,
-	counts: Vec<[u64; 2]>,
+	counts: Vec<(u64, u64, AgeCounts)>,
 }
 impl Grid {
 	fn new(spec: GridSpec) -> Self {
 		Self {
 			spec,
-			counts: vec![[0; 2]; usize::from(spec.width) * usize::from(spec.height)],
+			counts: vec![(0, 0, [0; 8]); usize::from(spec.width) * usize::from(spec.height)],
 		}
 	}
 	fn index(&self, ix: u16, iz: u16) -> usize {
 		usize::from(iz) * usize::from(self.spec.width) + usize::from(ix)
 	}
-	fn add(&mut self, x: f64, z: f64, populated: u64) {
+	fn add(&mut self, x: f64, z: f64, populated: u64, age: usize) {
 		let s = self.spec;
 		let i = self.index(
 			bin(x, s.origin_x, s.cell_ly, s.width),
 			bin(z, s.origin_z, s.cell_ly, s.height),
 		);
-		self.counts[i][0] += 1;
-		self.counts[i][1] += populated;
+		self.counts[i].0 += 1;
+		self.counts[i].1 += populated;
+		self.counts[i].2[age] += 1;
 	}
 	fn snapshot(&self) -> Value {
 		let mut cells = Vec::new();
 		for iz in 0..self.spec.height {
 			for ix in 0..self.spec.width {
-				let [systems, populated] = self.counts[self.index(ix, iz)];
+				let (systems, populated, ages) = self.counts[self.index(ix, iz)];
 				if systems != 0 {
-					cells.push((ix, iz, systems, populated));
+					cells.push((ix, iz, systems, populated, ages));
 				}
 			}
 		}
@@ -135,7 +213,7 @@ impl Grid {
 		data["cells"] = json!(cells);
 		data
 	}
-	fn restore(&mut self, data: &Value) -> Result<()> {
+	fn restore(&mut self, data: &Value, legacy: bool) -> Result<()> {
 		let spec: GridSpec = serde_json::from_value(data.clone())?;
 		ensure!(
 			spec == GridSpec {
@@ -144,12 +222,21 @@ impl Grid {
 			},
 			"coverage grid geometry changed"
 		);
-		for (ix, iz, count, populated) in
-			serde_json::from_value::<Vec<(u16, u16, u64, u64)>>(data["cells"].clone())?
-		{
+		for cell in read_cells(data)? {
+			let (ix, iz, count, populated, ages) = match cell {
+				SavedCell::Age(ix, iz, count, populated, ages) if !legacy => {
+					(ix, iz, count, populated, ages)
+				}
+				SavedCell::Legacy(ix, iz, count, populated) if legacy => {
+					let mut ages = [0; 8];
+					ages[UNKNOWN_AGE] = count;
+					(ix, iz, count, populated, ages)
+				}
+				_ => anyhow::bail!("coverage cell does not match snapshot schema"),
+			};
 			ensure!(ix < spec.width && iz < spec.height, "invalid coverage cell");
 			let i = self.index(ix, iz);
-			self.counts[i] = [count, populated];
+			self.counts[i] = (count, populated, ages);
 		}
 		Ok(())
 	}
@@ -228,6 +315,9 @@ struct Landmark {
 }
 
 pub struct Tallies {
+	/// Instant that age buckets are measured from. It is fixed when the tally
+	/// starts and kept across resume, while snapshot rows record publication time.
+	pub age_reference: DateTime<Utc>,
 	systems: u64,
 	populated: u64,
 	population_unknown: u64,
@@ -288,7 +378,15 @@ fn bucket_label(index: usize) -> String {
 
 impl Tallies {
 	pub fn new(spec: Option<GridSpec>) -> Self {
+		let now = Utc::now();
+		Self::at(
+			spec,
+			DateTime::from_timestamp_micros(now.timestamp_micros()).expect("current time"),
+		)
+	}
+	pub fn at(spec: Option<GridSpec>, age_reference: DateTime<Utc>) -> Self {
 		Self {
+			age_reference,
 			systems: 0,
 			populated: 0,
 			population_unknown: 0,
@@ -313,6 +411,7 @@ impl Tallies {
 		allegiance: &Value,
 		eco: &Value,
 		name: Option<&str>,
+		clock: Option<&str>,
 	) {
 		let pop = population.as_u64();
 		let populated = u64::from(pop.is_some_and(|n| n > 0));
@@ -343,11 +442,12 @@ impl Tallies {
 				bounds.min[i] = bounds.min[i].min(n);
 				bounds.max[i] = bounds.max[i].max(n);
 			}
-			self.galaxy.add(x.min(45_000.), z, populated);
+			let age = age_bucket(clock, self.age_reference);
+			self.galaxy.add(x.min(45_000.), z, populated, age);
 			if let Some(g) = &mut self.detail {
 				let [max_x, max_z] = g.spec.max.expect("detail extents");
 				if x >= g.spec.origin_x && x <= max_x && z >= g.spec.origin_z && z <= max_z {
-					g.add(x, z, populated);
+					g.add(x, z, populated, age);
 				}
 			}
 			let i = usize::from(bin(y, HEIGHT_ORIGIN, HEIGHT_CELL, HEIGHT_BINS));
@@ -375,6 +475,9 @@ impl Tallies {
 			&system["allegiance"],
 			&system["primaryEconomy"],
 			system["name"].as_str(),
+			edda_galaxy::spansh_system_observed_at(system)
+				.ok()
+				.as_deref(),
 		);
 		let bodies = system["bodies"].as_array().into_iter().flatten();
 		for parent in std::iter::once(system).chain(bodies) {
@@ -398,6 +501,7 @@ impl Tallies {
 				&m["SystemAllegiance"],
 				&m["SystemEconomy"],
 				edda_galaxy::eddn_system_name(record).ok(),
+				edda_galaxy::timestamp(&m["timestamp"]).ok().as_deref(),
 			);
 			if !m["MarketID"].is_null() {
 				self.categories
@@ -432,7 +536,8 @@ impl Tallies {
 			.map(|(i, &n)| json!({"label":bucket_label(i),"systems":n}))
 			.collect();
 		let mut data = json!({
-			"schema":1, "systems":self.systems, "populated":self.populated,
+			"schema":2, "age_reference":self.age_reference.to_rfc3339_opts(SecondsFormat::Micros, true),
+			"systems":self.systems, "populated":self.populated,
 			"population_unknown":self.population_unknown, "people":self.people.to_string(),
 			"bounds":self.bounds, "galaxy_grid":self.galaxy.snapshot(),
 			"detail_grid":self.detail.as_ref().map(Grid::snapshot),
@@ -451,8 +556,16 @@ impl Tallies {
 		clippy::float_cmp,
 		reason = "the snapshot schema requires an exact ten light-year cell size"
 	)]
-	pub fn restore(data: &Value, categories: Continuation) -> Result<Self> {
-		ensure!(data["schema"] == 1, "unknown coverage snapshot schema");
+	pub fn restore(
+		data: &Value,
+		categories: Continuation,
+		published_at: DateTime<Utc>,
+	) -> Result<Self> {
+		let legacy = data["schema"] == 1;
+		ensure!(
+			legacy || data["schema"] == 2,
+			"unknown coverage snapshot schema"
+		);
 		let mut detail: Option<GridSpec> = serde_json::from_value(data["detail_grid"].clone())?;
 		if let Some(spec) = &mut detail {
 			ensure!(
@@ -464,15 +577,26 @@ impl Tallies {
 			);
 			spec.max = categories.detail_max;
 		}
-		let mut tallies = Self::new(detail);
+		let mut tallies = if legacy {
+			Self::new(detail)
+		} else {
+			// Snapshots written before the field existed used their row time.
+			let reference = match data["age_reference"].as_str() {
+				Some(reference) => reference
+					.parse()
+					.context("invalid coverage age reference")?,
+				None => published_at,
+			};
+			Self::at(detail, reference)
+		};
 		tallies.systems = serde_json::from_value(data["systems"].clone())?;
 		tallies.populated = serde_json::from_value(data["populated"].clone())?;
 		tallies.population_unknown = serde_json::from_value(data["population_unknown"].clone())?;
 		tallies.people = data["people"].as_str().unwrap_or("").parse()?;
 		tallies.bounds = serde_json::from_value(data["bounds"].clone())?;
-		tallies.galaxy.restore(&data["galaxy_grid"])?;
+		tallies.galaxy.restore(&data["galaxy_grid"], legacy)?;
 		if let Some(grid) = &mut tallies.detail {
-			grid.restore(&data["detail_grid"])?;
+			grid.restore(&data["detail_grid"], legacy)?;
 		}
 		for (i, n, p) in
 			serde_json::from_value::<Vec<(usize, u64, u64)>>(data["height"]["bins"].clone())?
@@ -502,6 +626,79 @@ impl Tallies {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn age_buckets_follow_elapsed_day_boundaries() -> Result<()> {
+		let observed_at: DateTime<Utc> = "2026-11-01T12:00:00Z".parse()?;
+		let mut tallies = Tallies::at(None, observed_at);
+		for days in [0, 1, 7, 30, 90, 365, 1095, -1] {
+			let clock = observed_at - chrono::TimeDelta::days(days);
+			tallies.archive(&json!({"message":{"StarPos":[0,0,0],"timestamp":clock}}));
+		}
+		tallies.spansh(&json!({"coords":[0,0,0]}));
+		tallies.spansh(&json!({
+			"coords":[0,0,0],
+			"date":"2026-10-25 12:10:00",
+			"timestamps":{"population":"2026-10-25 12:00:00"},
+			"bodies":[{"updateTime":"2020-01-01 00:00:00"}]
+		}));
+		assert_eq!(
+			tallies.snapshot().0["galaxy_grid"]["cells"][0][4],
+			json!([1, 1, 2, 1, 1, 1, 1, 2])
+		);
+		let before_edge = (observed_at - chrono::TimeDelta::days(7)
+			+ chrono::TimeDelta::nanoseconds(1))
+		.to_rfc3339();
+		assert_eq!(age_bucket(Some(&before_edge), observed_at), 1);
+		Ok(())
+	}
+
+	#[test]
+	fn schema_one_restore_counts_prior_records_as_unknown() -> Result<()> {
+		let reference: DateTime<Utc> = "2026-11-01T12:00:00Z".parse()?;
+		let mut tallies = Tallies::at(None, reference);
+		tallies.spansh(&json!({"coords":[0,0,0],"date":"2026-10-31 12:00:00"}));
+		let (mut data, continuation) = tallies.snapshot();
+		assert_eq!(
+			data["galaxy_grid"]["cells"][0][4],
+			json!([0, 1, 0, 0, 0, 0, 0, 0])
+		);
+		let state = serde_json::from_value(serde_json::to_value(continuation)?)?;
+		data["schema"] = json!(1);
+		data.as_object_mut().unwrap().remove("age_reference");
+		data["galaxy_grid"]["cells"][0]
+			.as_array_mut()
+			.unwrap()
+			.pop();
+		let restored = Tallies::restore(&data, state, reference)?;
+		assert_ne!(restored.age_reference, reference);
+		let (restored, _) = restored.snapshot();
+		assert_eq!(restored["schema"], 2);
+		assert_eq!(
+			restored["galaxy_grid"]["cells"][0],
+			json!([121, 67, 1, 0, [0, 0, 0, 0, 0, 0, 0, 1]])
+		);
+		Ok(())
+	}
+
+	#[test]
+	fn schema_two_restore_keeps_the_age_reference() -> Result<()> {
+		let reference: DateTime<Utc> = "2026-11-01T12:00:00Z".parse()?;
+		let published_at: DateTime<Utc> = "2026-11-03T12:00:00Z".parse()?;
+		let tallies = Tallies::at(None, reference);
+		let (mut data, continuation) = tallies.snapshot();
+		assert_eq!(data["age_reference"], "2026-11-01T12:00:00.000000Z");
+		let state = || -> Result<Continuation> {
+			Ok(serde_json::from_value(serde_json::to_value(continuation)?)?)
+		};
+		let restored = Tallies::restore(&data, state()?, published_at)?;
+		assert_eq!(restored.age_reference, reference);
+		// Earlier schema 2 snapshots measured ages from their row time.
+		data.as_object_mut().unwrap().remove("age_reference");
+		let restored = Tallies::restore(&data, state()?, published_at)?;
+		assert_eq!(restored.age_reference, published_at);
+		Ok(())
+	}
 
 	#[test]
 	fn coverage_bounds_population_and_landmarks() -> Result<()> {
@@ -534,11 +731,20 @@ mod tests {
 			json!({"min":[-45000.,-6000.,-25000.],"max":[45000.,6000.,70000.]})
 		);
 		assert_eq!(data["galaxy_grid"]["cell_ly"], 371.09375);
-		assert_eq!(data["galaxy_grid"]["cells"][0], json!([0, 0, 1, 0]));
-		assert_eq!(data["galaxy_grid"]["cells"][2], json!([242, 255, 1, 0]));
+		assert_eq!(
+			data["galaxy_grid"]["cells"][0],
+			json!([0, 0, 1, 0, [0, 0, 0, 0, 0, 0, 0, 1]])
+		);
+		assert_eq!(
+			data["galaxy_grid"]["cells"][2],
+			json!([242, 255, 1, 0, [0, 0, 0, 0, 0, 0, 0, 1]])
+		);
 		assert_eq!(
 			data["detail_grid"]["cells"],
-			json!([[1, 1, 1, 1], [2, 2, 1, 1]])
+			json!([
+				[1, 1, 1, 1, [0, 0, 0, 0, 0, 0, 0, 1]],
+				[2, 2, 1, 1, [0, 0, 0, 0, 0, 0, 0, 1]]
+			])
 		);
 		assert_eq!(
 			data["height"]["bins"],
@@ -588,7 +794,8 @@ mod tests {
 		);
 		assert_eq!(data["truncated"], false);
 		let state = serde_json::from_slice(&serde_json::to_vec(categories)?)?;
-		let mut restored = Tallies::restore(&data, state)?;
+		let mut restored = Tallies::restore(&data, state, tallies.age_reference)?;
+		assert_eq!(restored.age_reference, tallies.age_reference);
 		assert_eq!(restored.snapshot().0, data);
 		let new = json!({"coords":[0,1,2],"population":1,"allegiance":"label39","stations":[{"type":"T39"}]});
 		tallies.spansh(&new);
@@ -611,7 +818,7 @@ mod tests {
 			.into_iter()
 			.flatten()
 		{
-			grid.counts.fill([1_000_000_000, 1_000_000_000]);
+			grid.counts.fill((8_000_000, 8_000_000, [1_000_000; 8]));
 		}
 		tallies.height.fill([1_000_000_000, 1_000_000_000]);
 		for category in [
@@ -624,12 +831,17 @@ mod tests {
 			}
 			assert_eq!(category.labels.len(), 256);
 		}
-		let (data, categories) = tallies.snapshot();
+		let (mut data, categories) = tallies.snapshot();
 		assert_eq!(data["truncated"], true);
-		// PostgreSQL jsonb renders a space after each separator.
-		let wire = serde_json::to_string(&data)?;
-		let spaces = wire.bytes().filter(|b| matches!(b, b',' | b':')).count();
-		assert!(wire.len() + spaces < 3 * 1024 * 1024);
+		assert!(jsonb_size_upper_bound(&data)? > SNAPSHOT_LIMIT);
+		let state = serde_json::from_value(serde_json::to_value(categories)?)?;
+		let cells = data["galaxy_grid"]["cells"].clone();
+		fit_snapshot(&mut data)?;
+		assert!(jsonb_size_upper_bound(&data)? <= SNAPSHOT_LIMIT);
+		assert!(data["galaxy_grid"]["cells_gzip"].is_string());
+		assert!(data["galaxy_grid"]["cells"].is_null());
+		let restored = Tallies::restore(&data, state, tallies.age_reference)?;
+		assert_eq!(restored.galaxy.snapshot()["cells"], cells);
 		assert!(serde_json::to_vec(categories)?.len() < 1024 * 1024);
 		Ok(())
 	}

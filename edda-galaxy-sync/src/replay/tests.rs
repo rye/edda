@@ -232,6 +232,8 @@ fn filters_accept_every_spelling_and_only_held_outcomes() -> Result<()> {
 		&["--classification", "applied"][..],
 		&["--limit", "0"],
 		&["--classification", "rejected", "--include-projected"],
+		&["--errors", "--apply"],
+		&["--errors", "--classification", "rejected"],
 	] {
 		assert!(options(refused).is_err(), "{refused:?}");
 	}
@@ -408,6 +410,255 @@ async fn held_messages_are_projected_once_when_they_become_possible() -> Result<
 	assert_eq!(after.counts["applied"], 7);
 	assert_eq!(after.counts["unsupported_schema"], 1);
 	assert_eq!(storage::ack(&root)?, 8);
+	Ok(())
+}
+
+/// The reason each held message has now, by sequence.
+fn held(root: &Path) -> Result<BTreeMap<u64, (String, Option<String>)>> {
+	Ok(Ledger::open(root)?
+		.held(1, i64::MAX as u64, 1_000)?
+		.into_iter()
+		.map(|held| (held.sequence, (held.classification, held.reason)))
+		.collect())
+}
+
+/// Commodity messages whose outcome is unknown, in every state the database can
+/// find them in.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn unknown_commodity_outcomes_settle_without_changing_newer_prices() -> Result<()> {
+	const STATIONS: &str = "SELECT string_agg(to_jsonb(e)::text, ',' ORDER BY key) \
+		FROM edda_galaxy.entity e WHERE kind = 'station' AND key IN ('11', '13')";
+	const EVIDENCE: &str = "SELECT count(*) FROM edda_galaxy.evidence";
+	let mut fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	// Captured long ago, so that retention may delete them once handled.
+	let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+	let records = [
+		jump("Alpha", 1, 1),
+		market("Alpha", 11, 10),
+		market("Beta", 12, 1),
+		market("Gamma", 13, 1),
+		market("Nowhere", 14, 1),
+		jump("Beta", 2, 2),
+		jump("Gamma", 3, 3),
+		market("Gamma", 13, 30),
+	]
+	.iter()
+	.map(|value| Record::encode(value, old))
+	.collect::<Result<Vec<_>>>()?;
+	Queue::open(&root, u64::MAX, 0)?.push_batch(&records)?;
+	fixture.drain().await?;
+	for sequence in [2, 3, 4, 5] {
+		fixture.hold(sequence, Classification::Deferred, "outcome_unknown")?;
+	}
+	let before = Ledger::open(&root)?.totals()?;
+	let stored = async |db: &mut PgConnection| -> Result<String> {
+		Ok(sqlx::query_scalar(STATIONS).fetch_one(db).await?)
+	};
+	let stations = stored(&mut fixture.db).await?;
+	let evidence = fixture.scalar(EVIDENCE).await?;
+
+	let report = fixture
+		.replay(&[
+			"--classification",
+			"deferred_unlocated_or_ambiguous",
+			"--apply",
+		])
+		.await?;
+	assert_eq!(
+		results(&report),
+		counts([
+			("applied", 1),
+			("deferred_unlocated_or_ambiguous", 1),
+			("duplicate", 1),
+			("ignored", 1),
+		])
+	);
+	// Neither the repeated nor the older message changed a stored station.
+	assert_eq!(stored(&mut fixture.db).await?, stations);
+	let new = "SELECT count(*) FROM edda_galaxy.entity WHERE kind = 'station' AND key = '12'";
+	assert_eq!(fixture.scalar(new).await?, 1);
+	assert!(fixture.scalar(EVIDENCE).await? <= evidence + 2);
+	assert_eq!(
+		held(&root)?,
+		BTreeMap::from([(5, ("deferred_unlocated_or_ambiguous".into(), None))])
+	);
+
+	// Released messages are ordinary handled ones for retention.
+	let ledger = Ledger::open(&root)?;
+	let after = ledger.totals()?;
+	assert_eq!((before.held, after.held), (4, 1));
+	let payload = Reader::open(&root)?.message(5)?.unwrap().payload.len() as u64;
+	assert_eq!(after.held_bytes, payload);
+	let pass = retention::Retention::new(
+		&root,
+		retention::Policy {
+			age_seconds: retention::DEFAULT_AGE_SECONDS,
+			quota_bytes: 1_000_000_000,
+		},
+	)
+	.pass(&|| false)?;
+	assert_eq!(pass.deleted, 7);
+	assert!(Reader::open(&root)?.contains(5)?);
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn a_refused_message_stays_held_with_its_new_error_and_the_run_continues() -> Result<()> {
+	let mut fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	let mut far = jump("Far", 9, 1);
+	far["message"]["StarPos"] = json!([1e7, 0, 0]);
+	fixture
+		.project(&[
+			jump("a\0b", 1, 1),
+			jump("Beta", 2, 2),
+			far,
+			jump("Delta", 4, 4),
+		])
+		.await?;
+	for sequence in [1, 3] {
+		fixture.hold(sequence, Classification::UnsupportedEvent, "")?;
+	}
+	for sequence in [2, 4] {
+		fixture.hold(sequence, Classification::Rejected, "an earlier error")?;
+	}
+	sqlx::raw_sql("TRUNCATE edda_galaxy.entity, edda_galaxy.evidence CASCADE")
+		.execute(&mut fixture.db)
+		.await?;
+	let report = fixture.replay(&["--apply"]).await?;
+	assert_eq!(results(&report), counts([("applied", 2), ("rejected", 2)]));
+	assert_eq!(
+		(&report["undecided_refusals"], &report["still_held"]),
+		(&json!(0), &json!(2))
+	);
+	let held = held(&root)?;
+	assert_eq!(held.keys().copied().collect::<Vec<_>>(), [1, 3]);
+	assert_eq!(held[&1].0, "rejected");
+	assert!(held[&1].1.as_ref().unwrap().contains("(SQLSTATE 22P05)"));
+	assert_eq!(
+		held[&3],
+		("rejected".into(), Some("implausible coordinates".into()))
+	);
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn a_database_that_refuses_everything_leaves_recorded_outcomes_alone() -> Result<()> {
+	let mut fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	let count = u64::from(refusal::MAX_RUN) + 20;
+	fixture
+		.project(
+			&(1..=count)
+				.map(|n| market(&format!("S{n}"), n, 1))
+				.collect::<Vec<_>>(),
+		)
+		.await?;
+	fixture
+		.project(
+			&(1..=count)
+				.map(|n| jump(&format!("S{n}"), n, 1))
+				.collect::<Vec<_>>(),
+		)
+		.await?;
+	let before = held(&root)?;
+	assert_eq!(before.len() as u64, count);
+	sqlx::raw_sql(
+		"CREATE FUNCTION public.refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'faulty rule' USING ERRCODE = '23514'; END $$;
+		CREATE TRIGGER refuse BEFORE INSERT ON edda_galaxy.entity
+			FOR EACH ROW WHEN (NEW.kind = 'station' AND NEW.key <> '3') EXECUTE FUNCTION public.refuse()",
+	)
+	.execute(&mut fixture.db)
+	.await?;
+	// A short run that accepts nothing decides nothing.
+	let short = fixture.replay(&["--apply", "--limit", "2"]).await?;
+	assert_eq!(short["undecided_refusals"], 2);
+	assert_eq!(held(&root)?, before);
+	// An accepted message decides the refusals before it, but no later ones.
+	let error = fixture.replay(&["--apply"]).await.unwrap_err();
+	let error = format!("{error:#}");
+	assert!(error.contains("continue with --from 4:"), "{error}");
+	assert!(error.contains("(SQLSTATE 23514): faulty rule"), "{error}");
+	let again = fixture.replay(&["--apply", "--from", "4"]).await;
+	assert!(again.is_err());
+	let after = held(&root)?;
+	for (sequence, outcome) in &after {
+		assert_eq!(outcome == &before[sequence], *sequence > 3, "{sequence}");
+	}
+
+	sqlx::raw_sql("DROP TRIGGER refuse ON edda_galaxy.entity")
+		.execute(&mut fixture.db)
+		.await?;
+	fixture.replay(&["--apply"]).await?;
+	assert_eq!(held(&root)?, BTreeMap::new());
+	Ok(())
+}
+
+#[tokio::test]
+async fn stored_errors_are_listed_safely_without_a_database() -> Result<()> {
+	let dir = spool_root()?;
+	let root = dir.path();
+	push(
+		root,
+		&[
+			jump("A", 1, 1),
+			market("B", 2, 2),
+			jump("C", 3, 3),
+			jump("D", 4, 4),
+		],
+	)?;
+	storage::atomic(&root.join("ack.json"), &4u64)?;
+	let queue = Reader::open(root)?;
+	let mut ledger = Ledger::open(root)?;
+	let hostile = "bad name \u{202e}txt\u{200b} é";
+	for (sequence, classification, reason) in [
+		(1, Classification::Rejected, hostile),
+		(2, Classification::Rejected, "second"),
+		(3, Classification::Deferred, ""),
+		(4, Classification::Rejected, "fourth"),
+	] {
+		let message = queue.message(sequence)?.unwrap();
+		ledger.commit(&[outcome(&message, classification, reason)?])?;
+	}
+	let list = async |arguments: &[&str]| -> Result<Value> {
+		let options = options(&[&["--errors"], arguments].concat())?;
+		let guard = unlimited(root);
+		let run = run(root, None, &options, &guard, std::future::pending());
+		Ok(run.await?.0)
+	};
+	let all = list(&[]).await?;
+	let errors = all["errors"].as_array().unwrap();
+	assert_eq!(errors.len(), 3);
+	assert_eq!(
+		(
+			&errors[0]["sequence"],
+			&errors[0]["schema"],
+			&errors[0]["event"]
+		),
+		(&json!(1), &json!("journal/1"), &json!("FSDJump"))
+	);
+	assert_eq!(errors[0]["error"], "bad name \\u{202e}txt\\u{200b} é");
+	assert!(errors[0]["captured_at"].is_string());
+	assert_eq!(
+		printable("\u{1b}[2J\u{9b}31m\n\0é"),
+		"\\u{1b}[2J\\u{9b}31m\\u{a}\\u{0}é"
+	);
+	let jumps = list(&["--event", "FSDJump", "--from", "2"]).await?;
+	assert_eq!(jumps["errors"].as_array().unwrap().len(), 1);
+	assert_eq!(jumps["errors"][0]["error"], "fourth");
+	let first = list(&["--limit", "1"]).await?;
+	assert_eq!(
+		(
+			first["errors"].as_array().unwrap().len(),
+			&first["next_sequence"]
+		),
+		(1, &json!(2))
+	);
 	Ok(())
 }
 

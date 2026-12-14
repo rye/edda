@@ -7,8 +7,12 @@
 //!
 //! The ACK never moves. A batch is durable in PostgreSQL before its outcomes
 //! reach the ledger, so an interruption only repeats work.
+//!
+//! A message the database refuses stays held with the new error. A faulty
+//! database refuses good messages too, so refusals are recorded only once it
+//! accepted a message in the same run.
 use crate::{
-	Projected, ResourceGuard, budget, checkpoint, project, projection_db,
+	Projected, ResourceGuard, budget, checkpoint, project, projection_db, refusal,
 	scope::Scope,
 	spool::{Message, Reader},
 	storage,
@@ -66,6 +70,10 @@ pub(crate) struct Options {
 	/// Project the selected messages; without it they are only counted.
 	#[arg(long)]
 	apply: bool,
+	/// List the stored error of each rejected message instead of counting
+	/// kinds. Needs no database.
+	#[arg(long, conflicts_with_all = ["apply", "include_projected", "classification"])]
+	errors: bool,
 	/// Pause after each projected message, in milliseconds.
 	#[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u64).range(0..=10_000))]
 	delay_ms: u64,
@@ -115,7 +123,11 @@ impl Filter {
 		Self {
 			schemas: names(&options.schema, eddn_short_schema),
 			events: names(&options.event, |event| event),
-			classifications: options.classification.clone(),
+			classifications: if options.errors {
+				vec![Classification::Rejected]
+			} else {
+				options.classification.clone()
+			},
 		}
 	}
 	fn accepts(&self, schema: Option<&str>, event: Option<&str>) -> bool {
@@ -271,6 +283,35 @@ impl Selection<'_> {
 	}
 }
 
+/// A rejected message and its error. The text can quote a public message, so
+/// nothing in it may control a terminal or reorder what it prints.
+fn rejection(selected: &Selected) -> Value {
+	let reason = match &selected.recorded {
+		Recorded::Held(held) => held.reason.as_deref(),
+		Recorded::Projected | Recorded::Untracked => None,
+	};
+	json!({
+		"sequence":selected.message.sequence,
+		"schema":selected.schema.as_deref().map(printable),
+		"event":selected.event.as_deref().map(printable),
+		"captured_at":DateTime::<Utc>::from_timestamp(selected.message.captured_at, 0),
+		"error":reason.map(printable),
+	})
+}
+
+fn printable(text: &str) -> String {
+	let mut printable = String::with_capacity(text.len());
+	for c in text.chars() {
+		let hidden = matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+		if c.is_control() || hidden {
+			printable.extend(c.escape_unicode());
+		} else {
+			printable.push(c);
+		}
+	}
+	printable
+}
+
 type Kind = (Option<String>, Option<String>, String, Option<String>);
 
 #[derive(Default)]
@@ -356,9 +397,23 @@ struct Projector<'a> {
 	db: sqlx::PgConnection,
 	quarantine: edda_eddn::Quarantine,
 	entries: Vec<Entry>,
+	refusals: Refusals,
+	/// The first message whose new outcome the ledger lacks.
+	unrecorded_from: Option<u64>,
 	/// Something was committed since the last WAL flush.
 	dirty: bool,
 	recorded_at: Instant,
+}
+
+/// Refusals since the database last accepted a message.
+#[derive(Default)]
+struct Refusals {
+	count: u32,
+	first: Option<u64>,
+	/// Their outcomes, not yet recorded.
+	entries: Vec<Entry>,
+	/// The database accepted a message in this run.
+	accepted: bool,
 }
 
 impl<'a> Projector<'a> {
@@ -379,15 +434,19 @@ impl<'a> Projector<'a> {
 			db: projection_db(url).await?,
 			quarantine: edda_eddn::Quarantine::new(root),
 			entries: Vec::new(),
+			refusals: Refusals::default(),
+			unrecorded_from: None,
 			dirty: false,
 			recorded_at: Instant::now(),
 		})
 	}
 
 	async fn project(&mut self, selected: &Selected, totals: &mut Totals) -> Result<()> {
+		let sequence = selected.message.sequence;
+		self.unrecorded_from.get_or_insert(sequence);
 		self.guard.check(&self.limit)?;
 		self.budget.check(&mut self.db).await?;
-		let Projected { entry, .. } = project(
+		let Projected { entry, report, .. } = project(
 			&mut self.db,
 			self.scope,
 			&mut self.quarantine,
@@ -403,10 +462,58 @@ impl<'a> Projector<'a> {
 			Recorded::Projected => !entry.classification.held(),
 			Recorded::Untracked => false,
 		};
+		if refusal::is_accepted(&report) {
+			self.refusals.accepted = true;
+			self.settle_refusals();
+		}
+		let refused = refusal::is_refused(&report);
 		if !known {
-			self.entries.push(entry);
+			if refused {
+				self.refusals.entries.push(entry);
+			} else {
+				self.entries.push(entry);
+			}
+		}
+		if refused {
+			self.refusals.first.get_or_insert(sequence);
+			self.refusals.count += 1;
+			ensure!(
+				self.refusals.count < refusal::MAX_RUN,
+				"the database refused {} messages without accepting one, so the fault is probably not in the messages; their recorded outcomes are unchanged. Last refusal: {}",
+				self.refusals.count,
+				report["error"].as_str().unwrap_or_default()
+			);
 		}
 		Ok(())
+	}
+
+	/// Count the refusals so far as faults of their messages.
+	fn settle_refusals(&mut self) {
+		self.entries.append(&mut self.refusals.entries);
+		self.refusals.count = 0;
+		self.refusals.first = None;
+	}
+
+	/// Say where to continue after `error`.
+	async fn stop(&mut self, ledger: &mut Ledger, error: anyhow::Error) -> anyhow::Error {
+		// The database still works, so keep what was decided before the run.
+		if self.refusals.count >= refusal::MAX_RUN
+			&& let Err(error) = self.record(ledger).await
+		{
+			return error;
+		}
+		let from = self.unrecorded_from.unwrap_or(1);
+		error.context(format!("replay stopped; continue with --from {from}"))
+	}
+
+	/// Record what is left. Returns the refusals that stay undecided, because
+	/// the database accepted nothing in this run.
+	async fn finish(&mut self, ledger: &mut Ledger) -> Result<u32> {
+		if self.refusals.accepted {
+			self.settle_refusals();
+		}
+		self.record(ledger).await?;
+		Ok(self.refusals.count)
 	}
 
 	/// Make the projections durable, then record their outcomes.
@@ -416,6 +523,7 @@ impl<'a> Projector<'a> {
 		}
 		self.recorded_at = Instant::now();
 		if self.entries.is_empty() {
+			self.unrecorded_from = self.refusals.first;
 			return Ok(());
 		}
 		// Near the quota, retention may have deleted a message that was handled
@@ -432,7 +540,11 @@ impl<'a> Projector<'a> {
 				entries.push(entry);
 			}
 		}
-		ledger.commit(&entries).context("record replayed outcomes")
+		ledger
+			.commit(&entries)
+			.context("record replayed outcomes")?;
+		self.unrecorded_from = self.refusals.first;
+		Ok(())
 	}
 }
 
@@ -485,6 +597,7 @@ pub(crate) async fn run(
 		missing: Vec::new(),
 	};
 	let mut totals = Totals::default();
+	let mut errors = Vec::new();
 	let mut interrupted = false;
 	tokio::pin!(shutdown);
 	'pages: while !selection.done() {
@@ -505,13 +618,15 @@ pub(crate) async fn run(
 				() = std::future::ready(()) => {}
 			}
 			totals.select(&selected);
+			if options.errors {
+				errors.push(rejection(&selected));
+			}
 			let Some(projector) = &mut projector else {
 				continue;
 			};
-			projector
-				.project(&selected, &mut totals)
-				.await
-				.with_context(|| format!("replay stopped; continue with --from {sequence}"))?;
+			if let Err(error) = projector.project(&selected, &mut totals).await {
+				return Err(projector.stop(&mut ledger, error).await);
+			}
 			if projector.recorded_at.elapsed() >= RECORD_INTERVAL {
 				projector.record(&mut ledger).await?;
 				progress(&totals, started, sequence);
@@ -524,13 +639,18 @@ pub(crate) async fn run(
 			projector.record(&mut ledger).await?;
 		}
 	}
+	let mut undecided = 0;
 	if let Some(projector) = &mut projector {
-		projector.record(&mut ledger).await?;
+		undecided = projector.finish(&mut ledger).await?;
 		// Deleted messages never return, so these rows would be held forever.
 		ledger.release(&selection.missing)?;
 	}
 	let mut report = totals.report();
 	selection.describe(&mut report, oldest);
+	if options.errors {
+		report["errors"] = json!(errors);
+	}
+	report["undecided_refusals"] = json!(undecided);
 	report["applied"] = json!(options.apply);
 	report["held_in_spool"] = json!(ledger.totals()?.held);
 	report["interrupted"] = json!(interrupted);

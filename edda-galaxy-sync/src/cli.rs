@@ -478,6 +478,7 @@ impl Command {
 			Self::Backfill(options) => options.component(),
 			Self::ExplorerTiles(_) => "edda-explorer-tiles",
 			Self::ReplayFootfall { .. } => "edda-footfall-replay",
+			Self::Replay(_) => "edda-eddn-replay",
 			Self::Migrate => "edda-galaxy-migrate",
 			Self::CoverageSnapshot { .. } => "edda-coverage-snapshot",
 			Self::StorageReport

@@ -304,6 +304,11 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 			UNION ALL
 			SELECT at - interval '2 days', 'import-a', 'import', 'chunk_write', 1, 60, 7, 7, 0, 4 FROM finish
 			UNION ALL
+			SELECT at - interval '5 minutes', 'before', 'import', 'baseline_chunk', 1, 60, 7, 7, 0, 4 FROM finish
+			UNION ALL
+			SELECT at, process, 'import', phase, 1, 60, 7, 7, 0, 4 FROM finish,
+				(VALUES ('before', 'baseline_chunk'), ('after', 'record_chunk')) v(process, phase)
+			UNION ALL
 			SELECT at - interval '8 days', 'expired', 'import', 'expired', 1, 1, 0, 0, 0, 1 FROM finish
 			UNION ALL
 			SELECT at + interval '1 minute', 'future', 'import', 'future', 1, 1, 0, 0, 0, 1 FROM finish
@@ -325,7 +330,7 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 	assert_eq!(payload["status"], "available");
 	assert!(payload["sampled_at_unix"].is_u64());
 	let phases = payload["phases"].as_array().unwrap();
-	assert_eq!(phases.len(), 2);
+	assert_eq!(phases.len(), 3);
 	let entity = &phases[0];
 	assert_eq!(entity["source_kind"], "eddn");
 	assert_eq!(entity["phase"], "entity_upsert");
@@ -369,6 +374,10 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 	assert_eq!(phases[1]["source_kind"], "import");
 	assert_eq!(phases[1]["latest"]["rows_per_second"], 1.0);
 	assert_eq!(phases[1]["trend"], json!([]));
+	// Earlier and current phase names form one series.
+	assert_eq!(phases[2]["phase"], "record_chunk");
+	assert_eq!(phases[2]["latest"]["rows_per_second"], 2.0);
+	assert_eq!(phases[2]["trend"].as_array().unwrap().len(), 2);
 	Ok(())
 }
 

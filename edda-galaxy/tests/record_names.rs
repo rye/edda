@@ -384,6 +384,28 @@ async fn fresh_and_upgraded_stores_record_the_same_schema() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL system record rename proof"]
+async fn the_table_owner_keeps_access_when_another_role_migrates() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let (_database, mut db) = upgraded_store(&pg).await?;
+	sqlx::raw_sql(
+		"CREATE ROLE \"record owner\";
+		GRANT USAGE ON SCHEMA edda_galaxy TO \"record owner\";
+		ALTER TABLE edda_galaxy.baseline_chunk OWNER TO \"record owner\";
+		ALTER TABLE edda_galaxy.baseline_system OWNER TO \"record owner\"",
+	)
+	.execute(&mut db)
+	.await?;
+	migrate(&mut db).await?;
+	sqlx::raw_sql("SET ROLE \"record owner\"")
+		.execute(&mut db)
+		.await?;
+	old_statements(&mut db).await?;
+	db.close().await?;
+	pg.stop().await
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL system record rename proof"]
 async fn partly_renamed_stores_are_refused() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let (_database, mut db) = upgraded_store(&pg).await?;
@@ -458,6 +480,8 @@ async fn a_busy_table_or_writer_leaves_the_store_unchanged() -> Result<()> {
 		"SELECT pg_advisory_xact_lock(3671360037)",
 		"LOCK TABLE edda_galaxy.baseline_chunk IN ACCESS SHARE MODE",
 		"LOCK TABLE edda_galaxy.baseline_system IN ROW EXCLUSIVE MODE",
+		// VACUUM and ANALYZE take this lock.
+		"LOCK TABLE edda_galaxy.baseline_system IN SHARE UPDATE EXCLUSIVE MODE",
 		"LOCK TABLE edda_galaxy.write_timing IN ROW EXCLUSIVE MODE",
 	] {
 		let mut tx = other.begin().await?;

@@ -27,6 +27,11 @@ WHERE old.phase = names.previous
 -- order, so waiting for one table while holding the other could deadlock.
 -- NOWAIT never does: each attempt takes both tables or releases both.
 SELECT pg_advisory_xact_lock(3671360037);
+-- PostgreSQL cancels autovacuum only for a session that waits for its lock,
+-- which NOWAIT never does. This mode conflicts with vacuum but not with reads
+-- or row writes, so nothing queues behind the wait.
+LOCK TABLE edda_galaxy.baseline_chunk, edda_galaxy.baseline_system
+	IN SHARE UPDATE EXCLUSIVE MODE;
 DO $$
 DECLARE
 	deadline timestamptz := clock_timestamp() + current_setting('lock_timeout')::interval;
@@ -89,6 +94,23 @@ CREATE VIEW edda_galaxy.baseline_system AS
 	SELECT address, chunk, ordinal, source_digest, source_batch
 	FROM edda_galaxy.system_record_location;
 REVOKE ALL ON edda_galaxy.baseline_chunk, edda_galaxy.baseline_system FROM PUBLIC;
+-- The role that migrates may not own the tables.
+DO $$
+DECLARE
+	item record;
+BEGIN
+	FOR item IN
+		SELECT v.name AS view_name, r.rolname
+		FROM (VALUES
+			('baseline_chunk', 'edda_galaxy.system_record_chunk'::regclass),
+			('baseline_system', 'edda_galaxy.system_record_location'::regclass)
+		) AS v(name, relation)
+		JOIN pg_class c ON c.oid = v.relation
+		JOIN pg_roles r ON r.oid = c.relowner
+	LOOP
+		EXECUTE format('ALTER VIEW edda_galaxy.%I OWNER TO %I', item.view_name, item.rolname);
+	END LOOP;
+END $$;
 -- A view has its own privileges. Repeat the data privileges each role holds on
 -- the table, which include SELECT for the bound public_reader.
 DO $$

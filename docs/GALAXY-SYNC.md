@@ -86,11 +86,15 @@ running: it does not read or write galaxy tables, and only samples relation
 sizes when a storage budget needs them. New binaries need the new names, so
 migrate before starting them. If another transaction holds either table or the
 record write lock for more than 2 seconds, the migration fails without changes.
-Finish that transaction and run the command again.
+Finish that transaction and run the command again. An ordinary autovacuum gives
+way by itself; one that prevents transaction ID wraparound does not, so wait for
+it to finish.
 
 The views `baseline_chunk` and `baseline_system` let processes from an earlier
 build keep reading and writing records until they restart. Migration 0064 will
-drop them. `VACUUM`, `ANALYZE` and size functions do not follow a view, so
+drop them. Only the `migrate` command checks the migration version. Importers,
+maintenance and EDDN workers from an earlier build therefore start and work
+through the views, until migration 0064 runs. `VACUUM`, `ANALYZE` and size functions do not follow a view, so
 restart the API before using its table maintenance.
 
 To roll back, stop the same processes and run this in one transaction:

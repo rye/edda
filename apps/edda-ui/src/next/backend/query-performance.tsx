@@ -91,7 +91,6 @@ function Collector({ report: { collector, storage, finding_counts: counts, hours
 
 function Findings({ report }: { report: QueryReport }) {
 	const [severity, setSeverity] = useState<Severity>();
-	const statements = new Map(report.statements.map(statement => [statement.query_id, statement.text]));
 	const shown = report.findings.filter(finding => !severity || finding.severity === severity);
 	const total = severities.reduce((sum, name) => sum + Number(report.finding_counts[name]), 0);
 	// "Nothing found" is only true if something was measured.
@@ -107,19 +106,20 @@ function Findings({ report }: { report: QueryReport }) {
 			{total > report.findings.length && <span className="caption">Listing the {number(report.findings.length)} most important</span>}
 		</div>
 		{shown.length === 0 ? <p>{empty}</p> : <ul className="query-findings">{shown.map(finding =>
-			<Finding key={`${finding.rule}:${finding.subject}`} finding={finding} statement={statements.get(finding.subject)} />)}</ul>}
+			<Finding key={`${finding.rule}:${finding.subject}`} finding={finding} />)}</ul>}
 	</section>;
 }
 
-function Finding({ finding, statement }: { finding: QueryFinding; statement?: string }) {
+function Finding({ finding }: { finding: QueryFinding }) {
 	const id = /^-?\d+$/.test(finding.subject);
 	return <li className={`card query-finding ${finding.severity}`}>
 		<h3><span className="query-severity">{severityLabels[finding.severity]}</span> {ruleLabel(finding.rule)}</h3>
-		<p className="query-subject"><code>{statement ?? (id ? `Statement ${finding.subject}` : finding.subject)}</code></p>
+		<p className="query-subject"><code>{id ? finding.statement ?? `Statement ${finding.subject}` : finding.subject}</code></p>
 		<p>{finding.explanation}</p>
 		<p><strong>Next:</strong> {finding.suggestion}</p>
 		<details>
 			<summary>Evidence</summary>
+			{finding.statement && <pre className="storage-result">{finding.statement}</pre>}
 			<dl className="query-evidence">
 				{id && <div><dt>statement id</dt><dd>{finding.subject}</dd></div>}
 				<div><dt>first seen</dt><dd>{at(finding.first_seen)}</dd></div>

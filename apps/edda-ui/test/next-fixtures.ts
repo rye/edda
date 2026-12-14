@@ -66,10 +66,11 @@ export function feedFixtures(increment = 0) {
 				rule: "slow_statement", subject: "-9007199254740993", severity: "critical", first_seen: observed_at, last_seen: observed_at,
 				occurrences: 4, evidence: { mean_ms: 2500, read_share: .9, toplevel: true },
 				explanation: "12 completed calls took 2.5 s on average.", suggestion: "Read fewer blocks with a narrower index.",
+				statement: "SELECT name\nFROM edda_galaxy.synthetic WHERE id = $1",
 			}, {
 				rule: "unused_index", subject: "edda_galaxy.synthetic_index", severity: "warning", first_seen: observed_at, last_seen: observed_at,
 				occurrences: 1, evidence: { index_bytes: 1048576 },
-				explanation: "No scan is recorded.", suggestion: "Check rare jobs before dropping it.",
+				explanation: "No scan is recorded.", suggestion: "Check rare jobs before dropping it.", statement: null,
 			}],
 			statements: [{
 				query_id: "-9007199254740993", toplevel: true, calls: 12 + increment, total_ms: 30000, mean_ms: 2500, max_ms: 4000, share: .6,

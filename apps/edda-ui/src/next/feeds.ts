@@ -209,6 +209,8 @@ export interface QueryFinding {
 	evidence: Record<string, unknown>;
 	explanation: string;
 	suggestion: string;
+	/** Text of the statement the evidence names, if any. */
+	statement?: string | null;
 }
 /** One node of an estimated generic plan. Conditions hold no literal values. */
 export interface QueryPlan {

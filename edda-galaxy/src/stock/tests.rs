@@ -466,7 +466,7 @@ async fn the_table_is_added_after_later_migrations() -> Result<()> {
 	migrate_online(&mut db).await?;
 	let history = "SELECT jsonb_agg(to_jsonb(m) ORDER BY version) FROM edda_galaxy.migration m WHERE version<>63";
 	let later: Value = sqlx::query_scalar(history).fetch_one(&mut db).await?;
-	// A store that already has migrations 65 and 66. It is also the documented
+	// A store that already has migrations 64 to 67. It is also the documented
 	// way back to an earlier build.
 	sqlx::raw_sql(
 		"BEGIN; DROP TABLE edda_galaxy.station_stock;
@@ -490,7 +490,7 @@ async fn the_table_is_added_after_later_migrations() -> Result<()> {
 	)
 	.fetch_all(&mut db)
 	.await?;
-	assert_eq!(versions, [62, 63, 65, 66, 67]);
+	assert_eq!(versions, [62, 63, 64, 65, 66, 67]);
 	// The same connection starts projecting, also from a replay.
 	let report = ingest_eddn(&mut db, &outfitting, "replay").await?;
 	assert_eq!((report.classification, report.applied), ("applied", 3));

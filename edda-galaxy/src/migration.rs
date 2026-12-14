@@ -12,6 +12,8 @@ const TABLE_LOCKS: [(i32, &str); 4] = [
 	(EDDN_OUTCOMES, "worker status"),
 	(ENTITY_ANALYZE, "entity"),
 ];
+/// Drops the X/Y index and the views that migration 59 left for old programs.
+const DROP_SUPERSEDED: i32 = 64;
 
 const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 	(
@@ -215,12 +217,24 @@ async fn schema_shape(db: &mut PgConnection, version: i32) -> Result<Value> {
 struct OnlineMigration {
 	version: i32,
 	sql: &'static str,
+	change: Change,
 	indexes: &'static [(&'static str, &'static str)],
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Change {
+	/// One statement for each index.
+	Build,
+	/// One statement for each index, then one that runs in the transaction that
+	/// records the version. What it drops is there until the version is complete.
+	Drop,
+}
+/// Recorded rows are matched to this list by position, in version order. Give a
+/// new online migration a higher version than the last one here.
 const ONLINE: &[OnlineMigration] = &[
 	OnlineMigration {
 		version: 37,
 		sql: include_str!("../../migrations/0037_galaxy_commodity_keys.sql"),
+		change: Change::Build,
 		indexes: &[(
 			"galaxy_station_commodity_keys",
 			"CREATE INDEX galaxy_station_commodity_keys ON edda_galaxy.entity USING gin (jsonb_path_query_array(data, '$.\"market\".\"commodities\"?(@.type() == \"object\").keyvalue().\"key\"'::jsonpath)) WHERE ((world = 'live'::text) AND (kind = 'station'::text))",
@@ -229,6 +243,7 @@ const ONLINE: &[OnlineMigration] = &[
 	OnlineMigration {
 		version: 38,
 		sql: include_str!("../../migrations/0038_galaxy_station_address.sql"),
+		change: Change::Build,
 		indexes: &[(
 			"galaxy_station_address",
 			"CREATE INDEX galaxy_station_address ON edda_galaxy.entity USING btree ((((data -> 'position'::text) ->> 'systemAddress'::text))) WHERE ((world = 'live'::text) AND (kind = 'station'::text))",
@@ -237,6 +252,7 @@ const ONLINE: &[OnlineMigration] = &[
 	OnlineMigration {
 		version: 46,
 		sql: include_str!("../../migrations/0046_galaxy_baseline_system_chunk.sql"),
+		change: Change::Build,
 		indexes: &[(
 			"galaxy_baseline_system_chunk",
 			"CREATE INDEX galaxy_baseline_system_chunk ON edda_galaxy.baseline_system USING btree (chunk)",
@@ -245,6 +261,7 @@ const ONLINE: &[OnlineMigration] = &[
 	OnlineMigration {
 		version: 50,
 		sql: include_str!("../../migrations/0050_galaxy_system_lookup.sql"),
+		change: Change::Build,
 		indexes: &[
 			(
 				"galaxy_system_prefix",
@@ -259,6 +276,7 @@ const ONLINE: &[OnlineMigration] = &[
 	OnlineMigration {
 		version: 62,
 		sql: include_str!("../../migrations/0062_galaxy_system_search.sql"),
+		change: Change::Build,
 		indexes: &[
 			(
 				"galaxy_system_settled_xz",
@@ -269,6 +287,15 @@ const ONLINE: &[OnlineMigration] = &[
 				"CREATE INDEX galaxy_system_described_xz ON edda_galaxy.entity USING gist (point((((data -> 'coords'::text) ->> 0))::double precision, (((data -> 'coords'::text) ->> 2))::double precision)) WHERE ((world = 'live'::text) AND (kind = 'system'::text) AND (data ?| '{mainStarClass,bodyCount,population}'::text[]))",
 			),
 		],
+	},
+	OnlineMigration {
+		version: DROP_SUPERSEDED,
+		sql: include_str!("../../migrations/0064_galaxy_drop_superseded.sql"),
+		change: Change::Drop,
+		indexes: &[(
+			"galaxy_system_xy",
+			"CREATE INDEX galaxy_system_xy ON edda_galaxy.entity USING gist (point((((data -> 'coords'::text) ->> 0))::double precision, (((data -> 'coords'::text) ->> 1))::double precision)) WHERE ((world = 'live'::text) AND (kind = 'system'::text) AND (data ? 'coords'::text))",
+		)],
 	},
 ];
 /// Translate online migration SQL or an index name to the schema that migration
@@ -301,6 +328,26 @@ fn without_online_indexes(
 	}
 	Ok(shape)
 }
+/// Check that `after` is `before` with only this migration's indexes built or
+/// dropped. A migration that is not complete can have changed any of them.
+fn follows(
+	before: &Value,
+	after: Value,
+	migration: &OnlineMigration,
+	complete: bool,
+) -> Result<bool> {
+	Ok(match migration.change {
+		Change::Build => without_online_indexes(after, migration, complete)? == *before,
+		Change::Drop => {
+			let expected = without_online_indexes(before.clone(), migration, true)?;
+			if complete {
+				after == expected
+			} else {
+				without_online_indexes(after, migration, false)? == expected
+			}
+		}
+	})
+}
 pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 	let mut rows =
 		sqlx::query("SELECT version,checksum,shape FROM edda_galaxy.migration ORDER BY version")
@@ -310,6 +357,9 @@ pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 		rows.first().is_some_and(|r| r.get::<i32, _>(0) == 36),
 		"untracked galaxy migration; refusing to adopt existing objects"
 	);
+	let dropped = rows.iter().any(|row| {
+		row.get::<i32, _>(0) == DROP_SUPERSEDED && row.get::<Value, _>(2).get("pending").is_none()
+	});
 	for &(version, sql, name) in TRANSACTIONAL {
 		let shape = schema_shape(db, version).await?;
 		if let Some(index) = rows.iter().position(|r| r.get::<i32, _>(0) == version) {
@@ -318,10 +368,11 @@ pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 				migration.get::<String, _>(1) == checksum(sql),
 				"galaxy migration checksum drift: {name}"
 			);
-			ensure!(
-				migration.get::<Value, _>(2) == shape,
-				"galaxy schema drift: {name}"
-			);
+			let mut expected: Value = migration.get(2);
+			if version == RECORD_NAMES && dropped {
+				expected["views"] = Value::Null;
+			}
+			ensure!(expected == shape, "galaxy schema drift: {name}");
 		} else {
 			ensure!(
 				shape
@@ -360,20 +411,19 @@ pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 			pending = Some(migration);
 		} else {
 			ensure!(
-				next != tracked
-					&& without_online_indexes(next.clone(), migration, true)? == tracked,
+				next != tracked && follows(&tracked, next.clone(), migration, true)?,
 				"galaxy schema drift: invalid migration history"
 			);
 			tracked = next;
 		}
 	}
 	let shape = schema_shape(db, 36).await?;
-	let audited = if let Some(migration) = pending {
-		without_online_indexes(shape, migration, false)?
+	let current = if let Some(migration) = pending {
+		follows(&tracked, shape, migration, false)?
 	} else {
-		shape
+		shape == tracked
 	};
-	ensure!(audited == tracked, "galaxy schema drift");
+	ensure!(current, "galaxy schema drift");
 	// Only indexes owned by the latest committed pending intent may be INVALID. Older indexes must remain ready, valid and live throughout recovery.
 	let invalid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relname::text <> ALL($1::text[]) AND NOT (i.indisvalid AND i.indisready AND i.indislive))")
 		.bind(pending.into_iter().flat_map(|m| m.indexes).flat_map(|&(name, _)| [name.to_owned(), current_names(name)]).collect::<Vec<_>>())
@@ -443,7 +493,9 @@ async fn upgrade_step(db: &mut PgConnection, migration: &OnlineMigration) -> Res
 	if tracked.as_ref().is_some_and(|v| v.get("pending").is_none()) {
 		return Ok(());
 	}
-	if tracked.is_none() {
+	let base = if let Some(intent) = tracked {
+		intent["pending"].clone()
+	} else {
 		let base = schema_shape(db, 36).await?;
 		sqlx::query("INSERT INTO edda_galaxy.migration(version,checksum,shape) VALUES($1,$2,$3)")
 			.bind(migration.version)
@@ -451,28 +503,47 @@ async fn upgrade_step(db: &mut PgConnection, migration: &OnlineMigration) -> Res
 			.bind(json!({"pending":base}))
 			.execute(&mut *db)
 			.await?;
-	}
+		base
+	};
 	// Each concurrent index must execute as its own autocommit statement.
-	let statements: Vec<_> = if migration.indexes.len() == 1 {
-		vec![migration.sql]
-	} else {
-		migration
-			.sql
-			.split(';')
-			.map(str::trim)
-			.filter(|s| !s.is_empty())
-			.collect()
+	let mut statements: Vec<_> =
+		if migration.indexes.len() == 1 && migration.change == Change::Build {
+			vec![migration.sql]
+		} else {
+			migration
+				.sql
+				.split(';')
+				.map(str::trim)
+				.filter(|s| !s.is_empty())
+				.collect()
+		};
+	let last = match migration.change {
+		Change::Build => None,
+		Change::Drop => statements.pop(),
 	};
 	ensure!(
 		statements.len() == migration.indexes.len(),
 		"invalid online migration SQL"
 	);
 	for (&(name, _), statement) in migration.indexes.iter().zip(statements) {
-		ensure_online_index(db, &current_names(name), &current_names(statement)).await?;
+		match migration.change {
+			Change::Build => {
+				ensure_online_index(db, &current_names(name), &current_names(statement)).await?;
+			}
+			Change::Drop => {
+				sqlx::raw_sql(statement).execute(&mut *db).await?;
+			}
+		}
 	}
 	check(db).await?;
 	let shape = schema_shape(db, 36).await?;
-	without_online_indexes(shape.clone(), migration, true)?;
+	ensure!(
+		follows(&base, shape.clone(), migration, true)?,
+		"galaxy schema drift: incomplete online migration"
+	);
+	if let Some(last) = last {
+		return complete_drop(db, migration, last, shape).await;
+	}
 	// check() tolerates INVALID indexes while intent is pending; never record one.
 	let names: Vec<_> = migration
 		.indexes
@@ -495,6 +566,26 @@ async fn upgrade_step(db: &mut PgConnection, migration: &OnlineMigration) -> Res
 	check(db).await
 }
 
+/// Run the last statement of a drop and record the version together. A store
+/// without the dropped relations therefore always says so.
+async fn complete_drop(
+	db: &mut PgConnection,
+	migration: &OnlineMigration,
+	statement: &str,
+	shape: Value,
+) -> Result<()> {
+	let mut tx = db.begin().await?;
+	sqlx::raw_sql(statement).execute(&mut *tx).await?;
+	sqlx::query("UPDATE edda_galaxy.migration SET shape=$1 WHERE version=$2")
+		.bind(shape)
+		.bind(migration.version)
+		.execute(&mut *tx)
+		.await?;
+	check(&mut tx).await?;
+	tx.commit().await?;
+	Ok(())
+}
+
 async fn ensure_online_index(db: &mut PgConnection, name: &str, statement: &str) -> Result<()> {
 	let qualified = format!("edda_galaxy.{name}");
 	let state: Option<bool> = sqlx::query_scalar("SELECT i.indisvalid AND i.indisready AND i.indislive FROM pg_index i WHERE i.indexrelid=to_regclass($1)")
@@ -508,5 +599,19 @@ async fn ensure_online_index(db: &mut PgConnection, name: &str, statement: &str)
 	if state != Some(true) {
 		sqlx::raw_sql(statement).execute(db).await?;
 	}
+	Ok(())
+}
+
+/// Run the documented rollback of migration 0064.
+#[cfg(test)]
+pub(crate) async fn undo_drop(db: &mut PgConnection) -> Result<()> {
+	// Each concurrent statement needs a message of its own.
+	let (indexes, views) = include_str!("rollback_0064.sql")
+		.split_once("BEGIN;")
+		.context("rollback statements")?;
+	for statement in indexes.split_inclusive(";\n") {
+		sqlx::raw_sql(statement).execute(&mut *db).await?;
+	}
+	sqlx::raw_sql(&format!("BEGIN;{views}")).execute(db).await?;
 	Ok(())
 }

@@ -242,7 +242,7 @@ fn assert_relations_described(snapshot: &Value) {
 async fn storage_previews_and_maintenance_preserve_current_evidence() -> anyhow::Result<()> {
 	let database = edda_test_support::TestDatabase::create().await?;
 	let mut db = database.connect().await?;
-	edda_galaxy::migrate(&mut db).await?;
+	edda_galaxy::migrate_online(&mut db).await?;
 	edda_galaxy::ingest_spansh_system(
 		&mut db,
 		&json!({"id64":1,"name":"Fixture","date":"2026-11-01T00:00:00Z","coords":{"x":0,"y":0,"z":0}}),

@@ -1,5 +1,5 @@
 use super::{ACCESS_PATH, AccessPath, Cutoffs, SystemSearchBudget, find_system};
-use crate::{migrate, migrate_online, nearest::beyond};
+use crate::{migrate, migrate_online, migration::undo_drop, nearest::beyond};
 use anyhow::Result;
 use chrono::{SecondsFormat, TimeDelta, Utc};
 use edda_domain::query::SystemQuery;
@@ -160,6 +160,7 @@ fn expected(systems: &[System], query: &SystemQuery, center: [f64; 3]) -> Vec<u6
 }
 
 async fn drop_search_indexes(db: &mut PgConnection) -> Result<()> {
+	undo_drop(db).await?;
 	sqlx::raw_sql(
 		"DROP INDEX edda_galaxy.galaxy_system_settled_xz, edda_galaxy.galaxy_system_described_xz;
 		 DELETE FROM edda_galaxy.migration WHERE version=62",
@@ -870,6 +871,7 @@ async fn search_index_migration_resumes_and_refuses_untracked_indexes() -> Resul
 	migrate_online(&mut db).await?;
 
 	// A valid first index survives the rebuild of an invalid second one.
+	undo_drop(&mut db).await?;
 	sqlx::raw_sql(
 		"UPDATE pg_index SET indisvalid=false WHERE indexrelid='edda_galaxy.galaxy_system_described_xz'::regclass;
 		 UPDATE edda_galaxy.migration
@@ -885,13 +887,15 @@ async fn search_index_migration_resumes_and_refuses_untracked_indexes() -> Resul
 	let after: (i64, i64) = sqlx::query_as(oids).fetch_one(&mut db).await?;
 	assert_eq!(before.0, after.0);
 	assert_ne!(before.1, after.1);
+	undo_drop(&mut db).await?;
 	let mut tx = db.begin().await?;
 	sqlx::query("DELETE FROM edda_galaxy.migration WHERE version=62")
 		.execute(&mut *tx)
 		.await?;
+	let error = format!("{:#}", migrate(&mut tx).await.unwrap_err());
 	assert!(
-		migrate(&mut tx).await.is_err(),
-		"untracked indexes must be refused"
+		error.contains("galaxy schema drift"),
+		"untracked indexes must be refused: {error}"
 	);
 	tx.rollback().await?;
 

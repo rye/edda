@@ -19,6 +19,7 @@ use std::{
 };
 
 mod batch;
+mod system_search;
 
 #[derive(Clone)]
 struct Galaxy {
@@ -201,6 +202,7 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 		Router::new()
 			.route("/v1/galaxy/find-commodity", post(find))
 			.route("/v1/galaxy/find-station", post(find_station))
+			.route("/v1/galaxy/find-system", post(system_search::find))
 			.layer(DefaultBodyLimit::max(4096)),
 		app.credentials.reader,
 		4096,
@@ -215,7 +217,7 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 	.with_state(Galaxy { app, pool })
 }
 
-/// Commodity and station searches for the dashboard, with the API routes'
+/// Commodity, station and system searches for the dashboard, with the API routes'
 /// handlers and bounds. The dashboard mounts these with its own reader
 /// credential, so trusted-device sessions authorize them like other feeds.
 pub(crate) fn search_router(app: App, pool: Option<PgPool>) -> Router {
@@ -223,6 +225,7 @@ pub(crate) fn search_router(app: App, pool: Option<PgPool>) -> Router {
 		Router::new()
 			.route("/v1/dashboard/search/commodities", post(find))
 			.route("/v1/dashboard/search/stations", post(find_station))
+			.route("/v1/dashboard/search/systems", post(system_search::find))
 			.layer(DefaultBodyLimit::max(4096)),
 		app.credentials.reader,
 		4096,

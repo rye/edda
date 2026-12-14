@@ -229,6 +229,20 @@ const ONLINE: &[OnlineMigration] = &[
 			),
 		],
 	},
+	OnlineMigration {
+		version: 62,
+		sql: include_str!("../../migrations/0062_galaxy_system_search.sql"),
+		indexes: &[
+			(
+				"galaxy_system_settled_xz",
+				"CREATE INDEX galaxy_system_settled_xz ON edda_galaxy.entity USING gist (point((((data -> 'coords'::text) ->> 0))::double precision, (((data -> 'coords'::text) ->> 2))::double precision)) WHERE ((world = 'live'::text) AND (kind = 'system'::text) AND (((data -> 'population'::text) > '0'::jsonb) OR ((data ->> 'allegiance'::text) <> ''::text)))",
+			),
+			(
+				"galaxy_system_described_xz",
+				"CREATE INDEX galaxy_system_described_xz ON edda_galaxy.entity USING gist (point((((data -> 'coords'::text) ->> 0))::double precision, (((data -> 'coords'::text) ->> 2))::double precision)) WHERE ((world = 'live'::text) AND (kind = 'system'::text) AND (data ?| '{mainStarClass,bodyCount,population}'::text[]))",
+			),
+		],
+	},
 ];
 /// Translate online migration SQL or an index name to the schema that migration
 /// 59 leaves behind. Online steps always run after the transactional ones.

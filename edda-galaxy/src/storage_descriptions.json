@@ -38,6 +38,8 @@
 		"entity_pkey": "Finds a system, station or body by its game identity. Every write uses it.",
 		"galaxy_system_xy": "Finds systems in a box on the X/Y plane. Superseded by galaxy_system_xz.",
 		"galaxy_system_xz": "Finds systems in a box on the X/Z plane, the plane of the galaxy map. Used by nearby searches.",
+		"galaxy_system_settled_xz": "Finds populated or allied systems near a point on the X/Z plane. Used by system searches.",
+		"galaxy_system_described_xz": "Finds systems with a known star class, body count or population near a point on the X/Z plane. Used by system searches.",
 		"galaxy_system_name": "Finds a system by exact name.",
 		"galaxy_system_prefix": "Finds systems whose names start with the typed text, ignoring case.",
 		"galaxy_station_commodity_keys": "Finds stations whose market lists a commodity.",

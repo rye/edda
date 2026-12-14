@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { sessionContext } from "./access";
 import { bytes, number, parseExact, ReaderRefused, readJson, statusLabel, time, type Credentials, type Feed, type Numeric } from "./feeds";
 import { Metrics } from "./shared";
@@ -47,7 +47,12 @@ function latest(first: string | null, second: string | null) {
 }
 
 function Named({ item }: { item: { name: string; description?: string | null } }) {
-	return <th scope="row">{item.name}{item.description && <small>{item.description}</small>}</th>;
+	const id = useId();
+	if (!item.description) return <th scope="row">{item.name}</th>;
+	// Screen readers repeat a row header for its cells, so name the row without the description.
+	return <th scope="row" aria-labelledby={`${id}name`} aria-describedby={`${id}use`}>
+		<span id={`${id}name`}>{item.name}</span><small id={`${id}use`}>{item.description}</small>
+	</th>;
 }
 
 function StorageSnapshot({ data }: { data: Snapshot }) {

@@ -605,7 +605,8 @@ more about the database than about the messages. Such refusals keep their earlie
 outcome and are counted as `undecided_refusals`. After 100 of them the run stops
 and names the sequence to continue from. Once the cause is fixed, run the command
 again. If the messages themselves are faulty, choose a later `--from` to pass
-over them.
+over them. A message refused with the error the ledger already holds does not
+count. Only one replay that uses `--apply` can run at a time.
 
 For commodity messages of 37 KB, a release build on one machine with its database
 took about 1.3 seconds per 1,000 messages that were already projected, and 3

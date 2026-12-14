@@ -904,6 +904,60 @@ async fn outcome_totals_are_published_once_the_column_exists() -> Result<()> {
 	Ok(())
 }
 
+#[tokio::test]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn one_replay_runs_at_a_time() -> Result<()> {
+	for arguments in [&["--apply"][..], &["--apply", "--include-projected"]] {
+		let fixture = Fixture::start().await?;
+		let root = fixture.root().to_owned();
+		fixture
+			.project(&[1, 2].map(|n| jump(&format!("S{n}"), n, n)))
+			.await?;
+		for n in 1..=2 {
+			fixture.hold(n, Classification::UnsupportedEvent, "")?;
+		}
+		let mut locked = Vec::new();
+		// Polled before each message, while the replay runs.
+		let shutdown = std::future::poll_fn(|_| {
+			locked.push(storage::lock(&root, "replay.lock").is_err());
+			std::task::Poll::Pending
+		});
+		Box::pin(run(
+			&root,
+			Some(&fixture.url),
+			&options(arguments)?,
+			&fixture.guard,
+			shutdown,
+		))
+		.await?;
+		assert_eq!(locked, [true, true], "{arguments:?}");
+	}
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn refusals_that_are_already_recorded_do_not_stop_a_replay() -> Result<()> {
+	let fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	let bad = u64::from(refusal::MAX_RUN) + 20;
+	// An accepted message now and then lets the worker record the refusals.
+	let mut messages: Vec<_> = (1..=bad).map(|n| jump(&format!("a\0{n}"), n, 1)).collect();
+	for n in 0..3 {
+		messages.insert(n * 40, jump(&format!("Good{n}"), 1_000 + n as u64, 2));
+	}
+	messages.push(jump("Later", 5_000, 3));
+	fixture.project(&messages).await?;
+	let later = messages.len() as u64;
+	fixture.hold(later, Classification::UnsupportedEvent, "")?;
+	let before = held(&root)?.len();
+	fixture.replay(&["--apply"]).await?;
+	let after = held(&root)?;
+	assert!(!after.contains_key(&later));
+	assert_eq!(after.len(), before - 1);
+	Ok(())
+}
+
 /// Prints the replay rate of realistic messages: `cargo test --release -p
 /// edda-galaxy-sync -- --ignored --nocapture replay_rate`.
 #[tokio::test(flavor = "multi_thread")]

@@ -474,7 +474,8 @@ impl<'a> Projector<'a> {
 				self.entries.push(entry);
 			}
 		}
-		if refused {
+		// A refusal that the ledger already records decides nothing new.
+		if refused && !known {
 			self.refusals.first.get_or_insert(sequence);
 			self.refusals.count += 1;
 			ensure!(
@@ -576,9 +577,9 @@ pub(crate) async fn run(
 		.then(|| Reservation::acquire(root))
 		.transpose()?;
 	let from = options.from.unwrap_or(1);
-	// Held messages are safe without it.
-	let reservation = reservation.filter(|_| options.include_projected);
-	if let Some(reservation) = &reservation {
+	// Held messages are safe without it. The lock stays for the whole run.
+	let keeping = reservation.as_ref().filter(|_| options.include_projected);
+	if let Some(reservation) = keeping {
 		reservation.keep_from(from)?;
 	}
 	let oldest = queue.oldest()?;
@@ -601,7 +602,7 @@ pub(crate) async fn run(
 	let mut interrupted = false;
 	tokio::pin!(shutdown);
 	'pages: while !selection.done() {
-		if let Some(reservation) = &reservation {
+		if let Some(reservation) = keeping {
 			reservation.keep_from(selection.next)?;
 		}
 		// A worker that rewinds meanwhile projects what is now above its ACK.

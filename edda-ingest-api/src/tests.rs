@@ -309,6 +309,7 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
 		"/v1/commander/body-scans?bodies=42%3A1%2C18446744073709551615%3A1",
 		"/v1/commander/opportunities",
 		"/v1/commander/unsold-data",
+		"/v1/commander/ships",
 		"/v1/commander/events",
 	] {
 		for (token, expected) in [
@@ -1904,6 +1905,14 @@ async fn construction_route_keeps_reader_scope_query_limits_and_decimal_ids() {
 }
 
 async fn read_unsold(router: &axum::Router, query: &str) -> (StatusCode, Value) {
+	read_private(router, &format!("/v1/commander/unsold-data{query}")).await
+}
+
+async fn read_ships(router: &axum::Router, query: &str) -> (StatusCode, Value) {
+	read_private(router, &format!("/v1/commander/ships{query}")).await
+}
+
+async fn read_private(router: &axum::Router, uri: &str) -> (StatusCode, Value) {
 	use axum::{
 		body::{Body, to_bytes},
 		http::Request,
@@ -1912,7 +1921,7 @@ async fn read_unsold(router: &axum::Router, query: &str) -> (StatusCode, Value) 
 	let response = router
 		.clone()
 		.oneshot(
-			Request::get(format!("/v1/commander/unsold-data{query}"))
+			Request::get(uri)
 				.header("authorization", "Bearer synthetic-reader-audience-token")
 				.body(Body::empty())
 				.unwrap(),
@@ -1991,6 +2000,150 @@ async fn unsold_data_pages_and_rebuilds_after_a_restart() {
 	] {
 		assert_eq!(read_unsold(&rebuilt, query).await.1, before, "{query}");
 	}
+}
+
+/// Docked at Alpha Port in ship 1 with a full list of ships and modules, then
+/// swapped to ship 2. The last ship's ID does not fit a JavaScript number.
+fn ship_records() -> Vec<JournalRecord> {
+	let port = r#""StarSystem":"Alpha","StationName":"Alpha Port","MarketID":77"#;
+	[
+		format!(r#"{{"event":"Docked",{port}}}"#),
+		r#"{"event":"Loadout","Ship":"python","ShipID":1,"ShipName":"Kite","ShipIdent":"KI-1","CargoCapacity":64,"Modules":[{"Slot":"Armour","Item":"python_armour_grade1"},{"Slot":"PowerPlant","Item":"int_powerplant_size4_class5","Engineering":{"BlueprintName":"PowerPlant_Boosted","Level":3,"Quality":0.5}}]}"#.into(),
+		format!(r#"{{"event":"StoredModules",{port},"Items":[{{"Name":"$int_engine_size3_class5_name;","StorageSlot":5,"StarSystem":"Alpha","MarketID":77,"TransferCost":0,"TransferTime":0}}]}}"#),
+		format!(r#"{{"event":"StoredShips",{port},"ShipsHere":[{{"ShipID":2,"ShipType":"asp","Value":9}}],"ShipsRemote":[{{"ShipID":{},"ShipType":"adder","StarSystem":"Beta","ShipMarketID":78,"TransferPrice":50,"TransferTime":600}}]}}"#, u64::MAX),
+		r#"{"event":"ShipyardSwap","ShipType":"asp","ShipID":2,"StoreOldShip":"python","StoreShipID":1,"MarketID":77}"#.into(),
+	]
+	.iter()
+	.zip(1..)
+	.map(|(line, sequence)| {
+		let time = format!(r#"{{"timestamp":"2026-01-01T00:0{sequence}:00Z","#);
+		rec(sequence, &line.replacen('{', &time, 1))
+	})
+	.collect()
+}
+
+#[tokio::test]
+async fn ships_page_by_view_and_rebuild_after_a_restart() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	let records = batch(ship_records());
+	app.store.lock().unwrap().ingest(records).unwrap();
+	let live = router(app.clone());
+	let (status, first) = read_ships(&live, "?limit=2").await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(first["ships"]["total"], 3);
+	assert_eq!(first["ships"]["active_ship_id"], "2");
+	assert_eq!(first["ships"]["last_listed"]["market_id"], "77");
+	assert_eq!(first["page"]["next_offset"], 2);
+	assert!(first.get("ship").is_none());
+	let rows = first["page"]["rows"].as_array().unwrap();
+	assert_eq!([&rows[0]["ship_id"], &rows[1]["ship_id"]], ["2", "1"]);
+	assert_eq!(rows[0]["place"]["kind"], "flown");
+	assert_eq!(rows[1]["name"], "Kite");
+	assert_eq!(rows[1]["loadout"]["cargo_capacity"], 64);
+	assert_eq!(rows[1]["place"]["station_name"], "Alpha Port");
+	assert_eq!(
+		rows[1]["place"]["source"],
+		json!({"event":"ShipyardSwap","sequence":"5","observed_at":"2026-01-01T00:05:00Z"})
+	);
+	assert_eq!(first["coverage"]["processed_through"], "5");
+	for flag in [
+		"transport_gap",
+		"truncated",
+		"ships_may_be_outdated",
+		"stored_modules_may_be_outdated",
+	] {
+		assert_eq!(first["coverage"][flag], false, "{flag}");
+	}
+	let (_, last) = read_ships(&live, "?offset=2").await;
+	assert_eq!(last["page"]["rows"][0]["ship_id"], u64::MAX.to_string());
+	assert_eq!(last["page"]["rows"][0]["place"]["transfer_price"], 50);
+	assert_eq!(last["page"]["next_offset"], Value::Null);
+	let (_, modules) = read_ships(&live, "?view=modules&ship_id=1&offset=1").await;
+	assert_eq!(modules["ship"]["ship_id"], "1");
+	assert_eq!(modules["page"]["total"], 2);
+	assert_eq!(modules["page"]["rows"][0]["engineering"]["level"], 3);
+	// The active ship has no loadout yet. That is not a ship without modules.
+	let (_, unseen) = read_ships(&live, "?view=modules").await;
+	assert_eq!(unseen["ship"]["ship_id"], "2");
+	assert_eq!(unseen["ship"]["loadout"], Value::Null);
+	assert_eq!(unseen["page"]["total"], 0);
+	let (_, unknown) = read_ships(&live, "?view=modules&ship_id=9").await;
+	assert_eq!(unknown["ship"], Value::Null);
+	let (_, stored) = read_ships(&live, "?view=stored_modules").await;
+	assert_eq!(stored["page"]["rows"][0]["market_id"], "77");
+	assert_eq!(stored["page"]["rows"][0]["station_name"], "Alpha Port");
+	let (_, former) = read_ships(&live, "?view=former_ships").await;
+	assert_eq!(former["page"]["rows"], json!([]));
+
+	drop((live, app));
+	let rebuilt = router(query_test_app(&temp));
+	for (query, before) in [
+		("?limit=2", first),
+		("?offset=2", last),
+		("?view=modules&ship_id=1&offset=1", modules),
+		("?view=stored_modules", stored),
+	] {
+		assert_eq!(read_ships(&rebuilt, query).await.1, before, "{query}");
+	}
+}
+
+#[tokio::test]
+async fn ships_refuse_bad_queries_and_report_missing_records() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	let ingest = |record| {
+		let mut store = app.store.lock().unwrap();
+		store.ingest(batch(vec![record])).unwrap();
+	};
+	let router = router(app.clone());
+	for invalid in [
+		"?limit=0",
+		"?limit=51",
+		"?view=fleet",
+		"?offset=-1",
+		"?ship_id=1",
+		"?view=modules&ship_id=",
+		"?view=modules&ship_id=%2B1",
+		"?view=modules&ship_id=18446744073709551616",
+		"?unexpected=true",
+	] {
+		let (status, body) = read_ships(&router, invalid).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+		assert_eq!(body["error"], "invalid_owned_ships_query", "{invalid}");
+	}
+	// An empty journal must not read as a commander without ships.
+	let (_, empty) = read_ships(&router, "").await;
+	assert_eq!(empty["ships"]["total"], 0);
+	assert_eq!(empty["ships"]["last_listed"], Value::Null);
+	assert_eq!(empty["coverage"]["ships_may_be_outdated"], true);
+	assert_eq!(empty["coverage"]["stored_modules_may_be_outdated"], true);
+	for record in ship_records() {
+		ingest(record);
+	}
+	// Record 6 never arrived, so record 7 waits.
+	ingest(rec(7, r#"{"event":"ShipyardSell","SellShipID":1}"#));
+	let (_, gap) = read_ships(&router, "").await;
+	assert_eq!(gap["coverage"]["transport_gap"], true);
+	assert_eq!(gap["coverage"]["ships_may_be_outdated"], true);
+	assert_eq!(gap["coverage"]["processed_through"], "5");
+	assert_eq!(gap["page"]["rows"][1]["loadout"]["may_be_outdated"], true);
+	assert_eq!(gap["ships"]["total"], 3);
+	// It was torn. The sale applies, and the doubt stays.
+	ingest(rec(6, r#"{"event":"ShipyardSw"#));
+	let (_, torn) = read_ships(&router, "?view=former_ships").await;
+	assert_eq!(torn["coverage"]["transport_gap"], false);
+	assert_eq!(torn["coverage"]["ships_may_be_outdated"], true);
+	assert_eq!(torn["coverage"]["omitted"]["unreadable_lines"], 1);
+	assert_eq!(torn["page"]["rows"][0]["reason"], "sold");
+	assert_eq!(torn["ships"]["former_total"], 1);
+	assert_eq!(torn["ships"]["total"], 2);
+	// A stored record that the index lacks makes the read unavailable.
+	app.store.lock().unwrap().received_through = 8;
+	assert_eq!(
+		read_ships(&router, "").await.0,
+		StatusCode::SERVICE_UNAVAILABLE
+	);
 }
 
 #[tokio::test]

@@ -14,7 +14,7 @@ pub(crate) struct ScanQuery {
 	bodies: String,
 }
 
-fn decimal(text: &str) -> Option<u64> {
+pub(crate) fn decimal(text: &str) -> Option<u64> {
 	if text.is_empty() || text.len() > 20 || !text.bytes().all(|b| b.is_ascii_digit()) {
 		return None;
 	}
@@ -45,6 +45,7 @@ pub(crate) struct Indexes {
 	pub construction: crate::construction::Index,
 	pub routes: edda_commander::route_journal::RouteJournal,
 	pub unsold: edda_commander::unsold_data::UnsoldData,
+	pub ships: edda_commander::owned_ships::OwnedShips,
 	scans: HashSet<BodyKey>,
 	scans_truncated: bool,
 	unscoped_scan_events: u64,
@@ -73,8 +74,10 @@ impl Indexes {
 		if let Some(event) = value {
 			self.routes.apply(event, stored.record.sequence);
 			self.unsold.apply(event, stored.record.sequence);
+			self.ships.apply(event, stored.record.sequence);
 		} else {
 			self.unsold.unreadable_line();
+			self.ships.unreadable_line(stored.record.sequence);
 		}
 		if let Some(scan) = value.filter(|event| event["event"] == "Scan") {
 			let key = scan["SystemAddress"].as_u64().zip(scan["BodyID"].as_u64());
@@ -139,6 +142,7 @@ mod tests {
 			construction: _,
 			routes: _,
 			unsold: _,
+			ships: _,
 			scans: _,
 			scans_truncated: _,
 			unscoped_scan_events: _,

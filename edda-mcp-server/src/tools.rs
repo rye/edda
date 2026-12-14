@@ -7,8 +7,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use edda_domain::query::{
-	CommodityQuery, ConstructionHaulQuery, ConstructionQuery, ExplorationQuery, StationQuery,
-	SystemQuery, UnsoldDataQuery,
+	CommodityQuery, ConstructionHaulQuery, ConstructionQuery, ExplorationQuery, OwnedShipsQuery,
+	StationQuery, SystemQuery, UnsoldDataQuery,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
@@ -179,6 +179,26 @@ impl Bridge {
 		json_result(tokio::select! {
 			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
 			result = self.private_query("/v1/commander/unsold-data", &args) => result,
+		})
+	}
+
+	#[tool(
+		description = "Report the ships that the commander owns and their modules, rebuilt from their own journal. view=ships (default): every owned ship, the one flown last first, each with its place, name, and the cargo capacity, jump range, fuel and rebuy from its last Loadout. view=modules: what was fitted to one ship (ship_id, default the active ship) with blueprint, grade, quality and experimental effect. view=stored_modules: modules in storage, where, and the transfer cost and time. view=former_ships: ships sold, lost at a death, or missing from a later list. A loadout with may_be_outdated false means that no change was recorded since; a module can still be gone, and health and ammunition are not tracked. Every fact names its source event and time; none is live. Transfer prices and times apply only to the station in last_listed. A ship in_transit stays so until a later list shows it stored; compare arrival_due_at with the current time. active_ship_id is null when the ship flown last is stored elsewhere, or when no event says which ship is flown; ships_may_be_outdated is true in the second case. Read coverage first: ships_may_be_outdated and stored_modules_may_be_outdated mean that a ship or a change may be missing, also the ship flown now.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_owned_ships(
+		&self,
+		Parameters(args): Parameters<OwnedShipsQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.private_query("/v1/commander/ships", &args) => result,
 		})
 	}
 

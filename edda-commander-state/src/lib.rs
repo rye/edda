@@ -32,6 +32,7 @@ mod checkpoint;
 pub mod event_support;
 mod expanded_events;
 mod inventory;
+pub mod owned_ships;
 mod reconciliation;
 mod reducer;
 pub mod route_journal;

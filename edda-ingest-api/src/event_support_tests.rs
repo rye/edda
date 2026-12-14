@@ -21,7 +21,9 @@ fn payload(kind: &str) -> Value {
 		"ProbesUsed":1, "EfficiencyTarget":4, "BodyCount":3,
 		"Systems":["Synthetic"], "Discovered":[{"SystemName":"Synthetic","NumBodies":1}],
 		"BioData":[{"Species":"$Synthetic_Name;","Value":1,"Bonus":0}],
-		"Docked":true, "MarketID":77, "StationName":"Synthetic depot",
+		"ShipID":1, "Ship":"adder", "ShipType":"adder", "StoreShipID":1, "StoreOldShip":"adder",
+		"SellShipID":1, "NewShipID":2, "ShipsHere":[], "ShipsRemote":[], "Items":[], "Modules":[],
+		"Option":"rebuy", "Docked":true, "MarketID":77, "StationName":"Synthetic depot",
 		"ConstructionProgress":0.5, "ConstructionComplete":false, "ConstructionFailed":false,
 		"ResourcesRequired":[{"Name":"$steel_name;","RequiredAmount":10,"ProvidedAmount":5,"Payment":1}],
 	})
@@ -38,11 +40,17 @@ fn apply(indexes: &mut Indexes, kind: &str) {
 	indexes.apply(Some(&value), &stored).unwrap();
 }
 
-/// Docked at a construction depot that has already reported, after a death that
-/// `Resurrect` can explain.
+/// Docked at a construction depot that has already reported, with a ship and a
+/// list of stored modules, after a death that `Resurrect` can explain.
 fn docked_at_depot() -> Indexes {
 	let mut indexes = Indexes::default();
-	for kind in ["Docked", "ColonisationConstructionDepot", "Died"] {
+	for kind in [
+		"Docked",
+		"ColonisationConstructionDepot",
+		"Loadout",
+		"StoredModules",
+		"Died",
+	] {
 		apply(&mut indexes, kind);
 	}
 	indexes
@@ -63,7 +71,7 @@ fn body_scanned(indexes: &Indexes) -> bool {
 fn index_readers_are_the_ones_whose_state_changes() {
 	let before = construction(&docked_at_depot());
 	assert_eq!(before["status"], "ok");
-	let unsold = docked_at_depot().unsold;
+	let Indexes { unsold, ships, .. } = docked_at_depot();
 	for event in JOURNAL_EVENTS {
 		let mut indexes = docked_at_depot();
 		apply(&mut indexes, event.kind);
@@ -71,6 +79,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 			(Reader::Construction, construction(&indexes) != before),
 			(Reader::BodyScans, body_scanned(&indexes)),
 			(Reader::UnsoldData, indexes.unsold != unsold),
+			(Reader::OwnedShips, indexes.ships != ships),
 			(Reader::Routes, indexes.routes.signals().next().is_some()),
 		] {
 			assert_eq!(

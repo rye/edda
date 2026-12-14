@@ -64,7 +64,7 @@ pub(crate) fn view(
 
 fn page(data: &UnsoldData, query: &Query, limit: usize) -> Value {
 	let offset = query.offset;
-	let (total, rows) = match query.view {
+	let rows = match query.view {
 		View::Systems => rows(data.systems().into_iter(), offset, limit),
 		View::Organisms => rows(data.organisms().into_iter(), offset, limit),
 		View::Sales => rows(data.sales(), offset, limit),
@@ -72,9 +72,18 @@ fn page(data: &UnsoldData, query: &Query, limit: usize) -> Value {
 		View::LostSystems => rows(data.lost_systems().into_iter(), offset, limit),
 		View::LostOrganisms => rows(data.lost_organisms().into_iter(), offset, limit),
 	};
+	page_json(query.view, offset, limit, rows)
+}
+
+pub(crate) fn page_json(
+	view: impl Serialize,
+	offset: usize,
+	limit: usize,
+	(total, rows): (usize, Vec<Value>),
+) -> Value {
 	let next = offset.saturating_add(limit);
 	json!({
-		"view": query.view,
+		"view": view,
 		"offset": offset,
 		"total": total,
 		"next_offset": (next < total).then_some(next),
@@ -82,7 +91,7 @@ fn page(data: &UnsoldData, query: &Query, limit: usize) -> Value {
 	})
 }
 
-fn rows<T: Serialize>(
+pub(crate) fn rows<T: Serialize>(
 	rows: impl ExactSizeIterator<Item = T>,
 	offset: usize,
 	limit: usize,

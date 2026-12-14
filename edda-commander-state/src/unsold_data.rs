@@ -875,7 +875,7 @@ fn address(event: &Value) -> Option<u64> {
 	event["SystemAddress"].as_u64()
 }
 
-fn vehicle_after(before: Vehicle, kind: &str, event: &Value) -> Vehicle {
+pub(crate) fn vehicle_after(before: Vehicle, kind: &str, event: &Value) -> Vehicle {
 	let flag = |key: &str| event[key].as_bool();
 	let elsewhere = flag("Taxi") == Some(true) || flag("Multicrew") == Some(true);
 	match kind {
@@ -896,14 +896,14 @@ fn vehicle_after(before: Vehicle, kind: &str, event: &Value) -> Vehicle {
 	}
 }
 
-fn label(event: &Value, key: &str) -> Option<String> {
+pub(crate) fn label(event: &Value, key: &str) -> Option<String> {
 	event[key]
 		.as_str()
 		.filter(|text| !text.is_empty() && text.len() <= 256 && !text.chars().any(char::is_control))
 		.map(str::to_owned)
 }
 
-fn evidence(event: &Value, sequence: u64) -> Evidence {
+pub(crate) fn evidence(event: &Value, sequence: u64) -> Evidence {
 	Evidence {
 		sequence,
 		observed_at: event["timestamp"]
@@ -955,7 +955,10 @@ pub(crate) fn decimal<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok
 	clippy::ref_option,
 	reason = "serde passes serialize_with fields by reference"
 )]
-fn optional_decimal<S: Serializer>(value: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn optional_decimal<S: Serializer>(
+	value: &Option<u64>,
+	serializer: S,
+) -> Result<S::Ok, S::Error> {
 	match value {
 		Some(value) => serializer.collect_str(value),
 		None => serializer.serialize_none(),

@@ -568,7 +568,10 @@ if command -v codesign >/dev/null 2>&1; then
 fi
 "$RUN_ROOT/bin/edda-galaxy-sync" 300 &
 running=$!
-children="$children $running"
+# Another process only has its working directory there.
+(cd "$RUN_ROOT/bin" && exec /bin/sleep 300) &
+visiting=$!
+children="$running $visiting"
 deploy cccccccccccccccc
 grep -q 'Removing fallback .*bin-aaaaaaaaaaaa$' "$tmp/deploy"
 kill -0 "$running"
@@ -584,22 +587,46 @@ cp "$RUN_ROOT/bin-bbbbbbbbbbbb/edda-galaxy-sync" "$tmp/same-binary"
 rm -rf "$RUN_ROOT/bin-bbbbbbbbbbbb"
 mkdir "$RUN_ROOT/bin-bbbbbbbbbbbb"
 cp "$tmp/same-binary" "$RUN_ROOT/bin-bbbbbbbbbbbb/edda-galaxy-sync"
+kill -TERM "$visiting"
+wait "$visiting" 2>/dev/null || :
+children=$running
 deploy 1212121212121212 KEEP_FALLBACKS=0
 grep -q 'Keeping fallback .*bin-bbbbbbbbbbbb: a running process uses it$' "$tmp/deploy"
 grep -q 'Removing fallback .*bin-eeeeeeeeeeee$' "$tmp/deploy"
-# Without a working lsof, nothing is removed.
 kill -TERM "$running"
 wait "$running" 2>/dev/null || :
-printf '#!/bin/sh\nexit 1\n' > "$tmp/stubs/lsof"
+children=
+# A working directory alone also keeps a fallback.
+(cd "$RUN_ROOT/bin-bbbbbbbbbbbb" && exec /bin/sleep 300) &
+visiting=$!
+children=$visiting
+deploy 3434343434343434 KEEP_FALLBACKS=0
+grep -q 'Keeping fallback .*bin-bbbbbbbbbbbb: a running process uses it$' "$tmp/deploy"
+grep -q 'Removing fallback .*bin-121212121212$' "$tmp/deploy"
+kill -TERM "$visiting"
+wait "$visiting" 2>/dev/null || :
+children=
+# Nothing is removed if lsof fails, even after it printed a part of the list, or
+# if the list misses the file that deploy holds open.
+real_root=$(CDPATH='' cd -- "$RUN_ROOT" && pwd -P)
+cat > "$tmp/stubs/lsof" <<STUB
+#!/bin/sh
+[ -z "\${LSOF_FAILS:-}" ] || printf 'n%s\n' "$real_root/bin/DEPLOYED"
+printf 'p1\nn/dev/null\n'
+exit "\${LSOF_FAILS:-0}"
+STUB
 chmod +x "$tmp/stubs/lsof"
 deploy ffffffffffffffff KEEP_FALLBACKS=0
 [ "$(grep -c 'Keeping fallback .*: cannot check for running processes with lsof$' "$tmp/deploy")" -eq 2 ]
-[ -d "$RUN_ROOT/bin-bbbbbbbbbbbb" ]
-[ -d "$RUN_ROOT/bin-121212121212" ]
+deploy 5656565656565656 KEEP_FALLBACKS=0 LSOF_FAILS=1
+[ "$(grep -c 'Keeping fallback .*: cannot check for running processes with lsof$' "$tmp/deploy")" -eq 3 ]
+for kept in bbbbbbbbbbbb 343434343434 ffffffffffff; do
+	[ -d "$RUN_ROOT/bin-$kept" ]
+done
 rm "$tmp/stubs/lsof"
 # A later deploy removes what earlier ones kept.
 deploy abababababababab KEEP_FALLBACKS=0
-for kept in bbbbbbbbbbbb 121212121212 ffffffffffff; do
+for kept in bbbbbbbbbbbb 343434343434 ffffffffffff 565656565656; do
 	[ ! -e "$RUN_ROOT/bin-$kept" ]
 done
 echo 'Galaxy import dry-run checks passed'

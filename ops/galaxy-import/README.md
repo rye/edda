@@ -123,12 +123,16 @@ Deploy uses `lsof` to find fallbacks that have files open or mapped by a running
 process. `ps` is not enough, because it shows the path from before the rename.
 Without root, `lsof` sees only the processes of the same account, so run deploys
 as the account that runs the importer and the listener. If `lsof` is missing or
-does not work, deploy keeps every fallback and says so. Use the same check
-before you remove a fallback by hand. It must print nothing:
+does not work, deploy keeps every fallback and says so. Before you remove a
+fallback by hand, list the deployments in use from the same account:
 
 ```sh
-lsof -nP | grep -F "/bin-<old short SHA>/"
+lsof -nP | grep -F "$(cd "$RUN_ROOT" && pwd -P)/bin"
 ```
+
+Do not remove a directory that this prints. The list must also show the
+processes that you know are running. If it does not, `lsof` cannot see them, and
+the list does not tell you what is safe to remove.
 
 If such a directory was removed while its process is still running, you can
 often repair it without a restart. Find the missing path, then put the **same**
@@ -142,7 +146,10 @@ install -m 755 <same binary> "$RUN_ROOT/bin-<old short SHA>/edda-galaxy-sync"
 
 Take the binary from the build that the process was started from, for example
 from a backup or the Cargo target directory. A new build of the same commit can
-differ. On macOS, check the result: `codesign -dvvv +<PID>` reads the running
+differ. Make backups as copies and not as hard links, which can hide that a
+fallback is in use.
+
+On Apple silicon, check the result: `codesign -dvvv +<PID>` reads the running
 process. It must find the process again and print the same `CDHash` as
 `codesign -dvvv <binary>`. Later deploys keep the directory while the process
 runs.

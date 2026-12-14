@@ -158,7 +158,9 @@ stage=
 remove_fallback() {
 	case "$open_files" in
 		*"
-n$open_root/$1/"*)
+n$open_root/$1/"*|*"
+n$open_root/$1
+"*)
 			printf 'Keeping fallback %s: a running process uses it\n' "$RUN_ROOT/$1"
 			;;
 		*"
@@ -178,8 +180,9 @@ n$open_root/bin/DEPLOYED
 	cd "$RUN_ROOT"
 	exec 9< bin/DEPLOYED
 	open_root=$(pwd -P)
-	# The last line keeps the newline that ends each path.
-	open_files=$(lsof -nP -Fn 2>/dev/null; echo end) || :
+	# The last line keeps the newline that ends each path. A failed lsof can have
+	# printed a part of the list.
+	open_files=$(lsof -nP -Fn 2>/dev/null && echo end) || open_files=
 	set --
 	for entry in bin-*; do
 		[ -d "$entry" ] && [ ! -L "$entry" ] || continue

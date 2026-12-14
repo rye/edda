@@ -55,6 +55,22 @@ impl Spool {
 		ack(self.root(), sequence);
 		sequence
 	}
+	/// [`Self::add`] for several applied messages with one sync of each file.
+	fn add_batch(&mut self, count: usize, bytes: usize, age: u64) {
+		let records: Vec<_> = (0..count).map(|_| record(bytes, ago(age))).collect();
+		let first = self.queue.push_batch(&records).unwrap();
+		let entries: Vec<_> = (first..)
+			.zip(&records)
+			.map(|(sequence, record)| {
+				let mut entry = entry(sequence, Classification::Applied);
+				entry.bytes = bytes as u64;
+				entry.checksum = *record.checksum();
+				entry
+			})
+			.collect();
+		self.ledger.commit(&entries).unwrap();
+		ack(self.root(), first + count as u64 - 1);
+	}
 	fn checksum(&self, sequence: u64) -> [u8; 32] {
 		let message = Reader::open(self.root()).unwrap().message(sequence);
 		message.unwrap().unwrap().checksum
@@ -157,10 +173,8 @@ fn the_byte_target_alone_bounds_usage_through_several_quotas() {
 		let mut peak = 0;
 		while captured < 4 * QUOTA {
 			// The queue stays open: it must see bytes freed by others.
-			for _ in 0..10 {
-				spool.add(1_000, age, Some(Classification::Applied));
-				captured += 1_000;
-			}
+			spool.add_batch(10, 1_000, age);
+			captured += 10_000;
 			settle(&mut retention);
 			peak = peak.max(spool.usage());
 		}
@@ -319,9 +333,7 @@ fn the_wal_stays_bounded_under_continuous_deletes_and_long_reads() -> Result<()>
 	let mut retention = spool.retention(1_000_000);
 	let mut peak = 0;
 	for _ in 0..40 {
-		for _ in 0..50 {
-			spool.add(3_000, 2 * DAY, Some(Classification::Applied));
-		}
+		spool.add_batch(50, 3_000, 2 * DAY);
 		settle(&mut retention);
 		peak = peak.max(fs::metadata(&wal)?.len());
 	}
@@ -331,9 +343,7 @@ fn the_wal_stays_bounded_under_continuous_deletes_and_long_reads() -> Result<()>
 	let Reader::Sqlite(reader) = Reader::open(spool.root())? else {
 		unreachable!()
 	};
-	for _ in 0..200 {
-		spool.add(3_000, 2 * DAY, Some(Classification::Applied));
-	}
+	spool.add_batch(200, 3_000, 2 * DAY);
 	reader.execute_batch("BEGIN")?;
 	let _: i64 = reader.query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
 	retention.max_pending_frames = 20;
@@ -397,7 +407,7 @@ fn messages_survive_a_failed_pass_and_go_in_the_next() -> Result<()> {
 	)?;
 	assert!(retention.pass(&|| false).is_err());
 	assert_eq!(spool.left(), (33..=40).collect::<Vec<_>>());
-	assert!(retention.deleter.is_none() && retention.ledger.is_none());
+	assert!(retention.connections.retention().is_none());
 	execute("queue.sqlite", "DROP TRIGGER fixture")?;
 	// So does reading the ledger halfway through the search.
 	execute("outcomes.sqlite", "ALTER TABLE held RENAME TO away")?;

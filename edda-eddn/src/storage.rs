@@ -24,7 +24,8 @@ pub fn sync_dir(p: &Path) -> Result<()> {
 pub fn atomic<T: Serialize>(p: &Path, value: &T) -> Result<()> {
 	let tmp = p.with_extension("tmp");
 	let mut f = File::create(&tmp)?;
-	serde_json::to_writer(&mut f, value)?;
+	// An I/O error keeps its system error code this way.
+	serde_json::to_writer(&mut f, value).map_err(std::io::Error::from)?;
 	f.write_all(b"\n")?;
 	f.sync_all()?;
 	fs::rename(tmp, p)?;
@@ -46,7 +47,7 @@ pub fn atomic_raw(p: &Path, bytes: &[u8]) -> Result<()> {
 /// # Errors
 /// Returns an error if the file cannot be opened or decoded.
 pub fn load<T: DeserializeOwned>(p: &Path) -> Result<T> {
-	Ok(serde_json::from_reader(File::open(p)?)?)
+	Ok(serde_json::from_reader(File::open(p)?).map_err(std::io::Error::from)?)
 }
 /// # Errors
 /// Returns an error if the lock file cannot be opened or is already locked.
@@ -60,7 +61,9 @@ pub fn lock(root: &Path, name: &str) -> Result<File> {
 	f.try_lock_exclusive()?;
 	Ok(f)
 }
-pub(crate) fn contended(error: &anyhow::Error) -> bool {
+/// Whether [`lock`] failed because another holder has the lock.
+#[must_use]
+pub fn contended(error: &anyhow::Error) -> bool {
 	error.downcast_ref::<std::io::Error>().is_some_and(|error| {
 		error.kind() == std::io::ErrorKind::WouldBlock
 			|| error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
@@ -137,9 +140,24 @@ pub fn ack(root: &Path) -> Result<u64> {
 	let p = root.join("ack.json");
 	// Only a missing file means nothing is acknowledged.
 	match File::open(p) {
-		Ok(file) => Ok(serde_json::from_reader(file)?),
+		Ok(file) => Ok(serde_json::from_reader(file).map_err(std::io::Error::from)?),
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
 		Err(error) => Err(error).context("read ack.json"),
+	}
+}
+/// Like [`Path::is_file`], but a lookup the system refuses is an error.
+pub(crate) fn is_file(p: &Path) -> std::io::Result<bool> {
+	found(p).map(|metadata| metadata.is_some_and(|m| m.is_file()))
+}
+/// Like [`Path::is_dir`], but a lookup the system refuses is an error.
+pub(crate) fn is_dir(p: &Path) -> std::io::Result<bool> {
+	found(p).map(|metadata| metadata.is_some_and(|m| m.is_dir()))
+}
+fn found(p: &Path) -> std::io::Result<Option<fs::Metadata>> {
+	match fs::metadata(p) {
+		Ok(metadata) => Ok(Some(metadata)),
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+		Err(error) => Err(error),
 	}
 }
 #[cfg(test)]

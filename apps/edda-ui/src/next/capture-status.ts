@@ -13,6 +13,8 @@ export interface CaptureSnapshot {
 	last_error: string | null;
 	restarts: Numeric;
 	next_retry_at: string | null;
+	/** Since when running capture waits for storage. Absent from older servers. */
+	storage_retrying_since?: string | null;
 }
 
 /** An absent endpoint or disabled capture has no status to display. */

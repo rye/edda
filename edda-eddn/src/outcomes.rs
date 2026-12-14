@@ -230,7 +230,7 @@ impl Ledger {
 		}
 		let unfinished = root.join(UNFINISHED);
 		remove_unfinished(root)?;
-		let db = spool::database(&unfinished, true, "outcome ledger")?;
+		let db = spool::database(&unfinished, true, "outcome ledger", spool::LOCK_WAIT)?;
 		db.execute_batch(&format!(
 			"BEGIN; PRAGMA application_id = {APPLICATION_ID}; PRAGMA user_version = {VERSION}; {SCHEMA} COMMIT;"
 		))?;
@@ -251,7 +251,13 @@ impl Ledger {
 	pub fn open_existing(root: &Path) -> Result<Option<Self>> {
 		let path = root.join(FILE);
 		match fs::symlink_metadata(&path) {
-			Ok(_) => Self::checked(spool::database(&path, false, "outcome ledger")?).map(Some),
+			Ok(_) => Self::checked(spool::database(
+				&path,
+				false,
+				"outcome ledger",
+				spool::LOCK_WAIT,
+			)?)
+			.map(Some),
 			Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
 			Err(error) => Err(error).context("inspect outcome ledger"),
 		}
@@ -267,6 +273,13 @@ impl Ledger {
 		Ok(Self { db })
 	}
 
+	/// Say so if the system refused permission for the operation that just failed
+	/// on this ledger.
+	#[must_use]
+	pub fn name_refusal(&self, error: anyhow::Error) -> anyhow::Error {
+		spool::name_refusal(&self.db, error)
+	}
+
 	fn checked(db: Connection) -> Result<Self> {
 		let application: i64 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
 		let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -275,6 +288,16 @@ impl Ledger {
 			"unknown outcome ledger format"
 		);
 		Ok(Self { db })
+	}
+
+	/// Make everything in the ledger durable, including an earlier commit that
+	/// took effect although it reported an error. Repeating that batch finds
+	/// nothing to write, so it would not sync anything itself.
+	///
+	/// # Errors
+	/// Returns an error if the ledger cannot be synced.
+	pub fn confirm(&self) -> Result<()> {
+		spool::confirm(&self.db)
 	}
 
 	/// Commit a batch durably. Repeating a sequence never counts it twice: a

@@ -1,17 +1,24 @@
 use super::*;
 use crate::{
 	Artifact, ImportMode, Ledger, MonthMode, ResourceGuard, StorageLimit, archive_url, budget,
-	checkpoint, configure_scope, download, import_with_shutdown, init, projection_db, reporting,
-	retry_rejected, scope, spool, storage, worker,
+	checkpoint, configure_scope, download, import_with_shutdown, init, patience::Patience,
+	projection_db, reporting, retry_rejected, scope, spool, storage, worker,
 };
 use anyhow::{Context, Result};
-use edda_eddn::outcomes::{Classification, Entry};
+use edda_eddn::{
+	outcomes::{Classification, Entry},
+	retry::{Gate, Step},
+};
 use edda_test_support::IsolatedPostgres;
 use sqlx::PgConnection;
 use std::{
 	fs,
 	io::Write,
 	path::Path,
+	sync::{
+		Arc,
+		atomic::{AtomicU32, Ordering::Relaxed},
+	},
 	time::{Duration, SystemTime},
 };
 
@@ -103,6 +110,9 @@ impl Fixture {
 	/// Run the real worker until it has read the spool. The ACK is due far more
 	/// often than a run of refusals takes to stop the worker.
 	async fn work(&self) -> Result<()> {
+		self.work_with(Patience::standard()).await
+	}
+	async fn work_with(&self, patience: Patience) -> Result<()> {
 		let policy = checkpoint::Policy {
 			records: 10,
 			interval: Duration::from_secs(3_600),
@@ -116,6 +126,7 @@ impl Fixture {
 			policy,
 			None,
 			&guard,
+			patience,
 		))
 		.await
 	}
@@ -667,6 +678,7 @@ async fn the_ack_waits_for_the_end_of_a_run_of_refusals() -> Result<()> {
 		records: 1,
 		interval: Duration::from_secs(3_600),
 	};
+	let mut patience = Patience::standard();
 	let mut checkpoint = checkpoint::Worker::open(fixture.root(), "scope".into(), 0, policy)?;
 	let outside = json!({"report": {"scope": "outside"}});
 	let refused = json!({"sqlstate": "22P05", "error": "refused"});
@@ -682,11 +694,13 @@ async fn the_ack_waits_for_the_end_of_a_run_of_refusals() -> Result<()> {
 		(&refused, 5),
 	] {
 		sequence += 1;
-		checkpoint.watch_refusals(&mut db, report).await?;
+		checkpoint
+			.watch_refusals(&mut db, &mut patience, report)
+			.await?;
 		checkpoint.completed(entry(sequence), report.clone())?;
-		checkpoint.publish_if_due(&mut db).await?;
+		checkpoint.publish_if_due(&mut db, &mut patience).await?;
 		// An interrupted worker publishes unconditionally.
-		checkpoint.publish(&mut db).await?;
+		checkpoint.publish(&mut db, &mut patience).await?;
 		assert_eq!(fixture.ack()?, durable, "after {sequence}");
 	}
 	// Other messages do not hold the ACK back without end.
@@ -694,9 +708,116 @@ async fn the_ack_waits_for_the_end_of_a_run_of_refusals() -> Result<()> {
 		assert_eq!(checkpoint.durable(), 5);
 		sequence += 1;
 		checkpoint.completed(entry(sequence), outside.clone())?;
-		checkpoint.publish_if_due(&mut db).await?;
+		checkpoint.publish_if_due(&mut db, &mut patience).await?;
 	}
 	assert_eq!(checkpoint.durable(), sequence);
+	Ok(())
+}
+
+/// Refuse each of `steps` `times` times, from the second refused message on.
+fn refusing_in_a_run(steps: &'static [Step], times: u32) -> Gate {
+	let rejected = AtomicU32::new(0);
+	let left: Vec<_> = steps.iter().map(|_| AtomicU32::new(times)).collect();
+	Gate::new(move |step| {
+		if step == Step::Rejected {
+			rejected.fetch_add(1, Relaxed);
+		}
+		let due = steps.iter().zip(&left).any(|(due, left)| {
+			*due == step
+				&& rejected.load(Relaxed) >= 2
+				&& left
+					.try_update(Relaxed, Relaxed, |left| left.checked_sub(1))
+					.is_ok()
+		});
+		if due {
+			return Err(std::io::ErrorKind::PermissionDenied.into());
+		}
+		Ok(())
+	})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn refused_storage_never_records_an_undecided_run() -> Result<()> {
+	let pg = IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+	let mut fixture = Fixture::new(&pg).await?;
+	let poison = || with(jump(9), "StarSystem", json!("a\0b"));
+	fixture
+		.restart_with(&[jump(1), jump(2), poison(), poison()])
+		.await?;
+	let mut rest = Some([jump(5), jump(6)]);
+	let hour = Duration::from_hours(1);
+	let second = Duration::from_secs(1);
+	let forever = || std::future::pending::<std::io::Result<()>>();
+	let gone = |steps, times| {
+		let mut patience = Patience::new(hour, forever()).looking_for_executable(|| true);
+		patience.gate = refusing_in_a_run(steps, times);
+		patience
+	};
+	let given_up = |steps| {
+		let mut patience = Patience::new(second, forever());
+		patience.gate = refusing_in_a_run(steps, u32::MAX);
+		patience
+	};
+	let shutdown = {
+		let in_run = Arc::new(tokio::sync::Notify::new());
+		let signal = in_run.clone();
+		let mut patience = Patience::new(hour, async move {
+			signal.notified().await;
+			Ok(())
+		});
+		let gate = refusing_in_a_run(&[Step::Read], u32::MAX);
+		patience.gate = Gate::new(move |step| gate.pass(step).inspect_err(|_| in_run.notify_one()));
+		patience
+	};
+	for (what, patience, message) in [
+		(
+			"executable gone at the end of the queue",
+			gone(&[Step::Rejected], 2),
+			"executable was removed",
+		),
+		("read", given_up(&[Step::Read]), "kept failing"),
+		("ledger lookup", given_up(&[Step::Outcomes]), "kept failing"),
+		("quarantine", given_up(&[Step::Rejected]), "kept failing"),
+		(
+			"executable gone",
+			gone(&[Step::Read], u32::MAX),
+			"executable was removed",
+		),
+		(
+			"executable gone, but stored",
+			gone(&[Step::Rejected], 2),
+			"executable was removed",
+		),
+		("shutdown", shutdown, "interrupted"),
+	] {
+		let error = format!("{:#}", fixture.work_with(patience).await.expect_err(what));
+		assert!(error.contains(message), "{what}: {error}");
+		// The first refusal published what came before it, and nothing since.
+		assert_eq!(fixture.ack()?, 2, "{what}");
+		assert_eq!(fixture.held()?, [], "{what}");
+		let ledger = Ledger::open(fixture.root())?;
+		assert_eq!(ledger.unrecorded(1, 2)?, 0, "{what}");
+		assert_eq!(ledger.unrecorded(3, 6)?, 4, "{what}");
+		if let Some(rest) = rest.take() {
+			fixture.capture(&rest)?;
+		}
+	}
+
+	// Storage that works again lets the run end with the next accepted message.
+	let mut patience = Patience::new(hour, forever());
+	patience.gate = refusing_in_a_run(&[Step::Read, Step::Rejected, Step::Outcomes, Step::Ack], 3);
+	fixture.work_with(patience).await?;
+	assert_eq!(fixture.ack()?, 6);
+	assert_eq!(Ledger::open(fixture.root())?.unrecorded(1, 6)?, 0);
+	let held: Vec<_> = fixture.held()?.into_iter().map(|held| held.0).collect();
+	assert_eq!(held, [3, 4]);
+	assert_eq!(fixture.quarantined()?, [3, 4]);
+	let systems: Vec<String> =
+		sqlx::query_scalar("SELECT key FROM edda_galaxy.entity WHERE kind='system' ORDER BY key")
+			.fetch_all(&mut fixture.db)
+			.await?;
+	assert_eq!(systems, ["1", "2", "5", "6"]);
 	Ok(())
 }
 

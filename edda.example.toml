@@ -36,6 +36,7 @@ collector_id = "example-collector"
 # queue_bytes = 10737418240
 # reserve_bytes = 1073741824
 # max_record_bytes = 16777216
+# storage_retry_seconds = 300
 
 # Optional Bun dashboard. See apps/edda-ui/README.md.
 # [edda-ui]

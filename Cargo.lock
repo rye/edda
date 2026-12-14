@@ -764,6 +764,7 @@ dependencies = [
  "edda-sources",
  "flate2",
  "fs2",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

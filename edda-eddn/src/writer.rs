@@ -1,8 +1,8 @@
 //! Writes to the capture spool by any process other than capture.
 //!
-//! Capture shares SQLite's single write lock with these writes, and stops when
-//! it waits longer than its 30-second busy timeout. Storage syncs can stall
-//! for that long, so a transaction here never syncs while it holds the lock:
+//! Capture shares SQLite's single write lock with these writes. While it waits,
+//! messages pile up in memory, and it stops when that lasts too long. Storage
+//! syncs can stall, so a transaction here never syncs while it holds the lock:
 //!
 //! - the connection uses `synchronous=NORMAL`, so a commit appends to the WAL
 //!   without syncing it. Capture's next commit syncs the same file, and a
@@ -13,21 +13,29 @@
 //!   rolled back until capture itself has restarted the WAL. A caller that
 //!   must also work while capture commits nothing sets a limit to that wait;
 //! - checkpoints run separately, without the write lock.
-use crate::spool;
+//!
+//! After each transaction and checkpoint the writer confirms that SQLite
+//! released its locks. Otherwise capture would wait for this process.
+use crate::{
+	connections::Connections,
+	locks::{self, Index, Leaked},
+	spool,
+};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-	fs::{self, File},
+	fs,
 	io::{ErrorKind, Read, Seek, SeekFrom},
 	path::{Path, PathBuf},
-	sync::{Arc, Mutex, PoisonError},
+	sync::{Arc, PoisonError},
 	time::{Duration, Instant, SystemTime},
 };
 
 /// These writes give way to capture instead of queueing behind it.
 const BUSY_TIMEOUT: Duration = Duration::from_millis(250);
+const STUCK: Duration = Duration::from_secs(1);
 /// The listener rewrites `listener.json` every second from the thread that
 /// commits. After this long without an update it is taken to be stopped.
 pub(crate) const CAPTURE_STOPPED: Duration = Duration::from_secs(600);
@@ -64,54 +72,15 @@ impl Capture {
 
 /// The SQLite WAL-index fields that tell a full WAL from a checkpointed one.
 /// The layout is part of SQLite's documented file format.
-struct WalIndex {
-	file: Arc<Mutex<File>>,
-}
-
-/// POSIX drops all of a process's locks on a file when any descriptor for it
-/// closes. SQLite locks this file, so its descriptor stays open for the rest of
-/// the process, and reopened connections share it.
-#[cfg(unix)]
-fn open_index(path: &Path) -> Result<Arc<Mutex<File>>> {
-	use std::{collections::HashMap, os::unix::fs::MetadataExt};
-	type Open = HashMap<(u64, u64), Arc<Mutex<File>>>;
-	static OPEN: Mutex<Option<Open>> = Mutex::new(None);
-	let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-	let open = open.get_or_insert_default();
-	let metadata = fs::metadata(path)?;
-	if let Some(file) = open.get(&(metadata.dev(), metadata.ino())) {
-		return Ok(Arc::clone(file));
-	}
-	let file = File::open(path)?;
-	// Whatever happens next, this descriptor must not close.
-	let file = Arc::new(Mutex::new(file));
-	std::mem::forget(Arc::clone(&file));
-	let metadata = file
-		.lock()
-		.unwrap_or_else(PoisonError::into_inner)
-		.metadata()?;
-	open.insert((metadata.dev(), metadata.ino()), Arc::clone(&file));
-	Ok(file)
-}
-
-#[cfg(not(unix))]
-fn open_index(path: &Path) -> Result<Arc<Mutex<File>>> {
-	Ok(Arc::new(Mutex::new(File::open(path)?)))
-}
+struct WalIndex(Arc<Index>);
 
 impl WalIndex {
 	const VERSION: u32 = 3_007_000;
 
-	fn open(root: &Path) -> Result<Self> {
-		Ok(Self {
-			file: open_index(&root.join("queue.sqlite-shm"))?,
-		})
-	}
-
 	/// Frames in the WAL, and how many of them are already in the database.
 	fn frames(&self) -> Result<(u32, u32)> {
 		let mut header = [0; 100];
-		let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
+		let mut file = self.0.file.lock().unwrap_or_else(PoisonError::into_inner);
 		file.seek(SeekFrom::Start(0))?;
 		file.read_exact(&mut header)?;
 		let word = |at: usize| {
@@ -136,6 +105,8 @@ pub(crate) struct Writer {
 	/// Restart the WAL after capture left that undone for this long.
 	restart_after: Option<Duration>,
 	waiting: Option<Instant>,
+	/// Since when every attempt found the write lock taken.
+	busy: Option<Instant>,
 }
 
 impl Writer {
@@ -148,9 +119,10 @@ impl Writer {
 		Ok(Self {
 			db,
 			root: root.to_owned(),
-			index: WalIndex::open(root)?,
+			index: WalIndex(locks::open(&locks::path(root))?),
 			restart_after: None,
 			waiting: None,
+			busy: None,
 		})
 	}
 
@@ -162,7 +134,31 @@ impl Writer {
 		self.waiting = None;
 	}
 
+	/// Whether the write lock has been taken for long. Usually capture holds it,
+	/// but after a refused call SQLite can report that although nobody does,
+	/// until all connections of this process are closed.
+	pub(crate) fn stuck(&self) -> bool {
+		self.busy.is_some_and(|since| since.elapsed() >= STUCK)
+	}
+
+	/// Run `work` in a transaction. After [`Leaked`], the transaction may have
+	/// been committed, and all connections of this process must be closed.
 	pub(crate) fn attempt<T>(
+		&mut self,
+		work: impl FnOnce(&Transaction<'_>, Instant) -> Result<T>,
+	) -> Result<Attempt<T>> {
+		let index = Arc::clone(&self.index.0);
+		let _writing = index.writing();
+		let result = self
+			.transact(work)
+			.map_err(|error| spool::name_refusal(&self.db, error));
+		if index.leaked(locks::WRITE)? {
+			return Err(Leaked.into());
+		}
+		result
+	}
+
+	fn transact<T>(
 		&mut self,
 		work: impl FnOnce(&Transaction<'_>, Instant) -> Result<T>,
 	) -> Result<Attempt<T>> {
@@ -177,10 +173,12 @@ impl Writer {
 					Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
 				) =>
 			{
+				self.busy.get_or_insert_with(Instant::now);
 				return Ok(Attempt::NotNow);
 			}
 			Err(error) => return Err(error.into()),
 		};
+		self.busy = None;
 		let started = Instant::now();
 		// No frame can be added by others now, so frames still missing from the
 		// database prove that this transaction started before any restart point.
@@ -202,8 +200,13 @@ impl Writer {
 	pub(crate) fn checkpoint(&self) -> Result<Duration> {
 		let started = Instant::now();
 		self.db
-			.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?;
-		Ok(started.elapsed())
+			.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
+			.map_err(|error| spool::name_refusal(&self.db, error.into()))?;
+		let took = started.elapsed();
+		if self.index.0.leaked(locks::CHECKPOINT)? {
+			return Err(Leaked.into());
+		}
+		Ok(took)
 	}
 
 	/// WAL frames that are not in the database yet.
@@ -216,42 +219,44 @@ impl Writer {
 /// Copies of messages whose projection failed, kept for diagnosis. The message
 /// itself stays in the queue, held by the outcome ledger, so a copy that
 /// cannot be written without delaying capture is skipped.
-pub struct Quarantine {
-	root: PathBuf,
-	writer: Option<Writer>,
-}
+pub struct Quarantine(Connections);
 
 impl Quarantine {
 	const PATIENCE: Duration = Duration::from_secs(2);
 
 	#[must_use]
 	pub fn new(root: &Path) -> Self {
-		Self {
-			root: root.to_owned(),
-			writer: None,
-		}
+		Self::sharing(&Connections::new(root))
+	}
+
+	/// Close this connection together with the others of the process.
+	#[must_use]
+	pub fn sharing(connections: &Connections) -> Self {
+		Self(connections.clone())
 	}
 
 	/// Store a copy and its error report. Returns whether it was stored.
+	/// Storing the same payload again replaces its report, so a failed call may
+	/// be repeated.
 	///
 	/// # Errors
 	/// Returns an error if the write fails or a different payload is stored
 	/// under the same sequence.
 	pub fn store(&mut self, sequence: u64, raw: &[u8], report: &Value) -> Result<bool> {
-		if !self.root.join("queue.sqlite").is_file() {
-			let directory = self.root.join("quarantine");
+		let root = self.0.root();
+		if !crate::storage::is_file(&root.join("queue.sqlite"))? {
+			let directory = root.join("quarantine");
 			fs::create_dir_all(&directory)?;
 			let path = directory.join(format!("{sequence:020}.json"));
 			crate::storage::atomic_raw(&path, raw)?;
 			crate::storage::atomic(&path.with_extension("error.json"), report)?;
 			return Ok(true);
 		}
-		if self.writer.is_none() {
-			self.writer = Some(Writer::open(&self.root)?);
-		}
-		let Some(writer) = &mut self.writer else {
-			unreachable!("opened above");
-		};
+		self.0
+			.quarantine(|writer| Self::write(writer, sequence, raw, report))
+	}
+
+	fn write(writer: &mut Writer, sequence: u64, raw: &[u8], report: &Value) -> Result<bool> {
 		let sequence = i64::try_from(sequence)?;
 		let hash = Sha256::digest(raw).to_vec();
 		let report = serde_json::to_string(report)?;
@@ -281,7 +286,7 @@ impl Quarantine {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::spool::Queue;
+	use crate::{locks::tests::Other, spool::Queue};
 	use serde_json::json;
 
 	#[test]
@@ -353,7 +358,7 @@ mod tests {
 		let _queue = Queue::open(root, 10_000, 0)?;
 		let first = Writer::open(root)?;
 		let second = Writer::open(root)?;
-		assert!(Arc::ptr_eq(&first.index.file, &second.index.file));
+		assert!(Arc::ptr_eq(&first.index.0, &second.index.0));
 		Ok(())
 	}
 
@@ -369,12 +374,10 @@ mod tests {
 		assert!(quarantine.store(1, b"raw", &json!({"error": "two"}))?);
 		assert!(quarantine.store(1, b"other", &json!({})).is_err());
 		fs::write(root.join("listener.json"), b"{}")?;
-		let spool::Reader::Sqlite(mut holder) = spool::Reader::open(root)? else {
-			unreachable!()
-		};
-		let held = holder.transaction_with_behavior(TransactionBehavior::Immediate)?;
+		let mut capture = Other::start(root);
+		capture.begin();
 		assert!(!quarantine.store(2, b"raw", &json!({}))?);
-		drop(held);
+		capture.rollback();
 		assert!(quarantine.store(2, b"raw", &json!({}))?);
 		Ok(())
 	}

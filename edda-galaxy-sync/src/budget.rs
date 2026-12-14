@@ -166,11 +166,36 @@ fn allocated(path: &Path, seen: &mut HashSet<(u64, u64)>) -> Result<u64> {
 	allocated_until(path, seen, None)
 }
 fn check_deadline(deadline: Option<Instant>) -> Result<()> {
-	ensure!(
-		deadline.is_none_or(|end| Instant::now() < end),
-		"filesystem audit deadline elapsed"
-	);
+	if deadline.is_some_and(|end| Instant::now() >= end) {
+		return Err(std::io::Error::new(
+			std::io::ErrorKind::TimedOut,
+			"filesystem audit deadline elapsed",
+		)
+		.into());
+	}
 	Ok(())
+}
+/// Whether reading the budget may work again soon. A budget that was read and
+/// refuses admission is final.
+pub fn unreadable_for_now(error: &anyhow::Error) -> bool {
+	edda_eddn::retry::is_transient(error)
+		|| error.chain().any(|cause| {
+			cause.is::<tokio::time::error::Elapsed>()
+				|| matches!(
+					cause.downcast_ref::<sqlx::Error>(),
+					Some(sqlx::Error::Io(_))
+				)
+				|| cause
+					.downcast_ref::<sqlx::Error>()
+					.and_then(sqlx::Error::as_database_error)
+					.and_then(sqlx::error::DatabaseError::code)
+					.is_some_and(|code| {
+						// Connection failures, too many connections, and a server
+						// that stops or starts.
+						code.starts_with("08")
+							|| matches!(&*code, "53300" | "57P01" | "57P02" | "57P03")
+					})
+		})
 }
 fn allocated_until(
 	path: &Path,

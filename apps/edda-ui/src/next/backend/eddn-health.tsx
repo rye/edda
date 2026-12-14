@@ -109,6 +109,7 @@ function HostedCapture({ capture, retrying, age = 0 }: { capture: CaptureSnapsho
 			["Lost on receive, all restarts", number(capture.dropped_messages)],
 			["Restarts", number(capture.restarts)],
 			["Next retry", moment(capture.next_retry_at)],
+			...(capture.storage_retrying_since ? [["Waiting for storage since", moment(capture.storage_retrying_since)]] satisfies [string, string][] : []),
 		]} />
 		{capture.last_error && <p>Last error: {capture.last_error}</p>}
 	</details>;

@@ -10,6 +10,7 @@
 //! read, before a transaction starts; the transaction only deletes by primary key, in batches sized by how
 //! long the last one held the lock.
 use crate::{
+	connections::Connections,
 	outcomes::{Ledger, Standing},
 	reservation,
 	spool::{self, Reader},
@@ -82,7 +83,8 @@ const LOG_INTERVAL: Duration = Duration::from_secs(600);
 const REVIVE_INTERVAL: Duration = Duration::from_secs(60);
 /// A listener silent for this long may be stuck in a commit.
 const CAPTURE_STALLED: Duration = Duration::from_secs(15);
-/// By then an insert that was waiting for the write lock has given up.
+/// Near the quota, how long to spare a silent listener. Its inserts are
+/// repeated, so a wait for the write lock does not stop it.
 const CAPTURE_GAVE_UP: Duration = Duration::from_secs(60);
 
 fn unix_now() -> Result<u64> {
@@ -90,8 +92,8 @@ fn unix_now() -> Result<u64> {
 }
 
 /// Deletes by primary key in short, adaptively sized transactions.
-struct Deleter {
-	writer: Writer,
+pub(crate) struct Deleter {
+	pub(crate) writer: Writer,
 	batch: usize,
 	longest: Duration,
 }
@@ -482,8 +484,8 @@ pub struct Retention {
 	root: PathBuf,
 	policy: Policy,
 	/// Opened by the first pass, so a spool that cannot be opened is retried.
-	deleter: Option<Deleter>,
-	ledger: Option<Ledger>,
+	connections: Connections,
+	longest: Duration,
 	/// Every older sequence was examined and is held, untracked or gone.
 	cursor: u64,
 	/// Held and untracked message counts at the last pass. When one falls,
@@ -505,11 +507,17 @@ pub struct Retention {
 impl Retention {
 	#[must_use]
 	pub fn new(root: &Path, policy: Policy) -> Self {
+		Self::sharing(&Connections::new(root), policy)
+	}
+
+	/// Close these connections together with the others of the process.
+	#[must_use]
+	pub fn sharing(connections: &Connections, policy: Policy) -> Self {
 		Self {
-			root: root.to_owned(),
+			root: connections.root().to_owned(),
 			policy,
-			deleter: None,
-			ledger: None,
+			connections: connections.clone(),
+			longest: Duration::ZERO,
 			cursor: 0,
 			kept: (0, 0),
 			postponed: None,
@@ -525,9 +533,7 @@ impl Retention {
 	/// The longest this connection has held the spool's write lock.
 	#[must_use]
 	pub fn longest_hold(&self) -> Duration {
-		self.deleter
-			.as_ref()
-			.map_or(Duration::ZERO, |deleter| deleter.longest)
+		self.longest
 	}
 
 	/// Delete at most a fixed number of handled messages.
@@ -535,6 +541,24 @@ impl Retention {
 	/// # Errors
 	/// Returns an error if the spool or ledger cannot be read or written.
 	pub fn pass(&mut self, stop: &dyn Fn() -> bool) -> Result<Pass> {
+		let connections = self.connections.clone();
+		let pass = self.locked_pass(&|| stop() || connections.closing());
+		if let Err(error) = &pass {
+			// The next pass reopens its connections.
+			connections.release()?;
+			connections.end_if_refused_for_good(error);
+		}
+		let stuck = connections
+			.retention()
+			.as_ref()
+			.is_some_and(|(_, deleter)| deleter.writer.stuck());
+		if stuck {
+			connections.release()?;
+		}
+		pass
+	}
+
+	fn locked_pass(&mut self, stop: &dyn Fn() -> bool) -> Result<Pass> {
 		let _exclusive = match storage::lock(&self.root, LOCK) {
 			Ok(file) => file,
 			Err(error) if storage::contended(&error) => {
@@ -542,25 +566,24 @@ impl Retention {
 			}
 			Err(error) => return Err(error),
 		};
-		if self.ledger.is_none() {
-			self.ledger = Ledger::open_existing(&self.root)?;
-		}
-		let Some(mut ledger) = self.ledger.take() else {
-			return Ok(Pass::skipped("no outcome is recorded yet"));
-		};
-		if self.deleter.is_none() {
+		let connections = self.connections.clone();
+		let mut open = connections.retention();
+		let (mut ledger, mut deleter) = if let Some(open) = open.take() {
+			open
+		} else {
+			let Some(ledger) = Ledger::open_existing(&self.root)? else {
+				return Ok(Pass::skipped("no outcome is recorded yet"));
+			};
 			ensure!(
-				self.root.join("queue.sqlite").is_file(),
+				storage::is_file(&self.root.join("queue.sqlite"))?,
 				"automatic retention requires a SQLite queue"
 			);
-		}
-		let mut deleter = match self.deleter.take() {
-			Some(deleter) => deleter,
-			None => Deleter::open(&self.root)?,
+			(ledger, Deleter::open(&self.root)?)
 		};
-		let pass = self.run(&mut ledger, &mut deleter, stop)?;
-		// After an error both connections are dropped, and reopened next time.
-		(self.ledger, self.deleter) = (Some(ledger), Some(deleter));
+		let pass = self.run(&mut ledger, &mut deleter, stop);
+		self.longest = self.longest.max(deleter.longest);
+		let pass = pass?;
+		*open = Some((ledger, deleter));
 		Ok(pass)
 	}
 
@@ -611,13 +634,9 @@ impl Retention {
 			drained,
 			cursor,
 			postponed,
-		} = self.select(
-			&pressure,
-			ledger,
-			batches,
-			through,
-			started + self.pass_time / 2,
-		)?;
+		} = self.select(&pressure, ledger, batches, through, &|| {
+			stop() || Instant::now() >= started + self.pass_time / 2
+		})?;
 		let mut left = sequences.as_slice();
 		let mut next = if more { Next::More } else { Next::Idle };
 		let mut waiting = Instant::now();
@@ -779,7 +798,7 @@ impl Retention {
 		ledger: &mut Ledger,
 		batches: &Deleter,
 		through: u64,
-		deadline: Instant,
+		stop: &dyn Fn() -> bool,
 	) -> Result<Chosen> {
 		let db = &batches.writer.db;
 		let now = unix_now()?;
@@ -807,7 +826,7 @@ impl Retention {
 			chosen.postponed = None;
 		}
 		let mut examined = 0;
-		while examined == 0 || (examined < PASS_EXAMINES && Instant::now() < deadline) {
+		while examined == 0 || (examined < PASS_EXAMINES && !stop()) {
 			let rows = rows(db, chosen.cursor, through, WINDOW)?;
 			let Some(last) = rows.last() else {
 				chosen.drained = excess == 0;
@@ -853,7 +872,7 @@ impl Retention {
 	/// # Errors
 	/// Returns an error if the thread cannot be started.
 	pub fn spawn(mut self) -> Result<Running> {
-		let (root, policy) = (self.root.clone(), self.policy);
+		let (connections, policy) = (self.connections.clone(), self.policy);
 		let signal = Arc::new((Mutex::new(false), Condvar::new()));
 		let shared = Arc::clone(&signal);
 		let thread = std::thread::Builder::new()
@@ -879,7 +898,7 @@ impl Retention {
 			})
 			.context("start retention thread")?;
 		Ok(Running {
-			root,
+			connections,
 			policy,
 			started: Instant::now(),
 			signal,
@@ -970,7 +989,7 @@ impl Schedule {
 /// A running retention thread. Dropping it stops the thread after its current
 /// transaction or checkpoint.
 pub struct Running {
-	root: PathBuf,
+	connections: Connections,
 	policy: Policy,
 	started: Instant,
 	signal: Arc<(Mutex<bool>, Condvar)>,
@@ -989,7 +1008,7 @@ impl Running {
 			.is_none_or(std::thread::JoinHandle::is_finished);
 		if dead && self.started.elapsed() >= REVIVE_INTERVAL {
 			eprintln!("WARNING: spool retention thread died; starting another");
-			*self = Retention::new(&self.root, self.policy).spawn()?;
+			*self = Retention::sharing(&self.connections, self.policy).spawn()?;
 		}
 		Ok(())
 	}
@@ -999,6 +1018,11 @@ impl Drop for Running {
 	fn drop(&mut self) {
 		*self.signal.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
 		self.signal.1.notify_all();
+		if self.connections.has_failed() {
+			// The thread may be stuck, and only the exit of this process lets
+			// capture write again.
+			return;
+		}
 		if let Some(thread) = self.thread.take()
 			&& thread.join().is_err()
 		{

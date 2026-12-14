@@ -21,7 +21,7 @@ WITH namespaces AS (
 		LATERAL aclexplode(d.defaclacl) a WHERE a.grantee=0
 )
 SELECT jsonb_build_object(
-	'relations',(SELECT jsonb_agg(jsonb_build_array(nspname,relname,relkind,relpersistence,reloptions,relrowsecurity,relforcerowsecurity,relreplident) ORDER BY nspname,relname) FROM relations),
+	'relations',(SELECT jsonb_agg(jsonb_build_array(nspname,relname,relkind,relpersistence,(SELECT array_agg(o ORDER BY i) FROM unnest(reloptions) WITH ORDINALITY AS u(o,i) WHERE o NOT LIKE 'autovacuum\_%'),relrowsecurity,relforcerowsecurity,relreplident) ORDER BY nspname,relname) FROM relations),
 	'columns',(SELECT jsonb_agg(jsonb_build_array(c.nspname,c.relname,a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,a.attstorage,a.attcompression,a.attidentity,a.attgenerated,a.attcollation::regcollation::text,pg_get_expr(d.adbin,d.adrelid)) ORDER BY c.nspname,c.relname,a.attnum)
 		FROM relations c JOIN pg_attribute a ON a.attrelid=c.oid LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum
 		WHERE c.relkind IN ('r','p','v','m') AND a.attnum>0 AND NOT a.attisdropped),

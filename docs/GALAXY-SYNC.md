@@ -201,12 +201,61 @@ To roll back, stop the online migrator and remove the indexes and migration
 record atomically during a maintenance window. These transactional index
 drops can block access to the entity table.
 Station and commodity searches also need `galaxy_system_xz`. Without it they
-scan the whole table and can time out, so roll the API back first.
+scan the whole table and can time out, so roll the API back first. Online
+migrations form one ordered history, so first roll back migration 0062 and any
+later online migration. Otherwise the migrators refuse the store with
+`unknown galaxy migration`.
 
 ```sql
 BEGIN;
 DROP INDEX IF EXISTS edda_galaxy.galaxy_system_prefix, edda_galaxy.galaxy_system_xz;
 DELETE FROM edda_galaxy.migration WHERE version = 50;
+COMMIT;
+```
+
+## Index systems by what is known about them
+
+Migration 0062 builds two partial GiST indexes for
+[system searches](GALAXY-QUERY.md#nearest-system-queries). Both index the
+galaxy-plane point that `galaxy_system_xz` uses.
+
+- `galaxy_system_settled_xz` holds systems with a positive population or an
+  allegiance.
+- `galaxy_system_described_xz` holds systems with a known star class, body count
+  or population.
+
+Run the same online command as for 0050, with the importer and other
+long-running sessions stopped:
+
+```sh
+PGOPTIONS='-c statement_timeout=5h' cargo run --release -p edda-galaxy --example migrate-online
+```
+
+`CREATE INDEX CONCURRENTLY` takes a `SHARE UPDATE EXCLUSIVE` lock on the entity
+table, so reads and writes continue. Each build scans the whole table twice. An
+index entry takes about 70 bytes. An interrupted or canceled build resumes when
+the command is run again. The search works without the indexes, but stops
+sooner.
+
+Apply 0062 before any online migration with a higher number. Once a higher one
+is recorded, a build that includes 0062 refuses the store with `unknown galaxy
+migration` until the higher one is rolled back. Once version 62 is recorded,
+earlier builds of `migrate`, `migrate-online` and programs that use the tiered
+layout refuse the store in the same way. With the legacy layout, earlier builds
+of the API, importer and worker keep running.
+
+```sh
+cargo test --release -p edda-galaxy --lib system_search_index_cost -- --ignored --test-threads=1 --nocapture
+```
+
+To roll back, stop the online migrator and run this in a maintenance window. The
+drops wait for an exclusive lock on the entity table and then finish at once.
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+DROP INDEX IF EXISTS edda_galaxy.galaxy_system_settled_xz, edda_galaxy.galaxy_system_described_xz;
+DELETE FROM edda_galaxy.migration WHERE version = 62;
 COMMIT;
 ```
 

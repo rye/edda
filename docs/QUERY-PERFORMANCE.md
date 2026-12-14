@@ -129,16 +129,16 @@ it comes back, it reopens and counts another occurrence.
 
 | Rule | Reported when | Where to look |
 | --- | --- | --- |
-| `top_total_time` | A statement uses at least 10% of all execution time. | Improvements here have the most effect. Being first is not a fault. |
+| `top_total_time` | A statement uses at least 10% of all execution time, in a window with at least 30 s of it. | Improvements here have the most effect. Being first is not a fault. |
 | `slow_statement` | The mean is at least 1 s over three calls, or a single call took 10 s. | Compare the mean with the maximum: a high maximum alone is an occasional stall. |
-| `incomplete_statement` | A statement ran for 30 s or more, far longer than any completed call. | It was probably cancelled or is still running. The extension counts only completed calls. |
+| `incomplete_statement` | A statement was seen running for 5 s or more, far longer than any completed call, and then ended. `info` if it has run for 30 s and has not ended. | It was probably canceled, for example by a timeout. See [canceled statements](#canceled-statements). |
 | `regression` | The mean at least doubled against the statement's median of the last seven days. | Check what changed: data size, statistics, plan or storage. |
 | `temp_spill` | A statement wrote 64 MiB of temporary files in a window. | Sort or hash less data, or raise `work_mem` for that statement. |
 | `sequential_scan` | A large table was read without an index. | The finding names statements whose stored plan scans the table, if any. |
 | `unused_index` | An index of 10 MiB or more has no recorded scan. `warning` after seven days. | Check replicas and rare jobs before dropping it. |
 | `redundant_index` | Another index starts with the same columns and covers the same rows. | Drop the smaller one if nothing depends on its name. |
 | `dead_tuples` | At least 100,000 rows and 30% of a table are dead. | Check autovacuum and long transactions. |
-| `stale_statistics` | At least 50,000 rows and 25% of a table changed since the last `ANALYZE`, or it never ran. | Run `ANALYZE`. |
+| `stale_statistics` | At least 50,000 rows and 25% of a table changed since the last `ANALYZE`, or it never ran. `info` from 2 million changed rows. | Run `ANALYZE`. If plans suffered, lower the table's `autovacuum_analyze_scale_factor`. |
 | `long_transaction` | A transaction was idle for a minute, or open for 15 minutes. | An open transaction keeps dead rows from being removed. |
 | `lock_wait` | A session waited 5 s for a lock. | The finding names the blocking component. |
 | `io_stall` | In at least two samples, three sessions running different statements waited on storage together. | Check what else uses the database volume. The finding does not name a cause. |
@@ -150,6 +150,39 @@ storage. Otherwise it is the plan.
 
 Plans come from `EXPLAIN (GENERIC_PLAN)`. They are estimates: the statement is
 never run, and the plan used for particular values can differ.
+
+### Canceled statements
+
+`pg_stat_statements` counts only completed calls, so `incomplete_statement`
+relies on session samples, five seconds apart.
+
+- A timeout of 5 s or less is usually missed. A longer one can be missed if it
+  falls at the edge of a window, or if another call of the same statement ran
+  longer.
+- Time up to the end of the last lock wait does not count, nor does writing a
+  commit. See `lock_wait` and `io_stall` for those.
+- Some programs cancel their own statements and try again: the Explorer tile
+  build does, with a smaller range. The finding is correct, and needs no action
+  if the program finishes.
+- A deferred trigger that runs for seconds, or a message with several
+  statements, can look like a canceled statement.
+
+### Autovacuum settings
+
+Tables in the galaxy schemas accept `autovacuum_*` storage options: the schema
+checks ignore them and refuse any other changed option. Migration 0066 sets
+`autovacuum_analyze_scale_factor = 0.02` on `edda_galaxy.entity`, replacing any
+earlier value.
+
+Builds without migration 0066 refuse every one of these options. To go back to
+such a build, `RESET` each option you set, and run:
+
+```sql
+BEGIN;
+ALTER TABLE edda_galaxy.entity RESET (autovacuum_analyze_scale_factor);
+DELETE FROM edda_galaxy.migration WHERE version = 66;
+COMMIT;
+```
 
 ## What is captured
 

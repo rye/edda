@@ -28,6 +28,8 @@ mod stations;
 mod system_read;
 pub use station_search::find_station;
 mod storage_descriptions;
+mod system_search;
+pub use system_search::{SystemSearchBudget, find_system};
 pub mod storage_limit;
 pub use storage_descriptions::{index_description, table_description};
 #[cfg(test)]

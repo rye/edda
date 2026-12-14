@@ -17,7 +17,11 @@ export type Field = {
 	active?: (draft: Draft) => boolean;
 } & (
 	| { kind: "text"; maxBytes: number; pattern?: RegExp }
-	| { kind: "number"; min: number; max?: number; integer?: boolean }
+	| {
+		kind: "number"; min: number; max?: number; integer?: boolean;
+		/** A value below this other number field's value can match nothing. */
+		notBelow?: { key: string; problem: string };
+	}
 	| { kind: "choice"; options: readonly (readonly [value: string, label: string])[] }
 	| { kind: "toggle" }
 	| { kind: "many"; options: readonly string[] });
@@ -67,6 +71,17 @@ export function readField(field: Field, raw: string): { value?: Value; problem?:
 	}
 }
 
+/** Problems of ranges whose end comes before their start. */
+function crossed(fields: readonly Field[], values: Values) {
+	const problems: Record<string, string> = {};
+	for (const field of fields) {
+		if (field.kind !== "number" || !field.notBelow) continue;
+		const [end, start] = [values[field.key], values[field.notBelow.key]];
+		if (typeof end === "number" && typeof start === "number" && end < start) problems[field.key] = field.notBelow.problem;
+	}
+	return problems;
+}
+
 export function readDraft({ fields }: FieldSet, draft: Draft) {
 	const values: Record<string, Value | undefined> = {};
 	const problems: Record<string, string> = {};
@@ -78,6 +93,7 @@ export function readDraft({ fields }: FieldSet, draft: Draft) {
 		if (read.missing) missing = true;
 		if (read.problem) problems[field.key] = read.problem;
 	}
+	Object.assign(problems, crossed(fields, values));
 	return { values: values as Values, problems, missing };
 }
 
@@ -136,6 +152,7 @@ export function decodeSearch<Mode extends FieldSet>(modes: readonly Mode[], sear
 		if (!problem || field.kind === "text" || field.kind === "number") draft[field.key] = raw;
 	}
 	for (const field of chosen.fields) if (!isActive(field, draft)) delete invalid[field.key];
+	Object.assign(invalid, crossed(chosen.fields, readDraft(chosen, draft).values));
 	if (chosen.near && search.system !== undefined) {
 		const system = text(search.system);
 		if (validAddress(system)) draft.system = system;

@@ -1637,10 +1637,8 @@ mod tests {
 				}
 			});
 			let (factions, controlling) = if eddn_wins {
-				(
-					&eddn["message"]["Factions"],
-					&eddn["message"]["SystemFaction"],
-				)
+				// Reads return observed factions with the dump's field names.
+				(&json!([{"name":"EDDN"}]), &json!({"name":"EDDN"}))
 			} else {
 				(&dump["factions"], &dump["controllingFaction"])
 			};

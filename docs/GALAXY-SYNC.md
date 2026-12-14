@@ -1905,10 +1905,10 @@ brought a first or changed list, and they cause most of that: such a list is
 indexed in full. A repeated list updates one small row.
 
 A module list averages 500 symbols and 3.3 KB compressed, a ship list 21 symbols
-and 0.4 KB. Freshly filled, a station with both lists takes 4.5 KB in the table
-and 1.4 KB in its indexes, so 300,000 stations take 1.4 GB and 0.4 GB. Changed
-lists leave dead rows behind until vacuum runs: after that day, without a
-vacuum, the space was 12.9 KB per station.
+and 0.4 KB. Freshly filled, a station takes 4.5 KB in the table and 1.4 KB in its
+indexes, so 300,000 stations take 1.4 GB and 0.4 GB. Changed lists leave dead
+rows behind until vacuum runs: after that day, without a vacuum, the space was
+12.9 KB per station.
 
 To return to a binary without migration 0063, stop every writer and run:
 

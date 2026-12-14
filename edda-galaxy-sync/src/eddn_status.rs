@@ -490,7 +490,7 @@ pub(crate) fn observe_envelope(envelope: Option<&Value>) -> Observed {
 	}
 }
 
-fn classification(report: &Value) -> String {
+pub(crate) fn classification(report: &Value) -> String {
 	[
 		&report["classification"],
 		&report["report"]["classification"],

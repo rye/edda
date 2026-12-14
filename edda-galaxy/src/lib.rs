@@ -527,19 +527,72 @@ const PROJECTED_EDDN: &[(&str, Option<&str>, &str)] = &[
 	),
 ];
 
+const EDDN_SCHEMAS: &str = "https://eddn.edcd.io/schemas/";
+
+/// Whether the projector consumes an EDDN message, decided from its schema and
+/// event alone. `PROJECTED_EDDN` is the only list of supported messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EddnSupport {
+	Supported,
+	/// A `*/test` schema, including the test form of a supported schema.
+	Test,
+	UnsupportedSchema,
+	/// A `journal/1` event without a projector.
+	UnsupportedEvent,
+}
+
+/// The schema without the EDDN host and trailing `#`, such as `journal/1`.
+/// References on any other host are returned whole.
+#[must_use]
+pub fn eddn_short_schema(schema_ref: &str) -> &str {
+	let schema = schema_ref.trim_end_matches('#');
+	schema.strip_prefix(EDDN_SCHEMAS).unwrap_or(schema)
+}
+
+#[must_use]
+pub fn eddn_support(envelope: &Value) -> EddnSupport {
+	eddn_schema_support(
+		envelope["$schemaRef"].as_str().unwrap_or(""),
+		envelope["message"]["event"].as_str(),
+	)
+}
+
+/// [`eddn_support`] for a caller that read only these two fields.
+#[must_use]
+pub fn eddn_schema_support(schema_ref: &str, event: Option<&str>) -> EddnSupport {
+	let Some(schema) = schema_ref.trim_end_matches('#').strip_prefix(EDDN_SCHEMAS) else {
+		return EddnSupport::UnsupportedSchema;
+	};
+	if schema.ends_with("/test") {
+		return EddnSupport::Test;
+	}
+	if !PROJECTED_EDDN.iter().any(|(value, _, _)| *value == schema) {
+		return EddnSupport::UnsupportedSchema;
+	}
+	// A journal envelope may carry any projected event. A dedicated schema
+	// with another event, or a message without one, is malformed rather than
+	// unsupported, so projection rejects it.
+	if schema == "journal/1"
+		&& let Some(event) = event
+		&& !PROJECTED_EDDN
+			.iter()
+			.any(|(_, projected, _)| *projected == Some(event))
+	{
+		return EddnSupport::UnsupportedEvent;
+	}
+	EddnSupport::Supported
+}
+
 /// Archive families consumed by the EDDN projector.
 pub fn projected_archive_families() -> impl Iterator<Item = &'static str> {
 	PROJECTED_EDDN.iter().map(|(_, _, family)| *family)
 }
 
 fn eddn_patches(envelope: &Value) -> Result<Vec<Patch>> {
-	let schema = envelope["$schemaRef"]
-		.as_str()
-		.unwrap_or("")
-		.trim_end_matches('#');
-	let Some(schema) = schema.strip_prefix("https://eddn.edcd.io/schemas/") else {
+	if eddn_support(envelope) != EddnSupport::Supported {
 		return Ok(Vec::new());
-	};
+	}
+	let schema = eddn_short_schema(envelope["$schemaRef"].as_str().unwrap_or(""));
 	let Some((_, expected_event, _)) = PROJECTED_EDDN.iter().find(|(value, _, _)| *value == schema)
 	else {
 		return Ok(Vec::new());
@@ -556,12 +609,6 @@ fn eddn_patches(envelope: &Value) -> Result<Vec<Patch>> {
 		patches.push(eddn_commodity_patch(envelope, m, &time)?);
 	} else {
 		let event = text(m, "event")?;
-		if !PROJECTED_EDDN
-			.iter()
-			.any(|(_, projected, _)| *projected == Some(event))
-		{
-			return Ok(Vec::new());
-		}
 		let system = eddn_system_name(envelope)?;
 		let address = id(&m["SystemAddress"])?;
 		let mut data = fields(
@@ -763,8 +810,71 @@ fn projected_schema_events_have_archive_families() -> Result<()> {
 			}
 		});
 		assert!(!eddn_patches(&fixture)?.is_empty(), "{family}");
+		assert_eq!(eddn_support(&fixture), EddnSupport::Supported, "{family}");
+		let test = format!("https://eddn.edcd.io/schemas/{schema}/test");
+		assert_eq!(eddn_schema_support(&test, *event), EddnSupport::Test);
 	}
 	Ok(())
+}
+#[cfg(test)]
+#[test]
+fn eddn_support_separates_test_schema_and_event_gaps() {
+	use EddnSupport::{Supported, Test, UnsupportedEvent, UnsupportedSchema};
+	for (schema, event, expected) in [
+		(
+			"https://eddn.edcd.io/schemas/journal/1#",
+			Some("Scan"),
+			Supported,
+		),
+		(
+			"https://eddn.edcd.io/schemas/journal/1",
+			Some("CodexEntry"),
+			Supported,
+		),
+		(
+			"https://eddn.edcd.io/schemas/journal/1",
+			Some("Died"),
+			UnsupportedEvent,
+		),
+		// Malformed rather than unsupported: projection rejects these.
+		("https://eddn.edcd.io/schemas/journal/1", None, Supported),
+		(
+			"https://eddn.edcd.io/schemas/codexentry/1",
+			Some("Scan"),
+			Supported,
+		),
+		(
+			"https://eddn.edcd.io/schemas/fixture/9",
+			None,
+			UnsupportedSchema,
+		),
+		("https://eddn.edcd.io/schemas/fixture/9/test", None, Test),
+		(
+			"https://example.invalid/schemas/journal/1",
+			Some("Scan"),
+			UnsupportedSchema,
+		),
+		(
+			"https://example.invalid/schemas/journal/1/test",
+			None,
+			UnsupportedSchema,
+		),
+		("", None, UnsupportedSchema),
+	] {
+		assert_eq!(
+			eddn_schema_support(schema, event),
+			expected,
+			"{schema} {event:?}"
+		);
+	}
+	assert_eq!(
+		eddn_short_schema("https://eddn.edcd.io/schemas/journal/1#"),
+		"journal/1"
+	);
+	assert_eq!(
+		eddn_short_schema("https://example.invalid/x/1"),
+		"https://example.invalid/x/1"
+	);
 }
 
 fn ignored() -> IngestReport {

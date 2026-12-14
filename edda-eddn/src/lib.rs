@@ -2,12 +2,16 @@
 mod events;
 mod listener;
 mod wire;
+mod writer;
 
+pub mod outcomes;
+pub mod retention;
 pub mod spool;
 pub mod storage;
 
 pub use listener::{CaptureStatus, Listener, Sink, Snapshot};
 pub use wire::decompress;
+pub use writer::Quarantine;
 
 use std::path::PathBuf;
 

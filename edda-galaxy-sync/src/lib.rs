@@ -9,6 +9,7 @@ mod budget;
 mod capture_history;
 mod checkpoint;
 mod chunks;
+mod classify_history;
 mod coverage;
 mod db_retry;
 mod download;
@@ -25,10 +26,15 @@ mod scope;
 mod shard_queue;
 mod spansh;
 mod spansh_chain;
+#[cfg(test)]
+mod spool_tests;
 mod status;
 use anyhow::{Context, Result, ensure};
 use download::Artifact;
-use edda_eddn::{spool, storage};
+use edda_eddn::{
+	outcomes::{Classification, Entry, Ledger},
+	retention, spool, storage,
+};
 use edda_galaxy::storage_limit::{self, CONFIG_FILE, DiskFloor, StorageLimit, check_space};
 use edda_galaxy::write_timing::{Phase, observe_blocking, record, tick};
 use serde::{Deserialize, Serialize};
@@ -203,12 +209,121 @@ async fn budgeted_capture(
 	// The caller owns the capture lifecycle after admission.
 	tokio::select! { r = reader => r, r = monitor => r }
 }
+/// The ledger entry for one processed message. An outcome this version does not
+/// know is held, never assumed handled.
+fn ledger_entry(
+	message: &spool::Message,
+	schema: Option<&str>,
+	event: Option<&str>,
+	report: &Value,
+) -> Entry {
+	let text = eddn_status::classification(report);
+	let known = Classification::parse(&text);
+	let reason = match known {
+		Some(Classification::Rejected) => report["error"].as_str().map(str::to_owned),
+		Some(_) => None,
+		None => Some(format!("unknown outcome {text}")),
+	};
+	Entry {
+		sequence: message.sequence,
+		schema: schema.map(|schema| edda_galaxy::eddn_short_schema(schema).to_owned()),
+		event: event.map(str::to_owned),
+		classification: known.unwrap_or(Classification::Rejected),
+		reason,
+		bytes: message.payload.len() as u64,
+		captured_at: message.captured_at,
+		checksum: message.checksum,
+	}
+}
+fn keep_rejected(
+	quarantine: &mut edda_eddn::Quarantine,
+	message: &spool::Message,
+	report: &Value,
+) -> Result<()> {
+	if !quarantine.store(message.sequence, &message.payload, report)? {
+		eprintln!(
+			"message {} was rejected; its quarantine copy was skipped so capture is not delayed, and the message stays in the queue",
+			message.sequence
+		);
+	}
+	Ok(())
+}
+struct Projected {
+	report: Value,
+	observed: eddn_status::Observed,
+	entry: Entry,
+}
+/// Project one message. Only a database failure is an error; a message that
+/// cannot be projected is an outcome.
+async fn project(
+	connection: &mut sqlx::PgConnection,
+	scope: &scope::Scope,
+	quarantine: &mut edda_eddn::Quarantine,
+	message: &spool::Message,
+) -> Result<Projected> {
+	let n = message.sequence;
+	let start = Instant::now();
+	let parsed = serde_json::from_slice::<Value>(&message.payload);
+	record(Phase::Decode, start, &parsed, |_| 0);
+	let schema = parsed.as_ref().ok().map(|v| v["$schemaRef"].clone());
+	let event = parsed
+		.as_ref()
+		.ok()
+		.and_then(|v| v["message"]["event"].as_str().map(str::to_owned));
+	let observed = eddn_status::observe_envelope(parsed.as_ref().ok());
+	let outcome = match parsed {
+		Ok(v) => scope::ingest(connection, scope, &v, "eddn-live").await,
+		Err(e) => Err(e.into()),
+	};
+	let report = match outcome {
+		Ok(r) => json!({"sequence":n,"schema":schema,"report":r}),
+		Err(e) => {
+			if e.downcast_ref::<sqlx::Error>().is_some() {
+				return Err(e);
+			}
+			let report = json!({"sequence":n,"classification":"rejected","error":format!("{e:#}"),"schema":schema});
+			keep_rejected(quarantine, message, &report)?;
+			report
+		}
+	};
+	let entry = ledger_entry(
+		message,
+		schema.as_ref().and_then(Value::as_str),
+		event.as_deref(),
+		&report,
+	);
+	Ok(Projected {
+		report,
+		observed,
+		entry,
+	})
+}
+/// Move the ACK back so projection resumes at `sequence`.
+fn rewind(root: &Path, queue: &spool::Reader, sequence: u64) -> Result<u64> {
+	ensure!(sequence > 0, "replay starts at sequence 1");
+	// Deletion trusts the ACK, so it must not run while the ACK moves back.
+	let _exclusive = retention::exclude(root)?;
+	let ack = storage::ack(root)?;
+	ensure!(
+		sequence <= ack.saturating_add(1),
+		"replay starts at or before sequence {}: the messages from there on are not projected yet",
+		ack.saturating_add(1)
+	);
+	ensure!(
+		queue.contains(sequence)?,
+		"replay start unavailable (possibly cleaned)"
+	);
+	let ack = sequence - 1;
+	atomic(&root.join("ack.json"), &ack)?;
+	Ok(ack)
+}
 async fn worker(
 	root: &Path,
 	url: Option<&str>,
 	once: bool,
 	replay: Option<u64>,
 	policy: checkpoint::Policy,
+	retention: Option<retention::Policy>,
 	guard: &ResourceGuard,
 ) -> Result<()> {
 	let limit = StorageLimit::load(root)?;
@@ -220,16 +335,16 @@ async fn worker(
 	let mut budget = budget::Monitor::load(root)?;
 	budget.check(&mut connection).await?;
 	let mut ack = storage::ack(root)?;
+	Ledger::open(root)?.check_queue(&queue, ack)?;
 	if let Some(n) = replay {
-		ensure!(n > 0, "replay starts at sequence 1");
-		ensure!(
-			queue.contains(n)?,
-			"replay start unavailable (possibly cleaned)"
-		);
-		ack = n - 1;
-		atomic(&root.join("ack.json"), &ack)?;
+		ack = rewind(root, &queue, n)?;
 	}
-	let mut checkpoint = checkpoint::Worker::new(root, scope.id(), ack, policy);
+	let mut checkpoint = checkpoint::Worker::open(root, scope.id(), ack, policy)?;
+	// The worker lock is held and the ACK is where projection starts.
+	let mut retention = retention
+		.map(|policy| retention::Retention::new(root, policy).spawn())
+		.transpose()?;
+	let mut quarantine = edda_eddn::Quarantine::new(root);
 	let mut status = eddn_status::Publisher::new(root, scope.id());
 	let interrupted = tokio::signal::ctrl_c();
 	tokio::pin!(interrupted);
@@ -237,6 +352,9 @@ async fn worker(
 		guard.check(&limit)?;
 		let through = queue.latest()?.max(ack);
 		while ack < through {
+			retention
+				.as_mut()
+				.map_or(Ok(()), retention::Running::revive)?;
 			tokio::select! {
 				biased;
 				_ = &mut interrupted => {
@@ -248,29 +366,21 @@ async fn worker(
 				() = std::future::ready(()) => {}
 			}
 			let n = ack.checked_add(1).context("queue sequence overflow")?;
-			let raw = queue.raw(n)?;
+			let Some(message) = queue.message(n)? else {
+				let next = queue.next_retained(n, through)?;
+				ack = checkpoint
+					.skip_deleted(n, next, through)?
+					.with_context(|| format!("queue sequence gap at {n}"))?;
+				checkpoint.publish_if_due(&mut connection).await?;
+				continue;
+			};
 			guard.check(&limit)?;
 			budget.check(&mut connection).await?;
-			let start = Instant::now();
-			let parsed = serde_json::from_slice::<Value>(&raw);
-			record(Phase::Decode, start, &parsed, |_| 0);
-			let schema = parsed.as_ref().ok().map(|v| v["$schemaRef"].clone());
-			let observed = eddn_status::observe_envelope(parsed.as_ref().ok());
-			let outcome = match parsed {
-				Ok(v) => scope::ingest(&mut connection, &scope, &v, "eddn-live").await,
-				Err(e) => Err(e.into()),
-			};
-			let report = match outcome {
-				Ok(r) => json!({"sequence":n,"schema":schema,"report":r}),
-				Err(e) => {
-					if e.downcast_ref::<sqlx::Error>().is_some() {
-						return Err(e);
-					}
-					let report = json!({"sequence":n,"classification":"rejected","error":format!("{e:#}"),"schema":schema});
-					queue.quarantine(root, n, &raw, &report)?;
-					report
-				}
-			};
+			let Projected {
+				report,
+				observed,
+				entry,
+			} = project(&mut connection, &scope, &mut quarantine, &message).await?;
 			println!("{}", serde_json::to_string(&report)?);
 			// Commits (asynchronous) and quarantine precede publication, which
 			// flushes WAL synchronously before the ACK rename. A crash replays at
@@ -278,7 +388,7 @@ async fn worker(
 			// capture is unchanged. No ACK can cover an unprocessed, failed or
 			// not-yet-durable record.
 			status.observe(n, observed, &report);
-			checkpoint.completed(n, report)?;
+			checkpoint.completed(entry, report)?;
 			ack = n;
 			checkpoint.publish_if_due(&mut connection).await?;
 			// The database status copies the ACK file only after its publication.
@@ -287,6 +397,9 @@ async fn worker(
 				.await;
 		}
 		tick();
+		retention
+			.as_mut()
+			.map_or(Ok(()), retention::Running::revive)?;
 		if once {
 			break;
 		}
@@ -1476,7 +1589,7 @@ mod postgres_tests {
 		// Messages 1-5 commit, the ACK publishes after 3, and message 6 fails
 		// before the next publication: the worker stops without an ACK for 4-5.
 		assert!(
-			worker(root, url.as_deref(), true, None, policy, &guard)
+			worker(root, url.as_deref(), true, None, policy, None, &guard)
 				.await
 				.is_err()
 		);
@@ -1523,7 +1636,7 @@ mod postgres_tests {
 		sqlx::query("DELETE FROM public.fail_message")
 			.execute(&mut conn)
 			.await?;
-		worker(root, url.as_deref(), true, None, policy, &guard).await?;
+		worker(root, url.as_deref(), true, None, policy, None, &guard).await?;
 		assert_eq!(storage::ack(root)?, 6);
 		let replayed = evidence().fetch_all(&mut conn).await?;
 		assert_eq!(replayed[..5], committed[..]);
@@ -1776,6 +1889,7 @@ mod postgres_tests {
 			true,
 			None,
 			checkpoint::Policy::default(),
+			None,
 			&guard,
 		)
 		.await?;
@@ -1800,6 +1914,7 @@ mod postgres_tests {
 			true,
 			Some(1),
 			checkpoint::Policy::default(),
+			None,
 			&guard,
 		)
 		.await?;
@@ -1854,6 +1969,7 @@ mod postgres_tests {
 				true,
 				None,
 				checkpoint::Policy::default(),
+				None,
 				&guard
 			)
 			.await
@@ -1918,6 +2034,7 @@ mod postgres_tests {
 				true,
 				None,
 				checkpoint::Policy::default(),
+				None,
 				&guard,
 			)
 			.await?;
@@ -1933,10 +2050,17 @@ mod postgres_tests {
 			true,
 			None,
 			checkpoint::Policy::default(),
+			None,
 			&guard,
 		)
 		.await?;
 		assert_eq!(storage::ack(root)?, 752);
+		// Every acknowledged message has an outcome; only the first was projected.
+		let ledger = Ledger::open(root)?;
+		assert_eq!(ledger.unrecorded(1, 752)?, 0);
+		let totals = ledger.totals()?;
+		assert_eq!((totals.held, totals.counts["rejected"]), (751, 1));
+		assert_eq!(totals.counts["unsupported_schema"], 750);
 		// The database copy matches the published ACK and keeps a bounded tail.
 		let canonical = root.canonicalize()?.into_os_string().into_string().unwrap();
 		let (status_ack, captured): (i64, i64) = sqlx::query_as(
@@ -2135,6 +2259,31 @@ fn archive_family_defaults_match_projector() {
 	] {
 		assert!(families.contains(&format!("Journal.{family}")));
 	}
+}
+
+#[cfg(test)]
+#[test]
+fn a_replay_never_moves_the_ack_forward() -> Result<()> {
+	let d = tempfile::tempdir()?;
+	let root = d.path();
+	init(root)?;
+	let mut queue = spool::Queue::open(root, u64::MAX, 0)?;
+	for _ in 0..5 {
+		queue.push_batch(&[spool::Record::encode(
+			&json!({}),
+			std::time::SystemTime::now(),
+		)?])?;
+	}
+	atomic(&root.join("ack.json"), &2u64)?;
+	let reader = spool::Reader::open(root)?;
+	for refused in [0, 4, 5, 6] {
+		assert!(rewind(root, &reader, refused).is_err(), "{refused}");
+		assert_eq!(storage::ack(root)?, 2);
+	}
+	assert_eq!(rewind(root, &reader, 3)?, 2);
+	assert_eq!(rewind(root, &reader, 1)?, 0);
+	assert_eq!(storage::ack(root)?, 0);
+	Ok(())
 }
 
 #[cfg(test)]

@@ -510,6 +510,7 @@ async fn a_refusal_in_a_side_projection_undoes_the_whole_message() -> Result<()>
 		("body_footfall", scan(1)),
 		("station_stock", outfitting(2)),
 		("body_organic", organic(1)),
+		("body_footfall", organic(1)),
 	] {
 		// Old footfall reports are not stored.
 		let message = with(message, "timestamp", json!(chrono::Utc::now().to_rfc3339()));

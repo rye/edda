@@ -37,6 +37,26 @@ fn scan(address: u64, at: &str, footfalled: Option<bool>) -> Value {
 	scan
 }
 
+fn organic(address: u64, at: &str, number: u8) -> Value {
+	json!({
+		"$schemaRef":"https://eddn.edcd.io/schemas/scanorganic/1",
+		"header":{"gameversion":"4.5.0.0"},
+		"message":{"event":"ScanOrganic","timestamp":at,"SystemAddress":address,
+			"StarSystem":"Footfall fixture","StarPos":[1,2,3],"BodyID":7,"ScanType":"Log",
+			"Genus":"$Codex_Ent_Fixture_Genus_Name;",
+			"Species":format!("$Codex_Ent_Fixture_{number:02}_Name;")}
+	})
+}
+
+fn jump(address: u64, at: &str, population: &Value) -> Value {
+	json!({
+		"$schemaRef":"https://eddn.edcd.io/schemas/journal/1",
+		"header":{"gameversion":"4.5.0.0"},
+		"message":{"event":"FSDJump","timestamp":at,"SystemAddress":address,
+			"StarSystem":"Footfall fixture","StarPos":[1,2,3],"Population":population}
+	})
+}
+
 fn with(mut envelope: Value, field: &str, value: Value) -> Value {
 	envelope["message"][field] = value;
 	envelope
@@ -77,6 +97,19 @@ fn visited(address: u64, at: &str) -> Row {
 		None,
 		None,
 	)
+}
+
+/// Every row with its physical version, which any rewrite changes. For a
+/// footfalled row that includes a lock.
+async fn versions(db: &mut PgConnection) -> Result<Vec<String>> {
+	Ok(sqlx::query_scalar(
+		"SELECT concat_ws(' ','footfall',ctid,xmin,CASE WHEN footfalled THEN xmax END,to_jsonb(f)) FROM edda_galaxy.body_footfall f
+		 UNION ALL
+		 SELECT concat_ws(' ','organic',ctid,xmin,to_jsonb(o)) FROM edda_galaxy.body_organic o
+		 ORDER BY 1",
+	)
+	.fetch_all(db)
+	.await?)
 }
 
 async fn clear(db: &mut PgConnection) -> Result<()> {
@@ -195,10 +228,10 @@ async fn footfall_is_sticky_and_otherwise_the_newest_scan_wins() -> Result<()> {
 
 	// Other evidence marks existing and new rows.
 	ingest_eddn(&mut db, &scan(2, &new, Some(false)), "live").await?;
-	mark_footfall(&mut db, 2, 7, old.parse()?).await?;
-	mark_footfall(&mut db, 3, 7, mid.parse()?).await?;
-	mark_footfall(&mut db, 4, 7, now + TimeDelta::hours(25)).await?;
-	mark_footfall(&mut db, 4, 7, now - TimeDelta::days(181)).await?;
+	mark_footfall(&mut db, "2", "7", old.parse()?).await?;
+	mark_footfall(&mut db, "3", "7", mid.parse()?).await?;
+	mark_footfall(&mut db, "4", "7", now + TimeDelta::hours(25)).await?;
+	mark_footfall(&mut db, "4", "7", now - TimeDelta::days(181)).await?;
 	ingest_eddn(&mut db, &scan(3, &new, Some(false)), "live").await?;
 	assert_eq!(
 		rows(&mut db).await?,
@@ -270,21 +303,14 @@ async fn populated_systems_and_expired_rows_are_dropped() -> Result<()> {
 	let mut db = database.connect().await?;
 	migrate_online(&mut db).await?;
 	let now = Utc::now();
-	let jump = |address: u64, population: Value| {
-		json!({
-			"$schemaRef":"https://eddn.edcd.io/schemas/journal/1",
-			"header":{"gameversion":"4.5.0.0"},
-			"message":{"event":"FSDJump","timestamp":ago(now, 50),"SystemAddress":address,
-				"StarSystem":"Footfall fixture","StarPos":[1,2,3],"Population":population}
-		})
-	};
+	let jump = |address, population: Value| jump(address, &ago(now, 50), &population);
 	let recent = ago(now, 1);
 	ingest_eddn(&mut db, &jump(1, json!(25_000)), "populated").await?;
 	ingest_eddn(&mut db, &jump(2, json!(0)), "empty").await?;
 	for address in [1, 2, 3] {
 		ingest_eddn(&mut db, &scan(address, &recent, Some(false)), "scan").await?;
 	}
-	mark_footfall(&mut db, 1, 8, now).await?;
+	mark_footfall(&mut db, "1", "8", now).await?;
 	assert_eq!(
 		rows(&mut db).await?,
 		[unvisited(2, &recent), unvisited(3, &recent)]
@@ -418,13 +444,311 @@ async fn projection_continues_without_the_table_and_upgrades() -> Result<()> {
 	let envelope = scan(5, &at, Some(false));
 	let report = ingest_eddn(&mut db, &envelope, "before upgrade").await?;
 	assert!(report.applied > 0);
-	mark_footfall(&mut db, 5, 7, at.parse()?).await?;
+	mark_footfall(&mut db, "5", "7", at.parse()?).await?;
 	assert!(crate::read_system(&mut db, 5).await?.is_some());
 
 	// The same connection starts projecting after the migration.
 	migrate(&mut db).await?;
 	assert!(ingest_eddn(&mut db, &envelope, "replay").await?.duplicate);
 	assert_eq!(rows(&mut db).await?, [unvisited(5, &at)]);
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires owned isolated PostgreSQL"]
+async fn exobiology_scans_and_flags_give_the_same_row_in_every_order() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	migrate_online(&mut db).await?;
+	let now = Utc::now();
+	let at = |hours| ago(now, hours);
+	let mut envelopes = vec![
+		// No flag of body 1 reports the visit, and the newest message is a Scan.
+		scan(1, &at(90), Some(false)),
+		organic(1, &at(60), 1),
+		scan(1, &at(30), Some(false)),
+		// Both kinds of evidence. The newest message is an exobiology scan.
+		scan(2, &at(90), Some(false)),
+		scan(2, &at(60), Some(true)),
+		organic(2, &at(30), 1),
+		organic(2, &at(45), 2),
+		// One time for both messages.
+		scan(3, &at(30), Some(false)),
+		organic(3, &at(30), 1),
+		// Known only from exobiology scans.
+		organic(4, &at(60), 1),
+		organic(4, &at(30), 1),
+		// Never visited.
+		scan(5, &at(30), Some(false)),
+	];
+	let mut seed = 0x9E37_79B9_7F4A_7C15;
+	for round in 0..60 {
+		sqlx::raw_sql(
+			"TRUNCATE edda_galaxy.body_footfall,edda_galaxy.body_organic,edda_galaxy.entity,
+				edda_galaxy.evidence",
+		)
+		.execute(&mut db)
+		.await?;
+		shuffle(&mut envelopes, &mut seed);
+		for envelope in &envelopes {
+			ingest_eddn(&mut db, envelope, "permutation").await?;
+		}
+		assert_eq!(
+			rows(&mut db).await?,
+			[
+				visited(1, &at(30)),
+				visited(2, &at(30)),
+				visited(3, &at(30)),
+				visited(4, &at(30)),
+				unvisited(5, &at(30)),
+			],
+			"round {round}: {envelopes:?}"
+		);
+		let before = versions(&mut db).await?;
+		for envelope in &envelopes {
+			let report = ingest_eddn(&mut db, envelope, "repeat").await?;
+			assert_eq!(report.applied, 0);
+		}
+		assert_eq!(versions(&mut db).await?, before, "round {round}");
+	}
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires owned isolated PostgreSQL"]
+async fn an_exobiology_scan_removes_the_body_from_the_search() -> Result<()> {
+	async fn found(db: &mut PgConnection) -> Result<Vec<String>> {
+		let query = serde_json::from_value(json!({"kind":"first_footfall"}))?;
+		let found = crate::find_exploration_target(
+			db,
+			&query,
+			[0.0; 3],
+			crate::ExplorationSearchBudget::default(),
+		)
+		.await?;
+		Ok(found["results"]
+			.as_array()
+			.context("results")?
+			.iter()
+			.map(|row| {
+				row["system_address"]
+					.as_str()
+					.unwrap_or_default()
+					.to_owned()
+			})
+			.collect())
+	}
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	migrate_online(&mut db).await?;
+	let now = Utc::now();
+	for address in [1, 2] {
+		ingest_eddn(&mut db, &scan(address, &ago(now, 2), Some(false)), "scan").await?;
+	}
+	assert_eq!(found(&mut db).await?, ["1", "2"]);
+	// The visit was before the scan that did not report it.
+	ingest_eddn(&mut db, &organic(1, &ago(now, 72), 1), "organic").await?;
+	assert_eq!(found(&mut db).await?, ["2"]);
+	ingest_eddn(&mut db, &scan(1, &ago(now, 1), Some(false)), "scan").await?;
+	assert_eq!(found(&mut db).await?, ["2"]);
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires owned isolated PostgreSQL"]
+async fn exobiology_scans_follow_the_rules_of_footfall_reports() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	migrate_online(&mut db).await?;
+	let now = Utc::now();
+	let recent = ago(now, 1);
+	let species = "SELECT count(*) FROM edda_galaxy.body_organic";
+
+	// The species of an old scan is kept, and its visit is not: a flag within the
+	// retention decides alone.
+	ingest_eddn(&mut db, &organic(1, &ago(now, 24 * 181), 1), "old").await?;
+	assert_eq!(rows(&mut db).await?, []);
+	ingest_eddn(&mut db, &scan(1, &recent, Some(false)), "scan").await?;
+	ingest_eddn(&mut db, &organic(1, &ago(now, 24 * 181), 2), "old").await?;
+	assert_eq!(rows(&mut db).await?, [unvisited(1, &recent)]);
+	assert_eq!(
+		sqlx::query_scalar::<_, i64>(species)
+			.fetch_one(&mut db)
+			.await?,
+		2
+	);
+
+	// Neither a wrong clock nor another world is evidence.
+	ingest_eddn(&mut db, &organic(1, &ago(now, -25), 1), "ahead").await?;
+	for version in ["3.8.0.0", "", "CAPI-Legacy-market"] {
+		let mut other_world = organic(1, &recent, 1);
+		other_world["header"]["gameversion"] = json!(version);
+		ingest_eddn(&mut db, &other_world, "other world").await?;
+	}
+	let analysed = with(organic(1, &recent, 1), "ScanType", json!("Analyse"));
+	assert!(ingest_eddn(&mut db, &analysed, "refused").await.is_err());
+	assert_eq!(rows(&mut db).await?, [unvisited(1, &recent)]);
+
+	// A populated system has no rows, and a row from before its population was
+	// known goes with the next exobiology scan.
+	let inhabited = json!(25_000);
+	ingest_eddn(&mut db, &jump(1, &recent, &inhabited), "populated").await?;
+	assert_eq!(rows(&mut db).await?.len(), 1);
+	ingest_eddn(&mut db, &organic(1, &recent, 1), "organic").await?;
+	assert_eq!(rows(&mut db).await?, []);
+
+	// Species that were stored before they were evidence, or that lost their row,
+	// mark the body again without a change to the species.
+	ingest_eddn(&mut db, &organic(2, &recent, 1), "organic").await?;
+	clear(&mut db).await?;
+	let report = ingest_eddn(&mut db, &organic(2, &recent, 1), "replay").await?;
+	assert!(report.duplicate);
+	assert_eq!(rows(&mut db).await?, [visited(2, &recent)]);
+
+	// Without migration 0065 the species is stored, and the later migration
+	// together with the stored species gives the row.
+	sqlx::raw_sql(
+		"DROP TABLE edda_galaxy.body_footfall;
+		 DELETE FROM edda_galaxy.migration WHERE version=65",
+	)
+	.execute(&mut db)
+	.await?;
+	let report = ingest_eddn(&mut db, &organic(3, &recent, 1), "organic").await?;
+	assert_eq!(report.classification, "applied");
+	assert_eq!(
+		sqlx::query_scalar::<_, i64>(species)
+			.fetch_one(&mut db)
+			.await?,
+		4
+	);
+	migrate(&mut db).await?;
+	let page = crate::organic::mark_footfalls(&mut db, None, 100).await?;
+	assert_eq!((page.bodies, page.marked), (3, 2));
+	assert_eq!(
+		rows(&mut db).await?,
+		[visited(2, &recent), visited(3, &recent)]
+	);
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires owned isolated PostgreSQL"]
+async fn stored_species_mark_the_same_rows_as_their_messages() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	migrate_online(&mut db).await?;
+	let now = Utc::now();
+	let precise = (now - TimeDelta::hours(5)).to_rfc3339_opts(SecondsFormat::Nanos, true);
+	ingest_eddn(&mut db, &jump(6, &ago(now, 9), &json!(7)), "populated").await?;
+	for envelope in [
+		scan(1, &ago(now, 3), Some(false)),
+		organic(1, &ago(now, 8), 1),
+		// The newest scan of any species counts.
+		organic(HIGH, &ago(now, 4), 1),
+		organic(HIGH, &precise, 2),
+		organic(3, &precise, 1),
+		organic(20, &ago(now, 2), 1),
+		// Numeric order differs from text order.
+		with(organic(20, &ago(now, 2), 1), "BodyID", json!(9)),
+		with(organic(20, &ago(now, 2), 1), "BodyID", json!(10)),
+		with(organic(20, &ago(now, 2), 1), "BodyID", json!(100)),
+		organic(5, &ago(now, 24 * 181), 1),
+		organic(6, &ago(now, 1), 1),
+	] {
+		ingest_eddn(&mut db, &envelope, "eddn").await?;
+	}
+	let state = "SELECT jsonb_agg(to_jsonb(f) ORDER BY system_address,body_id)
+		FROM edda_galaxy.body_footfall f";
+	let expected: Value = sqlx::query_scalar(state).fetch_one(&mut db).await?;
+	assert_eq!(rows(&mut db).await?.len(), 7);
+
+	// The state that an earlier worker left: the flags of the Scan, and no visit.
+	clear(&mut db).await?;
+	ingest_eddn(&mut db, &scan(1, &ago(now, 3), Some(false)), "replay").await?;
+	let mut after = None;
+	let mut total = crate::organic::MarkedPage::default();
+	loop {
+		let page = crate::organic::mark_footfalls(&mut db, after.as_ref(), 2).await?;
+		total.bodies += page.bodies;
+		total.marked += page.marked;
+		after = page.last.or(after);
+		if page.bodies < 2 {
+			break;
+		}
+	}
+	assert_eq!((total.bodies, total.marked), (9, 7));
+	let marked: Value = sqlx::query_scalar(state).fetch_one(&mut db).await?;
+	assert_eq!(marked, expected);
+
+	let before = versions(&mut db).await?;
+	let page = crate::organic::mark_footfalls(&mut db, None, 100).await?;
+	assert_eq!((page.bodies, page.marked), (9, 0));
+	assert_eq!(versions(&mut db).await?, before);
+	pg.stop().await?;
+	Ok(())
+}
+
+/// Every writer of `body_footfall` at once, over the same few bodies. A deadlock
+/// would end one of them with an error.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires owned isolated PostgreSQL"]
+async fn concurrent_writers_do_not_deadlock() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	migrate_online(&mut db).await?;
+	let now = Utc::now();
+	// Expired rows keep every writer pruning.
+	sqlx::raw_sql(
+		"INSERT INTO edda_galaxy.body_footfall(x,y,z,observed_at,footfalled,system_address,body_id)
+		 SELECT n,0,0,now()-interval '181 days',false,(n%4+1)::text,n+10 FROM generate_series(1,600) n",
+	)
+	.execute(&mut db)
+	.await?;
+	let mut writers = tokio::task::JoinSet::new();
+	for writer in 0..6_i64 {
+		let mut db = database.connect().await?;
+		writers.spawn(async move {
+			let mut after = None;
+			for n in 0..150 {
+				let address = u64::try_from((n * (writer + 1)) % 4 + 1)?;
+				let at = ago(now, 200 - n);
+				match writer {
+					0 | 1 => {
+						ingest_eddn(&mut db, &scan(address, &at, Some(false)), "scan").await?;
+					}
+					2 | 3 => {
+						let number = u8::try_from(n % 3)?;
+						ingest_eddn(&mut db, &organic(address, &at, number), "organic").await?;
+					}
+					_ => {
+						let page =
+							crate::organic::mark_footfalls(&mut db, after.as_ref(), 3).await?;
+						after = page.last;
+					}
+				}
+			}
+			anyhow::Ok(())
+		});
+	}
+	while let Some(result) = writers.join_next().await {
+		result??;
+	}
+	let mut expected = Vec::new();
+	for address in 1..=4_u64 {
+		let reported =
+			|n: &i64| (1..=4).any(|factor| n * factor % 4 + 1 == i64::try_from(address).unwrap());
+		let newest = (0..150).rev().find(reported).context("a report")?;
+		expected.push(visited(address, &ago(now, 200 - newest)));
+	}
+	sqlx::query("DELETE FROM edda_galaxy.body_footfall WHERE body_id<>7")
+		.execute(&mut db)
+		.await?;
+	assert_eq!(rows(&mut db).await?, expected);
 	pg.stop().await?;
 	Ok(())
 }

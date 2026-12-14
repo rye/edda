@@ -384,7 +384,7 @@ async fn searches_start_from_stations_or_systems_and_agree() -> Result<()> {
 		 SELECT '2026-10-01T00:00:00Z',3,(1000+n)::text,'module',
 			ARRAY(SELECT 'int_fixture'||s FROM generate_series(1,40) s)
 				|| CASE WHEN n%2=1 THEN ARRAY['int_half'] ELSE '{}' END
-				|| CASE WHEN n%400=5 THEN ARRAY['int_rare'] ELSE '{}' END
+				|| CASE WHEN n%40=5 THEN ARRAY['int_rare'] ELSE '{}' END
 		 FROM generate_series(1,2000) n",
 	)
 	.execute(&mut db)
@@ -407,14 +407,14 @@ async fn searches_start_from_stations_or_systems_and_agree() -> Result<()> {
 	);
 	// Station 1011 has only a name that two systems share.
 	assert_eq!(markets(half), [1001, 1003, 1005, 1007, 1009, 1013, 1015]);
-	let rare = find_stock(&mut db, Kind::Module, "$int_rare_name;", origin, 900.0, 9).await?;
-	assert_eq!(markets(rare), [1005, 1405, 1805]);
+	let rare = find_stock(&mut db, Kind::Module, "$int_rare_name;", origin, 100.0, 9).await?;
+	assert_eq!(markets(rare), [1005, 1045, 1085]);
 	for (kind, name) in [(Kind::Module, "int_none"), (Kind::Ship, "int_half")] {
 		let rows = find_stock(&mut db, kind, name, origin, 50.0, 9).await?;
 		assert_eq!(rows, [] as [Value; 0]);
 	}
 	assert!(
-		find_stock(&mut db, Kind::Ship, "a", origin, 1e9, 9)
+		find_stock(&mut db, Kind::Ship, "a", origin, 100.1, 9)
 			.await
 			.is_err()
 	);
@@ -450,7 +450,7 @@ async fn searches_start_from_stations_or_systems_and_agree() -> Result<()> {
 		let rows: Vec<Value> = search(sql, sparse).fetch_all(&mut db).await?;
 		found.push(rows);
 	}
-	assert_eq!(found[0].len(), 1);
+	assert_eq!(found[0].len(), 3);
 	assert_eq!(found[0], found[1]);
 	pg.stop().await?;
 	Ok(())

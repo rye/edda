@@ -13,9 +13,12 @@ use std::sync::Once;
 /// `source` of every row, numbered as in the body projections.
 const EDDN: i16 = 3;
 /// Stations that list a symbol, up to which a search starts from them instead of
-/// from the nearby systems. Both find the same stations.
-const SPARSE: i64 = 256;
-const MAX_RADIUS_LY: f64 = 1_000.0;
+/// from the nearby systems. Both find the same stations. The first costs a few
+/// lookups per station at any distance.
+const SPARSE: i64 = 4_096;
+/// Bounds a search that starts from the nearby systems. The index holds only two
+/// axes, so near Sol 100 Ly already means reading about 90,000 systems.
+const MAX_RADIUS_LY: f64 = 100.0;
 /// Outcome of a message that cannot be stored because the table is missing.
 pub const UNSUPPORTED: &str = "unsupported_schema";
 pub const MISSING: &str = "the station stock table is missing; run migrate (migration 0063)";

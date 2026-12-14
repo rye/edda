@@ -632,13 +632,10 @@ mod tests {
 		let mut db = database.connect().await?;
 		edda_galaxy::migrate(&mut db).await?;
 		edda_galaxy::migrate(&mut db).await?;
-		assert_migrations(
-			&mut db,
-			&[
-				36, 44, 45, 47, 48, 49, 51, 52, 53, 54, 56, 57, 58, 59, 60, 65,
-			],
-		)
-		.await?;
+		let transactional = [
+			36, 44, 45, 47, 48, 49, 51, 52, 53, 54, 56, 57, 58, 59, 60, 65,
+		];
+		assert_migrations(&mut db, &transactional).await?;
 		edda_galaxy::migrate_online(&mut db).await?;
 		assert_migrations(
 			&mut db,

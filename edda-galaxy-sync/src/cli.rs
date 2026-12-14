@@ -470,6 +470,7 @@ impl Command {
 			Self::FillGaps { .. } => "edda-archive-fill-gaps",
 			Self::Backfill(options) => options.component(),
 			Self::ExplorerTiles(_) => "edda-explorer-tiles",
+			Self::ReplayFootfall { .. } => "edda-footfall-replay",
 			Self::Migrate => "edda-galaxy-migrate",
 			Self::CoverageSnapshot { .. } => "edda-coverage-snapshot",
 			Self::StorageReport

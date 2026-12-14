@@ -183,7 +183,13 @@ fn capture_never_waits_long_for_retention_the_ledger_or_commands() -> Result<()>
 			while !done.load(Ordering::Relaxed) {
 				let pass = retention.pass(&|| done.load(Ordering::Relaxed))?;
 				deleted.fetch_add(pass.deleted, Ordering::Relaxed);
-				let wal = root.join("queue.sqlite-wal").metadata()?.len();
+				// The WAL is missing while no connection to the queue is open,
+				// as before the first pass that finds a ledger.
+				let wal = match root.join("queue.sqlite-wal").metadata() {
+					Ok(metadata) => metadata.len(),
+					Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+					Err(error) => return Err(error.into()),
+				};
 				largest_wal.fetch_max(wal, Ordering::Relaxed);
 				let pause = if pass.next == Next::More { 1 } else { 20 };
 				std::thread::sleep(Duration::from_millis(pause));

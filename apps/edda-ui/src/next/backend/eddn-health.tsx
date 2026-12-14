@@ -17,9 +17,9 @@ const shapes: Record<Verdict, ReactNode> = {
 	unknown: <><circle className="open" cx="12" cy="12" r="9.5" /><path d="M9.2 9.6a2.8 2.8 0 1 1 4 2.6c-.8.4-1.2.9-1.2 1.8M12 17v.2" /></>,
 };
 
-const moment = (value?: string | null) => value ? time(Date.parse(value) / 1000) : "—";
-const name = ({ host, root }: EddnWorker) => `${host}:${root}`;
-const ago = (seconds?: number) => seconds === undefined ? "—" : `${duration(seconds)} ago`;
+export const moment = (value?: string | null) => value ? time(Date.parse(value) / 1000) : "—";
+export const name = ({ host, root }: EddnWorker) => `${host}:${root}`;
+export const ago = (seconds?: number) => seconds === undefined ? "—" : `${duration(seconds)} ago`;
 const rate = (value: number) => number(value, value < 10 ? 1 : 0);
 const size = (value?: Numeric) => value == null ? "—" : bytes(value);
 
@@ -176,13 +176,19 @@ function useClock() {
 	return clock;
 }
 
-/** Judges EDDN capture from the workers' published status and this page's recent samples. */
-export function EddnHealth() {
+/**
+ * Judges EDDN capture from the workers' published status and this page's recent
+ * samples. `children` renders more about the worker that the card shows.
+ */
+export function EddnHealth({ children }: { children?: (result: Assessment) => ReactNode }) {
 	const credentials = useContext(sessionContext);
 	const { data, status } = useFeed<EddnStatusFeed>("eddn-status", credentials);
 	const { capture, receivedAt, retrying } = useCaptureStatus(credentials);
 	const { now, resumed } = useClock();
 	// Safe during render: repeating a sample changes nothing.
 	const result = assess(observe(data?.workers), { feed: data, error: status, capture, captureReceivedAt: receivedAt, resumed: now - resumed < RESUME_WAIT_MS, now });
-	return <HealthCard result={result} capture={capture} captureAge={(now - receivedAt) / 1000} retrying={retrying} />;
+	return <>
+		<HealthCard result={result} capture={capture} captureAge={(now - receivedAt) / 1000} retrying={retrying} />
+		{children?.(result)}
+	</>;
 }

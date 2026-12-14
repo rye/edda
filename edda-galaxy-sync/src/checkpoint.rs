@@ -9,11 +9,11 @@
 //! ledger, and only then renames the ACK. A crash in between leaves a recorded
 //! outcome without an ACK, which replay repeats harmlessly; an ACK without a
 //! recorded outcome would make a message look untracked.
-use crate::{patience::Patience, storage};
+use crate::{patience::Patience, refusal, storage};
 use anyhow::{Context, Result, ensure};
 use edda_eddn::{
 	Connections,
-	outcomes::{Entry, Ledger},
+	outcomes::{Classification, Entry, Ledger},
 	retry::{Gate, Step},
 };
 use edda_galaxy::write_timing::{Phase, record};
@@ -151,6 +151,8 @@ pub struct Worker {
 	/// process saw an error, or a previous one stopped in between.
 	doubtful: bool,
 	entries: Vec<Entry>,
+	/// Messages the database refused since it last accepted one.
+	refusals: u32,
 	gate: Gate,
 	connections: Option<Connections>,
 }
@@ -166,6 +168,7 @@ impl Worker {
 			ledger: Some(Ledger::open(root)?),
 			doubtful: true,
 			entries: Vec::new(),
+			refusals: 0,
 			gate: Gate::default(),
 			connections: None,
 		})
@@ -215,10 +218,59 @@ impl Worker {
 			previous.checked_add(1) == Some(sequence),
 			"checkpoint requires a contiguous completed prefix"
 		);
+		if refusal::is_accepted(&report) {
+			self.refusals = 0;
+		}
 		self.latest = Some((sequence, report));
 		self.entries.push(entry);
 		self.cadence.completed();
 		Ok(())
+	}
+	/// Call with each report before [`Self::completed`]. The first refusal
+	/// publishes everything before it. From there on the ACK waits until the
+	/// database accepts a message, so a database that refuses everything stops
+	/// the worker with the whole run unrecorded.
+	pub async fn watch_refusals(
+		&mut self,
+		db: &mut PgConnection,
+		patience: &mut Patience,
+		report: &Value,
+	) -> Result<()> {
+		if !refusal::is_refused(report) {
+			return Ok(());
+		}
+		// A rewound worker meets refusals that were decided before.
+		if let Some(n) = report["sequence"].as_u64() {
+			let held = patience
+				.run("reading an earlier outcome", async || {
+					self.ledger(|_, ledger| ledger.held(n, n, 1))
+				})
+				.await?;
+			if let [held] = held.as_slice()
+				&& Classification::parse(&held.classification) == Some(Classification::Rejected)
+			{
+				return Ok(());
+			}
+		}
+		if self.refusals == 0 {
+			self.publish(db, patience).await?;
+		}
+		self.refusals += 1;
+		ensure!(
+			self.refusals < refusal::MAX_RUN,
+			"the database refused {} messages without accepting one, so the fault is probably not in the messages; they stay unacknowledged after sequence {}. Last refusal: {}",
+			self.refusals,
+			self.durable,
+			report["error"].as_str().unwrap_or_default()
+		);
+		Ok(())
+	}
+	/// A finite run ends here, so an open run of refusals is recorded as it is.
+	pub fn settle(&mut self) {
+		self.refusals = 0;
+	}
+	fn held_back(&self) -> bool {
+		self.refusals > 0 && self.entries.len() < refusal::MAX_HELD_BACK
 	}
 	/// A rewound worker meets messages that retention already deleted. Only
 	/// handled messages are ever deleted, so a missing sequence with a recorded
@@ -255,11 +307,11 @@ impl Worker {
 		}
 		Ok(())
 	}
-	/// Flush WAL on the projection connection, then publish any completed tail.
-	/// The flush commits its transaction first, so none is open while storage
-	/// refuses the publication.
+	/// Flush WAL on the projection connection, then publish any completed tail,
+	/// unless it is part of an undecided run of refusals. The flush commits its
+	/// transaction first, so none is open while storage refuses the publication.
 	pub async fn publish(&mut self, db: &mut PgConnection, patience: &mut Patience) -> Result<()> {
-		if self.latest.is_some() {
+		if self.latest.is_some() && !self.held_back() {
 			let wal = flush_wal(db).await?;
 			patience
 				.run("publishing the ACK", async || self.flush(&wal))

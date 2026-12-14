@@ -25,6 +25,7 @@ mod patience;
 #[cfg(test)]
 mod patience_tests;
 mod performance;
+mod refusal;
 mod reporting;
 mod retirement;
 mod scope;
@@ -77,6 +78,9 @@ struct Progress {
 	deferred: u64,
 	#[serde(default)]
 	outside: u64,
+	/// Archive records that carry impossible data.
+	#[serde(default)]
+	implausible: u64,
 	#[serde(default)]
 	skipped_future_patches: u64,
 	#[serde(default)]
@@ -291,7 +295,8 @@ struct Projected {
 	entry: Entry,
 }
 /// Project one message. Only a database or lasting storage failure is an error;
-/// a message that cannot be projected is an outcome.
+/// a message that cannot be projected, or whose data the database refuses, is an
+/// outcome.
 async fn project(
 	connection: &mut sqlx::PgConnection,
 	scope: &scope::Scope,
@@ -303,7 +308,11 @@ async fn project(
 	let start = Instant::now();
 	let parsed = serde_json::from_slice::<Value>(&message.payload);
 	record(Phase::Decode, start, &parsed, |_| 0);
-	let schema = parsed.as_ref().ok().map(|v| v["$schemaRef"].clone());
+	// Reports are stored, so they must not repeat a nested value.
+	let schema = parsed
+		.as_ref()
+		.ok()
+		.map(|v| Value::from(v["$schemaRef"].as_str()));
 	let event = parsed
 		.as_ref()
 		.ok()
@@ -316,10 +325,13 @@ async fn project(
 	let report = match outcome {
 		Ok(r) => json!({"sequence":n,"schema":schema,"report":r}),
 		Err(e) => {
-			if e.downcast_ref::<sqlx::Error>().is_some() {
+			let refused = refusal::report(n, schema.as_ref(), &e);
+			if refused.is_none() && e.downcast_ref::<sqlx::Error>().is_some() {
 				return Err(e);
 			}
-			let report = json!({"sequence":n,"classification":"rejected","error":format!("{e:#}"),"schema":schema});
+			let report = refused.unwrap_or_else(
+				|| json!({"sequence":n,"classification":"rejected","error":format!("{e:#}"),"schema":schema}),
+			);
 			// Send the queued rollback, so that no transaction stays open while
 			// storage refuses the quarantine or the next message.
 			connection.ping().await?;
@@ -583,6 +595,9 @@ async fn project_spool(
 			)
 			.await?;
 			println!("{}", serde_json::to_string(&report)?);
+			checkpoint
+				.watch_refusals(&mut connection, &mut patience, &report)
+				.await?;
 			// Commits (asynchronous) and quarantine precede publication, which
 			// flushes WAL synchronously before the ACK rename. A crash replays at
 			// most the unpublished batch through canonical deduplication; raw
@@ -602,6 +617,10 @@ async fn project_spool(
 		tick();
 		revive(&mut retention)?;
 		if once {
+			// A worker that must restart leaves an open run undecided.
+			if patience.check_executable().is_ok() {
+				checkpoint.settle();
+			}
 			break;
 		}
 		checkpoint
@@ -965,17 +984,25 @@ async fn import_verified(
 			handle.block_on(budget.check(&mut connection))?;
 			match handle.block_on(scope::eddn_decision(&mut connection, &scope, &v))? {
 				scope::Decision::Selected => {
-					let report = handle.block_on(scope::write_eddn(
+					match handle.block_on(scope::write_eddn(
 						&mut connection,
 						&v,
 						&format!("edgalaxydata:{identity}"),
-					))?;
-					duplicates += u64::from(report.duplicate);
-					progress.skipped_future_patches += report.skipped_future_patches;
-					progress.dropped_older_fields += report.dropped_older_fields;
-					progress.selected += 1;
-					if !report.ignored {
-						reporting.borrow_mut().archive(&v);
+					)) {
+						Ok(report) => {
+							duplicates += u64::from(report.duplicate);
+							progress.skipped_future_patches += report.skipped_future_patches;
+							progress.dropped_older_fields += report.dropped_older_fields;
+							progress.selected += 1;
+							if !report.ignored {
+								reporting.borrow_mut().archive(&v);
+							}
+						}
+						Err(error) if error.is::<edda_galaxy::Implausible>() => {
+							eprintln!("skipped archive record {n}: {error:#}");
+							progress.implausible += 1;
+						}
+						Err(error) => return Err(error),
 					}
 				}
 				scope::Decision::Outside => progress.outside += 1,
@@ -1057,7 +1084,16 @@ async fn retry_rejected(
 		};
 		guard.check(&limit)?;
 		let scope = scope::Scope::load(root)?;
-		let report = scope::ingest(&mut connection, &scope, &v, "eddn-recovered-wire").await?;
+		let report = match scope::ingest(&mut connection, &scope, &v, "eddn-recovered-wire").await {
+			Ok(report) => report,
+			Err(e) => {
+				if !e.is::<edda_galaxy::Implausible>() && refusal::describe(&e).is_none() {
+					return Err(e);
+				}
+				eprintln!("still rejected {}: {e:#}", p.display());
+				continue;
+			}
+		};
 		atomic(
 			&p.with_extension("projected.json"),
 			&json!({"schema":v["$schemaRef"],"report":report}),

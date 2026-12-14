@@ -1,5 +1,5 @@
 //! Reported footfall on landable planets, for nearest-target searches.
-use crate::{Patch, id};
+use crate::{Patch, id, plausible::MAX_COORDINATE_LY};
 use anyhow::{Context, Result};
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use serde_json::Value;
@@ -11,10 +11,6 @@ const RETENTION: TimeDelta = TimeDelta::days(180);
 /// Expired rows removed by one write. A write adds at most one row, so any
 /// limit above one works off a backlog.
 const PRUNE_LIMIT: i64 = 4;
-/// Every system lies well within this distance of Sol on each axis. A `GiST`
-/// index rejects extreme coordinates, and that database error would stop the
-/// worker at the same message after every restart.
-const MAX_COORDINATE_LY: f64 = 1e6;
 
 struct Observation<'a> {
 	system_address: &'a str,

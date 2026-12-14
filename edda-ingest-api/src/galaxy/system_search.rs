@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 /// Bounds the whole request, including resolving the commander position.
-const DEADLINE: Duration = Duration::from_secs(7);
+pub(super) const DEADLINE: Duration = Duration::from_secs(7);
 /// When the search must stop starting batches. The last one can take two
 /// seconds, and the partial answer still has to arrive before the deadline.
 const LAST_BATCH: Duration = Duration::from_millis(4500);
@@ -47,4 +47,4 @@ async fn search(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value>, E
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -11,8 +11,10 @@ use std::time::SystemTime;
 pub mod backfill;
 mod chunks;
 mod directory;
+mod exploration_search;
 pub mod explorer;
 pub use directory::{DirectorySystem, directory_box, directory_prefix};
+pub use exploration_search::{ExplorationSearchBudget, find_exploration_target};
 #[cfg(test)]
 extern crate self as edda_galaxy;
 #[cfg(test)]
@@ -21,7 +23,10 @@ use edda_test_support::IsolatedPostgres;
 use std::time::Duration;
 mod body_values;
 mod footfall;
+mod nearest;
+mod plausible;
 pub use footfall::{mark_footfall, replay_footfall};
+pub use plausible::Implausible;
 mod signals;
 mod station_search;
 mod stations;
@@ -613,6 +618,7 @@ fn eddn_patches(envelope: &Value) -> Result<Vec<Patch>> {
 	{
 		ensure!(m["event"] == *expected, "schema/event mismatch");
 	}
+	plausible::check_message(m)?;
 	let time = timestamp(&m["timestamp"])?;
 	let mut patches = vec![];
 	if expected_event.is_none() {
@@ -652,6 +658,7 @@ fn eddn_patches(envelope: &Value) -> Result<Vec<Patch>> {
 			data["bodyCount"] = count.clone();
 		}
 		data["coords"] = coords(&m["StarPos"])?;
+		plausible::check_coordinates(&data["coords"])?;
 		patches.push(patch("system", address.clone(), &time, data));
 		patches.extend(eddn_body_patch(m, event, &address, &time)?);
 		patches.extend(eddn_station_patch(m, event, system, &address, &time)?);

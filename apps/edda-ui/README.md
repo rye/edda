@@ -537,6 +537,10 @@ is unavailable. The import map continues to show historical import coverage.
   `POST /v1/dashboard/search/systems`. Unknown values never match a cutoff. A
   blank radius means 100 ly, or no limit with a name. When the search runs out
   of time, the page says within which distance the results are complete.
+- **Exploration** finds the nearest bodies with no footfall reported, a high
+  estimated scan value or biological signals, through
+  `POST /v1/dashboard/search/exploration`. "No footfall reported" is what a
+  public scan said at the time shown. Someone may have landed since.
 
 Every search is measured from the commander's last confirmed position unless a
 center system is chosen. The result names the center that was used and how old

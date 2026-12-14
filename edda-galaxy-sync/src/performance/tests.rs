@@ -113,7 +113,7 @@ async fn a_window_is_attributed_scrubbed_planned_and_reported() -> Result<()> {
 		"SELECT 'planted-five', pg_sleep(0.8) AS shell",
 	)
 	.await?;
-	// The rule needs half a minute, which the fixture does not spend.
+	// The rule needs five seconds, which the fixture does not spend.
 	let originals = &session.originals;
 	let (_, cancelled) = session
 		.activity
@@ -128,6 +128,7 @@ async fn a_window_is_attributed_scrubbed_planned_and_reported() -> Result<()> {
 	assert_eq!(cancelled.running_samples, 1);
 	assert!(cancelled.longest_running_ms >= 300.);
 	cancelled.longest_running_ms = 40_000.;
+	cancelled.executing_ms = 40_000.;
 	let summary = session.round(None).await?;
 	assert_eq!(summary["collected"], true, "{summary}");
 	assert_eq!(summary["state"], "collecting");
@@ -378,6 +379,11 @@ async fn an_ordinary_login_collects_what_it_is_granted() -> Result<()> {
 
 	// Statistics about other logins need a role membership. Without it, the
 	// collector says so instead of failing.
+	// Long enough to rank among the statements a window keeps. The server tells
+	// statements apart by their columns, not by the names of those.
+	admin
+		.execute("SELECT pg_sleep(0.5) AS before_the_grant, true, true")
+		.await?;
 	let mut session = open(database.options().username("collector")).await?;
 	session.round(None).await?;
 	let limited = session.round(None).await?;
@@ -385,7 +391,6 @@ async fn an_ordinary_login_collects_what_it_is_granted() -> Result<()> {
 	let detail = limited["detail"].as_str().unwrap();
 	assert!(detail.contains("pg_read_all_stats"), "{detail}");
 	assert!(detail.contains("pg_stat_statements_reset"), "{detail}");
-	session.db.close().await?;
 
 	admin
 		.execute(
@@ -395,8 +400,16 @@ async fn an_ordinary_login_collects_what_it_is_granted() -> Result<()> {
 			GRANT writer TO collector WITH SET TRUE, INHERIT FALSE",
 		)
 		.await?;
-	let mut session = open(database.options().username("collector")).await?;
-	session.round(None).await?;
+	// A running collector now sees the other logins' history, which is not new.
+	let full = session.round(None).await?;
+	assert_eq!(full["state"], "collecting", "{full}");
+	let history: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM edda_galaxy.query_window JOIN edda_galaxy.query_statement USING (query_id)
+		WHERE text LIKE '%before_the_grant%'",
+	)
+	.fetch_one(&mut admin)
+	.await?;
+	assert_eq!(history, 0);
 	let mut writer = PgConnection::connect_with(
 		&database
 			.options()

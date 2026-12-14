@@ -176,6 +176,10 @@ async fn undo_old_statements(db: &mut PgConnection) -> Result<()> {
 /// Drop what migrations after 0059 added, so that a rolled back store can be
 /// compared with the earlier schema.
 async fn drop_later_relations(db: &mut PgConnection, earlier: &[String]) -> Result<()> {
+	// Migration 0066 only sets this option.
+	sqlx::raw_sql("ALTER TABLE edda_galaxy.entity RESET (autovacuum_analyze_scale_factor)")
+		.execute(&mut *db)
+		.await?;
 	for (prefix, kind) in [("r ", "TABLE"), ("i ", "INDEX")] {
 		for name in names(db).await? {
 			let Some(relation) = name.strip_prefix(prefix) else {

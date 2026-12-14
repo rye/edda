@@ -2,7 +2,8 @@
 // state table). `system` stays a decimal string so 64-bit addresses survive.
 import { maxDistance, maxPitch, minDistance, minPitch, normalizeYaw, type Camera } from "./camera";
 
-export type Layer = "density" | "age";
+/** What the map shows: `realistic` is the default and is left out of the URL. */
+export type Layer = "realistic" | "density" | "age";
 export interface ViewState {
 	camera: Camera;
 	/** Stale threshold in months, or null for none. */
@@ -47,7 +48,7 @@ export function encodeViewSearch(state: ViewState): Record<string, string | numb
 	return {
 		m: camera.mode, t: `${x},${y},${z}`, d: camera.distance, yaw: camera.yaw, pitch: camera.pitch,
 		...age !== null && { age },
-		...layer !== "density" && { layer },
+		...layer !== "realistic" && { layer },
 		...system !== null && { system },
 	};
 }
@@ -114,7 +115,7 @@ export function decodeViewState(search: SearchInput, defaults: ViewState, ageMon
 	const state = roundViewState({
 		camera,
 		age: age !== undefined && age > 0 && (!ageMonths || ageMonths.includes(age)) ? age : base.age,
-		layer: layerText === "density" || layerText === "age" ? layerText : base.layer,
+		layer: layerText === "realistic" || layerText === "density" || layerText === "age" ? layerText : base.layer,
 		system: systemText !== undefined && validAddress(systemText) ? systemText : base.system,
 	});
 	const canonical = encodeViewSearch(state);

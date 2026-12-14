@@ -21,6 +21,9 @@ export const landmarks: readonly OverlayLandmark[] = [
 	{ name: "Colonia", position: { x: -9530.5, y: -910.28125, z: 19808.125 } },
 ];
 
+/** Segments with an end farther than this many CSS pixels from the origin are not stroked. */
+const offscreenLimit = 50_000;
+
 /** Grid spacing on the plane: a power of ten giving roughly ten lines across the view. */
 export function gridSpacing(distance: number) {
 	return 10 ** Math.max(0, Math.round(Math.log10(Math.max(distance, 1) / 4)));
@@ -44,6 +47,8 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 	const segment = (a: Vec3, b: Vec3) => {
 		const from = at(a), to = at(b);
 		if (!from || !to) return;
+		// A segment that passes close to the eye projects far off screen; stroking it is slow and shows nothing.
+		if (Math.max(Math.abs(from.x), Math.abs(from.y), Math.abs(to.x), Math.abs(to.y)) > offscreenLimit) return;
 		ctx.moveTo(from.x, from.y);
 		ctx.lineTo(to.x, to.y);
 	};

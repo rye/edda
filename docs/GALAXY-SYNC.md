@@ -1870,7 +1870,8 @@ COMMIT;
 Migration 0063 adds `edda_galaxy.station_stock`, filled from Live `outfitting/2`,
 `outfitting/3` and `shipyard/2` messages. The
 [galaxy crate](../edda-galaxy/README.md#modules-and-ships-for-sale) describes the
-row rules. The migration creates an empty table and locks no existing one. A
+row rules. The migration creates an empty table and its empty index in one short
+transaction. It locks no existing table, so workers and readers keep running. A
 store that already has later migrations installs it in the same way.
 
 Run `migrate`, grant access, then restart the worker, in that order. The listener
@@ -1893,15 +1894,21 @@ messages before the table existed, repeat them with `--include-projected`.
 `fill-gaps` treats `Outfitting` and `Shipyard` as new families, so days that it had
 filled are pending again for those two.
 
+A replay of 7,400 of these messages (107 MB, 1,949 stations) took 11 seconds and
+179 MB of WAL in a disposable cluster on a local SSD. `station_stock` grew to 14
+MB and its indexes to 7 MB, and `entity` grew by 23 MB, part of which vacuum
+makes available again. Repeating the replay took 3.5 seconds and changed no row.
+
 One published day had 33,868 messages for about 4,900 stations. Projecting it
-took 16 to 18 MB of WAL and 1.3 to 2.3 seconds per 1,000 messages, including the
-station's `entity` row, in a disposable cluster on a local SSD. Half of the
-messages brought a first or changed list, and they cause most of that: such a
-list is indexed in full. A repeated list updates one small row. A module list
-averages 3.3 KB compressed. Freshly filled, the table and its indexes take about
-5.9 KB per station with both lists, or 1.8 GB for 300,000 stations. After that
-day of changes the space was 12.9 KB per station, part of which later writes
-reuse.
+took 16 to 18 MB of WAL and 1.3 to 2.3 seconds per 1,000 messages. Half of them
+brought a first or changed list, and they cause most of that: such a list is
+indexed in full. A repeated list updates one small row.
+
+A module list averages 500 symbols and 3.3 KB compressed, a ship list 21 symbols
+and 0.4 KB. Freshly filled, a station with both lists takes 4.5 KB in the table
+and 1.4 KB in its indexes, so 300,000 stations take 1.4 GB and 0.4 GB. Changed
+lists leave dead rows behind until vacuum runs: after that day, without a
+vacuum, the space was 12.9 KB per station.
 
 To return to a binary without migration 0063, stop every writer and run:
 

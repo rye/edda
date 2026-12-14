@@ -25,6 +25,7 @@ async fn install_historical_index(db: &mut PgConnection, version: i32, sql: &str
 }
 
 async fn restore_version_38_intent(db: &mut PgConnection) -> Result<()> {
+	historical::undo_drop(db).await?;
 	// Recreate an interruption before 38 was finalized or 46 started.
 	sqlx::raw_sql(
 		"DROP INDEX edda_galaxy.galaxy_system_record_location_chunk, edda_galaxy.galaxy_system_prefix, edda_galaxy.galaxy_system_xz, edda_galaxy.galaxy_system_settled_xz, edda_galaxy.galaxy_system_described_xz;
@@ -252,7 +253,7 @@ async fn online_address_migration() -> Result<()> {
 		.await?
 	);
 	let retained: Vec<(i32, String, Value)> = sqlx::query_as(
-		"SELECT version,checksum,shape FROM edda_galaxy.migration WHERE version NOT IN (38,46,50,62) ORDER BY version",
+		"SELECT version,checksum,shape FROM edda_galaxy.migration WHERE version NOT IN (38,46,50,62,64) ORDER BY version",
 	)
 	.fetch_all(&mut db)
 	.await?;
@@ -366,7 +367,7 @@ async fn online_record_location_migration() -> Result<()> {
 		versions,
 		[
 			36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57, 58, 59, 60, 61, 62, 63,
-			65, 66, 67
+			64, 65, 66, 67
 		]
 	);
 

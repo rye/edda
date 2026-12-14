@@ -197,6 +197,15 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 		tx.rollback().await?;
 	}
 	assert!(check(&mut db, true).await?);
+	// Migration 0064 drops two registered views, which may not come back.
+	edda_galaxy::migrate_online(&mut db).await?;
+	assert!(check(&mut db, true).await?);
+	let mut tx = db.begin().await?;
+	sqlx::raw_sql("CREATE VIEW edda_galaxy.baseline_chunk AS SELECT 1 AS v")
+		.execute(&mut *tx)
+		.await?;
+	assert_eq!(inspect(&mut tx).await, Err("unregistered catalog relation"));
+	tx.rollback().await?;
 	// Effective per-column SELECT is sufficient; a table-level grant is unnecessary.
 	sqlx::query("CREATE ROLE fixture_catalog_reader NOLOGIN")
 		.execute(&mut db)

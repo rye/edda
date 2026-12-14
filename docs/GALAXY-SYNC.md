@@ -61,6 +61,10 @@ watchdog and storage budget active.
 
 ## Upgrade the system record location index
 
+The command below applies every missing online migration. One of them
+[drops what earlier programs need](#drop-the-xy-index-and-the-old-record-names), so
+read that section first.
+
 When upgrading to a build with migration 0046, stop the importer. Set
 `DATABASE_URL` to the writer database and run this command from the updated
 checkout.
@@ -91,13 +95,14 @@ way by itself; one that prevents transaction ID wraparound does not, so wait for
 it to finish.
 
 The views `baseline_chunk` and `baseline_system` let processes from an earlier
-build keep reading and writing records until they restart. Migration 0064 will
-drop them. Only the `migrate` command checks the migration version. Importers,
+build keep reading and writing records until they restart. Migration 0064
+drops them. Only the `migrate` command checks the migration version. Importers,
 maintenance and EDDN workers from an earlier build therefore start and work
 through the views, until migration 0064 runs. `VACUUM`, `ANALYZE` and size functions do not follow a view, so
 restart the API before using its table maintenance.
 
-To roll back, stop the same processes and run this in one transaction:
+To roll back, first [undo migration 0064](#drop-the-xy-index-and-the-old-record-names)
+if it was started. Then stop the same processes and run this in one transaction:
 
 ```sql
 BEGIN;
@@ -154,7 +159,8 @@ from Spansh and EDDN.
 
 Set `DATABASE_URL` to the writer database. Stop the importer and other
 long-running sessions on that database, as for 0046, then run this command from
-the updated checkout.
+the updated checkout. It also applies [migration 0064](#drop-the-xy-index-and-the-old-record-names),
+which needs updated programs.
 
 ```sh
 PGOPTIONS='-c statement_timeout=5h' cargo run --release -p edda-galaxy --example migrate-online
@@ -197,7 +203,8 @@ observation time for the name and position. Use
 [merged system](../edda-galaxy/README.md#merged-system-reads) with its bodies and
 stations. All three reads use a 750 ms PostgreSQL statement timeout.
 
-To roll back, stop the online migrator and remove the indexes and migration
+To roll back, first [undo migration 0064](#drop-the-xy-index-and-the-old-record-names)
+if it was started. Then stop the online migrator and remove the indexes and migration
 record atomically during a maintenance window. These transactional index
 drops can block access to the entity table.
 Station and commodity searches also need `galaxy_system_xz`. Without it they
@@ -225,7 +232,9 @@ galaxy-plane point that `galaxy_system_xz` uses.
   or population.
 
 Run the same online command as for 0050, with the importer and other
-long-running sessions stopped:
+long-running sessions stopped. It also applies
+[migration 0064](#drop-the-xy-index-and-the-old-record-names), which needs updated
+programs:
 
 ```sh
 PGOPTIONS='-c statement_timeout=5h' cargo run --release -p edda-galaxy --example migrate-online
@@ -241,15 +250,17 @@ Apply 0062 before any online migration with a higher number. Once a higher one
 is recorded, a build that includes 0062 refuses the store with `unknown galaxy
 migration` until the higher one is rolled back. Once version 62 is recorded,
 earlier builds of `migrate`, `migrate-online` and programs that use the tiered
-layout refuse the store in the same way. With the legacy layout, earlier builds
-of the API, importer and worker keep running.
+layout refuse the store in the same way. With the legacy layout, migration 0062
+alone does not affect earlier builds of the API, importer and worker.
 
 ```sh
 cargo test --release -p edda-galaxy --lib system_search_index_cost -- --ignored --test-threads=1 --nocapture
 ```
 
-To roll back, stop the online migrator and run this in a maintenance window. The
-drops wait for an exclusive lock on the entity table and then finish at once.
+To roll back, first [undo migration 0064](#drop-the-xy-index-and-the-old-record-names)
+if it was started. Then stop the online migrator and run this in a maintenance
+window. The drops wait for an exclusive lock on the entity table and then finish
+at once.
 
 ```sql
 BEGIN;
@@ -257,6 +268,75 @@ SET LOCAL lock_timeout = '2s';
 DROP INDEX IF EXISTS edda_galaxy.galaxy_system_settled_xz, edda_galaxy.galaxy_system_described_xz;
 DELETE FROM edda_galaxy.migration WHERE version = 62;
 COMMIT;
+```
+
+## Drop the X/Y index and the old record names
+
+Migration 0064 drops the index `galaxy_system_xy` and the views `baseline_chunk`
+and `baseline_system`. Searches find nearby systems through `galaxy_system_xz`,
+and every current program uses the new table names. Each write of a system has
+one index less to update.
+
+`migrate-online` first builds the indexes of any earlier online migration that is
+missing, which can take hours. If 0062 is complete, only the drop is left, and
+it finishes at once. First apply migration 0059 with the `migrate` command, if the store
+does not have it. Then, **before the first attempt**, update these programs.
+Nothing checks this for you:
+
+- Deploy a build that has 0064 for `run-maintain.sh` and `run-import.sh`, then
+  restart them. They run `migrate` at every start.
+- Restart the API, backfills and the EDDN worker from a build that has 0059 and
+  X/Z searches. A store with the tiered layout needs a build that has 0064.
+
+A build with 0064 also works before the migration. The import runner applies
+0064 itself after each completed import, so update the other programs before you
+deploy it. With older programs, this happens:
+
+- `run-maintain.sh` and `run-import.sh` from a build without 0064 keep running,
+  but do not start again. This also applies to the fallback directories that
+  `deploy.sh` keeps.
+- Commodity searches of an API from before the X/Z searches scan the whole
+  entity table and time out.
+- An EDDN worker from before migration 0059 stops at the next scan of a planet
+  it has to look up. It does not lose the message, but stops again at the same
+  one after each restart.
+- Any program from before migration 0059 that reads or writes system records
+  fails with `relation "edda_galaxy.baseline_chunk" does not exist`. So does the
+  storage page of such an API.
+- With the tiered layout, the API, importer, ledger producer and residency
+  commands audit the schema when they connect. Builds without migration 0064
+  refuse the store. An API can fail later, when it opens a new connection.
+
+`listen` uses neither and can keep running. To see when the index was last used,
+run:
+
+```sh
+psql "$DATABASE_URL" -c "SELECT idx_scan, last_idx_scan FROM pg_stat_user_indexes WHERE indexrelname = 'galaxy_system_xy'"
+```
+
+Set `DATABASE_URL` to the writer database and run this from the updated
+checkout. The `migrate` command does not run online migrations.
+
+```sh
+cargo run --release -p edda-galaxy --example migrate-online
+```
+
+Programs can keep reading and writing. The index drop waits for transactions
+that use `entity`, and the view drop for transactions that use the views. If
+either takes more than 2 seconds, the command fails with `lock timeout`. Run it
+again: it continues from the recorded state. The views are dropped in the
+transaction that records version 64 as complete, but **the first attempt can
+already make the index unusable**, even if it fails. Once version 64 is recorded
+as started, `migrate` and the schema commands of any earlier build stop with
+`unknown galaxy migration`, and after it completes with `galaxy schema drift`.
+
+To roll back, run this, then start the earlier programs. It works from a
+complete or an interrupted migration. It builds the index again without blocking
+writes, which reads the whole entity table, and restores the views with their
+privileges. If it fails, run it again.
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f edda-galaxy/src/rollback_0064.sql
 ```
 
 ## Read a batch of projected systems

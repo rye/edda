@@ -370,6 +370,8 @@ cargo run -p edda-galaxy --example migrate-online
 Set `DATABASE_URL` to the writer database. When it is unset, the helper uses
 the usual PostgreSQL `PG*` connection variables. For the 0046 importer upgrade,
 follow the [galaxy-sync operator steps](../docs/GALAXY-SYNC.md#upgrade-the-system-record-location-index).
+The command also applies [migration 0064](../docs/GALAXY-SYNC.md#drop-the-xy-index-and-the-old-record-names),
+which needs updated programs.
 
 The helper rejects both SQLx transactions and literal SQL `BEGIN` before
 changing session state.

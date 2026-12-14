@@ -104,7 +104,16 @@ impl Connections {
 	}
 
 	pub(crate) fn quarantine<T>(&self, write: impl FnOnce(&mut Writer) -> Result<T>) -> Result<T> {
-		self.using(&self.0.quarantine, Writer::open, write)
+		let mut stuck = false;
+		let value = self.using(&self.0.quarantine, Writer::open, |writer| {
+			let result = write(writer);
+			stuck = writer.stuck();
+			result
+		})?;
+		if stuck {
+			self.release()?;
+		}
+		Ok(value)
 	}
 
 	/// The retention thread's connections. It calls [`Self::release`] itself
@@ -326,6 +335,26 @@ mod tests {
 		let watched = tokio::time::timeout(CHECK_INTERVAL * 2, connections.watch()).await;
 		assert!(watched.is_err());
 		insert(&mut capture)
+	}
+
+	#[test]
+	fn a_write_lock_that_stays_taken_reopens_the_connections() -> Result<()> {
+		let (d, connections, mut retention, mut quarantine) = worker()?;
+		std::fs::write(d.path().join("listener.json"), b"{}")?;
+		let open = || connections.0.reader.lock().unwrap().is_some();
+		assert!(open());
+		let mut capture = Other::start(d.path());
+		capture.begin();
+		assert!(!quarantine.store(1, b"raw", &json!({}))?);
+		assert!(!open());
+
+		connections.read(Reader::latest)?;
+		assert_eq!(retention.pass(&|| false)?.deleted, 0);
+		assert!(!open() && connections.retention().is_none());
+		capture.rollback();
+		assert!(quarantine.store(1, b"raw", &json!({}))?);
+		assert_eq!(retention.pass(&|| false)?.deleted, 10);
+		Ok(())
 	}
 
 	#[tokio::test]

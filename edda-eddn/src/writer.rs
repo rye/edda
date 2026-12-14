@@ -35,6 +35,7 @@ use std::{
 
 /// These writes give way to capture instead of queueing behind it.
 const BUSY_TIMEOUT: Duration = Duration::from_millis(250);
+const STUCK: Duration = Duration::from_secs(1);
 /// The listener rewrites `listener.json` every second from the thread that
 /// commits. After this long without an update it is taken to be stopped.
 pub(crate) const CAPTURE_STOPPED: Duration = Duration::from_secs(600);
@@ -104,6 +105,8 @@ pub(crate) struct Writer {
 	/// Restart the WAL after capture left that undone for this long.
 	restart_after: Option<Duration>,
 	waiting: Option<Instant>,
+	/// Since when every attempt found the write lock taken.
+	busy: Option<Instant>,
 }
 
 impl Writer {
@@ -119,6 +122,7 @@ impl Writer {
 			index: WalIndex(locks::open(&locks::path(root))?),
 			restart_after: None,
 			waiting: None,
+			busy: None,
 		})
 	}
 
@@ -128,6 +132,13 @@ impl Writer {
 	pub(crate) fn restart_after(&mut self, limit: Option<Duration>) {
 		self.restart_after = limit;
 		self.waiting = None;
+	}
+
+	/// Whether the write lock has been taken for long. Usually capture holds it,
+	/// but after a refused call SQLite can report that although nobody does,
+	/// until all connections of this process are closed.
+	pub(crate) fn stuck(&self) -> bool {
+		self.busy.is_some_and(|since| since.elapsed() >= STUCK)
 	}
 
 	/// Run `work` in a transaction. After [`Leaked`], the transaction may have
@@ -162,10 +173,12 @@ impl Writer {
 					Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
 				) =>
 			{
+				self.busy.get_or_insert_with(Instant::now);
 				return Ok(Attempt::NotNow);
 			}
 			Err(error) => return Err(error.into()),
 		};
+		self.busy = None;
 		let started = Instant::now();
 		// No frame can be added by others now, so frames still missing from the
 		// database prove that this transaction started before any restart point.

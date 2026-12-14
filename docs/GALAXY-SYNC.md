@@ -583,7 +583,12 @@ each write and once a second. Either closes its connections and reopens them. If
 that does not release the lock within about five seconds, the worker exits with
 `this process holds a lock on the queue that it cannot release` and needs a
 restart. The check needs Linux 3.15 or macOS; elsewhere
-the worker closes its connections only after a reported error.
+the worker closes its connections only after a reported error, or as follows.
+
+After a refused call, SQLite can also keep reporting a lock that nobody holds,
+until the process closes its connections. Capture therefore reopens the queue
+after every failed write. Retention and quarantine copies give way to a locked
+queue, and the worker closes its connections once that has lasted a second.
 
 #### Upgrade notes
 

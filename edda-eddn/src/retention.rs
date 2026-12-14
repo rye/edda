@@ -518,6 +518,13 @@ impl Retention {
 			connections.release()?;
 			connections.end_if_refused_for_good(error);
 		}
+		let stuck = connections
+			.retention()
+			.as_ref()
+			.is_some_and(|(_, deleter)| deleter.writer.stuck());
+		if stuck {
+			connections.release()?;
+		}
 		pass
 	}
 

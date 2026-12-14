@@ -36,6 +36,7 @@ mod storage_descriptions;
 mod system_search;
 pub use system_search::{SystemSearchBudget, find_system};
 pub mod storage_limit;
+mod system_signals;
 pub use storage_descriptions::{index_description, table_description};
 #[cfg(test)]
 #[allow(dead_code)]
@@ -1070,7 +1071,7 @@ fn refs(p: &Value) -> BTreeSet<String> {
 		.filter_map(|v| v[1].as_str().map(str::to_owned))
 		.collect()
 }
-#[derive(PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum Precedence {
 	Incoming,
 	Older,
@@ -1097,7 +1098,9 @@ fn observation_precedence(
 /// Merge unit: non-null top-level field; atomic composites include coordinates,
 /// position, arrays, material maps and entire commodity snapshots. Ties use the
 /// canonical field value hash so equivalent Spansh/EDDN values deduplicate.
+/// Signal lists of a system that share a time are united instead.
 fn merge(
+	kind: &str,
 	data: &mut Value,
 	provenance: &mut Value,
 	incoming: &Value,
@@ -1116,7 +1119,13 @@ fn merge(
 		let stored_backfilled = provenance[field][2]
 			.as_str()
 			.is_some_and(|s| s.starts_with(backfill::SOURCE_PREFIX));
-		let precedence = if time == previous_time && backfilled != stored_backfilled {
+		let mut united = None;
+		let precedence = if system_signals::is_list(kind, field) {
+			let (precedence, list) =
+				system_signals::reconcile(time, value, previous_time, &data[field]);
+			united = Some(list);
+			precedence
+		} else if time == previous_time && backfilled != stored_backfilled {
 			if backfilled {
 				Precedence::Keep
 			} else {
@@ -1127,7 +1136,7 @@ fn merge(
 		};
 		match precedence {
 			Precedence::Incoming => {
-				data[field] = value.clone();
+				data[field] = united.unwrap_or_else(|| value.clone());
 				provenance[field] = json!([time, evidence, source]);
 				changed += 1;
 			}
@@ -1337,7 +1346,19 @@ async fn apply(
 	order_patches(&mut patches);
 	let (receipt, retained) = receipts(world, &patches, source, mode)?;
 	let mut tx = db.begin().await?;
-	let duplicate = receipt.insert(&mut tx, source).await? == 0;
+	let mut duplicate = receipt.insert(&mut tx, source).await? == 0;
+	if duplicate && system_signals::missing(&mut tx, world, &patches).await? {
+		// The signals will reference this receipt again, so keep a concurrent
+		// cleanup from deleting it, or replace it if one just did.
+		let kept = sqlx::query("SELECT FROM edda_galaxy.evidence WHERE hash=$1 FOR KEY SHARE")
+			.bind(&receipt.digest)
+			.fetch_optional(&mut *tx)
+			.await?;
+		if kept.is_none() {
+			receipt.insert(&mut tx, source).await?;
+		}
+		duplicate = false;
+	}
 	if duplicate && retained.is_some() {
 		patches.retain(|patch| patch.source.is_some());
 	}
@@ -1427,6 +1448,7 @@ async fn apply(
 				.filter(|_| p.source.is_some())
 				.unwrap_or(&receipt);
 			let (fields, dropped) = merge(
+				p.kind,
 				&mut data,
 				&mut provenance,
 				&p.data,
@@ -1715,6 +1737,7 @@ mod tests {
 			let skipped = skip_future_patches(&mut patches, &latest);
 			for p in patches {
 				merge(
+					p.kind,
 					&mut data,
 					&mut provenance,
 					&p.data,
@@ -1774,7 +1797,7 @@ mod tests {
 			let (mut data, mut provenance) = (json!({}), json!({}));
 			for i in order {
 				let (t, v) = &observations[i];
-				merge(&mut data, &mut provenance, v, t, &hash(v), "test");
+				merge("body", &mut data, &mut provenance, v, t, &hash(v), "test");
 			}
 			assert_eq!(data["materials"], json!({"iron":2}));
 			assert_eq!(data["landable"], false);

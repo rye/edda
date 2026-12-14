@@ -92,6 +92,16 @@ returned. Observations in another shape are converted:
 | `StationEconomies` fractions | `economies` percentages by name |
 | Commodity snapshot | `market.commodities` rows with `supply`; `market.updateTime` is the report time |
 
+A system's `signals` list comes only from EDDN `fsssignaldiscovered/1`. One scan
+often arrives as several messages with the same time, so lists with equal times
+are united, while a newer list replaces an older one. A station or carrier is
+listed once, by name. Names that start with `$` stand for a kind of signal: an
+entry is a separate signal when its USS type, threat level, faction, state or
+power differs, or when one list repeats it. Such a repeat counts sites of that
+kind, and across lists the highest count is kept. Of two entries for one signal,
+the one with more fields wins, then the later one. The list keeps at most 2,000
+entries, with the `$` names first, then by name.
+
 An observation that cannot be converted leaves the record's value in place.
 Measurements in other units keep separate names, such as `surfaceGravity` (m/s²)
 beside `gravity` (g). Material names are lowercase. Text values keep the wording

@@ -37,7 +37,8 @@ systems in gzip `bytea` batches, with address-to-chunk membership and an indepen
 JSONB entity/evidence projection for EDDN and commodity queries. Sync admission
 uses an immutable inclusive axis-aligned box or an explicit galaxy-wide scope.
 The public commodity query does not join the private `Market.json` history in
-this checkout.
+this checkout. [Galaxy storage](design/GALAXY-STORAGE.md) says what each table
+holds and proposes one row per system as the target.
 
 **Tiered V1, integrated opt-in implementation:** consult
 [operator preparation](GALAXY-TIERED-V1-OPERATIONS.md) and the local

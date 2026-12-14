@@ -246,6 +246,10 @@ export interface QueryReport {
 	collector: {
 		state: string;
 		detail?: string | null;
+		/** Rules whose facts the database refused in the last window. */
+		skipped_rules?: string[];
+		/** Since the collector last reported, in any state. */
+		age_seconds?: Numeric | null;
 		last_window_end?: string | null;
 		last_window_age_seconds?: Numeric | null;
 		window_seconds?: Numeric;

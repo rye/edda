@@ -15,11 +15,11 @@ const feedRemedies: Record<string, string> = {
 /** What to do about a collector that is not collecting. */
 const stateRemedies: Record<string, string> = {
 	never_ran: "The collector has not run yet. It runs inside edda-galaxy-sync maintain; restart that service if it predates this feature.",
-	starting: "The first window is being measured. Results appear when it ends.",
+	starting: "The collector is measuring its first window since it started. Statement results appear when it ends.",
 	extension_missing: "The pg_stat_statements extension is not installed in this database. A superuser can create it.",
-	extension_outdated: "The pg_stat_statements extension is older than the collector needs. A superuser can update it.",
+	extension_outdated: "Collection needs PostgreSQL 17 or later and pg_stat_statements 1.11 or later. After a server upgrade, a superuser can update the extension.",
 	not_preloaded: "pg_stat_statements is not in shared_preload_libraries. Adding it needs a PostgreSQL restart.",
-	permission_denied: "The collector's database login cannot read other sessions' statistics. Grant it pg_read_all_stats.",
+	permission_denied: "The collector's database login cannot read pg_stat_statements. Grant it EXECUTE on the function pg_stat_statements(boolean) and USAGE on its schema.",
 };
 const ruleLabels: Record<string, string> = {
 	top_total_time: "Most database time", slow_statement: "Slow statement", incomplete_statement: "Long or canceled statement",
@@ -41,7 +41,23 @@ export function duration(value?: Numeric | null) {
 
 const share = (value?: Numeric | null) => value == null ? "—" : `${number(Number(value) * 100, 0)}%`;
 const at = (value?: string | null) => value ? time(Date.parse(value) / 1000) : "—";
+const ago = (seconds?: Numeric | null) => seconds == null ? "—" : `${duration(Number(seconds) * 1000)} ago`;
 const ruleLabel = (rule: string) => ruleLabels[rule] ?? rule.replaceAll("_", " ");
+
+/** The collector reports every window, whatever its state. */
+function stopped({ age_seconds: age, window_seconds: window }: QueryReport["collector"]) {
+	return age != null && Number(age) > 3 * Number(window);
+}
+
+/** "Nothing found" is only true of what was measured. */
+function nothingFound({ collector, windows }: QueryReport) {
+	if (Number(windows) === 0) return "Nothing has been measured yet.";
+	if (stopped(collector)) return `No findings were open when the collector last reported, ${ago(collector.age_seconds)}.`;
+	if (collector.state !== "collecting") return "No open findings about sessions, tables or indexes. Statements are not being judged right now.";
+	const skipped = collector.skipped_rules ?? [];
+	if (skipped.length) return `No open findings from the rules that ran. Not judged: ${skipped.map(ruleLabel).join(", ")}.`;
+	return "No open findings.";
+}
 
 export function QueryPerformanceSection() {
 	return <QueryPerformance {...useFeed<QueryPerformanceFeed>("query-performance", useContext(sessionContext))} />;
@@ -65,11 +81,10 @@ export function QueryPerformance({ data, status }: { data?: QueryPerformanceFeed
 }
 
 function Collector({ report: { collector, storage, finding_counts: counts, hours, windows } }: { report: QueryReport }) {
-	const age = collector.last_window_age_seconds;
-	const late = collector.state === "collecting" && age != null && Number(age) > 3 * Number(collector.window_seconds);
 	const notes = [
-		stateRemedies[collector.state],
-		late && `No window has finished for ${duration(Number(age) * 1000)}. Check that edda-galaxy-sync maintain is running.`,
+		// An old state says nothing about what the collector is doing now.
+		stopped(collector) ? `The collector last reported ${ago(collector.age_seconds)}. Check that edda-galaxy-sync maintain is running.`
+			: stateRemedies[collector.state],
 		collector.detail,
 		Number(collector.omitted_statements) > 0
 			&& `The last window left out ${number(collector.omitted_statements)} smaller statements.`,
@@ -78,7 +93,7 @@ function Collector({ report: { collector, storage, finding_counts: counts, hours
 		{notes.map(note => <p key={String(note)} role="note" className="query-remedy">{note}</p>)}
 		{collector.last_error && <p className="query-remedy">Last error, {at(collector.last_error_at)}: {collector.last_error}</p>}
 		<Metrics values={[
-			["Last window ended", age == null ? "—" : `${duration(Number(age) * 1000)} ago`],
+			["Last window ended", ago(collector.last_window_age_seconds)],
 			[`Windows in ${number(hours)} h`, number(windows)],
 			["Open findings", number(severities.reduce((sum, severity) => sum + Number(counts[severity]), 0))],
 			["Storage stall samples", `${number(storage.stalled_samples)} of ${number(storage.samples)}`],
@@ -93,9 +108,7 @@ function Findings({ report }: { report: QueryReport }) {
 	const [severity, setSeverity] = useState<Severity>();
 	const shown = report.findings.filter(finding => !severity || finding.severity === severity);
 	const total = severities.reduce((sum, name) => sum + Number(report.finding_counts[name]), 0);
-	// "Nothing found" is only true if something was measured.
-	const empty = Number(report.windows) === 0 ? "Nothing has been measured yet."
-		: severity ? `No ${severityLabels[severity].toLowerCase()} findings listed.` : "No open findings.";
+	const empty = severity && total > 0 ? `No ${severityLabels[severity].toLowerCase()} findings listed.` : nothingFound(report);
 	return <section className="panel">
 		<h2>Findings</h2>
 		<div className="controls query-severities" role="group" aria-label="Finding severity">
@@ -124,7 +137,7 @@ function Finding({ finding }: { finding: QueryFinding }) {
 				{id && <div><dt>statement id</dt><dd>{finding.subject}</dd></div>}
 				<div><dt>first seen</dt><dd>{at(finding.first_seen)}</dd></div>
 				<div><dt>last seen</dt><dd>{at(finding.last_seen)}</dd></div>
-				<div><dt>windows</dt><dd>{number(finding.occurrences)}</dd></div>
+				<div><dt>times opened</dt><dd>{number(finding.occurrences)}</dd></div>
 				{Object.entries(finding.evidence).map(([name, value]) =>
 					<div key={name}><dt>{name.replace(/_ms(?=_|$)/, "").replace(/_bytes$/, "_size").replaceAll("_", " ")}</dt><dd>{evidence(name, value)}</dd></div>)}
 			</dl>
@@ -158,7 +171,8 @@ function Statements({ report }: { report: QueryReport }) {
 						<th scope="col" className="num">Reading storage</th><th scope="col" className="num">Temporary files</th>
 					</tr></thead>
 					<tbody>{report.statements.map(row => <tr key={`${row.query_id}:${row.toplevel}`}>
-						<th scope="row"><Statement row={row} /></th>
+						{/* Screen readers repeat a row header for its cells, so it has a short name. */}
+						<th scope="row" aria-label={row.text.replace(/\s+/g, " ").slice(0, 60)}><Statement row={row} /></th>
 						<td className="num">{row.toplevel ? share(row.share) : "nested"}</td><td className="num">{duration(row.total_ms)}</td>
 						<td className="num">{number(row.calls)}</td><td className="num">{duration(row.mean_ms)}</td>
 						<td className="num">{duration(row.max_ms)}</td><td className="num">{duration(row.read_ms)}</td>

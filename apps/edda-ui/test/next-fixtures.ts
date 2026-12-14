@@ -56,7 +56,7 @@ export function feedFixtures(increment = 0) {
 		status: "available", sampled_at_unix: now,
 		report: {
 			collector: {
-				state: "collecting", detail: null, last_window_end: observed_at, last_window_age_seconds: 40, window_seconds: 300,
+				state: "collecting", detail: null, skipped_rules: [], age_seconds: 40, last_window_end: observed_at, last_window_age_seconds: 40, window_seconds: 300,
 				omitted_statements: 0, last_error: null, last_error_at: null,
 			},
 			hours: 24, windows: 288,

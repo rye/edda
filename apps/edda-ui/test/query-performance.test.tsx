@@ -18,7 +18,7 @@ test("findings name the statement, its evidence and the next step", () => {
 	for (const text of [
 		"Slow statement", "12 completed calls took 2.5 s on average.", "Read fewer blocks with a narrower index.",
 		"-9007199254740993", "mean</dt><dd>2.5 s", "read share</dt><dd>90%", "toplevel</dt><dd>true",
-		"Unused index", "edda_galaxy.synthetic_index", "index size</dt><dd>1 MiB", "Critical 1", "Info 0",
+		"Unused index", "edda_galaxy.synthetic_index", "index size</dt><dd>1 MiB", "Critical 1", "Info 0", "times opened</dt><dd>4",
 	]) expect(html).toContain(text);
 	expect(html.match(/<code>SELECT name\s+FROM edda_galaxy\.synthetic WHERE id = \$1<\/code>/g)).toHaveLength(2);
 });
@@ -46,14 +46,36 @@ test("every collector state but a healthy one explains itself", () => {
 	for (const state of ["never_ran", "starting", "extension_missing", "extension_outdated", "not_preloaded", "permission_denied"]) {
 		expect(withCollector({ state })).toContain('role="note"');
 	}
-	expect(withCollector({ last_window_age_seconds: 900 })).not.toContain("No window has finished");
-	expect(withCollector({ last_window_age_seconds: 7200 })).toContain("No window has finished for 2 h");
+	expect(withCollector({ state: "permission_denied" })).toContain("EXECUTE on the function pg_stat_statements(boolean)");
+});
+
+test("a collector that stopped is not described by its last state", () => {
+	expect(withCollector({ age_seconds: 900 })).not.toContain("last reported");
+	for (const state of ["collecting", "starting", "extension_missing"]) {
+		const html = withCollector({ state, age_seconds: 7200 });
+		expect(html).toContain("The collector last reported 2 h ago.");
+		expect(html).not.toContain("first window");
+	}
 });
 
 test("an unmeasured period is not reported as clean", () => {
 	const data = fixture();
 	data.report.findings = [];
 	expect(render(data)).toContain("No open findings.");
+	data.report.finding_counts = { critical: 0, warning: 0, info: 0 };
+	const { collector } = data.report;
+	for (const [change, text] of [
+		[{ state: "extension_missing" }, "Statements are not being judged right now."],
+		[{ state: "starting" }, "Statements are not being judged right now."],
+		[{ age_seconds: 36_000 }, "No findings were open when the collector last reported, 10 h ago."],
+		[{ skipped_rules: ["regression", "unused_index"] }, "Not judged: Slower than usual, Unused index."],
+	] as const) {
+		data.report.collector = { ...collector, ...change, skipped_rules: [..."skipped_rules" in change ? change.skipped_rules : []] };
+		expect(render(data)).toContain(text);
+		expect(render(data)).not.toContain("No open findings.<");
+	}
+	data.report.collector = collector;
+	expect(render(data)).toContain("No open findings.<");
 	data.report.windows = 0;
 	expect(render(data)).toContain("Nothing has been measured yet.");
 	expect(render(data)).not.toContain("No open findings.");

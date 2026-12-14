@@ -205,6 +205,7 @@ pub(crate) async fn ingest(
 	let mut stored = stored(db, world, &patches).await?;
 	let mut conflicts = Vec::new();
 	let mut gains = Vec::new();
+	let mut older = 0;
 	for patch in patches {
 		if identity == Identity::Docking && !stored.contains_key(&patch.key) {
 			return Ok(IngestReport {
@@ -217,12 +218,20 @@ pub(crate) async fn ingest(
 			.or_insert_with(|| (json!({}), json!({})));
 		if identity == Identity::Route && contradicts(data, &patch.data) {
 			conflicts.push(patch.key);
-		} else if merge(data, provenance, &patch.data, &patch.time, "", &source).0 > 0 {
+			continue;
+		}
+		let (changed, dropped) = merge(data, provenance, &patch.data, &patch.time, "", &source);
+		older += dropped;
+		if changed > 0 {
 			gains.push(patch);
 		}
 	}
 	let mut report = if gains.is_empty() {
-		ignored()
+		IngestReport {
+			reason: Some(crate::ignored_reason(older, 0)),
+			dropped_older_fields: older,
+			..ignored()
+		}
 	} else {
 		crate::apply(
 			db,
@@ -236,6 +245,7 @@ pub(crate) async fn ingest(
 	};
 	if report.ignored && !conflicts.is_empty() {
 		report.classification = "identity_conflict";
+		report.reason = None;
 	}
 	report.identity_conflicts = conflicts;
 	Ok(report)

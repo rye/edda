@@ -570,7 +570,8 @@ assumes that worker supported the same schemas and events as the installed
 binary; bound the sequences with `--from` and `--through` where that does not
 hold. Messages that carry their own location count as handled. Messages whose
 outcome depended on the database at the time, such as commodity messages
-without coordinates, are held with the reason `outcome_unknown`. The command
+without coordinates, are held with the reason `outcome_unknown`. So are routes and
+docking messages, which older workers acknowledged without projecting. The command
 never changes a recorded outcome. Sequences that an earlier cleanup deleted are
 recorded without an outcome and reported as `already_deleted`. It can run beside
 the worker and capture, and an interrupted run continues where it stopped.

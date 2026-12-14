@@ -413,6 +413,88 @@ async fn held_messages_are_projected_once_when_they_become_possible() -> Result<
 	Ok(())
 }
 
+/// Routes and docking messages that an older build held as unsupported.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn held_routes_and_docking_fill_gaps_and_never_replace_newer_data() -> Result<()> {
+	let mut fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	let route = |hops: Value| {
+		message(
+			"navroute/1",
+			&json!({"event":"NavRoute","timestamp":"2026-10-30T00:00:00Z","Route":hops}),
+		)
+	};
+	let hop = |system: &str, address: u64, x: f64| json!({"StarSystem":system,"SystemAddress":address,"StarPos":[x,0,0],"StarClass":"K"});
+	let docking = |market: u64| {
+		message(
+			"dockinggranted/1",
+			&json!({"event":"DockingGranted","timestamp":"2026-10-30T00:00:00Z","MarketID":market,"StationName":"Old name","LandingPad":1}),
+		)
+	};
+	fixture
+		.project(&[
+			route(json!([hop("Beta", 2, 2.0), hop("New", 9, 9.0)])),
+			route(json!([hop("Beta", 2, 5.0)])),
+			route(json!([hop("Beta", 2, 2.0), hop("Far", 8, 1e7)])),
+			docking(12),
+			docking(99),
+		])
+		.await?;
+	for sequence in 1..=5 {
+		fixture.hold(sequence, Classification::UnsupportedSchema, "")?;
+	}
+	sqlx::query("TRUNCATE edda_galaxy.entity,edda_galaxy.evidence")
+		.execute(&mut fixture.db)
+		.await?;
+	fixture
+		.project(&[jump("Beta", 2, 2), market("Beta", 12, 3)])
+		.await?;
+	let station = "SELECT md5(concat(ctid,xmin,data))::text FROM edda_galaxy.entity WHERE kind='station' AND key='12'";
+	let before: String = sqlx::query_scalar(station)
+		.fetch_one(&mut fixture.db)
+		.await?;
+
+	let first = fixture
+		.replay(&[
+			"--schema",
+			"navroute/1",
+			"--schema",
+			"dockinggranted/1",
+			"--apply",
+		])
+		.await?;
+	assert_eq!(
+		results(&first),
+		counts([
+			("applied", 1),
+			("identity_conflict", 1),
+			("rejected", 1),
+			("ignored", 1),
+			("deferred_unlocated_or_ambiguous", 1),
+		])
+	);
+	let rows = "SELECT jsonb_object_agg(concat(kind,key),jsonb_build_array(ctid::text,xmin::text,data)) FROM edda_galaxy.entity";
+	let state: Value = sqlx::query_scalar(rows).fetch_one(&mut fixture.db).await?;
+	assert_eq!(state.as_object().unwrap().len(), 3, "{state}");
+	assert_eq!(state["system2"][2]["coords"], json!([2, 0, 0]));
+	assert_eq!(state["system2"][2]["mainStarClass"], "K");
+	assert_eq!(state["system9"][2]["name"], "New");
+	let after: String = sqlx::query_scalar(station)
+		.fetch_one(&mut fixture.db)
+		.await?;
+	assert_eq!(after, before, "older docking writes nothing");
+	let reasons = held(&root)?;
+	assert_eq!(reasons.keys().copied().collect::<Vec<_>>(), [3, 5]);
+	assert_eq!(reasons[&3].1.as_deref(), Some("implausible coordinates"));
+
+	// Projecting everything again changes no row.
+	fixture.replay(&["--include-projected", "--apply"]).await?;
+	let again: Value = sqlx::query_scalar(rows).fetch_one(&mut fixture.db).await?;
+	assert_eq!(again, state);
+	Ok(())
+}
+
 /// The reason each held message has now, by sequence.
 fn held(root: &Path) -> Result<BTreeMap<u64, (String, Option<String>)>> {
 	Ok(Ledger::open(root)?
@@ -881,7 +963,7 @@ async fn outcome_totals_are_published_once_the_column_exists() -> Result<()> {
 		),
 		(&json!(3), &json!(0), &json!(1))
 	);
-	assert_eq!(outcomes["counts"].as_object().unwrap().len(), 9);
+	assert_eq!(outcomes["counts"].as_object().unwrap().len(), 10);
 	assert_eq!(outcomes["counts"]["unsupported_schema"], 2);
 	assert_eq!(outcomes["counts"]["test_message"], 0);
 	let kinds = outcomes["kinds"].as_array().unwrap();

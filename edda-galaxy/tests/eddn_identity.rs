@@ -376,9 +376,13 @@ async fn held_messages_replay_without_touching_newer_data() -> Result<()> {
 		granted(DAY_1, "Old name", "Coriolis"),
 		granted(DAY_2, "Port", "Outpost"),
 	];
-	for message in held.iter().chain(&held) {
+	let reasons = ["unchanged", "older_observation", "older_observation"];
+	for (message, reason) in held.iter().zip(reasons).chain(held.iter().zip(reasons)) {
 		let report = ingest_eddn(&mut db, message, "eddn").await?;
-		assert!(report.ignored, "{report:?}");
+		assert_eq!(
+			(report.classification, report.reason),
+			("ignored", Some(reason))
+		);
 	}
 	assert_eq!(
 		versions(&mut db).await?,

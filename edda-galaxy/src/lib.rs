@@ -455,7 +455,10 @@ async fn ingest_eddn_inner(
 	let mut patches = eddn_patches(envelope)?;
 	let world = world(envelope);
 	if let Some(identity) = Identity::of(envelope) {
-		return eddn_identity::ingest(db, identity, world, patches, source, &latest).await;
+		return Box::pin(eddn_identity::ingest(
+			db, identity, world, patches, source, &latest,
+		))
+		.await;
 	}
 	let event = envelope["message"]["event"].as_str();
 	if world != "live" || !matches!(event, Some("FSSBodySignals" | "SAASignalsFound" | "Scan")) {

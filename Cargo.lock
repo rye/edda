@@ -727,6 +727,7 @@ dependencies = [
  "chrono",
  "edda-body-context",
  "edda-exploration",
+ "edda-exploration-scoring",
  "edda-journal-archive",
  "serde",
  "serde_json",

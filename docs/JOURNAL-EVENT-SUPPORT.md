@@ -31,6 +31,7 @@ table is unknown to every parser version and marks the inventory incomplete.
 | construction | Construction depot requirements and the docked depot | `GET /v1/commander/construction` | any |
 | body scans | Which bodies have a `Scan` | `GET /v1/commander/body-scans` | any |
 | routes | When routes were plotted and cleared; `NavRoute.json` has the waypoints | `GET /v1/commander/routes` | any |
+| unsold data | Scans and samples that are unsold, sold or lost ([rules](UNSOLD-DATA.md)) | `GET /v1/commander/unsold-data` | any |
 
 **Live use** is the announcement policy behind the [event client](EVENT-CLIENT.md)
 and the dashboard voice. It starts empty at each connection and keeps no history.
@@ -73,10 +74,11 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `BuyMicroResources` | unsupported | | | | none | Which materials did this use or add? |
 | `Cargo` | raw only | | | | 3 | The collector captures the current hold from Cargo.json. |
 | `CargoDepot` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
-| `CarrierJump` | modeled | location, exploration, body context, construction | alerts | `journal/1` | 1 | |
+| `CarrierJump` | modeled | location, exploration, body context, construction, unsold data | alerts | `journal/1` | 1 | |
 | `CarrierJumpCancelled` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `CarrierJumpRequest` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `ClearImpound` | raw only | | | | 4 | Releases an impounded ship; StoredShips lists the result. |
+| `ClearSavedGame` | modeled | unsold data | | | none | |
 | `CodexEntry` | unsupported | | | `codexentry/1` | 3 | Which codex entries have I logged, and where? |
 | `CollectCargo` | raw only | | | | 3 | Cargo gained in flight; Cargo.json has the resulting hold. |
 | `ColonisationBeaconDeployed` | raw only | | | | 3 | Carries no fields that identify the site. |
@@ -97,10 +99,10 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `CrimeBountyPayoff` | unsupported | | narrated | | none | Which fines and bounties do I owe, and to whom? |
 | `CrimeVictim` | raw only | | | | 3 | Crime by somebody else; the commander owes nothing. |
 | `DataScanned` | raw only | | | | 3 | Type of a scanned data link, without its contents. |
-| `Died` | unsupported | | | | 3 | Which exploration and exobiology data is unsold, and what is it worth? [#199](https://github.com/rye/edda/issues/199) |
-| `Disembark` | unsupported | | narrated | | 3 | Which bodies have I walked on? |
+| `Died` | modeled | unsold data | | | 3 | |
+| `Disembark` | modeled | unsold data | narrated | | 3 | Not read yet: Which bodies have I walked on? |
 | `DockFighter` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
-| `DockSRV` | raw only | | narrated | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `DockSRV` | modeled | unsold data | narrated | | 3 | |
 | `Docked` | modeled | construction | narrated | `journal/1` | 3 | |
 | `DockingCancelled` | raw only | | | | 4 | Momentary clearance; Docked records an arrival. |
 | `DockingDenied` | raw only | | | `dockingdenied/1` | 3 | Momentary refusal; a later request can succeed. |
@@ -108,16 +110,16 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `DockingRequested` | raw only | | | | 3 | Momentary clearance; Docked records an arrival. |
 | `DockingTimeout` | raw only | | | | 4 | Momentary clearance; Docked records an arrival. |
 | `EjectCargo` | raw only | | | | 3 | Cargo lost in flight; Cargo.json has the resulting hold. |
-| `Embark` | raw only | | narrated | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `Embark` | modeled | unsold data | narrated | | 3 | |
 | `EngineerContribution` | unsupported | | | | none | Which materials did this use or add? |
 | `EngineerCraft` | modeled | materials | | | 3 | Not read yet: Which blueprint and grade is on each module, and what did it take? |
 | `EngineerProgress` | unsupported | | | | 3 | Which engineers are unlocked, and to what grade? |
 | `EscapeInterdiction` | raw only | | | | 3 | Momentary ship or combat state. |
-| `FSDJump` | modeled | location, exploration, body context, construction | alerts, narrated | `journal/1` | 1 | Not read yet: How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
+| `FSDJump` | modeled | location, exploration, body context, construction, unsold data | alerts, narrated | `journal/1` | 1 | Not read yet: How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
 | `FSDTarget` | unsupported | | | | 1 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
 | `FSSAllBodiesFound` | unsupported | | narrated | `fssallbodiesfound/1` | 3 | How much of this system have I scanned? |
 | `FSSBodySignals` | modeled | exploration, body context | alerts, narrated | `fssbodysignals/1` | 1 | |
-| `FSSDiscoveryScan` | unsupported | | narrated | `fssdiscoveryscan/1` | 3 | How much of this system have I scanned? |
+| `FSSDiscoveryScan` | modeled | unsold data | narrated | `fssdiscoveryscan/1` | 3 | Not read yet: How much of this system have I scanned? |
 | `FSSSignalDiscovered` | unsupported | | | `fsssignaldiscovered/1` | 3 | Which stations, sites and signal sources have I seen in this system? |
 | `FactionKillBond` | unsupported | | | | 3 | Which bounty vouchers and combat bonds are not redeemed yet? |
 | `FetchRemoteModule` | unsupported | | | | 3 | What is fitted to this ship, and which modules are stored where? |
@@ -133,15 +135,16 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `Interdicted` | raw only | | | | 4 | Momentary ship or combat state. |
 | `Interdiction` | raw only | | | | 3 | Momentary ship or combat state. |
 | `JetConeBoost` | raw only | | | | 3 | FSDJump records whether the jump used a boost. |
+| `JoinACrew` | modeled | unsold data | | | none | |
 | `JoinedSquadron` | raw only | | | | 3 | Social activity involving other players. |
 | `LaunchDrone` | raw only | | | | 3 | Limpet launch; Cargo.json has the remaining count. |
 | `LaunchFighter` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
-| `LaunchSRV` | raw only | | narrated | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `LaunchSRV` | modeled | unsold data | narrated | | 3 | |
 | `LeaveBody` | modeled | body context | | | 1 | |
-| `Liftoff` | modeled | body context | | | 1 | |
+| `Liftoff` | modeled | body context, unsold data | | | 1 | |
 | `LoadGame` | unsupported | | | | 1 | Which ships do I own, where is each one, and which am I flying? |
 | `Loadout` | unsupported | | load size | | 3 | What is fitted to this ship, and which modules are stored where? |
-| `Location` | modeled | location, exploration, body context, construction | alerts | `journal/1` | 1 | |
+| `Location` | modeled | location, exploration, body context, construction, unsold data | alerts | `journal/1` | 1 | |
 | `Market` | raw only | | | | 3 | Announces Market.json, which holds the prices. |
 | `MarketBuy` | unsupported | | | | 3 | What did this cargo cost, and what did each trade earn? |
 | `MarketSell` | unsupported | | | | 3 | What did this cargo cost, and what did each trade earn? |
@@ -165,11 +168,12 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `ModuleSellRemote` | unsupported | | | | 4 | What is fitted to this ship, and which modules are stored where? |
 | `ModuleStore` | unsupported | | load size | | 3 | What is fitted to this ship, and which modules are stored where? |
 | `ModuleSwap` | unsupported | | load size | | 3 | What is fitted to this ship, and which modules are stored where? |
-| `MultiSellExplorationData` | unsupported | | | | 3 | Which exploration and exobiology data is unsold, and what is it worth? [#199](https://github.com/rye/edda/issues/199) |
+| `MultiSellExplorationData` | modeled | unsold data | | | 3 | |
 | `Music` | raw only | | | | 3 | Soundtrack cue. |
 | `NavBeaconScan` | unsupported | | | `navbeaconscan/1` | 3 | How much of this system have I scanned? |
 | `NavRoute` | modeled | routes | | `navroute/1` | 3 | |
 | `NavRouteClear` | modeled | routes | | | 3 | |
+| `NewCommander` | modeled | unsold data | | | none | |
 | `NpcCrewPaidWage` | raw only | | | | 3 | NPC crew; no read depends on it. |
 | `Outfitting` | raw only | | | | 3 | Announces Outfitting.json, which holds the stock. |
 | `Passengers` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
@@ -195,20 +199,20 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `Reputation` | unsupported | | | | 3 | What are my ranks and reputation, and how close is the next rank? |
 | `ReservoirReplenished` | unsupported | | | | 3 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
 | `RestockVehicle` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
-| `Resurrect` | unsupported | | | | 3 | Which ships do I own, where is each one, and which am I flying? |
-| `SAAScanComplete` | modeled | exploration | alerts, narrated | | 1 | Not read yet: Which exploration and exobiology data is unsold, and what is it worth? [#199](https://github.com/rye/edda/issues/199) |
+| `Resurrect` | modeled | unsold data | | | 3 | Not read yet: Which ships do I own, where is each one, and which am I flying? |
+| `SAAScanComplete` | modeled | exploration, unsold data | alerts, narrated | | 1 | |
 | `SAASignalsFound` | modeled | exploration, body context | alerts, narrated | `journal/1` | 1 | Not read yet: Which genera on this body are still unsampled? [#205](https://github.com/rye/edda/issues/205) |
-| `SRVDestroyed` | raw only | | | | 4 | Vehicle change; Status.json reports the current vehicle. |
-| `Scan` | modeled | exploration, body context, body scans | alerts, narrated | `journal/1` | 1 | Not read yet: What is this body worth, and is its scan data unsold? [#199](https://github.com/rye/edda/issues/199) [#200](https://github.com/rye/edda/issues/200) |
+| `SRVDestroyed` | modeled | unsold data | | | 4 | |
+| `Scan` | modeled | exploration, body context, body scans, unsold data | alerts, narrated | `journal/1` | 1 | Not read yet: Which of my chosen scan targets are done? [#200](https://github.com/rye/edda/issues/200) |
 | `ScanBaryCentre` | raw only | | | `scanbarycentre/1` | 3 | Orbit of a barycenter; body reads have no use for it. |
-| `ScanOrganic` | unsupported | | alerts, narrated | | 3 | Which species on this body are sampled, and which analyses are unsold? [#199](https://github.com/rye/edda/issues/199) [#205](https://github.com/rye/edda/issues/205) |
+| `ScanOrganic` | modeled | unsold data | alerts, narrated | | 3 | Not read yet: How many samples of each species on this body are done? [#205](https://github.com/rye/edda/issues/205) |
 | `Scanned` | raw only | | | | 3 | Momentary ship or combat state. |
 | `ScientificResearch` | unsupported | | | | none | Which materials did this use or add? |
 | `Screenshot` | raw only | | | | 4 | Local image file name. |
 | `SearchAndRescue` | raw only | | | | 3 | Reward for handed-in items; only a full credit ledger would need it. |
 | `SellDrones` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
-| `SellExplorationData` | unsupported | | | | 4 | Which exploration and exobiology data is unsold, and what is it worth? [#199](https://github.com/rye/edda/issues/199) |
-| `SellOrganicData` | unsupported | | | | 4 | Which exploration and exobiology data is unsold, and what is it worth? [#199](https://github.com/rye/edda/issues/199) |
+| `SellExplorationData` | modeled | unsold data | | | 4 | |
+| `SellOrganicData` | modeled | unsold data | | | 4 | |
 | `SellShipOnRebuy` | unsupported | | | | 4 | Which ships do I own, where is each one, and which am I flying? |
 | `SendText` | raw only | | | | 3 | Private messages. |
 | `SetUserShipName` | unsupported | | | | 3 | Which ships do I own, where is each one, and which am I flying? |

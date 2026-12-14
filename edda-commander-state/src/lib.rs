@@ -35,6 +35,7 @@ mod inventory;
 mod reconciliation;
 mod reducer;
 pub mod route_journal;
+pub mod unsold_data;
 pub use checkpoint::{CheckpointBounds, decode_checkpoint, encode_checkpoint};
 pub use edda_journal_archive::StoredRecord;
 pub use inventory::{InventoryCategoryEvidence, InventoryEventKind, InventoryEvidence};

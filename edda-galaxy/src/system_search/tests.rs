@@ -1,5 +1,5 @@
-use super::{ACCESS_PATH, AccessPath, Cutoffs, SystemSearchBudget, beyond, find_system};
-use crate::{migrate, migrate_online};
+use super::{ACCESS_PATH, AccessPath, Cutoffs, SystemSearchBudget, find_system};
+use crate::{migrate, migrate_online, nearest::beyond};
 use anyhow::Result;
 use chrono::{SecondsFormat, TimeDelta, Utc};
 use edda_domain::query::SystemQuery;

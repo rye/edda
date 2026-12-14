@@ -365,9 +365,10 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 		.json()
 		.await?;
 	ensure!(modern["result"]["tools"].as_array().is_some_and(|rows| {
-		rows.len() == 19
+		rows.len() == 20
 			&& rows.iter().any(|r| r["name"] == "find_station")
 			&& rows.iter().any(|r| r["name"] == "find_system")
+			&& rows.iter().any(|r| r["name"] == "find_exploration_target")
 			&& rows.iter().any(|r| r["name"] == "get_current_route")
 	}));
 	let result: Value = request(&client, &url, &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_commander_context","arguments":{}}})).send().await?.error_for_status()?.json().await?;

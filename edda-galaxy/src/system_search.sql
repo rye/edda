@@ -3,7 +3,7 @@
 -- matches are. A cutoff on an unknown or malformed value is never true.
 -- JSON numbers sort apart from every other type, so a range check also excludes
 -- values that are not numbers, without a cast that a wild value could fail.
-DECLARE system_search NO SCROLL CURSOR FOR
+DECLARE nearest NO SCROLL CURSOR FOR
 SELECT key,planar,CASE WHEN
 		data->'coords'->0 BETWEEN '-10000000'::jsonb AND '10000000'::jsonb
 		AND data->'coords'->1 BETWEEN '-10000000'::jsonb AND '10000000'::jsonb
@@ -18,7 +18,7 @@ SELECT key,planar,CASE WHEN
 		AND ($11::text IS NULL OR observed_at >= $11)
 		AND ($12::text IS NULL OR observed_at <= $12)
 	THEN jsonb_build_object(
-		'system_name',data->>'name','coords',data->'coords',
+		'system_address',key,'system_name',data->>'name','coords',data->'coords',
 		'main_star_class',data->>'mainStarClass',
 		'body_count',body_count,
 		'population',population,

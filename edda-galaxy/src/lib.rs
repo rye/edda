@@ -11,8 +11,10 @@ use std::time::SystemTime;
 pub mod backfill;
 mod chunks;
 mod directory;
+mod exploration_search;
 pub mod explorer;
 pub use directory::{DirectorySystem, directory_box, directory_prefix};
+pub use exploration_search::{ExplorationSearchBudget, find_exploration_target};
 #[cfg(test)]
 extern crate self as edda_galaxy;
 #[cfg(test)]
@@ -21,6 +23,7 @@ use edda_test_support::IsolatedPostgres;
 use std::time::Duration;
 mod body_values;
 mod footfall;
+mod nearest;
 mod plausible;
 pub use footfall::{mark_footfall, replay_footfall};
 pub use plausible::Implausible;

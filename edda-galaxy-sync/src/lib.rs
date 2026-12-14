@@ -1001,6 +1001,7 @@ async fn import_verified(
 				scope::Decision::Selected => {
 					match handle.block_on(scope::write_eddn(
 						&mut connection,
+						&scope,
 						&v,
 						&format!("edgalaxydata:{identity}"),
 					)) {
@@ -2802,6 +2803,9 @@ fn archive_family_defaults_match_projector() {
 		"FSSSignalDiscovered",
 		"ApproachSettlement",
 		"NavBeaconScan",
+		"NavRoute",
+		"DockingGranted",
+		"DockingDenied",
 	] {
 		assert!(families.contains(&format!("Journal.{family}")));
 	}

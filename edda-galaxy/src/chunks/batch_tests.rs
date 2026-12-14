@@ -210,6 +210,7 @@ async fn apply_rowwise(
 			dropped_older_fields: 0,
 			invalid_spansh_system_clocks: 0,
 			stale_spansh_system_clocks: 0,
+			identity_conflicts: Vec::new(),
 			duplicate: true,
 			ignored: false,
 		});
@@ -311,6 +312,7 @@ async fn apply_rowwise(
 		dropped_older_fields,
 		invalid_spansh_system_clocks: 0,
 		stale_spansh_system_clocks: 0,
+		identity_conflicts: Vec::new(),
 		duplicate: false,
 		ignored: applied == 0,
 	})

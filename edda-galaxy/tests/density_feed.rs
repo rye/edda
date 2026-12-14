@@ -46,7 +46,9 @@ async fn density_feed_counts_box_and_uses_xz_index() -> Result<()> {
 		  jsonb_build_object('v',jsonb_build_array(jsonb_build_array(to_char(
 		   (now() AT TIME ZONE 'UTC') - interval '2 days','YYYY-MM-DD\"T\"HH24:MI:SS.US\"000Z\"'))))),
 		 ('live','system','center','{\"coords\":[1,0,3],\"population\":\"100\"}',
-		  '{\"v\":[[\"0001-01-01T00:00:00.000000000Z\"]]}'),
+		  jsonb_build_object('v',jsonb_build_array(
+		   jsonb_build_array('0001-01-01T00:00:00.000000000Z'),
+		   jsonb_build_array('2026-01-01T00:00:00.000000000Z','hash','route:fixture')))),
 		 ('live','system','edge','{\"coords\":[20,0,20]}','{\"v\":[]}'),
 		 ('live','system','outside','{\"coords\":[10,0,21]}','{\"v\":[]}'),
 		 ('live','system','missing','{}','{\"v\":[]}'),

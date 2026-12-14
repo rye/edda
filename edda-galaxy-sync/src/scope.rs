@@ -1,9 +1,12 @@
 use anyhow::{Result, ensure};
 use edda_eddn::outcomes::Classification;
-use edda_galaxy::EddnSupport;
+use edda_galaxy::{
+	EddnSupport,
+	eddn_identity::{Identity, check_route, station_position},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(untagged, try_from = "ScopeFields")]
 pub enum Scope {
@@ -101,6 +104,39 @@ impl Scope {
 		}
 		self.decide(&system["coords"])
 	}
+	fn hop_decision(&self, hop: &Value) -> Decision {
+		if hop["SystemAddress"].as_u64().is_none()
+			|| hop["StarSystem"].as_str().is_none_or(str::is_empty)
+		{
+			return Decision::Deferred;
+		}
+		self.decide(&hop["StarPos"])
+	}
+	fn route_decision(&self, message: &Value) -> Decision {
+		let Some(hops) = message["Route"].as_array() else {
+			return Decision::Deferred;
+		};
+		let decisions: Vec<_> = hops.iter().map(|hop| self.hop_decision(hop)).collect();
+		if decisions.is_empty() || decisions.contains(&Decision::Selected) {
+			Decision::Selected
+		} else if decisions.contains(&Decision::Outside) {
+			Decision::Outside
+		} else {
+			Decision::Deferred
+		}
+	}
+	/// Keep only the route hops inside this scope. Other messages pass whole.
+	fn admitted<'a>(&self, envelope: &'a Value) -> Result<Cow<'a, Value>> {
+		if Identity::of(envelope) != Some(Identity::Route) {
+			return Ok(Cow::Borrowed(envelope));
+		}
+		check_route(&envelope["message"])?;
+		let mut envelope = envelope.clone();
+		if let Some(hops) = envelope["message"]["Route"].as_array_mut() {
+			hops.retain(|hop| self.hop_decision(hop) == Decision::Selected);
+		}
+		Ok(Cow::Owned(envelope))
+	}
 	fn decide(&self, v: &Value) -> Decision {
 		let Some(p) = coords(v) else {
 			return Decision::Deferred;
@@ -171,8 +207,12 @@ fn eddn_location<'a>(s: &Scope, v: &'a Value) -> EddnLocation<'a> {
 	EddnLocation::Lookup { name, address }
 }
 /// The location decision a message supports on its own, or `None` if it depends
-/// on the stored systems.
+/// on the stored systems. Workers acknowledged routes and docking messages
+/// before they could project them, so those never prove an outcome.
 pub fn eddn_own_decision(s: &Scope, v: &Value) -> Option<Decision> {
+	if Identity::of(v).is_some() {
+		return None;
+	}
 	match eddn_location(s, v) {
 		EddnLocation::Decided(decision) => Some(decision),
 		EddnLocation::Lookup { .. } => None,
@@ -188,9 +228,26 @@ pub fn not_projected(v: &Value) -> Option<Classification> {
 	}
 }
 pub async fn eddn_decision(db: &mut sqlx::PgConnection, s: &Scope, v: &Value) -> Result<Decision> {
-	let (name, address) = match eddn_location(s, v) {
-		EddnLocation::Decided(decision) => return Ok(decision),
-		EddnLocation::Lookup { name, address } => (name, address),
+	let position;
+	let (name, address) = match Identity::of(v) {
+		Some(Identity::Route) => return Ok(s.route_decision(&v["message"])),
+		Some(Identity::Docking) => {
+			let Some(stored) = station_position(db, v).await? else {
+				return Ok(Decision::Deferred);
+			};
+			if matches!(s, Scope::All { .. }) {
+				return Ok(Decision::Selected);
+			}
+			position = stored;
+			let Some(name) = position["system"].as_str() else {
+				return Ok(Decision::Deferred);
+			};
+			(name, position["systemAddress"].as_str().map(str::to_owned))
+		}
+		None => match eddn_location(s, v) {
+			EddnLocation::Decided(decision) => return Ok(decision),
+			EddnLocation::Lookup { name, address } => (name, address),
+		},
 	};
 	let ver = v["header"]["gameversion"].as_str().unwrap_or("");
 	let world = if ver.starts_with("CAPI-Live-")
@@ -223,9 +280,11 @@ pub async fn eddn_decision(db: &mut sqlx::PgConnection, s: &Scope, v: &Value) ->
 /// Each call opens a fresh transaction. Canonical evidence dedupes replay.
 pub async fn write_eddn(
 	db: &mut sqlx::PgConnection,
+	scope: &Scope,
 	value: &Value,
 	source: &str,
 ) -> Result<edda_galaxy::IngestReport> {
+	let value = &scope.admitted(value)?;
 	let mut retries = 0;
 	loop {
 		match edda_galaxy::ingest_eddn(db, value, source).await {
@@ -255,7 +314,7 @@ pub async fn ingest(
 	}
 	match eddn_decision(db, s, v).await? {
 		Decision::Selected => {
-			Ok(json!({"scope":"selected","report":write_eddn(db,v,source).await?}))
+			Ok(json!({"scope":"selected","report":write_eddn(db,s,v,source).await?}))
 		}
 		Decision::Outside => {
 			Ok(json!({"scope":"outside","classification":"ignored_outside_scope"}))
@@ -385,5 +444,147 @@ mod tests {
 			eddn_location(&s, &commodity),
 			EddnLocation::Decided(Decision::Deferred)
 		));
+	}
+	fn envelope(schema: &str, message: &Value) -> Value {
+		json!({
+			"$schemaRef":format!("https://eddn.edcd.io/schemas/{schema}"),
+			"header":{"gameversion":"4.0.0.0"},
+			"message":message
+		})
+	}
+	fn route(hops: &Value) -> Value {
+		envelope(
+			"navroute/1",
+			&json!({"event":"NavRoute","timestamp":"2026-10-01T00:00:00Z","Route":hops}),
+		)
+	}
+	fn hop(address: u64, x: f64) -> Value {
+		json!({"StarSystem":format!("Hop {address}"),"SystemAddress":address,"StarPos":[x,0.0,0.0],"StarClass":"K"})
+	}
+	fn docking(market: u64) -> Value {
+		envelope(
+			"dockinggranted/1",
+			&json!({"event":"DockingGranted","timestamp":"2026-10-02T00:00:00Z","MarketID":market,
+				"StationName":"Renamed","StationType":"Outpost","LandingPad":3}),
+		)
+	}
+	fn small_box() -> Scope {
+		Scope::Box {
+			center_ly: [0.; 3],
+			half_extent_ly: 10.,
+		}
+	}
+	#[test]
+	fn routes_are_admitted_hop_by_hop() -> Result<()> {
+		let all = Scope::All { all: true };
+		let unlocated = json!({"StarSystem":"Hop 3","SystemAddress":3});
+		for (hops, wide, boxed) in [
+			(json!([]), Decision::Selected, Decision::Selected),
+			(
+				json!([hop(1, 0.), hop(2, 50.)]),
+				Decision::Selected,
+				Decision::Selected,
+			),
+			(json!([hop(2, 50.)]), Decision::Selected, Decision::Outside),
+			(json!([unlocated]), Decision::Deferred, Decision::Deferred),
+			(Value::Null, Decision::Deferred, Decision::Deferred),
+		] {
+			let message = json!({"Route":hops});
+			assert_eq!(all.route_decision(&message), wide, "{hops}");
+			assert_eq!(small_box().route_decision(&message), boxed, "{hops}");
+		}
+		let mixed = route(&json!([hop(1, 0.), hop(2, 50.), unlocated]));
+		let kept =
+			|s: &Scope| -> Result<Value> { Ok(s.admitted(&mixed)?["message"]["Route"].clone()) };
+		assert_eq!(kept(&all)?, json!([hop(1, 0.), hop(2, 50.)]));
+		assert_eq!(kept(&small_box())?, json!([hop(1, 0.)]));
+		assert!(matches!(
+			small_box().admitted(&docking(1))?,
+			Cow::Borrowed(_)
+		));
+		// The scope must not hide an impossible hop by removing it.
+		let mut nested = route(&json!([hop(1, 0.), hop(2, 50.)]));
+		nested["message"]["Route"][1]["Extra"] = serde_json::from_str("1e300")?;
+		for refused in [route(&json!([hop(1, 0.), hop(2, 1e7)])), nested] {
+			for scope in [&all, &small_box()] {
+				let error = scope.admitted(&refused).expect_err("impossible hop");
+				assert!(error.is::<edda_galaxy::Implausible>(), "{error}");
+			}
+		}
+		for message in [&mixed, &docking(1)] {
+			assert_eq!(eddn_own_decision(&all, message), None);
+		}
+		Ok(())
+	}
+	#[tokio::test]
+	#[ignore = "explicit isolated PostgreSQL route and docking admission proof"]
+	async fn route_and_docking_admission() -> Result<()> {
+		let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+		for scope in [small_box(), Scope::All { all: true }] {
+			let wide = scope == Scope::All { all: true };
+			let mut db = pg.create_database().await?.connect().await?;
+			edda_galaxy::migrate(&mut db).await?;
+			let empty = ingest(&mut db, &scope, &route(&json!([])), "eddn").await?;
+			assert_eq!(empty["scope"], "selected");
+			let impossible = route(&json!([hop(1, 0.), hop(2, 1e7)]));
+			let error = ingest(&mut db, &scope, &impossible, "eddn").await;
+			assert!(error.is_err_and(|error| error.is::<edda_galaxy::Implausible>()));
+			let written: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.entity")
+				.fetch_one(&mut db)
+				.await?;
+			assert_eq!(written, 0, "the plausible hop is refused too");
+			let mixed = route(&json!([hop(1, 0.), hop(2, 50.)]));
+			let report = ingest(&mut db, &scope, &mixed, "eddn").await?;
+			assert_eq!(report["report"]["classification"], "applied");
+			let keys: Vec<String> =
+				sqlx::query_scalar("SELECT key FROM edda_galaxy.entity ORDER BY key")
+					.fetch_all(&mut db)
+					.await?;
+			assert_eq!(keys, if wide { vec!["1", "2"] } else { vec!["1"] });
+
+			let unknown = ingest(&mut db, &scope, &docking(9), "eddn").await?;
+			assert_eq!(unknown["classification"], "deferred_unlocated_or_ambiguous");
+			// One station by address, one by name only, one outside the box, and
+			// one whose system is not stored.
+			for (key, position) in [
+				("11", json!({"system":"Hop 1","systemAddress":"1"})),
+				("12", json!({"system":"Hop 1"})),
+				("13", json!({"system":"Away","systemAddress":"5"})),
+				("14", json!({"system":"Missing"})),
+			] {
+				sqlx::query(
+					"INSERT INTO edda_galaxy.entity(world,kind,key,data,provenance)
+					 VALUES('live','station',$1,$2,'{\"v\":[[\"2026-01-01T00:00:00.000000000Z\",\"h\",\"s\"]],\"x\":{}}')",
+				)
+				.bind(key)
+				.bind(json!({"name":"Port","position":position}))
+				.execute(&mut db)
+				.await?;
+			}
+			sqlx::query(
+				"INSERT INTO edda_galaxy.entity(world,kind,key,data)
+				 VALUES('live','system','5','{\"name\":\"Away\",\"coords\":[50,0,0]}')",
+			)
+			.execute(&mut db)
+			.await?;
+			for (market, boxed) in [
+				(11, "selected"),
+				(12, "selected"),
+				(13, "outside"),
+				(14, "deferred"),
+			] {
+				let report = ingest(&mut db, &scope, &docking(market), "eddn").await?;
+				let expected = if wide { "selected" } else { boxed };
+				assert_eq!(report["scope"], expected, "{market} {report}");
+				let name: String =
+					sqlx::query_scalar("SELECT data->>'name' FROM edda_galaxy.entity WHERE key=$1")
+						.bind(market.to_string())
+						.fetch_one(&mut db)
+						.await?;
+				assert_eq!(name == "Renamed", expected == "selected", "{market}");
+			}
+		}
+		pg.stop().await?;
+		Ok(())
 	}
 }

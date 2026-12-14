@@ -96,6 +96,21 @@ pub(crate) fn open(path: &Path) -> Result<Arc<Index>> {
 	}))
 }
 
+/// Lock types as `flock` holds them.
+#[cfg(unix)]
+#[allow(
+	clippy::cast_possible_truncation,
+	reason = "small constants whose type is c_int on Linux and c_short on macOS"
+)]
+pub(crate) mod kind {
+	use libc::c_short;
+	pub(crate) const READ: c_short = libc::F_RDLCK as c_short;
+	#[cfg(test)]
+	pub(crate) const WRITE: c_short = libc::F_WRLCK as c_short;
+	#[cfg(any(target_os = "linux", target_os = "macos"))]
+	pub(crate) const NONE: c_short = libc::F_UNLCK as c_short;
+}
+
 impl Index {
 	/// Serialize the write transactions of this process, which exclude each
 	/// other anyway. Whoever has the guard and no open transaction knows that
@@ -111,14 +126,12 @@ impl Index {
 	#[cfg(any(target_os = "linux", target_os = "macos"))]
 	pub(crate) fn held(&self, locks: &[u8]) -> std::io::Result<bool> {
 		use std::os::fd::AsRawFd;
-		// The constants' types differ between platforms.
-		let free: i16 = libc::F_UNLCK as _;
 		let file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
 		for &at in locks {
 			// SAFETY: all fields are integers, for which zero is valid. Zero is
 			// also `SEEK_SET`.
 			let mut query: libc::flock = unsafe { std::mem::zeroed() };
-			query.l_type = libc::F_RDLCK as _;
+			query.l_type = kind::READ;
 			query.l_start = at.into();
 			query.l_len = 1;
 			// SAFETY: the descriptor is open and `query` outlives the call.
@@ -130,7 +143,7 @@ impl Index {
 					_ => Err(error),
 				};
 			}
-			if query.l_type != free
+			if query.l_type != kind::NONE
 				&& u32::try_from(query.l_pid).is_ok_and(|pid| pid == std::process::id())
 			{
 				return Ok(true);
@@ -148,7 +161,7 @@ impl Index {
 		// SAFETY: all fields are integers, for which zero is valid. Zero is also
 		// `SEEK_SET`.
 		let mut query: libc::flock = unsafe { std::mem::zeroed() };
-		query.l_type = libc::F_RDLCK as _;
+		query.l_type = kind::READ;
 		(query.l_start, query.l_len) = (WRITE[0].into(), 1);
 		// SAFETY: the descriptor is open and `query` outlives the call.
 		if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &raw mut query) } == 0 {

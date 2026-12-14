@@ -369,7 +369,7 @@ mod tests {
 		// SAFETY: all fields are integers, for which zero is valid. Zero is also
 		// `SEEK_SET`.
 		let mut lock: libc::flock = unsafe { std::mem::zeroed() };
-		lock.l_type = libc::F_WRLCK as _;
+		lock.l_type = locks::kind::WRITE;
 		(lock.l_start, lock.l_len) = (locks::CHECKPOINT[0].into(), 1);
 		// SAFETY: the descriptor is open and `lock` outlives the call.
 		let locked = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &raw const lock) };

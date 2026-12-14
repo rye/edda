@@ -4,23 +4,16 @@
 //! access again. Once the file is gone that lookup fails, and access can stay
 //! refused until a new process starts. The path the process was launched with
 //! does not tell: a new build or a changed symlink can make it exist again.
-use std::sync::OnceLock;
-
 /// Ask only after a refused file operation. Remember the running file at the
 /// start with [`remember`]. If the system cannot tell, the file counts as
 /// present.
 pub(crate) fn is_gone() -> bool {
-	system::is_gone(running())
+	system::is_gone()
 }
 
 /// Note which file this process runs from, while it is certainly there.
 pub(crate) fn remember() {
-	running();
-}
-
-fn running() -> Option<system::Identity> {
-	static RUNNING: OnceLock<Option<system::Identity>> = OnceLock::new();
-	*RUNNING.get_or_init(system::identity)
+	system::remember();
 }
 
 #[cfg(target_os = "macos")]
@@ -30,9 +23,12 @@ mod system {
 		fs,
 		io::{Error, ErrorKind, Result},
 		os::unix::{ffi::OsStrExt, fs::MetadataExt},
+		sync::OnceLock,
 	};
 
-	pub(super) type Identity = (u64, u64);
+	/// Device and inode.
+	type Identity = (u64, u64);
+	static RUNNING: OnceLock<Option<Identity>> = OnceLock::new();
 
 	/// The file at the path the kernel gives for this process: the current one
 	/// after a move, and a "not found" error after the file was deleted.
@@ -55,14 +51,14 @@ mod system {
 		Ok((file.dev(), file.ino()))
 	}
 
-	pub(super) fn identity() -> Option<Identity> {
-		current().ok()
+	pub(super) fn remember() {
+		RUNNING.get_or_init(|| current().ok());
 	}
 
-	pub(super) fn is_gone(running: Option<Identity>) -> bool {
+	pub(super) fn is_gone() -> bool {
 		match current() {
 			// The kernel may still give the old path when another file took it.
-			Ok(current) => running.is_some_and(|running| running != current),
+			Ok(current) => matches!(RUNNING.get(), Some(Some(running)) if *running != current),
 			Err(error) => error.kind() == ErrorKind::NotFound,
 		}
 	}
@@ -72,15 +68,11 @@ mod system {
 mod system {
 	use std::{fs, os::unix::ffi::OsStrExt};
 
-	pub(super) type Identity = ();
-
-	pub(super) fn identity() -> Option<Identity> {
-		None
-	}
+	pub(super) fn remember() {}
 
 	/// The kernel marks the path of a deleted file, also when a new file has
 	/// the same path.
-	pub(super) fn is_gone(_: Option<Identity>) -> bool {
+	pub(super) fn is_gone() -> bool {
 		fs::read_link("/proc/self/exe").is_ok_and(|path| {
 			path.as_os_str().as_bytes().ends_with(b" (deleted)")
 				&& matches!(path.try_exists(), Ok(false))
@@ -90,13 +82,9 @@ mod system {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod system {
-	pub(super) type Identity = ();
+	pub(super) fn remember() {}
 
-	pub(super) fn identity() -> Option<Identity> {
-		None
-	}
-
-	pub(super) fn is_gone(_: Option<Identity>) -> bool {
+	pub(super) fn is_gone() -> bool {
 		false
 	}
 }

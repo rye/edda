@@ -26,7 +26,7 @@ pub(super) const TRUNCATED: &str =
 	"No plan: the server cut the statement's text. Raise track_activity_query_size.";
 const NOT_PLANNABLE: &str =
 	"No plan: this is not a single SELECT, INSERT, UPDATE, DELETE, MERGE or WITH statement.";
-const OTHER_LOGIN: &str = "No plan: another login runs this statement. Only statements of the collector's own login are planned.";
+pub(super) const OTHER_LOGIN: &str = "No plan: another login runs this statement. Only statements of the collector's own login are planned.";
 const LOGGED: &str = "No plan: the collector's login may not set log_min_messages, so a failed EXPLAIN could write the statement's values to the server log.";
 
 /// The outcome of one planning attempt: a reduced plan, or why there is none.
@@ -42,16 +42,7 @@ pub(super) async fn plan(
 		"SET /* edda-performance */ TRANSACTION READ ONLY; SET LOCAL statement_timeout = '2s'; SET LOCAL lock_timeout = '250ms'",
 	)
 	.await?;
-	// Planning evaluates immutable functions. SET ROLE would not contain one
-	// written by another login, because the function can undo it.
-	let same: bool =
-		sqlx::query_scalar("SELECT /* edda-performance */ current_user = $1 AND session_user = $1")
-			.bind(&original.role)
-			.fetch_one(&mut *tx)
-			.await?;
-	let outcome = if !same {
-		Ok(Err(OTHER_LOGIN.into()))
-	} else if let Err(error) = silence(&mut tx).await {
+	let outcome = if let Err(error) = silence(&mut tx).await {
 		refused(error, LOGGED.into())
 	} else {
 		// The extended protocol would resolve `$1` as a parameter to bind, which

@@ -111,6 +111,8 @@ CREATE TABLE edda_galaxy.query_collector_status (
 		'starting', 'collecting', 'extension_missing', 'extension_outdated',
 		'not_preloaded', 'permission_denied'
 	)),
+	-- Rules whose facts the server refused in the last window.
+	skipped_rules text[] NOT NULL DEFAULT '{}' CHECK (cardinality(skipped_rules) <= 32),
 	detail text CHECK (octet_length(detail) <= 1024),
 	last_error text CHECK (octet_length(last_error) <= 512)
 );

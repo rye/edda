@@ -6,7 +6,7 @@
 use super::{
 	activity::{Activity, COMPONENTS, Original, Originals},
 	plans,
-	rules::{Finding, History, Known, REGRESSION_CALLS, REGRESSION_EXCESS_MS},
+	rules::{Finding, History, Known, REGRESSION_CALLS, REGRESSION_EXCESS_MS, is_edda},
 	scrub::{Quoting, TEXT_BYTES, scrub},
 	statements::{Key, Statement, Window},
 	storage::Storage,
@@ -342,7 +342,7 @@ pub(super) async fn plans(
 					WHERE query_id = $1 AND plan IS NULL AND plan_note IS DISTINCT FROM $2",
 				)
 				.bind(query_id)
-				.bind(reason(unplannable))
+				.bind(reason(unplannable, known.get(&query_id)))
 				.execute(&mut *db)
 				.await?;
 			}
@@ -351,11 +351,14 @@ pub(super) async fn plans(
 	Ok(())
 }
 
-fn reason(original: Option<&Original>) -> &'static str {
+fn reason(original: Option<&Original>, known: Option<&Known>) -> &'static str {
 	match original {
 		None => plans::NO_TEXT,
-		Some(original) if !original.edda => plans::AD_HOC,
-		Some(_) => plans::TRUNCATED,
+		Some(original) if original.own => plans::TRUNCATED,
+		Some(_) if known.is_some_and(|known| known.components.iter().any(|name| is_edda(name))) => {
+			plans::OTHER_LOGIN
+		}
+		Some(_) => plans::AD_HOC,
 	}
 }
 
@@ -480,7 +483,8 @@ pub(super) async fn findings(
 
 /// Deletes expired rows in bounded batches, so a large backlog is worked off
 /// over several windows. `full` also enforces the row limits, which needs a
-/// longer index scan.
+/// longer index scan. A delete the server refuses does not stop the others; the
+/// first refusal is returned at the end.
 pub(super) async fn retain(db: &mut PgConnection, now: DateTime<Utc>, full: bool) -> Result<()> {
 	let mut deletes = vec![
 		(
@@ -551,23 +555,30 @@ pub(super) async fn retain(db: &mut PgConnection, now: DateTime<Utc>, full: bool
 			),
 		]);
 	}
+	let mut refused = None;
 	let started = Instant::now();
 	for (sql, bound, batches) in deletes {
 		for _ in 0..batches {
 			if started.elapsed() >= RETAIN_BUDGET {
-				return Ok(());
+				return refused.map_or(Ok(()), Err);
 			}
-			let result = sqlx::query(sql)
+			match sqlx::query(sql)
 				.bind(now)
 				.bind(bound)
 				.execute(&mut *db)
-				.await?;
-			if result.rows_affected() == 0 {
-				break;
+				.await
+			{
+				Ok(result) if result.rows_affected() > 0 => {}
+				Ok(_) => break,
+				Err(error) if error.as_database_error().is_some() => {
+					refused.get_or_insert(anyhow::Error::from(error));
+					break;
+				}
+				Err(error) => return Err(error.into()),
 			}
 		}
 	}
-	Ok(())
+	refused.map_or(Ok(()), Err)
 }
 
 pub(super) struct Status<'a> {
@@ -580,20 +591,22 @@ pub(super) struct Status<'a> {
 	pub(super) span: Option<&'a Span>,
 	pub(super) window_seconds: i32,
 	pub(super) omitted: usize,
+	/// Rules that could not be evaluated.
+	pub(super) skipped: Vec<&'static str>,
 }
 
 pub(super) async fn status(db: &mut PgConnection, status: &Status<'_>) -> Result<()> {
 	sqlx::query(
 		"INSERT /* edda-performance */ INTO edda_galaxy.query_collector_status AS s
 			(updated_at, reference_started_at, last_window_start, last_window_end, window_seconds,
-			omitted_statements, state, detail, last_error, last_error_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $9::text IS NOT NULL THEN $1 END)
+			omitted_statements, state, detail, last_error, last_error_at, skipped_rules)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $9::text IS NOT NULL THEN $1 END, $10)
 		ON CONFLICT (singleton) DO UPDATE SET updated_at = excluded.updated_at,
 			reference_started_at = excluded.reference_started_at,
 			last_window_start = coalesce(excluded.last_window_start, s.last_window_start),
 			last_window_end = coalesce(excluded.last_window_end, s.last_window_end),
 			window_seconds = excluded.window_seconds, omitted_statements = excluded.omitted_statements,
-			state = excluded.state, detail = excluded.detail,
+			state = excluded.state, detail = excluded.detail, skipped_rules = excluded.skipped_rules,
 			last_error = coalesce(excluded.last_error, s.last_error),
 			last_error_at = coalesce(excluded.last_error_at, s.last_error_at)",
 	)
@@ -606,6 +619,24 @@ pub(super) async fn status(db: &mut PgConnection, status: &Status<'_>) -> Result
 	.bind(status.state)
 	.bind(&status.detail)
 	.bind(status.last_error)
+	.bind(&status.skipped)
+	.execute(db)
+	.await?;
+	Ok(())
+}
+
+/// Reports a failed cleanup at once, because `collect` has no next window.
+pub(super) async fn cleanup_failed(
+	db: &mut PgConnection,
+	now: DateTime<Utc>,
+	error: &str,
+) -> Result<()> {
+	sqlx::query(
+		"UPDATE /* edda-performance */ edda_galaxy.query_collector_status
+		SET last_error = $1, last_error_at = $2",
+	)
+	.bind(error)
+	.bind(now)
 	.execute(db)
 	.await?;
 	Ok(())

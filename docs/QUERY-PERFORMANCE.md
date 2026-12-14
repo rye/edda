@@ -83,7 +83,7 @@ With `--fail-on critical`, `warning` or `info` it can serve as a check:
 | Exit status | Meaning |
 | --- | --- |
 | 0 | Nothing at or above the severity |
-| 1 | The report failed, or no recent window can back an answer |
+| 1 | The report failed, no window ended within six window lengths, or a judged rule was not evaluated |
 | 2 | Invalid arguments |
 | 3 | At least one open finding at or above the severity |
 
@@ -98,11 +98,15 @@ in the foreground (`--window-seconds`, 300 by default) and stores it.
 | `starting` | Wait for the first window to end. |
 | `collecting` | Nothing. `detail` lists settings or grants that limit the data. |
 | `extension_missing` | Run the [extension step](#extension). |
-| `extension_outdated` | Upgrade to PostgreSQL 17 or run `ALTER EXTENSION pg_stat_statements UPDATE`. |
+| `extension_outdated` | Use PostgreSQL 17 or later, then run `ALTER EXTENSION pg_stat_statements UPDATE`. |
 | `not_preloaded` | Add the library to `shared_preload_libraries` and restart the server. |
-| `permission_denied` | Add the [grants](#grants-for-a-collector-that-is-not-a-superuser). |
+| `permission_denied` | Grant the collector's login `EXECUTE` on the function `pg_stat_statements(boolean)` and `USAGE` on its schema. PostgreSQL grants both to every login for an extension in `public`, so something revoked them. |
 
 `migration_missing` means migration 0060 has not been applied.
+
+The state is the last one reported. If it is older than a few windows, the
+collector has stopped. `skipped_rules` names rules whose queries the server
+refused in the last window; they keep their earlier findings.
 
 ### Components
 
@@ -203,7 +207,9 @@ The server's own cost is the library's shared memory, sized by
 ## Turn it off
 
 1. Stop collecting: `DROP EXTENSION pg_stat_statements` ends statement collection,
-   and the other rules go on. Removing the library from
+   and the other rules go on. Open findings about statements stay open, because
+   nothing can show that they ended; delete them from `edda_galaxy.query_finding`
+   if `--fail-on` should ignore them. Removing the library from
    `shared_preload_libraries` needs a server restart.
 2. To remove the stored data but keep the schema, truncate the
    `edda_galaxy.query_*` tables.

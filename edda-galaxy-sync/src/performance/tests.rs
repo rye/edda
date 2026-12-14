@@ -269,6 +269,8 @@ async fn collection_degrades_without_the_library() -> Result<()> {
 			CREATE UNIQUE INDEX item_unique ON public.item (a);
 			CREATE INDEX item_sum ON public.item ((a + b));
 			CREATE INDEX item_sum_wide ON public.item ((a + b), c);
+			CREATE INDEX item_coarse ON public.item USING brin (a, b) WITH (pages_per_range = 128);
+			CREATE INDEX item_fine ON public.item USING brin (a) WITH (pages_per_range = 1);
 			CREATE INDEX item_product_wide ON public.item ((a * 2), c);
 			CREATE TABLE public.part(a int, b int) PARTITION BY RANGE (a);
 			CREATE TABLE public.part_one PARTITION OF public.part FOR VALUES FROM (0) TO (200000);
@@ -301,6 +303,14 @@ async fn collection_degrades_without_the_library() -> Result<()> {
 		.collect();
 	redundant.sort_unstable();
 	assert_eq!(redundant, ["public.item_narrow", "public.item_sum"]);
+	// Below the size the rule reports, a finer block range is still not covered.
+	let any_size = redundant_indexes(&mut admin, 0).await?;
+	assert!(
+		any_size
+			.iter()
+			.any(|index| index.name == "public.item_narrow")
+	);
+	assert!(!any_size.iter().any(|index| index.name.contains("fine")));
 	let unused: Vec<_> = unused_indexes(&mut admin, 1024 * 1024)
 		.await?
 		.into_iter()
@@ -443,9 +453,15 @@ async fn an_ordinary_login_collects_what_it_is_granted() -> Result<()> {
 		.execute(
 			"GRANT SET ON PARAMETER log_min_messages, log_min_error_statement TO collector;
 			REVOKE SELECT ON pg_catalog.pg_index FROM PUBLIC;
-			REVOKE DELETE ON edda_galaxy.query_window_summary FROM collector",
+			REVOKE DELETE ON edda_galaxy.query_window_summary FROM collector;
+			INSERT INTO edda_galaxy.query_finding (first_seen, last_seen, resolved_at, impact, rule, subject,
+				severity, evidence, explanation, suggestion)
+			VALUES (now() - interval '50 days', now() - interval '50 days', now() - interval '40 days',
+				0, 'temp_spill', 'expired', 'info', '{}', 'x', 'x')",
 		)
 		.await?;
+	// The collector's own login now runs what only another one had run.
+	sampled(&mut session, &mut own, "SELECT pg_sleep(0.9) AS by_writer").await?;
 	sampled(
 		&mut session,
 		&mut own,
@@ -458,9 +474,23 @@ async fn an_ordinary_login_collects_what_it_is_granted() -> Result<()> {
 		limited["detail"],
 		"Not evaluated: redundant_index, unused_index (permission denied (SQLSTATE 42501))."
 	);
+	assert_eq!(
+		limited["cleanup_error"],
+		"cleanup: permission denied (SQLSTATE 42501)"
+	);
+	let expired: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM edda_galaxy.query_finding WHERE subject = 'expired'",
+	)
+	.fetch_one(&mut admin)
+	.await?;
+	assert_eq!(expired, 0, "one refused delete stopped the others");
 	assert_eq!(outcome(&mut admin, "by_quiet_login").await?, (true, None));
-	session.round(None).await?;
+	assert_eq!(outcome(&mut admin, "by_writer").await?, (true, None));
 	let found = report(&mut admin).await?;
+	assert_eq!(
+		found["collector"]["skipped_rules"],
+		json!(["redundant_index", "unused_index"])
+	);
 	assert_eq!(
 		found["collector"]["last_error"],
 		"cleanup: permission denied (SQLSTATE 42501)"

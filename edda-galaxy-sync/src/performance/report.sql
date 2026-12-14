@@ -28,7 +28,8 @@ WITH open_finding AS (
 SELECT /* edda-performance */ jsonb_build_object(
 	'collector', coalesce((
 		SELECT jsonb_build_object(
-			'state', state, 'detail', detail, 'updated_at', updated_at,
+			'state', state, 'detail', detail, 'skipped_rules', skipped_rules, 'updated_at', updated_at,
+			'age_seconds', round(extract(epoch FROM now() - updated_at)),
 			'reference_started_at', reference_started_at, 'last_window_start', last_window_start,
 			'last_window_end', last_window_end,
 			'last_window_age_seconds', round(extract(epoch FROM now() - last_window_end)),

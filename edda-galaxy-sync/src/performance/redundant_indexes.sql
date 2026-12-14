@@ -1,5 +1,5 @@
 -- $1: smallest size in bytes. An index is redundant when another index on the
--- same table has the same access method and predicate, starts with the same key
+-- same table has the same access method, storage options and predicate, starts with the same key
 -- columns under the same operator classes, collations and options, and holds
 -- every included column. Expressions and predicates are compared as stored:
 -- pg_get_expr and pg_get_indexdef lock the table, and would wait behind the
@@ -9,7 +9,7 @@ WITH candidate AS (
 	SELECT /* edda-performance */ i.indexrelid, i.indrelid, c.relam, n.nspname || '.' || c.relname AS name,
 		n.nspname || '.' || t.relname AS table_name,
 		c.relpages::bigint * current_setting('block_size')::bigint AS bytes,
-		coalesce(i.indpred::text, '') AS predicate, coalesce(i.indexprs::text, '') AS expressions,
+		coalesce(i.indpred::text, '') AS predicate, coalesce(c.reloptions::text, '') AS options, coalesce(i.indexprs::text, '') AS expressions,
 		i.indisunique OR i.indisprimary OR i.indisexclusion OR i.indisreplident
 			OR EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid) AS enforces,
 		ARRAY(
@@ -30,6 +30,7 @@ WITH candidate AS (
 SELECT DISTINCT ON (small.bytes, small.name) small.name, small.table_name, small.bytes, big.name AS covered_by
 FROM candidate small JOIN candidate big ON big.indrelid = small.indrelid
 	AND big.indexrelid <> small.indexrelid AND big.relam = small.relam AND big.predicate = small.predicate
+	AND big.options = small.options
 	AND small.expressions IN ('', big.expressions)
 	AND small.keys = big.keys[1:cardinality(small.keys)] AND small.columns <@ big.columns
 WHERE NOT small.enforces AND small.bytes >= $1

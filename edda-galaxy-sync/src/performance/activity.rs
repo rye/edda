@@ -3,7 +3,7 @@
 //! The extension counts a statement only when it completes, so samples are the
 //! only evidence of cancelled statements, open transactions and lock waits.
 //! They also tie a statement to the component that ran it.
-use super::{rules::is_edda, scrub::truncate};
+use super::scrub::truncate;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, Row};
@@ -100,16 +100,17 @@ pub(super) struct Activity {
 /// A statement as its session sent it, literals included.
 pub(super) struct Original {
 	pub(super) text: String,
-	pub(super) role: String,
 	pub(super) truncated: bool,
-	/// Sent by an Edda process, so it may be planned.
-	pub(super) edda: bool,
+	/// Sent by an Edda process under the collector's own login, so it may be
+	/// planned. Planning evaluates immutable functions, and SET ROLE would not
+	/// contain one written by another login, because the function can undo it.
+	pub(super) own: bool,
 	seen: u64,
 }
 
 impl Original {
 	pub(super) fn plannable(&self) -> bool {
-		self.edda && !self.truncated
+		self.own && !self.truncated
 	}
 }
 
@@ -221,16 +222,12 @@ impl Activity {
 			if let Some(id) = query_id {
 				originals.touch(id);
 				if let Some(text) = row.try_get::<Option<String>, _>("query")? {
-					let edda = application.as_deref().is_some_and(is_edda);
 					originals.insert(
 						id,
 						Original {
 							text,
-							role: row
-								.try_get::<Option<String>, _>("role")?
-								.unwrap_or_default(),
 							truncated: row.try_get("truncated")?,
-							edda,
+							own: row.try_get::<Option<bool>, _>("own")?.unwrap_or_default(),
 							seen: 0,
 						},
 					);
@@ -472,11 +469,10 @@ mod tests {
 	#[test]
 	fn held_texts_drop_the_oldest_observation() {
 		let mut originals = Originals::default();
-		let text = |edda| Original {
+		let text = |own| Original {
 			text: "SELECT 1".into(),
-			role: "r".into(),
 			truncated: false,
-			edda,
+			own,
 			seen: 0,
 		};
 		for id in 0..=i64::try_from(TEXTS).unwrap() {

@@ -30,7 +30,8 @@ pub(crate) struct Options {
 	hours: i32,
 	/// Exit with status 3 when an open finding is at least this severe.
 	///
-	/// Exits with status 1 when no recent window can back the answer.
+	/// Exits with status 1 when no recent window, or no evaluation of a judged
+	/// rule, can back the answer.
 	#[arg(long, value_enum)]
 	fail_on: Option<Severity>,
 }
@@ -78,7 +79,7 @@ pub(crate) async fn run(db: &mut PgConnection, options: &Options) -> Result<()> 
 		Format::Text => print!("{}", render(&report)),
 	}
 	match options.fail_on {
-		Some(severity) => judge(&report, severity),
+		Some(severity) => judge(&report, severity, options.rule.as_deref()),
 		None => Ok(()),
 	}
 }
@@ -121,7 +122,7 @@ pub(super) async fn read(
 	Ok(report)
 }
 
-fn judge(report: &Value, severity: Severity) -> Result<()> {
+fn judge(report: &Value, severity: Severity, rule: Option<&str>) -> Result<()> {
 	let counts = &report["finding_counts"];
 	let count = |name: &str| counts[name].as_u64().context("finding counts missing");
 	let mut matching = count("critical")?;
@@ -148,6 +149,18 @@ fn judge(report: &Value, severity: Severity) -> Result<()> {
 			.as_f64()
 			.is_some_and(|age| age <= window * FRESH_WINDOWS),
 		"cannot judge findings: no window ended recently"
+	);
+	let skipped: Vec<_> = collector["skipped_rules"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter_map(Value::as_str)
+		.filter(|skipped| rule.is_none_or(|rule| rule == *skipped))
+		.collect();
+	ensure!(
+		skipped.is_empty(),
+		"cannot judge findings: the last window did not evaluate {}",
+		skipped.join(", ")
 	);
 	Ok(())
 }
@@ -348,7 +361,7 @@ mod tests {
 	#[test]
 	fn fail_on_counts_findings_at_or_above_the_severity() {
 		let matched = |report: &Value, severity| {
-			judge(report, severity)
+			judge(report, severity, None)
 				.err()
 				.and_then(|error| error.downcast::<FindingsPresent>().ok())
 				.map(|found| found.0)
@@ -358,7 +371,7 @@ mod tests {
 		assert_eq!(matched(&mixed, Severity::Warning), Some(3));
 		assert_eq!(matched(&mixed, Severity::Info), Some(7));
 		let ad_hoc = report("collecting", 0, 0, 4, 1);
-		assert!(judge(&ad_hoc, Severity::Warning).is_ok());
+		assert!(judge(&ad_hoc, Severity::Warning, None).is_ok());
 	}
 
 	#[test]
@@ -369,16 +382,31 @@ mod tests {
 			("extension_missing", 3),
 			("collecting", 0),
 		] {
-			let error = judge(&report(state, 0, 0, 0, windows), Severity::Warning).unwrap_err();
+			let error =
+				judge(&report(state, 0, 0, 0, windows), Severity::Warning, None).unwrap_err();
 			assert!(!error.is::<FindingsPresent>());
 			assert!(error.to_string().starts_with("cannot judge findings"));
 		}
 		// Windows of the last day prove nothing once the collector has stopped.
 		let mut stopped = report("collecting", 0, 0, 0, 200);
 		stopped["collector"]["last_window_age_seconds"] = json!(1_800);
-		assert!(judge(&stopped, Severity::Warning).is_ok());
+		assert!(judge(&stopped, Severity::Warning, None).is_ok());
 		stopped["collector"]["last_window_age_seconds"] = json!(1_801);
-		assert!(judge(&stopped, Severity::Warning).is_err());
+		assert!(judge(&stopped, Severity::Warning, None).is_err());
+		// Neither does a rule the server refused to evaluate.
+		let mut partial = report("collecting", 0, 0, 0, 1);
+		partial["collector"]["skipped_rules"] = json!(["regression"]);
+		for (rule, judged) in [
+			(None, false),
+			(Some("regression"), false),
+			(Some("lock_wait"), true),
+		] {
+			assert_eq!(
+				judge(&partial, Severity::Info, rule).is_ok(),
+				judged,
+				"{rule:?}"
+			);
+		}
 	}
 
 	#[test]

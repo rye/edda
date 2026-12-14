@@ -1,9 +1,10 @@
--- $1: statements whose text is held, $2: those held from an Edda process,
+-- $1: statements whose text is held, $2: those held from an Edda process of the
+-- collector's own login, whose text is the only one that may be planned,
 -- $3: previous sample time, $4: longest text in bytes, $5: session limit.
 SELECT /* edda-performance */
 	pid,
 	application_name,
-	usename::text AS role,
+	application_name LIKE 'edda-%' AND usename = session_user AND session_user = current_user AS own,
 	query_id,
 	clock_timestamp() AS sampled_at,
 	coalesce(state = 'active', false) AS active,
@@ -20,7 +21,7 @@ SELECT /* edda-performance */
 		ELSE '{}' END AS blocked_by,
 	-- The server cuts text to one byte less than this setting, at a character.
 	octet_length(query) >= least($4, pg_size_bytes(current_setting('track_activity_query_size')) - 4) AS truncated,
-	CASE WHEN query_id <> ALL($1) OR (application_name LIKE 'edda-%' AND query_id <> ALL($2)) THEN
+	CASE WHEN query_id <> ALL($1) OR (application_name LIKE 'edda-%' AND usename = session_user AND query_id <> ALL($2)) THEN
 		left(query, $4)
 	END AS query
 FROM pg_stat_activity

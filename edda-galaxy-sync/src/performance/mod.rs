@@ -222,11 +222,26 @@ impl Skipped {
 		}
 	}
 
-	fn note(mut self) -> Option<String> {
+	/// Rules this window can judge. `measured` says it has statement counters.
+	fn evaluated(&self, measured: bool) -> Vec<&'static str> {
+		let mut rules = [rules::ACTIVITY_RULES, rules::CATALOG_RULES].concat();
+		if measured {
+			rules.extend(rules::STATEMENT_RULES);
+		}
+		rules.retain(|rule| !self.rules.contains(rule));
+		rules
+	}
+
+	/// The skipped rules, and a sentence that names them.
+	fn note(mut self) -> Option<(Vec<&'static str>, String)> {
 		self.rules.sort_unstable();
 		self.rules.dedup();
-		self.reason
-			.map(|reason| format!("Not evaluated: {} ({reason}).", self.rules.join(", ")))
+		let note = format!(
+			"Not evaluated: {} ({}).",
+			self.rules.join(", "),
+			self.reason?
+		);
+		Some((self.rules, note))
 	}
 }
 
@@ -242,8 +257,6 @@ struct Session {
 	reference: Option<DateTime<Utc>>,
 	last_end: Option<DateTime<Utc>>,
 	rounds: u32,
-	/// Why the last cleanup failed, reported with the next window.
-	cleanup_error: Option<String>,
 	block_bytes: f64,
 	timed: Timed,
 	/// PostgreSQL 17 added the storage views this reads.
@@ -294,7 +307,6 @@ impl Session {
 				reference: None,
 				last_end: None,
 				rounds: 0,
-				cleanup_error: None,
 				block_bytes: f64::from(block_bytes),
 				timed: Timed { relation, wal },
 				storage_views,
@@ -365,16 +377,16 @@ impl Session {
 		} else {
 			extension.state
 		};
-		let cleanup_error = self.cleanup_error.take();
 		let mut status = store::Status {
 			now,
 			state,
 			detail: (!extension.notes.is_empty()).then(|| extension.notes.join(" ")),
-			last_error: last_error.or(cleanup_error.as_deref()),
+			last_error,
 			reference: None,
 			span: None,
 			window_seconds: i32::try_from(self.window.as_secs().max(1))?,
 			omitted: 0,
+			skipped: Vec::new(),
 		};
 		let Some(start) = self.last_end.replace(now).filter(|start| *start < now) else {
 			self.reference = Some(now);
@@ -402,7 +414,7 @@ impl Session {
 			store::history(&mut self.db, now, &window).await,
 			&["regression"],
 		)?;
-		let findings = rules::evaluate(&Facts {
+		let mut findings = rules::evaluate(&Facts {
 			now,
 			window: &window,
 			activity: &activity,
@@ -413,37 +425,39 @@ impl Session {
 			block_bytes: self.block_bytes,
 			io_timing: self.timed.relation,
 		});
-		let mut evaluated = [rules::ACTIVITY_RULES, rules::CATALOG_RULES].concat();
-		if measured {
-			evaluated.extend(rules::STATEMENT_RULES);
-		}
-		evaluated.retain(|rule| !skipped.rules.contains(rule));
+		let evaluated = skipped.evaluated(measured);
+		// Incomplete facts must not replace what an evaluated window found.
+		findings.retain(|finding| evaluated.contains(&finding.rule));
 		store::findings(&mut self.db, now, &findings, &evaluated).await?;
-		if let Some(note) = skipped.note() {
+		if let Some((rules, note)) = skipped.note() {
 			extension.notes.push(note);
 			status.detail = Some(extension.notes.join(" "));
+			status.skipped = rules;
 		}
 		status.reference = self.reference;
 		status.span = Some(&span);
 		status.omitted = window.omitted;
 		store::status(&mut self.db, &status).await?;
-		self.clean_up(now).await?;
+		let cleanup_error = self.clean_up(now).await?;
 		Ok(json!({
 			"collected": true, "state": state, "detail": status.detail,
 			"window_start": span.start, "window_end": span.end,
 			"statements": window.statements.len(), "omitted_statements": window.omitted,
-			"findings": findings.len(),
+			"findings": findings.len(), "cleanup_error": cleanup_error,
 		}))
 	}
 
 	/// Runs after the window is complete, so a failure costs nothing but space.
-	async fn clean_up(&mut self, now: DateTime<Utc>) -> Result<()> {
+	/// Returns why it failed, if it did.
+	async fn clean_up(&mut self, now: DateTime<Utc>) -> Result<Option<String>> {
 		let full = self.rounds.is_multiple_of(LIMIT_EVERY);
 		self.rounds = self.rounds.wrapping_add(1);
-		if let Err(error) = store::retain(&mut self.db, now, full).await {
-			self.cleanup_error = Some(format!("cleanup: {}", refusal(error)?));
-		}
-		Ok(())
+		let Err(error) = store::retain(&mut self.db, now, full).await else {
+			return Ok(None);
+		};
+		let reason = format!("cleanup: {}", refusal(error)?);
+		store::cleanup_failed(&mut self.db, now, &reason).await?;
+		Ok(Some(reason))
 	}
 
 	async fn extension(&mut self) -> Result<Extension> {

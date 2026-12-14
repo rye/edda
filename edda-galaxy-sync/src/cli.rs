@@ -2,10 +2,11 @@ use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, REBOOTSTRAP_PIN,
 	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
 	check_import_interrupt, checkpoint, classify_history, configure_scope, coverage, db, download,
-	explorer_tiles, gaps, guarded_listen, import, import_interrupted, import_signals,
-	import_with_shutdown, init, interruptible_blocking, load, lock, maintenance,
-	maintenance_coverage_status, order_archives, parser, performance, reporting, retention,
-	retry_rejected, scope, shard_queue, spansh_chain, spool, status, worker, write_timing,
+	explorer_tiles, footfall_replay::replay_footfall, gaps, guarded_listen, import,
+	import_interrupted, import_signals, import_with_shutdown, init, interruptible_blocking, load,
+	lock, maintenance, maintenance_coverage_status, order_archives, parser, performance, reporting,
+	retention, retry_rejected, scope, shard_queue, spansh_chain, spool, status, worker,
+	write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
@@ -356,6 +357,19 @@ pub(super) enum Command {
 		through: Option<u64>,
 		#[arg(long)]
 		apply: bool,
+	},
+	/// Fill the footfall projection from Scan messages acknowledged before it existed.
+	///
+	/// Reads the capture spool and writes only footfall rows. The ACK, the
+	/// queue and entities stay unchanged, so it can run beside the worker and
+	/// be repeated.
+	ReplayFootfall {
+		/// First sequence to read (default: the oldest retained message).
+		#[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
+		from: u64,
+		/// Last sequence to read (default, and at most: the current ACK).
+		#[arg(long)]
+		through: Option<u64>,
 	},
 	Purge {
 		#[arg(long)]
@@ -1163,6 +1177,11 @@ async fn dispatch() -> Result<()> {
 			apply,
 		} => {
 			println!("{}", classify_history::run(&c.root, from, through, apply)?);
+		}
+		Command::ReplayFootfall { from, through } => {
+			let report =
+				replay_footfall(&c.root, c.database_url.as_deref(), from, through, &guard).await?;
+			println!("{report}");
 		}
 		Command::Purge {
 			before,

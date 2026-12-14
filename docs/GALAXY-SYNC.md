@@ -1490,6 +1490,69 @@ and filter every row when the region is sparse. Planet Scan ingestion takes
 the record write lock in shared mode, so it waits for a Spansh chunk write
 or value backfill batch already in progress.
 
+### Reported footfall
+
+Migration 0065 adds `edda_galaxy.body_footfall`, filled from Live `Scan`
+messages that carry a boolean `WasFootfalled` on a landable planet. The
+[galaxy crate](../edda-galaxy/README.md#reported-footfall) describes the row
+rules. A row with `footfalled = false` means that one scan reported no footfall
+at that time, not that the body is unvisited. Spansh dumps do not carry the
+flag, so there is no chunk backfill.
+
+Run `migrate`, then restart the worker. The listener does not need a restart.
+An updated worker also runs before the migration: it logs one warning and
+projects footfall as soon as the table exists. Repeat the reader grant for a
+standalone public reader. Restricted writers need SELECT, INSERT, UPDATE and
+DELETE on `edda_galaxy.body_footfall`.
+
+To fill in scans observed before the upgrade, use either source below. Both can
+run more than once and in any order, and both refuse observations older than
+180 days.
+
+**Retained spool.** Run this after the updated worker has started, with the
+worker's own global options, such as `--database-volume`:
+
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" replay-footfall
+```
+
+It reads every retained message from the oldest one through the current ACK and
+writes only footfall rows. The worker projects everything after the ACK itself,
+so that range always covers what an earlier worker acknowledged. `--from` and
+`--through` narrow it. Every 50,000 messages the command prints the sequence it
+has reached, and at the end it prints the range and the number of reports.
+
+It can run beside capture and the worker. It takes no worker or capture lock,
+reads the queue in short pages and changes nothing in the spool: not the ACK,
+the messages or their recorded outcomes. A row that the worker is writing at
+that moment delays it only until that message commits. Footfall rules do not
+depend on order, so an interrupted run can simply start again.
+
+Messages without a recorded outcome are replayed too and stay untracked. Run
+the replay before `classify-history --apply`, which makes handled messages
+eligible for deletion. Until then, retention deletes only messages that a worker
+recorded as handled. Messages that an updated worker handled already have
+their footfall rows.
+
+`worker --replay-from` reaches the same projection, but it needs the running
+worker stopped, moves the ACK back and projects every message again.
+
+**Finalized archives.** Import `Journal.Scan` with the regular `download` and
+`import` commands. Days that were already imported need a fresh sync root with
+the identical scope and the same writer database, because a completed import
+checkpoint is not repeated. `fill-gaps` also skips days that have a receipt.
+
+The table and its indexes take about 220 bytes per row.
+
+To return to a binary without migration 0065, stop every writer and run:
+
+```sql
+BEGIN;
+DROP TABLE edda_galaxy.body_footfall;
+DELETE FROM edda_galaxy.migration WHERE version = 65;
+COMMIT;
+```
+
 ## Build galaxy explorer tiles
 
 Migration 0057 adds `edda_galaxy.explorer_generation` and

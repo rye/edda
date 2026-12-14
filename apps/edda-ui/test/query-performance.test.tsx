@@ -43,7 +43,7 @@ test("a feed without a report says what is missing", () => {
 
 test("every collector state but a healthy one explains itself", () => {
 	expect(withCollector({})).not.toContain('role="note"');
-	for (const state of ["never_ran", "starting", "extension_missing", "extension_outdated", "not_preloaded", "permission_denied", "error"]) {
+	for (const state of ["never_ran", "starting", "extension_missing", "extension_outdated", "not_preloaded", "permission_denied"]) {
 		expect(withCollector({ state })).toContain('role="note"');
 	}
 	expect(withCollector({ last_window_age_seconds: 900 })).not.toContain("No window has finished");

@@ -25,7 +25,7 @@ FAMILIES = ('Journal.FSDJump Journal.Location Journal.CarrierJump Journal.Scan '
 	'Journal.FSSDiscoveryScan Journal.FSSSignalDiscovered Journal.SAASignalsFound '
 	'Journal.ScanBaryCentre Journal.CodexEntry Journal.ApproachSettlement '
 	'Journal.NavBeaconScan Journal.NavRoute Journal.DockingGranted '
-	'Journal.DockingDenied Commodity').split()
+	'Journal.DockingDenied Outfitting Shipyard Commodity').split()
 UTC = dt.timezone.utc
 
 
@@ -345,7 +345,7 @@ class Bootstrap:
 		atomic(self.ops / 'archive-missing.json', missing)
 		if not all_manifests:
 			raise RuntimeError('no finalized archives discovered; inspect per-family errors')
-		all_manifests.sort(key=lambda a: ('/Commodity-' in a['url'], a['coverage_start'], a['url']))
+		all_manifests.sort(key=lambda a: ('/Journal.' not in a['url'], a['coverage_start'], a['url']))
 		atomic(plan, all_manifests)
 		return plan
 

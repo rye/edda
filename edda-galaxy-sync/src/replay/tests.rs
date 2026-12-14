@@ -515,6 +515,87 @@ async fn held_routes_and_docking_fill_gaps_and_never_replace_newer_data() -> Res
 	Ok(())
 }
 
+/// Outfitting and shipyard messages that an older build held as unsupported,
+/// beside newer ones that a worker already projected.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn held_station_stock_is_projected_and_never_replaces_newer_lists() -> Result<()> {
+	let mut fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	let stock = |schema: &str, system: &str, market: u64, day: u64, list: Value| {
+		message(
+			schema,
+			&json!({"timestamp":format!("2026-10-{day}T12:00:00Z"),"systemName":system,
+				"stationName":format!("Port {market}"),"marketId":market,"modules":list,"ships":list}),
+		)
+	};
+	let priced = json!([{"id":1,"Name":"Int_New","BuyPrice":5,"BuyMercCoinsPrice":0}]);
+	fixture
+		.project(&[
+			jump("Beta", 2, 2),
+			stock("outfitting/2", "Beta", 12, 28, json!(["Int_Old"])),
+			stock("shipyard/2", "Beta", 12, 28, json!(["Adder"])),
+			stock("outfitting/3", "Beta", 13, 28, priced.clone()),
+			stock("outfitting/2", "Nowhere", 14, 28, json!(["Int_Old"])),
+			stock("outfitting/2", "Beta", 15, 28, json!(5)),
+		])
+		.await?;
+	for sequence in 2..=6 {
+		fixture.hold(sequence, Classification::UnsupportedSchema, "")?;
+	}
+	sqlx::query("TRUNCATE edda_galaxy.station_stock")
+		.execute(&mut fixture.db)
+		.await?;
+	fixture
+		.project(&[stock("outfitting/3", "Beta", 12, 30, priced)])
+		.await?;
+
+	let arguments = [
+		"--schema",
+		"outfitting/2",
+		"--schema",
+		"outfitting/3",
+		"--schema",
+		"shipyard/2",
+		"--apply",
+	];
+	let first = fixture.replay(&arguments).await?;
+	assert_eq!(
+		results(&first),
+		counts([
+			("applied", 2),
+			("ignored", 1),
+			("deferred_unlocated_or_ambiguous", 1),
+			("rejected", 1),
+		])
+	);
+	let rows = "SELECT jsonb_agg(jsonb_build_array(market_id,kind,to_char(observed_at AT TIME ZONE 'UTC','DD'),symbols,ctid::text,xmin::text) ORDER BY market_id,kind) FROM edda_galaxy.station_stock";
+	let state: Value = sqlx::query_scalar(rows).fetch_one(&mut fixture.db).await?;
+	let lists: Vec<_> = state
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|row| json!(row.as_array().unwrap()[..4]))
+		.collect();
+	assert_eq!(
+		lists,
+		[
+			json!(["12", "module", "30", ["int_new"]]),
+			json!(["12", "ship", "28", ["adder"]]),
+			json!(["13", "module", "28", ["int_new"]]),
+		]
+	);
+	assert_eq!(held(&root)?.into_keys().collect::<Vec<_>>(), [5, 6]);
+
+	// Repeating every message changes no row.
+	fixture
+		.replay(&[&arguments[..], &["--include-projected"]].concat())
+		.await?;
+	let again: Value = sqlx::query_scalar(rows).fetch_one(&mut fixture.db).await?;
+	assert_eq!(again, state);
+	Ok(())
+}
+
 /// Earlier builds kept one of several signal lists with the same time. Repeating
 /// the messages, from the spool or from a finalized archive, completes it.
 #[tokio::test(flavor = "multi_thread")]

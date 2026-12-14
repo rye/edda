@@ -75,7 +75,10 @@ async fn plans_overlapping_finalized_days_and_discovers_later_gaps() -> Result<(
 	for family in edda_galaxy::projected_archive_families() {
 		expected.extend(["2024-05-01", "2024-05-02", "2024-05-06"].map(|date| (day(date), family)));
 	}
-	expected.sort_unstable_by_key(|&(day, family)| (family == "Commodity", day, family));
+	expected.sort_unstable_by_key(|&(day, family)| {
+		let by_name = ["Commodity", "Outfitting", "Shipyard"].contains(&family);
+		(by_name, day, family)
+	});
 	assert_eq!(
 		work.archives
 			.iter()
@@ -546,8 +549,8 @@ mod postgres {
 		let report = run().await?;
 		assert_eq!(report["archive_gap_fill"]["completed_artifacts"], 2);
 		assert_eq!(
-			report["archive_gap_fill"]["deferred_commodity_archives"],
-			json!([{"day": first, "deferred_messages": 1}])
+			report["archive_gap_fill"]["deferred_archives"],
+			json!([{"day": first, "family": "Commodity", "deferred_messages": 1}])
 		);
 		let requests = fixture.drain_requests();
 		assert_eq!(

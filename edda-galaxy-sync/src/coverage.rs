@@ -489,7 +489,8 @@ impl Tallies {
 		}
 	}
 	pub fn archive(&mut self, record: &Value) {
-		// Routes observe no system, and docking messages name stored stations.
+		// Routes observe no system. Docking, outfitting and shipyard messages name
+		// stations without a type, mostly ones that other families count.
 		if edda_galaxy::eddn_identity::Identity::of(record).is_some() {
 			return;
 		}

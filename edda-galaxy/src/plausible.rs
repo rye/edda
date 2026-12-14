@@ -67,6 +67,22 @@ pub(crate) fn check_coordinates(coords: &Value) -> Result<(), Implausible> {
 	plausible.then_some(()).ok_or(Implausible("coordinates"))
 }
 
+/// Entries of one stock list. A station sells at most about 1,200 of the modules
+/// in the game.
+pub(crate) fn check_list_length(entries: usize) -> Result<(), Implausible> {
+	(entries <= 4_096)
+		.then_some(())
+		.ok_or(Implausible("list length"))
+}
+
+/// Symbols in the game stay below 70 bytes. `PostgreSQL` refuses index entries
+/// of a few thousand.
+pub(crate) fn check_symbol(symbol: &str) -> Result<(), Implausible> {
+	(symbol.len() <= 128)
+		.then_some(())
+		.ok_or(Implausible("symbol length"))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

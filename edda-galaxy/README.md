@@ -286,6 +286,41 @@ functions without an API route. Spansh records have their own `outfitting` and
 `shipyard` lists; `read_system` returns those, and this table does not have them
 yet.
 
+## Materials that fleet carriers trade
+
+The bartender of a fleet carrier sells and buys on-foot materials. Live
+`fcmaterials_journal/1` and `fcmaterials_capi/1` messages report both, and fill
+two kinds of rows in `edda_galaxy.station_stock`: `material_sale` is what the
+carrier sells, `material_purchase` what it buys. `symbols` follows the rules
+above, and `items` has the price and quantity of each symbol: the stock of a
+sale, or the number that the carrier still wants.
+
+| | `fcmaterials_journal/1` | `fcmaterials_capi/1` |
+| --- | --- | --- |
+| Form | One list, each entry with a stock and a demand | Separate sales and purchases |
+| Carrier | Market ID, callsign and display name | Market ID and callsign |
+| Finished orders | Stock and demand of zero, without the side they were on | Only sales, with a stock of zero |
+| Size of a purchase order | Missing | `total`, not stored |
+| System or position | Missing | Missing |
+
+Both forms compete on observation time alone, and each side has its own row. An
+order with nothing left is not stored: nobody can use it, and only one form tells
+which side it was on. An empty side is an observation and replaces an older list.
+A side that is missing or null changes nothing. Of two lists with the same time,
+the longer wins, then the one whose symbols sort last, then the one whose prices
+and quantities do. A repeated list writes only its time, and a changed price
+leaves the symbol index alone.
+
+A message never creates, renames or moves a carrier, and writes no `entity` or
+`evidence` row. It is deferred until something else has stored the carrier. The
+callsign is the station's name already, and the display name is not stored. A
+list with an impossible entry is rejected as implausible: a missing name, a
+negative or fractional number, or a symbol that one side repeats.
+
+`find_stock` with either kind returns the nearest carriers that sell or buy a
+material, with the price, the quantity and the time of the list. A carrier
+appears at its last reported position, and may have moved since.
+
 ## Validation and measurement
 
 ```sh

@@ -208,9 +208,9 @@ fn eddn_location<'a>(s: &Scope, v: &'a Value) -> EddnLocation<'a> {
 	EddnLocation::Lookup { name, address }
 }
 /// The location decision a message supports on its own, or `None` if it depends
-/// on the stored systems. Workers acknowledged routes, docking messages and
-/// station stock and exobiology scans before they could project them, so those
-/// never prove an outcome.
+/// on the stored systems. Workers acknowledged routes, docking messages, station
+/// stock, carrier materials and exobiology scans before they could project them,
+/// so those never prove an outcome.
 pub fn eddn_own_decision(s: &Scope, v: &Value) -> Option<Decision> {
 	if Identity::of(v).is_some() || v["message"]["event"] == "ScanOrganic" {
 		return None;
@@ -233,7 +233,7 @@ pub async fn eddn_decision(db: &mut sqlx::PgConnection, s: &Scope, v: &Value) ->
 	let position;
 	let (name, address) = match Identity::of(v) {
 		Some(Identity::Route) => return Ok(s.route_decision(&v["message"])),
-		Some(Identity::Docking) => {
+		Some(Identity::Docking | Identity::Materials) => {
 			let Some(stored) = station_position(db, v).await? else {
 				return Ok(Decision::Deferred);
 			};
@@ -477,6 +477,13 @@ mod tests {
 				"marketId":21,"modules":["Hpt_A"],"ships":["Adder"]}),
 		)
 	}
+	fn materials(market: u64) -> Value {
+		envelope(
+			"fcmaterials_journal/1",
+			&json!({"event":"FCMaterials","timestamp":"2026-10-02T00:00:00Z","MarketID":market,
+				"CarrierID":"AAA-00A","CarrierName":"Display","Items":[]}),
+		)
+	}
 	fn small_box() -> Scope {
 		Scope::Box {
 			center_ly: [0.; 3],
@@ -524,7 +531,8 @@ mod tests {
 			"scanorganic/1",
 			&json!({"event":"ScanOrganic","StarSystem":"Hop 1","SystemAddress":1,"StarPos":[0,0,0]}),
 		);
-		for message in [&mixed, &docking(1), &stock("shipyard/2", "Hop 1"), &organic] {
+		let others = [docking(1), materials(1), stock("shipyard/2", "Hop 1")];
+		for message in others.iter().chain([&mixed, &organic]) {
 			assert_eq!(eddn_own_decision(&all, message), None);
 		}
 		Ok(())
@@ -557,6 +565,12 @@ mod tests {
 
 			let unknown = ingest(&mut db, &scope, &docking(9), "eddn").await?;
 			assert_eq!(unknown["classification"], "deferred_unlocated_or_ambiguous");
+			for market in [json!(9), json!(null)] {
+				let mut unknown = materials(9);
+				unknown["message"]["MarketID"] = market;
+				let report = ingest(&mut db, &scope, &unknown, "eddn").await?;
+				assert_eq!(report["scope"], "deferred");
+			}
 			// One station by address, one by name only, one outside the box, and
 			// one whose system is not stored.
 			for (key, position) in [
@@ -595,6 +609,16 @@ mod tests {
 						.fetch_one(&mut db)
 						.await?;
 				assert_eq!(name == "Renamed", expected == "selected", "{market}");
+				// Carrier materials follow the stored position in the same way.
+				let report = ingest(&mut db, &scope, &materials(market), "eddn").await?;
+				assert_eq!(report["scope"], expected, "{market} {report}");
+				let lists: i64 = sqlx::query_scalar(
+					"SELECT count(*) FROM edda_galaxy.station_stock WHERE market_id=$1",
+				)
+				.bind(market.to_string())
+				.fetch_one(&mut db)
+				.await?;
+				assert_eq!(lists, if expected == "selected" { 2 } else { 0 });
 			}
 		}
 		pg.stop().await?;

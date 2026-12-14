@@ -45,6 +45,7 @@ use edda_eddn::{
 	retry::{Outage, Step},
 	spool, storage,
 };
+use edda_galaxy::ArchiveNeeds;
 use edda_galaxy::storage_limit::{self, CONFIG_FILE, DiskFloor, StorageLimit, check_space};
 use edda_galaxy::write_timing::{Phase, observe_blocking, record, tick};
 use patience::Patience;
@@ -881,8 +882,11 @@ async fn import_verified(
 		}
 	};
 	if progress.complete {
-		if a.kind == "archive" && archive_needs_systems(a)? && progress.deferred > 0 {
-			// Journals may now locate systems that were unknown on an earlier pass.
+		if a.kind == "archive"
+			&& archive_needs(a)? != ArchiveNeeds::Nothing
+			&& progress.deferred > 0
+		{
+			// Other files may now have stored what was unknown on an earlier pass.
 			progress = Progress {
 				scope_hash,
 				..Progress::default()
@@ -1317,38 +1321,33 @@ impl ResourceGuard {
 	}
 }
 
-fn archive_needs_systems(a: &Artifact) -> Result<bool> {
+fn archive_needs(a: &Artifact) -> Result<ArchiveNeeds> {
 	let url = reqwest::Url::parse(&a.url)?;
 	let file = url
 		.path_segments()
 		.and_then(|mut s| s.next_back())
 		.context("archive filename required")?;
 	let family = file.split('-').next().unwrap_or_default();
-	let needs_systems = edda_galaxy::archive_family_needs_systems(family);
+	let needs = edda_galaxy::archive_family_needs(family);
 	ensure!(
-		needs_systems || family.starts_with("Journal."),
+		needs != ArchiveNeeds::Nothing || family.starts_with("Journal."),
 		"unsupported archive family: {file}"
 	);
-	Ok(needs_systems)
+	Ok(needs)
 }
 fn order_archives(list: &mut [Artifact]) -> Result<()> {
 	for a in list.iter() {
-		archive_needs_systems(a)?;
+		archive_needs(a)?;
 	}
-	// Across ALL dates, establish identity/location before any family without positions.
+	// Across ALL dates, establish identity/location before any family without
+	// positions, and carriers before the families that only name one.
 	list.sort_by(|a, b| {
-		(
-			archive_needs_systems(a).unwrap(),
-			a.coverage_start,
-			&a.url,
-			&a.etag,
-		)
-			.cmp(&(
-				archive_needs_systems(b).unwrap(),
-				b.coverage_start,
-				&b.url,
-				&b.etag,
-			))
+		(archive_needs(a).unwrap(), a.coverage_start, &a.url, &a.etag).cmp(&(
+			archive_needs(b).unwrap(),
+			b.coverage_start,
+			&b.url,
+			&b.etag,
+		))
 	});
 	Ok(())
 }
@@ -2785,11 +2784,23 @@ mod archive_order_tests {
 			make("Journal.Scan", "2026-10-30")?,
 			make("Commodity", "2026-10-30")?,
 			make("Outfitting", "2026-10-28")?,
+			make("CAPI.FCMaterials", "2026-10-27")?,
+			make("Journal.FCMaterials", "2026-10-27")?,
 			make("Journal.FSDJump", "2026-10-29")?,
 		];
 		order_archives(&mut list)?;
-		assert!(list[..2].iter().all(|a| !archive_needs_systems(a).unwrap()));
-		assert!(list[2..].iter().all(|a| archive_needs_systems(a).unwrap()));
+		let needs: Vec<_> = list.iter().map(|a| archive_needs(a).unwrap()).collect();
+		let (nothing, systems, carriers) = (
+			ArchiveNeeds::Nothing,
+			ArchiveNeeds::Systems,
+			ArchiveNeeds::Carriers,
+		);
+		assert_eq!(
+			needs,
+			[
+				nothing, nothing, systems, systems, systems, carriers, carriers
+			]
+		);
 		assert!(list[0].coverage_start < list[1].coverage_start);
 		let urls: Vec<_> = list.iter().map(|a| a.url.clone()).collect();
 		order_archives(&mut list)?;
@@ -2831,10 +2842,11 @@ fn archive_family_defaults_match_projector() {
 		"DockingGranted",
 		"DockingDenied",
 		"ScanOrganic",
+		"FCMaterials",
 	] {
 		assert!(families.contains(&format!("Journal.{family}")));
 	}
-	for family in ["Commodity", "Outfitting", "Shipyard"] {
+	for family in ["Commodity", "Outfitting", "Shipyard", "CAPI.FCMaterials"] {
 		assert_eq!(families.iter().filter(|f| *f == family).count(), 1);
 	}
 }

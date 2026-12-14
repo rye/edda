@@ -596,6 +596,101 @@ async fn held_station_stock_is_projected_and_never_replaces_newer_lists() -> Res
 	Ok(())
 }
 
+/// Carrier materials that an older build held as unsupported, beside a newer list.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn held_carrier_materials_are_projected_for_known_carriers() -> Result<()> {
+	let mut fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	let journal = |market: u64, day: u64, price: i64| {
+		message(
+			"fcmaterials_journal/1",
+			&json!({"event":"FCMaterials","timestamp":format!("2026-10-{day}T12:00:00Z"),
+				"MarketID":market,"CarrierID":"AAA-00A","CarrierName":"Display",
+				"Items":[{"id":1,"Name":"$A_name;","Price":price,"Stock":1,"Demand":0}]}),
+		)
+	};
+	let capi = |market: u64, day: u64, price: i64| {
+		message(
+			"fcmaterials_capi/1",
+			&json!({"event":"FCMaterials","timestamp":format!("2026-10-{day}T12:00:00Z"),
+				"MarketID":market,"CarrierID":"AAA-00A","Items":{"sales":[],
+				"purchases":[{"name":"b","price":price,"outstanding":2,"total":3}]}}),
+		)
+	};
+	fixture
+		.project(&[
+			jump("Beta", 2, 2),
+			market("Beta", 12, 3),
+			market("Beta", 13, 3),
+			journal(12, 28, 5),
+			capi(12, 27, 6),
+			capi(13, 28, 7),
+			journal(99, 28, 8),
+			journal(12, 28, -1),
+		])
+		.await?;
+	for sequence in 4..=8 {
+		fixture.hold(sequence, Classification::UnsupportedSchema, "")?;
+	}
+	sqlx::query("TRUNCATE edda_galaxy.station_stock")
+		.execute(&mut fixture.db)
+		.await?;
+	fixture.project(&[capi(13, 30, 9)]).await?;
+
+	let arguments = [
+		"--schema",
+		"fcmaterials_journal/1",
+		"--schema",
+		"fcmaterials_capi/1",
+		"--apply",
+	];
+	let first = fixture.replay(&arguments).await?;
+	assert_eq!(
+		results(&first),
+		counts([
+			("applied", 1),
+			("ignored", 2),
+			("deferred_unlocated_or_ambiguous", 1),
+			("rejected", 1),
+		])
+	);
+	let rows = "SELECT jsonb_agg(jsonb_build_array(market_id,kind,to_char(observed_at AT TIME ZONE 'UTC','DD'),items,ctid::text,xmin::text) ORDER BY market_id,kind) FROM edda_galaxy.station_stock";
+	let state: Value = sqlx::query_scalar(rows).fetch_one(&mut fixture.db).await?;
+	let lists: Vec<_> = state
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|row| json!(row.as_array().unwrap()[..4]))
+		.collect();
+	assert_eq!(
+		lists,
+		[
+			json!(["12", "material_purchase", "28", {}]),
+			json!(["12", "material_sale", "28", {"a":{"price":5,"quantity":1}}]),
+			json!(["13", "material_purchase", "30", {"b":{"price":9,"quantity":2}}]),
+			json!(["13", "material_sale", "30", {}]),
+		]
+	);
+	let reasons = held(&root)?;
+	assert_eq!(reasons.keys().copied().collect::<Vec<_>>(), [7, 8]);
+	assert_eq!(reasons[&8].1.as_deref(), Some("implausible material offer"));
+
+	// Repeating every message changes no row.
+	fixture
+		.replay(&[&arguments[..], &["--include-projected"]].concat())
+		.await?;
+	let again: Value = sqlx::query_scalar(rows).fetch_one(&mut fixture.db).await?;
+	assert_eq!(again, state);
+
+	// Once something stores the carrier, its held message applies.
+	fixture.project(&[market("Beta", 99, 3)]).await?;
+	let found = fixture.replay(&arguments).await?;
+	assert_eq!(results(&found), counts([("applied", 1), ("rejected", 1)]));
+	assert_eq!(held(&root)?.into_keys().collect::<Vec<_>>(), [8]);
+	Ok(())
+}
+
 /// Exobiology scans that an older build held as unsupported, in box scope.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL fixture proof"]
@@ -706,18 +801,33 @@ async fn station_stock_without_its_table_stays_held_and_stops_replays_and_import
 	.await?;
 	fixture.project(&[jump("Beta", 2, 2)]).await?;
 	fixture.project(&lists).await?;
+	// A known carrier does not make up for the missing table.
+	fixture.project(&[market("Beta", 13, 3)]).await?;
+	let materials = [
+		("fcmaterials_journal/1", json!([])),
+		("fcmaterials_capi/1", json!({"sales":[],"purchases":[]})),
+	];
+	let carriers = materials.clone().map(|(schema, items)| {
+		message(
+			schema,
+			&json!({"event":"FCMaterials","timestamp":"2026-10-30T12:00:00Z","MarketID":13,
+				"CarrierID":"AAA-00A","Items":items}),
+		)
+	});
+	fixture.project(&carriers).await?;
 	let expected = (2..=4)
+		.chain(6..=7)
 		.map(|sequence| (sequence, ("unsupported_schema".to_owned(), None)))
 		.collect::<BTreeMap<_, _>>();
 	assert_eq!(held(&root)?, expected);
 	assert_eq!(
 		fixture
-			.scalar("SELECT count(*) FROM edda_galaxy.entity WHERE kind='station'")
+			.scalar("SELECT count(*) FROM edda_galaxy.entity WHERE kind='station' AND key='12'")
 			.await?,
 		0
 	);
 
-	for schema in schemas {
+	for schema in schemas.into_iter().chain(materials.iter().map(|row| row.0)) {
 		for extra in [&[][..], &["--include-projected"]] {
 			let arguments = [&["--schema", schema, "--apply"][..], extra].concat();
 			let error = format!("{:#}", fixture.replay(&arguments).await.unwrap_err());
@@ -726,7 +836,7 @@ async fn station_stock_without_its_table_stays_held_and_stops_replays_and_import
 	}
 	// A replay of everything leaves them held too.
 	let all = fixture.replay(&["--apply"]).await?;
-	assert_eq!(results(&all), counts([("unsupported_schema", 3)]));
+	assert_eq!(results(&all), counts([("unsupported_schema", 5)]));
 	assert_eq!(held(&root)?, expected);
 
 	let mut encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
@@ -758,10 +868,15 @@ async fn station_stock_without_its_table_stays_held_and_stops_replays_and_import
 			"outfitting/3",
 			"--schema",
 			"shipyard/2",
+			"--schema",
+			"fcmaterials_journal/1",
+			"--schema",
+			"fcmaterials_capi/1",
 			"--apply",
 		])
 		.await?;
-	assert_eq!(results(&replayed), counts([("applied", 2)]));
+	// The two empty lists are the same, so the second one changes nothing.
+	assert_eq!(results(&replayed), counts([("applied", 3), ("ignored", 1)]));
 	assert_eq!(held(&root)?.into_keys().collect::<Vec<_>>(), [2]);
 	// The stopped import was not recorded as complete, so it runs now.
 	sqlx::query("DELETE FROM edda_galaxy.station_stock")

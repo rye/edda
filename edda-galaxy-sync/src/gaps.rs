@@ -4,7 +4,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
-use edda_galaxy::{archive_family_needs_systems, organic, stock};
+use edda_galaxy::{ArchiveNeeds, archive_family_needs, organic, stock};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -234,8 +234,9 @@ pub struct FillOptions {
 	pub max_record_bytes: usize,
 }
 
-// Commodity, outfitting and shipyard messages lack coordinates. These Journal
-// families provide the system positions needed to scope those observations.
+// Commodity, outfitting and shipyard messages lack coordinates, and those about
+// carrier materials lack a system. These Journal families provide the positions
+// and carriers needed to scope those observations.
 const LOCATION_FAMILIES: &[&str] = &[
 	"Journal.CarrierJump",
 	"Journal.Docked",
@@ -269,12 +270,12 @@ async fn discover_work(
 		let first = work.archives.len();
 		let mut missing_location = false;
 		let (unlocated, located): (Vec<_>, Vec<_>) = edda_galaxy::projected_archive_families()
-			.partition(|family| archive_family_needs_systems(family));
+			.partition(|family| archive_family_needs(family) != ArchiveNeeds::Nothing);
 		for family in located.into_iter().chain(unlocated) {
 			if filled.contains(&(day, family.into())) {
 				continue;
 			}
-			if archive_family_needs_systems(family) && missing_location {
+			if archive_family_needs(family) != ArchiveNeeds::Nothing && missing_location {
 				work.pending.push(
 					json!({"day":day,"family":family,"state":"gap pending location archive"}),
 				);
@@ -299,9 +300,8 @@ async fn discover_work(
 			}
 		}
 	}
-	work.archives.sort_unstable_by_key(|&(day, family, _)| {
-		(archive_family_needs_systems(family), day, family)
-	});
+	work.archives
+		.sort_unstable_by_key(|&(day, family, _)| (archive_family_needs(family), day, family));
 	Ok(work)
 }
 
@@ -392,7 +392,7 @@ async fn fill_at(
 		work.archives.retain(|&(day, family, _)| {
 			let migration = if !organic && family == organic::ARCHIVE_FAMILY {
 				"0067"
-			} else if !stock && stock::Kind::of_archive_family(family).is_some() {
+			} else if !stock && stock::stores_archive_family(family) {
 				"0063"
 			} else {
 				return true;
@@ -441,7 +441,7 @@ async fn fill_at(
 			.bind(i64::try_from(outcome.duplicates)?)
 			.execute(&mut connection)
 			.await?;
-		if archive_family_needs_systems(family) && outcome.deferred > 0 {
+		if archive_family_needs(family) != ArchiveNeeds::Nothing && outcome.deferred > 0 {
 			deferred.push(json!({"day":day,"family":family,"deferred_messages":outcome.deferred}));
 		}
 		fs::remove_dir_all(slot)?;

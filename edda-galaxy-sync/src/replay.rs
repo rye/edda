@@ -438,7 +438,7 @@ impl<'a> Projector<'a> {
 			"replay refused: {}",
 			organic::MISSING
 		);
-		let stock = |schema: &String| stock::Kind::of_schema(schema).is_some();
+		let stock = |schema: &String| stock::stores_schema(schema);
 		ensure!(
 			!filter.schemas.iter().any(stock) || stock::installed(&mut db).await?,
 			"replay refused: {}",

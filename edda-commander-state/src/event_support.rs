@@ -221,6 +221,17 @@ const fn open(kind: &'static str, recognized_since: u32, missing: Gap) -> Journa
 }
 
 /// Not recognized by any parser version. Adding one needs a new version.
+const fn unrecognized_raw(kind: &'static str, reason: &'static str) -> JournalEvent {
+	JournalEvent {
+		kind,
+		recognized_since: None,
+		readers: &[],
+		live: &[],
+		support: Support::RawOnly(reason),
+	}
+}
+
+/// Not recognized by any parser version. Adding one needs a new version.
 const fn unrecognized(kind: &'static str, missing: Gap) -> JournalEvent {
 	JournalEvent {
 		kind,
@@ -396,6 +407,10 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	),
 	open("EngineerProgress", 3, ENGINEERS),
 	raw("EscapeInterdiction", 3, COMBAT_MOMENT),
+	unrecognized_raw(
+		"FCMaterials",
+		"Announces FCMaterials.json, which holds the offers of a carrier's bartender.",
+	),
 	modeled(
 		"FSDJump",
 		1,

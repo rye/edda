@@ -292,9 +292,9 @@ pub fn eddn_system_name(envelope: &Value) -> Result<&str> {
 	ensure!(
 		!matches!(
 			Identity::of(envelope),
-			Some(Identity::Route | Identity::Docking)
+			Some(Identity::Route | Identity::Docking | Identity::Materials)
 		),
-		"route and docking messages do not name one system"
+		"route, docking and materials messages do not name one system"
 	);
 	let m = &envelope["message"];
 	let field = match schema {
@@ -465,10 +465,9 @@ async fn ingest_eddn_inner(
 	let mut patches = eddn_patches(envelope)?;
 	let world = world(envelope);
 	if let Some(identity) = Identity::of(envelope) {
-		if let Identity::Stock(kind) = identity {
-			let message = &envelope["message"];
+		if let Some(lists) = stock::lists(identity, &envelope["message"])? {
 			return Box::pin(stock::ingest(
-				db, kind, world, message, patches, source, &latest,
+				db, identity, world, lists, patches, source, &latest,
 			))
 			.await;
 		}
@@ -596,6 +595,16 @@ const PROJECTED_EDDN: &[(&str, Option<&str>, &str)] = &[
 	("outfitting/2", None, "Outfitting"),
 	("outfitting/3", None, "Outfitting"),
 	("shipyard/2", None, "Shipyard"),
+	(
+		"fcmaterials_capi/1",
+		Some("FCMaterials"),
+		"CAPI.FCMaterials",
+	),
+	(
+		"fcmaterials_journal/1",
+		Some("FCMaterials"),
+		"Journal.FCMaterials",
+	),
 ];
 
 const EDDN_SCHEMAS: &str = "https://eddn.edcd.io/schemas/";
@@ -640,8 +649,8 @@ pub fn eddn_schema_support(schema_ref: &str, event: Option<&str>) -> EddnSupport
 	if !PROJECTED_EDDN.iter().any(|(value, _, _)| *value == schema) {
 		return EddnSupport::UnsupportedSchema;
 	}
-	// A journal envelope may carry any projected event except routes and
-	// docking, which have no journal form. A dedicated schema with another
+	// A journal envelope may carry any projected event except routes, docking
+	// and carrier materials, which have no journal form. A dedicated schema with another
 	// event, or a message without one, is malformed rather than unsupported,
 	// so projection rejects it.
 	if schema == "journal/1"
@@ -677,13 +686,33 @@ pub fn projected_archive_families() -> impl Iterator<Item = &'static str> {
 		.map(move |(_, row)| family(row))
 }
 
-/// Whether the messages of an archive family name their system without its
-/// position. They are deferred until another message or a dump has stored it.
+/// What another message or a dump must have stored before the messages of an
+/// archive family can be projected. Until then they are deferred. Families import
+/// in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ArchiveNeeds {
+	Nothing,
+	/// They name their system without its position.
+	Systems,
+	/// They name a fleet carrier without its system. Commodity, outfitting and
+	/// shipyard messages can store that carrier.
+	Carriers,
+}
+
 #[must_use]
-pub fn archive_family_needs_systems(family: &str) -> bool {
-	PROJECTED_EDDN
-		.iter()
-		.any(|(_, event, value)| event.is_none() && *value == family)
+pub fn archive_family_needs(family: &str) -> ArchiveNeeds {
+	let rows = PROJECTED_EDDN.iter().filter(|row| row.2 == family);
+	rows.map(|(schema, event, _)| {
+		if Identity::of_schema(schema) == Some(Identity::Materials) {
+			ArchiveNeeds::Carriers
+		} else if event.is_none() {
+			ArchiveNeeds::Systems
+		} else {
+			ArchiveNeeds::Nothing
+		}
+	})
+	.max()
+	.unwrap_or(ArchiveNeeds::Nothing)
 }
 
 fn eddn_patches(envelope: &Value) -> Result<Vec<Patch>> {
@@ -898,14 +927,19 @@ fn projected_schema_events_have_archive_families() -> Result<()> {
 	for (schema, event, family) in PROJECTED_EDDN {
 		assert!(families.contains(family));
 		let (name, _) = schema.split_once('/').unwrap();
-		assert_eq!(
-			family.to_ascii_lowercase(),
-			event.map_or_else(
-				|| name.to_owned(),
-				|event| format!("journal.{}", event.to_ascii_lowercase())
-			)
-		);
-		assert_eq!(archive_family_needs_systems(family), event.is_none());
+		let (expected, needs) = match (name, event) {
+			("fcmaterials_capi", _) => ("capi.fcmaterials".to_owned(), ArchiveNeeds::Carriers),
+			("fcmaterials_journal", _) => {
+				("journal.fcmaterials".to_owned(), ArchiveNeeds::Carriers)
+			}
+			(_, Some(event)) => (
+				format!("journal.{}", event.to_ascii_lowercase()),
+				ArchiveNeeds::Nothing,
+			),
+			(_, None) => (name.to_owned(), ArchiveNeeds::Systems),
+		};
+		assert_eq!(family.to_ascii_lowercase(), expected);
+		assert_eq!(archive_family_needs(family), needs);
 		let fixture = json!({
 			"$schemaRef": format!("https://eddn.edcd.io/schemas/{schema}"),
 			"message": {
@@ -955,6 +989,11 @@ fn eddn_support_separates_test_schema_and_event_gaps() {
 		(
 			"https://eddn.edcd.io/schemas/journal/1",
 			Some("NavRoute"),
+			UnsupportedEvent,
+		),
+		(
+			"https://eddn.edcd.io/schemas/journal/1",
+			Some("FCMaterials"),
 			UnsupportedEvent,
 		),
 		(

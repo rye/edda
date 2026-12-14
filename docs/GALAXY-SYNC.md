@@ -360,8 +360,10 @@ can lose or replay up to one window of completed records, including the
 threshold record if its checkpoint publication was interrupted; restart replays
 from the last ACK through canonical ingest deduplication. The worker stops on
 sequence gaps, payload checksum failures and database failures.
-Application data errors are copied durably into SQLite's `quarantine` table before
-advancing, so one malformed record cannot permanently block later messages.
+A message whose projection fails is held in the queue and recorded as
+`rejected`, so one malformed record cannot permanently block later messages. A
+copy with its error goes to SQLite's `quarantine` table unless writing it would
+delay capture.
 
 `StarPos` controls live spatial selection when supplied. Otherwise the projector
 uses an exact same-world stored system name and a matching SystemAddress when
@@ -370,10 +372,11 @@ it if those coordinates are in the box. Galaxy-wide mode requires a unique
 candidate with valid coordinates and admits supported, located EDDN traffic
 across the galaxy, so the store continues growing. Commodity messages can become
 projectable after a baseline or located Journal observation establishes their
-system. Missing or ambiguous locations are deferred and out-of-box records are
-ignored. Both remain in the raw queue until explicit cleanup. Replay after
-baseline to recover earlier deferred commodity observations. The galaxy crate
-reports unsupported schemas/events as ignored. Worker output includes sequence,
+system. Missing or ambiguous locations are deferred and held in the queue;
+out-of-box records are ignored and expire. Replay after baseline to recover
+earlier deferred commodity observations. Messages that no projector consumes
+are reported as `unsupported_schema` or `unsupported_event`, and EDDN's `*/test`
+schemas as `test_message`. Worker output includes sequence,
 schema and scope decision; `worker-state.json` records the latest checkpointed
 outcome. `ack.json` is authoritative and diagnostic state may lag if its write
 fails. After each ACK publication the worker also upserts its status and
@@ -403,6 +406,72 @@ An interrupted finite `--once` drain exits nonzero unless its watermark
 has completed, so supervisors cannot mistake interruption for completion.
 `status` reports queue/pending counts, bytes, first 1,000 pending schemas, scope,
 wire rejections and projector quarantine counts. Schema counts are a sample.
+
+### Spool retention
+
+Before each ACK the worker records every message's outcome in
+`outcomes.sqlite` beside the queue. Keep the two together. Outcomes fall into
+three groups:
+
+| Group | Messages | Deleted |
+| --- | --- | --- |
+| Handled | applied, duplicate, ignored, outside the scope, test | by retention and `cleanup` |
+| Held | unsupported schema or event, deferred, rejected | only by `cleanup --discard-held` |
+| Untracked | acknowledged without a recorded outcome | never; see `classify-history` |
+
+Unacknowledged messages are never deleted. A missing or unreadable
+`outcomes.sqlite` makes every message untracked.
+
+A running `worker` (without `--once`) deletes handled messages, oldest first:
+
+- at 24 hours of age (`--retention-age-seconds`, at least 3600);
+- earlier while the queue's payload bytes drain from 50% to 40% of the quota.
+  Messages younger than one hour are kept unless usage passes 85%, because a
+  full queue stops capture.
+
+When held, untracked and unacknowledged messages use more than 30% of the
+quota, both marks rise so that some handled history remains, up to a drain from
+85% to 75%. When they alone pass 40%, the worker logs a warning with the byte
+counts, because retention cannot free that space.
+
+Set `worker --queue-bytes` to the quota capture uses (`listen --queue-bytes` or
+`queue_bytes` in the capture table). `--no-retention` turns deletion off.
+Automatic retention needs a SQLite queue. A retention failure is logged and
+retried, and never stops projection.
+
+Capture stops when an insert waits more than 30 seconds for SQLite's write
+lock. Other writers therefore never sync storage while they hold it: retention
+deletes in batches sized for a 25 ms hold, backs off after a slow one, and pauses
+while `listener.json` shows that capture itself is stalled. Deleted space is reused by
+later messages; `queue.sqlite` does not shrink.
+
+```sh
+# Report handled, held and untracked messages; add --apply to delete handled ones.
+"$SYNC" --root "$ROOT" cleanup --older-than-seconds 86400 --limit 100000
+# Give up the replay of held messages as well:
+"$SYNC" --root "$ROOT" cleanup --discard-held --limit 100000 --apply
+```
+
+`cleanup` can run beside the worker and capture.
+
+`classify-history` records outcomes for messages acknowledged by a worker that
+predates `outcomes.sqlite`, or that ran without it. It reads only the spool and
+assumes that worker supported the same schemas and events as the installed
+binary; bound the sequences with `--from` and `--through` where that does not
+hold. Messages that carry their own location count as handled. Messages whose
+outcome depended on the database at the time, such as commodity messages
+without coordinates, are held with the reason `outcome_unknown`. The command
+never changes a recorded outcome. It can run beside the worker and capture, and
+an interrupted run continues where it stopped.
+
+```sh
+"$SYNC" --root "$ROOT" classify-history          # dry run
+"$SYNC" --root "$ROOT" classify-history --apply
+```
+
+`worker --replay-from` still replays every retained message from a sequence,
+passing over handled messages that retention deleted. The start itself must be
+retained.
 
 To convert a legacy file-per-message queue, stop capture, projection and bootstrap
 first, then run `python3 scripts/galaxy-queue-migrate.py --root "$ROOT" --apply

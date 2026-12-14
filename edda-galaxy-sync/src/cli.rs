@@ -1,11 +1,11 @@
 use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, REBOOTSTRAP_PIN,
 	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
-	check_import_interrupt, checkpoint, configure_scope, coverage, db, download, explorer_tiles,
-	gaps, guarded_listen, import, import_interrupted, import_signals, import_with_shutdown, init,
-	interruptible_blocking, load, lock, maintenance, maintenance_coverage_status, order_archives,
-	parser, reporting, retry_rejected, scope, shard_queue, spansh_chain, spool, status, storage,
-	worker, write_timing,
+	check_import_interrupt, checkpoint, classify_history, configure_scope, coverage, db, download,
+	explorer_tiles, gaps, guarded_listen, import, import_interrupted, import_signals,
+	import_with_shutdown, init, interruptible_blocking, load, lock, maintenance,
+	maintenance_coverage_status, order_archives, parser, reporting, retention, retry_rejected,
+	scope, shard_queue, spansh_chain, spool, status, worker, write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
@@ -258,6 +258,24 @@ pub(super) enum Command {
 			value_parser = clap::value_parser!(u64).range(1..)
 		)]
 		checkpoint_seconds: u64,
+		/// Delete handled messages from the spool once they are this old (at least 3600).
+		/// Above half the quota the oldest ones go earlier.
+		#[arg(
+			long,
+			default_value_t = retention::DEFAULT_AGE_SECONDS,
+			value_parser = clap::value_parser!(u64).range(retention::MIN_AGE_SECONDS..)
+		)]
+		retention_age_seconds: u64,
+		/// The spool quota capture enforces; must match `listen --queue-bytes`.
+		#[arg(
+			long,
+			default_value_t = edda_eddn::DEFAULT_QUEUE_BYTES,
+			value_parser = clap::value_parser!(u64).range(1..)
+		)]
+		queue_bytes: u64,
+		/// Never delete handled messages automatically.
+		#[arg(long)]
+		no_retention: bool,
 	},
 	Download {
 		#[arg(long)]
@@ -307,14 +325,37 @@ pub(super) enum Command {
 		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
 	},
+	/// Delete handled messages from the capture spool; a dry run unless `--apply`.
+	///
+	/// Messages whose outcome is held for replay (unsupported, deferred or
+	/// rejected) or not recorded are reported and kept.
 	Cleanup {
-		/// Minimum queue file age; cleanup never deletes newer acknowledged records.
+		/// Minimum message age; newer acknowledged messages are never deleted.
 		#[arg(long, default_value_t = 86400)]
 		older_than_seconds: u64,
 		#[arg(long)]
 		apply: bool,
+		/// Most messages deleted in one run. Kept messages do not count.
 		#[arg(long, default_value_t = 1000)]
 		limit: usize,
+		/// Also delete held messages, giving up their replay.
+		#[arg(long)]
+		discard_held: bool,
+	},
+	/// Record outcomes for messages acknowledged before outcomes were tracked;
+	/// a dry run unless `--apply`.
+	///
+	/// Uses only the spool. A message whose past outcome cannot be derived from
+	/// its content is held. Repeating or interrupting the command is safe.
+	ClassifyHistory {
+		/// First sequence to classify (default: the oldest retained message).
+		#[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+		from: Option<u64>,
+		/// Last sequence to classify (default, and at most: the ACK).
+		#[arg(long)]
+		through: Option<u64>,
+		#[arg(long)]
+		apply: bool,
 	},
 	Purge {
 		#[arg(long)]
@@ -821,7 +862,20 @@ async fn dispatch() -> Result<()> {
 			replay_from,
 			checkpoint_records,
 			checkpoint_seconds,
+			retention_age_seconds,
+			queue_bytes,
+			no_retention,
 		} => {
+			// A finite drain leaves deletion to the long-running worker.
+			let _retention = (!once && !no_retention)
+				.then(|| {
+					let policy = retention::Policy {
+						age_seconds: retention_age_seconds,
+						quota_bytes: queue_bytes,
+					};
+					retention::Retention::new(&c.root, policy).spawn()
+				})
+				.transpose()?;
 			let (observer, publisher) =
 				write_timing::start(&c.root, c.database_url.as_deref(), "eddn", None);
 			let result = observe(
@@ -1002,18 +1056,26 @@ async fn dispatch() -> Result<()> {
 			apply,
 			limit,
 			older_than_seconds,
+			discard_held,
 		} => {
 			ensure!((1..=100_000).contains(&limit), "limit must be 1..100000");
-			let _guard = lock(&c.root, "worker.lock")?;
-			let ack = storage::ack(&c.root)?;
-			let count = spool::Reader::open(&c.root)?.cleanup(
+			let report = retention::cleanup(
 				&c.root,
-				ack,
-				older_than_seconds,
-				limit,
-				apply,
+				&retention::Cleanup {
+					older_than_seconds,
+					limit,
+					apply,
+					discard_held,
+				},
 			)?;
-			println!("{}", json!({"eligible_records":count,"applied":apply}));
+			println!("{}", serde_json::to_string(&report)?);
+		}
+		Command::ClassifyHistory {
+			from,
+			through,
+			apply,
+		} => {
+			println!("{}", classify_history::run(&c.root, from, through, apply)?);
 		}
 		Command::Purge {
 			before,

@@ -1,4 +1,6 @@
 use anyhow::{Result, ensure};
+use edda_eddn::outcomes::Classification;
+use edda_galaxy::EddnSupport;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -168,6 +170,23 @@ fn eddn_location<'a>(s: &Scope, v: &'a Value) -> EddnLocation<'a> {
 	});
 	EddnLocation::Lookup { name, address }
 }
+/// The location decision a message supports on its own, or `None` if it depends
+/// on the stored systems.
+pub fn eddn_own_decision(s: &Scope, v: &Value) -> Option<Decision> {
+	match eddn_location(s, v) {
+		EddnLocation::Decided(decision) => Some(decision),
+		EddnLocation::Lookup { .. } => None,
+	}
+}
+/// The classification of a message that no projector consumes.
+pub fn not_projected(v: &Value) -> Option<Classification> {
+	match edda_galaxy::eddn_support(v) {
+		EddnSupport::Supported => None,
+		EddnSupport::Test => Some(Classification::TestMessage),
+		EddnSupport::UnsupportedSchema => Some(Classification::UnsupportedSchema),
+		EddnSupport::UnsupportedEvent => Some(Classification::UnsupportedEvent),
+	}
+}
 pub async fn eddn_decision(db: &mut sqlx::PgConnection, s: &Scope, v: &Value) -> Result<Decision> {
 	let (name, address) = match eddn_location(s, v) {
 		EddnLocation::Decided(decision) => return Ok(decision),
@@ -228,24 +247,10 @@ pub async fn ingest(
 	v: &Value,
 	source: &str,
 ) -> Result<Value> {
-	let schema = v["$schemaRef"].as_str().unwrap_or("").trim_end_matches('#');
-	if ![
-		"commodity/3",
-		"journal/1",
-		"fssbodysignals/1",
-		"fssallbodiesfound/1",
-		"fssdiscoveryscan/1",
-		"fsssignaldiscovered/1",
-		"scanbarycentre/1",
-		"codexentry/1",
-		"approachsettlement/1",
-		"navbeaconscan/1",
-	]
-	.iter()
-	.any(|suffix| schema == format!("https://eddn.edcd.io/schemas/{suffix}"))
-	{
+	if let Some(classification) = not_projected(v) {
+		let schema = v["$schemaRef"].as_str().unwrap_or("").trim_end_matches('#');
 		return Ok(
-			json!({"scope":"not_projected","classification":"unsupported_schema","schema":schema}),
+			json!({"scope":"not_projected","classification":classification.as_str(),"schema":schema}),
 		);
 	}
 	match eddn_decision(db, s, v).await? {
@@ -256,7 +261,7 @@ pub async fn ingest(
 			Ok(json!({"scope":"outside","classification":"ignored_outside_scope"}))
 		}
 		Decision::Deferred => Ok(
-			json!({"scope":"deferred","classification":"deferred_unlocated_or_ambiguous","retention":"raw queue only until explicit cleanup; replay after baseline with worker --replay-from"}),
+			json!({"scope":"deferred","classification":"deferred_unlocated_or_ambiguous","retention":"held in the raw queue; replay after baseline with worker --replay-from"}),
 		),
 	}
 }

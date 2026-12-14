@@ -9,6 +9,7 @@ mod budget;
 mod capture_history;
 mod checkpoint;
 mod chunks;
+mod classify_history;
 mod coverage;
 mod db_retry;
 mod download;
@@ -25,10 +26,15 @@ mod scope;
 mod shard_queue;
 mod spansh;
 mod spansh_chain;
+#[cfg(test)]
+mod spool_tests;
 mod status;
 use anyhow::{Context, Result, ensure};
 use download::Artifact;
-use edda_eddn::{spool, storage};
+use edda_eddn::{
+	outcomes::{Classification, Entry},
+	retention, spool, storage,
+};
 use edda_galaxy::storage_limit::{self, CONFIG_FILE, DiskFloor, StorageLimit, check_space};
 use edda_galaxy::write_timing::{Phase, observe_blocking, record, tick};
 use serde::{Deserialize, Serialize};
@@ -203,6 +209,57 @@ async fn budgeted_capture(
 	// The caller owns the capture lifecycle after admission.
 	tokio::select! { r = reader => r, r = monitor => r }
 }
+/// The ledger entry for one processed message. An outcome this version does not
+/// know is held, never assumed handled.
+fn ledger_entry(
+	message: &spool::Message,
+	schema: Option<&str>,
+	event: Option<&str>,
+	report: &Value,
+) -> Entry {
+	let text = eddn_status::classification(report);
+	let known = Classification::parse(&text);
+	let reason = match known {
+		Some(Classification::Rejected) => report["error"].as_str().map(str::to_owned),
+		Some(_) => None,
+		None => Some(format!("unknown outcome {text}")),
+	};
+	Entry {
+		sequence: message.sequence,
+		schema: schema.map(|schema| edda_galaxy::eddn_short_schema(schema).to_owned()),
+		event: event.map(str::to_owned),
+		classification: known.unwrap_or(Classification::Rejected),
+		reason,
+		bytes: message.payload.len() as u64,
+		captured_at: message.captured_at,
+	}
+}
+fn keep_rejected(
+	quarantine: &mut edda_eddn::Quarantine,
+	message: &spool::Message,
+	report: &Value,
+) -> Result<()> {
+	if !quarantine.store(message.sequence, &message.payload, report)? {
+		eprintln!(
+			"message {} was rejected; its quarantine copy was skipped so capture is not delayed, and the message stays in the queue",
+			message.sequence
+		);
+	}
+	Ok(())
+}
+/// Move the ACK back so projection resumes at `sequence`.
+fn rewind(root: &Path, queue: &spool::Reader, sequence: u64) -> Result<u64> {
+	ensure!(sequence > 0, "replay starts at sequence 1");
+	// Deletion trusts the ACK, so it must not run while the ACK moves back.
+	let _exclusive = retention::exclude(root)?;
+	ensure!(
+		queue.contains(sequence)?,
+		"replay start unavailable (possibly cleaned)"
+	);
+	let ack = sequence - 1;
+	atomic(&root.join("ack.json"), &ack)?;
+	Ok(ack)
+}
 async fn worker(
 	root: &Path,
 	url: Option<&str>,
@@ -221,15 +278,10 @@ async fn worker(
 	budget.check(&mut connection).await?;
 	let mut ack = storage::ack(root)?;
 	if let Some(n) = replay {
-		ensure!(n > 0, "replay starts at sequence 1");
-		ensure!(
-			queue.contains(n)?,
-			"replay start unavailable (possibly cleaned)"
-		);
-		ack = n - 1;
-		atomic(&root.join("ack.json"), &ack)?;
+		ack = rewind(root, &queue, n)?;
 	}
-	let mut checkpoint = checkpoint::Worker::new(root, scope.id(), ack, policy);
+	let mut checkpoint = checkpoint::Worker::open(root, scope.id(), ack, policy)?;
+	let mut quarantine = edda_eddn::Quarantine::new(root);
 	let mut status = eddn_status::Publisher::new(root, scope.id());
 	let interrupted = tokio::signal::ctrl_c();
 	tokio::pin!(interrupted);
@@ -248,13 +300,24 @@ async fn worker(
 				() = std::future::ready(()) => {}
 			}
 			let n = ack.checked_add(1).context("queue sequence overflow")?;
-			let raw = queue.raw(n)?;
+			let Some(message) = queue.message(n)? else {
+				let next = queue.next_retained(n, through)?;
+				ack = checkpoint
+					.skip_deleted(n, next, through)?
+					.with_context(|| format!("queue sequence gap at {n}"))?;
+				checkpoint.publish_if_due(&mut connection).await?;
+				continue;
+			};
 			guard.check(&limit)?;
 			budget.check(&mut connection).await?;
 			let start = Instant::now();
-			let parsed = serde_json::from_slice::<Value>(&raw);
+			let parsed = serde_json::from_slice::<Value>(&message.payload);
 			record(Phase::Decode, start, &parsed, |_| 0);
 			let schema = parsed.as_ref().ok().map(|v| v["$schemaRef"].clone());
+			let event = parsed
+				.as_ref()
+				.ok()
+				.and_then(|v| v["message"]["event"].as_str().map(str::to_owned));
 			let observed = eddn_status::observe_envelope(parsed.as_ref().ok());
 			let outcome = match parsed {
 				Ok(v) => scope::ingest(&mut connection, &scope, &v, "eddn-live").await,
@@ -267,7 +330,7 @@ async fn worker(
 						return Err(e);
 					}
 					let report = json!({"sequence":n,"classification":"rejected","error":format!("{e:#}"),"schema":schema});
-					queue.quarantine(root, n, &raw, &report)?;
+					keep_rejected(&mut quarantine, &message, &report)?;
 					report
 				}
 			};
@@ -278,7 +341,13 @@ async fn worker(
 			// capture is unchanged. No ACK can cover an unprocessed, failed or
 			// not-yet-durable record.
 			status.observe(n, observed, &report);
-			checkpoint.completed(n, report)?;
+			let entry = ledger_entry(
+				&message,
+				schema.as_ref().and_then(Value::as_str),
+				event.as_deref(),
+				&report,
+			);
+			checkpoint.completed(entry, report)?;
 			ack = n;
 			checkpoint.publish_if_due(&mut connection).await?;
 			// The database status copies the ACK file only after its publication.
@@ -1937,6 +2006,12 @@ mod postgres_tests {
 		)
 		.await?;
 		assert_eq!(storage::ack(root)?, 752);
+		// Every acknowledged message has an outcome; only the first was projected.
+		let ledger = edda_eddn::outcomes::Ledger::open(root)?;
+		assert_eq!(ledger.unrecorded(1, 752)?, 0);
+		let totals = ledger.totals()?;
+		assert_eq!((totals.held, totals.counts["rejected"]), (751, 1));
+		assert_eq!(totals.counts["unsupported_schema"], 750);
 		// The database copy matches the published ACK and keeps a bounded tail.
 		let canonical = root.canonicalize()?.into_os_string().into_string().unwrap();
 		let (status_ack, captured): (i64, i64) = sqlx::query_as(

@@ -1241,6 +1241,9 @@ async fn write_chunk(
 		)
 		.await?;
 		report.dropped_older_fields += reconciled.dropped;
+		if report.ignored && report.dropped_older_fields > 0 {
+			report.reason = Some("older_observation");
+		}
 		report.invalid_spansh_system_clocks = input.invalid_clocks;
 		report.stale_spansh_system_clocks = input.stale_clocks;
 		if let Some(source) = source {
@@ -1308,6 +1311,7 @@ async fn write_chunk(
 	crate::signals::write(&mut tx, signals).await?;
 	values.write(&mut tx, &value_config).await?;
 	report.classification = "applied";
+	report.reason = None;
 	report.applied += addresses.len() as u64;
 	report.ignored = false;
 	report.duplicate = false;

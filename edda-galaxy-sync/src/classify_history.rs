@@ -12,10 +12,33 @@ use edda_eddn::{
 	storage,
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, path::Path, time::Duration};
 
 const PAGE_MESSAGES: usize = 2_048;
 const PAGE_BYTES: usize = 8 * 1024 * 1024;
+/// Pause after each ledger commit. SQLite retries a waiting writer at least
+/// every 100 ms, so a worker always gets its turn at the ledger.
+const PAUSE: Duration = Duration::from_millis(120);
+
+/// Outcomes and deleted ranges for the next ledger transaction. Several short
+/// pages share one, because each transaction syncs storage.
+#[derive(Default)]
+struct Batch {
+	entries: Vec<Entry>,
+	deleted: Vec<(u64, u64)>,
+}
+
+impl Batch {
+	fn full(&self) -> bool {
+		self.entries.len() + self.deleted.len() >= PAGE_MESSAGES
+	}
+	fn record(&mut self, ledger: &mut Ledger) -> Result<()> {
+		ledger.commit_missing(&self.entries, &self.deleted)?;
+		self.entries.clear();
+		self.deleted.clear();
+		Ok(())
+	}
+}
 
 /// The outcome of one acknowledged message, and why it is uncertain if it is.
 fn classify(
@@ -65,8 +88,9 @@ fn entry(scope: &Scope, message: &Message, quarantined: bool) -> Entry {
 }
 
 /// Record the outcome of every acknowledged message without one, in order.
-/// Each page is read and recorded in its own short transaction, so capture and
-/// a worker keep running, and an interrupted run continues where it stopped.
+/// Pages are read and recorded in short transactions with pauses between them,
+/// so capture and a worker keep running. An interrupted run continues where it
+/// stopped.
 pub fn run(root: &Path, from: Option<u64>, through: Option<u64>, apply: bool) -> Result<Value> {
 	let scope = Scope::load(root).context("configure-scope required before classification")?;
 	let queue = Reader::open(root)?;
@@ -87,13 +111,16 @@ pub fn run(root: &Path, from: Option<u64>, through: Option<u64>, apply: bool) ->
 		.max(queue.oldest()?.map_or(1, |(sequence, _)| sequence));
 	let mut totals = BTreeMap::<(&str, Option<String>), (u64, u64)>::new();
 	let (mut messages, mut held, mut held_bytes, mut deleted) = (0, 0, 0, 0);
+	let mut batch = Batch::default();
 	while let Some((first, last)) = ledger.next_gap(from, through)? {
+		if apply && batch.full() {
+			batch.record(&mut ledger)?;
+			std::thread::sleep(PAUSE);
+		}
 		let page = queue.page(first, last, PAGE_MESSAGES, PAGE_BYTES)?;
 		let Some(end) = page.last().map(|message| message.sequence) else {
 			deleted += last + 1 - first;
-			if apply {
-				ledger.record_deleted(first, last)?;
-			}
+			batch.deleted.push((first, last));
 			from = last + 1;
 			continue;
 		};
@@ -114,22 +141,25 @@ pub fn run(root: &Path, from: Option<u64>, through: Option<u64>, apply: bool) ->
 				held_bytes += entry.bytes;
 			}
 		}
-		if apply {
-			ledger.commit_missing(&entries)?;
-		}
 		// Acknowledged messages never return, so a hole between two retained
 		// ones was deleted earlier. Left unrecorded, it would look untracked.
 		let mut expected = first;
 		for message in &page {
 			if message.sequence > expected {
 				deleted += message.sequence - expected;
-				if apply {
-					ledger.record_deleted(expected, message.sequence - 1)?;
-				}
+				batch.deleted.push((expected, message.sequence - 1));
 			}
 			expected = message.sequence + 1;
 		}
+		if apply {
+			batch.entries.extend(entries);
+		} else {
+			batch.deleted.clear();
+		}
 		from = end + 1;
+	}
+	if apply {
+		batch.record(&mut ledger)?;
 	}
 	let outcomes: Vec<_> = totals
 		.into_iter()

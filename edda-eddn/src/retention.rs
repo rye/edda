@@ -11,6 +11,7 @@
 //! long the last one held the lock.
 use crate::{
 	outcomes::{Ledger, Standing},
+	reservation,
 	spool::{self, Reader},
 	storage,
 	writer::{Attempt, CAPTURE_STOPPED, Capture, Writer},
@@ -60,7 +61,8 @@ const MAX_PENDING_FRAMES: u32 = 16_384;
 
 const PASS_DELETES: usize = 2_048;
 const PASS_EXAMINES: usize = 16_384;
-/// A pass holds [`LOCK`], for which `cleanup` and a rewind wait 30 seconds.
+/// A pass holds [`LOCK`], for which `cleanup` and a rewind wait 30 seconds. The
+/// search may use half of it, so that some deletion always follows.
 const PASS_TIME: Duration = Duration::from_secs(10);
 const WINDOW: usize = 1_024;
 /// How long a pass retries for a moment when it may write.
@@ -230,6 +232,15 @@ pub fn cleanup(root: &Path, options: &Cleanup) -> Result<CleanupReport> {
 	};
 	let cutoff = unix_now()?.checked_sub(options.older_than_seconds);
 	ledger.check_queue(&reader, ack)?;
+	let mut through = ack;
+	if let Some(kept) = reservation::kept_from(root)?
+		&& kept <= ack
+	{
+		eprintln!(
+			"a running replay still needs the messages from sequence {kept} on; they are kept"
+		);
+		through = kept - 1;
+	}
 	let mut selection = Selection {
 		limit: options.limit,
 		discard_held: options.discard_held,
@@ -242,7 +253,7 @@ pub fn cleanup(root: &Path, options: &Cleanup) -> Result<CleanupReport> {
 			while let Some(cutoff) = cutoff
 				&& !selection.full()
 			{
-				let rows = rows(db, after, ack, WINDOW)?;
+				let rows = rows(db, after, through, WINDOW)?;
 				let Some(last) = rows.last() else { break };
 				after = last.sequence;
 				let window = ledger.window(rows[0].sequence, after)?;
@@ -266,7 +277,9 @@ pub fn cleanup(root: &Path, options: &Cleanup) -> Result<CleanupReport> {
 				}
 				let standing = ledger.window(sequence, sequence)?.standing(sequence);
 				unrecorded += u64::from(standing == Standing::Untracked);
-				if storage::old_enough(&path, options.older_than_seconds, now)? {
+				if sequence <= through
+					&& storage::old_enough(&path, options.older_than_seconds, now)?
+				{
 					selection.add(sequence, standing);
 				}
 			}
@@ -367,6 +380,20 @@ pub struct Policy {
 	pub quota_bytes: u64,
 }
 
+/// The quota to assume for `configured`, and the one capture reports, if any.
+/// The smaller of the two applies.
+#[must_use]
+pub fn effective_quota(root: &Path, configured: u64) -> (u64, Option<u64>) {
+	let reported = storage::load::<serde_json::Value>(&root.join("listener.json"))
+		.ok()
+		.and_then(|status| status["queue_bytes"].as_u64())
+		.filter(|&bytes| bytes > 0);
+	(
+		reported.map_or(configured, |bytes| bytes.min(configured)),
+		reported,
+	)
+}
+
 /// What one pass found and may delete.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Pressure {
@@ -463,7 +490,8 @@ pub struct Retention {
 	/// messages behind the cursor may have become deletable.
 	kept: (u64, u64),
 	/// The first message behind the cursor that was stamped in the future, and
-	/// its stamp. The search returns to it once that stamp is old enough.
+	/// the earliest such stamp. The search returns to that message once that
+	/// stamp is old enough, and then finds every other one again.
 	postponed: Option<(u64, u64)>,
 	draining: bool,
 	/// The capture quota in effect, as last logged.
@@ -471,6 +499,7 @@ pub struct Retention {
 	warned: Option<Instant>,
 	warned_capture: Option<Instant>,
 	max_pending_frames: u32,
+	pass_time: Duration,
 }
 
 impl Retention {
@@ -489,6 +518,7 @@ impl Retention {
 			warned: None,
 			warned_capture: None,
 			max_pending_frames: MAX_PENDING_FRAMES,
+			pass_time: PASS_TIME,
 		}
 	}
 
@@ -540,7 +570,8 @@ impl Retention {
 		batches: &mut Deleter,
 		stop: &dyn Fn() -> bool,
 	) -> Result<Pass> {
-		let deadline = Instant::now() + PASS_TIME;
+		let started = Instant::now();
+		let deadline = started + self.pass_time;
 		let ack = storage::ack(&self.root)?;
 		ledger.check(&batches.writer.db, ack)?;
 		let pressure = self.measure(ledger, batches, ack)?;
@@ -570,21 +601,33 @@ impl Retention {
 				));
 			}
 		}
+		let through = match reservation::kept_from(&self.root)? {
+			Some(kept) if !emergency => ack.min(kept.saturating_sub(1)),
+			_ => ack,
+		};
 		let Chosen {
 			sequences,
 			more,
 			drained,
 			cursor,
 			postponed,
-		} = self.select(&pressure, ledger, batches, ack, deadline)?;
+		} = self.select(
+			&pressure,
+			ledger,
+			batches,
+			through,
+			started + self.pass_time / 2,
+		)?;
 		let mut left = sequences.as_slice();
 		let mut next = if more { Next::More } else { Next::Idle };
 		let mut waiting = Instant::now();
+		let mut attempted = false;
 		while !left.is_empty() && !stop() {
-			if Instant::now() >= deadline {
+			if attempted && Instant::now() >= deadline {
 				next = Next::More;
 				break;
 			}
+			attempted = true;
 			match batches.delete(left)? {
 				Attempt::Done(done, hold) => {
 					left = &left[done..];
@@ -687,12 +730,8 @@ impl Retention {
 	/// The smaller of the configured quota and the one capture reports, if it
 	/// reports one. Logged at the start and whenever it changes.
 	fn quota(&mut self) -> u64 {
-		let reported = storage::load::<serde_json::Value>(&self.root.join("listener.json"))
-			.ok()
-			.and_then(|status| status["queue_bytes"].as_u64())
-			.filter(|&bytes| bytes > 0);
 		let configured = self.policy.quota_bytes;
-		let quota = reported.map_or(configured, |bytes| bytes.min(configured));
+		let (quota, reported) = effective_quota(&self.root, configured);
 		if self.quota != Some(quota) {
 			self.quota = Some(quota);
 			eprintln!(
@@ -739,7 +778,7 @@ impl Retention {
 		pressure: &Pressure,
 		ledger: &mut Ledger,
 		batches: &Deleter,
-		ack: u64,
+		through: u64,
 		deadline: Instant,
 	) -> Result<Chosen> {
 		let db = &batches.writer.db;
@@ -768,8 +807,8 @@ impl Retention {
 			chosen.postponed = None;
 		}
 		let mut examined = 0;
-		while examined < PASS_EXAMINES && Instant::now() < deadline {
-			let rows = rows(db, chosen.cursor, ack, WINDOW)?;
+		while examined == 0 || (examined < PASS_EXAMINES && Instant::now() < deadline) {
+			let rows = rows(db, chosen.cursor, through, WINDOW)?;
 			let Some(last) = rows.last() else {
 				chosen.drained = excess == 0;
 				return Ok(chosen);
@@ -799,7 +838,8 @@ impl Retention {
 					}
 				} else {
 					let at = row.captured_at.unsigned_abs();
-					chosen.postponed.get_or_insert((row.sequence, at));
+					let first = chosen.postponed.get_or_insert((row.sequence, at));
+					first.1 = first.1.min(at);
 				}
 			}
 		}
@@ -868,6 +908,12 @@ impl Schedule {
 				next: Next::Skipped(reason),
 				..
 			}) => (*reason).to_owned(),
+			// A long search over kept messages is normal, a lasting one is not.
+			Ok(Pass {
+				deleted: 0,
+				next: Next::More,
+				..
+			}) => "every pass ended before it deleted a message".to_owned(),
 			Ok(_) => {
 				let (_, logged) = self.trouble.take()?;
 				return logged.map(|_| "spool retention resumed".into());

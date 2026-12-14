@@ -2,12 +2,14 @@ use super::{Connection, Context, Digest, PgConnection, Result, Row, Sha256, Valu
 
 const SPANSH_REPLAY: i32 = 49;
 const RECORD_NAMES: i32 = 59;
+const EDDN_OUTCOMES: i32 = 61;
 const ENTITY_ANALYZE: i32 = 66;
 /// Migrations that lock a populated table, and its name. They give up after a
 /// short wait, so that queued readers, writers and maintenance are not held back.
-const TABLE_LOCKS: [(i32, &str); 3] = [
+const TABLE_LOCKS: [(i32, &str); 4] = [
 	(SPANSH_REPLAY, "system record"),
 	(RECORD_NAMES, "system record"),
+	(EDDN_OUTCOMES, "worker status"),
 	(ENTITY_ANALYZE, "entity"),
 ];
 
@@ -83,6 +85,11 @@ const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 		"query performance",
 	),
 	(
+		EDDN_OUTCOMES,
+		include_str!("../../migrations/0061_galaxy_eddn_outcomes.sql"),
+		"EDDN outcome totals",
+	),
+	(
 		65,
 		include_str!("../../migrations/0065_galaxy_body_footfall.sql"),
 		"body footfall",
@@ -101,7 +108,7 @@ pub fn additive_migration_versions() -> impl Iterator<Item = i32> {
 	TRANSACTIONAL
 		.iter()
 		.map(|&(version, _, _)| version)
-		.filter(|version| ![SPANSH_REPLAY, ENTITY_ANALYZE].contains(version))
+		.filter(|version| ![SPANSH_REPLAY, EDDN_OUTCOMES, ENTITY_ANALYZE].contains(version))
 }
 
 /// # Errors

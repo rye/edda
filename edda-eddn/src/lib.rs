@@ -5,6 +5,7 @@ mod wire;
 mod writer;
 
 pub mod outcomes;
+pub mod reservation;
 pub mod retention;
 pub mod spool;
 pub mod storage;

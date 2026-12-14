@@ -50,10 +50,10 @@ test("only rejected messages are marked, and not by color alone", () => {
 test("the warning covers exactly the rejected messages that are still kept", () => {
 	const column = (held: number, rest: Partial<EddnOutcomes> = {}) => outcomes({ kinds: [kind(), rejection(held, 12)], held: 100 + held, ...rest });
 	expect(summarize(ready(column(3)))).toMatchObject({ headline: "3 messages were rejected and need a look.", attention: true });
-	expect(text(show(column(3)))).toContain("The errors of rejected messages are in the held table of outcomes.sqlite");
+	expect(text(show(column(3)))).toContain("To list the errors of rejected messages, run edda-galaxy-sync --root <spool> replay --errors");
 	// The total keeps discarded messages.
 	expect(summarize(ready(column(0)))).toMatchObject({ headline: "Nothing is wrong here: no rejected message is still kept.", attention: false });
-	expect(show(column(0))).not.toMatch(/outcome-warning|The errors of/);
+	expect(show(column(0))).not.toMatch(/outcome-warning|the errors of/);
 	expect(groups(column(0)).Rejected).toBe(12n);
 	// A repeated projection can reject a message that was counted as handled.
 	for (const [counts, held, start] of [[handledOnly, 1, "1 message was"], [{ rejected: 2 }, 3, "3 messages were"],

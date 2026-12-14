@@ -1499,11 +1499,12 @@ rules. A row with `footfalled = false` means that one scan reported no footfall
 at that time, not that the body is unvisited. Spansh dumps do not carry the
 flag, so there is no chunk backfill.
 
-Run `migrate`, then restart the worker. The listener does not need a restart.
-An updated worker also runs before the migration: it logs one warning and
-projects footfall as soon as the table exists. Repeat the reader grant for a
-standalone public reader. Restricted writers need SELECT, INSERT, UPDATE and
-DELETE on `edda_galaxy.body_footfall`.
+Run `migrate`, grant access, then restart the worker, in that order. The
+listener does not need a restart. Restricted writers need SELECT, INSERT, UPDATE
+and DELETE on `edda_galaxy.body_footfall`: once the table exists, a worker
+without them stops at the next flagged scan. Repeat the reader grant for a
+standalone public reader. An updated worker that starts before the migration
+logs one warning and projects footfall as soon as the table exists.
 
 To fill in scans observed before the upgrade, use either source below. Both can
 run more than once and in any order, and both refuse observations older than
@@ -1518,8 +1519,11 @@ worker's own global options, such as `--database-volume`:
 
 It reads every retained message from the oldest one through the current ACK and
 writes only footfall rows. The worker projects everything after the ACK itself,
-so that range always covers what an earlier worker acknowledged. `--from` and
-`--through` narrow it. Every 50,000 messages the command prints the sequence it
+so that range covers what an earlier worker acknowledged. If the updated worker
+started before `migrate`, it handled some scans without the table, and the ACK
+trails them by up to 2,000 messages or 10 seconds. In that case, wait until the
+ACK passes the newest sequence at the time of the migration. `--from` and
+`--through` narrow the range. Every 50,000 messages the command prints the sequence it
 has reached, and at the end it prints the range and the number of reports.
 
 It can run beside capture and the worker. It takes no worker or capture lock,
@@ -1531,8 +1535,7 @@ depend on order, so an interrupted run can simply start again.
 Messages without a recorded outcome are replayed too and stay untracked. Run
 the replay before `classify-history --apply`, which makes handled messages
 eligible for deletion. Until then, retention deletes only messages that a worker
-recorded as handled. Messages that an updated worker handled already have
-their footfall rows.
+recorded as handled. Those expire after a day, so do not put the replay off.
 
 `worker --replay-from` reaches the same projection, but it needs the running
 worker stopped, moves the ACK back and projects every message again.
@@ -1542,7 +1545,9 @@ worker stopped, moves the ACK back and projects every message again.
 the identical scope and the same writer database, because a completed import
 checkpoint is not repeated. `fill-gaps` also skips days that have a receipt.
 
-The table and its indexes take about 220 bytes per row.
+The table and its indexes take about 220 bytes per row when filled once. Repeat
+scans add dead space between vacuums: about 300 bytes per row after a quarter of
+the rows were scanned again.
 
 To return to a binary without migration 0065, stop every writer and run:
 

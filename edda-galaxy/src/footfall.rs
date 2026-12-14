@@ -11,6 +11,10 @@ const RETENTION: TimeDelta = TimeDelta::days(180);
 /// Expired rows removed by one write. A write adds at most one row, so any
 /// limit above one works off a backlog.
 const PRUNE_LIMIT: i64 = 4;
+/// Every system lies well within this distance of Sol on each axis. A `GiST`
+/// index rejects extreme coordinates, and that database error would stop the
+/// worker at the same message after every restart.
+const MAX_COORDINATE_LY: f64 = 1e6;
 
 struct Observation<'a> {
 	system_address: &'a str,
@@ -38,12 +42,16 @@ fn state(message: &Value, position: &Value) -> Option<State> {
 	if message["WasFootfalled"].as_bool()? {
 		return Some(State::Footfalled);
 	}
+	let position = [
+		position[0].as_f64()?,
+		position[1].as_f64()?,
+		position[2].as_f64()?,
+	];
+	if position.iter().any(|axis| axis.abs() > MAX_COORDINATE_LY) {
+		return None;
+	}
 	Some(State::NotReported {
-		position: [
-			position[0].as_f64()?,
-			position[1].as_f64()?,
-			position[2].as_f64()?,
-		],
+		position,
 		distance_to_arrival_ls: message["DistanceFromArrivalLS"].as_f64(),
 		was_discovered: message["WasDiscovered"].as_bool(),
 		was_mapped: message["WasMapped"].as_bool(),

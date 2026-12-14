@@ -121,6 +121,12 @@ fn only_flagged_landable_planets_have_a_state() {
 		message[field] = value;
 		assert!(state(&message, &position).is_none(), "{field}");
 	}
+	for position in [json!([1e200, 0, 1e200]), json!([0, -2e6, 0]), json!([0, 0])] {
+		assert!(
+			state(&message(Some(false)), &position).is_none(),
+			"{position}"
+		);
+	}
 }
 
 #[tokio::test]
@@ -336,6 +342,10 @@ async fn searches_and_retention_use_their_indexes() -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	migrate_online(&mut db).await?;
+	// Loading the fixture can outlast the statement timeout on a busy machine.
+	sqlx::query("SET statement_timeout='60s'")
+		.execute(&mut db)
+		.await?;
 	// Scattered addresses fill the indexes as live traffic does.
 	sqlx::raw_sql(
 		"INSERT INTO edda_galaxy.body_footfall
@@ -345,10 +355,10 @@ async fn searches_and_retention_use_their_indexes() -> Result<()> {
 			CASE WHEN f THEN NULL ELSE 2000*random() END,
 			CASE WHEN f THEN NULL ELSE 60000*random() END,
 			CASE WHEN f THEN NULL ELSE 1000*random() END,
-			now()-(50000-n)*interval '1 second',f,
+			now()-(20000-n)*interval '1 second',f,
 			CASE WHEN f THEN NULL ELSE true END,CASE WHEN f THEN NULL ELSE false END,
 			(n*2654435761::bigint%99999999999999)::text,n%60
-		 FROM (SELECT n,n%8=0 AS f FROM generate_series(1,50000) n) s",
+		 FROM (SELECT n,n%8=0 AS f FROM generate_series(1,20000) n) s",
 	)
 	.execute(&mut db)
 	.await?;

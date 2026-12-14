@@ -1,10 +1,258 @@
 # Journal event coverage
 
-Parser **3** expands the filesystem journal replay's handling of engineering
-materials. Parsers 1 and 2 retain their prior semantics, including conservative
-invalidation on events that those versions do not recognize.
+The [event table](#event-table) says what Edda does with each journal event
+kind. The collector keeps every record in the archive, whatever its status.
+After that, "recognized" and "modeled" are different claims:
 
-## Added interpretation
+- **Recognized** concerns only the Raw, Manufactured and Encoded inventory. The
+  parser knows whether the kind changes those counts. An unrecognized kind
+  marks the inventory incomplete.
+- **Modeled** means that state rebuilt from the archive uses the event.
+
+[Parser versions](#parser-versions) covers recognition.
+
+## Event table
+
+| Status | Meaning |
+| --- | --- |
+| modeled | At least one reader below uses the event. A note says which useful facts it still leaves. |
+| raw only | Kept in the archive and deliberately not modeled, for the reason given. |
+| unsupported | Holds useful facts that no reader uses. The note is the question a model would answer, with its issue if one is open. |
+
+**Read by** names private state that is rebuilt from the archive:
+
+| Reader | State | Served by | Parser |
+| --- | --- | --- | --- |
+| location | Last confirmed system and position | `GET /v1/commander/context` | any |
+| materials | Raw, Manufactured and Encoded counts | `GET /v1/commander/inventory` | selected version; 4 recognizes the most kinds |
+| exploration | Landable bodies with biology that the commander has not mapped | `GET /v1/commander/opportunities` | any |
+| body context | Current body, last scanned body and signals in the current system | `GET /v1/commander/body-context` | any |
+| construction | Construction depot requirements and the docked depot | `GET /v1/commander/construction` | any |
+| body scans | Which bodies have a `Scan` | `GET /v1/commander/body-scans` | any |
+| routes | When routes were plotted and cleared; `NavRoute.json` has the waypoints | `GET /v1/commander/routes` | any |
+
+**Live use** is limited to the [event client](EVENT-CLIENT.md), which starts
+empty at each connection and keeps no history. `alerts` feeds exploration
+alerts for the current system. `load size` sets or forgets the cargo capacity
+used to count construction loads. `narrated` means that the kind has its own
+sentence; a client can subscribe to any other kind and hear a generic one. None
+of these makes an event modeled.
+
+**EDDN** names the public schemas from which the galaxy store projects the same
+event when any player uploads it. Edda does not copy private journal events
+into the galaxy store. `commodity/3` is also projected; it corresponds to
+`Market.json`, not to a journal event.
+
+**Parser** is the first version that recognizes the kind. `none` means that
+every version counts it as unknown.
+
+The table is generated from
+[`event_support.rs`](../edda-commander-state/src/event_support.rs) and the
+EDDN projector's own list. Tests compare both with the readers' behavior. After
+changing either, rewrite the table:
+
+```sh
+EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
+```
+
+<!-- event table start -->
+| Event | Status | Read by | Live use | EDDN | Parser | Reason or open question |
+| --- | --- | --- | --- | --- | --- | --- |
+| `AfmuRepairs` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
+| `ApproachBody` | modeled | body context | | | 1 | |
+| `ApproachSettlement` | raw only | | | `approachsettlement/1` | 3 | Public settlement facts; the galaxy store takes them from EDDN. |
+| `AsteroidCracked` | unsupported | | | | 3 | What did I mine, where, and at what rate? [#203](https://github.com/rye/edda/issues/203) |
+| `Backpack` | raw only | | | | 3 | The collector captures the contents from Backpack.json. |
+| `BookTaxi` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
+| `Bounty` | unsupported | | narrated | | 3 | Which bounty vouchers and combat bonds are not redeemed yet? |
+| `BuyAmmo` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
+| `BuyDrones` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
+| `BuyExplorationData` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
+| `BuyMicroResources` | unsupported | | | | none | Which materials did this use or add? |
+| `Cargo` | raw only | | | | 3 | The collector captures the current hold from Cargo.json. |
+| `CargoDepot` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
+| `CarrierJump` | modeled | location, exploration, body context, construction | alerts | `journal/1` | 1 | |
+| `CarrierJumpCancelled` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
+| `CarrierJumpRequest` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
+| `ClearImpound` | raw only | | | | 4 | Releases an impounded ship; StoredShips lists the result. |
+| `CodexEntry` | unsupported | | | `codexentry/1` | 3 | Which codex entries have I logged, and where? |
+| `CollectCargo` | raw only | | | | 3 | Cargo gained in flight; Cargo.json has the resulting hold. |
+| `ColonisationBeaconDeployed` | raw only | | | | 3 | Carries no fields that identify the site. |
+| `ColonisationConstructionDepot` | modeled | construction | narrated | | 3 | |
+| `ColonisationContribution` | modeled | construction | narrated | | 3 | |
+| `ColonisationSystemClaim` | unsupported | | | | 3 | Which systems have I claimed for colonization? |
+| `Commander` | raw only | | | | 1 | Commander name and ID; private identity that no read needs. |
+| `CommitCrime` | unsupported | | narrated | | 3 | Which fines and bounties do I owe, and to whom? |
+| `CommunityGoal` | unsupported | | | | 3 | Which community goals have I joined, and what reward have I reached? |
+| `CommunityGoalDiscard` | unsupported | | | | 3 | Which community goals have I joined, and what reward have I reached? |
+| `CommunityGoalJoin` | unsupported | | | | 3 | Which community goals have I joined, and what reward have I reached? |
+| `CommunityGoalReward` | unsupported | | | | 3 | Which community goals have I joined, and what reward have I reached? |
+| `CompleteConstruction` | raw only | | | | 3 | Carries no fields; the depot report says when a site is complete. |
+| `Continued` | raw only | | | | 4 | Marks the next file of the same session. |
+| `CrewAssign` | raw only | | | | 3 | NPC crew; no read depends on it. |
+| `CrewFire` | raw only | | | | 4 | NPC crew; no read depends on it. |
+| `CrewHire` | raw only | | | | 4 | NPC crew; no read depends on it. |
+| `CrimeBountyPayoff` | unsupported | | narrated | | none | Which fines and bounties do I owe, and to whom? |
+| `CrimeVictim` | raw only | | | | 3 | Crime by somebody else; the commander owes nothing. |
+| `DataScanned` | raw only | | | | 3 | Type of a scanned data link, without its contents. |
+| `Died` | unsupported | | | | 3 | Which exploration and exobiology data is unsold, and what is it worth? [#199](https://github.com/rye/edda/issues/199) |
+| `Disembark` | raw only | | narrated | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `DockFighter` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `DockSRV` | raw only | | narrated | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `Docked` | modeled | construction | narrated | `journal/1` | 3 | |
+| `DockingCancelled` | raw only | | | | 4 | Momentary clearance; Docked and Undocked record the result. |
+| `DockingDenied` | raw only | | | | 3 | Momentary clearance; Docked and Undocked record the result. |
+| `DockingGranted` | raw only | | | | 3 | Momentary clearance; Docked and Undocked record the result. |
+| `DockingRequested` | raw only | | | | 3 | Momentary clearance; Docked and Undocked record the result. |
+| `DockingTimeout` | raw only | | | | 4 | Momentary clearance; Docked and Undocked record the result. |
+| `EjectCargo` | raw only | | | | 3 | Cargo lost in flight; Cargo.json has the resulting hold. |
+| `Embark` | raw only | | narrated | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `EngineerContribution` | unsupported | | | | none | Which materials did this use or add? |
+| `EngineerCraft` | modeled | materials | | | 3 | Not read yet: Which blueprint and grade is on each module, and what did it take? |
+| `EngineerProgress` | unsupported | | | | 3 | Which engineers are unlocked, and to what grade? |
+| `EscapeInterdiction` | raw only | | | | 3 | Momentary ship or combat state. |
+| `FSDJump` | modeled | location, exploration, body context, construction | alerts, narrated | `journal/1` | 1 | Not read yet: How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
+| `FSDTarget` | unsupported | | | | 1 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
+| `FSSAllBodiesFound` | unsupported | | narrated | `fssallbodiesfound/1` | 3 | How much of this system have I scanned? |
+| `FSSBodySignals` | modeled | exploration, body context | alerts, narrated | `fssbodysignals/1` | 1 | |
+| `FSSDiscoveryScan` | unsupported | | narrated | `fssdiscoveryscan/1` | 3 | How much of this system have I scanned? |
+| `FSSSignalDiscovered` | unsupported | | | `fsssignaldiscovered/1` | 3 | Which stations, sites and signal sources have I seen in this system? |
+| `FactionKillBond` | unsupported | | | | 3 | Which bounty vouchers and combat bonds are not redeemed yet? |
+| `FetchRemoteModule` | unsupported | | | | 3 | What is fitted to this ship, and which modules are stored where? |
+| `FighterDestroyed` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `FighterRebuilt` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `Fileheader` | raw only | | | | 1 | Game version and language of the journal file. |
+| `Friends` | raw only | | | | 3 | Social activity involving other players. |
+| `FuelScoop` | unsupported | | | | 3 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
+| `GameModeChange` | raw only | | | | 3 | Session setting. |
+| `HeatDamage` | raw only | | | | 3 | Momentary ship or combat state. |
+| `HeatWarning` | raw only | | | | 3 | Momentary ship or combat state. |
+| `HullDamage` | raw only | | | | 3 | Momentary ship or combat state. |
+| `Interdicted` | raw only | | | | 4 | Momentary ship or combat state. |
+| `Interdiction` | raw only | | | | 3 | Momentary ship or combat state. |
+| `JetConeBoost` | raw only | | | | 3 | FSDJump records whether the jump used a boost. |
+| `JoinedSquadron` | raw only | | | | 3 | Social activity involving other players. |
+| `LaunchDrone` | raw only | | | | 3 | Limpet launch; Cargo.json has the remaining count. |
+| `LaunchFighter` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `LaunchSRV` | raw only | | narrated | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `LeaveBody` | modeled | body context | | | 1 | |
+| `Liftoff` | modeled | body context | | | 1 | |
+| `LoadGame` | unsupported | | | | 1 | Which ships do I own, where is each one, and which am I flying? |
+| `Loadout` | unsupported | | load size | | 3 | What is fitted to this ship, and which modules are stored where? |
+| `Location` | modeled | location, exploration, body context, construction | alerts | `journal/1` | 1 | |
+| `Market` | raw only | | | | 3 | Announces Market.json, which holds the prices. |
+| `MarketBuy` | unsupported | | | | 3 | What did this cargo cost, and what did each trade earn? |
+| `MarketSell` | unsupported | | | | 3 | What did this cargo cost, and what did each trade earn? |
+| `MassModuleStore` | unsupported | | load size | | 4 | What is fitted to this ship, and which modules are stored where? |
+| `MaterialCollected` | modeled | materials | narrated | | 1 | |
+| `MaterialDiscarded` | modeled | materials | | | 1 | |
+| `MaterialDiscovered` | raw only | | | | 3 | First sighting of a material; MaterialCollected has the counts. |
+| `MaterialTrade` | modeled | materials | narrated | | 1 | |
+| `Materials` | modeled | materials | | | 1 | |
+| `MiningRefined` | unsupported | | | | 3 | What did I mine, where, and at what rate? [#203](https://github.com/rye/edda/issues/203) |
+| `MissionAbandoned` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
+| `MissionAccepted` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
+| `MissionCompleted` | modeled | materials | | | 3 | Not read yet: Which missions are open, what do they still need, and when do they expire? |
+| `MissionFailed` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
+| `MissionRedirected` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
+| `Missions` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
+| `ModuleBuy` | unsupported | | load size | | 3 | What is fitted to this ship, and which modules are stored where? |
+| `ModuleInfo` | raw only | | | | 3 | Announces ModulesInfo.json, which holds the modules. |
+| `ModuleRetrieve` | unsupported | | load size | | 3 | What is fitted to this ship, and which modules are stored where? |
+| `ModuleSell` | unsupported | | load size | | 3 | What is fitted to this ship, and which modules are stored where? |
+| `ModuleSellRemote` | unsupported | | | | 4 | What is fitted to this ship, and which modules are stored where? |
+| `ModuleStore` | unsupported | | load size | | 3 | What is fitted to this ship, and which modules are stored where? |
+| `ModuleSwap` | unsupported | | load size | | 3 | What is fitted to this ship, and which modules are stored where? |
+| `MultiSellExplorationData` | unsupported | | | | 3 | Which exploration and exobiology data is unsold, and what is it worth? [#199](https://github.com/rye/edda/issues/199) |
+| `Music` | raw only | | | | 3 | Soundtrack cue. |
+| `NavBeaconScan` | unsupported | | | `navbeaconscan/1` | 3 | How much of this system have I scanned? |
+| `NavRoute` | modeled | routes | | | 3 | |
+| `NavRouteClear` | modeled | routes | | | 3 | |
+| `NpcCrewPaidWage` | raw only | | | | 3 | NPC crew; no read depends on it. |
+| `Outfitting` | raw only | | | | 3 | Announces Outfitting.json, which holds the stock. |
+| `Passengers` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
+| `PayBounties` | unsupported | | | | 3 | Which fines and bounties do I owe, and to whom? |
+| `PayFines` | unsupported | | | | 3 | Which fines and bounties do I owe, and to whom? |
+| `Powerplay` | unsupported | | | | 3 | What is my Powerplay rank, and which activity earned my merits? |
+| `PowerplayCollect` | unsupported | | | | 3 | What is my Powerplay rank, and which activity earned my merits? |
+| `PowerplayDeliver` | unsupported | | | | 3 | What is my Powerplay rank, and which activity earned my merits? |
+| `PowerplayMerits` | unsupported | | | | 3 | What is my Powerplay rank, and which activity earned my merits? |
+| `PowerplayRank` | unsupported | | | | 3 | What is my Powerplay rank, and which activity earned my merits? |
+| `Progress` | unsupported | | | | 3 | What are my ranks and reputation, and how close is the next rank? |
+| `Promotion` | unsupported | | | | 3 | What are my ranks and reputation, and how close is the next rank? |
+| `ProspectedAsteroid` | unsupported | | | | 3 | What did I mine, where, and at what rate? [#203](https://github.com/rye/edda/issues/203) |
+| `Rank` | unsupported | | | | 3 | What are my ranks and reputation, and how close is the next rank? |
+| `RebootRepair` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
+| `ReceiveText` | raw only | | | | 3 | Private messages and NPC chatter. |
+| `RedeemVoucher` | unsupported | | | | 3 | Which bounty vouchers and combat bonds are not redeemed yet? |
+| `RefuelAll` | unsupported | | | | 3 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
+| `RefuelPartial` | unsupported | | | | 4 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
+| `Repair` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
+| `RepairAll` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
+| `RepairDrone` | raw only | | | | 4 | Momentary ship or combat state. |
+| `Reputation` | unsupported | | | | 3 | What are my ranks and reputation, and how close is the next rank? |
+| `ReservoirReplenished` | unsupported | | | | 3 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
+| `RestockVehicle` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
+| `Resurrect` | raw only | | | | 3 | Rebuy choice and cost; Died records the loss. |
+| `SAAScanComplete` | modeled | exploration | alerts, narrated | | 1 | Not read yet: Which exploration and exobiology data is unsold, and what is it worth? [#199](https://github.com/rye/edda/issues/199) |
+| `SAASignalsFound` | modeled | exploration, body context | alerts, narrated | `journal/1` | 1 | Not read yet: Which genera on this body are still unsampled? [#205](https://github.com/rye/edda/issues/205) |
+| `SRVDestroyed` | raw only | | | | 4 | Vehicle change; Status.json reports the current vehicle. |
+| `Scan` | modeled | exploration, body context, body scans | alerts, narrated | `journal/1` | 1 | Not read yet: What is this body worth, and is its scan data unsold? [#199](https://github.com/rye/edda/issues/199) [#200](https://github.com/rye/edda/issues/200) |
+| `ScanBaryCentre` | raw only | | | `scanbarycentre/1` | 3 | Orbit of a barycenter; body reads have no use for it. |
+| `ScanOrganic` | unsupported | | alerts, narrated | | 3 | Which species on this body are sampled, and which analyses are unsold? [#199](https://github.com/rye/edda/issues/199) [#205](https://github.com/rye/edda/issues/205) |
+| `Scanned` | raw only | | | | 3 | Momentary ship or combat state. |
+| `ScientificResearch` | unsupported | | | | none | Which materials did this use or add? |
+| `Screenshot` | raw only | | | | 4 | Local image file name. |
+| `SearchAndRescue` | raw only | | | | 3 | Reward for handed-in items; only a full credit ledger would need it. |
+| `SellDrones` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
+| `SellExplorationData` | unsupported | | | | 4 | Which exploration and exobiology data is unsold, and what is it worth? [#199](https://github.com/rye/edda/issues/199) |
+| `SellOrganicData` | unsupported | | | | 4 | Which exploration and exobiology data is unsold, and what is it worth? [#199](https://github.com/rye/edda/issues/199) |
+| `SellShipOnRebuy` | unsupported | | | | 4 | Which ships do I own, where is each one, and which am I flying? |
+| `SendText` | raw only | | | | 3 | Private messages. |
+| `SetUserShipName` | unsupported | | | | 3 | Which ships do I own, where is each one, and which am I flying? |
+| `ShieldState` | raw only | | | | 3 | Momentary ship or combat state. |
+| `ShipLocker` | raw only | | | | 3 | The collector captures the contents from ShipLocker.json. |
+| `ShipRedeemed` | unsupported | | | | 3 | Which ships do I own, where is each one, and which am I flying? |
+| `ShipTargeted` | raw only | | | | 3 | Momentary target lock; often repeats for one ship. |
+| `Shipyard` | raw only | | | | 3 | Announces Shipyard.json, which holds the stock. |
+| `ShipyardBuy` | unsupported | | | | 4 | Which ships do I own, where is each one, and which am I flying? |
+| `ShipyardNew` | unsupported | | load size | | 4 | Which ships do I own, where is each one, and which am I flying? |
+| `ShipyardRedeem` | unsupported | | | | 3 | Which ships do I own, where is each one, and which am I flying? |
+| `ShipyardSell` | unsupported | | | | 3 | Which ships do I own, where is each one, and which am I flying? |
+| `ShipyardSwap` | unsupported | | load size | | 3 | Which ships do I own, where is each one, and which am I flying? |
+| `ShipyardTransfer` | unsupported | | | | 3 | Which ships do I own, where is each one, and which am I flying? |
+| `Shutdown` | modeled | construction | | | 1 | |
+| `SquadronCreated` | raw only | | | | 3 | Social activity involving other players. |
+| `SquadronStartup` | raw only | | | | 3 | Social activity involving other players. |
+| `StartJump` | modeled | body context, construction | | | 1 | |
+| `Statistics` | raw only | | | | 3 | Lifetime totals kept by the game, without the events behind them. |
+| `StoredModules` | unsupported | | | | 3 | What is fitted to this ship, and which modules are stored where? |
+| `StoredShips` | unsupported | | | | 3 | Which ships do I own, where is each one, and which am I flying? |
+| `SuitLoadout` | raw only | | | | 3 | On-foot gear; no read covers on-foot play. |
+| `SupercruiseDestinationDrop` | raw only | | | | 3 | Arrival label; SupercruiseExit and Docked record the place. |
+| `SupercruiseEntry` | raw only | | | | 3 | Flight phase; jumps and SupercruiseExit record the place. |
+| `SupercruiseExit` | modeled | body context | | | 1 | |
+| `Synthesis` | modeled | materials | | | 3 | |
+| `TechnologyBroker` | unsupported | | | | none | Which materials did this use or add? |
+| `Touchdown` | modeled | body context | narrated | | 1 | |
+| `USSDrop` | raw only | | | | 3 | Arrival label of a short-lived signal source. |
+| `UnderAttack` | raw only | | | | 3 | Momentary ship or combat state. |
+| `Undocked` | modeled | construction | | | 3 | |
+| `VehicleSwitch` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `WingAdd` | raw only | | | | 4 | Social activity involving other players. |
+| `WingInvite` | raw only | | | | 4 | Social activity involving other players. |
+| `WingJoin` | raw only | | | | 4 | Social activity involving other players. |
+| `WingLeave` | raw only | | | | 4 | Social activity involving other players. |
+<!-- event table end -->
+
+## Parser versions
+
+Parser **3** expands the filesystem journal replay's handling of engineering
+materials, and parser **4** recognizes more kinds. Parsers 1 and 2 retain their
+prior semantics, including conservative invalidation on events that those
+versions do not recognize.
+
+### Added interpretation
 
 - `EngineerCraft.Ingredients` and `Synthesis.Materials` subtract the journal's
   exact material counts. Their array format is documented in Frontier's
@@ -46,7 +294,10 @@ Microresource trades keep conservative handling. The
 [Odyssey journal](https://elite-journal.readthedocs.io/en/latest/New%20in%20Odyssey.html#buymicroresources)
 lists Encoded, Raw and Manufactured among the categories `BuyMicroResources` can
 carry. `TechnologyBroker`, `EngineerContribution` and `ScientificResearch`
-consume materials and also stay unsupported.
+consume materials and also stay unsupported. `CrimeBountyPayoff` names no
+material, but no parser version recognizes it yet, so one payoff marks all three
+material categories incomplete until the next `Materials` snapshot. Recognizing
+it needs a new parser version, so that existing generations replay unchanged.
 
 ## Run it
 
@@ -95,7 +346,10 @@ The same 36 copied journals / 33,369 complete records that previously produced
 Parser 3 applied 215 consumption events (209 engineering and six synthesis).
 All ten completed missions in this history had no material reward list; reward
 handling is verified with synthetic fixtures. Inventory-neutral recognition is
-not a claim of full semantic models for all 154 observed event kinds.
+not a claim of full semantic models; the [event table](#event-table) says which
+kinds have one. This history predates `Interdicted`, `DockingCancelled`,
+`SellOrganicData` and `CrimeBountyPayoff`. Parser 3 does not recognize any of
+the four, and parser 4 recognizes all but the last.
 
 The actual collector/API replay passed exact archived bytes/order/offsets,
 contiguous receipt/processing watermarks, final location, unchanged sources,

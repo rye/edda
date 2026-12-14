@@ -686,6 +686,35 @@ mod tests {
 	fn opportunity() -> Opportunity {
 		serde_json::from_value(serde_json::json!({"id":"bio:1", "evidence_key":"facts", "rule_version":1, "system_address":"42", "body_id":7, "body_name":"Example", "biological_signals":2, "was_mapped":false, "footfall_status":"reported_absent", "reason_codes":["FOOTFALL_REPORTED_ABSENT"], "observed_at":"1970-01-01T00:01:40Z", "source_sequence":11, "evidence_change_sequence":11, "evidence_change_observed_at":"1970-01-01T00:01:40Z", "landable_observed_at":"1970-01-01T00:01:39Z", "biology_observed_at":"1970-01-01T00:01:38Z", "footfall_observed_at":"1970-01-01T00:01:37Z", "explanation":"", "speech_text":format!("Consider a detailed surface scan.{FOOTFALL_PHRASE}")})).unwrap()
 	}
+	/// The registry in `edda-commander-state` is the published list of live uses.
+	#[test]
+	fn event_registry_names_the_live_uses() {
+		use edda_commander_state::event_support::{JOURNAL_EVENTS, LiveUse};
+		for event in JOURNAL_EVENTS {
+			let kind = event.kind;
+			let generic = format!("Journal event {kind} received.");
+			// Signal reports without signals stay silent.
+			let narrated = edda_event_narration::narrate(&serde_json::json!({
+				"event":kind, "Signals":[{"Type":"$SAA_SignalType_Biological;","Count":2}],
+			}))
+			.is_some_and(|narration| narration.text != generic);
+			for (live, used) in [
+				(
+					LiveUse::Alerts,
+					SCORING_CONTEXT_EVENTS.contains(&kind) || SYSTEM_CONTEXT_EVENTS.contains(&kind),
+				),
+				(LiveUse::LoadSize, CARGO_CONTEXT_EVENTS.contains(&kind)),
+				(LiveUse::Narrated, narrated),
+			] {
+				assert_eq!(event.live.contains(&live), used, "{kind} {live:?}");
+			}
+		}
+		let registered = |kind: &&str| edda_commander_state::event_support::find(kind).is_some();
+		assert!(SCORING_CONTEXT_EVENTS.iter().all(registered));
+		assert!(SYSTEM_CONTEXT_EVENTS.iter().all(registered));
+		assert!(CARGO_CONTEXT_EVENTS.iter().all(registered));
+		assert!(DEFAULT_EVENTS.split(',').all(|kind| registered(&kind)));
+	}
 	#[test]
 	fn score_alerts_lead_without_repeating_signal_counts() {
 		let mut state = ScoringState::default();

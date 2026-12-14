@@ -603,6 +603,14 @@ pub fn eddn_schema_support(schema_ref: &str, event: Option<&str>) -> EddnSupport
 	EddnSupport::Supported
 }
 
+/// The EDDN schemas projected for a journal event, such as `journal/1`.
+pub fn projected_schemas(event: &str) -> impl Iterator<Item = &'static str> {
+	PROJECTED_EDDN
+		.iter()
+		.filter(move |(_, projected, _)| *projected == Some(event))
+		.map(|(schema, _, _)| *schema)
+}
+
 /// Archive families consumed by the EDDN projector.
 pub fn projected_archive_families() -> impl Iterator<Item = &'static str> {
 	PROJECTED_EDDN.iter().map(|(_, _, family)| *family)

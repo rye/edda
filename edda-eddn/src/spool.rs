@@ -77,10 +77,19 @@ pub(crate) fn database(
 		.join(path.file_name().context("database filename missing")?);
 	let db = match Connection::open_with_flags(&path, flags) {
 		Ok(db) => db,
-		Err(error) if open_refused(&path, flags) => {
-			return Err(anyhow::Error::from(error).context(Refused));
+		Err(error) => {
+			let error = anyhow::Error::from(error);
+			let refused = if extended_code(&error) == Some(ffi::SQLITE_IOERR_ACCESS) {
+				path.to_str().is_some_and(lookup_refused)
+			} else {
+				open_refused(&path, flags)
+			};
+			return Err(if refused {
+				error.context(Refused)
+			} else {
+				error
+			});
 		}
-		Err(error) => return Err(error.into()),
 	};
 	db.busy_timeout(lock_wait)?;
 	let configured = db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON; PRAGMA wal_autocheckpoint=1000;");
@@ -107,6 +116,18 @@ fn open_refused(path: &Path, flags: OpenFlags) -> bool {
 		code & 0xff == ffi::SQLITE_CANTOPEN && is_refused(errno)
 	}
 }
+/// Whether the system refuses to look for a database or its WAL. Apple's SQLite
+/// reports such a failure, but not its cause.
+fn lookup_refused(path: &str) -> bool {
+	[path.into(), format!("{path}-wal")].iter().any(|path| {
+		fs::symlink_metadata(path)
+			.is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+	})
+}
+fn extended_code(error: &anyhow::Error) -> Option<i32> {
+	let error = error.downcast_ref::<rusqlite::Error>()?.sqlite_error()?;
+	Some(error.extended_code)
+}
 /// Say so if the system refused permission for the operation that just failed
 /// on `db`.
 pub(crate) fn name_refusal(db: &Connection, error: anyhow::Error) -> anyhow::Error {
@@ -120,8 +141,13 @@ pub(crate) fn name_refusal(db: &Connection, error: anyhow::Error) -> anyhow::Err
 	) {
 		return error;
 	}
-	// SAFETY: the connection is open.
-	if is_refused(unsafe { ffi::sqlite3_system_errno(db.handle()) }) {
+	let refused = if extended_code(&error) == Some(ffi::SQLITE_IOERR_ACCESS) {
+		db.path().is_some_and(lookup_refused)
+	} else {
+		// SAFETY: the connection is open.
+		is_refused(unsafe { ffi::sqlite3_system_errno(db.handle()) })
+	};
+	if refused {
 		error.context(Refused)
 	} else {
 		error
@@ -1290,6 +1316,30 @@ mod tests {
 			}
 		}
 		assert_eq!(storage::ack(&root)?, 7);
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_failed_search_for_a_file_says_whether_it_was_refused() -> Result<()> {
+		use std::os::unix::fs::PermissionsExt;
+		let dir = tempfile::tempdir()?;
+		let root = dir.path().join("spool");
+		fs::create_dir(&root)?;
+		initialize(&root)?;
+		let db = connection(&root.join("queue.sqlite"), false)?;
+		let failed = || {
+			let error = ffi::Error::new(ffi::SQLITE_IOERR_ACCESS);
+			name_refusal(&db, rusqlite::Error::SqliteFailure(error, None).into())
+		};
+		// For example a timeout of the volume.
+		assert!(!failed().is::<Refused>());
+		fs::set_permissions(&root, fs::Permissions::from_mode(0o000))?;
+		// A privileged user is not refused.
+		let refused = fs::metadata(root.join("queue.sqlite")).is_err();
+		let error = failed();
+		fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+		assert_eq!(error.is::<Refused>(), refused);
 		Ok(())
 	}
 

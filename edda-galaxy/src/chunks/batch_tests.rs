@@ -185,6 +185,7 @@ async fn apply_rowwise(
 	let skipped_future_patches = skip_future_patches(&mut patches, latest);
 	if patches.is_empty() {
 		return Ok(IngestReport {
+			reason: (skipped_future_patches > 0).then_some("future_observation"),
 			skipped_future_patches,
 			..ignored()
 		});
@@ -203,6 +204,7 @@ async fn apply_rowwise(
 		measure(Phase::Commit, tx.commit(), |()| 0).await?;
 		return Ok(IngestReport {
 			classification: "duplicate",
+			reason: None,
 			applied: 0,
 			skipped_future_patches,
 			dropped_older_fields: 0,
@@ -302,6 +304,8 @@ async fn apply_rowwise(
 	measure(Phase::Commit, tx.commit(), |()| 0).await?;
 	Ok(IngestReport {
 		classification: if applied > 0 { "applied" } else { "ignored" },
+		reason: (applied == 0)
+			.then(|| ignored_reason(dropped_older_fields, skipped_future_patches)),
 		applied,
 		skipped_future_patches,
 		dropped_older_fields,

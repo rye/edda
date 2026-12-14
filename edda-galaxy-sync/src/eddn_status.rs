@@ -25,6 +25,8 @@ pub const HEARTBEAT: Duration = Duration::from_secs(15);
 /// A failed write is retried after one heartbeat, well inside the readers'
 /// stale threshold, so one transient failure does not report a stale worker.
 const RETRY_AFTER: Duration = HEARTBEAT;
+/// How often a worker that started before migration 0061 looks for its column.
+const COLUMN_RETRY: Duration = Duration::from_secs(60);
 const TEXT_BYTES: usize = 256;
 const KEY_BYTES: usize = 64;
 const HOST_BYTES: usize = 255;
@@ -82,6 +84,8 @@ pub(crate) struct Publisher {
 	recent: VecDeque<Outcome>,
 	written: Option<(u64, Instant)>,
 	retry_at: Option<Instant>,
+	/// When to try the `outcomes` column again after finding it missing.
+	outcomes_retry_at: Option<Instant>,
 }
 
 impl Publisher {
@@ -105,6 +109,7 @@ impl Publisher {
 			recent: VecDeque::new(),
 			written: None,
 			retry_at: None,
+			outcomes_retry_at: None,
 		}
 	}
 
@@ -135,20 +140,21 @@ impl Publisher {
 		&mut self,
 		db: &mut PgConnection,
 		ack: u64,
-		captured: impl FnOnce() -> anyhow::Result<u64>,
+		captured: impl FnOnce(u64) -> (u64, Option<Value>),
 	) {
 		self.retry_at = None;
 		self.publish(db, ack, captured).await;
 	}
 
 	/// Publishes the status when the published ACK advanced or the heartbeat
-	/// is due. `captured` reads the queue's newest sequence and runs only when
-	/// a write is due. Never fails: errors are logged and retried later.
+	/// is due. `captured` reads the queue's newest sequence and the outcome
+	/// totals, and runs only when a write is due. Never fails: errors are
+	/// logged and retried later.
 	pub(crate) async fn publish(
 		&mut self,
 		db: &mut PgConnection,
 		ack: u64,
-		captured: impl FnOnce() -> anyhow::Result<u64>,
+		captured: impl FnOnce(u64) -> (u64, Option<Value>),
 	) {
 		let Some(root) = self.root.as_deref() else {
 			return;
@@ -164,20 +170,42 @@ impl Publisher {
 			return;
 		}
 		let listener = self.listener.read();
-		let status = Status {
+		let (captured, outcome_totals) = captured(ack);
+		let mut status = Status {
 			host: &self.host,
 			root,
 			scope_hash: &self.scope_hash,
 			ack,
-			captured: captured().unwrap_or(ack).max(ack),
+			captured: captured.max(ack),
 			listener: listener.as_ref(),
 			started_at: self.started_at,
+			totals: self
+				.outcomes_retry_at
+				.is_none_or(|at| now >= at)
+				.then_some(outcome_totals.as_ref().unwrap_or(&Value::Null)),
 		};
 		// The buffer never exceeds RECENT_OUTCOMES, so neither does one write.
 		let outcomes: Vec<&Outcome> = self.recent.iter().filter(|o| o.sequence <= ack).collect();
 		let mut result = write(db, &status, &outcomes).await;
-		if result.as_ref().is_err_and(rejected_row) && !outcomes.is_empty() {
-			// One unstorable outcome must not hold the status row hostage.
+		if status.totals.is_some() {
+			if result.as_ref().is_err_and(missing_column) {
+				if self.outcomes_retry_at.is_none() {
+					eprintln!(
+						"warning: EDDN worker status: outcome totals are not published; run migrate (migration 0061)"
+					);
+				}
+				self.outcomes_retry_at = Some(now + COLUMN_RETRY);
+				status.totals = None;
+				result = write(db, &status, &outcomes).await;
+			} else if result.is_ok() {
+				self.outcomes_retry_at = None;
+			}
+		}
+		let optional =
+			!outcomes.is_empty() || status.totals.is_some_and(|totals| !totals.is_null());
+		if result.as_ref().is_err_and(rejected_row) && optional {
+			// One unstorable value must not hold the status row hostage.
+			status.totals = status.totals.map(|_| &Value::Null);
 			result = write(db, &status, &[]).await;
 		}
 		// Attempted outcomes are dropped either way, so a failing row is
@@ -218,6 +246,9 @@ struct Status<'a> {
 	captured: u64,
 	listener: Option<&'a Value>,
 	started_at: DateTime<Utc>,
+	/// JSON null when unknown. `None` leaves the column alone, because the
+	/// database may lack it.
+	totals: Option<&'a Value>,
 }
 
 async fn write(
@@ -251,6 +282,16 @@ async fn write(
 	.bind(status.started_at)
 	.execute(&mut *tx)
 	.await?;
+	if let Some(totals) = status.totals {
+		sqlx::query(
+			"UPDATE edda_galaxy.eddn_worker_status SET outcomes = nullif($3, 'null'::jsonb) WHERE host = $1 AND root = $2",
+		)
+		.bind(status.host)
+		.bind(status.root)
+		.bind(sqlx::types::Json(totals))
+		.execute(&mut *tx)
+		.await?;
+	}
 	if !outcomes.is_empty() {
 		let mut sequences = Vec::with_capacity(outcomes.len());
 		let mut recorded = Vec::with_capacity(outcomes.len());
@@ -319,6 +360,10 @@ fn sqlstate(error: &sqlx::Error) -> Option<String> {
 
 fn missing_table(error: &sqlx::Error) -> bool {
 	sqlstate(error).as_deref() == Some("42P01")
+}
+
+fn missing_column(error: &sqlx::Error) -> bool {
+	sqlstate(error).as_deref() == Some("42703")
 }
 
 /// The database refused a value (data exception or constraint violation), as
@@ -673,7 +718,7 @@ mod tests {
 				&json!({"sequence":n,"classification":"rejected","error":"bad\u{0}","value":1e300}),
 			);
 		}
-		publisher.publish(&mut db, 3, || Ok(5)).await;
+		publisher.publish(&mut db, 3, |_| (5, None)).await;
 		assert!(publisher.retry_at.is_none() && publisher.recent.is_empty());
 		let (ack, captured, listener): (i64, i64, Value) = sqlx::query_as(
 			"SELECT ack, captured_through, listener FROM edda_galaxy.eddn_worker_status
@@ -716,7 +761,7 @@ mod tests {
 			observed: poisoned,
 		});
 		publisher.observe(5, observe_envelope(None), &json!({"sequence":5}));
-		publisher.publish(&mut db, 5, || Ok(5)).await;
+		publisher.publish(&mut db, 5, |_| (5, None)).await;
 		assert!(publisher.retry_at.is_none() && publisher.recent.is_empty());
 		let (ack, rows): (i64, i64) = sqlx::query_as(
 			"SELECT s.ack, (SELECT count(*) FROM edda_galaxy.eddn_recent_outcome o
@@ -729,7 +774,7 @@ mod tests {
 		.await?;
 		assert_eq!((ack, rows), (5, 3));
 		publisher.observe(6, observe_envelope(None), &json!({"sequence":6}));
-		publisher.publish(&mut db, 6, || Ok(6)).await;
+		publisher.publish(&mut db, 6, |_| (6, None)).await;
 		let newest: i64 = sqlx::query_scalar(
 			"SELECT max(sequence) FROM edda_galaxy.eddn_recent_outcome WHERE host = $1 AND root = $2",
 		)

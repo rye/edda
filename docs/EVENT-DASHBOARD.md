@@ -105,9 +105,27 @@ EDDN feed reports unavailable and retries.
 When the worker runs on another host, configure the dashboard database
 instead. After migration 0058 the worker publishes its ACK, captured sequence,
 `listener.json` counters and its newest 256 outcomes to
-`edda_galaxy.eddn_worker_status` and `edda_galaxy.eddn_recent_outcome`. Rows
-are keyed by the worker's host name and canonical spool root, since two hosts
-may use the same path.
+`edda_galaxy.eddn_worker_status` and `edda_galaxy.eddn_recent_outcome`.
+Migration 0061 adds the `outcomes` column described below. Rows are keyed by the
+worker's host name and canonical spool root, since two hosts may use the same
+path.
+
+`outcomes` holds the worker's totals from its outcome ledger, replaced whole at
+each publication. It is null when they cannot be read. A worker that starts
+before migration 0061 publishes everything else, logs one warning and looks for
+the column again every minute.
+
+| Field | Meaning |
+| --- | --- |
+| `version` | 1 |
+| `tracked_from`, `untracked` | First sequence with a recorded outcome, and retained acknowledged messages without one |
+| `held`, `held_bytes` | Messages kept for [replay](GALAXY-SYNC.md#spool-retention) |
+| `counts` | Messages by outcome since tracking began. Each message is counted once; a replay moves a held message to its new outcome |
+| `kinds` | Up to 64 combinations of `schema`, `event`, `classification` and `reason` with `messages`, `held`, `last_sequence` and `last_at`, the most held first |
+| `spool` | Payload `bytes` against `quota_bytes`, `file_bytes` on disk, `oldest_sequence` and `oldest_at`. `quota_bytes` is null for a worker that runs without retention |
+
+`reason` says why a message was `ignored`: `older_observation`, `unchanged` or
+`future_observation`.
 
 The EDDN feed serves one source per client. It keeps the client's current
 source (sent back as `source` with the cursor) while that source is live.

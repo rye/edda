@@ -219,12 +219,11 @@ Any other class is a group of its own, under the worker's name for it.
 The warning covers only rejected messages that are still kept. It ends once they
 are replayed or discarded, although the total still includes discarded ones. If
 the list of kinds is full and omits kept messages, the warning says that there may
-be more. The worker publishes no error text. To read it, query the spool on the
-worker's host:
+be more. The worker publishes no error text. To list it, run this on the worker's
+host:
 
 ```sh
-sqlite3 -readonly "$ROOT/outcomes.sqlite" \
-  "SELECT sequence, schema, event, reason FROM held WHERE classification = 'rejected'"
+edda-galaxy-sync --root "$ROOT" replay --errors
 ```
 
 Totals come from the worker's counters, never from the list of kinds, which holds

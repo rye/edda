@@ -26,8 +26,8 @@ SELECT jsonb_build_object(
  'columns',(SELECT jsonb_agg(jsonb_build_array(c.relname,a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,a.attstorage,pg_get_expr(d.adbin,d.adrelid)) ORDER BY c.relname,a.attnum)
  FROM relation c JOIN pg_attribute a ON a.attrelid=c.oid
  LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum
- WHERE c.relkind='r' AND (CASE WHEN c.relname='baseline_system' AND a.attname IN ('source_digest','source_batch') THEN 49 ELSE c.version END) = $1 AND a.attnum>0 AND NOT a.attisdropped),
- 'constraints',(SELECT jsonb_agg(jsonb_build_array(relname,conname,definition) ORDER BY relname,conname) FROM table_constraint WHERE version = $1),
+ WHERE c.relkind='r' AND (CASE WHEN c.relname='baseline_system' AND a.attname IN ('source_digest','source_batch') THEN 49 WHEN c.relname='eddn_worker_status' AND a.attname='outcomes' THEN 61 ELSE c.version END) = $1 AND a.attnum>0 AND NOT a.attisdropped),
+ 'constraints',(SELECT jsonb_agg(jsonb_build_array(relname,conname,definition) ORDER BY relname,conname) FROM table_constraint WHERE (CASE WHEN conname='eddn_worker_status_outcomes_check' THEN 61 ELSE version END) = $1),
  'indexes',(SELECT jsonb_agg(jsonb_build_array(indexname,indexdef) ORDER BY indexname) FROM table_index WHERE version = $1))
 -- Version 59 owns the current names, which the mapping above hides: all of them
 -- are absent before the rename, and a partly renamed store matches neither

@@ -514,6 +514,43 @@ async fn unknown_facts_are_null_and_satisfy_no_cutoff() -> Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "explicit isolated PostgreSQL biology report proof"]
+async fn biology_leaves_out_rings_and_takes_the_newest_report() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	migrate_online(&mut db).await?;
+	let bodies: Vec<_> = (1..=4)
+		.map(|address| Body {
+			address,
+			id: 1,
+			seen_days_ago: Some(30),
+			count: Some(1),
+			genera: vec!["Stratum"],
+			..Body::default()
+		})
+		.collect();
+	insert(&mut db, &bodies).await?;
+	sqlx::raw_sql(
+		"UPDATE edda_galaxy.body_signal SET ring_name='A Ring', counts_at=now() WHERE system_address='1';
+		 UPDATE edda_galaxy.body_signal SET genuses_at=now()-'1 hour'::interval WHERE system_address='2';
+		 UPDATE edda_galaxy.body_signal SET genuses_at=now()-'1 hour'::interval, counts_at=NULL
+			WHERE system_address='3'",
+	)
+	.execute(&mut db)
+	.await?;
+	let found = search(&mut db, &json!({"kind":"biology"}), [0.0; 3]).await?;
+	assert_eq!(ids(&found), [(2, 1), (3, 1), (4, 1)]);
+	let query = json!({"kind":"biology","max_age_seconds":DAY});
+	let recent = search(&mut db, &query, [0.0; 3]).await?;
+	assert_eq!(ids(&recent), [(2, 1), (3, 1)]);
+	for row in recent["results"].as_array().unwrap() {
+		assert_eq!(row["observed_at"], row["genuses_observed_at"]);
+	}
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test]
 #[ignore = "explicit isolated PostgreSQL populated system exploration proof"]
 async fn footfall_targets_leave_out_populated_systems_without_shortening_results() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;

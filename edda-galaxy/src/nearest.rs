@@ -136,6 +136,9 @@ impl Nearest {
 				},
 			);
 		}
+		if self.highest.is_none() {
+			self.matches.truncate(self.limit);
+		}
 		Ok(())
 	}
 

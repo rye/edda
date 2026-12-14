@@ -19,6 +19,9 @@ const SIGNALS: &str = "body_signal";
 /// These rows are small and stored near their neighbors, so a batch can be
 /// larger than one of systems.
 const MAX_BATCH: usize = 500;
+/// The same for cutoffs that look up other relations for each body, as a batch
+/// that times out is lost.
+const MAX_PROBED_BATCH: usize = 200;
 /// The statement timeout of the final read of names.
 const DETAILS_TIMEOUT_MS: i64 = 1000;
 
@@ -288,9 +291,14 @@ pub async fn find_exploration_target(
 	if query.sort == ExplorationSort::Value {
 		nearest = nearest.highest("est_value_mapped");
 	}
+	let probed = match query.kind {
+		ExplorationKind::Value => query.landable_only,
+		ExplorationKind::Biology => false,
+		ExplorationKind::FirstFootfall => true,
+	};
 	let limits = Limits {
 		visits: budget.visits,
-		batch: MAX_BATCH,
+		batch: if probed { MAX_PROBED_BATCH } else { MAX_BATCH },
 		started,
 		time: budget.time,
 		statement_timeout_ms: STATEMENT_TIMEOUT_MS,

@@ -887,13 +887,15 @@ async fn search_index_migration_resumes_and_refuses_untracked_indexes() -> Resul
 	let after: (i64, i64) = sqlx::query_as(oids).fetch_one(&mut db).await?;
 	assert_eq!(before.0, after.0);
 	assert_ne!(before.1, after.1);
+	undo_drop(&mut db).await?;
 	let mut tx = db.begin().await?;
 	sqlx::query("DELETE FROM edda_galaxy.migration WHERE version=62")
 		.execute(&mut *tx)
 		.await?;
+	let error = format!("{:#}", migrate(&mut tx).await.unwrap_err());
 	assert!(
-		migrate(&mut tx).await.is_err(),
-		"untracked indexes must be refused"
+		error.contains("galaxy schema drift"),
+		"untracked indexes must be refused: {error}"
 	);
 	tx.rollback().await?;
 

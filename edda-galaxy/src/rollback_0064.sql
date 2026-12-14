@@ -1,6 +1,9 @@
 -- Undo migration 0064, whether it is complete or stopped halfway. Run with
 -- psql -v ON_ERROR_STOP=1. Reads and writes continue while the index builds.
 -- If this fails, run it again: it replaces whatever an earlier run left.
+-- A shorter limit would cancel the index build on every run.
+SET statement_timeout = 0;
+SET lock_timeout = 0;
 DROP INDEX CONCURRENTLY IF EXISTS edda_galaxy.galaxy_system_xy;
 CREATE INDEX CONCURRENTLY galaxy_system_xy ON edda_galaxy.entity USING gist
  (point((data->'coords'->>0)::float8,(data->'coords'->>1)::float8))

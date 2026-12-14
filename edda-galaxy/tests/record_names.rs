@@ -267,6 +267,9 @@ async fn upgrade_keeps_storage_privileges_and_old_clients_and_rolls_back() -> Re
 		.await?;
 
 	migrate(&mut db).await?;
+	migrate_online(&mut db).await?;
+	// Old clients and the rollback below need what migration 0064 dropped.
+	historical::undo_drop(&mut db).await?;
 
 	let current = ledger(&mut db).await?;
 	assert!(current.iter().any(|row| row.0 == 59));

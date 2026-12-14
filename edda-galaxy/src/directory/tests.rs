@@ -175,13 +175,18 @@ async fn directory_index_migration_resumes_partial_build() -> Result<()> {
 	let after: (i64, i64) = sqlx::query_as(oid_sql).fetch_one(&mut db).await?;
 	assert_eq!(before.0, after.0);
 	assert_ne!(before.1, after.1);
+	undo_drop(&mut db).await?;
 	let mut tx = db.begin().await?;
-	sqlx::query("DELETE FROM edda_galaxy.migration WHERE version=50")
-		.execute(&mut *tx)
-		.await?;
+	sqlx::raw_sql(
+		"DROP INDEX edda_galaxy.galaxy_system_settled_xz,edda_galaxy.galaxy_system_described_xz;
+		 DELETE FROM edda_galaxy.migration WHERE version IN (50,62)",
+	)
+	.execute(&mut *tx)
+	.await?;
+	let error = format!("{:#}", migrate(&mut tx).await.unwrap_err());
 	assert!(
-		migrate(&mut tx).await.is_err(),
-		"untracked indexes must be refused"
+		error.contains("galaxy schema drift"),
+		"untracked indexes must be refused: {error}"
 	);
 	tx.rollback().await?;
 	pg.stop().await?;

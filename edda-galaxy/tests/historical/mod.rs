@@ -60,8 +60,14 @@ pub async fn install(db: &mut PgConnection, through: i32) -> Result<()> {
 	Ok(())
 }
 
-/// Run the documented rollback of migration 0064.
+/// Run the documented rollback of migration 0064. It sets its own timeouts and
+/// expects its session to end, so put the caller's back.
 pub async fn undo_drop(db: &mut PgConnection) -> Result<()> {
+	let (lock, statement): (String, String) = sqlx::query_as(
+		"SELECT current_setting('lock_timeout'),current_setting('statement_timeout')",
+	)
+	.fetch_one(&mut *db)
+	.await?;
 	// Each concurrent statement needs a message of its own.
 	let (indexes, views) = include_str!("../../src/rollback_0064.sql")
 		.split_once("BEGIN;")
@@ -69,7 +75,16 @@ pub async fn undo_drop(db: &mut PgConnection) -> Result<()> {
 	for statement in indexes.split_inclusive(";\n") {
 		sqlx::raw_sql(statement).execute(&mut *db).await?;
 	}
-	sqlx::raw_sql(&format!("BEGIN;{views}")).execute(db).await?;
+	sqlx::raw_sql(&format!("BEGIN;{views}"))
+		.execute(&mut *db)
+		.await?;
+	sqlx::query(
+		"SELECT set_config('lock_timeout',$1,false),set_config('statement_timeout',$2,false)",
+	)
+	.bind(lock)
+	.bind(statement)
+	.execute(db)
+	.await?;
 	Ok(())
 }
 

@@ -61,6 +61,10 @@ watchdog and storage budget active.
 
 ## Upgrade the system record location index
 
+The command below applies every missing online migration. One of them
+[drops what earlier programs need](#drop-the-xy-index-and-the-old-record-names), so
+read that section first.
+
 When upgrading to a build with migration 0046, stop the importer. Set
 `DATABASE_URL` to the writer database and run this command from the updated
 checkout.
@@ -155,7 +159,8 @@ from Spansh and EDDN.
 
 Set `DATABASE_URL` to the writer database. Stop the importer and other
 long-running sessions on that database, as for 0046, then run this command from
-the updated checkout.
+the updated checkout. It also applies [migration 0064](#drop-the-xy-index-and-the-old-record-names),
+which needs updated programs.
 
 ```sh
 PGOPTIONS='-c statement_timeout=5h' cargo run --release -p edda-galaxy --example migrate-online
@@ -227,7 +232,9 @@ galaxy-plane point that `galaxy_system_xz` uses.
   or population.
 
 Run the same online command as for 0050, with the importer and other
-long-running sessions stopped:
+long-running sessions stopped. It also applies
+[migration 0064](#drop-the-xy-index-and-the-old-record-names), which needs updated
+programs:
 
 ```sh
 PGOPTIONS='-c statement_timeout=5h' cargo run --release -p edda-galaxy --example migrate-online
@@ -243,8 +250,8 @@ Apply 0062 before any online migration with a higher number. Once a higher one
 is recorded, a build that includes 0062 refuses the store with `unknown galaxy
 migration` until the higher one is rolled back. Once version 62 is recorded,
 earlier builds of `migrate`, `migrate-online` and programs that use the tiered
-layout refuse the store in the same way. With the legacy layout, earlier builds
-of the API, importer and worker keep running.
+layout refuse the store in the same way. With the legacy layout, migration 0062
+alone does not affect earlier builds of the API, importer and worker.
 
 ```sh
 cargo test --release -p edda-galaxy --lib system_search_index_cost -- --ignored --test-threads=1 --nocapture
@@ -273,10 +280,21 @@ one index less to update.
 `migrate-online` first builds the indexes of any earlier online migration that is
 missing, which can take hours. If 0062 is complete, only the drop is left, and
 it finishes at once. First apply migration 0059 with the `migrate` command, if the store
-does not have it. Then restart the API, importers, maintenance, backfills and
-the EDDN worker from a build that has 0059 and X/Z searches. A store with the
-tiered layout needs a build that has 0064. Nothing checks this for you:
+does not have it. Then, **before the first attempt**, update these programs.
+Nothing checks this for you:
 
+- Deploy a build that has 0064 for `run-maintain.sh` and `run-import.sh`, then
+  restart them. They run `migrate` at every start.
+- Restart the API, backfills and the EDDN worker from a build that has 0059 and
+  X/Z searches. A store with the tiered layout needs a build that has 0064.
+
+A build with 0064 also works before the migration. The import runner applies
+0064 itself after each completed import, so update the other programs before you
+deploy it. With older programs, this happens:
+
+- `run-maintain.sh` and `run-import.sh` from a build without 0064 keep running,
+  but do not start again. This also applies to the fallback directories that
+  `deploy.sh` keeps.
 - Commodity searches of an API from before the X/Z searches scan the whole
   entity table and time out.
 - An EDDN worker from before migration 0059 stops at the next scan of a planet

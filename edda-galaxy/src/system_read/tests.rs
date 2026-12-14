@@ -141,8 +141,7 @@ async fn bodies(db: &mut PgConnection) -> Result<()> {
 		// lowercase material names.
 		let mut expected = dump(address);
 		expected["bodies"][0]["materials"] = json!({"iron":10.0});
-		let mut system = agree_on_bodies(db, address).await?;
-		system["coords"] = expected["coords"].clone();
+		let system = agree_on_bodies(db, address).await?;
 		assert_eq!(system, expected);
 	}
 
@@ -336,6 +335,82 @@ async fn markets(db: &mut PgConnection) -> Result<()> {
 	Ok(())
 }
 
+async fn repeated_listings(db: &mut PgConnection) -> Result<()> {
+	let (address, port) = (20, market(20, 42));
+	ingest_spansh_chunk(db, &[dump(address)], "dump").await?;
+	let mut later = dump(address);
+	later["date"] = json!(NEW);
+	let mut moved = later["stations"].as_array_mut().unwrap().remove(0);
+	moved["updateTime"] = json!(NEW);
+	moved["name"] = json!("Moved");
+	later["bodies"][0]["updateTime"] = json!(NEW);
+	later["bodies"][0]["stations"] = json!([moved]);
+	ingest_spansh_chunk(db, &[later], "later dump").await?;
+	let record = chunks::record(db, &address.to_string())
+		.await?
+		.context("record")?;
+	let listed = chunks::stations(&record.system)?
+		.iter()
+		.filter(|(_, station)| station["id"].as_u64() == Some(port))
+		.count();
+	assert_eq!(listed, 2, "the record must hold both listings");
+
+	let system = agree_on_bodies(db, address).await?;
+	assert!(station(&system, port).is_none());
+	let nested = body(&system, 1)["stations"].as_array().context("nested")?;
+	assert_eq!(nested.len(), 1);
+	assert_eq!(nested[0]["name"], "Moved");
+	assert!(station(&system, market(address, 50)).is_some());
+	Ok(())
+}
+
+async fn system_shapes(db: &mut PgConnection) -> Result<()> {
+	let mut known = dump(21);
+	known["controllingFaction"] =
+		json!({"name":"Known","allegiance":"Empire","government":"Feudal","state":"Boom"});
+	ingest_spansh_chunk(db, &[known], "dump").await?;
+	let jump = |faction: &str| {
+		json!({
+			"StarPos":[4,5,6],"SystemFaction":{"Name":faction,"FactionState":"CivilUnrest"},
+			"Factions":[{
+				"Name":faction,"FactionState":"CivilUnrest","Government":"Feudal","Influence":0.5,
+				"Allegiance":"Empire","ActiveStates":[{"State":"PublicHoliday"}],
+				"RecoveringStates":[{"State":"Boom","Trend":0}]
+			}]
+		})
+	};
+	ingest_eddn(db, &journal("FSDJump", 21, NEW, &jump("Known")), "eddn").await?;
+	let system = agree_on_bodies(db, 21).await?;
+	assert_eq!(system["coords"], json!({"x":4,"y":5,"z":6}));
+	assert_eq!(
+		system["factions"],
+		json!([{
+			"name":"Known","state":"Civil Unrest","government":"Feudal","influence":0.5,
+			"allegiance":"Empire","activeStates":[{"state":"Public Holiday"}],
+			"recoveringStates":[{"state":"Boom","trend":0}]
+		}])
+	);
+	assert_eq!(
+		system["controllingFaction"],
+		json!({"name":"Known","allegiance":"Empire","government":"Feudal","state":"Civil Unrest"})
+	);
+	let later = journal("FSDJump", 21, "2026-03-02T00:00:00Z", &jump("Other"));
+	ingest_eddn(db, &later, "eddn").await?;
+	assert_eq!(
+		read_system(db, 21).await?.context("system")?["controllingFaction"],
+		json!({"name":"Other","state":"Civil Unrest"})
+	);
+
+	let orbit = json!({"BodyID":30,"SemiMajorAxis":1.5,"Eccentricity":0.1});
+	ingest_eddn(db, &journal("ScanBaryCentre", 21, NEW, &orbit), "eddn").await?;
+	let star = json!({"BodyID":31,"BodyName":"Star","StarType":"K"});
+	ingest_eddn(db, &journal("Scan", 21, NEW, &star), "eddn").await?;
+	let system = agree_on_bodies(db, 21).await?;
+	assert_eq!(body(&system, 30)["type"], "Barycentre");
+	assert_eq!(body(&system, 31)["type"], "Star");
+	Ok(())
+}
+
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL merged system read proof"]
 async fn merged_reads_agree_in_every_collation() -> Result<()> {
@@ -347,6 +422,8 @@ async fn merged_reads_agree_in_every_collation() -> Result<()> {
 		bodies(db).await?;
 		stations(db).await?;
 		markets(db).await?;
+		repeated_listings(db).await?;
+		system_shapes(db).await?;
 	}
 	pg.stop().await?;
 	Ok(())

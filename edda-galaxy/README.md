@@ -66,12 +66,15 @@ store knows the subject, and neither establishes completeness.
 - Bodies and stations known only from observations are appended to the record's
   lists in numeric order. A station without a retained record is listed at the
   top level, not under a body.
+- A station that the record lists twice, because a later dump placed it under
+  another body, is returned only at its newest listing.
 - A station follows its newest `position`. One that has since been seen in
   another system is not listed, wherever the record nests it. One that moved
   here is. Market reports carry only a system name. A name alone adds a station
   only while no other Live system has that name, as in commodity searches.
 - Rings and belt clusters that EDDN reported as bodies are listed under
-  `bodies`, because the journal gives them body IDs.
+  `bodies`, because the journal gives them body IDs. So are barycentres, which
+  have no name.
 - `position`, `padInferredFromType` and the internal value-scan snapshot are
   not returned.
 
@@ -81,6 +84,8 @@ returned. Observations in another shape are converted:
 
 | EDDN observation | Returned as |
 | --- | --- |
+| `StarPos` list | `coords` with `x`, `y` and `z` |
+| `Factions` and `SystemFaction` | `factions` and `controllingFaction` with the dump's field and state names; a known `controllingFaction` keeps its `allegiance` and `government` |
 | Body `Signals` and `Genuses` lists | `signals.signals` counts by symbol and `signals.genuses` symbols |
 | `AtmosphereComposition` list | `atmosphereComposition` percentages by name |
 | `Rings` list | `rings`, with belts in `belts`; known rings keep their `id64` and `signals` |
@@ -90,7 +95,8 @@ returned. Observations in another shape are converted:
 An observation that cannot be converted leaves the record's value in place.
 Measurements in other units keep separate names, such as `surfaceGravity` (m/s²)
 beside `gravity` (g). Material names are lowercase. Text values keep the wording
-of their source, so a station `type` can read `Coriolis` or `Coriolis Starport`.
+of their source, so a station `type` can read `Coriolis` or `Coriolis Starport`,
+and a system's `security` can read `High` or `$SYSTEM_SECURITY_high;`.
 Commodity rows the record does not know have no `category` or `commodityId`.
 `updateTime` on a body or station is still the time of its dump record. Only
 `signals.updateTime` and `market.updateTime` advance with a newer observation.
@@ -100,7 +106,8 @@ record, the system with its bodies, and the stations. They share one
 `REPEATABLE READ` snapshot. A caller that needs its own transaction, for example
 to set a local timeout, should open it with `begin_system_read`; a nested read
 otherwise keeps the caller's isolation level. The record is bounded at 64 MiB
-decoded, and the entity rows at 64 MiB more.
+decoded, and the encoded entity rows at 64 MiB more. An invalid entity row fails
+the whole read, and the error names the row.
 
 ## EDDN and commodity queries
 

@@ -120,6 +120,77 @@ fn words(symbol: &str) -> String {
 	words
 }
 
+/// Star system coordinates `[x,y,z]` as `{"x":x,"y":y,"z":z}`.
+fn coordinates(value: &Value) -> Option<Value> {
+	let [x, y, z] = value.as_array()?.as_slice() else {
+		return None;
+	};
+	[x, y, z]
+		.iter()
+		.all(|axis| axis.is_number())
+		.then(|| json!({"x":x,"y":y,"z":z}))
+}
+
+/// A journal faction with the dump's field names and state names.
+fn faction(value: &Value) -> Option<Value> {
+	value["Name"].as_str()?;
+	let state = |value: &Value| Some(json!(words(value.as_str()?)));
+	let fields = value.as_object()?.iter().map(|(field, value)| {
+		let (first, rest) = field.split_at_checked(1)?;
+		let name = format!("{}{rest}", first.to_ascii_lowercase());
+		Some(match field.as_str() {
+			"FactionState" => ("state".into(), state(value)?),
+			"ActiveStates" | "PendingStates" | "RecoveringStates" => {
+				let states = value.as_array()?.iter().map(|entry| {
+					let mut converted = Fields::new();
+					converted.insert("state".into(), state(&entry["State"])?);
+					if let Some(trend) = entry.get("Trend") {
+						converted.insert("trend".into(), trend.clone());
+					}
+					Some(Value::Object(converted))
+				});
+				(name, states.collect::<Option<Vec<_>>>()?.into())
+			}
+			_ => (name, value.clone()),
+		})
+	});
+	fields.collect::<Option<Fields>>().map(Value::Object)
+}
+
+/// The controlling faction is reported by name and state only. Its allegiance
+/// and government stay known while the name is the same.
+fn controlling_faction(value: &Value, known: Option<&Value>) -> Option<Value> {
+	let mut faction = faction(value)?;
+	if let Some(known) = known.filter(|known| known["name"] == faction["name"]) {
+		for field in ["allegiance", "government"] {
+			if let (None, Some(value)) = (faction.get(field), known.get(field)) {
+				faction[field] = value.clone();
+			}
+		}
+	}
+	Some(faction)
+}
+
+fn merge_system(system: &mut Fields, observed: &Observed, clocks: &Clocks<'_>) {
+	let converted = ["coords", "factions", "controllingFaction"];
+	merge_fields(system, observed, clocks, &converted);
+	for field in converted {
+		let Some(value) = observed.data.get(field) else {
+			continue;
+		};
+		let value = match field {
+			"coords" => coordinates(value),
+			"factions" => value
+				.as_array()
+				.and_then(|factions| factions.iter().map(faction).collect()),
+			_ => controlling_faction(value, system.get(field)),
+		};
+		if let Some(value) = value {
+			replace(system, field, value, observed.time(field), clocks);
+		}
+	}
+}
+
 /// `[{"Name":"SulphurDioxide","Percent":1.5}]` as `{"Sulphur dioxide":1.5}`.
 fn composition(value: &Value) -> Option<Value> {
 	let parts = value.as_array()?.iter().map(|part| {
@@ -292,6 +363,20 @@ fn merge_body(body: &mut Fields, observed: &Observed, clocks: &Clocks<'_>) {
 	}
 }
 
+/// The dump's `type` of a body known only from observations. A barycentre scan
+/// reports an orbit and no name.
+fn observed_type(body: &Fields) -> Option<&'static str> {
+	if body.contains_key("starType") {
+		Some("Star")
+	} else if body.contains_key("subType") {
+		Some("Planet")
+	} else if body.contains_key("SemiMajorAxis") && !body.contains_key("name") {
+		Some("Barycentre")
+	} else {
+		None
+	}
+}
+
 /// Rewrite a retained commodity snapshot as the dump's commodity list. Rows the
 /// record already knows keep their display name, category and commodity ID.
 fn commodity_list(snapshot: &Fields, known: &Value) -> Value {
@@ -395,6 +480,27 @@ fn merge_station(station: &mut Fields, observed: &Observed, clocks: &Clocks<'_>)
 struct Place<'a> {
 	address: &'a str,
 	names: Vec<String>,
+	listings: BTreeMap<u64, String>,
+}
+
+/// Path of each station's newest listing. A station whose dump moved it between
+/// bodies, or between a body and the system, is still recorded in both places.
+fn newest_listings(system: &Value, stamps: &Stamps) -> Result<BTreeMap<u64, String>> {
+	let mut newest = BTreeMap::<u64, (&str, String)>::new();
+	for (path, station) in chunks::stations(system)? {
+		let market = station["id"].as_u64().context("invalid station identity")?;
+		let time = stamps
+			.get(&chunks::path(&path, "id"))
+			.and_then(|stamp| stamp[0].as_str())
+			.unwrap_or("");
+		if newest.get(&market).is_none_or(|(known, _)| time > *known) {
+			newest.insert(market, (time, path));
+		}
+	}
+	Ok(newest
+		.into_iter()
+		.map(|(market, (_, path))| (market, path))
+		.collect())
 }
 
 impl Place<'_> {
@@ -430,7 +536,8 @@ fn members<'a>(parent: &'a mut Fields, field: &str) -> Result<&'a mut Vec<Value>
 		.context("retained members must be an array")
 }
 
-/// Merge the stations listed in one object, dropping those that have left.
+/// Merge the stations listed in one object, dropping those that have left and
+/// those with a newer listing elsewhere in the record.
 fn merge_listed_stations(
 	parent: &mut Fields,
 	prefix: &str,
@@ -445,11 +552,12 @@ fn merge_listed_stations(
 	let listed = members(parent, "stations")?;
 	for mut station in std::mem::take(listed) {
 		let market = station["id"].as_u64().context("invalid station identity")?;
+		let prefix = chunks::path(&prefix, &market.to_string());
+		if place.listings.get(&market) != Some(&prefix) {
+			continue;
+		}
 		if let Some(observed) = observed.get(&market) {
-			let clocks = Clocks {
-				stamps,
-				prefix: chunks::path(&prefix, &market.to_string()),
-			};
+			let clocks = Clocks { stamps, prefix };
 			if place.left_by(observed, clocks.at(&["id"])) {
 				continue;
 			}
@@ -486,7 +594,10 @@ impl Observations {
 	) -> Result<()> {
 		let mut rows = query.fetch(db);
 		while let Some(row) = rows.try_next().await? {
-			self.add(&row)?;
+			self.add(&row).with_context(|| {
+				let column = |name| row.try_get::<&str, _>(name).unwrap_or("unreadable");
+				format!("read entity {} {}", column("kind"), column("key"))
+			})?;
 		}
 		Ok(())
 	}
@@ -551,6 +662,9 @@ impl Observations {
 		for observed in self.bodies.values() {
 			let mut body = Fields::new();
 			merge_body(&mut body, observed, &clocks);
+			if let Some(kind) = observed_type(&body) {
+				body.insert("type".into(), json!(kind));
+			}
 			members(system, "bodies")?.push(body.into());
 		}
 		for (market, observed) in &self.stations {
@@ -575,6 +689,7 @@ async fn read(db: &mut PgConnection, address: u64, only: Option<u64>) -> Result<
 	if system.is_null() {
 		system = json!({});
 	}
+	let listings = newest_listings(&system, &stamps)?;
 	let fields = object(&mut system)?;
 	if let Some(only) = only {
 		fields.remove("stations");
@@ -600,7 +715,7 @@ async fn read(db: &mut PgConnection, address: u64, only: Option<u64>) -> Result<
 			stamps: &stamps,
 			prefix: String::new(),
 		};
-		merge_fields(fields, observed, &clocks, &[]);
+		merge_system(fields, observed, &clocks);
 	}
 	let current_name = name(fields);
 
@@ -624,6 +739,7 @@ async fn read(db: &mut PgConnection, address: u64, only: Option<u64>) -> Result<
 	let place = Place {
 		address: &address,
 		names: recorded_name.into_iter().chain(current_name).collect(),
+		listings,
 	};
 	observed.merge_members(object(&mut system)?, &stamps, &place, &listed)?;
 	Ok(Some(system))

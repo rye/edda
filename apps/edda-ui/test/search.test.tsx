@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from "../src/next/search-fields";
-import { modes, sortRows, stationServices, type Row } from "../src/next/search-modes";
+import { ageText, modes, sortRows, stationServices, type Row } from "../src/next/search-modes";
 import { explorerSearch } from "../src/next/search-view";
 import { dashboardRouter } from "../src/next/shell";
 
@@ -435,4 +435,16 @@ test("explorer links aim the camera at the system only when all coordinates are 
 		const params = new URL(href, "http://fixture.test").searchParams;
 		expect(Object.fromEntries(params)).toEqual({ system: address, t: "1.3,-2,3", d: "60" });
 	});
+});
+
+test("an observation dated in the future has an unknown age and sorts last", () => {
+	const now = Date.parse("2026-01-02T00:00:00Z");
+	expect(ageText("2198-09-24T02:41:44.000000000Z", now)).toBeUndefined();
+	expect(ageText("2026-01-02T00:01:00Z", now)).toBe("Just now");
+	expect(ageText("2026-01-01T00:00:00Z", now)).toBe("24 hours ago");
+	const observed = commodities.columns({}).find(column => column.key === "observed")!;
+	const row = (system_address: string, observed: string): Row => ({ system_address, observed });
+	const rows = [row("1", "2198-09-24T02:41:44Z"), row("2", days(3)), row("3", days(1))];
+	expect(sortRows(rows, observed, false).map(item => item.system_address)).toEqual(["3", "2", "1"]);
+	expect(sortRows(rows, observed, true).map(item => item.system_address)).toEqual(["2", "3", "1"]);
 });

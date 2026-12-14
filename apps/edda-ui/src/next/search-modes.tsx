@@ -97,8 +97,14 @@ function largestPad(row: Row) {
 	return rank === undefined ? undefined : { rank, inferred: true };
 }
 
-export function ageText(observed: string | null | undefined, now = Date.now()) {
+/** A source clock ahead of this one by more than clock skew says nothing about age. */
+function pastTime(observed: string | null | undefined, now = Date.now()) {
 	const timestamp = observedTime(observed);
+	return timestamp === undefined || timestamp > now + 300_000 ? undefined : timestamp;
+}
+
+export function ageText(observed: string | null | undefined, now = Date.now()) {
+	const timestamp = pastTime(observed, now);
 	if (timestamp === undefined) return undefined;
 	const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000));
 	const [count, unit] = minutes < 60 ? [minutes, "minute"] : minutes < 2880 ? [Math.floor(minutes / 60), "hour"] : [Math.floor(minutes / 1440), "day"];
@@ -129,9 +135,9 @@ const arrival: Column = {
 const observed: Column = {
 	key: "observed", label: "Observed",
 	// Sort by age, so ascending means newest first.
-	value: row => { const timestamp = observedTime(row.observed); return timestamp === undefined ? null : -timestamp; },
+	value: row => { const timestamp = pastTime(row.observed); return timestamp === undefined ? null : -timestamp; },
 	cell: row => {
-		const timestamp = observedTime(row.observed);
+		const timestamp = pastTime(row.observed);
 		if (timestamp === undefined) return undefined;
 		const iso = new Date(timestamp).toISOString();
 		return <time dateTime={iso} title={`${iso.slice(0, 16).replace("T", " ")} UTC`}>{ageText(row.observed)}</time>;

@@ -217,11 +217,13 @@ logs one warning and leaves the rest of the projection running.
 
 `edda_galaxy.station_stock` (migration 0063) holds the newest list that EDDN
 reported for a station: one row per market ID and `kind`, `module` from
-`outfitting/2` and `outfitting/3` or `ship` from `shipyard/2`. The two outfitting
-versions fill the same row and compete on observation time alone. `symbols` is
-the complete list in lowercase, sorted and without repeats, with the underscores
-of the game's own names. `observed_at` is when the list was last seen, also if it
-was the same before.
+`outfitting/2` and `outfitting/3` or `ship` from `shipyard/2`. The two
+outfitting versions fill the same row and compete on observation time alone.
+`symbols` is the complete list in lowercase, sorted and without repeats, with
+the underscores of the game's own names. Any other character, such as a space, a
+NUL or a non-ASCII letter, is removed from a symbol without being counted. A
+symbol that ends up empty rejects the message. `observed_at` is when the list
+was last seen, also if it was the same before.
 
 No row means that nobody reported a list. An empty list is an observation and
 replaces an older one. A message without a list updates only the station's name
@@ -230,16 +232,18 @@ sorts last, so the order of arrival does not matter. The list depends on what
 the reporting commander may buy, so a newer report can lack a module that the
 station still sells to others. Module prices from `outfitting/3` are not stored.
 
-Only Live messages write here. The same transaction merges the station's name and
-system into its `entity` row, newest first. The message has no system address:
-when it names the stored system, the stored position keeps its address. An older
-message therefore never moves a carrier back, although its list can still be the
-newest one known.
+Only Live messages write here. The same transaction merges the station's name
+and system into its `entity` row, newest first. The message has no system
+address: when it names the stored system, the stored position keeps its address.
+An older message therefore never moves a carrier back, although its list can
+still be the newest one known. Without the table nothing is merged, and the
+outcome is `unsupported_schema`, so the message stays held.
 
 `read_station_stock` returns the lists of one station, and `find_stock` the
-nearest stations that list a symbol. Both are library functions without an API
-route. Spansh records have their own `outfitting` and `shipyard` lists; `read_system`
-returns those, and this table does not have them yet.
+nearest stations that list a symbol, within at most 100 Ly. Both are library
+functions without an API route. Spansh records have their own `outfitting` and
+`shipyard` lists; `read_system` returns those, and this table does not have them
+yet.
 
 ## Validation and measurement
 

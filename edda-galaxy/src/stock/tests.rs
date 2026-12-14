@@ -116,8 +116,10 @@ fn every_schema_gives_one_normalized_list() -> Result<()> {
 			"{message}"
 		);
 	}
+	assert_eq!(symbol("Int_\u{e9}\0A Size\u{200b}1"), "int_asize1");
 	for list in [
 		json!("a"),
+		json!(["\u{e9}\0"]),
 		json!({"a":1}),
 		json!([1]),
 		json!([{"id":1}]),

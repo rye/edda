@@ -1874,11 +1874,18 @@ row rules. The migration creates an empty table and its empty index in one short
 transaction. It locks no existing table, so workers and readers keep running. A
 store that already has later migrations installs it in the same way.
 
-Run `migrate`, grant access, then restart the worker, in that order. The listener
-does not need a restart. Restricted writers need SELECT, INSERT and UPDATE on
+Run `migrate`, grant access, then start the updated worker or a `replay`, in
+that order. The listener does not need a restart. Once the migration is applied,
+`migrate` and the tiered schema audits of an older build refuse the store. With
+the tiered layout, the API audits every new connection, so update it as well.
+Restricted writers need SELECT, INSERT and UPDATE on
 `edda_galaxy.station_stock`. Repeat the reader grant for a standalone public
-reader. An updated worker that starts before the migration logs one warning and
-updates only station names and positions until the table exists.
+reader.
+
+While the table is missing, nothing counts as handled. The worker logs one
+warning and keeps these messages held as `unsupported_schema`, `replay --apply`
+of one of the three schemas refuses to start, an archive import stops, and
+`fill-gaps` reports the two families as `gap pending migration 0063`.
 
 Earlier workers held these messages as `unsupported_schema`. Project them beside
 the running worker; without `--apply` the command only counts them:
@@ -1888,16 +1895,21 @@ the running worker; without `--apply` the command only counts them:
   --schema outfitting/2 --schema outfitting/3 --schema shipyard/2 --apply
 ```
 
-One run selects at most 10,000 messages unless `--limit` says otherwise. Messages
-whose station lies in an unknown system stay held. If the updated worker handled
-messages before the table existed, repeat them with `--include-projected`.
-`fill-gaps` treats `Outfitting` and `Shipyard` as new families, so days that it had
-filled are pending again for those two.
+One run selects at most 10,000 messages unless `--limit` says otherwise.
+Messages whose station lies in an unknown system stay held. `fill-gaps` treats
+`Outfitting` and `Shipyard` as new families, so days that it had filled are
+pending again for those two.
 
 A replay of 7,400 of these messages (107 MB, 1,949 stations) took 11 seconds and
-179 MB of WAL in a disposable cluster on a local SSD. `station_stock` grew to 14
-MB and its indexes to 7 MB, and `entity` grew by 23 MB, part of which vacuum
-makes available again. Repeating the replay took 3.5 seconds and changed no row.
+179 MB of WAL in a disposable cluster on a local SSD with the default
+`gin_pending_list_limit` of 4 MB. `station_stock` grew to 14 MB and its indexes
+to 7 MB. `entity` grew by 23 MB, part of which vacuum makes available again.
+`evidence` grew by 2 MB, about 400 bytes per receipt, which can be pruned after
+30 days once a newer report replaced it. Repeating the replay took 3.5 seconds
+and changed no row.
+
+The symbol index sets its own limit of 4 MB. The older commodity index on
+`entity` follows the server: with 64 kB there, the same replay wrote 261 MB.
 
 One published day had 33,868 messages for about 4,900 stations. Projecting it
 took 16 to 18 MB of WAL and 1.3 to 2.3 seconds per 1,000 messages. Half of them

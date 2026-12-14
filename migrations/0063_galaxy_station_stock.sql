@@ -19,8 +19,8 @@ CREATE TABLE edda_galaxy.station_stock (
 ) WITH (fillfactor = 50, toast_tuple_target = 128);
 
 -- Every changed list adds hundreds of entries. PostgreSQL merges them in batches of
--- gin_pending_list_limit, here 4 MB whatever the server is set to. Batches of
--- 64 kB write ten times as much WAL.
+-- gin_pending_list_limit, here 4 MB whatever the server is set to. With batches
+-- of 64 kB a replay wrote five times as much WAL.
 CREATE INDEX galaxy_station_stock_symbols ON edda_galaxy.station_stock USING gin (symbols)
 	WITH (gin_pending_list_limit = 4096);
 

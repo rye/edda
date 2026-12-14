@@ -2,9 +2,10 @@ use super::{Connection, Context, Digest, PgConnection, Result, Row, Sha256, Valu
 
 const SPANSH_REPLAY: i32 = 49;
 const RECORD_NAMES: i32 = 59;
-/// Migrations that lock the populated system record tables. They give up after
+const EDDN_OUTCOMES: i32 = 61;
+/// Migrations that take an exclusive lock on a table in use. They give up after
 /// a short wait, so that queued readers and writers are not held back.
-const RECORD_TABLE_LOCKS: [i32; 2] = [SPANSH_REPLAY, RECORD_NAMES];
+const BRIEF_LOCKS: [i32; 3] = [SPANSH_REPLAY, RECORD_NAMES, EDDN_OUTCOMES];
 
 const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 	(
@@ -72,6 +73,11 @@ const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 		include_str!("../../migrations/0059_galaxy_record_names.sql"),
 		"system record names",
 	),
+	(
+		EDDN_OUTCOMES,
+		include_str!("../../migrations/0061_galaxy_eddn_outcomes.sql"),
+		"EDDN outcome totals",
+	),
 ];
 
 /// Versions of the registered legacy migrations that add relations. Catalogs
@@ -81,7 +87,7 @@ pub fn additive_migration_versions() -> impl Iterator<Item = i32> {
 	TRANSACTIONAL
 		.iter()
 		.map(|&(version, _, _)| version)
-		.filter(|&version| version != SPANSH_REPLAY)
+		.filter(|version| ![SPANSH_REPLAY, EDDN_OUTCOMES].contains(version))
 }
 
 /// # Errors
@@ -130,7 +136,7 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 		.fetch_one(&mut *tx)
 		.await?;
 		if !installed {
-			if RECORD_TABLE_LOCKS.contains(&version) {
+			if BRIEF_LOCKS.contains(&version) {
 				let previous: String = sqlx::query_scalar("SHOW lock_timeout")
 					.fetch_one(&mut *tx)
 					.await?;
@@ -138,7 +144,7 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 					.execute(&mut *tx)
 					.await?;
 				sqlx::raw_sql(sql).execute(&mut *tx).await.with_context(|| {
-					format!("migration {version} ({name}) requires a brief system record table lock; retry after competing transactions finish")
+					format!("migration {version} ({name}) requires a brief exclusive table lock; retry after competing transactions finish")
 				})?;
 				sqlx::query("SELECT set_config('lock_timeout',$1,true)")
 					.bind(previous)

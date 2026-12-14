@@ -114,14 +114,18 @@ async fn a_window_is_attributed_scrubbed_planned_and_reported() -> Result<()> {
 	)
 	.await?;
 	// The rule needs half a minute, which the fixture does not spend.
-	let cancelled = session
+	let originals = &session.originals;
+	let (_, cancelled) = session
 		.activity
 		.queries
-		.values_mut()
-		.find(|seen| {
-			seen.running_samples == 1 && seen.components.contains_key("edda-fixture-worker")
+		.iter_mut()
+		.find(|(id, _)| {
+			originals
+				.get(**id)
+				.is_some_and(|original| original.text == CANCELLED)
 		})
 		.context("cancelled statement not sampled")?;
+	assert_eq!(cancelled.running_samples, 1);
 	assert!(cancelled.longest_running_ms >= 300.);
 	cancelled.longest_running_ms = 40_000.;
 	let summary = session.round(None).await?;

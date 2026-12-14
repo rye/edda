@@ -33,6 +33,7 @@ pub use plausible::Implausible;
 mod signals;
 mod station_search;
 mod stations;
+pub mod stock;
 mod system_read;
 pub use station_search::find_station;
 mod storage_descriptions;
@@ -187,7 +188,7 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	let quoted = format!("\"{}\"", role.replace('"', "\"\""));
 	let mut tx = db.begin().await?;
 	sqlx::raw_sql(&format!(
-		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.system_record_chunk,edda_galaxy.system_record_location,edda_galaxy.body_signal,edda_galaxy.body_value,edda_galaxy.body_footfall,edda_galaxy.body_organic,edda_galaxy.explorer_generation,edda_galaxy.explorer_tile TO {quoted};"
+		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.system_record_chunk,edda_galaxy.system_record_location,edda_galaxy.body_signal,edda_galaxy.body_value,edda_galaxy.body_footfall,edda_galaxy.station_stock,edda_galaxy.body_organic,edda_galaxy.explorer_generation,edda_galaxy.explorer_tile TO {quoted};"
 	))
 	.execute(&mut *tx)
 	.await?;
@@ -289,12 +290,18 @@ pub fn eddn_system_name(envelope: &Value) -> Result<&str> {
 		.unwrap_or("")
 		.trim_end_matches('#');
 	ensure!(
-		Identity::of(envelope).is_none(),
+		!matches!(
+			Identity::of(envelope),
+			Some(Identity::Route | Identity::Docking)
+		),
 		"route and docking messages do not name one system"
 	);
 	let m = &envelope["message"];
 	let field = match schema {
-		"https://eddn.edcd.io/schemas/commodity/3" => "systemName",
+		"https://eddn.edcd.io/schemas/commodity/3"
+		| "https://eddn.edcd.io/schemas/outfitting/2"
+		| "https://eddn.edcd.io/schemas/outfitting/3"
+		| "https://eddn.edcd.io/schemas/shipyard/2" => "systemName",
 		"https://eddn.edcd.io/schemas/fssallbodiesfound/1"
 		| "https://eddn.edcd.io/schemas/fssdiscoveryscan/1" => "SystemName",
 		"https://eddn.edcd.io/schemas/codexentry/1" => "System",
@@ -458,6 +465,13 @@ async fn ingest_eddn_inner(
 	let mut patches = eddn_patches(envelope)?;
 	let world = world(envelope);
 	if let Some(identity) = Identity::of(envelope) {
+		if let Identity::Stock(kind) = identity {
+			let message = &envelope["message"];
+			return Box::pin(stock::ingest(
+				db, kind, world, message, patches, source, &latest,
+			))
+			.await;
+		}
 		return Box::pin(eddn_identity::ingest(
 			db, identity, world, patches, source, &latest,
 		))
@@ -579,6 +593,9 @@ const PROJECTED_EDDN: &[(&str, Option<&str>, &str)] = &[
 		"Journal.DockingDenied",
 	),
 	("scanorganic/1", Some("ScanOrganic"), "Journal.ScanOrganic"),
+	("outfitting/2", None, "Outfitting"),
+	("outfitting/3", None, "Outfitting"),
+	("shipyard/2", None, "Shipyard"),
 ];
 
 const EDDN_SCHEMAS: &str = "https://eddn.edcd.io/schemas/";
@@ -645,9 +662,28 @@ pub fn projected_schemas(event: &str) -> impl Iterator<Item = &'static str> {
 		.map(|(schema, _, _)| *schema)
 }
 
-/// Archive families consumed by the EDDN projector.
+/// Archive families consumed by the EDDN projector. Versions of one schema share
+/// a family.
 pub fn projected_archive_families() -> impl Iterator<Item = &'static str> {
-	PROJECTED_EDDN.iter().map(|(_, _, family)| *family)
+	let family = |(_, _, family): &(_, _, &'static str)| *family;
+	PROJECTED_EDDN
+		.iter()
+		.enumerate()
+		.filter(move |(i, row)| {
+			!PROJECTED_EDDN[..*i]
+				.iter()
+				.any(|r| family(r) == family(row))
+		})
+		.map(move |(_, row)| family(row))
+}
+
+/// Whether the messages of an archive family name their system without its
+/// position. They are deferred until another message or a dump has stored it.
+#[must_use]
+pub fn archive_family_needs_systems(family: &str) -> bool {
+	PROJECTED_EDDN
+		.iter()
+		.any(|(_, event, value)| event.is_none() && *value == family)
 }
 
 fn eddn_patches(envelope: &Value) -> Result<Vec<Patch>> {
@@ -856,12 +892,20 @@ fn eddn_station_patch(
 #[test]
 fn projected_schema_events_have_archive_families() -> Result<()> {
 	let mut families = std::collections::HashSet::new();
-	for (schema, event, family) in PROJECTED_EDDN {
+	for family in projected_archive_families() {
 		assert!(families.insert(family), "duplicate archive family {family}");
+	}
+	for (schema, event, family) in PROJECTED_EDDN {
+		assert!(families.contains(family));
+		let (name, _) = schema.split_once('/').unwrap();
 		assert_eq!(
-			*family,
-			event.map_or_else(|| "Commodity".into(), |event| format!("Journal.{event}"))
+			family.to_ascii_lowercase(),
+			event.map_or_else(
+				|| name.to_owned(),
+				|event| format!("journal.{}", event.to_ascii_lowercase())
+			)
 		);
+		assert_eq!(archive_family_needs_systems(family), event.is_none());
 		let fixture = json!({
 			"$schemaRef": format!("https://eddn.edcd.io/schemas/{schema}"),
 			"message": {
@@ -876,6 +920,7 @@ fn projected_schema_events_have_archive_families() -> Result<()> {
 				"marketId": 2,
 				"MarketID": 2,
 				"StationName": "Port",
+				"stationName": "Port",
 				"Name": "Settlement",
 				"Route": [{"StarSystem": "Sol", "SystemAddress": 1, "StarPos": [0, 0, 0], "StarClass": "G"}]
 			}

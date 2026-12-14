@@ -881,7 +881,7 @@ async fn import_verified(
 		}
 	};
 	if progress.complete {
-		if a.kind == "archive" && archive_commodity(a)? && progress.deferred > 0 {
+		if a.kind == "archive" && archive_needs_systems(a)? && progress.deferred > 0 {
 			// Journals may now locate systems that were unknown on an earlier pass.
 			progress = Progress {
 				scope_hash,
@@ -1007,12 +1007,9 @@ async fn import_verified(
 					)) {
 						Ok(report) => {
 							// Counting it would complete the file without its data.
-							ensure!(
-								v["message"]["event"] != "ScanOrganic"
-									|| report.classification != edda_galaxy::organic::UNSUPPORTED,
-								"archive import stopped: {}",
-								edda_galaxy::organic::MISSING
-							);
+							if let Some(missing) = missing_table(&v, report.classification) {
+								anyhow::bail!("archive import stopped: {missing}");
+							}
 							duplicates += u64::from(report.duplicate);
 							progress.skipped_future_patches += report.skipped_future_patches;
 							progress.dropped_older_fields += report.dropped_older_fields;
@@ -1078,6 +1075,18 @@ fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {
 	result
 }
 
+/// Why a supported message was not stored, when its table is missing. It then has
+/// the outcome of an unsupported schema.
+fn missing_table(envelope: &Value, classification: &str) -> Option<&'static str> {
+	if classification != edda_galaxy::stock::UNSUPPORTED {
+		None
+	} else if envelope["message"]["event"] == "ScanOrganic" {
+		Some(edda_galaxy::organic::MISSING)
+	} else {
+		Some(edda_galaxy::stock::MISSING)
+	}
+}
+
 async fn retry_rejected(
 	root: &Path,
 	url: Option<&str>,
@@ -1117,14 +1126,9 @@ async fn retry_rejected(
 				continue;
 			}
 		};
-		if v["message"]["event"] == "ScanOrganic"
-			&& report["report"]["classification"] == edda_galaxy::organic::UNSUPPORTED
-		{
-			eprintln!(
-				"still rejected {}: {}",
-				p.display(),
-				edda_galaxy::organic::MISSING
-			);
+		let outcome = report["report"]["classification"].as_str().unwrap_or("");
+		if let Some(missing) = missing_table(&v, outcome) {
+			eprintln!("still rejected {}: {missing}", p.display());
 			continue;
 		}
 		atomic(
@@ -1313,32 +1317,34 @@ impl ResourceGuard {
 	}
 }
 
-fn archive_commodity(a: &Artifact) -> Result<bool> {
+fn archive_needs_systems(a: &Artifact) -> Result<bool> {
 	let url = reqwest::Url::parse(&a.url)?;
 	let file = url
 		.path_segments()
 		.and_then(|mut s| s.next_back())
 		.context("archive filename required")?;
+	let family = file.split('-').next().unwrap_or_default();
+	let needs_systems = edda_galaxy::archive_family_needs_systems(family);
 	ensure!(
-		file.starts_with("Commodity-") || file.starts_with("Journal."),
+		needs_systems || family.starts_with("Journal."),
 		"unsupported archive family: {file}"
 	);
-	Ok(file.starts_with("Commodity-"))
+	Ok(needs_systems)
 }
 fn order_archives(list: &mut [Artifact]) -> Result<()> {
 	for a in list.iter() {
-		archive_commodity(a)?;
+		archive_needs_systems(a)?;
 	}
-	// Across ALL dates, establish identity/location before any commodity pass.
+	// Across ALL dates, establish identity/location before any family without positions.
 	list.sort_by(|a, b| {
 		(
-			archive_commodity(a).unwrap(),
+			archive_needs_systems(a).unwrap(),
 			a.coverage_start,
 			&a.url,
 			&a.etag,
 		)
 			.cmp(&(
-				archive_commodity(b).unwrap(),
+				archive_needs_systems(b).unwrap(),
 				b.coverage_start,
 				&b.url,
 				&b.etag,
@@ -2778,11 +2784,12 @@ mod archive_order_tests {
 			make("Commodity", "2026-10-29")?,
 			make("Journal.Scan", "2026-10-30")?,
 			make("Commodity", "2026-10-30")?,
+			make("Outfitting", "2026-10-28")?,
 			make("Journal.FSDJump", "2026-10-29")?,
 		];
 		order_archives(&mut list)?;
-		assert!(list[..2].iter().all(|a| !archive_commodity(a).unwrap()));
-		assert!(list[2..].iter().all(|a| archive_commodity(a).unwrap()));
+		assert!(list[..2].iter().all(|a| !archive_needs_systems(a).unwrap()));
+		assert!(list[2..].iter().all(|a| archive_needs_systems(a).unwrap()));
 		assert!(list[0].coverage_start < list[1].coverage_start);
 		let urls: Vec<_> = list.iter().map(|a| a.url.clone()).collect();
 		order_archives(&mut list)?;
@@ -2826,6 +2833,9 @@ fn archive_family_defaults_match_projector() {
 		"ScanOrganic",
 	] {
 		assert!(families.contains(&format!("Journal.{family}")));
+	}
+	for family in ["Commodity", "Outfitting", "Shipyard"] {
+		assert_eq!(families.iter().filter(|f| *f == family).count(), 1);
 	}
 }
 

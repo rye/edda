@@ -176,10 +176,11 @@ fn eddn_location<'a>(s: &Scope, v: &'a Value) -> EddnLocation<'a> {
 	let m = &v["message"];
 	let name = edda_galaxy::eddn_system_name(v);
 	if matches!(s, Scope::All { .. }) {
-		let commodity = v["$schemaRef"]
-			.as_str()
-			.is_some_and(|s| s.trim_end_matches('#') == "https://eddn.edcd.io/schemas/commodity/3");
-		let valid_id = if commodity {
+		let by_market = matches!(Identity::of(v), Some(Identity::Stock(_)))
+			|| v["$schemaRef"].as_str().is_some_and(|s| {
+				s.trim_end_matches('#') == "https://eddn.edcd.io/schemas/commodity/3"
+			});
+		let valid_id = if by_market {
 			m["marketId"].as_u64().is_some()
 				&& (m["SystemAddress"].is_null()
 					|| m["SystemAddress"].as_u64().is_some()
@@ -208,8 +209,8 @@ fn eddn_location<'a>(s: &Scope, v: &'a Value) -> EddnLocation<'a> {
 }
 /// The location decision a message supports on its own, or `None` if it depends
 /// on the stored systems. Workers acknowledged routes, docking messages and
-/// exobiology scans before they could project them, so those never prove an
-/// outcome.
+/// station stock and exobiology scans before they could project them, so those
+/// never prove an outcome.
 pub fn eddn_own_decision(s: &Scope, v: &Value) -> Option<Decision> {
 	if Identity::of(v).is_some() || v["message"]["event"] == "ScanOrganic" {
 		return None;
@@ -245,7 +246,7 @@ pub async fn eddn_decision(db: &mut sqlx::PgConnection, s: &Scope, v: &Value) ->
 			};
 			(name, position["systemAddress"].as_str().map(str::to_owned))
 		}
-		None => match eddn_location(s, v) {
+		Some(Identity::Stock(_)) | None => match eddn_location(s, v) {
 			EddnLocation::Decided(decision) => return Ok(decision),
 			EddnLocation::Lookup { name, address } => (name, address),
 		},
@@ -469,6 +470,13 @@ mod tests {
 				"StationName":"Renamed","StationType":"Outpost","LandingPad":3}),
 		)
 	}
+	fn stock(schema: &str, system: &str) -> Value {
+		envelope(
+			schema,
+			&json!({"timestamp":"2026-10-02T00:00:00Z","systemName":system,"stationName":"Port",
+				"marketId":21,"modules":["Hpt_A"],"ships":["Adder"]}),
+		)
+	}
 	fn small_box() -> Scope {
 		Scope::Box {
 			center_ly: [0.; 3],
@@ -516,7 +524,7 @@ mod tests {
 			"scanorganic/1",
 			&json!({"event":"ScanOrganic","StarSystem":"Hop 1","SystemAddress":1,"StarPos":[0,0,0]}),
 		);
-		for message in [&mixed, &docking(1), &organic] {
+		for message in [&mixed, &docking(1), &stock("shipyard/2", "Hop 1"), &organic] {
 			assert_eq!(eddn_own_decision(&all, message), None);
 		}
 		Ok(())
@@ -587,6 +595,60 @@ mod tests {
 						.fetch_one(&mut db)
 						.await?;
 				assert_eq!(name == "Renamed", expected == "selected", "{market}");
+			}
+		}
+		pg.stop().await?;
+		Ok(())
+	}
+	#[tokio::test]
+	#[ignore = "explicit isolated PostgreSQL station stock admission proof"]
+	async fn station_stock_is_located_by_its_system_like_commodities() -> Result<()> {
+		let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+		for scope in [small_box(), Scope::All { all: true }] {
+			let wide = scope == Scope::All { all: true };
+			let mut db = pg.create_database().await?.connect().await?;
+			edda_galaxy::migrate(&mut db).await?;
+			sqlx::query(
+				"INSERT INTO edda_galaxy.entity(world,kind,key,data) VALUES
+				 ('live','system','1','{\"name\":\"Near\",\"coords\":[1,0,0]}'),
+				 ('live','system','2','{\"name\":\"Away\",\"coords\":[50,0,0]}'),
+				 ('live','system','3','{\"name\":\"Twin\",\"coords\":[2,0,0]}'),
+				 ('live','system','4','{\"name\":\"Twin\",\"coords\":[3,0,0]}')",
+			)
+			.execute(&mut db)
+			.await?;
+			for schema in ["outfitting/2", "outfitting/3", "shipyard/2"] {
+				for (system, boxed) in [
+					("Near", "selected"),
+					("Away", "outside"),
+					("Twin", "deferred"),
+					("Unknown", "deferred"),
+				] {
+					let mut tx = sqlx::Connection::begin(&mut db).await?;
+					let message = stock(schema, system);
+					let report = ingest(&mut tx, &scope, &message, "eddn").await?;
+					let expected = if wide && system == "Away" {
+						"selected"
+					} else {
+						boxed
+					};
+					assert_eq!(report["scope"], expected, "{schema} {system} {report}");
+					let written: (i64, i64) = sqlx::query_as(
+						"SELECT (SELECT count(*) FROM edda_galaxy.station_stock),
+							(SELECT count(*) FROM edda_galaxy.entity WHERE kind='station')",
+					)
+					.fetch_one(&mut *tx)
+					.await?;
+					let rows = i64::from(expected == "selected");
+					assert_eq!(written, (rows, rows), "{schema} {system}");
+					tx.rollback().await?;
+				}
+				let mut unmarked = stock(schema, "Near");
+				unmarked["message"]["marketId"] = Value::Null;
+				if wide {
+					let report = ingest(&mut db, &scope, &unmarked, "eddn").await?;
+					assert_eq!(report["scope"], "deferred");
+				}
 			}
 		}
 		pg.stop().await?;

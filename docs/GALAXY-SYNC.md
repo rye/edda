@@ -450,11 +450,12 @@ uses an exact same-world stored system name and a matching SystemAddress when
 present. Box mode requires one candidate with stored coordinates and selects
 it if those coordinates are in the box. Galaxy-wide mode requires a unique
 candidate with valid coordinates and admits supported, located EDDN traffic
-across the galaxy, so the store continues growing. Commodity messages can become
+across the galaxy, so the store continues growing. Commodity, outfitting and
+shipyard messages name their system without its position. They can become
 projectable after a baseline or located Journal observation establishes their
 system. Missing or ambiguous locations are deferred and held in the queue;
 out-of-box records are ignored and expire. Replay after baseline to recover
-earlier deferred commodity observations.
+earlier deferred observations.
 
 Plotted routes (`navroute/1`) are admitted hop by hop: galaxy-wide mode admits
 every located hop, and box mode admits the hops inside the box. A message is
@@ -698,7 +699,8 @@ binary; bound the sequences with `--from` and `--through` where that does not
 hold. Messages that carry their own location count as handled. Messages whose
 outcome depended on the database at the time, such as commodity messages
 without coordinates, are held with the reason `outcome_unknown`. So are routes,
-docking messages and exobiology scans, which older workers acknowledged without
+docking, outfitting and shipyard messages and exobiology scans, which older workers
+acknowledged without
 projecting. The command
 never changes a recorded outcome. Sequences that an earlier cleanup deleted are
 recorded without an outcome and reported as `already_deleted`. It can run beside
@@ -1461,10 +1463,10 @@ same projection scope.
 
 The command probes unreceipted families from the oldest eligible day forward
 and counts only days with importable archives toward `--max-days` (1 to 31).
-Use `--from` to narrow the dates probed. Journal files import before Commodity
-files. A missing `Journal.CarrierJump`, `Journal.Docked`, `Journal.FSDJump`, or
-`Journal.Location` archive holds back Commodity imports for that day. Other
-missing Journal families stay pending while Commodity imports can proceed.
+Use `--from` to narrow the dates probed. Journal files import before Commodity,
+Outfitting and Shipyard files. A missing `Journal.CarrierJump`, `Journal.Docked`,
+`Journal.FSDJump`, or `Journal.Location` archive holds back those three families
+for that day. Other missing Journal families stay pending while they can proceed.
 Docking files import after the same day's `Journal.Docked` file. Their messages
 for stations that are still unknown are not retried once the file has a receipt.
 
@@ -1473,10 +1475,11 @@ runs skip its metadata check and ignore republications with a new ETag. The
 download is deleted after the receipt commits. The gap cache retains at most
 one interrupted download for reuse. The projector preserves the newest
 observation timestamp. `duplicate_messages` includes both live copies and
-copies already committed by a partial archive run. The fill report counts
-deferred Commodity observations by day. Those files receive receipts after
-processing, so later runs do not retry them. To replay one after Journal or
-baseline data locates its systems, delete that day's `Commodity` row from
+copies already committed by a partial archive run. `deferred_archives` in the
+fill report counts deferred Commodity, Outfitting and Shipyard observations by day
+and family. Those files receive receipts after processing, so later runs do not
+retry them. To replay one after Journal or baseline data locates its systems,
+delete the row of that day and family from
 `edda_galaxy.archive_receipt` and run `fill-gaps` again.
 
 ### Upgrade notes
@@ -1505,7 +1508,7 @@ explicitly. Discovery defaults to every family the projector reads. Use
 `--families` to select a subset of available families. The archive has no
 `Journal.DockingGranted` or `Journal.DockingDenied` files for earlier years, so
 leave those families out of older ranges. `Journal.ScanOrganic` files start in
-July 2026. Commodity and Journal
+July 2026. All selected
 families enter the same scoped `ingest_eddn` path as live data. Capture must
 already own the capture lock. The explicit finite catch-up range/list is pinned
 in a ledger, imports/downloads are receipted, and an identical rerun is a no-op.
@@ -1861,6 +1864,72 @@ To return to a binary without migration 0065, stop every writer and run:
 BEGIN;
 DROP TABLE edda_galaxy.body_footfall;
 DELETE FROM edda_galaxy.migration WHERE version = 65;
+COMMIT;
+```
+
+### Station stock
+
+Migration 0063 adds `edda_galaxy.station_stock`, filled from Live `outfitting/2`,
+`outfitting/3` and `shipyard/2` messages. The
+[galaxy crate](../edda-galaxy/README.md#modules-and-ships-for-sale) describes the
+row rules. The migration creates an empty table and its empty index in one short
+transaction. It locks no existing table, so workers and readers keep running. A
+store that already has later migrations installs it in the same way.
+
+Run `migrate`, grant access, then start the updated worker or a `replay`, in
+that order. The listener does not need a restart. Once the migration is applied,
+`migrate` and the tiered schema audits of an older build refuse the store. With
+the tiered layout, the API audits every new connection, so update it as well.
+Restricted writers need SELECT, INSERT and UPDATE on
+`edda_galaxy.station_stock`. Repeat the reader grant for a standalone public
+reader.
+
+While the table is missing, nothing counts as handled. The worker logs one
+warning and keeps these messages held as `unsupported_schema`, `replay --apply`
+of one of the three schemas refuses to start, an archive import stops, and
+`fill-gaps` reports the two families as `gap pending migration 0063`.
+
+Earlier workers held these messages as `unsupported_schema`. Project them beside
+the running worker; without `--apply` the command only counts them:
+
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" replay \
+  --schema outfitting/2 --schema outfitting/3 --schema shipyard/2 --apply
+```
+
+One run selects at most 10,000 messages unless `--limit` says otherwise.
+Messages whose station lies in an unknown system stay held. `fill-gaps` treats
+`Outfitting` and `Shipyard` as new families, so days that it had filled are
+pending again for those two.
+
+A replay of 7,400 of these messages (107 MB, 1,949 stations) took 11 seconds and
+179 MB of WAL in a disposable cluster on a local SSD with the default
+`gin_pending_list_limit` of 4 MB. `station_stock` grew to 14 MB and its indexes
+to 7 MB. `entity` grew by 23 MB, part of which vacuum makes available again.
+`evidence` grew by 2 MB, about 400 bytes per receipt, which can be pruned after
+30 days once a newer report replaced it. Repeating the replay took 3.5 seconds
+and changed no row.
+
+The symbol index sets its own limit of 4 MB. The older commodity index on
+`entity` follows the server: with 64 kB there, the same replay wrote 261 MB.
+
+One published day had 33,868 messages for about 4,900 stations. Projecting it
+took 16 to 18 MB of WAL and 1.3 to 2.3 seconds per 1,000 messages. Half of them
+brought a first or changed list, and they cause most of that: such a list is
+indexed in full. A repeated list updates one small row.
+
+A module list averages 500 symbols and 3.3 KB compressed, a ship list 21 symbols
+and 0.4 KB. Freshly filled, a station takes 4.5 KB in the table and 1.4 KB in its
+indexes, so 300,000 stations take 1.4 GB and 0.4 GB. Changed lists leave dead
+rows behind until vacuum runs: after that day, without a vacuum, the space was
+12.9 KB per station.
+
+To return to a binary without migration 0063, stop every writer and run:
+
+```sql
+BEGIN;
+DROP TABLE edda_galaxy.station_stock;
+DELETE FROM edda_galaxy.migration WHERE version = 63;
 COMMIT;
 ```
 
@@ -2431,10 +2500,11 @@ cargo fmt --all -- --check
 ## Bootstrap replay order
 
 Discovery and `catch-up` sort **all selected dates together**: every
-`Journal.*` artifact precedes every `Commodity` artifact. Caller-supplied lists
+`Journal.*` artifact precedes every `Commodity`, `Outfitting` and `Shipyard`
+artifact. Caller-supplied lists
 are sorted too; unknown archive filename families are refused. This establishes
-new system identities/positions before commodity scope filtering. Within each
-phase dates and URLs give deterministic ordering. A completed Commodity import
+new system identities/positions before those are scope filtered. Within each
+phase dates and URLs give deterministic ordering. A completed import of those families
 with deferred records is replayed on a later invocation, allowing recovery of
 older unsafe-order runs after Journals establish locations. Still-unknown
 systems remain deferred; artifact completion attests traversal, not projection

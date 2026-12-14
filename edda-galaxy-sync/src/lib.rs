@@ -13,6 +13,7 @@ mod classify_history;
 mod coverage;
 mod db_retry;
 mod download;
+mod eddn_outcomes;
 pub mod eddn_status;
 mod explorer_tiles;
 mod gaps;
@@ -20,6 +21,7 @@ mod import_progress;
 mod parser;
 #[cfg(test)]
 mod parser_tests;
+mod replay;
 mod reporting;
 mod retirement;
 mod scope;
@@ -221,6 +223,9 @@ fn ledger_entry(
 	let known = Classification::parse(&text);
 	let reason = match known {
 		Some(Classification::Rejected) => report["error"].as_str().map(str::to_owned),
+		Some(Classification::Ignored) => report["report"]["report"]["reason"]
+			.as_str()
+			.map(str::to_owned),
 		Some(_) => None,
 		None => Some(format!("unknown outcome {text}")),
 	};
@@ -340,12 +345,14 @@ async fn worker(
 		ack = rewind(root, &queue, n)?;
 	}
 	let mut checkpoint = checkpoint::Worker::open(root, scope.id(), ack, policy)?;
+	let quota = retention.map(|policy| policy.quota_bytes);
 	// The worker lock is held and the ACK is where projection starts.
 	let mut retention = retention
 		.map(|policy| retention::Retention::new(root, policy).spawn())
 		.transpose()?;
 	let mut quarantine = edda_eddn::Quarantine::new(root);
 	let mut status = eddn_status::Publisher::new(root, scope.id());
+	let mut outcomes = eddn_outcomes::Outcomes::new(root, quota);
 	let interrupted = tokio::signal::ctrl_c();
 	tokio::pin!(interrupted);
 	loop {
@@ -359,7 +366,9 @@ async fn worker(
 				biased;
 				_ = &mut interrupted => {
 					checkpoint.publish(&mut connection).await?;
-					status.publish_final(&mut connection, checkpoint.durable(), || queue.latest()).await;
+					status.publish_final(&mut connection, checkpoint.durable(), |ack| {
+				outcomes.sample(&queue, ack)
+			}).await;
 					ensure!(!once, "finite replay interrupted before its watermark; durable checkpoint retained");
 					return Ok(());
 				},
@@ -393,7 +402,9 @@ async fn worker(
 			checkpoint.publish_if_due(&mut connection).await?;
 			// The database status copies the ACK file only after its publication.
 			status
-				.publish(&mut connection, checkpoint.durable(), || queue.latest())
+				.publish(&mut connection, checkpoint.durable(), |ack| {
+					outcomes.sample(&queue, ack)
+				})
 				.await;
 		}
 		tick();
@@ -405,14 +416,18 @@ async fn worker(
 		}
 		checkpoint.publish_if_due(&mut connection).await?;
 		status
-			.publish(&mut connection, checkpoint.durable(), || queue.latest())
+			.publish(&mut connection, checkpoint.durable(), |ack| {
+				outcomes.sample(&queue, ack)
+			})
 			.await;
 		tokio::select! { _=&mut interrupted=>break, ()=tokio::time::sleep(Duration::from_secs(1))=>{} }
 	}
 	// A finite drain and a graceful interrupt both publish the completed tail.
 	checkpoint.publish(&mut connection).await?;
 	status
-		.publish_final(&mut connection, checkpoint.durable(), || queue.latest())
+		.publish_final(&mut connection, checkpoint.durable(), |ack| {
+			outcomes.sample(&queue, ack)
+		})
 		.await;
 	Ok(())
 }

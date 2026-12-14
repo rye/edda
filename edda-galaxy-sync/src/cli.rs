@@ -4,8 +4,8 @@ use crate::{
 	check_import_interrupt, checkpoint, classify_history, configure_scope, coverage, db, download,
 	explorer_tiles, gaps, guarded_listen, import, import_interrupted, import_signals,
 	import_with_shutdown, init, interruptible_blocking, load, lock, maintenance,
-	maintenance_coverage_status, order_archives, parser, reporting, retention, retry_rejected,
-	scope, shard_queue, spansh_chain, spool, status, worker, write_timing,
+	maintenance_coverage_status, order_archives, parser, replay, reporting, retention,
+	retry_rejected, scope, shard_queue, spansh_chain, spool, status, worker, write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
@@ -357,6 +357,13 @@ pub(super) enum Command {
 		#[arg(long)]
 		apply: bool,
 	},
+	/// Project selected acknowledged messages again; a dry run unless `--apply`.
+	///
+	/// Selects held messages, or with `--include-projected` every matching one
+	/// still in the spool. Can run beside the worker, retention and capture.
+	/// Repeating or interrupting the command is safe; continue a limited or
+	/// interrupted run with `--from` and the reported `next_sequence`.
+	Replay(replay::Options),
 	Purge {
 		#[arg(long)]
 		before: String,
@@ -1072,6 +1079,20 @@ async fn dispatch() -> Result<()> {
 			apply,
 		} => {
 			println!("{}", classify_history::run(&c.root, from, through, apply)?);
+		}
+		Command::Replay(options) => {
+			let (report, interrupted) = Box::pin(replay::run(
+				&c.root,
+				c.database_url.as_deref(),
+				&options,
+				&guard,
+				import_signals()?,
+			))
+			.await?;
+			println!("{report}");
+			if interrupted {
+				return Err(ImportInterrupted.into());
+			}
 		}
 		Command::Purge {
 			before,

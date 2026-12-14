@@ -1,0 +1,670 @@
+use super::*;
+use crate::{StorageLimit, init, reporting, spool::Queue, spool::Record, worker};
+use sqlx::PgConnection;
+use std::time::SystemTime;
+
+const COMMODITY: &str = "commodity/3";
+
+fn message(schema: &str, message: &Value) -> Value {
+	json!({"$schemaRef":format!("https://eddn.edcd.io/schemas/{schema}"),"header":{"gameversion":"4.0"},"message":message})
+}
+
+fn jump(system: &str, address: u64, second: u64) -> Value {
+	message(
+		"journal/1",
+		&json!({"event":"FSDJump","timestamp":format!("2026-10-31T00:00:{second:02}Z"),"StarSystem":system,"SystemAddress":address,"StarPos":[address,0,0]}),
+	)
+}
+
+/// A market without coordinates, located only by a stored system.
+fn market(system: &str, id: u64, second: u64) -> Value {
+	message(
+		COMMODITY,
+		&json!({"timestamp":format!("2026-10-31T00:01:{second:02}Z"),"systemName":system,"stationName":format!("Port {id}"),"marketId":id,
+			"commodities":[{"name":"gold","meanPrice":1,"buyPrice":1,"stock":1,"stockBracket":1,"sellPrice":1,"demand":0,"demandBracket":0}]}),
+	)
+}
+
+fn push(root: &Path, messages: &[Value]) -> Result<u64> {
+	let records = messages
+		.iter()
+		.map(|value| Record::encode(value, SystemTime::now()))
+		.collect::<Result<Vec<_>>>()?;
+	Queue::open(root, u64::MAX, 0)?.push_batch(&records)
+}
+
+fn spool_root() -> Result<tempfile::TempDir> {
+	let dir = tempfile::tempdir()?;
+	let root = dir.path();
+	init(root)?;
+	storage::atomic(&root.join("scope.json"), &Scope::All { all: true })?;
+	Ok(dir)
+}
+
+fn unlimited(root: &Path) -> ResourceGuard {
+	ResourceGuard {
+		no_skip_replays: false,
+		root: root.into(),
+		database_volume: None,
+		reserve: 0,
+		reporting: reporting::Config::default(),
+		fence: None,
+		hosted: false,
+	}
+}
+
+fn options(arguments: &[&str]) -> Result<Options> {
+	#[derive(clap::Parser)]
+	struct Command {
+		#[command(flatten)]
+		options: Options,
+	}
+	Ok(<Command as clap::Parser>::try_parse_from(
+		std::iter::once("replay").chain(arguments.iter().copied()),
+	)?
+	.options)
+}
+
+/// The ledger entry for an outcome this worker did not record itself.
+fn outcome(message: &Message, classification: Classification, reason: &str) -> Result<Entry> {
+	let value: Value = serde_json::from_slice(&message.payload)?;
+	Ok(Entry {
+		sequence: message.sequence,
+		schema: value["$schemaRef"]
+			.as_str()
+			.map(|schema| eddn_short_schema(schema).to_owned()),
+		event: value["message"]["event"].as_str().map(str::to_owned),
+		classification,
+		reason: (!reason.is_empty()).then(|| reason.to_owned()),
+		bytes: message.payload.len() as u64,
+		captured_at: message.captured_at,
+		checksum: message.checksum,
+	})
+}
+
+/// The messages the summary selected, by earlier outcome.
+fn selected(report: &Value) -> BTreeMap<String, u64> {
+	let mut counts = BTreeMap::new();
+	for kind in report["kinds"].as_array().unwrap() {
+		*counts
+			.entry(kind["recorded_as"].as_str().unwrap().to_owned())
+			.or_default() += kind["messages"].as_u64().unwrap();
+	}
+	counts
+}
+
+fn results(report: &Value) -> BTreeMap<String, u64> {
+	let results = report["results"].as_array().unwrap().iter();
+	results
+		.map(|row| {
+			(
+				row["classification"].as_str().unwrap().to_owned(),
+				row["messages"].as_u64().unwrap(),
+			)
+		})
+		.collect()
+}
+
+fn counts<const N: usize>(pairs: [(&str, u64); N]) -> BTreeMap<String, u64> {
+	pairs.map(|(name, count)| (name.to_owned(), count)).into()
+}
+
+struct Fixture {
+	_pg: edda_test_support::IsolatedPostgres,
+	url: String,
+	db: PgConnection,
+	dir: tempfile::TempDir,
+	guard: ResourceGuard,
+}
+
+impl Fixture {
+	async fn start() -> Result<Self> {
+		let pg =
+			edda_test_support::IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+		let database = pg.create_database().await?;
+		let mut url = reqwest::Url::parse("postgresql:///postgres")?;
+		url.set_path(database.name());
+		url.query_pairs_mut()
+			.append_pair(
+				"host",
+				pg.socket_dir().to_str().context("fixture socket path")?,
+			)
+			.append_pair("port", &database.options().get_port().to_string())
+			.append_pair("user", database.options().get_username());
+		let mut db = database.connect().await?;
+		edda_galaxy::migrate(&mut db).await?;
+		let dir = spool_root()?;
+		let source = dir.path().join("source.part");
+		std::fs::write(&source, [])?;
+		budget::configure(
+			dir.path(),
+			&budget::tests::anchor(1),
+			vec![],
+			0,
+			Some(source),
+			StorageLimit::default(),
+		)?;
+		let guard = unlimited(dir.path());
+		Ok(Self {
+			_pg: pg,
+			url: url.to_string(),
+			db,
+			dir,
+			guard,
+		})
+	}
+
+	fn root(&self) -> &Path {
+		self.dir.path()
+	}
+
+	/// Capture `messages` and let a worker project everything pending.
+	async fn project(&self, messages: &[Value]) -> Result<()> {
+		push(self.root(), messages)?;
+		self.drain().await
+	}
+
+	async fn drain(&self) -> Result<()> {
+		Box::pin(worker(
+			self.root(),
+			Some(&self.url),
+			true,
+			None,
+			checkpoint::Policy::default(),
+			None,
+			&self.guard,
+		))
+		.await
+	}
+
+	async fn replay(&self, arguments: &[&str]) -> Result<Value> {
+		let (report, interrupted) = Box::pin(run(
+			self.root(),
+			Some(&self.url),
+			&options(arguments)?,
+			&self.guard,
+			std::future::pending(),
+		))
+		.await?;
+		assert!(!interrupted);
+		Ok(report)
+	}
+
+	/// Record a supported message as an older build without its projector did.
+	fn hold(&self, sequence: u64, classification: Classification, reason: &str) -> Result<()> {
+		let message = Reader::open(self.root())?
+			.message(sequence)?
+			.context("held message")?;
+		Ledger::open(self.root())?.commit(&[outcome(&message, classification, reason)?])
+	}
+
+	async fn scalar(&mut self, sql: &str) -> Result<i64> {
+		Ok(sqlx::query_scalar(sql).fetch_one(&mut self.db).await?)
+	}
+}
+
+#[test]
+fn filters_accept_every_spelling_and_only_held_outcomes() -> Result<()> {
+	let filter = Filter::new(&options(&[
+		"--schema",
+		"https://eddn.edcd.io/schemas/journal/1#",
+		"--schema",
+		"navroute/1",
+		"--event",
+		"Scan",
+		"--classification",
+		"unsupported_event",
+	])?);
+	assert!(filter.accepts(Some("journal/1"), Some("Scan")));
+	assert!(!filter.accepts(Some("navroute/1"), None));
+	assert!(!filter.accepts(None, Some("Scan")));
+	let mut held = Held {
+		sequence: 1,
+		schema: Some("journal/1".into()),
+		event: Some("Scan".into()),
+		classification: "unsupported_event".into(),
+		reason: None,
+	};
+	assert!(filter.accepts_held(&held));
+	held.classification = "rejected".into();
+	assert!(!filter.accepts_held(&held));
+	for refused in [
+		&["--classification", "applied"][..],
+		&["--limit", "0"],
+		&["--classification", "rejected", "--include-projected"],
+	] {
+		assert!(options(refused).is_err(), "{refused:?}");
+	}
+	Ok(())
+}
+
+#[tokio::test]
+async fn dry_runs_are_bounded_and_resumable_without_a_database() -> Result<()> {
+	let dir = spool_root()?;
+	let root = dir.path();
+	let guard = &unlimited(root);
+	let messages: Vec<_> = (1..=9)
+		.map(|n| {
+			if n % 3 == 0 {
+				jump("A", 1, n)
+			} else {
+				market("B", n, n)
+			}
+		})
+		.collect();
+	push(root, &messages)?;
+	// 1–4 are held, 5 and 6 projected, 7 and 8 untracked, 9 not acknowledged.
+	storage::atomic(&root.join("ack.json"), &8u64)?;
+	let queue = Reader::open(root)?;
+	let mut ledger = Ledger::open(root)?;
+	for sequence in 1..=6 {
+		let message = queue.message(sequence)?.unwrap();
+		let classification = if sequence <= 4 {
+			Classification::Deferred
+		} else {
+			Classification::Applied
+		};
+		ledger.commit(&[outcome(&message, classification, "")?])?;
+	}
+	rusqlite::Connection::open(root.join("queue.sqlite"))?
+		.execute("DELETE FROM messages WHERE sequence = 1", [])?;
+	let totals = ledger.totals()?;
+	let dry = async |arguments: &[&str]| -> Result<Value> {
+		Ok(run(
+			root,
+			None,
+			&options(arguments)?,
+			guard,
+			std::future::pending(),
+		)
+		.await?
+		.0)
+	};
+	let all = dry(&[]).await?;
+	assert_eq!(
+		selected(&all),
+		counts([("deferred_unlocated_or_ambiguous", 3)])
+	);
+	assert_eq!(all["next_sequence"], Value::Null);
+	assert_eq!(
+		(&all["oldest_sequence"], &all["through"]),
+		(&json!(2), &json!(8))
+	);
+	let first = dry(&["--schema", COMMODITY, "--limit", "1"]).await?;
+	assert_eq!(
+		(&first["selected"], &first["next_sequence"]),
+		(&json!(1), &json!(4))
+	);
+	let rest = dry(&["--schema", COMMODITY, "--limit", "1", "--from", "4"]).await?;
+	assert_eq!(
+		(&rest["selected"], &rest["next_sequence"]),
+		(&json!(1), &Value::Null)
+	);
+
+	let retained = dry(&["--schema", COMMODITY, "--include-projected"]).await?;
+	assert_eq!(
+		selected(&retained),
+		counts([
+			("deferred_unlocated_or_ambiguous", 2),
+			("projected", 1),
+			("untracked", 2)
+		])
+	);
+	let part = dry(&["--event", "FSDJump", "--include-projected", "--limit", "1"]).await?;
+	assert_eq!(
+		(&part["selected"], &part["next_sequence"]),
+		(&json!(1), &json!(6))
+	);
+	// Counting changes nothing, and an interruption reports where it stopped.
+	assert_eq!(ledger.totals()?, totals);
+	let (report, interrupted) = run(
+		root,
+		None,
+		&options(&[])?,
+		guard,
+		std::future::ready(Ok(())),
+	)
+	.await?;
+	assert!(interrupted);
+	assert_eq!(
+		(&report["selected"], &report["next_sequence"]),
+		(&json!(0), &json!(2))
+	);
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn held_messages_are_projected_once_when_they_become_possible() -> Result<()> {
+	let mut fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	fixture
+		.project(&[
+			market("Alpha", 11, 1),
+			jump("Beta", 2, 2),
+			message("fixture/1", &json!({})),
+			market("Gamma", 13, 4),
+			market("Beta", 12, 5),
+		])
+		.await?;
+	assert_eq!(Ledger::open(&root)?.totals()?.held, 3);
+	fixture
+		.project(&[
+			jump("Alpha", 1, 6),
+			jump("Gamma", 3, 7),
+			jump("Delta", 4, 8),
+		])
+		.await?;
+	// An older build did not project this event, and history left this market
+	// with an unknown outcome although it was projected.
+	fixture.hold(8, Classification::UnsupportedEvent, "")?;
+	fixture.hold(5, Classification::Deferred, "outcome_unknown")?;
+	let before = Ledger::open(&root)?.totals()?;
+	assert_eq!(before.held, 5);
+	let evidence = "SELECT count(*) FROM edda_galaxy.evidence";
+	let refs = "SELECT sum(refs)::bigint FROM edda_galaxy.evidence";
+	let projected = fixture.scalar(evidence).await?;
+
+	let deferred = [
+		"--classification",
+		"deferred_unlocated_or_ambiguous",
+		"--apply",
+	];
+	let first = fixture
+		.replay(&[&deferred[..], &["--limit", "1"]].concat())
+		.await?;
+	assert_eq!(results(&first), counts([("applied", 1)]));
+	assert_eq!(
+		(&first["next_sequence"], &first["still_held"]),
+		(&json!(4), &json!(0))
+	);
+	let rest = fixture
+		.replay(&[&deferred[..], &["--from", "4"]].concat())
+		.await?;
+	// Only the two other deferred ones: one new, one settled by deduplication.
+	assert_eq!(results(&rest), counts([("applied", 1), ("duplicate", 1)]));
+	assert_eq!(rest["next_sequence"], Value::Null);
+	assert_eq!(fixture.scalar(evidence).await?, projected + 2);
+	let settled = fixture.scalar(refs).await?;
+
+	// Without a filter the unsupported message is seen and stays held.
+	let all = fixture.replay(&["--apply"]).await?;
+	assert_eq!(
+		results(&all),
+		counts([("duplicate", 1), ("unsupported_schema", 1)])
+	);
+	assert_eq!(
+		(&all["still_held"], &all["held_in_spool"]),
+		(&json!(1), &json!(1))
+	);
+	assert_eq!(fixture.scalar(refs).await?, settled);
+	let again = fixture.replay(&["--apply"]).await?;
+	assert_eq!(results(&again), counts([("unsupported_schema", 1)]));
+
+	// Every message is still counted once, and the ACK never moved.
+	let after = Ledger::open(&root)?.totals()?;
+	assert_eq!(after.held, 1);
+	assert_eq!(after.counts.values().sum::<u64>(), 8);
+	assert_eq!(after.counts["applied"], 7);
+	assert_eq!(after.counts["unsupported_schema"], 1);
+	assert_eq!(storage::ack(&root)?, 8);
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn projected_messages_reach_side_projections_again() -> Result<()> {
+	let mut fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	let body = |schema: &str, event: &str, extra: Value| {
+		let mut value = message(
+			schema,
+			&json!({"event":event,"timestamp":"2026-10-31T00:00:01Z","SystemAddress":7,"StarSystem":"Sol","StarPos":[0,0,0],"BodyID":1,"BodyName":"Sol 1"}),
+		);
+		let fields = extra.as_object().unwrap().clone();
+		value["message"].as_object_mut().unwrap().extend(fields);
+		value
+	};
+	fixture
+		.project(&[
+			body(
+				"fssbodysignals/1",
+				"FSSBodySignals",
+				json!({"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":2}]}),
+			),
+			body(
+				"journal/1",
+				"Scan",
+				json!({"PlanetClass":"Earthlike body","MassEM":1.0,"TerraformState":"","WasDiscovered":false,"WasMapped":false}),
+			),
+			jump("Sol", 7, 2),
+		])
+		.await?;
+	let rows = [
+		"SELECT count(*) FROM edda_galaxy.body_signal",
+		"SELECT count(*) FROM edda_galaxy.body_value",
+	];
+	for table in rows {
+		assert_eq!(fixture.scalar(table).await?, 1, "{table}");
+	}
+	// The first round repeats recorded messages, the second ones that an
+	// earlier worker acknowledged without a ledger.
+	for (round, recorded) in ["projected", "untracked"].into_iter().enumerate() {
+		sqlx::raw_sql("DELETE FROM edda_galaxy.body_signal; DELETE FROM edda_galaxy.body_value")
+			.execute(&mut fixture.db)
+			.await?;
+		if round == 1 {
+			for suffix in ["", "-wal", "-shm"] {
+				let _absent =
+					std::fs::remove_file(root.join(format!("{}{suffix}", outcomes::FILE)));
+			}
+		}
+		assert_eq!(fixture.replay(&["--event", "Scan"]).await?["selected"], 0);
+		for (n, (schema, event)) in [
+			("fssbodysignals/1", "FSSBodySignals"),
+			("journal/1", "Scan"),
+		]
+		.into_iter()
+		.enumerate()
+		{
+			let report = fixture
+				.replay(&[
+					"--schema",
+					schema,
+					"--event",
+					event,
+					"--include-projected",
+					"--apply",
+				])
+				.await?;
+			assert_eq!(selected(&report), counts([(recorded, 1)]));
+			assert_eq!(results(&report), counts([("duplicate", 1)]));
+			assert_eq!(report["oldest_sequence"], 1);
+			assert!(report["oldest_at"].is_string());
+			assert_eq!(fixture.scalar(rows[n]).await?, 1, "{}", rows[n]);
+		}
+	}
+	let ledger = Ledger::open(&root)?;
+	assert_eq!((ledger.unrecorded(1, 3)?, ledger.totals()?.held), (1, 0));
+	assert!(!root.join("replay.json").exists());
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn replay_runs_beside_a_worker_and_retention() -> Result<()> {
+	const MARKETS: u64 = 150;
+	let mut fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	let systems: Vec<_> = (1..=5).map(|n| jump(&format!("S{n}"), n, n)).collect();
+	let markets = |second: u64| -> Vec<_> {
+		(1..=MARKETS)
+			.map(|id| market(&format!("S{}", id % 5 + 1), id, second))
+			.collect()
+	};
+	fixture.project(&markets(1)).await?;
+	fixture.project(&systems).await?;
+	assert_eq!(Ledger::open(&root)?.totals()?.held, MARKETS);
+	// The worker writes the same stations while the replay does.
+	push(&root, &markets(2))?;
+	let retention = retention::Retention::new(
+		&root,
+		retention::Policy {
+			age_seconds: retention::DEFAULT_AGE_SECONDS,
+			quota_bytes: 1_000_000_000,
+		},
+	)
+	.spawn()?;
+	let shared = &fixture;
+	let replayed = std::thread::scope(|scope| -> Result<Value> {
+		let runtime = || {
+			tokio::runtime::Builder::new_current_thread()
+				.enable_all()
+				.build()
+		};
+		let drained = scope.spawn(move || runtime()?.block_on(shared.drain()));
+		let replayed = scope.spawn(move || runtime()?.block_on(shared.replay(&["--apply"])));
+		drained.join().unwrap()?;
+		replayed.join().unwrap()
+	})?;
+	drop(retention);
+	assert_eq!(
+		(&replayed["projected"], &replayed["still_held"]),
+		(&json!(MARKETS), &json!(0))
+	);
+	let total = 2 * MARKETS + 5;
+	assert_eq!(storage::ack(&root)?, total);
+	let ledger = Ledger::open(&root)?;
+	let totals = ledger.totals()?;
+	assert_eq!((totals.held, totals.held_bytes), (0, 0));
+	assert_eq!(totals.counts.values().sum::<u64>(), total);
+	assert_eq!(ledger.unrecorded(1, total)?, 0);
+	let newest = fixture
+		.scalar(
+			"SELECT count(*) FROM edda_galaxy.entity WHERE kind = 'station' AND data::text LIKE '%Port%'",
+		)
+		.await?;
+	assert_eq!(newest, i64::try_from(MARKETS)?);
+	Ok(())
+}
+
+/// A worker publishes its status with and without the column of migration 0061.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn outcome_totals_are_published_once_the_column_exists() -> Result<()> {
+	let mut fixture = Fixture::start().await?;
+	sqlx::raw_sql("ALTER TABLE edda_galaxy.eddn_worker_status DROP COLUMN outcomes")
+		.execute(&mut fixture.db)
+		.await?;
+	fixture
+		.project(&[
+			jump("Alpha", 1, 2),
+			market("Beta", 1, 1),
+			message("fixture/1", &json!({})),
+			jump("Alpha", 1, 1),
+		])
+		.await?;
+	let ack = "SELECT ack FROM edda_galaxy.eddn_worker_status";
+	assert_eq!(fixture.scalar(ack).await?, 4);
+	let recent = "SELECT count(*) FROM edda_galaxy.eddn_recent_outcome";
+	assert_eq!(fixture.scalar(recent).await?, 4);
+	sqlx::raw_sql(include_str!(
+		"../../../migrations/0061_galaxy_eddn_outcomes.sql"
+	))
+	.execute(&mut fixture.db)
+	.await?;
+	fixture.project(&[message("fixture/1", &json!({}))]).await?;
+	let outcomes: Value = sqlx::query_scalar("SELECT outcomes FROM edda_galaxy.eddn_worker_status")
+		.fetch_one(&mut fixture.db)
+		.await?;
+	assert_eq!(outcomes["version"], 1);
+	assert_eq!(
+		(
+			&outcomes["held"],
+			&outcomes["untracked"],
+			&outcomes["tracked_from"]
+		),
+		(&json!(3), &json!(0), &json!(1))
+	);
+	assert_eq!(outcomes["counts"].as_object().unwrap().len(), 9);
+	assert_eq!(outcomes["counts"]["unsupported_schema"], 2);
+	assert_eq!(outcomes["counts"]["test_message"], 0);
+	let kinds = outcomes["kinds"].as_array().unwrap();
+	assert_eq!(kinds[0]["schema"], "fixture/1");
+	assert_eq!(
+		(&kinds[0]["held"], &kinds[0]["last_sequence"]),
+		(&json!(2), &json!(5))
+	);
+	let ignored = kinds
+		.iter()
+		.find(|kind| kind["classification"] == "ignored");
+	assert_eq!(ignored.unwrap()["reason"], "older_observation");
+	let spool = &outcomes["spool"];
+	assert_eq!(
+		(&spool["oldest_sequence"], &spool["quota_bytes"]),
+		(&json!(1), &Value::Null)
+	);
+	assert!(spool["oldest_at"].is_string());
+	assert!(spool["file_bytes"].as_u64() > spool["bytes"].as_u64());
+	Ok(())
+}
+
+/// Prints the replay rate of realistic messages: `cargo test --release -p
+/// edda-galaxy-sync -- --ignored --nocapture replay_rate`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "measurement against an owned PostgreSQL fixture"]
+async fn replay_rate() -> Result<()> {
+	const MARKETS: u64 = 1_000;
+	let fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	let commodities: Vec<_> = (0..280)
+		.map(|n| json!({"name":format!("commodity{n}"),"meanPrice":1_000 + n,"buyPrice":900 + n,"stock":10 * n,"stockBracket":2,"sellPrice":800 + n,"demand":0,"demandBracket":0}))
+		.collect();
+	let mut messages: Vec<_> = (1..=MARKETS)
+		.map(|n| {
+			let mut value = market(&format!("S{}", n % 100), n % 400, n % 60);
+			value["message"]["commodities"] = json!(commodities);
+			value["message"]["commodities"][0]["stock"] = json!(n);
+			value
+		})
+		.collect();
+	let systems: Vec<_> = (0..100)
+		.map(|n| jump(&format!("S{n}"), n + 1, n % 60))
+		.collect();
+	fixture.project(&systems).await?;
+	messages.extend((0..MARKETS).map(|n| {
+		message(
+			"journal/1",
+			&json!({"event":"Scan","timestamp":format!("2026-10-31T00:00:{:02}Z", n % 60),"SystemAddress":n % 100 + 1,"StarSystem":format!("S{}", n % 100),"StarPos":[n % 100 + 1,0,0],"BodyID":n,"BodyName":format!("S{} {n}", n % 100),
+				"PlanetClass":"Earthlike body","MassEM":1.0,"TerraformState":"","WasDiscovered":false,"WasMapped":false,"padding":"x".repeat(1_200)}),
+		)
+	}));
+	push(&root, &messages)?;
+	let started = Instant::now();
+	storage::atomic(&root.join("ack.json"), &(100 + 2 * MARKETS))?;
+	// The first replay projects every message, the second finds them recorded,
+	// and the third settles markets whose outcome is unknown.
+	let scans = ["--event", "Scan", "--include-projected", "--apply"];
+	let markets = ["--schema", COMMODITY, "--include-projected", "--apply"];
+	for (name, arguments) in [
+		("new markets", &markets),
+		("new scans", &scans),
+		("projected scans", &scans),
+	] {
+		println!("{name}: {}", fixture.replay(arguments).await?);
+	}
+	for sequence in 101..=100 + MARKETS {
+		fixture.hold(sequence, Classification::Deferred, "outcome_unknown")?;
+	}
+	let settled = fixture
+		.replay(&[
+			"--classification",
+			"deferred_unlocated_or_ambiguous",
+			"--apply",
+		])
+		.await?;
+	println!("unknown markets: {settled}");
+	assert_eq!(results(&settled), counts([("duplicate", MARKETS)]));
+	println!("total {:?}", started.elapsed());
+	Ok(())
+}

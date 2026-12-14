@@ -261,7 +261,7 @@ pub async fn ingest(
 			Ok(json!({"scope":"outside","classification":"ignored_outside_scope"}))
 		}
 		Decision::Deferred => Ok(
-			json!({"scope":"deferred","classification":"deferred_unlocated_or_ambiguous","retention":"held in the raw queue; replay after baseline with worker --replay-from"}),
+			json!({"scope":"deferred","classification":"deferred_unlocated_or_ambiguous","retention":"held in the raw queue; replay once the system is stored"}),
 		),
 	}
 }

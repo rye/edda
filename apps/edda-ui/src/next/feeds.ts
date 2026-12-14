@@ -147,6 +147,56 @@ export interface TimingFeed extends Feed {
 	phases?: Phase[];
 }
 
+/** An interval without durable capture; `until` is null while it is still open. */
+export interface EddnCaptureGap { from: string; until: string | null; cause: string }
+/** Counters the EDDN listener last wrote, as the worker published them. */
+export interface EddnListener {
+	endpoint?: string;
+	/** When the current connection began. Every reconnect moves it. */
+	started_at?: string | null;
+	last_durable_at?: string | null;
+	channel_depth_bytes?: Numeric;
+	channel_byte_limit?: Numeric;
+	channel_high_water_bytes?: Numeric;
+	/** Messages dropped from a full receive buffer since the listener process started. */
+	channel_dropped_messages?: Numeric;
+	max_receive_to_durable_ms?: Numeric;
+	last_batch_records?: Numeric;
+	capture?: { since?: string | null; gaps?: EddnCaptureGap[]; truncated?: boolean } | null;
+}
+export interface EddnSpool {
+	bytes?: Numeric;
+	quota_bytes?: Numeric;
+	/** Allocated file size, which stays at its peak. Not a usage figure. */
+	file_bytes?: Numeric;
+	held_bytes?: Numeric;
+	oldest_sequence?: Numeric;
+	oldest_at?: string | null;
+}
+/** One worker's published status. Ages were current when the response was sent. */
+export interface EddnWorker {
+	host: string;
+	root: string;
+	scope_hash?: string;
+	ack: Numeric;
+	captured_through: Numeric;
+	/** `captured_through` minus `ack`. */
+	pending: Numeric;
+	listener?: EddnListener | null;
+	started_at: string;
+	updated_at: string;
+	outcomes?: { spool?: EddnSpool | null } | null;
+	sample_age_seconds: number;
+	/** Null when the listener has not reported a valid time. Negative when its clock is ahead of the database's. */
+	last_durable_age_seconds: number | null;
+}
+export interface EddnStatusFeed extends Feed {
+	/** Most recently updated first. */
+	workers?: EddnWorker[];
+	/** Browser clock, in milliseconds, when this response arrived. Add the time since to each age. */
+	received_at_ms?: number;
+}
+
 export class ReaderRefused extends Error {
 	constructor() {
 		super("Reader authentication was refused.");
@@ -221,6 +271,7 @@ export function useFeed<T extends Feed>(path: string, { token, revision, onRefus
 			// Keep the last sample and its mounted controls during transient failures.
 			if (feed.status === "busy" || feed.status === "unavailable") throw new TemporaryFeedError(feed);
 			if (path === "imports" && (feed as ImportFeed).local?.status === "busy") throw new TemporaryFeedError(feed);
+			if (path === "eddn-status") (feed as EddnStatusFeed).received_at_ms = Date.now();
 			if (path === "coverage") await expandCoverageGrids(feed as CoverageFeed);
 			return feed;
 		},
@@ -252,6 +303,17 @@ export function number(value?: Numeric | null, digits = 2) {
 	const exact = String(value);
 	if (/^-?\d+$/.test(exact)) return BigInt(exact).toLocaleString();
 	return Number(exact).toLocaleString(undefined, { maximumFractionDigits: digits });
+}
+
+export function bytes(value: Numeric) {
+	let size = Number(value);
+	const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+	let unit = 0;
+	while (size >= 1024 && unit < units.length - 1) {
+		size /= 1024;
+		unit++;
+	}
+	return `${number(size, 1)} ${units[unit]}`;
 }
 
 export function time(value?: Numeric | null) {

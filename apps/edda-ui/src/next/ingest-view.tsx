@@ -1,32 +1,23 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { sessionContext } from "./access";
+import { EddnHealth } from "./backend/eddn-health";
 import { TimingLink } from "./backend/timing";
-import { useCaptureStatus } from "./capture-status";
 import { emptyEventBuffer, EventWorkspace, retainEvent, type Envelope } from "./events";
-import { number, readJson, ReaderRefused, statusLabel, time, type Feed, type Numeric } from "./feeds";
-import { FeedStatus, Metrics } from "./shared";
+import { number, readJson, ReaderRefused, statusLabel, type Feed, type Numeric } from "./feeds";
 
 type Filter = { scope: "nearby" | "all"; radius: number };
 interface Batch extends Feed {
 	events: Envelope[];
 	through?: Numeric;
-	pending?: Numeric;
 	next_after?: Numeric;
 	has_more?: boolean;
 	reset?: boolean;
 	skipped?: number;
 	skip_reasons?: Record<string, number>;
-	/** "database" when a worker on another host published this sample. */
-	source?: "spool" | "database";
 	/** Opaque worker identity; the cursor applies only within one source. */
 	source_id?: string;
 	/** The request's source was replaced, so the cursor was not applied. */
 	source_changed?: boolean;
-	source_host?: string;
-	source_root?: string;
-	liveness?: "live" | "stale";
-	sample_age_seconds?: number;
-	worker?: { listener?: { channel_dropped_messages?: Numeric; last_durable_at?: string } | null } | null;
 	filter?: {
 		location?: { system_name?: string };
 		transport_gap?: boolean;
@@ -36,17 +27,20 @@ interface Batch extends Feed {
 	};
 }
 
-/** Worker liveness caption for the queue health panel. */
-export function workerCaption(sample: Pick<Batch, "source" | "source_host" | "source_root" | "liveness" | "sample_age_seconds" | "has_more" | "pending">) {
-	if (sample.source === "database") {
-		const age = sample.sample_age_seconds == null ? "unknown age" : `${number(Math.round(sample.sample_age_seconds))} s old`;
-		const where = [sample.source_host, sample.source_root].filter(Boolean).join(":");
-		return `${sample.liveness === "live" ? "Worker live" : "Worker stale"} · database sample ${age}${where ? ` · ${where}` : ""}`;
-	}
-	return sample.has_more ? `${number(sample.pending)} queue records remain · reading consecutive pages` : "Worker liveness unknown";
+/** Why the API could not include a record. Every one is at or below the worker's acknowledged sequence. */
+const skipLabels: Record<string, string> = {
+	not_retained: "no longer kept for viewing", missing: "no longer in the spool",
+	unreadable: "unreadable here", oversized: "too large to list", malformed: "not valid JSON",
+};
+
+/** Messages the event list passed over. The worker had acknowledged each of them. */
+export function skippedCaption(gaps: number, reasons: Record<string, number>) {
+	const causes = Object.entries(reasons).map(([reason, count]) => `${number(count)} ${skipLabels[reason] ?? reason}`).join(", ");
+	return `Not shown here: ${number(gaps)} ${gaps === 1 ? "message" : "messages"} this page could not list${causes && ` (${causes})`}. `
+		+ "The worker had already finished with them, so this does not mean data was lost.";
 }
 
-const initial = { buffer: emptyEventBuffer, outside: 0, unlocated: 0, gaps: 0, sample: undefined as Batch | undefined };
+const initial = { buffer: emptyEventBuffer, outside: 0, unlocated: 0, gaps: 0, reasons: {} as Record<string, number>, sample: undefined as Batch | undefined };
 
 /**
  * Folds one batch into the retained events. Sequences restart when the source
@@ -55,13 +49,16 @@ const initial = { buffer: emptyEventBuffer, outside: 0, unlocated: 0, gaps: 0, s
  */
 export function applyBatch(previous: typeof initial, batch: Batch): typeof initial {
 	const restart = Boolean(batch.reset || batch.source_changed);
-	const base = restart ? { ...initial, gaps: previous.gaps } : previous;
+	const base = restart ? { ...initial, gaps: previous.gaps, reasons: previous.reasons } : previous;
+	const reasons = { ...base.reasons };
+	for (const [reason, count] of Object.entries(batch.skip_reasons ?? {})) reasons[reason] = (reasons[reason] ?? 0) + count;
 	return {
 		sample: batch,
 		buffer: batch.events.reduce(retainEvent, base.buffer),
 		outside: base.outside + (batch.filter?.outside_radius ?? 0),
 		unlocated: base.unlocated + (batch.filter?.unlocated ?? 0),
 		gaps: base.gaps + (batch.skipped ?? 0),
+		reasons,
 	};
 }
 
@@ -84,7 +81,7 @@ function useIngest() {
 		if (filter.scope === next.scope && filter.radius === next.radius) return;
 		active.current?.abort();
 		setFilter(next);
-		setState(previous => ({ ...initial, gaps: previous.gaps }));
+		setState(previous => ({ ...initial, gaps: previous.gaps, reasons: previous.reasons }));
 		setStatus(undefined);
 	}
 
@@ -146,63 +143,32 @@ function useIngest() {
 	return { filter, changeFilter, state, status };
 }
 
-function CaptureCard() {
-	const { capture, retrying } = useCaptureStatus(useContext(sessionContext));
-	if (!capture) return null;
-	const connection = capture.failed ? "Capture failed" : capture.connected ? "Connected" : capture.running ? "Connecting or draining" : "Stopped";
-	return <section className="panel" aria-labelledby="eddn-capture-heading">
-		<h2 id="eddn-capture-heading">EDDN capture</h2>
-		<p className="feed-status" role="status">{connection}{retrying ? " · Status feed retrying" : ""}</p>
-		<Metrics values={[
-			["Last frame", capture.last_frame_at ? time(Date.parse(capture.last_frame_at) / 1000) : "Waiting for first frame"],
-			["Buffered bytes", number(capture.channel_depth_bytes)],
-			["Loss and reconnect events", number(capture.loss_events)],
-			["Receive drops", number(capture.dropped_messages)],
-			["Restarts", number(capture.restarts)],
-			["Next retry", capture.next_retry_at ? time(Date.parse(capture.next_retry_at) / 1000) : "—"],
-		]} />
-		{capture.last_error && <p className="caption" title={capture.last_error}>Last error: {capture.last_error}</p>}
-	</section>;
-}
-
 function IngestView() {
 	const { filter, changeFilter, state, status } = useIngest();
 	const [selected, select] = useState<(typeof state.buffer.rows)[number] | null>(null);
 	const radiusInput = useRef<HTMLInputElement>(null);
-	const { sample, buffer, gaps, outside, unlocated } = state;
+	const { sample, buffer, gaps, reasons, outside, unlocated } = state;
 	const waiting = sample?.status === "center_unavailable";
 	const detail = sample?.filter;
-	const listener = sample?.source === "database" ? sample.worker?.listener : undefined;
-	const feedState = waiting ? "Waiting for location" : sample?.status === "available"
-		? sample.has_more ? "Catching up" : "Observing" : sample?.status === "not_configured" ? "Not configured" : undefined;
+	const listState = status ?? (waiting ? "Waiting for location" : sample?.status === "available"
+		? sample.has_more ? "Loading recent messages" : "Up to date with the worker"
+		: sample?.status === "not_configured" ? "Not configured" : sample ? statusLabel(sample.status) : "Loading…");
 	function update(next: Filter) {
 		changeFilter(next);
 		select(null);
 	}
 	return <div className="ingest">
+		<EddnHealth />
 		<TimingLink />
-		<CaptureCard />
-		<section className="panel" aria-labelledby="eddn-queue-heading">
-			<h2 id="eddn-queue-heading">EDDN queue health</h2>
-			<FeedStatus data={sample} status={status ?? feedState} />
-			<Metrics values={[
-				["Worker ACK", number(sample?.through)], ["Pending", number(sample?.pending)],
-				["Inspection gaps", number(gaps)], ["Retained events", number(buffer.rows.length)],
-				...(listener ? [
-					["Receive drops", number(listener.channel_dropped_messages)],
-					["Last durable capture", listener.last_durable_at ? time(Date.parse(listener.last_durable_at) / 1000) : "—"],
-				] satisfies [string, string][] : []),
-			]} />
-			{sample?.status === "available" && <p className="caption">{workerCaption(sample)}</p>}
-			{sample?.status === "not_configured" && <p>Requires an EDDN sync directory or a dashboard database.</p>}
-			{sample?.reset && <p role="status">Worker watermark moved backward. Inspector cursor reset.</p>}
-			{sample?.source_changed && <p role="status">EDDN source changed. Inspector cursor reset.</p>}
-			{Boolean(sample?.skipped) && <p role="status">Queue records unavailable: {
-				Object.entries(sample?.skip_reasons ?? {}).map(([reason, count]) => `${number(count)} ${reason}`).join(", ") || number(sample?.skipped)
-			}</p>}
-		</section>
 		<section aria-labelledby="eddn-events-heading">
 			<h2 id="eddn-events-heading">EDDN events</h2>
+			<div className="list-notes">
+				<p>Event list: <span role="status">{listState}</span> · {number(buffer.rows.length)} listed, at most 300 kept in this browser</p>
+				{sample?.status === "not_configured" && <p>The list requires an EDDN sync directory or a dashboard database.</p>}
+				{gaps > 0 && <p>{skippedCaption(gaps, reasons)}</p>}
+				{sample?.reset && <p role="status">The worker's sequence moved backward, so the list started over.</p>}
+				{sample?.source_changed && <p role="status">The list now follows a different worker and started over.</p>}
+			</div>
 			<form className="controls" onSubmit={event => {
 				event.preventDefault();
 				const radius = radiusInput.current?.valueAsNumber ?? NaN;

@@ -5,7 +5,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { start } from "../src/server";
 import { captureRetryDelay } from "../src/next/capture-status";
-import { applyBatch, workerCaption } from "../src/next/ingest-view";
+import { applyBatch, skippedCaption } from "../src/next/ingest-view";
 import { emptyEventBuffer } from "../src/next/events";
 import { dashboardRouter } from "../src/next/shell";
 
@@ -13,23 +13,20 @@ test("capture feed retry delays double up to a minute", () => {
 	expect([0, 1, 2, 6, 10].map(captureRetryDelay)).toEqual([1000, 2000, 4000, 60_000, 60_000]);
 });
 
-test("worker captions name the database sample's age and root", () => {
-	expect(workerCaption({ source: "database", liveness: "live", sample_age_seconds: 4.6, source_root: "/spool/root" }))
-		.toBe("Worker live · database sample 5 s old · /spool/root");
-	expect(workerCaption({ source: "database", liveness: "live", sample_age_seconds: 1, source_host: "worker", source_root: "/spool" }))
-		.toBe("Worker live · database sample 1 s old · worker:/spool");
-	expect(workerCaption({ source: "database", liveness: "stale", sample_age_seconds: 300 }))
-		.toBe("Worker stale · database sample 300 s old");
-	expect(workerCaption({ source: "spool", has_more: false })).toBe("Worker liveness unknown");
-	expect(workerCaption({ has_more: true, pending: "12" })).toBe("12 queue records remain · reading consecutive pages");
+test("skipped messages are described as a display limit with plain causes", () => {
+	expect(skippedCaption(1, { not_retained: 1 })).toBe("Not shown here: 1 message this page could not list (1 no longer kept for viewing). "
+		+ "The worker had already finished with them, so this does not mean data was lost.");
+	expect(skippedCaption(1200, { missing: 1190, malformed: 8, future_cause: 2 }))
+		.toContain("1,200 messages this page could not list (1,190 no longer in the spool, 8 not valid JSON, 2 future_cause)");
+	expect(skippedCaption(3, {})).toContain("3 messages this page could not list. The worker");
 });
 
 test("a source change or reset restarts retained events instead of duplicating them", () => {
 	const event = (sequence: number) => ({ source: "eddn", sequence: String(sequence), id: `eddn:${sequence}`, kind: "FSDJump" });
 	const batch = (sequences: number[], extra: object = {}) => ({
-		status: "available", source_id: "a", events: sequences.map(event), skipped: 1, ...extra,
+		status: "available", source_id: "a", events: sequences.map(event), skipped: 1, skip_reasons: { missing: 1 }, ...extra,
 	}) as unknown as Parameters<typeof applyBatch>[1];
-	const empty = { buffer: emptyEventBuffer, outside: 0, unlocated: 0, gaps: 0, sample: undefined };
+	const empty = { buffer: emptyEventBuffer, outside: 0, unlocated: 0, gaps: 0, reasons: {}, sample: undefined };
 	const first = applyBatch(empty, batch([1, 2]));
 	const next = applyBatch(first, batch([3]));
 	expect(next.buffer.rows.map(row => row.envelope.sequence)).toEqual(["3", "2", "1"]);
@@ -38,6 +35,7 @@ test("a source change or reset restarts retained events instead of duplicating t
 	const reset = applyBatch(changed, batch([2], { reset: true }));
 	expect(reset.buffer.rows.map(row => row.envelope.sequence)).toEqual(["2"]);
 	expect(reset.gaps).toBe(4);
+	expect(reset.reasons).toEqual({ missing: 4 });
 });
 
 test("EDDN ingest shows capture health and polls only while it is open", async () => {
@@ -140,14 +138,23 @@ test("EDDN ingest shows capture health and polls only while it is open", async (
 
 		expect(mount.textContent).toContain("CurrentRadiusEvent");
 		expect(seen.slice(4).every(request => request.get("after") === secondCursor)).toBe(true);
-		const capture = () => mount.querySelector('[aria-labelledby="eddn-capture-heading"]');
+		const health = () => mount.querySelector('[aria-labelledby="eddn-health-heading"]');
+		const capture = () => mount.querySelector(".hosted-capture");
 		await until(() => capture()?.textContent?.includes("Capture failed") === true);
 		expect(captureRequests).toBeGreaterThan(1);
+		expect(capture()?.hasAttribute("open")).toBe(false);
 		expect(capture()?.textContent).toContain(BigInt("9007199254740993").toLocaleString());
 		expect(capture()?.textContent).toContain("Restarts3");
 		expect(capture()?.textContent).toContain("Next retry2000-01-01 01:00:00 UTC");
-		expect(capture()?.textContent).toContain("queue quota reached");
-		expect(capture()?.querySelector(".caption")?.getAttribute("title")).toBe("queue quota reached");
+		expect(capture()?.textContent).toContain("Last error: queue quota reached");
+		// A failure on this server decides the verdict even without a dashboard database.
+		expect(health()?.querySelector('[role="status"]')?.textContent).toBe("EDDN capture: Not capturing");
+		expect(health()?.textContent).toContain("This dashboard has no database");
+		expect(health()?.textContent).toContain("Capture on this server failed: queue quota reached.");
+		expect(health()?.textContent).not.toContain("Event list");
+		const notes = mount.querySelector(".list-notes")!;
+		expect(notes.textContent).toContain("Event list: Up to date with the worker · 1 listed");
+		expect(mount.querySelector(".ingest")?.textContent).not.toMatch(/stale|Inspection gaps|Retained events/);
 		captureUnavailable = true;
 		await act(async () => client.refetchQueries({ queryKey: ["eddn-capture"] }));
 		await until(() => capture() === null);

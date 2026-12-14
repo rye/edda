@@ -554,4 +554,52 @@ if grep -q '^cargo ' "$CALLS"; then
 	echo 'Built a target that already exists as a fallback' >&2
 	exit 1
 fi
+
+# A fallback stays while a process runs from it, under the path it had as bin/.
+deploy() {
+	commit=$1
+	shift
+	env COMMIT="$commit" "$@" "$SCRIPTS/deploy.sh" --allow-running > "$tmp/deploy"
+}
+cp /bin/sleep "$RUN_ROOT/bin/edda-galaxy-sync"
+# macOS does not run a copy of a system binary with the original signature.
+if command -v codesign >/dev/null 2>&1; then
+	codesign --force --sign - "$RUN_ROOT/bin/edda-galaxy-sync" 2>/dev/null
+fi
+"$RUN_ROOT/bin/edda-galaxy-sync" 300 &
+running=$!
+children="$children $running"
+deploy cccccccccccccccc
+grep -q 'Removing fallback .*bin-aaaaaaaaaaaa$' "$tmp/deploy"
+kill -0 "$running"
+deploy dddddddddddddddd
+grep -q 'Keeping fallback .*bin-bbbbbbbbbbbb: a running process uses it$' "$tmp/deploy"
+[ -x "$RUN_ROOT/bin-bbbbbbbbbbbb/edda-galaxy-sync" ]
+deploy eeeeeeeeeeeeeeee KEEP_FALLBACKS=0
+grep -q 'Removing fallback .*bin-dddddddddddd$' "$tmp/deploy"
+grep -q 'Removing fallback .*bin-cccccccccccc$' "$tmp/deploy"
+[ -x "$RUN_ROOT/bin-bbbbbbbbbbbb/edda-galaxy-sync" ]
+# A removed directory can be put back for a process that still runs from it.
+cp "$RUN_ROOT/bin-bbbbbbbbbbbb/edda-galaxy-sync" "$tmp/same-binary"
+rm -rf "$RUN_ROOT/bin-bbbbbbbbbbbb"
+mkdir "$RUN_ROOT/bin-bbbbbbbbbbbb"
+cp "$tmp/same-binary" "$RUN_ROOT/bin-bbbbbbbbbbbb/edda-galaxy-sync"
+deploy 1212121212121212 KEEP_FALLBACKS=0
+grep -q 'Keeping fallback .*bin-bbbbbbbbbbbb: a running process uses it$' "$tmp/deploy"
+grep -q 'Removing fallback .*bin-eeeeeeeeeeee$' "$tmp/deploy"
+# Without a working lsof, nothing is removed.
+kill -TERM "$running"
+wait "$running" 2>/dev/null || :
+printf '#!/bin/sh\nexit 1\n' > "$tmp/stubs/lsof"
+chmod +x "$tmp/stubs/lsof"
+deploy ffffffffffffffff KEEP_FALLBACKS=0
+[ "$(grep -c 'Keeping fallback .*: cannot check for running processes with lsof$' "$tmp/deploy")" -eq 2 ]
+[ -d "$RUN_ROOT/bin-bbbbbbbbbbbb" ]
+[ -d "$RUN_ROOT/bin-121212121212" ]
+rm "$tmp/stubs/lsof"
+# A later deploy removes what earlier ones kept.
+deploy abababababababab KEEP_FALLBACKS=0
+for kept in bbbbbbbbbbbb 121212121212 ffffffffffff; do
+	[ ! -e "$RUN_ROOT/bin-$kept" ]
+done
 echo 'Galaxy import dry-run checks passed'

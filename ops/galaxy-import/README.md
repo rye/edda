@@ -82,8 +82,9 @@ the prerequisite's runner is alive.
    `bin/` to `bin-<old short SHA>/`, and records the full new SHA in
    `bin/DEPLOYED`. A preexisting manual install without a commit marker moves
    to `bin-unknown/`. The default retention is one fallback directory. Deploy
-   prints each removal. If the target already exists as a fallback, move that
-   directory outside the fallback names before retrying.
+   prints each removal. It keeps any older fallback that a running process still
+   uses, and removes it in a later deploy. If the target already exists as a
+   fallback, move that directory outside the fallback names before retrying.
 3. Restart PostgreSQL separately if the maintenance plan calls for it. On
    macOS over SSH, set `LC_ALL` for `pg_ctl start` to avoid the error
    “postmaster became multithreaded during startup.” Use the server's
@@ -108,6 +109,43 @@ during the final swap can leave the clone ahead of `bin/DEPLOYED`. If an abrupt 
 deploy have exited before removing the stale lock. If the swap was interrupted
 and `bin/` is missing, restore the previous fallback directory to `bin/`
 before resuming.
+
+### Processes that outlive a deploy
+
+A process such as `listen` can keep running from the directory it was started
+in while later deploys rename that directory to `bin-<old short SHA>/`. The
+rename is safe: the process has the same executable at a path that still
+resolves. Removing the directory is not safe on macOS. The next time macOS
+checks the file access of the process, it cannot resolve the executable and can
+deny access with `Operation not permitted`.
+
+Deploy uses `lsof` to find fallbacks that have files open or mapped by a running
+process. `ps` is not enough, because it shows the path from before the rename.
+Without root, `lsof` sees only the processes of the same account, so run deploys
+as the account that runs the importer and the listener. If `lsof` is missing or
+does not work, deploy keeps every fallback and says so. Use the same check
+before you remove a fallback by hand. It must print nothing:
+
+```sh
+lsof -nP | grep -F "/bin-<old short SHA>/"
+```
+
+If such a directory was removed while its process is still running, you can
+often repair it without a restart. Find the missing path, then put the **same**
+binary back there:
+
+```sh
+lsof -nP -a -p <PID> -d txt
+mkdir "$RUN_ROOT/bin-<old short SHA>"
+install -m 755 <same binary> "$RUN_ROOT/bin-<old short SHA>/edda-galaxy-sync"
+```
+
+Take the binary from the build that the process was started from, for example
+from a backup or the Cargo target directory. A new build of the same commit can
+differ. On macOS, check the result: `codesign -dvvv +<PID>` reads the running
+process. It must find the process again and print the same `CDHash` as
+`codesign -dvvv <binary>`. Later deploys keep the directory while the process
+runs.
 
 ## Continuous maintenance
 

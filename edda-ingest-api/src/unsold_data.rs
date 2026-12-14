@@ -43,7 +43,7 @@ pub(crate) fn view(
 			"received_through": received_through.to_string(),
 			"transport_gap": gap,
 			"truncated": omissions.truncated(),
-			"holdings_may_be_overstated": gap || omissions.may_overstate(),
+			"holdings_may_be_overstated": gap || data.may_overstate(),
 			"omitted": omissions,
 		},
 		"limits": {

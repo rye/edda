@@ -163,6 +163,11 @@ impl System {
 		}
 	}
 
+	/// A sale or death may already have cleared it.
+	pub(super) fn is_uncertain(&self) -> bool {
+		self.possibly_sold || self.possibly_lost.is_some()
+	}
+
 	pub(super) fn value(&self) -> SystemValue {
 		let mut value = SystemValue::default();
 		self.add_value(&mut value);
@@ -182,7 +187,7 @@ impl System {
 		let (mut credits, mut scanned) = (0, 0);
 		for body in self.bodies.values().filter(|body| !body.arrival_star) {
 			if let Some(third) = body.discovery_credits() {
-				credits += third;
+				credits = u64::saturating_add(credits, third);
 				scanned += 1;
 			}
 		}
@@ -298,6 +303,9 @@ pub struct ExplorationTotals {
 	pub unvalued_bodies: BTreeMap<Unvalued, u64>,
 	/// Valued without a first bonus because the scan omits the flags.
 	pub bonus_flags_unknown: u64,
+	/// The part of `estimated_credits` in systems that may already be sold or
+	/// lost, as the two counts below say.
+	pub uncertain_credits: Option<u64>,
 	/// Systems that an ambiguous sale may already have cleared.
 	pub possibly_sold_systems: u64,
 	/// Systems that a death may already have lost.
@@ -317,6 +325,13 @@ pub(super) fn exploration_totals(systems: &BTreeMap<u64, System>) -> Exploration
 		totals.possibly_sold_systems += u64::from(system.possibly_sold);
 		totals.possibly_lost_systems += u64::from(system.possibly_lost.is_some());
 		system.add_value(&mut value);
+		if system.is_uncertain() {
+			totals.uncertain_credits = totals
+				.uncertain_credits
+				.into_iter()
+				.chain(system.value().total())
+				.reduce(u64::saturating_add);
+		}
 		for body in system.bodies.values() {
 			totals.mapped_bodies += u64::from(body.is_mapped());
 			totals.bonus_flags_unknown += u64::from(body.bonus_flags_unknown());

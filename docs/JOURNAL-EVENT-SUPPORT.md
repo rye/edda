@@ -134,12 +134,13 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `Interdicted` | raw only | | | | 4 | Momentary ship or combat state. |
 | `Interdiction` | raw only | | | | 3 | Momentary ship or combat state. |
 | `JetConeBoost` | raw only | | | | 3 | FSDJump records whether the jump used a boost. |
+| `JoinACrew` | modeled | unsold data | | | none | |
 | `JoinedSquadron` | raw only | | | | 3 | Social activity involving other players. |
 | `LaunchDrone` | raw only | | | | 3 | Limpet launch; Cargo.json has the remaining count. |
 | `LaunchFighter` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
 | `LaunchSRV` | modeled | unsold data | narrated | | 3 | |
 | `LeaveBody` | modeled | body context | | | 1 | |
-| `Liftoff` | modeled | body context | | | 1 | |
+| `Liftoff` | modeled | body context, unsold data | | | 1 | |
 | `LoadGame` | unsupported | | | | 1 | Which ships do I own, where is each one, and which am I flying? |
 | `Loadout` | unsupported | | load size | | 3 | What is fitted to this ship, and which modules are stored where? |
 | `Location` | modeled | location, exploration, body context, construction, unsold data | alerts | `journal/1` | 1 | |
@@ -200,7 +201,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `Resurrect` | modeled | unsold data | | | 3 | Not read yet: Which ships do I own, where is each one, and which am I flying? |
 | `SAAScanComplete` | modeled | exploration, unsold data | alerts, narrated | | 1 | |
 | `SAASignalsFound` | modeled | exploration, body context | alerts, narrated | `journal/1` | 1 | Not read yet: Which genera on this body are still unsampled? [#205](https://github.com/rye/edda/issues/205) |
-| `SRVDestroyed` | raw only | | | | 4 | Vehicle change; Status.json reports the current vehicle. |
+| `SRVDestroyed` | modeled | unsold data | | | 4 | |
 | `Scan` | modeled | exploration, body context, body scans, unsold data | alerts, narrated | `journal/1` | 1 | Not read yet: Which of my chosen scan targets are done? [#200](https://github.com/rye/edda/issues/200) |
 | `ScanBaryCentre` | raw only | | | `scanbarycentre/1` | 3 | Orbit of a barycenter; body reads have no use for it. |
 | `ScanOrganic` | modeled | unsold data | alerts, narrated | | 3 | Not read yet: How many samples of each species on this body are done? [#205](https://github.com/rye/edda/issues/205) |

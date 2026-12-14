@@ -52,14 +52,17 @@ are not an official rule:
 | On foot, in an SRV, or unclear | Lost | Still held, and each system is marked `possibly_lost` with the death's record |
 
 The place comes from `Location`, `FSDJump`, `CarrierJump`, `Embark`,
-`Disembark`, `LaunchSRV` and `DockSRV`. Aboard a taxi or another commander's
-ship it is unclear. `Resurrect` then corrects it: `rebuy` and `free` mean that
+`Disembark`, `LaunchSRV`, `DockSRV`, `SRVDestroyed`, `Liftoff` and `JoinACrew`.
+Aboard a taxi or another commander's ship, or after the SRV was destroyed, it is
+unclear. `Resurrect` then corrects it: `rebuy` and `free` mean that
 the ship was lost when the place was unclear, and any other option means that
 it was not lost. A death on foot or in an SRV keeps its rule either way.
 
 `unsold.last_death` gives the latest death, the place and the rule applied.
 A `possibly_lost` mark covers the whole system, also bodies scanned after the
-death.
+death. It stays until the system is sold or the ship is lost; selling another
+marked system doesn't remove it. `uncertain_credits` is the part of the estimate
+in systems marked `possibly_lost` or `possibly_sold`.
 
 ## Estimates
 
@@ -83,6 +86,8 @@ value from the commander's latest earlier sale of it.
   not an official rule. Belts and rings don't count.
 - `minimum_credit_bodies` counts the bodies without a usable scan. Each adds
   only 500, although it can pay far more.
+- A new discovery scan in a system that was sold before adds the credit again
+  once a body is held. Whether the game also pays it again is not known.
 
 **The total is usually lower than the real payout**, mostly because unscanned
 bodies are credited only the minimum. It also leaves out bonuses that the first
@@ -113,13 +118,17 @@ held record. System addresses, body IDs and sequences are decimal strings.
 
 `coverage` has `processed_through`, `received_through`, `transport_gap`,
 `truncated` and `omitted`. The index keeps up to 100,000 bodies and 10,000
-samples held, 256 sales with 64 systems each, and 64 deaths. `omitted` counts
+samples held, 100,000 discovery scans without a held body, 200,000 system names,
+256 sales with 64 systems each, and 64 deaths. `omitted` counts
 what a bound left out, journal lines that could not be read
 (`unreadable_lines`), and events too malformed to use (`invalid_events`,
-`invalid_sales`). `truncated` is true when any of them is not zero.
+`invalid_sales`). `truncated` is true when any of them is not zero. These counts
+cover the whole journal and only a new commander resets them.
 
 `holdings_may_be_overstated` is true when a sale or death may be missing: after
 an unreadable line, a malformed sale, a name that did not fit, or during a
-transport gap. A malformed sale clears nothing.
+transport gap. A certain loss of the ship ends the first three, because nothing
+held is left. It is also true while a held system is marked `possibly_lost` or
+`possibly_sold`. A malformed sale clears nothing.
 
 The read returns HTTP 503 while the index is behind the processed records.

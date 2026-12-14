@@ -431,9 +431,9 @@ fn malformed_events_change_no_holdings_and_are_counted() {
 	assert_eq!(data.sales().len(), 0);
 	let omitted = data.omissions();
 	assert_eq!((omitted.invalid_events, omitted.invalid_sales), (3, 4));
-	assert!(omitted.truncated() && omitted.may_overstate());
+	assert!(omitted.truncated() && data.may_overstate());
 	assert!(
-		!reduce(&malformed[..3]).omissions().may_overstate(),
+		!reduce(&malformed[..3]).may_overstate(),
 		"a lost scan can't overstate what is held"
 	);
 
@@ -744,6 +744,105 @@ fn unreadable_lines_are_counted_and_may_overstate_holdings() {
 	data.unreadable_line();
 	data.apply(&json!({"timestamp":"2026-01-01T00:00:00Z"}), 3);
 	assert_eq!(data.omissions().unreadable_lines, 2);
-	assert!(data.omissions().truncated() && data.omissions().may_overstate());
+	assert!(data.omissions().truncated() && data.may_overstate());
 	assert_eq!(unsold(&data), [1]);
+}
+
+#[test]
+fn marked_systems_are_totaled_and_may_overstate_holdings() {
+	let mut events = die_after(&[json!({"event":"Disembark"})]);
+	let data = reduce(&events);
+	let totals = data.exploration();
+	assert!(totals.estimated_credits.is_some() && data.may_overstate());
+	assert_eq!(totals.uncertain_credits, totals.estimated_credits);
+	events.extend([embark(), scan(7, "Safe", 1)]);
+	let later = reduce(&events).exploration();
+	assert_eq!(later.uncertain_credits, totals.estimated_credits);
+	assert!(later.estimated_credits > later.uncertain_credits);
+}
+
+#[test]
+fn a_certain_ship_loss_ends_an_old_overstatement() {
+	let die_and = |way_back: &str| {
+		let mut data = reduce(&[scan(1, "Alpha", 1)]);
+		data.unreadable_line();
+		for (event, sequence) in [
+			embark(),
+			json!({"event":"Died"}),
+			json!({"event":"Resurrect","Option":way_back}),
+		]
+		.iter()
+		.zip(3..)
+		{
+			data.apply(event, sequence);
+		}
+		data
+	};
+	let lost = die_and("rebuy");
+	assert!(!lost.may_overstate() && lost.omissions().truncated());
+	assert!(die_and("recover").missed_clearing);
+}
+
+#[test]
+fn a_contradicted_ship_loss_restores_discovery_scans_as_possibly_lost() {
+	for (option, credit) in [("recover", true), ("rebuy", false)] {
+		let data = reduce(&[
+			embark(),
+			honk(1, 40),
+			json!({"event":"Died"}),
+			json!({"event":"Resurrect","Option":option}),
+			scan(1, "Alpha", 1),
+		]);
+		let row = &data.systems()[0];
+		assert_eq!(row.discovery_scan_credits.is_some(), credit, "{option}");
+		assert_eq!(row.possibly_lost.is_some(), credit, "{option}");
+	}
+	// A new discovery scan after the death is certain again.
+	let data = reduce(&[
+		honk(1, 40),
+		json!({"event":"Died"}),
+		honk(1, 40),
+		scan(1, "Alpha", 1),
+	]);
+	assert_eq!(data.systems()[0].possibly_lost, None);
+}
+
+#[test]
+fn a_destroyed_srv_does_not_hide_a_lost_ship() {
+	let srv = [
+		embark(),
+		json!({"event":"LaunchSRV","PlayerControlled":true}),
+		json!({"event":"SRVDestroyed"}),
+	];
+	let lift = json!({"event":"Liftoff","PlayerControlled":true});
+	let died = |events: &[Value], option: &str| {
+		let way_back = json!({"event":"Resurrect","Option":option});
+		reduce(&[die_after(events), vec![way_back]].concat())
+	};
+	let lost = died(&srv, "rebuy");
+	assert_eq!(unsold(&lost), [0_u64; 0]);
+	// The confirmed death is not also a possible one.
+	assert!(
+		lost.lost_systems()
+			.iter()
+			.all(|system| system.row.possibly_lost.is_none())
+	);
+	assert_ne!(unsold(&died(&srv, "recover")), [0_u64; 0]);
+	let flying = reduce(&die_after(&[&srv[..], &[lift]].concat()));
+	assert_eq!(flying.last_death().unwrap().rule, DeathRule::EverythingLost);
+	let crew = reduce(&die_after(&[embark(), json!({"event":"JoinACrew"})]));
+	assert_eq!(crew.last_death().unwrap().vehicle, Vehicle::Unknown);
+}
+
+#[test]
+fn absurd_masses_do_not_overflow() {
+	let mut events = vec![honk(1, 9)];
+	for body in 0..6 {
+		events.push(
+			json!({"event":"Scan","ScanType":"Detailed","SystemAddress":1,
+			"StarSystem":"Alpha","BodyID":body,"StarType":"N","StellarMass":9e17,
+			"DistanceFromArrivalLS":5.0}),
+		);
+	}
+	assert!(reduce(&events).exploration().estimated_credits.is_some());
 }

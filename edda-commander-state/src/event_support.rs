@@ -427,6 +427,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"FSDJump records whether the jump used a boost.",
 	),
+	index_only("JoinACrew", &[UnsoldData]),
 	raw("JoinedSquadron", 3, SOCIAL),
 	raw(
 		"LaunchDrone",
@@ -436,7 +437,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	raw("LaunchFighter", 3, SRV_FIGHTER),
 	modeled("LaunchSRV", 3, &[UnsoldData], &[Narrated], None),
 	modeled("LeaveBody", 1, &[BodyContext], &[], None),
-	modeled("Liftoff", 1, &[BodyContext], &[], None),
+	modeled("Liftoff", 1, &[BodyContext, UnsoldData], &[], None),
 	open("LoadGame", 1, SHIPS),
 	open("Loadout", 3, MODULES).live(&[LoadSize]),
 	modeled(
@@ -531,7 +532,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		&[Alerts, Narrated],
 		Some(GENERA),
 	),
-	raw("SRVDestroyed", 4, SRV_FIGHTER),
+	modeled("SRVDestroyed", 4, &[UnsoldData], &[], None),
 	modeled(
 		"Scan",
 		1,

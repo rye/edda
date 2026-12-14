@@ -1,7 +1,8 @@
 use crate::{
 	Config, decompress,
-	events::{event, event_at, retain_rejected, write_capture_event},
-	spool::{CaptureLock, Queue, Record},
+	events::{EventLog, Rejected},
+	retry::{self, Gate, Outage, Step},
+	spool::{CaptureLock, Queue, Record, Usage},
 	storage::atomic,
 };
 use anyhow::{Context, Result, ensure};
@@ -23,8 +24,20 @@ const BATCH_RECORDS: usize = 128;
 const BATCH_BYTES: usize = 16 * 1024 * 1024;
 const BATCH_WAIT: Duration = Duration::from_millis(25);
 const DRAIN_LIMIT: Duration = Duration::from_secs(30);
+/// The part of [`DRAIN_LIMIT`] left for a commit that is already waiting for
+/// SQLite's lock and for the final event records.
+const DRAIN_RESERVE: Duration = Duration::from_secs(4);
+/// How long the final event records are retried.
+const FINAL_EVENTS: Duration = Duration::from_secs(1);
+/// Percentage of the receive buffer at which an outage ends capture.
+const FULL_PERCENT: usize = 75;
+/// How often a pause looks for shutdown and a full buffer.
+const PAUSE_SLICE: Duration = Duration::from_millis(20);
+/// How long an unreadable status file may delay the start.
+const STATUS_PATIENCE: Duration = Duration::from_secs(5);
 type Timestamp = chrono::DateTime<chrono::Utc>;
 const STATUS_INTERVAL: Duration = Duration::from_secs(1);
+const STATUS_LOG_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct Stats {
@@ -136,11 +149,18 @@ impl CaptureStatus {
 
 /// A sink commits ordered, validated records on the processing thread.
 pub trait Sink: Send + 'static {
-	/// Commit the batch to the sink.
+	/// Commit the batch to the sink. After an error that may pass, capture
+	/// hands over the same batch again; a sink must not store it twice if the
+	/// failed call did commit it.
 	///
 	/// # Errors
 	/// Returns an error if the batch cannot be committed.
 	fn write_batch(&mut self, records: &[Record]) -> Result<()>;
+
+	/// Stored bytes and their limit, as of the last write attempt.
+	fn usage(&self) -> Option<Usage> {
+		None
+	}
 
 	/// Return the last retained receipt before capture started, if available.
 	///
@@ -154,6 +174,10 @@ pub trait Sink: Send + 'static {
 impl Sink for Queue {
 	fn write_batch(&mut self, records: &[Record]) -> Result<()> {
 		self.push_batch(records).map(|_| ())
+	}
+
+	fn usage(&self) -> Option<Usage> {
+		Some(Queue::usage(self))
 	}
 
 	fn last_capture_before(&self, at: Timestamp) -> Result<Option<Timestamp>> {
@@ -423,6 +447,10 @@ impl Listener {
 			(1..=256 * 1024 * 1024).contains(&config.max_record_bytes),
 			"invalid record bound"
 		);
+		ensure!(
+			config.storage_retry_seconds <= retry::MAX_PATIENCE_SECONDS,
+			"invalid storage retry limit"
+		);
 		Ok(Self {
 			config,
 			status: CaptureStatus::default(),
@@ -459,14 +487,15 @@ impl Listener {
 	}
 
 	/// Drive capture until shutdown or failure. The sink is opened on the
-	/// processing thread before the socket connects. A second shutdown
-	/// notification during drain abandons the remaining backlog.
+	/// processing thread before the socket connects, again if storage refuses
+	/// at first. A second shutdown notification during drain abandons the
+	/// remaining backlog.
 	///
 	/// # Errors
 	/// Returns an error if capture fails, including an unsuccessful shutdown drain.
 	pub async fn run<S: Sink>(
 		self,
-		open_sink: impl FnOnce(&CaptureLock) -> Result<S> + Send + 'static,
+		open_sink: impl FnMut(&CaptureLock) -> Result<S> + Send + 'static,
 		mut shutdown: impl AsyncFnMut() -> std::io::Result<()> + Send + 'static,
 	) -> Result<()> {
 		let (done, finished) = oneshot::channel();
@@ -493,7 +522,8 @@ impl Listener {
 								config.reserve_bytes,
 								bound,
 								(64 * 1024 * 1024).max(bound + 1024),
-							),
+							)
+							.with_patience(config.storage_patience()),
 							open_sink,
 							{
 								let endpoint = config.endpoint;
@@ -522,7 +552,7 @@ impl Listener {
 
 async fn capture<R, S, B>(
 	mut processor: Processor,
-	open_sink: impl FnOnce(&CaptureLock) -> Result<S> + Send + 'static,
+	open_sink: impl FnMut(&CaptureLock) -> Result<S> + Send + 'static,
 	receive: impl FnOnce(Inbox) -> R,
 	mut shutdown: impl AsyncFnMut() -> std::io::Result<()>,
 	budget: impl FnOnce(oneshot::Sender<()>) -> B,
@@ -535,11 +565,15 @@ where
 {
 	// Hold ownership through final event publication, including after the
 	// processor drops the sink. Refused contenders never publish events.
-	let capture_lock = CaptureLock::acquire(&processor.root)?;
+	let Some(capture_lock) = processor.acquire(&mut shutdown).await? else {
+		return Ok(());
+	};
+	let events = processor.events.clone();
 	let writer_lock = capture_lock.clone();
 	status.0.begin_attempt();
 	let byte_limit = processor.byte_limit;
 	let record_bound = processor.bound;
+	let drain_limit = processor.drain_limit;
 	let (shared, incoming) = Shared::with_status(status);
 	let _close_input = CloseInputOnPanic(shared.clone());
 	let (admit, admitted) = oneshot::channel();
@@ -550,7 +584,8 @@ where
 		biased;
 		result = &mut budget => {
 			if let Err(error) = &result {
-				event(&processor.root, "capture_failed", &format!("{error:#}"))?;
+				events.record("capture_failed", &format!("{error:#}"));
+				events.finish(FINAL_EVENTS);
 			}
 			return result;
 		}
@@ -558,11 +593,11 @@ where
 		result = shutdown() => return Ok(result?),
 	}
 
-	let root = processor.root.clone();
 	let worker_shared = shared.clone();
 	let mut worker = tokio::task::spawn_blocking(move || {
-		let queue = open_sink(&writer_lock)?;
-		processor.record_start(&queue)?;
+		let Some(queue) = processor.start(&writer_lock, open_sink, &worker_shared)? else {
+			return Ok(());
+		};
 		let _ = ready.send(());
 		processor.run(queue, incoming, &worker_shared)
 	});
@@ -604,7 +639,7 @@ where
 			result = shutdown() => {
 				result.map_err(anyhow::Error::from).and_then(|()| Err(anyhow::anyhow!("second operator interrupt")))
 			}
-			() = tokio::time::sleep(DRAIN_LIMIT) => Err(anyhow::anyhow!("capture drain deadline exceeded")),
+			() = tokio::time::sleep(drain_limit) => Err(anyhow::anyhow!("capture drain deadline exceeded")),
 		};
 		if let Err(error) = forced {
 			shared.close(Some(format!("{error:#}")));
@@ -616,22 +651,17 @@ where
 	}.await;
 	shared.close(None);
 	receiver.shutdown().await;
-	let outcome = outcome
-		.and(report_receive_losses(&root, &shared.stats))
-		.and_then(|()| event(&root, "capture_stop", "operator interrupt"));
-	if let Err(error) = &outcome
-		&& let Err(log_error) = capture_lock.record_event(
-			"capture_failed",
-			&format!("{error:#}"),
-			chrono::Utc::now(),
-			None,
-		) {
-		eprintln!("capture_failed: {error:#}, event write failed: {log_error:#}");
+	report_receive_losses(&events, &shared.stats);
+	match &outcome {
+		Ok(()) => events.record("capture_stop", "operator interrupt"),
+		Err(error) => events.record("capture_failed", &format!("{error:#}")),
 	}
+	events.finish(FINAL_EVENTS);
+	drop(capture_lock);
 	outcome
 }
 
-fn report_receive_losses(root: &Path, stats: &Stats) -> Result<()> {
+fn report_receive_losses(events: &EventLog, stats: &Stats) {
 	for (reason, drops) in [
 		("received after input closed", &stats.closed_input_drops),
 		("capture processor exited", &stats.processor_drops),
@@ -639,14 +669,12 @@ fn report_receive_losses(root: &Path, stats: &Stats) -> Result<()> {
 		let dropped = drops.load(Relaxed);
 		if dropped > 0 {
 			stats.loss_events.fetch_add(1, Relaxed);
-			event(
-				root,
+			events.record(
 				"capture_loss",
 				&format!("{reason}: dropped_messages={dropped}"),
-			)?;
+			);
 		}
 	}
-	Ok(())
 }
 
 struct Processor {
@@ -662,6 +690,16 @@ struct Processor {
 	last_batch_size: usize,
 	max_batch_size: usize,
 	max_durable_ms: u128,
+	events: Arc<EventLog>,
+	gate: Gate,
+	outage: Outage,
+	usage: Option<Usage>,
+	/// Input is flowing, so a closed channel means drain rather than stop.
+	capturing: bool,
+	report_at: Instant,
+	status_failure: Option<Instant>,
+	last_rejected: i64,
+	drain_limit: Duration,
 }
 
 impl Processor {
@@ -679,127 +717,332 @@ impl Processor {
 			last_batch_size: 0,
 			max_batch_size: 0,
 			max_durable_ms: 0,
+			events: Arc::new(EventLog::new(root, Gate::default())),
+			gate: Gate::default(),
+			outage: Outage::new(
+				"EDDN capture",
+				Duration::from_secs(retry::DEFAULT_PATIENCE_SECONDS),
+			),
+			usage: None,
+			capturing: false,
+			report_at: Instant::now() + STATUS_INTERVAL,
+			status_failure: None,
+			last_rejected: 0,
+			drain_limit: DRAIN_LIMIT.saturating_sub(DRAIN_RESERVE),
 		}
 	}
 
-	fn report_losses(&mut self, shared: &Shared) -> Result<()> {
+	fn with_patience(mut self, patience: Duration) -> Self {
+		self.outage = Outage::new("EDDN capture", patience);
+		self
+	}
+
+	#[cfg(test)]
+	fn with_faults(mut self, gate: Gate) -> Self {
+		self.events = Arc::new(EventLog::new(&self.root, gate.clone()));
+		self.gate = gate;
+		self
+	}
+
+	/// Take the capture lock, or `None` if shutdown comes first. Another owner
+	/// refuses at once; only a refusing filesystem is retried.
+	async fn acquire(
+		&mut self,
+		shutdown: &mut impl AsyncFnMut() -> std::io::Result<()>,
+	) -> Result<Option<CaptureLock>> {
+		const WHAT: &str = "taking the capture lock";
+		loop {
+			let attempt = self
+				.gate
+				.pass(Step::Lock)
+				.map_err(Into::into)
+				.and_then(|()| CaptureLock::acquire(&self.root));
+			let error = match attempt {
+				Ok(lock) => {
+					self.outage.recovered();
+					return Ok(Some(lock));
+				}
+				Err(error) => error,
+			};
+			let Some(delay) = self.outage.failed(WHAT, &error) else {
+				return Err(self.outage.explain(WHAT, error));
+			};
+			tokio::select! {
+				biased;
+				result = shutdown() => {
+					result?;
+					return Ok(None);
+				}
+				() = tokio::time::sleep(delay) => {}
+			}
+		}
+	}
+
+	/// Open the sink and record the start, or `None` if capture was told to
+	/// stop first. Nothing has been received yet, so nothing is abandoned.
+	fn start<S: Sink>(
+		&mut self,
+		lock: &CaptureLock,
+		mut open_sink: impl FnMut(&CaptureLock) -> Result<S>,
+		shared: &Shared,
+	) -> Result<Option<S>> {
+		let opened = self.persist(shared, "opening the spool", |this| {
+			let queue = open_sink(lock)?;
+			this.record_start(&queue)?;
+			Ok(queue)
+		});
+		match opened {
+			Ok(queue) => {
+				self.usage = queue.usage();
+				Ok(Some(queue))
+			}
+			Err(_) if !shared.stats.cancelled.load(Relaxed) && self.stopping(shared) => Ok(None),
+			Err(error) => Err(error),
+		}
+	}
+
+	fn stopping(&self, shared: &Shared) -> bool {
+		shared.stats.cancelled.load(Relaxed)
+			|| (!self.capturing && shared.handoff.lock().unwrap().sender.is_none())
+	}
+
+	fn buffer_full(&self, shared: &Shared) -> bool {
+		shared.stats.queued_bytes.load(Relaxed) >= self.byte_limit / 100 * FULL_PERCENT
+	}
+
+	/// Repeat a storage operation while its failures may pass. Reception goes
+	/// on meanwhile and fills the receive buffer.
+	///
+	/// Exiting discards that buffer, and only helps when a new process would
+	/// fare better, so it waits for the configured patience. It comes earlier
+	/// if the buffer is nearly full: the messages lost by then would soon be
+	/// lost to overflow anyway.
+	fn persist<T>(
+		&mut self,
+		shared: &Shared,
+		what: &str,
+		mut attempt: impl FnMut(&mut Self) -> Result<T>,
+	) -> Result<T> {
+		loop {
+			let error = match attempt(self) {
+				Ok(value) => {
+					self.outage.recovered();
+					return Ok(value);
+				}
+				Err(error) => error,
+			};
+			let Some(delay) = self.outage.failed(what, &error) else {
+				return Err(self.outage.explain(what, error));
+			};
+			if self.outage.attempts() == 1 {
+				self.report_at = Instant::now();
+			}
+			let until = Instant::now() + delay;
+			loop {
+				if self.stopping(shared) {
+					return Err(error.context(format!("stopped while {what} was failing")));
+				}
+				// One quick retry comes first, whatever the buffer holds.
+				if self.outage.attempts() > 1 && self.buffer_full(shared) {
+					return Err(self.outage.explain(what, error).context(format!(
+						"receive buffer reached {FULL_PERCENT}% of its limit during a storage outage"
+					)));
+				}
+				self.report_if_due(shared);
+				let left = until.saturating_duration_since(Instant::now());
+				if left.is_zero() {
+					break;
+				}
+				std::thread::sleep(left.min(PAUSE_SLICE));
+			}
+		}
+	}
+
+	fn report_losses(&mut self, shared: &Shared) {
 		if shared.stats.dropped_messages.load(Relaxed) > self.reported_drops {
 			let mut handoff = shared.handoff.lock().unwrap();
 			let total = shared.stats.dropped_messages.load(Relaxed);
-			let (first, last) = handoff
-				.drop_times
-				.take()
-				.context("missing capture loss timestamps")?;
+			let now = chrono::Utc::now();
+			let (first, last) = handoff.drop_times.take().unwrap_or((now, now));
 			drop(handoff);
 			shared.stats.loss_events.fetch_add(1, Relaxed);
-			event_at(
-				&self.root,
+			self.events.record_at(
 				"capture_loss",
 				&format!(
 					"receive buffer overflow: dropped_messages={} total_dropped_messages={total}",
 					total - self.reported_drops,
 				),
 				first,
-			)?;
+				None,
+			);
 			self.reported_drops = total;
 			self.recovery_after = Some(self.recovery_after.map_or(last, |at| at.max(last)));
 		}
-		Ok(())
 	}
 
-	fn report(&mut self, shared: &Shared) -> Result<()> {
-		self.report_losses(shared)?;
-		let stats = &shared.stats;
+	fn report_if_due(&mut self, shared: &Shared) {
+		if Instant::now() >= self.report_at {
+			self.report(shared);
+		}
+	}
+
+	/// Publish losses, pending events and the status file. None of them can
+	/// stop capture: failures are logged and retried at the next interval.
+	fn report(&mut self, shared: &Shared) {
+		self.report_at = Instant::now() + STATUS_INTERVAL;
+		self.report_losses(shared);
+		if let Err(error) = self.events.flush() {
+			self.outage.note("writing capture-events.jsonl", &error);
+		}
 		let Some(started_at) = self.started_at else {
-			return Ok(());
+			return;
 		};
-		atomic(
-			&self.root.join("listener.json"),
-			&json!({
-				"started_at": started_at, "endpoint": self.endpoint,
-				"channel_byte_limit": self.byte_limit,
-				"channel_depth_bytes": stats.queued_bytes.load(Relaxed),
-				"channel_high_water_bytes": stats.high_water_bytes.load(Relaxed),
-				"channel_dropped_messages": self.reported_drops,
-				"last_batch_records": self.last_batch_size,
-				"max_batch_records": self.max_batch_size,
-				"max_receive_to_durable_ms": self.max_durable_ms,
-				"last_durable_at": self.last_durable_at,
-			}),
-		)
+		let written = self
+			.gate
+			.pass(Step::Status)
+			.map_err(Into::into)
+			.and_then(|()| {
+				atomic(
+					&self.root.join("listener.json"),
+					&self.status(&shared.stats, started_at),
+				)
+			});
+		match written {
+			Ok(()) => {
+				if self.status_failure.take().is_some() {
+					eprintln!("listener.json is writable again");
+				}
+			}
+			Err(error) => {
+				self.outage.note("writing listener.json", &error);
+				if self
+					.status_failure
+					.is_none_or(|at| at.elapsed() >= STATUS_LOG_INTERVAL)
+				{
+					self.status_failure = Some(Instant::now());
+					eprintln!(
+						"warning: listener.json cannot be written; capture continues: {error:#}"
+					);
+				}
+			}
+		}
+	}
+
+	fn status(&self, stats: &Stats, started_at: Timestamp) -> serde_json::Value {
+		let last = self.outage.last();
+		json!({
+			"started_at": started_at, "endpoint": self.endpoint,
+			"channel_byte_limit": self.byte_limit,
+			"channel_depth_bytes": stats.queued_bytes.load(Relaxed),
+			"channel_high_water_bytes": stats.high_water_bytes.load(Relaxed),
+			"channel_dropped_messages": self.reported_drops,
+			"last_batch_records": self.last_batch_size,
+			"max_batch_records": self.max_batch_size,
+			"max_receive_to_durable_ms": self.max_durable_ms,
+			"last_durable_at": self.last_durable_at,
+			"queue_bytes": self.usage.map(|usage| usage.quota),
+			"spool_bytes": self.usage.map(|usage| usage.bytes),
+			"storage_retries": self.outage.retries(),
+			"storage_retrying_since": self.outage.since(),
+			"last_storage_error": last.map(|(text, _)| text),
+			"last_storage_error_at": last.map(|(_, at)| at),
+		})
 	}
 
 	// Queue cleanup can remove the spool tail before an unclean restart. The
 	// status file carries the newest durable receipt time forward instead.
 	fn record_start(&mut self, queue: &impl Sink) -> Result<()> {
 		let at = chrono::Utc::now();
-		let reported = std::fs::read(self.root.join("listener.json"))
-			.ok()
-			.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-			.and_then(|status| serde_json::from_value(status["last_durable_at"].clone()).ok())
-			.filter(|&time: &Timestamp| time < at);
-		self.last_durable_at = queue.last_capture_before(at)?.max(reported);
-		write_capture_event(
-			&self.root,
+		let retained = queue.last_capture_before(at)?;
+		let reported = match std::fs::read(self.root.join("listener.json")) {
+			Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+				.ok()
+				.and_then(|status| serde_json::from_value(status["last_durable_at"].clone()).ok())
+				.filter(|&time: &Timestamp| time < at),
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+			Err(error) => {
+				let error = anyhow::Error::from(error).context("read listener.json");
+				if retry::is_transient(&error) && self.outage.elapsed() < STATUS_PATIENCE {
+					return Err(error);
+				}
+				eprintln!("warning: the last durable receipt time may be too early: {error:#}");
+				None
+			}
+		};
+		self.last_durable_at = retained.max(reported);
+		self.events.record_at(
 			"capture_start",
 			"possible gap since prior capture; reconciliation required",
 			at,
 			self.last_durable_at,
-		)?;
+		);
 		self.recovery_after = Some(at);
 		Ok(())
 	}
 
-	fn confirm_recovery(&mut self, shared: &Shared, batch: &[Record]) -> Result<()> {
-		self.report_losses(shared)?;
+	fn confirm_recovery(&mut self, shared: &Shared, batch: &[Record]) {
+		self.report_losses(shared);
 		if let Some(after) = self.recovery_after
 			&& let Some(record) = batch.iter().find(|record| record.captured_at >= after)
 		{
-			event_at(
-				&self.root,
+			self.events.record_at(
 				"capture_receipt",
 				"first durable receipt after interruption",
 				record.captured_at,
-			)?;
+				None,
+			);
 			self.recovery_after = None;
 		}
+	}
+
+	fn retain_rejected(&mut self, shared: &Shared, data: &[u8], error: &str) -> Result<()> {
+		let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+		self.last_rejected = now.max(self.last_rejected + 1);
+		let rejected = Rejected {
+			name: self.last_rejected,
+			data,
+			error,
+		};
+		let path = self.persist(shared, "retaining a rejected payload", |this| {
+			rejected.retain(&this.root, this.reserve, &this.gate)
+		})?;
+		self.events
+			.record("rejected", &format!("{error}; retained {}", path.display()));
 		Ok(())
 	}
 
-	fn decode(&self, frame: &Frame, stats: &Stats) -> Result<Option<Record>> {
+	fn decode(&mut self, frame: &Frame, shared: &Shared) -> Result<Option<Record>> {
 		let first = frame.message.get(0);
 		if frame.oversized
 			|| frame.message.len() != 1
 			|| first.is_none_or(|part| part.len() > self.bound)
 		{
-			stats.loss_events.fetch_add(1, Relaxed);
+			shared.stats.loss_events.fetch_add(1, Relaxed);
 			if let Some(part) = first {
-				retain_rejected(
-					&self.root,
+				self.retain_rejected(
+					shared,
 					&part[..part.len().min(self.bound)],
 					"multipart/oversized: diagnostic first frame prefix only; incomplete",
-					self.reserve,
 				)?;
 			}
-			event(
-				&self.root,
+			self.events.record(
 				"rejected",
 				"multipart/oversized compressed record; record lost",
-			)?;
+			);
 			return Ok(None);
 		}
 		let part = first.unwrap();
 		match decompress(part, self.bound) {
 			Ok(value) => Ok(Some(Record::encode(&value, frame.received_at)?)),
 			Err(error) => {
-				stats.loss_events.fetch_add(1, Relaxed);
-				retain_rejected(&self.root, part, &format!("{error:#}"), self.reserve)?;
+				shared.stats.loss_events.fetch_add(1, Relaxed);
+				self.retain_rejected(shared, part, &format!("{error:#}"))?;
 				Ok(None)
 			}
 		}
 	}
 
-	fn publish_transitions(&mut self, shared: &Shared) -> Result<()> {
+	fn publish_transitions(&mut self, shared: &Shared) {
 		let lifecycle = std::mem::take(&mut shared.handoff.lock().unwrap().lifecycle);
 		if let Some((last, reason)) = lifecycle.reconnect {
 			let (first, first_reason) = lifecycle.first_reconnect.unwrap_or((last, reason));
@@ -808,14 +1051,13 @@ impl Processor {
 				lifecycle.reconnects,
 				last.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
 			);
-			event_at(&self.root, "reconnect", &detail, first)?;
+			self.events.record_at("reconnect", &detail, first, None);
 			self.recovery_after = Some(self.recovery_after.map_or(last, |at| at.max(last)));
 		}
 		if let Some(at) = lifecycle.connected {
 			self.started_at = Some(at);
-			self.report(shared)?;
+			self.report(shared);
 		}
-		Ok(())
 	}
 
 	#[expect(
@@ -830,6 +1072,7 @@ impl Processor {
 	) -> Result<()> {
 		let mut batch = Vec::with_capacity(BATCH_RECORDS);
 		let mut abandoned = (0, 0);
+		self.capturing = true;
 		let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
 			self.process(&mut queue, &incoming, shared, &mut batch, &mut abandoned)
 		}))
@@ -846,34 +1089,32 @@ impl Processor {
 		}
 		let pending = batch.len();
 		let (queued, bytes) = abandoned;
-		let loss = if queued > 0 || pending > 0 {
+		if queued > 0 || pending > 0 {
 			shared.stats.loss_events.fetch_add(1, Relaxed);
-			let detail = format!(
-				"abandoned at shutdown: queued={queued} bytes={bytes} pending_batch={pending}"
+			self.events.record(
+				"capture_loss",
+				&format!(
+					"abandoned at shutdown: queued={queued} bytes={bytes} pending_batch={pending}"
+				),
 			);
-			event(&self.root, "capture_loss", &detail).inspect_err(|error| {
-				eprintln!("capture_loss: {detail}, event write failed: {error:#}");
-			})
-		} else {
-			Ok(())
-		};
+		}
 		let (failure, orphaned) = {
 			let mut handoff = shared.handoff.lock().unwrap();
 			(handoff.failure.take(), handoff.orphaned)
 		};
-		let result = result.and_then(|()| match failure {
-			Some(failure) => Err(anyhow::anyhow!(failure)),
-			None => Ok(()),
+		let result = result.and_then(|()| match (failure, self.outage.unfinished()) {
+			(Some(failure), Some(storage)) => Err(anyhow::anyhow!("{failure}; {storage}")),
+			(Some(failure), None) => Err(anyhow::anyhow!(failure)),
+			(None, _) => Ok(()),
 		});
-		let report = self.report(shared);
-		let result = result.and(loss).and(report);
-		if orphaned && let Err(error) = &result {
+		self.report(shared);
+		if orphaned {
 			// No capture task remains to record the failure. The sink still
 			// holds the spool lock until this function returns.
-			let detail = format!("{error:#}");
-			if let Err(log_error) = event(&self.root, "capture_failed", &detail) {
-				eprintln!("capture_failed: {detail}, event write failed: {log_error:#}");
+			if let Err(error) = &result {
+				self.events.record("capture_failed", &format!("{error:#}"));
 			}
+			self.events.finish(FINAL_EVENTS);
 		}
 		result
 	}
@@ -890,7 +1131,7 @@ impl Processor {
 		let mut bytes = 0;
 		let mut oldest = None::<Instant>;
 		let mut flush_at = None::<Instant>;
-		let mut report_at = Instant::now() + STATUS_INTERVAL;
+		self.report_at = Instant::now() + STATUS_INTERVAL;
 		let mut finished = None;
 		loop {
 			if stats.cancelled.load(Relaxed) {
@@ -903,16 +1144,24 @@ impl Processor {
 					|| bytes >= BATCH_BYTES
 					|| flush_at.is_some_and(|deadline| now >= deadline))
 			{
-				queue.write_batch(batch).with_context(|| {
-					format!(
+				let written = self.persist(shared, "committing to the spool", |this| {
+					let written = queue.write_batch(batch);
+					this.usage = queue.usage();
+					written
+				});
+				if let Err(error) = written {
+					if stats.cancelled.load(Relaxed) {
+						return Ok(());
+					}
+					return Err(error.context(format!(
 						"batch of {} records did not commit; possible loss",
 						batch.len()
-					)
-				})?;
+					)));
+				}
 				self.last_durable_at = self
 					.last_durable_at
 					.max(batch.iter().map(|record| record.captured_at).max());
-				let recovery = self.confirm_recovery(shared, batch);
+				self.confirm_recovery(shared, batch);
 				self.last_batch_size = batch.len();
 				self.max_batch_size = self.max_batch_size.max(batch.len());
 				self.max_durable_ms = self
@@ -921,19 +1170,12 @@ impl Processor {
 				batch.clear();
 				bytes = 0;
 				flush_at = None;
-				recovery?;
 			}
 			if let Some(result) = finished {
 				return result;
 			}
-			if now >= report_at {
-				if let Err(error) = self.report(shared) {
-					finished = Some(Err(error));
-					continue;
-				}
-				report_at = Instant::now() + STATUS_INTERVAL;
-			}
-			let deadline = report_at.min(flush_at.unwrap_or(report_at));
+			self.report_if_due(shared);
+			let deadline = self.report_at.min(flush_at.unwrap_or(self.report_at));
 			match incoming.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
 				Ok(Input::Frame(frame)) => {
 					stats.queued_bytes.fetch_sub(frame.charge, Relaxed);
@@ -945,7 +1187,7 @@ impl Processor {
 					let charge = frame.charge;
 					let received = frame.received;
 					let processing_started = Instant::now();
-					let record = self.decode(&frame, stats);
+					let record = self.decode(&frame, shared);
 					drop(frame);
 					match record {
 						Ok(Some(record)) => {
@@ -962,11 +1204,7 @@ impl Processor {
 						}
 					}
 				}
-				Ok(Input::Lifecycle) => {
-					if let Err(error) = self.publish_transitions(shared) {
-						finished = Some(Err(error));
-					}
-				}
+				Ok(Input::Lifecycle) => self.publish_transitions(shared),
 				Err(RecvTimeoutError::Timeout) => {}
 				Err(RecvTimeoutError::Disconnected) => finished = Some(Ok(())),
 			}
@@ -974,6 +1212,8 @@ impl Processor {
 	}
 }
 
+#[cfg(test)]
+mod outage_tests;
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -1010,7 +1250,7 @@ mod tests {
 		anyhow::bail!("PUB/SUB subscription did not become ready")
 	}
 
-	fn wire(n: usize) -> Result<Vec<u8>> {
+	pub(super) fn wire(n: usize) -> Result<Vec<u8>> {
 		let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
 		serde_json::to_writer(&mut encoder, &json!({"n": n}))?;
 		Ok(encoder.finish()?)
@@ -1231,35 +1471,6 @@ mod tests {
 		shutdown_fixture(Exit::Panic).await
 	}
 
-	#[tokio::test]
-	async fn status_write_failure_flushes_prepared_records() -> Result<()> {
-		let dir = tempfile::tempdir()?;
-		let root = dir.path();
-		spool::initialize(root)?;
-		std::fs::create_dir(root.join("listener.json"))?;
-		let error = capture(
-			Processor::new(root, "synthetic", 0, 1024, 8192),
-			|lock| Queue::open_locked(lock, 1_000_000, 0),
-			|mut inbox| async move {
-				inbox.enqueue(wire(1)?.into(), SystemTime::now(), Instant::now())?;
-				inbox.transition(chrono::Utc::now(), None)
-			},
-			std::future::pending,
-			|admit| async {
-				let _ = admit.send(());
-				std::future::pending().await
-			},
-			CaptureStatus::default(),
-		)
-		.await;
-		assert!(error.is_err());
-		assert_eq!(spool::Reader::open(root)?.latest()?, 1);
-		let events = std::fs::read_to_string(root.join("capture-events.jsonl"))?;
-		assert!(events.contains("capture_failed"));
-		assert!(!events.contains("abandoned at shutdown"));
-		Ok(())
-	}
-
 	#[test]
 	fn restart_after_queue_cleanup_uses_reported_durable_time() -> Result<()> {
 		let dir = tempfile::tempdir()?;
@@ -1285,7 +1496,7 @@ mod tests {
 		// A restart that commits nothing carries the earlier evidence forward.
 		let (shared, _incoming) = Shared::with_status(CaptureStatus::default());
 		processor.started_at = Some(chrono::Utc::now());
-		processor.report(&shared)?;
+		processor.report(&shared);
 		let status: serde_json::Value =
 			serde_json::from_slice(&std::fs::read(root.join("listener.json"))?)?;
 		assert_eq!(status["last_durable_at"], json!(durable));
@@ -1310,7 +1521,7 @@ mod tests {
 			incoming.try_recv(),
 			Err(mpsc::TryRecvError::Empty)
 		));
-		Processor::new(dir.path(), "synthetic", 0, 64, 1024).publish_transitions(&shared)?;
+		Processor::new(dir.path(), "synthetic", 0, 64, 1024).publish_transitions(&shared);
 		let event: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
 			dir.path().join("capture-events.jsonl"),
 		)?)?;
@@ -1353,7 +1564,7 @@ mod tests {
 		let root = dir.path();
 		spool::initialize(root)?;
 		let _owner = Queue::open(root, 1_000_000, 0)?;
-		event(root, "capture_start", "fixture owner")?;
+		EventLog::new(root, Gate::default()).record("capture_start", "fixture owner");
 		let path = root.join("capture-events.jsonl");
 		let before = std::fs::read(&path)?;
 		let error = capture(
@@ -1388,6 +1599,7 @@ mod tests {
 			queue_bytes: 1_000_000,
 			reserve_bytes: 0,
 			max_record_bytes: 1024,
+			..Config::default()
 		})?;
 		let status = listener.status();
 		let run = listener

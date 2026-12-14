@@ -272,7 +272,9 @@ Choose either standalone capture or capture hosted by the ingest API.
 Upgrade every binary that reads the shared `edda.toml` before adding
 `[edda-ingest-api.eddn]` or `[edda-galaxy-sync]`. Older API binaries reject the
 embedded capture table, and older Rust applications reject the Galaxy Sync
-section. The API reads the capture table at startup. Capture is off by default.
+section. The same applies to each capture setting added later, such as
+`storage_retry_seconds`. The API reads the capture table at startup. Capture is
+off by default.
 The API handles SIGTERM gracefully even with capture disabled.
 
 ### API-hosted capture
@@ -287,12 +289,15 @@ endpoint = "tcp://eddn.edcd.io:9500"
 queue_bytes = 10737418240
 reserve_bytes = 1073741824
 max_record_bytes = 16777216
+storage_retry_seconds = 300
 ```
 
 `spool_root` is relative to the TOML file. The endpoint and numeric bounds
 shown are defaults. `queue_bytes` bounds the spool's logical payload size,
 `reserve_bytes` protects free space on the spool volume, and
 `max_record_bytes` bounds individual wire frames and decompressed records.
+`storage_retry_seconds` is how long capture
+[waits for storage that refuses it](#storage-failures).
 API-hosted capture supports local spool limits and the shared disk-floor-only
 budget. Use a disk-floor-only budget when projecting from the same spool with
 `worker`. Combined storage ceilings and allocation ledgers require standalone
@@ -407,6 +412,65 @@ has completed, so supervisors cannot mistake interruption for completion.
 `status` reports queue/pending counts, bytes, first 1,000 pending schemas, scope,
 wire rejections and projector quarantine counts. Schema counts are a sample.
 
+### Storage failures
+
+A volume can refuse file operations for a moment and then work again. Capture
+and the worker repeat an operation that fails with a refused permission, an
+interrupted or timed-out call, a busy resource, an I/O error, or SQLite's busy,
+locked, I/O, cannot-open and read-only results. They stop at once on anything
+else, such as a corrupt database, an unknown format, a full disk, free space
+below the reserve, or a refused budget.
+
+While capture's storage fails:
+
+- The socket keeps receiving, and messages wait in the byte-bounded buffer.
+  They are not durable yet, so a crash or power loss then loses them.
+- The failed batch is tried again after 50 milliseconds, then at doubling
+  intervals of up to 2 seconds. If a commit reported an error but took effect,
+  capture recognizes the batch by its sequence numbers and checksums and does
+  not store it twice.
+- A queue at its quota counts as a failure that can pass, because retention can
+  free space. The log and `last_storage_error` then say `LOSS RISK`.
+- Capture gives up after `storage_retry_seconds` (default 300, at most 86,400;
+  `listen --storage-retry-seconds`) or once the buffer is 75% full. It then
+  exits with the original error, and reports how many messages it abandoned on
+  stderr and, if storage allows, as a `capture_loss` event. Standalone `listen`
+  exits nonzero; API-hosted capture starts again with its usual delays. `0`
+  turns retries off.
+
+Design decision: a longer wait rides out longer failures, but keeps more
+messages only in memory. A restart would lose those messages as well as the ones
+sent until it reconnects, so waiting is the default.
+
+A `listener.json` or `capture-events.jsonl` that cannot be written never stops
+capture. Events wait in memory and are written later with their original times.
+If more than 1,024 wait, the oldest of the less important ones are dropped and
+counted in an `events_omitted` event. Budget checks whose inputs cannot be read
+are repeated for the same time, but never beyond the time a measured admission
+expires.
+
+`listener.json` describes storage with these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `spool_bytes`, `queue_bytes` | payload bytes in the queue at the last write attempt, and the quota |
+| `storage_retries` | repeated attempts since the listener started |
+| `storage_retrying_since` | start of the current failure; `null` while storage works |
+| `last_storage_error`, `last_storage_error_at` | the newest failure, without local paths |
+
+The worker repeats spool reads, quarantine copies, outcomes, `ack.json` and
+`worker-state.json` in the same way, for `worker --storage-retry-seconds`
+(default 300), and keeps no database transaction open meanwhile. The ACK never
+passes work that is not durable. When the worker gives up it exits with the
+error, and a restart continues from the last ACK. Database failures still stop
+it at once. Other commands do not repeat failed operations.
+
+#### Upgrade notes
+
+Restart both the listener and the worker to get this behavior, in either order.
+Messages sent while the listener restarts are not captured, as with every
+restart. No database migration is needed.
+
 ### Spool retention
 
 Before each ACK the worker records every message's outcome in
@@ -442,8 +506,8 @@ A running `worker` (without `--once`) deletes handled messages, oldest first:
 
 - at 24 hours of age (`--retention-age-seconds`, at least 3600);
 - earlier while the queue's payload bytes drain from 50% to 40% of the quota.
-  Messages younger than one hour are kept unless usage passes 85%, because a
-  full queue stops capture.
+  Messages younger than one hour are kept unless usage passes 85%, because
+  capture loses messages once the queue stays full.
 
 When held, untracked and unacknowledged messages use more than 30% of the
 quota, both marks rise so that some handled history remains, up to a drain from
@@ -460,8 +524,8 @@ off. Automatic retention needs a SQLite queue. A retention failure is logged and
 retried, and never stops projection. The log repeats every ten minutes while
 nothing is being deleted because of errors or a lasting reason to wait.
 
-Capture stops when an insert waits more than 30 seconds for SQLite's write
-lock. Other writers therefore never sync storage while they hold it: retention
+While an insert waits for SQLite's write lock, received messages pile up in
+memory. Other writers therefore never sync storage while they hold it: retention
 deletes in batches sized for a 25 ms hold, backs off after a slow one, and pauses
 while `listener.json` shows that capture itself is stalled. Deleted space is reused by
 later messages; `queue.sqlite` does not shrink.
@@ -514,9 +578,9 @@ minimum budget that grows if needed to admit one maximum-size frame.
 `listener.json` reports queue depth and high-water bytes, dropped messages,
 latest and largest batches, and maximum receive-to-durable latency. The
 processor publishes these periodically and on shutdown, so updates can lag
-during a storage stall. Quota/reserve failures stop capture and roll back the
-entire affected batch. The logical queue quota counts payload bytes, and the
-free-space reserve covers filesystem allocation and metadata overhead. ZeroMQ
+during a storage stall. A batch commits as a whole or not at all. The logical
+queue quota counts payload bytes, and the free-space reserve covers filesystem
+allocation and metadata overhead. ZeroMQ
 can allocate a wire frame before the application enforces its compressed size
 limit. Use process memory limits for a hard transport allocation ceiling.
 
@@ -1957,8 +2021,10 @@ With both `DATABASE_URL`/`--database-url` and budget configuration, `listen` che
 admission before connecting, then waits 30 seconds between background checks.
 Filesystem scans and database access run away from the network reader.
 A cooperative yield between frames lets the monitor run while buffered receives
-stay ready. A check timeout (120 seconds), error or refusal stops this
-invocation's reader and exits nonzero after the processor releases the queue
+stay ready. A check that times out (120 seconds) or cannot read its inputs is
+repeated for up to `storage_retry_seconds`, but not beyond the expiry of a
+measured admission. After that, and at once on a refusal, this invocation's
+reader stops and `listen` exits nonzero after the processor releases the queue
 lock. The processor stops taking new batches on refusal. A write already in
 progress can finish. The first interrupt drains the receive queue while budget
 checks continue. A second interrupt or a 30-second drain deadline abandons the

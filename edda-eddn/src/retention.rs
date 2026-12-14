@@ -80,7 +80,8 @@ const LOG_INTERVAL: Duration = Duration::from_secs(600);
 const REVIVE_INTERVAL: Duration = Duration::from_secs(60);
 /// A listener silent for this long may be stuck in a commit.
 const CAPTURE_STALLED: Duration = Duration::from_secs(15);
-/// By then an insert that was waiting for the write lock has given up.
+/// Near the quota, how long to spare a silent listener. Its inserts are
+/// repeated, so a wait for the write lock does not stop it.
 const CAPTURE_GAVE_UP: Duration = Duration::from_secs(60);
 
 fn unix_now() -> Result<u64> {
@@ -520,7 +521,7 @@ impl Retention {
 		};
 		if self.deleter.is_none() {
 			ensure!(
-				self.root.join("queue.sqlite").is_file(),
+				storage::is_file(&self.root.join("queue.sqlite"))?,
 				"automatic retention requires a SQLite queue"
 			);
 		}

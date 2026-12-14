@@ -185,7 +185,7 @@ pub async fn run(
 	let url = database_url.as_deref();
 	config.validate()?;
 	ensure!(
-		spool::exists(&config.root),
+		spool::exists(&config.root)?,
 		"initialize the maintenance root first"
 	);
 	let host = tokio::task::spawn_blocking(host).await??;

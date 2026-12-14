@@ -193,6 +193,8 @@ impl Publisher {
 				self.written = Some((ack, now));
 			}
 			Err(error) => {
+				// Send the queued rollback now, not with the next message.
+				let _ = db.ping().await;
 				if self.retry_at.is_none() {
 					if missing_table(&error) {
 						eprintln!(

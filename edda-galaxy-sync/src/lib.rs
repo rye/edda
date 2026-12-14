@@ -20,6 +20,9 @@ mod import_progress;
 mod parser;
 #[cfg(test)]
 mod parser_tests;
+mod patience;
+#[cfg(test)]
+mod patience_tests;
 mod reporting;
 mod retirement;
 mod scope;
@@ -33,10 +36,13 @@ use anyhow::{Context, Result, ensure};
 use download::Artifact;
 use edda_eddn::{
 	outcomes::{Classification, Entry, Ledger},
-	retention, spool, storage,
+	retention,
+	retry::{Outage, Step},
+	spool, storage,
 };
 use edda_galaxy::storage_limit::{self, CONFIG_FILE, DiskFloor, StorageLimit, check_space};
 use edda_galaxy::write_timing::{Phase, observe_blocking, record, tick};
+use patience::Patience;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use spansh_chain::MonthMode;
@@ -141,14 +147,25 @@ async fn projection_db(url: Option<&str>) -> Result<sqlx::PgConnection> {
 async fn guarded_listen(url: Option<String>, config: edda_eddn::Config) -> Result<()> {
 	let mut signals = edda_eddn::ShutdownSignals::new()?;
 	let root = config.spool_root.clone();
-	let measured = budget::ledger_configured(&root)?;
-	let limit = StorageLimit::load(&root)?;
-	ensure!(
-		!measured || url.is_some(),
-		"bound ledger requires an explicit database for capture admission"
-	);
-	let needs_budget = limit.disk_floor.is_some()
-		|| (url.is_some() && (measured || root.join(CONFIG_FILE).exists()));
+	let patience = config.storage_patience();
+	// A refused lookup must not read as "no budget configured".
+	let needs_budget = Outage::new("EDDN capture", patience)
+		.retry(
+			"reading the spool configuration",
+			signals.recv(),
+			async || {
+				ensure!(spool::exists(&root)?, "run init first");
+				let measured = budget::ledger_configured(&root)?;
+				let limit = StorageLimit::load(&root)?;
+				ensure!(
+					!measured || url.is_some(),
+					"bound ledger requires an explicit database for capture admission"
+				);
+				Ok(limit.disk_floor.is_some()
+					|| (url.is_some() && (measured || root.join(CONFIG_FILE).try_exists()?)))
+			},
+		)
+		.await?;
 	let open = {
 		let (max, reserve) = (config.queue_bytes, config.reserve_bytes);
 		move |lock: &spool::CaptureLock| spool::Queue::open_locked(lock, max, reserve)
@@ -160,7 +177,14 @@ async fn guarded_listen(url: Option<String>, config: edda_eddn::Config) -> Resul
 				std::future::pending().await
 			};
 			if needs_budget {
-				budgeted_capture(&root, url.as_deref(), Duration::from_secs(30), reader).await
+				budgeted_capture(
+					&root,
+					url.as_deref(),
+					Duration::from_secs(30),
+					patience,
+					reader,
+				)
+				.await
 			} else {
 				reader.await
 			}
@@ -168,14 +192,27 @@ async fn guarded_listen(url: Option<String>, config: edda_eddn::Config) -> Resul
 		.run(open, async move || signals.recv().await)
 		.await
 }
+/// Run `reader` while the combined budget admits capture. Inputs that cannot be
+/// read for the moment are read again for up to `patience`, but never beyond the
+/// time a measured admission expires. The spool itself checks free space before
+/// every write meanwhile.
 async fn budgeted_capture(
 	root: &Path,
 	url: Option<&str>,
 	interval: Duration,
+	patience: Duration,
 	reader: impl std::future::Future<Output = Result<()>>,
 ) -> Result<()> {
-	let initial = budget::background_check(root, url).await?;
-	let measured_mode = budget::ledger_configured(root)?;
+	const READING: &str = "reading the combined budget";
+	let mut outage =
+		Outage::new("EDDN capture budget", patience).classify(budget::unreadable_for_now);
+	// The caller stops the monitor by dropping it.
+	let (initial, measured_mode) = outage
+		.retry(READING, std::future::pending::<()>(), async || {
+			let measured_mode = budget::ledger_configured(root)?;
+			Ok((budget::background_check(root, url).await?, measured_mode))
+		})
+		.await?;
 	let monitor = async {
 		let mut delay = budget::next_delay(&initial, interval);
 		let mut expires = initial["ledger_remaining_ms"]
@@ -183,27 +220,25 @@ async fn budgeted_capture(
 			.map(|ms| tokio::time::Instant::now() + Duration::from_millis(ms));
 		loop {
 			tokio::time::sleep(delay).await;
+			let refresh = outage.retry(READING, std::future::pending::<()>(), async || {
+				ensure!(
+					budget::ledger_configured(root)? == measured_mode,
+					"capture budget mode changed; explicit operator restart required"
+				);
+				budget::background_check(root, url).await
+			});
+			let r = budget::refresh_before_expiry(expires, refresh)
+				.await
+				.context("combined budget")?;
 			ensure!(
-				budget::ledger_configured(root)? == measured_mode,
-				"capture budget mode changed; explicit operator restart required"
+				r["mode"] == initial["mode"] && r["budget_mode"] == initial["budget_mode"],
+				"capture budget mode changed during admission; operator restart required"
 			);
-			match budget::refresh_before_expiry(expires, budget::background_check(root, url)).await
-			{
-				Ok(r) => {
-					ensure!(
-						r["mode"] == initial["mode"] && r["budget_mode"] == initial["budget_mode"],
-						"capture budget mode changed during admission; operator restart required"
-					);
-					delay = budget::next_delay(&r, interval);
-					expires = r["ledger_remaining_ms"]
-						.as_u64()
-						.map(|ms| tokio::time::Instant::now() + Duration::from_millis(ms));
-					eprintln!("capture budget: {r}");
-				}
-				Err(e) => {
-					return Err(e).context("combined budget");
-				}
-			}
+			delay = budget::next_delay(&r, interval);
+			expires = r["ledger_remaining_ms"]
+				.as_u64()
+				.map(|ms| tokio::time::Instant::now() + Duration::from_millis(ms));
+			eprintln!("capture budget: {r}");
 		}
 	};
 	// The caller owns the capture lifecycle after admission.
@@ -253,13 +288,14 @@ struct Projected {
 	observed: eddn_status::Observed,
 	entry: Entry,
 }
-/// Project one message. Only a database failure is an error; a message that
-/// cannot be projected is an outcome.
+/// Project one message. Only a database or lasting storage failure is an error;
+/// a message that cannot be projected is an outcome.
 async fn project(
 	connection: &mut sqlx::PgConnection,
 	scope: &scope::Scope,
 	quarantine: &mut edda_eddn::Quarantine,
 	message: &spool::Message,
+	patience: &mut Patience,
 ) -> Result<Projected> {
 	let n = message.sequence;
 	let start = Instant::now();
@@ -282,7 +318,16 @@ async fn project(
 				return Err(e);
 			}
 			let report = json!({"sequence":n,"classification":"rejected","error":format!("{e:#}"),"schema":schema});
-			keep_rejected(quarantine, message, &report)?;
+			// Send the queued rollback, so that no transaction stays open while
+			// storage refuses the quarantine or the next message.
+			connection.ping().await?;
+			let gate = patience.gate.clone();
+			patience
+				.run("storing a rejected message", async || {
+					gate.pass(Step::Rejected)?;
+					keep_rejected(quarantine, message, &report)
+				})
+				.await?;
 			report
 		}
 	};
@@ -298,11 +343,19 @@ async fn project(
 		entry,
 	})
 }
+/// Another holder of a lock is not a storage failure that passes.
+fn held(error: anyhow::Error) -> anyhow::Error {
+	if storage::contended(&error) {
+		anyhow::anyhow!("the lock is held by another process: {error:#}")
+	} else {
+		error
+	}
+}
 /// Move the ACK back so projection resumes at `sequence`.
 fn rewind(root: &Path, queue: &spool::Reader, sequence: u64) -> Result<u64> {
 	ensure!(sequence > 0, "replay starts at sequence 1");
 	// Deletion trusts the ACK, so it must not run while the ACK moves back.
-	let _exclusive = retention::exclude(root)?;
+	let _exclusive = retention::exclude(root).map_err(held)?;
 	let ack = storage::ack(root)?;
 	ensure!(
 		sequence <= ack.saturating_add(1),
@@ -317,6 +370,89 @@ fn rewind(root: &Path, queue: &spool::Reader, sequence: u64) -> Result<u64> {
 	atomic(&root.join("ack.json"), &ack)?;
 	Ok(ack)
 }
+const READING: &str = "reading the spool";
+const BUDGET: &str = "checking the storage budget";
+/// Everything a worker holds once it may project.
+struct Started {
+	limit: StorageLimit,
+	scope: scope::Scope,
+	connection: sqlx::PgConnection,
+	budget: budget::Monitor,
+	ack: u64,
+	checkpoint: checkpoint::Worker,
+	_lock: fs::File,
+}
+async fn start_worker(
+	root: &Path,
+	url: Option<&str>,
+	replay: Option<u64>,
+	policy: checkpoint::Policy,
+	guard: &ResourceGuard,
+	queue: &mut patience::Queue,
+	patience: &mut Patience,
+) -> Result<Started> {
+	let (limit, scope, held_lock) = patience
+		.run("starting on the spool", async || {
+			ensure!(spool::exists(root)?, "run init first");
+			let limit = StorageLimit::load(root)?;
+			guard.check(&limit)?;
+			let scope =
+				scope::Scope::load(root).context("configure-scope required before projection")?;
+			let locked = lock(root, "worker.lock").map_err(held)?;
+			queue.read(|_| Ok(()))?;
+			Ok((limit, scope, locked))
+		})
+		.await?;
+	let mut connection = projection_db(url).await?;
+	let mut budget = patience
+		.run(BUDGET, async || budget::Monitor::load(root))
+		.await?;
+	patience
+		.run(BUDGET, async || budget.check(&mut connection).await)
+		.await?;
+	let (ack, checkpoint) = patience
+		.run("reading the ACK", async || {
+			let mut ack = storage::ack(root)?;
+			let ledger = Ledger::open(root)?;
+			queue.read(|queue| ledger.check_queue(queue, ack))?;
+			if let Some(n) = replay {
+				ack = queue.read(|queue| rewind(root, queue, n))?;
+			}
+			let checkpoint = checkpoint::Worker::open(root, scope.id(), ack, policy)?;
+			Ok((ack, checkpoint))
+		})
+		.await?;
+	Ok(Started {
+		limit,
+		scope,
+		connection,
+		budget,
+		ack,
+		checkpoint: checkpoint.with_gate(patience.gate.clone()),
+		_lock: held_lock,
+	})
+}
+/// Pass over handled messages that were deleted, from `n` on. Returns the last
+/// one.
+async fn skip_deleted(
+	n: u64,
+	through: u64,
+	queue: &mut patience::Queue,
+	checkpoint: &mut checkpoint::Worker,
+	patience: &mut Patience,
+) -> Result<u64> {
+	patience
+		.run(READING, async || {
+			let next = queue.read(|queue| queue.next_retained(n, through))?;
+			checkpoint.skip_deleted(n, next, through)
+		})
+		.await?
+		.with_context(|| format!("queue sequence gap at {n}"))
+}
+#[expect(
+	clippy::too_many_arguments,
+	reason = "the CLI and the tests choose every part of one worker run"
+)]
 async fn worker(
 	root: &Path,
 	url: Option<&str>,
@@ -325,40 +461,40 @@ async fn worker(
 	policy: checkpoint::Policy,
 	retention: Option<retention::Policy>,
 	guard: &ResourceGuard,
+	mut patience: Patience,
 ) -> Result<()> {
-	let limit = StorageLimit::load(root)?;
-	guard.check(&limit)?;
-	let scope = scope::Scope::load(root).context("configure-scope required before projection")?;
-	let _guard = lock(root, "worker.lock")?;
-	let queue = spool::Reader::open(root)?;
-	let mut connection = projection_db(url).await?;
-	let mut budget = budget::Monitor::load(root)?;
-	budget.check(&mut connection).await?;
-	let mut ack = storage::ack(root)?;
-	Ledger::open(root)?.check_queue(&queue, ack)?;
-	if let Some(n) = replay {
-		ack = rewind(root, &queue, n)?;
-	}
-	let mut checkpoint = checkpoint::Worker::open(root, scope.id(), ack, policy)?;
+	let mut queue = patience::Queue::new(root, patience.gate.clone());
+	let Started {
+		limit,
+		scope,
+		mut connection,
+		mut budget,
+		mut ack,
+		mut checkpoint,
+		_lock,
+	} = start_worker(root, url, replay, policy, guard, &mut queue, &mut patience).await?;
 	// The worker lock is held and the ACK is where projection starts.
 	let mut retention = retention
 		.map(|policy| retention::Retention::new(root, policy).spawn())
 		.transpose()?;
 	let mut quarantine = edda_eddn::Quarantine::new(root);
 	let mut status = eddn_status::Publisher::new(root, scope.id());
-	let interrupted = tokio::signal::ctrl_c();
-	tokio::pin!(interrupted);
 	loop {
-		guard.check(&limit)?;
-		let through = queue.latest()?.max(ack);
+		let latest = patience
+			.run(READING, async || {
+				guard.check(&limit)?;
+				queue.latest()
+			})
+			.await?;
+		let through = latest.max(ack);
 		while ack < through {
 			retention
 				.as_mut()
 				.map_or(Ok(()), retention::Running::revive)?;
 			tokio::select! {
 				biased;
-				_ = &mut interrupted => {
-					checkpoint.publish(&mut connection).await?;
+				() = patience.interrupted() => {
+					checkpoint.publish(&mut connection, &mut patience).await?;
 					status.publish_final(&mut connection, checkpoint.durable(), || queue.latest()).await;
 					ensure!(!once, "finite replay interrupted before its watermark; durable checkpoint retained");
 					return Ok(());
@@ -366,21 +502,34 @@ async fn worker(
 				() = std::future::ready(()) => {}
 			}
 			let n = ack.checked_add(1).context("queue sequence overflow")?;
-			let Some(message) = queue.message(n)? else {
-				let next = queue.next_retained(n, through)?;
-				ack = checkpoint
-					.skip_deleted(n, next, through)?
-					.with_context(|| format!("queue sequence gap at {n}"))?;
-				checkpoint.publish_if_due(&mut connection).await?;
+			let message = patience
+				.run(READING, async || queue.read(|queue| queue.message(n)))
+				.await?;
+			let Some(message) = message else {
+				ack = skip_deleted(n, through, &mut queue, &mut checkpoint, &mut patience).await?;
+				checkpoint
+					.publish_if_due(&mut connection, &mut patience)
+					.await?;
 				continue;
 			};
-			guard.check(&limit)?;
-			budget.check(&mut connection).await?;
+			patience
+				.run(BUDGET, async || {
+					guard.check(&limit)?;
+					budget.check(&mut connection).await
+				})
+				.await?;
 			let Projected {
 				report,
 				observed,
 				entry,
-			} = project(&mut connection, &scope, &mut quarantine, &message).await?;
+			} = project(
+				&mut connection,
+				&scope,
+				&mut quarantine,
+				&message,
+				&mut patience,
+			)
+			.await?;
 			println!("{}", serde_json::to_string(&report)?);
 			// Commits (asynchronous) and quarantine precede publication, which
 			// flushes WAL synchronously before the ACK rename. A crash replays at
@@ -390,7 +539,9 @@ async fn worker(
 			status.observe(n, observed, &report);
 			checkpoint.completed(entry, report)?;
 			ack = n;
-			checkpoint.publish_if_due(&mut connection).await?;
+			checkpoint
+				.publish_if_due(&mut connection, &mut patience)
+				.await?;
 			// The database status copies the ACK file only after its publication.
 			status
 				.publish(&mut connection, checkpoint.durable(), || queue.latest())
@@ -403,14 +554,16 @@ async fn worker(
 		if once {
 			break;
 		}
-		checkpoint.publish_if_due(&mut connection).await?;
+		checkpoint
+			.publish_if_due(&mut connection, &mut patience)
+			.await?;
 		status
 			.publish(&mut connection, checkpoint.durable(), || queue.latest())
 			.await;
-		tokio::select! { _=&mut interrupted=>break, ()=tokio::time::sleep(Duration::from_secs(1))=>{} }
+		tokio::select! { ()=patience.interrupted()=>break, ()=tokio::time::sleep(Duration::from_secs(1))=>{} }
 	}
 	// A finite drain and a graceful interrupt both publish the completed tail.
-	checkpoint.publish(&mut connection).await?;
+	checkpoint.publish(&mut connection, &mut patience).await?;
 	status
 		.publish_final(&mut connection, checkpoint.durable(), || queue.latest())
 		.await;
@@ -1589,9 +1742,18 @@ mod postgres_tests {
 		// Messages 1-5 commit, the ACK publishes after 3, and message 6 fails
 		// before the next publication: the worker stops without an ACK for 4-5.
 		assert!(
-			worker(root, url.as_deref(), true, None, policy, None, &guard)
-				.await
-				.is_err()
+			worker(
+				root,
+				url.as_deref(),
+				true,
+				None,
+				policy,
+				None,
+				&guard,
+				Patience::standard()
+			)
+			.await
+			.is_err()
 		);
 		assert_eq!(storage::ack(root)?, 3);
 		let state: Value = load(&root.join("worker-state.json"))?;
@@ -1636,7 +1798,17 @@ mod postgres_tests {
 		sqlx::query("DELETE FROM public.fail_message")
 			.execute(&mut conn)
 			.await?;
-		worker(root, url.as_deref(), true, None, policy, None, &guard).await?;
+		worker(
+			root,
+			url.as_deref(),
+			true,
+			None,
+			policy,
+			None,
+			&guard,
+			Patience::standard(),
+		)
+		.await?;
 		assert_eq!(storage::ack(root)?, 6);
 		let replayed = evidence().fetch_all(&mut conn).await?;
 		assert_eq!(replayed[..5], committed[..]);
@@ -1891,6 +2063,7 @@ mod postgres_tests {
 			checkpoint::Policy::default(),
 			None,
 			&guard,
+			Patience::standard(),
 		)
 		.await?;
 		sqlx::raw_sql("ALTER TABLE edda_galaxy.hidden_worker_status RENAME TO eddn_worker_status")
@@ -1916,6 +2089,7 @@ mod postgres_tests {
 			checkpoint::Policy::default(),
 			None,
 			&guard,
+			Patience::standard(),
 		)
 		.await?;
 		let r = budget::report(root, url.as_deref()).await?;
@@ -1956,6 +2130,7 @@ mod postgres_tests {
 					queue_bytes: 10_000,
 					reserve_bytes: 0,
 					max_record_bytes: 1000,
+					..Default::default()
 				},
 			)
 			.await
@@ -1970,7 +2145,8 @@ mod postgres_tests {
 				None,
 				checkpoint::Policy::default(),
 				None,
-				&guard
+				&guard,
+				Patience::standard(),
 			)
 			.await
 			.is_err()
@@ -1999,7 +2175,13 @@ mod postgres_tests {
 		};
 		let refused = tokio::time::timeout(
 			Duration::from_secs(5),
-			budgeted_capture(root, url.as_deref(), Duration::from_millis(10), reader),
+			budgeted_capture(
+				root,
+				url.as_deref(),
+				Duration::from_millis(10),
+				Duration::from_secs(60),
+				reader,
+			),
 		)
 		.await?;
 		assert!(refused.is_err());
@@ -2036,6 +2218,7 @@ mod postgres_tests {
 				checkpoint::Policy::default(),
 				None,
 				&guard,
+				Patience::standard(),
 			)
 			.await?;
 			if publisher.is_finished() {
@@ -2052,6 +2235,7 @@ mod postgres_tests {
 			checkpoint::Policy::default(),
 			None,
 			&guard,
+			Patience::standard(),
 		)
 		.await?;
 		assert_eq!(storage::ack(root)?, 752);

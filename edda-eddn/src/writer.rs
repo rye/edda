@@ -1,8 +1,8 @@
 //! Writes to the capture spool by any process other than capture.
 //!
-//! Capture shares SQLite's single write lock with these writes, and stops when
-//! it waits longer than its 30-second busy timeout. Storage syncs can stall
-//! for that long, so a transaction here never syncs while it holds the lock:
+//! Capture shares SQLite's single write lock with these writes. While it waits,
+//! messages pile up in memory, and it stops when that lasts too long. Storage
+//! syncs can stall, so a transaction here never syncs while it holds the lock:
 //!
 //! - the connection uses `synchronous=NORMAL`, so a commit appends to the WAL
 //!   without syncing it. Capture's next commit syncs the same file, and a
@@ -233,12 +233,23 @@ impl Quarantine {
 	}
 
 	/// Store a copy and its error report. Returns whether it was stored.
+	/// Storing the same payload again replaces its report, so a failed call may
+	/// be repeated.
 	///
 	/// # Errors
 	/// Returns an error if the write fails or a different payload is stored
 	/// under the same sequence.
 	pub fn store(&mut self, sequence: u64, raw: &[u8], report: &Value) -> Result<bool> {
-		if !self.root.join("queue.sqlite").is_file() {
+		let stored = self.write(sequence, raw, report);
+		if stored.is_err() {
+			// The next call gets a new connection.
+			self.writer = None;
+		}
+		stored
+	}
+
+	fn write(&mut self, sequence: u64, raw: &[u8], report: &Value) -> Result<bool> {
+		if !crate::storage::is_file(&self.root.join("queue.sqlite"))? {
 			let directory = self.root.join("quarantine");
 			fs::create_dir_all(&directory)?;
 			let path = directory.join(format!("{sequence:020}.json"));

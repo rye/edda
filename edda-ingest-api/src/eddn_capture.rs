@@ -1,5 +1,5 @@
 use anyhow::{Result, ensure};
-use edda_eddn::{CaptureStatus, Config, Listener, spool::Queue};
+use edda_eddn::{CaptureStatus, Config, Listener, retry::Outage, spool::Queue};
 use edda_galaxy::storage_limit::{CONFIG_FILE, StorageLimit};
 use std::{path::Path, time::Duration};
 use tokio::sync::watch;
@@ -65,6 +65,10 @@ async fn run_attempt(
 	config: Config,
 	mut shutdown: watch::Receiver<u64>,
 ) -> Result<()> {
+	// Budget inputs that cannot be read for the moment are read again. A limit
+	// that was read and refuses capture ends it.
+	const READING: &str = "reading the capture budget";
+	let mut outage = Outage::new("EDDN capture budget", config.storage_patience());
 	let Config {
 		spool_root,
 		queue_bytes,
@@ -75,20 +79,26 @@ async fn run_attempt(
 	let mut seen = 0;
 	listener
 		.with_admission(move |admit| async move {
-			let has_disk_floor = check_capture_budget(&budget_root)?;
+			let has_disk_floor = outage
+				.retry(READING, std::future::pending::<()>(), async || {
+					check_capture_budget(&budget_root)
+				})
+				.await?;
 			let _ = admit.send(());
 			loop {
 				tokio::time::sleep(Duration::from_secs(30)).await;
-				ensure!(
-					check_capture_budget(&budget_root)? == has_disk_floor,
-					"capture budget mode changed"
-				);
+				let checked = outage
+					.retry(READING, std::future::pending::<()>(), async || {
+						check_capture_budget(&budget_root)
+					})
+					.await?;
+				ensure!(checked == has_disk_floor, "capture budget mode changed");
 			}
 		})
 		.run(
 			move |lock| {
 				ensure!(
-					spool_root.join("queue.sqlite").is_file(),
+					spool_root.join("queue.sqlite").try_exists()?,
 					"initialize the EDDN spool with edda-galaxy-sync init"
 				);
 				Queue::open_locked(lock, queue_bytes, reserve_bytes)
@@ -210,6 +220,7 @@ mod tests {
 			queue_bytes: 256,
 			reserve_bytes: 0,
 			max_record_bytes: 1024,
+			..Config::default()
 		})?;
 		let status = capture.status();
 		let probe = health(Some(status.clone()));
@@ -266,6 +277,53 @@ mod tests {
 		assert!(!snapshot.failed);
 		assert!(snapshot.next_retry_at.is_none());
 		assert!(snapshot.last_error.unwrap().contains("queue quota reached"));
+		shutdown.send(1)?;
+		tokio::time::timeout(Duration::from_secs(15), task).await???;
+		Ok(())
+	}
+
+	/// A privileged user is never refused, which weakens the test only.
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn capture_waits_for_budget_inputs_it_may_not_read() -> Result<()> {
+		use std::os::unix::fs::PermissionsExt;
+		let dir = tempfile::tempdir()?;
+		let root = dir.path().join("spool");
+		let closed = dir.path().join("closed");
+		let volume = closed.join("volume");
+		std::fs::create_dir(&root)?;
+		std::fs::create_dir_all(&volume)?;
+		edda_eddn::spool::initialize(&root)?;
+		std::fs::write(
+			root.join(CONFIG_FILE),
+			serde_json::to_vec(&serde_json::json!({
+				"ceiling_bytes": null,
+				"disk_floor": {"database_volume": volume, "reserve_bytes": 1}
+			}))?,
+		)?;
+		let mut publisher = PubSocket::new();
+		let endpoint = publisher.bind("tcp://127.0.0.1:0").await?;
+		let capture = Capture::new(Config {
+			spool_root: root.clone(),
+			endpoint: endpoint.to_string(),
+			reserve_bytes: 0,
+			..Config::default()
+		})?;
+		let status = capture.status();
+		let mode = |mode| std::fs::set_permissions(&closed, PermissionsExt::from_mode(mode));
+		mode(0)?;
+		let (shutdown, stop) = watch::channel(0);
+		let task = tokio::spawn(capture.supervise(stop));
+		tokio::time::sleep(Duration::from_millis(300)).await;
+		mode(0o700)?;
+		tokio::time::timeout(Duration::from_secs(15), async {
+			while !status.snapshot().connected {
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+		})
+		.await?;
+		assert_eq!(status.snapshot().restarts, 0);
+		assert!(status.snapshot().last_error.is_none());
 		shutdown.send(1)?;
 		tokio::time::timeout(Duration::from_secs(15), task).await???;
 		Ok(())

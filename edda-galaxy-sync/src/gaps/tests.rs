@@ -437,6 +437,7 @@ mod postgres {
 			crate::checkpoint::Policy::default(),
 			None,
 			&guard,
+			crate::Patience::standard(),
 		)
 		.await?;
 		let mut archived_live = live;

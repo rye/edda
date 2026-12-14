@@ -271,6 +271,16 @@ impl Ledger {
 		Ok(Self { db })
 	}
 
+	/// Make everything in the ledger durable, including an earlier commit that
+	/// took effect although it reported an error. Repeating that batch finds
+	/// nothing to write, so it would not sync anything itself.
+	///
+	/// # Errors
+	/// Returns an error if the ledger cannot be synced.
+	pub fn confirm(&self) -> Result<()> {
+		spool::confirm(&self.db)
+	}
+
 	/// Commit a batch durably. Repeating a sequence never counts it twice: a
 	/// held message moves to its new outcome, and any other recorded message
 	/// keeps its first one.

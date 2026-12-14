@@ -144,10 +144,12 @@ async fn a_queue_that_cannot_be_opened_for_a_while_loses_nothing() -> Result<()>
 				allow(0o000)?;
 				locked = Some(Instant::now());
 			}
-			// Longer than one commit waits for the lock.
+			// Longer than one commit waits for the lock, so that `listen`
+			// opens the queue again and is refused.
 			(Some(at), None) if at.elapsed() > Duration::from_secs(3) => {
 				other.execute_batch("ROLLBACK")?;
-				// The connection that `listen` has still works.
+				time::sleep(Duration::from_millis(500)).await;
+				allow(0o600)?;
 				freed = Some(sent);
 			}
 			(_, Some(last)) if stored.last().is_some_and(|&stored| stored > last) => break,
@@ -155,7 +157,6 @@ async fn a_queue_that_cannot_be_opened_for_a_while_loses_nothing() -> Result<()>
 		}
 		time::sleep(Duration::from_millis(20)).await;
 	}
-	allow(0o600)?;
 	let stored = stored()?;
 	let expected: Vec<_> = (stored[0]..=stored[stored.len() - 1]).collect();
 	assert_eq!(stored, expected, "{}", log());

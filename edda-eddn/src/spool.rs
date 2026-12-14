@@ -2,7 +2,7 @@
 //! files; source payloads and sequence numbers survive migration unchanged.
 use crate::{
 	locks::{self, Index},
-	retry::{Gate, QuotaReached, Refused, Step, is_contention},
+	retry::{Gate, QuotaReached, Refused, Step},
 	storage::{self, is_dir, is_file},
 };
 use anyhow::{Context, Result, ensure};
@@ -456,19 +456,17 @@ impl Queue {
 		let _writing = index.writing();
 		let result = self.insert(records);
 		self.failed = self.doubt.is_some()
-			|| result.as_ref().is_err_and(|error| {
-				// Another process has the lock and nothing was begun, so the
-				// connection is sound. Keeping it avoids an `open`, which the
-				// system could refuse. The check below finds a lock of our own.
-				let waited = is_contention(error) && index.can_tell();
-				!waited && error.downcast_ref::<rusqlite::Error>().is_some()
-			});
+			|| result
+				.as_ref()
+				.is_err_and(|error| error.downcast_ref::<rusqlite::Error>().is_some());
 		let result = match &self.db {
 			Some((db, _)) => result.map_err(|error| name_refusal(db, error)),
 			None => result,
 		};
 		// SQLite reports no refused unlock, and a later commit would find the
-		// queue busy.
+		// queue busy. Every error above counts, even a busy queue: a lock left
+		// by this process looks like one held by another, and after refused
+		// calls a connection can stay busy although nobody holds a lock.
 		if self.failed || index.leaked(locks::ALL).unwrap_or(true) {
 			self.failed = true;
 			// Closing releases the lock at once, unless another connection of
@@ -1137,30 +1135,6 @@ mod tests {
 		Ok(())
 	}
 
-	#[test]
-	fn a_queue_locked_by_another_process_needs_no_new_connection() -> Result<()> {
-		let dir = tempfile::tempdir()?;
-		let root = dir.path();
-		initialize(root)?;
-		// The system may refuse to open the queue again just then.
-		let gate = Gate::new(|step| match step {
-			Step::Reopen => Err(std::io::ErrorKind::PermissionDenied.into()),
-			_ => Ok(()),
-		});
-		let mut queue =
-			Queue::open(root, 1_000_000, 0)?.with_faults(gate, Duration::from_millis(50))?;
-		let records = batch(1..=2)?;
-		let mut other = Other::start(root);
-		other.begin();
-		for _ in 0..2 {
-			let error = queue.push_batch(&records).unwrap_err();
-			assert!(is_contention(&error), "{error:#}");
-		}
-		other.rollback();
-		assert_eq!(queue.push_batch(&records)?, 1);
-		Ok(())
-	}
-
 	type Sync = unsafe extern "C" fn(*mut ffi::sqlite3_file, c_int) -> c_int;
 	static SYNC: OnceLock<Sync> = OnceLock::new();
 	static SYNC_REFUSED: AtomicBool = AtomicBool::new(false);
@@ -1213,11 +1187,9 @@ mod tests {
 		assert!(!SYNC_REFUSED.load(Relaxed));
 		// The queue does not show the commit yet, and cannot repeat it now.
 		worker.begin();
-		let error = queue.push_batch(&records).unwrap_err();
-		assert!(is_contention(&error), "{error:#}");
-		// Other failures close the connection. Without the worker, the next one
-		// recovers the WAL.
-		(queue.db, queue.failed) = (None, true);
+		let error = format!("{:#}", queue.push_batch(&records).unwrap_err());
+		assert!(error.contains("database is locked"), "{error}");
+		// Without the worker, the next connection recovers the WAL.
 		drop(worker);
 		assert_eq!(queue.push_batch(&records)?, 3);
 		assert_eq!(queue.push_batch(&batch(6..=6)?)?, 6);

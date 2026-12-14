@@ -231,7 +231,7 @@ pub fn is_transient(error: &Error) -> bool {
 }
 
 /// Whether SQLite gave up waiting for a lock.
-pub(crate) fn is_contention(error: &Error) -> bool {
+fn is_contention(error: &Error) -> bool {
 	has_code(error, ErrorCode::DatabaseBusy)
 }
 

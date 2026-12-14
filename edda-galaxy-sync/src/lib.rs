@@ -554,6 +554,7 @@ async fn project_spool(
 	let mut quarantine = edda_eddn::Quarantine::sharing(connections);
 	let mut status = eddn_status::Publisher::new(root, scope.id());
 	let mut outcomes = eddn_outcomes::Outcomes::new(root, quota);
+	let mut retry = replay::Retry::new();
 	loop {
 		let latest = patience
 			.run(READING, async || {
@@ -641,6 +642,15 @@ async fn project_spool(
 				outcomes.sample(&queue, ack)
 			})
 			.await;
+		if retry.due() {
+			let shutdown = async {
+				patience.interrupted().await;
+				Ok(())
+			};
+			if retry.run(connections, url, guard, shutdown).await {
+				break;
+			}
+		}
 		tokio::select! { ()=patience.interrupted()=>break, ()=tokio::time::sleep(Duration::from_secs(1))=>{} }
 	}
 	// A finite drain and a graceful interrupt both publish the completed tail.

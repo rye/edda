@@ -126,6 +126,8 @@ observation time for the name and position. Use
 To roll back, stop the online migrator and remove the indexes and migration
 record atomically during a maintenance window. These transactional index
 drops can block access to the entity table.
+Station and commodity searches also need `galaxy_system_xz`. Without it they
+scan the whole table and can time out, so roll the API back first.
 
 ```sql
 BEGIN;

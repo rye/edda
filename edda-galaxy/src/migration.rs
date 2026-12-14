@@ -72,6 +72,16 @@ const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 		include_str!("../../migrations/0059_galaxy_record_names.sql"),
 		"system record names",
 	),
+	(
+		60,
+		include_str!("../../migrations/0060_galaxy_query_performance.sql"),
+		"query performance",
+	),
+	(
+		65,
+		include_str!("../../migrations/0065_galaxy_body_footfall.sql"),
+		"body footfall",
+	),
 ];
 
 /// Versions of the registered legacy migrations that add relations. Catalogs

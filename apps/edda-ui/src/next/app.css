@@ -302,6 +302,26 @@ input[type=search] {
 	border-radius: .35rem; background: #101d2b; font-variant-numeric: tabular-nums;
 }
 .storage-result { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; }
+.query-severities button[aria-pressed="true"] { background: var(--line); color: #fff; }
+.query-remedy { margin-block: .4rem; overflow-wrap: anywhere; }
+.query-findings { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; list-style: none; margin: .5rem 0 0; padding: 0; }
+.query-finding { display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; gap: .35rem; padding: .7rem .85rem; border-inline-start: 3px solid var(--line); }
+.query-finding.critical { border-inline-start-color: #eb6263; }
+.query-finding.warning { border-inline-start-color: var(--marker); }
+.query-severity { color: var(--muted); font-size: .8rem; font-weight: 600; margin-inline-end: .35rem; }
+.query-finding.critical .query-severity { color: #ff8f8f; }
+.query-finding.warning .query-severity { color: var(--marker); }
+.query-subject { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: .82rem; }
+.query-evidence { display: grid; gap: .2rem 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); margin: .4rem 0 0; font-size: .82rem; }
+.query-evidence dt { display: inline; color: var(--muted); }
+.query-evidence dt::after { content: ": "; }
+.query-evidence dd { display: inline; margin: 0; overflow-wrap: anywhere; }
+.query-statements td { vertical-align: top; }
+.query-statements tbody th { width: 100%; max-width: 0; min-width: 18rem; font-weight: 400; white-space: normal; }
+.query-statements summary { width: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.query-statements summary .caption { display: block; }
+.query-plan { margin: .3rem 0 0; padding-inline-start: 1.1rem; font-size: .82rem; }
+.query-plan code { overflow-wrap: anywhere; }
 .density-pair { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: .75rem; align-items: start; }
 .density-primary h3, .density-filtered h3, .density-ages h3 { margin: .5rem 0; font-size: 12px; }
 .density-ages ul { list-style: none; margin: 0; padding: 0; }

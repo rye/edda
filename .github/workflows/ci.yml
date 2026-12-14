@@ -146,6 +146,21 @@ jobs:
           CARGO_NET_OFFLINE: "true"
         run: python3 scripts/verify.py test
 
+      # The runner image has PostgreSQL 16. Query performance needs 17 or later.
+      - name: Install PostgreSQL 18 for the query performance fixtures
+        run: |
+          sudo install -d /etc/postgresql-common
+          echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.conf
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-18
+          test -f /usr/lib/postgresql/18/lib/pg_stat_statements.so
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
+
+      - name: Query performance fixtures
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: python3 scripts/verify.py performance
+
       - name: Drop workspace builds from the cache
         if: ${{ github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true' }}
         run: python3 scripts/ci-prune-target.py

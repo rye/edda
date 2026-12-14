@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 
 mod connect;
-pub use connect::connect_options;
+pub use connect::{connect_options, set_default_application_name};
 
 fn idle_samples(first: (i32, &str), second: (i32, &str)) -> Result<()> {
 	ensure!(

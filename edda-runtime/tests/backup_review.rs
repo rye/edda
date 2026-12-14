@@ -83,6 +83,16 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 	))
 	.execute(&mut db)
 	.await?;
+	// Statement statistics are installed by some other superuser, who also lets a
+	// collector outside the role manifest reset them. None of it is dumped.
+	sqlx::raw_sql(
+		"CREATE ROLE statistics_owner SUPERUSER; CREATE ROLE statistics_collector LOGIN;
+		SET ROLE statistics_owner; CREATE EXTENSION pg_stat_statements SCHEMA public; RESET ROLE;
+		REVOKE ALL ON public.pg_stat_statements, public.pg_stat_statements_info FROM PUBLIC;
+		GRANT EXECUTE ON FUNCTION public.pg_stat_statements_reset(oid, oid, bigint, boolean) TO statistics_collector",
+	)
+	.execute(&mut db)
+	.await?;
 	let archive = source.root().join("archive");
 	directory(&archive)?;
 	directory(&archive.join("records"))?;
@@ -95,6 +105,34 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 			&json!({"collector_id":"review-collector","stream_id":"review-stream"}),
 		)?,
 	)?;
+	// A table added to the extension would silently be missing from the dump.
+	sqlx::raw_sql(
+		"CREATE TABLE public.kept(); ALTER EXTENSION pg_stat_statements ADD TABLE public.kept",
+	)
+	.execute(&mut db)
+	.await?;
+	let refused = backup::backup(
+		&mut db,
+		&BackupOptions {
+			local: local(&source),
+			archive_dir: archive.clone(),
+			output_dir: source.root().join("refused"),
+			limits: BackupLimits::default(),
+		},
+	)
+	.await
+	.unwrap_err();
+	ensure!(
+		refused
+			.to_string()
+			.contains("unsupported non-core backup objects"),
+		"{refused:#}"
+	);
+	sqlx::raw_sql(
+		"ALTER EXTENSION pg_stat_statements DROP TABLE public.kept; DROP TABLE public.kept",
+	)
+	.execute(&mut db)
+	.await?;
 	let bundle = source.root().join("bundle");
 	let result = backup::backup(
 		&mut db,
@@ -129,6 +167,12 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 			&& !acl.get::<String, _>("defaults").contains("SOURCE-ONLY"),
 		"source database properties/access escaped TOC filtering"
 	);
+	let extension: bool = sqlx::query_scalar(
+		"SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_extension WHERE extname='pg_stat_statements')",
+	)
+	.fetch_one(&mut restored)
+	.await?;
+	ensure!(!extension, "restore needs the statistics library");
 	ensure!(
 		edda_runtime::verify_bound_configuration(&mut restored, &roles).await?["reader_login"]
 			== false,

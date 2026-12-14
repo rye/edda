@@ -305,10 +305,20 @@ async fn retained_pipeline_postgres() -> Result<()> {
 	sqlx::query("SELECT 1 FROM edda_galaxy.explorer_generation, edda_galaxy.explorer_tile LIMIT 1")
 		.execute(&mut db)
 		.await?;
-	// Worker status names the worker's spool root; only the dashboard role reads it.
+	sqlx::query("SELECT 1 FROM edda_galaxy.body_footfall LIMIT 1")
+		.execute(&mut db)
+		.await?;
+	// Worker status names the worker's spool root, and query performance names
+	// statements and components; only the dashboard role reads them.
 	for table in [
 		"edda_galaxy.eddn_worker_status",
 		"edda_galaxy.eddn_recent_outcome",
+		"edda_galaxy.query_statement",
+		"edda_galaxy.query_component",
+		"edda_galaxy.query_window",
+		"edda_galaxy.query_window_summary",
+		"edda_galaxy.query_finding",
+		"edda_galaxy.query_collector_status",
 	] {
 		assert!(
 			sqlx::query(&format!("SELECT 1 FROM {table} LIMIT 1"))

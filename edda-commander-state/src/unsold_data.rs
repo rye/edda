@@ -875,7 +875,7 @@ fn address(event: &Value) -> Option<u64> {
 	event["SystemAddress"].as_u64()
 }
 
-fn vehicle_after(before: Vehicle, kind: &str, event: &Value) -> Vehicle {
+pub(crate) fn vehicle_after(before: Vehicle, kind: &str, event: &Value) -> Vehicle {
 	let flag = |key: &str| event[key].as_bool();
 	let elsewhere = flag("Taxi") == Some(true) || flag("Multicrew") == Some(true);
 	match kind {

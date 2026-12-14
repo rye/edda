@@ -358,9 +358,15 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		"Type of a scanned data link, without its contents.",
 	),
 	modeled("Died", 3, &[UnsoldData, OwnedShips], &[], None),
-	modeled("Disembark", 3, &[UnsoldData], &[Narrated], Some(FOOTFALL)),
+	modeled(
+		"Disembark",
+		3,
+		&[UnsoldData, OwnedShips],
+		&[Narrated],
+		Some(FOOTFALL),
+	),
 	raw("DockFighter", 3, SRV_FIGHTER),
-	modeled("DockSRV", 3, &[UnsoldData], &[Narrated], None),
+	modeled("DockSRV", 3, &[UnsoldData, OwnedShips], &[Narrated], None),
 	modeled("Docked", 3, &[Construction, OwnedShips], &[Narrated], None),
 	raw("DockingCancelled", 4, DOCKING),
 	raw(
@@ -376,7 +382,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"Cargo lost in flight; Cargo.json has the resulting hold.",
 	),
-	modeled("Embark", 3, &[UnsoldData], &[Narrated], None),
+	modeled("Embark", 3, &[UnsoldData, OwnedShips], &[Narrated], None),
 	unrecognized("EngineerContribution", MATERIALS_SPENT),
 	modeled(
 		"EngineerCraft",
@@ -440,7 +446,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"FSDJump records whether the jump used a boost.",
 	),
-	index_only("JoinACrew", &[UnsoldData]),
+	index_only("JoinACrew", &[UnsoldData, OwnedShips]),
 	raw("JoinedSquadron", 3, SOCIAL),
 	raw(
 		"LaunchDrone",
@@ -448,9 +454,15 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		"Limpet launch; Cargo.json has the remaining count.",
 	),
 	raw("LaunchFighter", 3, SRV_FIGHTER),
-	modeled("LaunchSRV", 3, &[UnsoldData], &[Narrated], None),
+	modeled("LaunchSRV", 3, &[UnsoldData, OwnedShips], &[Narrated], None),
 	modeled("LeaveBody", 1, &[BodyContext], &[], None),
-	modeled("Liftoff", 1, &[BodyContext, UnsoldData], &[], None),
+	modeled(
+		"Liftoff",
+		1,
+		&[BodyContext, UnsoldData, OwnedShips],
+		&[],
+		None,
+	),
 	raw(
 		"LoadGame",
 		1,
@@ -556,7 +568,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		&[Alerts, Narrated],
 		Some(GENERA),
 	),
-	modeled("SRVDestroyed", 4, &[UnsoldData], &[], None),
+	modeled("SRVDestroyed", 4, &[UnsoldData, OwnedShips], &[], None),
 	modeled(
 		"Scan",
 		1,

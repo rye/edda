@@ -28,6 +28,7 @@ Other events apply between them, or only mark a statement as older:
 | `ShipyardTransfer` | The ship is `in_transit` to that station. |
 | `SetUserShipName` | Changes the name and ident. |
 | `Location`, `FSDJump`, `CarrierJump`, `Docked`, `Undocked` | Moves the active ship, unless the commander is on foot, in a taxi or in another commander's ship. |
+| `Embark`, `Disembark`, `LaunchSRV`, `DockSRV`, `SRVDestroyed`, `Liftoff`, `JoinACrew` | Says whether the commander was in the ship at a death. |
 | `Died`, `Resurrect` | See [deaths](#deaths). |
 | `ModuleBuy`, `ModuleSell`, `ModuleSwap`, `EngineerCraft` | Sets `changed_since` on the ship's loadout. |
 | `ModuleStore`, `ModuleRetrieve`, `MassModuleStore` | Sets it on the loadout and the stored modules. So does a `ModuleBuy` that stores the old module. |
@@ -56,8 +57,13 @@ Every fact has a `source` with the event, its sequence and the game's time.
   in `ships.last_listed`. Ships at that station have none.
 - After a taxi ride, `StoredShips` also lists the ship flown last. It is stored
   then, and `active_ship_id` is `null` until the commander boards a ship.
-- A `CarrierJump` moves the ships stored on that carrier when it names the
-  carrier's market. Jumps that were not captured leave the old system.
+  `active_ship_id` is also `null` when no event says which ship is flown.
+  `ships_may_be_outdated` is true in that case.
+- Carriers move. When `CarrierJump`, `Docked`, `Location` or a list names a
+  market in another system, everything recorded there follows: the ship docked,
+  stored ships, ships on the way and stored modules. `system_source` names that
+  event, and transfer prices from the old system become `null`. A move that no
+  event shows leaves the old system.
 - `station_name` is the name last seen for the market. It can be `null`.
 
 ## Ships that are gone
@@ -79,8 +85,11 @@ another ship and takes over nothing. A ship that shows up again after
 ### Deaths
 
 `Died` marks the active ship `possibly_lost`. `Resurrect` with the option `free`
-then ends its ownership. Any other option, the ship's next `Loadout` or a list
-that has the ship removes the mark.
+then ends its ownership if the commander was in the ship. After a death on foot,
+in an SRV or in an unclear place, the mark stays until a list shows whether the
+ship is there. The place comes from the same evidence as for
+[unsold data](UNSOLD-DATA.md#deaths). Any other option, the ship's next `Loadout`
+or a list that has the ship removes the mark.
 
 ## Modules
 
@@ -89,6 +98,11 @@ level, quality and experimental effect. It leaves out the modified statistics.
 `StoredModules` doesn't state the experimental effect or, for a module in
 transit, the place. Figures such as `max_jump_range_ly`, `cargo_capacity` and
 `rebuy` are the game's own.
+
+`loadout.may_be_outdated` is false when no change was recorded since that
+`Loadout`. That is no proof that nothing changed: a module can disappear without
+any journal event. Module health, hull health and ammunition are as old as the
+`Loadout`, because later damage, repairs and shots are not tracked.
 
 `ship.loadout` is `null` when no `Loadout` of that ship was captured. `ship` is
 `null` when the ID is not an owned ship or no ship is active.
@@ -117,13 +131,21 @@ ship, 2,000 stored modules, 20,000 station names and 256 former ships. A longer
 list is refused as a whole. `omitted` counts what a bound left out, unreadable
 journal lines and malformed events. A malformed event changes nothing.
 
-- `ships_may_be_outdated` is true without a captured `StoredShips`, during a
-  transport gap, and after an unreadable line or malformed event until both a
-  new `StoredShips` and a new boarding or `Loadout` follow.
-- `stored_modules_may_be_outdated` works the same with `StoredModules`. It is
-  also true after a module change.
-- `loadout.may_be_outdated` is the same for one ship. A stored ship keeps it
-  until the commander boards it again.
+- `ships_may_be_outdated` is true during a transport gap and in these cases:
+  - No `StoredShips` was captured.
+  - No event says which ship is flown, or a list leaves out a known ship. A list
+    can't settle it, because it never has the ship that the commander came in.
+    The next boarding or `Loadout` does.
+  - The place of another ship is `unknown`.
+  - A line was unreadable or an event malformed. A new `StoredShips`, a new
+    boarding or `Loadout`, and a new place of the ship flown end it together.
+  - A `CarrierJump` did not name its carrier, so anything stored can have moved.
+    A new `StoredShips` and a new place of the ship flown end it.
+- `stored_modules_may_be_outdated` is true without a `StoredModules`, and after a
+  module change, an unreadable or malformed record or an unnamed carrier's jump
+  until the next one.
+- `loadout.may_be_outdated` is true after a module change, or an unreadable or
+  malformed record. A stored ship keeps it until the commander boards it again.
 
 The index assumes one commander per journal. The read returns HTTP 503 while it
 is behind the processed records.

@@ -8,7 +8,7 @@ mod rows;
 #[cfg(test)]
 mod tests;
 
-use crate::unsold_data::{Evidence, evidence, label};
+use crate::unsold_data::{Evidence, Vehicle, evidence, label, vehicle_after};
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 pub use rows::{
 	Engineering, FittedModule, FormerReason, FormerShip, Listing, LoadoutSummary, Place, PlaceKind,
@@ -69,7 +69,8 @@ struct Ship {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Market {
 	star_system: String,
-	station_name: String,
+	/// Unknown while only a row of a list names the market.
+	station_name: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,14 +105,23 @@ pub struct OwnedShips {
 	limits: Limits,
 	ships: BTreeMap<u64, Ship>,
 	active: Option<Active>,
+	/// The last record that said which ship is flown. `None` while that is open.
+	/// A list never says it: it leaves out the ship that the commander came in.
+	settled: Option<u64>,
 	/// Where the commander last flew their own ship: the active ship's place.
 	here: Option<Place>,
 	markets: BTreeMap<u64, Market>,
 	ships_listed: Option<Visit>,
 	modules: Option<StoredModules>,
 	former: VecDeque<FormerShip>,
+	/// What the commander is in, and was in at a death that the next event read
+	/// here may explain.
+	vehicle: Vehicle,
+	died_in: Option<Vehicle>,
 	/// The latest record that may have held a fact which is missing here.
 	missed: Option<u64>,
+	/// The latest jump of a carrier that the event does not name.
+	carrier_jumped: Option<u64>,
 	omissions: Omissions,
 }
 
@@ -128,12 +138,16 @@ impl OwnedShips {
 			limits,
 			ships: BTreeMap::new(),
 			active: None,
+			settled: None,
 			here: None,
 			markets: BTreeMap::new(),
 			ships_listed: None,
 			modules: None,
 			former: VecDeque::new(),
+			vehicle: Vehicle::default(),
+			died_in: None,
 			missed: None,
+			carrier_jumped: None,
 			omissions: Omissions::default(),
 		}
 	}
@@ -148,9 +162,27 @@ impl OwnedShips {
 			event: kind.to_owned(),
 			evidence: evidence(event, sequence),
 		};
+		if matches!(
+			kind,
+			"Location"
+				| "FSDJump"
+				| "CarrierJump"
+				| "Embark"
+				| "Disembark"
+				| "LaunchSRV"
+				| "DockSRV"
+				| "SRVDestroyed"
+				| "Liftoff"
+				| "JoinACrew"
+		) {
+			self.vehicle = vehicle_after(self.vehicle, kind, event);
+			self.died_in = None;
+		}
 		let applied = match kind {
+			"Embark" | "Disembark" | "LaunchSRV" | "DockSRV" | "SRVDestroyed" | "Liftoff"
+			| "JoinACrew" => Some(()),
 			"Location" | "FSDJump" | "CarrierJump" | "Docked" | "Undocked" => {
-				self.moved(kind, event, source())
+				self.moved(kind, event, &source())
 			}
 			"StoredShips" => self.list_ships(event, source()),
 			"StoredModules" => self.list_modules(event, source()),
@@ -174,6 +206,7 @@ impl OwnedShips {
 				if let Some(ship) = self.active_ship() {
 					ship.possibly_lost = Some(source());
 				}
+				self.died_in = Some(std::mem::take(&mut self.vehicle));
 				Some(())
 			}
 			"Resurrect" => self.resurrect(event, &source()),
@@ -186,15 +219,22 @@ impl OwnedShips {
 		};
 		if applied.is_none() {
 			self.omissions.invalid_events += 1;
-			self.missed = Some(sequence);
+			self.miss(sequence);
 		}
+	}
+
+	/// The record may have said anything that is read here.
+	fn miss(&mut self, sequence: u64) {
+		self.missed = Some(sequence);
+		self.vehicle = Vehicle::Unknown;
+		self.died_in = None;
 	}
 
 	/// Counts a journal line that holds no readable event. It may have been any
 	/// of the events read here.
 	pub fn unreadable_line(&mut self, sequence: u64) {
 		self.omissions.unreadable_lines += 1;
-		self.missed = Some(sequence);
+		self.miss(sequence);
 	}
 
 	fn active_ship(&mut self) -> Option<&mut Ship> {
@@ -242,6 +282,7 @@ impl OwnedShips {
 		let mut last_place = None;
 		if self.active.as_ref().is_some_and(|a| a.ship_id == id) {
 			self.active = None;
+			self.settled = None;
 			last_place.clone_from(&self.here);
 		}
 		let Some(ship) = self.ships.remove(&id) else {
@@ -270,15 +311,37 @@ impl OwnedShips {
 		self.active = None;
 	}
 
-	fn learn_market(&mut self, id: u64, star_system: &str, station_name: &str) {
-		if self.markets.contains_key(&id) || self.markets.len() < self.limits.markets {
+	/// Remembers a market and moves everything recorded at it along, because a
+	/// carrier can turn up in another system.
+	fn see_market(
+		&mut self,
+		id: u64,
+		star_system: &str,
+		station_name: Option<String>,
+		source: &Source,
+	) {
+		let known = self.markets.get_mut(&id);
+		let moved = known.as_ref().is_none_or(|m| m.star_system != star_system);
+		if let Some(market) = known {
+			star_system.clone_into(&mut market.star_system);
+			market.station_name = station_name.or(market.station_name.take());
+		} else if self.markets.len() < self.limits.markets {
 			let market = Market {
 				star_system: star_system.to_owned(),
-				station_name: station_name.to_owned(),
+				station_name,
 			};
 			self.markets.insert(id, market);
 		} else {
 			self.omissions.market_names += 1;
+		}
+		if moved {
+			let ships = self.ships.values_mut().map(|ship| &mut ship.place);
+			for place in ships.chain(&mut self.here) {
+				place.follow(id, star_system, source);
+			}
+			for module in self.modules.iter_mut().flat_map(|m| &mut m.rows) {
+				module.follow(id, star_system, source);
+			}
 		}
 	}
 
@@ -293,60 +356,60 @@ impl OwnedShips {
 		}
 	}
 
-	fn moved(&mut self, kind: &str, event: &Value, source: Source) -> Option<()> {
+	fn moved(&mut self, kind: &str, event: &Value, source: &Source) -> Option<()> {
 		let flag = |key: &str| event[key] == true;
 		// The commander's own ship stays behind.
 		let without_ship = flag("Taxi") || flag("Multicrew") || flag("OnFoot");
 		if kind == "Undocked" {
+			let doubt = |here: &Place| self.place_missed_after(&here.source);
+			let doubt = self.here.as_ref().is_some_and(doubt);
 			if let Some(here) = self.here.as_mut().filter(|_| !without_ship) {
 				here.market_id = None;
-				here.source = source;
+				// The event names no system, so it can't confirm a doubtful one.
+				if !doubt {
+					here.source = source.clone();
+				}
 			}
 			return Some(());
 		}
 		let system = label(event, "StarSystem")?;
-		let mut market_id = None;
-		if kind == "Docked" || flag("Docked") {
-			let id = event["MarketID"].as_u64()?;
-			self.learn_market(id, &system, &label(event, "StationName")?);
-			market_id = Some(id);
-		}
-		let mut aboard = !without_ship;
-		if kind == "CarrierJump" && market_id.is_some() {
-			// The carrier takes every ship along that is docked or stored on it.
-			aboard |= self.here.as_ref().is_some_and(|h| h.market_id == market_id);
-			for ship in self.ships.values_mut() {
-				if ship.place.kind == PlaceKind::Stored && ship.place.market_id == market_id {
-					ship.place = Place {
-						kind: PlaceKind::Stored,
-						star_system: Some(system.clone()),
-						market_id,
-						..Place::unknown(source.clone())
-					};
-				}
+		let mut market_id = event["MarketID"].as_u64();
+		let station_name = label(event, "StationName");
+		if kind == "CarrierJump" {
+			if let Some(id) = market_id {
+				self.see_market(id, &system, station_name, source);
+			} else {
+				self.carrier_jumped = Some(source.evidence.sequence);
 			}
+		} else if kind == "Docked" || flag("Docked") {
+			self.see_market(market_id?, &system, Some(station_name?), source);
+		} else {
+			market_id = None;
 		}
-		if aboard {
+		if !without_ship {
 			self.here = Some(Place {
 				kind: PlaceKind::Flown,
 				star_system: Some(system),
 				market_id,
-				..Place::unknown(source)
+				..Place::unknown(source.clone())
 			});
 		}
 		Some(())
 	}
 
-	/// The station where a full list was written.
-	fn visit(&mut self, event: &Value, source: Source) -> Option<Visit> {
-		let visit = Visit {
-			star_system: label(event, "StarSystem")?,
-			station_name: label(event, "StationName")?,
-			market_id: event["MarketID"].as_u64()?,
-			source,
-		};
-		self.learn_market(visit.market_id, &visit.star_system, &visit.station_name);
-		Some(visit)
+	/// The markets that a full list names: its own station, then its rows.
+	fn see_listed<'a>(
+		&mut self,
+		at: &Visit,
+		rows: impl Iterator<Item = (Option<u64>, Option<&'a String>)>,
+	) {
+		let name = Some(at.station_name.clone());
+		self.see_market(at.market_id, &at.star_system, name, &at.source);
+		for (market_id, system) in rows {
+			if let Some((id, system)) = market_id.zip(system) {
+				self.see_market(id, system, None, &at.source);
+			}
+		}
 	}
 
 	fn list_ships(&mut self, event: &Value, source: Source) -> Option<()> {
@@ -355,7 +418,7 @@ impl OwnedShips {
 		if here.len() + remote.len() > self.limits.ships {
 			return None;
 		}
-		let at = self.visit(event, source)?;
+		let at = visit(event, source)?;
 		let mut rows = BTreeMap::new();
 		let here = here.iter().map(|row| listed_ship(row, Some(&at), &at));
 		for row in here.chain(remote.iter().map(|row| listed_ship(row, None, &at))) {
@@ -365,6 +428,11 @@ impl OwnedShips {
 				return None;
 			}
 		}
+		self.see_listed(
+			&at,
+			rows.values()
+				.map(|row| (row.place.market_id, row.place.star_system.as_ref())),
+		);
 		let active = self.active.as_ref().map(|active| active.ship_id);
 		let missing: Vec<u64> = self
 			.ships
@@ -374,6 +442,8 @@ impl OwnedShips {
 			.collect();
 		for id in missing {
 			self.remove(id, FormerReason::NotListed, &at.source);
+			// Its sale was not captured, or the commander came in it.
+			self.settled = None;
 		}
 		// Only ships without their commander are listed. They came another way.
 		if active.is_some_and(|id| rows.contains_key(&id)) {
@@ -405,9 +475,15 @@ impl OwnedShips {
 		if items.len() > self.limits.stored_modules {
 			return None;
 		}
-		let rows = items.iter().map(stored_module).collect::<Option<_>>()?;
+		let rows: Vec<_> = items.iter().map(stored_module).collect::<Option<_>>()?;
+		let at = visit(event, source)?;
+		self.see_listed(
+			&at,
+			rows.iter()
+				.map(|row| (row.market_id, row.star_system.as_ref())),
+		);
 		self.modules = Some(StoredModules {
-			at: self.visit(event, source)?,
+			at,
 			rows,
 			changed_since: None,
 		});
@@ -429,18 +505,10 @@ impl OwnedShips {
 			if let Some(place) = place.filter(|place| place.kind != PlaceKind::Unknown)
 				&& self.here.as_ref().is_none_or(|here| here.older_than(place))
 			{
-				self.here = Some(Place {
-					kind: PlaceKind::Flown,
-					star_system: place.star_system.clone(),
-					market_id: place.market_id,
-					..Place::unknown(place.source.clone())
-				});
+				self.here = Some(place.flown());
 			}
 		}
-		self.active = Some(Active {
-			ship_id: id,
-			source: source.clone(),
-		});
+		self.board(id, source.clone());
 		if let Some(ship) = self.ships.get_mut(&id) {
 			ship.possibly_lost = None;
 			ship.loadout = Some(loadout);
@@ -449,6 +517,11 @@ impl OwnedShips {
 			}
 		}
 		Some(())
+	}
+
+	fn board(&mut self, ship_id: u64, source: Source) {
+		self.settled = Some(source.evidence.sequence);
+		self.active = Some(Active { ship_id, source });
 	}
 
 	/// The commander leaves the active ship at a shipyard for another one.
@@ -479,14 +552,11 @@ impl OwnedShips {
 		{
 			ship.place = place.clone();
 		}
-		self.here = Some(Place {
-			kind: PlaceKind::Flown,
-			..place
-		});
-		self.active = next.map(|(ship_id, _)| Active {
-			ship_id,
-			source: source.clone(),
-		});
+		self.here = Some(place.flown());
+		self.settled = None;
+		if let Some((id, _)) = next {
+			self.board(id, source.clone());
+		}
 		Some(())
 	}
 
@@ -503,10 +573,7 @@ impl OwnedShips {
 		// A redeemed ship waits in the shipyard. A bought one is boarded.
 		if kind == "ShipyardNew" {
 			self.leave_active(&source);
-			self.active = Some(Active {
-				ship_id: id,
-				source,
-			});
+			self.board(id, source);
 		}
 		Some(())
 	}
@@ -573,44 +640,65 @@ impl OwnedShips {
 		Some(())
 	}
 
-	/// `free` is the choice to give the destroyed ship up. The others keep it.
+	/// `free` gives up the ship that was destroyed. It is certain which one only
+	/// when the commander was in it. The other options keep the ship.
 	fn resurrect(&mut self, event: &Value, source: &Source) -> Option<()> {
 		let free = event["Option"].as_str()? == "free";
+		let in_ship = self.died_in.take() == Some(Vehicle::Ship);
 		let active = self.active.as_ref().map(|active| active.ship_id);
-		if let Some(ship) = self.active_ship()
-			&& ship.possibly_lost.take().is_some()
-			&& free
-			&& let Some(id) = active
-		{
+		if !free {
+			if let Some(ship) = self.active_ship() {
+				ship.possibly_lost = None;
+			}
+		} else if let Some(id) = active.filter(|_| in_ship && !self.flown_in_doubt()) {
 			self.remove(id, FormerReason::Lost, source);
 			self.here = None;
+		} else {
+			// The free ship is another one, and its Loadout follows.
+			self.settled = None;
 		}
 		Some(())
 	}
 
 	fn missed_after(&self, source: &Source) -> bool {
-		self.missed
-			.is_some_and(|missed| missed > source.evidence.sequence)
+		self.missed >= Some(source.evidence.sequence)
+	}
+
+	/// The same for a place, which an unnamed carrier can also have changed.
+	fn place_missed_after(&self, source: &Source) -> bool {
+		self.missed.max(self.carrier_jumped) >= Some(source.evidence.sequence)
+	}
+
+	fn flown_in_doubt(&self) -> bool {
+		self.settled.is_none() || self.missed >= self.settled
 	}
 
 	/// Whether a ship may be missing, gone or elsewhere: there is no full list,
-	/// or something may have been missed since the list or the last boarding.
+	/// nothing says which ship is flown or where another one is, or something may
+	/// have been missed since the list, the last boarding or a place.
 	#[must_use]
 	pub fn ships_may_be_outdated(&self) -> bool {
-		self.ships_listed
-			.as_ref()
-			.is_none_or(|at| self.missed_after(&at.source))
+		let here = self.here.as_ref().filter(|_| self.active.is_some());
+		self.flown_in_doubt()
+			|| here.is_some_and(|here| self.place_missed_after(&here.source))
+			|| self.ships.iter().any(|(id, ship)| match ship.place.kind {
+				// Left without a captured swap, or not listed yet.
+				PlaceKind::Unknown => self.active.as_ref().is_none_or(|a| a.ship_id != *id),
+				// A list confirms the transfer, but not where it goes.
+				PlaceKind::InTransit => self.place_missed_after(&ship.place.source),
+				_ => false,
+			})
 			|| self
-				.active
+				.ships_listed
 				.as_ref()
-				.is_some_and(|active| self.missed_after(&active.source))
+				.is_none_or(|at| self.place_missed_after(&at.source))
 	}
 
 	/// Whether the stored modules may differ from the last full list.
 	#[must_use]
 	pub fn modules_may_be_outdated(&self) -> bool {
 		self.modules.as_ref().is_none_or(|modules| {
-			modules.changed_since.is_some() || self.missed_after(&modules.at.source)
+			modules.changed_since.is_some() || self.place_missed_after(&modules.at.source)
 		})
 	}
 
@@ -715,14 +803,23 @@ impl OwnedShips {
 	}
 
 	fn station_name(&self, market_id: Option<u64>) -> Option<String> {
-		let market = self.markets.get(&market_id?)?;
-		Some(market.station_name.clone())
+		self.markets.get(&market_id?)?.station_name.clone()
 	}
 
 	#[must_use]
 	pub fn omissions(&self) -> Omissions {
 		self.omissions
 	}
+}
+
+/// The station where a full list was written.
+fn visit(event: &Value, source: Source) -> Option<Visit> {
+	Some(Visit {
+		star_system: label(event, "StarSystem")?,
+		station_name: label(event, "StationName")?,
+		market_id: event["MarketID"].as_u64()?,
+		source,
+	})
 }
 
 /// When an ordered transfer is due: the event's time plus `TransferTime`.

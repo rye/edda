@@ -101,9 +101,9 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `CrimeVictim` | raw only | | | | 3 | Crime by somebody else; the commander owes nothing. |
 | `DataScanned` | raw only | | | | 3 | Type of a scanned data link, without its contents. |
 | `Died` | modeled | unsold data, owned ships | | | 3 | |
-| `Disembark` | modeled | unsold data | narrated | | 3 | Not read yet: Which bodies have I walked on? |
+| `Disembark` | modeled | unsold data, owned ships | narrated | | 3 | Not read yet: Which bodies have I walked on? |
 | `DockFighter` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
-| `DockSRV` | modeled | unsold data | narrated | | 3 | |
+| `DockSRV` | modeled | unsold data, owned ships | narrated | | 3 | |
 | `Docked` | modeled | construction, owned ships | narrated | `journal/1` | 3 | |
 | `DockingCancelled` | raw only | | | | 4 | Momentary clearance; Docked records an arrival. |
 | `DockingDenied` | raw only | | | `dockingdenied/1` | 3 | Momentary refusal; a later request can succeed. |
@@ -111,7 +111,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `DockingRequested` | raw only | | | | 3 | Momentary clearance; Docked records an arrival. |
 | `DockingTimeout` | raw only | | | | 4 | Momentary clearance; Docked records an arrival. |
 | `EjectCargo` | raw only | | | | 3 | Cargo lost in flight; Cargo.json has the resulting hold. |
-| `Embark` | modeled | unsold data | narrated | | 3 | |
+| `Embark` | modeled | unsold data, owned ships | narrated | | 3 | |
 | `EngineerContribution` | unsupported | | | | none | Which materials did this use or add? |
 | `EngineerCraft` | modeled | materials, owned ships | | | 3 | Not read yet: What did the engineering on each module take? |
 | `EngineerProgress` | unsupported | | | | 3 | Which engineers are unlocked, and to what grade? |
@@ -136,13 +136,13 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `Interdicted` | raw only | | | | 4 | Momentary ship or combat state. |
 | `Interdiction` | raw only | | | | 3 | Momentary ship or combat state. |
 | `JetConeBoost` | raw only | | | | 3 | FSDJump records whether the jump used a boost. |
-| `JoinACrew` | modeled | unsold data | | | none | |
+| `JoinACrew` | modeled | unsold data, owned ships | | | none | |
 | `JoinedSquadron` | raw only | | | | 3 | Social activity involving other players. |
 | `LaunchDrone` | raw only | | | | 3 | Limpet launch; Cargo.json has the remaining count. |
 | `LaunchFighter` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
-| `LaunchSRV` | modeled | unsold data | narrated | | 3 | |
+| `LaunchSRV` | modeled | unsold data, owned ships | narrated | | 3 | |
 | `LeaveBody` | modeled | body context | | | 1 | |
-| `Liftoff` | modeled | body context, unsold data | | | 1 | |
+| `Liftoff` | modeled | body context, unsold data, owned ships | | | 1 | |
 | `LoadGame` | raw only | | | | 1 | Can name an SRV or a suit; Loadout follows with the ship. |
 | `Loadout` | modeled | owned ships | load size | | 3 | |
 | `Location` | modeled | location, exploration, body context, construction, unsold data, owned ships | alerts | `journal/1` | 1 | |
@@ -203,7 +203,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `Resurrect` | modeled | unsold data, owned ships | | | 3 | |
 | `SAAScanComplete` | modeled | exploration, unsold data | alerts, narrated | | 1 | |
 | `SAASignalsFound` | modeled | exploration, body context | alerts, narrated | `journal/1` | 1 | Not read yet: Which genera on this body are still unsampled? [#205](https://github.com/rye/edda/issues/205) |
-| `SRVDestroyed` | modeled | unsold data | | | 4 | |
+| `SRVDestroyed` | modeled | unsold data, owned ships | | | 4 | |
 | `Scan` | modeled | exploration, body context, body scans, unsold data | alerts, narrated | `journal/1` | 1 | Not read yet: Which of my chosen scan targets are done? [#200](https://github.com/rye/edda/issues/200) |
 | `ScanBaryCentre` | raw only | | | `scanbarycentre/1` | 3 | Orbit of a barycenter; body reads have no use for it. |
 | `ScanOrganic` | modeled | unsold data | alerts, narrated | `scanorganic/1` | 3 | Not read yet: How many samples of each species on this body are done? [#205](https://github.com/rye/edda/issues/205) |

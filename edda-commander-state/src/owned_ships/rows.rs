@@ -28,6 +28,9 @@ pub struct Place {
 	pub transfer_price: Option<u64>,
 	pub transfer_time_seconds: Option<u64>,
 	pub arrival_due_at: Option<String>,
+	/// The later event that gave `star_system`, when a carrier has moved or the
+	/// market's system was unknown.
+	pub system_source: Option<Source>,
 	pub source: Source,
 }
 
@@ -41,7 +44,30 @@ impl Place {
 			transfer_price: None,
 			transfer_time_seconds: None,
 			arrival_due_at: None,
+			system_source: None,
 			source,
+		}
+	}
+
+	/// The same spot for a ship that is flown from there.
+	pub(super) fn flown(&self) -> Self {
+		Self {
+			kind: PlaceKind::Flown,
+			star_system: self.star_system.clone(),
+			market_id: self.market_id,
+			system_source: self.system_source.clone(),
+			..Self::unknown(self.source.clone())
+		}
+	}
+
+	/// Follows the market to the system where it was seen. Prices for a
+	/// transfer from the old system no longer apply.
+	pub(super) fn follow(&mut self, market_id: u64, star_system: &str, source: &Source) {
+		if self.market_id == Some(market_id) && self.star_system.as_deref() != Some(star_system) {
+			self.star_system = Some(star_system.to_owned());
+			self.transfer_price = None;
+			self.transfer_time_seconds = None;
+			self.system_source = Some(source.clone());
 		}
 	}
 
@@ -180,9 +206,23 @@ pub struct StoredModule {
 	/// To the station where the list was written.
 	pub transfer_cost: Option<u64>,
 	pub transfer_time_seconds: Option<u64>,
+	/// The event after the list that saw the market in this system.
+	pub system_source: Option<Source>,
 	pub buy_price: Option<u64>,
 	pub hot: Option<bool>,
 	pub engineering: Option<StoredEngineering>,
+}
+
+impl StoredModule {
+	/// See [`Place::follow`].
+	pub(super) fn follow(&mut self, market_id: u64, star_system: &str, source: &Source) {
+		if self.market_id == Some(market_id) && self.star_system.as_deref() != Some(star_system) {
+			self.star_system = Some(star_system.to_owned());
+			self.transfer_cost = None;
+			self.transfer_time_seconds = None;
+			self.system_source = Some(source.clone());
+		}
+	}
 }
 
 impl Ship {
@@ -253,6 +293,7 @@ pub(super) fn stored_module(row: &Value) -> Option<StoredModule> {
 		market_id: row["MarketID"].as_u64(),
 		transfer_cost: row["TransferCost"].as_u64(),
 		transfer_time_seconds: row["TransferTime"].as_u64(),
+		system_source: None,
 		buy_price: row["BuyPrice"].as_u64(),
 		hot: row["Hot"].as_bool(),
 		engineering: label(row, "EngineerModifications").map(|blueprint_name| StoredEngineering {

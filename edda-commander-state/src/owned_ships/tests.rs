@@ -18,7 +18,12 @@ fn reduce_with(limits: Limits, events: &[Value]) -> OwnedShips {
 	data
 }
 
+/// `null` stands for an unreadable line.
 fn next(data: &mut OwnedShips, sequence: u64, event: &Value) {
+	if event.is_null() {
+		data.unreadable_line(sequence);
+		return;
+	}
 	let mut event = event.clone();
 	event["timestamp"] = json!(time(sequence));
 	data.apply(&event, sequence);
@@ -420,26 +425,160 @@ fn a_taxi_ride_leaves_the_ship_where_it_was() {
 	assert_eq!(place(&data, 2), at(PlaceKind::Flown, BETA));
 }
 
+/// Every event that names the carrier's market in another system moves what is
+/// recorded there: the ship flown, stored ships, transfers and modules.
 #[test]
-fn a_carrier_takes_the_ships_on_it_along() {
-	let carrier = |system: &str| json!({"MarketID":7, "StarSystem":system, "StationName":"X9X-99X", "Docked":true});
-	let jump = with(json!({"event":"CarrierJump"}), carrier("Gamma"));
-	let data = reduce(&[
-		with(json!({"event":"Docked"}), carrier("Alpha")),
-		loadout(1, "python"),
+fn everything_on_a_carrier_follows_it() {
+	let on = |system: &str, event: Value| {
 		with(
-			json!({"event":"StoredShips", "ShipsHere":[here(2, "asp")],
-				"ShipsRemote":[remote(3, "adder", BETA)]}),
-			carrier("Alpha"),
+			event,
+			json!({"MarketID":7, "StarSystem":system, "StationName":"X9X-99X"}),
+		)
+	};
+	let module = |system: &str| {
+		json!({"Name":"x", "StorageSlot":1, "StarSystem":system, "MarketID":7,
+			"TransferCost":70, "TransferTime":60})
+	};
+	let on_carrier = |id| with(remote(id, "asp", 7), json!({"StarSystem":"Gamma"}));
+	let base = reduce(&[
+		on("Alpha", json!({"event":"Docked"})),
+		loadout(1, "python"),
+		list(
+			BETA,
+			&[],
+			&[
+				with(remote(2, "asp", 7), json!({"StarSystem":"Alpha"})),
+				remote(3, "adder", BETA),
+				remote(4, "hauler", BETA),
+			],
 		),
-		with(jump, json!({"OnFoot":true})),
+		transfer(4, "hauler", BETA, 7),
+		stored_modules(&[module("Alpha")]),
 	]);
-	let system = |id| data.ship(id).unwrap().place.star_system.unwrap();
-	assert_eq!(
-		[system(1), system(2), system(3)],
-		["Gamma", "Gamma", "Beta"]
-	);
-	assert_eq!(data.ship(2).unwrap().place.source.event, "CarrierJump");
+	assert_eq!(base.ship(2).unwrap().place.transfer_price, Some(50));
+	for event in [
+		on("Gamma", json!({"event":"CarrierJump", "Docked":true})),
+		on(
+			"Gamma",
+			json!({"event":"CarrierJump", "Docked":false, "OnFoot":true}),
+		),
+		on("Gamma", json!({"event":"Docked", "Taxi":true})),
+		on(
+			"Gamma",
+			json!({"event":"Location", "Docked":true, "OnFoot":true}),
+		),
+		on(
+			"Gamma",
+			json!({"event":"StoredShips", "ShipsHere":[here(2, "asp")],
+			"ShipsRemote":[remote(3, "adder", BETA), in_transit(4, "hauler")]}),
+		),
+		list(
+			ALPHA,
+			&[],
+			&[
+				on_carrier(2),
+				remote(3, "adder", BETA),
+				in_transit(4, "hauler"),
+			],
+		),
+		stored_modules(&[module("Gamma")]),
+	] {
+		let mut data = base.clone();
+		next(&mut data, 6, &event);
+		let system = |id| data.ship(id).unwrap().place.star_system.unwrap();
+		let systems = [system(1), system(2), system(3), system(4)];
+		assert_eq!(systems, ["Gamma", "Gamma", "Beta", "Gamma"], "{event}");
+		let order = data.ship(4).unwrap().place;
+		assert_eq!(order.arrival_due_at, Some(time(14)));
+		assert_eq!(order.source.event, "ShipyardTransfer");
+		let kind = event["event"].as_str().unwrap();
+		assert_eq!(order.system_source.unwrap().event, kind);
+		let stored = data.stored_modules().next().unwrap();
+		assert_eq!(stored.star_system.as_deref(), Some("Gamma"), "{event}");
+		if kind != "StoredModules" {
+			assert_eq!(stored.transfer_cost, None);
+			assert_eq!(stored.system_source.unwrap().event, kind);
+		}
+		assert!(!data.ships_may_be_outdated(), "{event}");
+	}
+}
+
+#[test]
+fn a_jump_of_an_unnamed_carrier_leaves_every_place_in_doubt() {
+	let mut data = reduce(&[
+		docked(ALPHA),
+		loadout(1, "python"),
+		list(ALPHA, &[here(2, "asp")], &[]),
+		stored_modules(&[]),
+		json!({"event":"CarrierJump", "Docked":false, "OnFoot":true, "StarSystem":"Gamma"}),
+	]);
+	assert_eq!(data.omissions(), Omissions::default());
+	assert!(data.ships_may_be_outdated() && data.modules_may_be_outdated());
+	assert!(!data.ship(1).unwrap().loadout.unwrap().may_be_outdated);
+	next(&mut data, 6, &list(ALPHA, &[here(2, "asp")], &[]));
+	next(&mut data, 7, &stored_modules(&[]));
+	assert!(data.ships_may_be_outdated() && !data.modules_may_be_outdated());
+	next(&mut data, 8, &docked(ALPHA));
+	assert!(!data.ships_may_be_outdated());
+}
+
+/// A list leaves out the ship that the commander came in, so it can't end the
+/// doubt about it.
+#[test]
+fn a_list_never_settles_which_ship_is_flown() {
+	let buy = json!({"event":"ShipyardBuy", "ShipType":"asp", "StoreOldShip":"python",
+		"StoreShipID":1, "MarketID":ALPHA});
+	let full = list(ALPHA, &[here(1, "python")], &[]);
+	let start = [docked(ALPHA), loadout(1, "python"), full.clone()];
+	let torn = Value::Null;
+	let refused = with(loadout(2, "asp"), json!({"Modules":[{"Slot":"x"}]}));
+	for journal in [
+		// It starts after the login.
+		vec![docked(ALPHA), full.clone()],
+		vec![docked(ALPHA), torn.clone(), full.clone()],
+		vec![docked(ALPHA), refused, full.clone()],
+		[
+			&start[..2],
+			&[buy, torn.clone(), torn.clone(), full.clone()],
+		]
+		.concat(),
+		// The missed line was a swap to ship 2.
+		[&start[..2], &[torn.clone(), full.clone()]].concat(),
+		// No line is missing, but ship 2 can be the one flown now.
+		[
+			&start[..2],
+			&[list(ALPHA, &[here(2, "asp")], &[]), full.clone()],
+		]
+		.concat(),
+	] {
+		let mut data = reduce(&journal);
+		assert_eq!(active(&data), None, "{journal:?}");
+		assert!(data.ships_may_be_outdated(), "{journal:?}");
+		next(&mut data, 10, &docked(ALPHA));
+		next(&mut data, 11, &loadout(2, "asp"));
+		assert!(!data.ships_may_be_outdated(), "{journal:?}");
+	}
+	// A taxi ride without a missed record leaves no doubt.
+	assert!(!reduce(&start).ships_may_be_outdated());
+}
+
+#[test]
+fn an_old_place_of_the_flown_ship_stays_in_doubt() {
+	let new = json!({"event":"ShipyardNew", "ShipType":"asp", "NewShipID":2});
+	let undocked = json!({"event":"Undocked", "MarketID":BETA});
+	let mut data = reduce(&[
+		docked(ALPHA),
+		loadout(1, "python"),
+		// Both the arrival at Beta and the purchase there are missing.
+		Value::Null,
+		new,
+		list(BETA, &[here(1, "python")], &[]),
+		undocked,
+	]);
+	assert_eq!(place(&data, 2).1.as_deref(), Some("Alpha"));
+	assert!(data.ships_may_be_outdated());
+	next(&mut data, 7, &docked(BETA));
+	assert!(!data.ships_may_be_outdated());
 }
 
 #[test]
@@ -448,13 +587,24 @@ fn a_boarding_without_a_swap_leaves_the_old_ship_unplaced() {
 	assert_eq!(active(&data), Some(2));
 	assert_eq!(place(&data, 1), NOWHERE);
 	assert_eq!(place(&data, 2), at(PlaceKind::Flown, ALPHA));
+	// A list from before that does not cover ship 1.
+	let listed = [
+		loadout(1, "python"),
+		list(ALPHA, &[], &[]),
+		loadout(2, "asp"),
+	];
+	assert!(reduce(&listed).ships_may_be_outdated());
 }
 
 #[test]
 fn only_the_free_ship_after_a_death_ends_the_ownership() {
 	let died = json!({"event":"Died"});
 	let back = |option: &str| json!({"event":"Resurrect", "Option":option, "Cost":0});
-	let start = [docked(ALPHA), loadout(1, "python"), died];
+	let login = with(
+		json!({"event":"Location", "Docked":true, "Taxi":false, "Multicrew":false}),
+		market(ALPHA),
+	);
+	let start = [login.clone(), loadout(1, "python"), died.clone()];
 	let mut data = reduce(&start);
 	let lost = data.ship(1).unwrap().possibly_lost.unwrap();
 	assert_eq!((lost.event.as_str(), lost.evidence.sequence), ("Died", 3));
@@ -478,6 +628,32 @@ fn only_the_free_ship_after_a_death_ends_the_ownership() {
 	// Without a death, the event says nothing about the ship.
 	let alone = reduce(&[loadout(1, "python"), back("free")]);
 	assert_eq!(ids(&alone), [1]);
+
+	// Outside the ship, or when that is unclear, the ship may still be there.
+	for before in [
+		json!({"event":"Disembark"}),
+		json!({"event":"LaunchSRV", "PlayerControlled":true}),
+		json!({"event":"Embark", "Taxi":true}),
+		json!({"event":"JoinACrew"}),
+		Value::Null,
+	] {
+		let mut data = reduce(&[
+			login.clone(),
+			loadout(1, "python"),
+			before.clone(),
+			died.clone(),
+			back("free"),
+		]);
+		assert_eq!(former(&data), [], "{before}");
+		assert!(data.ship(1).unwrap().possibly_lost.is_some());
+		assert!(data.ships_may_be_outdated());
+		next(&mut data, 6, &login);
+		next(&mut data, 7, &loadout(5, "sidewinder"));
+		next(&mut data, 8, &list(ALPHA, &[here(1, "python")], &[]));
+		assert_eq!(ids(&data), [5, 1]);
+		assert_eq!(data.ship(1).unwrap().possibly_lost, None);
+		assert!(!data.ships_may_be_outdated());
+	}
 }
 
 #[test]

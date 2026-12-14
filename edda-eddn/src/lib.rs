@@ -1,6 +1,8 @@
 //! Host-independent EDDN capture and its durable local spool.
+mod connections;
 mod events;
 mod listener;
+mod locks;
 mod wire;
 mod writer;
 
@@ -10,6 +12,7 @@ pub mod retry;
 pub mod spool;
 pub mod storage;
 
+pub use connections::Connections;
 pub use listener::{CaptureStatus, Listener, Sink, Snapshot};
 pub use wire::decompress;
 pub use writer::Quarantine;

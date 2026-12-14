@@ -113,7 +113,7 @@ impl Fixture {
 			stderr.read_to_end(&mut bytes).await.map(|_| bytes)
 		});
 		let started = Instant::now();
-		let result = tokio::time::timeout(Duration::from_secs(8), child.wait()).await;
+		let result = tokio::time::timeout(Duration::from_secs(30), child.wait()).await;
 		let timed_out = result.is_err();
 		let status = if let Ok(status) = result {
 			status?
@@ -129,7 +129,7 @@ impl Fixture {
 		sanitized(&output)?;
 		ensure!(
 			!timed_out,
-			"collector --once exceeded 8s after {:?}; stderr: {}",
+			"collector --once exceeded 30s after {:?}; stderr: {}",
 			started.elapsed(),
 			String::from_utf8_lossy(&output.stderr)
 		);
@@ -334,7 +334,7 @@ async fn empty_matching_receipt_is_retryable_without_dropping_or_rejecting_recor
 #[tokio::test]
 async fn full_spool_outage_restart_and_deleted_source_preserve_only_captured_durability()
 -> Result<()> {
-	tokio::time::timeout(Duration::from_secs(30), full_spool()).await??;
+	tokio::time::timeout(Duration::from_secs(60), full_spool()).await??;
 	Ok(())
 }
 #[expect(

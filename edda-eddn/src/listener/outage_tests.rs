@@ -739,3 +739,72 @@ fn the_status_file_fits_its_reader() -> Result<()> {
 	assert!(status["storage_retrying_since"].is_string());
 	Ok(())
 }
+
+#[tokio::test]
+async fn abandoned_messages_are_dated_by_the_first_of_them() -> Result<()> {
+	// Capture gives up minutes later and possibly on another day.
+	let at = |text: &str| text.parse::<Timestamp>().unwrap();
+	let first = at("2026-10-30T23:56:00.5Z");
+	for (step, stored) in [(Step::Commit, 1), (Step::Rejected, 1)] {
+		let mut fixture = Fixture::new()?;
+		fixture.patience = Duration::from_millis(100);
+		let faults = fixture.faults.clone();
+		let root = fixture.root().to_owned();
+		fixture
+			.run(
+				move |mut inbox| async move {
+					enqueue(&mut inbox, 1..=stored)?;
+					until(|| Ok(Reader::open(&root)?.latest()? == stored as u64)).await?;
+					faults.refuse(step, usize::MAX);
+					let first_lost = match step {
+						Step::Rejected => b"invalid".to_vec(),
+						_ => wire(2)?,
+					};
+					let later = at("2026-10-31T00:01:00Z");
+					inbox.enqueue(first_lost.into(), first.into(), Instant::now())?;
+					inbox.enqueue(wire(3)?.into(), later.into(), Instant::now())?;
+					std::future::pending().await
+				},
+				never,
+			)
+			.await
+			.unwrap_err();
+		assert_eq!(fixture.abandoned()?, 2);
+		let events = fixture.events()?;
+		let loss = events
+			.iter()
+			.find(|event| event["kind"] == "capture_loss")
+			.context("no loss event")?;
+		assert_eq!(at(loss["at"].as_str().unwrap()), first, "{step:?}");
+	}
+	Ok(())
+}
+
+#[test]
+fn a_storage_retry_shows_in_the_status_of_hosted_capture() -> Result<()> {
+	let fixture = Fixture::new()?;
+	let status = CaptureStatus::default();
+	let running = Running::start(status.clone());
+	let (shared, _incoming) = Shared::with_status(status.clone());
+	let mut processor = Processor::new(fixture.root(), "synthetic", 0, 1024, 1024);
+	let mut failures = 0;
+	processor.persist(&shared, "committing", |_| {
+		// The pause after the first failure publishes it.
+		let retrying = status.snapshot().storage_retrying_since.is_some();
+		assert_eq!(retrying, failures > 0);
+		failures += 1;
+		if failures < 3 {
+			Err(refusal().into())
+		} else {
+			Ok(())
+		}
+	})?;
+	processor.report(&shared);
+	assert!(status.snapshot().storage_retrying_since.is_none());
+	let _ = processor.outage.failed("committing", &refusal().into());
+	processor.report(&shared);
+	assert!(status.snapshot().storage_retrying_since.is_some());
+	drop(running);
+	assert!(status.snapshot().storage_retrying_since.is_none());
+	Ok(())
+}

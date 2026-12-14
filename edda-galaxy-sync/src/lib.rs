@@ -383,14 +383,15 @@ struct Started {
 	_lock: fs::File,
 }
 async fn start_worker(
-	root: &Path,
 	url: Option<&str>,
 	replay: Option<u64>,
 	policy: checkpoint::Policy,
+	connections: &edda_eddn::Connections,
 	guard: &ResourceGuard,
-	queue: &mut patience::Queue,
+	queue: &patience::Queue,
 	patience: &mut Patience,
 ) -> Result<Started> {
+	let root = connections.root();
 	let (limit, scope, held_lock) = patience
 		.run("starting on the spool", async || {
 			ensure!(spool::exists(root)?, "run init first");
@@ -428,7 +429,9 @@ async fn start_worker(
 		connection,
 		budget,
 		ack,
-		checkpoint: checkpoint.with_gate(patience.gate.clone()),
+		checkpoint: checkpoint
+			.with_gate(patience.gate.clone())
+			.closing(connections),
 		_lock: held_lock,
 	})
 }
@@ -437,7 +440,7 @@ async fn start_worker(
 async fn skip_deleted(
 	n: u64,
 	through: u64,
-	queue: &mut patience::Queue,
+	queue: &patience::Queue,
 	checkpoint: &mut checkpoint::Worker,
 	patience: &mut Patience,
 ) -> Result<u64> {
@@ -461,9 +464,43 @@ async fn worker(
 	policy: checkpoint::Policy,
 	retention: Option<retention::Policy>,
 	guard: &ResourceGuard,
+	patience: Patience,
+) -> Result<()> {
+	let connections = edda_eddn::Connections::new(root);
+	let run = project_spool(
+		&connections,
+		url,
+		once,
+		replay,
+		policy,
+		retention,
+		guard,
+		patience,
+	);
+	// A lock this process cannot release would stop capture. Everything that is
+	// not acknowledged yet is projected again after a restart.
+	tokio::select! {
+		biased;
+		result = run => result,
+		error = connections.watch() => Err(error),
+	}
+}
+#[expect(
+	clippy::too_many_arguments,
+	reason = "the CLI and the tests choose every part of one worker run"
+)]
+async fn project_spool(
+	connections: &edda_eddn::Connections,
+	url: Option<&str>,
+	once: bool,
+	replay: Option<u64>,
+	policy: checkpoint::Policy,
+	retention: Option<retention::Policy>,
+	guard: &ResourceGuard,
 	mut patience: Patience,
 ) -> Result<()> {
-	let mut queue = patience::Queue::new(root, patience.gate.clone());
+	let root = connections.root();
+	let queue = patience::Queue::new(connections, patience.gate.clone());
 	let Started {
 		limit,
 		scope,
@@ -472,12 +509,21 @@ async fn worker(
 		mut ack,
 		mut checkpoint,
 		_lock,
-	} = start_worker(root, url, replay, policy, guard, &mut queue, &mut patience).await?;
+	} = start_worker(
+		url,
+		replay,
+		policy,
+		connections,
+		guard,
+		&queue,
+		&mut patience,
+	)
+	.await?;
 	// The worker lock is held and the ACK is where projection starts.
 	let mut retention = retention
-		.map(|policy| retention::Retention::new(root, policy).spawn())
+		.map(|policy| retention::Retention::sharing(connections, policy).spawn())
 		.transpose()?;
-	let mut quarantine = edda_eddn::Quarantine::new(root);
+	let mut quarantine = edda_eddn::Quarantine::sharing(connections);
 	let mut status = eddn_status::Publisher::new(root, scope.id());
 	loop {
 		let latest = patience
@@ -506,7 +552,7 @@ async fn worker(
 				.run(READING, async || queue.read(|queue| queue.message(n)))
 				.await?;
 			let Some(message) = message else {
-				ack = skip_deleted(n, through, &mut queue, &mut checkpoint, &mut patience).await?;
+				ack = skip_deleted(n, through, &queue, &mut checkpoint, &mut patience).await?;
 				checkpoint
 					.publish_if_due(&mut connection, &mut patience)
 					.await?;

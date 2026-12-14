@@ -24,9 +24,10 @@ const BATCH_RECORDS: usize = 128;
 const BATCH_BYTES: usize = 16 * 1024 * 1024;
 const BATCH_WAIT: Duration = Duration::from_millis(25);
 const DRAIN_LIMIT: Duration = Duration::from_secs(30);
-/// The part of [`DRAIN_LIMIT`] left for a commit that is already waiting for
-/// SQLite's lock and for the final event records.
-const DRAIN_RESERVE: Duration = Duration::from_secs(4);
+/// The part of [`DRAIN_LIMIT`] left for an attempt that is already running and
+/// for the final event records. SQLite itself repeats a refused read lock for up
+/// to ten seconds, and nothing can interrupt it.
+const DRAIN_RESERVE: Duration = Duration::from_secs(12);
 /// How long the final event records are retried.
 const FINAL_EVENTS: Duration = Duration::from_secs(1);
 /// Percentage of the receive buffer at which an outage ends capture.
@@ -81,6 +82,7 @@ struct RetryStatus {
 	last_error: Option<String>,
 	restarts: usize,
 	next_retry_at: Option<Timestamp>,
+	storage_retrying_since: Option<Timestamp>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -95,6 +97,8 @@ pub struct Snapshot {
 	pub last_error: Option<String>,
 	pub restarts: usize,
 	pub next_retry_at: Option<Timestamp>,
+	/// Start of the storage failure that running capture is waiting out.
+	pub storage_retrying_since: Option<Timestamp>,
 }
 
 impl CaptureStatus {
@@ -118,6 +122,7 @@ impl CaptureStatus {
 			last_error: retry.last_error,
 			restarts: retry.restarts,
 			next_retry_at: retry.next_retry_at,
+			storage_retrying_since: retry.storage_retrying_since,
 		}
 	}
 	/// Publish failure information for a host that supervises capture.
@@ -272,6 +277,9 @@ impl Drop for Running {
 	fn drop(&mut self) {
 		self.0.0.connected.store(false, Relaxed);
 		self.0.0.running.store(false, Relaxed);
+		if let Ok(mut status) = self.0.0.retry.lock() {
+			status.storage_retrying_since = None;
+		}
 	}
 }
 
@@ -677,6 +685,25 @@ fn report_receive_losses(events: &EventLog, stats: &Stats) {
 	}
 }
 
+/// Received messages that will not be stored.
+#[derive(Default)]
+struct Abandoned {
+	queued: usize,
+	bytes: usize,
+	oldest: Option<Timestamp>,
+}
+
+impl Abandoned {
+	fn add(&mut self, charge: usize, received_at: SystemTime) {
+		self.queued += 1;
+		self.bytes += charge;
+		self.received(received_at.into());
+	}
+	fn received(&mut self, at: Timestamp) {
+		self.oldest = Some(self.oldest.map_or(at, |oldest| oldest.min(at)));
+	}
+}
+
 struct Processor {
 	root: PathBuf,
 	endpoint: String,
@@ -894,6 +921,7 @@ impl Processor {
 		if let Err(error) = self.events.flush() {
 			self.outage.note("writing capture-events.jsonl", &error);
 		}
+		shared.stats.retry.lock().unwrap().storage_retrying_since = self.outage.since();
 		let Some(started_at) = self.started_at else {
 			return;
 		};
@@ -1071,7 +1099,7 @@ impl Processor {
 		shared: &Shared,
 	) -> Result<()> {
 		let mut batch = Vec::with_capacity(BATCH_RECORDS);
-		let mut abandoned = (0, 0);
+		let mut abandoned = Abandoned::default();
 		self.capturing = true;
 		let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
 			self.process(&mut queue, &incoming, shared, &mut batch, &mut abandoned)
@@ -1083,19 +1111,29 @@ impl Processor {
 		while let Ok(input) = incoming.try_recv() {
 			if let Input::Frame(frame) = input {
 				shared.stats.queued_bytes.fetch_sub(frame.charge, Relaxed);
-				abandoned.0 += 1;
-				abandoned.1 += frame.charge;
+				abandoned.add(frame.charge, frame.received_at);
 			}
 		}
+		for record in &batch {
+			abandoned.received(record.captured_at);
+		}
 		let pending = batch.len();
-		let (queued, bytes) = abandoned;
-		if queued > 0 || pending > 0 {
+		let Abandoned {
+			queued,
+			bytes,
+			oldest,
+		} = abandoned;
+		if let Some(oldest) = oldest {
 			shared.stats.loss_events.fetch_add(1, Relaxed);
-			self.events.record(
+			// The loss began when the first of them arrived, which can be long
+			// before now. Gap fill starts at this time.
+			self.events.record_at(
 				"capture_loss",
 				&format!(
 					"abandoned at shutdown: queued={queued} bytes={bytes} pending_batch={pending}"
 				),
+				oldest,
+				None,
 			);
 		}
 		let (failure, orphaned) = {
@@ -1125,7 +1163,7 @@ impl Processor {
 		incoming: &mpsc::Receiver<Input>,
 		shared: &Shared,
 		batch: &mut Vec<Record>,
-		abandoned: &mut (usize, usize),
+		abandoned: &mut Abandoned,
 	) -> Result<()> {
 		let stats = &shared.stats;
 		let mut bytes = 0;
@@ -1180,11 +1218,10 @@ impl Processor {
 				Ok(Input::Frame(frame)) => {
 					stats.queued_bytes.fetch_sub(frame.charge, Relaxed);
 					if stats.cancelled.load(Relaxed) {
-						abandoned.0 += 1;
-						abandoned.1 += frame.charge;
+						abandoned.add(frame.charge, frame.received_at);
 						return Ok(());
 					}
-					let charge = frame.charge;
+					let (charge, received_at) = (frame.charge, frame.received_at);
 					let received = frame.received;
 					let processing_started = Instant::now();
 					let record = self.decode(&frame, shared);
@@ -1198,8 +1235,7 @@ impl Processor {
 						}
 						Ok(None) => {}
 						Err(error) => {
-							abandoned.0 += 1;
-							abandoned.1 += charge;
+							abandoned.add(charge, received_at);
 							finished = Some(Err(error));
 						}
 					}

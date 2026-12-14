@@ -417,6 +417,17 @@ pub(super) enum Bootstrap {
 	Month,
 }
 
+/// Why `listen` ended. Supervisors read the end of its log, and look there for
+/// SQLite's "database is locked" to learn that another process blocks the queue.
+#[derive(Debug)]
+struct CaptureStopped;
+
+impl std::fmt::Display for CaptureStopped {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("EDDN capture stopped")
+	}
+}
+
 /// Runs the galaxy sync command-line application.
 ///
 /// # Errors
@@ -424,6 +435,11 @@ pub(super) enum Bootstrap {
 pub async fn run() -> Result<std::process::ExitCode> {
 	match dispatch().await {
 		Ok(()) => Ok(std::process::ExitCode::SUCCESS),
+		Err(error) if error.is::<CaptureStopped>() => {
+			// One last line, which a backtrace or list of causes is not.
+			eprintln!("Error: {}", format!("{error:#}").replace('\n', " "));
+			Ok(std::process::ExitCode::FAILURE)
+		}
 		Err(error) if import_interrupted(&error) => {
 			eprintln!("{error:#}");
 			Ok(std::process::ExitCode::from(130))
@@ -482,7 +498,9 @@ async fn dispatch() -> Result<()> {
 		if explicit("storage_retry_seconds") {
 			config.storage_retry_seconds = storage_retry_seconds;
 		}
-		return guarded_listen(c.database_url, config).await;
+		return guarded_listen(c.database_url, config)
+			.await
+			.context(CaptureStopped);
 	}
 	if let Command::Split {
 		input,

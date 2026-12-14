@@ -134,6 +134,33 @@ async fn plans_overlapping_finalized_days_and_discovers_later_gaps() -> Result<(
 }
 
 #[test]
+fn messages_abandoned_before_midnight_keep_their_day() -> Result<()> {
+	let root = tempfile::tempdir()?;
+	let root = root.path();
+	let now = instant("2024-05-09T03:00:00Z");
+	capture(root, "capture_receipt", "2024-05-01T12:00:00Z")?;
+	// Capture waits for storage from 23:56 on and gives up after midnight. The
+	// loss carries the receive time of the first abandoned message.
+	capture(root, "capture_loss", "2024-05-01T23:56:00Z")?;
+	capture(root, "capture_failed", "2024-05-02T00:04:00Z")?;
+	crate::spool::CaptureLock::acquire(root)?.record_event(
+		"capture_start",
+		"fixture",
+		instant("2024-05-02T00:05:00Z"),
+		Some(instant("2024-05-01T23:55:59Z")),
+	)?;
+	capture(root, "capture_receipt", "2024-05-02T00:05:10Z")?;
+	let gaps = read_gaps(root, now)?.unwrap().gaps;
+	assert_eq!(gaps.len(), 1);
+	assert_eq!(gaps[0].from, instant("2024-05-01T23:56:00Z"));
+	assert_eq!(
+		gap_days(&gaps, now),
+		["2024-05-01", "2024-05-02"].map(day).into()
+	);
+	Ok(())
+}
+
+#[test]
 fn restart_without_stop_uses_durable_spool_tail_or_last_receipt() -> Result<()> {
 	let dir = tempfile::tempdir()?;
 	let root = dir.path();

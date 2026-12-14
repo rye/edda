@@ -264,5 +264,30 @@ async fn worker_resumes_after_refusals_and_never_acknowledges_past_one() -> Resu
 	assert!(format!("{error:#}").contains("held by another process"));
 	assert!(started.elapsed() < Duration::from_secs(10));
 	drop(held);
+
+	// A write lock of this process that its connections cannot release ends
+	// even an idle worker, long before capture gives up.
+	let spool::Reader::Sqlite(stuck) = spool::Reader::open(root)? else {
+		unreachable!()
+	};
+	stuck.execute_batch("BEGIN IMMEDIATE")?;
+	let started = Instant::now();
+	let error = worker(
+		root,
+		url.as_deref(),
+		false,
+		None,
+		policy,
+		Some(retention::Policy {
+			age_seconds: retention::DEFAULT_AGE_SECONDS,
+			quota_bytes: 1_000_000,
+		}),
+		&guard,
+		Patience::new(Duration::from_hours(1), std::future::pending()),
+	)
+	.await
+	.unwrap_err();
+	assert!(format!("{error:#}").contains("holds a lock on the queue"));
+	assert!(started.elapsed() < Duration::from_secs(10));
 	Ok(())
 }

@@ -12,6 +12,7 @@
 use crate::{patience::Patience, storage};
 use anyhow::{Context, Result, ensure};
 use edda_eddn::{
+	Connections,
 	outcomes::{Entry, Ledger},
 	retry::{Gate, Step},
 };
@@ -151,6 +152,7 @@ pub struct Worker {
 	doubtful: bool,
 	entries: Vec<Entry>,
 	gate: Gate,
+	connections: Option<Connections>,
 }
 impl Worker {
 	pub fn open(root: &Path, scope_hash: String, durable: u64, policy: Policy) -> Result<Self> {
@@ -165,10 +167,17 @@ impl Worker {
 			doubtful: true,
 			entries: Vec::new(),
 			gate: Gate::default(),
+			connections: None,
 		})
 	}
 	pub fn with_gate(mut self, gate: Gate) -> Self {
 		self.gate = gate;
+		self
+	}
+	/// Close `connections` together with the ledger after a failure. One of them
+	/// is another connection to the ledger.
+	pub fn closing(mut self, connections: &Connections) -> Self {
+		self.connections = Some(connections.clone());
 		self
 	}
 	/// Use the ledger, opening it again if an earlier use failed.
@@ -181,9 +190,16 @@ impl Worker {
 			Some(ledger) => ledger,
 			None => Ledger::open(&self.root)?,
 		};
-		let value = operation(self, &mut ledger)?;
-		self.ledger = Some(ledger);
-		Ok(value)
+		let result = operation(self, &mut ledger);
+		if result.is_ok() {
+			self.ledger = Some(ledger);
+		} else {
+			drop(ledger);
+			if let Some(connections) = &self.connections {
+				connections.release()?;
+			}
+		}
+		result
 	}
 	/// The sequence covered by the last published ACK.
 	pub fn durable(&self) -> u64 {

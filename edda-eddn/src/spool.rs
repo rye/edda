@@ -1,6 +1,7 @@
 //! Durable indexed capture spool. SQLite WAL/FULL commits replace per-message
 //! files; source payloads and sequence numbers survive migration unchanged.
 use crate::{
+	locks::{self, Index},
 	retry::{Gate, QuotaReached, Step},
 	storage::{self, is_dir, is_file},
 };
@@ -24,6 +25,8 @@ const FENCE: &[u8] = b"EDDN queue format 2: messages are in queue.sqlite. This f
 /// How long a commit waits for SQLite's write lock before capture counts a
 /// failed attempt, looks at its own state and tries again.
 pub(crate) const CAPTURE_LOCK_WAIT: Duration = Duration::from_secs(2);
+/// How long other users of these databases wait for a lock.
+pub(crate) const LOCK_WAIT: Duration = Duration::from_secs(30);
 
 /// # Errors
 /// Returns an error if the system refuses to look.
@@ -48,7 +51,12 @@ fn ready(root: &Path) -> Result<()> {
 	Ok(())
 }
 /// Open a spool-side database with the spool's durability and symlink rules.
-pub(crate) fn database(path: &Path, create: bool, label: &str) -> Result<Connection> {
+pub(crate) fn database(
+	path: &Path,
+	create: bool,
+	label: &str,
+	lock_wait: Duration,
+) -> Result<Connection> {
 	if path.try_exists()? {
 		ensure!(
 			!fs::symlink_metadata(path)?.file_type().is_symlink(),
@@ -66,12 +74,15 @@ pub(crate) fn database(path: &Path, create: bool, label: &str) -> Result<Connect
 	let path = fs::canonicalize(path.parent().context("database parent missing")?)?
 		.join(path.file_name().context("database filename missing")?);
 	let db = Connection::open_with_flags(path, flags)?;
-	db.busy_timeout(Duration::from_secs(30))?;
+	db.busy_timeout(lock_wait)?;
 	db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON; PRAGMA wal_autocheckpoint=1000;")?;
 	Ok(db)
 }
 pub(crate) fn connection(path: &Path, create: bool) -> Result<Connection> {
-	let db = database(path, create, "queue database")?;
+	connection_waiting(path, create, LOCK_WAIT)
+}
+fn connection_waiting(path: &Path, create: bool, lock_wait: Duration) -> Result<Connection> {
+	let db = database(path, create, "queue database", lock_wait)?;
 	if !create {
 		let app: i64 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
 		let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -224,7 +235,7 @@ struct Doubt {
 pub struct Queue {
 	root: PathBuf,
 	/// `None` until a failed connection could be replaced.
-	db: Option<Connection>,
+	db: Option<(Connection, Arc<Index>)>,
 	/// The connection failed and must be replaced before the next write.
 	failed: bool,
 	doubt: Option<Doubt>,
@@ -246,7 +257,7 @@ impl Queue {
 	pub fn open_locked(lock: &CaptureLock, max: u64, reserve: u64) -> Result<Self> {
 		let root = lock.root.as_path();
 		let db = Self::connect(root, CAPTURE_LOCK_WAIT)?;
-		let bytes = counters(&db)?.1;
+		let bytes = counters(&db.0)?.1;
 		Ok(Self {
 			root: root.into(),
 			db: Some(db),
@@ -260,19 +271,22 @@ impl Queue {
 		})
 	}
 
-	fn connect(root: &Path, lock_wait: Duration) -> Result<Connection> {
+	fn connect(root: &Path, lock_wait: Duration) -> Result<(Connection, Arc<Index>)> {
 		ready(root)?;
 		ensure!(
 			!is_dir(&root.join("queue"))?,
 			"legacy queue requires scripts/galaxy-queue-migrate.py before capture"
 		);
-		let db = connection(&root.join("queue.sqlite"), false)?;
-		db.busy_timeout(lock_wait)?;
-		Ok(db)
+		let db = connection_waiting(&root.join("queue.sqlite"), false, lock_wait)?;
+		// The first read creates the WAL-index.
+		counters(&db)?;
+		let index = locks::open(&locks::path(root))?;
+		Ok((db, index))
 	}
 
 	fn db(&self) -> Result<&Connection> {
-		self.db.as_ref().context("queue database is not open")
+		let (db, _) = self.db.as_ref().context("queue database is not open")?;
+		Ok(db)
 	}
 
 	/// Usage as of the last write attempt.
@@ -336,14 +350,22 @@ impl Queue {
 		if let Some(first) = self.recover(records)? {
 			return Ok(first);
 		}
+		let (_, index) = self.db.as_ref().context("queue database is not open")?;
+		let index = Arc::clone(index);
+		let _writing = index.writing();
 		let result = self.insert(records);
-		if let Err(error) = &result {
-			self.failed |= self.doubt.is_some()
-				|| error
-					.downcast_ref::<rusqlite::Error>()
-					.is_some_and(|error| {
-						error.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy)
-					});
+		self.failed = self.doubt.is_some()
+			|| result
+				.as_ref()
+				.is_err_and(|error| error.downcast_ref::<rusqlite::Error>().is_some());
+		// SQLite reports no refused unlock, and a later commit would find the
+		// queue busy. Every error above counts, because a lock left by this
+		// process looks like one held by another.
+		if self.failed || index.leaked(locks::ALL).unwrap_or(true) {
+			self.failed = true;
+			// Closing releases the lock at once, unless another connection of
+			// this process is open. That connection then keeps it.
+			self.db = None;
 		}
 		result
 	}
@@ -360,7 +382,7 @@ impl Queue {
 		// old one must be gone before a new one looks at the files.
 		self.db = None;
 		self.gate.pass(Step::Reopen)?;
-		let db = Self::connect(&self.root, self.lock_wait)?;
+		let (db, index) = Self::connect(&self.root, self.lock_wait)?;
 		let mut durable = None;
 		if let Some(Doubt { first, checksums }) = &self.doubt {
 			let next: i64 =
@@ -390,7 +412,7 @@ impl Queue {
 			}
 		}
 		self.usage.bytes = counters(&db)?.1;
-		(self.db, self.doubt, self.failed) = (Some(db), None, false);
+		(self.db, self.doubt, self.failed) = (Some((db, index)), None, false);
 		Ok(durable)
 	}
 
@@ -405,11 +427,8 @@ impl Queue {
 			"LOSS RISK: free disk reserve reached; capture stopped"
 		);
 		self.gate.pass(Step::Begin)?;
-		let tx = self
-			.db
-			.as_mut()
-			.context("queue database is not open")?
-			.transaction_with_behavior(TransactionBehavior::Immediate)?;
+		let (db, _) = self.db.as_mut().context("queue database is not open")?;
+		let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
 		let (seq, bytes): (i64, i64) = tx.query_row(
 			"SELECT next_sequence, logical_bytes FROM queue_meta WHERE id=1",
 			[],
@@ -802,6 +821,10 @@ fn modified(path: &Path) -> Result<i64> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::{
+		locks::tests::{Other, refuse_unlocks},
+		retry,
+	};
 	use serde_json::json;
 
 	#[test]
@@ -924,6 +947,53 @@ mod tests {
 			assert!(format!("{error:#}").contains("queue changed"), "{error:#}");
 			assert!(!crate::retry::is_transient(&error));
 		}
+		Ok(())
+	}
+
+	#[test]
+	fn a_lock_sqlite_failed_to_release_ends_with_the_write() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let root = d.path();
+		initialize(root)?;
+		let mut queue = Queue::open(root, 100, 0)?;
+		let mut other = Other::start(root);
+		let mut worker_can_write = || {
+			other.begin();
+			other.rollback();
+		};
+		// A commit.
+		refuse_unlocks(queue.db()?, 1);
+		assert_eq!(queue.push(&json!(1))?, 1);
+		worker_can_write();
+		assert_eq!(queue.push(&json!(2))?, 2);
+		// A rollback at the quota.
+		refuse_unlocks(queue.db()?, 1);
+		queue.usage.quota = 4;
+		let error = queue.push(&json!(3)).unwrap_err();
+		assert!(error.is::<QuotaReached>());
+		worker_can_write();
+		queue.usage.quota = 6;
+		assert_eq!(queue.push(&json!(3))?, 3);
+		Ok(())
+	}
+
+	#[test]
+	fn capture_recovers_once_no_other_connection_keeps_a_lock_alive() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let root = d.path();
+		initialize(root)?;
+		let mut queue =
+			Queue::open(root, 100, 0)?.with_faults(Gate::default(), Duration::from_millis(50))?;
+		queue.push(&json!(1))?;
+		let reader = Reader::open(root)?;
+		reader.latest()?;
+		refuse_unlocks(queue.db()?, 1);
+		assert_eq!(queue.push(&json!(2))?, 2);
+		let error = queue.push(&json!(3)).unwrap_err();
+		assert!(format!("{error:#}").contains("database is locked"));
+		assert!(retry::is_transient(&error));
+		drop(reader);
+		assert_eq!(queue.push(&json!(3))?, 3);
 		Ok(())
 	}
 

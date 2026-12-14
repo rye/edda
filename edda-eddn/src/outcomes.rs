@@ -224,7 +224,7 @@ impl Ledger {
 		}
 		let unfinished = root.join(UNFINISHED);
 		remove_unfinished(root)?;
-		let db = spool::database(&unfinished, true, "outcome ledger")?;
+		let db = spool::database(&unfinished, true, "outcome ledger", spool::LOCK_WAIT)?;
 		db.execute_batch(&format!(
 			"BEGIN; PRAGMA application_id = {APPLICATION_ID}; PRAGMA user_version = {VERSION}; {SCHEMA} COMMIT;"
 		))?;
@@ -245,7 +245,13 @@ impl Ledger {
 	pub fn open_existing(root: &Path) -> Result<Option<Self>> {
 		let path = root.join(FILE);
 		match fs::symlink_metadata(&path) {
-			Ok(_) => Self::checked(spool::database(&path, false, "outcome ledger")?).map(Some),
+			Ok(_) => Self::checked(spool::database(
+				&path,
+				false,
+				"outcome ledger",
+				spool::LOCK_WAIT,
+			)?)
+			.map(Some),
 			Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
 			Err(error) => Err(error).context("inspect outcome ledger"),
 		}

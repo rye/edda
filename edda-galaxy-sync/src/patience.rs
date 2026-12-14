@@ -4,15 +4,11 @@
 //! acknowledged meanwhile, and no PostgreSQL transaction is open.
 use anyhow::Result;
 use edda_eddn::{
+	Connections,
 	retry::{Gate, Outage, Step, is_transient},
 	spool::Reader,
 };
-use std::{
-	io,
-	path::{Path, PathBuf},
-	pin::Pin,
-	time::Duration,
-};
+use std::{io, pin::Pin, time::Duration};
 
 /// How long an interrupted worker still tries to publish its tail.
 const INTERRUPTED: Duration = Duration::from_secs(10);
@@ -80,34 +76,27 @@ impl Patience {
 	}
 }
 
-/// The queue, opened again after a failed read.
+/// The queue, opened again together with the worker's other connections after a
+/// failed read.
 pub(crate) struct Queue {
-	root: PathBuf,
-	reader: Option<Reader>,
+	connections: Connections,
 	gate: Gate,
 }
 
 impl Queue {
-	pub(crate) fn new(root: &Path, gate: Gate) -> Self {
+	pub(crate) fn new(connections: &Connections, gate: Gate) -> Self {
 		Self {
-			root: root.to_owned(),
-			reader: None,
+			connections: connections.clone(),
 			gate,
 		}
 	}
 
-	pub(crate) fn read<T>(&mut self, read: impl FnOnce(&Reader) -> Result<T>) -> Result<T> {
+	pub(crate) fn read<T>(&self, read: impl FnOnce(&Reader) -> Result<T>) -> Result<T> {
 		self.gate.pass(Step::Read)?;
-		let reader = match self.reader.take() {
-			Some(reader) => reader,
-			None => Reader::open(&self.root)?,
-		};
-		let value = read(&reader)?;
-		self.reader = Some(reader);
-		Ok(value)
+		self.connections.read(read)
 	}
 
-	pub(crate) fn latest(&mut self) -> Result<u64> {
+	pub(crate) fn latest(&self) -> Result<u64> {
 		self.read(Reader::latest)
 	}
 }
@@ -115,7 +104,7 @@ impl Queue {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use anyhow::{Context, ensure};
+	use anyhow::Context;
 
 	fn refusal() -> anyhow::Error {
 		io::Error::from_raw_os_error(libc::EPERM).into()
@@ -157,18 +146,5 @@ mod tests {
 			.unwrap_err();
 		assert!(error.downcast_ref::<sqlx::Error>().is_some(), "{error:#}");
 		assert_eq!(attempts, 1);
-	}
-
-	#[test]
-	fn a_failed_read_reopens_the_queue() -> Result<()> {
-		let d = tempfile::tempdir()?;
-		edda_eddn::spool::initialize(d.path())?;
-		let mut queue = Queue::new(d.path(), Gate::default());
-		assert_eq!(queue.latest()?, 0);
-		assert!(queue.reader.is_some());
-		assert!(queue.read(|_| Err::<(), _>(refusal())).is_err());
-		assert!(queue.reader.is_none());
-		ensure!(queue.latest()? == 0);
-		Ok(())
 	}
 }

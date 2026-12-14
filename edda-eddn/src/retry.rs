@@ -3,6 +3,7 @@
 //! A volume can refuse file operations for a moment and then work again.
 //! Callers decide what to repeat: each operation must be safe to repeat after
 //! a failure whose effect is unknown, so shared helpers never retry.
+use crate::locks::Leaked;
 use anyhow::{Error, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::ErrorCode;
@@ -90,6 +91,8 @@ fn sqlite_passes(error: rusqlite::ffi::Error) -> bool {
 				| ErrorCode::SystemIoFailure
 				| ErrorCode::CannotOpen
 				| ErrorCode::ReadOnly
+				// SQLite's code for a lock refused with EPERM.
+				| ErrorCode::PermissionDenied
 		),
 	}
 }
@@ -101,9 +104,20 @@ fn verdict(error: &Error) -> Option<(bool, String)> {
 		if let Some(quota) = cause.downcast_ref::<QuotaReached>() {
 			return Some((true, quota.to_string()));
 		}
+		if let Some(leaked) = cause.downcast_ref::<Leaked>() {
+			return Some((true, leaked.to_string()));
+		}
 		if let Some(error) = cause.downcast_ref::<rusqlite::Error>() {
 			return Some(match error.sqlite_error() {
-				Some(error) => (sqlite_passes(*error), error.to_string()),
+				Some(error) => {
+					let text = match error.code {
+						// SQLite's own message, which supervisors look for.
+						ErrorCode::DatabaseBusy => "database is locked".into(),
+						ErrorCode::DatabaseLocked => "database table is locked".into(),
+						_ => error.to_string(),
+					};
+					(sqlite_passes(*error), text)
+				}
 				None => (false, "invalid SQLite data".into()),
 			});
 		}
@@ -398,6 +412,11 @@ mod tests {
 			ffi::SQLITE_BUSY,
 			ffi::SQLITE_BUSY_SNAPSHOT,
 			ffi::SQLITE_LOCKED,
+			ffi::SQLITE_PERM,
+			ffi::SQLITE_PROTOCOL,
+			ffi::SQLITE_IOERR_LOCK,
+			ffi::SQLITE_IOERR_UNLOCK,
+			ffi::SQLITE_IOERR_RDLOCK,
 			ffi::SQLITE_IOERR,
 			ffi::SQLITE_IOERR_WRITE,
 			ffi::SQLITE_IOERR_FSYNC,
@@ -417,6 +436,8 @@ mod tests {
 			ffi::SQLITE_FULL,
 			ffi::SQLITE_ERROR,
 			ffi::SQLITE_MISUSE,
+			ffi::SQLITE_AUTH,
+			ffi::SQLITE_NOLFS,
 			IOERR_CORRUPTFS,
 			CANTOPEN_SYMLINK,
 		] {
@@ -425,6 +446,7 @@ mod tests {
 		assert!(!is_transient(&anyhow::anyhow!(
 			"unknown queue database format"
 		)));
+		assert!(is_transient(&Leaked.into()));
 		assert!(is_transient(&QuotaReached { used: 1, quota: 1 }.into()));
 	}
 

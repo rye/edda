@@ -7,6 +7,8 @@ use serde_json::Value;
 
 /// From this many seconds, 31 years, `Expires` can only be a Unix time.
 const UNIX_TIME_FROM: i64 = 1_000_000_000;
+/// A Unix time further than this from the list's own time is no expiry.
+const MAX_FROM_LIST: TimeDelta = TimeDelta::days(366);
 /// Systems of a sightseeing tour.
 const MAX_SYSTEMS: usize = 64;
 
@@ -292,10 +294,11 @@ pub(super) fn parse_time(value: &Value) -> Option<DateTime<Utc>> {
 /// it for expired missions and for redirected ones that still have time.
 pub(super) fn expiry(row: &Value, listed: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
 	let expires = row["Expires"].as_i64().filter(|expires| *expires > 0)?;
+	let listed = listed?;
 	if expires >= UNIX_TIME_FROM {
-		DateTime::from_timestamp(expires, 0)
+		DateTime::from_timestamp(expires, 0).filter(|time| (*time - listed).abs() <= MAX_FROM_LIST)
 	} else {
-		listed?.checked_add_signed(TimeDelta::try_seconds(expires)?)
+		listed.checked_add_signed(TimeDelta::try_seconds(expires)?)
 	}
 }
 

@@ -323,6 +323,7 @@ fn listed_expiry_is_seconds_left_a_unix_time_or_unknown() {
 				row(3, 60),
 				row(4, deadline.timestamp()),
 				undated,
+				row(6, i64::from(u32::MAX) - 300),
 			],
 			&[],
 			&[],
@@ -336,7 +337,24 @@ fn listed_expiry_is_seconds_left_a_unix_time_or_unknown() {
 	assert_eq!(expiry(3), Some(at(3)));
 	assert_eq!(expiry(4), Some(deadline));
 	assert_eq!(expiry(5), None);
-	assert_eq!(open_ids(&missions, 2), [3, 4, 1, 2, 5]);
+	// A negative number written as an unsigned one is no time in 2106.
+	assert_eq!(expiry(6), None);
+	assert_eq!(open_ids(&missions, 2), [3, 4, 1, 2, 5, 6]);
+}
+
+#[test]
+fn an_id_used_again_without_an_acceptance_gets_its_new_expiry() {
+	let first = list(&[row(u64::MAX, 60)], &[], &[]);
+	let again = list(&[row(u64::MAX, 600)], &[], &[]);
+	let empty = list(&[], &[], &[]);
+	for (events, minute) in [
+		(vec![first.clone(), again.clone()], 12),
+		(vec![first.clone(), empty, again], 13),
+		// Zero says nothing about the time left.
+		(vec![first, list(&[row(u64::MAX, 0)], &[], &[])], 2),
+	] {
+		assert_eq!(only(&reduce(&events)).expires_at, Some(at(minute)));
+	}
 }
 
 #[test]

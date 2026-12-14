@@ -169,7 +169,14 @@ impl Missions {
 			mission.passenger_mission = mission
 				.passenger_mission
 				.or(row["PassengerMission"].as_bool());
-			mission.expires_at = mission.expires_at.or_else(|| expiry(row, time));
+			let expires_at = expiry(row, time);
+			mission.expires_at = if mission.accepted.is_some() {
+				mission.expires_at.or(expires_at)
+			} else {
+				// The game can use one ID again for missions that it never
+				// writes as accepted, so the newest list is right.
+				expires_at.or(mission.expires_at)
+			};
 			mission.listed_as = listed_as;
 			if listed_as.is_some() {
 				self.open.insert(id, mission);

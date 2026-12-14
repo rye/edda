@@ -490,7 +490,7 @@ async fn the_table_is_added_after_later_migrations() -> Result<()> {
 	)
 	.fetch_all(&mut db)
 	.await?;
-	assert_eq!(versions, [62, 63, 65, 66]);
+	assert_eq!(versions, [62, 63, 65, 66, 67]);
 	// The same connection starts projecting, also from a replay.
 	let report = ingest_eddn(&mut db, &outfitting, "replay").await?;
 	assert_eq!((report.classification, report.applied), ("applied", 3));

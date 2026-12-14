@@ -18,7 +18,7 @@ const MAX_EXPONENT: i32 = 64;
 
 /// A message that carries impossible data. Nothing of it was written.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Implausible(&'static str);
+pub struct Implausible(pub(crate) &'static str);
 
 impl fmt::Display for Implausible {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -185,6 +185,7 @@ mod tests {
 			("journal/1", "SAASignalsFound"),
 			("fssbodysignals/1", "FSSBodySignals"),
 			("fssallbodiesfound/1", "FSSAllBodiesFound"),
+			("scanorganic/1", "ScanOrganic"),
 		] {
 			let envelope = |position: Value| {
 				json!({

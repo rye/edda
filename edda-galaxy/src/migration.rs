@@ -104,6 +104,11 @@ const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 		include_str!("../../migrations/0066_galaxy_entity_analyze.sql"),
 		"entity analyze threshold",
 	),
+	(
+		67,
+		include_str!("../../migrations/0067_galaxy_body_organic.sql"),
+		"body organic",
+	),
 ];
 
 /// Versions of the registered legacy migrations that add relations. Catalogs

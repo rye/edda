@@ -4,7 +4,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
-use edda_galaxy::{archive_family_needs_systems, stock};
+use edda_galaxy::{archive_family_needs_systems, organic, stock};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -385,15 +385,21 @@ async fn fill_at(
 		work = discover_work(days, finalized_before(now), &filled, &options, probe) => work?,
 	};
 	let cache = root.join("gap-archives");
-	if !stock::installed(&mut connection).await? {
+	let organic = organic::installed(&mut connection).await?;
+	let stock = stock::installed(&mut connection).await?;
+	if !organic || !stock {
 		let pending = &mut work.pending;
 		work.archives.retain(|&(day, family, _)| {
-			let ready = stock::Kind::of_archive_family(family).is_none();
-			if !ready {
-				pending
-					.push(json!({"day":day,"family":family,"state":"gap pending migration 0063"}));
-			}
-			ready
+			let migration = if !organic && family == organic::ARCHIVE_FAMILY {
+				"0067"
+			} else if !stock && stock::Kind::of_archive_family(family).is_some() {
+				"0063"
+			} else {
+				return true;
+			};
+			let state = format!("gap pending migration {migration}");
+			pending.push(json!({"day":day,"family":family,"state":state}));
+			false
 		});
 	}
 	let count = work.archives.len();

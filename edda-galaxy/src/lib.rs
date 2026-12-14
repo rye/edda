@@ -25,8 +25,10 @@ use std::time::Duration;
 mod body_values;
 mod footfall;
 mod nearest;
+pub mod organic;
 mod plausible;
 pub use footfall::{mark_footfall, replay_footfall};
+pub use organic::{ReportedSpecies, read_body_organic};
 pub use plausible::Implausible;
 mod signals;
 mod station_search;
@@ -186,7 +188,7 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	let quoted = format!("\"{}\"", role.replace('"', "\"\""));
 	let mut tx = db.begin().await?;
 	sqlx::raw_sql(&format!(
-		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.system_record_chunk,edda_galaxy.system_record_location,edda_galaxy.body_signal,edda_galaxy.body_value,edda_galaxy.body_footfall,edda_galaxy.station_stock,edda_galaxy.explorer_generation,edda_galaxy.explorer_tile TO {quoted};"
+		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.system_record_chunk,edda_galaxy.system_record_location,edda_galaxy.body_signal,edda_galaxy.body_value,edda_galaxy.body_footfall,edda_galaxy.station_stock,edda_galaxy.body_organic,edda_galaxy.explorer_generation,edda_galaxy.explorer_tile TO {quoted};"
 	))
 	.execute(&mut *tx)
 	.await?;
@@ -476,6 +478,10 @@ async fn ingest_eddn_inner(
 		.await;
 	}
 	let event = envelope["message"]["event"].as_str();
+	if world == "live" && event == Some("ScanOrganic") && !patches.is_empty() {
+		let message = &envelope["message"];
+		return Box::pin(organic::ingest(db, message, &patches, source, &latest)).await;
+	}
 	if world != "live" || !matches!(event, Some("FSSBodySignals" | "SAASignalsFound" | "Scan")) {
 		return apply(
 			db,
@@ -586,6 +592,7 @@ const PROJECTED_EDDN: &[(&str, Option<&str>, &str)] = &[
 		Some("DockingDenied"),
 		"Journal.DockingDenied",
 	),
+	("scanorganic/1", Some("ScanOrganic"), "Journal.ScanOrganic"),
 	("outfitting/2", None, "Outfitting"),
 	("outfitting/3", None, "Outfitting"),
 	("shipyard/2", None, "Shipyard"),

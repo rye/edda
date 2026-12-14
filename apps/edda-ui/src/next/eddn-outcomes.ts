@@ -41,6 +41,7 @@ const reasonLabels: ReadonlyMap<string, string> = new Map([
 	["older_observation", "older than what is stored"],
 	["unchanged", "nothing changed"],
 	["future_observation", "dated in the future"],
+	["station_not_loaded", "sent before the game had loaded the station"],
 	["outcome_unknown", "the first outcome was not recorded; a replay settles it"],
 	["acknowledged_before_tracking", "inferred later from the spool"],
 ]);

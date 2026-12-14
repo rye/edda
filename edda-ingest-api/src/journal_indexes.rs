@@ -46,6 +46,7 @@ pub(crate) struct Indexes {
 	pub routes: edda_commander::route_journal::RouteJournal,
 	pub unsold: edda_commander::unsold_data::UnsoldData,
 	pub ships: edda_commander::owned_ships::OwnedShips,
+	pub missions: edda_commander::missions::Missions,
 	scans: HashSet<BodyKey>,
 	scans_truncated: bool,
 	unscoped_scan_events: u64,
@@ -75,9 +76,11 @@ impl Indexes {
 			self.routes.apply(event, stored.record.sequence);
 			self.unsold.apply(event, stored.record.sequence);
 			self.ships.apply(event, stored.record.sequence);
+			self.missions.apply(event, stored.record.sequence);
 		} else {
 			self.unsold.unreadable_line();
 			self.ships.unreadable_line(stored.record.sequence);
+			self.missions.unreadable_line(stored.record.sequence);
 		}
 		if let Some(scan) = value.filter(|event| event["event"] == "Scan") {
 			let key = scan["SystemAddress"].as_u64().zip(scan["BodyID"].as_u64());
@@ -143,6 +146,7 @@ mod tests {
 			routes: _,
 			unsold: _,
 			ships: _,
+			missions: _,
 			scans: _,
 			scans_truncated: _,
 			unscoped_scan_events: _,

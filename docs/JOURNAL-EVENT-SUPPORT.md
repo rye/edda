@@ -33,6 +33,7 @@ table is unknown to every parser version and marks the inventory incomplete.
 | routes | When routes were plotted and cleared; `NavRoute.json` has the waypoints | `GET /v1/commander/routes` | any |
 | unsold data | Scans and samples that are unsold, sold or lost ([rules](UNSOLD-DATA.md)) | `GET /v1/commander/unsold-data` | any |
 | owned ships | Ships, their places and modules, and stored modules ([rules](OWNED-SHIPS.md)) | `GET /v1/commander/ships` | any |
+| missions | Open missions with what they need, and recently ended ones ([rules](MISSIONS.md)) | `GET /v1/commander/missions` | any |
 
 **Live use** is the announcement policy behind the [event client](EVENT-CLIENT.md)
 and the dashboard voice. It starts empty at each connection and keeps no history.
@@ -74,12 +75,12 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `BuyExplorationData` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
 | `BuyMicroResources` | unsupported | | | | none | Which materials did this use or add? |
 | `Cargo` | raw only | | | | 3 | The collector captures the current hold from Cargo.json. |
-| `CargoDepot` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
+| `CargoDepot` | modeled | missions | | | 3 | |
 | `CarrierJump` | modeled | location, exploration, body context, construction, unsold data, owned ships | alerts | `journal/1` | 1 | |
 | `CarrierJumpCancelled` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `CarrierJumpRequest` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `ClearImpound` | raw only | | | | 4 | Releases an impounded ship; StoredShips lists the result. |
-| `ClearSavedGame` | modeled | unsold data, owned ships | | | none | |
+| `ClearSavedGame` | modeled | unsold data, owned ships, missions | | | none | |
 | `CodexEntry` | unsupported | | | `codexentry/1` | 3 | Which codex entries have I logged, and where? |
 | `CollectCargo` | raw only | | | | 3 | Cargo gained in flight; Cargo.json has the resulting hold. |
 | `ColonisationBeaconDeployed` | raw only | | | | 3 | Carries no fields that identify the site. |
@@ -156,12 +157,12 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `MaterialTrade` | modeled | materials | narrated | | 1 | |
 | `Materials` | modeled | materials | | | 1 | |
 | `MiningRefined` | unsupported | | | | 3 | What did I mine, where, and at what rate? [#203](https://github.com/rye/edda/issues/203) |
-| `MissionAbandoned` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
-| `MissionAccepted` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
-| `MissionCompleted` | modeled | materials | | | 3 | Not read yet: Which missions are open, what do they still need, and when do they expire? |
-| `MissionFailed` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
-| `MissionRedirected` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
-| `Missions` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
+| `MissionAbandoned` | modeled | missions | | | 3 | |
+| `MissionAccepted` | modeled | missions | | | 3 | |
+| `MissionCompleted` | modeled | materials, missions | | | 3 | Not read yet: Which permits, commodities and faction effects did this mission give? |
+| `MissionFailed` | modeled | missions | | | 3 | |
+| `MissionRedirected` | modeled | missions | | | 3 | |
+| `Missions` | modeled | missions | | | 3 | |
 | `ModuleBuy` | modeled | owned ships | load size | | 3 | |
 | `ModuleInfo` | raw only | | | | 3 | Announces ModulesInfo.json, which holds the modules. |
 | `ModuleRetrieve` | modeled | owned ships | load size | | 3 | |
@@ -174,10 +175,10 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `NavBeaconScan` | unsupported | | | `navbeaconscan/1` | 3 | How much of this system have I scanned? |
 | `NavRoute` | modeled | routes | | `navroute/1` | 3 | |
 | `NavRouteClear` | modeled | routes | | | 3 | |
-| `NewCommander` | modeled | unsold data, owned ships | | | none | |
+| `NewCommander` | modeled | unsold data, owned ships, missions | | | none | |
 | `NpcCrewPaidWage` | raw only | | | | 3 | NPC crew; no read depends on it. |
 | `Outfitting` | raw only | | | | 3 | Announces Outfitting.json, which holds the stock. |
-| `Passengers` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
+| `Passengers` | raw only | | | | 3 | Passengers aboard at startup; MissionAccepted has the count. |
 | `PayBounties` | unsupported | | | | 3 | Which fines and bounties do I owe, and to whom? |
 | `PayFines` | unsupported | | | | 3 | Which fines and bounties do I owe, and to whom? |
 | `Powerplay` | unsupported | | | | 3 | What is my Powerplay rank, and which activity earned my merits? |

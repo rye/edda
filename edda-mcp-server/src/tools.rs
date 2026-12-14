@@ -7,8 +7,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use edda_domain::query::{
-	CommodityQuery, ConstructionHaulQuery, ConstructionQuery, ExplorationQuery, OwnedShipsQuery,
-	StationQuery, SystemQuery, UnsoldDataQuery,
+	CommodityQuery, ConstructionHaulQuery, ConstructionQuery, ExplorationQuery, MissionsQuery,
+	OwnedShipsQuery, StationQuery, SystemQuery, UnsoldDataQuery,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
@@ -199,6 +199,26 @@ impl Bridge {
 		json_result(tokio::select! {
 			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
 			result = self.private_query("/v1/commander/ships", &args) => result,
+		})
+	}
+
+	#[tool(
+		description = "Report the commander's missions, rebuilt from their own journal. view=open (default): every open mission, the soonest expiry first, with destination, cargo, kills or passengers asked for, reward offered, and delivery progress at a mission depot, which includes other wing members. view=ended: recently ended missions, newest first, with the outcome: completed, failed, abandoned, expired (left out of a later list after its expiry) or not_listed (left out otherwise, ending not captured). Expiry is compared with as_of, the server's clock: expired true means that this time has passed, not that the mission failed; after a redirect the game may still accept the hand-in. With accepted null, the acceptance was not captured, so null details are unknown, not absent. The journal doesn't count kills, so kill_count is what the mission asks for, not progress. A redirected mission has a new destination, usually because its goal is met; that is not stated. offered_reward adds only the rewards that the journal states. Text in the game's language is for display only. Read coverage first: missions_may_be_outdated means that a mission may be missing or no longer open; may_be_outdated on a mission means that a redirect or delivery may be missing.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_missions(
+		&self,
+		Parameters(args): Parameters<MissionsQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.private_query("/v1/commander/missions", &args) => result,
 		})
 	}
 

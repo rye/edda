@@ -26,6 +26,8 @@ pub enum Reader {
 	UnsoldData,
 	/// [`crate::owned_ships::OwnedShips`].
 	OwnedShips,
+	/// [`crate::missions::Missions`].
+	Missions,
 }
 
 impl Reader {
@@ -41,6 +43,7 @@ impl Reader {
 			Self::Routes => "routes",
 			Self::UnsoldData => "unsold data",
 			Self::OwnedShips => "owned ships",
+			Self::Missions => "missions",
 		}
 	}
 }
@@ -125,8 +128,8 @@ const fn gap(question: &'static str, issues: &'static [u32]) -> Gap {
 const ENGINEERING: Gap = gap("What did the engineering on each module take?", &[]);
 const ENGINEERS: Gap = gap("Which engineers are unlocked, and to what grade?", &[]);
 const MATERIALS_SPENT: Gap = gap("Which materials did this use or add?", &[]);
-const MISSIONS: Gap = gap(
-	"Which missions are open, what do they still need, and when do they expire?",
+const MISSION_REWARDS: Gap = gap(
+	"Which permits, commodities and faction effects did this mission give?",
 	&[],
 );
 const SAMPLES: Gap = gap(
@@ -248,8 +251,8 @@ impl JournalEvent {
 
 use LiveUse::{Alerts, LoadSize, Narrated};
 use Reader::{
-	BodyContext, BodyScans, Construction, Exploration, Location, Materials, OwnedShips, Routes,
-	UnsoldData,
+	BodyContext, BodyScans, Construction, Exploration, Location, Materials, Missions, OwnedShips,
+	Routes, UnsoldData,
 };
 
 /// Sorted by kind.
@@ -278,7 +281,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"The collector captures the current hold from Cargo.json.",
 	),
-	open("CargoDepot", 3, MISSIONS),
+	modeled("CargoDepot", 3, &[Missions], &[], None),
 	modeled(
 		"CarrierJump",
 		1,
@@ -300,7 +303,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		4,
 		"Releases an impounded ship; StoredShips lists the result.",
 	),
-	index_only("ClearSavedGame", &[UnsoldData, OwnedShips]),
+	index_only("ClearSavedGame", &[UnsoldData, OwnedShips, Missions]),
 	open("CodexEntry", 3, CODEX),
 	raw(
 		"CollectCargo",
@@ -501,12 +504,18 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled("MaterialTrade", 1, &[Materials], &[Narrated], None),
 	modeled("Materials", 1, &[Materials], &[], None),
 	open("MiningRefined", 3, MINING),
-	open("MissionAbandoned", 3, MISSIONS),
-	open("MissionAccepted", 3, MISSIONS),
-	modeled("MissionCompleted", 3, &[Materials], &[], Some(MISSIONS)),
-	open("MissionFailed", 3, MISSIONS),
-	open("MissionRedirected", 3, MISSIONS),
-	open("Missions", 3, MISSIONS),
+	modeled("MissionAbandoned", 3, &[Missions], &[], None),
+	modeled("MissionAccepted", 3, &[Missions], &[], None),
+	modeled(
+		"MissionCompleted",
+		3,
+		&[Materials, Missions],
+		&[],
+		Some(MISSION_REWARDS),
+	),
+	modeled("MissionFailed", 3, &[Missions], &[], None),
+	modeled("MissionRedirected", 3, &[Missions], &[], None),
+	modeled("Missions", 3, &[Missions], &[], None),
 	modeled("ModuleBuy", 3, &[OwnedShips], &[LoadSize], None),
 	raw(
 		"ModuleInfo",
@@ -523,14 +532,18 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	open("NavBeaconScan", 3, SURVEY),
 	modeled("NavRoute", 3, &[Routes], &[], None),
 	modeled("NavRouteClear", 3, &[Routes], &[], None),
-	index_only("NewCommander", &[UnsoldData, OwnedShips]),
+	index_only("NewCommander", &[UnsoldData, OwnedShips, Missions]),
 	raw("NpcCrewPaidWage", 3, CREW),
 	raw(
 		"Outfitting",
 		3,
 		"Announces Outfitting.json, which holds the stock.",
 	),
-	open("Passengers", 3, MISSIONS),
+	raw(
+		"Passengers",
+		3,
+		"Passengers aboard at startup; MissionAccepted has the count.",
+	),
 	open("PayBounties", 3, CRIME),
 	open("PayFines", 3, CRIME),
 	open("Powerplay", 3, POWERPLAY),
@@ -672,6 +685,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::missions::Missions as Contracts;
 	use crate::owned_ships::OwnedShips as Ships;
 	use crate::route_journal::RouteJournal;
 	use crate::unsold_data::UnsoldData as Ledger;
@@ -705,7 +719,12 @@ mod tests {
 			"StoreShipID":1, "StoreOldShip":"adder", "SellShipID":1, "NewShipID":2,
 			"ShipsHere":[], "ShipsRemote":[], "Items":[], "Modules":[], "Option":"rebuy",
 		});
-		for (key, value) in ship.as_object().unwrap() {
+		let mission = json!({
+			"MissionID":1, "Active":[], "Complete":[], "Failed":[], "NewDestinationSystem":"Synthetic",
+			"ItemsDelivered":1, "TotalItemsToDeliver":2,
+		});
+		let [ship, mission] = [&ship, &mission].map(|value| value.as_object().unwrap());
+		for (key, value) in ship.iter().chain(mission) {
 			payload[key] = value.clone();
 		}
 		payload
@@ -761,6 +780,13 @@ mod tests {
 		ships
 	}
 
+	/// One open mission.
+	fn missions() -> Contracts {
+		let mut missions = Contracts::default();
+		missions.apply(&payload("MissionAccepted"), 1);
+		missions
+	}
+
 	/// Tries every quoted word in an index's source as an event kind.
 	fn assert_registered(reader: Reader, source: &str, changes: impl Fn(&str) -> bool) {
 		let read: BTreeSet<&str> = source
@@ -791,6 +817,15 @@ mod tests {
 			let mut after = ships();
 			after.apply(&payload(word), 5);
 			after != ships()
+		});
+	}
+
+	#[test]
+	fn every_kind_the_missions_index_reads_is_registered() {
+		assert_registered(Missions, include_str!("missions.rs"), |word| {
+			let mut after = missions();
+			after.apply(&payload(word), 2);
+			after != missions()
 		});
 	}
 
@@ -881,6 +916,8 @@ mod tests {
 			ledger.apply(&payload(event.kind), 2);
 			let mut fleet = ships();
 			fleet.apply(&payload(event.kind), 5);
+			let mut contracts = missions();
+			contracts.apply(&payload(event.kind), 2);
 			let [old, new] = [&before, &after].map(|state| serde_json::to_value(state).unwrap());
 			for (reader, changed) in [
 				(
@@ -902,6 +939,7 @@ mod tests {
 				(Reader::Routes, routes.signals().next().is_some()),
 				(Reader::UnsoldData, ledger != dead),
 				(Reader::OwnedShips, fleet != ships()),
+				(Reader::Missions, contracts != missions()),
 			] {
 				assert_eq!(
 					event.readers.contains(&reader),

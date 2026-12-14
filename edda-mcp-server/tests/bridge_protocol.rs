@@ -238,6 +238,14 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 			);
 			json!({"schema_version":1,"ship":{"ship_id":"7"},"page":{"view":"modules","total":0,"rows":[]}})
 		}
+		"/v1/commander/missions" => {
+			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+			ensure!(
+				params.get("view").map(String::as_str) == Some("ended")
+					&& params.get("limit").map(String::as_str) == Some("5")
+			);
+			json!({"schema_version":1,"page":{"view":"ended","total":1,"rows":[{"mission_id":u64::MAX.to_string()}]}})
+		}
 		"/v1/commander/routes/current" => json!({"status":"active","route":{
 			"file_timestamp":"2026-01-01T00:00:00Z",
 			"waypoint_count":1,
@@ -390,6 +398,13 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 	)
 	.await?;
 	ensure!(fitted["ship"]["ship_id"] == "7");
+	let ended = call(
+		&mut client,
+		"get_missions",
+		json!({"view":"ended","limit":5}),
+	)
+	.await?;
+	ensure!(ended["page"]["rows"][0]["mission_id"] == u64::MAX.to_string());
 	let history = call(
 		&mut client,
 		"list_market_snapshots",

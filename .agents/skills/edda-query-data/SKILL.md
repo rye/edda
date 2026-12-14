@@ -29,6 +29,8 @@ tool schemas; documentation does not prove a tool is exposed in this session.
   unvalued counts with them.
 - Ships, outfitting and stored modules: `get_owned_ships`. Report the source time
   with a place, loadout or transfer price.
+- Missions: `get_missions`. `accepted: null` means unknown details. Report an
+  expired mission as expired, not failed, and no kill progress.
 - Bodies: `get_body_context` is private journal evidence; `get_body`/`get_system`
   are public lookups. Aggregate signals do not identify individual POIs.
 - `wait_for_events` is a bounded explicit wait, not autonomous monitoring or replay.

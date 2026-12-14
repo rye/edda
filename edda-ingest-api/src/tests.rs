@@ -310,6 +310,7 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
 		"/v1/commander/opportunities",
 		"/v1/commander/unsold-data",
 		"/v1/commander/ships",
+		"/v1/commander/missions",
 		"/v1/commander/events",
 	] {
 		for (token, expected) in [
@@ -1912,6 +1913,16 @@ async fn read_ships(router: &axum::Router, query: &str) -> (StatusCode, Value) {
 	read_private(router, &format!("/v1/commander/ships{query}")).await
 }
 
+async fn read_missions(router: &axum::Router, query: &str) -> (StatusCode, Value) {
+	let (status, mut body) = read_private(router, &format!("/v1/commander/missions{query}")).await;
+	if status == StatusCode::OK {
+		// The only value that differs between two identical reads.
+		let as_of = body["missions"].as_object_mut().unwrap().remove("as_of");
+		assert!(super::event_unix(as_of.unwrap().as_str()).unwrap() > 1_700_000_000);
+	}
+	(status, body)
+}
+
 async fn read_private(router: &axum::Router, uri: &str) -> (StatusCode, Value) {
 	use axum::{
 		body::{Body, to_bytes},
@@ -2142,6 +2153,144 @@ async fn ships_refuse_bad_queries_and_report_missing_records() {
 	app.store.lock().unwrap().received_through = 8;
 	assert_eq!(
 		read_ships(&router, "").await.0,
+		StatusCode::SERVICE_UNAVAILABLE
+	);
+}
+
+/// One mission past its expiry, one with all the time left, one that only the
+/// list has, and one that was completed.
+fn mission_records() -> Vec<JournalRecord> {
+	let accepted = |id: u64, expiry: &str| {
+		format!(
+			r#"{{"event":"MissionAccepted","MissionID":{id},"Name":"Mission_Delivery","LocalisedName":"Deliver beer","Faction":"Synthetic Union","Commodity":"$Beer_Name;","Count":10,"DestinationSystem":"Alpha","DestinationStation":"Alpha Port","Wing":true,"Expiry":"{expiry}","Reward":100}}"#
+		)
+	};
+	[
+		accepted(1, "2026-01-02T00:00:00Z"),
+		accepted(u64::MAX, "9999-01-01T00:00:00Z"),
+		accepted(3, "2026-01-02T00:00:00Z"),
+		format!(r#"{{"event":"Missions","Active":[{{"MissionID":1,"Name":"Mission_Delivery_name","PassengerMission":false,"Expires":60}},{{"MissionID":{},"Name":"Mission_Delivery_name","PassengerMission":false,"Expires":60}},{{"MissionID":3,"Name":"Mission_Delivery_name","PassengerMission":false,"Expires":60}},{{"MissionID":4,"Name":"Mission_Massacre_name","PassengerMission":false,"Expires":0}}],"Failed":[],"Complete":[]}}"#, u64::MAX),
+		r#"{"event":"MissionCompleted","MissionID":3,"Name":"Mission_Delivery_name","Faction":"Synthetic Union","Reward":90}"#.into(),
+		format!(r#"{{"event":"CargoDepot","MissionID":{},"UpdateType":"WingUpdate","ItemsCollected":6,"ItemsDelivered":4,"TotalItemsToDeliver":10,"Progress":0.2}}"#, u64::MAX),
+	]
+	.iter()
+	.zip(1..)
+	.map(|(line, sequence)| {
+		let time = format!(r#"{{"timestamp":"2026-01-01T00:0{sequence}:00Z","#);
+		rec(sequence, &line.replacen('{', &time, 1))
+	})
+	.collect()
+}
+
+#[tokio::test]
+async fn missions_page_by_view_and_rebuild_after_a_restart() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	let records = batch(mission_records());
+	app.store.lock().unwrap().ingest(records).unwrap();
+	let live = router(app.clone());
+	let (status, first) = read_missions(&live, "?limit=2").await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(
+		first["missions"],
+		json!({
+			"open":3, "expired":1, "ended":1,
+			"offered_reward":{"credits":100,"missions_without_stated_reward":1},
+			"last_listed":{"event":"Missions","sequence":"4","observed_at":"2026-01-01T00:04:00Z"},
+		})
+	);
+	assert_eq!(first["page"]["next_offset"], 2);
+	let rows = first["page"]["rows"].as_array().unwrap();
+	assert_eq!(rows[0]["mission_id"], u64::MAX.to_string());
+	assert_eq!(rows[0]["expires_at"], "9999-01-01T00:00:00Z");
+	assert_eq!(rows[0]["expired"], false);
+	assert_eq!(rows[0]["cargo_progress"]["items_remaining"], 6);
+	assert_eq!(rows[0]["cargo_progress"]["source"]["sequence"], "6");
+	assert_eq!(rows[1]["mission_id"], "4");
+	assert_eq!(rows[1]["accepted"], Value::Null);
+	assert_eq!(rows[1]["expired"], Value::Null);
+	assert!(rows[1].get("since").is_none());
+	assert_eq!(first["coverage"]["processed_through"], "6");
+	for flag in ["transport_gap", "truncated", "missions_may_be_outdated"] {
+		assert_eq!(first["coverage"][flag], false, "{flag}");
+	}
+	let (_, last) = read_missions(&live, "?offset=2").await;
+	assert_eq!(last["page"]["rows"][0]["mission_id"], "1");
+	assert_eq!(last["page"]["rows"][0]["expired"], true);
+	assert_eq!(last["page"]["next_offset"], Value::Null);
+	let (_, ended) = read_missions(&live, "?view=ended").await;
+	let row = &ended["page"]["rows"][0];
+	assert_eq!(row["outcome"], "completed");
+	assert_eq!(
+		(&row["reward"], &row["reward_paid"]),
+		(&json!(100), &json!(90))
+	);
+	assert_eq!(row["ended"]["sequence"], "5");
+
+	drop((live, app));
+	let rebuilt = router(query_test_app(&temp));
+	for (query, before) in [
+		("?limit=2", first),
+		("?offset=2", last),
+		("?view=ended", ended),
+	] {
+		assert_eq!(read_missions(&rebuilt, query).await.1, before, "{query}");
+	}
+}
+
+#[tokio::test]
+async fn missions_refuse_bad_queries_and_report_missing_records() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	let ingest = |record| {
+		let mut store = app.store.lock().unwrap();
+		store.ingest(batch(vec![record])).unwrap();
+	};
+	let router = router(app.clone());
+	for invalid in [
+		"?limit=0",
+		"?limit=51",
+		"?view=failed",
+		"?offset=-1",
+		"?unexpected=true",
+	] {
+		let (status, body) = read_missions(&router, invalid).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+		assert_eq!(body["error"], "invalid_missions_query", "{invalid}");
+	}
+	// An empty journal must not read as a commander without missions.
+	let (_, empty) = read_missions(&router, "").await;
+	assert_eq!(empty["missions"]["open"], 0);
+	assert_eq!(empty["missions"]["last_listed"], Value::Null);
+	assert_eq!(empty["coverage"]["missions_may_be_outdated"], true);
+	for record in mission_records() {
+		ingest(record);
+	}
+	// Record 7 never arrived, so record 8 waits.
+	ingest(rec(8, r#"{"event":"MissionFailed","MissionID":4}"#));
+	let (_, gap) = read_missions(&router, "").await;
+	assert_eq!(gap["coverage"]["transport_gap"], true);
+	assert_eq!(gap["coverage"]["missions_may_be_outdated"], true);
+	assert_eq!(gap["page"]["rows"][0]["may_be_outdated"], true);
+	assert_eq!(gap["missions"]["open"], 3);
+	// It was torn. The failure applies, and the doubt stays until the next list.
+	ingest(rec(7, r#"{"event":"MissionRedir"#));
+	let (_, torn) = read_missions(&router, "?view=ended").await;
+	assert_eq!(torn["coverage"]["transport_gap"], false);
+	assert_eq!(torn["coverage"]["missions_may_be_outdated"], true);
+	assert_eq!(torn["coverage"]["omitted"]["unreadable_lines"], 1);
+	assert_eq!(torn["page"]["rows"][0]["outcome"], "failed");
+	ingest(rec(
+		9,
+		r#"{"event":"Missions","Active":[],"Failed":[],"Complete":[]}"#,
+	));
+	let (_, listed) = read_missions(&router, "").await;
+	assert_eq!(listed["coverage"]["missions_may_be_outdated"], false);
+	assert_eq!(listed["missions"]["open"], 0);
+	// A stored record that the index lacks makes the read unavailable.
+	app.store.lock().unwrap().received_through = 10;
+	assert_eq!(
+		read_missions(&router, "").await.0,
 		StatusCode::SERVICE_UNAVAILABLE
 	);
 }

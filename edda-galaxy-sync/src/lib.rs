@@ -22,6 +22,7 @@ mod parser;
 #[cfg(test)]
 mod parser_tests;
 mod performance;
+mod refusal;
 mod reporting;
 mod retirement;
 mod scope;
@@ -256,7 +257,7 @@ struct Projected {
 	entry: Entry,
 }
 /// Project one message. Only a database failure is an error; a message that
-/// cannot be projected is an outcome.
+/// cannot be projected, or whose data the database refuses, is an outcome.
 async fn project(
 	connection: &mut sqlx::PgConnection,
 	scope: &scope::Scope,
@@ -280,10 +281,16 @@ async fn project(
 	let report = match outcome {
 		Ok(r) => json!({"sequence":n,"schema":schema,"report":r}),
 		Err(e) => {
-			if e.downcast_ref::<sqlx::Error>().is_some() {
+			let refused = refusal::report(n, schema.as_ref(), &e);
+			if refused.is_none() && e.downcast_ref::<sqlx::Error>().is_some() {
 				return Err(e);
 			}
-			let report = json!({"sequence":n,"classification":"rejected","error":format!("{e:#}"),"schema":schema});
+			let report = refused.unwrap_or_else(
+				|| json!({"sequence":n,"classification":"rejected","error":format!("{e:#}"),"schema":schema}),
+			);
+			// Send the queued rollback, so that no transaction stays open while
+			// the quarantine copy waits for the spool.
+			connection.ping().await?;
 			keep_rejected(quarantine, message, &report)?;
 			report
 		}
@@ -384,6 +391,7 @@ async fn worker(
 				entry,
 			} = project(&mut connection, &scope, &mut quarantine, &message).await?;
 			println!("{}", serde_json::to_string(&report)?);
+			checkpoint.watch_refusals(&mut connection, &report).await?;
 			// Commits (asynchronous) and quarantine precede publication, which
 			// flushes WAL synchronously before the ACK rename. A crash replays at
 			// most the unpublished batch through canonical deduplication; raw
@@ -403,6 +411,7 @@ async fn worker(
 			.as_mut()
 			.map_or(Ok(()), retention::Running::revive)?;
 		if once {
+			checkpoint.settle();
 			break;
 		}
 		checkpoint.publish_if_due(&mut connection).await?;
@@ -838,7 +847,16 @@ async fn retry_rejected(
 		};
 		guard.check(&limit)?;
 		let scope = scope::Scope::load(root)?;
-		let report = scope::ingest(&mut connection, &scope, &v, "eddn-recovered-wire").await?;
+		let report = match scope::ingest(&mut connection, &scope, &v, "eddn-recovered-wire").await {
+			Ok(report) => report,
+			Err(e) => {
+				let Some((_, refused)) = refusal::describe(&e) else {
+					return Err(e);
+				};
+				eprintln!("still rejected {}: {refused}", p.display());
+				continue;
+			}
+		};
 		atomic(
 			&p.with_extension("projected.json"),
 			&json!({"schema":v["$schemaRef"],"report":report}),

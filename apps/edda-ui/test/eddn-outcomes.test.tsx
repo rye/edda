@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { OutcomesCard } from "../src/next/backend/eddn-outcomes";
 import { assess, FEED_STALE_SECONDS, remember, type History } from "../src/next/eddn-health";
 import { readOutcomes, share, summarize, why } from "../src/next/eddn-outcomes";
-import { parseExact, type EddnStatusFeed, type EddnWorker } from "../src/next/feeds";
+import { parseExact, type EddnOutcomes, type EddnStatusFeed, type EddnWorker } from "../src/next/feeds";
 import { handledOnly, kind, origin, outcomes, statusFeed, worker, type WorkerState } from "./eddn-fixtures";
 
 const now = origin * 1000;
@@ -18,6 +18,8 @@ const ready = (column: unknown) => {
 	if (!value) throw new Error(unavailable);
 	return value;
 };
+const rejection = (held: number, messages = held) => kind({ schema: "journal/1", event: "Scan", classification: "rejected", messages, held });
+const without = (classification: string) => outcomes().kinds!.filter(kind => kind.classification !== classification);
 const groups = (column: unknown) => Object.fromEntries(ready(column).groups.map(({ label, count }) => [label, count]));
 
 test("messages are grouped in plain words and lead with whether anything is wrong", () => {
@@ -25,45 +27,60 @@ test("messages are grouped in plain words and lead with whether anything is wron
 		Handled: 990_000n, "Not for live data": 4988n, Unsupported: 4500n, "Waiting for a known system": 500n, Rejected: 12n,
 	});
 	const shown = text(show(outcomes()));
-	expect(shown).toContain("12 messages were rejected and need a look. 4,500 messages are of a kind Edda cannot use yet. 500 messages wait until Edda knows their system.");
-	expect(shown).toContain("5,012 messages (12 MiB) are kept for a later replay and are not lost.");
-	expect(shown).not.toContain("can discard");
+	expect(shown).toContain("12 messages were rejected and need a look. 4,500 messages were of a kind Edda could not use on arrival. 500 messages could not be tied to a known system, or have no certain outcome.");
+	expect(shown).toContain("5,012 messages (12 MiB) are kept, not lost. They stay until a replay, for example after Edda gains support for their kind.");
+	expect(shown).not.toContain("no longer kept");
 	expect(shown).not.toMatch(/dropped|As of the last report|Not in these totals|may be missing/);
 
-	const normal = summarize(ready(outcomes({ counts: { rejected: 0 }, held: 5000 })));
+	const normal = summarize(ready(outcomes({ counts: { rejected: 0 }, held: 5000, kinds: without("rejected") })));
 	expect(normal).toMatchObject({ headline: "Nothing is wrong here: no message was rejected.", attention: false });
-	expect(summarize(ready(outcomes({ counts: { ...handledOnly, rejected: 1 }, held: 1 })))).toMatchObject({
-		headline: "1 message was rejected and needs a look.", rest: "", attention: true, kept: "1 message (12 MiB) is kept for a later replay and is not lost.",
+	expect(summarize(ready(outcomes({ counts: { ...handledOnly, rejected: 1 }, held: 1, kinds: [rejection(1)] })))).toMatchObject({
+		headline: "1 message was rejected and needs a look.", rest: "", attention: true, kept: "1 message (12 MiB) is kept, not lost. It stays until a replay, for example after Edda gains support for its kind.",
 	});
 });
 
 test("only rejected messages are marked, and not by color alone", () => {
 	expect(show(outcomes())).toContain("outcome-warning");
-	expect(show(outcomes({ counts: { rejected: 0 } }))).not.toContain("outcome-warning");
+	expect(show(outcomes({ counts: { rejected: 0 }, kinds: without("rejected") }))).not.toContain("outcome-warning");
 	// The kinds that need a look come first, and the rest keep the worker's order.
 	const rows = text(show(outcomes())).split("Last seen")[1];
 	expect(["Scan", "codexentry/1", "CodexEntry", "commodity/3"].map(name => rows.indexOf(name)).every((at, index, all) => at > (all[index - 1] ?? 0))).toBe(true);
 });
 
-test("the warning ends once no rejected message is kept", () => {
-	const rejected = (held: number, rest: object = {}) => outcomes({ kinds: [kind(), kind({ classification: "rejected", messages: 12, held })], ...rest });
-	expect(summarize(ready(rejected(3)))).toMatchObject({ headline: "3 messages were rejected and need a look.", attention: true });
-	expect(text(show(rejected(3)))).toContain("replay --classification rejected lists their errors");
-	for (const column of [rejected(0), rejected(12, { held: 0 })]) {
-		expect(summarize(ready(column))).toMatchObject({ headline: "Nothing is wrong here: no rejected message needs a look any longer.", attention: false });
-		expect(show(column)).not.toMatch(/outcome-warning|lists their errors/);
-		expect(groups(column).Rejected).toBe(12n);
+test("the warning covers exactly the rejected messages that are still kept", () => {
+	const column = (held: number, rest: Partial<EddnOutcomes> = {}) => outcomes({ kinds: [kind(), rejection(held, 12)], held: 100 + held, ...rest });
+	expect(summarize(ready(column(3)))).toMatchObject({ headline: "3 messages were rejected and need a look.", attention: true });
+	expect(text(show(column(3)))).toContain("Their errors are in the held table of outcomes.sqlite");
+	// The total keeps discarded messages.
+	expect(summarize(ready(column(0)))).toMatchObject({ headline: "Nothing is wrong here: no rejected message is still kept.", attention: false });
+	expect(show(column(0))).not.toMatch(/outcome-warning|Their errors/);
+	expect(groups(column(0)).Rejected).toBe(12n);
+	// A repeated projection can reject a message that was counted as handled.
+	for (const [counts, held, start] of [[handledOnly, 1, "1 message was"], [{ rejected: 2 }, 3, "3 messages were"],
+		[{ ...handledOnly, applied: 0, duplicate: 0, ignored: 0, test_message: 0, ignored_outside_scope: 0 }, 2, "2 messages were"]] as const) {
+		const value = outcomes({ counts, held, kinds: [rejection(held, 0)] });
+		expect(summarize(ready(value)).headline).toStartWith(`${start} rejected and need`);
+		expect(show(value)).toContain("outcome-warning");
 	}
-	// A full list that ends with kept messages may omit a rejected kind. One that reaches a kind without any cannot.
-	const full = (last: number) => Array.from({ length: 64 }, (_, index) => kind({ schema: `fixture-${index}/1`, held: index < 63 ? 100 : last }));
-	expect(summarize(ready(outcomes({ kinds: full(1) }))).attention).toBe(true);
-	expect(summarize(ready(outcomes({ kinds: full(0) }))).attention).toBe(false);
+	const uncounted = summarize(ready(outcomes({ counts: handledOnly, held: 5, kinds: [kind({ messages: 0, held: 5 })] })));
+	expect(uncounted).toMatchObject({ headline: "Nothing is wrong here: no message was rejected.", attention: false });
+});
+
+test("a full list warns of rejected messages it may omit, and only then", () => {
+	const full = [...Array.from({ length: 63 }, (_, index) => kind({ schema: `fixture-${index}/1` })), rejection(3)];
+	const read = (held: number, kinds = full) => summarize(ready(outcomes({ kinds, held })));
+	expect(read(6303)).toMatchObject({ headline: "3 messages were rejected and need a look.", attention: true });
+	expect(read(6304)).toMatchObject({ headline: "At least 3 messages were rejected and need a look.", attention: true });
+	const none = [...full.slice(0, 63), kind({ schema: "last/1" })];
+	expect(read(6400, none)).toMatchObject({ headline: "Nothing is wrong here: no rejected message is still kept.", attention: false });
+	expect(read(6401, none).headline).toStartWith("Rejected messages may need a look.");
+	expect(read(6401, none).attention).toBe(true);
 });
 
 test("a worker with nothing unhandled says so and lists no unhandled kinds", () => {
 	const shown = text(show(outcomes({ counts: handledOnly, held: 0, held_bytes: 0, kinds: [kind({ classification: "applied", held: 0 })] })));
-	expect(shown).toContain("Nothing is wrong here: every message was handled or is not for live data.");
-	expect(shown).not.toMatch(/Unhandled kinds|are kept for|cannot use yet\. \d|can discard/);
+	expect(shown).toContain("Nothing is wrong here: every message with a recorded outcome was handled or is not for live data.");
+	expect(shown).not.toMatch(/Unhandled kinds|not lost|on arrival\. \d|still kept/);
 	const empty = text(show(outcomes({
 		tracked_from: null, held: 0, held_bytes: 0, kinds: [], counts: { ...handledOnly, applied: 0, duplicate: 0, ignored: 0, test_message: 0, ignored_outside_scope: 0 },
 	})));
@@ -104,6 +121,11 @@ test("without a worker the card points to the health card instead of repeating i
 	}
 });
 
+test("each figure of a kind is in its own column", () => {
+	const shown = text(show(outcomes({ kinds: [kind({ messages: 321, held: 123, last_at: "2026-01-02T03:04:05Z" })] })));
+	expect(shown).toMatch(/codexentry\/1 — Unsupported schema 321 123 2026-01-02 03:04:05/);
+});
+
 test("an old report keeps its figures and says when they are from", () => {
 	for (const shown of [show(outcomes(), { sampleAge: 720 }),
 		card(statusFeed([worker({ outcomes: outcomes() })]), { error: "Feed unavailable", at: now + (FEED_STALE_SECONDS + 1) * 1000 })]) {
@@ -133,7 +155,8 @@ test("a full list of kinds may be incomplete and never changes a total", () => {
 	const kinds = (count: number) => Array.from({ length: count }, (_, index) => kind({ schema: `fixture-${index}/1`, messages: 1_000_000, held: 1_000_000 }));
 	const full = outcomes({ kinds: kinds(64) });
 	expect(groups(full)).toEqual(groups(outcomes()));
-	expect(summarize(ready(full))).toEqual(summarize(ready(outcomes())));
+	const { rest, kept, unhandled } = summarize(ready(outcomes()));
+	expect(summarize(ready(full))).toMatchObject({ rest, kept, unhandled });
 	expect(text(show(full))).toContain("The worker lists at most 64 kinds, those with the most kept messages, so some may be missing here.");
 	expect(text(show(outcomes({ kinds: kinds(63) })))).not.toContain("may be missing");
 	// Discarded messages leave no held kind, so a full list can omit every unhandled one.
@@ -142,9 +165,9 @@ test("a full list of kinds may be incomplete and never changes a total", () => {
 
 test("fewer messages may be kept than were not handled", () => {
 	expect(summarize(ready(outcomes({ held: 40 }))).kept)
-		.toBe("40 messages (12 MiB) are kept for a later replay and are not lost. Some unhandled messages are no longer kept; an operator can discard them.");
+		.toBe("40 messages (12 MiB) are kept, not lost. They stay until a replay, for example after Edda gains support for their kind. Other unhandled messages are no longer kept, for example because an operator discarded them.");
 	const none = summarize(ready(outcomes({ held: 0, held_bytes: 0 }))).kept;
-	expect(none).toContain("None of these is kept");
+	expect(none).toContain("No unhandled message is still kept");
 	expect(none).not.toContain("not lost");
 });
 
@@ -164,7 +187,7 @@ test("names, reasons and classes this page does not know appear verbatim", () =>
 	expect(shown).toContain("10 messages have an outcome this page does not know.");
 	expect(groups(outcomes({ counts: { merged: 7, retired: 0 } }))).toMatchObject({ merged: 7n, Handled: 990_000n });
 	expect(groups(outcomes({ counts: { retired: 0 } }))).not.toHaveProperty("retired");
-	expect(summarize(ready(outcomes({ counts: { ...handledOnly, merged: 7 } }))).headline).toBe("No message was rejected.");
+	expect(summarize(ready(outcomes({ counts: { ...handledOnly, merged: 7 }, kinds: [] }))).headline).toBe("No message was rejected.");
 	expect(why({ classification: "ignored", reason: "older_observation" })).toBe("Nothing to store: older than what is stored");
 	expect(why({ classification: "deferred_unlocated_or_ambiguous", reason: "outcome_unknown" })).toContain("a replay settles it");
 	expect(why({ classification: "ignored", reason: "new_reason" })).toBe("Nothing to store: new_reason");

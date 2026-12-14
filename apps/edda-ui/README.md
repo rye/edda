@@ -210,24 +210,30 @@ gives no verdict on capture or the spool.
 | --- | --- | --- |
 | Handled | `applied`, `duplicate`, `ignored` | Stored, or nothing new to store |
 | Not for live data | `test_message`, `ignored_outside_scope` | Test messages, or outside the worker's area |
-| Unsupported | `unsupported_schema`, `unsupported_event` | Kinds Edda cannot use yet, which is normal |
-| Waiting for a known system | `deferred_unlocated_or_ambiguous` | The system is not stored, or not certain |
-| Rejected | `rejected` | Failed with an error and needs a look |
+| Unsupported | `unsupported_schema`, `unsupported_event` | Of a kind Edda could not use on arrival, which is normal. They stay here until a replay, also after Edda supports them |
+| Waiting for a known system | `deferred_unlocated_or_ambiguous` | The system was not known or not certain on arrival, or the first outcome was not recorded. They stay here until a replay |
+| Rejected | `rejected` | Failed with an error, or with an outcome the worker did not know |
 
 Any other class is a group of its own, under the worker's name for it.
 
-The warning covers only rejected messages that are still kept. On the worker's
-host, `edda-galaxy-sync --root <spool> replay --classification rejected` lists
-them with their errors and changes nothing without `--apply`. The warning ends
-once they are replayed or discarded, although the total still includes discarded
-ones. When the list of kinds is full and cannot tell, every rejected message
-counts.
+The warning covers only rejected messages that are still kept. It ends once they
+are replayed or discarded, although the total still includes discarded ones. If
+the list of kinds is full and omits kept messages, the warning says that there may
+be more. The worker publishes no error text. To read it, query the spool on the
+worker's host:
+
+```sh
+sqlite3 -readonly "$ROOT/outcomes.sqlite" \
+  "SELECT sequence, schema, event, reason FROM held WHERE classification = 'rejected'"
+```
 
 Totals come from the worker's counters, never from the list of kinds, which holds
 at most 64 entries. A full list is marked as possibly incomplete. The totals count
 messages since the worker began to record outcomes, each message once. A replay
 moves a message to its new outcome, so a total can go down. Fewer messages can be
-kept than are unhandled, because an operator can discard kept ones. Messages in
+kept than are unhandled, because an operator can discard kept ones. More can be
+kept when a repeated projection could not use a message that was handled before;
+such a message keeps its first count. Messages in
 the spool without a recorded outcome are stated separately and are in no group.
 
 **Unhandled kinds** lists schema, event, reason, messages, kept messages and the

@@ -83,7 +83,7 @@ function Details({ outcomes, worker }: { outcomes: Outcomes; worker: string }) {
 }
 
 function Figures({ outcomes, result: { worker, stale, sampleAge } }: { outcomes: Outcomes; result: Assessment }) {
-	const { headline, rest, kept, attention, unhandled } = summarize(outcomes);
+	const { headline, rest, kept, attention, unhandled } = summarize(outcomes, stale);
 	const { untracked, kinds, truncated } = outcomes;
 	// Rejected kinds are few and need a look, so the many unsupported ones must not push them out of view.
 	const rejected = ({ classification }: Kind) => classification === "rejected";
@@ -91,7 +91,7 @@ function Figures({ outcomes, result: { worker, stale, sampleAge } }: { outcomes:
 	return <>
 		{stale && <h3 className="health-scope">As of the last report{sampleAge !== undefined && `, ${ago(sampleAge)}`}</h3>}
 		<p className="outcome-lead">{attention && warning}<strong>{headline}</strong> {rest}</p>
-		{attention && <p>On the worker's host, <code>replay --classification rejected</code> lists their errors. It changes nothing without <code>--apply</code>.</p>}
+		{attention && <p>Their errors are in the <code>held</code> table of <code>outcomes.sqlite</code>, in the worker's spool.</p>}
 		{kept && <p>{kept}</p>}
 		<Totals {...outcomes} attention={attention} />
 		{untracked > 0n && <p className="resolution">Not in these totals: {count(untracked)} {untracked === 1n ? "message" : "messages"} in the spool without a recorded outcome.</p>}

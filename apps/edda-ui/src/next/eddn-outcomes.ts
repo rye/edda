@@ -28,9 +28,9 @@ export const classes: ReadonlyMap<string, { group: GroupId; label: string }> = n
 const groupLabels: [Exclude<GroupId, "unknown">, string, string][] = [
 	["handled", "Handled", "Stored, or had nothing new to store."],
 	["not-live", "Not for live data", "Test messages, or outside the worker's area."],
-	["unsupported", "Unsupported", "Kinds Edda cannot use yet. This is normal."],
-	["waiting", "Waiting for a known system", "Name a system Edda does not know or cannot be sure of."],
-	["rejected", "Rejected", "Failed with an error."],
+	["unsupported", "Unsupported", "Of a kind Edda could not use on arrival. This is normal."],
+	["waiting", "Waiting for a known system", "Their system was not certain on arrival, or their first outcome was not recorded."],
+	["rejected", "Rejected", "Failed with an error, or with an outcome the worker did not know."],
 ];
 
 const reasonLabels: ReadonlyMap<string, string> = new Map([
@@ -38,6 +38,7 @@ const reasonLabels: ReadonlyMap<string, string> = new Map([
 	["unchanged", "nothing changed"],
 	["future_observation", "dated in the future"],
 	["outcome_unknown", "the first outcome was not recorded; a replay settles it"],
+	["acknowledged_before_tracking", "inferred later from the spool"],
 ]);
 
 export interface Group { id: GroupId; label: string; note: string; count: bigint }
@@ -131,39 +132,44 @@ export function share(count: bigint, total: bigint) {
 }
 
 /**
- * Rejected messages that are still kept. The count never falls when an operator
- * discards them, so it alone would warn forever. The most held kinds come first:
- * a short list, or one that reaches a kind without any, names every kept message.
+ * Rejected messages that are still kept, and whether the list of kinds may omit
+ * some. The total says neither: it keeps discarded messages, and it lacks a
+ * handled message that a repeated projection rejected.
  */
-function openRejections({ counts, kinds, held, truncated }: Outcomes) {
-	const rejected = counts.get("rejected") ?? 0n;
-	if (held === 0n) return 0n;
-	if (truncated && kinds.every(kind => kind.held > 0n)) return rejected;
-	const kept = sum(kinds.filter(kind => kind.classification === "rejected").map(kind => kind.held));
-	return kept < rejected ? kept : rejected;
+function keptRejections({ counts, kinds, held, truncated }: Outcomes) {
+	const listed = sum(kinds.filter(kind => kind.classification === "rejected").map(kind => kind.held));
+	const omitted = truncated && sum(kinds.map(kind => kind.held)) !== held;
+	return { listed, more: omitted && (counts.get("rejected") ?? 0n) > listed };
 }
 
-/** Whether anything is wrong, what is unhandled, and what is kept. `attention` is set only for rejected messages that are still kept. */
-export function summarize(outcomes: Outcomes) {
+/**
+ * Whether anything is wrong, what is unhandled, and what is kept. `attention` is
+ * set only for rejected messages that are, or may be, still kept. `stale` says
+ * that the totals describe the past.
+ */
+export function summarize(outcomes: Outcomes, stale = false) {
 	const { groups, total, held, heldBytes } = outcomes;
 	const count = (id: GroupId) => sum(groups.filter(group => group.id === id).map(group => group.count));
 	const [unsupported, waiting, rejected, unknown] = [count("unsupported"), count("waiting"), count("rejected"), count("unknown")];
 	const unhandled = unsupported + waiting + rejected;
-	const open = openRejections(outcomes);
+	const { listed, more } = keptRejections(outcomes);
+	const fine = stale ? "Nothing was wrong then" : "Nothing is wrong here";
 	const rest = [
-		unsupported > 0n && `${messages(unsupported)} ${unsupported === 1n ? "is" : "are"} of a kind Edda cannot use yet.`,
-		waiting > 0n && `${messages(waiting)} ${waiting === 1n ? "waits" : "wait"} until Edda knows ${waiting === 1n ? "its" : "their"} system.`,
+		unsupported > 0n && `${messages(unsupported)} ${unsupported === 1n ? "was" : "were"} of a kind Edda could not use on arrival.`,
+		waiting > 0n && `${messages(waiting)} could not be tied to a known system, or ${waiting === 1n ? "has" : "have"} no certain outcome.`,
 		unknown > 0n && `${messages(unknown)} ${unknown === 1n ? "has" : "have"} an outcome this page does not know.`,
 	].filter(sentence => sentence !== false);
-	const headline = total === 0n ? "No outcome has been recorded yet."
-		: open > 0n ? `${messages(open)} ${open === 1n ? "was rejected and needs" : "were rejected and need"} a look.`
+	const headline = listed > 0n ? `${more ? "At least " : ""}${messages(listed)} ${listed === 1n ? "was rejected and needs" : "were rejected and need"} a look.`
+		: more ? "Rejected messages may need a look. The worker's list of kinds is too short to tell."
+		: total === 0n && held === 0n ? "No outcome has been recorded yet."
 		: unknown > 0n ? `No ${rejected > 0n ? "rejected message needs a look" : "message was rejected"}.`
-		: rejected > 0n ? "Nothing is wrong here: no rejected message needs a look any longer."
-		: rest.length ? "Nothing is wrong here: no message was rejected."
-		: "Nothing is wrong here: every message was handled or is not for live data.";
+		: rejected > 0n ? `${fine}: no rejected message is still kept.`
+		: rest.length || held > 0n ? `${fine}: no message was rejected.`
+		: `${fine}: every message with a recorded outcome was handled or is not for live data.`;
 	const kept = held > 0n
-		? `${messages(held)} (${bytes(heldBytes.toString())}) ${held === 1n ? "is kept for a later replay and is" : "are kept for a later replay and are"} not lost.${
-			held < unhandled ? " Some unhandled messages are no longer kept; an operator can discard them." : ""}`
-		: unhandled > 0n ? "None of these is kept for a later replay any longer; an operator can discard them." : undefined;
-	return { headline, rest: rest.join(" "), kept, attention: open > 0n, unhandled: unhandled + unknown };
+		? `${messages(held)} (${bytes(heldBytes.toString())}) ${held === 1n ? "is" : "are"} kept, not lost. ${held === 1n ? "It stays" : "They stay"} until a replay, for example after Edda gains support for ${
+			held === 1n ? "its" : "their"} kind.${
+			held < unhandled ? " Other unhandled messages are no longer kept, for example because an operator discarded them." : ""}`
+		: unhandled > 0n ? "No unhandled message is still kept, so none can be replayed." : undefined;
+	return { headline, rest: rest.join(" "), kept, attention: listed > 0n || more, unhandled: unhandled + unknown };
 }

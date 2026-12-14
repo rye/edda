@@ -764,6 +764,23 @@ Deduplication skips the observation itself, but the projections that follow it,
 such as body signals and body values, see the message again. Without this flag
 handled messages are never selected.
 
+A repeated `fsssignaldiscovered/1` message also adds the signals that the stored
+list of the same time lacks, and is then counted as `applied`. This completes
+lists for which a build without list merging kept only one of several messages:
+
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" replay \
+  --schema fsssignaldiscovered/1 --include-projected --limit 10000000 --apply
+```
+
+For days that are no longer in the spool, import the finalized
+`Journal.FSSSignalDiscovered` archives with the regular `download` and `import`
+commands. Days that were already imported need a fresh sync root with the
+identical scope and the same writer database. Both ways can run more than once
+and in any order. Only messages with the time of a stored list can add to it, and
+signals that neither the spool nor an archive holds stay missing. A repeat that
+adds nothing costs one read of the system row and does not write it.
+
 `replay` can run beside the worker, capture and retention. It never moves the
 ACK and never selects a message above it. With `--include-projected`, automatic
 retention deletes only messages the replay has already passed, unless usage
@@ -2032,7 +2049,8 @@ body attribute clocks older than their body's `updateTime` lagged it by
 about one day at the median and up to 4.2 years.
 EDDN fields use their message timestamp. The newest observation time wins
 for each stored field, so an EDDN faction update between the selected Spansh
-clock and the system date wins in either ingest order.
+clock and the system date wins in either ingest order. Lists of system signals
+that share a time are united.
 
 System records written before the oldest-clock rule stamped every
 system-scoped field with the system `date`. Replay keeps those stamps because

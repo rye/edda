@@ -223,7 +223,15 @@ pub(crate) async fn ingest(
 			conflicts.push(patch.key);
 			continue;
 		}
-		let (changed, dropped) = merge(data, provenance, &patch.data, &patch.time, "", &source);
+		let (changed, dropped) = merge(
+			patch.kind,
+			data,
+			provenance,
+			&patch.data,
+			&patch.time,
+			"",
+			&source,
+		);
 		older += dropped;
 		if changed > 0 {
 			gains.push(patch);
@@ -301,7 +309,15 @@ mod tests {
 	fn merged(observations: &[(&Value, &str, &str)]) -> (Value, Value) {
 		let (mut data, mut provenance) = (json!({}), json!({}));
 		for (value, time, source) in observations {
-			merge(&mut data, &mut provenance, value, time, source, source);
+			merge(
+				"system",
+				&mut data,
+				&mut provenance,
+				value,
+				time,
+				source,
+				source,
+			);
 		}
 		(data, provenance)
 	}
@@ -398,7 +414,15 @@ mod tests {
 		let (mut data, mut provenance) = merged(&[(&k, EARLY, "route:a")]);
 		let before = provenance.clone();
 		assert_eq!(
-			merge(&mut data, &mut provenance, &k, LATE, "later", "route:b"),
+			merge(
+				"system",
+				&mut data,
+				&mut provenance,
+				&k,
+				LATE,
+				"later",
+				"route:b"
+			),
 			(0, 0)
 		);
 		assert_eq!(provenance, before);

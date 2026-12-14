@@ -515,6 +515,82 @@ async fn held_routes_and_docking_fill_gaps_and_never_replace_newer_data() -> Res
 	Ok(())
 }
 
+/// Earlier builds kept one of several signal lists with the same time. Repeating
+/// the messages, from the spool or from a finalized archive, completes it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn repeated_signal_lists_are_completed_from_the_spool_or_an_archive() -> Result<()> {
+	const SIGNALS: &str = "SELECT jsonb_array_length(data->'signals')::bigint \
+		FROM edda_galaxy.entity WHERE kind = 'system' AND key = '1'";
+	let list = |signal: &str| {
+		message(
+			"fsssignaldiscovered/1",
+			&json!({"event":"FSSSignalDiscovered","timestamp":"2026-10-31T00:00:00Z","StarSystem":"Alpha","SystemAddress":1,"StarPos":[1,0,0],
+				"signals":[{"timestamp":"2026-10-31T00:00:00Z","SignalName":signal}]}),
+		)
+	};
+	let lists = ["CARRIER A", "CARRIER B", "CARRIER C"].map(list);
+	let mut fixture = Fixture::start().await?;
+	fixture.project(&lists).await?;
+	assert_eq!(fixture.scalar(SIGNALS).await?, 3);
+	let lose = "UPDATE edda_galaxy.entity \
+		SET data = jsonb_set(data, '{signals}', jsonb_build_array(data->'signals'->0)) \
+		WHERE kind = 'system'";
+	let repeat = &[
+		"--schema",
+		"fsssignaldiscovered/1",
+		"--include-projected",
+		"--apply",
+	];
+
+	sqlx::query(lose).execute(&mut fixture.db).await?;
+	let repaired = fixture.replay(repeat).await?;
+	assert_eq!(
+		results(&repaired),
+		counts([("applied", 2), ("duplicate", 1)])
+	);
+	assert_eq!(fixture.scalar(SIGNALS).await?, 3);
+	let again = fixture.replay(repeat).await?;
+	assert_eq!(results(&again), counts([("duplicate", 3)]));
+
+	sqlx::query(lose).execute(&mut fixture.db).await?;
+	let mut encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
+	for list in &lists {
+		serde_json::to_writer(&mut encoder, list)?;
+		std::io::Write::write_all(&mut encoder, b"\n")?;
+	}
+	let source = fixture.root().join("signals.jsonl.bz2");
+	std::fs::write(&source, encoder.finish()?)?;
+	let start: DateTime<Utc> = "2026-10-31T00:00:00Z".parse()?;
+	let archive = crate::download::Artifact {
+		url: "https://example.invalid/Journal.FSSSignalDiscovered-2026-10-31.jsonl.bz2".into(),
+		bytes: std::fs::metadata(&source)?.len(),
+		sha256: Some(storage::hash(&source)?),
+		etag: "\"signals-fixture\"".into(),
+		encoding: "bzip2".into(),
+		kind: "archive".into(),
+		coverage_start: start,
+		coverage_end: start + chrono::Duration::days(1),
+	};
+	crate::download::adopt(fixture.root(), &archive, &source)?;
+	let (interrupted, outcome) = Box::pin(crate::import_with_shutdown(
+		fixture.root(),
+		Some(&fixture.url),
+		&archive,
+		16_777_216,
+		&fixture.guard,
+		crate::ImportMode::Local {
+			month_mode: crate::MonthMode::Normal,
+		},
+		std::future::pending(),
+	))
+	.await?;
+	assert!(!interrupted);
+	assert_eq!(outcome.duplicates, 1);
+	assert_eq!(fixture.scalar(SIGNALS).await?, 3);
+	Ok(())
+}
+
 /// The reason each held message has now, by sequence.
 fn held(root: &Path) -> Result<BTreeMap<u64, (String, Option<String>)>> {
 	Ok(Ledger::open(root)?

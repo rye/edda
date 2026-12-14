@@ -305,9 +305,10 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 			}
 		}
 		await apply("-c", "CREATE ROLE edda_fixture_report LOGIN");
+		expect(JSON.parse(await read()).status).toBe("permission_required");
+		await apply("-c", "GRANT USAGE ON SCHEMA edda_galaxy TO edda_fixture_report");
 		expect(JSON.parse(await read()).status).toBe("migration_required");
-		await apply("-c", "GRANT USAGE ON SCHEMA edda_galaxy TO edda_fixture_report",
-			"-f", join(repo, "migrations/0060_galaxy_query_performance.sql"));
+		await apply("-f", join(repo, "migrations/0060_galaxy_query_performance.sql"));
 		expect(JSON.parse(await read()).status).toBe("permission_required");
 		await apply("-c", `
 			GRANT SELECT ON edda_galaxy.query_statement, edda_galaxy.query_component, edda_galaxy.query_window,

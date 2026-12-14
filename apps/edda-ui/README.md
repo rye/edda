@@ -82,6 +82,7 @@ nobody. Without it the timeline still opens, and shows live EDDN as unknown.
 name:
 
 ```sql
+GRANT USAGE ON SCHEMA edda_galaxy TO dashboard_login;
 GRANT SELECT ON edda_galaxy.query_statement, edda_galaxy.query_component,
 	edda_galaxy.query_window, edda_galaxy.query_window_summary,
 	edda_galaxy.query_finding, edda_galaxy.query_collector_status TO dashboard_login;

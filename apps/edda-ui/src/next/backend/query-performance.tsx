@@ -9,7 +9,7 @@ import { FeedStatus, Metrics } from "../shared";
 /** What to do when the feed has no report at all. */
 const feedRemedies: Record<string, string> = {
 	migration_required: "The query performance tables are missing. Run edda-galaxy-sync migrate, then restart the maintain service.",
-	permission_required: "The dashboard's database login cannot read the report. Grant it SELECT on the edda_galaxy.query_* tables.",
+	permission_required: "The dashboard's database login cannot read the report. Grant it USAGE on the edda_galaxy schema and SELECT on its query_* tables.",
 	not_configured: "The dashboard has no database connection, so it cannot read the report.",
 };
 /** What to do about a collector that is not collecting. */

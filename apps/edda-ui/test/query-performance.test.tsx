@@ -35,7 +35,7 @@ test("statements show their cost, origin and a plan labeled as an estimate", () 
 test("a feed without a report says what is missing", () => {
 	expect(render()).toContain("Loading…");
 	expect(render({ status: "migration_required" })).toContain("Run edda-galaxy-sync migrate");
-	expect(render({ status: "permission_required" })).toContain("SELECT on the edda_galaxy.query_* tables");
+	expect(render({ status: "permission_required" })).toContain("SELECT on its query_* tables");
 	for (const status of ["migration_required", "permission_required", "unavailable"]) {
 		expect(render({ status })).not.toContain("No open findings");
 	}

@@ -1006,6 +1006,12 @@ async fn import_verified(
 						&format!("edgalaxydata:{identity}"),
 					)) {
 						Ok(report) => {
+							// Counting it would complete the file without its data.
+							ensure!(
+								report.classification != edda_galaxy::stock::UNSUPPORTED,
+								"archive import stopped: {}",
+								edda_galaxy::stock::MISSING
+							);
 							duplicates += u64::from(report.duplicate);
 							progress.skipped_future_patches += report.skipped_future_patches;
 							progress.dropped_older_fields += report.dropped_older_fields;
@@ -1110,6 +1116,14 @@ async fn retry_rejected(
 				continue;
 			}
 		};
+		if report["report"]["classification"] == edda_galaxy::stock::UNSUPPORTED {
+			eprintln!(
+				"still rejected {}: {}",
+				p.display(),
+				edda_galaxy::stock::MISSING
+			);
+			continue;
+		}
 		atomic(
 			&p.with_extension("projected.json"),
 			&json!({"schema":v["$schemaRef"],"report":report}),

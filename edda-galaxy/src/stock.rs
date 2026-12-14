@@ -16,6 +16,9 @@ const EDDN: i16 = 3;
 /// from the nearby systems. Both find the same stations.
 const SPARSE: i64 = 256;
 const MAX_RADIUS_LY: f64 = 1_000.0;
+/// Outcome of a message that cannot be stored because the table is missing.
+pub const UNSUPPORTED: &str = "unsupported_schema";
+pub const MISSING: &str = "the station stock table is missing; run migrate (migration 0063)";
 
 /// What a list holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,10 +28,22 @@ pub enum Kind {
 }
 
 impl Kind {
-	pub(crate) fn of_schema(schema: &str) -> Option<Self> {
+	/// What messages of a schema such as `outfitting/2` list.
+	#[must_use]
+	pub fn of_schema(schema: &str) -> Option<Self> {
 		match schema {
 			"outfitting/2" | "outfitting/3" => Some(Self::Module),
 			"shipyard/2" => Some(Self::Ship),
+			_ => None,
+		}
+	}
+
+	/// What messages of an archive family list.
+	#[must_use]
+	pub fn of_archive_family(family: &str) -> Option<Self> {
+		match family {
+			"Outfitting" => Some(Self::Module),
+			"Shipyard" => Some(Self::Ship),
 			_ => None,
 		}
 	}
@@ -88,7 +103,8 @@ fn symbol(name: &str) -> String {
 }
 
 /// Merge the station's name and position, and its list when the message is Live,
-/// in one transaction.
+/// in one transaction. Without the table nothing is merged, and the message has
+/// the outcome of an unsupported schema, so that it stays held.
 pub(crate) async fn ingest(
 	db: &mut PgConnection,
 	kind: Kind,
@@ -99,6 +115,14 @@ pub(crate) async fn ingest(
 	latest: &str,
 ) -> Result<IngestReport> {
 	let symbols = kind.list(message)?;
+	if !installed(db).await? {
+		static WARNED: Once = Once::new();
+		WARNED.call_once(|| eprintln!("warning: {MISSING}. Its messages stay held"));
+		return Ok(IngestReport {
+			classification: UNSUPPORTED,
+			..crate::ignored()
+		});
+	}
 	let station = patches.first().context("station identity missing")?;
 	let (market, time) = (station.key.clone(), station.time.clone());
 	let mut tx = db.begin().await?;
@@ -135,15 +159,6 @@ async fn write(
 	time: &str,
 	symbols: &[String],
 ) -> Result<(bool, bool)> {
-	if !installed(db).await? {
-		static WARNED: Once = Once::new();
-		WARNED.call_once(|| {
-			eprintln!(
-				"warning: station stock: table missing; run migrate (migration 0063). Projection continues"
-			);
-		});
-		return Ok((false, false));
-	}
 	Ok(sqlx::query_as(include_str!("station_stock.sql"))
 		.bind(market)
 		.bind(kind.as_str())
@@ -154,7 +169,11 @@ async fn write(
 		.await?)
 }
 
-async fn installed(db: &mut PgConnection) -> Result<bool> {
+/// Whether the table exists, which migration 0063 creates.
+///
+/// # Errors
+/// Returns an error if the database read fails.
+pub async fn installed(db: &mut PgConnection) -> Result<bool> {
 	Ok(
 		sqlx::query_scalar("SELECT to_regclass('edda_galaxy.station_stock') IS NOT NULL")
 			.fetch_one(db)

@@ -199,6 +199,14 @@ pub(crate) fn drop_contradicted(before: &Value, data: &mut Value, provenance: &m
 	(count - provenance.len()) as u64
 }
 
+/// A stock message has no system address. Repeating the stored system confirms
+/// the stored position and must not replace it with less.
+fn confirm_position(patch: &mut Patch, stored: &Value) {
+	if stored["system"] == patch.data["position"]["system"] {
+		patch.data["position"] = stored.clone();
+	}
+}
+
 /// Apply only the patches that change a stored field. Most routes repeat known
 /// systems, and those must not write entity or evidence rows.
 pub(crate) async fn ingest(
@@ -231,12 +239,8 @@ pub(crate) async fn ingest(
 			conflicts.push(patch.key);
 			continue;
 		}
-		// The message has no system address. Repeating the stored system confirms
-		// the stored position and must not replace it with less.
-		if matches!(identity, Identity::Stock(_))
-			&& data["position"]["system"] == patch.data["position"]["system"]
-		{
-			patch.data["position"] = data["position"].clone();
+		if matches!(identity, Identity::Stock(_)) {
+			confirm_position(&mut patch, &data["position"]);
 		}
 		let (changed, dropped) = merge(
 			patch.kind,
@@ -249,6 +253,22 @@ pub(crate) async fn ingest(
 		);
 		older += dropped;
 		if changed > 0 {
+			if matches!(identity, Identity::Stock(_)) {
+				// A visit may have stored an address since the read above. The
+				// caller's transaction keeps this lock until the patch is applied.
+				let position: Option<Option<Value>> = sqlx::query_scalar(
+					"SELECT data->'position' FROM edda_galaxy.entity
+					 WHERE world=$1 AND kind=$2 AND key=$3 FOR UPDATE",
+				)
+				.bind(world)
+				.bind(patch.kind)
+				.bind(&patch.key)
+				.fetch_optional(&mut *db)
+				.await?;
+				if let Some(position) = position.flatten() {
+					confirm_position(&mut patch, &position);
+				}
+			}
 			gains.push(patch);
 		}
 	}

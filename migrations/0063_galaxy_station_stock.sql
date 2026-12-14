@@ -18,7 +18,11 @@ CREATE TABLE edda_galaxy.station_stock (
 	PRIMARY KEY (market_id, kind)
 ) WITH (fillfactor = 50, toast_tuple_target = 128);
 
-CREATE INDEX galaxy_station_stock_symbols ON edda_galaxy.station_stock USING gin (symbols);
+-- Every changed list adds hundreds of entries. PostgreSQL merges them in batches of
+-- gin_pending_list_limit, here 4 MB whatever the server is set to. Batches of
+-- 64 kB write ten times as much WAL.
+CREATE INDEX galaxy_station_stock_symbols ON edda_galaxy.station_stock USING gin (symbols)
+	WITH (gin_pending_list_limit = 4096);
 
 COMMENT ON TABLE edda_galaxy.station_stock IS
 	'Newest reported list of modules or ships for sale at a station. No row means that no list was reported.';

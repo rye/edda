@@ -58,6 +58,14 @@ async fn station(db: &mut PgConnection) -> Result<(Value, Value)> {
 	let provenance = expand_provenance(&provenance, &data)?;
 	Ok((data, provenance))
 }
+async fn versions_without_stock(db: &mut PgConnection) -> Result<Vec<String>> {
+	Ok(sqlx::query_scalar(
+		"SELECT concat_ws(' ',key,ctid,xmin) FROM edda_galaxy.entity
+		 UNION ALL SELECT concat_ws(' ',hash,ctid,xmin) FROM edda_galaxy.evidence ORDER BY 1",
+	)
+	.fetch_all(db)
+	.await?)
+}
 /// Physical row versions of everything a message may write.
 async fn versions(db: &mut PgConnection) -> Result<Vec<String>> {
 	Ok(sqlx::query_scalar(
@@ -465,8 +473,11 @@ async fn the_table_is_added_after_later_migrations() -> Result<()> {
 	.execute(&mut db)
 	.await?;
 	let outfitting = message("outfitting/2", DAY_1, "Home", &json!(["a"]));
+	// Held like an unsupported schema: nothing is written, not even the station.
+	let before = versions_without_stock(&mut db).await?;
 	let report = ingest_eddn(&mut db, &outfitting, "before upgrade").await?;
-	assert_eq!((report.classification, report.applied), ("applied", 2));
+	assert_eq!((report.classification, report.applied), (UNSUPPORTED, 0));
+	assert_eq!(versions_without_stock(&mut db).await?, before);
 
 	migrate_online(&mut db).await?;
 	migrate(&mut db).await?;
@@ -480,8 +491,63 @@ async fn the_table_is_added_after_later_migrations() -> Result<()> {
 	assert_eq!(versions, [62, 63, 65, 66]);
 	// The same connection starts projecting, also from a replay.
 	let report = ingest_eddn(&mut db, &outfitting, "replay").await?;
-	assert_eq!((report.classification, report.applied), ("applied", 1));
+	assert_eq!((report.classification, report.applied), ("applied", 3));
 	assert_eq!(rows(&mut db).await?.len(), 1);
+	pg.stop().await?;
+	Ok(())
+}
+
+/// A visit commits an address after the message read a position without one.
+#[tokio::test]
+#[ignore = "requires owned isolated PostgreSQL"]
+async fn a_concurrent_visit_keeps_its_system_address() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	migrate_online(&mut db).await?;
+	let list = json!(["a"]);
+	ingest_eddn(
+		&mut db,
+		&message("outfitting/2", DAY_1, "Home", &list),
+		"eddn",
+	)
+	.await?;
+	let docked = json!({
+		"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0"},
+		"message":{"event":"Docked","timestamp":DAY_2,"StarSystem":"Home","SystemAddress":7,
+			"StarPos":[0,0,0],"MarketID":42,"StationName":"Port","StationType":"Outpost"}
+	});
+	let mut visit = db.begin().await?;
+	ingest_eddn(&mut visit, &docked, "eddn").await?;
+
+	let mut other = database.connect().await?;
+	let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+		.fetch_one(&mut other)
+		.await?;
+	let later = message("outfitting/2", DAY_3, "Home", &list);
+	let writer = tokio::spawn(async move { ingest_eddn(&mut other, &later, "eddn").await });
+	let mut watch = database.connect().await?;
+	tokio::time::timeout(std::time::Duration::from_secs(10), async {
+		while !sqlx::query_scalar::<_, bool>("SELECT cardinality(pg_blocking_pids($1))>0")
+			.bind(pid)
+			.fetch_one(&mut watch)
+			.await?
+		{
+			tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+		}
+		anyhow::Ok(())
+	})
+	.await??;
+	visit.commit().await?;
+	writer.await??;
+
+	let (data, provenance) = station(&mut watch).await?;
+	assert_eq!(
+		data["position"],
+		json!({"system":"Home","systemAddress":"7"})
+	);
+	assert_eq!(provenance["position"][0], "2026-10-03T00:00:00.000000000Z");
+	drop((db, watch));
 	pg.stop().await?;
 	Ok(())
 }

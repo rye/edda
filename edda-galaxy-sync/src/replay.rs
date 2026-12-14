@@ -27,7 +27,7 @@ use edda_eddn::{
 	reservation::Reservation,
 	retention,
 };
-use edda_galaxy::{eddn_short_schema, storage_limit::StorageLimit};
+use edda_galaxy::{eddn_short_schema, stock, storage_limit::StorageLimit};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -429,7 +429,15 @@ impl<'a> Projector<'a> {
 		connections: &edda_eddn::Connections,
 		scope: &'a Scope,
 		guard: &'a ResourceGuard,
+		filter: &Filter,
 	) -> Result<Self> {
+		let mut db = projection_db(url).await?;
+		let stock = |schema: &String| stock::Kind::of_schema(schema).is_some();
+		ensure!(
+			!filter.schemas.iter().any(stock) || stock::installed(&mut db).await?,
+			"replay refused: {}",
+			stock::MISSING
+		);
 		Ok(Self {
 			root,
 			queue,
@@ -437,7 +445,7 @@ impl<'a> Projector<'a> {
 			guard,
 			limit: StorageLimit::load(root)?,
 			budget: budget::Monitor::load(root)?,
-			db: projection_db(url).await?,
+			db,
 			quarantine: edda_eddn::Quarantine::sharing(connections),
 			patience: Patience::new(Duration::ZERO, std::future::pending()),
 			entries: Vec::new(),
@@ -611,14 +619,15 @@ async fn run_on(
 		reservation.keep_from(from)?;
 	}
 	let oldest = queue.read(Reader::oldest)?;
+	let filter = Filter::new(options);
 	let mut projector = if options.apply {
-		Some(Projector::open(root, url, &queue, connections, &scope, guard).await?)
+		Some(Projector::open(root, url, &queue, connections, &scope, guard, &filter).await?)
 	} else {
 		None
 	};
 	let mut selection = Selection {
 		queue: &queue,
-		filter: Filter::new(options),
+		filter,
 		include_projected: options.include_projected,
 		next: from.max(oldest.map_or(1, |(sequence, _)| sequence)),
 		through: options.through.unwrap_or(u64::MAX).min(ack),

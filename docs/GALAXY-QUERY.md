@@ -201,7 +201,7 @@ same credential, body cap and deadlines as the other searches.
 | --- | --- | --- |
 | `value` | Estimated mapped value above the projection's floor | `body_value`, migration 0054 |
 | `biology` | At least one biological signal or reported genus | `body_signal`, migration 0053 |
-| `first_footfall` | Landable, with no footfall reported and no exobiology scan | `body_footfall`, migration 0065 |
+| `first_footfall` | Landable, with no footfall or exobiology scan reported in the last 180 days | `body_footfall`, migration 0065 |
 
 A body must satisfy every given cutoff. An unknown value never satisfies one.
 

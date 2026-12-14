@@ -1856,8 +1856,10 @@ the identical scope and the same writer database, because a completed import
 checkpoint is not repeated. `fill-gaps` also skips days that have a receipt.
 
 **Stored exobiology scans.** An earlier worker stored species without marking
-their bodies. Run this once after the updated worker has started, with the
-worker's own global options:
+their bodies. Run this once after the updated worker has started, and after every
+`import`, `fill-gaps` or `replay --apply` of an earlier build has ended, with the
+worker's own global options. If one of them was still running, run it again
+afterward:
 
 ```sh
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" replay-organic-footfall

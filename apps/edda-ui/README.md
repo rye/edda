@@ -539,8 +539,8 @@ is unavailable. The import map continues to show historical import coverage.
 - **Exploration** finds the nearest bodies with no footfall reported, a high
   estimated scan value or biological signals, through
   `POST /v1/dashboard/search/exploration`. "No footfall reported" is what a
-  public scan said at the time shown. Bodies with a public exobiology scan are
-  left out. Someone may have landed since.
+  public scan said at the time shown. Bodies with a public exobiology scan in
+  the last 180 days are left out. Someone may have landed since.
 
 Every search is measured from the commander's last confirmed position unless a
 center system is chosen. The result names the center that was used and how old

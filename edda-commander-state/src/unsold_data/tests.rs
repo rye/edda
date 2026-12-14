@@ -41,6 +41,15 @@ fn map(system: u64, body: u64, probes: u64) -> Value {
 		"BodyName":"Synthetic", "ProbesUsed":probes, "EfficiencyTarget":6})
 }
 
+fn honk(system: u64, bodies: u64) -> Value {
+	json!({"event":"FSSDiscoveryScan","SystemAddress":system,"SystemName":"Synthetic",
+		"BodyCount":bodies,"NonBodyCount":7})
+}
+
+fn embark() -> Value {
+	json!({"event":"Embark","SRV":false,"Taxi":false,"Multicrew":false})
+}
+
 fn sale(systems: &[(&str, u64)], base: u64, bonus: u64) -> Value {
 	let rows: Vec<_> = systems
 		.iter()
@@ -420,8 +429,13 @@ fn malformed_events_change_no_holdings_and_are_counted() {
 	assert_eq!(data.systems(), expected.systems());
 	assert_eq!(data.organisms(), expected.organisms());
 	assert_eq!(data.sales().len(), 0);
-	assert_eq!(data.omissions().invalid_events, 7);
-	assert!(!data.omissions().truncated());
+	let omitted = data.omissions();
+	assert_eq!((omitted.invalid_events, omitted.invalid_sales), (3, 4));
+	assert!(omitted.truncated() && omitted.may_overstate());
+	assert!(
+		!reduce(&malformed[..3]).omissions().may_overstate(),
+		"a lost scan can't overstate what is held"
+	);
 
 	let mut data = UnsoldData::default();
 	let mut untimed = scan(1, "Alpha", 1);
@@ -435,6 +449,7 @@ fn every_bound_holds_and_reports_what_it_left_out() {
 	let limits = Limits {
 		unsold_bodies: 2,
 		unsold_organisms: 1,
+		discovery_scans: 1,
 		system_names: 2,
 		species_values: 1,
 		sales: 1,
@@ -451,6 +466,9 @@ fn every_bound_holds_and_reports_what_it_left_out() {
 			scan(3, "Gamma", 1),
 			analyse(1, 1, "$A;"),
 			analyse(1, 1, "$B;"),
+			honk(4, 9),
+			honk(4, 9),
+			honk(5, 9),
 		],
 	);
 	assert_eq!(unsold(&data), [1, 2]);
@@ -460,9 +478,10 @@ fn every_bound_holds_and_reports_what_it_left_out() {
 		(
 			omitted.unsold_bodies,
 			omitted.unsold_organisms,
+			omitted.discovery_scans,
 			omitted.system_names
 		),
-		(1, 1, 1)
+		(1, 1, 1, 1)
 	);
 	assert!(omitted.truncated());
 
@@ -474,8 +493,10 @@ fn every_bound_holds_and_reports_what_it_left_out() {
 			sale(&[("Alpha", 1), ("Beta", 1)], 1, 0),
 			organic_sale(&[("$A;", 1, 0), ("$B;", 1, 0)]),
 			sale(&[("Alpha", 1), ("Beta", 1)], 1, 0),
+			embark(),
 			json!({"event":"Died"}),
 			scan(1, "Alpha", 1),
+			embark(),
 			json!({"event":"Died"}),
 		],
 	);
@@ -507,4 +528,222 @@ fn a_rebuild_from_the_same_prefix_is_identical() {
 	let live = reduce(&events);
 	assert!(live.sales().len() > 10);
 	assert_eq!(live, reduce(&events));
+}
+
+#[test]
+fn a_discovery_scan_credits_every_body_but_the_arrival_star() {
+	let star = |body: u64, distance: f64| {
+		json!({"event":"Scan","ScanType":"AutoScan","SystemAddress":1,"StarSystem":"Alpha",
+			"BodyID":body,"BodyName":format!("Alpha {body}"),"StarType":"M","StellarMass":0.5,
+			"DistanceFromArrivalLS":distance,"WasDiscovered":true,"WasMapped":false})
+	};
+	let mut planet = scan(1, "Alpha", 3);
+	let first_discovered = value(&planet).scan_credits;
+	planet["WasDiscovered"] = json!(true);
+	let third = value(&planet).scan_credits / 3;
+	assert!(third > 500 && first_discovered > value(&planet).scan_credits);
+	planet["WasDiscovered"] = json!(false);
+	let mut belt = scan(1, "Alpha", 4);
+	belt.as_object_mut().unwrap().remove("PlanetClass");
+	belt["BodyName"] = json!("Alpha A Belt Cluster 4");
+	let mut moon = scan(1, "Alpha", 5);
+	moon["PlanetClass"] = json!("Icy body");
+	moon["TerraformState"] = json!("");
+	assert!(value(&moon).scan_credits / 3 < 500);
+	let second_star = value(&star(2, 900.0)).scan_credits / 3;
+	assert!(second_star < 500, "the minimum is for planets only");
+	// Six bodies: the arrival star, a second star, the planet, the moon and two
+	// that were never scanned.
+	let mut events = vec![
+		star(1, 0.0),
+		star(2, 900.0),
+		planet.clone(),
+		moon.clone(),
+		belt,
+		honk(1, 6),
+	];
+	let credit = second_star + third + 3 * 500;
+	let check = |events: &[Value]| {
+		let totals = reduce(events).exploration();
+		let bodies =
+			2 * value(&star(1, 0.0)).scan_credits + first_discovered + value(&moon).scan_credits;
+		assert_eq!(totals.body_credits, Some(bodies));
+		assert_eq!(totals.discovery_scan_credits, Some(credit));
+		assert_eq!(totals.estimated_credits, Some(bodies + credit));
+		assert_eq!(totals.minimum_credit_bodies, 2);
+	};
+	check(&events);
+	events.push(honk(1, 6));
+	check(&events);
+	// The order doesn't matter.
+	events.rotate_right(1);
+	events.pop();
+	check(&events);
+	// A map raises the body's value and leaves the discovery credit alone.
+	let mapped = reduce(&[&events[..], &[map(1, 3, 9)]].concat()).exploration();
+	assert_eq!(mapped.discovery_scan_credits, Some(credit));
+
+	events.push(sale(&[("Alpha", 5)], 1, 0));
+	let sold = reduce(&events);
+	let detail = exploration_sale(sold.sales().next().unwrap());
+	assert_eq!(detail.held.discovery_scan_credits, Some(credit));
+	assert_eq!(detail.systems[0].discovery_scan_credits, Some(credit));
+	// The credit was paid. A later scan doesn't bring it back.
+	events.push(planet);
+	let rescanned = reduce(&events).exploration();
+	assert_eq!(rescanned.discovery_scan_credits, None);
+
+	events.extend([honk(1, 5), embark(), json!({"event":"Died"})]);
+	let dead = reduce(&events);
+	assert_eq!(dead.exploration().discovery_scan_credits, None);
+	assert_eq!(
+		dead.losses()[0].exploration.discovery_scan_credits,
+		Some(third + 3 * 500)
+	);
+}
+
+#[test]
+fn a_discovery_scan_without_a_held_body_is_counted_and_not_listed() {
+	let mut events = vec![jump(1, "Alpha"), honk(1, 5)];
+	let data = reduce(&events);
+	assert_eq!(data.exploration(), ExplorationTotals::default());
+	assert_eq!(data.systems(), []);
+	assert_eq!(data.discovery_scan_only_systems(), 1);
+	let lost = reduce(&[&events[..], &[json!({"event":"Died"})]].concat());
+	assert_eq!(lost.discovery_scan_only_systems(), 0);
+	events.push(scan(1, "Alpha", 1));
+	let data = reduce(&events);
+	assert_eq!(data.discovery_scan_only_systems(), 0);
+	assert_eq!(data.exploration().minimum_credit_bodies, 3);
+}
+
+/// Holds one system and one sample, applies `events`, then dies.
+fn die_after(events: &[Value]) -> Vec<Value> {
+	let held = [jump(1, "Alpha"), scan(1, "Alpha", 1), analyse(1, 1, "$A;")];
+	[&held[..], events, &[json!({"event":"Died"})]].concat()
+}
+
+#[test]
+fn only_a_lost_ship_loses_exploration_data_for_certain() {
+	let on = |kind: &str, flags: &[(&str, bool)]| {
+		let mut event = json!({"event":kind,"StarSystem":"Alpha","SystemAddress":1});
+		for (flag, value) in flags {
+			event[flag] = json!(value);
+		}
+		event
+	};
+	let walk = on("Disembark", &[("SRV", false)]);
+	let drive = on("LaunchSRV", &[("PlayerControlled", true)]);
+	for (events, vehicle) in [
+		(vec![], Vehicle::Ship),
+		(vec![walk.clone()], Vehicle::OnFoot),
+		(vec![walk.clone(), embark()], Vehicle::Ship),
+		(
+			vec![walk.clone(), on("Embark", &[("SRV", true)])],
+			Vehicle::Srv,
+		),
+		(
+			vec![walk, on("Embark", &[("Taxi", true)])],
+			Vehicle::Unknown,
+		),
+		(vec![drive.clone()], Vehicle::Srv),
+		(
+			vec![on("LaunchSRV", &[("PlayerControlled", false)])],
+			Vehicle::Ship,
+		),
+		(vec![drive, on("DockSRV", &[])], Vehicle::Ship),
+		(vec![on("Location", &[("OnFoot", true)])], Vehicle::OnFoot),
+		(vec![on("Location", &[("InSRV", true)])], Vehicle::Srv),
+		(vec![on("Location", &[("Taxi", false)])], Vehicle::Ship),
+		(vec![on("Location", &[])], Vehicle::Unknown),
+		(
+			vec![on("FSDJump", &[("Multicrew", true)])],
+			Vehicle::Unknown,
+		),
+	] {
+		let events = die_after(&events);
+		let data = reduce(&events);
+		let death = data.last_death().unwrap();
+		let time = death.evidence.clone();
+		assert_eq!(death.vehicle, vehicle, "{events:?}");
+		assert_eq!(time.sequence, events.len() as u64);
+		assert_eq!(data.organisms(), []);
+		assert_eq!(data.lost_organisms().len(), 1);
+		if vehicle == Vehicle::Ship {
+			assert_eq!(death.rule, DeathRule::EverythingLost);
+			assert_eq!(data.systems(), []);
+			assert_eq!(data.lost_systems().len(), 1);
+		} else {
+			assert_eq!(death.rule, DeathRule::ExplorationPossiblyLost);
+			assert_eq!(data.systems()[0].possibly_lost, Some(time));
+			assert_eq!(data.exploration().possibly_lost_systems, 1);
+			assert_eq!(data.lost_systems(), []);
+		}
+	}
+	// One death says nothing about the place of the next.
+	let mut events = die_after(&[]);
+	events.extend([scan(2, "Beta", 1), json!({"event":"Died"})]);
+	let data = reduce(&events);
+	assert_eq!(data.last_death().unwrap().vehicle, Vehicle::Unknown);
+	assert_eq!(unsold(&data), [2]);
+}
+
+#[test]
+fn the_way_back_confirms_or_contradicts_a_lost_ship() {
+	let back = |option: &str| json!({"event":"Resurrect","Option":option,"Cost":0});
+	let taxi = json!({"event":"Embark","Taxi":true});
+	let walk = json!({"event":"Disembark"});
+	for (before, option, lost) in [
+		(None, "rebuy", true),
+		(None, "free", true),
+		(None, "rejoin", false),
+		(Some(&taxi), "rebuy", true),
+		(Some(&taxi), "rejoin", false),
+		(Some(&walk), "rebuy", false),
+	] {
+		let mut events = die_after(before.map_or_default(std::slice::from_ref));
+		let held = reduce(&events[..events.len() - 1]).exploration();
+		events.push(back(option));
+		let data = reduce(&events);
+		assert_eq!(unsold(&data).is_empty(), lost, "{before:?} {option}");
+		assert_eq!(data.lost_systems().is_empty(), !lost);
+		assert_eq!(
+			data.last_death().unwrap().rule == DeathRule::EverythingLost,
+			lost
+		);
+		if !lost {
+			let totals = data.exploration();
+			assert_eq!(totals.possibly_lost_systems, 1);
+			assert_eq!(totals.estimated_credits, held.estimated_credits);
+		}
+		// A later, unrelated one changes nothing.
+		events.extend([jump(3, "Gamma"), back("rejoin"), back("rebuy")]);
+		assert_eq!(unsold(&reduce(&events)), unsold(&data));
+	}
+}
+
+#[test]
+fn a_new_commander_starts_with_nothing_sold_or_lost() {
+	for kind in ["ClearSavedGame", "NewCommander"] {
+		let mut events = die_after(&[]);
+		events.extend([
+			scan(2, "Beta", 1),
+			honk(3, 4),
+			organic_sale(&[("$A;", 100, 0)]),
+			analyse(2, 1, "$A;"),
+			json!({"event":kind}),
+		]);
+		assert_eq!(reduce(&events), UnsoldData::default(), "{kind}");
+	}
+}
+
+#[test]
+fn unreadable_lines_are_counted_and_may_overstate_holdings() {
+	let mut data = reduce(&[scan(1, "Alpha", 1)]);
+	assert!(!data.omissions().truncated());
+	data.unreadable_line();
+	data.apply(&json!({"timestamp":"2026-01-01T00:00:00Z"}), 3);
+	assert_eq!(data.omissions().unreadable_lines, 2);
+	assert!(data.omissions().truncated() && data.omissions().may_overstate());
+	assert_eq!(unsold(&data), [1]);
 }

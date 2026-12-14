@@ -31,9 +31,11 @@ pub(crate) fn view(
 		"schema_version": 1,
 		"unsold": {
 			"estimated_credits": estimated_credits,
+			"last_death": data.last_death(),
 			"oldest": oldest,
 			"exploration": exploration,
 			"exobiology": exobiology,
+			"discovery_scan_only_systems": data.discovery_scan_only_systems(),
 		},
 		"page": page(data, query, limit),
 		"coverage": {
@@ -41,6 +43,7 @@ pub(crate) fn view(
 			"received_through": received_through.to_string(),
 			"transport_gap": gap,
 			"truncated": omissions.truncated(),
+			"holdings_may_be_overstated": gap || omissions.may_overstate(),
 			"omitted": omissions,
 		},
 		"limits": {
@@ -51,11 +54,11 @@ pub(crate) fn view(
 			"losses": LIMITS.losses,
 		},
 		"estimate_excludes": [
-			"discovery_scan_credit",
-			"full_system_bonuses",
+			"discovery_scan_credit_above_minimum_for_unscanned_bodies",
+			"full_system_bonuses_for_first_discoverer",
 			"first_logged_bonus",
 		],
-		"caveat": "Estimates from the commander's own journal, not guaranteed payouts. Unvalued items are counted, never priced at zero.",
+		"caveat": "Estimates are usually lower than the real payout, mostly because unscanned bodies are credited only the minimum. Items without a value are counted, never priced at zero. After a death on foot, in an SRV or in an unclear place, exobiology data counts as lost and exploration data stays held, marked as possibly lost.",
 	}))
 }
 

@@ -163,7 +163,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Report exploration and exobiology data that the commander holds and has not sold, rebuilt from their own journal: estimated credits, counts, the oldest unsold record, past sales compared with their estimates, and data lost at each death. Estimates come from the body value formula and the commander's own earlier species sales. They leave out credit for discovery scans and full systems, so they usually run low. Items without an estimate are counted by reason, never as zero. A system marked possibly_sold shares its name with another one in a sale. Read coverage before you treat an empty list as nothing held.",
+		description = "Report exploration and exobiology data that the commander holds and has not sold, rebuilt from their own journal: estimated credits, counts, the oldest unsold record, past sales compared with their estimates, and data lost at each death. Estimates are usually lower than the real payout, mostly because unscanned bodies are credited only the minimum. Items without an estimate are counted by reason, never as zero. Assumption about deaths, from player reports: losing the ship loses everything; a death on foot, in an SRV or in an unclear place loses exobiology data, and exploration data stays held, marked possibly_lost. last_death says which rule was applied. A system marked possibly_sold shares its name with another one in a sale. Read coverage first: holdings_may_be_overstated means that a sale or death may be missing.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,

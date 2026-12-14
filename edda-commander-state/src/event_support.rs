@@ -236,6 +236,17 @@ const fn unrecognized(kind: &'static str, missing: Gap) -> JournalEvent {
 	}
 }
 
+/// Read by an index although no parser version recognizes it.
+const fn index_only(kind: &'static str, readers: &'static [Reader]) -> JournalEvent {
+	JournalEvent {
+		kind,
+		recognized_since: None,
+		readers,
+		live: &[],
+		support: Support::Modeled { unread: None },
+	}
+}
+
 impl JournalEvent {
 	const fn live(mut self, live: &'static [LiveUse]) -> Self {
 		self.live = live;
@@ -289,6 +300,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		4,
 		"Releases an impounded ship; StoredShips lists the result.",
 	),
+	index_only("ClearSavedGame", &[UnsoldData]),
 	open("CodexEntry", 3, CODEX),
 	raw(
 		"CollectCargo",
@@ -346,9 +358,9 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		"Type of a scanned data link, without its contents.",
 	),
 	modeled("Died", 3, &[UnsoldData], &[], None),
-	open("Disembark", 3, FOOTFALL).live(&[Narrated]),
+	modeled("Disembark", 3, &[UnsoldData], &[Narrated], Some(FOOTFALL)),
 	raw("DockFighter", 3, SRV_FIGHTER),
-	raw("DockSRV", 3, SRV_FIGHTER).live(&[Narrated]),
+	modeled("DockSRV", 3, &[UnsoldData], &[Narrated], None),
 	modeled("Docked", 3, &[Construction], &[Narrated], None),
 	raw("DockingCancelled", 4, DOCKING),
 	raw(
@@ -364,7 +376,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"Cargo lost in flight; Cargo.json has the resulting hold.",
 	),
-	raw("Embark", 3, SRV_FIGHTER).live(&[Narrated]),
+	modeled("Embark", 3, &[UnsoldData], &[Narrated], None),
 	unrecognized("EngineerContribution", MATERIALS_SPENT),
 	modeled("EngineerCraft", 3, &[Materials], &[], Some(ENGINEERING)),
 	open("EngineerProgress", 3, ENGINEERS),
@@ -385,7 +397,13 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		&[Alerts, Narrated],
 		None,
 	),
-	open("FSSDiscoveryScan", 3, SURVEY).live(&[Narrated]),
+	modeled(
+		"FSSDiscoveryScan",
+		3,
+		&[UnsoldData],
+		&[Narrated],
+		Some(SURVEY),
+	),
 	open("FSSSignalDiscovered", 3, SIGNALS),
 	open("FactionKillBond", 3, VOUCHERS),
 	open("FetchRemoteModule", 3, MODULES),
@@ -416,7 +434,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		"Limpet launch; Cargo.json has the remaining count.",
 	),
 	raw("LaunchFighter", 3, SRV_FIGHTER),
-	raw("LaunchSRV", 3, SRV_FIGHTER).live(&[Narrated]),
+	modeled("LaunchSRV", 3, &[UnsoldData], &[Narrated], None),
 	modeled("LeaveBody", 1, &[BodyContext], &[], None),
 	modeled("Liftoff", 1, &[BodyContext], &[], None),
 	open("LoadGame", 1, SHIPS),
@@ -468,6 +486,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	open("NavBeaconScan", 3, SURVEY),
 	modeled("NavRoute", 3, &[Routes], &[], None),
 	modeled("NavRouteClear", 3, &[Routes], &[], None),
+	index_only("NewCommander", &[UnsoldData]),
 	raw("NpcCrewPaidWage", 3, CREW),
 	raw(
 		"Outfitting",
@@ -497,7 +516,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	open("Reputation", 3, STANDING),
 	open("ReservoirReplenished", 3, ROUTE),
 	raw("RestockVehicle", 3, RUNNING_COST),
-	open("Resurrect", 3, SHIPS),
+	modeled("Resurrect", 3, &[UnsoldData], &[], Some(SHIPS)),
 	modeled(
 		"SAAScanComplete",
 		1,
@@ -635,7 +654,7 @@ mod tests {
 			"Received":{"Category":"Raw","Material":"iron","Quantity":1},
 			"Ingredients":iron, "Materials":iron, "MaterialsReward":iron,
 			"ScanType":"Analyse", "Body":5, "Species":"$Synthetic_Name;",
-			"ProbesUsed":1, "EfficiencyTarget":4,
+			"ProbesUsed":1, "EfficiencyTarget":4, "BodyCount":3,
 			"Systems":["Synthetic"], "Discovered":[{"SystemName":"Synthetic","NumBodies":1}],
 			"BioData":[{"Species":"$Synthetic_Name;","Value":1,"Bonus":0}],
 		})
@@ -668,6 +687,33 @@ mod tests {
 		materials["Raw"][0]["Count"] = json!(10);
 		apply(&mut projection, &materials);
 		projection
+	}
+
+	/// A death comes first, because `Resurrect` only explains one.
+	fn after_death() -> Ledger {
+		let mut ledger = Ledger::default();
+		ledger.apply(&payload("Died"), 1);
+		ledger
+	}
+
+	/// Tries every quoted word in the index's source as an event kind.
+	#[test]
+	fn every_kind_the_unsold_data_index_reads_is_registered() {
+		let read: BTreeSet<&str> = include_str!("unsold_data.rs")
+			.split('"')
+			.filter(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric()))
+			.filter(|word| {
+				let mut ledger = after_death();
+				ledger.apply(&payload(word), 2);
+				ledger != after_death()
+			})
+			.collect();
+		let registered: BTreeSet<&str> = JOURNAL_EVENTS
+			.iter()
+			.filter(|event| event.readers.contains(&UnsoldData))
+			.map(|event| event.kind)
+			.collect();
+		assert_eq!(read, registered);
 	}
 
 	fn recognized_since(kind: &str) -> Option<u32> {
@@ -752,8 +798,9 @@ mod tests {
 			apply(&mut after, &payload(event.kind));
 			let mut routes = RouteJournal::default();
 			routes.apply(&payload(event.kind), 1);
-			let mut ledger = Ledger::default();
-			ledger.apply(&payload(event.kind), 1);
+			let dead = after_death();
+			let mut ledger = dead.clone();
+			ledger.apply(&payload(event.kind), 2);
 			let [old, new] = [&before, &after].map(|state| serde_json::to_value(state).unwrap());
 			for (reader, changed) in [
 				(
@@ -773,7 +820,7 @@ mod tests {
 					old["body_context"] != new["body_context"],
 				),
 				(Reader::Routes, routes.signals().next().is_some()),
-				(Reader::UnsoldData, ledger != Ledger::default()),
+				(Reader::UnsoldData, ledger != dead),
 			] {
 				assert_eq!(
 					event.readers.contains(&reader),

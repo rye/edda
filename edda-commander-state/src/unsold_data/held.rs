@@ -1,6 +1,6 @@
 //! Held items, their estimates and the rows and totals reported for them.
 use super::{BodyValueInput, Evidence, count, decimal};
-use edda_exploration_scoring::body_value::estimate_body_value;
+use edda_exploration_scoring::body_value::{Body as BodyKind, estimate_body_value};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -33,6 +33,18 @@ enum Map {
 pub(super) struct Body {
 	scan: Option<Result<BodyValueInput, Unvalued>>,
 	map: Map,
+	/// The star that a jump arrives at. It earns no discovery scan credit.
+	arrival_star: bool,
+}
+
+/// The least that a discovery scan credits for a planet.
+const MIN_DISCOVERY_CREDITS: u64 = 500;
+
+pub(super) fn is_arrival_star(scan: &Value) -> bool {
+	scan["StarType"].is_string()
+		&& scan["DistanceFromArrivalLS"]
+			.as_f64()
+			.is_some_and(|distance| distance <= 0.0)
 }
 
 pub(super) fn scan_value(scan: &Value) -> Result<BodyValueInput, Unvalued> {
@@ -65,7 +77,8 @@ pub(super) fn scan_value(scan: &Value) -> Result<BodyValueInput, Unvalued> {
 impl Body {
 	/// The latest scan that can be valued wins. A flag it leaves out keeps the
 	/// value from an earlier scan.
-	pub(super) fn scanned(&mut self, value: Result<BodyValueInput, Unvalued>) {
+	pub(super) fn scanned(&mut self, value: Result<BodyValueInput, Unvalued>, arrival_star: bool) {
+		self.arrival_star |= arrival_star;
 		match (value, &self.scan) {
 			(Ok(mut input), Some(Ok(earlier))) => {
 				input.was_discovered = input.was_discovered.or(earlier.was_discovered);
@@ -100,6 +113,19 @@ impl Body {
 		.unwrap_or(estimate.scan_credits))
 	}
 
+	/// A third of the scan value without first bonuses. Only planets have a
+	/// minimum. `None` when the body can't be valued.
+	fn discovery_credits(&self) -> Option<u64> {
+		let mut input = self.scan?.ok()?;
+		input.was_discovered = Some(true);
+		input.was_mapped = Some(true);
+		let third = estimate_body_value(input)?.scan_credits / 3;
+		Some(match input.body {
+			BodyKind::Star { .. } => third,
+			BodyKind::Planet { .. } => third.max(MIN_DISCOVERY_CREDITS),
+		})
+	}
+
 	fn is_mapped(&self) -> bool {
 		self.map != Map::None
 	}
@@ -116,8 +142,12 @@ pub(super) struct System {
 	pub(super) bodies: BTreeMap<u64, Body>,
 	pub(super) first: Evidence,
 	pub(super) latest: Evidence,
+	/// `BodyCount` of the latest discovery scan. It leaves out belts and rings.
+	pub(super) body_count: Option<u64>,
 	/// A sale listed a name that fits this system and another one.
 	pub(super) possibly_sold: bool,
+	/// The first death that may have lost this system.
+	pub(super) possibly_lost: Option<Evidence>,
 }
 
 impl System {
@@ -127,16 +157,42 @@ impl System {
 			bodies: BTreeMap::new(),
 			latest: first.clone(),
 			first,
+			body_count: None,
 			possibly_sold: false,
+			possibly_lost: None,
 		}
 	}
 
-	pub(super) fn estimated_credits(&self) -> Option<u64> {
-		let mut sum = Sum::default();
+	pub(super) fn value(&self) -> SystemValue {
+		let mut value = SystemValue::default();
+		self.add_value(&mut value);
+		value
+	}
+
+	fn add_value(&self, value: &mut SystemValue) {
 		for body in self.bodies.values() {
-			sum.add(body.estimate());
+			value.bodies.add(body.estimate());
 		}
-		sum.credits
+		// Community research, not an official rule: after a discovery scan, the
+		// sale also pays a third of every body but the arrival star.
+		// https://forums.frontier.co.uk/threads/exploration-value-formulae.232000/
+		let Some(body_count) = self.body_count else {
+			return;
+		};
+		let (mut credits, mut scanned) = (0, 0);
+		for body in self.bodies.values().filter(|body| !body.arrival_star) {
+			if let Some(third) = body.discovery_credits() {
+				credits += third;
+				scanned += 1;
+			}
+		}
+		let others = body_count.saturating_sub(1).saturating_sub(scanned);
+		value.minimum_credit_bodies = value.minimum_credit_bodies.saturating_add(others);
+		value.add_discovery(
+			others
+				.saturating_mul(MIN_DISCOVERY_CREDITS)
+				.saturating_add(credits),
+		);
 	}
 }
 
@@ -203,25 +259,55 @@ impl Sum {
 	}
 }
 
+#[derive(Default)]
+pub(super) struct SystemValue {
+	bodies: Sum,
+	pub(super) discovery_scan: Option<u64>,
+	minimum_credit_bodies: u64,
+}
+
+impl SystemValue {
+	fn add_discovery(&mut self, credits: u64) {
+		self.discovery_scan = Some(self.discovery_scan.unwrap_or(0).saturating_add(credits));
+	}
+
+	pub(super) fn total(&self) -> Option<u64> {
+		self.bodies
+			.credits
+			.into_iter()
+			.chain(self.discovery_scan)
+			.reduce(u64::saturating_add)
+	}
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ExplorationTotals {
 	pub systems: u64,
 	pub bodies: u64,
 	pub mapped_bodies: u64,
-	/// `None` when no held body can be valued, which is not zero credits.
+	/// `body_credits` and `discovery_scan_credits` together. `None` when neither
+	/// is known, which is not zero credits.
 	pub estimated_credits: Option<u64>,
+	pub body_credits: Option<u64>,
+	/// What discovery scans add for every body but the arrival star.
+	pub discovery_scan_credits: Option<u64>,
+	/// Bodies that a discovery scan counted and no usable scan describes. Each
+	/// adds only the minimum credit, so the real payout can be much higher.
+	pub minimum_credit_bodies: u64,
 	/// Bodies left out of the estimate, by reason.
 	pub unvalued_bodies: BTreeMap<Unvalued, u64>,
 	/// Valued without a first bonus because the scan omits the flags.
 	pub bonus_flags_unknown: u64,
 	/// Systems that an ambiguous sale may already have cleared.
 	pub possibly_sold_systems: u64,
+	/// Systems that a death may already have lost.
+	pub possibly_lost_systems: u64,
 	/// The first record of the system held longest.
 	pub oldest: Option<Evidence>,
 }
 
 pub(super) fn exploration_totals(systems: &BTreeMap<u64, System>) -> ExplorationTotals {
-	let mut sum = Sum::default();
+	let mut value = SystemValue::default();
 	let mut totals = ExplorationTotals {
 		systems: count(systems.len()),
 		..Default::default()
@@ -229,14 +315,18 @@ pub(super) fn exploration_totals(systems: &BTreeMap<u64, System>) -> Exploration
 	for system in systems.values() {
 		totals.bodies += count(system.bodies.len());
 		totals.possibly_sold_systems += u64::from(system.possibly_sold);
+		totals.possibly_lost_systems += u64::from(system.possibly_lost.is_some());
+		system.add_value(&mut value);
 		for body in system.bodies.values() {
 			totals.mapped_bodies += u64::from(body.is_mapped());
 			totals.bonus_flags_unknown += u64::from(body.bonus_flags_unknown());
-			sum.add(body.estimate());
 		}
 	}
-	totals.estimated_credits = sum.credits;
-	totals.unvalued_bodies = sum.unvalued;
+	totals.estimated_credits = value.total();
+	totals.body_credits = value.bodies.credits;
+	totals.discovery_scan_credits = value.discovery_scan;
+	totals.minimum_credit_bodies = value.minimum_credit_bodies;
+	totals.unvalued_bodies = value.bodies.unvalued;
 	totals.oldest = systems
 		.values()
 		.map(|system| &system.first)
@@ -296,20 +386,20 @@ pub struct SystemRow {
 	pub bodies: u64,
 	pub mapped_bodies: u64,
 	pub estimated_credits: Option<u64>,
+	pub discovery_scan_credits: Option<u64>,
+	pub minimum_credit_bodies: u64,
 	pub unvalued_bodies: BTreeMap<Unvalued, u64>,
 	pub first: Evidence,
 	pub latest: Evidence,
 	pub possibly_sold: bool,
+	pub possibly_lost: Option<Evidence>,
 }
 
 pub(super) fn system_rows(systems: &BTreeMap<u64, System>) -> Vec<SystemRow> {
 	let mut rows: Vec<_> = systems
 		.iter()
 		.map(|(address, system)| {
-			let mut sum = Sum::default();
-			for body in system.bodies.values() {
-				sum.add(body.estimate());
-			}
+			let value = system.value();
 			SystemRow {
 				system_address: *address,
 				system_name: system.name.clone(),
@@ -321,11 +411,14 @@ pub(super) fn system_rows(systems: &BTreeMap<u64, System>) -> Vec<SystemRow> {
 						.filter(|body| body.is_mapped())
 						.count(),
 				),
-				estimated_credits: sum.credits,
-				unvalued_bodies: sum.unvalued,
+				estimated_credits: value.total(),
+				discovery_scan_credits: value.discovery_scan,
+				minimum_credit_bodies: value.minimum_credit_bodies,
+				unvalued_bodies: value.bodies.unvalued,
 				first: system.first.clone(),
 				latest: system.latest.clone(),
 				possibly_sold: system.possibly_sold,
+				possibly_lost: system.possibly_lost.clone(),
 			}
 		})
 		.collect();

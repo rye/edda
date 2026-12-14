@@ -17,13 +17,17 @@ processed records and needs no table, migration or particular parser version.
 | `ScanOrganic` | Holds the species on that body once `ScanType` is `Analyse`. `Log` and `Sample` are unfinished and can't be sold. |
 | `SellExplorationData`, `MultiSellExplorationData` | Clears the systems that the sale lists, and nothing else. |
 | `SellOrganicData` | Clears one held sample for each species listed. |
-| `Died` | Moves everything held to the lost lists, with the time of the death. |
+| `FSSDiscoveryScan` | Adds credit for the other bodies in a system that has a held body. Repeating it changes nothing. |
+| `Died` | Depends on where the commander died; see [deaths](#deaths). |
+| `ClearSavedGame`, `NewCommander` | Clears the index. This counts as neither a sale nor a loss. |
 
 - `Scan` events from a navigation beacon (`NavBeaconDetail`) are left out. That
   data can't be sold.
 - A body scanned again after its system was sold or lost is held as new data.
-- The journal doesn't say whether a death cost any data, so every `Died` counts
-  as a full loss.
+- A system with a discovery scan and no held body is not listed and adds no
+  value, because sales list systems by their scanned bodies and the game also
+  writes the event in systems that were sold before.
+  `discovery_scan_only_systems` counts these systems.
 - Data sold or collected while no journal was captured is unknown.
 
 ### Names that fit several systems
@@ -36,6 +40,26 @@ row reports `ambiguous`, and each candidate that is still held is marked
 
 A biological sale doesn't name the body. Edda clears the oldest match and marks
 the same species on other bodies `body_ambiguous`.
+
+### Deaths
+
+The journal doesn't say what a death cost. Edda follows player reports, which
+are not an official rule:
+
+| Where | Exobiology | Exploration |
+| --- | --- | --- |
+| In the ship | Lost | Lost |
+| On foot, in an SRV, or unclear | Lost | Still held, and each system is marked `possibly_lost` with the death's record |
+
+The place comes from `Location`, `FSDJump`, `CarrierJump`, `Embark`,
+`Disembark`, `LaunchSRV` and `DockSRV`. Aboard a taxi or another commander's
+ship it is unclear. `Resurrect` then corrects it: `rebuy` and `free` mean that
+the ship was lost when the place was unclear, and any other option means that
+it was not lost. A death on foot or in an SRV keeps its rule either way.
+
+`unsold.last_death` gives the latest death, the place and the rule applied.
+A `possibly_lost` mark covers the whole system, also bodies scanned after the
+death.
 
 ## Estimates
 
@@ -52,8 +76,17 @@ value from the commander's latest earlier sale of it.
 - `possible_first_logged_bonus` is separate from the estimate. It is four times
   the base value of each sample with `WasLogged: false`. The game decides it at
   the sale.
-- Body estimates leave out credit for the discovery scan of a system and bonuses
-  for scanning or mapping all of it. They usually run below the real payout.
+- `discovery_scan_credits` is the part of the estimate that a discovery scan
+  adds: a third of the scan value, without first bonuses, of every body except
+  the arrival star. A planet adds at least 500. This is
+  [community research](https://forums.frontier.co.uk/threads/exploration-value-formulae.232000/),
+  not an official rule. Belts and rings don't count.
+- `minimum_credit_bodies` counts the bodies without a usable scan. Each adds
+  only 500, although it can pay far more.
+
+**The total is usually lower than the real payout**, mostly because unscanned
+bodies are credited only the minimum. It also leaves out bonuses that the first
+discoverer gets for scanning or mapping a whole system.
 
 Each sale compares its estimate, made before the sale, with the reported
 `BaseValue + Bonus` in `reported_minus_estimated`. `total_earnings` is reported
@@ -78,8 +111,15 @@ Other views allow 50 rows and default to 20. Follow `page.next_offset` until it
 is `null`. Every response carries the totals in `unsold`, including the oldest
 held record. System addresses, body IDs and sequences are decimal strings.
 
-`coverage` has `processed_through`, `received_through`, `transport_gap` and
-`truncated`. The index keeps up to 100,000 bodies and 10,000 samples held, 256
-sales with 64 systems each, and 64 deaths. `omitted` counts what a bound left
-out, and events that were too malformed to use in `invalid_events`. The read
-returns HTTP 503 while the index is behind the processed records.
+`coverage` has `processed_through`, `received_through`, `transport_gap`,
+`truncated` and `omitted`. The index keeps up to 100,000 bodies and 10,000
+samples held, 256 sales with 64 systems each, and 64 deaths. `omitted` counts
+what a bound left out, journal lines that could not be read
+(`unreadable_lines`), and events too malformed to use (`invalid_events`,
+`invalid_sales`). `truncated` is true when any of them is not zero.
+
+`holdings_may_be_overstated` is true when a sale or death may be missing: after
+an unreadable line, a malformed sale, a name that did not fit, or during a
+transport gap. A malformed sale clears nothing.
+
+The read returns HTTP 503 while the index is behind the processed records.

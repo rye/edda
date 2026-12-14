@@ -18,7 +18,7 @@ fn payload(kind: &str) -> Value {
 		"event":kind, "timestamp":"2026-01-01T00:00:00Z",
 		"StarSystem":"Synthetic", "SystemAddress":2, "StarPos":[0.0,0.0,0.0], "BodyID":5,
 		"BodyName":"Synthetic 5", "ScanType":"Analyse", "Body":5, "Species":"$Synthetic_Name;",
-		"ProbesUsed":1, "EfficiencyTarget":4,
+		"ProbesUsed":1, "EfficiencyTarget":4, "BodyCount":3,
 		"Systems":["Synthetic"], "Discovered":[{"SystemName":"Synthetic","NumBodies":1}],
 		"BioData":[{"Species":"$Synthetic_Name;","Value":1,"Bonus":0}],
 		"Docked":true, "MarketID":77, "StationName":"Synthetic depot",
@@ -38,10 +38,11 @@ fn apply(indexes: &mut Indexes, kind: &str) {
 	indexes.apply(Some(&value), &stored).unwrap();
 }
 
-/// Docked at a construction depot that has already reported.
+/// Docked at a construction depot that has already reported, after a death that
+/// `Resurrect` can explain.
 fn docked_at_depot() -> Indexes {
 	let mut indexes = Indexes::default();
-	for kind in ["Docked", "ColonisationConstructionDepot"] {
+	for kind in ["Docked", "ColonisationConstructionDepot", "Died"] {
 		apply(&mut indexes, kind);
 	}
 	indexes

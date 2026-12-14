@@ -2,7 +2,8 @@
 //!
 //! Built from the processed journal prefix, independent of parser checkpoints.
 //! Scans and completed samples are held until a sale lists them or a death
-//! loses them. Names that could mean two systems never clear anything.
+//! loses them. Names that could mean two systems never clear anything, and an
+//! uncertain loss stays held and marked.
 mod held;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,8 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 pub struct Limits {
 	pub unsold_bodies: usize,
 	pub unsold_organisms: usize,
+	/// Discovery scans of systems that have no held scan.
+	pub discovery_scans: usize,
 	pub system_names: usize,
 	pub species_values: usize,
 	pub sales: usize,
@@ -32,6 +35,7 @@ pub struct Limits {
 pub const LIMITS: Limits = Limits {
 	unsold_bodies: 100_000,
 	unsold_organisms: 10_000,
+	discovery_scans: 100_000,
 	system_names: 200_000,
 	species_values: 1_024,
 	sales: 256,
@@ -72,7 +76,9 @@ pub struct SoldSystem {
 	pub bodies_held: u64,
 	/// Only `MultiSellExplorationData` reports a body count.
 	pub bodies_reported: Option<u64>,
+	/// Includes `discovery_scan_credits`.
 	pub estimated_credits: Option<u64>,
+	pub discovery_scan_credits: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -126,9 +132,40 @@ pub struct Sale {
 	pub detail: SaleDetail,
 }
 
+/// What the commander was in, as far as the journal says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Vehicle {
+	Ship,
+	Srv,
+	OnFoot,
+	/// No evidence yet, or aboard a taxi or another commander's ship.
+	#[default]
+	Unknown,
+}
+
+/// What a death was taken to cost. Player reports, not an official rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeathRule {
+	/// The ship was lost with all data.
+	EverythingLost,
+	/// On foot, in an SRV or unclear. Samples are lost. Exploration data stays
+	/// held and is marked as possibly lost.
+	ExplorationPossiblyLost,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Death {
+	/// The `Died` record.
+	pub evidence: Evidence,
+	pub vehicle: Vehicle,
+	pub rule: DeathRule,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Loss {
-	evidence: Evidence,
+	death: Death,
 	systems: BTreeMap<u64, System>,
 	organisms: Vec<Organism>,
 }
@@ -141,8 +178,8 @@ impl Loss {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LossRow {
-	/// The `Died` record.
-	pub evidence: Evidence,
+	#[serde(flatten)]
+	pub death: Death,
 	pub exploration: ExplorationTotals,
 	pub exobiology: ExobiologyTotals,
 }
@@ -161,21 +198,30 @@ pub struct Lost<T> {
 pub struct Omissions {
 	pub unsold_bodies: u64,
 	pub unsold_organisms: u64,
+	pub discovery_scans: u64,
 	pub system_names: u64,
 	pub species_values: u64,
 	pub sales: u64,
 	pub losses: u64,
 	pub invalid_events: u64,
+	/// Sales that were too malformed to use. They cleared nothing.
+	pub invalid_sales: u64,
+	/// Journal lines that could not be read as an event.
+	pub unreadable_lines: u64,
 }
 
 impl Omissions {
-	/// Whether a bound left facts out.
+	/// Whether anything was left out, for any reason.
 	#[must_use]
 	pub fn truncated(self) -> bool {
-		self != Self {
-			invalid_events: self.invalid_events,
-			..Self::default()
-		}
+		self != Self::default()
+	}
+
+	/// Whether a sale or death may have been missed, so that something listed
+	/// as held is already gone.
+	#[must_use]
+	pub fn may_overstate(self) -> bool {
+		self.invalid_sales > 0 || self.unreadable_lines > 0 || self.system_names > 0
 	}
 }
 
@@ -191,11 +237,16 @@ pub struct UnsoldData {
 	systems: BTreeMap<u64, System>,
 	bodies: usize,
 	organisms: Vec<Organism>,
+	/// `BodyCount` by system, for systems without a held scan.
+	discovery_scans: BTreeMap<u64, u64>,
 	names: HashMap<String, Named>,
 	current: Option<(u64, String)>,
 	species_values: BTreeMap<String, u64>,
 	sales: VecDeque<Sale>,
 	losses: VecDeque<Loss>,
+	vehicle: Vehicle,
+	/// Whether the last event read here was `Died`.
+	awaiting_resurrect: bool,
 	omissions: Omissions,
 }
 
@@ -213,11 +264,14 @@ impl UnsoldData {
 			systems: BTreeMap::new(),
 			bodies: 0,
 			organisms: Vec::new(),
+			discovery_scans: BTreeMap::new(),
 			names: HashMap::new(),
 			current: None,
 			species_values: BTreeMap::new(),
 			sales: VecDeque::new(),
 			losses: VecDeque::new(),
+			vehicle: Vehicle::default(),
+			awaiting_resurrect: false,
 			omissions: Omissions::default(),
 		}
 	}
@@ -225,12 +279,20 @@ impl UnsoldData {
 	/// Applies one journal event. Other kinds change nothing.
 	pub fn apply(&mut self, event: &Value, sequence: u64) {
 		let Some(kind) = event["event"].as_str() else {
+			self.unreadable_line();
 			return;
 		};
 		if matches!(kind, "Location" | "FSDJump" | "CarrierJump" | "Scan") {
 			self.learn_name(event);
 		}
+		let after_death = self.awaiting_resurrect;
 		let applied = match kind {
+			"Location" | "FSDJump" | "CarrierJump" | "Embark" | "Disembark" | "LaunchSRV"
+			| "DockSRV" => {
+				self.vehicle = vehicle_after(self.vehicle, kind, event);
+				Some(())
+			}
+			"FSSDiscoveryScan" => self.discovery_scan(event),
 			"Scan" => self.scan(event, sequence),
 			"SAAScanComplete" => self.mapped(event, sequence),
 			"ScanOrganic" => self.sampled(event, sequence),
@@ -239,14 +301,36 @@ impl UnsoldData {
 			}
 			"SellOrganicData" => self.sell_organisms(event, sequence),
 			"Died" => {
-				self.lose_everything(evidence(event, sequence));
+				self.die(evidence(event, sequence));
 				Some(())
 			}
-			_ => Some(()),
+			"Resurrect" => {
+				if after_death {
+					self.resurrect(event["Option"].as_str());
+				}
+				Some(())
+			}
+			// Another commander starts with nothing. This is no sale or loss.
+			"ClearSavedGame" | "NewCommander" => {
+				*self = Self::with_limits(self.limits);
+				Some(())
+			}
+			_ => return,
 		};
+		self.awaiting_resurrect = kind == "Died";
 		if applied.is_none() {
-			self.omissions.invalid_events += 1;
+			if kind.starts_with("Sell") || kind.starts_with("MultiSell") {
+				self.omissions.invalid_sales += 1;
+			} else {
+				self.omissions.invalid_events += 1;
+			}
 		}
+	}
+
+	/// Counts a journal line that holds no readable event. It may have been a
+	/// sale or a death.
+	pub fn unreadable_line(&mut self) {
+		self.omissions.unreadable_lines += 1;
 	}
 
 	fn learn_name(&mut self, event: &Value) {
@@ -294,15 +378,32 @@ impl UnsoldData {
 			self.bodies += 1;
 		}
 		let name = self.name_of(address);
-		let system = self
-			.systems
-			.entry(address)
-			.or_insert_with(|| System::new(evidence.clone()));
+		let system = self.systems.entry(address).or_insert_with(|| {
+			let mut system = System::new(evidence.clone());
+			system.body_count = self.discovery_scans.remove(&address);
+			system
+		});
 		system.latest = evidence;
 		if name.is_some() {
 			system.name = name;
 		}
 		Some(system.bodies.entry(body_id).or_default())
+	}
+
+	/// Alone, a discovery scan holds nothing: sales list systems by their
+	/// scanned bodies. It adds credit once a body is held.
+	fn discovery_scan(&mut self, event: &Value) -> Option<()> {
+		let (address, count) = (address(event)?, event["BodyCount"].as_u64()?);
+		if let Some(system) = self.systems.get_mut(&address) {
+			system.body_count = Some(count);
+		} else if self.discovery_scans.contains_key(&address)
+			|| self.discovery_scans.len() < self.limits.discovery_scans
+		{
+			self.discovery_scans.insert(address, count);
+		} else {
+			self.omissions.discovery_scans += 1;
+		}
+		Some(())
 	}
 
 	fn scan(&mut self, event: &Value, sequence: u64) -> Option<()> {
@@ -316,7 +417,7 @@ impl UnsoldData {
 		}
 		let value = held::scan_value(event);
 		if let Some(body) = self.body(address, body_id, evidence(event, sequence)) {
-			body.scanned(value);
+			body.scanned(value, held::is_arrival_star(event));
 		}
 		Some(())
 	}
@@ -397,13 +498,15 @@ impl UnsoldData {
 				let system = address
 					.filter(|_| outcome == SaleMatch::Cleared)
 					.and_then(|address| cleared.get(&address));
+				let value = system.map(System::value);
 				rows.push(SoldSystem {
 					system_name: name.chars().take(256).collect(),
 					system_address: address,
 					outcome,
 					bodies_held: system.map_or(0, |system: &System| count(system.bodies.len())),
 					bodies_reported,
-					estimated_credits: system.and_then(System::estimated_credits),
+					estimated_credits: value.as_ref().and_then(held::SystemValue::total),
+					discovery_scan_credits: value.and_then(|value| value.discovery_scan),
 				});
 			}
 		}
@@ -446,6 +549,7 @@ impl UnsoldData {
 			None => (SaleMatch::UnknownName, None),
 			Some(Named::One(address)) => {
 				let address = *address;
+				self.discovery_scans.remove(&address);
 				let outcome = if let Some(system) = self.systems.remove(&address) {
 					self.bodies -= system.bodies.len();
 					cleared.insert(address, system);
@@ -555,13 +659,72 @@ impl UnsoldData {
 		});
 	}
 
-	fn lose_everything(&mut self, evidence: Evidence) {
-		self.bodies = 0;
+	fn die(&mut self, evidence: Evidence) {
+		let rule = if self.vehicle == Vehicle::Ship {
+			DeathRule::EverythingLost
+		} else {
+			DeathRule::ExplorationPossiblyLost
+		};
 		self.losses.push_back(Loss {
-			evidence,
-			systems: std::mem::take(&mut self.systems),
+			death: Death {
+				evidence,
+				vehicle: std::mem::take(&mut self.vehicle),
+				rule,
+			},
+			systems: BTreeMap::new(),
 			organisms: std::mem::take(&mut self.organisms),
 		});
+		match rule {
+			DeathRule::EverythingLost => self.lose_exploration(),
+			DeathRule::ExplorationPossiblyLost => self.mark_possibly_lost(),
+		}
+		self.trim_losses();
+	}
+
+	/// The way back into the game can confirm or contradict a lost ship.
+	fn resurrect(&mut self, option: Option<&str>) {
+		let Some((option, death)) = option.zip(self.losses.back_mut().map(|l| &mut l.death)) else {
+			return;
+		};
+		let ship_lost = matches!(option, "rebuy" | "free");
+		match (death.rule, death.vehicle) {
+			(DeathRule::EverythingLost, _) if !ship_lost => {
+				death.rule = DeathRule::ExplorationPossiblyLost;
+				if let Some(loss) = self.losses.back_mut() {
+					self.systems = std::mem::take(&mut loss.systems);
+				}
+				self.bodies = self.systems.values().map(|s| s.bodies.len()).sum();
+				self.mark_possibly_lost();
+			}
+			(DeathRule::ExplorationPossiblyLost, Vehicle::Unknown) if ship_lost => {
+				death.rule = DeathRule::EverythingLost;
+				self.lose_exploration();
+				self.trim_losses();
+			}
+			_ => {}
+		}
+	}
+
+	/// Moves everything explored to the latest loss.
+	fn lose_exploration(&mut self) {
+		self.bodies = 0;
+		self.discovery_scans.clear();
+		if let Some(loss) = self.losses.back_mut() {
+			loss.systems = std::mem::take(&mut self.systems);
+		}
+	}
+
+	fn mark_possibly_lost(&mut self) {
+		if let Some(loss) = self.losses.back() {
+			for system in self.systems.values_mut() {
+				system
+					.possibly_lost
+					.get_or_insert_with(|| loss.death.evidence.clone());
+			}
+		}
+	}
+
+	fn trim_losses(&mut self) {
 		while self.losses.len() > 1
 			&& (self.losses.len() > self.limits.losses
 				|| self.losses.iter().map(Loss::items).sum::<usize>() > self.limits.lost_items)
@@ -569,6 +732,18 @@ impl UnsoldData {
 			self.losses.pop_front();
 			self.omissions.losses += 1;
 		}
+	}
+
+	/// The latest death and the rule applied to it.
+	#[must_use]
+	pub fn last_death(&self) -> Option<&Death> {
+		self.losses.back().map(|loss| &loss.death)
+	}
+
+	/// Systems with a discovery scan and no held scan. They add no value.
+	#[must_use]
+	pub fn discovery_scan_only_systems(&self) -> u64 {
+		count(self.discovery_scans.len())
 	}
 
 	#[must_use]
@@ -605,7 +780,7 @@ impl UnsoldData {
 			.iter()
 			.rev()
 			.map(|loss| LossRow {
-				evidence: loss.evidence.clone(),
+				death: loss.death.clone(),
 				exploration: held::exploration_totals(&loss.systems),
 				exobiology: held::exobiology_totals(&loss.organisms, &self.species_values),
 			})
@@ -630,7 +805,7 @@ impl UnsoldData {
 			.rev()
 			.flat_map(|loss| {
 				rows(loss).into_iter().map(|row| Lost {
-					lost: loss.evidence.clone(),
+					lost: loss.death.evidence.clone(),
 					row,
 				})
 			})
@@ -649,6 +824,25 @@ fn count(value: usize) -> u64 {
 
 fn address(event: &Value) -> Option<u64> {
 	event["SystemAddress"].as_u64()
+}
+
+fn vehicle_after(before: Vehicle, kind: &str, event: &Value) -> Vehicle {
+	let flag = |key: &str| event[key].as_bool();
+	let elsewhere = flag("Taxi") == Some(true) || flag("Multicrew") == Some(true);
+	match kind {
+		"Disembark" => Vehicle::OnFoot,
+		_ if flag("OnFoot") == Some(true) => Vehicle::OnFoot,
+		_ if elsewhere => Vehicle::Unknown,
+		"Embark" if flag("SRV") == Some(true) => Vehicle::Srv,
+		"Embark" | "FSDJump" => Vehicle::Ship,
+		"Location" if flag("InSRV") == Some(true) => Vehicle::Srv,
+		// The game leaves out the flags that are false, except for these two.
+		"Location" if flag("Taxi").or(flag("Multicrew")).is_some() => Vehicle::Ship,
+		"Location" => Vehicle::Unknown,
+		"LaunchSRV" if flag("PlayerControlled") != Some(false) => Vehicle::Srv,
+		"DockSRV" if before != Vehicle::OnFoot => Vehicle::Ship,
+		_ => before,
+	}
 }
 
 fn label(event: &Value, key: &str) -> Option<String> {

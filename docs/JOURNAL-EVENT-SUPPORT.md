@@ -77,6 +77,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `CarrierJumpCancelled` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `CarrierJumpRequest` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `ClearImpound` | raw only | | | | 4 | Releases an impounded ship; StoredShips lists the result. |
+| `ClearSavedGame` | modeled | unsold data | | | none | |
 | `CodexEntry` | unsupported | | | `codexentry/1` | 3 | Which codex entries have I logged, and where? |
 | `CollectCargo` | raw only | | | | 3 | Cargo gained in flight; Cargo.json has the resulting hold. |
 | `ColonisationBeaconDeployed` | raw only | | | | 3 | Carries no fields that identify the site. |
@@ -98,9 +99,9 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `CrimeVictim` | raw only | | | | 3 | Crime by somebody else; the commander owes nothing. |
 | `DataScanned` | raw only | | | | 3 | Type of a scanned data link, without its contents. |
 | `Died` | modeled | unsold data | | | 3 | |
-| `Disembark` | unsupported | | narrated | | 3 | Which bodies have I walked on? |
+| `Disembark` | modeled | unsold data | narrated | | 3 | Not read yet: Which bodies have I walked on? |
 | `DockFighter` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
-| `DockSRV` | raw only | | narrated | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `DockSRV` | modeled | unsold data | narrated | | 3 | |
 | `Docked` | modeled | construction | narrated | `journal/1` | 3 | |
 | `DockingCancelled` | raw only | | | | 4 | Momentary clearance; Docked records an arrival. |
 | `DockingDenied` | raw only | | | `dockingdenied/1` | 3 | Momentary refusal; a later request can succeed. |
@@ -108,7 +109,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `DockingRequested` | raw only | | | | 3 | Momentary clearance; Docked records an arrival. |
 | `DockingTimeout` | raw only | | | | 4 | Momentary clearance; Docked records an arrival. |
 | `EjectCargo` | raw only | | | | 3 | Cargo lost in flight; Cargo.json has the resulting hold. |
-| `Embark` | raw only | | narrated | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `Embark` | modeled | unsold data | narrated | | 3 | |
 | `EngineerContribution` | unsupported | | | | none | Which materials did this use or add? |
 | `EngineerCraft` | modeled | materials | | | 3 | Not read yet: Which blueprint and grade is on each module, and what did it take? |
 | `EngineerProgress` | unsupported | | | | 3 | Which engineers are unlocked, and to what grade? |
@@ -117,7 +118,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `FSDTarget` | unsupported | | | | 1 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
 | `FSSAllBodiesFound` | unsupported | | narrated | `fssallbodiesfound/1` | 3 | How much of this system have I scanned? |
 | `FSSBodySignals` | modeled | exploration, body context | alerts, narrated | `fssbodysignals/1` | 1 | |
-| `FSSDiscoveryScan` | unsupported | | narrated | `fssdiscoveryscan/1` | 3 | How much of this system have I scanned? |
+| `FSSDiscoveryScan` | modeled | unsold data | narrated | `fssdiscoveryscan/1` | 3 | Not read yet: How much of this system have I scanned? |
 | `FSSSignalDiscovered` | unsupported | | | `fsssignaldiscovered/1` | 3 | Which stations, sites and signal sources have I seen in this system? |
 | `FactionKillBond` | unsupported | | | | 3 | Which bounty vouchers and combat bonds are not redeemed yet? |
 | `FetchRemoteModule` | unsupported | | | | 3 | What is fitted to this ship, and which modules are stored where? |
@@ -136,7 +137,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `JoinedSquadron` | raw only | | | | 3 | Social activity involving other players. |
 | `LaunchDrone` | raw only | | | | 3 | Limpet launch; Cargo.json has the remaining count. |
 | `LaunchFighter` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
-| `LaunchSRV` | raw only | | narrated | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `LaunchSRV` | modeled | unsold data | narrated | | 3 | |
 | `LeaveBody` | modeled | body context | | | 1 | |
 | `Liftoff` | modeled | body context | | | 1 | |
 | `LoadGame` | unsupported | | | | 1 | Which ships do I own, where is each one, and which am I flying? |
@@ -170,6 +171,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `NavBeaconScan` | unsupported | | | `navbeaconscan/1` | 3 | How much of this system have I scanned? |
 | `NavRoute` | modeled | routes | | `navroute/1` | 3 | |
 | `NavRouteClear` | modeled | routes | | | 3 | |
+| `NewCommander` | modeled | unsold data | | | none | |
 | `NpcCrewPaidWage` | raw only | | | | 3 | NPC crew; no read depends on it. |
 | `Outfitting` | raw only | | | | 3 | Announces Outfitting.json, which holds the stock. |
 | `Passengers` | unsupported | | | | 3 | Which missions are open, what do they still need, and when do they expire? |
@@ -195,7 +197,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `Reputation` | unsupported | | | | 3 | What are my ranks and reputation, and how close is the next rank? |
 | `ReservoirReplenished` | unsupported | | | | 3 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
 | `RestockVehicle` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
-| `Resurrect` | unsupported | | | | 3 | Which ships do I own, where is each one, and which am I flying? |
+| `Resurrect` | modeled | unsold data | | | 3 | Not read yet: Which ships do I own, where is each one, and which am I flying? |
 | `SAAScanComplete` | modeled | exploration, unsold data | alerts, narrated | | 1 | |
 | `SAASignalsFound` | modeled | exploration, body context | alerts, narrated | `journal/1` | 1 | Not read yet: Which genera on this body are still unsampled? [#205](https://github.com/rye/edda/issues/205) |
 | `SRVDestroyed` | raw only | | | | 4 | Vehicle change; Status.json reports the current vehicle. |

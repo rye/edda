@@ -73,6 +73,8 @@ impl Indexes {
 		if let Some(event) = value {
 			self.routes.apply(event, stored.record.sequence);
 			self.unsold.apply(event, stored.record.sequence);
+		} else {
+			self.unsold.unreadable_line();
 		}
 		if let Some(scan) = value.filter(|event| event["event"] == "Scan") {
 			let key = scan["SystemAddress"].as_u64().zip(scan["BodyID"].as_u64());

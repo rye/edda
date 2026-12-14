@@ -2020,6 +2020,7 @@ async fn unsold_data_refuses_bad_pages_and_reports_missing_records() {
 	let (status, gap) = read_unsold(&router, "").await;
 	assert_eq!(status, StatusCode::OK);
 	assert_eq!(gap["coverage"]["transport_gap"], true);
+	assert_eq!(gap["coverage"]["holdings_may_be_overstated"], true);
 	assert_eq!(gap["coverage"]["processed_through"], "1");
 	assert_eq!(gap["coverage"]["received_through"], "1");
 	assert_eq!(gap["page"]["total"], 1);
@@ -2027,8 +2028,32 @@ async fn unsold_data_refuses_bad_pages_and_reports_missing_records() {
 	let (_, filled) = read_unsold(&router, "").await;
 	assert_eq!(filled["coverage"]["transport_gap"], false);
 	assert_eq!(filled["page"]["total"], 3);
+	assert_eq!(filled["coverage"]["truncated"], false);
+	assert_eq!(filled["coverage"]["holdings_may_be_overstated"], false);
+	// Neither a torn line nor a malformed sale can pass as a full reduction.
+	ingest(rec(4, r#"{"event":"MultiSellExplorationData","Disc"#));
+	ingest(rec(5, r#"{"event":"MultiSellExplorationData"}"#));
+	let (_, partial) = read_unsold(&router, "").await;
+	assert_eq!(partial["coverage"]["processed_through"], "5");
+	assert_eq!(partial["coverage"]["truncated"], true);
+	assert_eq!(partial["coverage"]["holdings_may_be_overstated"], true);
+	assert_eq!(partial["coverage"]["omitted"]["unreadable_lines"], 1);
+	assert_eq!(partial["coverage"]["omitted"]["invalid_sales"], 1);
+	assert_eq!(partial["unsold"]["last_death"], Value::Null);
+	ingest(rec(
+		6,
+		r#"{"event":"Died","timestamp":"2026-01-01T00:06:00Z"}"#,
+	));
+	let (_, dead) = read_unsold(&router, "").await;
+	assert_eq!(
+		dead["unsold"]["last_death"],
+		json!({
+			"evidence":{"sequence":"6","observed_at":"2026-01-01T00:06:00Z"},
+			"vehicle":"unknown", "rule":"exploration_possibly_lost",
+		})
+	);
 	// A stored record that the index lacks makes the read unavailable.
-	app.store.lock().unwrap().received_through = 4;
+	app.store.lock().unwrap().received_through = 7;
 	assert_eq!(
 		read_unsold(&router, "").await.0,
 		StatusCode::SERVICE_UNAVAILABLE

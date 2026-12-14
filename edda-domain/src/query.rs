@@ -31,6 +31,52 @@ pub struct ConstructionQuery {
 	pub limit: Option<usize>,
 }
 
+/// The rows that one unsold-data page lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum UnsoldDataView {
+	#[default]
+	Systems,
+	Organisms,
+	Sales,
+	Losses,
+	LostSystems,
+	LostOrganisms,
+}
+
+impl UnsoldDataView {
+	/// Sales list the systems sold, so a page of sales holds fewer rows.
+	#[must_use]
+	pub fn max_rows(self) -> usize {
+		if self == Self::Sales { 10 } else { 50 }
+	}
+}
+
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct UnsoldDataQuery {
+	/// systems (default) and organisms list unsold data, oldest first. sales and
+	/// losses list past sales and deaths, newest first. `lost_systems` and
+	/// `lost_organisms` list what each death lost.
+	pub view: UnsoldDataView,
+	/// Rows to skip; default 0.
+	pub offset: usize,
+	/// Page size, 1..50 and default 20. The sales view allows and defaults to 10.
+	pub limit: Option<usize>,
+}
+
+impl UnsoldDataQuery {
+	/// The page size, or `None` when the requested one is out of range.
+	#[must_use]
+	pub fn rows(&self) -> Option<usize> {
+		let max = self.view.max_rows();
+		let rows = self.limit.unwrap_or(max.min(20));
+		(1..=max).contains(&rows).then_some(rows)
+	}
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

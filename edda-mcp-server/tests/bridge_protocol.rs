@@ -220,6 +220,15 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 			ensure!(params.get("at_time").map(String::as_str) == Some("2026-10-31T22:46:30Z"));
 			json!({"schema_version":1,"status":"ok","processed_through":"33769","snapshot":{"evidence":{"sequence":"33713","observed_at":"2026-10-31T22:46:30Z"},"resources":[{"name":"structuralregulators","remaining":535}]}})
 		}
+		"/v1/commander/unsold-data" => {
+			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+			ensure!(
+				params.get("view").map(String::as_str) == Some("lost_systems")
+					&& params.get("offset").map(String::as_str) == Some("20")
+					&& !params.contains_key("limit")
+			);
+			json!({"schema_version":1,"page":{"view":"lost_systems","offset":20,"total":21,"rows":[{"system_address":u64::MAX.to_string()}]}})
+		}
 		"/v1/commander/routes/current" => json!({"status":"active","route":{
 			"file_timestamp":"2026-01-01T00:00:00Z",
 			"waypoint_count":1,
@@ -358,6 +367,13 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 		depot["snapshot"]["resources"][0]["remaining"] == 535
 			&& depot["snapshot"]["evidence"]["sequence"] == "33713"
 	);
+	let unsold = call(
+		&mut client,
+		"get_unsold_data",
+		json!({"view":"lost_systems","offset":20}),
+	)
+	.await?;
+	ensure!(unsold["page"]["rows"][0]["system_address"] == u64::MAX.to_string());
 	let history = call(
 		&mut client,
 		"list_market_snapshots",

@@ -74,6 +74,16 @@ impl App {
 		})
 		.await
 	}
+	pub(crate) async fn unsold_data(
+		&self,
+		query: edda_domain::query::UnsoldDataQuery,
+	) -> Result<Value, Failure> {
+		self.read_journal_indexes(move |indexes, received, gap| {
+			crate::unsold_data::view(&indexes.unsold, &query, indexes.through(), received, gap)
+				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_unsold_data_query"))
+		})
+		.await
+	}
 	pub(crate) async fn read_journal_indexes(
 		&self,
 		read: impl FnOnce(&crate::journal_indexes::Indexes, u64, bool) -> Result<Value, Failure>

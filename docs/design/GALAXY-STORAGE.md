@@ -138,7 +138,7 @@ still need two inputs. Necessary now, but not the end state.
 | Table | One row is | Columns |
 | --- | --- | --- |
 | `system` | One system | Address, name, coordinates and other searched fields as typed columns; the merged system and body record, with field stamps, as one zstd payload |
-| `station` | One station or carrier | Market id, system address and searched fields as typed columns; the complete merged station record, including services, market, shipyard and outfitting |
+| `station` | One station or carrier | Market id, system address and searched fields as typed columns; the market in its own column; the rest of the merged record, including services, shipyard and outfitting, as a separate zstd payload |
 
 Spansh and EDDN both merge into these rows with the existing newest-observation
 rule, under a lock on that one row. `system_record_chunk`,
@@ -155,11 +155,15 @@ Estimated size:
 | Part | GiB |
 | --- | ---: |
 | System record payloads at 825 bytes | 36 |
-| TOAST row and index overhead, payload out of line | 5 |
+| TOAST overhead, and free space in pages for heap-only updates | 5 |
 | Typed columns, about 140 bytes per row | 6 |
 | Primary key on an 8-byte address, two name indexes, X/Z index | 8 |
 | Stations and their indexes | 8 |
 | **Total** | **about 63, against 96 today** |
+
+PostgreSQL moves a payload out of line only when the whole row exceeds about
+2 KB. In the sample that is 16% of systems, which hold 70% of the payload bytes.
+The other 11 GiB stay in the table, so a scan of `system` reads about 17 GiB.
 
 This assumes zstd level 9 everywhere. Level 19 would save about 5 GiB, but
 compressing 47.4 million systems at 5.4 ms each takes 71 core-hours, against
@@ -169,7 +173,8 @@ core.
 An EDDN message rewrites one payload of about 3.9 KB, or about 6 GB a day, and
 about 2 GB if the worker merges each burst once. When only the payload changes,
 no indexed column changes and the update can stay heap-only. Market updates cost
-about what they do today, because station rows already hold the market.
+about what they do today: station rows already hold the market, and an update to
+that column leaves the station's other payload alone.
 
 #### What each update costs
 
@@ -184,7 +189,10 @@ twice. Records were 3.9 KB of incompressible bytes.
 | `system` row, written once per message | 100% | 112–129 MB | about 12 GB |
 | `system` row, written once per burst | 100% | 65–79 MB | about 7 GB |
 
-The trial covers system rows only. Station, body and evidence writes come on top
+The trial covers only large system records, which are stored out of line.
+Smaller records stay in the table, so their updates are heap-only only when the
+page has free space; the fill factor must leave some, and step 5 should measure
+it. Station, body and evidence writes come on top
 in both layouts. A larger table spreads updates over more pages, so expect more
 WAL for full-page images in every row.
 
@@ -233,8 +241,8 @@ Each payload keeps the time and source of every field, in the form chunks use
 today: one shared stamp per object plus the exceptions. The measured sizes
 include them; they cost about 34 bytes per system. Merging compares each field
 with its own stamp, so an older dump can't overwrite a newer EDDN value, and the
-other way round. Equal times keep the existing rule based on a hash of the
-value.
+other way round. Equal times keep the existing rule: a directly observed
+value beats a backfilled one, and otherwise a hash of the value decides.
 
 Two things must be settled before both sources share a record:
 
@@ -256,7 +264,8 @@ must clear it, or the import would skip the system.
 | --- | --- |
 | `body_signal`, `body_value` and any later table of body facts | Keep their shape and keys. They are filled from one merged record instead of two stores, which removes the rule for choosing between them. |
 | Any narrow station search table | Keeps its shape, filled from `station`. |
-| Partial indexes on `entity` system fields | Plain indexes on typed columns. Each build scans about 6 GiB of rows instead of 24. |
+| Partial indexes on `entity` system fields | Plain indexes on typed columns. Each build scans about 17 GiB instead of 24 and parses no JSON. |
+| Explorer tiles, coverage and the density map, which scan every system in `entity` | Read typed columns: coordinates, population, allegiance, economy and the time of the newest observation. That time changes with every message, so it must not be indexed. |
 | Partial indexes on `entity` station fields | Indexes on typed `station` columns. The commodity index is an expression over the market column. |
 
 Derived tables key systems by decimal text. They can join through a cast until
@@ -280,7 +289,7 @@ restore.
 
 1. **Name things for what they hold, and describe them.** The record tables were
    called `baseline_chunk` and `baseline_system`. Renames change only the
-   catalog.
+   catalog, but programs that use the old names need a restart.
 2. **One read path.** System and body reads merge both stores by the
    newest-observation rule in one function. This is option C, and it fixes the
    interface that later steps reimplement.
@@ -300,14 +309,20 @@ restore.
 6. **Switch readers.** Compare sampled systems between the two read paths, then
    change the read function. Undo: switch it back; both layouts are current.
 7. **Stop writing the old tables and drop them.** This is the only step that needs a
-   backup to undo. Wait at least one full import cycle after step 6.
+   backup to undo. Wait at least one full import cycle after step 6. Before the
+   drop:
+   - Copy the Legacy and unknown-version rows of `entity` to a small table of the
+     same shape. `system` and `station` hold only Live observations, and nothing
+     else can rebuild those rows.
+   - Check that no query still reads the old tables, including explorer tiles,
+     coverage and the density map.
+   - Remove or repoint the `edda_galaxy_v1.legacy_overlay` view where the tiered
+     layout is installed, because it selects from `entity`.
 
 ### Open questions
 
 - Whether `evidence` can become a plain receipt log that expires by age. With
   a source and a time in every field stamp, reference counts may not be needed.
-- Where observations from Legacy and unknown game versions go. Only Live
-  observations belong in `system`.
 - Whether the opt-in [tiered layout](../GALAXY-TIERED-RESIDENCY.md) is still
   needed. It solves the same problem with spatial packing and could be retired
   instead of kept as a third layout.

@@ -116,12 +116,14 @@ async fn directory_index_cost() -> Result<()> {
 		.execute(&mut db)
 		.await?;
 	// Model an upgraded store before 0050, with the earlier indexes retained.
-	sqlx::query("DROP INDEX edda_galaxy.galaxy_system_prefix,edda_galaxy.galaxy_system_xz")
-		.execute(&mut db)
-		.await?;
-	sqlx::query("DELETE FROM edda_galaxy.migration WHERE version=50")
-		.execute(&mut db)
-		.await?;
+	sqlx::raw_sql(
+		"DROP INDEX edda_galaxy.galaxy_system_prefix,edda_galaxy.galaxy_system_xz,
+			edda_galaxy.galaxy_system_settled_xz,
+			edda_galaxy.galaxy_system_described_xz;
+		 DELETE FROM edda_galaxy.migration WHERE version IN (50,62)",
+	)
+	.execute(&mut db)
+	.await?;
 	sqlx::query(
 		"INSERT INTO edda_galaxy.entity(world,kind,key,data)
 		SELECT 'live','system',n::text,jsonb_build_object(
@@ -157,7 +159,9 @@ async fn directory_index_migration_resumes_partial_build() -> Result<()> {
 	let mut db = pg.create_database().await?.connect().await?;
 	migrate_online(&mut db).await?;
 	sqlx::raw_sql(
-		"UPDATE pg_index SET indisvalid=false WHERE indexrelid='edda_galaxy.galaxy_system_xz'::regclass;
+		"DROP INDEX edda_galaxy.galaxy_system_settled_xz,edda_galaxy.galaxy_system_described_xz;
+		 DELETE FROM edda_galaxy.migration WHERE version=62;
+		 UPDATE pg_index SET indisvalid=false WHERE indexrelid='edda_galaxy.galaxy_system_xz'::regclass;
 		 UPDATE edda_galaxy.migration
 		 SET shape=jsonb_build_object('pending',(SELECT shape FROM edda_galaxy.migration WHERE version=46))
 		 WHERE version=50"
@@ -192,8 +196,10 @@ async fn directory_index_build_canceled_by_old_snapshot_resumes() -> Result<()> 
 	fixture(&mut db).await?;
 	// Model an upgraded store before 0050.
 	sqlx::raw_sql(
-		"DROP INDEX edda_galaxy.galaxy_system_prefix,edda_galaxy.galaxy_system_xz;
-		 DELETE FROM edda_galaxy.migration WHERE version=50",
+		"DROP INDEX edda_galaxy.galaxy_system_prefix,edda_galaxy.galaxy_system_xz,
+			edda_galaxy.galaxy_system_settled_xz,
+			edda_galaxy.galaxy_system_described_xz;
+		 DELETE FROM edda_galaxy.migration WHERE version IN (50,62)",
 	)
 	.execute(&mut db)
 	.await?;

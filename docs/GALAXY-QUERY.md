@@ -1,4 +1,4 @@
-# Nearest commodity and station queries
+# Nearest commodity, station and system queries
 
 See the [galaxy batch read](GALAXY-SYNC.md#read-a-batch-of-projected-systems)
 for projected system and station facts by address. For every retained fact about
@@ -121,15 +121,79 @@ The reader requires access to the `edda_galaxy.entity` projection; the tiered
 layout refuses the search. Restart the
 API and MCP bridge after upgrading to expose the route and tool.
 
+## Nearest system queries
+
+`POST /v1/galaxy/find-system` and the read-only MCP tool `find_system` find the
+nearest known systems that satisfy optional cutoffs. They use the same
+credential, body cap and deadlines as the other searches.
+
+```json
+{"star_classes":["K","N"],"min_bodies":10,"min_age_seconds":2592000,"center":[0,0,0],"radius_ly":500}
+```
+
+Every field is optional, and a system must satisfy all that are given.
+
+| Field | Meaning |
+| --- | --- |
+| `name_prefix` | Literal start of the name, ignoring case. |
+| `star_classes` | Main star classes without the subtype digit. Any listed class matches. `STAR_CLASSES` in the [query types](../edda-domain/src/query.rs) and the MCP schema list them. `D` does not cover `DA` or the other white dwarf classes. |
+| `min_population`, `max_population` | Observed population. `max_population: 0` finds only systems observed to be unpopulated. |
+| `allegiances` | Any listed allegiance matches, ignoring case. |
+| `min_bodies`, `max_bodies` | Observed body count. |
+| `max_age_seconds` | Seen within this many seconds. |
+| `min_age_seconds` | Not seen for at least this many seconds. |
+| `center`, `limit` | As for stations: the last confirmed position and 20 rows by default. |
+| `radius_ly` | 0 to 100,000. The default is 100, or no bound when `name_prefix` is set. |
+
+An empty list applies no cutoff. An unknown field, an unknown star class, a blank
+name or a range that no system can satisfy yields HTTP 400
+`invalid_system_query`.
+
+A system whose value is unknown never satisfies a cutoff on that value. Few
+systems have a known star class or body count, and far fewer a population, so
+an empty result is not evidence of absence.
+
+Rows are ordered by distance, then by address. Each has a decimal-string
+`system_address`, `system_name`, `coords`, `distance_ly`, `main_star_class`
+with its subtype, `body_count`, `population`, `allegiance`, `observed_at` and
+`observation_age_seconds`. Unknown values are null. `observed_at` is the newest
+observation of the name or position, which every report of a system carries. An
+observation more than five minutes in the future has no age and does not count
+as recently seen.
+
+### Partial searches
+
+System rows are scattered on disk, so a search has a budget: it starts no new
+batch after 3.5 seconds or 200,000 systems. When the budget ends first,
+`search_complete` is false, and the results are exact only nearer than
+`searched_radius_ly`. Nothing is claimed beyond that distance.
+
+`searched_radius_ly` is measured on the galaxy plane, which never exceeds the
+distance in space. In a finished search it is the distance that settled the
+results, at most the radius. It is null for a finished name search without a
+radius. A timeout before anything was read is an error, not an empty result.
+
+| Search | Index | Migration |
+| --- | --- | --- |
+| A name prefix that at most about 2,000 systems share | `galaxy_system_prefix` | 0050 |
+| `min_population` of 1 or more, or `allegiances` | `galaxy_system_settled_xz` | 0062 |
+| A star class, body count or other population cutoff | `galaxy_system_described_xz` | 0062 |
+| Anything else | `galaxy_system_xz` | 0050 |
+
+A broader name prefix is an ordinary cutoff on the nearest-first search, which
+may stop early. Without the [indexes from 0062](GALAXY-SYNC.md#index-systems-by-what-is-known-about-them)
+a search reads every system by distance, says so in `limitations`, and stops
+sooner. Only `galaxy_system_xz` is required. The tiered layout refuses the search.
+
 ## Dashboard routes
 
-`POST /v1/dashboard/search/commodities` and `POST /v1/dashboard/search/stations`
-run the same commodity and station searches for the dashboard's
+`POST /v1/dashboard/search/commodities`, `POST /v1/dashboard/search/stations`
+and `POST /v1/dashboard/search/systems` run the same searches for the dashboard's
 [Search page](../apps/edda-ui/README.md#search). They take the same JSON bodies
-and return the same responses as `/v1/galaxy/find-commodity` and
-`/v1/galaxy/find-station`, with the same 4 KiB body cap, five-second read
-deadline and seven-second total deadline. The two dashboard routes share two
-request slots, separate from the API routes' slots. Both sets share the galaxy
+and return the same responses as `/v1/galaxy/find-commodity`,
+`/v1/galaxy/find-station` and `/v1/galaxy/find-system`, with the same 4 KiB body
+cap, five-second read deadline and seven-second total deadline. The dashboard
+routes share two request slots, separate from the API routes' slots. Both sets share the galaxy
 pool's two connections.
 
 They authorize like the other dashboard feeds. In token mode they require the
@@ -141,7 +205,7 @@ accepted unless its `Origin` does not match `Host` or its `Sec-Fetch-Site` is
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
-| 400 | `invalid_commodity_query`, `invalid_station_query` | Malformed body, unknown field or value out of range. |
+| 400 | `invalid_commodity_query`, `invalid_station_query`, `invalid_system_query` | Malformed body, unknown field or value out of range. |
 | 401 | | Missing or wrong credential. |
 | 408 | | The body did not arrive within five seconds. |
 | 409 | `center_unavailable…` | No `center` was sent and no confirmed commander position is known. |

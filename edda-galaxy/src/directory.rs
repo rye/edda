@@ -49,6 +49,19 @@ const BOX: &str = system_query!(
 		<-> point($1/2+$3/2,$2/2+$4/2) LIMIT $5"
 );
 
+/// A LIKE pattern for names that start with the literal prefix.
+pub(crate) fn prefix_pattern(prefix: &str) -> String {
+	let mut pattern = String::new();
+	for ch in prefix.chars() {
+		if matches!(ch, '%' | '_' | '\\') {
+			pattern.push('\\');
+		}
+		pattern.push(ch);
+	}
+	pattern.push('%');
+	pattern
+}
+
 /// Find up to 50 systems with a case-insensitive literal name prefix.
 ///
 /// # Errors
@@ -59,16 +72,8 @@ pub async fn directory_prefix(
 	limit: i64,
 ) -> Result<Vec<DirectorySystem>> {
 	ensure!(!prefix.is_empty(), "empty prefix");
-	let mut pattern = String::new();
-	for ch in prefix.chars() {
-		if matches!(ch, '%' | '_' | '\\') {
-			pattern.push('\\');
-		}
-		pattern.push(ch);
-	}
-	pattern.push('%');
 	Ok(sqlx::query(PREFIX)
-		.bind(pattern)
+		.bind(prefix_pattern(prefix))
 		.bind(limit.clamp(1, 50))
 		.try_map(|row| directory_system(&row))
 		.fetch_all(db)

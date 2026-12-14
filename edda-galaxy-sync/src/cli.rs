@@ -1,5 +1,5 @@
 use crate::{
-	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, REBOOTSTRAP_PIN,
+	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, Patience, REBOOTSTRAP_PIN,
 	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
 	check_import_interrupt, checkpoint, classify_history, configure_scope, coverage, db, download,
 	explorer_tiles, footfall_replay::replay_footfall, gaps, guarded_listen, import,
@@ -10,6 +10,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
+use edda_eddn::retry;
 use edda_galaxy::storage_limit::StorageLimit;
 use edda_galaxy::write_timing::observe;
 use serde_json::{Value, json};
@@ -239,6 +240,14 @@ pub(super) enum Command {
 		reserve_bytes: u64,
 		#[arg(long, default_value_t = edda_eddn::DEFAULT_MAX_RECORD_BYTES)]
 		max_record_bytes: usize,
+		/// Stop once storage has refused every attempt for this many seconds.
+		/// Messages wait in memory meanwhile, and a crash loses them.
+		#[arg(
+			long,
+			default_value_t = retry::DEFAULT_PATIENCE_SECONDS,
+			value_parser = clap::value_parser!(u64).range(..=retry::MAX_PATIENCE_SECONDS)
+		)]
+		storage_retry_seconds: u64,
 	},
 	Worker {
 		#[arg(long)]
@@ -277,6 +286,14 @@ pub(super) enum Command {
 		/// Never delete handled messages automatically.
 		#[arg(long)]
 		no_retention: bool,
+		/// Stop once spool storage has refused every attempt for this many
+		/// seconds. Nothing is acknowledged meanwhile.
+		#[arg(
+			long,
+			default_value_t = retry::DEFAULT_PATIENCE_SECONDS,
+			value_parser = clap::value_parser!(u64).range(..=retry::MAX_PATIENCE_SECONDS)
+		)]
+		storage_retry_seconds: u64,
 	},
 	Download {
 		#[arg(long)]
@@ -441,6 +458,17 @@ pub(super) enum Bootstrap {
 	Month,
 }
 
+/// Why `listen` ended. Supervisors read the end of its log, and look there for
+/// SQLite's "database is locked" to learn that another process blocks the queue.
+#[derive(Debug)]
+struct CaptureStopped;
+
+impl std::fmt::Display for CaptureStopped {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("EDDN capture stopped")
+	}
+}
+
 /// Runs the galaxy sync command-line application.
 ///
 /// # Errors
@@ -448,6 +476,11 @@ pub(super) enum Bootstrap {
 pub async fn run() -> Result<std::process::ExitCode> {
 	match dispatch().await {
 		Ok(()) => Ok(std::process::ExitCode::SUCCESS),
+		Err(error) if error.is::<CaptureStopped>() => {
+			// One last line, which a backtrace or list of causes is not.
+			eprintln!("Error: {}", format!("{error:#}").replace('\n', " "));
+			Ok(std::process::ExitCode::FAILURE)
+		}
 		Err(error) if import_interrupted(&error) => {
 			eprintln!("{error:#}");
 			Ok(std::process::ExitCode::from(130))
@@ -519,6 +552,7 @@ async fn dispatch() -> Result<()> {
 		queue_bytes,
 		reserve_bytes,
 		max_record_bytes,
+		storage_retry_seconds,
 	} = c.command
 	{
 		let (mut config, directory) = if c.no_config {
@@ -553,8 +587,12 @@ async fn dispatch() -> Result<()> {
 		if explicit("max_record_bytes") {
 			config.max_record_bytes = max_record_bytes;
 		}
-		ensure!(spool::exists(&config.spool_root), "run init first");
-		return guarded_listen(c.database_url, config).await;
+		if explicit("storage_retry_seconds") {
+			config.storage_retry_seconds = storage_retry_seconds;
+		}
+		return guarded_listen(c.database_url, config)
+			.await
+			.context(CaptureStopped);
 	}
 	if let Command::Split {
 		input,
@@ -691,7 +729,11 @@ async fn dispatch() -> Result<()> {
 		println!("initialized {}", c.root.display());
 		return Ok(());
 	}
-	ensure!(spool::exists(&c.root), "run init first");
+	// The worker looks for itself, and again if storage refuses at first.
+	ensure!(
+		matches!(c.command, Command::Worker { .. }) || spool::exists(&c.root)?,
+		"run init first"
+	);
 	match c.command {
 		Command::Init
 		| Command::CoverageSnapshot { .. }
@@ -979,6 +1021,7 @@ async fn dispatch() -> Result<()> {
 			retention_age_seconds,
 			queue_bytes,
 			no_retention,
+			storage_retry_seconds,
 		} => {
 			// A finite drain leaves deletion to the long-running worker.
 			let retention = (!once && !no_retention).then_some(retention::Policy {
@@ -1000,6 +1043,10 @@ async fn dispatch() -> Result<()> {
 					},
 					retention,
 					&guard,
+					Patience::new(
+						Duration::from_secs(storage_retry_seconds),
+						tokio::signal::ctrl_c(),
+					),
 				),
 			)
 			.await;

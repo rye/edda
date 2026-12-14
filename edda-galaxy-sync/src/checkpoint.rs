@@ -9,9 +9,13 @@
 //! ledger, and only then renames the ACK. A crash in between leaves a recorded
 //! outcome without an ACK, which replay repeats harmlessly; an ACK without a
 //! recorded outcome would make a message look untracked.
-use crate::{refusal, storage};
+use crate::{patience::Patience, refusal, storage};
 use anyhow::{Context, Result, ensure};
-use edda_eddn::outcomes::{Classification, Entry, Ledger};
+use edda_eddn::{
+	Connections,
+	outcomes::{Classification, Entry, Ledger},
+	retry::{Gate, Step},
+};
 use edda_galaxy::write_timing::{Phase, record};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
@@ -141,10 +145,16 @@ pub struct Worker {
 	latest: Option<(u64, Value)>,
 	cadence: Cadence,
 	policy: Policy,
-	ledger: Ledger,
+	/// Opened again after a failure.
+	ledger: Option<Ledger>,
+	/// An earlier commit may have taken effect without being durable: this
+	/// process saw an error, or a previous one stopped in between.
+	doubtful: bool,
 	entries: Vec<Entry>,
 	/// Messages the database refused since it last accepted one.
 	refusals: u32,
+	gate: Gate,
+	connections: Option<Connections>,
 }
 impl Worker {
 	pub fn open(root: &Path, scope_hash: String, durable: u64, policy: Policy) -> Result<Self> {
@@ -155,10 +165,44 @@ impl Worker {
 			latest: None,
 			cadence: Cadence::policy(policy),
 			policy,
-			ledger: Ledger::open(root)?,
+			ledger: Some(Ledger::open(root)?),
+			doubtful: true,
 			entries: Vec::new(),
 			refusals: 0,
+			gate: Gate::default(),
+			connections: None,
 		})
+	}
+	pub fn with_gate(mut self, gate: Gate) -> Self {
+		self.gate = gate;
+		self
+	}
+	/// Close `connections` together with the ledger after a failure. One of them
+	/// is another connection to the ledger.
+	pub fn closing(mut self, connections: &Connections) -> Self {
+		self.connections = Some(connections.clone());
+		self
+	}
+	/// Use the ledger, opening it again if an earlier use failed.
+	fn ledger<T>(
+		&mut self,
+		operation: impl FnOnce(&mut Self, &mut Ledger) -> Result<T>,
+	) -> Result<T> {
+		self.gate.pass(Step::Outcomes)?;
+		let mut ledger = match self.ledger.take() {
+			Some(ledger) => ledger,
+			None => Ledger::open(&self.root)?,
+		};
+		let result = operation(self, &mut ledger).map_err(|error| ledger.name_refusal(error));
+		if result.is_ok() {
+			self.ledger = Some(ledger);
+		} else {
+			drop(ledger);
+			if let Some(connections) = &self.connections {
+				connections.release()?;
+			}
+		}
+		result
 	}
 	/// The sequence covered by the last published ACK.
 	pub fn durable(&self) -> u64 {
@@ -186,19 +230,30 @@ impl Worker {
 	/// publishes everything before it. From there on the ACK waits until the
 	/// database accepts a message, so a database that refuses everything stops
 	/// the worker with the whole run unrecorded.
-	pub async fn watch_refusals(&mut self, db: &mut PgConnection, report: &Value) -> Result<()> {
+	pub async fn watch_refusals(
+		&mut self,
+		db: &mut PgConnection,
+		patience: &mut Patience,
+		report: &Value,
+	) -> Result<()> {
 		if !refusal::is_refused(report) {
 			return Ok(());
 		}
 		// A rewound worker meets refusals that were decided before.
-		if let Some(n) = report["sequence"].as_u64()
-			&& let [held] = self.ledger.held(n, n, 1)?.as_slice()
-			&& Classification::parse(&held.classification) == Some(Classification::Rejected)
-		{
-			return Ok(());
+		if let Some(n) = report["sequence"].as_u64() {
+			let held = patience
+				.run("reading an earlier outcome", async || {
+					self.ledger(|_, ledger| ledger.held(n, n, 1))
+				})
+				.await?;
+			if let [held] = held.as_slice()
+				&& Classification::parse(&held.classification) == Some(Classification::Rejected)
+			{
+				return Ok(());
+			}
 		}
 		if self.refusals == 0 {
-			self.publish(db).await?;
+			self.publish(db, patience).await?;
 		}
 		self.refusals += 1;
 		ensure!(
@@ -220,14 +275,15 @@ impl Worker {
 	/// A rewound worker meets messages that retention already deleted. Only
 	/// handled messages are ever deleted, so a missing sequence with a recorded
 	/// outcome needs no work. Returns the last sequence of the hole starting at
-	/// `sequence`, or `None` if the ledger does not explain it.
+	/// `sequence`, or `None` if the ledger does not explain it. May be repeated
+	/// after an error.
 	pub fn skip_deleted(
 		&mut self,
 		sequence: u64,
 		next_retained: Option<u64>,
 		through: u64,
 	) -> Result<Option<u64>> {
-		let Some(recorded) = self.ledger.recorded_through(sequence)? else {
+		let Some(recorded) = self.ledger(|_, ledger| ledger.recorded_through(sequence))? else {
 			return Ok(None);
 		};
 		let last = next_retained
@@ -241,31 +297,40 @@ impl Worker {
 		self.cadence.completed();
 		Ok(Some(last))
 	}
-	pub async fn publish_if_due(&mut self, db: &mut PgConnection) -> Result<()> {
+	pub async fn publish_if_due(
+		&mut self,
+		db: &mut PgConnection,
+		patience: &mut Patience,
+	) -> Result<()> {
 		if self.cadence.due() {
-			self.publish(db).await?;
+			self.publish(db, patience).await?;
 		}
 		Ok(())
 	}
 	/// Flush WAL on the projection connection, then publish any completed tail,
-	/// unless it is part of an undecided run of refusals.
-	pub async fn publish(&mut self, db: &mut PgConnection) -> Result<()> {
+	/// unless it is part of an undecided run of refusals. The flush commits its
+	/// transaction first, so none is open while storage refuses the publication.
+	pub async fn publish(&mut self, db: &mut PgConnection, patience: &mut Patience) -> Result<()> {
 		if self.latest.is_some() && !self.held_back() {
 			let wal = flush_wal(db).await?;
-			self.flush(&wal)?;
+			patience
+				.run("publishing the ACK", async || self.flush(&wal))
+				.await?;
 		}
 		Ok(())
 	}
+	/// Every step replaces what an earlier attempt left, so a failed call may
+	/// be repeated.
 	fn flush(&mut self, wal: &WalFlushed) -> Result<()> {
-		if let Some((sequence, report)) = &self.latest {
+		if let Some((sequence, report)) = self.latest.clone() {
 			// ACK is authoritative; diagnostic state may lag it if its publication
 			// fails. Both files retain atomic rename + file/directory fsync.
 			let start = Instant::now();
 			let publication = (|| {
-				self.ledger
-					.commit(&self.entries)
+				self.record_outcomes()
 					.context("record outcomes before the ACK")?;
-				storage::atomic(&self.root.join("ack.json"), sequence)?;
+				self.gate.pass(Step::Ack)?;
+				storage::atomic(&self.root.join("ack.json"), &sequence)?;
 				storage::atomic(
 					&self.root.join("worker-state.json"),
 					&json!({
@@ -279,11 +344,24 @@ impl Worker {
 			})();
 			record(Phase::Checkpoint, start, &publication, |()| 0);
 			publication?;
-			self.durable = *sequence;
+			self.durable = sequence;
 			self.latest = None;
 			self.entries.clear();
 			self.cadence.published();
 		}
+		Ok(())
+	}
+	fn record_outcomes(&mut self) -> Result<()> {
+		let confirm = std::mem::replace(&mut self.doubtful, true);
+		self.ledger(|this, ledger| {
+			ledger.commit(&this.entries)?;
+			if confirm {
+				// Repeating a commit that took effect writes and syncs nothing.
+				ledger.confirm()?;
+			}
+			Ok(())
+		})?;
+		self.doubtful = false;
 		Ok(())
 	}
 }
@@ -291,6 +369,10 @@ impl Worker {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use std::sync::{
+		Arc,
+		atomic::{AtomicU64, Ordering::Relaxed},
+	};
 
 	const LEGACY: Policy = Policy {
 		records: RECORDS,
@@ -539,6 +621,67 @@ mod tests {
 		assert_eq!(rewound.skip_deleted(4, Some(6), 9)?, None);
 		rewound.flush_tail()?;
 		assert_eq!(storage::ack(d.path())?, 3);
+		Ok(())
+	}
+
+	/// A worker with one completed message whose step `failing` is refused the
+	/// first `refusals` times.
+	fn refused(root: &Path, failing: Step, refusals: u64) -> Result<(Worker, Arc<AtomicU64>)> {
+		let calls = Arc::new(AtomicU64::new(0));
+		let counted = calls.clone();
+		let mut writer =
+			Worker::open(root, "scope".into(), 0, LEGACY)?.with_gate(Gate::new(move |step| {
+				if step == failing && counted.fetch_add(1, Relaxed) < refusals {
+					return Err(std::io::ErrorKind::PermissionDenied.into());
+				}
+				Ok(())
+			}));
+		writer.completed(entry(1), json!({"sequence":1}))?;
+		Ok((writer, calls))
+	}
+
+	async fn publish(writer: &mut Worker, limit: Duration) -> Result<()> {
+		let wal = WalFlushed { lsn: "0/0".into() };
+		Patience::new(limit, std::future::pending())
+			.run("publishing the ACK", async || writer.flush(&wal))
+			.await
+	}
+
+	#[tokio::test]
+	async fn a_refused_publication_is_repeated_and_counts_once() -> Result<()> {
+		tokio::time::pause();
+		for failing in [Step::Outcomes, Step::Ack] {
+			let d = tempfile::tempdir()?;
+			let (mut writer, calls) = refused(d.path(), failing, 5)?;
+			publish(&mut writer, Duration::from_secs(300)).await?;
+			assert_eq!(calls.load(Relaxed), 6);
+			assert_eq!(storage::ack(d.path())?, 1);
+			assert_eq!(writer.durable(), 1);
+			let ledger = Ledger::open(d.path())?;
+			assert_eq!(ledger.totals()?.counts["applied"], 1);
+			writer.complete(2, json!({"sequence":2}))?;
+			writer.flush_tail()?;
+			assert_eq!(storage::ack(d.path())?, 2);
+			assert_eq!(ledger.totals()?.counts["applied"], 2);
+		}
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn a_lasting_refusal_never_advances_the_ack() -> Result<()> {
+		tokio::time::pause();
+		for failing in [Step::Outcomes, Step::Ack] {
+			let d = tempfile::tempdir()?;
+			let (mut writer, calls) = refused(d.path(), failing, u64::MAX)?;
+			let error = publish(&mut writer, Duration::from_millis(200))
+				.await
+				.unwrap_err();
+			assert!(format!("{error:#}").contains("kept failing"), "{error:#}");
+			assert!(calls.load(Relaxed) > 1);
+			assert_eq!(writer.durable(), 0);
+			assert_eq!(storage::ack(d.path())?, 0);
+			assert!(!d.path().join("ack.json").exists());
+		}
 		Ok(())
 	}
 

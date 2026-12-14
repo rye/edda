@@ -1,5 +1,5 @@
 //! The outcome totals and spool usage a worker publishes with its status.
-use crate::spool::Reader;
+use crate::{patience::Queue, spool::Reader};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use edda_eddn::{
@@ -33,7 +33,7 @@ impl Outcomes {
 
 	/// The newest captured sequence and the totals. Totals that cannot be read
 	/// are absent, because the status must not stop projection.
-	pub(crate) fn sample(&mut self, queue: &Reader, ack: u64) -> (u64, Option<Value>) {
+	pub(crate) fn sample(&mut self, queue: &Queue, ack: u64) -> (u64, Option<Value>) {
 		let totals = match self.totals(queue, ack) {
 			Ok(totals) => {
 				self.warned = false;
@@ -52,7 +52,7 @@ impl Outcomes {
 	}
 
 	/// Reads counters, range ends and file sizes only, never messages.
-	fn totals(&mut self, queue: &Reader, ack: u64) -> Result<Value> {
+	fn totals(&mut self, queue: &Queue, ack: u64) -> Result<Value> {
 		if self.ledger.is_none() {
 			self.ledger = Ledger::open_existing(&self.root)?;
 		}
@@ -77,7 +77,7 @@ impl Outcomes {
 				})
 			})
 			.collect();
-		let usage = queue.usage()?;
+		let usage = queue.read(Reader::usage)?;
 		let untracked = usage
 			.oldest
 			.map_or(Ok(0), |(oldest, _)| ledger.unrecorded(oldest, ack))?;

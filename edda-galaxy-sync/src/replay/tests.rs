@@ -173,6 +173,7 @@ impl Fixture {
 			checkpoint::Policy::default(),
 			None,
 			&self.guard,
+			Patience::standard(),
 		))
 		.await
 	}

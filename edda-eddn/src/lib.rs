@@ -1,15 +1,20 @@
 //! Host-independent EDDN capture and its durable local spool.
+mod connections;
 mod events;
+mod executable;
 mod listener;
+mod locks;
 mod wire;
 mod writer;
 
 pub mod outcomes;
 pub mod reservation;
 pub mod retention;
+pub mod retry;
 pub mod spool;
 pub mod storage;
 
+pub use connections::Connections;
 pub use listener::{CaptureStatus, Listener, Sink, Snapshot};
 pub use wire::decompress;
 pub use writer::Quarantine;
@@ -29,6 +34,8 @@ pub struct Config {
 	pub queue_bytes: u64,
 	pub reserve_bytes: u64,
 	pub max_record_bytes: usize,
+	/// How long storage may keep refusing writes before capture exits.
+	pub storage_retry_seconds: u64,
 }
 
 impl Default for Config {
@@ -39,11 +46,17 @@ impl Default for Config {
 			queue_bytes: DEFAULT_QUEUE_BYTES,
 			reserve_bytes: DEFAULT_RESERVE_BYTES,
 			max_record_bytes: DEFAULT_MAX_RECORD_BYTES,
+			storage_retry_seconds: retry::DEFAULT_PATIENCE_SECONDS,
 		}
 	}
 }
 
 impl Config {
+	/// How long to repeat storage operations that fail before giving up.
+	#[must_use]
+	pub fn storage_patience(&self) -> std::time::Duration {
+		std::time::Duration::from_secs(self.storage_retry_seconds)
+	}
 	pub fn rebase(&mut self, directory: &std::path::Path) {
 		if !self.spool_root.as_os_str().is_empty() {
 			self.spool_root = directory.join(&self.spool_root);

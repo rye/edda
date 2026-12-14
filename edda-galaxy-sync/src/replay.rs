@@ -12,7 +12,9 @@
 //! database refuses good messages too, so refusals are recorded only once it
 //! accepted a message in the same run.
 use crate::{
-	Projected, ResourceGuard, budget, checkpoint, project, projection_db, refusal,
+	Patience, Projected, ResourceGuard, budget, checkpoint,
+	patience::Queue,
+	project, projection_db, refusal,
 	scope::Scope,
 	spool::{Message, Reader},
 	storage,
@@ -163,7 +165,7 @@ struct Selected {
 /// Matching messages in sequence order, read in pages that end a read
 /// transaction each, so that capture's WAL can always shrink.
 struct Selection<'a> {
-	queue: &'a Reader,
+	queue: &'a Queue,
 	filter: Filter,
 	include_projected: bool,
 	/// Every earlier sequence was examined.
@@ -215,7 +217,7 @@ impl Selection<'_> {
 				self.next = held.sequence;
 				return Ok(page);
 			}
-			let Some(message) = self.queue.message(held.sequence)? else {
+			let Some(message) = self.queue.read(|queue| queue.message(held.sequence))? else {
 				self.missing.push(held.sequence);
 				continue;
 			};
@@ -234,7 +236,7 @@ impl Selection<'_> {
 	fn retained(&mut self, ledger: &mut Ledger) -> Result<Vec<Selected>> {
 		let messages = self
 			.queue
-			.page(self.next, self.through, PAGE_MESSAGES, PAGE_BYTES)?;
+			.read(|queue| queue.page(self.next, self.through, PAGE_MESSAGES, PAGE_BYTES))?;
 		let Some(end) = messages.last().map(|message| message.sequence) else {
 			self.next = self.through + 1;
 			return Ok(Vec::new());
@@ -389,13 +391,15 @@ impl Totals {
 /// The connections and pending outcomes of an applied replay.
 struct Projector<'a> {
 	root: &'a Path,
-	queue: &'a Reader,
+	queue: &'a Queue,
 	scope: &'a Scope,
 	guard: &'a ResourceGuard,
 	limit: StorageLimit,
 	budget: budget::Monitor,
 	db: sqlx::PgConnection,
 	quarantine: edda_eddn::Quarantine,
+	/// Repeats nothing: a failed run is continued by hand.
+	patience: Patience,
 	entries: Vec<Entry>,
 	refusals: Refusals,
 	/// The first message whose new outcome the ledger lacks.
@@ -420,7 +424,8 @@ impl<'a> Projector<'a> {
 	async fn open(
 		root: &'a Path,
 		url: Option<&str>,
-		queue: &'a Reader,
+		queue: &'a Queue,
+		connections: &edda_eddn::Connections,
 		scope: &'a Scope,
 		guard: &'a ResourceGuard,
 	) -> Result<Self> {
@@ -432,7 +437,8 @@ impl<'a> Projector<'a> {
 			limit: StorageLimit::load(root)?,
 			budget: budget::Monitor::load(root)?,
 			db: projection_db(url).await?,
-			quarantine: edda_eddn::Quarantine::new(root),
+			quarantine: edda_eddn::Quarantine::sharing(connections),
+			patience: Patience::new(Duration::ZERO, std::future::pending()),
 			entries: Vec::new(),
 			refusals: Refusals::default(),
 			unrecorded_from: None,
@@ -451,6 +457,7 @@ impl<'a> Projector<'a> {
 			self.scope,
 			&mut self.quarantine,
 			&selected.message,
+			&mut self.patience,
 		)
 		.await?;
 		self.dirty = true;
@@ -537,7 +544,9 @@ impl<'a> Projector<'a> {
 			.transpose()?;
 		let mut entries = Vec::with_capacity(self.entries.len());
 		for entry in self.entries.drain(..) {
-			if !entry.classification.held() || self.queue.contains(entry.sequence)? {
+			if !entry.classification.held()
+				|| self.queue.read(|queue| queue.contains(entry.sequence))?
+			{
 				entries.push(entry);
 			}
 		}
@@ -558,11 +567,29 @@ pub(crate) async fn run(
 	guard: &ResourceGuard,
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<(Value, bool)> {
+	let connections = edda_eddn::Connections::new(root);
+	// A lock this process cannot release would stop capture. Everything that is
+	// not recorded yet can be projected again.
+	tokio::select! {
+		biased;
+		result = run_on(&connections, url, options, guard, shutdown) => result,
+		error = connections.watch() => Err(error),
+	}
+}
+
+async fn run_on(
+	connections: &edda_eddn::Connections,
+	url: Option<&str>,
+	options: &Options,
+	guard: &ResourceGuard,
+	shutdown: impl Future<Output = std::io::Result<()>>,
+) -> Result<(Value, bool)> {
+	let root = connections.root();
 	let started = Instant::now();
 	let scope = Scope::load(root).context("configure-scope required before replay")?;
-	let queue = Reader::open(root)?;
+	let queue = Queue::new(connections, edda_eddn::retry::Gate::default());
 	ensure!(
-		matches!(queue, Reader::Sqlite(_)),
+		queue.read(|queue| Ok(matches!(queue, Reader::Sqlite(_))))?,
 		"replay requires a SQLite queue; run scripts/galaxy-queue-migrate.py"
 	);
 	let ack = storage::ack(root)?;
@@ -571,7 +598,7 @@ pub(crate) async fn run(
 	} else {
 		Ledger::open_existing(root)?.map_or_else(Ledger::empty, Ok)?
 	};
-	ledger.check_queue(&queue, ack)?;
+	queue.read(|queue| ledger.check_queue(queue, ack))?;
 	let reservation = options
 		.apply
 		.then(|| Reservation::acquire(root))
@@ -582,9 +609,9 @@ pub(crate) async fn run(
 	if let Some(reservation) = keeping {
 		reservation.keep_from(from)?;
 	}
-	let oldest = queue.oldest()?;
+	let oldest = queue.read(Reader::oldest)?;
 	let mut projector = if options.apply {
-		Some(Projector::open(root, url, &queue, &scope, guard).await?)
+		Some(Projector::open(root, url, &queue, connections, &scope, guard).await?)
 	} else {
 		None
 	};

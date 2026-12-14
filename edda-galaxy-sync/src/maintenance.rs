@@ -189,7 +189,7 @@ pub async fn run(
 		edda_pg_session::set_default_application_name("edda-spansh-maintain");
 	}
 	ensure!(
-		spool::exists(&config.root),
+		spool::exists(&config.root)?,
 		"initialize the maintenance root first"
 	);
 	let host = tokio::task::spawn_blocking(host).await??;

@@ -1,8 +1,14 @@
 //! Durable indexed capture spool. SQLite WAL/FULL commits replace per-message
 //! files; source payloads and sequence numbers survive migration unchanged.
-use crate::storage;
+use crate::{
+	locks::{self, Index},
+	retry::{Gate, QuotaReached, Refused, Step},
+	storage::{self, is_dir, is_file},
+};
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{
+	Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, ffi, params,
+};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -18,30 +24,42 @@ const APPLICATION_ID: i64 = 1_162_105_138;
 const SCHEMA: &str = include_str!("spool.sql");
 const FENCE: &[u8] = b"EDDN queue format 2: messages are in queue.sqlite. This file prevents legacy binaries from recreating the flat-file queue.\n";
 
-#[must_use]
-pub fn exists(root: &Path) -> bool {
-	root.join("queue.sqlite").is_file()
-		|| root.join("queue").is_dir()
-		|| root.join("queue-migration.json").is_file()
+/// How long a commit waits for SQLite's write lock before capture counts a
+/// failed attempt, looks at its own state and tries again.
+pub(crate) const CAPTURE_LOCK_WAIT: Duration = Duration::from_secs(2);
+/// How long other users of these databases wait for a lock.
+pub(crate) const LOCK_WAIT: Duration = Duration::from_secs(30);
+
+/// # Errors
+/// Returns an error if the system refuses to look.
+pub fn exists(root: &Path) -> Result<bool> {
+	Ok(is_file(&root.join("queue.sqlite"))?
+		|| is_dir(&root.join("queue"))?
+		|| is_file(&root.join("queue-migration.json"))?)
 }
 fn ready(root: &Path) -> Result<()> {
 	let marker = root.join("queue-migration.json");
-	if marker.exists() {
+	if marker.try_exists()? {
 		let state: Value = storage::load(&marker)?;
 		ensure!(
 			state["phase"] == "complete",
 			"queue conversion is incomplete; resume scripts/galaxy-queue-migrate.py"
 		);
 		ensure!(
-			root.join("queue.sqlite").is_file(),
+			is_file(&root.join("queue.sqlite"))?,
 			"completed queue database unavailable; refusing empty replacement"
 		);
 	}
 	Ok(())
 }
 /// Open a spool-side database with the spool's durability and symlink rules.
-pub(crate) fn database(path: &Path, create: bool, label: &str) -> Result<Connection> {
-	if path.exists() {
+pub(crate) fn database(
+	path: &Path,
+	create: bool,
+	label: &str,
+	lock_wait: Duration,
+) -> Result<Connection> {
+	if path.try_exists()? {
 		ensure!(
 			!fs::symlink_metadata(path)?.file_type().is_symlink(),
 			"{label} must not be a symlink"
@@ -57,13 +75,110 @@ pub(crate) fn database(path: &Path, create: bool, label: &str) -> Result<Connect
 	// NOFOLLOW protection for the database file itself.
 	let path = fs::canonicalize(path.parent().context("database parent missing")?)?
 		.join(path.file_name().context("database filename missing")?);
-	let db = Connection::open_with_flags(path, flags)?;
-	db.busy_timeout(Duration::from_secs(30))?;
-	db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON; PRAGMA wal_autocheckpoint=1000;")?;
+	let db = match Connection::open_with_flags(&path, flags) {
+		Ok(db) => db,
+		Err(error) => {
+			let error = anyhow::Error::from(error);
+			let refused = if extended_code(&error) == Some(ffi::SQLITE_IOERR_ACCESS) {
+				path.to_str().is_some_and(lookup_refused)
+			} else {
+				open_refused(&path, flags)
+			};
+			return Err(if refused {
+				error.context(Refused)
+			} else {
+				error
+			});
+		}
+	};
+	db.busy_timeout(lock_wait)?;
+	let configured = db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON; PRAGMA wal_autocheckpoint=1000;");
+	configured.map_err(|error| name_refusal(&db, error.into()))?;
 	Ok(db)
 }
+fn is_refused(errno: i32) -> bool {
+	std::io::Error::from_raw_os_error(errno).kind() == std::io::ErrorKind::PermissionDenied
+}
+/// Whether the system refuses to open a database. `rusqlite` drops the cause
+/// together with the failed connection, so this opens it once more. Only SQLite
+/// may do that: closing another descriptor would drop this process's locks.
+fn open_refused(path: &Path, flags: OpenFlags) -> bool {
+	let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
+		return false;
+	};
+	let mut db = std::ptr::null_mut();
+	// SAFETY: the path is a C string, and the handle is closed even after an
+	// error, as SQLite requires.
+	unsafe {
+		let code = ffi::sqlite3_open_v2(path.as_ptr(), &raw mut db, flags.bits(), std::ptr::null());
+		let errno = ffi::sqlite3_system_errno(db);
+		ffi::sqlite3_close(db);
+		code & 0xff == ffi::SQLITE_CANTOPEN && is_refused(errno)
+	}
+}
+/// Whether the system refuses to look for a database or its WAL. Apple's SQLite
+/// reports such a failure, but not its cause.
+fn lookup_refused(path: &str) -> bool {
+	[path.into(), format!("{path}-wal")].iter().any(|path| {
+		fs::symlink_metadata(path)
+			.is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+	})
+}
+fn extended_code(error: &anyhow::Error) -> Option<i32> {
+	let error = error.downcast_ref::<rusqlite::Error>()?.sqlite_error()?;
+	Some(error.extended_code)
+}
+/// Say so if the system refused permission for the operation that just failed
+/// on `db`.
+pub(crate) fn name_refusal(db: &Connection, error: anyhow::Error) -> anyhow::Error {
+	let code = error
+		.downcast_ref::<rusqlite::Error>()
+		.and_then(rusqlite::Error::sqlite_error_code);
+	// SQLite records the cause for these two results only.
+	if !matches!(
+		code,
+		Some(ErrorCode::CannotOpen | ErrorCode::SystemIoFailure)
+	) {
+		return error;
+	}
+	let refused = if extended_code(&error) == Some(ffi::SQLITE_IOERR_ACCESS) {
+		db.path().is_some_and(lookup_refused)
+	} else {
+		// SAFETY: the connection is open.
+		is_refused(unsafe { ffi::sqlite3_system_errno(db.handle()) })
+	};
+	if refused {
+		error.context(Refused)
+	} else {
+		error
+	}
+}
+/// Replace a result that blames another process for a lock if the system does
+/// not let this process use locks.
+pub(crate) fn name_lock_refusal(root: &Path, error: anyhow::Error) -> anyhow::Error {
+	let code = error
+		.downcast_ref::<rusqlite::Error>()
+		.and_then(rusqlite::Error::sqlite_error_code);
+	if !matches!(
+		code,
+		Some(
+			ErrorCode::DatabaseBusy
+				| ErrorCode::DatabaseLocked
+				| ErrorCode::FileLockingProtocolFailed
+		)
+	) {
+		return error;
+	}
+	match locks::open(&locks::path(root)).map(|index| index.refusal()) {
+		Ok(Some(refusal)) => anyhow::Error::from(refusal).context("lock the queue"),
+		_ => error,
+	}
+}
 pub(crate) fn connection(path: &Path, create: bool) -> Result<Connection> {
-	let db = database(path, create, "queue database")?;
+	connection_waiting(path, create, LOCK_WAIT)
+}
+fn connection_waiting(path: &Path, create: bool, lock_wait: Duration) -> Result<Connection> {
+	let db = database(path, create, "queue database", lock_wait)?;
 	if !create {
 		let app: i64 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
 		let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -74,22 +189,30 @@ pub(crate) fn connection(path: &Path, create: bool) -> Result<Connection> {
 	}
 	Ok(db)
 }
+/// Commit a page unconditionally, which syncs the WAL. Everything this
+/// connection can see is durable afterwards, including a commit whose own
+/// sync reported an error.
+pub(crate) fn confirm(db: &Connection) -> Result<()> {
+	let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+	// SQLite skips page writes for updates that change nothing, but not here.
+	Ok(db.pragma_update(None, "user_version", version)?)
+}
 /// # Errors
 /// Returns an error if the spool database or its format marker cannot be initialized.
 pub fn initialize(root: &Path) -> Result<()> {
 	ready(root)?;
 	ensure!(
-		!root.join("queue").is_dir(),
+		!is_dir(&root.join("queue"))?,
 		"legacy queue requires scripts/galaxy-queue-migrate.py before capture"
 	);
-	if root.join("queue.sqlite").exists() {
-		if !root.join("queue").exists() {
+	if root.join("queue.sqlite").try_exists()? {
+		if !root.join("queue").try_exists()? {
 			storage::atomic_raw(&root.join("queue"), FENCE)?;
 		}
 		return Ok(());
 	}
 	ensure!(
-		!root.join("queue").exists(),
+		!root.join("queue").try_exists()?,
 		"unknown queue fence without database"
 	);
 	let db = connection(&root.join("queue.sqlite"), true)?;
@@ -192,11 +315,30 @@ impl CaptureLock {
 	}
 }
 
+/// Payload bytes the spool holds, and how many it may hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Usage {
+	pub bytes: u64,
+	pub quota: u64,
+}
+
+/// A commit whose result is unknown.
+struct Doubt {
+	first: i64,
+	checksums: Vec<[u8; 32]>,
+}
+
 pub struct Queue {
 	root: PathBuf,
-	db: Connection,
-	max: u64,
+	/// `None` until a failed connection could be replaced.
+	db: Option<(Connection, Arc<Index>)>,
+	/// The connection failed and must be replaced before the next write.
+	failed: bool,
+	doubt: Option<Doubt>,
+	usage: Usage,
 	reserve: u64,
+	lock_wait: Duration,
+	gate: Gate,
 	_lock: CaptureLock,
 }
 impl Queue {
@@ -210,19 +352,43 @@ impl Queue {
 	/// Returns an error if the queue database cannot be opened for this capture lock.
 	pub fn open_locked(lock: &CaptureLock, max: u64, reserve: u64) -> Result<Self> {
 		let root = lock.root.as_path();
-		ready(root)?;
-		ensure!(
-			!root.join("queue").is_dir(),
-			"legacy queue requires scripts/galaxy-queue-migrate.py before capture"
-		);
-		let db = connection(&root.join("queue.sqlite"), false)?;
+		let db = Self::connect(root, CAPTURE_LOCK_WAIT)?;
+		let bytes = counters(&db.0)?.1;
 		Ok(Self {
 			root: root.into(),
-			db,
-			max,
+			db: Some(db),
+			failed: false,
+			doubt: None,
+			usage: Usage { bytes, quota: max },
 			reserve,
+			lock_wait: CAPTURE_LOCK_WAIT,
+			gate: Gate::default(),
 			_lock: lock.clone(),
 		})
+	}
+
+	fn connect(root: &Path, lock_wait: Duration) -> Result<(Connection, Arc<Index>)> {
+		ready(root)?;
+		ensure!(
+			!is_dir(&root.join("queue"))?,
+			"legacy queue requires scripts/galaxy-queue-migrate.py before capture"
+		);
+		let db = connection_waiting(&root.join("queue.sqlite"), false, lock_wait)?;
+		// The first read creates the WAL-index.
+		counters(&db)?;
+		let index = locks::open(&locks::path(root))?;
+		Ok((db, index))
+	}
+
+	fn db(&self) -> Result<&Connection> {
+		let (db, _) = self.db.as_ref().context("queue database is not open")?;
+		Ok(db)
+	}
+
+	/// Usage as of the last write attempt.
+	#[must_use]
+	pub fn usage(&self) -> Usage {
+		self.usage
 	}
 
 	/// Find the last retained receipt stamped before `at`.
@@ -234,7 +400,7 @@ impl Queue {
 		at: chrono::DateTime<chrono::Utc>,
 	) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
 		let timestamp: Option<i64> = self
-			.db
+			.db()?
 			.query_row(
 				"SELECT captured_at FROM messages WHERE captured_at <= ?1 ORDER BY sequence DESC LIMIT 1",
 				[at.timestamp()],
@@ -249,7 +415,14 @@ impl Queue {
 	/// # Errors
 	/// Returns an error if SQLite refuses the busy handler.
 	pub fn set_busy_handler(&self, handler: fn(i32) -> bool) -> Result<()> {
-		Ok(self.db.busy_handler(Some(handler))?)
+		Ok(self.db()?.busy_handler(Some(handler))?)
+	}
+
+	#[cfg(test)]
+	pub(crate) fn with_faults(mut self, gate: Gate, lock_wait: Duration) -> Result<Self> {
+		self.db()?.busy_timeout(lock_wait)?;
+		(self.gate, self.lock_wait) = (gate, lock_wait);
+		Ok(self)
 	}
 
 	#[cfg(test)]
@@ -261,33 +434,135 @@ impl Queue {
 
 	/// Commit a nonempty ordered batch, returning its first sequence.
 	///
+	/// After an error the same batch may be pushed again. If the failed commit
+	/// turns out to have succeeded, it is not repeated.
+	///
 	/// # Errors
-	/// Returns an error if the batch is empty, violates a space limit, or cannot be committed.
+	/// Returns an error if the batch is empty, violates a space limit, or
+	/// cannot be committed, or if the result of an earlier commit cannot be
+	/// determined.
 	pub fn push_batch(&mut self, records: &[Record]) -> Result<u64> {
 		ensure!(!records.is_empty(), "empty capture batch");
+		self.write(records)
+			.map_err(|error| name_lock_refusal(&self.root, error))
+	}
+
+	fn write(&mut self, records: &[Record]) -> Result<u64> {
+		if let Some(first) = self.recover(records)? {
+			return Ok(first);
+		}
+		let (_, index) = self.db.as_ref().context("queue database is not open")?;
+		let index = Arc::clone(index);
+		let _writing = index.writing();
+		let result = self.insert(records);
+		self.failed = self.doubt.is_some()
+			|| result
+				.as_ref()
+				.is_err_and(|error| error.downcast_ref::<rusqlite::Error>().is_some());
+		let result = match &self.db {
+			Some((db, _)) => result.map_err(|error| name_refusal(db, error)),
+			None => result,
+		};
+		// SQLite reports no refused unlock, and a later commit would find the
+		// queue busy. Every error above counts, even a busy queue: a lock left
+		// by this process looks like one held by another, and after refused
+		// calls a connection can stay busy although nobody holds a lock.
+		if self.failed || index.leaked(locks::ALL).unwrap_or(true) {
+			self.failed = true;
+			// Closing releases the lock at once, unless another connection of
+			// this process is open. That connection then keeps it.
+			self.db = None;
+		}
+		result
+	}
+
+	/// Replace a failed connection and settle a commit of unknown result. The
+	/// capture lock makes this queue the only allocator of sequences, so the
+	/// next sequence shows whether that commit took effect. Returns the first
+	/// sequence of `records` if they are already durable.
+	fn recover(&mut self, records: &[Record]) -> Result<Option<u64>> {
+		if !self.failed {
+			return Ok(None);
+		}
+		// Connections within a process share SQLite's view of the WAL, so the
+		// old one must be gone before a new one looks at the files.
+		self.db = None;
+		self.gate.pass(Step::Reopen)?;
+		let (db, index) = Self::connect(&self.root, self.lock_wait)?;
+		let durable = self
+			.settle(&db, records)
+			.map_err(|error| name_refusal(&db, error))?;
+		(self.db, self.failed) = (Some((db, index)), false);
+		Ok(durable)
+	}
+
+	fn settle(&mut self, db: &Connection, records: &[Record]) -> Result<Option<u64>> {
+		// Nothing may fail once the doubt is settled, or the batch is written again.
+		self.usage.bytes = counters(db)?.1;
+		let mut durable = None;
+		// A commit that did not take effect stays in doubt: its frames can still
+		// be in the WAL, and count again if the WAL is recovered before a later
+		// commit overwrites them.
+		if let Some(Doubt { first, checksums }) = &self.doubt {
+			let next: i64 =
+				db.query_row("SELECT next_sequence FROM queue_meta WHERE id=1", [], |r| {
+					r.get(0)
+				})?;
+			if next != *first {
+				let end = first + i64::try_from(checksums.len())?;
+				let mut stored =
+					db.prepare("SELECT sequence,sha256 FROM messages WHERE sequence>=?1")?;
+				let mut rows = stored.query([first])?;
+				let mut matches = next == end;
+				// Retention may already have deleted some of them.
+				while let Some(row) = rows.next()? {
+					let index = usize::try_from(row.get::<_, i64>(0)? - first)?;
+					let stored = row.get_ref(1)?.as_blob().unwrap_or_default();
+					matches &= checksums.get(index).is_some_and(|sum| sum == stored);
+				}
+				ensure!(
+					matches,
+					"queue changed while the result of a commit was unknown; capture stopped"
+				);
+				confirm(db)?;
+				if checksums.iter().eq(records.iter().map(Record::checksum)) {
+					durable = Some(u64::try_from(*first)?);
+				}
+				self.doubt = None;
+			}
+		}
+		Ok(durable)
+	}
+
+	fn insert(&mut self, records: &[Record]) -> Result<u64> {
 		let batch_bytes: u64 = records
 			.iter()
 			.map(|record| record.payload_len() as u64)
 			.sum();
+		self.gate.pass(Step::FreeSpace)?;
 		ensure!(
 			fs2::available_space(&self.root)? >= self.reserve.saturating_add(batch_bytes),
 			"LOSS RISK: free disk reserve reached; capture stopped"
 		);
-		let tx = self
-			.db
-			.transaction_with_behavior(TransactionBehavior::Immediate)?;
+		self.gate.pass(Step::Begin)?;
+		let (db, _) = self.db.as_mut().context("queue database is not open")?;
+		let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
 		let (seq, bytes): (i64, i64) = tx.query_row(
 			"SELECT next_sequence, logical_bytes FROM queue_meta WHERE id=1",
 			[],
 			|r| Ok((r.get(0)?, r.get(1)?)),
 		)?;
-		ensure!(
-			u64::try_from(bytes)
-				.ok()
-				.and_then(|bytes| bytes.checked_add(batch_bytes))
-				.is_some_and(|n| n <= self.max),
-			"LOSS RISK: queue quota reached; capture stopped"
-		);
+		let used = u64::try_from(bytes)?;
+		self.usage.bytes = used;
+		let quota = self.usage.quota;
+		let total = used.saturating_add(batch_bytes);
+		if total > quota {
+			ensure!(
+				batch_bytes <= quota,
+				"LOSS RISK: queue quota reached: one batch needs {batch_bytes} of {quota} bytes; capture stopped"
+			);
+			return Err(QuotaReached { used, quota }.into());
+		}
 		let sequence = u64::try_from(seq)?;
 		let next = seq
 			.checked_add(i64::try_from(records.len())?)
@@ -304,7 +579,15 @@ impl Queue {
 			}
 		}
 		tx.execute("UPDATE queue_meta SET next_sequence=?1 WHERE id=1", [next])?;
+		self.gate.pass(Step::Commit)?;
+		self.doubt = Some(Doubt {
+			first: seq,
+			checksums: records.iter().map(|record| *record.checksum()).collect(),
+		});
 		tx.commit()?;
+		self.gate.pass(Step::Committed)?;
+		self.doubt = None;
+		self.usage.bytes = total;
 		Ok(sequence)
 	}
 }
@@ -337,14 +620,14 @@ impl Reader {
 	/// Returns an error if the spool is missing, ambiguous, or unreadable.
 	pub fn open(root: &Path) -> Result<Self> {
 		ready(root)?;
-		if root.join("queue.sqlite").exists() {
+		if root.join("queue.sqlite").try_exists()? {
 			ensure!(
-				!root.join("queue").is_dir(),
+				!is_dir(&root.join("queue"))?,
 				"ambiguous legacy and SQLite queues; capture remains stopped"
 			);
 			Ok(Self::Sqlite(connection(&root.join("queue.sqlite"), false)?))
 		} else {
-			ensure!(root.join("queue").is_dir(), "queue unavailable; run init");
+			ensure!(is_dir(&root.join("queue"))?, "queue unavailable; run init");
 			Ok(Self::Legacy(root.into()))
 		}
 	}
@@ -360,7 +643,9 @@ impl Reader {
 				)
 				.optional()?
 				.is_some()),
-			Self::Legacy(root) => Ok(root.join("queue").join(format!("{seq:020}.json")).is_file()),
+			Self::Legacy(root) => Ok(is_file(
+				&root.join("queue").join(format!("{seq:020}.json")),
+			)?),
 		}
 	}
 	/// # Errors
@@ -624,7 +909,7 @@ impl Reader {
 	///
 	/// # Errors
 	/// Returns an error for a legacy queue, or if the queue cannot be read.
-	pub fn usage(&self) -> Result<Usage> {
+	pub fn usage(&self) -> Result<SpoolUsage> {
 		let Self::Sqlite(db) = self else {
 			anyhow::bail!("usage requires a SQLite queue");
 		};
@@ -635,7 +920,7 @@ impl Reader {
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
 			Err(error) => return Err(error.into()),
 		}
-		Ok(Usage {
+		Ok(SpoolUsage {
 			bytes: counters(db)?.1,
 			file_bytes,
 			oldest: edge(db, "ASC")?,
@@ -683,7 +968,7 @@ impl Message {
 	}
 }
 
-pub struct Usage {
+pub struct SpoolUsage {
 	/// Payload bytes, which the capture quota limits.
 	pub bytes: u64,
 	/// Size of the database and its WAL on disk.
@@ -735,7 +1020,18 @@ fn modified(path: &Path) -> Result<i64> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::{
+		locks::tests::{Other, refuse_unlocks},
+		retry,
+	};
 	use serde_json::json;
+	use std::{
+		ffi::c_int,
+		sync::{
+			OnceLock,
+			atomic::{AtomicBool, Ordering::Relaxed},
+		},
+	};
 
 	#[test]
 	fn committed_rows_are_visible_and_files_do_not_grow_per_message() -> Result<()> {
@@ -780,7 +1076,7 @@ mod tests {
 			queue.push(&json!({ "n": n }))?;
 		}
 		queue
-			.db
+			.db()?
 			.execute("DELETE FROM messages WHERE sequence IN (1, 3)", [])?;
 		let reader = Reader::open(dir.path())?;
 		let page = |after, limit| -> Result<Vec<u64>> {
@@ -811,6 +1107,281 @@ mod tests {
 		assert_eq!(reader.latest()?, 0);
 		assert_eq!(queue.push_batch(&records[..1])?, 1);
 		assert_eq!(reader.raw(1)?, b"{\"n\":1}\n");
+		Ok(())
+	}
+
+	fn batch(numbers: std::ops::RangeInclusive<u64>) -> Result<Vec<Record>> {
+		numbers
+			.map(|n| Record::encode(&json!({"n": n}), UNIX_EPOCH))
+			.collect()
+	}
+
+	/// A queue whose commit took effect but reported an error.
+	fn doubtful(root: &Path, records: &[Record]) -> Result<Queue> {
+		initialize(root)?;
+		let failed = std::sync::atomic::AtomicBool::new(false);
+		let gate = Gate::new(move |step| {
+			let first =
+				step == Step::Committed && !failed.swap(true, std::sync::atomic::Ordering::Relaxed);
+			if first {
+				return Err(std::io::ErrorKind::TimedOut.into());
+			}
+			Ok(())
+		});
+		let mut queue =
+			Queue::open(root, 1_000_000, 0)?.with_faults(gate, Duration::from_millis(50))?;
+		let error = queue.push_batch(records).unwrap_err();
+		assert!(crate::retry::is_transient(&error), "{error:#}");
+		Ok(queue)
+	}
+
+	#[test]
+	fn a_commit_of_unknown_result_is_settled_before_the_next_write() -> Result<()> {
+		// Offered again: found, not inserted twice.
+		let dir = tempfile::tempdir()?;
+		let records = batch(1..=3)?;
+		let mut queue = doubtful(dir.path(), &records)?;
+		assert_eq!(queue.push_batch(&records)?, 1);
+		assert_eq!(queue.push_batch(&batch(4..=5)?)?, 4);
+		assert_eq!(Reader::open(dir.path())?.latest()?, 5);
+
+		// A different batch follows the settled one.
+		let dir = tempfile::tempdir()?;
+		let mut queue = doubtful(dir.path(), &records)?;
+		assert_eq!(queue.push_batch(&batch(4..=5)?)?, 4);
+		assert_eq!(Reader::open(dir.path())?.latest()?, 5);
+
+		// Retention may delete settled messages at any time.
+		for delete in ["sequence = 1", "sequence <= 3"] {
+			let dir = tempfile::tempdir()?;
+			let mut queue = doubtful(dir.path(), &records)?;
+			let Reader::Sqlite(db) = Reader::open(dir.path())? else {
+				unreachable!()
+			};
+			db.execute(&format!("DELETE FROM messages WHERE {delete}"), [])?;
+			assert_eq!(queue.push_batch(&records)?, 1);
+			assert_eq!(queue.push_batch(&batch(4..=4)?)?, 4);
+		}
+
+		// Anything else in those sequences is not this queue's work.
+		for change in [
+			"UPDATE messages SET sha256 = zeroblob(32) WHERE sequence = 2",
+			"UPDATE queue_meta SET next_sequence = 9",
+		] {
+			let dir = tempfile::tempdir()?;
+			let mut queue = doubtful(dir.path(), &records)?;
+			let Reader::Sqlite(db) = Reader::open(dir.path())? else {
+				unreachable!()
+			};
+			db.execute(change, [])?;
+			let error = queue.push_batch(&records).unwrap_err();
+			assert!(format!("{error:#}").contains("queue changed"), "{error:#}");
+			assert!(!crate::retry::is_transient(&error));
+		}
+		Ok(())
+	}
+
+	type Sync = unsafe extern "C" fn(*mut ffi::sqlite3_file, c_int) -> c_int;
+	static SYNC: OnceLock<Sync> = OnceLock::new();
+	static SYNC_REFUSED: AtomicBool = AtomicBool::new(false);
+
+	unsafe extern "C" fn sync(file: *mut ffi::sqlite3_file, flags: c_int) -> c_int {
+		if SYNC_REFUSED.swap(false, Relaxed) {
+			return ffi::SQLITE_IOERR_FSYNC;
+		}
+		// SAFETY: these are the arguments SQLite passed for this file.
+		unsafe { SYNC.get().unwrap()(file, flags) }
+	}
+
+	/// Refuse the next sync of the WAL of `db`.
+	fn refuse_wal_sync(db: &Connection) {
+		let mut file: *mut ffi::sqlite3_file = std::ptr::null_mut();
+		// SAFETY: the connection is open, and SQLite stores its WAL's file
+		// pointer. The replaced method table is leaked, so it outlives the file.
+		unsafe {
+			let code = ffi::sqlite3_file_control(
+				db.handle(),
+				c"main".as_ptr(),
+				ffi::SQLITE_FCNTL_JOURNAL_POINTER,
+				(&raw mut file).cast(),
+			);
+			assert_eq!(code, ffi::SQLITE_OK);
+			let mut methods = std::ptr::read((*file).pMethods);
+			SYNC.get_or_init(|| methods.xSync.unwrap());
+			methods.xSync = Some(sync);
+			(*file).pMethods = Box::leak(Box::new(methods));
+		}
+		SYNC_REFUSED.store(true, Relaxed);
+	}
+
+	#[test]
+	fn a_failed_commit_that_returns_with_the_wal_is_not_repeated() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path();
+		initialize(root)?;
+		let mut queue = Queue::open(root, 1_000_000, 0)?
+			.with_faults(Gate::default(), Duration::from_millis(50))?;
+		queue.push_batch(&batch(1..=2)?)?;
+		// A worker that has the queue open keeps the WAL from being recovered.
+		let mut worker = Other::start(root);
+		worker.begin();
+		worker.rollback();
+		let records = batch(3..=5)?;
+		// The frames of this commit reach the WAL, but not its index.
+		refuse_wal_sync(queue.db()?);
+		queue.push_batch(&records).unwrap_err();
+		assert!(!SYNC_REFUSED.load(Relaxed));
+		// The queue does not show the commit yet, and cannot repeat it now.
+		worker.begin();
+		let error = format!("{:#}", queue.push_batch(&records).unwrap_err());
+		assert!(error.contains("database is locked"), "{error}");
+		// Without the worker, the next connection recovers the WAL.
+		drop(worker);
+		assert_eq!(queue.push_batch(&records)?, 3);
+		assert_eq!(queue.push_batch(&batch(6..=6)?)?, 6);
+		assert_eq!(Reader::open(root)?.latest()?, 6);
+		Ok(())
+	}
+
+	#[test]
+	fn a_lock_sqlite_failed_to_release_ends_with_the_write() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let root = d.path();
+		initialize(root)?;
+		let mut queue = Queue::open(root, 100, 0)?;
+		let mut other = Other::start(root);
+		let mut worker_can_write = || {
+			other.begin();
+			other.rollback();
+		};
+		// A commit.
+		refuse_unlocks(queue.db()?, 1);
+		assert_eq!(queue.push(&json!(1))?, 1);
+		worker_can_write();
+		assert_eq!(queue.push(&json!(2))?, 2);
+		// A rollback at the quota.
+		refuse_unlocks(queue.db()?, 1);
+		queue.usage.quota = 4;
+		let error = queue.push(&json!(3)).unwrap_err();
+		assert!(error.is::<QuotaReached>());
+		worker_can_write();
+		queue.usage.quota = 6;
+		assert_eq!(queue.push(&json!(3))?, 3);
+		Ok(())
+	}
+
+	#[test]
+	fn capture_recovers_once_no_other_connection_keeps_a_lock_alive() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let root = d.path();
+		initialize(root)?;
+		let mut queue =
+			Queue::open(root, 100, 0)?.with_faults(Gate::default(), Duration::from_millis(50))?;
+		queue.push(&json!(1))?;
+		let reader = Reader::open(root)?;
+		reader.latest()?;
+		refuse_unlocks(queue.db()?, 1);
+		assert_eq!(queue.push(&json!(2))?, 2);
+		let error = queue.push(&json!(3)).unwrap_err();
+		assert!(format!("{error:#}").contains("database is locked"));
+		assert!(retry::is_transient(&error));
+		drop(reader);
+		assert_eq!(queue.push(&json!(3))?, 3);
+		Ok(())
+	}
+
+	/// The batch is written again if its result is settled but not returned.
+	#[test]
+	fn a_failure_after_confirming_a_commit_leaves_it_in_doubt() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		initialize(dir.path())?;
+		let records = batch(1..=3)?;
+		let mut queue = Queue::open(dir.path(), 1_000_000, 0)?;
+		queue.push_batch(&records)?;
+		queue.doubt = Some(Doubt {
+			first: 1,
+			checksums: records.iter().map(|record| *record.checksum()).collect(),
+		});
+		let db = Connection::open(dir.path().join("queue.sqlite"))?;
+		let bytes = counters(&db)?.1;
+		// Only the read of the counters fails.
+		db.execute("UPDATE queue_meta SET logical_bytes = 'unreadable'", [])?;
+		assert!(queue.settle(&db, &records).is_err());
+		assert!(queue.doubt.is_some());
+		db.execute("UPDATE queue_meta SET logical_bytes = ?1", [bytes])?;
+		assert_eq!(queue.settle(&db, &records)?, Some(1));
+		assert!(queue.doubt.is_none());
+		Ok(())
+	}
+
+	#[test]
+	fn confirming_a_commit_always_writes_and_syncs_the_wal() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		initialize(dir.path())?;
+		let mut queue = Queue::open(dir.path(), 1_000_000, 0)?;
+		queue.push_batch(&batch(1..=1)?)?;
+		let wal = || Ok::<_, anyhow::Error>(dir.path().join("queue.sqlite-wal").metadata()?.len());
+		for _ in 0..3 {
+			let before = wal()?;
+			confirm(queue.db()?)?;
+			assert!(wal()? > before);
+		}
+		assert_eq!(Reader::open(dir.path())?.latest()?, 1);
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_refused_lookup_never_reads_as_a_missing_file() -> Result<()> {
+		use std::os::unix::fs::PermissionsExt;
+		let dir = tempfile::tempdir()?;
+		let root = dir.path().join("spool");
+		fs::create_dir(&root)?;
+		initialize(&root)?;
+		storage::atomic(&root.join("ack.json"), &7u64)?;
+		fs::set_permissions(&root, fs::Permissions::from_mode(0o000))?;
+		// A privileged user is not refused.
+		let refused = fs::metadata(root.join("ack.json")).is_err();
+		let ack = storage::ack(&root);
+		let found = exists(&root);
+		let reader = Reader::open(&root);
+		let lock = CaptureLock::acquire(&root);
+		fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+		if refused {
+			for error in [
+				ack.unwrap_err(),
+				found.unwrap_err(),
+				reader.err().context("opened")?,
+				lock.err().context("locked")?,
+			] {
+				assert!(crate::retry::is_transient(&error), "{error:#}");
+			}
+		}
+		assert_eq!(storage::ack(&root)?, 7);
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_failed_search_for_a_file_says_whether_it_was_refused() -> Result<()> {
+		use std::os::unix::fs::PermissionsExt;
+		let dir = tempfile::tempdir()?;
+		let root = dir.path().join("spool");
+		fs::create_dir(&root)?;
+		initialize(&root)?;
+		let db = connection(&root.join("queue.sqlite"), false)?;
+		let failed = || {
+			let error = ffi::Error::new(ffi::SQLITE_IOERR_ACCESS);
+			name_refusal(&db, rusqlite::Error::SqliteFailure(error, None).into())
+		};
+		// For example a timeout of the volume.
+		assert!(!failed().is::<Refused>());
+		fs::set_permissions(&root, fs::Permissions::from_mode(0o000))?;
+		// A privileged user is not refused.
+		let refused = fs::metadata(root.join("queue.sqlite")).is_err();
+		let error = failed();
+		fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+		assert_eq!(error.is::<Refused>(), refused);
 		Ok(())
 	}
 

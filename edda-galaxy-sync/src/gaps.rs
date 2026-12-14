@@ -4,6 +4,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
+use edda_galaxy::organic;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -376,7 +377,7 @@ async fn fill_at(
 	let filled = receipts(&mut connection, &scope_hash)
 		.await?
 		.context("archive receipt ledger missing; apply the galaxy migration")?;
-	let work = tokio::select! {
+	let mut work = tokio::select! {
 		biased;
 		signal = &mut shutdown => {
 			signal?;
@@ -385,6 +386,17 @@ async fn fill_at(
 		work = discover_work(days, finalized_before(now), &filled, &options, probe) => work?,
 	};
 	let cache = root.join("gap-archives");
+	if !organic::installed(&mut connection).await? {
+		let pending = &mut work.pending;
+		work.archives.retain(|&(day, family, _)| {
+			let ready = family != organic::ARCHIVE_FAMILY;
+			if !ready {
+				pending
+					.push(json!({"day":day,"family":family,"state":"gap pending migration 0067"}));
+			}
+			ready
+		});
+	}
 	let count = work.archives.len();
 	let mut deferred = Vec::new();
 	for (day, family, artifact) in work.archives {

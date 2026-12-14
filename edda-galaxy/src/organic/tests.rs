@@ -53,8 +53,8 @@ async fn clear(db: &mut PgConnection) -> Result<()> {
 }
 
 #[test]
-fn every_scan_type_reports_the_same_fact() -> Result<()> {
-	for kind in ["Log", "Sample", "Analyse"] {
+fn log_and_sample_report_the_same_fact() -> Result<()> {
+	for kind in ["Log", "Sample"] {
 		let envelope = scan(kind, 1, EARLY);
 		let patches = crate::eddn_patches(&envelope)?;
 		assert_eq!(patches.len(), 1, "{kind}");
@@ -67,27 +67,54 @@ fn every_scan_type_reports_the_same_fact() -> Result<()> {
 			patches[0].data,
 			json!({"name":"Organic fixture","coords":[1,2,3]})
 		);
-		let observation = Observation::read(&envelope["message"])?;
+		let observation = Observation::read(&envelope["message"], &patches[0].time)?;
 		assert_eq!(observation.body_id, HIGH.to_string());
 		assert_eq!(observation.species, "$Codex_Ent_Fixture_01_Name;");
 		assert_eq!(observation.genus, "$Codex_Ent_Fixture_Genus_Name;");
 		assert_eq!(observation.variant, Some("$Codex_Ent_Fixture_01_A_Name;"));
 	}
-	for (field, value) in [
-		("ScanType", json!("Codex")),
-		("ScanType", Value::Null),
-		("BodyID", json!(-1)),
-		("BodyID", Value::Null),
-		("Species", json!("")),
-		("Genus", Value::Null),
-		("Variant", json!(7)),
-		("Species", json!("x".repeat(129))),
+	let time = format!("{}.000000000Z", EARLY.trim_end_matches('Z'));
+	let plain = with(scan("Log", 1, EARLY), "Variant", Value::Null);
+	assert_eq!(Observation::read(&plain["message"], &time)?.variant, None);
+	Ok(())
+}
+
+#[test]
+fn records_that_cannot_be_trusted_are_implausible() -> Result<()> {
+	for (field, value, what) in [
+		// Its location can be wrong, and the first two steps came before it.
+		("ScanType", json!("Analyse"), "scan type"),
+		("ScanType", json!("Codex"), "scan type"),
+		("ScanType", Value::Null, "scan type"),
+		("BodyID", json!(-1), "body ID"),
+		("BodyID", Value::Null, "body ID"),
+		("Species", json!(""), "symbol"),
+		("Species", json!("a\0b"), "symbol"),
+		("Species", json!("x".repeat(129)), "symbol length"),
+		("Genus", Value::Null, "symbol"),
+		("Variant", json!(7), "symbol"),
+		(
+			"timestamp",
+			json!("2021-05-18T23:59:59Z"),
+			"observation time",
+		),
+		(
+			"timestamp",
+			json!("1970-01-01T00:00:00Z"),
+			"observation time",
+		),
 	] {
 		let envelope = with(scan("Log", 1, EARLY), field, value);
-		assert!(Observation::read(&envelope["message"]).is_err(), "{field}");
+		let patches = crate::eddn_patches(&envelope)?;
+		assert_eq!(
+			Observation::read(&envelope["message"], &patches[0].time).err(),
+			Some(Implausible(what)),
+			"{field}"
+		);
 	}
-	let plain = with(scan("Log", 1, EARLY), "Variant", Value::Null);
-	assert_eq!(Observation::read(&plain["message"])?.variant, None);
+	let release = scan("Log", 1, "2021-05-19T00:00:00Z");
+	let patches = crate::eddn_patches(&release)?;
+	assert!(Observation::read(&release["message"], &patches[0].time).is_ok());
 	Ok(())
 }
 
@@ -100,7 +127,7 @@ async fn every_order_and_repeat_gives_the_same_rows() -> Result<()> {
 	let scans = [
 		scan("Log", 1, EARLY),
 		with(scan("Sample", 1, MIDDLE), "Variant", Value::Null),
-		scan("Analyse", 1, LATE),
+		scan("Sample", 1, LATE),
 		// Another species in the same second shares the system observation.
 		scan("Log", 2, EARLY),
 	];
@@ -271,7 +298,7 @@ async fn scans_are_held_until_the_table_exists() -> Result<()> {
 	.await?;
 	let envelope = scan("Log", 1, EARLY);
 	let report = ingest_eddn(&mut db, &envelope, "eddn").await?;
-	assert_eq!(report.classification, "deferred_unlocated_or_ambiguous");
+	assert_eq!(report.classification, UNSUPPORTED);
 	let written: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.entity")
 		.fetch_one(&mut db)
 		.await?;

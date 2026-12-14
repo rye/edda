@@ -569,6 +569,16 @@ async fn held_exobiology_scans_add_species_inside_the_box() -> Result<()> {
 		fixture.hold(sequence, Classification::UnsupportedSchema, "")?;
 	}
 	let arguments = ["--schema", "scanorganic/1", "--apply"];
+	// Without the table a replay does not start, and the messages stay held.
+	sqlx::raw_sql(
+		"DROP TABLE edda_galaxy.body_organic; DELETE FROM edda_galaxy.migration WHERE version=67",
+	)
+	.execute(&mut fixture.db)
+	.await?;
+	let error = format!("{:#}", fixture.replay(&arguments).await.unwrap_err());
+	assert!(error.contains("migration 0067"), "{error}");
+	assert_eq!(held(&root)?.len(), 5);
+	edda_galaxy::migrate(&mut fixture.db).await?;
 	let first = fixture.replay(&arguments).await?;
 	assert_eq!(
 		results(&first),

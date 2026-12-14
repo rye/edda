@@ -1,7 +1,7 @@
 //! Species reported on a body by public exobiology scans, from EDDN
 //! `scanorganic/1`.
-use crate::{ApplyMode, IngestReport, Patch, id, plausible, text};
-use anyhow::{Context, Result, ensure};
+use crate::{ApplyMode, Implausible, IngestReport, Patch, id, plausible};
+use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{Connection, PgConnection};
@@ -10,6 +10,14 @@ use std::sync::Once;
 /// Rows returned for one body. The game places at most one species of each genus
 /// on a body, and it has about twenty genera.
 const MAX_SPECIES: i64 = 100;
+/// The Odyssey release, in the form of a normalized observation time. Nobody
+/// could walk on a body before, and a wrong first time would never be corrected.
+const EARLIEST: &str = "2021-05-19T00:00:00.000000000Z";
+pub const SCHEMA: &str = "scanorganic/1";
+pub const ARCHIVE_FAMILY: &str = "Journal.ScanOrganic";
+/// Outcome of a message that cannot be stored because the table is missing.
+pub const UNSUPPORTED: &str = "unsupported_schema";
+pub const MISSING: &str = "the body organic table is missing; run migrate (migration 0067)";
 
 const READ: &str = "SELECT species,genus,variant,
 		to_char(first_observed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
@@ -18,8 +26,8 @@ const READ: &str = "SELECT species,genus,variant,
 	 WHERE system_address=$1 AND body_id=$2::text::numeric
 	 ORDER BY species LIMIT $3";
 
-/// One species on one body. `Log`, `Sample` and `Analyse` are steps of sampling
-/// the same organism, so all three report the same fact.
+/// One species on one body. `Log` and `Sample` are steps of sampling the same
+/// organism, so both report the same fact.
 struct Observation<'a> {
 	body_id: String,
 	species: &'a str,
@@ -28,19 +36,26 @@ struct Observation<'a> {
 }
 
 impl<'a> Observation<'a> {
-	fn read(message: &'a Value) -> Result<Self> {
-		let scan = text(message, "ScanType")?;
-		ensure!(
-			["Log", "Sample", "Analyse"].contains(&scan),
-			"unknown ScanType"
-		);
-		let symbol = |field| {
-			let symbol = text(message, field)?;
+	/// Every fault is [`Implausible`], so one bad record does not stop an archive.
+	fn read(message: &'a Value, time: &str) -> Result<Self, Implausible> {
+		// The schema excludes `Analyse`, whose location can be wrong. A `Log` and
+		// a `Sample` of the same organism always come before it.
+		if !matches!(message["ScanType"].as_str(), Some("Log" | "Sample")) {
+			return Err(Implausible("scan type"));
+		}
+		if time < EARLIEST {
+			return Err(Implausible("observation time"));
+		}
+		let symbol = |field: &str| {
+			let symbol = message[field]
+				.as_str()
+				.filter(|symbol| !symbol.is_empty() && !symbol.contains('\0'))
+				.ok_or(Implausible("symbol"))?;
 			plausible::check_symbol(symbol)?;
-			Ok::<_, anyhow::Error>(symbol)
+			Ok(symbol)
 		};
 		Ok(Self {
-			body_id: id(&message["BodyID"])?,
+			body_id: id(&message["BodyID"]).map_err(|_| Implausible("body ID"))?,
 			species: symbol("Species")?,
 			genus: symbol("Genus")?,
 			// Older game versions do not report a variant.
@@ -53,7 +68,8 @@ impl<'a> Observation<'a> {
 }
 
 /// Merge the system's name and position, and the species, in one transaction.
-/// The caller has checked the world.
+/// The caller has checked the world. Without the table nothing is merged, and the
+/// message has the outcome of an unsupported schema, so that it stays held.
 pub(crate) async fn ingest(
 	db: &mut PgConnection,
 	message: &Value,
@@ -61,17 +77,13 @@ pub(crate) async fn ingest(
 	source: &str,
 	latest: &str,
 ) -> Result<IngestReport> {
-	let observation = Observation::read(message)?;
 	let system = patches.first().context("system identity missing")?;
+	let observation = Observation::read(message, &system.time)?;
 	if !installed(db).await? {
 		static WARNED: Once = Once::new();
-		WARNED.call_once(|| {
-			eprintln!(
-				"warning: body organic: table missing; run migrate (migration 0067). Messages are held for replay"
-			);
-		});
+		WARNED.call_once(|| eprintln!("warning: {MISSING}. Its messages stay held"));
 		return Ok(IngestReport {
-			classification: "deferred_unlocated_or_ambiguous",
+			classification: UNSUPPORTED,
 			..crate::ignored()
 		});
 	}
@@ -100,7 +112,11 @@ pub(crate) async fn ingest(
 	Ok(report)
 }
 
-async fn installed(db: &mut PgConnection) -> Result<bool> {
+/// Whether the table exists, which migration 0067 creates.
+///
+/// # Errors
+/// Returns an error if the database read fails.
+pub async fn installed(db: &mut PgConnection) -> Result<bool> {
 	Ok(
 		sqlx::query_scalar("SELECT to_regclass('edda_galaxy.body_organic') IS NOT NULL")
 			.fetch_one(db)

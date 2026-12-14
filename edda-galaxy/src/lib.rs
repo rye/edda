@@ -25,7 +25,7 @@ use std::time::Duration;
 mod body_values;
 mod footfall;
 mod nearest;
-mod organic;
+pub mod organic;
 mod plausible;
 pub use footfall::{mark_footfall, replay_footfall};
 pub use organic::{ReportedSpecies, read_body_organic};

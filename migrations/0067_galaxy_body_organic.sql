@@ -18,9 +18,9 @@ CREATE TABLE edda_galaxy.body_organic (
 COMMENT ON TABLE edda_galaxy.body_organic IS
 	'Species that Live exobiology scans reported on a body. Not a complete list for the body.';
 COMMENT ON COLUMN edda_galaxy.body_organic.first_observed_at IS
-	'Oldest reported scan of this species on this body. Somebody was on the surface then.';
+	'Oldest reported Log or Sample scan of this species on this body. Somebody was on the surface then.';
 COMMENT ON COLUMN edda_galaxy.body_organic.last_observed_at IS
-	'Newest reported scan of this species on this body.';
+	'Newest reported Log or Sample scan of this species on this body.';
 COMMENT ON COLUMN edda_galaxy.body_organic.species IS
 	'Game symbol as reported, such as $Codex_Ent_Bacterial_01_Name;';
 COMMENT ON COLUMN edda_galaxy.body_organic.genus IS

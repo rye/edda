@@ -233,6 +233,10 @@ fn signals(address: u64) -> Value {
 		}),
 	)
 }
+/// Return to the schema before the migration that creates the table.
+const DROP_ORGANIC: &str = "DROP TABLE edda_galaxy.body_organic;
+	DELETE FROM edda_galaxy.migration WHERE version=67";
+
 fn organic(address: u64) -> Value {
 	envelope(
 		"scanorganic/1",
@@ -427,6 +431,57 @@ async fn an_archive_import_skips_and_counts_implausible_records() -> Result<()> 
 			.fetch_all(&mut fixture.db)
 			.await?;
 	assert_eq!(systems, ["1", "4"]);
+	Ok(())
+}
+
+/// Faults that the database or the projection would otherwise report as errors.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn an_archive_import_passes_over_bad_exobiology_records() -> Result<()> {
+	let pg = IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+	let mut fixture = Fixture::new(&pg).await?;
+	let records = [
+		with(organic(1), "BodyID", json!(-1)),
+		with(organic(1), "Species", json!("a\0b")),
+		with(organic(1), "ScanType", json!("Analyse")),
+		with(organic(1), "timestamp", json!("1970-01-01T00:00:00Z")),
+		organic(4),
+	];
+	let mut encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+	for record in &records {
+		writeln!(encoder, "{record}")?;
+	}
+	let body = encoder.finish()?;
+	let source = fixture.root().join("organic.jsonl.bz2");
+	fs::write(&source, &body)?;
+	let start = "2026-10-31T00:00:00Z".parse()?;
+	let archive = Artifact {
+		url: "https://example.invalid/Journal.ScanOrganic-2026-10-31.jsonl.bz2".into(),
+		bytes: body.len() as u64,
+		sha256: Some(storage::hash(&source)?),
+		etag: "\"fixture\"".into(),
+		encoding: "bzip2".into(),
+		kind: "archive".into(),
+		coverage_start: start,
+		coverage_end: start + chrono::Duration::days(1),
+	};
+	download::adopt(fixture.root(), &archive, &source)?;
+	let root = fixture.root().to_owned();
+	let guard = fixture.guard();
+	let url = fixture.url.clone();
+	let import = || crate::import(&root, Some(&url), &archive, 1 << 20, &guard);
+
+	// Without the table the import stops, and it can run again afterward.
+	fixture.sql(DROP_ORGANIC).await?;
+	let error = format!("{:#}", import().await.unwrap_err());
+	assert!(error.contains("migration 0067"), "{error}");
+	edda_galaxy::migrate(&mut fixture.db).await?;
+	import().await?;
+	let stored: Vec<String> =
+		sqlx::query_scalar("SELECT system_address FROM edda_galaxy.body_organic")
+			.fetch_all(&mut fixture.db)
+			.await?;
+	assert_eq!(stored, ["4"]);
 	Ok(())
 }
 
@@ -837,7 +892,7 @@ async fn refused_storage_never_records_an_undecided_run() -> Result<()> {
 #[ignore = "explicit owned PostgreSQL fixture proof"]
 async fn retry_rejected_passes_over_a_file_the_database_refuses() -> Result<()> {
 	let pg = IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
-	let fixture = Fixture::new(&pg).await?;
+	let mut fixture = Fixture::new(&pg).await?;
 	let rejected = fixture.root().join("rejected");
 	fs::create_dir_all(&rejected)?;
 	let files = [
@@ -852,7 +907,19 @@ async fn retry_rejected_passes_over_a_file_the_database_refuses() -> Result<()> 
 		encoder.write_all(&serde_json::to_vec(message)?)?;
 		encoder.finish()?;
 	}
-	retry_rejected(fixture.root(), Some(&fixture.url), 65_536, &fixture.guard()).await?;
+	// A message without its table stays rejected.
+	let held = rejected.join("e.zlib");
+	let mut encoder =
+		flate2::write::ZlibEncoder::new(fs::File::create(&held)?, flate2::Compression::fast());
+	encoder.write_all(&serde_json::to_vec(&organic(5))?)?;
+	encoder.finish()?;
+	fixture.sql(DROP_ORGANIC).await?;
+	let guard = fixture.guard();
+	retry_rejected(fixture.root(), Some(&fixture.url), 65_536, &guard).await?;
+	assert!(!held.with_extension("projected.json").exists());
+	edda_galaxy::migrate(&mut fixture.db).await?;
+	retry_rejected(fixture.root(), Some(&fixture.url), 65_536, &guard).await?;
+	assert!(held.with_extension("projected.json").exists());
 	for (name, _, projected) in files {
 		let receipt = rejected.join(name).with_extension("projected.json");
 		assert_eq!(receipt.exists(), projected, "{name}");

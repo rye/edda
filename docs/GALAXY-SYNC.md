@@ -1872,12 +1872,15 @@ the row rules. A row means that somebody scanned that species on that body. The
 other species of the body can be missing. The migration creates an empty table
 and locks no existing one.
 
-Run `migrate`, grant access, then restart the worker, in that order. The listener
-does not need a restart. Restricted writers need SELECT, INSERT and UPDATE on
+Run `migrate` before any new binary runs, grant access, then start the updated
+worker, in that order. The listener does not need a restart. Restricted writers need SELECT, INSERT and UPDATE on
 `edda_galaxy.body_organic`. Repeat the reader grant for a standalone public
-reader. An updated worker that starts before the migration logs one warning and
-holds these messages as `deferred_unlocated_or_ambiguous`. Do not import archives
-or run `fill-gaps` before the migration: a finished archive is not read again.
+reader.
+
+While the table is missing, nothing counts as handled. The worker logs one warning
+and keeps these messages held as `unsupported_schema`, `replay --apply` with
+`--schema scanorganic/1` refuses to start, an archive import stops, and
+`fill-gaps` reports the family as `gap pending migration 0067`.
 
 Earlier workers held these messages as `unsupported_schema`. Project them beside
 the running worker; without `--apply` the command only counts them:
@@ -1886,7 +1889,7 @@ the running worker; without `--apply` the command only counts them:
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" replay --schema scanorganic/1 --apply
 ```
 
-The same command releases messages that were held for the missing table. Rows do
+The same command projects messages that were held for the missing table. Rows do
 not depend on the order of messages, so it can be interrupted and repeated. For
 `fill-gaps`, `Journal.ScanOrganic` is a new family: days that it had filled are
 pending again for that family.

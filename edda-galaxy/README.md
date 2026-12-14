@@ -215,9 +215,9 @@ logs one warning and leaves the rest of the projection running.
 
 `edda_galaxy.body_organic` (migration 0067) holds one row per body and species
 that a Live `scanorganic/1` message reported, with its genus, its color variant,
-and the first and last time of such a report. `Log`, `Sample` and `Analyse` are
-steps of one sampling and report the same fact. `read_body_organic` returns the
-species of one body.
+and the first and last time of such a report. `Log` and `Sample` are steps of one
+sampling and report the same fact. `read_body_organic` returns the species of one
+body.
 
 - A row proves that somebody was on that body at those times. It says nothing
   about species that nobody reported, or about a commander's own samples. The
@@ -234,8 +234,15 @@ species of one body.
 - The message's latitude and longitude are not stored. They are one player's
   position at one scan, and senders add them from a separate status file. They do
   not say where else the species grows.
+- A message is rejected as implausible if its scan type is not `Log` or `Sample`,
+  its time is before the Odyssey release (2021-05-19), or its body ID or a symbol
+  is missing or malformed. The published schema excludes `Analyse`, whose location
+  can be wrong, and the first two steps always come before it. An archive import
+  counts such a record and continues.
 
-A missing table logs one warning, and the messages are held for replay.
+While the table is missing, the worker logs one warning and holds these messages
+as `unsupported_schema`. An archive import stops, so that the file does not count
+as read.
 
 ## Validation and measurement
 

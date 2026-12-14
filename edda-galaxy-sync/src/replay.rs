@@ -27,7 +27,7 @@ use edda_eddn::{
 	reservation::Reservation,
 	retention,
 };
-use edda_galaxy::{eddn_short_schema, stock, storage_limit::StorageLimit};
+use edda_galaxy::{eddn_short_schema, organic, stock, storage_limit::StorageLimit};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -432,6 +432,12 @@ impl<'a> Projector<'a> {
 		filter: &Filter,
 	) -> Result<Self> {
 		let mut db = projection_db(url).await?;
+		let organic = |schema: &String| schema == organic::SCHEMA;
+		ensure!(
+			!filter.schemas.iter().any(organic) || organic::installed(&mut db).await?,
+			"replay refused: {}",
+			organic::MISSING
+		);
 		let stock = |schema: &String| stock::Kind::of_schema(schema).is_some();
 		ensure!(
 			!filter.schemas.iter().any(stock) || stock::installed(&mut db).await?,

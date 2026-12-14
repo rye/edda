@@ -205,7 +205,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `SRVDestroyed` | modeled | unsold data | | | 4 | |
 | `Scan` | modeled | exploration, body context, body scans, unsold data | alerts, narrated | `journal/1` | 1 | Not read yet: Which of my chosen scan targets are done? [#200](https://github.com/rye/edda/issues/200) |
 | `ScanBaryCentre` | raw only | | | `scanbarycentre/1` | 3 | Orbit of a barycenter; body reads have no use for it. |
-| `ScanOrganic` | modeled | unsold data | alerts, narrated | | 3 | Not read yet: How many samples of each species on this body are done? [#205](https://github.com/rye/edda/issues/205) |
+| `ScanOrganic` | modeled | unsold data | alerts, narrated | `scanorganic/1` | 3 | Not read yet: How many samples of each species on this body are done? [#205](https://github.com/rye/edda/issues/205) |
 | `Scanned` | raw only | | | | 3 | Momentary ship or combat state. |
 | `ScientificResearch` | unsupported | | | | none | Which materials did this use or add? |
 | `Screenshot` | raw only | | | | 4 | Local image file name. |

@@ -1007,11 +1007,9 @@ async fn import_verified(
 					)) {
 						Ok(report) => {
 							// Counting it would complete the file without its data.
-							ensure!(
-								report.classification != edda_galaxy::stock::UNSUPPORTED,
-								"archive import stopped: {}",
-								edda_galaxy::stock::MISSING
-							);
+							if let Some(missing) = missing_table(&v, report.classification) {
+								anyhow::bail!("archive import stopped: {missing}");
+							}
 							duplicates += u64::from(report.duplicate);
 							progress.skipped_future_patches += report.skipped_future_patches;
 							progress.dropped_older_fields += report.dropped_older_fields;
@@ -1077,6 +1075,18 @@ fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {
 	result
 }
 
+/// Why a supported message was not stored, when its table is missing. It then has
+/// the outcome of an unsupported schema.
+fn missing_table(envelope: &Value, classification: &str) -> Option<&'static str> {
+	if classification != edda_galaxy::stock::UNSUPPORTED {
+		None
+	} else if envelope["message"]["event"] == "ScanOrganic" {
+		Some(edda_galaxy::organic::MISSING)
+	} else {
+		Some(edda_galaxy::stock::MISSING)
+	}
+}
+
 async fn retry_rejected(
 	root: &Path,
 	url: Option<&str>,
@@ -1116,12 +1126,9 @@ async fn retry_rejected(
 				continue;
 			}
 		};
-		if report["report"]["classification"] == edda_galaxy::stock::UNSUPPORTED {
-			eprintln!(
-				"still rejected {}: {}",
-				p.display(),
-				edda_galaxy::stock::MISSING
-			);
+		let outcome = report["report"]["classification"].as_str().unwrap_or("");
+		if let Some(missing) = missing_table(&v, outcome) {
+			eprintln!("still rejected {}: {missing}", p.display());
 			continue;
 		}
 		atomic(
@@ -2823,6 +2830,7 @@ fn archive_family_defaults_match_projector() {
 		"NavRoute",
 		"DockingGranted",
 		"DockingDenied",
+		"ScanOrganic",
 	] {
 		assert!(families.contains(&format!("Journal.{family}")));
 	}

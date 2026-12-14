@@ -305,7 +305,7 @@ async fn retained_pipeline_postgres() -> Result<()> {
 	sqlx::query("SELECT 1 FROM edda_galaxy.explorer_generation, edda_galaxy.explorer_tile LIMIT 1")
 		.execute(&mut db)
 		.await?;
-	for table in ["body_footfall", "station_stock"] {
+	for table in ["body_footfall", "station_stock", "body_organic"] {
 		sqlx::query(&format!("SELECT 1 FROM edda_galaxy.{table} LIMIT 1"))
 			.execute(&mut db)
 			.await?;

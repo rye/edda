@@ -641,4 +641,100 @@ mod postgres {
 			.await?;
 		Ok(())
 	}
+
+	/// An archive must not get a receipt while there is no table for its data.
+	#[tokio::test(flavor = "multi_thread")]
+	#[ignore = "explicit owned PostgreSQL fixture proof"]
+	async fn exobiology_gaps_stay_pending_until_the_table_exists() -> Result<()> {
+		let pg =
+			edda_test_support::IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+		let database = pg.create_database().await?;
+		let mut connection = database.connect().await?;
+		let mut url = reqwest::Url::parse("postgresql:///postgres")?;
+		url.set_path(database.name());
+		url.query_pairs_mut()
+			.append_pair(
+				"host",
+				pg.socket_dir().to_str().context("fixture socket path")?,
+			)
+			.append_pair("port", &database.options().get_port().to_string())
+			.append_pair("user", database.options().get_username());
+		edda_galaxy::migrate(&mut connection).await?;
+		let root = tempfile::tempdir()?;
+		let root = root.path();
+		init(root)?;
+		configure_scope(root, Scope::All { all: true })?;
+		let baseline = root.join("baseline.part");
+		fs::write(&baseline, [])?;
+		budget::configure(
+			root,
+			&budget::tests::anchor(1),
+			vec![],
+			0,
+			Some(baseline),
+			StorageLimit::default(),
+		)?;
+		let first = day("2024-05-01");
+		capture(root, "capture_receipt", "2024-05-01T02:00:00Z")?;
+		capture(root, "capture_stop", "2024-05-01T03:00:00Z")?;
+		capture(root, "capture_receipt", "2024-05-01T09:00:00Z")?;
+		let guard = ResourceGuard {
+			no_skip_replays: false,
+			root: root.into(),
+			database_volume: None,
+			reserve: 0,
+			reporting: reporting::Config::new(None, None),
+			fence: None,
+			hosted: false,
+		};
+		let mut scan = observation("ScanOrganic", "2024-05-01T06:00:00Z", 0);
+		scan["$schemaRef"] = json!("https://eddn.edcd.io/schemas/scanorganic/1");
+		for (field, value) in [
+			("BodyID", json!(1)),
+			("ScanType", json!("Log")),
+			("Genus", json!("$Genus;")),
+			("Species", json!("$Species;")),
+		] {
+			scan["message"][field] = value;
+		}
+		let family = organic::ARCHIVE_FAMILY;
+		let fixture = Fixture::new(HashMap::from([((first, family), archive(&[scan])?)]))?;
+		let run = || {
+			fill_at(
+				&guard,
+				Some(url.as_str()),
+				options(),
+				instant("2024-05-02T03:00:00Z"),
+				async |date, family| Ok(fixture.probe(date, family)),
+				async |cache, artifact, _, _| fixture.fetch(cache, artifact),
+			)
+		};
+		let receipts = "SELECT count(*) FROM edda_galaxy.archive_receipt WHERE family=$1";
+
+		sqlx::raw_sql(
+			"DROP TABLE edda_galaxy.body_organic;
+			 DELETE FROM edda_galaxy.migration WHERE version=67",
+		)
+		.execute(&mut connection)
+		.await?;
+		let report = run().await?;
+		assert_eq!(
+			report["archive_gap_fill"]["pending_archives"],
+			json!([{"day":first,"family":family,"state":"gap pending migration 0067"}])
+		);
+		let count: i64 = sqlx::query_scalar(receipts)
+			.bind(family)
+			.fetch_one(&mut connection)
+			.await?;
+		assert_eq!(count, 0);
+
+		edda_galaxy::migrate(&mut connection).await?;
+		let report = run().await?;
+		assert_eq!(report["archive_gap_fill"]["completed_artifacts"], 1);
+		let species: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.body_organic")
+			.fetch_one(&mut connection)
+			.await?;
+		assert_eq!(species, 1);
+		Ok(())
+	}
 }

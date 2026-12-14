@@ -148,7 +148,8 @@ impl Publisher {
 
 	/// Publishes the status when the published ACK advanced or the heartbeat
 	/// is due. `captured` reads the queue's newest sequence and the outcome
-	/// totals, and runs only when a write is due. Never fails: errors are logged and retried later.
+	/// totals, and runs only when a write is due. Never fails: errors are
+	/// logged and retried later.
 	pub(crate) async fn publish(
 		&mut self,
 		db: &mut PgConnection,
@@ -200,8 +201,10 @@ impl Publisher {
 				self.outcomes_retry_at = None;
 			}
 		}
-		if result.as_ref().is_err_and(rejected_row) && !outcomes.is_empty() {
-			// One unstorable outcome must not hold the status row hostage.
+		let optional =
+			!outcomes.is_empty() || status.totals.is_some_and(|totals| !totals.is_null());
+		if result.as_ref().is_err_and(rejected_row) && optional {
+			// One unstorable value must not hold the status row hostage.
 			status.totals = status.totals.map(|_| &Value::Null);
 			result = write(db, &status, &[]).await;
 		}

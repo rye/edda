@@ -366,9 +366,11 @@ async fn worker(
 				biased;
 				_ = &mut interrupted => {
 					checkpoint.publish(&mut connection).await?;
-					status.publish_final(&mut connection, checkpoint.durable(), |ack| {
-				outcomes.sample(&queue, ack)
-			}).await;
+					status
+						.publish_final(&mut connection, checkpoint.durable(), |ack| {
+							outcomes.sample(&queue, ack)
+						})
+						.await;
 					ensure!(!once, "finite replay interrupted before its watermark; durable checkpoint retained");
 					return Ok(());
 				},

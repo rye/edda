@@ -467,9 +467,11 @@ wire rejections and projector quarantine counts. Schema counts are a sample.
 Some storage failures can end without a restart: another process releases a
 lock, or a volume answers again. Capture and the worker therefore repeat an
 operation that fails with a refused permission, an interrupted or timed-out
-call, a busy resource, an I/O error, or SQLite's busy, locked, permission, I/O,
-cannot-open and read-only results. They stop at once on anything else, such as a corrupt database, an unknown format, a full disk, free space
-below the reserve, or a refused budget.
+call, a busy resource, an I/O error, or SQLite's busy, locked, permission,
+authorization, I/O, cannot-open and read-only results. Apple's SQLite reports a
+refused `open` as "authorization denied". They stop at once on anything else,
+such as a corrupt database, an unknown format, a full disk, free space below the
+reserve, or a refused budget.
 
 While capture's storage fails:
 
@@ -2205,12 +2207,13 @@ measured admission. After that, and at once on a refusal, this invocation's
 reader stops and `listen` exits nonzero after the processor releases the queue
 lock. The processor stops taking new batches on refusal. A write already in
 progress can finish. The first interrupt drains the receive queue while budget
-checks continue. A second interrupt or a 30-second drain deadline abandons the
+checks continue. A second interrupt or an 18-second drain deadline abandons the
 remaining backlog and logs its size once the processor can resume. For both
 standalone and API-hosted capture, the first SIGINT or SIGTERM requests graceful
 shutdown and the second abandons the backlog. Capture records
 `capture_stop` after a successful drain. In-flight filesystem calls can delay
-shutdown.
+shutdown. The shorter deadline leaves 12 seconds of the usual 30 for a write in
+progress and the final events.
 The filesystem walker checks its deadline between entries/batches and while
 waiting for the shared lock. A kernel filesystem call itself cannot be
 interrupted, so this is a cooperative deadline rather than a guaranteed process

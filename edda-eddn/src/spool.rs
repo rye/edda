@@ -2,7 +2,7 @@
 //! files; source payloads and sequence numbers survive migration unchanged.
 use crate::{
 	locks::{self, Index},
-	retry::{Gate, QuotaReached, Refused, Step},
+	retry::{Gate, QuotaReached, Refused, Step, is_contention},
 	storage::{self, is_dir, is_file},
 };
 use anyhow::{Context, Result, ensure};
@@ -430,16 +430,19 @@ impl Queue {
 		let _writing = index.writing();
 		let result = self.insert(records);
 		self.failed = self.doubt.is_some()
-			|| result
-				.as_ref()
-				.is_err_and(|error| error.downcast_ref::<rusqlite::Error>().is_some());
+			|| result.as_ref().is_err_and(|error| {
+				// Another process has the lock and nothing was begun, so the
+				// connection is sound. Keeping it avoids an `open`, which the
+				// system could refuse. The check below finds a lock of our own.
+				let waited = is_contention(error) && index.can_tell();
+				!waited && error.downcast_ref::<rusqlite::Error>().is_some()
+			});
 		let result = match &self.db {
 			Some((db, _)) => result.map_err(|error| name_refusal(db, error)),
 			None => result,
 		};
 		// SQLite reports no refused unlock, and a later commit would find the
-		// queue busy. Every error above counts, because a lock left by this
-		// process looks like one held by another.
+		// queue busy.
 		if self.failed || index.leaked(locks::ALL).unwrap_or(true) {
 			self.failed = true;
 			// Closing releases the lock at once, unless another connection of
@@ -465,12 +468,15 @@ impl Queue {
 		let durable = self
 			.settle(&db, records)
 			.map_err(|error| name_refusal(&db, error))?;
-		(self.db, self.doubt, self.failed) = (Some((db, index)), None, false);
+		(self.db, self.failed) = (Some((db, index)), false);
 		Ok(durable)
 	}
 
 	fn settle(&mut self, db: &Connection, records: &[Record]) -> Result<Option<u64>> {
 		let mut durable = None;
+		// A commit that did not take effect stays in doubt: its frames can still
+		// be in the WAL, and count again if the WAL is recovered before a later
+		// commit overwrites them.
 		if let Some(Doubt { first, checksums }) = &self.doubt {
 			let next: i64 =
 				db.query_row("SELECT next_sequence FROM queue_meta WHERE id=1", [], |r| {
@@ -496,6 +502,7 @@ impl Queue {
 				if checksums.iter().eq(records.iter().map(Record::checksum)) {
 					durable = Some(u64::try_from(*first)?);
 				}
+				self.doubt = None;
 			}
 		}
 		self.usage.bytes = counters(db)?.1;
@@ -948,6 +955,13 @@ mod tests {
 		retry,
 	};
 	use serde_json::json;
+	use std::{
+		ffi::c_int,
+		sync::{
+			OnceLock,
+			atomic::{AtomicBool, Ordering::Relaxed},
+		},
+	};
 
 	#[test]
 	fn committed_rows_are_visible_and_files_do_not_grow_per_message() -> Result<()> {
@@ -1094,6 +1108,94 @@ mod tests {
 			assert!(format!("{error:#}").contains("queue changed"), "{error:#}");
 			assert!(!crate::retry::is_transient(&error));
 		}
+		Ok(())
+	}
+
+	#[test]
+	fn a_queue_locked_by_another_process_needs_no_new_connection() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path();
+		initialize(root)?;
+		// The system may refuse to open the queue again just then.
+		let gate = Gate::new(|step| match step {
+			Step::Reopen => Err(std::io::ErrorKind::PermissionDenied.into()),
+			_ => Ok(()),
+		});
+		let mut queue =
+			Queue::open(root, 1_000_000, 0)?.with_faults(gate, Duration::from_millis(50))?;
+		let records = batch(1..=2)?;
+		let mut other = Other::start(root);
+		other.begin();
+		for _ in 0..2 {
+			let error = queue.push_batch(&records).unwrap_err();
+			assert!(is_contention(&error), "{error:#}");
+		}
+		other.rollback();
+		assert_eq!(queue.push_batch(&records)?, 1);
+		Ok(())
+	}
+
+	type Sync = unsafe extern "C" fn(*mut ffi::sqlite3_file, c_int) -> c_int;
+	static SYNC: OnceLock<Sync> = OnceLock::new();
+	static SYNC_REFUSED: AtomicBool = AtomicBool::new(false);
+
+	unsafe extern "C" fn sync(file: *mut ffi::sqlite3_file, flags: c_int) -> c_int {
+		if SYNC_REFUSED.swap(false, Relaxed) {
+			return ffi::SQLITE_IOERR_FSYNC;
+		}
+		// SAFETY: these are the arguments SQLite passed for this file.
+		unsafe { SYNC.get().unwrap()(file, flags) }
+	}
+
+	/// Refuse the next sync of the WAL of `db`.
+	fn refuse_wal_sync(db: &Connection) {
+		let mut file: *mut ffi::sqlite3_file = std::ptr::null_mut();
+		// SAFETY: the connection is open, and SQLite stores its WAL's file
+		// pointer. The replaced method table is leaked, so it outlives the file.
+		unsafe {
+			let code = ffi::sqlite3_file_control(
+				db.handle(),
+				c"main".as_ptr(),
+				ffi::SQLITE_FCNTL_JOURNAL_POINTER,
+				(&raw mut file).cast(),
+			);
+			assert_eq!(code, ffi::SQLITE_OK);
+			let mut methods = std::ptr::read((*file).pMethods);
+			SYNC.get_or_init(|| methods.xSync.unwrap());
+			methods.xSync = Some(sync);
+			(*file).pMethods = Box::leak(Box::new(methods));
+		}
+		SYNC_REFUSED.store(true, Relaxed);
+	}
+
+	#[test]
+	fn a_failed_commit_that_returns_with_the_wal_is_not_repeated() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path();
+		initialize(root)?;
+		let mut queue = Queue::open(root, 1_000_000, 0)?
+			.with_faults(Gate::default(), Duration::from_millis(50))?;
+		queue.push_batch(&batch(1..=2)?)?;
+		// A worker that has the queue open keeps the WAL from being recovered.
+		let mut worker = Other::start(root);
+		worker.begin();
+		worker.rollback();
+		let records = batch(3..=5)?;
+		// The frames of this commit reach the WAL, but not its index.
+		refuse_wal_sync(queue.db()?);
+		queue.push_batch(&records).unwrap_err();
+		assert!(!SYNC_REFUSED.load(Relaxed));
+		// The queue does not show the commit yet, and cannot repeat it now.
+		worker.begin();
+		let error = queue.push_batch(&records).unwrap_err();
+		assert!(is_contention(&error), "{error:#}");
+		// Other failures close the connection. Without the worker, the next one
+		// recovers the WAL.
+		(queue.db, queue.failed) = (None, true);
+		drop(worker);
+		assert_eq!(queue.push_batch(&records)?, 3);
+		assert_eq!(queue.push_batch(&batch(6..=6)?)?, 6);
+		assert_eq!(Reader::open(root)?.latest()?, 6);
 		Ok(())
 	}
 

@@ -25,6 +25,9 @@ const FIRST_DELAY: Duration = Duration::from_millis(50);
 const MAX_DELAY: Duration = Duration::from_secs(2);
 const LOG_INTERVAL: Duration = Duration::from_secs(30);
 const TEXT_BYTES: usize = 240;
+/// SQLite gives up on a lock with "locking protocol". Supervisors look for the
+/// other words.
+const LOCKING_PROTOCOL: &str = "database is locked (locking protocol)";
 /// Once the executable is gone, how often and how long a refused operation is
 /// still repeated, to store what is already received.
 const LAST_ATTEMPTS: u32 = 3;
@@ -91,7 +94,9 @@ impl std::fmt::Display for ExecutableGone {
 impl std::error::Error for ExecutableGone {}
 
 /// Whether the system refused permission for a file operation. SQLite opens a
-/// file read-only when it may not write to it.
+/// file read-only when it may not write to it, and Apple's SQLite reports a
+/// refused `open` as a missing authorization. No connection here installs an
+/// authorizer, which is the only other source of that code.
 pub(crate) fn is_refusal(error: &Error) -> bool {
 	// A context is not among the causes that `chain` can tell apart.
 	error.is::<Refused>()
@@ -108,7 +113,12 @@ pub(crate) fn is_refusal(error: &Error) -> bool {
 					.downcast_ref::<rusqlite::Error>()
 					.and_then(rusqlite::Error::sqlite_error_code)
 					.is_some_and(|code| {
-						matches!(code, ErrorCode::PermissionDenied | ErrorCode::ReadOnly)
+						matches!(
+							code,
+							ErrorCode::PermissionDenied
+								| ErrorCode::ReadOnly
+								| ErrorCode::AuthorizationForStatementDenied
+						)
 					})
 		})
 }
@@ -165,6 +175,8 @@ fn sqlite_passes(error: rusqlite::ffi::Error) -> bool {
 				| ErrorCode::ReadOnly
 				// SQLite's code for a lock refused with EPERM.
 				| ErrorCode::PermissionDenied
+				// Apple's code for a refused `open`.
+				| ErrorCode::AuthorizationForStatementDenied
 		),
 	}
 }
@@ -189,6 +201,7 @@ fn verdict(error: &Error) -> Option<(bool, String)> {
 						// SQLite's own message, which supervisors look for.
 						ErrorCode::DatabaseBusy => "database is locked".into(),
 						ErrorCode::DatabaseLocked => "database table is locked".into(),
+						ErrorCode::FileLockingProtocolFailed => LOCKING_PROTOCOL.into(),
 						_ => error.to_string(),
 					};
 					(sqlite_passes(*error), text)
@@ -217,12 +230,17 @@ pub fn is_transient(error: &Error) -> bool {
 	verdict(error).is_some_and(|(passes, _)| passes)
 }
 
-fn is_contention(error: &Error) -> bool {
+/// Whether SQLite gave up waiting for a lock.
+pub(crate) fn is_contention(error: &Error) -> bool {
+	has_code(error, ErrorCode::DatabaseBusy)
+}
+
+fn has_code(error: &Error, code: ErrorCode) -> bool {
 	error.chain().any(|cause| {
 		cause
 			.downcast_ref::<rusqlite::Error>()
 			.and_then(rusqlite::Error::sqlite_error_code)
-			.is_some_and(|code| code == ErrorCode::DatabaseBusy)
+			.is_some_and(|found| found == code)
 	})
 }
 
@@ -381,10 +399,16 @@ impl Outage {
 			return gone.into();
 		}
 		match self.since {
-			Some((since, _)) if (self.transient)(&error) => error.context(format!(
-				"{what} kept failing for {:.1} seconds",
-				since.elapsed().as_secs_f64()
-			)),
+			Some((since, _)) if (self.transient)(&error) => {
+				let mut text = format!(
+					"{what} kept failing for {:.1} seconds",
+					since.elapsed().as_secs_f64()
+				);
+				if has_code(&error, ErrorCode::FileLockingProtocolFailed) {
+					text = format!("{text}: {LOCKING_PROTOCOL}");
+				}
+				error.context(text)
+			}
 			_ => error,
 		}
 	}
@@ -554,6 +578,7 @@ mod tests {
 			ffi::SQLITE_BUSY_SNAPSHOT,
 			ffi::SQLITE_LOCKED,
 			ffi::SQLITE_PERM,
+			ffi::SQLITE_AUTH,
 			ffi::SQLITE_PROTOCOL,
 			ffi::SQLITE_IOERR_LOCK,
 			ffi::SQLITE_IOERR_UNLOCK,
@@ -577,7 +602,6 @@ mod tests {
 			ffi::SQLITE_FULL,
 			ffi::SQLITE_ERROR,
 			ffi::SQLITE_MISUSE,
-			ffi::SQLITE_AUTH,
 			ffi::SQLITE_NOLFS,
 			IOERR_CORRUPTFS,
 			CANTOPEN_SYMLINK,
@@ -608,6 +632,29 @@ mod tests {
 		}
 		outage.note(&"é".repeat(400), &anyhow::anyhow!("x"));
 		assert!(outage.last().unwrap().0.len() <= TEXT_BYTES);
+	}
+
+	#[test]
+	fn every_lock_failure_uses_the_words_supervisors_look_for() {
+		for (code, words) in [
+			(ffi::SQLITE_BUSY, "database is locked"),
+			(ffi::SQLITE_PROTOCOL, "database is locked"),
+			(ffi::SQLITE_LOCKED, "database table is locked"),
+		] {
+			let bare = || {
+				let error = ffi::Error::new(code);
+				let text = match code {
+					ffi::SQLITE_PROTOCOL => "locking protocol",
+					_ => words,
+				};
+				Error::from(rusqlite::Error::SqliteFailure(error, Some(text.into())))
+			};
+			let mut outage = Outage::new("test", Duration::ZERO);
+			assert_eq!(outage.failed("write", &bare()), None);
+			assert!(outage.last().unwrap().0.contains(words));
+			let text = format!("{:#}", outage.explain("write", bare()));
+			assert!(text.contains(words), "{text}");
+		}
 	}
 
 	#[test]
@@ -654,6 +701,7 @@ mod tests {
 		for error in [
 			refused(),
 			sqlite(ffi::SQLITE_PERM),
+			sqlite(ffi::SQLITE_AUTH),
 			sqlite(ffi::SQLITE_IOERR_WRITE).context(Refused),
 		] {
 			let mut gone = hour().looking_for_executable(|| true);

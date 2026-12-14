@@ -9,7 +9,10 @@ use anyhow::Result;
 use std::{
 	fs::{self, File},
 	path::{Path, PathBuf},
-	sync::{Arc, Mutex, MutexGuard, PoisonError},
+	sync::{
+		Arc, Mutex, MutexGuard, PoisonError,
+		atomic::{AtomicBool, Ordering::Relaxed},
+	},
 	time::{Duration, Instant},
 };
 
@@ -39,6 +42,8 @@ impl std::error::Error for Leaked {}
 pub(crate) struct Index {
 	pub(crate) file: Mutex<File>,
 	writing: Mutex<()>,
+	/// The filesystem does not say which locks this process holds.
+	blind: AtomicBool,
 }
 
 /// The WAL-index of the queue in `root`.
@@ -68,6 +73,7 @@ pub(crate) fn open(path: &Path) -> Result<Arc<Index>> {
 	let index = Arc::new(Index {
 		file: Mutex::new(File::open(path)?),
 		writing: Mutex::new(()),
+		blind: AtomicBool::new(false),
 	});
 	let metadata = index.file.lock().unwrap().metadata();
 	let metadata = match metadata {
@@ -93,6 +99,7 @@ pub(crate) fn open(path: &Path) -> Result<Arc<Index>> {
 	Ok(Arc::new(Index {
 		file: Mutex::new(File::open(path)?),
 		writing: Mutex::new(()),
+		blind: AtomicBool::new(false),
 	}))
 }
 
@@ -139,7 +146,10 @@ impl Index {
 				let error = std::io::Error::last_os_error();
 				// A filesystem without such queries cannot tell.
 				return match error.raw_os_error() {
-					Some(libc::EINVAL | libc::ENOTSUP) => Ok(false),
+					Some(libc::EINVAL | libc::ENOTSUP) => {
+						self.blind.store(true, Relaxed);
+						Ok(false)
+					}
 					_ => Err(error),
 				};
 			}
@@ -187,6 +197,11 @@ impl Index {
 		Ok(false)
 	}
 
+	/// Whether [`Self::held`] gives the system's answer.
+	pub(crate) fn can_tell(&self) -> bool {
+		cfg!(any(target_os = "linux", target_os = "macos")) && !self.blind.load(Relaxed)
+	}
+
 	/// [`Self::held`] for longer than any running operation would.
 	pub(crate) fn leaked(&self, locks: &[u8]) -> std::io::Result<bool> {
 		let deadline = Instant::now() + MOMENT;
@@ -209,7 +224,7 @@ pub(crate) mod tests {
 		ffi::{c_int, c_void},
 		io::{BufRead, BufReader, Write},
 		process::{Child, Command, Stdio},
-		sync::atomic::{AtomicPtr, AtomicUsize, Ordering::Relaxed},
+		sync::atomic::{AtomicPtr, AtomicUsize},
 	};
 
 	type ShmLock = unsafe extern "C" fn(*mut ffi::sqlite3_file, c_int, c_int, c_int) -> c_int;

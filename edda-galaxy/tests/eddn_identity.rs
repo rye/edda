@@ -109,7 +109,7 @@ async fn routes_identify_unseen_systems_once() -> Result<()> {
 	assert_eq!(kinds, [("system".to_owned(), 2)]);
 	let far = read_system(&mut db, u64::MAX).await?.context("far hop")?;
 	assert_eq!(far["name"], "Far");
-	assert_eq!(far["coords"][2].as_f64(), Some(60_000.0));
+	assert_eq!(far["coords"]["z"].as_f64(), Some(60_000.0));
 	assert_eq!(far["mainStarClass"], "N");
 	let (_, provenance) = row(&mut db, "system", "7").await?;
 	assert_eq!(provenance["name"][0], "2026-10-01T00:00:00.000000000Z");
@@ -224,7 +224,7 @@ async fn contradicting_hops_are_reported_and_not_applied() -> Result<()> {
 	assert_eq!((report.classification, report.applied), ("applied", 3));
 	assert_eq!(report.identity_conflicts, ["7", "8"]);
 	let home = read_system(&mut db, 7).await?.context("home")?;
-	assert_eq!(home["coords"], json!(HOME));
+	assert_eq!(home["coords"], json!({"x":HOME[0],"y":HOME[1],"z":HOME[2]}));
 	assert!(home.get("mainStarClass").is_none());
 	assert_eq!(
 		read_system(&mut db, 8).await?.context("new")?["mainStarClass"],

@@ -254,7 +254,9 @@ pub(crate) async fn ingest(
 type Stored = BTreeMap<String, (Value, Value)>;
 
 /// The identity fields of the patched entities and their expanded provenance.
-/// Station rows embed whole markets, so the projection stays in PostgreSQL.
+/// Station rows embed whole markets, so the projection stays in PostgreSQL. One
+/// probe per key uses the primary key even before the table has statistics;
+/// `key=ANY` then reads every system instead.
 async fn stored(db: &mut PgConnection, world: &str, patches: &[Patch]) -> Result<Stored> {
 	let Some(first) = patches.first() else {
 		return Ok(Stored::new());
@@ -262,12 +264,16 @@ async fn stored(db: &mut PgConnection, world: &str, patches: &[Patch]) -> Result
 	let keys: Vec<_> = patches.iter().map(|patch| patch.key.as_str()).collect();
 	let rows: Vec<(String, Value, Value)> = sqlx::query_as(
 		"SELECT e.key,coalesce(known.data,'{}'::jsonb),e.provenance
-		 FROM edda_galaxy.entity e
+		 FROM unnest($3::text[]) AS wanted(key)
+		 CROSS JOIN LATERAL (
+			SELECT key,data,provenance FROM edda_galaxy.entity
+			WHERE world=$1 AND kind=$2 AND key=wanted.key
+			OFFSET 0
+		 ) e
 		 CROSS JOIN LATERAL (
 			SELECT jsonb_object_agg(f.key,f.value) AS data FROM jsonb_each(e.data) f
 			WHERE f.key IN ('name','coords','mainStarClass','type')
-		 ) known
-		 WHERE e.world=$1 AND e.kind=$2 AND e.key=ANY($3)",
+		 ) known",
 	)
 	.bind(world)
 	.bind(first.kind)

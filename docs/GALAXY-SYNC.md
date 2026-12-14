@@ -305,8 +305,9 @@ capture with the corresponding database budget checks. The API logs capture
 failures and attempts to resume capture in the background. Retries start after
 one second and double up to five minutes. HTTP requests remain available.
 `GET /health` reports `eddn_capture` as `null` when capture is off. When capture
-is enabled, its unauthenticated snapshot includes `failed`, `restarts`, and
-`next_retry_at`. `GET /v1/dashboard/eddn/capture` requires the reader credential
+is enabled, its unauthenticated snapshot includes `failed`, `restarts`,
+`next_retry_at` and `storage_retrying_since`, the start of a
+[storage failure](#storage-failures) that running capture is waiting out. `GET /v1/dashboard/eddn/capture` requires the reader credential
 and also includes `last_error`, which can name local paths. The status keeps
 the last error across restarts.
 
@@ -417,7 +418,7 @@ wire rejections and projector quarantine counts. Schema counts are a sample.
 A volume can refuse file operations for a moment and then work again. Capture
 and the worker repeat an operation that fails with a refused permission, an
 interrupted or timed-out call, a busy resource, an I/O error, or SQLite's busy,
-locked, I/O, cannot-open and read-only results. They stop at once on anything
+locked, permission, I/O, cannot-open and read-only results. They stop at once on anything
 else, such as a corrupt database, an unknown format, a full disk, free space
 below the reserve, or a refused budget.
 
@@ -434,13 +435,20 @@ While capture's storage fails:
 - Capture gives up after `storage_retry_seconds` (default 300, at most 86,400;
   `listen --storage-retry-seconds`) or once the buffer is 75% full. It then
   exits with the original error, and reports how many messages it abandoned on
-  stderr and, if storage allows, as a `capture_loss` event. Standalone `listen`
-  exits nonzero; API-hosted capture starts again with its usual delays. `0`
+  stderr and, if storage allows, as a `capture_loss` event. The event carries
+  the receive time of the first abandoned message, so gap fill covers the whole
+  loss. Standalone `listen` exits nonzero; API-hosted capture starts again with its usual delays. `0`
   turns retries off.
 
 Design decision: a longer wait rides out longer failures, but keeps more
 messages only in memory. A restart would lose those messages as well as the ones
 sent until it reconnects, so waiting is the default.
+
+When `listen` fails, its last line on stderr is `Error: EDDN capture stopped: `
+followed by every cause, after the `capture_loss` and `capture_failed` lines. If
+the queue stayed locked, that line contains SQLite's `database is locked` or
+`database table is locked`. A supervisor may rely on this wording: it means that
+another process, normally the worker, blocks the queue and should be restarted.
 
 A `listener.json` or `capture-events.jsonl` that cannot be written never stops
 capture. Events wait in memory and are written later with their original times.
@@ -465,11 +473,25 @@ passes work that is not durable. When the worker gives up it exits with the
 error, and a restart continues from the last ACK. Database failures still stop
 it at once. Other commands do not repeat failed operations.
 
+A volume can also refuse to release a lock. SQLite does not report that, and the
+process then blocks every other writer until it closes all its connections to
+the queue. Capture checks for such a lock after each write, and the worker after
+each write and once a second. Either closes its connections and reopens them. If
+that does not release the lock within about five seconds, the worker exits with
+`this process holds a lock on the queue that it cannot release` and needs a
+restart. The check needs Linux 3.15 or macOS; elsewhere
+the worker closes its connections only after a reported error.
+
 #### Upgrade notes
 
 Restart both the listener and the worker to get this behavior, in either order.
 Messages sent while the listener restarts are not captured, as with every
 restart. No database migration is needed.
+
+Supervise the worker as well as the listener, so that it starts again after it
+exits. A supervisor that looks for `database is locked`, `SQLITE_BUSY` or
+`database table is locked` in the last five lines of the listener's log keeps
+working.
 
 ### Spool retention
 

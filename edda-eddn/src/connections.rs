@@ -145,7 +145,13 @@ impl Connections {
 			close(&shared.quarantine, deadline),
 		);
 		shared.closing.fetch_sub(1, Relaxed);
-		let held = self.leaked(locks::ALL);
+		let locks = if matches!(closed, (Some(_), Some(_), Some(_))) {
+			locks::ALL
+		} else {
+			// A long checkpoint may still run, and does not block capture.
+			locks::WRITE
+		};
+		let held = self.leaked(locks);
 		drop(closed);
 		// While the system refuses to tell, the next check decides.
 		if held.unwrap_or(false) {
@@ -329,6 +335,31 @@ mod tests {
 		assert_eq!(format!("{failed:#}"), format!("{error:#}"));
 		drop(finish);
 		thread.join().unwrap()?;
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_running_checkpoint_is_not_a_lock_that_cannot_be_released() -> Result<()> {
+		use std::os::fd::AsRawFd;
+		let (d, connections, _, _) = worker()?;
+		let file = std::fs::File::options()
+			.read(true)
+			.write(true)
+			.open(locks::path(d.path()))?;
+		// SAFETY: all fields are integers, for which zero is valid.
+		let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+		lock.l_type = libc::F_WRLCK as _;
+		lock.l_whence = libc::SEEK_SET as _;
+		(lock.l_start, lock.l_len) = (locks::CHECKPOINT[0].into(), 1);
+		// SAFETY: the descriptor is open and `lock` outlives the call.
+		let locked = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &raw const lock) };
+		assert_eq!(locked, 0, "{}", std::io::Error::last_os_error());
+		// The retention thread is busy, so the lock may be in use.
+		let retention = connections.retention();
+		connections.release()?;
+		assert!(!connections.has_failed());
+		drop(retention);
 		Ok(())
 	}
 

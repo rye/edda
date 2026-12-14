@@ -78,7 +78,13 @@ pub(crate) fn open(path: &Path) -> Result<Arc<Index>> {
 			return Err(error.into());
 		}
 	};
-	open.insert((metadata.dev(), metadata.ino()), Arc::clone(&index));
+	let key = (metadata.dev(), metadata.ino());
+	if let Some(known) = open.get(&key) {
+		// The file was replaced meanwhile by one that is already open.
+		std::mem::forget(index);
+		return Ok(Arc::clone(known));
+	}
+	open.insert(key, Arc::clone(&index));
 	Ok(index)
 }
 

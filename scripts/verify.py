@@ -80,7 +80,7 @@ def main():
             tests('edda-reader-client')
             tests('edda-collector', 'outage_recovery', 'rejection_recovery', 'tls_transport')
         else:
-            tests('edda-galaxy', 'postgres', 'query_plan', 'online_migration')
+            tests('edda-galaxy', 'postgres', 'eddn_identity', 'query_plan', 'online_migration')
             tests('edda-galaxy-sync')
             tests('edda-pg-session', 'transactions')
             tests('edda-runtime', 'public_transactions', 'commit_boundary', 'acquisition_renewal_review',

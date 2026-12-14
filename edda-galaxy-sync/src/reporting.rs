@@ -959,6 +959,8 @@ mod tests {
 		.grid()?;
 		let [max_x, max_z] = spec.max.context("fixture detail extents")?;
 		let mut tallies = Tallies::at(Some(spec), observed_at);
+		// A plotted route does not count as an observation of the system.
+		let plotted = observed_at.to_rfc3339_opts(SecondsFormat::Nanos, true);
 		for (key, days) in [
 			Some(0),
 			Some(1),
@@ -977,11 +979,11 @@ mod tests {
 				(observed_at - TimeDelta::days(days)).to_rfc3339_opts(SecondsFormat::Nanos, true)
 			});
 			let provenance = clock.as_ref().map_or_else(
-				|| json!({"x":{},"v":[]}),
+				|| json!({"x":{},"v":[[plotted,"fixture","route:fixture"]]}),
 				|clock| {
 					json!({
 						"x":{"coords":1},
-						"v":[["2010-01-01T00:00:00.000000000Z","fixture","spansh"],[clock,"fixture","spansh"]]
+						"v":[["2010-01-01T00:00:00.000000000Z","fixture","spansh"],[clock,"fixture","spansh"],[plotted,"fixture","route:fixture"]]
 					})
 				},
 			);

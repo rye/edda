@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use std::collections::BTreeMap;
 
+pub(crate) const INFERRED_PAD: &str = "padInferredFromType";
 const BACKFILL_PREFIX: &str = "backfill:stations:";
 
 // Bump SPANSH_PROJECTION_VERSION when the Spansh station projection changes.
@@ -63,7 +64,7 @@ pub(crate) fn refresh_inference(data: &mut Value, provenance: &mut Value) -> u64
 	} else {
 		data["type"].as_str().and_then(pad_from_type)
 	};
-	let field = "padInferredFromType";
+	let field = INFERRED_PAD;
 	if let Some(size) = inferred {
 		if data[field] == size && provenance[field] == provenance["type"] {
 			return 0;

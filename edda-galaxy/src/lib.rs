@@ -11,6 +11,7 @@ use std::time::SystemTime;
 pub mod backfill;
 mod chunks;
 mod directory;
+pub mod eddn_identity;
 pub mod explorer;
 pub use directory::{DirectorySystem, directory_box, directory_prefix};
 #[cfg(test)]
@@ -37,6 +38,7 @@ pub use chunks::{
 	prepare_spansh_chunk, prepare_spansh_group, prepare_spansh_source_chunk,
 	prepare_spansh_source_group,
 };
+use eddn_identity::Identity;
 use write_timing::{Phase, measure};
 
 /// # Errors
@@ -99,6 +101,10 @@ pub struct IngestReport {
 	pub invalid_spansh_system_clocks: u64,
 	/// Systems that fell back to their date because the oldest clock exceeded the lag limit.
 	pub stale_spansh_system_clocks: u64,
+	/// Addresses of route hops that disagree with the stored system name or
+	/// coordinates. These hops were not applied.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub identity_conflicts: Vec<String>,
 	pub duplicate: bool,
 	pub ignored: bool,
 }
@@ -242,6 +248,10 @@ pub fn eddn_system_name(envelope: &Value) -> Result<&str> {
 		.as_str()
 		.unwrap_or("")
 		.trim_end_matches('#');
+	ensure!(
+		Identity::of(envelope).is_none(),
+		"route and docking messages do not name one system"
+	);
 	let m = &envelope["message"];
 	let field = match schema {
 		"https://eddn.edcd.io/schemas/commodity/3" => "systemName",
@@ -406,6 +416,9 @@ async fn ingest_eddn_inner(
 	// Header/uploader/gateway/source are deliberately absent from identity.
 	let mut patches = eddn_patches(envelope)?;
 	let world = world(envelope);
+	if let Some(identity) = Identity::of(envelope) {
+		return eddn_identity::ingest(db, identity, world, patches, source, &latest).await;
+	}
 	let event = envelope["message"]["event"].as_str();
 	if world != "live" || !matches!(event, Some("FSSBodySignals" | "SAASignalsFound" | "Scan")) {
 		return apply(
@@ -503,6 +516,17 @@ const PROJECTED_EDDN: &[(&str, Option<&str>, &str)] = &[
 		Some("NavBeaconScan"),
 		"Journal.NavBeaconScan",
 	),
+	("navroute/1", Some("NavRoute"), "Journal.NavRoute"),
+	(
+		"dockinggranted/1",
+		Some("DockingGranted"),
+		"Journal.DockingGranted",
+	),
+	(
+		"dockingdenied/1",
+		Some("DockingDenied"),
+		"Journal.DockingDenied",
+	),
 ];
 
 /// Archive families consumed by the EDDN projector.
@@ -529,15 +553,18 @@ fn eddn_patches(envelope: &Value) -> Result<Vec<Patch>> {
 		ensure!(m["event"] == *expected, "schema/event mismatch");
 	}
 	let time = timestamp(&m["timestamp"])?;
+	if let Some(identity) = Identity::of_schema(schema) {
+		return eddn_identity::patches(identity, m, &time);
+	}
 	let mut patches = vec![];
 	if expected_event.is_none() {
 		patches.push(eddn_commodity_patch(envelope, m, &time)?);
 	} else {
 		let event = text(m, "event")?;
-		if !PROJECTED_EDDN
-			.iter()
-			.any(|(_, projected, _)| *projected == Some(event))
-		{
+		// Route and docking events have no journal-envelope form.
+		if !PROJECTED_EDDN.iter().any(|(schema, projected, _)| {
+			*projected == Some(event) && Identity::of_schema(schema).is_none()
+		}) {
 			return Ok(Vec::new());
 		}
 		let system = eddn_system_name(envelope)?;
@@ -737,7 +764,11 @@ fn projected_schema_events_have_archive_families() -> Result<()> {
 				"System": "Sol",
 				"SystemAddress": 1,
 				"StarPos": [0, 0, 0],
-				"marketId": 2
+				"marketId": 2,
+				"MarketID": 2,
+				"StationName": "Port",
+				"Name": "Settlement",
+				"Route": [{"StarSystem": "Sol", "SystemAddress": 1, "StarPos": [0, 0, 0], "StarClass": "G"}]
 			}
 		});
 		assert!(!eddn_patches(&fixture)?.is_empty(), "{family}");
@@ -753,6 +784,7 @@ fn ignored() -> IngestReport {
 		dropped_older_fields: 0,
 		invalid_spansh_system_clocks: 0,
 		stale_spansh_system_clocks: 0,
+		identity_conflicts: Vec::new(),
 		duplicate: false,
 		ignored: true,
 	}
@@ -932,6 +964,7 @@ fn observation_precedence(
 /// Merge unit: non-null top-level field; atomic composites include coordinates,
 /// position, arrays, material maps and entire commodity snapshots. Ties use the
 /// canonical field value hash so equivalent Spansh/EDDN values deduplicate.
+/// Plotted-route values lose to every other source; see [`eddn_identity`].
 fn merge(
 	data: &mut Value,
 	provenance: &mut Value,
@@ -940,6 +973,15 @@ fn merge(
 	evidence: &str,
 	source: &str,
 ) -> (u64, u64) {
+	let route = eddn_identity::is_route(source);
+	// Checked again here because another writer can store the system after the
+	// route was compared with it.
+	if route && eddn_identity::contradicts(data, incoming) {
+		return (0, 0);
+	}
+	let routed = (!route)
+		.then(|| eddn_identity::routed(data, provenance))
+		.flatten();
 	let mut changed = 0;
 	let mut dropped = 0;
 	let backfilled = source.starts_with(backfill::SOURCE_PREFIX);
@@ -951,7 +993,11 @@ fn merge(
 		let stored_backfilled = provenance[field][2]
 			.as_str()
 			.is_some_and(|s| s.starts_with(backfill::SOURCE_PREFIX));
-		let precedence = if time == previous_time && backfilled != stored_backfilled {
+		let precedence = if let Some(precedence) =
+			eddn_identity::precedence(source, value, &provenance[field], &data[field])
+		{
+			precedence
+		} else if time == previous_time && backfilled != stored_backfilled {
 			if backfilled {
 				Precedence::Keep
 			} else {
@@ -969,6 +1015,9 @@ fn merge(
 			Precedence::Older => dropped += 1,
 			Precedence::Keep => {}
 		}
+	}
+	if let Some(before) = routed {
+		changed += eddn_identity::drop_contradicted(&before, data, provenance);
 	}
 	(changed, dropped)
 }
@@ -1089,7 +1138,7 @@ impl Receipt {
 		Ok(measure(
 			Phase::EvidenceInsert,
 			sqlx::query("INSERT INTO edda_galaxy.evidence(hash,observed_at,source) VALUES($1,$2::text::timestamptz,$3) ON CONFLICT DO NOTHING")
-				.bind(&self.digest).bind(&self.time).bind(source).execute(db),
+				.bind(&self.digest).bind(&self.time).bind(eddn_identity::evidence_source(source)).execute(db),
 			sqlx::postgres::PgQueryResult::rows_affected,
 		).await?.rows_affected())
 	}
@@ -1112,6 +1161,8 @@ fn receipts(
 	let namespace = match mode {
 		ApplyMode::Backfill | ApplyMode::Repack => Some(source),
 		ApplyMode::Ingest(_) if !observed => Some(RETAINED_STATION_EVIDENCE),
+		// A visit with the same facts and time must still replace route values.
+		ApplyMode::Ingest(_) if eddn_identity::is_route(source) => Some("route"),
 		ApplyMode::Ingest(_) => None,
 	};
 	// A certifiable Spansh batch already computed its admitted input receipt
@@ -1187,6 +1238,7 @@ async fn apply(
 			dropped_older_fields: 0,
 			invalid_spansh_system_clocks: 0,
 			stale_spansh_system_clocks: 0,
+			identity_conflicts: Vec::new(),
 			duplicate: true,
 			ignored: false,
 		});
@@ -1252,11 +1304,20 @@ async fn apply(
 		);
 		let mut provenance = expand_provenance(&provenance, &data)?;
 		let old_refs = refs(&provenance);
+		let pads = data.get(stations::INFERRED_PAD).cloned();
+		let mut same_values = group.iter().all(|p| {
+			p.data.as_object().is_some_and(|fields| {
+				fields
+					.iter()
+					.all(|(field, value)| value.is_null() || data.get(field) == Some(value))
+			})
+		});
 		let mut changed = if kind == "station" {
 			stations::normalize_services(&mut data)
 		} else {
 			0
 		};
+		let normalized = changed > 0;
 		for (i, p) in group.iter().enumerate() {
 			let evidence = retained
 				.as_ref()
@@ -1280,6 +1341,7 @@ async fn apply(
 			changed += stations::refresh_inference(&mut data, &mut provenance);
 		}
 		if changed > 0 {
+			same_values &= !normalized && data.get(stations::INFERRED_PAD) == pads.as_ref();
 			let new_refs = refs(&provenance);
 			for h in old_refs.difference(&new_refs) {
 				*ref_deltas.entry(h.clone()).or_default() -= 1;
@@ -1289,7 +1351,8 @@ async fn apply(
 			}
 			changed_kinds.push(group[0].kind);
 			changed_keys.push(group[0].key.as_str());
-			changed_data.push(data);
+			// Newer stamps on unchanged values must not rewrite a station's market.
+			changed_data.push((!same_values).then_some(data));
 			changed_provenance.push(compact_provenance(&provenance));
 			applied += changed;
 		}
@@ -1298,7 +1361,7 @@ async fn apply(
 		measure(
 			Phase::EntityUpsert,
 			sqlx::query(
-				"UPDATE edda_galaxy.entity e SET data=k.data,provenance=k.provenance
+				"UPDATE edda_galaxy.entity e SET data=coalesce(k.data,e.data),provenance=k.provenance
 				 FROM unnest($2::text[],$3::text[],$4::jsonb[],$5::jsonb[]) k(kind,key,data,provenance)
 				 WHERE e.world=$1 AND e.kind=k.kind AND e.key=k.key",
 			)
@@ -1362,6 +1425,7 @@ async fn apply(
 		dropped_older_fields,
 		invalid_spansh_system_clocks: 0,
 		stale_spansh_system_clocks: 0,
+		identity_conflicts: Vec::new(),
 		duplicate: false,
 		ignored: applied == 0,
 	})

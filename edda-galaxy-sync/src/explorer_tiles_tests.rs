@@ -160,10 +160,14 @@ fn place(
 	if let Some(population) = population {
 		data["population"] = population;
 	}
-	let v: Vec<Value> = stamps
+	let mut v: Vec<Value> = stamps
 		.iter()
 		.map(|s| json!([s, "hash", "fixture"]))
 		.collect();
+	if i.is_multiple_of(3) {
+		// A plotted route does not make a system seen.
+		v.push(json!([stamp(now), "hash", "route:fixture"]));
+	}
 	out.rows.push(Entity {
 		world: "live",
 		kind: "system",

@@ -24,7 +24,8 @@ FAMILIES = ('Journal.FSDJump Journal.Location Journal.CarrierJump Journal.Scan '
 	'Journal.Docked Journal.FSSBodySignals Journal.FSSAllBodiesFound '
 	'Journal.FSSDiscoveryScan Journal.FSSSignalDiscovered Journal.SAASignalsFound '
 	'Journal.ScanBaryCentre Journal.CodexEntry Journal.ApproachSettlement '
-	'Journal.NavBeaconScan Commodity').split()
+	'Journal.NavBeaconScan Journal.NavRoute Journal.DockingGranted '
+	'Journal.DockingDenied Commodity').split()
 UTC = dt.timezone.utc
 
 

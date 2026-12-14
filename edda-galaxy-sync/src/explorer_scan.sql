@@ -34,5 +34,7 @@ CROSS JOIN LATERAL (
 CROSS JOIN LATERAL (
 	SELECT max((stamp->>0) COLLATE "C") AS latest
 	FROM jsonb_array_elements(e.provenance->'v') AS stamp
+	-- A plotted route is not an observation of the system.
+	WHERE coalesce(stamp->>2,'') NOT LIKE 'route:%'
 ) AS seen
 WHERE e.ctid >= $1::text::tid AND e.ctid < $2::text::tid AND e.world='live' AND e.kind='system'

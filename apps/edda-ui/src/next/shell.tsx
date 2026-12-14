@@ -8,7 +8,7 @@ import { sections } from "./backend/sections";
 import { CommanderView } from "./commander-view";
 import { EventsSession } from "./events";
 import { ExplorerRoute } from "./explorer-view";
-import { useFeed, type CoverageFeed, type ImportFeed } from "./feeds";
+import { useFeed, type CoverageFeed, type EddnStatusFeed, type ImportFeed } from "./feeds";
 import { GalaxyDirectoryView } from "./galaxy-view";
 import { SearchView } from "./search-view";
 import { SystemDirectory, SystemSearch } from "./system-directory";
@@ -53,7 +53,8 @@ function GalaxyRoute() {
 	const coverage = useFeed<CoverageFeed>("coverage", credentials);
 	// The timeline reads the live Spansh chain and import states from the imports feed.
 	const imports = useFeed<ImportFeed>("imports", credentials);
-	return <GalaxyDirectoryView {...coverage} imports={imports.data} />;
+	const eddn = useFeed<EddnStatusFeed>("eddn-status", credentials);
+	return <GalaxyDirectoryView {...coverage} imports={imports.data} eddn={eddn.data} eddnError={eddn.status} />;
 }
 
 export function dashboardRouter(history?: RouterHistory) {

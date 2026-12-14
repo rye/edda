@@ -3,6 +3,8 @@ import { dirname, resolve } from "node:path";
 import { open, stat } from "node:fs/promises";
 
 export const dashboardSource = resolve(import.meta.dir, "../../../edda-ingest-api/src/dashboard");
+/** One query returning the collector's whole report as JSON; the CLI runs the same file. */
+export const performanceReport = resolve(import.meta.dir, "../../../edda-galaxy-sync/src/performance/report.sql");
 
 const databaseKeys = [
 	"dashboard_database", "dashboard_database_host", "dashboard_database_port", "dashboard_maintenance_user",

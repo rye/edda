@@ -197,6 +197,74 @@ export interface EddnStatusFeed extends Feed {
 	received_at_ms?: number;
 }
 
+export type Severity = "critical" | "warning" | "info";
+export interface QueryFinding {
+	rule: string;
+	/** A statement id, a relation, a component or a pair of them, depending on the rule. */
+	subject: string;
+	severity: Severity;
+	first_seen: string;
+	last_seen: string;
+	occurrences: Numeric;
+	evidence: Record<string, unknown>;
+	explanation: string;
+	suggestion: string;
+}
+/** One node of an estimated generic plan. Conditions hold no literal values. */
+export interface QueryPlan {
+	node: string;
+	relation?: string;
+	index?: string;
+	rows?: Numeric;
+	plans?: QueryPlan[];
+	[condition: string]: unknown;
+}
+export interface QueryStatement {
+	query_id: string;
+	toplevel: boolean;
+	calls: Numeric;
+	total_ms: Numeric;
+	mean_ms: Numeric | null;
+	max_ms: Numeric | null;
+	/** Of all top-level statement time; null for a statement inside another. */
+	share: Numeric | null;
+	read_ms: Numeric | null;
+	temp_written_bytes: Numeric;
+	longest_running_ms: Numeric | null;
+	lock_wait_samples: Numeric;
+	collector: boolean;
+	text: string;
+	components: string[];
+	ad_hoc: boolean;
+	plan: QueryPlan | null;
+	plan_at: string | null;
+	plan_note: string | null;
+}
+export interface QueryReport {
+	collector: {
+		state: string;
+		detail?: string | null;
+		last_window_end?: string | null;
+		last_window_age_seconds?: Numeric | null;
+		window_seconds?: Numeric;
+		omitted_statements?: Numeric;
+		last_error?: string | null;
+		last_error_at?: string | null;
+	};
+	hours: Numeric;
+	windows: Numeric;
+	storage: {
+		samples: Numeric; stalled_samples: Numeric; longest_stall_samples: Numeric;
+		checkpoints: Numeric | null; wal_writes: Numeric | null; wal_write_mean_ms: Numeric | null;
+	};
+	finding_counts: Record<Severity, Numeric>;
+	findings: QueryFinding[];
+	statements: QueryStatement[];
+}
+export interface QueryPerformanceFeed extends Feed {
+	report?: QueryReport;
+}
+
 export class ReaderRefused extends Error {
 	constructor() {
 		super("Reader authentication was refused.");
@@ -293,7 +361,7 @@ export function useFeed<T extends Feed>(path: string, { token, revision, onRefus
 
 export const statusLabel = (status: string) => ({
 	available: "Available", migration_required: "Migration required",
-	not_configured: "Database not configured", busy: "Feed busy",
+	permission_required: "Permission required", not_configured: "Database not configured", busy: "Feed busy",
 	unavailable: "Feed unavailable", missing: "Missing",
 	no_worker_status: "No worker status in database",
 })[status] ?? status;

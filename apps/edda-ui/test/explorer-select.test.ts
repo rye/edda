@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Camera } from "../src/next/explorer/camera";
-import { selectTiles, type Budgets, type Selection, type TileLookup } from "../src/next/explorer/select";
+import { defaultBudgets, selectTiles, type Budgets, type Selection, type TileLookup } from "../src/next/explorer/select";
 import { childIndex, parentId, tileKey, type Tile } from "../src/next/explorer/tile-format";
 import { random, sharedPyramid } from "./explorer-fixtures";
 
@@ -45,7 +45,7 @@ test("never exceeds the budgets over a camera sweep", () => {
 	let leaves = 0, limited = 0;
 	for (const camera of cameras(400, 7)) {
 		for (const budget of budgets) {
-			const limits = { tiles: 96, points: 400_000, ...budget };
+			const limits = { ...defaultBudgets, ...budget };
 			const selection = selectTiles(manifest, camera, viewport, everything, budget);
 			expect(selection.draws.length).toBeGreaterThan(0);
 			expect(selection.tiles).toBeLessThanOrEqual(Math.max(1, limits.tiles));
@@ -67,12 +67,12 @@ test("progressive loading stays within budget and settles", () => {
 		let selection = selectTiles(manifest, camera, viewport, lookup);
 		expect(selection).toMatchObject({ draws: [], requests: ["0/0/0"] });
 		for (let round = 0; round < 400 && selection.requests.length; round++) {
-			// The client loads four at a time, nearest first.
+			// The client loads four at a time, in request order.
 			for (const key of selection.requests.slice(0, 4)) cache.set(key, pyramid.lookup(key));
 			selection = selectTiles(manifest, camera, viewport, lookup);
 			expect(selection.draws.length).toBeGreaterThan(0);
-			expect(selection.tiles).toBeLessThanOrEqual(96);
-			expect(selection.points).toBeLessThanOrEqual(400_000);
+			expect(selection.tiles).toBeLessThanOrEqual(defaultBudgets.tiles);
+			expect(selection.points).toBeLessThanOrEqual(defaultBudgets.points);
 			assertConsistent(selection);
 		}
 		expect(selection.requests).toEqual([]);
@@ -93,7 +93,7 @@ test("zooming in on Sol reaches leaves in 2D and 3D", () => {
 	}
 });
 
-test("is deterministic and orders requests nearest first", () => {
+test("is deterministic and orders requests by size on screen", () => {
 	for (const camera of cameras(30, 3)) {
 		const partial: TileLookup = key => key.split("/")[0] <= "2" ? pyramid.lookup(key) : undefined;
 		const a = selectTiles(manifest, camera, viewport, partial);

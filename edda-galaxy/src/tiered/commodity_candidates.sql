@@ -9,9 +9,9 @@ WITH possible_systems AS MATERIALIZED (
 	UNION
 	SELECT key FROM edda_galaxy_v1.legacy_overlay
 	WHERE world=$1 AND kind='system' AND data ? 'coords'
-	AND point((data->'coords'->>0)::float8,(data->'coords'->>1)::float8)
-		<@ box(point($4-$7,$5-$7),point($4+$7,$5+$7))
-	AND (data->'coords'->>2)::float8 BETWEEN $6-$7 AND $6+$7
+	AND point((data->'coords'->>0)::float8,(data->'coords'->>2)::float8)
+		<@ box(point($4-$7,$6-$7),point($4+$7,$6+$7))
+	AND (data->'coords'->>1)::float8 BETWEEN $5-$7 AND $5+$7
 )
 SELECT c.market_id::text,c.system_address::text,c.station_name,c.observed_at::text,
 	c.payload->'commodities'->$2 AS values,c.support,c.station_type,

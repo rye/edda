@@ -2,9 +2,10 @@ import { SQL } from "bun";
 import { existsSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { dashboardSource, portNumber, type DatabaseConfig } from "./config";
+import { join, resolve } from "node:path";
+import { dashboardSource, performanceReport, portNumber, type DatabaseConfig } from "./config";
 import { densityFeed, densityPath } from "./density";
+import { eddnStatusFeed, eddnStatusPath, eddnStatusReader } from "./eddn-status";
 import { explorerFeeds, explorerReader, type ExplorerReader } from "./explorer";
 import { checkpointFeed } from "./imports";
 
@@ -87,11 +88,18 @@ async function connect(config: DatabaseConfig) {
 	});
 }
 
-const feeds = {
+interface SnapshotFeed { file: string; table: string; key: string; parameters?: (string | number | null)[] }
+const feeds: Record<string, SnapshotFeed> = {
 	"/v1/dashboard/galaxy/imports": { file: "progress.sql", table: "edda_galaxy.import_progress", key: "imports" },
 	"/v1/dashboard/galaxy/write-timing": { file: "write_timing.sql", table: "edda_galaxy.write_timing", key: "phases" },
 	"/v1/dashboard/galaxy/coverage": { file: "snapshots.sql", table: "edda_galaxy.coverage_snapshot", key: "snapshots" },
-} as const;
+	// The document `edda-galaxy-sync performance report` prints: 24 hours, 30 entries, every rule.
+	"/v1/dashboard/galaxy/query-performance": {
+		file: performanceReport, table: "edda_galaxy.query_collector_status", key: "report", parameters: [24, 30, null],
+	},
+};
+/** The login lacks a grant, which no retry will fix. */
+const insufficientPrivilege = (error: unknown) => error instanceof SQL.PostgresError && error.errno === "42501";
 const now = () => Math.floor(Date.now() / 1000);
 
 export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTimeoutMs?: number, explorer?: ExplorerReader) {
@@ -99,8 +107,9 @@ export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTi
 	const local = syncDir && checkpointFeed(syncDir, undefined, scanTimeoutMs);
 	const native = new Map<string, (query: URLSearchParams) => Promise<{ body: string; status?: number }>>();
 	native.set(densityPath, densityFeed(pool || undefined));
+	native.set(eddnStatusPath, eddnStatusFeed(pool ? eddnStatusReader(pool) : undefined));
 	for (const [path, feed] of Object.entries(feeds)) {
-		const sql = (await Bun.file(join(dashboardSource, "galaxy", feed.file)).text()).trim();
+		const sql = (await Bun.file(resolve(dashboardSource, "galaxy", feed.file)).text()).trim();
 		// Cast at the wire boundary so Bun never decodes JSONB numbers as doubles.
 		const progress = feed.key === "imports";
 		const query = `SELECT snapshot.payload::text AS payload FROM (${sql}) AS snapshot(payload)`;
@@ -131,7 +140,7 @@ export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTi
 					fallback: true,
 				};
 				let maintenance = "";
-				let parameters: (string | null)[] = [];
+				let parameters = feed.parameters ?? [];
 				if (progress) {
 					parameters = [null];
 					const statusAccess = tx`SELECT has_table_privilege(to_regclass('edda_galaxy.maintenance_status'), 'SELECT') AS readable`;
@@ -169,8 +178,10 @@ export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTi
 					}, 8000);
 				})]);
 				cache = { expires: performance.now() + 20_000, ...result };
-			} catch {
-				cache = { expires: performance.now() + 20_000, fallback: false, body: `{"status":"unavailable","sampled_at_unix":${now()}}` };
+			} catch (error) {
+				// The other feeds match the Rust API, which has no such status.
+				const status = feed.key === "report" && insufficientPrivilege(error) ? "permission_required" : "unavailable";
+				cache = { expires: performance.now() + 20_000, fallback: false, body: `{"status":"${status}","sampled_at_unix":${now()}}` };
 			} finally {
 				clearTimeout(timer);
 				busy = false;

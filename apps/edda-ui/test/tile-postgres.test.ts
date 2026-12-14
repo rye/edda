@@ -1,81 +1,31 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { SQL } from "bun";
+import type { SQL } from "bun";
 import { randomBytes } from "node:crypto";
-import { closeSync, openSync } from "node:fs";
-import { access, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { explorerFeeds, explorerReader } from "../src/explorer";
 import { parseExact } from "../src/next/feeds";
 import { parseExplorerFeed } from "../src/next/explorer/tile-format";
+import { postgresAvailable, startCluster } from "./postgres-cluster";
 
-// A disposable cluster on a private Unix socket, with no TCP listener.
-const pg = (name: string) => process.env.EDDA_UI_PG_BIN ? join(process.env.EDDA_UI_PG_BIN, name) : name;
-const available = ["initdb", "postgres"].every(name => Bun.which(pg(name)) !== null);
 const migration = resolve(import.meta.dir, "../../../migrations/0057_galaxy_explorer_tile.sql");
-const user = "edda_fixture_user";
-const port = 54_329;
-const env = { PATH: process.env.PATH ?? "", LC_ALL: "C", TZ: "UTC" };
-let directory: string;
-let postgres: ReturnType<typeof Bun.spawn> | undefined;
+let cluster: Awaited<ReturnType<typeof startCluster>> | undefined;
+let connect: Awaited<ReturnType<typeof startCluster>>["connect"];
 let pool: SQL;
-
-function logged(command: string[], log: string) {
-	const fd = openSync(log, "w", 0o600);
-	try {
-		return Bun.spawn(command, { cwd: directory, env, stdin: "ignore", stdout: fd, stderr: fd });
-	} finally {
-		closeSync(fd);
-	}
-}
-
-const connect = (database: string, max = 2) => new SQL({
-	url: "postgres://localhost/", path: directory, port, database, username: user,
-	password: () => "", tls: "disable", max, connectionTimeout: 2,
-});
 
 async function manifest() {
 	return (await explorerFeeds(explorerReader(pool)).manifest(false)).text();
 }
 
-describe.skipIf(!available)("explorer feeds on an isolated PostgreSQL (needs initdb and postgres on PATH or EDDA_UI_PG_BIN)", () => {
+describe.skipIf(!postgresAvailable)("explorer feeds on an isolated PostgreSQL (needs initdb and postgres on PATH or EDDA_UI_PG_BIN)", () => {
 	beforeAll(async () => {
-		directory = await mkdtemp(join(tmpdir(), "edda-ui-pg-"));
-		const cluster = join(directory, "cluster");
-		const init = logged([pg("initdb"), "-A", "trust", "--no-locale", "-E", "UTF8", "-U", user, "-D", cluster], join(directory, "init.log"));
-		if (await init.exited !== 0) throw new Error("fixture initdb failed");
-		postgres = logged([pg("postgres"), "-D", cluster, "-p", String(port), "-k", directory, "-c", "listen_addresses=",
-			"-c", "timezone=UTC", "-c", "fsync=off"], join(directory, "postgres.log"));
-		const admin = connect("postgres", 1);
-		try {
-			for (let attempt = 0; ; attempt++) {
-				if (postgres.exitCode !== null) throw new Error(`fixture exited early (status ${postgres.exitCode})`);
-				try {
-					await access(join(directory, `.s.PGSQL.${port}`));
-					await admin`SELECT 1`;
-					break;
-				} catch (error) {
-					if (attempt > 200) throw error;
-					await Bun.sleep(50);
-				}
-			}
-			await admin.unsafe("CREATE DATABASE edda_test_ui_explorer");
-		} finally {
-			await admin.close();
-		}
+		cluster = await startCluster("edda_test_ui_explorer");
+		({ connect } = cluster);
 		pool = connect("edda_test_ui_explorer");
 	}, 30_000);
 
 	afterAll(async () => {
-		try { await pool?.close(); } finally {
-			if (postgres && postgres.exitCode === null) {
-				postgres.kill("SIGINT");
-				const timer = setTimeout(() => postgres!.kill("SIGKILL"), 5000);
-				try { await postgres.exited; } finally { clearTimeout(timer); }
-			}
-			if (directory) await rm(directory, { recursive: true, force: true });
-		}
+		try { await pool?.close(); } finally { await cluster?.close(); }
 	});
 
 	test("reports the migration, build and newest ready generation, and round-trips tiles", async () => {

@@ -147,6 +147,158 @@ export interface TimingFeed extends Feed {
 	phases?: Phase[];
 }
 
+/** An interval without durable capture; `until` is null while it is still open. */
+export interface EddnCaptureGap { from: string; until: string | null; cause: string }
+/** Counters the EDDN listener last wrote, as the worker published them. */
+export interface EddnListener {
+	endpoint?: string;
+	/** When the current connection began. Every reconnect moves it. */
+	started_at?: string | null;
+	last_durable_at?: string | null;
+	channel_depth_bytes?: Numeric;
+	channel_byte_limit?: Numeric;
+	channel_high_water_bytes?: Numeric;
+	/** Messages dropped from a full receive buffer since the listener process started. */
+	channel_dropped_messages?: Numeric;
+	max_receive_to_durable_ms?: Numeric;
+	last_batch_records?: Numeric;
+	capture?: { since?: string | null; gaps?: EddnCaptureGap[]; truncated?: boolean } | null;
+}
+export interface EddnSpool {
+	bytes?: Numeric;
+	/** Null when the worker runs without retention. */
+	quota_bytes?: Numeric | null;
+	/** Allocated file size, which stays at its peak. Not a usage figure. */
+	file_bytes?: Numeric;
+	oldest_sequence?: Numeric | null;
+	oldest_at?: string | null;
+}
+/** Up to 64 of these, so they never add up to the totals. */
+export interface EddnOutcomeKind {
+	schema: string | null;
+	event: string | null;
+	classification: string;
+	reason: string | null;
+	messages: Numeric;
+	held: Numeric;
+	last_sequence: Numeric;
+	last_at: string | null;
+}
+/** What became of the worker's messages. `readOutcomes` checks it before use. */
+export interface EddnOutcomes {
+	version?: Numeric;
+	/** First sequence with a recorded outcome. */
+	tracked_from?: Numeric | null;
+	/** Retained, acknowledged messages without a recorded outcome. */
+	untracked?: Numeric;
+	/** Messages kept for a later replay. */
+	held?: Numeric;
+	held_bytes?: Numeric;
+	/** Messages by class since `tracked_from`. */
+	counts?: Record<string, Numeric>;
+	/** The most held first. */
+	kinds?: EddnOutcomeKind[];
+	spool?: EddnSpool | null;
+}
+/** One worker's published status. Ages were current when the response was sent. */
+export interface EddnWorker {
+	host: string;
+	root: string;
+	scope_hash?: string;
+	ack: Numeric;
+	captured_through: Numeric;
+	/** `captured_through` minus `ack`. */
+	pending: Numeric;
+	listener?: EddnListener | null;
+	started_at: string;
+	updated_at: string;
+	/** Absent before migration 0061. Null when the worker does not publish it. */
+	outcomes?: EddnOutcomes | null;
+	sample_age_seconds: number;
+	/** Null when the listener has not reported a valid time. Negative when its clock is ahead of the database's. */
+	last_durable_age_seconds: number | null;
+}
+export interface EddnStatusFeed extends Feed {
+	/** Most recently updated first. */
+	workers?: EddnWorker[];
+	/** Browser clock, in milliseconds, when this response arrived. Add the time since to each age. */
+	received_at_ms?: number;
+}
+
+export type Severity = "critical" | "warning" | "info";
+export interface QueryFinding {
+	rule: string;
+	/** A statement id, a relation, a component or a pair of them, depending on the rule. */
+	subject: string;
+	severity: Severity;
+	first_seen: string;
+	last_seen: string;
+	occurrences: Numeric;
+	evidence: Record<string, unknown>;
+	explanation: string;
+	suggestion: string;
+	/** Text of the statement the evidence names, if any. */
+	statement?: string | null;
+}
+/** One node of an estimated generic plan. Conditions hold no literal values. */
+export interface QueryPlan {
+	node: string;
+	relation?: string;
+	index?: string;
+	rows?: Numeric;
+	plans?: QueryPlan[];
+	[condition: string]: unknown;
+}
+export interface QueryStatement {
+	query_id: string;
+	toplevel: boolean;
+	calls: Numeric;
+	total_ms: Numeric;
+	mean_ms: Numeric | null;
+	max_ms: Numeric | null;
+	/** Of all top-level statement time; null for a statement inside another. */
+	share: Numeric | null;
+	read_ms: Numeric | null;
+	temp_written_bytes: Numeric;
+	longest_running_ms: Numeric | null;
+	lock_wait_samples: Numeric;
+	collector: boolean;
+	text: string;
+	components: string[];
+	ad_hoc: boolean;
+	plan: QueryPlan | null;
+	plan_at: string | null;
+	plan_note: string | null;
+}
+export interface QueryReport {
+	collector: {
+		state: string;
+		detail?: string | null;
+		/** Rules whose facts the database refused in the last window. */
+		skipped_rules?: string[];
+		/** Since the collector last reported, in any state. */
+		age_seconds?: Numeric | null;
+		last_window_end?: string | null;
+		last_window_age_seconds?: Numeric | null;
+		window_seconds?: Numeric;
+		omitted_statements?: Numeric;
+		last_error?: string | null;
+		last_error_at?: string | null;
+	};
+	hours: Numeric;
+	windows: Numeric;
+	storage: {
+		samples: Numeric; stalled_samples: Numeric; longest_stall_samples: Numeric;
+		checkpoints: Numeric | null; wal_writes: Numeric | null; wal_write_mean_ms: Numeric | null;
+	};
+	finding_counts: Record<Severity, Numeric>;
+	findings: QueryFinding[];
+	statements: QueryStatement[];
+}
+export interface QueryPerformanceFeed extends Feed {
+	report?: QueryReport;
+}
+
 export class ReaderRefused extends Error {
 	constructor() {
 		super("Reader authentication was refused.");
@@ -221,6 +373,7 @@ export function useFeed<T extends Feed>(path: string, { token, revision, onRefus
 			// Keep the last sample and its mounted controls during transient failures.
 			if (feed.status === "busy" || feed.status === "unavailable") throw new TemporaryFeedError(feed);
 			if (path === "imports" && (feed as ImportFeed).local?.status === "busy") throw new TemporaryFeedError(feed);
+			if (path === "eddn-status") (feed as EddnStatusFeed).received_at_ms = Date.now();
 			if (path === "coverage") await expandCoverageGrids(feed as CoverageFeed);
 			return feed;
 		},
@@ -242,7 +395,7 @@ export function useFeed<T extends Feed>(path: string, { token, revision, onRefus
 
 export const statusLabel = (status: string) => ({
 	available: "Available", migration_required: "Migration required",
-	not_configured: "Database not configured", busy: "Feed busy",
+	permission_required: "Permission required", not_configured: "Database not configured", busy: "Feed busy",
 	unavailable: "Feed unavailable", missing: "Missing",
 	no_worker_status: "No worker status in database",
 })[status] ?? status;
@@ -252,6 +405,17 @@ export function number(value?: Numeric | null, digits = 2) {
 	const exact = String(value);
 	if (/^-?\d+$/.test(exact)) return BigInt(exact).toLocaleString();
 	return Number(exact).toLocaleString(undefined, { maximumFractionDigits: digits });
+}
+
+export function bytes(value: Numeric) {
+	let size = Number(value);
+	const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+	let unit = 0;
+	while (size >= 1024 && unit < units.length - 1) {
+		size /= 1024;
+		unit++;
+	}
+	return `${number(size, 1)} ${units[unit]}`;
 }
 
 export function time(value?: Numeric | null) {

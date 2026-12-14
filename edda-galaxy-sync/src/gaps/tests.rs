@@ -435,6 +435,7 @@ mod postgres {
 			true,
 			None,
 			crate::checkpoint::Policy::default(),
+			None,
 			&guard,
 		)
 		.await?;

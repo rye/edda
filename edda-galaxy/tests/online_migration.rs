@@ -5,6 +5,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 
+// Each test binary uses a different part of the fixture.
+#[allow(dead_code)]
+mod historical;
+
 async fn install_historical_index(db: &mut PgConnection, version: i32, sql: &str) -> Result<()> {
 	sqlx::raw_sql(sql).execute(&mut *db).await?;
 	let shape: Value = sqlx::query_scalar(include_str!("../src/shape.sql"))
@@ -23,8 +27,8 @@ async fn install_historical_index(db: &mut PgConnection, version: i32, sql: &str
 async fn restore_version_38_intent(db: &mut PgConnection) -> Result<()> {
 	// Recreate an interruption before 38 was finalized or 46 started.
 	sqlx::raw_sql(
-		"DROP INDEX edda_galaxy.galaxy_baseline_system_chunk, edda_galaxy.galaxy_system_prefix, edda_galaxy.galaxy_system_xz;
-		DELETE FROM edda_galaxy.migration WHERE version IN (46,50);
+		"DROP INDEX edda_galaxy.galaxy_system_record_location_chunk, edda_galaxy.galaxy_system_prefix, edda_galaxy.galaxy_system_xz, edda_galaxy.galaxy_system_settled_xz, edda_galaxy.galaxy_system_described_xz;
+		DELETE FROM edda_galaxy.migration WHERE version IN (46,50,62);
 		UPDATE edda_galaxy.migration
 		SET shape=jsonb_build_object('pending',(SELECT shape FROM edda_galaxy.migration WHERE version=37))
 		WHERE version=38",
@@ -248,7 +252,7 @@ async fn online_address_migration() -> Result<()> {
 		.await?
 	);
 	let retained: Vec<(i32, String, Value)> = sqlx::query_as(
-		"SELECT version,checksum,shape FROM edda_galaxy.migration WHERE version NOT IN (38,46,50) ORDER BY version",
+		"SELECT version,checksum,shape FROM edda_galaxy.migration WHERE version NOT IN (38,46,50,62) ORDER BY version",
 	)
 	.fetch_all(&mut db)
 	.await?;
@@ -308,7 +312,7 @@ async fn online_address_migration() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL online DDL lifecycle proof"]
-async fn online_baseline_chunk_migration() -> Result<()> {
+async fn online_record_location_migration() -> Result<()> {
 	let pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
@@ -327,20 +331,20 @@ async fn online_baseline_chunk_migration() -> Result<()> {
 	)
 	.await?;
 	sqlx::raw_sql(
-		"INSERT INTO edda_galaxy.baseline_chunk(hash,payload,raw_bytes,raw_system_bytes,entries,refs)
+		"INSERT INTO edda_galaxy.system_record_chunk(hash,payload,raw_bytes,raw_system_bytes,entries,refs)
 		SELECT 'chunk-'||n, decode('00','hex'), 1, 1, 1, 1 FROM generate_series(1,4096) n;
-		INSERT INTO edda_galaxy.baseline_system(address,chunk,ordinal)
+		INSERT INTO edda_galaxy.system_record_location(address,chunk,ordinal)
 		SELECT n::text, 'chunk-'||n, 0 FROM generate_series(1,4096) n;
-		ANALYZE edda_galaxy.baseline_system",
+		ANALYZE edda_galaxy.system_record_location",
 	)
 	.execute(&mut db)
 	.await?;
 
 	let index_state = "SELECT indexrelid::bigint, indisvalid AND indisready AND indislive
-		FROM pg_index WHERE indexrelid='edda_galaxy.galaxy_baseline_system_chunk'::regclass";
+		FROM pg_index WHERE indexrelid='edda_galaxy.galaxy_system_record_location_chunk'::regclass";
 	// Block the concurrent build after it records its intent, leaving an invalid index to retry.
 	let mut tx = writer.begin().await?;
-	sqlx::query("UPDATE edda_galaxy.baseline_system SET ordinal=0 WHERE address='1'")
+	sqlx::query("UPDATE edda_galaxy.system_record_location SET ordinal=0 WHERE address='1'")
 		.execute(&mut *tx)
 		.await?;
 	assert!(migrate_online(&mut db).await.is_err());
@@ -361,7 +365,7 @@ async fn online_baseline_chunk_migration() -> Result<()> {
 	assert_eq!(
 		versions,
 		[
-			36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57, 58
+			36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57, 58, 59, 60, 62, 65, 66
 		]
 	);
 
@@ -373,13 +377,14 @@ async fn online_baseline_chunk_migration() -> Result<()> {
 	assert_eq!(index, retained_index);
 
 	let plan: Value = sqlx::query_scalar(
-		"EXPLAIN (FORMAT JSON) SELECT 1 FROM edda_galaxy.baseline_system WHERE chunk=$1",
+		"EXPLAIN (FORMAT JSON) SELECT 1 FROM edda_galaxy.system_record_location WHERE chunk=$1",
 	)
 	.bind("chunk-1")
 	.fetch_one(&mut db)
 	.await?;
 	assert!(
-		plan.to_string().contains("galaxy_baseline_system_chunk"),
+		plan.to_string()
+			.contains("galaxy_system_record_location_chunk"),
 		"{plan}"
 	);
 
@@ -397,17 +402,11 @@ async fn online_baseline_chunk_migration() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL replay migration lock proof"]
-async fn replay_migration_bounds_baseline_lock_wait() -> Result<()> {
+async fn replay_migration_bounds_table_lock_wait() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
-	migrate(&mut db).await?;
-	sqlx::raw_sql(
-		"ALTER TABLE edda_galaxy.baseline_system DROP COLUMN source_digest, DROP COLUMN source_batch;
-		 DELETE FROM edda_galaxy.migration WHERE version=49;",
-	)
-	.execute(&mut db)
-	.await?;
+	historical::install(&mut db, 48).await?;
 	let mut reader = database.connect().await?;
 	let mut read = reader.begin().await?;
 	sqlx::query("LOCK TABLE edda_galaxy.baseline_system IN ACCESS SHARE MODE")

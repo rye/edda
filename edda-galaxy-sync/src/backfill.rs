@@ -4,8 +4,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
 use edda_galaxy::backfill::{
-	BaselineBusy, Batch, BodySignals, BodyValues, DEFAULT_BATCH_SIZE, DryCursor, Extractor,
-	MAX_BATCH_SIZE, Stations, System, batch, prepare,
+	Batch, BodySignals, BodyValues, DEFAULT_BATCH_SIZE, DryCursor, Extractor, MAX_BATCH_SIZE,
+	RecordsBusy, Stations, System, batch, prepare,
 };
 use serde_json::json;
 use sqlx::PgConnection;
@@ -35,6 +35,18 @@ pub(crate) struct Options {
 	/// Delay after each committed batch, in milliseconds.
 	#[arg(long, default_value_t = 25, value_parser = clap::value_parser!(u64).range(0..=1000))]
 	delay_ms: u64,
+}
+
+impl Options {
+	/// Application name of this extractor's database session.
+	pub(crate) fn component(&self) -> &'static str {
+		match self.extractor {
+			Choice::Scan => "edda-backfill-scan",
+			Choice::Stations => "edda-backfill-stations",
+			Choice::BodySignals => "edda-backfill-body-signals",
+			Choice::BodyValues => "edda-backfill-body-values",
+		}
+	}
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -82,10 +94,10 @@ enum Failure {
 	Fatal,
 }
 
-/// A baseline lock wait that timed out is retried without a cap, so a worker
+/// A record write lock wait that timed out is retried without a cap, so a worker
 /// keeps queueing between import writes until the import finishes.
 fn failure(error: &anyhow::Error, retries: u32, stopping: bool) -> Failure {
-	let busy = error.downcast_ref::<BaselineBusy>().is_some();
+	let busy = error.downcast_ref::<RecordsBusy>().is_some();
 	if !busy && !transient(error) {
 		Failure::Fatal
 	} else if stopping {
@@ -217,7 +229,7 @@ async fn run_extractor<E: Extractor>(
 						Failure::Stop => return Ok(()),
 						Failure::Busy => {
 							totals.retries += 1;
-							eprintln!("Waiting for baseline writes: {error:#}");
+							eprintln!("Waiting for system record writes: {error:#}");
 						}
 						Failure::Retry => {
 							retries += 1;
@@ -258,13 +270,13 @@ async fn run_extractor<E: Extractor>(
 async fn setup<E: Extractor>(url: Option<&str>, options: &Options) -> Result<PgConnection> {
 	let mut db = db(url).await?;
 	let indexed: bool = sqlx::query_scalar(
-		"SELECT EXISTS(SELECT 1 FROM pg_index WHERE indexrelid=to_regclass('edda_galaxy.galaxy_baseline_system_chunk') AND indisvalid)",
+		"SELECT EXISTS(SELECT 1 FROM pg_index WHERE indexrelid=to_regclass('edda_galaxy.galaxy_system_record_location_chunk') AND indisvalid)",
 	)
 	.fetch_one(&mut db)
 	.await?;
 	ensure!(
 		indexed,
-		"backfill requires a valid galaxy baseline chunk index (migration 0046)"
+		"backfill requires a valid system record location chunk index (migration 0046)"
 	);
 	prepare::<E>(&mut db, options.shard, options.dry_run).await?;
 	Ok(db)
@@ -275,9 +287,9 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn baseline_busy_retries_without_cap_until_stop() {
+	fn records_busy_retries_without_cap_until_stop() {
 		let busy =
-			|| anyhow::anyhow!("canceling statement due to lock timeout").context(BaselineBusy);
+			|| anyhow::anyhow!("canceling statement due to lock timeout").context(RecordsBusy);
 		assert_eq!(failure(&busy(), 0, false), Failure::Busy);
 		assert_eq!(failure(&busy(), MAX_RETRIES, false), Failure::Busy);
 		assert_eq!(failure(&busy(), MAX_RETRIES, true), Failure::Stop);

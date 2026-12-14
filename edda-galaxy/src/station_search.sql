@@ -1,5 +1,4 @@
--- Both planar predicates are indexable. The XY index can serve databases
--- that have yet to build the XZ index.
+-- The galaxy is thin along Y, so the X/Z column has the fewest other systems.
 WITH nearby AS MATERIALIZED (
 	SELECT key,data,provenance,
 		sqrt(power((data->'coords'->>0)::float8-$2,2)
@@ -7,10 +6,9 @@ WITH nearby AS MATERIALIZED (
 			+power((data->'coords'->>2)::float8-$4,2)) AS distance
 	FROM edda_galaxy.entity
 	WHERE world='live' AND kind='system' AND data ? 'coords'
-		AND point((data->'coords'->>0)::float8,(data->'coords'->>1)::float8)
-			<@ box(point($2-$5,$3-$5),point($2+$5,$3+$5))
 		AND point((data->'coords'->>0)::float8,(data->'coords'->>2)::float8)
 			<@ box(point($2-$5,$4-$5),point($2+$5,$4+$5))
+		AND (data->'coords'->>1)::float8 BETWEEN $3-$5 AND $3+$5
 ), matches AS MATERIALIZED (
 	SELECT s.key AS system_address,s.data AS system,s.provenance AS system_provenance,
 		s.distance,st.key AS market_id,st.data,st.provenance
@@ -33,7 +31,8 @@ WITH nearby AS MATERIALIZED (
 	ORDER BY s.distance,s.key,st.key LIMIT $6
 )
 SELECT jsonb_build_object(
-	'system_address',system_address,'system_name',system->>'name','distance_ly',distance,
+	'system_address',system_address,'system_name',system->>'name',
+	'coords',system->'coords','distance_ly',distance,
 	'market_id',market_id,'station_name',data->>'name','station_type',data->>'type',
 	'matching_services',to_jsonb($1::text[]),
 	'observed_at',/* station capability clocks */'{}'::jsonb

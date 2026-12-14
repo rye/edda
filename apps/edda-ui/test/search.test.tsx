@@ -1,0 +1,603 @@
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
+import { expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from "../src/next/search-fields";
+import { ageText, atmospheres, genera, modes, sortRows, starClasses, stationServices, type Row } from "../src/next/search-modes";
+import { explorerSearch } from "../src/next/search-view";
+import { dashboardRouter } from "../src/next/shell";
+
+const address = "18446744073709551615";
+const market = "9007199254740993";
+const commodityPath = "/v1/dashboard/search/commodities";
+const stationPath = "/v1/dashboard/search/stations";
+const systemPath = "/v1/dashboard/search/systems";
+const explorationPath = "/v1/dashboard/search/exploration";
+const [commodities, stations, systems, exploration] = modes;
+const days = (count: number) => new Date(Date.now() - count * 86_400_000 - 60_000).toISOString();
+
+// Raw JSON, so that identities above 2^53 arrive as bare numbers too.
+const commodityRow = (name: string, fields: object = {}) => ({
+	system_address: "42", system_name: `${name} System`, market_id: "7", station_name: `${name} Port`, station_type: "Orbis Starport",
+	distance_ly: 12.345, commodity: { stock: 500, buyPrice: 9000 }, timestamp: days(3), landing_pads: { small: 4, medium: 2, large: 1 },
+	pad_basis: "observed", distance_to_arrival_ls: 320, ...fields,
+});
+const confirmed = {
+	kind: "last_confirmed_commander", transport_gap: true,
+	location: { system_name: "Fixture Reach", observation: { observed_at: days(2) } },
+};
+
+interface Call { path: string; method: string; body?: Record<string, unknown>; query: URLSearchParams }
+interface Page {
+	calls: Call[];
+	client: QueryClient;
+	router: ReturnType<typeof dashboardRouter>;
+	all: <T extends Element = HTMLElement>(selector: string) => T[];
+	get: <T extends Element = HTMLElement>(selector: string) => T;
+	text: (selector: string) => string;
+	waitFor: (condition: () => unknown) => Promise<void>;
+	set: (name: string, value: string) => Promise<void>;
+	type: (selector: string, value: string) => Promise<void>;
+	click: (selector: string, text?: string) => Promise<void>;
+	submit: () => Promise<void>;
+	key: (selector: string, key: string) => Promise<void>;
+}
+type Reply = (call: Call) => Response | Promise<Response>;
+
+async function page(path: string, reply: Reply, scenario: (page: Page) => Promise<void>, trusted = true) {
+	const window = new Window({ url: `http://fixture.test${path}` });
+	if (!trusted) window.localStorage.setItem("edda.readerToken", "synthetic-reader-credential-only");
+	const calls: Call[] = [];
+	const globals = {
+		window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true, scrollTo: () => {},
+		fetch: async (target: string, init: RequestInit = {}) => {
+			const url = new URL(target, "http://fixture.test");
+			if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: trusted });
+			const call: Call = {
+				path: url.pathname, method: init.method ?? "GET", query: url.searchParams,
+				body: init.body ? JSON.parse(String(init.body)) : undefined,
+			};
+			if (url.pathname.startsWith("/v1/dashboard/search/") || url.searchParams.get("limit") === "50") calls.push(call);
+			else if (url.pathname === "/v1/galaxy/systems" && !url.search) return Response.json({ error: "invalid_system_query" }, { status: 400 });
+			else if (!url.pathname.startsWith("/v1/galaxy/system")) return new Response(null, { status: 404 });
+			return reply(call);
+		},
+	};
+	const previous = Object.fromEntries(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, writable: true, configurable: true });
+	notifyManager.setScheduler(queueMicrotask);
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+	const router = dashboardRouter(createMemoryHistory({ initialEntries: [path] }));
+	const { createRoot } = await import("react-dom/client");
+	const mount = document.createElement("div");
+	document.body.append(mount);
+	const root = createRoot(mount);
+	const all = <T extends Element = HTMLElement>(selector: string) => [...mount.querySelectorAll<T>(selector)];
+	const get = <T extends Element = HTMLElement>(selector: string) => {
+		const found = mount.querySelector<T>(selector);
+		if (!found) throw new Error(`Nothing matches ${selector}`);
+		return found;
+	};
+	const type = (selector: string, value: string) => act(async () => {
+		const field = get<HTMLInputElement>(selector);
+		const owner = field.tagName === "SELECT" ? window.HTMLSelectElement : window.HTMLInputElement;
+		Object.getOwnPropertyDescriptor(owner.prototype, "value")!.set!.call(field, value);
+		field.dispatchEvent(new window.Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true }) as unknown as Event);
+	});
+	try {
+		await act(async () => root.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>));
+		const waitFor: Page["waitFor"] = async condition => {
+			const met = () => { try { return Boolean(condition()); } catch { return false; } };
+			for (let attempt = 0; attempt < 150 && !met(); attempt++) await act(async () => { await Bun.sleep(10); });
+			expect(Boolean(condition())).toBe(true);
+		};
+		await waitFor(() => !trusted || all(".search-form").length);
+		await scenario({
+			calls, client, router, all, get, waitFor, type,
+			text: selector => get(selector).textContent!.replace(/\s+/g, " ").trim(),
+			set: (name, value) => type(`.search-form [name="${name}"]`, value),
+			click: (selector, text) => act(async () => {
+				const target = all(selector).find(element => text === undefined || element.textContent!.includes(text));
+				if (!target) throw new Error(`Nothing to click at ${selector} ${text}`);
+				target.click();
+			}),
+			submit: () => act(async () => get<HTMLButtonElement>(".search-submit").click()),
+			key: (selector, key) => act(async () => {
+				get(selector).dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }) as unknown as Event);
+			}),
+		});
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		notifyManager.setScheduler(callback => setTimeout(callback, 0));
+		for (const [key, descriptor] of Object.entries(previous)) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+		await window.happyDOM.close();
+	}
+}
+
+const status = ".search-status";
+const firstCells = ({ all }: Page) => all("tbody tr").map(row => row.querySelector("th")!.firstChild!.textContent);
+
+test("option lists match the Rust lists", async () => {
+	const source = await Bun.file(`${import.meta.dir}/../../../edda-domain/src/query.rs`).text();
+	for (const [name, values] of [["STATION_SERVICES", stationServices], ["STAR_CLASSES", starClasses], ["ATMOSPHERES", atmospheres]] as const) {
+		const list = source.match(new RegExp(`pub const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`))![1];
+		expect([...list.matchAll(/"([^"]+)"/g)].map(match => match[1])).toEqual([...values]);
+	}
+	const names = source.match(/pub const GENERA: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)![1];
+	expect([...names.matchAll(/\("([^"]+)", "\$/g)].map(match => match[1])).toEqual([...genera]);
+});
+
+test("a search survives the URL in every mode, and defaults and hidden fields stay out of it", () => {
+	const router = dashboardRouter(createMemoryHistory());
+	const { parseSearch, stringifySearch } = router.options as {
+		parseSearch: (value: string) => Record<string, unknown>; stringifySearch: (value: Record<string, unknown>) => string;
+	};
+	for (const [mode, fields, url] of [
+		[commodities, { commodity: "Low Temperature Diamonds", side: "sell", quantity: "512", min_demand: "20", min_pad: "large", allow_inferred_pads: "true",
+			max_arrival_ls: "1000.5", max_age_days: "0.5", include_carriers: "false", radius_ly: "50", limit: "100", system: address },
+		`?mode=commodities&commodity=Low+Temperature+Diamonds&side=sell&min_demand=20&quantity=512&radius_ly=50&min_pad=large&allow_inferred_pads=true&max_arrival_ls=1000.5&max_age_days=0.5&include_carriers=false&limit=100&system=${address}`],
+		[commodities, { commodity: "true", min_stock: "0" }, "?mode=commodities&commodity=%22true%22&min_stock=0"],
+		[stations, { services: "Refuel,Search and Rescue", include_carriers: "true" }, "?mode=stations&services=Refuel%2CSearch+and+Rescue&include_carriers=true"],
+		[systems, { q: address }, `?mode=systems&q=%22${address}%22`],
+		[systems, { star_classes: "K,DA", min_population: "1", max_population: "5000", allegiances: "Pilots Federation", min_bodies: "0", min_age_days: "30", radius_ly: "500", system: address },
+		`?mode=systems&min_population=1&max_population=5000&min_bodies=0&min_age_days=30&radius_ly=500&star_classes=K%2CDA&allegiances=Pilots+Federation&system=${address}`],
+		[exploration, { kind: "biology", genus: "Brain Trees", include_unconfirmed: "true", max_gravity_g: "0.4" },
+		"?mode=exploration&kind=biology&genus=Brain+Trees&include_unconfirmed=true&max_gravity_g=0.4"],
+	] as const) {
+		const draft = { ...emptyDraft(mode), ...fields };
+		const search = stringifySearch(encodeSearch(mode, draft));
+		expect(search).toBe(url);
+		const read = decodeSearch(modes, parseSearch(search));
+		expect([read.mode.id, read.draft, read.invalid]).toEqual([mode.id, draft, {}]);
+		expect(stringifySearch(parseSearch(search))).toBe(url);
+	}
+	expect(encodeSearch(commodities, { ...emptyDraft(commodities), commodity: "Gold", quantity: "5", min_demand: "9", allow_inferred_pads: "true" }))
+		.toEqual({ mode: "commodities", commodity: "Gold" });
+	expect(decodeSearch(modes, {}).mode).toBe(commodities);
+});
+
+test("unusable URL values are reported instead of sent or dropped", () => {
+	const invalid = (search: Record<string, unknown>) => Object.keys(decodeSearch(modes, search).invalid);
+	expect(invalid({ commodity: "Gold", radius_ly: -5, min_stock: 1.5, side: "steal", include_carriers: "maybe", limit: 7, system: "007" }).sort())
+		.toEqual(["include_carriers", "limit", "min_stock", "radius_ly", "side", "system"]);
+	expect(invalid({ commodity: "Gold", radius_ly: 1e21 })).toEqual(["radius_ly"]);
+	expect(invalid({ commodity: ["Gold", "Silver"], radius_ly: 100_001, max_age_days: 36_501, system: 18446744073709551616n.toString() }).sort())
+		.toEqual(["commodity", "max_age_days", "radius_ly", "system"]);
+	expect(invalid({ commodity: "!!" })).toEqual(["commodity"]);
+	expect(invalid({ mode: "stations", services: "Repair,Moon Landing" })).toEqual(["services"]);
+	expect(invalid({ mode: "treasure", commodity: "Gold" })).toEqual(["mode"]);
+	expect(invalid({ mode: "systems", star_classes: "K5" })).toEqual(["star_classes"]);
+	expect(invalid({ mode: "systems", min_population: 2, max_population: 1, min_bodies: 3, max_bodies: 3, min_age_days: 9, max_age_days: 8 })).toEqual(["max_population", "max_age_days"]);
+	// Parameters of the other side or mode do not apply.
+	expect(invalid({ commodity: "Gold", min_demand: -1, services: "Moon Landing" })).toEqual([]);
+	expect(decodeSearch(modes, { commodity: "Gold", radius_ly: -5 }).draft.radius_ly).toBe("-5");
+});
+
+test("handwritten links keep search text as written and small numbers survive", () => {
+	const { parseSearch, stringifySearch } = dashboardRouter(createMemoryHistory()).options as {
+		parseSearch: (value: string) => Record<string, unknown>; stringifySearch: (value: Record<string, unknown>) => string;
+	};
+	const read = (url: string) => decodeSearch(modes, parseSearch(url));
+	expect(read("?commodity=1e3").draft.commodity).toBe("1e3");
+	expect(read("?commodity=null").draft.commodity).toBe("null");
+	expect(read(`?mode=systems&q=${address}`).draft.q).toBe(address);
+	expect(Object.keys(read("?commodity=Gold&commodity=Silver").invalid)).toEqual(["commodity"]);
+	const small = read(stringifySearch(encodeSearch(commodities, { ...emptyDraft(commodities), commodity: "Gold", radius_ly: "0.0000001" })));
+	expect(small.invalid).toEqual({});
+	expect(readDraft(commodities, small.draft).values.radius_ly).toBe(1e-7);
+});
+
+test("each mode builds the request its route accepts", () => {
+	const request = (mode: typeof commodities, draft: Record<string, string>, center?: [number, number, number]) =>
+		mode.request(readDraft(mode, { ...emptyDraft(mode), ...draft }).values, center);
+	expect(request(commodities, { commodity: " Gold " })).toEqual({ path: commodityPath, body: {
+		commodity: "Gold", side: "buy", min_stock: 1, radius_ly: 100, limit: 20, include_carriers: true, allow_inferred_pads: true,
+	} });
+	expect(request(commodities, {
+		commodity: "Gold", side: "sell", min_stock: "40", min_demand: "30", quantity: "512", radius_ly: "", min_pad: "medium",
+		max_arrival_ls: "0", max_age_days: "1.5", include_carriers: "false", limit: "50",
+	}, [1, -2, 3.5])).toEqual({ path: commodityPath, body: {
+		commodity: "Gold", side: "sell", min_demand: 30, quantity: 512, radius_ly: 100, limit: 50, min_pad: "medium", allow_inferred_pads: false,
+		max_arrival_ls: 0, max_age_seconds: 129_600, include_carriers: false, center: [1, -2, 3.5],
+	} });
+	expect(request(stations, { services: "Repair,Refuel", min_pad: "large", allow_inferred_pads: "true" }, [0, 0, 0])).toEqual({ path: stationPath, body: {
+		services: ["Refuel", "Repair"], radius_ly: 100, limit: 20, min_pad: "large", allow_inferred_pads: true, include_carriers: false, center: [0, 0, 0],
+	} });
+	// The API refuses the cutoffs of another kind, so switching kinds must not send them.
+	const everything = { genus: "Stratum", include_unconfirmed: "true", min_bio_count: "2", max_gravity_g: "0.5", atmosphere: "thin ammonia", min_value: "900000", sort: "value", landable_only: "true", max_age_days: "1" };
+	const common = { radius_ly: 100, limit: 20, max_age_seconds: 86_400 };
+	for (const [kind, body] of [
+		["first_footfall", {}],
+		["value", { min_value: 900_000, sort: "value", landable_only: true }],
+		["biology", { genus: "Stratum", include_unconfirmed: true, min_bio_count: 2, max_gravity_g: 0.5, atmosphere: "thin ammonia", landable_only: true }],
+	] as const) expect(request(exploration, { ...everything, kind })).toEqual({ path: explorationPath, body: { kind, ...common, ...body } });
+	expect(request(exploration, {})).toEqual({ path: explorationPath, body: { kind: "first_footfall", radius_ly: 100, limit: 20 } });
+	// Without a radius the API decides: no bound for a name, 100 ly otherwise.
+	expect(request(systems, { q: "Col 285 & more" })).toEqual({ path: systemPath, body: { name_prefix: "Col 285 & more", limit: 20 } });
+	expect(request(systems, {
+		star_classes: "N,K", min_population: "0", max_population: "0", allegiances: "Empire,Alliance", min_bodies: "4", max_bodies: "9",
+		min_age_days: "0.5", max_age_days: "30", radius_ly: "250", limit: "100",
+	}, [0, 1, 2])).toEqual({ path: systemPath, body: {
+		star_classes: ["K", "N"], min_population: 0, max_population: 0, allegiances: ["Alliance", "Empire"], min_bodies: 4, max_bodies: 9,
+		min_age_seconds: 43_200, max_age_seconds: 2_592_000, radius_ly: 250, limit: 100, center: [0, 1, 2],
+	} });
+});
+
+test("switching modes keeps the center and the fields both modes declare", () => {
+	const draft = { ...emptyDraft(commodities), commodity: "Gold", radius_ly: "40", min_pad: "large", include_carriers: "true", system: "42" };
+	expect(carryDraft(commodities, stations, draft)).toEqual({ ...emptyDraft(stations), radius_ly: "40", min_pad: "large", system: "42" });
+	expect(carryDraft(commodities, systems, draft)).toEqual({ ...emptyDraft(systems), system: "42" });
+});
+
+test("sorting keeps ties in the API's order and unknown values last both ways", () => {
+	const column = (key: string) => stations.columns({}).find(candidate => candidate.key === key)!;
+	const rows: Row[] = [
+		{ system_address: "1", station_name: "Port 10", distance_to_arrival_ls: null },
+		{ system_address: "2", station_name: "port 9", distance_to_arrival_ls: 30, pad_basis: "observed", landing_pads: { small: 2, medium: 0, large: 0 } },
+		{ system_address: "3", station_name: null, distance_to_arrival_ls: 0, pad_basis: "inferred_from_type", pad_inferred_from_type: "large" },
+		{ system_address: "4", station_name: "Port 2", distance_to_arrival_ls: 30, observed: "0001-01-01T00:00:00Z" },
+	];
+	const order = (key: string, descending: boolean) => sortRows(rows, column(key), descending).map(row => row.system_address).join("");
+	expect([order("arrival", false), order("arrival", true)]).toEqual(["3241", "2431"]);
+	expect([order("station", false), order("station", true)]).toEqual(["4213", "1243"]);
+	expect([order("pad", false), order("pad", true)]).toEqual(["2314", "3214"]);
+	expect(order("observed", false)).toBe("1234");
+});
+
+test("a complete link searches near the commander, shows every fact and sorts on request", async () => {
+	const rows = [
+		commodityRow("Near", { system_address: address, distance_ly: 1 }),
+		commodityRow("Cheap", { market_id: "8", distance_ly: 5, commodity: { stock: 1_200_000, buyPrice: 100 }, timestamp: "0001-01-01T00:00:00Z", landing_pads: null, pad_basis: "inferred_from_type", pad_inferred_from_type: "medium" }),
+		commodityRow("Bare", { market_id: "9", distance_ly: 9, commodity: { stock: 3 }, landing_pads: null, pad_basis: null, distance_to_arrival_ls: null }),
+	];
+	const payload = JSON.stringify({ results: rows, coverage: "partial", limitations: ["Observed public markets only."], center_context: confirmed })
+		.replace('"market_id":"7"', `"market_id":${market}`);
+	await page("/search?mode=commodities&commodity=Gold", () => new Response(payload), async fixture => {
+		const { all, get, calls, click, text, waitFor } = fixture;
+		await waitFor(() => all("tbody tr").length === 3);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]).toMatchObject({ path: commodityPath, method: "POST", body: { commodity: "Gold", side: "buy" } });
+		expect(calls[0].body).not.toHaveProperty("center");
+		expect(text(status)).toBe("3 markets found. Nearest first.Centered on your last confirmed position, Fixture Reach (seen 2 days ago). Some journal data is missing, so you may have moved since.");
+		expect(text(".search-coverage")).toContain("Coverage is partial");
+		expect(text(".search-coverage")).toContain("Observed public markets only.");
+		const cells = all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
+		expect(cells[0]).toEqual(["Near PortOrbis Starport", "Near SystemExplorer · Galaxy", "1", "9,000", "500", "Large", "320", "3 days ago"]);
+		expect(cells[1]).toEqual(["Cheap PortOrbis Starport", "Cheap SystemExplorer · Galaxy", "5", "100", "1,200,000", "MediumInferred", "320", "Unknown"]);
+		expect(cells[2].slice(3)).toEqual(["Unknown", "3", "Unknown", "Unknown", "3 days ago"]);
+		expect(all("tbody tr:first-child a").map(link => [link.getAttribute("href"), link.getAttribute("aria-label")])).toEqual([
+			[`/explorer?system=${address}`, "Show Near System in the explorer"], [`/galaxy?system=${address}`, "Show Near System on the galaxy page"],
+		]);
+		const sorted = () => all("th[aria-sort]").map(cell => [cell.textContent, cell.getAttribute("aria-sort")]);
+		expect(sorted()).toEqual([["Distance (ly) ↑", "ascending"]]);
+		await click("thead button", "Buy price");
+		expect(firstCells(fixture)).toEqual(["Cheap Port", "Near Port", "Bare Port"]);
+		expect(sorted()).toEqual([["Buy price (Cr) ↑", "ascending"]]);
+		await click("thead button", "Buy price");
+		expect(firstCells(fixture)).toEqual(["Near Port", "Cheap Port", "Bare Port"]);
+		expect(sorted()).toEqual([["Buy price (Cr) ↓", "descending"]]);
+		await click("thead button", "Stock");
+		expect(firstCells(fixture)).toEqual(["Cheap Port", "Near Port", "Bare Port"]);
+		expect(get(".search-results").getAttribute("tabindex")).toBe("0");
+		expect(get('.site-header a[href="/search"]').getAttribute("aria-current")).toBe("page");
+		expect(calls).toHaveLength(1);
+	});
+});
+
+test("typing does not search; submitting does, and back, forward and links restore each search", async () => {
+	const empty = () => Response.json({ results: [], center_context: confirmed });
+	await page("/search", empty, async ({ all, get, calls, click, router, set, submit, text, waitFor }) => {
+		expect(text(status)).toBe("");
+		expect(all(".search-modes a").map(tab => [tab.textContent, tab.getAttribute("aria-current")]))
+			.toEqual([["Commodities", "page"], ["Stations", null], ["Systems", null], ["Exploration", null]]);
+		await submit();
+		expect(text(".search-problem")).toBe("Enter a value.");
+		expect(document.activeElement).toBe(get('[name="commodity"]'));
+		expect(get('[name="commodity"]').getAttribute("aria-invalid")).toBe("true");
+		await set("commodity", "Gold");
+		expect(all(".search-problem")).toHaveLength(0);
+		await set("radius_ly", "wide");
+		await submit();
+		expect(text(".search-problem")).toBe("Enter a number from 0 to 100,000.");
+		await set("radius_ly", "25");
+		expect(calls).toHaveLength(0);
+		await submit();
+		await waitFor(() => text(status).startsWith("No matches."));
+		expect(router.history.location.href).toBe("/search?mode=commodities&commodity=Gold&radius_ly=25");
+		expect(all("table")).toHaveLength(0);
+		expect(calls).toHaveLength(1);
+		// Submitting an unchanged form runs the search again.
+		await submit();
+		await waitFor(() => calls.length === 2);
+
+		await set("side", "sell");
+		expect(all('[name="min_stock"]')).toHaveLength(0);
+		await set("quantity", "64");
+		await submit();
+		await waitFor(() => calls.length === 3);
+		expect(calls[2].body).toMatchObject({ side: "sell", quantity: 64, radius_ly: 25 });
+		await act(async () => router.history.back());
+		await waitFor(() => get<HTMLSelectElement>('[name="side"]').value === "buy");
+		await waitFor(() => text(status).startsWith("No matches."));
+		await act(async () => router.history.forward());
+		await waitFor(() => get<HTMLSelectElement>('[name="side"]').value === "sell");
+		expect(get<HTMLInputElement>('[name="quantity"]').value).toBe("64");
+		expect(calls).toHaveLength(3);
+
+		await click(".search-modes a", "Stations");
+		await waitFor(() => all('[name="services"]').length === stationServices.length);
+		expect(router.history.location.href).toBe("/search?mode=stations&radius_ly=25");
+		expect(text(status)).toBe("");
+		await submit();
+		expect(text(".search-problem")).toBe("Choose at least one.");
+		for (const service of ["Repair", "Refuel"]) await click(".search-options label", service);
+		await submit();
+		await waitFor(() => calls.length === 4);
+		expect(calls[3]).toMatchObject({ path: stationPath, body: { services: ["Refuel", "Repair"], radius_ly: 25, include_carriers: false } });
+		expect(router.history.location.href).toBe("/search?mode=stations&services=Refuel%2CRepair&radius_ly=25");
+	});
+});
+
+test("an unusable link explains itself and waits for a corrected search", async () => {
+	await page("/search?mode=commodities&commodity=Gold&radius_ly=-5&side=steal", () => Response.json({ results: [] }), async ({ calls, get, set, submit, text, waitFor }) => {
+		expect(text('.search-form [role="alert"]')).toContain("Some values cannot be used.");
+		expect(get<HTMLInputElement>('[name="radius_ly"]').value).toBe("-5");
+		expect(calls).toHaveLength(0);
+		await set("radius_ly", "10");
+		await submit();
+		await waitFor(() => calls.length === 1);
+		expect(calls[0].body).toMatchObject({ side: "buy", radius_ly: 10 });
+	});
+	await page("/search?mode=treasure&commodity=Gold", () => Response.json({ results: [] }), async ({ calls, text }) => {
+		expect(text('.search-form [role="alert"]')).toContain("does not have that search");
+		expect(calls).toHaveLength(0);
+	});
+});
+
+test("a linked center is looked up by its full address before the search runs", async () => {
+	const lookup = Promise.withResolvers<Response>();
+	await page(`/search?mode=stations&services=Repair&system=${address}`, call => {
+		if (call.path === `/v1/galaxy/system/${address}`) return lookup.promise;
+		return Response.json({ results: [commodityRow("Near", { observed_at: { matching_services: days(1), station_name: days(90) } })], center_context: { kind: "explicit_coordinates" } });
+	}, async ({ all, calls, router, text, waitFor }) => {
+		expect(text(status)).toBe("Looking up the center system…");
+		expect(calls).toHaveLength(0);
+		await act(async () => lookup.resolve(new Response(`{"id64":${address},"name":"Far Reach","coords":{"x":1.5,"y":-2,"z":3}}`)));
+		await waitFor(() => all("tbody tr").length === 1);
+		expect(calls[0].body!.center).toEqual([1.5, -2, 3]);
+		expect(text(status)).toBe("1 station found. Nearest first.Centered on Far Reach.");
+		expect(text(".search-center")).toContain("Far Reach");
+		// The age is the service list's, not another fact's.
+		expect(text("tbody tr td:last-child")).toBe("24 hours ago");
+		expect(router.history.location.href).toBe(`/search?mode=stations&services=Repair&system=${address}`);
+	});
+});
+
+test("an unknown position asks for a center, and a chosen system supplies it", async () => {
+	await page("/search?commodity=Gold", call => {
+		if (call.path === "/v1/galaxy/systems") return Response.json([
+			{ address, name: "Aster", x: 10, y: 20, z: -30, observed_at: null }, { address: "5", name: "Aster Void", x: null, y: null, z: null, observed_at: null },
+		]);
+		return call.body?.center ? Response.json({ results: [], center_context: { kind: "explicit_coordinates" } }) :
+			Response.json({ error: "center_unavailable: no confirmed commander coordinates; supply center" }, { status: 409 });
+	}, async ({ all, calls, click, key, router, submit, text, type, waitFor }) => {
+		await waitFor(() => text(status) !== "Searching…");
+		expect(text(status)).toBe("Your position is unknown. Choose a center system, then search again.");
+		const picker = '.search-center [role="combobox"]';
+		await type(picker, "Ast");
+		// Enter before results arrive must not submit the form.
+		await key(picker, "Enter");
+		await waitFor(() => all('.search-center [role="option"]').length === 2);
+		expect(calls).toHaveLength(1);
+		await key(picker, "Enter");
+		expect(text(".search-center p")).toContain("Aster");
+		expect(router.history.location.pathname).toBe("/search");
+		expect(calls).toHaveLength(1);
+		await submit();
+		await waitFor(() => calls.length === 2);
+		expect(calls[1].body!.center).toEqual([10, 20, -30]);
+		expect(router.history.location.href).toBe(`/search?mode=commodities&commodity=Gold&system=${address}`);
+		await waitFor(() => text(status).endsWith("Centered on Aster."));
+		await type(picker, "Aster V");
+		await waitFor(() => all('.search-center [role="option"]').length === 2);
+		await key(picker, "ArrowDown");
+		await key(picker, "Enter");
+		expect(text(".search-center .search-problem")).toContain("does not know where Aster Void is");
+		await click(".search-center button", "Use my position");
+		expect(text(".search-center p")).toBe("Your last confirmed position");
+	});
+});
+
+test("each failure has its own message and next step", async () => {
+	for (const [code, error, message, retry] of [
+		[400, "invalid_commodity_query", "The API refused this search. Check the values", false],
+		[403, "dashboard_origin_refused", "Not authorized from this address. Open the dashboard at its own address", false],
+		[404, undefined, "The API does not have this search yet. Restart the API", false],
+		[429, undefined, "Search is busy. Other searches are still running.", true],
+		[503, "galaxy_query_busy", "Search is busy. Other searches are still running.", true],
+		[503, "galaxy_query_timeout", "The search timed out. Try a smaller radius", true],
+		[503, "galaxy_query_unavailable", "Search is unavailable. Check that the API", true],
+		[503, "galaxy_unavailable", "Search has no galaxy database.", false],
+		[502, "upstream_unavailable", "Search is unavailable.", true],
+	] as const) {
+		let fail = true;
+		await page("/search?commodity=Gold", () => fail ? error ? Response.json({ error }, { status: code }) : new Response(null, { status: code }) : Response.json({ results: [] }),
+			async ({ all, calls, click, text, waitFor }) => {
+				await waitFor(() => text(status) && text(status) !== "Searching…");
+				expect(text(status)).toStartWith(message);
+				expect(all("table")).toHaveLength(0);
+				expect(text(".search-coverage")).toContain("partial");
+				expect(all(`${status} button`)).toHaveLength(retry ? 1 : 0);
+				if (!retry) return;
+				fail = false;
+				await click(`${status} button`);
+				await waitFor(() => text(status).startsWith("No matches."));
+				expect(calls).toHaveLength(2);
+			});
+	}
+	await page("/search?commodity=Gold", () => { throw new TypeError("network"); }, async ({ text, waitFor }) => {
+		await waitFor(() => text(status).startsWith("Search is unavailable."));
+	});
+});
+
+test("a refused reader token returns to the token prompt", async () => {
+	await page("/search?commodity=Gold", () => new Response(null, { status: 401 }), async ({ all, waitFor, text }) => {
+		await waitFor(() => all('[role="alert"]').length);
+		expect(text('[role="alert"]')).toBe("Reader authentication was refused. Enter a valid reader token to reconnect.");
+		expect(all(".search-form")).toHaveLength(0);
+	}, false);
+});
+
+test("systems show the facts behind each cutoff, and a search that stopped early says how far it reached", async () => {
+	const reply = (fields: object) => () => Response.json({ center_context: confirmed, ...fields });
+	await page("/search?mode=systems&star_classes=K&min_population=1", reply({
+		search_complete: false, searched_radius_ly: 41.26,
+		results: [
+			{ system_address: address, system_name: "Aster", coords: [1, 2, 3], distance_ly: 3.74, main_star_class: "K2", body_count: 12, population: 45000, allegiance: "Empire", observed_at: days(400) },
+			{ system_address: "6", system_name: "Aster 2", coords: [9, 0, 0], distance_ly: 9, main_star_class: "K0", body_count: null, population: 1, allegiance: "", observed_at: "2198-01-01T00:00:00Z" },
+		],
+	}), async ({ all, calls, text, waitFor }) => {
+		await waitFor(() => all("tbody tr").length === 2);
+		expect(calls[0]).toMatchObject({ path: systemPath, body: { star_classes: ["K"], min_population: 1 } });
+		expect(text(status)).toStartWith("2 systems found. Nearest first.The search ran out of time. Only results within 41.3 ly are complete.Centered on your last");
+		expect(all("tbody tr").map(row => [...row.children].map(cell => cell.textContent))).toEqual([
+			["AsterExplorer · Galaxy", "3.7", "K2", "12", "45,000", "Empire", "400 days ago"],
+			["Aster 2Explorer · Galaxy", "9", "K0", "Unknown", "1", "Unknown", "Unknown"],
+		]);
+	});
+	await page("/search?mode=systems&q=Nowhere", reply({ search_complete: true, searched_radius_ly: null, results: [] }), async ({ text, waitFor }) => {
+		await waitFor(() => text(status).startsWith("No matches."));
+		expect(text(status)).not.toContain("ran out of time");
+		expect(text(status)).toContain("unknown values never match");
+	});
+});
+
+test("exploration shows what each kind ranks by and never claims an unvisited body", async () => {
+	const bodyRow = (fields: object) => ({
+		system_address: address, system_name: "Aster", body_id: "3", body_name: "Aster 3", coords: [1, 2, 3], distance_ly: 3.74, sub_type: "Rocky body",
+		landable: true, distance_to_arrival_ls: 500, observed_at: days(1), ...fields,
+	});
+	const results: Record<string, object[]> = {
+		first_footfall: [bodyRow({ footfall_status: "no_footfall_reported", system_population: null }), bodyRow({ body_id: "4", body_name: null })],
+		value: [bodyRow({ est_value_mapped: 1_200_000, terraform_state: "Terraformable", landable: null })],
+		biology: [bodyRow({ genus_names: ["Stratum", "Tussock"], genuses: [], confirmation: "dss", biological_count: 2, gravity_g: 0.123, atmosphere_type: "thin ammonia" }),
+			bodyRow({ body_id: "5", genus_names: [], confirmation: "fss_only", biological_count: 1, gravity_g: null, atmosphere_type: null })],
+	};
+	await page("/search?mode=exploration&radius_ly=50", call => Response.json({ center_context: confirmed, search_complete: true, results: results[String(call.body!.kind)] }), async page => {
+		const { all, calls, set, submit, text, waitFor } = page;
+		const cells = () => all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
+		await waitFor(() => all("tbody tr").length === 2);
+		expect(text(status)).toContain("2 bodies found. Nearest first. A public scan reported no footfall at the time shown; someone may have landed since.");
+		expect(text(".search-view")).not.toMatch(/unvisited|never visited|undiscovered/i);
+		expect(firstCells(page)).toEqual(["Aster 3", "Body 4"]);
+		expect(all('[name="min_value"], [name="genus"], [name="landable_only"]')).toHaveLength(0);
+
+		await set("kind", "value");
+		await set("sort", "value");
+		await submit();
+		await waitFor(() => calls.length === 2 && all("tbody tr").length === 1);
+		expect(calls[1].body).toMatchObject({ kind: "value", sort: "value", radius_ly: 50 });
+		expect(cells()).toEqual([["Aster 3Rocky body", "AsterExplorer · Galaxy", "3.7", "500", "1,200,000", "Terraformable", "Unknown", "24 hours ago"]]);
+		expect(text(status)).toContain("1 body found. Highest value first.");
+
+		await set("kind", "biology");
+		expect(all('[name="include_unconfirmed"]')).toHaveLength(0);
+		await set("genus", "Stratum");
+		expect(all('[name="include_unconfirmed"]')).toHaveLength(1);
+		await submit();
+		await waitFor(() => calls.length === 3 && all("tbody tr").length === 2);
+		expect(calls[2].body).toEqual({ kind: "biology", genus: "Stratum", include_unconfirmed: false, landable_only: false, radius_ly: 50, limit: 20 });
+		expect(cells().map(row => row.slice(4, 9))).toEqual([["Stratum, Tussock", "2", "0.12", "thin ammonia", "Yes"], ["Not reported yet", "1", "Unknown", "Unknown", "Yes"]]);
+	});
+});
+
+test("a range that can match nothing is explained and not sent", async () => {
+	await page("/search?mode=systems&min_bodies=9&max_bodies=3", () => Response.json({ results: [] }), async ({ calls, set, submit, text, waitFor }) => {
+		expect(text(".search-problem")).toBe("Enter at least the minimum number of bodies.");
+		await submit();
+		expect(calls).toHaveLength(0);
+		await set("max_bodies", "9");
+		await submit();
+		await waitFor(() => calls.length === 1);
+		expect(calls[0].body).toMatchObject({ min_bodies: 9, max_bodies: 9 });
+	});
+});
+
+test("explorer links aim the camera at the system only when all coordinates are known", async () => {
+	const row = (coords?: Row["coords"]): Row => ({ system_address: address, coords });
+	expect(explorerSearch(row([-9530.53125, -0.04, 64.28]))).toEqual({ system: address, t: "-9530.5,0,64.3", d: 60 });
+	for (const coords of [undefined, [1, null, 3], [1, 2]]) expect(explorerSearch(row(coords))).toEqual({ system: address });
+	await page("/search?mode=commodities&commodity=Gold", () => Response.json({
+		results: [commodityRow("Near", { system_address: address, coords: [1.25, -2, 3] })],
+	}), async ({ all, waitFor }) => {
+		await waitFor(() => all("tbody tr").length === 1);
+		const href = all('tbody a')[0].getAttribute("href")!;
+		const params = new URL(href, "http://fixture.test").searchParams;
+		expect(Object.fromEntries(params)).toEqual({ system: address, t: "1.3,-2,3", d: "60" });
+	});
+});
+
+test("an observation dated in the future has an unknown age and sorts last", () => {
+	const now = Date.parse("2026-01-02T00:00:00Z");
+	expect(ageText("2198-09-24T02:41:44.000000000Z", now)).toBeUndefined();
+	expect(ageText("2026-01-02T00:01:00Z", now)).toBe("Just now");
+	expect(ageText("2026-01-01T00:00:00Z", now)).toBe("24 hours ago");
+	const observed = commodities.columns({}).find(column => column.key === "observed")!;
+	const row = (system_address: string, observed: string): Row => ({ system_address, observed });
+	const rows = [row("1", "2198-09-24T02:41:44Z"), row("2", days(3)), row("3", days(1))];
+	expect(sortRows(rows, observed, false).map(item => item.system_address)).toEqual(["3", "2", "1"]);
+	expect(sortRows(rows, observed, true).map(item => item.system_address)).toEqual(["2", "3", "1"]);
+});
+
+test("submitting an earlier search again asks the API again", async () => {
+	await page("/search", () => Response.json({ results: [], center_context: confirmed }), async ({ calls, router, set, submit, text, waitFor }) => {
+		for (const [index, commodity] of ["Gold", "Silver", "Gold"].entries()) {
+			await set("commodity", commodity);
+			await submit();
+			await waitFor(() => calls.length === index + 1 && text(status).startsWith("No matches."));
+		}
+		expect(calls.map(call => call.body!.commodity)).toEqual(["Gold", "Silver", "Gold"]);
+		await act(async () => router.history.back());
+		await waitFor(() => text(status).startsWith("No matches."));
+		expect(calls).toHaveLength(3);
+	});
+});
+
+test("a failed refresh of the center keeps the results", async () => {
+	let lookups = 0;
+	await page("/search?commodity=Gold&system=42", call => {
+		if (call.path !== "/v1/galaxy/system/42") return Response.json({ results: [commodityRow("Near")], center_context: { kind: "explicit_coordinates" } });
+		return lookups++ ? new Response(null, { status: 503 }) : Response.json({ id64: 42, name: "Aster", coords: { x: 1, y: 2, z: 3 } });
+	}, async ({ all, client, text, waitFor }) => {
+		await waitFor(() => all("tbody tr").length === 1);
+		await act(async () => { await client.refetchQueries({ predicate: query => query.queryKey[0] !== "search" }); });
+		expect(lookups).toBeGreaterThan(1);
+		expect(all("tbody tr")).toHaveLength(1);
+		expect(text(status)).toContain("Centered on Aster.");
+	});
+});
+
+test("a center that is unknown or only typed is explained instead of replaced", async () => {
+	await page("/search?commodity=Gold&system=42", () => Response.json({ error: "system_not_found" }, { status: 404 }), async ({ all, calls, text, waitFor }) => {
+		await waitFor(() => text(status).startsWith("Edda has no record of that center system."));
+		expect(all(`${status} button`)).toHaveLength(0);
+		expect(calls).toHaveLength(0);
+	});
+	await page("/search", () => Response.json([]), async ({ calls, get, set, submit, text, type, waitFor }) => {
+		const box = '.search-center [role="combobox"]';
+		await set("commodity", "Gold");
+		await type(box, "Sol");
+		await submit();
+		expect(text(".search-center .search-problem")).toBe("Choose a system from the list, or clear the box.");
+		expect(document.activeElement).toBe(get(box));
+		expect(calls).toHaveLength(0);
+		await type(box, "");
+		await submit();
+		await waitFor(() => calls.length === 1);
+	});
+});

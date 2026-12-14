@@ -2,18 +2,30 @@
 -- ending exactly on a span boundary belongs to the span it completed.
 WITH bounds AS (
 	SELECT date_trunc('minute', now()) AS finish
+), timing AS NOT MATERIALIZED (
+	-- Processes built before migration 0059 write the earlier phase names.
+	SELECT window_end, source_kind, CASE phase
+			WHEN 'baseline_chunk' THEN 'record_chunk'
+			WHEN 'baseline_system' THEN 'record_location'
+			WHEN 'baseline_maintenance' THEN 'record_maintenance'
+			WHEN 'baseline_rebuild_partial' THEN 'record_rebuild_partial'
+			WHEN 'baseline_rebuild_full' THEN 'record_rebuild_full'
+			ELSE phase
+		END AS phase,
+		count, rows, errors, max_micros, histogram
+	FROM edda_galaxy.write_timing
 ), latest_dates AS (
 	SELECT source_kind, phase, max(window_end) AS window_end
-	FROM edda_galaxy.write_timing, bounds
+	FROM timing, bounds
 	WHERE window_end > finish - interval '7 days' AND window_end <= finish
 	GROUP BY source_kind, phase
 ), samples AS MATERIALIZED (
 	SELECT 'latest' AS series, t.window_end AS point_end, t.*
-	FROM edda_galaxy.write_timing t JOIN latest_dates USING (source_kind, phase, window_end)
+	FROM timing t JOIN latest_dates USING (source_kind, phase, window_end)
 	UNION ALL
 	SELECT 'trend', date_bin('5 minutes', t.window_end - interval '1 second', b.finish)
 		+ interval '5 minutes', t.*
-	FROM edda_galaxy.write_timing t CROSS JOIN bounds b
+	FROM timing t CROSS JOIN bounds b
 	WHERE t.window_end > b.finish - interval '24 hours' AND t.window_end <= b.finish
 ), totals AS (
 	SELECT series, source_kind, phase, point_end, count(DISTINCT window_end) AS minutes,

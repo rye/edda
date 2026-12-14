@@ -38,7 +38,7 @@ pub(crate) struct Observation {
 	genuses: Option<Snapshot>,
 }
 
-fn genus_list(values: &[Value]) -> Value {
+pub(crate) fn genus_list(values: &[Value]) -> Value {
 	let mut symbols: Vec<_> = values
 		.iter()
 		.filter_map(|entry| entry.as_str().or_else(|| entry["Genus"].as_str()))

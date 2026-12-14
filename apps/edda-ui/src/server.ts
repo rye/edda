@@ -1,3 +1,4 @@
+import { movedSections, sectionSlug } from "./backend-paths";
 import type { Config } from "./config";
 import { explorerPath, explorerTilesPrefix, type ExplorerReader } from "./explorer";
 import { galaxy } from "./galaxy";
@@ -7,7 +8,7 @@ import { proxyHttp, proxyWebSocket, upstreamUnavailable, websocket, type Bridge 
 const theme = "#0c1622";
 const manifest = {
 	id: "/events", name: "Edda Observatory", short_name: "Observatory",
-	start_url: "/events", scope: "/", display: "standalone", theme_color: theme, background_color: theme,
+	start_url: "/backend/events", scope: "/", display: "standalone", theme_color: theme, background_color: theme,
 	icons: [
 		{ src: "/dashboard/icons/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
 		{ src: "/dashboard/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
@@ -32,8 +33,16 @@ const nextPage = `<!doctype html>
 </body>
 </html>`;
 
-const reactRoutes = new Set(["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest", "/storage", "/explorer"]);
-const aliases = new Map([["/next", "/"], ["/next/", "/"], ["/next/backfill", "/backfill"], ["/next/galaxy", "/galaxy"]]);
+const reactRoutes = new Set(["/", "/galaxy", "/explorer", "/search", "/commander", "/backend"]);
+const aliases = new Map([
+	["/next", "/"], ["/next/", "/"], ["/next/backfill", "/backend/backfill"], ["/next/galaxy", "/galaxy"], ["/backend/", "/backend"],
+	...movedSections.map((id): [string, string] => [`/${id}`, `/backend/${id}`]),
+]);
+
+/** The client names unknown sections, so any well-formed one gets the shell. */
+function isSection(path: string) {
+	return path.startsWith("/backend/") && sectionSlug.test(path.slice("/backend/".length));
+}
 
 // Tests may substitute the explorer's database reader.
 export async function start(config: Config, explorer?: ExplorerReader) {
@@ -87,9 +96,9 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 				return secured(head ? null : Bun.file(`${import.meta.dir}/next/legacy-bridge.js`), 200,
 					{ "content-type": "text/javascript; charset=utf-8" });
 			}
-			const alias = aliases.get(path);
+			const alias = aliases.get(path) ?? (path.endsWith("/") && isSection(path.slice(0, -1)) ? path.slice(0, -1) : undefined);
 			if (read && alias) return secured(null, 302, { location: alias + incoming.search });
-			if (read && reactRoutes.has(path)) {
+			if (read && (reactRoutes.has(path) || isSection(path))) {
 				return secured(head ? null : nextPage, 200, { "content-type": "text/html; charset=utf-8" });
 			}
 

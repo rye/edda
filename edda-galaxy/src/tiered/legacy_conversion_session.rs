@@ -66,11 +66,12 @@ pub(crate) async fn convert_one(
 	owned(db, key, &ledger, cancel, &Hooks::default()).await
 }
 async fn reference(db: &mut PgConnection, key: SystemKey) -> Result<Option<Reference>> {
-	let row: Option<(String, i32)> =
-		sqlx::query_as("SELECT chunk,ordinal FROM edda_galaxy.baseline_system WHERE address=$1")
-			.bind(key.address.to_string())
-			.fetch_optional(db)
-			.await?;
+	let row: Option<(String, i32)> = sqlx::query_as(
+		"SELECT chunk,ordinal FROM edda_galaxy.system_record_location WHERE address=$1",
+	)
+	.bind(key.address.to_string())
+	.fetch_optional(db)
+	.await?;
 	row.map(|(chunk, ordinal)| {
 		ensure!((0..64).contains(&ordinal), "invalid retained ordinal");
 		Ok(Reference {

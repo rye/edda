@@ -2,12 +2,16 @@
 
 // Bump the version when changing the shell. Leave unrelated origin caches alone.
 const CACHE_PREFIX = "edda-react-shell-";
-const CACHE_NAME = CACHE_PREFIX + "v2";
+const CACHE_NAME = CACHE_PREFIX + "v3";
 const SHELL_PATHS = [
-	"/", "/backfill", "/galaxy", "/events", "/next/app.js", "/next/app.css",
+	"/", "/next/app.js", "/next/app.css",
 	"/manifest.webmanifest", "/dashboard/icons/icon.svg",
 	"/dashboard/icons/icon-192.png", "/dashboard/icons/icon-512.png",
 ];
+
+// Every page is the same document, so "/" answers for them offline and the client
+// router opens the path. The last four are earlier paths that the server redirects.
+const PAGES = /^\/(?:galaxy|explorer|search|commander|backend(?:\/.*)?|backfill|events|ingest|storage)?\/?$/;
 
 self.addEventListener("install", event => {
 	event.waitUntil((async () => {
@@ -49,10 +53,21 @@ async function networkFirst(request) {
 	return response;
 }
 
+async function networkOrShell(request) {
+	try {
+		// Pass redirects to the browser and leave pages uncached.
+		return await fetch(request);
+	} catch (error) {
+		const shell = await caches.match(new URL("/", self.location.origin).href, { cacheName: CACHE_NAME });
+		if (shell) return shell;
+		throw error;
+	}
+}
+
 self.addEventListener("fetch", event => {
 	const { request } = event;
 	const url = new URL(request.url);
-	if (request.method !== "GET" || url.origin !== self.location.origin ||
-		url.search || !SHELL_PATHS.includes(url.pathname)) return;
-	event.respondWith(networkFirst(request));
+	if (request.method !== "GET" || url.origin !== self.location.origin) return;
+	if (!url.search && SHELL_PATHS.includes(url.pathname)) event.respondWith(networkFirst(request));
+	else if (request.mode === "navigate" && PAGES.test(url.pathname)) event.respondWith(networkOrShell(request));
 });

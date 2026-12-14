@@ -6,8 +6,8 @@ mod lease;
 pub(crate) use lease::Fence;
 
 use crate::{
-	MonthMode, ResourceGuard, atomic, db, is_clean_import_stop, lock, reporting, scope,
-	spansh_chain, spool,
+	MonthMode, ResourceGuard, atomic, db, is_clean_import_stop, lock, performance, reporting,
+	scope, spansh_chain, spool,
 };
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
@@ -184,6 +184,10 @@ pub async fn run(
 	} = config;
 	let url = database_url.as_deref();
 	config.validate()?;
+	if matches!(invocation, Invocation::Hosted) {
+		// The host names its own connections, so only maintenance uses the default.
+		edda_pg_session::set_default_application_name("edda-spansh-maintain");
+	}
 	ensure!(
 		spool::exists(&config.root),
 		"initialize the maintenance root first"
@@ -214,6 +218,8 @@ pub async fn run(
 
 	guard.fence = Some(fence.clone());
 	guard.reporting.fence = Some(fence.clone());
+	// Diagnostic only: it has its own connection and cannot fail this function.
+	let collector = performance::Collector::spawn(url);
 	// A panic would otherwise skip the status update and leave the lease to expire.
 	let result = AssertUnwindSafe(async {
 		let _guard = lock(&config.root, "maintain.lock")?;
@@ -244,6 +250,7 @@ pub async fn run(
 			.unwrap_or("non-string payload");
 		Err(anyhow::anyhow!("Spansh maintenance panicked: {message}"))
 	});
+	collector.stop().await;
 	let release = tokio::time::timeout(RETRY, async {
 		let mut connection = db(url).await?;
 		if let Err(error) = &result

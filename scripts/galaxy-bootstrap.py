@@ -355,9 +355,9 @@ class Bootstrap:
 		'systems', (SELECT count(*) FROM edda_galaxy.entity WHERE kind='system'),
 		'overlay_bodies', (SELECT count(*) FROM edda_galaxy.entity WHERE kind='body'),
 		'stations', (SELECT count(*) FROM edda_galaxy.entity WHERE kind='station'),
-		'baseline_systems', (SELECT count(*) FROM edda_galaxy.baseline_system),
-		'baseline_payload_bytes', (SELECT coalesce(sum(octet_length(payload)),0) FROM edda_galaxy.baseline_chunk),
-		'baseline_raw_system_bytes', (SELECT coalesce(sum(raw_system_bytes),0) FROM edda_galaxy.baseline_chunk),
+		'baseline_systems', (SELECT count(*) FROM edda_galaxy.system_record_location),
+		'baseline_payload_bytes', (SELECT coalesce(sum(octet_length(payload)),0) FROM edda_galaxy.system_record_chunk),
+		'baseline_raw_system_bytes', (SELECT coalesce(sum(raw_system_bytes),0) FROM edda_galaxy.system_record_chunk),
 		'outside_box_systems', (SELECT count(*) FROM edda_galaxy.entity WHERE kind='system' AND data ? 'coords'
 		AND (abs((data->'coords'->>0)::float8-({x!r}))>500
 		OR abs((data->'coords'->>1)::float8-({y!r}))>500 OR abs((data->'coords'->>2)::float8-({z!r}))>500)))"""
@@ -466,7 +466,7 @@ class Bootstrap:
 		cutoff = (dt.datetime.now(UTC) - dt.timedelta(days=30)).isoformat()
 		self.run('purge-dry', ['purge', '--before', cutoff, '--limit', '1000'])
 		self.run('purge', ['purge', '--before', cutoff, '--limit', '1000', '--apply'])
-		self.run('compact-dry', ['compact-baseline', '--limit', '2'])
+		self.run('compact-dry', ['compact-records', '--limit', '2'])
 		self.retire_artifacts()
 		self.retire_artifacts(apply=True)
 

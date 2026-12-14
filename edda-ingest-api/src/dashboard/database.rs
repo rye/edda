@@ -122,6 +122,12 @@ async fn snapshot(State(state): State<Database>, headers: HeaderMap) -> Response
 	}
 }
 
+fn describe(rows: &mut [Value], description: fn(&str) -> Option<&'static str>) {
+	for row in rows {
+		row["description"] = json!(row["name"].as_str().and_then(description));
+	}
+}
+
 async fn read_snapshot(pool: &PgPool) -> anyhow::Result<Value> {
 	let mut db = pool.acquire().await?;
 	let mut tx = db.begin().await?;
@@ -132,8 +138,10 @@ async fn read_snapshot(pool: &PgPool) -> anyhow::Result<Value> {
 		.execute(&mut *tx)
 		.await?;
 	let database:Value=sqlx::query_scalar("SELECT jsonb_build_object('name',d.datname,'size_bytes',pg_database_size(d.datname),'connections',d.numbackends,'commits',d.xact_commit,'rollbacks',d.xact_rollback,'deadlocks',d.deadlocks,'stats_reset',d.stats_reset,'cache_hit_ratio',CASE WHEN d.blks_hit+d.blks_read>0 THEN d.blks_hit::numeric/(d.blks_hit+d.blks_read) ELSE NULL END,'maintenance_user',current_user) FROM pg_stat_database d WHERE datname=current_database()").fetch_one(&mut *tx).await?;
-	let tables:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',s.relname,'table_bytes',pg_table_size(s.relid),'index_bytes',pg_indexes_size(s.relid),'total_bytes',pg_total_relation_size(s.relid),'live_rows_estimate',s.n_live_tup,'dead_rows_estimate',s.n_dead_tup,'last_vacuum',s.last_vacuum,'last_autovacuum',s.last_autovacuum,'last_analyze',s.last_analyze,'last_autoanalyze',s.last_autoanalyze,'inserts_since_stats_reset',s.n_tup_ins,'updates_since_stats_reset',s.n_tup_upd,'deletes_since_stats_reset',s.n_tup_del,'can_maintain',pg_has_role(c.relowner,'USAGE') OR EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname=current_user AND r.rolsuper)) FROM pg_stat_user_tables s JOIN pg_class c ON c.oid=s.relid WHERE s.schemaname='edda_galaxy' ORDER BY pg_total_relation_size(s.relid) DESC LIMIT 32").fetch_all(&mut *tx).await?;
-	let indexes:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',indexrelname,'table',relname,'bytes',pg_relation_size(indexrelid),'scans',idx_scan) FROM pg_stat_user_indexes WHERE schemaname='edda_galaxy' ORDER BY pg_relation_size(indexrelid) DESC LIMIT 32").fetch_all(&mut *tx).await?;
+	let mut tables:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',s.relname,'table_bytes',pg_table_size(s.relid),'index_bytes',pg_indexes_size(s.relid),'total_bytes',pg_total_relation_size(s.relid),'live_rows_estimate',s.n_live_tup,'dead_rows_estimate',s.n_dead_tup,'last_vacuum',s.last_vacuum,'last_autovacuum',s.last_autovacuum,'last_analyze',s.last_analyze,'last_autoanalyze',s.last_autoanalyze,'inserts_since_stats_reset',s.n_tup_ins,'updates_since_stats_reset',s.n_tup_upd,'deletes_since_stats_reset',s.n_tup_del,'can_maintain',pg_has_role(c.relowner,'USAGE') OR EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname=current_user AND r.rolsuper)) FROM pg_stat_user_tables s JOIN pg_class c ON c.oid=s.relid WHERE s.schemaname='edda_galaxy' ORDER BY pg_total_relation_size(s.relid) DESC LIMIT 64").fetch_all(&mut *tx).await?;
+	let mut indexes:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',indexrelname,'table',relname,'bytes',pg_relation_size(indexrelid),'scans',idx_scan) FROM pg_stat_user_indexes WHERE schemaname='edda_galaxy' ORDER BY pg_relation_size(indexrelid) DESC LIMIT 64").fetch_all(&mut *tx).await?;
+	describe(&mut tables, edda_galaxy::table_description);
+	describe(&mut indexes, edda_galaxy::index_description);
 	let activity:Value=sqlx::query_scalar("SELECT jsonb_build_object('active',count(*) FILTER(WHERE state='active'),'idle_in_transaction',count(*) FILTER(WHERE state LIKE 'idle in transaction%'),'waiting',count(*) FILTER(WHERE wait_event_type='Lock'),'autovacuum',count(*) FILTER(WHERE backend_type='autovacuum worker'),'longest_transaction_seconds',max(extract(epoch from clock_timestamp()-xact_start))) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()").fetch_one(&mut *tx).await?;
 	let capabilities: Value = sqlx::query_scalar(
 		"SELECT jsonb_build_object(
@@ -141,11 +149,11 @@ async fn read_snapshot(pool: &PgPool) -> anyhow::Result<Value> {
 				SELECT bool_and(has_table_privilege('edda_galaxy.evidence', p.privilege))
 				FROM unnest(ARRAY['DELETE','SELECT','UPDATE']) AS p(privilege)
 			),
-			'compact_baseline', (
+			'compact_records', (
 				SELECT bool_and(has_table_privilege(relation, p.privilege))
 				FROM (VALUES
-					('edda_galaxy.baseline_chunk', ARRAY['SELECT','INSERT','UPDATE','DELETE']),
-					('edda_galaxy.baseline_system', ARRAY['SELECT','UPDATE']),
+					('edda_galaxy.system_record_chunk', ARRAY['SELECT','INSERT','UPDATE','DELETE']),
+					('edda_galaxy.system_record_location', ARRAY['SELECT','UPDATE']),
 					('edda_galaxy.entity', ARRAY['SELECT','INSERT','UPDATE']),
 					('edda_galaxy.evidence', ARRAY['SELECT','INSERT','UPDATE'])
 				) AS required(relation, privileges)
@@ -162,14 +170,21 @@ async fn read_snapshot(pool: &PgPool) -> anyhow::Result<Value> {
 	)
 }
 
-const TABLES: &[&str] = &["entity", "evidence", "baseline_chunk", "baseline_system"];
+const TABLES: &[&str] = &[
+	"entity",
+	"evidence",
+	"system_record_chunk",
+	"system_record_location",
+];
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Action {
 	Analyze,
 	Vacuum,
 	PurgeEvidence,
-	CompactBaseline,
+	// The embedded dashboard sends the old name.
+	#[serde(alias = "compact_baseline")]
+	CompactRecords,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -190,6 +205,13 @@ struct MaintenanceTable(&'static str);
 
 impl MaintenanceTable {
 	fn new(name: &str) -> Option<Self> {
+		// The embedded dashboard sends the old names. Maintenance must reach the
+		// tables: VACUUM and ANALYZE only warn when given the compatibility views.
+		let name = match name {
+			"baseline_chunk" => "system_record_chunk",
+			"baseline_system" => "system_record_location",
+			name => name,
+		};
 		TABLES
 			.iter()
 			.copied()
@@ -217,7 +239,7 @@ enum TableCommand {
 enum Operation {
 	Table(TableCommand, MaintenanceTable),
 	PurgeEvidence(BatchLimit<10_000>),
-	CompactBaseline(BatchLimit<5>),
+	CompactRecords(BatchLimit<5>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,7 +281,7 @@ fn decode_operation(body: &[u8]) -> Result<(Operation, Mode), InvalidMaintenance
 		Action::PurgeEvidence if request.table.is_none() => Operation::PurgeEvidence(
 			BatchLimit::new(request.limit).ok_or(InvalidMaintenanceOperation)?,
 		),
-		Action::CompactBaseline if request.table.is_none() => Operation::CompactBaseline(
+		Action::CompactRecords if request.table.is_none() => Operation::CompactRecords(
 			BatchLimit::new(request.limit).ok_or(InvalidMaintenanceOperation)?,
 		),
 		_ => return Err(InvalidMaintenanceOperation),
@@ -361,19 +383,18 @@ async fn run_operation(pool: &PgPool, operation: Operation, mode: Mode) -> anyho
 			);
 			Ok(result)
 		}
-		Operation::CompactBaseline(limit) => {
+		Operation::CompactRecords(limit) => {
 			let unused: i64 = sqlx::query_scalar(
-				"SELECT count(*) FROM (SELECT 1 FROM edda_galaxy.baseline_chunk WHERE refs=0 LIMIT $1) c",
+				"SELECT count(*) FROM (SELECT 1 FROM edda_galaxy.system_record_chunk WHERE refs=0 LIMIT $1) c",
 			)
 			.bind(limit.0)
 			.fetch_one(&mut *db)
 			.await?;
-			let mut result =
-				edda_galaxy::compact_baseline(&mut db, limit.0, mode.dry_run()).await?;
+			let mut result = edda_galaxy::compact_records(&mut db, limit.0, mode.dry_run()).await?;
 			result["status"] = json!(mode.status());
 			result["eligible_unreferenced"] = json!(unused);
 			result["effect"] = json!(
-				"Repack partially referenced compressed chunks and delete unreferenced chunks. Current baseline system references are preserved. Bounded to 5 chunks; may temporarily require extra memory and disk space."
+				"Repack partially referenced compressed chunks and delete unreferenced chunks. Current system record references are preserved. Bounded to 5 chunks; may temporarily require extra memory and disk space."
 			);
 			Ok(result)
 		}

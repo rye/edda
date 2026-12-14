@@ -5,6 +5,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { start } from "../src/server";
+import { sections } from "../src/next/backend/sections";
 import { readStream, reconnect } from "../src/next/stream";
 
 const token = "synthetic-reader-credential-only";
@@ -15,6 +16,7 @@ const wsPath = "/v1/dashboard/announcements/ws";
 const auth = { authorization: `Bearer ${token}` };
 const bridgeTag = '<script src="/next/legacy-bridge.js" defer></script>';
 const fixtureShell = "<html><head><title>Legacy fixture</title></head><body></body></html>";
+const shellPaths = ["/", "/galaxy", "/explorer", "/search", "/commander", "/backend", ...sections.map(({ id }) => `/backend/${id}`)];
 let directory: string;
 let stub: ReturnType<typeof Bun.serve>;
 let tokenUi: Awaited<ReturnType<typeof start>>;
@@ -159,7 +161,7 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 	expect(await (await fetch(new URL("/dashboard/app.js", url))).text()).toBe("// second revision");
 	expect(await (await fetch(new URL("/dashboard/session", url))).json()).toEqual({ trusted_devices: false });
 	expect(await (await fetch(new URL("/dashboard/session", trustedUi.server.url))).json()).toEqual({ trusted_devices: true });
-	for (const path of ["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest", "/storage"]) {
+	for (const path of shellPaths) {
 		const page = await fetch(new URL(path, url), { redirect: "manual" });
 		expect(page.status).toBe(200);
 		expect(page.headers.get("content-security-policy")).toBe(shell.headers.get("content-security-policy"));
@@ -169,11 +171,31 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 	const css = await fetch(new URL("/next/app.css", url));
 	expect(css.headers.get("content-type")).toStartWith("text/css");
 	expect(css.headers.get("content-security-policy")).toContain("style-src 'self'");
-	for (const [alias, path] of [["/next", "/"], ["/next/backfill", "/backfill"], ["/next/galaxy", "/galaxy"]]) {
+	for (const [alias, path] of [["/next", "/"], ["/next/backfill", "/backend/backfill"], ["/next/galaxy", "/galaxy"]]) {
 		const response = await fetch(new URL(alias, url));
 		expect(new URL(response.url).pathname).toBe(path);
 		expect(await response.text()).toContain('src="/next/app.js"');
 	}
+});
+
+test("earlier paths redirect into Backend once and keep the query", async () => {
+	const moves = [["/backfill", "/backend/backfill"], ["/events", "/backend/events"], ["/ingest", "/backend/ingest"],
+		["/storage", "/backend/storage"], ["/next/backfill", "/backend/backfill"], ["/backend/", "/backend"],
+		["/backend/ingest/", "/backend/ingest"]];
+	for (const [from, to] of moves) for (const query of ["", "?system=18446744073709551615&note=a%20b"]) {
+		for (const method of ["GET", "HEAD"]) {
+			const response = await fetch(new URL(from + query, tokenUi.server.url), { method, redirect: "manual" });
+			expect([from, response.status, response.headers.get("location")]).toEqual([from, 302, to + query]);
+		}
+	}
+});
+
+test("any well-formed section slug gets the shell and other backend paths are absent", async () => {
+	const status = async (path: string) => (await fetch(new URL(path, tokenUi.server.url), { redirect: "manual" })).status;
+	for (const path of ["/backend/query-performance", "/backend/not-a-section", "/backend/timing?x=1"]) expect(await status(path)).toBe(200);
+	for (const path of ["/backend/Ingest", "/backend/-a", "/backend/a-", "/backend/a--b", "/backend/1a", "/backend/a/b", "/backend/a.js",
+		"/backend/%2e%2e%2fx", "/backend//", "/backend/a//", "/backends"]) expect([path, await status(path)]).toEqual([path, 404]);
+	expect((await fetch(new URL("/backend/ingest", tokenUi.server.url), { method: "POST" })).status).toBe(404);
 });
 
 test("React PWA scope and theme match the dashboard shell", async () => {
@@ -184,9 +206,9 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 	expect(manifest.id).toBe("/events");
 	expect(manifest.icons).toContainEqual(expect.objectContaining({ type: "image/svg+xml" }));
 	expect(manifest.icons).toContainEqual(expect.objectContaining({ sizes: "512x512", purpose: "any maskable" }));
-	expect(manifest.start_url).toBe("/events");
+	expect(manifest.start_url).toBe("/backend/events");
 	expect(css.match(/:root\s*\{[^}]*--background:\s*(#[\da-f]+);/)?.[1]).toBe(manifest.theme_color);
-	for (const route of ["/", "/backfill", "/galaxy", "/events", "/commander", "/ingest", "/storage"]) {
+	for (const route of shellPaths) {
 		const html = await (await fetch(new URL(route, url))).text();
 		expect(html).toContain(`<meta name="theme-color" content="${manifest.theme_color}">`);
 		expect(html).toContain('href="/manifest.webmanifest"');
@@ -210,10 +232,11 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 	}
 });
 
-for (const route of ["/events", "/commander", "/ingest", "/storage"]) {
+for (const [hash, route] of [["events", "/backend/events"], ["commander", "/commander"], ["ingest", "/backend/ingest"],
+	["storage", "/backend/storage"], ["backfill", "/backend/backfill"], ["galaxy", "/galaxy"]]) {
 	test(`the injected bridge opens ${route} from a legacy hash or tab click`, async () => {
 		const url = tokenUi.server.url;
-		const html = await (await fetch(new URL(`/dashboard#${route.slice(1)}`, url))).text();
+		const html = await (await fetch(new URL(`/dashboard#${hash}`, url))).text();
 		expect(html).toContain(bridgeTag);
 		const script = await (await fetch(new URL("/next/legacy-bridge.js", url))).text();
 		for (const direct of [true, false]) {
@@ -221,11 +244,12 @@ for (const route of ["/events", "/commander", "/ingest", "/storage"]) {
 			let click: (() => void) | undefined;
 			runInNewContext(script, {
 				location: {
-					hash: direct ? `#${route.slice(1)}` : "",
+					hash: direct ? `#${hash}` : "",
+					search: "?system=1",
 					replace: (path: string) => destinations.push(path),
 					assign: (path: string) => destinations.push(path),
 				},
-				document: { getElementById: (id: string) => id === `view-${route.slice(1)}` ? {
+				document: { getElementById: (id: string) => id === `view-${hash}` ? {
 					addEventListener: (_name: string, listener: (event: Event) => void) => {
 						click = () => listener(new Event("click"));
 					},
@@ -233,7 +257,7 @@ for (const route of ["/events", "/commander", "/ingest", "/storage"]) {
 				window: { addEventListener() {} },
 			});
 			if (!direct) click!();
-			expect(destinations).toEqual([route]);
+			expect(destinations).toEqual([`${route}?system=1`]);
 		}
 	});
 }
@@ -249,7 +273,7 @@ test("Bun injects exactly one external bridge into the legacy shell and serves a
 	}
 	const bridge = await fetch(new URL("/next/legacy-bridge.js", url));
 	expect(bridge.headers.get("content-type")).toStartWith("text/javascript");
-	expect(await bridge.text()).toContain("location.replace(path)");
+	expect(await bridge.text()).toContain("location.replace(path + location.search)");
 	for (const asset of ["app.js", "sw.js", "icons/icon.svg"]) {
 		const response = await fetch(new URL(`/dashboard/${asset}`, url));
 		expect(Buffer.from(await response.arrayBuffer())).toEqual(await readFile(join(directory, asset)));
@@ -420,5 +444,28 @@ test("the galaxy directory proxy requires a reader credential in token mode", as
 		expect(await proxied.json()).toMatchObject({
 			path: url.pathname, query: url.search, authForwarded: true,
 		});
+	}
+});
+
+test("dashboard searches forward their body and only run for the dashboard's own origin", async () => {
+	const body = '{"commodity":"gold","center":[0,0,0]}';
+	const send = (ui: typeof trustedUi, path: string, headers: Record<string, string>) =>
+		fetch(new URL(path, ui.server.url), { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
+	for (const path of ["/v1/dashboard/search/commodities", "/v1/dashboard/search/stations", "/v1/dashboard/search/systems", "/v1/dashboard/search/exploration"]) {
+		const own = { origin: trustedUi.server.url.origin, "sec-fetch-site": "same-origin" };
+		const trusted = await send(trustedUi, path, own);
+		expect(trusted.status).toBe(200);
+		expect(await trusted.json()).toMatchObject({ path, body, authForwarded: false });
+		expect((await send(tokenUi, path, {})).status).toBe(401);
+		expect(await (await send(tokenUi, path, auth)).json()).toMatchObject({ path, body, authForwarded: true });
+		// Browsers attach Origin to every cross-origin POST, including forms and text/plain requests.
+		for (const foreign of <Record<string, string>[]>[
+			{ origin: "https://foreign.example" }, { origin: "null" }, { "sec-fetch-site": "cross-site" },
+			{ ...own, origin: "https://foreign.example", "content-type": "text/plain" },
+		]) {
+			const refused = await send(trustedUi, path, foreign);
+			expect(refused.status).toBe(403);
+			expect(await refused.json()).toEqual({ error: "dashboard_origin_refused" });
+		}
 	}
 });

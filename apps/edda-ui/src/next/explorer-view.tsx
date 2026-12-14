@@ -8,7 +8,6 @@ import {
 	type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
 } from "react";
 import { sessionContext } from "./access";
-import { rampStops } from "./density-map";
 import { FeedHttpError, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials } from "./feeds";
 import { CellSystems, SystemInspector, SystemSearch, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
@@ -20,15 +19,16 @@ import { drawOverlay, landmarks, scaleBar } from "./explorer/overlay";
 import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, stepFor, viewBox, type AgeStep, type SnapshotChoice } from "./explorer/region";
 import { selectTiles, type Selection } from "./explorer/select";
 import {
-	ageStops, buildFrame, createFrame, createSplatState, deviceSize, dimStops, frameSources, gridSource, pickCell, pickSystem,
-	renderFrame, staleStops, type FrameSource, type PickedCell,
+	ageStops, brightDensity, buildFrame, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
+	pickSystem, renderFrame, starColor, toneRange, unknownColor, type FrameMode, type FrameSource, type PickedCell,
 } from "./explorer/splat";
 import { formatAge, formatDay, searchStale, stepThreshold, type Box, type StaleResult, type StaleRow } from "./explorer/stale";
 import { TileCache, type TileFetch } from "./explorer/tile-cache";
 import { parseExplorerFeed, type ExplorerFeed, type Manifest } from "./explorer/tile-format";
-import { decodeViewState, encodeViewSearch, maxCoordinate, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
+import { decodeViewState, encodeViewSearch, maxCoordinate, validAddress, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
 
 export const explorerFeedPath = "/v1/dashboard/galaxy/explorer";
+export const commanderContextPath = "/v1/dashboard/commander/context";
 /** Viewport used until the stage has been measured (and in tests without layout). */
 export const fallbackViewport: Viewport = { width: 960, height: 640 };
 /** The known galaxy, for the home view. */
@@ -69,6 +69,36 @@ function useExplorerFeed({ token, revision, onRefused }: Credentials) {
 	if (data?.status === "available") last.current = { revision, feed: data };
 	const kept = last.current?.revision === revision ? last.current.feed : undefined;
 	return { feed: data?.status === "unavailable" && kept ? kept : data, failed: query.isError };
+}
+
+export interface CommanderLocation { name?: string; address?: string; position: Vec3 }
+type CommanderContext = { confirmed_location?: { system_name?: string; system_address?: string; star_pos_ly?: unknown[] } | null } | null;
+const commanderStringKeys = new Set(["system_address", "sequence", "received_through", "processed_through"]);
+
+/** The commander's confirmed location from the private context feed, or undefined without one. */
+export function commanderLocation(context: CommanderContext | undefined): CommanderLocation | undefined {
+	const location = context?.confirmed_location;
+	const coordinates = location?.star_pos_ly;
+	if (!location || !Array.isArray(coordinates) || coordinates.length !== 3) return;
+	const [x, y, z] = coordinates.map(value => typeof value === "number" || typeof value === "string" ? Number(value) : NaN);
+	if (![x, y, z].every(value => Number.isFinite(value) && Math.abs(value) <= maxCoordinate)) return;
+	const address = typeof location.system_address === "string" && validAddress(location.system_address) ? location.system_address : undefined;
+	return { name: typeof location.system_name === "string" ? location.system_name : undefined, address, position: { x, y, z } };
+}
+
+/** Polls the commander's location; `latest` re-reads it so a fly-to uses the newest position. */
+function useCommanderLocation({ token, revision }: Credentials) {
+	const query = useQuery({
+		queryKey: ["explorer-commander", revision],
+		queryFn: ({ signal }) => readJson<CommanderContext>(commanderContextPath, signal, token, commanderStringKeys),
+		refetchInterval: query => query.state.error ? false : 60_000,
+		retry: false,
+	});
+	const location = useMemo(() => commanderLocation(query.data), [query.data]);
+	const { refetch } = query;
+	// A failed read keeps the last answer as its data, so a brief outage still flies to the last known position.
+	const latest = useCallback(async () => commanderLocation((await refetch()).data), [refetch]);
+	return { location, latest };
 }
 
 function tileFetcher(token: string | undefined, onRefused: () => void): TileFetch {
@@ -113,6 +143,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const location = useRouterState({ select: state => state.location });
 	const { available: directory, address, invalid, summary, select } = useSystemSelection();
 	const record = useSystemRecord(directory ? address : undefined);
+	const commander = useCommanderLocation(credentials);
 	const rootRef = useRef<HTMLElement>(null);
 	const stageRef = useRef<HTMLDivElement>(null);
 	const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -172,6 +203,19 @@ function Explorer({ coverage, explorer, credentials }: {
 	useEffect(() => {
 		if (step && step.months !== age) setAge(step.months);
 	}, [step, age]);
+	// What the hue shows. A threshold always means the stale share, so the control and the map cannot disagree.
+	const colorMode = frameMode({ layer, threshold: step?.threshold ?? null });
+	const lastAge = useRef(initial.age);
+	useEffect(() => {
+		if (age !== null) lastAge.current = age;
+	}, [age]);
+	const chooseColor = (mode: FrameMode) => {
+		if (mode === "stale") setAge(stepFor(steps, lastAge.current ?? 12)?.months ?? null);
+		else {
+			setLayer(mode);
+			setAge(null);
+		}
+	};
 	const home = useMemo(() => homeCamera({ root: galaxyRoot }, viewport, camera.mode), [viewport, camera.mode]);
 
 	const commit = useCallback(() => {
@@ -371,6 +415,9 @@ function Explorer({ coverage, explorer, credentials }: {
 	const [sharpen, setSharpen] = useState(0);
 	const marker = address && selectedPosition
 		? { position: selectedPosition, label: record.data?.name ?? summary?.name ?? `System ${address}` } : undefined;
+	const commanderAt = commander.location?.position;
+	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander", position: commanderAt }] : landmarks,
+		[commanderAt?.x, commanderAt?.y, commanderAt?.z]);
 	useEffect(() => {
 		let timer = 0;
 		const id = window.requestAnimationFrame(() => {
@@ -398,7 +445,7 @@ function Explorer({ coverage, explorer, credentials }: {
 				const tokens = window.getComputedStyle(overlay);
 				const token = (name: string, fallback: string) => tokens.getPropertyValue(name).trim() || fallback;
 				drawOverlay(context, {
-					camera, viewport, dpr, landmarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
+					camera, viewport, dpr, landmarks: marks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
 					colors: {
 						text: token("color", "#e3edf4"), halo: token("--background", "#0c1622"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
 						marker: token("--marker", "#ffc857"), box: token("--accent", "#5fddc7"),
@@ -412,7 +459,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			window.clearTimeout(timer);
 		};
 		// `built` stands for the frame's contents, which change in place.
-	}, [built, camera, viewport, dpr, sharpen, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label, draft, box, region]);
+	}, [built, camera, viewport, dpr, sharpen, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label, marks, draft, box, region]);
 
 	// Hover readout.
 	const [hover, setHover] = useState<string>();
@@ -552,6 +599,19 @@ function Explorer({ coverage, explorer, credentials }: {
 		else setFullscreen("filled");
 	}, [fullscreen]);
 
+	const [commanderNotice, setCommanderNotice] = useState<string>();
+	useEffect(() => {
+		if (!commanderNotice) return;
+		const timer = window.setTimeout(() => setCommanderNotice(undefined), 4000);
+		return () => window.clearTimeout(timer);
+	}, [commanderNotice]);
+	/** Flies to the commander's newest confirmed position and selects that system when its address is known. */
+	const flyToCommander = useCallback(async () => {
+		const location = await commander.latest();
+		if (!location) return setCommanderNotice("Commander location unavailable.");
+		if (location.address && directory) selectAddress(location.address, location.position, true);
+		else fly(cameraAt(cameraRef.current, location.position));
+	}, [commander.latest, directory, selectAddress, fly]);
 	const setMode = (mode: Mode) => moveCamera(toggleMode(cameraRef.current, mode), true);
 	const stepAge = (direction: 1 | -1) => setAge(stepThreshold(steps.map(s => s.months), step?.months ?? null, direction));
 	const onKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
@@ -568,6 +628,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			return handled();
 		}
 		if (event.key === "f" || event.key === "F") return handled(), toggleFullscreen();
+		if (event.key === "c" || event.key === "C") return handled(), void flyToCommander();
 		if (event.key === "[" || event.key === "]") return handled(), stepAge(event.key === "]" ? 1 : -1);
 		if (event.key === "Enter" || event.key === " ") return handled(), activate({ x: viewport.width / 2, y: viewport.height / 2 });
 		const next = keyStep(cameraRef.current, viewport, event.key, home);
@@ -581,7 +642,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const pxPerLy = projection(camera, viewport).scale;
 	const bar = scaleBar(pxPerLy);
 	const announce = useMemo(() => `${settled.mode.toUpperCase()} view centered at X ${number(Math.round(settled.target.x))}, Z ${number(Math.round(settled.target.z))}, ${number(Math.round(settled.distance))} ly away.`, [settled]);
-	const loading = source.kind === "tiles" && scene.selection && !scene.selection.settled;
+	const loading = source.kind === "tiles" && scene.requests.length > 0;
 	const failing = source.kind === "tiles" && loading && source.cache.failures > 0;
 	const recenterBox = () => {
 		setBox(viewBox(cameraRef.current, viewport));
@@ -595,9 +656,10 @@ function Explorer({ coverage, explorer, credentials }: {
 				{(["2d", "3d"] as const).map(mode => <button key={mode} type="button" aria-pressed={camera.mode === mode}
 					onClick={() => setMode(mode)}>{mode.toUpperCase()}</button>)}
 			</div>
-			<label>Color <select value={layer} onChange={event => setLayer(event.target.value === "age" ? "age" : "density")}>
-				<option value="density">Density</option><option value="age">Age</option>
-			</select></label>
+			<div className="explorer-segments" role="group" aria-label="Color by">
+				{colorModes.map(([mode, label, title]) => <button key={mode} type="button" aria-pressed={colorMode === mode} title={title}
+					disabled={mode !== "density" && !steps.length} onClick={() => chooseColor(mode)}>{label}</button>)}
+			</div>
 			<label className="explorer-age">Not seen in
 				<input type="range" min={0} max={steps.length} step={1} value={step ? steps.indexOf(step) + 1 : 0} disabled={!steps.length}
 					aria-valuetext={step ? step.label : "Off"}
@@ -614,6 +676,8 @@ function Explorer({ coverage, explorer, credentials }: {
 				<option value="">Landmark…</option>
 				{landmarks.map(mark => <option key={mark.name} value={mark.name}>{mark.name}</option>)}
 			</select></label>
+			<button type="button" disabled={!commander.location} onClick={() => void flyToCommander()}
+				title={commander.location ? `Fly to the commander's position${commander.location.name ? `: ${commander.location.name}` : ""}` : "Commander location unavailable"}>Commander</button>
 			<button type="button" onClick={() => fly(home)}>Reset view</button>
 			<button type="button" aria-pressed={fullscreen !== "none"} onClick={toggleFullscreen}>Full screen</button>
 			<SystemSearch />
@@ -631,11 +695,13 @@ function Explorer({ coverage, explorer, credentials }: {
 			<p id={help} className="visually-hidden">
 				Drag pans in 2D and orbits in 3D; shift-drag or right-drag pans in 3D. Scroll or pinch to zoom; twist two fingers to turn in 3D.
 				Keys: arrows pan, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
+				C flies to the commander,
 				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches.
 			</p>
 			<div className="explorer-notices">
 				{status.notice && <p className="explorer-notice" role="status">{status.notice}</p>}
 				{drawing && <p className="explorer-notice" role="status">Drag on the map to draw a box. Escape cancels.</p>}
+				{commanderNotice && <p className="explorer-notice" role="status">{commanderNotice}</p>}
 			</div>
 			<div className="explorer-panels">
 				{(address || invalid) && directory && <SystemInspector address={address} summary={summary} record={record} close={() => select()} />}
@@ -651,7 +717,7 @@ function Explorer({ coverage, explorer, credentials }: {
 						openCell(target, index, cellSource, observedAt);
 					}} />}
 			</div>
-			<Legend layer={layer} step={step} />
+			<Legend mode={colorMode} step={step} steps={steps} />
 			<div className="explorer-status">
 				<p className="readout">{status.caption}{scene.selection && ` · ${plural(scene.selection.tiles, "tile")} · ${plural(scene.selection.points, "point")}`}{failing ? " · some tiles failed, retrying" : loading ? " · loading tiles…" : ""}{scene.selection?.limited ? " · budget reached" : ""}</p>
 				<p className="readout explorer-hover">{hover ?? `${camera.mode.toUpperCase()} · ${ly(camera.distance)} from X ${number(Math.round(camera.target.x))} · Z ${number(Math.round(camera.target.z))}`}</p>
@@ -694,23 +760,39 @@ function useSettled<T>(value: T, delay: number) {
 	return settled;
 }
 
-function Legend({ layer, step }: { layer: Layer; step?: AgeStep }) {
+/** Hue readings offered by the toolbar, with what each one shows. */
+const colorModes: readonly (readonly [FrameMode, string, string])[] = [
+	["density", "Density", "One hue. Brightness shows how many systems are known per square light year."],
+	["age", "Last seen", "Hue shows how long ago systems were last seen. Brightness shows how many there are."],
+	["stale", "Stale share", "Hue shows the share of systems not seen within the chosen time. Brightness shows how many there are."],
+];
+
+/** A density in systems per square light year, as a count per whole area. */
+const perArea = (density: number) => density >= 1 ? `${number(Math.round(density))} per ly²` : `1 per ${number(Math.round(1 / density))} ly²`;
+
+/** States what hue, brightness and points mean in the current reading. */
+function Legend({ mode, step, steps }: { mode: FrameMode; step?: AgeStep; steps: readonly AgeStep[] }) {
 	const gradient = (stops: readonly string[]) => ({ background: `linear-gradient(to right, ${stops.join(", ")})` });
+	const oldest = steps.at(-1);
 	return <div className="explorer-legend" aria-label="Legend" role="group">
-		{layer === "age" ? <>
-			<p className="readout">{step ? `Share not seen in ${step.label}` : "Last seen"}</p>
-			<div className="density-ramp" style={gradient(ageStops)} aria-hidden="true" />
-			<p className="readout explorer-legend-ends"><span>{step ? "None" : "Recent"}</span><span>{step ? "All" : "Oldest"}</span></p>
-		</> : step ? <>
-			<p className="readout">Not seen in {step.label}</p>
-			<div className="density-ramp" style={gradient(staleStops)} aria-hidden="true" />
-			<p className="readout">Others</p>
-			<div className="density-ramp" style={gradient(dimStops)} aria-hidden="true" />
+		{mode === "density" ? <>
+			<p className="readout explorer-legend-title">Known systems</p>
+			<div className="density-ramp" style={gradient(densityStops)} aria-hidden="true" />
+			<p className="readout explorer-legend-ends"><span>{perArea(brightDensity / toneRange)}</span><span>{perArea(brightDensity)} or more</span></p>
+			<p className="readout">Brightness is systems per square light year of the view, on the same scale at every zoom.</p>
 		</> : <>
-			<p className="readout">Systems</p>
-			<div className="density-ramp" style={gradient(rampStops)} aria-hidden="true" />
-			<p className="readout explorer-legend-ends"><span>Few</span><span>Many</span></p>
+			<p className="readout explorer-legend-title">{mode === "stale" && step ? `Share not seen in ${step.label}` : "Last seen"}</p>
+			<div className="density-ramp" style={gradient(ageStops)} aria-hidden="true" />
+			<p className="readout explorer-legend-ends">
+				{mode === "stale" ? <><span>None</span><span>All</span></> : <><span>Recently</span><span>{oldest ? `${oldest.label} ago or more` : "Long ago"}</span></>}
+			</p>
+			<p className="readout explorer-legend-key"><span className="explorer-swatch" style={{ background: unknownColor }} aria-hidden="true" />Never dated</p>
+			<p className="readout">Brighter means more systems per square light year, on the same scale at every zoom.</p>
 		</>}
+		<p className="readout explorer-legend-key">
+			<span className="explorer-swatch explorer-swatch-point" style={{ background: mode === "density" ? starColor : ageStops.at(-1) }} aria-hidden="true" />
+			A point is one system, shown where systems are far enough apart to tell from one another. The cloud dims behind them.
+		</p>
 	</div>;
 }
 

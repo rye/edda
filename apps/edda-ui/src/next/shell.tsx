@@ -1,40 +1,49 @@
 import { createPortal } from "react-dom";
-import { createRootRoute, createRoute, createRouter, defaultParseSearch, defaultStringifySearch, Link, Outlet, useRouterState, type RouterHistory } from "@tanstack/react-router";
+import { createRootRoute, createRoute, createRouter, defaultParseSearch, defaultStringifySearch, Link, Outlet, redirect, useRouterState, type RouterHistory } from "@tanstack/react-router";
 import { useContext, useState } from "react";
+import { movedSections } from "../backend-paths";
 import { DashboardAccess, sessionContext } from "./access";
-import { BackfillView } from "./backfill-view";
+import { BackendView } from "./backend/backend-view";
+import { sections } from "./backend/sections";
 import { CommanderView } from "./commander-view";
-import { EventsSession, EventsView } from "./events";
+import { EventsSession } from "./events";
 import { ExplorerRoute } from "./explorer-view";
-import { useFeed, type CoverageFeed, type ImportFeed, type TimingFeed } from "./feeds";
-import { IngestSession, IngestView } from "./ingest-view";
+import { useFeed, type CoverageFeed, type EddnStatusFeed, type ImportFeed } from "./feeds";
 import { GalaxyDirectoryView } from "./galaxy-view";
+import { SearchView } from "./search-view";
 import { SystemDirectory, SystemSearch } from "./system-directory";
-import { StorageView } from "./storage-view";
+
+/** Top-level pages. Each needs a route below and a path in `reactRoutes` in `server.ts`. */
+const pages = [
+	{ to: "/galaxy", label: "Galaxy" },
+	{ to: "/explorer", label: "Explorer" },
+	{ to: "/search", label: "Search" },
+	{ to: "/commander", label: "Commander" },
+	{ to: "/backend", label: "Backend" },
+];
 
 function Dashboard() {
 	const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null);
 	// The explorer fills the viewport below the header and carries its own search box.
-	const explorer = useRouterState({ select: state => state.location.pathname === "/explorer" });
+	const path = useRouterState({ select: state => state.location.pathname });
+	const explorer = path === "/explorer";
+	// "/backend" redirects here, so following it from here must not add a history entry.
+	const backendHome = path === `/backend/${sections[0].id}`;
 	return <>
 		<header className="site-header">
 			<div className="header-content">
 				<span className="brand">Edda</span>
 				<nav aria-label="Dashboard">
-					<Link to="/backfill" activeOptions={{ exact: true }}>Backfill</Link>
-					<Link to="/galaxy" activeOptions={{ exact: true }}>Galaxy</Link>
-					<Link to="/explorer" activeOptions={{ exact: true, includeSearch: false }}>Explorer</Link>
-					<Link to="/events" activeOptions={{ exact: true }}>Live events</Link>
-					<Link to="/commander" activeOptions={{ exact: true }}>Commander</Link>
-					<Link to="/ingest" activeOptions={{ exact: true }}>Ingest</Link>
-					<Link to="/storage" activeOptions={{ exact: true }}>Storage &amp; maintenance</Link>
+					{pages.map(({ to, label }) => <Link key={to} to={to} replace={to === "/backend" && backendHome}
+						activeOptions={{ includeSearch: false }}>{label}</Link>)}
 				</nav>
 				<div className="system-search-slot" ref={setSearchSlot} />
 			</div>
 		</header>
 		<main className={explorer ? "explorer-main" : undefined}><DashboardAccess><SystemDirectory>
 			{searchSlot && !explorer && createPortal(<SystemSearch />, searchSlot)}
-			<EventsSession><IngestSession><Outlet /></IngestSession></EventsSession>
+			{/* The collector stream stays open on every page: voice and Commander depend on it. */}
+			<EventsSession><Outlet /></EventsSession>
 		</SystemDirectory></DashboardAccess></main>
 	</>;
 }
@@ -44,33 +53,39 @@ function GalaxyRoute() {
 	const coverage = useFeed<CoverageFeed>("coverage", credentials);
 	// The timeline reads the live Spansh chain and import states from the imports feed.
 	const imports = useFeed<ImportFeed>("imports", credentials);
-	return <GalaxyDirectoryView {...coverage} imports={imports.data} />;
-}
-
-function BackfillRoute() {
-	const credentials = useContext(sessionContext);
-	const imports = useFeed<ImportFeed>("imports", credentials);
-	const timing = useFeed<TimingFeed>("write-timing", credentials);
-	return <BackfillView imports={imports.data} importStatus={imports.status} timing={timing.data} timingStatus={timing.status} />;
+	const eddn = useFeed<EddnStatusFeed>("eddn-status", credentials);
+	return <GalaxyDirectoryView {...coverage} imports={imports.data} eddn={eddn.data} eddnError={eddn.status} />;
 }
 
 export function dashboardRouter(history?: RouterHistory) {
 	const root = createRootRoute({ component: Dashboard });
-	const home = createRoute({ getParentRoute: () => root, path: "/", component: BackfillRoute });
+	const moved = (path: string, to: string) => createRoute({
+		getParentRoute: () => root, path,
+		beforeLoad: ({ search }) => { throw redirect({ to, search, replace: true }); },
+	});
 	const galaxy = createRoute({ getParentRoute: () => root, path: "/galaxy", component: GalaxyRoute });
-	const backfill = createRoute({ getParentRoute: () => root, path: "/backfill", component: BackfillRoute });
-	const events = createRoute({ getParentRoute: () => root, path: "/events", component: EventsView });
 	const commander = createRoute({ getParentRoute: () => root, path: "/commander", component: CommanderView });
-	const ingest = createRoute({ getParentRoute: () => root, path: "/ingest", component: IngestView });
-	const storage = createRoute({ getParentRoute: () => root, path: "/storage", component: StorageView });
+	const backend = createRoute({ getParentRoute: () => root, path: "/backend/$section", component: BackendView });
 	const explorer = createRoute({ getParentRoute: () => root, path: "/explorer", component: ExplorerRoute });
+	const search = createRoute({ getParentRoute: () => root, path: "/search", component: SearchView });
 	return createRouter({
 		history,
-		routeTree: root.addChildren([home, galaxy, backfill, events, commander, ingest, storage, explorer]),
+		routeTree: root.addChildren([
+			galaxy, commander, explorer, search, backend,
+			moved("/", "/galaxy"), moved("/backend", `/backend/${sections[0].id}`),
+			...movedSections.map(id => moved(`/${id}`, `/backend/${id}`)),
+		]),
 		parseSearch: value => {
-			const system = new URLSearchParams(value).get("system");
-			const parsed = defaultParseSearch(value);
-			return system === null ? parsed : { ...parsed, system };
+			const raw = new URLSearchParams(value);
+			const parsed: Record<string, unknown> = defaultParseSearch(value);
+			const system = raw.get("system");
+			if (system !== null) parsed.system = system;
+			// Unquoted search text such as "1e3" or a long address is not a number.
+			for (const key of ["commodity", "q"]) {
+				const [text, ...others] = raw.getAll(key);
+				if (text !== undefined && !others.length && typeof parsed[key] !== "string") parsed[key] = text;
+			}
+			return parsed;
 		},
 		stringifySearch: ({ system, ...rest }) => {
 			const search = new URLSearchParams(defaultStringifySearch(rest));

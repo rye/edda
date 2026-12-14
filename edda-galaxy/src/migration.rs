@@ -1,5 +1,15 @@
 use super::{Connection, Context, Digest, PgConnection, Result, Row, Sha256, Value, ensure, json};
+
 const SPANSH_REPLAY: i32 = 49;
+const RECORD_NAMES: i32 = 59;
+const ENTITY_ANALYZE: i32 = 66;
+/// Migrations that lock a populated table, and its name. They give up after a
+/// short wait, so that queued readers, writers and maintenance are not held back.
+const TABLE_LOCKS: [(i32, &str); 3] = [
+	(SPANSH_REPLAY, "system record"),
+	(RECORD_NAMES, "system record"),
+	(ENTITY_ANALYZE, "entity"),
+];
 
 const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 	(
@@ -62,6 +72,26 @@ const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 		include_str!("../../migrations/0058_galaxy_eddn_worker_status.sql"),
 		"EDDN worker status",
 	),
+	(
+		RECORD_NAMES,
+		include_str!("../../migrations/0059_galaxy_record_names.sql"),
+		"system record names",
+	),
+	(
+		60,
+		include_str!("../../migrations/0060_galaxy_query_performance.sql"),
+		"query performance",
+	),
+	(
+		65,
+		include_str!("../../migrations/0065_galaxy_body_footfall.sql"),
+		"body footfall",
+	),
+	(
+		ENTITY_ANALYZE,
+		include_str!("../../migrations/0066_galaxy_entity_analyze.sql"),
+		"entity analyze threshold",
+	),
 ];
 
 /// Versions of the registered legacy migrations that add relations. Catalogs
@@ -71,7 +101,7 @@ pub fn additive_migration_versions() -> impl Iterator<Item = i32> {
 	TRANSACTIONAL
 		.iter()
 		.map(|&(version, _, _)| version)
-		.filter(|&version| version != SPANSH_REPLAY)
+		.filter(|version| ![SPANSH_REPLAY, ENTITY_ANALYZE].contains(version))
 }
 
 /// # Errors
@@ -120,7 +150,7 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 		.fetch_one(&mut *tx)
 		.await?;
 		if !installed {
-			if version == SPANSH_REPLAY {
+			if let Some((_, table)) = TABLE_LOCKS.iter().find(|(locks, _)| *locks == version) {
 				let previous: String = sqlx::query_scalar("SHOW lock_timeout")
 					.fetch_one(&mut *tx)
 					.await?;
@@ -128,7 +158,7 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 					.execute(&mut *tx)
 					.await?;
 				sqlx::raw_sql(sql).execute(&mut *tx).await.with_context(|| {
-					format!("migration {version} ({name}) requires a brief baseline table lock; retry after competing transactions finish")
+					format!("migration {version} ({name}) requires a brief {table} table lock; retry after competing transactions finish")
 				})?;
 				sqlx::query("SELECT set_config('lock_timeout',$1,true)")
 					.bind(previous)
@@ -162,6 +192,9 @@ async fn schema_shape(db: &mut PgConnection, version: i32) -> Result<Value> {
 		.fetch_one(db)
 		.await?)
 }
+/// The SQL and index names are those of the original schema: the SQL checksum is
+/// recorded, and `shape.sql` reports objects under the names they were created
+/// with. Use `current_names` for anything that reaches the live catalog.
 struct OnlineMigration {
 	version: i32,
 	sql: &'static str,
@@ -206,7 +239,26 @@ const ONLINE: &[OnlineMigration] = &[
 			),
 		],
 	},
+	OnlineMigration {
+		version: 62,
+		sql: include_str!("../../migrations/0062_galaxy_system_search.sql"),
+		indexes: &[
+			(
+				"galaxy_system_settled_xz",
+				"CREATE INDEX galaxy_system_settled_xz ON edda_galaxy.entity USING gist (point((((data -> 'coords'::text) ->> 0))::double precision, (((data -> 'coords'::text) ->> 2))::double precision)) WHERE ((world = 'live'::text) AND (kind = 'system'::text) AND (((data -> 'population'::text) > '0'::jsonb) OR ((data ->> 'allegiance'::text) <> ''::text)))",
+			),
+			(
+				"galaxy_system_described_xz",
+				"CREATE INDEX galaxy_system_described_xz ON edda_galaxy.entity USING gist (point((((data -> 'coords'::text) ->> 0))::double precision, (((data -> 'coords'::text) ->> 2))::double precision)) WHERE ((world = 'live'::text) AND (kind = 'system'::text) AND (data ?| '{mainStarClass,bodyCount,population}'::text[]))",
+			),
+		],
+	},
 ];
+/// Translate online migration SQL or an index name to the schema that migration
+/// 59 leaves behind. Online steps always run after the transactional ones.
+fn current_names(sql: &str) -> String {
+	sql.replace("baseline_system", "system_record_location")
+}
 fn checksum(sql: &str) -> String {
 	format!("{:x}", Sha256::digest(sql.as_bytes()))
 }
@@ -307,9 +359,9 @@ pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 	ensure!(audited == tracked, "galaxy schema drift");
 	// Only indexes owned by the latest committed pending intent may be INVALID. Older indexes must remain ready, valid and live throughout recovery.
 	let invalid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relname::text <> ALL($1::text[]) AND NOT (i.indisvalid AND i.indisready AND i.indislive))")
-		.bind(pending.into_iter().flat_map(|m| m.indexes.iter().map(|&(name, _)| name)).collect::<Vec<_>>())
+		.bind(pending.into_iter().flat_map(|m| m.indexes).flat_map(|&(name, _)| [name.to_owned(), current_names(name)]).collect::<Vec<_>>())
 		.fetch_one(db).await?;
-	ensure!(!invalid, "galaxy schema drift: invalid baseline index");
+	ensure!(!invalid, "galaxy schema drift: invalid index");
 	Ok(())
 }
 
@@ -399,13 +451,17 @@ async fn upgrade_step(db: &mut PgConnection, migration: &OnlineMigration) -> Res
 		"invalid online migration SQL"
 	);
 	for (&(name, _), statement) in migration.indexes.iter().zip(statements) {
-		ensure_online_index(db, name, statement).await?;
+		ensure_online_index(db, &current_names(name), &current_names(statement)).await?;
 	}
 	check(db).await?;
 	let shape = schema_shape(db, 36).await?;
 	without_online_indexes(shape.clone(), migration, true)?;
 	// check() tolerates INVALID indexes while intent is pending; never record one.
-	let names: Vec<_> = migration.indexes.iter().map(|&(name, _)| name).collect();
+	let names: Vec<_> = migration
+		.indexes
+		.iter()
+		.map(|&(name, _)| current_names(name))
+		.collect();
 	let usable: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relname::text = ANY($1::text[]) AND i.indisvalid AND i.indisready AND i.indislive")
 		.bind(&names)
 		.fetch_one(&mut *db)

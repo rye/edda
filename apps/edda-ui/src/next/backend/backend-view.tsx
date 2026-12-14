@@ -1,0 +1,19 @@
+import { Link, useParams } from "@tanstack/react-router";
+import { sections } from "./sections";
+
+export function BackendView() {
+	const { section: id } = useParams({ strict: false }) as { section?: string };
+	const section = sections.find(section => section.id === id);
+	const Component = section?.component;
+	return <>
+		<nav className="backend-nav" aria-label="Backend sections">
+			{sections.map(({ id, label }) => <Link key={id} to="/backend/$section" params={{ section: id }}
+				activeOptions={{ includeSearch: false }}>{label}</Link>)}
+		</nav>
+		<section className="backend-section" aria-labelledby="backend-heading">
+			<h1 id="backend-heading">{section?.label ?? "No such section"}</h1>
+			<p className="backend-description">{section?.description ?? "Choose a section above."}</p>
+			{Component && <Component />}
+		</section>
+	</>;
+}

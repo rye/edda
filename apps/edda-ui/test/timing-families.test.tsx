@@ -2,14 +2,14 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { BackfillView } from "../src/next/backfill-view";
+import { WriteTiming } from "../src/next/backend/timing";
 import { phaseFamily } from "../src/next/chart-data";
 import { feedFixtures } from "./next-fixtures";
 
 const membership = {
-	baseline: ["baseline_chunk", "baseline_system", "baseline_maintenance"],
 	entity: ["entity_upsert"],
 	prepare: ["prepare", "prepare_fallback"],
+	record: ["record_chunk", "record_location", "record_maintenance"],
 	transaction: ["chunk_write", "commit", "checkpoint"],
 };
 const fixture = feedFixtures()["write-timing"];
@@ -18,7 +18,7 @@ const timing = { ...fixture, phases: Object.entries(membership).flatMap(([family
 	names.map(phase => ({
 		...template, phase, source_kind: phase === "prepare_fallback" ? "eddn" : "import",
 		trend: template.trend.map(point => ({
-			...point, p50_micros: Number(point.p50_micros) * (family === "baseline" ? 10000 : 1),
+			...point, p50_micros: Number(point.p50_micros) * (family === "record" ? 10000 : 1),
 		})),
 	}))) };
 
@@ -50,7 +50,7 @@ afterEach(async () => {
 	await window.happyDOM.close();
 });
 
-const render = (key = "initial") => act(async () => root.render(<BackfillView key={key} timing={timing} />));
+const render = (key = "initial") => act(async () => root.render(<WriteTiming key={key} data={timing} />));
 const get = <T extends Element>(selector: string) => mount.querySelector<T>(selector)!;
 const plots = () => [...mount.querySelectorAll('[data-metric="latency"]')];
 const chart = (family: string) => get<SVGSVGElement>(`svg[aria-label="Write latency: ${family}"]`);
@@ -80,10 +80,10 @@ test("family membership includes the prepare parent and the EDDN phase", async (
 	for (const [family, names] of Object.entries(membership)) {
 		const labels = [...get(`[aria-label="Write latency: ${family} values"] ul`).querySelectorAll("li")];
 		expect(labels.filter(label => label.textContent.includes(" p50 ")).map(label => label.textContent.split(" p50 ")[0]).sort())
-			.toEqual([...names].sort());
+			.toEqual(names.map(name => name === "prepare_fallback" ? "eddn · prepare_fallback" : name).sort());
 	}
-	expect(chart("prepare").querySelectorAll(".source-eddn")).toHaveLength(1);
-	expect(get('[aria-label="Latency data table"]').textContent).toContain("baseline_chunkbaseline");
+	expect(chart("prepare").querySelectorAll(".source-eddn")).toHaveLength(3);
+	expect(get('[aria-label="Latency data table"]').textContent).toContain("record_chunkrecord");
 });
 
 test("every Rust write timing phase has the expected family", async () => {
@@ -95,8 +95,8 @@ test("every Rust write timing phase has the expected family", async () => {
 		prepare_lookup: "prepare", prepare_payload: "prepare", prepare_chunks: "prepare", prepare_reconcile: "prepare",
 		entity_upsert: "entity", entity_lock: "entity",
 		evidence_insert: "evidence", evidence_refs: "evidence", evidence_prune: "evidence",
-		baseline_rebuild_partial: "baseline", baseline_rebuild_full: "baseline",
-		baseline_chunk: "baseline", baseline_system: "baseline", baseline_maintenance: "baseline",
+		record_rebuild_partial: "record", record_rebuild_full: "record",
+		record_chunk: "record", record_location: "record", record_maintenance: "record",
 		commit: "transaction", checkpoint: "transaction",
 		spansh_digest_lookup: "prepare", spansh_parse: "prepare", spansh_queue_wait: "prepare",
 	};
@@ -107,11 +107,11 @@ test("every Rust write timing phase has the expected family", async () => {
 test("family plots use independent ranges and follow the latency scale", async () => {
 	await showFamilies();
 	const ticks = (family: string) => [...chart(family).querySelectorAll("g > text")].map(text => text.textContent);
-	const logTicks = ticks("baseline");
+	const logTicks = ticks("record");
 	expect(logTicks.at(-1)).toBeDefined();
 	expect(logTicks.at(-1)).not.toBe(ticks("transaction").at(-1));
 	await change(get(".controls label:nth-child(2) select"), "linear");
-	expect(ticks("baseline")).not.toEqual(logTicks);
+	expect(ticks("record")).not.toEqual(logTicks);
 });
 
 test("hidden families collapse and the time axis moves to the last visible plot", async () => {
@@ -122,7 +122,10 @@ test("hidden families collapse and the time axis moves to the last visible plot"
 	}
 	expect(plots().at(-1)?.textContent).toBe("transaction");
 	expect(chart("transaction")).toBeNull();
-	expect(timeAxes()).toEqual(["prepare"]);
+	expect(timeAxes()).toEqual(["record"]);
+	// The EDDN phase is also on by default.
+	await click("All eddn · prepare_fallback series");
+	await click("All eddn · prepare_fallback series");
 	await click("All p50 series");
 	await click("All p50 series");
 	expect(plots().every(plot => !plot.querySelector("svg"))).toBe(true);
@@ -162,7 +165,7 @@ test("phase colors and legend selections carry across layouts", async () => {
 	const combined = classes();
 	await change(layout(), "family");
 	expect(classes()).toEqual(combined);
-	await click("prepare_fallback p50");
+	await click("eddn · prepare_fallback p50");
 	const grouped = classes();
 	expect(grouped).toHaveLength(combined.length - 1);
 	await change(layout(), "combined");

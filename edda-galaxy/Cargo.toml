@@ -13,6 +13,7 @@ edda-domain = { path = "../edda-domain" }
 edda-galaxy-contract = { path = "../edda-galaxy-contract" }
 edda-pg-session = { path = "../edda-pg-session" }
 flate2 = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 fs2 = "0.4"
 anyhow.workspace = true
 serde.workspace = true

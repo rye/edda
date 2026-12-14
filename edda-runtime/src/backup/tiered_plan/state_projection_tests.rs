@@ -98,7 +98,7 @@ async fn fixture(pg: &IsolatedPostgres) -> anyhow::Result<IsolatedDatabase> {
 			.join(",");
 		sqlx::raw_sql(&format!(
 			"CREATE TABLE {}({cols},PRIMARY KEY({}))",
-			table.name,
+			table.relation(),
 			table.key.join(",")
 		))
 		.execute(&mut conn)
@@ -154,7 +154,7 @@ async fn fixture(pg: &IsolatedPostgres) -> anyhow::Result<IsolatedDatabase> {
 		sqlx::query_with(
 			&format!(
 				"INSERT INTO {} VALUES({})",
-				table.name,
+				table.relation(),
 				expressions.join(",")
 			),
 			args,
@@ -388,7 +388,7 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 		tx.rollback().await?;
 	}
 	// Every SQL guard refuses with metadata only; all raw projections are NULL.
-	sqlx::query("UPDATE edda_galaxy.baseline_chunk SET payload=$1")
+	sqlx::query("UPDATE edda_galaxy.system_record_chunk SET payload=$1")
 		.bind(vec![0u8; 70000])
 		.execute(&mut db)
 		.await?;
@@ -420,7 +420,7 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 		),
 	] {
 		if l.data_row_bytes == 1024 {
-			sqlx::query("UPDATE edda_galaxy.baseline_chunk SET payload=$1")
+			sqlx::query("UPDATE edda_galaxy.system_record_chunk SET payload=$1")
 				.bind(vec![0u8; 2048])
 				.execute(&mut db)
 				.await?;

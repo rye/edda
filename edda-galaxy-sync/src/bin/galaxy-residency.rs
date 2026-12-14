@@ -202,6 +202,7 @@ async fn run(cli: Cli) -> Result<Value> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+	edda_pg_session::set_default_application_name("edda-galaxy-residency");
 	match run(Cli::parse()).await {
 		Ok(mut value) => {
 			value.sort_all_objects();

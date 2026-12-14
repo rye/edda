@@ -98,7 +98,7 @@ async fn old_exclusion_must_precede_repeatable_snapshot() -> Result<()> {
 			migrate_tiered(&mut writer).await?;
 			let system=json!({"id64":1,"name":"Old retained","coords":{"x":200_000,"y":0,"z":0},"date":"2026-10-18T00:00:00Z"});
 			crate::ingest_spansh_chunk(&mut writer,&[system],"old").await?;
-			let old:String=sqlx::query_scalar("SELECT chunk FROM edda_galaxy.baseline_system WHERE address='1'").fetch_one(&mut writer).await?;
+			let old:String=sqlx::query_scalar("SELECT chunk FROM edda_galaxy.system_record_location WHERE address='1'").fetch_one(&mut writer).await?;
 			sqlx::query("SELECT pg_advisory_lock(3671360037)").execute(&mut writer).await?;
 			let mut stale=database.connect().await?;
 			let pid:i32=sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut stale).await?;
@@ -125,7 +125,7 @@ async fn old_exclusion_must_precede_repeatable_snapshot() -> Result<()> {
 				let changed=json!({"id64":1,"name":"New retained","coords":{"x":200_000,"y":0,"z":0},"date":"2026-11-01T00:00:00Z"});
 				// Reentrant old exclusion belongs to this fixture writer only.
 				crate::ingest_spansh_chunk(&mut writer,&[changed],"new").await?;
-				let new:String=sqlx::query_scalar("SELECT chunk FROM edda_galaxy.baseline_system WHERE address='1'").fetch_one(&mut writer).await?;
+				let new:String=sqlx::query_scalar("SELECT chunk FROM edda_galaxy.system_record_location WHERE address='1'").fetch_one(&mut writer).await?;
 				assert_ne!(new,old);
 				sqlx::query("SELECT pg_advisory_unlock(3671360037)").execute(&mut writer).await?;
 				assert_eq!(tokio::time::timeout(Duration::from_secs(5),task).await??? ,old);

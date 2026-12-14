@@ -253,8 +253,8 @@ pub(crate) async fn project_eddn(
 	{
 		return Ok(());
 	}
-	// Lock the entity even on a duplicate receipt. Baseline writes take the
-	// exclusive baseline lock before touching entities, so membership and the
+	// Lock the entity even on a duplicate receipt. Record writes take the
+	// exclusive record write lock before touching entities, so membership and the
 	// competing Scan stay stable until the sparse write commits.
 	let scan: Option<Value> = sqlx::query_scalar(
 		"SELECT data->'valueScan' FROM edda_galaxy.entity

@@ -144,7 +144,12 @@ impl Fixture {
 
 async fn retained_tables(db: &mut PgConnection) -> Result<Vec<Value>> {
 	let mut tables = Vec::new();
-	for name in ["baseline_chunk", "baseline_system", "entity", "evidence"] {
+	for name in [
+		"system_record_chunk",
+		"system_record_location",
+		"entity",
+		"evidence",
+	] {
 		tables.push(
 			sqlx::query_scalar(&format!(
 				"SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]') FROM edda_galaxy.{name} t"
@@ -368,7 +373,7 @@ async fn prove_group_recovery(mut db: PgConnection, options: PgConnectOptions) -
 
 	// Fail the second chunk after the first chunk has released its savepoint.
 	let empty = retained_tables(&mut db).await?;
-	sqlx::query("ALTER TABLE edda_galaxy.baseline_system ADD CONSTRAINT reject_fixture_address CHECK (address <> '65')")
+	sqlx::query("ALTER TABLE edda_galaxy.system_record_location ADD CONSTRAINT reject_fixture_address CHECK (address <> '65')")
 		.execute(&mut db)
 		.await?;
 	let writes = Arc::new(AtomicUsize::new(0));
@@ -398,14 +403,16 @@ async fn prove_group_recovery(mut db: PgConnection, options: PgConnectOptions) -
 	assert_eq!(prepared.load(Ordering::Relaxed), 2);
 	assert!(!fixture.checkpoint().exists());
 	assert_eq!(retained_tables(&mut db).await?, empty);
-	sqlx::query("ALTER TABLE edda_galaxy.baseline_system DROP CONSTRAINT reject_fixture_address")
-		.execute(&mut db)
-		.await?;
+	sqlx::query(
+		"ALTER TABLE edda_galaxy.system_record_location DROP CONSTRAINT reject_fixture_address",
+	)
+	.execute(&mut db)
+	.await?;
 
 	// Signal stop while the first chunk is inside the outer transaction.
 	let error = fixture
 		.run(|phase, _, error, stop| {
-			if matches!(phase, Phase::BaselineSystem) && !error {
+			if matches!(phase, Phase::RecordLocation) && !error {
 				stop.store(true, Ordering::Relaxed);
 			}
 		})
@@ -442,7 +449,7 @@ async fn prove_group_recovery(mut db: PgConnection, options: PgConnectOptions) -
 			END IF;
 			RETURN NEW;
 		END $$;
-		CREATE TRIGGER spansh_retry BEFORE INSERT ON edda_galaxy.baseline_system
+		CREATE TRIGGER spansh_retry BEFORE INSERT ON edda_galaxy.system_record_location
 			FOR EACH ROW EXECUTE FUNCTION public.fail_spansh_once();
 	",
 	)
@@ -504,7 +511,7 @@ async fn prove_group_recovery(mut db: PgConnection, options: PgConnectOptions) -
 	let mut refused = false;
 	let error = fixture
 		.run(move |phase, _, _, _| {
-			if matches!(phase, Phase::BaselineSystem) && !refused {
+			if matches!(phase, Phase::RecordLocation) && !refused {
 				configure_budget(&fixture_root, u64::MAX / 2).unwrap();
 				thread::sleep(Duration::from_millis(225));
 				refused = true;
@@ -746,7 +753,7 @@ fn deadline_fixture(
 	})
 }
 
-// Wait until a baseline membership lookup from the writer, or from a
+// Wait until a record membership lookup from the writer, or from a
 // preparation reader, is blocked on the table lock.
 async fn wait_for_blocked_lookup(probe: &mut PgConnection, writer: bool) -> Result<()> {
 	timeout(Duration::from_secs(12), async {
@@ -754,7 +761,7 @@ async fn wait_for_blocked_lookup(probe: &mut PgConnection, writer: bool) -> Resu
 			let waiting: bool = sqlx::query_scalar(
 				"SELECT EXISTS (SELECT FROM pg_stat_activity
 				 WHERE datname=current_database() AND wait_event_type='Lock'
-				 AND query LIKE 'SELECT address, chunk, ordinal FROM edda_galaxy.baseline_system%'
+				 AND query LIKE 'SELECT address, chunk, ordinal FROM edda_galaxy.system_record_location%'
 				 AND (application_name=$1)=$2)",
 			)
 			.bind(WRITER)
@@ -788,7 +795,7 @@ async fn slow_preparation_and_unlocked_fallback() -> Result<()> {
 			fixture.preparation.deadline = Duration::from_secs(3);
 		}
 		let mut lock = blocker.begin().await?;
-		sqlx::query("LOCK TABLE edda_galaxy.baseline_system IN ACCESS EXCLUSIVE MODE")
+		sqlx::query("LOCK TABLE edda_galaxy.system_record_location IN ACCESS EXCLUSIVE MODE")
 			.execute(&mut *lock)
 			.await?;
 		let (failures, fallbacks) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
@@ -810,7 +817,7 @@ async fn slow_preparation_and_unlocked_fallback() -> Result<()> {
 				let free: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(3671360037)")
 					.fetch_one(&mut probe)
 					.await?;
-				assert!(free, "fallback lookup held the baseline write lock");
+				assert!(free, "fallback lookup held the record write lock");
 				// Let a reader that started after the first one expire too.
 				tokio::time::sleep(Duration::from_secs(1)).await;
 			} else {
@@ -851,7 +858,7 @@ async fn stop_interrupts_slow_preparation() -> Result<()> {
 			fixture.preparation.deadline = Duration::from_secs(3);
 		}
 		let mut lock = blocker.begin().await?;
-		sqlx::query("LOCK TABLE edda_galaxy.baseline_system IN ACCESS EXCLUSIVE MODE")
+		sqlx::query("LOCK TABLE edda_galaxy.system_record_location IN ACCESS EXCLUSIVE MODE")
 			.execute(&mut *lock)
 			.await?;
 		let stop = Arc::new(AtomicBool::new(false));
@@ -970,7 +977,7 @@ async fn exact_replay_preserves_rows_evidence_and_checkpoint() -> Result<()> {
 		fixture.run(|_, _, _, _| {}).await?;
 		let seed = retained_tables(&mut db).await?;
 		let replay_cutoffs: Vec<String> = sqlx::query_scalar(
-			"SELECT source_batch[3] FROM edda_galaxy.baseline_system WHERE source_batch IS NOT NULL ORDER BY address",
+			"SELECT source_batch[3] FROM edda_galaxy.system_record_location WHERE source_batch IS NOT NULL ORDER BY address",
 		)
 		.fetch_all(&mut db)
 		.await?;
@@ -984,7 +991,12 @@ async fn exact_replay_preserves_rows_evidence_and_checkpoint() -> Result<()> {
 			)
 			.execute(&mut db)
 			.await?;
-			for table in ["baseline_chunk", "baseline_system", "entity", "evidence"] {
+			for table in [
+				"system_record_chunk",
+				"system_record_location",
+				"entity",
+				"evidence",
+			] {
 				sqlx::raw_sql(&format!(
 					"CREATE TRIGGER reject_replay_write BEFORE INSERT OR UPDATE OR DELETE
 					 ON edda_galaxy.{table} FOR EACH STATEMENT EXECUTE FUNCTION public.reject_replay_write()"

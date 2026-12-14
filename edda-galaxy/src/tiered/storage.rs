@@ -1126,11 +1126,12 @@ pub(super) async fn ingest_retained_details_tx(
 		held.0 && held.1 && !held.2,
 		"retained conversion exclusion or lock order missing"
 	);
-	let current: Option<(String, i32)> =
-		sqlx::query_as("SELECT chunk,ordinal FROM edda_galaxy.baseline_system WHERE address=$1")
-			.bind(reference.key.address.to_string())
-			.fetch_optional(&mut **tx)
-			.await?;
+	let current: Option<(String, i32)> = sqlx::query_as(
+		"SELECT chunk,ordinal FROM edda_galaxy.system_record_location WHERE address=$1",
+	)
+	.bind(reference.key.address.to_string())
+	.fetch_optional(&mut **tx)
+	.await?;
 	ensure!(
 		current == Some((reference.chunk.clone(), i32::from(reference.ordinal))),
 		"retained conversion reference mismatch"

@@ -1,9 +1,38 @@
 # Edda UI
 
-Open `/` or `/backfill` for import progress, write latency, and throughput,
-`/galaxy` for coverage and system density, `/explorer` for the full-screen
-galaxy explorer, or `/events` for Live events.
-These routes share one React shell, theme, and authenticated collector
+The dashboard has five pages. `/` opens the first.
+
+| Page | Shows |
+| --- | --- |
+| `/galaxy` | Coverage timeline and the system density map |
+| `/explorer` | Full-screen [galaxy explorer](#galaxy-explorer) |
+| `/search` | [Searches](#search) for markets, stations and systems |
+| `/commander` | The commander's journal-derived state |
+| `/backend` | Operational views, one section per path |
+
+Backend has these sections. `/backend` opens the first, and an unknown section
+shows a message with the section links.
+
+| Section | Path | Shows |
+| --- | --- | --- |
+| EDDN ingest | `/backend/ingest` | [Whether capture is healthy](#eddn-health), and public events near the commander |
+| Live events | `/backend/events` | The collector's live event list and inspector, and voice controls |
+| Backfill | `/backend/backfill` | Import progress and Spansh maintenance |
+| Write timing | `/backend/timing` | Write latency and throughput by phase for imports and EDDN |
+| Query performance | `/backend/query-performance` | Collector state, findings and the costliest database statements |
+| Snapshots | `/backend/snapshots` | Store and import snapshot totals, Spansh coverage, gaps and density |
+| Storage & maintenance | `/backend/storage` | Database sizes, activity and maintenance operations |
+
+Only the open section is mounted, so only its feeds are requested. EDDN ingest
+polls its feed every second while it is open, and leaving it clears its retained
+events and delivery filter. The collector stream is the exception: it stays open
+on every page because voice and Commander depend on it.
+
+`/backfill`, `/events`, `/ingest` and `/storage` redirect to the section of the
+same name, and `/next/backfill` redirects to `/backend/backfill`. Both the
+server and the client router redirect and keep query parameters.
+
+The pages share one React shell, theme, and authenticated collector
 connection. The collector feeds a bounded in-memory list across React route
 changes. Freeze holds the displayed rows while intake continues. Clear
 removes the retained rows. Leaving Live events resets its filters, freeze,
@@ -16,35 +45,243 @@ current shell session. Trusted-device mode uses the announcement WebSocket,
 and token mode uses authenticated announcement SSE.
 
 Bun injects an external bridge into the legacy HTML so its tabs and old
-hashes open their React routes. The React Ingest view shows capture health
-and retry state when the Rust API hosts EDDN capture. Status requests back
-off on errors and stop if the API returns 404.
+hashes open their React routes.
+
+### Add a Backend section
+
+1. Add a component file under `src/next/backend/`. It takes no props and
+   fetches its own feeds, for example
+   `useFeed("write-timing", useContext(sessionContext))`. Leave out the `h1`:
+   the layout renders the label and description.
+2. Add an entry with `id`, `label`, `description` and `component` to
+   `src/next/backend/sections.tsx`. Its position sets the navigation order. The
+   `id` is the path, in lowercase words joined by hyphens.
+3. Add the section to the table above, and its id and feed paths to
+   `test/backend.test.tsx`, which checks that it requests nothing else.
+
+The navigation and route come from the registry. The server and service worker
+need no change, because they serve the shell for any well-formed section path.
 
 ## Upgrade notes
 
 The Bun server must be restarted to serve the new routes and bundle,
-including `/explorer` and the explorer feeds. The dashboard database login
+including `/backend`, `/explorer`, the explorer feeds and `/search`. Restart the Rust API
+as well before using `/search`: it serves the two
+[dashboard search routes](../../docs/GALAXY-QUERY.md#dashboard-routes). Search
+needs no migration. The dashboard database login
 needs `SELECT` on `edda_galaxy.explorer_generation` and
 `edda_galaxy.explorer_tile` from migration 0057. The migration grants it only
 to the bound public reader; grant it to a separate dashboard login, as was
-done for `edda_galaxy.entity`. Open a
-React route online to register the service worker under the root scope.
-The React manifest has a separate app identity and starts at `/events`. The React
-worker caches public shell assets and leaves private API requests on the
-network. The legacy worker retains its own scope and cache, so a previously
+done for `edda_galaxy.entity`. The EDDN health and outcomes cards and the
+Galaxy page's coverage timeline also need `SELECT` on
+`edda_galaxy.eddn_worker_status` from migration 0058, which grants it to
+nobody. Without it the timeline still opens, and shows live EDDN as unknown.
+
+`/backend/query-performance` needs migration 0060, and the dashboard login needs
+`SELECT` on the report's tables. Run this in the galaxy database, with the login's
+name:
+
+```sql
+GRANT USAGE ON SCHEMA edda_galaxy TO dashboard_login;
+GRANT SELECT ON edda_galaxy.query_statement, edda_galaxy.query_component,
+	edda_galaxy.query_window, edda_galaxy.query_window_summary,
+	edda_galaxy.query_finding, edda_galaxy.query_collector_status TO dashboard_login;
+```
+
+The login needs no access to `pg_stat_statements`. Until both are done the section
+says which one is missing.
+
+After the restart, open a React route online to register or update the service
+worker under the root scope. An updated worker takes over once every open
+dashboard tab and app window has closed; until then `/backend` paths may not
+open offline. The worker caches public shell assets, answers offline page
+loads with the cached shell, and leaves private API requests on the network.
+
+The React manifest keeps its app identity, `/events`, and starts at
+`/backend/events`. An installed app that still starts at `/events` is
+redirected, online and offline. The legacy worker retains its own scope and cache, so a previously
 installed app can still open a cached legacy shell while offline.
 
-Backfill polls one timing feed. The latency legend toggles individual series,
+### EDDN health
+
+`/backend/ingest` opens with one verdict on EDDN capture, the reason for it, and
+the numbers behind it. It reads the status that the projection worker publishes
+to the database at each checkpoint and at least every 15 seconds. Without a
+dashboard database the verdict is Unknown, even when the API reads a local spool
+for the event list, because the card needs the published status. The exception is
+a failure of capture hosted by the API.
+
+Every worker with a current report is judged, and the card shows the one with the
+worst verdict: Not capturing, then Falling behind, Unknown and Healthy. When more
+than one is live, the card names the worker it shows. **Details** lists the
+others with their verdicts, and workers without a current report. If no worker is
+live, the most recently updated one is shown.
+
+| Verdict | Means | Check |
+| --- | --- | --- |
+| Healthy | Messages are being saved, and the worker is keeping up or catching up | Nothing |
+| Falling behind | Messages are being lost, or processing is well behind live traffic | The worker's log and database load for a growing backlog, the host's load for lost messages, disk space and the queue quota for the spool |
+| Not capturing | New messages are not being saved | The listener process and its network, and whether the game servers are down for maintenance |
+| Unknown | There is no current evidence either way | What the reason names: the worker, the listener, the dashboard database or its grants |
+
+The first rule that matches decides the verdict. The thresholds are constants in
+`src/next/eddn-health.ts`.
+
+| Evidence | Threshold | Verdict |
+| --- | --- | --- |
+| Capture hosted by the Rust API | Failed, in a response at most 30 seconds old, while no live worker shows messages being saved | Not capturing |
+| Worker status | Feed not configured, migration missing, no worker, or no listener report | Unknown |
+| This page's last status response | More than 30 seconds ago | Unknown |
+| Worker's last report | More than 90 seconds ago | Unknown |
+| Spool usage | At least 100% of its quota | Not capturing |
+| Last saved message | More than 120 seconds ago, or none in the 120 seconds since the listener was first seen connected | Not capturing |
+| Messages lost on receive | Any increase in the last 2 minutes | Falling behind |
+| Backlog of 60 seconds or more | Growing, steady, or more than 30 minutes from clearing | Falling behind |
+| Spool usage | At least 90% of its quota | Falling behind |
+| Backlog of 60 seconds or more | Less than 20 seconds of reports to compare | Unknown, until the direction is known |
+| Listener's clock | More than 30 seconds ahead, until the message count settles whether messages are saved | Unknown |
+| Anything else | Includes a backlog that clears within 30 minutes | Healthy |
+
+The backlog is judged by age, not by count: the messages waiting divided by the
+arrival rate. The rate comes from the reports this browser has seen over the last
+2 minutes. Until there are 20 seconds of them, or when the rate is below 5
+messages per second, the normal live rate of 25 per second is used. A backlog
+that changes by less than 2% of the arrival rate is steady. The trend survives a
+change of section and starts over when the worker restarts, the listener's drop
+counter falls or a sequence moves backward. A listener that only reconnects does
+not reset it.
+
+The age of the last saved message comes from the listener's clock and is compared
+with the database's, so the count of saved messages is checked too. A count that
+rose in the last 2 minutes proves that messages are being saved, and one that has
+not moved for more than 2 minutes shows that they are not, whatever the clock
+says. The card then shows an estimated age.
+
+When the worker's report or this page's last response is too old, the figures are
+headed **As of the last report** and no longer claim a current backlog or age. A
+page that was hidden shows **Checking…** for up to 10 seconds while it fetches
+the current status.
+
+From 70% spool usage the card adds a warning without changing the verdict;
+40–50% is normal. Usage is the saved bytes over the quota. The spool's file size
+stays at its peak and is shown only under **Details**. Spool usage appears only
+when the worker reports it. The spool refuses messages that would exceed its
+quota, so it can stop capture before it reaches 100%. When nothing is being saved
+and usage is at least 90%, the card names the spool as the likely cause.
+
+**Lost on receive** counts only messages dropped because the listener's receive
+buffer was full, since the listener started. Messages missed while disconnected
+or refused by a full spool are not in it. An old count that no longer increases
+does not change the verdict.
+
+When the Rust API hosts capture, **Capture on this server** shows its
+connection, restarts, next retry and last error. Those requests back off on
+errors and stop if the API returns 404.
+
+The captions under **EDDN events** describe only that list. The list can skip
+messages that are no longer kept for viewing or cannot be read by the API. The
+worker had already acknowledged each of them, so they do not mean data was lost.
+
+`GET /v1/dashboard/galaxy/eddn-status` is the feed behind the card and the
+live EDDN lane of the [coverage timeline](#live-eddn-capture). It reports
+`not_configured`, `migration_required`, `no_worker_status`, `unavailable`, or
+`available` with up to 8 `workers`, most recently updated first. Each worker is
+its `edda_galaxy.eddn_worker_status` row, with `ack`, `captured_through` and
+`pending` as decimal strings; columns and listener keys added later pass
+through. `sample_age_seconds` and `last_durable_age_seconds` are measured with
+the database clock. The second is null when the listener reports no valid time
+and negative when its clock is ahead.
+
+The read runs in a read-only transaction under a 750 ms statement timeout and a
+2 s response deadline. Concurrent requests share one read, and Bun reuses the
+result for 2 s with its ages advanced. The dashboard database login needs
+`USAGE` on the `edda_galaxy` schema and `SELECT` on
+`edda_galaxy.eddn_worker_status`; without them the feed is `unavailable`.
+
+### EDDN message outcomes
+
+Below EDDN health, **What became of captured messages** says what the worker did
+with them. It opens with whether any message was rejected, what is unhandled and
+how many messages are kept for a later [replay](../../docs/GALAXY-SYNC.md). It
+describes the worker that the health card shows, reads the same response and
+gives no verdict on capture or the spool.
+
+| Group | Worker's classes | Means |
+| --- | --- | --- |
+| Handled | `applied`, `duplicate`, `ignored`, `identity_conflict` | Stored, or nothing new to store. A plotted route that contradicts stored systems is not applied |
+| Not for live data | `test_message`, `ignored_outside_scope` | Test messages, or outside the worker's area |
+| Unsupported | `unsupported_schema`, `unsupported_event` | Of a kind Edda could not use on arrival, which is normal. They stay here until a replay, also after Edda supports them |
+| Waiting for a known system | `deferred_unlocated_or_ambiguous` | The system was not known or not certain on arrival, or the first outcome was not recorded. They stay here until a replay |
+| Rejected | `rejected` | Failed with an error, or with an outcome the worker did not know |
+
+Any other class is a group of its own, under the worker's name for it.
+
+The warning covers only rejected messages that are still kept. It ends once they
+are replayed or discarded, although the total still includes discarded ones. If
+the list of kinds is full and omits kept messages, the warning says that there may
+be more. The worker publishes no error text. To read it, query the spool on the
+worker's host:
+
+```sh
+sqlite3 -readonly "$ROOT/outcomes.sqlite" \
+  "SELECT sequence, schema, event, reason FROM held WHERE classification = 'rejected'"
+```
+
+Totals come from the worker's counters, never from the list of kinds, which holds
+at most 64 entries. A full list is marked as possibly incomplete. The totals count
+messages since the worker began to record outcomes, each message once. A replay
+moves a message to its new outcome, so a total can go down. Fewer messages can be
+kept than are unhandled, because an operator can discard kept ones. More can be
+kept when a repeated projection could not use a message that was handled before;
+such a message keeps its first count. Messages in
+the spool without a recorded outcome are stated separately and are in no group.
+
+**Unhandled kinds** lists schema, event, reason, messages, kept messages and the
+last time seen, with rejected kinds first. **Details** has the handled kinds and
+the worker's own class names.
+
+The figures need the `outcomes` column of `edda_galaxy.eddn_worker_status`, which
+migration 0061 adds, and a worker that publishes it. The card works before the
+column exists and then says what is missing. No unavailable state shows a zero.
+
+| State | Shown |
+| --- | --- |
+| No `outcomes` column | Unavailable: apply migration 0061 |
+| `outcomes` is null | Unavailable: the worker predates the totals or could not read them |
+| Unknown version, or a value that cannot be read | Unavailable, with that reason |
+| No feed or no worker | Unavailable, with a pointer to the health card's reason |
+| Worker's report or this page's response too old | The figures, headed **As of the last report** |
+
+### Query performance
+
+`/backend/query-performance` reads the report that
+`edda-galaxy-sync performance report` prints: the last 24 hours, with up to 30
+findings and 30 statements. The collector that fills it runs inside
+`edda-galaxy-sync maintain`; see [query performance](../../docs/QUERY-PERFORMANCE.md).
+
+The section shows whether the collector is running and what to do if it is not.
+Each finding gives its likely cause, the evidence and a next step. Each
+statement opens to its full text and an estimated plan. Statement text and plans
+hold placeholders, never the values a query ran with. The feed reports
+`migration_required` when the tables are missing and `permission_required` when
+the login cannot read them.
+
+### Write timing
+
+`/backend/timing` has the only write timing chart. It covers import and EDDN
+phases and polls one feed. The latency legend toggles individual series,
 whole rows or percentile columns, and remembers the selection in browser
 storage. The initial selection shows p99 and Max for the available
 `chunk_write`, `commit` and `checkpoint` phases, or the first three phase names
-if none are present. Colors follow the phase, never its rank or visibility.
+if none are present. It adds the first EDDN phase when none of those come from
+EDDN. Colors follow the phase, never its rank or visibility.
 The eight most-used phases each own one of eight validated colors, with the
 three defaults first. The other known phases (`apply`, `evidence_prune` and the
-`baseline_*` phases) reuse a color and add point markers. Unknown phase names
+`record_*` phases) reuse a color and add point markers. Unknown phase names
 hash into the eight colors and are also marked. A phase reported by both
-sources keeps its color, and its `eddn` series draws at reduced opacity. Legend
-rows and readout labels name the source, for example `import · commit` and
+sources keeps its color, and `eddn` series draw at reduced opacity. Legend
+rows and readout labels always name the `eddn` source, and name `import` when
+both sources report the phase, for example `import · commit` and
 `eddn · commit`. Their series can be toggled independently. Percentile lines
 are steps that hold each window's value back to the previous window end. Use the plot's arrow keys to inspect a time window.
 
@@ -55,6 +292,8 @@ scale. Hover or use the arrow keys in any plot to inspect that window across
 the stack. The same legend controls both layouts. A family collapses to its
 title when all of its series are hidden. The latency data table lists each
 phase's family.
+
+### Backfill
 
 Backfill lists `active` imports first. Complete, superseded and stopped
 imports sit behind **Show finished imports (N)**, where N counts them, and the
@@ -67,9 +306,10 @@ a classification stay visible. See
 
 The Galaxy page opens with one coverage timeline. It reads the imports feed for
 the live Spansh chain from the maintenance status. When that is unavailable, it
-uses the `spansh_coverage` recorded in the latest coverage snapshot. EDDN spans
-come from the store snapshot's evidence section. The chart has one horizontal
-UTC time axis and these lanes:
+uses the `spansh_coverage` recorded in the latest coverage snapshot. Live EDDN
+capture comes from the `eddn-status` feed, and other EDDN spans from the store
+snapshot's evidence section. The caption names the state of both sources. The
+chart has one horizontal UTC time axis and these lanes:
 
 - **Full dump**: from the start of the axis to the dump's cutoff, which is
   marked with a tick. An incomplete dump is drawn dashed, and its details
@@ -79,26 +319,78 @@ UTC time axis and these lanes:
   generations are solid. Generations that add no coverage sit on a thinner
   track: active ones are outlined, stopped or incomplete ones are dashed, and
   superseded ones are hatched.
-- **EDDN live**: runs of consecutive UTC days with live observations. Its
-  hover details include the capture start.
+- **EDDN live**: what the [capture record](#live-eddn-capture) establishes. The
+  thinner track before it shows UTC days with live observations in the store
+  snapshot, which do not rule out gaps within a day.
 - **EDDN archives**: the first to last archive observation.
 
-The EDDN lanes appear only when a store snapshot reports them. Behind the lanes,
-a tinted band marks the chain's `continuous_since` to `covered_until`. Each
-gap in the chain is shaded across the Spansh lanes and labeled beneath the
-plot. An accepted gap uses a gray hatch. An unaccepted gap uses a red fill and
-the label **Unaccepted gap**. A dashed marker labeled **Next** shows the next
-expected cutoff, the first 22:00 UTC after the covered end plus the 15-minute
-join tolerance. When labels beneath the plot would overlap, unaccepted gaps
-keep theirs first, then the next marker, then accepted gaps. A gap without a
-label is still shaded, focusable and listed in **Timeline data**.
+The Spansh lanes and **EDDN live** always have a row. **EDDN archives** appears
+only when a store snapshot reports it. Behind the lanes, a tinted band marks the
+chain's `continuous_since` to `covered_until`. Each gap in the chain is shaded
+across the Spansh lanes and labeled beneath the plot. An accepted gap uses a gray
+hatch. An unaccepted gap uses a red fill and the label **Unaccepted gap**.
+
+A solid line labeled **Now** crosses every lane, and the future to its right is
+lightly shaded. It follows the database's clock, carried forward from the last
+response, so a wrong clock in the browser or on the dashboard's host does not move
+it. When no worker has reported, it follows the dashboard host's clock. It advances every
+30 seconds without a request, stops while the page is hidden and catches up when
+the page is shown again.
+
+A dashed marker labeled **Next** shows the next expected cutoff, the first 22:00
+UTC after the covered end plus the 15-minute join tolerance. Its details say how
+soon it is due or how long it is overdue. When it nearly coincides with Now, it
+is drawn 5 pixels to the side. Labels beneath the plot that would overlap move a
+little sideways or are left out. **Next** is placed first, then unaccepted gaps,
+EDDN gaps and accepted gaps. A gap without a label is still drawn, focusable and
+listed in **Timeline data**.
 
 Hover over or focus a segment, gap or marker to see its artifact, cutoffs,
 window, ordinal, source progress and status in the details region below the
-chart. Zoom buttons switch between all history and the last 90, 30 or 7 days.
-Layer toggles hide or show each lane, the covered band, gaps and the next
-marker. The browser remembers both the zoom and the layers. **Timeline data**
-lists every segment and gap as a table.
+chart. Zoom buttons switch between all history and the last 90, 30 or 7 days
+before Now. Each range ends a little after the later of Now and Next. Layer
+toggles hide or show each lane, the covered band, gaps, Now and the next marker.
+The browser remembers both the zoom and the layers. **Timeline data** lists every
+segment, gap and marker as a table.
+
+#### Live EDDN capture
+
+The lane shows one worker: the one whose listener has saved a message recently,
+else one that still reports, else the last to report. A worker without a listener
+report is shown only when there is no other. Ties go by host and spool path. The
+lane uses the thresholds and evidence of [EDDN health](#eddn-health).
+
+| Worker status | Lane |
+| --- | --- |
+| Reported in the last 90 seconds, last message saved in the last 120 seconds | The bar reaches Now |
+| Reported in the last 90 seconds, last message saved earlier | The bar ends at the last saved message, and an open capture gap follows |
+| Not reported for 90 seconds | The bar ends at the last saved message, and the time since is **Unknown** |
+| No response for 30 seconds | The same, with how long ago this page last received a status |
+| No usable time for the last saved message | The time after the last recorded receipt is **Unknown** |
+| No worker, no listener report, missing migration or no response yet | The time after the last snapshot day is **Unknown**, and its details give the reason |
+
+When the last report is no longer current, a gap that was open in it is drawn up to
+that report. When the page is shown again after a pause, it says that it is checking
+for up to 10 seconds while it waits for a current status.
+
+`listener.capture` gives the start of the record and its gaps. A worker that does
+not report it shows only the time since its listener last connected. Time before
+the record that has no snapshot day is also **Unknown**, drawn on the thinner track
+with the reason "No capture record for this time". Only one unknown span is
+labeled. **Timeline data** lists them all, including those too narrow for a
+keyboard stop.
+
+A listener clock can differ from the database's. A last save more than 30 seconds
+ahead is not used, and nothing is drawn past Now. When the clock is behind, a
+message count that rises while the page is open still shows that capture is
+current. Until the page has seen it rise, the lane can show a gap. The times of
+recorded gaps are the listener's own and are not corrected.
+
+A capture gap of 60 seconds or more breaks the bar. A shorter one, such as a
+routine reconnect, is a tick beneath it. Gaps too narrow to tell apart share one
+mark that gives their count, total length and causes. These are gaps in EDDN
+capture, not in the Spansh chain, and stay in their lane. The **Gaps** toggle
+covers both.
 
 ## Install and verify
 
@@ -136,9 +428,10 @@ Rust can serialize an integral rate as `0.0` and Bun as `0`.
 EDDA_UI_PARITY=1 bun test test/parity.test.ts
 ```
 
-`test/tile-postgres.test.ts` runs the explorer feeds against a disposable
-cluster on a private Unix socket whenever `initdb` and `postgres` are on `PATH`
-or in `EDDA_UI_PG_BIN`, and is skipped otherwise.
+`test/tile-postgres.test.ts` and `test/eddn-status-postgres.test.ts` run the
+explorer and EDDN status feeds against a disposable cluster on a private Unix
+socket whenever `initdb` and `postgres` are on `PATH` or in `EDDA_UI_PG_BIN`,
+and are skipped otherwise.
 
 CI installs Bun with `mise install`, which checks the download against the
 SHA-256 in `mise.lock`, then runs `mise run ui`. The isolated PostgreSQL parity test is local and opt-in.
@@ -214,8 +507,9 @@ boundary. For access beyond loopback, put TLS in front of the UI when carrying
 reader credentials.
 
 Bun serves the legacy shell, assets and session endpoint, the React shell and
-bundle, and six native feeds under `/v1/dashboard/galaxy/`:
-`write-timing`, `coverage`, `imports`, `density`, `explorer` and
+bundle, and eight native feeds under `/v1/dashboard/galaxy/`:
+`write-timing`, `coverage`, `imports`, `query-performance`, `density`,
+`eddn-status`, `explorer` and
 `explorer/tiles/{generation}/{level}/{x}/{z}`. The snapshot feeds share the
 Rust SQL. Native reads preserve the original JSON numeric tokens on the wire. Bun streams other `/v1/*` and
 `/health` routes to Rust, including SSE and both dashboard WebSocket streams.
@@ -230,6 +524,43 @@ under a 750 ms statement timeout, shares the result with identical requests,
 and reports `busy` for others. The map falls back to the snapshot when the feed
 is unavailable. The import map continues to show historical import coverage.
 
+### Search
+
+`/search` has one tab per search:
+
+- **Commodities** finds markets to buy from or sell to, through
+  `POST /v1/dashboard/search/commodities`.
+- **Stations** finds stations that offer every chosen service, through
+  `POST /v1/dashboard/search/stations`.
+- **Systems** finds the nearest systems by name, main star class, population,
+  allegiance, number of bodies and age, through
+  `POST /v1/dashboard/search/systems`. Unknown values never match a cutoff. A
+  blank radius means 100 ly, or no limit with a name. When the search runs out
+  of time, the page says within which distance the results are complete.
+- **Exploration** finds the nearest bodies with no footfall reported, a high
+  estimated scan value or biological signals, through
+  `POST /v1/dashboard/search/exploration`. "No footfall reported" is what a
+  public scan said at the time shown. Someone may have landed since.
+
+Every search is measured from the commander's last confirmed position unless a
+center system is chosen. The result names the center that was used and how old
+that position is. On this page the searches need the legacy galaxy layout; with
+the tiered layout, only a buy search without pad or arrival options works,
+through the API. A search runs on submit, or on arrival with a complete link,
+and never while typing. Back and forward show the earlier answer. Results start
+in the API's order, and each column header sorts the rows already loaded.
+Unknown values sort last.
+
+The URL holds the whole search, with defaults left out, for example
+`/search?mode=commodities&commodity=Gold&side=sell&radius_ly=50`. `system` is
+the center's address. A link with an unusable value shows the problem and waits
+for a corrected search.
+
+Each search is a declaration in `src/next/search-modes.tsx`: its fields, request
+builder, row mapping and columns. The form, URL state, results table and error
+messages are shared. `stationServices` there must match `STATION_SERVICES` in
+`edda-domain/src/query.rs`; a test compares them.
+
 ### Galaxy explorer
 
 `/explorer` fills the window below the dashboard header with one canvas. It
@@ -241,17 +572,26 @@ the 3D view. With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
 screen, `[` and `]` step the age threshold, Enter selects at the center and
 Escape closes the selection. `/` focuses the explorer's system search; choosing
-a result flies to the system.
+a result flies to the system. **Commander** and `C` fly to the commander's
+confirmed location from `/v1/dashboard/commander/context`; the button is
+disabled when that feed has no location.
+
+The map is a density cloud with individual systems drawn over it as points
+where they are far enough apart on screen to tell from one another. Brightness
+is systems per square light year of the view on a fixed scale, so it does not
+change with zoom. **Color by** chooses what the hue shows: one hue, how long
+ago systems were last seen, or the share not seen within the "Not seen in"
+threshold. The legend names the current reading.
 
 When a tile generation is available, the explorer draws tiles by level of
-detail: at most 96 tiles and 400,000 points per frame, four requests at a time,
+detail: at most 128 tiles and 300,000 points per frame, four requests at a time,
 and a 256-tile cache. Clicking a drawn system opens the inspector. Without a
 generation, it draws the coverage snapshot's galaxy grid as one flat layer of
 cells and says why tiles are absent. Clicking a cell in either source lists up
 to 50 of its systems through `GET /v1/galaxy/systems`.
 
-"Not seen in" colors cells and systems older than the chosen threshold and
-lists matches for the current view or a drawn box. With tiles, the list is
+"Not seen in" colors the map by the share of systems older than the chosen
+threshold and lists matches for the current view or a drawn box. With tiles, the list is
 the nearest stale systems from a best-first tile search of at most 48 tiles
 per step. With the snapshot, it lists the most stale cells at the snapshot's
 30-day, 90-day, 1-year and 3-year edges. Changing the threshold recolors
@@ -314,7 +654,8 @@ a public asset but cannot read files outside the allowed directories and types.
 
 ### Galaxy density maps
 
-On `/galaxy`, select the detail or galaxy-wide grid and choose all systems or
+`/galaxy` shows the store's density with the selected system, and
+`/backend/snapshots` shows the store and import maps side by side. Select the detail or galaxy-wide grid and choose all systems or
 populated systems. Scroll or pinch to zoom around a point, drag to pan, and
 Shift-drag to fit a box of cells. Focus the map and press **+**, **−**, or an
 arrow key to navigate. The focused map reads the center cell. Press **Escape**
@@ -326,7 +667,7 @@ cells visible in the current view.
 Choose Log, Square root, or Linear and apply lower and upper clips in systems
 per cell. Counts outside the clips use the corresponding end of the color bar.
 Leave the upper clip blank to use the grid peak (or one above the lower clip
-when the peak is lower). Scale and clip settings are shared across the two maps
+when the peak is lower). Scale and clip settings are shared by every density map
 and saved in the browser. Zooming the store map requests finer cells when the
 viewport can resolve more detail than the snapshot. Live cells halve the
 snapshot cell one or more times and start on its lattice, so they nest inside

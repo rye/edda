@@ -2,7 +2,9 @@ import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
-import { BackfillView, defaultSeries, phaseTone, timingPhases } from "../src/next/backfill-view";
+import { BackfillView } from "../src/next/backend/backfill";
+import { SnapshotsView } from "../src/next/backend/snapshots";
+import { defaultSeries, phaseTone, timingPhases, WriteTiming } from "../src/next/backend/timing";
 import { axis, latency, nearest, series, windows } from "../src/next/chart-data";
 import { useFeed, type CoverageFeed, type ImportFeed, type TimingFeed } from "../src/next/feeds";
 import { GalaxyView } from "../src/next/galaxy-view";
@@ -60,7 +62,7 @@ test("generates common log and linear axes, latency units and nearest hover wind
 test("phase colors follow the entity, and defaults pick the preferred phases from both sources", () => {
 	const known = ["chunk_write", "commit", "checkpoint", "decode", "entity_upsert", "evidence_insert", "entity_lock", "evidence_refs"];
 	expect(known.map(name => phaseTone(name, "import"))).toEqual(known.map((_, slot) => `hue-${slot}`));
-	for (const name of ["apply", "evidence_prune", "baseline_chunk", "baseline_system", "baseline_maintenance", "unknown_phase"]) {
+	for (const name of ["apply", "evidence_prune", "record_chunk", "record_location", "record_maintenance", "unknown_phase"]) {
 		expect(phaseTone(name, "import")).toMatch(/^hue-[0-7] marked$/);
 	}
 	expect(phaseTone("commit", "eddn")).toBe("hue-1 source-eddn");
@@ -75,7 +77,7 @@ test("phase colors follow the entity, and defaults pick the preferred phases fro
 	expect(defaults).toHaveLength(12);
 });
 
-test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared scale across a poll", async () => {
+test("Galaxy, Snapshots, Backfill and Write timing retain mounted cards, charts, focus, and the shared scale across a poll", async () => {
 	const window = new Window({ url: "http://fixture.test", settings: { disableJavaScriptEvaluation: true } });
 	let fixture = feedFixtures();
 	let timingFetches = 0;
@@ -105,7 +107,9 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 			const timing = useFeed<TimingFeed>("write-timing", credentials);
 			return <>
 				<GalaxyView {...coverage} />
-				<BackfillView imports={imports.data} timing={timing.data} />
+				<SnapshotsView {...coverage} />
+				<BackfillView imports={imports.data} />
+				<div data-timing><WriteTiming data={timing.data} /></div>
 			</>;
 		}
 		const refetch = async () => act(async () => {
@@ -118,9 +122,10 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 			const get = <T extends Element>(selector: string) => mount.querySelector<T>(selector)!;
 			const snapshot = get('[data-snapshot="store"]');
 			const canvas = get('[data-snapshot="store"] canvas');
+			const galaxyCanvas = get(".galaxy-density canvas");
 			const checkpoint = get("[data-checkpoint]");
 			const card = get("[data-import]");
-			const scale = get<HTMLSelectElement>('.backfill .panel:nth-child(2) .controls label:nth-child(2) select');
+			const scale = get<HTMLSelectElement>('[data-timing] .controls label:nth-child(2) select');
 			const plot = '[data-metric="latency"]';
 			const chart = get<SVGSVGElement>(`${plot} .plot-frame svg`);
 			const throughput = get('[data-metric="throughput"] .plot-frame svg');
@@ -142,7 +147,7 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 			expect(selected()).toBe(6);
 			await click(press("store p50"));
 			expect(selected()).toBe(7);
-			expect(window.localStorage.getItem("edda-backfill-latency-series")).toContain("p50_micros");
+			expect(window.localStorage.getItem("edda-ingest-latency-series")).toContain("p50_micros");
 			expect(timingFetches).toBe(1);
 			expect(snapshot.textContent).toContain("142");
 			expect(snapshot.textContent).toContain("Covered until2026-12-11T21:59:00Z");
@@ -166,7 +171,7 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 			const cursor = chart.querySelector(".cursor")?.getAttribute("d");
 			expect(cursor).toBeDefined();
 			expect(spoken).toContain("store p50 243 µs");
-			expect(get('.backfill .table-frame').textContent).toContain("Unavailable");
+			expect(get('[aria-label="Latency data table"]').textContent).toContain("Unavailable");
 			expect(chart.querySelector(".p50_micros path")?.getAttribute("d")).toMatch(/^M \S+ \S+ V \S+ H /);
 			expect(chart.querySelector(".max_micros path")?.getAttribute("d")).toMatch(/L /);
 			expect(chart.querySelectorAll(".p50_micros path")).toHaveLength(2);
@@ -182,6 +187,7 @@ test("Galaxy and Backfill retain mounted cards, charts, focus, and the shared sc
 			expect(get("[data-import]").textContent).toContain("107");
 			expect(snapshot).toBe(get('[data-snapshot="store"]'));
 			expect(canvas).toBe(get('[data-snapshot="store"] canvas'));
+			expect(galaxyCanvas).toBe(get(".galaxy-density canvas"));
 			expect(canvas.getAttribute("aria-label")).toContain("Populated");
 			expect(checkpoint).toBe(get("[data-checkpoint]"));
 			expect(card).toBe(get("[data-import]"));

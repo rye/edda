@@ -125,7 +125,12 @@ When the request named a different source, the cursor is not applied and
 it does on `reset`. Database responses also carry `source_host`,
 `source_root`, `sample_age_seconds` and `liveness`, which becomes `stale`
 after 90 seconds without an update. An idle worker refreshes its row every 15
-seconds and retries a failed write after 15 seconds. Database events keep
+seconds and retries a failed write after 15 seconds. `worker.listener.capture`
+in a database response lists [recorded capture gaps](GALAXY-SYNC.md) and the
+time from which that list is complete; it is absent when that is unknown, which
+does not mean capture had no gaps. A listener that exits uncleanly is recorded
+only at its next start, so compare `worker.listener.last_durable_at` for the
+current state. Database events keep
 bounded scalar message fields and the outcome report, not the raw envelope.
 The restricted galaxy reader has no access to these tables, and the legacy
 `/v1/inspector/eddn` route reads only the local spool.
@@ -189,12 +194,14 @@ setting. Maintenance operations target the same configured database.
 Maintenance uses explicit JSON POSTs to `/v1/dashboard/maintenance`, with a
 preview followed by a separate Apply button. Supported operations are:
 
-- Analyze one of `entity`, `evidence`, `baseline_chunk`, `baseline_system`.
+- Analyze one of `entity`, `evidence`, `system_record_chunk`,
+  `system_record_location`. The old names `baseline_chunk` and `baseline_system`
+  are accepted as aliases.
 - Ordinary `VACUUM (ANALYZE)` of one of those tables. Space becomes reusable
   internally; files are not shrunk. There is no VACUUM FULL or service control.
 - Purge 1–10,000 unreferenced evidence rows older than 30 days. Referenced
   winners, recent evidence and private journals are preserved.
-- Repack 1–5 partially referenced baseline chunks and delete up to that many
+- Repack 1–5 partially referenced record chunks and delete up to that many
   unreferenced chunks through the existing canonical compaction operation.
   Start with one chunk. Compaction needs temporary memory/disk space and retains
   current system references. The preview reports bounded eligible counts.

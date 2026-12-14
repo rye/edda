@@ -5,9 +5,13 @@
 //! The EDDN worker commits each message asynchronously (`synchronous_commit =
 //! off`) and defers the WAL flush to ACK publication: [`Worker::publish`] first
 //! runs one synchronous commit on the projection connection, whose flush covers
-//! every earlier commit on that server, and only then renames the ACK.
-use crate::storage;
-use anyhow::{Result, ensure};
+//! every earlier commit on that server, then commits the batch to the outcome
+//! ledger, and only then renames the ACK. A crash in between leaves a recorded
+//! outcome without an ACK, which replay repeats harmlessly; an ACK without a
+//! recorded outcome would make a message look untracked.
+use crate::{refusal, storage};
+use anyhow::{Context, Result, ensure};
+use edda_eddn::outcomes::{Classification, Entry, Ledger};
 use edda_galaxy::write_timing::{Phase, record};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
@@ -137,17 +141,24 @@ pub struct Worker {
 	latest: Option<(u64, Value)>,
 	cadence: Cadence,
 	policy: Policy,
+	ledger: Ledger,
+	entries: Vec<Entry>,
+	/// Messages the database refused since it last accepted one.
+	refusals: u32,
 }
 impl Worker {
-	pub fn new(root: &Path, scope_hash: String, durable: u64, policy: Policy) -> Self {
-		Self {
+	pub fn open(root: &Path, scope_hash: String, durable: u64, policy: Policy) -> Result<Self> {
+		Ok(Self {
 			root: root.into(),
 			scope_hash,
 			durable,
 			latest: None,
 			cadence: Cadence::policy(policy),
 			policy,
-		}
+			ledger: Ledger::open(root)?,
+			entries: Vec::new(),
+			refusals: 0,
+		})
 	}
 	/// The sequence covered by the last published ACK.
 	pub fn durable(&self) -> u64 {
@@ -156,15 +167,79 @@ impl Worker {
 	/// Call only after a database commit, a durable quarantine publication, or
 	/// completion of an outside/deferred/unsupported classification. The commit
 	/// may be asynchronous: publication flushes WAL first.
-	pub fn completed(&mut self, sequence: u64, report: Value) -> Result<()> {
+	pub fn completed(&mut self, entry: Entry, report: Value) -> Result<()> {
+		let sequence = entry.sequence;
 		let previous = self.latest.as_ref().map_or(self.durable, |(n, _)| *n);
 		ensure!(
 			previous.checked_add(1) == Some(sequence),
 			"checkpoint requires a contiguous completed prefix"
 		);
+		if refusal::is_accepted(&report) {
+			self.refusals = 0;
+		}
 		self.latest = Some((sequence, report));
+		self.entries.push(entry);
 		self.cadence.completed();
 		Ok(())
+	}
+	/// Call with each report before [`Self::completed`]. The first refusal
+	/// publishes everything before it. From there on the ACK waits until the
+	/// database accepts a message, so a database that refuses everything stops
+	/// the worker with the whole run unrecorded.
+	pub async fn watch_refusals(&mut self, db: &mut PgConnection, report: &Value) -> Result<()> {
+		if !refusal::is_refused(report) {
+			return Ok(());
+		}
+		// A rewound worker meets refusals that were decided before.
+		if let Some(n) = report["sequence"].as_u64()
+			&& let [held] = self.ledger.held(n, n, 1)?.as_slice()
+			&& Classification::parse(&held.classification) == Some(Classification::Rejected)
+		{
+			return Ok(());
+		}
+		if self.refusals == 0 {
+			self.publish(db).await?;
+		}
+		self.refusals += 1;
+		ensure!(
+			self.refusals < refusal::MAX_RUN,
+			"the database refused {} messages without accepting one, so the fault is probably not in the messages; they stay unacknowledged after sequence {}. Last refusal: {}",
+			self.refusals,
+			self.durable,
+			report["error"].as_str().unwrap_or_default()
+		);
+		Ok(())
+	}
+	/// A finite run ends here, so an open run of refusals is recorded as it is.
+	pub fn settle(&mut self) {
+		self.refusals = 0;
+	}
+	fn held_back(&self) -> bool {
+		self.refusals > 0 && self.entries.len() < refusal::MAX_HELD_BACK
+	}
+	/// A rewound worker meets messages that retention already deleted. Only
+	/// handled messages are ever deleted, so a missing sequence with a recorded
+	/// outcome needs no work. Returns the last sequence of the hole starting at
+	/// `sequence`, or `None` if the ledger does not explain it.
+	pub fn skip_deleted(
+		&mut self,
+		sequence: u64,
+		next_retained: Option<u64>,
+		through: u64,
+	) -> Result<Option<u64>> {
+		let Some(recorded) = self.ledger.recorded_through(sequence)? else {
+			return Ok(None);
+		};
+		let last = next_retained
+			.map_or(through, |next| next - 1)
+			.min(recorded)
+			.min(through);
+		self.latest = Some((
+			last,
+			json!({"skipped":"handled messages already deleted","from":sequence,"through":last}),
+		));
+		self.cadence.completed();
+		Ok(Some(last))
 	}
 	pub async fn publish_if_due(&mut self, db: &mut PgConnection) -> Result<()> {
 		if self.cadence.due() {
@@ -172,9 +247,10 @@ impl Worker {
 		}
 		Ok(())
 	}
-	/// Flush WAL on the projection connection, then publish any completed tail.
+	/// Flush WAL on the projection connection, then publish any completed tail,
+	/// unless it is part of an undecided run of refusals.
 	pub async fn publish(&mut self, db: &mut PgConnection) -> Result<()> {
-		if self.latest.is_some() {
+		if self.latest.is_some() && !self.held_back() {
 			let wal = flush_wal(db).await?;
 			self.flush(&wal)?;
 		}
@@ -186,6 +262,9 @@ impl Worker {
 			// fails. Both files retain atomic rename + file/directory fsync.
 			let start = Instant::now();
 			let publication = (|| {
+				self.ledger
+					.commit(&self.entries)
+					.context("record outcomes before the ACK")?;
 				storage::atomic(&self.root.join("ack.json"), sequence)?;
 				storage::atomic(
 					&self.root.join("worker-state.json"),
@@ -194,7 +273,7 @@ impl Worker {
 						"last_outcome": report,
 						"checkpoint_policy": self.policy.describe(),
 						"wal_flushed_lsn": wal.lsn,
-						"retention": "deferred/outside messages remain replayable only until explicit queue cleanup"
+						"retention": "unsupported, deferred and rejected messages stay in the queue until they are projected or discarded; handled messages expire"
 					}),
 				)
 			})();
@@ -202,6 +281,7 @@ impl Worker {
 			publication?;
 			self.durable = *sequence;
 			self.latest = None;
+			self.entries.clear();
 			self.cadence.published();
 		}
 		Ok(())
@@ -217,11 +297,24 @@ mod tests {
 		interval: INTERVAL,
 	};
 
+	fn entry(sequence: u64) -> Entry {
+		Entry {
+			sequence,
+			schema: None,
+			event: None,
+			classification: edda_eddn::outcomes::Classification::Applied,
+			reason: None,
+			bytes: 1,
+			captured_at: 0,
+			checksum: [0; 32],
+		}
+	}
+
 	impl Worker {
 		/// Database-free stand-in for the worker loop: record completion, then
 		/// publish when due as if the synchronous WAL flush had succeeded.
 		fn complete(&mut self, sequence: u64, report: Value) -> Result<()> {
-			self.completed(sequence, report)?;
+			self.completed(entry(sequence), report)?;
 			if self.cadence.due() {
 				self.flush_tail()?;
 			}
@@ -291,7 +384,7 @@ mod tests {
 			records: 3,
 			interval: Duration::from_secs(3_600),
 		};
-		let mut writer = Worker::new(d.path(), "scope".into(), 0, policy);
+		let mut writer = Worker::open(d.path(), "scope".into(), 0, policy)?;
 		let publications = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
 		let counted = publications.clone();
 		edda_galaxy::write_timing::observe_blocking(
@@ -331,7 +424,7 @@ mod tests {
 	#[test]
 	fn default_policy_publishes_once_per_two_thousand_records() -> Result<()> {
 		let d = tempfile::tempdir()?;
-		let mut writer = Worker::new(d.path(), "scope".into(), 0, Policy::default());
+		let mut writer = Worker::open(d.path(), "scope".into(), 0, Policy::default())?;
 		for n in 1..2_000 {
 			writer.complete(n, json!({"sequence":n}))?;
 		}
@@ -345,7 +438,7 @@ mod tests {
 	fn crash_replays_only_the_unpublished_contiguous_suffix() -> Result<()> {
 		let d = tempfile::tempdir()?;
 		storage::atomic(&d.path().join("ack.json"), &10u64)?;
-		let mut writer = Worker::new(d.path(), "scope".into(), 10, LEGACY);
+		let mut writer = Worker::open(d.path(), "scope".into(), 10, LEGACY)?;
 		for n in 11..110 {
 			writer.complete(n, json!({"sequence":n}))?;
 		}
@@ -358,7 +451,7 @@ mod tests {
 		assert_eq!(storage::ack(d.path())?, 10);
 		drop(writer);
 		std::fs::remove_dir(d.path().join("ack.tmp"))?;
-		let mut resumed = Worker::new(d.path(), "scope".into(), storage::ack(d.path())?, LEGACY);
+		let mut resumed = Worker::open(d.path(), "scope".into(), storage::ack(d.path())?, LEGACY)?;
 		for n in 11..=110 {
 			resumed.complete(n, json!({"sequence":n}))?;
 		}
@@ -375,7 +468,7 @@ mod tests {
 	#[test]
 	fn diagnostic_failure_can_lag_but_never_invalidates_a_completed_ack() -> Result<()> {
 		let d = tempfile::tempdir()?;
-		let mut writer = Worker::new(d.path(), "scope".into(), 0, LEGACY);
+		let mut writer = Worker::open(d.path(), "scope".into(), 0, LEGACY)?;
 		writer.complete(1, json!({"sequence":1}))?;
 		std::fs::create_dir(d.path().join("worker-state.tmp"))?;
 		assert!(writer.flush_tail().is_err());
@@ -383,7 +476,7 @@ mod tests {
 		assert!(!d.path().join("worker-state.json").exists());
 		drop(writer);
 		std::fs::remove_dir(d.path().join("worker-state.tmp"))?;
-		let mut resumed = Worker::new(d.path(), "scope".into(), storage::ack(d.path())?, LEGACY);
+		let mut resumed = Worker::open(d.path(), "scope".into(), storage::ack(d.path())?, LEGACY)?;
 		resumed.complete(2, json!({"sequence":2}))?;
 		resumed.flush_tail()?;
 		let state: Value = storage::load(&d.path().join("worker-state.json"))?;
@@ -395,7 +488,7 @@ mod tests {
 	#[test]
 	fn elapsed_processing_publishes_a_short_batch_and_write_errors_do_not_skip() -> Result<()> {
 		let d = tempfile::tempdir()?;
-		let mut writer = Worker::new(d.path(), "scope".into(), 0, LEGACY);
+		let mut writer = Worker::open(d.path(), "scope".into(), 0, LEGACY)?;
 		writer.complete(1, json!({"sequence":1}))?;
 		assert_eq!(storage::ack(d.path())?, 0);
 		writer.cadence.published_at = Instant::now()
@@ -411,6 +504,53 @@ mod tests {
 		std::fs::remove_dir(d.path().join("ack.tmp"))?;
 		writer.flush_tail()?;
 		assert_eq!(storage::ack(d.path())?, 2);
+		Ok(())
+	}
+
+	#[test]
+	fn outcomes_are_recorded_before_the_ack_and_explain_deleted_messages() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let mut writer = Worker::open(d.path(), "scope".into(), 0, LEGACY)?;
+		for n in 1..=3 {
+			writer.complete(n, json!({"sequence":n}))?;
+		}
+		// The process dies between the ledger commit and the ACK rename.
+		std::fs::create_dir(d.path().join("ack.tmp"))?;
+		assert!(writer.flush_tail().is_err());
+		std::fs::remove_dir(d.path().join("ack.tmp"))?;
+		drop(writer);
+		assert_eq!(storage::ack(d.path())?, 0);
+		let ledger = Ledger::open(d.path())?;
+		assert_eq!(ledger.recorded_through(1)?, Some(3));
+		// Replaying the batch counts nothing twice.
+		let mut resumed = Worker::open(d.path(), "scope".into(), 0, LEGACY)?;
+		for n in 1..=3 {
+			resumed.complete(n, json!({"sequence":n}))?;
+		}
+		resumed.flush_tail()?;
+		assert_eq!(storage::ack(d.path())?, 3);
+		assert_eq!(ledger.totals()?.counts["applied"], 3);
+		drop(resumed);
+
+		// After a rewind, recorded messages may be gone; unrecorded ones may not.
+		let mut rewound = Worker::open(d.path(), "scope".into(), 0, LEGACY)?;
+		assert_eq!(rewound.skip_deleted(1, Some(3), 9)?, Some(2));
+		rewound.complete(3, json!({"sequence":3}))?;
+		assert_eq!(rewound.skip_deleted(4, Some(6), 9)?, None);
+		rewound.flush_tail()?;
+		assert_eq!(storage::ack(d.path())?, 3);
+		Ok(())
+	}
+
+	#[test]
+	fn an_unwritable_ledger_holds_back_the_ack() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let mut writer = Worker::open(d.path(), "scope".into(), 0, LEGACY)?;
+		writer.complete(1, json!({"sequence":1}))?;
+		rusqlite::Connection::open(d.path().join(edda_eddn::outcomes::FILE))?
+			.execute("DROP TABLE recorded", [])?;
+		assert!(writer.flush_tail().is_err());
+		assert_eq!(storage::ack(d.path())?, 0);
 		Ok(())
 	}
 }

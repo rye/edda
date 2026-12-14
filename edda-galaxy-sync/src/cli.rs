@@ -1,11 +1,12 @@
 use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, REBOOTSTRAP_PIN,
 	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
-	check_import_interrupt, checkpoint, configure_scope, coverage, db, download, explorer_tiles,
-	gaps, guarded_listen, import, import_interrupted, import_signals, import_with_shutdown, init,
-	interruptible_blocking, load, lock, maintenance, maintenance_coverage_status, order_archives,
-	parser, reporting, retry_rejected, scope, shard_queue, spansh_chain, spool, status, storage,
-	worker, write_timing,
+	check_import_interrupt, checkpoint, classify_history, configure_scope, coverage, db, download,
+	explorer_tiles, footfall_replay::replay_footfall, gaps, guarded_listen, import,
+	import_interrupted, import_signals, import_with_shutdown, init, interruptible_blocking, load,
+	lock, maintenance, maintenance_coverage_status, order_archives, parser, performance, reporting,
+	retention, retry_rejected, scope, shard_queue, spansh_chain, spool, status, worker,
+	write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
@@ -258,6 +259,24 @@ pub(super) enum Command {
 			value_parser = clap::value_parser!(u64).range(1..)
 		)]
 		checkpoint_seconds: u64,
+		/// Delete handled messages from the spool once they are this old (at least 3600).
+		/// Above half the quota the oldest ones go earlier.
+		#[arg(
+			long,
+			default_value_t = retention::DEFAULT_AGE_SECONDS,
+			value_parser = clap::value_parser!(u64).range(retention::MIN_AGE_SECONDS..)
+		)]
+		retention_age_seconds: u64,
+		/// The spool quota capture enforces; must match `listen --queue-bytes`.
+		#[arg(
+			long,
+			default_value_t = edda_eddn::DEFAULT_QUEUE_BYTES,
+			value_parser = clap::value_parser!(u64).range(1..)
+		)]
+		queue_bytes: u64,
+		/// Never delete handled messages automatically.
+		#[arg(long)]
+		no_retention: bool,
 	},
 	Download {
 		#[arg(long)]
@@ -307,14 +326,50 @@ pub(super) enum Command {
 		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
 	},
+	/// Delete handled messages from the capture spool; a dry run unless `--apply`.
+	///
+	/// Messages whose outcome is held for replay (unsupported, deferred or
+	/// rejected) or not recorded are reported and kept.
 	Cleanup {
-		/// Minimum queue file age; cleanup never deletes newer acknowledged records.
+		/// Minimum message age; newer acknowledged messages are never deleted.
 		#[arg(long, default_value_t = 86400)]
 		older_than_seconds: u64,
 		#[arg(long)]
 		apply: bool,
+		/// Most messages deleted in one run. Kept messages do not count.
 		#[arg(long, default_value_t = 1000)]
 		limit: usize,
+		/// Also delete held messages, giving up their replay.
+		#[arg(long)]
+		discard_held: bool,
+	},
+	/// Record outcomes for messages acknowledged before outcomes were tracked;
+	/// a dry run unless `--apply`.
+	///
+	/// Uses only the spool. A message whose past outcome cannot be derived from
+	/// its content is held. Repeating or interrupting the command is safe.
+	ClassifyHistory {
+		/// First sequence to classify (default: the oldest retained message).
+		#[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+		from: Option<u64>,
+		/// Last sequence to classify (default, and at most: the ACK).
+		#[arg(long)]
+		through: Option<u64>,
+		#[arg(long)]
+		apply: bool,
+	},
+	/// Fill the footfall projection from Scan messages acknowledged before it existed.
+	///
+	/// Reads the capture spool and writes only footfall rows. The ACK, the
+	/// queue and entities stay unchanged, so it can run beside the worker and
+	/// be repeated.
+	ReplayFootfall {
+		/// First sequence to read (default: the oldest retained message).
+		#[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
+		from: u64,
+		/// Last sequence to read (default, and at most: the current ACK).
+		#[arg(long)]
+		through: Option<u64>,
 	},
 	Purge {
 		#[arg(long)]
@@ -327,8 +382,12 @@ pub(super) enum Command {
 	/// Inspect or thin the import progress samples behind the dashboard.
 	#[command(subcommand)]
 	ImportProgress(ImportProgressCommand),
-	/// Repack shadowed baseline members and retire unreferenced chunks.
-	CompactBaseline {
+	/// Collect query performance once, or report what was found.
+	#[command(subcommand)]
+	Performance(PerformanceCommand),
+	/// Repack shadowed system records and retire unreferenced chunks.
+	#[command(alias = "compact-baseline")]
+	CompactRecords {
 		#[arg(long, default_value_t = 2)]
 		limit: i64,
 		#[arg(long)]
@@ -353,6 +412,23 @@ pub(super) enum ImportProgressCommand {
 		apply: bool,
 	},
 }
+#[derive(Subcommand)]
+pub(super) enum PerformanceCommand {
+	/// Print the collector's state, open findings and top statements. Read-only.
+	Report(performance::report::Options),
+	/// Measure one window in the foreground, for hosts that do not run `maintain`.
+	///
+	/// Does nothing while another collector runs for the same database.
+	Collect {
+		/// Length of the window in seconds.
+		#[arg(
+			long,
+			default_value_t = performance::WINDOW.as_secs(),
+			value_parser = clap::value_parser!(u64).range(60..=3600)
+		)]
+		window_seconds: u64,
+	},
+}
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub(super) enum Bootstrap {
 	Month,
@@ -369,7 +445,56 @@ pub async fn run() -> Result<std::process::ExitCode> {
 			eprintln!("{error:#}");
 			Ok(std::process::ExitCode::from(130))
 		}
+		Err(error) if error.is::<performance::report::FindingsPresent>() => {
+			eprintln!("{error:#}");
+			Ok(std::process::ExitCode::from(
+				performance::report::FINDINGS_EXIT,
+			))
+		}
 		Err(error) => Err(error),
+	}
+}
+
+impl Command {
+	/// The name this process's database sessions carry, so a query can be traced
+	/// to the command that ran it.
+	fn component(&self) -> &'static str {
+		match self {
+			Self::Worker { .. } => "edda-eddn-worker",
+			Self::Listen { .. } => "edda-eddn-listen",
+			Self::RetryRejected { .. } => "edda-eddn-retry",
+			Self::Maintain { .. } => "edda-spansh-maintain",
+			Self::Import { .. } | Self::Reconcile { .. } => "edda-spansh-import",
+			Self::ImportShards(_) => "edda-spansh-shards",
+			Self::CatchUp { .. } => "edda-archive-catch-up",
+			Self::FillGaps { .. } => "edda-archive-fill-gaps",
+			Self::Backfill(options) => options.component(),
+			Self::ExplorerTiles(_) => "edda-explorer-tiles",
+			Self::ReplayFootfall { .. } => "edda-footfall-replay",
+			Self::Migrate => "edda-galaxy-migrate",
+			Self::CoverageSnapshot { .. } => "edda-coverage-snapshot",
+			Self::StorageReport
+			| Self::Status { .. }
+			| Self::Preflight { .. }
+			| Self::BindLedger { .. } => "edda-galaxy-status",
+			Self::ImportProgress(_) | Self::Purge { .. } | Self::CompactRecords { .. } => {
+				"edda-galaxy-cleanup"
+			}
+			Self::Performance(_) => "edda-performance",
+			// These do not connect today.
+			Self::Split { .. }
+			| Self::Init
+			| Self::ClassifyHistory { .. }
+			| Self::ConfigureBudget { .. }
+			| Self::ConfigureScope { .. }
+			| Self::Verify { .. }
+			| Self::Adopt { .. }
+			| Self::DiscoverArchives { .. }
+			| Self::SizeSample { .. }
+			| Self::Inspect { .. }
+			| Self::Download { .. }
+			| Self::Cleanup { .. } => "edda-galaxy-sync",
+		}
 	}
 }
 
@@ -380,6 +505,7 @@ pub async fn run() -> Result<std::process::ExitCode> {
 async fn dispatch() -> Result<()> {
 	let matches = Cli::command().get_matches();
 	let c = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+	edda_pg_session::set_default_application_name(c.command.component());
 	if let Command::Listen {
 		endpoint,
 		queue_bytes,
@@ -494,6 +620,27 @@ async fn dispatch() -> Result<()> {
 		println!("{report}");
 		return Ok(());
 	}
+	if let Command::Performance(command) = &c.command {
+		// Like telemetry maintenance, this needs only the database.
+		match command {
+			PerformanceCommand::Report(options) => {
+				let mut db = db(c.database_url.as_deref()).await?;
+				performance::report::run(&mut db, options).await?;
+			}
+			PerformanceCommand::Collect { window_seconds } => {
+				let window = Duration::from_secs(*window_seconds);
+				let summary = tokio::select! {
+					signal = import_signals()? => {
+						signal?;
+						return Err(ImportInterrupted.into());
+					}
+					summary = performance::collect(c.database_url.as_deref(), window) => summary?,
+				};
+				println!("{summary}");
+			}
+		}
+		return Ok(());
+	}
 	if let Command::CoverageSnapshot {
 		statement_timeout_seconds,
 	} = c.command
@@ -541,6 +688,7 @@ async fn dispatch() -> Result<()> {
 		Command::Init
 		| Command::CoverageSnapshot { .. }
 		| Command::ImportProgress(_)
+		| Command::Performance(_)
 		| Command::Listen { .. }
 		| Command::Split { .. } => {}
 		Command::BindLedger { ledger } => budget::bind_ledger(&c.root, &ledger)?,
@@ -820,7 +968,15 @@ async fn dispatch() -> Result<()> {
 			replay_from,
 			checkpoint_records,
 			checkpoint_seconds,
+			retention_age_seconds,
+			queue_bytes,
+			no_retention,
 		} => {
+			// A finite drain leaves deletion to the long-running worker.
+			let retention = (!once && !no_retention).then_some(retention::Policy {
+				age_seconds: retention_age_seconds,
+				quota_bytes: queue_bytes,
+			});
 			let (observer, publisher) =
 				write_timing::start(&c.root, c.database_url.as_deref(), "eddn", None);
 			let result = observe(
@@ -834,6 +990,7 @@ async fn dispatch() -> Result<()> {
 						records: checkpoint_records,
 						interval: Duration::from_secs(checkpoint_seconds),
 					},
+					retention,
 					&guard,
 				),
 			)
@@ -1001,18 +1158,31 @@ async fn dispatch() -> Result<()> {
 			apply,
 			limit,
 			older_than_seconds,
+			discard_held,
 		} => {
 			ensure!((1..=100_000).contains(&limit), "limit must be 1..100000");
-			let _guard = lock(&c.root, "worker.lock")?;
-			let ack = storage::ack(&c.root)?;
-			let count = spool::Reader::open(&c.root)?.cleanup(
+			let report = retention::cleanup(
 				&c.root,
-				ack,
-				older_than_seconds,
-				limit,
-				apply,
+				&retention::Cleanup {
+					older_than_seconds,
+					limit,
+					apply,
+					discard_held,
+				},
 			)?;
-			println!("{}", json!({"eligible_records":count,"applied":apply}));
+			println!("{}", serde_json::to_string(&report)?);
+		}
+		Command::ClassifyHistory {
+			from,
+			through,
+			apply,
+		} => {
+			println!("{}", classify_history::run(&c.root, from, through, apply)?);
+		}
+		Command::ReplayFootfall { from, through } => {
+			let report =
+				replay_footfall(&c.root, c.database_url.as_deref(), from, through, &guard).await?;
+			println!("{report}");
 		}
 		Command::Purge {
 			before,
@@ -1031,7 +1201,7 @@ async fn dispatch() -> Result<()> {
 				.await?
 			);
 		}
-		Command::CompactBaseline { limit, apply } => {
+		Command::CompactRecords { limit, apply } => {
 			guard.check(&StorageLimit::load(&c.root)?)?;
 			let mut connection = db(c.database_url.as_deref()).await?;
 			budget::Monitor::load(&c.root)?
@@ -1039,9 +1209,32 @@ async fn dispatch() -> Result<()> {
 				.await?;
 			println!(
 				"{}",
-				edda_galaxy::compact_baseline(&mut connection, limit, !apply).await?
+				edda_galaxy::compact_records(&mut connection, limit, !apply).await?
 			);
 		}
 	}
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn compaction_accepts_its_earlier_name() {
+		for name in ["compact-records", "compact-baseline"] {
+			let cli = Cli::try_parse_from(["edda-galaxy-sync", name, "--limit", "3"]).unwrap();
+			assert!(matches!(
+				cli.command,
+				Command::CompactRecords {
+					limit: 3,
+					apply: false
+				}
+			));
+		}
+		let mut command = Cli::command();
+		let help = command.render_long_help().to_string();
+		assert!(help.contains("compact-records"));
+		assert!(!help.contains("compact-baseline"));
+	}
 }

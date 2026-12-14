@@ -50,14 +50,14 @@ async fn state(db: &mut PgConnection) -> Result<(Value, Vec<String>, Vec<String>
 	)
 	.fetch_all(&mut *db)
 	.await?;
-	let baseline = sqlx::query_scalar(
+	let record = sqlx::query_scalar(
 		"SELECT row_to_json(t)::text FROM (
-			SELECT s.address,s.ordinal,c.hash,c.refs,c.entries FROM edda_galaxy.baseline_system s
-			JOIN edda_galaxy.baseline_chunk c ON c.hash=s.chunk ORDER BY s.address) t",
+			SELECT s.address,s.ordinal,c.hash,c.refs,c.entries FROM edda_galaxy.system_record_location s
+			JOIN edda_galaxy.system_record_chunk c ON c.hash=s.chunk ORDER BY s.address) t",
 	)
 	.fetch_all(&mut *db)
 	.await?;
-	Ok((system, entities, baseline))
+	Ok((system, entities, record))
 }
 
 #[tokio::test]
@@ -87,16 +87,16 @@ async fn older_dump_after_newer_dump_keeps_newer_facts() -> Result<()> {
 		for (system, artifact) in order {
 			let report = ingest_spansh_chunk(db, &[system], artifact).await?;
 			let expected_drops = if artifact == "full-old" && reverse_order {
-				22 // 16 baseline leaves and 6 projected fields.
+				22 // 16 record leaves and 6 projected fields.
 			} else {
 				0
 			};
 			assert_eq!(report.dropped_older_fields, expected_drops);
 		}
 	}
-	let (system, entities, baseline) = state(&mut forward).await?;
+	let (system, entities, record) = state(&mut forward).await?;
 	assert_eq!(
-		(system.clone(), entities.clone(), baseline),
+		(system.clone(), entities.clone(), record),
 		state(&mut reverse).await?,
 		"ingest order must not change the stored result"
 	);
@@ -263,11 +263,11 @@ async fn mixed_source_permutations_match_the_observation_oracle() -> Result<()> 
 		let packed = record(&mut db, "7").await?.context("packed system")?;
 		assert_eq!(
 			packed.system["factions"], new["factions"],
-			"{order:?} baseline factions"
+			"{order:?} record factions"
 		);
 		assert_eq!(
 			packed.system["population"], population,
-			"{order:?} baseline population"
+			"{order:?} record population"
 		);
 		assert_eq!(
 			packed.stamps["/factions"][0],
@@ -291,7 +291,12 @@ async fn mixed_source_permutations_match_the_observation_oracle() -> Result<()> 
 			system["population"], population,
 			"{order:?} read population"
 		);
-		assert_eq!(system["factions"], factions, "{order:?} read factions");
+		// Reads return observed factions with the dump's field names.
+		assert_eq!(
+			system["factions"],
+			json!([{"name":factions[0]["Name"]}]),
+			"{order:?} read factions"
+		);
 		assert_eq!(system["name"], name, "{order:?} read name");
 		let snapshot = (system, entities, membership);
 		assert_eq!(

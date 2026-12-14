@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { sessionContext } from "./access";
-import { number, parseExact, ReaderRefused, readJson, statusLabel, time, type Credentials, type Feed, type Numeric } from "./feeds";
+import { bytes, number, parseExact, ReaderRefused, readJson, statusLabel, time, type Credentials, type Feed, type Numeric } from "./feeds";
 import { Metrics } from "./shared";
 
 const endpoint = "/v1/dashboard/database";
@@ -9,20 +9,20 @@ const actions = {
 	vacuum: "Vacuum + analyze table",
 	analyze: "Analyze table",
 	purge_evidence: "Purge unreferenced evidence older than 30 days",
-	compact_baseline: "Compact baseline chunks",
+	compact_records: "Compact system record chunks",
 } as const;
-const tables = ["entity", "evidence", "baseline_chunk", "baseline_system"] as const;
+const tables = ["entity", "evidence", "system_record_chunk", "system_record_location"] as const;
 type Action = keyof typeof actions;
 type Table = typeof tables[number];
 type Operation = { action: "vacuum" | "analyze"; table: Table } |
-	{ action: "purge_evidence" | "compact_baseline"; limit: number };
+	{ action: "purge_evidence" | "compact_records"; limit: number };
 
 const sizeColumns = [
 	["table_bytes", "Table size"], ["index_bytes", "Index size"], ["total_bytes", "Total size"],
 ] as const;
 type Size = typeof sizeColumns[number][0];
 type StorageTable = Record<Size, Numeric> & {
-	name: string; live_rows_estimate: Numeric; dead_rows_estimate: Numeric;
+	name: string; description?: string | null; live_rows_estimate: Numeric; dead_rows_estimate: Numeric;
 	last_vacuum: string | null; last_autovacuum: string | null;
 	last_analyze: string | null; last_autoanalyze: string | null;
 };
@@ -32,20 +32,9 @@ interface Snapshot extends Feed {
 		cache_hit_ratio?: Numeric | null; deadlocks?: Numeric; stats_reset?: string | null;
 	};
 	tables?: StorageTable[];
-	indexes?: { name: string; table: string; bytes: Numeric; scans: Numeric }[];
+	indexes?: { name: string; description?: string | null; table: string; bytes: Numeric; scans: Numeric }[];
 	activity?: { active: Numeric; waiting: Numeric; idle_in_transaction: Numeric; autovacuum: Numeric };
 	accounting?: string;
-}
-
-function bytes(value: Numeric) {
-	let size = Number(value);
-	const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-	let unit = 0;
-	while (size >= 1024 && unit < units.length - 1) {
-		size /= 1024;
-		unit++;
-	}
-	return `${number(size, 1)} ${units[unit]}`;
 }
 
 function total(tables: StorageTable[], field: Size) {
@@ -55,6 +44,15 @@ function total(tables: StorageTable[], field: Size) {
 function latest(first: string | null, second: string | null) {
 	const timestamp = Math.max(first ? Date.parse(first) : -Infinity, second ? Date.parse(second) : -Infinity);
 	return Number.isFinite(timestamp) ? time(timestamp / 1000) : "—";
+}
+
+function Named({ item }: { item: { name: string; description?: string | null } }) {
+	const id = useId();
+	if (!item.description) return <th scope="row">{item.name}</th>;
+	// Screen readers repeat a row header for its cells, so name the row without the description.
+	return <th scope="row" aria-labelledby={`${id}name`} aria-describedby={`${id}use`}>
+		<span id={`${id}name`}>{item.name}</span><small id={`${id}use`}>{item.description}</small>
+	</th>;
 }
 
 function StorageSnapshot({ data }: { data: Snapshot }) {
@@ -91,7 +89,7 @@ function StorageSnapshot({ data }: { data: Snapshot }) {
 				<th scope="col" className="num">Live rows</th><th scope="col" className="num">Dead rows</th>
 				<th scope="col">Last vacuum</th><th scope="col">Last analyze</th>
 			</tr></thead>
-			<tbody>{rows.map(row => <tr key={row.name}><th scope="row">{row.name}</th>
+			<tbody>{rows.map(row => <tr key={row.name}><Named item={row} />
 				{sizeColumns.map(([field]) => <td key={field} className="num">{bytes(row[field])}</td>)}
 				<td className="num">{number(row.live_rows_estimate)}</td><td className="num">{number(row.dead_rows_estimate)}</td>
 				<td>{latest(row.last_vacuum, row.last_autovacuum)}</td><td>{latest(row.last_analyze, row.last_autoanalyze)}</td>
@@ -100,7 +98,7 @@ function StorageSnapshot({ data }: { data: Snapshot }) {
 		<h3>Galaxy indexes</h3>
 		{!data.indexes?.length ? <p>No galaxy indexes reported.</p> : <div className="storage-scroll"><table className="storage-table">
 			<thead><tr><th scope="col">Index</th><th scope="col">Table</th><th scope="col" className="num">Size</th><th scope="col" className="num">Scans</th></tr></thead>
-			<tbody>{data.indexes.map(index => <tr key={index.name}><th scope="row">{index.name}</th><td>{index.table}</td><td className="num">{bytes(index.bytes)}</td><td className="num">{number(index.scans)}</td></tr>)}</tbody>
+			<tbody>{data.indexes.map(index => <tr key={index.name}><Named item={index} /><td>{index.table}</td><td className="num">{bytes(index.bytes)}</td><td className="num">{number(index.scans)}</td></tr>)}</tbody>
 		</table></div>}
 	</>;
 }
@@ -148,7 +146,7 @@ function Maintenance({ credentials, available, onApplied }: { credentials: Crede
 	}
 
 	const needsTable = action === "vacuum" || action === "analyze";
-	const maximum = action === "compact_baseline" ? 5 : 10000;
+	const maximum = action === "compact_records" ? 5 : 10000;
 	const validLimit = Number.isInteger(Number(limit)) && Number(limit) >= 1 && Number(limit) <= maximum;
 	const operation: Operation | undefined = needsTable ? { action, table } : validLimit ? { action, limit: Number(limit) } : undefined;
 
@@ -203,7 +201,7 @@ function Maintenance({ credentials, available, onApplied }: { credentials: Crede
 			<label>Operation <select value={action} onChange={event => {
 				const next = event.target.value as Action;
 				setAction(next);
-				setLimit(next === "compact_baseline" ? "1" : "1000");
+				setLimit(next === "compact_records" ? "1" : "1000");
 				clear();
 			}}>{Object.entries(actions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
 			{needsTable ? <label>Table <select value={table} onChange={event => {
@@ -242,7 +240,6 @@ export function StorageView() {
 	}, [query.error, onRefused]);
 	const available = query.data?.status === "available";
 	return <div className="storage-view">
-		<h1>Storage &amp; maintenance</h1>
 		<section className="panel">
 			<div className="controls"><h2>Database storage</h2>
 				<button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>Refresh</button>

@@ -56,9 +56,19 @@ def workspace_tests():
     run('cargo', 'test', '--workspace', '--doc', '--locked', '--offline', '--no-fail-fast')
     suite.check_returncode()
 
+def performance_tests():
+    # These fixtures preload pg_stat_statements, which the installed PostgreSQL
+    # must provide. Nextest reuses the build of the test lane.
+    selected = ['package(edda-galaxy-sync) and (test(/^performance::tests::/) or binary(performance_cli))',
+                'package(edda-catalog) and binary(market_reader)',
+                'package(edda-runtime) and binary(backup_review)']
+    run('cargo', 'nextest', 'run', '--workspace', '--locked', '--offline', '--no-fail-fast',
+        '--run-ignored', 'only', '--test-threads', '2',
+        '-E', ' or '.join(f'({part})' for part in selected))
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('lane', choices=['boundaries', 'clippy', 'test', 'fast', 'process', 'postgres', 'platform'])
+    parser.add_argument('lane', choices=['boundaries', 'clippy', 'test', 'fast', 'process', 'postgres', 'performance', 'platform'])
     lane = parser.parse_args().lane
     if lane == 'platform':
         raise SystemExit('Platform acceptance is manual: see docs/WINDOWS-COLLECTOR-BUILD.md and docs/DIRECT-TLS.md. No deployment is performed.')
@@ -67,6 +77,9 @@ def main():
         return
     if lane == 'test':
         workspace_tests()
+        return
+    if lane == 'performance':
+        performance_tests()
         return
     boundaries()
     if lane == 'fast':

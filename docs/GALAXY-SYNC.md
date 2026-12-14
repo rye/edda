@@ -43,23 +43,23 @@ report `scope_form` as `box`, `galaxy-wide`, or `null` before configuration.
 
 The estimated PostgreSQL footprint is **200–300 GB**. The decoded Spansh dump
 is about 620 GB, averaging about 3 KB per system. A roughly 995,000-system box
-import retained about 32 GB of raw system JSON in baseline chunks at a 6.4×
+import retained about 32 GB of raw system JSON in record chunks at a 6.4×
 compression ratio. That box averaged about 32 KB per system. Applying the
-observed compression ratio to the full dump estimates about 100 GB for baseline
+observed compression ratio to the full dump estimates about 100 GB for record
 chunks. Per-system storage observed in the box projects to about 110 GB for
 system entity rows and their indexes. A synthetic one-million-system membership
 emulation measured 178.4 bytes per system before replay proofs and 212.4 bytes
 with inline proofs, including indexes. Applying that growth to the previous
-35 GB `baseline_system` estimate gives about 42 GB. These figures exclude the
+35 GB `system_record_location` estimate gives about 42 GB. These figures exclude the
 retained dump and operational headroom.
 
 The operator decides whether to run a galaxy-wide import. Before starting,
 review the projected database and retained artifacts against the fixed
-[storage ceiling](#compressed-baseline-chunks-and-the-storage-ceiling). Measure
+[storage ceiling](#compressed-system-record-chunks-and-the-storage-ceiling). Measure
 free space and reserves on the source and PostgreSQL volumes and keep the disk
 watchdog and storage budget active.
 
-## Upgrade the baseline chunk index
+## Upgrade the system record location index
 
 When upgrading to a build with migration 0046, stop the importer. Set
 `DATABASE_URL` to the writer database and run this command from the updated
@@ -71,6 +71,79 @@ cargo run --release -p edda-galaxy --example migrate-online
 
 Restart the importer from the new build. It resumes from its checkpoint.
 Older importer binaries refuse to start once version 46 is recorded.
+
+## Rename the system record tables
+
+Migration 0059 renames `baseline_chunk` to `system_record_chunk` and
+`baseline_system` to `system_record_location`, with their indexes and
+constraints. It also renames the five matching write timing phases in the
+retained samples. The two record tables are not rewritten. Renaming them needs
+an `ACCESS EXCLUSIVE` lock on both for a few milliseconds.
+
+Stop the importer or maintenance, the EDDN worker, and all backfills, then run
+`"$SYNC" --root "$ROOT" migrate` and start the new binaries. `listen` can keep
+running: it does not read or write galaxy tables, and only samples relation
+sizes when a storage budget needs them. New binaries need the new names, so
+migrate before starting them. If another transaction holds either table or the
+record write lock for more than 2 seconds, the migration fails without changes.
+Finish that transaction and run the command again. An ordinary autovacuum gives
+way by itself; one that prevents transaction ID wraparound does not, so wait for
+it to finish.
+
+The views `baseline_chunk` and `baseline_system` let processes from an earlier
+build keep reading and writing records until they restart. Migration 0064 will
+drop them. Only the `migrate` command checks the migration version. Importers,
+maintenance and EDDN workers from an earlier build therefore start and work
+through the views, until migration 0064 runs. `VACUUM`, `ANALYZE` and size functions do not follow a view, so
+restart the API before using its table maintenance.
+
+To roll back, stop the same processes and run this in one transaction:
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SELECT pg_advisory_xact_lock(3671360037);
+DROP VIEW edda_galaxy.baseline_chunk, edda_galaxy.baseline_system;
+ALTER TABLE edda_galaxy.system_record_location RENAME TO baseline_system;
+ALTER TABLE edda_galaxy.system_record_chunk RENAME TO baseline_chunk;
+ALTER INDEX edda_galaxy.galaxy_system_record_chunk_fragmented RENAME TO galaxy_baseline_fragmented;
+ALTER INDEX edda_galaxy.galaxy_system_record_chunk_unused RENAME TO galaxy_baseline_unused;
+ALTER INDEX IF EXISTS edda_galaxy.galaxy_system_record_location_chunk RENAME TO galaxy_baseline_system_chunk;
+DO $$
+DECLARE
+	item record;
+BEGIN
+	FOR item IN
+		SELECT c.relname, t.conname,
+			regexp_replace(t.conname, '^system_record_(chunk|location)_', c.relname || '_') AS renamed
+		FROM pg_constraint t JOIN pg_class c ON c.oid = t.conrelid
+		WHERE c.oid IN ('edda_galaxy.baseline_chunk'::regclass, 'edda_galaxy.baseline_system'::regclass)
+			AND t.conname ~ '^system_record_(chunk|location)_'
+	LOOP
+		EXECUTE format('ALTER TABLE edda_galaxy.%I RENAME CONSTRAINT %I TO %I',
+			item.relname, item.conname, item.renamed);
+	END LOOP;
+END $$;
+UPDATE edda_galaxy.write_timing AS new
+SET phase = names.previous
+FROM (VALUES
+	('baseline_chunk', 'record_chunk'),
+	('baseline_system', 'record_location'),
+	('baseline_maintenance', 'record_maintenance'),
+	('baseline_rebuild_partial', 'record_rebuild_partial'),
+	('baseline_rebuild_full', 'record_rebuild_full')
+) AS names(previous, renamed)
+WHERE new.phase = names.renamed
+	AND NOT EXISTS (
+		SELECT FROM edda_galaxy.write_timing AS old
+		WHERE old.window_start = new.window_start AND old.process = new.process
+			AND old.source_kind = new.source_kind AND old.phase = names.previous
+	);
+DELETE FROM edda_galaxy.migration WHERE version = 59;
+COMMIT;
+```
+
+Then start the earlier binaries.
 
 ## Index system prefixes and galaxy-plane boxes
 
@@ -120,17 +193,69 @@ galaxy-plane box with `x0 < x1` and `z0 < z1`. The box includes its edges and
 sorts systems by distance from its center. Both list queries return up to 50
 rows, give each address as a decimal string, and report the oldest available
 observation time for the name and position. Use
-`GET /v1/galaxy/system/{address}` for one merged system. All three reads use a
-750 ms PostgreSQL statement timeout.
+`GET /v1/galaxy/system/{address}` for one
+[merged system](../edda-galaxy/README.md#merged-system-reads) with its bodies and
+stations. All three reads use a 750 ms PostgreSQL statement timeout.
 
 To roll back, stop the online migrator and remove the indexes and migration
 record atomically during a maintenance window. These transactional index
 drops can block access to the entity table.
+Station and commodity searches also need `galaxy_system_xz`. Without it they
+scan the whole table and can time out, so roll the API back first. Online
+migrations form one ordered history, so first roll back migration 0062 and any
+later online migration. Otherwise the migrators refuse the store with
+`unknown galaxy migration`.
 
 ```sql
 BEGIN;
 DROP INDEX IF EXISTS edda_galaxy.galaxy_system_prefix, edda_galaxy.galaxy_system_xz;
 DELETE FROM edda_galaxy.migration WHERE version = 50;
+COMMIT;
+```
+
+## Index systems by what is known about them
+
+Migration 0062 builds two partial GiST indexes for
+[system searches](GALAXY-QUERY.md#nearest-system-queries). Both index the
+galaxy-plane point that `galaxy_system_xz` uses.
+
+- `galaxy_system_settled_xz` holds systems with a positive population or an
+  allegiance.
+- `galaxy_system_described_xz` holds systems with a known star class, body count
+  or population.
+
+Run the same online command as for 0050, with the importer and other
+long-running sessions stopped:
+
+```sh
+PGOPTIONS='-c statement_timeout=5h' cargo run --release -p edda-galaxy --example migrate-online
+```
+
+`CREATE INDEX CONCURRENTLY` takes a `SHARE UPDATE EXCLUSIVE` lock on the entity
+table, so reads and writes continue. Each build scans the whole table twice. An
+index entry takes about 70 bytes. An interrupted or canceled build resumes when
+the command is run again. The search works without the indexes, but stops
+sooner.
+
+Apply 0062 before any online migration with a higher number. Once a higher one
+is recorded, a build that includes 0062 refuses the store with `unknown galaxy
+migration` until the higher one is rolled back. Once version 62 is recorded,
+earlier builds of `migrate`, `migrate-online` and programs that use the tiered
+layout refuse the store in the same way. With the legacy layout, earlier builds
+of the API, importer and worker keep running.
+
+```sh
+cargo test --release -p edda-galaxy --lib system_search_index_cost -- --ignored --test-threads=1 --nocapture
+```
+
+To roll back, stop the online migrator and run this in a maintenance window. The
+drops wait for an exclusive lock on the entity table and then finish at once.
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+DROP INDEX IF EXISTS edda_galaxy.galaxy_system_settled_xz, edda_galaxy.galaxy_system_described_xz;
+DELETE FROM edda_galaxy.migration WHERE version = 62;
 COMMIT;
 ```
 
@@ -232,10 +357,12 @@ is enabled, its unauthenticated snapshot includes `failed`, `restarts`, and
 and also includes `last_error`, which can name local paths. The status keeps
 the last error across restarts.
 
-The React Ingest view shows the embedded capture's connection, most recent
-frame, buffered bytes, loss indicators, and retry state. Both dashboards use the
-capture spool for the worker inspector when `dashboard_sync_dir` is unset. The
-worker inspector reports acknowledged observations from the spool.
+The EDDN ingest section of the Bun dashboard's Backend page
+[judges whether capture is healthy](../apps/edda-ui/README.md#eddn-health) and,
+under **Capture on this server**, shows the embedded capture's connection, most
+recent frame, buffered bytes, loss indicators, and retry state. Both dashboards use the capture spool for the worker inspector when
+`dashboard_sync_dir` is unset. The worker inspector reports acknowledged
+observations from the spool.
 
 ### Standalone capture
 
@@ -285,8 +412,32 @@ can lose or replay up to one window of completed records, including the
 threshold record if its checkpoint publication was interrupted; restart replays
 from the last ACK through canonical ingest deduplication. The worker stops on
 sequence gaps, payload checksum failures and database failures.
-Application data errors are copied durably into SQLite's `quarantine` table before
-advancing, so one malformed record cannot permanently block later messages.
+A message whose projection fails is held in the queue and recorded as
+`rejected`, so one malformed record cannot permanently block later messages. A
+copy with its error goes to SQLite's `quarantine` table unless writing it would
+delay capture.
+
+Impossible data is rejected before anything is written: coordinates more than
+1,000,000 ly from Sol on an axis, values nested more than 32 levels deep, and
+numbers with an exponent beyond ±64 or outside the range of a double. Such data
+could be stored, but would make later reads or writes fail or become slow. An
+archive import skips these records and counts them as `implausible` in its
+progress file.
+
+A message whose own data PostgreSQL refuses is rejected too, such as a NUL in a
+name, an invalid date or a name too long for an index: SQLSTATE class 22,
+class 23 and 54000. Everything the message wrote is rolled back, and the held
+reason starts with the SQLSTATE. Any other database error still stops the worker.
+
+A faulty constraint or index refuses good messages in the same way. From the
+first refusal on, the ACK waits until the database accepts a message. Duplicates
+and messages that are not projected do not count as accepted. After 100 refusals
+without an accepted message the worker stops with `the database refused
+100 messages without accepting one`. It has recorded no outcome for that run, and
+its messages stay unacknowledged. Their quarantine copies remain. Find out what
+refuses them, fix it, then start the worker again. A `--once` drain that ends
+during a shorter run records it. The ACK waits for at most 10,000 messages,
+because in a narrow scope most messages are not projected at all.
 
 `StarPos` controls live spatial selection when supplied. Otherwise the projector
 uses an exact same-world stored system name and a matching SystemAddress when
@@ -295,22 +446,24 @@ it if those coordinates are in the box. Galaxy-wide mode requires a unique
 candidate with valid coordinates and admits supported, located EDDN traffic
 across the galaxy, so the store continues growing. Commodity messages can become
 projectable after a baseline or located Journal observation establishes their
-system. Missing or ambiguous locations are deferred and out-of-box records are
-ignored. Both remain in the raw queue until explicit cleanup. Replay after
-baseline to recover earlier deferred commodity observations.
+system. Missing or ambiguous locations are deferred and held in the queue;
+out-of-box records are ignored and expire. Replay after baseline to recover
+earlier deferred commodity observations.
 
 Plotted routes (`navroute/1`) are admitted hop by hop: galaxy-wide mode admits
 every located hop, and box mode admits the hops inside the box. A message is
 outside when no hop is admitted, and an empty route is accepted and writes
-nothing. A route with no applied hop and at least one contradicting hop has the
-classification `identity_conflict`; `identity_conflicts` lists the addresses.
-Docking messages (`dockinggranted/1`, `dockingdenied/1`) have no system, so box
-mode uses the stored position of the station with that market ID. A docking
-message for an unknown station is deferred and stays in the raw queue for a
-later replay.
+nothing. One impossible position anywhere in a route rejects the whole message.
+A route with no applied hop and at least one contradicting hop has the
+classification `identity_conflict` and expires like other handled messages;
+`identity_conflicts` in the worker output lists the addresses, also when other
+hops were applied. Docking messages (`dockinggranted/1`, `dockingdenied/1`) have
+no system, so box mode uses the stored position of the station with that market
+ID. A docking message for an unknown station is deferred and held.
 
-The galaxy crate
-reports unsupported schemas/events as ignored. Worker output includes sequence,
+Messages that no projector consumes are reported as `unsupported_schema` or
+`unsupported_event`, and EDDN's `*/test` schemas as `test_message`. Worker output
+includes sequence,
 schema and scope decision; `worker-state.json` records the latest checkpointed
 outcome. `ack.json` is authoritative and diagnostic state may lag if its write
 fails. After each ACK publication the worker also upserts its status and
@@ -320,10 +473,115 @@ published first; the next record waits for the status transaction, whose
 statements are bounded by `statement_timeout`. A failed status write is logged
 and retried after 15 seconds, and never stops projection. Outcomes from a
 failed write are not retried, and a value the database refuses is dropped so
-the status row is still written. An interrupted finite `--once` drain exits nonzero unless its watermark
+the status row is still written.
+
+The published `listener` value is `listener.json` plus `capture`, a summary of
+`capture-events.jsonl`: `gaps` lists up to 32 of the newest interruptions,
+oldest first, each with `from`, `until` (null while open) and `cause`, the kind
+of the event that opened it. `since` is the time from which that list is
+complete: the first `capture_receipt`, or the end of the newest gap left out
+when `truncated` is true. Older gaps are left out so the value fits its column.
+Only the last 4 MiB of the log are read; when that cuts off older events,
+`since` is the first receipt read and `truncated` is true. `capture` is absent
+when the part read has no receipt or the log cannot be read. A listener that
+exits uncleanly is recorded only at its next start, so `last_durable_at` shows
+whether capture is current. The log is read
+again only when its length or modification time changes. Intervals follow the
+same rules as `fill-gaps` and `status`, which still read the whole log.
+
+An interrupted finite `--once` drain exits nonzero unless its watermark
 has completed, so supervisors cannot mistake interruption for completion.
 `status` reports queue/pending counts, bytes, first 1,000 pending schemas, scope,
 wire rejections and projector quarantine counts. Schema counts are a sample.
+
+### Spool retention
+
+Before each ACK the worker records every message's outcome in
+`outcomes.sqlite` beside the queue. Keep the two together. Outcomes fall into
+three groups:
+
+| Group | Messages | Deleted |
+| --- | --- | --- |
+| Handled | applied, duplicate, ignored, outside the scope, test | by retention and `cleanup` |
+| Held | unsupported schema or event, deferred, rejected | only by `cleanup --discard-held` |
+| Untracked | acknowledged without a recorded outcome | never; see `classify-history` |
+
+Unacknowledged messages are never deleted. A missing `outcomes.sqlite` makes
+every message untracked, and the worker starts a new one. An unreadable one
+stops the worker, so that damage is noticed. Capture continues. To recover:
+
+1. Stop the worker.
+2. Move `outcomes.sqlite`, `outcomes.sqlite-wal` and `outcomes.sqlite-shm` aside.
+3. Start the worker again, then run `classify-history --apply`.
+
+Held reasons are lost, and a rejected message is recognized only by its copy in
+`quarantine`. The worker logs the sequence of each rejected message whose copy
+it skipped. Without the old ledger, `classify-history` may count such a message
+as handled.
+
+The worker, retention, `cleanup` and `classify-history` refuse a `queue.sqlite`
+that ends at or before the ACK or does not contain the message the ledger last
+recorded, such as an older copy restored beside newer files. Capture gives that
+copy's new messages sequences that are already acknowledged. Restore
+`queue.sqlite`, `ack.json` and `outcomes.sqlite` together.
+
+A running `worker` (without `--once`) deletes handled messages, oldest first:
+
+- at 24 hours of age (`--retention-age-seconds`, at least 3600);
+- earlier while the queue's payload bytes drain from 50% to 40% of the quota.
+  Messages younger than one hour are kept unless usage passes 85%, because a
+  full queue stops capture.
+
+When held, untracked and unacknowledged messages use more than 30% of the
+quota, both marks rise so that some handled history remains, up to a drain from
+85% to 75%. When they alone pass 40%, the worker logs a warning with the byte
+counts, because retention cannot free that space.
+
+Set `worker --queue-bytes` to the quota capture uses (`listen --queue-bytes` or
+`queue_bytes` in the capture table). The worker logs the quota and both marks
+when it starts. If `listener.json` has a `queue_bytes` field, the smaller value
+applies and a difference is logged. The worker also warns when capture has
+stopped updating `listener.json` while usage is below the high mark, which is
+what a quota larger than capture's looks like. `--no-retention` turns deletion
+off. Automatic retention needs a SQLite queue. A retention failure is logged and
+retried, and never stops projection. The log repeats every ten minutes while
+nothing is being deleted because of errors or a lasting reason to wait.
+
+Capture stops when an insert waits more than 30 seconds for SQLite's write
+lock. Other writers therefore never sync storage while they hold it: retention
+deletes in batches sized for a 25 ms hold, backs off after a slow one, and pauses
+while `listener.json` shows that capture itself is stalled. Deleted space is reused by
+later messages; `queue.sqlite` does not shrink.
+
+```sh
+# Report handled, held and untracked messages; add --apply to delete handled ones.
+"$SYNC" --root "$ROOT" cleanup --older-than-seconds 86400 --limit 100000
+# Give up the replay of held messages as well:
+"$SYNC" --root "$ROOT" cleanup --discard-held --limit 100000 --apply
+```
+
+`cleanup` can run beside the worker and capture.
+
+`classify-history` records outcomes for messages acknowledged by a worker that
+predates `outcomes.sqlite`, or that ran without it. It reads only the spool and
+assumes that worker supported the same schemas and events as the installed
+binary; bound the sequences with `--from` and `--through` where that does not
+hold. Messages that carry their own location count as handled. Messages whose
+outcome depended on the database at the time, such as commodity messages
+without coordinates, are held with the reason `outcome_unknown`. The command
+never changes a recorded outcome. Sequences that an earlier cleanup deleted are
+recorded without an outcome and reported as `already_deleted`. It can run beside the worker and capture, and
+an interrupted run continues where it stopped.
+
+```sh
+"$SYNC" --root "$ROOT" classify-history          # dry run
+"$SYNC" --root "$ROOT" classify-history --apply
+```
+
+`worker --replay-from` still replays every retained message from a sequence,
+passing over handled messages that retention deleted. The start itself must be
+retained, and at most one past the ACK: replay never skips messages that were
+not projected.
 
 To convert a legacy file-per-message queue, stop capture, projection and bootstrap
 first, then run `python3 scripts/galaxy-queue-migrate.py --root "$ROOT" --apply
@@ -358,7 +616,8 @@ incomplete. They cannot necessarily be replayed. After a decoder fix:
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" retry-rejected
 ```
 
-Successful retry writes a durable receipt; malformed ones remain for diagnosis.
+Successful retry writes a durable receipt; malformed ones, and those whose data
+PostgreSQL refuses, remain for diagnosis.
 Earlier versions that only logged a decompression failure cannot recover those
 wire bytes; use selected finalized archives/reconciliation to reduce that gap.
 
@@ -938,6 +1197,11 @@ crash completes any remaining removals. Each cycle lists its retirements in
 `maintenance.json`. To verify retired bytes again, restore the original
 generation matching its pinned manifest and receipt.
 
+While `maintain` holds its lease, it also records which SQL statements use the
+database and what looks wrong. See [query performance](QUERY-PERFORMANCE.md) for
+the server settings, the report and the cost. This runs on its own connection,
+and its failures do not affect a cycle.
+
 ### Upgrade notes
 
 Existing chain and checkpoint files remain readable. The first read after
@@ -1049,7 +1313,7 @@ this unfilled range after finalization.
 TOAST-order backfills require PostgreSQL 17 or later, the chunk membership
 index from migration 0046, and migration 0056. Stop existing backfill workers
 and install the schema with `"$SYNC" --root "$ROOT" migrate`. Migration 0056
-adds a cursor table without rewriting baseline storage. Upgrade binaries that
+adds a cursor table without rewriting record storage. Upgrade binaries that
 audit the galaxy schema and restart those services with the new binaries after
 migration. If the backfill uses a separate database role, it needs `SELECT`
 on `edda_galaxy.backfill_cursor` and `SELECT, INSERT, UPDATE` on
@@ -1087,7 +1351,7 @@ lookup and the chunk and membership query, so it carries the storage I/O. The
 write rate for `scan` measures cursor publication only, so a `scan` run bounds
 the walk's read and decode cost, not an extractor's derived writes.
 Each invocation snapshots live chunk keys into a connection-local temporary
-table, which requires the database `TEMP` privilege. Setup scans the baseline
+table, which requires the database `TEMP` privilege. Setup scans the record chunk
 heap without reading TOAST payloads and takes up to 60 seconds per statement.
 The table's index lets batches seek by ascending TOAST value ID without scanning
 the heap again. PostgreSQL marks `pg_column_toast_chunk_id` as `STABLE`, so it
@@ -1127,7 +1391,7 @@ cursor and derived writes commit together with the connection's normal
 durability settings. A worker sharing a range takes the same cursor row lock.
 `status` reports visited ranges and completion. Changing an extractor's
 revision starts a new walk according to that extractor's revision rules.
-After a logical restore or baseline rewrite that changes physical TOAST IDs,
+After a logical restore or record rewrite that changes physical TOAST IDs,
 delete the affected rows from `edda_galaxy.backfill_toast_cursor` before
 resuming.
 
@@ -1135,21 +1399,21 @@ Batch statements use a 5-second timeout, a 500 ms lock timeout and a 15-second
 idle-in-transaction timeout. A lock or statement timeout, deadlock or
 serialization failure rolls back the batch and retries from the last committed
 cursor up to five times with a backoff of 0.5 to 8 seconds.
-The body-value baseline write lock uses a separate wait and retry policy.
+The body-value record write lock uses a separate wait and retry policy.
 
-Deploy the derived projection's forward writes to every baseline writer before
+Deploy the derived projection's forward writes to every record writer before
 backfilling. New chunks can fall outside the invocation's work list, in a
 completed range, or behind the saved cursor when PostgreSQL wraps and reuses
 OIDs. Forward writes must project the whole reconciled record of each system
 that moves, during both ingestion and compaction repacks. Extractors compare
 retained field stamps under a derived row lock or with an atomic conflict
 predicate. Newer forward rows win, including forward rows at equal observation
-times. Extractors that need stable membership acquire the baseline advisory
+times. Extractors that need stable membership acquire the record write
 lock after decoding and recheck each chunk's membership before writing.
 
 ### Station capabilities
 
-Run a bounded sample after upgrading every baseline writer, including writers
+Run a bounded sample after upgrading every record writer, including writers
 that run standalone compaction. Apply-mode compaction roles also need
 `SELECT, INSERT, UPDATE` on `edda_galaxy.entity` and
 `SELECT, INSERT, UPDATE` on `edda_galaxy.evidence` to project moved
@@ -1167,10 +1431,10 @@ interrupted or bounded run.
 
 Forward station writes run inside the Spansh writer transaction. Under leased
 maintenance, that transaction passes the maintenance fencing check before it
-writes. The station backfill and standalone `compact-baseline` hold no lease
+writes. The station backfill and standalone `compact-records` hold no lease
 and are not fenced. They do not write import checkpoints or maintenance status.
 Their entity writes change only station fields, through per-field observation
-precedence under entity row locks. Compaction also takes the baseline advisory
+precedence under entity row locks. Compaction also takes the record write
 lock for its membership changes. A
 concurrent or stale maintenance holder therefore cannot make either of them
 replace a newer observation.
@@ -1288,8 +1552,8 @@ durations and the number of retained planets skipped for missing mass.
 The full walk reads and decodes every live chunk. Measure a bounded pass to
 estimate the remaining time on the target database.
 
-Body-value backfills can run during Spansh maintenance imports and baseline
-compaction. After decoding a batch, a worker queues for the baseline write lock
+Body-value backfills can run during Spansh maintenance imports and record
+compaction. After decoding a batch, a worker queues for the record write lock
 for up to 15 seconds. PostgreSQL grants the lock in request order, so the
 worker runs between import write groups, each of up to four chunks. The
 membership recheck and writes then use the usual short timeouts. The worker
@@ -1316,8 +1580,76 @@ Radius reads filter on `point(x, z) <@ box(...)` so the spatial index
 applies, then sort the matches by estimate. The table has no
 estimate-ordered index: with a `LIMIT`, the planner could walk such an index
 and filter every row when the region is sparse. Planet Scan ingestion takes
-the baseline write lock in shared mode, so it waits for a Spansh chunk write
+the record write lock in shared mode, so it waits for a Spansh chunk write
 or value backfill batch already in progress.
+
+### Reported footfall
+
+Migration 0065 adds `edda_galaxy.body_footfall`, filled from Live `Scan`
+messages that carry a boolean `WasFootfalled` on a landable planet. The
+[galaxy crate](../edda-galaxy/README.md#reported-footfall) describes the row
+rules. A row with `footfalled = false` means that one scan reported no footfall
+at that time, not that the body is unvisited. Spansh dumps do not carry the
+flag, so there is no chunk backfill.
+
+Run `migrate`, grant access, then restart the worker, in that order. The
+listener does not need a restart. Restricted writers need SELECT, INSERT, UPDATE
+and DELETE on `edda_galaxy.body_footfall`: once the table exists, a worker
+without them stops at the next flagged scan. Repeat the reader grant for a
+standalone public reader. An updated worker that starts before the migration
+logs one warning and projects footfall as soon as the table exists.
+
+To fill in scans observed before the upgrade, use either source below. Both can
+run more than once and in any order, and both refuse observations older than
+180 days.
+
+**Retained spool.** Run this after the updated worker has started, with the
+worker's own global options, such as `--database-volume`:
+
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" replay-footfall
+```
+
+It reads every retained message from the oldest one through the current ACK and
+writes only footfall rows. The worker projects everything after the ACK itself,
+so that range covers what an earlier worker acknowledged. If the updated worker
+started before `migrate`, it handled some scans without the table, and the ACK
+trails them by up to 2,000 messages or 10 seconds. In that case, wait until the
+ACK passes the newest sequence at the time of the migration. `--from` and
+`--through` narrow the range. Every 50,000 messages the command prints the sequence it
+has reached, and at the end it prints the range and the number of reports.
+
+It can run beside capture and the worker. It takes no worker or capture lock,
+reads the queue in short pages and changes nothing in the spool: not the ACK,
+the messages or their recorded outcomes. A row that the worker is writing at
+that moment delays it only until that message commits. Footfall rules do not
+depend on order, so an interrupted run can simply start again.
+
+Messages without a recorded outcome are replayed too and stay untracked. Run
+the replay before `classify-history --apply`, which makes handled messages
+eligible for deletion. Until then, retention deletes only messages that a worker
+recorded as handled. Those expire after a day, so do not put the replay off.
+
+`worker --replay-from` reaches the same projection, but it needs the running
+worker stopped, moves the ACK back and projects every message again.
+
+**Finalized archives.** Import `Journal.Scan` with the regular `download` and
+`import` commands. Days that were already imported need a fresh sync root with
+the identical scope and the same writer database, because a completed import
+checkpoint is not repeated. `fill-gaps` also skips days that have a receipt.
+
+The table and its indexes take about 220 bytes per row when filled once. Repeat
+scans add dead space between vacuums: about 300 bytes per row after a quarter of
+the rows were scanned again.
+
+To return to a binary without migration 0065, stop every writer and run:
+
+```sql
+BEGIN;
+DROP TABLE edda_galaxy.body_footfall;
+DELETE FROM edda_galaxy.migration WHERE version = 65;
+COMMIT;
+```
 
 ## Build galaxy explorer tiles
 
@@ -1398,7 +1730,7 @@ checkpoint and exit with status 130. Run the same command to resume. A
 timeout, deadlock or serialization failure on a range read is retried up to
 five times. The builder holds a PostgreSQL advisory lock for the whole run and
 a lock file in the scratch directory, so a second builder refuses to start.
-It takes no baseline lock and no maintenance lease: it reads the entity table
+It takes no record write lock and no maintenance lease: it reads the entity table
 and writes only the explorer tables.
 
 Readers see only `ready` generations. The Bun feed serves the newest one and
@@ -1477,12 +1809,12 @@ volume.
 The retained galaxy store allows source observation times up to 24 hours ahead
 of Edda's UTC clock at the start of each ingest. Entity projection skips patches
 strictly beyond that cutoff and preserves the existing source times and tie rules
-for accepted patches. Compressed Spansh baseline reconciliation also skips
+for accepted patches. Compressed Spansh record reconciliation also skips
 out-of-tolerance system, body, station, and independently dated fact subtrees.
 The worker's ingest report and the Spansh and archive import checkpoints expose
 `skipped_future_patches`, which counts skipped entity patches. The ingest
 report and local Spansh and archive import checkpoints also expose
-`dropped_older_fields`. It counts rejected baseline leaves and
+`dropped_older_fields`. It counts rejected record leaves and
 projected entity fields whose stored time is strictly newer, including
 fields whose values are identical. The same fact
 can contribute a rejection in both representations. Equal-time hash ties,
@@ -1508,7 +1840,7 @@ EDDN fields use their message timestamp. The newest observation time wins
 for each stored field, so an EDDN faction update between the selected Spansh
 clock and the system date wins in either ingest order.
 
-Baseline records written before the oldest-clock rule stamped every
+System records written before the oldest-clock rule stamped every
 system-scoped field with the system `date`. Replay keeps those stamps because
 reconciliation keeps the newer one. Repairing them is out of scope; this
 read-only survey finds them.
@@ -1567,9 +1899,9 @@ def stamp($group; $field): $group.v[$group.x[$field] // 0];
 The survey pages through referenced chunks in hash order, 50 chunks per
 read-only transaction, and passes each chunk's live ordinals to the filter.
 Records left behind in fragmented chunks are skipped. Each page is an index
-range read on the chunk key plus the `baseline_system(chunk)` index from
+range read on the chunk key plus the `system_record_location(chunk)` index from
 migration 0046. The survey reads every referenced payload once, so a
-galaxy-wide run transfers about as many bytes as the baseline chunks occupy.
+galaxy-wide run transfers about as many bytes as the record chunks occupy.
 It writes one JSON line per affected system.
 
 ```bash
@@ -1579,15 +1911,15 @@ while
 BEGIN READ ONLY;
 SELECT c.hash, o.ordinals, translate(encode(c.payload, 'base64'), E'\n', '')
 FROM (
-	SELECT hash FROM edda_galaxy.baseline_chunk
+	SELECT hash FROM edda_galaxy.system_record_chunk
 	WHERE refs > 0 AND hash > :'after'
 	ORDER BY hash
 	LIMIT 50
 ) AS page
-JOIN edda_galaxy.baseline_chunk AS c USING (hash)
+JOIN edda_galaxy.system_record_chunk AS c USING (hash)
 CROSS JOIN LATERAL (
 	SELECT array_to_json(array_agg(s.ordinal ORDER BY s.ordinal)) AS ordinals
-	FROM edda_galaxy.baseline_system AS s
+	FROM edda_galaxy.system_record_location AS s
 	WHERE s.chunk = c.hash
 ) AS o
 ORDER BY c.hash;
@@ -1610,8 +1942,8 @@ To check one system, run this query with the same `psql` options and
 ```sql
 SELECT c.hash, json_build_array(s.ordinal),
 	translate(encode(c.payload, 'base64'), E'\n', '')
-FROM edda_galaxy.baseline_system AS s
-JOIN edda_galaxy.baseline_chunk AS c ON c.hash = s.chunk
+FROM edda_galaxy.system_record_location AS s
+JOIN edda_galaxy.system_record_chunk AS c ON c.hash = s.chunk
 WHERE s.address = :'address';
 ```
 
@@ -1636,7 +1968,7 @@ CROSS JOIN LATERAL (
 WHERE (r.stamp->>0)::timestamptz > now() + interval '24 hours';
 ```
 
-The query checks the entity projection. Compressed baseline stamps are stored
+The query checks the entity projection. Compressed record stamps are stored
 inside the chunks. Existing affected data requires an operator-approved repair.
 
 ```sh
@@ -1665,7 +1997,7 @@ References: [EDDN developer protocol](https://github.com/EDCD/EDDN/blob/master/d
 [Spansh dumps](https://spansh.co.uk/dumps),
 [EDGalaxyData finalized archives](https://edgalaxydata.space/EDDN/).
 
-## Compressed baseline chunks and the storage ceiling
+## Compressed system record chunks and the storage ceiling
 
 Spansh imports now submit whole raw systems to `ingest_spansh_chunk`. The crate
 retains compressed JSON including bodies and nested stations, with a small
@@ -1688,7 +2020,7 @@ values and temporary parser and writer buffers can use additional memory.
 EOF flushes a short final chunk after the parser and decompressor validate the
 complete stream.
 
-The baseline advisory lock serializes baseline writers until the outer commit.
+The record write lock serializes record writers until the outer commit.
 Entity locks are ordered within each chunk, but the next chunk can acquire a
 lower key. EDDN writers can interleave and contend for those keys because they
 use independent transactions. Either side can be selected as the deadlock
@@ -1756,7 +2088,7 @@ including rebuildable staging, with each table's `pg_relation_size` main
 fork, `pg_table_size` (including TOAST and its index and ancillary forks), and
 `pg_indexes_size`. Total is **table size plus indexes**; main size is shown for
 diagnosis and never added again. Standalone index and TOAST relation rows are
-not summed a second time. This includes baseline, overlay, evidence and their
+not summed a second time. This includes system records, overlay, evidence and their
 indexes, including allocated dead space. Filesystem accounting uses allocated
 blocks and deduplicates overlapping paths and hardlinks. On macOS, directory
 entries and regular-file allocations are read in batches with `getattrlistbulk`;
@@ -1866,10 +2198,11 @@ escaped spellings) are refused before `Value` can collapse them. Unknown fields
 and unsigned 64-bit identifiers survive unchanged. The source helper's maximum
 record bound applies in addition to CLI/parser transport bounds.
 
-Baseline fragment maintenance is also exposed as `compact-baseline --limit 2`.
+Record chunk maintenance is also exposed as `compact-records --limit 2`.
+The old spelling `compact-baseline` still works.
 It defaults to a dry run; add `--apply` to repack surviving members of partially
 shadowed chunks and remove bounded unreferenced chunks. It preserves every
-current system mapping, checks disk/budget admission, and uses the same baseline
+current system mapping, checks disk/budget admission, and uses the same record
 transaction lock as import. Repacked systems project their retained
 [station capabilities](#station-capabilities), so an applying role also needs
 `SELECT, INSERT, UPDATE` on `edda_galaxy.entity` and `edda_galaxy.evidence`. PostgreSQL may retain freed relation pages for reuse;
@@ -1936,7 +2269,7 @@ wire rejection evidence are retained. The 10 GiB capture cap and budget guard
 remain active: if 24 hours of capture itself exceeds that cap, operator action
 is required rather than shortening retention or dropping unprocessed records.
 Each hourly pass also dry-runs and applies a bounded 1,000-row winner-preserving
-purge older than 30 days, and dry-runs baseline compaction. It does not
+purge older than 30 days, and dry-runs record compaction. It does not
 apply compaction without an age-based retirement rule, delete full sources or
 archives, remove quarantines, or issue `VACUUM FULL`. Each pass also dry-runs and
 retires at most two rolling source artifacts only when their complete import
@@ -2003,13 +2336,13 @@ recompute percentiles from their sum.
 | `decode` | JSON decoding/validation of one record. No rows counted. |
 | `apply` | EDDN message preparation and projection, including its transaction. One row unit per non-ignored successful message, including duplicates. |
 | `chunk_write` | Spansh chunk write through savepoint release, including inline preparation when needed, projection and maintenance. Row units are system inputs in committed groups. Rolled-back attempts contribute timing without rows. |
-| `prepare` | Speculative baseline preparation, including reader acquisition, fetch, reconciliation, and encoding. Row units are system inputs on success. |
+| `prepare` | Speculative record preparation, including reader acquisition, fetch, reconciliation, and encoding. Row units are system inputs on success. |
 | `spansh_parse` | Completed Spansh scan, including source verification and digesting. Excludes time sending batches to the preparation queue. Row units are systems scanned. |
 | `spansh_queue_wait` | Writer time waiting for the next batch to enter the ordered preparation queue. |
 | `spansh_digest_lookup` | Read-only batch proof lookup during preparation or revalidation in the writer transaction. One row unit per successful query. |
 | `prepare_wait` | Writer time waiting on an ordered preparation job. Checkpoint and group deadlines can split one job into several wait samples. No rows counted. |
 | `prepare_hit` | Prepared membership validated under the writer lock. One row unit per chunk. |
-| `prepare_lookup` | Read admitted baseline membership for admitted addresses. Row units are matched addresses. |
+| `prepare_lookup` | Read admitted record membership for admitted addresses. Row units are matched addresses. |
 | `prepare_payload` | Fetch and decode the payloads shared by a preparation group. Row units are distinct chunks fetched. |
 | `prepare_chunks` | Count the distinct stored chunks referenced by each prepared batch. |
 | `prepare_reconcile` | Reconcile and encode one batch. Row units are admitted addresses. |
@@ -2017,11 +2350,11 @@ recompute percentiles from their sum.
 | `entity_upsert` | Entity insert or update statement. |
 | `entity_lock` | Read of the current entity with a row lock. One row per successful read. |
 | `evidence_insert`, `evidence_refs`, `evidence_prune` | Evidence insert, reference update and bounded cleanup statements. |
-| `baseline_chunk` | Insert an encoded baseline chunk. |
-| `baseline_system` | Baseline system membership upsert. |
-| `baseline_maintenance` | Repack fragmented baseline chunks. Row units are chunks repacked. |
-| `baseline_rebuild_partial` | Reconcile addresses whose membership changed, then rebuild the encoded batch using the prepared results for the other addresses. Runs under the baseline write lock. Row units are addresses refreshed. |
-| `baseline_rebuild_full` | Reconcile and rebuild a prepared batch under the baseline write lock when every admitted address changed membership. Row units are addresses refreshed. |
+| `record_chunk` | Insert an encoded system record chunk. |
+| `record_location` | Upsert of the chunk and ordinal that hold each system. |
+| `record_maintenance` | Repack fragmented record chunks. Row units are chunks repacked. |
+| `record_rebuild_partial` | Reconcile addresses whose membership changed, then rebuild the encoded batch using the prepared results for the other addresses. Runs under the record write lock. Row units are addresses refreshed. |
+| `record_rebuild_full` | Reconcile and rebuild a prepared batch under the record write lock when every admitted address changed membership. Row units are addresses refreshed. |
 | `commit` | Transaction commit or nested savepoint release, and the EDDN worker's synchronous WAL flush before each ACK publication. No rows counted. |
 | `checkpoint` | Durable import checkpoint or worker ACK and diagnostic-state writes. No rows counted. |
 
@@ -2102,5 +2435,5 @@ reconciliation as `prepare_lookup`, `prepare_payload`, and
 fetches each distinct chunk once for that group. Payload rows count distinct
 chunks in each fetch.
 `prepare_chunks` reports the number of distinct chunks per batch.
-`prepare_fallback` counts preparation retries. The two `baseline_rebuild_*`
+`prepare_fallback` counts preparation retries. The two `record_rebuild_*`
 phases count partial and full stale snapshot rebuilds under the lock.

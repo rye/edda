@@ -7,6 +7,7 @@ use std::{
 	fs::{self, File, OpenOptions},
 	io::Write,
 	path::{Path, PathBuf},
+	time::{Duration, Instant},
 };
 
 /// # Errors
@@ -58,6 +59,24 @@ pub fn lock(root: &Path, name: &str) -> Result<File> {
 		.open(root.join(name))?;
 	f.try_lock_exclusive()?;
 	Ok(f)
+}
+pub(crate) fn contended(error: &anyhow::Error) -> bool {
+	error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+		error.kind() == std::io::ErrorKind::WouldBlock
+			|| error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+	})
+}
+/// [`lock`], retried for up to `patience` while another holder has it.
+pub(crate) fn lock_waiting(root: &Path, name: &str, patience: Duration) -> Result<File> {
+	let deadline = Instant::now() + patience;
+	loop {
+		match lock(root, name) {
+			Err(error) if contended(&error) && Instant::now() < deadline => {
+				std::thread::sleep(Duration::from_millis(50));
+			}
+			result => return result,
+		}
+	}
 }
 /// # Errors
 /// Returns an error if the file cannot be read.
@@ -116,10 +135,15 @@ pub fn records(root: &Path) -> Result<Vec<(u64, PathBuf)>> {
 /// Returns an error if the acknowledgment exists and cannot be read.
 pub fn ack(root: &Path) -> Result<u64> {
 	let p = root.join("ack.json");
-	if p.exists() { load(&p) } else { Ok(0) }
+	// Only a missing file means nothing is acknowledged.
+	match File::open(p) {
+		Ok(file) => Ok(serde_json::from_reader(file)?),
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+		Err(error) => Err(error).context("read ack.json"),
+	}
 }
 #[cfg(test)]
-use crate::spool::{Queue, Reader};
+use crate::spool::Queue;
 
 #[cfg(test)]
 mod tests {
@@ -190,7 +214,22 @@ mod tests {
 			assert!(Queue::open(d.path(), 100, 0).is_err());
 		}
 		atomic(&d.path().join("ack.json"), &1u64)?;
-		Reader::open(d.path())?.cleanup(d.path(), 1, 0, 100, true)?;
+		let mut entry = crate::outcomes::tests::entry(1, crate::outcomes::Classification::Applied);
+		entry.checksum = crate::spool::Reader::open(d.path())?
+			.message(1)?
+			.unwrap()
+			.checksum;
+		crate::outcomes::Ledger::open(d.path())?.commit(&[entry])?;
+		let removed = crate::retention::cleanup(
+			d.path(),
+			&crate::retention::Cleanup {
+				older_than_seconds: 0,
+				limit: 100,
+				apply: true,
+				discard_held: false,
+			},
+		)?;
+		assert_eq!(removed.deleted, 1);
 		let mut q = Queue::open(d.path(), 10, 0)?;
 		assert_eq!(q.push(&serde_json::json!({"x":2}))?, 2);
 		assert!(q.push(&serde_json::json!({"x":3})).is_err());

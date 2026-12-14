@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { BackfillView } from "../src/next/backfill-view";
+import { BackfillView } from "../src/next/backend/backfill";
 import { CoverageTimeline } from "../src/next/coverage-timeline";
-import type { CoverageFeed, ImportFeed, ImportProgress } from "../src/next/feeds";
-import { buildTimeline, iso, nextCutoff, placeLabels, textWidth, viewRange } from "../src/next/timeline-data";
+import type { CoverageFeed, EddnStatusFeed, ImportFeed, ImportProgress } from "../src/next/feeds";
+import { buildTimeline, due, iso, nextCutoff, placeLabels, textWidth, viewRange } from "../src/next/timeline-data";
+import { capture, gap, liveFeed, liveWorker } from "./eddn-timeline-fixtures";
 
 const now = Date.parse("2026-12-13T12:00:00Z");
 const progress = (source: string, classification: ImportProgress["classification"], observed_at: string,
@@ -70,7 +71,7 @@ const coverage: CoverageFeed = {
 test("builds lanes, gaps, the covered band and the next cutoff from a synthetic feed", () => {
 	// Another scope's import of the chain's month artifact never colors the chain.
 	const other = { ...progress("month-b", "active", "2026-12-13T11:59:00+00:00"), scope_hash: "other" };
-	const timeline = buildTimeline({ ...imports, imports: [...imports.imports!, other] }, coverage, now);
+	const timeline = buildTimeline({ ...imports, imports: [...imports.imports!, other] }, coverage);
 	expect(timeline.chainSource).toBe("maintenance");
 	const bounds = Object.fromEntries(timeline.segments.map(segment =>
 		[segment.id, [segment.start === undefined ? null : iso(segment.start), iso(segment.end), segment.status]]));
@@ -80,12 +81,9 @@ test("builds lanes, gaps, the covered band and the next cutoff from a synthetic 
 		"month:month-b": ["2026-10-22T22:00:00Z", "2026-11-21T22:00:00Z", "superseded"],
 		"day:day-1": ["2026-11-25T21:59:00Z", "2026-11-26T21:59:00Z", "complete"],
 		"day:day-2": ["2026-12-11T21:59:00Z", "2026-12-12T21:59:00Z", "complete"],
-		[`eddn-live:${Date.parse("2026-12-01T00:00:00Z")}`]: ["2026-12-01T00:00:00Z", "2026-12-03T00:00:00Z", "observed"],
-		[`eddn-live:${Date.parse("2026-12-05T00:00:00Z")}`]: ["2026-12-05T00:00:00Z", "2026-12-06T00:00:00Z", "observed"],
 		"eddn-archive": ["2026-11-28T00:00:00Z", "2026-12-04T23:00:00Z", "observed"],
 	});
 	expect(timeline.segments.find(segment => segment.id === "full:full-a")!.label).toBe("Full dump stopped at 40.00%");
-	expect(timeline.segments[5].details).toContainEqual(["Capture start", "2026-12-01T00:10:00.000000Z"]);
 	expect(timeline.gaps.map(gap => [iso(gap.start), iso(gap.end), gap.label])).toEqual([
 		["2026-11-20T21:59:00Z", "2026-11-25T21:59:00Z", "Accepted gap"],
 		["2026-11-26T21:59:00Z", "2026-12-11T21:59:00Z", "Unaccepted gap"],
@@ -96,8 +94,6 @@ test("builds lanes, gaps, the covered band and the next cutoff from a synthetic 
 	expect(iso(timeline.next!)).toBe("2026-12-13T22:00:00Z");
 	// The epoch sentinel of a bootstrap gap never stretches the axis.
 	expect(timeline.extent!.map(iso)).toEqual(["2026-10-21T22:00:00Z", "2026-12-13T22:00:00Z"]);
-	const [start, end] = viewRange(timeline.extent!, "7d");
-	expect(end - start).toBe(7 * 86_400_000);
 });
 
 test("falls back to the store snapshot chain and to the latest generations", () => {
@@ -106,18 +102,18 @@ test("falls back to the store snapshot chain and to the latest generations", () 
 		...coverage.snapshots!.store!.data,
 		spansh_coverage: { chain: chain_state!.chain!, latest_generations: chain_state!.generations!.slice(-1) },
 	} } } };
-	const timeline = buildTimeline(undefined, snapshot, now);
+	const timeline = buildTimeline(undefined, snapshot);
 	expect(timeline.chainSource).toBe("snapshot");
 	expect(timeline.segments.filter(segment => segment.lane === "day").map(segment => segment.id)).toEqual(["day:day-2"]);
 	// Without accepted gaps every chain gap is unaccepted.
 	expect(timeline.gaps.every(gap => !gap.accepted)).toBe(true);
-	expect(buildTimeline(undefined, undefined, now)).toMatchObject({ segments: [], gaps: [], extent: undefined });
+	expect(buildTimeline(undefined, undefined)).toMatchObject({ segments: [], gaps: [], extent: undefined });
 	// A truncated recent list still shows the newest full dump and month through latest_generations.
 	const truncated: ImportFeed = { ...imports, maintenance: { ...imports.maintenance!, chain_state: {
 		...chain_state!, generations: chain_state!.generations!.slice(-2), generations_truncated: true,
 		latest_generations: [chain_state!.generations![0], chain_state!.generations![2], chain_state!.generations![4]],
 	} } };
-	const recent = buildTimeline(truncated, coverage, now);
+	const recent = buildTimeline(truncated, coverage);
 	expect(recent.truncated).toBe(true);
 	expect(recent.segments.filter(segment => !segment.lane.startsWith("eddn")).map(segment => segment.id))
 		.toEqual(["full:full-a", "month:month-b", "day:day-1", "day:day-2"]);
@@ -127,6 +123,35 @@ test("the next cutoff is the first 22:00 UTC beyond the join tolerance", () => {
 	expect(iso(nextCutoff(Date.parse("2026-12-12T21:59:00Z")))).toBe("2026-12-13T22:00:00Z");
 	expect(iso(nextCutoff(Date.parse("2026-12-12T21:30:00Z")))).toBe("2026-12-12T22:00:00Z");
 	expect(iso(nextCutoff(Date.parse("2026-12-12T03:00:00Z")))).toBe("2026-12-12T22:00:00Z");
+});
+
+test("each zoom shows its days before Now and ends after the later of Now and Next", () => {
+	const day = 86_400_000;
+	const extent: [number, number] = [now - 50 * day, now - day];
+	for (const [zoom, days] of [["7d", 7], ["30d", 30], ["90d", 90]] as const) {
+		const [start, end] = viewRange(extent, zoom, now, now + day / 2);
+		expect([zoom, start]).toEqual([zoom, now - days * day]);
+		expect(end).toBe(now + day / 2 + days * day * .03);
+		// An overdue cutoff leaves Now as the latest time.
+		expect(viewRange(extent, zoom, now, now - day)).toEqual([start, now + days * day * .03]);
+	}
+	const [start, end] = viewRange(extent, "all", now, now + day / 2);
+	expect(start).toBeLessThan(extent[0] - day);
+	expect(end).toBeGreaterThan(now + day / 2);
+	// Without data the chart still has a past to show.
+	expect(viewRange(undefined, "all", now)[0]).toBeLessThan(now - 7 * day);
+	expect(due(now + 3.2 * 3_600_000, now)).toEqual(["Due", "in 3.2 hours"]);
+	expect(due(now - 2.5 * day, now)).toEqual(["Overdue", "by 2.5 days"]);
+});
+
+test("a crowded label slides only as far as it may", () => {
+	const next = { id: "next", text: "Next", x: 600, priority: 0 };
+	const label = { id: "gap", text: "Unaccepted gap", x: 590, priority: 1 };
+	expect(placeLabels([next, label], 2, 638).has("gap")).toBe(false);
+	const x = placeLabels([next, { ...label, slide: 60 }], 2, 638).get("gap")!;
+	expect(x + textWidth(label.text) / 2).toBeLessThanOrEqual(600 - textWidth("Next") / 2 - 6);
+	expect(label.x - x).toBeLessThanOrEqual(60);
+	expect(placeLabels([next, { ...label, slide: 20 }], 2, 638).has("gap")).toBe(false);
 });
 
 test("labels beneath the plot never overlap and stay inside the chart", () => {
@@ -186,7 +211,7 @@ test("renders one chart with lanes, labeled gaps, hover details, legend toggles 
 	await act(async () => root.render(<CoverageTimeline imports={imports} coverage={coverage} />));
 	expect(all("svg[aria-label='Coverage timeline']").map(svg => svg.getAttribute("role"))).toEqual(["group"]);
 	// Items stay exposed to assistive technology: each is a named, focusable graphic.
-	for (const item of all("g.timeline-segment, g.timeline-gap, g.timeline-covered, g.timeline-next")) {
+	for (const item of all("g.timeline-segment, g.timeline-gap, g.timeline-covered, g.timeline-next, g.timeline-now")) {
 		expect([item.getAttribute("role"), item.getAttribute("tabindex")]).toEqual(["img", "0"]);
 		expect(item.getAttribute("aria-label")).toBeTruthy();
 	}
@@ -236,6 +261,183 @@ test("renders one chart with lanes, labeled gaps, hover details, legend toggles 
 	expect(all("g.timeline-gap.unaccepted")).toHaveLength(1);
 	expect(window.localStorage.getItem("edda-coverage-timeline-zoom")).toBe('"7d"');
 	expect(mount.querySelector(".table-frame")!.textContent).toContain("Unaccepted");
+});
+
+const render = (eddn?: EddnStatusFeed, extra: { imports?: ImportFeed; eddnError?: string } = {}) => act(async () =>
+	root.render(<CoverageTimeline imports={extra.imports ?? imports} coverage={coverage} eddn={eddn} eddnError={extra.eddnError} />));
+const attribute = (selector: string, name: string) => mount.querySelector(selector)?.getAttribute(name);
+const caption = () => mount.querySelector(".coverage-timeline .caption")!.textContent;
+const table = () => all(".table-frame tbody tr").map(row => [...row.children].map(cell => cell.textContent));
+const focus = (selector: string) => act(async () => (mount.querySelector(selector) as unknown as HTMLElement).focus());
+const details = () => mount.querySelector("[aria-label='Timeline details']")!.textContent;
+
+test("the live lane reaches Now, with its gaps and Now in the details and the table", async () => {
+	window.localStorage.setItem("edda-coverage-timeline-zoom", '"7d"');
+	const at = Date.now();
+	await render(liveFeed([liveWorker({ capture: capture(-60, [gap(-20, 3600, "capture_stop"), gap(-5, 20, "reconnect")]) })], now, at));
+	expect(caption()).toBe("Spansh chain from the maintenance status · EDDN capture current");
+	expect(attribute("g.timeline-now", "data-at")).toBe("2026-12-13T12:00:00Z");
+	expect(attribute('[data-status="captured"]', "data-end")).toBe("2026-12-13T12:00:00Z");
+	// The stop splits the bar. The reconnect is a tick beneath it.
+	expect(all('[data-status="captured"] .bar')).toHaveLength(2);
+	expect([all(".capture-gap .outage").length, all(".capture-gap .notch").length]).toEqual([1, 1]);
+	expect(all(".capture-gap").every(mark => mark.closest(".timeline-gap") === null)).toBe(true);
+	// Now sits above every lane.
+	const svg = mount.querySelector("svg[aria-label='Coverage timeline']")!;
+	expect(svg.lastElementChild!.getAttribute("class")).toContain("timeline-now-line");
+	expect(table()).toContainEqual(["EDDN live", "2026-12-11T00:00:00Z", "2026-12-13T12:00:00Z", "Captured", "2.5 days"]);
+	expect(table()).toContainEqual(["EDDN capture gap", "2026-12-12T16:00:00Z", "2026-12-12T17:00:00Z", "Closed", "60 minutes, listener stopped"]);
+	expect(table()).toContainEqual(["Now", "2026-12-13T12:00:00Z", "—", "Database clock", "EDDN capture current"]);
+	expect(table()).toContainEqual(["Next expected", "2026-12-13T22:00:00Z", "—", "Expected", "Due in 10 hours"]);
+	await focus(".capture-gap.short");
+	expect(details()).toContain("Cause connection lost");
+	await focus(".timeline-next");
+	expect(details()).toContain("Due in 10 hours");
+	await focus(".timeline-now");
+	expect(details()).toContain("Time 2026-12-13T12:00:00Z");
+
+	await click(button("Gaps"));
+	expect(all(".capture-gap, .timeline-gap")).toHaveLength(0);
+	await click(button("Now"));
+	expect(all(".timeline-now, .timeline-now-line, .timeline-future")).toHaveLength(0);
+	expect(window.localStorage.getItem("edda-coverage-timeline-hidden")).toBe('["gaps","now"]');
+});
+
+test("Now follows the database's clock when the dashboard's is behind", async () => {
+	const feed = { ...liveFeed([liveWorker({ capture: capture(-60, [gap(-1 / 60, null, "reconnect")]) })], now, Date.now()), sampled_at_unix: now / 1000 - 300 };
+	await render(feed);
+	expect(attribute("g.timeline-now", "data-at")).toBe("2026-12-13T12:00:00Z");
+	expect(attribute(".capture-gap", "data-start")).toBe("2026-12-13T11:59:00Z");
+	// Without a worker only the dashboard's clock is left.
+	await render({ status: "no_worker_status", sampled_at_unix: now / 1000 - 300, received_at_ms: Date.now() });
+	expect(attribute("g.timeline-now", "data-at")).toBe("2026-12-13T11:55:00Z");
+	expect(table().at(-2)).toContain("Dashboard server clock");
+});
+
+test("time without a record is quiet, with one label and few keyboard stops", async () => {
+	window.localStorage.setItem("edda-coverage-timeline-zoom", '"30d"');
+	await render(liveFeed([liveWorker({ capture: capture(-60, [], true) })], now, Date.now()));
+	const spans = all('[data-status="unknown"]');
+	expect(spans.map(span => [span.getAttribute("data-start"), span.getAttribute("data-end")])).toEqual([
+		["", "2026-12-01T00:00:00Z"], ["2026-12-03T00:00:00Z", "2026-12-05T00:00:00Z"], ["2026-12-06T00:00:00Z", "2026-12-11T00:00:00Z"],
+	]);
+	expect(spans.map(span => span.textContent).filter(Boolean)).toEqual(["Unknown"]);
+	expect(all(".timeline-frame text").filter(text => text.textContent?.includes("nknown"))).toHaveLength(1);
+	expect(table().filter(row => row[3] === "Unknown").map(row => row[4])).toEqual(Array(3).fill("No capture record for this time; older history was left out"));
+	// A sliver stays hoverable but is not a keyboard stop.
+	await click(button("90 days"));
+	expect(all('[data-status="unknown"]').map(span => span.getAttribute("tabindex"))).toEqual(["0", "-1", "0"]);
+});
+
+test("a bar just begun and a gap from an old report stay truthful at their edges", async () => {
+	await render(liveFeed([liveWorker({ capture: capture(-1 / 60) })], now, Date.now()));
+	const line = Number(mount.querySelector(".timeline-now-line")!.getAttribute("d")!.split(" ")[1]);
+	const bar = mount.querySelector('[data-status="captured"] .bar')!;
+	expect(Number(bar.getAttribute("x")) + Number(bar.getAttribute("width"))).toBeLessThanOrEqual(line + 1e-6);
+
+	await render(liveFeed([liveWorker({ reported: 7200, saved: 7205, capture: capture(-60, [gap(-8, null, "reconnect")]) })], now, Date.now()));
+	expect(attribute(".capture-gap", "aria-label")).toBe("EDDN capture gap: 2026-12-13T04:00:00Z to still open at the last report, 2026-12-13T10:00:00Z");
+	expect(table()).toContainEqual(["EDDN capture gap", "2026-12-13T04:00:00Z", "2026-12-13T10:00:00Z", "Open at the last report", "6 hours, connection lost"]);
+});
+
+test("Now and Next both keep their labels when they nearly coincide", async () => {
+	for (const minutes of [-30, -1, 1, 30]) {
+		const at = Date.parse("2026-12-13T22:00:00Z") + minutes * 60_000;
+		await render(liveFeed([liveWorker({ at })], at, Date.now()));
+		for (const zoom of ["All", "90 days", "30 days", "7 days"]) {
+			await click(button(zoom));
+			expect(mount.querySelector(".timeline-now text")?.textContent).toBe("Now");
+			expect(mount.querySelector(".timeline-next text")?.textContent).toBe("Next");
+			const line = (selector: string) => Number(mount.querySelector(selector)!.getAttribute("d")!.split(" ")[1]);
+			const apart = line(".timeline-next path") - line(".timeline-now-line");
+			expect(Math.abs(apart)).toBeGreaterThanOrEqual(5 - 1e-6);
+			expect(apart > 0).toBe(minutes < 0);
+		}
+	}
+	expect(table()).toContainEqual(["Next expected", "2026-12-13T22:00:00Z", "—", "Expected", "Overdue by 30 minutes"]);
+});
+
+test("an earlier stored layer list still applies and leaves Now visible", async () => {
+	window.localStorage.setItem("edda-coverage-timeline-hidden", '["day","next"]');
+	await render(liveFeed([liveWorker()], now, Date.now()));
+	expect(all("g.timeline-lane").map(lane => lane.getAttribute("data-lane"))).not.toContain("day");
+	expect(all("g.timeline-next")).toHaveLength(0);
+	expect(button("Now").getAttribute("aria-pressed")).toBe("true");
+	expect(all("g.timeline-now")).toHaveLength(1);
+});
+
+test("without a worker status the live lane keeps its row and says why", async () => {
+	for (const [feed, note] of [
+		[{ status: "no_worker_status", sampled_at_unix: now / 1000 }, "No EDDN worker status"],
+		[{ status: "migration_required", sampled_at_unix: now / 1000 }, "No EDDN worker status"],
+		[undefined, "EDDN worker status unavailable"],
+	] as const) {
+		await render(feed, { eddnError: feed ? undefined : "Feed unavailable." });
+		expect(caption()).toContain(note);
+		expect(all('g.timeline-lane[data-lane="eddn-live"]')).toHaveLength(1);
+		expect(all('[data-status="captured"], .capture-gap')).toHaveLength(0);
+		expect(attribute('[data-status="unknown"]:not(.faint)', "data-start")).toBe("2026-12-06T00:00:00Z");
+		await focus('[data-status="unknown"]:not(.faint)');
+		expect(details()).toContain("Reason");
+	}
+	await render();
+	expect(caption()).toContain("EDDN worker status loading");
+	expect(all('[data-status="unknown"]')).toHaveLength(0);
+});
+
+test("Now advances on the database's clock without a request, pauses while hidden and is not announced", async () => {
+	// The viewer's clock is three hours ahead of the server's.
+	const viewer = now + 3 * 3_600_000;
+	jest.useFakeTimers({ now: viewer });
+	let visibility = "visible";
+	Object.defineProperty(window.document, "visibilityState", { get: () => visibility, configurable: true });
+	const advance = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
+	const change = (state: string) => act(async () => {
+		visibility = state;
+		window.document.dispatchEvent(new window.Event("visibilitychange"));
+	});
+	try {
+		await render(liveFeed([liveWorker()], now, viewer));
+		const at = () => attribute("g.timeline-now", "data-at");
+		expect(at()).toBe("2026-12-13T12:00:00Z");
+		await focus(".timeline-now");
+		const announced = mount.querySelector('[aria-live="polite"]')!;
+		const spoken = announced.textContent;
+		expect(spoken).toContain("Now. Time 2026-12-13T12:00:00Z");
+		await advance(30_000);
+		expect(at()).toBe("2026-12-13T12:00:30Z");
+		// The bar's end moves along, and the visible details follow without being announced.
+		expect(attribute('[data-status="captured"]', "data-end")).toBe("2026-12-13T12:00:30Z");
+		expect(details()).toContain("Time 2026-12-13T12:00:30Z");
+		expect(announced.textContent).toBe(spoken);
+		expect(mount.querySelector("[aria-label='Timeline details']")!.closest("[aria-live]")).toBeNull();
+
+		await change("hidden");
+		await advance(60_000);
+		expect(at()).toBe("2026-12-13T12:00:30Z");
+		await change("visible");
+		expect(at()).toBe("2026-12-13T12:01:30Z");
+		// Until the refetch lands, the page only says that it is checking.
+		expect(caption()).toContain("Checking EDDN worker status");
+		expect(attribute('[data-status="captured"]', "data-end")).toBe("2026-12-13T11:59:54Z");
+		// After 10 seconds without a response it says how old the last one is.
+		await advance(10_010);
+		expect(caption()).toContain("EDDN status last received 100 seconds ago");
+		expect(attribute('[data-status="unknown"]:not(.faint)', "data-end")).toBe("2026-12-13T12:01:40Z");
+		// The next response sets the clock again.
+		await render(liveFeed([liveWorker({ at: now + 300_000 })], now + 300_000, viewer + 100_010));
+		expect(at()).toBe("2026-12-13T12:05:00Z");
+		expect(attribute('[data-status="captured"]', "data-end")).toBe("2026-12-13T12:05:00Z");
+		// While requests fail the data is kept, but it no longer counts as current after 30 seconds.
+		await advance(29_000);
+		await render(liveFeed([liveWorker({ at: now + 300_000 })], now + 300_000, viewer + 100_010), { eddnError: "Feed unavailable." });
+		expect(caption()).toContain("EDDN capture current");
+		await advance(1_010);
+		expect(caption()).toContain("EDDN status last received 30 seconds ago");
+		expect(attribute('[data-status="captured"]', "data-end")).toBe("2026-12-13T12:04:54Z");
+	} finally {
+		jest.useRealTimers();
+	}
 });
 
 test("Backfill shows active imports and puts finished ones behind a counted toggle", async () => {

@@ -131,7 +131,7 @@ export function systemPosition(record?: SystemRecord, summary?: DirectorySystem)
 	return { x: finite(x), y: finite(y), z: finite(z) };
 }
 
-function observedTime(observed?: string | null) {
+export function observedTime(observed?: string | null) {
 	// Edda records an unknown source time as the year-1 sentinel.
 	if (!observed || observed.startsWith("0001-")) return undefined;
 	// Spansh also emits UTC timestamps with a space separator and no offset.
@@ -171,7 +171,10 @@ function failure(error: Error) {
 	return "System directory unavailable.";
 }
 
-export function SystemSearch() {
+/** Finds a system by name. It opens the selection unless `onSelect` takes it. */
+export function SystemSearch({ label = "Search systems", onSelect }: {
+	label?: string; onSelect?: (row: DirectorySystem) => void;
+}) {
 	const { available, select } = useSystemSelection();
 	const input = useRef<HTMLInputElement>(null);
 	const list = useId();
@@ -192,7 +195,8 @@ export function SystemSearch() {
 	const hidden = !available || query.error instanceof FeedHttpError && query.error.status === 404;
 	const expanded = open && prefix.length > 0;
 	useEffect(() => {
-		if (hidden) return;
+		// The page's own search keeps the shortcut.
+		if (hidden || onSelect) return;
 		function shortcut(event: KeyboardEvent) {
 			if (event.defaultPrevented || event.isComposing) return;
 			const target = event.target;
@@ -206,21 +210,24 @@ export function SystemSearch() {
 		}
 		window.addEventListener("keydown", shortcut);
 		return () => window.removeEventListener("keydown", shortcut);
-	}, [hidden]);
+	}, [hidden, onSelect]);
 	useEffect(() => {
 		if (expanded) document.getElementById(`${list}-${active}`)?.scrollIntoView({ block: "nearest" });
 	}, [active, expanded, list]);
 	if (hidden) return null;
 	function choose(row: DirectorySystem) {
-		select(row);
+		if (onSelect) {
+			onSelect(row);
+			setValue("");
+		} else select(row);
 		setOpen(false);
 	}
 	return <div className="system-search">
 		<div className="system-search-field">
-			<input ref={input} type="search" role="combobox" aria-label="Search systems" aria-autocomplete="list"
+			<input ref={input} type="search" role="combobox" aria-label={label} aria-autocomplete="list"
 				aria-expanded={expanded && rows.length > 0} aria-controls={expanded && rows.length ? list : undefined}
 				aria-activedescendant={expanded && rows[active] ? `${list}-${active}` : undefined}
-				placeholder="Search systems" value={value} autoComplete="off" maxLength={256}
+				placeholder={label} value={value} autoComplete="off" maxLength={256}
 				onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
 				onChange={event => { setValue(event.target.value); setActive(0); setOpen(true); }}
 				onKeyDown={event => {
@@ -231,12 +238,13 @@ export function SystemSearch() {
 						event.preventDefault();
 						setOpen(true);
 						if (rows.length) setActive(index => (index + rows.length + (event.key === "ArrowDown" ? 1 : -1)) % rows.length);
-					} else if (event.key === "Enter" && expanded && rows[active]) {
+					} else if (event.key === "Enter" && expanded) {
+						// Never submit an enclosing form while a system is being chosen.
 						event.preventDefault();
-						choose(rows[active]);
+						if (rows[active]) choose(rows[active]);
 					}
 				}} />
-			<kbd aria-hidden="true">/</kbd>
+			{!onSelect && <kbd aria-hidden="true">/</kbd>}
 		</div>
 		{expanded && <div className="system-search-popover">
 			{rows.length > 0 && <ul role="listbox" id={list} aria-label="System results" className="system-results">

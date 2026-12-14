@@ -20,7 +20,7 @@ test("storage refreshes and only applies the exact previewed settings in token m
 				status: "available",
 				database: { name: `Fixture database ${++reads}`, size_bytes: 2048, maintenance_user: "fixture", connections: 1 },
 				tables: [["entity", 1024], ["evidence", 512]].map(([name, size]) => ({
-					name, table_bytes: size, index_bytes: 0, total_bytes: size,
+					name, description: `What ${name} holds`, table_bytes: size, index_bytes: 0, total_bytes: size,
 					live_rows_estimate: 0, dead_rows_estimate: 0,
 				})),
 			});
@@ -35,7 +35,7 @@ test("storage refreshes and only applies the exact previewed settings in token m
 	const ui = await start({
 		hostname: "127.0.0.1", port: 0, dashboardDir: import.meta.dir, upstream: upstream.url, trustedDevices: false,
 	});
-	const window = new Window({ url: new URL("/storage", ui.server.url).href });
+	const window = new Window({ url: new URL("/backend/storage", ui.server.url).href });
 	window.localStorage.setItem("edda.readerToken", token);
 	const httpFetch = fetch;
 	const globals = {
@@ -56,7 +56,7 @@ test("storage refreshes and only applies the exact previewed settings in token m
 	environmentManager.setIsServer(() => false);
 	notifyManager.setScheduler(queueMicrotask);
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-	const router = dashboardRouter(createMemoryHistory({ initialEntries: ["/storage"] }));
+	const router = dashboardRouter(createMemoryHistory({ initialEntries: ["/backend/storage"] }));
 	const { createRoot } = await import("react-dom/client");
 	const mount = document.createElement("div");
 	document.body.append(mount);
@@ -84,15 +84,15 @@ test("storage refreshes and only applies the exact previewed settings in token m
 		});
 	}
 	try {
-		const page = await httpFetch(new URL("/storage", ui.server.url));
+		const page = await httpFetch(new URL("/backend/storage", ui.server.url));
 		expect(page.status).toBe(200);
 		expect(await page.text()).toContain('/next/app.js');
 		await act(async () => root.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>));
 		await see("Fixture database 1");
 		expect(mount.textContent).toContain("2 KiB");
-		expect(mount.querySelector("tbody th")?.textContent).toBe("entity");
+		expect(mount.querySelector("tbody th")?.textContent).toBe("entityWhat entity holds");
 		await click("Total size");
-		expect(mount.querySelector("tbody th")?.textContent).toBe("evidence");
+		expect(mount.querySelector("tbody th")?.textContent).toBe("evidenceWhat evidence holds");
 		await click("Refresh");
 		await see("Fixture database 2");
 		expect(button("Apply").disabled).toBe(true);
@@ -120,7 +120,7 @@ test("storage refreshes and only applies the exact previewed settings in token m
 		await click("Preview");
 		await see("Another maintenance operation is running");
 		expect(button("Apply").disabled).toBe(true);
-		await select(0, "compact_baseline");
+		await select(0, "compact_records");
 		await type("6");
 		expect(button("Preview").disabled).toBe(true);
 		expect(requests).toEqual([

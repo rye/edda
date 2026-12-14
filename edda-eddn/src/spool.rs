@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+	collections::HashSet,
 	fs,
 	path::{Path, PathBuf},
 	sync::Arc,
@@ -38,11 +39,12 @@ fn ready(root: &Path) -> Result<()> {
 	}
 	Ok(())
 }
-fn connection(path: &Path, create: bool) -> Result<Connection> {
+/// Open a spool-side database with the spool's durability and symlink rules.
+pub(crate) fn database(path: &Path, create: bool, label: &str) -> Result<Connection> {
 	if path.exists() {
 		ensure!(
 			!fs::symlink_metadata(path)?.file_type().is_symlink(),
-			"queue database must not be a symlink"
+			"{label} must not be a symlink"
 		);
 	}
 	let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -53,11 +55,15 @@ fn connection(path: &Path, create: bool) -> Result<Connection> {
 	}
 	// macOS /var is itself a symlink. Resolve trusted parents while keeping
 	// NOFOLLOW protection for the database file itself.
-	let path = fs::canonicalize(path.parent().context("queue parent missing")?)?
-		.join(path.file_name().context("queue filename missing")?);
+	let path = fs::canonicalize(path.parent().context("database parent missing")?)?
+		.join(path.file_name().context("database filename missing")?);
 	let db = Connection::open_with_flags(path, flags)?;
 	db.busy_timeout(Duration::from_secs(30))?;
 	db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON; PRAGMA wal_autocheckpoint=1000;")?;
+	Ok(db)
+}
+pub(crate) fn connection(path: &Path, create: bool) -> Result<Connection> {
+	let db = database(path, create, "queue database")?;
 	if !create {
 		let app: i64 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
 		let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -369,6 +375,42 @@ impl Reader {
 			Self::Legacy(root) => Ok(storage::records(root)?.last().map_or(0, |r| r.0)),
 		}
 	}
+	/// Up to `limit` retained messages after `after` and through `through`, in
+	/// order. Deleted sequences are skipped. Each call is its own short read
+	/// transaction, so a long scan does not keep capture's WAL from shrinking.
+	///
+	/// # Errors
+	/// Returns an error for a legacy queue, or if a message is unreadable or corrupted.
+	pub fn retained_after(
+		&self,
+		after: u64,
+		through: u64,
+		limit: usize,
+	) -> Result<Vec<(u64, Vec<u8>)>> {
+		let Self::Sqlite(db) = self else {
+			anyhow::bail!("scanning a legacy queue requires scripts/galaxy-queue-migrate.py");
+		};
+		db.prepare_cached(
+			"SELECT sequence,payload,sha256 FROM messages WHERE sequence>?1 AND sequence<=?2 ORDER BY sequence LIMIT ?3",
+		)?
+		.query_map(
+			params![
+				i64::try_from(after)?,
+				i64::try_from(through)?,
+				i64::try_from(limit)?
+			],
+			|r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, Vec<u8>>(2)?)),
+		)?
+		.map(|row| {
+			let (sequence, payload, hash): (i64, Vec<u8>, Vec<u8>) = row?;
+			ensure!(
+				Sha256::digest(&payload).as_slice() == hash,
+				"queue payload checksum mismatch at {sequence}"
+			);
+			Ok((u64::try_from(sequence)?, payload))
+		})
+		.collect()
+	}
 	/// # Errors
 	/// Returns an error if the sequence is absent, unreadable, or corrupted.
 	pub fn raw(&self, seq: u64) -> Result<Vec<u8>> {
@@ -391,23 +433,6 @@ impl Reader {
 				root.join("queue").join(format!("{seq:020}.json")),
 			)?),
 		}
-	}
-	/// # Errors
-	/// Returns an error if the quarantine copy cannot be made durable.
-	pub fn quarantine(&self, root: &Path, seq: u64, raw: &[u8], report: &Value) -> Result<()> {
-		match self {
-			Self::Sqlite(db) => {
-				let changed=db.execute("INSERT INTO quarantine VALUES(?1,?2,?3,?4) ON CONFLICT(sequence) DO UPDATE SET error_json=excluded.error_json WHERE quarantine.sha256=excluded.sha256", params![i64::try_from(seq)?,raw,Sha256::digest(raw).to_vec(),serde_json::to_string(report)?])?;
-				ensure!(changed == 1, "quarantine payload identity conflict");
-			}
-			Self::Legacy(_) => {
-				fs::create_dir_all(root.join("quarantine"))?;
-				let path = root.join("quarantine").join(format!("{seq:020}.json"));
-				storage::atomic_raw(&path, raw)?;
-				storage::atomic(&path.with_extension("error.json"), report)?;
-			}
-		}
-		Ok(())
 	}
 	/// # Errors
 	/// Returns an error if the queue cannot be inspected.
@@ -475,66 +500,191 @@ impl Reader {
 				.collect(),
 		}
 	}
+	/// The message at `sequence`, or `None` if the queue does not hold it.
+	///
 	/// # Errors
-	/// Returns an error if eligible records cannot be identified or removed.
-	pub fn cleanup(
-		&mut self,
-		root: &Path,
-		ack: u64,
-		older_than: u64,
-		limit: usize,
-		apply: bool,
-	) -> Result<usize> {
-		let now = SystemTime::now();
+	/// Returns an error if the message is unreadable or fails its checksum.
+	pub fn message(&self, sequence: u64) -> Result<Option<Message>> {
 		match self {
 			Self::Sqlite(db) => {
-				let seconds = now.duration_since(UNIX_EPOCH)?.as_secs();
-				let Some(before) = seconds.checked_sub(older_than) else {
-					return Ok(0);
-				};
-				let mut stmt = db.prepare("SELECT sequence FROM messages WHERE sequence<=?1 AND captured_at<=?2 ORDER BY sequence LIMIT ?3")?;
-				let ids = stmt
-					.query_map(
-						params![
-							i64::try_from(ack)?,
-							i64::try_from(before)?,
-							i64::try_from(limit)?
-						],
-						|r| r.get::<_, i64>(0),
+				let row: Option<(Vec<u8>, Vec<u8>, i64)> = db
+					.prepare_cached(
+						"SELECT payload, sha256, captured_at FROM messages WHERE sequence = ?1",
 					)?
-					.collect::<rusqlite::Result<Vec<_>>>()?;
-				drop(stmt);
-				if apply {
-					for chunk in ids.chunks(1000) {
-						let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-						for id in chunk {
-							tx.execute("DELETE FROM messages WHERE sequence=?1", [id])?;
-						}
-						tx.commit()?;
-					}
-				}
-				Ok(ids.len())
+					.query_row([i64::try_from(sequence)?], |r| {
+						Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+					})
+					.optional()?;
+				let Some((payload, hash, captured_at)) = row else {
+					return Ok(None);
+				};
+				let checksum: [u8; 32] = Sha256::digest(&payload).into();
+				ensure!(
+					checksum.as_slice() == hash,
+					"queue payload checksum mismatch at {sequence}"
+				);
+				Ok(Some(Message {
+					sequence,
+					payload,
+					captured_at,
+					checksum,
+				}))
 			}
-			Self::Legacy(_) => {
-				let mut eligible = Vec::new();
-				for (seq, path) in storage::records(root)? {
-					if seq > ack || eligible.len() == limit {
-						break;
-					}
-					if storage::old_enough(&path, older_than, now)? {
-						eligible.push(path);
-					}
-				}
-				if apply {
-					for path in &eligible {
-						fs::remove_file(path)?;
-					}
-					storage::sync_dir(&root.join("queue"))?;
-				}
-				Ok(eligible.len())
+			Self::Legacy(root) => {
+				let path = root.join("queue").join(format!("{sequence:020}.json"));
+				let payload = match fs::read(&path) {
+					Ok(payload) => payload,
+					Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+					Err(error) => return Err(error.into()),
+				};
+				Ok(Some(Message {
+					sequence,
+					checksum: Sha256::digest(&payload).into(),
+					payload,
+					captured_at: modified(&path)?,
+				}))
 			}
 		}
 	}
+	/// The first retained sequence in `from..=through`.
+	///
+	/// # Errors
+	/// Returns an error if the queue cannot be read.
+	pub fn next_retained(&self, from: u64, through: u64) -> Result<Option<u64>> {
+		match self {
+			Self::Sqlite(db) => Ok(db
+				.query_row(
+					"SELECT min(sequence) FROM messages WHERE sequence BETWEEN ?1 AND ?2",
+					[i64::try_from(from)?, i64::try_from(through)?],
+					|r| r.get::<_, Option<i64>>(0),
+				)?
+				.map(i64::unsigned_abs)),
+			Self::Legacy(root) => Ok(storage::records(root)?
+				.into_iter()
+				.map(|record| record.0)
+				.find(|sequence| (from..=through).contains(sequence))),
+		}
+	}
+	/// Up to `limit` consecutive retained messages, stopping after about
+	/// `bytes` of payload. Payload checksums are not verified here. Each call
+	/// is its own read transaction, so a long scan never pins the WAL that
+	/// capture is appending to.
+	///
+	/// # Errors
+	/// Returns an error for a legacy queue, or if the queue cannot be read.
+	pub fn page(
+		&self,
+		from: u64,
+		through: u64,
+		limit: usize,
+		bytes: usize,
+	) -> Result<Vec<Message>> {
+		let Self::Sqlite(db) = self else {
+			anyhow::bail!("scanning a legacy queue requires scripts/galaxy-queue-migrate.py");
+		};
+		let mut statement = db.prepare_cached(
+			"SELECT sequence, payload, captured_at, sha256 FROM messages
+			WHERE sequence BETWEEN ?1 AND ?2 ORDER BY sequence LIMIT ?3",
+		)?;
+		let mut rows = statement.query(params![
+			i64::try_from(from)?,
+			i64::try_from(through)?,
+			i64::try_from(limit)?
+		])?;
+		let mut page = Vec::new();
+		let mut total = 0;
+		while total < bytes
+			&& let Some(row) = rows.next()?
+		{
+			let payload: Vec<u8> = row.get(1)?;
+			total += payload.len();
+			page.push(Message {
+				sequence: row.get::<_, i64>(0)?.unsigned_abs(),
+				payload,
+				captured_at: row.get(2)?,
+				checksum: row.get(3)?,
+			});
+		}
+		Ok(page)
+	}
+	/// The oldest retained sequence and its capture time.
+	///
+	/// # Errors
+	/// Returns an error if the queue cannot be read.
+	pub fn oldest(&self) -> Result<Option<(u64, i64)>> {
+		match self {
+			Self::Sqlite(db) => edge(db, "ASC"),
+			Self::Legacy(root) => storage::records(root)?
+				.first()
+				.map(|(sequence, path)| Ok((*sequence, modified(path)?)))
+				.transpose(),
+		}
+	}
+	/// Which of the sequences in `from..=through` have a quarantine copy.
+	///
+	/// # Errors
+	/// Returns an error if the queue cannot be read.
+	pub fn quarantined(&self, from: u64, through: u64) -> Result<HashSet<u64>> {
+		match self {
+			Self::Sqlite(db) => Ok(db
+				.prepare_cached("SELECT sequence FROM quarantine WHERE sequence BETWEEN ?1 AND ?2")?
+				.query_map([i64::try_from(from)?, i64::try_from(through)?], |r| {
+					Ok(r.get::<_, i64>(0)?.unsigned_abs())
+				})?
+				.collect::<rusqlite::Result<_>>()?),
+			Self::Legacy(_) => anyhow::bail!("quarantine lookup requires a SQLite queue"),
+		}
+	}
+}
+
+/// One retained message.
+pub struct Message {
+	pub sequence: u64,
+	pub payload: Vec<u8>,
+	/// Unix seconds.
+	pub captured_at: i64,
+	/// SHA-256 of the payload.
+	pub checksum: [u8; 32],
+}
+
+/// The sequence capture assigns next.
+pub(crate) fn next_sequence(db: &Connection) -> Result<u64> {
+	Ok(db.query_row(
+		"SELECT next_sequence FROM queue_meta WHERE id = 1",
+		[],
+		|r| Ok(r.get::<_, i64>(0)?.unsigned_abs()),
+	)?)
+}
+
+/// Retained messages and their payload bytes, from trigger-kept counters.
+pub(crate) fn counters(db: &Connection) -> Result<(u64, u64)> {
+	Ok(db.query_row(
+		"SELECT record_count, logical_bytes FROM queue_meta WHERE id = 1",
+		[],
+		|r| {
+			Ok((
+				r.get::<_, i64>(0)?.unsigned_abs(),
+				r.get::<_, i64>(1)?.unsigned_abs(),
+			))
+		},
+	)?)
+}
+
+/// The oldest (`ASC`) or newest (`DESC`) retained sequence and its capture time.
+pub(crate) fn edge(db: &Connection, order: &str) -> Result<Option<(u64, i64)>> {
+	Ok(db
+		.query_row(
+			&format!(
+				"SELECT sequence, captured_at FROM messages ORDER BY sequence {order} LIMIT 1"
+			),
+			[],
+			|r| Ok((r.get::<_, i64>(0)?.unsigned_abs(), r.get(1)?)),
+		)
+		.optional()?)
+}
+
+fn modified(path: &Path) -> Result<i64> {
+	Ok(chrono::DateTime::<chrono::Utc>::from(fs::metadata(path)?.modified()?).timestamp())
 }
 
 #[cfg(test)]
@@ -577,6 +727,31 @@ mod tests {
 	}
 
 	#[test]
+	fn retained_pages_skip_deleted_sequences_and_stay_in_range() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		initialize(dir.path())?;
+		let mut queue = Queue::open(dir.path(), 1_000_000, 0)?;
+		for n in 1..=6 {
+			queue.push(&json!({ "n": n }))?;
+		}
+		queue
+			.db
+			.execute("DELETE FROM messages WHERE sequence IN (1, 3)", [])?;
+		let reader = Reader::open(dir.path())?;
+		let page = |after, limit| -> Result<Vec<u64>> {
+			Ok(reader
+				.retained_after(after, 5, limit)?
+				.into_iter()
+				.map(|(sequence, _)| sequence)
+				.collect())
+		};
+		assert_eq!(page(0, 2)?, [2, 4]);
+		assert_eq!(page(4, 2)?, [5]);
+		assert_eq!(page(5, 2)?, Vec::<u64>::new());
+		Ok(())
+	}
+
+	#[test]
 	fn rejected_batch_leaves_sequence_and_quota_unchanged() -> Result<()> {
 		let dir = tempfile::tempdir()?;
 		let root = dir.path();
@@ -591,78 +766,6 @@ mod tests {
 		assert_eq!(reader.latest()?, 0);
 		assert_eq!(queue.push_batch(&records[..1])?, 1);
 		assert_eq!(reader.raw(1)?, b"{\"n\":1}\n");
-		Ok(())
-	}
-
-	#[test]
-	fn legacy_cleanup_counts_only_eligible_acknowledged_files() -> Result<()> {
-		let d = tempfile::tempdir()?;
-		let queue = d.path().join("queue");
-		fs::create_dir(&queue)?;
-		for (seq, modified) in [
-			(1, SystemTime::now()),
-			(2, UNIX_EPOCH),
-			(3, UNIX_EPOCH),
-			(4, UNIX_EPOCH),
-		] {
-			let file = fs::File::create(queue.join(format!("{seq:020}.json")))?;
-			file.set_modified(modified)?;
-		}
-		let mut reader = Reader::open(d.path())?;
-		let alias = queue.join("2.json");
-		fs::write(&alias, b"{}")?;
-		assert!(reader.cleanup(d.path(), 3, 3600, 1, true).is_err());
-		assert!(alias.is_file());
-		assert!(reader.contains(2)?);
-		fs::remove_file(alias)?;
-
-		assert_eq!(reader.cleanup(d.path(), 3, 3600, 0, true)?, 0);
-		assert_eq!(reader.cleanup(d.path(), 3, 3600, 1, false)?, 1);
-		assert!(reader.contains(2)?);
-		assert_eq!(reader.cleanup(d.path(), 3, 3600, 1, true)?, 1);
-		assert!(reader.contains(1)?);
-		assert!(!reader.contains(2)?);
-		assert!(reader.contains(3)?);
-		assert!(reader.contains(4)?);
-		assert_eq!(reader.cleanup(d.path(), 3, 3600, 10, true)?, 1);
-		assert!(reader.contains(1)?);
-		assert!(!reader.contains(3)?);
-		assert!(reader.contains(4)?);
-		Ok(())
-	}
-
-	#[test]
-	fn cleanup_preserves_future_unacked_and_quarantined_data_without_reusing_ids() -> Result<()> {
-		let d = tempfile::tempdir()?;
-		initialize(d.path())?;
-		let mut q = Queue::open(d.path(), 1000, 0)?;
-		for _ in 0..3 {
-			q.push(&json!({"x":1}))?;
-		}
-		let mut reader = Reader::open(d.path())?;
-		reader.quarantine(d.path(), 1, &reader.raw(1)?, &json!({"error":"fixture"}))?;
-		if let Reader::Sqlite(db) = &reader {
-			db.execute(
-				"UPDATE messages SET captured_at=captured_at+100000 WHERE sequence=2",
-				[],
-			)?;
-		}
-		assert_eq!(reader.cleanup(d.path(), 2, 0, 100, true)?, 1);
-		assert!(!reader.contains(1)?);
-		assert!(reader.contains(2)?);
-		assert!(reader.contains(3)?);
-		assert!(matches!(
-			reader.summary(2)?,
-			QueueSummary::Sqlite {
-				quarantine_records: 1,
-				..
-			}
-		));
-		assert_eq!(q.push(&json!({"x":2}))?, 4);
-		if let Reader::Sqlite(db) = &reader {
-			db.execute("UPDATE messages SET payload=X'00' WHERE sequence=3", [])?;
-		}
-		assert!(reader.raw(3).is_err());
 		Ok(())
 	}
 

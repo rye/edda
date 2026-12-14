@@ -153,10 +153,11 @@ async fn snapshot(db: &mut PgConnection) -> Result<Value> {
 	)
 	.fetch_all(&mut *db)
 	.await?;
-	let addresses: Vec<String> =
-		sqlx::query_scalar("SELECT address FROM edda_galaxy.baseline_system ORDER BY address")
-			.fetch_all(&mut *db)
-			.await?;
+	let addresses: Vec<String> = sqlx::query_scalar(
+		"SELECT address FROM edda_galaxy.system_record_location ORDER BY address",
+	)
+	.fetch_all(&mut *db)
+	.await?;
 	let mut systems = Vec::new();
 	for address in addresses {
 		systems.push(edda_galaxy::read_system(db, address.parse()?).await?);
@@ -283,9 +284,10 @@ async fn replayed_shard_persists_skip_count() -> Result<()> {
 	.fetch_all(&mut db)
 	.await?;
 	assert_eq!(checkpoints, [(64, 0, true), (64, 64, true)]);
-	let systems: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_system")
-		.fetch_one(&mut db)
-		.await?;
+	let systems: i64 =
+		sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.system_record_location")
+			.fetch_one(&mut db)
+			.await?;
 	assert_eq!(systems, 64);
 	pg.assert_storage_bound()?;
 	Ok(())
@@ -425,7 +427,7 @@ async fn verification_and_commit_control_deletion_and_resume() -> Result<()> {
 	wait_for_gate(&mut conn, true).await?;
 	let (ordinal, complete, failed) = progress(&mut conn).await?;
 	assert!(ordinal > 0 && ordinal < 320 && !complete && !failed);
-	let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_system")
+	let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.system_record_location")
 		.fetch_one(&mut conn)
 		.await?;
 	assert_eq!(rows, ordinal + 1);
@@ -479,7 +481,7 @@ async fn verification_and_commit_control_deletion_and_resume() -> Result<()> {
 	assert_eq!(summary["foreign_files"], json!([]));
 	assert!(!shard.exists() && !fixture.shard(1).exists());
 	assert_eq!(progress(&mut conn).await?, (320, true, false));
-	let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.baseline_system")
+	let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.system_record_location")
 		.fetch_one(&mut conn)
 		.await?;
 	assert_eq!(rows, 321);

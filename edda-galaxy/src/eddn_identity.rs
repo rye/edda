@@ -4,7 +4,7 @@
 //! message names a station by market ID and carries no location.
 use crate::{
 	IngestReport, Patch, Precedence, coords, expand_provenance, hash, id, ignored, merge,
-	normalize_jsonb, patch, text, world,
+	normalize_jsonb, patch, plausible, text, world,
 };
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -63,6 +63,21 @@ pub async fn station_position(db: &mut PgConnection, envelope: &Value) -> Result
 	.await?)
 }
 
+/// Check a whole route before a scope removes any of its hops. A route with one
+/// impossible position is not trusted for the others.
+///
+/// # Errors
+/// Returns [`crate::Implausible`] if any part of the message is impossible.
+pub fn check_route(message: &Value) -> Result<()> {
+	plausible::check_message(message)?;
+	for hop in message["Route"].as_array().into_iter().flatten() {
+		if let Ok(position) = coords(&hop["StarPos"]) {
+			plausible::check_coordinates(&position)?;
+		}
+	}
+	Ok(())
+}
+
 pub(crate) fn patches(identity: Identity, m: &Value, time: &str) -> Result<Vec<Patch>> {
 	let optional = |data: &mut Value, field: &str, value: &Value| {
 		if value.as_str().is_some_and(|value| !value.is_empty()) {
@@ -75,10 +90,9 @@ pub(crate) fn patches(identity: Identity, m: &Value, time: &str) -> Result<Vec<P
 			.context("Route must be an array")?
 			.iter()
 			.map(|hop| {
-				let mut data = json!({
-					"name": text(hop, "StarSystem")?,
-					"coords": coords(&hop["StarPos"])?,
-				});
+				let position = coords(&hop["StarPos"])?;
+				plausible::check_coordinates(&position)?;
+				let mut data = json!({"name": text(hop, "StarSystem")?, "coords": position});
 				optional(&mut data, "mainStarClass", &hop["StarClass"]);
 				// Compare with stored values in the spelling PostgreSQL returns.
 				normalize_jsonb(&mut data)?;
@@ -194,7 +208,7 @@ pub(crate) async fn ingest(
 	for patch in patches {
 		if identity == Identity::Docking && !stored.contains_key(&patch.key) {
 			return Ok(IngestReport {
-				classification: "unknown_station",
+				classification: "deferred_unlocated_or_ambiguous",
 				..ignored()
 			});
 		}

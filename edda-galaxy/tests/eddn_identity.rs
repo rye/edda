@@ -267,7 +267,7 @@ async fn docking_updates_only_the_identity_of_known_stations() -> Result<()> {
 	let mut db = pg.create_database().await?.connect().await?;
 	migrate(&mut db).await?;
 	let report = ingest_eddn(&mut db, &granted(DAY_1, "Port", "Outpost"), "eddn").await?;
-	assert_eq!(report.classification, "unknown_station");
+	assert_eq!(report.classification, "deferred_unlocated_or_ambiguous");
 	assert!(report.ignored);
 	assert_eq!(versions(&mut db).await?, [""; 0]);
 
@@ -338,6 +338,63 @@ async fn docking_updates_only_the_identity_of_known_stations() -> Result<()> {
 	}
 	let kept: Option<i64> = sqlx::query_scalar(toast).fetch_one(&mut db).await?;
 	assert_eq!(kept, stored, "a newer stamp must not rewrite the market");
+	db.close().await?;
+	pg.stop().await?;
+	Ok(())
+}
+
+/// Held messages are projected long after newer data arrived, in any number of
+/// runs.
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL held route and docking replay proof"]
+async fn held_messages_replay_without_touching_newer_data() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	migrate(&mut db).await?;
+	let dump = json!({
+		"id64":8,"name":"Dumped","date":DAY_3,"coords":{"x":4,"y":5,"z":6},
+		"bodies":[{"bodyId":0,"name":"Dumped","mainStar":true,"spectralClass":"K1V","updateTime":DAY_3}]
+	});
+	ingest_spansh_system(&mut db, &dump, "dump").await?;
+	ingest_eddn(&mut db, &jump(DAY_3, "Home", HOME), "eddn").await?;
+	ingest_eddn(&mut db, &route(DAY_3, &[hop("Home", 7, HOME, "K")]), "eddn").await?;
+	ingest_eddn(
+		&mut db,
+		&commodity(DAY_3, "Home", "Port", "Outpost"),
+		"eddn",
+	)
+	.await?;
+	let known = versions(&mut db).await?;
+	let held = [
+		route(
+			DAY_1,
+			&[
+				hop("Home", 7, HOME, "K"),
+				hop("Dumped", 8, [4.0, 5.0, 6.0], "M"),
+			],
+		),
+		granted(DAY_1, "Old name", "Coriolis"),
+		granted(DAY_2, "Port", "Outpost"),
+	];
+	for message in held.iter().chain(&held) {
+		let report = ingest_eddn(&mut db, message, "eddn").await?;
+		assert!(report.ignored, "{report:?}");
+	}
+	assert_eq!(
+		versions(&mut db).await?,
+		known,
+		"neither a row nor an index entry is written"
+	);
+
+	let unseen = route(
+		DAY_1,
+		&[hop("Home", 7, HOME, "K"), hop("New", 9, HOME, "M")],
+	);
+	assert_eq!(ingest_eddn(&mut db, &unseen, "eddn").await?.applied, 3);
+	let replayed = versions(&mut db).await?;
+	assert!(known.iter().all(|row| replayed.contains(row)));
+	assert!(ingest_eddn(&mut db, &unseen, "eddn").await?.ignored);
+	assert_eq!(versions(&mut db).await?, replayed);
 	db.close().await?;
 	pg.stop().await?;
 	Ok(())

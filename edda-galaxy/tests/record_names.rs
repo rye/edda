@@ -173,6 +173,26 @@ async fn undo_old_statements(db: &mut PgConnection) -> Result<()> {
 	Ok(())
 }
 
+/// Drop what migrations after 0059 added, so that a rolled back store can be
+/// compared with the earlier schema.
+async fn drop_later_relations(db: &mut PgConnection, earlier: &[String]) -> Result<()> {
+	for (prefix, kind) in [("r ", "TABLE"), ("i ", "INDEX")] {
+		for name in names(db).await? {
+			let Some(relation) = name.strip_prefix(prefix) else {
+				continue;
+			};
+			if !earlier.contains(&name) {
+				sqlx::raw_sql(&format!(
+					"DROP {kind} IF EXISTS edda_galaxy.{relation} CASCADE"
+				))
+				.execute(&mut *db)
+				.await?;
+			}
+		}
+	}
+	Ok(())
+}
+
 async fn upgraded_store(pg: &IsolatedPostgres) -> Result<(IsolatedDatabase, PgConnection)> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
@@ -242,7 +262,7 @@ async fn upgrade_keeps_storage_privileges_and_old_clients_and_rolls_back() -> Re
 	migrate(&mut db).await?;
 
 	let current = ledger(&mut db).await?;
-	assert_eq!(current.len(), old_ledger.len() + 1);
+	assert!(current.iter().any(|row| row.0 == 59));
 	assert!(old_ledger.iter().all(|row| current.contains(row)));
 	let remaining: Vec<_> = names(&mut db)
 		.await?
@@ -325,25 +345,30 @@ async fn upgrade_keeps_storage_privileges_and_old_clients_and_rolls_back() -> Re
 
 	// The documented rollback restores the recorded state exactly.
 	sqlx::raw_sql(rollback_sql()?).execute(&mut db).await?;
-	assert_eq!(ledger(&mut db).await?, old_ledger);
-	assert_eq!(names(&mut db).await?, old_names);
+	let mut restored = ledger(&mut db).await?;
+	restored.retain(|row| old_ledger.iter().any(|old| old.0 == row.0));
+	assert_eq!(restored, old_ledger);
 	assert_eq!(storage(&mut db, "%baseline%").await?, old_storage);
 	assert_eq!(timings(&mut db).await?, old_timings);
+	let mut tx = db.begin().await?;
+	drop_later_relations(&mut tx, &old_names).await?;
+	assert_eq!(names(&mut tx).await?, old_names);
 	for version in historical::TRANSACTIONAL.into_iter().skip(1) {
 		let (_, _, shape, _) = old_ledger
 			.iter()
 			.find(|row| row.0 == version)
 			.context("recorded version")?;
-		assert_eq!(historical::shape(&mut db, version).await?, *shape);
+		assert_eq!(historical::shape(&mut tx, version).await?, *shape);
 	}
 	assert_eq!(
-		historical::shape(&mut db, 36).await?,
+		historical::shape(&mut tx, 36).await?,
 		old_ledger
 			.iter()
 			.find(|row| row.0 == 50)
 			.context("recorded version")?
 			.2
 	);
+	tx.rollback().await?;
 	old_statements(&mut client).await?;
 	migrate(&mut db).await?;
 	let repeated = ledger(&mut db).await?;

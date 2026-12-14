@@ -8,25 +8,24 @@ use super::{
 	plans,
 	rules::{Finding, History, Known, REGRESSION_CALLS, REGRESSION_EXCESS_MS},
 	scrub::{Quoting, TEXT_BYTES, scrub},
-	statements::{Key, Statement, WINDOW_STATEMENTS, Window},
+	statements::{Key, Statement, Window},
 	storage::Storage,
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row, types::Json};
-use std::collections::{HashMap, HashSet};
+use std::{
+	collections::{HashMap, HashSet},
+	time::{Duration, Instant},
+};
 
 const WINDOW_DAYS: i32 = 14;
 const RESOLVED_DAYS: i32 = 30;
 /// Fourteen days of five-minute windows.
 const WINDOWS: i64 = 14 * 288;
-/// The same windows at the per-window statement limit.
-#[expect(
-	clippy::cast_possible_wrap,
-	reason = "the product of these small constants fits in i64"
-)]
-const WINDOW_ROWS: i64 = WINDOWS * WINDOW_STATEMENTS as i64;
+/// Cleanup stops starting deletes after this long and goes on next window.
+const RETAIN_BUDGET: Duration = Duration::from_secs(15);
 const STATEMENTS: i64 = 5_000;
 const FINDINGS: i64 = 2_000;
 /// A finding is resolved after this many evaluated windows without it, half an
@@ -517,11 +516,15 @@ pub(super) async fn retain(db: &mut PgConnection, now: DateTime<Utc>, full: bool
 	];
 	if full {
 		deletes.extend([
+			// A window has at most WINDOW_STATEMENTS rows, so limiting windows
+			// limits rows, without reading them all to count them.
 			(
 				"DELETE /* edda-performance */ FROM edda_galaxy.query_window WHERE ctid = ANY(ARRAY(
-					SELECT ctid FROM edda_galaxy.query_window WHERE window_end <= $1
-					ORDER BY window_end DESC OFFSET $2 LIMIT 5000))",
-				WINDOW_ROWS,
+					SELECT ctid FROM edda_galaxy.query_window WHERE window_end < (
+						SELECT window_end FROM edda_galaxy.query_window_summary WHERE window_end <= $1
+						ORDER BY window_end DESC OFFSET $2 - 1 LIMIT 1)
+					ORDER BY window_end LIMIT 5000))",
+				WINDOWS,
 				10,
 			),
 			(
@@ -548,8 +551,12 @@ pub(super) async fn retain(db: &mut PgConnection, now: DateTime<Utc>, full: bool
 			),
 		]);
 	}
+	let started = Instant::now();
 	for (sql, bound, batches) in deletes {
 		for _ in 0..batches {
+			if started.elapsed() >= RETAIN_BUDGET {
+				return Ok(());
+			}
 			let result = sqlx::query(sql)
 				.bind(now)
 				.bind(bound)

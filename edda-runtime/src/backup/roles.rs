@@ -105,7 +105,8 @@ pub(super) async fn audit_scoped(
 }
 /// Left out of the dump: its views hold only the server's counters, and a
 /// restore must not need the library. `pg_dump` can exclude an extension since
-/// version 17, so older servers refuse it.
+/// version 17, so older servers refuse it. A database where anything else was
+/// added to the extension is refused too, because the dump would lack it.
 pub(super) const UNDUMPED_EXTENSION: &str = "pg_stat_statements";
 /// Relations, routines and types without those of the excluded extension ($3),
 /// whose owners and grants never reach the target. The row types of its views
@@ -122,7 +123,7 @@ async fn audit_scoped_for_capture(
 	if commander.is_some() {
 		schemas.push("edda_commander");
 	}
-	let unknown:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema','pg_toast') AND nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND NOT(nspname=ANY($1))) OR EXISTS(SELECT 1 FROM pg_catalog.pg_extension WHERE extname NOT IN ('plpgsql','cube') AND NOT(extname=$2 AND pg_catalog.current_setting('server_version_num')::integer>=170000)) OR EXISTS(SELECT 1 FROM pg_catalog.pg_largeobject_metadata) OR EXISTS(SELECT 1 FROM pg_catalog.pg_foreign_server) OR EXISTS(SELECT 1 FROM pg_catalog.pg_user_mapping) OR EXISTS(SELECT 1 FROM pg_catalog.pg_publication) OR EXISTS(SELECT 1 FROM pg_catalog.pg_subscription) OR EXISTS(SELECT 1 FROM pg_catalog.pg_event_trigger) OR EXISTS(SELECT 1 FROM pg_catalog.pg_language WHERE lanname NOT IN ('internal','c','sql','plpgsql'))")
+	let unknown:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema','pg_toast') AND nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND NOT(nspname=ANY($1))) OR EXISTS(SELECT 1 FROM pg_catalog.pg_extension WHERE extname NOT IN ('plpgsql','cube') AND NOT(extname=$2 AND pg_catalog.current_setting('server_version_num')::integer>=170000)) OR EXISTS(SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_extension e ON e.oid=d.refobjid WHERE d.refclassid='pg_catalog.pg_extension'::pg_catalog.regclass AND d.deptype='e' AND e.extname=$2 AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c WHERE d.classid='pg_catalog.pg_class'::pg_catalog.regclass AND c.oid=d.objid AND c.relkind='v' AND c.relname IN('pg_stat_statements','pg_stat_statements_info')) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p WHERE d.classid='pg_catalog.pg_proc'::pg_catalog.regclass AND p.oid=d.objid AND p.proname IN('pg_stat_statements','pg_stat_statements_info','pg_stat_statements_reset')) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_type t WHERE d.classid='pg_catalog.pg_type'::pg_catalog.regclass AND t.oid=d.objid AND pg_catalog.ltrim(t.typname::text,'_') IN('pg_stat_statements','pg_stat_statements_info'))) OR EXISTS(SELECT 1 FROM pg_catalog.pg_largeobject_metadata) OR EXISTS(SELECT 1 FROM pg_catalog.pg_foreign_server) OR EXISTS(SELECT 1 FROM pg_catalog.pg_user_mapping) OR EXISTS(SELECT 1 FROM pg_catalog.pg_publication) OR EXISTS(SELECT 1 FROM pg_catalog.pg_subscription) OR EXISTS(SELECT 1 FROM pg_catalog.pg_event_trigger) OR EXISTS(SELECT 1 FROM pg_catalog.pg_language WHERE lanname NOT IN ('internal','c','sql','plpgsql'))")
         .bind(&schemas).bind(UNDUMPED_EXTENSION).fetch_one(&mut *db).await?;
 	ensure!(
 		!unknown,

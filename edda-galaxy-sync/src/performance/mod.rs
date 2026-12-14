@@ -195,7 +195,39 @@ struct Extension {
 	schema: Option<String>,
 	can_reset: bool,
 	/// Limits of what can be collected.
-	notes: Vec<&'static str>,
+	notes: Vec<String>,
+}
+
+/// Rules whose facts come from the table statistics.
+const TABLE_RULES: &[&str] = &["sequential_scan", "dead_tuples", "stale_statistics"];
+
+/// Rules that cannot be evaluated for this window.
+#[derive(Default)]
+struct Skipped {
+	rules: Vec<&'static str>,
+	reason: Option<String>,
+}
+
+impl Skipped {
+	/// Takes facts, or skips the rules that need them if the server refused the
+	/// query. A lost connection is still an error.
+	fn read<T: Default>(&mut self, facts: Result<T>, rules: &[&'static str]) -> Result<T> {
+		match facts {
+			Ok(facts) => Ok(facts),
+			Err(error) => {
+				self.reason = Some(refusal(error)?);
+				self.rules.extend(rules);
+				Ok(T::default())
+			}
+		}
+	}
+
+	fn note(mut self) -> Option<String> {
+		self.rules.sort_unstable();
+		self.rules.dedup();
+		self.reason
+			.map(|reason| format!("Not evaluated: {} ({reason}).", self.rules.join(", ")))
+	}
 }
 
 struct Session {
@@ -210,6 +242,8 @@ struct Session {
 	reference: Option<DateTime<Utc>>,
 	last_end: Option<DateTime<Utc>>,
 	rounds: u32,
+	/// Why the last cleanup failed, reported with the next window.
+	cleanup_error: Option<String>,
 	block_bytes: f64,
 	timed: Timed,
 	/// PostgreSQL 17 added the storage views this reads.
@@ -260,6 +294,7 @@ impl Session {
 				reference: None,
 				last_end: None,
 				rounds: 0,
+				cleanup_error: None,
 				block_bytes: f64::from(block_bytes),
 				timed: Timed { relation, wal },
 				storage_views,
@@ -320,18 +355,22 @@ impl Session {
 		};
 		let previous = std::mem::replace(&mut self.previous, current);
 		let activity = self.activity.take();
-		let tables = self.tables().await?;
+		// A rule whose facts could not be read is skipped, and keeps its
+		// findings, so one blocked query never costs the rest of the window.
+		let mut skipped = Skipped::default();
+		let tables = skipped.read(self.tables().await, TABLE_RULES)?;
 		let storage = self.storage().await?;
 		let state = if extension.schema.is_some() && previous.is_none() {
 			"starting"
 		} else {
 			extension.state
 		};
+		let cleanup_error = self.cleanup_error.take();
 		let mut status = store::Status {
 			now,
 			state,
 			detail: (!extension.notes.is_empty()).then(|| extension.notes.join(" ")),
-			last_error,
+			last_error: last_error.or(cleanup_error.as_deref()),
 			reference: None,
 			span: None,
 			window_seconds: i32::try_from(self.window.as_secs().max(1))?,
@@ -358,8 +397,11 @@ impl Session {
 		)
 		.await?;
 		store::plans(&mut self.db, now, &window, &known, &self.originals).await?;
-		let catalog = self.catalog(tables, now).await?;
-		let history = store::history(&mut self.db, now, &window).await?;
+		let catalog = self.catalog(tables, now, &mut skipped).await?;
+		let history = skipped.read(
+			store::history(&mut self.db, now, &window).await,
+			&["regression"],
+		)?;
 		let findings = rules::evaluate(&Facts {
 			now,
 			window: &window,
@@ -375,19 +417,33 @@ impl Session {
 		if measured {
 			evaluated.extend(rules::STATEMENT_RULES);
 		}
+		evaluated.retain(|rule| !skipped.rules.contains(rule));
 		store::findings(&mut self.db, now, &findings, &evaluated).await?;
-		store::retain(&mut self.db, now, self.rounds.is_multiple_of(LIMIT_EVERY)).await?;
-		self.rounds = self.rounds.wrapping_add(1);
+		if let Some(note) = skipped.note() {
+			extension.notes.push(note);
+			status.detail = Some(extension.notes.join(" "));
+		}
 		status.reference = self.reference;
 		status.span = Some(&span);
 		status.omitted = window.omitted;
 		store::status(&mut self.db, &status).await?;
+		self.clean_up(now).await?;
 		Ok(json!({
 			"collected": true, "state": state, "detail": status.detail,
 			"window_start": span.start, "window_end": span.end,
 			"statements": window.statements.len(), "omitted_statements": window.omitted,
 			"findings": findings.len(),
 		}))
+	}
+
+	/// Runs after the window is complete, so a failure costs nothing but space.
+	async fn clean_up(&mut self, now: DateTime<Utc>) -> Result<()> {
+		let full = self.rounds.is_multiple_of(LIMIT_EVERY);
+		self.rounds = self.rounds.wrapping_add(1);
+		if let Err(error) = store::retain(&mut self.db, now, full).await {
+			self.cleanup_error = Some(format!("cleanup: {}", refusal(error)?));
+		}
+		Ok(())
 	}
 
 	async fn extension(&mut self) -> Result<Extension> {
@@ -403,7 +459,7 @@ impl Session {
 		if extension.schema.is_none() {
 			extension.state = "extension_missing";
 			extension.notes.push(
-				"Run CREATE EXTENSION pg_stat_statements in this database. Statement windows and rules are off; session and table rules still run.",
+				"Run CREATE EXTENSION pg_stat_statements in this database. Statement windows and rules are off; session and table rules still run.".into(),
 			);
 			return Ok(extension);
 		}
@@ -411,7 +467,7 @@ impl Session {
 			extension.state = "extension_outdated";
 			extension.schema = None;
 			extension.notes.push(
-				"PostgreSQL 17 or later with pg_stat_statements 1.11 or later is required; run ALTER EXTENSION pg_stat_statements UPDATE.",
+				"PostgreSQL 17 or later with pg_stat_statements 1.11 or later is required; run ALTER EXTENSION pg_stat_statements UPDATE.".into(),
 			);
 			return Ok(extension);
 		}
@@ -434,12 +490,12 @@ impl Session {
 			),
 		] {
 			if row.try_get(missing)? {
-				extension.notes.push(note);
+				extension.notes.push(note.into());
 			}
 		}
 		if !extension.can_reset {
 			extension.notes.push(
-				"The login may not execute pg_stat_statements_reset, so the longest call of a window is unknown.",
+				"The login may not execute pg_stat_statements_reset, so the longest call of a window is unknown.".into(),
 			);
 		}
 		Ok(extension)
@@ -489,15 +545,29 @@ impl Session {
 		Ok(tables)
 	}
 
-	async fn catalog(&mut self, mut tables: Vec<Table>, now: DateTime<Utc>) -> Result<Catalog> {
-		let mut planned = store::scanned_tables(&mut self.db, now).await?;
+	async fn catalog(
+		&mut self,
+		mut tables: Vec<Table>,
+		now: DateTime<Utc>,
+		skipped: &mut Skipped,
+	) -> Result<Catalog> {
+		let mut planned = skipped.read(
+			store::scanned_tables(&mut self.db, now).await,
+			&["sequential_scan"],
+		)?;
 		for table in &mut tables {
 			table.planned_by = planned.remove(&table.name).unwrap_or_default();
 		}
 		Ok(Catalog {
 			tables,
-			unused: unused_indexes(&mut self.db, rules::UNUSED_INDEX_BYTES).await?,
-			redundant: redundant_indexes(&mut self.db, rules::REDUNDANT_INDEX_BYTES).await?,
+			unused: skipped.read(
+				unused_indexes(&mut self.db, rules::UNUSED_INDEX_BYTES).await,
+				&["unused_index"],
+			)?,
+			redundant: skipped.read(
+				redundant_indexes(&mut self.db, rules::REDUNDANT_INDEX_BYTES).await,
+				&["redundant_index"],
+			)?,
 		})
 	}
 }
@@ -519,7 +589,7 @@ impl Extension {
 		};
 		self.state = state;
 		self.schema = None;
-		self.notes = vec![note];
+		self.notes = vec![note.into()];
 		Ok(())
 	}
 }
@@ -574,6 +644,15 @@ fn sqlstate(error: &sqlx::Error) -> Option<String> {
 		.as_database_error()
 		.and_then(sqlx::error::DatabaseError::code)
 		.map(std::borrow::Cow::into_owned)
+}
+
+/// Describes an error the server reported. Any other one means the connection is
+/// unusable, and is passed on.
+fn refusal(error: anyhow::Error) -> Result<String> {
+	match error.downcast_ref::<sqlx::Error>() {
+		Some(sqlx::Error::Database(_)) => Ok(describe(&error)),
+		_ => Err(error),
+	}
 }
 
 /// An error without the server's message, which can quote values.

@@ -105,6 +105,34 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 			&json!({"collector_id":"review-collector","stream_id":"review-stream"}),
 		)?,
 	)?;
+	// A table added to the extension would silently be missing from the dump.
+	sqlx::raw_sql(
+		"CREATE TABLE public.kept(); ALTER EXTENSION pg_stat_statements ADD TABLE public.kept",
+	)
+	.execute(&mut db)
+	.await?;
+	let refused = backup::backup(
+		&mut db,
+		&BackupOptions {
+			local: local(&source),
+			archive_dir: archive.clone(),
+			output_dir: source.root().join("refused"),
+			limits: BackupLimits::default(),
+		},
+	)
+	.await
+	.unwrap_err();
+	ensure!(
+		refused
+			.to_string()
+			.contains("unsupported non-core backup objects"),
+		"{refused:#}"
+	);
+	sqlx::raw_sql(
+		"ALTER EXTENSION pg_stat_statements DROP TABLE public.kept; DROP TABLE public.kept",
+	)
+	.execute(&mut db)
+	.await?;
 	let bundle = source.root().join("bundle");
 	let result = backup::backup(
 		&mut db,

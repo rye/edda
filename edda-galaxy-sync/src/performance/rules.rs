@@ -196,7 +196,7 @@ pub(super) fn evaluate(facts: &Facts<'_>) -> Vec<Finding> {
 		}
 		let subject = Subject {
 			statement,
-			components: known.map_or(&[], |known| &known.components),
+			components: components(facts, statement.key.query_id),
 			facts,
 		};
 		rows.extend(subject.top_total_time());
@@ -257,9 +257,30 @@ fn capped(severity: Severity, edda: bool) -> Severity {
 	if edda { severity } else { Severity::Info }
 }
 
+/// Who ran a statement in this window, most samples first, or who was ever seen
+/// running it when no sample caught it this time.
+fn components(facts: &Facts<'_>, query_id: i64) -> Vec<String> {
+	let mut seen: Vec<_> = facts
+		.activity
+		.queries
+		.get(&query_id)
+		.into_iter()
+		.flat_map(|seen| &seen.components)
+		.collect();
+	seen.sort_by_key(|(_, samples)| std::cmp::Reverse(**samples));
+	if seen.is_empty() {
+		facts
+			.known
+			.get(&query_id)
+			.map_or_default(|known| known.components.clone())
+	} else {
+		seen.into_iter().map(|(name, _)| name.clone()).collect()
+	}
+}
+
 struct Subject<'a> {
 	statement: &'a Statement,
-	components: &'a [String],
+	components: Vec<String>,
 	facts: &'a Facts<'a>,
 }
 
@@ -1095,6 +1116,21 @@ mod tests {
 		let finding = case.rule("slow_statement").unwrap();
 		assert_eq!(finding.severity, Severity::Critical);
 		assert!(finding.explanation.ends_with("Run by edda-fixture."));
+		// This time only someone's shell did.
+		let seen = case.activity.queries.entry(42).or_default();
+		seen.components.insert("psql".into(), 2);
+		assert_eq!(
+			case.rule("slow_statement").unwrap().severity,
+			Severity::Info
+		);
+		let seen = case.activity.queries.entry(42).or_default();
+		seen.components.insert("edda-fixture".into(), 1);
+		let finding = case.rule("slow_statement").unwrap();
+		assert_eq!(finding.severity, Severity::Critical);
+		assert_eq!(
+			finding.evidence["components"],
+			json!(["psql", "edda-fixture"])
+		);
 	}
 
 	#[test]

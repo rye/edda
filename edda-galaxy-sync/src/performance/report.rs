@@ -11,6 +11,9 @@ use std::fmt::{self, Write};
 /// Exit status when `--fail-on` finds a match. Errors exit with 1 and invalid
 /// arguments with 2.
 pub(crate) const FINDINGS_EXIT: u8 = 3;
+/// How many window lengths old the last window may be to back an answer. A
+/// collector that had to reconnect still passes; one that stopped does not.
+const FRESH_WINDOWS: f64 = 6.;
 
 #[derive(clap::Args)]
 pub(crate) struct Options {
@@ -138,12 +141,13 @@ fn judge(report: &Value, severity: Severity) -> Result<()> {
 		"cannot judge findings: {}",
 		explain_state(state)
 	);
+	let collector = &report["collector"];
+	let window = collector["window_seconds"].as_f64().unwrap_or_default();
 	ensure!(
-		report["windows"].as_u64().unwrap_or_default() > 0
-			|| report["collector"]["last_window_age_seconds"]
-				.as_f64()
-				.is_some_and(|age| age <= report["hours"].as_f64().unwrap_or_default() * 3600.),
-		"cannot judge findings: no window was collected in the requested hours"
+		collector["last_window_age_seconds"]
+			.as_f64()
+			.is_some_and(|age| age <= window * FRESH_WINDOWS),
+		"cannot judge findings: no window ended recently"
 	);
 	Ok(())
 }
@@ -215,6 +219,9 @@ fn write_report(out: &mut String, report: &Value) -> fmt::Result {
 			text(&finding["suggestion"]),
 			text(&finding["first_seen"]),
 		)?;
+		if let Some(statement) = finding["statement"].as_str() {
+			writeln!(out, "  {}", shortened(statement))?;
+		}
 	}
 
 	if report["storage"]["stalled_samples"]
@@ -287,11 +294,7 @@ fn write_statement(out: &mut String, statement: &Value) -> fmt::Result {
 	if let Some(longest) = statement["longest_running_ms"].as_f64() {
 		write!(out, "; seen running for {}", duration(longest))?;
 	}
-	let mut summary: String = text(&statement["text"]).chars().take(200).collect();
-	if summary.len() < text(&statement["text"]).len() {
-		summary.push_str("...");
-	}
-	writeln!(out, "\n  {summary}")?;
+	writeln!(out, "\n  {}", shortened(text(&statement["text"])))?;
 	if statement["plan"].is_object() {
 		writeln!(out, "  Estimated generic plan, not a measurement:")?;
 		write_plan(out, &statement["plan"], 2)?;
@@ -316,6 +319,14 @@ fn write_plan(out: &mut String, plan: &Value, depth: usize) -> fmt::Result {
 	Ok(())
 }
 
+fn shortened(statement: &str) -> String {
+	let mut summary: String = statement.chars().take(200).collect();
+	if summary.len() < statement.len() {
+		summary.push_str("...");
+	}
+	summary
+}
+
 fn text(value: &Value) -> &str {
 	value.as_str().unwrap_or("unknown")
 }
@@ -325,8 +336,10 @@ mod tests {
 	use super::*;
 
 	fn report(state: &str, critical: u64, warning: u64, info: u64, windows: u64) -> Value {
+		let age = (windows > 0).then_some(60);
 		json!({
-			"collector": {"state": state}, "hours": 24, "windows": windows,
+			"collector": {"state": state, "window_seconds": 300, "last_window_age_seconds": age},
+			"hours": 24, "windows": windows,
 			"finding_counts": {"critical": critical, "warning": warning, "info": info},
 			"findings": [], "statements": [],
 		})
@@ -360,9 +373,12 @@ mod tests {
 			assert!(!error.is::<FindingsPresent>());
 			assert!(error.to_string().starts_with("cannot judge findings"));
 		}
-		let mut idle = report("collecting", 0, 0, 0, 0);
-		idle["collector"]["last_window_age_seconds"] = json!(60);
-		assert!(judge(&idle, Severity::Warning).is_ok());
+		// Windows of the last day prove nothing once the collector has stopped.
+		let mut stopped = report("collecting", 0, 0, 0, 200);
+		stopped["collector"]["last_window_age_seconds"] = json!(1_800);
+		assert!(judge(&stopped, Severity::Warning).is_ok());
+		stopped["collector"]["last_window_age_seconds"] = json!(1_801);
+		assert!(judge(&stopped, Severity::Warning).is_err());
 	}
 
 	#[test]

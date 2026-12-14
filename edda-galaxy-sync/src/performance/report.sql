@@ -56,7 +56,10 @@ SELECT /* edda-performance */ jsonb_build_object(
 		SELECT jsonb_agg(jsonb_build_object(
 			'rule', rule, 'subject', subject, 'severity', severity, 'impact', impact,
 			'first_seen', first_seen, 'last_seen', last_seen, 'occurrences', occurrences,
-			'evidence', evidence, 'explanation', explanation, 'suggestion', suggestion
+			'evidence', evidence, 'explanation', explanation, 'suggestion', suggestion,
+			-- A statement that never completed has no total, so it is rarely listed below.
+			'statement', (SELECT text FROM edda_galaxy.query_statement s
+				WHERE s.query_id = (evidence ->> 'query_id')::bigint)
 		) ORDER BY position, impact DESC, rule, subject) FROM listed_finding
 	), '[]'),
 	'statements', coalesce((

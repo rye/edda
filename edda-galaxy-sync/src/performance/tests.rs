@@ -42,7 +42,7 @@ async fn connect_as(database: &IsolatedDatabase, component: &str) -> Result<PgCo
 }
 
 async fn report(db: &mut PgConnection) -> Result<Value> {
-	report::read(db, 24, 100, None).await
+	report::read(db, 24, 500, None).await
 }
 
 /// Runs `sql` and takes a session sample once it is seen running.
@@ -94,6 +94,16 @@ async fn a_window_is_attributed_scrubbed_planned_and_reported() -> Result<()> {
 	for _ in 0..3 {
 		sampled(&mut session, &mut worker, SLOW).await?;
 	}
+	// No other session can plan this one, and the failure must stay out of the log.
+	worker
+		.execute("CREATE TEMPORARY TABLE work(name text)")
+		.await?;
+	sampled(
+		&mut session,
+		&mut worker,
+		"SELECT pg_sleep(0.8) AS unplannable, (SELECT count(*) FROM pg_temp.work WHERE name = 'planted-six')",
+	)
+	.await?;
 	worker.execute("SET statement_timeout = '900ms'").await?;
 	sampled(&mut session, &mut worker, CANCELLED).await?;
 	let mut shell = connect_as(&database, "psql").await?;
@@ -144,6 +154,16 @@ async fn a_window_is_attributed_scrubbed_planned_and_reported() -> Result<()> {
 	assert!(plan.contains("item_live"), "{slow:#}");
 	assert!(!plan.contains("Seq Scan"), "{plan}");
 
+	let unplannable = statement("AS unplannable")?;
+	assert_eq!(
+		unplannable["plan_note"],
+		"No plan: the server could not plan the statement (SQLSTATE 42P01)."
+	);
+	// The worker's own cancelled statement shows that failures are logged.
+	let log = std::fs::read_to_string(pg.root().join("postgres.log"))?;
+	assert!(log.contains("planted-three"));
+	assert!(!log.contains("planted-six"), "{log}");
+
 	let cancelled = statement("AS cancelled")?;
 	assert_eq!(cancelled["calls"], 0);
 	assert_eq!(cancelled["mean_ms"], Value::Null);
@@ -169,9 +189,10 @@ async fn a_window_is_attributed_scrubbed_planned_and_reported() -> Result<()> {
 		finding("slow_statement", &slow["query_id"])?["severity"],
 		"warning"
 	);
-	finding("incomplete_statement", &cancelled["query_id"])?;
+	let incomplete = finding("incomplete_statement", &cancelled["query_id"])?;
+	assert_eq!(incomplete["statement"], cancelled["text"]);
 	assert_eq!(report["windows"], 1);
-	assert_eq!(report["storage"]["samples"], 5);
+	assert_eq!(report["storage"]["samples"], 6);
 
 	// No literal a session sent may reach a table, in text, plans or evidence.
 	for table in TABLES {
@@ -242,29 +263,48 @@ async fn collection_degrades_without_the_library() -> Result<()> {
 			CREATE INDEX item_partial ON public.item (a) WHERE b > 50000;
 			CREATE INDEX item_descending ON public.item (a DESC);
 			CREATE UNIQUE INDEX item_unique ON public.item (a);
-			ANALYZE public.item",
+			CREATE INDEX item_sum ON public.item ((a + b));
+			CREATE INDEX item_sum_wide ON public.item ((a + b), c);
+			CREATE INDEX item_product_wide ON public.item ((a * 2), c);
+			CREATE TABLE public.part(a int, b int) PARTITION BY RANGE (a);
+			CREATE TABLE public.part_one PARTITION OF public.part FOR VALUES FROM (0) TO (200000);
+			INSERT INTO public.part SELECT n, n FROM generate_series(1, 100000) n;
+			CREATE INDEX part_narrow ON public.part (a);
+			CREATE INDEX part_wide ON public.part (a, b);
+			ANALYZE public.item, public.part",
 		)
 		.await?;
 	session.round(None).await?;
-	session.round(None).await?;
+	// A table lock is what the collector is there to report, so none of its own
+	// queries may wait for one.
+	let mut blocker = database.connect().await?;
+	blocker
+		.execute("BEGIN; LOCK TABLE public.item IN ACCESS EXCLUSIVE MODE")
+		.await?;
+	let summary = session.round(None).await?;
+	let detail = summary["detail"].as_str().unwrap_or_default();
+	assert!(!detail.contains("Not evaluated"), "{summary}");
+	blocker.close().await?;
 	let found = report(&mut admin).await?;
 	assert_eq!(found["collector"]["state"], "extension_missing");
-	let redundant: Vec<_> = found["findings"]
+	let mut redundant: Vec<_> = found["findings"]
 		.as_array()
 		.into_iter()
 		.flatten()
 		.filter(|finding| finding["rule"] == "redundant_index")
 		.map(|finding| finding["subject"].as_str().unwrap_or_default())
-		.filter(|name| name.contains("item_"))
+		.filter(|name| name.starts_with("public."))
 		.collect();
-	assert_eq!(redundant, ["public.item_narrow"]);
+	redundant.sort_unstable();
+	assert_eq!(redundant, ["public.item_narrow", "public.item_sum"]);
 	let unused: Vec<_> = unused_indexes(&mut admin, 1024 * 1024)
 		.await?
 		.into_iter()
 		.map(|index| index.name)
 		.filter(|name| name.starts_with("public."))
 		.collect();
-	assert_eq!(unused.len(), 4, "{unused:?}");
+	assert_eq!(unused.len(), 7, "{unused:?}");
+	assert!(!unused.iter().any(|name| name.contains("part_one")));
 	assert!(!unused.contains(&"public.item_unique".to_owned()));
 
 	admin.execute(INSTALL).await?;
@@ -303,6 +343,10 @@ async fn collection_degrades_without_the_library() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL query performance proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "each step widens the grants of one login"
+)]
 async fn an_ordinary_login_collects_what_it_is_granted() -> Result<()> {
 	let mut pg = IsolatedPostgres::start_with_settings(PRELOADED).await?;
 	let (database, mut admin) = migrated_database(&pg).await?;
@@ -340,6 +384,7 @@ async fn an_ordinary_login_collects_what_it_is_granted() -> Result<()> {
 		.execute(
 			"GRANT pg_read_all_stats TO collector;
 			GRANT EXECUTE ON FUNCTION pg_stat_statements_reset(oid, oid, bigint, boolean) TO collector;
+			-- Reaching the role is not enough: its functions would run as the collector.
 			GRANT writer TO collector WITH SET TRUE, INHERIT FALSE",
 		)
 		.await?;
@@ -358,11 +403,24 @@ async fn an_ordinary_login_collects_what_it_is_granted() -> Result<()> {
 		"SELECT pg_sleep(0.9) AS by_writer",
 	)
 	.await?;
+	let mut own = PgConnection::connect_with(
+		&database
+			.options()
+			.username("collector")
+			.application_name("edda-fixture-own"),
+	)
+	.await?;
+	sampled(
+		&mut session,
+		&mut own,
+		"SELECT pg_sleep(0.9), 1 AS by_login_that_logs",
+	)
+	.await?;
 	let full = session.round(None).await?;
 	assert_eq!(full["state"], "collecting");
 	assert_eq!(full["detail"], Value::Null, "{full}");
-	let (components, planned, longest): (Vec<String>, bool, Option<f64>) = sqlx::query_as(
-		"SELECT array_agg(component), bool_and(plan IS NOT NULL), max(max_ms)
+	let (components, note, longest): (Vec<String>, Option<String>, Option<f64>) = sqlx::query_as(
+		"SELECT array_agg(component), max(plan_note), max(max_ms)
 		FROM edda_galaxy.query_statement JOIN edda_galaxy.query_component USING (query_id)
 			JOIN edda_galaxy.query_window USING (query_id)
 		WHERE text LIKE '%by_writer%'",
@@ -370,8 +428,52 @@ async fn an_ordinary_login_collects_what_it_is_granted() -> Result<()> {
 	.fetch_one(&mut admin)
 	.await?;
 	assert_eq!(components, ["edda-fixture-writer"]);
-	assert!(planned);
+	assert!(note.is_some_and(|note| note.contains("another login")));
 	assert!(longest.is_some_and(|ms| ms >= 900.));
+	let outcome = async |db: &mut PgConnection, text: &str| -> Result<(bool, Option<String>)> {
+		Ok(sqlx::query_as(
+			"SELECT plan IS NOT NULL, plan_note FROM edda_galaxy.query_statement WHERE text LIKE $1",
+		)
+		.bind(format!("%{text}%"))
+		.fetch_one(db)
+		.await?)
+	};
+	let (planned, note) = outcome(&mut admin, "by_login_that_logs").await?;
+	assert!(!planned && note.is_some_and(|note| note.contains("log_min_messages")));
+
+	// The server can refuse a catalog query or a cleanup without costing the window.
+	admin
+		.execute(
+			"GRANT SET ON PARAMETER log_min_messages, log_min_error_statement TO collector;
+			REVOKE SELECT ON pg_catalog.pg_index FROM PUBLIC;
+			REVOKE DELETE ON edda_galaxy.query_window_summary FROM collector",
+		)
+		.await?;
+	sampled(
+		&mut session,
+		&mut own,
+		"SELECT pg_sleep(0.9), 1, 2 AS by_quiet_login",
+	)
+	.await?;
+	let limited = session.round(None).await?;
+	assert_eq!(limited["state"], "collecting");
+	assert_eq!(
+		limited["detail"],
+		"Not evaluated: redundant_index, unused_index (permission denied (SQLSTATE 42501))."
+	);
+	assert_eq!(outcome(&mut admin, "by_quiet_login").await?, (true, None));
+	session.round(None).await?;
+	let found = report(&mut admin).await?;
+	assert_eq!(
+		found["collector"]["last_error"],
+		"cleanup: permission denied (SQLSTATE 42501)"
+	);
+	admin
+		.execute(
+			"GRANT SELECT ON pg_catalog.pg_index TO PUBLIC;
+			GRANT DELETE ON edda_galaxy.query_window_summary TO collector",
+		)
+		.await?;
 	session.db.close().await?;
 
 	// Without the function itself there is nothing to read.
@@ -437,7 +539,9 @@ async fn findings_resolve_and_reopen_and_old_rows_expire() -> Result<()> {
 				rows, shared_hit_blocks, shared_read_blocks, read_ms, temp_read_blocks, temp_written_blocks,
 				wal_bytes, running_samples, lock_wait_samples)
 			SELECT moment - interval '5 minutes', moment, id, true, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0
-			FROM (VALUES (-1, now() - interval '15 days'), (1, now() - interval '13 days')) v(id, moment);
+			-- The second is within the retention period but older than the newest 4,032 windows.
+			FROM (VALUES (-1, now() - interval '15 days'), (1, now() - interval '13 days'),
+				(1, now() - interval '1 day')) v(id, moment);
 		INSERT INTO edda_galaxy.query_window_summary
 				(window_start, window_end, statement_ms, samples, stalled_samples, longest_stall_samples)
 			SELECT now() - n * interval '1 minute' - interval '5 minutes', now() - n * interval '1 minute', 0, 0, 0, 0

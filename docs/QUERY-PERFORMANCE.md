@@ -48,14 +48,18 @@ Otherwise:
 ```sql
 GRANT pg_read_all_stats TO collector_login;
 GRANT EXECUTE ON FUNCTION pg_stat_statements_reset(oid, oid, bigint, boolean) TO collector_login;
--- For each login whose statements should get a plan:
-GRANT some_writer TO collector_login WITH SET TRUE, INHERIT FALSE;
+GRANT SET ON PARAMETER log_min_messages, log_min_error_statement TO collector_login;
 ```
 
 It calls the function `pg_stat_statements(boolean)` rather than the view, so the
 `REVOKE` above does not affect it. Without the first grant it sees only its own
 statements. Without the second, the longest call of each window is unknown.
-Without the third, plans are missing. The report names the first two gaps.
+Without the third, plans are missing. The report names the first two gaps, and
+each statement says why it has no plan.
+
+Only statements of the collector's own login get a plan. Planning can run
+functions that another login wrote, and they would run with the collector's
+privileges.
 
 ### Grants for the report
 
@@ -165,8 +169,8 @@ reset.
   before the text is stored. If a literal's end is uncertain, the rest of the
   text is dropped.
 - To plan a statement, its original text is held in memory, only if an Edda
-  component sent it. It is never stored. Conditions in a stored plan go through
-  the same replacement.
+  component sent it. It is never stored, and the server does not log it if
+  planning fails. Conditions in a stored plan go through the same replacement.
 - Findings hold statement ids and numbers, not text, parameter values or client
   addresses.
 - Table, column, index and component names are stored.

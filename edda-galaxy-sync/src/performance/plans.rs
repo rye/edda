@@ -4,7 +4,8 @@
 //! constants such as `world = 'live'` with parameters, so partial and
 //! expression indexes no longer match and the plan shows sequential scans that
 //! never happen. The original text a session sent is planned instead, and only
-//! when an Edda process sent it. The plan is generic and never executed.
+//! when an Edda process sent it under the collector's own login. The plan is
+//! generic and never executed.
 use super::{
 	activity::Original,
 	scrub::{Quoting, is_single_plannable_statement, scrub},
@@ -25,8 +26,8 @@ pub(super) const TRUNCATED: &str =
 	"No plan: the server cut the statement's text. Raise track_activity_query_size.";
 const NOT_PLANNABLE: &str =
 	"No plan: this is not a single SELECT, INSERT, UPDATE, DELETE, MERGE or WITH statement.";
-const NO_ROLE: &str =
-	"No plan: the collector's login cannot act as the role that runs this statement.";
+const OTHER_LOGIN: &str = "No plan: another login runs this statement. Only statements of the collector's own login are planned.";
+const LOGGED: &str = "No plan: the collector's login may not set log_min_messages, so a failed EXPLAIN could write the statement's values to the server log.";
 
 /// The outcome of one planning attempt: a reduced plan, or why there is none.
 pub(super) async fn plan(
@@ -37,19 +38,21 @@ pub(super) async fn plan(
 		return Ok(Err(NOT_PLANNABLE.into()));
 	}
 	let mut tx = db.begin().await?;
-	// Planning evaluates immutable functions, so it runs read-only and as the
-	// role that sent the text, which then gains nothing from being planned here.
 	tx.execute(
 		"SET /* edda-performance */ TRANSACTION READ ONLY; SET LOCAL statement_timeout = '2s'; SET LOCAL lock_timeout = '250ms'",
 	)
 	.await?;
+	// Planning evaluates immutable functions. SET ROLE would not contain one
+	// written by another login, because the function can undo it.
 	let same: bool =
 		sqlx::query_scalar("SELECT /* edda-performance */ current_user = $1 AND session_user = $1")
 			.bind(&original.role)
 			.fetch_one(&mut *tx)
 			.await?;
-	let outcome = if !same && let Err(error) = set_role(&mut tx, &original.role).await {
-		refused(error, NO_ROLE.into())
+	let outcome = if !same {
+		Ok(Err(OTHER_LOGIN.into()))
+	} else if let Err(error) = silence(&mut tx).await {
+		refused(error, LOGGED.into())
 	} else {
 		// The extended protocol would resolve `$1` as a parameter to bind, which
 		// EXPLAIN (GENERIC_PLAN) exists to avoid, so this uses the simple one.
@@ -87,12 +90,13 @@ fn refused(error: sqlx::Error, note: String) -> Result<Result<Value, String>> {
 	}
 }
 
-async fn set_role(db: &mut PgConnection, role: &str) -> sqlx::Result<()> {
-	let sql = format!(
-		"SET /* edda-performance */ LOCAL ROLE \"{}\"",
-		role.replace('"', "\"\"")
-	);
-	db.execute(sql.as_str()).await?;
+/// The server logs the text of a statement that fails, and its error message
+/// can quote a value. Both stay out of the log for the rest of the transaction.
+async fn silence(db: &mut PgConnection) -> sqlx::Result<()> {
+	db.execute(
+		"SET /* edda-performance */ LOCAL log_min_error_statement = 'panic'; SET LOCAL log_min_messages = 'panic'",
+	)
+	.await?;
 	Ok(())
 }
 

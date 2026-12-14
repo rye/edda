@@ -123,6 +123,10 @@ pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Res
 #[derive(Debug, Serialize)]
 pub struct IngestReport {
 	pub classification: &'static str,
+	/// Why an `ignored` observation changed nothing: `older_observation`,
+	/// `future_observation` or `unchanged`. Absent for every other outcome.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub reason: Option<&'static str>,
 	pub applied: u64,
 	/// Projected entity patches beyond the 24-hour receipt-time tolerance.
 	pub skipped_future_patches: u64,
@@ -894,9 +898,21 @@ fn eddn_support_separates_test_schema_and_event_gaps() {
 	);
 }
 
+/// The reason an observation with no applied field was ignored. Any strictly
+/// older field outranks a skipped future patch.
+fn ignored_reason(dropped_older_fields: u64, skipped_future_patches: u64) -> &'static str {
+	if dropped_older_fields > 0 {
+		"older_observation"
+	} else if skipped_future_patches > 0 {
+		"future_observation"
+	} else {
+		"unchanged"
+	}
+}
 fn ignored() -> IngestReport {
 	IngestReport {
 		classification: "ignored",
+		reason: None,
 		applied: 0,
 		skipped_future_patches: 0,
 		dropped_older_fields: 0,
@@ -1313,10 +1329,8 @@ async fn apply(
 	let skipped_future_patches = skip_future_patches(&mut patches, latest);
 	if patches.is_empty() {
 		return Ok(IngestReport {
+			reason: (skipped_future_patches > 0).then_some("future_observation"),
 			skipped_future_patches,
-			dropped_older_fields: 0,
-			invalid_spansh_system_clocks: 0,
-			stale_spansh_system_clocks: 0,
 			..ignored()
 		});
 	}
@@ -1331,6 +1345,7 @@ async fn apply(
 		measure(Phase::Commit, tx.commit(), |()| 0).await?;
 		return Ok(IngestReport {
 			classification: "duplicate",
+			reason: None,
 			applied: 0,
 			skipped_future_patches,
 			dropped_older_fields: 0,
@@ -1506,6 +1521,8 @@ async fn apply(
 	measure(Phase::Commit, tx.commit(), |()| 0).await?;
 	Ok(IngestReport {
 		classification: if applied > 0 { "applied" } else { "ignored" },
+		reason: (applied == 0)
+			.then(|| ignored_reason(dropped_older_fields, skipped_future_patches)),
 		applied,
 		skipped_future_patches,
 		dropped_older_fields,

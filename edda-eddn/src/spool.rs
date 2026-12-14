@@ -904,6 +904,27 @@ impl Reader {
 				.transpose(),
 		}
 	}
+	/// What the spool holds, from counters, an index and file sizes.
+	///
+	/// # Errors
+	/// Returns an error for a legacy queue, or if the queue cannot be read.
+	pub fn usage(&self) -> Result<SpoolUsage> {
+		let Self::Sqlite(db) = self else {
+			anyhow::bail!("usage requires a SQLite queue");
+		};
+		let path = db.path().context("queue database path")?;
+		let mut file_bytes = fs::metadata(path)?.len();
+		match fs::metadata(format!("{path}-wal")) {
+			Ok(wal) => file_bytes += wal.len(),
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+			Err(error) => return Err(error.into()),
+		}
+		Ok(SpoolUsage {
+			bytes: counters(db)?.1,
+			file_bytes,
+			oldest: edge(db, "ASC")?,
+		})
+	}
 	/// Which of the sequences in `from..=through` have a quarantine copy.
 	///
 	/// # Errors
@@ -929,6 +950,30 @@ pub struct Message {
 	pub captured_at: i64,
 	/// SHA-256 of the payload.
 	pub checksum: [u8; 32],
+}
+
+impl Message {
+	/// Check the payload of a message read by [`Reader::page`].
+	///
+	/// # Errors
+	/// Returns an error if the payload does not have its recorded checksum.
+	pub fn verify(&self) -> Result<()> {
+		ensure!(
+			Sha256::digest(&self.payload).as_slice() == self.checksum,
+			"queue payload checksum mismatch at {}",
+			self.sequence
+		);
+		Ok(())
+	}
+}
+
+pub struct SpoolUsage {
+	/// Payload bytes, which the capture quota limits.
+	pub bytes: u64,
+	/// Size of the database and its WAL on disk.
+	pub file_bytes: u64,
+	/// The oldest retained sequence and its capture time.
+	pub oldest: Option<(u64, i64)>,
 }
 
 /// The sequence capture assigns next.

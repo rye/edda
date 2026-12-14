@@ -157,6 +157,51 @@ fn messages_deleted_before_the_ledger_was_lost_stop_counting_as_untracked() -> R
 	Ok(())
 }
 
+/// Every other message was deleted earlier. Recording each hole on its own
+/// would keep a worker from committing its outcomes.
+#[test]
+fn a_fragmented_history_leaves_the_ledger_to_a_worker() -> Result<()> {
+	const MESSAGES: u64 = 20_000;
+	let d = tempfile::tempdir()?;
+	let root = d.path();
+	let messages = vec![json!({"n":1}); usize::try_from(MESSAGES)?];
+	spool_with(root, &Scope::All { all: true }, &messages, UNIX_EPOCH)?;
+	rusqlite::Connection::open(root.join("queue.sqlite"))?
+		.execute_batch("DELETE FROM messages WHERE sequence % 2 = 0")?;
+	let queue = Reader::open(root)?;
+	let newest = entry(
+		&Scope::All { all: true },
+		&queue.message(MESSAGES - 1)?.unwrap(),
+		false,
+	);
+	let mut worker = Ledger::open(root)?;
+	let done = std::sync::atomic::AtomicBool::new(false);
+	let (report, commits, longest) = std::thread::scope(|scope| -> Result<_> {
+		let working = scope.spawn(|| -> Result<_> {
+			let (mut commits, mut longest) = (0, Duration::ZERO);
+			while !done.load(std::sync::atomic::Ordering::Relaxed) {
+				let started = Instant::now();
+				worker.commit(std::slice::from_ref(&newest))?;
+				longest = longest.max(started.elapsed());
+				commits += 1;
+				std::thread::sleep(Duration::from_millis(5));
+			}
+			Ok((commits, longest))
+		});
+		let report = run(root, None, None, true);
+		done.store(true, std::sync::atomic::Ordering::Relaxed);
+		let (commits, longest) = working.join().unwrap()?;
+		Ok((report?, commits, longest))
+	})?;
+	assert_eq!(report["already_deleted"], MESSAGES / 2);
+	assert!(
+		commits > 5 && longest < Duration::from_secs(5),
+		"{commits} {longest:?}"
+	);
+	assert_eq!(Ledger::open(root)?.unrecorded(1, MESSAGES)?, 0);
+	Ok(())
+}
+
 /// Prints the cost of a realistic history: `cargo test --release -- --ignored
 /// --nocapture classify_history_cost`.
 #[test]

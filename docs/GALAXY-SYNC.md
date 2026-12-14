@@ -614,7 +614,7 @@ three groups:
 | Group | Messages | Deleted |
 | --- | --- | --- |
 | Handled | applied, duplicate, ignored, outside the scope, test | by retention and `cleanup` |
-| Held | unsupported schema or event, deferred, rejected | only by `cleanup --discard-held` |
+| Held | unsupported schema or event, deferred, rejected | after a successful `replay`, or by `cleanup --discard-held` |
 | Untracked | acknowledged without a recorded outcome | never; see `classify-history` |
 
 Unacknowledged messages are never deleted. A missing `outcomes.sqlite` makes
@@ -627,10 +627,12 @@ stops the worker, so that damage is noticed. Capture continues. To recover:
 
 Held reasons are lost, and a rejected message is recognized only by its copy in
 `quarantine`. The worker logs the sequence of each rejected message whose copy
-it skipped. Without the old ledger, `classify-history` may count such a message
+it skipped. Skipped copies are not retried, because the ledger keeps the error
+and holds the message; `replay --classification rejected` stores the copy of a
+message that is rejected again. Without the old ledger, `classify-history` may count such a message
 as handled.
 
-The worker, retention, `cleanup` and `classify-history` refuse a `queue.sqlite`
+The worker, retention, `cleanup`, `replay` and `classify-history` refuse a `queue.sqlite`
 that ends at or before the ACK or does not contain the message the ledger last
 recorded, such as an older copy restored beside newer files. Capture gives that
 copy's new messages sequences that are already acknowledged. Restore
@@ -681,13 +683,77 @@ hold. Messages that carry their own location count as handled. Messages whose
 outcome depended on the database at the time, such as commodity messages
 without coordinates, are held with the reason `outcome_unknown`. The command
 never changes a recorded outcome. Sequences that an earlier cleanup deleted are
-recorded without an outcome and reported as `already_deleted`. It can run beside the worker and capture, and
-an interrupted run continues where it stopped.
+recorded without an outcome and reported as `already_deleted`. It can run beside
+the worker and capture, and an interrupted run continues where it stopped.
 
 ```sh
 "$SYNC" --root "$ROOT" classify-history          # dry run
 "$SYNC" --root "$ROOT" classify-history --apply
 ```
+
+`replay` projects selected acknowledged messages again, and is how held messages
+leave the spool. Run it after a release adds a projector for their schema or
+event, or once the systems that deferred messages name are stored. It selects
+held messages that match every given filter. `--schema`, `--event` and
+`--classification` can be repeated, and `--from` and `--through` bound the
+sequences.
+
+```sh
+# Count held messages by schema, event and reason; needs no database.
+"$SYNC" --root "$ROOT" replay
+# List the error of each rejected message; needs no database.
+"$SYNC" --root "$ROOT" replay --errors
+# Project held messages of a schema that this build supports:
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" replay --schema codexentry/1 --apply
+# Settle messages that classify-history held because their outcome is unknown.
+# Those already projected are recognized as duplicates and released.
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" \
+  replay --classification deferred_unlocated_or_ambiguous --apply
+# Repeat every Scan still in the spool, for a new side projection:
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" \
+  replay --schema journal/1 --event Scan --include-projected --limit 10000000 --apply
+```
+
+The command prints a JSON summary. `kinds` counts the selected messages by
+earlier outcome, `results` the new outcomes, and `still_held` those that stay
+held. One run selects at most `--limit` messages (10,000 by default). If
+`next_sequence` is not null, continue with `--from` and that sequence.
+`oldest_sequence` and `oldest_at` show how far back the spool reaches. `missing`
+counts held entries whose message is gone; `--apply` drops them.
+
+`--errors` adds an `errors` list with the sequence, schema, event, capture time
+and stored error of each rejected message. It honors `--schema`, `--event`,
+`--from`, `--through` and `--limit`. Control characters and invisible formatting
+characters appear as escapes, because an error can quote a message.
+
+A message that is rejected again stays held with its new error, and the run
+continues. If the database refuses messages without accepting one, its errors say
+more about the database than about the messages. Such refusals keep their earlier
+outcome and are counted as `undecided_refusals`. After 100 of them the run stops
+and names the sequence to continue from. Once the cause is fixed, run the command
+again. If the messages themselves are faulty, choose a later `--from` to pass
+over them. A message refused with the error the ledger already holds does not
+count. Only one replay that uses `--apply` can run at a time.
+
+For commodity messages of 37 KB, a release build on one machine with its database
+took about 1.3 seconds per 1,000 messages that were already projected, and 3
+seconds per 1,000 new ones. These wrote 0.2 MB and 8 MB of WAL. The command used
+less than 40 MB of memory, and no write transaction lasted more than 4 ms. A
+database on another host adds its round trips.
+
+`--include-projected` reads the payload of every acknowledged message in range,
+also of messages without a recorded outcome, and records outcomes for those.
+Deduplication skips the observation itself, but the projections that follow it,
+such as body signals and body values, see the message again. Without this flag
+handled messages are never selected.
+
+`replay` can run beside the worker, capture and retention. It never moves the
+ACK and never selects a message above it. With `--include-projected`, automatic
+retention deletes only messages the replay has already passed, unless usage
+exceeds 85% of the quota. Outcomes are recorded after the projections are
+durable, at least every ten seconds, so an interrupted run loses no work and can
+be repeated safely. `--delay-ms` pauses after each message to leave capacity to
+the worker.
 
 `worker --replay-from` still replays every retained message from a sequence,
 passing over handled messages that retention deleted. The start itself must be

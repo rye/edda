@@ -13,6 +13,7 @@ mod classify_history;
 mod coverage;
 mod db_retry;
 mod download;
+mod eddn_outcomes;
 pub mod eddn_status;
 mod explorer_tiles;
 mod footfall_replay;
@@ -26,6 +27,7 @@ mod patience;
 mod patience_tests;
 mod performance;
 mod refusal;
+mod replay;
 mod reporting;
 mod retirement;
 mod scope;
@@ -262,6 +264,9 @@ fn ledger_entry(
 	let known = Classification::parse(&text);
 	let reason = match known {
 		Some(Classification::Rejected) => report["error"].as_str().map(str::to_owned),
+		Some(Classification::Ignored) => report["report"]["report"]["reason"]
+			.as_str()
+			.map(str::to_owned),
 		Some(_) => None,
 		None => Some(format!("unknown outcome {text}")),
 	};
@@ -540,12 +545,14 @@ async fn project_spool(
 		&mut patience,
 	)
 	.await?;
+	let quota = retention.map(|policy| policy.quota_bytes);
 	// The worker lock is held and the ACK is where projection starts.
 	let mut retention = retention
 		.map(|policy| retention::Retention::sharing(connections, policy).spawn())
 		.transpose()?;
 	let mut quarantine = edda_eddn::Quarantine::sharing(connections);
 	let mut status = eddn_status::Publisher::new(root, scope.id());
+	let mut outcomes = eddn_outcomes::Outcomes::new(root, quota);
 	loop {
 		let latest = patience
 			.run(READING, async || {
@@ -559,7 +566,7 @@ async fn project_spool(
 			tokio::select! {
 				biased;
 				() = patience.interrupted() => {
-					finish(&mut connection, &mut checkpoint, &mut status, &queue, &mut patience).await?;
+					finish(&mut connection, &mut checkpoint, &mut status, &mut outcomes, &queue, &mut patience).await?;
 					ensure!(!once, "finite replay interrupted before its watermark; durable checkpoint retained");
 					return Ok(());
 				},
@@ -611,7 +618,9 @@ async fn project_spool(
 				.await?;
 			// The database status copies the ACK file only after its publication.
 			status
-				.publish(&mut connection, checkpoint.durable(), || queue.latest())
+				.publish(&mut connection, checkpoint.durable(), |ack| {
+					outcomes.sample(&queue, ack)
+				})
 				.await;
 		}
 		tick();
@@ -627,7 +636,9 @@ async fn project_spool(
 			.publish_if_due(&mut connection, &mut patience)
 			.await?;
 		status
-			.publish(&mut connection, checkpoint.durable(), || queue.latest())
+			.publish(&mut connection, checkpoint.durable(), |ack| {
+				outcomes.sample(&queue, ack)
+			})
 			.await;
 		tokio::select! { ()=patience.interrupted()=>break, ()=tokio::time::sleep(Duration::from_secs(1))=>{} }
 	}
@@ -636,6 +647,7 @@ async fn project_spool(
 		&mut connection,
 		&mut checkpoint,
 		&mut status,
+		&mut outcomes,
 		&queue,
 		&mut patience,
 	)
@@ -647,12 +659,15 @@ async fn finish(
 	connection: &mut sqlx::PgConnection,
 	checkpoint: &mut checkpoint::Worker,
 	status: &mut eddn_status::Publisher,
+	outcomes: &mut eddn_outcomes::Outcomes,
 	queue: &patience::Queue,
 	patience: &mut Patience,
 ) -> Result<()> {
 	checkpoint.publish(connection, patience).await?;
 	status
-		.publish_final(connection, checkpoint.durable(), || queue.latest())
+		.publish_final(connection, checkpoint.durable(), |ack| {
+			outcomes.sample(queue, ack)
+		})
 		.await;
 	patience.check_executable()
 }

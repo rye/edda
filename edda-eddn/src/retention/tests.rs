@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-	outcomes::{Classification, tests::entry},
+	outcomes::{Classification, Entry, tests::entry},
+	reservation::Reservation,
 	spool::{Queue, QueueSummary, Record, initialize},
 };
 use serde_json::json;
@@ -264,7 +265,7 @@ fn messages_released_behind_the_cursor_are_found_again() -> Result<()> {
 	assert_eq!(settle(&mut retention), 1);
 	spool
 		.ledger
-		.commit_missing(&[entry(2, Classification::Applied)])?;
+		.commit_missing(&[entry(2, Classification::Applied)], &[])?;
 	assert_eq!(settle(&mut retention), 1);
 	assert_eq!(spool.left(), [] as [u64; 0]);
 	Ok(())
@@ -424,7 +425,7 @@ fn trouble_is_repeated_and_ends_only_with_a_real_pass() {
 	let failed = || Err(anyhow::anyhow!("fixture"));
 	let ran = |next| {
 		Ok(Pass {
-			deleted: 0,
+			deleted: u64::from(next == Next::Slow),
 			next,
 			emergency: false,
 		})
@@ -439,12 +440,17 @@ fn trouble_is_repeated_and_ends_only_with_a_real_pass() {
 	assert_eq!(report(ran(Next::Skipped("reason")), 11), None);
 	let repeated = report(ran(Next::Skipped("reason")), 20).unwrap();
 	assert!(repeated.contains("reason") && repeated.contains("1200 seconds"));
-	assert!(report(ran(Next::More), 21).unwrap().contains("resumed"));
-	assert_eq!(report(ran(Next::Idle), 22), None);
-	// A short skip is normal; a long one is not.
-	assert_eq!(report(ran(Next::Skipped("reason")), 23), None);
-	assert_eq!(report(ran(Next::Skipped("reason")), 32), None);
-	assert!(report(ran(Next::Skipped("reason")), 33).is_some());
+	assert_eq!(report(ran(Next::More), 21), None);
+	assert!(report(ran(Next::More), 30).unwrap().contains("every pass"));
+	assert!(report(ran(Next::Slow), 31).unwrap().contains("resumed"));
+	assert_eq!(report(ran(Next::Idle), 32), None);
+	// A short skip or search is normal; a long one is not.
+	for next in [Next::Skipped("reason"), Next::More] {
+		assert_eq!(report(ran(next), 33), None);
+		assert_eq!(report(ran(next), 42), None);
+		assert!(report(ran(next), 43).is_some());
+		assert!(report(ran(Next::Idle), 44).is_some());
+	}
 }
 
 #[test]
@@ -546,6 +552,82 @@ fn messages_stamped_in_the_future_are_found_again() -> Result<()> {
 	db.execute("UPDATE messages SET captured_at = ?1", [old])?;
 	retention.postponed = retention.postponed.map(|(n, _)| (n, old.unsigned_abs()));
 	assert_eq!(settle(&mut retention), 1);
+	Ok(())
+}
+
+#[test]
+fn a_far_future_stamp_does_not_hide_a_nearer_one() -> Result<()> {
+	let mut spool = Spool::new(u64::MAX);
+	let ahead = |hours| record(100, SystemTime::now() + Duration::from_secs(hours * HOUR));
+	spool
+		.queue
+		.push_batch(&[ahead(100_000), ahead(1), ahead(2)])?;
+	let entries = [1, 2, 3].map(|sequence| Entry {
+		checksum: spool.checksum(sequence),
+		..entry(sequence, Classification::Applied)
+	});
+	spool.ledger.commit(&entries)?;
+	spool.add(100, 2 * DAY, Some(Classification::Applied));
+	let mut retention = spool.retention(1_000_000);
+	assert_eq!(settle(&mut retention), 1);
+	let (first, stamp) = retention.postponed.context("postponed")?;
+	assert!(first == 1 && stamp < unix_now()? + 2 * HOUR);
+	// Time passes for the two nearer stamps.
+	let Reader::Sqlite(db) = Reader::open(spool.root())? else {
+		unreachable!()
+	};
+	let old = i64::try_from(unix_now()? - 2 * DAY)?;
+	db.execute(
+		"UPDATE messages SET captured_at = ?1 WHERE sequence > 1",
+		[old],
+	)?;
+	retention.postponed = Some((first, old.unsigned_abs()));
+	assert_eq!(settle(&mut retention), 2);
+	assert_eq!(spool.left(), [1]);
+	Ok(())
+}
+
+#[test]
+fn a_pass_out_of_time_still_deletes_a_batch() -> Result<()> {
+	let mut spool = Spool::new(u64::MAX);
+	for _ in 0..FIRST_BATCH + 8 {
+		spool.add(100, 2 * DAY, Some(Classification::Applied));
+	}
+	let mut retention = spool.retention(1_000_000);
+	retention.pass_time = Duration::ZERO;
+	let pass = retention.pass(&|| false)?;
+	assert_eq!((pass.deleted, pass.next), (FIRST_BATCH as u64, Next::More));
+	assert_eq!(settle(&mut retention), 8);
+	Ok(())
+}
+
+#[test]
+fn a_running_replay_keeps_what_it_has_not_read() -> Result<()> {
+	let mut spool = Spool::new(u64::MAX);
+	for _ in 0..10 {
+		spool.add(1_000, 2 * DAY, Some(Classification::Applied));
+	}
+	let mut retention = spool.retention(1_000_000);
+	let replay = Reservation::acquire(spool.root())?;
+	assert!(Reservation::acquire(spool.root()).is_err());
+	replay.keep_from(1)?;
+	assert_eq!(settle(&mut retention), 0);
+	assert_eq!(spool.cleanup(100, false).deleted, 0);
+	replay.keep_from(4)?;
+	assert_eq!(settle(&mut retention), 3);
+	replay.keep_from(6)?;
+	assert_eq!(spool.cleanup(100, false).deleted, 2);
+	// Near the quota capture matters more.
+	let mut full = spool.retention(5_500);
+	assert_eq!(settle(&mut full), 5);
+	assert_eq!(spool.left(), [] as [u64; 0]);
+	// A replay that was killed keeps its file but not its lock.
+	for _ in 0..2 {
+		spool.add(1_000, 2 * DAY, Some(Classification::Applied));
+	}
+	drop(replay);
+	fs::write(spool.root().join("replay.json"), b"1")?;
+	assert_eq!(settle(&mut retention), 2);
 	Ok(())
 }
 

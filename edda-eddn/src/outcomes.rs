@@ -22,6 +22,8 @@ use std::{
 pub const FILE: &str = "outcomes.sqlite";
 const UNFINISHED: &str = "outcomes.new";
 const APPLICATION_ID: i64 = 1_162_105_167;
+/// Ledgers of this version are in use. A change to `outcomes.sql` needs the next
+/// version and an upgrade of existing files in [`Ledger::open_existing`].
 const VERSION: i64 = 1;
 const SCHEMA: &str = include_str!("outcomes.sql");
 /// Distinct kinds kept; further ones are counted under [`OTHER`], so hostile
@@ -301,20 +303,30 @@ impl Ledger {
 	/// # Errors
 	/// Returns an error if the batch cannot be committed; none of it is then recorded.
 	pub fn commit(&mut self, entries: &[Entry]) -> Result<()> {
-		self.write(entries, false)
+		self.write(entries, &[], false)
 	}
 
 	/// Commit only the entries whose sequence has no recorded outcome yet, so
-	/// a reconstruction never overrides what a worker recorded.
+	/// a reconstruction never overrides what a worker recorded. The inclusive
+	/// ranges in `deleted` hold no messages: an earlier cleanup deleted them.
+	/// They are recorded without counting any outcome.
+	///
+	/// One transaction covers both, because every transaction syncs storage and
+	/// a worker waits for the ledger meanwhile.
 	///
 	/// # Errors
 	/// Returns an error if the batch cannot be committed; none of it is then recorded.
-	pub fn commit_missing(&mut self, entries: &[Entry]) -> Result<()> {
-		self.write(entries, true)
+	pub fn commit_missing(&mut self, entries: &[Entry], deleted: &[(u64, u64)]) -> Result<()> {
+		self.write(entries, deleted, true)
 	}
 
-	fn write(&mut self, entries: &[Entry], only_missing: bool) -> Result<()> {
-		if entries.is_empty() {
+	fn write(
+		&mut self,
+		entries: &[Entry],
+		deleted: &[(u64, u64)],
+		only_missing: bool,
+	) -> Result<()> {
+		if entries.is_empty() && deleted.is_empty() {
 			return Ok(());
 		}
 		let now = chrono::Utc::now().timestamp();
@@ -329,6 +341,9 @@ impl Ledger {
 			}
 			apply(&tx, entry, now)?;
 		}
+		for &(first, last) in deleted {
+			record_range(&tx, signed(first)?, signed(last)?)?;
+		}
 		tx.execute("DELETE FROM kind WHERE messages = 0 AND held = 0", [])?;
 		if let Some(last) = entries.iter().max_by_key(|entry| entry.sequence) {
 			tx.execute(
@@ -338,37 +353,6 @@ impl Ledger {
 				params![signed(last.sequence)?, last.checksum],
 			)?;
 		}
-		tx.commit()?;
-		Ok(())
-	}
-
-	/// Record that no message exists in `first..=last`, without counting any
-	/// outcome: an earlier cleanup deleted them.
-	///
-	/// # Errors
-	/// Returns an error if the ledger cannot be updated.
-	pub fn record_deleted(&mut self, first: u64, last: u64) -> Result<()> {
-		let (first, last) = (signed(first)?, signed(last)?);
-		ensure!(0 < first && first <= last, "invalid deleted range");
-		let tx = self
-			.db
-			.transaction_with_behavior(TransactionBehavior::Immediate)?;
-		let (from, through): (Option<i64>, Option<i64>) = tx.query_row(
-			"SELECT min(first), max(last) FROM recorded WHERE first <= ?2 + 1 AND last >= ?1 - 1",
-			[first, last],
-			|r| Ok((r.get(0)?, r.get(1)?)),
-		)?;
-		tx.execute(
-			"DELETE FROM recorded WHERE first <= ?2 + 1 AND last >= ?1 - 1",
-			[first, last],
-		)?;
-		tx.execute(
-			"INSERT INTO recorded VALUES(?1, ?2)",
-			[
-				from.map_or(first, |from| from.min(first)),
-				through.map_or(last, |through| through.max(last)),
-			],
-		)?;
 		tx.commit()?;
 		Ok(())
 	}
@@ -387,18 +371,20 @@ impl Ledger {
 	}
 
 	pub(crate) fn check(&self, queue: &Connection, ack: u64) -> Result<()> {
-		let next = spool::next_sequence(queue)?;
-		ensure!(
-			next > ack,
-			"the queue ends at sequence {} but {ack} is acknowledged: queue.sqlite does not belong to ack.json",
-			next - 1
-		);
+		// Read the ledger first: a worker may record a newer message meanwhile,
+		// and then the queue's end, read later, already covers it.
 		let anchor: Option<(i64, Vec<u8>)> = self
 			.db
 			.query_row("SELECT sequence, sha256 FROM anchor", [], |r| {
 				Ok((r.get(0)?, r.get(1)?))
 			})
 			.optional()?;
+		let next = spool::next_sequence(queue)?;
+		ensure!(
+			next > ack,
+			"the queue ends at sequence {} but {ack} is acknowledged: queue.sqlite does not belong to ack.json",
+			next - 1
+		);
 		let Some((sequence, checksum)) = anchor else {
 			return Ok(());
 		};
@@ -656,6 +642,24 @@ fn record(tx: &Transaction<'_>, sequence: i64) -> Result<bool> {
 	Ok(true)
 }
 
+/// Add a whole range to the recorded ones, joining every range it touches.
+fn record_range(tx: &Transaction<'_>, first: i64, last: i64) -> Result<()> {
+	ensure!(0 < first && first <= last, "invalid deleted range");
+	// The ranges are disjoint and ordered, so the first one that touches this
+	// one is the last to start at or before it, or else starts inside it.
+	let start = range_before(tx, first)?
+		.filter(|range| range.1 >= first - 1)
+		.map_or(first, |range| range.0);
+	let end: Option<i64> = tx
+		.prepare_cached("SELECT max(last) FROM recorded WHERE first BETWEEN ?1 AND ?2 + 1")?
+		.query_row([start, last], |r| r.get(0))?;
+	tx.prepare_cached("DELETE FROM recorded WHERE first BETWEEN ?1 AND ?2 + 1")?
+		.execute([start, last])?;
+	tx.prepare_cached("INSERT INTO recorded VALUES(?1, ?2)")?
+		.execute([start, end.map_or(last, |end| end.max(last))])?;
+	Ok(())
+}
+
 fn kind_id(tx: &Transaction<'_>, entry: &Entry) -> Result<i64> {
 	let schema = name(entry.schema.as_deref(), NAME_BYTES).unwrap_or_default();
 	let event = name(entry.event.as_deref(), NAME_BYTES).unwrap_or_default();
@@ -866,12 +870,15 @@ pub(crate) mod tests {
 			entry(2, Classification::Rejected),
 			entry(3, Classification::Applied),
 		])?;
-		ledger.commit_missing(&[
-			entry(1, Classification::Applied),
-			entry(2, Classification::Applied),
-			entry(3, Classification::Deferred),
-			entry(4, Classification::Deferred),
-		])?;
+		ledger.commit_missing(
+			&[
+				entry(1, Classification::Applied),
+				entry(2, Classification::Applied),
+				entry(3, Classification::Deferred),
+				entry(4, Classification::Deferred),
+			],
+			&[],
+		)?;
 		let window = ledger.window(1, 4)?;
 		let standing = [1, 2, 3, 4].map(|sequence| window.standing(sequence));
 		assert_eq!(
@@ -892,14 +899,17 @@ pub(crate) mod tests {
 		let mut ledger = Ledger::open(d.path())?;
 		ledger.commit(&[2, 3, 8, 12].map(|n| entry(n, Classification::Deferred)))?;
 		let totals = ledger.totals()?;
-		ledger.record_deleted(20, 30)?;
-		ledger.record_deleted(4, 7)?;
+		ledger.commit_missing(&[], &[(20, 30), (4, 7)])?;
 		assert_eq!(ranges(&ledger), [(2, 8), (12, 12), (20, 30)]);
-		ledger.record_deleted(1, 15)?;
+		ledger.commit_missing(&[], &[(1, 15)])?;
 		assert_eq!(ranges(&ledger), [(1, 15), (20, 30)]);
 		assert_eq!(ledger.totals()?.counts, totals.counts);
 		assert_eq!(ledger.window(1, 15)?.standing(8), Standing::Held);
-		assert!(ledger.record_deleted(0, 3).is_err());
+		assert!(ledger.commit_missing(&[], &[(0, 3)]).is_err());
+		ledger.commit_missing(&[entry(40, Classification::Applied)], &[(32, 39), (41, 41)])?;
+		assert_eq!(ranges(&ledger), [(1, 15), (20, 30), (32, 41)]);
+		ledger.commit_missing(&[], &[(31, 31)])?;
+		assert_eq!(ranges(&ledger), [(1, 15), (20, 41)]);
 		Ok(())
 	}
 

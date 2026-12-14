@@ -8,6 +8,7 @@ mod wire;
 mod writer;
 
 pub mod outcomes;
+pub mod reservation;
 pub mod retention;
 pub mod retry;
 pub mod spool;

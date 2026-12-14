@@ -3,7 +3,8 @@
 //! Held messages leave the spool this way once their schema, event or system is
 //! supported. `--include-projected` also repeats messages that were projected
 //! already: canonical evidence deduplicates the observation itself, while the
-//! side projections that run after it see the message again.
+//! side projections that run after it see the message again. Signals that the
+//! stored list of the same time lacks are added as well.
 //!
 //! The ACK never moves. A batch is durable in PostgreSQL before its outcomes
 //! reach the ledger, so an interruption only repeats work.

@@ -239,6 +239,7 @@ async fn apply_rowwise(
 			.filter(|_| p.source.is_some())
 			.unwrap_or(&receipt);
 		let (mut changed, dropped) = merge(
+			p.kind,
 			&mut data,
 			&mut provenance,
 			&p.data,

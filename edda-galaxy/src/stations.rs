@@ -229,7 +229,15 @@ mod tests {
 					observations.reverse();
 				}
 				for (patch, time, source) in observations {
-					merge(&mut data, &mut stamps, patch, time, source, source);
+					merge(
+						"station",
+						&mut data,
+						&mut stamps,
+						patch,
+						time,
+						source,
+						source,
+					);
 				}
 				refresh_inference(&mut data, &mut stamps);
 				assert!(data.get("padInferredFromType").is_none());
@@ -306,7 +314,15 @@ mod tests {
 			let mut data = json!({});
 			let mut stamps = json!({});
 			for (patch, source) in observations {
-				merge(&mut data, &mut stamps, &patch, time, source, source);
+				merge(
+					"station",
+					&mut data,
+					&mut stamps,
+					&patch,
+					time,
+					source,
+					source,
+				);
 			}
 			assert_eq!(data["distanceToArrival"], 1);
 			assert_eq!(stamps["distanceToArrival"][2], "eddn");

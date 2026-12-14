@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { project, projection, type Camera } from "../src/next/explorer/camera";
+import { drawFadeFrom, project, projection, type Camera } from "../src/next/explorer/camera";
 import { ageValue, layerFromAggregate, layerFromGrid, staleCount, unknownCount, type CellLayer } from "../src/next/explorer/layers";
-import { selectTiles } from "../src/next/explorer/select";
+import { defaultBudgets, hazeBudgets, selectTiles } from "../src/next/explorer/select";
 import {
 	accumulate, ageTable, backgroundPixel, brightDensity, buildFrame, cellCrowding, cloudDim, cloudFade, cloudFloor, collapse, createFrame,
 	createSplatState, densityTable, frameMode, frameSources, gridSource, leafCrowding, leafGrid, maxCellStars, pickCell, pickSystem,
-	renderFrame, starFade, starPixel, starShare, toneOf, unknownPixel, type FrameSource, type FrameStyle, type SplatState,
+	closeRange, closeness, columnLimits, hazeGlowRange, hazeLift, hazeTable, nightPixel, populatedPixel, rangeFade, renderFrame, toneMap, starFade, starPixel, starShare, toneOf, unknownPixel, type FrameSource, type FrameStyle, type SplatState,
 } from "../src/next/explorer/splat";
 import { staleThreshold } from "../src/next/explorer/stale";
 import { decodeTile, parseManifest, unknownDay, type AggregateTile, type LeafTile, type TileId } from "../src/next/explorer/tile-format";
@@ -77,6 +77,92 @@ const systems: SyntheticSystem[] = [
 describe("stars", () => {
 	// Crowding cells of 20 ly at 1 px per ly: a lone system is far from the next, so it is drawn as a star.
 	const edgeLy = 20 * leafGrid;
+
+	test("a 3D view draws nothing past its draw range, fades toward it, and marks populated systems", () => {
+		const view = { width: 200, height: 100 };
+		const camera: Camera = { mode: "3d", target: { x: 0, y: 0, z: 0 }, distance: 20, yaw: 0, pitch: 89.9 };
+		const { far } = projection(camera, view);
+		// Straight below the eye: at the target, in the fade band, and past the range.
+		const depths = [20, far * (1 + drawFadeFrom) / 2, far + 5];
+		const tile = leaf(depths.map((depth, i) => ({ address: BigInt(i + 1), x: 0, y: 20 - depth, z: 0, seenDay: today, flags: i === 0 ? 3 : 1 })));
+		const frame = buildFrame(createFrame(), [points(tile, edgeLy)], density);
+		const state = renderFrame(createSplatState(), frame, camera, view);
+		expect(state.starCount).toBe(2);
+		expect(state.stars[2]).toBe(1);
+		expect(state.stars[6]).toBeCloseTo(0.5);
+		expect([state.starColors[0], state.starColors[1]]).toEqual([populatedPixel, starPixel]);
+		// The nearer star is drawn larger.
+		expect(state.stars[3]).toBeGreaterThan(state.stars[7]);
+		expect([rangeFade(far * drawFadeFrom, far), rangeFade(far, far)]).toEqual([1, 0]);
+		// A system that is not drawn cannot be picked; the same view in 2D draws and picks all three.
+		const beyond = buildFrame(createFrame(), [points(leaf([{ address: 9n, x: 0, y: 15 - far, z: 0, seenDay: today, flags: 1 }]), edgeLy)], density);
+		const center = { x: 100, y: 50 };
+		expect(pickSystem(beyond, camera, view, center, 10)).toBeUndefined();
+		expect(pickSystem(beyond, { ...camera, mode: "2d" }, view, center, 10)?.address).toBe("9");
+		expect(renderFrame(createSplatState(), frame, { ...camera, mode: "2d" }, view).starCount).toBe(3);
+	});
+
+	test("the realistic view is stars on a dark ground with a warm gray haze, and draws less", () => {
+		expect(frameMode({ layer: "realistic", threshold: null })).toBe("realistic");
+		expect(frameMode({ layer: "density", threshold: null })).toBe("density");
+		expect(hazeBudgets.cellPx!).toBeGreaterThan(defaultBudgets.cellPx);
+		expect(hazeBudgets.points!).toBeLessThan(defaultBudgets.points);
+		// The haze never turns green or bright: no channel leads red by more than the cool ground does, and all stay well short of white.
+		for (const pixel of hazeTable) {
+			const [r, g, b] = channelsOf(pixel);
+			expect(r + 4 >= g && g + 6 >= b && r < 140).toBe(true);
+		}
+		expect(hazeTable[0]).toBe(nightPixel);
+		const view = { width: 64, height: 64 };
+		const realistic: FrameStyle = { layer: "realistic", threshold: null };
+		// A lone system: a star on the night ground. A crowd of 4,000 in the same place: haze and no stars.
+		const lone = renderFrame(createSplatState(), buildFrame(createFrame(), [points(leaf([systems[0]]), edgeLy)], realistic), flatAt(1, 64), view);
+		expect(lone.starCount).toBe(1);
+		expect(lone.pixels[0]).toBe(nightPixel);
+		const crowd = Array.from({ length: 4000 }, (_, i) => ({ address: BigInt(i + 1), x: (i % 64) / 8 - 4, y: 0, z: Math.floor(i / 64) / 8 - 4, seenDay: today, flags: 0 }));
+		const hazy = renderFrame(createSplatState(), buildFrame(createFrame(), [points(leaf(crowd), leafGrid)], realistic), flatAt(1, 64), view);
+		expect(hazy.starCount).toBe(0);
+		const middle = channelsOf(hazy.pixels[32 * 64 + 32]);
+		expect(middle[0]).toBeGreaterThan(channelsOf(nightPixel)[0] + 20);
+		expect(middle[0] >= middle[1] && middle[1] >= middle[2]).toBe(true);
+		// A view of the whole galaxy lifts the haze: the same thin field is brighter from far away, and only in this view.
+		expect([hazeLift(60), hazeLift(hazeGlowRange[0]), hazeLift(hazeGlowRange[1]), hazeLift(200_000)]).toEqual([0, 0, 1, 1]);
+		const thin = Array.from({ length: 16_384 }, (_, i) => ({ address: BigInt(i + 1), x: (i % 128) * 25 - 1600, y: 0, z: Math.floor(i / 128) * 25 - 1600, seenDay: today, flags: 0 }));
+		const field = buildFrame(createFrame(), [points(leaf(thin), 3200)], realistic);
+		const red = (state: SplatState) => channelsOf(state.pixels[32 * 64 + 32])[0];
+		const far = flatAt(64 / 40_000, 64);
+		const lifted = renderFrame(createSplatState(), field, far, view);
+		expect(lifted.lift).toBeGreaterThan(0.9);
+		const unlifted = createSplatState();
+		accumulate(unlifted, field, far, view);
+		unlifted.lift = 0;
+		collapse(unlifted);
+		expect(red(lifted)).toBeGreaterThan(red(toneMap(unlifted, "realistic")) + 15);
+		expect(renderFrame(createSplatState(), buildFrame(createFrame(), [points(leaf(thin), 3200)], density), far, view).lift).toBe(0);
+	});
+
+	test("a 3D view close to its target is stars without a cloud, and crossfades to the cloud farther out", () => {
+		expect([closeness(2), closeness(closeRange[0]), closeness(closeRange[1]), closeness(50_000)]).toEqual([1, 1, 0, 0]);
+		expect(closeness(Math.sqrt(closeRange[0] * closeRange[1]))).toBeCloseTo(0.5);
+		const view = { width: 200, height: 100 };
+		// 400 systems a light year apart: crowded on screen from any of these distances, so only closeness makes them stars.
+		const crowd = Array.from({ length: 400 }, (_, i) => ({ address: BigInt(i + 1), x: i % 20 - 10, y: 0, z: Math.floor(i / 20) - 10, seenDay: today, flags: 1 }));
+		const frame = buildFrame(createFrame(), [points(leaf(crowd), leafGrid)], density);
+		const at = (distance: number) => renderFrame(createSplatState(), frame, { mode: "3d", target: { x: 0, y: 0, z: 0 }, distance, yaw: 0, pitch: 60 }, view);
+		const near = at(closeRange[0]);
+		expect([near.starCount, near.stars[2], near.cloudOpacity, near.top]).toEqual([400, 1, 0, -1]);
+		expect(new Set(near.pixels).has(backgroundPixel)).toBe(true);
+		const between = at(Math.sqrt(closeRange[0] * closeRange[1]));
+		// Half way, about half of the systems are whole stars: fewer to draw than all of them faintly.
+		expect(between.starCount).toBeGreaterThan(150);
+		expect(between.starCount).toBeLessThan(250);
+		expect(between.stars[2]).toBe(1);
+		expect(between.cloudOpacity).toBeCloseTo(0.5);
+		expect(between.top).toBeGreaterThanOrEqual(0);
+		const far = at(closeRange[1]);
+		expect([far.starCount, far.cloudOpacity]).toEqual([0, 1]);
+		expect(columnLimits.every(([cells, samples], i) => samples < 6 && (i === 0 || cells > columnLimits[i - 1][0] && samples < columnLimits[i - 1][1]))).toBe(true);
+	});
 
 	test("a resolved system is a star on its pixel in 2D, at device pixel ratio 2, and in 3D", () => {
 		const frame = buildFrame(createFrame(), [points(leaf([systems[0]]), edgeLy)], density);

@@ -260,6 +260,8 @@ test("tiles replace the fallback when a generation is built, and clicking a draw
 			await waitFor(() => fetched.some(entry => entry.path === "/v1/galaxy/system/1001"));
 			// A click on a drawn system keeps the view.
 			expect(search().t).toBe("100,10,200");
+			// The snapshot only stands in for tiles, so it is not read while a generation is published.
+			expect(fetched.some(entry => entry.path === "/v1/dashboard/galaxy/coverage")).toBe(false);
 		});
 });
 
@@ -268,7 +270,7 @@ test("tiles are drawn by level of detail and stay within the request budget", as
 		address: BigInt(5000 + i), x: (i % 8) * 4000 - 16000, y: 0, z: Math.floor(i / 8) * 4000, seenDay: today - 10 * i, flags: 0,
 	}));
 	const pyramid = buildPyramid(spread, { leafCap: 4 });
-	await explorer("/explorer?m=2d&t=0,0,8000&d=60000&yaw=0&pitch=45", { explorer: { status: "available", pyramid }, tileDelayMs: 20 },
+	await explorer("/explorer?m=2d&t=0,0,8000&d=60000&yaw=0&pitch=45&layer=density", { explorer: { status: "available", pyramid }, tileDelayMs: 20 },
 		async ({ get, waitFor, fetched, tiles }) => {
 			await waitFor(() => tileRequests(fetched).length > 1);
 			await waitFor(() => /\d+ tiles ·/.test(get(".explorer-status")!.textContent!) && !get(".explorer-status")!.textContent!.includes("loading tiles"));
@@ -385,10 +387,15 @@ test("an absent or unmigrated tile store keeps the snapshot fallback and says wh
 test("the color buttons choose what the hue shows, and the legend says what it means", async () => {
 	await explorer("/explorer?m=2d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt }, async ({ get, all, click, waitFor, search }) => {
 		await waitFor(() => get(".explorer-notice"));
-		const [density, lastSeen, stale] = all('[aria-label="Color by"] button');
+		const [realistic, density, lastSeen, stale] = all('[aria-label="Color by"] button');
 		const pressed = () => get('[aria-label="Color by"] button[aria-pressed="true"]')!.textContent;
 		const legend = () => get(".explorer-legend")!.textContent!;
-		expect([density.textContent, lastSeen.textContent, stale.textContent]).toEqual(["Density", "Last seen", "Stale share"]);
+		expect([realistic.textContent, density.textContent, lastSeen.textContent, stale.textContent]).toEqual(["Realistic", "Density", "Last seen", "Stale share"]);
+		// The realistic view is the default; density is a choice.
+		expect(pressed()).toBe("Realistic");
+		expect(legend()).toContain("The haze is systems too many to tell apart");
+		await click(density);
+		await waitFor(() => search().layer === "density");
 		expect(pressed()).toBe("Density");
 		// Brightness is an absolute density, so the legend can name both ends of the ramp.
 		expect(legend()).toContain("Known systems1 per 10,000 ly²2 per ly² or more");
@@ -407,9 +414,12 @@ test("the color buttons choose what the hue shows, and the legend says what it m
 		expect(get(".explorer-age output")!.textContent).toBe("1 year");
 		// Leaving the stale share turns the threshold off and remembers it for next time.
 		await click(density);
-		await waitFor(() => search().age === undefined && search().layer === undefined);
+		await waitFor(() => search().age === undefined && search().layer === "density");
 		expect(get(".explorer-age output")!.textContent).toBe("Off");
 		expect(pressed()).toBe("Density");
+		await click(realistic);
+		await waitFor(() => search().layer === undefined);
+		expect(pressed()).toBe("Realistic");
 	});
 });
 

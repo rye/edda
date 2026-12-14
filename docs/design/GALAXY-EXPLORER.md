@@ -250,7 +250,19 @@ contributes at most `leaf_cap` points, or 262,144 at the maximum level, and an
 aggregate at most 4,096 cells. The root is always drawn once loaded, and no
 other step may cross a budget, so a frame holds at most 128 tiles and 300,000
 points. Requests are limited to four at a time and are aborted when their
-tile leaves the selection. Decoded tiles sit in a 256-entry LRU.
+tile leaves the selection. Decoded tiles sit in a 256-entry LRU that never
+evicts a tile the latest selection read: such a tile would be requested again
+at once, and evicting the root would blank the map. A selection that reads
+more than 256 tiles holds the cache above that size until the view changes.
+
+A 3D view has a draw range, measured from the eye: 2.5 times the distance to
+its target when close, widening by that multiple again for every 500 ly of
+the distance, and at least 60 ly. Tiles past the range are neither selected
+nor loaded, and items fade out over the last 60% of it, a cell as a whole
+from its center. Close to a system the
+budgets are therefore spent on the systems around it instead of the disc
+seen edge-on behind them, while a view of a region or of the galaxy reaches
+all of it. A 2D view has no range.
 
 ### Camera, projection and height
 
@@ -308,9 +320,32 @@ smoothed over a 3 × 3 neighborhood. Leaves and aggregates use the same
 estimate, so both resolve at the same density. Between 3 and 10 px of
 spacing systems fade in as stars: a leaf system at its own position, a
 sparse cell's systems at fixed pseudo-random positions inside the cell.
-Over 3 to 40 px the cloud under them dims to 40% of its opacity and stays
-there, so a resolved region keeps a backdrop that shows where systems are
-dense.
+Over 3 to 20 px the cloud under them dims to 6% of its opacity and stays
+there: a resolved region is its stars on a nearly dark ground, with a trace
+of the cloud where systems are dense. The default view is `realistic`: systems as stars on a near-black ground,
+and a faint warm-gray haze, at most 60% opaque, where they are too many to
+tell apart. The haze holds only the systems that are not drawn as stars. It
+is a backdrop, so it is drawn with less: cells may be 8 px wide and the
+point budget is 150,000, its columns have at most two samples, and it is
+kept at half the resolution of the density cloud. A view of the whole
+galaxy would leave it nearly dark, so the haze is lifted with the distance
+from the eye to the target: from 3,000 to 40,000 ly it comes to count each
+system 8 times and to be 1.4 times as opaque, and the legend's ends follow.
+Closer views are unchanged. The density, last-seen
+and stale-share readings are choices in the toolbar and in the `layer`
+parameter, which is left out for the realistic view.
+
+A 3D view also turns from the cloud to stars as a whole with the distance
+to its target: within 80 ly every system in the draw range is a star and no
+cloud is drawn, from 250 ly the cloud is whole, and between them the cloud's
+opacity rises while a falling share of the systems is drawn as whole stars,
+the same ones in every frame. One factor for the whole view keeps leaf
+and aggregate tiles alike while finer tiles are still loading. A star nearer
+than the view's target is drawn larger, and in the density reading a system
+known to be populated has its own color. A frame of 12,000 or more aggregate
+cells draws their columns with at most three samples, and one of 32,000 or
+more with two, so a view still waiting for leaves does not take several
+times as long to draw.
 
 Measured in Bun's JavaScript engine at 1400 × 800 with a full 300,000-point
 frame, a 2D frame takes about 16 ms with one hue and 26 ms with a hue
@@ -371,8 +406,9 @@ states when the scan started and completed, and the explorer shows it.
   and the existing inspector panel (`/v1/galaxy/system/{address}`). Hover shows
   coordinates, last-seen day and age. Leaf tiles carry no names, so hover names
   come from the inspector read for the selected system only.
-- **URL state.** The route keeps the view in search parameters and replaces
-  history while the camera moves, then pushes an entry when it settles.
+- **URL state.** The route keeps the view in search parameters and writes
+  them once the camera has been still for a quarter of a second, pushing one
+  entry per settled view.
 
 | Parameter | Meaning | Example |
 | --- | --- | --- |
@@ -381,7 +417,7 @@ states when the scan started and completed, and the explorer shows it.
 | `d` | Distance in ly | `1200` |
 | `yaw`, `pitch` | Degrees, 0.1° precision | `35`, `40` |
 | `age` | Stale threshold in months, one of the manifest's steps | `12` |
-| `layer` | Coloring | `density`, `age` |
+| `layer` | What the map shows; left out for the realistic view | `density`, `age` |
 | `system` | Selected address as a decimal string | `10477373803` |
 
 `system` reuses the dashboard's existing parameter, which the router already

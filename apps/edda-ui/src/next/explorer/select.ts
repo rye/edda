@@ -12,6 +12,12 @@ export interface Budgets {
 	cellPx: number;
 }
 export const defaultBudgets: Budgets = { tiles: 128, points: 300_000, cellPx: 4 };
+/**
+ * Budgets of the realistic view. Its cloud is a faint haze behind the stars,
+ * so cells may be twice as wide on screen and half as many points are drawn;
+ * systems near the eye still reach their leaves.
+ */
+export const hazeBudgets: Partial<Budgets> = { points: 150_000, cellPx: 8 };
 
 /** Synchronous cache read: a decoded tile, "absent" (404), or undefined while not loaded. */
 export type TileLookup = (key: string) => Tile | "absent" | undefined;
@@ -137,6 +143,8 @@ export function columnTester(manifest: Manifest, p: Projection) {
 	};
 	return {
 		visible: (tile: TileId, heights?: Heights) => {
+			// Nothing past the draw range is drawn, so its tiles are neither loaded nor counted against the budgets.
+			if (distance(tile, heights) >= p.far) return false;
 			const c = column(tile, heights);
 			return planes.every(n => n.x * ((n.x > 0 ? c.maxX : c.minX) - eye.x) + n.y * ((n.y > 0 ? c.maxY : c.minY) - eye.y)
 				+ n.z * ((n.z > 0 ? c.maxZ : c.minZ) - eye.z) >= n.d);

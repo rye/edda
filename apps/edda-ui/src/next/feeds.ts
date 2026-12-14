@@ -365,9 +365,11 @@ class TemporaryFeedError extends Error {
 	}
 }
 
-export function useFeed<T extends Feed>(path: string, { token, revision, onRefused }: Credentials) {
+/** Polls a dashboard feed while `enabled`; a disabled feed keeps the data it has. */
+export function useFeed<T extends Feed>(path: string, { token, revision, onRefused }: Credentials, enabled = true) {
 	const query = useQuery({
 		queryKey: [path, revision],
+		enabled,
 		queryFn: async ({ signal }) => {
 			const feed = await readJson<T>(`/v1/dashboard/galaxy/${path}`, signal, token);
 			// Keep the last sample and its mounted controls during transient failures.

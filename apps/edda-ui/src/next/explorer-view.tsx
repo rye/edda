@@ -17,10 +17,10 @@ import {
 import { cellCenter, type CellLayer } from "./explorer/layers";
 import { drawOverlay, landmarks, scaleBar } from "./explorer/overlay";
 import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, stepFor, viewBox, type AgeStep, type SnapshotChoice } from "./explorer/region";
-import { selectTiles, type Selection } from "./explorer/select";
+import { hazeBudgets, selectTiles, type Selection } from "./explorer/select";
 import {
-	ageStops, brightDensity, buildFrame, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
-	pickSystem, renderFrame, starColor, toneRange, unknownColor, type FrameMode, type FrameSource, type PickedCell,
+	ageStops, brightDensity, buildFrame, hazeBright, hazeGlow, hazeLift, hazeStops, hazeOpacity, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
+	pickSystem, populatedColor, renderFrame, starColor, toneRange, unknownColor, type FrameMode, type FrameSource, type PickedCell,
 } from "./explorer/splat";
 import { formatAge, formatDay, searchStale, stepThreshold, type Box, type StaleResult, type StaleRow } from "./explorer/stale";
 import { TileCache, type TileFetch } from "./explorer/tile-cache";
@@ -34,7 +34,6 @@ export const fallbackViewport: Viewport = { width: 960, height: 640 };
 /** The known galaxy, for the home view. */
 export const galaxyRoot = { x0: -45_000, z0: -20_000, edgeLy: 90_000 };
 const maxPixelRatio = 2;
-const settleMs = 160;
 const urlThrottleMs = 250;
 const cameraKeys = ["m", "t", "d", "yaw", "pitch"] as const;
 
@@ -46,8 +45,10 @@ type Source =
 
 export function ExplorerRoute() {
 	const credentials = useContext(sessionContext);
-	const coverage = useFeed<CoverageFeed>("coverage", credentials);
 	const explorer = useExplorerFeed(credentials);
+	// The coverage snapshot is only the stand-in for tiles. It is megabytes of JSON, and reading it every few
+	// seconds stalls the map for tens of milliseconds, so it is polled only while no tile generation is published.
+	const coverage = useFeed<CoverageFeed>("coverage", credentials, explorer.feed ? explorer.feed.status !== "available" : explorer.failed);
 	return <Explorer coverage={coverage.data} explorer={explorer} credentials={credentials} />;
 }
 
@@ -189,14 +190,13 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	// View state, initialized from the URL once.
 	const [initial] = useState(() => {
-		const defaults: ViewState = { camera: homeCamera({ root: galaxyRoot }, fallbackViewport), age: null, layer: "density", system: null };
+		const defaults: ViewState = { camera: homeCamera({ root: galaxyRoot }, fallbackViewport), age: null, layer: "realistic", system: null };
 		return decodeViewState(location.search, defaults).state;
 	});
 	const [camera, setCameraState] = useState(initial.camera);
 	const [layer, setLayer] = useState<Layer>(initial.layer);
 	const [age, setAge] = useState(initial.age);
 	const cameraRef = useRef(camera);
-	const motionAt = useRef(0);
 	const commitFrame = useRef(0);
 	const flight = useRef(0);
 	const step = stepFor(steps, age);
@@ -229,7 +229,6 @@ function Explorer({ coverage, explorer, credentials }: {
 	const moveCamera = useCallback((next: Camera, immediate = false) => {
 		cancelFlight();
 		cameraRef.current = clampTarget(next);
-		motionAt.current = performance.now();
 		if (immediate) {
 			if (commitFrame.current) window.cancelAnimationFrame(commitFrame.current);
 			commit();
@@ -247,7 +246,6 @@ function Explorer({ coverage, explorer, credentials }: {
 		const tick = (now: number) => {
 			const t = Math.max(0, now - start) / flyDurationMs;
 			cameraRef.current = flyTo(from, target, t);
-			motionAt.current = performance.now();
 			setCameraState(cameraRef.current);
 			flight.current = t < 1 ? window.requestAnimationFrame(tick) : 0;
 		};
@@ -258,10 +256,11 @@ function Explorer({ coverage, explorer, credentials }: {
 		window.cancelAnimationFrame(commitFrame.current);
 	}, [cancelFlight]);
 
-	// URL state: replace while the camera moves, push one entry per settled view.
+	// URL state: one write once the view has been still for `urlThrottleMs`, so a moving camera does not also
+	// navigate the router several times a second; one entry is pushed per settled view.
 	const view = useMemo(() => ({ camera, layer, age, system: address ?? null }), [camera, layer, age, address]);
 	const encoded = useMemo(() => encodeViewSearch(view), [view]);
-	const sync = useRef({ written: encodeViewSearch(initial) as Record<string, unknown>, first: true, open: false, last: 0, timer: 0, settle: 0 });
+	const sync = useRef({ written: encodeViewSearch(initial) as Record<string, unknown>, first: true, open: false, timer: 0, settle: 0 });
 	const locationRef = useRef(location);
 	locationRef.current = location;
 	const viewRef = useRef(view);
@@ -280,7 +279,6 @@ function Explorer({ coverage, explorer, credentials }: {
 			const replace = state.first || state.open;
 			state.first = false;
 			state.open = true;
-			state.last = performance.now();
 			state.written = search;
 			const others = Object.fromEntries(Object.entries(locationRef.current.search as Record<string, unknown>)
 				.filter(([key]) => !(viewKeys as readonly string[]).includes(key)));
@@ -288,7 +286,8 @@ function Explorer({ coverage, explorer, credentials }: {
 		};
 		window.clearTimeout(state.settle);
 		state.settle = window.setTimeout(() => { state.open = false; }, 600);
-		if (!state.timer) state.timer = window.setTimeout(write, Math.max(0, state.last + urlThrottleMs - performance.now()));
+		window.clearTimeout(state.timer);
+		state.timer = window.setTimeout(write, urlThrottleMs);
 	}, [encoded, router]);
 	useEffect(() => () => {
 		window.clearTimeout(sync.current.timer);
@@ -323,7 +322,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	// Scene: tiles chosen by level of detail, or the snapshot grid.
 	const scene = useMemo((): { sources: FrameSource[]; requests: string[]; signature: string; selection?: Selection } => {
 		if (source.kind === "tiles") {
-			const selection = selectTiles(source.manifest, camera, viewport, source.cache.lookup);
+			const selection = selectTiles(source.manifest, camera, viewport, source.cache.lookup, colorMode === "realistic" ? hazeBudgets : undefined);
 			return {
 				sources: frameSources(source.manifest, selection.draws), requests: selection.requests, selection,
 				signature: selection.draws.map(draw => `${draw.key}:${draw.hidden}`).join(","),
@@ -332,7 +331,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (source.kind === "snapshot") return { sources: [gridSource(source.choice.layer)], requests: [], signature: source.choice.layer.key };
 		return { sources: [], requests: [], signature: "" };
 		// tileVersion re-reads the cache after tiles arrive.
-	}, [source, camera, viewport, tileVersion]);
+	}, [source, camera, viewport, tileVersion, colorMode]);
 	useEffect(() => {
 		if (source.kind === "tiles") source.cache.want(scene.requests);
 	}, [source, scene]);
@@ -410,28 +409,25 @@ function Explorer({ coverage, explorer, credentials }: {
 	const centerPoint = selectedPosition ?? settled.target;
 	const center = useMemo(() => centerPoint, [centerPoint.x, centerPoint.y, centerPoint.z]);
 
-	// Rendering: one splat per animation frame, at a pixel ratio of 1 while moving.
+	// Rendering: one splat per animation frame. The pixel ratio stays the same while the camera moves: the cloud is
+	// kept near CSS resolution at any ratio, and resizing the canvas at every pause costs more than the sharper stars.
 	const splatRef = useRef(createSplatState());
-	const [sharpen, setSharpen] = useState(0);
 	const marker = address && selectedPosition
 		? { position: selectedPosition, label: record.data?.name ?? summary?.name ?? `System ${address}` } : undefined;
 	const commanderAt = commander.location?.position;
 	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander", position: commanderAt }] : landmarks,
 		[commanderAt?.x, commanderAt?.y, commanderAt?.z]);
 	useEffect(() => {
-		let timer = 0;
 		const id = window.requestAnimationFrame(() => {
-			const moving = performance.now() - motionAt.current < settleMs;
 			const canvas = canvasRef.current;
 			const ctx = canvas?.getContext("2d");
 			if (canvas && ctx && typeof ImageData !== "undefined") {
-				const ratio = moving ? 1 : dpr;
-				const size = deviceSize(viewport, ratio);
+				const size = deviceSize(viewport, dpr);
 				if (canvas.width !== size.width || canvas.height !== size.height) {
 					canvas.width = size.width;
 					canvas.height = size.height;
 				}
-				const state = renderFrame(splatRef.current, frame, camera, viewport, ratio);
+				const state = renderFrame(splatRef.current, frame, camera, viewport, dpr);
 				ctx.putImageData(new ImageData(state.image, state.width, state.height), 0, 0);
 			}
 			const overlay = overlayRef.current;
@@ -452,14 +448,10 @@ function Explorer({ coverage, explorer, credentials }: {
 					},
 				});
 			}
-			if (moving) timer = window.setTimeout(() => setSharpen(value => value + 1), settleMs);
 		});
-		return () => {
-			window.cancelAnimationFrame(id);
-			window.clearTimeout(timer);
-		};
+		return () => window.cancelAnimationFrame(id);
 		// `built` stands for the frame's contents, which change in place.
-	}, [built, camera, viewport, dpr, sharpen, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label, marks, draft, box, region]);
+	}, [built, camera, viewport, dpr, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label, marks, draft, box, region]);
 
 	// Hover readout.
 	const [hover, setHover] = useState<string>();
@@ -658,7 +650,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			</div>
 			<div className="explorer-segments" role="group" aria-label="Color by">
 				{colorModes.map(([mode, label, title]) => <button key={mode} type="button" aria-pressed={colorMode === mode} title={title}
-					disabled={mode !== "density" && !steps.length} onClick={() => chooseColor(mode)}>{label}</button>)}
+					disabled={(mode === "age" || mode === "stale") && !steps.length} onClick={() => chooseColor(mode)}>{label}</button>)}
 			</div>
 			<label className="explorer-age">Not seen in
 				<input type="range" min={0} max={steps.length} step={1} value={step ? steps.indexOf(step) + 1 : 0} disabled={!steps.length}
@@ -717,7 +709,7 @@ function Explorer({ coverage, explorer, credentials }: {
 						openCell(target, index, cellSource, observedAt);
 					}} />}
 			</div>
-			<Legend mode={colorMode} step={step} steps={steps} />
+			<Legend mode={colorMode} step={step} steps={steps} distance={camera.distance} />
 			<div className="explorer-status">
 				<p className="readout">{status.caption}{scene.selection && ` · ${plural(scene.selection.tiles, "tile")} · ${plural(scene.selection.points, "point")}`}{failing ? " · some tiles failed, retrying" : loading ? " · loading tiles…" : ""}{scene.selection?.limited ? " · budget reached" : ""}</p>
 				<p className="readout explorer-hover">{hover ?? `${camera.mode.toUpperCase()} · ${ly(camera.distance)} from X ${number(Math.round(camera.target.x))} · Z ${number(Math.round(camera.target.z))}`}</p>
@@ -762,6 +754,7 @@ function useSettled<T>(value: T, delay: number) {
 
 /** Hue readings offered by the toolbar, with what each one shows. */
 const colorModes: readonly (readonly [FrameMode, string, string])[] = [
+	["realistic", "Realistic", "Systems as points on a dark ground, with a faint haze where they are too many to tell apart."],
 	["density", "Density", "One hue. Brightness shows how many systems are known per square light year."],
 	["age", "Last seen", "Hue shows how long ago systems were last seen. Brightness shows how many there are."],
 	["stale", "Stale share", "Hue shows the share of systems not seen within the chosen time. Brightness shows how many there are."],
@@ -771,11 +764,17 @@ const colorModes: readonly (readonly [FrameMode, string, string])[] = [
 const perArea = (density: number) => density >= 1 ? `${number(Math.round(density))} per ly²` : `1 per ${number(Math.round(1 / density))} ly²`;
 
 /** States what hue, brightness and points mean in the current reading. */
-function Legend({ mode, step, steps }: { mode: FrameMode; step?: AgeStep; steps: readonly AgeStep[] }) {
+function Legend({ mode, step, steps, distance }: { mode: FrameMode; step?: AgeStep; steps: readonly AgeStep[]; distance: number }) {
+	const haze = hazeBright / (1 + (hazeGlow[0] - 1) * hazeLift(distance));
 	const gradient = (stops: readonly string[]) => ({ background: `linear-gradient(to right, ${stops.join(", ")})` });
 	const oldest = steps.at(-1);
 	return <div className="explorer-legend" aria-label="Legend" role="group">
-		{mode === "density" ? <>
+		{mode === "realistic" ? <>
+			<p className="readout explorer-legend-title">Known systems</p>
+			<div className="density-ramp" style={{ ...gradient(hazeStops), opacity: 0.5 + hazeOpacity / 2 }} aria-hidden="true" />
+			<p className="readout explorer-legend-ends"><span>{perArea(haze / toneRange)}</span><span>{perArea(haze)} or more</span></p>
+			<p className="readout">The haze is systems too many to tell apart, per square light year of the view.</p>
+		</> : mode === "density" ? <>
 			<p className="readout explorer-legend-title">Known systems</p>
 			<div className="density-ramp" style={gradient(densityStops)} aria-hidden="true" />
 			<p className="readout explorer-legend-ends"><span>{perArea(brightDensity / toneRange)}</span><span>{perArea(brightDensity)} or more</span></p>
@@ -790,9 +789,14 @@ function Legend({ mode, step, steps }: { mode: FrameMode; step?: AgeStep; steps:
 			<p className="readout">Brighter means more systems per square light year, on the same scale at every zoom.</p>
 		</>}
 		<p className="readout explorer-legend-key">
-			<span className="explorer-swatch explorer-swatch-point" style={{ background: mode === "density" ? starColor : ageStops.at(-1) }} aria-hidden="true" />
+			<span className="explorer-swatch explorer-swatch-point" style={{ background: mode === "density" || mode === "realistic" ? starColor : ageStops.at(-1) }} aria-hidden="true" />
 			A point is one system, shown where systems are far enough apart to tell from one another. The cloud dims behind them.
 		</p>
+		{(mode === "density" || mode === "realistic") && <p className="readout explorer-legend-key">
+			<span className="explorer-swatch explorer-swatch-point" style={{ background: populatedColor }} aria-hidden="true" />
+			A populated system.
+		</p>}
+		<p className="readout">A 3D view close to a system shows only the systems around it, as points without the cloud.</p>
 	</div>;
 }
 

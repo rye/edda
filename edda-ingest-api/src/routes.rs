@@ -68,6 +68,21 @@ async fn body_scans(
 		.ok_or_else(|| error(StatusCode::BAD_REQUEST, "invalid_body_scan_query"))?;
 	Ok(Json(app.body_scans(keys).await?))
 }
+async fn unsold_data(
+	State(app): State<App>,
+	headers: HeaderMap,
+	query: std::result::Result<Query<edda_domain::query::UnsoldDataQuery>, QueryRejection>,
+) -> std::result::Result<impl axum::response::IntoResponse, HttpError> {
+	if !authorized(&headers, &app.credentials.reader) {
+		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+	}
+	let Query(query) =
+		query.map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_unsold_data_query"))?;
+	Ok((
+		[(axum::http::header::CACHE_CONTROL, "no-store")],
+		Json(app.unsold_data(query).await?),
+	))
+}
 pub(crate) async fn coarse_interest(
 	State(app): State<App>,
 	headers: HeaderMap,
@@ -262,6 +277,7 @@ pub(crate) fn router(app: App) -> Router {
 		)
 		.route("/v1/commander/construction", get(construction))
 		.route("/v1/commander/body-scans", get(body_scans))
+		.route("/v1/commander/unsold-data", get(unsold_data))
 		.route("/internal/v1/commander-interest", get(coarse_interest))
 		.route("/v1/commander/body-context", get(body_context))
 		.route("/v1/commander/inventory", get(inventory))

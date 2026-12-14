@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use edda_domain::query::{
 	CommodityQuery, ConstructionHaulQuery, ConstructionQuery, ExplorationQuery, StationQuery,
-	SystemQuery,
+	SystemQuery, UnsoldDataQuery,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
@@ -158,7 +158,27 @@ impl Bridge {
 	) -> Result<CallToolResult, McpError> {
 		json_result(tokio::select! {
 			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
-			result = self.construction_query("/v1/commander/construction", &args) => result,
+			result = self.private_query("/v1/commander/construction", &args) => result,
+		})
+	}
+
+	#[tool(
+		description = "Report exploration and exobiology data that the commander holds and has not sold, rebuilt from their own journal: estimated credits, counts, the oldest unsold record, past sales compared with their estimates, and data lost at each death. Estimates come from the body value formula and the commander's own earlier species sales. They leave out credit for discovery scans and full systems, so they usually run low. Items without an estimate are counted by reason, never as zero. A system marked possibly_sold shares its name with another one in a sale. Read coverage before you treat an empty list as nothing held.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_unsold_data(
+		&self,
+		Parameters(args): Parameters<UnsoldDataQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.private_query("/v1/commander/unsold-data", &args) => result,
 		})
 	}
 
@@ -178,7 +198,7 @@ impl Bridge {
 	) -> Result<CallToolResult, McpError> {
 		let operation = async {
 			args.validate()?;
-			self.construction_query("/v1/commander/construction/haul", &args)
+			self.private_query("/v1/commander/construction/haul", &args)
 				.await
 		};
 		json_result(tokio::select! {
@@ -614,13 +634,13 @@ impl Bridge {
 impl ServerHandler for Bridge {}
 
 impl Bridge {
-	async fn construction_query(&self, path: &str, args: &impl serde::Serialize) -> Result<Value> {
+	async fn private_query(&self, path: &str, args: &impl serde::Serialize) -> Result<Value> {
 		let operation = async {
 			let mut url = self.base.join(path)?;
 			let fields = serde_json::to_value(args)?;
 			for (name, value) in fields
 				.as_object()
-				.context("construction query must be an object")?
+				.context("private query must be an object")?
 			{
 				if !value.is_null() {
 					let encoded = value
@@ -633,7 +653,7 @@ impl Bridge {
 		};
 		tokio::time::timeout(Duration::from_secs(9), operation)
 			.await
-			.context("construction query deadline exceeded")?
+			.context("private query deadline exceeded")?
 	}
 }
 

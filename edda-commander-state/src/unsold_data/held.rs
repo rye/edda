@@ -1,0 +1,381 @@
+//! Held items, their estimates and the rows and totals reported for them.
+use super::{BodyValueInput, Evidence, count, decimal};
+use edda_exploration_scoring::body_value::estimate_body_value;
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// Why a held item has no estimate. It is never counted as zero credits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unvalued {
+	/// Belt clusters and rings: the body value formula doesn't cover them.
+	BeltOrRing,
+	MissingClass,
+	UnrecognizedClass,
+	MissingMass,
+	/// Mapped, but every scan of the body was sold, lost or from a beacon.
+	MappedWithoutScan,
+	/// The commander has not sold this species before.
+	SpeciesNeverSold,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Map {
+	#[default]
+	None,
+	/// Without the efficiency bonus, or the event doesn't say.
+	Complete,
+	Efficient,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Body {
+	scan: Option<Result<BodyValueInput, Unvalued>>,
+	map: Map,
+}
+
+pub(super) fn scan_value(scan: &Value) -> Result<BodyValueInput, Unvalued> {
+	if let Some(input) = BodyValueInput::from_journal_scan(scan) {
+		return estimate_body_value(input)
+			.map(|_| input)
+			.ok_or(Unvalued::MissingMass);
+	}
+	let mass = if scan["StarType"].is_string() {
+		"StellarMass"
+	} else if scan["PlanetClass"].is_string() {
+		"MassEM"
+	} else {
+		let belt_or_ring = scan["BodyName"]
+			.as_str()
+			.is_some_and(|name| name.contains(" Belt Cluster ") || name.ends_with(" Ring"));
+		return Err(if belt_or_ring {
+			Unvalued::BeltOrRing
+		} else {
+			Unvalued::MissingClass
+		});
+	};
+	Err(if scan[mass].as_f64().is_some() {
+		Unvalued::UnrecognizedClass
+	} else {
+		Unvalued::MissingMass
+	})
+}
+
+impl Body {
+	/// The latest scan that can be valued wins. A flag it leaves out keeps the
+	/// value from an earlier scan.
+	pub(super) fn scanned(&mut self, value: Result<BodyValueInput, Unvalued>) {
+		match (value, &self.scan) {
+			(Ok(mut input), Some(Ok(earlier))) => {
+				input.was_discovered = input.was_discovered.or(earlier.was_discovered);
+				input.was_mapped = input.was_mapped.or(earlier.was_mapped);
+				self.scan = Some(Ok(input));
+			}
+			(Err(_), Some(Ok(_))) => {}
+			(value, _) => self.scan = Some(value),
+		}
+	}
+
+	pub(super) fn mapped(&mut self, efficient: bool) {
+		let map = if efficient {
+			Map::Efficient
+		} else {
+			Map::Complete
+		};
+		self.map = self.map.max(map);
+	}
+
+	fn estimate(&self) -> Result<u64, Unvalued> {
+		let input = match &self.scan {
+			Some(scan) => (*scan)?,
+			None => return Err(Unvalued::MappedWithoutScan),
+		};
+		let estimate = estimate_body_value(input).ok_or(Unvalued::MissingMass)?;
+		Ok(match self.map {
+			Map::Efficient => estimate.efficient_mapped_credits,
+			Map::Complete => estimate.mapped_credits,
+			Map::None => None,
+		}
+		.unwrap_or(estimate.scan_credits))
+	}
+
+	fn is_mapped(&self) -> bool {
+		self.map != Map::None
+	}
+
+	fn bonus_flags_unknown(&self) -> bool {
+		matches!(&self.scan, Some(Ok(input))
+			if input.was_discovered.is_none() || input.was_mapped.is_none())
+	}
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct System {
+	pub(super) name: Option<String>,
+	pub(super) bodies: BTreeMap<u64, Body>,
+	pub(super) first: Evidence,
+	pub(super) latest: Evidence,
+	/// A sale listed a name that fits this system and another one.
+	pub(super) possibly_sold: bool,
+}
+
+impl System {
+	pub(super) fn new(first: Evidence) -> Self {
+		Self {
+			name: None,
+			bodies: BTreeMap::new(),
+			latest: first.clone(),
+			first,
+			possibly_sold: false,
+		}
+	}
+
+	pub(super) fn estimated_credits(&self) -> Option<u64> {
+		let mut sum = Sum::default();
+		for body in self.bodies.values() {
+			sum.add(body.estimate());
+		}
+		sum.credits
+	}
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Organism {
+	pub(super) system_address: u64,
+	pub(super) system_name: Option<String>,
+	pub(super) body_id: u64,
+	pub(super) genus: Option<String>,
+	pub(super) species: String,
+	pub(super) species_name: Option<String>,
+	pub(super) variant: Option<String>,
+	pub(super) was_logged: Option<bool>,
+	pub(super) evidence: Evidence,
+	pub(super) body_ambiguous: bool,
+}
+
+impl Organism {
+	pub(super) fn same_sample(&self, other: &Self) -> bool {
+		self.system_address == other.system_address
+			&& self.body_id == other.body_id
+			&& self.species.eq_ignore_ascii_case(&other.species)
+	}
+
+	/// Variants must agree when both sides name one.
+	pub(super) fn matches(&self, species: &str, variant: Option<&str>) -> bool {
+		self.species.eq_ignore_ascii_case(species)
+			&& self
+				.variant
+				.as_deref()
+				.zip(variant)
+				.is_none_or(|(held, sold)| held.eq_ignore_ascii_case(sold))
+	}
+
+	fn value(&self, species_values: &BTreeMap<String, u64>) -> Result<u64, Unvalued> {
+		species_values
+			.get(&self.species.to_lowercase())
+			.copied()
+			.ok_or(Unvalued::SpeciesNeverSold)
+	}
+
+	/// Sales pay four times the value extra for a species logged first.
+	fn possible_bonus(&self, value: Result<u64, Unvalued>) -> Option<u64> {
+		value
+			.ok()
+			.filter(|_| self.was_logged == Some(false))
+			.and_then(|value| value.checked_mul(4))
+	}
+}
+
+/// Adds the estimates that exist and counts the reasons for the others.
+#[derive(Default)]
+struct Sum {
+	credits: Option<u64>,
+	unvalued: BTreeMap<Unvalued, u64>,
+}
+
+impl Sum {
+	fn add(&mut self, value: Result<u64, Unvalued>) {
+		match value {
+			Ok(value) => self.credits = Some(self.credits.unwrap_or(0).saturating_add(value)),
+			Err(reason) => *self.unvalued.entry(reason).or_default() += 1,
+		}
+	}
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ExplorationTotals {
+	pub systems: u64,
+	pub bodies: u64,
+	pub mapped_bodies: u64,
+	/// `None` when no held body can be valued, which is not zero credits.
+	pub estimated_credits: Option<u64>,
+	/// Bodies left out of the estimate, by reason.
+	pub unvalued_bodies: BTreeMap<Unvalued, u64>,
+	/// Valued without a first bonus because the scan omits the flags.
+	pub bonus_flags_unknown: u64,
+	/// Systems that an ambiguous sale may already have cleared.
+	pub possibly_sold_systems: u64,
+	/// The first record of the system held longest.
+	pub oldest: Option<Evidence>,
+}
+
+pub(super) fn exploration_totals(systems: &BTreeMap<u64, System>) -> ExplorationTotals {
+	let mut sum = Sum::default();
+	let mut totals = ExplorationTotals {
+		systems: count(systems.len()),
+		..Default::default()
+	};
+	for system in systems.values() {
+		totals.bodies += count(system.bodies.len());
+		totals.possibly_sold_systems += u64::from(system.possibly_sold);
+		for body in system.bodies.values() {
+			totals.mapped_bodies += u64::from(body.is_mapped());
+			totals.bonus_flags_unknown += u64::from(body.bonus_flags_unknown());
+			sum.add(body.estimate());
+		}
+	}
+	totals.estimated_credits = sum.credits;
+	totals.unvalued_bodies = sum.unvalued;
+	totals.oldest = systems
+		.values()
+		.map(|system| &system.first)
+		.min_by_key(|first| first.sequence)
+		.cloned();
+	totals
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ExobiologyTotals {
+	pub organisms: u64,
+	/// Base value from the commander's own earlier sales, without bonuses.
+	pub estimated_credits: Option<u64>,
+	/// Extra credits if every organism reported as not logged earns the
+	/// first-logged bonus. Never part of `estimated_credits`.
+	pub possible_first_logged_bonus: Option<u64>,
+	pub unvalued_organisms: BTreeMap<Unvalued, u64>,
+	/// Organisms whose events don't say whether they were logged before.
+	pub logged_flag_unknown: u64,
+	pub oldest: Option<Evidence>,
+}
+
+pub(super) fn exobiology_totals(
+	organisms: &[Organism],
+	species_values: &BTreeMap<String, u64>,
+) -> ExobiologyTotals {
+	let mut sum = Sum::default();
+	let mut bonus = None::<u64>;
+	let mut logged_flag_unknown = 0;
+	for organism in organisms {
+		let value = organism.value(species_values);
+		sum.add(value);
+		if let Some(possible) = organism.possible_bonus(value) {
+			bonus = Some(bonus.unwrap_or(0).saturating_add(possible));
+		}
+		logged_flag_unknown += u64::from(organism.was_logged.is_none());
+	}
+	ExobiologyTotals {
+		organisms: count(organisms.len()),
+		estimated_credits: sum.credits,
+		possible_first_logged_bonus: bonus,
+		unvalued_organisms: sum.unvalued,
+		logged_flag_unknown,
+		oldest: organisms
+			.iter()
+			.map(|organism| &organism.evidence)
+			.min_by_key(|first| first.sequence)
+			.cloned(),
+	}
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SystemRow {
+	#[serde(serialize_with = "decimal")]
+	pub system_address: u64,
+	pub system_name: Option<String>,
+	pub bodies: u64,
+	pub mapped_bodies: u64,
+	pub estimated_credits: Option<u64>,
+	pub unvalued_bodies: BTreeMap<Unvalued, u64>,
+	pub first: Evidence,
+	pub latest: Evidence,
+	pub possibly_sold: bool,
+}
+
+pub(super) fn system_rows(systems: &BTreeMap<u64, System>) -> Vec<SystemRow> {
+	let mut rows: Vec<_> = systems
+		.iter()
+		.map(|(address, system)| {
+			let mut sum = Sum::default();
+			for body in system.bodies.values() {
+				sum.add(body.estimate());
+			}
+			SystemRow {
+				system_address: *address,
+				system_name: system.name.clone(),
+				bodies: count(system.bodies.len()),
+				mapped_bodies: count(
+					system
+						.bodies
+						.values()
+						.filter(|body| body.is_mapped())
+						.count(),
+				),
+				estimated_credits: sum.credits,
+				unvalued_bodies: sum.unvalued,
+				first: system.first.clone(),
+				latest: system.latest.clone(),
+				possibly_sold: system.possibly_sold,
+			}
+		})
+		.collect();
+	rows.sort_by_key(|row| row.first.sequence);
+	rows
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OrganismRow {
+	#[serde(serialize_with = "decimal")]
+	pub system_address: u64,
+	pub system_name: Option<String>,
+	#[serde(serialize_with = "decimal")]
+	pub body_id: u64,
+	pub genus: Option<String>,
+	pub species: String,
+	pub species_name: Option<String>,
+	pub variant: Option<String>,
+	pub estimated_credits: Option<u64>,
+	pub unvalued: Option<Unvalued>,
+	pub possible_first_logged_bonus: Option<u64>,
+	pub was_logged: Option<bool>,
+	pub evidence: Evidence,
+	/// A sale took the same species from another body or from this one.
+	pub body_ambiguous: bool,
+}
+
+pub(super) fn organism_rows(
+	organisms: &[Organism],
+	species_values: &BTreeMap<String, u64>,
+) -> Vec<OrganismRow> {
+	organisms
+		.iter()
+		.map(|organism| {
+			let value = organism.value(species_values);
+			OrganismRow {
+				system_address: organism.system_address,
+				system_name: organism.system_name.clone(),
+				body_id: organism.body_id,
+				genus: organism.genus.clone(),
+				species: organism.species.clone(),
+				species_name: organism.species_name.clone(),
+				variant: organism.variant.clone(),
+				estimated_credits: value.ok(),
+				unvalued: value.err(),
+				possible_first_logged_bonus: organism.possible_bonus(value),
+				was_logged: organism.was_logged,
+				evidence: organism.evidence.clone(),
+				body_ambiguous: organism.body_ambiguous,
+			}
+		})
+		.collect()
+}

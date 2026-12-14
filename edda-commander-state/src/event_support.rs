@@ -22,6 +22,8 @@ pub enum Reader {
 	BodyScans,
 	/// [`crate::route_journal::RouteJournal`].
 	Routes,
+	/// [`crate::unsold_data::UnsoldData`].
+	UnsoldData,
 }
 
 impl Reader {
@@ -35,6 +37,7 @@ impl Reader {
 			Self::Construction => "construction",
 			Self::BodyScans => "body scans",
 			Self::Routes => "routes",
+			Self::UnsoldData => "unsold data",
 		}
 	}
 }
@@ -134,19 +137,12 @@ const MISSIONS: Gap = gap(
 	"Which missions are open, what do they still need, and when do they expire?",
 	&[],
 );
-const UNSOLD: Gap = gap(
-	"Which exploration and exobiology data is unsold, and what is it worth?",
-	&[199],
-);
 const SAMPLES: Gap = gap(
-	"Which species on this body are sampled, and which analyses are unsold?",
-	&[199, 205],
+	"How many samples of each species on this body are done?",
+	&[205],
 );
 const GENERA: Gap = gap("Which genera on this body are still unsampled?", &[205]);
-const SCAN_VALUE: Gap = gap(
-	"What is this body worth, and is its scan data unsold?",
-	&[199, 200],
-);
+const TARGETS: Gap = gap("Which of my chosen scan targets are done?", &[200]);
 const ROUTE: Gap = gap(
 	"How far along the plotted route am I, and will the fuel last?",
 	&[202],
@@ -248,7 +244,9 @@ impl JournalEvent {
 }
 
 use LiveUse::{Alerts, LoadSize, Narrated};
-use Reader::{BodyContext, BodyScans, Construction, Exploration, Location, Materials, Routes};
+use Reader::{
+	BodyContext, BodyScans, Construction, Exploration, Location, Materials, Routes, UnsoldData,
+};
 
 /// Sorted by kind.
 pub const JOURNAL_EVENTS: &[JournalEvent] = &[
@@ -280,7 +278,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"CarrierJump",
 		1,
-		&[Location, Exploration, BodyContext, Construction],
+		&[Location, Exploration, BodyContext, Construction, UnsoldData],
 		&[Alerts],
 		None,
 	),
@@ -347,7 +345,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"Type of a scanned data link, without its contents.",
 	),
-	open("Died", 3, UNSOLD),
+	modeled("Died", 3, &[UnsoldData], &[], None),
 	open("Disembark", 3, FOOTFALL).live(&[Narrated]),
 	raw("DockFighter", 3, SRV_FIGHTER),
 	raw("DockSRV", 3, SRV_FIGHTER).live(&[Narrated]),
@@ -374,7 +372,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"FSDJump",
 		1,
-		&[Location, Exploration, BodyContext, Construction],
+		&[Location, Exploration, BodyContext, Construction, UnsoldData],
 		&[Alerts, Narrated],
 		Some(ROUTE),
 	),
@@ -426,7 +424,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"Location",
 		1,
-		&[Location, Exploration, BodyContext, Construction],
+		&[Location, Exploration, BodyContext, Construction, UnsoldData],
 		&[Alerts],
 		None,
 	),
@@ -465,7 +463,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	open("ModuleSellRemote", 4, MODULES),
 	open("ModuleStore", 3, MODULES).live(&[LoadSize]),
 	open("ModuleSwap", 3, MODULES).live(&[LoadSize]),
-	open("MultiSellExplorationData", 3, UNSOLD),
+	modeled("MultiSellExplorationData", 3, &[UnsoldData], &[], None),
 	raw("Music", 3, "Soundtrack cue."),
 	open("NavBeaconScan", 3, SURVEY),
 	modeled("NavRoute", 3, &[Routes], &[], None),
@@ -503,9 +501,9 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"SAAScanComplete",
 		1,
-		&[Exploration],
+		&[Exploration, UnsoldData],
 		&[Alerts, Narrated],
-		Some(UNSOLD),
+		None,
 	),
 	modeled(
 		"SAASignalsFound",
@@ -518,16 +516,22 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"Scan",
 		1,
-		&[Exploration, BodyContext, BodyScans],
+		&[Exploration, BodyContext, BodyScans, UnsoldData],
 		&[Alerts, Narrated],
-		Some(SCAN_VALUE),
+		Some(TARGETS),
 	),
 	raw(
 		"ScanBaryCentre",
 		3,
 		"Orbit of a barycenter; body reads have no use for it.",
 	),
-	open("ScanOrganic", 3, SAMPLES).live(&[Alerts, Narrated]),
+	modeled(
+		"ScanOrganic",
+		3,
+		&[UnsoldData],
+		&[Alerts, Narrated],
+		Some(SAMPLES),
+	),
 	raw("Scanned", 3, COMBAT_MOMENT),
 	unrecognized("ScientificResearch", MATERIALS_SPENT),
 	raw("Screenshot", 4, "Local image file name."),
@@ -537,8 +541,8 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		"Reward for handed-in items; only a full credit ledger would need it.",
 	),
 	raw("SellDrones", 3, RUNNING_COST),
-	open("SellExplorationData", 4, UNSOLD),
-	open("SellOrganicData", 4, UNSOLD),
+	modeled("SellExplorationData", 4, &[UnsoldData], &[], None),
+	modeled("SellOrganicData", 4, &[UnsoldData], &[], None),
 	open("SellShipOnRebuy", 4, SHIPS),
 	raw("SendText", 3, "Private messages."),
 	open("SetUserShipName", 3, SHIPS),
@@ -609,6 +613,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 mod tests {
 	use super::*;
 	use crate::route_journal::RouteJournal;
+	use crate::unsold_data::UnsoldData as Ledger;
 	use crate::{
 		MATERIAL_NEUTRAL_PARSER_VERSION, Projection, REDUCER_VERSION, StoredRecord,
 		require_supported_versions,
@@ -629,6 +634,10 @@ mod tests {
 			"Paid":{"Category":"Raw","Material":"iron","Quantity":1},
 			"Received":{"Category":"Raw","Material":"iron","Quantity":1},
 			"Ingredients":iron, "Materials":iron, "MaterialsReward":iron,
+			"ScanType":"Analyse", "Body":5, "Species":"$Synthetic_Name;",
+			"ProbesUsed":1, "EfficiencyTarget":4,
+			"Systems":["Synthetic"], "Discovered":[{"SystemName":"Synthetic","NumBodies":1}],
+			"BioData":[{"Species":"$Synthetic_Name;","Value":1,"Bonus":0}],
 		})
 	}
 
@@ -743,6 +752,8 @@ mod tests {
 			apply(&mut after, &payload(event.kind));
 			let mut routes = RouteJournal::default();
 			routes.apply(&payload(event.kind), 1);
+			let mut ledger = Ledger::default();
+			ledger.apply(&payload(event.kind), 1);
 			let [old, new] = [&before, &after].map(|state| serde_json::to_value(state).unwrap());
 			for (reader, changed) in [
 				(
@@ -762,6 +773,7 @@ mod tests {
 					old["body_context"] != new["body_context"],
 				),
 				(Reader::Routes, routes.signals().next().is_some()),
+				(Reader::UnsoldData, ledger != Ledger::default()),
 			] {
 				assert_eq!(
 					event.readers.contains(&reader),

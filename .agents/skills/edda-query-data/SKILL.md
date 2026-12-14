@@ -25,6 +25,8 @@ tool schemas; documentation does not prove a tool is exposed in this session.
 - Construction pickup: `suggest_construction_haul` uses stated free cargo space,
   the selected depot report, and recent commander-captured market snapshots.
   Treat its load as advice and retain the report and market evidence.
+- Unsold scans and samples: `get_unsold_data`. Estimates usually run low; report
+  unvalued counts with them.
 - Bodies: `get_body_context` is private journal evidence; `get_body`/`get_system`
   are public lookups. Aggregate signals do not identify individual POIs.
 - `wait_for_events` is a bounded explicit wait, not autonomous monitoring or replay.

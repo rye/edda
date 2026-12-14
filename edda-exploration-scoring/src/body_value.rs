@@ -27,7 +27,7 @@ pub enum PlanetClass {
 	Other,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Body {
 	Star {
 		class: StarClass,
@@ -40,7 +40,7 @@ pub enum Body {
 	},
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BodyValueInput {
 	pub body: Body,
 	/// Flags describe prior discovery and mapping by any commander.

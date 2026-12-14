@@ -308,6 +308,7 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
 		"/v1/commander/body-context",
 		"/v1/commander/body-scans?bodies=42%3A1%2C18446744073709551615%3A1",
 		"/v1/commander/opportunities",
+		"/v1/commander/unsold-data",
 		"/v1/commander/events",
 	] {
 		for (token, expected) in [
@@ -1900,6 +1901,138 @@ async fn construction_route_keeps_reader_scope_query_limits_and_decimal_ids() {
 			}
 		}
 	}
+}
+
+async fn read_unsold(router: &axum::Router, query: &str) -> (StatusCode, Value) {
+	use axum::{
+		body::{Body, to_bytes},
+		http::Request,
+	};
+	use tower::ServiceExt;
+	let response = router
+		.clone()
+		.oneshot(
+			Request::get(format!("/v1/commander/unsold-data{query}"))
+				.header("authorization", "Bearer synthetic-reader-audience-token")
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	let status = response.status();
+	if status == StatusCode::OK {
+		assert_eq!(response.headers()["cache-control"], "no-store");
+	}
+	let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+	(status, serde_json::from_slice(&bytes).unwrap())
+}
+
+/// An Earth-like world, seen at the minute that its sequence gives.
+fn unsold_scan(sequence: u64, address: u64, name: &str) -> JournalRecord {
+	let scan = json!({
+		"event":"Scan", "timestamp":format!("2026-01-01T00:0{sequence}:00Z"),
+		"ScanType":"Detailed", "SystemAddress":address, "StarSystem":name, "BodyID":1,
+		"BodyName":format!("{name} 1"), "PlanetClass":"Earthlike body", "MassEM":1.0,
+		"WasDiscovered":false, "WasMapped":false,
+	});
+	rec(sequence, &scan.to_string())
+}
+
+#[tokio::test]
+async fn unsold_data_pages_and_rebuilds_after_a_restart() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	let sale = rec(
+		4,
+		r#"{"event":"MultiSellExplorationData","Discovered":[{"SystemName":"Alpha","NumBodies":1}],"BaseValue":10,"Bonus":5,"TotalEarnings":15}"#,
+	);
+	app.store
+		.lock()
+		.unwrap()
+		.ingest(batch(vec![
+			unsold_scan(1, 41, "Alpha"),
+			unsold_scan(2, u64::MAX, "Beta"),
+			unsold_scan(3, 43, "Gamma"),
+			sale,
+		]))
+		.unwrap();
+	let live = router(app.clone());
+	let (status, first) = read_unsold(&live, "?limit=1").await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(first["unsold"]["exploration"]["systems"], 2);
+	assert_eq!(
+		first["unsold"]["oldest"],
+		json!({"sequence":"2","observed_at":"2026-01-01T00:02:00Z"})
+	);
+	let row = &first["page"]["rows"][0];
+	assert_eq!(row["system_address"], u64::MAX.to_string());
+	assert_eq!(first["page"]["total"], 2);
+	assert_eq!(first["page"]["next_offset"], 1);
+	assert_eq!(first["coverage"]["processed_through"], "4");
+	assert_eq!(first["coverage"]["transport_gap"], false);
+	assert_eq!(first["coverage"]["truncated"], false);
+	let (_, last) = read_unsold(&live, "?offset=1").await;
+	assert_eq!(last["page"]["rows"][0]["system_address"], "43");
+	assert_eq!(last["page"]["next_offset"], Value::Null);
+	let (_, past) = read_unsold(&live, &format!("?offset={}", usize::MAX)).await;
+	assert_eq!(past["page"]["rows"], json!([]));
+	let (_, sales) = read_unsold(&live, "?view=sales").await;
+	let sale = &sales["page"]["rows"][0];
+	assert_eq!(sale["kind"], "exploration");
+	assert_eq!(sale["reported"]["value"], 15);
+	assert_eq!(sale["systems"][0]["system_address"], "41");
+
+	drop((live, app));
+	let rebuilt = router(query_test_app(&temp));
+	for (query, before) in [
+		("?limit=1", first),
+		("?offset=1", last),
+		("?view=sales", sales),
+	] {
+		assert_eq!(read_unsold(&rebuilt, query).await.1, before, "{query}");
+	}
+}
+
+#[tokio::test]
+async fn unsold_data_refuses_bad_pages_and_reports_missing_records() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	let ingest = |record| {
+		let mut store = app.store.lock().unwrap();
+		store.ingest(batch(vec![record])).unwrap();
+	};
+	ingest(unsold_scan(1, 41, "Alpha"));
+	let router = router(app.clone());
+	for invalid in [
+		"?limit=0",
+		"?limit=51",
+		"?view=sales&limit=11",
+		"?view=bodies",
+		"?offset=-1",
+		"?unexpected=true",
+	] {
+		let (status, body) = read_unsold(&router, invalid).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+		assert_eq!(body["error"], "invalid_unsold_data_query", "{invalid}");
+	}
+	// Record 2 never arrived, so nothing after record 1 is applied.
+	ingest(unsold_scan(3, 43, "Gamma"));
+	let (status, gap) = read_unsold(&router, "").await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(gap["coverage"]["transport_gap"], true);
+	assert_eq!(gap["coverage"]["processed_through"], "1");
+	assert_eq!(gap["coverage"]["received_through"], "1");
+	assert_eq!(gap["page"]["total"], 1);
+	ingest(unsold_scan(2, 42, "Beta"));
+	let (_, filled) = read_unsold(&router, "").await;
+	assert_eq!(filled["coverage"]["transport_gap"], false);
+	assert_eq!(filled["page"]["total"], 3);
+	// A stored record that the index lacks makes the read unavailable.
+	app.store.lock().unwrap().received_through = 4;
+	assert_eq!(
+		read_unsold(&router, "").await.0,
+		StatusCode::SERVICE_UNAVAILABLE
+	);
 }
 
 #[tokio::test]

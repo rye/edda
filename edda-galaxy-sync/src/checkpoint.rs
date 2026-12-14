@@ -9,9 +9,9 @@
 //! ledger, and only then renames the ACK. A crash in between leaves a recorded
 //! outcome without an ACK, which replay repeats harmlessly; an ACK without a
 //! recorded outcome would make a message look untracked.
-use crate::storage;
+use crate::{refusal, storage};
 use anyhow::{Context, Result, ensure};
-use edda_eddn::outcomes::{Entry, Ledger};
+use edda_eddn::outcomes::{Classification, Entry, Ledger};
 use edda_galaxy::write_timing::{Phase, record};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
@@ -143,6 +143,8 @@ pub struct Worker {
 	policy: Policy,
 	ledger: Ledger,
 	entries: Vec<Entry>,
+	/// Messages the database refused since it last accepted one.
+	refusals: u32,
 }
 impl Worker {
 	pub fn open(root: &Path, scope_hash: String, durable: u64, policy: Policy) -> Result<Self> {
@@ -155,6 +157,7 @@ impl Worker {
 			policy,
 			ledger: Ledger::open(root)?,
 			entries: Vec::new(),
+			refusals: 0,
 		})
 	}
 	/// The sequence covered by the last published ACK.
@@ -171,10 +174,48 @@ impl Worker {
 			previous.checked_add(1) == Some(sequence),
 			"checkpoint requires a contiguous completed prefix"
 		);
+		if refusal::is_accepted(&report) {
+			self.refusals = 0;
+		}
 		self.latest = Some((sequence, report));
 		self.entries.push(entry);
 		self.cadence.completed();
 		Ok(())
+	}
+	/// Call with each report before [`Self::completed`]. The first refusal
+	/// publishes everything before it. From there on the ACK waits until the
+	/// database accepts a message, so a database that refuses everything stops
+	/// the worker with the whole run unrecorded.
+	pub async fn watch_refusals(&mut self, db: &mut PgConnection, report: &Value) -> Result<()> {
+		if !refusal::is_refused(report) {
+			return Ok(());
+		}
+		// A rewound worker meets refusals that were decided before.
+		if let Some(n) = report["sequence"].as_u64()
+			&& let [held] = self.ledger.held(n, n, 1)?.as_slice()
+			&& Classification::parse(&held.classification) == Some(Classification::Rejected)
+		{
+			return Ok(());
+		}
+		if self.refusals == 0 {
+			self.publish(db).await?;
+		}
+		self.refusals += 1;
+		ensure!(
+			self.refusals < refusal::MAX_RUN,
+			"the database refused {} messages without accepting one, so the fault is probably not in the messages; they stay unacknowledged after sequence {}. Last refusal: {}",
+			self.refusals,
+			self.durable,
+			report["error"].as_str().unwrap_or_default()
+		);
+		Ok(())
+	}
+	/// A finite run ends here, so an open run of refusals is recorded as it is.
+	pub fn settle(&mut self) {
+		self.refusals = 0;
+	}
+	fn held_back(&self) -> bool {
+		self.refusals > 0 && self.entries.len() < refusal::MAX_HELD_BACK
 	}
 	/// A rewound worker meets messages that retention already deleted. Only
 	/// handled messages are ever deleted, so a missing sequence with a recorded
@@ -206,9 +247,10 @@ impl Worker {
 		}
 		Ok(())
 	}
-	/// Flush WAL on the projection connection, then publish any completed tail.
+	/// Flush WAL on the projection connection, then publish any completed tail,
+	/// unless it is part of an undecided run of refusals.
 	pub async fn publish(&mut self, db: &mut PgConnection) -> Result<()> {
-		if self.latest.is_some() {
+		if self.latest.is_some() && !self.held_back() {
 			let wal = flush_wal(db).await?;
 			self.flush(&wal)?;
 		}

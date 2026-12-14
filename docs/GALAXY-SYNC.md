@@ -414,6 +414,28 @@ A message whose projection fails is held in the queue and recorded as
 copy with its error goes to SQLite's `quarantine` table unless writing it would
 delay capture.
 
+Impossible data is rejected before anything is written: coordinates more than
+1,000,000 ly from Sol on an axis, values nested more than 32 levels deep, and
+numbers with an exponent beyond ±64 or outside the range of a double. Such data
+could be stored, but would make later reads or writes fail or become slow. An
+archive import skips these records and counts them as `implausible` in its
+progress file.
+
+A message whose own data PostgreSQL refuses is rejected too, such as a NUL in a
+name, an invalid date or a name too long for an index: SQLSTATE class 22,
+class 23 and 54000. Everything the message wrote is rolled back, and the held
+reason starts with the SQLSTATE. Any other database error still stops the worker.
+
+A faulty constraint or index refuses good messages in the same way. From the
+first refusal on, the ACK waits until the database accepts a message. Duplicates
+and messages that are not projected do not count as accepted. After 100 refusals
+without an accepted message the worker stops with `the database refused
+100 messages without accepting one`. It has recorded no outcome for that run, and
+its messages stay unacknowledged. Their quarantine copies remain. Find out what
+refuses them, fix it, then start the worker again. A `--once` drain that ends
+during a shorter run records it. The ACK waits for at most 10,000 messages,
+because in a narrow scope most messages are not projected at all.
+
 `StarPos` controls live spatial selection when supplied. Otherwise the projector
 uses an exact same-world stored system name and a matching SystemAddress when
 present. Box mode requires one candidate with stored coordinates and selects
@@ -578,7 +600,8 @@ incomplete. They cannot necessarily be replayed. After a decoder fix:
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" retry-rejected
 ```
 
-Successful retry writes a durable receipt; malformed ones remain for diagnosis.
+Successful retry writes a durable receipt; malformed ones, and those whose data
+PostgreSQL refuses, remain for diagnosis.
 Earlier versions that only logged a decompression failure cannot recover those
 wire bytes; use selected finalized archives/reconciliation to reduce that gap.
 

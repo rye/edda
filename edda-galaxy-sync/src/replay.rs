@@ -592,6 +592,78 @@ pub(crate) async fn run(
 	}
 }
 
+/// Projects messages again whose system or station was unknown when they arrived.
+/// A docking message, for example, often comes before the one that stores its
+/// station.
+pub(crate) struct Retry {
+	due: Instant,
+	/// Where the next run starts, so that messages which stay held cannot keep
+	/// later ones from their turn.
+	from: u64,
+}
+
+impl Retry {
+	const INTERVAL: Duration = Duration::from_mins(10);
+	/// Projection waits for a run, so each one is short.
+	const LIMIT: u64 = 1_000;
+
+	pub(crate) fn new() -> Self {
+		Self {
+			due: Instant::now() + Self::INTERVAL,
+			from: 1,
+		}
+	}
+
+	pub(crate) fn due(&self) -> bool {
+		Instant::now() >= self.due
+	}
+
+	/// Run once and return whether `shutdown` ended the run. A failure is only
+	/// logged: the messages stay held, and the next run selects them again.
+	pub(crate) async fn run(
+		&mut self,
+		connections: &edda_eddn::Connections,
+		url: Option<&str>,
+		guard: &ResourceGuard,
+		shutdown: impl Future<Output = std::io::Result<()>>,
+	) -> bool {
+		let options = Options {
+			schema: Vec::new(),
+			event: Vec::new(),
+			classification: vec![Classification::Deferred],
+			from: Some(self.from),
+			through: None,
+			limit: Self::LIMIT,
+			include_projected: false,
+			apply: true,
+			errors: false,
+			delay_ms: 0,
+		};
+		let run = run_on(connections, url, &options, guard, shutdown);
+		let interrupted = match Box::pin(run).await {
+			Ok((report, interrupted)) => {
+				self.from = report["next_sequence"].as_u64().unwrap_or(1);
+				let count = |name: &str| report[name].as_u64().unwrap_or_default();
+				let settled = count("projected").saturating_sub(count("still_held"));
+				if settled > 0 {
+					eprintln!(
+						"deferred messages: settled {settled} of {}",
+						count("selected")
+					);
+				}
+				interrupted
+			}
+			Err(error) => {
+				self.from = 1;
+				eprintln!("warning: deferred messages were not retried: {error:#}");
+				false
+			}
+		};
+		self.due = Instant::now() + Self::INTERVAL;
+		interrupted
+	}
+}
+
 async fn run_on(
 	connections: &edda_eddn::Connections,
 	url: Option<&str>,

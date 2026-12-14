@@ -1572,3 +1572,42 @@ async fn replay_rate() -> Result<()> {
 	println!("total {:?}", started.elapsed());
 	Ok(())
 }
+
+/// The worker settles a deferred message once its station is stored, and a
+/// message that stays held does not stop later ones.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn the_worker_retries_deferred_messages_and_keeps_unknown_ones() -> Result<()> {
+	let fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	fixture
+		.project(&[market("Late", 11, 1), market("Never", 12, 1)])
+		.await?;
+	assert_eq!(held(&root)?.into_keys().collect::<Vec<_>>(), [1, 2]);
+	let mut retry = Retry::new();
+	assert!(!retry.due(), "the first run waits for an interval");
+	let connections = edda_eddn::Connections::new(&root);
+	let url = Some(fixture.url.as_str());
+
+	fixture.project(&[jump("Late", 1, 2)]).await?;
+	let again = retry.run(&connections, url, &fixture.guard, std::future::pending());
+	assert!(!again.await);
+	assert_eq!(held(&root)?.into_keys().collect::<Vec<_>>(), [2]);
+	assert_eq!(retry.from, 1, "the next run starts again at the oldest");
+	assert!(!retry.due());
+
+	// Another replay holds the reservation: nothing changes, and the worker continues.
+	fixture.project(&[jump("Never", 2, 3)]).await?;
+	let other = Reservation::acquire(&root)?;
+	let again = retry.run(&connections, url, &fixture.guard, std::future::pending());
+	assert!(!again.await);
+	assert_eq!(held(&root)?.into_keys().collect::<Vec<_>>(), [2]);
+	drop(other);
+	let stopped = retry.run(&connections, url, &fixture.guard, async { Ok(()) });
+	assert!(stopped.await, "an interrupt ends the run");
+	assert_eq!(held(&root)?.into_keys().collect::<Vec<_>>(), [2]);
+	let again = retry.run(&connections, url, &fixture.guard, std::future::pending());
+	assert!(!again.await);
+	assert!(held(&root)?.is_empty());
+	Ok(())
+}

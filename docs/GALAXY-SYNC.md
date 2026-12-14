@@ -713,7 +713,7 @@ three groups:
 | Group | Messages | Deleted |
 | --- | --- | --- |
 | Handled | applied, duplicate, ignored, outside the scope, test | by retention and `cleanup` |
-| Held | unsupported schema or event, deferred, rejected | after a successful `replay`, or by `cleanup --discard-held` |
+| Held | unsupported schema or event, deferred, rejected | after a successful `replay` or retry, or by `cleanup --discard-held` |
 | Untracked | acknowledged without a recorded outcome | never; see `classify-history` |
 
 Unacknowledged messages are never deleted. A missing `outcomes.sqlite` makes
@@ -791,6 +791,13 @@ the worker and capture, and an interrupted run continues where it stopped.
 "$SYNC" --root "$ROOT" classify-history          # dry run
 "$SYNC" --root "$ROOT" classify-history --apply
 ```
+
+A running `worker` (without `--once`) retries deferred messages every ten minutes
+while it has nothing else to project. A docking message often arrives before the
+message that stores its station, and settles this way. One run selects at most
+1,000 messages and the next one continues after them. Messages whose system or
+station stays unknown remain held. A failed run is logged and changes nothing
+else. While a `replay --apply` runs, the retry waits for its next turn.
 
 `replay` projects selected acknowledged messages again, and is how held messages
 leave the spool. Run it after a release adds a projector for their schema or

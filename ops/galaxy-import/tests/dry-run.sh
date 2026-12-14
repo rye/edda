@@ -611,8 +611,8 @@ children=
 real_root=$(CDPATH='' cd -- "$RUN_ROOT" && pwd -P)
 cat > "$tmp/stubs/lsof" <<STUB
 #!/bin/sh
-[ -z "\${LSOF_FAILS:-}" ] || printf 'n%s\n' "$real_root/bin/DEPLOYED"
 printf 'p1\nn/dev/null\n'
+[ -z "\${LSOF_FAILS:-}" ] || printf 'p2\nn%s\np3\n' "$real_root/bin/DEPLOYED"
 exit "\${LSOF_FAILS:-0}"
 STUB
 chmod +x "$tmp/stubs/lsof"

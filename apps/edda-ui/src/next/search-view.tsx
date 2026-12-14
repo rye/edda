@@ -126,7 +126,7 @@ function ResultsTable({ mode, values, rows }: { mode: Mode; values: Values; rows
 					</button>
 				</th>;
 			})}</tr></thead>
-			<tbody>{shown.map(row => <tr key={`${row.system_address}:${row.market_id ?? ""}`}>
+			<tbody>{shown.map(row => <tr key={`${row.system_address}:${row.market_id ?? row.body_id ?? ""}`}>
 				{columns.map((column, position) => position === 0 ? <th key={column.key} scope="row">{cellContent(column, row)}</th> :
 					<td key={column.key} className={column.numeric ? "num" : undefined}>{cellContent(column, row)}</td>)}
 			</tr>)}</tbody>

@@ -229,6 +229,14 @@ fn maintenance_preview_has_no_table_command_and_uses_dry_run() {
 	}
 }
 
+fn assert_relations_described(snapshot: &Value) {
+	let tables = snapshot["tables"].as_array().unwrap();
+	assert!(tables.iter().any(|table| table["name"] == "entity"));
+	for row in tables.iter().chain(snapshot["indexes"].as_array().unwrap()) {
+		assert!(row["description"].is_string(), "{row}");
+	}
+}
+
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL maintenance fixture; never starts a server or uses the live database"]
 async fn storage_previews_and_maintenance_preserve_current_evidence() -> anyhow::Result<()> {
@@ -250,13 +258,7 @@ async fn storage_previews_and_maintenance_preserve_current_evidence() -> anyhow:
 	assert_eq!(snapshot["status"], "available");
 	assert_eq!(snapshot["database"]["name"], database.name());
 	assert!(snapshot["database"]["size_bytes"].as_i64().unwrap() > 0);
-	assert!(
-		snapshot["tables"]
-			.as_array()
-			.unwrap()
-			.iter()
-			.any(|t| t["name"] == "entity")
-	);
+	assert_relations_described(&snapshot);
 	assert_eq!(
 		snapshot["capabilities"],
 		json!({"purge_evidence":true,"compact_records":true})

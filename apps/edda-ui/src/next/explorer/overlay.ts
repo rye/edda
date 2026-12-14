@@ -1,6 +1,7 @@
 // The overlay canvas ("Camera, projection and height"): the faint Y = 0
-// grid in 3D, landmarks, the region box, and the selected system's ring,
-// label and stalk. Ordinary 2D canvas calls over the splat image.
+// grid in 3D, landmarks, the region box, numbered search targets, and the
+// selected system's ring, label and stalk. Ordinary 2D canvas calls over the
+// splat image.
 import { project, projection, type Camera, type Vec3, type Viewport } from "./camera";
 import type { Box } from "./stale";
 
@@ -10,6 +11,8 @@ export interface OverlayInput {
 	viewport: Viewport;
 	dpr: number;
 	landmarks: readonly OverlayLandmark[];
+	/** Systems a search found, each with its number in the list. */
+	targets?: readonly { position: Vec3; label: string }[];
 	selected?: { position: Vec3; label: string };
 	box?: Box;
 	colors: { text: string; halo: string; grid: string; marker: string; box: string };
@@ -99,6 +102,24 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 		ctx.fillStyle = colors.text;
 		ctx.fillRect(point.x - 2, point.y - 2, 4, 4);
 		label(mark.name, point.x, point.y);
+	}
+	// Later targets are drawn first, so the nearest stay on top where they overlap.
+	for (const target of [...input.targets ?? []].reverse()) {
+		const point = at(target.position);
+		if (!point || !inside(point)) continue;
+		ctx.beginPath();
+		ctx.moveTo(point.x, point.y - 6);
+		ctx.lineTo(point.x + 6, point.y);
+		ctx.lineTo(point.x, point.y + 6);
+		ctx.lineTo(point.x - 6, point.y);
+		ctx.closePath();
+		ctx.lineWidth = 4;
+		ctx.strokeStyle = colors.halo;
+		ctx.stroke();
+		ctx.lineWidth = 1.5;
+		ctx.strokeStyle = colors.box;
+		ctx.stroke();
+		label(target.label, point.x + 2, point.y);
 	}
 	if (input.selected) {
 		const { position } = input.selected;

@@ -8,6 +8,7 @@ import {
 	type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent,
 } from "react";
 import { sessionContext } from "./access";
+import { TargetsPanel } from "./explorer-targets";
 import { FeedHttpError, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials } from "./feeds";
 import { CellSystems, SystemInspector, SystemSearch, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
@@ -18,6 +19,7 @@ import { cellCenter, type CellLayer } from "./explorer/layers";
 import { drawOverlay, landmarks, scaleBar } from "./explorer/overlay";
 import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, stepFor, viewBox, type AgeStep, type SnapshotChoice } from "./explorer/region";
 import { hazeBudgets, selectTiles, type Selection } from "./explorer/select";
+import type { TargetSystem } from "./explorer/targets";
 import {
 	ageStops, brightDensity, buildFrame, hazeBright, hazeGlow, hazeLift, hazeStops, hazeOpacity, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
 	pickSystem, populatedColor, renderFrame, starColor, toneRange, unknownColor, type FrameMode, type FrameSource, type PickedCell,
@@ -414,6 +416,10 @@ function Explorer({ coverage, explorer, credentials }: {
 	const splatRef = useRef(createSplatState());
 	const marker = address && selectedPosition
 		? { position: selectedPosition, label: record.data?.name ?? summary?.name ?? `System ${address}` } : undefined;
+	// Nearest targets: the panel owns the search; the map marks what it found.
+	const [targetsOpen, setTargetsOpen] = useState(false);
+	const [targets, setTargets] = useState<readonly TargetSystem[]>([]);
+	const targetMarks = useMemo(() => targets.map((system, index) => ({ position: system.position, label: String(index + 1) })), [targets]);
 	const commanderAt = commander.location?.position;
 	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander", position: commanderAt }] : landmarks,
 		[commanderAt?.x, commanderAt?.y, commanderAt?.z]);
@@ -441,7 +447,7 @@ function Explorer({ coverage, explorer, credentials }: {
 				const tokens = window.getComputedStyle(overlay);
 				const token = (name: string, fallback: string) => tokens.getPropertyValue(name).trim() || fallback;
 				drawOverlay(context, {
-					camera, viewport, dpr, landmarks: marks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
+					camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
 					colors: {
 						text: token("color", "#e3edf4"), halo: token("--background", "#0c1622"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
 						marker: token("--marker", "#ffc857"), box: token("--accent", "#5fddc7"),
@@ -451,7 +457,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		});
 		return () => window.cancelAnimationFrame(id);
 		// `built` stands for the frame's contents, which change in place.
-	}, [built, camera, viewport, dpr, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label, marks, draft, box, region]);
+	}, [built, camera, viewport, dpr, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label, marks, targetMarks, draft, box, region]);
 
 	// Hover readout.
 	const [hover, setHover] = useState<string>();
@@ -604,6 +610,13 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (location.address && directory) selectAddress(location.address, location.position, true);
 		else fly(cameraAt(cameraRef.current, location.position));
 	}, [commander.latest, directory, selectAddress, fly]);
+	/** Selects a target's system and flies to it; without the directory there is no inspector to open. */
+	const chooseTarget = useCallback((system: TargetSystem) => {
+		if (directory) selectAddress(system.address, system.position, true);
+		else fly(cameraAt(cameraRef.current, system.position));
+	}, [directory, selectAddress, fly]);
+	const viewCenter = useCallback(() => cameraRef.current.target, []);
+	const closeTargets = useCallback(() => setTargetsOpen(false), []);
 	const setMode = (mode: Mode) => moveCamera(toggleMode(cameraRef.current, mode), true);
 	const stepAge = (direction: 1 | -1) => setAge(stepThreshold(steps.map(s => s.months), step?.months ?? null, direction));
 	const onKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
@@ -615,12 +628,14 @@ function Explorer({ coverage, explorer, credentials }: {
 				setDraft(undefined);
 			} else if (address || invalid) select();
 			else if (cell) setCell(undefined);
+			else if (targetsOpen) setTargetsOpen(false);
 			else if (fullscreen === "filled") setFullscreen("none");
 			else return;
 			return handled();
 		}
 		if (event.key === "f" || event.key === "F") return handled(), toggleFullscreen();
 		if (event.key === "c" || event.key === "C") return handled(), void flyToCommander();
+		if (event.key === "t" || event.key === "T") return handled(), setTargetsOpen(open => !open);
 		if (event.key === "[" || event.key === "]") return handled(), stepAge(event.key === "]" ? 1 : -1);
 		if (event.key === "Enter" || event.key === " ") return handled(), activate({ x: viewport.width / 2, y: viewport.height / 2 });
 		const next = keyStep(cameraRef.current, viewport, event.key, home);
@@ -670,6 +685,8 @@ function Explorer({ coverage, explorer, credentials }: {
 			</select></label>
 			<button type="button" disabled={!commander.location} onClick={() => void flyToCommander()}
 				title={commander.location ? `Fly to the commander's position${commander.location.name ? `: ${commander.location.name}` : ""}` : "Commander location unavailable"}>Commander</button>
+			<button type="button" aria-pressed={targetsOpen} onClick={() => setTargetsOpen(open => !open)}
+				title="Find the nearest exploration targets">Targets</button>
 			<button type="button" onClick={() => fly(home)}>Reset view</button>
 			<button type="button" aria-pressed={fullscreen !== "none"} onClick={toggleFullscreen}>Full screen</button>
 			<SystemSearch />
@@ -687,7 +704,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			<p id={help} className="visually-hidden">
 				Drag pans in 2D and orbits in 3D; shift-drag or right-drag pans in 3D. Scroll or pinch to zoom; twist two fingers to turn in 3D.
 				Keys: arrows pan, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
-				C flies to the commander,
+				C flies to the commander, T opens the nearest targets,
 				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches.
 			</p>
 			<div className="explorer-notices">
@@ -699,6 +716,8 @@ function Explorer({ coverage, explorer, credentials }: {
 				{(address || invalid) && directory && <SystemInspector address={address} summary={summary} record={record} close={() => select()} />}
 				{cell && (directory ? <CellSystems cell={cell} select={select} close={() => setCell(undefined)} />
 					: <section className="panel" aria-label="Systems in cell"><p role="status">System directory unavailable.</p></section>)}
+				{targetsOpen && <TargetsPanel credentials={credentials} commanderKnown={commander.location !== undefined}
+					selected={marker} viewCenter={viewCenter} onTargets={setTargets} choose={chooseTarget} close={closeTargets} />}
 				{step && <StalePanel source={source} step={step} region={region} setRegion={setRegion} box={box} searchBox={searchBox}
 					center={center} centerLabel={selectedPosition ? "the selected system" : "the view center"} drawing={drawing}
 					startDrawing={() => setDrawing(true)} boxView={recenterBox}

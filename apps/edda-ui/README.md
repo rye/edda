@@ -570,11 +570,20 @@ restores it. Drag pans in 2D and orbits in 3D; shift-drag or right-drag pans
 in 3D. The wheel and pinch zoom about the pointer, and a two-finger twist turns
 the 3D view. With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
-screen, `[` and `]` step the age threshold, Enter selects at the center and
-Escape closes the selection. `/` focuses the explorer's system search; choosing
+screen, `T` opens the nearest targets, `[` and `]` step the age threshold,
+Enter selects at the center and Escape closes the selection. `/` focuses the explorer's system search; choosing
 a result flies to the system. **Commander** and `C` fly to the commander's
 confirmed location from `/v1/dashboard/commander/context`; the button is
 disabled when that feed has no location.
+
+**Targets** and `T` open the nearest exploration targets: bodies with no
+footfall reported, with biological signals, or valuable to map. The list is
+measured from the commander's last confirmed position, the selected system or
+the view center, and groups bodies by system with the age of each scan. The map
+numbers the listed systems, and a row flies to its system. "No footfall
+reported" is what one public scan said at that time, not proof that nobody has
+landed. The panel uses `POST /v1/dashboard/search/exploration`, so the Rust API
+must serve the [dashboard search routes](../../docs/GALAXY-QUERY.md#dashboard-routes).
 
 The map is a density cloud with individual systems drawn over it as points
 where they are far enough apart on screen to tell from one another. Brightness

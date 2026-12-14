@@ -390,9 +390,9 @@ states when the scan started and completed, and the explorer shows it.
 - **Touch.** One finger pans (2D) or orbits (3D). Pinch zooms. Two-finger drag
   pans in 3D, and a two-finger twist yaws.
 - **Keyboard**, with the canvas focused: arrows pan, `+`/`−` zoom, `Q`/`E` yaw,
-  `R`/`V` pitch, `0` resets, `C` flies to the commander, `F` toggles full
-  screen, `/` focuses search, `[` and `]` step the age threshold, `Escape`
-  closes the inspector.
+  `R`/`V` pitch, `0` resets, `C` flies to the commander, `T` opens the nearest
+  targets, `F` toggles full screen, `/` focuses search, `[` and `]` step the
+  age threshold, `Escape` closes the inspector.
 - **Fly-to.** The search box uses the existing prefix search
   (`GET /v1/galaxy/systems?q=`). Choosing a result animates the target to the
   system at a 60 ly distance and selects it. Landmark shortcuts cover Sol,
@@ -402,6 +402,17 @@ states when the scan started and completed, and the explorer shows it.
   known. The button is disabled without a location, and the map marks the
   position. Animation eases over 600 ms and is skipped under
   `prefers-reduced-motion`.
+- **Nearest targets.** **Targets** and the `T` key open a panel that asks
+  `POST /v1/dashboard/search/exploration` for the nearest bodies of one kind:
+  no footfall reported, biological signals, or valuable to map. The
+  [API runs the search](../GALAXY-QUERY.md#nearest-exploration-targets); the
+  explorer adds no query of its own. Distances are measured from the
+  commander's last confirmed position, the selected system or the view center,
+  within 100 to 20,000 ly. The panel asks for 50 bodies and lists them by
+  system, nearest first, each with the age of the scan it relies on. It says
+  where the search was measured from, and how far it is complete when the
+  search stopped at its work budget. The map numbers each listed system, and a
+  row selects its system and flies there. A search runs only when asked for.
 - **Selection and inspector.** The selected system shows a ring, a name label
   and the existing inspector panel (`/v1/galaxy/system/{address}`). Hover shows
   coordinates, last-seen day and age. Leaf tiles carry no names, so hover names

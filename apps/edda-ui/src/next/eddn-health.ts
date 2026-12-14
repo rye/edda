@@ -7,6 +7,8 @@ import { number, statusLabel, type EddnStatusFeed, type EddnWorker, type Numeric
 export const WORKER_STALE_SECONDS = 90;
 /** How long the last response stands in while the feed fails. Polls are 5 s apart. */
 export const FEED_STALE_SECONDS = 30;
+/** A listener clock further ahead of the database's than this gives no usable age. */
+export const CLOCK_AHEAD_SECONDS = 30;
 /** EDDN normally delivers many messages each second. */
 export const CAPTURE_STALE_SECONDS = 120;
 /** A backlog estimated at less than this is healthy whatever its direction. */
@@ -41,8 +43,14 @@ export interface Sample {
 	captured: bigint;
 	ack: bigint;
 	drops?: bigint;
-	/** A restart of the worker or listener begins a new trend. */
+	/** A restart of the worker begins a new trend. A listener only reconnecting does not. */
 	run: string;
+	/** When this page first saw the current `captured`. */
+	since: number;
+	/** `captured` was seen to rise, so a message was saved after this time. */
+	savedAfter?: number;
+	/** The earliest start seen for a listener that has never saved a message. Each reconnect reports a later one. */
+	silentSince?: number;
 }
 export type History = ReadonlyMap<string, readonly Sample[]>;
 
@@ -61,15 +69,28 @@ export interface Assessment {
 	reason: string;
 	/** Further sentences that do not change the verdict. */
 	notes: string[];
+	/** The page was just resumed and is waiting for a current response. */
+	checking?: boolean;
 	worker?: EddnWorker;
+	/** The figures describe the last report, not the present. */
+	stale?: boolean;
 	sampleAge?: number;
+	/** Absent when the listener's clock cannot give it and this page has seen no change. */
 	savedAge?: number;
+	/** Set when the age comes from the message count instead of the listener's clock. */
+	savedBound?: "under" | "over";
+	/** Seconds between the last saved message and the worker's report. */
+	savedBeforeReport?: number;
 	/** `age` estimates how many seconds of traffic the pending messages hold. */
 	backlog?: { pending: bigint; age: number; trend?: Trend };
 	drops?: bigint;
 	/** Messages lost while this page watched, and for how many seconds it did. */
 	recentDrops?: { count: bigint; seconds: number };
 	spool?: { bytes: Numeric; quota: Numeric; usage: number };
+	/** Workers with a current report, including this one. */
+	live?: number;
+	/** The remaining workers. Only live ones have a verdict. */
+	others?: { worker: EddnWorker; sampleAge?: number; verdict?: Verdict }[];
 }
 
 export const workerKey = ({ host, root }: Pick<EddnWorker, "host" | "root">) => JSON.stringify([host, root]);
@@ -78,11 +99,20 @@ function whole(value: unknown) {
 	return /^\d+$/.test(String(value ?? "")) ? BigInt(String(value)) : undefined;
 }
 
-function sampleOf(worker: EddnWorker): Sample | undefined {
+function sampleOf(worker: EddnWorker, last?: Sample): Sample | undefined {
 	const [at, captured, ack] = [Date.parse(worker.updated_at) / 1000, whole(worker.captured_through), whole(worker.ack)];
 	if (!Number.isFinite(at) || captured === undefined || ack === undefined) return;
-	return { at, captured, ack, drops: whole(worker.listener?.channel_dropped_messages),
-		run: JSON.stringify([worker.started_at, worker.listener?.started_at ?? null]) };
+	const follows = last && at >= last.at && captured >= last.captured ? last : undefined;
+	const rose = follows && captured > follows.captured;
+	const silent = worker.listener && worker.listener.last_durable_at == null;
+	const started = Date.parse(worker.listener?.started_at ?? "") / 1000;
+	return {
+		at, captured, ack, drops: whole(worker.listener?.channel_dropped_messages), run: worker.started_at,
+		since: follows && !rose ? follows.since : at,
+		// A rise across a long gap does not say when the message was saved.
+		savedAfter: rose ? at - follows.at <= CAPTURE_STALE_SECONDS ? follows.at : undefined : follows?.savedAfter,
+		silentSince: silent ? Math.min(at, Number.isFinite(started) ? started : at, (!rose && follows?.silentSince) || at) : undefined,
+	};
 }
 
 /**
@@ -96,8 +126,8 @@ export function remember(history: History, workers: readonly EddnWorker[]): Hist
 	for (const worker of workers) {
 		const key = workerKey(worker);
 		const samples = history.get(key) ?? [];
-		const sample = sampleOf(worker);
 		const last = samples.at(-1);
+		const sample = sampleOf(worker, last);
 		if (!sample || (last && last.at === sample.at && last.run === sample.run)) {
 			next.set(key, samples);
 			changed ||= !history.has(key);
@@ -156,74 +186,88 @@ function withoutWorker(feed: EddnStatusFeed | undefined, error?: string): Assess
 	return unknown("The status feed is not answering, so the capture state is not known. Check the database and that the dashboard login can read edda_galaxy.eddn_worker_status.");
 }
 
-/**
- * Judges the most recently updated worker. `history` holds the samples this
- * page has seen, `now` is the browser clock in milliseconds, and `capture` is
- * the status of capture hosted by the Rust API, if any.
- */
-export function assess(history: History, { feed, error, capture, now }: {
-	feed?: EddnStatusFeed; error?: string; capture?: CaptureSnapshot | null; now: number;
-}): Assessment {
-	const worker = feed?.status === "available" ? feed.workers?.[0] : undefined;
-	const failure = capture?.failed ? `Capture on this server failed${capture.last_error ? `: ${capture.last_error}` : " and is waiting to retry"}` : undefined;
-	if (!worker) {
-		const result = withoutWorker(feed, error);
-		return failure ? { verdict: "not-capturing", reason: `${failure}.`, notes: [result.reason] } : result;
-	}
+const severity: Verdict[] = ["not-capturing", "behind", "unknown", "healthy"];
+const maintenance = "EDDN normally delivers many each second, so capture may have stopped; game server maintenance also quiets EDDN.";
 
-	// Ages keep counting between polls, from when this browser got the response.
-	const elapsed = Math.max(0, (now - (feed?.received_at_ms ?? now)) / 1000);
-	const aged = (age: unknown) => typeof age === "number" && Number.isFinite(age) ? age + elapsed : undefined;
+/** Whether new messages are being saved, from the listener's clock and the rise of the message count. */
+function savingOf(worker: EddnWorker, sample: Sample, sampleAge: number, elapsed: number) {
+	const present = sample.at + sampleAge;
+	const never = sample.silentSince !== undefined && sample.savedAfter === undefined;
+	const reported = usableAge(worker.last_durable_age_seconds);
+	const age = reported === undefined ? undefined : reported + elapsed;
+	const unchanged = sample.at - sample.since;
+	const proven = sample.savedAfter === undefined ? undefined : present - sample.savedAfter;
+	if (never) {
+		const silence = present - sample.silentSince!;
+		return { saving: silence > CAPTURE_STALE_SECONDS ? false : undefined, silence };
+	}
+	// A count that has not moved outweighs a clock that claims a recent message.
+	if (unchanged > CAPTURE_STALE_SECONDS) {
+		return age !== undefined && age >= unchanged ? { saving: false, age } : { saving: false, age: unchanged + sampleAge, bound: "over" as const };
+	}
+	if (age !== undefined && age <= CAPTURE_STALE_SECONDS) return { saving: true, age };
+	// A count that rose outweighs a clock that claims otherwise.
+	if (proven !== undefined && (age === undefined || proven <= CAPTURE_STALE_SECONDS)) return { saving: true, age: proven, bound: "under" as const };
+	return { saving: age === undefined ? undefined : false, age };
+}
+
+/** The listener's age for its last saved message, unless its clock is too far ahead to say. */
+function usableAge(age: unknown) {
+	return typeof age === "number" && Number.isFinite(age) && age >= -CLOCK_AHEAD_SECONDS ? Math.max(0, age) : undefined;
+}
+
+type Judged = Assessment & { saving?: boolean };
+
+function judge(worker: EddnWorker, samples: readonly Sample[], elapsed: number, error?: string): Judged {
 	const listener = worker.listener ?? undefined;
-	const samples = history.get(workerKey(worker)) ?? [];
+	// Ages keep counting between polls, from when this browser got the response.
+	const sampleAge = Number.isFinite(worker.sample_age_seconds ?? NaN) ? worker.sample_age_seconds + elapsed : undefined;
+	const last = samples.at(-1) ?? sampleOf(worker);
 	const [captured, ack] = [whole(worker.captured_through), whole(worker.ack)];
 	const backlog = captured === undefined || ack === undefined || captured < ack ? undefined : backlogOf(samples, captured - ack);
 	const [bytes, quota] = [worker.outcomes?.spool?.bytes, worker.outcomes?.spool?.quota_bytes];
 	const usage = bytes != null && quota != null && Number(quota) > 0 ? Number(bytes) / Number(quota) : NaN;
-	const drops = whole(listener?.channel_dropped_messages);
-	const [first, last] = [samples[0], samples.at(-1)];
+	const saved = usableAge(worker.last_durable_age_seconds);
+	const capture = listener && last && sampleAge !== undefined ? savingOf(worker, last, sampleAge, elapsed) : undefined;
+	const first = samples[0];
 	const facts = {
-		worker, backlog, drops, sampleAge: aged(worker.sample_age_seconds), savedAge: aged(worker.last_durable_age_seconds),
+		worker, backlog, drops: whole(listener?.channel_dropped_messages), sampleAge,
+		stale: elapsed > FEED_STALE_SECONDS || sampleAge === undefined || sampleAge > WORKER_STALE_SECONDS,
+		savedAge: capture?.age, savedBound: capture?.bound,
+		savedBeforeReport: saved === undefined || sampleAge === undefined ? undefined : Math.max(0, saved - worker.sample_age_seconds),
 		recentDrops: first?.drops !== undefined && last?.drops !== undefined && last !== first
 			? { count: last.drops - first.drops, seconds: last.at - first.at } : undefined,
 		spool: Number.isFinite(usage) ? { bytes: bytes!, quota: quota!, usage } : undefined,
+		saving: capture?.saving,
 	};
-	const { sampleAge, savedAge, recentDrops, spool } = facts;
-	const result = (verdict: Verdict, reason: string, notes: string[] = []): Assessment => ({ ...facts, verdict, reason, notes });
-	// 1. A failure reported by this server needs no other evidence.
-	const cannotTell = (reason: string) => failure ? result("not-capturing", `${failure}.`, [reason]) : result("unknown", reason);
+	const { recentDrops, spool } = facts;
+	const result = (verdict: Verdict, reason: string, notes: string[] = []): Judged => ({ ...facts, verdict, reason, notes });
 
-	// 2. Without a current report nothing else can be judged.
+	// 1. Without a current report nothing else can be judged.
 	if (elapsed > FEED_STALE_SECONDS) {
-		return cannotTell(`This page last received a status ${duration(elapsed)} ago, so the capture state is not known.${error ? ` ${statusLabel("unavailable")}; check the dashboard server and its database.` : ""}`);
+		return result("unknown", `This page last received a status ${duration(elapsed)} ago, so the capture state is not known.${error ? ` ${statusLabel("unavailable")}; check the dashboard server and its database.` : ""}`);
 	}
-	if (sampleAge === undefined) return cannotTell("The worker's report has no usable time, so the capture state is not known.");
+	if (sampleAge === undefined) return result("unknown", "The worker's report has no usable time, so the capture state is not known.");
 	if (sampleAge > WORKER_STALE_SECONDS) {
-		return cannotTell(`The worker last reported ${duration(sampleAge)} ago, so the capture state is not known. It may have stopped.`);
+		return result("unknown", `The worker last reported ${duration(sampleAge)} ago, so the capture state is not known. It may have stopped.`);
 	}
-	if (!listener) return cannotTell("The worker is reporting but has no listener report. Check that the EDDN listener is running and uses the worker's spool.");
-	if (!backlog) return cannotTell("The worker's report has no usable message counts.");
+	if (!listener) return result("unknown", "The worker is reporting but has no listener report. Check that the EDDN listener is running and uses the worker's spool.");
+	if (!backlog || !capture) return result("unknown", "The worker's report has no usable message counts.");
 
-	// 3. New messages are not being saved.
-	if (failure) return result("not-capturing", `${failure}.`);
+	// 2. New messages are not being saved.
 	if (spool && spool.usage >= SPOOL_FULL) {
 		return result("not-capturing", `The spool is full (${percent(spool.usage)} of its quota), so new messages cannot be saved.`);
 	}
-	const maintenance = "EDDN normally delivers many each second, so capture may have stopped; game server maintenance also quiets EDDN.";
-	if (savedAge === undefined) {
-		// A new listener has nothing to report until its first message.
-		const listening = Date.parse(listener.started_at ?? "") / 1000;
-		const reported = Date.parse(worker.updated_at) / 1000;
-		const running = reported + sampleAge - listening;
-		if (!Number.isFinite(running)) return cannotTell("The listener has not reported when it last saved a message.");
-		if (running <= CAPTURE_STALE_SECONDS) return cannotTell("The listener has just started and has not saved a message yet.");
-		return result("not-capturing", `The listener started ${duration(running)} ago and has not saved a message. ${maintenance}`);
-	}
-	if (savedAge > CAPTURE_STALE_SECONDS) {
-		return result("not-capturing", `No message has been saved for ${duration(savedAge)}. ${maintenance}`);
+	if (capture.saving === false) {
+		// The spool refuses a batch that would pass its quota, so it stops short of 100%.
+		const cause = spool && spool.usage >= SPOOL_CRITICAL
+			? `The spool is ${percent(spool.usage)} full, which is the likely cause: it refuses messages that would exceed its quota.` : maintenance;
+		return result("not-capturing", capture.silence === undefined
+			? `No message has been saved for ${capture.bound === "over" ? "over " : ""}${duration(capture.age!)}. ${cause}`
+			: `The listener has not saved any message in the ${duration(capture.silence)} since it was first seen connected. ${cause}`);
 	}
 
-	// 4. Messages are being lost, or will be.
+	// 3. Messages are being lost, or processing is well behind live traffic.
 	const { pending, age, trend } = backlog;
 	const large = age >= BACKLOG_SECONDS;
 	const waiting = `${messages(pending)} (about ${duration(age)})`;
@@ -235,7 +279,7 @@ export function assess(history: History, { feed, error, capture, now }: {
 	if (large && trend && clears === undefined) {
 		faults.push(`${waiting} waiting, and the backlog is ${trend.direction === "growing" ? "growing" : "not shrinking"}.`);
 	} else if (large && clears !== undefined && clears > CLEAR_SECONDS) {
-		faults.push(`${waiting} waiting, and at this rate the backlog needs about ${duration(clears)} to clear.`);
+		faults.push(`${waiting} waiting. The backlog is shrinking but needs about ${duration(clears)} to clear.`);
 	}
 	if (spool && spool.usage >= SPOOL_CRITICAL) {
 		faults.push(`The spool is ${percent(spool.usage)} full, and capture stops when it is full.`);
@@ -244,10 +288,48 @@ export function assess(history: History, { feed, error, capture, now }: {
 
 	const notes = spool && spool.usage >= SPOOL_WARNING
 		? [`Warning: the spool is ${percent(spool.usage)} full. Normal usage is 40–50%, and capture stops when it is full.`] : [];
+	if (capture.saving === undefined) {
+		return result("unknown", capture.silence === undefined
+			? "The listener's clock does not match the database's, so this page is checking whether messages are still being saved."
+			: "The listener has just connected and has not saved a message yet.", notes);
+	}
 	if (large && clears === undefined) {
 		return result("unknown", `Measuring whether the backlog is draining: ${waiting} waiting.`, notes);
 	}
-	// 5. Everything else.
+	// 4. Everything else.
 	return result("healthy", large ? `Catching up: ${waiting} waiting, done in about ${duration(clears!)}.`
 		: "Messages are being saved, and the worker is keeping up.", notes);
+}
+
+/**
+ * Judges every live worker and returns the one with the worst verdict, or the
+ * most recently updated worker when none is live. Ties go by worker key, so the
+ * choice does not follow whichever reported last. `history` holds the samples
+ * this page has seen, `now` is the browser clock in milliseconds, and `capture`
+ * is the status of capture hosted by the Rust API, if any, as of
+ * `captureReceivedAt`. `resumed` says the page was just shown again.
+ */
+export function assess(history: History, { feed, error, capture, captureReceivedAt, resumed, now }: {
+	feed?: EddnStatusFeed; error?: string; capture?: CaptureSnapshot | null; captureReceivedAt?: number; resumed?: boolean; now: number;
+}): Assessment {
+	const workers = feed?.status === "available" ? feed.workers ?? [] : [];
+	const elapsed = Math.max(0, (now - (feed?.received_at_ms ?? now)) / 1000);
+	const judged = workers.map(worker => ({ key: workerKey(worker), result: judge(worker, history.get(workerKey(worker)) ?? [], elapsed, error) }));
+	const live = judged.filter(({ result }) => !result.stale).sort((a, b) =>
+		severity.indexOf(a.result.verdict) - severity.indexOf(b.result.verdict) || (a.key < b.key ? -1 : 1));
+	const chosen = live[0] ?? judged[0];
+	const checking = !error && (feed ? Boolean(chosen && resumed) && elapsed > FEED_STALE_SECONDS : true);
+	let result: Assessment = chosen ? {
+		...chosen.result, live: live.length,
+		others: judged.filter(other => other !== chosen).map(({ result: { worker, sampleAge, stale, verdict } }) =>
+			({ worker: worker!, sampleAge, verdict: stale ? undefined : verdict })),
+	} : withoutWorker(feed, error);
+	if (checking) result = { ...result, verdict: "unknown", checking, reason: feed ? "Waiting for a current status report." : result.reason, notes: [] };
+
+	// A failure this server last reported a while ago says nothing about now.
+	if (!capture?.failed || now - (captureReceivedAt ?? now) > FEED_STALE_SECONDS * 1000) return result;
+	const failure = `Capture on this server failed${capture.last_error ? `: ${capture.last_error}` : " and is waiting to retry"}.`;
+	// Messages that are still being saved outweigh it: capture may run elsewhere or have resumed.
+	if (live.some(({ result }) => result.saving)) return { ...result, notes: [...result.notes, failure] };
+	return { ...result, checking: undefined, verdict: "not-capturing", reason: failure, notes: [result.reason, ...result.notes] };
 }

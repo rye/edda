@@ -35,7 +35,10 @@ export function eddnStatusReader(pool: SQL): EddnStatusReader {
 	});
 }
 
-/** Seconds from the listener's own timestamp to the database clock, or null when it is not one. */
+/**
+ * Seconds from the listener's own timestamp to the database clock, or null when
+ * it is not one. Negative when the listener's clock is ahead.
+ */
 export function durableAge({ last_durable_at: at, now_unix: now }: Pick<EddnWorkerRow, "last_durable_at" | "now_unix">) {
 	if (!at || !/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)$/.test(at)) return null;
 	const age = now - Date.parse(at) / 1000;
@@ -46,11 +49,10 @@ function statusBody(rows: EddnWorkerRow[] | "migration_required", sampledAt: num
 	const sampled = `"sampled_at_unix":${sampledAt}`;
 	if (rows === "migration_required") return `{"status":"migration_required",${sampled}}`;
 	if (!rows.length) return `{"status":"no_worker_status",${sampled}}`;
-	// A worker clock ahead of the database must not report a negative age.
-	const advance = (age: number) => Math.max(0, age + elapsed).toFixed(3);
+	const advance = (age: number) => (age + elapsed).toFixed(3);
 	const workers = rows.map(row => {
 		const durable = durableAge(row);
-		return `${row.payload.slice(0, -1)},"sample_age_seconds":${advance(row.sample_age_seconds)},`
+		return `${row.payload.slice(0, -1)},"sample_age_seconds":${advance(Math.max(0, row.sample_age_seconds))},`
 			+ `"last_durable_age_seconds":${durable === null ? "null" : advance(durable)}}`;
 	});
 	return `{"status":"available",${sampled},"workers":[${workers.join(",")}]}`;

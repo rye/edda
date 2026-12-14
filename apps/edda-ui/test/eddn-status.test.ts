@@ -63,13 +63,13 @@ test("states map to statuses and stored numbers stay exact", async () => {
 	expect(workers[1].last_durable_age_seconds).toBeNull();
 });
 
-test("only a full timestamp gives a durable age, and a clock ahead never goes negative", async () => {
+test("only a full timestamp gives a durable age, and a clock ahead gives a negative one", async () => {
 	const age = (last_durable_at: string | null) => durableAge({ last_durable_at, now_unix });
 	expect(age("2026-01-01T00:00:00Z")).toBe(60);
 	expect(age("2025-12-31T18:00:30-06:00")).toBe(30);
 	for (const value of [null, "", "now", "2026", "2026-01-01T00:00:00", "2026-13-45T99:00:00Z", "60"]) expect(age(value)).toBeNull();
 	const ahead = JSON.parse((await eddnStatusFeed(async () => [row({ last_durable_at: "2026-01-01T00:05:00Z", sample_age_seconds: -3 })])()).body);
-	expect(ahead.workers[0]).toMatchObject({ sample_age_seconds: 0, last_durable_age_seconds: 0 });
+	expect(ahead.workers[0]).toMatchObject({ sample_age_seconds: expect.closeTo(0, 1), last_durable_age_seconds: expect.closeTo(-240, 1) });
 });
 
 test("concurrent requests share one read, and a reused result keeps aging for two seconds", async () => {

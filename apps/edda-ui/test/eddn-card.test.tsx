@@ -11,11 +11,13 @@ test("the card ticks without requests, announces only a changed verdict and keep
 	let feed: EddnStatusFeed = statusFeed([worker({ pending: 4000 })]);
 	let reads = 0;
 	let failing = false;
+	let gate: Promise<void> | undefined;
 	const globals = {
 		window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (path: string) => {
 			if (path !== "/v1/dashboard/galaxy/eddn-status") return new Response(null, { status: 404 });
 			reads++;
+			await gate;
 			return failing ? Response.json({ status: "unavailable" }) : Response.json({ ...feed, received_at_ms: undefined });
 		},
 	};
@@ -71,9 +73,46 @@ test("the card ticks without requests, announces only a changed verdict and keep
 		await poll(feed);
 		expect(live()[0].textContent).toBe("EDDN capture: Healthy");
 		failing = false;
-		await poll(statusFeed([worker({ at: 90, ack: 1_004_500, pending: 1375, savedAge: 300 })]));
+		await poll(statusFeed([worker({ at: 180, ack: 1_004_500, pending: 1375, savedAge: 121 })]));
 		expect(announced).toEqual(["EDDN capture: Not capturing"]);
 		observer.disconnect();
+
+		// The page was hidden for ten minutes, and the first response is slow.
+		await poll(statusFeed([worker({ at: 195, ack: 1_005_000, pending: 1000 })]));
+		expect(live()[0].textContent).toBe("EDDN capture: Healthy");
+		const clock = Date.now;
+		const jump = async (ms: number) => {
+			const from = Date.now();
+			Date.now = () => from + ms;
+			await act(async () => { document.dispatchEvent(new window.Event("visibilitychange") as never); });
+		};
+		try {
+			Object.defineProperty(document, "hidden", { value: true, configurable: true });
+			await jump(60_000);
+			expect(live()[0].textContent).toBe("EDDN capture: Healthy");
+			Object.defineProperty(document, "hidden", { value: false, configurable: true });
+			failing = true;
+			const slow = Promise.withResolvers<void>();
+			gate = slow.promise;
+			await jump(540_000);
+			expect(live()[0].textContent).toBe("EDDN capture: Checking…");
+			expect(live()[0].getAttribute("aria-busy")).toBe("true");
+			expect(mount.textContent).toContain("As of the last report, 10 minutes ago");
+			gate = undefined;
+			slow.resolve();
+			failing = false;
+			await poll(statusFeed([worker({ at: 705, ack: 1_020_000, pending: 10 })]));
+			expect(live()[0].textContent).toBe("EDDN capture: Healthy");
+			// A response that never comes ends in Unknown.
+			await jump(600_000);
+			expect(live()[0].textContent).toBe("EDDN capture: Checking…");
+			await jump(4000);
+			await jump(4000);
+			await jump(4000);
+			expect(live()[0].textContent).toBe("EDDN capture: Unknown");
+		} finally {
+			Date.now = clock;
+		}
 	} finally {
 		await act(async () => root.unmount());
 		client.clear();

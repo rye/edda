@@ -54,5 +54,5 @@ export function useCaptureStatus({ token, revision, onRefused }: Credentials) {
 	useEffect(() => {
 		if (refused) onRefused?.();
 	}, [refused, onRefused]);
-	return { capture: query.data, retrying: query.failureCount > 0 && !refused };
+	return { capture: query.data, receivedAt: query.dataUpdatedAt, retrying: query.failureCount > 0 && !refused };
 }

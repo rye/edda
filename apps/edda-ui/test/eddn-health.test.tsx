@@ -68,6 +68,17 @@ test("ages keep counting after a response, and an old response is not trusted", 
 	expect(at(-60)).toMatchObject({ sampleAge: 70 });
 });
 
+test("a resumed page checks before it calls an old response unknown", () => {
+	const { history, feed } = observe([{}]);
+	const later = now + 600_000;
+	expect(assess(history, { feed, resumed: true, now: later })).toMatchObject({ verdict: "unknown", checking: true, stale: true, reason: "Waiting for a current status report." });
+	expect(assess(history, { feed, now: later }).checking).toBeFalsy();
+	expect(assess(history, { feed, resumed: true, error: "Feed unavailable.", now: later }).checking).toBeFalsy();
+	expect(assess(history, { feed, resumed: true, now }).checking).toBeFalsy();
+	expect(assess(new Map(), { feed: { status: "not_configured", received_at_ms: now }, resumed: true, now: later }).checking).toBeFalsy();
+	expect(assess(new Map(), { now }).checking).toBe(true);
+});
+
 test("capture is not running once nothing was saved for over 120 seconds", () => {
 	for (const [savedAge, verdict] of [[119, "healthy"], [120, "healthy"], [120.001, "not-capturing"], [121, "not-capturing"]] as const) {
 		expect([savedAge, judge({ savedAge }).verdict]).toEqual([savedAge, verdict]);
@@ -77,20 +88,115 @@ test("capture is not running once nothing was saved for over 120 seconds", () =>
 	expect(reason).toContain("game server maintenance also quiets EDDN");
 });
 
-test("a listener that never saved a message is judged by how long it has run", () => {
-	expect(judge({ savedAge: null, sampleAge: 5, listenerStarted: -115 })).toMatchObject({ verdict: "unknown", reason: expect.stringContaining("just started") });
-	expect(judge({ savedAge: null, sampleAge: 5, listenerStarted: -116 })).toMatchObject({ verdict: "not-capturing", reason: expect.stringContaining("has not saved a message") });
+test("a listener that never saved a message is judged by the earliest start this page saw", () => {
+	expect(judge({ savedAge: null, listenerStarted: -115 })).toMatchObject({ verdict: "unknown", reason: expect.stringContaining("just connected") });
+	expect(judge({ savedAge: null, listenerStarted: -116 })).toMatchObject({ verdict: "not-capturing", reason: expect.stringContaining("has not saved any message in the 2 minutes") });
+	// A silent connection is replaced about every 120 s, and each one reports a new start.
+	let history: History = new Map();
+	const verdicts = Array.from({ length: 30 }, (_, poll) => {
+		const at = poll * 15;
+		const next = worker({ at, savedAge: null, ack: 1000, pending: 0, listenerStarted: Math.floor(at / 120) * 120 });
+		history = remember(history, [next]);
+		return assess(history, { feed: statusFeed([next]), now }).verdict;
+	});
+	expect(verdicts.indexOf("not-capturing")).toBe(8);
+	expect(verdicts.lastIndexOf("unknown")).toBe(7);
+	// A rising count proves that messages are being saved after all.
+	const saved = worker({ at: 450, savedAge: null, ack: 1000, pending: 400, listenerStarted: 420 });
+	expect(assess(remember(history, [saved]), { feed: statusFeed([saved]), now })).toMatchObject({ verdict: "healthy", savedBound: "under" });
 });
 
-test("capture hosted by the API reports its own failure, but not over an unknown worker", () => {
-	const { history, feed } = observe([{}]);
+test("a hosted capture failure decides the verdict unless messages are still being saved, and expires", () => {
 	const failed = capture({ failed: true, last_error: "queue quota reached" });
-	expect(assess(history, { feed, capture: failed, now })).toMatchObject({ verdict: "not-capturing", reason: "Capture on this server failed: queue quota reached." });
-	expect(assess(history, { feed, capture: capture(), now }).verdict).toBe("healthy");
-	expect(assess(history, { feed, capture: null, now }).verdict).toBe("healthy");
-	expect(assess(history, { feed: { status: "not_configured" }, capture: failed, now }))
-		.toMatchObject({ verdict: "not-capturing", reason: "Capture on this server failed: queue quota reached.",
-			notes: [expect.stringContaining("has no database")] });
+	const reason = "Capture on this server failed: queue quota reached.";
+	const saving = observe([{}]);
+	expect(assess(saving.history, { feed: saving.feed, capture: failed, now })).toMatchObject({ verdict: "healthy", notes: [reason] });
+	expect(assess(saving.history, { feed: saving.feed, capture: capture(), now }).notes).toEqual([]);
+	expect(assess(saving.history, { feed: saving.feed, capture: null, now }).notes).toEqual([]);
+	const silent = observe([{ savedAge: 600 }]);
+	expect(assess(silent.history, { feed: silent.feed, capture: failed, now }))
+		.toMatchObject({ verdict: "not-capturing", reason, notes: [expect.stringContaining("No message has been saved for 10 minutes")] });
+	// A worker report that is no longer current says nothing about saving.
+	const stale = observe([{ sampleAge: 720, savedAge: 721 }]);
+	expect(assess(stale.history, { feed: stale.feed, capture: failed, now })).toMatchObject({ verdict: "not-capturing", reason });
+	const unconfigured = (age: number) => assess(new Map(), { feed: { status: "not_configured" }, capture: failed, captureReceivedAt: now - age * 1000, now });
+	expect(unconfigured(0)).toMatchObject({ verdict: "not-capturing", reason, notes: [expect.stringContaining("has no database")] });
+	expect(unconfigured(30).verdict).toBe("not-capturing");
+	expect(unconfigured(31)).toMatchObject({ verdict: "unknown", reason: expect.stringContaining("has no database"), notes: [] });
+});
+
+describe("clocks that differ", () => {
+	const rising = (at: number, savedAge: number) => ({ at, ack: 1_000_000 + at * 25, savedAge });
+
+	test("a listener clock behind the database does not hide a rising message count", () => {
+		const result = judge(rising(0, 1000), rising(15, 1000));
+		expect(result).toMatchObject({ verdict: "healthy", savedAge: 20, savedBound: "under" });
+		// The count stopped rising: the last proof of a saved message grows old.
+		expect(judge(rising(0, 1000), rising(15, 1000), { ...rising(15, 1100), at: 115 }).verdict).toBe("healthy");
+		expect(judge(rising(0, 1000), rising(15, 1000), { ...rising(15, 1101), at: 116 }).verdict).toBe("not-capturing");
+		// A rise over a long gap does not show when the messages were saved.
+		expect(judge(rising(0, 1000), rising(121, 1000)).verdict).toBe("not-capturing");
+	});
+
+	test("a listener clock far ahead gives no age, so the message count decides", () => {
+		for (const [savedAge, shown] of [[-30, 0], [-5, 0], [-30.5, undefined], [-300, undefined]] as const) {
+			expect([savedAge, judge({ savedAge }).savedAge]).toEqual([savedAge, shown]);
+		}
+		expect(judge({ savedAge: -30 }).verdict).toBe("healthy");
+		expect(judge({ savedAge: -300 })).toMatchObject({ verdict: "unknown", reason: expect.stringContaining("clock does not match") });
+		expect(judge(rising(0, -300), rising(15, -300))).toMatchObject({ verdict: "healthy", savedAge: 20, savedBound: "under" });
+	});
+
+	test("a count that never moves is not capturing, even once a fast clock claims a recent message", () => {
+		const verdicts = [0, 60, 120, 121, 200, 290, 310, 400].map(at => {
+			const states = Array.from({ length: Math.floor(at / 15) }, (_, poll) => ({ at: poll * 15, savedAge: poll * 15 - 300 }));
+			return judge(...states, { at, savedAge: at - 300 }).verdict;
+		});
+		expect(verdicts).toEqual(["unknown", "unknown", "unknown", ...Array(5).fill("not-capturing")]);
+		expect(judge({ savedAge: 5 }, { at: 121, savedAge: 5 })).toMatchObject({ verdict: "not-capturing", savedBound: "over", reason: expect.stringContaining("No message has been saved for over 2 minutes") });
+	});
+});
+
+describe("several workers", () => {
+	const states: Record<string, WorkerState> = { healthy: {}, unknown: { pending: 6000 }, behind: { spool: { bytes: 95, quota_bytes: 100 } }, "not-capturing": { savedAge: 600 } };
+	const pair = (a: WorkerState, b: WorkerState) => [worker({ host: "worker-a", ...a }), worker({ host: "worker-b", ...b })];
+
+	test("the worst live verdict is shown, whichever worker reported last", () => {
+		const order = ["healthy", "unknown", "behind", "not-capturing"];
+		for (const [a, first] of order.entries()) for (const [b, second] of order.entries()) {
+			const workers = pair(states[first], states[second]);
+			for (const listed of [workers, workers.toReversed()]) {
+				const result = assess(new Map(), { feed: statusFeed(listed), now });
+				expect([first, second, result.verdict, result.worker?.host]).toEqual([first, second, order[Math.max(a, b)], b > a ? "worker-b" : "worker-a"]);
+				expect(result).toMatchObject({ live: 2, others: [{ verdict: order[Math.min(a, b)] }] });
+			}
+		}
+	});
+
+	test("each worker keeps its own trend, and alternating reports do not flip the verdict", () => {
+		let history: History = new Map();
+		const poll = (at: number) => {
+			const workers = [worker({ at, ack: 1_000_000 + at * 25 }), worker({ at: at - 1, host: "worker-b", ack: 500 + at * 5, pending: 3000 + at * 20 })];
+			if (at % 20) workers.reverse();
+			history = remember(history, workers);
+			return assess(history, { feed: statusFeed(workers), now });
+		};
+		const results = [0, 10, 20, 30, 40].map(poll);
+		expect(results.map(result => result.verdict)).toEqual(["unknown", "unknown", "behind", "behind", "behind"]);
+		expect(new Set(results.map(result => result.worker?.host))).toEqual(new Set(["worker-b"]));
+		expect(remember(history, [worker({ at: 40, ack: 1_001_000 }), worker({ at: 39, host: "worker-b", ack: 700, pending: 3800 })])).toBe(history);
+		expect([...remember(history, [worker({ at: 40, ack: 1_001_000 })]).keys()]).toEqual([workerKey(worker())]);
+	});
+
+	test("a worker without a current report is judged only when none is live", () => {
+		const old = { sampleAge: 91, savedAge: 92 };
+		expect(assess(new Map(), { feed: statusFeed(pair(old, {})), now }))
+			.toMatchObject({ verdict: "healthy", live: 1, worker: { host: "worker-b" }, others: [{ verdict: undefined, sampleAge: 91 }] });
+		expect(assess(new Map(), { feed: statusFeed(pair(old, { sampleAge: 5000, savedAge: 5001 })), now }))
+			.toMatchObject({ verdict: "unknown", stale: true, live: 0, worker: { host: "worker-a" } });
+		// Other workers' ages keep counting between responses.
+		expect(assess(new Map(), { feed: statusFeed(pair({}, {})), now: now + 7000 }).others![0].sampleAge).toBe(12);
+	});
 });
 
 describe("backlog", () => {
@@ -112,7 +218,11 @@ describe("backlog", () => {
 		expect(result).toMatchObject({ verdict: "healthy", backlog: { trend: { direction: "draining", arrival: 25, processing: 85 } } });
 		expect(result.reason).toBe("Catching up: 7,400 messages (about 5 minutes) waiting, done in about 2 minutes.");
 		expect(moving(18_000, 25, 35).verdict).toBe("healthy");
-		expect(moving(18_060, 25, 35)).toMatchObject({ verdict: "behind", reason: expect.stringContaining("needs about 30 minutes to clear") });
+		expect(moving(18_060, 25, 35)).toMatchObject({ verdict: "behind", reason: expect.stringContaining("shrinking but needs about 30 minutes to clear") });
+	});
+
+	test("a slowly draining backlog says that it is shrinking", () => {
+		expect(moving(89_100, 25, 40).reason).toBe("89,100 messages (about 59 minutes) waiting. The backlog is shrinking but needs about 99 minutes to clear.");
 	});
 
 	test("growing or steady is falling behind", () => {
@@ -143,30 +253,18 @@ describe("backlog", () => {
 	});
 
 	test("a restart or a sequence moving backward begins a new trend", () => {
-		const before = { ack: 1_000_000, pending: 100 };
-		const after = { at: 90, ack: 1_000_100, pending: 2400 };
+		const before = { ack: 1_000_000, pending: 100, drops: 5 };
+		const after = { at: 90, ack: 1_000_100, pending: 2400, drops: 5 };
 		expect(judge(before, after).verdict).toBe("behind");
-		for (const reset of [{ started: 85 }, { listenerStarted: 85 }, { ack: 999_000 }, { at: -5 }]) {
+		// A reconnect moves the listener's start but not its counters.
+		expect(judge(before, { ...after, listenerStarted: 85 })).toMatchObject({ verdict: "behind", recentDrops: { count: 0n } });
+		for (const reset of [{ started: 85 }, { drops: 4 }, { ack: 999_000 }, { at: -5 }]) {
 			const result = judge(before, { ...after, ...reset });
 			expect([reset, result.verdict]).toEqual([reset, "unknown"]);
 			expect(result.backlog?.trend).toBeUndefined();
 		}
 	});
 
-	test("each worker keeps its own trend while reports alternate", () => {
-		let history: History = new Map();
-		const poll = (at: number) => {
-			const workers = [worker({ at, ack: 1_000_000 + at * 25, pending: 10 }), worker({ at: at - 1, host: "worker-b", ack: 500 + at * 5, pending: 3000 + at * 20 })];
-			if (at % 20) workers.reverse();
-			history = remember(history, workers);
-			return assess(history, { feed: statusFeed(workers), now });
-		};
-		const verdicts = [0, 10, 20, 30, 40].map(at => poll(at).verdict);
-		expect(verdicts).toEqual(["healthy", "unknown", "healthy", "behind", "healthy"]);
-		const unchanged = remember(history, [worker({ at: 40, ack: 1_001_000 }), worker({ at: 39, host: "worker-b", ack: 700, pending: 3800 })]);
-		expect(unchanged).toBe(history);
-		expect([...remember(history, [worker({ at: 40, ack: 1_001_000 })]).keys()]).toEqual([workerKey(worker())]);
-	});
 });
 
 test("only drops that increase while watching are a fault", () => {
@@ -174,7 +272,7 @@ test("only drops that increase while watching are a fault", () => {
 	expect(judge({ drops: 500 }, { at: 15, drops: 512 }))
 		.toMatchObject({ verdict: "behind", reason: "12 messages were lost before being saved in the last 15 seconds." });
 	// An increase leaves the window after two minutes.
-	expect(judge({ drops: 0 }, { at: 15, drops: 1 }, { at: 136, drops: 1 }).verdict).toBe("healthy");
+	expect(judge({ drops: 0 }, { at: 15, drops: 1 }, { at: 136, ack: 1_003_000, drops: 1 }).verdict).toBe("healthy");
 	// A restarted listener counts from zero again.
 	expect(judge({ drops: 500 }, { at: 15, drops: 3, listenerStarted: 10 }).verdict).toBe("healthy");
 });
@@ -188,6 +286,9 @@ test("spool usage warns from 70%, is critical from 90% and stops capture at 100%
 	expect(spool(900)).toMatchObject({ verdict: "behind", reason: "The spool is 90% full, and capture stops when it is full.", notes: [] });
 	expect(spool(999)).toMatchObject({ verdict: "behind", reason: expect.stringContaining("99% full") });
 	for (const bytes of [1000, 1200]) expect(spool(bytes)).toMatchObject({ verdict: "not-capturing", reason: expect.stringContaining("The spool is full") });
+	const silent = (bytes: number) => judge({ savedAge: 600, spool: { bytes, quota_bytes: 1000 } }).reason;
+	expect(silent(899)).toContain("game server maintenance");
+	expect(silent(970)).toBe("No message has been saved for 10 minutes. The spool is 97% full, which is the likely cause: it refuses messages that would exceed its quota.");
 	for (const absent of [undefined, null, {}, { bytes: 900 }, { bytes: 900, quota_bytes: 0 }, { bytes: 900, quota_bytes: null }]) {
 		expect(judge({ spool: absent })).toMatchObject({ verdict: "healthy", notes: [], spool: undefined });
 	}
@@ -213,7 +314,7 @@ describe("card", () => {
 	function render(states: WorkerState[], extra: { capture?: CaptureSnapshot; others?: EddnWorker[] } = {}) {
 		const { history, feed } = observe(states);
 		feed.workers!.push(...extra.others ?? []);
-		return renderToStaticMarkup(<HealthCard result={assess(history, { feed, capture: extra.capture, now })} feed={feed} capture={extra.capture} />);
+		return renderToStaticMarkup(<HealthCard result={assess(history, { feed, capture: extra.capture, now })} capture={extra.capture} />);
 	}
 
 	test("shows exactly one verdict as text, with its own icon shape and reason", () => {
@@ -237,7 +338,7 @@ describe("card", () => {
 		const shown = text(render([{ drops: 500, pending: 40 }, { at: 60, ack: 1_001_500, pending: 12, drops: 500, spool: { bytes: 450, quota_bytes: 1000, file_bytes: 4096 } }]));
 		expect(shown).toContain("Last saved message 6 seconds ago When EDDN last delivered a message that was saved.");
 		expect(shown).toContain("Waiting to be processed 12 Saved messages the worker has not stored in the database yet. Under a second of traffic. Steady: 25 arriving and 25 processed per second.");
-		expect(shown).toContain("Lost on receive 500 Messages that arrived but were not saved since the listener started. 0 is expected. None in the last 60 seconds.");
+		expect(shown).toContain("Lost on receive 500 Messages dropped because the receive buffer was full, since the listener started. 0 is expected. Messages missed while disconnected are not counted. None in the last 60 seconds.");
 		expect(shown).toContain("Worker reported 5 seconds ago");
 		expect(shown).toContain("Spool usage 45%");
 		expect(shown).not.toMatch(/stale/i);
@@ -251,7 +352,35 @@ describe("card", () => {
 		expect(markup).not.toContain("<details open");
 		const details = text(markup.slice(markup.indexOf("<details>")));
 		for (const part of ["Worker worker-a:/spool", "Processed through 1,000,000", "Saved through 1,000,010", "Receive buffer 2 KiB of 64 MiB",
-			"worker-b:/spool · reported 3 days ago · 12 waiting"]) expect(details).toContain(part);
+			"Connected since 2025-12-31 00:00:00 UTC", "worker-b:/spool · No current report · reported 3 days ago with 12 waiting"]) expect(details).toContain(part);
+	});
+
+	test("names the judged worker and the other verdicts when several are live", () => {
+		const shown = text(render([{}], { others: [worker({ host: "worker-b", savedAge: 600 })] }));
+		expect(shown).toContain("Showing worker-b:/spool , the one of 2 live workers that most needs attention.");
+		expect(shown).toContain("worker-a:/spool · Healthy · reported 5 seconds ago with 10 waiting");
+		expect(text(render([{}]))).not.toContain("live workers");
+	});
+
+	test("an old report is labeled as one and makes no live claims", () => {
+		const markup = render([{ pending: 9000 }, { at: 60, ack: 1_001_000, pending: 6000, sampleAge: 10_800, savedAge: 10_806 }]);
+		const shown = text(markup);
+		expect(shown).toContain("As of the last report, 3 hours ago");
+		expect(shown).toContain("Last saved message 6 seconds before");
+		expect(shown).toContain("Was waiting to be processed 6,000");
+		expect(shown).not.toMatch(/Draining|arriving|of traffic|in the last/);
+		expect(text(render([{}]))).not.toContain("As of the last report");
+	});
+
+	test("earlier losses are called earlier until this page has watched for 20 seconds", () => {
+		const earlier = "Lost earlier; checking whether it is still happening.";
+		expect(text(render([{ drops: 500 }]))).toContain(earlier);
+		expect(text(render([{ drops: 500 }, { at: 19, drops: 500 }]))).toContain(earlier);
+		const watched = text(render([{ drops: 500 }, { at: 20, drops: 500 }]));
+		expect(watched).toContain("None in the last 20 seconds.");
+		expect(watched).not.toContain(earlier);
+		expect(text(render([{ drops: 500 }, { at: 10, drops: 503 }]))).toContain("3 in the last 10 seconds.");
+		expect(text(render([{}]))).not.toContain(earlier);
 	});
 
 	test("shows hosted capture only when the API hosts it", () => {

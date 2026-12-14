@@ -86,13 +86,21 @@ installed app can still open a cached legacy shell while offline.
 
 `/backend/ingest` opens with one verdict on EDDN capture, the reason for it, and
 the numbers behind it. It reads the status that the projection worker publishes
-to the database at each checkpoint and at least every 15 seconds. The most
-recently updated worker is judged, and any others are listed under **Details**.
+to the database at each checkpoint and at least every 15 seconds. Without a
+dashboard database the verdict is Unknown, even when the API reads a local spool
+for the event list, because the card needs the published status. The exception is
+a failure of capture hosted by the API.
+
+Every worker with a current report is judged, and the card shows the one with the
+worst verdict: Not capturing, then Falling behind, Unknown and Healthy. When more
+than one is live, the card names the worker it shows. **Details** lists the
+others with their verdicts, and workers without a current report. If no worker is
+live, the most recently updated one is shown.
 
 | Verdict | Means | Check |
 | --- | --- | --- |
 | Healthy | Messages are being saved, and the worker is keeping up or catching up | Nothing |
-| Falling behind | Messages are being lost, or will be if this continues | The worker's log and database load for a growing backlog, the host's load for lost messages, disk space and the queue quota for the spool |
+| Falling behind | Messages are being lost, or processing is well behind live traffic | The worker's log and database load for a growing backlog, the host's load for lost messages, disk space and the queue quota for the spool |
 | Not capturing | New messages are not being saved | The listener process and its network, and whether the game servers are down for maintenance |
 | Unknown | There is no current evidence either way | What the reason names: the worker, the listener, the dashboard database or its grants |
 
@@ -101,16 +109,17 @@ The first rule that matches decides the verdict. The thresholds are constants in
 
 | Evidence | Threshold | Verdict |
 | --- | --- | --- |
-| Capture hosted by the Rust API | Failed | Not capturing |
+| Capture hosted by the Rust API | Failed, in a response at most 30 seconds old, while no live worker shows messages being saved | Not capturing |
 | Worker status | Feed not configured, migration missing, no worker, or no listener report | Unknown |
 | This page's last status response | More than 30 seconds ago | Unknown |
 | Worker's last report | More than 90 seconds ago | Unknown |
 | Spool usage | At least 100% of its quota | Not capturing |
-| Last saved message | More than 120 seconds ago, or none in the listener's first 120 seconds | Not capturing |
+| Last saved message | More than 120 seconds ago, or none in the 120 seconds since the listener was first seen connected | Not capturing |
 | Messages lost on receive | Any increase in the last 2 minutes | Falling behind |
 | Backlog of 60 seconds or more | Growing, steady, or more than 30 minutes from clearing | Falling behind |
 | Spool usage | At least 90% of its quota | Falling behind |
 | Backlog of 60 seconds or more | Less than 20 seconds of reports to compare | Unknown, until the direction is known |
+| Listener's clock | More than 30 seconds ahead, until the message count settles whether messages are saved | Unknown |
 | Anything else | Includes a backlog that clears within 30 minutes | Healthy |
 
 The backlog is judged by age, not by count: the messages waiting divided by the
@@ -118,17 +127,34 @@ arrival rate. The rate comes from the reports this browser has seen over the las
 2 minutes. Until there are 20 seconds of them, or when the rate is below 5
 messages per second, the normal live rate of 25 per second is used. A backlog
 that changes by less than 2% of the arrival rate is steady. The trend survives a
-change of section and starts over when the worker or listener restarts or a
-sequence moves backward.
+change of section and starts over when the worker restarts, the listener's drop
+counter falls or a sequence moves backward. A listener that only reconnects does
+not reset it.
+
+The age of the last saved message comes from the listener's clock and is compared
+with the database's, so the count of saved messages is checked too. A count that
+rose in the last 2 minutes proves that messages are being saved, and one that has
+not moved for more than 2 minutes shows that they are not, whatever the clock
+says. The card then shows an estimated age.
+
+When the worker's report or this page's last response is too old, the figures are
+headed **As of the last report** and no longer claim a current backlog or age. A
+page that was hidden shows **Checking…** for up to 10 seconds while it fetches
+the current status.
 
 From 70% spool usage the card adds a warning without changing the verdict;
 40–50% is normal. Usage is the saved bytes over the quota. The spool's file size
-stays at its peak and is shown only under **Details**. Workers that do not
-report their spool show no usage.
+stays at its peak and is shown only under **Details**. Spool usage appears only
+when the worker reports it. The spool refuses messages that would exceed its
+quota, so it can stop capture before it reaches 100%. When nothing is being saved
+and usage is at least 90%, the card names the spool as the likely cause.
 
-**Lost on receive** counts messages that arrived but were not saved since the
-listener started. An old count that no longer increases does not change the
-verdict. When the Rust API hosts capture, **Capture on this server** shows its
+**Lost on receive** counts only messages dropped because the listener's receive
+buffer was full, since the listener started. Messages missed while disconnected
+or refused by a full spool are not in it. An old count that no longer increases
+does not change the verdict.
+
+When the Rust API hosts capture, **Capture on this server** shows its
 connection, restarts, next retry and last error. Those requests back off on
 errors and stop if the API returns 404.
 
@@ -142,10 +168,12 @@ worker had already acknowledged each of them, so they do not mean data was lost.
 its `edda_galaxy.eddn_worker_status` row, with `ack`, `captured_through` and
 `pending` as decimal strings; columns and listener keys added later pass
 through. `sample_age_seconds` and `last_durable_age_seconds` are measured with
-the database clock, and the second is null when the listener reports no valid
-time. The read runs in a read-only transaction under a 750 ms statement timeout
-and a 2 s response deadline. Concurrent requests share one read, and Bun reuses
-the result for 2 s with its ages advanced. The dashboard database login needs
+the database clock. The second is null when the listener reports no valid time
+and negative when its clock is ahead.
+
+The read runs in a read-only transaction under a 750 ms statement timeout and a
+2 s response deadline. Concurrent requests share one read, and Bun reuses the
+result for 2 s with its ages advanced. The dashboard database login needs
 `USAGE` on the `edda_galaxy` schema and `SELECT` on
 `edda_galaxy.eddn_worker_status`; without them the feed is `unavailable`.
 

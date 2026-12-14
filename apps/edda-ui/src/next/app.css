@@ -246,6 +246,7 @@ input[type=search] {
 .verdict-label { font-size: 1.45rem; font-weight: 680; line-height: 1.2; }
 .verdict-label ~ p { margin-top: .25rem; }
 .verdict .verdict-note { margin-top: .4rem; padding-inline-start: .6rem; border-inline-start: 3px solid #f18a59; }
+.health-scope { margin-top: .9rem; font-size: .9rem; }
 .health-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .8rem 1.2rem; margin: 1rem 0 .8rem; }
 .health-figures dt, .figure-note { color: var(--muted); font-size: 12px; }
 .health-figures dd { margin: 0; font-variant-numeric: tabular-nums; }

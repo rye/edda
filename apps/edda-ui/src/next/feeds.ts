@@ -152,12 +152,13 @@ export interface EddnCaptureGap { from: string; until: string | null; cause: str
 /** Counters the EDDN listener last wrote, as the worker published them. */
 export interface EddnListener {
 	endpoint?: string;
+	/** When the current connection began. Every reconnect moves it. */
 	started_at?: string | null;
 	last_durable_at?: string | null;
 	channel_depth_bytes?: Numeric;
 	channel_byte_limit?: Numeric;
 	channel_high_water_bytes?: Numeric;
-	/** Messages lost before they were saved, counted since `started_at`. */
+	/** Messages dropped from a full receive buffer since the listener process started. */
 	channel_dropped_messages?: Numeric;
 	max_receive_to_durable_ms?: Numeric;
 	last_batch_records?: Numeric;
@@ -186,7 +187,7 @@ export interface EddnWorker {
 	updated_at: string;
 	outcomes?: { spool?: EddnSpool | null } | null;
 	sample_age_seconds: number;
-	/** Null when the listener has not reported a valid time. */
+	/** Null when the listener has not reported a valid time. Negative when its clock is ahead of the database's. */
 	last_durable_age_seconds: number | null;
 }
 export interface EddnStatusFeed extends Feed {

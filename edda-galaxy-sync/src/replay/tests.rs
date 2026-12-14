@@ -547,6 +547,50 @@ async fn a_refused_message_stays_held_with_its_new_error_and_the_run_continues()
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn an_interrupted_replay_records_its_progress_and_continues() -> Result<()> {
+	let mut fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	fixture
+		.project(&[1, 2, 3, 4].map(|n| jump(&format!("S{n}"), n, n)))
+		.await?;
+	for sequence in 1..=4 {
+		fixture.hold(sequence, Classification::UnsupportedEvent, "")?;
+	}
+	sqlx::raw_sql("TRUNCATE edda_galaxy.entity, edda_galaxy.evidence CASCADE")
+		.execute(&mut fixture.db)
+		.await?;
+	// The interruption is polled before each message, and arrives at the third.
+	let mut polls = 0;
+	let (report, interrupted) = Box::pin(run(
+		&root,
+		Some(&fixture.url),
+		&options(&["--apply"])?,
+		&fixture.guard,
+		std::future::poll_fn(move |_| {
+			polls += 1;
+			if polls == 3 {
+				std::task::Poll::Ready(Ok(()))
+			} else {
+				std::task::Poll::Pending
+			}
+		}),
+	))
+	.await?;
+	assert!(interrupted);
+	assert_eq!(results(&report), counts([("applied", 2)]));
+	assert_eq!(report["next_sequence"], 3);
+	assert_eq!(held(&root)?.into_keys().collect::<Vec<_>>(), [3, 4]);
+
+	let rest = fixture.replay(&["--apply", "--from", "3"]).await?;
+	assert_eq!(results(&rest), counts([("applied", 2)]));
+	assert_eq!(held(&root)?, BTreeMap::new());
+	let systems = "SELECT count(*) FROM edda_galaxy.entity WHERE kind = 'system'";
+	assert_eq!(fixture.scalar(systems).await?, 4);
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
 async fn a_database_that_refuses_everything_leaves_recorded_outcomes_alone() -> Result<()> {
 	let mut fixture = Fixture::start().await?;
 	let root = fixture.root().to_owned();

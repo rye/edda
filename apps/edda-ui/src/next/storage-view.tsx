@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { sessionContext } from "./access";
 import { bytes, number, parseExact, ReaderRefused, readJson, statusLabel, time, type Credentials, type Feed, type Numeric } from "./feeds";
 import { Metrics } from "./shared";
@@ -22,7 +22,7 @@ const sizeColumns = [
 ] as const;
 type Size = typeof sizeColumns[number][0];
 type StorageTable = Record<Size, Numeric> & {
-	name: string; live_rows_estimate: Numeric; dead_rows_estimate: Numeric;
+	name: string; description?: string | null; live_rows_estimate: Numeric; dead_rows_estimate: Numeric;
 	last_vacuum: string | null; last_autovacuum: string | null;
 	last_analyze: string | null; last_autoanalyze: string | null;
 };
@@ -32,7 +32,7 @@ interface Snapshot extends Feed {
 		cache_hit_ratio?: Numeric | null; deadlocks?: Numeric; stats_reset?: string | null;
 	};
 	tables?: StorageTable[];
-	indexes?: { name: string; table: string; bytes: Numeric; scans: Numeric }[];
+	indexes?: { name: string; description?: string | null; table: string; bytes: Numeric; scans: Numeric }[];
 	activity?: { active: Numeric; waiting: Numeric; idle_in_transaction: Numeric; autovacuum: Numeric };
 	accounting?: string;
 }
@@ -44,6 +44,15 @@ function total(tables: StorageTable[], field: Size) {
 function latest(first: string | null, second: string | null) {
 	const timestamp = Math.max(first ? Date.parse(first) : -Infinity, second ? Date.parse(second) : -Infinity);
 	return Number.isFinite(timestamp) ? time(timestamp / 1000) : "—";
+}
+
+function Named({ item }: { item: { name: string; description?: string | null } }) {
+	const id = useId();
+	if (!item.description) return <th scope="row">{item.name}</th>;
+	// Screen readers repeat a row header for its cells, so name the row without the description.
+	return <th scope="row" aria-labelledby={`${id}name`} aria-describedby={`${id}use`}>
+		<span id={`${id}name`}>{item.name}</span><small id={`${id}use`}>{item.description}</small>
+	</th>;
 }
 
 function StorageSnapshot({ data }: { data: Snapshot }) {
@@ -80,7 +89,7 @@ function StorageSnapshot({ data }: { data: Snapshot }) {
 				<th scope="col" className="num">Live rows</th><th scope="col" className="num">Dead rows</th>
 				<th scope="col">Last vacuum</th><th scope="col">Last analyze</th>
 			</tr></thead>
-			<tbody>{rows.map(row => <tr key={row.name}><th scope="row">{row.name}</th>
+			<tbody>{rows.map(row => <tr key={row.name}><Named item={row} />
 				{sizeColumns.map(([field]) => <td key={field} className="num">{bytes(row[field])}</td>)}
 				<td className="num">{number(row.live_rows_estimate)}</td><td className="num">{number(row.dead_rows_estimate)}</td>
 				<td>{latest(row.last_vacuum, row.last_autovacuum)}</td><td>{latest(row.last_analyze, row.last_autoanalyze)}</td>
@@ -89,7 +98,7 @@ function StorageSnapshot({ data }: { data: Snapshot }) {
 		<h3>Galaxy indexes</h3>
 		{!data.indexes?.length ? <p>No galaxy indexes reported.</p> : <div className="storage-scroll"><table className="storage-table">
 			<thead><tr><th scope="col">Index</th><th scope="col">Table</th><th scope="col" className="num">Size</th><th scope="col" className="num">Scans</th></tr></thead>
-			<tbody>{data.indexes.map(index => <tr key={index.name}><th scope="row">{index.name}</th><td>{index.table}</td><td className="num">{bytes(index.bytes)}</td><td className="num">{number(index.scans)}</td></tr>)}</tbody>
+			<tbody>{data.indexes.map(index => <tr key={index.name}><Named item={index} /><td>{index.table}</td><td className="num">{bytes(index.bytes)}</td><td className="num">{number(index.scans)}</td></tr>)}</tbody>
 		</table></div>}
 	</>;
 }

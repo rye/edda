@@ -469,6 +469,7 @@ impl Command {
 			// These do not connect today.
 			Self::Split { .. }
 			| Self::Init
+			| Self::ClassifyHistory { .. }
 			| Self::ConfigureBudget { .. }
 			| Self::ConfigureScope { .. }
 			| Self::Verify { .. }

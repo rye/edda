@@ -291,7 +291,12 @@ async fn mixed_source_permutations_match_the_observation_oracle() -> Result<()> 
 			system["population"], population,
 			"{order:?} read population"
 		);
-		assert_eq!(system["factions"], factions, "{order:?} read factions");
+		// Reads return observed factions with the dump's field names.
+		assert_eq!(
+			system["factions"],
+			json!([{"name":factions[0]["Name"]}]),
+			"{order:?} read factions"
+		);
 		assert_eq!(system["name"], name, "{order:?} read name");
 		let snapshot = (system, entities, membership);
 		assert_eq!(

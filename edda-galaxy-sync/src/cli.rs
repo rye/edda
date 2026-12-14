@@ -1,11 +1,12 @@
 use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, Patience, REBOOTSTRAP_PIN,
 	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
-	check_import_interrupt, checkpoint, classify_history, configure_scope, coverage, db, download,
-	explorer_tiles, footfall_replay, gaps, guarded_listen, import, import_interrupted,
-	import_signals, import_with_shutdown, init, interruptible_blocking, load, lock, maintenance,
-	maintenance_coverage_status, order_archives, parser, performance, replay, reporting, retention,
-	retry_rejected, scope, shard_queue, spansh_chain, spool, status, worker, write_timing,
+	check_import_interrupt, checkpoint, classify_history, compare_dump, configure_scope, coverage,
+	db, download, explorer_tiles, footfall_replay, gaps, guarded_listen, import,
+	import_interrupted, import_signals, import_with_shutdown, init, interruptible_blocking, load,
+	lock, maintenance, maintenance_coverage_status, order_archives, parser, performance, replay,
+	reporting, retention, retry_rejected, scope, shard_queue, spansh_chain, spool, status, worker,
+	write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
@@ -75,6 +76,12 @@ pub(super) enum Command {
 	Backfill(backfill::Options),
 	/// Build and publish galaxy explorer tile generations.
 	ExplorerTiles(explorer_tiles::Args),
+	/// Report what a local Spansh dump would change, without importing it. Read-only.
+	///
+	/// Counts each fact that the dump reports for the first time as added,
+	/// changed, already known or superseded by a newer value. Every located system
+	/// is compared, whatever the scope of this root.
+	CompareDump(compare_dump::Options),
 	/// Aggregate the retained galaxy store and publish one coverage snapshot.
 	CoverageSnapshot {
 		#[arg(long, default_value_t = 3600)]
@@ -539,6 +546,7 @@ impl Command {
 				"edda-galaxy-cleanup"
 			}
 			Self::Performance(_) => "edda-performance",
+			Self::CompareDump(_) => "edda-spansh-compare",
 			// These do not connect today.
 			Self::Split { .. }
 			| Self::Init
@@ -704,6 +712,10 @@ async fn dispatch() -> Result<()> {
 		}
 		return Ok(());
 	}
+	if let Command::CompareDump(options) = c.command {
+		// This reads a local file and the database, not a spool root.
+		return compare_dump::run(c.database_url.as_deref(), options).await;
+	}
 	if let Command::CoverageSnapshot {
 		statement_timeout_seconds,
 	} = c.command
@@ -756,6 +768,7 @@ async fn dispatch() -> Result<()> {
 		| Command::CoverageSnapshot { .. }
 		| Command::ImportProgress(_)
 		| Command::Performance(_)
+		| Command::CompareDump(_)
 		| Command::Listen { .. }
 		| Command::Split { .. } => {}
 		Command::BindLedger { ledger } => budget::bind_ledger(&c.root, &ledger)?,

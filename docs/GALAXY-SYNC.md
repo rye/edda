@@ -2817,6 +2817,53 @@ artifact and shard checkpoints still apply. `skipped_identical` is recorded in
 the durable file or shard checkpoint. Replay-only groups still commit shard
 checkpoints and leased maintenance progress through the writer transaction.
 
+## Compare a dump before importing it
+
+`compare-dump` reports what a local Spansh dump would change, without importing
+it. It reads the dump and the database, writes to neither, and needs no sync
+root. Every located system is compared, whatever the configured scope.
+
+```sh
+"$SYNC" compare-dump --input galaxy_1day.json.gz
+"$SYNC" compare-dump --input galaxy_1day.json.gz --every 20 --limit 5000
+```
+
+Compare a dump before its import starts. The import replaces the state that the
+comparison needs, so an imported dump reports only `times_only` systems, and a
+dump that is being imported gives a mixture.
+
+The command takes two differences for each system. The dump *reports* a fact
+when its record differs from the retained dump record. The fact *changes* when
+the merged system that readers see would differ too. Observation times alone,
+list order, number formats, and the known spelling and unit differences between
+the journal and the dump are not differences.
+
+`changes.fields` counts facts by kind and field, such as `body.rings`.
+`known_systems` and `new_systems` sum them by kind.
+
+| Count | Meaning |
+| --- | --- |
+| `added` | Nothing was known. The import adds the value. |
+| `changed` | The import replaces another value. |
+| `known` | The same value was already known. |
+| `newer` | A newer, different value was already known and stays. |
+| `dump_only` | The import changes a field that system reads take from dumps alone, such as `body.axialTilt`. Station outfitting and shipyard lists count here, because live lists have their own table. |
+| `removed` | The value is no longer read, for example because its station moved. |
+| `indirect` | A read changes although the dump reports nothing new for that fact. |
+
+`changes.systems` counts each compared system once, as `new`, `changed`,
+`dump_only`, `covered` (the dump's new facts were all known already) or
+`times_only`. `future` counts records dated too far ahead to import, which are
+not compared.
+
+A high share of `known` and `newer` facts means that live observations kept up.
+`added` and `changed` facts are gaps in what was captured or projected. They can
+also be spelling differences that the comparison does not know, so check the
+field before treating them as lost messages.
+
+`--workers` (default 2) sets the number of read-only connections. Interrupting
+the command prints the counts so far with `"complete": false`.
+
 ## Store write timing
 
 Run the explicit `migrate` command against the writer database to install

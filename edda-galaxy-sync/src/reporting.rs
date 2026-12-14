@@ -632,30 +632,29 @@ mod tests {
 		let mut db = database.connect().await?;
 		edda_galaxy::migrate(&mut db).await?;
 		edda_galaxy::migrate(&mut db).await?;
-		assert_migrations(
-			&mut db,
-			&[36, 44, 45, 47, 48, 49, 51, 52, 53, 54, 56, 57, 58, 59, 60],
-		)
-		.await?;
+		let transactional = [
+			36, 44, 45, 47, 48, 49, 51, 52, 53, 54, 56, 57, 58, 59, 60, 65,
+		];
+		assert_migrations(&mut db, &transactional).await?;
 		edda_galaxy::migrate_online(&mut db).await?;
 		assert_migrations(
 			&mut db,
 			&[
-				36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57, 58, 59, 60,
+				36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57, 58, 59, 60, 65,
 			],
 		)
 		.await?;
 		// Recreate an installation with the two older online indexes.
 		sqlx::raw_sql(
-			"DROP TABLE edda_galaxy.query_component, edda_galaxy.query_window, edda_galaxy.query_statement, edda_galaxy.query_window_summary, edda_galaxy.query_finding, edda_galaxy.query_collector_status, edda_galaxy.coverage_import_categories, edda_galaxy.coverage_snapshot, edda_galaxy.import_progress, edda_galaxy.archive_receipt, edda_galaxy.backfill_cursor, edda_galaxy.maintenance_lease, edda_galaxy.maintenance_status, edda_galaxy.body_signal, edda_galaxy.body_value, edda_galaxy.backfill_toast_cursor, edda_galaxy.explorer_generation, edda_galaxy.explorer_tile, edda_galaxy.eddn_recent_outcome, edda_galaxy.eddn_worker_status;
+			"DROP TABLE edda_galaxy.query_component, edda_galaxy.query_window, edda_galaxy.query_statement, edda_galaxy.query_window_summary, edda_galaxy.query_finding, edda_galaxy.query_collector_status, edda_galaxy.coverage_import_categories, edda_galaxy.coverage_snapshot, edda_galaxy.import_progress, edda_galaxy.archive_receipt, edda_galaxy.backfill_cursor, edda_galaxy.maintenance_lease, edda_galaxy.maintenance_status, edda_galaxy.body_signal, edda_galaxy.body_value, edda_galaxy.body_footfall, edda_galaxy.backfill_toast_cursor, edda_galaxy.explorer_generation, edda_galaxy.explorer_tile, edda_galaxy.eddn_recent_outcome, edda_galaxy.eddn_worker_status;
 			DROP INDEX edda_galaxy.galaxy_system_record_location_chunk, edda_galaxy.galaxy_system_prefix, edda_galaxy.galaxy_system_xz;
-			DELETE FROM edda_galaxy.migration WHERE version IN (44,46,48,50,51,52,53,54,56,57,58,60)",
+			DELETE FROM edda_galaxy.migration WHERE version IN (44,46,48,50,51,52,53,54,56,57,58,60,65)",
 		).execute(&mut db).await?;
 		edda_galaxy::migrate(&mut db).await?;
 		assert_migrations(
 			&mut db,
 			&[
-				36, 37, 38, 44, 45, 47, 48, 49, 51, 52, 53, 54, 56, 57, 58, 59, 60,
+				36, 37, 38, 44, 45, 47, 48, 49, 51, 52, 53, 54, 56, 57, 58, 59, 60, 65,
 			],
 		)
 		.await?;

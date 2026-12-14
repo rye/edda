@@ -15,6 +15,7 @@ mod db_retry;
 mod download;
 pub mod eddn_status;
 mod explorer_tiles;
+mod footfall_replay;
 mod gaps;
 mod import_progress;
 mod parser;
@@ -1735,6 +1736,230 @@ mod postgres_tests {
 			mode, "off",
 			"the barrier's setting must stay transaction-local"
 		);
+		Ok(())
+	}
+
+	/// Scans whose entity receipts already exist must still project their
+	/// footfall report from an archive import, a worker and a footfall replay.
+	#[tokio::test(flavor = "multi_thread")]
+	#[ignore = "explicit owned PostgreSQL fixture proof"]
+	#[expect(
+		clippy::too_many_lines,
+		reason = "one owned database links the live, archive and replay writes of the same scans"
+	)]
+	async fn archive_import_and_footfall_replay_fill_the_projection() -> Result<()> {
+		let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+		let database = pg.create_database().await?;
+		let options = database.options();
+		let mut url = reqwest::Url::parse("postgresql:///postgres")?;
+		url.set_path(database.name());
+		url.query_pairs_mut()
+			.append_pair(
+				"host",
+				pg.socket_dir().to_str().context("fixture socket path")?,
+			)
+			.append_pair("port", &options.get_port().to_string())
+			.append_pair("user", options.get_username());
+		let url = Some(url.to_string());
+		let mut conn = db(url.as_deref()).await?;
+		edda_galaxy::migrate(&mut conn).await?;
+
+		let directory = tempfile::tempdir()?;
+		let root = directory.path();
+		init(root)?;
+		let scope = scope::Scope::Box {
+			center_ly: [0.; 3],
+			half_extent_ly: 500.,
+		};
+		atomic(&root.join("scope.json"), &scope)?;
+		let guard = ResourceGuard {
+			no_skip_replays: false,
+			root: root.into(),
+			database_volume: None,
+			reserve: 0,
+			reporting: reporting::Config::default(),
+			fence: None,
+			hosted: false,
+		};
+
+		let observed = chrono::Utc::now() - chrono::Duration::days(2);
+		let scans: Vec<Value> = [(1, Some(false)), (2, Some(true)), (3, None)]
+			.into_iter()
+			.map(|(address, footfalled)| {
+				let mut scan = json!({
+					"$schemaRef":"https://eddn.edcd.io/schemas/journal/1",
+					"header":{"gameversion":"4.5.0.0"},
+					"message":{"event":"Scan","timestamp":observed,"SystemAddress":address,
+						"StarSystem":format!("Fixture {address}"),"StarPos":[0,0,0],"BodyID":4,
+						"BodyName":format!("Fixture {address} 4"),"PlanetClass":"Icy body",
+						"Landable":true,"DistanceFromArrivalLS":9.5,
+						"WasDiscovered":false,"WasMapped":false}
+				});
+				if let Some(footfalled) = footfalled {
+					scan["message"]["WasFootfalled"] = json!(footfalled);
+				}
+				scan
+			})
+			.collect();
+		// The first scan and the footfall already have entity receipts.
+		for scan in &scans[..2] {
+			scope::ingest(&mut conn, &scope, scan, "eddn-live").await?;
+		}
+		let rows = "SELECT system_address, footfalled FROM edda_galaxy.body_footfall
+			ORDER BY system_address";
+		let expected = vec![("1".to_owned(), false), ("2".to_owned(), true)];
+		let truncate = "TRUNCATE edda_galaxy.body_footfall";
+		sqlx::raw_sql(truncate).execute(&mut conn).await?;
+
+		let mut encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
+		for scan in &scans {
+			serde_json::to_writer(&mut encoder, scan)?;
+			encoder.write_all(b"\n")?;
+		}
+		let compressed = encoder.finish()?;
+		let source = root.join("scan-fixture.jsonl.bz2");
+		fs::write(&source, &compressed)?;
+		let day = observed.date_naive();
+		let start = day.and_time(chrono::NaiveTime::MIN).and_utc();
+		let archive = Artifact {
+			url: format!("https://example.invalid/Journal.Scan-{day}.jsonl.bz2"),
+			bytes: compressed.len() as u64,
+			sha256: Some(storage::hash(&source)?),
+			etag: "\"scan-fixture\"".into(),
+			encoding: "bzip2".into(),
+			kind: "archive".into(),
+			coverage_start: start,
+			coverage_end: start + chrono::Duration::days(1),
+		};
+		let anchor = Artifact {
+			url: "https://example.invalid/fixture.gz".into(),
+			bytes: 118_495_356_573,
+			encoding: "gzip".into(),
+			kind: "full".into(),
+			..archive.clone()
+		};
+		budget::configure(
+			root,
+			&anchor,
+			vec![],
+			0,
+			Some(source.clone()),
+			StorageLimit::default(),
+		)?;
+		download::adopt(root, &archive, &source)?;
+		let (interrupted, outcome) = import_with_shutdown(
+			root,
+			url.as_deref(),
+			&archive,
+			16_777_216,
+			&guard,
+			ImportMode::Local {
+				month_mode: MonthMode::Normal,
+			},
+			std::future::pending(),
+		)
+		.await?;
+		assert!(!interrupted);
+		assert_eq!(outcome.duplicates, 2);
+		let imported: Vec<(String, bool)> = sqlx::query_as(rows).fetch_all(&mut conn).await?;
+		assert_eq!(imported, expected);
+
+		// A worker acknowledges the same scans, then projection is cleared, as
+		// if an earlier worker without this projection had processed them.
+		let mut queue = spool::Queue::open(root, u64::MAX, 0)?;
+		let push = |queue: &mut spool::Queue, value: &Value| {
+			queue.push_batch(&[spool::Record::encode(value, std::time::SystemTime::now())?])
+		};
+		push(
+			&mut queue,
+			&json!({"$schemaRef":"fixture/unsupported","message":{}}),
+		)?;
+		for scan in &scans {
+			push(&mut queue, scan)?;
+		}
+		let policy = checkpoint::Policy::default;
+		worker(root, url.as_deref(), true, None, policy(), None, &guard).await?;
+		assert_eq!(storage::ack(root)?, 4);
+		let drained: Vec<(String, bool)> = sqlx::query_as(rows).fetch_all(&mut conn).await?;
+		assert_eq!(drained, expected);
+		sqlx::raw_sql(truncate).execute(&mut conn).await?;
+
+		// The replay runs beside a worker that writes the same bodies. It leaves
+		// the ACK to the worker and the queue unchanged.
+		let newer = observed + chrono::Duration::hours(1);
+		for n in 0..200 {
+			let mut scan = scans[usize::from(n % 2 == 1)].clone();
+			scan["message"]["timestamp"] = json!(newer + chrono::Duration::seconds(n));
+			scan["message"]["WasFootfalled"] = json!(false);
+			push(&mut queue, &scan)?;
+		}
+		let replays = async {
+			// The worker holds its lock from its first poll.
+			tokio::task::yield_now().await;
+			assert!(
+				worker(root, url.as_deref(), true, Some(1), policy(), None, &guard)
+					.await
+					.is_err()
+			);
+			for _ in 0..20 {
+				let report =
+					footfall_replay::replay_footfall(root, url.as_deref(), 1, Some(4), &guard)
+						.await?;
+				assert_eq!(
+					report,
+					json!({"first":1,"last":4,"through":4,"messages":4,"footfall_reports":2,"rejected":0})
+				);
+				assert!(storage::ack(root)? >= 4);
+			}
+			while storage::ack(root)? < 204 {
+				tokio::time::sleep(Duration::from_millis(20)).await;
+			}
+			anyhow::Ok(())
+		};
+		let eager = checkpoint::Policy {
+			records: 10,
+			..policy()
+		};
+		tokio::time::timeout(Duration::from_secs(60), async {
+			tokio::select! {
+				result = worker(root, url.as_deref(), false, None, eager, None, &guard) => {
+					anyhow::bail!("the running worker stopped: {result:?}")
+				}
+				result = replays => result,
+			}
+		})
+		.await??;
+		let combined: Vec<(String, bool)> = sqlx::query_as(rows).fetch_all(&mut conn).await?;
+		assert_eq!(combined, expected);
+		let newest: bool = sqlx::query_scalar(
+			"SELECT bool_and(observed_at >= $1::text::timestamptz) FROM edda_galaxy.body_footfall",
+		)
+		.bind((newer + chrono::Duration::seconds(198)).to_rfc3339())
+		.fetch_one(&mut conn)
+		.await?;
+		assert!(newest);
+
+		// By default a replay covers everything acknowledged, and repeating it
+		// changes nothing.
+		let state = "SELECT jsonb_agg(to_jsonb(b) ORDER BY system_address)
+			FROM edda_galaxy.body_footfall b";
+		let before: Value = sqlx::query_scalar(state).fetch_one(&mut conn).await?;
+		let report =
+			footfall_replay::replay_footfall(root, url.as_deref(), 1, None, &guard).await?;
+		assert_eq!(
+			(&report["messages"], &report["last"]),
+			(&json!(204), &json!(204))
+		);
+		let after: Value = sqlx::query_scalar(state).fetch_one(&mut conn).await?;
+		assert_eq!(before, after);
+		assert_eq!(storage::ack(root)?, 204);
+		assert_eq!(
+			spool::Reader::open(root)?
+				.retained_after(0, 204, 500)?
+				.len(),
+			204
+		);
+		pg.stop().await?;
 		Ok(())
 	}
 

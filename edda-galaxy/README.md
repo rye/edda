@@ -138,7 +138,7 @@ availability. Search uses 3D distance, optional age/stock/carrier filters, and
 returns timestamps, provenance, and explicit partial-coverage limitations.
 
 `grant_reader` grants an existing restricted role schema USAGE and SELECT on entity,
-system record, body signal, body value and explorer tile tables. Migration also provisions a bound `public_reader`. No evidence
+system record, body signal, body value, body footfall and explorer tile tables. Migration also provisions a bound `public_reader`. No evidence
 access, writes, role creation, or security-definer functions are granted. The
 operator must ensure the role has no independently granted write capabilities.
 
@@ -148,6 +148,30 @@ Primary contracts checked:
 - [EDDN journal](https://raw.githubusercontent.com/EDCD/EDDN/live/schemas/journal-v1.0.json)
 - [EDDN commodity](https://raw.githubusercontent.com/EDCD/EDDN/live/schemas/commodity-v3.0.json)
 - [EDDN clients](https://github.com/EDCD/EDDN/blob/live/docs/Developers.md)
+
+## Reported footfall
+
+`edda_galaxy.body_footfall` (migration 0065) holds one row per landable planet
+whose Live `Scan` carried a boolean `WasFootfalled`. A missing flag is unknown
+and writes nothing. The row holds what a nearest-target search filters or ranks
+by: position, arrival distance, the discovered, mapped and footfalled flags and
+the observation time, keyed by text system address and numeric body ID. Names,
+class, gravity and atmosphere stay in the body entity row.
+
+`footfalled = true` is sticky in any order of arrival, because real traffic
+includes a `false` after a `true` for the same body. Otherwise the newest scan
+wins. A footfalled body cannot be a target again, so its row keeps only its
+identity, the flag and the newest observation time. Projection runs even when
+the entity receipt is a duplicate, so spool and archive replays fill the table.
+
+Two rules bound the table. A scan in a system whose projected population is
+above zero stores nothing and removes that body's row. Observations older than
+180 days are refused, and each write removes up to four expired rows. Sticky
+footfalls expire the same way when no scan has refreshed them.
+
+`mark_footfall` records other evidence, such as an organic sample, for an
+existing or new row under the same rules. It needs no position. A missing table
+logs one warning and leaves the rest of the projection running.
 
 ## Validation and measurement
 

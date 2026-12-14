@@ -1,4 +1,4 @@
-import type { CoverageFeed, ImportFeed, Phase, TimingFeed } from "../src/next/feeds";
+import type { CoverageFeed, ImportFeed, Phase, QueryPerformanceFeed, TimingFeed } from "../src/next/feeds";
 
 export function feedFixtures(increment = 0) {
 	const now = Math.floor(Date.now() / 1000);
@@ -52,5 +52,40 @@ export function feedFixtures(increment = 0) {
 		status: "available", sampled_at_unix: now,
 		phases: [phase("import", "decode", 3), phase("import", "store", 68, false), phase("eddn", "write", 12)],
 	};
-	return { coverage, imports, "write-timing": timing };
+	const queryPerformance: QueryPerformanceFeed = {
+		status: "available", sampled_at_unix: now,
+		report: {
+			collector: {
+				state: "collecting", detail: null, skipped_rules: [], age_seconds: 40, last_window_end: observed_at, last_window_age_seconds: 40, window_seconds: 300,
+				omitted_statements: 0, last_error: null, last_error_at: null,
+			},
+			hours: 24, windows: 288,
+			storage: { samples: 5760, stalled_samples: 12, longest_stall_samples: 3, checkpoints: 48, wal_writes: 900, wal_write_mean_ms: 1.25 },
+			finding_counts: { critical: 1, warning: 1, info: 0 },
+			findings: [{
+				rule: "slow_statement", subject: "-9007199254740993", severity: "critical", first_seen: observed_at, last_seen: observed_at,
+				occurrences: 4, evidence: { mean_ms: 2500, read_share: .9, toplevel: true },
+				explanation: "12 completed calls took 2.5 s on average.", suggestion: "Read fewer blocks with a narrower index.",
+				statement: "SELECT name\nFROM edda_galaxy.synthetic WHERE id = $1",
+			}, {
+				rule: "unused_index", subject: "edda_galaxy.synthetic_index", severity: "warning", first_seen: observed_at, last_seen: observed_at,
+				occurrences: 1, evidence: { index_bytes: 1048576 },
+				explanation: "No scan is recorded.", suggestion: "Check rare jobs before dropping it.", statement: null,
+			}],
+			statements: [{
+				query_id: "-9007199254740993", toplevel: true, calls: 12 + increment, total_ms: 30000, mean_ms: 2500, max_ms: 4000, share: .6,
+				read_ms: 27000, temp_written_bytes: 0, longest_running_ms: 4100, lock_wait_samples: 0, collector: false,
+				text: "SELECT name\nFROM edda_galaxy.synthetic WHERE id = $1", components: ["edda-synthetic"], ad_hoc: false,
+				plan: { node: "Nested Loop", rows: 5, plans: [
+					{ node: "Index Scan", relation: "edda_galaxy.synthetic", index: "synthetic_index", rows: 5, index_condition: "(id = $1)" },
+				] },
+				plan_at: observed_at, plan_note: null,
+			}, {
+				query_id: "7", toplevel: false, calls: 1, total_ms: 5, mean_ms: 5, max_ms: null, share: null, read_ms: 0,
+				temp_written_bytes: 2048, longest_running_ms: null, lock_wait_samples: 0, collector: false,
+				text: "SELECT ?", components: [], ad_hoc: true, plan: null, plan_at: null, plan_note: "The statement's parameter types are unknown.",
+			}],
+		},
+	};
+	return { coverage, imports, "write-timing": timing, "query-performance": queryPerformance };
 }

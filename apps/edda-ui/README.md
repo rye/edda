@@ -19,6 +19,7 @@ shows a message with the section links.
 | Live events | `/backend/events` | The collector's live event list and inspector, and voice controls |
 | Backfill | `/backend/backfill` | Import progress and Spansh maintenance |
 | Write timing | `/backend/timing` | Write latency and throughput by phase for imports and EDDN |
+| Query performance | `/backend/query-performance` | Collector state, findings and the costliest database statements |
 | Snapshots | `/backend/snapshots` | Store and import snapshot totals, Spansh coverage, gaps and density |
 | Storage & maintenance | `/backend/storage` | Database sizes, activity and maintenance operations |
 
@@ -75,6 +76,20 @@ done for `edda_galaxy.entity`. The EDDN health card and the
 Galaxy page's coverage timeline also need `SELECT` on
 `edda_galaxy.eddn_worker_status` from migration 0058, which grants it to
 nobody. Without it the timeline still opens, and shows live EDDN as unknown.
+
+`/backend/query-performance` needs migration 0060, and the dashboard login needs
+`SELECT` on the report's tables. Run this in the galaxy database, with the login's
+name:
+
+```sql
+GRANT USAGE ON SCHEMA edda_galaxy TO dashboard_login;
+GRANT SELECT ON edda_galaxy.query_statement, edda_galaxy.query_component,
+	edda_galaxy.query_window, edda_galaxy.query_window_summary,
+	edda_galaxy.query_finding, edda_galaxy.query_collector_status TO dashboard_login;
+```
+
+The login needs no access to `pg_stat_statements`. Until both are done the section
+says which one is missing.
 
 After the restart, open a React route online to register or update the service
 worker under the root scope. An updated worker takes over once every open
@@ -182,6 +197,20 @@ The read runs in a read-only transaction under a 750 ms statement timeout and a
 result for 2 s with its ages advanced. The dashboard database login needs
 `USAGE` on the `edda_galaxy` schema and `SELECT` on
 `edda_galaxy.eddn_worker_status`; without them the feed is `unavailable`.
+
+### Query performance
+
+`/backend/query-performance` reads the report that
+`edda-galaxy-sync performance report` prints: the last 24 hours, with up to 30
+findings and 30 statements. The collector that fills it runs inside
+`edda-galaxy-sync maintain`; see [query performance](../../docs/QUERY-PERFORMANCE.md).
+
+The section shows whether the collector is running and what to do if it is not.
+Each finding gives its likely cause, the evidence and a next step. Each
+statement opens to its full text and an estimated plan. Statement text and plans
+hold placeholders, never the values a query ran with. The feed reports
+`migration_required` when the tables are missing and `permission_required` when
+the login cannot read them.
 
 ### Write timing
 
@@ -424,8 +453,9 @@ boundary. For access beyond loopback, put TLS in front of the UI when carrying
 reader credentials.
 
 Bun serves the legacy shell, assets and session endpoint, the React shell and
-bundle, and seven native feeds under `/v1/dashboard/galaxy/`:
-`write-timing`, `coverage`, `imports`, `density`, `eddn-status`, `explorer` and
+bundle, and eight native feeds under `/v1/dashboard/galaxy/`:
+`write-timing`, `coverage`, `imports`, `query-performance`, `density`,
+`eddn-status`, `explorer` and
 `explorer/tiles/{generation}/{level}/{x}/{z}`. The snapshot feeds share the
 Rust SQL. Native reads preserve the original JSON numeric tokens on the wire. Bun streams other `/v1/*` and
 `/health` routes to Rust, including SSE and both dashboard WebSocket streams.

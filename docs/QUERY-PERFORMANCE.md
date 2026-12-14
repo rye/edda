@@ -78,6 +78,9 @@ edda-galaxy-sync performance report --format json --limit 100
 It prints the collector's state, open findings with the most severe first, and
 the statements with the most execution time. It is read-only.
 
+The dashboard shows the same report at `/backend/query-performance`, for the last
+24 hours and with up to 30 findings and 30 statements.
+
 With `--fail-on critical`, `warning` or `info` it can serve as a check:
 
 | Exit status | Meaning |

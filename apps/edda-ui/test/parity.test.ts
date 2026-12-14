@@ -289,6 +289,49 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 		}
 	});
 
+	test("serves the query performance report to a login that can read only its tables", async () => {
+		const apply = (...args: string[]) => psql("-d", database.name, ...args);
+		async function read() {
+			// A new server each time, because a server reuses a result for 20 s.
+			const reportUi = await start({
+				database: { ...database, user: "edda_fixture_report" },
+				hostname: "127.0.0.1", port: 0, dashboardDir: dashboardSource, trustedDevices: true,
+			});
+			fixturePorts.push(reportUi.server.port!);
+			try {
+				return await (await fetch(new URL("/v1/dashboard/galaxy/query-performance", reportUi.server.url))).text();
+			} finally {
+				await reportUi.close();
+			}
+		}
+		await apply("-c", "CREATE ROLE edda_fixture_report LOGIN");
+		expect(JSON.parse(await read()).status).toBe("permission_required");
+		await apply("-c", "GRANT USAGE ON SCHEMA edda_galaxy TO edda_fixture_report");
+		expect(JSON.parse(await read()).status).toBe("migration_required");
+		await apply("-f", join(repo, "migrations/0060_galaxy_query_performance.sql"));
+		expect(JSON.parse(await read()).status).toBe("permission_required");
+		await apply("-c", `
+			GRANT SELECT ON edda_galaxy.query_statement, edda_galaxy.query_component, edda_galaxy.query_window,
+				edda_galaxy.query_window_summary, edda_galaxy.query_finding, edda_galaxy.query_collector_status
+				TO edda_fixture_report;
+		`);
+		expect(JSON.parse(await read())).toMatchObject({
+			status: "available", report: { hours: 24, windows: 0, collector: { state: "never_ran" }, findings: [], statements: [] },
+		});
+		await apply("-c", `
+			INSERT INTO edda_galaxy.query_statement (query_id, first_seen, last_seen, text)
+			VALUES (-9007199254740993, now(), now(), 'SELECT ?');
+			INSERT INTO edda_galaxy.query_window (window_start, window_end, query_id, calls, total_ms, rows, shared_hit_blocks,
+				shared_read_blocks, read_ms, temp_read_blocks, temp_written_blocks, wal_bytes, running_samples, lock_wait_samples, toplevel)
+			VALUES (now() - interval '5 minutes', now(), -9007199254740993, 9007199254740993, 10, 0, 0, 0, 0, 0, 1, 0, 0, 0, true);
+		`);
+		const body = await read();
+		expect(body).toContain('"calls": 9007199254740993');
+		expect(JSON.parse(body).report.statements).toEqual([expect.objectContaining({
+			query_id: "-9007199254740993", text: "SELECT ?", temp_written_bytes: 8192, components: [], ad_hoc: true,
+		})]);
+	});
+
 	test("serves the Rust legacy shell with one external Bun bridge added", async () => {
 		const [shell, rustShell] = await Promise.all([
 			fetch(new URL("/dashboard", ui.server.url)),

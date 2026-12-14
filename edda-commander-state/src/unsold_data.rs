@@ -919,7 +919,7 @@ pub(crate) fn evidence(event: &Value, sequence: u64) -> Evidence {
 	clippy::cast_sign_loss,
 	reason = "checked to be a whole number in the exact f64 range"
 )]
-fn credits(value: &Value) -> Option<u64> {
+pub(crate) fn credits(value: &Value) -> Option<u64> {
 	value.as_u64().or_else(|| {
 		value
 			.as_f64()

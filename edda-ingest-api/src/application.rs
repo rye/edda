@@ -94,6 +94,18 @@ impl App {
 		})
 		.await
 	}
+	pub(crate) async fn missions(
+		&self,
+		query: edda_domain::query::MissionsQuery,
+	) -> Result<Value, Failure> {
+		let now = std::time::SystemTime::now().into();
+		self.read_journal_indexes(move |indexes, received, gap| {
+			let missions = &indexes.missions;
+			crate::missions::view(missions, &query, now, indexes.through(), received, gap)
+				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_missions_query"))
+		})
+		.await
+	}
 	pub(crate) async fn read_journal_indexes(
 		&self,
 		read: impl FnOnce(&crate::journal_indexes::Indexes, u64, bool) -> Result<Value, Failure>

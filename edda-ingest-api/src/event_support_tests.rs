@@ -14,7 +14,7 @@ const START: &str = "<!-- event table start -->\n";
 const END: &str = "<!-- event table end -->\n";
 
 fn payload(kind: &str) -> Value {
-	json!({
+	let mut payload = json!({
 		"event":kind, "timestamp":"2026-01-01T00:00:00Z",
 		"StarSystem":"Synthetic", "SystemAddress":2, "StarPos":[0.0,0.0,0.0], "BodyID":5,
 		"BodyName":"Synthetic 5", "ScanType":"Analyse", "Body":5, "Species":"$Synthetic_Name;",
@@ -26,7 +26,15 @@ fn payload(kind: &str) -> Value {
 		"Option":"rebuy", "Docked":true, "MarketID":77, "StationName":"Synthetic depot",
 		"ConstructionProgress":0.5, "ConstructionComplete":false, "ConstructionFailed":false,
 		"ResourcesRequired":[{"Name":"$steel_name;","RequiredAmount":10,"ProvidedAmount":5,"Payment":1}],
-	})
+	});
+	let mission = json!({
+		"MissionID":1, "Active":[], "Complete":[], "Failed":[], "NewDestinationSystem":"Synthetic",
+		"ItemsDelivered":1, "TotalItemsToDeliver":2,
+	});
+	for (key, value) in mission.as_object().unwrap() {
+		payload[key] = value.clone();
+	}
+	payload
 }
 
 fn apply(indexes: &mut Indexes, kind: &str) {
@@ -40,8 +48,9 @@ fn apply(indexes: &mut Indexes, kind: &str) {
 	indexes.apply(Some(&value), &stored).unwrap();
 }
 
-/// Docked at a construction depot that has already reported, with a ship and a
-/// list of stored modules, after a death that `Resurrect` can explain.
+/// Docked at a construction depot that has already reported, with a ship, a
+/// list of stored modules and an open mission, after a death that `Resurrect`
+/// can explain.
 fn docked_at_depot() -> Indexes {
 	let mut indexes = Indexes::default();
 	for kind in [
@@ -49,6 +58,7 @@ fn docked_at_depot() -> Indexes {
 		"ColonisationConstructionDepot",
 		"Loadout",
 		"StoredModules",
+		"MissionAccepted",
 		"Died",
 	] {
 		apply(&mut indexes, kind);
@@ -71,7 +81,12 @@ fn body_scanned(indexes: &Indexes) -> bool {
 fn index_readers_are_the_ones_whose_state_changes() {
 	let before = construction(&docked_at_depot());
 	assert_eq!(before["status"], "ok");
-	let Indexes { unsold, ships, .. } = docked_at_depot();
+	let Indexes {
+		unsold,
+		ships,
+		missions,
+		..
+	} = docked_at_depot();
 	for event in JOURNAL_EVENTS {
 		let mut indexes = docked_at_depot();
 		apply(&mut indexes, event.kind);
@@ -80,6 +95,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 			(Reader::BodyScans, body_scanned(&indexes)),
 			(Reader::UnsoldData, indexes.unsold != unsold),
 			(Reader::OwnedShips, indexes.ships != ships),
+			(Reader::Missions, indexes.missions != missions),
 			(Reader::Routes, indexes.routes.signals().next().is_some()),
 		] {
 			assert_eq!(

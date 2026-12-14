@@ -1,0 +1,396 @@
+//! Missions that are open, what each one needs, and how recent ones ended.
+//!
+//! Built from the processed journal prefix, independent of parser checkpoints.
+//! `Missions` is the full list of open missions at its time, without details.
+//! The other mission events apply between two lists and give the details.
+mod rows;
+#[cfg(test)]
+mod tests;
+
+use crate::owned_ships::Source;
+use crate::unsold_data::{credits, evidence, label};
+use chrono::{DateTime, Utc};
+pub use rows::{
+	Cargo, Destination, EndedMission, ListedAs, Mission, OpenMission, Outcome, Passengers,
+	Progress, Redirect, Target,
+};
+use rows::{expiry, short_name};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::{BTreeMap, VecDeque};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+	pub open: usize,
+	/// Only the latest ended missions are kept.
+	pub ended: usize,
+}
+
+pub const LIMITS: Limits = Limits {
+	open: 256,
+	ended: 256,
+};
+
+/// Counts over the whole journal, also when a later list made one irrelevant.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Omissions {
+	/// Missions that did not fit the bound when an event named them.
+	pub open_missions: u64,
+	/// Ended missions older than the ones kept.
+	pub older_ended_missions: u64,
+	/// Events too malformed or too long to use. They changed nothing.
+	pub invalid_events: u64,
+	/// Journal lines that could not be read as an event.
+	pub unreadable_lines: u64,
+}
+
+/// What the missions that have not expired offer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Offered {
+	/// `None` when no mission states a reward.
+	pub credits: Option<u64>,
+	pub missions_without_stated_reward: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Missions {
+	limits: Limits,
+	open: BTreeMap<u64, Mission>,
+	/// The latest one last.
+	ended: VecDeque<EndedMission>,
+	listed: Option<Source>,
+	/// The latest record that may have held a fact which is missing here.
+	missed: Option<u64>,
+	/// The bound has left out an open mission since the last list.
+	truncated: bool,
+	omissions: Omissions,
+}
+
+impl Default for Missions {
+	fn default() -> Self {
+		Self::with_limits(LIMITS)
+	}
+}
+
+impl Missions {
+	#[must_use]
+	pub fn with_limits(limits: Limits) -> Self {
+		Self {
+			limits,
+			open: BTreeMap::new(),
+			ended: VecDeque::new(),
+			listed: None,
+			missed: None,
+			truncated: false,
+			omissions: Omissions::default(),
+		}
+	}
+
+	/// Applies one journal event. Other kinds change nothing.
+	pub fn apply(&mut self, event: &Value, sequence: u64) {
+		let Some(kind) = event["event"].as_str() else {
+			self.unreadable_line(sequence);
+			return;
+		};
+		let source = || Source {
+			event: kind.to_owned(),
+			evidence: evidence(event, sequence),
+		};
+		let applied = match kind {
+			"Missions" => self.list(event, &source()),
+			"MissionAccepted" => self.accept(event, source()),
+			"MissionRedirected" => self.redirect(event, source()),
+			"CargoDepot" => self.progress(event, source()),
+			"MissionCompleted" => self.end_by_event(event, Outcome::Completed, source()),
+			"MissionFailed" => self.end_by_event(event, Outcome::Failed, source()),
+			"MissionAbandoned" => self.end_by_event(event, Outcome::Abandoned, source()),
+			// Another commander starts with other missions.
+			"ClearSavedGame" | "NewCommander" => {
+				*self = Self::with_limits(self.limits);
+				Some(())
+			}
+			_ => return,
+		};
+		if applied.is_none() {
+			self.omissions.invalid_events += 1;
+			self.missed = Some(sequence);
+		}
+	}
+
+	/// Counts a journal line that holds no readable event. It may have been any
+	/// of the events read here.
+	pub fn unreadable_line(&mut self, sequence: u64) {
+		self.omissions.unreadable_lines += 1;
+		self.missed = Some(sequence);
+	}
+
+	/// Replaces the set of open missions and keeps the details known so far.
+	fn list(&mut self, event: &Value, source: &Source) -> Option<()> {
+		let mut rows = BTreeMap::new();
+		for (key, listed_as) in [
+			("Active", Some(ListedAs::Active)),
+			("Complete", Some(ListedAs::Complete)),
+			("Failed", None),
+		] {
+			for row in event[key].as_array()? {
+				// One mission in two states would be a guess.
+				if rows.insert(id(row)?, (listed_as, row)).is_some()
+					|| rows.len() > self.limits.open
+				{
+					return None;
+				}
+			}
+		}
+		let time = time(event);
+		let missing: Vec<u64> = self
+			.open
+			.keys()
+			.copied()
+			.filter(|id| !rows.contains_key(id))
+			.collect();
+		for id in missing {
+			if let Some(mission) = self.open.remove(&id) {
+				let outcome = if mission.expired(time) == Some(true) {
+					Outcome::Expired
+				} else {
+					Outcome::NotListed
+				};
+				self.end(EndedMission::new(mission, outcome, source.clone()));
+			}
+		}
+		for (id, (listed_as, row)) in rows {
+			if listed_as.is_none() && self.ended.iter().any(|e| e.is(id) && e.outcome.is_stated()) {
+				continue;
+			}
+			let mut mission = self
+				.take(id)
+				.unwrap_or_else(|| Mission::unknown(id, source.evidence.sequence));
+			mission.name_from(row, "Name_Localised");
+			mission.passenger_mission = mission
+				.passenger_mission
+				.or(row["PassengerMission"].as_bool());
+			mission.expires_at = mission.expires_at.or_else(|| expiry(row, time));
+			mission.listed_as = listed_as;
+			if listed_as.is_some() {
+				self.open.insert(id, mission);
+			} else {
+				self.end(EndedMission::new(mission, Outcome::Failed, source.clone()));
+			}
+		}
+		self.listed = Some(source.clone());
+		self.truncated = false;
+		Some(())
+	}
+
+	fn accept(&mut self, event: &Value, source: Source) -> Option<()> {
+		let id = id(event)?;
+		self.take(id);
+		let mut mission = Mission::stated(id, event, source.evidence.sequence);
+		mission.accepted = Some(source);
+		self.insert(id, mission);
+		Some(())
+	}
+
+	fn redirect(&mut self, event: &Value, source: Source) -> Option<()> {
+		let id = id(event)?;
+		let destination = |system, station| Destination {
+			star_systems: label(event, system).into_iter().collect(),
+			station_name: label(event, station),
+			settlement_name: None,
+		};
+		let to = destination("NewDestinationSystem", "NewDestinationStation");
+		if to.star_systems.is_empty() {
+			return None;
+		}
+		if let Some(mission) = self.named(id, event, &source) {
+			mission.destination = Some(to);
+			mission.redirected = Some(Redirect {
+				from: destination("OldDestinationSystem", "OldDestinationStation"),
+				source,
+			});
+		}
+		Some(())
+	}
+
+	fn progress(&mut self, event: &Value, source: Source) -> Option<()> {
+		let id = id(event)?;
+		let items_delivered = event["ItemsDelivered"].as_u64()?;
+		let items_total = event["TotalItemsToDeliver"].as_u64()?;
+		if let Some(mission) = self.named(id, event, &source) {
+			// An update by a wing member names no cargo.
+			let before = mission.cargo_progress.take();
+			let commodity = label(event, "CargoType").map(|name| {
+				(
+					short_name(&name).to_ascii_lowercase(),
+					label(event, "CargoType_Localised"),
+				)
+			});
+			let (commodity, commodity_name) = commodity
+				.map(|(commodity, name)| (Some(commodity), name))
+				.or_else(|| before.map(|before| (before.commodity, before.commodity_name)))
+				.unwrap_or_default();
+			mission.cargo_progress = Some(Progress {
+				commodity,
+				commodity_name,
+				update_type: label(event, "UpdateType"),
+				items_collected: event["ItemsCollected"].as_u64(),
+				items_delivered,
+				items_total,
+				items_remaining: items_total.checked_sub(items_delivered),
+				source,
+			});
+		}
+		Some(())
+	}
+
+	fn end_by_event(&mut self, event: &Value, outcome: Outcome, source: Source) -> Option<()> {
+		let id = id(event)?;
+		let mut mission = self
+			.take(id)
+			.unwrap_or_else(|| Mission::unknown(id, source.evidence.sequence));
+		if outcome == Outcome::Completed && mission.accepted.is_none() {
+			// This event repeats most details. Its reward is the one paid.
+			let stated = Mission::stated(id, event, mission.since);
+			mission = Mission {
+				passenger_mission: mission.passenger_mission,
+				expires_at: mission.expires_at,
+				reward: None,
+				destination: mission.destination.or(stated.destination),
+				redirected: mission.redirected,
+				cargo_progress: mission.cargo_progress,
+				listed_as: mission.listed_as,
+				..stated
+			};
+		}
+		let mut ended = EndedMission::new(mission, outcome, source);
+		ended.mission.name_from(event, "LocalisedName");
+		ended.reward_paid = credits(&event["Reward"]);
+		ended.donated = credits(&event["Donated"]);
+		ended.fine = credits(&event["Fine"]);
+		self.end(ended);
+		Some(())
+	}
+
+	fn end(&mut self, ended: EndedMission) {
+		self.ended.push_back(ended);
+		if self.ended.len() > self.limits.ended {
+			self.ended.pop_front();
+			self.omissions.older_ended_missions += 1;
+		}
+	}
+
+	/// Removes the mission from wherever it is.
+	fn take(&mut self, id: u64) -> Option<Mission> {
+		self.open.remove(&id).or_else(|| {
+			let index = self.ended.iter().position(|ended| ended.is(id))?;
+			self.ended.remove(index).map(|ended| ended.mission)
+		})
+	}
+
+	fn insert(&mut self, id: u64, mission: Mission) {
+		if self.open.len() < self.limits.open {
+			self.open.insert(id, mission);
+		} else {
+			self.omissions.open_missions += 1;
+			self.truncated = true;
+		}
+	}
+
+	/// The open mission that a change names. The change proves that a mission is
+	/// open, unless an earlier event ended it: a wing member can report later.
+	fn named(&mut self, id: u64, event: &Value, source: &Source) -> Option<&mut Mission> {
+		if !self.open.contains_key(&id) {
+			if self.ended.iter().any(|e| e.is(id) && e.outcome.is_stated()) {
+				return None;
+			}
+			let mission = self
+				.take(id)
+				.unwrap_or_else(|| Mission::unknown(id, source.evidence.sequence));
+			self.insert(id, mission);
+		}
+		let mission = self.open.get_mut(&id)?;
+		mission.name_from(event, "LocalisedName");
+		Some(mission)
+	}
+
+	/// Open missions at this time: the soonest expiry first, then those without
+	/// a known expiry, then the expired ones.
+	#[must_use]
+	pub fn open(&self, now: DateTime<Utc>) -> Vec<OpenMission<'_>> {
+		let mut rows: Vec<_> = self
+			.open
+			.values()
+			.map(|mission| OpenMission {
+				mission,
+				expired: mission.expired(Some(now)),
+				may_be_outdated: self.missed >= Some(mission.since),
+			})
+			.collect();
+		rows.sort_by_key(|row| {
+			let group = match row.expired {
+				Some(false) => 0,
+				None => 1,
+				Some(true) => 2,
+			};
+			(group, row.mission.expires_at)
+		});
+		rows
+	}
+
+	/// The stated rewards of the missions that have not expired.
+	#[must_use]
+	pub fn offered(&self, now: DateTime<Utc>) -> Offered {
+		let mut offered = Offered::default();
+		let open = self.open.values();
+		for mission in open.filter(|mission| mission.expired(Some(now)) != Some(true)) {
+			if let Some(reward) = mission.reward {
+				let credits = offered.credits.unwrap_or(0);
+				offered.credits = Some(credits.saturating_add(reward));
+			} else {
+				offered.missions_without_stated_reward += 1;
+			}
+		}
+		offered
+	}
+
+	/// Ended missions, the latest first.
+	pub fn ended(&self) -> impl ExactSizeIterator<Item = &EndedMission> {
+		self.ended.iter().rev()
+	}
+
+	/// The last full list of open missions.
+	#[must_use]
+	pub fn listed(&self) -> Option<&Source> {
+		self.listed.as_ref()
+	}
+
+	/// Whether a mission may be missing or no longer open: there is no full
+	/// list, or something was missed since the last one.
+	#[must_use]
+	pub fn may_be_outdated(&self) -> bool {
+		self.truncated
+			|| self
+				.listed
+				.as_ref()
+				.is_none_or(|listed| self.missed >= Some(listed.evidence.sequence))
+	}
+
+	/// Whether the bound has left out an open mission since the last full list.
+	#[must_use]
+	pub fn truncated(&self) -> bool {
+		self.truncated
+	}
+
+	#[must_use]
+	pub fn omissions(&self) -> Omissions {
+		self.omissions
+	}
+}
+
+fn id(event: &Value) -> Option<u64> {
+	event["MissionID"].as_u64()
+}
+
+fn time(event: &Value) -> Option<DateTime<Utc>> {
+	rows::parse_time(&event["timestamp"])
+}

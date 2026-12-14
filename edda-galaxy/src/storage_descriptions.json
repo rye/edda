@@ -6,7 +6,7 @@
 		"evidence": "One row per accepted batch of observations: its time, its source and how many entity rows still use it. Detects duplicates. Unused rows can be deleted 30 days after receipt.",
 		"body_signal": "Biological, geological and other signals on bodies and rings, with coordinates. Derived from the records and EDDN.",
 		"body_value": "Estimated scan value of valuable bodies, with coordinates. Derived from the records and EDDN.",
-		"body_footfall": "Discovery, mapping and footfall flags last reported for landable planets outside populated systems, with coordinates. Derived from EDDN scans. Reports older than 180 days are deleted.",
+		"body_footfall": "Discovery, mapping and footfall flags last reported for landable planets outside populated systems, with coordinates. Derived from EDDN scans and exobiology scans. Reports older than 180 days are deleted.",
 		"station_stock": "Newest reported list of the modules or ships that each station sells, and when it was seen. Comes only from EDDN.",
 		"body_organic": "Species that public exobiology scans reported on a body, with the first and last time. Comes only from EDDN.",
 		"explorer_tile": "Prebuilt map tiles for the galaxy explorer. Derived from entity.",

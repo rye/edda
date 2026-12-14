@@ -104,37 +104,38 @@ pub async fn replay_footfall(db: &mut PgConnection, envelope: &Value) -> Result<
 }
 
 /// Record evidence of a footfall other than a Scan flag, such as an organic
-/// sample taken on the surface. Marks an existing or new row as footfalled.
+/// sample taken on the surface. Marks an existing or new row as footfalled, and
+/// returns whether the row is new or changed.
 ///
-/// The caller must admit only Live observations and should run this in the
-/// message's transaction. Observations outside the accepted time range and
-/// bodies in populated systems are ignored, as for scans.
+/// The caller must admit only Live observations. Observations outside the accepted
+/// time range and bodies in populated systems are ignored, as for scans.
 ///
-/// # Errors
-/// Returns an error if the database write fails.
-pub async fn mark_footfall(
+/// Every writer locks its footfall row after all other rows, and one body per
+/// transaction, so that writers cannot deadlock.
+pub(crate) async fn mark_footfall(
 	db: &mut PgConnection,
-	system_address: u64,
-	body_id: u64,
+	system_address: &str,
+	body_id: &str,
 	observed_at: DateTime<Utc>,
-) -> Result<()> {
+) -> Result<bool> {
 	let observation = Observation {
-		system_address: &system_address.to_string(),
-		body_id: &body_id.to_string(),
+		system_address,
+		body_id,
 		observed_at,
 		state: State::Footfalled,
 	};
 	write(db, &observation, Utc::now()).await
 }
 
+/// Returns whether the observation's row is new or changed.
 async fn write(
 	db: &mut PgConnection,
 	observation: &Observation<'_>,
 	now: DateTime<Utc>,
-) -> Result<()> {
+) -> Result<bool> {
 	let oldest = now - RETENTION;
 	if observation.observed_at < oldest || observation.observed_at > now + TimeDelta::days(1) {
-		return Ok(());
+		return Ok(false);
 	}
 	// Footfall reports in populated systems are unreliable, and their bodies
 	// are not useful targets. The jsonpath matches only a positive number.
@@ -154,7 +155,7 @@ async fn write(
 				"warning: body footfall: table missing; run migrate (migration 0065). Projection continues"
 			);
 		});
-		return Ok(());
+		return Ok(false);
 	}
 	if populated {
 		// The row may predate the population report.
@@ -166,9 +167,9 @@ async fn write(
 		.bind(observation.body_id)
 		.execute(db)
 		.await?;
-		return Ok(());
+		return Ok(false);
 	}
-	upsert(db, observation).await?;
+	let changed = upsert(db, observation).await?;
 	// Skipping rows locked by another writer keeps this free of lock waits.
 	sqlx::query(
 		"DELETE FROM edda_galaxy.body_footfall WHERE ctid = ANY(ARRAY(
@@ -181,10 +182,10 @@ async fn write(
 	.bind(PRUNE_LIMIT)
 	.execute(db)
 	.await?;
-	Ok(())
+	Ok(changed)
 }
 
-async fn upsert(db: &mut PgConnection, observation: &Observation<'_>) -> Result<()> {
+async fn upsert(db: &mut PgConnection, observation: &Observation<'_>) -> Result<bool> {
 	let (position, distance_to_arrival_ls, was_discovered, was_mapped) = match observation.state {
 		State::Footfalled => ([None; 3], None, None, None),
 		State::NotReported {
@@ -199,7 +200,7 @@ async fn upsert(db: &mut PgConnection, observation: &Observation<'_>) -> Result<
 			was_mapped,
 		),
 	};
-	sqlx::query(include_str!("footfall.sql"))
+	let result = sqlx::query(include_str!("footfall.sql"))
 		.bind(position[0])
 		.bind(position[1])
 		.bind(position[2])
@@ -212,7 +213,7 @@ async fn upsert(db: &mut PgConnection, observation: &Observation<'_>) -> Result<
 		.bind(observation.body_id)
 		.execute(db)
 		.await?;
-	Ok(())
+	Ok(result.rows_affected() > 0)
 }
 
 fn instant(at: DateTime<Utc>) -> String {

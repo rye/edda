@@ -228,10 +228,6 @@ async fn only_live_scans_add_species_and_nothing_else_is_claimed() -> Result<()>
 	assert!(!report.ignored && !report.duplicate);
 	let after: String = sqlx::query_scalar(signals).fetch_one(&mut db).await?;
 	assert_eq!(after, before);
-	let footfall: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.body_footfall")
-		.fetch_one(&mut db)
-		.await?;
-	assert_eq!(footfall, 0);
 	pg.stop().await?;
 	Ok(())
 }
@@ -275,6 +271,15 @@ async fn one_body_is_found_through_the_primary_key() -> Result<()> {
 			"{plan}"
 		);
 	}
+	let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {VISITED}"))
+		.bind("4500")
+		.bind("2")
+		.bind(1_000_i64)
+		.fetch_all(&mut db)
+		.await?;
+	let plan = plan.join("\n");
+	assert!(plan.contains("Index Cond: (ROW(system_address"), "{plan}");
+	assert!(!plan.contains("Sort"), "{plan}");
 	assert_eq!(read_body_organic(&mut db, 4500, 2).await?.len(), 2);
 	assert_eq!(read_body_organic(&mut db, 9, 7).await?.len(), 100);
 	pg.stop().await?;

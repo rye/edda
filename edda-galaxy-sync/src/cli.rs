@@ -2,11 +2,10 @@ use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, Patience, REBOOTSTRAP_PIN,
 	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
 	check_import_interrupt, checkpoint, classify_history, configure_scope, coverage, db, download,
-	explorer_tiles, footfall_replay::replay_footfall, gaps, guarded_listen, import,
-	import_interrupted, import_signals, import_with_shutdown, init, interruptible_blocking, load,
-	lock, maintenance, maintenance_coverage_status, order_archives, parser, performance, replay,
-	reporting, retention, retry_rejected, scope, shard_queue, spansh_chain, spool, status, worker,
-	write_timing,
+	explorer_tiles, footfall_replay, gaps, guarded_listen, import, import_interrupted,
+	import_signals, import_with_shutdown, init, interruptible_blocking, load, lock, maintenance,
+	maintenance_coverage_status, order_archives, parser, performance, replay, reporting, retention,
+	retry_rejected, scope, shard_queue, spansh_chain, spool, status, worker, write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
@@ -395,6 +394,22 @@ pub(super) enum Command {
 		#[arg(long)]
 		through: Option<u64>,
 	},
+	/// Mark bodies whose exobiology scans were stored before they counted as footfall evidence.
+	///
+	/// Reads stored species, not the capture spool, and writes only footfall
+	/// rows. It can run beside the worker. Repeating or interrupting it is safe.
+	ReplayOrganicFootfall {
+		/// Start after this body, given as `SYSTEM_ADDRESS:BODY_ID`, such as the reported `last`.
+		#[arg(long, value_parser = footfall_replay::body_key)]
+		after: Option<edda_galaxy::organic::BodyKey>,
+		/// Most bodies read in one run.
+		#[arg(
+			long,
+			default_value_t = 1_000_000,
+			value_parser = clap::value_parser!(u64).range(1..)
+		)]
+		limit: u64,
+	},
 	Purge {
 		#[arg(long)]
 		before: String,
@@ -510,7 +525,9 @@ impl Command {
 			Self::FillGaps { .. } => "edda-archive-fill-gaps",
 			Self::Backfill(options) => options.component(),
 			Self::ExplorerTiles(_) => "edda-explorer-tiles",
-			Self::ReplayFootfall { .. } => "edda-footfall-replay",
+			Self::ReplayFootfall { .. } | Self::ReplayOrganicFootfall { .. } => {
+				"edda-footfall-replay"
+			}
 			Self::Replay(_) => "edda-eddn-replay",
 			Self::Migrate => "edda-galaxy-migrate",
 			Self::CoverageSnapshot { .. } => "edda-coverage-snapshot",
@@ -1249,8 +1266,16 @@ async fn dispatch() -> Result<()> {
 			}
 		}
 		Command::ReplayFootfall { from, through } => {
+			let url = c.database_url.as_deref();
 			let report =
-				replay_footfall(&c.root, c.database_url.as_deref(), from, through, &guard).await?;
+				footfall_replay::replay_footfall(&c.root, url, from, through, &guard).await?;
+			println!("{report}");
+		}
+		Command::ReplayOrganicFootfall { after, limit } => {
+			let url = c.database_url.as_deref();
+			let report =
+				footfall_replay::replay_organic_footfall(&c.root, url, after, limit, &guard)
+					.await?;
 			println!("{report}");
 		}
 		Command::Purge {

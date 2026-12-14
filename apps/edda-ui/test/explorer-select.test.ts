@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import type { Camera } from "../src/next/explorer/camera";
+import { drawRange, minDrawRange, projection, type Camera } from "../src/next/explorer/camera";
+import { columnTester } from "../src/next/explorer/select";
 import { defaultBudgets, selectTiles, type Budgets, type Selection, type TileLookup } from "../src/next/explorer/select";
 import { childIndex, parentId, tileKey, type Tile } from "../src/next/explorer/tile-format";
 import { random, sharedPyramid } from "./explorer-fixtures";
@@ -91,6 +92,25 @@ test("zooming in on Sol reaches leaves in 2D and 3D", () => {
 		const far = selectTiles(manifest, { ...camera, distance: 300_000 }, viewport, everything);
 		expect(Math.max(...far.draws.map(draw => draw.tile.level))).toBeLessThanOrEqual(3);
 	}
+});
+
+test("a 3D view close to a system selects only tiles within its draw range", () => {
+	expect([drawRange(2), drawRange(20)]).toEqual([minDrawRange, minDrawRange]);
+	expect(drawRange(60)).toBeCloseTo(168);
+	// A view of the galaxy reaches all of it.
+	expect(drawRange(100_000)).toBeGreaterThan(1_000_000);
+	const camera: Camera = { mode: "3d", target: { x: 0, y: 0, z: 0 }, distance: 20, yaw: 0, pitch: 8 };
+	expect(projection({ ...camera, mode: "2d" }, viewport).far).toBe(Infinity);
+	const p = projection(camera, viewport);
+	expect(p.far).toBe(minDrawRange);
+	const test = columnTester(manifest, p);
+	const selection = selectTiles(manifest, camera, viewport, everything);
+	assertConsistent(selection);
+	// Looking almost along the plane, every tile drawn below the root's children reaches into the range.
+	for (const draw of selection.draws) if (draw.tile.level > 1) expect(test.distance(draw.tile)).toBeLessThan(p.far);
+	// The same view in 2D has no range, and a view from far away keeps its horizon.
+	const wide = selectTiles(manifest, { ...camera, distance: 5000 }, viewport, everything);
+	expect(wide.draws.some(draw => draw.tile.level > 1 && test.distance(draw.tile) > 10_000)).toBe(true);
 });
 
 test("is deterministic and orders requests by size on screen", () => {

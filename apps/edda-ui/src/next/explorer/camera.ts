@@ -27,6 +27,24 @@ export const maxPitch = 89.9;
 export const flyDurationMs = 600;
 export const systemDistance = 60;
 export const defaultPitch = 45;
+/**
+ * How far from the eye a 3D view draws: `drawRangeFactor` times the distance
+ * to its target when close, a multiple that doubles with every
+ * `drawRangeWiden` light years of that distance, and never less than
+ * `minDrawRange`. Close to a system the view is the stars around it, not
+ * the whole disc seen edge-on behind them; a view of a region or of the
+ * galaxy reaches all of it.
+ */
+export const drawRangeFactor = 2.5;
+export const drawRangeWiden = 500;
+export const minDrawRange = 60;
+/** Share of the draw range past which items fade out. */
+export const drawFadeFrom = 0.4;
+/** Light years from the eye at which a 3D view stops drawing. */
+export function drawRange(distance: number) {
+	const d = clampDistance(distance);
+	return Math.max(minDrawRange, drawRangeFactor * d * (1 + d / drawRangeWiden));
+}
 const radians = Math.PI / 180;
 const tanHalf = Math.tan(fovDegrees / 2 * radians);
 
@@ -61,6 +79,8 @@ export interface Projection {
 	up: Vec3;
 	forward: Vec3;
 	near: number;
+	/** Light years from the eye past which nothing is drawn (`drawRange`); infinite in 2D. */
+	far: number;
 	tanX: number;
 	tanY: number;
 	target: Vec3;
@@ -88,7 +108,7 @@ export function projection(camera: Camera, viewport: Viewport): Projection {
 	const eye = { x: target.x - forward.x * distance, y: target.y - forward.y * distance, z: target.z - forward.z * distance };
 	return {
 		mode: camera.mode, width, height, cx: width / 2, cy: height / 2, focal, scale: focal / distance,
-		eye, right, up, forward, near: distance * 1e-4, tanX: tanHalf * width / height, tanY: tanHalf, target: { ...target }, distance,
+		eye, right, up, forward, near: distance * 1e-4, far: flat ? Infinity : drawRange(distance), tanX: tanHalf * width / height, tanY: tanHalf, target: { ...target }, distance,
 	};
 }
 

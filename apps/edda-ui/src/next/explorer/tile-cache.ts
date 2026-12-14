@@ -1,7 +1,7 @@
 // Tile requests and the decoded-tile cache ("Selection and budgets"): at
 // most four requests at a time, aborted when their tile leaves the
-// selection, and a 256-entry LRU of decoded tiles. DOM-free; the caller
-// supplies the fetch.
+// selection, and a 256-entry LRU of decoded tiles that never evicts a tile
+// the latest selection read. DOM-free; the caller supplies the fetch.
 import { decodeTile, parseTileKey, tilePath, TileFormatError, type Tile } from "./tile-format";
 
 /** Resolves the uncompressed tile bytes, "absent" for a 404, or rejects. */
@@ -23,6 +23,11 @@ export class TileCache {
 	private readonly entries = new Map<string, Tile | "absent">();
 	private readonly flights = new Map<string, Flight>();
 	private readonly retryAt = new Map<string, number>();
+	/** The selection round in which each entry was last read by `lookup` or stored for `want`. */
+	private readonly usedIn = new Map<string, number>();
+	/** Counts selection rounds: the lookups of one walk, closed by its `want`. */
+	private round = 0;
+	private readSinceWant = false;
 	private queue: string[] = [];
 	private disposed = false;
 	/** Failed requests since creation, and the most recent failure. */
@@ -45,6 +50,8 @@ export class TileCache {
 		if (value !== undefined) {
 			this.entries.delete(key);
 			this.entries.set(key, value);
+			this.usedIn.set(key, this.round);
+			this.readSinceWant = true;
 		}
 		return value;
 	};
@@ -60,6 +67,11 @@ export class TileCache {
 	 */
 	want(keys: readonly string[]) {
 		if (this.disposed) return;
+		// The walk that produced `keys` is now the one whose tiles eviction spares.
+		if (this.readSinceWant) {
+			this.round++;
+			this.readSinceWant = false;
+		}
 		const wanted = new Set(keys);
 		for (const [key, flight] of this.flights) {
 			if (flight.pinned || wanted.has(key)) continue;
@@ -73,8 +85,13 @@ export class TileCache {
 
 	/** Loads one tile regardless of the wanted list (the stale search). Rejects on failure. */
 	load(key: string): Promise<Tile | "absent"> {
-		const cached = this.lookup(key);
-		if (cached !== undefined) return Promise.resolve(cached);
+		// Read without `lookup`, so a search's tiles stay evictable.
+		const cached = this.entries.get(key);
+		if (cached !== undefined) {
+			this.entries.delete(key);
+			this.entries.set(key, cached);
+			return Promise.resolve(cached);
+		}
 		const flight = this.flights.get(key);
 		if (flight) {
 			flight.pinned = true;
@@ -98,14 +115,14 @@ export class TileCache {
 	private start(key: string, pinned: boolean): Flight {
 		const controller = new AbortController();
 		const id = parseTileKey(key);
-		const promise = this.fetchTile(tilePath(this.generation, id), controller.signal).then(bytes => {
+		const flight = { controller, pinned } as Flight;
+		flight.promise = this.fetchTile(tilePath(this.generation, id), controller.signal).then(bytes => {
 			const tile = bytes === "absent" ? "absent" as const : decodeTile(bytes, id);
-			if (!controller.signal.aborted && !this.disposed) this.store(key, tile);
+			if (!controller.signal.aborted && !this.disposed) this.store(key, tile, flight.pinned);
 			return tile;
 		});
-		const flight: Flight = { controller, promise, pinned };
 		this.flights.set(key, flight);
-		promise.then(() => this.finish(key, flight), error => {
+		flight.promise.then(() => this.finish(key, flight), error => {
 			if (!controller.signal.aborted && !this.disposed) {
 				this.failures++;
 				this.lastError = error;
@@ -124,10 +141,23 @@ export class TileCache {
 		this.onChange();
 	}
 
-	private store(key: string, tile: Tile | "absent") {
+	private store(key: string, tile: Tile | "absent", pinned: boolean) {
 		this.retryAt.delete(key);
 		this.entries.delete(key);
 		this.entries.set(key, tile);
-		while (this.entries.size > this.capacity) this.entries.delete(this.entries.keys().next().value!);
+		// A tile the selection asked for is kept until the next walk can read it.
+		if (pinned) this.usedIn.delete(key);
+		else this.usedIn.set(key, this.round);
+		if (this.entries.size <= this.capacity) return;
+		// Least recently used first, but never a tile the latest selection read:
+		// it would be requested again at once, evicting another tile in turn, and
+		// evicting the root blanks the map. A selection that reads more tiles
+		// than the capacity holds the cache above it until the view changes.
+		for (const candidate of this.entries.keys()) {
+			if ((this.usedIn.get(candidate) ?? -Infinity) >= this.round - 1) continue;
+			this.entries.delete(candidate);
+			this.usedIn.delete(candidate);
+			if (this.entries.size <= this.capacity) break;
+		}
 	}
 }

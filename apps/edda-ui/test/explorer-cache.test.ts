@@ -95,6 +95,42 @@ test("the cache evicts the least recently used tile and retries failures after a
 	expect(cache.failures).toBe(2);
 });
 
+test("the cache keeps every tile the latest selection read, even beyond its capacity", async () => {
+	const { calls, fetchTile } = deferredFetch();
+	const cache = new TileCache("9", fetchTile, undefined, 2);
+	const fill = async (wanted: string[]) => {
+		const from = calls.length;
+		cache.want(wanted);
+		for (const call of calls.slice(from)) {
+			const [x] = call.path.split("/").slice(-2);
+			call.resolve(leaf(5, Number(x), 0));
+		}
+		await settle();
+	};
+	await fill(keys(2));
+	// A walk that reads both tiles and asks for two more: neither read tile may go, or the next walk would ask for it again.
+	for (const key of keys(2)) cache.lookup(key);
+	await fill(keys(4).slice(2));
+	expect(keys(4).map(key => cache.lookup(key) !== undefined)).toEqual([true, true, true, true]);
+	expect(cache.size).toBe(4);
+	cache.want([]);
+	// The view moves on: the next walk reads only the last tile, and a new arrival evicts down to the capacity.
+	cache.lookup("5/3/0");
+	await fill(["5/4/0"]);
+	expect(cache.size).toBe(2);
+	expect(cache.lookup("5/3/0")).toBeDefined();
+	expect(cache.lookup("5/4/0")).toBeDefined();
+	// A search's tiles never hold the cache above its capacity.
+	cache.want([]);
+	for (const x of [6, 7, 8]) {
+		const loaded = cache.load(`5/${x}/0`);
+		calls.at(-1)!.resolve(leaf(5, x, 0));
+		await loaded;
+	}
+	expect(cache.size).toBe(2);
+	cache.dispose();
+});
+
 const grid: DensityGrid = {
 	width: 4, height: 4, cell_ly: 1000, origin_x: -2000, origin_z: -2000,
 	cells: [[0, 0, 10, 1, [1, 1, 1, 1, 1, 2, 3, 0]], [2, 3, 50, 5, [0, 0, 0, 0, 10, 20, 20, 0]], [3, 1, 5, 0, [5, 0, 0, 0, 0, 0, 0, 0]]],

@@ -67,7 +67,7 @@ records a verified 33,369-record real journal replay, current verification lanes
 Windows source/build preparation and remaining deployment prerequisites. The
 [journal event table](docs/JOURNAL-EVENT-SUPPORT.md) says which event kinds are
 modeled, kept raw or still unsupported, and which parser version recognizes each;
-parser 3 supports explicit [SQL upgrades](docs/COMMANDER-PARSER-UPGRADE.md).
+parsers 3 and 4 support explicit [SQL upgrades](docs/COMMANDER-PARSER-UPGRADE.md).
 A [read-only inventory audit](docs/JOURNAL-INVENTORY-AUDIT.md) compares calculated
 counts with later snapshots; the copied history has nine category discrepancies
 across five session starts, so event recognition and count agreement remain

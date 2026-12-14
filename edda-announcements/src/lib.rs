@@ -710,6 +710,17 @@ mod tests {
 			}
 		}
 		let registered = |kind: &&str| edda_commander_state::event_support::find(kind).is_some();
+		// Try every quoted word in the narrator as a kind, so that one with its own
+		// sentence can't be left out of the registry.
+		for word in include_str!("../../edda-event-narration/src/lib.rs")
+			.split('"')
+			.filter(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric()))
+		{
+			let generic = format!("Journal event {word} received.");
+			let own = edda_event_narration::narrate(&serde_json::json!({"event":word}))
+				.is_some_and(|narration| narration.text != generic);
+			assert!(!own || registered(&word), "{word}");
+		}
 		assert!(SCORING_CONTEXT_EVENTS.iter().all(registered));
 		assert!(SYSTEM_CONTEXT_EVENTS.iter().all(registered));
 		assert!(CARGO_CONTEXT_EVENTS.iter().all(registered));

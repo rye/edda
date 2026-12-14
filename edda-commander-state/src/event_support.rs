@@ -10,7 +10,7 @@ pub enum Reader {
 	/// `Projection::confirmed_location`.
 	Location,
 	/// `Projection::material_inventory`, the only reader whose result depends
-	/// on the parser version.
+	/// on which kinds the parser version recognizes.
 	Materials,
 	/// `edda_exploration::ExplorationState`.
 	Exploration,
@@ -39,8 +39,9 @@ impl Reader {
 	}
 }
 
-/// Use in the announcement client only. It starts empty at each connection and
-/// keeps nothing, so it never makes an event kind modeled.
+/// Use by the announcement policy in the event client and in the API's dashboard
+/// voice. The policy starts empty at each connection and keeps nothing, so it
+/// never makes an event kind modeled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiveUse {
 	/// Current-system evidence for exploration alerts.
@@ -66,7 +67,7 @@ impl LiveUse {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gap {
 	pub question: &'static str,
-	/// Open GitHub issues that cover the question.
+	/// Open GitHub issues that cover the question, at least in part.
 	pub issues: &'static [u32],
 }
 
@@ -179,11 +180,14 @@ const COMMUNITY_GOALS: Gap = gap(
 	&[],
 );
 const CLAIMS: Gap = gap("Which systems have I claimed for colonization?", &[]);
+const DELIVERIES: Gap = gap("How much have I delivered to each depot?", &[]);
+const FOOTFALL: Gap = gap("Which bodies have I walked on?", &[]);
 const CARRIER: Gap = gap("Is a fleet carrier jump pending, and to where?", &[]);
 
 const RUNNING_COST: &str = "Service cost; only a full credit ledger would need it.";
 const COMBAT_MOMENT: &str = "Momentary ship or combat state.";
-const DOCKING: &str = "Momentary clearance; Docked and Undocked record the result.";
+const DOCKING: &str = "Momentary clearance; Docked records an arrival.";
+const MODULE_HEALTH: &str = "Momentary repair; Loadout reports the current module health.";
 const SOCIAL: &str = "Social activity involving other players.";
 const ON_FOOT: &str = "On-foot gear; no read covers on-foot play.";
 const CREW: &str = "NPC crew; no read depends on it.";
@@ -248,7 +252,7 @@ use Reader::{BodyContext, BodyScans, Construction, Exploration, Location, Materi
 
 /// Sorted by kind.
 pub const JOURNAL_EVENTS: &[JournalEvent] = &[
-	raw("AfmuRepairs", 3, RUNNING_COST),
+	raw("AfmuRepairs", 3, MODULE_HEALTH),
 	modeled("ApproachBody", 1, &[BodyContext], &[], None),
 	raw(
 		"ApproachSettlement",
@@ -310,7 +314,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		&[Construction],
 		&[Narrated],
-		None,
+		Some(DELIVERIES),
 	),
 	open("ColonisationSystemClaim", 3, CLAIMS),
 	raw(
@@ -344,12 +348,16 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		"Type of a scanned data link, without its contents.",
 	),
 	open("Died", 3, UNSOLD),
-	raw("Disembark", 3, SRV_FIGHTER).live(&[Narrated]),
+	open("Disembark", 3, FOOTFALL).live(&[Narrated]),
 	raw("DockFighter", 3, SRV_FIGHTER),
 	raw("DockSRV", 3, SRV_FIGHTER).live(&[Narrated]),
 	modeled("Docked", 3, &[Construction], &[Narrated], None),
 	raw("DockingCancelled", 4, DOCKING),
-	raw("DockingDenied", 3, DOCKING),
+	raw(
+		"DockingDenied",
+		3,
+		"Momentary refusal; a later request can succeed.",
+	),
 	raw("DockingGranted", 3, DOCKING),
 	raw("DockingRequested", 3, DOCKING),
 	raw("DockingTimeout", 4, DOCKING),
@@ -480,7 +488,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	open("Promotion", 3, STANDING),
 	open("ProspectedAsteroid", 3, MINING),
 	open("Rank", 3, STANDING),
-	raw("RebootRepair", 3, RUNNING_COST),
+	raw("RebootRepair", 3, MODULE_HEALTH),
 	raw("ReceiveText", 3, "Private messages and NPC chatter."),
 	open("RedeemVoucher", 3, VOUCHERS),
 	open("RefuelAll", 3, ROUTE),
@@ -491,11 +499,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	open("Reputation", 3, STANDING),
 	open("ReservoirReplenished", 3, ROUTE),
 	raw("RestockVehicle", 3, RUNNING_COST),
-	raw(
-		"Resurrect",
-		3,
-		"Rebuy choice and cost; Died records the loss.",
-	),
+	open("Resurrect", 3, SHIPS),
 	modeled(
 		"SAAScanComplete",
 		1,
@@ -605,7 +609,10 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 mod tests {
 	use super::*;
 	use crate::route_journal::RouteJournal;
-	use crate::{MATERIAL_NEUTRAL_PARSER_VERSION, Projection, StoredRecord};
+	use crate::{
+		MATERIAL_NEUTRAL_PARSER_VERSION, Projection, REDUCER_VERSION, StoredRecord,
+		require_supported_versions,
+	};
 	use serde_json::{Value, json};
 	use std::collections::BTreeSet;
 
@@ -655,7 +662,8 @@ mod tests {
 	}
 
 	fn recognized_since(kind: &str) -> Option<u32> {
-		(1..=MATERIAL_NEUTRAL_PARSER_VERSION)
+		(1..=u32::MAX)
+			.take_while(|version| require_supported_versions(*version, REDUCER_VERSION).is_ok())
 			.find(|version| apply(&mut projection(*version), &payload(kind)) != "unsupported_event")
 	}
 

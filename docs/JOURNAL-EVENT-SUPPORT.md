@@ -9,15 +9,16 @@ After that, "recognized" and "modeled" are different claims:
   marks the inventory incomplete.
 - **Modeled** means that state rebuilt from the archive uses the event.
 
-[Parser versions](#parser-versions) covers recognition.
+[Parser versions](#parser-versions) covers recognition. A kind that is not in the
+table is unknown to every parser version and marks the inventory incomplete.
 
 ## Event table
 
 | Status | Meaning |
 | --- | --- |
-| modeled | At least one reader below uses the event. A note says which useful facts it still leaves. |
+| modeled | At least one reader below uses the event. A note names a useful question that its facts could still answer. |
 | raw only | Kept in the archive and deliberately not modeled, for the reason given. |
-| unsupported | Holds useful facts that no reader uses. The note is the question a model would answer, with its issue if one is open. |
+| unsupported | Holds useful facts that no reader uses. The note is the question a model would answer, with any open issue that covers at least part of it. |
 
 **Read by** names private state that is rebuilt from the archive:
 
@@ -31,9 +32,9 @@ After that, "recognized" and "modeled" are different claims:
 | body scans | Which bodies have a `Scan` | `GET /v1/commander/body-scans` | any |
 | routes | When routes were plotted and cleared; `NavRoute.json` has the waypoints | `GET /v1/commander/routes` | any |
 
-**Live use** is limited to the [event client](EVENT-CLIENT.md), which starts
-empty at each connection and keeps no history. `alerts` feeds exploration
-alerts for the current system. `load size` sets or forgets the cargo capacity
+**Live use** is the announcement policy behind the [event client](EVENT-CLIENT.md)
+and the dashboard voice. It starts empty at each connection and keeps no history.
+`alerts` feeds exploration alerts for the current system. `load size` sets or forgets the cargo capacity
 used to count construction loads. `narrated` means that the kind has its own
 sentence; a client can subscribe to any other kind and hear a generic one. None
 of these makes an event modeled.
@@ -58,7 +59,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 <!-- event table start -->
 | Event | Status | Read by | Live use | EDDN | Parser | Reason or open question |
 | --- | --- | --- | --- | --- | --- | --- |
-| `AfmuRepairs` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
+| `AfmuRepairs` | raw only | | | | 3 | Momentary repair; Loadout reports the current module health. |
 | `ApproachBody` | modeled | body context | | | 1 | |
 | `ApproachSettlement` | raw only | | | `approachsettlement/1` | 3 | Public settlement facts; the galaxy store takes them from EDDN. |
 | `AsteroidCracked` | unsupported | | | | 3 | What did I mine, where, and at what rate? [#203](https://github.com/rye/edda/issues/203) |
@@ -79,7 +80,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `CollectCargo` | raw only | | | | 3 | Cargo gained in flight; Cargo.json has the resulting hold. |
 | `ColonisationBeaconDeployed` | raw only | | | | 3 | Carries no fields that identify the site. |
 | `ColonisationConstructionDepot` | modeled | construction | narrated | | 3 | |
-| `ColonisationContribution` | modeled | construction | narrated | | 3 | |
+| `ColonisationContribution` | modeled | construction | narrated | | 3 | Not read yet: How much have I delivered to each depot? |
 | `ColonisationSystemClaim` | unsupported | | | | 3 | Which systems have I claimed for colonization? |
 | `Commander` | raw only | | | | 1 | Commander name and ID; private identity that no read needs. |
 | `CommitCrime` | unsupported | | narrated | | 3 | Which fines and bounties do I owe, and to whom? |
@@ -96,15 +97,15 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `CrimeVictim` | raw only | | | | 3 | Crime by somebody else; the commander owes nothing. |
 | `DataScanned` | raw only | | | | 3 | Type of a scanned data link, without its contents. |
 | `Died` | unsupported | | | | 3 | Which exploration and exobiology data is unsold, and what is it worth? [#199](https://github.com/rye/edda/issues/199) |
-| `Disembark` | raw only | | narrated | | 3 | Vehicle change; Status.json reports the current vehicle. |
+| `Disembark` | unsupported | | narrated | | 3 | Which bodies have I walked on? |
 | `DockFighter` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
 | `DockSRV` | raw only | | narrated | | 3 | Vehicle change; Status.json reports the current vehicle. |
 | `Docked` | modeled | construction | narrated | `journal/1` | 3 | |
-| `DockingCancelled` | raw only | | | | 4 | Momentary clearance; Docked and Undocked record the result. |
-| `DockingDenied` | raw only | | | | 3 | Momentary clearance; Docked and Undocked record the result. |
-| `DockingGranted` | raw only | | | | 3 | Momentary clearance; Docked and Undocked record the result. |
-| `DockingRequested` | raw only | | | | 3 | Momentary clearance; Docked and Undocked record the result. |
-| `DockingTimeout` | raw only | | | | 4 | Momentary clearance; Docked and Undocked record the result. |
+| `DockingCancelled` | raw only | | | | 4 | Momentary clearance; Docked records an arrival. |
+| `DockingDenied` | raw only | | | `dockingdenied/1` | 3 | Momentary refusal; a later request can succeed. |
+| `DockingGranted` | raw only | | | `dockinggranted/1` | 3 | Momentary clearance; Docked records an arrival. |
+| `DockingRequested` | raw only | | | | 3 | Momentary clearance; Docked records an arrival. |
+| `DockingTimeout` | raw only | | | | 4 | Momentary clearance; Docked records an arrival. |
 | `EjectCargo` | raw only | | | | 3 | Cargo lost in flight; Cargo.json has the resulting hold. |
 | `Embark` | raw only | | narrated | | 3 | Vehicle change; Status.json reports the current vehicle. |
 | `EngineerContribution` | unsupported | | | | none | Which materials did this use or add? |
@@ -166,7 +167,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `MultiSellExplorationData` | unsupported | | | | 3 | Which exploration and exobiology data is unsold, and what is it worth? [#199](https://github.com/rye/edda/issues/199) |
 | `Music` | raw only | | | | 3 | Soundtrack cue. |
 | `NavBeaconScan` | unsupported | | | `navbeaconscan/1` | 3 | How much of this system have I scanned? |
-| `NavRoute` | modeled | routes | | | 3 | |
+| `NavRoute` | modeled | routes | | `navroute/1` | 3 | |
 | `NavRouteClear` | modeled | routes | | | 3 | |
 | `NpcCrewPaidWage` | raw only | | | | 3 | NPC crew; no read depends on it. |
 | `Outfitting` | raw only | | | | 3 | Announces Outfitting.json, which holds the stock. |
@@ -182,7 +183,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `Promotion` | unsupported | | | | 3 | What are my ranks and reputation, and how close is the next rank? |
 | `ProspectedAsteroid` | unsupported | | | | 3 | What did I mine, where, and at what rate? [#203](https://github.com/rye/edda/issues/203) |
 | `Rank` | unsupported | | | | 3 | What are my ranks and reputation, and how close is the next rank? |
-| `RebootRepair` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
+| `RebootRepair` | raw only | | | | 3 | Momentary repair; Loadout reports the current module health. |
 | `ReceiveText` | raw only | | | | 3 | Private messages and NPC chatter. |
 | `RedeemVoucher` | unsupported | | | | 3 | Which bounty vouchers and combat bonds are not redeemed yet? |
 | `RefuelAll` | unsupported | | | | 3 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
@@ -193,7 +194,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `Reputation` | unsupported | | | | 3 | What are my ranks and reputation, and how close is the next rank? |
 | `ReservoirReplenished` | unsupported | | | | 3 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
 | `RestockVehicle` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
-| `Resurrect` | raw only | | | | 3 | Rebuy choice and cost; Died records the loss. |
+| `Resurrect` | unsupported | | | | 3 | Which ships do I own, where is each one, and which am I flying? |
 | `SAAScanComplete` | modeled | exploration | alerts, narrated | | 1 | Not read yet: Which exploration and exobiology data is unsold, and what is it worth? [#199](https://github.com/rye/edda/issues/199) |
 | `SAASignalsFound` | modeled | exploration, body context | alerts, narrated | `journal/1` | 1 | Not read yet: Which genera on this body are still unsampled? [#205](https://github.com/rye/edda/issues/205) |
 | `SRVDestroyed` | raw only | | | | 4 | Vehicle change; Status.json reports the current vehicle. |
@@ -319,9 +320,10 @@ flag retains parser 1. Each open rebuilds derived state from immutable raw histo
 keep the flag in the launch configuration to select the same interpretation after
 restart. Processing diagnostics record the actual selected version.
 
-SQL authorities continue using their declared parser. To select parser 3, use
-the explicit [SQL parser upgrade workflow](COMMANDER-PARSER-UPGRADE.md), which
-installs migration35 and rebuilds an inactive generation before activation. The
+SQL authorities continue using their declared parser. To select parser 3 or 4,
+use the explicit [SQL parser upgrade workflow](COMMANDER-PARSER-UPGRADE.md), which
+installs migrations 35 and 55 and rebuilds an inactive generation before
+activation. The
 filesystem flag conflicts with `--commander-sql-config`. Neither installing a new
 binary nor running an isolated replay upgrades an existing authority.
 
@@ -347,8 +349,8 @@ Parser 3 applied 215 consumption events (209 engineering and six synthesis).
 All ten completed missions in this history had no material reward list; reward
 handling is verified with synthetic fixtures. Inventory-neutral recognition is
 not a claim of full semantic models; the [event table](#event-table) says which
-kinds have one. This history predates `Interdicted`, `DockingCancelled`,
-`SellOrganicData` and `CrimeBountyPayoff`. Parser 3 does not recognize any of
+kinds have one. This history contains no `Interdicted`, `DockingCancelled`,
+`SellOrganicData` or `CrimeBountyPayoff`. Parser 3 does not recognize any of
 the four, and parser 4 recognizes all but the last.
 
 The actual collector/API replay passed exact archived bytes/order/offsets,

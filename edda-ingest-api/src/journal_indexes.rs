@@ -126,6 +126,20 @@ mod tests {
 	use super::*;
 	use edda_journal_protocol::{JournalRecord, event_id};
 
+	/// Fails to compile when an index is added. Give it a
+	/// `event_support::Reader` and a check in `event_support_tests.rs`, so that
+	/// the published event table names it, then list it here.
+	#[test]
+	fn every_index_is_a_registered_reader() {
+		let Indexes {
+			construction: _,
+			routes: _,
+			scans: _,
+			scans_truncated: _,
+			unscoped_scan_events: _,
+		} = Indexes::default();
+	}
+
 	fn apply(indexes: &mut Indexes, value: &Value, cap: usize) {
 		let sequence = indexes.through() + 1;
 		let raw_line = format!("{value}\n");

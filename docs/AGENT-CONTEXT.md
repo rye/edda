@@ -17,6 +17,7 @@ ignored `.edda/plans/`.
 | --- | --- | --- |
 | Current commander, inventory, body context | [private reads](PRIVATE-READ-CONTRACTS.md), [freshness](PRIVATE-FRESHNESS.md) | `edda-commander`, `edda-commander-state`, `edda-body-context` |
 | Unsold scans and samples, exploration sales | [unsold data](UNSOLD-DATA.md) | `edda-commander-state`, `edda-ingest-api` |
+| Owned ships, loadouts, stored modules | [owned ships](OWNED-SHIPS.md) | `edda-commander-state`, `edda-ingest-api` |
 | What a journal event kind is used for | [event table](JOURNAL-EVENT-SUPPORT.md) | `edda-commander-state` |
 | Commodity buying, cargo, construction | [galaxy queries](GALAXY-QUERY.md), [companion files](COMPANION-FILES.md), [construction](CONSTRUCTION-QUERIES.md) | `edda-galaxy`, `edda-files`, `edda-ingest-api` |
 | Colony build order, links, outfitting, self-supply | [colonisation mechanics](COLONISATION.md), [planning skill](../.agents/skills/edda-colonisation/SKILL.md); personal state in ignored `.edda/plans/` | Research plus Edda observations; no exact production simulator |

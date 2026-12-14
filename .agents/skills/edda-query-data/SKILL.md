@@ -27,6 +27,8 @@ tool schemas; documentation does not prove a tool is exposed in this session.
   Treat its load as advice and retain the report and market evidence.
 - Unsold scans and samples: `get_unsold_data`. Estimates usually run low; report
   unvalued counts with them.
+- Ships, outfitting and stored modules: `get_owned_ships`. Report the source time
+  with a place, loadout or transfer price.
 - Bodies: `get_body_context` is private journal evidence; `get_body`/`get_system`
   are public lookups. Aggregate signals do not identify individual POIs.
 - `wait_for_events` is a bounded explicit wait, not autonomous monitoring or replay.

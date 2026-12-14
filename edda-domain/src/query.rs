@@ -77,6 +77,45 @@ impl UnsoldDataQuery {
 	}
 }
 
+/// The rows that one owned-ships page lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OwnedShipsView {
+	#[default]
+	Ships,
+	Modules,
+	StoredModules,
+	FormerShips,
+}
+
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct OwnedShipsQuery {
+	/// ships (default) lists owned ships, the active one first. modules lists
+	/// what is fitted to one ship. `stored_modules` lists modules in storage.
+	/// `former_ships` lists ships sold, lost or no longer listed, newest first.
+	pub view: OwnedShipsView,
+	/// Decimal ship ID for the modules view only; default the active ship.
+	pub ship_id: Option<String>,
+	/// Rows to skip; default 0.
+	pub offset: usize,
+	/// Page size, 1..50 and default 20.
+	pub limit: Option<usize>,
+}
+
+impl OwnedShipsQuery {
+	pub const MAX_ROWS: usize = 50;
+
+	/// The page size, or `None` when the requested one is out of range.
+	#[must_use]
+	pub fn rows(&self) -> Option<usize> {
+		let rows = self.limit.unwrap_or(20);
+		(1..=Self::MAX_ROWS).contains(&rows).then_some(rows)
+	}
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

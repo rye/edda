@@ -986,7 +986,7 @@ mod tests {
 		)?;
 		ensure!(
 			value["result"]["tools"].as_array().is_some_and(|rows| {
-				rows.len() == 21
+				rows.len() == 22
 					&& rows.iter().any(|r| r["name"] == "find_station")
 					&& rows.iter().any(|r| r["name"] == "find_system")
 					&& rows.iter().any(|r| r["name"] == "find_exploration_target")

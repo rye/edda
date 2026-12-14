@@ -84,6 +84,16 @@ impl App {
 		})
 		.await
 	}
+	pub(crate) async fn owned_ships(
+		&self,
+		query: edda_domain::query::OwnedShipsQuery,
+	) -> Result<Value, Failure> {
+		self.read_journal_indexes(move |indexes, received, gap| {
+			crate::owned_ships::view(&indexes.ships, &query, indexes.through(), received, gap)
+				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_owned_ships_query"))
+		})
+		.await
+	}
 	pub(crate) async fn read_journal_indexes(
 		&self,
 		read: impl FnOnce(&crate::journal_indexes::Indexes, u64, bool) -> Result<Value, Failure>

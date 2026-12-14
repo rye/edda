@@ -24,6 +24,8 @@ pub enum Reader {
 	Routes,
 	/// [`crate::unsold_data::UnsoldData`].
 	UnsoldData,
+	/// [`crate::owned_ships::OwnedShips`].
+	OwnedShips,
 }
 
 impl Reader {
@@ -38,6 +40,7 @@ impl Reader {
 			Self::BodyScans => "body scans",
 			Self::Routes => "routes",
 			Self::UnsoldData => "unsold data",
+			Self::OwnedShips => "owned ships",
 		}
 	}
 }
@@ -119,18 +122,7 @@ const fn gap(question: &'static str, issues: &'static [u32]) -> Gap {
 	Gap { question, issues }
 }
 
-const SHIPS: Gap = gap(
-	"Which ships do I own, where is each one, and which am I flying?",
-	&[],
-);
-const MODULES: Gap = gap(
-	"What is fitted to this ship, and which modules are stored where?",
-	&[],
-);
-const ENGINEERING: Gap = gap(
-	"Which blueprint and grade is on each module, and what did it take?",
-	&[],
-);
+const ENGINEERING: Gap = gap("What did the engineering on each module take?", &[]);
 const ENGINEERS: Gap = gap("Which engineers are unlocked, and to what grade?", &[]);
 const MATERIALS_SPENT: Gap = gap("Which materials did this use or add?", &[]);
 const MISSIONS: Gap = gap(
@@ -256,7 +248,8 @@ impl JournalEvent {
 
 use LiveUse::{Alerts, LoadSize, Narrated};
 use Reader::{
-	BodyContext, BodyScans, Construction, Exploration, Location, Materials, Routes, UnsoldData,
+	BodyContext, BodyScans, Construction, Exploration, Location, Materials, OwnedShips, Routes,
+	UnsoldData,
 };
 
 /// Sorted by kind.
@@ -289,7 +282,14 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"CarrierJump",
 		1,
-		&[Location, Exploration, BodyContext, Construction, UnsoldData],
+		&[
+			Location,
+			Exploration,
+			BodyContext,
+			Construction,
+			UnsoldData,
+			OwnedShips,
+		],
 		&[Alerts],
 		None,
 	),
@@ -300,7 +300,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		4,
 		"Releases an impounded ship; StoredShips lists the result.",
 	),
-	index_only("ClearSavedGame", &[UnsoldData]),
+	index_only("ClearSavedGame", &[UnsoldData, OwnedShips]),
 	open("CodexEntry", 3, CODEX),
 	raw(
 		"CollectCargo",
@@ -357,11 +357,11 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"Type of a scanned data link, without its contents.",
 	),
-	modeled("Died", 3, &[UnsoldData], &[], None),
+	modeled("Died", 3, &[UnsoldData, OwnedShips], &[], None),
 	modeled("Disembark", 3, &[UnsoldData], &[Narrated], Some(FOOTFALL)),
 	raw("DockFighter", 3, SRV_FIGHTER),
 	modeled("DockSRV", 3, &[UnsoldData], &[Narrated], None),
-	modeled("Docked", 3, &[Construction], &[Narrated], None),
+	modeled("Docked", 3, &[Construction, OwnedShips], &[Narrated], None),
 	raw("DockingCancelled", 4, DOCKING),
 	raw(
 		"DockingDenied",
@@ -378,13 +378,26 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	),
 	modeled("Embark", 3, &[UnsoldData], &[Narrated], None),
 	unrecognized("EngineerContribution", MATERIALS_SPENT),
-	modeled("EngineerCraft", 3, &[Materials], &[], Some(ENGINEERING)),
+	modeled(
+		"EngineerCraft",
+		3,
+		&[Materials, OwnedShips],
+		&[],
+		Some(ENGINEERING),
+	),
 	open("EngineerProgress", 3, ENGINEERS),
 	raw("EscapeInterdiction", 3, COMBAT_MOMENT),
 	modeled(
 		"FSDJump",
 		1,
-		&[Location, Exploration, BodyContext, Construction, UnsoldData],
+		&[
+			Location,
+			Exploration,
+			BodyContext,
+			Construction,
+			UnsoldData,
+			OwnedShips,
+		],
 		&[Alerts, Narrated],
 		Some(ROUTE),
 	),
@@ -406,7 +419,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	),
 	open("FSSSignalDiscovered", 3, SIGNALS),
 	open("FactionKillBond", 3, VOUCHERS),
-	open("FetchRemoteModule", 3, MODULES),
+	modeled("FetchRemoteModule", 3, &[OwnedShips], &[], None),
 	raw("FighterDestroyed", 3, SRV_FIGHTER),
 	raw("FighterRebuilt", 3, SRV_FIGHTER),
 	raw(
@@ -438,12 +451,23 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled("LaunchSRV", 3, &[UnsoldData], &[Narrated], None),
 	modeled("LeaveBody", 1, &[BodyContext], &[], None),
 	modeled("Liftoff", 1, &[BodyContext, UnsoldData], &[], None),
-	open("LoadGame", 1, SHIPS),
-	open("Loadout", 3, MODULES).live(&[LoadSize]),
+	raw(
+		"LoadGame",
+		1,
+		"Can name an SRV or a suit; Loadout follows with the ship.",
+	),
+	modeled("Loadout", 3, &[OwnedShips], &[LoadSize], None),
 	modeled(
 		"Location",
 		1,
-		&[Location, Exploration, BodyContext, Construction, UnsoldData],
+		&[
+			Location,
+			Exploration,
+			BodyContext,
+			Construction,
+			UnsoldData,
+			OwnedShips,
+		],
 		&[Alerts],
 		None,
 	),
@@ -454,7 +478,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	),
 	open("MarketBuy", 3, TRADE),
 	open("MarketSell", 3, TRADE),
-	open("MassModuleStore", 4, MODULES).live(&[LoadSize]),
+	modeled("MassModuleStore", 4, &[OwnedShips], &[LoadSize], None),
 	modeled("MaterialCollected", 1, &[Materials], &[Narrated], None),
 	modeled("MaterialDiscarded", 1, &[Materials], &[], None),
 	raw(
@@ -471,23 +495,23 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	open("MissionFailed", 3, MISSIONS),
 	open("MissionRedirected", 3, MISSIONS),
 	open("Missions", 3, MISSIONS),
-	open("ModuleBuy", 3, MODULES).live(&[LoadSize]),
+	modeled("ModuleBuy", 3, &[OwnedShips], &[LoadSize], None),
 	raw(
 		"ModuleInfo",
 		3,
 		"Announces ModulesInfo.json, which holds the modules.",
 	),
-	open("ModuleRetrieve", 3, MODULES).live(&[LoadSize]),
-	open("ModuleSell", 3, MODULES).live(&[LoadSize]),
-	open("ModuleSellRemote", 4, MODULES),
-	open("ModuleStore", 3, MODULES).live(&[LoadSize]),
-	open("ModuleSwap", 3, MODULES).live(&[LoadSize]),
+	modeled("ModuleRetrieve", 3, &[OwnedShips], &[LoadSize], None),
+	modeled("ModuleSell", 3, &[OwnedShips], &[LoadSize], None),
+	modeled("ModuleSellRemote", 4, &[OwnedShips], &[], None),
+	modeled("ModuleStore", 3, &[OwnedShips], &[LoadSize], None),
+	modeled("ModuleSwap", 3, &[OwnedShips], &[LoadSize], None),
 	modeled("MultiSellExplorationData", 3, &[UnsoldData], &[], None),
 	raw("Music", 3, "Soundtrack cue."),
 	open("NavBeaconScan", 3, SURVEY),
 	modeled("NavRoute", 3, &[Routes], &[], None),
 	modeled("NavRouteClear", 3, &[Routes], &[], None),
-	index_only("NewCommander", &[UnsoldData]),
+	index_only("NewCommander", &[UnsoldData, OwnedShips]),
 	raw("NpcCrewPaidWage", 3, CREW),
 	raw(
 		"Outfitting",
@@ -517,7 +541,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	open("Reputation", 3, STANDING),
 	open("ReservoirReplenished", 3, ROUTE),
 	raw("RestockVehicle", 3, RUNNING_COST),
-	modeled("Resurrect", 3, &[UnsoldData], &[], Some(SHIPS)),
+	modeled("Resurrect", 3, &[UnsoldData, OwnedShips], &[], None),
 	modeled(
 		"SAAScanComplete",
 		1,
@@ -563,16 +587,16 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	raw("SellDrones", 3, RUNNING_COST),
 	modeled("SellExplorationData", 4, &[UnsoldData], &[], None),
 	modeled("SellOrganicData", 4, &[UnsoldData], &[], None),
-	open("SellShipOnRebuy", 4, SHIPS),
+	modeled("SellShipOnRebuy", 4, &[OwnedShips], &[], None),
 	raw("SendText", 3, "Private messages."),
-	open("SetUserShipName", 3, SHIPS),
+	modeled("SetUserShipName", 3, &[OwnedShips], &[], None),
 	raw("ShieldState", 3, COMBAT_MOMENT),
 	raw(
 		"ShipLocker",
 		3,
 		"The collector captures the contents from ShipLocker.json.",
 	),
-	open("ShipRedeemed", 3, SHIPS),
+	modeled("ShipRedeemed", 3, &[OwnedShips], &[], None),
 	raw(
 		"ShipTargeted",
 		3,
@@ -583,12 +607,16 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"Announces Shipyard.json, which holds the stock.",
 	),
-	open("ShipyardBuy", 4, SHIPS),
-	open("ShipyardNew", 4, SHIPS).live(&[LoadSize]),
-	open("ShipyardRedeem", 3, SHIPS),
-	open("ShipyardSell", 3, SHIPS),
-	open("ShipyardSwap", 3, SHIPS).live(&[LoadSize]),
-	open("ShipyardTransfer", 3, SHIPS),
+	modeled("ShipyardBuy", 4, &[OwnedShips], &[], None),
+	modeled("ShipyardNew", 4, &[OwnedShips], &[LoadSize], None),
+	raw(
+		"ShipyardRedeem",
+		3,
+		"ShipRedeemed follows with the new ship.",
+	),
+	modeled("ShipyardSell", 3, &[OwnedShips], &[], None),
+	modeled("ShipyardSwap", 3, &[OwnedShips], &[LoadSize], None),
+	modeled("ShipyardTransfer", 3, &[OwnedShips], &[], None),
 	modeled("Shutdown", 1, &[Construction], &[], None),
 	raw("SquadronCreated", 3, SOCIAL),
 	raw("SquadronStartup", 3, SOCIAL),
@@ -598,8 +626,8 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		3,
 		"Lifetime totals kept by the game, without the events behind them.",
 	),
-	open("StoredModules", 3, MODULES),
-	open("StoredShips", 3, SHIPS),
+	modeled("StoredModules", 3, &[OwnedShips], &[], None),
+	modeled("StoredShips", 3, &[OwnedShips], &[], None),
 	raw("SuitLoadout", 3, ON_FOOT),
 	raw(
 		"SupercruiseDestinationDrop",
@@ -621,7 +649,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		"Arrival label of a short-lived signal source.",
 	),
 	raw("UnderAttack", 3, COMBAT_MOMENT),
-	modeled("Undocked", 3, &[Construction], &[], None),
+	modeled("Undocked", 3, &[Construction, OwnedShips], &[], None),
 	raw("VehicleSwitch", 3, SRV_FIGHTER),
 	raw("WingAdd", 4, SOCIAL),
 	raw("WingInvite", 4, SOCIAL),
@@ -632,6 +660,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::owned_ships::OwnedShips as Ships;
 	use crate::route_journal::RouteJournal;
 	use crate::unsold_data::UnsoldData as Ledger;
 	use crate::{
@@ -645,7 +674,7 @@ mod tests {
 	/// only the event kind decides who uses it.
 	fn payload(kind: &str) -> Value {
 		let iron = json!([{"Name":"iron","Category":"Raw","Count":1}]);
-		json!({
+		let mut payload = json!({
 			"event":kind, "timestamp":"2026-01-01T00:00:00Z",
 			"StarSystem":"Synthetic", "SystemAddress":2, "StarPos":[0.0,0.0,0.0], "Population":1,
 			"BodyID":5, "BodyName":"Synthetic 5", "Landable":true, "WasMapped":false,
@@ -658,7 +687,16 @@ mod tests {
 			"ProbesUsed":1, "EfficiencyTarget":4, "BodyCount":3,
 			"Systems":["Synthetic"], "Discovered":[{"SystemName":"Synthetic","NumBodies":1}],
 			"BioData":[{"Species":"$Synthetic_Name;","Value":1,"Bonus":0}],
-		})
+		});
+		let ship = json!({
+			"MarketID":7, "StationName":"Synthetic", "ShipID":1, "Ship":"adder", "ShipType":"adder",
+			"StoreShipID":1, "StoreOldShip":"adder", "SellShipID":1, "NewShipID":2,
+			"ShipsHere":[], "ShipsRemote":[], "Items":[], "Modules":[], "Option":"rebuy",
+		});
+		for (key, value) in ship.as_object().unwrap() {
+			payload[key] = value.clone();
+		}
+		payload
 	}
 
 	fn stored(sequence: u64, value: &Value) -> StoredRecord {
@@ -697,24 +735,51 @@ mod tests {
 		ledger
 	}
 
-	/// Tries every quoted word in the index's source as an event kind.
-	#[test]
-	fn every_kind_the_unsold_data_index_reads_is_registered() {
-		let read: BTreeSet<&str> = include_str!("unsold_data.rs")
+	/// A ship with a loadout and a list of stored modules, after a death.
+	fn ships() -> Ships {
+		let mut ships = Ships::default();
+		for (sequence, kind) in [
+			(1, "Location"),
+			(2, "Loadout"),
+			(3, "StoredModules"),
+			(4, "Died"),
+		] {
+			ships.apply(&payload(kind), sequence);
+		}
+		ships
+	}
+
+	/// Tries every quoted word in an index's source as an event kind.
+	fn assert_registered(reader: Reader, source: &str, changes: impl Fn(&str) -> bool) {
+		let read: BTreeSet<&str> = source
 			.split('"')
 			.filter(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric()))
-			.filter(|word| {
-				let mut ledger = after_death();
-				ledger.apply(&payload(word), 2);
-				ledger != after_death()
-			})
+			.filter(|word| changes(word))
 			.collect();
 		let registered: BTreeSet<&str> = JOURNAL_EVENTS
 			.iter()
-			.filter(|event| event.readers.contains(&UnsoldData))
+			.filter(|event| event.readers.contains(&reader))
 			.map(|event| event.kind)
 			.collect();
 		assert_eq!(read, registered);
+	}
+
+	#[test]
+	fn every_kind_the_unsold_data_index_reads_is_registered() {
+		assert_registered(UnsoldData, include_str!("unsold_data.rs"), |word| {
+			let mut ledger = after_death();
+			ledger.apply(&payload(word), 2);
+			ledger != after_death()
+		});
+	}
+
+	#[test]
+	fn every_kind_the_owned_ships_index_reads_is_registered() {
+		assert_registered(OwnedShips, include_str!("owned_ships.rs"), |word| {
+			let mut after = ships();
+			after.apply(&payload(word), 5);
+			after != ships()
+		});
 	}
 
 	fn recognized_since(kind: &str) -> Option<u32> {
@@ -802,6 +867,8 @@ mod tests {
 			let dead = after_death();
 			let mut ledger = dead.clone();
 			ledger.apply(&payload(event.kind), 2);
+			let mut fleet = ships();
+			fleet.apply(&payload(event.kind), 5);
 			let [old, new] = [&before, &after].map(|state| serde_json::to_value(state).unwrap());
 			for (reader, changed) in [
 				(
@@ -822,6 +889,7 @@ mod tests {
 				),
 				(Reader::Routes, routes.signals().next().is_some()),
 				(Reader::UnsoldData, ledger != dead),
+				(Reader::OwnedShips, fleet != ships()),
 			] {
 				assert_eq!(
 					event.readers.contains(&reader),

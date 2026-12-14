@@ -59,4 +59,4 @@ pub use repository::{
 
 pub use edda_commander_state::{InventoryReconciliation, MaterialDifference, ReconciliationStatus};
 
-pub use edda_commander_state::{event_support, route_journal, unsold_data};
+pub use edda_commander_state::{event_support, owned_ships, route_journal, unsold_data};

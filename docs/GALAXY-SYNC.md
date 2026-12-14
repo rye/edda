@@ -702,7 +702,8 @@ hold. Messages that carry their own location count as handled. Messages whose
 outcome depended on the database at the time, such as commodity messages
 without coordinates, are held with the reason `outcome_unknown`. So are routes,
 docking, outfitting, shipyard and carrier materials messages and exobiology
-scans, which older workers acknowledged without projecting. The command never changes a recorded outcome. Sequences that an earlier cleanup deleted are
+scans, which older workers acknowledged without projecting. The command never
+changes a recorded outcome. Sequences that an earlier cleanup deleted are
 recorded without an outcome and reported as `already_deleted`. It can run beside
 the worker and capture, and an interrupted run continues where it stopped.
 
@@ -1510,13 +1511,14 @@ explicitly. Discovery defaults to every family the projector reads. Use
 `--families` to select a subset of available families. The archive has no
 `Journal.DockingGranted` or `Journal.DockingDenied` files for earlier years, so
 leave those families out of older ranges. `Journal.ScanOrganic` files start in
-July 2026. All selected
-families enter the same scoped `ingest_eddn` path as live data. Capture must
-already own the capture lock. The explicit finite catch-up range/list is pinned
-in a ledger, imports/downloads are receipted, and an identical rerun is a no-op.
-Explicit additions within the same pinned range are allowed to close a later
-finalized day; previous artifacts must remain in the list. `fill-gaps` can run
-independently of this pin and without a listener running.
+July 2026, and those of `CAPI.FCMaterials` and `Journal.FCMaterials` in
+September 2022. All selected families enter the same scoped `ingest_eddn` path
+as live data. Capture must already own the capture lock. The explicit finite
+catch-up range/list is pinned in a ledger, imports/downloads are receipted, and
+an identical rerun is a no-op. Explicit additions within the same pinned range
+are allowed to close a later finalized day; previous artifacts must remain in
+the list. `fill-gaps` can run independently of this pin and without a listener
+running.
 
 Current-day files are mutable raw JSONL, so finalized bzip2 archives are preferred.
 They cannot fill the partial-day gap to a listener started today until that day
@@ -2581,16 +2583,17 @@ cargo fmt --all -- --check
 
 ## Bootstrap replay order
 
-Discovery and `catch-up` sort **all selected dates together**: every
-`Journal.*` artifact precedes every `Commodity`, `Outfitting` and `Shipyard`
-artifact. Caller-supplied lists
-are sorted too; unknown archive filename families are refused. This establishes
-new system identities/positions before those are scope filtered. Within each
-phase dates and URLs give deterministic ordering. A completed import of those families
-with deferred records is replayed on a later invocation, allowing recovery of
-older unsafe-order runs after Journals establish locations. Still-unknown
-systems remain deferred; artifact completion attests traversal, not projection
-of every record.
+Discovery and `catch-up` sort **all selected dates together**. Every `Journal.*`
+artifact precedes every `Commodity`, `Outfitting` and `Shipyard` artifact,
+except `Journal.FCMaterials`: it and `CAPI.FCMaterials` come last, because the
+others can store the carriers that they name. Caller-supplied lists are sorted
+too; unknown archive filename families are refused. This establishes new system
+identities/positions before those are scope filtered. Within each phase dates
+and URLs give deterministic ordering. A completed import of any family after the
+first phase that has deferred records is replayed on a later invocation,
+allowing recovery of older unsafe-order runs after Journals establish locations.
+Messages about still-unknown systems and carriers remain deferred; artifact
+completion attests traversal, not projection of every record.
 
 After the baseline, the parent stops its own continuous worker, runs the finite
 raw queue replay below, then resumes the continuous worker. `--once` captures a finite observed sequence watermark, then opens consecutive

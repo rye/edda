@@ -2831,6 +2831,15 @@ fn archive_family_defaults_match_projector() {
 		families,
 		edda_galaxy::projected_archive_families().collect::<Vec<_>>()
 	);
+	// The bootstrap script has a list of its own.
+	let script = include_str!("../../scripts/galaxy-bootstrap.py");
+	let (_, list) = script.split_once("FAMILIES = (").unwrap();
+	let (list, _) = list.split_once(')').unwrap();
+	let bootstrap: std::collections::BTreeSet<_> = list
+		.split(|c: char| c == '\'' || c.is_whitespace())
+		.filter(|family| !family.is_empty())
+		.collect();
+	assert_eq!(bootstrap, families.iter().map(String::as_str).collect());
 	for family in [
 		"Location",
 		"SAASignalsFound",

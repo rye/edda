@@ -267,7 +267,6 @@ async fn upgrade_keeps_storage_privileges_and_old_clients_and_rolls_back() -> Re
 		.await?;
 
 	migrate(&mut db).await?;
-	migrate_online(&mut db).await?;
 
 	let current = ledger(&mut db).await?;
 	assert!(current.iter().any(|row| row.0 == 59));
@@ -294,7 +293,6 @@ async fn upgrade_keeps_storage_privileges_and_old_clients_and_rolls_back() -> Re
 		.map(|(process, phase)| (process.to_owned(), phase.to_owned()))
 	);
 	migrate(&mut db).await?;
-	migrate_online(&mut db).await?;
 	assert_eq!(ledger(&mut db).await?, current);
 
 	// Old clients keep working as the owner and with only their table grants.
@@ -396,7 +394,6 @@ async fn upgrade_keeps_storage_privileges_and_old_clients_and_rolls_back() -> Re
 async fn fresh_and_upgraded_stores_record_the_same_schema() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let (_upgraded_database, mut upgraded) = upgraded_store(&pg).await?;
-	migrate(&mut upgraded).await?;
 	migrate_online(&mut upgraded).await?;
 	let fresh_database = pg.create_database().await?;
 	let mut fresh = fresh_database.connect().await?;
@@ -583,7 +580,6 @@ async fn a_busy_table_or_writer_leaves_the_store_unchanged() -> Result<()> {
 async fn a_pending_location_index_resumes_after_the_rename() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let (_expected_database, mut expected) = upgraded_store(&pg).await?;
-	migrate(&mut expected).await?;
 	migrate_online(&mut expected).await?;
 	let shape = "SELECT shape FROM edda_galaxy.migration WHERE version=$1";
 	let recorded: Value = sqlx::query_scalar(shape)

@@ -1,5 +1,5 @@
 use super::{BOX, PREFIX, directory_box, directory_prefix};
-use crate::{ingest_spansh_chunk, migrate, migrate_online};
+use crate::{ingest_spansh_chunk, migrate, migrate_online, migration::undo_drop};
 use anyhow::Result;
 use edda_test_support::IsolatedPostgres;
 use serde_json::json;
@@ -112,6 +112,7 @@ async fn directory_index_cost() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let mut db = pg.create_database().await?.connect().await?;
 	migrate_online(&mut db).await?;
+	undo_drop(&mut db).await?;
 	sqlx::query("SET statement_timeout='60s'")
 		.execute(&mut db)
 		.await?;
@@ -158,6 +159,7 @@ async fn directory_index_migration_resumes_partial_build() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let mut db = pg.create_database().await?.connect().await?;
 	migrate_online(&mut db).await?;
+	undo_drop(&mut db).await?;
 	sqlx::raw_sql(
 		"DROP INDEX edda_galaxy.galaxy_system_settled_xz,edda_galaxy.galaxy_system_described_xz;
 		 DELETE FROM edda_galaxy.migration WHERE version=62;
@@ -195,6 +197,7 @@ async fn directory_index_build_canceled_by_old_snapshot_resumes() -> Result<()> 
 	migrate_online(&mut db).await?;
 	fixture(&mut db).await?;
 	// Model an upgraded store before 0050.
+	undo_drop(&mut db).await?;
 	sqlx::raw_sql(
 		"DROP INDEX edda_galaxy.galaxy_system_prefix,edda_galaxy.galaxy_system_xz,
 			edda_galaxy.galaxy_system_settled_xz,

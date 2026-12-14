@@ -296,8 +296,8 @@ restore.
 2. **One read path.** System and body reads merge both stores by the
    newest-observation rule in one function. This is option C, and it fixes the
    interface that later steps reimplement.
-3. **Remove the X/Y index** after all searches use X/Z: 3 GiB, and one fifth of
-   the index writes for each system update.
+3. **Remove the X/Y index** now that all searches use X/Z: 3 GiB, and one fifth
+   of the index writes for each system update. Migration 0064 does this.
 4. **Add `system` and `station`, and write both layouts.** Imports and EDDN write
    the new rows in the same transaction as the old ones, and the EDDN worker
    merges each burst about one system once. The dictionary is stored in the

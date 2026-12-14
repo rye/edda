@@ -30,7 +30,7 @@ const ADDITIVE_RELATIONS: &[(i32, &str, &str)] = &[
 	(57, "edda_galaxy.explorer_tile", "r"),
 	(58, "edda_galaxy.eddn_worker_status", "r"),
 	(58, "edda_galaxy.eddn_recent_outcome", "r"),
-	// Old names of the system record tables, until migration 0064 drops them.
+	// Old names of the system record tables. Migration 0064 drops them.
 	(59, "edda_galaxy.baseline_chunk", "v"),
 	(59, "edda_galaxy.baseline_system", "v"),
 	(60, "edda_galaxy.query_statement", "r"),
@@ -42,6 +42,11 @@ const ADDITIVE_RELATIONS: &[(i32, &str, &str)] = &[
 	(63, "edda_galaxy.station_stock", "r"),
 	(65, "edda_galaxy.body_footfall", "r"),
 	(67, "edda_galaxy.body_organic", "r"),
+];
+/// Relations that a completed later migration dropped.
+const DROPPED_RELATIONS: &[(i32, &str)] = &[
+	(64, "edda_galaxy.baseline_chunk"),
+	(64, "edda_galaxy.baseline_system"),
 ];
 const FUNCTIONS: &[&str] = &[
 	"pg_catalog.timestamptz_send(pg_catalog.timestamptz)",
@@ -63,12 +68,14 @@ async fn inspect(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 	if schemas.len() != 5 || schemas.iter().any(|v| !*v) {
 		return Err("catalog schema usage refused");
 	}
+	// Dropped relations are still there while their migration is pending.
 	let versions: Vec<i32> =
-		sqlx::query_scalar("SELECT version FROM edda_galaxy.migration WHERE version = ANY($1)")
+		sqlx::query_scalar("SELECT version FROM edda_galaxy.migration WHERE version = ANY($1) AND NOT shape OPERATOR(pg_catalog.?) 'pending'::pg_catalog.text")
 			.bind(
 				ADDITIVE_RELATIONS
 					.iter()
 					.map(|&(version, _, _)| version)
+					.chain(DROPPED_RELATIONS.iter().map(|&(version, _)| version))
 					.collect::<Vec<_>>(),
 			)
 			.fetch_all(&mut **tx)
@@ -76,7 +83,12 @@ async fn inspect(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
 			.map_err(|_| "catalog migration read refused")?;
 	let additive: Vec<_> = ADDITIVE_RELATIONS
 		.iter()
-		.filter(|(version, _, _)| versions.contains(version))
+		.filter(|(version, relation, _)| {
+			versions.contains(version)
+				&& !DROPPED_RELATIONS
+					.iter()
+					.any(|(dropped, name)| name == relation && versions.contains(dropped))
+		})
 		.collect();
 	let expected_count = TABLES.len() + VIEWS.len() + additive.len() + 1;
 	let rows=sqlx::query("SELECT n.nspname::pg_catalog.text||'.'||c.relname::pg_catalog.text AS name,c.relkind::pg_catalog.text AS kind,c.relpersistence::pg_catalog.text AS persistence,c.relrowsecurity AS rls,c.relforcerowsecurity AS force,c.relispartition AS partition,EXISTS(SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) AS inheritance FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind NOT IN ('i','t') ORDER BY n.nspname,c.relname LIMIT $1").bind(i64::try_from(expected_count + 1).map_err(|_| "catalog relation read refused")?).fetch_all(&mut **tx).await.map_err(|_|"catalog relation read refused")?;

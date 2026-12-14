@@ -60,6 +60,19 @@ pub async fn install(db: &mut PgConnection, through: i32) -> Result<()> {
 	Ok(())
 }
 
+/// Run the documented rollback of migration 0064.
+pub async fn undo_drop(db: &mut PgConnection) -> Result<()> {
+	// Each concurrent statement needs a message of its own.
+	let (indexes, views) = include_str!("../../src/rollback_0064.sql")
+		.split_once("BEGIN;")
+		.context("rollback statements")?;
+	for statement in indexes.split_inclusive(";\n") {
+		sqlx::raw_sql(statement).execute(&mut *db).await?;
+	}
+	sqlx::raw_sql(&format!("BEGIN;{views}")).execute(db).await?;
+	Ok(())
+}
+
 /// Complete one online index migration.
 pub async fn install_online(db: &mut PgConnection, version: i32) -> Result<()> {
 	// Only 0050 builds two indexes, and each needs its own statement.

@@ -23,6 +23,11 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 		log.lock().unwrap().push(query);
 		Ok(Json(json!({"results":[{"market_id":"18446744073709551615","matching_services":["Vista Genomics"],"observed_at":{"matching_services":"2026-01-02T00:00:00Z"},"coverage":"partial"}]})))
 	}))
+	.route("/v1/galaxy/find-system", post(|State(log):State<Arc<Mutex<Vec<Value>>>>, headers:HeaderMap, Json(query):Json<Value>| async move {
+		if headers.get("authorization").and_then(|h|h.to_str().ok()) != Some("Bearer synthetic-galaxy-reader-credential") { return Err(StatusCode::UNAUTHORIZED); }
+		log.lock().unwrap().push(query);
+		Ok(Json(json!({"results":[{"system_address":"18446744073709551615","population":null}],"searched_radius_ly":40.5,"search_complete":false})))
+	}))
 	.with_state(requests.clone());
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
 	let url = format!("http://{}", listener.local_addr()?);
@@ -90,6 +95,7 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 			&& missing_center.to_string().contains("center_unavailable")
 	);
 	verify_station_tool(&mut client, &tools, &requests).await?;
+	verify_system_tool(&mut client, &tools, &requests).await?;
 	client.close().await?;
 	let wrong = support::TemporaryToken::new("synthetic-wrong-reader-credential")?;
 	let mut client = support::Client::start_at(&wrong.0, &url, None, &[]).await?;
@@ -171,5 +177,67 @@ async fn verify_station_tool(
 		.await?;
 	ensure!(refused["isError"] == true && refused.to_string().contains("invalid_station_query"));
 	ensure!(requests.lock().unwrap().len() == 4);
+	Ok(())
+}
+
+async fn verify_system_tool(
+	client: &mut support::Client,
+	tools: &Value,
+	requests: &Mutex<Vec<Value>>,
+) -> Result<()> {
+	let tool = tools["tools"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|t| t["name"] == "find_system")
+		.unwrap();
+	ensure!(tool["annotations"]["readOnlyHint"] == true);
+	let schema = &tool["inputSchema"];
+	ensure!(schema["additionalProperties"] == false && schema.get("required").is_none());
+	ensure!(
+		schema["properties"]["star_classes"]["items"]["enum"]
+			== json!(edda_domain::query::STAR_CLASSES)
+	);
+	for field in [
+		"name_prefix",
+		"max_population",
+		"min_age_seconds",
+		"radius_ly",
+	] {
+		ensure!(schema["properties"][field]["description"].is_string());
+	}
+	let result = client
+		.call(
+			"find_system",
+			json!({"star_classes":["N"],"max_population":0}),
+		)
+		.await?;
+	ensure!(result["results"][0]["system_address"] == "18446744073709551615");
+	ensure!(result["results"][0]["population"].is_null());
+	ensure!(result["search_complete"] == false && result["searched_radius_ly"] == 40.5);
+	client
+		.call("find_system", json!({"name_prefix":"Sol"}))
+		.await?;
+	let sent = requests.lock().unwrap()[4..].to_vec();
+	ensure!(
+		sent == [
+			json!({"star_classes":["N"],"max_population":0,"limit":20}),
+			json!({"name_prefix":"Sol","limit":20}),
+		],
+		"omitted cutoffs, center and radius stay omitted: {sent:?}"
+	);
+	for invalid in [
+		json!({"star_classes":["N0"]}),
+		json!({"min_bodies":2,"max_bodies":1}),
+	] {
+		let refused = client
+			.request(
+				"tools/call",
+				json!({"name":"find_system","arguments":invalid}),
+			)
+			.await?;
+		ensure!(refused["isError"] == true && refused.to_string().contains("invalid_system_query"));
+	}
+	ensure!(requests.lock().unwrap().len() == 6);
 	Ok(())
 }

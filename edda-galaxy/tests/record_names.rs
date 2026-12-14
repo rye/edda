@@ -176,6 +176,10 @@ async fn undo_old_statements(db: &mut PgConnection) -> Result<()> {
 /// Drop what migrations after 0059 added, so that a rolled back store can be
 /// compared with the earlier schema.
 async fn drop_later_relations(db: &mut PgConnection, earlier: &[String]) -> Result<()> {
+	// Migration 0066 only sets this option.
+	sqlx::raw_sql("ALTER TABLE edda_galaxy.entity RESET (autovacuum_analyze_scale_factor)")
+		.execute(&mut *db)
+		.await?;
 	for (prefix, kind) in [("r ", "TABLE"), ("i ", "INDEX")] {
 		for name in names(db).await? {
 			let Some(relation) = name.strip_prefix(prefix) else {
@@ -260,6 +264,7 @@ async fn upgrade_keeps_storage_privileges_and_old_clients_and_rolls_back() -> Re
 		.await?;
 
 	migrate(&mut db).await?;
+	migrate_online(&mut db).await?;
 
 	let current = ledger(&mut db).await?;
 	assert!(current.iter().any(|row| row.0 == 59));
@@ -389,6 +394,7 @@ async fn fresh_and_upgraded_stores_record_the_same_schema() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let (_upgraded_database, mut upgraded) = upgraded_store(&pg).await?;
 	migrate(&mut upgraded).await?;
+	migrate_online(&mut upgraded).await?;
 	let fresh_database = pg.create_database().await?;
 	let mut fresh = fresh_database.connect().await?;
 	migrate_online(&mut fresh).await?;
@@ -575,6 +581,7 @@ async fn a_pending_location_index_resumes_after_the_rename() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let (_expected_database, mut expected) = upgraded_store(&pg).await?;
 	migrate(&mut expected).await?;
+	migrate_online(&mut expected).await?;
 	let shape = "SELECT shape FROM edda_galaxy.migration WHERE version=$1";
 	let recorded: Value = sqlx::query_scalar(shape)
 		.bind(50)

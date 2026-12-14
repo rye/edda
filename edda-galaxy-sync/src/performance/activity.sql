@@ -9,6 +9,7 @@ SELECT /* edda-performance */
 	clock_timestamp() AS sampled_at,
 	coalesce(state = 'active', false) AS active,
 	coalesce(state LIKE 'idle%' AND state_change > coalesce($3, clock_timestamp() - interval '5 seconds'), false) AS recent,
+	query_start,
 	greatest(0, coalesce(extract(epoch FROM clock_timestamp() - query_start) * 1000, 0))::float8 AS running_ms,
 	greatest(0, extract(epoch FROM clock_timestamp() - xact_start) * 1000)::float8 AS transaction_ms,
 	CASE WHEN state LIKE 'idle in transaction%' THEN
@@ -17,6 +18,10 @@ SELECT /* edda-performance */
 	coalesce(state = 'active' AND wait_event_type = 'Lock', false) AS waiting,
 	coalesce(state = 'active' AND (wait_event_type = 'IO'
 		OR (wait_event_type = 'LWLock' AND wait_event = 'WALWrite')), false) AS storage_wait,
+	-- The extension stops timing a call before its transaction commits, so time
+	-- spent here is in no completed call.
+	coalesce(state = 'active' AND (wait_event IN ('WalSync', 'WalWrite', 'WALWrite', 'SyncRep')
+		OR query ~* '^\s*(commit|end|prepare\s+transaction)\M'), false) AS committing,
 	CASE WHEN state = 'active' AND wait_event_type = 'Lock' THEN (pg_blocking_pids(pid))[1:8]
 		ELSE '{}' END AS blocked_by,
 	-- The server cuts text to one byte less than this setting, at a character.

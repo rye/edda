@@ -135,12 +135,23 @@ function ResultsTable({ mode, values, rows }: { mode: Mode; values: Values; rows
 }
 
 type Answer = {
+	/** False when a search stopped at its work budget. Nothing is known beyond the radius. */
+	search_complete?: boolean;
+	searched_radius_ly?: number | null;
 	limitations?: unknown;
 	center_context?: {
 		kind?: string; transport_gap?: boolean;
 		location?: { system_name?: string | null; observation?: { observed_at?: string | null } | null } | null;
 	};
 };
+
+/** Says how far a search that ran out of time can be trusted. */
+function stoppedText({ search_complete: complete, searched_radius_ly: radius }: Answer) {
+	if (complete !== false) return undefined;
+	return typeof radius === "number" ?
+		`The search ran out of time. Only results within ${radius.toLocaleString("en-US", { maximumFractionDigits: 1 })} ly are complete.` :
+		"The search ran out of time, so results are incomplete.";
+}
 
 /** Says which center the API used. */
 function centerText(answer: Answer, center?: Center) {
@@ -162,9 +173,11 @@ function QueryStatus({ mode, values, center, query }: { mode: Mode; values: Valu
 			{failure.retry && <button type="button" onClick={() => void query.refetch()}>Try again</button>}</p>;
 	}
 	const { length } = mode.rows(query.data);
+	const stopped = stoppedText(query.data as Answer);
 	return <>
 		<p>{length ? <><strong>{length.toLocaleString("en-US")} {mode.noun[length === 1 ? 0 : 1]} found.</strong> {mode.order(values).text}
 			{length >= mode.limit(values) && " There may be more."}</> : <><strong>No matches.</strong> {mode.widen}</>}</p>
+		{stopped && <p>{stopped}</p>}
 		{mode.near && <p>{centerText(query.data as Answer, center)}</p>}
 	</>;
 }

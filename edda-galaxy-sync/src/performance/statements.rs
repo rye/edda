@@ -87,6 +87,9 @@ pub(super) struct Snapshot {
 	/// Server time read before the counters, so an entry created in between is
 	/// already in the snapshot and is never counted twice.
 	pub(super) taken_at: DateTime<Utc>,
+	/// Every entry was read, so a missing one had no completed call yet. False
+	/// when the login may not see the statements of other users.
+	complete: bool,
 	entries: HashMap<(i64, Key), Entry>,
 }
 
@@ -105,6 +108,11 @@ pub(super) struct Statement {
 	pub(super) counters: Counters,
 	pub(super) max_ms: Option<f64>,
 	pub(super) longest_running_ms: Option<f64>,
+	/// Longest a call was seen executing since it last waited for a lock, not
+	/// counting its commit.
+	pub(super) executing_ms: f64,
+	/// That call was still running when the window ended.
+	pub(super) still_running: bool,
 	pub(super) running_samples: i32,
 	pub(super) lock_wait_samples: i32,
 }
@@ -156,21 +164,25 @@ pub(super) async fn snapshot(db: &mut PgConnection, schema: &str) -> Result<Snap
 			shared_blk_read_time, temp_blks_read, temp_blks_written,
 			least(wal_bytes, 9223372036854775807)::bigint AS wal_bytes, stats_since, minmax_stats_since
 		FROM {schema}.pg_stat_statements(false)
-		WHERE queryid IS NOT NULL
-			AND dbid = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
+		WHERE dbid = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
 		ORDER BY total_exec_time DESC LIMIT $1"
 	);
 	let rows = sqlx::query(&sql)
 		.bind(SNAPSHOT_ROWS)
 		.fetch_all(&mut *db)
 		.await?;
+	let mut complete = i64::try_from(rows.len())? < SNAPSHOT_ROWS;
 	let mut entries = HashMap::with_capacity(rows.len());
 	for row in rows {
+		let Some(query_id) = row.try_get("queryid")? else {
+			complete = false;
+			continue;
+		};
 		entries.insert(
 			(
 				row.try_get("user_id")?,
 				Key {
-					query_id: row.try_get("queryid")?,
+					query_id,
 					toplevel: row.try_get("toplevel")?,
 				},
 			),
@@ -192,7 +204,11 @@ pub(super) async fn snapshot(db: &mut PgConnection, schema: &str) -> Result<Snap
 			},
 		);
 	}
-	Ok(Snapshot { taken_at, entries })
+	Ok(Snapshot {
+		taken_at,
+		complete,
+		entries,
+	})
 }
 
 /// Starts a new min/max period, so the next window's maximum is its own.
@@ -208,15 +224,18 @@ pub(super) async fn reset_maxima(db: &mut PgConnection, schema: &str) -> Result<
 fn deltas(previous: &Snapshot, current: &Snapshot) -> BTreeMap<Key, Delta> {
 	let mut deltas: BTreeMap<Key, Delta> = BTreeMap::new();
 	for (&(user, key), entry) in &current.entries {
-		let continued = previous
-			.entries
-			.get(&(user, key))
+		let earlier = previous.entries.get(&(user, key));
+		let continued = earlier
 			.filter(|earlier| earlier.stats_since == entry.stats_since)
 			.and_then(|earlier| entry.counters.since(earlier.counters));
 		let counters = match continued {
 			Some(counters) => counters,
 			// Created or reset within the window: everything in it is new.
 			None if entry.stats_since > previous.taken_at => entry.counters,
+			// The server creates an entry when a statement starts and hides it
+			// until a call completes, so this is a first call from an earlier
+			// window that ended in this one.
+			None if earlier.is_none() && previous.complete => entry.counters,
 			// Otherwise its history overlaps earlier windows.
 			None => continue,
 		};
@@ -277,6 +296,8 @@ pub(super) fn window(
 				longest_running_ms: seen
 					.filter(|seen| seen.running_samples > 0)
 					.map(|seen| seen.longest_running_ms),
+				executing_ms: seen.map_or(0., |seen| seen.executing_ms),
+				still_running: seen.is_some_and(|seen| seen.still_running),
 				running_samples: seen.map_or(0, |seen| seen.running_samples),
 				lock_wait_samples: seen.map_or(0, |seen| seen.lock_wait_samples),
 			}
@@ -336,6 +357,7 @@ mod tests {
 	fn taken(seconds: i64, entries: impl IntoIterator<Item = (i64, Key, Entry)>) -> Snapshot {
 		Snapshot {
 			taken_at: at(seconds),
+			complete: true,
 			entries: entries
 				.into_iter()
 				.map(|(user, key, entry)| ((user, key), entry))
@@ -386,9 +408,15 @@ mod tests {
 		// Counters went down without a newer start time.
 		let current = taken(400, [(1, KEY, entry(9, 200., 0, 101))]);
 		assert_eq!(only(&previous, &current), None);
-		// Present before the previous snapshot but missing from it.
-		let current = taken(400, [(2, KEY, entry(9, 20., 50, 101))]);
-		assert_eq!(only(&previous, &current), None);
+		// Started before the previous snapshot and completed after it.
+		let current = taken(400, [(2, KEY, entry(1, 320_000., 50, 101))]);
+		assert_eq!(only(&previous, &current).unwrap().counters.calls, 1);
+		// Not read by the previous snapshot, which may have had calls of it.
+		let truncated = Snapshot {
+			complete: false,
+			..taken(100, [])
+		};
+		assert_eq!(only(&truncated, &current), None);
 		// Gone from the current snapshot.
 		assert_eq!(only(&previous, &taken(400, [])), None);
 	}

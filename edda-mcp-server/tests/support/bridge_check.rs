@@ -16,9 +16,10 @@ use tokio::{
 };
 
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
-pub const TOOLS: [&str; 18] = [
+pub const TOOLS: [&str; 19] = [
 	"find_commodity",
 	"find_station",
+	"find_system",
 	"get_construction_depot",
 	"suggest_construction_haul",
 	"find_route_neutron_stars",

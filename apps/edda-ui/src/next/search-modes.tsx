@@ -27,6 +27,10 @@ export interface Row {
 	sell_price?: number | null;
 	demand?: number | null;
 	demand_covers?: boolean;
+	main_star_class?: string | null;
+	body_count?: number | null;
+	population?: number | null;
+	allegiance?: string | null;
 	/** Source time of the observation the search relies on. */
 	observed?: string | null;
 }
@@ -68,6 +72,15 @@ export const stationServices = [
 	"Powerplay", "Redemption Office", "Refuel", "Repair", "Restock", "Search and Rescue", "Shipyard", "Social Space",
 	"Squadron Bank", "Station Menu", "Station Operations", "Technology Broker", "Universal Cartographics", "Vista Genomics",
 ] as const;
+
+// Keep in step with STAR_CLASSES in edda-domain/src/query.rs; a test compares them.
+export const starClasses = [
+	"O", "B", "A", "F", "G", "K", "M", "L", "T", "Y", "TTS", "AeBe",
+	"W", "WN", "WNC", "WC", "WO", "CS", "C", "CN", "CJ", "CH", "CHd", "MS", "S",
+	"D", "DA", "DAB", "DAO", "DAZ", "DAV", "DB", "DBZ", "DBV", "DO", "DOV", "DQ",
+	"DC", "DCV", "DX", "N", "H",
+] as const;
+const allegiances = ["Alliance", "Empire", "Federation", "Independent", "Pilots Federation"] as const;
 
 // Fields shared by modes. Switching modes keeps the values of the ones both declare.
 const radius: Field = { key: "radius_ly", label: "Radius (ly)", kind: "number", min: 0, max: 100_000, initial: "100" };
@@ -217,23 +230,54 @@ const stations: Mode = {
 	widen: "Try fewer services, a larger radius or looser limits.",
 };
 
+const daysToSeconds = (value: unknown) => Math.round(Number(value) * 86_400);
+
 const systems: Mode = {
-	id: "systems", label: "Systems", near: false, noun: ["system", "systems"],
-	fields: [{ key: "q", label: "Name starts with", kind: "text", maxBytes: 256, required: true, initial: "" }],
-	request: ({ q }) => ({ path: `/v1/galaxy/systems?${new URLSearchParams({ q: String(q), limit: "50" })}` }),
-	rows: payload => rowsOf<{ address: string; name: string; x: number | null; y: number | null; z: number | null; observed_at: string | null }>(payload,
-		({ address, name, x, y, z, observed_at }) => ({ system_address: address, system_name: name, coords: [x, y, z], observed: observed_at })),
-	limit: () => 50,
+	id: "systems", label: "Systems", near: true, noun: ["system", "systems"],
+	fields: [
+		{ key: "q", label: "Name starts with", kind: "text", maxBytes: 256, initial: "" },
+		{ key: "min_population", label: "Minimum population", kind: "number", min: 0, integer: true, initial: "" },
+		{
+			key: "max_population", label: "Maximum population", hint: "0 finds systems observed to have no population.", kind: "number", min: 0, integer: true, initial: "",
+			notBelow: { key: "min_population", problem: "Enter at least the minimum population." },
+		},
+		{ key: "min_bodies", label: "Minimum bodies", kind: "number", min: 0, max: 4_294_967_295, integer: true, initial: "" },
+		{
+			key: "max_bodies", label: "Maximum bodies", kind: "number", min: 0, max: 4_294_967_295, integer: true, initial: "",
+			notBelow: { key: "min_bodies", problem: "Enter at least the minimum number of bodies." },
+		},
+		{ key: "min_age_days", label: "Not seen for (days)", kind: "number", min: 0, max: 36_500, initial: "" },
+		{
+			key: "max_age_days", label: "Max age (days)", kind: "number", min: 0, max: 36_500, initial: "",
+			notBelow: { key: "min_age_days", problem: "Enter at least the days it has not been seen." },
+		},
+		{ key: "radius_ly", label: "Radius (ly)", hint: "Blank means 100 ly, or no limit with a name.", kind: "number", min: 0, max: 100_000, initial: "" },
+		limit,
+		{ key: "star_classes", label: "Main star class", hint: "Any class you choose matches.", kind: "many", options: starClasses, initial: "" },
+		{ key: "allegiances", label: "Allegiance", hint: "Any allegiance you choose matches.", kind: "many", options: allegiances, initial: "" },
+	],
+	request: ({ q, min_age_days, max_age_days, ...values }, center) => ({
+		path: "/v1/dashboard/search/systems",
+		body: {
+			...values,
+			limit: Number(values.limit),
+			...(q !== undefined && { name_prefix: q }),
+			...(min_age_days !== undefined && { min_age_seconds: daysToSeconds(min_age_days) }),
+			...(max_age_days !== undefined && { max_age_seconds: daysToSeconds(max_age_days) }),
+			...(center && { center }),
+		},
+	}),
+	rows: payload => rowsOf<Row & { observed_at?: string | null }>(payload, row => ({ ...row, observed: row.observed_at })),
+	limit: values => Number(values.limit),
 	columns: () => [
-		system,
-		...["X", "Y", "Z"].map((axis, index): Column => ({
-			key: axis, label: `${axis} (ly)`, numeric: true, value: row => finite(row.coords?.[index]),
-			cell: row => row.coords?.[index] != null && decimal(row.coords[index]),
-		})),
+		system, distance,
+		{ key: "star", label: "Main star", value: row => row.main_star_class ?? null },
+		amount("bodies", "Bodies", row => row.body_count), amount("population", "Population", row => row.population),
+		{ key: "allegiance", label: "Allegiance", value: row => row.allegiance || null },
 		observed,
 	],
-	order: () => ({ text: "In name order." }),
-	widen: "Check the spelling, or type less of the name.",
+	order: () => nearest,
+	widen: "Try looser cutoffs or a larger radius. Most systems have no known star class, body count or population, and unknown values never match.",
 };
 
 /** Tabs in display order. The first is the default. */

@@ -72,7 +72,7 @@ needs no migration. The dashboard database login
 needs `SELECT` on `edda_galaxy.explorer_generation` and
 `edda_galaxy.explorer_tile` from migration 0057. The migration grants it only
 to the bound public reader; grant it to a separate dashboard login, as was
-done for `edda_galaxy.entity`. The EDDN health card and the
+done for `edda_galaxy.entity`. The EDDN health and outcomes cards and the
 Galaxy page's coverage timeline also need `SELECT` on
 `edda_galaxy.eddn_worker_status` from migration 0058, which grants it to
 nobody. Without it the timeline still opens, and shows live EDDN as unknown.
@@ -197,6 +197,60 @@ The read runs in a read-only transaction under a 750 ms statement timeout and a
 result for 2 s with its ages advanced. The dashboard database login needs
 `USAGE` on the `edda_galaxy` schema and `SELECT` on
 `edda_galaxy.eddn_worker_status`; without them the feed is `unavailable`.
+
+### EDDN message outcomes
+
+Below EDDN health, **What became of captured messages** says what the worker did
+with them. It opens with whether any message was rejected, what is unhandled and
+how many messages are kept for a later [replay](../../docs/GALAXY-SYNC.md). It
+describes the worker that the health card shows, reads the same response and
+gives no verdict on capture or the spool.
+
+| Group | Worker's classes | Means |
+| --- | --- | --- |
+| Handled | `applied`, `duplicate`, `ignored` | Stored, or nothing new to store |
+| Not for live data | `test_message`, `ignored_outside_scope` | Test messages, or outside the worker's area |
+| Unsupported | `unsupported_schema`, `unsupported_event` | Of a kind Edda could not use on arrival, which is normal. They stay here until a replay, also after Edda supports them |
+| Waiting for a known system | `deferred_unlocated_or_ambiguous` | The system was not known or not certain on arrival, or the first outcome was not recorded. They stay here until a replay |
+| Rejected | `rejected` | Failed with an error, or with an outcome the worker did not know |
+
+Any other class is a group of its own, under the worker's name for it.
+
+The warning covers only rejected messages that are still kept. It ends once they
+are replayed or discarded, although the total still includes discarded ones. If
+the list of kinds is full and omits kept messages, the warning says that there may
+be more. The worker publishes no error text. To read it, query the spool on the
+worker's host:
+
+```sh
+sqlite3 -readonly "$ROOT/outcomes.sqlite" \
+  "SELECT sequence, schema, event, reason FROM held WHERE classification = 'rejected'"
+```
+
+Totals come from the worker's counters, never from the list of kinds, which holds
+at most 64 entries. A full list is marked as possibly incomplete. The totals count
+messages since the worker began to record outcomes, each message once. A replay
+moves a message to its new outcome, so a total can go down. Fewer messages can be
+kept than are unhandled, because an operator can discard kept ones. More can be
+kept when a repeated projection could not use a message that was handled before;
+such a message keeps its first count. Messages in
+the spool without a recorded outcome are stated separately and are in no group.
+
+**Unhandled kinds** lists schema, event, reason, messages, kept messages and the
+last time seen, with rejected kinds first. **Details** has the handled kinds and
+the worker's own class names.
+
+The figures need the `outcomes` column of `edda_galaxy.eddn_worker_status`, which
+migration 0061 adds, and a worker that publishes it. The card works before the
+column exists and then says what is missing. No unavailable state shows a zero.
+
+| State | Shown |
+| --- | --- |
+| No `outcomes` column | Unavailable: apply migration 0061 |
+| `outcomes` is null | Unavailable: the worker predates the totals or could not read them |
+| Unknown version, or a value that cannot be read | Unavailable, with that reason |
+| No feed or no worker | Unavailable, with a pointer to the health card's reason |
+| Worker's report or this page's response too old | The figures, headed **As of the last report** |
 
 ### Query performance
 

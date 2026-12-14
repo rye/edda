@@ -97,8 +97,9 @@ export interface Assessment {
 
 export const workerKey = ({ host, root }: Pick<EddnWorker, "host" | "root">) => JSON.stringify([host, root]);
 
-function whole(value: unknown) {
-	return /^\d+$/.test(String(value ?? "")) ? BigInt(String(value)) : undefined;
+/** A whole number from a published value, which is a string when it is large. */
+export function whole(value: unknown) {
+	return (typeof value === "string" || typeof value === "number") && /^\d+$/.test(String(value)) ? BigInt(value) : undefined;
 }
 
 function sampleOf(worker: EddnWorker, last?: Sample): Sample | undefined {

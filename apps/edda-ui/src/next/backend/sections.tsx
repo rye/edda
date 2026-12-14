@@ -19,7 +19,7 @@ export interface Section {
 
 /** Sections in navigation order. `/backend` opens the first. */
 export const sections: Section[] = [
-	{ id: "ingest", label: "EDDN ingest", description: "Whether capture is healthy, and public events near your commander.", component: IngestSection },
+	{ id: "ingest", label: "EDDN ingest", description: "Whether capture is healthy, what became of its messages, and public events near your commander.", component: IngestSection },
 	{ id: "events", label: "Live events", description: "Your collector's journal, derived and state events as they arrive.", component: EventsView },
 	{ id: "backfill", label: "Backfill", description: "Import progress and scheduled Spansh maintenance.", component: BackfillSection },
 	{ id: "timing", label: "Write timing", description: "Latency and throughput by write phase for imports and EDDN.", component: TimingSection },

@@ -152,6 +152,9 @@ test("EDDN ingest shows capture health and polls only while it is open", async (
 		expect(health()?.textContent).toContain("This dashboard has no database");
 		expect(health()?.textContent).toContain("Capture on this server failed: queue quota reached.");
 		expect(health()?.textContent).not.toContain("Event list");
+		const outcomes = health()?.nextElementSibling;
+		expect(outcomes?.getAttribute("aria-labelledby")).toBe("eddn-outcomes-heading");
+		expect(outcomes?.textContent).toContain("There is no worker status to read. EDDN capture health, above, says why.");
 		const notes = mount.querySelector(".list-notes")!;
 		expect(notes.textContent).toContain("Event list: Up to date with the worker · 1 listed");
 		expect(mount.querySelector(".ingest")?.textContent).not.toMatch(/stale|Inspection gaps|Retained events/);

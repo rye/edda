@@ -81,6 +81,27 @@ the statements with the most execution time. It is read-only.
 The dashboard shows the same report at `/backend/query-performance`, for the last
 24 hours and with up to 30 findings and 30 statements.
 
+### API
+
+`GET /v1/dashboard/galaxy/query-performance` on the Rust API returns the report
+under `report`. It takes `hours`, `limit` (at most 50), `rule` and `query_id`,
+which selects one statement and the findings that name it. It uses the dashboard
+database login, which needs the [report's grants](#grants-for-the-report), and the
+dashboard's access rules. Besides `available`, `status` can be `not_configured`,
+`migration_required`, `permission_required`, `busy` or `unavailable`.
+
+### MCP
+
+`get_query_performance` reads that route with the reader token. Its list cuts
+statement text to 300 characters and leaves plans out, with `has_plan` in their
+place. Call it again with a `query_id` for the full text, the plan and the
+statement's findings. `get_write_timing` gives the time spent in each write phase.
+Both only read stored measurements.
+
+MCP cannot alert. For a scheduled check, use `--fail-on` below.
+
+### Use as a check
+
 With `--fail-on critical`, `warning` or `info` it can serve as a check:
 
 | Exit status | Meaning |

@@ -150,6 +150,96 @@ impl MissionsQuery {
 	}
 }
 
+/// A check that can open a query performance finding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PerformanceRule {
+	TopTotalTime,
+	SlowStatement,
+	IncompleteStatement,
+	Regression,
+	TempSpill,
+	LongTransaction,
+	LockWait,
+	IoStall,
+	SequentialScan,
+	UnusedIndex,
+	RedundantIndex,
+	DeadTuples,
+	StaleStatistics,
+}
+
+impl PerformanceRule {
+	pub const ALL: [Self; 13] = [
+		Self::TopTotalTime,
+		Self::SlowStatement,
+		Self::IncompleteStatement,
+		Self::Regression,
+		Self::TempSpill,
+		Self::LongTransaction,
+		Self::LockWait,
+		Self::IoStall,
+		Self::SequentialScan,
+		Self::UnusedIndex,
+		Self::RedundantIndex,
+		Self::DeadTuples,
+		Self::StaleStatistics,
+	];
+
+	/// The name stored with a finding and used on the wire.
+	#[must_use]
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::TopTotalTime => "top_total_time",
+			Self::SlowStatement => "slow_statement",
+			Self::IncompleteStatement => "incomplete_statement",
+			Self::Regression => "regression",
+			Self::TempSpill => "temp_spill",
+			Self::LongTransaction => "long_transaction",
+			Self::LockWait => "lock_wait",
+			Self::IoStall => "io_stall",
+			Self::SequentialScan => "sequential_scan",
+			Self::UnusedIndex => "unused_index",
+			Self::RedundantIndex => "redundant_index",
+			Self::DeadTuples => "dead_tuples",
+			Self::StaleStatistics => "stale_statistics",
+		}
+	}
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct QueryPerformanceQuery {
+	/// Hours of five-minute windows behind the totals, 1..336 and default 24.
+	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 336)))]
+	pub hours: Option<i32>,
+	/// Most findings and most statements to list, 1..50 and default 30.
+	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 50)))]
+	pub limit: Option<i64>,
+	/// List and count only findings of this rule. Statements are not filtered.
+	pub rule: Option<PerformanceRule>,
+	/// A statement's decimal `query_id`, which can be negative. Lists only that
+	/// statement and the findings that name it.
+	pub query_id: Option<String>,
+}
+
+impl QueryPerformanceQuery {
+	/// Hours, row limit and statement id, or `None` when one is out of range.
+	#[must_use]
+	pub fn bounds(&self) -> Option<(i32, i64, Option<i64>)> {
+		let hours = self.hours.unwrap_or(24);
+		let limit = self.limit.unwrap_or(30);
+		let query_id = match &self.query_id {
+			Some(id) => Some(id.parse().ok()?),
+			None => None,
+		};
+		((1..=336).contains(&hours) && (1..=50).contains(&limit))
+			.then_some((hours, limit, query_id))
+	}
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

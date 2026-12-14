@@ -7,6 +7,7 @@ mod event_wait;
 mod game_file;
 mod http;
 mod hydration;
+mod performance;
 mod preflight;
 mod private_api;
 mod private_views;

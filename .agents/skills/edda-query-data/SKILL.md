@@ -31,6 +31,9 @@ tool schemas; documentation does not prove a tool is exposed in this session.
   with a place, loadout or transfer price.
 - Missions: `get_missions`. `accepted: null` means unknown details. Report an
   expired mission as expired, not failed, and no kill progress.
+- Edda's own speed: `get_query_performance` for costly SQL and findings, then
+  again with a `query_id` for its plan; `get_write_timing` for write phases.
+  Check `collector.last_window_age_seconds` first.
 - Bodies: `get_body_context` is private journal evidence; `get_body`/`get_system`
   are public lookups. Aggregate signals do not identify individual POIs.
 - `wait_for_events` is a bounded explicit wait, not autonomous monitoring or replay.

@@ -1,11 +1,14 @@
 -- Collector state, open findings and top statements as one JSON document.
 -- Needs SELECT on the edda_galaxy.query_* tables only.
 -- $1: hours of windows to total, $2: findings and statements to list,
--- $3: list and count only this rule, or NULL.
+-- $3: list and count only this rule, or NULL,
+-- $4: list only this statement and the findings whose evidence names it, or NULL.
 -- Statement ids are 64-bit, so they are returned as strings.
 WITH open_finding AS (
 	SELECT * FROM edda_galaxy.query_finding
 	WHERE resolved_at IS NULL AND ($3::text IS NULL OR rule = $3)
+		AND ($4::bigint IS NULL OR evidence ->> 'query_id' = $4::text
+			OR evidence -> 'query_ids' @> to_jsonb($4::text))
 ), listed_finding AS (
 	SELECT *, CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END AS position
 	FROM open_finding ORDER BY position, impact DESC, rule, subject LIMIT $2
@@ -18,12 +21,17 @@ WITH open_finding AS (
 		sum(checkpoints) AS checkpoints, sum(wal_writes) AS wal_writes, sum(wal_write_ms) AS wal_write_ms
 	FROM edda_galaxy.query_window_summary WHERE window_end > now() - make_interval(hours => $1)
 ), statement AS (
-	SELECT query_id, toplevel, sum(calls) AS calls, sum(total_ms) AS total_ms, max(max_ms) AS max_ms,
+	(SELECT query_id, toplevel, sum(calls) AS calls, sum(total_ms) AS total_ms, max(max_ms) AS max_ms,
 		sum(rows) AS rows, sum(shared_read_blocks) AS read_blocks, sum(read_ms) AS read_ms,
 		sum(temp_written_blocks) AS temp_blocks, sum(wal_bytes) AS wal_bytes,
 		max(longest_running_ms) AS longest_running_ms, sum(lock_wait_samples) AS lock_wait_samples
-	FROM recent GROUP BY query_id, toplevel
-	ORDER BY sum(total_ms) DESC, query_id, toplevel LIMIT $2
+	FROM recent WHERE $4::bigint IS NULL OR query_id = $4 GROUP BY query_id, toplevel
+	ORDER BY sum(total_ms) DESC, query_id, toplevel LIMIT $2)
+	UNION ALL
+	-- A chosen statement without totals in the range still has its text and plan.
+	SELECT query_id, true, 0, 0, NULL, 0, 0, NULL, 0, 0, NULL, 0
+	FROM edda_galaxy.query_statement
+	WHERE query_id = $4 AND NOT EXISTS (SELECT FROM recent WHERE recent.query_id = $4)
 )
 SELECT /* edda-performance */ jsonb_build_object(
 	'collector', coalesce((

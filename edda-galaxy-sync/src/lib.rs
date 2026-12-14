@@ -26,6 +26,7 @@ mod patience;
 #[cfg(test)]
 mod patience_tests;
 mod performance;
+pub use performance::report::SQL as PERFORMANCE_REPORT_SQL;
 mod refusal;
 mod replay;
 mod reporting;

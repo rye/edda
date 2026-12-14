@@ -41,6 +41,7 @@ whoami = { version = "1.6", default-features = false }
 libc = "0.2"
 
 [dev-dependencies]
+edda-domain = { path = "../edda-domain" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 zeromq = "0.6"
 edda-test-support = { path = "../edda-test-support" }

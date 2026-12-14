@@ -888,6 +888,7 @@ dependencies = [
  "clap",
  "crc32fast",
  "edda-config",
+ "edda-domain",
  "edda-eddn",
  "edda-galaxy",
  "edda-galaxy-contract",

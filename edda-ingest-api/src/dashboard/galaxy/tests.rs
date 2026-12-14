@@ -53,6 +53,8 @@ async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Re
 		"/v1/dashboard/galaxy/imports",
 		"/v1/dashboard/galaxy/coverage",
 		"/v1/dashboard/galaxy/write-timing",
+		"/v1/dashboard/galaxy/query-performance",
+		"/v1/dashboard/galaxy/query-performance?hours=336&limit=50&rule=slow_statement&query_id=-9223372036854775808",
 	] {
 		for auth in [
 			None,
@@ -95,6 +97,26 @@ async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Re
 			)
 			.await?;
 		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+	}
+
+	for query in [
+		"hours=0",
+		"hours=337",
+		"limit=51",
+		"rule=missing",
+		"query_id=9223372036854775808",
+		"query_id=",
+		"unknown=1",
+	] {
+		let response = private
+			.clone()
+			.oneshot(
+				Request::get(format!("/v1/dashboard/galaxy/query-performance?{query}"))
+					.header(header::AUTHORIZATION, reader)
+					.body(Body::empty())?,
+			)
+			.await?;
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
 	}
 
 	let response = private
@@ -157,6 +179,57 @@ async fn read_feed(router: &Router, name: &str) -> anyhow::Result<Value> {
 	Ok(serde_json::from_slice(
 		&to_bytes(response.into_body(), 2 * 1024 * 1024).await?,
 	)?)
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL galaxy-sync fixture; uses the existing service only"]
+async fn query_performance_lists_and_selects_stored_statements() -> anyhow::Result<()> {
+	let database = edda_test_support::TestDatabase::create().await?;
+	let mut db = database.connect().await?;
+	let pool = PgPoolOptions::new()
+		.connect_with(database.options())
+		.await?;
+	let fixture = Fixture::new();
+	let router = router(test_app(&fixture), None, Some(pool));
+	let missing = read_feed(&router, "query-performance?hours=1").await?;
+	assert_eq!(missing["status"], "migration_required");
+	edda_galaxy::migrate(&mut db).await?;
+	sqlx::raw_sql(
+		r"
+		INSERT INTO edda_galaxy.query_statement (query_id, first_seen, last_seen, text)
+		VALUES (-9007199254740993, now(), now(), 'SELECT ?'), (2, now(), now(), 'SELECT slow'), (3, now(), now(), 'SELECT stopped');
+		INSERT INTO edda_galaxy.query_window (window_start, window_end, query_id, calls, total_ms, rows, shared_hit_blocks,
+			shared_read_blocks, read_ms, temp_read_blocks, temp_written_blocks, wal_bytes, running_samples, lock_wait_samples, toplevel)
+		SELECT now() - interval '5 minutes', now(), id, 1, ms, 0, 0, 0, 0, 0, 0, 0, 0, 0, true
+		FROM (VALUES (-9007199254740993, 10), (2, 20)) AS v(id, ms);
+		",
+	)
+	.execute(&mut db)
+	.await?;
+	let ids = |feed: &Value| -> Vec<String> {
+		feed["report"]["statements"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|row| row["query_id"].as_str().unwrap().to_owned())
+			.collect()
+	};
+	let all = read_feed(&router, "query-performance").await?;
+	assert_eq!(all["status"], "available");
+	assert_eq!(ids(&all), ["2", "-9007199254740993"]);
+	// Other parameters must not be answered from the cached report.
+	let top = read_feed(&router, "query-performance?limit=1").await?;
+	assert_eq!(ids(&top), ["2"]);
+	let one = read_feed(&router, "query-performance?query_id=-9007199254740993").await?;
+	assert_eq!(ids(&one), ["-9007199254740993"]);
+	// A statement that never completed has text but no totals.
+	let stopped = read_feed(&router, "query-performance?query_id=3").await?;
+	assert_eq!(ids(&stopped), ["3"]);
+	assert_eq!(stopped["report"]["statements"][0]["text"], "SELECT stopped");
+	assert_eq!(stopped["report"]["statements"][0]["mean_ms"], Value::Null);
+	let unknown = read_feed(&router, "query-performance?query_id=4").await?;
+	assert_eq!(ids(&unknown), [""; 0]);
+	Ok(())
 }
 
 #[tokio::test]

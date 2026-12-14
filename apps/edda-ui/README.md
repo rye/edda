@@ -71,9 +71,10 @@ needs no migration. The dashboard database login
 needs `SELECT` on `edda_galaxy.explorer_generation` and
 `edda_galaxy.explorer_tile` from migration 0057. The migration grants it only
 to the bound public reader; grant it to a separate dashboard login, as was
-done for `edda_galaxy.entity`. The EDDN health card also needs `SELECT` on
+done for `edda_galaxy.entity`. The EDDN health card and the
+Galaxy page's coverage timeline also need `SELECT` on
 `edda_galaxy.eddn_worker_status` from migration 0058, which grants it to
-nobody.
+nobody. Without it the timeline still opens, and shows live EDDN as unknown.
 
 After the restart, open a React route online to register or update the service
 worker under the root scope. An updated worker takes over once every open
@@ -166,7 +167,8 @@ The captions under **EDDN events** describe only that list. The list can skip
 messages that are no longer kept for viewing or cannot be read by the API. The
 worker had already acknowledged each of them, so they do not mean data was lost.
 
-`GET /v1/dashboard/galaxy/eddn-status` is the feed behind the card. It reports
+`GET /v1/dashboard/galaxy/eddn-status` is the feed behind the card and the
+live EDDN lane of the [coverage timeline](#live-eddn-capture). It reports
 `not_configured`, `migration_required`, `no_worker_status`, `unavailable`, or
 `available` with up to 8 `workers`, most recently updated first. Each worker is
 its `edda_galaxy.eddn_worker_status` row, with `ack`, `captured_through` and
@@ -221,9 +223,10 @@ a classification stay visible. See
 
 The Galaxy page opens with one coverage timeline. It reads the imports feed for
 the live Spansh chain from the maintenance status. When that is unavailable, it
-uses the `spansh_coverage` recorded in the latest coverage snapshot. EDDN spans
-come from the store snapshot's evidence section. The chart has one horizontal
-UTC time axis and these lanes:
+uses the `spansh_coverage` recorded in the latest coverage snapshot. Live EDDN
+capture comes from the `eddn-status` feed, and other EDDN spans from the store
+snapshot's evidence section. The caption names the state of both sources. The
+chart has one horizontal UTC time axis and these lanes:
 
 - **Full dump**: from the start of the axis to the dump's cutoff, which is
   marked with a tick. An incomplete dump is drawn dashed, and its details
@@ -233,26 +236,78 @@ UTC time axis and these lanes:
   generations are solid. Generations that add no coverage sit on a thinner
   track: active ones are outlined, stopped or incomplete ones are dashed, and
   superseded ones are hatched.
-- **EDDN live**: runs of consecutive UTC days with live observations. Its
-  hover details include the capture start.
+- **EDDN live**: what the [capture record](#live-eddn-capture) establishes. The
+  thinner track before it shows UTC days with live observations in the store
+  snapshot, which do not rule out gaps within a day.
 - **EDDN archives**: the first to last archive observation.
 
-The EDDN lanes appear only when a store snapshot reports them. Behind the lanes,
-a tinted band marks the chain's `continuous_since` to `covered_until`. Each
-gap in the chain is shaded across the Spansh lanes and labeled beneath the
-plot. An accepted gap uses a gray hatch. An unaccepted gap uses a red fill and
-the label **Unaccepted gap**. A dashed marker labeled **Next** shows the next
-expected cutoff, the first 22:00 UTC after the covered end plus the 15-minute
-join tolerance. When labels beneath the plot would overlap, unaccepted gaps
-keep theirs first, then the next marker, then accepted gaps. A gap without a
-label is still shaded, focusable and listed in **Timeline data**.
+The Spansh lanes and **EDDN live** always have a row. **EDDN archives** appears
+only when a store snapshot reports it. Behind the lanes, a tinted band marks the
+chain's `continuous_since` to `covered_until`. Each gap in the chain is shaded
+across the Spansh lanes and labeled beneath the plot. An accepted gap uses a gray
+hatch. An unaccepted gap uses a red fill and the label **Unaccepted gap**.
+
+A solid line labeled **Now** crosses every lane, and the future to its right is
+lightly shaded. It follows the database's clock, carried forward from the last
+response, so a wrong clock in the browser or on the dashboard's host does not move
+it. When no worker has reported, it follows the dashboard host's clock. It advances every
+30 seconds without a request, stops while the page is hidden and catches up when
+the page is shown again.
+
+A dashed marker labeled **Next** shows the next expected cutoff, the first 22:00
+UTC after the covered end plus the 15-minute join tolerance. Its details say how
+soon it is due or how long it is overdue. When it nearly coincides with Now, it
+is drawn 5 pixels to the side. Labels beneath the plot that would overlap move a
+little sideways or are left out. **Next** is placed first, then unaccepted gaps,
+EDDN gaps and accepted gaps. A gap without a label is still drawn, focusable and
+listed in **Timeline data**.
 
 Hover over or focus a segment, gap or marker to see its artifact, cutoffs,
 window, ordinal, source progress and status in the details region below the
-chart. Zoom buttons switch between all history and the last 90, 30 or 7 days.
-Layer toggles hide or show each lane, the covered band, gaps and the next
-marker. The browser remembers both the zoom and the layers. **Timeline data**
-lists every segment and gap as a table.
+chart. Zoom buttons switch between all history and the last 90, 30 or 7 days
+before Now. Each range ends a little after the later of Now and Next. Layer
+toggles hide or show each lane, the covered band, gaps, Now and the next marker.
+The browser remembers both the zoom and the layers. **Timeline data** lists every
+segment, gap and marker as a table.
+
+#### Live EDDN capture
+
+The lane shows one worker: the one whose listener has saved a message recently,
+else one that still reports, else the last to report. A worker without a listener
+report is shown only when there is no other. Ties go by host and spool path. The
+lane uses the thresholds and evidence of [EDDN health](#eddn-health).
+
+| Worker status | Lane |
+| --- | --- |
+| Reported in the last 90 seconds, last message saved in the last 120 seconds | The bar reaches Now |
+| Reported in the last 90 seconds, last message saved earlier | The bar ends at the last saved message, and an open capture gap follows |
+| Not reported for 90 seconds | The bar ends at the last saved message, and the time since is **Unknown** |
+| No response for 30 seconds | The same, with how long ago this page last received a status |
+| No usable time for the last saved message | The time after the last recorded receipt is **Unknown** |
+| No worker, no listener report, missing migration or no response yet | The time after the last snapshot day is **Unknown**, and its details give the reason |
+
+When the last report is no longer current, a gap that was open in it is drawn up to
+that report. When the page is shown again after a pause, it says that it is checking
+for up to 10 seconds while it waits for a current status.
+
+`listener.capture` gives the start of the record and its gaps. A worker that does
+not report it shows only the time since its listener last connected. Time before
+the record that has no snapshot day is also **Unknown**, drawn on the thinner track
+with the reason "No capture record for this time". Only one unknown span is
+labeled. **Timeline data** lists them all, including those too narrow for a
+keyboard stop.
+
+A listener clock can differ from the database's. A last save more than 30 seconds
+ahead is not used, and nothing is drawn past Now. When the clock is behind, a
+message count that rises while the page is open still shows that capture is
+current. Until the page has seen it rise, the lane can show a gap. The times of
+recorded gaps are the listener's own and are not corrected.
+
+A capture gap of 60 seconds or more breaks the bar. A shorter one, such as a
+routine reconnect, is a tick beneath it. Gaps too narrow to tell apart share one
+mark that gives their count, total length and causes. These are gaps in EDDN
+capture, not in the Spansh chain, and stay in their lane. The **Gaps** toggle
+covers both.
 
 ## Install and verify
 

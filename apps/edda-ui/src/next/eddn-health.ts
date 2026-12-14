@@ -7,6 +7,8 @@ import { number, statusLabel, type EddnStatusFeed, type EddnWorker, type Numeric
 export const WORKER_STALE_SECONDS = 90;
 /** How long the last response stands in while the feed fails. Polls are 5 s apart. */
 export const FEED_STALE_SECONDS = 30;
+/** How long a resumed page waits for a current response before it says the state is unknown. */
+export const RESUME_WAIT_MS = 10_000;
 /** A listener clock further ahead of the database's than this gives no usable age. */
 export const CLOCK_AHEAD_SECONDS = 30;
 /** EDDN normally delivers many messages each second. */
@@ -140,6 +142,15 @@ export function remember(history: History, workers: readonly EddnWorker[]): Hist
 		changed = true;
 	}
 	return changed ? next : history;
+}
+
+// Kept outside the components so the trend survives a change of section or page.
+let observed: History = new Map();
+
+/** Remembers the workers of a response for this page. Repeating a response changes nothing. */
+export function observe(workers: readonly EddnWorker[] = []): History {
+	if (workers.length) observed = remember(observed, workers);
+	return observed;
 }
 
 function measure(samples: readonly Sample[]) {

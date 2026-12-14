@@ -163,7 +163,9 @@ test("Galaxy shows the timeline and one live density map without snapshot bookke
 	expect([...mount.querySelectorAll('nav[aria-label="Dashboard"] a')].map(link => link.textContent))
 		.toEqual(["Galaxy", "Explorer", "Search", "Commander", "Backend"]);
 	expect(current("Dashboard")).toEqual(["Galaxy"]);
-	expect(mount.querySelector(".coverage-timeline")).not.toBeNull();
+	// The fixture has no EDDN status. The rest of the page is unaffected.
+	expect(mount.querySelector(".coverage-timeline .caption")?.textContent).toContain("EDDN worker status unavailable");
+	expect(mount.querySelector(".timeline-now")).not.toBeNull();
 	expect(mount.querySelectorAll("figure.density")).toHaveLength(1);
 	expect(mount.querySelector(".galaxy-density")?.textContent).toContain("Store observed ");
 	expect(mount.querySelector(".explorer-link a")?.getAttribute("href")).toBe("/explorer");
@@ -171,7 +173,7 @@ test("Galaxy shows the timeline and one live density map without snapshot bookke
 	for (const text of ["Store snapshot", "Import snapshot", "Spansh coverage", "Population unknown", "Ordinal"]) {
 		expect(mount.querySelector(".galaxy-density")?.textContent).not.toContain(text);
 	}
-	expect([...reads].sort()).toEqual([...shared, "/v1/dashboard/galaxy/coverage", "/v1/dashboard/galaxy/imports"].sort());
+	expect([...reads].sort()).toEqual([...shared, "/v1/dashboard/galaxy/coverage", "/v1/dashboard/galaxy/eddn-status", "/v1/dashboard/galaxy/imports"].sort());
 });
 
 test("Snapshots shows both cards with metrics, coverage, gaps and maps", async () => {

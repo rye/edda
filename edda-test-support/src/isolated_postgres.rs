@@ -27,6 +27,8 @@ pub struct IsolatedPostgres {
 	child: Option<Child>,
 	options: PgConnectOptions,
 	loopback: bool,
+	/// Server settings beyond the fixture's own, kept across restarts.
+	settings: &'static [&'static str],
 }
 pub struct IsolatedDatabase {
 	name: String,
@@ -66,7 +68,7 @@ impl IsolatedPostgres {
 	/// Panics if the generated socket path cannot be represented as a PostgreSQL connection
 	/// option, or the fixture child is absent after launch.
 	pub async fn start() -> Result<Self> {
-		Self::start_fixture(Duration::from_secs(90), false).await
+		Self::start_fixture(Duration::from_secs(90), false, &[]).await
 	}
 
 	/// Bind the owned cluster to an ephemeral IPv4 loopback port that rejects
@@ -82,10 +84,31 @@ impl IsolatedPostgres {
 	/// Panics if the generated socket path cannot be represented as a PostgreSQL connection
 	/// option, or the fixture child is absent after launch.
 	pub async fn start_loopback(init_timeout: Duration) -> Result<Self> {
-		Self::start_fixture(init_timeout, true).await
+		Self::start_fixture(init_timeout, true, &[]).await
 	}
 
-	async fn start_fixture(init_timeout: Duration, loopback: bool) -> Result<Self> {
+	/// Start with extra `name=value` server settings, which take precedence over
+	/// the fixture's. Settings such as `shared_preload_libraries` need this
+	/// because they only apply at server start.
+	///
+	/// # Errors
+	///
+	/// Returns an error if postgreSQL binaries or fixture resources are unavailable, or cluster
+	/// initialization or startup fails, for example because a library is not installed.
+	///
+	/// # Panics
+	///
+	/// Panics if the generated socket path cannot be represented as a PostgreSQL connection
+	/// option, or the fixture child is absent after launch.
+	pub async fn start_with_settings(settings: &'static [&'static str]) -> Result<Self> {
+		Self::start_fixture(Duration::from_secs(90), false, settings).await
+	}
+
+	async fn start_fixture(
+		init_timeout: Duration,
+		loopback: bool,
+		settings: &'static [&'static str],
+	) -> Result<Self> {
 		// SQLx appends builder AND URL options to PGOPTIONS, and exposes no
 		// clearing setter. Reject ambient startup options without mutating the
 		// process environment, then freeze this sanitized object for all users.
@@ -132,6 +155,7 @@ impl IsolatedPostgres {
 			child: None,
 			options,
 			loopback,
+			settings,
 		};
 		fs::DirBuilder::new()
 			.mode(0o700)
@@ -297,7 +321,10 @@ impl IsolatedPostgres {
 			"full_page_writes=on",
 			"log_min_messages=warning",
 			"logging_collector=off",
-		] {
+		]
+		.iter()
+		.chain(self.settings)
+		{
 			command.arg("-c").arg(setting);
 		}
 		let log = self.log_file()?;

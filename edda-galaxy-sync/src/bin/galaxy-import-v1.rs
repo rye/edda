@@ -39,6 +39,7 @@ struct Args {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
 	let a = Args::parse();
+	edda_pg_session::set_default_application_name("edda-galaxy-import-v1");
 	let cancel = tiered_import::Cancel::default();
 	let c = cancel.clone();
 	let handler = tokio::spawn(async move {

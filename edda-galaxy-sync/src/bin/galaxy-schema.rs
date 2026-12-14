@@ -38,6 +38,7 @@ enum Command {
 #[tokio::main]
 async fn main() -> Result<()> {
 	let cli = Cli::parse();
+	edda_pg_session::set_default_application_name("edda-galaxy-schema");
 	let mut db =
 		PgConnection::connect_with(&edda_pg_session::connect_options(Some(&cli.database_url))?)
 			.await?;

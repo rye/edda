@@ -1,0 +1,523 @@
+//! The collector against disposable PostgreSQL clusters. They need a server
+//! with the `pg_stat_statements` library, which most packages put in `contrib`.
+use super::*;
+use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
+use rules::{Finding, Severity};
+
+const PRELOADED: &[&str] = &[
+	"shared_preload_libraries=pg_stat_statements",
+	"compute_query_id=on",
+	"track_io_timing=on",
+	"track_wal_io_timing=on",
+	"pg_stat_statements.track=all",
+	"track_activity_query_size=8kB",
+];
+/// The installation step of docs/QUERY-PERFORMANCE.md.
+const INSTALL: &str = "CREATE EXTENSION pg_stat_statements SCHEMA public;
+	REVOKE ALL ON pg_stat_statements, pg_stat_statements_info FROM PUBLIC";
+const TABLES: [&str; 6] = [
+	"query_statement",
+	"query_component",
+	"query_window",
+	"query_window_summary",
+	"query_finding",
+	"query_collector_status",
+];
+
+async fn migrated_database(pg: &IsolatedPostgres) -> Result<(IsolatedDatabase, PgConnection)> {
+	let database = pg.create_database().await?;
+	let mut admin = database.connect().await?;
+	edda_galaxy::migrate(&mut admin).await?;
+	Ok((database, admin))
+}
+
+async fn open(options: PgConnectOptions) -> Result<Session> {
+	Session::open(&options.application_name(APPLICATION_NAME), WINDOW)
+		.await?
+		.map_err(|blocked| anyhow::anyhow!(blocked.message()))
+}
+
+async fn connect_as(database: &IsolatedDatabase, component: &str) -> Result<PgConnection> {
+	Ok(PgConnection::connect_with(&database.options().application_name(component)).await?)
+}
+
+async fn report(db: &mut PgConnection) -> Result<Value> {
+	report::read(db, 24, 100, None).await
+}
+
+/// Runs `sql` and takes a session sample once it is seen running.
+async fn sampled(session: &mut Session, worker: &mut PgConnection, sql: &str) -> Result<()> {
+	let (_, sampled) = tokio::join!(worker.execute(sql), async {
+		tokio::time::sleep(Duration::from_millis(400)).await;
+		session
+			.activity
+			.sample(&mut session.db, &mut session.originals)
+			.await
+	});
+	sampled
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL query performance proof"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one window proves attribution, privacy, plans and the report together"
+)]
+async fn a_window_is_attributed_scrubbed_planned_and_reported() -> Result<()> {
+	const SLOW: &str = "SELECT count(*), pg_sleep(1.1) FROM public.item
+		WHERE world = 'live' AND name = 'planted-one' -- planted-two";
+	const CANCELLED: &str = "SELECT pg_sleep(60), 'planted-three', $$planted-four$$ AS cancelled";
+	let mut pg = IsolatedPostgres::start_with_settings(PRELOADED).await?;
+	let (database, mut admin) = migrated_database(&pg).await?;
+	admin.execute(INSTALL).await?;
+	admin
+		.execute(
+			"CREATE TABLE public.item(id int PRIMARY KEY, world text NOT NULL, name text NOT NULL);
+			INSERT INTO public.item SELECT n, CASE WHEN n % 100 = 0 THEN 'live' ELSE 'legacy' END, 'name' || n
+				FROM generate_series(1, 20000) n;
+			CREATE INDEX item_live ON public.item (name) WHERE world = 'live';
+			ANALYZE public.item;
+			CREATE ROLE report_reader LOGIN;
+			GRANT USAGE ON SCHEMA edda_galaxy TO report_reader",
+		)
+		.await?;
+	for table in TABLES {
+		admin
+			.execute(format!("GRANT SELECT ON edda_galaxy.{table} TO report_reader").as_str())
+			.await?;
+	}
+
+	let mut session = open(database.options()).await?;
+	assert_eq!(session.round(None).await?, Value::Null);
+	assert_eq!(report(&mut admin).await?["collector"]["state"], "starting");
+	let mut worker = connect_as(&database, "edda-fixture-worker").await?;
+	for _ in 0..3 {
+		sampled(&mut session, &mut worker, SLOW).await?;
+	}
+	worker.execute("SET statement_timeout = '900ms'").await?;
+	sampled(&mut session, &mut worker, CANCELLED).await?;
+	let mut shell = connect_as(&database, "psql").await?;
+	sampled(
+		&mut session,
+		&mut shell,
+		"SELECT 'planted-five', pg_sleep(0.8) AS shell",
+	)
+	.await?;
+	// The rule needs half a minute, which the fixture does not spend.
+	let cancelled = session
+		.activity
+		.queries
+		.values_mut()
+		.find(|seen| {
+			seen.running_samples == 1 && seen.components.contains_key("edda-fixture-worker")
+		})
+		.context("cancelled statement not sampled")?;
+	assert!(cancelled.longest_running_ms >= 300.);
+	cancelled.longest_running_ms = 40_000.;
+	let summary = session.round(None).await?;
+	assert_eq!(summary["collected"], true, "{summary}");
+	assert_eq!(summary["state"], "collecting");
+
+	// The report needs the Edda tables only.
+	let mut reader =
+		PgConnection::connect_with(&database.options().username("report_reader")).await?;
+	let report = report(&mut reader).await?;
+	let statement = |text: &str| {
+		report["statements"]
+			.as_array()
+			.into_iter()
+			.flatten()
+			.find(|statement| {
+				let own = statement["collector"] == json!(false);
+				own && statement["text"]
+					.as_str()
+					.is_some_and(|known| known.contains(text))
+			})
+			.with_context(|| format!("no statement with {text:?} in {report:#}"))
+	};
+	let slow = statement("public.item WHERE")?;
+	assert_eq!(slow["calls"], 3);
+	assert_eq!(slow["components"], json!(["edda-fixture-worker"]));
+	assert_eq!(slow["ad_hoc"], false);
+	assert!(slow["max_ms"].as_f64().unwrap() >= 1_100.);
+	let plan = slow["plan"].to_string();
+	assert!(plan.contains("item_live"), "{slow:#}");
+	assert!(!plan.contains("Seq Scan"), "{plan}");
+
+	let cancelled = statement("AS cancelled")?;
+	assert_eq!(cancelled["calls"], 0);
+	assert_eq!(cancelled["mean_ms"], Value::Null);
+	let shell = statement("AS shell")?;
+	assert_eq!(shell["components"], json!(["psql"]));
+	assert_eq!(shell["ad_hoc"], true);
+	assert_eq!(shell["plan"], Value::Null);
+
+	let finding = |rule: &str, id: &Value| {
+		report["findings"]
+			.as_array()
+			.into_iter()
+			.flatten()
+			.find(|finding| {
+				finding["rule"] == rule
+					&& finding["subject"]
+						.as_str()
+						.is_some_and(|subject| subject.contains(id.as_str().unwrap()))
+			})
+			.with_context(|| format!("no {rule} for {id} in {report:#}"))
+	};
+	assert_eq!(
+		finding("slow_statement", &slow["query_id"])?["severity"],
+		"warning"
+	);
+	finding("incomplete_statement", &cancelled["query_id"])?;
+	assert_eq!(report["windows"], 1);
+	assert_eq!(report["storage"]["samples"], 5);
+
+	// No literal a session sent may reach a table, in text, plans or evidence.
+	for table in TABLES {
+		let leaked: i64 = sqlx::query_scalar(&format!(
+			"SELECT count(*) FROM edda_galaxy.{table} t WHERE t::text LIKE '%planted%'"
+		))
+		.fetch_one(&mut admin)
+		.await?;
+		assert_eq!(leaked, 0, "{table}");
+	}
+
+	// The collector's statements are recorded as its own and never reported.
+	session.round(None).await?;
+	let own: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM edda_galaxy.query_statement s JOIN edda_galaxy.query_window USING (query_id)
+		WHERE s.collector",
+	)
+	.fetch_one(&mut admin)
+	.await?;
+	assert!(own > 0);
+	let unmarked: Vec<String> = sqlx::query_scalar(
+		"SELECT text FROM edda_galaxy.query_statement JOIN edda_galaxy.query_component USING (query_id)
+		WHERE component = 'edda-performance' AND NOT collector",
+	)
+	.fetch_all(&mut admin)
+	.await?;
+	assert_eq!(unmarked, [] as [String; 0]);
+	let judged: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM edda_galaxy.query_finding f JOIN edda_galaxy.query_statement s
+			ON f.subject LIKE '%' || s.query_id || '%' WHERE s.collector",
+	)
+	.fetch_one(&mut admin)
+	.await?;
+	assert_eq!(judged, 0);
+	pg.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL query performance proof"]
+async fn collection_degrades_without_the_library() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut admin = database.connect().await?;
+	assert_eq!(
+		Session::open(&database.options(), WINDOW).await?.err(),
+		Some(Blocked::Migration)
+	);
+	assert_eq!(
+		report(&mut admin).await?["collector"]["state"],
+		"migration_missing"
+	);
+	edda_galaxy::migrate(&mut admin).await?;
+	assert_eq!(report(&mut admin).await?["collector"]["state"], "never_ran");
+
+	let mut session = open(database.options()).await?;
+	// One collector per database.
+	assert_eq!(
+		Session::open(&database.options(), WINDOW).await?.err(),
+		Some(Blocked::Busy)
+	);
+	// Tables are still checked: the second index only repeats the first.
+	admin
+		.execute(
+			"CREATE TABLE public.item(a int, b int, c int);
+			INSERT INTO public.item SELECT n, n, n FROM generate_series(1, 100000) n;
+			CREATE INDEX item_wide ON public.item (a, b);
+			CREATE INDEX item_narrow ON public.item (a);
+			CREATE INDEX item_partial ON public.item (a) WHERE b > 50000;
+			CREATE INDEX item_descending ON public.item (a DESC);
+			CREATE UNIQUE INDEX item_unique ON public.item (a);
+			ANALYZE public.item",
+		)
+		.await?;
+	session.round(None).await?;
+	session.round(None).await?;
+	let found = report(&mut admin).await?;
+	assert_eq!(found["collector"]["state"], "extension_missing");
+	let redundant: Vec<_> = found["findings"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter(|finding| finding["rule"] == "redundant_index")
+		.map(|finding| finding["subject"].as_str().unwrap_or_default())
+		.filter(|name| name.contains("item_"))
+		.collect();
+	assert_eq!(redundant, ["public.item_narrow"]);
+	let unused: Vec<_> = unused_indexes(&mut admin, 1024 * 1024)
+		.await?
+		.into_iter()
+		.map(|index| index.name)
+		.filter(|name| name.starts_with("public."))
+		.collect();
+	assert_eq!(unused.len(), 4, "{unused:?}");
+	assert!(!unused.contains(&"public.item_unique".to_owned()));
+
+	admin.execute(INSTALL).await?;
+	let summary = session.round(Some("a previous failure")).await?;
+	assert_eq!(summary["state"], "not_preloaded");
+	let found = report(&mut admin).await?;
+	assert_eq!(found["collector"]["last_error"], "a previous failure");
+	assert!(
+		found["collector"]["detail"]
+			.as_str()
+			.unwrap()
+			.contains("shared_preload_libraries")
+	);
+	session.db.close().await?;
+
+	// The documented rollback leaves a history that migrates again. It only
+	// applies while this is the newest migration.
+	let latest: i32 = sqlx::query_scalar("SELECT max(version) FROM edda_galaxy.migration")
+		.fetch_one(&mut admin)
+		.await?;
+	if latest > 60 {
+		return pg.stop().await;
+	}
+	let guide = include_str!("../../../docs/QUERY-PERFORMANCE.md");
+	let rollback = guide
+		.rsplit_once("```sql")
+		.and_then(|(_, sql)| sql.split_once("```"))
+		.context("rollback statements")?
+		.0;
+	admin.execute(rollback).await?;
+	assert!(!migrated(&mut admin).await?);
+	edda_galaxy::migrate(&mut admin).await?;
+	assert!(migrated(&mut admin).await?);
+	pg.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL query performance proof"]
+async fn an_ordinary_login_collects_what_it_is_granted() -> Result<()> {
+	let mut pg = IsolatedPostgres::start_with_settings(PRELOADED).await?;
+	let (database, mut admin) = migrated_database(&pg).await?;
+	admin.execute(INSTALL).await?;
+	admin
+		.execute(
+			"CREATE ROLE collector LOGIN; CREATE ROLE stranger LOGIN; CREATE ROLE writer LOGIN;
+			GRANT USAGE ON SCHEMA edda_galaxy TO collector",
+		)
+		.await?;
+	for table in TABLES {
+		admin
+			.execute(
+				format!("GRANT SELECT, INSERT, UPDATE, DELETE ON edda_galaxy.{table} TO collector")
+					.as_str(),
+			)
+			.await?;
+	}
+	let mut stranger = PgConnection::connect_with(&database.options().username("stranger")).await?;
+	let refused = report(&mut stranger).await.unwrap_err().to_string();
+	assert!(refused.contains("grant it USAGE"), "{refused}");
+
+	// Statistics about other logins need a role membership. Without it, the
+	// collector says so instead of failing.
+	let mut session = open(database.options().username("collector")).await?;
+	session.round(None).await?;
+	let limited = session.round(None).await?;
+	assert_eq!(limited["state"], "collecting", "{limited}");
+	let detail = limited["detail"].as_str().unwrap();
+	assert!(detail.contains("pg_read_all_stats"), "{detail}");
+	assert!(detail.contains("pg_stat_statements_reset"), "{detail}");
+	session.db.close().await?;
+
+	admin
+		.execute(
+			"GRANT pg_read_all_stats TO collector;
+			GRANT EXECUTE ON FUNCTION pg_stat_statements_reset(oid, oid, bigint, boolean) TO collector;
+			GRANT writer TO collector WITH SET TRUE, INHERIT FALSE",
+		)
+		.await?;
+	let mut session = open(database.options().username("collector")).await?;
+	session.round(None).await?;
+	let mut writer = PgConnection::connect_with(
+		&database
+			.options()
+			.username("writer")
+			.application_name("edda-fixture-writer"),
+	)
+	.await?;
+	sampled(
+		&mut session,
+		&mut writer,
+		"SELECT pg_sleep(0.9) AS by_writer",
+	)
+	.await?;
+	let full = session.round(None).await?;
+	assert_eq!(full["state"], "collecting");
+	assert_eq!(full["detail"], Value::Null, "{full}");
+	let (components, planned, longest): (Vec<String>, bool, Option<f64>) = sqlx::query_as(
+		"SELECT array_agg(component), bool_and(plan IS NOT NULL), max(max_ms)
+		FROM edda_galaxy.query_statement JOIN edda_galaxy.query_component USING (query_id)
+			JOIN edda_galaxy.query_window USING (query_id)
+		WHERE text LIKE '%by_writer%'",
+	)
+	.fetch_one(&mut admin)
+	.await?;
+	assert_eq!(components, ["edda-fixture-writer"]);
+	assert!(planned);
+	assert!(longest.is_some_and(|ms| ms >= 900.));
+	session.db.close().await?;
+
+	// Without the function itself there is nothing to read.
+	admin
+		.execute("REVOKE EXECUTE ON FUNCTION pg_stat_statements(boolean) FROM PUBLIC")
+		.await?;
+	let mut session = open(database.options().username("collector")).await?;
+	session.round(None).await?;
+	let denied = session.round(None).await?;
+	assert_eq!(denied["state"], "permission_denied");
+	pg.stop().await
+}
+
+fn finding(subject: &str, severity: Severity) -> Finding {
+	Finding {
+		rule: "dead_tuples",
+		subject: subject.into(),
+		severity,
+		impact: 1.,
+		evidence: json!({}),
+		explanation: "fixture".into(),
+		suggestion: "fixture".into(),
+	}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL query performance proof"]
+async fn findings_resolve_and_reopen_and_old_rows_expire() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let (_database, mut db) = migrated_database(&pg).await?;
+	let start = DateTime::from_timestamp(1_750_000_000, 0).context("fixture time")?;
+	let at = |window: i32| start + WINDOW * u32::try_from(window).unwrap();
+	let holds = [finding("public.item", Severity::Warning)];
+	let state = async |db: &mut PgConnection| -> Result<(bool, i32, DateTime<Utc>)> {
+		Ok(sqlx::query_as(
+			"SELECT resolved_at IS NULL, occurrences, first_seen FROM edda_galaxy.query_finding",
+		)
+		.fetch_one(db)
+		.await?)
+	};
+	store::findings(&mut db, at(0), &holds, &["dead_tuples"]).await?;
+	let quiet = i32::from(store::RESOLVE_AFTER);
+	for window in 1..quiet {
+		store::findings(&mut db, at(window), &[], &["dead_tuples"]).await?;
+	}
+	assert_eq!(state(&mut db).await?, (true, 1, at(0)));
+	// A rule that could not be evaluated says nothing about its findings.
+	store::findings(&mut db, at(quiet), &[], &["temp_spill"]).await?;
+	assert_eq!(state(&mut db).await?, (true, 1, at(0)));
+	store::findings(&mut db, at(quiet + 1), &[], &["dead_tuples"]).await?;
+	assert_eq!(state(&mut db).await?, (false, 1, at(0)));
+	store::findings(&mut db, at(quiet + 2), &holds, &["dead_tuples"]).await?;
+	assert_eq!(state(&mut db).await?, (true, 2, at(quiet + 2)));
+
+	db.execute(
+		"INSERT INTO edda_galaxy.query_statement (query_id, first_seen, last_seen, text)
+			SELECT n, now() - n * interval '1 minute' - interval '1 hour', now() - n * interval '1 minute', 'x'
+			FROM generate_series(1, 5100) n;
+		INSERT INTO edda_galaxy.query_statement (query_id, first_seen, last_seen, text)
+			VALUES (-1, now() - interval '40 days', now() - interval '15 days', 'x');
+		INSERT INTO edda_galaxy.query_component VALUES (-1, 1, now(), now(), 'edda-a');
+		INSERT INTO edda_galaxy.query_window (window_start, window_end, query_id, toplevel, calls, total_ms,
+				rows, shared_hit_blocks, shared_read_blocks, read_ms, temp_read_blocks, temp_written_blocks,
+				wal_bytes, running_samples, lock_wait_samples)
+			SELECT moment - interval '5 minutes', moment, id, true, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0
+			FROM (VALUES (-1, now() - interval '15 days'), (1, now() - interval '13 days')) v(id, moment);
+		INSERT INTO edda_galaxy.query_window_summary
+				(window_start, window_end, statement_ms, samples, stalled_samples, longest_stall_samples)
+			SELECT now() - n * interval '1 minute' - interval '5 minutes', now() - n * interval '1 minute', 0, 0, 0, 0
+			FROM generate_series(1, 4100) n;
+		INSERT INTO edda_galaxy.query_finding (first_seen, last_seen, resolved_at, impact, rule, subject,
+				severity, evidence, explanation, suggestion)
+			SELECT now() - interval '50 days', now() - interval '50 days', now() - days * interval '1 day',
+				0, 'temp_spill', days::text, 'info', '{}', 'x', 'x'
+			FROM (VALUES (29), (31)) v(days);",
+	)
+	.await?;
+	let now = Utc::now();
+	store::retain(&mut db, now, true).await?;
+	let counts: (i64, i64, i64, i64, i64) = sqlx::query_as(
+		"SELECT (SELECT count(*) FROM edda_galaxy.query_statement),
+			(SELECT count(*) FROM edda_galaxy.query_statement WHERE query_id = -1),
+			(SELECT count(*) FROM edda_galaxy.query_window),
+			(SELECT count(*) FROM edda_galaxy.query_window_summary),
+			(SELECT count(*) FROM edda_galaxy.query_finding WHERE rule = 'temp_spill')",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	assert_eq!(counts, (5_000, 0, 1, 14 * 288, 1));
+	drop(db);
+	pg.stop().await
+}
+
+/// Nothing the collector meets may reach its host.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL query performance proof"]
+async fn a_failing_collector_stays_inside_its_task() -> Result<()> {
+	Collector::spawn(None).stop().await;
+	Collector::spawn(Some("not a url")).stop().await;
+
+	let mut pg = IsolatedPostgres::start_with_settings(PRELOADED).await?;
+	let (database, mut admin) = migrated_database(&pg).await?;
+	admin.execute(INSTALL).await?;
+	let timing = Timing {
+		sample: Duration::from_millis(50),
+		window: Duration::from_millis(200),
+	};
+	let options = database.options().application_name(APPLICATION_NAME);
+	let collector = Collector(Some(tokio::spawn(supervise(options, timing))));
+	wait(
+		&mut admin,
+		"SELECT count(*) >= 2 FROM edda_galaxy.query_window_summary",
+	)
+	.await?;
+	// Losing a table ends the session; the task waits and tries again.
+	admin
+		.execute("DROP TABLE edda_galaxy.query_window_summary")
+		.await?;
+	wait(
+		&mut admin,
+		"SELECT NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'edda-performance')",
+	)
+	.await?;
+	assert!(
+		!collector
+			.0
+			.as_ref()
+			.context("collector task")?
+			.is_finished()
+	);
+	let stopping = tokio::time::Instant::now();
+	collector.stop().await;
+	assert!(stopping.elapsed() < STOP_DEADLINE);
+	pg.stop().await
+}
+
+async fn wait(db: &mut PgConnection, condition: &str) -> Result<()> {
+	timeout(Duration::from_secs(20), async {
+		loop {
+			let row = (&mut *db).fetch_one(condition).await?;
+			if row.try_get::<bool, _>(0)? {
+				return Ok(());
+			}
+			tokio::time::sleep(Duration::from_millis(50)).await;
+		}
+	})
+	.await
+	.context("fixture condition deadline exceeded")?
+}

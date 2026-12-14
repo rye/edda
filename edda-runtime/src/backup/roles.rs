@@ -103,6 +103,14 @@ pub(super) async fn audit_scoped(
 ) -> Result<()> {
 	audit_scoped_for_capture(db, roles, endpoint, commander, &[]).await
 }
+/// Left out of the dump: its views hold only the server's counters, and a
+/// restore must not need the library. `pg_dump` can exclude an extension since
+/// version 17, so older servers refuse it.
+pub(super) const UNDUMPED_EXTENSION: &str = "pg_stat_statements";
+/// Relations, routines and types without those of the excluded extension ($3),
+/// whose owners and grants never reach the target. The row types of its views
+/// are not recorded as members.
+const UNDUMPED_MEMBERS: &str = "extension(oid) AS(SELECT oid FROM pg_catalog.pg_extension WHERE extname=$3),member AS(SELECT classid,objid FROM pg_catalog.pg_depend WHERE refclassid='pg_catalog.pg_extension'::pg_catalog.regclass AND refobjid IN(SELECT oid FROM extension) AND deptype='e'),relation AS(SELECT * FROM pg_catalog.pg_class c WHERE NOT EXISTS(SELECT 1 FROM member WHERE classid='pg_catalog.pg_class'::pg_catalog.regclass AND objid=c.oid)),routine AS(SELECT * FROM pg_catalog.pg_proc p WHERE NOT EXISTS(SELECT 1 FROM member WHERE classid='pg_catalog.pg_proc'::pg_catalog.regclass AND objid=p.oid)),kind AS(SELECT t.* FROM pg_catalog.pg_type t LEFT JOIN pg_catalog.pg_type e ON e.oid=t.typelem AND e.typarray=t.oid WHERE coalesce(nullif(t.typrelid,0),e.typrelid,0)=0 OR coalesce(nullif(t.typrelid,0),e.typrelid) IN(SELECT oid FROM relation))";
 async fn audit_scoped_for_capture(
 	db: &mut PgConnection,
 	roles: &RoleSet,
@@ -114,8 +122,8 @@ async fn audit_scoped_for_capture(
 	if commander.is_some() {
 		schemas.push("edda_commander");
 	}
-	let unknown:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema','pg_toast') AND nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND NOT(nspname=ANY($1))) OR EXISTS(SELECT 1 FROM pg_catalog.pg_extension WHERE extname NOT IN ('plpgsql','cube')) OR EXISTS(SELECT 1 FROM pg_catalog.pg_largeobject_metadata) OR EXISTS(SELECT 1 FROM pg_catalog.pg_foreign_server) OR EXISTS(SELECT 1 FROM pg_catalog.pg_user_mapping) OR EXISTS(SELECT 1 FROM pg_catalog.pg_publication) OR EXISTS(SELECT 1 FROM pg_catalog.pg_subscription) OR EXISTS(SELECT 1 FROM pg_catalog.pg_event_trigger) OR EXISTS(SELECT 1 FROM pg_catalog.pg_language WHERE lanname NOT IN ('internal','c','sql','plpgsql'))")
-        .bind(&schemas).fetch_one(&mut *db).await?;
+	let unknown:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema','pg_toast') AND nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND NOT(nspname=ANY($1))) OR EXISTS(SELECT 1 FROM pg_catalog.pg_extension WHERE extname NOT IN ('plpgsql','cube') AND NOT(extname=$2 AND pg_catalog.current_setting('server_version_num')::integer>=170000)) OR EXISTS(SELECT 1 FROM pg_catalog.pg_largeobject_metadata) OR EXISTS(SELECT 1 FROM pg_catalog.pg_foreign_server) OR EXISTS(SELECT 1 FROM pg_catalog.pg_user_mapping) OR EXISTS(SELECT 1 FROM pg_catalog.pg_publication) OR EXISTS(SELECT 1 FROM pg_catalog.pg_subscription) OR EXISTS(SELECT 1 FROM pg_catalog.pg_event_trigger) OR EXISTS(SELECT 1 FROM pg_catalog.pg_language WHERE lanname NOT IN ('internal','c','sql','plpgsql'))")
+        .bind(&schemas).bind(UNDUMPED_EXTENSION).fetch_one(&mut *db).await?;
 	ensure!(
 		!unknown,
 		"database contains unsupported non-core backup objects"
@@ -151,14 +159,14 @@ async fn audit_scoped_for_capture(
 	let mut allowed = names(roles, commander)?;
 	allowed.push(endpoint.operator.clone());
 	allowed.push("pg_database_owner".into());
-	let unsafe_owner:bool=sqlx::query_scalar("WITH owners AS(SELECT nspowner AS owner FROM pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relowner FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT p.proowner FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION ALL SELECT t.typowner FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=ANY($1)) SELECT EXISTS(SELECT 1 FROM owners o WHERE NOT(pg_catalog.pg_get_userbyid(o.owner)=ANY($2)))")
-        .bind(&schemas).bind(&allowed).fetch_one(&mut *db).await?;
+	let unsafe_owner:bool=sqlx::query_scalar(&format!("WITH {UNDUMPED_MEMBERS},owners AS(SELECT nspowner AS owner FROM pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relowner FROM relation c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT p.proowner FROM routine p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION ALL SELECT t.typowner FROM kind t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=ANY($1)) SELECT EXISTS(SELECT 1 FROM owners o WHERE NOT(pg_catalog.pg_get_userbyid(o.owner)=ANY($2)))"))
+        .bind(&schemas).bind(&allowed).bind(UNDUMPED_EXTENSION).fetch_one(&mut *db).await?;
 	ensure!(
 		!unsafe_owner,
 		"backup object owner is outside the bounded role manifest"
 	);
-	let unsafe_acl:bool=sqlx::query_scalar("WITH lists AS(SELECT nspacl AS acl FROM pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relacl FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT p.proacl FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION ALL SELECT t.typacl FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT defaclacl FROM pg_catalog.pg_default_acl) SELECT EXISTS(SELECT 1 FROM lists l CROSS JOIN LATERAL pg_catalog.aclexplode(l.acl) a WHERE (a.grantee<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantee)=ANY($2))) OR (a.grantor<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantor)=ANY($2))))")
-        .bind(&schemas).bind(&allowed).fetch_one(&mut *db).await?;
+	let unsafe_acl:bool=sqlx::query_scalar(&format!("WITH {UNDUMPED_MEMBERS},lists AS(SELECT nspacl AS acl FROM pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relacl FROM relation c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT p.proacl FROM routine p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION ALL SELECT t.typacl FROM kind t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT defaclacl FROM pg_catalog.pg_default_acl) SELECT EXISTS(SELECT 1 FROM lists l CROSS JOIN LATERAL pg_catalog.aclexplode(l.acl) a WHERE (a.grantee<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantee)=ANY($2))) OR (a.grantor<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantor)=ANY($2))))"))
+        .bind(&schemas).bind(&allowed).bind(UNDUMPED_EXTENSION).fetch_one(&mut *db).await?;
 	ensure!(!unsafe_acl, "backup object ACL references an unbound role");
 	// A source-only exception applies to a nondelegating CONNECT grantee,
 	// never an object owner/ACL/default ACL or a grantor. Restore uses services=[] .

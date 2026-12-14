@@ -11,8 +11,10 @@ use std::time::SystemTime;
 pub mod backfill;
 mod chunks;
 mod directory;
+mod exploration_search;
 pub mod explorer;
 pub use directory::{DirectorySystem, directory_box, directory_prefix};
+pub use exploration_search::{ExplorationSearchBudget, find_exploration_target};
 #[cfg(test)]
 extern crate self as edda_galaxy;
 #[cfg(test)]
@@ -20,12 +22,17 @@ use edda_test_support::IsolatedPostgres;
 #[cfg(test)]
 use std::time::Duration;
 mod body_values;
+mod footfall;
+pub use footfall::{mark_footfall, replay_footfall};
+mod nearest;
 mod signals;
 mod station_search;
 mod stations;
 mod system_read;
 pub use station_search::find_station;
 mod storage_descriptions;
+mod system_search;
+pub use system_search::{SystemSearchBudget, find_system};
 pub mod storage_limit;
 pub use storage_descriptions::{index_description, table_description};
 #[cfg(test)]
@@ -169,7 +176,7 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	let quoted = format!("\"{}\"", role.replace('"', "\"\""));
 	let mut tx = db.begin().await?;
 	sqlx::raw_sql(&format!(
-		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.system_record_chunk,edda_galaxy.system_record_location,edda_galaxy.body_signal,edda_galaxy.body_value,edda_galaxy.explorer_generation,edda_galaxy.explorer_tile TO {quoted};"
+		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.system_record_chunk,edda_galaxy.system_record_location,edda_galaxy.body_signal,edda_galaxy.body_value,edda_galaxy.body_footfall,edda_galaxy.explorer_generation,edda_galaxy.explorer_tile TO {quoted};"
 	))
 	.execute(&mut *tx)
 	.await?;
@@ -430,7 +437,8 @@ async fn ingest_eddn_inner(
 	envelope: &Value,
 	source: &str,
 ) -> Result<IngestReport> {
-	let latest = latest_observation_time(SystemTime::now().into());
+	let now = SystemTime::now().into();
+	let latest = latest_observation_time(now);
 	// Header/uploader/gateway/source are deliberately absent from identity.
 	let mut patches = eddn_patches(envelope)?;
 	let world = world(envelope);
@@ -478,6 +486,9 @@ async fn ingest_eddn_inner(
 	signals::project_eddn(&mut tx, &patches, &latest).await?;
 	if project_value {
 		body_values::project_eddn(&mut tx, &patches, &latest).await?;
+	}
+	if event == Some("Scan") {
+		footfall::project_eddn(&mut tx, &envelope["message"], &patches, now).await?;
 	}
 	tx.commit().await?;
 	Ok(report)

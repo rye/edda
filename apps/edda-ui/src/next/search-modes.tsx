@@ -27,6 +27,21 @@ export interface Row {
 	sell_price?: number | null;
 	demand?: number | null;
 	demand_covers?: boolean;
+	main_star_class?: string | null;
+	body_count?: number | null;
+	population?: number | null;
+	allegiance?: string | null;
+	body_id?: string;
+	body_name?: string | null;
+	sub_type?: string | null;
+	landable?: boolean | null;
+	terraform_state?: string | null;
+	est_value_mapped?: number | null;
+	biological_count?: number | null;
+	genus_names?: readonly string[];
+	confirmation?: "dss" | "fss_only";
+	gravity_g?: number | null;
+	atmosphere_type?: string | null;
 	/** Source time of the observation the search relies on. */
 	observed?: string | null;
 }
@@ -67,6 +82,28 @@ export const stationServices = [
 	"Frontline Solutions", "Interstellar Factors", "Material Trader", "Mission Board", "Outfitting", "Pioneer Supplies",
 	"Powerplay", "Redemption Office", "Refuel", "Repair", "Restock", "Search and Rescue", "Shipyard", "Social Space",
 	"Squadron Bank", "Station Menu", "Station Operations", "Technology Broker", "Universal Cartographics", "Vista Genomics",
+] as const;
+
+// Keep in step with STAR_CLASSES in edda-domain/src/query.rs; a test compares them.
+export const starClasses = [
+	"O", "B", "A", "F", "G", "K", "M", "L", "T", "Y", "TTS", "AeBe",
+	"W", "WN", "WNC", "WC", "WO", "CS", "C", "CN", "CJ", "CH", "CHd", "MS", "S",
+	"D", "DA", "DAB", "DAO", "DAZ", "DAV", "DB", "DBZ", "DBV", "DO", "DOV", "DQ",
+	"DC", "DCV", "DX", "N", "H",
+] as const;
+const allegiances = ["Alliance", "Empire", "Federation", "Independent", "Pilots Federation"] as const;
+
+// Keep in step with GENERA and ATMOSPHERES in edda-domain/src/query.rs; a test compares them.
+export const genera = [
+	"Aleoida", "Amphora Plant", "Anemone", "Bacterium", "Bark Mounds", "Brain Trees", "Cactoida", "Clypeus", "Concha",
+	"Crystalline Shards", "Electricae", "Fonticulua", "Frutexa", "Fumerola", "Fungoida", "Osseus", "Radicoida",
+	"Recepta", "Sinuous Tubers", "Stratum", "Tubus", "Tussock",
+] as const;
+export const atmospheres = [
+	"hot thin carbon dioxide", "hot thin silicate vapour", "hot thin sulphur dioxide", "thin ammonia", "thin argon",
+	"thin argon-rich", "thin carbon dioxide", "thin carbon dioxide-rich", "thin helium", "thin methane",
+	"thin methane-rich", "thin neon", "thin neon-rich", "thin nitrogen", "thin oxygen", "thin sulphur dioxide",
+	"thin water", "thin water-rich",
 ] as const;
 
 // Fields shared by modes. Switching modes keeps the values of the ones both declare.
@@ -217,24 +254,122 @@ const stations: Mode = {
 	widen: "Try fewer services, a larger radius or looser limits.",
 };
 
+const daysToSeconds = (value: unknown) => Math.round(Number(value) * 86_400);
+
 const systems: Mode = {
-	id: "systems", label: "Systems", near: false, noun: ["system", "systems"],
-	fields: [{ key: "q", label: "Name starts with", kind: "text", maxBytes: 256, required: true, initial: "" }],
-	request: ({ q }) => ({ path: `/v1/galaxy/systems?${new URLSearchParams({ q: String(q), limit: "50" })}` }),
-	rows: payload => rowsOf<{ address: string; name: string; x: number | null; y: number | null; z: number | null; observed_at: string | null }>(payload,
-		({ address, name, x, y, z, observed_at }) => ({ system_address: address, system_name: name, coords: [x, y, z], observed: observed_at })),
-	limit: () => 50,
+	id: "systems", label: "Systems", near: true, noun: ["system", "systems"],
+	fields: [
+		{ key: "q", label: "Name starts with", kind: "text", maxBytes: 256, initial: "" },
+		{ key: "min_population", label: "Minimum population", kind: "number", min: 0, integer: true, initial: "" },
+		{
+			key: "max_population", label: "Maximum population", hint: "0 finds systems observed to have no population.", kind: "number", min: 0, integer: true, initial: "",
+			notBelow: { key: "min_population", problem: "Enter at least the minimum population." },
+		},
+		{ key: "min_bodies", label: "Minimum bodies", kind: "number", min: 0, max: 4_294_967_295, integer: true, initial: "" },
+		{
+			key: "max_bodies", label: "Maximum bodies", kind: "number", min: 0, max: 4_294_967_295, integer: true, initial: "",
+			notBelow: { key: "min_bodies", problem: "Enter at least the minimum number of bodies." },
+		},
+		{ key: "min_age_days", label: "Not seen for (days)", kind: "number", min: 0, max: 36_500, initial: "" },
+		{
+			key: "max_age_days", label: "Max age (days)", kind: "number", min: 0, max: 36_500, initial: "",
+			notBelow: { key: "min_age_days", problem: "Enter at least the days it has not been seen." },
+		},
+		{ key: "radius_ly", label: "Radius (ly)", hint: "Blank means 100 ly, or no limit with a name.", kind: "number", min: 0, max: 100_000, initial: "" },
+		limit,
+		{ key: "star_classes", label: "Main star class", hint: "Any class you choose matches.", kind: "many", options: starClasses, initial: "" },
+		{ key: "allegiances", label: "Allegiance", hint: "Any allegiance you choose matches.", kind: "many", options: allegiances, initial: "" },
+	],
+	request: ({ q, min_age_days, max_age_days, ...values }, center) => ({
+		path: "/v1/dashboard/search/systems",
+		body: {
+			...values,
+			limit: Number(values.limit),
+			...(q !== undefined && { name_prefix: q }),
+			...(min_age_days !== undefined && { min_age_seconds: daysToSeconds(min_age_days) }),
+			...(max_age_days !== undefined && { max_age_seconds: daysToSeconds(max_age_days) }),
+			...(center && { center }),
+		},
+	}),
+	rows: payload => rowsOf<Row & { observed_at?: string | null }>(payload, row => ({ ...row, observed: row.observed_at })),
+	limit: values => Number(values.limit),
 	columns: () => [
-		system,
-		...["X", "Y", "Z"].map((axis, index): Column => ({
-			key: axis, label: `${axis} (ly)`, numeric: true, value: row => finite(row.coords?.[index]),
-			cell: row => row.coords?.[index] != null && decimal(row.coords[index]),
-		})),
+		system, distance,
+		{ key: "star", label: "Main star", value: row => row.main_star_class ?? null },
+		amount("bodies", "Bodies", row => row.body_count), amount("population", "Population", row => row.population),
+		{ key: "allegiance", label: "Allegiance", value: row => row.allegiance || null },
 		observed,
 	],
-	order: () => ({ text: "In name order." }),
-	widen: "Check the spelling, or type less of the name.",
+	order: () => nearest,
+	widen: "Try looser cutoffs or a larger radius. Most systems have no known star class, body count or population, and unknown values never match.",
+};
+
+const kind = (wanted: string) => (draft: Readonly<Record<string, string>>) => draft.kind === wanted;
+const anyOf = (names: readonly string[]) => [["", "Any"], ...names.map(name => [name, name] as const)] as const;
+
+const body: Column = {
+	key: "body", label: "Body", value: row => row.body_name ?? (row.body_id === undefined ? null : `Body ${row.body_id}`),
+	cell: row => <>{row.body_name ?? `Body ${row.body_id}`}{row.sub_type && <small>{row.sub_type}</small>}</>,
+};
+const landable: Column = { key: "landable", label: "Landable", value: row => row.landable == null ? null : row.landable ? "Yes" : "No" };
+const mapped = amount("value", "Mapped value (Cr)", row => row.est_value_mapped);
+const genusColumn: Column = {
+	key: "genera", label: "Genera",
+	value: row => row.confirmation === "fss_only" ? "Not reported yet" : row.genus_names?.join(", ") || null,
+};
+
+const exploration: Mode = {
+	id: "exploration", label: "Exploration", near: true, noun: ["body", "bodies"],
+	fields: [
+		{
+			key: "kind", label: "Look for", kind: "choice", initial: "first_footfall",
+			options: [["first_footfall", "No footfall reported"], ["value", "High scan value"], ["biology", "Biological signals"]],
+		},
+		{ key: "genus", label: "Genus", kind: "choice", options: anyOf(genera), initial: "", active: kind("biology") },
+		{
+			key: "include_unconfirmed", label: "Include unconfirmed", hint: "Adds bodies with biological signals whose genera are not reported yet.",
+			kind: "toggle", initial: "false", active: draft => draft.kind === "biology" && draft.genus !== "",
+		},
+		{ key: "min_bio_count", label: "Minimum biological signals", kind: "number", min: 1, max: 4_294_967_295, integer: true, initial: "", active: kind("biology") },
+		{ key: "max_gravity_g", label: "Maximum gravity (g)", kind: "number", min: 0, initial: "", active: kind("biology") },
+		{ key: "atmosphere", label: "Atmosphere", kind: "choice", options: anyOf(atmospheres), initial: "", active: kind("biology") },
+		{
+			key: "min_value", label: "Minimum mapped value (Cr)", hint: "An estimate that assumes others scanned and mapped the body first.",
+			kind: "number", min: 0, integer: true, initial: "", active: kind("value"),
+		},
+		{ key: "sort", label: "Order", kind: "choice", options: [["distance", "Nearest first"], ["value", "Highest value first"]], initial: "distance", active: kind("value") },
+		{
+			key: "landable_only", label: "Landable only", hint: "Leaves out bodies not known to be landable.", kind: "toggle", initial: "false",
+			active: draft => draft.kind !== "first_footfall",
+		},
+		{ key: "max_arrival_ls", label: "Max arrival distance (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out bodies with an unknown distance." },
+		maxAge, radius, limit,
+	],
+	request: ({ max_age_days, ...values }, center) => ({
+		path: "/v1/dashboard/search/exploration",
+		body: {
+			...values,
+			limit: Number(values.limit),
+			...(max_age_days !== undefined && { max_age_seconds: daysToSeconds(max_age_days) }),
+			...(center && { center }),
+		},
+	}),
+	rows: payload => rowsOf<Row & { observed_at?: string | null }>(payload, row => ({ ...row, observed: row.observed_at })),
+	limit: values => Number(values.limit),
+	columns: values => [
+		body, system, distance, arrival,
+		...(values.kind === "value" ? [mapped, { key: "terraform", label: "Terraforming", value: row => row.terraform_state || null } satisfies Column, landable] : []),
+		...(values.kind === "biology" ? [
+			genusColumn, amount("signals", "Biological signals", row => row.biological_count),
+			{ ...amount("gravity", "Gravity (g)", row => row.gravity_g, false), cell: row => row.gravity_g?.toLocaleString("en-US", { maximumFractionDigits: 2 }) } satisfies Column,
+			{ key: "atmosphere", label: "Atmosphere", value: row => row.atmosphere_type || null } satisfies Column, landable,
+		] : []),
+		observed,
+	],
+	order: values => values.sort === "value" ? { text: "Highest value first.", sort: { column: "value", descending: true } } :
+		values.kind === "first_footfall" ? { ...nearest, text: "Nearest first. A public scan reported no footfall at the time shown; someone may have landed since." } : nearest,
+	widen: "Try a larger radius or looser cutoffs. Only bodies from public scans are known, and unknown values never match.",
 };
 
 /** Tabs in display order. The first is the default. */
-export const modes: readonly Mode[] = [commodities, stations, systems];
+export const modes: readonly Mode[] = [commodities, stations, systems, exploration];

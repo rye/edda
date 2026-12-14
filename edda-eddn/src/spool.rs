@@ -375,6 +375,42 @@ impl Reader {
 			Self::Legacy(root) => Ok(storage::records(root)?.last().map_or(0, |r| r.0)),
 		}
 	}
+	/// Up to `limit` retained messages after `after` and through `through`, in
+	/// order. Deleted sequences are skipped. Each call is its own short read
+	/// transaction, so a long scan does not keep capture's WAL from shrinking.
+	///
+	/// # Errors
+	/// Returns an error for a legacy queue, or if a message is unreadable or corrupted.
+	pub fn retained_after(
+		&self,
+		after: u64,
+		through: u64,
+		limit: usize,
+	) -> Result<Vec<(u64, Vec<u8>)>> {
+		let Self::Sqlite(db) = self else {
+			anyhow::bail!("scanning a legacy queue requires scripts/galaxy-queue-migrate.py");
+		};
+		db.prepare_cached(
+			"SELECT sequence,payload,sha256 FROM messages WHERE sequence>?1 AND sequence<=?2 ORDER BY sequence LIMIT ?3",
+		)?
+		.query_map(
+			params![
+				i64::try_from(after)?,
+				i64::try_from(through)?,
+				i64::try_from(limit)?
+			],
+			|r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, Vec<u8>>(2)?)),
+		)?
+		.map(|row| {
+			let (sequence, payload, hash): (i64, Vec<u8>, Vec<u8>) = row?;
+			ensure!(
+				Sha256::digest(&payload).as_slice() == hash,
+				"queue payload checksum mismatch at {sequence}"
+			);
+			Ok((u64::try_from(sequence)?, payload))
+		})
+		.collect()
+	}
 	/// # Errors
 	/// Returns an error if the sequence is absent, unreadable, or corrupted.
 	pub fn raw(&self, seq: u64) -> Result<Vec<u8>> {
@@ -732,6 +768,31 @@ mod tests {
 				1
 			);
 		}
+		Ok(())
+	}
+
+	#[test]
+	fn retained_pages_skip_deleted_sequences_and_stay_in_range() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		initialize(dir.path())?;
+		let mut queue = Queue::open(dir.path(), 1_000_000, 0)?;
+		for n in 1..=6 {
+			queue.push(&json!({ "n": n }))?;
+		}
+		queue
+			.db
+			.execute("DELETE FROM messages WHERE sequence IN (1, 3)", [])?;
+		let reader = Reader::open(dir.path())?;
+		let page = |after, limit| -> Result<Vec<u64>> {
+			Ok(reader
+				.retained_after(after, 5, limit)?
+				.into_iter()
+				.map(|(sequence, _)| sequence)
+				.collect())
+		};
+		assert_eq!(page(0, 2)?, [2, 4]);
+		assert_eq!(page(4, 2)?, [5]);
+		assert_eq!(page(5, 2)?, Vec::<u64>::new());
 		Ok(())
 	}
 

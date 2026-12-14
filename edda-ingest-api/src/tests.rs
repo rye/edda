@@ -1602,6 +1602,17 @@ fn material_neutral_parser_replays_data_sales_without_invalidating_inventory() {
 	assert!(Store::open_with_parser(temp.0.clone(), "collector".into(), 5).is_err());
 }
 
+/// Confirms a commander position the way a journal upload does.
+pub(super) fn record_location(app: &App, system: &str, star_pos: [f64; 3]) -> anyhow::Result<()> {
+	let line =
+		json!({"event":"Location","StarPos":star_pos,"StarSystem":system,"SystemAddress":42});
+	app.store
+		.lock()
+		.unwrap()
+		.ingest(batch(vec![rec(1, &line.to_string())]))?;
+	Ok(())
+}
+
 pub(super) fn query_test_app(temp: &Temp) -> App {
 	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);

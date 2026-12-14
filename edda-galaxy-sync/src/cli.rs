@@ -2,10 +2,11 @@ use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, REBOOTSTRAP_PIN,
 	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
 	check_import_interrupt, checkpoint, classify_history, configure_scope, coverage, db, download,
-	explorer_tiles, gaps, guarded_listen, import, import_interrupted, import_signals,
-	import_with_shutdown, init, interruptible_blocking, load, lock, maintenance,
-	maintenance_coverage_status, order_archives, parser, replay, reporting, retention,
-	retry_rejected, scope, shard_queue, spansh_chain, spool, status, worker, write_timing,
+	explorer_tiles, footfall_replay::replay_footfall, gaps, guarded_listen, import,
+	import_interrupted, import_signals, import_with_shutdown, init, interruptible_blocking, load,
+	lock, maintenance, maintenance_coverage_status, order_archives, parser, performance, replay,
+	reporting, retention, retry_rejected, scope, shard_queue, spansh_chain, spool, status, worker,
+	write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
@@ -364,6 +365,19 @@ pub(super) enum Command {
 	/// Repeating or interrupting the command is safe; continue a limited or
 	/// interrupted run with `--from` and the reported `next_sequence`.
 	Replay(replay::Options),
+	/// Fill the footfall projection from Scan messages acknowledged before it existed.
+	///
+	/// Reads the capture spool and writes only footfall rows. The ACK, the
+	/// queue and entities stay unchanged, so it can run beside the worker and
+	/// be repeated.
+	ReplayFootfall {
+		/// First sequence to read (default: the oldest retained message).
+		#[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
+		from: u64,
+		/// Last sequence to read (default, and at most: the current ACK).
+		#[arg(long)]
+		through: Option<u64>,
+	},
 	Purge {
 		#[arg(long)]
 		before: String,
@@ -375,6 +389,9 @@ pub(super) enum Command {
 	/// Inspect or thin the import progress samples behind the dashboard.
 	#[command(subcommand)]
 	ImportProgress(ImportProgressCommand),
+	/// Collect query performance once, or report what was found.
+	#[command(subcommand)]
+	Performance(PerformanceCommand),
 	/// Repack shadowed system records and retire unreferenced chunks.
 	#[command(alias = "compact-baseline")]
 	CompactRecords {
@@ -402,6 +419,23 @@ pub(super) enum ImportProgressCommand {
 		apply: bool,
 	},
 }
+#[derive(Subcommand)]
+pub(super) enum PerformanceCommand {
+	/// Print the collector's state, open findings and top statements. Read-only.
+	Report(performance::report::Options),
+	/// Measure one window in the foreground, for hosts that do not run `maintain`.
+	///
+	/// Does nothing while another collector runs for the same database.
+	Collect {
+		/// Length of the window in seconds.
+		#[arg(
+			long,
+			default_value_t = performance::WINDOW.as_secs(),
+			value_parser = clap::value_parser!(u64).range(60..=3600)
+		)]
+		window_seconds: u64,
+	},
+}
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub(super) enum Bootstrap {
 	Month,
@@ -418,7 +452,56 @@ pub async fn run() -> Result<std::process::ExitCode> {
 			eprintln!("{error:#}");
 			Ok(std::process::ExitCode::from(130))
 		}
+		Err(error) if error.is::<performance::report::FindingsPresent>() => {
+			eprintln!("{error:#}");
+			Ok(std::process::ExitCode::from(
+				performance::report::FINDINGS_EXIT,
+			))
+		}
 		Err(error) => Err(error),
+	}
+}
+
+impl Command {
+	/// The name this process's database sessions carry, so a query can be traced
+	/// to the command that ran it.
+	fn component(&self) -> &'static str {
+		match self {
+			Self::Worker { .. } => "edda-eddn-worker",
+			Self::Listen { .. } => "edda-eddn-listen",
+			Self::RetryRejected { .. } => "edda-eddn-retry",
+			Self::Maintain { .. } => "edda-spansh-maintain",
+			Self::Import { .. } | Self::Reconcile { .. } => "edda-spansh-import",
+			Self::ImportShards(_) => "edda-spansh-shards",
+			Self::CatchUp { .. } => "edda-archive-catch-up",
+			Self::FillGaps { .. } => "edda-archive-fill-gaps",
+			Self::Backfill(options) => options.component(),
+			Self::ExplorerTiles(_) => "edda-explorer-tiles",
+			Self::ReplayFootfall { .. } => "edda-footfall-replay",
+			Self::Migrate => "edda-galaxy-migrate",
+			Self::CoverageSnapshot { .. } => "edda-coverage-snapshot",
+			Self::StorageReport
+			| Self::Status { .. }
+			| Self::Preflight { .. }
+			| Self::BindLedger { .. } => "edda-galaxy-status",
+			Self::ImportProgress(_) | Self::Purge { .. } | Self::CompactRecords { .. } => {
+				"edda-galaxy-cleanup"
+			}
+			Self::Performance(_) => "edda-performance",
+			// These do not connect today.
+			Self::Split { .. }
+			| Self::Init
+			| Self::ClassifyHistory { .. }
+			| Self::ConfigureBudget { .. }
+			| Self::ConfigureScope { .. }
+			| Self::Verify { .. }
+			| Self::Adopt { .. }
+			| Self::DiscoverArchives { .. }
+			| Self::SizeSample { .. }
+			| Self::Inspect { .. }
+			| Self::Download { .. }
+			| Self::Cleanup { .. } => "edda-galaxy-sync",
+		}
 	}
 }
 
@@ -429,6 +512,7 @@ pub async fn run() -> Result<std::process::ExitCode> {
 async fn dispatch() -> Result<()> {
 	let matches = Cli::command().get_matches();
 	let c = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+	edda_pg_session::set_default_application_name(c.command.component());
 	if let Command::Listen {
 		endpoint,
 		queue_bytes,
@@ -543,6 +627,27 @@ async fn dispatch() -> Result<()> {
 		println!("{report}");
 		return Ok(());
 	}
+	if let Command::Performance(command) = &c.command {
+		// Like telemetry maintenance, this needs only the database.
+		match command {
+			PerformanceCommand::Report(options) => {
+				let mut db = db(c.database_url.as_deref()).await?;
+				performance::report::run(&mut db, options).await?;
+			}
+			PerformanceCommand::Collect { window_seconds } => {
+				let window = Duration::from_secs(*window_seconds);
+				let summary = tokio::select! {
+					signal = import_signals()? => {
+						signal?;
+						return Err(ImportInterrupted.into());
+					}
+					summary = performance::collect(c.database_url.as_deref(), window) => summary?,
+				};
+				println!("{summary}");
+			}
+		}
+		return Ok(());
+	}
 	if let Command::CoverageSnapshot {
 		statement_timeout_seconds,
 	} = c.command
@@ -590,6 +695,7 @@ async fn dispatch() -> Result<()> {
 		Command::Init
 		| Command::CoverageSnapshot { .. }
 		| Command::ImportProgress(_)
+		| Command::Performance(_)
 		| Command::Listen { .. }
 		| Command::Split { .. } => {}
 		Command::BindLedger { ledger } => budget::bind_ledger(&c.root, &ledger)?,
@@ -1093,6 +1199,11 @@ async fn dispatch() -> Result<()> {
 			if interrupted {
 				return Err(ImportInterrupted.into());
 			}
+		}
+		Command::ReplayFootfall { from, through } => {
+			let report =
+				replay_footfall(&c.root, c.database_url.as_deref(), from, through, &guard).await?;
+			println!("{report}");
 		}
 		Command::Purge {
 			before,

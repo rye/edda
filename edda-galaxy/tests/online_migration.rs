@@ -27,8 +27,8 @@ async fn install_historical_index(db: &mut PgConnection, version: i32, sql: &str
 async fn restore_version_38_intent(db: &mut PgConnection) -> Result<()> {
 	// Recreate an interruption before 38 was finalized or 46 started.
 	sqlx::raw_sql(
-		"DROP INDEX edda_galaxy.galaxy_system_record_location_chunk, edda_galaxy.galaxy_system_prefix, edda_galaxy.galaxy_system_xz;
-		DELETE FROM edda_galaxy.migration WHERE version IN (46,50);
+		"DROP INDEX edda_galaxy.galaxy_system_record_location_chunk, edda_galaxy.galaxy_system_prefix, edda_galaxy.galaxy_system_xz, edda_galaxy.galaxy_system_settled_xz, edda_galaxy.galaxy_system_described_xz;
+		DELETE FROM edda_galaxy.migration WHERE version IN (46,50,62);
 		UPDATE edda_galaxy.migration
 		SET shape=jsonb_build_object('pending',(SELECT shape FROM edda_galaxy.migration WHERE version=37))
 		WHERE version=38",
@@ -252,7 +252,7 @@ async fn online_address_migration() -> Result<()> {
 		.await?
 	);
 	let retained: Vec<(i32, String, Value)> = sqlx::query_as(
-		"SELECT version,checksum,shape FROM edda_galaxy.migration WHERE version NOT IN (38,46,50) ORDER BY version",
+		"SELECT version,checksum,shape FROM edda_galaxy.migration WHERE version NOT IN (38,46,50,62) ORDER BY version",
 	)
 	.fetch_all(&mut db)
 	.await?;
@@ -365,7 +365,8 @@ async fn online_record_location_migration() -> Result<()> {
 	assert_eq!(
 		versions,
 		[
-			36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57, 58, 59, 61
+			36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57, 58, 59, 60, 61, 62, 65,
+			66
 		]
 	);
 

@@ -11,6 +11,7 @@ use tokio::{
 };
 const COLLECTOR: &str = "synthetic-ingress-collector-token-0001";
 const READER: &str = "synthetic-ingress-reader-token-0002";
+const CONTINUE: &[u8; 25] = b"HTTP/1.1 100 Continue\r\n\r\n";
 struct Owned(PathBuf);
 impl Owned {
 	fn new() -> Result<Self> {
@@ -96,16 +97,16 @@ async fn auth_precedes_body_and_slow_uploads_cannot_fill_the_persistence_queue()
 		}
 	})
 	.await??;
-	// Never send the declared body. A JSON-first extractor would wait on it.
+	// Never send the declared body. The server sends `100 Continue` when it
+	// starts to read a body, so a 401 as the first line shows it did not.
 	for authorization in [
 		String::new(),
 		format!("Authorization: Bearer {READER}\r\n"),
 		format!("Authorization: Bearer {COLLECTOR}\r\nAuthorization: Bearer {READER}\r\n"),
 	] {
 		let mut socket = TcpStream::connect(address).await?;
-		socket.write_all(format!("POST /v1/collector/events HTTP/1.1\r\nHost: {address}\r\n{authorization}Content-Type: application/json\r\nContent-Length: 4194304\r\n\r\n").as_bytes()).await?;
-		let response =
-			tokio::time::timeout(Duration::from_secs(1), socket_response(socket)).await??;
+		socket.write_all(format!("POST /v1/collector/events HTTP/1.1\r\nHost: {address}\r\n{authorization}Content-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: 4194304\r\n\r\n").as_bytes()).await?;
+		let response = socket_response(socket).await?;
 		ensure!(
 			response.starts_with("HTTP/1.1 401"),
 			"unauthorized upload waited for or parsed its body"
@@ -118,28 +119,26 @@ async fn auth_precedes_body_and_slow_uploads_cannot_fill_the_persistence_queue()
 	let mut uploads = Vec::new();
 	for _ in 0..2 {
 		let mut socket = TcpStream::connect(address).await?;
-		socket.write_all(format!("POST /v1/collector/events HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {COLLECTOR}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{{").as_bytes()).await?;
+		socket.write_all(format!("POST /v1/collector/events HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {COLLECTOR}\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: 100\r\n\r\n").as_bytes()).await?;
+		// The server takes an upload slot before it reads the body, so this
+		// reply means the slot is held. A probe sent earlier could take it.
+		let mut interim = [0; CONTINUE.len()];
+		tokio::time::timeout(Duration::from_secs(7), socket.read_exact(&mut interim)).await??;
+		ensure!(interim == *CONTINUE, "slow upload did not get a slot");
+		socket.write_all(b"{").await?;
 		uploads.push(socket);
 	}
-	tokio::time::timeout(Duration::from_secs(1), async {
-		loop {
-			if client
-				.post(format!("{base}/v1/collector/events"))
-				.bearer_auth(COLLECTOR)
-				.body("{}")
-				.header("Content-Type", "application/json")
-				.send()
-				.await?
-				.status()
-				== 429
-			{
-				break;
-			}
-			tokio::task::yield_now().await;
-		}
-		Ok::<_, anyhow::Error>(())
-	})
-	.await??;
+	let busy = client
+		.post(format!("{base}/v1/collector/events"))
+		.bearer_auth(COLLECTOR)
+		.body("{}")
+		.header("Content-Type", "application/json")
+		.send()
+		.await?;
+	ensure!(
+		busy.status() == 429,
+		"a third upload waited or ran while both slots were held"
+	);
 	let context: Value = client
 		.get(format!("{base}/v1/commander/context"))
 		.bearer_auth(READER)

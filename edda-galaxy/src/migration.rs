@@ -3,9 +3,15 @@ use super::{Connection, Context, Digest, PgConnection, Result, Row, Sha256, Valu
 const SPANSH_REPLAY: i32 = 49;
 const RECORD_NAMES: i32 = 59;
 const EDDN_OUTCOMES: i32 = 61;
-/// Migrations that take an exclusive lock on a table in use. They give up after
-/// a short wait, so that queued readers and writers are not held back.
-const BRIEF_LOCKS: [i32; 3] = [SPANSH_REPLAY, RECORD_NAMES, EDDN_OUTCOMES];
+const ENTITY_ANALYZE: i32 = 66;
+/// Migrations that lock a populated table, and its name. They give up after a
+/// short wait, so that queued readers, writers and maintenance are not held back.
+const TABLE_LOCKS: [(i32, &str); 4] = [
+	(SPANSH_REPLAY, "system record"),
+	(RECORD_NAMES, "system record"),
+	(EDDN_OUTCOMES, "worker status"),
+	(ENTITY_ANALYZE, "entity"),
+];
 
 const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 	(
@@ -74,9 +80,24 @@ const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 		"system record names",
 	),
 	(
+		60,
+		include_str!("../../migrations/0060_galaxy_query_performance.sql"),
+		"query performance",
+	),
+	(
 		EDDN_OUTCOMES,
 		include_str!("../../migrations/0061_galaxy_eddn_outcomes.sql"),
 		"EDDN outcome totals",
+	),
+	(
+		65,
+		include_str!("../../migrations/0065_galaxy_body_footfall.sql"),
+		"body footfall",
+	),
+	(
+		ENTITY_ANALYZE,
+		include_str!("../../migrations/0066_galaxy_entity_analyze.sql"),
+		"entity analyze threshold",
 	),
 ];
 
@@ -87,7 +108,7 @@ pub fn additive_migration_versions() -> impl Iterator<Item = i32> {
 	TRANSACTIONAL
 		.iter()
 		.map(|&(version, _, _)| version)
-		.filter(|version| ![SPANSH_REPLAY, EDDN_OUTCOMES].contains(version))
+		.filter(|version| ![SPANSH_REPLAY, EDDN_OUTCOMES, ENTITY_ANALYZE].contains(version))
 }
 
 /// # Errors
@@ -136,7 +157,7 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 		.fetch_one(&mut *tx)
 		.await?;
 		if !installed {
-			if BRIEF_LOCKS.contains(&version) {
+			if let Some((_, table)) = TABLE_LOCKS.iter().find(|(locks, _)| *locks == version) {
 				let previous: String = sqlx::query_scalar("SHOW lock_timeout")
 					.fetch_one(&mut *tx)
 					.await?;
@@ -144,7 +165,7 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 					.execute(&mut *tx)
 					.await?;
 				sqlx::raw_sql(sql).execute(&mut *tx).await.with_context(|| {
-					format!("migration {version} ({name}) requires a brief exclusive table lock; retry after competing transactions finish")
+					format!("migration {version} ({name}) requires a brief {table} table lock; retry after competing transactions finish")
 				})?;
 				sqlx::query("SELECT set_config('lock_timeout',$1,true)")
 					.bind(previous)
@@ -222,6 +243,20 @@ const ONLINE: &[OnlineMigration] = &[
 			(
 				"galaxy_system_xz",
 				"CREATE INDEX galaxy_system_xz ON edda_galaxy.entity USING gist (point((((data -> 'coords'::text) ->> 0))::double precision, (((data -> 'coords'::text) ->> 2))::double precision)) WHERE ((world = 'live'::text) AND (kind = 'system'::text))",
+			),
+		],
+	},
+	OnlineMigration {
+		version: 62,
+		sql: include_str!("../../migrations/0062_galaxy_system_search.sql"),
+		indexes: &[
+			(
+				"galaxy_system_settled_xz",
+				"CREATE INDEX galaxy_system_settled_xz ON edda_galaxy.entity USING gist (point((((data -> 'coords'::text) ->> 0))::double precision, (((data -> 'coords'::text) ->> 2))::double precision)) WHERE ((world = 'live'::text) AND (kind = 'system'::text) AND (((data -> 'population'::text) > '0'::jsonb) OR ((data ->> 'allegiance'::text) <> ''::text)))",
+			),
+			(
+				"galaxy_system_described_xz",
+				"CREATE INDEX galaxy_system_described_xz ON edda_galaxy.entity USING gist (point((((data -> 'coords'::text) ->> 0))::double precision, (((data -> 'coords'::text) ->> 2))::double precision)) WHERE ((world = 'live'::text) AND (kind = 'system'::text) AND (data ?| '{mainStarClass,bodyCount,population}'::text[]))",
 			),
 		],
 	},

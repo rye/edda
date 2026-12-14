@@ -33,6 +33,16 @@ async fn proof() -> Result<()> {
 	verify_market_query_reader(&mut reader).await?;
 	tiered::audit_tiered(&mut reader).await?;
 	assert!(verify_public_reader(&mut reader).await.is_err());
+	// PUBLIC may read the statistics views until the documented setup revokes it.
+	sqlx::raw_sql("CREATE EXTENSION pg_stat_statements SCHEMA public")
+		.execute(&mut owner)
+		.await?;
+	assert!(verify_market_query_reader(&mut reader).await.is_err());
+	sqlx::raw_sql("REVOKE ALL ON pg_stat_statements, pg_stat_statements_info FROM PUBLIC")
+		.execute(&mut owner)
+		.await?;
+	verify_market_query_reader(&mut reader).await?;
+	verify_public_reader(&mut legacy).await?;
 	sqlx::query("ALTER ROLE fixture_query SET temp_file_limit='-1'")
 		.execute(&mut owner)
 		.await?;

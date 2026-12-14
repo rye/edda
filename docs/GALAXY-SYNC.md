@@ -201,12 +201,61 @@ To roll back, stop the online migrator and remove the indexes and migration
 record atomically during a maintenance window. These transactional index
 drops can block access to the entity table.
 Station and commodity searches also need `galaxy_system_xz`. Without it they
-scan the whole table and can time out, so roll the API back first.
+scan the whole table and can time out, so roll the API back first. Online
+migrations form one ordered history, so first roll back migration 0062 and any
+later online migration. Otherwise the migrators refuse the store with
+`unknown galaxy migration`.
 
 ```sql
 BEGIN;
 DROP INDEX IF EXISTS edda_galaxy.galaxy_system_prefix, edda_galaxy.galaxy_system_xz;
 DELETE FROM edda_galaxy.migration WHERE version = 50;
+COMMIT;
+```
+
+## Index systems by what is known about them
+
+Migration 0062 builds two partial GiST indexes for
+[system searches](GALAXY-QUERY.md#nearest-system-queries). Both index the
+galaxy-plane point that `galaxy_system_xz` uses.
+
+- `galaxy_system_settled_xz` holds systems with a positive population or an
+  allegiance.
+- `galaxy_system_described_xz` holds systems with a known star class, body count
+  or population.
+
+Run the same online command as for 0050, with the importer and other
+long-running sessions stopped:
+
+```sh
+PGOPTIONS='-c statement_timeout=5h' cargo run --release -p edda-galaxy --example migrate-online
+```
+
+`CREATE INDEX CONCURRENTLY` takes a `SHARE UPDATE EXCLUSIVE` lock on the entity
+table, so reads and writes continue. Each build scans the whole table twice. An
+index entry takes about 70 bytes. An interrupted or canceled build resumes when
+the command is run again. The search works without the indexes, but stops
+sooner.
+
+Apply 0062 before any online migration with a higher number. Once a higher one
+is recorded, a build that includes 0062 refuses the store with `unknown galaxy
+migration` until the higher one is rolled back. Once version 62 is recorded,
+earlier builds of `migrate`, `migrate-online` and programs that use the tiered
+layout refuse the store in the same way. With the legacy layout, earlier builds
+of the API, importer and worker keep running.
+
+```sh
+cargo test --release -p edda-galaxy --lib system_search_index_cost -- --ignored --test-threads=1 --nocapture
+```
+
+To roll back, stop the online migrator and run this in a maintenance window. The
+drops wait for an exclusive lock on the entity table and then finish at once.
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+DROP INDEX IF EXISTS edda_galaxy.galaxy_system_settled_xz, edda_galaxy.galaxy_system_described_xz;
+DELETE FROM edda_galaxy.migration WHERE version = 62;
 COMMIT;
 ```
 
@@ -1152,6 +1201,11 @@ crash completes any remaining removals. Each cycle lists its retirements in
 `maintenance.json`. To verify retired bytes again, restore the original
 generation matching its pinned manifest and receipt.
 
+While `maintain` holds its lease, it also records which SQL statements use the
+database and what looks wrong. See [query performance](QUERY-PERFORMANCE.md) for
+the server settings, the report and the cost. This runs on its own connection,
+and its failures do not affect a cycle.
+
 ### Upgrade notes
 
 Existing chain and checkpoint files remain readable. The first read after
@@ -1528,6 +1582,74 @@ estimate-ordered index: with a `LIMIT`, the planner could walk such an index
 and filter every row when the region is sparse. Planet Scan ingestion takes
 the record write lock in shared mode, so it waits for a Spansh chunk write
 or value backfill batch already in progress.
+
+### Reported footfall
+
+Migration 0065 adds `edda_galaxy.body_footfall`, filled from Live `Scan`
+messages that carry a boolean `WasFootfalled` on a landable planet. The
+[galaxy crate](../edda-galaxy/README.md#reported-footfall) describes the row
+rules. A row with `footfalled = false` means that one scan reported no footfall
+at that time, not that the body is unvisited. Spansh dumps do not carry the
+flag, so there is no chunk backfill.
+
+Run `migrate`, grant access, then restart the worker, in that order. The
+listener does not need a restart. Restricted writers need SELECT, INSERT, UPDATE
+and DELETE on `edda_galaxy.body_footfall`: once the table exists, a worker
+without them stops at the next flagged scan. Repeat the reader grant for a
+standalone public reader. An updated worker that starts before the migration
+logs one warning and projects footfall as soon as the table exists.
+
+To fill in scans observed before the upgrade, use either source below. Both can
+run more than once and in any order, and both refuse observations older than
+180 days.
+
+**Retained spool.** Run this after the updated worker has started, with the
+worker's own global options, such as `--database-volume`:
+
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" replay-footfall
+```
+
+It reads every retained message from the oldest one through the current ACK and
+writes only footfall rows. The worker projects everything after the ACK itself,
+so that range covers what an earlier worker acknowledged. If the updated worker
+started before `migrate`, it handled some scans without the table, and the ACK
+trails them by up to 2,000 messages or 10 seconds. In that case, wait until the
+ACK passes the newest sequence at the time of the migration. `--from` and
+`--through` narrow the range. Every 50,000 messages the command prints the sequence it
+has reached, and at the end it prints the range and the number of reports.
+
+It can run beside capture and the worker. It takes no worker or capture lock,
+reads the queue in short pages and changes nothing in the spool: not the ACK,
+the messages or their recorded outcomes. A row that the worker is writing at
+that moment delays it only until that message commits. Footfall rules do not
+depend on order, so an interrupted run can simply start again.
+
+Messages without a recorded outcome are replayed too and stay untracked. Run
+the replay before `classify-history --apply`, which makes handled messages
+eligible for deletion. Until then, retention deletes only messages that a worker
+recorded as handled. Those expire after a day, so do not put the replay off.
+
+`worker --replay-from` reaches the same projection, but it needs the running
+worker stopped, moves the ACK back and projects every message again.
+
+**Finalized archives.** Import `Journal.Scan` with the regular `download` and
+`import` commands. Days that were already imported need a fresh sync root with
+the identical scope and the same writer database, because a completed import
+checkpoint is not repeated. `fill-gaps` also skips days that have a receipt.
+
+The table and its indexes take about 220 bytes per row when filled once. Repeat
+scans add dead space between vacuums: about 300 bytes per row after a quarter of
+the rows were scanned again.
+
+To return to a binary without migration 0065, stop every writer and run:
+
+```sql
+BEGIN;
+DROP TABLE edda_galaxy.body_footfall;
+DELETE FROM edda_galaxy.migration WHERE version = 65;
+COMMIT;
+```
 
 ## Build galaxy explorer tiles
 

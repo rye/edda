@@ -4,8 +4,19 @@ use std::{
 	fs::File,
 	io::{BufRead, BufReader},
 	path::{Path, PathBuf},
+	sync::OnceLock,
 };
 use url::Url;
+
+static DEFAULT_APPLICATION_NAME: OnceLock<String> = OnceLock::new();
+
+/// Name this process's sessions in `pg_stat_activity`, so a query can be traced
+/// to the component that ran it. The first call wins. An `application_name` in
+/// the connection URL, `PGAPPNAME`, or a caller that names its own connection
+/// takes precedence.
+pub fn set_default_application_name(name: &str) {
+	DEFAULT_APPLICATION_NAME.get_or_init(|| name.to_owned());
+}
 
 /// Build PostgreSQL options with URL, environment, then password-file precedence.
 ///
@@ -17,6 +28,21 @@ use url::Url;
 /// # Errors
 /// Returns an error if the URL or its connection parameters are invalid.
 pub fn connect_options(database_url: Option<&str>) -> Result<PgConnectOptions, sqlx::Error> {
+	let options = authenticated_options(database_url)?;
+	let name = DEFAULT_APPLICATION_NAME.get().map(String::as_str);
+	Ok(with_default_name(options, name))
+}
+
+fn with_default_name(options: PgConnectOptions, name: Option<&str>) -> PgConnectOptions {
+	match name {
+		Some(name) if options.get_application_name().is_none_or(str::is_empty) => {
+			options.application_name(name)
+		}
+		_ => options,
+	}
+}
+
+fn authenticated_options(database_url: Option<&str>) -> Result<PgConnectOptions, sqlx::Error> {
 	let environment = env::var("PGPASSWORD")
 		.ok()
 		.filter(|value| !value.is_empty());
@@ -147,7 +173,8 @@ fn read_field(line: &str) -> (String, Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-	use super::password_from_line;
+	use super::{password_from_line, with_default_name};
+	use sqlx::postgres::PgConnectOptions;
 
 	const KEY: [&str; 3] = ["5432", "galaxy", "reader"];
 
@@ -200,6 +227,23 @@ mod tests {
 		assert_eq!(
 			lookup(&["/tmp:5432:galaxy:reader:x"], "/run/pg", true),
 			None
+		);
+	}
+
+	#[test]
+	fn default_application_name_yields_to_an_explicit_one() {
+		let name = |options: PgConnectOptions| {
+			with_default_name(options, Some("edda-default"))
+				.get_application_name()
+				.map(str::to_owned)
+		};
+		let unnamed = PgConnectOptions::new_without_pgpass().application_name("");
+		assert_eq!(name(unnamed.clone()).as_deref(), Some("edda-default"));
+		let url = "postgresql:///galaxy?application_name=from-url";
+		assert_eq!(name(url.parse().unwrap()).as_deref(), Some("from-url"));
+		assert_eq!(
+			with_default_name(unnamed, None).get_application_name(),
+			Some("")
 		);
 	}
 }

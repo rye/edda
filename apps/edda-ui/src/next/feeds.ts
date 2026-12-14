@@ -166,12 +166,39 @@ export interface EddnListener {
 }
 export interface EddnSpool {
 	bytes?: Numeric;
-	quota_bytes?: Numeric;
+	/** Null when the worker runs without retention. */
+	quota_bytes?: Numeric | null;
 	/** Allocated file size, which stays at its peak. Not a usage figure. */
 	file_bytes?: Numeric;
-	held_bytes?: Numeric;
-	oldest_sequence?: Numeric;
+	oldest_sequence?: Numeric | null;
 	oldest_at?: string | null;
+}
+/** Up to 64 of these, so they never add up to the totals. */
+export interface EddnOutcomeKind {
+	schema: string | null;
+	event: string | null;
+	classification: string;
+	reason: string | null;
+	messages: Numeric;
+	held: Numeric;
+	last_sequence: Numeric;
+	last_at: string | null;
+}
+/** What became of the worker's messages. `readOutcomes` checks it before use. */
+export interface EddnOutcomes {
+	version?: Numeric;
+	/** First sequence with a recorded outcome. */
+	tracked_from?: Numeric | null;
+	/** Retained, acknowledged messages without a recorded outcome. */
+	untracked?: Numeric;
+	/** Messages kept for a later replay. */
+	held?: Numeric;
+	held_bytes?: Numeric;
+	/** Messages by class since `tracked_from`. */
+	counts?: Record<string, Numeric>;
+	/** The most held first. */
+	kinds?: EddnOutcomeKind[];
+	spool?: EddnSpool | null;
 }
 /** One worker's published status. Ages were current when the response was sent. */
 export interface EddnWorker {
@@ -185,7 +212,8 @@ export interface EddnWorker {
 	listener?: EddnListener | null;
 	started_at: string;
 	updated_at: string;
-	outcomes?: { spool?: EddnSpool | null } | null;
+	/** Absent before migration 0061. Null when the worker does not publish it. */
+	outcomes?: EddnOutcomes | null;
 	sample_age_seconds: number;
 	/** Null when the listener has not reported a valid time. Negative when its clock is ahead of the database's. */
 	last_durable_age_seconds: number | null;
@@ -195,6 +223,80 @@ export interface EddnStatusFeed extends Feed {
 	workers?: EddnWorker[];
 	/** Browser clock, in milliseconds, when this response arrived. Add the time since to each age. */
 	received_at_ms?: number;
+}
+
+export type Severity = "critical" | "warning" | "info";
+export interface QueryFinding {
+	rule: string;
+	/** A statement id, a relation, a component or a pair of them, depending on the rule. */
+	subject: string;
+	severity: Severity;
+	first_seen: string;
+	last_seen: string;
+	occurrences: Numeric;
+	evidence: Record<string, unknown>;
+	explanation: string;
+	suggestion: string;
+	/** Text of the statement the evidence names, if any. */
+	statement?: string | null;
+}
+/** One node of an estimated generic plan. Conditions hold no literal values. */
+export interface QueryPlan {
+	node: string;
+	relation?: string;
+	index?: string;
+	rows?: Numeric;
+	plans?: QueryPlan[];
+	[condition: string]: unknown;
+}
+export interface QueryStatement {
+	query_id: string;
+	toplevel: boolean;
+	calls: Numeric;
+	total_ms: Numeric;
+	mean_ms: Numeric | null;
+	max_ms: Numeric | null;
+	/** Of all top-level statement time; null for a statement inside another. */
+	share: Numeric | null;
+	read_ms: Numeric | null;
+	temp_written_bytes: Numeric;
+	longest_running_ms: Numeric | null;
+	lock_wait_samples: Numeric;
+	collector: boolean;
+	text: string;
+	components: string[];
+	ad_hoc: boolean;
+	plan: QueryPlan | null;
+	plan_at: string | null;
+	plan_note: string | null;
+}
+export interface QueryReport {
+	collector: {
+		state: string;
+		detail?: string | null;
+		/** Rules whose facts the database refused in the last window. */
+		skipped_rules?: string[];
+		/** Since the collector last reported, in any state. */
+		age_seconds?: Numeric | null;
+		last_window_end?: string | null;
+		last_window_age_seconds?: Numeric | null;
+		window_seconds?: Numeric;
+		omitted_statements?: Numeric;
+		last_error?: string | null;
+		last_error_at?: string | null;
+	};
+	hours: Numeric;
+	windows: Numeric;
+	storage: {
+		samples: Numeric; stalled_samples: Numeric; longest_stall_samples: Numeric;
+		checkpoints: Numeric | null; wal_writes: Numeric | null; wal_write_mean_ms: Numeric | null;
+	};
+	finding_counts: Record<Severity, Numeric>;
+	findings: QueryFinding[];
+	statements: QueryStatement[];
+}
+export interface QueryPerformanceFeed extends Feed {
+	report?: QueryReport;
 }
 
 export class ReaderRefused extends Error {
@@ -293,7 +395,7 @@ export function useFeed<T extends Feed>(path: string, { token, revision, onRefus
 
 export const statusLabel = (status: string) => ({
 	available: "Available", migration_required: "Migration required",
-	not_configured: "Database not configured", busy: "Feed busy",
+	permission_required: "Permission required", not_configured: "Database not configured", busy: "Feed busy",
 	unavailable: "Feed unavailable", missing: "Missing",
 	no_worker_status: "No worker status in database",
 })[status] ?? status;

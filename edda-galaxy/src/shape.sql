@@ -3,10 +3,12 @@
 -- the mapping below reports their old names. Sort keys stay of type name: text
 -- would sort under the database collation and change every recorded order.
 WITH relation AS (
- SELECT c.oid,c.relkind,c.reloptions,c.relname AS live,
+ SELECT c.oid,c.relkind,c.relname AS live,
+  -- Autovacuum settings tune one store and do not change what it can hold.
+  (SELECT array_agg(o ORDER BY n) FROM unnest(c.reloptions) WITH ORDINALITY AS u(o,n) WHERE o NOT LIKE 'autovacuum\_%') AS reloptions,
   c.relname IN ('system_record_chunk','system_record_location') AS renamed,
   (CASE c.relname WHEN 'system_record_chunk' THEN 'baseline_chunk' WHEN 'system_record_location' THEN 'baseline_system' ELSE c.relname::text END)::name AS relname,
-  CASE WHEN c.relname IN ('import_progress','coverage_snapshot','coverage_import_categories') THEN 44 WHEN c.relname = 'write_timing' THEN 45 WHEN c.relname = 'shard_import' THEN 47 WHEN c.relname = 'archive_receipt' THEN 48 WHEN c.relname = 'backfill_cursor' THEN 51 WHEN c.relname IN ('maintenance_lease','maintenance_status') THEN 52 WHEN c.relname = 'body_signal' THEN 53 WHEN c.relname = 'body_value' THEN 54 WHEN c.relname = 'backfill_toast_cursor' THEN 56 WHEN c.relname IN ('explorer_generation','explorer_tile') THEN 57 WHEN c.relname IN ('eddn_worker_status','eddn_recent_outcome') THEN 58 ELSE 36 END AS version
+  CASE WHEN c.relname IN ('import_progress','coverage_snapshot','coverage_import_categories') THEN 44 WHEN c.relname = 'write_timing' THEN 45 WHEN c.relname = 'shard_import' THEN 47 WHEN c.relname = 'archive_receipt' THEN 48 WHEN c.relname = 'backfill_cursor' THEN 51 WHEN c.relname IN ('maintenance_lease','maintenance_status') THEN 52 WHEN c.relname = 'body_signal' THEN 53 WHEN c.relname = 'body_value' THEN 54 WHEN c.relname = 'backfill_toast_cursor' THEN 56 WHEN c.relname IN ('explorer_generation','explorer_tile') THEN 57 WHEN c.relname IN ('eddn_worker_status','eddn_recent_outcome') THEN 58 WHEN c.relname IN ('query_statement','query_component','query_window','query_window_summary','query_finding','query_collector_status') THEN 60 WHEN c.relname = 'body_footfall' THEN 65 ELSE 36 END AS version
  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy'
 ), table_constraint AS (
  SELECT c.relname,c.version,c.renamed,t.conname AS live,

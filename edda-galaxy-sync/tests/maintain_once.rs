@@ -288,6 +288,12 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	success(&mut cycle()).await?;
 	assert!(fixture.lock().await.not_modified > 0);
 	assert_eq!(state(&rolling_root)?["result"], "no newer snapshot");
+	// The collector ran beside these cycles, without its extension.
+	let performance: String =
+		sqlx::query_scalar("SELECT state FROM edda_galaxy.query_collector_status")
+			.fetch_one(&mut db)
+			.await?;
+	assert_eq!(performance, "extension_missing");
 	assert_eq!(
 		fixture.lock().await.gets,
 		["/month", "/day", "/day", "/week"]

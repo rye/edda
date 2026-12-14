@@ -19,6 +19,7 @@ shows a message with the section links.
 | Live events | `/backend/events` | The collector's live event list and inspector, and voice controls |
 | Backfill | `/backend/backfill` | Import progress and Spansh maintenance |
 | Write timing | `/backend/timing` | Write latency and throughput by phase for imports and EDDN |
+| Query performance | `/backend/query-performance` | Collector state, findings and the costliest database statements |
 | Snapshots | `/backend/snapshots` | Store and import snapshot totals, Spansh coverage, gaps and density |
 | Storage & maintenance | `/backend/storage` | Database sizes, activity and maintenance operations |
 
@@ -71,10 +72,24 @@ needs no migration. The dashboard database login
 needs `SELECT` on `edda_galaxy.explorer_generation` and
 `edda_galaxy.explorer_tile` from migration 0057. The migration grants it only
 to the bound public reader; grant it to a separate dashboard login, as was
-done for `edda_galaxy.entity`. The EDDN health card and the
+done for `edda_galaxy.entity`. The EDDN health and outcomes cards and the
 Galaxy page's coverage timeline also need `SELECT` on
 `edda_galaxy.eddn_worker_status` from migration 0058, which grants it to
 nobody. Without it the timeline still opens, and shows live EDDN as unknown.
+
+`/backend/query-performance` needs migration 0060, and the dashboard login needs
+`SELECT` on the report's tables. Run this in the galaxy database, with the login's
+name:
+
+```sql
+GRANT USAGE ON SCHEMA edda_galaxy TO dashboard_login;
+GRANT SELECT ON edda_galaxy.query_statement, edda_galaxy.query_component,
+	edda_galaxy.query_window, edda_galaxy.query_window_summary,
+	edda_galaxy.query_finding, edda_galaxy.query_collector_status TO dashboard_login;
+```
+
+The login needs no access to `pg_stat_statements`. Until both are done the section
+says which one is missing.
 
 After the restart, open a React route online to register or update the service
 worker under the root scope. An updated worker takes over once every open
@@ -182,6 +197,74 @@ The read runs in a read-only transaction under a 750 ms statement timeout and a
 result for 2 s with its ages advanced. The dashboard database login needs
 `USAGE` on the `edda_galaxy` schema and `SELECT` on
 `edda_galaxy.eddn_worker_status`; without them the feed is `unavailable`.
+
+### EDDN message outcomes
+
+Below EDDN health, **What became of captured messages** says what the worker did
+with them. It opens with whether any message was rejected, what is unhandled and
+how many messages are kept for a later [replay](../../docs/GALAXY-SYNC.md). It
+describes the worker that the health card shows, reads the same response and
+gives no verdict on capture or the spool.
+
+| Group | Worker's classes | Means |
+| --- | --- | --- |
+| Handled | `applied`, `duplicate`, `ignored` | Stored, or nothing new to store |
+| Not for live data | `test_message`, `ignored_outside_scope` | Test messages, or outside the worker's area |
+| Unsupported | `unsupported_schema`, `unsupported_event` | Of a kind Edda could not use on arrival, which is normal. They stay here until a replay, also after Edda supports them |
+| Waiting for a known system | `deferred_unlocated_or_ambiguous` | The system was not known or not certain on arrival, or the first outcome was not recorded. They stay here until a replay |
+| Rejected | `rejected` | Failed with an error, or with an outcome the worker did not know |
+
+Any other class is a group of its own, under the worker's name for it.
+
+The warning covers only rejected messages that are still kept. It ends once they
+are replayed or discarded, although the total still includes discarded ones. If
+the list of kinds is full and omits kept messages, the warning says that there may
+be more. The worker publishes no error text. To read it, query the spool on the
+worker's host:
+
+```sh
+sqlite3 -readonly "$ROOT/outcomes.sqlite" \
+  "SELECT sequence, schema, event, reason FROM held WHERE classification = 'rejected'"
+```
+
+Totals come from the worker's counters, never from the list of kinds, which holds
+at most 64 entries. A full list is marked as possibly incomplete. The totals count
+messages since the worker began to record outcomes, each message once. A replay
+moves a message to its new outcome, so a total can go down. Fewer messages can be
+kept than are unhandled, because an operator can discard kept ones. More can be
+kept when a repeated projection could not use a message that was handled before;
+such a message keeps its first count. Messages in
+the spool without a recorded outcome are stated separately and are in no group.
+
+**Unhandled kinds** lists schema, event, reason, messages, kept messages and the
+last time seen, with rejected kinds first. **Details** has the handled kinds and
+the worker's own class names.
+
+The figures need the `outcomes` column of `edda_galaxy.eddn_worker_status`, which
+migration 0061 adds, and a worker that publishes it. The card works before the
+column exists and then says what is missing. No unavailable state shows a zero.
+
+| State | Shown |
+| --- | --- |
+| No `outcomes` column | Unavailable: apply migration 0061 |
+| `outcomes` is null | Unavailable: the worker predates the totals or could not read them |
+| Unknown version, or a value that cannot be read | Unavailable, with that reason |
+| No feed or no worker | Unavailable, with a pointer to the health card's reason |
+| Worker's report or this page's response too old | The figures, headed **As of the last report** |
+
+### Query performance
+
+`/backend/query-performance` reads the report that
+`edda-galaxy-sync performance report` prints: the last 24 hours, with up to 30
+findings and 30 statements. The collector that fills it runs inside
+`edda-galaxy-sync maintain`; see [query performance](../../docs/QUERY-PERFORMANCE.md).
+
+The section shows whether the collector is running and what to do if it is not.
+Each finding gives its likely cause, the evidence and a next step. Each
+statement opens to its full text and an estimated plan. Statement text and plans
+hold placeholders, never the values a query ran with. The feed reports
+`migration_required` when the tables are missing and `permission_required` when
+the login cannot read them.
 
 ### Write timing
 
@@ -424,8 +507,9 @@ boundary. For access beyond loopback, put TLS in front of the UI when carrying
 reader credentials.
 
 Bun serves the legacy shell, assets and session endpoint, the React shell and
-bundle, and seven native feeds under `/v1/dashboard/galaxy/`:
-`write-timing`, `coverage`, `imports`, `density`, `eddn-status`, `explorer` and
+bundle, and eight native feeds under `/v1/dashboard/galaxy/`:
+`write-timing`, `coverage`, `imports`, `query-performance`, `density`,
+`eddn-status`, `explorer` and
 `explorer/tiles/{generation}/{level}/{x}/{z}`. The snapshot feeds share the
 Rust SQL. Native reads preserve the original JSON numeric tokens on the wire. Bun streams other `/v1/*` and
 `/health` routes to Rust, including SSE and both dashboard WebSocket streams.
@@ -448,16 +532,24 @@ is unavailable. The import map continues to show historical import coverage.
   `POST /v1/dashboard/search/commodities`.
 - **Stations** finds stations that offer every chosen service, through
   `POST /v1/dashboard/search/stations`.
-- **Systems** finds systems by the start of their name, through
-  `GET /v1/galaxy/systems`.
+- **Systems** finds the nearest systems by name, main star class, population,
+  allegiance, number of bodies and age, through
+  `POST /v1/dashboard/search/systems`. Unknown values never match a cutoff. A
+  blank radius means 100 ly, or no limit with a name. When the search runs out
+  of time, the page says within which distance the results are complete.
+- **Exploration** finds the nearest bodies with no footfall reported, a high
+  estimated scan value or biological signals, through
+  `POST /v1/dashboard/search/exploration`. "No footfall reported" is what a
+  public scan said at the time shown. Someone may have landed since.
 
-Commodity and station searches are measured from the commander's last confirmed
-position unless a center system is chosen. The result names the center that was
-used and how old that position is. On this page they need the legacy galaxy
-layout; with the tiered layout, only a buy search without pad or arrival options
-works, through the API. A search runs on submit, or on arrival with a complete
-link, and never while typing. Back and forward show the earlier answer. Results start in the API's order, and each
-column header sorts the rows already loaded. Unknown values sort last.
+Every search is measured from the commander's last confirmed position unless a
+center system is chosen. The result names the center that was used and how old
+that position is. On this page the searches need the legacy galaxy layout; with
+the tiered layout, only a buy search without pad or arrival options works,
+through the API. A search runs on submit, or on arrival with a complete link,
+and never while typing. Back and forward show the earlier answer. Results start
+in the API's order, and each column header sorts the rows already loaded.
+Unknown values sort last.
 
 The URL holds the whole search, with defaults left out, for example
 `/search?mode=commodities&commodity=Gold&side=sell&radius_ly=50`. `system` is

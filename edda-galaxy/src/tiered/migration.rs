@@ -505,7 +505,8 @@ mod tests {
 		let legacy_before: Vec<(i32, String, Value)> =
 			sqlx::query_as(legacy_ledger).fetch_all(&mut db).await?;
 		assert!(legacy_before.iter().map(|row| row.0).eq([
-			36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57, 58, 59, 61
+			36, 37, 38, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 56, 57, 58, 59, 60, 61, 62, 65,
+			66
 		]));
 		assert!(
 			audit_tiered(&mut db)
@@ -524,6 +525,21 @@ mod tests {
 		assert!(migrate_tiered_through(&mut db, 42).await.is_err());
 		migrate_tiered_through(&mut db, 41).await?;
 		crate::migrate_online(&mut db).await?;
+		audit_tiered(&mut db).await?;
+		// Tuning autovacuum is not schema drift; other options are.
+		let table = "ALTER TABLE edda_galaxy_v1.conversion_progress";
+		for (option, value, accepted) in [
+			("autovacuum_analyze_scale_factor", "0.02", true),
+			("fillfactor", "90", false),
+		] {
+			sqlx::raw_sql(&format!("{table} SET ({option}={value})"))
+				.execute(&mut db)
+				.await?;
+			assert_eq!(audit_tiered(&mut db).await.is_ok(), accepted, "{option}");
+			sqlx::raw_sql(&format!("{table} RESET ({option})"))
+				.execute(&mut db)
+				.await?;
+		}
 		audit_tiered(&mut db).await?;
 		let legacy_after: Vec<(i32, String, Value)> =
 			sqlx::query_as(legacy_ledger).fetch_all(&mut db).await?;

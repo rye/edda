@@ -19,13 +19,13 @@ function Bar({ groups, total }: { groups: Group[]; total: bigint }) {
 			title={`${group.label}: ${count(group.count)} (${share(group.count, total)})`} />)}</div>;
 }
 
-function Totals({ groups, total }: Outcomes) {
+function Totals({ groups, total, attention }: Outcomes & { attention: boolean }) {
 	return <>
 		{total > 0n && <Bar groups={groups} total={total} />}
 		<dl className="health-figures outcome-figures">{groups.map(group => <div key={`${group.id}:${group.label}`}>
 			<dt><span className={`outcome-key outcome-${group.id}`} aria-hidden="true" />
 				{group.id === "unknown" ? <code>{group.label}</code> : group.label}</dt>
-			<dd className="figure-value">{group.id === "rejected" && group.count > 0n && warning}{count(group.count)}</dd>
+			<dd className="figure-value">{group.id === "rejected" && attention && warning}{count(group.count)}</dd>
 			<dd className="figure-note">{group.count > 0n && `${share(group.count, total)}. `}{group.note}</dd>
 		</div>)}</dl>
 	</>;
@@ -91,8 +91,9 @@ function Figures({ outcomes, result: { worker, stale, sampleAge } }: { outcomes:
 	return <>
 		{stale && <h3 className="health-scope">As of the last report{sampleAge !== undefined && `, ${ago(sampleAge)}`}</h3>}
 		<p className="outcome-lead">{attention && warning}<strong>{headline}</strong> {rest}</p>
+		{attention && <p>On the worker's host, <code>replay --classification rejected</code> lists their errors. It changes nothing without <code>--apply</code>.</p>}
 		{kept && <p>{kept}</p>}
-		<Totals {...outcomes} />
+		<Totals {...outcomes} attention={attention} />
 		{untracked > 0n && <p className="resolution">Not in these totals: {count(untracked)} {untracked === 1n ? "message" : "messages"} in the spool without a recorded outcome.</p>}
 		{(unhandled > 0n || listed.length > 0) && <>
 			<h3>Unhandled kinds{listed.length > 0 && ` · ${number(listed.length)} listed`}</h3>

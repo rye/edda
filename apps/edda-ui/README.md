@@ -174,47 +174,6 @@ buffer was full, since the listener started. Messages missed while disconnected
 or refused by a full spool are not in it. An old count that no longer increases
 does not change the verdict.
 
-### EDDN message outcomes
-
-Below EDDN health, **What became of captured messages** says what the worker did
-with them. It opens with whether any message was rejected, what is unhandled and
-how many messages are kept for a later [replay](../../docs/GALAXY-SYNC.md). It
-describes the worker that the health card shows, reads the same response and
-gives no verdict on capture or the spool.
-
-| Group | Worker's classes | Means |
-| --- | --- | --- |
-| Handled | `applied`, `duplicate`, `ignored` | Stored, or nothing new to store |
-| Not for live data | `test_message`, `ignored_outside_scope` | Test messages, or outside the worker's area |
-| Unsupported | `unsupported_schema`, `unsupported_event` | Kinds Edda cannot use yet, which is normal |
-| Waiting for a known system | `deferred_unlocated_or_ambiguous` | The system is not stored, or not certain |
-| Rejected | `rejected` | Failed with an error and needs a look |
-
-Any other class is a group of its own, under the worker's name for it.
-
-Totals come from the worker's counters, never from the list of kinds, which holds
-at most 64 entries. A full list is marked as possibly incomplete. The totals count
-messages since the worker began to record outcomes, each message once. A replay
-moves a message to its new outcome, so a total can go down. Fewer messages can be
-kept than are unhandled, because an operator can discard kept ones. Messages in
-the spool without a recorded outcome are stated separately and are in no group.
-
-**Unhandled kinds** lists schema, event, reason, messages, kept messages and the
-last time seen, with rejected kinds first. **Details** has the handled kinds and
-the worker's own class names.
-
-The figures need the `outcomes` column of `edda_galaxy.eddn_worker_status`, which
-migration 0061 adds, and a worker that publishes it. The card works before the
-column exists and then says what is missing. No unavailable state shows a zero.
-
-| State | Shown |
-| --- | --- |
-| No `outcomes` column | Unavailable: apply migration 0061 |
-| `outcomes` is null | Unavailable: the worker predates the totals or could not read them |
-| Unknown version, or a value that cannot be read | Unavailable, with that reason |
-| No feed or no worker | Unavailable, with a pointer to the health card's reason |
-| Worker's report or this page's response too old | The figures, headed **As of the last report** |
-
 When the Rust API hosts capture, **Capture on this server** shows its
 connection, restarts, next retry and last error. Those requests back off on
 errors and stop if the API returns 404.
@@ -238,6 +197,54 @@ The read runs in a read-only transaction under a 750 ms statement timeout and a
 result for 2 s with its ages advanced. The dashboard database login needs
 `USAGE` on the `edda_galaxy` schema and `SELECT` on
 `edda_galaxy.eddn_worker_status`; without them the feed is `unavailable`.
+
+### EDDN message outcomes
+
+Below EDDN health, **What became of captured messages** says what the worker did
+with them. It opens with whether any message was rejected, what is unhandled and
+how many messages are kept for a later [replay](../../docs/GALAXY-SYNC.md). It
+describes the worker that the health card shows, reads the same response and
+gives no verdict on capture or the spool.
+
+| Group | Worker's classes | Means |
+| --- | --- | --- |
+| Handled | `applied`, `duplicate`, `ignored` | Stored, or nothing new to store |
+| Not for live data | `test_message`, `ignored_outside_scope` | Test messages, or outside the worker's area |
+| Unsupported | `unsupported_schema`, `unsupported_event` | Kinds Edda cannot use yet, which is normal |
+| Waiting for a known system | `deferred_unlocated_or_ambiguous` | The system is not stored, or not certain |
+| Rejected | `rejected` | Failed with an error and needs a look |
+
+Any other class is a group of its own, under the worker's name for it.
+
+The warning covers only rejected messages that are still kept. On the worker's
+host, `edda-galaxy-sync --root <spool> replay --classification rejected` lists
+them with their errors and changes nothing without `--apply`. The warning ends
+once they are replayed or discarded, although the total still includes discarded
+ones. When the list of kinds is full and cannot tell, every rejected message
+counts.
+
+Totals come from the worker's counters, never from the list of kinds, which holds
+at most 64 entries. A full list is marked as possibly incomplete. The totals count
+messages since the worker began to record outcomes, each message once. A replay
+moves a message to its new outcome, so a total can go down. Fewer messages can be
+kept than are unhandled, because an operator can discard kept ones. Messages in
+the spool without a recorded outcome are stated separately and are in no group.
+
+**Unhandled kinds** lists schema, event, reason, messages, kept messages and the
+last time seen, with rejected kinds first. **Details** has the handled kinds and
+the worker's own class names.
+
+The figures need the `outcomes` column of `edda_galaxy.eddn_worker_status`, which
+migration 0061 adds, and a worker that publishes it. The card works before the
+column exists and then says what is missing. No unavailable state shows a zero.
+
+| State | Shown |
+| --- | --- |
+| No `outcomes` column | Unavailable: apply migration 0061 |
+| `outcomes` is null | Unavailable: the worker predates the totals or could not read them |
+| Unknown version, or a value that cannot be read | Unavailable, with that reason |
+| No feed or no worker | Unavailable, with a pointer to the health card's reason |
+| Worker's report or this page's response too old | The figures, headed **As of the last report** |
 
 ### Query performance
 

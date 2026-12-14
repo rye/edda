@@ -45,6 +45,21 @@ test("only rejected messages are marked, and not by color alone", () => {
 	expect(["Scan", "codexentry/1", "CodexEntry", "commodity/3"].map(name => rows.indexOf(name)).every((at, index, all) => at > (all[index - 1] ?? 0))).toBe(true);
 });
 
+test("the warning ends once no rejected message is kept", () => {
+	const rejected = (held: number, rest: object = {}) => outcomes({ kinds: [kind(), kind({ classification: "rejected", messages: 12, held })], ...rest });
+	expect(summarize(ready(rejected(3)))).toMatchObject({ headline: "3 messages were rejected and need a look.", attention: true });
+	expect(text(show(rejected(3)))).toContain("replay --classification rejected lists their errors");
+	for (const column of [rejected(0), rejected(12, { held: 0 })]) {
+		expect(summarize(ready(column))).toMatchObject({ headline: "Nothing is wrong here: no rejected message needs a look any longer.", attention: false });
+		expect(show(column)).not.toMatch(/outcome-warning|lists their errors/);
+		expect(groups(column).Rejected).toBe(12n);
+	}
+	// A full list that ends with kept messages may omit a rejected kind. One that reaches a kind without any cannot.
+	const full = (last: number) => Array.from({ length: 64 }, (_, index) => kind({ schema: `fixture-${index}/1`, held: index < 63 ? 100 : last }));
+	expect(summarize(ready(outcomes({ kinds: full(1) }))).attention).toBe(true);
+	expect(summarize(ready(outcomes({ kinds: full(0) }))).attention).toBe(false);
+});
+
 test("a worker with nothing unhandled says so and lists no unhandled kinds", () => {
 	const shown = text(show(outcomes({ counts: handledOnly, held: 0, held_bytes: 0, kinds: [kind({ classification: "applied", held: 0 })] })));
 	expect(shown).toContain("Nothing is wrong here: every message was handled or is not for live data.");
@@ -165,7 +180,7 @@ test("handled kinds and raw class names stay behind the disclosure", () => {
 
 test("the card describes the worker that the health card shows, by name when several are live", () => {
 	const healthy = worker({ host: "worker-a", outcomes: outcomes({ counts: handledOnly }) });
-	const failing = worker({ host: "worker-b", savedAge: 600, outcomes: outcomes({ counts: { rejected: 77 } }) });
+	const failing = worker({ host: "worker-b", savedAge: 600, outcomes: outcomes({ counts: { rejected: 77 }, kinds: [kind({ classification: "rejected", messages: 77, held: 77 })] }) });
 	const feed = statusFeed([healthy, failing]);
 	const result = assess(seen(feed.workers), { feed, now });
 	expect(result.worker?.host).toBe("worker-b");

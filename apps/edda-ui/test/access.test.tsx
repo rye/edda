@@ -113,3 +113,27 @@ test("trusted access clears the saved token and omits Authorization", async () =
 		expect(localStorage.getItem(saved)).toBeNull();
 	});
 });
+
+for (const refusal of [401, 403]) {
+	test(`trusted access stays open after a ${refusal} refusal and retries`, async () => {
+		let denied = true;
+		let sessions = 0;
+		await fixture(async (path, init) => {
+			if (path === "/dashboard/session") {
+				sessions++;
+				return Response.json({ trusted_devices: true });
+			}
+			expect(new Headers(init.headers).has("authorization")).toBe(false);
+			return denied && path.endsWith("/write-timing") ? new Response(null, { status: refusal }) : Response.json({ status: "available" });
+		}, async mount => {
+			expect(mount.querySelector("[data-feed]")?.textContent).toBe("available");
+			expect(mount.querySelector('[role="alert"]')?.textContent).toContain("refused a request");
+			expect(mount.querySelector("form")).toBeNull();
+			expect(sessions).toBe(2);
+			denied = false;
+			await act(async () => mount.querySelector("button")!.click());
+			expect(mount.querySelector('[role="alert"]')).toBeNull();
+			expect(mount.querySelector("[data-feed]")?.textContent).toBe("available");
+		});
+	});
+}

@@ -79,7 +79,7 @@ test("explorer feeds use native dashboard authorization and methods", async () =
 		const post = await fetch(url(path), { method: "POST", headers: auth });
 		expect(post.status).toBe(405);
 		expect(post.headers.get("allow")).toBe("GET, HEAD");
-		expect((await fetch(url(path, trustedUi), { headers: auth })).status).toBe(401);
+		expect((await fetch(url(path, trustedUi), { headers: auth })).status).toBe(200);
 		expect((await fetch(url(path, trustedUi), { headers: { origin: "https://foreign.example" } })).status).toBe(403);
 		expect((await fetch(url(path, trustedUi), { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
 	}

@@ -69,6 +69,17 @@ test("validates known keys, UTF-8, file size, and upstream policy with redacted 
 	expect((await loadConfig([], child, {})).upstream?.origin).toBe("http://example.test");
 });
 
+test("dashboard access is open by default on loopback only", async () => {
+	const trusted = async (...args: string[]) => (await loadConfig(["--no-config", ...args], child, {})).trustedDevices;
+	expect(await trusted()).toBe(true);
+	expect(await trusted("--bind=[::1]:8740")).toBe(true);
+	expect(await trusted("--dashboard-trusted-devices=false")).toBe(false);
+	for (const bind of ["0.0.0.0:8740", "[::]:8740", "192.0.2.1:8740"]) {
+		expect(await trusted(`--bind=${bind}`)).toBe(false);
+		expect(await trusted(`--bind=${bind}`, "--dashboard-trusted-devices")).toBe(true);
+	}
+});
+
 test("reader token path follows CLI, environment, app table, then reader table", async () => {
 	const file = join(root, "edda.toml");
 	await writeFile(file, '[reader]\ntoken_file="shared.token"');

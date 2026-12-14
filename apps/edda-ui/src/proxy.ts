@@ -15,7 +15,10 @@ function endToEnd(source: Headers) {
 	return headers;
 }
 
-function upstreamHeaders(request: Request, url: URL, dashboard: boolean) {
+/** Set for a dashboard route, which the browser reaches under this server's origin and access policy. */
+export interface Dashboard { authorization: string | null }
+
+function upstreamHeaders(request: Request, url: URL, dashboard?: Dashboard) {
 	const headers = endToEnd(request.headers);
 	for (const name of ["host", ...forwarded]) headers.delete(name);
 	// Preserve these fields after the edge check so Connection nominations cannot
@@ -24,12 +27,16 @@ function upstreamHeaders(request: Request, url: URL, dashboard: boolean) {
 		const value = request.headers.get(name);
 		if (value !== null) headers.set(name, dashboard && name === "origin" ? url.origin : value);
 	}
+	if (dashboard) {
+		headers.delete("authorization");
+		if (dashboard.authorization !== null) headers.set("authorization", dashboard.authorization);
+	}
 	return headers;
 }
 
 export const upstreamUnavailable = () => json('{"error":"upstream_unavailable"}', 502);
 
-export async function proxyHttp(request: Request, url: URL, dashboard: boolean) {
+export async function proxyHttp(request: Request, url: URL, dashboard?: Dashboard) {
 	try {
 		const response = await fetch(url, {
 			method: request.method,
@@ -89,7 +96,7 @@ export const websocket: WebSocketHandler<Bridge> = {
 	},
 };
 
-export async function proxyWebSocket(request: Request, url: URL, dashboard: boolean, server: Server<Bridge>) {
+export async function proxyWebSocket(request: Request, url: URL, dashboard: Dashboard | undefined, server: Server<Bridge>) {
 	if (request.method !== "GET" || !request.headers.has("sec-websocket-key") ||
 		request.headers.get("sec-websocket-version") !== "13") return json('{"error":"invalid_websocket_upgrade"}', 400);
 	const headers = upstreamHeaders(request, url, dashboard);

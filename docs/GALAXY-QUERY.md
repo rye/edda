@@ -295,8 +295,8 @@ request slots, separate from the API routes' slots. Both sets share the galaxy
 pool's two connections.
 
 They authorize like the other dashboard feeds. In token mode they require the
-reader credential. In trusted-device mode, a request without a credential is
-accepted unless its `Origin` does not match `Host` or its `Sec-Fetch-Site` is
+reader credential. In trusted-device mode, credentials are ignored and a request
+is accepted unless its `Origin` does not match `Host` or its `Sec-Fetch-Site` is
 `cross-site`; those requests get HTTP 403 `dashboard_origin_refused`.
 
 ## Search errors

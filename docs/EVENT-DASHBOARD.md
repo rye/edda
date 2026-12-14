@@ -68,7 +68,9 @@ local-network convenience mode, not a publishing/authentication design.
 Trust applies only to `/v1/dashboard/*`. The regular collector, commander,
 interest, galaxy and `/v1/inspector/eddn` endpoints retain their audience checks.
 The server uses a private per-process credential internally for dashboard reads;
-it never sends a collector/reader token to the browser. No database login roles,
+it never sends a collector/reader token to the browser. A credential that a
+request still carries, such as a token remembered before the mode changed, is
+ignored. No database login roles,
 grants or migrations are created. Existing SQL login configuration (for example
 local socket authentication or a pgpass file) applies to the maintenance user.
 

@@ -142,6 +142,9 @@ function databaseConfig(settings: Record<string, unknown>): DatabaseConfig | und
 	return { name, user, host, port };
 }
 
+const isLoopback = (hostname: string) =>
+	hostname === "localhost" || hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(hostname);
+
 function upstreamUrl(value: unknown, allowInsecureHttp: boolean): URL | undefined {
 	if (value === undefined) return;
 	let url: URL;
@@ -153,8 +156,7 @@ function upstreamUrl(value: unknown, allowInsecureHttp: boolean): URL | undefine
 	if (url.username || url.password || url.href.includes("?") || url.href.includes("#") || url.pathname !== "/") {
 		throw new Error("upstream must be an HTTP origin without credentials");
 	}
-	const loopback = url.hostname === "localhost" || url.hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(url.hostname);
-	if (url.protocol !== "https:" && !(url.protocol === "http:" && (loopback || allowInsecureHttp))) {
+	if (url.protocol !== "https:" && !(url.protocol === "http:" && (isLoopback(url.hostname) || allowInsecureHttp))) {
 		throw new Error("upstream requires HTTPS or explicit insecure HTTP permission");
 	}
 	return url;
@@ -187,7 +189,8 @@ export async function loadConfig(args: string[], cwd = process.cwd(), env = proc
 	const address = /^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/.exec(bind);
 	const hostname = address?.[1] ?? address?.[2];
 	if (!address || !hostname || !isIP(hostname)) throw new Error("bind must be an IP address and port");
-	const trustedDevices = settings.dashboard_trusted_devices ?? false;
+	// Open by default on this machine only. Other addresses need the setting.
+	const trustedDevices = settings.dashboard_trusted_devices ?? isLoopback(isIP(hostname) === 6 ? `[${hostname}]` : hostname);
 	if (typeof trustedDevices !== "boolean") throw new Error("invalid dashboard_trusted_devices");
 	if (reader.allow_insecure_http !== undefined && typeof reader.allow_insecure_http !== "boolean") {
 		throw new Error("invalid reader allow_insecure_http");

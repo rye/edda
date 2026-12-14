@@ -3,6 +3,7 @@ import { createContext, useCallback, useEffect, useState, type ReactNode } from 
 import { ReaderRefused, readJson, type Credentials } from "./feeds";
 
 const rememberedToken = "edda.readerToken";
+const refusedRetryMs = 5000;
 export const sessionContext = createContext<Credentials>({ revision: 0 });
 
 function savedToken() {
@@ -32,21 +33,30 @@ export function DashboardAccess({ children }: { children: ReactNode }) {
 		setToken("");
 		setRemember(false);
 	}, []);
+	const { refetch } = session;
 	const onRefused = useCallback(() => {
-		forget();
+		// The server may have changed its access mode since this page loaded.
+		void refetch();
+		if (!trusted) forget();
 		setRefused(true);
-	}, [forget]);
+	}, [forget, refetch, trusted]);
+	const reconnect = useCallback(() => {
+		setRefused(false);
+		refresh(value => value + 1);
+	}, []);
 	useEffect(() => {
 		if (trusted) forget();
 	}, [trusted, forget]);
+	useEffect(() => {
+		if (!trusted || !refused) return;
+		const timer = setTimeout(reconnect, refusedRetryMs);
+		return () => clearTimeout(timer);
+	}, [trusted, refused, reconnect]);
 	return <>
 		{session.isPending && <p role="status">Loading session…</p>}
 		{session.isError && <p role="alert">{session.error instanceof ReaderRefused ? session.error.message : "Session unavailable."}</p>}
-		{refused && <p role="alert">Reader authentication was refused.{!trusted && " Enter a valid reader token to reconnect."}</p>}
-		{trusted && refused && <button type="button" onClick={() => {
-			setRefused(false);
-			refresh(value => value + 1);
-		}}>Reconnect</button>}
+		{refused && !trusted && <p role="alert">Reader authentication was refused. Enter a valid reader token to reconnect.</p>}
+		{refused && trusted && <p role="alert">The Edda API refused a request from this dashboard. Retrying shortly. <button type="button" onClick={reconnect}>Retry now</button></p>}
 		{session.isSuccess && !trusted && <form className="controls auth" onSubmit={event => {
 			event.preventDefault();
 			const secret = input.trim();
@@ -67,7 +77,7 @@ export function DashboardAccess({ children }: { children: ReactNode }) {
 				refresh(value => value + 1);
 			}}>Forget token</button>}
 		</form>}
-		{session.isSuccess && !refused && (trusted || token) && <sessionContext.Provider value={{ token: trusted ? undefined : token, revision, onRefused }}>
+		{session.isSuccess && (trusted || (token && !refused)) && <sessionContext.Provider value={{ token: trusted ? undefined : token, revision, onRefused }}>
 			{children}
 		</sessionContext.Provider>}
 	</>;

@@ -88,7 +88,8 @@ for (const trusted of [true, false]) {
 			expect(mount.querySelector("header")).toBe(header);
 			expect(connections).toBe(1);
 			expect(cancellations).toBe(0);
-			expect(authorizations).toEqual([trusted ? null : "Bearer synthetic-events-reader-token"]);
+			// The browser holds no token in trusted mode, so the server sends its own.
+			expect(authorizations).toEqual(["Bearer synthetic-events-reader-token"]);
 			if (!trusted) {
 				const input = mount.querySelector<HTMLInputElement>('form.auth input[type="password"]')!;
 				await act(async () => {

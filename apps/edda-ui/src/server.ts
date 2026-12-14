@@ -1,8 +1,9 @@
+import { dashboardAccess } from "./access";
 import { movedSections, sectionSlug } from "./backend-paths";
 import type { Config } from "./config";
 import { explorerPath, explorerTilesPrefix, type ExplorerReader } from "./explorer";
 import { galaxy } from "./galaxy";
-import { authorizes, dashboardAsset, json, originRefused, secured, tokenDigest } from "./http";
+import { dashboardAsset, json, originRefused, secured } from "./http";
 import { proxyHttp, proxyWebSocket, upstreamUnavailable, websocket, type Bridge } from "./proxy";
 
 const theme = "#0c1622";
@@ -46,7 +47,7 @@ function isSection(path: string) {
 
 // Tests may substitute the explorer's database reader.
 export async function start(config: Config, explorer?: ExplorerReader) {
-	const reader = await tokenDigest(config.trustedDevices ? undefined : config.readerTokenFile);
+	const access = await dashboardAccess(config);
 	const bundle = await Bun.build({
 		entrypoints: [`${import.meta.dir}/next.tsx`],
 		target: "browser",
@@ -113,7 +114,7 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 			const tile = path.startsWith(explorerTilesPrefix);
 			if (feed || tile || path === explorerPath) {
 				if (!read) return secured(null, 405, { allow: "GET, HEAD" });
-				if (!authorizes(request.headers, reader, config.trustedDevices)) return secured(null, 401);
+				if (!access.allows(request.headers, { method: request.method, path, native: true })) return secured(null, 401);
 				if (tile) return galaxyFeeds.explorer.tile(path.slice(explorerTilesPrefix.length), head);
 				if (!feed) return galaxyFeeds.explorer.manifest(head);
 				const { body, status } = await feed(incoming.searchParams);
@@ -121,14 +122,14 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 			}
 			if (path.startsWith("/v1/") || path === "/health" || path.startsWith("/health/")) {
 				// Keep an upstream in trusted mode from expanding the token-mode edge.
-				// Rust still validates every explicit Authorization on proxied routes.
-				if (dashboard && !config.trustedDevices && !request.headers.has("authorization")) return secured(null, 401);
+				if (dashboard && !access.allows(request.headers, { method: request.method, path, native: false })) return secured(null, 401);
 				if (!config.upstream) return upstreamUnavailable();
 				const url = new URL(config.upstream);
 				url.pathname = path;
 				url.search = incoming.search;
 				server.timeout(request, 0);
-				return upgrade ? proxyWebSocket(request, url, dashboard, server) : proxyHttp(request, url, dashboard);
+				const identity = dashboard ? { authorization: await access.upstream(request.headers) } : undefined;
+				return upgrade ? proxyWebSocket(request, url, identity, server) : proxyHttp(request, url, identity);
 			}
 			return secured(null, 404);
 		},

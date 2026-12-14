@@ -312,11 +312,15 @@ test("native token auth accepts one correct bearer and rejects repeated Authoriz
 	}
 });
 
-test("trusted mode checks origin at the edge and leaves credential injection to Rust", async () => {
+test("trusted mode checks origin at the edge and ignores credentials sent by the browser", async () => {
 	const url = trustedUi.server.url;
 	const headers = { origin: url.origin };
 	expect((await fetch(new URL(feed, url), { headers })).status).toBe(200);
-	expect((await fetch(new URL(feed, url), { headers: auth })).status).toBe(401);
+	for (const authorization of [auth.authorization, "Bearer stale-synthetic-credential", "", "malformed"]) {
+		expect((await fetch(new URL(feed, url), { headers: { authorization } })).status).toBe(200);
+		// The upstream fixture refuses any Authorization on this path.
+		expect((await fetch(new URL(events, url), { headers: { ...headers, authorization } })).status).toBe(200);
+	}
 	for (const path of [feed, events, wsPath, "/v1/galaxy/systems?q=Sol", "/v1/galaxy/system/18446744073709551615"]) {
 		for (const headers of [new Headers({ origin: "http://other.test" }), new Headers({ "sec-fetch-site": "cross-site" })]) {
 			const response = await fetch(new URL(path, url), { headers });
@@ -333,8 +337,33 @@ test("trusted mode checks origin at the edge and leaves credential injection to 
 		expect(await response.json()).toEqual({ error: "dashboard_origin_refused" });
 	}
 	expect((await fetch(new URL(events, url), { headers })).status).toBe(200);
-	expect((await fetch(new URL(events, url), { headers: { ...headers, ...auth } })).status).toBe(401);
 	expect((await fetch(new URL(events, tokenUi.server.url))).status).toBe(401);
+});
+
+test("trusted mode identifies itself upstream on dashboard routes only and rereads its token", async () => {
+	const file = join(directory, "rotating.token");
+	const ui = await start({ hostname: "127.0.0.1", port: 0, dashboardDir: directory, upstream: stub.url, trustedDevices: true, readerTokenFile: file });
+	const forwarded = async (path: string, init?: RequestInit) =>
+		(await (await fetch(new URL(path, ui.server.url), init)).json()).authForwarded;
+	const search = { method: "POST", body: "{}", headers: { origin: ui.server.url.origin, authorization: "Bearer stale-synthetic-credential" } };
+	try {
+		// A missing token file does not stop an open dashboard.
+		expect(await forwarded("/v1/dashboard/database")).toBe(false);
+		await writeFile(file, token);
+		expect(await forwarded("/v1/dashboard/database")).toBe(true);
+		expect(await forwarded("/v1/galaxy/system/1")).toBe(true);
+		expect(await forwarded("/v1/dashboard/search/systems", search)).toBe(true);
+		expect(await forwarded("/v1/dashboard/maintenance", search)).toBe(true);
+		for (const path of ["/v1/commander/context", "/v1/collector/events", "/v1/galaxy/find-system"]) {
+			expect(await forwarded(path, { method: "POST", body: "{}" })).toBe(false);
+		}
+		const foreign = await fetch(new URL("/v1/dashboard/maintenance", ui.server.url), { ...search, headers: { origin: "https://foreign.example" } });
+		expect(foreign.status).toBe(403);
+		await writeFile(file, "short");
+		expect(await forwarded("/v1/dashboard/database")).toBe(false);
+	} finally {
+		await ui.close();
+	}
 });
 
 function rawUpgrade(url: URL, path: string, extra: string[] = []) {

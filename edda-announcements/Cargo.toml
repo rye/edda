@@ -16,3 +16,6 @@ edda-exploration = { path = "../edda-exploration" }
 edda-exploration-scoring = { path = "../edda-exploration-scoring" }
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+edda-commander-state = { path = "../edda-commander-state" }

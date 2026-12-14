@@ -65,8 +65,9 @@ configuration](docs/COMPANION-FILES.md), with per-crate examples and Gaspra setu
 The [31 October local acceptance checkpoint](docs/OPERATIONS-CHECKPOINT.md)
 records a verified 33,369-record real journal replay, current verification lanes,
 Windows source/build preparation and remaining deployment prerequisites. The
-expanded [parser3 event coverage](docs/JOURNAL-EVENT-SUPPORT.md) recognizes all
-observed event kinds and supports explicit [SQL upgrades](docs/COMMANDER-PARSER-UPGRADE.md).
+[journal event table](docs/JOURNAL-EVENT-SUPPORT.md) says which event kinds are
+modeled, kept raw or still unsupported, and which parser version recognizes each;
+parsers 3 and 4 support explicit [SQL upgrades](docs/COMMANDER-PARSER-UPGRADE.md).
 A [read-only inventory audit](docs/JOURNAL-INVENTORY-AUDIT.md) compares calculated
 counts with later snapshots; the copied history has nine category discrepancies
 across five session starts, so event recognition and count agreement remain

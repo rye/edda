@@ -48,10 +48,15 @@ impl Spool {
 		if let Some(outcome) = outcome {
 			let mut entry = entry(sequence, outcome);
 			entry.bytes = bytes as u64;
+			entry.checksum = self.checksum(sequence);
 			self.ledger.commit(&[entry]).unwrap();
 		}
 		ack(self.root(), sequence);
 		sequence
+	}
+	fn checksum(&self, sequence: u64) -> [u8; 32] {
+		let message = Reader::open(self.root()).unwrap().message(sequence);
+		message.unwrap().unwrap().checksum
 	}
 	fn left(&self) -> Vec<u64> {
 		let reader = Reader::open(self.root()).unwrap();
@@ -370,6 +375,167 @@ fn batches_shrink_when_the_lock_is_held_too_long_and_passes_back_off() -> Result
 	assert_eq!(next(&pass(Next::More, false)), 1);
 	assert_eq!(next(&Err(anyhow::anyhow!("fixture"))), 2);
 	assert_eq!(next(&pass(Next::Idle, false)), 10);
+	Ok(())
+}
+
+#[test]
+fn messages_survive_a_failed_pass_and_go_in_the_next() -> Result<()> {
+	let mut spool = Spool::new(u64::MAX);
+	for _ in 0..40 {
+		spool.add(100, 2 * DAY, Some(Classification::Applied));
+	}
+	let execute = |file: &str, sql: &str| -> Result<()> {
+		Ok(rusqlite::Connection::open(spool.root().join(file))?.execute_batch(sql)?)
+	};
+	let mut retention = spool.retention(1_000_000);
+	// The second batch fails: the first 32 messages are already gone.
+	execute(
+		"queue.sqlite",
+		"CREATE TRIGGER fixture BEFORE DELETE ON messages WHEN OLD.sequence > 35
+		BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+	)?;
+	assert!(retention.pass(&|| false).is_err());
+	assert_eq!(spool.left(), (33..=40).collect::<Vec<_>>());
+	assert!(retention.deleter.is_none() && retention.ledger.is_none());
+	execute("queue.sqlite", "DROP TRIGGER fixture")?;
+	// So does reading the ledger halfway through the search.
+	execute("outcomes.sqlite", "ALTER TABLE held RENAME TO away")?;
+	assert!(retention.pass(&|| false).is_err());
+	execute("outcomes.sqlite", "ALTER TABLE away RENAME TO held")?;
+	assert_eq!(settle(&mut retention), 8);
+	assert_eq!(spool.left(), [] as [u64; 0]);
+	Ok(())
+}
+
+#[test]
+fn trouble_is_repeated_and_ends_only_with_a_real_pass() {
+	let start = Instant::now();
+	let at = |minutes: u64| start + Duration::from_secs(60 * minutes);
+	let failed = || Err(anyhow::anyhow!("fixture"));
+	let ran = |next| {
+		Ok(Pass {
+			deleted: 0,
+			next,
+			emergency: false,
+		})
+	};
+	let mut schedule = Schedule::default();
+	let mut report = |pass: Result<Pass>, minutes| schedule.report(&pass, at(minutes));
+	assert_eq!(report(ran(Next::Idle), 0), None);
+	assert!(report(failed(), 0).unwrap().contains("fixture"));
+	assert_eq!(report(failed(), 9), None);
+	assert!(report(failed(), 10).unwrap().contains("600 seconds"));
+	// A skipped pass is not a recovery.
+	assert_eq!(report(ran(Next::Skipped("reason")), 11), None);
+	let repeated = report(ran(Next::Skipped("reason")), 20).unwrap();
+	assert!(repeated.contains("reason") && repeated.contains("1200 seconds"));
+	assert!(report(ran(Next::More), 21).unwrap().contains("resumed"));
+	assert_eq!(report(ran(Next::Idle), 22), None);
+	// A short skip is normal; a long one is not.
+	assert_eq!(report(ran(Next::Skipped("reason")), 23), None);
+	assert_eq!(report(ran(Next::Skipped("reason")), 32), None);
+	assert!(report(ran(Next::Skipped("reason")), 33).is_some());
+}
+
+#[test]
+fn a_dead_thread_is_replaced() -> Result<()> {
+	let mut spool = Spool::new(u64::MAX);
+	let mut running = spool.retention(1_000_000).spawn()?;
+	*running.signal.0.lock().unwrap() = true;
+	running.signal.1.notify_all();
+	let deadline = Instant::now() + Duration::from_secs(20);
+	while !running.thread.as_ref().unwrap().is_finished() {
+		assert!(Instant::now() < deadline);
+		std::thread::sleep(Duration::from_millis(10));
+	}
+	running.revive()?;
+	assert!(running.thread.as_ref().unwrap().is_finished());
+	running.started = running.started.checked_sub(REVIVE_INTERVAL).unwrap();
+	spool.add(100, 2 * DAY, Some(Classification::Applied));
+	running.revive()?;
+	while !spool.left().is_empty() {
+		assert!(Instant::now() < deadline);
+		std::thread::sleep(Duration::from_millis(10));
+	}
+	Ok(())
+}
+
+#[test]
+fn another_queue_beside_the_ack_or_ledger_is_refused() -> Result<()> {
+	let mut spool = Spool::new(u64::MAX);
+	for _ in 0..5 {
+		spool.add(100, 2 * DAY, Some(Classification::Applied));
+	}
+	let options = Cleanup {
+		older_than_seconds: 0,
+		limit: 10,
+		apply: true,
+		discard_held: false,
+	};
+	// A restored queue ends before the ACK.
+	ack(spool.root(), 6);
+	assert!(spool.retention(1_000_000).pass(&|| false).is_err());
+	assert!(cleanup(spool.root(), &options).is_err());
+	assert_eq!(spool.left().len(), 5);
+	// Later its new messages reach the ACK, but the recorded one differs.
+	ack(spool.root(), 5);
+	let mut last = entry(5, Classification::Applied);
+	last.checksum = [1; 32];
+	spool.ledger.commit(&[last])?;
+	let error = spool.retention(1_000_000).pass(&|| false).unwrap_err();
+	assert!(format!("{error:#}").contains("another queue"), "{error:#}");
+	assert!(cleanup(spool.root(), &options).is_err());
+	assert_eq!(spool.left().len(), 5);
+	Ok(())
+}
+
+#[test]
+fn the_smaller_quota_applies_and_a_stopped_capture_is_reported() -> Result<()> {
+	let mut spool = Spool::new(u64::MAX);
+	for _ in 0..60 {
+		spool.add(1_000, 2 * HOUR, Some(Classification::Applied));
+	}
+	let status = spool.root().join("listener.json");
+	let mut retention = spool.retention(1_000_000);
+	// Capture stopped at a quota this worker does not know.
+	fs::write(&status, b"{}")?;
+	fs::File::options()
+		.write(true)
+		.open(&status)?
+		.set_modified(ago(61))?;
+	retention.pass(&|| false)?;
+	assert_eq!(retention.quota, Some(1_000_000));
+	assert!(retention.warned_capture.is_some());
+	// A listener that reports its quota settles the question.
+	fs::write(&status, br#"{"queue_bytes":100000}"#)?;
+	crate::writer::Writer::open(spool.root())?.checkpoint()?;
+	spool.add(1_000, 2 * HOUR, Some(Classification::Applied));
+	assert_eq!(settle(&mut retention), 21);
+	assert_eq!(retention.quota, Some(100_000));
+	fs::write(&status, br#"{"queue_bytes":9000000}"#)?;
+	retention.pass(&|| false)?;
+	assert_eq!(retention.quota, Some(1_000_000));
+	Ok(())
+}
+
+#[test]
+fn messages_stamped_in_the_future_are_found_again() -> Result<()> {
+	let mut spool = Spool::new(u64::MAX);
+	let ahead = [record(100, SystemTime::now() + Duration::from_secs(HOUR))];
+	spool.queue.push_batch(&ahead)?;
+	spool.ledger.commit(&[entry(1, Classification::Applied)])?;
+	spool.add(100, 2 * DAY, Some(Classification::Applied));
+	let mut retention = spool.retention(1_000_000);
+	assert_eq!(settle(&mut retention), 1);
+	assert_eq!(spool.left(), [1]);
+	// Time passes: the message is now two days old.
+	let Reader::Sqlite(db) = Reader::open(spool.root())? else {
+		unreachable!()
+	};
+	let old = i64::try_from(unix_now()? - 2 * DAY)?;
+	db.execute("UPDATE messages SET captured_at = ?1", [old])?;
+	retention.postponed = retention.postponed.map(|(n, _)| (n, old.unsigned_abs()));
+	assert_eq!(settle(&mut retention), 1);
 	Ok(())
 }
 

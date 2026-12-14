@@ -26,3 +26,8 @@ CREATE TABLE held (
 	counted INTEGER NOT NULL CHECK(counted IN (0, 1)),
 	recorded_at INTEGER NOT NULL
 );
+CREATE TABLE anchor (
+	id INTEGER PRIMARY KEY CHECK(id = 1),
+	sequence INTEGER NOT NULL,
+	sha256 BLOB NOT NULL CHECK(length(sha256) = 32)
+);

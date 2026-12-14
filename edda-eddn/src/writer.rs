@@ -20,9 +20,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
 	fs::{self, File},
-	io::{Read, Seek, SeekFrom},
-	mem::ManuallyDrop,
+	io::{ErrorKind, Read, Seek, SeekFrom},
 	path::{Path, PathBuf},
+	sync::{Arc, Mutex, PoisonError},
 	time::{Duration, Instant, SystemTime},
 };
 
@@ -32,22 +32,71 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(250);
 /// commits. After this long without an update it is taken to be stopped.
 pub(crate) const CAPTURE_STOPPED: Duration = Duration::from_secs(600);
 
-/// How long ago the listener last updated its status file.
-pub(crate) fn capture_age(root: &Path) -> Duration {
-	fs::metadata(root.join("listener.json"))
-		.and_then(|metadata| metadata.modified())
-		.ok()
-		.map_or(Duration::MAX, |at| {
-			SystemTime::now().duration_since(at).unwrap_or_default()
-		})
+/// What `listener.json` says about the capture process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Capture {
+	/// No status file: capture has never run on this spool.
+	Absent,
+	/// Time since the last update.
+	Updated(Duration),
+	/// The file exists but cannot be examined, so capture may be running.
+	Unknown,
+}
+
+impl Capture {
+	pub(crate) fn read(root: &Path) -> Self {
+		match fs::metadata(root.join("listener.json")).and_then(|file| file.modified()) {
+			Ok(at) => Self::Updated(SystemTime::now().duration_since(at).unwrap_or_default()),
+			Err(error) if error.kind() == ErrorKind::NotFound => Self::Absent,
+			Err(_) => Self::Unknown,
+		}
+	}
+
+	/// Capture certainly is not running, so nobody waits for the write lock.
+	fn stopped(self) -> bool {
+		match self {
+			Self::Absent => true,
+			Self::Updated(age) => age >= CAPTURE_STOPPED,
+			Self::Unknown => false,
+		}
+	}
 }
 
 /// The SQLite WAL-index fields that tell a full WAL from a checkpointed one.
 /// The layout is part of SQLite's documented file format.
 struct WalIndex {
-	// POSIX drops all of a process's locks on a file when any descriptor for
-	// it closes. SQLite locks this file, so the descriptor is never closed.
-	file: ManuallyDrop<File>,
+	file: Arc<Mutex<File>>,
+}
+
+/// POSIX drops all of a process's locks on a file when any descriptor for it
+/// closes. SQLite locks this file, so its descriptor stays open for the rest of
+/// the process, and reopened connections share it.
+#[cfg(unix)]
+fn open_index(path: &Path) -> Result<Arc<Mutex<File>>> {
+	use std::{collections::HashMap, os::unix::fs::MetadataExt};
+	type Open = HashMap<(u64, u64), Arc<Mutex<File>>>;
+	static OPEN: Mutex<Option<Open>> = Mutex::new(None);
+	let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+	let open = open.get_or_insert_default();
+	let metadata = fs::metadata(path)?;
+	if let Some(file) = open.get(&(metadata.dev(), metadata.ino())) {
+		return Ok(Arc::clone(file));
+	}
+	let file = File::open(path)?;
+	// Whatever happens next, this descriptor must not close.
+	let file = Arc::new(Mutex::new(file));
+	std::mem::forget(Arc::clone(&file));
+	let metadata = file
+		.lock()
+		.unwrap_or_else(PoisonError::into_inner)
+		.metadata()?;
+	open.insert((metadata.dev(), metadata.ino()), Arc::clone(&file));
+	Ok(file)
+}
+
+#[cfg(not(unix))]
+fn open_index(path: &Path) -> Result<Arc<Mutex<File>>> {
+	Ok(Arc::new(Mutex::new(File::open(path)?)))
 }
 
 impl WalIndex {
@@ -55,14 +104,14 @@ impl WalIndex {
 
 	fn open(root: &Path) -> Result<Self> {
 		Ok(Self {
-			file: ManuallyDrop::new(File::open(root.join("queue.sqlite-shm"))?),
+			file: open_index(&root.join("queue.sqlite-shm"))?,
 		})
 	}
 
 	/// Frames in the WAL, and how many of them are already in the database.
 	fn frames(&self) -> Result<(u32, u32)> {
 		let mut header = [0; 100];
-		let mut file = &*self.file;
+		let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
 		file.seek(SeekFrom::Start(0))?;
 		file.read_exact(&mut header)?;
 		let word = |at: usize| {
@@ -136,7 +185,7 @@ impl Writer {
 		// No frame can be added by others now, so frames still missing from the
 		// database prove that this transaction started before any restart point.
 		let (frames, copied) = self.index.frames()?;
-		if copied >= frames && capture_age(&self.root) < CAPTURE_STOPPED {
+		if copied >= frames && !Capture::read(&self.root).stopped() {
 			let waited = self.waiting.get_or_insert(started).elapsed();
 			if self.restart_after.is_none_or(|limit| waited < limit) {
 				tx.rollback()?;
@@ -273,6 +322,38 @@ mod tests {
 			.open(root.join("listener.json"))?
 			.set_modified(SystemTime::now() - CAPTURE_STOPPED)?;
 		assert!(matches!(write(&mut writer)?, Attempt::Done(..)));
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn an_unreadable_capture_status_never_counts_as_stopped() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let root = d.path();
+		assert!(Capture::read(root).stopped());
+		// A symlink loop fails with an error other than "not found".
+		let status = root.join("listener.json");
+		std::os::unix::fs::symlink(&status, &status)?;
+		assert_eq!(Capture::read(root), Capture::Unknown);
+		spool::initialize(root)?;
+		let mut queue = Queue::open(root, 10_000, 0)?;
+		queue.push(&json!({"n": 1}))?;
+		let mut writer = Writer::open(root)?;
+		writer.checkpoint()?;
+		assert!(matches!(writer.attempt(|_, _| Ok(()))?, Attempt::NotNow));
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn reopened_writers_share_one_index_descriptor() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let root = d.path();
+		spool::initialize(root)?;
+		let _queue = Queue::open(root, 10_000, 0)?;
+		let first = Writer::open(root)?;
+		let second = Writer::open(root)?;
+		assert!(Arc::ptr_eq(&first.index.file, &second.index.file));
 		Ok(())
 	}
 

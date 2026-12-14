@@ -482,14 +482,16 @@ impl Reader {
 				let Some((payload, hash, captured_at)) = row else {
 					return Ok(None);
 				};
+				let checksum: [u8; 32] = Sha256::digest(&payload).into();
 				ensure!(
-					Sha256::digest(&payload).as_slice() == hash,
+					checksum.as_slice() == hash,
 					"queue payload checksum mismatch at {sequence}"
 				);
 				Ok(Some(Message {
 					sequence,
 					payload,
 					captured_at,
+					checksum,
 				}))
 			}
 			Self::Legacy(root) => {
@@ -501,6 +503,7 @@ impl Reader {
 				};
 				Ok(Some(Message {
 					sequence,
+					checksum: Sha256::digest(&payload).into(),
 					payload,
 					captured_at: modified(&path)?,
 				}))
@@ -544,7 +547,7 @@ impl Reader {
 			anyhow::bail!("scanning a legacy queue requires scripts/galaxy-queue-migrate.py");
 		};
 		let mut statement = db.prepare_cached(
-			"SELECT sequence, payload, captured_at FROM messages
+			"SELECT sequence, payload, captured_at, sha256 FROM messages
 			WHERE sequence BETWEEN ?1 AND ?2 ORDER BY sequence LIMIT ?3",
 		)?;
 		let mut rows = statement.query(params![
@@ -563,6 +566,7 @@ impl Reader {
 				sequence: row.get::<_, i64>(0)?.unsigned_abs(),
 				payload,
 				captured_at: row.get(2)?,
+				checksum: row.get(3)?,
 			});
 		}
 		Ok(page)
@@ -603,6 +607,17 @@ pub struct Message {
 	pub payload: Vec<u8>,
 	/// Unix seconds.
 	pub captured_at: i64,
+	/// SHA-256 of the payload.
+	pub checksum: [u8; 32],
+}
+
+/// The sequence capture assigns next.
+pub(crate) fn next_sequence(db: &Connection) -> Result<u64> {
+	Ok(db.query_row(
+		"SELECT next_sequence FROM queue_meta WHERE id = 1",
+		[],
+		|r| Ok(r.get::<_, i64>(0)?.unsigned_abs()),
+	)?)
 }
 
 /// Retained messages and their payload bytes, from trigger-kept counters.

@@ -419,8 +419,24 @@ three groups:
 | Held | unsupported schema or event, deferred, rejected | only by `cleanup --discard-held` |
 | Untracked | acknowledged without a recorded outcome | never; see `classify-history` |
 
-Unacknowledged messages are never deleted. A missing or unreadable
-`outcomes.sqlite` makes every message untracked.
+Unacknowledged messages are never deleted. A missing `outcomes.sqlite` makes
+every message untracked, and the worker starts a new one. An unreadable one
+stops the worker, so that damage is noticed. Capture continues. To recover:
+
+1. Stop the worker.
+2. Move `outcomes.sqlite`, `outcomes.sqlite-wal` and `outcomes.sqlite-shm` aside.
+3. Start the worker again, then run `classify-history --apply`.
+
+Held reasons are lost, and a rejected message is recognized only by its copy in
+`quarantine`. The worker logs the sequence of each rejected message whose copy
+it skipped. Without the old ledger, `classify-history` may count such a message
+as handled.
+
+The worker, retention, `cleanup` and `classify-history` refuse a `queue.sqlite`
+that ends at or before the ACK or does not contain the message the ledger last
+recorded, such as an older copy restored beside newer files. Capture gives that
+copy's new messages sequences that are already acknowledged. Restore
+`queue.sqlite`, `ack.json` and `outcomes.sqlite` together.
 
 A running `worker` (without `--once`) deletes handled messages, oldest first:
 
@@ -435,9 +451,14 @@ quota, both marks rise so that some handled history remains, up to a drain from
 counts, because retention cannot free that space.
 
 Set `worker --queue-bytes` to the quota capture uses (`listen --queue-bytes` or
-`queue_bytes` in the capture table). `--no-retention` turns deletion off.
-Automatic retention needs a SQLite queue. A retention failure is logged and
-retried, and never stops projection.
+`queue_bytes` in the capture table). The worker logs the quota and both marks
+when it starts. If `listener.json` has a `queue_bytes` field, the smaller value
+applies and a difference is logged. The worker also warns when capture has
+stopped updating `listener.json` while usage is below the high mark, which is
+what a quota larger than capture's looks like. `--no-retention` turns deletion
+off. Automatic retention needs a SQLite queue. A retention failure is logged and
+retried, and never stops projection. The log repeats every ten minutes while
+nothing is being deleted because of errors or a lasting reason to wait.
 
 Capture stops when an insert waits more than 30 seconds for SQLite's write
 lock. Other writers therefore never sync storage while they hold it: retention
@@ -461,7 +482,8 @@ binary; bound the sequences with `--from` and `--through` where that does not
 hold. Messages that carry their own location count as handled. Messages whose
 outcome depended on the database at the time, such as commodity messages
 without coordinates, are held with the reason `outcome_unknown`. The command
-never changes a recorded outcome. It can run beside the worker and capture, and
+never changes a recorded outcome. Sequences that an earlier cleanup deleted are
+recorded without an outcome and reported as `already_deleted`. It can run beside the worker and capture, and
 an interrupted run continues where it stopped.
 
 ```sh
@@ -471,7 +493,8 @@ an interrupted run continues where it stopped.
 
 `worker --replay-from` still replays every retained message from a sequence,
 passing over handled messages that retention deleted. The start itself must be
-retained.
+retained, and at most one past the ACK: replay never skips messages that were
+not projected.
 
 To convert a legacy file-per-message queue, stop capture, projection and bootstrap
 first, then run `python3 scripts/galaxy-queue-migrate.py --root "$ROOT" --apply

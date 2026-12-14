@@ -135,7 +135,12 @@ pub fn records(root: &Path) -> Result<Vec<(u64, PathBuf)>> {
 /// Returns an error if the acknowledgment exists and cannot be read.
 pub fn ack(root: &Path) -> Result<u64> {
 	let p = root.join("ack.json");
-	if p.exists() { load(&p) } else { Ok(0) }
+	// Only a missing file means nothing is acknowledged.
+	match File::open(p) {
+		Ok(file) => Ok(serde_json::from_reader(file)?),
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+		Err(error) => Err(error).context("read ack.json"),
+	}
 }
 #[cfg(test)]
 use crate::spool::Queue;
@@ -209,10 +214,12 @@ mod tests {
 			assert!(Queue::open(d.path(), 100, 0).is_err());
 		}
 		atomic(&d.path().join("ack.json"), &1u64)?;
-		crate::outcomes::Ledger::open(d.path())?.commit(&[crate::outcomes::tests::entry(
-			1,
-			crate::outcomes::Classification::Applied,
-		)])?;
+		let mut entry = crate::outcomes::tests::entry(1, crate::outcomes::Classification::Applied);
+		entry.checksum = crate::spool::Reader::open(d.path())?
+			.message(1)?
+			.unwrap()
+			.checksum;
+		crate::outcomes::Ledger::open(d.path())?.commit(&[entry])?;
 		let removed = crate::retention::cleanup(
 			d.path(),
 			&crate::retention::Cleanup {

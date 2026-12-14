@@ -133,6 +133,30 @@ fn untracked_history_is_classified_without_guessing() -> Result<()> {
 	Ok(())
 }
 
+#[test]
+fn messages_deleted_before_the_ledger_was_lost_stop_counting_as_untracked() -> Result<()> {
+	let d = tempfile::tempdir()?;
+	let root = d.path();
+	spool_with(root, &Scope::All { all: true }, &samples(), UNIX_EPOCH)?;
+	let execute = |sql: &str| -> Result<()> {
+		Ok(rusqlite::Connection::open(root.join("queue.sqlite"))?.execute_batch(sql)?)
+	};
+	execute("DELETE FROM messages WHERE sequence IN (2, 3, 9, 10)")?;
+	assert_eq!(run(root, None, None, false)?["already_deleted"], 4);
+	let report = run(root, None, None, true)?;
+	assert_eq!(
+		(&report["messages"], &report["already_deleted"]),
+		(&json!(6), &json!(4))
+	);
+	let ledger = Ledger::open(root)?;
+	assert_eq!(ledger.unrecorded(1, 10)?, 0);
+	assert_eq!(ledger.totals()?.counts.values().sum::<u64>(), 6);
+	// A queue that ends before the ACK is another one.
+	execute("UPDATE queue_meta SET next_sequence = 10")?;
+	assert!(run(root, None, None, true).is_err());
+	Ok(())
+}
+
 /// Prints the cost of a realistic history: `cargo test --release -- --ignored
 /// --nocapture classify_history_cost`.
 #[test]

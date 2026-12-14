@@ -13,7 +13,7 @@ use crate::{
 	outcomes::{Ledger, Standing},
 	spool::{self, Reader},
 	storage,
-	writer::{Attempt, CAPTURE_STOPPED, Writer, capture_age},
+	writer::{Attempt, CAPTURE_STOPPED, Capture, Writer},
 };
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::Connection;
@@ -60,6 +60,8 @@ const MAX_PENDING_FRAMES: u32 = 16_384;
 
 const PASS_DELETES: usize = 2_048;
 const PASS_EXAMINES: usize = 16_384;
+/// A pass holds [`LOCK`], for which `cleanup` and a rewind wait 30 seconds.
+const PASS_TIME: Duration = Duration::from_secs(10);
 const WINDOW: usize = 1_024;
 /// How long a pass retries for a moment when it may write.
 const PASS_PATIENCE: Duration = Duration::from_secs(2);
@@ -74,6 +76,8 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const EMERGENCY_BACKOFF: Duration = Duration::from_secs(5);
 const WARN_INTERVAL: Duration = Duration::from_secs(600);
 const LOG_INTERVAL: Duration = Duration::from_secs(600);
+/// A retention thread that died is replaced at most this often.
+const REVIVE_INTERVAL: Duration = Duration::from_secs(60);
 /// A listener silent for this long may be stuck in a commit.
 const CAPTURE_STALLED: Duration = Duration::from_secs(15);
 /// By then an insert that was waiting for the write lock has given up.
@@ -225,6 +229,7 @@ pub fn cleanup(root: &Path, options: &Cleanup) -> Result<CleanupReport> {
 		}
 	};
 	let cutoff = unix_now()?.checked_sub(options.older_than_seconds);
+	ledger.check_queue(&reader, ack)?;
 	let mut selection = Selection {
 		limit: options.limit,
 		discard_held: options.discard_held,
@@ -439,6 +444,10 @@ struct Chosen {
 	more: bool,
 	/// Deleting them reaches the low mark, if draining.
 	drained: bool,
+	/// The new [`Retention::cursor`] and [`Retention::postponed`] once they are
+	/// deleted.
+	cursor: u64,
+	postponed: Option<(u64, u64)>,
 }
 
 /// Bounded automatic retention for one spool.
@@ -453,8 +462,14 @@ pub struct Retention {
 	/// Held and untracked message counts at the last pass. When one falls,
 	/// messages behind the cursor may have become deletable.
 	kept: (u64, u64),
+	/// The first message behind the cursor that was stamped in the future, and
+	/// its stamp. The search returns to it once that stamp is old enough.
+	postponed: Option<(u64, u64)>,
 	draining: bool,
+	/// The capture quota in effect, as last logged.
+	quota: Option<u64>,
 	warned: Option<Instant>,
+	warned_capture: Option<Instant>,
 	max_pending_frames: u32,
 }
 
@@ -468,8 +483,11 @@ impl Retention {
 			ledger: None,
 			cursor: 0,
 			kept: (0, 0),
+			postponed: None,
 			draining: false,
+			quota: None,
 			warned: None,
+			warned_capture: None,
 			max_pending_frames: MAX_PENDING_FRAMES,
 		}
 	}
@@ -510,9 +528,10 @@ impl Retention {
 			Some(deleter) => deleter,
 			None => Deleter::open(&self.root)?,
 		};
-		let pass = self.run(&mut ledger, &mut deleter, stop);
+		let pass = self.run(&mut ledger, &mut deleter, stop)?;
+		// After an error both connections are dropped, and reopened next time.
 		(self.ledger, self.deleter) = (Some(ledger), Some(deleter));
-		pass
+		Ok(pass)
 	}
 
 	fn run(
@@ -521,15 +540,24 @@ impl Retention {
 		batches: &mut Deleter,
 		stop: &dyn Fn() -> bool,
 	) -> Result<Pass> {
-		let pressure = self.measure(ledger, batches)?;
+		let deadline = Instant::now() + PASS_TIME;
+		let ack = storage::ack(&self.root)?;
+		ledger.check(&batches.writer.db, ack)?;
+		let pressure = self.measure(ledger, batches, ack)?;
 		let emergency = pressure.emergency();
 		let stopped = if emergency {
 			CAPTURE_GAVE_UP
 		} else {
 			CAPTURE_STOPPED
 		};
-		if (CAPTURE_STALLED..stopped).contains(&capture_age(&self.root)) {
-			return Ok(Pass::skipped("capture may be waiting for storage"));
+		match Capture::read(&self.root) {
+			Capture::Updated(age) if (CAPTURE_STALLED..stopped).contains(&age) => {
+				return Ok(Pass::skipped("capture may be waiting for storage"));
+			}
+			Capture::Unknown if !emergency => {
+				return Ok(Pass::skipped("listener.json cannot be examined"));
+			}
+			_ => {}
 		}
 		batches
 			.writer
@@ -546,11 +574,17 @@ impl Retention {
 			sequences,
 			more,
 			drained,
-		} = self.select(&pressure, ledger, batches)?;
+			cursor,
+			postponed,
+		} = self.select(&pressure, ledger, batches, ack, deadline)?;
 		let mut left = sequences.as_slice();
 		let mut next = if more { Next::More } else { Next::Idle };
 		let mut waiting = Instant::now();
 		while !left.is_empty() && !stop() {
+			if Instant::now() >= deadline {
+				next = Next::More;
+				break;
+			}
 			match batches.delete(left)? {
 				Attempt::Done(done, hold) => {
 					left = &left[done..];
@@ -572,9 +606,11 @@ impl Retention {
 				}
 			}
 		}
-		if let Some(&first) = left.first() {
-			self.cursor = self.cursor.min(first - 1);
-		} else if drained {
+		// Only now: after an error above, the next pass searches the same
+		// messages again. Those already deleted are simply gone.
+		self.cursor = left.first().map_or(cursor, |first| first - 1);
+		self.postponed = postponed;
+		if left.is_empty() && drained {
 			// The low mark was reached as measured at the start. Waiting for a
 			// later measurement would see new captures and never stop draining.
 			self.draining = false;
@@ -591,9 +627,8 @@ impl Retention {
 	}
 
 	/// Read usage from counters and indexes only, and update the drain state.
-	fn measure(&mut self, ledger: &Ledger, batches: &Deleter) -> Result<Pressure> {
+	fn measure(&mut self, ledger: &Ledger, batches: &Deleter, ack: u64) -> Result<Pressure> {
 		let db = &batches.writer.db;
-		let ack = storage::ack(&self.root)?;
 		let (messages, bytes) = spool::counters(db)?;
 		let oldest = spool::edge(db, "ASC")?.map_or(0, |row| row.0);
 		let newest = spool::edge(db, "DESC")?.map_or(0, |row| row.0);
@@ -608,7 +643,7 @@ impl Retention {
 		let average = bytes / messages.max(1);
 		let pressure = Pressure {
 			bytes,
-			quota: self.policy.quota_bytes,
+			quota: self.quota(),
 			held: totals.held_bytes,
 			untracked: untracked.saturating_mul(average),
 			unacknowledged: newest.saturating_sub(ack).saturating_mul(average),
@@ -616,37 +651,99 @@ impl Retention {
 		let kept = (totals.held, untracked);
 		if kept.0 < self.kept.0 || kept.1 < self.kept.1 {
 			self.cursor = 0;
+			self.postponed = None;
 		}
 		self.kept = kept;
 		let (low, high) = pressure.marks();
 		self.draining = bytes > high || (self.draining && bytes > low);
+		self.warn_if_capture_stopped(bytes, high, pressure.quota);
 		if pressure.stuck() && self.warned.is_none_or(|at| at.elapsed() >= WARN_INTERVAL) {
 			self.warned = Some(Instant::now());
 			eprintln!(
 				"WARNING: EDDN spool retention cannot free enough space: {} held bytes in {} messages, \
 				about {} bytes in {untracked} untracked messages and about {} unacknowledged bytes cannot be \
 				deleted automatically; the spool uses {bytes} of {} bytes and capture stops at the quota. \
-				Run classify-history for untracked messages, or cleanup --discard-held to give up held ones",
+				{}{}",
 				pressure.held,
 				totals.held,
 				pressure.untracked,
 				pressure.unacknowledged,
-				pressure.quota
+				pressure.quota,
+				if untracked > 0 {
+					"Run classify-history --apply for the untracked messages. "
+				} else {
+					""
+				},
+				if totals.held > 0 {
+					"Replay the held messages, or give them up with cleanup --discard-held"
+				} else {
+					""
+				}
 			);
 		}
 		Ok(pressure)
 	}
 
+	/// The smaller of the configured quota and the one capture reports, if it
+	/// reports one. Logged at the start and whenever it changes.
+	fn quota(&mut self) -> u64 {
+		let reported = storage::load::<serde_json::Value>(&self.root.join("listener.json"))
+			.ok()
+			.and_then(|status| status["queue_bytes"].as_u64())
+			.filter(|&bytes| bytes > 0);
+		let configured = self.policy.quota_bytes;
+		let quota = reported.map_or(configured, |bytes| bytes.min(configured));
+		if self.quota != Some(quota) {
+			self.quota = Some(quota);
+			eprintln!(
+				"spool retention: quota {quota} bytes; handled messages are deleted after {} seconds, \
+				or above {} bytes down to {} bytes",
+				self.policy.age_seconds,
+				quota / 100 * HIGH,
+				quota / 100 * LOW
+			);
+			if let Some(reported) = reported.filter(|&bytes| bytes != configured) {
+				eprintln!(
+					"warning: worker --queue-bytes is {configured} but capture enforces {reported}; using the smaller"
+				);
+			}
+		}
+		quota
+	}
+
+	/// Capture stops at its own quota. If that is smaller than the one
+	/// configured here, usage never reaches the mark that would free space.
+	fn warn_if_capture_stopped(&mut self, bytes: u64, high: u64, quota: u64) {
+		let Capture::Updated(age) = Capture::read(&self.root) else {
+			return;
+		};
+		if age >= CAPTURE_GAVE_UP
+			&& bytes <= high
+			&& self
+				.warned_capture
+				.is_none_or(|at| at.elapsed() >= WARN_INTERVAL)
+		{
+			self.warned_capture = Some(Instant::now());
+			eprintln!(
+				"WARNING: capture has not updated listener.json for {} seconds while the spool uses {bytes} \
+				of {quota} bytes. If it stopped at its quota, worker --queue-bytes is larger than \
+				listen --queue-bytes",
+				age.as_secs()
+			);
+		}
+	}
+
 	/// Find deletable messages within the pass's work allowance.
 	fn select(
-		&mut self,
+		&self,
 		pressure: &Pressure,
 		ledger: &mut Ledger,
 		batches: &Deleter,
+		ack: u64,
+		deadline: Instant,
 	) -> Result<Chosen> {
 		let db = &batches.writer.db;
 		let now = unix_now()?;
-		let ack = storage::ack(&self.root)?;
 		let aged = now.saturating_sub(self.policy.age_seconds.max(MIN_AGE_SECONDS));
 		let recent = if pressure.emergency() {
 			now
@@ -659,10 +756,20 @@ impl Retention {
 		} else {
 			0
 		};
-		let mut chosen = Chosen::default();
+		let mut chosen = Chosen {
+			cursor: self.cursor,
+			postponed: self.postponed,
+			..Chosen::default()
+		};
+		if let Some((sequence, at)) = chosen.postponed
+			&& (pressure.emergency() || at <= aged)
+		{
+			chosen.cursor = chosen.cursor.min(sequence - 1);
+			chosen.postponed = None;
+		}
 		let mut examined = 0;
-		while examined < PASS_EXAMINES {
-			let rows = rows(db, self.cursor, ack, WINDOW)?;
+		while examined < PASS_EXAMINES && Instant::now() < deadline {
+			let rows = rows(db, chosen.cursor, ack, WINDOW)?;
 			let Some(last) = rows.last() else {
 				chosen.drained = excess == 0;
 				return Ok(chosen);
@@ -679,14 +786,20 @@ impl Retention {
 					chosen.drained = excess == 0;
 					return Ok(chosen);
 				}
-				self.cursor = row.sequence;
-				if wanted && window.standing(row.sequence) == Standing::Disposable {
+				chosen.cursor = row.sequence;
+				if window.standing(row.sequence) != Standing::Disposable {
+					continue;
+				}
+				if wanted {
 					excess = excess.saturating_sub(row.bytes);
 					chosen.sequences.push(row.sequence);
 					if chosen.sequences.len() == PASS_DELETES {
 						chosen.more = true;
 						return Ok(chosen);
 					}
+				} else {
+					let at = row.captured_at.unsigned_abs();
+					chosen.postponed.get_or_insert((row.sequence, at));
 				}
 			}
 		}
@@ -700,6 +813,7 @@ impl Retention {
 	/// # Errors
 	/// Returns an error if the thread cannot be started.
 	pub fn spawn(mut self) -> Result<Running> {
+		let (root, policy) = (self.root.clone(), self.policy);
 		let signal = Arc::new((Mutex::new(false), Condvar::new()));
 		let shared = Arc::clone(&signal);
 		let thread = std::thread::Builder::new()
@@ -710,6 +824,9 @@ impl Retention {
 				let mut schedule = Schedule::default();
 				loop {
 					let pass = self.pass(&stop);
+					if let Some(line) = schedule.report(&pass, Instant::now()) {
+						eprintln!("{line}");
+					}
 					let delay = schedule.next(&pass, self.longest_hold());
 					let guard = stopped.lock().unwrap_or_else(PoisonError::into_inner);
 					let (guard, _) = wake
@@ -722,6 +839,9 @@ impl Retention {
 			})
 			.context("start retention thread")?;
 		Ok(Running {
+			root,
+			policy,
+			started: Instant::now(),
 			signal,
 			thread: Some(thread),
 		})
@@ -732,24 +852,42 @@ impl Retention {
 #[derive(Default)]
 struct Schedule {
 	backoff: Option<Duration>,
-	failing: bool,
+	/// When passes stopped deleting, and when that was last logged.
+	trouble: Option<(Instant, Option<Instant>)>,
 	deleted: u64,
 	logged: Option<Instant>,
 }
 
 impl Schedule {
+	/// What to log about passes that did not run: an error at once, a reason
+	/// for skipping once it has lasted, and either again while it continues.
+	fn report(&mut self, pass: &Result<Pass>, now: Instant) -> Option<String> {
+		let reason = match pass {
+			Err(error) => format!("{error:#}"),
+			Ok(Pass {
+				next: Next::Skipped(reason),
+				..
+			}) => (*reason).to_owned(),
+			Ok(_) => {
+				let (_, logged) = self.trouble.take()?;
+				return logged.map(|_| "spool retention resumed".into());
+			}
+		};
+		let (since, logged) = self.trouble.get_or_insert((now, None));
+		let due = match logged {
+			Some(at) => now.duration_since(*at) >= LOG_INTERVAL,
+			None => pass.is_err() || now.duration_since(*since) >= LOG_INTERVAL,
+		};
+		due.then(|| {
+			*logged = Some(now);
+			format!(
+				"WARNING: spool retention is not deleting anything, for {} seconds so far, and will retry: {reason}",
+				now.duration_since(*since).as_secs()
+			)
+		})
+	}
+
 	fn next(&mut self, pass: &Result<Pass>, longest: Duration) -> Duration {
-		match pass {
-			Err(error) if !self.failing => {
-				self.failing = true;
-				eprintln!("warning: spool retention failed and will be retried: {error:#}");
-			}
-			Ok(_) if self.failing => {
-				self.failing = false;
-				eprintln!("spool retention resumed");
-			}
-			_ => {}
-		}
 		self.deleted += pass.as_ref().map_or(0, |pass| pass.deleted);
 		if self.deleted > 0 && self.logged.is_none_or(|at| at.elapsed() >= LOG_INTERVAL) {
 			eprintln!(
@@ -786,8 +924,29 @@ impl Schedule {
 /// A running retention thread. Dropping it stops the thread after its current
 /// transaction or checkpoint.
 pub struct Running {
+	root: PathBuf,
+	policy: Policy,
+	started: Instant,
 	signal: Arc<(Mutex<bool>, Condvar)>,
 	thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Running {
+	/// Replace the thread if it died.
+	///
+	/// # Errors
+	/// Returns an error if a new thread cannot be started.
+	pub fn revive(&mut self) -> Result<()> {
+		let dead = self
+			.thread
+			.as_ref()
+			.is_none_or(std::thread::JoinHandle::is_finished);
+		if dead && self.started.elapsed() >= REVIVE_INTERVAL {
+			eprintln!("WARNING: spool retention thread died; starting another");
+			*self = Retention::new(&self.root, self.policy).spawn()?;
+		}
+		Ok(())
+	}
 }
 
 impl Drop for Running {

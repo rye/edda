@@ -97,7 +97,7 @@ impl Drop for Capture {
 	}
 }
 
-fn handled(sequence: u64, classification: Classification) -> Entry {
+fn handled(sequence: u64, classification: Classification, checksum: [u8; 32]) -> Entry {
 	Entry {
 		sequence,
 		schema: Some("journal/1".into()),
@@ -106,6 +106,7 @@ fn handled(sequence: u64, classification: Classification) -> Entry {
 		reason: None,
 		bytes: 2_000,
 		captured_at: 0,
+		checksum,
 	}
 }
 
@@ -142,8 +143,8 @@ fn project(root: &Path, done: &AtomicBool) -> Result<()> {
 		let through = queue.latest()?.max(ack);
 		let mut entries = Vec::new();
 		for sequence in ack + 1..=through {
+			let message = queue.message(sequence)?.context("captured message")?;
 			let outcome = if sequence % 50 == 0 {
-				let message = queue.message(sequence)?.context("captured message")?;
 				quarantine.store(sequence, &message.payload, &json!({"error":"fixture"}))?;
 				Classification::Rejected
 			} else if sequence % 10 == 0 {
@@ -151,7 +152,7 @@ fn project(root: &Path, done: &AtomicBool) -> Result<()> {
 			} else {
 				Classification::Applied
 			};
-			entries.push(handled(sequence, outcome));
+			entries.push(handled(sequence, outcome, message.checksum));
 		}
 		ledger.commit(&entries)?;
 		storage::atomic(&root.join("ack.json"), &through)?;
@@ -255,8 +256,11 @@ fn retention_backlog_rate() -> Result<()> {
 	let d = tempfile::tempdir()?;
 	let root = d.path();
 	prefill(root, BACKLOG)?;
+	let last = Reader::open(root)?
+		.message(BACKLOG)?
+		.context("prefilled message")?;
 	let entries: Vec<_> = (1..=BACKLOG)
-		.map(|sequence| handled(sequence, Classification::Applied))
+		.map(|sequence| handled(sequence, Classification::Applied, last.checksum))
 		.collect();
 	Ledger::open(root)?.commit(&entries)?;
 	let policy = Policy {

@@ -867,15 +867,10 @@ async fn dispatch() -> Result<()> {
 			no_retention,
 		} => {
 			// A finite drain leaves deletion to the long-running worker.
-			let _retention = (!once && !no_retention)
-				.then(|| {
-					let policy = retention::Policy {
-						age_seconds: retention_age_seconds,
-						quota_bytes: queue_bytes,
-					};
-					retention::Retention::new(&c.root, policy).spawn()
-				})
-				.transpose()?;
+			let retention = (!once && !no_retention).then_some(retention::Policy {
+				age_seconds: retention_age_seconds,
+				quota_bytes: queue_bytes,
+			});
 			let (observer, publisher) =
 				write_timing::start(&c.root, c.database_url.as_deref(), "eddn", None);
 			let result = observe(
@@ -889,6 +884,7 @@ async fn dispatch() -> Result<()> {
 						records: checkpoint_records,
 						interval: Duration::from_secs(checkpoint_seconds),
 					},
+					retention,
 					&guard,
 				),
 			)

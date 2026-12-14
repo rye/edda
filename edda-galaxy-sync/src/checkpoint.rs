@@ -264,6 +264,7 @@ mod tests {
 			reason: None,
 			bytes: 1,
 			captured_at: 0,
+			checksum: [0; 32],
 		}
 	}
 

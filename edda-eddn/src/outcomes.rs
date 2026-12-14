@@ -5,7 +5,10 @@
 //! be deleted? Only a sequence inside a recorded range and without a `held`
 //! row may. A sequence no ledger-aware worker processed is in no range, so it
 //! reads as untracked and is kept.
-use crate::{spool, storage};
+use crate::{
+	spool::{self, Reader},
+	storage,
+};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::{
@@ -98,6 +101,8 @@ pub struct Entry {
 	pub bytes: u64,
 	/// Capture time in Unix seconds.
 	pub captured_at: i64,
+	/// The payload's SHA-256, which ties the ledger to its queue.
+	pub checksum: [u8; 32],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -302,7 +307,89 @@ impl Ledger {
 			apply(&tx, entry, now)?;
 		}
 		tx.execute("DELETE FROM kind WHERE messages = 0 AND held = 0", [])?;
+		if let Some(last) = entries.iter().max_by_key(|entry| entry.sequence) {
+			tx.execute(
+				"INSERT INTO anchor VALUES(1, ?1, ?2) ON CONFLICT(id) DO UPDATE
+				SET sequence = excluded.sequence, sha256 = excluded.sha256
+				WHERE excluded.sequence >= anchor.sequence",
+				params![signed(last.sequence)?, last.checksum],
+			)?;
+		}
 		tx.commit()?;
+		Ok(())
+	}
+
+	/// Record that no message exists in `first..=last`, without counting any
+	/// outcome: an earlier cleanup deleted them.
+	///
+	/// # Errors
+	/// Returns an error if the ledger cannot be updated.
+	pub fn record_deleted(&mut self, first: u64, last: u64) -> Result<()> {
+		let (first, last) = (signed(first)?, signed(last)?);
+		ensure!(0 < first && first <= last, "invalid deleted range");
+		let tx = self
+			.db
+			.transaction_with_behavior(TransactionBehavior::Immediate)?;
+		let (from, through): (Option<i64>, Option<i64>) = tx.query_row(
+			"SELECT min(first), max(last) FROM recorded WHERE first <= ?2 + 1 AND last >= ?1 - 1",
+			[first, last],
+			|r| Ok((r.get(0)?, r.get(1)?)),
+		)?;
+		tx.execute(
+			"DELETE FROM recorded WHERE first <= ?2 + 1 AND last >= ?1 - 1",
+			[first, last],
+		)?;
+		tx.execute(
+			"INSERT INTO recorded VALUES(?1, ?2)",
+			[
+				from.map_or(first, |from| from.min(first)),
+				through.map_or(last, |through| through.max(last)),
+			],
+		)?;
+		tx.commit()?;
+		Ok(())
+	}
+
+	/// Refuse a queue that this ledger and `ack` do not describe, such as an
+	/// older copy restored beside them. Capture numbers such a copy's new
+	/// messages with sequences that are already acknowledged and recorded.
+	///
+	/// # Errors
+	/// Returns an error if the queue is another one or cannot be read.
+	pub fn check_queue(&self, queue: &Reader, ack: u64) -> Result<()> {
+		match queue {
+			Reader::Sqlite(db) => self.check(db, ack),
+			Reader::Legacy(_) => Ok(()),
+		}
+	}
+
+	pub(crate) fn check(&self, queue: &Connection, ack: u64) -> Result<()> {
+		let next = spool::next_sequence(queue)?;
+		ensure!(
+			next > ack,
+			"the queue ends at sequence {} but {ack} is acknowledged: queue.sqlite does not belong to ack.json",
+			next - 1
+		);
+		let anchor: Option<(i64, Vec<u8>)> = self
+			.db
+			.query_row("SELECT sequence, sha256 FROM anchor", [], |r| {
+				Ok((r.get(0)?, r.get(1)?))
+			})
+			.optional()?;
+		let Some((sequence, checksum)) = anchor else {
+			return Ok(());
+		};
+		let stored: Option<Vec<u8>> = queue
+			.query_row(
+				"SELECT sha256 FROM messages WHERE sequence = ?1",
+				[sequence],
+				|r| r.get(0),
+			)
+			.optional()?;
+		ensure!(
+			next > sequence.unsigned_abs() && stored.is_none_or(|stored| stored == checksum),
+			"{FILE} describes another queue: message {sequence} differs or does not exist yet"
+		);
 		Ok(())
 	}
 
@@ -652,6 +739,7 @@ pub(crate) mod tests {
 			reason: None,
 			bytes: 10,
 			captured_at: 1_000 + i64::try_from(sequence).unwrap(),
+			checksum: [0; 32],
 		}
 	}
 
@@ -772,6 +860,23 @@ pub(crate) mod tests {
 				Standing::Held
 			]
 		);
+		Ok(())
+	}
+
+	#[test]
+	fn deleted_ranges_join_their_neighbors_without_counting() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let mut ledger = Ledger::open(d.path())?;
+		ledger.commit(&[2, 3, 8, 12].map(|n| entry(n, Classification::Deferred)))?;
+		let totals = ledger.totals()?;
+		ledger.record_deleted(20, 30)?;
+		ledger.record_deleted(4, 7)?;
+		assert_eq!(ranges(&ledger), [(2, 8), (12, 12), (20, 30)]);
+		ledger.record_deleted(1, 15)?;
+		assert_eq!(ranges(&ledger), [(1, 15), (20, 30)]);
+		assert_eq!(ledger.totals()?.counts, totals.counts);
+		assert_eq!(ledger.window(1, 15)?.standing(8), Standing::Held);
+		assert!(ledger.record_deleted(0, 3).is_err());
 		Ok(())
 	}
 

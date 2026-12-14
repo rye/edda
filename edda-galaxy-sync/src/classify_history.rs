@@ -60,6 +60,7 @@ fn entry(scope: &Scope, message: &Message, quarantined: bool) -> Entry {
 		reason: reason.map(str::to_owned),
 		bytes: message.payload.len() as u64,
 		captured_at: message.captured_at,
+		checksum: message.checksum,
 	}
 }
 
@@ -78,16 +79,21 @@ pub fn run(root: &Path, from: Option<u64>, through: Option<u64>, apply: bool) ->
 	} else {
 		Ledger::open_existing(root)?.map_or_else(Ledger::empty, Ok)?
 	};
-	let through = through.unwrap_or(u64::MAX).min(storage::ack(root)?);
+	let ack = storage::ack(root)?;
+	ledger.check_queue(&queue, ack)?;
+	let through = through.unwrap_or(u64::MAX).min(ack);
 	let mut from = from
 		.unwrap_or(1)
 		.max(queue.oldest()?.map_or(1, |(sequence, _)| sequence));
 	let mut totals = BTreeMap::<(&str, Option<String>), (u64, u64)>::new();
-	let (mut messages, mut held, mut held_bytes) = (0, 0, 0);
+	let (mut messages, mut held, mut held_bytes, mut deleted) = (0, 0, 0, 0);
 	while let Some((first, last)) = ledger.next_gap(from, through)? {
 		let page = queue.page(first, last, PAGE_MESSAGES, PAGE_BYTES)?;
 		let Some(end) = page.last().map(|message| message.sequence) else {
-			// Nothing retained here: an older cleanup deleted it.
+			deleted += last + 1 - first;
+			if apply {
+				ledger.record_deleted(first, last)?;
+			}
 			from = last + 1;
 			continue;
 		};
@@ -111,6 +117,18 @@ pub fn run(root: &Path, from: Option<u64>, through: Option<u64>, apply: bool) ->
 		if apply {
 			ledger.commit_missing(&entries)?;
 		}
+		// Acknowledged messages never return, so a hole between two retained
+		// ones was deleted earlier. Left unrecorded, it would look untracked.
+		let mut expected = first;
+		for message in &page {
+			if message.sequence > expected {
+				deleted += message.sequence - expected;
+				if apply {
+					ledger.record_deleted(expected, message.sequence - 1)?;
+				}
+			}
+			expected = message.sequence + 1;
+		}
 		from = end + 1;
 	}
 	let outcomes: Vec<_> = totals
@@ -120,7 +138,7 @@ pub fn run(root: &Path, from: Option<u64>, through: Option<u64>, apply: bool) ->
 		})
 		.collect();
 	Ok(
-		json!({"applied":apply,"through":through,"messages":messages,"held":held,"held_bytes":held_bytes,"outcomes":outcomes}),
+		json!({"applied":apply,"through":through,"messages":messages,"already_deleted":deleted,"held":held,"held_bytes":held_bytes,"outcomes":outcomes}),
 	)
 }
 

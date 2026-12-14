@@ -37,6 +37,18 @@ pub(crate) struct Options {
 	delay_ms: u64,
 }
 
+impl Options {
+	/// Application name of this extractor's database session.
+	pub(crate) fn component(&self) -> &'static str {
+		match self.extractor {
+			Choice::Scan => "edda-backfill-scan",
+			Choice::Stations => "edda-backfill-stations",
+			Choice::BodySignals => "edda-backfill-body-signals",
+			Choice::BodyValues => "edda-backfill-body-values",
+		}
+	}
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Choice {
 	Scan,

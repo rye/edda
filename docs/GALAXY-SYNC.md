@@ -1108,6 +1108,11 @@ crash completes any remaining removals. Each cycle lists its retirements in
 `maintenance.json`. To verify retired bytes again, restore the original
 generation matching its pinned manifest and receipt.
 
+While `maintain` holds its lease, it also records which SQL statements use the
+database and what looks wrong. See [query performance](QUERY-PERFORMANCE.md) for
+the server settings, the report and the cost. This runs on its own connection,
+and its failures do not affect a cycle.
+
 ### Upgrade notes
 
 Existing chain and checkpoint files remain readable. The first read after

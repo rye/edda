@@ -21,6 +21,7 @@ ignored `.edda/plans/`.
 | Local PvE, rings and colony security | [bounty hunting](BOUNTY-HUNTING.md), [HIP 76875 objectives](plans/HIP-76875.md) | Distinguish observed RES, system security and market-link effects |
 | System/body/material catalog | [catalog sample](CATALOG-SAMPLE.md), [material queries](MATERIAL-QUERY.md), [body reconciliation](BODY-RECONCILIATION.md) | `edda-catalog`, `edda-search`, `edda-sources` |
 | Full dumps, EDDN, spool/replay | [galaxy sync](GALAXY-SYNC.md), [galaxy crate](../edda-galaxy/README.md) | `edda-galaxy-sync`, `edda-galaxy` |
+| Slow queries, locks, unused indexes | [query performance](QUERY-PERFORMANCE.md) | `edda-galaxy-sync` |
 | Tiered V1 system residency | [residency runbook](GALAXY-TIERED-RESIDENCY.md) | `edda-galaxy`, `edda-galaxy-sync` |
 | Bounded prepared imports/hydration | [source contract](SOURCE-CONTRACT.md), [prepared format](PREPARED-SOURCE-FORMAT.md), [BroadScan](BROAD-SCAN.md), [cache](CACHE-CONTROLLER.md) | `edda-importer`, `edda-ingestion`, `edda-cache` |
 | API/MCP behavior and authorization | [MCP bridge](MCP-BRIDGE.md), [reader scope](READER-SCOPE.md), [crate boundaries](CRATE-BOUNDARIES.md) | `edda-ingest-api`, `edda-mcp-server` |

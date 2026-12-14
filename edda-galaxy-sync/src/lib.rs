@@ -20,6 +20,7 @@ mod import_progress;
 mod parser;
 #[cfg(test)]
 mod parser_tests;
+mod performance;
 mod reporting;
 mod retirement;
 mod scope;

@@ -33,6 +33,12 @@ const ADDITIVE_RELATIONS: &[(i32, &str, &str)] = &[
 	// Old names of the system record tables, until migration 0064 drops them.
 	(59, "edda_galaxy.baseline_chunk", "v"),
 	(59, "edda_galaxy.baseline_system", "v"),
+	(60, "edda_galaxy.query_statement", "r"),
+	(60, "edda_galaxy.query_component", "r"),
+	(60, "edda_galaxy.query_window", "r"),
+	(60, "edda_galaxy.query_window_summary", "r"),
+	(60, "edda_galaxy.query_finding", "r"),
+	(60, "edda_galaxy.query_collector_status", "r"),
 ];
 const FUNCTIONS: &[&str] = &[
 	"pg_catalog.timestamptz_send(pg_catalog.timestamptz)",

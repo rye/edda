@@ -516,6 +516,11 @@ async fn capture(
 			.arg(&exported)
 			.arg("--dbname")
 			.arg(&endpoint.database);
+		if endpoint.major >= 17 {
+			command
+				.arg("--exclude-extension")
+				.arg(roles::UNDUMPED_EXTENSION);
+		}
 		let dump = bundle.join("database.dump");
 		tools::run(
 			command,

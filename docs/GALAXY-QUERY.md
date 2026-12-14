@@ -104,7 +104,7 @@ names, unknown request fields and invalid filter values yield HTTP 400
   `radius_ly` defaults to 100 and `limit` to 20.
 
 Rows are ordered by straight-line system distance, then system address and market
-ID for ties. Each row includes decimal-string identity, names, station type,
+ID for ties. Each row includes decimal-string identity, names, system `coords`, station type,
 observed pad counts, any separately inferred size, `pad_basis` (`observed`,
 `inferred_from_type` or null), arrival distance, matching
 services and source times in `observed_at`. Unknown fields and their clocks are
@@ -115,6 +115,41 @@ X/Z index from [migration 0050](GALAXY-SYNC.md#index-system-prefixes-and-galaxy-
 The reader requires access to the `edda_galaxy.entity` projection; the tiered
 layout refuses the search. Restart the
 API and MCP bridge after upgrading to expose the route and tool.
+
+## Dashboard routes
+
+`POST /v1/dashboard/search/commodities` and `POST /v1/dashboard/search/stations`
+run the same commodity and station searches for the dashboard's
+[Search page](../apps/edda-ui/README.md#search). They take the same JSON bodies
+and return the same responses as `/v1/galaxy/find-commodity` and
+`/v1/galaxy/find-station`, with the same 4 KiB body cap, five-second read
+deadline and seven-second total deadline. The two dashboard routes share two
+request slots, separate from the API routes' slots. Both sets share the galaxy
+pool's two connections.
+
+They authorize like the other dashboard feeds. In token mode they require the
+reader credential. In trusted-device mode, a request without a credential is
+accepted unless its `Origin` does not match `Host` or its `Sec-Fetch-Site` is
+`cross-site`; those requests get HTTP 403 `dashboard_origin_refused`.
+
+## Search errors
+
+| Status | `error` | Meaning |
+| --- | --- | --- |
+| 400 | `invalid_commodity_query`, `invalid_station_query` | Malformed body, unknown field or value out of range. |
+| 401 | | Missing or wrong credential. |
+| 408 | | The body did not arrive within five seconds. |
+| 409 | `center_unavailable…` | No `center` was sent and no confirmed commander position is known. |
+| 413 | | The body exceeds 4 KiB. |
+| 429 | | Both request slots are busy. |
+| 503 | `galaxy_query_timeout` | The statement timeout or the total deadline ended the search. Try a smaller radius. |
+| 503 | `galaxy_query_busy` | Other searches held every database connection. Try again shortly. |
+| 503 | `galaxy_query_unavailable` | The database refused or failed the search. |
+| 503 | `galaxy_unavailable` | No galaxy database is configured. |
+
+Design decision: A search canceled by the five-second statement timeout reports
+`galaxy_query_timeout`, as one stopped by the total deadline does. Callers can
+then tell a search that is too wide from a database failure.
 
 ## Activation owned by the operator
 

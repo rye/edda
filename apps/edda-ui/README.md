@@ -1,11 +1,12 @@
 # Edda UI
 
-The dashboard has four pages. `/` opens the first.
+The dashboard has five pages. `/` opens the first.
 
 | Page | Shows |
 | --- | --- |
 | `/galaxy` | Coverage timeline and the system density map |
 | `/explorer` | Full-screen [galaxy explorer](#galaxy-explorer) |
+| `/search` | [Searches](#search) for markets, stations and systems |
 | `/commander` | The commander's journal-derived state |
 | `/backend` | Operational views, one section per path |
 
@@ -63,7 +64,10 @@ need no change, because they serve the shell for any well-formed section path.
 ## Upgrade notes
 
 The Bun server must be restarted to serve the new routes and bundle,
-including `/backend`, `/explorer` and the explorer feeds. The dashboard database login
+including `/backend`, `/explorer`, the explorer feeds and `/search`. Restart the Rust API
+as well before using `/search`: it serves the two
+[dashboard search routes](../../docs/GALAXY-QUERY.md#dashboard-routes). Search
+needs no migration. The dashboard database login
 needs `SELECT` on `edda_galaxy.explorer_generation` and
 `edda_galaxy.explorer_tile` from migration 0057. The migration grants it only
 to the bound public reader; grant it to a separate dashboard login, as was
@@ -380,6 +384,35 @@ with cells of at least 1 ly. The feed runs one read-only aggregate at a time
 under a 750 ms statement timeout, shares the result with identical requests,
 and reports `busy` for others. The map falls back to the snapshot when the feed
 is unavailable. The import map continues to show historical import coverage.
+
+### Search
+
+`/search` has one tab per search:
+
+- **Commodities** finds markets to buy from or sell to, through
+  `POST /v1/dashboard/search/commodities`.
+- **Stations** finds stations that offer every chosen service, through
+  `POST /v1/dashboard/search/stations`.
+- **Systems** finds systems by the start of their name, through
+  `GET /v1/galaxy/systems`.
+
+Commodity and station searches are measured from the commander's last confirmed
+position unless a center system is chosen. The result names the center that was
+used and how old that position is. On this page they need the legacy galaxy
+layout; with the tiered layout, only a buy search without pad or arrival options
+works, through the API. A search runs on submit, or on arrival with a complete
+link, and never while typing. Back and forward show the earlier answer. Results start in the API's order, and each
+column header sorts the rows already loaded. Unknown values sort last.
+
+The URL holds the whole search, with defaults left out, for example
+`/search?mode=commodities&commodity=Gold&side=sell&radius_ly=50`. `system` is
+the center's address. A link with an unusable value shows the problem and waits
+for a corrected search.
+
+Each search is a declaration in `src/next/search-modes.tsx`: its fields, request
+builder, row mapping and columns. The form, URL state, results table and error
+messages are shared. `stationServices` there must match `STATION_SERVICES` in
+`edda-domain/src/query.rs`; a test compares them.
 
 ### Galaxy explorer
 

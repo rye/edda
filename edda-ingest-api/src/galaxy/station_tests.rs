@@ -173,6 +173,7 @@ async fn station_search_intersects_filters_and_preserves_observation_clocks() ->
 	assert_eq!(ids(&result), ["23"]);
 	let row = &result["results"][0];
 	assert_eq!(row["distance_ly"], 20.0);
+	assert_eq!(row["coords"], json!([0, 20, 0]));
 	assert_eq!(row["distance_to_arrival_ls"], 10);
 	assert_eq!(row["system_address"], u64::MAX.to_string());
 	assert_eq!(
@@ -248,6 +249,22 @@ async fn commodity_sell_route_forwards_side_and_reports_demand() -> anyhow::Resu
 	let pool = pool_with_options(database.options().username("commodity_reader"), None, false);
 	let temp = Temp::new();
 	let router = router_with_pool(query_test_app(&temp), Some(pool));
+	// The dashboard relies on this: without `min_pad`, allowing inferred pads
+	// filters nothing and adds the pad and arrival fields to buy results.
+	let request =
+		json!({"commodity":"gold","min_stock":0,"allow_inferred_pads":true,"center":[0,0,0]});
+	let response = router
+		.clone()
+		.oneshot(
+			Request::post("/v1/galaxy/find-commodity")
+				.header(header::AUTHORIZATION, format!("Bearer {READER}"))
+				.body(Body::from(serde_json::to_vec(&request)?))?,
+		)
+		.await?;
+	let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+	assert_eq!(ids(&value), ["11"]);
+	assert_eq!(value["results"][0]["pad_basis"], "inferred_from_type");
+	assert!(value["results"][0]["distance_to_arrival_ls"].is_null());
 	let request = json!({"commodity":"gold","side":"sell","quantity":50,"center":[0,0,0]});
 	let response = router
 		.oneshot(
@@ -265,6 +282,22 @@ async fn commodity_sell_route_forwards_side_and_reports_demand() -> anyhow::Resu
 	assert_eq!(value["results"][0]["demand_covers"], false);
 	assert_eq!(value["results"][0]["sell_price"], 60);
 	assert!(value["results"][0]["observation_age_seconds"].is_u64());
+	sqlx::query("SET statement_timeout='20ms'")
+		.execute(&mut db)
+		.await?;
+	for (sql, code) in [
+		("SELECT pg_sleep(5)", "galaxy_query_timeout"),
+		("SELECT missing_column", "galaxy_query_unavailable"),
+	] {
+		let failure = sqlx::query(sql).execute(&mut db).await.unwrap_err();
+		let (status, Json(body)) = query_failure(&failure.into());
+		assert_eq!(
+			(status, body),
+			(StatusCode::SERVICE_UNAVAILABLE, json!({"error":code}))
+		);
+	}
+	let (_, Json(body)) = query_failure(&sqlx::Error::PoolTimedOut.into());
+	assert_eq!(body, json!({"error":"galaxy_query_busy"}));
 	pg.stop().await?;
 	Ok(())
 }

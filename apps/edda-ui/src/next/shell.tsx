@@ -10,12 +10,14 @@ import { EventsSession } from "./events";
 import { ExplorerRoute } from "./explorer-view";
 import { useFeed, type CoverageFeed, type ImportFeed } from "./feeds";
 import { GalaxyDirectoryView } from "./galaxy-view";
+import { SearchView } from "./search-view";
 import { SystemDirectory, SystemSearch } from "./system-directory";
 
 /** Top-level pages. Each needs a route below and a path in `reactRoutes` in `server.ts`. */
 const pages = [
 	{ to: "/galaxy", label: "Galaxy" },
 	{ to: "/explorer", label: "Explorer" },
+	{ to: "/search", label: "Search" },
 	{ to: "/commander", label: "Commander" },
 	{ to: "/backend", label: "Backend" },
 ];
@@ -64,17 +66,25 @@ export function dashboardRouter(history?: RouterHistory) {
 	const commander = createRoute({ getParentRoute: () => root, path: "/commander", component: CommanderView });
 	const backend = createRoute({ getParentRoute: () => root, path: "/backend/$section", component: BackendView });
 	const explorer = createRoute({ getParentRoute: () => root, path: "/explorer", component: ExplorerRoute });
+	const search = createRoute({ getParentRoute: () => root, path: "/search", component: SearchView });
 	return createRouter({
 		history,
 		routeTree: root.addChildren([
-			galaxy, commander, explorer, backend,
+			galaxy, commander, explorer, search, backend,
 			moved("/", "/galaxy"), moved("/backend", `/backend/${sections[0].id}`),
 			...movedSections.map(id => moved(`/${id}`, `/backend/${id}`)),
 		]),
 		parseSearch: value => {
-			const system = new URLSearchParams(value).get("system");
-			const parsed = defaultParseSearch(value);
-			return system === null ? parsed : { ...parsed, system };
+			const raw = new URLSearchParams(value);
+			const parsed: Record<string, unknown> = defaultParseSearch(value);
+			const system = raw.get("system");
+			if (system !== null) parsed.system = system;
+			// Unquoted search text such as "1e3" or a long address is not a number.
+			for (const key of ["commodity", "q"]) {
+				const [text, ...others] = raw.getAll(key);
+				if (text !== undefined && !others.length && typeof parsed[key] !== "string") parsed[key] = text;
+			}
+			return parsed;
 		},
 		stringifySearch: ({ system, ...rest }) => {
 			const search = new URLSearchParams(defaultStringifySearch(rest));

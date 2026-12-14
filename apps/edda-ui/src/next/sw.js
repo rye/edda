@@ -11,7 +11,7 @@ const SHELL_PATHS = [
 
 // Every page is the same document, so "/" answers for them offline and the client
 // router opens the path. The last four are earlier paths that the server redirects.
-const PAGES = /^\/(?:galaxy|explorer|commander|backend(?:\/.*)?|backfill|events|ingest|storage)?\/?$/;
+const PAGES = /^\/(?:galaxy|explorer|search|commander|backend(?:\/.*)?|backfill|events|ingest|storage)?\/?$/;
 
 self.addEventListener("install", event => {
 	event.waitUntil((async () => {

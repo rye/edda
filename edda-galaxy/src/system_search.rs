@@ -29,6 +29,8 @@ const MAX_BATCH: usize = 200;
 const CACHED_BATCH: Duration = Duration::from_millis(20);
 /// Upper bound of one statement, so a stalled batch cannot consume the deadline.
 const STATEMENT_TIMEOUT_MS: i64 = 2000;
+/// The same for a read by name, which a nearest-first batch may still follow.
+const NAME_TIMEOUT_MS: i64 = 1000;
 
 /// Bounds on the work of one search. A search that reaches one returns the
 /// exact results within the distance it covered.
@@ -319,7 +321,10 @@ impl Scan<'_> {
 				set_config('statement_timeout',least(nullif(setting::bigint,0),$1)::text,true)
 			 FROM pg_catalog.pg_settings WHERE name='statement_timeout'",
 		)
-		.bind(STATEMENT_TIMEOUT_MS)
+		.bind(match path {
+			AccessPath::Name => NAME_TIMEOUT_MS,
+			_ => STATEMENT_TIMEOUT_MS,
+		})
 		.execute(&mut *tx)
 		.await?;
 		let declare = path.sql();
@@ -452,7 +457,7 @@ pub async fn find_system(
 					Vec::new(),
 				));
 			}
-			// Too many names: the prefix is an ordinary cutoff below.
+			// Too many names or too slow: the prefix is an ordinary cutoff below.
 			Ok(Outcome::Partial(_)) => {}
 			Err(error) if error.downcast_ref::<sqlx::Error>().is_some_and(timed_out) => {}
 			Err(error) => return Err(error),
@@ -491,7 +496,7 @@ pub async fn find_system(
 			);
 			if query.name_prefix.is_some() {
 				limitations.push(
-					"Too many systems share this name prefix to read them all. A longer prefix is searched at any distance.",
+					"This name prefix could not be searched by name alone, so systems were read nearest first. A longer prefix may be found at any distance.",
 				);
 			}
 			(Some(reached), false)

@@ -53,12 +53,61 @@ maintenance before evidence maintenance. Compaction preserves all current facts,
 per-field times, and source stamps. PostgreSQL may retain freed pages for reuse;
 logical deletion/repacking does not promise immediate filesystem shrinkage.
 
-`read_system(db, address: u64)` decompresses one selected chunk and merges current
-system overlay fields. Its nested body/station lists remain the retained baseline;
-`read_body(db, address: u64, body_id: u64)` separately merges newer EDDN body facts.
-Baseline material names normalize to lowercase in body reads. Independently dated
-baseline signals cannot inherit a newer body's freshness. These helpers return
-optional JSON values and do not establish completeness.
+### Merged system reads
+
+`read_system(db, address: u64)` returns one JSON document for everything
+retained about a system. It merges the compressed record with the entity rows
+for the system, its bodies and its stations. Each field takes the newer
+observation, with the same equal-time rule as ingestion.
+`read_body(db, address: u64, body_id: u64)` runs the same merge for one body and
+returns it exactly as `read_system` lists it. Both return `None` when neither
+store knows the subject, and neither establishes completeness.
+
+- Bodies and stations known only from observations are appended to the record's
+  lists in numeric order. A station without a retained record is listed at the
+  top level, not under a body.
+- A station that the record lists twice, because a later dump placed it under
+  another body, is returned only at its newest listing.
+- A station follows its newest `position`. One that has since been seen in
+  another system is not listed, wherever the record nests it. One that moved
+  here is. Market reports carry only a system name. A name alone adds a station
+  only while no other Live system has that name, as in commodity searches.
+- Rings and belt clusters that EDDN reported as bodies are listed under
+  `bodies`, because the journal gives them body IDs. So are barycentres, which
+  have no name.
+- `position`, `padInferredFromType` and the internal value-scan snapshot are
+  not returned.
+
+Design decision: Each field name keeps one JSON shape and unit whichever source
+is newer. That shape is the dump's, because it is what system reads already
+returned. Observations in another shape are converted:
+
+| EDDN observation | Returned as |
+| --- | --- |
+| `StarPos` list | `coords` with `x`, `y` and `z` |
+| `Factions` and `SystemFaction` | `factions` and `controllingFaction` with the dump's field and state names; a known `controllingFaction` keeps its `allegiance` and `government` |
+| Body `Signals` and `Genuses` lists | `signals.signals` counts by symbol and `signals.genuses` symbols |
+| `AtmosphereComposition` list | `atmosphereComposition` percentages by name |
+| `Rings` list | `rings`, with belts in `belts`; known rings keep their `id64` and `signals` |
+| `StationEconomies` fractions | `economies` percentages by name |
+| Commodity snapshot | `market.commodities` rows with `supply`; `market.updateTime` is the report time |
+
+An observation that cannot be converted leaves the record's value in place.
+Measurements in other units keep separate names, such as `surfaceGravity` (m/s²)
+beside `gravity` (g). Material names are lowercase. Text values keep the wording
+of their source, so a station `type` can read `Coriolis` or `Coriolis Starport`,
+and a system's `security` can read `High` or `$SYSTEM_SECURITY_high;`.
+Commodity rows the record does not know have no `category` or `commodityId`.
+`updateTime` on a body or station is still the time of its dump record. Only
+`signals.updateTime` and `market.updateTime` advance with a newer observation.
+
+A read takes three queries, however many bodies and stations there are: the
+record, the system with its bodies, and the stations. They share one
+`REPEATABLE READ` snapshot. A caller that needs its own transaction, for example
+to set a local timeout, should open it with `begin_system_read`; a nested read
+otherwise keeps the caller's isolation level. The record is bounded at 64 MiB
+decoded, and the encoded entity rows at 64 MiB more. An invalid entity row fails
+the whole read, and the error names the row.
 
 ## EDDN and commodity queries
 
@@ -111,7 +160,7 @@ cargo run -p edda-galaxy --example measure-sample -- SAMPLE.jsonl 1000
 Ignored integration tests exclusively use private disposable PostgreSQL fixtures.
 They cover partial/missing/null/empty snapshots, shuffled replay, unsigned IDs,
 Legacy separation, carrier relocation, exact identities, concurrency, crash and
-rollback, winner refs, compact provenance, raw full facts, body lazy reads,
+rollback, winner refs, compact provenance, raw full facts, merged system reads,
 fragment repacking, bounds, reader privileges, and schema integrity.
 
 The example batches up to 64 systems/1 MiB and reports original JSONL bytes,

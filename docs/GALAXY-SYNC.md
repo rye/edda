@@ -120,8 +120,9 @@ galaxy-plane box with `x0 < x1` and `z0 < z1`. The box includes its edges and
 sorts systems by distance from its center. Both list queries return up to 50
 rows, give each address as a decimal string, and report the oldest available
 observation time for the name and position. Use
-`GET /v1/galaxy/system/{address}` for one merged system. All three reads use a
-750 ms PostgreSQL statement timeout.
+`GET /v1/galaxy/system/{address}` for one
+[merged system](../edda-galaxy/README.md#merged-system-reads) with its bodies and
+stations. All three reads use a 750 ms PostgreSQL statement timeout.
 
 To roll back, stop the online migrator and remove the indexes and migration
 record atomically during a maintenance window. These transactional index

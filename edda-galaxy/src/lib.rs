@@ -23,6 +23,7 @@ mod body_values;
 mod signals;
 mod station_search;
 mod stations;
+mod system_read;
 pub use station_search::find_station;
 pub mod storage_limit;
 #[cfg(test)]
@@ -39,8 +40,27 @@ pub use chunks::{
 };
 use write_timing::{Phase, measure};
 
+/// Open a transaction for [`read_system`] and [`read_body`], for callers that
+/// also set local options. Reads of the retained layout share one snapshot; the
+/// tiered layout keeps its own retry on concurrent updates.
+///
 /// # Errors
-/// Returns an error if the baseline record, retained overlay, or database read is invalid.
+/// Returns an error if the layout setting is invalid or the transaction cannot start.
+pub async fn begin_system_read(
+	db: &mut PgConnection,
+) -> Result<sqlx::Transaction<'_, sqlx::Postgres>> {
+	if tiered::enabled(db).await? {
+		Ok(db.begin().await?)
+	} else {
+		system_read::begin(db).await
+	}
+}
+
+/// Read everything retained about one system: its fields, bodies and stations,
+/// each merged by field from the dump record and newer observations.
+///
+/// # Errors
+/// Returns an error if a retained record, observation, or database read is invalid.
 pub async fn read_system(db: &mut PgConnection, address: u64) -> Result<Option<Value>> {
 	if tiered::enabled(db).await? {
 		tiered::read(
@@ -55,11 +75,13 @@ pub async fn read_system(db: &mut PgConnection, address: u64) -> Result<Option<V
 		.map(tiered::system_projection)
 		.transpose()
 	} else {
-		chunks::read_system(db, address).await
+		system_read::read_system(db, address).await
 	}
 }
+/// Read one body exactly as [`read_system`] lists it.
+///
 /// # Errors
-/// Returns an error if the baseline, retained overlay, or database read is invalid.
+/// Returns an error if a retained record, observation, or database read is invalid.
 pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Result<Option<Value>> {
 	if tiered::enabled(db).await? {
 		let read = tiered::read(
@@ -83,7 +105,7 @@ pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Res
 			.map(tiered::body_projection)
 			.transpose()
 	} else {
-		chunks::read_body(db, address, body_id).await
+		system_read::read_body(db, address, body_id).await
 	}
 }
 

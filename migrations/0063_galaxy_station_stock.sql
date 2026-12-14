@@ -5,8 +5,9 @@
 -- Most reports repeat the stored list. Then only observed_at changes, which no
 -- index covers. Such an update is heap-only as long as the page has room, and
 -- otherwise writes every symbol to the index again. Half of each page therefore
--- stays free, which also lasts through a long-running snapshot. A low toast_tuple_target moves long lists out of the
--- row: an update that keeps the list then copies a pointer, not the list.
+-- stays free, which also lasts through a long-running snapshot. A low
+-- toast_tuple_target moves long lists out of the row: an update that keeps the
+-- list then copies a pointer, not the list.
 CREATE TABLE edda_galaxy.station_stock (
 	observed_at timestamptz NOT NULL,
 	source smallint NOT NULL,

@@ -275,7 +275,13 @@ async fn unavailable_days_do_not_starve_later_downloads() -> Result<()> {
 	)
 	.await?;
 	assert!(work.archives.iter().all(|&(d, _, _)| d == third));
-	assert_eq!(work.archives.last().unwrap().1, "Commodity");
+	assert!(
+		work.archives
+			.iter()
+			.map(|&(_, family, _)| family)
+			.collect::<Vec<_>>()
+			.ends_with(&["Commodity", "Outfitting", "Shipyard"])
+	);
 	assert_eq!(
 		work.pending
 			.iter()
@@ -475,7 +481,14 @@ mod postgres {
 		let earlier = observation("FSDJump", "2024-05-01T06:00:00Z", 60);
 		let later = observation("Location", "2024-05-01T08:00:00Z", 80);
 		let location_url = || probe(first, "Journal.Location").url;
-		let commodity_url = || probe(first, "Commodity").url;
+		let by_name_urls = || ["Commodity", "Outfitting", "Shipyard"].map(|f| probe(first, f).url);
+		let request = |method| move |url| (method, url);
+		let probes = || {
+			[location_url()]
+				.into_iter()
+				.chain(by_name_urls())
+				.map(request("HEAD"))
+		};
 		let fixture = Fixture::new(HashMap::from([
 			(
 				(first, "Journal.FSDJump"),
@@ -518,7 +531,7 @@ mod postgres {
 		assert!(
 			!initial_requests
 				.iter()
-				.any(|(_, file)| file.contains("Commodity"))
+				.any(|(_, file)| by_name_urls().contains(file))
 		);
 
 		// Fail between committing projection and inserting its ledger receipt.
@@ -534,11 +547,9 @@ mod postgres {
 		let interrupted_requests = fixture.drain_requests();
 		assert_eq!(
 			interrupted_requests,
-			[
-				("HEAD", location_url()),
-				("HEAD", commodity_url()),
-				("GET", location_url())
-			]
+			probes()
+				.chain([("GET", location_url())])
+				.collect::<Vec<_>>()
 		);
 
 		sqlx::raw_sql(
@@ -547,7 +558,7 @@ mod postgres {
 		.execute(&mut connection)
 		.await?;
 		let report = run().await?;
-		assert_eq!(report["archive_gap_fill"]["completed_artifacts"], 2);
+		assert_eq!(report["archive_gap_fill"]["completed_artifacts"], 4);
 		assert_eq!(
 			report["archive_gap_fill"]["deferred_archives"],
 			json!([{"day": first, "family": "Commodity", "deferred_messages": 1}])
@@ -555,11 +566,9 @@ mod postgres {
 		let requests = fixture.drain_requests();
 		assert_eq!(
 			requests,
-			[
-				("HEAD", location_url()),
-				("HEAD", commodity_url()),
-				("GET", commodity_url()),
-			]
+			probes()
+				.chain(by_name_urls().into_iter().map(request("GET")))
+				.collect::<Vec<_>>()
 		);
 		let duplicate_count: i64 = sqlx::query_scalar("SELECT duplicate_messages FROM edda_galaxy.archive_receipt WHERE day=$1 AND family='Journal.Location'")
 			.bind(first).fetch_one(&mut connection).await?;

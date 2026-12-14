@@ -132,21 +132,24 @@ fn every_schema_gives_one_normalized_list() -> Result<()> {
 	Ok(())
 }
 
+fn v2(time: &str, list: &Value) -> Value {
+	message("outfitting/2", time, "Home", list)
+}
+
 #[tokio::test]
 #[ignore = "requires owned isolated PostgreSQL"]
 async fn the_newest_list_wins_in_every_order() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let mut db = pg.create_database().await?.connect().await?;
 	migrate(&mut db).await?;
-	let v2 = |time, list: Value| message("outfitting/2", time, "Home", &list);
 	let v3 = |time, list: &[&str]| message("outfitting/3", time, "Home", &priced(list));
 	for (messages, day, expected) in [
 		// Versions 2 and 3 compete on time alone.
 		(
 			[
-				v2(DAY_1, json!(["old"])),
+				v2(DAY_1, &json!(["old"])),
 				v3(DAY_2, &["New"]),
-				v2(DAY_1, json!(["new", "old"])),
+				v2(DAY_1, &json!(["new", "old"])),
 			],
 			"2026-10-02",
 			vec!["new"],
@@ -154,9 +157,9 @@ async fn the_newest_list_wins_in_every_order() -> Result<()> {
 		// An empty list is an observation. A missing one is not.
 		(
 			[
-				v2(DAY_1, json!(["old"])),
-				v2(DAY_2, json!([])),
-				v2(DAY_3, Value::Null),
+				v2(DAY_1, &json!(["old"])),
+				v2(DAY_2, &json!([])),
+				v2(DAY_3, &Value::Null),
 			],
 			"2026-10-02",
 			vec![],
@@ -164,9 +167,9 @@ async fn the_newest_list_wins_in_every_order() -> Result<()> {
 		// Equal times: the longer list, then the one that sorts last.
 		(
 			[
-				v2(DAY_1, json!(["b"])),
+				v2(DAY_1, &json!(["b"])),
 				v3(DAY_1, &["a", "c"]),
-				v2(DAY_1, json!(["a", "b"])),
+				v2(DAY_1, &json!(["a", "b"])),
 			],
 			"2026-10-01",
 			vec!["a", "c"],
@@ -174,9 +177,9 @@ async fn the_newest_list_wins_in_every_order() -> Result<()> {
 		// A repeated list moves only the time.
 		(
 			[
-				v2(DAY_1, json!(["a"])),
+				v2(DAY_1, &json!(["a"])),
 				v3(DAY_3, &["A"]),
-				v2(DAY_2, json!(["a"])),
+				v2(DAY_2, &json!(["a"])),
 			],
 			"2026-10-03",
 			vec!["a"],
@@ -213,19 +216,27 @@ async fn the_newest_list_wins_in_every_order() -> Result<()> {
 			tx.rollback().await?;
 		}
 	}
+	pg.stop().await?;
+	Ok(())
+}
 
-	// Modules and ships are separate, and reasons say why nothing changed.
+#[tokio::test]
+#[ignore = "requires owned isolated PostgreSQL"]
+async fn kinds_are_separate_and_only_live_messages_count() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	migrate(&mut db).await?;
 	let ships = message("shipyard/2", DAY_2, "Home", &json!(["Anaconda"]));
 	let report = ingest_eddn(&mut db, &ships, "eddn").await?;
 	assert_eq!((report.classification, report.applied), ("applied", 3));
-	ingest_eddn(&mut db, &v2(DAY_2, json!(["a"])), "eddn").await?;
+	ingest_eddn(&mut db, &v2(DAY_2, &json!(["a"])), "eddn").await?;
 	assert_eq!(rows(&mut db).await?.len(), 2);
 	for (time, reason) in [
 		(DAY_2, "unchanged"),
 		(DAY_1, "older_observation"),
 		("2099-01-01T00:00:00Z", "future_observation"),
 	] {
-		let report = ingest_eddn(&mut db, &v2(time, json!(["a"])), "eddn").await?;
+		let report = ingest_eddn(&mut db, &v2(time, &json!(["a"])), "eddn").await?;
 		assert_eq!(
 			(report.classification, report.reason),
 			("ignored", Some(reason))
@@ -233,7 +244,7 @@ async fn the_newest_list_wins_in_every_order() -> Result<()> {
 	}
 	// Other worlds keep their identity rows and never reach the Live table.
 	for version in ["CAPI-Legacy-shipyard", "3.8.0.2100", "", "CAPI-shipyard"] {
-		let mut other = v2(DAY_3, json!(["legacy"]));
+		let mut other = v2(DAY_3, &json!(["legacy"]));
 		other["header"]["gameversion"] = json!(version);
 		ingest_eddn(&mut db, &other, "eddn").await?;
 	}
@@ -391,11 +402,8 @@ async fn searches_start_from_stations_or_systems_and_agree() -> Result<()> {
 	let rare = find_stock(&mut db, Kind::Module, "$int_rare_name;", origin, 900.0, 9).await?;
 	assert_eq!(markets(rare), [1005, 1405, 1805]);
 	for (kind, name) in [(Kind::Module, "int_none"), (Kind::Ship, "int_half")] {
-		assert!(
-			find_stock(&mut db, kind, name, origin, 50.0, 9)
-				.await?
-				.is_empty()
-		);
+		let rows = find_stock(&mut db, kind, name, origin, 50.0, 9).await?;
+		assert_eq!(rows, [] as [Value; 0]);
 	}
 	assert!(
 		find_stock(&mut db, Kind::Ship, "a", origin, 1e9, 9)

@@ -1895,12 +1895,13 @@ filled are pending again for those two.
 
 One published day had 33,868 messages for about 4,900 stations. Projecting it
 took 16 to 18 MB of WAL and 1.3 to 2.3 seconds per 1,000 messages, including the
-station's `entity` row. About 22% of the messages changed the stored list, and
-they cause most of that: a changed list is indexed again in full. A repeated list
-updates one small row. A module list averages 3.3 KB compressed. Freshly filled,
-the table and its indexes take about 5.9 KB per station with both lists, or 1.8 GB
-for 300,000 stations. After that day of changes the space was 12.9 KB per station,
-part of which later writes reuse.
+station's `entity` row, in a disposable cluster on a local SSD. Half of the
+messages brought a first or changed list, and they cause most of that: such a
+list is indexed in full. A repeated list updates one small row. A module list
+averages 3.3 KB compressed. Freshly filled, the table and its indexes take about
+5.9 KB per station with both lists, or 1.8 GB for 300,000 stations. After that
+day of changes the space was 12.9 KB per station, part of which later writes
+reuse.
 
 To return to a binary without migration 0063, stop every writer and run:
 

@@ -1802,22 +1802,23 @@ or value backfill batch already in progress.
 ### Reported footfall
 
 Migration 0065 adds `edda_galaxy.body_footfall`, filled from Live `Scan`
-messages that carry a boolean `WasFootfalled` on a landable planet. The
-[galaxy crate](../edda-galaxy/README.md#reported-footfall) describes the row
-rules. A row with `footfalled = false` means that one scan reported no footfall
+messages that carry a boolean `WasFootfalled` on a landable planet, and from Live
+[exobiology scans](#exobiology-scans), which prove that somebody walked on the
+body. The [galaxy crate](../edda-galaxy/README.md#reported-footfall) describes
+the row rules. A row with `footfalled = false` means that one scan reported no footfall
 at that time, not that the body is unvisited. Spansh dumps do not carry the
 flag, so there is no chunk backfill.
 
 Run `migrate`, grant access, then restart the worker, in that order. The
 listener does not need a restart. Restricted writers need SELECT, INSERT, UPDATE
 and DELETE on `edda_galaxy.body_footfall`: once the table exists, a worker
-without them stops at the next flagged scan. Repeat the reader grant for a
-standalone public reader. An updated worker that starts before the migration
-logs one warning and projects footfall as soon as the table exists.
+without them stops at the next flagged scan or exobiology scan. Repeat the
+reader grant for a standalone public reader. An updated worker that starts
+before the migration logs one warning and projects footfall as soon as the table exists.
 
-To fill in scans observed before the upgrade, use either source below. Both can
-run more than once and in any order, and both refuse observations older than
-180 days.
+To fill in what was observed before the upgrade, use the sources below. All of
+them can run more than once and in any order, and all refuse observations older
+than 180 days. The first two cover Scan flags.
 
 **Retained spool.** Run this after the updated worker has started, with the
 worker's own global options, such as `--database-volume`:
@@ -1853,6 +1854,31 @@ worker stopped, moves the ACK back and projects every message again.
 `import` commands. Days that were already imported need a fresh sync root with
 the identical scope and the same writer database, because a completed import
 checkpoint is not repeated. `fill-gaps` also skips days that have a receipt.
+
+**Stored exobiology scans.** An earlier worker stored species without marking
+their bodies. Run this once after the updated worker has started, with the
+worker's own global options:
+
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" replay-organic-footfall
+```
+
+It reads `edda_galaxy.body_organic`, not the spool, so it also covers messages
+that retention has deleted. Each body is marked with the time of its newest scan
+of any species, under the same rules as a new message. Besides the footfall
+grants, a restricted writer needs SELECT on `body_organic`. The command fails if
+either table is missing.
+
+It can run beside the worker, imports and replays: it commits each body by itself
+and locks no rows of other tables. One run reads at most 1,000,000 bodies unless
+`--limit` says otherwise. It prints the number of `bodies` read, how many footfall
+rows it `marked`, the `last` body and whether the run was `complete`. Pass `last`
+to `--after` to continue. Starting again from the first body is also safe, and
+leaves marked rows untouched.
+
+Marking 10,000 bodies with three species each (30,000 rows) took 1.8 seconds and
+30 MB of WAL in a disposable cluster that already held 200,000 footfall rows, and
+added 0.5 MB to the table. Repeating it took the same time and wrote almost no WAL.
 
 The table and its indexes take about 220 bytes per row when filled once. Repeat
 scans add dead space between vacuums: about 300 bytes per row after a quarter of
@@ -1938,13 +1964,16 @@ COMMIT;
 Migration 0067 adds `edda_galaxy.body_organic`, filled from Live `scanorganic/1`
 messages. The [galaxy crate](../edda-galaxy/README.md#reported-species) describes
 the row rules. A row means that somebody scanned that species on that body. The
-other species of the body can be missing. The migration creates an empty table
-and locks no existing one.
+other species of the body can be missing. Each of these messages also marks its
+body in [`body_footfall`](#reported-footfall), in the same transaction. The
+migration creates an empty table and locks no existing one.
 
 Run `migrate` before any new binary runs, grant access, then start the updated
-worker, in that order. The listener does not need a restart. Restricted writers need SELECT, INSERT and UPDATE on
-`edda_galaxy.body_organic`. Repeat the reader grant for a standalone public
-reader.
+worker, in that order. The listener does not need a restart. Restricted writers
+need SELECT, INSERT and UPDATE on `edda_galaxy.body_organic`, and the grants for
+`body_footfall`. If a worker stored species before they marked their bodies, run
+[`replay-organic-footfall`](#reported-footfall) once. Repeat the reader grant for
+a standalone public reader.
 
 While the table is missing, nothing counts as handled. The worker logs one warning
 and keeps these messages held as `unsupported_schema`, `replay --apply` with
@@ -1966,7 +1995,10 @@ pending again for that family.
 Two published days had 7,090 messages that gave 2,249 rows. Projecting them into
 an empty store took 0.9 seconds and 1.7 MB of WAL per 1,000 messages, most of it
 for the system's `entity` and `evidence` rows, and repeating them took 0.2 seconds
-and 0.25 MB. The table and its index take about 270 bytes per row, so a year at
+and 0.25 MB. Marking the body adds about 0.15 seconds and up to 3.5 MB of WAL per
+1,000 messages, measured with three messages for each species, three species for
+each body and 200,000 stored footfall rows. Repeats add about 0.17 seconds and
+almost no WAL. The table and its index take about 270 bytes per row, so a year at
 that rate adds about 110 MB.
 
 To return to a binary without migration 0067, stop every writer and run:

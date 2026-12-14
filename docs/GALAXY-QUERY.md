@@ -201,7 +201,7 @@ same credential, body cap and deadlines as the other searches.
 | --- | --- | --- |
 | `value` | Estimated mapped value above the projection's floor | `body_value`, migration 0054 |
 | `biology` | At least one biological signal or reported genus | `body_signal`, migration 0053 |
-| `first_footfall` | Landable, with no footfall reported | `body_footfall`, migration 0065 |
+| `first_footfall` | Landable, with no footfall reported and no exobiology scan | `body_footfall`, migration 0065 |
 
 A body must satisfy every given cutoff. An unknown value never satisfies one.
 
@@ -271,6 +271,10 @@ Rows add `footfall_status`, always `no_footfall_reported`, and
 `observed_at`. It does not prove that nobody has landed, so show it with its
 age. The [source](GALAXY-SYNC.md#reported-footfall) covers only landable bodies
 in recent public scans.
+
+A body is left out once a public message of the last 180 days shows a visit: a
+scan that reports a footfall, or an exobiology scan of a species on the body. The
+visit counts even if a later scan again reports no footfall.
 
 Design decision: Bodies in a system with a known population above zero are left
 out, because their reports are unreliable. The search checks the current

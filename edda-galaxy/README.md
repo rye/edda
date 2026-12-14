@@ -192,8 +192,9 @@ Primary contracts checked:
 ## Reported footfall
 
 `edda_galaxy.body_footfall` (migration 0065) holds one row per landable planet
-whose Live `Scan` carried a boolean `WasFootfalled`. A missing flag is unknown
-and writes nothing. The row holds what a nearest-target search filters or ranks
+whose Live `Scan` carried a boolean `WasFootfalled`, or on which a Live
+`scanorganic/1` message reported a species. A missing flag is unknown and writes
+nothing. An exobiology scan proves a footfall. The row holds what a nearest-target search filters or ranks
 by: position, arrival distance, the discovered, mapped and footfalled flags and
 the observation time, keyed by text system address and numeric body ID. Names,
 class, gravity and atmosphere stay in the body entity row.
@@ -209,9 +210,15 @@ above zero stores nothing and removes that body's row. Observations older than
 180 days are refused, and each write removes up to four expired rows. Sticky
 footfalls expire the same way when no scan has refreshed them.
 
-`mark_footfall` records other evidence, such as an organic sample, for an
-existing or new row under the same rules. It needs no position. A missing table
-logs one warning and leaves the rest of the projection running.
+An exobiology scan marks an existing or new row in its own transaction, at its own
+observation time and under the same rules. It needs no position. It does so even
+if the species was already known, because the footfall row can be older or
+missing. An observation that a footfalled row already covers writes nothing.
+`organic::mark_footfalls` does the same for stored species, in pages. A missing
+table logs one warning and leaves the rest of the projection running.
+
+Every writer locks its footfall row after all other rows, and one body per
+transaction, so writers do not deadlock.
 
 ## Reported species
 
@@ -221,10 +228,11 @@ and the first and last time of such a report. `Log` and `Sample` are steps of on
 sampling and report the same fact. `read_body_organic` returns the species of one
 body.
 
-- A row proves that somebody was on that body at those times. It says nothing
-  about species that nobody reported, or about a commander's own samples. The
-  complete genus list of a surface scan stays in `body_signal.genuses`, which
-  these messages never change.
+- A row proves that somebody was on that body at those times, so its message also
+  marks the body in [`body_footfall`](#reported-footfall). It says nothing about
+  species that nobody reported, or about a commander's own samples. The complete
+  genus list of a surface scan stays in `body_signal.genuses`, which these
+  messages never change.
 - The first time only moves back and the last time only moves forward. If reports
   disagree on the genus or variant of a species, the larger symbol in byte order
   wins. Every order of arrival and every repeat therefore gives the same row, and

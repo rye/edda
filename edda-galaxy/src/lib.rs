@@ -27,7 +27,7 @@ mod footfall;
 mod nearest;
 pub mod organic;
 mod plausible;
-pub use footfall::{mark_footfall, replay_footfall};
+pub use footfall::replay_footfall;
 pub use organic::{ReportedSpecies, read_body_organic};
 pub use plausible::Implausible;
 mod signals;

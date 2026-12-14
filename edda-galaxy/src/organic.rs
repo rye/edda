@@ -1,6 +1,6 @@
 //! Species reported on a body by public exobiology scans, from EDDN
 //! `scanorganic/1`.
-use crate::{ApplyMode, Implausible, IngestReport, Patch, id, plausible};
+use crate::{ApplyMode, Implausible, IngestReport, Patch, footfall, id, plausible};
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::Value;
@@ -25,6 +25,13 @@ const READ: &str = "SELECT species,genus,variant,
 	 FROM edda_galaxy.body_organic
 	 WHERE system_address=$1 AND body_id=$2::text::numeric
 	 ORDER BY species LIMIT $3";
+
+/// Qualified names keep the numeric order: a bare `body_id` would be the text one.
+const VISITED: &str = "SELECT o.system_address,o.body_id::text,
+		to_char(max(last_observed_at) AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
+	 FROM edda_galaxy.body_organic o
+	 WHERE (o.system_address,o.body_id) > ($1,$2::text::numeric)
+	 GROUP BY o.system_address,o.body_id ORDER BY o.system_address,o.body_id LIMIT $3";
 
 /// One species on one body. `Log` and `Sample` are steps of sampling the same
 /// organism, so both report the same fact.
@@ -97,16 +104,23 @@ pub(crate) async fn ingest(
 		ApplyMode::Ingest(None),
 	)
 	.await?;
-	// The system can be unchanged, or its receipt a duplicate, while the species is
-	// new. Several species share one system observation.
-	if !crate::beyond_tolerance(&system.time, latest)
-		&& write(&mut tx, system, &observation).await?
-	{
-		report.classification = "applied";
-		report.reason = None;
-		report.applied += 1;
-		report.duplicate = false;
-		report.ignored = false;
+	if !crate::beyond_tolerance(&system.time, latest) {
+		// The system can be unchanged, or its receipt a duplicate, while the species
+		// is new. Several species share one system observation.
+		if write(&mut tx, system, &observation).await? {
+			report.classification = "applied";
+			report.reason = None;
+			report.applied += 1;
+			report.duplicate = false;
+			report.ignored = false;
+		}
+		// A known species is still evidence of a visit: the footfall row can be older
+		// or missing. As for a Scan, the report does not count that row.
+		let observed_at = system
+			.time
+			.parse()
+			.context("invalid exobiology scan observation time")?;
+		footfall::mark_footfall(&mut tx, &system.key, &observation.body_id, observed_at).await?;
 	}
 	tx.commit().await?;
 	Ok(report)
@@ -141,6 +155,54 @@ async fn write(
 		.await?
 		.rows_affected()
 		> 0)
+}
+
+/// Text system address and numeric body ID, in the order of the primary key.
+pub type BodyKey = (String, String);
+
+/// What one page of [`mark_footfalls`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct MarkedPage {
+	/// Bodies read. Fewer than the limit means that none are left.
+	pub bodies: u64,
+	/// Footfall rows that are new or changed.
+	pub marked: u64,
+	pub last: Option<BodyKey>,
+}
+
+/// Mark up to `limit` bodies after the key `after` as footfalled, by the newest
+/// scan of any species on them. This covers species that were stored before their
+/// messages were footfall evidence, and follows the rules of those messages. An
+/// `after` of `None` starts at the first body.
+///
+/// Each body commits by itself, so this never holds the rows of two bodies and
+/// can run beside every other writer.
+///
+/// # Errors
+/// Returns an error if the database read or a write fails. Earlier bodies stay
+/// marked, and repeating the page changes nothing for them.
+pub async fn mark_footfalls(
+	db: &mut PgConnection,
+	after: Option<&BodyKey>,
+	limit: u32,
+) -> Result<MarkedPage> {
+	// Every stored address sorts after an empty one.
+	let (address, body) = after.map_or(("", "0"), |(address, body)| (address, body));
+	let rows: Vec<(String, String, String)> = sqlx::query_as(VISITED)
+		.bind(address)
+		.bind(body)
+		.bind(i64::from(limit))
+		.fetch_all(&mut *db)
+		.await?;
+	let mut page = MarkedPage::default();
+	for (system_address, body_id, observed_at) in rows {
+		let observed_at = observed_at.parse().context("stored observation time")?;
+		let marked = footfall::mark_footfall(db, &system_address, &body_id, observed_at).await?;
+		page.bodies += 1;
+		page.marked += u64::from(marked);
+		page.last = Some((system_address, body_id));
+	}
+	Ok(page)
 }
 
 /// A species that public scans reported on a body, with UTC times of the oldest

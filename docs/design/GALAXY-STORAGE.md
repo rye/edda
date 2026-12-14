@@ -33,7 +33,7 @@ field by field and keep the newest observation.
 | `evidence` | One accepted observation batch and its source | Duplicate detection and field provenance |
 | `body_signal` | Signals and genera of one body or ring | Derived from both stores |
 | `body_value` | Estimated scan value of one valuable body | Derived from both stores |
-| `body_footfall` | Latest reported footfall flags of one landable body | Authority for those flags: `entity` does not keep them |
+| `body_footfall` | Latest reported footfall flags of one landable body, or proof of a visit | Authority for those flags: `entity` does not keep them |
 | `body_organic` | One species reported on one body, with the first and last time | Authority: no other table keeps species |
 | `station_stock` | Newest reported modules or ships for sale at one station | Authority for the lists from EDDN |
 | `explorer_tile`, `explorer_generation` | One map tile, and one complete set of tiles | Derived from `entity` |
